@@ -3426,8 +3426,11 @@ Notable, deliberate implementation details (not bugs to "fix"):
   measured in `docs/nh_eigensolver_plan.md`. Its Phase 2 is
   `algebra/blockdavidson.py`, a block Davidson solver with the small
   matrices measured (S, A, K), soft locking and a restart that is
-  S-orthonormal in coefficient space, on ED vectors only and not wired
-  to any public method; it refuses MPS until the gate of Phase 3.
+  S-orthonormal in coefficient space, on ED vectors. Its Phase 3 is
+  `block_davidson_mps` in the same module, on `"python"` and v3 outside a
+  sector: the basis is compressed to `maxm`, the products are formed with
+  the cap lifted, and the energy and residual it reports are measured on
+  the compressed Ritz vector. Neither is wired to a public method.
   The adjoint MPO is built from `MultiOperator.get_dagger()`'s terms on
   the Python side, and since the non-Hermitian energy is not variational,
   `nhdmrg.py` certifies each run by the eigen-residual and redraws a

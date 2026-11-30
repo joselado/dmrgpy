@@ -151,9 +151,10 @@ def test_ritz_values_below_the_spectrum_appear_and_go(monkeypatch):
 
 
 def test_refuses_mps():
+    """MPS go to block_davidson_mps, which measures what it reports."""
     ch, h = pt_chain(4)
     ch.setup_python()
-    with pytest.raises(NotImplementedError, match="Phase 3"):
+    with pytest.raises(NotImplementedError, match="block_davidson_mps"):
         blockdavidson.block_davidson(ch, h, 2, mode="DMRG")
 
 

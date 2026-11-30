@@ -412,18 +412,19 @@ class _MPSBasis(_Basis):
 
 
 def _at_maxm(self, x):
-    """Whether the bond dimension of the MPS x has reached the chain's
-    maxm, so that maxm can be what limits it: its largest link on
-    "python", and on v3, which has no such query, whether maxm is below
-    the largest bond dimension of the Hilbert space."""
+    """Whether maxm can be what limits the MPS x: maxm is below the largest
+    bond dimension of the Hilbert space, and on "python" the largest link
+    of x has reached maxm (v3 has no such query). At maxm=8 on 6 spins
+    1/2 nothing truncates although a state can have links of 8."""
+    dims = [self._session.site_dim(i) for i in range(1, self.ns + 1)]
+    if len(dims) < 2: return False
+    left = np.cumprod(dims)[:-1]
+    right = np.cumprod(dims[::-1])[:-1][::-1]
+    if self.maxm >= max(min(l, r) for l, r in zip(left, right)): return False
     if self.itensor_version == "python":
         from ..pyitensor.chain import _max_link_dim
         return _max_link_dim(x.cpp_handle) >= self.maxm
-    dims = [self._session.site_dim(i) for i in range(1, self.ns + 1)]
-    left = np.cumprod(dims)[:-1]
-    right = np.cumprod(dims[::-1])[:-1][::-1]
-    return self.maxm < max(min(l, r) for l, r in zip(left, right)) \
-        if len(dims) > 1 else False
+    return True
 
 
 def _match_record(records, e, ra, win, used):

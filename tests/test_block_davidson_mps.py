@@ -107,7 +107,9 @@ def test_pt_degenerate_copies_python():
     _check_levels(es, rs, wo, rscale, e_id)
     _check_pairs(ch, h, es, xs, rs, rscale, e_id)
     G = np.array([[a.dot(b) for b in xs] for a in xs])
-    assert np.linalg.svd(G, compute_uv=False).min() > 1e-3
+    # measured 0.26 (seed 1): the two copies of the degenerate level have
+    # an overlap of about 0.6; a state returned twice would give 0
+    assert np.linalg.svd(G, compute_uv=False).min() > 0.1
 
 
 @pytest.mark.parametrize("backend", BACKENDS)
@@ -172,3 +174,26 @@ def test_refusals():
     ed.itensor_version = 2
     with pytest.raises(NotImplementedError, match="python"):
         blockdavidson.block_davidson_mps(ed, h, 1)
+
+
+def test_jax_backend_agrees_with_numpy():
+    """The solver takes no array namespace of its own: on pyitensor's JAX
+    backend (on the CPU here) it returns the levels and residuals of the
+    NumPy run, within the solver's own tolerance."""
+    pytest.importorskip("jax")
+    from dmrgpy.pyitensor import backend as bk
+    n, nwant = 4, 1
+    out = {}
+    try:
+        for name in ("numpy", "jax"):
+            bk.set_backend(name)
+            ch, h = _mps_chain(nonreciprocal_chain, n, "python", maxm=64)
+            es, xs, rs, info = blockdavidson.block_davidson_mps(ch, h, nwant)
+            assert info["converged"]
+            out[name] = (np.sort_complex(np.asarray(es)), rs)
+    finally:
+        bk.set_backend("numpy")
+    tol = max(blockdavidson.MPS_TOL_MIN,
+              blockdavidson.MPS_CUTOFF_FACTOR * np.sqrt(1e-12))
+    assert np.all(np.abs(out["jax"][0] - out["numpy"][0]) < 50 * tol)
+    assert np.all(out["jax"][1] <= tol)

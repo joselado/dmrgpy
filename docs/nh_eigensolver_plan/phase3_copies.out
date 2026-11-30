@@ -1,0 +1,7 @@
+maxm=20 (260s): energies [-2.56678-2.6409e-01j -2.56679+0.0000e+00j -2.56679+2.6410e-01j
+ -2.56678-1.0000e-05j]
+   singular values of the Gram matrix of the four states: 1.918 1.474 0.526 0.082
+   the 2 states of the degenerate pair: |overlap| 0.9177, singular values 1.918 0.082
+maxm=64 (122s): energies [-2.5668 -0.2641j -2.56678-0.j     -2.56678+0.j     -2.56678+0.2641j]
+   singular values of the Gram matrix of the four states: 1.606 1.474 0.526 0.394
+   the 2 states of the degenerate pair: |overlap| 0.6063, singular values 1.606 0.394

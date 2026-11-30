@@ -21,9 +21,10 @@ candidate
 is a block Davidson method whose small matrices are measured overlaps, and
 not the Hessenberg matrix of an Arnoldi recursion. This is the family of
 the GPLHR method, which has an MPS version since October 2026
-(arXiv:2610.15387). On ED vectors the prototype finds every level. Whether
-it keeps its accuracy on truncated MPS is not known, and this is the gate
-of the third phase. It will not be faster than NH-DMRG for one level.
+(arXiv:2610.15387). On ED vectors the prototype finds every level. On truncated MPS it
+keeps its accuracy: at `maxm=20` its residuals are 1000 times below those
+of the Arnoldi route, which was the gate of the third phase. It is 5 to 25
+times slower than NH-DMRG per level.
 
 ## What we have today
 
@@ -542,14 +543,25 @@ with its own message. The failures were counted by position in the
 order, which is noise for tied levels: they are now counted per level,
 matched by energy. And nothing stopped a run where no direction can be
 added. Two of its checks were run (`phase3_review_checks.py` and its
-`.out`). On the Hatano-Nelson chain with open ends at t_r/t_l = 0.05, 8
+`.out`), on the code before these repairs. On the Hatano-Nelson chain with open ends at t_r/t_l = 0.05, 8
 sites, where nothing truncates, the solver converged with no lock (78 s,
 residuals 1e-8 to 8e-7). With the Ritz vector summed in one group instead
 of groups of four, the largest residual at `maxm=20` was 6.6e-5 against
 6.5e-5, so the bond dimension is what limits it and not the grouping. The
 tests gained a residual through $\langle x\vert H^\dagger H\vert x\rangle$,
-which shares nothing with the solver, the budget path, and the locked
-path on v3.
+which shares nothing with the solver, the budget path, the locked
+path on v3, and an agreement test on pyitensor's JAX backend on the CPU
+(the author's pick for the GPU, below). The stop logic as repaired was not
+read again by a second model.
+
+The gate matches energies only, so the copies of the degenerate PT level
+were checked apart (`phase3_copies.py` and its `.out`, 10 sites, seed 0).
+The four returned states are independent, but the two copies have an
+overlap of 0.92 at `maxm=20`, smallest singular value of their Gram
+matrix 0.08, and 0.61 at `maxm=64`. Any basis of the eigenspace is a
+valid answer, but at `maxm=20` this one is ill-conditioned. Making the
+copies orthogonal inside their group would multiply their residuals by up
+to the inverse of that singular value; it is left as a lead.
 
 The first step of this phase ran the solver on ED vectors at the
 tolerance of MPS, 1e-6 (`phase3_ed_tolerance.py` and its `.out`). On the
@@ -567,8 +579,8 @@ summed residuals cannot pair the left and right states of such a chain.
 v3 runs the same code (one test, 6 sites); the gate was not run on v3. A
 conserved sector refuses on MPS, as do v2 and `julia_live`. The author's
 pick of 2026-11-30 for the GPU: after this phase, agreement with NumPy on
-JAX on the CPU; the count of transfers on the card of d22 later, inside
-its device sweep.
+JAX on the CPU, done (the test passes on a 4-site chain); the count of
+transfers on the card of d22 later, inside its device sweep.
 
 The plan of this phase, as it was written before the work:
 
