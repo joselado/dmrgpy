@@ -1,0 +1,41 @@
+=== (A) Schur back-transform of the recursive IRAM output, n=10
+  pt    residuals as returned: [2.2e-08 2.8e-01 7.2e-09 1.3e-08]
+  pt    after eig of Q^dag H Q: [2.0e-08 1.2e-08 5.0e-09 3.3e-09]  dist to spectrum: [1.6e-09 1.5e-09 3.7e-11 1.8e-11]
+  asym  residuals as returned: [1.4e-08 5.9e-01 4.1e-01 8.5e-01]
+  asym  after eig of Q^dag H Q: [1.3e-08 8.2e-09 4.4e-01 8.0e-01]  dist to spectrum: [1.2e-09 5.1e-10 1.7e-01 9.8e-02]
+=== (B) scipy eigs as lowest_states calls it, on a 13-fold (n=12) degenerate level of a normal non-Hermitian H
+  n=4 k=14 seed=0 copies of E0=-2.75 among the first n: 4, among all k: 13
+  n=4 k=14 seed=1 copies of E0=-2.75 among the first n: 4, among all k: 13
+  n=4 k=14 seed=2 copies of E0=-2.75 among the first n: 4, among all k: 13
+  n=13 k=23 seed=0 copies of E0=-2.75 among the first n: 13, among all k: 13
+  n=13 k=23 seed=1 copies of E0=-2.75 among the first n: 13, among all k: 13
+  n=13 k=23 seed=2 copies of E0=-2.75 among the first n: 13, among all k: 13
+=== (C) block Cayley subspace iteration with Rayleigh-Ritz on Gram matrices, n=10
+  pt exact lowest 6: [-2.56678-0.2641j -2.56678-0.j     -2.56678+0.j     -2.56678+0.2641j
+ -2.27943-0.2641j -2.27943-0.2641j]
+   b=6 beta= 0.5 P=False solve=exact    | iters [60, 60, 60] solves [360, 360, 360] matvecs [0, 0, 0] maxres ['3e-07', '2e-07', '2e-07'] err ['3e-09', '3e-09', '3e-09'] levels found [4, 4, 4]
+   b=6 beta= 0.5 P=False solve=gmres10  | iters [60, 60, 60] solves [360, 360, 360] matvecs [4266, 4262, 4279] maxres ['2e-07', '3e-07', '2e-07'] err ['2e-09', '4e-09', '4e-09'] levels found [4, 4, 4]
+   b=6 beta= 0.5 P=True  solve=exact    | iters [60, 60, 60] solves [360, 360, 360] matvecs [0, 0, 0] maxres ['3e-07', '4e-07', '3e-07'] err ['1e-08', '8e-08', '3e-08'] levels found [4, 4, 4]
+   b=6 beta= 0.5 P=True  solve=gmres10  | iters [60, 60, 60] solves [360, 360, 360] matvecs [4315, 4317, 4314] maxres ['9e-07', '5e-07', '4e-07'] err ['8e-09', '2e-08', '2e-08'] levels found [4, 4, 4]
+   b=6 beta= 2.0 P=False solve=exact    | iters [30, 31, 30] solves [180, 186, 180] matvecs [0, 0, 0] maxres ['1e-08', '8e-09', '1e-08'] err ['5e-11', '4e-12', '3e-11'] levels found [4, 4, 4]
+   b=6 beta= 2.0 P=False solve=gmres10  | iters [33, 32, 31] solves [198, 192, 186] matvecs [2376, 2304, 2232] maxres ['9e-09', '8e-09', '8e-09'] err ['1e-10', '1e-10', '7e-11'] levels found [4, 4, 4]
+   b=6 beta= 2.0 P=True  solve=exact    | iters [41, 41, 42] solves [246, 246, 252] matvecs [0, 0, 0] maxres ['1e-08', '8e-09', '9e-09'] err ['2e-09', '6e-09', '8e-10'] levels found [4, 4, 4]
+   b=6 beta= 2.0 P=True  solve=gmres10  | iters [41, 44, 41] solves [246, 264, 246] matvecs [2952, 3168, 2952] maxres ['9e-09', '9e-09', '1e-08'] err ['4e-09', '4e-10', '2e-09'] levels found [4, 4, 4]
+   b=6 beta= 8.0 P=False solve=exact    | iters [60, 60, 60] solves [360, 360, 360] matvecs [0, 0, 0] maxres ['2e-07', '3e-07', '2e-07'] err ['1e-09', '4e-09', '2e-09'] levels found [4, 4, 4]
+   b=6 beta= 8.0 P=False solve=gmres10  | iters [60, 60, 60] solves [360, 360, 360] matvecs [4204, 4039, 4188] maxres ['8e-08', '9e-08', '9e-08'] err ['5e-10', '2e-09', '2e-09'] levels found [4, 4, 4]
+   b=6 beta= 8.0 P=True  solve=exact    | iters [60, 60, 60] solves [360, 360, 360] matvecs [0, 0, 0] maxres ['5e-07', '6e-07', '2e-07'] err ['3e-08', '2e-08', '1e-08'] levels found [4, 4, 4]
+   b=6 beta= 8.0 P=True  solve=gmres10  | iters [60, 60, 60] solves [360, 360, 360] matvecs [4320, 4320, 4320] maxres ['2e-07', '4e-07', '2e-07'] err ['7e-09', '1e-08', '7e-09'] levels found [4, 4, 4]
+  asym exact lowest 6: [-3.76413-1.39281j -3.76413+1.39281j -3.52133-0.j      -3.49802+0.j
+ -3.49056-0.48367j -3.49056-0.48367j]
+   b=6 beta= 0.5 P=False solve=exact    | iters [60, 60, 60] solves [360, 360, 360] matvecs [0, 0, 0] maxres ['9e-02', '4e-02', '5e-01'] err ['1e-02', '1e-02', '1e-01'] levels found [2, 2, 2]
+   b=6 beta= 0.5 P=False solve=gmres10  | iters [60, 60, 60] solves [360, 360, 360] matvecs [4314, 4310, 4319] maxres ['3e-03', '3e-03', '5e-01'] err ['1e-03', '1e-03', '2e-01'] levels found [2, 2, 2]
+   b=6 beta= 0.5 P=True  solve=exact    | iters [60, 60, 60] solves [360, 360, 360] matvecs [0, 0, 0] maxres ['4e-01', '6e-01', '2e-01'] err ['7e-02', '2e-01', '4e-02'] levels found [2, 2, 2]
+   b=6 beta= 0.5 P=True  solve=gmres10  | iters [60, 60, 60] solves [360, 360, 360] matvecs [4320, 4320, 4320] maxres ['2e-01', '3e-01', '1e-01'] err ['1e-01', '7e-02', '2e-02'] levels found [2, 2, 2]
+   b=6 beta= 2.0 P=False solve=exact    | iters [60, 60, 60] solves [360, 360, 360] matvecs [0, 0, 0] maxres ['2e-01', '4e-01', '2e-01'] err ['1e-01', '1e-01', '2e-01'] levels found [2, 2, 2]
+   b=6 beta= 2.0 P=False solve=gmres10  | iters [60, 60, 60] solves [360, 360, 360] matvecs [4320, 4320, 4320] maxres ['5e-01', '7e-01', '3e-01'] err ['2e-01', '1e-01', '1e-01'] levels found [2, 2, 2]
+   b=6 beta= 2.0 P=True  solve=exact    | iters [60, 60, 60] solves [360, 360, 360] matvecs [0, 0, 0] maxres ['4e-01', '3e-01', '4e-01'] err ['7e-02', '2e-01', '1e-01'] levels found [3, 2, 2]
+   b=6 beta= 2.0 P=True  solve=gmres10  | iters [60, 60, 60] solves [360, 360, 360] matvecs [4320, 4320, 4320] maxres ['2e-01', '8e-02', '2e-01'] err ['2e-01', '4e-02', '7e-02'] levels found [2, 3, 3]
+   b=6 beta= 8.0 P=False solve=exact    | iters [60, 60, 60] solves [360, 360, 360] matvecs [0, 0, 0] maxres ['5e-01', '3e-01', '5e-01'] err ['7e-02', '7e-02', '7e-02'] levels found [0, 0, 0]
+   b=6 beta= 8.0 P=False solve=gmres10  | iters [60, 60, 60] solves [360, 360, 360] matvecs [4320, 4320, 4320] maxres ['3e-01', '5e-01', '3e-01'] err ['2e-01', '2e-01', '2e-01'] levels found [0, 0, 0]
+   b=6 beta= 8.0 P=True  solve=exact    | iters [60, 60, 60] solves [360, 360, 360] matvecs [0, 0, 0] maxres ['3e-01', '4e-01', '4e-01'] err ['1e-01', '1e-01', '2e-01'] levels found [0, 1, 1]
+   b=6 beta= 8.0 P=True  solve=gmres10  | iters [60, 60, 60] solves [360, 360, 360] matvecs [4320, 4320, 4320] maxres ['5e-01', '3e-01', '4e-01'] err ['1e-01', '2e-01', '2e-01'] levels found [0, 0, 0]

@@ -1,0 +1,21 @@
+=== (A) repairs of the skipped level, ED vectors, 10 sites, four levels wanted
+  pt exact lowest 6: [-2.56678-0.2641j -2.56678-0.j     -2.56678+0.j     -2.56678+0.2641j
+ -2.27943-0.2641j -2.27943-0.2641j]
+   recursive ncv=10 maxiter=40 (today)  (products, max residual, of the 4 lowest matched, rank): [(409, '1e-08', 4, 4), (400, '2e-08', 4, 4), (409, '2e-08', 4, 4)]
+   recursive ncv=20 maxiter=200         (products, max residual, of the 4 lowest matched, rank): [(7756, '3e-02', 2, 4), (7775, '3e-02', 2, 4), (517, '1e-08', 4, 4)]
+   recursive ncv=30 maxiter=200         (products, max residual, of the 4 lowest matched, rank): [(352, '9e-11', 4, 4), (323, '2e-09', 4, 4), (323, '5e-09', 4, 4)]
+   recursive n+2, ncv=30 maxiter=200    (products, max residual, of the 4 lowest matched, rank): [(789, '9e-11', 4, 4), (702, '2e-09', 4, 4), (673, '4e-09', 4, 4)]
+   one search n+2, ncv=30 maxiter=200   (products, max residual, of the 4 lowest matched, rank): [(94, '1e-11', 3, 4), (93, '2e-11', 3, 4), (95, '8e-12', 3, 4)]
+   one search n+6, ncv=40 maxiter=200   (products, max residual, of the 4 lowest matched, rank): [(132, '4e-09', 4, 4), (132, '9e-10', 4, 4), (132, '3e-10', 4, 4)]
+  asym exact lowest 6: [-3.76413-1.39281j -3.76413+1.39281j -3.52133-0.j      -3.49802+0.j
+ -3.49056-0.48367j -3.49056-0.48367j]
+   recursive ncv=10 maxiter=40 (today)  (products, max residual, of the 4 lowest matched, rank): [(895, '2e-01', 2, 4), (1021, '8e-01', 2, 4), (886, '3e-02', 2, 4)]
+   recursive ncv=20 maxiter=200         (products, max residual, of the 4 lowest matched, rank): [(5552, '1e-08', 2, 4), (7775, '2e-01', 2, 4), (6122, '4e-04', 3, 4)]
+   recursive ncv=30 maxiter=200         (products, max residual, of the 4 lowest matched, rank): [(6326, '2e-02', 2, 4), (6877, '1e-02', 2, 4), (6326, '2e-02', 2, 4)]
+   recursive n+2, ncv=30 maxiter=200    (products, max residual, of the 4 lowest matched, rank): [(12766, '2e-02', 2, 4), (14999, '1e-02', 2, 4), (17928, '2e-02', 2, 4)]
+   one search n+2, ncv=30 maxiter=200   (products, max residual, of the 4 lowest matched, rank): [(137, '2e-06', 4, 4), (135, '4e-07', 4, 4), (137, '8e-07', 4, 4)]
+   one search n+6, ncv=40 maxiter=200   (products, max residual, of the 4 lowest matched, rank): [(121, '2e-09', 4, 4), (120, '6e-10', 4, 4), (120, '8e-10', 4, 4)]
+=== (B) residual floor of the Arnoldi route, 'python' MPS, PT chain, 10 sites, maxm=64, one level
+   cutoff=1e-12 session cutoff=1e-12: dist=1.3e-08 residual=9.4e-06 time=15s
+   cutoff=1e-16 session cutoff=1e-16: dist=1.7e-09 residual=4.7e-08 time=16s
+   cutoff=1e-20 session cutoff=1e-20: dist=1.7e-09 residual=1.3e-08 time=33s

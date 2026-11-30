@@ -1,0 +1,17 @@
+=== (A) session maxm on the path of get_excited_states, 'python', 10 sites
+  after set_hamiltonian: chain maxm 64, session maxm 30
+  after the first is_hermitian(h): session maxm 64
+  maxm raised after a cached is_hermitian(h): chain maxm 64, session maxm 30
+=== (B) nhdmrg() on 'python', 10 sites
+  pt    maxm=20 E=-2.56590549-0.26202787j dist=2.2e-03 resid=4.3e-02 time=14.3s
+  pt    maxm=64 E=-2.56678217+0.26409560j dist=3.1e-12 resid=3.4e-06 time=2.6s
+  asym  maxm=20 E=-3.76412838+1.39280912j dist=1.6e-07 resid=1.7e-03 time=13.3s
+  asym  maxm=64 E=-3.76412854-1.39280914j dist=1.6e-14 resid=2.8e-12 time=2.1s
+=== (C) singular values of the back-transformed states (ED vectors, 10 sites)
+  pt    eigenvalues [-2.56678-0.2641j -2.56678+0.2641j -2.56678+0.j     -2.56678-0.j    ] singular values [1.214 1.063 0.933 0.725]
+  asym  eigenvalues [-3.76413+1.39281j -3.76413-1.39281j -3.52177-0.68095j -3.42602-0.29415j] singular values [1.191 1.091 0.892 0.772]
+=== (D) one-sided energy <r|H|r>/<r|r> of the nhdmrg() right state, against its biorthogonal energy
+  pt    maxm=20 biorthogonal E dist=1.5e-09, one-sided E dist=9.9e-07, residual with the one-sided E=1.2e-04
+  pt    maxm=64 biorthogonal E dist=3.1e-12, one-sided E dist=1.1e-07, residual with the one-sided E=3.4e-06
+  asym  maxm=20 biorthogonal E dist=1.6e-07, one-sided E dist=5.8e-04, residual with the one-sided E=1.6e-03
+  asym  maxm=64 biorthogonal E dist=1.5e-14, one-sided E dist=1.1e-13, residual with the one-sided E=6.2e-12

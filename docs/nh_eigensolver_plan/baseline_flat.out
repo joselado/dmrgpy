@@ -1,0 +1,81 @@
+== pt n=10 dim=1024 dense eig 6.3s
+   exact lowest 8: [-2.566782-0.264096j -2.566782-0.j       -2.566782-0.j
+ -2.566782+0.264096j -2.279433-0.264096j -2.279433-0.264096j
+ -2.279433-0.j       -2.279433-0.j      ]
+   eigenvalue condition numbers of the lowest 6:  [2.08 1.86 1.86 2.08 1.44 1.44]
+   scipy eigs k=14        k=0 E=-2.56678217-0.26409560j dist=3.6e-15 resid=7.7e-15
+   scipy eigs k=14        k=1 E=-2.56678217-0.00000000j dist=9.9e-15 resid=5.9e-14
+   scipy eigs k=14        k=2 E=-2.56678217+0.00000000j dist=4.0e-15 resid=2.1e-14
+   scipy eigs k=14        k=3 E=-2.56678217+0.26409560j dist=1.1e-14 resid=8.9e-15
+   scipy eigs k=14        matvecs=360 time=0.1s max|<i|j>|=4.74e-01
+   iram recursive=True    k=0 E=-2.56678217-0.26409560j dist=7.5e-10 resid=2.2e-08
+   iram recursive=True    k=1 E=-2.56678217+0.26409560j dist=3.4e-09 resid=2.8e-01
+   iram recursive=True    k=2 E=-2.56678217-0.00000000j dist=1.1e-11 resid=7.2e-09
+   iram recursive=True    k=3 E=-2.56678217+0.00000000j dist=3.1e-11 resid=1.3e-08
+   iram recursive=True    matvecs=400 time=0.3s max|<i|j>|=2.51e-16
+   iram recursive=False   k=0 E=-2.56678217+0.00000000j dist=5.8e-15 resid=3.7e-13
+   iram recursive=False   k=1 E=-2.56678217-0.26409560j dist=3.6e-15 resid=2.8e-14
+   iram recursive=False   k=2 E=-2.56678217+0.26409560j dist=9.1e-15 resid=1.1e-14
+   iram recursive=False   k=3 E=-2.27943309-0.26409574j dist=2.8e-07 resid=5.7e-05
+   iram recursive=False   matvecs=102 time=0.1s max|<i|j>|=4.74e-01
+== asym n=10 dim=1024 dense eig 6.0s
+   exact lowest 8: [-3.764129-1.392809j -3.764129+1.392809j -3.521326-0.j
+ -3.498023-0.j       -3.490564-0.483666j -3.490564-0.483666j
+ -3.490564+0.483666j -3.490564+0.483666j]
+   eigenvalue condition numbers of the lowest 6:  [ 4.75  4.75  3.77 16.41  8.78  8.78]
+   scipy eigs k=14        k=0 E=-3.76412854-1.39280914j dist=2.3e-14 resid=1.0e-14
+   scipy eigs k=14        k=1 E=-3.76412854+1.39280914j dist=2.1e-14 resid=2.0e-14
+   scipy eigs k=14        k=2 E=-3.52132554+0.00000000j dist=2.8e-14 resid=3.0e-14
+   scipy eigs k=14        k=3 E=-3.49802275+0.00000000j dist=3.8e-14 resid=1.3e-14
+   scipy eigs k=14        matvecs=278 time=0.1s max|<i|j>|=4.56e-01
+   iram recursive=True    k=0 E=-3.76412854+1.39280914j dist=1.5e-09 resid=1.4e-08
+   iram recursive=True    k=1 E=-3.76412854-1.39280914j dist=3.0e-10 resid=5.9e-01
+   iram recursive=True    k=2 E=-3.54654674-0.68359966j dist=1.7e-01 resid=4.1e-01
+   iram recursive=True    k=3 E=-3.40123942-0.29150327j dist=8.2e-02 resid=8.5e-01
+   iram recursive=True    matvecs=1021 time=0.8s max|<i|j>|=1.39e-16
+   iram recursive=False   k=0 E=-3.76412854+1.39280914j dist=1.1e-14 resid=7.1e-15
+   iram recursive=False   k=1 E=-3.76412854-1.39280914j dist=2.5e-14 resid=1.2e-14
+   iram recursive=False   k=2 E=-3.49204292-0.01970713j dist=2.1e-02 resid=1.9e-01
+   iram recursive=False   k=3 E=-3.49002661+0.48041491j dist=3.3e-03 resid=4.7e-03
+   iram recursive=False   matvecs=130 time=0.3s max|<i|j>|=4.79e-01
+== pt n=12 dim=4096 dense eig 305.1s
+   exact lowest 8: [-3.11373 -0.27472j -3.11373 +0.j      -3.11373 +0.j
+ -3.11373 +0.27472j -2.924667-0.27472j -2.924667-0.27472j
+ -2.924667-0.j      -2.924667+0.j     ]
+   eigenvalue condition numbers of the lowest 6:  [2.94 2.72 2.72 2.94 1.57 1.57]
+   scipy eigs k=14        k=0 E=-3.11372977-0.27471969j dist=3.7e-15 resid=8.5e-15
+   scipy eigs k=14        k=1 E=-3.11372977+0.00000000j dist=3.9e-14 resid=3.8e-14
+   scipy eigs k=14        k=2 E=-3.11372977+0.00000000j dist=2.1e-14 resid=2.1e-14
+   scipy eigs k=14        k=3 E=-3.11372977+0.27471969j dist=1.4e-14 resid=1.0e-14
+   scipy eigs k=14        matvecs=427 time=0.3s max|<i|j>|=4.02e-01
+   iram recursive=True    k=0 E=-3.11372977+0.27471969j dist=6.9e-10 resid=1.7e-08
+   iram recursive=True    k=1 E=-3.11372977-0.27471969j dist=7.3e-11 resid=2.4e-01
+   iram recursive=True    k=2 E=-3.11372977+0.00000000j dist=3.6e-11 resid=1.5e-08
+   iram recursive=True    k=3 E=-3.11372977+0.00000000j dist=2.1e-11 resid=1.8e-08
+   iram recursive=True    matvecs=607 time=0.6s max|<i|j>|=2.00e-16
+   iram recursive=False   k=0 E=-3.11372977-0.00000000j dist=7.5e-14 resid=9.9e-11
+   iram recursive=False   k=1 E=-3.11372977+0.27471969j dist=2.6e-14 resid=3.3e-13
+   iram recursive=False   k=2 E=-3.11372977-0.27471969j dist=2.6e-12 resid=1.3e-11
+   iram recursive=False   k=3 E=-2.92466730-0.27471945j dist=2.5e-07 resid=3.4e-05
+   iram recursive=False   matvecs=120 time=0.2s max|<i|j>|=4.02e-01
+== asym n=12 dim=4096 dense eig 282.2s
+   exact lowest 8: [-4.618815-1.660135j -4.618815+1.660135j -4.388862+0.j
+ -4.388433-0.j       -4.388116-0.929943j -4.388116-0.929943j
+ -4.388116+0.929943j -4.388116+0.929943j]
+   eigenvalue condition numbers of the lowest 6:  [ 6.05  6.05  8.76 50.39 14.87 14.87]
+   scipy eigs k=14        k=0 E=-4.61881480-1.66013519j dist=3.5e-14 resid=1.5e-14
+   scipy eigs k=14        k=1 E=-4.61881480+1.66013519j dist=7.6e-14 resid=3.0e-14
+   scipy eigs k=14        k=2 E=-4.38886195-0.00000000j dist=2.3e-14 resid=1.6e-14
+   scipy eigs k=14        k=3 E=-4.38843292+0.00000000j dist=7.7e-14 resid=3.4e-14
+   scipy eigs k=14        matvecs=396 time=0.4s max|<i|j>|=3.68e-01
+   iram recursive=True    k=0 E=-4.61881480+1.66013518j dist=1.2e-09 resid=2.7e-08
+   iram recursive=True    k=1 E=-4.61881480-1.66013518j dist=1.4e-09 resid=4.9e-01
+   iram recursive=True    k=2 E=-4.38842317-0.93185583j dist=1.9e-03 resid=5.8e-03
+   iram recursive=True    k=3 E=-4.38855545+0.93030592j dist=5.7e-04 resid=4.7e-01
+   iram recursive=True    matvecs=904 time=1.4s max|<i|j>|=1.93e-16
+   iram recursive=False   k=0 E=-4.61881480-1.66013519j dist=2.4e-14 resid=1.7e-14
+   iram recursive=False   k=1 E=-4.61881480+1.66013519j dist=4.7e-14 resid=1.6e-14
+   iram recursive=False   k=2 E=-4.38813115+0.92991091j dist=3.5e-05 resid=2.2e-04
+   iram recursive=False   k=3 E=-4.38804184-0.92996538j dist=7.8e-05 resid=3.5e-04
+   iram recursive=False   matvecs=138 time=0.9s max|<i|j>|=1.59e-01
+

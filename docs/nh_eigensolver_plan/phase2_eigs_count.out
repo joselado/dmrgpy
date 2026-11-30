@@ -1,0 +1,5 @@
+pt          scipy eigs products: [225, 214, 226]
+asym        scipy eigs products: [743, 673, 677]
+hn tr=0.5   scipy eigs products: [155, 165, 152]
+hn tr=0.2   scipy eigs products: [262, 244, 201]
+hn tr=0.05  scipy eigs products: [677, 743, 849]

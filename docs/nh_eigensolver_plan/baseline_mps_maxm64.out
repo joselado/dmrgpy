@@ -1,0 +1,34 @@
+== pt n=10 chain maxm=64 session maxm=64 cutoff=1e-12 exact lowest 6: [-2.566782-0.264096j -2.566782-0.j       -2.566782+0.j
+ -2.566782+0.264096j -2.279433-0.264096j -2.279433-0.264096j]
+      session maxm after the search: 64
+   nev=1 recursive=True time=27s restarts logged=21, last Ritz bounds (smallest 3): [1.28209795e-08 2.26178447e-01 2.38367914e-01]
+      k=0 E=-2.56678218+0.26409560j dist=1.3e-08 true resid=9.4e-06
+      session maxm after the search: 64
+   nev=3 recursive=True time=61s restarts logged=44, last Ritz bounds (smallest 3): [8.96637107e-09 2.41868500e-01 2.49185579e-01]
+      k=0 E=-2.56678218+0.26409560j dist=1.3e-08 true resid=9.4e-06
+      k=1 E=-2.56678218-0.26409561j dist=1.2e-08 true resid=2.8e-01
+      k=2 E=-2.56678217-0.00000000j dist=6.5e-11 true resid=8.8e-06
+      max|<i|j>| = 1.07e-12
+      session maxm after the search: 64
+   nev=3 recursive=False time=15s restarts logged=13, last Ritz bounds (smallest 3): [5.74043459e-10 9.40911154e-10 1.51851455e-08]
+      k=0 E=-2.56678217+0.26409560j dist=5.0e-10 true resid=6.8e-06
+      k=1 E=-2.56678217+0.00000000j dist=1.2e-10 true resid=9.1e-06
+      k=2 E=-2.56678217-0.26409560j dist=5.6e-10 true resid=7.3e-06
+      max|<i|j>| = 4.74e-01
+== asym n=10 chain maxm=64 session maxm=64 cutoff=1e-12 exact lowest 6: [-3.764129-1.392809j -3.764129+1.392809j -3.521326-0.j
+ -3.498023+0.j       -3.490564-0.483666j -3.490564-0.483666j]
+      session maxm after the search: 64
+   nev=1 recursive=True time=14s restarts logged=17, last Ritz bounds (smallest 3): [3.42634983e-09 1.97105075e-01 4.65068505e-01]
+      k=0 E=-3.76412852-1.39280906j dist=8.4e-08 true resid=1.2e-05
+      session maxm after the search: 64
+   nev=3 recursive=True time=75s restarts logged=69, last Ritz bounds (smallest 3): [7.82227592e-08]
+      k=0 E=-3.76412852-1.39280906j dist=8.4e-08 true resid=1.2e-05
+      k=1 E=-3.76412860+1.39280940j dist=2.6e-07 true resid=5.9e-01
+      k=2 E=-3.48762383+0.84639765j dist=2.4e-08 true resid=1.7e-05
+      max|<i|j>| = 4.91e-11
+      session maxm after the search: 64
+   nev=3 recursive=False time=39s restarts logged=41, last Ritz bounds (smallest 3): [7.15754841e-19 7.40304009e-17 2.42291323e-07]
+      k=0 E=-3.76412854-1.39280916j dist=1.5e-08 true resid=1.1e-05
+      k=1 E=-3.76412854+1.39280914j dist=3.8e-10 true resid=1.6e-05
+      k=2 E=-3.49144687+0.48413674j dist=1.0e-03 true resid=2.1e-03
+      max|<i|j>| = 2.06e-01

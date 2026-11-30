@@ -1,0 +1,20 @@
+== pt: min Re spectrum -2.56678, min of the numerical range -3.01334, lowest 4 [-2.5668-0.2641j -2.5668-0.j     -2.5668+0.j     -2.5668+0.2641j]
+  seed 0: products 321, iterations 49, converged True, found 4 of 4, iterations with a Ritz value below the spectrum 16 (last at 35), deepest -0.0007, max res 7.3e-09, 0 warnings, 1s
+  seed 1: products 321, iterations 50, converged True, found 4 of 4, iterations with a Ritz value below the spectrum 19 (last at 32), deepest -0.0009, max res 8.1e-09, 0 warnings, 1s
+  seed 2: products 318, iterations 49, converged True, found 4 of 4, iterations with a Ritz value below the spectrum 22 (last at 33), deepest -0.0027, max res 9.1e-09, 0 warnings, 1s
+== asym: min Re spectrum -3.76413, min of the numerical range -5.38005, lowest 4 [-3.7641-1.3928j -3.7641+1.3928j -3.5213-0.j     -3.498 +0.j    ]
+  seed 0: products 786, iterations 140, converged True, found 4 of 4, iterations with a Ritz value below the spectrum 22 (last at 38), deepest -0.0926, max res 8.6e-09, 0 warnings, 4s
+  seed 1: products 779, iterations 138, converged True, found 4 of 4, iterations with a Ritz value below the spectrum 25 (last at 38), deepest -0.0763, max res 8.7e-09, 0 warnings, 3s
+  seed 2: products 827, iterations 148, converged True, found 4 of 4, iterations with a Ritz value below the spectrum 25 (last at 42), deepest -0.0745, max res 7.6e-09, 0 warnings, 3s
+== hn tr=0.5: min Re spectrum -4.82427, min of the numerical range -5.08078, lowest 4 [-4.8243+0.j -4.5355-0.j -4.5355+0.j -4.3629+0.j]
+  seed 0: products 277, iterations 44, converged True, found 4 of 4, iterations with a Ritz value below the spectrum 15 (last at 21), deepest -0.0427, max res 6.3e-09, 0 warnings, 1s
+  seed 1: products 266, iterations 42, converged True, found 4 of 4, iterations with a Ritz value below the spectrum 5 (last at 11), deepest -0.0106, max res 8.3e-09, 0 warnings, 1s
+  seed 2: products 272, iterations 43, converged True, found 4 of 4, iterations with a Ritz value below the spectrum 3 (last at 14), deepest -0.0007, max res 8.5e-09, 0 warnings, 1s
+== hn tr=0.2: min Re spectrum -3.27770, min of the numerical range -4.18492, lowest 4 [-3.2777-0.j -3.0613-0.j -3.0613+0.j -2.9753-0.j]
+  seed 0: products 439, iterations 71, converged True, found 3 of 4, iterations with a Ritz value below the spectrum 27 (last at 48), deepest -0.4591, max res 9.0e-09, 0 warnings, 2s
+  seed 1: products 441, iterations 70, converged True, found 4 of 4, iterations with a Ritz value below the spectrum 39 (last at 48), deepest -0.4198, max res 8.2e-09, 0 warnings, 2s
+  seed 2: products 438, iterations 69, converged True, found 4 of 4, iterations with a Ritz value below the spectrum 21 (last at 39), deepest -0.3191, max res 5.0e-09, 0 warnings, 2s
+== hn tr=0.05: min Re spectrum -1.98018, min of the numerical range -3.73865, lowest 4 [-1.9802-0.j -1.8384-0.j -1.823 +0.j -1.823 +0.j]
+  seed 0: products 2117, iterations 333, converged True, found 1 of 4, iterations with a Ritz value below the spectrum 231 (last at 330), deepest -1.1206, max res 4.5e-09, 0 warnings, 8s
+  seed 1: products 2219, iterations 355, converged True, found 1 of 4, iterations with a Ritz value below the spectrum 255 (last at 351), deepest -1.1724, max res 7.7e-09, 0 warnings, 8s
+  seed 2: products 2579, iterations 415, converged True, found 1 of 4, iterations with a Ritz value below the spectrum 313 (last at 409), deepest -1.0872, max res 9.5e-09, 0 warnings, 10s
