@@ -1,11 +1,11 @@
 maxm 20 cutoff 1e-12 lowest [-3.76412854-1.39280914j -3.76412854+1.39280914j -3.52132554-0.j
  -3.49802275-0.j        ]
- seed 0 pairs 2 time 289 s products 824 + 670 groups [[0], [1]] max |L'^dag R - 1| in groups 4.6e-16 warnings []
-  E (-3.764128539+1.39280914j) cert 2.8e-05 (r 1.9e-05 l 2.8e-05) kappa 4.752 exact 4.752 dist bi 2.2e-09 (0.0 cert) one-sided 2.0e-05
+ seed 0 pairs 2 time 312 s products 824 + 670 groups [[1], [0]] max |L'^dag R - 1| in groups 4.6e-16 warnings []
   E (-3.764128538-1.392809138j) cert 2.7e-05 (r 2.7e-05 l 2.4e-05) kappa 4.752 exact 4.752 dist bi 3.7e-09 (0.0 cert) one-sided 3.6e-05
- seed 1 pairs 2 time 239 s products 610 + 674 groups [[1], [0]] max |L'^dag R - 1| in groups 3.3e-16 warnings []
+  E (-3.764128539+1.39280914j) cert 2.8e-05 (r 1.9e-05 l 2.8e-05) kappa 4.752 exact 4.752 dist bi 2.2e-09 (0.0 cert) one-sided 2.0e-05
+ seed 1 pairs 2 time 306 s products 610 + 674 groups [[1], [0]] max |L'^dag R - 1| in groups 3.3e-16 warnings []
   E (-3.764128539-1.392809135j) cert 3.1e-05 (r 3.1e-05 l 2.8e-05) kappa 4.752 exact 4.752 dist bi 6.5e-09 (0.0 cert) one-sided 4.4e-05
   E (-3.764128535+1.392809142j) cert 3.0e-05 (r 2.6e-05 l 3.0e-05) kappa 4.752 exact 4.752 dist bi 2.9e-09 (0.0 cert) one-sided 3.7e-05
- seed 2 pairs 2 time 359 s products 1188 + 672 groups [[0], [1]] max |L'^dag R - 1| in groups 3.1e-16 warnings []
-  E (-3.764128538+1.392809141j) cert 2.9e-05 (r 2.3e-05 l 2.9e-05) kappa 4.752 exact 4.752 dist bi 4.9e-10 (0.0 cert) one-sided 2.1e-05
+ seed 2 pairs 2 time 367 s products 1188 + 672 groups [[1], [0]] max |L'^dag R - 1| in groups 3.1e-16 warnings []
   E (-3.764128535-1.392809136j) cert 3.0e-05 (r 3.0e-05 l 2.4e-05) kappa 4.752 exact 4.752 dist bi 6.2e-09 (0.0 cert) one-sided 4.8e-05
+  E (-3.764128538+1.392809141j) cert 2.9e-05 (r 2.3e-05 l 2.9e-05) kappa 4.752 exact 4.752 dist bi 4.9e-10 (0.0 cert) one-sided 2.1e-05

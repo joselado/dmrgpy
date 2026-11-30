@@ -690,15 +690,13 @@ The gate, as measured (`phase4_gate_ed.out`, `phase4_gate_mps_maxm64.out`,
   to 3.1e-5 (bound 1e-3), kappa is the dense 4.752 at both, $L'^\dagger
   R$ is the identity to 6e-16, and the biorthogonal energy is 5e-10 to
   6.5e-9 from the level, against 1.4e-6 to 8.4e-5 for the one-sided one.
-  Each run of three seeds takes 133 to 168 s at `maxm=64` and 239 to 359 s
-  at `maxm=20`, both sides together.
+  A run takes 138 to 182 s at `maxm=64` and 306 to 367 s at `maxm=20`,
+  both sides together.
 
 A Fable agent read the code, the tests and the logs. It found no path that
 returns a wrong energy, kappa or certificate for the returned states, and
-these faults. All were repaired, and the ED gate was rerun after the
-repairs with the same energies; the MPS gate ran before them, on groups of
-one level only, a path the repairs change only in the order of the output
-and in the new keys of `info`. The groups
+these faults. All were repaired, and both gates were rerun after the
+repairs with the same energies and certificates. The groups
 started from the tie window of the returned values, which is 1e-13 when they
 share a real part, so the copies of a level were joined only through a kappa
 that the noise of their pairing set: a test passed by this accident. They
