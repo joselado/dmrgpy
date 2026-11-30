@@ -31,8 +31,9 @@ budget and its warning.
 The tolerance is a backward error: a pair below it is an eigenpair of
 H+E with ||E|| = r. The error of the value is up to kappa*r, kappa the
 condition number of the level, 1e5 to 1e7 on that chain, where pairs at
-r = 2e-8 to 4e-8 were up to 3e-5 from the level. kappa needs the left states of
-Phase 4.
+r = 2e-8 to 4e-8 were up to 3e-5 from the level. block_davidson_pairs,
+at the end of this module, gives the left states of Phase 4 and kappa*r
+with each pair.
 """
 import warnings
 import numpy as np
@@ -174,7 +175,7 @@ def _tie_grow(theta, o, res, nwant, cap, nlook, rscale, e_id):
 
 
 def block_davidson(self, H, nwant, mmax=60, tol=1e-8, maxmv=None, seed=0,
-        mode=None, verbose=0):
+        mode=None, verbose=0, targets=None, target_residuals=None):
     """The nwant eigenpairs of smallest real part of H (ties by the
     imaginary part, inside NH-DMRG's Ritz tie window), by a block Davidson
     method with measured matrices (module docstring).
@@ -201,10 +202,21 @@ def block_davidson(self, H, nwant, mmax=60, tol=1e-8, maxmv=None, seed=0,
     return more than nwant pairs, and it does return all the copies of a
     level it found.
 
+    - targets, target_residuals: the left run of Phase 4. The wanted
+      pairs are then the Ritz values nearest the targets, one per target
+      and each used once, grown over further values as close to a target
+      as the sum of the two absolute residuals (_target_order); nwant is
+      len(targets). target_residuals are absolute, default 0.
+
     Returns (theta, vectors, residuals, info): the Ritz values, the
     normalized vectors, the relative residuals and a dict with the number
     of products `nmv`, of iterations `iterations` and `converged`."""
     if mode is None: mode = arnolditk.arnoldimode
+    if targets is not None:
+        targets = np.asarray(targets, dtype=complex)
+        nwant = len(targets)
+        target_residuals = (np.zeros(nwant) if target_residuals is None
+                else np.asarray(target_residuals, dtype=float))
     if mode != "ED":
         raise NotImplementedError("block_davidson: ED vectors only; MPS "
                 "go to block_davidson_mps")
@@ -238,7 +250,8 @@ def block_davidson(self, H, nwant, mmax=60, tol=1e-8, maxmv=None, seed=0,
     while True:
         it += 1
         theta, C = basis.ritz()
-        o = _order(theta)
+        if targets is None: o = _order(theta)
+        else: o = _target_order(theta, targets, None, None, cap, rscale, e_id)[0]
         # the residuals of the leading Ritz pairs, formed explicitly
         nlook = min(len(o), cap + 2)
         X, HX, R, res = {}, {}, {}, np.full(len(theta), np.inf)
@@ -248,7 +261,11 @@ def block_davidson(self, H, nwant, mmax=60, tol=1e-8, maxmv=None, seed=0,
             R[k] = HX[k] - theta[k] * X[k]
             res[k] = rel(theta[k], np.sqrt(abs(R[k].dot(R[k]))))
         # the wanted set, grown over a tie at its edge
-        nw, cut = _tie_grow(theta, o, res, nwant, cap, nlook, rscale, e_id)
+        if targets is None:
+            nw, cut = _tie_grow(theta, o, res, nwant, cap, nlook, rscale, e_id)
+        else:
+            nw, cut = _target_order(theta, targets, res, target_residuals,
+                    cap, rscale, e_id)[1:]
         b = nw + 2
         want = list(o[:nw])
         if verbose > 0:
@@ -311,6 +328,173 @@ def block_davidson(self, H, nwant, mmax=60, tol=1e-8, maxmv=None, seed=0,
             v, ratio = basis.orthogonalize(_random_vector(self, rng, mode))
             if ratio > REJECT: basis.add(v)
             else: stalled = True
+
+
+# ---------------------------------------------------------------------------
+# Phase 4 of docs/nh_eigensolver_plan.md: the left states.
+
+KAPPA_MAX = 1e12 # a group whose rotated left states have a larger norm raises
+# block_davidson_pairs warns when a pair whose states were recombined (a
+# group of several right or several left states) has a certificate above
+# this times the tolerance; a Fable read of 2026-11-30, standing in for the
+# author, picked this over a warning on every certificate above it, which
+# fired on correct pairs (an untouched pair at kappa 1.2e3 reached 30 to 50
+# times tol with the better energy, phase4_variants_ed.out)
+PAIR_WARN = 10.
+
+
+def _target_order(theta, targets, res, tres, cap, rscale, e_id):
+    """(o, nw, cut) of a run that looks for the Ritz values nearest given
+    targets (the left run of Phase 4, targets the conjugates of the right
+    levels). o[:len(targets)] takes one Ritz value per target, each value
+    used once (an assignment of least summed distance), in the order of the
+    targets; the rest follows by the distance to the nearest target. The
+    wanted set grows over the next values that are as close to a target as
+    the sum of the two absolute residuals, or the Ritz tie window, up to
+    cap, as _tie_grow grows over a tie. res is relative (as rel()), tres
+    the absolute residuals of the targets; a value with no residual yet
+    (inf) stops the growth, so cut is True only when a value whose
+    residual was formed would have grown the set past cap."""
+    from scipy.optimize import linear_sum_assignment
+    theta = np.asarray(theta)
+    targets = np.asarray(targets)
+    nt = len(targets)
+    D = np.abs(targets[:, None] - theta[None, :])
+    ti, ki = linear_sum_assignment(D)
+    first = [int(k) for _, k in sorted(zip(ti, ki))]
+    rest = [k for k in np.argsort(D.min(axis=0), kind="stable")
+            if k not in first]
+    o = np.array(first + rest, dtype=int)
+    if res is None: return o, min(nt, len(o)), False
+    win = _tie_window(theta)
+    nw = min(nt, len(o))
+    def near(k):
+        if not np.isfinite(res[k]): return False
+        t = int(np.argmin(D[:, k]))
+        ra = res[k] * (rscale + abs(theta[k] - e_id))
+        return D[t, k] <= max(win, tres[t] + ra)
+    while nw < min(cap, len(o)) and near(o[nw]): nw += 1
+    cut = nw == cap and len(o) > cap and near(o[cap])
+    return o, nw, cut
+
+
+def _biorthogonal_coefficients(M, G):
+    """X such that L' = L X has L'^dag R = 1 with the least norm, L' in
+    the span of L: X = G^+ M (M^dag G^+ M)^-1, with M = L^dag R and
+    G = L^dag L. For one left state per right state and an invertible M
+    this is M^-dag; for one right state it is the projection of r on the
+    span of L, as algebra._left_in_eigenspace takes it. Raises when the
+    group has fewer left than right states, or when M^dag G^+ M is
+    singular."""
+    m, n = M.shape
+    if m < n:
+        raise ValueError("pair_left_right: a group has %d left and %d right "
+                "states, so its left states cannot be biorthogonal" % (m, n))
+    w, U = np.linalg.eigh((G + G.conj().T) / 2)
+    keep = w > GRAM_FLOOR * w.max()
+    Gp = (U[:, keep] / w[keep]) @ U[:, keep].conj().T
+    W = M.conj().T @ Gp @ M
+    s = np.linalg.svd(W, compute_uv=False)
+    if not s[-1] > 0. or s[-1] < KAPPA_MAX**-2 * max(1., s[0]):
+        raise ValueError("pair_left_right: the left states of a group are "
+                "(near) orthogonal to its right states, smallest singular "
+                "value of M^dag G^+ M %.1e" % s[-1])
+    return Gp @ M @ np.linalg.inv(W)
+
+
+def pair_left_right(er, ra, el, rl, M, G, win=None):
+    """The pairing of right and left states of Phase 4 of
+    docs/nh_eigensolver_plan.md, the author's choice 6 of 2026-11-30, as a
+    pure function of numbers.
+
+    - er, ra: the n right values and their absolute residuals.
+    - el, rl: the m >= n left values (eigenvalues of H^dagger, near the
+      conjugates of er) and their absolute residuals.
+    - M = L^dag R (m x n) and G = L^dag L (m x m), measured on unit
+      vectors.
+    - win: the Ritz tie window, default that of the values er.
+
+    Each right state takes the nearest conjugate left value, each left
+    state used once (linear_sum_assignment on |er_i - conj(el_j)|). The
+    groups start as the levels closer than the larger of the tie window
+    and the sum of their two right residuals, and every left state that
+    was not assigned joins the group of its nearest right level when it is
+    as close as the larger of the tie window, the sum of the two residuals
+    and kappa*r of that level. Such an extra left state is meant to be a
+    copy of the level; one of another level enters the rotation with its
+    overlap, which raises the left residual and lowers kappa, and the
+    final measurement shows it. Inside a
+    group the left states are rotated by _biorthogonal_coefficients. kappa
+    of a pair is the norm of its rotated left state, 1/|<l|r>| of the unit
+    pair for a group of one, and groups whose levels are closer than
+    kappa*r of either are joined, r the larger of the two residuals of the
+    pair; this repeats until the groups stop changing.
+
+    Returns (groups, X, kappa, assigned): groups a list of (rights, lefts)
+    index lists, X[g] the coefficients of the rotated left states of group
+    g on its lefts (len(lefts) x len(rights)), kappa per right state, and
+    the left index assigned to each right state."""
+    from scipy.optimize import linear_sum_assignment
+    er, el = np.asarray(er, dtype=complex), np.asarray(el, dtype=complex)
+    ra, rl = np.asarray(ra, dtype=float), np.asarray(rl, dtype=float)
+    n, m = len(er), len(el)
+    if m < n:
+        raise ValueError("pair_left_right: %d left values for %d right "
+                "values" % (m, n))
+    if win is None: win = _tie_window(er)
+    D = np.abs(er[:, None] - np.conjugate(el)[None, :])
+    ri, lj = linear_sum_assignment(D)
+    assigned = np.empty(n, dtype=int)
+    assigned[ri] = lj
+    extras = [j for j in range(m) if j not in set(lj.tolist())]
+    # union-find over the right states
+    parent = list(range(n))
+    def find(i):
+        while parent[i] != i:
+            parent[i] = parent[parent[i]]
+            i = parent[i]
+        return i
+    def union(i, k):
+        a, b = find(i), find(k)
+        if a != b: parent[max(a, b)] = min(a, b)
+    rad = np.full(n, 0.) # kappa*r, absolute, 0 before the first rotation
+    for _ in range(n + 1):
+        for i in range(n):
+            for k in range(i + 1, n):
+                if abs(er[i] - er[k]) <= max(win, ra[i] + ra[k], rad[i],
+                        rad[k]):
+                    union(i, k)
+        roots = sorted(set(find(i) for i in range(n)))
+        groups = []
+        for g in roots:
+            rights = [i for i in range(n) if find(i) == g]
+            groups.append((rights, [int(assigned[i]) for i in rights]))
+        for j in extras: # joined to the group of the nearest right level
+            i = int(np.argmin(D[:, j]))
+            if D[i, j] <= max(win, ra[i] + rl[j], rad[i]):
+                for rights, lefts in groups:
+                    if i in rights: lefts.append(j)
+        X, kappa = [], np.empty(n)
+        for rights, lefts in groups:
+            Mg = M[np.ix_(lefts, rights)]
+            Gg = G[np.ix_(lefts, lefts)]
+            Xg = _biorthogonal_coefficients(Mg, Gg)
+            X.append(Xg)
+            for a, i in enumerate(rights):
+                kappa[i] = np.sqrt(abs(np.vdot(Xg[:, a], Gg @ Xg[:, a])))
+        if np.any(kappa > KAPPA_MAX):
+            raise ValueError("pair_left_right: kappa %.1e above %.0e"
+                    % (kappa.max(), KAPPA_MAX))
+        newrad = kappa * np.maximum(ra, rl[assigned])
+        before = [find(i) for i in range(n)]
+        for i in range(n):
+            for k in range(i + 1, n):
+                if abs(er[i] - er[k]) <= max(win, ra[i] + ra[k], newrad[i],
+                        newrad[k]):
+                    union(i, k)
+        rad = newrad
+        if [find(i) for i in range(n)] == before: break
+    return groups, X, kappa, assigned
 
 
 # ---------------------------------------------------------------------------
@@ -444,7 +628,8 @@ def _match_record(records, e, ra, win, used):
 
 
 def block_davidson_mps(self, H, nwant, mmax=40, tol=None, maxmv=None,
-        seed=0, direction="product", hz_maxm=None, verbose=0):
+        seed=0, direction="product", hz_maxm=None, verbose=0, targets=None,
+        target_residuals=None):
     """block_davidson on MPS ("python", v3 outside a conserved sector), as
     Phase 3 of docs/nh_eigensolver_plan.md describes it. Not wired into
     get_excited_states: that is the first of the author's choices of the
@@ -457,6 +642,8 @@ def block_davidson_mps(self, H, nwant, mmax=40, tol=None, maxmv=None,
       "product" (H applied to the compressed Ritz vector, one product) or
       "sum" (sum_i c_i (HZ_i - theta Z_i), no product, 2*len(Z) terms).
     - hz_maxm: the bond dimension of the stored products, None for no cap.
+    - targets, target_residuals: the left run of Phase 4, as in
+      block_davidson.
 
     The stop has two steps. When the residual of every wanted pair read
     from the matrices is below max(tol, MPS_TRIGGER_MIN), or when these
@@ -489,6 +676,11 @@ def block_davidson_mps(self, H, nwant, mmax=40, tol=None, maxmv=None,
     if direction not in ("product", "sum"):
         raise ValueError("block_davidson_mps: direction must be \"product\" "
                 "or \"sum\", not %r" % (direction,))
+    if targets is not None:
+        targets = np.asarray(targets, dtype=complex)
+        nwant = len(targets)
+        target_residuals = (np.zeros(nwant) if target_residuals is None
+                else np.asarray(target_residuals, dtype=float))
     if nwant < 1: raise ValueError("block_davidson_mps: nwant must be >= 1")
     if mmax < 3 * (nwant + 2):
         raise ValueError("block_davidson_mps: mmax=%d is below "
@@ -543,12 +735,17 @@ def block_davidson_mps(self, H, nwant, mmax=40, tol=None, maxmv=None,
     while True:
         it += 1
         theta, C = basis.ritz()
-        o = _order(theta)
+        if targets is None: o = _order(theta)
+        else: o = _target_order(theta, targets, None, None, cap, rscale, e_id)[0]
         nlook = min(len(o), cap + 2)
         rho = np.full(len(theta), np.inf)
         for k in o[:nlook]:
             rho[k] = rel(theta[k], basis.matrix_residual(theta[k], C[:, k]))
-        nw, cut = _tie_grow(theta, o, rho, nwant, cap, nlook, rscale, e_id)
+        if targets is None:
+            nw, cut = _tie_grow(theta, o, rho, nwant, cap, nlook, rscale, e_id)
+        else:
+            nw, cut = _target_order(theta, targets, rho, target_residuals,
+                    cap, rscale, e_id)[1:]
         b = nw + 2
         want = list(o[:nw])
         spent = basis.nmv >= maxmv
@@ -666,3 +863,183 @@ def block_davidson_mps(self, H, nwant, mmax=40, tol=None, maxmv=None,
             v, ratio = basis.orthogonalize(_seeded_mps(self, rng, m0))
             if ratio > MPS_REJECT: basis.add(v)
             else: stalled = True # measured and returned at the next iteration
+
+
+# ---------------------------------------------------------------------------
+# Phase 4 of docs/nh_eigensolver_plan.md: the biorthogonal pairs.
+
+def block_davidson_pairs(self, H, nwant, mps=None, **kwargs):
+    """The nwant levels of smallest real part of H as biorthogonal pairs,
+    Phase 4 of docs/nh_eigensolver_plan.md. Not wired into
+    get_excited_states (the author's choices 1 and 4 of the plan).
+
+    The right states come from block_davidson (ED vectors) or
+    block_davidson_mps (mps=True; default: MPS unless the chain is pinned
+    to ED or arnolditk.arnoldimode is "ED"), with kwargs passed on. The
+    solver is then run on H^dagger with the conjugates of the right levels
+    as targets (_target_order), so that a tied set cut by nwant gets the
+    left states of its own members. pair_left_right pairs the two sides
+    (the author's choice 6 of 2026-11-30) and rotates the left states of
+    every group so that L'^dag R = 1; inside a group of more than one
+    level both sides are then rotated by the two-sided Rayleigh-Ritz, the
+    eigenvectors of L'^dag H R (the author's pick of 2026-11-30, measured
+    in docs/nh_eigensolver_plan/phase4_variants_ed.out). Every reported
+    number is measured on the final states: the energy is the biorthogonal
+    value <l|H|r> with <l|r> = 1, and both residuals are taken at it
+    (untruncated on MPS).
+
+    Returns (energies, rights, lefts, info), in eigen_order of the
+    energies, with real parts tied inside the largest absolute
+    certificate. The rights are of unit norm and
+    <l|r> = 1 for each pair; a right state of a group of more than one
+    level is a combination of the right states of the group (compressed on
+    MPS). info holds
+    - `residuals`: the certificate of each pair, the larger of the right
+      and the left residual at the biorthogonal energy, each per unit norm
+      of its state and relative to c + |E - e_id| (nhdmrg()'s scale), with
+      `right_residuals` and `left_residuals` apart; `tol` the tolerance of
+      the two runs and `converged` per pair, the certificate at or below
+      it. Each run converges its residual at its own Rayleigh quotient,
+      and the certificate takes both at the biorthogonal energy, about
+      kappa*r away, so the certificate of a pair left as the runs gave it
+      can reach roughly kappa times tol while its biorthogonal energy is
+      the better one (1.7 tol at kappa 16, 30 to 50 tol at kappa 1.2e3);
+      no warning reads that. The two-sided step of a group can raise a
+      right residual far above what the right run gave (to 2e-2 on the
+      Hatano-Nelson chain at t_r/t_l = 0.05 and tol 1e-6, where the
+      biorthogonal energies were still closer to the levels than the
+      one-sided ones): a pair whose states were recombined warns when its
+      certificate is above PAIR_WARN times tol;
+    - `kappa`: ||l|| ||r|| / |<l|r>| of the final pair, and `kappa_r`,
+      kappa times the certificate, relative as the certificate: times
+      c + |E - e_id| it is the error the value can carry (the residual is
+      a backward error); no warning reads it (the author's pick of
+      2026-11-30);
+    - `one_sided`: the Rayleigh quotients of the right run, `left_values`
+      the values of the left run, `groups` the (rights, lefts) index lists
+      of the pairing, `biorthogonality` the measured matrix L'^dag R;
+    - `right_info` and `left_info`, the info of the two runs."""
+    from . import algebra
+    if mps is None:
+        pinned = getattr(self, "mode", None) == "ED"
+        mps = not pinned and arnolditk.arnoldimode != "ED"
+    Hd = H.get_dagger()
+    rscale, e_id = _scale(H)
+    if mps:
+        from ..mpsalgebra import residual_norm_untruncated
+        solve = lambda Op, n, **kw: block_davidson_mps(self, Op, n, **kw)
+        def residual(Op, x, e):
+            return residual_norm_untruncated(self, Op, x, x * e)
+        def braket(l, Op, r): return complex(l.aMb(Op, r))
+    else:
+        mo = {}
+        def apply(Op, x):
+            key = id(Op)
+            if key not in mo: mo[key] = self.toMPO(Op, mode="ED")
+            return mo[key] * x
+        solve = lambda Op, n, **kw: block_davidson(self, Op, n, mode="ED", **kw)
+        def residual(Op, x, e):
+            v = apply(Op, x) - e * x
+            return np.sqrt(abs(v.dot(v)))
+        def braket(l, Op, r): return complex(l.dot(apply(Op, r)))
+    def absres(rrel, e, eid): return rrel * (rscale + abs(e - eid))
+    es, R, rs, info_r = solve(H, nwant, **kwargs)
+    ra = np.array([absres(r, e, e_id) for r, e in zip(rs, es)])
+    el, L, rls, info_l = solve(Hd, len(es), targets=np.conjugate(es),
+            target_residuals=ra, **kwargs)
+    rl = np.array([absres(r, e, np.conjugate(e_id)) for r, e in zip(rls, el)])
+    M = np.array([[l.dot(r) for r in R] for l in L])
+    G = np.array([[a.dot(b) for b in L] for a in L])
+    groups, X, kappa0, assigned = pair_left_right(es, ra, el, rl, M, G)
+    n = len(es)
+    def lincomb(vs, c):
+        if len(vs) == 1: return vs[0] * c[0] # no compression of a single state
+        return _combine(self, vs, c)
+    # the two-sided Rayleigh-Ritz inside each group (the author's pick of
+    # 2026-11-30, after phase4_variants_ed.out): with the left states
+    # L~ = L X of the pairing, the pencil (X^dag L^dag H R, X^dag L^dag R)
+    # is solved, both matrices measured on the uncompressed L and R, and
+    # both sides are rotated by its right and left eigenvectors, R y and
+    # L (X z), so that each left state is one compressed sum of the
+    # original ones. On ED X^dag L^dag R is the identity; on MPS L~ would
+    # be a compressed sum, and the identity would hold only to the
+    # truncation. Rotating the left states alone to L'^dag R = 1 mixed the
+    # left states of distinct levels on the Hatano-Nelson chain at
+    # t_r/t_l = 0.05 and raised their residuals from 1e-6 to 1e-2.
+    import scipy.linalg as sla
+    from scipy.optimize import linear_sum_assignment
+    rights, lefts = [None] * n, [None] * n
+    for (ri, lidx), Xg in zip(groups, X):
+        Lg = [L[j] for j in lidx]
+        if len(ri) == 1:
+            rights[ri[0]], lefts[ri[0]] = R[ri[0]], lincomb(Lg, Xg[:, 0])
+            continue
+        Rg = [R[i] for i in ri]
+        Traw = np.array([[braket(l, H, r) for r in Rg] for l in Lg])
+        Tt = Xg.conj().T @ Traw
+        Mt = Xg.conj().T @ M[np.ix_(lidx, ri)]
+        theta, YR = sla.eig(Tt, Mt)
+        # the left eigenvectors as Z = (Mt YR)^-dag, so that Z^dag Mt YR = 1:
+        # Z^dag Tt = diag(theta) Z^dag Mt follows from Tt YR = Mt YR
+        # diag(theta), and unlike the left vectors of eig they stay
+        # biorthogonal inside a repeated eigenvalue (0.086 off the diagonal
+        # of L^dag R on a degenerate level of the non-reciprocal chain)
+        ZL = np.linalg.inv(Mt @ YR).conj().T
+        # the new pairs take the slots of the right values nearest to them
+        a, b = linear_sum_assignment(np.abs(np.asarray(es)[ri][:, None]
+                - theta[None, :]))
+        for x, y in zip(a, b):
+            r = lincomb(Rg, YR[:, y])
+            rights[ri[x]] = r * (1. / np.sqrt(abs(r.dot(r))))
+            lefts[ri[x]] = lincomb(Lg, Xg @ ZL[:, y])
+    for i in range(n): # <l|r> = 1, measured on the final (compressed) states
+        lefts[i] = lefts[i] * (1. / np.conjugate(lefts[i].dot(rights[i])))
+    energies = np.array([braket(lefts[i], H, rights[i]) for i in range(n)])
+    rres, lres, kappa = np.empty(n), np.empty(n), np.empty(n)
+    for i in range(n):
+        e = energies[i]
+        nl = np.sqrt(abs(lefts[i].dot(lefts[i])))
+        nr = np.sqrt(abs(rights[i].dot(rights[i])))
+        sc = rscale + abs(e - e_id)
+        rres[i] = residual(H, rights[i], e) / nr / sc
+        lres[i] = residual(Hd, lefts[i], np.conjugate(e)) / nl / sc
+        kappa[i] = nl * nr / abs(lefts[i].dot(rights[i]))
+    cert = np.maximum(rres, lres)
+    if mps:
+        tol = kwargs.get("tol")
+        if tol is None:
+            tol = max(MPS_TOL_MIN, MPS_CUTOFF_FACTOR * np.sqrt(self.cutoff))
+    else: tol = kwargs.get("tol", 1e-8)
+    # returned in eigen_order of the final energies, real parts tied inside
+    # the larger of the Ritz tie window and the largest absolute
+    # certificate, so that the order of a complex-conjugate pair is that of
+    # the imaginary part and not the noise of the real parts
+    cabs = cert * (rscale + np.abs(energies - e_id))
+    p = algebra.eigen_order(energies, tol=max(_tie_window(energies),
+            float(np.max(cabs))))
+    mixed = np.zeros(n, dtype=bool) # the states of the pair were recombined
+    for ri, lidx in groups:
+        if len(ri) > 1 or len(lidx) > 1: mixed[ri] = True
+    bad = np.flatnonzero(mixed & (cert > PAIR_WARN * tol))
+    if len(bad):
+        j = bad[int(np.argmax(cert[bad]))]
+        warnings.warn("block_davidson_pairs: %d pairs recombined inside a "
+                "kappa*r group by the two-sided Rayleigh-Ritz have a "
+                "certificate above %g times the tolerance %.1e (largest "
+                "%.1e, kappa*r %.1e, at E = %s): the pairs of an "
+                "ill-conditioned group are mixed, and their values carry "
+                "errors up to kappa*r" % (len(bad), PAIR_WARN, tol, cert[j],
+                kappa[j] * cert[j], np.round(energies[j], 8)),
+                RuntimeWarning, stacklevel=2)
+    inv = np.empty(n, dtype=int)
+    inv[p] = np.arange(n)
+    rights, lefts = [rights[i] for i in p], [lefts[i] for i in p]
+    B = np.array([[l.dot(r) for r in rights] for l in lefts])
+    groups = [([int(inv[i]) for i in ri], lidx) for ri, lidx in groups]
+    info = {"residuals": cert[p], "right_residuals": rres[p],
+            "left_residuals": lres[p], "kappa": kappa[p],
+            "kappa_r": (kappa * cert)[p], "one_sided": np.asarray(es)[p],
+            "left_values": np.asarray(el), "groups": groups,
+            "biorthogonality": B, "right_info": info_r, "left_info": info_l,
+            "tol": tol, "converged": cert[p] <= tol}
+    return energies[p], rights, lefts, info

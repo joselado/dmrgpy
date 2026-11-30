@@ -1,0 +1,42 @@
+== non-reciprocal tol 1e-08
+lowest levels [-3.76412854-1.39280914j -3.76412854+1.39280914j -3.52132554-0.j
+ -3.49802275-0.j         -3.49056381-0.48366563j -3.49056381-0.48366563j]
+ seed 0 pairs 4 time 6.4 s products 615 + 492 warnings []
+  groups [[0], [1], [2], [3]] max |L'^dag R - 1| in groups 2.5e-16
+  E (-3.76412854-1.39280914j)  cert 1.0e-09 (r 1.0e-09 l 3.3e-10)  kappa 4.75 exact 4.75  kappa*r(abs) 2.9e-08  dist bi 2.2e-14 one-sided 7.4e-10
+  E (-3.76412854+1.39280914j)  cert 1.7e-09 (r 1.7e-09 l 1.4e-09)  kappa 4.75 exact 4.75  kappa*r(abs) 5.0e-08  dist bi 8.4e-15 one-sided 2.6e-09
+  E (-3.52132554+0j)  cert 8.9e-09 (r 8.9e-09 l 4.8e-09)  kappa 3.77 exact 3.77  kappa*r(abs) 1.9e-07  dist bi 4.2e-15 one-sided 2.3e-09
+  E (-3.49802275+0j)  cert 1.1e-08 (r 3.3e-09 l 1.1e-08)  kappa 16.4 exact 16.4  kappa*r(abs) 1.0e-06  dist bi 2.6e-14 one-sided 3.9e-09
+ seed 1 pairs 4 time 6.8 s products 615 + 535 warnings []
+  groups [[0], [1], [2], [3]] max |L'^dag R - 1| in groups 8.3e-17
+  E (-3.76412854-1.39280914j)  cert 1.2e-09 (r 8.2e-10 l 1.2e-09)  kappa 4.75 exact 4.75  kappa*r(abs) 3.4e-08  dist bi 2.2e-14 one-sided 8.8e-10
+  E (-3.76412854+1.39280914j)  cert 9.1e-10 (r 9.1e-10 l 5.8e-10)  kappa 4.75 exact 4.75  kappa*r(abs) 2.6e-08  dist bi 9.8e-15 one-sided 9.9e-10
+  E (-3.52132554-0j)  cert 8.7e-09 (r 5.6e-09 l 8.7e-09)  kappa 3.77 exact 3.77  kappa*r(abs) 1.8e-07  dist bi 1.3e-14 one-sided 3.3e-09
+  E (-3.49802275+0j)  cert 1.7e-08 (r 1.0e-08 l 1.7e-08)  kappa 16.4 exact 16.4  kappa*r(abs) 1.6e-06  dist bi 4.2e-14 one-sided 2.8e-08
+ seed 2 pairs 4 time 6.4 s products 627 + 527 warnings []
+  groups [[0], [1], [2], [3]] max |L'^dag R - 1| in groups 1.1e-16
+  E (-3.76412854-1.39280914j)  cert 1.1e-09 (r 5.9e-10 l 1.1e-09)  kappa 4.75 exact 4.75  kappa*r(abs) 3.2e-08  dist bi 2.2e-14 one-sided 7.1e-10
+  E (-3.76412854+1.39280914j)  cert 6.4e-10 (r 6.4e-10 l 6.4e-10)  kappa 4.75 exact 4.75  kappa*r(abs) 1.9e-08  dist bi 9.1e-15 one-sided 8.1e-10
+  E (-3.52132554+0j)  cert 7.8e-09 (r 6.4e-09 l 7.8e-09)  kappa 3.77 exact 3.77  kappa*r(abs) 1.7e-07  dist bi 8.4e-15 one-sided 7.8e-09
+  E (-3.49802275-0j)  cert 1.1e-08 (r 1.1e-08 l 4.7e-09)  kappa 16.4 exact 16.4  kappa*r(abs) 1.0e-06  dist bi 2.9e-14 one-sided 4.1e-08
+== Hatano-Nelson 0.05 tol 1e-06
+lowest levels [-1.98018123-0.j -1.83841288+0.j -1.82298264+0.j -1.82298264+0.j
+ -1.647993  -0.j -1.63669745-0.j]
+ seed 0 pairs 4 time 13.2 s products 953 + 1556 warnings []
+  groups [[0, 2, 1, 3]] max |L'^dag R - 1| in groups 9.0e-16
+  E (-1.98018142-4.4e-07j)  cert 4.8e-04 (r 7.4e-05 l 4.8e-04)  kappa 1.19e+06 exact 1.19e+06  kappa*r(abs) 2.3e+03  dist bi 4.7e-07 one-sided 6.5e-05
+  E (-1.82298456-1.19e-06j)  cert 6.7e-04 (r 6.7e-04 l 3.4e-05)  kappa 1.15e+06 exact 8.14e+05  kappa*r(abs) 3.0e+03  dist bi 2.3e-06 one-sided 8.1e-04
+  E (-1.83842261+0.00020447j)  cert 1.5e-03 (r 4.5e-04 l 1.5e-03)  kappa 1.09e+07 exact 1.03e+07  kappa*r(abs) 6.5e+04  dist bi 2.0e-04 one-sided 2.8e-03
+  E (-1.80822049+0.01490587j)  cert 2.1e-02 (r 2.1e-02 l 1.3e-02)  kappa 3.88e+06 exact 8.14e+05  kappa*r(abs) 3.2e+05  dist bi 2.1e-02 one-sided 1.5e-02
+ seed 1 pairs 4 time 16.6 s products 1220 + 1865 warnings []
+  groups [[0, 3, 2, 1]] max |L'^dag R - 1| in groups 1.1e-15
+  E (-1.98018167-6.9e-07j)  cert 1.2e-03 (r 3.9e-05 l 1.2e-03)  kappa 1.21e+06 exact 1.19e+06  kappa*r(abs) 5.7e+03  dist bi 8.1e-07 one-sided 3.5e-05
+  E (-1.82166491-0.00489859j)  cert 9.4e-03 (r 8.0e-03 l 9.4e-03)  kappa 3.53e+06 exact 8.14e+05  kappa*r(abs) 1.3e+05  dist bi 5.1e-03 one-sided 8.4e-03
+  E (-1.82298295+2.5e-07j)  cert 1.9e-03 (r 1.9e-03 l 9.3e-06)  kappa 9.02e+05 exact 8.14e+05  kappa*r(abs) 6.8e+03  dist bi 4.0e-07 one-sided 3.3e-03
+  E (-1.83837792+4.992e-05j)  cert 7.5e-03 (r 1.1e-04 l 7.5e-03)  kappa 8.53e+06 exact 1.03e+07  kappa*r(abs) 2.5e+05  dist bi 6.1e-05 one-sided 2.0e-03
+ seed 2 pairs 4 time 14.7 s products 1276 + 1596 warnings []
+  groups [[0, 2, 1, 3]] max |L'^dag R - 1| in groups 3.6e-15
+  E (-1.98018123+4e-08j)  cert 5.7e-04 (r 9.9e-06 l 5.7e-04)  kappa 1.2e+06 exact 1.19e+06  kappa*r(abs) 2.8e+03  dist bi 4.1e-08 one-sided 1.2e-05
+  E (-1.82435821-0.00427037j)  cert 1.6e-02 (r 1.1e-02 l 1.6e-02)  kappa 2.47e+06 exact 8.14e+05  kappa*r(abs) 1.5e+05  dist bi 4.5e-03 one-sided 1.2e-02
+  E (-1.83802125-6.35e-05j)  cert 8.0e-03 (r 4.9e-04 l 8.0e-03)  kappa 9.04e+06 exact 1.03e+07  kappa*r(abs) 2.9e+05  dist bi 4.0e-04 one-sided 7.3e-03
+  E (-1.8229882+2.49e-06j)  cert 1.5e-03 (r 1.5e-03 l 2.3e-04)  kappa 9.3e+05 exact 8.14e+05  kappa*r(abs) 5.6e+03  dist bi 6.1e-06 one-sided 4.2e-03

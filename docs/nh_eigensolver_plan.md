@@ -3,7 +3,7 @@
 This note asks which iterative eigensolver we should add for a
 non-Hermitian $H$, on ED vectors or on MPS. It says what we have, what was
 measured on 2026-11-30, which algorithm we take and in which order we build
-it. Phases 1 to 3 were done on 2026-11-30, and the rest is not implemented. The scripts and the logs of the
+it. Phases 1 to 4 were done on 2026-11-30, and the rest is not implemented. The scripts and the logs of the
 measurements are in `docs/nh_eigensolver_plan/`. An Opus agent read a first
 version with the brief to refute it, and its findings are in this text.
 
@@ -649,6 +649,81 @@ replace NH-DMRG for the ground pair.
 
 ### Phase 4: the left states
 
+Done on 2026-11-30 (`pair_left_right` and `block_davidson_pairs` in
+`src/dmrgpy/algebra/blockdavidson.py`, `tests/test_block_davidson_pairs.py`),
+not wired into `get_excited_states`, since the author's choices 1 and 4 wait
+for Phase 5. The gate below passed on MPS and on the non-reciprocal chain,
+with one clause missed by a factor 1.7, and on the Hatano-Nelson chain after
+a change of the pick that the first run asked for.
+
+The first run on the Hatano-Nelson chain at t_r/t_l = 0.05 (10 sites, ED,
+tol 1e-6) put all four levels in one kappa*r group, and the rotation of the
+left states alone to $L'^\dagger R=1$ raised their residuals from 1e-6 to
+1e-2 (`phase4_variants_ed.py` and its `.out`). The reason is that the
+overlaps $\langle l\vert r\rangle$ are 1e-7 there, below their own error
+of 1e-6, so the rotation mixes the left states of distinct levels. Three
+variants were measured on the same states. The author picked the two-sided
+Rayleigh-Ritz inside the group, the eigenvectors of the pencil
+$(L'^\dagger HR, L'^\dagger R)$, which rotates both sides: it is
+biorthogonal, and in the median over the three seeds its energies are ten
+times closer to the levels than the one-sided ones. A group of one level is
+left as the runs gave it.
+
+The gate, as measured (`phase4_gate_ed.out`, `phase4_gate_mps_maxm64.out`,
+`phase4_gate_mps_maxm20.out`):
+
+- Non-reciprocal chain, ED, tol 1e-8: the biorthogonal energies are 4e-15
+  to 4e-14 from the levels, against 7e-10 to 4e-8 for the one-sided ones,
+  kappa equals the dense value to three digits, and $L'^\dagger R$ is the
+  identity to 2.5e-16. The certificate is 1.1e-8 and 1.7e-8 on two pairs,
+  above the tolerance that the gate named. Each run converges its residual
+  at its own Rayleigh quotient, and the certificate takes both residuals at
+  the biorthogonal energy, about kappa*r away. The tests bound it at three
+  times the tolerance.
+- Hatano-Nelson chain, ED, tol 1e-6: nothing raises, and the biorthogonal
+  energy is closer to its level than the one-sided one in 11 of 12 pairs,
+  by up to 1e4 on the lowest level (4e-8 against 1e-5). The clause "within
+  kappa*r of a level" holds and says nothing, since kappa*r is 1e3 to 3e5 of
+  the scale. The certificates of the group are 5e-4 to 2e-2.
+- `"python"` MPS, non-reciprocal chain, 10 sites, two levels: at `maxm=64`
+  the certificate is 1.7e-5 to 2.8e-5 (bound 3e-5), at `maxm=20` 1.9e-5
+  to 3.1e-5 (bound 1e-3), kappa is the dense 4.752 at both, $L'^\dagger
+  R$ is the identity to 6e-16, and the biorthogonal energy is 5e-10 to
+  6.5e-9 from the level, against 1.4e-6 to 8.4e-5 for the one-sided one.
+  Each run of three seeds takes 133 to 168 s at `maxm=64` and 239 to 359 s
+  at `maxm=20`, both sides together.
+
+A Fable agent read the code, the tests and the logs. It found no path that
+returns a wrong energy, kappa or certificate for the returned states, and
+these faults. All were repaired, and the ED gate was rerun after the
+repairs with the same energies; the MPS gate ran before them, on groups of
+one level only, a path the repairs change only in the order of the output
+and in the new keys of `info`. The groups
+started from the tie window of the returned values, which is 1e-13 when they
+share a real part, so the copies of a level were joined only through a kappa
+that the noise of their pairing set: a test passed by this accident. They
+now start from the larger of the window and the sum of the two residuals.
+The two-sided step assumed $L'^\dagger R=1$, which holds on MPS only to the
+truncation: the pencil is now built from the overlaps of the uncompressed
+states, and each left state is one compressed sum. The left vectors of a
+repeated eigenvalue of the pencil were not biorthogonal (0.086 off the
+diagonal on a degenerate level), and are now taken as $(M Y)^{-\dagger}$.
+A Ritz value whose residual was never formed could grow the wanted set of
+the left run. Several test bounds were set against noise or could not fail
+on a wrong pairing, and were replaced by bounds on the measured numbers.
+
+The certificate itself is per unit norm of each state, which is the
+certificate of `nhdmrg()` divided by the norms; the code does not call
+`nhdmrg._certificate`. A pair above the tolerance had no signal of its own.
+A Fable agent, standing in for the author that night, picked a warning only
+for the pairs whose states were recombined in a group, above ten times the
+tolerance. A warning on every certificate above that would fire on a pair
+left as the runs gave it at kappa 1.2e3, whose certificate was 30 to 50
+times the tolerance with the better energy. `info["converged"]` reports
+the rest. What was not run: a group of several levels on MPS beyond the
+degenerate pair of the 6-site PT chain in the tests, and any ill-conditioned
+chain on MPS.
+
 The author's pick of 2026-11-30: each returned pair carries its residual
 r and kappa*r, kappa = 1/|<l|r>| of its normalized left and right states,
 next to `excited_residuals`, with no warning on kappa*r. The residual is
@@ -677,6 +752,43 @@ through `nhdmrg._certificate`, and its energy becomes the biorthogonal
 value. The cost is twice that of the right states. Tests use the
 non-reciprocal chain, since on a complex-symmetric $H$ a wrong left state
 passes every check.
+
+How the pick is built, written before the first run. The pairing is a pure
+function of the right and left values, their residuals and the measured
+matrices $L^\dagger R$ and $L^\dagger L$, tested on its own. The kappa of a
+pair needs its left state, so the groups are first formed by the Ritz tie
+window, the left states are rotated, kappa is read from the rotated pair,
+groups closer than kappa*r are joined, and this repeats until the groups
+stop changing. Inside a group the rotated left states are the ones of least
+norm in the span of the group's left states with $L'^\dagger R=1$, which
+for one state is the projection of `algebra._left_in_eigenspace`. The
+first run of the gate replaced this last step for groups of more than one
+level, see the results below. A group
+with fewer left than right states, or with kappa above 1e12, raises. The
+left run takes, for every target, one Ritz value, with each value used
+once, and grows over further values as close to a target as the sum of
+the two residuals, as the right run grows over a tie. Every reported number
+is measured on the final states: the residuals of both sides at the
+biorthogonal energy (untruncated on MPS), $L'^\dagger R$ and kappa.
+
+Gate, three seeds each:
+
+- ED vectors, the non-reciprocal chain at 10 sites, four levels, `tol`
+  1e-8: the certificate below the tolerance, $L'^\dagger R$ within a group
+  equal to the identity to 1e-10, kappa equal to the dense value
+  $\lVert l\rVert\lVert r\rVert/\lvert\langle l\vert r\rangle\rvert$ to 10%
+  on the levels that are not degenerate, and the biorthogonal energy at
+  most as far from the level as the one-sided energy, or below 1e-12.
+- ED vectors, the Hatano-Nelson chain with open ends at t_r/t_l = 0.05,
+  10 sites, four levels, `tol` 1e-6: nothing raises, every biorthogonal
+  energy is within kappa*r of a distinct one among the lowest levels, and
+  in the median over the pairs it is closer to the level than the
+  one-sided energy.
+- `"python"` MPS, the non-reciprocal chain at 10 sites, the two lowest
+  levels: at `maxm=64` the certificate below 3e-5 and $L'^\dagger R$
+  within a group equal to the identity to 1e-6; at `maxm=20` the
+  certificate below 1e-3. At both, the biorthogonal energy within 50 times
+  the certificate of the level and kappa equal to the dense value to 10%.
 
 ### Phase 5: the hard cases
 
