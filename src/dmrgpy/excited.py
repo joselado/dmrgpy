@@ -211,6 +211,65 @@ NH_EXCITED_TOL = 1e-6
 NH_EXCITED_CUTOFF_FACTOR = 30.
 
 
+def send_session_parameters(self):
+    """Send the chain's maxm, cutoff and sweep parameters to the session
+    (v2, v3, "python"; julia_live reads them from the chain). The session
+    holds the bond dimension every product and sum of the Arnoldi routes
+    is truncated at, and nothing else on those routes sends it: a maxm
+    raised after a cached is_hermitian() left the session at its old
+    value."""
+    if self.itensor_version in (2,3,"python"):
+        from .groundstate import _session_parameters
+        _session_parameters(self)
+
+
+# Full dimensions up to which the dimension of a conserved sector is
+# counted on the ED object: a larger space is not built for a count
+SECTOR_COUNT_MAX = 2**14
+
+
+def search_space_dimension(self):
+    """The dimension of the space an Arnoldi search of this chain moves
+    in: that of the conserved sector when one is set and the full space
+    has at most SECTOR_COUNT_MAX states (counted on the ED object),
+    otherwise that of the full Hilbert space, or None when unknown."""
+    dim = hilbert_dimension(self)
+    if dim is None or not getattr(self,"conserved_sector",None): return dim
+    if dim>SECTOR_COUNT_MAX: return dim
+    return self.get_ED_obj().sector_dimension()
+
+
+def _sector_search_operator(self,H):
+    """The operator of the diagonalization in the span of the states the
+    Arnoldi search found: H, plus on "python" in a conserved sector the
+    charge penalty lambda*sum_k (Q_k - q_k)^2 that pyitensor's variational
+    solves add (pyitensor/sector.py), with the same strength. It is
+    exactly zero in the sector. The dense SVDs of "python" leak about
+    1e-16 of amplitude into the other sectors, and a search for the
+    lowest levels amplifies it as a sweep does: with H alone, the PT chain
+    at Sz=0 returned a level of Sz=+-1, tied in real part with the
+    sector's (6 and 8 sites, ncv=40). The penalty goes into the small
+    matrix only, where it moves an out-of-sector Ritz vector up by at
+    least lambda: in the operator of the search it stretched the spectrum
+    by about lambda*L^2, and the search stopped at residuals of 1e-2 after
+    420 s on 8 sites. v3 and julia_live keep the sector in the structure
+    of their indices and need nothing."""
+    from .algebra import arnolditk
+    sector = getattr(self,"conserved_sector",None)
+    if not sector or self.itensor_version!="python" or \
+            arnolditk.arnoldimode!="DMRG":
+        return H
+    from .pyitensor.sector import terms_scale
+    lam = getattr(self._session,"sector_penalty",None)
+    if lam is None: lam = terms_scale(H.to_terms())
+    ops = self.get_sector_charge_operators()
+    out = H
+    for name,target in dict(sector).items():
+        q = ops[name]-target
+        out = out + lam*(q*q)
+    return out
+
+
 def excited_states_non_hermitian(self,n=3,recursive=False,
         maxit=40,ncv=None,nextra=6,nkry_min=None,nkry_max=None,scale=None,
      **kwargs):
@@ -231,9 +290,12 @@ def excited_states_non_hermitian(self,n=3,recursive=False,
       by rounding only, as in ARPACK, since one search starts from one
       vector.
     - ncv defaults to max(40, 2*(n+nextra)+1). ncv and n+nextra are capped
-      by the dimension of the Hilbert space, not of a conserved sector,
-      where a sector smaller than ncv raises from the random restart of
-      the search; an explicit ncv shrinks nextra to ncv-2-n. A space that
+      by the dimension of the space (search_space_dimension: a conserved
+      sector is counted up to SECTOR_COUNT_MAX states of the full space; a
+      smaller sector of a larger space raises from the random restart of
+      the search, naming ncv); an explicit ncv shrinks nextra to ncv-2-n.
+    - On "python" in a conserved sector the diagonalization in the span
+      adds the sector's charge penalty (_sector_search_operator). A space that
       cannot hold n+2 states (n+2 directions for a deflated search) raises
       ValueError, since ED is the route there. nextra is not used with
       recursive=True.
@@ -252,7 +314,7 @@ def excited_states_non_hermitian(self,n=3,recursive=False,
       nkry_max is the old name of ncv and overrides it, nkry_min has no
       counterpart and is accepted for old callers."""
     if nkry_max is not None: ncv = nkry_max
-    dim = hilbert_dimension(self)
+    dim = search_space_dimension(self)
     if recursive: # one state per search, each with nev=1 and ncv >= 3
         nev = n
         if ncv is None: ncv = 10
@@ -270,13 +332,7 @@ def excited_states_non_hermitian(self,n=3,recursive=False,
             "non-Hermitian H needs a Krylov space of %d states for n=%d, "
             "and this chain allows %d (Hilbert space dimension %s); use "
             "mode=\"ED\" or ask for fewer states"%(need,n,ncv,dim))
-    if self.itensor_version in (2,3,"python"):
-        # the session holds the bond dimension every product and sum is
-        # truncated at, and nothing else on this route sends it: before,
-        # a maxm raised after a cached is_hermitian() left the session at
-        # its old value
-        from .groundstate import _session_parameters
-        _session_parameters(self)
+    send_session_parameters(self)
     H = self.hamiltonian
     from .algebra import arpacktk
     (es,wf) = arpacktk.excited_states(self,H,
@@ -287,7 +343,10 @@ def excited_states_non_hermitian(self,n=3,recursive=False,
                 maxiter=maxit, # max number of IRAM restart cycles
                 ncv=ncv, # Krylov subspace size
                 rayleigh_ritz_step=True,
+                rr_operator=_sector_search_operator(self,H),
                 **kwargs)
+    if self.itensor_version=="python" and getattr(self,"conserved_sector",None):
+        es = np.array([x.aMb(H,x) for x in wf]) # without the penalty
     # kept in the order of rayleigh_ritz, whose tie window is that of the
     # Ritz values of the whole search: a sort of the n returned energies
     # alone (sorteigen) orders a tied level by the noise of MPS

@@ -15,9 +15,19 @@ import numpy as np
 import pytest
 import scipy.linalg as dlg
 
-from dmrgpy import spinchain, fermionchain
+from dmrgpy import spinchain, fermionchain, cppext
 from dmrgpy.algebra import arnolditk, arpacktk, algebra
-from _helpers import setup_backend
+from _helpers import setup_backend, julia_live_param
+
+SESSION_VERSIONS = [
+    pytest.param(2, marks=pytest.mark.skipif(
+        not cppext.available(2),
+        reason="requires the compiled mpscpp2 (ITensor v2) extension")),
+    pytest.param(3, marks=pytest.mark.skipif(
+        not cppext.available(3),
+        reason="requires the compiled mpscpp3 (ITensor v3) extension")),
+    pytest.param("python", id="python"),
+]
 
 
 @pytest.fixture(autouse=True)
@@ -197,13 +207,14 @@ def test_session_gets_the_bond_dimension_raised_after_a_first_call(monkeypatch):
     assert seen == [37]
 
 
+@pytest.mark.parametrize("version", SESSION_VERSIONS)
 @pytest.mark.parametrize("seed", [0, 1, 2])
-def test_tied_level_cut_on_mps_keeps_the_ed_order(seed):
+def test_tied_level_cut_on_mps_keeps_the_ed_order(seed, version):
     """The four lowest levels of the PT chain share one real part. On MPS
     their energies carry an error of 1e-9 and more, far above eigen_order's
     1e-10 of |E|, so n=2 kept a pair set by noise; with the Ritz tie
     window it keeps the pair ED keeps, smallest imaginary part first."""
-    ch, h = pt_chain(6, "python")
+    ch, h = pt_chain(6, version)
     ref = ch.get_excited(mode="ED", n=2)
     ch.maxm = 64
     np.random.seed(seed)
@@ -211,13 +222,16 @@ def test_tied_level_cut_on_mps_keeps_the_ed_order(seed):
     assert np.allclose(es, ref, atol=1e-6)
 
 
+@pytest.mark.parametrize("version", SESSION_VERSIONS)
 @pytest.mark.parametrize("make", [pt_chain, nonreciprocal_chain])
-def test_default_on_mps_without_truncation(make):
-    """The MPS half, at 8 sites where maxm=64 truncates nothing: the
-    residual of every state below 1e-4 and the four lowest levels. At 10
-    sites and three seeds the residuals were 5e-6 to 9e-6 on the PT chain
-    (docs/nh_eigensolver_plan/checks_phase1_mps.out)."""
-    ch, h = make(8, "python")
+def test_default_on_mps_without_truncation(make, version):
+    """The MPS half, at 6 sites where maxm=64 truncates nothing, on every
+    session backend: v3 and "python" take the exact sum, v2 the generic +
+    and the residual by its apply and sum. The residual of every state
+    below 1e-4 and the four lowest levels. At 10 sites on "python" and
+    three seeds the residuals were 4e-6 to 1.5e-5
+    (docs/nh_eigensolver_plan/checks_phase1_public.out)."""
+    ch, h = make(6, version)
     hm = dense(ch, h)
     ch.maxm = 64
     np.random.seed(0)
@@ -226,6 +240,29 @@ def test_default_on_mps_without_truncation(make):
         es, wfs = ch.get_excited_states(n=4)
     assert matched(es, lowest(hm, 4), 1e-4) == 4
     assert np.all(ch.excited_residuals < 1e-4)
+
+
+@pytest.mark.parametrize("version", [3, "python"])
+@pytest.mark.parametrize("nsites", [6, 8])
+def test_conserved_sector(version, nsites):
+    """The PT chain at Sz=0, whose lowest pair is tied in real part with
+    levels of Sz=+-1. On "python", whose dense SVDs leak into the other
+    sectors, the search returned a level of Sz=+-1 until the charge
+    penalty went into the diagonalization in the span. On v3 the 20 states
+    of the sector at 6 sites are fewer than ncv=40, and the search raised
+    until ncv was capped by the sector's dimension."""
+    if version == 3 and not cppext.available(3):
+        pytest.skip("requires the compiled mpscpp3 (ITensor v3) extension")
+    ed, h = pt_chain(nsites)
+    ed.set_conserved_sector(Sz=0)
+    ref = ed.get_excited(mode="ED", n=2)
+    ch, h = pt_chain(nsites, version)
+    ch.set_conserved_sector(Sz=0)
+    ch.maxm = 64
+    np.random.seed(0)
+    es = ch.get_excited(n=2)
+    assert np.allclose(es, ref, atol=1e-6)
+    assert np.all(ch.excited_residuals < 1e-6)
 
 
 def test_truncated_state_is_reported():
@@ -309,9 +346,6 @@ def test_generalized_states_diagonalize_a_in_their_span(recursive):
         assert matched(es, w[algebra.eigen_order(w)][:3], 1e-8) == 3
 
 
-from _helpers import julia_live_param
-
-
 @pytest.mark.parametrize("version", [julia_live_param()])
 def test_default_on_julia_live(version):
     """The route runs on julia_live MPS, with the generic sums and
@@ -323,3 +357,21 @@ def test_default_on_julia_live(version):
     es, wfs = ch.get_excited_states(n=3)
     assert matched(es, lowest(hm, 3), 1e-6) == 3
     assert np.all(ch.excited_residuals < 1e-4)
+
+
+def test_degeneracy_sends_the_bond_dimension(monkeypatch):
+    """eigenvalue_degeneracy, the other public entry of the Arnoldi
+    modules, sends the chain's maxm to the session too."""
+    from dmrgpy.degeneracy import eigenvalue_degeneracy
+    ch, h = pt_chain(4, "python")
+    ch.is_hermitian(h)
+    ch.maxm = 23
+    seen = []
+    search = arpacktk.shift_invert_excited_states
+    def spy(self, *args, **kwargs):
+        seen.append(self._session.maxm)
+        raise RuntimeError("stop here")
+    monkeypatch.setattr(arpacktk, "shift_invert_excited_states", spy)
+    with pytest.raises(RuntimeError, match="stop here"):
+        eigenvalue_degeneracy(ch, h, -1.0)
+    assert seen == [23]

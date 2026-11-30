@@ -3412,8 +3412,11 @@ Notable, deliberate implementation details (not bugs to "fix"):
   overlap matrix (floored at 1e-10 of its largest eigenvalue, vectors
   formed by the exact MPS sum in groups of four, order by the Ritz tie
   window of NH-DMRG), and the n lowest kept. It sends the chain's sweep
-  parameters to the session, caps the Krylov size by the Hilbert-space
-  dimension, measures the residual of every state with nothing truncated
+  parameters to the session, caps the Krylov size by the dimension of the
+  space (of the conserved sector, counted on the ED object up to 2^14
+  states), adds on `"python"` in a sector the charge penalty of
+  `pyitensor/sector.py` to the small matrix only (its dense SVDs leak
+  into the other sectors, and the search amplifies the leak), measures the residual of every state with nothing truncated
   (`mpsalgebra.residual_norm_untruncated`, shared with `check_bicgstab`),
   stores it as `excited_residuals` and warns above 1e-6 of the
   certificate's scale, or 30 sqrt(cutoff) on MPS. A search that deflates

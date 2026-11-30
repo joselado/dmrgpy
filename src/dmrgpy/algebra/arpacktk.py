@@ -829,7 +829,8 @@ def generalized_excited_states(self, A, M, nwf=1, which="SR", recursive=True,
 
 
 def excited_states(self, H, nwf=1, which="SR", recursive=True,
-        wfskip=None, nkeep=None, rayleigh_ritz_step=None, **kwargs):
+        wfskip=None, nkeep=None, rayleigh_ritz_step=None, rr_operator=None,
+        **kwargs):
     """Find nwf eigenpairs of H, either recursively -- one at a time,
     each deflated against the previously found ones via wfskip -- or as
     a single simultaneous block IRAM search (nev=nwf in one call).
@@ -841,7 +842,9 @@ def excited_states(self, H, nwf=1, which="SR", recursive=True,
     for nwf states leaves the last ones less converged than the first.
     rayleigh_ritz_step=None takes the step unless the canonical form
     proves H Hermitian, where it changes nothing beyond rounding for
-    converged searches; True and False force it."""
+    converged searches; True and False force it. rr_operator (default H)
+    is the operator of that step, so that a caller can add a term to the
+    small matrix only, as the charge penalty of a conserved sector."""
     if wfskip is None: wfskip = []
     else: wfskip = list(wfskip)
     if nwf == 1:
@@ -861,7 +864,8 @@ def excited_states(self, H, nwf=1, which="SR", recursive=True,
     if rayleigh_ritz_step is None:
         rayleigh_ritz_step = not _proven_hermitian(H)
     if rayleigh_ritz_step:
-        return rayleigh_ritz(self, H, wfout, which=which, nkeep=nkeep)
+        return rayleigh_ritz(self, H if rr_operator is None else rr_operator,
+                wfout, which=which, nkeep=nkeep)
     if nkeep is not None: return eout[:nkeep], wfout[:nkeep]
     return eout, wfout
 

@@ -58,6 +58,8 @@ def eigenvalue_degeneracy(self,A,e,n=3,emode="real",delta=1e-2):
     # simultaneous multi-target search can fail to do (see
     # shift_invert_excited_states's own docstring).
     from .algebra.arpacktk import shift_invert_excited_states
+    from .excited import send_session_parameters
+    send_session_parameters(self)
     while True: # this is mostly a DMRG implementation
         es,ws = shift_invert_excited_states(self,A,e=e,delta=delta,nwf=n+2,
             maxiter=20,verbose=1)

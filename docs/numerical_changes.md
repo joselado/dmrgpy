@@ -2651,12 +2651,34 @@ returned states is that of the Ritz values with the tie window of
 NH-DMRG: the four lowest levels of the PT chain share one real part, and
 on MPS `get_excited(n=2)` kept a pair set by the noise of the run.
 
+In a conserved sector the Krylov size is capped by the dimension of the
+sector, counted on the ED object for chains of at most 2^14 states. On
+`"python"`, whose dense SVDs leak about 1e-16 into the other sectors, the
+charge penalty of its variational solves is added in the diagonalization
+in the span, where it moves an out-of-sector state up. On the PT chain at
+Sz=0, whose lowest pair is tied in real part with levels of Sz=+-1, the
+search of the first version of this change returned a level of Sz=+-1 on
+`"python"` (6 and 8 sites) and raised on v3 at 6 sites, where the sector
+has 20 states; the old recursive search returned the sector's pair on
+`"python"` and on v3 at 8 sites, and was 4e-4 off on v3 at 6 sites. Now
+all four give the sector's pair with residuals of 1e-13 or less.
+`eigenvalue_degeneracy` sends the sweep parameters too.
+
+`submode="EX"` on a non-Hermitian $H$ reads this route with `nex=20`, so
+a search for 26 levels. On the 6-site non-reciprocal chain on `"python"`
+it took 178 s before and 34 s now. It is far from ED both times, a
+largest deviation of 0.74 before and 0.46 now against a largest value of
+0.40, since `dcex.py` diagonalizes the projected $H$ with `eigh`; that is
+a separate item of `docs/nh_eigensolver_plan.md`.
+
 Left open. A deflated search of `shift_invert_excited_states` and of
 `generalized_excited_states(recursive=True)` can stop unconverged,
 residuals 9e-3 and 2e-2 on 6-site and 5-site chains, with or without the
 new step, and neither route measures or warns. One Arnoldi search finds
 two or three copies of a 7-fold level, and some of its states pass the
 Ritz bound with residuals of 3e-3 to 1e-2, as before; the new warning
-reports them. In a conserved sector the Krylov size is capped by the full
-dimension, so a sector smaller than `ncv` raises from the random restart
+reports them. A sector smaller than `ncv` of a chain above 2^14 states
+(one particle on 30 sites) raises from the random restart, naming `ncv`.
+The exact sum in groups of four holds (4 maxm)^2 numbers per site and
+group, and its memory at a large `maxm` and length was not measured
 (`tests/test_nh_excited_states_repair.py`).
