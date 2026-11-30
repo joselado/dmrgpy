@@ -198,9 +198,20 @@ See `examples/non_hermitian/nh_levels_imaginary_time`, where the four
 levels of smallest real part of a PT-symmetric XX chain come out together.
 
 Excited states of a non-Hermitian $H$ come from `get_excited_states(n)` and
-`get_excited(n)`, which use an Arnoldi method on matrix product states. It
-is less accurate than NH-DMRG, so check it against `mode="ED"` on a small
-chain (`examples/non_hermitian/nhdmrg_VS_ED_VS_arnoldi`).
+`get_excited(n)`. They use the implicitly restarted Arnoldi method on
+matrix product states, followed by the diagonalization of $H$ in the span
+of the states found. The states are right eigenvectors, and the energies
+are $\langle\psi|H|\psi\rangle$ of the normalized right state. The residual
+$\lVert H\psi-E\psi\rVert$ of every state is measured and stored in
+`excited_residuals`, relative to the scale of $H$, and a warning names
+every state above the tolerance. When the bond dimension truncates, this
+residual is what tells you that `maxm` limits the result. One search finds
+the copies of a degenerate level only in part, so check a highly
+degenerate spectrum against `mode="ED"` on a small chain.
+
+- `recursive=True`: one search per state, slower and less reliable than
+  the default single search.
+- `ncv`: the size of the Krylov space, 40 by default.
 
 ![Skin effect of the interacting Hatano-Nelson chain](img/excited-states_nonhermitian.png#only-light)
 ![Skin effect of the interacting Hatano-Nelson chain](img/excited-states_nonhermitian-dark.png#only-dark)

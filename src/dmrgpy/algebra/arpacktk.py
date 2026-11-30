@@ -86,6 +86,124 @@ from .krylov import diagonalize as krylov_diagonalize
 from .krylov import select_states as krylov_select_states
 
 
+# Directions of the Gram matrix of a Rayleigh-Ritz basis that are kept,
+# relative to its largest eigenvalue (nhlevels.GRAM_FLOOR's value)
+GRAM_FLOOR = 1e-10
+
+
+# Operands of one exact MPS sum. The exact sum places every operand in one
+# block per site, (sum of bond dimensions)^2 numbers per site, so the sum
+# of many states is done in groups, each truncated once, and the group
+# sums are summed the same way.
+EXACT_SUM_GROUP = 4
+
+
+def _weighted_sum(self, wfs, coefs):
+    """sum_k coefs[k]*wfs[k]. On "python" and on v3 outside a conserved
+    sector: the session's exact sum (sum_mps_weighted(method="exact"),
+    the direct sum truncated once), in groups of EXACT_SUM_GROUP, since
+    the coefficients of a Ritz vector of non-orthogonal states cancel and
+    the default sums floor at about 1e-8 of the inputs. In a sector (v3
+    refuses the exact sum there): the session's default sum. Elsewhere
+    (ED vectors, which it sums exactly, v2 and julia_live): the generic
+    pairwise +."""
+    wfs = list(wfs)
+    coefs = [complex(c) for c in coefs]
+    session = getattr(self, "_session", None)
+    if getattr(wfs[0], "cpp_handle", None) is not None and \
+            hasattr(session, "sum_mps_weighted"):
+        from ..mps import MPS
+        if getattr(self, "conserved_sector", None):
+            h = session.sum_mps_weighted([w.cpp_handle for w in wfs], coefs)
+            return MPS(self, cpp_handle=h).copy()
+        handles = [w.cpp_handle for w in wfs]
+        while len(handles) > 1:
+            out = []
+            for k in range(0, len(handles), EXACT_SUM_GROUP):
+                hs, cs = handles[k:k + EXACT_SUM_GROUP], coefs[k:k + EXACT_SUM_GROUP]
+                out.append(session.sum_mps_weighted(hs, cs, method="exact"))
+            handles, coefs = out, [1.0] * len(out)
+        if coefs[0] != 1.0:
+            handles = [session.sum_mps_weighted(handles, coefs, method="exact")]
+        return MPS(self, cpp_handle=handles[0]).copy()
+    out = coefs[0] * wfs[0]
+    for w, c in zip(wfs[1:], coefs[1:]):
+        out = out + c * w
+    return out
+
+
+def _ritz_order(which, theta, e=None):
+    """Indices of the Ritz values theta, most wanted first: for
+    which="SR" the smallest real part, with the imaginary part ascending
+    among real parts tied inside NH-DMRG's Ritz tie window
+    (nhlevels._tie_window, 1e-6 of the real spread of the Ritz values),
+    since on MPS a tied level carries an error far above eigen_order's own
+    1e-10 and its members would otherwise come back in an order set by
+    noise; the distance to e for which="nearest"; ARPACK's `which`
+    otherwise."""
+    from .algebra import eigen_order, _level_tolerance
+    if which == "SR":
+        from ..nhlevels import _tie_window
+        theta = np.asarray(theta)
+        return eigen_order(theta, tol=max(_level_tolerance(theta),
+                _tie_window(theta)))
+    if which == "nearest":
+        return np.argsort(np.abs(theta - e), kind="stable")
+    return np.argsort(-_goodness(which, theta), kind="stable")
+
+
+def rayleigh_ritz(self, H, wfs, which="SR", nkeep=None, M=None, e=None):
+    """The eigenpairs of H in the span of the states wfs, for H*x =
+    theta*x, or H*x = theta*M*x with M Hermitian positive definite: the
+    small problem Q^dag H Q y = theta Q^dag M Q y (M = 1 when None), with
+    both matrices measured, so wfs need not be orthonormal, and the
+    directions of the Gram matrix below GRAM_FLOOR of its largest dropped.
+
+    This is the step a search that deflates one state at a time is missing
+    for a non-Hermitian H: its states are the Schur vectors, orthogonal to
+    each other, and not the eigenvectors, which are not. Measured on two
+    10-site chains, the second state of such a search had a residual of
+    0.28 to 0.59 for an eigenvalue right to 3e-9, and 1e-8 after this step
+    (docs/nh_eigensolver_plan.md).
+
+    Returns (es, vectors): the nkeep (default all) most wanted pairs in the
+    order of _ritz_order(which, theta, e), each vector normalized and each
+    energy its own Rayleigh quotient <x|H|x> (over <x|M|x> with M), not the
+    Ritz value. Fewer than nkeep when the Gram matrix has lower rank."""
+    wfs = list(wfs)
+    nb = len(wfs)
+    S = np.zeros((nb, nb), dtype=complex)
+    for i in range(nb):
+        for j in range(i, nb):
+            S[i, j] = wfs[i].dot(wfs[j]) if M is None else wfs[i].aMb(M, wfs[j])
+            S[j, i] = np.conjugate(S[i, j])
+    A = np.array([[wfs[i].aMb(H, wfs[j]) for j in range(nb)]
+            for i in range(nb)], dtype=complex)
+    w, U = np.linalg.eigh(S)
+    keep = w > GRAM_FLOOR * w.max()
+    P = U[:, keep] / np.sqrt(w[keep])
+    theta, Y = np.linalg.eig(P.conj().T @ A @ P)
+    C = P @ Y
+    order = _ritz_order(which, theta, e)
+    if nkeep is not None: order = order[:nkeep]
+    vectors, es = [], []
+    for k in order:
+        x = _weighted_sum(self, wfs, C[:, k])
+        x = x * (1. / np.sqrt(abs(x.dot(x))))
+        if M is None: es.append(x.aMb(H, x))
+        else: es.append(x.aMb(H, x) / x.aMb(M, x))
+        vectors.append(x)
+    return np.array(es), vectors
+
+
+def _proven_hermitian(H):
+    """True only when the canonical form proves H Hermitian (the one-sided
+    proof of MultiOperator.is_hermitian), so that a call never pays for the
+    random-witness probe of the chain."""
+    try: return bool(H.is_hermitian())
+    except Exception: return False
+
+
 def _goodness(which, ritz):
     """Score used to sort Ritz values so the *wanted* ones (per ARPACK's
     which={LM,SM,LR,SR,LI,SI} convention) end up at the end of the array
@@ -126,6 +244,9 @@ def arnoldi_extend(self, Op, V, H, resid, rnorm, k, npsteps,
             if verbose > 0: print("arnoldi_extend: invariant subspace, restarting")
             resid = random_state(self, orthogonal=Vout + wfskip)
             beta = 1.0
+            hsub = 0.0 # znaitr's betaj = rzero: the new vector is not H*v_{j-1}
+        else:
+            hsub = beta
         vj = resid * (1. / beta)
         Vout.append(vj)
         w = Op(vj)
@@ -135,7 +256,7 @@ def arnoldi_extend(self, Op, V, H, resid, rnorm, k, npsteps,
         coeffs = np.array([Vout[i].dot(w) for i in range(j + 1)], dtype=complex)
         r = w
         for i in range(j + 1): r = r - coeffs[i] * Vout[i]
-        if j > 0: Hnew[j, j - 1] = beta
+        if j > 0: Hnew[j, j - 1] = hsub
         Hnew[:j + 1, j] = coeffs
         wnorm = np.sqrt(abs(w.dot(w)))
         rnorm1 = np.sqrt(abs(r.dot(r)))
@@ -200,6 +321,9 @@ def arnoldi_extend_generalized(self, Op, B, V, H, resid, rnorm, k, npsteps,
                 print("arnoldi_extend_generalized: invariant subspace, restarting")
             resid = random_state(self, orthogonal=Vout + wfskip)
             beta = np.sqrt(abs(bdot(resid, resid)))
+            hsub = 0.0 # as in arnoldi_extend
+        else:
+            hsub = beta
         vj = resid * (1. / beta)
         Vout.append(vj)
         w = Op(vj)
@@ -209,7 +333,7 @@ def arnoldi_extend_generalized(self, Op, B, V, H, resid, rnorm, k, npsteps,
         coeffs = np.array([bdot(Vout[i], w) for i in range(j + 1)], dtype=complex)
         r = w
         for i in range(j + 1): r = r - coeffs[i] * Vout[i]
-        if j > 0: Hnew[j, j - 1] = beta
+        if j > 0: Hnew[j, j - 1] = hsub
         Hnew[:j + 1, j] = coeffs
         wnorm = np.sqrt(abs(bdot(w, w)))
         rnorm1 = np.sqrt(abs(bdot(r, r)))
@@ -553,7 +677,13 @@ def shift_invert_excited_states(self, H, e=0.0, nwf=1, wfskip=None, **kwargs):
     non-orthogonal clusters, not something one-at-a-time search alone
     fixes. Genuinely reliable resolution of such pairs would need
     biorthogonal deflation (using left eigenvectors too, as NH-DMRG
-    does) -- out of scope here."""
+    does) -- out of scope here.
+
+    For nwf > 1 and an H the canonical form does not prove Hermitian, H
+    is then diagonalized in the span of the nwf states (rayleigh_ritz),
+    ordered by the distance to e: the deflated states are Schur vectors,
+    not eigenvectors, and this turns them into eigenvectors of H in their
+    span."""
     if wfskip is None: wfskip = []
     else: wfskip = list(wfskip)
     eout, wfout = [], []
@@ -563,6 +693,8 @@ def shift_invert_excited_states(self, H, e=0.0, nwf=1, wfskip=None, **kwargs):
         eout.append(es[0])
         wfout.append(wfs[0])
         wfskip.append(wfs[0])
+    if nwf > 1 and not _proven_hermitian(H):
+        return rayleigh_ritz(self, H, wfout, which="nearest", e=e)
     return np.array(eout), wfout
 
 
@@ -669,48 +801,69 @@ def generalized_excited_states(self, A, M, nwf=1, which="SR", recursive=True,
     search (nev=nwf in one mpsiram_generalized call). Mirrors
     excited_states' own recursive toggle; see its docstring and
     shift_invert_excited_states' docstring for the same caveat about
-    .dot()-based deflation not being rigorous for non-Hermitian A."""
+    .dot()-based deflation not being rigorous for non-Hermitian A.
+
+    For nwf > 1 and an A the canonical form does not prove Hermitian, A is
+    then diagonalized in the span of the nwf states with the measured M
+    (rayleigh_ritz, A y = theta M y), as excited_states does with M = 1."""
     if wfskip is None: wfskip = []
     else: wfskip = list(wfskip)
     if nwf == 1:
         return mpsiram_generalized(self, A, M, which=which, nev=1,
                 wfskip=wfskip, **kwargs)
     if not recursive:
-        return mpsiram_generalized(self, A, M, which=which, nev=nwf,
+        eout, wfout = mpsiram_generalized(self, A, M, which=which, nev=nwf,
                 wfskip=wfskip, **kwargs)
-    eout, wfout = [], []
-    for i in range(nwf):
-        es, wfs = mpsiram_generalized(self, A, M, which=which, nev=1,
-                wfskip=wfskip, **kwargs)
-        eout.append(es[0])
-        wfout.append(wfs[0])
-        wfskip.append(wfs[0])
-    return np.array(eout), wfout
+    else:
+        eout, wfout = [], []
+        for i in range(nwf):
+            es, wfs = mpsiram_generalized(self, A, M, which=which, nev=1,
+                    wfskip=wfskip, **kwargs)
+            eout.append(es[0])
+            wfout.append(wfs[0])
+            wfskip.append(wfs[0])
+        eout = np.array(eout)
+    if not _proven_hermitian(A):
+        return rayleigh_ritz(self, A, wfout, which=which, M=M)
+    return eout, wfout
 
 
 def excited_states(self, H, nwf=1, which="SR", recursive=True,
-        wfskip=None, **kwargs):
+        wfskip=None, nkeep=None, rayleigh_ritz_step=None, **kwargs):
     """Find nwf eigenpairs of H, either recursively -- one at a time,
     each deflated against the previously found ones via wfskip -- or as
     a single simultaneous block IRAM search (nev=nwf in one call).
-    Mirrors arnolditk's own recursive_arnoldi toggle: recursive is safer
-    on (near-)degenerate spectra, since each state gets its own
-    independently-seeded restart cycle rather than sharing one Krylov
-    subspace across all nwf targets, at the cost of nwf independent
-    restarts instead of one."""
+
+    For nwf > 1, H is then diagonalized in the span of the nwf states
+    (rayleigh_ritz) and the nkeep (default nwf) most wanted pairs are
+    returned. For a non-Hermitian H the recursive search alone returns
+    Schur vectors, not eigenvectors (see rayleigh_ritz), and one search
+    for nwf states leaves the last ones less converged than the first.
+    rayleigh_ritz_step=None takes the step unless the canonical form
+    proves H Hermitian, where it changes nothing beyond rounding for
+    converged searches; True and False force it."""
     if wfskip is None: wfskip = []
     else: wfskip = list(wfskip)
     if nwf == 1:
         return mpsiram(self, H, which=which, nev=1, wfskip=wfskip, **kwargs)
     if not recursive:
-        return mpsiram(self, H, which=which, nev=nwf, wfskip=wfskip, **kwargs)
-    eout, wfout = [], []
-    for i in range(nwf):
-        es, wfs = mpsiram(self, H, which=which, nev=1, wfskip=wfskip, **kwargs)
-        eout.append(es[0])
-        wfout.append(wfs[0])
-        wfskip.append(wfs[0])
-    return np.array(eout), wfout
+        eout, wfout = mpsiram(self, H, which=which, nev=nwf, wfskip=wfskip,
+                **kwargs)
+    else:
+        eout, wfout = [], []
+        for i in range(nwf):
+            es, wfs = mpsiram(self, H, which=which, nev=1, wfskip=wfskip,
+                    **kwargs)
+            eout.append(es[0])
+            wfout.append(wfs[0])
+            wfskip.append(wfs[0])
+        eout = np.array(eout)
+    if rayleigh_ritz_step is None:
+        rayleigh_ritz_step = not _proven_hermitian(H)
+    if rayleigh_ritz_step:
+        return rayleigh_ritz(self, H, wfout, which=which, nkeep=nkeep)
+    if nkeep is not None: return eout[:nkeep], wfout[:nkeep]
+    return eout, wfout
 
 
 def lowest_energy_non_hermitian(self, H, n=1, **kwargs):

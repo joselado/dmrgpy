@@ -2603,3 +2603,60 @@ weights were negative or wrong (-7.4e-5 against 0.0097 at zero bias on
 nothing changes (`docs/known_issue_ddmrg_compressed_operator.md`,
 `tests/test_ddmrg_operator_guard.py`).
 
+
+## The 2026-11-30 Arnoldi route for non-Hermitian excited states
+
+`get_excited_states(n>1)` and `get_excited(n>1)` of a non-Hermitian $H$ on
+DMRG (v2, v3, `"python"`, `julia_live`) return other states, and in part
+other levels. Before, the default searched one state at a time, each
+deflated against the ones before, with `ncv=10`. For a non-Hermitian $H$
+this gives the Schur vectors and not the eigenvectors: the eigenvalue of
+the second state was right to 3e-9 and its residual
+$\lVert H\psi-E\psi\rVert$ was 0.28 to 0.59 on the two 10-site chains of
+`docs/nh_eigensolver_plan.md`, and on the non-reciprocal one the third and
+fourth values were not levels at all. Now the default is one search for
+n+6 levels with `ncv=40`, then $H$ diagonalized in the span of the states
+found with their measured overlap matrix, and the n lowest are kept. On
+both chains at 10 sites, four levels and three seeds, every level is
+found, with residuals of 4e-9 on ED vectors and of 4e-6 to 1.5e-5 on
+`"python"` MPS at `maxm=64`, in 45 to 58 s against 61 to 75 s before
+(`docs/nh_eigensolver_plan/checks_phase1_public.out`). `recursive=True` gives
+the old search, now followed by the same diagonalization. A degenerate
+copy is still found only through rounding, as in ARPACK.
+
+Four more changes go with it. The chain's `maxm`, `cutoff` and sweep
+parameters are now sent to the session on this route, which nothing did
+before: with `is_hermitian()` answered from its cache, a `maxm` raised
+after a first call left the session at its old value. The residual of
+every returned state is measured, with nothing truncated on MPS, stored as
+`excited_residuals`, and a `RuntimeWarning` names every state above
+1e-6 of the scale of the NH-DMRG certificate, on MPS above 30 times the
+square root of the cutoff when that is larger; at `maxm=20` on 10 sites
+the search reported a bound of 1e-8 for states with a residual of 0.1.
+`shift_invert_excited_states`, behind `get_gs_degeneracy` of a
+non-Hermitian $H$, and `generalized_excited_states` get the same
+diagonalization in the span. And the Arnoldi extension of `arpacktk.py`
+wrote 1 in place of 0 on the subdiagonal of its Hessenberg matrix after an
+invariant subspace, where it restarts from a random vector, so any search
+whose Krylov space closed (a degenerate level, a space as small as the
+Krylov size) worked with a wrong projected matrix: on a 4-site chain with
+`ncv=16`, the dimension of the space, two states had residuals of 7e-5 and
+6e-3, and now 1e-15. A search whose Krylov size the space cannot hold
+raises in `arnolditk.random_state` after 20 random starts, where it
+looped without end, and a request the space cannot hold (n+2 states, or
+n+2 directions for the recursive search) raises `ValueError` naming
+`mode="ED"`. The vectors are formed by the exact MPS sum, in groups of
+four, on `"python"` and on v3 outside a conserved sector. The order of the
+returned states is that of the Ritz values with the tie window of
+NH-DMRG: the four lowest levels of the PT chain share one real part, and
+on MPS `get_excited(n=2)` kept a pair set by the noise of the run.
+
+Left open. A deflated search of `shift_invert_excited_states` and of
+`generalized_excited_states(recursive=True)` can stop unconverged,
+residuals 9e-3 and 2e-2 on 6-site and 5-site chains, with or without the
+new step, and neither route measures or warns. One Arnoldi search finds
+two or three copies of a 7-fold level, and some of its states pass the
+Ritz bound with residuals of 3e-3 to 1e-2, as before; the new warning
+reports them. In a conserved sector the Krylov size is capped by the full
+dimension, so a sector smaller than `ncv` raises from the random restart
+(`tests/test_nh_excited_states_repair.py`).

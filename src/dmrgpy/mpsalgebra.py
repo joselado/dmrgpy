@@ -427,24 +427,16 @@ BICGSTAB_WARN = 10.
 BICGSTAB_RAISE = 1.
 
 
-def check_bicgstab(self,A,x,wf,norm,delta):
-    """The true relative residual ||A x - wf||/||wf|| of a BiCGSTAB solve.
-    On "python" and v3 it is the session's residual_norm, and on
-    julia_live mpsjulialive's mps_residual_norm: A x formed with nothing
-    truncated, the direct sum with -wf, and the norm read off the
-    orthogonality centre. The density-matrix apply and sum the sessions
-    take by default have a floor set by ||A|| ||x||, and next to a level
-    (||x|| >> ||wf||) it reads 1.0 on "python" and 0.54 on v3 for a true
-    residual of 1.4e-7 and 2.4e-7 (8 sites, ||x||/||wf|| = 9e7). v2, and v3
-    in a conserved sector (its residual_norm is dense only), apply and sum
-    by the session's routes with the maxm cap lifted (as
-    vev.energy_variance does) and the cutoff at 0, since a cutoff acts
-    relative to ||A x||, about ||wf||, and its floor sqrt(cutoff) would
-    reach 10*delta for a tight cvm_tol. Warns above BICGSTAB_WARN*delta,
-    raises RuntimeError above BICGSTAB_RAISE or when it is not finite.
-    Returns it."""
+def residual_norm_untruncated(self,A,x,b):
+    """||A x - b|| for MPS x and b, nothing truncated where the backend
+    allows it, by the routes check_bicgstab describes: the session's
+    residual_norm on "python" and on v3 outside a conserved sector,
+    mpsjulialive's mps_residual_norm on julia_live, and on v2 and v3 in a
+    sector the session's apply and sum with the maxm cap lifted and the
+    cutoff at 0. Infinite for an x whose norm is not finite. The chain's
+    maxm and cutoff, and the session's, are as before on return."""
     from . import vev
-    julia = _is_julia(wf)
+    julia = _is_julia(x)
     exact = None if julia else getattr(self._session,"residual_norm",None)
     if exact is not None and self.itensor_version==3 and \
             getattr(self,"conserved_sector",None):
@@ -462,19 +454,40 @@ def check_bicgstab(self,A,x,wf,norm,delta):
         elif julia:
             from .mpsjulialive.juliasession import Main
             res = float(Main.mps_residual_norm(_julia_mpo(self,A),x.jlmps,
-                    wf.jlmps))/norm
+                    b.jlmps))
         elif exact is not None:
-            res = float(exact(A.to_terms(),x.cpp_handle,wf.cpp_handle))/norm
+            res = float(exact(A.to_terms(),x.cpp_handle,b.cpp_handle))
         else:
             ax = applyoperator_dmrg(self,A,x)
-            r = summps_dmrg(self,ax,wf*(-1.))
-            res = np.sqrt(abs(r.dot(r)))/norm
+            r = summps_dmrg(self,ax,b*(-1.))
+            res = np.sqrt(abs(r.dot(r)))
     finally:
         self.maxm, self.cutoff = old, oldcut
         if not julia:
             self._session.set_sweep_params(self.maxm,self.nsweeps,
                     self.cutoff,self.noise)
             self._session.set_mpomaxm(max(self.maxm,self.mpomaxm))
+    return res
+
+
+def check_bicgstab(self,A,x,wf,norm,delta):
+    """The true relative residual ||A x - wf||/||wf|| of a BiCGSTAB solve.
+    On "python" and v3 it is the session's residual_norm, and on
+    julia_live mpsjulialive's mps_residual_norm: A x formed with nothing
+    truncated, the direct sum with -wf, and the norm read off the
+    orthogonality centre. The density-matrix apply and sum the sessions
+    take by default have a floor set by ||A|| ||x||, and next to a level
+    (||x|| >> ||wf||) it reads 1.0 on "python" and 0.54 on v3 for a true
+    residual of 1.4e-7 and 2.4e-7 (8 sites, ||x||/||wf|| = 9e7). v2, and v3
+    in a conserved sector (its residual_norm is dense only), apply and sum
+    by the session's routes with the maxm cap lifted (as
+    vev.energy_variance does) and the cutoff at 0, since a cutoff acts
+    relative to ||A x||, about ||wf||, and its floor sqrt(cutoff) would
+    reach 10*delta for a tight cvm_tol. Warns above BICGSTAB_WARN*delta,
+    raises RuntimeError above BICGSTAB_RAISE or when it is not finite.
+    Returns it."""
+    old = self.maxm
+    res = residual_norm_untruncated(self,A,x,wf)/norm
     remedy = ("raise maxm (now %d), or take inverse_solver=\"sweep\" on "
               "itensor_version=\"python\" and \"julia_live\""%(old,))
     if not np.isfinite(res) or res>BICGSTAB_RAISE:

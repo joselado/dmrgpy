@@ -442,10 +442,11 @@ def _level_tolerance(eig):
     return 1e-10*float(np.max(np.abs(eig))) if eig.size else 0.
 
 
-def eigen_order(eig):
+def eigen_order(eig,tol=None):
     """The indices of eig, smallest real part first, and the imaginary
     part ascending among eigenvalues whose real parts are equal at
-    _level_tolerance. The groups are formed after a sort by real part,
+    _level_tolerance, or at tol when given (a caller whose eigenvalues
+    carry a larger error, as Ritz values on MPS). The groups are formed after a sort by real part,
     each starting at its smallest member, so a tie cannot be split by the
     edge of a rounding bin. The imaginary part only breaks a tie: any
     weight on it in a single key, Re + w*Im, puts a level whose real part
@@ -454,7 +455,7 @@ def eigen_order(eig):
     eig = np.asarray(eig)
     re,im = eig.real,eig.imag
     idx = np.argsort(re,kind="stable")
-    tol = _level_tolerance(eig)
+    if tol is None: tol = _level_tolerance(eig)
     out = []
     i = 0
     while i<len(idx):

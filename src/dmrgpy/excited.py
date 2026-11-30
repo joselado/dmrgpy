@@ -94,6 +94,25 @@ def get_excited_states_sa(self,n=2,nguard=0):
 EXCITED_METHODS = ("penalty","state_averaged")
 
 
+def hilbert_dimension(self):
+    """The dimension of the chain's Hilbert space, or None when a site
+    code is one this function does not know how to size. self.sites holds
+    per-site *codes*, not dimensions: an int >=2 is the local dimension
+    (spin/boson sites), 0 is the spinless-fermion code (dimension 2) and 1
+    is the native spinful-electron code (dimension 4). Any other code is
+    not guessed, since a wrong guess would reject a legal request. A
+    conserved sector is not counted: this is the full space."""
+    SITE_DIM = {0:2, 1:4}
+    dim = 1
+    for d in self.sites:
+        try: di = int(d)
+        except (TypeError,ValueError): return None
+        if di in SITE_DIM: dim = dim*SITE_DIM[di]
+        elif di>=2: dim = dim*di
+        else: return None
+    return dim
+
+
 def get_excited(*args,**kwargs):
     """Return the excited state energies"""
     (es,ws) = get_excited_states(*args,**kwargs)
@@ -122,25 +141,14 @@ def get_excited_states(self,n=2,purify=True,method="penalty",**kwargs):
     # spins for minutes printing "state is not normalizable" once it runs
     # out of directions (seen with dcex's own default nex=20 on a 4-site
     # spin-1/2 chain, dimension 16), rather than saying so.
-    # self.sites holds per-site *codes*, not dimensions: an int >=2 is the
-    # local dimension (spin/boson sites), 0 is the spinless-fermion code
-    # (dimension 2) and 1 is the native spinful-electron code (dimension
-    # 4). Any other code belongs to a site type this function does not
-    # know how to size, and skips the check rather than guessing it -- a
-    # wrong guess here would reject a perfectly legal request.
-    SITE_DIM = {0:2, 1:4}
-    dim = 1
-    for d in self.sites:
-        try: di = int(d)
-        except (TypeError,ValueError):
-            dim = None ; break
-        if di in SITE_DIM: dim = dim*SITE_DIM[di]
-        elif di>=2: dim = dim*di
-        else: dim = None ; break
+    dim = hilbert_dimension(self)
     if dim is not None and dim>0 and n>dim:
         raise ValueError(
             "get_excited_states: asked for %d states, but this chain's "
             "Hilbert space has dimension %d"%(n,dim))
+    # the residuals of the non-Hermitian Arnoldi route belong to its last
+    # call only
+    self.excited_residuals = None
     H = self.hamiltonian # make a check
     if method=="state_averaged":
         # before the n==1 shortcut and the purify branch, so that n=1 runs
@@ -192,63 +200,135 @@ def get_excited_states(self,n=2,purify=True,method="penalty",**kwargs):
 from .algebra.arnolditk import gram_smith
 
 
-def excited_states_non_hermitian(self,n=3,recursive=True,
-        maxit=40,ncv=10,nkry_min=None,nkry_max=None,scale=None,
+# The residual above which a returned non-Hermitian state is reported,
+# relative to c + |E - e_id|, the scale of nhdmrg()'s certificate. On MPS
+# it is at least NH_EXCITED_CUTOFF_FACTOR*sqrt(cutoff): the compressions of
+# the Arnoldi route leave a residual of about ten times sqrt(cutoff) for a
+# state whose bond dimension does not truncate (9e-6 at the default cutoff
+# of 1e-12, 5e-8 at 1e-16, PT chain, 10 sites), and the factor 30 is that
+# floor with a margin of three (docs/nh_eigensolver_plan.md).
+NH_EXCITED_TOL = 1e-6
+NH_EXCITED_CUTOFF_FACTOR = 30.
+
+
+def excited_states_non_hermitian(self,n=3,recursive=False,
+        maxit=40,ncv=None,nextra=6,nkry_min=None,nkry_max=None,scale=None,
      **kwargs):
-    # recursive=True (one state at a time, each deflated against the
-    # previous ones) is the default rather than a single simultaneous
-    # (n>1) IRAM search: a shared Krylov subspace across several
-    # requested eigenvalues can fail to resolve a (near-)degenerate pair
-    # -- confirmed on a non-Hermitian chain with a 2-fold-degenerate
-    # excited state, where the simultaneous search converged to two
-    # spurious values instead. The one-at-a-time search is slower but
-    # reliable, since each state gets its own warm start explicitly
-    # deflated against the others. Default solver is now the Implicitly
-    # Restarted Arnoldi Method (algebra/arpacktk.py, ported from ARPACK)
-    # rather than arnolditk's explicit-restart Arnoldi: IRAM reuses its
-    # compressed Krylov subspace across restarts instead of rebuilding it
-    # from scratch, needing fewer H|psi> applications on most spectra --
-    # see examples/non_hermitian/arnoldi_vs_iram_benchmark. arnolditk
-    # remains available directly (mpsalgebra.mpsarnoldi) for comparison
-    # or for the ShiftInv/projected-operator modes IRAM does not support.
-    # ncv=10 restores the same Krylov-subspace margin the old
-    # arnolditk-based call explicitly used (nkry_max=10, wider than
-    # arnolditk's own generic default of ne+4=6 for the recursive ne=1
-    # search) -- IRAM's own generic default (2*nev+4) would silently
-    # shrink this back down to 6 for the common recursive n=1-per-call
-    # case, right where the near-degenerate-safe extra margin matters
-    # most.
-    # scale is likewise accepted and unused: it is the energy rescaling of
-    # the Hermitian excited-state search (get_excited_states_dmrg), which
-    # the Krylov/IRAM route here has no counterpart for. It has to be
-    # tolerated rather than rejected because dcex.dynamical_correlator
-    # always forwards a scale= (default 10.0, not something the caller
-    # chose) into get_excited_states, so a strict signature turns
-    # submode="EX" on a non-Hermitian Hamiltonian into "TypeError:
-    # mpsiram() got an unexpected keyword argument 'scale'" several calls
-    # deep -- which is exactly what it did, invisibly, for as long as the
-    # non-Hermitian check in dynamics.py ran before the submode dispatch
-    # and so never let submode="EX" reach this code at all.
-    # nkry_min/nkry_max are accepted only for backward compatibility with
-    # the old arnolditk-based signature (an adaptive Krylov-size range) --
-    # any caller that used to pass them explicitly would otherwise now
-    # hit a TypeError several calls deep (they'd flow through **kwargs
-    # into mpsiram, which has no catch-all). IRAM has no equivalent
-    # adaptive range, only a single fixed ncv per restart cycle, so
-    # nkry_max (the closest matching concept, the "widest" Krylov size
-    # arnolditk would ever grow to) overrides ncv when given; nkry_min
-    # has no equivalent and is accepted but otherwise unused.
+    """The n eigenpairs of smallest real part of a non-Hermitian
+    Hamiltonian, by the implicitly restarted Arnoldi method of
+    algebra/arpacktk.py, followed by the diagonalization of H in the span
+    of the states found (arpacktk.rayleigh_ritz).
+
+    - recursive=False (default): one search for n+nextra levels with a
+      Krylov space of ncv=40, of which the n most wanted are kept.
+      recursive=True: one search per state, each deflated against the
+      ones before, ncv=10, the default before 2026-11-30. One search
+      found the four lowest levels of the two 10-site chains of
+      docs/nh_eigensolver_plan.md in three seeds of three, where the
+      recursive search found two of four on the non-reciprocal chain and
+      returned Schur vectors, residual 0.3 to 0.6, before the
+      diagonalization in the span was added. A degenerate copy is found
+      by rounding only, as in ARPACK, since one search starts from one
+      vector.
+    - ncv defaults to max(40, 2*(n+nextra)+1). ncv and n+nextra are capped
+      by the dimension of the Hilbert space, not of a conserved sector,
+      where a sector smaller than ncv raises from the random restart of
+      the search; an explicit ncv shrinks nextra to ncv-2-n. A space that
+      cannot hold n+2 states (n+2 directions for a deflated search) raises
+      ValueError, since ED is the route there. nextra is not used with
+      recursive=True.
+    - The residual ||H x - E x|| of every returned state is measured, with
+      nothing truncated on MPS, relative to the scale of nhdmrg()'s
+      certificate, and stored as self.excited_residuals; a warning names
+      every state above NH_EXCITED_TOL, on MPS above the larger of it and
+      NH_EXCITED_CUTOFF_FACTOR*sqrt(cutoff). The Ritz bound of the search
+      is not used: under truncation it read 1e-8 for a residual of 0.1
+      (maxm=20, 10 sites).
+    - The energies are one-sided, <x|H|x> of the normalized right state,
+      first order in its error, while the NH-DMRG ground state of
+      gs_energy() stores the biorthogonal one.
+    - scale is accepted and unused: it is the energy rescaling of the
+      Hermitian search, which dcex.dynamical_correlator always forwards.
+      nkry_max is the old name of ncv and overrides it, nkry_min has no
+      counterpart and is accepted for old callers."""
     if nkry_max is not None: ncv = nkry_max
+    dim = hilbert_dimension(self)
+    if recursive: # one state per search, each with nev=1 and ncv >= 3
+        nev = n
+        if ncv is None: ncv = 10
+        if dim is not None and dim>0: # dim-(states found) directions left
+            ncv = min(ncv,dim-(n-1))
+        need = 3
+    else:
+        nev = n+nextra
+        if ncv is None: ncv = max(40,2*nev+1)
+        if dim is not None and dim>0: ncv = min(ncv,dim)
+        nev = min(nev,ncv-2) # an explicit or capped ncv shrinks nextra
+        need = n+2
+    if ncv<need:
+        raise ValueError("get_excited_states: the Arnoldi route for a "
+            "non-Hermitian H needs a Krylov space of %d states for n=%d, "
+            "and this chain allows %d (Hilbert space dimension %s); use "
+            "mode=\"ED\" or ask for fewer states"%(need,n,ncv,dim))
+    if self.itensor_version in (2,3,"python"):
+        # the session holds the bond dimension every product and sum is
+        # truncated at, and nothing else on this route sends it: before,
+        # a maxm raised after a cached is_hermitian() left the session at
+        # its old value
+        from .groundstate import _session_parameters
+        _session_parameters(self)
+    H = self.hamiltonian
     from .algebra import arpacktk
-    (es,wf) = arpacktk.excited_states(self,self.hamiltonian,
-                nwf=n, # number of wavefunctions
+    (es,wf) = arpacktk.excited_states(self,H,
+                nwf=nev, # number of states searched
+                nkeep=n, # number of states returned
                 which="SR", # smallest real part = "ground state" convention
-                recursive=recursive, # recursive?
-                maxiter = maxit, # max number of IRAM restart cycles
-                ncv = ncv, # Krylov subspace size
+                recursive=recursive,
+                maxiter=maxit, # max number of IRAM restart cycles
+                ncv=ncv, # Krylov subspace size
+                rayleigh_ritz_step=True,
                 **kwargs)
-    from .algebra.algebra import sorteigen
-    es,wf = sorteigen(es,wf)
+    # kept in the order of rayleigh_ritz, whose tie window is that of the
+    # Ritz values of the whole search: a sort of the n returned energies
+    # alone (sorteigen) orders a tied level by the noise of MPS
+    self.excited_residuals = _measure_nh_residuals(self,H,es,wf)
     return (es,wf)
 
 
+def _measure_nh_residuals(self,H,es,wfs):
+    """||H x - E x||/(c + |E - e_id|) for every returned pair, with the
+    scale of nhdmrg()'s certificate; warns for each one above the
+    tolerance of excited_states_non_hermitian."""
+    from .nhdmrg import _residual_scale
+    from .algebra import arnolditk
+    rscale,e_id = _residual_scale(H.to_terms())
+    on_mps = arnolditk.arnoldimode=="DMRG"
+    tol = NH_EXCITED_TOL
+    if on_mps:
+        tol = max(tol,NH_EXCITED_CUTOFF_FACTOR*np.sqrt(self.cutoff))
+        from .mpsalgebra import residual_norm_untruncated
+    else:
+        M = self.toMPO(H,mode="ED")
+    out = []
+    for e,x in zip(es,wfs):
+        e = complex(e)
+        if on_mps: r = residual_norm_untruncated(self,H,x,x*e)
+        else:
+            d = M*x - e*x
+            r = np.sqrt(abs(d.dot(d)))
+        out.append(r/(rscale+abs(e-e_id)))
+    out = np.array(out)
+    if on_mps:
+        cause = ("the bond dimension (maxm=%d) or the cutoff (%g) limits "
+                 "it, or the search did not converge (maxit=, ncv=)"
+                 %(self.maxm,self.cutoff))
+    else: cause = "the search did not converge (maxit=, ncv=)"
+    for i,(e,r) in enumerate(zip(es,out)):
+        if not r<=tol:
+            warnings.warn(
+                "get_excited_states: non-Hermitian state %d (E=%.6g%+.6gj) "
+                "has a relative residual ||H x - E x|| of %.2g, above %.2g; "
+                "it is not an eigenstate to that accuracy: %s"
+                %(i,e.real,e.imag,r,tol,cause),
+                RuntimeWarning,stacklevel=4)
+    return out

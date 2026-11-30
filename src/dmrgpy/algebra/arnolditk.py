@@ -469,15 +469,28 @@ def most_negative_energy(self,H,**kwargs):
 
 
 
+RANDOM_STATE_TRIES = 20 # random starts tried before the space is called exhausted
+
+
 def random_state(self,orthogonal=None):
-    """Generate a random state"""
+    """Generate a random state, orthogonal to the states of `orthogonal`
+    when given. Raises RuntimeError after RANDOM_STATE_TRIES random starts
+    with no component outside their span: the states then span the whole
+    space a random start reaches (the Hilbert space, or a conserved sector
+    of it), and a Krylov space of that size cannot be built. Before, this
+    was a loop with no end, hit by an Arnoldi search whose Krylov size is
+    the dimension of the space."""
     if orthogonal is None:
         if arnoldimode=="DMRG": return self.random_mps()
         elif arnoldimode=="ED": return self.get_ED_obj().random_state()
     else:
-        while True: # infinite loop
+        for _ in range(RANDOM_STATE_TRIES):
             wf = random_state(self) # generate a random state
             wf = gram_smith_single(wf,orthogonal)
             if wf is not None: return wf # return this wavefunction
+        raise RuntimeError("random_state: %d random starts found no "
+            "direction orthogonal to the %d given states, so they span the "
+            "space the starts reach; ask for fewer states or a smaller "
+            "Krylov space (ncv)"%(RANDOM_STATE_TRIES,len(orthogonal)))
 
 

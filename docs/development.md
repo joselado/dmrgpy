@@ -3405,6 +3405,22 @@ Notable, deliberate implementation details (not bugs to "fix"):
   from ARPACK; `algebra/arnolditk.py`'s explicit-restart Arnoldi remains
   available for comparison, see `mpsalgebra.py`) remains as the fallback
   for other backends.
+  `get_excited_states(n>1)` of a non-Hermitian $H$ goes to
+  `excited.excited_states_non_hermitian`: since 2026-11-30 one IRAM
+  search for n+6 levels with `ncv=40`, then `arpacktk.rayleigh_ritz`, the
+  diagonalization of $H$ in the span of the states with their measured
+  overlap matrix (floored at 1e-10 of its largest eigenvalue, vectors
+  formed by the exact MPS sum in groups of four, order by the Ritz tie
+  window of NH-DMRG), and the n lowest kept. It sends the chain's sweep
+  parameters to the session, caps the Krylov size by the Hilbert-space
+  dimension, measures the residual of every state with nothing truncated
+  (`mpsalgebra.residual_norm_untruncated`, shared with `check_bicgstab`),
+  stores it as `excited_residuals` and warns above 1e-6 of the
+  certificate's scale, or 30 sqrt(cutoff) on MPS. A search that deflates
+  one state at a time returns Schur vectors for a non-Hermitian $H$, and
+  the IRAM Ritz bound is not a residual under truncation; both are
+  measured in `docs/nh_eigensolver_plan.md`, whose later phases (a block
+  Davidson solver on MPS) are not implemented.
   The adjoint MPO is built from `MultiOperator.get_dagger()`'s terms on
   the Python side, and since the non-Hermitian energy is not variational,
   `nhdmrg.py` certifies each run by the eigen-residual and redraws a
