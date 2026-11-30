@@ -155,11 +155,33 @@ def _random_vector(self, rng, mode):
             "to block_davidson_mps")
 
 
-def _tie_grow(theta, o, res, nwant, cap, nlook, rscale, e_id):
+# A residual widens the window of a tie only once its relative value is at
+# most this times the tolerance of the run: a residual is an error estimate
+# of a Ritz value only near an eigenpair. Counted at any size, the relative
+# residuals of about 0.5 of the first iterations on the driven XXZ
+# Lindbladian of 4 sites joined every gap, and the wanted set sat at its cap
+# of 11 for 300 iterations (on ED 2467 to 3233 products against 1632 to
+# 2250; on MPS the whole budget, phase5_tie_growth.out). A Fable read of
+# 2026-12-01, standing in for the author, picked the multiple of the
+# tolerance over a fixed 1e-4, which the residuals at maxm=20 reach.
+TIE_RESIDUAL_FACTOR = 10.
+
+
+def _counted(res, tol):
+    """The residuals that may widen the window of a tie (TIE_RESIDUAL_FACTOR),
+    the others as 0; all of them for tol None."""
+    res = np.asarray(res, dtype=float)
+    if tol is None: return res
+    return np.where(res <= TIE_RESIDUAL_FACTOR * tol, res, 0.)
+
+
+def _tie_grow(theta, o, res, nwant, cap, nlook, rscale, e_id, tol=None):
     """(nw, cut): the size of the wanted set, grown over a tie at its edge
     inside the larger of the Ritz tie window and the sum of the two
-    absolute residuals, up to cap; cut is True when the tied set goes on
-    past cap."""
+    absolute residuals, each counted only once it is at most
+    TIE_RESIDUAL_FACTOR*tol, up to cap; cut is True when the tied set goes
+    on past cap."""
+    res = _counted(res, tol)
     nw = min(nwant, len(o))
     win = _tie_window(theta)
     while nw < min(cap, nlook - 1):
@@ -192,7 +214,8 @@ def block_davidson(self, H, nwant, mmax=60, tol=1e-8, maxmv=None, seed=0,
 
     The block is nwant+2. When the last wanted value is tied with the
     next one, inside the larger of the Ritz tie window and the sum of their
-    two residuals, the wanted set grows to the end of the tied set, up to
+    two residuals, each counted only once it is at most
+    TIE_RESIDUAL_FACTOR*tol, the wanted set grows to the end of the tied set, up to
     3*nwant (or mmax//3-2 when smaller); beyond that it is cut with a
     warning. The window is a sum of residuals, an eigenvalue error only up
     to the condition number of the levels: on the Hatano-Nelson chain of
@@ -262,10 +285,11 @@ def block_davidson(self, H, nwant, mmax=60, tol=1e-8, maxmv=None, seed=0,
             res[k] = rel(theta[k], np.sqrt(abs(R[k].dot(R[k]))))
         # the wanted set, grown over a tie at its edge
         if targets is None:
-            nw, cut = _tie_grow(theta, o, res, nwant, cap, nlook, rscale, e_id)
+            nw, cut = _tie_grow(theta, o, res, nwant, cap, nlook, rscale,
+                    e_id, tol)
         else:
             nw, cut = _target_order(theta, targets, res, target_residuals,
-                    cap, rscale, e_id)[1:]
+                    cap, rscale, e_id, tol)[1:]
         b = nw + 2
         want = list(o[:nw])
         if verbose > 0:
@@ -343,7 +367,7 @@ KAPPA_MAX = 1e12 # a group whose rotated left states have a larger norm raises
 PAIR_WARN = 10.
 
 
-def _target_order(theta, targets, res, tres, cap, rscale, e_id):
+def _target_order(theta, targets, res, tres, cap, rscale, e_id, tol=None):
     """(o, nw, cut) of a run that looks for the Ritz values nearest given
     targets (the left run of Phase 4, targets the conjugates of the right
     levels). o[:len(targets)] takes one Ritz value per target, each value
@@ -352,8 +376,9 @@ def _target_order(theta, targets, res, tres, cap, rscale, e_id):
     wanted set grows over the next values that are as close to a target as
     the sum of the two absolute residuals, or the Ritz tie window, up to
     cap, as _tie_grow grows over a tie. res is relative (as rel()), tres
-    the absolute residuals of the targets; a value with no residual yet
-    (inf) stops the growth, so cut is True only when a value whose
+    the absolute residuals of the targets; the residual of a Ritz value
+    counts only once it is at most TIE_RESIDUAL_FACTOR*tol, as in
+    _tie_grow; a value with no residual yet (inf) stops the growth, so cut is True only when a value whose
     residual was formed would have grown the set past cap."""
     from scipy.optimize import linear_sum_assignment
     theta = np.asarray(theta)
@@ -368,10 +393,11 @@ def _target_order(theta, targets, res, tres, cap, rscale, e_id):
     if res is None: return o, min(nt, len(o)), False
     win = _tie_window(theta)
     nw = min(nt, len(o))
+    rc = _counted(np.where(np.isfinite(res), res, 0.), tol)
     def near(k):
         if not np.isfinite(res[k]): return False
         t = int(np.argmin(D[:, k]))
-        ra = res[k] * (rscale + abs(theta[k] - e_id))
+        ra = rc[k] * (rscale + abs(theta[k] - e_id))
         return D[t, k] <= max(win, tres[t] + ra)
     while nw < min(cap, len(o)) and near(o[nw]): nw += 1
     cut = nw == cap and len(o) > cap and near(o[cap])
@@ -642,6 +668,11 @@ def block_davidson_mps(self, H, nwant, mmax=40, tol=None, maxmv=None,
       "product" (H applied to the compressed Ritz vector, one product) or
       "sum" (sum_i c_i (HZ_i - theta Z_i), no product, 2*len(Z) terms).
     - hz_maxm: the bond dimension of the stored products, None for no cap.
+    - maxmv: the budget of products H*x, default 200*mmax. An added
+      vector costs two products with direction="product" (its residual
+      and its own product), and a restart forms the products of the kept
+      vectors anew: on the 4-site Lindbladian a run that the ED solver
+      converges in 1632 to 2250 products spent 100*mmax = 4000 here.
     - targets, target_residuals: the left run of Phase 4, as in
       block_davidson.
 
@@ -690,7 +721,7 @@ def block_davidson_mps(self, H, nwant, mmax=40, tol=None, maxmv=None,
     if tol is None:
         tol = max(MPS_TOL_MIN, MPS_CUTOFF_FACTOR * np.sqrt(self.cutoff))
     trigger = max(tol, MPS_TRIGGER_MIN)
-    if maxmv is None: maxmv = 100 * mmax
+    if maxmv is None: maxmv = 200 * mmax
     rng = np.random.default_rng(seed)
     M = self.toMPO(H, mode="DMRG")
     basis = _MPSBasis(self, M, hz_maxm)
@@ -742,10 +773,11 @@ def block_davidson_mps(self, H, nwant, mmax=40, tol=None, maxmv=None,
         for k in o[:nlook]:
             rho[k] = rel(theta[k], basis.matrix_residual(theta[k], C[:, k]))
         if targets is None:
-            nw, cut = _tie_grow(theta, o, rho, nwant, cap, nlook, rscale, e_id)
+            nw, cut = _tie_grow(theta, o, rho, nwant, cap, nlook, rscale,
+                    e_id, tol)
         else:
             nw, cut = _target_order(theta, targets, rho, target_residuals,
-                    cap, rscale, e_id)[1:]
+                    cap, rscale, e_id, tol)[1:]
         b = nw + 2
         want = list(o[:nw])
         spent = basis.nmv >= maxmv

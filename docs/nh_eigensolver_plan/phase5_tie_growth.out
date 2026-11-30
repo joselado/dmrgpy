@@ -1,0 +1,55 @@
+== rule: every residual (before 2026-12-01)
+  lindblad 4           tol 1e-08: 5/5 ok 2979; 5/5 ok 2467; 5/5 ok 3233
+  lindblad 4           tol 3e-05: 5/5 ok 2427; 5/5 ok 1858; 5/5 ok 2005
+  PT 10                tol 1e-08: 4/4 ok 290; 4/4 ok 280; 4/4 ok 281
+  PT 10                tol 3e-05: 4/4 ok 172; 4/4 ok 171; 4/4 ok 168
+  non-reciprocal 10    tol 1e-08: 4/4 ok 1082; 4/4 ok 1133; 4/4 ok 922
+  non-reciprocal 10    tol 3e-05: 4/4 ok 663; 4/4 ok 602; 4/4 ok 599
+  PT 10, nwant 2       tol 1e-08: 4/4 ok 282; 4/4 ok 293; 4/4 ok 271
+  PT 10, nwant 2       tol 3e-05: 4/4 ok 148; 4/4 ok 153; 4/4 ok 144
+  Hatano-Nelson 0.05   tol 1e-08: 4/4 ok 1289; 4/4 ok 1412; 4/4 ok 1573
+  Hatano-Nelson 0.05   tol 3e-05: 1/4 ok 396; 1/4 ok 395; 0/4 ok 490
+== rule: residuals below 10 tol (the default since)
+  lindblad 4           tol 1e-08: 5/5 ok 1632; 5/5 ok 1900; 5/5 ok 1913
+  lindblad 4           tol 3e-05: 5/5 ok 945; 5/5 ok 826; 5/5 ok 797
+  PT 10                tol 1e-08: 4/4 ok 288; 4/4 ok 290; 4/4 ok 276
+  PT 10                tol 3e-05: 4/4 ok 172; 4/4 ok 175; 4/4 ok 170
+  non-reciprocal 10    tol 1e-08: 4/4 ok 758; 4/4 ok 892; 4/4 ok 709
+  non-reciprocal 10    tol 3e-05: 4/4 ok 404; 4/4 ok 465; 4/4 ok 368
+  PT 10, nwant 2       tol 1e-08: 4/4 ok 275; 4/4 ok 315; 4/4 ok 267
+  PT 10, nwant 2       tol 3e-05: 4/4 ok 146; 4/4 ok 150; 4/4 ok 136
+  Hatano-Nelson 0.05   tol 1e-08: 4/4 ok 1337; 4/4 ok 1206; 4/4 ok 1160
+  Hatano-Nelson 0.05   tol 3e-05: 0/4 ok 442; 0/4 ok 396; 0/4 ok 334
+== rule: residuals below 1e-2
+  lindblad 4           tol 1e-08: 5/5 ok 2397; 5/5 ok 1871; 5/5 ok 2119
+  lindblad 4           tol 3e-05: 5/5 ok 944; 5/5 ok 902; 5/5 ok 1050
+  PT 10                tol 1e-08: 4/4 ok 288; 4/4 ok 290; 4/4 ok 276
+  PT 10                tol 3e-05: 4/4 ok 172; 4/4 ok 175; 4/4 ok 170
+  non-reciprocal 10    tol 1e-08: 4/4 ok 964; 4/4 ok 1053; 4/4 ok 1065
+  non-reciprocal 10    tol 3e-05: 4/4 ok 616; 4/4 ok 526; 4/4 ok 616
+  PT 10, nwant 2       tol 1e-08: 4/4 ok 289; 4/4 ok 323; 4/4 ok 268
+  PT 10, nwant 2       tol 3e-05: 4/4 ok 145; 4/4 ok 148; 4/4 ok 137
+  Hatano-Nelson 0.05   tol 1e-08: 4/4 ok 1133; 4/4 ok 1268; 4/4 ok 1321
+  Hatano-Nelson 0.05   tol 3e-05: 1/4 ok 397; 0/4 ok 369; 0/4 ok 393
+== rule: residuals below 1e-4
+  lindblad 4           tol 1e-08: 5/5 ok 2250; 5/5 ok 2142; 5/5 ok 2086
+  lindblad 4           tol 3e-05: 5/5 ok 1100; 5/5 ok 1071; 5/5 ok 1083
+  PT 10                tol 1e-08: 4/4 ok 288; 4/4 ok 290; 4/4 ok 276
+  PT 10                tol 3e-05: 4/4 ok 172; 4/4 ok 175; 4/4 ok 170
+  non-reciprocal 10    tol 1e-08: 4/4 ok 758; 4/4 ok 807; 4/4 ok 709
+  non-reciprocal 10    tol 3e-05: 4/4 ok 467; 4/4 ok 419; 4/4 ok 368
+  PT 10, nwant 2       tol 1e-08: 4/4 ok 288; 4/4 ok 300; 4/4 ok 274
+  PT 10, nwant 2       tol 3e-05: 4/4 ok 143; 4/4 ok 150; 4/4 ok 134
+  Hatano-Nelson 0.05   tol 1e-08: 4/4 ok 1329; 4/4 ok 1206; 4/4 ok 1404
+  Hatano-Nelson 0.05   tol 3e-05: 0/4 ok 396; 0/4 ok 396; 0/4 ok 334
+== rule: tie window only
+  lindblad 4           tol 1e-08: 5/5 ok 1632; 5/5 ok 1900; 5/5 ok 1913
+  lindblad 4           tol 3e-05: 4/4 ok 851; 5/5 ok 871; 5/5 ok 982
+  PT 10                tol 1e-08: 4/4 ok 288; 4/4 ok 290; 4/4 ok 276
+  PT 10                tol 3e-05: 4/4 ok 172; 4/4 ok 175; 4/4 ok 170
+  non-reciprocal 10    tol 1e-08: 4/4 ok 758; 4/4 ok 892; 4/4 ok 709
+  non-reciprocal 10    tol 3e-05: 4/4 ok 467; 4/4 ok 418; 4/4 ok 368
+  PT 10, nwant 2       tol 1e-08: 4/4 ok 275; 4/4 ok 315; 4/4 ok 267
+  PT 10, nwant 2       tol 3e-05: 4/4 ok 137; 4/4 ok 135; 4/4 ok 135
+  Hatano-Nelson 0.05   tol 1e-08: 4/4 ok 1337; 4/4 ok 1206; 4/4 ok 1160
+  Hatano-Nelson 0.05   tol 3e-05: 0/4 ok 396; 0/4 ok 396; 0/4 ok 334

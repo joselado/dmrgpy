@@ -400,9 +400,19 @@ that the left vectors of the projected problem give wrong residues for the
 kept poles on a truncated basis; ED now takes the true left states, MPS
 keeps the projected ones with a warning until the left states of the
 block Davidson solver are wired, a Fable pick standing in for the author.
-Not repaired: the guide (`correlator-methods.md`) writes the correlator
-as $\langle\psi_L|A(z)B|\psi_R\rangle$ and the non-Hermitian KPM uses the
-left ground state, while CVM and EX use the conjugate of the right one.
+Not repaired, and the author's to decide: the three non-Hermitian
+submodes return three different quantities. The guide
+(`correlator-methods.md`) writes the correlator as
+$\langle\psi_L|A(z)B|\psi_R\rangle$; CVM and EX take the conjugate of
+the right ground state as the bra, and on the 4-site non-reciprocal chain,
+pair $(c_0, c^\dagger_2)$, $\delta=0.3$, the two bras give correlators
+0.45 apart against a peak of 0.66. The non-Hermitian KPM takes the left
+bra, but `algebra/kpm.py::get_spec_kpm_nh` evaluates a kernel of $z-H$
+that sharpens with the number of moments, not the resolvent difference of
+the other submodes: on that chain with `E_max=20` it gives 218, 649 and
+786 at `n=50`, 100 and 200, against at most 0.685 for the exact sum with
+the left bra. Its tests compare it only with the same recursion. Measured
+on 2026-12-01 (`nh_conventions.py` and its `.out`).
 
 ### Phase 2: the block Davidson solver on ED vectors
 
@@ -799,6 +809,24 @@ Gate, three seeds each:
   the certificate of the level and kappa equal to the dense value to 10%.
 
 ### Phase 5: the hard cases
+
+Running on Triton since the night of 2026-11-30 (the record of the runs
+is written when they end). One result came first and changed the code.
+On the driven XXZ Lindbladian of 4 sites, where nothing truncates, the
+MPS solver spent its budget of 4000 products per side in 15 min with
+residuals still at 1e-1 (`phase5_local_lind4.out`). The relative
+residuals of the first iterations are about 0.5, the sum of two of them
+joined every gap of the growth over a tie, and the wanted set sat at its
+cap of 11 for 300 iterations, on ED as well. Since 2026-12-01 a residual
+widens the window of a tie only once it is at most ten times the
+tolerance, a Fable pick standing in for the author, and the MPS budget is
+200 times `mmax`, since an added vector costs two products there. On ED
+vectors at `mmax=40`, three seeds, every level is still found with its
+copies on the five chains of `phase5_tie_growth.py`, and the products go
+down: on the Lindbladian from 2467 to 3233 to 1632 to 1913 at tol 1e-8
+and from 1858 to 2427 to 797 to 945 at 3e-5, on the non-reciprocal chain
+from 922 to 1133 to 709 to 892 (`phase5_tie_growth.out`). The rule was
+not yet run on MPS.
 
 Three comparisons, each with operator applications, wall time, peak
 memory, success over three seeds and the number of tied levels that come

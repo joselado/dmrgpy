@@ -1,0 +1,5 @@
+max |conj(right) bra| 0.664, max |left bra| 0.685, max difference 0.453
+CVM against the conj(right) bra 8.0e-16, EX 6.1e-15
+KPM E_max=20 n=50: max |KPM| 218, max |KPM - left bra| 218
+KPM E_max=20 n=100: max |KPM| 649, max |KPM - left bra| 649
+KPM E_max=20 n=200: max |KPM| 786, max |KPM - left bra| 786
