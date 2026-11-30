@@ -392,7 +392,10 @@ One more defect is outside this phase and gets its own item. For a
 non-Hermitian $H$, `submode="EX"` diagonalizes the projected Hamiltonian
 with `scipy.linalg.eigh` (`dcex.py`, the line `esex,vs = eigh(Hred)`),
 which reads one triangle of a matrix that is not Hermitian. The repair of
-item 2 does not touch it. I read the code and did not run it.
+item 2 does not touch it. Repaired on 2026-12-01: with the whole Fock space
+as basis, on the 6-site non-reciprocal chain, EX was 0.88 off the exact sum
+against a peak of 0.91, and is now 7e-13 off (`ex_non_hermitian.py` and its
+`.out`, the ledger entry of that day).
 
 ### Phase 2: the block Davidson solver on ED vectors
 

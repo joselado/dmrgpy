@@ -116,6 +116,8 @@ def dynamical_correlator(self,name="XX",i=0,j=0,delta=2e-2,
     keep = sval>1e-8*np.max(sval)
     U = svec[:,keep]/np.sqrt(sval[keep])
     Hred = np.conjugate(U.T)@Hop@U
+    if not self.is_hermitian(h):
+        return _non_hermitian(self,wsex_raw,U,Hred,Aop,Bop,es,delta)
     esex,vs = eigh(Hred) # well-conditioned, ordinary eigenvalue problem
     C = U@vs # column n: raw-basis coefficients of rediagonalized state |n>
     wsex = C.T # coefficients back in the original nex-state basis
@@ -153,6 +155,68 @@ def dynamical_correlator(self,name="XX",i=0,j=0,delta=2e-2,
 
 
 
+def _non_hermitian(self,ws,U,Hred,Aop,Bop,es,delta):
+    """The EX correlator of a non-Hermitian H in the span of the basis ws,
+    in the house convention of the non-Hermitian CVM
+    (nonhermitian/dynamics.py): <GS|A (z-H)^-1 B|GS> with <GS| the
+    conjugate of the right ground state, and (z-H)^-1 = sum_n
+    |R_n><L_n|/(z-E_n) over the right and left eigenvectors of H in the
+    span, <L_n|R_m> = delta_nm. Hred is H in the S-orthonormal coordinates
+    U of the basis. The Hermitian route diagonalized Hred with eigh, which
+    reads one triangle of a matrix that is not Hermitian, and took <n| for
+    the bra of B|GS>; on the non-reciprocal chain of 6 sites with the
+    whole Fock space as basis it was 0.88 off against a peak of 0.91
+    (docs/nh_eigensolver_plan/ex_non_hermitian.py). The left vectors are
+    taken as the inverse of the right ones, so that they stay
+    biorthonormal inside a degenerate level."""
+    from .algebra import algebra
+    esex,YR = np.linalg.eig(Hred)
+    o = algebra.eigen_order(esex)
+    esex,YR = esex[o],YR[:,o]
+    YL = np.conjugate(np.linalg.inv(YR).T) # YL^dag YR = 1
+    C,CL = U@YR,U@YL # raw-basis coefficients of the right and left states
+    # the reference: its S-orthonormal coordinates p, its coefficients
+    # d_n = <L_n|wf0> on the right states, and its own Rayleigh quotient
+    p = _reference_projection(self,ws,U)
+    d = np.conjugate(YL.T)@p
+    wf0 = U@p # the reference, in the raw basis
+    e_ref = np.vdot(p,Hred@p)/np.vdot(p,p)
+    wfa = Aop@wf0 # as in the Hermitian route: its conjugate contracts as <wf0|A
+    wfb = Bop@wf0
+    c1 = [np.conjugate(wfa).dot(C[:,k]) for k in range(C.shape[1])]
+    c2 = [np.conjugate(CL[:,k]).dot(wfb) for k in range(C.shape[1])]
+    eex = esex-e_ref
+    es,adv = dcex(eex,c1,c2,es=es,delta=delta)
+    es,ret = dcex(eex,c2,c1,es=es,delta=-delta)
+    return es,1j*(adv-ret)/(2.*np.pi)
+
+
+def _reference_projection(self,ws,U):
+    """p_k = <e_k|wf0>/||wf0|| on the S-orthonormal directions e_k =
+    sum_a U[a,k]|a> of the raw basis ws, checked to lie in their span
+    (||p||^2 = 1) as _reference_coefficients does."""
+    ref = self.get_gs()
+    nrm = np.sqrt(np.real(ref.dot(ref)))
+    o = np.array([ws[a].dot(ref) for a in range(len(ws))])/nrm
+    p = np.conjugate(U.T)@o
+    _check_span(float(np.real(np.vdot(p,p))))
+    return p
+
+
+def _check_span(weight):
+    if abs(weight-1.0)>REFERENCE_SPAN_TOL:
+        raise ValueError(
+            "submode='EX' measures from the chain's ground state expressed "
+            "in its cached excited-state basis, and that state lies outside "
+            "the basis: its weight in it is %.8f, not 1 (tolerance %g). "
+            "This happens when the state was set with set_gs() or "
+            "set_initial_wf() after the basis was built, or when the solver "
+            "parameters changed since; the basis is cached per Hamiltonian "
+            "(Many_Body_Chain._dcex_excited_cache, cleared by "
+            "set_hamiltonian()), so clear it, or raise nex so the basis "
+            "holds the state."%(weight,REFERENCE_SPAN_TOL))
+
+
 # How far the chain's state may lie outside the span of the cached basis:
 # 1 - ||d||^2 is the fraction of the reference the basis cannot represent,
 # and the correlator loses that weight. A state in the span gives 1e-14 (a
@@ -170,18 +234,7 @@ def _reference_coefficients(self,ws,C):
     nrm = np.sqrt(np.real(ref.dot(ref)))
     o = np.array([ws[a].dot(ref) for a in range(len(ws))])/nrm
     d = np.conjugate(C.T)@o
-    weight = float(np.real(np.vdot(d,d)))
-    if abs(weight-1.0)>REFERENCE_SPAN_TOL:
-        raise ValueError(
-            "submode='EX' measures from the chain's ground state expressed "
-            "in its cached excited-state basis, and that state lies outside "
-            "the basis: its weight in it is %.8f, not 1 (tolerance %g). "
-            "This happens when the state was set with set_gs() or "
-            "set_initial_wf() after the basis was built, or when the solver "
-            "parameters changed since; the basis is cached per Hamiltonian "
-            "(Many_Body_Chain._dcex_excited_cache, cleared by "
-            "set_hamiltonian()), so clear it, or raise nex so the basis "
-            "holds the state."%(weight,REFERENCE_SPAN_TOL))
+    _check_span(float(np.real(np.vdot(d,d))))
     return d
 
 

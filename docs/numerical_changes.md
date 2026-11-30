@@ -2691,3 +2691,25 @@ reports them. A sector smaller than `ncv` of a chain above 2^14 states
 The exact sum in groups of four holds (4 maxm)^2 numbers per site and
 group, and its memory at a large `maxm` and length was not measured
 (`tests/test_nh_excited_states_repair.py`).
+
+## The 2026-12-01 EX correlator of a non-Hermitian Hamiltonian
+
+`get_dynamical_correlator(submode="EX")` of a non-Hermitian $H$, on every
+backend and on `mode="ED"`, returns other numbers. The route diagonalized
+$H$ in the span of its basis with `scipy.linalg.eigh`, which reads one
+triangle of a matrix that is not Hermitian, and took the conjugate of each
+right state as the bra of $B|GS\rangle$. Now $H$ in the span is
+diagonalized with `eig`, the bra is the left eigenvector of the projected
+problem, biorthonormal to the right ones, and the reference state is
+expanded in the right eigenvectors. The result is the sum
+$\langle GS|A(z-H)^{-1}B|GS\rangle$ of the non-Hermitian CVM, with
+$\langle GS|$ the conjugate of the right ground state. On the 6-site
+non-reciprocal chain of `docs/nh_eigensolver_plan.md`, the pair
+$(c_2, c^\dagger_2)$ and a peak of 0.91, the largest deviation from the
+exact sum goes from 0.88 to 7e-13 on ED with the whole Fock space as
+basis, from 0.80 to 0.16 on ED with the default `nex=20`, where the rest
+is the weight outside the 20 lowest levels, and from 0.87 to 0.62 on
+`"python"` at `maxm=64` with `nex=20`, where the upper states of the
+Arnoldi basis are not converged and warn
+(`docs/nh_eigensolver_plan/ex_non_hermitian.out`). A Hermitian $H$ takes
+the route of before, unchanged (`tests/test_dcex_non_hermitian.py`).

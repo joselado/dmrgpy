@@ -1,0 +1,13 @@
+E0 (-2.171449101148923-0.8509710537227391j) peak of |reference| 0.9076847526781412
+ED max |EX - exact| 7.430e-13 at w = 0.85
+CVM on ED: max |CVM - exact| 2.084e-13
+ED nex=20 max |EX - exact| 1.561e-01
+python nex=20 max |EX - exact| 6.209e-01
+   warning: get_excited_states: non-Hermitian state 12 (E=-0.772381-0.00900041j) has a relative residual ||H x - E x|| of 0.11, above 3e-05; it is not an eigenstate to that
+   warning: get_excited_states: non-Hermitian state 18 (E=-0.706667-0.749134j) has a relative residual ||H x - E x|| of 0.011, above 3e-05; it is not an eigenstate to that 
+   warning: get_excited_states: non-Hermitian state 19 (E=-0.705274+0.748653j) has a relative residual ||H x - E x|| of 0.017, above 3e-05; it is not an eigenstate to that 
+before the repair: E0 (-2.171449101148923-0.8509710537227391j) peak of |reference| 0.9076847526781412
+before the repair: ED max |EX - exact| 8.763e-01 at w = 0.85
+before the repair: CVM on ED: max |CVM - exact| 2.084e-13
+before the repair: ED nex=20 max |EX - exact| 8.008e-01
+before the repair: python nex=20 max |EX - exact| 8.656e-01
