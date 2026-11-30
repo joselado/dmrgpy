@@ -547,6 +547,13 @@ replace NH-DMRG for the ground pair.
 
 ### Phase 4: the left states
 
+The author's pick of 2026-11-30: each returned pair carries its residual
+r and kappa*r, kappa = 1/|<l|r>| of its normalized left and right states,
+next to `excited_residuals`, with no warning on kappa*r. The residual is
+a backward error, and on the open Hatano-Nelson chain at t_r/t_l = 0.05
+(kappa 1e5 to 1e7) pairs at r = 2e-8 lie up to 3e-5 from the level, where
+a warning above the level gap would fire on the correct result.
+
 The solver is run a second time on $H^\dagger$. Its selection is not the
 order by real part: it takes the Ritz values nearest to the conjugates of
 the right levels that were found. With an independent order, a tied set
