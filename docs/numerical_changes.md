@@ -2694,22 +2694,33 @@ group, and its memory at a large `maxm` and length was not measured
 
 ## The 2026-12-01 EX correlator of a non-Hermitian Hamiltonian
 
-`get_dynamical_correlator(submode="EX")` of a non-Hermitian $H$, on every
-backend and on `mode="ED"`, returns other numbers. The route diagonalized
-$H$ in the span of its basis with `scipy.linalg.eigh`, which reads one
-triangle of a matrix that is not Hermitian, and took the conjugate of each
-right state as the bra of $B|GS\rangle$. Now $H$ in the span is
-diagonalized with `eig`, the bra is the left eigenvector of the projected
-problem, biorthonormal to the right ones, and the reference state is
-expanded in the right eigenvectors. The result is the sum
-$\langle GS|A(z-H)^{-1}B|GS\rangle$ of the non-Hermitian CVM, with
-$\langle GS|$ the conjugate of the right ground state. On the 6-site
-non-reciprocal chain of `docs/nh_eigensolver_plan.md`, the pair
-$(c_2, c^\dagger_2)$ and a peak of 0.91, the largest deviation from the
-exact sum goes from 0.88 to 7e-13 on ED with the whole Fock space as
-basis, from 0.80 to 0.16 on ED with the default `nex=20`, where the rest
-is the weight outside the 20 lowest levels, and from 0.87 to 0.62 on
-`"python"` at `maxm=64` with `nex=20`, where the upper states of the
-Arnoldi basis are not converged and warn
+`get_dynamical_correlator(submode="EX")` of a non-Hermitian $H$ returns
+other numbers on `mode="ED"` and on the DMRG backends. The route
+diagonalized $H$ in the span of its basis with `scipy.linalg.eigh`, which
+reads one triangle of a matrix that is not Hermitian, and took the
+conjugate of each right state as the bra of $B|GS\rangle$. Now $H$ in the
+span is diagonalized with `eig`, and the result is the Lehmann sum
+$\sum_n\langle GS|A|R_n\rangle\langle L_n|B|GS\rangle/(z-E_n)$ over the
+levels in the span, the sum the non-Hermitian CVM computes when the span
+is the whole space, with $\langle GS|$ the conjugate of the right ground
+state. On ED vectors $\langle L_n|$ is the true left eigenvector of the
+level, from a search on $H^\dagger$, so that a truncated basis drops the
+poles it does not hold and keeps the exact residues of the others. On MPS
+it is the left vector of the projected problem, whose residue differs by
+$\langle L_n|(1-P)B|GS\rangle$, with $P$ the projector on the span, and
+a `RuntimeWarning` names the weight of $B|GS\rangle$ in the span and the
+bound kappa times the square root of the missing weight when that bound
+is above 0.1 or the weight below 0.9. On the 6-site non-reciprocal chain
+of `docs/nh_eigensolver_plan.md`, the pair $(c_2, c^\dagger_2)$ and a peak
+of 0.91, the largest deviation from the exact correlator goes from 0.88
+to 7e-13 on ED with the whole Fock space as basis, and from 0.80 to
+9.5e-3 on ED with the default `nex=20`, which is the exact sum over the
+20 lowest levels. On `"python"` at `maxm=64` with `nex=20` it was 0.87
+and is 0.16 to 0.63 over three runs, since the Arnoldi basis of
+`get_excited_states` changes from run to run and its upper states are
+not converged (residuals up to 0.1, which that search warns about); the
+new warning fires there, with a bound of 0.74
 (`docs/nh_eigensolver_plan/ex_non_hermitian.out`). A Hermitian $H$ takes
-the route of before, unchanged (`tests/test_dcex_non_hermitian.py`).
+the route of before, unchanged, which the existing EX tests pin
+(`tests/test_dynamical_correlator.py` among others); the new cases are in
+`tests/test_dcex_non_hermitian.py`. Only ED and `"python"` were run.

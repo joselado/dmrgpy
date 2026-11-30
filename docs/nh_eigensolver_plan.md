@@ -395,7 +395,14 @@ which reads one triangle of a matrix that is not Hermitian. The repair of
 item 2 does not touch it. Repaired on 2026-12-01: with the whole Fock space
 as basis, on the 6-site non-reciprocal chain, EX was 0.88 off the exact sum
 against a peak of 0.91, and is now 7e-13 off (`ex_non_hermitian.py` and its
-`.out`, the ledger entry of that day).
+`.out`, the ledger entry of that day). A Fable read of the repair found
+that the left vectors of the projected problem give wrong residues for the
+kept poles on a truncated basis; ED now takes the true left states, MPS
+keeps the projected ones with a warning until the left states of the
+block Davidson solver are wired, a Fable pick standing in for the author.
+Not repaired: the guide (`correlator-methods.md`) writes the correlator
+as $\langle\psi_L|A(z)B|\psi_R\rangle$ and the non-Hermitian KPM uses the
+left ground state, while CVM and EX use the conjugate of the right one.
 
 ### Phase 2: the block Davidson solver on ED vectors
 

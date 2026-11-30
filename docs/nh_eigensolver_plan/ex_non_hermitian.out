@@ -1,13 +1,15 @@
 E0 (-2.171449101148923-0.8509710537227391j) peak of |reference| 0.9076847526781412
-ED max |EX - exact| 7.430e-13 at w = 0.85
+exact sum over the 20 lowest levels, true left states: max |. - exact| 9.535e-03
+ED max |EX - exact| 7.327e-13 at w = 0.85
 CVM on ED: max |CVM - exact| 2.084e-13
-ED nex=20 max |EX - exact| 1.561e-01
-python nex=20 max |EX - exact| 6.209e-01
-   warning: get_excited_states: non-Hermitian state 12 (E=-0.772381-0.00900041j) has a relative residual ||H x - E x|| of 0.11, above 3e-05; it is not an eigenstate to that
-   warning: get_excited_states: non-Hermitian state 18 (E=-0.706667-0.749134j) has a relative residual ||H x - E x|| of 0.011, above 3e-05; it is not an eigenstate to that 
-   warning: get_excited_states: non-Hermitian state 19 (E=-0.705274+0.748653j) has a relative residual ||H x - E x|| of 0.017, above 3e-05; it is not an eigenstate to that 
-before the repair: E0 (-2.171449101148923-0.8509710537227391j) peak of |reference| 0.9076847526781412
-before the repair: ED max |EX - exact| 8.763e-01 at w = 0.85
-before the repair: CVM on ED: max |CVM - exact| 2.084e-13
-before the repair: ED nex=20 max |EX - exact| 8.008e-01
-before the repair: python nex=20 max |EX - exact| 8.656e-01
+ED nex=20 max |EX - exact| 9.535e-03
+   0 warnings of the excited-state search
+python nex=20 max |EX - exact| 6.250e-01
+   3 warnings of the excited-state search
+   warning: submode='EX': the basis of nex excited states holds 0.991 of the weight of B|GS>, and with condition numbers of the levels up to 7.81 the residues of the kept poles can be off by up to 0.74 of ||B|GS>
+# the same lines on the code before 2026-12-01 (dcex.py with eigh), run
+# that night: ED with the whole space 8.763e-01, ED nex=20 8.008e-01,
+# python nex=20 8.656e-01. The first repair (left vectors of the projected
+# problem on ED too) gave 1.561e-01 on ED with nex=20, and 0.62 and 0.155
+# in two runs on "python": the Arnoldi basis of get_excited_states varies
+# from run to run there.

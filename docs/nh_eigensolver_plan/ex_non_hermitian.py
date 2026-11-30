@@ -32,6 +32,13 @@ b = Lb @ (Bm @ r0)
 def G(d): return np.array([np.sum(a * b / (x + e0 + 1j * d - w)) for x in es])
 ref = 1j * (G(delta) - G(-delta)) / (2 * np.pi)
 print("E0", e0, "peak of |reference|", np.abs(ref).max())
+# the exact sum restricted to the 20 lowest levels, with their true left
+# states: what EX with nex=20 would give with true left states
+low = algebra.eigen_order(w)[:20]
+def G20(d): return np.array([np.sum(a[low] * b[low] / (x + e0 + 1j * d - w[low])) for x in es])
+ref20 = 1j * (G20(delta) - G20(-delta)) / (2 * np.pi)
+print("exact sum over the 20 lowest levels, true left states: max |. - exact| %.3e"
+      % np.abs(ref20 - ref).max())
 for label, setup in [("ED", lambda c: setattr(c, "mode", "ED"))]:
     c, hh = nonreciprocal_chain(n)
     setup(c)
@@ -66,4 +73,6 @@ for label, setup in [("ED nex=20", lambda c: setattr(c, "mode", "ED")),
         x, y = c.get_dynamical_correlator(submode="EX", name=(c.C[2], c.Cdag[2]),
                 es=es, delta=delta, nex=20)
     print(label, "max |EX - exact| %.3e" % np.abs(y - ref).max())
-    for m in ws[:3]: print("   warning:", str(m.message)[:160])
+    exw = [m for m in ws if "submode='EX'" in str(m.message)]
+    print("   %d warnings of the excited-state search" % (len(ws) - len(exw)))
+    for m in exw: print("   warning:", str(m.message)[:200])

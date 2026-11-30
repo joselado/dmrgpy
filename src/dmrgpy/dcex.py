@@ -117,7 +117,7 @@ def dynamical_correlator(self,name="XX",i=0,j=0,delta=2e-2,
     U = svec[:,keep]/np.sqrt(sval[keep])
     Hred = np.conjugate(U.T)@Hop@U
     if not self.is_hermitian(h):
-        return _non_hermitian(self,wsex_raw,U,Hred,Aop,Bop,es,delta)
+        return _non_hermitian(self,wsex_raw,U,Hred,Aop,Bop,B,es,delta)
     esex,vs = eigh(Hred) # well-conditioned, ordinary eigenvalue problem
     C = U@vs # column n: raw-basis coefficients of rediagonalized state |n>
     wsex = C.T # coefficients back in the original nex-state basis
@@ -155,40 +155,136 @@ def dynamical_correlator(self,name="XX",i=0,j=0,delta=2e-2,
 
 
 
-def _non_hermitian(self,ws,U,Hred,Aop,Bop,es,delta):
-    """The EX correlator of a non-Hermitian H in the span of the basis ws,
-    in the house convention of the non-Hermitian CVM
-    (nonhermitian/dynamics.py): <GS|A (z-H)^-1 B|GS> with <GS| the
-    conjugate of the right ground state, and (z-H)^-1 = sum_n
-    |R_n><L_n|/(z-E_n) over the right and left eigenvectors of H in the
-    span, <L_n|R_m> = delta_nm. Hred is H in the S-orthonormal coordinates
-    U of the basis. The Hermitian route diagonalized Hred with eigh, which
-    reads one triangle of a matrix that is not Hermitian, and took <n| for
-    the bra of B|GS>; on the non-reciprocal chain of 6 sites with the
-    whole Fock space as basis it was 0.88 off against a peak of 0.91
-    (docs/nh_eigensolver_plan/ex_non_hermitian.py). The left vectors are
+def _non_hermitian(self,ws,U,Hred,Aop,Bop,B,es,delta):
+    """The EX correlator of a non-Hermitian H, a Lehmann sum over the
+    levels of H in the span of the basis ws, in the house convention of
+    the non-Hermitian CVM (nonhermitian/dynamics.py): <GS|A (z-H)^-1 B|GS>
+    with <GS| the conjugate of the right ground state, and (z-H)^-1 =
+    sum_n |R_n><L_n|/(z-E_n), <L_n|R_m> = delta_nm. Hred is H in the
+    S-orthonormal coordinates U of the basis. The Hermitian route
+    diagonalized Hred with eigh, which reads one triangle of a matrix that
+    is not Hermitian, and took <n| for the bra of B|GS>; on the
+    non-reciprocal chain of 6 sites with the whole Fock space as basis it
+    was 0.88 off against a peak of 0.91
+    (docs/nh_eigensolver_plan/ex_non_hermitian.py).
+
+    The bra <L_n| of B|GS>: on ED vectors the true left eigenvector of the
+    level (_true_left_states), so that a truncated basis drops the poles
+    it does not hold and keeps the exact residues of the others; on MPS
+    the left vector of the projected problem, P L_n with P the projector
+    on the span, whose residue differs by <L_n|(1-P)B|GS> for a non-normal
+    H, until the left states of the MPS solver are wired (a Fable read of
+    2026-12-01, standing in for the author). With nex=20 on that chain the
+    sum over the 20 lowest levels with their true left states is 9.5e-3
+    from the exact correlator, and the projected one 0.16. On MPS a
+    warning names the weight of B|GS> that the span holds, when it is
+    below CAPTURED_WARN. The left vectors of the projected problem are
     taken as the inverse of the right ones, so that they stay
     biorthonormal inside a degenerate level."""
     from .algebra import algebra
     esex,YR = np.linalg.eig(Hred)
     o = algebra.eigen_order(esex)
     esex,YR = esex[o],YR[:,o]
+    cond = np.linalg.cond(YR)
+    if not cond<1e8:
+        import warnings
+        warnings.warn("submode='EX': the right eigenvectors of H in the span "
+                "of the basis have a condition number of %.1e, so a level is "
+                "near a defective one (an exceptional point), and the residues "
+                "of its poles, of order this number, cancel between near "
+                "poles; submode='CVM' inverts (z-H) without eigenvectors"
+                %cond,RuntimeWarning,stacklevel=4)
     YL = np.conjugate(np.linalg.inv(YR).T) # YL^dag YR = 1
     C,CL = U@YR,U@YL # raw-basis coefficients of the right and left states
-    # the reference: its S-orthonormal coordinates p, its coefficients
-    # d_n = <L_n|wf0> on the right states, and its own Rayleigh quotient
+    # the reference: its S-orthonormal coordinates p, and its own
+    # Rayleigh quotient in the span
     p = _reference_projection(self,ws,U)
-    d = np.conjugate(YL.T)@p
     wf0 = U@p # the reference, in the raw basis
     e_ref = np.vdot(p,Hred@p)/np.vdot(p,p)
     wfa = Aop@wf0 # as in the Hermitian route: its conjugate contracts as <wf0|A
     wfb = Bop@wf0
     c1 = [np.conjugate(wfa).dot(C[:,k]) for k in range(C.shape[1])]
-    c2 = [np.conjugate(CL[:,k]).dot(wfb) for k in range(C.shape[1])]
+    from .edtk.edchain import State
+    if isinstance(ws[0],State): # ED vectors: the true left states
+        V = np.array([w.v for w in ws]).T # the raw basis as columns
+        R = V@C # the right states in the full space
+        L = _true_left_states(self,esex,R)
+        bgs = _ed_matrix(self,B)@(V@wf0) # B|GS> in the full space
+        c2 = [np.vdot(L[:,k],bgs) for k in range(C.shape[1])]
+    else:
+        c2 = [np.conjugate(CL[:,k]).dot(wfb) for k in range(C.shape[1])]
+        kappa = np.linalg.norm(YL,axis=0)*np.linalg.norm(YR,axis=0)
+        _warn_captured(self,B,U,wfb,float(np.max(kappa)))
     eex = esex-e_ref
     es,adv = dcex(eex,c1,c2,es=es,delta=delta)
     es,ret = dcex(eex,c2,c1,es=es,delta=-delta)
     return es,1j*(adv-ret)/(2.*np.pi)
+
+
+# On MPS the residue of a kept pole differs from the true one by
+# <L_n|(1-P)B|GS>, at most kappa_n sqrt(1-captured) of ||B|GS>||, with
+# captured the weight of B|GS> in the span. A warning names both when the
+# weight is below CAPTURED_WARN or the bound above RESIDUE_WARN. The weight
+# alone missed the case it was picked for: on the 6-site non-reciprocal
+# chain on "python" with nex=20 the span held 0.97 to 0.99 of the weight
+# and the correlator was 0.62 off against a peak of 0.91, at kappa 4 to 30.
+CAPTURED_WARN = 0.9
+RESIDUE_WARN = 0.1
+
+
+def _ed_matrix(self,op):
+    """The matrix of op on the EDchain self."""
+    return self.MO2matrix(op)
+
+
+def _true_left_states(self,esex,R):
+    """The left eigenvectors of H for the levels esex whose right states
+    are the columns of R (ED vectors), as columns L with L^dag R = 1
+    inside each level: the lowest states of H^dagger, paired with the
+    right ones by algebra.blockdavidson.pair_left_right (nearest conjugate
+    value, each used once, the left states of a level rotated inside its
+    group)."""
+    from .algebra import algebra
+    from .algebra.blockdavidson import pair_left_right
+    h = self.get_hamiltonian() # the EDchain's matrix
+    n,dim = R.shape[1],R.shape[0]
+    k = min(dim,n+6)
+    el,vl = algebra.lowest_states(algebra.dagger(h),n=k)
+    Lc = np.array([np.asarray(v).reshape(-1) for v in vl]).T
+    Lc = Lc/np.linalg.norm(Lc,axis=0)
+    R = R/np.linalg.norm(R,axis=0)
+    ra = np.linalg.norm(h@R-R*esex,axis=0)
+    rl = np.linalg.norm(algebra.dagger(h)@Lc-Lc*np.asarray(el),axis=0)
+    groups,X,kappa,assigned = pair_left_right(esex,ra,el,rl,
+            np.conjugate(Lc.T)@R,np.conjugate(Lc.T)@Lc)
+    L = np.zeros(R.shape,dtype=complex)
+    for (ri,li),Xg in zip(groups,X):
+        L[:,ri] = Lc[:,li]@Xg
+    return L # <L_n|R_n> = 1 for the unit R_n, which the columns of R are
+
+
+def _warn_captured(self,B,U,wfb,kappa):
+    """Warn when the span of the basis holds less than CAPTURED_WARN of
+    the weight of B|GS>, ||P B|GS>||^2 / <GS|B^dag B|GS> from the
+    S-orthonormal coordinates U and one expectation value, or when kappa
+    (the largest condition number of the levels in the span) times
+    sqrt(1-captured) is above RESIDUE_WARN."""
+    import warnings
+    ref = self.get_gs()
+    nrm2 = float(np.real(ref.dot(ref)))
+    full = float(np.real(ref.aMb(B.get_dagger()*B,ref)))/nrm2
+    if not full>0.: return
+    q = np.conjugate(U.T)@wfb
+    captured = float(np.real(np.vdot(q,q)))/full
+    bound = kappa*np.sqrt(max(0.,1.-captured))
+    if captured<CAPTURED_WARN or bound>RESIDUE_WARN:
+        warnings.warn("submode='EX': the basis of nex excited states holds "
+                "%.3f of the weight of B|GS>, and with condition numbers of "
+                "the levels up to %.3g the residues of the kept poles can be "
+                "off by up to %.2g of ||B|GS>||: for a non-Hermitian H on "
+                "MPS they carry the coupling to the rest of the space, so "
+                "raise nex or take submode='CVM'"%(captured,kappa,bound),
+                RuntimeWarning,stacklevel=4)
 
 
 def _reference_projection(self,ws,U):
@@ -245,7 +341,7 @@ def dcex(eex,c1,c2,es=np.linspace(-1.0,10.0,300),delta=1e-1):
     """
     if len(eex)!=len(c1): raise ValueError("eex has %d energies but c1 has %d matrix elements" % (len(eex),len(c1))) # something wrong
     if len(eex)!=len(c2): raise ValueError("eex has %d energies but c2 has %d matrix elements" % (len(eex),len(c2))) # something wrong
-    if es is None: es = np.linspace(-1.0,np.max(eex),2000)
+    if es is None: es = np.linspace(-1.0,np.max(np.real(eex)),2000)
     out = np.zeros(len(es),dtype=np.complex128) # output
     out = [] # empty list
     out = 0.0j # initialize
