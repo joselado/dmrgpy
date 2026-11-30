@@ -3422,8 +3422,11 @@ Notable, deliberate implementation details (not bugs to "fix"):
   certificate's scale, or 30 sqrt(cutoff) on MPS. A search that deflates
   one state at a time returns Schur vectors for a non-Hermitian $H$, and
   the IRAM Ritz bound is not a residual under truncation; both are
-  measured in `docs/nh_eigensolver_plan.md`, whose later phases (a block
-  Davidson solver on MPS) are not implemented.
+  measured in `docs/nh_eigensolver_plan.md`. Its Phase 2 is
+  `algebra/blockdavidson.py`, a block Davidson solver with the small
+  matrices measured (S, A, K), soft locking and a restart that is
+  S-orthonormal in coefficient space, on ED vectors only and not wired
+  to any public method; it refuses MPS until the gate of Phase 3.
   The adjoint MPO is built from `MultiOperator.get_dagger()`'s terms on
   the Python side, and since the non-Hermitian energy is not variational,
   `nhdmrg.py` certifies each run by the eigen-residual and redraws a

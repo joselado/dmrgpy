@@ -3,7 +3,7 @@
 This note asks which iterative eigensolver we should add for a
 non-Hermitian $H$, on ED vectors or on MPS. It says what we have, what was
 measured on 2026-11-30, which algorithm we take and in which order we build
-it. Phase 1 was done on 2026-11-30, and the rest is not implemented. The scripts and the logs of the
+it. Phases 1 and 2 were done on 2026-11-30, and the rest is not implemented. The scripts and the logs of the
 measurements are in `docs/nh_eigensolver_plan/`. An Opus agent read a first
 version with the brief to refute it, and its findings are in this text.
 
@@ -394,6 +394,25 @@ which reads one triangle of a matrix that is not Hermitian. The repair of
 item 2 does not touch it. I read the code and did not run it.
 
 ### Phase 2: the block Davidson solver on ED vectors
+
+Done on 2026-11-30 (`src/dmrgpy/algebra/blockdavidson.py`,
+`tests/test_block_davidson.py`). The gate passed: on the PT chain, the
+non-reciprocal chain and a boundary-driven XXZ Lindbladian of 4 sites,
+three seeds each, the returned levels are the lowest of dense eig with
+their copies, every residual below 1e-8 of the scale, and at most five
+times the products of scipy eigs (`phase2_eigs_count.out`). For item 7
+the case was built on the interacting Hatano-Nelson chain with open ends
+at t_r/t_l = 0.05 (`phase2_below_spectrum.out`): Ritz values down to 1.2
+below the spectrum persist for most iterations and then go, at 3 times
+the products of scipy eigs. A Fable agent read the case and advised no
+rule; the harmonic extraction about a sigma below the numerical range
+gave no gain (`phase2_checks.out`). What the case did show is that the
+residual is a backward error: the levels there have condition numbers of
+1e5 to 1e7 (`phase2_pseudospectrum.out`), and pairs at r = 2e-8 are 1e-5
+to 6e-5 from the level, so the result should carry kappa*r once Phase 4
+gives the left states. The restart is S-orthonormal in coefficient space:
+kept as they are, two converged Ritz vectors of the Lindbladian were
+nearly parallel and its double level stalled at 1e-7.
 
 A new module `algebra/blockdavidson.py`, written on the generic vector
 operations that `arpacktk.py` uses (`M*x`, `.dot`, `+`, a scalar times a
