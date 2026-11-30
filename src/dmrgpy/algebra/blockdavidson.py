@@ -20,8 +20,9 @@ scalar times a vector), as algebra/arpacktk.py does. It runs on ED vectors
 Item 7 of Phase 2, Ritz values below the spectrum: the numerical range
 of a non-normal H is wider than its spectrum, and on the interacting
 Hatano-Nelson chain with open ends at t_r/t_l = 0.05 (10 sites) Ritz
-values down to 1.2 below the spectrum persisted for 231 to 313 of 333 to
-415 iterations, and then went, at 3 times the products of scipy eigs
+values down to 1.2 below the spectrum persisted for 196 to 268 of 297 to
+382 iterations, and then went, at 2.1 to 2.5 times the products of
+scipy eigs
 (docs/nh_eigensolver_plan/phase2_below_spectrum.out). No case was found
 where one blocks the stop, so there is no rule for it; the guard is the
 budget and its warning.
@@ -29,7 +30,7 @@ budget and its warning.
 The tolerance is a backward error: a pair below it is an eigenpair of
 H+E with ||E|| = r. The error of the value is up to kappa*r, kappa the
 condition number of the level, 1e5 to 1e7 on that chain, where pairs at
-r = 2e-8 were 1e-5 to 6e-5 from the level. kappa needs the left states of
+r = 2e-8 to 4e-8 were up to 3e-5 from the level. kappa needs the left states of
 Phase 4.
 """
 import warnings
@@ -163,7 +164,7 @@ def block_davidson(self, H, nwant, mmax=60, tol=1e-8, maxmv=None, seed=0,
     - tol: the residual ||H x - theta x|| below which a pair is converged,
       relative to c + |theta - e_id|, the scale of nhdmrg()'s certificate.
     - maxmv: the budget of products H*x (default 100*mmax; the
-      Hatano-Nelson case of the module docstring took 2117 to 2579 at
+      Hatano-Nelson case of the module docstring took 1483 to 1886 at
       mmax=60). When it is spent the pairs are returned with a warning.
     - seed: the seed of the random start vectors.
     - mode: "ED" for ED vectors, default arnolditk.arnoldimode.

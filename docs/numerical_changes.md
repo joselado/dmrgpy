@@ -2619,7 +2619,8 @@ n+6 levels with `ncv=40`, then $H$ diagonalized in the span of the states
 found with their measured overlap matrix, and the n lowest are kept. On
 both chains at 10 sites, four levels and three seeds, every level is
 found, with residuals of 4e-9 on ED vectors and of 4e-6 to 1.5e-5 on
-`"python"` MPS at `maxm=64`, in 45 to 58 s against 61 to 75 s before
+`"python"` MPS at `maxm=64`, 45 to 58 s for four levels, where the
+search of before took 61 to 75 s for three
 (`docs/nh_eigensolver_plan/checks_phase1_public.out`). `recursive=True` gives
 the old search, now followed by the same diagonalization. A degenerate
 copy is still found only through rounding, as in ARPACK.
@@ -2652,17 +2653,25 @@ NH-DMRG: the four lowest levels of the PT chain share one real part, and
 on MPS `get_excited(n=2)` kept a pair set by the noise of the run.
 
 In a conserved sector the Krylov size is capped by the dimension of the
-sector, counted on the ED object for chains of at most 2^14 states. On
+sector, counted on the ED object for chains of at most 10^4 states. On
 `"python"`, whose dense SVDs leak about 1e-16 into the other sectors, the
-charge penalty of its variational solves is added in the diagonalization
-in the span, where it moves an out-of-sector state up. On the PT chain at
-Sz=0, whose lowest pair is tied in real part with levels of Sz=+-1, the
-search of the first version of this change returned a level of Sz=+-1 on
-`"python"` (6 and 8 sites) and raised on v3 at 6 sites, where the sector
-has 20 states; the old recursive search returned the sector's pair on
-`"python"` and on v3 at 8 sites, and was 4e-4 off on v3 at 6 sites. Now
-all four give the sector's pair with residuals of 1e-13 or less.
-`eigenvalue_degeneracy` sends the sweep parameters too.
+diagonalization in the span keeps only its directions with a measured
+charge variance below 1/2, and fewer than n of them raises
+`RuntimeError` naming `itensor_version=3` and `mode="ED"`. On the PT
+chain at Sz=0, whose lowest pair is tied in real part with levels of
+Sz=+-1, the search of the first version of this change returned a level
+of Sz=+-1 on `"python"` (6 and 8 sites) and raised on v3 at 6 sites,
+where the sector has 20 states; the old recursive search returned the
+sector's pair on `"python"` and on v3 at 8 sites, and was 4e-4 off on v3
+at 6 sites. Now all four give the sector's pair with residuals of 1e-13
+or less. `eigenvalue_degeneracy` sends the sweep parameters too. In a sector whose
+levels lie above those of other sectors the leak of `"python"` grows
+toward the lower sectors over the restarts: at Nf=2 on the 8-site
+non-reciprocal chain the second state was a level of Nf=3, and before
+this change the first state was the global ground state, of Nf=4. A
+projector onto the sector in the products would cure it at the root and
+is left open. The dimension of a boson site was counted as its code,
+104 for four levels, so no Krylov size of a boson chain was capped.
 
 `submode="EX"` on a non-Hermitian $H$ reads this route with `nex=20`, so
 a search for 26 levels. On the 6-site non-reciprocal chain on `"python"`

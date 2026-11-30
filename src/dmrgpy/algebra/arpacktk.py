@@ -152,7 +152,8 @@ def _ritz_order(which, theta, e=None):
     return np.argsort(-_goodness(which, theta), kind="stable")
 
 
-def rayleigh_ritz(self, H, wfs, which="SR", nkeep=None, M=None, e=None):
+def rayleigh_ritz(self, H, wfs, which="SR", nkeep=None, M=None, e=None,
+        constraint=None):
     """The eigenpairs of H in the span of the states wfs, for H*x =
     theta*x, or H*x = theta*M*x with M Hermitian positive definite: the
     small problem Q^dag H Q y = theta Q^dag M Q y (M = 1 when None), with
@@ -165,6 +166,13 @@ def rayleigh_ritz(self, H, wfs, which="SR", nkeep=None, M=None, e=None):
     10-site chains, the second state of such a search had a residual of
     0.28 to 0.59 for an eigenvalue right to 3e-9, and 1e-8 after this step
     (docs/nh_eigensolver_plan.md).
+
+    constraint: a Hermitian positive operator whose null space is the
+    space wanted, as sum_k (Q_k - q_k)^2 for a conserved sector. Its
+    matrix in the span is measured, and H is diagonalized only in the
+    directions where it is below 1/2, so the returned vectors lie in that
+    space up to what the span holds of it. An integer charge one unit off
+    gives at least 1.
 
     Returns (es, vectors): the nkeep (default all) most wanted pairs in the
     order of _ritz_order(which, theta, e), each vector normalized and each
@@ -182,6 +190,13 @@ def rayleigh_ritz(self, H, wfs, which="SR", nkeep=None, M=None, e=None):
     w, U = np.linalg.eigh(S)
     keep = w > GRAM_FLOOR * w.max()
     P = U[:, keep] / np.sqrt(w[keep])
+    if constraint is not None:
+        G = np.array([[wfs[i].aMb(constraint, wfs[j]) for j in range(nb)]
+                for i in range(nb)], dtype=complex)
+        G = P.conj().T @ G @ P
+        g, V = np.linalg.eigh((G + G.conj().T) / 2)
+        P = P @ V[:, g < 0.5]
+        if P.shape[1] == 0: return np.array([]), []
     theta, Y = np.linalg.eig(P.conj().T @ A @ P)
     C = P @ Y
     order = _ritz_order(which, theta, e)
@@ -829,7 +844,7 @@ def generalized_excited_states(self, A, M, nwf=1, which="SR", recursive=True,
 
 
 def excited_states(self, H, nwf=1, which="SR", recursive=True,
-        wfskip=None, nkeep=None, rayleigh_ritz_step=None, rr_operator=None,
+        wfskip=None, nkeep=None, rayleigh_ritz_step=None, constraint=None,
         **kwargs):
     """Find nwf eigenpairs of H, either recursively -- one at a time,
     each deflated against the previously found ones via wfskip -- or as
@@ -842,9 +857,8 @@ def excited_states(self, H, nwf=1, which="SR", recursive=True,
     for nwf states leaves the last ones less converged than the first.
     rayleigh_ritz_step=None takes the step unless the canonical form
     proves H Hermitian, where it changes nothing beyond rounding for
-    converged searches; True and False force it. rr_operator (default H)
-    is the operator of that step, so that a caller can add a term to the
-    small matrix only, as the charge penalty of a conserved sector."""
+    converged searches; True and False force it. constraint is passed to
+    rayleigh_ritz (the charges of a conserved sector)."""
     if wfskip is None: wfskip = []
     else: wfskip = list(wfskip)
     if nwf == 1:
@@ -864,8 +878,8 @@ def excited_states(self, H, nwf=1, which="SR", recursive=True,
     if rayleigh_ritz_step is None:
         rayleigh_ritz_step = not _proven_hermitian(H)
     if rayleigh_ritz_step:
-        return rayleigh_ritz(self, H if rr_operator is None else rr_operator,
-                wfout, which=which, nkeep=nkeep)
+        return rayleigh_ritz(self, H, wfout, which=which, nkeep=nkeep,
+                constraint=constraint)
     if nkeep is not None: return eout[:nkeep], wfout[:nkeep]
     return eout, wfout
 

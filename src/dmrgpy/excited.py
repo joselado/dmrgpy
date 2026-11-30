@@ -108,6 +108,7 @@ def hilbert_dimension(self):
         try: di = int(d)
         except (TypeError,ValueError): return None
         if di in SITE_DIM: dim = dim*SITE_DIM[di]
+        elif di>100: dim = dim*(di-100) # a boson site of di-100 levels
         elif di>=2: dim = dim*di
         else: return None
     return dim
@@ -218,14 +219,15 @@ def send_session_parameters(self):
     is truncated at, and nothing else on those routes sends it: a maxm
     raised after a cached is_hermitian() left the session at its old
     value."""
-    if self.itensor_version in (2,3,"python"):
+    if self.itensor_version in (2,3,"python") and \
+            getattr(self,"_session",None) is not None:
         from .groundstate import _session_parameters
         _session_parameters(self)
 
 
 # Full dimensions up to which the dimension of a conserved sector is
 # counted on the ED object: a larger space is not built for a count
-SECTOR_COUNT_MAX = 2**14
+SECTOR_COUNT_MAX = 10000 # the ED object of a boson chain refuses more
 
 
 def search_space_dimension(self):
@@ -236,38 +238,51 @@ def search_space_dimension(self):
     dim = hilbert_dimension(self)
     if dim is None or not getattr(self,"conserved_sector",None): return dim
     if dim>SECTOR_COUNT_MAX: return dim
-    return self.get_ED_obj().sector_dimension()
+    try: return self.get_ED_obj().sector_dimension()
+    except Exception: return dim # a count is not worth failing the call
 
 
-def _sector_search_operator(self,H):
-    """The operator of the diagonalization in the span of the states the
-    Arnoldi search found: H, plus on "python" in a conserved sector the
-    charge penalty lambda*sum_k (Q_k - q_k)^2 that pyitensor's variational
-    solves add (pyitensor/sector.py), with the same strength. It is
-    exactly zero in the sector. The dense SVDs of "python" leak about
-    1e-16 of amplitude into the other sectors, and a search for the
-    lowest levels amplifies it as a sweep does: with H alone, the PT chain
-    at Sz=0 returned a level of Sz=+-1, tied in real part with the
-    sector's (6 and 8 sites, ncv=40). The penalty goes into the small
-    matrix only, where it moves an out-of-sector Ritz vector up by at
-    least lambda: in the operator of the search it stretched the spectrum
-    by about lambda*L^2, and the search stopped at residuals of 1e-2 after
-    420 s on 8 sites. v3 and julia_live keep the sector in the structure
-    of their indices and need nothing."""
+def _sector_constraint(self):
+    """sum_k (Q_k - q_k)^2 of the chain's conserved sector on "python",
+    None otherwise: the constraint of the diagonalization in the span
+    (arpacktk.rayleigh_ritz). The dense SVDs of "python" leak about 1e-16
+    of amplitude into the other sectors, and a search for the lowest
+    levels amplifies it as a sweep does, toward lower levels of other
+    sectors. Taking only the directions of the span with a charge
+    variance below 1/2 keeps the returned states in the sector. With H
+    alone, the PT chain at Sz=0 returned a level of Sz=+-1 (6 and 8
+    sites); a penalty lambda*(Q-q)^2 in the operator of the search
+    stretched its spectrum and the search stalled (420 s, residual 1e-2
+    on 8 sites), and in the small matrix only it widened the Ritz tie
+    window to 6e-5 through the penalized values. v3 and julia_live keep
+    the sector in their indices and need nothing."""
     from .algebra import arnolditk
     sector = getattr(self,"conserved_sector",None)
     if not sector or self.itensor_version!="python" or \
             arnolditk.arnoldimode!="DMRG":
-        return H
-    from .pyitensor.sector import terms_scale
-    lam = getattr(self._session,"sector_penalty",None)
-    if lam is None: lam = terms_scale(H.to_terms())
+        return None
     ops = self.get_sector_charge_operators()
-    out = H
+    out = 0
     for name,target in dict(sector).items():
         q = ops[name]-target
-        out = out + lam*(q*q)
+        out = out + q*q
     return out
+
+
+def _check_in_sector(self,n,es):
+    """Raise when fewer than n of the states the search found are in the
+    conserved sector ("python"): when lower levels lie in other sectors
+    the leak of the dense SVDs grows toward them over the restarts, as in
+    a power iteration. On the non-reciprocal chain of 8 sites at Nf=2 the
+    second state was a level of Nf=3 before the constraint, with a
+    residual of 2e-6, and before 2026-11-30 the first state was the global
+    ground state, of Nf=4."""
+    if len(es)<n:
+        raise RuntimeError("get_excited_states: on itensor_version="
+            "\"python\" in the sector %s the Arnoldi route found %d states "
+            "of the sector for n=%d: lower levels of other sectors took over "
+            "the search. Use itensor_version=3, whose indices hold the "
+            "sector, or mode=\"ED\""%(dict(self.conserved_sector),len(es),n))
 
 
 def excited_states_non_hermitian(self,n=3,recursive=False,
@@ -294,11 +309,12 @@ def excited_states_non_hermitian(self,n=3,recursive=False,
       sector is counted up to SECTOR_COUNT_MAX states of the full space; a
       smaller sector of a larger space raises from the random restart of
       the search, naming ncv); an explicit ncv shrinks nextra to ncv-2-n.
+      A space that cannot hold n+2 states (n+2 directions for a deflated
+      search) raises ValueError, since ED is the route there. nextra is
+      not used with recursive=True.
     - On "python" in a conserved sector the diagonalization in the span
-      adds the sector's charge penalty (_sector_search_operator). A space that
-      cannot hold n+2 states (n+2 directions for a deflated search) raises
-      ValueError, since ED is the route there. nextra is not used with
-      recursive=True.
+      keeps only the directions of the sector (_sector_constraint), and
+      fewer than n of them raises.
     - The residual ||H x - E x|| of every returned state is measured, with
       nothing truncated on MPS, relative to the scale of nhdmrg()'s
       certificate, and stored as self.excited_residuals; a warning names
@@ -330,7 +346,7 @@ def excited_states_non_hermitian(self,n=3,recursive=False,
     if ncv<need:
         raise ValueError("get_excited_states: the Arnoldi route for a "
             "non-Hermitian H needs a Krylov space of %d states for n=%d, "
-            "and this chain allows %d (Hilbert space dimension %s); use "
+            "and this chain allows %d (dimension of the space %s); use "
             "mode=\"ED\" or ask for fewer states"%(need,n,ncv,dim))
     send_session_parameters(self)
     H = self.hamiltonian
@@ -343,10 +359,10 @@ def excited_states_non_hermitian(self,n=3,recursive=False,
                 maxiter=maxit, # max number of IRAM restart cycles
                 ncv=ncv, # Krylov subspace size
                 rayleigh_ritz_step=True,
-                rr_operator=_sector_search_operator(self,H),
+                constraint=_sector_constraint(self),
                 **kwargs)
     if self.itensor_version=="python" and getattr(self,"conserved_sector",None):
-        es = np.array([x.aMb(H,x) for x in wf]) # without the penalty
+        _check_in_sector(self,n,es)
     # kept in the order of rayleigh_ritz, whose tie window is that of the
     # Ritz values of the whole search: a sort of the n returned energies
     # alone (sorteigen) orders a tied level by the noise of MPS
