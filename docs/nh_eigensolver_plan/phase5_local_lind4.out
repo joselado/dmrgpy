@@ -1,0 +1,23 @@
+# local run 2026-11-30 on the workstation, before the sign fix of the get_krylov_spectrum
+# comparison: its 'E' lines below are ev and not -ev, so their 'dist' column is wrong.
+=== task lind4_m64:0 (maxm 64, seed 0), pid 321102
+exact lowest: [0.      -0.j      0.122989-0.j      0.122989+0.j      0.141319-1.63431j
+ 0.141319+1.63431j 0.144189+0.j      0.17175 -0.j      0.18598 -0.j     ]
+block_davidson_pairs: 872 s, products 4004 + 4002, peak 302 MB, groups [[0], [2, 1], [3], [4], [5]]
+   warning: block_davidson_mps: 3 of 6 pairs are above the tolerance 3.0e-05 (largest measured relative residual 3.2e-03): the budget of 4000 products is spent
+   warning: block_davidson_mps: 1 of 6 pairs are above the tolerance 3.0e-05 (largest measured relative residual 2.3e-04): the budget of 4000 products is spent
+   E -0.00000000-0.00000000j cert 2.7e-06 (r 1.3e-06 l 2.7e-06) kappa 1.66 kappa*r 4.5e-06 | level +0.00000000-0.00000000j dist 1.3e-12 (4.7e-07 cert) one-sided dist 1.2e-07
+   E +0.12298944-0.00000000j cert 1.1e-03 (r 1.1e-03 l 1.6e-05) kappa 6.12 kappa*r 6.8e-03 | level +0.12298944+0.00000000j dist 4.3e-09 (3.4e-06 cert) one-sided dist 1.0e-05
+   E +0.12298944+0.00000000j cert 6.0e-04 (r 6.0e-04 l 2.4e-05) kappa 6.12 kappa*r 3.6e-03 | level +0.12298944-0.00000000j dist 3.2e-09 (4.7e-06 cert) one-sided dist 3.1e-04
+   E +0.14131927-1.63430995j cert 8.2e-06 (r 8.2e-06 l 1.3e-06) kappa 1.6 kappa*r 1.3e-05 | level +0.14131927-1.63430995j dist 1.4e-11 (6.5e-07 cert) one-sided dist 3.1e-06
+   E +0.14131927+1.63430995j cert 1.1e-05 (r 1.1e-05 l 2.3e-06) kappa 1.6 kappa*r 1.8e-05 | level +0.14131927+1.63430995j dist 1.4e-11 (5e-07 cert) one-sided dist 3.8e-06
+   E +0.14418917+0.00000003j cert 2.5e-03 (r 2.5e-03 l 2.3e-04) kappa 1.5 kappa*r 3.7e-03 | level +0.14418933+0.00000000j dist 1.6e-07 (5.6e-05 cert) one-sided dist 5.5e-05
+get_krylov_spectrum: 3 s, peak 307 MB
+   E -0.02159582-0.00054770j r 1.2e-02 dist 2.2e-02
+   E -0.14522792-1.62986937j r 7.8e-04 dist 2.9e-01
+   E -0.14913497+1.63170188j r 4.1e-03 dist 2.9e-01
+   E -0.19200046-0.02949546j r 1.4e-02 dist 1.9e-01
+   E -0.21606502+1.55292544j r 4.7e-03 dist 3.7e-01
+   E -0.26656052-1.55036130j r 1.4e-02 dist 4.2e-01
+   E -0.38115281+0.03894812j r 3.3e-02 dist 3.8e-01
+   E -0.40728791+0.95554682j r 3.6e-02 dist 7.3e-01
