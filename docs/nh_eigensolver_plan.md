@@ -825,8 +825,17 @@ vectors at `mmax=40`, three seeds, every level is still found with its
 copies on the five chains of `phase5_tie_growth.py`, and the products go
 down: on the Lindbladian from 2467 to 3233 to 1632 to 1913 at tol 1e-8
 and from 1858 to 2427 to 797 to 945 at 3e-5, on the non-reciprocal chain
-from 922 to 1133 to 709 to 892 (`phase5_tie_growth.out`). The rule was
-not yet run on MPS.
+from 922 to 1133 to 709 to 892 (`phase5_tie_growth.out`). On `"python"`
+MPS (`phase5_mps_rule.py`, the Phase 3 gate and `phase3_copies.py`, logs
+`phase5_mps_rule_task0.out` and `_task1.out`, one Cascade Lake core) the
+gate of Phase 3 passes again in all seeds, with 400 to 410 products on the
+PT chain at `maxm=64` (351 to 505 before) and its pairs locked by `maxm`
+at residuals of 7e-5 at `maxm=20`. The two copies of the degenerate PT
+level are less parallel than before, an overlap of 0.63 at `maxm=20`
+(0.92 before) and 0.14 at 64 (0.61). The PT chain with `nwant=2` still
+grows to its four levels with the copies, and the 4-site Lindbladian now
+converges in 2433 to 3155 products and 209 to 323 s, five levels at a
+distance of 3e-6 or less, where it spent 4000 products per side before.
 
 Three comparisons, each with operator applications, wall time, peak
 memory, success over three seeds and the number of tied levels that come

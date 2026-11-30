@@ -1,0 +1,45 @@
+maxm=64 cutoff=1e-12 direction=product
+== pt, exact lowest 4: [-2.56678-0.2641j -2.56678-0.j     -2.56678-0.j     -2.56678+0.2641j]
+  seed 0: 58s, products 404, iterations 35, measures 4, converged True, matched 4 of 4, 0 warnings
+     E=-2.566795-0.264100j r=1.2e-05 d=1.4e-05 d/r=1.15 (matrix residual 1.2e-05)
+     E=-2.566783+0.000002j r=2.1e-05 d=2.2e-06 d/r=0.10 (matrix residual 2.1e-05)
+     E=-2.566778+0.000000j r=2.2e-05 d=4.6e-06 d/r=0.21 (matrix residual 2.2e-05)
+     E=-2.566774+0.264097j r=1.3e-05 d=7.9e-06 d/r=0.61 (matrix residual 1.3e-05)
+  seed 1: 58s, products 410, iterations 35, measures 4, converged True, matched 4 of 4, 0 warnings
+     E=-2.566798+0.264087j r=2.0e-05 d=1.8e-05 d/r=0.90 (matrix residual 2.0e-05)
+     E=-2.566783-0.264079j r=2.2e-05 d=1.6e-05 d/r=0.76 (matrix residual 2.2e-05)
+     E=-2.566786+0.000005j r=2.7e-05 d=6.3e-06 d/r=0.23 (matrix residual 2.7e-05)
+     E=-2.566779+0.000003j r=2.7e-05 d=4.6e-06 d/r=0.17 (matrix residual 2.7e-05)
+  seed 2: 57s, products 400, iterations 34, measures 4, converged True, matched 4 of 4, 0 warnings
+     E=-2.566800-0.264107j r=2.4e-05 d=2.1e-05 d/r=0.87 (matrix residual 2.4e-05)
+     E=-2.566788+0.000002j r=2.5e-05 d=5.8e-06 d/r=0.23 (matrix residual 2.5e-05)
+     E=-2.566789+0.264096j r=1.7e-05 d=6.4e-06 d/r=0.38 (matrix residual 1.7e-05)
+     E=-2.566776-0.000002j r=2.6e-05 d=6.1e-06 d/r=0.23 (matrix residual 2.6e-05)
+== asym, exact lowest 2: [-3.76413-1.39281j -3.76413+1.39281j]
+  seed 0: 37s, products 268, iterations 34, measures 2, converged True, matched 2 of 2, 0 warnings
+     E=-3.764134-1.392786j r=2.9e-05 d=2.4e-05 d/r=0.83 (matrix residual 2.9e-05)
+     E=-3.764139+1.392807j r=2.7e-05 d=1.1e-05 d/r=0.40 (matrix residual 2.7e-05)
+  seed 1: 39s, products 282, iterations 36, measures 2, converged True, matched 2 of 2, 0 warnings
+     E=-3.764118-1.392781j r=1.9e-05 d=3.0e-05 d/r=1.64 (matrix residual 1.9e-05)
+     E=-3.764102+1.392808j r=2.0e-05 d=2.7e-05 d/r=1.33 (matrix residual 2.0e-05)
+  seed 2: 44s, products 314, iterations 41, measures 2, converged True, matched 2 of 2, 0 warnings
+     E=-3.764135-1.392807j r=2.5e-05 d=6.2e-06 d/r=0.25 (matrix residual 2.5e-05)
+     E=-3.764133+1.392812j r=5.4e-06 d=5.0e-06 d/r=0.91 (matrix residual 5.5e-06)
+== pt_nwant2 n=10 nwant=2 maxm=20, exact lowest [-2.566782-0.264096j -2.566782-0.j       -2.566782-0.j
+ -2.566782+0.264096j -2.279433-0.264096j -2.279433-0.264096j]
+  seed 0: 154 s, products 1120, 4 levels, converged False, locked [0, 1, 2, 3], max r 6.9e-05, max dist 8.5e-06, smallest singular value of the Gram matrix 0.13
+     warning: block_davidson_mps: 4 of 4 pairs are above the tolerance 3.0e-05 (largest measured relative residual 6.9e-05): the bond dimension maxm=20 (cutoff 1e-12) limits 4 of them, which reached maxm and failed
+  seed 1: 166 s, products 1210, 4 levels, converged False, locked [0, 1, 2, 3], max r 7.0e-05, max dist 6.1e-06, smallest singular value of the Gram matrix 0.24
+     warning: block_davidson_mps: 4 of 4 pairs are above the tolerance 3.0e-05 (largest measured relative residual 7.0e-05): the bond dimension maxm=20 (cutoff 1e-12) limits 4 of them, which reached maxm and failed
+  seed 2: 164 s, products 1196, 4 levels, converged False, locked [0, 1, 2, 3], max r 6.8e-05, max dist 5.5e-06, smallest singular value of the Gram matrix 0.04
+     warning: block_davidson_mps: 4 of 4 pairs are above the tolerance 3.0e-05 (largest measured relative residual 6.8e-05): the bond dimension maxm=20 (cutoff 1e-12) limits 4 of them, which reached maxm and failed
+== pt_nwant2 n=10 nwant=2 maxm=64, exact lowest [-2.566782-0.264096j -2.566782-0.j       -2.566782-0.j
+ -2.566782+0.264096j -2.279433-0.264096j -2.279433-0.264096j]
+  seed 0: 48 s, products 344, 4 levels, converged True, locked [], max r 2.0e-05, max dist 6.1e-06, smallest singular value of the Gram matrix 0.18
+  seed 1: 47 s, products 337, 4 levels, converged True, locked [], max r 3.0e-05, max dist 3.6e-06, smallest singular value of the Gram matrix 0.32
+  seed 2: 44 s, products 320, 4 levels, converged True, locked [], max r 2.9e-05, max dist 6.2e-06, smallest singular value of the Gram matrix 0.43
+== lind4 n=4 nwant=4 maxm=64, exact lowest [-0.      +0.j       0.122989-0.j       0.122989+0.j
+  0.141319-1.63431j  0.141319+1.63431j  0.144189+0.j     ]
+  seed 0: 215 s, products 2433, 5 levels, converged True, locked [], max r 2.6e-05, max dist 1.9e-06, smallest singular value of the Gram matrix 0.03
+  seed 1: 323 s, products 3155, 5 levels, converged True, locked [], max r 2.8e-05, max dist 2.0e-06, smallest singular value of the Gram matrix 0.20
+  seed 2: 209 s, products 2470, 5 levels, converged True, locked [], max r 2.5e-05, max dist 3.1e-06, smallest singular value of the Gram matrix 0.07

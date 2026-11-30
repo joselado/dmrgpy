@@ -1,0 +1,36 @@
+maxm=20 cutoff=1e-12 direction=product
+== pt, exact lowest 4: [-2.56678-0.2641j -2.56678-0.j     -2.56678-0.j     -2.56678+0.2641j]
+  seed 0: 175s, products 1182, iterations 113, measures 12, converged False, matched 4 of 4, 1 warnings
+     warning: block_davidson_mps: 4 of 4 pairs are above the tolerance 3.0e-05 (largest measured relative residual 7.1e-05): the bond dimension maxm=20 (cutoff 1e-12) limits 4 of them, which reached maxm and failed
+     E=-2.566784-0.264092j r=3.3e-05 d=4.3e-06 d/r=0.13 (matrix residual 9.4e-06)
+     E=-2.566782-0.000004j r=6.4e-05 d=3.8e-06 d/r=0.06 (matrix residual 1.8e-05)
+     E=-2.566783+0.264089j r=3.9e-05 d=6.5e-06 d/r=0.17 (matrix residual 7.5e-05)
+     E=-2.566778+0.000001j r=7.1e-05 d=4.5e-06 d/r=0.06 (matrix residual 5.3e-05)
+  seed 1: 179s, products 1228, iterations 118, measures 12, converged False, matched 4 of 4, 1 warnings
+     warning: block_davidson_mps: 4 of 4 pairs are above the tolerance 3.0e-05 (largest measured relative residual 6.7e-05): the bond dimension maxm=20 (cutoff 1e-12) limits 4 of them, which reached maxm and failed
+     E=-2.566783-0.264091j r=3.7e-05 d=4.9e-06 d/r=0.13 (matrix residual 7.7e-05)
+     E=-2.566786-0.000004j r=6.7e-05 d=5.4e-06 d/r=0.08 (matrix residual 1.7e-05)
+     E=-2.566783+0.264091j r=3.3e-05 d=4.4e-06 d/r=0.13 (matrix residual 9.4e-06)
+     E=-2.566782+0.000006j r=4.4e-05 d=6.4e-06 d/r=0.15 (matrix residual 4.1e-05)
+  seed 2: 187s, products 1276, iterations 123, measures 12, converged False, matched 4 of 4, 1 warnings
+     warning: block_davidson_mps: 4 of 4 pairs are above the tolerance 3.0e-05 (largest measured relative residual 7.0e-05): the bond dimension maxm=20 (cutoff 1e-12) limits 4 of them, which reached maxm and failed
+     E=-2.566788-0.000002j r=6.7e-05 d=5.9e-06 d/r=0.09 (matrix residual 1.8e-05)
+     E=-2.566781-0.264094j r=3.8e-05 d=1.8e-06 d/r=0.05 (matrix residual 8.1e-05)
+     E=-2.566784+0.264094j r=3.3e-05 d=2.8e-06 d/r=0.09 (matrix residual 9.8e-06)
+     E=-2.566779+0.000005j r=7.0e-05 d=5.7e-06 d/r=0.08 (matrix residual 5.0e-05)
+== asym, exact lowest 2: [-3.76413-1.39281j -3.76413+1.39281j]
+  seed 0: 113s, products 800, iterations 116, measures 6, converged True, matched 2 of 2, 0 warnings
+     E=-3.764140+1.392811j r=2.1e-05 d=1.2e-05 d/r=0.57 (matrix residual 2.1e-05)
+     E=-3.764093-1.392799j r=2.9e-05 d=3.7e-05 d/r=1.30 (matrix residual 5.5e-05)
+  seed 1: 115s, products 808, iterations 117, measures 6, converged True, matched 2 of 2, 0 warnings
+     E=-3.764129+1.392805j r=1.8e-05 d=3.7e-06 d/r=0.21 (matrix residual 1.8e-05)
+     E=-3.764085-1.392798j r=2.9e-05 d=4.5e-05 d/r=1.56 (matrix residual 5.4e-05)
+  seed 2: 120s, products 842, iterations 123, measures 6, converged True, matched 2 of 2, 0 warnings
+     E=-3.764137+1.392812j r=2.5e-05 d=9.1e-06 d/r=0.36 (matrix residual 2.5e-05)
+     E=-3.764102-1.392783j r=2.9e-05 d=3.7e-05 d/r=1.28 (matrix residual 5.1e-05)
+maxm=20 (176s): energies [-2.56678-0.26409j -2.56678-0.j      -2.56678+0.26409j -2.56678+0.j     ]
+   singular values of the Gram matrix of the four states: 1.625 1.474 0.526 0.375
+   the 2 states of the degenerate pair: |overlap| 0.6254, singular values 1.625 0.375
+maxm=64 (64s): energies [-2.5668 -0.2641j -2.56678+0.j     -2.56678+0.j     -2.56677+0.2641j]
+   singular values of the Gram matrix of the four states: 1.474 1.137 0.863 0.526
+   the 2 states of the degenerate pair: |overlap| 0.1368, singular values 1.137 0.863
