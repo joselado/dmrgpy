@@ -656,6 +656,12 @@ a backward error, and on the open Hatano-Nelson chain at t_r/t_l = 0.05
 (kappa 1e5 to 1e7) pairs at r = 2e-8 lie up to 3e-5 from the level, where
 a warning above the level gap would fire on the correct result.
 
+The pairing follows the author's pick of 2026-11-30 (choice 6): each
+right state takes the nearest conjugate left value, each left state used
+once, and levels closer than kappa*r of either form one group, inside
+which the left states are biorthogonalized. This replaces the window of
+50 times the residuals below wherever the two differ.
+
 The solver is run a second time on $H^\dagger$. Its selection is not the
 order by real part: it takes the Ritz values nearest to the conjugates of
 the right levels that were found. With an independent order, a tied set
@@ -797,6 +803,8 @@ Each one has my recommendation first.
    - Keep the window of 50 times the residuals, and raise when a right
      state has no left partner inside it.
    - Leave such chains out of Phase 4, and say so in the docstring.
+
+   The author picked the first option on 2026-11-30.
 
 ## Sources
 
