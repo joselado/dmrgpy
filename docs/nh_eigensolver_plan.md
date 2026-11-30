@@ -3,7 +3,7 @@
 This note asks which iterative eigensolver we should add for a
 non-Hermitian $H$, on ED vectors or on MPS. It says what we have, what was
 measured on 2026-11-30, which algorithm we take and in which order we build
-it. Phases 1 and 2 were done on 2026-11-30, and the rest is not implemented. The scripts and the logs of the
+it. Phases 1 to 3 were done on 2026-11-30, and the rest is not implemented. The scripts and the logs of the
 measurements are in `docs/nh_eigensolver_plan/`. An Opus agent read a first
 version with the brief to refute it, and its findings are in this text.
 
@@ -482,6 +482,96 @@ path of the library does not change: `lowest_states` keeps scipy.
 
 ### Phase 3: the same solver on MPS
 
+Done on 2026-11-30 on `"python"` (`block_davidson_mps` in
+`src/dmrgpy/algebra/blockdavidson.py`, `tests/test_block_davidson_mps.py`),
+not wired into `get_excited_states`, which is the first of the author's
+choices. The gate passed on all three settings, three seeds each
+(`phase3_gate.py`, logs `phase3_gate_maxm20.out`, `phase3_gate_maxm64.out`,
+`phase3_gate_maxm64_cut16.out`). Every level was found, copies counted,
+and the residual r is the measured one of the returned state.
+
+| setting | bound on r | r, PT chain | r, non-reciprocal | largest d/r | time | products |
+|---|---|---|---|---|---|---|
+| `maxm=20`, cutoff 1e-12 | 1e-3 | 2.7e-5 to 7.4e-5 | 1.9e-5 to 3.0e-5 | 1.7 | 116 to 285 s | 610 to 1367 |
+| `maxm=64`, cutoff 1e-12 | 3e-5 | 1.1e-5 to 2.9e-5 | 5e-6 to 2.7e-5 | 3.6 | 83 to 113 s | 351 to 505 |
+| `maxm=64`, cutoff 1e-16 | 1e-6 | 1.9e-7 to 8.8e-7 | 4e-8 to 8.5e-7 | 2.0 | 89 to 127 s | 436 to 627 |
+
+At `maxm=20` the PT chain is limited by the bond dimension: its pairs come
+back after three failed measurements with a warning that names `maxm`, at
+residuals below those of the right state of NH-DMRG at the same bond
+dimension (1e-4 to 4e-2 over its runs on the PT chain, 2e-3 on the
+non-reciprocal one), and 1000 times below those of the Arnoldi route
+(0.05 to 0.1). The non-reciprocal chain converges there to the tolerance
+itself. The energies are one-sided and the solver stops at the tolerance,
+so at `maxm=64` they are 1e-6 to 8e-5 from the levels, where the Arnoldi
+search, converged further, gave 3e-7. Per level the solver is 5 to 25
+times slower than NH-DMRG, as the cost estimate below said.
+
+Three things were learned on the way.
+
+- The stop of the plan alone does not end at `maxm=20`. The first run
+  measured only when every matrix residual was below the trigger; on the
+  PT chain they stalled at 1e-5 to 8e-5 from about iteration 60, and the
+  run spent its 4000 products in 807 s for measured residuals of 6.7e-5.
+  A stall now triggers the measurement too: the largest matrix residual
+  of the wanted pairs, at its lowest over the last 15 iterations, above
+  half its lowest before. The run then took 282 s.
+- The products HZ are formed with the cap of `maxm` lifted and the cutoff
+  at 0, so that S, A and K are those of H in the span of the compressed
+  basis; a combination of stored products is never used as the product of
+  a combination, and a restart forms its products anew. At `maxm=64`
+  nothing truncates and the matrix residual equals the measured one.
+- The two ways to form a residual vector were compared by wall time
+  (`phase3_direction_sum_maxm20.out`, `phase3_direction_sum_maxm64.out`,
+  seed 0, run before the repairs of the review below, which do not touch
+  how a direction is formed): the sum over the stored Z and HZ needs
+  about half the products
+  and is slower in all four cases (404 against 282 s, 174 against 168,
+  141 against 131, 119 against 97), since its sums of up to 80 states
+  cost more than a product. The default is one product on the compressed
+  Ritz vector, and `direction="sum"` stays as a keyword.
+
+A Fable agent read the code, the tests and the logs. It found no path
+that returns a wrong energy, residual or flag, and three faults in when
+the solver gives up and what it then says, all repaired before the gate
+logs above were rerun. A stall counted a failure for every pair, so a run
+that is only slow could be locked with a warning that blames `maxm`: a
+failure now counts toward the lock only when the measured state has
+reached `maxm`, and any other pair above the tolerance ends on the budget
+with its own message. The failures were counted by position in the
+order, which is noise for tied levels: they are now counted per level,
+matched by energy. And nothing stopped a run where no direction can be
+added. Two of its checks were run (`phase3_review_checks.py` and its
+`.out`). On the Hatano-Nelson chain with open ends at t_r/t_l = 0.05, 8
+sites, where nothing truncates, the solver converged with no lock (78 s,
+residuals 1e-8 to 8e-7). With the Ritz vector summed in one group instead
+of groups of four, the largest residual at `maxm=20` was 6.6e-5 against
+6.5e-5, so the bond dimension is what limits it and not the grouping. The
+tests gained a residual through $\langle x\vert H^\dagger H\vert x\rangle$,
+which shares nothing with the solver, the budget path, and the locked
+path on v3.
+
+The first step of this phase ran the solver on ED vectors at the
+tolerance of MPS, 1e-6 (`phase3_ed_tolerance.py` and its `.out`). On the
+gate chains the distance to the level is at most the residual. On the
+Hatano-Nelson chain with open ends it is up to 38 times the residual at
+t_r/t_l = 0.2 (condition numbers up to 1e3), and at t_r/t_l = 0.05
+(condition numbers 1e5 to 1e7) up to 2.4e4 times: values 1e-2 from the
+level, as large as the level spacing of 0.015, with no warning, measured
+against the exact spectrum of the Hermitian chain the open chain is
+similar to. The factor 50 of the gate therefore holds only for condition
+numbers up to about 1e3. This is what kappa*r of Phase 4 reports, and it
+is a question for the author before Phase 4: its window of 50 times the
+summed residuals cannot pair the left and right states of such a chain.
+
+v3 runs the same code (one test, 6 sites); the gate was not run on v3. A
+conserved sector refuses on MPS, as do v2 and `julia_live`. The author's
+pick of 2026-11-30 for the GPU: after this phase, agreement with NumPy on
+JAX on the CPU; the count of transfers on the card of d22 later, inside
+its device sweep.
+
+The plan of this phase, as it was written before the work:
+
 The rule of this phase is that an approximation is allowed where it costs
 only speed, and not where a number is reported.
 
@@ -683,6 +773,18 @@ Each one has my recommendation first.
      ten times slower per level than NH-DMRG at 14 sites (recommended).
    - In any case.
    - Not at all.
+6. How Phase 4 pairs left and right states when the levels are
+   ill-conditioned. Asked after Phase 3: on the Hatano-Nelson chain with
+   open ends at t_r/t_l = 0.05 a pair at the tolerance of MPS is up to
+   1e-2 from its level, as large as the level spacing, and a window of 50
+   times the summed residuals cannot pair it.
+   - Pair each right state with the nearest conjugate left value, each
+     left state used once, then join into one group the levels closer
+     than kappa*r of either and biorthogonalize inside the group
+     (recommended).
+   - Keep the window of 50 times the residuals, and raise when a right
+     state has no left partner inside it.
+   - Leave such chains out of Phase 4, and say so in the docstring.
 
 ## Sources
 

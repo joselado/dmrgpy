@@ -1,0 +1,10 @@
+(A) 78s nmv 818 iterations 81 measures 6 converged True
+    E=-1.569431-0.000002j r=1.1e-08 d=2.7e-06
+    E=-1.398521+0.000093j r=1.1e-07 d=9.3e-05
+    E=-1.381363-0.000069j r=8.2e-07 d=1.4e-04
+(B) 195s nmv 1225 iterations 113 measures 12 converged False
+    E=-2.566795+0.000013j r=2.6e-05 d=1.8e-05
+    E=-2.566783-0.264095j r=3.3e-05 d=9.0e-07
+    E=-2.566785+0.264092j r=6.6e-05 d=4.6e-06
+    E=-2.566773-0.000009j r=2.8e-05 d=1.3e-05
+    warning: block_davidson_mps: 2 of 4 pairs are above the tolerance 3.0e-05 (largest measured relative residual 6.6e-05): the bond dimension maxm=20 (cutoff 1e-12) limits them

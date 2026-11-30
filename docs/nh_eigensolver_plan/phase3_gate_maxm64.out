@@ -1,0 +1,27 @@
+maxm=64 cutoff=1e-12 direction=product
+== pt, exact lowest 4: [-2.56678-0.2641j -2.56678-0.j     -2.56678+0.j     -2.56678+0.2641j]
+  seed 0: 102s, products 493, iterations 36, measures 4, converged True, matched 4 of 4, 0 warnings
+     E=-2.566799-0.264098j r=1.5e-05 d=1.7e-05 d/r=1.17 (matrix residual 1.5e-05)
+     E=-2.566782-0.000002j r=2.5e-05 d=1.6e-06 d/r=0.06 (matrix residual 2.5e-05)
+     E=-2.566782+0.000001j r=2.6e-05 d=1.0e-06 d/r=0.04 (matrix residual 2.6e-05)
+     E=-2.566783+0.264098j r=1.2e-05 d=2.7e-06 d/r=0.23 (matrix residual 1.2e-05)
+  seed 1: 113s, products 505, iterations 37, measures 4, converged True, matched 4 of 4, 0 warnings
+     E=-2.566784+0.000007j r=2.9e-05 d=7.3e-06 d/r=0.25 (matrix residual 2.9e-05)
+     E=-2.566789+0.264092j r=1.1e-05 d=7.7e-06 d/r=0.67 (matrix residual 1.1e-05)
+     E=-2.566781-0.264084j r=1.4e-05 d=1.2e-05 d/r=0.83 (matrix residual 1.4e-05)
+     E=-2.566782+0.000002j r=1.6e-05 d=2.1e-06 d/r=0.13 (matrix residual 1.6e-05)
+  seed 2: 111s, products 491, iterations 36, measures 4, converged True, matched 4 of 4, 0 warnings
+     E=-2.566794-0.264117j r=1.6e-05 d=2.5e-05 d/r=1.57 (matrix residual 1.6e-05)
+     E=-2.566782-0.000004j r=2.1e-05 d=3.7e-06 d/r=0.18 (matrix residual 2.1e-05)
+     E=-2.566783+0.000001j r=2.1e-05 d=1.1e-06 d/r=0.05 (matrix residual 2.1e-05)
+     E=-2.566783+0.264094j r=1.3e-05 d=1.9e-06 d/r=0.15 (matrix residual 1.3e-05)
+== asym, exact lowest 2: [-3.76413-1.39281j -3.76413+1.39281j]
+  seed 0: 83s, products 351, iterations 34, measures 2, converged True, matched 2 of 2, 0 warnings
+     E=-3.764212+1.392797j r=2.3e-05 d=8.4e-05 d/r=3.64 (matrix residual 2.3e-05)
+     E=-3.764086-1.392765j r=2.7e-05 d=6.2e-05 d/r=2.33 (matrix residual 2.7e-05)
+  seed 1: 91s, products 434, iterations 40, measures 2, converged True, matched 2 of 2, 0 warnings
+     E=-3.764146+1.392809j r=1.9e-05 d=1.8e-05 d/r=0.93 (matrix residual 1.9e-05)
+     E=-3.764092-1.392812j r=1.9e-05 d=3.7e-05 d/r=1.96 (matrix residual 1.9e-05)
+  seed 2: 88s, products 462, iterations 42, measures 2, converged True, matched 2 of 2, 0 warnings
+     E=-3.764139-1.392819j r=2.2e-05 d=1.4e-05 d/r=0.64 (matrix residual 2.2e-05)
+     E=-3.764128+1.392811j r=5.3e-06 d=1.4e-06 d/r=0.27 (matrix residual 5.3e-06)

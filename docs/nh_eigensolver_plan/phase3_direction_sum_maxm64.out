@@ -1,0 +1,11 @@
+maxm=64 cutoff=1e-12 direction=sum
+== pt, exact lowest 4: [-2.56678-0.2641j -2.56678-0.j     -2.56678+0.j     -2.56678+0.2641j]
+  seed 0: 141s, products 255, iterations 36, measures 4, converged True, matched 4 of 4, 0 warnings
+     E=-2.566800-0.264098j r=1.5e-05 d=1.8e-05 d/r=1.19 (matrix residual 1.5e-05)
+     E=-2.566781-0.000001j r=2.4e-05 d=1.1e-06 d/r=0.05 (matrix residual 2.4e-05)
+     E=-2.566783+0.000001j r=2.9e-05 d=1.0e-06 d/r=0.04 (matrix residual 2.9e-05)
+     E=-2.566782+0.264098j r=1.1e-05 d=2.0e-06 d/r=0.17 (matrix residual 1.1e-05)
+== asym, exact lowest 2: [-3.76413-1.39281j -3.76413+1.39281j]
+  seed 0: 119s, products 163, iterations 34, measures 2, converged True, matched 2 of 2, 0 warnings
+     E=-3.764211+1.392797j r=2.3e-05 d=8.4e-05 d/r=3.64 (matrix residual 2.3e-05)
+     E=-3.764085-1.392765j r=2.7e-05 d=6.2e-05 d/r=2.34 (matrix residual 2.7e-05)

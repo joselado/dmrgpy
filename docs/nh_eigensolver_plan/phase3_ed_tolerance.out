@@ -1,0 +1,18 @@
+== pt: lowest 4 [-2.56678-0.2641j -2.56678-0.j     -2.56678-0.j     -2.56678+0.2641j], kappa ['2e+00', '2e+00', '2e+00', '2e+00'], scale c=1.00
+  seed 0: products 200, 0 warnings, 1s | -2.56678 r=1e-06 d=3e-07 d/r=0; -2.56678 r=2e-06 d=3e-07 d/r=0; -2.56678 r=3e-06 d=4e-07 d/r=0; -2.56678 r=2e-06 d=3e-07 d/r=0
+  seed 1: products 204, 0 warnings, 1s | -2.56678 r=1e-06 d=1e-07 d/r=0; -2.56678 r=3e-06 d=6e-08 d/r=0; -2.56678 r=2e-06 d=9e-08 d/r=0; -2.56678 r=6e-07 d=1e-07 d/r=0
+  seed 2: products 202, 0 warnings, 1s | -2.56678 r=1e-06 d=2e-07 d/r=0; -2.56678 r=2e-06 d=3e-07 d/r=0; -2.56678 r=3e-06 d=2e-07 d/r=0; -2.56678 r=1e-06 d=3e-07 d/r=0
+== asym: lowest 4 [-3.76413-1.39281j -3.76413+1.39281j -3.52133-0.j      -3.49802-0.j     ], kappa ['5e+00', '5e+00', '4e+00', '2e+01'], scale c=1.00
+  seed 0: products 486, 0 warnings, 3s | -3.76413 r=4e-08 d=1e-08 d/r=0; -3.76413 r=1e-07 d=4e-08 d/r=0; -3.52133 r=4e-06 d=2e-07 d/r=0; -3.49802 r=4e-06 d=2e-06 d/r=1
+  seed 1: products 474, 0 warnings, 3s | -3.76413 r=2e-07 d=6e-08 d/r=0; -3.76413 r=2e-07 d=6e-08 d/r=0; -3.52133 r=6e-06 d=6e-08 d/r=0; -3.49802 r=4e-06 d=1e-06 d/r=0
+  seed 2: products 484, 0 warnings, 3s | -3.76413 r=2e-08 d=7e-09 d/r=0; -3.76413 r=3e-08 d=8e-09 d/r=0; -3.52132 r=5e-06 d=6e-07 d/r=0; -3.49802 r=2e-06 d=2e-06 d/r=1
+   hn tr=0.2: max distance of dense eig to the exact spectrum 5.6e-09
+== hn tr=0.2: lowest 4 [-3.2777 -0.j -3.0613 -0.j -3.0613 +0.j -2.97531+0.j], kappa ['1e+02', '3e+02', '3e+02', '1e+03'], scale c=1.00
+  seed 0: products 264, 0 warnings, 2s | -3.27770 r=8e-08 d=8e-07 d/r=10; -3.06130 r=1e-06 d=8e-06 d/r=6; -3.06130 r=1e-06 d=2e-05 d/r=11; -2.97526 r=3e-06 d=1e-04 d/r=38
+  seed 1: products 267, 0 warnings, 2s | -3.27770 r=2e-07 d=1e-06 d/r=6; -3.06130 r=1e-06 d=1e-05 d/r=8; -3.06130 r=7e-07 d=5e-06 d/r=7; -2.97532 r=4e-06 d=2e-05 d/r=7
+  seed 2: products 260, 0 warnings, 1s | -3.27770 r=1e-07 d=9e-07 d/r=9; -3.06130 r=2e-06 d=1e-05 d/r=6; -3.06127 r=4e-06 d=3e-05 d/r=7; -2.97528 r=5e-06 d=1e-04 d/r=28
+   hn tr=0.05: max distance of dense eig to the exact spectrum 1.4e-02
+== hn tr=0.05: lowest 4 [-1.98018-0.j -1.83841+0.j -1.82298+0.j -1.82298+0.j], kappa ['1e+06', '1e+07', '8e+05', '8e+05'], scale c=1.00
+  seed 0: products 953, 0 warnings, 5s | -1.98012 r=5e-09 d=6e-05 d/r=13027; -1.84125 r=2e-07 d=3e-03 d/r=12038; -1.82356 r=1e-06 d=8e-04 d/r=698; -1.81784 r=2e-06 d=1e-02 d/r=9197
+  seed 1: products 1220, 0 warnings, 6s | -1.98018 r=6e-09 d=4e-05 d/r=5872; -1.83806 r=2e-07 d=2e-03 d/r=10091; -1.82491 r=1e-06 d=3e-03 d/r=3250; -1.81892 r=2e-06 d=8e-03 d/r=3541
+  seed 2: products 1276, 0 warnings, 8s | -1.98018 r=1e-09 d=1e-05 d/r=10029; -1.83573 r=3e-07 d=7e-03 d/r=24409; -1.83285 r=4e-07 d=9e-03 d/r=19456; -1.82697 r=5e-07 d=4e-03 d/r=8553

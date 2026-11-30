@@ -1,0 +1,12 @@
+maxm=20 cutoff=1e-12 direction=sum
+== pt, exact lowest 4: [-2.56678-0.2641j -2.56678-0.j     -2.56678+0.j     -2.56678+0.2641j]
+  seed 0: 404s, products 910, iterations 120, measures 16, converged False, matched 4 of 4, 1 warnings
+     warning: block_davidson_mps: 3 of 4 pairs are above the tolerance 3.0e-05 (largest measured relative residual 1.1e-04): the bond dimension maxm=20 (cutoff 1e-12) limits them
+     E=-2.566782-0.264094j r=3.3e-05 d=1.8e-06 d/r=0.05 (matrix residual 1.0e-05)
+     E=-2.566785-0.000001j r=2.7e-05 d=2.7e-06 d/r=0.10 (matrix residual 2.6e-05)
+     E=-2.566785-0.000000j r=6.5e-05 d=3.3e-06 d/r=0.05 (matrix residual 2.7e-05)
+     E=-2.566784+0.264094j r=1.1e-04 d=2.1e-06 d/r=0.02 (matrix residual 1.4e-04)
+== asym, exact lowest 2: [-3.76413-1.39281j -3.76413+1.39281j]
+  seed 0: 174s, products 372, iterations 54, measures 2, converged True, matched 2 of 2, 0 warnings
+     E=-3.764135+1.392846j r=2.3e-05 d=3.7e-05 d/r=1.61 (matrix residual 2.3e-05)
+     E=-3.764123-1.392781j r=2.8e-05 d=2.8e-05 d/r=1.00 (matrix residual 2.9e-05)

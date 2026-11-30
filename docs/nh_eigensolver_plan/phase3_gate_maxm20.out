@@ -1,0 +1,30 @@
+maxm=20 cutoff=1e-12 direction=product
+== pt, exact lowest 4: [-2.56678-0.2641j -2.56678-0.j     -2.56678+0.j     -2.56678+0.2641j]
+  seed 0: 272s, products 1290, iterations 114, measures 12, converged False, matched 4 of 4, 1 warnings
+     warning: block_davidson_mps: 3 of 4 pairs are above the tolerance 3.0e-05 (largest measured relative residual 6.5e-05): the bond dimension maxm=20 (cutoff 1e-12) limits 3 of them, which reached maxm and failed
+     E=-2.566785-0.264088j r=3.4e-05 d=7.6e-06 d/r=0.23 (matrix residual 1.2e-05)
+     E=-2.566787+0.000003j r=6.5e-05 d=5.7e-06 d/r=0.09 (matrix residual 1.5e-05)
+     E=-2.566785+0.264095j r=4.0e-05 d=2.9e-06 d/r=0.07 (matrix residual 6.3e-05)
+     E=-2.566778-0.000005j r=2.7e-05 d=6.7e-06 d/r=0.25 (matrix residual 3.4e-05)
+  seed 1: 285s, products 1367, iterations 117, measures 12, converged False, matched 4 of 4, 1 warnings
+     warning: block_davidson_mps: 4 of 4 pairs are above the tolerance 3.0e-05 (largest measured relative residual 7.4e-05): the bond dimension maxm=20 (cutoff 1e-12) limits 4 of them, which reached maxm and failed
+     E=-2.566787-0.000000j r=6.8e-05 d=5.2e-06 d/r=0.08 (matrix residual 1.9e-05)
+     E=-2.566783-0.264094j r=3.3e-05 d=2.2e-06 d/r=0.07 (matrix residual 9.9e-06)
+     E=-2.566783-0.000003j r=7.4e-05 d=3.4e-06 d/r=0.05 (matrix residual 6.3e-05)
+     E=-2.566782+0.264092j r=3.8e-05 d=3.2e-06 d/r=0.08 (matrix residual 8.1e-05)
+  seed 2: 276s, products 1366, iterations 118, measures 12, converged False, matched 4 of 4, 1 warnings
+     warning: block_davidson_mps: 4 of 4 pairs are above the tolerance 3.0e-05 (largest measured relative residual 7.3e-05): the bond dimension maxm=20 (cutoff 1e-12) limits 4 of them, which reached maxm and failed
+     E=-2.566784-0.264092j r=3.3e-05 d=3.5e-06 d/r=0.11 (matrix residual 1.0e-05)
+     E=-2.566785-0.000003j r=6.9e-05 d=4.2e-06 d/r=0.06 (matrix residual 1.9e-05)
+     E=-2.566785+0.264092j r=4.3e-05 d=4.8e-06 d/r=0.11 (matrix residual 8.0e-05)
+     E=-2.566778+0.000002j r=7.3e-05 d=4.4e-06 d/r=0.06 (matrix residual 7.2e-05)
+== asym, exact lowest 2: [-3.76413-1.39281j -3.76413+1.39281j]
+  seed 0: 157s, products 824, iterations 87, measures 4, converged True, matched 2 of 2, 0 warnings
+     E=-3.764131+1.392829j r=1.9e-05 d=2.0e-05 d/r=1.09 (matrix residual 1.8e-05)
+     E=-3.764097-1.392791j r=2.6e-05 d=3.6e-05 d/r=1.38 (matrix residual 5.3e-05)
+  seed 1: 116s, products 610, iterations 62, measures 2, converged True, matched 2 of 2, 0 warnings
+     E=-3.764141+1.392844j r=2.5e-05 d=3.7e-05 d/r=1.47 (matrix residual 2.5e-05)
+     E=-3.764087-1.392795j r=3.0e-05 d=4.4e-05 d/r=1.47 (matrix residual 5.3e-05)
+  seed 2: 224s, products 1188, iterations 123, measures 16, converged True, matched 2 of 2, 0 warnings
+     E=-3.764118+1.392827j r=2.2e-05 d=2.1e-05 d/r=0.92 (matrix residual 2.2e-05)
+     E=-3.764082-1.392797j r=2.8e-05 d=4.8e-05 d/r=1.68 (matrix residual 5.5e-05)
