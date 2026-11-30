@@ -1,0 +1,673 @@
+# An iterative eigensolver for non-Hermitian Hamiltonians: plan
+
+This note asks which iterative eigensolver we should add for a
+non-Hermitian $H$, on ED vectors or on MPS. It says what we have, what was
+measured on 2026-11-30, which algorithm we take and in which order we build
+it. Phase 1 was done on 2026-11-30, and the rest is not implemented. The scripts and the logs of the
+measurements are in `docs/nh_eigensolver_plan/`. An Opus agent read a first
+version with the brief to refute it, and its findings are in this text.
+
+The bottom line has three parts. First, the Arnoldi route that we have for
+several levels (`algebra/arpacktk.py`, behind `get_excited_states(n>1)`)
+has four defects that were measured. It returns Schur vectors and not
+eigenvectors. It can return a level that is not among the lowest. It does
+not send the chain's bond dimension to the session. And when the bond
+dimension truncates, it reports a converged bound for a state that is far
+from an eigenstate. For the first two a repair was run on ED vectors and
+passed, the third is one call, and the fourth can only be made loud. This
+is the first phase. Second, on ED vectors there is nothing to gain: the
+ARPACK call of scipy found every level in every test. Third, on MPS the
+candidate
+is a block Davidson method whose small matrices are measured overlaps, and
+not the Hessenberg matrix of an Arnoldi recursion. This is the family of
+the GPLHR method, which has an MPS version since October 2026
+(arXiv:2610.15387). On ED vectors the prototype finds every level. Whether
+it keeps its accuracy on truncated MPS is not known, and this is the gate
+of the third phase. It will not be faster than NH-DMRG for one level.
+
+## What we have today
+
+- `algebra.lowest_states` (ED above 2000 states): scipy's `eigs`, the
+  ARPACK implicitly restarted Arnoldi, with `which="SR"`, ten extra pairs
+  and `tol=0`. The left state comes from a second call on $H^\dagger$.
+- `arpacktk.mpsiram` and `arpacktk.excited_states`: a Python port of the
+  same ARPACK method on generic vectors, ED states or MPS of any backend,
+  `julia_live` included. `get_excited_states(n>1)` of a non-Hermitian $H$
+  on DMRG goes here, with `recursive=True`, `ncv=10` and 40 restarts.
+- `arpacktk.mpsiram_shift_invert` and `mpsiram_generalized`: the same
+  method on $(H-\sigma)^{-1}$ and on $M^{-1}A$, with the approximate
+  `applyinverse`. `get_gs_degeneracy` of a non-Hermitian $H$ uses the
+  first one, through `degeneracy.py`.
+- `nhdmrg()`: two-site NH-DMRG, a biorthogonal pair for the level of
+  smallest real part, with a Krylov-Schur solve on every bond.
+- `get_nh_levels()`: imaginary time with implicit steps on a logarithmic
+  grid, then a Rayleigh-Ritz on the last 24 states. It is the default of
+  `gs_energy()` for a non-Hermitian $H$ on v3 and `"python"`.
+- `get_krylov_spectrum()`: CLIK-MPS, the spectrum from complex-time
+  snapshots, used for Lindbladians.
+
+Only the second and third items are iterative diagonalization in the sense
+of Arnoldi. They are the ones this note is about.
+
+## What was measured
+
+Two chains were used, both at 10 and 12 sites. The first is the
+PT-symmetric XX chain with $i\,0.3\,(-1)^i S^z_i$, whose four lowest levels
+share one real part, two of them exactly degenerate. It is complex
+symmetric, $H^T=H$. The second is the non-reciprocal fermion chain of
+`tests/test_nh_dmrg.py` (`nh_asymmetric_hopping_chain`) with an interaction
+0.5, which has $H^T\neq H$. Its lowest levels are a complex pair, and then
+six levels within 0.031 in real part at 10 sites. All runs are one process
+with BLAS at one thread. A residual is
+$\lVert H\psi-E\psi\rVert/\lVert\psi\rVert$, and "distance" is the distance
+of $E$ to the nearest exact eigenvalue.
+
+### On ED vectors, scipy is fine and our port is not
+
+We ask for the four levels of smallest real part
+(`baseline_flat.py`, `baseline_flat.out`). The number is the count of
+products $H\psi$.
+
+| chain | scipy `eigs` | port, `recursive=True` | port, one search for four |
+|---|---|---|---|
+| PT, 10 sites | 360, all four, residual 6e-14 | 400, second state residual 0.28 | 102, three of four |
+| non-reciprocal, 10 | 278, all four, 3e-14 | 1021, residuals 0.59, 0.41, 0.85 | 130, two of four |
+| PT, 12 sites | 427, all four, 4e-14 | 607, second state residual 0.24 | 120, three of four |
+| non-reciprocal, 12 | 396, all four, 3e-14 | 904, residuals 0.49, 6e-3, 0.47 | 138, two of four |
+
+The recursive search is the default of `get_excited_states`. It finds one
+state, then searches again in the space orthogonal to it. For a
+non-Hermitian $H$ this gives the Schur vectors and not the eigenvectors.
+The states come back orthogonal to 2e-16, while the true eigenvectors have
+overlaps of 0.37 to 0.47. The eigenvalue of the second state is right to
+3e-9 and its residual is 0.28. On the non-reciprocal chain the third and
+fourth values are also not levels, 0.17 and 0.08 away at 10 sites.
+
+The single search for four levels uses a Krylov space that starts from one
+vector. It then finds one copy of a degenerate level, and with `ncv=10` and
+40 restarts it leaves the last levels unconverged.
+
+The step that is missing in the recursive search is one small
+diagonalization. With $Q$ the returned states, we take the eigenvectors $y$
+of $Q^\dagger H Q$ and return $Qy$ (`checks_flat.py`, part A, log in
+`checks_flat.out`). On the PT chain the four residuals go from (2e-8, 0.28,
+7e-9, 1e-8) to (2e-8, 1e-8, 5e-9, 3e-9). On the non-reciprocal chain the
+second state goes from 0.59 to 8e-9, and the third and fourth stay wrong,
+since their searches had not converged. The four vectors stay independent,
+with singular values of 0.7 to 1.2 (`checks_mps.py`, part C).
+
+scipy's `eigs` was also tested on a level that is 13 times degenerate, a
+ferromagnet with a complex coupling on 12 sites (part B). It returned all
+13 copies in three seeds, for 4 and for 13 requested states. This matrix is
+normal, so the test is a weak one. Still, I could not reproduce the lost
+copies that the comment in `lowest_states` warns about.
+
+### On MPS, the route works when the bond dimension does not truncate, and not otherwise
+
+The same port on `"python"` MPS at 10 sites, where the largest bond
+dimension of an exact state is 32 (`baseline_mps.py`, logs
+`baseline_mps_maxm64.out` and `baseline_mps_maxm20.out`). The residual is
+the session's `residual_norm`, which truncates nothing. The cutoff is the
+default, 1e-12.
+
+| call, `maxm=64` | time | last Ritz bound | residual | distance |
+|---|---|---|---|---|
+| PT, one level | 27 s | 1e-8 | 9e-6 | 1e-8 |
+| PT, three, recursive | 61 s | 9e-9 for the last search | 9e-6, 0.28, 9e-6 | 1e-8 or less |
+| PT, three, one search | 15 s | 6e-10, 9e-10, 2e-8 | 7e-6 to 9e-6 | 6e-10 or less |
+| non-reciprocal, one level | 14 s | 3e-9 | 1e-5 | 8e-8 |
+| non-reciprocal, three, recursive | 75 s | 8e-8, restarts spent | 1e-5, 0.59, 2e-5 | 3e-7 or less |
+| non-reciprocal, three, one search | 39 s | 7e-19, 7e-17, 2e-7 | 1e-5, 2e-5, 2e-3 | 2e-8, 4e-10, 1e-3 |
+
+| call, `maxm=20` | time | last Ritz bound | residual | distance |
+|---|---|---|---|---|
+| PT, one level | 10 s | 2e-8 | 0.10 | 3e-3 |
+| PT, three, one search | 41 s | 2e-15, 1e-14, 1e-7 | 0.09 to 0.10 | 8e-4 to 1e-2 |
+| non-reciprocal, one level | 9 s | 8e-9 | 0.05 | 3e-2 |
+| non-reciprocal, three, one search | 42 s | 1e-17, 2e-17, 5e-4 | 0.09 to 0.10 | 2e-2 to 3e-2 |
+
+The reference is the right state of `nhdmrg()` on the same chains
+(`checks_mps.py`, parts B and D, two runs per case, since its starts are
+random). Its stored energy is the biorthogonal one, which is second order
+in the error of the states. The energy of an Arnoldi state is one-sided,
+$\langle\psi\vert H\vert\psi\rangle$, and first order. So the table has
+both.
+
+| `nhdmrg()` | residual of the right state | distance, biorthogonal | distance, one-sided |
+|---|---|---|---|
+| PT, `maxm=64` | 3e-6 | 3e-12 | 1e-7 |
+| non-reciprocal, `maxm=64` | 3e-12 and 6e-12 | 2e-14 | 1e-13 |
+| PT, `maxm=20` | 1e-4, and 4e-2 in the other run | 2e-9, and 2e-3 | 1e-6 |
+| non-reciprocal, `maxm=20` | 2e-3 in both runs | 2e-7 | 6e-4 |
+
+A run takes 2 to 3 s at `maxm=64` and 13 to 14 s at `maxm=20`, where it
+retries. Four things are read from these tables.
+
+When the bond dimension does not truncate the energies are good, 3e-7 or
+better. The residual is 1e-5, a thousand times the bound of the search.
+This floor is the cutoff of the compressions: for one level of the PT chain the
+residual is 9e-6 at the default cutoff of 1e-12, 5e-8 at 1e-16 and 1e-8 at
+1e-20, so about ten times the square root of the cutoff
+(`checks_repair.py`, part B).
+
+The Schur vectors are there on MPS too: the second state of every recursive
+search has a residual of 0.28 to 0.59.
+
+The recursive search can return a wrong level. On the non-reciprocal chain
+at `maxm=64` its third state is $-3.48762+0.84640i$, an eigenpair with a
+residual of 2e-5. The third lowest level is $-3.52133$.
+
+At `maxm=20` the search for one level stops on a bound of 2e-8 or less,
+and the state has a residual of 0.05 to 0.1 and an energy that is off by
+8e-4 to 3e-2. The right state of NH-DMRG at the same bond dimension has a
+residual of 1e-4 to 2e-3 when it converges, and a one-sided energy that is
+off by 1e-6 and 6e-4. So the residual of the Arnoldi state is 30 to 800
+times that of a state that the same bond dimension can hold. The reason
+for the wrong bound is the following. Arnoldi never measures a residual.
+It reads it from the last row of the Hessenberg matrix, which is correct
+only if every sum, every orthogonalization and every product was exact.
+
+The defect of the sweep parameters was found by the reader and confirmed
+by a run (`checks_mps.py`, part A). Nothing on the path of
+`excited_states_non_hermitian` sends the chain's sweep parameters to the
+session. A fresh chain with `maxm=64` has a session at 30 after
+`set_hamiltonian`. The first `is_hermitian(H)` sends 64 as a side effect.
+When that answer is cached and `maxm` is raised afterwards, the session
+stays at 30 without a word. My first MPS run had this fault, and its
+numbers are not used here.
+
+### One wider search repairs the skipped level, a wider recursive search does not
+
+Two repairs of the skipped level were run on ED vectors at 10 sites, four
+levels wanted, three seeds, each followed by the diagonalization of $H$ in
+the span of the returned states (`checks_repair.py`, part A, log in
+`checks_repair.out`). "Found" counts the four lowest levels of dense `eig`,
+copies counted.
+
+| search | PT chain | non-reciprocal chain |
+|---|---|---|
+| recursive, `ncv=10`, 40 restarts (today) | 400 to 409 products, 4 found | 886 to 1021, 2 found |
+| recursive, `ncv=20`, 200 restarts | 517 to 7775, 2 found in two seeds | 5552 to 7775, 2 or 3 found |
+| recursive, `ncv=30`, 200 restarts | 323 to 352, 4 found | 6326 to 6877, 2 found |
+| one search for six, `ncv=30` | 93 to 95, 3 found | 135 to 137, 4 found, residual 2e-6 |
+| one search for ten, `ncv=40` | 132, 4 found, residual 4e-9 | 120 to 121, 4 found, residual 2e-9 |
+
+The recursive search is not repaired by a larger Krylov space. One search
+for $n$ plus six levels with `ncv=40` finds the four lowest on both chains
+in every seed, with 120 to 132 products. This is three times fewer than
+scipy and than the search of today. The second copy of the degenerate level
+of the PT chain comes out through rounding, as in ARPACK, and not by
+construction: with $n$ plus two levels it is missed in every seed.
+
+### One fixed filter is not enough
+
+The first candidate was a block iteration with one fixed Cayley step of
+imaginary time. We apply the step to six vectors, then diagonalize $H$ in
+the span of the old and the new vectors, and repeat (`checks_flat.py`, part
+C, with exact solves). On the PT chain it needs 180 solves for four levels
+at $\beta=2$, and it does not converge in 360 at $\beta=0.5$ or 8. On the
+non-reciprocal chain it finds two of four levels at best. The Cayley factor
+$(1-\beta z)/(1+\beta z)$ has modulus one for imaginary $z$, and it goes
+back to one for large $\lvert z\rvert$ in every direction, so one $\beta$
+damps only a part of the spectrum. This test does not rule out a block
+version on the logarithmic grid of $\beta$ that `get_nh_levels` uses. That
+version was not tried.
+
+### A block Davidson method with measured matrices works on ED vectors
+
+The second candidate keeps a basis $Z$ and the products $HZ$. It
+diagonalizes $H$ in the span of $Z$ using the measured matrices
+$Z^\dagger Z$ and $Z^\dagger HZ$. It adds the residuals of the wanted Ritz
+pairs to the basis, and it restarts on the best Ritz vectors when the basis
+is full (`block_davidson.py`, `block_davidson.out`). No Arnoldi relation is
+used. Six vectors per block, four levels wanted, three seeds, tolerance
+1e-8.
+
+| chain | products, basis of 40 | products, basis of 60 | scipy `eigs` |
+|---|---|---|---|
+| PT, 10 sites | 426 to 449 | 335 to 341 | 360 |
+| non-reciprocal, 10 | 1181 to 1322 | 753 to 800 | 278 |
+| PT, 12 sites | 639 to 663 | 464 to 467 | 427 |
+| non-reciprocal, 12 | 1887 to 1930 | 1236 to 1339 | 396 |
+| 11 copies, 10 sites, six wanted | 2445 to 2516 | 1262 to 1446 | not run |
+
+Every level was found in every seed, with the degenerate copies, at a
+distance below 1e-8. The cost is 0.9 to 3.4 times the products of ARPACK at
+a basis of 60, and up to ten times those of the single Arnoldi search of
+the section before. So on ED vectors Arnoldi is the cheaper method, and the
+case for the block method rests on MPS alone: its matrices and its residual
+are measured, and it finds degenerate copies by construction.
+
+A random relative error of 1e-6 in every product was also tried, with the
+tolerance set by hand at 1e-5. The solver reaches it, and the distance is
+2e-7 to 2e-5. This says only that the measured matrices do not lose track
+of the vectors. A random error averages out and a truncation does not, so
+it says nothing about a truncated MPS. The Arnoldi numbers at `maxm=20`
+above are the warning here: the residual vectors of a Davidson basis may
+need more bond dimension than the eigenstates, as Krylov vectors do.
+
+A preconditioner was tested in two forms (`block_davidson.py`,
+`block_davidson_shift_invert.py`, each with its `.out`, basis of 40). Five
+GMRES steps on $(H-\sigma)$ cost more products than they save. An exact
+$(H-\sigma)^{-1}$ with $\sigma$ at 2 below the spectrum needs 108 to 192
+solves, and one product per added vector, in place of 426 to 1322
+products. It tolerates a 10% error in the solve. With $\sigma$ at 0.1
+below a first estimate of the spectrum, two seeds of three fail on both
+chains, since the estimate is above the true edge and $\sigma$ lands
+inside the spectrum. At 0.5 the PT chain converges, and the non-reciprocal
+chain fails once the solve has an error of 1%.
+
+## What the papers do
+
+- GPLHR (Vecharynski, Yang, Xue, arXiv:1506.06829): a block method for the
+  eigenvalues closest to a shift $\sigma$. The trial space is the current
+  Schur vectors, their preconditioned residuals and one history block. The
+  projection is a harmonic Schur-Rayleigh-Ritz with an ordered QZ. It
+  locks converged vectors softly. It needs $T\approx(A-\sigma)^{-1}$, and
+  the paper calls the preconditioner "crucial". It gives no rule for the
+  left eigenvectors and no public code.
+- MPS-GPLHR (Wu, Yang, Chen, Wang, Chen, arXiv:2610.15387): the same on
+  MPS. The small matrices are measured overlaps (its Eqs. 37 to 40), every
+  vector is compressed to a fixed bond dimension, and the preconditioner is
+  a short global MPS-GMRES. Right eigenvectors only. The runs are 300 to
+  500 iterations on a GPU, some states stall at a squared residual of 1e-6
+  to 1e-7, and there is no comparison with NH-DMRG. The code is on request
+  only.
+- Subspace iteration in tensor-train format (Dektor and coworkers,
+  arXiv:2502.19578): the same idea of a Rayleigh-Ritz on truncated
+  vectors. The basis is not orthogonalized, the Gram matrix and the
+  projected matrix are measured, and a generalized problem is solved. Its
+  analysis assumes a Hermitian matrix.
+- Inexact shift-invert Lanczos on tree tensor networks (Rano and Larsson,
+  arXiv:2506.22574): Hermitian. It reports that truncated Krylov vectors
+  that are not orthogonalized give an overcomplete basis quickly.
+- DMRG[FEAST] (arXiv:2110.00092) and the contour method of Liao
+  (arXiv:2409.07354): a block of states filtered by a contour integral of
+  the resolvent. Each iteration is one MPS linear solve per state and per
+  node of the contour, at complex shifts, and the first paper takes eight
+  nodes.
+- bbDMRG (Zhong, Pan, Lin, arXiv:2401.15000): a different truncation for
+  NH-DMRG, with a two-sided Krylov-Schur solve on each bond.
+- CLIK-MPS (arXiv:2509.07709): already in dmrgpy.
+
+The paper of Zwaan and Hochstenbach on the two-sided Krylov-Schur restart
+could not be read, since it is behind a paywall and has no arXiv copy that
+I found. Nothing below rests on it.
+
+## What we take from this
+
+The MPS papers and our own `nhlevels.py` and `clik.py` agree on one point.
+On truncated vectors the projected problem has to be built from measured
+overlaps, and the residual that is reported has to be measured too. This
+is what the Arnoldi port does not do.
+
+The second point is which vectors go into the basis. A Krylov vector
+$H^k\psi$ is not close to an eigenvector, and at `maxm=20` the measured
+price is a factor 30 to 800 in the residual against NH-DMRG. A Ritz
+vector is close to an eigenvector. Its residual is a smaller vector that
+may or may not compress well, and only a run on MPS can say.
+
+We do not take GPLHR as it is published, for four reasons. It selects the
+levels closest to $\sigma$, and we want the smallest real part with the
+order of `algebra.eigen_order`. For the edge of the spectrum the plain
+Rayleigh-Ritz is the usual extraction: the GPLHR paper itself notes that
+it tends to the exterior eigenvalues. Its preconditioner is a global
+linear solve, which is the weakest primitive we have on MPS (the BiCGSTAB
+divergence under truncation is an open lead). And it gives no left vector,
+while dmrgpy stores a biorthogonal pair. So we build the member of the
+family without preconditioner first, measure it, and add the shift, the
+harmonic extraction and the preconditioner only behind a gate.
+
+## The plan
+
+Opus executes the phases in order. Each phase ends with a gate, and a
+failed gate stops the plan there and is reported with its numbers. The
+physics code and the test bounds of each phase are read by a Fable agent
+before the commit.
+
+### Phase 1: repair the Arnoldi route
+
+Done on 2026-11-30, with the default of the third choice below. The gate
+passed through `get_excited_states` (`checks_phase1_public.py` and its
+`.out`): four of four levels on both chains in three seeds, residuals
+4e-6 to 1.5e-5 at `maxm=64`, 45 to 58 s per call. The review of the code
+added three things to the items below: the Arnoldi extension wrote 1 in
+place of 0 on the subdiagonal after an invariant subspace, tied levels on
+MPS were ordered by noise, and the Krylov size needed caps. What was left
+open is in the ledger entry of that day in `docs/numerical_changes.md`.
+
+This phase needs no new algorithm. It changes results, so each item gets
+its entry in `docs/numerical_changes.md`.
+
+1. Send the sweep parameters at the entry of `excited_states_non_hermitian`
+   and of the other public entries that reach `arpacktk` or `arnolditk`, as
+   `excited.get_excited_states_dmrg` does. The test is a chain whose
+   `maxm` is raised after a first call.
+2. In the recursive branch of `arpacktk.excited_states`, after the loop,
+   solve $Q^\dagger HQ\,y=\theta\,Q^\dagger Q\,y$ and return the vectors
+   $Qy$, ordered by `algebra.eigen_order`. The overlap matrix is needed on
+   MPS, where the states are orthogonal only to 1e-5 under truncation. The
+   sum is `sum_mps_weighted(method="exact")` where the session has it and
+   the generic `+` elsewhere (`julia_live` has no such call). The energy of
+   each returned state is its own Rayleigh quotient. For a Hermitian $H$
+   with converged searches the step changes nothing beyond rounding, and
+   it is skipped there.
+3. Replace the recursive search as the default of
+   `excited_states_non_hermitian` by one search for $n$ plus six levels
+   with `ncv=40`, followed by the diagonalization of item 2 over all the
+   returned states, of which the first $n$ are kept. This is the repair
+   that passed on ED vectors. It was not run on MPS. `recursive=True`
+   stays as a keyword. The default is the third of the author's choices.
+4. Check the same defect in `generalized_excited_states` and
+   `shift_invert_excited_states`, whose docstrings already name it, and
+   repair them the same way with the $M$ inner product where it applies.
+   `get_gs_degeneracy` of a non-Hermitian $H$ reads the second one.
+5. Measure the residual of every returned state and warn when it is above
+   the tolerance, as `excited._warn_unconverged_excited_states` does for
+   the Hermitian route. The residuals are stored on the chain, since the
+   return value `(es, ws)` has callers that unpack it. The tolerance is
+   relative to the scale of `nhdmrg.certificate_scales`, and on MPS it is
+   not below 30 times the square root of the cutoff, which is the measured
+   floor with a margin of three. This is also what makes the truncated
+   case loud: at `maxm=20` the warning reads 0.1.
+6. Tests: the two chains at 10 sites on ED vectors, residual of every
+   returned state below 1e-6, the returned levels equal to the lowest of
+   dense `eig` as a set, and the returned vectors of rank $n$. On MPS the
+   same at `maxm=64` with a residual bound of 1e-4. The existing
+   `tests/test_arpacktk_iram.py` and the ten scripts under
+   `examples/non_hermitian/` that call `get_excited` or
+   `get_excited_states` are run again.
+
+The route runs on `julia_live` MPS (`tests/test_julia_live.py`), so the
+`julia_live` tests are run for this phase.
+
+Gate: on ED vectors and on `"python"` at `maxm=64`, both chains, four
+levels, three seeds: every returned state has a residual below 1e-6 on ED
+vectors and below 1e-4 on MPS, and the set of levels is the set of the
+four lowest. The ED half was run and passes with 4e-9. The MPS half was
+not run.
+
+One more defect is outside this phase and gets its own item. For a
+non-Hermitian $H$, `submode="EX"` diagonalizes the projected Hamiltonian
+with `scipy.linalg.eigh` (`dcex.py`, the line `esex,vs = eigh(Hred)`),
+which reads one triangle of a matrix that is not Hermitian. The repair of
+item 2 does not touch it. I read the code and did not run it.
+
+### Phase 2: the block Davidson solver on ED vectors
+
+A new module `algebra/blockdavidson.py`, written on the generic vector
+operations that `arpacktk.py` uses (`M*x`, `.dot`, `+`, a scalar times a
+vector), so that the same code runs on ED states and on MPS.
+`block_davidson.py` in the plan folder is the model, 60 lines. It has no
+rule for the case marked "open" below.
+
+The state of the solver is a basis $Z$ of at most `mmax` vectors, the
+stored products $HZ$, one product per basis vector, and three matrices that
+grow by one row and one column per new vector: $S=Z^\dagger Z$,
+$A=Z^\dagger HZ$ and $K=(HZ)^\dagger(HZ)$. One iteration is:
+
+1. Drop the directions of $S$ below 1e-10 of its largest eigenvalue, as
+   `nhlevels.GRAM_FLOOR` does, and diagonalize $A$ in what is left. This
+   gives the Ritz values $\theta$ and the coefficients $c$, with
+   $c^\dagger Sc=1$.
+2. Take the residual of each pair from the matrices,
+   $c^\dagger Kc-2\,\mathrm{Re}(\theta^* c^\dagger Ac)+\lvert\theta\rvert^2$.
+   This quadratic form has a floor of about 1e-8 of the scale of $H$, as in
+   CLIK. On ED vectors the residual is formed explicitly.
+3. Order the Ritz values with `algebra.eigen_order` and take the first $b$,
+   with $b$ the number of wanted levels plus two. When the last wanted
+   value and the next one are tied, inside the larger of the Ritz tie
+   window and the sum of their two residuals, the wanted set grows to the
+   end of the tied set, and $b$ grows with it, up to a cap of three times
+   the number asked. Beyond the cap the set is cut and a warning says so.
+   With residuals of 1e-4 this rule also joins levels that are distinct and
+   closer than that, so the solver can return more levels than asked.
+4. Stop when every wanted pair is below the tolerance, or when the budget
+   of products is spent. In the second case return the pairs with their
+   residuals and warn. A pair above the tolerance is never returned without
+   that warning.
+5. When the basis is full, restart. The converged pairs keep their vectors
+   and their stored products as they are. The other first $2b$ Ritz vectors
+   are formed explicitly, orthogonalized, and their products are computed
+   anew.
+6. For every unconverged pair among the first $b$, add its residual vector
+   to the basis after two passes of orthogonalization. A converged pair is
+   not expanded and stays in the basis (soft locking). If nothing was
+   added, add a random vector from a seeded generator, never from the
+   global stream.
+7. Open: a Ritz value that lies below the spectrum and does not converge.
+   The numerical range of a non-normal $H$ is wider than its spectrum, and
+   `nhlevels.py` has met such values. The prototype did not meet one in 15
+   runs, and no rule for it was tested. The first step of this phase is to
+   build a case where such a value persists in a Davidson basis. With the
+   case in hand, the rule is chosen with a Fable agent. The candidate is
+   the harmonic extraction with $\sigma$ below the lowest Ritz value. A
+   rule that drops a pair whose residual stalls is not a candidate, since
+   under truncation every true level stalls. If no case can be built, this
+   is recorded, and the guard is item 4: a pair above the tolerance is
+   never returned without its warning.
+
+The defaults are `mmax=60` and a tolerance of 1e-8 times the scale of
+`nhdmrg.certificate_scales` on ED vectors.
+
+Gate, as tests at 10 sites or the equivalent, three seeds each, on the PT
+chain, the non-reciprocal chain, one small Lindbladian from `lindblad.py`,
+and the case of item 7 if one was built, with a test that first asserts
+that the value below the spectrum appears: the returned levels are the
+lowest of dense `eig` as a set, copies counted, with a residual below the
+tolerance. On the first three, at `mmax=60`, the count of products is at
+most 5 times that of scipy `eigs` on the same matrix. The measured ratio
+is 0.9 to 3.4. The case of item 7 has no bound on the products. The ED
+path of the library does not change: `lowest_states` keeps scipy.
+
+### Phase 3: the same solver on MPS
+
+The rule of this phase is that an approximation is allowed where it costs
+only speed, and not where a number is reported.
+
+- The basis does not have to be orthogonal, since $S$ is measured. The
+  orthogonalization uses the default compressed sums.
+- The residual vectors that expand the basis are search directions. They
+  are compressed to `maxm`. Two ways to form one are to be compared by
+  wall time: the sum over the stored $Z$ and $HZ$, which has up to twice
+  `mmax` terms, or one more product on the compressed Ritz vector.
+- A Ritz vector is a sum of up to `mmax` basis states. An exact sum of 60
+  states at `maxm=64` does not fit in memory, an estimated 0.5 GB per site
+  that was not measured. The sum is done in groups of at most eight by the
+  exact method. The basis is close to orthonormal, so the coefficients do
+  not cancel as they do in `nhlevels.py`.
+- The stop has two steps. When the residual from the matrices is below the
+  larger of the tolerance and 1e-7 of the scale, the Ritz vector is formed
+  and compressed to `maxm`, its energy is its own Rayleigh quotient, and
+  its residual is measured with the session's `residual_norm`, which
+  truncates nothing. The pair is converged only if this number passes. If
+  it does not, the pair is expanded once more with the residual vector of
+  the compressed state. A pair is measured at most three times. After the
+  third failure it is locked and returned with its measured residual and a
+  warning that names `maxm`, since the bond dimension is then what limits
+  it.
+- The default tolerance on MPS is the scale times the larger of 1e-6 and
+  30 times the square root of the cutoff. Below that floor the compression
+  of the returned state alone sets the residual.
+- The random starts are seeded MPS, as in `clik.py`.
+
+Backends: `"python"` first, then v3, which has `sum_mps_weighted`,
+`residual_norm` and seeded starts. The module is in `algebra/`, it takes no
+array namespace of its own, and all its heavy work is in session calls, so
+the GPU rule of `pyitensor` is met by construction. What it does in a
+conserved sector follows what the Arnoldi route does there today: check
+that first, and do not widen it without a test.
+
+Gate, on `"python"`, both chains, 10 sites, the four lowest levels of the
+PT chain and the two lowest of the non-reciprocal one, compared with ED as
+sets. With $r$ the measured residual of a returned state:
+
+- At `maxm=64`: $r$ below 3e-5 times the scale at the default cutoff of
+  1e-12, and below 1e-6 times the scale at a cutoff of 1e-16, with the
+  distance to ED below $50\,r$ in both. At the default cutoff the Arnoldi
+  route gives 1e-5 and NH-DMRG 3e-6, and the Schur vectors 0.3 to 0.6.
+- At `maxm=20`: $r$ below 1e-3 times the scale, about 5e-3 on these
+  chains, and the distance to ED below $50\,r$. The right state of NH-DMRG
+  has a residual of 1e-4 to 2e-3 there, and the Arnoldi state 0.05 to
+  0.1.
+
+The factor 50 is the largest eigenvalue condition number met on these
+chains, and the energy of this phase is one-sided, so it is judged by the
+residual and not against the biorthogonal energy of NH-DMRG. The wall time
+is recorded against the 15 to 75 s of the Arnoldi route, without a bound.
+If the second bullet fails, the method loses its accuracy under truncation
+as Arnoldi does. The plan then stops, and the penalty in NH-DMRG of "What
+is not in the plan, and why" becomes the route to try.
+
+A cost estimate, so that nobody is surprised: the Arnoldi run costs about
+0.1 s per product at 10 sites, and the new solver needs 340 to 800 products
+for four levels plus the sums of every new vector. This is a minute or
+more, against 2 to 3 s for one level by NH-DMRG. The new solver does not
+replace NH-DMRG for the ground pair.
+
+### Phase 4: the left states
+
+The solver is run a second time on $H^\dagger$. Its selection is not the
+order by real part: it takes the Ritz values nearest to the conjugates of
+the right levels that were found. With an independent order, a tied set
+that is cut by $n$ gives the left states of the other members, as the
+docstring of `algebra.biorthogonal_ground_state` explains. Each right state
+gets the left states whose eigenvalues are within a window of $E^*$, the
+larger of the Ritz tie window and 50 times the sum of the two measured
+residuals, the factor of the gate of Phase 3. The right and left states
+that fall in one window form a group, and inside a group the left states
+are rotated so that $L^\dagger R$ is the identity, which is what
+`algebra._left_in_eigenspace` does for one state. Each pair then goes
+through `nhdmrg._certificate`, and its energy becomes the biorthogonal
+value. The cost is twice that of the right states. Tests use the
+non-reciprocal chain, since on a complex-symmetric $H$ a wrong left state
+passes every check.
+
+### Phase 5: the hard cases
+
+Three comparisons, each with operator applications, wall time, peak
+memory, success over three seeds and the number of tied levels that come
+out:
+
+- The PT chain at 14 and 16 sites, `maxm=30` and 64, against
+  `get_nh_levels` (3 of 3 levels at 14, 9 of 9 at 16) and `nhdmrg()`. The
+  question is whether one MPS per level passes the certificate at
+  `maxm=30` on 16 sites, where the Ritz vector of `get_nh_levels` needs 64.
+- The driven XXZ Lindbladian of `tests/test_krylov_spectrum.py` at 4 and 6
+  sites against `get_krylov_spectrum` (3 s and 26 s on `"python"`).
+- The non-reciprocal chain at 14 sites, three levels, against ED.
+
+One restart at 16 sites is run first with its memory read, before any full
+run. A run that does not fit one process and 6 GB goes to Triton, as a job
+of at least 30 minutes, with the `sbatch` line proposed to the author
+first. The numbers of this phase are what the first of "Choices that are
+the author's" is decided on.
+
+### Phase 6, only if Phase 5 asks for it
+
+- A shift: `sigma=` with the harmonic extraction, test space
+  $(H-\sigma)Z$, for levels inside the spectrum. This is the projection of
+  GPLHR.
+- A preconditioner: one sweep solve of $(H-\sigma)$ on each residual,
+  `implicit.linear_solve` on `"python"`. The measured gain on ED vectors is
+  a factor 2 to 3.5 in applications at $\sigma$ well below the spectrum,
+  with a solve and a product counted as one each, and
+  each solve costs a sweep, so the gate is wall time on MPS and not the
+  count.
+- The generalized problem $A\psi=\lambda M\psi$: the matrix $S$ becomes
+  $Z^\dagger MZ$. Out of scope until a user of `mpsiram_generalized` needs
+  it.
+
+### Phase 7: documents
+
+The `docs-sync` skill is the procedure: the "Excited states" page of the
+guide, `docs/development.md` (the solver and its dispatch),
+`ROADMAP.md` (the row of the non-Hermitian excited states),
+`docs/numerical_changes.md`, and one example under
+`examples/non_hermitian/` with the `new-example` skill, which plots the
+levels of the non-reciprocal chain in the complex plane against ED.
+
+## What is not in the plan, and why
+
+- A new eigensolver for ED: scipy found every level and every copy in the
+  tests above, at 1e-14. The single Arnoldi search of Phase 1 is cheaper
+  still on these chains, but it has no rule for degenerate copies.
+- A two-sided Krylov-Schur solve inside NH-DMRG: the record of 2026-11-15
+  shows that the two-sided algorithm of ITensorNHDMRG.jl does not do better
+  on the PT chain at 12 sites, and I have no measurement that the local
+  solve is what stalls.
+- FEAST: several linear solves per state and iteration at complex shifts
+  close to the spectrum, with the solver we trust least.
+- bbDMRG: a new truncation, so a rewrite of the three NH-DMRG ports.
+- A block version of `get_nh_levels` on its logarithmic grid: not tried.
+  One fixed step fails, as measured above.
+
+One idea is left for later and is mine, not from a paper I read: excited
+states by NH-DMRG itself, with the found pairs moved away by
+$H+w\lvert r\rangle\langle l\rvert$, the biorthogonal form of the overlap
+penalty. Where NH-DMRG converges this would cost seconds per level, and
+the tables above say that its states are close to the best of their bond
+dimension. It needs accurate left states and it inherits the stall on
+tied levels. It is the route to try if the gate of Phase 3 fails.
+
+## Rules the implementation keeps
+
+- Every threshold is relative to a scale of the problem
+  (`.claude/rules/thresholds.md`); the Ritz tie window is the one that is
+  already there, not a new one.
+- A dispatch is written with `docs/development.md` 4.10 open: no keyword
+  that is swallowed, no short circuit ahead of a cache key, and the solver
+  choice is part of `method_key` if it becomes a setting.
+- No rule of `.claude/rules/non-hermitian.md` is undone: the default of
+  `gs_energy()` and the order of an ED spectrum stay.
+- The `julia_live` tests run for Phase 1 and for every later change to the
+  route behind `get_excited_states`, since that route runs on `julia_live`.
+- Locally one Python calculation at a time, BLAS at one thread, 6 GB.
+- A test on MPS sends the bond dimension to the session, or goes through
+  the public method that does. The first baseline of this note did not.
+
+## Choices that are the author's
+
+Each one has my recommendation first.
+
+1. What runs behind `get_excited_states(n>1)` on a non-Hermitian $H$, once
+   Phase 5 has its numbers.
+   - The block Davidson solver on `"python"` and v3 if it passed the gate
+     of Phase 3, the repaired Arnoldi route elsewhere (recommended).
+   - The repaired Arnoldi route everywhere, the new solver by keyword only.
+2. Whether Phase 1 goes in alone, before the rest.
+   - Yes, as its own commits with their entries in the ledger
+     (recommended).
+   - Together with Phase 3.
+3. The default search of the repaired route, item 3 of Phase 1.
+   - One search for $n$ plus six levels with `ncv=40`, then the small
+     diagonalization. It found the four lowest levels on both chains in
+     three seeds, and a degenerate copy only through rounding
+     (recommended).
+   - The recursive search of today with the small diagonalization. It
+     finds the copies of the PT chain and two of four levels on the
+     non-reciprocal chain.
+4. How the left states are asked for in Phase 4.
+   - A keyword `left=True` on `get_excited_states`, which then returns
+     three lists (recommended).
+   - A new method next to `get_nh_levels`.
+5. Whether the biorthogonal penalty in NH-DMRG is tried.
+   - Only if the gate of Phase 3 fails, or if the new solver is more than
+     ten times slower per level than NH-DMRG at 14 sites (recommended).
+   - In any case.
+   - Not at all.
+
+## Sources
+
+- Vecharynski, Yang and Xue, GPLHR, arXiv:1506.06829, read in full.
+- Wu, Yang, Chen, Wang and Chen, MPS-GPLHR, arXiv:2610.15387, read in full.
+- Dektor and coworkers, arXiv:2502.19578; Rano and Larsson,
+  arXiv:2506.22574; Baiardi and coworkers, DMRG[FEAST], arXiv:2110.00092;
+  Liao, arXiv:2409.07354; Zhong, Pan and Lin, arXiv:2401.15000: the first
+  40k characters of each were read word by word, and the rest came as a
+  summary. Only the first part is used here, so their benchmarks are not
+  quoted.
+- Westhoff, Moroder, Schollwöck and Paeckel, CLIK-MPS, arXiv:2509.07709.
+- `docs/audit_2026_11_15_hole_hunt.md`, finding 3, and
+  `docs/development.md` 4.4 for the NH-DMRG and imaginary-time numbers on
+  the PT chain.
