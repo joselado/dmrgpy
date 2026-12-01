@@ -111,6 +111,29 @@ _GRAM_MIN_RELATIVE_SV = 1e-5
 _GRAM_MIN_DIM = 16
 
 
+def thin_svd(mat):
+    """xp.linalg.svd(mat, full_matrices=False), with LAPACK's QR-iteration
+    driver gesvd when the divide-and-conquer driver gesdd that numpy calls
+    does not converge on a finite matrix. gesdd is known to fail this way
+    on some finite matrices: the MPS sum of the residual H x - e x of the
+    Phase 5 runs of docs/nh_eigensolver_plan.md raised "SVD did not
+    converge" in 12 runs (14 and 16 sites, maxm 30 and 64, MKL on Triton),
+    each after 9 to 54 minutes of the run. A matrix with NaN or inf
+    entries still raises, naming them. On a device there is no second driver, so the error of
+    the device SVD is raised unchanged."""
+    try:
+        return bk.xp().linalg.svd(mat, full_matrices=False)
+    except np.linalg.LinAlgError:
+        if bk.is_device():
+            raise
+        if not np.all(np.isfinite(mat)):
+            raise np.linalg.LinAlgError("SVD of a %dx%d matrix with NaN or "
+                                        "inf entries" % mat.shape)
+        import scipy.linalg
+        return scipy.linalg.svd(mat, full_matrices=False,
+                                lapack_driver="gesvd")
+
+
 def _gram_spectrum_impl(mat, left):
     """The Gram route's data-touching half: form the smaller of M M^dag /
     M^dag M, diagonalize it, and turn its (descending) eigenvalues into
@@ -187,11 +210,10 @@ def _svd_truncated(mat, cutoff, maxdim, mindim):
             _xp = bk.xp()
             W = evecs[:, :keep]
             if left:
-                U2, S2, Vh = _xp.linalg.svd(W.conj().T @ mat,
-                                            full_matrices=False)
+                U2, S2, Vh = thin_svd(W.conj().T @ mat)
                 U = W @ U2
             else:
-                U, S2, Vh2 = _xp.linalg.svd(mat @ W, full_matrices=False)
+                U, S2, Vh2 = thin_svd(mat @ W)
                 Vh = Vh2 @ W.conj().T
             # S_host keeps the Gram values: they enter only weights s**2,
             # where their error is ~eps*s_max**2 absolute, and refetching
@@ -199,7 +221,7 @@ def _svd_truncated(mat, cutoff, maxdim, mindim):
             S = _xp.concatenate([S2.astype(S.dtype), S[keep:]])
             return U, S, S_host, Vh, keep, discarded
 
-    U, S, Vh = bk.xp().linalg.svd(mat, full_matrices=False)
+    U, S, Vh = thin_svd(mat)
     S_host = bk.to_host(S) if bk.is_device() else S
     keep, discarded = _truncate(S_host, cutoff, maxdim if maxdim else None,
                                 max(1, mindim))
