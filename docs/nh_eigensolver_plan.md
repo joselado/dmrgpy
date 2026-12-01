@@ -1089,6 +1089,31 @@ Each one has my recommendation first.
 
    The author picked the first option on 2026-11-30.
 
+On 2026-12-01 the author settled the open items in five groups, by the
+rule that results are physically correct and accurate, and that the
+interface is consistent, predictable and robust.
+
+- An uncertified result (a level locked by `maxm`, a residual above the
+  tolerance, an EX residue on an incomplete basis) is returned with its
+  certificate and a `RuntimeWarning` that names it, on every method. This
+  keeps `PAIR_WARN` and the warnings of the EX correlator on MPS.
+- The default favours speed and completeness comes by a keyword: the
+  repaired Arnoldi route stays behind `get_excited_states`, the block
+  Davidson solver with the copies and the left states is asked for by a
+  keyword. This is the second option of choice 1, and the biorthogonal
+  penalty of choice 5 is not tried for now.
+- Every non-Hermitian correlator uses the left ground state as its bra,
+  $\langle L_0\rvert A(z-H)^{-1}B\lvert R_0\rangle$, the form of the guide.
+  KPM has it already; CVM and EX move to it, which changes their numbers
+  and needs a ledger entry.
+- Left states are asked for by `left=True` on every non-Hermitian method,
+  which then returns energies, right states and left states. This is the
+  first option of choice 4.
+- Random starts stay random, and the spread is reported instead of hidden:
+  tests check over several seeds, and results carry their run-to-run
+  spread. The `gesvd` retry is kept where it is, and no seed is fixed by
+  default.
+
 ## Sources
 
 - Vecharynski, Yang and Xue, GPLHR, arXiv:1506.06829, read in full.
