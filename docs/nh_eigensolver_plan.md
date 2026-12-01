@@ -893,7 +893,9 @@ level and fails its certificate in two seeds of three at 64 (distance
 1.5e-7 and 7.1e-4) and in all three at 30 (3.3e-5 to 7.8e-3). So the new solver is the only route
 that gives the copies and the left states, and it is about 100 times slower
 per level than the imaginary-time route: about 1200 s per level against
-about 13 s. This is above the ten times of choice 5.
+about 13 s. Against `nhdmrg()`, the baseline of choice 5, it is 1200 s
+against 36 to 88 s for one level, 14 to 33 times, so the ten times of
+choice 5 is passed too.
 
 The question of the plan for 16 sites, whether one MPS per level passes
 the certificate at `maxm=30`, has a negative answer. Sixteen levels share
@@ -927,8 +929,9 @@ times do not compare with the table) takes 6361 s and 1100 + 1164
 products for the same four levels at 7e-9 to 2.2e-7, against 86 s for
 `get_nh_levels()` and 368 s for `nhdmrg()`, which fails its certificate.
 The ratio to `get_nh_levels()` in wall time is 74, against 123 on
-`"python"`. A complex MPO costs several times more on v3, and the PT chain
-has one.
+`"python"`. The likely reason v3 is not faster is that the PT chain has a
+complex MPO, which was measured to cost v3 3 to 4 times more on the
+correlators of 2026-08; it was not measured here.
 
 On the Lindbladian of 4 sites everything converges, with the eigenvalues at
 $10^{-9}$ or better. `get_krylov_spectrum()` at its defaults takes 8 s there
@@ -944,10 +947,11 @@ Rayleigh-Ritz recombined all of them, and their certificates were 5e-2 to
 the same levels with 15 to 25 percent more wall time (5562 to 6353 s at
 `maxm=64`).
 
-Twelve calls of the two arrays ended with `numpy.linalg.LinAlgError: SVD
-did not converge`, after 9 to 54 minutes each: every finished run of the PT
-chain at 16 sites, one at 14, the non-reciprocal chain at `maxm=30` and one
-Lindbladian of 6 sites. Every one was raised in the same place, the MPS sum
+Fifteen calls of the two arrays ended with `numpy.linalg.LinAlgError: SVD
+did not converge`, after 6 minutes to 3 h 9 min each: every run of the PT
+chain at 16 sites except the old-rule seed 0 at `maxm=64`, one at 14, the
+non-reciprocal chain at `maxm=30` on the old code, and two Lindbladians of
+6 sites on the new code. Every one was raised in the same place, the MPS sum
 $Hx-ex$ of a residual (`compressed_residual`, through `sum_mps_weighted`
 and the SVD of `pyitensor/svd.py`). No warning of an overflow or a NaN came
 before it, which points to the divide-and-conquer driver `gesdd`, known to
@@ -965,7 +969,7 @@ that ended met one or two such failures and finished, and the fifth met
 none. The PT chain at 16
 sites and `maxm=64` (seed 0) and the Lindbladian of 6 sites (seed 0) are
 still running in that job, seeds 1 and 2 of the first in job 21978478, and
-seeds 1 and 2 of the second in job 21976691.
+seed 2 of the second in job 21976691.
 
 ### Phase 6, only if Phase 5 asks for it
 
@@ -1045,7 +1049,10 @@ Each one has my recommendation first.
    solver is the only route that gives the degenerate copies and the left
    states, but it is 50 to 100 times slower per level than
    `get_nh_levels()` at 14 sites, and at 16 sites and `maxm=30` it is
-   also less accurate.
+   also less accurate. Note that `get_nh_levels()` is not an option of
+   this choice: the repaired Arnoldi route behind `get_excited_states`
+   was not run in Phase 5 at 14 or 16 sites, so this recommendation rests
+   on the imaginary-time route as the fast reference.
 2. Whether Phase 1 goes in alone, before the rest.
    - Yes, as its own commits with their entries in the ledger
      (recommended).

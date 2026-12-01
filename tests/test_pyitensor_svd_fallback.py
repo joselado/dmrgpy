@@ -52,11 +52,13 @@ def test_the_gram_route_survives_a_gesdd_failure(monkeypatch):
     """Above _GRAM_MIN_DIM the kept block is factorized by thin_svd too."""
     rng = np.random.default_rng(2)
     m = rng.normal(size=(40, 30)) @ np.diag(np.logspace(0, -3, 30))
-    ref = psvd._svd_truncated(m, 0., None, 1)
-    _failing_gesdd(monkeypatch)
-    U, S, S_host, Vh, keep, disc = psvd._svd_truncated(m, 0., None, 1)
-    assert keep == ref[4]
-    assert np.allclose((U * S[:keep]) @ Vh, m, atol=1e-12)
+    ref = psvd._svd_truncated(m, 0., 10, 1)
+    calls = _failing_gesdd(monkeypatch)
+    U, S, S_host, Vh, keep, disc = psvd._svd_truncated(m, 0., 10, 1)
+    assert calls == [(40, 10)] # the kept block M W, so the Gram branch ran
+    assert keep == ref[4] == 10
+    assert np.allclose((U * S[:keep]) @ Vh, (ref[0] * ref[1][:10]) @ ref[3],
+                       atol=1e-12)
 
 
 def test_a_failed_gram_eigh_takes_the_exact_svd(monkeypatch):

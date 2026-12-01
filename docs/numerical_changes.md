@@ -2732,8 +2732,9 @@ things changed there. First, when numpy's SVD raises "SVD did not
 converge" on a finite matrix, the SVD is redone with LAPACK's
 QR-iteration driver `gesvd` instead of the divide-and-conquer `gesdd`.
 This only changes calls that raised before, so no number of a call that
-finished moves. The failure is inside MKL: twelve calls of Phase 5 of
-`docs/nh_eigensolver_plan.md` raised it on Triton after 9 to 54 minutes,
+finished moves. The failure is inside MKL: fifteen calls of Phase 5 of
+`docs/nh_eigensolver_plan.md` raised it on Triton after 6 minutes to 3
+hours,
 on finite complex matrices of 111x128 to 287x256 with smallest singular
 values of 1e-16 to 7e-10, and `gesvd` converged on every one of the nine
 that were captured. Second, a spectrum with NaN or inf values now raises
