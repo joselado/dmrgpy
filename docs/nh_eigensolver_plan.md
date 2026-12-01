@@ -414,6 +414,56 @@ the other submodes: on that chain with `E_max=20` it gives 218, 649 and
 the left bra. Its tests compare it only with the same recursion. Measured
 on 2026-12-01 (`nh_conventions.py` and its `.out`).
 
+#### The cost of the Arnoldi route, 2026-12-01
+
+Where does the time of the repaired route go on MPS? Almost all of it goes
+into MPS sums. On `"python"`, PT chain, 10 sites, `maxm=64`, one call
+makes 8529 sums and 137 products, and the sums take 89% of the 55 s. On v3
+it is the same share, at about 3.4 ms per sum. About half of the sums are
+the Gram-Schmidt step of `arnoldi_extend`, and the other half rebuild the
+basis at a restart, $V Q$ in `apply_shifts`.
+
+One change was kept. After $p$ shifts, column $i$ of $Q$ is zero below row
+$i+p$, so these terms are now left out of $VQ$. This needs $H$ to be
+exactly Hessenberg after every shift, as the bulge chase of ARPACK keeps
+it; before, the roundoff below its subdiagonal, divided by a small
+subdiagonal next to a converged pair, gave entries up to 2.6e-9 there. On
+`"python"`, six seeds per chain, the sums go down by 7 to 14 per cent and
+the wall time by 4 to 16 per cent, with the same levels and the same
+residuals (`restart_rule_gate.py`, `banded_restart_gate.out`, HEAD in
+`restart_rule_gate_python.out`). On v3 the means go from 28.8 to 26.6 s
+on the PT chain and from 29.3 to 28.3 s on the other, inside its spread
+from seed to seed, so the gain there is not established.
+
+Four other things were measured and give nothing. A sum of many states in
+one call costs about as much per term as pairwise sums, on both backends,
+and where the bond dimension saturates (14 sites, `maxm=64`) the grouped
+exact sum costs twice as much (`sumbench`, not kept). The measured Gram
+matrix, which would make one sum do the work of the second Gram-Schmidt
+pass, saves no terms, since that pass is rarely taken: $\lVert r\rVert /
+\lVert w\rVert$ stays above 0.6. A looser `tol` (1e-6, 1e-5) or a smaller
+`ncv` (30, 20) is not faster on v3, and `ncv=20` is slower, 32 to 45 s.
+
+The restart rule of ARPACK was tried and not kept (`restart_rule.patch`).
+`znaup2` starts every iteration again from `nev` and counts the converged
+values among the `nev` most wanted only. The port lets `kev` grow (10, 14,
+20, 26, 33 of 40 on the PT chain) and counts among all `kev` kept values,
+so on ED vectors it stopped with 7 of the 10 wanted values converged, the
+largest bound 0.2, in six seeds of six on the PT chain
+(`restart_rule_early_stop.py` and its `.out`). The four returned levels
+were right in every case, since the four lowest were among the seven, and
+the measured residual of `excited_residuals` would warn otherwise. With the
+patch the cost on `"python"` went down 6 per cent on the PT chain and up 8
+per cent on the other, and the test
+`test_closed_krylov_space_then_implicit_restarts` failed: when the Krylov
+space closes, the split-off Ritz values have estimates of exactly zero,
+the rule keeps them, no shift is left after one restart, and an
+unconverged state comes back with a residual of 6.5e-3. The count without
+the part on zero estimates was not run. This is left for the author.
+
+All of this is at 10 sites and `maxm=64`, where nothing truncates. No full
+call was timed with saturated bonds.
+
 ### Phase 2: the block Davidson solver on ED vectors
 
 Done on 2026-11-30 (`src/dmrgpy/algebra/blockdavidson.py`,

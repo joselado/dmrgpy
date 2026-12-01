@@ -1,0 +1,113 @@
+--- a/src/dmrgpy/algebra/arpacktk.py
++++ b/src/dmrgpy/algebra/arpacktk.py
+@@ -411,6 +411,21 @@
+     return shifts[order]
+ 
+ 
++def restart_size(nev, ncv, nconv, unwanted_bounds):
++    """The length kev the next implicit restart keeps, as znaup2.f sets
++    it: every iteration starts again from the nev requested, adds one
++    for each unwanted Ritz value with a zero Ritz estimate (a block of H
++    that split off, which no shift may remove), and, while fewer than
++    nev have converged, adds min(nconv, np/2) against stagnation, with
++    ARPACK's own choice for nev = 1 (ncv//2, or 2 for a small ncv)."""
++    kev = nev + int(np.sum(np.asarray(unwanted_bounds) == 0))
++    if nconv < nev:
++        kev += min(nconv, (ncv - kev) // 2)
++        if kev == 1 and ncv >= 6: kev = ncv // 2
++        elif kev == 1 and ncv > 3: kev = 2
++    return min(kev, ncv)
++
++
+ def apply_shifts(V, H, resid, shifts, kev, B=None):
+     """Port of znapps (see module docstring for why dense QR replaces the
+     bulge chase): compress a length len(V) Arnoldi factorization down to
+@@ -483,9 +498,8 @@
+         ritz, bounds, Y = hessenberg_ritz(Hm, rnorm)
+         ritz, bounds = sort_ritz(which, ritz, bounds)
+ 
+-        np_apply = ncv - kev
+-        wanted_ritz = ritz[np_apply:]
+-        wanted_bounds = bounds[np_apply:]
++        wanted_ritz = ritz[-nev:]
++        wanted_bounds = bounds[-nev:]
+         scale = np.maximum(eps23, np.abs(wanted_ritz))
+         nconv = int(np.sum(wanted_bounds <= tol * scale))
+ 
+@@ -493,19 +507,10 @@
+             print("IRAM iter", it, "kev", kev, "nconv", nconv,
+                     "ritz", np.round(wanted_ritz, 6))
+ 
++        kev = restart_size(nev, ncv, nconv, bounds[:ncv - nev])
++        np_apply = ncv - kev
+         if nconv >= nev or np_apply == 0:
+             break
+-
+-        # stagnation-avoidance: temporarily grow kev, exactly as
+-        # znaup2's own heuristic (nev = nev + min(nconv,np/2)), so
+-        # repeatedly-shifted-away near-converged directions don't stall
+-        # the iteration
+-        if nconv > 0:
+-            bump = min(nconv, np_apply // 2)
+-            if bump > 0:
+-                kev = min(kev + bump, ncv - 2)
+-
+-        np_apply = ncv - kev
+         shifts = select_shifts(ritz, bounds, np_apply)
+         V, Hm, resid, rnorm = apply_shifts(V, Hm, resid, shifts, kev)
+ 
+@@ -633,21 +638,12 @@
+             print("ShiftInv IRAM iter", it, "kev", kev, "nconv", nconv,
+                     "ritz", np.round(estore, 6), "error", np.round(errs, 6))
+ 
++        ritz_op, bounds_op, _ = hessenberg_ritz(Hm, rnorm)
++        ritz_op, bounds_op = sort_ritz("LM", ritz_op, bounds_op)
++        kev = restart_size(nev, ncv, nconv, bounds_op[:ncv - nev])
+         np_apply = ncv - kev
+         if nconv >= nev or np_apply == 0:
+             break
+-
+-        # stagnation-avoidance: temporarily grow kev, mirroring mpsiram's
+-        # own heuristic, since the same repeatedly-shifted-away
+-        # near-converged directions can stall this loop too
+-        if nconv > 0:
+-            bump = min(nconv, np_apply // 2)
+-            if bump > 0:
+-                kev = min(kev + bump, ncv - 2)
+-        np_apply = ncv - kev
+-
+-        ritz_op, bounds_op, _ = hessenberg_ritz(Hm, rnorm)
+-        ritz_op, bounds_op = sort_ritz("LM", ritz_op, bounds_op)
+         shifts = select_shifts(ritz_op, bounds_op, np_apply)
+ 
+         V, Hm, resid, rnorm = apply_shifts(V, Hm, resid, shifts, kev)
+@@ -769,9 +765,8 @@
+         ritz, bounds, Y = hessenberg_ritz(Hm, rnorm)
+         ritz, bounds = sort_ritz(which, ritz, bounds)
+ 
+-        np_apply = ncv - kev
+-        wanted_ritz = ritz[np_apply:]
+-        wanted_bounds = bounds[np_apply:]
++        wanted_ritz = ritz[-nev:]
++        wanted_bounds = bounds[-nev:]
+         scale = np.maximum(eps23, np.abs(wanted_ritz))
+         nconv = int(np.sum(wanted_bounds <= tol * scale))
+ 
+@@ -779,15 +774,10 @@
+             print("Generalized IRAM iter", it, "kev", kev, "nconv", nconv,
+                     "ritz", np.round(wanted_ritz, 6))
+ 
++        kev = restart_size(nev, ncv, nconv, bounds[:ncv - nev])
++        np_apply = ncv - kev
+         if nconv >= nev or np_apply == 0:
+             break
+-
+-        if nconv > 0:
+-            bump = min(nconv, np_apply // 2)
+-            if bump > 0:
+-                kev = min(kev + bump, ncv - 2)
+-
+-        np_apply = ncv - kev
+         shifts = select_shifts(ritz, bounds, np_apply)
+         V, Hm, resid, rnorm = apply_shifts(V, Hm, resid, shifts, kev, B=B)
+ 

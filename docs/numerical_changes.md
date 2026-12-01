@@ -2765,3 +2765,22 @@ models, and a second MPS backend at a larger size) are named in its row
 of `src/dmrgpy/capabilities.py`. The mechanism is in
 `docs/development.md` 4.11, and the tests are `tests/test_capabilities.py`
 and `tests/test_capability_conformance.py`.
+
+## The 2026-12-01 restart of the Arnoldi route
+
+The implicit restart of `algebra/arpacktk.py` (`apply_shifts`), behind
+`get_excited_states(n>1)` of a non-Hermitian $H$ on DMRG, the
+shift-invert search of `get_gs_degeneracy` and the generalized search,
+now puts its Hessenberg matrix back to exact Hessenberg form after every
+shift and leaves the exact zeros of $Q$ out of the new basis $VQ$. The
+algorithm is the same. What moves is the roundoff below the subdiagonal,
+which a small subdiagonal next to a converged pair raised to entries of
+$Q$ up to 2.6e-9. On ED vectors, both 10-site chains of
+`docs/nh_eigensolver_plan.md`, ten seeds each, the same four levels come
+back. On the PT chain the largest residual of a call goes from 7e-11 to
+9e-8 before to 1e-11 to 4e-8 now, and on the non-reciprocal chain it
+stays between 9e-11 and 4e-10 (`restart_rule_gate_ed.out` before,
+`banded_restart_gate.out` now). On
+`"python"` MPS at `maxm=64` the levels and residuals are the same in six
+seeds per chain, with 7 to 14 per cent fewer MPS sums
+(`docs/nh_eigensolver_plan/banded_restart_gate.out`).

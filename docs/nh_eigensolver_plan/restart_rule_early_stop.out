@@ -1,0 +1,12 @@
+pt seed 0: restarts 4 kev 27 nconv(among kev) 11, of the 10 most wanted converged 7, max bound of the 10 2.0e-01, products 129
+pt seed 1: restarts 4 kev 27 nconv(among kev) 11, of the 10 most wanted converged 7, max bound of the 10 1.2e-01, products 131
+pt seed 2: restarts 4 kev 29 nconv(among kev) 11, of the 10 most wanted converged 7, max bound of the 10 4.9e-03, products 127
+pt seed 3: restarts 3 kev 20 nconv(among kev) 10, of the 10 most wanted converged 7, max bound of the 10 1.7e-01, products 116
+pt seed 4: restarts 4 kev 25 nconv(among kev) 12, of the 10 most wanted converged 7, max bound of the 10 1.8e-02, products 133
+pt seed 5: restarts 4 kev 25 nconv(among kev) 12, of the 10 most wanted converged 7, max bound of the 10 3.3e-02, products 133
+asym seed 0: restarts 3 kev 18 nconv(among kev) 11, of the 10 most wanted converged 10, max bound of the 10 1.1e-08, products 120
+asym seed 1: restarts 3 kev 18 nconv(among kev) 11, of the 10 most wanted converged 10, max bound of the 10 2.7e-09, products 120
+asym seed 2: restarts 3 kev 18 nconv(among kev) 11, of the 10 most wanted converged 10, max bound of the 10 2.2e-09, products 120
+asym seed 3: restarts 3 kev 18 nconv(among kev) 11, of the 10 most wanted converged 10, max bound of the 10 4.9e-09, products 120
+asym seed 4: restarts 3 kev 17 nconv(among kev) 11, of the 10 most wanted converged 10, max bound of the 10 2.5e-09, products 121
+asym seed 5: restarts 3 kev 18 nconv(among kev) 11, of the 10 most wanted converged 10, max bound of the 10 3.7e-09, products 120

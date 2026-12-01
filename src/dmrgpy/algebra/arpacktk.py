@@ -419,19 +419,29 @@ def apply_shifts(V, H, resid, shifts, kev, B=None):
     mode 1/3's B=I) -- only affects the final residual norm, since the
     rest of this routine is pure dense linear algebra on the Hessenberg
     matrix plus linear combinations of V, agnostic to which inner
-    product built them."""
+    product built them.
+
+    Hc is put back to exact Hessenberg form after every shift, as the
+    bulge chase of znapps keeps it. The QR factor of a Hessenberg matrix
+    is then exactly upper Hessenberg, so after p shifts column i of Q is
+    exactly zero below row i+p, and those terms are left out of V*Q:
+    kev(kev-1)/2 of the (kev+1)*len(V) MPS sums of a restart. Without
+    the re-zeroing the roundoff below the subdiagonal of Hc, divided by a
+    small subdiagonal next to a converged Ritz pair, put entries up to
+    2.6e-9 there (10-site PT chain, ED vectors)."""
     kplusp = H.shape[0]
-    Hc = H.copy()
+    Hc = np.triu(H, -1).astype(complex)
     Q = np.eye(kplusp, dtype=complex)
     Ident = np.eye(kplusp, dtype=complex)
     for mu in shifts:
         Qi, _ = np.linalg.qr(Hc - mu * Ident)
-        Hc = Qi.conj().T @ Hc @ Qi
+        Hc = np.triu(Qi.conj().T @ Hc @ Qi, -1)
         Q = Q @ Qi
+    p = len(shifts)
     Vnew = []
     for i in range(kev + 1):
         wf = Q[0, i] * V[0]
-        for j in range(1, kplusp):
+        for j in range(1, min(kplusp, i + p + 1)):
             wf = wf + Q[j, i] * V[j]
         Vnew.append(wf)
     betak = Hc[kev, kev - 1]

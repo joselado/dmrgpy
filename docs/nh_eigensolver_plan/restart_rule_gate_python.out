@@ -1,0 +1,26 @@
+== HEAD
+pt seed 0: 55.3 s, 8529 sums, matched 4 of 4, max relative residual 1.9e-06, max distance 7.9e-10
+pt seed 1: 54.0 s, 8454 sums, matched 4 of 4, max relative residual 2.6e-06, max distance 3.2e-09
+pt seed 2: 54.9 s, 8501 sums, matched 4 of 4, max relative residual 2.8e-06, max distance 1.6e-09
+pt seed 3: 44.4 s, 6824 sums, matched 4 of 4, max relative residual 2.3e-06, max distance 4.8e-09
+pt seed 4: 45.4 s, 6925 sums, matched 4 of 4, max relative residual 1.7e-06, max distance 9.7e-10
+pt seed 5: 44.8 s, 6837 sums, matched 4 of 4, max relative residual 1.8e-06, max distance 2.2e-09
+asym seed 0: 53.0 s, 8037 sums, matched 4 of 4, max relative residual 2.3e-06, max distance 2.7e-07
+asym seed 1: 53.0 s, 7960 sums, matched 4 of 4, max relative residual 2.6e-06, max distance 1.1e-08
+asym seed 2: 57.1 s, 7917 sums, matched 4 of 4, max relative residual 2.8e-06, max distance 6.2e-07
+asym seed 3: 52.7 s, 7989 sums, matched 4 of 4, max relative residual 2.7e-06, max distance 1.9e-07
+asym seed 4: 43.5 s, 6468 sums, matched 4 of 4, max relative residual 2.9e-06, max distance 4.9e-08
+asym seed 5: 49.6 s, 6433 sums, matched 4 of 4, max relative residual 2.6e-06, max distance 3.2e-07
+== restart rule
+pt seed 0: 45.3 s, 6552 sums, matched 4 of 4, max relative residual 1.6e-06, max distance 7.1e-10
+pt seed 1: 51.2 s, 6605 sums, matched 4 of 4, max relative residual 2.1e-06, max distance 3.0e-09
+pt seed 2: 44.6 s, 6551 sums, matched 4 of 4, max relative residual 1.9e-06, max distance 1.3e-09
+pt seed 3: 48.5 s, 6549 sums, matched 4 of 4, max relative residual 1.6e-06, max distance 3.4e-09
+pt seed 4: 44.4 s, 6630 sums, matched 4 of 4, max relative residual 1.6e-06, max distance 9.5e-10
+pt seed 5: 47.3 s, 6565 sums, matched 4 of 4, max relative residual 1.8e-06, max distance 2.7e-09
+asym seed 0: 52.0 s, 7605 sums, matched 4 of 4, max relative residual 2.8e-06, max distance 2.7e-07
+asym seed 1: 56.1 s, 7604 sums, matched 4 of 4, max relative residual 2.4e-06, max distance 1.2e-08
+asym seed 2: 51.6 s, 7604 sums, matched 4 of 4, max relative residual 2.9e-06, max distance 6.2e-07
+asym seed 3: 51.4 s, 7556 sums, matched 4 of 4, max relative residual 2.5e-06, max distance 1.9e-07
+asym seed 4: 62.7 s, 9041 sums, matched 4 of 4, max relative residual 2.6e-06, max distance 5.1e-08
+asym seed 5: 61.2 s, 8967 sums, matched 4 of 4, max relative residual 3.5e-06, max distance 3.2e-07
