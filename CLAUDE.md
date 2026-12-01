@@ -495,6 +495,11 @@ groups when an item does not fit them.
   the same results and the same exception types. `julia_live` is best
   effort with documented gaps, but raises the same exception types as the
   others (not `juliacall.JuliaError`). v2 is frozen: bug fixes only.
+  The status of each capability on each backend is data, in
+  `src/dmrgpy/capabilities.py`; `ROADMAP.md` shows it, and
+  `tests/test_capability_conformance.py` runs a probe per cell. Do NOT
+  edit a status to make a probe pass: a disagreement goes into
+  `KNOWN_DISAGREEMENTS` there, for the author.
 - **Defaults are converged, with a check.** A default parameter gives a
   converged answer at typical sizes, and each method checks its own
   convergence and warns naming the keyword to raise.
@@ -525,6 +530,12 @@ groups when an item does not fit them.
 - **A new physics method is validated** by agreement with ED at small
   size on at least two models and with a second MPS backend at a larger
   size, in the tests, plus a paper benchmark when one exists.
+  The gate is enforced by `src/dmrgpy/capabilities.py`: a new public
+  chain method needs a row in the capability table, and a new row is
+  experimental (it warns once, `ExperimentalWarning`) until it names its
+  gate tests (`tests/test_capabilities.py`, `docs/development.md` 4.11).
+  The check sees chain methods only: a new function of a module (`ysr`,
+  `infinitechain`) gets its row by hand, in `Capability.functions`.
 - **Priority: correctness first.** The known wrong-number and size bugs
   inside 100 sites, then the non-Hermitian follow-ups, then ROADMAP
   features, then speed and the GPU.

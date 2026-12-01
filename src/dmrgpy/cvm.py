@@ -95,6 +95,10 @@ def dynamical_correlator_ddmrg(self,A,B,es=None,delta=1e-1):
     variational sweep is non-increasing in W from *any* start -- a closer
     start can only reduce the number of sweeps needed.
     """
+    # experimental while its row of the capability table says so
+    from . import capabilities
+    capabilities.warn_experimental("dynamical.cvm_variational",
+                                   what="cvm_solver=\"variational\"")
     wf0 = self.get_gs() # ensure the ground state (and self.e0) exist
     if self.itensor_version=="julia_live": # no session: ddmrg.jl
         # No _cvm_sweep_params here: on julia_live it sets self.maxm, which

@@ -1331,6 +1331,10 @@ def get_stm_spectrum(fc, es, delta=None, imp=None, site=None, U=0.0, q=0.0,
     (use get_kondo_spectrum's n_gs for a manifold there)."""
     es = np.asarray(es, dtype=float)
     if submode == "NRG":
+        # experimental while its row of the capability table says so
+        from . import capabilities
+        capabilities.warn_experimental(
+            "stm.nrg", what="get_stm_spectrum(submode=\"NRG\")")
         if imp is not None or site is not None:
             raise ValueError("get_stm_spectrum: submode=\"NRG\" puts the tip "
                              "on fc.tip_spin and the first Wilson site; imp "

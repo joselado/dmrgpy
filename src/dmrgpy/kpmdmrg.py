@@ -140,6 +140,11 @@ def check_kpm_arguments(self,delta=1e-1,**kwargs):
             "itensor_version='python' only (got "
             +repr(self.itensor_version)+"); it used to be silently ignored "
             "here.")
+    if self.kpm_energy_truncate:
+        # experimental while its row of the capability table says so
+        from . import capabilities
+        capabilities.warn_experimental("dynamical.kpm_energy_truncate",
+                                       what="kpm_energy_truncate=True")
     return n_scale
 
 

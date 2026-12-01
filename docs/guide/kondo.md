@@ -1473,6 +1473,8 @@ for a spin or a chain of spins on a normal metal (`ysr.kondo_chain` or
 `ysr.spin_chain_on_metal`). For one spin, the T-matrix
 $t(\omega)=\pi^2\rho J^2 A(\omega)/2$ reaches the unitary value 1 at
 $\omega=0$ and $T=0$, which is the height of the Kondo resonance in STM.
+This route is experimental: check it with the sum rule and with
+`submode="TASK"` above the Kondo temperature.
 
 ```python
 import numpy as np

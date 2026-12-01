@@ -18,6 +18,7 @@ import warnings
 
 import numpy as np
 
+from . import capabilities
 from .esrtk import floquet, lineshape, spectrum
 
 H_EV_GHZ = 4.135667696e-6 # Planck's constant in eV/GHz
@@ -139,6 +140,7 @@ def _tip_operator(chain, site, tip):
     return sum(m[a]*S[a] for a in range(3) if m[a] != 0.)
 
 
+@capabilities.experimental("esr.spectrum")
 def get_esr_spectrum(chain, f, tip=None, site=0, drive=None, detection=None,
                      T=1.0, T1=100., T2=50., f_ref=None, rabi=1e-3,
                      vrf_over_vdc=0.,
@@ -270,6 +272,7 @@ def get_esr_spectrum(chain, f, tip=None, site=0, drive=None, detection=None,
 
 class ESRSpectrumMixin():
     """get_esr_spectrum for a chain with Sx/Sy/Sz[site] operators"""
+    @capabilities.experimental("esr.spectrum")
     def get_esr_spectrum(self, f, tip=None, site=0, drive=None,
                          detection=None, T=1.0, T1=100., T2=50., f_ref=None,
                          rabi=1e-3, vrf_over_vdc=0., phase=0.,

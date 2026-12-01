@@ -76,6 +76,17 @@ results are the same; only the speed and a few features differ.
 
 `mode="ED"` uses exact diagonalization instead of DMRG, for small chains.
 
+A few methods are experimental: their validation against ED and against a
+second backend is not complete. Such a method warns once with
+`ExperimentalWarning` when it is called. Check its result with a second
+method. To silence the warning:
+
+```python
+import warnings
+from dmrgpy import capabilities
+warnings.simplefilter("ignore", capabilities.ExperimentalWarning)
+```
+
 ## Contents of the guide
 
 - [Getting started](models.md): the chain classes, their local operators,

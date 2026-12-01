@@ -2744,3 +2744,24 @@ a JAX SVD returns NaN for a NaN entry, so a calculation that went on with
 such numbers raises now. A failed `eigh` of the Gram route takes the exact
 SVD, and the SVD split of CBE takes the same fallback. The tests are in
 `tests/test_pyitensor_svd_fallback.py`.
+
+## The 2026-12-01 experimental mark
+
+Four methods warn once per process with
+`dmrgpy.capabilities.ExperimentalWarning` when they are called. No number
+changes. A script that turns every warning into an error raises on its
+first call of one of them. The four were picked by the author on
+2026-12-01, each for an open record:
+
+| Call | Why it is marked |
+|---|---|
+| `sc.kpm_energy_truncate=True` on `submode="KPM"` | at the default `kpm_scale` the spectrum of a 6-site XXZ chain is 2.8e-2 off ED, 12% of the peak, with no other warning (`docs/known_issue_kpm_energy_truncation_window.md`) |
+| `sc.cvm_solver="variational"` on `submode="CVM"` | it raises from about 16 sites on a Kondo chain, and its 44-site reference of the chains on a metal came out negative (`docs/known_issue_ddmrg_compressed_operator.md`) |
+| `get_esr_spectrum` | the open items of the 2026-11-21 hunt, and no run on `"julia_live"` |
+| `ysr.get_stm_spectrum(submode="NRG")` | the exact first shell is not converged at 8 spins (16% between keep 3200 and 6400), a 30-site DMRG head stops at its graded basis, and there is no `"julia_live"` route |
+
+A method stops warning when the tests of its validation gate (ED on two
+models, and a second MPS backend at a larger size) are named in its row
+of `src/dmrgpy/capabilities.py`. The mechanism is in
+`docs/development.md` 4.11, and the tests are `tests/test_capabilities.py`
+and `tests/test_capability_conformance.py`.

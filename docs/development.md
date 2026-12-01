@@ -8473,6 +8473,93 @@ entries already drew.
   finding 8), and on `julia_live` also the KPM window's lower edge, which
   the `mark_lower_edge()` mark now decides (§4.6, finding 10).
 
+### 4.11 The capability table and the experimental mark (`capabilities.py`)
+
+Which backend can do what is written once, as data, in
+`src/dmrgpy/capabilities.py`. Each row is a `Capability`: a key, the
+section of `ROADMAP.md` it belongs to, one status per backend of
+`BACKENDS` (v3, `"python"`, `"julia_live"`), the public chain methods it
+accounts for, whether it is experimental, and the tests of its validation
+gate. The statuses are `"yes"`, `"partial"`, `"no"`, `"na"` and
+`"untested"`. A call whose status is `"no"` raises
+`capabilities.REFUSAL`, which is `NotImplementedError` on every backend.
+
+`ROADMAP.md` shows the same table to a reader, with a note per row. The
+notes are written by hand and stay there. Only the three status cells
+belong to the table. Each row of `ROADMAP.md` starts with a hidden tag,
+`<!-- cap:key -->`, that joins it to its row in the code.
+
+Three tests keep this true.
+
+- `tests/test_capabilities.py` checks the bookkeeping. A row of
+  `ROADMAP.md` without a tag fails, a key without a row fails, and a
+  status cell that differs from the table fails. Every public method of a
+  chain class must be in the `methods` of a row, in `INFRASTRUCTURE`
+  (methods that compute no physics), or in `UNLISTED` (methods with no row
+  yet). So a new public method cannot land without a status per backend.
+- `tests/test_capability_conformance.py` checks what a cell claims. A
+  probe is one small public calculation of a capability. Where the status
+  is `"yes"` or `"partial"` the probe agrees with its reference, which is
+  the same probe on a chain pinned to ED, or an exact number where ED has
+  no route. Where the status is `"no"` the probe raises `REFUSAL`. Each
+  probe first checks that the chain really resolves to DMRG, so a silent
+  fallback to ED cannot make a cell pass. A probe checks one instance of
+  its row, on 4 to 6 sites, and not everything the row names.
+- Three sets can only shrink, and the tests pin their sizes: `UNLISTED`,
+  `GRANDFATHERED` (below) and `NO_PROBE`, the rows that have no probe yet.
+
+A cell that disagrees with its probe is not settled by an edit of the
+table. It goes into `KNOWN_DISAGREEMENTS` of the conformance test with its
+reason, as a strict xfail, until the code is fixed or the author decides.
+A cell that fails in a fraction of the runs goes into `KNOWN_UNSTABLE`
+with the measured rate, as an xfail that is not strict, since random
+starts stay random. The cells of `julia_live` are compared at ten times
+the tolerance of the probe, since every solve there starts from a random
+MPS.
+
+**The experimental mark.** The validation gate of a new physics method is
+agreement with ED at small size on at least two models, and with a second
+MPS backend at a larger size, in the tests. A row is in one of three
+states:
+
+- experimental (`experimental=True`): its entry points carry the decorator
+  `@capabilities.experimental("key")` and warn once per process with
+  `capabilities.ExperimentalWarning`. A row that is reached by a keyword
+  or a setting (a submode, `cvm_solver`) has no method of its own, so the
+  branch that runs it calls `capabilities.warn_experimental("key")`, and
+  the conformance test checks that its probe warns;
+- stable with a gate: `gate=` names the tests that meet the gate, and the
+  test checks that they exist;
+- grandfathered: the row existed on 2026-12-01, when the gate was
+  introduced, and is stable without naming its tests.
+
+A new row goes in `_ROWS_SINCE_GATE` and is never grandfathered, so it is
+experimental until its gate tests are written down. The row is the only
+switch. A method graduates by one edit of the table (`experimental=False`
+and its `gate=`), and the decorator stays where it is and becomes silent.
+`reset_experimental_warnings()` makes every row warn again, for a test.
+
+How to add a public method: put its name in the `methods` of an existing
+row, or add a row to `_ROWS_SINCE_GATE` with a status per backend, add
+the matching row with its tag to `ROADMAP.md`, decorate the entry point
+when the row is experimental, and give the row a probe in
+`tests/test_capability_conformance.py`.
+
+What the table does not do yet.
+
+- The dispatch sites still test `itensor_version` by hand. The table
+  states what they do and the probes check it, but the table does not
+  drive them.
+- The coverage test sees the chain classes only. An entry point that is a
+  function of a module (`ysr`, `infinitechain`, `timedependent`) or a
+  method of a class that is not a chain (`Thermal_Spin_Chain`) can land
+  without a row. `Capability.functions` exists to list such entry points,
+  and no test forces it.
+- A new method can still be hidden by a new name in `INFRASTRUCTURE`, in
+  `UNLISTED` or in the `methods` of a grandfathered row only by raising
+  `MAX_NAMES_OUTSIDE_THE_GATE` in the test, which is an edit that a
+  review sees.
+
 ## 5. Backend performance: v3 vs the pure-Python backend
 
 The pure-Python backend (`itensor_version="python"`) trades raw speed for

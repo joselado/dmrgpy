@@ -128,6 +128,7 @@ the ground state itself, so `maxm` and `nsweeps` ([Ground state](ground-state.md
   `kpm_truncate_dK` (increase until converged, 30 is a good value),
   `kpm_truncate_nsweeps` and `kpm_truncate_threshold`. See
   `examples/dynamical_correlator/dynamical_correlator_kpm_energy_truncation`.
+  It is experimental: compare with a run without it at one `kpm_scale`.
 - `sc.cvm_maxm` and `sc.cvm_tol` (CVM): the bond dimension of the
   correction vector and the relative tolerance of its solver (default
   $10^{-5}$). If a frequency point warns that it did not converge,
@@ -137,7 +138,8 @@ the ground state itself, so `maxm` and `nsweeps` ([Ground state](ground-state.md
   [PRB 66, 045114 (2002)](https://doi.org/10.1103/PhysRevB.66.045114).
   The correction vector is found by minimizing a functional with two-site
   sweeps, so the truncation is part of the ansatz. Set `cvm_nsweeps` and
-  `cvm_maxm`. The default `"cg"` works on every backend.
+  `cvm_maxm`. The default `"cg"` works on every backend. The variational
+  solver is experimental: compare with `"cg"` or with `submode="TASK"`.
 - `sc.inverse_solver` (CVM_explicit): the solver of each resolvent, for
   any pair `A`, `B`. By default two-site sweeps on `"python"`, since the
   resolvent is not Hermitian, and BiCGSTAB on the other backends (see [Operators](operators.md#states-and-operators)).

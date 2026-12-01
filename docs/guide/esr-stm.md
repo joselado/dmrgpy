@@ -22,7 +22,8 @@ f, dI = sc.get_esr_spectrum(f, tip=tip, T=1.2, T1=100., T2=50., f_ref=20.,
 
 The Hamiltonian holds everything static: the external field, and the
 field of the tip on the site under it. So every tip position is its own
-Hamiltonian.
+Hamiltonian. `get_esr_spectrum` is experimental: on a chain, compare
+`mode="ED"` with `mode="DMRG"` at a size where both run.
 
 ## The signal
 

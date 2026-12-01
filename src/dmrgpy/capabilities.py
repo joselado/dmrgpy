@@ -1,0 +1,346 @@
+"""The capability table: which backend can do what, as data.
+
+This module is the single source of the status of every capability on
+every MPS backend. ROADMAP.md shows the same table to a reader, with a
+note per row; tests/test_capabilities.py fails when a status cell of
+ROADMAP.md and this table disagree, when a row has no key here, or when
+a key here has no row. tests/test_capability_conformance.py runs a probe
+for a capability on a backend and compares it with its reference, so a
+cell that says "yes" is checked and not only written.
+
+Three things are enforced from here:
+
+- A public method of a chain class belongs to a row of the table
+  (Capability.methods), or to INFRASTRUCTURE, or to UNLISTED. A new
+  method that is in none of them fails the coverage test, so a method
+  cannot land without a status per backend.
+- A row is experimental, or it names the tests of its validation gate
+  (Capability.gate), or it is one of the rows that existed when the gate
+  was introduced (GRANDFATHERED, which can only shrink).
+- An experimental row warns once per process, with ExperimentalWarning,
+  when one of its entry points is called (the `experimental` decorator),
+  or at the branch that a keyword or a setting selects
+  (`warn_experimental`), for a row that has no method of its own.
+
+The coverage of the first rule is the chain classes. An entry point that
+is a function of a module (ysr, infinitechain, timedependent) or a method
+of a class that is not a chain (Thermal_Spin_Chain) is not seen by it.
+
+The validation gate of a new physics method is the rule of CLAUDE.md:
+agreement with ED at small size on at least two models, and with a second
+MPS backend at a larger size, in the tests.
+
+The module has no dependency on the rest of the package, so that any
+module can import it.
+"""
+
+import functools
+import warnings
+
+
+# The MPS backends the table has a column for, in the order of ROADMAP.md.
+# itensor_version=2 is frozen and ED is the reference, so neither has one.
+BACKENDS = (3, "python", "julia_live")
+
+# The status of one capability on one backend.
+YES = "yes"            # implemented and reachable from the public API
+PARTIAL = "partial"    # implemented with a restriction the ROADMAP note names
+NO = "no"              # not implemented: the call raises
+NA = "na"              # not meaningful for this backend
+UNTESTED = "untested"  # the code path exists and was never run there
+STATUSES = (YES, PARTIAL, NO, NA, UNTESTED)
+
+# How a status is written in a cell of ROADMAP.md.
+ROADMAP_MARKS = {YES: "✅", PARTIAL: "\U0001F7E1", NO: "❌",
+                 NA: "—", UNTESTED: "not run"}
+
+# What a call raises where the status is NO, on every backend.
+REFUSAL = NotImplementedError
+
+
+class ExperimentalWarning(UserWarning):
+    """A method whose validation tests do not exist yet was called."""
+
+
+class Capability:
+    """One row of the table.
+
+    key: the name that joins the row to ROADMAP.md and to its probe.
+    section: the number of the ROADMAP.md section the row is in.
+    status: one entry of STATUSES per backend of BACKENDS.
+    methods: the public chain methods the row accounts for.
+    functions: its entry points that are not chain methods, each written
+        "module:name" with the module relative to dmrgpy ("ysr:get_x").
+    experimental: True while the validation gate is not met.
+    gate: the test node ids that meet the validation gate.
+    """
+    __slots__ = ("key", "section", "status", "methods", "functions",
+                 "experimental", "gate")
+
+    def __init__(self, key, section, status, methods=(), functions=(),
+                 experimental=False, gate=()):
+        if len(status) != len(BACKENDS):
+            raise ValueError("capability %r: one status per backend" % key)
+        for s in status:
+            if s not in STATUSES:
+                raise ValueError("capability %r: unknown status %r"
+                                 % (key, s))
+        self.key = key
+        self.section = section
+        self.status = dict(zip(BACKENDS, status))
+        self.methods = tuple(methods)
+        self.functions = tuple(functions)
+        self.experimental = bool(experimental)
+        self.gate = tuple(gate)
+
+    def __repr__(self):
+        return "Capability(%r)" % (self.key,)
+
+
+_Y, _P, _N, _A, _U = YES, PARTIAL, NO, NA, UNTESTED
+_ALL = (_Y, _Y, _Y)
+_NO_JULIA = (_Y, _Y, _N)
+
+# The rows that existed on 2026-12-01, when the validation gate was
+# introduced. A new row does NOT go in here: it goes in _ROWS_SINCE_GATE.
+# Four of them are experimental by the author's pick of that day: the KPM
+# energy truncation, the variational correction vector, the STM spectrum
+# by NRG and the ESR-STM spectrum.
+_ROWS_BEFORE_GATE = (
+    # 1. Ground state / core DMRG
+    Capability("gs.energy", 1, _ALL, ("gs_energy", "get_gs")),
+    Capability("gs.cbe", 1, _ALL),
+    Capability("excited.penalty", 1, _ALL,
+               ("get_excited", "get_excited_states", "get_gap")),
+    Capability("excited.non_hermitian", 1, _ALL),
+    Capability("krylov.spectrum", 1, (_Y, _Y, _P),
+               ("get_krylov_spectrum",)),
+    Capability("generalized.hermitian", 1, _ALL,
+               ("gs_energy_generalized",)),
+    Capability("nh.dmrg", 1, _ALL, ("nhdmrg",)),
+    Capability("nh.levels", 1, _NO_JULIA, ("get_nh_levels",)),
+    Capability("generalized.non_hermitian", 1, _ALL),
+    Capability("sector", 1, _ALL,
+               ("set_conserved_sector", "promote_to_dense", "promote_mps")),
+    Capability("gs.keywords", 1, _ALL),
+    Capability("gs.bond_ramp", 1, _ALL),
+    Capability("algebra.applyinverse", 1, _ALL, ("applyinverse",)),
+    Capability("algebra.exponential", 1, _ALL, ("exponential",)),
+    Capability("chain.copy", 1, _ALL, ("clone", "copy")),
+    Capability("gaussian.state", 1, _ALL, ("get_gaussian_state",)),
+    Capability("gaussian.basis", 1, _ALL,
+               ("get_gaussian_basis", "set_gaussian_basis")),
+    Capability("infinite.idmrg", 1, _ALL),
+    Capability("infinite.vev", 1, (_Y, _Y, _P)),
+    Capability("infinite.excitations", 1, _NO_JULIA),
+    Capability("infinite.spectral_weights", 1, _NO_JULIA),
+    Capability("infinite.local_gap", 1, (_P, _Y, _N)),
+    Capability("infinite.dynamical_correlator", 1, _NO_JULIA),
+    Capability("infinite.window_dynamics", 1, _NO_JULIA),
+    Capability("infinite.cat_state", 1, (_N, _N, _N)),
+    Capability("infinite.imps_sum", 1, _NO_JULIA),
+    Capability("infinite.apply_mpo", 1, _NO_JULIA),
+    # 2. Expectation values, static correlators, entanglement
+    Capability("vev", 2, _ALL, ("vev",)),
+    Capability("gs.fluctuation", 2, _ALL, ("gs_energy_fluctuation",)),
+    Capability("algebra.mps", 2, _ALL,
+               ("overlap", "aMb", "applyoperator", "summps",
+                "random_state")),
+    Capability("algebra.mpo", 2, _ALL, ("toMPO", "get_dagger", "trace")),
+    Capability("correlator.two_point", 2, _ALL, ("get_correlator",)),
+    Capability("correlator.matrix", 2, (_Y, _Y, _P),
+               ("get_correlation_matrix",)),
+    Capability("correlator.four_point.explicit", 2, _ALL),
+    Capability("correlator.four_point.full", 2, (_Y, _Y, _P)),
+    Capability("correlator.four_point.sweep", 2, _ALL),
+    Capability("state.disk", 2, _ALL, ("save_state", "load_state")),
+    Capability("entropy.bond", 2, _ALL, ("get_bond_entropy", "get_rdm")),
+    Capability("topology", 2, _ALL),
+    Capability("algebra.elementwise", 2, _ALL,
+               ("hadamard_product", "elementwise_map",
+                "get_participation_entropy")),
+    # 3. Time evolution
+    Capability("evolution.tdvp", 3, _ALL),
+    Capability("evolution.tdvp_gse", 3, _ALL),
+    Capability("evolution.tdvp_cbe", 3, _ALL),
+    Capability("evolution.tebd", 3, _ALL),
+    Capability("evolution.mpo_taylor", 3, (_Y, _A, _A)),
+    Capability("evolution.complex_time", 3, _ALL),
+    # 4. Dynamical correlators
+    Capability("dynamical.kpm", 4, _ALL, ("get_dynamical_correlator",)),
+    Capability("dynamical.kpm_energy_truncate", 4, _NO_JULIA,
+               experimental=True),
+    Capability("dynamical.kpm_non_hermitian", 4, _ALL),
+    Capability("dynamical.cvm", 4, _ALL),
+    Capability("dynamical.cvm_variational", 4, _ALL, experimental=True),
+    Capability("dynamical.cvm_explicit", 4, _ALL),
+    Capability("dynamical.tdz", 4, _ALL),
+    Capability("dynamical.td", 4, _ALL),
+    Capability("dynamical.rootn", 4, _ALL),
+    Capability("dynamical.sector", 4, _ALL,
+               ("get_spectral_function", "get_spin_spectral_function")),
+    Capability("dynamical.task", 4, _ALL),
+    Capability("kondo.third_order", 4, _ALL, ("get_kondo_spectrum",)),
+    Capability("stm.nrg", 4, _NO_JULIA, experimental=True),
+    Capability("esr.spectrum", 4, (_Y, _Y, _U), ("get_esr_spectrum",),
+               functions=("esrstm:get_esr_spectrum",), experimental=True),
+    Capability("dynamical.ex", 4, _ALL),
+    Capability("dynamical.maxent", 4, _ALL),
+    # 5. Finite-temperature methods
+    Capability("thermal.purification", 5, _ALL),
+    Capability("thermal.ed_sum", 5, (_A, _A, _A)),
+    Capability("thermal.metts_vev", 5, _ALL, ("metts_vev",)),
+    Capability("thermal.metts_dynamical", 5, _ALL,
+               ("metts_dynamical_correlator",)),
+    Capability("imaginary_time.implicit", 5, _ALL,
+               ("evolve_imaginary_time",
+                "evolve_imaginary_time_and_measure")),
+    # 6. Physical models
+    Capability("sites.spinful_native", 6, _ALL),
+    Capability("sites.higher", 6, _ALL),
+    Capability("sites.mixed", 6, _ALL),
+    Capability("sites.parity_odd", 6, _ALL),
+)
+
+# The rows added after 2026-12-01. Each one is experimental=True, or it
+# names the tests of its validation gate in gate=.
+_ROWS_SINCE_GATE = (
+)
+
+CAPABILITIES = {}
+for _c in _ROWS_BEFORE_GATE + _ROWS_SINCE_GATE:
+    if _c.key in CAPABILITIES:
+        raise ValueError("capability %r is listed twice" % (_c.key,))
+    CAPABILITIES[_c.key] = _c
+del _c
+
+
+# The rows that are stable without naming their gate tests: those that
+# existed when the gate was introduced. A row added later is never in
+# this set. The set can only shrink (tests/test_capabilities.py pins its
+# size): a row leaves it when its gate tests are written down in gate=,
+# or when it is marked experimental.
+GRANDFATHERED = frozenset(c.key for c in _ROWS_BEFORE_GATE
+                          if not c.gate and not c.experimental)
+
+
+# Public chain methods that set up or read the chain and compute no
+# physics of their own, so they have no status per backend.
+INFRASTRUCTURE = frozenset((
+    "initialize", "restart", "run", "get_mode",
+    "setup_cpp", "setup_python", "setup_julia",
+    "set_hamiltonian", "get_hamiltonian", "get_operator",
+    "get_ED_obj", "get_pychain", "test_ED", "test",
+    "generate_bilinear", "get_logdimension",
+))
+
+# Public chain methods that compute something and have no row yet. Each
+# one is a gap of the table: nothing states or checks its status per
+# backend. The set can only shrink (tests/test_capabilities.py pins its
+# size); a new method goes into a row of the table and not in here.
+UNLISTED = frozenset((
+    # the state the chain holds
+    "set_gs", "set_initial_wf", "set_initial_wf_guess", "get_gs_manifold",
+    "get_gs_degeneracy", "random_mps", "scale_mps",
+    # sectors
+    "get_sector_charge_operators", "set_sector_penalty",
+    # operators
+    "is_hermitian", "is_zero_operator", "operator_norm", "bandwidth",
+    "lowest_eigenvalue", "inverse_trace", "get_full_matrix", "get_heff",
+    "get_effective_hamiltonian", "get_full_hamiltonian", "get_kpm_scale",
+    # expectation values and correlators
+    "vev_MB", "excited_vev", "excited_vev_MB", "vev_spinless",
+    "excited_vev_spinless", "get_correlator_spinless", "SS",
+    "get_full_SS_correlator", "get_magnetization", "get_density",
+    "get_density_spinless", "get_density_spinful",
+    "get_density_fluctuation", "get_density_fluctuation_spinless",
+    "get_density_fluctuation_spinful", "get_pairing", "get_onsite_pairing",
+    "get_charge_gap", "get_gr",
+    # entanglement
+    "get_site_entropy", "get_pair_entropy", "get_mutual_information",
+    "get_correlation_eigenvalues", "get_correlation_entropy",
+    "get_correlated_orbitals", "get_correlated_density",
+    # dynamics
+    "get_dynamical_correlator_MB", "get_dynamical_correlator_moments",
+    "get_distribution", "get_distribution_moments",
+    # Kondo physics
+    "get_kondo_cloud", "get_kondo_screening",
+))
+
+
+def status(key, backend):
+    """The status of capability `key` on `backend`, one of STATUSES."""
+    return CAPABILITIES[key].status[backend]
+
+
+def supports(key, backend):
+    """True when `backend` can run capability `key`, in full or in part."""
+    return status(key, backend) in (YES, PARTIAL)
+
+
+def roadmap_cells(key):
+    """The status cells of the ROADMAP.md row of `key`, in column order."""
+    return tuple(ROADMAP_MARKS[status(key, b)] for b in BACKENDS)
+
+
+def owner(method):
+    """Where a public chain method is accounted for: the key of its row,
+    "INFRASTRUCTURE", "UNLISTED", or None when it is in none of them."""
+    for cap in CAPABILITIES.values():
+        if method in cap.methods:
+            return cap.key
+    if method in INFRASTRUCTURE:
+        return "INFRASTRUCTURE"
+    if method in UNLISTED:
+        return "UNLISTED"
+    return None
+
+
+# The experimental rows that already warned in this process.
+_warned = set()
+
+
+def reset_experimental_warnings():
+    """Forget which experimental rows warned, so that each warns again."""
+    _warned.clear()
+
+
+def warn_experimental(key, what=None, stacklevel=2):
+    """Warn, once per process, when capability `key` is experimental.
+
+    Call it at the branch that runs the capability when the row has no
+    method of its own (a submode, a setting such as cvm_solver). `what`
+    is the call as the user wrote it, for the message."""
+    cap = CAPABILITIES[key]
+    if not cap.experimental or key in _warned:
+        return
+    _warned.add(key)
+    warnings.warn(
+        "%s is experimental (capability %r): its validation tests (ED on "
+        "two models and a second MPS backend at a larger size) are not "
+        "written down yet, so check its result against an independent "
+        "calculation. Silence this with warnings.simplefilter(\"ignore\", "
+        "dmrgpy.capabilities.ExperimentalWarning)."
+        % (what or "This method", key),
+        ExperimentalWarning, stacklevel=stacklevel + 1)
+
+
+def experimental(key):
+    """Decorator of an entry point of capability `key`.
+
+    The decorated function warns once per process, with
+    ExperimentalWarning, while the row of `key` is experimental, and is
+    silent once the row is stable. The row is the only switch: a method
+    graduates by an edit of the table, and the decorator stays."""
+    if key not in CAPABILITIES:
+        raise KeyError("no capability %r in the table" % (key,))
+
+    def decorate(function):
+        @functools.wraps(function)
+        def wrapper(*args, **kwargs):
+            warn_experimental(key, what=function.__name__ + "()",
+                              stacklevel=2)
+            return function(*args, **kwargs)
+        wrapper.__capability__ = key
+        return wrapper
+    return decorate

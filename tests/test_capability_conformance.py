@@ -1,0 +1,571 @@
+"""Every cell of the capability table that has a probe is run.
+
+A probe is one small public calculation of a capability. On a backend
+whose status is "yes" or "partial" its result agrees with the reference
+of the probe; where the status is "no" the call raises
+capabilities.REFUSAL. The reference is the same probe on a chain pinned
+to ED, or an exact number when ED has no route for the call.
+
+A cell that disagrees is not fixed by an edit of the table. It goes into
+KNOWN_DISAGREEMENTS with its reason, as a strict xfail, until the code or
+the author settles it. A cell that fails in a fraction of the runs goes
+into KNOWN_UNSTABLE with the measured rate. A row without a probe is in NO_PROBE: its cells
+are written in the table and checked by nothing here.
+"""
+import functools
+import warnings
+
+import numpy as np
+import pytest
+import scipy.linalg as sla
+
+from dmrgpy import bosonchain, capabilities as cap, cppext, fermionchain
+from dmrgpy import mixedchain, mode, spinchain, timedependent
+
+from _helpers import julia_live_param, setup_backend
+
+ED = "ED"
+N = 6  # sites of the probe chains: ED is instant, and DMRG has to sweep
+
+
+def _on(chain, backend):
+    """Put the chain on the backend, with a pinned sweep schedule."""
+    if backend == ED:
+        chain.mode = "ED"
+    else:
+        setup_backend(chain, backend)
+        # a silent fallback to ED would make the cell pass by itself
+        assert mode.resolve_mode(chain) == "DMRG"
+    chain.maxm = 40
+    chain.nsweeps = 12
+    return chain
+
+
+def _spin(backend, n=N):
+    """XXZ chain in a field that grows along the chain: no degeneracy."""
+    sc = _on(spinchain.Spin_Chain([2] * n), backend)
+    h = 0
+    for i in range(n - 1):
+        h = h + sc.Sx[i] * sc.Sx[i + 1] + sc.Sy[i] * sc.Sy[i + 1]
+        h = h + 0.7 * sc.Sz[i] * sc.Sz[i + 1]
+    for i in range(n):
+        h = h + 0.3 * (1 + 0.1 * i) * sc.Sz[i]
+    sc.set_hamiltonian(h)
+    return sc
+
+
+def _non_hermitian_spin(backend):
+    sc = _spin(backend)
+    sc.set_hamiltonian(sc.hamiltonian + 0.3j * sc.Sz[0] + 0.2 * sc.Sx[2])
+    return sc
+
+
+def _fermion(backend, n=N):
+    """Interacting spinless fermions with a potential that grows."""
+    fc = _on(fermionchain.Fermionic_Chain(n), backend)
+    h = 0
+    for i in range(n - 1):
+        h = h + fc.Cdag[i] * fc.C[i + 1] + 0.5 * fc.N[i] * fc.N[i + 1]
+    h = h + h.get_dagger()
+    for i in range(n):
+        h = h - 0.2 * (1 + 0.1 * i) * fc.N[i]
+    fc.set_hamiltonian(h)
+    return fc
+
+
+# ---------------------------------------------------------------- probes
+
+def p_gs_energy(b):
+    return _spin(b).gs_energy()
+
+
+def p_gs_cbe(b):
+    sc = _spin(b)
+    sc.dmrg_method = "CBE"
+    return sc.gs_energy()
+
+
+def p_excited(b):
+    return np.array(_spin(b).get_excited(n=3))
+
+
+def p_sector(b):
+    sc = _spin(b)
+    sc.set_conserved_sector(Sz=2)
+    sztot = sum(sc.Sz[i] for i in range(N))
+    return np.array([sc.gs_energy(), sc.vev(sztot)])
+
+
+def p_bond_ramp(b):
+    sc = _spin(b)
+    sc.bond_ramp = True
+    return sc.gs_energy()
+
+
+def p_applyinverse(b):
+    sc = _spin(b)
+    wf = sc.get_gs()
+    return wf.dot(sc.applyinverse(sc.hamiltonian + 10., wf))
+
+
+def p_exponential(b):
+    sc = _spin(b)
+    wf = sc.get_gs()
+    return wf.dot(sc.exponential(-0.1 * sc.hamiltonian, wf))
+
+
+def p_copy(b):
+    return _spin(b).clone().gs_energy()
+
+
+def p_vev(b):
+    sc = _spin(b)
+    return np.array([sc.vev(sc.Sz[0] * sc.Sz[i]) for i in range(N)])
+
+
+def p_fluctuation(b):
+    return _spin(b).gs_energy_fluctuation()
+
+
+def p_mps_algebra(b):
+    sc = _spin(b)
+    wf = sc.get_gs()
+    A = sc.Sx[0] * sc.Sx[2]
+    w2 = sc.applyoperator(A, wf)
+    s = sc.summps(wf, w2)
+    return np.array([sc.overlap(wf, w2), sc.aMb(wf, A, wf),
+                     sc.overlap(s, s)])
+
+
+def _mpo_operator(sc):
+    return sc.Sz[0] * sc.Sz[1] + 0.5 * sc.Sx[2]
+
+
+def p_mpo_algebra(b):
+    sc = _spin(b)
+    wf = sc.get_gs()
+    M = sc.toMPO(_mpo_operator(sc))
+    return np.array([(M * M).trace(), wf.dot(M * wf),
+                     wf.dot((M * M) * wf)])
+
+
+def r_mpo_algebra():
+    sc = _spin(ED)
+    A = _mpo_operator(sc)
+    # tr(A^2) = 2^N (1/16 + 1/16), the cross term is traceless
+    return np.array([2 ** N / 8., sc.vev(A), sc.vev(A * A)])
+
+
+def p_correlation_matrix(b):
+    return np.array(_fermion(b).get_correlation_matrix())
+
+
+def p_state_on_disk(b):
+    sc = _spin(b)
+    wf = sc.get_gs()
+    sc.save_state(wf, "probe_state")
+    return sc.overlap(wf, sc.load_state("probe_state"))
+
+
+def p_bond_entropy(b):
+    sc = _spin(b)
+    wf = sc.get_gs()
+    rho = np.array(sc.get_rdm(i=0))
+    return np.array([sc.get_bond_entropy(wf, 0, 1), rho[0, 0].real,
+                     rho[1, 1].real])
+
+
+def r_bond_entropy():
+    # the bond between site 0 and the rest cuts off one spin, so its
+    # entropy is that of the density matrix of site 0, which three
+    # expectation values give
+    sc = _spin(ED)
+    x, y, z = (sc.vev(o[0]).real for o in (sc.Sx, sc.Sy, sc.Sz))
+    r = np.sqrt(x * x + y * y + z * z)
+    p = np.array([0.5 + r, 0.5 - r])
+    s = -np.sum(p * np.log(p))
+    return np.array([s, 0.5 + z, 0.5 - z])
+
+
+def p_elementwise(b):
+    sc = _spin(b)
+    return sc.get_participation_entropy(sc.get_gs())
+
+
+def _evolution(b, method=None):
+    sc = _spin(b)
+    if method is not None and b != ED:
+        sc.tevol_method = method
+    wf = sc.applyoperator(sc.Sx[1], sc.get_gs())
+    out = timedependent.evolve_and_measure(
+        sc, mode="ED" if b == ED else "DMRG", operator=sc.Sz[0], nt=20,
+        dt=0.05, wf=wf)
+    return np.array(out[1])[[1, 5, 10, 19]]
+
+
+def p_tdvp(b):
+    return _evolution(b, "TDVP")
+
+
+def p_tdvp_gse(b):
+    return _evolution(b, "TDVP_GSE")
+
+
+def p_tdvp_cbe(b):
+    return _evolution(b, "TDVP_CBE")
+
+
+def p_tebd(b):
+    return _evolution(b, "TEBD")
+
+
+def p_mpo_taylor(b):
+    return _evolution(b, "MPO")
+
+
+def _correlator(b, submode, chain=_spin, nes=11, keywords=None, **settings):
+    """<Sz_0 Sz_0> at nes energies; settings are attributes of the chain
+    on the MPS backends, keywords go to the call on every backend."""
+    sc = chain(b)
+    if b != ED:
+        for name, value in settings.items():
+            setattr(sc, name, value)
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        warnings.simplefilter("always", cap.ExperimentalWarning)
+        out = sc.get_dynamical_correlator(
+            name=(sc.Sz[0], sc.Sz[0]), submode=submode,
+            es=np.linspace(0., 3., nes), delta=0.2, **(keywords or {}))
+    return np.array(out[1])
+
+
+def _dc(submode, **settings):
+    return lambda b: _correlator(b, submode, **settings)
+
+
+def r_lorentzian():
+    """The spectrum at a Lorentzian broadening, exact on ED."""
+    return _correlator(ED, "CVM")
+
+
+def p_kpm_non_hermitian(b):
+    # E_max bounds the spectral radius, which this route asks for
+    return _correlator(b, "KPM", chain=_non_hermitian_spin,
+                       keywords=dict(E_max=6.))
+
+
+def p_nh_dmrg(b):
+    sc = _non_hermitian_spin(b)
+    if b == ED:
+        return sc.gs_energy()
+    return sc.nhdmrg()[0]
+
+
+def p_nh_levels(b):
+    sc = _non_hermitian_spin(b)
+    if b == ED:
+        return sc.gs_energy()
+    return sc.get_nh_levels()[0][0]
+
+
+def _metric(sc):
+    return 1. + 0.4 * sc.Sz[0]
+
+
+def p_generalized(b):
+    sc = _spin(b)
+    return sc.gs_energy_generalized(_metric(sc))
+
+
+def r_generalized():
+    # the lowest lambda of H x = lambda A x, from the dense matrices
+    sc = _spin(ED)
+    ed = sc.get_ED_obj()
+    H = ed.get_operator(sc.hamiltonian).todense()
+    A = ed.get_operator(_metric(sc)).todense()
+    return sla.eigh(H, A, eigvals_only=True)[0]
+
+
+def p_imaginary_time(b):
+    sc = _spin(b)
+    wf = sc.applyoperator(sc.Sx[1], sc.get_gs())
+    # the error of the implicit steps falls as 1/nsteps^2
+    w = sc.evolve_imaginary_time(wf, 0.5, nsteps=16)
+    return sc.aMb(w, sc.hamiltonian, w) / sc.overlap(w, w)
+
+
+def p_spinful_native(b):
+    n = 4
+    fc = _on(fermionchain.Spinful_Fermionic_Chain_Native(n), b)
+    h = 0
+    for i in range(n - 1):
+        h = h + fc.Cdagup[i] * fc.Cup[i + 1] + fc.Cdagdn[i] * fc.Cdn[i + 1]
+    h = h + h.get_dagger()
+    for i in range(n):
+        h = h + 2. * fc.Nup[i] * fc.Ndn[i] - 0.9 * (fc.Nup[i] + fc.Ndn[i])
+        h = h + 0.1 * i * fc.Nup[i]
+    fc.set_hamiltonian(h)
+    return fc.gs_energy()
+
+
+def p_higher_sites(b):
+    n = 5  # a spin-1 chain
+    sc = _on(spinchain.Spin_Chain([3] * n), b)
+    h = 0
+    for i in range(n - 1):
+        h = h + sc.Sx[i] * sc.Sx[i + 1] + sc.Sy[i] * sc.Sy[i + 1]
+        h = h + sc.Sz[i] * sc.Sz[i + 1]
+    sc.set_hamiltonian(h + 0.2 * sc.Sz[0])
+    n = 4  # a Bose-Hubbard chain
+    bc = _on(bosonchain.Bosonic_Chain(n), b)
+    h = 0
+    for i in range(n - 1):
+        h = h + bc.Adag[i] * bc.A[i + 1]
+    h = h + h.get_dagger()
+    for i in range(n):
+        h = h + 0.5 * bc.N[i] * bc.N[i] - 1.2 * bc.N[i]
+    bc.set_hamiltonian(h)
+    return np.array([sc.gs_energy(), bc.gs_energy()])
+
+
+def p_mixed_chain(b):
+    # a spin, a fermion location, a spin, a fermion location
+    mc = _on(mixedchain.Mixed_Spin_Fermion_Chain(["1/2", "F", "1/2", "F"]),
+             b)
+    hop = mc.Cdagup[1] * mc.Cup[3] + mc.Cdagdn[1] * mc.Cdn[3]
+    h = hop + hop.get_dagger()
+    for i in (0, 2):
+        h = h + 0.8 * (mc.Sx[i] * mc.Sx[i + 1] + mc.Sy[i] * mc.Sy[i + 1]
+                       + mc.Sz[i] * mc.Sz[i + 1])
+    h = h + 0.3 * mc.Sz[0] - 0.4 * mc.Nup[1] + 0.2 * mc.Ndn[3]
+    mc.set_hamiltonian(h)
+    return mc.gs_energy()
+
+
+def p_parity_odd(b):
+    fc = _fermion(b)
+    w = fc.applyoperator(fc.Cdag[2], fc.get_gs())
+    return fc.overlap(w, w)
+
+
+class Probe:
+    """A probe, its reference (ED by default) and its tolerance."""
+
+    def __init__(self, run, reference=None, tol=1e-6):
+        self.run = run
+        self.reference = reference or (lambda: run(ED))
+        self.tol = tol
+
+
+PROBES = {
+    "gs.energy": Probe(p_gs_energy),
+    "gs.cbe": Probe(p_gs_cbe),
+    "excited.penalty": Probe(p_excited, tol=1e-5),
+    "sector": Probe(p_sector),
+    "gs.bond_ramp": Probe(p_bond_ramp),
+    "algebra.applyinverse": Probe(p_applyinverse, tol=1e-5),
+    "algebra.exponential": Probe(p_exponential, tol=1e-5),
+    "chain.copy": Probe(p_copy),
+    "vev": Probe(p_vev),
+    "gs.fluctuation": Probe(p_fluctuation, tol=1e-5),
+    "algebra.mps": Probe(p_mps_algebra),
+    "algebra.mpo": Probe(p_mpo_algebra, r_mpo_algebra),
+    "correlator.matrix": Probe(p_correlation_matrix),
+    "state.disk": Probe(p_state_on_disk),
+    "entropy.bond": Probe(p_bond_entropy, r_bond_entropy),
+    "algebra.elementwise": Probe(p_elementwise),
+    "evolution.tdvp": Probe(p_tdvp, tol=1e-5),
+    "evolution.tdvp_gse": Probe(p_tdvp_gse, tol=1e-5),
+    "evolution.tdvp_cbe": Probe(p_tdvp_cbe, tol=1e-5),
+    "evolution.tebd": Probe(p_tebd, tol=1e-5),
+    # second-order Taylor steps: the error of the method at dt=0.05
+    "evolution.mpo_taylor": Probe(p_mpo_taylor, tol=2e-4),
+    "evolution.complex_time": Probe(_dc("TDZ"), r_lorentzian, tol=2e-3),
+    "dynamical.kpm": Probe(_dc("KPM"), tol=1e-3),
+    "dynamical.kpm_energy_truncate": Probe(
+        _dc("KPM", kpm_energy_truncate=True), lambda: _correlator(ED, "KPM"),
+        tol=2e-3),
+    "dynamical.kpm_non_hermitian": Probe(p_kpm_non_hermitian, tol=1e-3),
+    "dynamical.cvm": Probe(_dc("CVM"), tol=1e-5),
+    "dynamical.cvm_variational": Probe(
+        _dc("CVM", cvm_solver="variational"), r_lorentzian, tol=1e-4),
+    "dynamical.cvm_explicit": Probe(_dc("CVM_explicit"), r_lorentzian,
+                                    tol=1e-5),
+    "dynamical.tdz": Probe(_dc("TDZ"), r_lorentzian, tol=2e-3),
+    "dynamical.td": Probe(_dc("TD"), tol=1e-4),
+    # about 10 s per energy on "python" at these 6 sites
+    "dynamical.rootn": Probe(_dc("ROOTN", nes=3), tol=1e-5),
+    "dynamical.sector": Probe(_dc("SECTOR"), r_lorentzian, tol=1e-5),
+    "dynamical.task": Probe(_dc("TASK"), r_lorentzian, tol=1e-5),
+    "dynamical.ex": Probe(_dc("EX"), tol=1e-5),
+    "nh.dmrg": Probe(p_nh_dmrg, tol=1e-5),
+    "nh.levels": Probe(p_nh_levels, tol=1e-5),
+    "generalized.hermitian": Probe(p_generalized, r_generalized, tol=1e-5),
+    "imaginary_time.implicit": Probe(p_imaginary_time, tol=1e-4),
+    "sites.spinful_native": Probe(p_spinful_native),
+    "sites.higher": Probe(p_higher_sites),
+    "sites.mixed": Probe(p_mixed_chain),
+    "sites.parity_odd": Probe(p_parity_odd),
+}
+
+# Rows with no probe yet, each with the reason. Their cells are not
+# checked here. The set can only shrink: a new row gets a probe.
+NO_PROBE = {
+    "excited.non_hermitian": "to write",
+    "krylov.spectrum": "random starts: the unconverged levels differ "
+                       "between backends",
+    "generalized.non_hermitian": "to write",
+    "gs.keywords": "four keywords, one probe each: to write",
+    "gaussian.state": "to write, against the exact Slater determinant",
+    "gaussian.basis": "to write",
+    "infinite.idmrg": "infinite chain: to write, against exact energies",
+    "infinite.vev": "infinite chain: to write",
+    "infinite.excitations": "infinite chain: to write",
+    "infinite.spectral_weights": "infinite chain: to write",
+    "infinite.local_gap": "infinite chain: to write",
+    "infinite.dynamical_correlator": "infinite chain: to write",
+    "infinite.window_dynamics": "infinite chain: to write",
+    "infinite.cat_state": "infinite chain: to write",
+    "infinite.imps_sum": "infinite chain: to write",
+    "infinite.apply_mpo": "infinite chain: to write",
+    "correlator.two_point": "get_correlator is deprecated for vev, "
+                            "which has its probe",
+    "correlator.four_point.explicit": "to write",
+    "correlator.four_point.full": "to write",
+    "correlator.four_point.sweep": "to write",
+    "topology": "to write",
+    "dynamical.maxent": "its kernel is not a Lorentzian, and ED has no "
+                        "route for it",
+    "kondo.third_order": "to write, against mode=\"ED\"",
+    "stm.nrg": "to write",
+    "esr.spectrum": "to write, against mode=\"ED\"",
+    "thermal.purification": "to write, against the ED Boltzmann sum",
+    "thermal.ed_sum": "ED only",
+    "thermal.metts_vev": "a stochastic average",
+    "thermal.metts_dynamical": "a stochastic average",
+}
+MAX_NO_PROBE = 29
+
+# Cells whose probe disagrees with the table, as (key, backend): reason.
+# Each is a strict xfail: it must be settled in the code or by the
+# author, and it is never settled by an edit of the table alone.
+KNOWN_DISAGREEMENTS = {
+    ("dynamical.kpm_energy_truncate", 3):
+        "2.8e-2 off ED (12% of the peak) at the default kpm_scale; v3 and "
+        "\"python\" agree with each other. The open "
+        "docs/known_issue_kpm_energy_truncation_window.md",
+    ("dynamical.kpm_energy_truncate", "python"):
+        "2.8e-2 off ED (12% of the peak) at the default kpm_scale; v3 and "
+        "\"python\" agree with each other. The open "
+        "docs/known_issue_kpm_energy_truncation_window.md",
+}
+
+# Cells whose probe fails in a small fraction of the runs, as
+# (key, backend): reason with the measured rate. Random starts stay
+# random, so such a cell is an xfail that is not strict. It is a defect
+# to fix, and the entry goes when it is fixed.
+KNOWN_UNSTABLE = {
+    ("dynamical.cvm_explicit", 3):
+        "3 runs of 59 on 2026-12-01: BiCGSTAB diverged twice (relative "
+        "residual 1e3 and 1e47, a RuntimeError) and one spectrum was "
+        "2.5e-4 off, on 6 sites where maxm=40 truncates nothing",
+    ("dynamical.cvm", "julia_live"):
+        "3 runs of 6 on 2026-12-01 returned minus the spectrum, right to "
+        "6e-9 in size: the overall sign is random",
+    ("dynamical.sector", "julia_live"):
+        "4 runs on 2026-12-01 were 2.3e-6, 7.6e-6, 6.6e-5 and 1.3e-4 off "
+        "ED, the last one above ten times the tolerance; v3 and "
+        "\"python\" stay below 1e-5 on the same chain",
+}
+
+# julia_live starts every DMRG solve from a random MPS, so its results
+# carry solver noise run to run (CLAUDE.md, the session rules). Its cells
+# are compared at this many times the tolerance of the probe.
+JULIA_TOLERANCE_FACTOR = 10
+
+
+def test_every_row_has_a_probe_or_a_reason():
+    both = sorted(set(PROBES) & set(NO_PROBE))
+    assert not both, both
+    neither = sorted(set(cap.CAPABILITIES) - set(PROBES) - set(NO_PROBE))
+    assert not neither, "rows with no probe and no reason: %s" % (neither,)
+    stale = sorted((set(PROBES) | set(NO_PROBE)) - set(cap.CAPABILITIES))
+    assert not stale, "probes of rows that are not in the table: %s" % (
+        stale,)
+    assert len(NO_PROBE) <= MAX_NO_PROBE
+
+
+def _experimental_rows():
+    return [c.key for c in cap.CAPABILITIES.values() if c.experimental]
+
+
+@pytest.mark.parametrize("key", [k for k in _experimental_rows()
+                                 if k in PROBES])
+def test_the_probe_of_an_experimental_row_warns(key, tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    cap.reset_experimental_warnings()
+    with pytest.warns(cap.ExperimentalWarning, match=key):
+        PROBES[key].run("python")
+    cap.reset_experimental_warnings()
+
+
+def test_the_nrg_route_warns_at_the_caller():
+    """stm.nrg has no probe yet, so its mark is checked by one call."""
+    if not cap.CAPABILITIES["stm.nrg"].experimental:
+        pytest.skip("stm.nrg is stable")
+    from dmrgpy import ysr
+    fc = ysr.kondo_chain(12, J=0.4 * ysr.lambda_factor(4.0), Lambda=4.0,
+                         itensor_version="python")
+    cap.reset_experimental_warnings()
+    with pytest.warns(cap.ExperimentalWarning, match="stm.nrg") as record:
+        ysr.get_stm_spectrum(fc, np.array([0.0]), submode="NRG",
+                             head="exact", nz=1)
+    assert [w.filename for w in record
+            if issubclass(w.category, cap.ExperimentalWarning)] == [__file__]
+    cap.reset_experimental_warnings()
+
+
+@functools.lru_cache(maxsize=None)
+def _reference(key):
+    return np.array(PROBES[key].reference(), dtype=complex)
+
+
+def _cells():
+    v3 = pytest.mark.skipif(not cppext.available(3),
+                            reason="the v3 extension is not compiled")
+    out = []
+    for key in PROBES:
+        for backend in (pytest.param(3, id="3", marks=v3), "python",
+                        julia_live_param()):
+            value = backend.values[0] if hasattr(backend, "values") else (
+                backend)
+            marks = list(getattr(backend, "marks", ()))
+            if (key, value) in KNOWN_DISAGREEMENTS:
+                marks.append(pytest.mark.xfail(
+                    strict=True, reason=KNOWN_DISAGREEMENTS[(key, value)]))
+            if (key, value) in KNOWN_UNSTABLE:
+                marks.append(pytest.mark.xfail(
+                    strict=False, reason=KNOWN_UNSTABLE[(key, value)]))
+            out.append(pytest.param(key, value, marks=marks,
+                                    id="%s-%s" % (key, value)))
+    return out
+
+
+@pytest.mark.parametrize("key,backend", _cells())
+def test_cell(key, backend, tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)  # a probe may write a state to disk
+    status = cap.status(key, backend)
+    probe = PROBES[key]
+    if status in (cap.NA, cap.UNTESTED):
+        pytest.skip("status %r: nothing to check" % (status,))
+    if status == cap.NO:
+        with pytest.raises(cap.REFUSAL):
+            probe.run(backend)
+        return
+    value = np.array(probe.run(backend), dtype=complex)
+    reference = _reference(key)
+    assert value.shape == reference.shape
+    tol = probe.tol
+    if backend == "julia_live":
+        tol = tol * JULIA_TOLERANCE_FACTOR
+    assert np.max(np.abs(value - reference)) < tol, (value, reference)
