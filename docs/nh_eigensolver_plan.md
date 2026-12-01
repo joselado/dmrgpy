@@ -906,11 +906,15 @@ are 3e-4 to 2.7e-2 away from any level, with a warning. `get_nh_levels()` takes
 residuals of 7e-5 to 8e-4 and distances of 5e-6 to 2e-4. `nhdmrg()` takes
 41 to 47 s, gives one level at 2.4e-8 to 7.8e-6, and never passes its
 certificate. So at 16 sites the imaginary-time route is both faster and
-more accurate. At `maxm=64` only the old rule has finished (seed 0): 21555
-s, the tie grown to its cap of 11 pairs, every certificate between 3.3e-4
-and 4.1e-2 and the values up to 0.1 away, against 74 s and 9 of 9 levels at
-$10^{-7}$ for `get_nh_levels()` and 81 s and one level at $10^{-10}$ for
-`nhdmrg()`.
+more accurate. At `maxm=64` the new rule, seed 0, takes 10467 s and 1170
++ 1310 products, and its four pairs still lock by `maxm`, with
+certificates of 4.1e-4 to 1.0e-2 and distances of 3.3e-7 to 6.6e-4, with
+a warning. `get_nh_levels()` gives 9 of 9 levels at $10^{-7}$ with
+residuals of 1e-6 in 65 to 74 s, and `nhdmrg()` one level at $10^{-10}$
+in 70 to 81 s. So the bond dimension that is enough for the imaginary-time
+Ritz vectors is not enough for the states of the block solver at 16 sites.
+The old rule there took 21555 s, grew the tie to its cap of 11 pairs, and
+gave certificates of 3.3e-4 to 4.1e-2 and values up to 0.1 away.
 
 On the non-reciprocal chain the conjugate pair of lowest real part comes
 out at $10^{-9}$ in every seed. The third wanted level is the degenerate
@@ -936,7 +940,11 @@ correlators of 2026-08; it was not measured here.
 On the Lindbladian of 4 sites everything converges, with the eigenvalues at
 $10^{-9}$ or better. `get_krylov_spectrum()` at its defaults takes 8 s there
 and its values are 6e-3 to 9e-2 from the exact levels, with residuals of
-0.05 to 0.6, so it is no reference at this accuracy.
+0.05 to 0.6, so it is no reference at this accuracy. On the Lindbladian of
+6 sites only seed 0 ended, in the rerun: 7660 s, the budget of 8000
+products per side spent, four levels at $4\times10^{-8}$ or better, one of
+them with a certificate of 1.6e-3 and a warning. `get_krylov_spectrum()`
+takes 42 s there, with residuals of 0.16 to 0.98.
 
 The rule of 2026-12-01 is what made the difference on the last two chains.
 With the old rule, every level of the non-reciprocal chain and of both
@@ -947,11 +955,11 @@ Rayleigh-Ritz recombined all of them, and their certificates were 5e-2 to
 the same levels with 15 to 25 percent more wall time (5562 to 6353 s at
 `maxm=64`).
 
-Fifteen calls of the two arrays ended with `numpy.linalg.LinAlgError: SVD
+Sixteen calls of the two arrays ended with `numpy.linalg.LinAlgError: SVD
 did not converge`, after 6 minutes to 3 h 9 min each: every run of the PT
 chain at 16 sites except the old-rule seed 0 at `maxm=64`, one at 14, the
-non-reciprocal chain at `maxm=30` on the old code, and two Lindbladians of
-6 sites on the new code. Every one was raised in the same place, the MPS sum
+non-reciprocal chain at `maxm=30` on the old code, and all three
+Lindbladians of 6 sites on the new code. Every one was raised in the same place, the MPS sum
 $Hx-ex$ of a residual (`compressed_residual`, through `sum_mps_weighted`
 and the SVD of `pyitensor/svd.py`). No warning of an overflow or a NaN came
 before it, which points to the divide-and-conquer driver `gesdd`, known to
@@ -965,11 +973,11 @@ finite, complex, between 111x128 and 287x256, with smallest singular
 values of 1e-16 to 7e-10, `gesvd` converges on every one, and one run
 printed `Intel oneMKL ERROR: Parameter 4 was incorrect on entry to
 DLASCL`, so the failure is inside MKL's driver. Four of the five reruns
-that ended met one or two such failures and finished, and the fifth met
-none. The PT chain at 16
-sites and `maxm=64` (seed 0) and the Lindbladian of 6 sites (seed 0) are
-still running in that job, seeds 1 and 2 of the first in job 21978478, and
-seed 2 of the second in job 21976691.
+that ended first met one or two such failures and finished, and the fifth
+met none; the two later ones, the PT chain at 16 sites and `maxm=64` and
+the Lindbladian of 6 sites, met three and one and finished. Seeds 1 and 2
+of the PT chain at 16 sites and `maxm=64` run in job 21978478; seeds 1 and
+2 of the 6-site Lindbladian were not rerun.
 
 ### Phase 6, only if Phase 5 asks for it
 

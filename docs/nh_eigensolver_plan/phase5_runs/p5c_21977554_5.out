@@ -10,3 +10,24 @@ exact lowest: [-4.142204-0.408375j -4.142204-0.285458j -4.142204-0.285458j
  -3.812533-0.285458j -3.812533-0.285458j]
 gesdd failure 1 at 04:31:04: shape (287, 256), complex128, finite True; gesvd converges, s_max 1.414e+00 s_min 5.843e-15; saved capture/gesdd_fail_430825_1.npy
 gesdd failure 2 at 04:59:36: shape (287, 256), complex128, finite True; gesvd converges, s_max 1.414e+00 s_min 1.111e-14; saved capture/gesdd_fail_430825_2.npy
+gesdd failure 3 at 06:02:31: shape (286, 256), complex128, finite True; gesvd converges, s_max 3.301e+00 s_min 1.368e-16; saved capture/gesdd_fail_430825_3.npy
+block_davidson_pairs: 10467 s, products 1170 + 1310, peak 1126 MB, groups [[2, 1, 3], [0]]
+   warning: block_davidson_mps: 4 of 4 pairs are above the tolerance 3.0e-05 (largest measured relative residual 8.1e-03): the bond dimension maxm=64 (cutoff 1e-12) limits 4 of them, which reached maxm and failed 3 measurements
+   warning: block_davidson_mps: 4 of 4 pairs are above the tolerance 3.0e-05 (largest measured relative residual 2.4e-03): the bond dimension maxm=64 (cutoff 1e-12) limits 4 of them, which reached maxm and failed 3 measurements
+   warning: block_davidson_pairs: 3 pairs recombined inside a kappa*r group by the two-sided Rayleigh-Ritz have a certificate above 10 times the tolerance 3.0e-05 (largest 1.0e-02, kappa*r 7.8e-02, at E = (-4.14246843+0.12231358j)):
+   E -4.14220367-0.40837525j cert 4.1e-04 (r 4.1e-04 l 7.7e-05) kappa 5.17 kappa*r 2.1e-03 | level -4.14220397-0.40837541j dist 3.3e-07 (0.00016 cert) one-sided dist 5.7e-04
+   E -4.14220095+0.00000099j cert 5.6e-03 (r 5.6e-03 l 6.2e-05) kappa 4.98 kappa*r 2.8e-02 | level -4.14220397-0.00000000j dist 3.2e-06 (0.00011 cert) one-sided dist 2.4e-03
+   E -4.14246843+0.12231358j cert 1.0e-02 (r 1.0e-02 l 3.1e-03) kappa 7.45 kappa*r 7.8e-02 | level -4.14220397+0.12291691j dist 6.6e-04 (0.012 cert) one-sided dist 3.1e-02
+   E -4.14220355+0.40837431j cert 8.9e-04 (r 8.9e-04 l 2.1e-04) kappa 5.19 kappa*r 4.6e-03 | level -4.14220397+0.40837541j dist 1.2e-06 (0.00025 cert) one-sided dist 3.4e-04
+get_nh_levels: 65 s, 9 levels, peak 1126 MB
+   E -4.14220423-0.16254139j r 1.1e-06 dist 3.2e-07
+   E -4.14220422+0.28545849j r 1.5e-06 dist 2.5e-07
+   E -4.14220422-0.40837587j r 3.9e-06 dist 5.3e-07
+   E -4.14220418-0.28545855j r 1.3e-06 dist 2.2e-07
+   E -4.14220413-0.12291694j r 9.6e-07 dist 1.6e-07
+   E -4.14220403+0.00000008j r 2.4e-06 dist 9.5e-08
+   E -4.14220400+0.40837585j r 2.0e-06 dist 4.4e-07
+   E -4.14220397+0.16254174j r 1.5e-06 dist 1.6e-07
+   E -4.14220390+0.12291697j r 7.1e-07 dist 8.9e-08
+nhdmrg: 70 s, E -4.14220397+0.40837541j dist 1.0e-10, peak 1126 MB
+gesdd failures in this process: 3

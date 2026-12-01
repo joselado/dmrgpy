@@ -5,3 +5,20 @@ exact lowest: [-0.      -0.j        0.052813+0.j        0.091301-1.813109j
   0.091301+1.813109j  0.108264+0.j        0.114205+0.j
   0.126064-0.j        0.126064+0.j      ]
 gesdd failure 1 at 05:36:07: shape (111, 128), complex128, finite True; gesvd converges, s_max 1.000e+00 s_min 7.032e-10; saved capture/gesdd_fail_430850_1.npy
+block_davidson_pairs: 7660 s, products 8002 + 8000, peak 607 MB, groups [[0], [1], [2], [3]]
+   warning: block_davidson_mps: 1 of 4 pairs are above the tolerance 3.0e-05 (largest measured relative residual 1.6e-03): the budget of 8000 products is spent
+   warning: block_davidson_mps: 1 of 4 pairs are above the tolerance 3.0e-05 (largest measured relative residual 1.5e-04): the budget of 8000 products is spent
+   E -0.00000000+0.00000000j cert 1.7e-05 (r 1.2e-06 l 1.7e-05) kappa 2.42 kappa*r 4.1e-05 | level -0.00000000-0.00000000j dist 5.5e-12 (3.2e-07 cert) one-sided dist 3.4e-08
+   E +0.05281352+0.00000002j cert 1.6e-03 (r 1.6e-03 l 1.5e-04) kappa 2.16 kappa*r 3.4e-03 | level +0.05281349+0.00000000j dist 3.9e-08 (2.4e-05 cert) one-sided dist 5.6e-05
+   E +0.09130122-1.81310948j cert 1.3e-05 (r 1.3e-05 l 1.1e-05) kappa 2.7 kappa*r 3.4e-05 | level +0.09130122-1.81310948j dist 1.6e-10 (4.5e-06 cert) one-sided dist 3.3e-06
+   E +0.09130122+1.81310948j cert 1.2e-05 (r 7.9e-06 l 1.2e-05) kappa 2.7 kappa*r 3.1e-05 | level +0.09130122+1.81310948j dist 4.8e-11 (1.5e-06 cert) one-sided dist 1.5e-06
+get_krylov_spectrum: 42 s, peak 607 MB
+   E +0.21540863-1.78070662j r 6.0e-01 dist 5.9e-02
+   E +0.24324012-3.02488970j r 1.6e-01 dist 3.1e-02
+   E +0.28172357-2.96263450j r 3.1e-01 dist 4.2e-02
+   E +0.28502197-0.11280682j r 9.3e-01 dist 7.8e-03
+   E +0.28732364+3.02075878j r 3.6e-01 dist 3.3e-02
+   E +0.29032537+1.72186414j r 8.2e-01 dist 1.9e-02
+   E +0.30504494-0.00338074j r 8.4e-01 dist 4.4e-03
+   E +0.33495207+0.20527454j r 9.8e-01 dist 1.5e-02
+gesdd failures in this process: 1

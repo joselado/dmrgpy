@@ -117,7 +117,7 @@ def thin_svd(mat):
     does not converge on a finite matrix. gesdd is known to fail this way
     on some finite matrices: the MPS sum of the residual H x - e x of the
     Phase 5 runs of docs/nh_eigensolver_plan.md raised "SVD did not
-    converge" in 15 runs (14 and 16 sites, maxm 30 and 64, MKL on Triton),
+    converge" in 16 runs (14 and 16 sites, maxm 30 and 64, MKL on Triton),
     after 6 minutes to 3 hours of a run, on finite matrices on which gesvd
     converges. A matrix with NaN or inf
     entries still raises, naming them. On a device there is no second
