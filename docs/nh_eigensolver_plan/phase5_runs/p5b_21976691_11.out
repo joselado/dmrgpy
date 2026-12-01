@@ -14,3 +14,10 @@ block_davidson_pairs: 5495 s, products 1434 + 1362, peak 606 MB, groups [[0, 2],
 exact lowest: [-5.437835-1.920955j -5.437835+1.920955j -5.170959-1.078398j
  -5.170959-1.078398j -5.170959+1.078398j -5.170959+1.078398j
  -5.167718-0.931957j -5.167718-0.931957j]
+block_davidson_pairs: 1951 s, products 1021 + 1683, peak 531 MB, groups [[0], [1, 2]]
+   warning: block_davidson_mps: 1 of 3 pairs are above the tolerance 3.0e-05 (largest measured relative residual 3.6e-03): the bond dimension maxm=30 (cutoff 1e-12) limits 1 of them, which reached maxm and failed 3 measurements
+   warning: block_davidson_mps: 2 of 4 pairs are above the tolerance 3.0e-05 (largest measured relative residual 1.5e-04): the bond dimension maxm=30 (cutoff 1e-12) limits 2 of them, which reached maxm and failed 3 measurements
+   warning: block_davidson_pairs: 1 pairs recombined inside a kappa*r group by the two-sided Rayleigh-Ritz have a certificate above 10 times the tolerance 3.0e-05 (largest 4.4e-03, kappa*r 2.0e-01, at E = (-5.1677099+0.93197556j)): 
+   E -5.43783499-1.92095518j cert 2.8e-05 (r 2.8e-05 l 1.6e-05) kappa 8.83 kappa*r 2.4e-04 | level -5.43783500-1.92095518j dist 3.9e-09 (1.7e-05 cert) one-sided dist 8.3e-05
+   E -5.43783500+1.92095518j cert 2.6e-05 (r 1.2e-05 l 2.6e-05) kappa 8.83 kappa*r 2.3e-04 | level -5.43783500+1.92095518j dist 2.3e-09 (1.1e-05 cert) one-sided dist 2.1e-05
+   E -5.16770990+0.93197556j cert 4.4e-03 (r 4.4e-03 l 2.4e-04) kappa 45.1 kappa*r 2.0e-01 | level -5.16771754+0.93195728j dist 2.0e-05 (0.00057 cert) one-sided dist 2.0e-02

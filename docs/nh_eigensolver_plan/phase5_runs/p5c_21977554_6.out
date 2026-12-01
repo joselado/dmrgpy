@@ -1,0 +1,7 @@
+model name	: Intel(R) Xeon(R) Gold 6248 CPU @ 2.50GHz
+tasks: lind6_m64:0
+=== task lind6_m64:0 (maxm 64, seed 0), pid 430850
+exact lowest: [-0.      -0.j        0.052813+0.j        0.091301-1.813109j
+  0.091301+1.813109j  0.108264+0.j        0.114205+0.j
+  0.126064-0.j        0.126064+0.j      ]
+gesdd failure 1 at 05:36:07: shape (111, 128), complex128, finite True; gesvd converges, s_max 1.000e+00 s_min 7.032e-10; saved capture/gesdd_fail_430850_1.npy

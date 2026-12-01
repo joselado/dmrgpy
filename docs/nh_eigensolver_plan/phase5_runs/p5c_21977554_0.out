@@ -1,0 +1,24 @@
+model name	: Intel(R) Xeon(R) Gold 6248 CPU @ 2.50GHz
+tasks: pt14_m30:0
+=== task pt14_m30:0 (maxm 30, seed 0), pid 430545
+exact lowest: [-3.617441-0.281201j -3.617441-0.j       -3.617441+0.j
+ -3.617441+0.281201j -3.543336-0.281201j -3.543336-0.281201j
+ -3.543336-0.j       -3.543336-0.j       -3.543336-0.j
+ -3.543336+0.j       -3.543336+0.281201j -3.543336+0.281201j
+ -3.469232-0.281201j -3.469232-0.j       -3.469232+0.j
+ -3.469232+0.281201j -3.217441-0.281201j -3.217441-0.281201j
+ -3.217441-0.j       -3.217441-0.j      ]
+block_davidson_pairs: 3020 s, products 1804 + 1708, peak 484 MB, groups [[1, 2], [0], [3]]
+   warning: block_davidson_mps: 4 of 4 pairs are above the tolerance 3.0e-05 (largest measured relative residual 5.0e-05): the bond dimension maxm=30 (cutoff 1e-12) limits 4 of them, which reached maxm and failed 3 measurements
+   warning: block_davidson_mps: 4 of 4 pairs are above the tolerance 3.0e-05 (largest measured relative residual 6.4e-05): the bond dimension maxm=30 (cutoff 1e-12) limits 4 of them, which reached maxm and failed 3 measurements
+   E -3.61744093-0.28120064j cert 3.5e-05 (r 3.5e-05 l 3.5e-05) kappa 7.45 kappa*r 2.6e-04 | level -3.61744092-0.28120064j dist 1.1e-08 (6.7e-05 cert) one-sided dist 3.3e-05
+   E -3.61744090-0.00000016j cert 7.8e-05 (r 6.5e-05 l 7.8e-05) kappa 10.1 kappa*r 7.9e-04 | level -3.61744092-0.00000000j dist 1.6e-07 (0.00045 cert) one-sided dist 9.6e-05
+   E -3.61744102+0.00000034j cert 8.0e-05 (r 6.2e-05 l 8.0e-05) kappa 10.1 kappa*r 8.1e-04 | level -3.61744092+0.00000000j dist 3.6e-07 (0.00097 cert) one-sided dist 7.3e-05
+   E -3.61744081+0.28120056j cert 5.9e-05 (r 4.9e-05 l 5.9e-05) kappa 7.45 kappa*r 4.4e-04 | level -3.61744092+0.28120064j dist 1.3e-07 (0.00048 cert) one-sided dist 3.9e-05
+get_nh_levels: 26 s, 3 levels, peak 484 MB
+   E -3.61744952+0.00000886j r 3.1e-05 dist 1.2e-05
+   E -3.61743665-0.28120366j r 3.4e-05 dist 5.2e-06
+   E -3.61743494+0.28120405j r 2.1e-05 dist 6.9e-06
+Warning: nhdmrg did not reach the residual tolerance after 5 tries (best relative residual 0.0558265802768274); consider raising nsweeps, maxm or krylovdim
+nhdmrg: 41 s, E -3.62527511-0.00039465j dist 7.8e-03, peak 484 MB
+gesdd failures in this process: 0

@@ -860,11 +860,13 @@ the author's" is decided on.
 The runs are on `"python"`, the backend Triton has, one Cascade Lake core
 each with BLAS at one thread, at the default MPS tolerance $3\times10^{-5}$.
 Two arrays ran the same 15 tasks: job 21970421 on the code before the
-growth rule above, and job 21976691 on commit dfa98bf8, which has it. The
-logs are in `phase5_runs/`, the stdout of each array task as
-`p5_<job>_<task>.out` (old rule) and `p5b_<job>_<task>.out` (new rule),
-with the wall time, the peak memory and the exit status of each call in the
-matching `.timing` file. The table is the new rule. A product is one MPO
+growth rule above, and job 21976691 on commit dfa98bf8, which has it. Job
+21977554 reran on commit b63b469f the calls that the SVD failure below
+ended. The logs are in `phase5_runs/`, the stdout of each array task as
+`p5_<job>_<task>.out` (old rule), `p5b_<job>_<task>.out` (new rule) and
+`p5c_<job>_<task>.out` (rerun), with the wall time, the peak memory and the
+exit status of each call in the matching `.timing` file. The table is the
+new rule. A product is one MPO
 application; the two numbers are the right run and the left run on
 $H^\dagger$. The certificate is relative to the scale of $H$, and the
 distance to the nearest exact level is absolute.
@@ -872,33 +874,61 @@ distance to the nearest exact level is absolute.
 | case | seeds done | wall time | products | peak | levels | certificate | distance to ED |
 |---|---|---|---|---|---|---|---|
 | PT 14, `maxm=64` | 3 of 3 | 4669 to 4801 s | 1164 to 1222 + 1166 to 1172 | 568 MB | 4 of 4, both copies | 2.0e-5 to 6.0e-5 | 1.8e-9 to 2.4e-7 |
-| PT 14, `maxm=30` | 1 of 2 | 3353 s | 1820 + 1764 | 479 MB | 4 of 4, both copies, locked by `maxm` | 3.5e-5 to 9.1e-5 | 2.2e-8 to 5.0e-7 |
-| non-reciprocal 14, `maxm=64` | 2 of 3 | 3755 and 5495 s | 907 to 1434 + 864 to 1362 | 606 MB | 2 of 3, the third locked by `maxm` | 2.4e-5 to 7.8e-5; 5.5e-3 and 1.1e-2 | 5e-10 to 3e-9; 1.1e-5 and 7.4e-3 |
+| PT 14, `maxm=30` | 3 of 3 | 3020 to 3353 s | 1762 to 1820 + 1708 to 1916 | 486 MB | 4 of 4, both copies, locked by `maxm` | 3.5e-5 to 1.4e-4 | 1.1e-8 to 5.0e-7 |
+| PT 16, `maxm=30` | 3 of 3 | 4355 to 5224 s | 1218 to 1546 + 2324 to 2904 | 608 MB | 4, locked by `maxm`, 1 to 3 of them resolved | 1.2e-4 to 2.7e-2 | 8.9e-8 to 2.7e-2 |
+| non-reciprocal 14, `maxm=64` | 3 of 3 | 3638 to 5495 s | 889 to 1434 + 864 to 1362 | 606 MB | 2 of 3, the third locked by `maxm` | 1.5e-5 to 7.8e-5; 5.5e-3 to 1.2e-2 | 5e-10 to 3e-9; 8.5e-6 to 7.4e-3 |
+| non-reciprocal 14, `maxm=30` | 1 of 1 | 1951 s | 1021 + 1683 | 531 MB | 2 of 3, the third locked by `maxm` | 2.6e-5 to 2.8e-5; 4.4e-3 | 2.3e-9 to 3.9e-9; 2.0e-5 |
 | Lindbladian 4, `maxm=64` | 3 of 3 | 670 to 703 s | 2433 to 3155 + 2579 to 3291 | 292 MB | 5, the tied pair grown in | 3.5e-7 to 1.1e-4 | 4.6e-14 to 2.9e-9 |
 
 What we read in it is the following. On the PT chain at 14 sites the
 solver gives every one of the four tied levels, the two copies of the
-degenerate real level included, with $\kappa$ between 7.3 and 8.9 and the
-eigenvalue to $10^{-7}$ or better, also at `maxm=30` where every pair is
+degenerate real level included, with $\kappa$ between 7.1 and 10.1 and the
+eigenvalue to $5\times10^{-7}$ or better, also at `maxm=30` where every pair is
 locked by the bond dimension. `get_nh_levels()` on the same chain takes 38
-to 39 s at `maxm=64` and 26 s at 30, gives the three distinct levels with
+to 39 s at `maxm=64` and 23 to 26 s at 30, gives the three distinct levels with
 residuals of 1e-6 to 3e-6 at 64, at a distance of 5e-8 to 1e-5, and the
 degenerate level once; one seed adds a level at $-3.61766$ with residual
 1.9e-4, 2.2e-4 away from the exact one. `nhdmrg()` takes 36 to 88 s for one
-level and fails its certificate in two seeds of three at 64 and in the one
-at 30 (distance 7.1e-4 and 6.0e-4). So the new solver is the only route
+level and fails its certificate in two seeds of three at 64 (distance
+1.5e-7 and 7.1e-4) and in all three at 30 (3.3e-5 to 7.8e-3). So the new solver is the only route
 that gives the copies and the left states, and it is about 100 times slower
 per level than the imaginary-time route: about 1200 s per level against
 about 13 s. This is above the ten times of choice 5.
 
+The question of the plan for 16 sites, whether one MPS per level passes
+the certificate at `maxm=30`, has a negative answer. Sixteen levels share
+the lowest real part there. The four pairs lock by `maxm` with
+certificates of 1.2e-4 to 2.7e-2, and in each seed one to three of them
+are 3e-4 to 2.7e-2 away from any level, with a warning. `get_nh_levels()` takes
+28 to 32 s at `maxm=30` and gives 8 or 9 of the 9 distinct values, with
+residuals of 7e-5 to 8e-4 and distances of 5e-6 to 2e-4. `nhdmrg()` takes
+41 to 47 s, gives one level at 2.4e-8 to 7.8e-6, and never passes its
+certificate. So at 16 sites the imaginary-time route is both faster and
+more accurate. At `maxm=64` only the old rule has finished (seed 0): 21555
+s, the tie grown to its cap of 11 pairs, every certificate between 3.3e-4
+and 4.1e-2 and the values up to 0.1 away, against 74 s and 9 of 9 levels at
+$10^{-7}$ for `get_nh_levels()` and 81 s and one level at $10^{-10}$ for
+`nhdmrg()`.
+
 On the non-reciprocal chain the conjugate pair of lowest real part comes
-out at $10^{-9}$ in both seeds. The third wanted level is the degenerate
-pair at $-5.170959\mp1.078398i$, and there the run locks by `maxm` with a
-certificate of 5.5e-3 and 1.1e-2, and $\kappa$ of 36 and 480. In seed 0
-the returned value sits on the level $-5.167718-0.931957i$, the seventh by
-real part, 0.15 from the wanted one along the imaginary axis; in seed 1 it
-is 7.4e-3 from the wanted level. Both runs warn, so the number is not
-silently wrong, but the wanted level is not resolved at `maxm=64`.
+out at $10^{-9}$ in every seed. The third wanted level is the degenerate
+pair at $-5.170959\mp1.078398i$, and there every run locks by `maxm` with a
+certificate of 4.4e-3 to 1.2e-2, and $\kappa$ of 36 to 480. Seed 2 at
+`maxm=64` returns it at 8.5e-6; seed 1 returns a value 7.4e-3 from it; seed
+0 and the run at `maxm=30` return the level $-5.167718\mp0.931957i$, the
+seventh by real part, 0.15 from the wanted one along the imaginary axis.
+Every one of these runs warns, so the number is not silently wrong, but the
+wanted level is not resolved at `maxm=64`.
+
+The backend does not change the picture. The 14-site PT chain at
+`maxm=64`, seed 0, on ITensor v3 (`phase5_v3.py`, log
+`phase5_v3_pt14_m64_0.out`, one 4.8 GHz core of a workstation, so its wall
+times do not compare with the table) takes 6361 s and 1100 + 1164
+products for the same four levels at 7e-9 to 2.2e-7, against 86 s for
+`get_nh_levels()` and 368 s for `nhdmrg()`, which fails its certificate.
+The ratio to `get_nh_levels()` in wall time is 74, against 123 on
+`"python"`. A complex MPO costs several times more on v3, and the PT chain
+has one.
 
 On the Lindbladian of 4 sites everything converges, with the eigenvalues at
 $10^{-9}$ or better. `get_krylov_spectrum()` at its defaults takes 8 s there
@@ -925,10 +955,17 @@ fail on some finite matrices. Commit b63b469f makes the thin SVD of
 `"python"` retry with the QR-iteration driver `gesvd` on a finite matrix,
 and job 21977554 reruns the six failed calls of the new rule and the
 first seed of the PT chain at 14 sites and `maxm=30`, which neither array
-had, with
-`phase5_capture.py` saving every matrix that `gesdd` fails on. So the
-question of the plan for 16 sites, whether one MPS per level passes the
-certificate at `maxm=30`, has no answer yet.
+had, with `phase5_capture.py` saving every matrix that `gesdd` fails on.
+That confirms the mechanism. The nine matrices captured by 06:00 are
+finite, complex, between 111x128 and 287x256, with smallest singular
+values of 1e-16 to 7e-10, `gesvd` converges on every one, and one run
+printed `Intel oneMKL ERROR: Parameter 4 was incorrect on entry to
+DLASCL`, so the failure is inside MKL's driver. Four of the five reruns
+that ended met one or two such failures and finished, and the fifth met
+none. The PT chain at 16
+sites and `maxm=64` (seed 0) and the Lindbladian of 6 sites (seed 0) are
+still running in that job, seeds 1 and 2 of the first in job 21978478, and
+seeds 1 and 2 of the second in job 21976691.
 
 ### Phase 6, only if Phase 5 asks for it
 
@@ -1000,8 +1037,15 @@ Each one has my recommendation first.
 1. What runs behind `get_excited_states(n>1)` on a non-Hermitian $H$, once
    Phase 5 has its numbers.
    - The block Davidson solver on `"python"` and v3 if it passed the gate
-     of Phase 3, the repaired Arnoldi route elsewhere (recommended).
+     of Phase 3, the repaired Arnoldi route elsewhere (recommended before
+     Phase 5).
    - The repaired Arnoldi route everywhere, the new solver by keyword only.
+
+   After Phase 5 my recommendation moves to the second option. The new
+   solver is the only route that gives the degenerate copies and the left
+   states, but it is 50 to 100 times slower per level than
+   `get_nh_levels()` at 14 sites, and at 16 sites and `maxm=30` it is
+   also less accurate.
 2. Whether Phase 1 goes in alone, before the rest.
    - Yes, as its own commits with their entries in the ledger
      (recommended).

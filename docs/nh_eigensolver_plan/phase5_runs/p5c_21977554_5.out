@@ -1,0 +1,12 @@
+model name	: Intel(R) Xeon(R) Gold 6248 CPU @ 2.50GHz
+tasks: pt16_m64:0
+=== task pt16_m64:0 (maxm 64, seed 0), pid 430825
+exact lowest: [-4.142204-0.408375j -4.142204-0.285458j -4.142204-0.285458j
+ -4.142204-0.162542j -4.142204-0.122917j -4.142204-0.122917j
+ -4.142204-0.j       -4.142204-0.j       -4.142204-0.j
+ -4.142204-0.j       -4.142204+0.122917j -4.142204+0.122917j
+ -4.142204+0.162542j -4.142204+0.285458j -4.142204+0.285458j
+ -4.142204+0.408375j -3.812533-0.408375j -3.812533-0.285458j
+ -3.812533-0.285458j -3.812533-0.285458j]
+gesdd failure 1 at 04:31:04: shape (287, 256), complex128, finite True; gesvd converges, s_max 1.414e+00 s_min 5.843e-15; saved capture/gesdd_fail_430825_1.npy
+gesdd failure 2 at 04:59:36: shape (287, 256), complex128, finite True; gesvd converges, s_max 1.414e+00 s_min 1.111e-14; saved capture/gesdd_fail_430825_2.npy

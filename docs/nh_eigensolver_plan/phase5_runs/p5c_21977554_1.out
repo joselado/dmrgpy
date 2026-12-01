@@ -1,0 +1,26 @@
+model name	: Intel(R) Xeon(R) Gold 6248 CPU @ 2.50GHz
+tasks: pt14_m30:1
+=== task pt14_m30:1 (maxm 30, seed 1), pid 430597
+exact lowest: [-3.617441-0.281201j -3.617441-0.j       -3.617441+0.j
+ -3.617441+0.281201j -3.543336-0.281201j -3.543336-0.281201j
+ -3.543336-0.j       -3.543336-0.j       -3.543336-0.j
+ -3.543336+0.j       -3.543336+0.281201j -3.543336+0.281201j
+ -3.469232-0.281201j -3.469232-0.j       -3.469232+0.j
+ -3.469232+0.281201j -3.217441-0.281201j -3.217441-0.281201j
+ -3.217441-0.j       -3.217441-0.j      ]
+gesdd failure 1 at 04:00:31: shape (138, 128), complex128, finite True; gesvd converges, s_max 3.053e+00 s_min 1.946e-16; saved capture/gesdd_fail_430597_1.npy
+gesdd failure 2 at 04:08:11: shape (138, 128), complex128, finite True; gesvd converges, s_max 3.267e+00 s_min 1.136e-15; saved capture/gesdd_fail_430597_2.npy
+block_davidson_pairs: 3144 s, products 1762 + 1916, peak 486 MB, groups [[1, 2], [3], [0]]
+   warning: block_davidson_mps: 4 of 4 pairs are above the tolerance 3.0e-05 (largest measured relative residual 7.0e-05): the bond dimension maxm=30 (cutoff 1e-12) limits 4 of them, which reached maxm and failed 3 measurements
+   warning: block_davidson_mps: 4 of 4 pairs are above the tolerance 3.0e-05 (largest measured relative residual 6.5e-05): the bond dimension maxm=30 (cutoff 1e-12) limits 4 of them, which reached maxm and failed 3 measurements
+   E -3.61744083-0.28120064j cert 6.8e-05 (r 6.8e-05 l 5.5e-05) kappa 7.45 kappa*r 5.0e-04 | level -3.61744092-0.28120064j dist 8.6e-08 (0.00027 cert) one-sided dist 2.2e-04
+   E -3.61744076-0.00000020j cert 1.4e-04 (r 1.4e-04 l 5.9e-05) kappa 7.09 kappa*r 9.9e-04 | level -3.61744092-0.00000000j dist 2.6e-07 (0.0004 cert) one-sided dist 2.1e-04
+   E -3.61744120-0.00000001j cert 9.1e-05 (r 9.1e-05 l 6.5e-05) kappa 7.09 kappa*r 6.4e-04 | level -3.61744092+0.00000000j dist 2.8e-07 (0.00068 cert) one-sided dist 1.6e-04
+   E -3.61744092+0.28120062j cert 3.5e-05 (r 3.4e-05 l 3.5e-05) kappa 7.45 kappa*r 2.6e-04 | level -3.61744092+0.28120064j dist 1.7e-08 (0.0001 cert) one-sided dist 2.8e-05
+get_nh_levels: 23 s, 3 levels, peak 486 MB
+   E -3.61746991-0.28119196j r 1.3e-04 dist 3.0e-05
+   E -3.61744137+0.00000131j r 2.0e-05 dist 1.4e-06
+   E -3.61742917+0.28119374j r 1.7e-05 dist 1.4e-05
+Warning: nhdmrg did not reach the residual tolerance after 5 tries (best relative residual 0.013690873188071306); consider raising nsweeps, maxm or krylovdim
+nhdmrg: 37 s, E -3.61746961-0.28121663j dist 3.3e-05, peak 486 MB
+gesdd failures in this process: 2
