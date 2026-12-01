@@ -1,0 +1,34 @@
+model name	: Intel(R) Xeon(R) Gold 6248 CPU @ 2.50GHz
+tasks: nonrec14_m64:1 nonrec14_m64:2
+=== task nonrec14_m64:1 (maxm 64, seed 1), pid 103707
+exact lowest: [-5.437835-1.920955j -5.437835+1.920955j -5.170959-1.078398j
+ -5.170959-1.078398j -5.170959+1.078398j -5.170959+1.078398j
+ -5.167718-0.931957j -5.167718-0.931957j]
+block_davidson_pairs: 6389 s, products 1705 + 1899, peak 621 MB, groups [[8, 0, 3, 5, 2, 6, 4, 1, 7]]
+   warning: block_davidson_mps: 7 of 9 pairs are above the tolerance 3.0e-05 (largest measured relative residual 1.3e-02): the bond dimension maxm=64 (cutoff 1e-12) limits 7 of them, which reached maxm and failed 3 measurements
+   warning: block_davidson_mps: the tied set at the edge of the wanted levels is cut at 11
+   warning: block_davidson_mps: 9 of 11 pairs are above the tolerance 3.0e-05 (largest measured relative residual 4.9e-02): the bond dimension maxm=64 (cutoff 1e-12) limits 9 of them, which reached maxm and failed 3 measurements
+   warning: block_davidson_pairs: 9 pairs recombined inside a kappa*r group by the two-sided Rayleigh-Ritz have a certificate above 10 times the tolerance 3.0e-05 (largest 8.7e-02, kappa*r 6.3e+00, at E = (-5.10322621+1.11938681j)):
+   E -5.43783500-1.92095521j cert 1.1e-03 (r 1.6e-05 l 1.1e-03) kappa 8.83 kappa*r 1.0e-02 | level -5.43783500-1.92095518j dist 2.6e-08 (2.7e-06 cert) one-sided dist 7.1e-06
+   E -4.96373568-1.53281185j cert 4.6e-02 (r 1.1e-02 l 4.6e-02) kappa 22 kappa*r 1.0e+00 | level -4.95913494-1.53438105j dist 4.9e-03 (0.014 cert) one-sided dist 1.7e-02
+   E -5.10041787-1.12135932j cert 4.7e-02 (r 1.5e-02 l 4.7e-02) kappa 94.5 kappa*r 4.5e+00 | level -5.17095916-1.07839792j dist 8.3e-02 (0.22 cert) one-sided dist 6.6e-02
+   E -5.16689763-1.07398046j cert 5.1e-02 (r 3.7e-03 l 5.1e-02) kappa 78.8 kappa*r 4.0e+00 | level -5.17095916-1.07839792j dist 6.0e-03 (0.015 cert) one-sided dist 1.6e-02
+   E -5.12673448+0.97048644j cert 8.3e-02 (r 2.2e-02 l 8.3e-02) kappa 69.1 kappa*r 5.8e+00 | level -5.16771754+0.93195728j dist 5.6e-02 (0.086 cert) one-sided dist 9.0e-02
+   E -5.17185929+1.08195149j cert 6.3e-02 (r 5.0e-03 l 6.3e-02) kappa 52.5 kappa*r 3.3e+00 | level -5.17095916+1.07839792j dist 3.7e-03 (0.0074 cert) one-sided dist 1.9e-02
+   E -5.10322621+1.11938681j cert 8.7e-02 (r 1.5e-02 l 8.7e-02) kappa 73.3 kappa*r 6.3e+00 | level -5.17095916+1.07839792j dist 7.9e-02 (0.12 cert) one-sided dist 5.2e-02
+   E -4.95937843+1.53322312j cert 6.7e-02 (r 7.5e-03 l 6.7e-02) kappa 19.5 kappa*r 1.3e+00 | level -4.95913494+1.53438105j dist 1.2e-03 (0.0023 cert) one-sided dist 9.4e-03
+   E -5.43783504+1.92095524j cert 7.3e-04 (r 1.6e-05 l 7.3e-04) kappa 8.83 kappa*r 6.5e-03 | level -5.43783500+1.92095518j dist 7.1e-08 (1.2e-05 cert) one-sided dist 1.2e-05
+=== task nonrec14_m64:2 (maxm 64, seed 2), pid 120001
+exact lowest: [-5.437835-1.920955j -5.437835+1.920955j -5.170959-1.078398j
+ -5.170959-1.078398j -5.170959+1.078398j -5.170959+1.078398j
+ -5.167718-0.931957j -5.167718-0.931957j]
+block_davidson_pairs: 6136 s, products 1578 + 1933, peak 617 MB, groups [[0, 5, 3, 1, 4, 2]]
+   warning: block_davidson_mps: 4 of 6 pairs are above the tolerance 3.0e-05 (largest measured relative residual 1.6e-02): the bond dimension maxm=64 (cutoff 1e-12) limits 4 of them, which reached maxm and failed 3 measurements
+   warning: block_davidson_mps: 5 of 7 pairs are above the tolerance 3.0e-05 (largest measured relative residual 1.4e-02): the bond dimension maxm=64 (cutoff 1e-12) limits 5 of them, which reached maxm and failed 3 measurements
+   warning: block_davidson_pairs: 6 pairs recombined inside a kappa*r group by the two-sided Rayleigh-Ritz have a certificate above 10 times the tolerance 3.0e-05 (largest 6.4e-02, kappa*r 1.5e+00, at E = (-5.23677926+1.02059676j)):
+   E -5.43783499-1.92095518j cert 1.0e-03 (r 9.8e-06 l 1.0e-03) kappa 8.83 kappa*r 9.1e-03 | level -5.43783500-1.92095518j dist 9.5e-09 (1.1e-06 cert) one-sided dist 1.1e-05
+   E -5.17199311-1.07782670j cert 7.8e-03 (r 7.8e-03 l 4.1e-03) kappa 90.6 kappa*r 7.0e-01 | level -5.17095916-1.07839792j dist 1.2e-03 (0.019 cert) one-sided dist 2.5e-02
+   E -5.15622865-1.06538069j cert 3.1e-02 (r 9.6e-03 l 3.1e-02) kappa 85.2 kappa*r 2.7e+00 | level -5.17095916-1.07839792j dist 2.0e-02 (0.079 cert) one-sided dist 2.7e-02
+   E -5.23677926+1.02059676j cert 6.4e-02 (r 4.4e-02 l 6.4e-02) kappa 22.6 kappa*r 1.5e+00 | level -5.17095916+1.07839792j dist 8.8e-02 (0.17 cert) one-sided dist 7.8e-02
+   E -5.17104257+1.08224284j cert 6.3e-03 (r 6.3e-03 l 5.7e-03) kappa 57.5 kappa*r 3.6e-01 | level -5.17095916+1.07839792j dist 3.8e-03 (0.078 cert) one-sided dist 1.6e-02
+   E -5.43783501+1.92095520j cert 3.6e-04 (r 1.6e-05 l 3.6e-04) kappa 8.83 kappa*r 3.2e-03 | level -5.43783500+1.92095518j dist 2.6e-08 (8.7e-06 cert) one-sided dist 1.1e-05

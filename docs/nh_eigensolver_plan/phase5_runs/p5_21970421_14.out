@@ -1,0 +1,89 @@
+model name	: Intel(R) Xeon(R) Gold 6248 CPU @ 2.50GHz
+tasks: lind6_m64:0 lind6_m64:1 lind6_m64:2
+=== task lind6_m64:0 (maxm 64, seed 0), pid 1876600
+exact lowest: [-0.      -0.j        0.052813+0.j        0.091301-1.813109j
+  0.091301+1.813109j  0.108264+0.j        0.114205+0.j
+  0.126064-0.j        0.126064+0.j      ]
+block_davidson_pairs: 4770 s, products 4001 + 4000, peak 606 MB, groups [[4, 5, 8, 3, 1, 9, 10, 6, 2, 0, 7]]
+   warning: block_davidson_mps: 11 of 11 pairs are above the tolerance 3.0e-05 (largest measured relative residual 6.1e-01): the budget of 4000 products is spent
+   warning: block_davidson_mps: the tied set at the edge of the wanted levels is cut at 11
+   warning: block_davidson_mps: 11 of 11 pairs are above the tolerance 3.0e-05 (largest measured relative residual 5.6e-01): the budget of 4000 products is spent
+   warning: block_davidson_pairs: 11 pairs recombined inside a kappa*r group by the two-sided Rayleigh-Ritz have a certificate above 10 times the tolerance 3.0e-05 (largest 1.0e+00, kappa*r 8.0e+01, at E = (0.41207762+1.0472164j)): 
+   E +0.45210477-3.31732681j cert 3.4e-01 (r 3.4e-01 l 2.1e-01) kappa 13.6 kappa*r 4.7e+00 | level +0.19358513-1.94994318j dist 1.4e+00 (0.93 cert) one-sided dist 1.3e+00
+   E +0.49934560-3.15046749j cert 2.5e-01 (r 2.5e-01 l 3.8e-03) kappa 6.86 kappa*r 1.7e+00 | level +0.09130122-1.81310948j dist 1.4e+00 (1.4 cert) one-sided dist 1.3e+00
+   E +0.74012926-3.14744757j cert 3.6e-01 (r 3.6e-01 l 2.9e-01) kappa 46.5 kappa*r 1.7e+01 | level +0.14484306-1.77537220j dist 1.5e+00 (0.99 cert) one-sided dist 1.4e+00
+   E -3.91691168-2.47284943j cert 9.4e-01 (r 8.7e-01 l 9.4e-01) kappa 163 kappa*r 1.5e+02 | level +0.14484306-1.77537220j dist 4.1e+00 (0.78 cert) one-sided dist 1.7e+00
+   E -0.00282948-0.00114669j cert 3.3e-01 (r 2.1e-01 l 3.3e-01) kappa 3.4 kappa*r 1.1e+00 | level -0.00000000-0.00000000j dist 3.1e-03 (0.0093 cert) one-sided dist 5.2e-03
+   E +0.04673163+0.01435591j cert 3.8e-01 (r 3.8e-01 l 3.3e-01) kappa 6.49 kappa*r 2.5e+00 | level +0.05281349+0.00000000j dist 1.6e-02 (0.039 cert) one-sided dist 3.7e-02
+   E +0.41207762+1.04721640j cert 1.0e+00 (r 1.0e+00 l 6.2e-01) kappa 76.4 kappa*r 8.0e+01 | level +0.19606161+1.30800037j dist 3.4e-01 (0.15 cert) one-sided dist 6.5e-01
+   E +0.48330983+2.96036000j cert 7.8e-01 (r 3.4e-01 l 7.8e-01) kappa 15.7 kappa*r 1.2e+01 | level +0.19358513+1.94994318j dist 1.1e+00 (0.34 cert) one-sided dist 8.3e-01
+   E +0.20973586+3.06728158j cert 6.7e-01 (r 2.3e-01 l 6.7e-01) kappa 4.91 kappa*r 3.3e+00 | level +0.09130122+1.81310948j dist 1.3e+00 (0.46 cert) one-sided dist 1.3e+00
+   E +0.34466950+3.07470773j cert 8.1e-01 (r 2.3e-01 l 8.1e-01) kappa 20.6 kappa*r 1.7e+01 | level +0.14484306+1.77537220j dist 1.3e+00 (0.4 cert) one-sided dist 1.3e+00
+   E +0.46073317+3.15424644j cert 7.2e-01 (r 4.9e-01 l 7.2e-01) kappa 19.6 kappa*r 1.4e+01 | level +0.14484306+1.77537220j dist 1.4e+00 (0.47 cert) one-sided dist 1.2e+00
+get_krylov_spectrum: 52 s, peak 606 MB
+   E +0.21540863-1.78070662j r 6.0e-01 dist 5.9e-02
+   E +0.24324012-3.02488970j r 1.6e-01 dist 3.1e-02
+   E +0.28172357-2.96263450j r 3.1e-01 dist 4.2e-02
+   E +0.28502197-0.11280682j r 9.3e-01 dist 7.8e-03
+   E +0.28732364+3.02075878j r 3.6e-01 dist 3.3e-02
+   E +0.29032537+1.72186414j r 8.2e-01 dist 1.9e-02
+   E +0.30504494-0.00338074j r 8.4e-01 dist 4.4e-03
+   E +0.33495207+0.20527454j r 9.8e-01 dist 1.5e-02
+=== task lind6_m64:1 (maxm 64, seed 1), pid 1904430
+exact lowest: [-0.      -0.j        0.052813+0.j        0.091301-1.813109j
+  0.091301+1.813109j  0.108264+0.j        0.114205+0.j
+  0.126064-0.j        0.126064+0.j      ]
+block_davidson_pairs: 4602 s, products 4013 + 4000, peak 611 MB, groups [[5, 4, 6, 8, 1, 7, 10, 0, 9, 3, 2]]
+   warning: block_davidson_mps: 11 of 11 pairs are above the tolerance 3.0e-05 (largest measured relative residual 5.4e-01): the budget of 4000 products is spent
+   warning: block_davidson_mps: the tied set at the edge of the wanted levels is cut at 11
+   warning: block_davidson_mps: 11 of 11 pairs are above the tolerance 3.0e-05 (largest measured relative residual 1.3e+00): the budget of 4000 products is spent
+   warning: block_davidson_pairs: 11 pairs recombined inside a kappa*r group by the two-sided Rayleigh-Ritz have a certificate above 10 times the tolerance 3.0e-05 (largest 1.7e+00, kappa*r 8.2e+01, at E = (-0.19425242+0.40561721j))
+   E +0.34623520-3.34285080j cert 4.2e-01 (r 4.2e-01 l 2.7e-01) kappa 8.6 kappa*r 3.6e+00 | level +0.19358513-1.94994318j dist 1.4e+00 (0.76 cert) one-sided dist 1.1e+00
+   E +0.22804232-3.05064979j cert 3.6e-01 (r 4.2e-02 l 3.6e-01) kappa 3.25 kappa*r 1.2e+00 | level +0.09130122-1.81310948j dist 1.2e+00 (0.84 cert) one-sided dist 1.3e+00
+   E +0.62455551-2.66180063j cert 6.6e-01 (r 5.9e-01 l 6.6e-01) kappa 18.7 kappa*r 1.2e+01 | level +0.14484306-1.77537220j dist 1.0e+00 (0.41 cert) one-sided dist 4.8e-01
+   E +1.08495339-1.75662984j cert 8.2e-01 (r 6.4e-01 l 8.2e-01) kappa 57.4 kappa*r 4.7e+01 | level +0.16432395-1.61657442j dist 9.3e-01 (0.37 cert) one-sided dist 3.6e-01
+   E +0.05739619-0.00008992j cert 6.2e-01 (r 1.2e-01 l 6.2e-01) kappa 3.39 kappa*r 2.1e+00 | level +0.05281349+0.00000000j dist 4.6e-03 (0.007 cert) one-sided dist 2.8e-02
+   E -0.00034646+0.00112297j cert 2.9e-01 (r 1.0e-01 l 2.9e-01) kappa 2.77 kappa*r 8.0e-01 | level -0.00000000-0.00000000j dist 1.2e-03 (0.0041 cert) one-sided dist 2.2e-03
+   E +0.14748009+0.03510412j cert 8.5e-01 (r 3.0e-01 l 8.5e-01) kappa 25.2 kappa*r 2.1e+01 | level +0.14759550+0.00000000j dist 3.5e-02 (0.036 cert) one-sided dist 2.8e-02
+   E +0.31250822+0.09497313j cert 1.1e+00 (r 3.1e-01 l 1.1e+00) kappa 46 kappa*r 5.1e+01 | level +0.19962243+0.13459918j dist 1.2e-01 (0.081 cert) one-sided dist 1.5e-01
+   E -0.19425242+0.40561721j cert 1.7e+00 (r 4.5e-01 l 1.7e+00) kappa 48 kappa*r 8.2e+01 | level +0.12886443+0.32456019j dist 3.3e-01 (0.14 cert) one-sided dist 3.7e-01
+   E +0.57910776+3.13247944j cert 5.1e-01 (r 5.1e-01 l 4.3e-01) kappa 9.45 kappa*r 4.8e+00 | level +0.19358513+1.94994318j dist 1.2e+00 (0.58 cert) one-sided dist 4.4e-01
+   E +0.28169350+3.17652137j cert 3.2e-01 (r 3.2e-01 l 2.8e-01) kappa 5.45 kappa*r 1.8e+00 | level +0.09130122+1.81310948j dist 1.4e+00 (1 cert) one-sided dist 1.3e+00
+get_krylov_spectrum: 48 s, peak 611 MB
+   E +0.21540863-1.78070662j r 6.0e-01 dist 5.9e-02
+   E +0.24324012-3.02488970j r 1.6e-01 dist 3.1e-02
+   E +0.28172357-2.96263450j r 3.1e-01 dist 4.2e-02
+   E +0.28502197-0.11280682j r 9.3e-01 dist 7.8e-03
+   E +0.28732364+3.02075878j r 3.6e-01 dist 3.3e-02
+   E +0.29032537+1.72186414j r 8.2e-01 dist 1.9e-02
+   E +0.30504494-0.00338074j r 8.4e-01 dist 4.4e-03
+   E +0.33495207+0.20527454j r 9.8e-01 dist 1.5e-02
+=== task lind6_m64:2 (maxm 64, seed 2), pid 1916511
+exact lowest: [-0.      -0.j        0.052813+0.j        0.091301-1.813109j
+  0.091301+1.813109j  0.108264+0.j        0.114205+0.j
+  0.126064-0.j        0.126064+0.j      ]
+block_davidson_pairs: 4302 s, products 4024 + 4010, peak 605 MB, groups [[4, 5, 3, 2, 7, 6, 9, 1, 0, 10, 8]]
+   warning: block_davidson_mps: 11 of 11 pairs are above the tolerance 3.0e-05 (largest measured relative residual 4.8e-01): the budget of 4000 products is spent
+   warning: block_davidson_mps: the tied set at the edge of the wanted levels is cut at 11
+   warning: block_davidson_mps: 9 of 11 pairs are above the tolerance 3.0e-05 (largest measured relative residual 1.4e+00): the budget of 4000 products is spent
+   warning: block_davidson_pairs: 11 pairs recombined inside a kappa*r group by the two-sided Rayleigh-Ritz have a certificate above 10 times the tolerance 3.0e-05 (largest 1.8e+00, kappa*r 3.3e+01, at E = (-0.09082819-0.40900499j))
+   E +0.49999958-3.39117425j cert 5.7e-01 (r 5.7e-01 l 6.8e-06) kappa 6.36 kappa*r 3.6e+00 | level +0.19358513-1.94994318j dist 1.5e+00 (0.58 cert) one-sided dist 1.4e+00
+   E +0.50110055-3.14973818j cert 5.0e-01 (r 5.0e-01 l 3.8e-03) kappa 7.24 kappa*r 3.6e+00 | level +0.09130122-1.81310948j dist 1.4e+00 (0.67 cert) one-sided dist 1.3e+00
+   E +0.16491865-3.13552452j cert 1.2e-01 (r 1.2e-01 l 1.1e-01) kappa 11.4 kappa*r 1.4e+00 | level +0.14484306-1.77537220j dist 1.4e+00 (2.7 cert) one-sided dist 1.3e+00
+   E -0.09082819-0.40900499j cert 1.8e+00 (r 5.0e-01 l 1.8e+00) kappa 18.2 kappa*r 3.3e+01 | level +0.12886443-0.32456019j dist 2.4e-01 (0.092 cert) one-sided dist 3.2e-01
+   E +0.00612302-0.00725647j cert 1.6e+00 (r 1.5e-01 l 1.6e+00) kappa 3.91 kappa*r 6.1e+00 | level -0.00000000-0.00000000j dist 9.5e-03 (0.006 cert) one-sided dist 1.9e-03
+   E +0.12686189+0.10007935j cert 1.6e+00 (r 2.4e-01 l 1.6e+00) kappa 13.4 kappa*r 2.2e+01 | level +0.19962243+0.13459918j dist 8.1e-02 (0.042 cert) one-sided dist 1.6e-01
+   E +0.78341984+2.63712022j cert 8.8e-01 (r 7.4e-01 l 8.8e-01) kappa 149 kappa*r 1.3e+02 | level +0.19358513+1.94994318j dist 9.1e-01 (0.27 cert) one-sided dist 2.0e+00
+   E +0.22635790+3.12162630j cert 4.0e-01 (r 3.0e-01 l 4.0e-01) kappa 13.1 kappa*r 5.3e+00 | level +0.09130122+1.81310948j dist 1.3e+00 (0.79 cert) one-sided dist 1.3e+00
+   E +0.49972988+3.14999555j cert 6.4e-01 (r 6.4e-01 l 4.6e-03) kappa 21 kappa*r 1.3e+01 | level +0.14484306+1.77537220j dist 1.4e+00 (0.53 cert) one-sided dist 1.4e+00
+   E +0.49944292+3.15152218j cert 6.6e-01 (r 6.6e-01 l 8.8e-03) kappa 26.2 kappa*r 1.7e+01 | level +0.14484306+1.77537220j dist 1.4e+00 (0.52 cert) one-sided dist 1.3e+00
+   E +0.50000180+3.39117521j cert 7.6e-01 (r 7.6e-01 l 3.7e-05) kappa 14 kappa*r 1.1e+01 | level +0.16432395+1.61657442j dist 1.8e+00 (0.54 cert) one-sided dist 1.8e+00
+get_krylov_spectrum: 59 s, peak 605 MB
+   E +0.21540863-1.78070662j r 6.0e-01 dist 5.9e-02
+   E +0.24324012-3.02488970j r 1.6e-01 dist 3.1e-02
+   E +0.28172357-2.96263450j r 3.1e-01 dist 4.2e-02
+   E +0.28502197-0.11280682j r 9.3e-01 dist 7.8e-03
+   E +0.28732364+3.02075878j r 3.6e-01 dist 3.3e-02
+   E +0.29032537+1.72186414j r 8.2e-01 dist 1.9e-02
+   E +0.30504494-0.00338074j r 8.4e-01 dist 4.4e-03
+   E +0.33495207+0.20527454j r 9.8e-01 dist 1.5e-02

@@ -855,6 +855,81 @@ of at least 30 minutes, with the `sbatch` line proposed to the author
 first. The numbers of this phase are what the first of "Choices that are
 the author's" is decided on.
 
+#### The record of the runs, 2026-12-01
+
+The runs are on `"python"`, the backend Triton has, one Cascade Lake core
+each with BLAS at one thread, at the default MPS tolerance $3\times10^{-5}$.
+Two arrays ran the same 15 tasks: job 21970421 on the code before the
+growth rule above, and job 21976691 on commit dfa98bf8, which has it. The
+logs are in `phase5_runs/`, the stdout of each array task as
+`p5_<job>_<task>.out` (old rule) and `p5b_<job>_<task>.out` (new rule),
+with the wall time, the peak memory and the exit status of each call in the
+matching `.timing` file. The table is the new rule. A product is one MPO
+application; the two numbers are the right run and the left run on
+$H^\dagger$. The certificate is relative to the scale of $H$, and the
+distance to the nearest exact level is absolute.
+
+| case | seeds done | wall time | products | peak | levels | certificate | distance to ED |
+|---|---|---|---|---|---|---|---|
+| PT 14, `maxm=64` | 3 of 3 | 4669 to 4801 s | 1164 to 1222 + 1166 to 1172 | 568 MB | 4 of 4, both copies | 2.0e-5 to 6.0e-5 | 1.8e-9 to 2.4e-7 |
+| PT 14, `maxm=30` | 1 of 2 | 3353 s | 1820 + 1764 | 479 MB | 4 of 4, both copies, locked by `maxm` | 3.5e-5 to 9.1e-5 | 2.2e-8 to 5.0e-7 |
+| non-reciprocal 14, `maxm=64` | 2 of 3 | 3755 and 5495 s | 907 to 1434 + 864 to 1362 | 606 MB | 2 of 3, the third locked by `maxm` | 2.4e-5 to 7.8e-5; 5.5e-3 and 1.1e-2 | 5e-10 to 3e-9; 1.1e-5 and 7.4e-3 |
+| Lindbladian 4, `maxm=64` | 3 of 3 | 670 to 703 s | 2433 to 3155 + 2579 to 3291 | 292 MB | 5, the tied pair grown in | 3.5e-7 to 1.1e-4 | 4.6e-14 to 2.9e-9 |
+
+What we read in it is the following. On the PT chain at 14 sites the
+solver gives every one of the four tied levels, the two copies of the
+degenerate real level included, with $\kappa$ between 7.3 and 8.9 and the
+eigenvalue to $10^{-7}$ or better, also at `maxm=30` where every pair is
+locked by the bond dimension. `get_nh_levels()` on the same chain takes 38
+to 39 s at `maxm=64` and 26 s at 30, gives the three distinct levels with
+residuals of 1e-6 to 3e-6 at 64, at a distance of 5e-8 to 1e-5, and the
+degenerate level once; one seed adds a level at $-3.61766$ with residual
+1.9e-4, 2.2e-4 away from the exact one. `nhdmrg()` takes 36 to 88 s for one
+level and fails its certificate in two seeds of three at 64 and in the one
+at 30 (distance 7.1e-4 and 6.0e-4). So the new solver is the only route
+that gives the copies and the left states, and it is about 100 times slower
+per level than the imaginary-time route: about 1200 s per level against
+about 13 s. This is above the ten times of choice 5.
+
+On the non-reciprocal chain the conjugate pair of lowest real part comes
+out at $10^{-9}$ in both seeds. The third wanted level is the degenerate
+pair at $-5.170959\mp1.078398i$, and there the run locks by `maxm` with a
+certificate of 5.5e-3 and 1.1e-2, and $\kappa$ of 36 and 480. In seed 0
+the returned value sits on the level $-5.167718-0.931957i$, the seventh by
+real part, 0.15 from the wanted one along the imaginary axis; in seed 1 it
+is 7.4e-3 from the wanted level. Both runs warn, so the number is not
+silently wrong, but the wanted level is not resolved at `maxm=64`.
+
+On the Lindbladian of 4 sites everything converges, with the eigenvalues at
+$10^{-9}$ or better. `get_krylov_spectrum()` at its defaults takes 8 s there
+and its values are 6e-3 to 9e-2 from the exact levels, with residuals of
+0.05 to 0.6, so it is no reference at this accuracy.
+
+The rule of 2026-12-01 is what made the difference on the last two chains.
+With the old rule, every level of the non-reciprocal chain and of both
+Lindbladians was joined into one group of 6 to 11 pairs, the two-sided
+Rayleigh-Ritz recombined all of them, and their certificates were 5e-2 to
+1.8: the 4-site Lindbladian spent its 4000 products per side in 903 to
+923 s, the 6-site one in 4302 to 4770 s. On the PT chain the old rule found
+the same levels with 15 to 25 percent more wall time (5562 to 6353 s at
+`maxm=64`).
+
+Twelve calls of the two arrays ended with `numpy.linalg.LinAlgError: SVD
+did not converge`, after 9 to 54 minutes each: every finished run of the PT
+chain at 16 sites, one at 14, the non-reciprocal chain at `maxm=30` and one
+Lindbladian of 6 sites. Every one was raised in the same place, the MPS sum
+$Hx-ex$ of a residual (`compressed_residual`, through `sum_mps_weighted`
+and the SVD of `pyitensor/svd.py`). No warning of an overflow or a NaN came
+before it, which points to the divide-and-conquer driver `gesdd`, known to
+fail on some finite matrices. Commit b63b469f makes the thin SVD of
+`"python"` retry with the QR-iteration driver `gesvd` on a finite matrix,
+and job 21977554 reruns the six failed calls of the new rule and the
+first seed of the PT chain at 14 sites and `maxm=30`, which neither array
+had, with
+`phase5_capture.py` saving every matrix that `gesdd` fails on. So the
+question of the plan for 16 sites, whether one MPS per level passes the
+certificate at `maxm=30`, has no answer yet.
+
 ### Phase 6, only if Phase 5 asks for it
 
 - A shift: `sigma=` with the harmonic extraction, test space

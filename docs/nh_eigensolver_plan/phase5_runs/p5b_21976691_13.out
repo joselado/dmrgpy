@@ -1,0 +1,59 @@
+model name	: Intel(R) Xeon(R) Gold 6248 CPU @ 2.50GHz
+tasks: lind4_m64:0 lind4_m64:1 lind4_m64:2
+=== task lind4_m64:0 (maxm 64, seed 0), pid 411350
+exact lowest: [-0.      +0.j       0.122989-0.j       0.122989+0.j
+  0.141319-1.63431j  0.141319+1.63431j  0.144189+0.j
+  0.17175 -0.j       0.18598 -0.j     ]
+block_davidson_pairs: 703 s, products 2433 + 3291, peak 292 MB, groups [[0], [2, 1], [3], [4]]
+   E -0.00000000-0.00000000j cert 3.1e-06 (r 4.4e-07 l 3.1e-06) kappa 1.66 kappa*r 5.1e-06 | level -0.00000000+0.00000000j dist 2.4e-13 (7.9e-08 cert) one-sided dist 6.5e-08
+   E +0.12298944+0.00000000j cert 1.9e-06 (r 1.9e-06 l 3.4e-07) kappa 2.72 kappa*r 5.2e-06 | level +0.12298944+0.00000000j dist 1.5e-13 (7.1e-08 cert) one-sided dist 1.0e-06
+   E +0.12298944+0.00000000j cert 1.1e-04 (r 1.1e-04 l 7.2e-05) kappa 2.72 kappa*r 3.0e-04 | level +0.12298944-0.00000000j dist 2.9e-09 (2.4e-05 cert) one-sided dist 1.9e-06
+   E +0.14131927-1.63430995j cert 1.3e-06 (r 2.8e-07 l 1.3e-06) kappa 1.6 kappa*r 2.1e-06 | level +0.14131927-1.63430995j dist 3.6e-13 (1.1e-07 cert) one-sided dist 7.6e-08
+   E +0.14131927+1.63430995j cert 7.7e-07 (r 3.7e-07 l 7.7e-07) kappa 1.6 kappa*r 1.2e-06 | level +0.14131927+1.63430995j dist 4.4e-13 (2.2e-07 cert) one-sided dist 5.3e-08
+get_krylov_spectrum: 8 s, peak 301 MB
+   E +0.02159603+0.00054763j r 1.8e-01 dist 2.2e-02
+   E +0.14522792+1.62986932j r 4.8e-02 dist 5.9e-03
+   E +0.14913496-1.63170202j r 7.2e-02 dist 8.2e-03
+   E +0.19200099+0.02949563j r 3.4e-01 dist 3.0e-02
+   E +0.21606503-1.55292548j r 1.0e-01 dist 8.9e-03
+   E +0.26656162+1.55036124j r 2.8e-01 dist 5.8e-02
+   E +0.38115172-0.03894954j r 6.0e-01 dist 4.4e-02
+   E +0.40728983-0.95554579j r 4.8e-01 dist 8.9e-02
+=== task lind4_m64:1 (maxm 64, seed 1), pid 413344
+exact lowest: [-0.      +0.j       0.122989-0.j       0.122989+0.j
+  0.141319-1.63431j  0.141319+1.63431j  0.144189+0.j
+  0.17175 -0.j       0.18598 -0.j     ]
+block_davidson_pairs: 691 s, products 3155 + 2579, peak 290 MB, groups [[0], [2, 1], [3], [4]]
+   E +0.00000000+0.00000000j cert 3.5e-06 (r 6.9e-07 l 3.5e-06) kappa 1.66 kappa*r 5.8e-06 | level -0.00000000+0.00000000j dist 6.8e-13 (1.9e-07 cert) one-sided dist 5.9e-08
+   E +0.12298944-0.00000000j cert 3.1e-05 (r 2.6e-05 l 3.1e-05) kappa 4.34 kappa*r 1.3e-04 | level +0.12298944+0.00000000j dist 9.6e-10 (2.8e-05 cert) one-sided dist 2.0e-06
+   E +0.12298944+0.00000000j cert 5.1e-06 (r 1.9e-06 l 5.1e-06) kappa 4.34 kappa*r 2.2e-05 | level +0.12298944-0.00000000j dist 7.3e-12 (1.3e-06 cert) one-sided dist 2.1e-07
+   E +0.14131927-1.63430995j cert 6.0e-07 (r 1.1e-07 l 6.0e-07) kappa 1.6 kappa*r 9.6e-07 | level +0.14131927-1.63430995j dist 4.6e-14 (2.9e-08 cert) one-sided dist 1.9e-08
+   E +0.14131927+1.63430995j cert 3.5e-07 (r 3.5e-07 l 2.6e-07) kappa 1.6 kappa*r 5.5e-07 | level +0.14131927+1.63430995j dist 6.2e-14 (6.8e-08 cert) one-sided dist 4.8e-08
+get_krylov_spectrum: 8 s, peak 298 MB
+   E +0.02159603+0.00054763j r 1.8e-01 dist 2.2e-02
+   E +0.14522792+1.62986932j r 4.8e-02 dist 5.9e-03
+   E +0.14913496-1.63170202j r 7.2e-02 dist 8.2e-03
+   E +0.19200099+0.02949563j r 3.4e-01 dist 3.0e-02
+   E +0.21606503-1.55292548j r 1.0e-01 dist 8.9e-03
+   E +0.26656162+1.55036124j r 2.8e-01 dist 5.8e-02
+   E +0.38115172-0.03894954j r 6.0e-01 dist 4.4e-02
+   E +0.40728983-0.95554579j r 4.8e-01 dist 8.9e-02
+=== task lind4_m64:2 (maxm 64, seed 2), pid 415143
+exact lowest: [-0.      +0.j       0.122989-0.j       0.122989+0.j
+  0.141319-1.63431j  0.141319+1.63431j  0.144189+0.j
+  0.17175 -0.j       0.18598 -0.j     ]
+block_davidson_pairs: 670 s, products 2470 + 3072, peak 291 MB, groups [[0], [2, 1], [3], [4]]
+   E +0.00000000-0.00000000j cert 6.3e-06 (r 2.0e-06 l 6.3e-06) kappa 1.66 kappa*r 1.0e-05 | level -0.00000000+0.00000000j dist 2.1e-13 (3.4e-08 cert) one-sided dist 9.6e-08
+   E +0.12298944-0.00000000j cert 1.8e-05 (r 1.8e-05 l 6.8e-08) kappa 6.57 kappa*r 1.2e-04 | level +0.12298944-0.00000000j dist 6.1e-13 (3.1e-08 cert) one-sided dist 9.8e-07
+   E +0.12298944+0.00000000j cert 3.7e-05 (r 3.7e-05 l 1.5e-05) kappa 6.57 kappa*r 2.4e-04 | level +0.12298944+0.00000000j dist 6.9e-10 (1.7e-05 cert) one-sided dist 3.1e-06
+   E +0.14131927-1.63430995j cert 2.0e-06 (r 2.0e-06 l 1.5e-06) kappa 1.6 kappa*r 3.2e-06 | level +0.14131927-1.63430995j dist 1.5e-12 (2.8e-07 cert) one-sided dist 1.2e-07
+   E +0.14131927+1.63430995j cert 3.9e-06 (r 3.9e-06 l 7.5e-07) kappa 1.6 kappa*r 6.2e-06 | level +0.14131927+1.63430995j dist 2.8e-12 (2.8e-07 cert) one-sided dist 1.0e-07
+get_krylov_spectrum: 8 s, peak 298 MB
+   E +0.02159603+0.00054763j r 1.8e-01 dist 2.2e-02
+   E +0.14522792+1.62986932j r 4.8e-02 dist 5.9e-03
+   E +0.14913496-1.63170202j r 7.2e-02 dist 8.2e-03
+   E +0.19200099+0.02949563j r 3.4e-01 dist 3.0e-02
+   E +0.21606503-1.55292548j r 1.0e-01 dist 8.9e-03
+   E +0.26656162+1.55036124j r 2.8e-01 dist 5.8e-02
+   E +0.38115172-0.03894954j r 6.0e-01 dist 4.4e-02
+   E +0.40728983-0.95554579j r 4.8e-01 dist 8.9e-02

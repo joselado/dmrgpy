@@ -1,0 +1,16 @@
+model name	: Intel(R) Xeon(R) Gold 6248 CPU @ 2.50GHz
+tasks: nonrec14_m64:0 nonrec14_m30:0
+=== task nonrec14_m64:0 (maxm 64, seed 0), pid 411217
+exact lowest: [-5.437835-1.920955j -5.437835+1.920955j -5.170959-1.078398j
+ -5.170959-1.078398j -5.170959+1.078398j -5.170959+1.078398j
+ -5.167718-0.931957j -5.167718-0.931957j]
+block_davidson_pairs: 5495 s, products 1434 + 1362, peak 606 MB, groups [[0, 2], [1]]
+   warning: block_davidson_mps: 1 of 3 pairs are above the tolerance 3.0e-05 (largest measured relative residual 4.8e-03): the bond dimension maxm=64 (cutoff 1e-12) limits 1 of them, which reached maxm and failed 3 measurements
+   warning: block_davidson_pairs: 1 pairs recombined inside a kappa*r group by the two-sided Rayleigh-Ritz have a certificate above 10 times the tolerance 3.0e-05 (largest 5.5e-03, kappa*r 2.0e-01, at E = (-5.16771919-0.9319677j)): 
+   E -5.43783500-1.92095518j cert 2.4e-05 (r 1.6e-05 l 2.4e-05) kappa 8.83 kappa*r 2.1e-04 | level -5.43783500-1.92095518j dist 8.4e-10 (4.2e-06 cert) one-sided dist 8.8e-06
+   E -5.43783500+1.92095518j cert 2.6e-05 (r 2.2e-05 l 2.6e-05) kappa 8.83 kappa*r 2.3e-04 | level -5.43783500+1.92095518j dist 5.1e-10 (2.3e-06 cert) one-sided dist 9.7e-06
+   E -5.16771919-0.93196770j cert 5.5e-03 (r 5.5e-03 l 3.1e-05) kappa 35.7 kappa*r 2.0e-01 | level -5.16771754-0.93195728j dist 1.1e-05 (0.00024 cert) one-sided dist 2.0e-02
+=== task nonrec14_m30:0 (maxm 30, seed 0), pid 425615
+exact lowest: [-5.437835-1.920955j -5.437835+1.920955j -5.170959-1.078398j
+ -5.170959-1.078398j -5.170959+1.078398j -5.170959+1.078398j
+ -5.167718-0.931957j -5.167718-0.931957j]

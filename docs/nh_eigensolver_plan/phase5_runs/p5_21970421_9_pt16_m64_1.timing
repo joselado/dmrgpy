@@ -1,0 +1,5 @@
+    raise LinAlgError("SVD did not converge")
+numpy.linalg.LinAlgError: SVD did not converge
+	Elapsed (wall clock) time (h:mm:ss or m:ss): 6:44.24
+	Maximum resident set size (kbytes): 1053332
+	Exit status: 1

@@ -1,0 +1,25 @@
+model name	: Intel(R) Xeon(R) Gold 6248 CPU @ 2.50GHz
+tasks: pt14_m64:2
+=== task pt14_m64:2 (maxm 64, seed 2), pid 2884904
+exact lowest: [-3.617441-0.281201j -3.617441-0.j       -3.617441+0.j
+ -3.617441+0.281201j -3.543336-0.281201j -3.543336-0.281201j
+ -3.543336-0.j       -3.543336-0.j       -3.543336-0.j
+ -3.543336+0.j       -3.543336+0.281201j -3.543336+0.281201j
+ -3.469232-0.281201j -3.469232-0.j       -3.469232+0.j
+ -3.469232+0.281201j -3.217441-0.281201j -3.217441-0.281201j
+ -3.217441-0.j       -3.217441-0.j      ]
+block_davidson_pairs: 6353 s, products 1523 + 1337, peak 575 MB, groups [[1, 2], [0], [3]]
+   E -3.61744094-0.28120065j cert 3.3e-05 (r 2.6e-05 l 3.3e-05) kappa 7.46 kappa*r 2.5e-04 | level -3.61744092-0.28120064j dist 2.5e-08 (0.00016 cert) one-sided dist 4.0e-05
+   E -3.61744116-0.00000007j cert 5.3e-05 (r 5.3e-05 l 3.6e-05) kappa 10.4 kappa*r 5.5e-04 | level -3.61744092+0.00000000j dist 2.5e-07 (0.001 cert) one-sided dist 1.9e-04
+   E -3.61744094+0.00000013j cert 3.4e-05 (r 3.4e-05 l 3.4e-05) kappa 10.4 kappa*r 3.5e-04 | level -3.61744092-0.00000000j dist 1.4e-07 (0.00087 cert) one-sided dist 3.6e-05
+   E -3.61744092+0.28120065j cert 3.9e-05 (r 3.9e-05 l 2.3e-05) kappa 7.46 kappa*r 2.9e-04 | level -3.61744092+0.28120064j dist 8.0e-09 (4.5e-05 cert) one-sided dist 1.4e-04
+get_nh_levels: 47 s, 7 levels, peak 575 MB
+   E -3.61765643-0.00003207j r 1.9e-04 dist 2.2e-04
+   E -3.61744096+0.00000002j r 8.5e-07 dist 5.1e-08
+   E -3.61743749-0.28119474j r 1.8e-06 dist 6.8e-06
+   E -3.61743717+0.28119582j r 1.3e-06 dist 6.1e-06
+   E -3.54340213-0.28111017j r 3.5e-04 dist 1.1e-04
+   E -3.54332233+0.00000419j r 8.6e-04 dist 1.5e-05
+   E -3.54312145+0.28136304j r 6.9e-04 dist 2.7e-04
+Warning: nhdmrg did not reach the residual tolerance after 5 tries (best relative residual 0.0011254699334959637); consider raising nsweeps, maxm or krylovdim
+nhdmrg: 107 s, E -3.61744096-0.28120079j dist 1.5e-07, peak 575 MB

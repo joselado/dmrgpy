@@ -1,0 +1,25 @@
+model name	: Intel(R) Xeon(R) Gold 6248 CPU @ 2.50GHz
+tasks: nonrec14_m64:0 nonrec14_m30:0
+=== task nonrec14_m64:0 (maxm 64, seed 0), pid 103683
+exact lowest: [-5.437835-1.920955j -5.437835+1.920955j -5.170959-1.078398j
+ -5.170959-1.078398j -5.170959+1.078398j -5.170959+1.078398j
+ -5.167718-0.931957j -5.167718-0.931957j]
+block_davidson_pairs: 7323 s, products 1941 + 2263, peak 613 MB, groups [[6, 0, 1, 5, 2, 4, 3, 7, 8]]
+   warning: block_davidson_mps: 7 of 9 pairs are above the tolerance 3.0e-05 (largest measured relative residual 3.8e-02): the bond dimension maxm=64 (cutoff 1e-12) limits 7 of them, which reached maxm and failed 3 measurements
+   warning: block_davidson_mps: 8 of 10 pairs are above the tolerance 3.0e-05 (largest measured relative residual 2.1e-02): the bond dimension maxm=64 (cutoff 1e-12) limits 8 of them, which reached maxm and failed 3 measurements
+   warning: block_davidson_pairs: 9 pairs recombined inside a kappa*r group by the two-sided Rayleigh-Ritz have a certificate above 10 times the tolerance 3.0e-05 (largest 4.9e-02, kappa*r 3.2e+00, at E = (-5.1743108-1.08220948j)): 
+   E -5.43783502-1.92095513j cert 3.2e-03 (r 9.9e-06 l 3.2e-03) kappa 8.83 kappa*r 2.8e-02 | level -5.43783500-1.92095518j dist 5.0e-08 (1.9e-06 cert) one-sided dist 7.2e-06
+   E -5.17431080-1.08220948j cert 4.9e-02 (r 3.9e-03 l 4.9e-02) kappa 65.3 kappa*r 3.2e+00 | level -5.17095916-1.07839792j dist 5.1e-03 (0.013 cert) one-sided dist 1.8e-02
+   E -5.17056276-1.07640582j cert 4.8e-02 (r 4.2e-03 l 4.8e-02) kappa 62.4 kappa*r 3.0e+00 | level -5.17095916-1.07839792j dist 2.0e-03 (0.0054 cert) one-sided dist 3.1e-02
+   E -5.14396078+0.92789449j cert 3.5e-02 (r 3.5e-02 l 1.8e-02) kappa 43.9 kappa*r 1.5e+00 | level -5.16771754+0.93195728j dist 2.4e-02 (0.087 cert) one-sided dist 6.4e-02
+   E -5.16486018+1.05826677j cert 3.0e-02 (r 4.7e-03 l 3.0e-02) kappa 40.2 kappa*r 1.2e+00 | level -5.17095916+1.07839792j dist 2.1e-02 (0.088 cert) one-sided dist 2.5e-02
+   E -5.17163086+1.07767583j cert 4.6e-03 (r 4.6e-03 l 3.1e-03) kappa 55.9 kappa*r 2.6e-01 | level -5.17095916+1.07839792j dist 9.9e-04 (0.027 cert) one-sided dist 1.4e-02
+   E -5.43783501+1.92095523j cert 8.3e-04 (r 1.3e-05 l 8.3e-04) kappa 8.83 kappa*r 7.3e-03 | level -5.43783500+1.92095518j dist 5.6e-08 (8.1e-06 cert) one-sided dist 1.7e-05
+   E -4.95930919-1.53526519j cert 3.3e-02 (r 5.5e-03 l 3.3e-02) kappa 24.4 kappa*r 8.1e-01 | level -4.95913494-1.53438105j dist 9.0e-04 (0.0035 cert) one-sided dist 7.9e-03
+   E -4.95881372-1.53267039j cert 1.6e-02 (r 6.6e-03 l 1.6e-02) kappa 22.7 kappa*r 3.6e-01 | level -4.95913494-1.53438105j dist 1.7e-03 (0.014 cert) one-sided dist 1.4e-02
+=== task nonrec14_m30:0 (maxm 30, seed 0), pid 123612
+exact lowest: [-5.437835-1.920955j -5.437835+1.920955j -5.170959-1.078398j
+ -5.170959-1.078398j -5.170959+1.078398j -5.170959+1.078398j
+ -5.167718-0.931957j -5.167718-0.931957j]
+
+Intel oneMKL ERROR: Parameter 4 was incorrect on entry to DLASCL.

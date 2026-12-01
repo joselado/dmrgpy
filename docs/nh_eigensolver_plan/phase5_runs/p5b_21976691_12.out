@@ -1,0 +1,23 @@
+model name	: Intel(R) Xeon(R) Gold 6248 CPU @ 2.50GHz
+tasks: nonrec14_m64:1 nonrec14_m64:2
+=== task nonrec14_m64:1 (maxm 64, seed 1), pid 411273
+exact lowest: [-5.437835-1.920955j -5.437835+1.920955j -5.170959-1.078398j
+ -5.170959-1.078398j -5.170959+1.078398j -5.170959+1.078398j
+ -5.167718-0.931957j -5.167718-0.931957j]
+block_davidson_pairs: 3755 s, products 907 + 864, peak 601 MB, groups [[0, 1, 2]]
+   warning: block_davidson_mps: 1 of 3 pairs are above the tolerance 3.0e-05 (largest measured relative residual 6.9e-03): the bond dimension maxm=64 (cutoff 1e-12) limits 1 of them, which reached maxm and failed 3 measurements
+   warning: block_davidson_mps: 1 of 3 pairs are above the tolerance 3.0e-05 (largest measured relative residual 9.7e-04): the bond dimension maxm=64 (cutoff 1e-12) limits 1 of them, which reached maxm and failed 3 measurements
+   warning: block_davidson_pairs: 1 pairs recombined inside a kappa*r group by the two-sided Rayleigh-Ritz have a certificate above 10 times the tolerance 3.0e-05 (largest 1.1e-02, kappa*r 5.4e+00, at E = (-5.17723893-1.08236779j)):
+   E -5.43783500-1.92095518j cert 5.1e-05 (r 5.1e-05 l 4.0e-05) kappa 8.83 kappa*r 4.5e-04 | level -5.43783500-1.92095518j dist 2.7e-09 (6.3e-06 cert) one-sided dist 2.1e-05
+   E -5.43783500+1.92095518j cert 7.8e-05 (r 7.8e-05 l 7.8e-05) kappa 8.83 kappa*r 6.9e-04 | level -5.43783500+1.92095518j dist 2.5e-09 (3.8e-06 cert) one-sided dist 2.6e-05
+   E -5.17723893-1.08236779j cert 1.1e-02 (r 1.1e-02 l 1.3e-03) kappa 480 kappa*r 5.4e+00 | level -5.17095916-1.07839792j dist 7.4e-03 (0.083 cert) one-sided dist 6.9e-02
+=== task nonrec14_m64:2 (maxm 64, seed 2), pid 421302
+exact lowest: [-5.437835-1.920955j -5.437835+1.920955j -5.170959-1.078398j
+ -5.170959-1.078398j -5.170959+1.078398j -5.170959+1.078398j
+ -5.167718-0.931957j -5.167718-0.931957j]
+block_davidson_pairs: 3638 s, products 889 + 1338, peak 603 MB, groups [[0, 1, 2]]
+   warning: block_davidson_mps: 1 of 3 pairs are above the tolerance 3.0e-05 (largest measured relative residual 1.1e-02): the bond dimension maxm=64 (cutoff 1e-12) limits 1 of them, which reached maxm and failed 3 measurements
+   warning: block_davidson_pairs: 1 pairs recombined inside a kappa*r group by the two-sided Rayleigh-Ritz have a certificate above 10 times the tolerance 3.0e-05 (largest 1.2e-02, kappa*r 5.8e-01, at E = (-5.17095537-1.07840558j)):
+   E -5.43783500-1.92095518j cert 1.5e-05 (r 1.4e-05 l 1.5e-05) kappa 8.83 kappa*r 1.3e-04 | level -5.43783500-1.92095518j dist 9.3e-10 (7.7e-06 cert) one-sided dist 1.7e-05
+   E -5.43783500+1.92095518j cert 2.3e-05 (r 2.3e-05 l 2.1e-05) kappa 8.83 kappa*r 2.0e-04 | level -5.43783500+1.92095518j dist 5.2e-10 (2.8e-06 cert) one-sided dist 3.0e-05
+   E -5.17095537-1.07840558j cert 1.2e-02 (r 1.2e-02 l 3.8e-05) kappa 46.4 kappa*r 5.8e-01 | level -5.17095916-1.07839792j dist 8.5e-06 (8.7e-05 cert) one-sided dist 3.7e-02
