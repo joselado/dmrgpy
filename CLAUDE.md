@@ -483,6 +483,37 @@ no clear mechanism, and the design of a new algorithm. The suggestion
 names the task and its cost; the author decides. Such an agent keeps the
 usual cap of at most three Python processes at once across all agents.
 
+## Package-wide principles (the author, 2026-12-01)
+
+The author's aim is that calculations are physically correct and
+accurate, and that the interface is consistent, predictable and robust.
+On 2026-12-01 they settled the open items by principle rather than one
+by one. Apply these before asking about a single item, and ask in
+groups when an item does not fit them.
+
+- **Backends in tiers.** v3 and `"python"` support every feature with
+  the same results and the same exception types. `julia_live` is best
+  effort with documented gaps, but raises the same exception types as the
+  others (not `juliacall.JuliaError`). v2 is frozen: bug fixes only.
+- **Defaults are converged, with a check.** A default parameter gives a
+  converged answer at typical sizes, and each method checks its own
+  convergence and warns naming the keyword to raise.
+- **An input out of reach falls back and says so.** A method switches to
+  a route that is correct for that input and warns naming the switch,
+  never silently. It does not run anyway and return a possibly wrong
+  number.
+- **An uncertified result is returned and warned**, with its certificate,
+  on every method (picked for non-Hermitian levels, the same rule here).
+- **Random starts stay random, and the spread is reported**: tests check
+  over several seeds instead of pinning one.
+- **Sizes up to about 100 sites at `maxm=128` must work.** A failure in
+  that range is a bug to fix, checked by a size benchmark on Triton
+  before a release; beyond it a documented limit.
+- **Push gate: subset, then full.** Push after the tests of the touched
+  files pass; the full suite without `julia_live` runs right after, and a
+  failure is fixed first thing. `julia_live` runs when Julia code
+  changed. A push still needs the author's go.
+
 ## Architecture
 
 ### Entry point classes
