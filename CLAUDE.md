@@ -513,6 +513,21 @@ groups when an item does not fit them.
   files pass; the full suite without `julia_live` runs right after, and a
   failure is fixed first thing. `julia_live` runs when Julia code
   changed. A push still needs the author's go.
+- **A change of a public result goes in at once**, with an entry in
+  `docs/numerical_changes.md`; no deprecation period and no keyword to
+  get the old numbers back.
+- **Diagnostics by `info=True`.** Every iterative method takes
+  `info=True` and then also returns one dict with the same keys
+  (residuals, certificate, converged, cost); the default returns stay.
+- **Tolerances per method, documented.** One tolerance keyword per
+  method, relative to the scale of the problem, named `tol` where it means
+  the same thing, with its meaning stated in the guide.
+- **A new physics method is validated** by agreement with ED at small
+  size on at least two models and with a second MPS backend at a larger
+  size, in the tests, plus a paper benchmark when one exists.
+- **Priority: correctness first.** The known wrong-number and size bugs
+  inside 100 sites, then the non-Hermitian follow-ups, then ROADMAP
+  features, then speed and the GPU.
 
 ## Architecture
 
