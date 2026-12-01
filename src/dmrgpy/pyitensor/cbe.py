@@ -104,7 +104,7 @@ from .dmrg import (_all_right_environments, _davidson_ground_state,
                    zero_site_heff)
 from .index import Index
 from .mpsalgebra import _link_at, mpo_is_hermitian
-from .svd import _svd_truncated, _truncate
+from .svd import _svd_truncated, _truncate, thin_svd
 from .tensor import ITensor, commonIndex
 
 # Singular values below this fraction of the scale of the object they come
@@ -141,8 +141,7 @@ def _count(s_host, scale, eps, cap):
 
 
 def _svd(mat):
-    xp = bk.xp()
-    U, s, Vh = xp.linalg.svd(mat, full_matrices=False)
+    U, s, Vh = thin_svd(mat)
     return U, s, Vh, np.asarray(bk.to_host(s)).real
 
 

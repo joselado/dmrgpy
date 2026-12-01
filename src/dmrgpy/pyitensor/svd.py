@@ -119,8 +119,9 @@ def thin_svd(mat):
     Phase 5 runs of docs/nh_eigensolver_plan.md raised "SVD did not
     converge" in 12 runs (14 and 16 sites, maxm 30 and 64, MKL on Triton),
     each after 9 to 54 minutes of the run. A matrix with NaN or inf
-    entries still raises, naming them. On a device there is no second driver, so the error of
-    the device SVD is raised unchanged."""
+    entries still raises, naming them. On a device there is no second
+    driver, and a device SVD returns NaN instead of raising, so the check
+    of the singular values in _svd_truncated is what catches it there."""
     try:
         return bk.xp().linalg.svd(mat, full_matrices=False)
     except np.linalg.LinAlgError:
@@ -185,9 +186,15 @@ def _svd_truncated(mat, cutoff, maxdim, mindim):
     _GRAM_MIN_RELATIVE_SV) -- so this is a speedup, never a silent
     accuracy trade."""
     m, n = mat.shape
+    gram = None
     if min(m, n) >= _GRAM_MIN_DIM:
         left = m <= n
-        S, evecs = _gram_spectrum(mat, left)
+        try:
+            gram = _gram_spectrum(mat, left)
+        except np.linalg.LinAlgError:
+            pass # the eigh of the Gram matrix did not converge: exact SVD below
+    if gram is not None:
+        S, evecs = gram
         # The truncation rule is a cumulative sum plus data-dependent
         # branching over O(chi) numbers -- worthless on a device, and a
         # device array cannot be compared with a Python float. So the
@@ -196,7 +203,8 @@ def _svd_truncated(mat, cutoff, maxdim, mindim):
         S_host = bk.to_host(S) if bk.is_device() else S
         keep, discarded = _truncate(S_host, cutoff, maxdim if maxdim else None,
                                     max(1, mindim))
-        if S_host[0] > 0.0 and S_host[keep - 1] >= _GRAM_MIN_RELATIVE_SV * S_host[0]:
+        if np.isfinite(S_host).all() and S_host[0] > 0.0 and \
+                S_host[keep - 1] >= _GRAM_MIN_RELATIVE_SV * S_host[0]:
             # The eigenvectors W are orthonormal to eps, but the factor on
             # the other side, recovered as W^dag M / s, is orthonormal only
             # to ~eps*(s_max/s)**2: at s/s_max = 1e-6 its columns overlap by
@@ -223,6 +231,11 @@ def _svd_truncated(mat, cutoff, maxdim, mindim):
 
     U, S, Vh = thin_svd(mat)
     S_host = bk.to_host(S) if bk.is_device() else S
+    if not np.isfinite(S_host).all():
+        # numpy returns inf singular values without raising for some inf
+        # entries, and a device SVD returns NaN for a NaN entry
+        raise np.linalg.LinAlgError("SVD of a %dx%d matrix gave NaN or inf "
+                                    "singular values" % (m, n))
     keep, discarded = _truncate(S_host, cutoff, maxdim if maxdim else None,
                                 max(1, mindim))
     return U[:, :keep], S, S_host, Vh[:keep, :], keep, discarded

@@ -46,3 +46,39 @@ def test_nan_entries_still_raise(monkeypatch):
     _failing_gesdd(monkeypatch)
     with pytest.raises(np.linalg.LinAlgError, match="NaN or inf"):
         psvd.thin_svd(m)
+
+
+def test_the_gram_route_survives_a_gesdd_failure(monkeypatch):
+    """Above _GRAM_MIN_DIM the kept block is factorized by thin_svd too."""
+    rng = np.random.default_rng(2)
+    m = rng.normal(size=(40, 30)) @ np.diag(np.logspace(0, -3, 30))
+    ref = psvd._svd_truncated(m, 0., None, 1)
+    _failing_gesdd(monkeypatch)
+    U, S, S_host, Vh, keep, disc = psvd._svd_truncated(m, 0., None, 1)
+    assert keep == ref[4]
+    assert np.allclose((U * S[:keep]) @ Vh, m, atol=1e-12)
+
+
+def test_a_failed_gram_eigh_takes_the_exact_svd(monkeypatch):
+    rng = np.random.default_rng(3)
+    m = rng.normal(size=(30, 40))
+    def eigh(a, *args, **kw):
+        raise np.linalg.LinAlgError("Eigenvalues did not converge")
+    monkeypatch.setattr(np.linalg, "eigh", eigh)
+    U, S, S_host, Vh, keep, disc = psvd._svd_truncated(m, 0., None, 1)
+    assert keep == 30
+    assert np.allclose((U * S[:keep]) @ Vh, m, atol=1e-12)
+
+
+def test_non_finite_singular_values_raise(monkeypatch):
+    """An SVD that returns inf or NaN without raising (numpy for some inf
+    entries, a device SVD for NaN) is caught by the check of the spectrum."""
+    _svd = np.linalg.svd
+    def svd(a, full_matrices=True, **kw):
+        U, S, Vh = _svd(a, full_matrices=full_matrices)
+        S = S.copy()
+        S[0] = np.inf
+        return U, S, Vh
+    monkeypatch.setattr(np.linalg, "svd", svd)
+    with pytest.raises(np.linalg.LinAlgError, match="NaN or inf singular"):
+        psvd._svd_truncated(np.ones((6, 5)), 0., None, 1)

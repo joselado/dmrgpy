@@ -78,7 +78,12 @@ def run_pairs(make, n, maxm, nwant, seed, wo):
     t0 = time.time()
     with warnings.catch_warnings(record=True) as ws:
         warnings.simplefilter("always")
-        es, R, L, info = bd.block_davidson_pairs(ch, h, nwant, mps=True, seed=seed)
+        try:
+            es, R, L, info = bd.block_davidson_pairs(ch, h, nwant, mps=True, seed=seed)
+        except Exception:
+            for w in ws: print("   warning before the error:", str(w.message)[:220])
+            sys.stdout.flush()
+            raise
     report_pairs("block_davidson_pairs", es, info, wo, rscale, e_id, time.time() - t0, ws)
     return ch, h
 

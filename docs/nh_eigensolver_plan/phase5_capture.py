@@ -9,6 +9,8 @@ import scipy.linalg
 here = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, here)
 out = os.environ.get("CAPTURE_DIR", ".")
+os.makedirs(out, exist_ok=True)
+host = os.uname().nodename.split(".")[0]
 _svd = np.linalg.svd
 count = [0]
 
@@ -18,7 +20,7 @@ def svd(a, *args, **kwargs):
         return _svd(a, *args, **kwargs)
     except np.linalg.LinAlgError:
         count[0] += 1
-        name = os.path.join(out, "gesdd_fail_%s_%d.npy" % (os.getpid(), count[0]))
+        name = os.path.join(out, "gesdd_fail_%s_%s_%d.npy" % (host, os.getpid(), count[0]))
         np.save(name, a)
         finite = bool(np.all(np.isfinite(a)))
         try:
