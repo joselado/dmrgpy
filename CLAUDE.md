@@ -147,6 +147,15 @@ touch Julia code at all, skip them locally with
 node id); run the full suite including `julia_live` before finishing work
 that does touch Julia code, or before a release.
 
+**Subagents do not run the full suite; only the main session does** (the
+author's rule of 2026-12-02: "sub-agents do not run full tests. The full
+test can only be run in the main session"). The full suite is about 2.7
+hours on one core, and an agent is one Python process. An agent runs its
+new tests and the tests of the files it touched, and reports; every
+agent brief says so, and no brief asks for a run over the whole suite,
+also not as a measurement. The main session runs the full suite when
+the push gate below asks for it.
+
 The `examples/` directory (100+ self-contained scripts, one per physical
 model or feature, organized into thematic subfolders) is a second,
 complementary regression surface: broader and more exploratory than
