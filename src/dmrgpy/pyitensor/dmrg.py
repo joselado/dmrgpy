@@ -669,8 +669,8 @@ def _apply_local_update(ket, i, theta, cutoff, maxdim, direction):
     """SVD-split theta (spanning sites i,i+1) back into ket.A(i)/ket.A(i+1)
     with truncation, moving the orthogonality center in `direction`
     ('right': keep U left-orthogonal at i, absorb S*V into i+1; 'left':
-    mirror). Returns the discarded weight of the split, the fraction of
-    |theta|^2 the truncation dropped (Spectrum.truncerr)."""
+    mirror). Returns the Spectrum of the split; its truncerr is the
+    discarded weight, the fraction of |theta|^2 the truncation dropped."""
     left_link = _link_at(ket, i, i - 1)
     s_i = next(ind for ind in ket.A(i).inds if ind.hastags("Site"))
     left_inds = ([left_link] if left_link else []) + [s_i]
@@ -683,11 +683,11 @@ def _apply_local_update(ket, i, theta, cutoff, maxdim, direction):
         ket.set_A(i, U * S)
         ket.set_A(i + 1, V)
         ket.center = i
-    return spec.truncerr
+    return spec
 
 
 def _dmrg_one_sweep(psi, H, maxdim, cutoff, niter, niter_floor=None,
-                    noise=0.0, penalty=None):
+                    noise=0.0, penalty=None, record=None):
     """One full right-then-left two-site ground-state sweep against a
     fixed H, mutating psi in place. Returns the last local bond's
     eigenvalue (dmrg()'s own returned-`energy` convention -- see its
@@ -695,7 +695,9 @@ def _dmrg_one_sweep(psi, H, maxdim, cutoff, niter, niter_floor=None,
     dmrg_generalized() below can reuse the identical sweep machinery
     while rebuilding H itself between sweeps. penalty is an MPO that H
     contains (see dmrg()); its environments are carried along, at the
-    cost of its own small bond dimension."""
+    cost of its own small bond dimension. record, when a list, gets the
+    local eigenvalue and the truncation error of every bond, in sweep
+    order, as (energy, truncerr) pairs (dmrg()'s sweep record)."""
     n = psi.length()
     energy = None
 
@@ -712,7 +714,9 @@ def _dmrg_one_sweep(psi, H, maxdim, cutoff, niter, niter_floor=None,
             pen = (penalty,) + pleft[i - 1] + pright[i + 2]
         energy, theta = _local_ground_state(L, Lbra, R, Rbra, H, psi, i, niter,
                                             niter_floor, noise, pen)
-        _apply_local_update(psi, i, theta, cutoff, maxdim, "right")
+        spec = _apply_local_update(psi, i, theta, cutoff, maxdim, "right")
+        if record is not None:
+            record.append((energy, float(spec.truncerr)))
         left_env[i] = _extend_left(L, Lbra, H, psi, i)
         if penalty is not None:
             pleft[i] = _extend_left(pleft[i - 1][0], pleft[i - 1][1],
@@ -729,7 +733,9 @@ def _dmrg_one_sweep(psi, H, maxdim, cutoff, niter, niter_floor=None,
             pen = (penalty,) + pleft[i - 1] + pright[i + 2]
         energy, theta = _local_ground_state(L, Lbra, R, Rbra, H, psi, i, niter,
                                             niter_floor, noise, pen)
-        _apply_local_update(psi, i, theta, cutoff, maxdim, "left")
+        spec = _apply_local_update(psi, i, theta, cutoff, maxdim, "left")
+        if record is not None:
+            record.append((energy, float(spec.truncerr)))
         right_env[i + 1] = _extend_right(R, Rbra, H, psi, i + 1)
         if penalty is not None:
             pright[i + 1] = _extend_right(pright[i + 2][0], pright[i + 2][1],
@@ -739,7 +745,7 @@ def _dmrg_one_sweep(psi, H, maxdim, cutoff, niter, niter_floor=None,
 
 
 def dmrg(psi, H, sweeps, quiet=True, niter_floor=None, noisy_start=True,
-         penalty=None):
+         penalty=None, record=None):
     """Two-site ground-state DMRG. Mutates psi in place and returns the
     final energy -- mirrors ITensor's own dmrg(psi,H,sweeps,args) signature
     (minus the Args bag, which this package uses explicit kwargs for
@@ -764,19 +770,36 @@ def dmrg(psi, H, sweeps, quiet=True, niter_floor=None, noisy_start=True,
     penalty given, the scale is taken from diag(H_eff) minus
     the penalty's own diagonal, which is the unpenalized operator's, as in
     dmrg_excited(); the preconditioner keeps the full diagonal. This costs
-    one more set of environments, of the penalty's bond dimension."""
+    one more set of environments, of the penalty's bond dimension.
+
+    record, when a list, gets one entry per sweep, the record the
+    convergence check of the ground state reads (groundstate.py's
+    check_gs_convergence): a dict with the sweep's energy (that of its last
+    local solve, the value returned), the lowest and highest local
+    eigenvalue of the sweep, its largest truncation error and its maxdim.
+    It costs nothing: the numbers are the sweep's own."""
     global _NOISE_RNG
     _NOISE_RNG = np.random.default_rng(0) # the same solve twice, bit for bit
     energy = None
     for sweep_i in range(sweeps.nsweep):
         maxdim, cutoff, noise, niter = sweeps.at(sweep_i)
+        bonds = [] if record is not None else None
         energy = _dmrg_one_sweep(psi, H, maxdim, cutoff, niter, niter_floor,
                                  noise if noisy_start and sweep_i == 0 else 0.0,
-                                 penalty)
+                                 penalty, record=bonds)
+        if record is not None and bonds:
+            record.append(sweep_entry(energy, bonds, maxdim))
         if not quiet:
             print("sweep {}: energy = {}".format(sweep_i, energy))
 
     return energy
+
+
+def sweep_entry(energy, bonds, maxdim):
+    """One sweep of dmrg()'s record from its (energy, truncerr) pairs."""
+    es = [float(e) for e, _ in bonds]
+    return dict(energy=float(energy), emin=min(es), emax=max(es),
+                truncerr=max(t for _, t in bonds), maxdim=int(maxdim))
 
 
 def lam0_is_unset(lam0):

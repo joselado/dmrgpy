@@ -790,12 +790,61 @@ class Chain
                                    true,!verbose_)/hscale_up_;
             }
         else
-            energy = dmrg(wf0_,solver_hamiltonian(H_),sweeps,dmrg_args())/hscale_up_;
+            {
+            // the observer records the sweeps for gs_sweep_record(), and
+            // prints what ITensor's default one prints
+            SweepRecorder obs(wf0_,dmrg_args());
+            energy = dmrg(wf0_,solver_hamiltonian(H_),sweeps,obs,dmrg_args())/hscale_up_;
+            for (auto& r : obs.record)
+                for (int k=0;k<3;k++) r[k] /= hscale_up_; // energies, see solver_hamiltonian()
+            gs_record = obs.record;
+            }
         check_sector(wf0_,"gs_energy"); // no-op unless sector mode is on
         wf0_energy_ = energy;
         have_wf0_energy_ = true;
+        if (dmrg_method_=="CBE") gs_record.clear(); // cbe.h keeps no record
         return energy;
         }
+
+    // The sweep record of the solve that produced the state held, one row
+    // per sweep: {energy after the sweep, lowest and highest local
+    // eigenvalue of the sweep, largest truncation error, maxdim}, the
+    // energies in the units of H. Empty when the state held is not a
+    // solve's own (have_wf0_energy_ false: a state set with
+    // set_wavefunction(), or none) and after a CBE solve. Read by
+    // groundstate.py's check_gs_convergence; the same record as
+    // pyitensor's Chain.gs_sweep_record().
+    std::vector<std::vector<double>>
+    gs_sweep_record() const
+        {
+        if (!have_wf0_ || !have_wf0_energy_) return {};
+        return gs_record;
+        }
+
+    // ITensor's DMRGObserver, which also keeps the sweep record above. It
+    // calls the base measure(), so a verbose solve prints as before.
+    class SweepRecorder : public DMRGObserver
+        {
+        public:
+        std::vector<std::vector<double>> record;
+        SweepRecorder(MPS const& psi, Args const& args) : DMRGObserver(psi,args) { }
+        void
+        measure(Args const& args) override
+            {
+            DMRGObserver::measure(args);
+            int sw = args.getInt("Sweep",0);
+            double e = args.getReal("Energy",0);
+            double te = args.getReal("Truncerr",0);
+            if ((int)record.size() < sw)
+                record.push_back({e,e,e,te,(double)args.getInt("MaxDim",0)});
+            auto& r = record.back();
+            r[0] = e;
+            r[1] = std::min(r[1],e);
+            r[2] = std::max(r[2],e);
+            r[3] = std::max(r[3],te);
+            }
+        };
+    std::vector<std::vector<double>> gs_record;
 
     MPS const&
     gs_wavefunction() const

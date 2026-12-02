@@ -531,7 +531,7 @@ def _cbe_sweep(psi, H, left_env, right_env, maxdim, cutoff, niter, noise,
 
 
 def dmrg_cbe(psi, H, sweeps, delta=0.1, quiet=True, noisy_start=True,
-             expand=True, selection="shrewd", penalty=None):
+             expand=True, selection="shrewd", penalty=None, record=None):
     """Ground-state DMRG with one-site updates and controlled bond
     expansion. Same call shape and return value as dmrg.dmrg(): mutates psi
     in place and returns the last local eigenvalue. Each sweep schedule
@@ -546,7 +546,9 @@ def dmrg_cbe(psi, H, sweeps, delta=0.1, quiet=True, noisy_start=True,
     dmrg.dmrg(): its environments are carried along and its diagonal is
     taken out of the Davidson stop scale of the one-site solves, which
     otherwise stop on the scale of the penalty. The bond expansion still
-    uses the full H. None, outside a sector, changes nothing."""
+    uses the full H. None, outside a sector, changes nothing. record, when
+    a list, gets one entry per sweep as in dmrg.dmrg(), with only the
+    sweep's energy (emin and emax are that energy, truncerr is nan)."""
     from .tdvp import _gauge_center
     if selection not in SELECTIONS:
         raise ValueError("dmrg_cbe: unknown selection %r, expected one of %r"
@@ -566,6 +568,10 @@ def dmrg_cbe(psi, H, sweeps, delta=0.1, quiet=True, noisy_start=True,
         energy = _cbe_sweep(psi, H, left_env, right_env, maxdim, cutoff,
                             niter, noise if noisy_start and sweep_i == 0 else 0.0,
                             delta, expand, selection, penalty, pleft, pright)
+        if record is not None:
+            record.append(dict(energy=float(energy), emin=float(energy),
+                               emax=float(energy), truncerr=float("nan"),
+                               maxdim=int(maxdim)))
         if not quiet:
             print("CBE sweep {}: energy = {}".format(sweep_i, energy))
     psi.center = 1

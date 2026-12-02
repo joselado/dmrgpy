@@ -724,6 +724,10 @@ class Chain:
         floor_dim = 0 if self.wf0 is None else _max_link_dim(self.wf0)
         sweeps = self._make_sweeps_ramped(self.nsweeps, self.maxm, floor_dim)
         fresh = self.wf0 is None
+        # the sweep record of this solve (dmrg.dmrg's record=), read by
+        # gs_sweep_record() and groundstate.check_gs_convergence
+        record = []
+        self._gs_record = record
         if fresh:
             self.wf0 = self._default_mps(sweeps.at(0)[0])
         self._check_wf_sites(self.wf0, "gs_energy")
@@ -738,7 +742,8 @@ class Chain:
                 energy = _dmrg_cbe(self.wf0, self._solve_H(), sweeps,
                                    delta=self.cbe_delta,
                                    quiet=not self.verbose, noisy_start=fresh,
-                                   penalty=self._penalty_mpo() if self.sector else None)
+                                   penalty=self._penalty_mpo() if self.sector else None,
+                                   record=record)
         else:
             # in a sector the penalty goes along, so that the local solves
             # stop relative to the scale of H and not of the penalty (see
@@ -747,7 +752,8 @@ class Chain:
             # excited_states.
             energy = dmrg(self.wf0, self._solve_H(), sweeps,
                           quiet=not self.verbose, noisy_start=fresh,
-                          penalty=self._penalty_mpo() if self.sector else None)
+                          penalty=self._penalty_mpo() if self.sector else None,
+                          record=record)
         if self.sector:
             # The solve minimized H + the charge penalty; report <H>, which
             # is the sector's own energy (the penalty is identically zero
@@ -759,6 +765,16 @@ class Chain:
             energy = inner(psi, self.H, psi).real
         self._wf0_energy = energy
         return energy
+
+    def gs_sweep_record(self):
+        """The sweep record of the solve that produced the state held, one
+        dict per sweep (dmrg.dmrg's record=): energy, emin, emax, truncerr,
+        maxdim. Empty when the state held is not a solve's own (a state
+        set with set_wavefunction(), or none), which is exactly when the
+        session has no energy for it."""
+        if self.wf0 is None or self._wf0_energy is None:
+            return []
+        return list(getattr(self, "_gs_record", []))
 
     def gs_wavefunction(self):
         if self.wf0 is None:

@@ -295,6 +295,9 @@ class Many_Body_Chain():
       self.wf0 = None # no initial WF
       self.skip_dmrg_gs = False # skip the DMRG minimization
       self.computed_gs = False # computed the GS already
+      # the sweep check of the last Hermitian ground-state solve on "python"
+      # and v3 (groundstate.check_gs_convergence), None before one
+      self.gs_certificate = None
       # ITensor version, resolving the "pick one for me" default
       self.itensor_version = (cppext.default_backend()
               if itensor_version is None else itensor_version)
@@ -939,6 +942,7 @@ class Many_Body_Chain():
       self.has_ED_obj = False # restart ED obj
       self.skip_dmrg_gs = False
       self.wf0 = None # initial file for GS
+      self.gs_certificate = None # ...and the sweep check of its solve
       self._gs_supplied = False # the chain's state is no longer the caller's
       self._dcex_excited_cache = None # invalidate cached excited states
           # (dcex.py), tied to the ground state being replaced above

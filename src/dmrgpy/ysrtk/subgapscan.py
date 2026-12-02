@@ -113,6 +113,7 @@ import numpy as np
 
 from .. import wilsonchain
 from .. import ysr
+from ..groundstate import seed_solve
 
 
 WARM_FLOOR = 8 # default floor of the warm sweeps, set by "python"
@@ -277,7 +278,10 @@ class _SectorChains(object):
             if es:
                 c.set_initial_wf_guess(c.get_gs())
             c.nsweeps = min(WARM_BLOCK, self.nsweeps - used)
-            es.append(float(np.real(c.gs_energy(mode=self.mode))))
+            # blocks with their own stopping test (warm_tol), not the
+            # sweep check of groundstate.check_gs_convergence
+            with seed_solve(c):
+                es.append(float(np.real(c.gs_energy(mode=self.mode))))
             used += c.nsweeps
             if len(es) >= 2 and abs(es[-1] - es[-2]) < tol:
                 break

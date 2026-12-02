@@ -3182,6 +3182,60 @@ returned state and energy was the output of a noisy sweep.
 `pyitensor/chain.py`'s mirror of the same loop was already correct, so
 this also removes a silent C++/Python divergence.
 
+**The ground-state solve checks its own sweeps**
+(`groundstate.check_gs_convergence`, 2026-12-02). Both first-tier
+sessions keep a record of the solve that produced the state they hold,
+one row per sweep: the energy after the sweep, the lowest and highest
+local eigenvalue of the sweep, its largest truncation error and its
+maxdim. On v3 a `DMRGObserver` subclass (`Chain::SweepRecorder`) fills it
+inside ITensor's own `dmrg()`, and on `"python"` `dmrg.dmrg(record=)`
+does. `gs_sweep_record()` returns it, and returns nothing when the state
+held is not a solve's own (a state set with `set_wavefunction()`). The
+check reads the energy change over the last sweep, dE, and warns with a
+`RuntimeWarning` when dE is above `GS_SWEEP_TOL` = 1e-9 of the energy
+scale of H, the sum of the magnitudes of its non-constant coefficients.
+The energy and the state are returned anyway. The warning names
+`nsweeps`. It names `maxm` instead when the local energies of the last
+sweep spread over more than ten times dE: then the truncation moves the
+energy from sweep to sweep, and more sweeps do not help. The certificate
+is kept as `chain.gs_certificate`, and a stored state of an unconverged
+solve warns again on every reuse (`warn_unconverged`), as the NH-DMRG
+mark does. What decided the check:
+
+- On the 16-site chain of two spins on a metal (`ysr.spin_chain_on_metal`,
+  maxm=64), dE is 4e-6 to 2.5e-4 after 10 and 15 sweeps and 1e-11 to
+  2e-10 after 40, on v3 and `"python"`, three seeds each. The energy
+  error after 10 sweeps is 2e-5 to 2e-4. At the chain defaults (maxm=30,
+  15 sweeps) it is 1.3e-3 to 1.6e-3, half the gap of 2.4e-3, and the
+  check warns there too.
+- The energy variance does not separate these solves. At maxm=64 it is
+  2.8e-5 after 40 sweeps and 3.0e-5 to 4.5e-5 after 10, because the
+  truncation sets it, and it costs 2 to 5 s next to a v3 solve of 5 to
+  8 s. The spread of the local energies of the last sweep does not
+  either: it stays at the truncation level (6e-6 here) when the sweeps
+  have converged.
+- Easy chains are far below the threshold: Heisenberg and spinless
+  fermion chains of 10 to 30 sites at the defaults have dE/scale below
+  2e-13.
+- The check reads numbers the sweep computes anyway. It costs 1e-5 to
+  6e-5 s per solve.
+
+What it does not see: a solve that sits in a wrong symmetry sector with
+zero overlap with the ground state has dE = 0, and so does a solve whose
+error is set by the truncation once its sweeps have converged. A solve
+of one sweep has no dE and is not judged. The CBE route on v3 keeps no
+record, and the excited states, `gs_energy_generalized`, the infinite
+chain, v2 and `julia_live` are not checked here. A solve with `maxde=`
+is judged by its own fluctuation, so it keeps the certificate and does
+not warn. A library routine that solves first to get a start for a
+later solve (a small maxm, few sweeps or a helper term in H) wraps that
+first solve in `groundstate.seed_solve(chain)`, which keeps the
+certificate and does not warn; the solve that starts from the seed is
+checked as usual. Three routines do: `ysr._seed_impurity_charge`,
+`surrogate._warm_sector_solve` and the warm blocks of `subgapscan`,
+which stop on their own test. A new staged solve should do the same,
+and not lower the threshold.
+
 Notable, deliberate implementation details (not bugs to "fix"):
 
 - `mpscpp3` builds every site with `ConserveQNs=false` *by default*, and

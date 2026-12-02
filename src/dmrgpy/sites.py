@@ -88,6 +88,7 @@ STATE = {
     "skip_dmrg_gs":"use set_gs() or set_initial_wf()",
     "sites_from_file":"use set_gs() or set_initial_wf()",
     "excited_from_file":"use set_gs() or set_initial_wf()",
+    "gs_certificate":"the ground-state solve sets it",
     "has_ED_obj":"the ED object is built on demand",
     "ED_obj":"the ED object is built on demand",
     "fermionic":"the chain class sets it",

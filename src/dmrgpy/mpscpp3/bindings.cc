@@ -268,6 +268,9 @@ PYBIND11_MODULE(_dmrgcpp, m)
                 self.set_hamiltonian(terms_from_python(terms));
             }, py::arg("terms"))
         .def("gs_energy",&Chain::gs_energy,py::arg("skip_dmrg")=false)
+        .def("gs_sweep_record",&Chain::gs_sweep_record,
+             "The sweep record of the solve that produced the state held: "
+             "one [energy, emin, emax, truncerr, maxdim] per sweep")
         .def("gs_wavefunction",&Chain::gs_wavefunction,
              py::return_value_policy::copy)
         .def("set_wavefunction",&Chain::set_wavefunction,py::arg("wf"))

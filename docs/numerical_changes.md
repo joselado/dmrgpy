@@ -2938,3 +2938,26 @@ of the returned weight (`info=True` key `truncation_loss`): on the 8-site
 Kondo chain at omega 0.3 it fires at `cvm_maxm=8` (0.22 of ED) and not at
 16. Its cap warning no longer suggests that raising `cvm_local_maxiter`
 certifies the weight.
+
+## The 2026-12-02 sweep check of the ground state
+
+No returned number moves. A Hermitian ground-state solve on `"python"`
+and on v3 now gives a `RuntimeWarning` when its energy still changes by
+more than 1e-9 of the energy scale of H over its last sweep (the scale
+is the sum of the magnitudes of the non-constant coefficients of H). The
+warning names `nsweeps`, or `maxm` when the truncation moves the energy
+more than the sweeps do, and it comes again on every reuse of the stored
+state, as the NH-DMRG warning does. The certificate is
+`chain.gs_certificate`. Seed solves inside the library
+(`groundstate.seed_solve`) and solves with `maxde=` do not warn.
+
+- On the 16-site chain of two spins on a metal at maxm=64 the 10-sweep
+  energy was 2e-5 to 2e-4 above the converged one, and a dynamical
+  quantity computed on it was off by a factor of two, with no warning.
+  At the chain defaults (maxm=30, 15 sweeps) it is 1.3e-3 to 1.6e-3
+  above the exact energy, half the gap. Both now warn.
+- A script that turns every warning into an error raises on such a
+  solve. A test that asserts that a solve gives no warning at all fails
+  when its solve is not converged. `tests/test_ysr_island.py` did,
+  through the seed solve of `ysr._seed_impurity_charge`, which is now
+  marked as a seed.

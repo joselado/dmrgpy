@@ -1,4 +1,5 @@
 from . import mps
+import warnings
 import numpy as np
 
 
@@ -214,19 +215,139 @@ def require_hamiltonian(self):
 
 
 def warn_unconverged(self):
-    """Repeat NH-DMRG's warning whenever a stored state it did not converge
+    """Repeat the warning of a solve that did not converge whenever its
+    stored state is handed out again: the Hermitian sweep check
+    (check_gs_convergence(), a RuntimeWarning) and NH-DMRG's residual
+    below (a printed warning, as at its solve).
+
+    NH-DMRG's warning is repeated whenever a stored state it did not converge
     is handed out again. It printed once, at the solve, and every later
     gs_energy(), get_gs() and vev() reused the state silently: past the
     exceptional point of a PT-symmetric chain, a relative residual of 0.1
     to 0.4 and an energy up to 0.18 from every eigenvalue (2026-10-23 hole
     hunt, leads, finding 8). Keyed to the state object, so set_gs() or a new
     solve clears it."""
+    v = getattr(self,"_gs_sweeps_unconverged",None)
+    if v is not None and v[0] is self.wf0: # the Hermitian sweep check
+        warnings.warn("reusing the stored ground state: "+
+                      _sweep_message(v[1]),RuntimeWarning,stacklevel=3)
     u = getattr(self,"_gs_unconverged",None)
     if u is None or u[0] is not self.wf0: return
     print("Warning: the stored ground state is the best attempt of an "
           "NH-DMRG solve that did not converge (relative residual "+
           str(u[1])+", tol "+str(u[2])+"); consider raising nsweeps, maxm "
           "or krylovdim and solving again")
+
+
+# The convergence check of a Hermitian ground-state solve
+# (check_gs_convergence): the energy change over the last sweep, relative to
+# the energy scale of H, above which the solve warns naming nsweeps.
+GS_SWEEP_TOL = 1e-9
+
+
+def energy_scale(self,e0=None):
+    """The energy scale the sweep check is relative to: the sum of the
+    magnitudes of the coefficients of H, constants left out, which bounds
+    its spectral range (the same scale as the charge penalty of a sector on
+    "python", sector.terms_scale). An H set as an MPO has no terms, and
+    then |e0| is the scale, floored at 1e-300."""
+    h = self.hamiltonian
+    if hasattr(h,"op"):
+        tot = 0.0
+        for t in h.op:
+            if any(f[0]!="Id" for f in t[1:]): tot += abs(complex(t[0]))
+        if tot>0.0: return tot
+    return max(abs(float(np.real(e0))) if e0 is not None else 0.0,1e-300)
+
+
+def sweep_certificate(self,record,e0=None):
+    """The certificate of a Hermitian ground-state solve, from the session's
+    sweep record (gs_sweep_record()): one dict per sweep with the energy
+    after it, the lowest and highest local eigenvalue of the sweep, its
+    largest truncation error and its maxdim.
+
+    The check is the energy change over the last sweep, dE, relative to
+    energy_scale(): converged when dE <= GS_SWEEP_TOL*scale. A solve of one
+    sweep has no dE and is not judged. truncation_limits says that the
+    local energies of the last sweep spread over more than ten times dE,
+    so that the truncation, not the number of sweeps, is what moves the
+    energy; the warning then names maxm instead of nsweeps. Returns None
+    for an empty record."""
+    if not record: return None
+    rec = [r if isinstance(r,dict) else dict(zip(("energy","emin","emax",
+            "truncerr","maxdim"),r)) for r in record]
+    last = rec[-1]
+    spread = float(last["emax"]-last["emin"])
+    scale = energy_scale(self,e0 if e0 is not None else last["energy"])
+    cert = dict(nsweeps=len(rec),energy=float(last["energy"]),
+                spread=spread,truncerr=float(last["truncerr"]),
+                maxdim=int(last["maxdim"]),scale=scale,tol=GS_SWEEP_TOL,
+                dE=None,converged=None,truncation_limits=None)
+    if len(rec)>=2:
+        dE = abs(float(last["energy"])-float(rec[-2]["energy"]))
+        cert["dE"] = dE
+        cert["converged"] = bool(dE<=GS_SWEEP_TOL*scale)
+        cert["truncation_limits"] = bool(spread>10.0*dE)
+    return cert
+
+
+def _sweep_message(cert):
+    head = ("the DMRG ground state did not converge: the energy changed by "
+            "%.2e over the last of %d sweeps, above %.0e of the energy scale "
+            "of H (%.3g); the energy and state are returned as they are. "
+            % (cert["dE"],cert["nsweeps"],cert["tol"],cert["scale"]))
+    if cert["truncation_limits"]:
+        return head+("Raise maxm: the local energies of the last sweep spread "
+                "over %.2e, more than ten times that change, so the "
+                "truncation at maxdim=%d moves the energy, and more sweeps "
+                "will not." % (cert["spread"],cert["maxdim"]))
+    return head+"Raise nsweeps."
+
+
+class seed_solve:
+    """Context in which the ground-state solves of a chain are seeds: the
+    start of a later solve of the same chain, by a library routine that
+    solves first at a small maxm, with few sweeps or with a helper term in
+    H (ysr._seed_impurity_charge, surrogate._warm_sector_solve), or in
+    blocks with a stopping test of its own (subgapscan's adaptive warm
+    solve). Their certificate is kept on the chain, but they do not warn
+    and do not mark the state as unconverged; the solve that starts from
+    the seed is checked as usual.
+
+        with groundstate.seed_solve(c):
+            c.gs_energy()"""
+    def __init__(self,chain): self.chain = chain
+    def __enter__(self):
+        self.old = getattr(self.chain,"_gs_seed",False)
+        self.chain._gs_seed = True
+        return self.chain
+    def __exit__(self,*exc):
+        self.chain._gs_seed = self.old
+        return False
+
+
+def check_gs_convergence(self):
+    """Check the Hermitian ground-state solve the session just ran (or whose
+    state and energy it just handed back) and warn when it has not
+    converged in its sweeps (sweep_certificate()). The energy and the state
+    are returned anyway, by the caller. The certificate is kept on the chain
+    as gs_certificate, and an unconverged one as _gs_sweeps_unconverged,
+    keyed to the state object as NH-DMRG's mark is, so that
+    warn_unconverged() repeats the warning on every reuse of that state and
+    set_gs() or a new solve clears it. Only sessions that keep a sweep
+    record ("python" and v3, two-site DMRG) are checked; on the others the
+    certificate is None."""
+    session = getattr(self,"_session",None)
+    record = (list(session.gs_sweep_record())
+              if session is not None and hasattr(session,"gs_sweep_record")
+              else [])
+    cert = sweep_certificate(self,record,e0=self.e0)
+    self.gs_certificate = cert
+    bad = (cert is not None and cert["converged"] is False
+           and not getattr(self,"_gs_seed",False)) # see seed_solve
+    self._gs_sweeps_unconverged = (self.wf0,cert) if bad else None
+    # stacklevel 5: the caller of Many_Body_Chain.gs_energy()
+    if bad: warnings.warn(_sweep_message(cert),RuntimeWarning,stacklevel=5)
 
 
 def stored_answer_holds(self,kwargs):
@@ -571,6 +692,7 @@ def _take_injected_state(self,wf,supplied=True):
     e = _state_energy(self,wf)
     self.e0 = e
     self.wf0 = wf
+    self.gs_certificate = None # a set state, not a solve's
     self._gs_injected = None
     self._gs_supplied = supplied
     self.computed_gs = True
@@ -796,6 +918,14 @@ def gs_energy_single(self,wf0=None,reconverge=None,maxde=None,maxdepth=5):
         self.wf0 = mps.MPS(MBO=self,cpp_handle=self._session.gs_wavefunction()).copy()
         self._gs_injected = None
         self._gs_supplied = False
+        # the sweep check, except inside the maxde= refinement below, whose
+        # two warm sweeps are judged by the fluctuation instead.
+        # With maxde= the fluctuation below judges the state, so the sweep
+        # check keeps its certificate and does not warn
+        if not getattr(self,"_gs_refining",False):
+            if maxde is None: check_gs_convergence(self)
+            else:
+                with seed_solve(self): check_gs_convergence(self)
     self.computed_gs = True # ground state has been computed
     self._gs_solver_key = solver_key(self) # ...under these parameters
     if maxde is not None: # enforce a maximum fluctuation in the energy
@@ -821,13 +951,22 @@ def gs_energy_single(self,wf0=None,reconverge=None,maxde=None,maxdepth=5):
           # spending one of the two sweeps below the target bond dimension
           # would simply halve what the retry does.
           self.bond_ramp = False
-          gs_energy_single(self,maxde=maxde,reconverge=True,
-                  maxdepth=maxdepth-1) # execute again
+          refining = getattr(self,"_gs_refining",False)
+          self._gs_refining = True # no sweep check on the refinement
+          try:
+              gs_energy_single(self,maxde=maxde,reconverge=True,
+                      maxdepth=maxdepth-1) # execute again
+          finally:
+              self._gs_refining = refining
           mpo_cap = max(self.maxm,self.mpomaxm) # what the refined solve built H with
           self.maxm = maxm
           self.nsweeps = nsweeps # restore
           self.noise = noise
           self.bond_ramp = ramp
+          # the refined state is judged by its fluctuation, not by the
+          # sweep check of the state it was refined from
+          self.gs_certificate = None
+          self._gs_sweeps_unconverged = None
           self.computed_gs = True # ground state has been computed
           self._gs_solver_key = solver_key(self) # ...under these parameters
           # The session holds the refined state and its energy, and H built

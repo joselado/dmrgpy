@@ -339,8 +339,10 @@ def _warm_sector_solve(c):
     for s, f in zip(c.impurities, c.bath_sites):
         w = w + _hop(c, s, f[0], 0.1*c.Upen)
     c.set_hamiltonian(h + w)
-    c.gs_energy()
-    wf = c.get_gs()
+    from ..groundstate import seed_solve
+    with seed_solve(c): # a start, checked by the solve that follows
+        c.gs_energy()
+        wf = c.get_gs()
     c.set_hamiltonian(h)
     c.set_initial_wf_guess(wf)
     return c.gs_energy()

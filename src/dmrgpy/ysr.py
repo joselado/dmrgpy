@@ -1210,8 +1210,10 @@ def _seed_impurity_charge(c, ni, t=0.1):
     maxm, nsweeps = c.maxm, c.nsweeps
     c.set_hamiltonian(h + t*_impurity_hopping(c, ni))
     c.maxm, c.nsweeps = min(maxm, 16), min(nsweeps, 4)
-    c.gs_energy()
-    wf = c.get_gs()
+    from .groundstate import seed_solve
+    with seed_solve(c): # a start, checked by the solve that follows
+        c.gs_energy()
+        wf = c.get_gs()
     c.set_hamiltonian(h)
     c.maxm, c.nsweeps = maxm, nsweeps
     c.set_initial_wf_guess(wf)

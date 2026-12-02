@@ -272,7 +272,8 @@ def _galerkin_sweep(x, psi, H, a0, c0, b0, d0, cutoff, maxdim, tol, krylov,
         return ITensor(tuple(order_in), theta.reshape(shape))
 
     def update(i, theta, direction):
-        d = _apply_local_update(x, i, theta, cutoff, maxdim, direction)
+        d = _apply_local_update(x, i, theta, cutoff, maxdim,
+                                direction).truncerr
         if stats is not None:
             stats["discarded"] = stats.get("discarded", 0.0) + float(d)
 
