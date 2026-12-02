@@ -7988,7 +7988,9 @@ The pieces:
   sigma the pairs cannot give to `SIGMA_TOL` = 0.1 of itself, or whose
   uncertainty reaches the edge of the degeneracy test or of a line range
   of `_line_finals` (`_sigma_fallback`), is contracted and measured with
-  `vev.energy_variance` as before, with a warning that counts them. When
+  `vev.energy_variance` as before, with no warning (the count is
+  `sigma_fallback` on the spectrum object; the author's pick of
+  2026-12-02, since a state converged to rounding always takes it). When
   the closure guard runs (`_sector_blocked`) every eigenstate is
   contracted and read by `_states_spectrum`, the code of the eigenstate
   route, as before 2026-12-01, since the guard needs the states as MPS
@@ -8622,7 +8624,8 @@ The states are those of the chain: MPS of v2, v3, `"python"` and
   1e-3 to 0.9 for the sum contracted to `maxm` = chi. At the bond
   dimensions where the ESR route is used (10 to 14 spins, `maxm` 16 to
   64) the two agree to the truncation error of the contraction, and the
-  gain is speed.
+  gain is speed, on `"python"` at every size measured and on v3 only
+  while the bond of H|b_a> is capped by the Hilbert space (see below).
 - **The ESR Krylov route** (4.8l) reads its eigenstates from their
   coefficients (`spectrum._sum_spectrum`) instead of contracting each of
   them at `maxm`. Its sigma needs (H - E0)|b_a> with nothing truncated,
@@ -8639,7 +8642,22 @@ The states are those of the chain: MPS of v2, v3, `"python"` and
   206 s on `"python"` (the contraction was 699 s) and 180 s to 115 s on
   v3 (63 s); 12 spins at `maxm=32`, 191 s to 70 s on `"python"` (119 s)
   and 25 s to 20 s on v3 (5 s). The read itself is 24 s ("python") and
-  18 s (v3) at 14 spins, almost all of it the pairs of h_a. The curves
+  18 s (v3) at 14 spins, almost all of it the pairs of h_a. These sizes
+  have the bond of h_a capped by the Hilbert space (64 and 128). Where
+  `maxm` limits it, the bond of h_a is the MPO bond times `maxm`, and on
+  v3 the read loses: 20 spins at `maxm=32` and `nkry=1500` (531 basis
+  states, 149 eigenstates, h_a of bond 160), the call takes 1287 s
+  against 1040 s with the contraction, since sigma costs 735 s (89 s of
+  exact applications and 646 s for the 141 000 overlaps of G2) where the
+  contraction cost 426 s; V, D, K and the norms are 29 s either way.
+  Both reads end in the same degeneracy error at that size, so no curve
+  was compared there. G2 from two MPO layers through the operator set
+  (4.13) is not cheaper, 5.57 ms per pair against 4.66 ms, and its sigma
+  is 3 to 12 times less accurate. On `"python"` the read wins where
+  `maxm` limits too: 12 spins at `maxm=8` (h_a of bond 40), 4.4 s
+  against 140 s. The read is used on both backends at every size, the
+  author's pick of 2026-12-02, so that v3 and `"python"` take one route
+  and raise in the same cases. The curves
   moved by 2.7e-8 and 2.6e-8 (14 and 12 spins, `"python"`), 1.9e-8 and
   4.2e-8 (v3) of the peak, the contraction error. Against the exact
   variance of the same uncontracted eigenstate from dense vectors, sigma
@@ -8658,6 +8676,124 @@ The states are those of the chain: MPS of v2, v3, `"python"` and
   estimate on the cancelling sum, the fallback, `contract`), the probe
   `algebra.mps_sum` of `tests/test_capability_conformance.py`, and the
   ESR tests in `tests/test_esr_stm.py`.
+
+### 4.13 The operator set: a sum of MPO terms kept as a set (`pyitensor/mposet.py`, `mpscpp3/operator_set.h`)
+
+We will now see the machinery for an operator that is never compressed
+into one MPO. An operator set is
+
+$$O = \sum_k c_k\, W_k^{(n_k)} \cdots W_k^{(2)} W_k^{(1)} + s,$$
+
+a sum of terms, each a coefficient $c_k$ times a product of MPO layers
+with the first layer acting first, plus a number $s$. The sum and the
+products are never formed, so $O$ is the operator it says it is to
+round-off at any size and cutoff. The coefficients and the number are
+plain numbers outside the tensors, so a new frequency or a new shift
+changes no environment.
+
+The reason for this is that compressing a sum or a product of MPOs at the
+DMRG cutoff truncates relative to a Frobenius norm over the whole Hilbert
+space, which says nothing about the error on one state. The squared
+operator $(H-c)^2+\eta^2$ of the variational correction vector, built that
+way, lost its positivity from 16 sites on a Kondo chain and was $-355\,\eta^2$
+off on 44 sites; compressing $H^2$ alone and keeping $-2cH$ and the number
+outside moved the failure to about 44 sites ($-21.7\,\eta^2$) but did not
+remove it (`docs/known_issue_ddmrg_compressed_operator.md`).
+
+What the two implementations give, with the same surface:
+
+- `OperatorSet` (`"python"`) and `opset::OperatorSet` (v3): `add(coef,
+  layers)`, the scalar, `term_matrix_elements(a, b)` (the values of each
+  product without coefficients, and $\langle a|b\rangle$) and
+  `matrix_element(a, b)` $=\langle a|O|b\rangle$, by one environment walk
+  per term with nothing truncated.
+- The environments of a two-site sweep, one tensor per term, all built
+  against the same bra piece (`extend_left`/`extend_right`/
+  `right_environments` on `"python"`, `extend` on v3), and the local
+  two-site action, $\sum_k c_k P_{k,\mathrm{eff}} v + s v$
+  (`two_site_matvec`, `product`).
+- On the session of both backends: `operator_set_matrix_element(terms,
+  scalar, a, b)` with `terms` a list of `(coef, [MPO, ...])`,
+  `hamiltonian_mpo()` and `build_operator(terms)` to get the MPOs, and
+  the two routes built on it below. `julia_live` and v2 do not have it.
+
+Layers of one product get their site legs at prime levels
+$p_k\to p_{k+1}$ with $p_0=0$, $p_n=1$ and $p_k=100+k$ in between, and
+fresh links (sim on `"python"`, links primed by $1000+k$ on v3), so the
+same MPO can appear twice in one term ($HH$) without its legs meeting, and
+the last layer ends at prime level 1 as a single MPO does. A single layer
+is kept as it is. ITensor's own `LocalMPOSet` sums MPOs lazily in the same
+spirit, and `mpscpp3/TDVP/tdvp.h` uses it for a set of MPOs, but it has
+no coefficients, no number, no product of layers and no
+$\langle a|.|b\rangle$, so the environments are built by hand, as
+`Chain::implicit_factor` does.
+
+The cost: a two-layer term carries $D^2$ MPO channels in its environments
+for an MPO of bond dimension $D$, and the local action contracts the two
+layers one after the other, about $D/2$ times cheaper than one MPO of bond
+dimension $D^2$ would be. On the Kondo chain ($D=6$) a matrix-vector
+product of $HH-2cH+s$ costs about 3 times that of the compressed MPO of
+$(H-c)^2+\eta^2$ on 16 and 20 sites at bond dimension 32 on `"python"`.
+A sweep of the correction vector costs 3 to 4 times the old route on
+`"python"` and 9 to 10 times on v3 (12 sites at bond dimension 32: 4.4 s
+to 39.7 s on v3, 12.3 s to 38.0 s on `"python"`). Everything stays in
+real arithmetic. The cause is the number of channels: v3's AutoMPO gives
+H a link of dimension 8 in the middle of this chain, so the two-layer
+term carries 64 channels, where the compressed MPO of $(H-c)^2+\eta^2$ had
+10. One local action costs 16.3 ms against 0.66 ms at bond dimension 21
+to 24 (12 times the multiply-adds, which also run at half the rate), and
+the four contractions with the layer tensors take 11.8 ms of it; the
+number of local iterations is the same (3261 against 3200 per sweep).
+The old v3 route was fast BLAS on a small operator, while `"python"`'s
+old route was dominated by overhead, which is why the factor is 9 on v3
+and 3 on `"python"`. Most of the 64 channels are linearly dependent; an
+exact reduction (deparallelization, Hubig et al., PRB 95, 035129) would
+remove them without a truncation relative to the Frobenius norm, and is
+not done.
+On `"python"` every array comes from `backend.xp()` and nothing is written
+in place, so the set runs on the GPU: on d22's card, `set_backend("jax")`,
+a matrix element and two correction vectors on 8 sites agree with NumPy to
+2e-11 and 1e-13.
+
+**The variational correction vector** is the first consumer
+(`cvm_solver="variational"`, `pyitensor/ddmrg.py`,
+`Chain::ddmrg_correction_vector`). Its $M$ is the set
+$HH - 2cH + (c^2+\eta^2)$, $c=E_0+\omega$, whose local action is
+$P(H-c)^2P+\eta^2\geq\eta^2$ by construction, with $P$ the projector on the
+tangent space of the state. Its right-hand side $b=-\eta B|GS\rangle$ is
+applied exactly (`exact_apply_mpo` on v3, and in a sector the
+density-matrix apply at cutoff $10^{-16}$), so the functional of any state
+is not below its exact minimum and the weight is not above the exact one.
+The start is $b$ (or the previous frequency's vector) made left-canonical
+and truncated to `cvm_maxm` on the way back to site 1, the same on both
+backends. `cvm.py` reads `ddmrg_operator_check()` once per call, the
+values of $HH$ and $H$ on the ground state from the set and from $H$
+applied without truncation, and raises at any frequency where
+$\langle GS|M|GS\rangle$ is off by more than $\eta^2/10$ plus $10^{-10}$ of
+the terms that cancel. The local conjugate gradients stop at a relative
+residual of $10^{-10}$ or at `cvm_local_maxiter` iterations (default 200),
+and the route warns when solves of its last sweep end at the cap;
+`info=True` returns the counts, the smallest curvature, $W$ per sweep and
+the cost. The unit scale `hscale_up_` of the old v3 route is gone: no
+absolute threshold of ITensor is met here.
+
+**The next consumers**, not converted yet, are the scalar shifts that are
+still folded into an MPO by a compressed sum:
+
+- the CG correction vector, `cvm_dynamical_correlator` (`zId - H` on both
+  backends, `pyitensor/chain.py` and `chain_session.h`): its BiCGSTAB
+  applies the MPO to whole MPS, so it needs an apply of a set
+  ($\sum_k c_k W_k x + s x$ as an exact direct sum) rather than the
+  environments;
+- the KPM rescaling, `_scaled_hamiltonian` and
+  `_scaled_hamiltonian_gs_anchored` (`pyitensor/chain.py`) and their v3
+  counterparts: $(H-a)/b$ is one term and a number, and the Chebyshev
+  recursion applies it to MPS, so it needs the same apply;
+- the old Taylor routes `_custom_exp` and `_evoloperator`, which sum the
+  identity, $H$ and the compressed $H^2$: a set of $I$, $H$ and $HH$
+  would be exact, but these routes are kept as they are on purpose
+  (`.claude/rules/cpp-backend.md`, the reproduced quirks);
+- `mpsjulialive/ddmrg.jl`, which still squares a compressed MPO.
 
 ## 5. Backend performance: v3 vs the pure-Python backend
 

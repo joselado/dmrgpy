@@ -4,7 +4,7 @@ from . import operatornames
 from . import multioperator
 
 def dynamical_correlator(self,es=np.linspace(0.,10.0,100),
-        delta=1e-1,name="XX",i=0,j=0):
+        delta=1e-1,name="XX",i=0,j=0,info=False):
     """
     Compute the dynamical correlator using CVM method in DMRG.
 
@@ -18,24 +18,36 @@ def dynamical_correlator(self,es=np.linspace(0.,10.0,100),
     left several points stagnating at a ~100x worse residual than the
     cold start reached, shifting the correlator by ~50%), so it is
     deliberately not done.
+
+    info=True also returns a dict as a third element: for the global CG
+    the iterations and the residual per frequency, for
+    cvm_solver="variational" the operator check, the local solves, those
+    at the cap and those with negative curvature, W per sweep and the
+    cost (see dynamical_correlator_ddmrg).
     """
     AB = operatornames.str2MO(self,name,i=i,j=j) # resolve operators once
     A,B = AB[0],AB[1]
     if _use_ddmrg(self,A,B): # variational solver (python, v3, julia_live)
-        return dynamical_correlator_ddmrg(self,A,B,es=es,delta=delta)
+        return dynamical_correlator_ddmrg(self,A,B,es=es,delta=delta,
+                                          info=info)
     wf0 = self.get_gs() # computes or returns the cached GS; also sets self.e0
     # sweep parameters used both by B*wf0 below and by every CG solve
     with _cvm_sweep_params(self):
         b = (-delta)*(B*wf0) # -eta*B|GS>, identical for every frequency
         out = [] # empty list
+        nits,ress = [],[]
         for e in es: # loop over energies
             o,_,nit,res = cvm_correction_vector(self,A,B,e,delta,
                     tol=self.cvm_tol,max_it=int(self.cvm_nit),b=b)
             print("CVM in E = ",e," iterations = ",nit," residual = ",res)
             out.append(o) # store
+            nits.append(nit); ress.append(res)
     out = np.array(out)
 #    from .inference import points2function
 #    (es,out) = points2function(es,out)
+    if info:
+        return (es,out,dict(solver="cg",iterations=nits,residual=ress,
+                            tol=self.cvm_tol))
     return (es,out) # return result
 
 
@@ -84,7 +96,7 @@ def _use_ddmrg(self,A,B):
     return self.is_zero_operator(A.get_dagger()-B)
 
 
-def dynamical_correlator_ddmrg(self,A,B,es=None,delta=1e-1):
+def dynamical_correlator_ddmrg(self,A,B,es=None,delta=1e-1,info=False):
     """Frequency sweep using the variational correction vector.
 
     Each point seeds its sweep with the previous point's converged
@@ -94,12 +106,32 @@ def dynamical_correlator_ddmrg(self,A,B,es=None,delta=1e-1):
     the whole error history of whatever it starts from, while a
     variational sweep is non-increasing in W from *any* start -- a closer
     start can only reduce the number of sweeps needed.
+
+    On v3 and "python" the operator (H-E0-omega)^2+eta^2 is an operator
+    set (two layers of H, H, a number) and is never compressed; it is
+    checked on the ground state at every frequency and raises if off. The
+    two-site solves are conjugate gradients of at most cvm_local_maxiter
+    iterations, and a warning names the count of solves of the last sweep
+    that ended there unconverged. info=True returns a third element, a
+    dict with one entry per frequency: "operator_check" (the error of
+    <GS|M|GS> in units of eta^2), "W" (per sweep), "solves",
+    "solves_at_cap" and "negative_curvature" (all sweeps),
+    "min_curvature" (the smallest p.Mp/p.p of all solves, in units of
+    eta^2),
+    "solves_at_cap_last_sweep", "max_residual" (of the last sweep),
+    "matvecs" and "seconds" (all sweeps), and "converged" (no solve of the
+    last sweep at the cap). On julia_live the entries the backend does not
+    report are None.
     """
     # experimental while its row of the capability table says so
     from . import capabilities
     capabilities.warn_experimental("dynamical.cvm_variational",
                                    what="cvm_solver=\"variational\"")
     wf0 = self.get_gs() # ensure the ground state (and self.e0) exist
+    keys = ("operator_check","W","solves","solves_at_cap",
+            "negative_curvature","min_curvature",
+            "solves_at_cap_last_sweep","max_residual",
+            "matvecs","seconds","converged")
     if self.itensor_version=="julia_live": # no session: ddmrg.jl
         # No _cvm_sweep_params here: on julia_live it sets self.maxm, which
         # is part of the solved state's solver key, so any get_gs() inside
@@ -110,17 +142,88 @@ def dynamical_correlator_ddmrg(self,A,B,es=None,delta=1e-1):
         es,out = ddmrgjl.dynamical_correlator_ddmrg(self,A,B,es,delta,
                                                     wf0=wf0,e0=self.e0)
         _check_ddmrg_values(B,wf0,delta,es,out)
+        if info:
+            rep = {k:[None]*len(es) for k in keys}
+            rep["omega"] = list(np.asarray(es)); rep["backend"] = "julia_live"
+            return (es,out,rep)
         return (es,out)
     out,x = [],None
+    rep = {k:[] for k in keys}
+    nmax = int(self.cvm_local_maxiter)
     with _cvm_sweep_params(self):
+        terms = self._session.ddmrg_operator_check() # once per call
         for e in es:
-            o,x = self._session.ddmrg_correction_vector(
+            err = _check_ddmrg_operator(terms,self.e0+e,delta)
+            o,x,sw = self._session.ddmrg_correction_vector(
                     A.to_terms(),B.to_terms(),e,delta,self.e0,
-                    int(self.cvm_maxm),int(self.cvm_nsweeps),x0=x)
+                    int(self.cvm_maxm),int(self.cvm_nsweeps),x0=x,
+                    local_maxiter=nmax)
             print("DDMRG in E = ",e," value = ",o)
             out.append(o)
+            rep["operator_check"].append(err)
+            rep["W"].append([r["W"] for r in sw])
+            rep["solves"].append(sum(r["solves"] for r in sw))
+            rep["solves_at_cap"].append(sum(r["at_cap"] for r in sw))
+            rep["negative_curvature"].append(sum(r["negative"] for r in sw))
+            rep["min_curvature"].append(
+                min([r["min_curvature"] for r in sw]+[np.inf])/delta**2)
+            last = sw[-1] if sw else dict(at_cap=0,max_residual=0.0)
+            rep["solves_at_cap_last_sweep"].append(last["at_cap"])
+            rep["max_residual"].append(last["max_residual"])
+            rep["matvecs"].append(sum(r["matvecs"] for r in sw))
+            rep["seconds"].append(sum(r["seconds"] for r in sw))
+            rep["converged"].append(last["at_cap"]==0)
     _check_ddmrg_values(B,wf0,delta,es,np.array(out))
+    _warn_ddmrg_cap(es,rep,nmax)
+    rep["omega"] = list(np.asarray(es))
+    rep["backend"] = self.itensor_version
+    if info: return (es,np.array(out),rep)
     return (es,np.array(out))
+
+
+def _check_ddmrg_operator(terms,c,eta):
+    """<GS|M|GS> of M = (H-c)^2 + eta^2 as the backend's operator set gives
+    it, against its exact value ||H gs||^2 - 2c<H> + c^2 + eta^2 from H
+    applied without truncation; raises above a tenth of eta^2, the
+    smallest eigenvalue of the exact M, plus 1e-10 of the terms that
+    cancel. `terms` is the session's ddmrg_operator_check(), (<HH> set,
+    <H> set, ||H gs||^2 exact, <H> exact) on the normalized ground state.
+    The operator set is exact by construction, so this guards the
+    machinery; the compressed MPO it replaced was -0.152 against +4.0e-4
+    on 44 sites at eta = 0.02. Returns the error in units of eta^2."""
+    hh_got,e_got,hh,e = terms
+    exact = hh - 2.0*c*e + c*c + eta*eta
+    got = hh_got - 2.0*c*e_got + c*c + eta*eta
+    tol = 0.1*eta*eta + 1e-10*(hh + c*c)
+    if not abs(got-exact)<=tol:
+        raise RuntimeError(
+            "cvm_solver='variational': the operator (H-E0-omega)^2+eta^2 "
+            "gives %.6g on the ground state against an exact %.6g (%.3g "
+            "eta^2 off), so the variational functional may have no minimum "
+            "and the spectral weight would be wrong. The operator is a set "
+            "of uncompressed terms and should be exact; use submode='TASK' "
+            "or cvm_solver='cg'" % (got,exact,(got-exact)/(eta*eta)))
+    return (got-exact)/(eta*eta)
+
+
+def _warn_ddmrg_cap(es,rep,nmax):
+    """Warn when two-site solves of the last sweep ended at the cap. The
+    result is still returned (an uncertified result is returned and
+    warned); a solve of an earlier sweep at the cap is counted in info
+    but not warned, since the next sweep starts from it again."""
+    capped = rep["solves_at_cap_last_sweep"]
+    nbad = sum(1 for c in capped if c>0)
+    if nbad==0: return
+    import warnings
+    worst = max(rep["max_residual"])
+    warnings.warn(
+        "cvm_solver='variational': %d two-site solves of the last sweep "
+        "ended at cvm_local_maxiter=%d without converging, at %d of %d "
+        "frequencies (largest relative residual %.2g against 1e-10); the "
+        "weights are not certified. Raise chain.cvm_local_maxiter, and "
+        "check the weights against chain.cvm_maxm and chain.cvm_nsweeps"
+        % (sum(capped),nmax,nbad,len(capped),worst),
+        RuntimeWarning,stacklevel=3)
 
 
 def _check_ddmrg_values(B,wf0,delta,es,out):

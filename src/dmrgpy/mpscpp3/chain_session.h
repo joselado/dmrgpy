@@ -25,6 +25,8 @@
 #include "TDVP/tdvp.h"
 #include "TDVP/basisextension.h"
 #include "cbe.h" // controlled bond expansion, a port of pyitensor/cbe.py
+#include "operator_set.h" // a sum of MPO terms kept as a set, pyitensor/mposet.py
+#include <chrono> // the seconds of a variational correction-vector sweep
 
 // Port of mpscpp2/chain_session.h to the ITensor v3 API. The Chain class's
 // public methods, semantics, and preserved-not-fixed quirks (see
@@ -2682,87 +2684,114 @@ class Chain
         return -G.imag()/M_PI;
         }
 
+    // One sweep of the variational correction vector, as pyitensor's
+    // ddmrg.correction_vector records it.
+    struct DdmrgSweep
+        {
+        double W = 0.0;
+        int solves = 0, at_cap = 0, negative = 0;
+        double max_residual = 0.0;
+        double min_curvature = std::numeric_limits<double>::infinity();
+        long matvecs = 0;
+        double seconds = 0.0;
+        };
+
+    // The terms H H and H of the operator set of the variational
+    // correction vector, with the numbers set by the caller.
+    opset::OperatorSet
+    ddmrg_operator_set(Cplx c2, Cplx c1, Cplx scalar) const
+        {
+        opset::OperatorSet op;
+        op.add(c2,{H_,H_});
+        op.add(c1,{H_});
+        op.scalar = scalar;
+        return op;
+        }
+
+    // (<H H> set, <H> set, ||H gs||^2 exact, <H> exact) on the normalized
+    // ground state, the port of pyitensor's Chain.ddmrg_operator_check:
+    // cvm.py turns them into <GS|M|GS> and its exact value at every
+    // frequency and raises when they differ. The exact pair is ITensor's
+    // innerC(A,x,B,y) and innerC(x,A,y).
+    std::vector<double>
+    ddmrg_operator_check() const
+        {
+        if (!have_wf0_)
+            throw std::runtime_error("Chain::ddmrg_operator_check called before gs_energy");
+        double n0 = innerC(wf0_,wf0_).real();
+        auto v = ddmrg_operator_set(1.0,1.0,0.0).term_matrix_elements(wf0_,wf0_);
+        return {v[0].real()/n0, v[1].real()/n0,
+                innerC(H_,wf0_,H_,wf0_).real()/n0,
+                innerC(wf0_,H_,wf0_).real()/n0};
+        }
+
+    // <a|O|b> for an operator set given as (coef, [MPO, ...]) terms, the
+    // first MPO of a list acting first, with nothing compressed.
+    Cplx
+    operator_set_matrix_element(std::vector<std::pair<Cplx,std::vector<MPO>>> const& terms,
+                                Cplx scalar, MPS const& a, MPS const& b) const
+        {
+        opset::OperatorSet op;
+        for (auto const& t : terms) op.add(t.first,t.second);
+        op.scalar = scalar;
+        return op.matrix_element(a,b);
+        }
+
     // Variational (Jeckelmann) correction vector, the port of
     // pyitensor/ddmrg.py: minimize W(x) = <x|M|x> - 2 Re<b|x> over MPS by
-    // two-site sweeping, with M = (H-energy-omega)^2 + eta^2 and
-    // b = -eta B|GS>. Returns (-W_min/(pi*eta), x), A = B^dagger being
-    // checked by cvm.py before the call. The local problem M_eff theta =
-    // rhs is solved by conjugate gradient on the two-site block, which is
-    // exact (no truncation between iterations), and the split back into
-    // two sites is the only truncation, as in ground-state DMRG.
+    // two-site sweeping, with M = (H-c)^2 + eta^2, c = energy+omega, and
+    // b = -eta B|GS>. Returns (-W_min/(pi*eta), x, one record per sweep),
+    // A = B^dagger being checked by cvm.py before the call. The local
+    // problem M_eff theta = rhs is solved by conjugate gradient on the
+    // two-site block, which is exact (no truncation between iterations),
+    // with at most local_maxiter iterations to a relative residual of
+    // 1e-10, and the split back into two sites is the only truncation, as
+    // in ground-state DMRG.
     //
-    // Scale: the same power of two hscale_up_ that brings H to unit scale
-    // multiplies H-energy-omega, eta and b (by s, s, s^2), so M_s = s^2 M
-    // and b_s = s^2 b give the same x, and W_s = s^2 W is divided back at
-    // the end. The environments are built here, not by dmrg(), so ITensor's
-    // absolute thresholds only see the MPOs, which are at unit scale.
-    // `x0` seeds the ansatz when given (a previous frequency's solution).
-    std::tuple<double,MPS>
+    // M is the operator set H H - 2c H + (c^2+eta^2) (operator_set.h): two
+    // layers of the uncompressed H, H itself and a number, never one MPO,
+    // so it is exact at any size and cutoff and its local action is
+    // bounded below by eta^2. The compressed MPO it replaces lost
+    // positivity from about 16 sites on a Kondo chain (-0.152 against
+    // +4.0e-4 on 44 sites at eta 0.02). cvm.py checks it on the ground
+    // state (ddmrg_operator_check). b is applied exactly without a sector
+    // (exact_apply_mpo), so W of any x is not below the exact minimum; in
+    // a sector, where exact_apply_mpo is not defined, by the
+    // density-matrix apply at Cutoff 1e-16 and no bond limit. The start is
+    // b (or x0) made left-canonical with nothing truncated and brought
+    // back to site 1 truncated to maxdim, as on "python". Nothing here
+    // meets an absolute threshold of ITensor (the CG tolerance is relative
+    // to |rhs| and the SVD cutoff to the weight), so no unit scale is
+    // needed.
+    std::tuple<double,MPS,std::vector<DdmrgSweep>>
     ddmrg_correction_vector(std::vector<MOTerm> const& terms_i,
                             std::vector<MOTerm> const& terms_j,
                             double omega, double eta, double energy,
                             int maxdim, int nsweeps,
-                            MPS const* x0) const
+                            MPS const* x0, int local_maxiter) const
         {
         (void) terms_i; // A = B^dagger, only B enters, as on "python"
-        if (!have_wf0_) Error("Chain::ddmrg_correction_vector called before gs_energy");
+        if (!have_wf0_)
+            throw std::runtime_error("Chain::ddmrg_correction_vector called before gs_energy");
         auto S2 = mpo_from_terms(terms_j);
-        double s = hscale_up_, s2 = s*s;
-        auto margs = Args("Cutoff",cutoff_,"MaxDim",mpomaxm_);
-        auto ampo = AutoMPO(sites_);
-        ampo += -(energy+omega),"Id",1;
-        auto cId = to_mpo_unit(ampo);
-        auto K = sum(H_,cId,margs);
-        K.ref(1) *= s; // exact: s is a power of two
-        auto ampo2 = AutoMPO(sites_);
-        ampo2 += (s*eta)*(s*eta),"Id",1;
-        auto eId = to_mpo_unit(ampo2);
-        auto M = sum(mult_mpo(K,K),eId,margs);
-        // M is s^2 [(H-c)^2 + eta^2] with c = energy+omega. Its exact value
-        // on the ground state is s^2 (||H gs||^2 - 2c<H> + c^2 + eta^2),
-        // <H gs|H gs> by ITensor's exact innerC(A,x,B,y). From about 16
-        // sites on a Kondo chain the product and the sums, compressed at
-        // cutoff_, lose positivity (-0.152 against +4.0e-4 on 44 sites at
-        // eta 0.02, cutoff 1e-10), the functional has no minimum and the
-        // sweep returned negative weights. Tolerance: a tenth of eta^2,
-        // the smallest eigenvalue of the exact M, plus 1e-10 of the terms
-        // that cancel; the same check as pyitensor's _check_ddmrg_operator.
-            {
-            double c = energy+omega;
-            double n0 = innerC(wf0_,wf0_).real();
-            double hh = innerC(H_,wf0_,H_,wf0_).real()/n0;
-            double e = innerC(wf0_,H_,wf0_).real()/n0;
-            double exact = hh - 2.0*c*e + c*c + eta*eta;
-            double got = innerC(wf0_,M,wf0_).real()/(n0*s2);
-            double tol = 0.1*eta*eta + 1E-10*(hh + c*c);
-            if (!(std::abs(got-exact) <= tol))
-                throw std::runtime_error(tinyformat::format(
-                    "cvm_solver='variational': the MPO of (H-E0-omega)^2+eta^2, "
-                    "compressed at cutoff %g, gives %.6g on the ground state "
-                    "against an exact %.6g (%.3g eta^2 off), so the variational "
-                    "functional has no minimum and the spectral weight would be "
-                    "wrong, negative in practice. A smaller cutoff does not "
-                    "remove it; use submode='TASK' or cvm_solver='cg'",
-                    cutoff_,got,exact,(got-exact)/(eta*eta)));
-            }
-        auto bargs = Args("Cutoff",cutoff_,"MaxDim",maxdim);
-        MPS b = apply_mpo(S2,wf0_,bargs);
-        b = (-eta*s2)*b;
+        double c = energy+omega;
+        auto M = ddmrg_operator_set(1.0,-2.0*c,c*c+eta*eta);
+        MPS b;
+        if (has_sector_)
+            b = apply_mpo(S2,wf0_,Args("Cutoff",1E-16,"MaxDim",1000000));
+        else
+            b = exact_apply_mpo(S2,wf0_);
+        b = (-eta)*b;
         MPS x = x0 ? *x0 : b;
         int n = length(x);
-        auto xargs = Args("Cutoff",-1.0,"MaxDim",maxdim);
-        x.position(1,xargs);
+        x.position(n,{"Cutoff",-1.0,"MaxDim",1000000});
+        x.position(1,{"Cutoff",-1.0,"MaxDim",maxdim});
         auto sargs = Args("Cutoff",cutoff_,"MaxDim",maxdim);
-        // M environments (bra x primed, ket x), and overlap environments
-        // <x|b> whose free legs are x's (primed) links and b's links.
-        std::vector<ITensor> LM(n+2), RM(n+2), Lo(n+2), Ro(n+2);
-        auto envM = [&](std::vector<ITensor>& E, int i, int prev)
-            {
-            ITensor T = E[prev] ? E[prev]*x.A(i) : x.A(i);
-            T *= M.A(i);
-            T *= dag(prime(x.A(i)));
-            E[i] = T;
-            };
+        // operator environments LM/RM, one tensor per term (bra x primed,
+        // ket x), and overlap environments <x|b> whose free legs are x's
+        // (primed) links and b's links.
+        std::vector<std::vector<ITensor>> LM(n+2), RM(n+2);
+        std::vector<ITensor> Lo(n+2), Ro(n+2);
         auto envO = [&](std::vector<ITensor>& E, int i, int prev)
             {
             ITensor bra = dag(x.A(i));
@@ -2772,19 +2801,26 @@ class Chain
             T *= bra;
             E[i] = T;
             };
+        DdmrgSweep rec;
         auto cg = [&](std::function<ITensor(ITensor const&)> const& mv,
                       ITensor const& rhs, ITensor x1)
             {
             double bn = norm(rhs);
+            rec.solves += 1;
             if (bn==0.0) return 0.0*rhs;
             ITensor r = rhs - mv(x1);
             ITensor p = r;
             double rs = norm(r); rs *= rs;
-            for (int it=0;it<200;++it)
+            int it = 0;
+            bool conv = false, neg = false;
+            for (;it<local_maxiter;++it)
                 {
-                if (std::sqrt(rs)<=1E-10*bn) break;
+                if (std::sqrt(rs)<=1E-10*bn) { conv = true; break; }
                 ITensor Ap = mv(p);
                 double den = eltC(dag(p)*Ap).real();
+                double pp = norm(p); pp *= pp;
+                rec.min_curvature = std::min(rec.min_curvature,den/pp);
+                if (den<0.0) neg = true;
                 if (den==0.0) break;
                 double alpha = rs/den;
                 x1 += alpha*p;
@@ -2793,21 +2829,19 @@ class Chain
                 p = r + (rsn/rs)*p;
                 rs = rsn;
                 }
+            if (!conv && std::sqrt(rs)<=1E-10*bn) conv = true;
+            rec.at_cap += conv ? 0 : 1;
+            rec.negative += neg ? 1 : 0;
+            rec.max_residual = std::max(rec.max_residual,std::sqrt(rs)/bn);
+            rec.matvecs += it + 1;
             return x1;
             };
         auto local = [&](int i, bool right)
             {
             ITensor theta = x.A(i)*x.A(i+1);
-            auto mv = [&](ITensor const& v)
-                {
-                ITensor w = v;
-                if (LM[i-1]) w *= LM[i-1];
-                w *= M.A(i);
-                w *= M.A(i+1);
-                if (RM[i+2]) w *= RM[i+2];
-                w.noPrime();
-                return w;
-                };
+            std::vector<ITensor> const& L = LM[i-1];
+            std::vector<ITensor> const& R = RM[i+2];
+            auto mv = [&](ITensor const& v) { return M.product(L,R,v,i); };
             ITensor rhs = b.A(i)*b.A(i+1);
             if (Lo[i-1]) rhs *= Lo[i-1];
             if (Ro[i+2]) rhs *= Ro[i+2];
@@ -2828,22 +2862,33 @@ class Chain
                 x.ref(i) = V*S;
                 }
             };
+        std::vector<DdmrgSweep> sweeps;
         for (int sw=0;sw<nsweeps;++sw)
             {
-            for (int i=n;i>=3;--i) { envM(RM,i,i+1); envO(Ro,i,i+1); }
+            auto t0 = std::chrono::steady_clock::now();
+            rec = DdmrgSweep();
+            for (auto& E : LM) E.clear();
+            for (auto& E : RM) E.clear();
+            for (int i=n;i>=3;--i) { RM[i] = M.extend(RM[i+1],x,i); envO(Ro,i,i+1); }
             for (int i=1;i<n;++i)
                 {
                 local(i,true);
-                if (i<n-1) { envM(LM,i,i-1); envO(Lo,i,i-1); }
+                if (i<n-1) { LM[i] = M.extend(LM[i-1],x,i); envO(Lo,i,i-1); }
                 }
             for (int i=n-1;i>=1;--i)
                 {
                 local(i,false);
-                if (i>1) { envM(RM,i+1,i+2); envO(Ro,i+1,i+2); }
+                if (i>1) { RM[i+1] = M.extend(RM[i+2],x,i+1); envO(Ro,i+1,i+2); }
                 }
+            rec.W = M.matrix_element(x,x).real() - 2.0*innerC(b,x).real();
+            rec.seconds = std::chrono::duration<double>(
+                std::chrono::steady_clock::now()-t0).count();
+            sweeps.push_back(rec);
             }
-        double W = innerC(x,M,x).real() - 2.0*innerC(b,x).real();
-        return std::make_tuple(-W/(s2*M_PI*eta),x);
+        double W = sweeps.empty()
+            ? M.matrix_element(x,x).real() - 2.0*innerC(b,x).real()
+            : sweeps.back().W;
+        return std::make_tuple(-W/(M_PI*eta),x,sweeps);
         }
 
     MPS

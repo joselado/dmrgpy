@@ -1,0 +1,8 @@
+DIAG new i=6 theta R rhs R b(i) R x(i) R
+DIAG term 0 coef (1,0) L R R R Wi R Wi R Wj R Wj R | L inds 24 8 8 24
+DIAG term 1 coef (9.28457,0) L R R R Wi R Wj R | L inds 24 8 24
+DIAG product 16.336 ms, result R
+DIAG term 0 steps ms: 1.123 3.448 3.337 2.916 2.081 1.516
+DIAG term 1 steps ms: 0.124 0.256 0.206 0.167
+eta=0.02 ns=12 v=3 cvm_maxm=32 nsweeps=1 w=0 weight=0.032373527 call 52.3s, 52.3s per sweep; per sweep ['52.1'] s, matvecs [3261], cap(last) [14], neg [0]
+

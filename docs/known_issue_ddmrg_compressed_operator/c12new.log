@@ -1,0 +1,4 @@
+5 3 32 2 0.0 0.02 200 -> eta=0.02 ns=12 v=3 cvm_maxm=32 nsweeps=2 w=0 weight=0.041791373 call 79.5s, 39.7s per sweep; per sweep ['39.7'] s, matvecs [6452], cap(last) [15], neg [0]
+3 3 16 2 0.0 0.02 200 -> eta=0.02 ns=8 v=3 cvm_maxm=16 nsweeps=2 w=0 weight=0.073982702 call 5.8s, 2.9s per sweep; per sweep ['2.9'] s, matvecs [2524], cap(last) [0], neg [0]
+5 python 32 2 0.0 0.02 200 -> eta=0.02 ns=12 v=python cvm_maxm=32 nsweeps=2 w=0 weight=0.041791881 call 76.0s, 38.0s per sweep; per sweep ['37.8'] s, matvecs [6600], cap(last) [15], neg [0]
+3 python 16 2 0.0 0.02 200 -> eta=0.02 ns=8 v=python cvm_maxm=16 nsweeps=2 w=0 weight=0.073982702 call 4.6s, 2.3s per sweep; per sweep ['2.3'] s, matvecs [3002], cap(last) [0], neg [0]

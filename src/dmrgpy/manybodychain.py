@@ -250,6 +250,9 @@ class Many_Body_Chain():
           # after every operation -- itensor_version="python" or 3, and
           # only for A=B^dagger; see pyitensor/ddmrg.py)
       self.cvm_nsweeps = 6 # sweeps for cvm_solver="variational"
+      self.cvm_local_maxiter = 200 # conjugate-gradient iterations of
+          # each two-site solve of cvm_solver="variational"; the route
+          # warns when solves of its last sweep end here unconverged
       self.inverse_solver = None # applyinverse() on DMRG:
           # "bicgstab" (global BiCGSTAB over whole-MPS primitives, every
           # backend) or "sweep" (two-site sweeps with local GMRES,

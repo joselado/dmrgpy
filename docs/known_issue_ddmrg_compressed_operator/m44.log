@@ -1,0 +1,9 @@
+[   61.0s] ns=44 E0=-6.2370690482 D(H)=6 compress cutoff=1e-10 maxdim=5000 cvm_maxm=32 eta=0.02
+[   61.0s] H^2 compressed in 0.1s, max link 17
+[   61.3s] H^2 compressed on GS: error -0.00869 absolute, -21.7 eta^2 (eta=0.02), -348 eta^2 (eta=0.005)
+[   61.9s] w=0 lib GS err -343 eta^2
+[   62.3s] w=0 sq  GS err -21.7 eta^2
+[   63.7s] w=0 lay GS err -6.42e-10 eta^2
+[   64.2s] w=0.3 lib GS err -355 eta^2
+[   64.7s] w=0.3 sq  GS err -21.7 eta^2
+[   66.2s] w=0.3 lay GS err -5.54e-10 eta^2

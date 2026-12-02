@@ -2810,7 +2810,48 @@ degeneracy test: on 8 spins at `maxm=8` on `"python"` the state at 34.47
 GHz has sigma 0.186 GHz uncontracted against 0.101 GHz contracted, so two
 states 0.24 GHz apart above the window are degenerate within their errors
 and the call raises, where the contracted read ran with a curve 1.7e-2 of
-the peak off ED. At `maxm` 2, 3 and 4 on 8 spins both reads raise the
+the peak off ED. v3 already raised there with the contracted read, on
+the same pair of states, so the two backends now raise in the same
+case. At `maxm` 2, 3 and 4 on 8 spins both reads raise the
 same degeneracy error. When the closure guard runs (H conserves a charge
 that S^+_k changes) nothing changes, since the states are contracted as
 before.
+
+## The 2026-12-01 operator set of the variational correction vector
+
+`cvm_solver="variational"` on v3 and `"python"` now keeps its operator
+M = (H-E0-omega)^2 + eta^2 as a set of uncompressed terms, two layers of
+H, H and a number (`docs/development.md` 4.13), where it was one MPO
+compressed at the DMRG cutoff. Three things move.
+
+- **It returns numbers where it raised.** On two spins on two Wilson
+  chains at cutoff 1e-10 the old MPO failed the operator check from 16
+  sites on, so every call there raised a `RuntimeError`. Now
+  <GS|M|GS> is right to 1e-9 eta^2 from 8 to 44 sites and the call
+  returns. Below 16 sites, and on every chain of `tests/test_ddmrg_v3.py`,
+  the weights are the same to the solver tolerance.
+- **b = -eta B|GS> is applied without truncation**, where it was
+  truncated to `cvm_maxm`, and the start is that b made canonical and
+  truncated to `cvm_maxm` once. The weight then cannot exceed the exact
+  weight of the ground state. It moves the result only where B|GS> needs
+  more than `cvm_maxm`: on the 8-site Kondo dimer at omega 0 the weight is
+  0.0141 against 0.0079 before at `cvm_maxm=4` (ED 0.0740), and the same
+  to 1e-7 at `cvm_maxm=16`.
+- **v3 drops its solver scale** `hscale_up_` on this route. It was an exact
+  power of two and nothing in the route meets an absolute threshold, so
+  only roundoff moves (`test_v3_small_scale_hamiltonian` still passes at
+  1e-9 of the peak).
+
+New behaviour: the route warns with a `RuntimeWarning` when local solves
+of its last sweep end at `cvm_local_maxiter` (a new chain setting,
+default 200, the old fixed cap), naming the count; it is common from
+about 16 sites at the default, where the local systems have a condition
+number of about (bandwidth/eta)^2. `get_dynamical_correlator(submode="CVM",
+info=True)` returns a third element, a dict with the operator check, the
+local solves, those at the cap, those with negative curvature, W per
+sweep and the cost, on the global CG as well (iterations and residual per
+frequency). The default return is unchanged. The route stays experimental,
+since the weights are not shown to be converged in `cvm_maxm` above 12
+sites. `julia_live` is not changed: its capability cell is now "partial",
+since `ddmrg.jl` still squares a compressed MPO
+(`docs/known_issue_ddmrg_compressed_operator.md`).

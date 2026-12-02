@@ -1574,15 +1574,27 @@ class Chain:
         return -G.imag / np.pi
 
     def ddmrg_correction_vector(self, terms_i, terms_j, omega, eta, energy,
-                                maxdim, nsweeps, x0=None):
+                                maxdim, nsweeps, x0=None, local_maxiter=200):
         """Correction-vector dynamical correlator by variational sweeping
         (ddmrg.py) rather than by cvm.py's global conjugate gradient.
 
-        Returns (value, x), the spectral weight -W_min/(pi*eta) and the
-        converged correction vector -- the latter so a caller sweeping a
+        Returns (value, x, sweeps): the spectral weight -W_min/(pi*eta),
+        the converged correction vector -- so a caller sweeping a
         frequency window can seed the next point with it (see
         ddmrg.correction_vector's note on why warm-starting is safe here
-        and is not for the global CG).
+        and is not for the global CG) -- and one record per sweep (W, local
+        solves, those at `local_maxiter`, those with negative curvature,
+        the smallest curvature, the largest residual, matrix-vector
+        products, seconds).
+
+        M = (H-c)^2 + eta^2, c = energy + omega, is the operator set
+        H H - 2c H + (c^2 + eta^2) (mposet.py): two layers of the
+        uncompressed H, H itself, and a number. No MPO of M is formed, so
+        M is exact at any size and cutoff and its local action is bounded
+        below by eta^2. The right-hand side b = -eta B|GS> is applied
+        exactly, without truncation, so that W of any x is not below the
+        exact minimum of the functional. cvm.py checks the operator on the
+        ground state first (ddmrg_operator_check).
 
         terms_i/terms_j are the two operators of <GS|A (z-H)^-1 B|GS>;
         this solver requires A = B^dagger and cvm.py checks that before
@@ -1592,51 +1604,59 @@ class Chain:
         from . import ddmrg
         if self.wf0 is None:
             raise RuntimeError("Chain.ddmrg_correction_vector called before gs_energy")
+        c = energy + omega
+        M = self._ddmrg_operator_set().with_coefficients(
+            [1.0, -2.0*c], c*c + eta*eta)
         S2 = self._mpo(terms_j)
-        # (H - E0 - omega) as an MPO, then M = that squared plus eta^2.
-        ampo = AutoMPO(self.sites)
-        ampo.add(-(energy + omega), "Id", 1)
-        shift = to_mpo(ampo, cutoff=_BUILD_CUTOFF, maxdim=self.mpomaxm)
-        Hsh = mps_sum(self.H, shift, cutoff=self.cutoff, maxdim=self.mpomaxm)
-        ampo2 = AutoMPO(self.sites)
-        ampo2.add(eta * eta, "Id", 1)
-        eta2 = to_mpo(ampo2, cutoff=_BUILD_CUTOFF, maxdim=self.mpomaxm)
-        M = mps_sum(self._mult_mpo(Hsh, Hsh), eta2,
-                    cutoff=self.cutoff, maxdim=self.mpomaxm)
-        self._check_ddmrg_operator(M, energy + omega, eta)
-        b = self._apply_mpo(S2, self.wf0) * (-eta)
-        x, W = ddmrg.correction_vector(M, b, maxdim, nsweeps, self.cutoff,
-                                        x0=x0)
-        return -W / (np.pi * eta), x
+        b = applyMPO(S2, self.wf0, cutoff=0.0, maxdim=10**9, method="exact")
+        b.noPrime("Site")
+        b = b * (-eta)
+        x, W, sweeps = ddmrg.correction_vector(
+            M, b, maxdim, nsweeps, self.cutoff, x0=x0,
+            local_maxiter=int(local_maxiter))
+        return -W / (np.pi * eta), x, sweeps
 
-    def _check_ddmrg_operator(self, M, c, eta):
-        """Raise when the compressed MPO M of (H-c)^2 + eta^2 is wrong on
-        the ground state. Its exact value there is ||H gs||^2 - 2c<H> +
-        c^2 + eta^2, from H applied without truncation. From about 16 sites
-        on a Kondo chain the product and the sums, compressed at the DMRG
-        cutoff, lose positivity (-0.152 against +4.0e-4 on 44 sites at
-        eta = 0.02, cutoff 1e-10), and the functional then has no minimum:
-        the sweep returned negative spectral weights. The tolerance is a
-        tenth of eta^2, the smallest eigenvalue of the exact M, plus 1e-10
-        of the terms that cancel."""
+    def _ddmrg_operator_set(self):
+        """The terms H H and H of the operator set, built once per H; the
+        numbers -2c and c^2 + eta^2 are set per frequency."""
+        from .mposet import OperatorSet
+        cached = getattr(self, "_ddmrg_opset_cache", None)
+        if cached is None or cached[0] is not self.H:
+            op = OperatorSet([(1.0, [self.H, self.H]), (1.0, [self.H])])
+            self._ddmrg_opset_cache = (self.H, op)
+        return self._ddmrg_opset_cache[1]
+
+    def ddmrg_operator_check(self):
+        """The two numbers the operator (H-c)^2 + eta^2 of the variational
+        correction vector rests on, on the normalized ground state, from
+        the operator set and from H applied without truncation:
+        (<H H> set, <H> set, ||H gs||^2 exact, <H> exact). cvm.py turns
+        them into <GS|M|GS> and its exact value at every frequency, and
+        raises when they differ (cvm._check_ddmrg_operator)."""
+        if self.wf0 is None:
+            raise RuntimeError("Chain.ddmrg_operator_check called before gs_energy")
         wf = self.wf0
         n0 = float(np.real(inner(wf, wf)))
         hw = applyMPO(self.H, wf, cutoff=0.0, maxdim=10**9, method="exact")
         hw.noPrime("Site")
-        hh = float(np.real(inner(hw, hw))) / n0
-        e = float(np.real(inner(wf, hw))) / n0
-        exact = hh - 2.0*c*e + c*c + eta*eta
-        got = float(np.real(inner(wf, M, wf))) / n0
-        tol = 0.1*eta*eta + 1e-10*(hh + c*c)
-        if not abs(got - exact) <= tol:
-            raise RuntimeError(
-                "cvm_solver='variational': the MPO of (H-E0-omega)^2+eta^2, "
-                "compressed at cutoff %g, gives %.6g on the ground state "
-                "against an exact %.6g (%.3g eta^2 off), so the variational "
-                "functional has no minimum and the spectral weight would be "
-                "wrong, negative in practice. A smaller cutoff does not "
-                "remove it; use submode='TASK' or cvm_solver='cg'"
-                % (self.cutoff, got, exact, (got - exact)/(eta*eta)))
+        vals, _ = self._ddmrg_operator_set().term_matrix_elements(wf, wf)
+        return (float(np.real(vals[0])) / n0, float(np.real(vals[1])) / n0,
+                float(np.real(inner(hw, hw))) / n0,
+                float(np.real(inner(wf, hw))) / n0)
+
+    # -- the operator set (mposet.py), the same surface as v3 ------------
+    def hamiltonian_mpo(self):
+        """The Hamiltonian MPO, the one the session solves with."""
+        if self.H is None:
+            raise RuntimeError("Chain.hamiltonian_mpo called before set_hamiltonian")
+        return self.H
+
+    def operator_set_matrix_element(self, terms, scalar, a, b):
+        """<a|O|b> for O = sum_k coef_k (W_k^(n) ... W_k^(1)) + scalar, the
+        terms given as [(coef, [MPO, ...]), ...], the first MPO of a list
+        acting first, with nothing compressed (mposet.OperatorSet)."""
+        from .mposet import OperatorSet
+        return complex(OperatorSet(terms, scalar).matrix_element(a, b))
 
     def apply_inverse(self, terms, wf, tol, max_it):
         A = self._mpo(terms)

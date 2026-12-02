@@ -1,0 +1,5 @@
+5 3 32 2 0.0 0.02 200 -> eta=0.02 ns=12 v=3 cvm_maxm=32 nsweeps=2 w=0 weight=0.0417907 call 8.7s, 4.4s per sweep; (old code, no info)
+3 3 16 2 0.0 0.02 200 -> eta=0.02 ns=8 v=3 cvm_maxm=16 nsweeps=2 w=0 weight=0.073982702 call 0.5s, 0.3s per sweep; (old code, no info)
+7 3 16 2 0.0 0.02 200 -> ns=16 v=3 raised after 0.6s: cvm_solver='variational': the MPO of (H-E0-omega)^2+eta^2, compressed at cutoff 1e-10, gives -0.00405438 on the ground state against an exact 0.000481215 (-11.3 eta^2 off), so the variational functional has no minimum and the spectral weight would be wrong, negative in practice. A smaller cutoff does not remove it; use submode='TASK' or cvm_solver='cg'
+5 python 32 2 0.0 0.02 200 -> eta=0.02 ns=12 v=python cvm_maxm=32 nsweeps=2 w=0 weight=0.041790495 call 24.7s, 12.3s per sweep; (old code, no info)
+3 python 16 2 0.0 0.02 200 -> eta=0.02 ns=8 v=python cvm_maxm=16 nsweeps=2 w=0 weight=0.073982702 call 1.2s, 0.6s per sweep; (old code, no info)

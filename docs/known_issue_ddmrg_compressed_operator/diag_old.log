@@ -1,0 +1,7 @@
+DIAG old matvecs so far 0
+DIAG old i=6 theta R rhs R b(i) R x(i) R L R R R Mi R Mj R
+DIAG L inds 21 10 21
+DIAG product 0.662 ms, result R
+DIAG old matvecs total 3200
+eta=0.02 ns=12 v=3 cvm_maxm=32 nsweeps=1 w=0 weight=0.036203248 call 4.4s, 4.4s per sweep; (old code, no info)
+

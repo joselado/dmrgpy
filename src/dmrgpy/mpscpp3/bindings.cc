@@ -1036,19 +1036,57 @@ PYBIND11_MODULE(_dmrgcpp, m)
         .def("ddmrg_correction_vector",
             [](Chain& self, std::vector<PyTerm> const& terms_i,
                std::vector<PyTerm> const& terms_j, double omega, double eta,
-               double energy, int maxdim, int nsweeps, py::object x0) {
+               double energy, int maxdim, int nsweeps, py::object x0,
+               int local_maxiter) {
                 MPS const* p = nullptr;
                 MPS x0v;
                 if (!x0.is_none()) { x0v = x0.cast<MPS>(); p = &x0v; }
                 auto out = self.ddmrg_correction_vector(
                     terms_from_python(terms_i),terms_from_python(terms_j),
-                    omega,eta,energy,maxdim,nsweeps,p);
-                return py::make_tuple(std::get<0>(out),std::get<1>(out));
+                    omega,eta,energy,maxdim,nsweeps,p,local_maxiter);
+                py::list sweeps;
+                for (auto const& r : std::get<2>(out))
+                    {
+                    py::dict d;
+                    d["W"] = r.W; d["solves"] = r.solves;
+                    d["at_cap"] = r.at_cap; d["negative"] = r.negative;
+                    d["max_residual"] = r.max_residual;
+                    d["min_curvature"] = r.min_curvature;
+                    d["matvecs"] = r.matvecs; d["seconds"] = r.seconds;
+                    sweeps.append(d);
+                    }
+                return py::make_tuple(std::get<0>(out),std::get<1>(out),
+                                      sweeps);
             }, py::arg("terms_i"),py::arg("terms_j"),py::arg("omega"),
                py::arg("eta"),py::arg("energy"),py::arg("maxdim"),
                py::arg("nsweeps"),py::arg("x0")=py::none(),
+               py::arg("local_maxiter")=200,
                "Variational (Jeckelmann) correction vector; returns "
-               "(spectral weight, x), see Chain::ddmrg_correction_vector")
+               "(spectral weight, x, sweeps), see Chain::ddmrg_correction_vector")
+        .def("ddmrg_operator_check",
+            [](Chain const& self) {
+                auto v = self.ddmrg_operator_check();
+                return py::make_tuple(v[0],v[1],v[2],v[3]);
+            },
+             "(<HH> set, <H> set, ||H gs||^2 exact, <H> exact) on the "
+             "normalized ground state, see Chain::ddmrg_operator_check")
+        .def("operator_set_matrix_element",
+            [](Chain const& self, py::list terms, std::complex<double> scalar,
+               MPS const& a, MPS const& b) {
+                std::vector<std::pair<Cplx,std::vector<MPO>>> ts;
+                for (auto t : terms)
+                    {
+                    auto tt = t.cast<py::tuple>();
+                    std::vector<MPO> layers;
+                    for (auto W : tt[1].cast<py::list>())
+                        layers.push_back(W.cast<MPO>());
+                    ts.emplace_back(tt[0].cast<std::complex<double>>(),layers);
+                    }
+                return self.operator_set_matrix_element(ts,scalar,a,b);
+            }, py::arg("terms"),py::arg("scalar"),py::arg("a"),py::arg("b"),
+             "<a|O|b> for O = sum_k coef_k W_k^(n)...W_k^(1) + scalar, terms "
+             "[(coef, [MPO, ...]), ...] with the first MPO acting first, "
+             "nothing compressed (operator_set.h)")
         .def("apply_inverse",[](Chain& self, std::vector<PyTerm> const& terms,
                                  MPS const& wf, double tol, int max_it) {
                 return self.apply_inverse(terms_from_python(terms),wf,tol,max_it);

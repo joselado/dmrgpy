@@ -1,0 +1,56 @@
+[    0.5s] ns=8 E0=-3.1452550510 D(H)=6 compress cutoff=1e-06 maxdim=1000 cvm_maxm=4 eta=0.02
+[    0.6s] H^2 compressed in 0.0s, max link 17
+[    0.6s] H^2 compressed on GS: error -0.000852 absolute, -2.13 eta^2 (eta=0.02), -34.1 eta^2 (eta=0.005)
+[    1.0s] w=0 lib GS err -2.13e+03 eta^2 | x err -1.83e+03 eta^2 | neg 16 of 28 solves | min curv -893 eta^2 | cap(last) 0 | weight(true W) -0.0039962241 (own W -0.00088178007) | mid matvec 0.0559 ms | 0.205 ms/matvec in sweep, 1972 matvecs, 0.4s
+[    1.9s] w=0 sq  GS err -2.13 eta^2 | x err -3.55 eta^2 | neg 1 of 28 solves | min curv -0.00988 eta^2 | cap(last) 0 | weight(true W) 0.01408766 (own W 0.018467013) | mid matvec 0.139 ms | 0.378 ms/matvec in sweep, 2176 matvecs, 0.8s
+[    4.2s] w=0.3 lib GS err -2.33e+03 eta^2 | x err -1.2e+03 eta^2 | neg 24 of 28 solves | min curv -1.46e+03 eta^2 | cap(last) 0 | weight(true W) -0.0018651061 (own W 0.00059531722) | mid matvec 0.055 ms | 0.211 ms/matvec in sweep, 2777 matvecs, 0.6s
+[    5.2s] w=0.3 sq  GS err -2.13 eta^2 | x err -3.42 eta^2 | neg 1 of 28 solves | min curv -0.0895 eta^2 | cap(last) 0 | weight(true W) 0.037734641 (own W 0.044332463) | mid matvec 0.117 ms | 0.376 ms/matvec in sweep, 2491 matvecs, 0.9s
+[    0.5s] ns=8 E0=-3.1452550510 D(H)=6 compress cutoff=0.0001 maxdim=1000 cvm_maxm=4 eta=0.02
+[    0.6s] H^2 compressed in 0.0s, max link 14
+[    0.6s] H^2 compressed on GS: error -3.45 absolute, -8.61e+03 eta^2 (eta=0.02), -1.38e+05 eta^2 (eta=0.005)
+[    0.7s] w=0 lib GS err -8.47e+03 eta^2 | x err -6.3e+03 eta^2 | neg 24 of 28 solves | min curv -7.61e+03 eta^2 | cap(last) 0 | weight(true W) -0.00088184227 (own W -0.00027020293) | mid matvec 0.0287 ms | 0.0884 ms/matvec in sweep, 1427 matvecs, 0.1s
+[    1.7s] w=0 sq  GS err -8.61e+03 eta^2 | x err -4.06e+03 eta^2 | neg 28 of 28 solves | min curv -5.61e+03 eta^2 | cap(last) 14 | weight(true W) -2.4749612e+12 (own W -9.0375312e+09) | mid matvec 0.0906 ms | 0.162 ms/matvec in sweep, 5628 matvecs, 0.9s
+[    3.6s] w=0.3 lib GS err -9.34e+03 eta^2 | x err -4.65e+03 eta^2 | neg 25 of 28 solves | min curv -7.49e+03 eta^2 | cap(last) 0 | weight(true W) -0.00045817345 (own W -9.6372729e-05) | mid matvec 0.0291 ms | 0.0785 ms/matvec in sweep, 2133 matvecs, 0.2s
+[    4.5s] w=0.3 sq  GS err -8.61e+03 eta^2 | x err -3.39e+03 eta^2 | neg 26 of 28 solves | min curv -5.9e+03 eta^2 | cap(last) 14 | weight(true W) -1.6922508e+11 (own W -5.7553281e+10) | mid matvec 0.0907 ms | 0.163 ms/matvec in sweep, 5628 matvecs, 0.9s
+[    0.6s] ns=8 E0=-3.1452550510 D(H)=6 compress cutoff=1e-10 maxdim=12 cvm_maxm=4 eta=0.02
+[    0.6s] H^2 compressed in 0.0s, max link 12
+[    0.6s] H^2 compressed on GS: error -3.05 absolute, -7.62e+03 eta^2 (eta=0.02), -1.22e+05 eta^2 (eta=0.005)
+[    1.3s] w=0 lib GS err -3.81e+03 eta^2 | x err -2.82e+03 eta^2 | neg 22 of 28 solves | min curv -2.66e+03 eta^2 | cap(last) 1 | weight(true W) -0.0012313205 (own W -0.0004040414) | mid matvec 0.102 ms | 0.224 ms/matvec in sweep, 2673 matvecs, 0.6s
+[    2.2s] w=0 sq  GS err -7.62e+03 eta^2 | x err -2.71e+03 eta^2 | neg 23 of 28 solves | min curv -6.72e+03 eta^2 | cap(last) 2 | weight(true W) -0.64570643 (own W 0.0072532501) | mid matvec 0.155 ms | 0.303 ms/matvec in sweep, 3138 matvecs, 1.0s
+[    4.7s] w=0.3 lib GS err -4.04e+03 eta^2 | x err -1.93e+03 eta^2 | neg 20 of 28 solves | min curv -3.32e+03 eta^2 | cap(last) 1 | weight(true W) -0.001370204 (own W 5.8781933e-07) | mid matvec 0.104 ms | 0.223 ms/matvec in sweep, 3070 matvecs, 0.7s
+[    5.8s] w=0.3 sq  GS err -7.62e+03 eta^2 | x err -3.3e+03 eta^2 | neg 25 of 28 solves | min curv -7.03e+03 eta^2 | cap(last) 3 | weight(true W) -0.0014566309 (own W -5.4762644e-05) | mid matvec 0.154 ms | 0.285 ms/matvec in sweep, 3694 matvecs, 1.1s
+[    0.6s] ns=8 E0=-3.1452550510 D(H)=6 compress cutoff=1e-10 maxdim=9 cvm_maxm=4 eta=0.02
+[    0.6s] H^2 compressed in 0.0s, max link 9
+[    0.6s] H^2 compressed on GS: error -3.42 absolute, -8.56e+03 eta^2 (eta=0.02), -1.37e+05 eta^2 (eta=0.005)
+[    1.3s] w=0 lib GS err -5.29e+03 eta^2 | x err -2.45e+03 eta^2 | neg 28 of 28 solves | min curv -3.76e+03 eta^2 | cap(last) 14 | weight(true W) -0.29157754 (own W 0.0087465183) | mid matvec 0.0887 ms | 0.129 ms/matvec in sweep, 5628 matvecs, 0.7s
+[    2.5s] w=0 sq  GS err -8.56e+03 eta^2 | x err -3.48e+03 eta^2 | neg 25 of 28 solves | min curv -7.16e+03 eta^2 | cap(last) 12 | weight(true W) -37.975297 (own W 0.22374159) | mid matvec 0.14 ms | 0.221 ms/matvec in sweep, 5115 matvecs, 1.1s
+[    5.0s] w=0.3 lib GS err -5.49e+03 eta^2 | x err -2.41e+03 eta^2 | neg 23 of 28 solves | min curv -4.32e+03 eta^2 | cap(last) 12 | weight(true W) -0.14152183 (own W 0.0026617629) | mid matvec 0.0895 ms | 0.142 ms/matvec in sweep, 5016 matvecs, 0.7s
+[    6.1s] w=0.3 sq  GS err -8.56e+03 eta^2 | x err -3.32e+03 eta^2 | neg 26 of 28 solves | min curv -7.41e+03 eta^2 | cap(last) 14 | weight(true W) -0.13915776 (own W 0.0021850118) | mid matvec 0.14 ms | 0.206 ms/matvec in sweep, 5279 matvecs, 1.1s
+[    0.9s] ns=10 E0=-4.2413515399 D(H)=6 compress cutoff=1e-06 maxdim=1000 cvm_maxm=4 eta=0.02
+[    0.9s] H^2 compressed in 0.0s, max link 17
+[    0.9s] H^2 compressed on GS: error -0.00289 absolute, -7.22 eta^2 (eta=0.02), -116 eta^2 (eta=0.005)
+[    2.2s] w=0 lib GS err -4.29e+03 eta^2 | x err -2.18e+03 eta^2 | neg 32 of 36 solves | min curv -1.21e+03 eta^2 | cap(last) 17 | weight(true W) -0.014931473 (own W 0.0011299297) | mid matvec 0.0567 ms | 0.191 ms/matvec in sweep, 6614 matvecs, 1.3s
+[    3.0s] w=0 sq  GS err -7.22 eta^2 | x err -4.23 eta^2 | neg 0 of 36 solves | min curv 656 eta^2 | cap(last) 0 | weight(true W) 0.00077139258 (own W 0.00077311475) | mid matvec 0.142 ms | 0.495 ms/matvec in sweep, 1453 matvecs, 0.7s
+[    5.7s] w=0.3 lib GS err -4.54e+03 eta^2 | x err -2.46e+03 eta^2 | neg 29 of 36 solves | min curv -2.47e+03 eta^2 | cap(last) 13 | weight(true W) -0.0034206433 (own W 0.00041584084) | mid matvec 0.0554 ms | 0.21 ms/matvec in sweep, 5996 matvecs, 1.3s
+[    6.7s] w=0.3 sq  GS err -7.22 eta^2 | x err -4.08 eta^2 | neg 0 of 36 solves | min curv 822 eta^2 | cap(last) 0 | weight(true W) 0.0015077544 (own W 0.0015142214) | mid matvec 0.14 ms | 0.509 ms/matvec in sweep, 1873 matvecs, 1.0s
+[    0.9s] ns=10 E0=-4.2413515399 D(H)=6 compress cutoff=0.0001 maxdim=1000 cvm_maxm=4 eta=0.02
+[    0.9s] H^2 compressed in 0.0s, max link 15
+[    0.9s] H^2 compressed on GS: error -4.43 absolute, -1.11e+04 eta^2 (eta=0.02), -1.77e+05 eta^2 (eta=0.005)
+[    1.3s] w=0 lib GS err -1.62e+04 eta^2 | x err -8.29e+03 eta^2 | neg 32 of 36 solves | min curv -1.07e+04 eta^2 | cap(last) 2 | weight(true W) -0.38609935 (own W -0.00094016055) | mid matvec 0.0313 ms | 0.104 ms/matvec in sweep, 3271 matvecs, 0.3s
+[    2.8s] w=0 sq  GS err -1.11e+04 eta^2 | x err -4.96e+03 eta^2 | neg 32 of 36 solves | min curv -4e+03 eta^2 | cap(last) 18 | weight(true W) -0.0043792866 (own W 5.5660417e-05) | mid matvec 0.0917 ms | 0.229 ms/matvec in sweep, 6641 matvecs, 1.5s
+[    4.6s] w=0.3 lib GS err -1.72e+04 eta^2 | x err -8.13e+03 eta^2 | neg 33 of 36 solves | min curv -1.2e+04 eta^2 | cap(last) 4 | weight(true W) -0.00027820237 (own W -5.5953259e-05) | mid matvec 0.03 ms | 0.102 ms/matvec in sweep, 3369 matvecs, 0.3s
+[    6.2s] w=0.3 sq  GS err -1.11e+04 eta^2 | x err -4.85e+03 eta^2 | neg 32 of 36 solves | min curv -4.94e+03 eta^2 | cap(last) 18 | weight(true W) -0.00035052304 (own W -1.6377763e-05) | mid matvec 0.0924 ms | 0.227 ms/matvec in sweep, 6621 matvecs, 1.5s
+[    0.9s] ns=10 E0=-4.2413515399 D(H)=6 compress cutoff=1e-10 maxdim=12 cvm_maxm=4 eta=0.02
+[    0.9s] H^2 compressed in 0.0s, max link 12
+[    0.9s] H^2 compressed on GS: error -3.94 absolute, -9.86e+03 eta^2 (eta=0.02), -1.58e+05 eta^2 (eta=0.005)
+[    2.1s] w=0 lib GS err -9.53e+03 eta^2 | x err -5.26e+03 eta^2 | neg 33 of 36 solves | min curv -5.68e+03 eta^2 | cap(last) 6 | weight(true W) -0.00061470674 (own W -9.34034e-05) | mid matvec 0.101 ms | 0.26 ms/matvec in sweep, 4104 matvecs, 1.1s
+[    4.1s] w=0 sq  GS err -9.86e+03 eta^2 | x err -4.88e+03 eta^2 | neg 35 of 36 solves | min curv -5.98e+03 eta^2 | cap(last) 16 | weight(true W) -0.0088748303 (own W 0.00013099256) | mid matvec 0.158 ms | 0.287 ms/matvec in sweep, 7034 matvecs, 2.0s
+[    6.7s] w=0.3 lib GS err -9.96e+03 eta^2 | x err -4.46e+03 eta^2 | neg 33 of 36 solves | min curv -6.86e+03 eta^2 | cap(last) 6 | weight(true W) -0.0036111089 (own W -0.00018099025) | mid matvec 0.102 ms | 0.268 ms/matvec in sweep, 4272 matvecs, 1.1s
+[    8.7s] w=0.3 sq  GS err -9.86e+03 eta^2 | x err -4.32e+03 eta^2 | neg 31 of 36 solves | min curv -6.82e+03 eta^2 | cap(last) 17 | weight(true W) -0.010341211 (own W 5.8137015e-05) | mid matvec 0.158 ms | 0.307 ms/matvec in sweep, 6449 matvecs, 2.0s
+[    0.9s] ns=10 E0=-4.2413515399 D(H)=6 compress cutoff=1e-10 maxdim=9 cvm_maxm=4 eta=0.02
+[    0.9s] H^2 compressed in 0.0s, max link 9
+[    0.9s] H^2 compressed on GS: error -5.98 absolute, -1.5e+04 eta^2 (eta=0.02), -2.39e+05 eta^2 (eta=0.005)
+[    2.1s] w=0 lib GS err -1.18e+04 eta^2 | x err -5.81e+03 eta^2 | neg 33 of 36 solves | min curv -7.25e+03 eta^2 | cap(last) 16 | weight(true W) -544.80397 (own W 0.030135273) | mid matvec 0.0889 ms | 0.17 ms/matvec in sweep, 6594 matvecs, 1.1s
+[    3.8s] w=0 sq  GS err -1.5e+04 eta^2 | x err -6.47e+03 eta^2 | neg 31 of 36 solves | min curv -9e+03 eta^2 | cap(last) 18 | weight(true W) -2.0792544e+10 (own W 69084836) | mid matvec 0.138 ms | 0.233 ms/matvec in sweep, 7236 matvecs, 1.7s
+[    6.4s] w=0.3 lib GS err -1.22e+04 eta^2 | x err -5.03e+03 eta^2 | neg 34 of 36 solves | min curv -8.27e+03 eta^2 | cap(last) 18 | weight(true W) -59.241097 (own W -0.012181704) | mid matvec 0.0886 ms | 0.158 ms/matvec in sweep, 6908 matvecs, 1.1s
+[    8.1s] w=0.3 sq  GS err -1.5e+04 eta^2 | x err -6.04e+03 eta^2 | neg 32 of 36 solves | min curv -9.8e+03 eta^2 | cap(last) 17 | weight(true W) -3589614.2 (own W -25736.77) | mid matvec 0.14 ms | 0.23 ms/matvec in sweep, 7077 matvecs, 1.6s

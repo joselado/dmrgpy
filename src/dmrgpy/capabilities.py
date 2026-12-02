@@ -172,7 +172,11 @@ _ROWS_BEFORE_GATE = (
                experimental=True),
     Capability("dynamical.kpm_non_hermitian", 4, _ALL),
     Capability("dynamical.cvm", 4, _ALL),
-    Capability("dynamical.cvm_variational", 4, _ALL, experimental=True),
+    # julia_live partial: ddmrg.jl still builds M as one compressed MPO,
+    # which loses positivity from about 16 sites on a Kondo chain, and has
+    # no operator check (only the negative-weight raise of cvm.py)
+    Capability("dynamical.cvm_variational", 4, (_Y, _Y, _P),
+               experimental=True),
     Capability("dynamical.cvm_explicit", 4, _ALL),
     Capability("dynamical.tdz", 4, _ALL),
     Capability("dynamical.td", 4, _ALL),
