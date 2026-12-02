@@ -1,0 +1,13 @@
+[    0.5s] args ['6', '3', '32']
+[   11.5s] ED ground state: residual |H g - E g| = 8.5e-15, gap to the next level of the sector 2.327e-01
+[   12.0s] ns=14 sector dim 920232 nnz 12396256  levels [-5.2233336964 -4.9906131594 -4.9777519445 -4.9749621767]  gs bonds [4, 16, 64, 128, 94, 37, 36, 37, 94, 128, 64, 16, 4] (discarded 9.4e-15)
+[   14.1s] channel e: target sector dim 749376 nnz 9924964, ||B gs||^2 = 0.109453980832, MPS against sparse 8.2e-08, chi(B gs) = 128
+[   16.3s] channel h: target sector dim 749376 nnz 9924964, ||B gs||^2 = 0.109453980832, MPS against sparse 8.3e-08, chi(B gs) = 128
+[   19.8s] ED weights {0.3: 0.05062767079961633, 0.0: 0.0022472668131852066}
+[   27.2s] library ground state on 3: E0 -5.2233336927 (ED -5.2233336964)
+DDMRG in E =  0.3  value =  0.035093127371905564
+[  352.9s] ROW {"kind": "dv", "ns": 14, "backend": "3", "chi": 32, "omega": 0.3, "ed": 0.05062767079961633, "A": 0.035093127371905564, "cert": 0.4648375675547639, "t": 325.62656807899475, "at_cap": 18, "W": [-0.002228789013974437, -0.0021787471088653672, -0.0022073322069297774, -0.002205365414679088, -0.0022050208833790776, -0.0022049662228613882], "warn": ["cvm_solver='variational': 18 two-site solves of the last sweep ended a", "cvm_solver='variational': the weight lost by the truncations of the la"]}
+[  352.9s]   chi= 32 omega=0.3: A/ED 0.69316 (err -3.07e-01) | truncation loss 4.65e-01 (ratio to |err| 1.51) | at cap (last sweep) 18 | 325.6s | warnings 2 ["cvm_solver='variational': 18 two-site so", "cvm_solver='variational': the weight los"]
+DDMRG in E =  0.0  value =  0.0022407602308292685
+[  587.8s] ROW {"kind": "dv", "ns": 14, "backend": "3", "chi": 32, "omega": 0.0, "ed": 0.0022472668131852066, "A": 0.0022407602308292685, "cert": 0.0033660882082054942, "t": 234.92720246315002, "at_cap": 0, "W": [-0.00014079198270294249, -0.00014079087509541325, -0.00014079105142356498, -0.00014079111031503817, -0.00014079111694364604, -0.00014079111759258798], "warn": []}
+[  587.8s]   chi= 32 omega=0: A/ED 0.99710 (err -2.90e-03) | truncation loss 3.37e-03 (ratio to |err| 1.16) | at cap (last sweep) 0 | 234.9s | warnings 0 []

@@ -1,0 +1,4 @@
+/usr/lib/x86_64-linux-gnu/openblas-pthread/libblas.so.3
+	libblas.so.3 => /lib/x86_64-linux-gnu/libblas.so.3 (0x000079831b093000)
+	liblapack.so.3 => /lib/x86_64-linux-gnu/liblapack.so.3 (0x000079831a000000)
+	libopenblas.so.0 => /lib/x86_64-linux-gnu/libopenblas.so.0 (0x0000798317420000)

@@ -1,0 +1,19 @@
+[    0.5s] args ['5', 'python', '32,48']
+[    8.9s] E0 -4.6422904197
+[    8.9s] largest link of the session's H: 6
+[   31.5s] ROW {"kind": "ls", "ns": 12, "backend": "python", "chi": 32, "omega": 0.3, "solver": "lanczos", "A": 0.08935514888128852, "sweeps": 3, "solves": 66, "at_cap": 0, "matvecs": 12556, "t": 22.637457132339478}
+[   31.5s]   chi= 32 omega=0.3 lanczos: A=0.0893551489 | sweeps 3, 66 solves, 0 at cap, 12556 products (190 per solve), 22.6s
+[   65.1s] ROW {"kind": "ls", "ns": 12, "backend": "python", "chi": 32, "omega": 0.3, "solver": "gmres", "A": 0.08935514888814632, "sweeps": 3, "solves": 66, "at_cap": 0, "matvecs": 16644, "t": 33.572718143463135}
+[   65.1s]   chi= 32 omega=0.3 gmres  : A=0.0893551489 | sweeps 3, 66 solves, 0 at cap, 16644 products (252 per solve), 33.6s
+[   69.5s] ROW {"kind": "ls", "ns": 12, "backend": "python", "chi": 32, "omega": 0.0, "solver": "lanczos", "A": 0.0420616040093293, "sweeps": 2, "solves": 44, "at_cap": 0, "matvecs": 3330, "t": 4.387409448623657}
+[   69.5s]   chi= 32 omega=0 lanczos: A=0.0420616040 | sweeps 2, 44 solves, 0 at cap, 3330 products (76 per solve), 4.4s
+[   72.2s] ROW {"kind": "ls", "ns": 12, "backend": "python", "chi": 32, "omega": 0.0, "solver": "gmres", "A": 0.04206160401291879, "sweeps": 2, "solves": 44, "at_cap": 0, "matvecs": 1702, "t": 2.6614582538604736}
+[   72.2s]   chi= 32 omega=0 gmres  : A=0.0420616040 | sweeps 2, 44 solves, 0 at cap, 1702 products (39 per solve), 2.7s
+[  100.2s] ROW {"kind": "ls", "ns": 12, "backend": "python", "chi": 48, "omega": 0.3, "solver": "lanczos", "A": 0.08847386516070406, "sweeps": 2, "solves": 44, "at_cap": 0, "matvecs": 8530, "t": 28.074172019958496}
+[  100.2s]   chi= 48 omega=0.3 lanczos: A=0.0884738652 | sweeps 2, 44 solves, 0 at cap, 8530 products (194 per solve), 28.1s
+[  139.7s] ROW {"kind": "ls", "ns": 12, "backend": "python", "chi": 48, "omega": 0.3, "solver": "gmres", "A": 0.08847386515912897, "sweeps": 2, "solves": 44, "at_cap": 0, "matvecs": 11326, "t": 39.47459316253662}
+[  139.7s]   chi= 48 omega=0.3 gmres  : A=0.0884738652 | sweeps 2, 44 solves, 0 at cap, 11326 products (257 per solve), 39.5s
+[  147.4s] ROW {"kind": "ls", "ns": 12, "backend": "python", "chi": 48, "omega": 0.0, "solver": "lanczos", "A": 0.04209112079289285, "sweeps": 2, "solves": 44, "at_cap": 0, "matvecs": 2970, "t": 7.743731260299683}
+[  147.4s]   chi= 48 omega=0 lanczos: A=0.0420911208 | sweeps 2, 44 solves, 0 at cap, 2970 products (68 per solve), 7.7s
+[  151.7s] ROW {"kind": "ls", "ns": 12, "backend": "python", "chi": 48, "omega": 0.0, "solver": "gmres", "A": 0.042091120792857595, "sweeps": 2, "solves": 44, "at_cap": 0, "matvecs": 1489, "t": 4.210361957550049}
+[  151.7s]   chi= 48 omega=0 gmres  : A=0.0420911208 | sweeps 2, 44 solves, 0 at cap, 1489 products (34 per solve), 4.2s

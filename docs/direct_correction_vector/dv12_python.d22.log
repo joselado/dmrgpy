@@ -1,0 +1,13 @@
+[    0.5s] args ['5', 'python', '32']
+[    1.6s] ED ground state: residual |H g - E g| = 1.5e-14, gap to the next level of the sector 9.941e-03
+[    1.7s] ns=12 sector dim 72604 nnz 832436  levels [-4.6422904212 -4.632349151  -4.4143837958 -4.3887022614]  gs bonds [4, 16, 60, 84, 48, 43, 48, 84, 60, 16, 4] (discarded 7.9e-15)
+[    1.8s] channel e: target sector dim 57190 nnz 640462, ||B gs||^2 = 0.122470587148, MPS against sparse 5.5e-08, chi(B gs) = 84
+[    2.0s] channel h: target sector dim 57190 nnz 640462, ||B gs||^2 = 0.122470587148, MPS against sparse 5.5e-08, chi(B gs) = 84
+[    2.1s] ED weights {0.3: 0.0884734852358453, 0.0: 0.04209112936763148}
+[    9.1s] library ground state on python: E0 -4.6422904197 (ED -4.6422904212)
+DDMRG in E =  0.3  value =  0.0812066291505689
+[  260.5s] ROW {"kind": "dv", "ns": 12, "backend": "python", "chi": 32, "omega": 0.3, "ed": 0.0884734852358453, "A": 0.0812066291505689, "cert": 0.1269633224381412, "t": 251.44762706756592, "at_cap": 16, "W": [-0.0051877387640839046, -0.005119273615943453, -0.005106802542641304, -0.00510398329859236, -0.005102890823217125, -0.00510236299124436], "warn": ["cvm_solver='variational': 16 two-site solves of the last sweep ended a", "cvm_solver='variational': the weight lost by the truncations of the la"]}
+[  260.5s]   chi= 32 omega=0.3: A/ED 0.91786 (err -8.21e-02) | truncation loss 1.27e-01 (ratio to |err| 1.55) | at cap (last sweep) 16 | 251.4s | warnings 2 ["cvm_solver='variational': 16 two-site so", "cvm_solver='variational': the weight los"]
+DDMRG in E =  0.0  value =  0.041792214823129586
+[  449.5s] ROW {"kind": "dv", "ns": 12, "backend": "python", "chi": 32, "omega": 0.0, "ed": 0.04209112936763148, "A": 0.041792214823129586, "cert": 0.008546154104843797, "t": 189.03453373908997, "at_cap": 12, "W": [-0.002311901307208348, -0.0026258710752165865, -0.002625882308861971, -0.0026258823013881856, -0.0026258823014148154, -0.0026258823013118075], "warn": ["cvm_solver='variational': 12 two-site solves of the last sweep ended a"]}
+[  449.5s]   chi= 32 omega=0: A/ED 0.99290 (err -7.10e-03) | truncation loss 8.55e-03 (ratio to |err| 1.20) | at cap (last sweep) 12 | 189.0s | warnings 1 ["cvm_solver='variational': 12 two-site so"]

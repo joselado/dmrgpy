@@ -90,10 +90,12 @@ def test_unknown_solver_raises():
         sc.applyinverse(h - 3.0, psi)
 
 
-@pytest.mark.skipif(not cppext.available(3),
-                    reason="needs the compiled itensor_version=3 extension")
+@pytest.mark.skipif(not cppext.available(2),
+                    reason="needs the compiled itensor_version=2 extension")
 def test_other_backends_raise():
-    sc = spinchain.Spin_Chain(["S=1/2"]*4, itensor_version=3)
+    """v2 has no sweeps; v3 has them since 2026-12-02
+    (Chain::apply_inverse_sweep, test_direct_correction_vector.py)"""
+    sc = spinchain.Spin_Chain(["S=1/2"]*4, itensor_version=2)
     sc.set_hamiltonian(sc.Sz[0]*sc.Sz[1] + sc.Sx[1]*sc.Sx[2])
     sc.inverse_solver = "sweep"
     psi = sc.Sz[1]*sc.get_gs()

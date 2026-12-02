@@ -59,6 +59,7 @@ SETTINGS = frozenset((
     "kpm_truncate_threshold",
     "cvm_tol","cvm_nit","cvm_patience","cvm_blowup","cvm_solver",
     "cvm_nsweeps","cvm_maxm","cvm_local_maxiter","inverse_solver","inverse_nsweeps",
+    "cvm_weight_tol",
     "tevol_method","tevol_custom_exp","tdvp_gse_sweeps",
     "tdvp_gse_krylov_order","tdvp_gse_cutoff",
     "dmrg_method","cbe_delta","nh_gs_method",

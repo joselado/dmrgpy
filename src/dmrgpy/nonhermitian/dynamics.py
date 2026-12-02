@@ -7,7 +7,7 @@ import numpy as np
 
 
 def dynamical_correlator_cvm_explicit(self,name=None,
-        delta=1e-1,es=np.linspace(0.,5.0,300)):
+        delta=1e-1,es=np.linspace(0.,5.0,300),info=False):
     """
     Compute the dynamical correlator by explicitly inverting (z-H) at
     z = omega+E0 +- i*delta, i.e. the most literal possible transcription
@@ -38,8 +38,21 @@ def dynamical_correlator_cvm_explicit(self,name=None,
     On a non-Hermitian H, <GS| is still the conjugate of the same right
     eigenvector on both sides, as it always was here.
     """
-    print("Non Hermitian mode in dynamical correlator")
     A,B = name[0],name[1]
+    # On "python" and v3 the direct sweeps of cvmexplicit.py, with the
+    # bond dimension cvm_maxm of their own, exact B|GS> and a certificate
+    # per frequency; a sector or a compiled operator keeps the route
+    # below, and says so.
+    from .. import cvmexplicit
+    direct, why = cvmexplicit.applies(self,A,B)
+    if direct:
+        return cvmexplicit.dynamical_correlator(self,A,B,es,delta,info=info)
+    if why is not None:
+        import warnings
+        warnings.warn("CVM_explicit: %s, so the correlator takes "
+            "applyinverse at the chain's maxm instead of the direct sweeps "
+            "at cvm_maxm, with no certificate"%why,RuntimeWarning,
+            stacklevel=3)
     wf = self.get_gs() # get the ground state
     wfa = A.get_dagger()*wf # A^dagger|GS>, whose conjugate is <GS|A
     wfb = B*wf # B|GS>
@@ -60,7 +73,11 @@ def dynamical_correlator_cvm_explicit(self,name=None,
     # gate admitted, and on a genuinely non-Hermitian H it discarded the
     # phase of a quantity every other submode returns complex. (2026-09
     # audit, finding #11.)
-    return es,0.5j*outz/np.pi
+    out = 0.5j*outz/np.pi
+    if info:
+        return es,out,dict(route="applyinverse",omega=list(np.asarray(es)),
+                           backend=self.itensor_version)
+    return es,out
 
 
 

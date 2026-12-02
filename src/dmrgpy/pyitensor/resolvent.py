@@ -1,0 +1,119 @@
+"""The correction vector by a direct solve of the resolvent: y solving
+
+    (z - H) y = b,    z = E0 + omega + i eta,   b = B|GS>,
+
+by two-site sweeps on a complex MPS y, and the resolvent element
+G = <a|y> with a = A^dagger|GS>. This is the solve of submode="CVM_explicit"
+on "python" (cvmexplicit.py, through the session's resolvent_correlator), and
+mpscpp3/chain_session.h's Chain::resolvent_correlator is its port.
+
+At bond (i,i+1) the two-site tensor theta of y solves the projected problem
+z theta - H_eff theta = P[b], with H_eff from the environments of H alone
+and P[b] from the overlap environments <y|b> (implicit._galerkin_sweep with
+a0 = z, c0 = -1). Nothing builds an MPO of z - H, and b enters only through
+P[b], so b is used as it is, exactly applied and never compressed. For a
+Hermitian H the local problem is solved by Lanczos (implicit.lanczos_fom),
+and GMRES(30) stays for a non-Hermitian H. Measured on 12 sites of a Kondo
+chain at cvm_maxm 32 and 48, at equal weights: near a pole (omega 0.3)
+Lanczos took 190 products with H_eff per local solve and 23 s and 28 s,
+GMRES(30) 252 products and 34 s and 40 s; away from it (omega 0) Lanczos
+took 4.4 s and 7.7 s and GMRES 2.7 s and 4.2 s, since Lanczos pays two
+passes. Below 12 sites GMRES needs fewer products at the same time. Im
+z != 0 keeps every local problem regular, |z - E| >= eta for every Ritz
+value E.
+
+The solve is not variational: at a bond dimension too small for y the
+weight can come out too high (3.5 times the exact one at 12 sites and
+chi=8) as well as too low. Two numbers say how far it is from converged.
+The change of the requested quantity between the last two sweeps
+measures the sweeps, and 100 times the sum of the discarded weights of
+the two-site splits of the last sweep estimates the relative error from
+the bond dimension (measured against ED on a Kondo chain: 1.1 to 49
+times the true error on 8 to 14 sites, 330 to 2000 times on 16 sites).
+The change between sweeps says nothing about the bond dimension.
+
+Every array goes through the backend namespace (backend.xp), so this runs
+on the GPU as well; only the Lanczos tridiagonal and scalars come back to
+the host.
+"""
+
+import time
+
+import numpy as np
+
+from . import backend as bk
+from .implicit import _fresh_copy, _galerkin_sweep
+from .mpsalgebra import inner
+
+# The relative change of the monitored quantity that ends the sweeps is
+# this fraction of the tolerance of the method, and the same fraction
+# decides the warning on the sweeps.
+SWEEP_FRACTION = 0.1
+# 100 times the sum of the discarded weights of the last sweep is the
+# estimate of the relative error from the bond dimension.
+DISCARDED_FACTOR = 100.0
+
+
+def _norm(mps):
+    return float(np.sqrt(abs(complex(inner(mps, mps)))))
+
+
+def resolvent_solve(H, b, a, z, maxdim, cutoff, nsweeps, tol, hermitian,
+                    monitor="imag", local_tol=1e-10, maxiter=None,
+                    krylov=30, min_sweeps=2):
+    """y solving (z - H) y = b by two-site sweeps, and the record of the
+    solve. b and a are MPS on the sites of the MPO H; a may be b itself.
+
+    The start is b made canonical and truncated to maxdim. A sweep is a
+    right and a left half sweep. After each sweep G = <a|y> is formed; the
+    sweeps stop after at least `min_sweeps` once the relative change of
+    the monitored quantity, Im G for monitor="imag" and G for "complex",
+    is at most SWEEP_FRACTION*tol, or after nsweeps. The change is
+    relative to |q| with a floor of 1e-10 |a||b|/|Im z|, the largest |G|
+    can be, so a quantity that is zero by symmetry does not keep the
+    sweeps going.
+
+    Returns (y, record), y with its orthogonality centre on site 1 and
+    record a dict: "G" (the final <a|y>), "G_sweeps" (per sweep),
+    "change" (the last relative change, None after one sweep),
+    "discarded" (sum of the discarded weights of each sweep's two-site
+    splits, per sweep), "solves", "at_cap", "matvecs" and "seconds" (per
+    sweep), "sweeps", "bnorm" and "anorm"."""
+    if maxiter is None:
+        maxiter = 2000 if hermitian else 1000
+    z = complex(z)
+    bnorm = _norm(b)
+    anorm = bnorm if a is b else _norm(a)
+    rec = dict(G=0j, G_sweeps=[], change=None, discarded=[], solves=[],
+               at_cap=[], matvecs=[], seconds=[], sweeps=0, bnorm=bnorm,
+               anorm=anorm)
+    if bnorm == 0.0 or anorm == 0.0:  # (z - H)^-1 0 = 0, and <0|y> = 0
+        return b.copy(), rec
+    floor = 1e-10 * anorm * bnorm / max(abs(z.imag), 1e-300)
+    y = _fresh_copy(b)
+    n = y.length()
+    y.position(n)
+    y.position(1, cutoff=cutoff, maxdim=maxdim)
+    prev = None
+    for k in range(int(nsweeps)):
+        t0 = time.time()
+        stats = dict(solves=0, matvecs=0, at_cap=0, discarded=0.0)
+        _galerkin_sweep(y, b, H, z, -1.0, 1.0, 0.0, cutoff, maxdim,
+                        local_tol, krylov, maxiter, stats=stats,
+                        hermitian=hermitian)
+        G = complex(inner(a, y))
+        rec["G_sweeps"].append(G)
+        rec["discarded"].append(stats["discarded"])
+        rec["solves"].append(stats["solves"])
+        rec["at_cap"].append(stats["at_cap"])
+        rec["matvecs"].append(stats["matvecs"])
+        rec["seconds"].append(time.time() - t0)
+        rec["sweeps"] = k + 1
+        rec["G"] = G
+        q = G.imag if monitor == "imag" else G
+        if prev is not None:
+            rec["change"] = abs(q - prev) / max(abs(q), floor)
+            if k + 1 >= min_sweeps and rec["change"] <= SWEEP_FRACTION * tol:
+                break
+        prev = q
+    return y, rec

@@ -174,7 +174,10 @@ _ROWS_BEFORE_GATE = (
     Capability("dynamical.cvm", 4, _ALL),
     # julia_live partial: ddmrg.jl still builds M as one compressed MPO,
     # which loses positivity from about 16 sites on a Kondo chain, and has
-    # no operator check (only the negative-weight raise of cvm.py)
+    # no operator check (only the negative-weight raise of cvm.py).
+    # Experimental on every backend: near a pole the weight is a lower
+    # bound that converges slowly in cvm_maxm, which its truncation_loss
+    # certificate reports; CVM_explicit is the working route.
     Capability("dynamical.cvm_variational", 4, (_Y, _Y, _P),
                experimental=True),
     Capability("dynamical.cvm_explicit", 4, _ALL),

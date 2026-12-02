@@ -300,8 +300,9 @@ def applyoperator_dmrg(self,A,wf):
 
 def resolve_inverse_solver(self,A=None):
     """The solver applyinverse() takes on DMRG for the operator A:
-    inverse_solver as set ("sweep" exists on itensor_version="python" and
-    "julia_live"), or for None (the default) "sweep" on
+    inverse_solver as set ("sweep" exists on itensor_version="python", 3
+    and "julia_live", without a conserved sector), or for None (the
+    default) "sweep" on
     itensor_version="python" and "julia_live" without a conserved sector when A is not
     proven Hermitian (MultiOperator.is_hermitian(), the symbolic one-sided
     proof), and "bicgstab" everywhere else.
@@ -329,13 +330,14 @@ def resolve_inverse_solver(self,A=None):
     if solver not in ("bicgstab","sweep"):
         raise ValueError("inverse_solver must be None, 'bicgstab' or "
                          "'sweep', got "+repr(solver))
-    if solver=="sweep" and self.itensor_version not in ("python","julia_live"):
+    if solver=="sweep" and self.itensor_version not in ("python",3,"julia_live"):
         raise NotImplementedError("inverse_solver='sweep' is implemented "
-                "for itensor_version='python' and 'julia_live' only (got "
+                "for itensor_version='python', 3 and 'julia_live' only (got "
                 "itensor_version=%r)"%(self.itensor_version,))
-    if solver=="sweep" and self.itensor_version=="julia_live" and \
+    if solver=="sweep" and self.itensor_version in (3,"julia_live") and \
             getattr(self,"conserved_sector",None):
-        # the "python" session refuses the same in its apply_inverse_sweep
+        # the "python" session refuses the same in its apply_inverse_sweep,
+        # and v3's Chain::apply_inverse_sweep is dense only
         raise ValueError("conserved-sector mode (%s): inverse_solver='sweep' "
                 "works on dense sites only; clear the sector with "
                 "set_conserved_sector() or take inverse_solver='bicgstab'"
@@ -396,21 +398,33 @@ def applyinverse_dmrg(self,A,wf,delta=None,maxn=None):
     self._session.set_sweep_params(self.maxm,self.nsweeps,self.cutoff,self.noise)
     self._session.set_verbose(self.verbose)
     self._session.set_mpomaxm(max(self.maxm,self.mpomaxm))
-    if solver=="sweep": # pyitensor/implicit.py's linear_solve
+    if solver=="sweep": # pyitensor/implicit.py's linear_solve, and its
+        # port Chain::apply_inverse_sweep on v3
         handle, history = self._session.apply_inverse_sweep(A.to_terms(),
                 wf.cpp_handle,delta*norm,int(self.inverse_nsweeps))
-        if min(history)>delta*norm:
-            import warnings
-            warnings.warn("applyinverse (inverse_solver='sweep'): the "
-                "relative residual is %.1e after %d sweeps, above the "
-                "requested %.1e"%(min(history)/norm,len(history)-1,delta),
-                RuntimeWarning,stacklevel=3)
+        warn_sweep_residual(history,norm,delta)
         return mps.MPS(self,cpp_handle=handle).copy()
     handle = self._session.apply_inverse(A.to_terms(),wf.cpp_handle,
             delta*norm,int(maxn))
     x = mps.MPS(self,cpp_handle=handle).copy()
     check_bicgstab(self,A,x,wf,norm,delta)
     return x
+
+
+def warn_sweep_residual(history,norm,delta):
+    """The warning of applyinverse's two-site sweeps. history[0] is the
+    residual of the start, the right-hand side itself, and the later
+    entries those of the sweeps; the solve returns the start only when it
+    already meets delta, and otherwise the swept iterate of smallest
+    residual, so that is the residual reported."""
+    history = [float(r) for r in history]
+    res = history[0] if len(history)==1 else min(history[1:])
+    if res>delta*norm:
+        import warnings
+        warnings.warn("applyinverse (inverse_solver='sweep'): the "
+            "relative residual is %.1e after %d sweeps, above the "
+            "requested %.1e"%(res/norm,len(history)-1,delta),
+            RuntimeWarning,stacklevel=4)
 
 
 # A BiCGSTAB solve stops on the residual of its own recurrence, which is
@@ -489,7 +503,7 @@ def check_bicgstab(self,A,x,wf,norm,delta):
     old = self.maxm
     res = residual_norm_untruncated(self,A,x,wf)/norm
     remedy = ("raise maxm (now %d), or take inverse_solver=\"sweep\" on "
-              "itensor_version=\"python\" and \"julia_live\""%(old,))
+              "itensor_version=\"python\", 3 and \"julia_live\""%(old,))
     if not np.isfinite(res) or res>BICGSTAB_RAISE:
         raise RuntimeError("applyinverse (BiCGSTAB) did not converge: the "
             "relative residual ||A x - wf||/||wf|| of its answer is %.1e, "

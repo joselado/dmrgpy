@@ -22,8 +22,9 @@ def dynamical_correlator(self,es=np.linspace(0.,10.0,100),
     info=True also returns a dict as a third element: for the global CG
     the iterations and the residual per frequency, for
     cvm_solver="variational" the operator check, the local solves, those
-    at the cap and those with negative curvature, W per sweep and the
-    cost (see dynamical_correlator_ddmrg).
+    at the cap and those with negative curvature, W per sweep, the cost,
+    and the certificate "truncation_loss" with "b_norm_lost" (see
+    dynamical_correlator_ddmrg).
     """
     AB = operatornames.str2MO(self,name,i=i,j=j) # resolve operators once
     A,B = AB[0],AB[1]
@@ -119,8 +120,13 @@ def dynamical_correlator_ddmrg(self,A,B,es=None,delta=1e-1,info=False):
     "min_curvature" (the smallest p.Mp/p.p of all solves, in units of
     eta^2),
     "solves_at_cap_last_sweep", "max_residual" (of the last sweep),
-    "matvecs" and "seconds" (all sweeps), and "converged" (no solve of the
-    last sweep at the cap). On julia_live the entries the backend does not
+    "matvecs" and "seconds" (all sweeps), "truncation_loss" (the weight
+    the truncations of the last sweep lost, relative to the returned
+    weight, _truncation_loss), "b_norm_lost" (the part of ||B|GS>||^2 the
+    density-matrix apply of a v3 sector lost, 0 elsewhere), and
+    "converged" (no solve of the last sweep at the cap and the truncation
+    loss at most cvm_weight_tol). A truncation loss above cvm_weight_tol
+    warns naming cvm_maxm. On julia_live the entries the backend does not
     report are None.
     """
     # experimental while its row of the capability table says so
@@ -131,7 +137,8 @@ def dynamical_correlator_ddmrg(self,A,B,es=None,delta=1e-1,info=False):
     keys = ("operator_check","W","solves","solves_at_cap",
             "negative_curvature","min_curvature",
             "solves_at_cap_last_sweep","max_residual",
-            "matvecs","seconds","converged")
+            "matvecs","seconds","truncation_loss","b_norm_lost",
+            "converged")
     if self.itensor_version=="julia_live": # no session: ddmrg.jl
         # No _cvm_sweep_params here: on julia_live it sets self.maxm, which
         # is part of the solved state's solver key, so any get_gs() inside
@@ -172,9 +179,16 @@ def dynamical_correlator_ddmrg(self,A,B,es=None,delta=1e-1,info=False):
             rep["max_residual"].append(last["max_residual"])
             rep["matvecs"].append(sum(r["matvecs"] for r in sw))
             rep["seconds"].append(sum(r["seconds"] for r in sw))
-            rep["converged"].append(last["at_cap"]==0)
+            loss = _truncation_loss(sw)
+            rep["truncation_loss"].append(loss)
+            # 0 where b is applied exactly; v3 in a sector applies it by
+            # the density matrix at cutoff 1e-16
+            rep["b_norm_lost"].append(sw[-1].get("b_lost",0.0) if sw else 0.0)
+            rep["converged"].append(last["at_cap"]==0 and
+                                    loss<=float(self.cvm_weight_tol))
     _check_ddmrg_values(B,wf0,delta,es,np.array(out))
     _warn_ddmrg_cap(es,rep,nmax)
+    _warn_ddmrg_truncation(self,es,rep)
     rep["omega"] = list(np.asarray(es))
     rep["backend"] = self.itensor_version
     if info: return (es,np.array(out),rep)
@@ -206,6 +220,45 @@ def _check_ddmrg_operator(terms,c,eta):
     return (got-exact)/(eta*eta)
 
 
+def _truncation_loss(sw):
+    """The certificate of the variational route from the cvm_maxm side:
+    half the sum over the two-site updates of the last sweep of
+    W(after the split) - W(after the local solve), the functional the
+    truncations lost in an average half sweep, relative to |W| of the
+    returned state, which is the same ratio as the lost weight over the
+    returned weight. Measured against ED on a Kondo chain (eta=0.02, 8 to
+    14 sites, docs/known_issue_ddmrg_compressed_operator.md) it is 0.99 to
+    1.55 times the true relative error of the weight below an error of
+    0.2, and up to 27 times above it. The route
+    is low by its construction near a pole at fixed cvm_maxm, with no
+    local solve at the cap (31% low at 14 sites and cvm_maxm=32), so the
+    cap count alone said nothing there. Infinite when nothing was swept
+    or W is 0."""
+    if not sw: return float("inf")
+    W = sw[-1]["W"]
+    if not (abs(W)>0.0): return float("inf")
+    return 0.5*abs(sw[-1].get("loss",0.0))/abs(W)
+
+
+def _warn_ddmrg_truncation(self,es,rep):
+    """Warn, naming cvm_maxm, at the frequencies whose truncation loss is
+    above cvm_weight_tol. The weights are still returned."""
+    tol = float(self.cvm_weight_tol)
+    loss = rep["truncation_loss"]
+    bad = [k for k,l in enumerate(loss) if l>tol]
+    if not bad: return
+    import warnings
+    worst = max(bad,key=lambda k: loss[k])
+    warnings.warn(
+        "cvm_solver='variational': the weight lost by the truncations of "
+        "the last sweep is %.2g of the returned weight at omega=%.4g, above "
+        "cvm_weight_tol=%g at %d of %d frequencies. Near a pole the weight "
+        "of this route is too low at a fixed bond dimension; raise "
+        "chain.cvm_maxm (now %d), or take submode='CVM_explicit'"
+        % (loss[worst],np.asarray(es)[worst],tol,len(bad),len(loss),
+           int(self.cvm_maxm)),RuntimeWarning,stacklevel=3)
+
+
 def _warn_ddmrg_cap(es,rep,nmax):
     """Warn when two-site solves of the last sweep ended at the cap. The
     result is still returned (an uncertified result is returned and
@@ -219,9 +272,12 @@ def _warn_ddmrg_cap(es,rep,nmax):
     warnings.warn(
         "cvm_solver='variational': %d two-site solves of the last sweep "
         "ended at cvm_local_maxiter=%d without converging, at %d of %d "
-        "frequencies (largest relative residual %.2g against 1e-10); the "
-        "weights are not certified. Raise chain.cvm_local_maxiter, and "
-        "check the weights against chain.cvm_maxm and chain.cvm_nsweeps"
+        "frequencies (largest relative residual %.2g against 1e-10). "
+        "Raising cvm_local_maxiter converges the local solves but does not "
+        "certify the weights: near a pole the weight of this route is a "
+        "lower bound that converges slowly in chain.cvm_maxm. "
+        "submode='CVM_explicit' solves the resolvent directly and reports "
+        "its error"
         % (sum(capped),nmax,nbad,len(capped),worst),
         RuntimeWarning,stacklevel=3)
 

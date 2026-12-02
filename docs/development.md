@@ -4346,7 +4346,14 @@ $A$, with the environments of $A$ and the overlap environments of $\psi$,
 the construction of ITensorMPS.jl's `linsolve`. It sweeps until the
 residual $\lVert Ax-\psi\rVert$ meets the
 tolerance, stops improving by a tenth, or `inverse_nsweeps` runs out, and
-returns the best iterate. The residual is the norm of the
+returns the swept iterate of smallest residual. The start, which is
+$\psi$ itself, is returned only when it already meets the tolerance:
+before 2026-12-02 it was a candidate like the others, so a first sweep
+that raised the residual handed back the right-hand side as the solution
+and stopped (the section on the direct solve of the resolvent has what
+that did to `CVM_explicit`). v3 has
+the same solver since 2026-12-02 (`Chain::apply_inverse_sweep`, with
+`inverse_solver="sweep"`; its default stays BiCGSTAB). The residual is the norm of the
 orthogonality centre of the untruncated difference $Ax-\psi$: $\langle
 r|r\rangle$ from the full contraction is a cancellation of terms of order
 $\lVert\psi\rVert^2$ and floors near $10^{-8}\lVert\psi\rVert$, which
@@ -8842,6 +8849,31 @@ and the route warns when solves of its last sweep end at the cap;
 the cost. The unit scale `hscale_up_` of the old v3 route is gone: no
 absolute threshold of ITensor is met here.
 
+Its weights near a pole are too low at a fixed `cvm_maxm`, and this is the
+functional, not the sweep. At the minimum over MPS of bond dimension
+`cvm_maxm` the functional is above its exact minimum, so the weight is a
+lower bound, and near a pole the missing part converges slowly in the bond
+dimension. Against ED on the Kondo chain (two spins, $\eta=0.02$,
+$\omega=0.3$, `cvm_maxm=32`) it is 8% low on 12 sites, 31% low on 14 sites
+and 46% low on 16 sites, and raising `cvm_local_maxiter` to 2000 does not
+change it: on 14 sites no local solve ends at the cap and the weight is
+still 31% low. The direct solve at the same bond dimension is 1% and 3%
+off on 12 and 14 sites (the section on the direct solve of the resolvent).
+So the cap warning says only that local solves stopped early, and the
+route carries a certificate of its own since 2026-12-02: the functional the
+two-site truncations lose, half the sum over the updates of the last sweep
+of $W$(after the split) $-$ $W$(after the local solve), relative to $|W|$
+of the returned state, which is the lost weight relative to the returned
+weight. It costs two products with the local operator per update. Above
+`cvm_weight_tol` (default $10^{-2}$) a `RuntimeWarning` names `cvm_maxm`
+and points to `submode="CVM_explicit"`, and `info=True` returns it as
+`truncation_loss`, with `b_norm_lost`, the part of $\lVert B|GS\rangle\rVert^2$
+that the density-matrix apply of a v3 sector loses (0 elsewhere, where $b$
+is exact). Against ED on the Kondo chain its ratio to the true relative
+error of the weight is 0.99 to 1.55 for errors below 0.2 on 8 to 14 sites,
+and up to 27 above (the table is in
+`docs/known_issue_ddmrg_compressed_operator.md`).
+
 **The next consumers**, not converted yet, are the scalar shifts that are
 still folded into an MPO by a compressed sum:
 
@@ -8859,6 +8891,141 @@ still folded into an MPO by a compressed sum:
   would be exact, but these routes are kept as they are on purpose
   (`.claude/rules/cpp-backend.md`, the reproduced quirks);
 - `mpsjulialive/ddmrg.jl`, which still squares a compressed MPO.
+
+### 4.14 The direct solve of the resolvent (`cvmexplicit.py`, `pyitensor/resolvent.py`, `Chain::resolvent_correlator`)
+
+We will now see how `submode="CVM_explicit"` computes the correlator at
+one frequency on `"python"` and v3. The correction vector $y$ solves
+
+$$(z-H)\,y = B|GS\rangle,\qquad z=E_0+\omega+i\eta,$$
+
+and $G=\langle GS|A\,y\rangle$. The correlator of `dynamics.py`'s
+convention is $C_{AB}=i(G^R-G^A)/2\pi$. For a Hermitian $H$ and an adjoint
+pair, $A=B^\dagger$ proven by `canonical.is_dagger_pair`, $G^A$ is the
+conjugate of $G^R$, so one solve per frequency gives $C=-\mathrm{Im}\,G^R/\pi$.
+Every other case takes the two solves, at $+i\eta$ and $-i\eta$.
+
+The solve is a two-site sweep on a complex MPS $y$, the same sweep as the
+implicit steps (`implicit._galerkin_sweep` with $a_0=z$, $c_0=-1$). At bond
+$(i,i+1)$ the two-site tensor solves $z\theta-H_\mathrm{eff}\theta=P[b]$,
+with $H_\mathrm{eff}$ from the environments of $H$ alone and $P[b]$ from the
+overlap environments $\langle y|b\rangle$. No MPO of $z-H$ is built and
+$b=B|GS\rangle$ is never compressed: $B|GS\rangle$ and $A^\dagger|GS\rangle$
+are applied exactly to the chain's own state, at its own `maxm`. The
+bond dimension of $y$ is `cvm_maxm`. The start is $b$ made canonical and
+truncated to `cvm_maxm`. For a Hermitian $H$ the local problem is solved
+by Lanczos on $H_\mathrm{eff}$ with the Galerkin solution in the Krylov
+space (`implicit.lanczos_fom`, the full orthogonalization method, two
+passes and no stored basis, residual $|\beta_kc_k|\leq10^{-10}|b|$). For a
+non-Hermitian $H$ it is restarted GMRES(30), with a cap of 1000 products.
+At equal weights on 12 sites, at `cvm_maxm` 32 and 48, near a pole
+($\omega=0.3$) Lanczos took 190 products with $H_\mathrm{eff}$ per local
+problem and 23 s and 28 s per frequency, GMRES(30) 252 products and 34 s
+and 40 s; away from it ($\omega=0$) GMRES was faster, 2.7 s and 4.2 s
+against 4.4 s and 7.7 s, since Lanczos pays two passes. On 8 and 10 sites
+the two take the same time. The cap of 300 products the old route gave
+GMRES ended 32 to 54 of about 100 local solves near the pole on 12 sites.
+$\mathrm{Im}\,z\neq0$ keeps every local problem regular.
+
+The solve is not variational. At a bond dimension too small for $y$ the
+weight can come out too high, 3.5 times the exact one on 12 sites at
+`cvm_maxm=8`, as well as too low. So the route carries a certificate per
+frequency, and two numbers make it:
+
+- The sweeps stop after at least two once the requested quantity changes
+  by less than a tenth of `cvm_weight_tol` between two sweeps ($\mathrm{Im}\,G$
+  for one solve, $G$ for two), or after `inverse_nsweeps`. Above that a
+  `RuntimeWarning` names `inverse_nsweeps`. The change between sweeps
+  says nothing about the bond dimension.
+- 100 times the sum of the discarded weights of the two-site splits of the
+  last sweep estimates the relative error of the weight from the bond
+  dimension. Above `cvm_weight_tol` (default $10^{-2}$) a `RuntimeWarning`
+  names `cvm_maxm`. Against ED on the Kondo chain of
+  `ysr.spin_chain_on_metal` (two spins, $\eta=0.02$, $\omega=0.3$ and 0) the
+  estimate is 1.1 to 49 times the true error on 8 to 14 sites at `cvm_maxm`
+  4 to 64, and below it only once, 0.9 times an error of $1.4\times10^{-8}$,
+  which is the error of the ground state. On 16 sites at `cvm_maxm=64` it
+  is 330 to 2000 times the error, so there it only says that the bond
+  dimension may be short.
+
+The weights are returned either way, and `info=True` returns per frequency
+the weight per sweep, the discarded weight, the estimate, the last change,
+the sweeps, the local solves, those at the cap, the products with $H$ and
+the seconds.
+
+What this replaced, `applyinverse` on $z\mp i\eta-H$, had four defects on
+`"python"`. `implicit.linear_solve` returned the iterate of smallest
+residual of the whole vector, the start included, and its start was the
+right-hand side itself: when the first sweep raised the residual the caller
+got $B|GS\rangle$ back and the weight was exactly 0 (8 sites at `maxm` 4
+and 8, 12 sites at `maxm` 8 and 16). It stopped at the first sweep that
+did not lower the residual by a tenth, and the residual is not a measure
+of the weight: 0.36 of $|b|$ on 12 sites at `maxm=32` where the weight is
+right to 0.9%. The solved vector had the chain's `maxm`, shared with the
+ground state, and $B|GS\rangle$ was truncated to it. On v3 it was
+BiCGSTAB, which did not return in 14 minutes on 12 sites.
+`linear_solve` keeps its residual rule for the other callers of
+`applyinverse`, but returns a swept iterate unless the start already meets
+the tolerance.
+
+Against ED, with the ground state at `maxm=64` and 40 sweeps
+(`docs/direct_correction_vector/dx.py`, logs `dx*.log` there; the local
+solvers in `lsolver.py` and `ls*.log`, the GPU check in `gpu.py`),
+relative error of the weight:
+
+| sites | `cvm_maxm` | $\omega=0.3$ | $\omega=0$ |
+|---|---|---|---|
+| 8 | 4 | $-8.4\times10^{-1}$ | $-5.8\times10^{-1}$ |
+| 8 | 8 | $+6.3\times10^{-2}$ | $-2.5\times10^{-3}$ |
+| 8 | 16 | $-1.4\times10^{-8}$ | $+1.2\times10^{-8}$ |
+| 10 | 8 | $-1.4\times10^{-1}$ | $-9.2\times10^{-2}$ |
+| 10 | 16 | $-8.4\times10^{-5}$ | $-6.3\times10^{-6}$ |
+| 12 | 32 | $+1.0\times10^{-2}$ | $-7.0\times10^{-4}$ |
+| 12 | 48 | $+4.3\times10^{-6}$ | $-2.1\times10^{-7}$ |
+| 12 | 64 | $+9.1\times10^{-8}$ | $-3.8\times10^{-8}$ |
+| 14 | 32 | $-3.1\times10^{-2}$ | $-7.2\times10^{-4}$ |
+| 14 | 48 | $-1.7\times10^{-3}$ | $-1.3\times10^{-5}$ |
+| 14 | 64 | $-5.1\times10^{-5}$ | $-5.0\times10^{-7}$ |
+
+v3 gives the same numbers to $4\times10^{-7}$ of the weight on every row,
+which is the difference of the two ground states. These are the numbers
+of the NumPy prototype of the same sweep on the ED ground state. On 16
+sites at `cvm_maxm=64` and $\omega=0.3$ the weight is $-3.4\times10^{-5}$
+and $-1.7\times10^{-4}$ off ED on `"python"` with 40 and 80 ground-state
+sweeps, and $-2.1\times10^{-4}$ and $-2.5\times10^{-4}$ on v3, all with a
+warning (estimate $6.9\times10^{-2}$): at this bond dimension the
+truncated solve moves by $10^{-4}$ with the ground state itself, so the two
+backends agree to that spread and not to the solver tolerance. v3's
+ground state there is less converged ($E_0$ $7\times10^{-8}$ and
+$9\times10^{-7}$ above `"python"`'s).
+
+Seconds per frequency on one core of d22, the ground state excluded
+($\omega=0.3$, then $\omega=0$):
+
+| sites | `cvm_maxm` | `"python"` | v3 |
+|---|---|---|---|
+| 12 | 32 | 18, 3.7 | 32, 6.8 |
+| 12 | 48 | 22, 6.0 | 39, 10 |
+| 12 | 64 | 26, 5.9 | 46, 11 |
+| 14 | 32 | 10, 3.8 | 18, 7.2 |
+| 14 | 48 | 23, 8.0 | 43, 13 |
+| 14 | 64 | 40, 10 | 70, 25 |
+| 16 | 64 | 470 | 1070 |
+
+The old route took 33 s and 78 s per frequency at `maxm` 32 and 64 on 12
+sites on `"python"` ($\omega=0.3$, two solves), and did not return in 14
+minutes on v3. v3 is about 1.8 times slower than
+`"python"` here at the same number of products with $H_\mathrm{eff}$
+(within 15%), with both on OpenBLAS. The cause is not measured. One
+candidate is the MPO: the largest link of $H$ is 6 on `"python"` and 8 on
+v3 for this chain (the operator set above). Storing the real tensors of
+$H$ as real did not change the time (19 s against 18 s on 14 sites), so
+it was left out. On `"python"` every array of the route comes
+from `backend.xp()` and nothing is written in place: on d22's card,
+`set_backend("jax")`, the weights on 8 and 10 sites agree with NumPy to
+$3\times10^{-9}$, the difference of the two ground states, at 56 to 70
+times the time of one core at this size, compilation included. The old route gave exactly 0 on 8 sites at $\omega=0.3$ and
+`maxm` 4 and 8.
 
 ## 5. Backend performance: v3 vs the pure-Python backend
 

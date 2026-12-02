@@ -1,0 +1,26 @@
+[    0.9s] args ['3', '3', '8,12,16']
+[    2.0s] E0 -3.1452550512
+[    2.6s] ROW {"kind": "ls", "ns": 8, "backend": "3", "chi": 8, "omega": 0.3, "solver": "lanczos", "A": 0.9929705222667758, "sweeps": 2, "solves": 28, "at_cap": 0, "matvecs": 2083, "t": 0.5303864479064941}
+[    2.6s]   chi=  8 omega=0.3 lanczos: A=0.9929705223 | sweeps 2, 28 solves, 0 at cap, 2083 products (74 per solve), 0.5s
+[    3.3s] ROW {"kind": "ls", "ns": 8, "backend": "3", "chi": 8, "omega": 0.3, "solver": "gmres", "A": 0.9929705222635304, "sweeps": 2, "solves": 28, "at_cap": 0, "matvecs": 1531, "t": 0.7955353260040283}
+[    3.3s]   chi=  8 omega=0.3 gmres  : A=0.9929705223 | sweeps 2, 28 solves, 0 at cap, 1531 products (55 per solve), 0.8s
+[    3.7s] ROW {"kind": "ls", "ns": 8, "backend": "3", "chi": 8, "omega": 0.0, "solver": "lanczos", "A": 0.07379560012568877, "sweeps": 2, "solves": 28, "at_cap": 0, "matvecs": 1523, "t": 0.3761751651763916}
+[    3.7s]   chi=  8 omega=0 lanczos: A=0.0737956001 | sweeps 2, 28 solves, 0 at cap, 1523 products (54 per solve), 0.4s
+[    4.1s] ROW {"kind": "ls", "ns": 8, "backend": "3", "chi": 8, "omega": 0.0, "solver": "gmres", "A": 0.07379560012569447, "sweeps": 2, "solves": 28, "at_cap": 0, "matvecs": 719, "t": 0.3465256690979004}
+[    4.1s]   chi=  8 omega=0 gmres  : A=0.0737956001 | sweeps 2, 28 solves, 0 at cap, 719 products (26 per solve), 0.3s
+[    5.0s] ROW {"kind": "ls", "ns": 8, "backend": "3", "chi": 12, "omega": 0.3, "solver": "lanczos", "A": 0.934152870876121, "sweeps": 2, "solves": 28, "at_cap": 0, "matvecs": 2085, "t": 0.9476687908172607}
+[    5.0s]   chi= 12 omega=0.3 lanczos: A=0.9341528709 | sweeps 2, 28 solves, 0 at cap, 2085 products (74 per solve), 0.9s
+[    6.5s] ROW {"kind": "ls", "ns": 8, "backend": "3", "chi": 12, "omega": 0.3, "solver": "gmres", "A": 0.934152870843492, "sweeps": 2, "solves": 28, "at_cap": 0, "matvecs": 1629, "t": 1.522942066192627}
+[    6.5s]   chi= 12 omega=0.3 gmres  : A=0.9341528708 | sweeps 2, 28 solves, 0 at cap, 1629 products (58 per solve), 1.5s
+[    7.1s] ROW {"kind": "ls", "ns": 8, "backend": "3", "chi": 12, "omega": 0.0, "solver": "lanczos", "A": 0.07398009614731543, "sweeps": 2, "solves": 28, "at_cap": 0, "matvecs": 1503, "t": 0.5944814682006836}
+[    7.1s]   chi= 12 omega=0 lanczos: A=0.0739800961 | sweeps 2, 28 solves, 0 at cap, 1503 products (54 per solve), 0.6s
+[    7.6s] ROW {"kind": "ls", "ns": 8, "backend": "3", "chi": 12, "omega": 0.0, "solver": "gmres", "A": 0.07398009614915099, "sweeps": 2, "solves": 28, "at_cap": 0, "matvecs": 708, "t": 0.5052728652954102}
+[    7.6s]   chi= 12 omega=0 gmres  : A=0.0739800961 | sweeps 2, 28 solves, 0 at cap, 708 products (25 per solve), 0.5s
+[    8.6s] ROW {"kind": "ls", "ns": 8, "backend": "3", "chi": 16, "omega": 0.3, "solver": "lanczos", "A": 0.9341471564747955, "sweeps": 2, "solves": 28, "at_cap": 0, "matvecs": 1630, "t": 0.9157462120056152}
+[    8.6s]   chi= 16 omega=0.3 lanczos: A=0.9341471565 | sweeps 2, 28 solves, 0 at cap, 1630 products (58 per solve), 0.9s
+[    9.7s] ROW {"kind": "ls", "ns": 8, "backend": "3", "chi": 16, "omega": 0.3, "solver": "gmres", "A": 0.9341471564476657, "sweeps": 2, "solves": 28, "at_cap": 0, "matvecs": 1098, "t": 1.1571221351623535}
+[    9.7s]   chi= 16 omega=0.3 gmres  : A=0.9341471564 | sweeps 2, 28 solves, 0 at cap, 1098 products (39 per solve), 1.2s
+[   10.3s] ROW {"kind": "ls", "ns": 8, "backend": "3", "chi": 16, "omega": 0.0, "solver": "lanczos", "A": 0.07398275221023126, "sweeps": 2, "solves": 28, "at_cap": 0, "matvecs": 1147, "t": 0.5412850379943848}
+[   10.3s]   chi= 16 omega=0 lanczos: A=0.0739827522 | sweeps 2, 28 solves, 0 at cap, 1147 products (41 per solve), 0.5s
+[   10.7s] ROW {"kind": "ls", "ns": 8, "backend": "3", "chi": 16, "omega": 0.0, "solver": "gmres", "A": 0.07398275221473331, "sweeps": 2, "solves": 28, "at_cap": 0, "matvecs": 554, "t": 0.4544038772583008}
+[   10.7s]   chi= 16 omega=0 gmres  : A=0.0739827522 | sweeps 2, 28 solves, 0 at cap, 554 products (20 per solve), 0.5s

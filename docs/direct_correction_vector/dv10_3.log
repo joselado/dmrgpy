@@ -1,0 +1,31 @@
+[    0.9s] args ['4', '3', '4,8,12,16']
+[    1.7s] ED ground state: residual |H g - E g| = 5.1e-15, gap to the next level of the sector 2.841e-01
+[    1.7s] ns=10 sector dim 5988 nnz 56688  levels [-4.2413515408 -3.9572411067 -3.7416021419 -3.7331477856]  gs bonds [4, 16, 37, 23, 23, 23, 37, 16, 4] (discarded 9.7e-15)
+[    1.8s] channel e: target sector dim 4500 nnz 41096, ||B gs||^2 = 0.10858785399, MPS against sparse 5.8e-08, chi(B gs) = 37
+[    1.8s] channel h: target sector dim 4500 nnz 41096, ||B gs||^2 = 0.10858785399, MPS against sparse 5.0e-08, chi(B gs) = 37
+[    1.8s] ED weights {0.3: 0.011380237569089888, 0.0: 0.0018416295948418596}
+[    3.7s] library ground state on 3: E0 -4.2413515401 (ED -4.2413515408)
+DDMRG in E =  0.3  value =  0.001507679119594641
+[    5.4s] ROW {"kind": "dv", "ns": 10, "backend": "3", "chi": 4, "omega": 0.3, "ed": 0.011380237569089888, "A": 0.001507679119594641, "cert": 1.5783398922290093, "t": 1.737199306488037, "at_cap": 0, "W": [-9.471146146347996e-05, -9.472922271821105e-05, -9.473020881003747e-05, -9.473026891944401e-05, -9.473027268547935e-05, -9.473027292178503e-05], "warn": ["cvm_solver='variational': the weight lost by the truncations of the la"]}
+[    5.4s]   chi=  4 omega=0.3: A/ED 0.13248 (err -8.68e-01) | truncation loss 1.58e+00 (ratio to |err| 1.82) | at cap (last sweep) 0 | 1.7s | warnings 1 ["cvm_solver='variational': the weight los"]
+DDMRG in E =  0.0  value =  0.0007713908889770763
+[    7.0s] ROW {"kind": "dv", "ns": 10, "backend": "3", "chi": 4, "omega": 0.0, "ed": 0.0018416295948418596, "A": 0.0007713908889770763, "cert": 0.9149543995443876, "t": 1.5436275005340576, "at_cap": 0, "W": [-4.846232703271238e-05, -4.846773007829565e-05, -4.846791174111187e-05, -4.846791871735101e-05, -4.846791898671879e-05, -4.846791899712965e-05], "warn": ["cvm_solver='variational': the weight lost by the truncations of the la"]}
+[    7.0s]   chi=  4 omega=0: A/ED 0.41886 (err -5.81e-01) | truncation loss 9.15e-01 (ratio to |err| 1.57) | at cap (last sweep) 0 | 1.5s | warnings 1 ["cvm_solver='variational': the weight los"]
+DDMRG in E =  0.3  value =  0.004873826853337728
+[   18.0s] ROW {"kind": "dv", "ns": 10, "backend": "3", "chi": 8, "omega": 0.3, "ed": 0.011380237569089888, "A": 0.004873826853337728, "cert": 1.18346380555944, "t": 11.024570941925049, "at_cap": 0, "W": [-0.0003062238086744232, -0.0003062188490918368, -0.0003062313171898202, -0.00030623156960664735, -0.0003062315727637927, -0.0003062315727462893], "warn": ["cvm_solver='variational': the weight lost by the truncations of the la"]}
+[   18.0s]   chi=  8 omega=0.3: A/ED 0.42827 (err -5.72e-01) | truncation loss 1.18e+00 (ratio to |err| 2.07) | at cap (last sweep) 0 | 11.0s | warnings 1 ["cvm_solver='variational': the weight los"]
+DDMRG in E =  0.0  value =  0.0014998571238318459
+[   26.3s] ROW {"kind": "dv", "ns": 10, "backend": "3", "chi": 8, "omega": 0.0, "ed": 0.0018416295948418596, "A": 0.0014998571238318459, "cert": 0.2605308808782294, "t": 8.310651779174805, "at_cap": 0, "W": [-9.422354662826275e-05, -9.423874924181178e-05, -9.423880141827675e-05, -9.423880241515758e-05, -9.423880243296831e-05, -9.423880243328888e-05], "warn": ["cvm_solver='variational': the weight lost by the truncations of the la"]}
+[   26.3s]   chi=  8 omega=0: A/ED 0.81442 (err -1.86e-01) | truncation loss 2.61e-01 (ratio to |err| 1.40) | at cap (last sweep) 0 | 8.3s | warnings 1 ["cvm_solver='variational': the weight los"]
+DDMRG in E =  0.3  value =  0.010031359096345956
+[   56.6s] ROW {"kind": "dv", "ns": 10, "backend": "3", "chi": 12, "omega": 0.3, "ed": 0.011380237569089888, "A": 0.010031359096345956, "cert": 0.15427349108599855, "t": 30.324880123138428, "at_cap": 0, "W": [-0.0006301952867469867, -0.000630289271116176, -0.000630288886108443, -0.0006302888809279518, -0.0006302888808541365, -0.0006302888808520321], "warn": ["cvm_solver='variational': the weight lost by the truncations of the la"]}
+[   56.6s]   chi= 12 omega=0.3: A/ED 0.88147 (err -1.19e-01) | truncation loss 1.54e-01 (ratio to |err| 1.30) | at cap (last sweep) 0 | 30.3s | warnings 1 ["cvm_solver='variational': the weight los"]
+DDMRG in E =  0.0  value =  0.0018148994613522015
+[   75.7s] ROW {"kind": "dv", "ns": 10, "backend": "3", "chi": 12, "omega": 0.0, "ed": 0.0018416295948418596, "A": 0.0018148994613522015, "cert": 0.01686666120582962, "t": 19.053439617156982, "at_cap": 0, "W": [-0.00011403358316009303, -0.00011403349644320971, -0.00011403349629711838, -0.00011403349629574298, -0.00011403349629574504, -0.00011403349629576299], "warn": ["cvm_solver='variational': the weight lost by the truncations of the la"]}
+[   75.7s]   chi= 12 omega=0: A/ED 0.98549 (err -1.45e-02) | truncation loss 1.69e-02 (ratio to |err| 1.16) | at cap (last sweep) 0 | 19.1s | warnings 1 ["cvm_solver='variational': the weight los"]
+DDMRG in E =  0.3  value =  0.011378358436731047
+[  126.1s] ROW {"kind": "dv", "ns": 10, "backend": "3", "chi": 16, "omega": 0.3, "ed": 0.011380237569089888, "A": 0.011378358436731047, "cert": 0.00017872356081534787, "t": 50.41943430900574, "at_cap": 1, "W": [-0.0007149241767255483, -0.0007149233719485747, -0.0007149233463515064, -0.0007149233455267905, -0.0007149233454933615, -0.000714923345494914], "warn": ["cvm_solver='variational': 1 two-site solves of the last sweep ended at"]}
+[  126.1s]   chi= 16 omega=0.3: A/ED 0.99983 (err -1.65e-04) | truncation loss 1.79e-04 (ratio to |err| 1.08) | at cap (last sweep) 1 | 50.4s | warnings 1 ["cvm_solver='variational': 1 two-site sol"]
+DDMRG in E =  0.0  value =  0.001841583611455851
+[  158.0s] ROW {"kind": "dv", "ns": 10, "backend": "3", "chi": 16, "omega": 0.0, "ed": 0.0018416295948418596, "A": 0.001841583611455851, "cert": 3.2719909540696844e-05, "t": 31.912978887557983, "at_cap": 0, "W": [-0.00011571011533944686, -0.0001157101108949468, -0.00011571011089441926, -0.00011571011089440609, -0.00011571011089442753, -0.00011571011089442124], "warn": []}
+[  158.0s]   chi= 16 omega=0: A/ED 0.99998 (err -2.50e-05) | truncation loss 3.27e-05 (ratio to |err| 1.31) | at cap (last sweep) 0 | 31.9s | warnings 0 []

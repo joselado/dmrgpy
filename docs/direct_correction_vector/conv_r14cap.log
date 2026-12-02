@@ -1,0 +1,11 @@
+[    0.0s] args ['6', '--cases', 'e:0.3', '--cv', '32', '--cvcap', '2000', '--cvsweeps', '4', '--gschi', '256']
+[   19.9s] ED ground state: residual |H g - E g| = 1.5e-14, gap to the next level of the sector 2.327e-01
+[   20.5s] ns=14 sector dim 920232 nnz 12396256  levels [-5.2233336964 -4.9906131594 -4.9777519445 -4.9749621767]  gs bonds [4, 16, 64, 109, 80, 33, 31, 33, 80, 109, 64, 16, 4] (discarded 9.2e-14)
+[   24.4s] channel e: target sector dim 749376 nnz 9924964, ||B gs||^2 = 0.109453980832, MPS against sparse 2.4e-07, chi(B gs) = 109
+[   28.3s] channel h: target sector dim 749376 nnz 9924964, ||B gs||^2 = 0.109453980832, MPS against sparse 2.4e-07, chi(B gs) = 109
+[   33.5s] e[0.3] lanczos K=100 residuals ['6.2e-11']
+[   33.5s] ED e: 100 Lanczos steps, 5s, spectrum of the target sector from 0.1229 to 10.1789 above E0
+[   33.8s] === e:0.3 ns=14 ED weight 0.0506276708 ; nearest pole at +0.04206 from the point ; exact x at the middle cut: entropy 0.901 (gs 0.693), discarded weight of the best rank 8,16,32,64,128: ['1.0e-05', '4.6e-08', '1.7e-10', '4.2e-14', '4.9e-18']
+[   33.8s] ROW {"kind": "ed", "case": "e:0.3", "ns": 14, "ed": 0.05062767079962354, "near": 0.04205785326665695, "tails": [1.0287225127442028e-05, 4.63865019371901e-08, 1.6828771574519153e-10, 4.24730939860305e-14, 4.8945636405565654e-18]}
+[  291.8s] ROW {"kind": "cv", "case": "e:0.3", "ns": 14, "chi": 32, "ed": 0.05062767079962354, "A": [0.03546203121631195, 0.03467618389903652, 0.035130785497471215, 0.03509947821201027], "t": [68.54952597618103, 68.53591537475586, 61.593066453933716, 59.320499897003174], "matvecs": [4770, 5881, 5741, 5698], "loss": [0.0027291345319620545, 0.01618680588676458, 0.016175808121505892, 0.016293177202765317], "maxdisc": [0.00011382486520622447, 0.00018264073925162595, 0.0001903302428783761, 0.00019169519956260442], "capped": [0, 0, 0, 0], "cap": 2000, "solves": 26}
+[  291.8s]   cv chi= 32 (CG cap 2000): A/ED by sweep 0.70045 0.68493 0.69390 0.69329 | err -3.07e-01 | W lost by the truncations of a half sweep /A 4.6e-01, max disc 1.9e-04 | 64s and 5522 matvecs per sweep, capped [0, 0, 0, 0] of 26

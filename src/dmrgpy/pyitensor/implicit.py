@@ -142,8 +142,84 @@ def gmres(matvec, rhs, x0, tol=1e-10, krylov=10, maxiter=100):
     return x, beta / bnorm
 
 
+def _tridiagonal_resolvent(alphas, betas, z):
+    """c solving (z - T) c = e1 for the Lanczos tridiagonal T with diagonal
+    `alphas` and off-diagonal `betas` (one shorter), on the host."""
+    import scipy.linalg as sla
+    k = len(alphas)
+    ab = np.zeros((3, k), dtype=complex)
+    ab[1] = z - np.asarray(alphas, dtype=float)
+    if k > 1:
+        off = -np.asarray(betas[:k - 1], dtype=float)
+        ab[0, 1:] = off
+        ab[2, :-1] = off
+    e1 = np.zeros(k, dtype=complex)
+    e1[0] = 1.0
+    return sla.solve_banded((1, 1), ab, e1)
+
+
+def lanczos_fom(matvec_h, z, rhs, x0, tol=1e-10, maxiter=2000, check=10):
+    """x solving (z - H) x = rhs for a Hermitian H given by its matvec, on
+    flat vectors of the backend namespace. Lanczos on the residual r0 of x0
+    builds the Krylov space of H, and the Galerkin solution in it solves
+    (z - T_k) c = |r0| e1 with T_k the tridiagonal of the recurrence (the
+    full orthogonalization method). Its residual is |beta_k c_k| exactly,
+    checked every `check` steps, and the iteration stops once it is at most
+    tol |rhs| or after maxiter steps. No basis is stored: a second pass
+    repeats the recurrence to sum the update, so the cost is about twice
+    the steps in products with H, and the memory is three vectors. A
+    complex z off the real axis keeps every projected system regular.
+    Returns (x, relative residual, products with H)."""
+    xp = bk.xp()
+
+    def norm(v):
+        return float(np.sqrt(abs(bk.scalar(xp.vdot(v, v)))))
+    bn = norm(rhs)
+    if bn == 0.0:
+        return xp.zeros_like(rhs), 0.0, 0
+    r0 = rhs - (z * x0 - matvec_h(x0))
+    nmv = 1
+    n0 = norm(r0)
+    if n0 <= tol * bn:
+        return x0, n0 / bn, nmv
+    q, qm = r0 / n0, None
+    alphas, betas = [], []
+    beta, est, c = 0.0, np.inf, None
+    for k in range(int(maxiter)):
+        w = matvec_h(q)
+        nmv += 1
+        if qm is not None:
+            w = w - beta * qm
+        a = float(np.real(bk.scalar(xp.vdot(q, w))))
+        w = w - a * q
+        alphas.append(a)
+        beta = norm(w)
+        betas.append(beta)
+        scale = max(abs(z), max(abs(v) for v in alphas))
+        breakdown = beta <= 1e-14 * scale  # an invariant subspace: exact
+        if (k + 1) % check == 0 or breakdown or k == int(maxiter) - 1:
+            c = _tridiagonal_resolvent(alphas, betas, z)
+            est = abs(beta * c[-1]) * n0
+            if est <= tol * bn or breakdown:
+                break
+        qm, q = q, w / beta
+    kk = len(alphas)
+    c = c * n0
+    q, qm = r0 / n0, None
+    upd = q * complex(c[0])
+    for k in range(kk - 1):
+        w = matvec_h(q)
+        nmv += 1
+        if qm is not None:
+            w = w - betas[k - 1] * qm
+        w = w - alphas[k] * q
+        qm, q = q, w / betas[k]
+        upd = upd + q * complex(c[k + 1])
+    return x0 + upd, est / bn, nmv
+
+
 def _galerkin_sweep(x, psi, H, a0, c0, b0, d0, cutoff, maxdim, tol, krylov,
-                    maxiter):
+                    maxiter, stats=None, hermitian=False):
     """One two-site sweep (a right and a left half sweep) of x, in place,
     towards the solution of
 
@@ -153,7 +229,14 @@ def _galerkin_sweep(x, psi, H, a0, c0, b0, d0, cutoff, maxdim, tol, krylov,
     theta -> a0 theta + c0 H_eff theta and the right-hand side
     b0 P[psi] + d0 P[H psi]. The mixed environments <x|H|psi> are only
     built when d0 is not zero. x must have its orthogonality centre on
-    site 1, and has it there again on exit."""
+    site 1, and has it there again on exit.
+
+    hermitian=True says that H is Hermitian, and then a local problem with
+    c0 != 0 is solved by lanczos_fom on H_eff instead of GMRES (maxiter is
+    then its cap of Lanczos steps). stats, a dict, is incremented in place
+    with "solves", "matvecs", "at_cap" (local solves that stopped above
+    tol) and "discarded" (the sum of the discarded weights of the two-site
+    splits)."""
     n = x.length()
     mixed = d0 != 0
 
@@ -169,11 +252,29 @@ def _galerkin_sweep(x, psi, H, a0, c0, b0, d0, cutoff, maxdim, tol, krylov,
             rhs = rhs + d0 * _local_hpsi(Lm, Lmb, Rm, Rmb, H, psi, i,
                                          order_out)
 
-        def matvec(v):
-            return a0 * v + c0 * matvec_h(v)
-        theta, _ = gmres(matvec, rhs, xflat, tol=tol, krylov=krylov,
-                         maxiter=maxiter)
+        if hermitian and c0 != 0:
+            # a0 + c0 H = -c0 (z - H) with z = -a0/c0
+            theta, res, nmv = lanczos_fom(matvec_h, -a0 / c0, rhs / (-c0),
+                                          xflat, tol=tol, maxiter=maxiter)
+        else:
+            count = [0]
+
+            def matvec(v):
+                count[0] += 1
+                return a0 * v + c0 * matvec_h(v)
+            theta, res = gmres(matvec, rhs, xflat, tol=tol, krylov=krylov,
+                               maxiter=maxiter)
+            nmv = count[0]
+        if stats is not None:
+            stats["solves"] = stats.get("solves", 0) + 1
+            stats["matvecs"] = stats.get("matvecs", 0) + nmv
+            stats["at_cap"] = stats.get("at_cap", 0) + int(res > tol)
         return ITensor(tuple(order_in), theta.reshape(shape))
+
+    def update(i, theta, direction):
+        d = _apply_local_update(x, i, theta, cutoff, maxdim, direction)
+        if stats is not None:
+            stats["discarded"] = stats.get("discarded", 0.0) + float(d)
 
     none2 = (None, None)
     right_env = _all_right_environments(H, x)
@@ -189,7 +290,7 @@ def _galerkin_sweep(x, psi, H, a0, c0, b0, d0, cutoff, maxdim, tol, krylov,
         theta = local(i, *left_env[i - 1], *right_env[i + 2],
                       *left_mix[i - 1], *right_mix[i + 2],
                       left_ov[i - 1], right_ov[i + 2])
-        _apply_local_update(x, i, theta, cutoff, maxdim, "right")
+        update(i, theta, "right")
         left_env[i] = _extend_left(*left_env[i - 1], H, x, i)
         left_mix[i] = (_extend_left(*left_mix[i - 1], H, psi, i, bra=x)
                        if mixed else none2)
@@ -201,7 +302,7 @@ def _galerkin_sweep(x, psi, H, a0, c0, b0, d0, cutoff, maxdim, tol, krylov,
         theta = local(i, *left_env[i - 1], *right_env[i + 2],
                       *left_mix[i - 1], *right_mix[i + 2],
                       left_ov[i - 1], right_ov[i + 2])
-        _apply_local_update(x, i, theta, cutoff, maxdim, "left")
+        update(i, theta, "left")
         right_env[i + 1] = _extend_right(*right_env[i + 2], H, x, i + 1)
         right_mix[i + 1] = (_extend_right(*right_mix[i + 2], H, psi,
                                           i + 1, bra=x)
@@ -249,20 +350,25 @@ def linear_solve(psi, A, cutoff, maxdim, tol, nsweeps=10, local_tol=1e-10,
     A_eff theta = P[psi] by restarted GMRES, A_eff the two-site effective
     operator of A (the construction of ITensorMPS.jl's linsolve). The
     sweeps stop once ||A x - psi|| <= tol, after nsweeps sweeps, or once a
-    sweep no longer lowers the residual by a tenth; the iterate with the
-    smallest residual is returned. A need not be Hermitian or definite,
-    but nothing guarantees convergence for an indefinite A, as for a shift
-    inside the spectrum: the local problems are then indefinite too.
-    Returns (x, residual history), x not normalized, with its
+    sweep no longer lowers the smallest residual of the sweeps before it
+    by a tenth; the swept iterate with the smallest residual is returned.
+    The start is returned only when it already meets tol: the start is psi
+    itself (or x0), so a first sweep that raised the residual used to hand
+    back the right-hand side as the solution, and a correlator on top of
+    it read exactly 0 (12 sites at maxm 8 and 16, 2026-12-02). A need not
+    be Hermitian or definite, but nothing guarantees convergence for an
+    indefinite A, as for a shift inside the spectrum: the local problems
+    are then indefinite too. Returns (x, residual history), the history
+    starting with the residual of the start, x not normalized, with its
     orthogonality centre on site 1. x0 optionally replaces psi as the
     start."""
     x = _fresh_copy(x0 if x0 is not None else psi)
     x.position(1)
     history = [_residual(A, x, psi)]
-    best, best_res = x.copy(), history[0]
+    if history[0] <= tol:
+        return x, history
+    best, best_res = None, np.inf
     for _ in range(int(nsweeps)):
-        if best_res <= tol:
-            break
         _galerkin_sweep(x, psi, A, 0.0, 1.0, 1.0, 0.0, cutoff, maxdim,
                         local_tol, krylov, maxiter)
         res = _residual(A, x, psi)
@@ -270,8 +376,10 @@ def linear_solve(psi, A, cutoff, maxdim, tol, nsweeps=10, local_tol=1e-10,
         improved = res < 0.9 * best_res
         if res < best_res:
             best, best_res = x.copy(), res
-        if not improved:
+        if res <= tol or not improved:
             break
+    if best is None:  # nsweeps = 0: nothing was swept
+        best = x
     return best, history
 
 

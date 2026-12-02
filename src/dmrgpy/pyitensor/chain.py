@@ -1674,6 +1674,36 @@ class Chain:
                                   nsweeps=int(nsweeps))
         return x, history
 
+    def resolvent_correlator(self, terms_h, terms_b, terms_a, wf, zs, maxdim,
+                             nsweeps, tol, hermitian, monitor="imag"):
+        """The resolvent elements G(z) = <a|(z - H)^-1|b> at every z of zs,
+        b = B wf and a = A^dagger wf applied exactly (nothing truncated),
+        by the two-site sweeps of resolvent.py at bond dimension maxdim
+        and this chain's cutoff. terms_a are the terms of A^dagger, or
+        None when A^dagger = B, and then a is b. H is built from terms_h.
+        hermitian=True takes Lanczos for the local solves (H must be
+        Hermitian), else GMRES. nsweeps is the cap on the sweeps and tol
+        the relative tolerance whose tenth ends them (resolvent.py).
+        Returns one record per z (resolvent.resolvent_solve)."""
+        from .resolvent import resolvent_solve
+        self._reject_sector("resolvent_correlator")
+        H = self._mpo(terms_h)
+
+        def exact(terms):
+            out = applyMPO(self._mpo(terms), wf, cutoff=0.0, maxdim=10**9,
+                           method="exact")
+            out.noPrime("Site")
+            return out
+        b = exact(terms_b)
+        a = b if terms_a is None else exact(terms_a)
+        out = []
+        for z in zs:
+            _, rec = resolvent_solve(H, b, a, complex(z), int(maxdim),
+                                     self.cutoff, int(nsweeps), float(tol),
+                                     bool(hermitian), monitor=monitor)
+            out.append(rec)
+        return out
+
     # -- one-sweep measurements ------------------------------------------
     #
     # The algorithm of ITensorMPS.jl's expect and correlation_matrix(psi,

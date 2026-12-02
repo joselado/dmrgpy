@@ -1,0 +1,27 @@
+[    0.9s] args ['4', 'python', '8,12,16']
+[    4.8s] E0 -4.2413515399
+[    4.8s] largest link of the session's H: 6
+[    6.0s] ROW {"kind": "ls", "ns": 10, "backend": "python", "chi": 8, "omega": 0.3, "solver": "lanczos", "A": 0.009773451859912545, "sweeps": 5, "solves": 90, "at_cap": 0, "matvecs": 6389, "t": 1.1595258712768555}
+[    6.0s]   chi=  8 omega=0.3 lanczos: A=0.0097734519 | sweeps 5, 90 solves, 0 at cap, 6389 products (71 per solve), 1.2s
+[    7.2s] ROW {"kind": "ls", "ns": 10, "backend": "python", "chi": 8, "omega": 0.3, "solver": "gmres", "A": 0.009773451858891792, "sweeps": 5, "solves": 90, "at_cap": 0, "matvecs": 3232, "t": 1.195836067199707}
+[    7.2s]   chi=  8 omega=0.3 gmres  : A=0.0097734519 | sweeps 5, 90 solves, 0 at cap, 3232 products (36 per solve), 1.2s
+[    7.6s] ROW {"kind": "ls", "ns": 10, "backend": "python", "chi": 8, "omega": 0.0, "solver": "lanczos", "A": 0.001673127531298884, "sweeps": 2, "solves": 36, "at_cap": 0, "matvecs": 1783, "t": 0.40334582328796387}
+[    7.6s]   chi=  8 omega=0 lanczos: A=0.0016731275 | sweeps 2, 36 solves, 0 at cap, 1783 products (50 per solve), 0.4s
+[    7.9s] ROW {"kind": "ls", "ns": 10, "backend": "python", "chi": 8, "omega": 0.0, "solver": "gmres", "A": 0.00167312753129299, "sweeps": 2, "solves": 36, "at_cap": 0, "matvecs": 766, "t": 0.31273555755615234}
+[    7.9s]   chi=  8 omega=0 gmres  : A=0.0016731275 | sweeps 2, 36 solves, 0 at cap, 766 products (21 per solve), 0.3s
+[    9.2s] ROW {"kind": "ls", "ns": 10, "backend": "python", "chi": 12, "omega": 0.3, "solver": "lanczos", "A": 0.011283800255812462, "sweeps": 3, "solves": 54, "at_cap": 0, "matvecs": 3965, "t": 1.328204870223999}
+[    9.2s]   chi= 12 omega=0.3 lanczos: A=0.0112838003 | sweeps 3, 54 solves, 0 at cap, 3965 products (73 per solve), 1.3s
+[   10.4s] ROW {"kind": "ls", "ns": 10, "backend": "python", "chi": 12, "omega": 0.3, "solver": "gmres", "A": 0.011283800256130018, "sweeps": 3, "solves": 54, "at_cap": 0, "matvecs": 1987, "t": 1.2242591381072998}
+[   10.4s]   chi= 12 omega=0.3 gmres  : A=0.0112838003 | sweeps 3, 54 solves, 0 at cap, 1987 products (37 per solve), 1.2s
+[   11.0s] ROW {"kind": "ls", "ns": 10, "backend": "python", "chi": 12, "omega": 0.0, "solver": "lanczos", "A": 0.0018327553890496086, "sweeps": 2, "solves": 36, "at_cap": 0, "matvecs": 1783, "t": 0.6103568077087402}
+[   11.0s]   chi= 12 omega=0 lanczos: A=0.0018327554 | sweeps 2, 36 solves, 0 at cap, 1783 products (50 per solve), 0.6s
+[   11.5s] ROW {"kind": "ls", "ns": 10, "backend": "python", "chi": 12, "omega": 0.0, "solver": "gmres", "A": 0.0018327553890798195, "sweeps": 2, "solves": 36, "at_cap": 0, "matvecs": 779, "t": 0.45952296257019043}
+[   11.5s]   chi= 12 omega=0 gmres  : A=0.0018327554 | sweeps 2, 36 solves, 0 at cap, 779 products (22 per solve), 0.5s
+[   12.8s] ROW {"kind": "ls", "ns": 10, "backend": "python", "chi": 16, "omega": 0.3, "solver": "lanczos", "A": 0.011379287723354895, "sweeps": 2, "solves": 36, "at_cap": 0, "matvecs": 2150, "t": 1.3084328174591064}
+[   12.8s]   chi= 16 omega=0.3 lanczos: A=0.0113792877 | sweeps 2, 36 solves, 0 at cap, 2150 products (60 per solve), 1.3s
+[   13.9s] ROW {"kind": "ls", "ns": 10, "backend": "python", "chi": 16, "omega": 0.3, "solver": "gmres", "A": 0.011379287723302727, "sweeps": 2, "solves": 36, "at_cap": 0, "matvecs": 1159, "t": 1.079711675643921}
+[   13.9s]   chi= 16 omega=0.3 gmres  : A=0.0113792877 | sweeps 2, 36 solves, 0 at cap, 1159 products (32 per solve), 1.1s
+[   14.7s] ROW {"kind": "ls", "ns": 10, "backend": "python", "chi": 16, "omega": 0.0, "solver": "lanczos", "A": 0.0018416179069972477, "sweeps": 2, "solves": 36, "at_cap": 0, "matvecs": 1370, "t": 0.8540010452270508}
+[   14.7s]   chi= 16 omega=0 lanczos: A=0.0018416179 | sweeps 2, 36 solves, 0 at cap, 1370 products (38 per solve), 0.9s
+[   15.3s] ROW {"kind": "ls", "ns": 10, "backend": "python", "chi": 16, "omega": 0.0, "solver": "gmres", "A": 0.0018416179069721899, "sweeps": 2, "solves": 36, "at_cap": 0, "matvecs": 632, "t": 0.5713927745819092}
+[   15.3s]   chi= 16 omega=0 gmres  : A=0.0018416179 | sweeps 2, 36 solves, 0 at cap, 632 products (18 per solve), 0.6s

@@ -1053,6 +1053,7 @@ PYBIND11_MODULE(_dmrgcpp, m)
                     d["max_residual"] = r.max_residual;
                     d["min_curvature"] = r.min_curvature;
                     d["matvecs"] = r.matvecs; d["seconds"] = r.seconds;
+                    d["loss"] = r.loss; d["b_lost"] = r.b_lost;
                     sweeps.append(d);
                     }
                 return py::make_tuple(std::get<0>(out),std::get<1>(out),
@@ -1091,5 +1092,56 @@ PYBIND11_MODULE(_dmrgcpp, m)
                                  MPS const& wf, double tol, int max_it) {
                 return self.apply_inverse(terms_from_python(terms),wf,tol,max_it);
             }, py::arg("terms"),py::arg("wf"),py::arg("tol"),py::arg("max_it"))
+        .def("apply_inverse_sweep",[](Chain& self, std::vector<PyTerm> const& terms,
+                                       MPS const& wf, double tol, int nsweeps) {
+                auto out = self.apply_inverse_sweep(terms_from_python(terms),
+                                                    wf,tol,nsweeps);
+                return py::make_tuple(out.first,out.second);
+            }, py::arg("terms"),py::arg("wf"),py::arg("tol"),py::arg("nsweeps"),
+             "A^-1 wf by two-site sweeps with local GMRES; returns (x, residual "
+             "history), see Chain::apply_inverse_sweep (pyitensor/implicit.py's "
+             "linear_solve)")
+        .def("resolvent_correlator",
+            [](Chain& self, std::vector<PyTerm> const& terms_h,
+               std::vector<PyTerm> const& terms_b, py::object terms_a,
+               MPS const& wf, std::vector<std::complex<double>> const& zs,
+               int maxdim, int nsweeps, double tol, bool hermitian,
+               std::string const& monitor) {
+                if (monitor!="imag" && monitor!="complex")
+                    throw std::invalid_argument("resolvent_correlator: monitor must be 'imag' or 'complex'");
+                std::vector<MOTerm> ta;
+                bool have_a = !terms_a.is_none();
+                if (have_a)
+                    ta = terms_from_python(terms_a.cast<std::vector<PyTerm>>());
+                auto recs = self.resolvent_correlator(
+                    terms_from_python(terms_h),terms_from_python(terms_b),
+                    have_a ? &ta : nullptr,wf,zs,maxdim,nsweeps,tol,
+                    hermitian,monitor=="imag");
+                py::list out;
+                for (auto const& r : recs)
+                    {
+                    py::dict d;
+                    d["G"] = r.G;
+                    d["G_sweeps"] = r.G_sweeps;
+                    d["change"] = std::isnan(r.change) ? py::object(py::none())
+                                                       : py::object(py::float_(r.change));
+                    d["discarded"] = r.discarded;
+                    d["solves"] = r.solves;
+                    d["at_cap"] = r.at_cap;
+                    d["matvecs"] = r.matvecs;
+                    d["seconds"] = r.seconds;
+                    d["sweeps"] = r.sweeps;
+                    d["bnorm"] = r.bnorm;
+                    d["anorm"] = r.anorm;
+                    out.append(d);
+                    }
+                return out;
+            }, py::arg("terms_h"),py::arg("terms_b"),py::arg("terms_a"),
+               py::arg("wf"),py::arg("zs"),py::arg("maxdim"),py::arg("nsweeps"),
+               py::arg("tol"),py::arg("hermitian"),py::arg("monitor")="imag",
+             "<a|(z-H)^-1|b> at every z by two-site sweeps, b = B wf and "
+             "a = A^dagger wf applied exactly (terms_a None: a = b); one "
+             "record per z, see Chain::resolvent_correlator "
+             "(pyitensor/resolvent.py)")
         ;
     }

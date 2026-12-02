@@ -1,0 +1,31 @@
+[    0.9s] args ['4', 'python', '4,8,12,16']
+[    1.8s] ED ground state: residual |H g - E g| = 5.1e-15, gap to the next level of the sector 2.841e-01
+[    1.8s] ns=10 sector dim 5988 nnz 56688  levels [-4.2413515408 -3.9572411067 -3.7416021419 -3.7331477856]  gs bonds [4, 16, 37, 23, 23, 23, 37, 16, 4] (discarded 9.7e-15)
+[    1.8s] channel e: target sector dim 4500 nnz 41096, ||B gs||^2 = 0.10858785399, MPS against sparse 5.8e-08, chi(B gs) = 37
+[    1.8s] channel h: target sector dim 4500 nnz 41096, ||B gs||^2 = 0.10858785399, MPS against sparse 5.0e-08, chi(B gs) = 37
+[    1.9s] ED weights {0.3: 0.011380237569089888, 0.0: 0.0018416295948418596}
+[    5.0s] library ground state on python: E0 -4.2413515399 (ED -4.2413515408)
+DDMRG in E =  0.3  value =  0.001507679115979276
+[    6.6s] ROW {"kind": "dv", "ns": 10, "backend": "python", "chi": 4, "omega": 0.3, "ed": 0.011380237569089888, "A": 0.001507679115979276, "cert": 1.5783398827209345, "t": 1.6782524585723877, "at_cap": 0, "W": [-9.471146149671498e-05, -9.472922250940521e-05, -9.473020858402227e-05, -9.473026869236584e-05, -9.473027245832146e-05, -9.473027269462495e-05], "warn": ["cvm_solver='variational': the weight lost by the truncations of the la"]}
+[    6.6s]   chi=  4 omega=0.3: A/ED 0.13248 (err -8.68e-01) | truncation loss 1.58e+00 (ratio to |err| 1.82) | at cap (last sweep) 0 | 1.7s | warnings 1 ["cvm_solver='variational': the weight los"]
+DDMRG in E =  0.0  value =  0.0007713908825482621
+[    8.2s] ROW {"kind": "dv", "ns": 10, "backend": "python", "chi": 4, "omega": 0.0, "ed": 0.0018416295948418596, "A": 0.0007713908825482621, "cert": 0.9149543905610835, "t": 1.5560328960418701, "at_cap": 0, "W": [-4.8462326705879646e-05, -4.846772967746638e-05, -4.8467911337294714e-05, -4.8467918313428685e-05, -4.846791858278469e-05, -4.846791859319535e-05], "warn": ["cvm_solver='variational': the weight lost by the truncations of the la"]}
+[    8.2s]   chi=  4 omega=0: A/ED 0.41886 (err -5.81e-01) | truncation loss 9.15e-01 (ratio to |err| 1.57) | at cap (last sweep) 0 | 1.6s | warnings 1 ["cvm_solver='variational': the weight los"]
+DDMRG in E =  0.3  value =  0.004873826821037164
+[   19.4s] ROW {"kind": "dv", "ns": 10, "backend": "python", "chi": 8, "omega": 0.3, "ed": 0.011380237569089888, "A": 0.004873826821037164, "cert": 1.183463918380512, "t": 11.196479558944702, "at_cap": 0, "W": [-0.0003062235728256092, -0.0003062188455887349, -0.0003062313151462945, -0.0003062315675773184, -0.00030623157073446253, -0.00030623157071678505], "warn": ["cvm_solver='variational': the weight lost by the truncations of the la"]}
+[   19.4s]   chi=  8 omega=0.3: A/ED 0.42827 (err -5.72e-01) | truncation loss 1.18e+00 (ratio to |err| 2.07) | at cap (last sweep) 0 | 11.2s | warnings 1 ["cvm_solver='variational': the weight los"]
+DDMRG in E =  0.0  value =  0.0014998570929008054
+[   27.8s] ROW {"kind": "dv", "ns": 10, "backend": "python", "chi": 8, "omega": 0.0, "ed": 0.0018416295948418596, "A": 0.0014998570929008054, "cert": 0.2605309179769467, "t": 8.427109241485596, "at_cap": 0, "W": [-9.422353162547172e-05, -9.423874725715152e-05, -9.423879947468867e-05, -9.423880047168561e-05, -9.423880048951638e-05, -9.423880048983429e-05], "warn": ["cvm_solver='variational': the weight lost by the truncations of the la"]}
+[   27.8s]   chi=  8 omega=0: A/ED 0.81442 (err -1.86e-01) | truncation loss 2.61e-01 (ratio to |err| 1.40) | at cap (last sweep) 0 | 8.4s | warnings 1 ["cvm_solver='variational': the weight los"]
+DDMRG in E =  0.3  value =  0.010031359273656627
+[   64.9s] ROW {"kind": "dv", "ns": 10, "backend": "python", "chi": 12, "omega": 0.3, "ed": 0.011380237569089888, "A": 0.010031359273656627, "cert": 0.1542734849155597, "t": 37.1226646900177, "at_cap": 0, "W": [-0.0006301952798038542, -0.0006302892823679181, -0.0006302888972519458, -0.0006302888920675929, -0.0006302888919936858, -0.0006302888919927901], "warn": ["cvm_solver='variational': the weight lost by the truncations of the la"]}
+[   64.9s]   chi= 12 omega=0.3: A/ED 0.88147 (err -1.19e-01) | truncation loss 1.54e-01 (ratio to |err| 1.30) | at cap (last sweep) 0 | 37.1s | warnings 1 ["cvm_solver='variational': the weight los"]
+DDMRG in E =  0.0  value =  0.0018148994648999816
+[   87.2s] ROW {"kind": "dv", "ns": 10, "backend": "python", "chi": 12, "omega": 0.0, "ed": 0.0018416295948418596, "A": 0.0018148994648999816, "cert": 0.0168666719511676, "t": 22.222289562225342, "at_cap": 0, "W": [-0.00011403358182895967, -0.00011403349666539331, -0.00011403349652009623, -0.00011403349651870623, -0.00011403349651868387, -0.00011403349651867658], "warn": ["cvm_solver='variational': the weight lost by the truncations of the la"]}
+[   87.2s]   chi= 12 omega=0: A/ED 0.98549 (err -1.45e-02) | truncation loss 1.69e-02 (ratio to |err| 1.16) | at cap (last sweep) 0 | 22.2s | warnings 1 ["cvm_solver='variational': the weight los"]
+DDMRG in E =  0.3  value =  0.011378358721749325
+[  142.5s] ROW {"kind": "dv", "ns": 10, "backend": "python", "chi": 16, "omega": 0.3, "ed": 0.011380237569089888, "A": 0.011378358721749325, "cert": 0.00017872507551540452, "t": 55.36611723899841, "at_cap": 1, "W": [-0.000714924040529061, -0.0007149233846434646, -0.0007149233640878089, -0.0007149233634258306, -0.0007149233634047101, -0.0007149233634031406], "warn": ["cvm_solver='variational': 1 two-site solves of the last sweep ended at"]}
+[  142.5s]   chi= 16 omega=0.3: A/ED 0.99983 (err -1.65e-04) | truncation loss 1.79e-04 (ratio to |err| 1.08) | at cap (last sweep) 1 | 55.4s | warnings 1 ["cvm_solver='variational': 1 two-site sol"]
+DDMRG in E =  0.0  value =  0.0018415836351442071
+[  177.4s] ROW {"kind": "dv", "ns": 10, "backend": "python", "chi": 16, "omega": 0.0, "ed": 0.0018416295948418596, "A": 0.0018415836351442071, "cert": 3.271865148628478e-05, "t": 34.866504192352295, "at_cap": 0, "W": [-0.00011571011682896478, -0.00011571011238332819, -0.00011571011238279712, -0.00011571011238279685, -0.00011571011238279896, -0.00011571011238280455], "warn": []}
+[  177.4s]   chi= 16 omega=0: A/ED 0.99998 (err -2.50e-05) | truncation loss 3.27e-05 (ratio to |err| 1.31) | at cap (last sweep) 0 | 34.9s | warnings 0 []

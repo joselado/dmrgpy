@@ -195,7 +195,13 @@ def correction_vector(op, b, sweeps_maxdim, nsweeps, cutoff,
     has one entry per sweep: W, the number of local solves, those that
     ended at `local_maxiter`, those that met negative curvature, the
     smallest curvature p.Mp/p.p, the largest exit residual, the
-    matrix-vector products and the seconds.
+    matrix-vector products, the seconds, and "loss": the sum over the
+    two-site updates of the sweep of W(after the split) - W(after the
+    local solve), the local functional of the two-site tensor before and
+    after its truncation. Half of it, over pi*eta and relative to the
+    weight, is the certificate cvm.py reports: measured against ED on a
+    Kondo chain it is 0.99 to 1.55 times the true relative error of the
+    weight below 0.2, and above it at larger errors.
 
     `x0` optionally seeds the ansatz -- unlike cvm.py's global CG, where
     warm-starting from a neighbouring frequency was measured to be
@@ -220,7 +226,13 @@ def correction_vector(op, b, sweeps_maxdim, nsweeps, cutoff,
     for _ in range(nsweeps):
         t0 = time.time()
         rec = dict(solves=0, at_cap=0, negative=0, max_residual=0.0,
-                   matvecs=0, min_curvature=float("inf"))
+                   matvecs=0, min_curvature=float("inf"), loss=0.0)
+        xp = bk.xp()
+
+        def wloc(matvec, rhs, th):
+            # the local functional <th|M|th> - 2 Re<rhs|th>, one product
+            return (bk.scalar(xp.vdot(th, matvec(th))).real
+                    - 2.0 * bk.scalar(xp.vdot(rhs, th)).real)
 
         def local(Lenv, Renv, Lov, Rov, i):
             matvec, order_in, shape, xflat = op.two_site_matvec(
@@ -235,25 +247,37 @@ def correction_vector(op, b, sweeps_maxdim, nsweeps, cutoff,
             rec["matvecs"] += st["iterations"] + 1
             rec["min_curvature"] = min(rec["min_curvature"],
                                        st["min_curvature"])
-            return ITensor(tuple(order_in), theta_flat.reshape(shape))
+            w_sol = wloc(matvec, rhs, theta_flat)
+            rec["matvecs"] += 1
+            theta = ITensor(tuple(order_in), theta_flat.reshape(shape))
+            return theta, (matvec, rhs, order_in, w_sol)
+
+        def lost(i, aux):
+            # W of the split two-site tensor against W of the solved one
+            matvec, rhs, order_in, w_sol = aux
+            tht = (x.A(i) * x.A(i + 1)).transpose_to(order_in).reshape(-1)
+            rec["loss"] += wloc(matvec, rhs, tht) - w_sol
+            rec["matvecs"] += 1
 
         right_env = op.right_environments(x)
         right_ov = _all_overlap_right(x, b)
         left_env = {0: (None, None)}
         left_ov = {0: None}
         for i in range(1, n):
-            theta = local(left_env[i - 1], right_env[i + 2],
-                          left_ov[i - 1], right_ov[i + 2], i)
+            theta, aux = local(left_env[i - 1], right_env[i + 2],
+                               left_ov[i - 1], right_ov[i + 2], i)
             _apply_local_update(x, i, theta, cutoff, sweeps_maxdim, "right")
+            lost(i, aux)
             left_env[i] = op.extend_left(left_env[i - 1], x, i)
             left_ov[i] = _overlap_left(left_ov[i - 1], x, b, i)
 
         right_env = {n + 1: (None, None)}
         right_ov = {n + 1: None}
         for i in range(n - 1, 0, -1):
-            theta = local(left_env[i - 1], right_env[i + 2],
-                          left_ov[i - 1], right_ov[i + 2], i)
+            theta, aux = local(left_env[i - 1], right_env[i + 2],
+                               left_ov[i - 1], right_ov[i + 2], i)
             _apply_local_update(x, i, theta, cutoff, sweeps_maxdim, "left")
+            lost(i, aux)
             right_env[i + 1] = op.extend_right(right_env[i + 2], x, i + 1)
             right_ov[i + 1] = _overlap_right(right_ov[i + 2], x, b, i + 1)
 

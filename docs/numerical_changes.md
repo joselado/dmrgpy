@@ -2882,3 +2882,59 @@ only), and `variance=False` turns the check off. The default call costs
 up to 12% more on two frequencies and 5 to 34% more on 201, at 12 and
 14 sites (`docs/development.md`, section of TASK;
 `tests/test_task_pole_variance_warning.py`).
+
+## The 2026-12-02 direct solve of `CVM_explicit`
+
+`submode="CVM_explicit"` on `"python"` and v3 solves the resolvent
+(z - H) y = B|GS> by two-site sweeps of its own (`docs/development.md`, the
+direct solve of the resolvent), where it went through `applyinverse`.
+What moves:
+
+- **Weights that were exactly 0 are not.** On the 8-site Kondo chain of
+  `ysr.spin_chain_on_metal` (two spins, eta 0.02, omega 0.3) the old
+  route returned 0 at `maxm` 4 and 8, the right-hand side handed back as
+  the solution. It now returns 0.1454 and 0.9930 at `cvm_maxm` 4 and 8
+  (ED 0.9341), both with a warning naming `cvm_maxm`.
+- **The bond dimension of the solve is `cvm_maxm`**, not the chain's
+  `maxm`, and B|GS> is applied exactly instead of being truncated to
+  `maxm`. Note that `cvm_maxm` is set to `maxm` when the chain is built
+  (30 by default) and does not follow a later change of `maxm`: a script
+  that raised `maxm` after building the chain now solves at 30 unless it
+  sets `cvm_maxm` too.
+- **One solve per frequency** for a Hermitian H and an adjoint pair; the
+  result is the same to the solver tolerance.
+- **The sweeps stop on the change of the weight** (below a tenth of the
+  new setting `cvm_weight_tol`, default 1e-2) instead of the residual of
+  the vector, so they run two or three sweeps where the old rule ran one
+  to three. At a bond dimension that holds the correction vector the
+  weight can then be off by about 1e-4 of itself (2.4e-4 on the 6-site
+  fermion chain of the tests at omega 2); set `cvm_weight_tol` lower
+  for tighter numbers (`tests/test_direct_correction_vector.py` uses 1e-7
+  to pin agreement with ED at 1e-6).
+- **v3 takes the sweeps instead of BiCGSTAB.** On 12 sites the old route
+  did not return in 14 minutes; the new one gives the same numbers as
+  `"python"` to 4e-7 of the weight.
+
+New behaviour: two `RuntimeWarning`s, naming `cvm_maxm` when 100 times
+the discarded weight of the last sweep is above `cvm_weight_tol` and
+naming `inverse_nsweeps` when the weight still changed by more than a
+tenth of it, and `info=True` (a third element, per frequency: the weight
+per sweep, the discarded weight, the estimated error, the change, the
+sweeps, the local solves, those at the cap, the products with H, the
+seconds). A conserved sector keeps the old route with a warning.
+
+`applyinverse` with `inverse_solver="sweep"` (the default on `"python"`
+for an operator not proven Hermitian) no longer returns its start, the
+right-hand side, unless the start meets the tolerance; it returns the
+swept iterate of smallest residual, and its warning reports that
+residual. It moves only where the first sweep raised the residual above
+that of the start, and there the old answer was the right-hand side
+itself. v3 has the same sweeps by name (`inverse_solver="sweep"`); its
+default stays BiCGSTAB.
+
+`cvm_solver="variational"` returns the same weights, and now warns naming
+`cvm_maxm` when the weight its truncations lose is above `cvm_weight_tol`
+of the returned weight (`info=True` key `truncation_loss`): on the 8-site
+Kondo chain at omega 0.3 it fires at `cvm_maxm=8` (0.22 of ED) and not at
+16. Its cap warning no longer suggests that raising `cvm_local_maxiter`
+certifies the weight.

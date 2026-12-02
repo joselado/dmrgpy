@@ -256,12 +256,20 @@ class Many_Body_Chain():
       self.inverse_solver = None # applyinverse() on DMRG:
           # "bicgstab" (global BiCGSTAB over whole-MPS primitives, every
           # backend) or "sweep" (two-site sweeps with local GMRES,
-          # pyitensor/implicit.py's linear_solve, itensor_version="python"
-          # and "julia_live");
+          # pyitensor/implicit.py's linear_solve, itensor_version="python",
+          # 3 (Chain::apply_inverse_sweep, since 2026-12-02) and
+          # "julia_live", without a conserved sector);
           # None takes "sweep" on "python" without a conserved sector for
           # an operator not proven Hermitian (a resolvent z-H off the real
           # axis) and "bicgstab" otherwise (mpsalgebra.resolve_inverse_solver)
-      self.inverse_nsweeps = 10 # largest number of sweeps for "sweep"
+      self.inverse_nsweeps = 10 # largest number of sweeps for "sweep",
+          # and for the direct sweeps of submode="CVM_explicit"
+      self.cvm_weight_tol = 1e-2 # relative tolerance on the spectral
+          # weight of the two sweep routes, submode="CVM_explicit" on
+          # "python" and 3 (cvmexplicit.py) and cvm_solver="variational":
+          # each warns naming cvm_maxm when its estimate of the relative
+          # error is above it; CVM_explicit's sweeps end once the weight
+          # changes by less than a tenth of it
       self.cvm_maxm = self.maxm # bond dimension for the CVM correction
           # vector, independent of the ground state's own maxm (mirrors
           # kpmmaxm): a correction vector solving [(H-omega)^2+eta^2]xc=b

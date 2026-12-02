@@ -2694,6 +2694,12 @@ class Chain
         double min_curvature = std::numeric_limits<double>::infinity();
         long matvecs = 0;
         double seconds = 0.0;
+        // sum over the two-site updates of W(after the split) - W(after
+        // the local solve), pyitensor/ddmrg.py's "loss"
+        double loss = 0.0;
+        // the relative norm^2 of B|GS> the density-matrix apply of a sector
+        // lost, 1 - <b|b>/<GS|B^dag B|GS>; 0 without a sector (exact apply)
+        double b_lost = 0.0;
         };
 
     // The terms H H and H of the operator set of the variational
@@ -2777,8 +2783,13 @@ class Chain
         double c = energy+omega;
         auto M = ddmrg_operator_set(1.0,-2.0*c,c*c+eta*eta);
         MPS b;
+        double b_lost = 0.0;
         if (has_sector_)
+            {
             b = apply_mpo(S2,wf0_,Args("Cutoff",1E-16,"MaxDim",1000000));
+            double ex = innerC(S2,wf0_,S2,wf0_).real();
+            if (ex>0.0) b_lost = 1.0 - innerC(b,b).real()/ex;
+            }
         else
             b = exact_apply_mpo(S2,wf0_);
         b = (-eta)*b;
@@ -2847,6 +2858,12 @@ class Chain
             if (Ro[i+2]) rhs *= Ro[i+2];
             rhs.mapPrime(1,0);
             theta = cg(mv,rhs,theta);
+            // the local functional <t|M|t> - 2 Re<rhs|t>, one product
+            auto wloc = [&](ITensor const& t)
+                {
+                return eltC(dag(t)*mv(t)).real() - 2.0*eltC(dag(rhs)*t).real();
+                };
+            double w_sol = wloc(theta);
             if (right)
                 {
                 auto li = commonInds(theta,x.A(i));
@@ -2861,6 +2878,8 @@ class Chain
                 x.ref(i+1) = U;
                 x.ref(i) = V*S;
                 }
+            rec.loss += wloc(x.A(i)*x.A(i+1)) - w_sol;
+            rec.matvecs += 2;
             };
         std::vector<DdmrgSweep> sweeps;
         for (int sw=0;sw<nsweeps;++sw)
@@ -2881,6 +2900,7 @@ class Chain
                 if (i>1) { RM[i+1] = M.extend(RM[i+2],x,i+1); envO(Ro,i+1,i+2); }
                 }
             rec.W = M.matrix_element(x,x).real() - 2.0*innerC(b,x).real();
+            rec.b_lost = b_lost;
             rec.seconds = std::chrono::duration<double>(
                 std::chrono::steady_clock::now()-t0).count();
             sweeps.push_back(rec);
@@ -2898,6 +2918,447 @@ class Chain
         auto A = mpo_from_terms(terms);
         auto args = Args("Cutoff",cutoff_,"MaxDim",maxm_);
         return bicstab(A,wf,tol,max_it,args);
+        }
+
+    // ---- two-site sweeps for a linear system, the port of
+    // pyitensor/implicit.py (_galerkin_sweep, lanczos_fom, linear_solve)
+    // and pyitensor/resolvent.py (resolvent_solve). Dense indices only.
+
+    // Counters of one sweep, incremented by galerkin_sweep.
+    struct SweepStats
+        {
+        int solves = 0, at_cap = 0;
+        long matvecs = 0;
+        double discarded = 0.0;
+        };
+
+    // c solving (z - T) c = e1 for the Lanczos tridiagonal T (diagonal
+    // `al`, off-diagonal `be`, one shorter), by Gaussian elimination with
+    // partial pivoting (the algorithm of LAPACK's zgtsv; scipy's
+    // solve_banded on "python" pivots the same way).
+    static std::vector<Cplx>
+    tridiagonal_resolvent(std::vector<double> const& al,
+                          std::vector<double> const& be, Cplx z)
+        {
+        int n = (int)al.size();
+        std::vector<Cplx> d(n), dl(std::max(n-1,0)), du(std::max(n-1,0)), b(n,0.0);
+        for (int k=0;k<n;++k) d[k] = z - al[k];
+        for (int k=0;k<n-1;++k) { dl[k] = -be[k]; du[k] = -be[k]; }
+        b[0] = 1.0;
+        std::vector<Cplx> du2(std::max(n-2,0),0.0);
+        for (int k=0;k<n-1;++k)
+            {
+            if (std::abs(d[k])>=std::abs(dl[k]))
+                {
+                if (d[k]==Cplx(0.0)) throw std::runtime_error("tridiagonal_resolvent: singular");
+                Cplx mult = dl[k]/d[k];
+                d[k+1] -= mult*du[k];
+                b[k+1] -= mult*b[k];
+                }
+            else
+                {
+                Cplx mult = d[k]/dl[k];
+                d[k] = dl[k];
+                Cplx temp = d[k+1];
+                d[k+1] = du[k] - mult*temp;
+                if (k<n-2)
+                    {
+                    du2[k] = du[k+1];
+                    du[k+1] = -mult*du2[k];
+                    }
+                du[k] = temp;
+                Cplx tb = b[k];
+                b[k] = b[k+1];
+                b[k+1] = tb - mult*b[k+1];
+                }
+            }
+        if (d[n-1]==Cplx(0.0)) throw std::runtime_error("tridiagonal_resolvent: singular");
+        b[n-1] /= d[n-1];
+        if (n>1) b[n-2] = (b[n-2] - du[n-2]*b[n-1])/d[n-2];
+        for (int k=n-3;k>=0;--k)
+            b[k] = (b[k] - du[k]*b[k+1] - du2[k]*b[k+2])/d[k];
+        return b;
+        }
+
+    // x solving (z - H) x = rhs for a Hermitian H given by its product
+    // mvh, the port of implicit.py's lanczos_fom: Lanczos on the residual
+    // of x0, the Galerkin solution in the Krylov space from the
+    // tridiagonal, the residual |beta_k c_k| checked every `check` steps
+    // against tol |rhs|, and a second pass of the recurrence to sum the
+    // update. Returns (x, relative residual, products with H).
+    static std::tuple<ITensor,double,long>
+    lanczos_fom(std::function<ITensor(ITensor const&)> const& mvh, Cplx z,
+                ITensor const& rhs, ITensor const& x0, double tol,
+                int maxiter, int check = 10)
+        {
+        double bn = norm(rhs);
+        if (bn==0.0) return std::make_tuple(0.0*rhs,0.0,0L);
+        ITensor r0 = rhs - (z*x0 - mvh(x0));
+        long nmv = 1;
+        double n0 = norm(r0);
+        if (n0<=tol*bn) return std::make_tuple(x0,n0/bn,nmv);
+        ITensor q = r0/n0, qm;
+        std::vector<double> al, be;
+        double beta = 0.0, est = std::numeric_limits<double>::infinity();
+        std::vector<Cplx> c;
+        for (int k=0;k<maxiter;++k)
+            {
+            ITensor w = mvh(q);
+            nmv += 1;
+            if (qm) w -= beta*qm;
+            double a = eltC(dag(q)*w).real();
+            w -= a*q;
+            al.push_back(a);
+            beta = norm(w);
+            be.push_back(beta);
+            double scale = std::abs(z);
+            for (auto v : al) scale = std::max(scale,std::abs(v));
+            bool breakdown = beta<=1E-14*scale;
+            if ((k+1)%check==0 || breakdown || k==maxiter-1)
+                {
+                c = tridiagonal_resolvent(al,be,z);
+                est = std::abs(beta*c.back())*n0;
+                if (est<=tol*bn || breakdown) break;
+                }
+            qm = q;
+            q = w/beta;
+            }
+        int kk = (int)al.size();
+        q = r0/n0;
+        qm = ITensor();
+        ITensor upd = (c[0]*n0)*q;
+        for (int k=0;k<kk-1;++k)
+            {
+            ITensor w = mvh(q);
+            nmv += 1;
+            if (qm) w -= be[k-1]*qm;
+            w -= al[k]*q;
+            qm = q;
+            q = w/be[k];
+            upd += (c[k+1]*n0)*q;
+            }
+        return std::make_tuple(x0+upd,est/bn,nmv);
+        }
+
+    // Restarted GMRES for A x = rhs on two-site tensors, the port of
+    // pyitensor/implicit.py's gmres: Arnoldi with modified Gram-Schmidt,
+    // the small least-squares problem by complex Givens rotations, a
+    // restart every `krylov` products, stop at ||rhs - A x|| <= tol ||rhs||
+    // or after maxiter products. ITensor's own gmres() stalled on complex
+    // non-Hermitian local problems: on a 6-site non-Hermitian chain, 124
+    // and 130 of the 200 local solves at each of two frequencies ended at its cap
+    // and the correlator was wrong, where this one converges every solve.
+    // Returns (x, relative residual, products with A).
+    static std::tuple<ITensor,double,long>
+    gmres_local(std::function<ITensor(ITensor const&)> const& A,
+                ITensor const& rhs, ITensor x, double tol, int krylov,
+                int maxiter)
+        {
+        double bn = norm(rhs);
+        if (bn==0.0) return std::make_tuple(0.0*rhs,0.0,0L);
+        ITensor r = rhs - A(x);
+        long nmv = 1;
+        double beta = norm(r);
+        while (beta>tol*bn && nmv<maxiter)
+            {
+            int m = std::min<long>(krylov,maxiter-nmv);
+            std::vector<ITensor> V{r/beta};
+            std::vector<std::vector<Cplx>> Hh(m+1,std::vector<Cplx>(m,0.0));
+            std::vector<Cplx> cs(m,1.0), sn(m,0.0), g(m+1,0.0);
+            g[0] = beta;
+            int used = 0;
+            for (int k=0;k<m;++k)
+                {
+                ITensor w = A(V[k]);
+                nmv += 1;
+                for (int j=0;j<=k;++j)
+                    {
+                    Cplx h = eltC(dag(V[j])*w);
+                    Hh[j][k] = h;
+                    w -= h*V[j];
+                    }
+                double hn = norm(w);
+                Hh[k+1][k] = hn;
+                for (int j=0;j<k;++j)
+                    {
+                    Cplx t = std::conj(cs[j])*Hh[j][k] + std::conj(sn[j])*Hh[j+1][k];
+                    Hh[j+1][k] = -sn[j]*Hh[j][k] + cs[j]*Hh[j+1][k];
+                    Hh[j][k] = t;
+                    }
+                double rr = std::sqrt(std::norm(Hh[k][k]) + hn*hn);
+                if (rr==0.0) { cs[k] = 1.0; sn[k] = 0.0; }
+                else { cs[k] = Hh[k][k]/rr; sn[k] = hn/rr; }
+                Hh[k][k] = rr;
+                Hh[k+1][k] = 0.0;
+                g[k+1] = -sn[k]*g[k];
+                g[k] = std::conj(cs[k])*g[k];
+                used = k+1;
+                if (hn==0.0 || std::abs(g[k+1])<=tol*bn) break;
+                V.push_back(w/hn);
+                }
+            std::vector<Cplx> y(used,0.0);
+            for (int i=used-1;i>=0;--i)
+                {
+                Cplx t = g[i];
+                for (int j=i+1;j<used;++j) t -= Hh[i][j]*y[j];
+                y[i] = Hh[i][i]==Cplx(0.0) ? Cplx(0.0) : t/Hh[i][i];
+                }
+            for (int j=0;j<used;++j) x += y[j]*V[j];
+            r = rhs - A(x);
+            nmv += 1;
+            beta = norm(r);
+            }
+        return std::make_tuple(x,beta/bn,nmv);
+        }
+
+    // One two-site sweep (a right and a left half sweep) of x, in place,
+    // towards (a0 + c0 H) x = b0 psi projected on the tangent space of x
+    // at each bond, the port of implicit.py's _galerkin_sweep with d0 = 0:
+    // the local operator theta -> a0 theta + c0 H_eff theta from the
+    // environments of H alone and the right-hand side b0 P[psi] from the
+    // overlap environments <x|psi>. hermitian (with c0 != 0) takes
+    // lanczos_fom on H_eff, otherwise ITensor's restarted GMRES. The split
+    // back into two sites is the only truncation, at maxdim and the
+    // chain's cutoff_, and its discarded weight, the fraction of
+    // |theta|^2 dropped, is summed into st. x has its centre on site 1 on
+    // entry and on exit.
+    void
+    galerkin_sweep(MPS& x, MPS const& psi, MPO const& H, Cplx a0, Cplx c0,
+                   Cplx b0, int maxdim, double tol, int krylov, int maxiter,
+                   bool hermitian, SweepStats& st) const
+        {
+        int n = length(x);
+        auto sargs = Args("Cutoff",cutoff_,"MaxDim",maxdim);
+        std::vector<ITensor> LM(n+2), RM(n+2), Lo(n+2), Ro(n+2);
+        auto envM = [&](std::vector<ITensor>& E, int i, int prev)
+            {
+            ITensor T = E[prev] ? E[prev]*x.A(i) : x.A(i);
+            T *= H.A(i);
+            T *= dag(prime(x.A(i)));
+            E[i] = T;
+            };
+        auto envO = [&](std::vector<ITensor>& E, int i, int prev)
+            {
+            ITensor bra = dag(x.A(i));
+            for (auto const& I : inds(bra))
+                if (hasTags(I,"Link")) bra = prime(bra,I);
+            ITensor T = E[prev] ? E[prev]*psi.A(i) : psi.A(i);
+            T *= bra;
+            E[i] = T;
+            };
+        auto local = [&](int i, bool right)
+            {
+            ITensor theta = x.A(i)*x.A(i+1);
+            auto mvh = [&,i](ITensor const& v)
+                {
+                ITensor w = v;
+                if (LM[i-1]) w *= LM[i-1];
+                w *= H.A(i);
+                w *= H.A(i+1);
+                if (RM[i+2]) w *= RM[i+2];
+                w.noPrime();
+                return w;
+                };
+            ITensor rhs = psi.A(i)*psi.A(i+1);
+            if (Lo[i-1]) rhs *= Lo[i-1];
+            if (Ro[i+2]) rhs *= Ro[i+2];
+            rhs.mapPrime(1,0);
+            rhs *= b0;
+            double res = 0.0;
+            long nmv = 0;
+            if (norm(rhs)==0.0) theta = 0.0*theta;
+            else if (hermitian && c0!=Cplx(0.0))
+                {
+                // a0 + c0 H = -c0 (z - H) with z = -a0/c0
+                auto out = lanczos_fom(mvh,-a0/c0,rhs/(-c0),theta,tol,maxiter);
+                theta = std::get<0>(out);
+                res = std::get<1>(out);
+                nmv = std::get<2>(out);
+                }
+            else
+                {
+                auto mv = [&](ITensor const& v) { return a0*v + c0*mvh(v); };
+                auto out = gmres_local(mv,rhs,theta,tol,krylov,maxiter);
+                theta = std::get<0>(out);
+                res = std::get<1>(out);
+                nmv = std::get<2>(out);
+                }
+            st.solves += 1;
+            st.matvecs += nmv;
+            st.at_cap += res>tol ? 1 : 0;
+            double nt = norm(theta);
+            ITensor U, S, V;
+            if (right)
+                {
+                auto li = commonInds(theta,x.A(i));
+                std::tie(U,S,V) = svd(theta,li,sargs);
+                x.ref(i) = U;
+                x.ref(i+1) = S*V;
+                }
+            else
+                {
+                auto li = commonInds(theta,x.A(i+1));
+                std::tie(U,S,V) = svd(theta,li,sargs);
+                x.ref(i+1) = U;
+                x.ref(i) = V*S;
+                }
+            if (nt>0.0)
+                {
+                double ns = norm(S);
+                st.discarded += std::max(0.0,1.0-(ns*ns)/(nt*nt));
+                }
+            };
+        for (int i=n;i>=3;--i) { envM(RM,i,i+1); envO(Ro,i,i+1); }
+        for (int i=1;i<n;++i)
+            {
+            local(i,true);
+            if (i<n-1) { envM(LM,i,i-1); envO(Lo,i,i-1); }
+            }
+        for (int i=n-1;i>=1;--i)
+            {
+            local(i,false);
+            if (i>1) { envM(RM,i+1,i+2); envO(Ro,i+1,i+2); }
+            }
+        x.leftLim(0);
+        x.rightLim(2);
+        }
+
+    // ||A x - b|| formed exactly, residual_norm on a built MPO.
+    double
+    residual_with(MPO const& A, MPS const& x, MPS const& b) const
+        {
+        auto Ax = exact_apply_mpo(A,x);
+        MPS mb = b;
+        mb *= Cplx(-1.0,0.0);
+        auto r = exact_sum_right_canonical({Ax,mb});
+        return norm(r(1));
+        }
+
+    // A^-1 wf by two-site sweeps with local GMRES, the port of
+    // pyitensor/implicit.py's linear_solve (and of the "python" session's
+    // apply_inverse_sweep), truncated to the chain's cutoff_/maxm_. The
+    // start is wf; it is returned only when it already meets tol.
+    // Otherwise the sweeps stop once ||A x - wf|| <= tol, after nsweeps,
+    // or once a sweep does not lower the smallest residual of the sweeps
+    // before it by a tenth, and the swept iterate of smallest residual is
+    // returned. Returns (x, residual history), the history starting with
+    // the residual of the start.
+    std::pair<MPS,std::vector<double>>
+    apply_inverse_sweep(std::vector<MOTerm> const& terms, MPS const& wf,
+                        double tol, int nsweeps) const
+        {
+        reject_sector("apply_inverse_sweep");
+        if (length(wf)<2) throw std::invalid_argument("Chain::apply_inverse_sweep needs at least 2 sites");
+        auto A = mpo_from_terms(terms);
+        MPS x = wf;
+        x.position(1,{"Cutoff",-1.0,"MaxDim",std::max(1000000,maxLinkDim(x))});
+        std::vector<double> history{residual_with(A,x,wf)};
+        if (history[0]<=tol) return {x,history};
+        MPS best = x;
+        bool have = false;
+        double best_res = std::numeric_limits<double>::infinity();
+        for (int k=0;k<nsweeps;++k)
+            {
+            SweepStats st;
+            galerkin_sweep(x,wf,A,0.0,1.0,1.0,maxm_,1E-10,30,300,false,st);
+            double res = residual_with(A,x,wf);
+            history.push_back(res);
+            bool improved = res<0.9*best_res;
+            if (res<best_res) { best = x; best_res = res; have = true; }
+            if (res<=tol || !improved) break;
+            }
+        if (!have) best = x;
+        return {best,history};
+        }
+
+    // One record of resolvent_solve.
+    struct ResolventRecord
+        {
+        Cplx G = 0.0;
+        std::vector<Cplx> G_sweeps;
+        double change = std::numeric_limits<double>::quiet_NaN(); // none after one sweep
+        std::vector<double> discarded, seconds;
+        std::vector<int> solves, at_cap;
+        std::vector<long> matvecs;
+        int sweeps = 0;
+        double bnorm = 0.0, anorm = 0.0;
+        };
+
+    // y solving (z - H) y = b by two-site sweeps, the port of
+    // pyitensor/resolvent.py's resolvent_solve: the start is b made
+    // canonical and truncated to maxdim, every sweep is galerkin_sweep
+    // with a0 = z, c0 = -1, and after each sweep G = <a|y>; the sweeps stop
+    // after at least two once the relative change of Im G (monitor_imag)
+    // or of G is at most a tenth of tol, relative to |q| with a floor of
+    // 1e-10 |a||b|/|Im z|, or after nsweeps.
+    ResolventRecord
+    resolvent_solve(MPO const& H, MPS const& b, MPS const& a, bool same,
+                    Cplx z, int maxdim, int nsweeps, double tol,
+                    bool hermitian, bool monitor_imag) const
+        {
+        ResolventRecord rec;
+        rec.bnorm = std::sqrt(std::abs(innerC(b,b)));
+        rec.anorm = same ? rec.bnorm : std::sqrt(std::abs(innerC(a,a)));
+        if (rec.bnorm==0.0 || rec.anorm==0.0) return rec;
+        double floor = 1E-10*rec.anorm*rec.bnorm/std::max(std::abs(z.imag()),1E-300);
+        int maxiter = hermitian ? 2000 : 1000;
+        MPS y = b;
+        int n = length(y);
+        y.position(n,{"Cutoff",-1.0,"MaxDim",std::max(1000000,maxLinkDim(y))});
+        y.position(1,{"Cutoff",cutoff_,"MaxDim",maxdim});
+        bool have_prev = false;
+        Cplx prev = 0.0;
+        for (int k=0;k<nsweeps;++k)
+            {
+            auto t0 = std::chrono::steady_clock::now();
+            SweepStats st;
+            galerkin_sweep(y,b,H,z,-1.0,1.0,maxdim,1E-10,30,maxiter,hermitian,st);
+            Cplx G = innerC(a,y);
+            rec.G = G;
+            rec.G_sweeps.push_back(G);
+            rec.discarded.push_back(st.discarded);
+            rec.solves.push_back(st.solves);
+            rec.at_cap.push_back(st.at_cap);
+            rec.matvecs.push_back(st.matvecs);
+            rec.seconds.push_back(std::chrono::duration<double>(
+                std::chrono::steady_clock::now()-t0).count());
+            rec.sweeps = k+1;
+            Cplx q = monitor_imag ? Cplx(G.imag(),0.0) : G;
+            if (have_prev)
+                {
+                rec.change = std::abs(q-prev)/std::max(std::abs(q),floor);
+                if (k+1>=2 && rec.change<=0.1*tol) break;
+                }
+            prev = q;
+            have_prev = true;
+            }
+        return rec;
+        }
+
+    // The resolvent elements <a|(z - H)^-1|b> at every z of zs, b = B wf
+    // and a = A^dagger wf applied exactly (exact_apply_mpo), terms_a empty
+    // meaning A^dagger = B and a = b; H from terms_h. The session surface
+    // of pyitensor/chain.py's resolvent_correlator, which cvmexplicit.py
+    // calls for submode="CVM_explicit". Dense indices only.
+    std::vector<ResolventRecord>
+    resolvent_correlator(std::vector<MOTerm> const& terms_h,
+                         std::vector<MOTerm> const& terms_b,
+                         std::vector<MOTerm> const* terms_a, MPS const& wf,
+                         std::vector<Cplx> const& zs, int maxdim,
+                         int nsweeps, double tol, bool hermitian,
+                         bool monitor_imag) const
+        {
+        reject_sector("resolvent_correlator");
+        if (length(wf)<2) throw std::invalid_argument("Chain::resolvent_correlator needs at least 2 sites");
+        if (maxdim<1) throw std::invalid_argument("Chain::resolvent_correlator: maxdim must be >= 1");
+        auto H = mpo_from_terms(terms_h);
+        MPS b = exact_apply_mpo(mpo_from_terms(terms_b),wf);
+        MPS a = terms_a ? exact_apply_mpo(mpo_from_terms(*terms_a),wf) : b;
+        std::vector<ResolventRecord> out;
+        for (auto const& z : zs)
+            out.push_back(resolvent_solve(H,b,a,terms_a==nullptr,z,maxdim,
+                                          nsweeps,tol,hermitian,monitor_imag));
+        return out;
         }
 
     std::vector<std::complex<double>>

@@ -669,7 +669,8 @@ def _apply_local_update(ket, i, theta, cutoff, maxdim, direction):
     """SVD-split theta (spanning sites i,i+1) back into ket.A(i)/ket.A(i+1)
     with truncation, moving the orthogonality center in `direction`
     ('right': keep U left-orthogonal at i, absorb S*V into i+1; 'left':
-    mirror)."""
+    mirror). Returns the discarded weight of the split, the fraction of
+    |theta|^2 the truncation dropped (Spectrum.truncerr)."""
     left_link = _link_at(ket, i, i - 1)
     s_i = next(ind for ind in ket.A(i).inds if ind.hastags("Site"))
     left_inds = ([left_link] if left_link else []) + [s_i]
@@ -682,6 +683,7 @@ def _apply_local_update(ket, i, theta, cutoff, maxdim, direction):
         ket.set_A(i, U * S)
         ket.set_A(i + 1, V)
         ket.center = i
+    return spec.truncerr
 
 
 def _dmrg_one_sweep(psi, H, maxdim, cutoff, niter, niter_floor=None,

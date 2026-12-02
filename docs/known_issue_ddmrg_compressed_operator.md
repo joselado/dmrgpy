@@ -1,8 +1,11 @@
 # Known issue: the variational correction vector on long chains
 
-**Status**: the operator is FIXED on v3 and `"python"` on 2026-12-01; the
-convergence of the weights in `cvm_maxm` is OPEN, so the route stays
-experimental. `julia_live` still builds the compressed MPO and is not
+**Status**: the operator is FIXED on v3 and `"python"` on 2026-12-01. The
+weights near a pole are a lower bound that converges slowly in `cvm_maxm`,
+by the construction of the functional (below); since 2026-12-02 the route
+reports how much weight its truncations lose and warns naming `cvm_maxm`,
+and it stays experimental. `submode="CVM_explicit"` is the working route
+at one frequency. `julia_live` still builds the compressed MPO and is not
 fixed. Guarded on 2026-11-27 (`tests/test_ddmrg_operator_guard.py`),
 fixed by the operator set (`tests/test_ddmrg_operator_set.py`,
 `tests/test_operator_set.py`).
@@ -124,17 +127,59 @@ also still raises on a weight below -1e-6 of ||B|GS>||^2/(pi eta).
 
 ## What stays open
 
-The weights are not shown to be converged. On 8 sites the weight at
-omega 0.3 is 0.22 of ED at cvm_maxm 8 and 0.999997 at 16, with W flat
-from the first sweep at 8, so the variational sweep is stuck at a bond
-dimension that is too small and nothing in it says so. On 16 and 20
-sites at cvm_maxm 32, 20 to 32 local solves of the last sweep end at 200
-conjugate-gradient iterations, with exit residuals up to 2e-7 against
-1e-10: the local system has a condition number of about
-(bandwidth/eta)^2. The route now warns when a solve of its last sweep
-ends at `cvm_local_maxiter` (default 200), and `info=True` returns the
-counts, but it does not grow the bond dimension or check the weight in
-`cvm_maxm` by itself. Another investigation runs on this.
+The weights near a pole are too low at a fixed `cvm_maxm`, and the reason
+is the functional, not the convergence of the sweep. The minimum of W over
+MPS of bond dimension `cvm_maxm` is above its exact minimum, so the weight
+-W/(pi eta) is below the exact one, and near a pole the missing part falls
+slowly with the bond dimension. On the Kondo chain at eta 0.02, omega 0.3
+and cvm_maxm 32 the weight is 8% low on 12 sites, 31% low on 14 sites and
+46% low on 16 sites. Raising `cvm_local_maxiter` does not change this: on
+14 sites with a cap of 2000 no local solve ends at the cap and the weight
+is still 31% low, so the cap warning was silent. On 8 sites the weight at
+omega 0.3 is 0.22 of ED at cvm_maxm 8 and 0.999997 at 16. The direct solve
+of `submode="CVM_explicit"` at the same bond dimension is 1.0% off on 12
+sites and 3.1% off on 14 sites (`docs/development.md`, the direct solve of
+the resolvent).
+
+Since 2026-12-02 the route returns its certificate: half the sum over the
+two-site updates of the last sweep of W(after the split) - W(after the
+local solve), relative to |W|, the weight the truncations lost relative to
+the returned weight (`info=True` key `truncation_loss`). Above
+`cvm_weight_tol` (default 1e-2) it warns naming `cvm_maxm` and points to
+`submode="CVM_explicit"`. Its ratio to the true relative error, against
+ED (`docs/direct_correction_vector/dv.py`, logs `dv*.log` there):
+
+| sites | `cvm_maxm` | omega | weight/ED | certificate | certificate/error |
+|---|---|---|---|---|---|
+| 8 | 4 | 0.3 | 0.043 | 1.2 | 1.3 |
+| 8 | 4 | 0 | 0.19 | 22 | 27 |
+| 8 | 8 | 0.3 | 0.22 | 14 | 17 |
+| 8 | 8 | 0 | 0.887 | 0.17 | 1.5 |
+| 8 | 12 | 0.3 | 0.99972 | 3.5e-4 | 1.2 |
+| 8 | 12 | 0 | 0.99991 | 1.2e-4 | 1.2 |
+| 8 | 16 | 0.3 | 0.999997 | 2.9e-6 | 0.99 |
+| 8 | 16 | 0 | 0.9999993 | 6.9e-7 | 0.99 to 1.01 |
+| 10 | 4 | 0.3 | 0.13 | 1.6 | 1.8 |
+| 10 | 4 | 0 | 0.42 | 0.92 | 1.6 |
+| 10 | 8 | 0.3 | 0.43 | 1.2 | 2.1 |
+| 10 | 8 | 0 | 0.81 | 0.26 | 1.4 |
+| 10 | 12 | 0.3 | 0.88 | 0.15 | 1.3 |
+| 10 | 12 | 0 | 0.985 | 1.7e-2 | 1.2 |
+| 10 | 16 | 0.3 | 0.99983 | 1.8e-4 | 1.1 |
+| 10 | 16 | 0 | 0.99998 | 3.3e-5 | 1.3 |
+| 12 | 32 | 0.3 | 0.918 | 0.13 | 1.55 |
+| 12 | 32 | 0 | 0.9929 | 8.6e-3 | 1.2 |
+| 14 | 32 | 0.3 | 0.693 | 0.47 | 1.5 |
+| 14 | 32 | 0 | 0.9971 | 3.4e-3 | 1.2 |
+
+v3 and `"python"` give the same certificate on every row to the printed
+digits. Below an error of 0.2 the ratio is 0.99 to 1.55, so the
+certificate is close to the error itself, and above it the certificate
+overestimates, up to 27 times. The rows near 1 at 8 sites and
+`cvm_maxm=16` are at the error of the ground state.
+
+The cap warning now says that a converged local solve does not certify
+the weight. The route does not grow the bond dimension by itself.
 
 The same shows between the backends. On 8 and 10 sites at cvm_maxm 2 to
 16 v3 and `"python"` agree to 1e-7 or better. On 16 sites at eta 0.1 and
