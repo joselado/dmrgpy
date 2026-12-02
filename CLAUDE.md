@@ -335,6 +335,10 @@ Ground state, session, dispatch and static observables
   of the normalized state (`test_audit_2026_10_23_leads.py`).
 - `julia_live` starts every DMRG solve from a random MPS, so its solves
   vary run to run by solver noise (`test_audit_2026_09_25b_julia.py`).
+- A Hermitian ground-state solve on v3 and `"python"` checks the energy
+  change of its last sweep against `GS_SWEEP_TOL` = 1e-9 of the scale of
+  H, warns naming `nsweeps` (or `maxm`) and keeps `chain.gs_certificate`;
+  do NOT loosen it to quiet a test (`test_gs_convergence_check.py`).
 - One predicate, `correlationentropy._full_applies`, picks the default
   `dmmode` in a sector and outside; do NOT add a condition to one branch
   only (`test_audit_2026_11_21_corrmat.py`).
@@ -372,6 +376,15 @@ Dynamical correlators and real-time evolution
 - TASK's error bar is two numbers: the two-site variance of a pole and
   `missing_weight`, the part of `B|GS>` outside the one-site tangent space
   (`test_audit_2026_10_task.py`).
+- TASK checks its poles against the broadening: it warns once per call
+  (`TaskPoleWarning`) when a line that carries the curve has
+  sqrt(variance) above `delta`; do NOT compute every variance by default
+  (`test_task_pole_variance_warning.py`).
+- `submode="CVM_explicit"` on v3 and `"python"` is the direct solve of
+  the resolvent with its own bond dimension `cvm_maxm` and a certificate
+  from the discarded weight; do NOT go back to a stop on the residual of
+  the vector, which returned the right-hand side and a weight of 0
+  (`test_direct_correction_vector.py`).
 
 Non-Hermitian Hamiltonians (`.claude/rules/non-hermitian.md`):
 
@@ -459,10 +472,18 @@ the reason for
 `julia_live`'s slowdown and its KPM guard raising `juliacall.JuliaError`
 rather than `RuntimeError`; `ShiftInv`'s `applyinverse(delta=)`; and the
 short `nt` defaults of `td_dynamical_correlator`. The variational
-correction vector (`cvm_solver="variational"`) raises from about 16 sites
-on a Kondo chain, where its compressed MPO of (H-E0-omega)^2+eta^2 is not
-positive; the fix is open
-(`docs/known_issue_ddmrg_compressed_operator.md`).
+correction vector (`cvm_solver="variational"`) keeps its operator
+(H-E0-omega)^2+eta^2 as an uncompressed operator set on v3 and
+`"python"` since 2026-12-01, so it no longer raises from 16 sites, but
+its weight is a lower bound that converges slowly in `cvm_maxm` near a
+pole (31% low at 14 sites with `cvm_maxm=32`) and it costs 9 times more
+per sweep on v3; it warns with its truncation loss and stays
+experimental, as a check of `submode="CVM_explicit"`, the direct solve
+of the resolvent that is the working route since 2026-12-02
+(`docs/known_issue_ddmrg_compressed_operator.md`, `docs/development.md`
+4.13 and 4.14). `julia_live` still squares a compressed MPO there, and
+its `CVM_explicit` still goes through `applyinverse`, which can return
+its start.
 The fixes of `docs/audit_2026_11_21_hole_hunt.md` left open: the ESR
 DMRG guard runs only when H conserves a charge that S^+_k changes; the
 ESR Krylov routes keep the free-spin band and neither grow nor warn; the

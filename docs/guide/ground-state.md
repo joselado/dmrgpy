@@ -31,7 +31,12 @@ bound on $E_0$ otherwise. The keywords that control accuracy are:
 - `sc.maxm`: the bond dimension. Increase it until $E_0$ stops changing.
   Gapped chains need a small `maxm`; critical chains and wide ladders need
   a large one.
-- `sc.nsweeps`: the number of DMRG sweeps.
+- `sc.nsweeps`: the number of DMRG sweeps. After the solve, DMRG checks
+  how much the energy changed in the last sweep. If it is still moving,
+  you get a warning that names `nsweeps`, or `maxm` when the truncation
+  is the limit, and `sc.gs_certificate` holds the numbers. This checks
+  the sweeps only. To check that `maxm` is large enough, use the
+  [Energy fluctuation](#energy-fluctuation).
 - `sc.dmrg_method = "CBE"`: one-site updates with bond expansion, cheaper
   for a large local dimension
   ([One-site updates with bond expansion](solver.md#one-site-updates-with-bond-expansion)).

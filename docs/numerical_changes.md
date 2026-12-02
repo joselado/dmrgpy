@@ -2897,10 +2897,19 @@ What moves:
   (ED 0.9341), both with a warning naming `cvm_maxm`.
 - **The bond dimension of the solve is `cvm_maxm`**, not the chain's
   `maxm`, and B|GS> is applied exactly instead of being truncated to
-  `maxm`. Note that `cvm_maxm` is set to `maxm` when the chain is built
-  (30 by default) and does not follow a later change of `maxm`: a script
-  that raised `maxm` after building the chain now solves at 30 unless it
-  sets `cvm_maxm` too.
+  `maxm`.
+- **`cvm_maxm` follows `maxm` unless it is set** (the author's pick of
+  2026-12-02). Its default is `None`, meaning the chain's `maxm` at the
+  time of the call. Before, it was 30 for every chain that did not set
+  it: the default was taken before the constructor keywords were
+  applied, so `Spin_Chain(..., maxm=64)` and `sc.maxm = 64` both left
+  `cvm_maxm` at 30. So on `"CVM"` with the conjugate gradient and on
+  `cvm_solver="variational"`, every chain whose `maxm` is not 30 and
+  that never set `cvm_maxm` now solves its correction vectors at `maxm`:
+  better converged and more expensive for `maxm` above 30, and less
+  converged for `maxm` below 30. `"CVM_explicit"` already ran at the
+  chain's `maxm` and does not move from this. A chain that sets
+  `cvm_maxm` is unchanged.
 - **One solve per frequency** for a Hermitian H and an adjoint pair; the
   result is the same to the solver tolerance.
 - **The sweeps stop on the change of the weight** (below a tenth of the

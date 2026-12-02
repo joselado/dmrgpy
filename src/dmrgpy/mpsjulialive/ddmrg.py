@@ -16,6 +16,7 @@ two, every product with it is exact and at s = 1 nothing changes.
 import numpy as np
 
 from .juliasession import Main as Mainjl
+from ..cvm import correction_vector_maxm
 
 
 def solver_scale(self):
@@ -40,7 +41,7 @@ def correction_vector(self, B, omega, eta, x0=None, s=None, wf0=None,
     S2 = self.toMPO(B)
     eta_s = s*eta
     W, x = Mainjl.ddmrg_correction_vector(K.jlmpo, S2.jlmpo, wf0.jlmps,
-            float(eta_s), float(-eta_s), int(self.cvm_maxm),
+            float(eta_s), float(-eta_s), correction_vector_maxm(self),
             int(self.cvm_nsweeps), float(self.cutoff), int(self.mpomaxm), x0)
     return -float(W)/(np.pi*eta), x
 

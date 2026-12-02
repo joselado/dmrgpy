@@ -92,3 +92,28 @@ edited. The convention every submode returns is in the module docstring of
   degenerate Majorana pair) at truncated `maxm`. `taskdmrg.get_poles`
   returns it as `missing_weight` and warns above 1e-6 of the weight
   (`test_audit_2026_10_task.py`).
+
+- **TASK checks its poles against the broadening.**
+  `taskdmrg.dynamical_correlator` computes the two-site variance of the
+  heaviest pole of every line (poles within 0.1 delta) that reaches more
+  than `POLE_SHARE` = 1e-2 of the largest line on `es`, and warns once
+  (`TaskPoleWarning`) when one has sqrt(variance) > delta;
+  `get_stm_spectrum` and `zaverage` collect the findings and warn once
+  per call. Measured against ED on 12 and 14 sites of a Kondo chain,
+  points reached only by poles below one delta are off by at most 3e-3
+  of the peak, and by up to 4e-2 between 1 and 1.5 delta. Do NOT compute
+  every variance by default (+150 to +214% of the call at 12 and 14
+  sites), and do NOT check an int `pad_bonds`, which inflates the
+  variance (`test_task_pole_variance_warning.py`).
+- **`submode="CVM_explicit"` is the direct solve of the resolvent** on
+  v3 and `"python"` (`cvmexplicit.py`, `docs/development.md` 4.14):
+  (z - H) y = B|GS> by two-site sweeps at `cvm_maxm`, with B|GS> applied
+  exactly, one solve for a Hermitian H and an adjoint pair, a stop on the
+  change of the weight, and an error estimate of 100 times the discarded
+  weight of the last sweep. Do NOT go back to a stop on the residual of
+  the vector: it returned the right-hand side, so a weight of exactly 0,
+  and the residual is 0.36 of |b| where the weight is right to 0.9%. The
+  variational route (`cvm_solver="variational"`) is a lower bound that
+  converges slowly in `cvm_maxm` near a pole, since its functional needs
+  the energy variance below eta^2; it is kept as a check, not as the
+  working route (`test_direct_correction_vector.py`).

@@ -74,7 +74,8 @@ def dynamical_correlator(self, A, B, es, delta, info=False):
     tol = float(self.cvm_weight_tol)
     if not (tol > 0.0):
         raise ValueError("cvm_weight_tol must be positive, got %r" % (tol,))
-    maxm = int(self.cvm_maxm)
+    from .cvm import correction_vector_maxm
+    maxm = correction_vector_maxm(self)
     nsweeps = int(self.inverse_nsweeps)
     zs = [e0 + e + 1j * delta for e in es]
     if not one:

@@ -270,10 +270,13 @@ class Many_Body_Chain():
           # each warns naming cvm_maxm when its estimate of the relative
           # error is above it; CVM_explicit's sweeps end once the weight
           # changes by less than a tenth of it
-      self.cvm_maxm = self.maxm # bond dimension for the CVM correction
+      self.cvm_maxm = None # bond dimension for the CVM correction
           # vector, independent of the ground state's own maxm (mirrors
           # kpmmaxm): a correction vector solving [(H-omega)^2+eta^2]xc=b
           # can need a different entanglement structure than the GS.
+          # None (the default, the author's pick of 2026-12-02) follows
+          # the chain's maxm at the time of the call; a number fixes it.
+          # Every reader goes through cvm.correction_vector_maxm.
       self.kpm_scale = 0.7 # scaling of the spectra for KPM
       self.kpm_accelerate = True # set to true
       # Multiplier on the calibrated number of Chebyshev moments, whose

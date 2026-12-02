@@ -13,8 +13,10 @@ defined in [Dynamical correlators](dynamical-correlators.md#the-quantity).
 - `"CVM"`: the correction-vector method. It solves one linear system per
   frequency, so it is accurate at each $\omega$ but the cost grows with
   the number of points in `es`. Use it to resolve a narrow window or a
-  sharp peak. `"CVM_explicit"` computes the same resolvent in a different
-  way, and is useful as a cross-check.
+  sharp peak. `"CVM_explicit"` solves the resolvent equation
+  $(E_0+\omega+i\delta-H)\vert y\rangle=B\vert\mathrm{GS}\rangle$
+  directly by sweeps, for any pair `A`, `B`, and it estimates its own
+  error.
 - `"ROOTN"`: the root-$N$ Krylov correction vector of Nocera and Alvarez
   ([arXiv:2204.03165](https://arxiv.org/abs/2204.03165)). It applies the
   resolvent in `N` smaller steps, each in a Krylov space of size `nkry`.
@@ -129,20 +131,33 @@ the ground state itself, so `maxm` and `nsweeps` ([Ground state](ground-state.md
   `kpm_truncate_nsweeps` and `kpm_truncate_threshold`. See
   `examples/dynamical_correlator/dynamical_correlator_kpm_energy_truncation`.
   It is experimental: compare with a run without it at one `kpm_scale`.
-- `sc.cvm_maxm` and `sc.cvm_tol` (CVM): the bond dimension of the
-  correction vector and the relative tolerance of its solver (default
+- `sc.cvm_maxm` (CVM and CVM_explicit): the bond dimension of the
+  correction vector. By default it follows `sc.maxm`. Set it to give the
+  correction vector more states than the ground state has.
+- `sc.cvm_tol` (CVM): the relative tolerance of the solver (default
   $10^{-5}$). If a frequency point warns that it did not converge,
   increase `cvm_maxm`.
+- `sc.cvm_weight_tol` (CVM_explicit, default $10^{-2}$): the relative
+  error accepted on the spectral weight. The method estimates its error
+  from the weight discarded by the truncation, and warns naming
+  `cvm_maxm` when the estimate is larger. The result is not a bound: with
+  a `cvm_maxm` that is too small it can be above or below the exact
+  value. `info=True` returns the estimate for each frequency.
 - `sc.cvm_solver="variational"` (CVM, `itensor_version=3` and `"python"`,
   only for `A` equal to `B^dagger`): the dynamical DMRG of Jeckelmann,
   [PRB 66, 045114 (2002)](https://doi.org/10.1103/PhysRevB.66.045114).
   The correction vector is found by minimizing a functional with two-site
   sweeps, so the truncation is part of the ansatz. Set `cvm_nsweeps` and
-  `cvm_maxm`. The default `"cg"` works on every backend. The variational
-  solver is experimental: compare with `"cg"` or with `submode="TASK"`.
-- `sc.inverse_solver` (CVM_explicit): the solver of each resolvent, for
-  any pair `A`, `B`. By default two-site sweeps on `"python"`, since the
-  resolvent is not Hermitian, and BiCGSTAB on the other backends (see [Operators](operators.md#states-and-operators)).
+  `cvm_maxm`. The default `"cg"` works on every backend. The result is
+  a lower bound of the spectral weight, and close to a sharp peak it
+  converges slowly with `cvm_maxm`; it warns when the truncation loses
+  more than `cvm_weight_tol` of the weight. The variational solver is
+  experimental: use it as a check of `submode="CVM_explicit"`.
+- `sc.inverse_nsweeps` (CVM_explicit, default 10): the largest number of
+  sweeps. The sweeps stop earlier when the weight stops changing, and the
+  call warns naming this keyword when it still changes at the end. On
+  `"julia_live"` and in a conserved sector the resolvent is solved by
+  `applyinverse` (see [Operators](operators.md#states-and-operators)).
 - `N` and `nkry` (ROOTN, defaults 8 and 20): the number of steps and the
   Krylov dimension. Larger `N` helps at high frequency when `nkry` is
   small.

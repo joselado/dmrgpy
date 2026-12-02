@@ -163,7 +163,7 @@ def dynamical_correlator_ddmrg(self,A,B,es=None,delta=1e-1,info=False):
             err = _check_ddmrg_operator(terms,self.e0+e,delta)
             o,x,sw = self._session.ddmrg_correction_vector(
                     A.to_terms(),B.to_terms(),e,delta,self.e0,
-                    int(self.cvm_maxm),int(self.cvm_nsweeps),x0=x,
+                    correction_vector_maxm(self),int(self.cvm_nsweeps),x0=x,
                     local_maxiter=nmax)
             print("DDMRG in E = ",e," value = ",o)
             out.append(o)
@@ -256,7 +256,7 @@ def _warn_ddmrg_truncation(self,es,rep):
         "of this route is too low at a fixed bond dimension; raise "
         "chain.cvm_maxm (now %d), or take submode='CVM_explicit'"
         % (loss[worst],np.asarray(es)[worst],tol,len(bad),len(loss),
-           int(self.cvm_maxm)),RuntimeWarning,stacklevel=3)
+           correction_vector_maxm(self)),RuntimeWarning,stacklevel=3)
 
 
 def _warn_ddmrg_cap(es,rep,nmax):
@@ -301,6 +301,15 @@ def _check_ddmrg_values(B,wf0,delta,es,out):
             "not minimize its functional; use submode='TASK' or "
             "cvm_solver='cg'" % (out[k],np.asarray(es)[k],scale))
 
+def correction_vector_maxm(self):
+    """The bond dimension of the correction vector: chain.cvm_maxm, or
+    the chain's maxm at the time of the call when cvm_maxm is None (the
+    default since 2026-12-02), so that a script that raises maxm after
+    building the chain also raises it for every CVM route"""
+    m = self.cvm_maxm
+    return int(self.maxm if m is None else m)
+
+
 @contextlib.contextmanager
 def _cvm_sweep_params(self):
     """Point every MPO application/MPS truncation at cvm_maxm rather than
@@ -320,12 +329,13 @@ def _cvm_sweep_params(self):
     loop), and each nested entry/exit only ever restores the self.maxm
     value that was live when *it* was entered."""
     maxm0 = self.maxm
+    cmaxm = correction_vector_maxm(self)
     if self.itensor_version=="julia_live":
-        self.maxm = self.cvm_maxm
+        self.maxm = cmaxm
     else:
-        self._session.set_sweep_params(self.cvm_maxm,self.nsweeps,self.cutoff,self.noise)
+        self._session.set_sweep_params(cmaxm,self.nsweeps,self.cutoff,self.noise)
         self._session.set_verbose(self.verbose)
-        self._session.set_mpomaxm(max(self.cvm_maxm,self.mpomaxm))
+        self._session.set_mpomaxm(max(cmaxm,self.mpomaxm))
     try:
         yield
     finally:
