@@ -257,7 +257,7 @@ def bdg_chain_dos(es, n, Delta, Lambda=4.0, D=1.0, nz=4, b=0.4, omega0=None,
 
 def stm_poles(fc, imp=None, site=None, U=0.0, nkry=300, operators=None,
               parity="auto", pad_bonds=None, expand_bonds=None,
-              expand_rounds=1):
+              expand_rounds=1, width=None, variance=None):
     """Discrete poles of dI/dV, A(w) of ysr.py's module docstring, from
     taskdmrg.get_poles: the electron part (X, X^dag) at +omega and the
     hole part (X^dag, X) at -omega, summed over the tip spin. imp and
@@ -306,12 +306,32 @@ def stm_poles(fc, imp=None, site=None, U=0.0, nkry=300, operators=None,
     tangent space drops, which gives the spectrum of exact diagonalization
     on the promoted sector state, and with expand_rounds=2 on the product
     state at J = 0. They do not speed up the Krylov convergence of a pole
-    on a long chain."""
+    on a long chain.
+
+    The poles are checked as in taskdmrg.dynamical_correlator: the
+    two-site variance is computed for the poles whose line carries more
+    than taskdmrg.POLE_SHARE of the weight of the largest line (in its
+    own correlator), and a TaskPoleWarning is raised once when a line
+    above that share of the largest line of all four correlators has
+    sqrt(variance) above taskdmrg.POLE_SPREAD times the width it is read
+    at. width is a number or a function of omega; None takes the width
+    of the log-Gaussian of broaden_poles at its default b=0.4, that is
+    max(0.4 |omega|, omega0) with omega0 of _default_omega0 (the last
+    hopping fc.t_last, capped by the continuum at a gap). The result
+    then also holds "variance" (NaN for the poles that were not checked)
+    and "loose_poles", the flagged lines. variance=True computes it for
+    every pole, False for none, and then nothing is checked; with an int
+    pad_bonds it is not checked, since the padding inflates it."""
     import warnings
     from .. import taskdmrg
     from ..ysr import tunneling_operators, refuse_dmrg_on_paired_leads
     from ..ysr import bath_task_guard, check_missing_weight
     refuse_dmrg_on_paired_leads(fc, where="stm_poles")
+    if variance not in (None, True, False):
+        raise ValueError("stm_poles: variance must be None, True or False, "
+                         "got %r" % (variance,))
+    checked = variance is not False and not taskdmrg._int_pad(pad_bonds)
+    width_of = _pole_width(fc, width) # checked before any solve
     check = pad_bonds != "full" and bath_task_guard(
         fc, imp, expand_bonds is None, "stm_poles")
     if operators is not None and U != 0.0:
@@ -329,23 +349,41 @@ def stm_poles(fc, imp=None, site=None, U=0.0, nkry=300, operators=None,
         fc, pinfo = paritystate.parity_ground_state(fc)
     if operators is None:
         operators = tunneling_operators(fc, U=U, **where)
-    om, wt, missing, elastic, rule = [], [], 0.0, 0.0, 0.0
+    if variance is None:
+        variance = False if not checked or pad_bonds == "full" else (
+            lambda w, x: taskdmrg.checked_poles(
+                w, x, taskdmrg.weight_shares(w, x, width_of(w)), width_of(w)))
+    om, wt, var, missing, elastic, rule = [], [], [], 0.0, 0.0, 0.0
+    scale = 0.0 # of the weights, for the floor of the check
     for X in operators:
         Xd = X.get_dagger()
         for pair, sign in (((Xd, X), 1.0), ((X, Xd), -1.0)):
             p = taskdmrg.get_poles(fc, name=pair, nkry=nkry,
+                                   variance=variance,
                                    pad_bonds=pad_bonds,
                                    expand_bonds=expand_bonds,
                                    expand_rounds=expand_rounds)
             om.append(sign*np.asarray(p["omega"], float))
             wt.append(np.real(p["weight"]))
+            scale = max(scale, p["scale"])
+            var.append(np.full(len(p["omega"]), np.nan)
+                       if p["variance"] is None
+                       else np.real(np.asarray(p["variance"], complex)))
             missing += abs(p["missing_weight"])
             elastic += abs(p["elastic"])
             rule += abs(p["missing_weight"] + p["elastic"]
                         + complex(np.sum(p["weight"])))
     if check: # several Kondo baths, as in ysr.get_stm_spectrum
         check_missing_weight(missing, rule, "stm_poles")
-    om, wt = np.concatenate(om), np.concatenate(wt)
+    om, wt, var = np.concatenate(om), np.concatenate(wt), np.concatenate(var)
+    loose = None
+    if checked and variance is not False:
+        wd = width_of(om)
+        loose = taskdmrg.loose_poles(om, wt, var,
+                                     taskdmrg.weight_shares(om, wt, wd), wd,
+                                     floor=taskdmrg.WEIGHT_FLOOR*scale)
+        taskdmrg.warn_loose_poles(loose, "stm_poles", width_name="the "
+            "half-width of the log-Gaussian kernel, or width=")
     if elastic > 1e-6*max(np.sum(np.abs(wt)), 1e-300):
         warnings.warn("stm_poles: elastic weight %.3g, but a tunneling "
             "vertex changes the fermion parity, so the ground state is a "
@@ -363,12 +401,44 @@ def stm_poles(fc, imp=None, site=None, U=0.0, nkry=300, operators=None,
             "short chain, or zaverage.bdg_chain_dos for the local density "
             "of states"
             % (missing, np.sum(np.abs(wt))), RuntimeWarning, stacklevel=2)
-    out = dict(omega=om, weight=wt, missing_weight=missing, elastic=elastic)
+    out = dict(omega=om, weight=wt, missing_weight=missing, elastic=elastic,
+               variance=var, loose_poles=loose)
     if pinfo is not None:
         out["parity"] = pinfo
     if probe is not None:
         out["parity_probe"] = probe
     return out
+
+
+def _pole_width(fc, width, b=0.4, omega0=None, gap=None, delta_sub=None):
+    """The width each pole of stm_poles is read at, as a function of the
+    pole energies: width itself (a number or a function), or the
+    half-width of the kernel of broaden_poles, max(b |omega|, omega0),
+    omega0 from _default_omega0 when None, and delta_sub for a subgap
+    pole when it is given."""
+    if width is not None:
+        if callable(width):
+            return lambda w: np.broadcast_to(
+                np.asarray(width(np.asarray(w, float)), float), np.shape(w))
+        if not width > 0:
+            raise ValueError("width must be positive, got %r" % (width,))
+        return lambda w: np.full(np.shape(w), float(width))
+    gap = abs(getattr(fc, "Delta_sc", 0.0) or 0.0) if gap is None \
+        else abs(float(gap))
+    t_last = getattr(fc, "t_last", None)
+
+    def of(w):
+        w = np.abs(np.asarray(w, dtype=float))
+        w0 = omega0
+        if w0 is None:
+            pos = w[w > gap]
+            w0 = (_default_omega0(w, gap, t_last) if t_last is not None
+                  else (np.min(pos) if len(pos) else 1.0))
+        out = np.maximum(b*w, w0)
+        if delta_sub is not None and gap > 0.0:
+            out = np.where(w <= gap, delta_sub, out)
+        return out
+    return of
 
 
 def zaverage_stm_spectrum(n, es, J=0.2, Delta=0.0, Lambda=4.0, D=1.0, nz=4,
@@ -436,6 +506,8 @@ def zaverage_stm_spectrum(n, es, J=0.2, Delta=0.0, Lambda=4.0, D=1.0, nz=4,
                 reaches_gap=[], parity=[])
     if parity == "auto":
         info["parity_probe"] = []
+    from .. import taskdmrg
+    loose = []
     for z in info["z"]:
         fc = kondo_chain(n, J=J, Delta=Delta, Lambda=Lambda, D=D, z=z, **kwargs)
         fc.maxm, fc.nsweeps = maxm, nsweeps
@@ -458,9 +530,15 @@ def zaverage_stm_spectrum(n, es, J=0.2, Delta=0.0, Lambda=4.0, D=1.0, nz=4,
             fc_gs = fc
             info["E0"].append(fc.gs_energy())
         ops = None if operators is None else operators(fc_gs)
-        p = stm_poles(fc_gs, U=U, nkry=nkry, operators=ops,
-                      pad_bonds=pad_bonds, expand_bonds=expand_bonds,
-                      expand_rounds=expand_rounds)
+        # the pole check at the widths of this broadening, one warning
+        # over all the twists (below)
+        with taskdmrg.collect_loose_poles() as found:
+            p = stm_poles(fc_gs, U=U, nkry=nkry, operators=ops,
+                          pad_bonds=pad_bonds, expand_bonds=expand_bonds,
+                          expand_rounds=expand_rounds,
+                          width=_pole_width(fc, None, b=b, omega0=omega0,
+                                            gap=Delta, delta_sub=delta_sub))
+        loose += found
         t_last = fc.t_last # the last hopping, on the mesh of the chain
         norm = fc.dos_factor if continuum_norm else 1.0
         w0 = omega0
@@ -491,4 +569,7 @@ def zaverage_stm_spectrum(n, es, J=0.2, Delta=0.0, Lambda=4.0, D=1.0, nz=4,
             "near the edge is that of the chain; use a longer chain"
             % (max(gaps)/abs(Delta) if gaps else np.nan),
             RuntimeWarning, stacklevel=2)
+    taskdmrg.warn_loose_poles(loose, "zaverage_stm_spectrum", width_name=
+        "the half-width of the kernel, max(b |omega|, omega0), or "
+        "delta_sub below the gap")
     return es, A, info

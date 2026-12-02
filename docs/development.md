@@ -6112,6 +6112,71 @@ What to know before touching it:
   chain) extra poles appear with negligible weight and a large variance;
   they do not move the curve, so the variance is read on the weighted
   poles only.
+- The correlator checks its own poles (2026-12-02). The two-site variance
+  is a lower bound of the energy variance of a Ritz state, so its square
+  root is the energy spread of the eigenstates one pole stands for. A
+  pole whose spread is above the broadening is not one line at that
+  resolution. `taskdmrg.dynamical_correlator` groups poles closer than
+  `CLUSTER` = 0.1 delta into lines, computes the variance of the heaviest
+  pole of every line that reaches more than `POLE_SHARE` = 1e-2 of the
+  largest line on `es` (`line_shares`, `checked_poles`), and raises one
+  `TaskPoleWarning`, a `RuntimeWarning`, when such a line has
+  sqrt(variance) above `POLE_SPREAD` = 1 times delta. The curve is still
+  returned, and `return_poles=True` gives the variances and the flagged
+  lines (`"loose_poles"`). A line whose weight is at most `WEIGHT_FLOOR`
+  = 1e-12 times the product of the largest coefficients of A and B is
+  rounding and is not read. Without it a 7-site Kondo chain at maxm 4,
+  in one solve where X|GS> vanished, had its rounding lines flagged
+  (seen once, the run was not kept); the floor is tested on arrays only.
+
+  The case that asked for it is two spins on two Wilson chains
+  (`spin_chain_on_metal`, order "sides", eta 0.02, maxm 64, cutoff
+  1e-10). The pole near 0.3 sits at 0.29165 for 0.29122 on 8 sites,
+  0.25446 for 0.25344 on 12 and 0.34652 for 0.34206 on 14, split in two
+  copies, with sqrt(variance) of 1.13, 1.35 and 1.22 delta. The curve at
+  0.3 is 1.8% and 3.5% high and 5.7% low against ED, while
+  `missing_weight` is 3e-7. Against sector ED on 20 points from 0 to 1
+  (12 and 14 sites, four ground states each) the spread tracks the error
+  point by point. Where the poles that reach a point have a spread below
+  delta, the error is at most 3.2e-3 of the peak of ED (41 points); from
+  1 to 1.5 delta it is up to 3.9e-2 (21 points), and above 3 delta up to
+  0.41, with a median of 1.1e-2 (74 points). A spread below delta is not
+  a proof, since the variance does not see the Krylov error or a line
+  below the share.
+
+  What moves such a pole is a larger tangent space. At 8 sites the state
+  is exact and its bonds are small, so maxm (16 to 256) and cutoff (down
+  to 1e-16) leave the pole where it is, and `expand_bonds=8` with
+  `expand_rounds=2` gives ED. At 12 sites cutoff 1e-14 brings the weight
+  at 0.3 from 3.5% to 0.27% off ED, and with `expand_bonds=16`,
+  `expand_rounds=2` to 0.02%. At 14 sites only maxm 128 together with
+  cutoff 1e-14 helps (0.2%); each of them alone, and the expansion at
+  maxm 64, leave 2 to 5%. `nkry` (100 against 300) does not move the
+  pole. The warning names these keywords and `submode="CVM_explicit"`.
+  At 12 and 14 sites the warning stays on after every cure on a window
+  from 0 to 1, where lines near 0.38, 0.7 and 1.0 keep a spread of 1.1
+  to 10.5 delta and the curve there stays a few percent off ED, up to
+  28% at 0.7 on 14 sites.
+
+  The variance of every pole costs about twice the call (+152 to +214%
+  at 12 and 14 sites, nkry 100 and 300), the checked poles alone up to
+  +12% on two frequencies and +5 to +34% on 201. An int `pad_bonds`
+  below the bound is not checked, since the padding inflates the
+  variance. On the TASK tests the largest value on a chain that agrees
+  with ED is 0.97 delta (the S=1 degenerate pair before padding, 8.7e-4
+  off ED), and the one call that warns is the S=3/2 pair before padding,
+  4.8e-2 off ED.
+
+  `get_stm_spectrum` collects the findings of its four correlators and
+  reads each line against the summed curve, and `zaverage_stm_spectrum`
+  collects those of its twists (`collect_loose_poles`), so each call
+  warns once. `zaverage.stm_poles` has no single broadening: it checks
+  each line at the half-width of the log-Gaussian kernel, max(0.4
+  |omega|, omega0), or at `width=`, with the share taken from the
+  weights of all four correlators. `get_poles` does not check, since it
+  does not know the width. The rule is in the shared Python layer, so
+  `"python"`, v3 and `julia_live` behave alike
+  (`tests/test_task_pole_variance_warning.py`).
 
 `tests/test_task_dynamical_correlator.py` pins the saturated case against
 the Lehmann sum (Hermitian pair, complex off-diagonal pair, the elastic

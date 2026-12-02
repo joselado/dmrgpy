@@ -1458,7 +1458,11 @@ def correlator_poles(Ms, Ws, Wb, Wadag=None, nkry=100, variance=False,
     the ground-state MPS, Ws the Hamiltonian MPO, Wb the MPO of B and Wadag
     that of A^dagger (None when A = B^dagger). Shared by every backend that
     can export its site tensors. Returns (w, weights, variances, dim), the
-    variances None unless variance=True. pad_bonds (None, an int or "full")
+    variances None unless variance=True. variance may also be a function
+    select(w, weights) -> boolean mask of the poles: the variance is then
+    computed for those poles only and is NaN for the others, at the cost
+    of one Ritz vector and one two-site sweep per selected pole.
+    pad_bonds (None, an int or "full")
     pads the bonds of the MPS first, see the module docstring; dim is then
     the dimension of the padded tangent space. expand_bonds (None or an
     int) adds at most that many directions per bond from the two-site
@@ -1471,7 +1475,15 @@ def correlator_poles(Ms, Ws, Wb, Wadag=None, nkry=100, variance=False,
     a = None if Wadag is None else ts.project_operator(Wadag)
     ws, weights, U, (store, m) = poles(ts, b, nkry, a=a)
     var = None
-    if variance and m > 0:
+    if callable(variance):
+        sel = np.zeros(len(ws), dtype=bool)
+        if m > 0:
+            sel = np.asarray(variance(ws, weights), dtype=bool)
+        var = np.full(len(ws), np.nan)
+        for k in np.where(sel)[0]:
+            var[k] = ts.two_site_variance(
+                ritz_vector((ts, store, m), U[:, k]))
+    elif variance and m > 0:
         var = np.array([ts.two_site_variance(ritz_vector((ts, store, m), U[:, k]))
                         for k in range(len(ws))])
     return ws, weights, var, ts.dimension()

@@ -1408,13 +1408,21 @@ def get_stm_spectrum(fc, es, delta=None, imp=None, site=None, U=0.0, q=0.0,
             "mode=\"ED\" on a short chain, or use the BdG density of states "
             "of zaverage.bdg_chain_dos, for J = 0",
             RuntimeWarning)
-    extra = dict(return_poles=True, variance=False) if check else {}
+    # the checked poles only: the pole check of every correlator reads them
+    extra = dict(return_poles=True, variance="relevant") if check else {}
     out, lost, rule = np.zeros(len(es)), 0.0, 0.0
+    from . import taskdmrg
+    loose = []
     for X in tunneling_operators(fc, imp=imp, site=site, U=U, q=q):
         Xd = X.get_dagger() # the operator that removes the electron
         for name, x in (((Xd, X), es), ((X, Xd), -es[::-1])):
-            r = fc.get_dynamical_correlator(mode=mode, submode=submode,
-                        name=name, es=x, delta=delta, **kwargs, **extra)
+            # the TASK pole check of the four correlators warns once,
+            # below, with the hole poles at their bias -omega
+            with taskdmrg.collect_loose_poles() as found:
+                r = fc.get_dynamical_correlator(mode=mode, submode=submode,
+                            name=name, es=x, delta=delta, **kwargs, **extra)
+            sign = 1.0 if x is es else -1.0
+            loose += [dict(d, omega=sign*d["omega"]) for d in found]
             c = np.real(r[1])
             out = out + (c if x is es else c[::-1])
             if check:
@@ -1425,6 +1433,12 @@ def get_stm_spectrum(fc, es, delta=None, imp=None, site=None, U=0.0, q=0.0,
                             + complex(np.sum(info["weight"])))
     if check:
         check_missing_weight(lost, rule, "get_stm_spectrum")
+    # a line counts against the summed curve, not against its own
+    # correlator, where a weak channel would make it look large
+    top = float(np.max(np.abs(out))) if len(out) else 0.0
+    loose = [dict(d, share=d["height"]/top) for d in loose
+             if top > 0.0 and d["height"] > taskdmrg.POLE_SHARE*top]
+    taskdmrg.warn_loose_poles(loose, "get_stm_spectrum")
     return es, out
 
 

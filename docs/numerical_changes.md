@@ -2855,3 +2855,30 @@ since the weights are not shown to be converged in `cvm_maxm` above 12
 sites. `julia_live` is not changed: its capability cell is now "partial",
 since `ddmrg.jl` still squares a compressed MPO
 (`docs/known_issue_ddmrg_compressed_operator.md`).
+
+## The 2026-12-02 pole check of the TASK correlator
+
+No returned number changes. `get_dynamical_correlator(submode="TASK")`
+now computes the two-site variance of the poles that carry part of the
+curve on `es`, and raises one `taskdmrg.TaskPoleWarning`, a
+`RuntimeWarning`, when such a pole has sqrt(variance) above the
+broadening `delta`. The curve is returned as before. On two spins on two
+Wilson chains (8 to 14 sites, eta 0.02) the pole near omega=0.3 is
+displaced and split, the curve there is 1.8 to 5.7% off ED, and the call
+now warns; before it was silent, since `missing_weight` is 3e-7.
+`ysr.get_stm_spectrum`, `zaverage.stm_poles` and
+`zaverage.zaverage_stm_spectrum` warn once per call, not once per
+correlator or twist. A script that turns every warning into an error
+raises on such a call. Of the TASK tests, one call warns: the S=3/2
+degenerate pair before padding in `tests/test_task_bond_padding.py`,
+4.8e-2 off ED.
+
+Four outputs grow. `return_poles=True` adds `"loose_poles"`, the
+flagged lines. `taskdmrg.get_poles` adds `"scale"`, the product of the
+largest coefficients of A and B. `zaverage.stm_poles` returns
+`"variance"` (NaN for the poles not checked) and `"loose_poles"`.
+`get_dynamical_correlator` takes `variance="relevant"` (the checked poles
+only), and `variance=False` turns the check off. The default call costs
+up to 12% more on two frequencies and 5 to 34% more on 201, at 12 and
+14 sites (`docs/development.md`, section of TASK;
+`tests/test_task_pole_variance_warning.py`).

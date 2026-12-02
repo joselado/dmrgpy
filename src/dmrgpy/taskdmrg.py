@@ -335,6 +335,211 @@ def session_spectrum(self,ops_terms,nkry,pad_bonds=None,expand_bonds=None,
     return out
 
 
+# The check of the poles against the width they are read at (2026-12-02).
+# The two-site variance of a pole is a lower bound of the energy variance
+# <(H-w)^2> of its Ritz state, so its square root is the energy spread of
+# the eigenstates the pole stands for. A pole that carries part of the
+# curve and whose spread is above the broadening is not one line at that
+# resolution: the one-site tangent space misses part of the excitation,
+# and the pole comes out displaced and split (spin_chain_on_metal, two
+# spins, 8 to 14 sites, delta 0.02: sqrt(variance) 1.13 to 1.35 delta on
+# the displaced poles, 0 to 0.71 delta on the same poles once a larger
+# tangent space puts them within 1.4e-4 of ED, and at most 0.97 delta on
+# the TASK tests; docs/development.md, section of TASK).
+POLE_SHARE = 1e-2 # a line counts above this share of the largest line
+POLE_SPREAD = 1.0 # and warns when sqrt(variance) > POLE_SPREAD * width
+CLUSTER = 0.1 # poles closer than CLUSTER * width are one line
+# A line whose weight is at most WEIGHT_FLOOR times the operator scale
+# (operator_scale) is rounding: on a 7-site Kondo chain at maxm=4, in
+# one solve where X|GS> vanished, rounding lines were flagged (seen once).
+WEIGHT_FLOOR = 1e-12
+
+
+def operator_scale(A, B):
+    """The scale of the weights of <A delta(w-H) B>: the largest
+    coefficient of A times that of B (MultiOperators)."""
+    c = lambda m: max([abs(t[0]) for t in m.op]+[0.])
+    return c(A)*c(B)
+
+
+class TaskPoleWarning(RuntimeWarning):
+    """A TASK pole that carries part of the curve has an energy spread,
+    the square root of its two-site variance, above the width it is read
+    at. The attribute poles is the list of the flagged lines, each a dict
+    with omega, share, spread and width."""
+    def __init__(self, message, poles=()):
+        super().__init__(message)
+        self.poles = list(poles)
+
+
+def _lines(ws, width):
+    """A label per pole: poles closer than CLUSTER*width are one line (a
+    displaced pole comes split into copies whose weights split at random)."""
+    ws = np.asarray(ws, dtype=float)
+    lab = np.zeros(len(ws), dtype=int)
+    if len(ws)<2: return lab
+    w = np.broadcast_to(np.asarray(width, dtype=float), ws.shape)
+    o = np.argsort(ws)
+    new = np.diff(ws[o])>CLUSTER*np.minimum(w[o][1:],w[o][:-1])
+    lab[o] = np.concatenate([[0],np.cumsum(new)])
+    return lab
+
+
+def line_shares(ws, wt, es, delta, height=False):
+    """For every pole, the share of its line in the curve on es: the
+    largest value on es of the line's Lorentzians (absolute weights),
+    over the largest value on es of all the poles together, ref. The
+    elastic term is not counted. With height=True returns (shares, ref)."""
+    ws = np.asarray(ws, dtype=float)
+    if len(ws)==0: return (np.zeros(0),0.) if height else np.zeros(0)
+    es = np.asarray(es, dtype=float)
+    lab = _lines(ws, delta)
+    L = np.abs(np.asarray(wt))[None,:]*delta/(np.pi*((es[:,None]
+            -ws[None,:])**2+delta**2))
+    ref = float(L.sum(axis=1).max())
+    if ref<=0.:
+        return (np.zeros(len(ws)),0.) if height else np.zeros(len(ws))
+    G = np.zeros((len(es),lab.max()+1))
+    np.add.at(G.T, lab, L.T)
+    out = (G.max(axis=0)/ref)[lab]
+    return (out,ref) if height else out
+
+
+def weight_shares(ws, wt, width):
+    """For every pole, the weight of its line over the largest line
+    weight, for poles read one by one rather than on a grid."""
+    ws = np.asarray(ws, dtype=float)
+    if len(ws)==0: return np.zeros(0)
+    lab = _lines(ws, width)
+    g = np.bincount(lab, weights=np.abs(np.asarray(wt)))
+    return (g/g.max())[lab] if g.max()>0. else np.zeros(len(ws))
+
+
+def checked_poles(ws, wt, share, width):
+    """The mask of the poles whose variance the check reads: in every
+    line with share above POLE_SHARE, the pole of largest weight (the
+    copies of a split pole have nearly the same variance, 1.3% apart on
+    the 8-site chain of the comment above POLE_SHARE, so one per line is
+    enough)."""
+    ws = np.asarray(ws, dtype=float)
+    mask = np.zeros(len(ws), dtype=bool)
+    if len(ws)==0: return mask
+    lab = _lines(ws, width)
+    a = np.abs(np.asarray(wt))
+    for g in np.unique(lab[np.asarray(share)>POLE_SHARE]):
+        k = np.where(lab==g)[0]
+        mask[k[np.argmax(a[k])]] = True
+    return mask
+
+
+def loose_poles(ws, wt, var, share, width, floor=0., ref=None):
+    """The lines with share above POLE_SHARE whose largest sqrt(variance)
+    is above POLE_SPREAD * width (a number or one per pole), as a list of
+    dicts (omega, share, spread, width), the largest share first.
+    Poles with a NaN variance are not read, nor lines whose total weight
+    is at most floor (a correlator that vanishes, whose poles are
+    rounding). With ref, the reference of the shares, every dict also
+    holds the height share*ref, so that a caller can compare lines of
+    several correlators."""
+    ws = np.asarray(ws, dtype=float)
+    if var is None or len(ws)==0: return []
+    var = np.real(np.asarray(var, dtype=complex))
+    width = np.broadcast_to(np.asarray(width, dtype=float), ws.shape)
+    spread = np.sqrt(np.abs(var))
+    lab = _lines(ws, width)
+    a = np.abs(np.asarray(wt))
+    out = []
+    for g in np.unique(lab[share>POLE_SHARE]):
+        if np.sum(a[lab==g])<=floor: continue
+        k = np.where((lab==g)&np.isfinite(spread))[0]
+        if len(k)==0: continue
+        if np.max(spread[k]/width[k])<=POLE_SPREAD: continue
+        kk = k[np.argmax(spread[k]/width[k])]
+        om = float(np.sum(a[k]*ws[k])/np.sum(a[k])) if np.sum(a[k])>0 \
+            else float(ws[kk])
+        out.append(dict(omega=om, share=float(np.max(share[k])),
+                        spread=float(spread[kk]), width=float(width[kk])))
+        if ref is not None: out[-1]["height"] = out[-1]["share"]*ref
+    out.sort(key=lambda d: -d["share"])
+    return out
+
+
+# The lists of the open collect_loose_poles blocks, innermost last: a
+# warning found inside such a block goes to its list, and the block
+# warns once at its end (get_stm_spectrum over its channels,
+# zaverage_stm_spectrum over its twists).
+_COLLECTORS = []
+
+
+class collect_loose_poles:
+    """with collect_loose_poles() as found: ... collects the flagged lines
+    of every TASK call inside the block into found, instead of a warning
+    per call; warn_loose_poles(found, where) then warns once."""
+    def __enter__(self):
+        self.found = []
+        _COLLECTORS.append(self.found)
+        return self.found
+    def __exit__(self, *exc):
+        for k in range(len(_COLLECTORS)-1,-1,-1):
+            if _COLLECTORS[k] is self.found:
+                del _COLLECTORS[k]
+                break
+        return False
+
+
+def _caller_stacklevel():
+    """The stacklevel, for a warnings.warn called by the caller of this
+    function, of the first frame outside the dmrgpy package."""
+    import os, sys
+    pkg = os.path.dirname(os.path.abspath(__file__))+os.sep
+    f, level = sys._getframe(2), 2
+    while f is not None and os.path.abspath(
+            f.f_code.co_filename).startswith(pkg):
+        f, level = f.f_back, level+1
+    return level
+
+
+# Measured on the chains of the comment above POLE_SHARE: a smaller
+# cutoff of the ground state (1e-14) together with a maxm that holds its
+# bonds moved the pole back at 12 and 14 sites, expand_bonds with
+# expand_rounds=2 at 8 and 12 sites; maxm alone at cutoff 1e-10 and nkry
+# (100 against 300) did not move it.
+LOOSE_POLE_CURE = ("Keep more of the ground state: a smaller cutoff (for "
+    "instance 1e-14) and a maxm large enough for its bonds, since the "
+    "tangent space grows with them; and pass expand_bonds=16 with "
+    "expand_rounds=2, which adds the missing two-site directions "
+    "(pad_bonds=\"full\" on a short chain). nkry does not move such a "
+    "pole. If the warning stays, use submode=\"CVM_explicit\".")
+
+
+def warn_loose_poles(found, where, width_name="the broadening delta"):
+    """One TaskPoleWarning for the flagged lines found (loose_poles), or
+    nothing when there are none. Inside a collect_loose_poles block they
+    go to its list instead. width_name says what the width is."""
+    if not found: return
+    if _COLLECTORS:
+        _COLLECTORS[-1].extend(found)
+        return
+    import warnings
+    found = sorted(found, key=lambda d: -d["share"])
+    p = found[0]
+    warnings.warn(TaskPoleWarning(
+        "%s: %d line(s) of TASK poles that carry part of the result have "
+        "an energy spread sqrt(variance) above the width they are read "
+        "at (%s). The largest, at omega=%.6g with %.2g "
+        "of the largest line, has sqrt(variance)=%.3g against a width of "
+        "%.3g. Such a pole is not one line at that resolution: the "
+        "one-site tangent space of the ground state misses part of the "
+        "excitation, and the pole is displaced or split. %s"
+        %(where,len(found),width_name,p["omega"],p["share"],p["spread"],p["width"],
+          LOOSE_POLE_CURE),found),
+        stacklevel=_caller_stacklevel())
+
+
+def _int_pad(pad_bonds):
+    return pad_bonds is not None and pad_bonds!="full"
+
+
 def get_poles(self,name=None,i=0,j=0,nkry=100,variance=False,pad_bonds=None,
         expand_bonds=None,expand_rounds=1):
     """The discrete poles of <GS|A delta(w-H+E0) B|GS> in the tangent space.
@@ -342,8 +547,16 @@ def get_poles(self,name=None,i=0,j=0,nkry=100,variance=False,pad_bonds=None,
     Returns a dict with "omega" (poles relative to E0), "weight" (complex,
     <GS|A|alpha><alpha|B|GS>), "elastic" (the n=GS weight <A><B>, at w=0),
     "variance" (the two-site variance of each pole, or None),
-    "dimension" (of the tangent space) and "missing_weight", the sum rule
-    <GS|A B|GS> minus the elastic weight minus the pole weights.
+    "dimension" (of the tangent space), "missing_weight", the sum rule
+    <GS|A B|GS> minus the elastic weight minus the pole weights, and
+    "scale", operator_scale(A, B), the scale of the weights.
+
+    variance is False, True (every pole) or a function
+    select(omega, weight) -> boolean mask, which computes it for the
+    selected poles only and leaves NaN for the others (each costs about
+    two Krylov steps). get_poles itself does not check the variances,
+    since it does not know the width the poles are read at;
+    dynamical_correlator and zaverage.stm_poles do (loose_poles).
 
     The variance measures how well each pole is an eigenstate; it does
     not see the part of B|GS> outside the tangent space, which is dropped
@@ -396,6 +609,11 @@ def get_poles(self,name=None,i=0,j=0,nkry=100,variance=False,pad_bonds=None,
         terms = lambda m: m
     else: terms = lambda m: m.to_terms()
     Adag = None if canonical.is_dagger_pair(A,B) else terms(A.get_dagger())
+    scale = operator_scale(A,B)
+    if callable(variance): # nothing to check on a vanishing correlator
+        select = variance
+        variance = lambda w,x: (select(w,x) if np.sum(np.abs(x))
+                > WEIGHT_FLOOR*scale else np.zeros(len(w),dtype=bool))
     ws,wt,el,var,dim,ab = session_poles(self,terms(A),terms(B),Adag,
             int(nkry),variance=variance,terms_ij=terms(A*B),
             pad_bonds=pad_bonds,expand_bonds=expand_bonds,
@@ -421,7 +639,7 @@ def get_poles(self,name=None,i=0,j=0,nkry=100,variance=False,pad_bonds=None,
             %(abs(missing),ab.real if ab.imag==0 else abs(ab)),
             RuntimeWarning,stacklevel=3)
     return dict(omega=ws,weight=wt,elastic=el,variance=var,dimension=dim,
-            missing_weight=missing)
+            missing_weight=missing,scale=scale)
 
 
 def dynamical_correlator(self,es=np.linspace(-1.,10,100),delta=1e-1,
@@ -430,23 +648,58 @@ def dynamical_correlator(self,es=np.linspace(-1.,10,100),delta=1e-1,
     """Dynamical correlator from the tangent-space Krylov poles, each one
     broadened into a Lorentzian of half width delta.
 
+    The method checks itself. The two-site variance is computed for the
+    poles whose line (poles closer than CLUSTER*delta together) reaches
+    more than POLE_SHARE of the largest line on es (line_shares), and a
+    TaskPoleWarning, a RuntimeWarning, is raised when one of them has
+    sqrt(variance) above POLE_SPREAD*delta: the pole is then not one
+    line at the resolution delta, and the curve near it can be off. The
+    curve is returned all the same.
+
+    variance: None (the default) computes it for the poles the check
+    reads, or for every pole with return_poles=True; True for every pole;
+    "relevant" for the poles the check reads only; False for none, and
+    then nothing is checked. With an int pad_bonds below the bound the
+    padded directions inflate the variance, so it is not checked (the
+    default computes it only with return_poles=True, as before); with
+    pad_bonds="full" it is zero, and the default computes it only with
+    return_poles=True.
+
     With return_poles=True returns (es, correlator, info), info being
-    get_poles()'s dict; the two-site variance of every pole is computed
-    then unless variance=False, since it is the error bar of the poles
-    (not with an int pad_bonds below the bound, where the padded
-    directions inflate it). pad_bonds, expand_bonds and expand_rounds are
-    get_poles()'s."""
+    get_poles()'s dict: "variance" holds the variance of every pole, or
+    of the checked poles with NaN for the others under
+    variance="relevant", and "loose_poles" the lines the check flagged
+    (loose_poles; empty when none, None when nothing was checked).
+    pad_bonds, expand_bonds and expand_rounds are get_poles()'s."""
     if delta<=0.0: raise ValueError("delta must be positive, got %s"%delta)
-    if variance is None: variance = return_poles
+    if variance not in (None,True,False,"relevant"):
+        raise ValueError("variance must be None, True, False or "
+                         "\"relevant\", got %r"%(variance,))
     if es is None: raise ValueError("es must be an array of frequencies")
     es = np.atleast_1d(np.asarray(es,dtype=float))
     if es.ndim!=1: raise ValueError("es must be a one-dimensional array "
             "of frequencies, got shape %s"%(es.shape,))
+    check = variance is not False and not _int_pad(pad_bonds)
+    if variance is None:
+        if return_poles: variance = True
+        elif check and pad_bonds!="full": variance = "relevant"
+        else: variance = False
+    if variance=="relevant":
+        variance = lambda w,wt: checked_poles(w,wt,
+                line_shares(w,wt,es,delta),delta)
     p = get_poles(self,name=name,i=i,j=j,nkry=nkry,variance=variance,
             pad_bonds=pad_bonds,expand_bonds=expand_bonds,
             expand_rounds=expand_rounds)
+    found = None
+    if check and p["variance"] is not None:
+        share,ref = line_shares(p["omega"],p["weight"],es,delta,height=True)
+        found = loose_poles(p["omega"],p["weight"],p["variance"],share,
+                            delta,floor=WEIGHT_FLOOR*p["scale"],ref=ref)
+        warn_loose_poles(found,"get_dynamical_correlator(submode=\"TASK\")")
     ws = np.concatenate([p["omega"],[0.]])
     wt = np.concatenate([p["weight"],[p["elastic"]]])
     lor = delta/(np.pi*((es[:,None]-ws[None,:])**2+delta**2))
-    if return_poles: return es,lor@wt,p
+    if return_poles:
+        p["loose_poles"] = found
+        return es,lor@wt,p
     return es,lor@wt
