@@ -82,6 +82,7 @@ operator:
 | `sc.applyinverse(A, wf)` | $A^{-1}\vert \psi\rangle$, solved iteratively |
 | `sc.exponential(A, wf)` | $e^{A}\vert \psi\rangle$ |
 | `sc.summps(a, b)` | $\vert a\rangle+\vert b\rangle$ |
+| `sc.mps_sum(states, coefs)` | $\sum_a c_a\vert a\rangle$ kept as a list, see [below](#sums-of-states-kept-as-a-list) |
 | `sc.scale_mps(x, wf)`, or `wf*x` | $x\vert \psi\rangle$ |
 | `sc.trace(A)`, `sc.inverse_trace(A)` | $\mathrm{Tr}\,A$, $\mathrm{Tr}\,A^{-1}$ |
 | `sc.operator_norm(A)` | an estimate of $\lVert A\rVert$ |
@@ -116,3 +117,47 @@ result. For fermions a product of two amplitudes depends on the sign
 convention of the basis states, while $|\psi(s)|^2$ does not. The
 [Participation entropy](entanglement.md#participation-entropy) is built on
 them.
+
+## Sums of states kept as a list
+
+We will now see how to work with a superposition without forming it. On
+DMRG the sum of two MPS has the sum of their bond dimensions, so
+`sc.summps` truncates it back to `maxm` and loses part of the state. For
+a superposition $\vert s\rangle=\sum_a c_a\vert a\rangle$ of $K$ states,
+an overlap or a matrix element needs only the pairs,
+
+$$\langle s\vert A\vert s\rangle=\sum_{ab}c_a^*c_b\,\langle a\vert A\vert b\rangle ,$$
+
+and `sc.mps_sum` computes it this way, with nothing truncated. This is
+useful for the eigenstates of a Hamiltonian in a small basis of MPS, as in
+a Krylov method: many superpositions of the same states share the same
+pairs. The cost is $K^2$ matrix elements instead of one.
+
+```python
+sc.maxm = 8                              # a bond dimension that truncates
+es, wfs = sc.get_excited_states(n=3)
+s = sc.mps_sum(wfs, [1.0, 0.5, -0.5])    # the sum, kept as a list
+s.norm()                                 # from the pairs of states
+s.expectation(h)                         # <s|H|s>/<s|s>
+s.overlap(wfs[0])                        # <s|a>
+s.matrix_element(sc.Sz[0], s2)           # <s|A|s2>, s2 another sum or a state
+w = s.contract()                         # one MPS, truncated to maxm
+```
+
+Sums can be added, subtracted and multiplied by numbers, and `A*s`
+applies an operator to every state of the sum. On 10 spins with `maxm=8`
+the contracted state has lost about $10^{-5}$ of the norm of the sum,
+which is what the truncation removed.
+
+The result is exact against truncation, but not against cancellation. If
+the coefficients nearly cancel, the pairs lose digits, twice for a norm
+or an expectation value. These calls estimate that loss, and above the
+tolerance they switch to the contracted sum and warn.
+
+- `coefs`: the coefficients $c_a$, all ones by default.
+- `tol` (default $10^{-8}$): the largest relative loss to cancellation
+  accepted for a norm or an expectation value.
+- `info=True` (in `norm`, `expectation`, `overlap`, `matrix_element`):
+  also return the estimate of the loss.
+- `s.contract(method="exact")`: the sum as one MPS from the direct sum,
+  truncated once, more accurate than the default when the terms cancel.

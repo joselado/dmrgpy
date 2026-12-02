@@ -576,3 +576,165 @@ def test_dmrg_krylov_refuses_a_two_site_drive():
     fc.set_hamiltonian(H*20.*h)
     with pytest.raises(NotImplementedError, match="more than one MPS site"):
         fc.get_esr_spectrum(F, mode="DMRG", submode="KRYLOV", **KW)
+
+
+def _krylov_reads(iv, maxm, seed=1, n=8):
+    """The DMRG Krylov route on chain(n) at maxm, read twice from the same
+    DMRG states: with every eigenstate contracted into one MPS (the route
+    before 2026-12-01, reached by making the route's first _sector_blocked
+    answer True, so that the guard behaves as it does), and from the
+    coefficients (the default). A ValueError comes back as its message."""
+    import warnings
+    np.random.seed(seed)
+    sc = chain(n, iv)
+    sc.maxm = maxm
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        got = sc.get_excited_states(n=8)
+    sc.get_excited_states = lambda n=8, **kw: got
+    blocked = spectrum._sector_blocked
+    out = []
+    for contracted in (True, False):
+        calls = []
+        def forced(c, ops):
+            calls.append(1)
+            return True if len(calls) == 1 else blocked(c, ops)
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore")
+            if contracted:
+                spectrum._sector_blocked = forced
+            try:
+                out.append(sc.get_esr_spectrum(F, mode="DMRG",
+                                               submode="KRYLOV", nstates=8,
+                                               **KW)[1])
+            except ValueError as ex:
+                out.append(str(ex))
+            finally:
+                spectrum._sector_blocked = blocked
+    return out
+
+
+@pytest.mark.parametrize("iv", BACKENDS)
+@pytest.mark.parametrize("seed", [1, 2])
+def test_dmrg_krylov_coefficient_read_matches_contracted(iv, seed):
+    """The eigenstates of the common basis are read from their coefficients
+    (mpssum.MPSBasis, _sum_spectrum) instead of being contracted into one
+    MPS each: on 8 spins at a saturated maxm=16 the two reads of the same
+    states agree to 2.1e-9 of the peak on "python" and 1.0e-8 on v3, whose
+    pairwise sum truncates relative to the partial sums (measured), and at
+    maxm 2, 3 and 4, where the truncation is strong, both raise a
+    degeneracy error (on 10 spins at maxm=8 they name different pairs)"""
+    for m in (2, 3, 4):
+        a, b = _krylov_reads(iv, m, seed)
+        assert isinstance(a, str) and isinstance(b, str)
+        assert "degenerate" in a and "degenerate" in b
+    a, b = _krylov_reads(iv, 16, seed)
+    assert np.max(np.abs(a - b)) < 5e-8*np.max(np.abs(a))
+
+
+def test_dmrg_krylov_sigma_is_that_of_the_state_read():
+    """8 spins at maxm=8: sigma is now that of the uncontracted eigenstate
+    whose V, D and K are read (0.186 GHz for the state at 34.47 GHz,
+    against 0.101 GHz for its contraction to maxm), so two states 0.24 GHz
+    apart above the window are degenerate within their errors and the call
+    raises, where the contracted read ran with a curve 1.7e-2 of the peak
+    off ED"""
+    a, b = _krylov_reads("python", 8)
+    assert not isinstance(a, str)
+    assert isinstance(b, str) and "degenerate" in b
+
+
+def test_sigma_fallback_edges():
+    """A state falls back to its contraction when its sigma is uncertain by
+    more than SIGMA_TOL of itself, or when the uncertainty reaches the edge
+    of the degeneracy test or of a line range"""
+    e = np.array([0., 1., 1.5, 5.])
+    sig = np.array([1e-3, 0.24, 0.24, 1e-3])
+    small = np.full(4, 1e-6)
+    assert not np.any(spectrum._sigma_fallback(e, sig, small))
+    assert list(spectrum._sigma_fallback(e, sig, np.array(
+        [1e-3, 0., 0., 0.]))) == [True, False, False, False]
+    # states 1 and 2, 0.5 apart, tolerance 0.48 + DEG_TOL*5: an uncertainty
+    # of 0.01 each (below SIGMA_TOL of sigma) reaches the edge
+    assert list(spectrum._sigma_fallback(e, sig, np.array(
+        [0., 0.01, 0.01, 0.]))) == [False, True, True, False]
+    # a line range ending at 3.759: the split 4 of states 1 and 3 minus
+    # their errors 0.241 sits on its edge
+    assert list(spectrum._sigma_fallback(e, sig, small,
+                                         [(0., 3.759)])) == \
+        [False, True, False, True]
+
+
+def _hubbard3(iv=None):
+    """3 interleaved spinful orbitals at half filling (U = 10 t, J about 8
+    GHz), in a 20 GHz field with a tip field on orbital 0 that breaks
+    S^z_tot, so that the closure guard does not run: every S of the chain
+    spans two MPS sites"""
+    kw = {} if iv is None else dict(itensor_version=iv)
+    fc = fermionchain.Spinful_Fermionic_Chain(3, **kw)
+    h = 0
+    for i in range(2):
+        h = h + fc.Cdagup[i]*fc.Cup[i+1] + fc.Cdagdn[i]*fc.Cdn[i+1]
+    h = h + h.get_dagger()
+    for i in range(3):
+        h = h + 10.*(fc.Nup[i] - 0.5)*(fc.Ndn[i] - 0.5)
+    h = 20.*h + 20.*sum(fc.Sz) + 2.*fc.Sz[0] + 0.5*fc.Sx[0]
+    fc.set_hamiltonian(H*h)
+    fc.maxm, fc.nsweeps, fc.cutoff = 64, 20, 1e-14
+    return fc
+
+
+@pytest.mark.parametrize("iv", BACKENDS)
+def test_dmrg_krylov_coefficient_read_of_two_site_spins(iv, monkeypatch):
+    """A spinful fermion chain through _sum_spectrum: the drive N_up on one
+    MPS site goes through the pair traces, while D = m.S_0, S^z_k and S^+_k
+    span two MPS sites and go through one matrix element per pair. The
+    coefficient read agrees with the contracted read of the same states
+    (6.1e-12 of the peak measured on "python" and 4.0e-9 on v3, the error
+    of each backend's weighted sum) and with ED (3.6e-9 on "python"), and
+    the per-pair matrices of D and S^z_k, filled on every pair without
+    assuming Hermiticity, are Hermitian to rounding (4e-16 measured)"""
+    import warnings
+    f = np.linspace(15., 30., 301)
+    _, a = _hubbard3().get_esr_spectrum(f, drive=_hubbard3().Nup[0], **KW)
+    np.random.seed(1)
+    sc = _hubbard3(iv)
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        got = sc.get_excited_states(n=12)
+    sc.get_excited_states = lambda n=12, **kw: got
+    seen = {}
+    orig = spectrum._sum_spectrum
+    def spy(chain, basis, Cf, *x, **k):
+        seen["basis"] = basis
+        return orig(chain, basis, Cf, *x, **k)
+    monkeypatch.setattr(spectrum, "_sum_spectrum", spy)
+    blocked = spectrum._sector_blocked
+    out = []
+    for contracted in (True, False):
+        calls = []
+        def forced(c, ops):
+            calls.append(1)
+            return True if len(calls) == 1 else blocked(c, ops)
+        if contracted:
+            monkeypatch.setattr(spectrum, "_sector_blocked", forced)
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore")
+            out.append(sc.get_esr_spectrum(f, drive=sc.Nup[0], mode="DMRG",
+                                           submode="KRYLOV", nstates=12,
+                                           **KW)[1])
+        monkeypatch.setattr(spectrum, "_sector_blocked", blocked)
+    assert "basis" in seen # the coefficient read ran
+    pk = np.max(np.abs(a))
+    assert np.max(np.abs(out[1] - out[0])) < 5e-8*pk
+    assert np.max(np.abs(out[1] - a)) < 1e-7*pk
+    # a fresh basis on the same states: the route's own matrices were
+    # filled on the upper triangle and are Hermitian by construction
+    from dmrgpy import mpssum
+    b = mpssum.MPSBasis(sc, seen["basis"].states)
+    D = 0.5*sc.Sx[0] + 0.866*sc.Sz[0]
+    for op in [D] + list(sc.Sz):
+        assert spectrum.local_operator(sc, op) is None # per pair
+        M = b.matrix(op, hermitian=False)
+        assert np.all(b._ops[mpssum._operator_key(op)][2]) # every pair
+        assert np.max(np.abs(M - M.conj().T)) < 1e-13*np.max(np.abs(M))

@@ -205,6 +205,12 @@ _ROWS_BEFORE_GATE = (
 # The rows added after 2026-12-01. Each one is experimental=True, or it
 # names the tests of its validation gate in gate=.
 _ROWS_SINCE_GATE = (
+    # 2. A sum of states kept as its list of pairs (mpssum.py). julia_live
+    # has the code path (the pair elements through Main.aMb) but no run.
+    Capability("algebra.mps_sum", 2, (_Y, _Y, _U), ("mps_sum",),
+               gate=("tests/test_mpssum.py::test_sum_matches_ed",
+                     "tests/test_mpssum.py::"
+                     "test_python_matches_v3_at_larger_size")),
 )
 
 CAPABILITIES = {}

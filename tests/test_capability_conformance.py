@@ -137,6 +137,17 @@ def p_mps_algebra(b):
                      sc.overlap(s, s)])
 
 
+def p_mps_sum(b):
+    sc = _spin(b)
+    gs = sc.get_gs()
+    A = sc.Sx[0] * sc.Sx[2]
+    x = sc.mps_sum([gs, sc.applyoperator(A, gs)], [1., 0.5j])
+    y = x.contract()
+    return np.array([x.norm2(), x.expectation(sc.hamiltonian),
+                     x.overlap(gs), x.matrix_element(sc.Sz[1], gs),
+                     sc.overlap(y, gs)])
+
+
 def _mpo_operator(sc):
     return sc.Sz[0] * sc.Sz[1] + 0.5 * sc.Sx[2]
 
@@ -369,6 +380,7 @@ PROBES = {
     "vev": Probe(p_vev),
     "gs.fluctuation": Probe(p_fluctuation, tol=1e-5),
     "algebra.mps": Probe(p_mps_algebra),
+    "algebra.mps_sum": Probe(p_mps_sum),
     "algebra.mpo": Probe(p_mpo_algebra, r_mpo_algebra),
     "correlator.matrix": Probe(p_correlation_matrix),
     "state.disk": Probe(p_state_on_disk),

@@ -1110,6 +1110,20 @@ every state up to the exchange scale and the counter-rotating terms.
 weight 0 T1 refers to a site of weight 1. The author's pick of
 2026-11-21, finding 5 of that hunt
 (`tests/test_audit_2026_11_21_esr_window.py`).
+(9) Since 2026-12-01 the DMRG Krylov route reads its eigenstates from
+their coefficients on the common basis (`_sum_spectrum` over an
+`mpssum.MPSBasis`, `docs/development.md` 4.12) and contracts none of
+them, except when the closure guard runs, which needs them as MPS. The
+energy error sigma is that of the uncontracted state, from the pairs of
+(H - E0)|b_a> applied exactly (`_exact_apply`); do NOT form them with the
+density-matrix apply, which floors at 1e-8 of the result. The read is
+used on v3 and `"python"` at every size (the author's pick of
+2026-12-02), so that the two take one route and raise in the same cases.
+Do NOT make it depend on the backend or on a cost estimate without a
+pick: it is 4 times faster on `"python"` at 14 spins and 24% slower on v3
+at 20 spins with `maxm=32`, where sigma needs 141 000 overlaps at bond
+160, and G2 from two MPO layers was measured not to help (1.2 times
+slower per pair, sigma 3 to 12 times less accurate).
 `tests/test_esr_stm.py`.
 
 ## The durable rules of the 2026-11-21 hunt, as CLAUDE.md stated them

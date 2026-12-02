@@ -1108,6 +1108,16 @@ class Many_Body_Chain():
   def summps(self,wf1,wf2,**kwargs):
       """Apply an operator"""
       return mpsalgebra.summps(self,wf1,wf2,**kwargs)
+  def mps_sum(self,states,coefs=None,tol=None):
+      """The sum sum_a coefs[a] |states[a]> kept as a list of pairs and
+      never contracted (mpssum.MPSSum): overlaps and matrix elements come
+      from the pairs of states, so nothing is truncated to maxm, and
+      contract() gives the one MPS. coefs defaults to all ones; tol is the
+      relative tolerance of its norm and expectation values (mpssum.TOL)."""
+      from . import mpssum
+      states = list(states)
+      if coefs is None: coefs = np.ones(len(states))
+      return mpssum.MPSBasis(self,states).sum(coefs,tol=tol)
   def scale_mps(self,x,wf,**kwargs):
       """Multiply an MPS by a number (see mpsalgebra.scale_mps)"""
       return mpsalgebra.scale_mps(self,wf,x,**kwargs)

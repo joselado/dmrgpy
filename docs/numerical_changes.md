@@ -2784,3 +2784,33 @@ stays between 9e-11 and 4e-10 (`restart_rule_gate_ed.out` before,
 `"python"` MPS at `maxm=64` the levels and residuals are the same in six
 seeds per chain, with 7 to 14 per cent fewer MPS sums
 (`docs/nh_eigensolver_plan/banded_restart_gate.out`).
+
+## The 2026-12-01 coefficient read of the ESR Krylov route
+
+`get_esr_spectrum(mode="DMRG", submode="KRYLOV")` reads the eigenstates
+of its common basis from their coefficients (`esrtk/spectrum.py`'s
+`_sum_spectrum`, over an `mpssum.MPSBasis`) instead of contracting each
+of them into one MPS at `maxm`. V, D, K, the norms and the energy error
+sigma are now those of the uncontracted eigenstates, and the curves move
+by the truncation error of the contraction they no longer have. On
+`chain(n, tip=True)` of `tests/test_esr_stm.py`, read twice from the same
+DMRG states:
+
+| Chain | Backend | Change of the curve, of its peak |
+|---|---|---|
+| 8 spins, `maxm=16` | `"python"`, v3 | 2.1e-9, 1.0e-8 |
+| 12 spins, `maxm=32` | `"python"`, v3 | 2.6e-8, 4.2e-8 |
+| 14 spins, `maxm=64` | `"python"`, v3 | 2.7e-8, 1.9e-8 |
+
+Their errors to ED were 1.3e-7 to 1.6e-7 at 14 spins and 3.5e-6 at 12, so
+the change is 5 to 100 times below them. sigma, and so the
+`position_bound` of `return_poles`, is now that of the state whose V, D
+and K are read. Where the truncation is strong this can decide the
+degeneracy test: on 8 spins at `maxm=8` on `"python"` the state at 34.47
+GHz has sigma 0.186 GHz uncontracted against 0.101 GHz contracted, so two
+states 0.24 GHz apart above the window are degenerate within their errors
+and the call raises, where the contracted read ran with a curve 1.7e-2 of
+the peak off ED. At `maxm` 2, 3 and 4 on 8 spins both reads raise the
+same degeneracy error. When the closure guard runs (H conserves a charge
+that S^+_k changes) nothing changes, since the states are contracted as
+before.

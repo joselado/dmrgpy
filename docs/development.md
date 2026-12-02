@@ -7981,8 +7981,18 @@ The pieces:
   diagonalized in the span of them and the low states through the overlap
   matrix (linearly dependent directions, from two populated states
   reaching one final state, dropped at 1e-10), and the eigenstates up to
-  `emax` are formed as MPS sums and read by `_states_spectrum`, the code
-  of the eigenstate route. The basis also holds the converged Ritz
+  `emax` are read from their coefficients on that basis
+  (`_sum_spectrum`, the basis an `mpssum.MPSBasis`, see 4.12): V, D, K
+  and the norms from the pair traces the overlap matrix already needed,
+  sigma from the pairs of (H - E0)|b_a> formed exactly. A state whose
+  sigma the pairs cannot give to `SIGMA_TOL` = 0.1 of itself, or whose
+  uncertainty reaches the edge of the degeneracy test or of a line range
+  of `_line_finals` (`_sigma_fallback`), is contracted and measured with
+  `vev.energy_variance` as before, with a warning that counts them. When
+  the closure guard runs (`_sector_blocked`) every eigenstate is
+  contracted and read by `_states_spectrum`, the code of the eigenstate
+  route, as before 2026-12-01, since the guard needs the states as MPS
+  and its columns between them. The basis also holds the converged Ritz
   states between the window bottom and `emax`, as relaxation partners:
   with the window-line states alone a chain without a tip field in H, where
   V never reaches the singlets and quintets, was 4.3e-5 of the peak off on
@@ -8559,6 +8569,95 @@ What the table does not do yet.
   `UNLISTED` or in the `methods` of a grandfathered row only by raising
   `MAX_NAMES_OUTSIDE_THE_GATE` in the test, which is an edit that a
   review sees.
+
+### 4.12 The uncontracted sum (`mpssum.py`)
+
+`mpssum.MPSSum` is a sum of states, sum_a c_a |b_a>, kept as its list of
+pairs and never contracted into one MPS, so nothing is truncated to
+`maxm`. `chain.mps_sum(states, coefs)` builds one; `MPSBasis(chain,
+states).sum(c)` and `x.with_coefficients(c)` put several on one basis.
+The states are those of the chain: MPS of v2, v3, `"python"` and
+`julia_live`, or ED vectors, one kind per basis.
+
+- **What it computes.** `overlap`, `matrix_element`, `expectation`,
+  `norm`/`norm2` from the pair elements <b_a|O|b_b>, kept on the basis
+  (the Gram matrix and one matrix per operator, each filled only where a
+  sum needs it), so the sums on one basis share them. A one-site
+  operator on v3 and `"python"` is read off the pair traces
+  (`PairTraces`, one sweep per pair for every one-site operator, moved
+  here from `esrtk/spectrum.py`, which re-exports it); anything else is
+  one `StaticOperator.aMb` per pair, the MPO built once; ED stacks the
+  vectors. `+`, `-` and a scalar act on the coefficients, a sum of two
+  bases is their union with the known blocks copied, an operator times a
+  sum applies it to every state (truncated as `op*psi` is), and
+  `contract(method=)` is the session's `sum_mps_weighted` over the states
+  with a coefficient, `method` passed through (`"exact"` is never a
+  default); v2 and `julia_live` sum pairwise and refuse `"exact"`.
+- **Cancellation.** The pairs are exact against truncation, not against
+  cancellation. Each pair element is rounded at about `ROUNDOFF` = 8 eps
+  times the norms of its two states (times the scale w of the operator on
+  the span), so a quadratic quantity carries the estimate
+  `ROUNDOFF w sum_a |c_a|^2 ||b_a||^2`. On the sum x = (b - a)/eps,
+  b = a + eps c, the norm from the pairs loses the digits twice (2e-8 at
+  eps = 1e-4), the exact direct sum once, and a linear quantity <c|x>
+  once with either. Measured on d22 (v3 and `"python"`, 30 seeds and eps
+  = 1e-2 to 1e-6), the error of that norm was 0.86 to 1.08 eps
+  sum|c|^2|b|^2 in median and at most 4.06 times it, so 8 eps, twice the
+  worst case; one overlap of two random MPS rounds at 0.05 to 0.57 eps,
+  near-parallel pairs worse.
+  Above `tol` (relative, `TOL` = 1e-8 by default, one keyword per object
+  and per call) a norm or an expectation value switches to
+  `contract(method="exact")` and warns naming the switch, where the
+  backend has an exact sum (ED, `"python"`, v3 outside a sector) and the
+  sum holds at most `EXACT_SUM_MAX` = 16 states; otherwise it returns the
+  pair value with a warning that states the estimate. `info=True`
+  returns the dict (`error`, `relative_error`, `tol`, `fallback`,
+  `terms`). A bilinear quantity of two different sums only reports its
+  estimate.
+- **Where it pays.** At a bond dimension that truncates, the uncontracted
+  sum is exact to rounding where the contracted one is not: on 8 and 10
+  spins at chi = 2 to 4 (random MPS, Heisenberg eigenstates, the ESR
+  Krylov basis with its eigenvectors, K = 2 to 38 states) the pair route
+  gave the norm, <H>, <Sz_0> and an overlap to 1e-16 to 2e-15, against
+  1e-3 to 0.9 for the sum contracted to `maxm` = chi. At the bond
+  dimensions where the ESR route is used (10 to 14 spins, `maxm` 16 to
+  64) the two agree to the truncation error of the contraction, and the
+  gain is speed.
+- **The ESR Krylov route** (4.8l) reads its eigenstates from their
+  coefficients (`spectrum._sum_spectrum`) instead of contracting each of
+  them at `maxm`. Its sigma needs (H - E0)|b_a> with nothing truncated,
+  since the density-matrix applications floor at 1e-8 of the result:
+  `_exact_apply` contracts the MPO and MPS site arrays, makes one exact
+  QR sweep from the left and reads them back by `mps_from_site_arrays`
+  (v3's makes one sweep from the right only, and without the left one
+  its h_a kept twice the bonds), and G2 = <h_a|h_b> costs N^2/2
+  overlaps. Measured on d22 on one core, at a load of about 11 on 16
+  cores from other jobs, so the times move by tens of per cent between
+  runs: the call on the same DMRG states before and after, in one process
+  (`chain(n, tip=True)` of `tests/test_esr_stm.py`, 12 states from DMRG,
+  the excited-state solve included): 14 spins at `maxm=64`, 889 s to
+  206 s on `"python"` (the contraction was 699 s) and 180 s to 115 s on
+  v3 (63 s); 12 spins at `maxm=32`, 191 s to 70 s on `"python"` (119 s)
+  and 25 s to 20 s on v3 (5 s). The read itself is 24 s ("python") and
+  18 s (v3) at 14 spins, almost all of it the pairs of h_a. The curves
+  moved by 2.7e-8 and 2.6e-8 (14 and 12 spins, `"python"`), 1.9e-8 and
+  4.2e-8 (v3) of the peak, the contraction error. Against the exact
+  variance of the same uncontracted eigenstate from dense vectors, sigma
+  read from the pairs was within 2e-6 (8 spins, `maxm=8`, "python") and
+  1.6e-3 and 2.8e-2 (10 spins, `maxm=16`, v3 and "python", the largest
+  on states with sigma near 2e-5 GHz) of it, where the contracted state
+  was off by 0.49, 18 and 1.2 times. No state took the
+  sigma fallback there; on 8 spins at a saturated `maxm=16` 3 to 4 of 16
+  did, since their variance is below the floor of the pairs. Under
+  `backend.set_backend("jax")` on the RTX A2000 every step of the object
+  agrees with NumPy to 4e-14 on the same states (300 times slower at 8
+  spins, small operations on a device), and the ESR route to 2.3e-10 of
+  the peak (58 times slower).
+- Tests: `tests/test_mpssum.py` (ED on a spin and a fermion chain,
+  `"python"` against v3 on 16 spins, the shared pair elements, the
+  estimate on the cancelling sum, the fallback, `contract`), the probe
+  `algebra.mps_sum` of `tests/test_capability_conformance.py`, and the
+  ESR tests in `tests/test_esr_stm.py`.
 
 ## 5. Backend performance: v3 vs the pure-Python backend
 

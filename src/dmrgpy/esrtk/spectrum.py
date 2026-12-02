@@ -91,6 +91,18 @@ OVERLAP_CUT = 1e-10
 # at equal mixing, and every copy measured on 10 and 14 spins had a weight
 # of 0.994 or more.
 COPY_WEIGHT = 0.9
+# submode="KRYLOV" on DMRG: the eigenstates of the common basis are read
+# from their coefficients (_sum_spectrum). The energy error sigma of a state
+# comes from the pairs of (H - E0)|b_a> unless the estimate of its rounding
+# error is above SIGMA_TOL of sigma, or could move it across the edge of
+# the degeneracy test or of the line ranges of _line_finals; such a state
+# is contracted and measured (_sigma_fallback). sigma is an error bar, read
+# only through those tests and the position warning, and the edges are
+# tested on their own, so the tolerance on sigma itself only has to keep
+# the error bar meaningful. A state converged to the rounding of H (a
+# saturated bond dimension) always falls back, since its variance is
+# below the floor of the pairs.
+SIGMA_TOL = 0.1
 # the pseudo-inverse of the Gram matrix of those vectors drops directions
 # below SPAN_RCOND of the largest (two populated states reaching one final
 # state give two nearly parallel lines)
@@ -260,85 +272,11 @@ def ed_spectrum(chain, V, D, emax, site_weights=None):
     return ESRSpectrum(e[keep], Vm, Dm, K, route="ED", reached=e[-1])
 
 
-def local_operator(chain, op):
-    """(site, matrix) of an operator whose terms all act on one MPS site k:
-    the d x d matrix (bra, ket) o with op = 1 x ... x o x ... x 1, read off
-    its MPO as the partial trace over every other site, divided by their
-    dimensions (one site at a time), which holds for any bond dimension of
-    the MPO. None for an operator on several sites (a spinful fermion's S
-    spans the two spin-orbital sites) or on a backend that does not export
-    MPO arrays."""
-    if chain.itensor_version not in (3, "python"):
-        return None
-    try:
-        terms = op.to_terms()
-    except Exception:
-        return None
-    sites = {f[1] for _, fs in terms for f in fs}
-    if len(sites) != 1:
-        return None
-    k = sites.pop() - 1 # to_terms counts from 1
-    s = chain._session
-    M = s.build_operator(terms)
-    if chain.itensor_version == "python":
-        from ..pyitensor import task
-        Ws = task.mpo_arrays(M)
-    else:
-        Ws = s.mpo_site_arrays(M)
-    Ws = [np.asarray(W) for W in Ws]
-    left = np.ones(1)
-    for W in Ws[:k]:
-        left = left @ (np.einsum("aiib->ab", W)/W.shape[1])
-    right = np.ones(1)
-    for W in Ws[:k:-1]:
-        right = (np.einsum("aiib->ab", W)/W.shape[1]) @ right
-    return k, np.einsum("a,aijb,b->ij", left, Ws[k], right)
-
-
-def site_traces(Aa, Ab):
-    """G[k][s, t] = <a| with the site-k legs open |b> (s the bra leg, t the
-    ket leg) for every site k, from the site arrays of the two MPS: one
-    left and one right sweep of the overlap, so that <a|O_k|b> =
-    sum_st O[s, t] G[k][s, t] for every one-site operator at once."""
-    L = len(Aa)
-    left = [None]*(L + 1)
-    left[0] = np.ones((1, 1))
-    for l in range(L):
-        X = np.tensordot(left[l], Ab[l], axes=(1, 0)) # (x, t, y')
-        left[l + 1] = np.tensordot(Aa[l].conj(), X, axes=([0, 1], [0, 1]))
-    right = np.ones((1, 1))
-    G = [None]*L
-    for l in range(L - 1, -1, -1):
-        X = np.tensordot(Ab[l], right, axes=(2, 1)) # (y, t, x')
-        Y = np.tensordot(left[l], X, axes=(1, 0)) # (x, t, x')
-        G[l] = np.tensordot(Aa[l].conj(), Y, axes=([0, 2], [0, 2]))
-        right = np.tensordot(Aa[l].conj(), X, axes=([1, 2], [1, 2]))
-    return G
-
-
-class _PairTraces():
-    """site_traces for every pair a <= b of a list of states, and the
-    matrices of one-site operators from them: one sweep per pair instead
-    of one per pair and operator (the n sites of the Korringa kernel take
-    3n/2 operators)."""
-    def __init__(self, chain, ws):
-        s = chain._session
-        arrs = [[np.asarray(x) for x in s.mps_site_arrays(w.cpp_handle)]
-                for w in ws]
-        n = len(arrs)
-        self.n = n
-        self.G = {}
-        for a in range(n):
-            for b in range(a, n):
-                self.G[a, b] = site_traces(arrs[a], arrs[b])
-
-    def matrix(self, site, O):
-        M = np.zeros((self.n, self.n), dtype=complex)
-        for (a, b), G in self.G.items():
-            M[a, b] = np.sum(O*G[site])
-            if a != b:
-                M[b, a] = np.sum(O*G[site].T.conj())
-        return M
+# The pair traces live in mpssum.py, where MPSBasis reads the Gram matrix
+# and every one-site operator off them; the names stay here for the routes
+# and the tests that use them.
+from ..mpssum import local_operator, site_traces
+from ..mpssum import PairTraces as _PairTraces
 
 
 def mps_spectrum(chain, V, D, emax, nstates, site_weights=None):
@@ -446,6 +384,192 @@ def _states_spectrum(chain, ws, e, V, D, site_weights=None, route="DMRG",
     # the closure guard of the Krylov route (_mps_guard)
     spec.states = ws
     spec.site_matrices = site_matrices
+    return spec
+
+
+class _ContractedStates():
+    """The eigenstates of a coefficient spectrum as normalized MPS,
+    contracted on first use (the session's default weighted sum, as the
+    route did before it read the coefficients) and kept"""
+    def __init__(self, chain, basis, C):
+        self.chain, self.basis, self.C = chain, basis, C
+        self._done = {}
+
+    def __len__(self):
+        return self.C.shape[1]
+
+    def __getitem__(self, j):
+        if j < 0:
+            j += len(self)
+        if j not in self._done:
+            x = self.basis.contract(self.C[:, j])
+            self._done[j] = x*(1./np.sqrt(abs(self.chain.overlap(x, x))))
+        return self._done[j]
+
+
+def _exact_apply(chain, W, b):
+    """The MPS W|b> with nothing truncated: the site arrays of the MPO
+    (left, bra, ket, right) and of b contracted site by site, the two
+    links of each bond combined, and read back by mps_from_site_arrays,
+    whose QR sweeps keep the state exactly (a bond is then at most what
+    the sites on either side can hold). The density-matrix applications
+    of the sessions floor at about 1e-8 of the norm of the result, which
+    a variance read from the pairs of these vectors cannot afford."""
+    from ..mps import MPS
+    s = chain._session
+    As = [np.asarray(x) for x in s.mps_site_arrays(b.cpp_handle)]
+    out = []
+    for Wl, A in zip(W, As):
+        a, i, _, c = Wl.shape
+        x, _, y = A.shape
+        T = np.einsum("aijb,xjy->axiby", Wl, A).reshape(a*x, i, c*y)
+        out.append(T)
+    # one QR sweep from the left here, exact, so that each bond is at most
+    # what the sites on its left can hold: v3's mps_from_site_arrays makes
+    # one sweep from the right only, and without this its h_a kept twice
+    # the bonds of "python"'s (64 against 32 on 10 spins at maxm=16),
+    # which made the pairs of them the slow part of the read on v3
+    for k in range(len(out) - 1):
+        a, d, b = out[k].shape
+        Q, R = np.linalg.qr(out[k].reshape(a*d, b))
+        out[k] = Q.reshape(a, d, Q.shape[1])
+        out[k + 1] = np.tensordot(R, out[k + 1], axes=(1, 0))
+    return MPS(chain, cpp_handle=s.mps_from_site_arrays(out))
+
+
+def _sum_sigma(chain, basis, C, e0, Hb):
+    """sigma_j = ||(H - <H>_j)|psi_j>|| for psi_j = sum_a C[a, j] |b_a>
+    (normalized), from the pairs of the vectors h_a = (H - e0)|b_a>,
+    formed exactly (_exact_apply):
+
+        var_j = c^H G2 c/n2 - mu_j^2,  mu_j = Re(c^H X c)/n2,
+
+    G2[a, b] = <h_a|h_b>, X = Hb - e0 S with Hb[a, b] = <b_a|H|b_b> (the
+    matrix the route diagonalized), n2 = c^H S c. Its rounding error is
+    estimated as
+
+        dvar_j = ROUNDOFF [sum_a |c_a|^2 (||h_a|| + |mu_j| ||b_a||)^2
+                 + 2 |mu_j| sum_a |c_a|^2 (||h_a|| + |e0| ||b_a||) ||b_a||]/n2
+                 + 2 sigma_j ROUNDOFF W_H sum_a |c_a| ||b_a||/sqrt(n2),
+
+    the first two terms the pair elements (the variance is a small
+    difference of them, so it loses the digits of the cancellation twice;
+    the second one is X, rounded on the scale of H b_a), the last the
+    rounding of the vectors h_a, W_H the sum of the moduli of the
+    coefficients of H - e0. Returns (sigma, dsigma), dsigma the half width
+    of the range of sigma that var_j +- dvar_j gives."""
+    from .. import multioperator
+    from ..mpssum import ROUNDOFF
+    s = chain._session
+    Hs = chain.hamiltonian - e0*multioperator.identity()
+    terms = Hs.to_terms()
+    WH = float(sum(abs(c) for c, _ in terms))
+    M = s.build_operator(terms)
+    W = [np.asarray(x) for x in _mpo_site_arrays(chain, M)]
+    h = [_exact_apply(chain, W, b).cpp_handle for b in basis.states]
+    N = basis.n
+    S = basis.gram()
+    X = Hb - e0*S
+    G2 = np.zeros((N, N), dtype=complex)
+    for a in range(N):
+        for c in range(a, N):
+            G2[a, c] = s.overlap(h[a], h[c])
+            G2[c, a] = np.conj(G2[a, c])
+    nb = np.sqrt(np.abs(np.real(np.diag(S))))
+    nh = np.sqrt(np.abs(np.real(np.diag(G2))))
+    n2 = np.real(np.einsum("aj,ab,bj->j", C.conj(), S, C))
+    mu = np.real(np.einsum("aj,ab,bj->j", C.conj(), X, C))/n2
+    var = np.real(np.einsum("aj,ab,bj->j", C.conj(), G2, C))/n2 - mu**2
+    sig = np.sqrt(np.maximum(var, 0.))
+    c2 = np.abs(C)**2
+    am = np.abs(mu)[None, :]
+    dvar = ROUNDOFF*np.sum(c2*((nh[:, None] + am*nb[:, None])**2
+                               + 2.*am*(nh + abs(e0)*nb)[:, None]
+                               * nb[:, None]), axis=0)/n2
+    dvar += 2.*sig*ROUNDOFF*WH*np.sum(np.abs(C)*nb[:, None],
+                                      axis=0)/np.sqrt(n2)
+    hi = np.sqrt(np.maximum(var, 0.) + dvar)
+    lo = np.sqrt(np.maximum(var - dvar, 0.))
+    return sig, 0.5*(hi - lo)
+
+
+def _sigma_fallback(e, sig, dsig, ranges=()):
+    """The states whose sigma is not known well enough from the
+    coefficients: dsigma above SIGMA_TOL of sigma, or close enough to an
+    edge of a test that reads it to change its outcome. The tests compare
+    the split |e_m - e_n| of two states, minus or plus sigma_m + sigma_n,
+    with a number: the degeneracy test of lineshape.Lines (minus, against
+    DEG_TOL of the width of the spectrum; it also decides which pairs are
+    lines there), and _line_finals for each range (lo, hi) of ranges (plus
+    against lo, minus against hi)."""
+    from . import lineshape
+    bad = dsig > SIGMA_TOL*sig
+    deg = lineshape.DEG_TOL*max(np.max(e) - np.min(e), 0.) + 1e-15
+    gap = np.abs(e[:, None] - e[None, :])
+    er = sig[:, None] + sig[None, :]
+    der = dsig[:, None] + dsig[None, :]
+    edges = [(-1., deg)]
+    for lo, hi in ranges:
+        edges += [(1., lo), (-1., hi)]
+    near = np.zeros(gap.shape, dtype=bool)
+    for sgn, x in edges:
+        near |= np.abs(gap + sgn*er - x) <= der
+    np.fill_diagonal(near, False)
+    return bad | np.any(near, axis=1)
+
+
+def _sum_spectrum(chain, basis, Cf, e, e0, V, D, Hop, site_weights=None,
+                  route="KRYLOV", reached=None, ranges=()):
+    """ESRSpectrum of the eigenstates sum_a Cf[a, j] |b_a> of a basis
+    (mpssum.MPSBasis), read from the coefficients: normalized by the Gram
+    matrix, V, D and K as C^H O_b C with O_b the matrices of the basis
+    (pair traces for a one-site operator), and sigma from the pairs of
+    (H - e0)|b_a> (_sum_sigma). e are the energies relative to the lowest,
+    e0 the absolute energy of the lowest, Hop the StaticOperator of H whose
+    matrix the basis holds, ranges the (lo, hi) ranges that _line_finals
+    will read sigma against. A state whose sigma is not known
+    well enough from the coefficients (_sigma_fallback) is contracted and
+    its sigma is vev.energy_variance, as the route did for every state;
+    their number is sigma_fallback on the spectrum. No warning is given
+    (the author's pick of 2026-12-02): the switch changes how an error bar
+    is measured and nothing else, and a state converged to rounding always
+    takes it. The states are contracted only when spec.states is read."""
+    from .. import vev
+    w = _weights(chain, site_weights)
+    S = basis.gram()
+    n2 = np.real(np.einsum("aj,ab,bj->j", Cf.conj(), S, Cf))
+    C = Cf/np.sqrt(n2)
+    n = C.shape[1]
+
+    def matrix(op, herm=True):
+        return _H(C) @ basis.matrix(op, hermitian=herm) @ C
+
+    Vm = matrix(V)
+    Dm = matrix(D)
+    Sz, Sp = site_operators(chain)
+    K = np.zeros((n, n))
+    site_matrices = []
+    for k in range(len(w)):
+        if w[k] == 0.: continue
+        z = matrix(Sz[k])
+        p = matrix(Sp[k], herm=False)
+        site_matrices.append((k, z, p))
+        p2 = np.abs(p)**2
+        K += w[k]*(np.abs(z)**2 + 0.5*(p2 + p2.T))
+    sigma, dsig = _sum_sigma(chain, basis, C, e0,
+                             basis.matrix(Hop, hermitian=True))
+    states = _ContractedStates(chain, basis, C)
+    fall = np.flatnonzero(_sigma_fallback(np.asarray(e), sigma, dsig,
+                                          ranges))
+    H = chain.hamiltonian
+    for j in fall:
+        sigma[j] = np.sqrt(max(np.real(vev.energy_variance(
+            chain, H, wf=states[j])), 0.))
+    spec = ESRSpectrum(e, Vm, Dm, K, sigma=sigma, route=route,
+                       reached=reached)
+    spec.states = states
+    spec.site_matrices = site_matrices
+    spec.sigma_fallback = len(fall)
     return spec
 
 
@@ -576,6 +700,7 @@ def mps_krylov_spectrum(chain, V, D, emax, epop, window, kT, nkry, ritz_tol,
     from ..pyitensor import task, backend
     from ..mps import MPS
     from ..multioperatortk.staticoperator import StaticOperator
+    from .. import mpssum
     if chain.itensor_version not in (3, "python"):
         raise NotImplementedError(
             "get_esr_spectrum(mode=\"DMRG\", submode=\"KRYLOV\") runs on "
@@ -671,27 +796,43 @@ def mps_krylov_spectrum(chain, V, D, emax, epop, window, kT, nkry, ritz_tol,
     finals = _drop_copies(chain, low, elow, finals, isline, efin, ritz_tol)
     # one basis: the low states and the final states, which are nearly
     # parallel when two populated states reach the same final state
-    basis = low + finals
-    N = len(basis)
-    pt = _PairTraces(chain, basis)
-    S = np.zeros((N, N), dtype=complex)
-    Hb = np.zeros((N, N), dtype=complex)
+    basis = mpssum.MPSBasis(chain, low + finals)
+    basis.pair_traces()
+    S = basis.gram()
     Hop = StaticOperator(chain.hamiltonian, chain)
-    for (a, c), G in pt.G.items():
-        S[a, c] = np.trace(G[0])
-        Hb[a, c] = Hop.aMb(basis[a], basis[c])
-        S[c, a], Hb[c, a] = np.conj(S[a, c]), np.conj(Hb[a, c])
+    Hb = basis.matrix(Hop, hermitian=True)
     sv, Us = np.linalg.eigh(S)
     ind = sv > OVERLAP_CUT*np.max(sv)
     X = Us[:, ind]/np.sqrt(sv[ind])
     E, C = np.linalg.eigh(X.conj().T @ Hb @ X)
     Cf = X @ C
     sel = np.flatnonzero(E - E[0] <= emax)
-    states = [MPS(chain, cpp_handle=s.sum_mps_weighted(
-        [x.cpp_handle for x in basis], [complex(c) for c in Cf[:, j]]))
-        for j in sel]
-    spec = _states_spectrum(chain, states, E[sel] - E[sel][0], V, D,
-                            site_weights, route="KRYLOV", reached=e[-1])
+    # The eigenstates are read from their coefficients on the basis
+    # (_sum_spectrum): V, D, K and the norms from the pair traces, sigma
+    # from the pairs of (H - E0)|b_a>, and no eigenstate is contracted into
+    # one MPS, which was 40 to 80% of the call on "python" (10 to 14 spins)
+    # and 21 to 37% on v3 (12 and 14 spins). The read is used on every
+    # backend and at every size (the author's pick of 2026-12-02), so that
+    # v3 and "python" take one route and raise in the same cases; where
+    # maxm limits the bond of (H - E0)|b_a> its sigma is the slow part on
+    # v3 (20 spins at maxm=32: the call 24% slower than with the
+    # contraction, docs/development.md 4.12). When the closure guard runs
+    # (_sector_blocked) it needs every final state as an MPS and its
+    # matrix elements between the contracted states, so the states are
+    # contracted and read as before.
+    w = _weights(chain, site_weights)
+    Sp = site_operators(chain)[1]
+    if _sector_blocked(chain, [Sp[k] for k in range(len(w)) if w[k] != 0.]):
+        states = [basis.contract(Cf[:, j]) for j in sel]
+        spec = _states_spectrum(chain, states, E[sel] - E[sel][0], V, D,
+                                site_weights, route="KRYLOV",
+                                reached=e[-1])
+    else:
+        spec = _sum_spectrum(chain, basis, Cf[:, sel], E[sel] - E[sel][0],
+                             E[sel][0], V, D, Hop, site_weights,
+                             route="KRYLOV",
+                             reached=e[-1],
+                             ranges=(window, window if read is None else read))
     # The energy error sigma counts for the states below the window and the
     # final states of the lines that are read (read: the window and
     # lineshape.READ_MARGIN half widths around it, reached give or take the
