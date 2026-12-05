@@ -127,7 +127,7 @@ $$H_\lambda=H+\lambda\big(A-A_0-d\big)^2,$$
 
 increasing $\lambda$ until the constraint holds, and returns
 $\Delta(d)=E_0(A_0+d)-E_0(A_0)$. Since $A$ has integer eigenvalues,
-$\lambda$ larger than twice the energy scale of $H$ is always enough; past
+$\lambda$ larger than twice the energy scale of $H$ is always enough. Past
 that the method raises.
 
 ```python

@@ -125,6 +125,41 @@ def test_charge_gap_in_an_nf_sz_sector_takes_both_spins(b, monkeypatch):
     assert calls[0] <= 4
 
 
+def _interleaved(b, n=3, sector=None):
+    fc = _on(fermionchain.Spinful_Fermionic_Chain(n), b)
+    h = 0
+    for i in range(n - 1):
+        h = h + fc.Cdagup[i] * fc.Cup[i + 1] + fc.Cdagdn[i] * fc.Cdn[i + 1]
+    h = h + h.get_dagger()
+    for i in range(n):
+        h = h + 1.5 * fc.Nup[i] * fc.Ndn[i] - 0.6 * (fc.Nup[i] + fc.Ndn[i])
+        h = h + 0.1 * i * fc.Nup[i]
+    fc.set_hamiltonian(h)
+    if sector:
+        fc.set_conserved_sector(**sector)
+    return fc
+
+
+@pytest.mark.parametrize("b,sector", [("ED", dict(Nf=3, Sz=1)),
+                                      ("python", dict(Nf=3)),
+                                      (V3.values[0], dict(Nf=3))],
+                         ids=["ED-Nf-Sz", "python-Nf", "3-Nf"])
+def test_charge_gap_on_the_interleaved_spinful_chain(b, sector, monkeypatch):
+    """2n spinless modes, Sz only on ED: the shifted sector, against ED."""
+    if b == 3 and not cppext.available(3):
+        pytest.skip("requires the compiled mpscpp3 (ITensor v3) extension")
+    e0 = _interleaved("ED", sector=sector).gs_energy()
+    if "Sz" in sector:
+        e1 = min(_interleaved("ED", sector=dict(Nf=4, Sz=s)).gs_energy()
+                 for s in (0, 2))
+    else:
+        e1 = _interleaved("ED", sector=dict(Nf=4)).gs_energy()
+    fc = _interleaved(b, sector=sector)
+    calls = _count_solves(monkeypatch, fermionchain.Fermionic_Chain)
+    assert _quiet(fc.get_charge_gap) == pytest.approx(e1 - e0, abs=1e-6)
+    assert calls[0] <= 4
+
+
 @pytest.mark.parametrize("b", BACKENDS)
 def test_charge_gap_refuses_a_filled_chain(b, monkeypatch):
     fc = _spinless(b, n=5, mu=5.0)
