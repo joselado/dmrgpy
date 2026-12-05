@@ -1046,6 +1046,16 @@ def randomMPS(sites, m, rng=None):
 
     mps = MPS(tensors)
     mps.center = 1
-    mps.position(n)  # lossless left-to-right sweep: exact canonicalization
+    # Lossless left-to-right sweep: exact canonicalization. The center is
+    # brought back to unit norm after every step, which leaves the state
+    # unchanged up to a scalar; without it the norm grows by about
+    # sqrt(d*m) per site and overflows the double range near 300 sites at
+    # m=128 (docs/audit_2026_11_15_hole_hunt.md, finding 4).
+    for b in range(1, n):
+        mps._shift_right(b)
+        mps.center = b + 1
+        T = mps.A(b + 1)
+        nrm = float(bk.to_host(bk.xp().linalg.norm(T.array)))
+        mps.set_A(b + 1, T * (1.0 / nrm))
     mps.normalize()
     return mps

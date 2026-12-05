@@ -577,7 +577,14 @@ existing `tests/test_nh_dmrg.py` models.
 
 ### 4. `"python"`'s random start MPS overflows at maxm=128 from about 300 sites, and the solve raises `LinAlgError('SVD did not converge')` before its first sweep
 
-`bug` &middot; severity **LOW** &middot; OPEN &middot; found by the benchmark
+`bug` &middot; severity **LOW** &middot; FIXED &middot; found by the benchmark
+
+**Status**: FIXED on 2026-12-06. `randomMPS` brings the center back to unit
+norm after every step of its canonicalizing sweep. The state is the same
+(the tensors of a 20-site draw agree with the old code), so no number moves.
+At 448 sites and maxm=128 the start is finite and normalized in 13 s.
+Pinned by `tests/test_audit_2026_11_15_randommps.py`, which fails on the old
+code at 330 sites.
 
 **Where**: `src/dmrgpy/pyitensor/mpsalgebra.py::randomMPS` (lines
 1032-1050), which every `"python"` solve without a sector starts from
