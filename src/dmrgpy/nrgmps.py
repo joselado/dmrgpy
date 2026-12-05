@@ -95,9 +95,10 @@ def head_state(fc, Nf=None, Sz=None):
     the smallest |2S^z|, which holds a member of the ground multiplet at
     B = 0. Sz="auto" solves every 2S^z from -(ns+1) to ns+1 of the parity
     of Nf and keeps the lowest (the default when the spins are in a
-    field, fc.B_imp != 0). On itensor_version=3 the solve starts from the
-    warm solve of ysr._seed_impurity_charge, since no term moves charge
-    onto a spin site; every solved state is checked to hold one electron
+    field, fc.B_imp != 0). The solve starts from the warm solve of
+    ysr._seed_impurity_charge, on both backends, since no term moves
+    charge onto a spin site and a sector solve keeps the site charges of
+    its start; every solved state is checked to hold one electron
     on every charge-frozen spin site (fc.penalized when the chain has an
     Anderson level, else all of them).
 
@@ -143,10 +144,12 @@ def head_state(fc, Nf=None, Sz=None):
                          % (Nf, Sz))
     c = copy.deepcopy(fc)
     c.set_conserved_sector(Nf=int(Nf), Sz=int(Sz))
-    if c.itensor_version == 3 or getattr(c, "anderson", None):
-        # with a level the sectors Nf = n0 +- 1 are solved too, whose
-        # start can leave a frozen spin empty on "python" as well
-        ysr._seed_impurity_charge(c, ns)
+    # On "python" too: its in-sector start is a sum of product states that
+    # permute one set of site states, which can hold no state with one
+    # electron on each of several spins, and the solve then stops at
+    # _check_impurity_charge with a spin site empty or doubly occupied (a
+    # head of 3 spins on 4 Wilson sites at 2Sz = 1, maxm 64, 20 sweeps).
+    ysr._seed_impurity_charge(c, ns)
     e0 = float(np.real(c.gs_energy()))
     ysr._check_impurity_charge(c, getattr(c, "penalized", ns), "DMRG")
     c.promote_to_dense()

@@ -3055,3 +3055,12 @@ values of different charge blocks and the truncation cuts through them.
 The sweeps, the penalty and the result of every other backend are
 unchanged. The cost is one pass over the bonds, 0.03 s on a 40-site
 chain at `maxm=64` against 9 s for the solve.
+
+`nrgmps.head_state` now starts the `"python"` solve from the seed of
+`ysr._seed_impurity_charge`, as v3 always did. A `"python"` head of three
+spins on four Wilson sites raised "the solved state has weight 1.000e+00
+outside one electron per penalized spin site": none of the 48 product
+states of its in-sector start has one electron on each spin, and no term
+of H changes the charge of a spin site. The heads of one spin, which
+passed without the seed, now start from it too, so their energies and
+spectra move within the convergence of the solve.
