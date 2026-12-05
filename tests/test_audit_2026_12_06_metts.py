@@ -148,3 +148,35 @@ def test_a_basis_that_mixes_passes_the_guard(v, chain, basis):
     sc, h = chain(v)
     _check_basis(sc, basis)
     _check_basis(sc, basis, caller="metts_dynamical_correlator")
+
+
+# On a chain with no fermion sites the guard decides a conserved charge
+# exactly, with no random witness state: the witness applied H Q to an MPS
+# and was killed at 6 GB on 100 spins 1 on "python".
+
+def _no_witness(sc):
+    def refuse():
+        raise RuntimeError("the guard drew a random witness state")
+    sc.random_state = refuse
+
+
+def spin1_hidden_heisenberg(v, n=4):
+    """The Heisenberg chain plus 0.3 Sx_0 (S_1.S_1 - 2), which is zero on
+    spin 1, written as one term on sites 0,1 and one on site 0. It
+    conserves Sztot, which only a sum over both supports shows."""
+    sc = spinchain.Spin_Chain(["S=1"]*n, itensor_version=v, **KW)
+    s2 = sc.Sx[1]*sc.Sx[1] + sc.Sy[1]*sc.Sy[1] + sc.Sz[1]*sc.Sz[1]
+    h = heis(sc, n) + 0.3*sc.Sx[0]*s2 - 0.6*sc.Sx[0]
+    sc.set_hamiltonian(h)
+    return sc, h
+
+
+@pytest.mark.parametrize("v", BACKENDS)
+def test_the_guard_needs_no_witness_state(v):
+    sc, h = spin1_xfield(v)
+    _no_witness(sc)
+    _check_basis(sc, ("Sz",)) # Sztot not conserved, and no Z_m either
+    sc, h = spin1_hidden_heisenberg(v)
+    _no_witness(sc)
+    with pytest.raises(ValueError, match="conserves the charge Sz"):
+        _check_basis(sc, ("Sz",))

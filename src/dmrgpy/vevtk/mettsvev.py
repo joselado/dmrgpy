@@ -169,45 +169,91 @@ def _integer_labels(q):
     return [(V, np.rint((l - l[0])/u).astype(int)) for l, V in eig]
 
 
-def _shift_gcd(groups, labels):
-    """The gcd m of every change of the label sum sum_k n_k that a group
-    of terms of H makes, decided on the sum of the group in the product
-    eigenbasis, so that changes which cancel between terms (S+^3 written
-    with Sx and Sy) are not counted. m = 0 means H conserves the label
-    sum, m >= 2 that it conserves exp(2 pi i sum_k n_k/m), and m = 1
-    that it conserves no such symmetry. A group on a support larger than
-    _DENSE_SUPPORT is read term by term, which can only add changes, so
-    m may then come out a divisor of the true one and never a wrong
-    multiple: a refusal stays backed by a symmetry H has."""
+def _traceless_pieces(G, dims):
+    """{T: G_T}: the unique split G = sum_T G_T (x) Id on the rest of the
+    support, with G_T on the positions T and traceless on each of them.
+    A piece that is the identity on a site of a term's support belongs to
+    the smaller support, where it can cancel against other terms."""
+    from itertools import product
+    k = len(dims)
+    G = G.reshape(dims + dims)
+    out = {}
+    for keep in product((True, False), repeat=k):
+        X, d_now = G, list(dims)
+        for j in reversed(range(k)): # trace out the dropped positions
+            if keep[j]: continue
+            X = np.trace(X, axis1=j, axis2=j+len(d_now))/d_now[j]
+            del d_now[j]
+        kk = len(d_now)
+        for a in range(kk): # make the kept positions traceless
+            tr = np.trace(X, axis1=a, axis2=a+kk)/d_now[a]
+            X = X - np.expand_dims(np.expand_dims(tr, a), a+kk) * \
+                np.eye(d_now[a]).reshape([d_now[a] if i in (a, a+kk) else 1
+                                          for i in range(2*kk)])
+        T = tuple(j for j in range(k) if keep[j])
+        if T: out[T] = X.reshape(int(np.prod(d_now)), int(np.prod(d_now)))
+    return out
+
+
+def _split_by_support(groups):
+    """(pieces, large): H as {sites: X}, its pieces traceless on each
+    site of their support summed over every term (_traceless_pieces), and
+    the groups on a support larger than _DENSE_SUPPORT, kept as terms"""
+    pieces, large = {}, {}
+    for sites, terms in groups.items():
+        dims = [len(A) for A in terms[0][1]]
+        if np.prod(dims) > _DENSE_SUPPORT:
+            large[sites] = terms
+            continue
+        G = 0.
+        for c, mats in terms:
+            T = np.ones((1, 1), dtype=complex)
+            for A in mats: T = np.kron(T, A)
+            G = G + c*T
+        for T, X in _traceless_pieces(G, dims).items():
+            key = tuple(sites[j] for j in T)
+            pieces[key] = pieces.get(key, 0.) + X
+    return pieces, large
+
+
+def _shift_gcd(pieces, large, labels):
+    """(m, exact): m is the gcd of every change of the label sum
+    sum_k n_k that H makes. m = 0 means H conserves the label sum, m >= 2
+    that it conserves exp(2 pi i sum_k n_k/m), and m = 1 that it
+    conserves no such symmetry. The changes are read on the pieces of
+    _split_by_support, summed over every term, so that changes which
+    cancel between terms (S+^3 written with Sx and Sy, or a term that is
+    the identity on one of its sites) are not counted; that split is
+    unique, so the answer is exact. A group on a support larger than
+    _DENSE_SUPPORT is read term by term instead, which can only add
+    changes, so m may then come out a divisor of the true one, never a
+    wrong multiple, and exact is False. Either way a Z_m refusal is
+    backed by a symmetry H has."""
     from math import gcd
     m = 0
-    for sites, terms in groups.items():
+    for sites, terms in large.items():
         rot = [labels[k][0] for k in sites]
         lab = [labels[k][1] for k in sites]
-        if np.prod([len(n) for n in lab]) <= _DENSE_SUPPORT:
-            G, L = 0., np.zeros(1, dtype=int)
-            for n in lab: L = np.add.outer(L, n).ravel()
-            scale = 0.
-            for c, mats in terms:
-                T = np.ones((1, 1), dtype=complex)
-                for V, A in zip(rot, mats): T = np.kron(T, V.conj().T @ A @ V)
-                G = G + c*T
-                scale += abs(c)*np.prod([np.linalg.norm(A) for A in mats])
-            a, b = np.nonzero(np.abs(G) > 1e-10*scale)
-            for d in np.unique(np.abs(L[a] - L[b])): m = gcd(m, int(d))
-        else:
-            for c, mats in terms:
-                shifts = []
-                for V, n, A in zip(rot, lab, mats):
-                    a, b = np.nonzero(np.abs(V.conj().T @ A @ V)
-                                      > 1e-10*np.linalg.norm(A))
-                    shifts.append(np.unique(n[a] - n[b]))
-                if any(len(s) == 0 for s in shifts): continue
-                m = gcd(m, abs(int(sum(s[0] for s in shifts))))
-                for s in shifts:
-                    for d in s: m = gcd(m, abs(int(d - s[0])))
-        if m == 1: return 1
-    return m
+        for c, mats in terms:
+            shifts = []
+            for V, n, A in zip(rot, lab, mats):
+                a, b = np.nonzero(np.abs(V.conj().T @ A @ V)
+                                  > 1e-10*np.linalg.norm(A))
+                shifts.append(np.unique(n[a] - n[b]))
+            if any(len(s) == 0 for s in shifts): continue
+            m = gcd(m, abs(int(sum(s[0] for s in shifts))))
+            for s in shifts:
+                for d in s: m = gcd(m, abs(int(d - s[0])))
+    scale = max([np.linalg.norm(X) for X in pieces.values()] + [0.])
+    for sites, X in pieces.items():
+        if m == 1: break
+        V, L = np.ones((1, 1)), np.zeros(1, dtype=int)
+        for k in sites:
+            V = np.kron(V, labels[k][0])
+            L = np.add.outer(L, labels[k][1]).ravel()
+        a, b = np.nonzero(np.abs(V.conj().T @ X @ V) > 1e-10*scale)
+        for d in np.unique(np.abs(L[a] - L[b])): m = gcd(m, int(d))
+    return m, not large
 
 
 def _primes_up_to(n):
@@ -307,17 +353,36 @@ def _check_basis(MB, basis_ops, caller="metts_vev"):
                         sum(obj2MO([[name, i]]) for i in range(MB.ns)),
                         mats[name], name))
     fermions = any("Nf" in t.qn_names() for t in types)
-    groups = None if fermions else _local_groups(H, types)
-    zm = [] # (label, q, name, labels, m) with m >= 2 or m = 0
+    def zp(labels, p): # exp(2 pi i n_k/p) on each site, table convention
+        return [(V @ np.diag(np.exp(2j*np.pi*n/p)) @ V.conj().T).T
+                for V, n in labels]
+    # the charges whose U(1) or Z_p could freeze this basis; a Z_p with p
+    # above the label span has distinct phases, so it freezes the basis
+    # exactly when q does. The default basis stops here.
+    exact = {}
+    for label, Q, q, name in charges:
+        if q is None or _is_scalar(q) or fermions: continue
+        labels = _integer_labels(q)
+        if labels is None: continue
+        span = max(int(n.max()) for V, n in labels)
+        if frozen_by(q) or any(frozen_by(zp(labels, p))
+                               for p in _primes_up_to(span)):
+            exact[label] = (labels, span)
+    split = None
+    if exact:
+        groups = _local_groups(H, types)
+        if groups is not None: split = _split_by_support(groups)
+    zm = [] # (label, q, name, labels, m, span) with m >= 2 or m = 0
     wf = None # the random witness, drawn only when a charge needs it
     for label, Q, q, name in charges:
         if q is None or _is_scalar(q): continue
-        labels = None if groups is None else _integer_labels(q)
-        if labels is not None: # exact, and no MPO to apply
-            m = _shift_gcd(groups, labels)
+        if label in exact and split is not None:
+            labels, span = exact[label]
+            m, proven = _shift_gcd(*split, labels)
             if m == 0 and frozen_by(q): _refuse_charge(caller, label)
-            if m != 1: zm.append((label, q, name, labels, m))
-            continue
+            if m != 1: zm.append((label, q, name, labels, m, span))
+            if proven: continue # else the witness below may still find
+                                # a U(1) the term-by-term count missed
         if not frozen_by(q): continue
         C = H*Q - Q*H
         if not C.is_zero(): # not proven by the canonical form
@@ -332,13 +397,10 @@ def _check_basis(MB, basis_ops, caller="metts_vev"):
         _check_fermion_parity(H, types, frozen_by, caller)
         return
     bosons = any("Nb" in t.qn_names() for t in types)
-    for label, q, name, labels, m in zm:
-        if m == 0: primes = _primes_up_to(max(int(n.max()) for V, n in labels))
-        else: primes = _prime_factors(m)
+    for label, q, name, labels, m, span in zm:
+        primes = _primes_up_to(span) if m == 0 else _prime_factors(m)
         for p in primes:
-            pk = [(V @ np.diag(np.exp(2j*np.pi*n/p)) @ V.conj().T).T
-                  for V, n in labels]
-            if not frozen_by(pk): continue
+            if not frozen_by(zp(labels, p)): continue
             if p == 2 and name is not None and all(
                     np.linalg.norm(4.*M @ M - np.eye(len(M)))
                     <= _MATRIX_TOL*len(M) for M in q):
