@@ -417,9 +417,8 @@ def test_a_python_sector_solve_keeps_the_deep_wilson_hoppings():
     by mps_sum. Cut at a relative 1e-14, that sum lost the deep Wilson
     hoppings next to the penalty's constant lambda*q^2 (about 1.3e4 on 20
     Wilson sites): <H + P> on the solved state was 2.4e-4 above
-    <H> + <P>. Chain._penalized_cutoff lowers the cutoff by the per-bond
-    factor of H and by (cmax/scale)^2; what is left, 5.6e-7, is the same
-    with no cutoff at all, the rounding of the sum next to that constant."""
+    <H> + <P>. Since 2026-12-06 the sum is the direct sum with no SVD
+    sweep at all, so it is exact."""
     from dmrgpy.pyitensor.mpsalgebra import inner
     J = 0.3*ysr.lambda_factor(4.0)
     n = 20
@@ -431,7 +430,7 @@ def test_a_python_sector_solve_keeps_the_deep_wilson_hoppings():
     s = fc._session
     psi = s.wf0
     E = lambda m: complex(inner(psi, m, psi)).real
-    assert abs(E(s._solve_H()) - E(s.H) - E(s._penalty_mpo())) < 1e-5
+    assert abs(E(s._solve_H()) - E(s.H) - E(s._penalty_mpo())) < 1e-9
 
 
 def test_bond_cutoff_factor_reads_the_weakest_bond():
