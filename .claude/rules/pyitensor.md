@@ -60,3 +60,23 @@ symmetry at its first local solve stays there (two equivalent spins,
 MPS start is enough, and do NOT widen it to more sweeps, warm starts or
 the global random stream without reading finding 11's Status
 (`test_audit_2026_10_23_leads.py`).
+
+## A real Hamiltonian runs in float64
+
+Since 2026-12-06 a ground-state solve (`Chain.gs_energy`), the excited
+states, the band-edge bound (`_maximum_energy`) and the KPM recursion of
+a real H from a real state run inside `backend.real_arithmetic()`, where
+`backend.asarray` keeps a real array float64 instead of making it
+complex. It is about twice as fast (100-site Heisenberg chain at
+maxm=128: 171 s to 59 s). The operator is taken real by `chain._real_mpo`,
+which REFUSES a bond whose real span is smaller than its dimension rather
+than cutting it (`task.real_mpo` cuts), so no weak channel is lost; the
+state is made complex128 again before it leaves the solve, so nothing
+downstream ever sees a float64 array. Two rules keep it safe: only turn
+real arithmetic on where every input of the sweep is real, and allocate a
+store that may receive their values with `backend.zeros_for(shape,
+arrays)`, never with a dtype taken from one input, since NumPy drops the
+imaginary part of a complex value written into a real array. A sector
+solve stays complex (its start, `sector.sector_mps`, has complex
+coefficients). `pyitensor.chain.REAL_ARITHMETIC = False` turns it off
+(`tests/test_python_real_arithmetic.py`).

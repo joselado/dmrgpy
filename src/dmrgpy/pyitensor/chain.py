@@ -24,6 +24,7 @@ from .mpsalgebra import applyMPO, inner, nmultMPO, BatchedBras
 from .mpsalgebra import sum as mps_sum
 from .mpsalgebra import randomMPS, traceC, mpo_dagger, mpo_is_hermitian
 from .mpsalgebra import _fresh_link_copy, sum_many
+from .mpsalgebra import real_copy, complex_copy_inplace
 from .metts import metts_thermal_average as _metts_thermal_average
 from .metts import metts_dynamical_correlator as _metts_dynamical_correlator
 from . import sector as sectortk
@@ -44,6 +45,89 @@ from .tensor import ITensor, commonIndex, contract_many, dag, delta, noPrime, pr
 from . import backend as _bk
 
 _BUILD_CUTOFF = 1e-14  # mo_terms.h's build_mpo() never exposes a cutoff knob at all
+
+# A ground-state solve of a real Hamiltonian from a real start runs in
+# float64 (backend.real_arithmetic): about twice as fast as complex128, with
+# the same energy to rounding. False keeps every solve complex.
+REAL_ARITHMETIC = True
+# Rank tolerance of the real gauge of an MPO (_real_mpo): a bond whose real
+# span is smaller than its dimension at this tolerance is not taken, and the
+# solve stays complex, so no weak channel is ever cut to get a real MPO.
+_REAL_MPO_TOL = 1e-13
+
+
+def _real_mpo(H):
+    """H as an MPO with float64 site arrays, when H is a real operator;
+    None otherwise. The "python" AutoMPO writes S_y S_y with imaginary site
+    tensors, so the MPO of a real H is complex entry by entry: bond by bond
+    from the left, the left block is written in a real orthonormal basis of
+    the span of its real and imaginary parts (task.real_mpo), which has the
+    bond dimension of the block exactly when the operator is real. Unlike
+    task.real_mpo this refuses a bond whose real span is smaller, rather
+    than cutting it, so the operator is the same to rounding. Must be
+    called inside backend.real_arithmetic()."""
+    from .index import Index
+    from .mpscontainer import MPO
+    n = H.length()
+    host = []
+    for i in range(1, n + 1):
+        W = H.A(i)
+        sout = next(ind for ind in W.inds if ind.hastags("Site") and ind.plev == 1)
+        sin = next(ind for ind in W.inds if ind.hastags("Site") and ind.plev == 0)
+        left = commonIndex(H.A(i - 1), W) if i > 1 else None
+        right = commonIndex(W, H.A(i + 1)) if i < n else None
+        order = [ind for ind in (left, sout, sin, right) if ind is not None]
+        arr = np.asarray(_bk.to_host(W.transpose_to(order)))
+        if left is None:
+            arr = arr.reshape((1,) + arr.shape)
+        if right is None:
+            arr = arr.reshape(arr.shape + (1,))
+        host.append((arr, sout, sin))
+    G = np.ones((1, 1))
+    out = []
+    for l, (W, sout, sin) in enumerate(host):
+        X = np.tensordot(G, W, axes=(1, 0))
+        a, d1, d2, b = X.shape
+        if l == n - 1:
+            scale = float(np.max(np.abs(X)))
+            if np.iscomplexobj(X) and float(np.max(np.abs(X.imag))) > \
+                    _REAL_MPO_TOL * max(scale, 1e-300):
+                return None
+            out.append(np.ascontiguousarray(X.real))
+            break
+        M = X.reshape(a * d1 * d2, b)
+        if not np.iscomplexobj(M) or not np.any(M.imag):
+            # already real: keep the bond as it is
+            out.append(np.ascontiguousarray(np.real(X)))
+            G = np.eye(b)
+            continue
+        U, S, _ = np.linalg.svd(np.concatenate([M.real, M.imag], axis=1),
+                                full_matrices=False)
+        r = int(np.sum(S > _REAL_MPO_TOL * S[0])) if S[0] > 0 else 0
+        if r != b:
+            return None
+        Q = U[:, :r]
+        G = Q.T @ M
+        out.append(np.ascontiguousarray(Q.reshape(a, d1, d2, r)))
+    links = [Index(out[i].shape[3], tags="Link,l={}".format(i + 1))
+             for i in range(n - 1)]
+    tensors = []
+    for i, (arr, (_, sout, sin)) in enumerate(zip(out, host), start=1):
+        inds = []
+        if i > 1:
+            inds.append(links[i - 2])
+        else:
+            arr = arr[0]
+        inds += [sout, sin]
+        if i < n:
+            inds.append(links[i - 1])
+        else:
+            arr = arr[..., 0]
+        tensors.append(ITensor(tuple(inds), _bk.xp().asarray(
+            np.ascontiguousarray(arr))))
+    mpo = MPO(tensors)
+    mpo.center = None
+    return mpo
 # Krylov steps per local solve of the reduced-effort upper band edge
 # (_maximum_energy), in place of dmrg()'s floor of 200.
 _BOUND_NITER = 20
@@ -715,32 +799,30 @@ class Chain:
         # gs_sweep_record() and groundstate.check_gs_convergence
         record = []
         self._gs_record = record
+        # A real H solved from a real start runs in float64 (REAL_ARITHMETIC,
+        # backend.real_arithmetic): a fresh start is drawn real, a warm one
+        # is taken when its imaginary parts are exactly zero, and the state
+        # is made complex again afterwards for the rest of the engine. In a
+        # sector the start is complex (sector.sector_mps), so it stays
+        # complex.
+        Hs = self._solve_H()
+        Hr = (self._real_operator(Hs) if REAL_ARITHMETIC and not self.sector
+              else None)
         if fresh:
-            self.wf0 = self._default_mps(sweeps.at(0)[0])
+            with _bk.real_arithmetic(Hr is not None):
+                self.wf0 = self._default_mps(sweeps.at(0)[0],
+                                             real=Hr is not None)
         self._check_wf_sites(self.wf0, "gs_energy")
-        # noise only on a fresh start: a warm start is a state the caller
-        # chose, and noise would move it inside a degenerate level
-        if self.dmrg_method == "CBE":
-            # one-site route: no padded bonds, which a QR would complete
-            # into live directions and which leave no room to expand
-            # (see _strip_bond_padding)
-            self.wf0 = _strip_bond_padding(self.wf0)
-            with _bk.pad_bonds_suspended():
-                energy = _dmrg_cbe(self.wf0, self._solve_H(), sweeps,
-                                   delta=self.cbe_delta,
-                                   quiet=not self.verbose, noisy_start=fresh,
-                                   penalty=self._penalty_mpo() if self.sector else None,
-                                   record=record)
-        else:
-            # in a sector the penalty goes along, so that the local solves
-            # stop relative to the scale of H and not of the penalty (see
-            # dmrg.dmrg); outside a sector nothing changes. The same holds
-            # for the CBE route above, gs_energy_generalized and
-            # excited_states.
-            energy = dmrg(self.wf0, self._solve_H(), sweeps,
-                          quiet=not self.verbose, noisy_start=fresh,
-                          penalty=self._penalty_mpo() if self.sector else None,
-                          record=record)
+        real = False
+        if Hr is not None:
+            with _bk.real_arithmetic():
+                psi_r = real_copy(self.wf0)
+            if psi_r is not None:
+                self.wf0, Hs, real = psi_r, Hr, True
+        with _bk.real_arithmetic(real):
+            energy = self._gs_sweeps(Hs, sweeps, fresh, record)
+        if real:
+            complex_copy_inplace(self.wf0)
         if self.sector:
             # The solve minimized H + the charge penalty; report <H>, which
             # is the sector's own energy (the penalty is identically zero
@@ -752,6 +834,33 @@ class Chain:
             energy = inner(psi, self.H, psi).real
         self._wf0_energy = energy
         return energy
+
+    def _gs_sweeps(self, Hs, sweeps, fresh, record):
+        """The sweeps of gs_energy on the solve operator Hs (H, or H plus
+        the charge penalty in a sector), on self.wf0 in place."""
+        # noise only on a fresh start: a warm start is a state the caller
+        # chose, and noise would move it inside a degenerate level
+        if self.dmrg_method == "CBE":
+            # one-site route: no padded bonds, which a QR would complete
+            # into live directions and which leave no room to expand
+            # (see _strip_bond_padding)
+            self.wf0 = _strip_bond_padding(self.wf0)
+            with _bk.pad_bonds_suspended():
+                return _dmrg_cbe(self.wf0, Hs, sweeps,
+                                 delta=self.cbe_delta,
+                                 quiet=not self.verbose, noisy_start=fresh,
+                                 penalty=self._penalty_mpo() if self.sector else None,
+                                 record=record)
+        else:
+            # in a sector the penalty goes along, so that the local solves
+            # stop relative to the scale of H and not of the penalty (see
+            # dmrg.dmrg); outside a sector nothing changes. The same holds
+            # for the CBE route above, gs_energy_generalized and
+            # excited_states.
+            return dmrg(self.wf0, Hs, sweeps,
+                        quiet=not self.verbose, noisy_start=fresh,
+                        penalty=self._penalty_mpo() if self.sector else None,
+                        record=record)
 
     def gs_sweep_record(self):
         """The sweep record of the solve that produced the state held, one
@@ -825,14 +934,27 @@ class Chain:
         psi0.normalize()
         wfs = [psi0]
         weight = self._bandwidth() * scale_lagrange
-        for _ in range(1, n):
-            psi1 = self._default_mps()
-            dmrg_excited(psi1, self._solve_H(), wfs, weight, sweeps,
-                          quiet=not self.verbose,
-                          penalty=self._penalty_mpo() if self.sector else None)
-            psi1.normalize()
-            self._check_in_sector(psi1, "excited_states")
-            wfs.append(psi1)
+        # float64 when H and the ground state are real, as in gs_energy
+        Hs = self._solve_H()
+        Hr = (self._real_operator(Hs) if REAL_ARITHMETIC and not self.sector
+              else None)
+        real = False
+        if Hr is not None:
+            with _bk.real_arithmetic():
+                psi_r = real_copy(psi0)
+            if psi_r is not None:
+                wfs, Hs, real = [psi_r], Hr, True
+        with _bk.real_arithmetic(real):
+            for _ in range(1, n):
+                psi1 = self._default_mps(real=real)
+                dmrg_excited(psi1, Hs, wfs, weight, sweeps,
+                              quiet=not self.verbose,
+                              penalty=self._penalty_mpo() if self.sector else None)
+                psi1.normalize()
+                self._check_in_sector(psi1, "excited_states")
+                wfs.append(psi1)
+        if real:
+            wfs = [complex_copy_inplace(w) for w in wfs]
         if do_gram_schmidt:
             wfs = self._gram_schmidt(wfs)
         energies, fluctuations, wavefunctions = [], [], []
@@ -2406,9 +2528,22 @@ class Chain:
         n = polynomials_for_broadening(1.0/scale,delta,n_scale=kpm_n_scale)
         m1 = self._mpo(terms_i)
         m2 = self._mpo(terms_j)
-        psi1 = self._apply_mpo_with(m1, self.wf0, kpm_cutoff, kpmmaxm)
-        psi2 = self._apply_mpo_with(m2, self.wf0, kpm_cutoff, kpmmaxm)
-        moments = self._kpm_moments(scaled_H, psi1, psi2, n, kpmmaxm, kpm_cutoff, kpm_accelerate)
+        wf = self.wf0
+        # float64 when H, both operators and the state are real, as in
+        # gs_energy; the moments come back as Python complex either way
+        real = False
+        if REAL_ARITHMETIC and not self.sector:
+            with _bk.real_arithmetic():
+                parts = [_real_mpo(scaled_H), _real_mpo(m1), _real_mpo(m2),
+                         real_copy(self.wf0)]
+            if all(p is not None for p in parts):
+                scaled_H, m1, m2, wf = parts
+                real = True
+        with _bk.real_arithmetic(real):
+            psi1 = self._apply_mpo_with(m1, wf, kpm_cutoff, kpmmaxm)
+            psi2 = self._apply_mpo_with(m2, wf, kpm_cutoff, kpmmaxm)
+            moments = self._kpm_moments(scaled_H, psi1, psi2, n, kpmmaxm,
+                                        kpm_cutoff, kpm_accelerate)
         return moments, emin, emax, scale, n
 
     def general_kpm(self, terms_x, wfa, wfb, kpmmaxm, kpm_accelerate, num_polynomials, kpm_cutoff):
@@ -2531,7 +2666,7 @@ class Chain:
 
     # -- private helpers, mirroring chain_session.h's own private section --
 
-    def _default_mps(self, maxm=None):
+    def _default_mps(self, maxm=None, real=False):
         """Random starting MPS. maxm defaults to self.maxm; gs_energy()
         passes the ramp's first sweep dimension instead (see
         _make_sweeps_ramped()).
@@ -2549,7 +2684,19 @@ class Chain:
             return sectortk.sector_mps(self.sites, self.sector,
                                         max(1, int(maxm)),
                                         seed=self._sector_draws)
-        return randomMPS(self.sites, max(1, int(maxm)))
+        return randomMPS(self.sites, max(1, int(maxm)), real=real)
+
+    def _real_operator(self, M):
+        """_real_mpo of M, cached on the identity of M (the solve operator
+        is rebuilt whenever H or the sector changes, so a new object means
+        a new operator). None when M is not real."""
+        c = getattr(self, "_real_op_cache", None)
+        if c is not None and c[0] is M:
+            return c[1]
+        with _bk.real_arithmetic():
+            R = _real_mpo(M)
+        self._real_op_cache = (M, R)
+        return R
 
     def _apply_mpo(self, K, x, x0=None, method=None):
         # method=None takes mpsalgebra.APPLY_METHOD (the density-matrix
@@ -2668,12 +2815,21 @@ class Chain:
             # per local solve, making this bound cost 5 to 9 full
             # ground-state solves on 24 sites, while 20 steps give Emax to
             # 1e-10 at the cost of about one (2026-09-24c audit, finding 10).
-            psi = self._default_mps()
             sweeps = self._make_sweeps(ns=min(self.nsweeps, 5),
                                        maxdim=min(self.maxm, 20))
             neg_H = self._penalized(self.H * (-1.0))
-            self._bandwidth_max = -dmrg(psi, neg_H, sweeps, quiet=not self.verbose,
-                                        niter_floor=_BOUND_NITER)
+            # float64 for a real H, as in gs_energy
+            real = False
+            if REAL_ARITHMETIC and not self.sector:
+                with _bk.real_arithmetic():
+                    neg_Hr = _real_mpo(neg_H)
+                if neg_Hr is not None:
+                    neg_H, real = neg_Hr, True
+            with _bk.real_arithmetic(real):
+                psi = self._default_mps(real=real)
+                self._bandwidth_max = -dmrg(psi, neg_H, sweeps,
+                                            quiet=not self.verbose,
+                                            niter_floor=_BOUND_NITER)
         return self._bandwidth_max
 
     def _bandwidth(self):

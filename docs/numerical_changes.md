@@ -2970,3 +2970,53 @@ state, as the NH-DMRG warning does. The certificate is
   when its solve is not converged. `tests/test_ysr_island.py` did,
   through the seed solve of `ysr._seed_impurity_charge`, which is now
   marked as a seed.
+
+## The 2026-12-06 random start of `"python"` on long chains
+
+No number moves. `randomMPS` brought the norm onto its moving center and
+overflowed near 300 sites at maxm=128, so every solve without a sector
+raised `LinAlgError` before its first sweep. It now rescales the center
+at every step; the state drawn is the same (the tensors of a 20-site draw
+agree with the old code).
+
+## The 2026-12-06 sum of H and the charge penalty on `"python"`
+
+A `"python"` sector solve runs on H plus the charge penalty
+$\lambda\sum_k (Q_k-q_k)^2$. That sum was compressed by SVD sweeps, which
+lost H next to the penalty, whose weight grows as $\lambda N^2$. On the
+Heisenberg chain $2\sum_i \mathbf{S}_i\cdot\mathbf{S}_{i+1}$ at $S^z=0$,
+`maxm=128`, the 80-site solve returned +36.42 with no warning, for the
+v3 value -70.530474; it now returns -70.5304740584. The Neel energy of the
+summed operator was +151.6 for -39.5 at 80 sites and -5.2e6 at 120. The
+sum is now the direct sum, exact, at a link dimension of H plus 3 instead
+of H plus 1.
+
+- Every `"python"` sector solve moves at the level of its convergence,
+  since the operator it sweeps is a different MPO of the same H plus
+  penalty (on 12-site heads of the NRG route by 1e-11 to 1e-8 in energy).
+- The NRG hand-over (`nrgmps.graded_basis`) reads the charges of the left
+  basis of the solved state, which are graded only to the accuracy of the
+  solve: the 8-site head of `tests/test_nrgmps.py` moved from 5.7e-9 to
+  2.6e-8 off an integer, against a tolerance of 1e-8. The old code was
+  above it too at another coupling (3.4e-8 at JK = 0.5 A_Lambda).
+
+## The 2026-12-06 real arithmetic of `"python"`
+
+A ground-state solve, the excited states, the band-edge bound and the KPM
+recursion of a real Hamiltonian from a real state now run in float64 on
+`"python"`, about twice as fast as in complex128: the 60-site Heisenberg
+chain at maxm=128 from 33.3 s to 15.1 s, the 100-site one from 171 s to
+59 s, a KPM correlator on 30 sites from 108 s to 65 s. A Hamiltonian, an
+operator or a state with an imaginary part keeps the complex route
+(`pyitensor.chain.REAL_ARITHMETIC = False` turns the real route off).
+
+- The fresh start is drawn real, so every seeded `"python"` solve of a
+  real H starts from another state and moves by its solver noise. At
+  convergence the energy is the same to rounding (the 60- and 100-site
+  chains to 1e-12); the 10-site KPM spectrum agrees with the complex
+  route to 3e-11 of its peak.
+- Heavily truncated solves wobble more from sweep to sweep on the real
+  route: at maxm=4 on the 16-site test chain of two spins on a metal the
+  last-sweep change is 1.5e-10 to 2.6e-6 of the energy scale over six
+  seeds, against 5e-9 to 1e-8 on the complex route. The sweep check of
+  the ground state reads that and warns, naming maxm.

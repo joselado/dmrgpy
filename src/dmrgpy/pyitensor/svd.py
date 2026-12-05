@@ -328,7 +328,11 @@ def svd(T, left_inds, cutoff=0.0, maxdim=None, mindim=1, tags="Link"):
     # O(chi^2) transfer in the engine. Only the O(chi) spectrum needs to be
     # on the host (for the truncation rule and the Spectrum below), and it
     # already is. Bit-identical on NumPy, where S_host *is* S.
-    Stensor = ITensor((bond_u, bond_v), bk.xp().diag(S[:keep].astype(complex)))
+    # complex, except inside backend.real_arithmetic() with real factors,
+    # where the whole sweep stays float64
+    sdt = float if (bk.real_ok() and not bk.xp().iscomplexobj(U)
+                    and not bk.xp().iscomplexobj(Vh)) else complex
+    Stensor = ITensor((bond_u, bond_v), bk.xp().diag(S[:keep].astype(sdt)))
     spectrum = Spectrum(S_host[:keep_true], probs, discarded)
     return Utensor, Stensor, Vtensor, spectrum
 

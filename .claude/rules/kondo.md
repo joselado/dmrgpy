@@ -914,10 +914,10 @@ Lambda = 4 on one spin). Do NOT look for a floor in maxm or the sweeps.
 "python" the sum of H and the charge penalty of a sector solve was cut
 at 1e-14 of each bond's weight, which the penalty constant sets, and a
 30-site head lost its hoppings from the Wilson site 13 on there
-(`real_gauge` failed at 1.9e-3); `Chain._penalized_cutoff` lowers that
-cut by the per-bond factor of H and by (cmax/penalty constant)^2, floored
-at (1e-14)^2. Do NOT put the sum back at a cutoff relative to the
-penalty alone. The 30-site head now stops at `graded_basis` (a block
+(`real_gauge` failed at 1.9e-3). Since 2026-12-06 the sum is the direct
+sum with no SVD sweep (`Chain._penalized`), which is exact; any
+compression of it lost H at large N (an 80-site Heisenberg chain solved
+to +36.4 for -70.5). Do NOT compress it again. The 30-site head now stops at `graded_basis` (a block
 charge off an integer by 3.3e-8, against 1e-8), the leak of dense
 storage at the rounding of the penalty (open) (`tests/test_nrgmps.py`).
 Keeping

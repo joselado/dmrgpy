@@ -281,8 +281,8 @@ guard rather than a closing stage, finding 3's DMRG half warns, and
 finding 4 warns on DMRG and keeps the free-spin band on the Krylov
 routes). One more record is not a hunt:
 `docs/audit_2026_11_15_hole_hunt.md` holds four defects found by the
-2026-11-15 backend benchmark, one fixed at the size it was found at and
-three open (see "Left open" below). Four things to
+2026-11-15 backend benchmark, one fixed at the size it was found at, two
+fixed on 2026-12-06 and one open (see "Left open" below). Four things to
 read before changing the kind of code they cover:
 
 - **`docs/numerical_changes.md`** before comparing any number against
@@ -431,6 +431,13 @@ Pure-Python backend (`.claude/rules/pyitensor.md`):
 - `"python"` DMRG mixes noise into its Lanczos starts (`_noisy_start`), on
   the first sweep of a fresh start only; do NOT remove it and do NOT widen
   it (`test_audit_2026_10_23_leads.py`).
+- A real H from a real state is swept in float64 on `"python"`
+  (`backend.real_arithmetic`, `chain._real_mpo` refuses rather than cuts),
+  and the state leaves the solve complex128; a store that may receive the
+  values of several arrays is `backend.zeros_for`, never a dtype taken from
+  one of them (`test_python_real_arithmetic.py`).
+- The sum of H and the charge penalty of a `"python"` sector solve is the
+  direct sum, never compressed (`test_audit_2026_11_15_sector.py`).
 
 Kondo, NRG and ESR-STM (`.claude/rules/kondo.md`):
 
@@ -454,12 +461,12 @@ as deliberately reproduced (`evoloperator()`'s z^3/6 term on `H2`, the
 design.
 
 Left open and recorded as such, in the records' "Left open" and "New leads"
-sections: three of the four findings of
+sections: one of the four findings of
 `docs/audit_2026_11_15_hole_hunt.md`, from the 2026-11-15 backend
-benchmark and not yet fixed (the `"python"` and `"julia_live"` Sz=0
-sector solves going wrong between 56 and 80 sites at `maxm=128`, and
-`"python"`'s `randomMPS` overflowing from about 300 sites at
-`maxm=128`), and the lead of its finding 3, fixed at 10 sites: on the
+benchmark: the `"julia_live"` Sz=0 sector solve going wrong from 56
+sites at `maxm=128` is still open (the `"python"` one and the `"python"`
+`randomMPS` overflow near 300 sites were fixed on 2026-12-06), and the
+lead of its finding 3, fixed at 10 sites: on the
 PT-symmetric XX chain, several eigenvalues with one real part, one
 NH-DMRG attempt in three still stalls at 12 sites and the attempts stall
 at 14 (ITensorNHDMRG.jl does worse), while the imaginary-time route,

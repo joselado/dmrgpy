@@ -57,7 +57,16 @@ HEAVY = dict(maxm=128, nsweeps=10, cutoff=1e-10)
 
 ### 1. `"python"` returns a positive ground-state energy, +36.42 for about -70.5, in the Sz=0 sector of the 80-site Heisenberg chain
 
-`bug` &middot; severity **HIGH** &middot; OPEN &middot; found by the benchmark
+`bug` &middot; severity **HIGH** &middot; FIXED &middot; found by the benchmark
+
+**Status**: FIXED on 2026-12-06, NUMBERS CHANGE. The +36.42 is the solve on a
+wrong operator: H plus the penalty was compressed by SVD sweeps, which lost H
+next to the penalty, whose weight grows as lambda*N^2 (the Neel energy of the
+summed operator was +151.6 for -39.5 at 80 sites, -5.2e6 at 120). The sum is
+now the direct sum, exact. The 80-site solve gives -70.5304740584 (v3
+-70.530474), and at 100 sites -88.2554797218 at 20 sweeps (v3 -88.2554797253;
+at 10 sweeps it is 4e-4 above and warns naming nsweeps). Pinned by
+`tests/test_audit_2026_11_15_sector.py`, which fails on the old code.
 
 **Where**: `src/dmrgpy/pyitensor/sector.py` (start state `sector_mps`,
 charge penalty), `src/dmrgpy/pyitensor/chain.py::_default_mps`, the

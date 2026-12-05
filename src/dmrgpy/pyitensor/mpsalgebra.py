@@ -631,7 +631,7 @@ def sum_many(chains, cutoff=0.0, maxdim=None, method=None):
         shape = (((new_left.dim,) if new_left else ())
                  + phys_shape
                  + ((new_right.dim,) if new_right else ()))
-        combined = bk.zeros(shape)
+        combined = bk.zeros_for(shape, [T.array for T in Ts])
 
         left_off = 0
         right_off = 0
@@ -1005,14 +1005,17 @@ def nmultMPO(A, B, cutoff=0.0, maxdim=None):
     return _apply_chain(A, B, MPO, cutoff=cutoff, maxdim=maxdim)
 
 
-def randomMPS(sites, m, rng=None):
+def randomMPS(sites, m, rng=None, real=False):
     """A random MPS at (at most) bond dimension m, immediately
     canonicalized (bond dimension capped by the smaller Hilbert space on
     either side of each cut, matching how an MPS's bond dimension is
     physically meaningless beyond that) and normalized. Mirrors
     mpscpp3/chain_session.h's default_mps(). `rng`, a numpy Generator,
     draws the entries from a caller's own stream; None keeps the global
-    np.random stream every existing caller uses."""
+    np.random stream every existing caller uses. real=True draws real
+    entries (the start of a real solve, Chain.gs_energy); the tensors are
+    then real with exact zero imaginary parts, float64 inside
+    backend.real_arithmetic()."""
     n = sites.length()
     dims = [sites.dim(i) for i in range(1, n + 1)]
 
@@ -1038,7 +1041,10 @@ def randomMPS(sites, m, rng=None):
         if i < n - 1:
             inds.append(links[i])
         shape = tuple(ind.dim for ind in inds)
-        if rng is None:
+        if real:
+            arr = (np.random.randn(*shape) if rng is None
+                   else rng.standard_normal(shape))
+        elif rng is None:
             arr = np.random.randn(*shape) + 1j * np.random.randn(*shape)
         else:
             arr = rng.standard_normal(shape) + 1j * rng.standard_normal(shape)
@@ -1059,3 +1065,34 @@ def randomMPS(sites, m, rng=None):
         mps.set_A(b + 1, T * (1.0 / nrm))
     mps.normalize()
     return mps
+
+
+def real_copy(chain):
+    """A copy of an MPS or MPO with real (float64 inside
+    backend.real_arithmetic()) site arrays when every imaginary part is
+    exactly zero, None otherwise. Exact zeros only: a state that is real
+    up to rounding or up to a phase stays on the complex route."""
+    xp = bk.xp()
+    arrs = []
+    for i in range(1, chain.length() + 1):
+        a = chain.A(i).array
+        if xp.iscomplexobj(a):
+            if bool(xp.any(a.imag != 0)):
+                return None
+            a = a.real
+        arrs.append(a)
+    out = chain.copy()
+    for i, a in enumerate(arrs, start=1):
+        out.set_A(i, ITensor(chain.A(i).inds, a))
+    return out
+
+
+def complex_copy_inplace(chain):
+    """Make every site array of an MPS or MPO complex128 again, in place
+    (the rest of the engine expects complex arrays). Returns chain."""
+    xp = bk.xp()
+    for i in range(1, chain.length() + 1):
+        T = chain.A(i)
+        if not xp.iscomplexobj(T.array):
+            chain.set_A(i, ITensor(T.inds, T.array.astype(complex)))
+    return chain
