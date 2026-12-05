@@ -152,7 +152,9 @@ which is what the truncation removed.
 The result is exact against truncation, but not against cancellation. If
 the coefficients nearly cancel, the pairs lose digits, twice for a norm
 or an expectation value. These calls estimate that loss, and above the
-tolerance they switch to the contracted sum and warn.
+tolerance they switch to the exact sum of the states and warn. This sum
+is formed with nothing truncated, so its bond dimension can reach the sum
+of those of the states.
 
 - `coefs`: the coefficients $c_a$, all ones by default.
 - `tol` (default $10^{-8}$): the largest relative loss to cancellation
@@ -161,3 +163,6 @@ tolerance they switch to the contracted sum and warn.
   also return the estimate of the loss.
 - `s.contract(method="exact")`: the sum as one MPS from the direct sum,
   truncated once, more accurate than the default when the terms cancel.
+  The other names are `"pairwise"` (v3 and the pairwise sum of v2 and
+  `julia_live`) and `"densitymatrix"` (`"python"`). A name a backend does
+  not have raises `NotImplementedError`, and an unknown name `ValueError`.

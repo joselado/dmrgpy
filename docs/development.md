@@ -8750,28 +8750,40 @@ The states are those of the chain: MPS of v2, v3, `"python"` and
   bases is their union with the known blocks copied, an operator times a
   sum applies it to every state (truncated as `op*psi` is), and
   `contract(method=)` is the session's `sum_mps_weighted` over the states
-  with a coefficient, `method` passed through (`"exact"` is never a
-  default); v2 and `julia_live` sum pairwise and refuse `"exact"`.
+  with a coefficient (`"exact"` is never a default); v2 and `julia_live`
+  sum pairwise. `method` has one vocabulary, `CONTRACT_METHODS` (None,
+  `"exact"`, `"pairwise"`, `"densitymatrix"`), checked before the
+  dispatch: an unknown name is a `ValueError` on every backend, and a
+  known name a backend has no route for is `capabilities.REFUSAL`
+  (`MPSBasis.contract_methods()`: `"pairwise"` on v3, `"densitymatrix"`
+  on `"python"`, `"exact"` where `has_exact_sum()`, every name on ED).
 - **Cancellation.** The pairs are exact against truncation, not against
-  cancellation. Each pair element is rounded at about `ROUNDOFF` = 8 eps
-  times the norms of its two states (times the scale w of the operator on
-  the span), so a quadratic quantity carries the estimate
-  `ROUNDOFF w sum_a |c_a|^2 ||b_a||^2`. On the sum x = (b - a)/eps,
+  cancellation. Each pair element is rounded at about `ROUNDOFF` sqrt(L)
+  = 8 eps sqrt(L) times the norms of its two states (times the scale w of
+  the operator on the span), L the number of sites, so a quadratic
+  quantity carries the estimate
+  `ROUNDOFF sqrt(L) w sum_a |c_a|^2 ||b_a||^2`. On the sum x = (b - a)/eps,
   b = a + eps c, the norm from the pairs loses the digits twice (2e-8 at
   eps = 1e-4), the exact direct sum once, and a linear quantity <c|x>
   once with either. Measured on d22 (v3 and `"python"`, 30 seeds and eps
   = 1e-2 to 1e-6), the error of that norm was 0.86 to 1.08 eps
   sum|c|^2|b|^2 in median and at most 4.06 times it, so 8 eps, twice the
   worst case; one overlap of two random MPS rounds at 0.05 to 0.57 eps,
-  near-parallel pairs worse.
+  near-parallel pairs worse. When b is an exact sum, a canonical MPS, the
+  error grows with L: at most 3.8 sqrt(L) eps sum|c|^2|b|^2 from 8 to 100
+  sites on both backends (31 eps at L=100 on `"python"`), hence the
+  factor sqrt(L) since 2026-12-06.
   Above `tol` (relative, `TOL` = 1e-8 by default, one keyword per object
-  and per call) a norm or an expectation value switches to
-  `contract(method="exact")` and warns naming the switch, where the
+  and per call) a norm or an expectation value switches to the exact sum
+  with nothing truncated (`MPSBasis.exact_sum`: maxm lifted to the sum of
+  the bond dimensions of the states, cutoff 0, restored after) and warns
+  naming the switch, where the
   backend has an exact sum (ED, `"python"`, v3 outside a sector) and the
   sum holds at most `EXACT_SUM_MAX` = 16 states; otherwise it returns the
   pair value with a warning that states the estimate. `info=True`
   returns the dict (`error`, `relative_error`, `tol`, `fallback`,
-  `terms`). A bilinear quantity of two different sums only reports its
+  `truncation_error`, `terms`; `truncation_error` is 0 on the fallback
+  and None elsewhere). A bilinear quantity of two different sums only reports its
   estimate.
 - **Where it pays.** At a bond dimension that truncates, the uncontracted
   sum is exact to rounding where the contracted one is not: on 8 and 10

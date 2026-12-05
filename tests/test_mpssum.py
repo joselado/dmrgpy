@@ -189,9 +189,10 @@ def _floor_case(eps, seed):
 @pytest.mark.parametrize("eps", [1e-2, 1e-4, 1e-6])
 def test_cancellation_estimate_bounds_the_error(eps):
     """The norm of the cancelling sum over ten seeds: the error of the pair
-    route is below the estimate, and not far below it (with ROUNDOFF = 8
-    eps the ratio was 0.11 to 0.14 in median and at most 0.51 on d22, 30
-    seeds); the overlap <c|x>, linear in x, loses the digits once (about
+    route is below the estimate, and not far below it (with an estimate
+    of 8 eps, before the factor sqrt(L) of 2026-12-06, the ratio was 0.11
+    to 0.14 in median and at most 0.51 on d22, 30 seeds; with 8 sqrt(8)
+    eps it is 0.011 to 0.014 in median here, 10 seeds); the overlap <c|x>, linear in x, loses the digits once (about
     1e-16/eps)"""
     ratio = []
     for seed in range(10):
@@ -203,21 +204,21 @@ def test_cancellation_estimate_bounds_the_error(eps):
         ratio.append(abs(v - 1.)/info["error"])
         assert abs(x.overlap(c) - 1.) < 1e-13/eps
     assert np.max(ratio) <= 1.
-    assert 0.02 <= np.median(ratio)
+    assert 0.005 <= np.median(ratio)
 
 
 @pytest.mark.parametrize("seed", SEEDS)
 def test_norm_falls_back_to_the_exact_sum(seed):
-    """Above tol (1e-8) the norm switches to contract(method="exact"),
-    which loses the digits once, and warns; the cap EXACT_SUM_MAX and a
+    """Above tol (1e-8) the norm switches to the exact sum, which loses
+    the digits once, and warns; the cap EXACT_SUM_MAX and a
     backend without an exact sum return the pair value with a warning"""
     sc, x, c = _floor_case(1e-4, seed)
-    with pytest.warns(RuntimeWarning, match="switched to the contracted"):
+    with pytest.warns(RuntimeWarning, match="switched to the exact sum"):
         v, info = x.norm2(info=True)
     assert info["fallback"] == "exact sum"
     assert info["relative_error"] > mpssum.TOL
     assert abs(v - 1.) < 1e-11
-    with pytest.warns(RuntimeWarning, match="switched to the contracted"):
+    with pytest.warns(RuntimeWarning, match="switched to the exact sum"):
         e = x.expectation(sc.hamiltonian)
     y = x.contract(method="exact")
     assert abs(e - sc.aMb(y, sc.hamiltonian, y)/sc.overlap(y, y)) < 1e-12

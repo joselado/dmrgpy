@@ -18,50 +18,71 @@ The states are those of the chain: MPS of itensor_version 2, 3 and
 kind.
 
 Exact against truncation, not against cancellation. Each pair element
-carries a rounding error of about ROUNDOFF times the norms of its two
-states (times the scale of the operator), so a quantity that is linear in
+carries a rounding error of about ROUNDOFF sqrt(L) times the norms of its
+two states (times the scale of the operator), L the number of sites, so a
+quantity that is linear in
 a sum whose coefficients cancel, x = (b - a)/eps with b = a + eps c, loses
 the digits once, as the exact direct sum does, while a quadratic one, the
 norm <x|x> or an expectation value <x|O|x>, loses them twice: an error of
 about 1e-16/eps^2 relative, against 1e-16/eps for the exact sum. Each
 quadratic quantity therefore comes with an estimate of that error,
 
-    error = ROUNDOFF w sum_a |c_a|^2 ||b_a||^2,
+    error = ROUNDOFF sqrt(L) w sum_a |c_a|^2 ||b_a||^2,
 
 the standard deviation of the sum of independent rounding errors of the
 pair elements, w the largest |<b_a|O|b_b>|/(||b_a|| ||b_b||) (1 for the
 overlap). When error/(w <x|x>) is above `tol` the method switches to the
-contracted exact sum (contract(method="exact"), which loses the digits
-once) and warns naming the switch, on the backends that have one ("python"
-and v3 outside a conserved sector, and ED, whose sum is exact); elsewhere
-it returns the pair value and warns with the estimate. info=True also
-returns the estimate in a dict. A bilinear quantity between two different
-sums, or between a sum and a state, loses its digits once either way, and
-only reports the estimate.
+exact sum of the states (the direct sum, which loses the digits once) and
+warns naming the switch, on the backends that have one ("python" and v3
+outside a conserved sector, and ED, whose sum is exact); elsewhere it
+returns the pair value and warns with the estimate. info=True also returns
+the estimate in a dict. A bilinear quantity between two different sums, or
+between a sum and a state, loses its digits once either way, and only
+reports the estimate.
 
-The contraction for the fallback is truncated once to the chain's maxm
-and cutoff, as every exact sum of the sessions is: it trades the
-cancellation for the truncation error of one SVD sweep.
+The exact sum of the fallback truncates nothing: it is formed with the
+maxm cap lifted to the sum of the bond dimensions of the states, which
+the direct sum cannot exceed, and with the cutoff at 0, so it trades the
+cancellation for the rounding of one sum and not for a truncation
+(info['truncation_error'] is 0 there). Truncated to maxm it was a few
+percent off on 10 spins at maxm=8, against 1e-8 for the pair value it
+replaced. contract(method="exact") itself still truncates once to the
+chain's maxm and cutoff.
 """
 import warnings
 
 import numpy as np
 
 # The rounding error of one pair element <b_a|O|b_b>, in units of
-# ||b_a|| ||b_b|| times the scale of the operator. One overlap of two
+# ||b_a|| ||b_b|| times the scale of the operator, per square root of the
+# number of sites L (MPSSum takes ROUNDOFF sqrt(L)). One overlap of two
 # random MPS of 8 to 12 sites at bond 2 to 16 was off its dense value by
 # 0.05 to 0.22 eps in median and at most 0.57 eps (d22, v3 and "python"),
 # but the norm of the cancelling sum of floor.py, x = (b - a)/eps with
 # b = a + eps c, was off by 0.86 to 1.08 times eps sum_a |c_a|^2 ||b_a||^2
 # in median and by at most 4.06 times it over 30 seeds and eps = 1e-2,
 # 1e-4, 1e-6: the near-parallel pairs of a cancellation round worse than
-# random ones. With 8 eps the estimate is twice that worst case.
+# random ones. That error grows with L when b is the exact sum, a
+# canonical MPS, whose transfer matrix does not damp the rounding of the
+# sites before: against a long-double anchor of the same site arrays it
+# was at most 2.9, 12.4, 18.6, 22.3 and 31.1 eps sum_a |c_a|^2 ||b_a||^2
+# at L = 8, 20, 24, 50 and 100 on "python" (bond 32, 3 to 8 seeds,
+# eps = 1e-4 and 1e-5), and at most 2.6, 15.3 and 17.8 at L = 24, 50 and
+# 100 on v3 (bond 32 and 64), so at most 3.8 sqrt(L) eps. With 8 eps
+# sqrt(L) the estimate is twice that worst case. Random MPS do not grow
+# (0 to 6 eps up to L = 100), so the estimate is loose for them.
 ROUNDOFF = 8.*np.finfo(float).eps
 # The default tolerance of a quadratic quantity (norm, expectation value):
 # above it the estimate of the relative error of the pair route makes the
 # method switch to the contracted exact sum. 1e-8 is the floor of the
 # default (density-matrix) sum of "python" relative to its inputs.
 TOL = 1e-8
+# The names of contract(method=...), one vocabulary on every backend: None
+# (the default sum of the backend), "exact", "pairwise" and
+# "densitymatrix". A name outside it raises ValueError everywhere, and a
+# known name that a backend has no route for raises capabilities.REFUSAL
+# (MPSBasis.contract_methods).
+CONTRACT_METHODS = (None, "exact", "pairwise", "densitymatrix")
 
 
 def _kind(wf):
@@ -421,13 +442,69 @@ class MPSBasis():
                 and c.itensor_version in (3, "python")
                 and not getattr(c, "conserved_sector", None))
 
+    def _weighted_sum(self):
+        """Whether the states go through the session's weighted sum,
+        sum_mps_weighted (MPS of v3 and of "python")"""
+        s = getattr(self.chain, "_session", None)
+        return self.kind == "session" and hasattr(s, "sum_mps_weighted")
+
+    def contract_methods(self):
+        """The names of CONTRACT_METHODS that contract() takes for these
+        states. ED takes every name, since its sum of vectors is the exact
+        sum that each method approximates. v3 and "python" take the sums
+        their sessions have: "pairwise" on v3 and "densitymatrix" on
+        "python" (each the session's default, None), and "exact" where
+        has_exact_sum() holds. v2 and julia_live sum pairwise."""
+        if self.kind == "ED":
+            return set(CONTRACT_METHODS)
+        if self._weighted_sum():
+            v = self.chain.itensor_version
+            have = {None, "exact"}
+            if v == 3:
+                have.add("pairwise")
+            elif v == "python":
+                have.add("densitymatrix")
+        else:
+            have = {None, "pairwise"}
+        if not self.has_exact_sum():
+            have.discard("exact")
+        return have
+
+    def _check_method(self, method):
+        """ValueError for a name outside CONTRACT_METHODS, the same on every
+        backend; capabilities.REFUSAL for a known name these states have no
+        route for"""
+        if not any(method is m or (isinstance(method, str) and method == m)
+                   for m in CONTRACT_METHODS):
+            raise ValueError(
+                "contract: unknown method %r (have: None, \"exact\", "
+                "\"pairwise\", \"densitymatrix\")" % (method,))
+        have = self.contract_methods()
+        if method not in have:
+            from . import capabilities
+            c = self.chain
+            where = "in a conserved sector" if (
+                method == "exact" and self._weighted_sum()
+                and getattr(c, "conserved_sector", None)) else \
+                "on itensor_version=%r" % (c.itensor_version,)
+            raise capabilities.REFUSAL(
+                "contract(method=%r): this sum does not exist %s; the "
+                "methods there are %s" % (method, where, ", ".join(
+                    sorted(repr(m) for m in have))))
+
     def contract(self, coefs, method=None):
         """sum_a coefs[a] |b_a> as one state of the chain, over the states
-        with a coefficient that is not zero: the session's weighted sum at
-        the chain's maxm and cutoff (method passed through: None for the
-        default sum, "exact" for the direct sum truncated once); the sum of
-        the vectors on ED; pairwise sums on v2 and julia_live, which have no
-        exact sum."""
+        with a coefficient that is not zero. method is one of
+        CONTRACT_METHODS: None for the default sum of the backend, "exact"
+        for the direct sum truncated once, "pairwise" for a tree of
+        pairwise sums, each truncated, and "densitymatrix" for the sum
+        truncated by its density matrix; each truncates to the chain's maxm
+        and cutoff. ED sums the vectors for every name, v3 and "python" go
+        through the session's weighted sum, and v2 and julia_live sum
+        pairwise. An unknown name raises ValueError and a known one these
+        states have no route for raises capabilities.REFUSAL
+        (contract_methods())."""
+        self._check_method(method)
         coefs = np.asarray(coefs, dtype=complex).reshape(-1)
         idx = np.flatnonzero(coefs != 0.)
         if len(idx) == 0:
@@ -436,19 +513,12 @@ class MPSBasis():
         cs = [complex(z) for z in coefs[idx]]
         c = self.chain
         if self.kind == "ED":
-            if method not in (None, "exact", "pairwise", "densitymatrix"):
-                raise ValueError("contract: unknown method %r" % (method,))
             from .edtk.edchain import State
             v = self._ed_vectors()[:, idx] @ np.array(cs)
             return State(v, self.states[0].MBO)
-        s = getattr(c, "_session", None)
-        if self.kind == "session" and hasattr(s, "sum_mps_weighted"):
+        if self._weighted_sum():
             from .mps import MPS
-            if method == "exact" and getattr(c, "conserved_sector", None):
-                from . import capabilities
-                raise capabilities.REFUSAL(
-                    "contract(method=\"exact\"): the exact sum is not "
-                    "available in a conserved sector")
+            s = c._session
             s.set_sweep_params(c.maxm, c.nsweeps, c.cutoff, c.noise)
             hs = [w.cpp_handle for w in states]
             if method is None:
@@ -456,17 +526,41 @@ class MPSBasis():
             else:
                 h = s.sum_mps_weighted(hs, cs, method=method)
             return MPS(c, cpp_handle=h).copy()
-        if method not in (None, "pairwise"):
-            from . import capabilities
-            raise capabilities.REFUSAL(
-                "contract(method=%r): itensor_version=%r has no weighted "
-                "sum of that kind; method=None sums the states pairwise"
-                % (method, c.itensor_version))
         out = None
         for w, z in zip(states, cs):
             t = w*z
             out = t if out is None else c.summps(out, t)
         return out
+
+    def exact_sum(self, coefs):
+        """(sum_a coefs[a] |b_a>, its bond cap) with nothing truncated: the
+        session's exact sum with the maxm cap lifted to the sum of the bond
+        dimensions of the states with a coefficient, which the direct sum
+        cannot exceed, and the cutoff at 0, restored after (the vectors on
+        ED, cap 0). Only where has_exact_sum() holds. The fallback of the
+        quadratic quantities of MPSSum."""
+        if not self.has_exact_sum():
+            raise ValueError("exact_sum: these states have no exact sum")
+        if self.kind == "ED":
+            return self.contract(coefs), 0
+        from .mps import MPS
+        coefs = np.asarray(coefs, dtype=complex).reshape(-1)
+        idx = np.flatnonzero(coefs != 0.)
+        if len(idx) == 0:
+            idx = np.arange(1)
+        c = self.chain
+        s = c._session
+        hs = [self.states[a].cpp_handle for a in idx]
+        cap = int(sum(max([1] + [np.shape(A)[2]
+                                 for A in s.mps_site_arrays(h)])
+                      for h in hs))
+        s.set_sweep_params(max(cap, int(c.maxm)), c.nsweeps, 0., c.noise)
+        try:
+            h = s.sum_mps_weighted(hs, [complex(z) for z in coefs[idx]],
+                                   method="exact")
+        finally:
+            s.set_sweep_params(c.maxm, c.nsweeps, c.cutoff, c.noise)
+        return MPS(c, cpp_handle=h).copy(), cap
 
 
 def _pair_element(chain, kind, op):
@@ -485,6 +579,12 @@ def _pair_element(chain, kind, op):
     return lambda x, y: chain.aMb(x, op, y)
 
 
+def _roundoff(chain):
+    """ROUNDOFF sqrt(L), the rounding of a pair element on a chain of L
+    sites (see ROUNDOFF)"""
+    return ROUNDOFF*np.sqrt(max(int(getattr(chain, "ns", 1)), 1))
+
+
 def _scale(M, n1, n2):
     """max |M[a, b]|/(n1[a] n2[b]) over the entries with both norms > 0"""
     nn = np.outer(n1, n2)
@@ -495,9 +595,10 @@ def _scale(M, n1, n2):
 
 
 # Above this many states with a coefficient, a quadratic quantity does not
-# fall back to the exact sum: it holds (sum of bond dimensions) x d x (bond
-# dimension) numbers per site (the rule of mpsalgebra: the ESR Krylov basis
-# has hundreds of states), and the value is returned with a warning
+# fall back to the exact sum: with nothing truncated it holds (sum of bond
+# dimensions)^2 x d numbers per site (the rule of mpsalgebra: the ESR
+# Krylov basis has hundreds of states), and the value is returned with a
+# warning
 EXACT_SUM_MAX = 16
 
 
@@ -508,8 +609,8 @@ class MPSSum():
 
     tol: the relative tolerance of the quadratic quantities (norm,
     expectation values): above it the estimate of the error of the pair
-    route makes the method switch to the contracted exact sum and warn
-    (TOL by default)."""
+    route makes the method switch to the exact sum of the states, with
+    nothing truncated, and warn (TOL by default)."""
     def __init__(self, basis, coefs, tol=None):
         coefs = np.asarray(coefs, dtype=complex).reshape(-1)
         if len(coefs) != basis.n:
@@ -601,8 +702,9 @@ class MPSSum():
         return MPSSum(MPSBasis(c, new), self.coefs, tol=self.tol)
 
     def contract(self, method=None):
-        """The sum as one state of the chain, through the session's weighted
-        sum (method passed through; see MPSBasis.contract)"""
+        """The sum as one state of the chain, truncated to the chain's maxm
+        and cutoff; method is one of CONTRACT_METHODS (see
+        MPSBasis.contract)"""
         return self.basis.contract(self.coefs, method=method)
 
     # ----------------------------------------------- the pair quantities
@@ -625,13 +727,13 @@ class MPSSum():
             n1, n2 = self.basis.norms(i), other.basis.norms(j)
             w = 1. if op is None else _scale(M, n1, n2)
         val = np.vdot(x, M @ y)
-        err = ROUNDOFF*w*np.sqrt(np.sum(np.abs(x)**2*n1**2)
+        err = _roundoff(self.chain)*w*np.sqrt(np.sum(np.abs(x)**2*n1**2)
                                  * np.sum(np.abs(y)**2*n2**2))
         return complex(val), float(err), float(w)
 
     def _quadratic(self, op, what, tol):
         """(<self|op|self>, <self|self>, info) with the fallback to the
-        contracted exact sum above tol"""
+        exact sum of the states, nothing truncated, above tol"""
         tol = self.tol if tol is None else float(tol)
         num, enum, w = self._bilinear(self, op)
         if op is None:
@@ -644,22 +746,25 @@ class MPSSum():
         rel = enum/ref if ref > 0. else np.inf
         rel = max(rel, eden/abs(den) if abs(den) > 0. else np.inf)
         info = dict(error=enum, relative_error=rel, tol=tol,
-                    fallback=None, terms=len(self._support()))
+                    fallback=None, truncation_error=None,
+                    terms=len(self._support()))
         if rel <= tol:
             return num, den, info
         if self.basis.has_exact_sum() and \
                 len(self._support()) <= EXACT_SUM_MAX:
+            c = self.chain
+            x, cap = self.basis.exact_sum(self.coefs)
             warnings.warn(
                 "MPSSum.%s: the pair overlaps of this sum lose about %.2g of "
                 "the result to the cancellation of its coefficients "
-                "(estimate), above tol=%.3g; switched to the contracted exact "
-                "sum, contract(method=\"exact\"), truncated once to maxm"
-                % (what, rel, tol), RuntimeWarning, stacklevel=3)
-            c = self.chain
-            x = self.contract(method="exact")
+                "(estimate), above tol=%.3g; switched to the exact sum of its "
+                "states, with nothing truncated (bond dimension up to %d, "
+                "cutoff 0)" % (what, rel, tol, cap),
+                RuntimeWarning, stacklevel=3)
             den = complex(c.overlap(x, x))
             num = den if op is None else complex(c.aMb(x, op, x))
             info["fallback"] = "exact sum"
+            info["truncation_error"] = 0.
             return num, den, info
         why = ("itensor_version=%r has no exact sum to fall back on"
                % (self.chain.itensor_version,)) \
@@ -715,5 +820,6 @@ class MPSSum():
         ket = self._as_sum(ket)
         val, err, _ = self._bilinear(ket, op)
         inf = dict(error=err, relative_error=None, tol=self.tol,
-                   fallback=None, terms=len(self._support()))
+                   fallback=None, truncation_error=None,
+                   terms=len(self._support()))
         return (val, inf) if info else val
