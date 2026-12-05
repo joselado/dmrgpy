@@ -422,8 +422,8 @@ is exact only for a singlet, so L even at N = L; `half_filling=True`
 original orbitals, and the cloud measures them through the rotation, as
 `get_kondo_screening` does: both go through
 `kondoscreening.original_orbitals`, which also refuses an impurity that is
-not a fixed orbital. Do NOT read fc.channels on such a chain without it;
-the sum rule cannot catch the error, since sum_i S_d.S_i is invariant
+not a fixed orbital. Do NOT measure on fc.channels of such a chain without
+it; the sum rule cannot catch the error, since sum_i S_d.S_i is invariant
 under a rotation of the lead (`test_audit_2026_12_06_gaussian.py`).
 
 **The thermal Krylov route (2026-11-12)**, `get_kondo_spectrum(mode="ED",

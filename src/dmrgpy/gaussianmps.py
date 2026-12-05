@@ -269,14 +269,16 @@ def _gaussian_state_dmrg(chain, kind, cm, eigval_cutoff, maxblocksize,
         gates = [(circuit.gate_matrix(c, s) if g == "hop" else
                   circuit.pair_gate_matrix(c, s), n)
                  for (g, n, c, s) in rotations]
-    if err > eigval_cutoff:
+    if maxblocksize is not None and maxblocksize < len(ns) and \
+            err > eigval_cutoff:
         # the circuit keeps every decoupled occupation within eigval_cutoff
         # of 0 or 1 unless a block reached maxblocksize first; rounding it
-        # then builds another state
+        # then builds another state. Without a binding maxblocksize, err
+        # above eigval_cutoff is the impurity of a given cm, which the
+        # purity check accepts up to PURITY_TOLERANCE.
         warnings.warn("get_gaussian_state: the circuit decoupled a mode with "
                       "occupation %.3e away from 0 or 1, above eigval_cutoff"
-                      "=%.1e, because its block reached maxblocksize=%s (or "
-                      "the end of the chain) first; the state is not the "
+                      "=%.1e, at maxblocksize=%d; the state is not the "
                       "requested Gaussian state, raise maxblocksize"
                       % (err, eigval_cutoff, maxblocksize),
                       stacklevel=4)

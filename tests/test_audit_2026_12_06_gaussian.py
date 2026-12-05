@@ -126,6 +126,24 @@ def test_a_binding_maxblocksize_warns(version):
     assert len(_circuit_warnings(w)) == 1
 
 
+@pytest.mark.parametrize("version", ["python",
+                                     pytest.param(3, marks=_cpp3())])
+def test_an_impure_cm_without_maxblocksize_does_not_warn(version):
+    """An eigenvalue 5e-7 from 1 passes the purity check, and the circuit
+    then ends with an error above eigval_cutoff; that is not maxblocksize."""
+    n, nf = 12, 6
+    e, u = np.linalg.eigh(-np.eye(n, k=1)-np.eye(n, k=-1))
+    occ = np.r_[np.ones(nf), np.zeros(n-nf)]
+    occ[0], occ[-1] = 1-5e-7, 5e-7
+    cm = (u.conj()*occ) @ u.T
+    fc = fermionchain.Fermionic_Chain(n, itensor_version=version)
+    fc.maxm = 64
+    with warnings.catch_warnings(record=True) as w:
+        warnings.simplefilter("always")
+        fc.get_gaussian_state(cm=cm)
+    assert _circuit_warnings(w) == []
+
+
 def _spinful(U, n=4):
     h = -np.eye(n, k=1)-np.eye(n, k=-1)
     fc = fermionchain.Spinful_Fermionic_Chain(n)

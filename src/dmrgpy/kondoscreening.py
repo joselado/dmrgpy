@@ -50,9 +50,10 @@ def original_orbitals(self, imps, name):
     (Fermionic_Chain.set_gaussian_basis), the map basis.rotate that writes
     an operator of the original orbitals in the chain's modes, after a
     check that every impurity orbital in imps is a fixed orbital of the
-    basis, so that an operator on the impurity is measured as it is. Every
-    consumer of fc.channels goes through it: those indices are original
-    orbitals, and on the rotated chain the same indices are other modes."""
+    basis, so that an operator on the impurity is measured as it is.
+    kondo_screening and kondo_cloud go through it, since fc.channels lists
+    original orbitals, and on the rotated chain the same indices are other
+    modes."""
     basis = getattr(self, "gaussian_basis", None)
     if basis is None:
         return None
