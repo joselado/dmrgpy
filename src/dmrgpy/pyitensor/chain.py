@@ -735,8 +735,11 @@ class Chain:
         if dev > tol:
             raise RuntimeError(
                 "%s: the converged state is not in the requested sector "
-                "(<(Q-q)^2> = %.3g). Raise the charge penalty with "
-                "set_sector_penalty(), or the sweep count/bond dimension."
+                "(<(Q-q)^2> = %.3g). When H conserves the charge, raise "
+                "the charge penalty with set_sector_penalty(), or the sweep "
+                "count/bond dimension. When H itself drives the charge to "
+                "another value (a penalty on the charge), no sector penalty "
+                "helps: solve in that sector instead."
                 % (where, dev))
 
     def _check_wf_sites(self, wf, where):
@@ -2200,6 +2203,26 @@ class Chain:
 
     def four_correlation_tensor(self, wf, accelerate=True):
         n = self.sites.length()
+        return self._four_point_per_tuple(
+            wf, n, lambda m: ("Cdag", m + 1), lambda m: ("C", m + 1),
+            accelerate)
+
+    def four_correlation_tensor_spinful(self, wf, accelerate=True):
+        """<Cdag_i C_j Cdag_k C_l> over the 2n flat modes of n native
+        spinful (Electron) sites, mode 2*s up and 2*s+1 down on site s:
+        one MPO per tuple of the flavor-resolved names, whose Jordan-Wigner
+        string AutoMPO threads, as Chain::four_correlation_tensor_spinful
+        does on itensor_version=3 (mpscpp3/chain_session.h)."""
+        n = 2 * self.sites.length()
+        return self._four_point_per_tuple(
+            wf, n,
+            lambda m: ("Cdagup" if m % 2 == 0 else "Cdagdn", m // 2 + 1),
+            lambda m: ("Cup" if m % 2 == 0 else "Cdn", m // 2 + 1),
+            accelerate)
+
+    def _four_point_per_tuple(self, wf, n, cdag, c_of, accelerate):
+        """The four-point tensor of n modes, one exact MPO per tuple;
+        cdag(m)/c_of(m) give the (name, site_1based) of mode m."""
         out = np.zeros((n, n, n, n), dtype=complex)
         for i in range(n):
             for j in range(n):
@@ -2209,7 +2232,7 @@ class Chain:
                         if accelerate and current > conj_idx:
                             continue
                         ampo = AutoMPO(self.sites)
-                        ampo.add(1.0, "Cdag", i + 1, "C", j + 1, "Cdag", k + 1, "C", l + 1)
+                        ampo.add(1.0, *cdag(i), *c_of(j), *cdag(k), *c_of(l))
                         op = to_mpo(ampo, cutoff=_BUILD_CUTOFF, maxdim=self.mpomaxm)
                         c = inner(wf, op, wf)
                         out[i, j, k, l] = c

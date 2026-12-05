@@ -319,6 +319,23 @@ def p_spinful_native(b):
     return fc.gs_energy()
 
 
+def p_four_point_full(b):
+    """ctmode="full" on native spinful sites, where "python" once had no
+    route; ED has only "explicit"."""
+    n = 3
+    fc = _on(fermionchain.Spinful_Fermionic_Chain_Native(n), b)
+    h = 0
+    for i in range(n - 1):
+        h = h + fc.Cdagup[i] * fc.Cup[i + 1] + fc.Cdagdn[i] * fc.Cdn[i + 1]
+    h = h + h.get_dagger()
+    for i in range(n):
+        h = h + 1.5 * fc.Nup[i] * fc.Ndn[i] - 0.6 * (fc.Nup[i] + fc.Ndn[i])
+        h = h + 0.1 * i * fc.Nup[i]
+    fc.set_hamiltonian(h)
+    return fc.get_gs().get_four_correlation_tensor(
+        ctmode="explicit" if b == ED else "full")
+
+
 def p_higher_sites(b):
     n = 5  # a spin-1 chain
     sc = _on(spinchain.Spin_Chain([3] * n), b)
@@ -418,6 +435,7 @@ PROBES = {
     "sites.higher": Probe(p_higher_sites),
     "sites.mixed": Probe(p_mixed_chain),
     "sites.parity_odd": Probe(p_parity_odd),
+    "correlator.four_point.full": Probe(p_four_point_full, tol=1e-5),
 }
 
 # Rows with no probe yet, each with the reason. Their cells are not
@@ -443,7 +461,6 @@ NO_PROBE = {
     "correlator.two_point": "get_correlator is deprecated for vev, "
                             "which has its probe",
     "correlator.four_point.explicit": "to write",
-    "correlator.four_point.full": "to write",
     "correlator.four_point.sweep": "to write",
     "topology": "to write",
     "dynamical.maxent": "its kernel is not a Lorentzian, and ED has no "
@@ -456,7 +473,7 @@ NO_PROBE = {
     "thermal.metts_vev": "a stochastic average",
     "thermal.metts_dynamical": "a stochastic average",
 }
-MAX_NO_PROBE = 29
+MAX_NO_PROBE = 28
 
 # Cells whose probe disagrees with the table, as (key, backend): reason.
 # Each is a strict xfail: it must be settled in the code or by the

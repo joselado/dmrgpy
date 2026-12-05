@@ -126,7 +126,9 @@ $A_0$. It solves
 $$H_\lambda=H+\lambda\big(A-A_0-d\big)^2,$$
 
 increasing $\lambda$ until the constraint holds, and returns
-$\Delta(d)=E_0(A_0+d)-E_0(A_0)$.
+$\Delta(d)=E_0(A_0+d)-E_0(A_0)$. Since $A$ has integer eigenvalues,
+$\lambda$ larger than twice the energy scale of $H$ is always enough; past
+that the method raises.
 
 ```python
 gap2 = fc.get_charge_gap(d=2)    # fc: a fermionic chain; add two particles
@@ -134,8 +136,11 @@ gap2 = fc.get_charge_gap(d=2)    # fc: a fermionic chain; add two particles
 
 `d=2` is the cost of adding a pair, and `d=-2` of removing one.
 `Fermionic_Chain`, `Spinful_Fermionic_Chain` and the native spinful chain
-have this method. The [conserved sectors](ground-state.md#fixed-particle-number-or-fixed-magnetization) give the same energies
-directly, $E_0(N)$ for each $N$.
+have this method. `d` must be an integer, and $N+d$ must fit in the
+chain, or it raises `ValueError`. The [conserved sectors](ground-state.md#fixed-particle-number-or-fixed-magnetization) give the same energies
+directly, $E_0(N)$ for each $N$. On a chain with a conserved sector the
+method uses them: it solves the sector with $N+d$, and with a fixed $S_z$
+it takes the lowest of the $S_z$ values that $d$ electrons can reach.
 
 ## Non-Hermitian Hamiltonians
 

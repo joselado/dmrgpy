@@ -92,3 +92,18 @@ first. The file loads when `manybodychain.py`, `groundstate.py`, `mode.py`,
   on spinless sites with a one-sweep session, else `"explicit"` in a sector
   and `"fast"` outside. Do NOT add a condition to one branch of
   `_default_dmmode` only (`test_audit_2026_11_21_corrmat.py`).
+- **The sweep check of an H set as an MPO reads the scale the MPO
+  carries.** A `StaticOperator` keeps `coefficient_scale` and `constant`
+  from the MultiOperators it was built from
+  (`groundstate.coefficient_scale`), propagated through its scalar, sum,
+  product and dagger, so `groundstate.energy_scale` gives `toMPO(H)` the
+  scale of `H`. The old `|e0|` fallback made every converged solve of an
+  H with ground energy 0 (S^2_total) warn; it is now only for an operator
+  of unknown origin. A new method that changes a `StaticOperator`'s handle
+  sets both fields (`test_audit_2026_12_06_misc.py`).
+- **`get_charge_gap` never loops without a bound.** A non-integer `d` or
+  an N+d outside 0..nmax raises `ValueError` before any solve of the gap;
+  a chain with a conserved sector solves the shifted sector directly
+  (the lowest of the reachable Sz with a fixed Sz); the penalty route of
+  `gap.sector_gap` stops at `PENALTY_SCALE_LIMIT` (4) times the energy
+  scale of H with a `RuntimeError` (`test_audit_2026_12_06_misc.py`).

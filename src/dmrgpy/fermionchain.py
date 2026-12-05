@@ -82,8 +82,10 @@ class Fermionic_Chain(Many_Body_Chain):
         self.gaussian_basis = basis
         self.site_hamiltonian = H
     def get_charge_gap(self,**kwargs):
-        """Return the charge gap"""
-        return gap.sector_gap(self,sum(self.N),**kwargs)
+        """E0(N+d) - E0(N), the energy to add d particles (d=1 by
+        default) to the ground state, see gap.charge_gap: by a penalty on
+        N, or in the shifted sector when the chain holds one"""
+        return gap.charge_gap(self,sum(self.N),len(self.N),**kwargs)
     def get_logdimension(self):
         """Return the logarithm of the Hilbert space dimension"""
         return len(self.C)*np.log(2) # log dimension
@@ -417,8 +419,8 @@ class Spinful_Fermionic_Chain_Native(KondoSpectrumMixin,KondoScreeningMixin,ESRS
     restores and extends the win at n=12. See
     examples/four_correlation_tensor_spinful_native for the full
     picture across all four combinations and sizes. Prefer
-    ctmode="full" for this class whenever it's available (it always is,
-    for itensor_version=3).
+    ctmode="full" for this class whenever it's available (it is on
+    itensor_version=3, "python" and "julia_live").
 
     Kept as an alternative backend (correctness cross-checked exactly
     against ED and against Spinful_Fermionic_Chain, for the ground-state
@@ -466,8 +468,10 @@ class Spinful_Fermionic_Chain_Native(KondoSpectrumMixin,KondoScreeningMixin,ESRS
         self.fermionic = True
         self.use_ampo_hamiltonian = True # use ampo
     def get_charge_gap(self,**kwargs):
-        """Return the charge gap"""
-        return gap.sector_gap(self,sum(self.Ntot),**kwargs)
+        """E0(N+d) - E0(N), the energy to add d electrons (d=1 by
+        default) to the ground state, see gap.charge_gap: by a penalty on
+        N, or in the shifted sector when the chain holds one"""
+        return gap.charge_gap(self,sum(self.Ntot),2*len(self.Ntot),**kwargs)
     def get_density(self,**kwargs):
         """
         Return the density in each site, summing over spin channels

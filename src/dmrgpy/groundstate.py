@@ -245,18 +245,33 @@ def warn_unconverged(self):
 GS_SWEEP_TOL = 1e-9
 
 
+def coefficient_scale(MO):
+    """(s, c) of a MultiOperator: s the sum of the magnitudes of the
+    coefficients of its non-constant terms, which bounds the spectral
+    range of its non-constant part, and c the sum of its constant terms.
+    (None, None) for anything that has no terms."""
+    terms = getattr(MO,"op",None)
+    if terms is None: return None,None
+    s,c = 0.0,0.0j
+    for t in terms:
+        if any(f[0]!="Id" for f in t[1:]): s += abs(complex(t[0]))
+        else: c += complex(t[0])
+    return s,c
+
+
 def energy_scale(self,e0=None):
     """The energy scale the sweep check is relative to: the sum of the
     magnitudes of the coefficients of H, constants left out, which bounds
     its spectral range (the same scale as the charge penalty of a sector on
-    "python", sector.terms_scale). An H set as an MPO has no terms, and
-    then |e0| is the scale, floored at 1e-300."""
+    "python", sector.terms_scale). An H set as an MPO (a StaticOperator)
+    carries the same bound, propagated from the MultiOperators it was
+    built from through its algebra (StaticOperator.coefficient_scale), so
+    that toMPO(H) and H get one scale. Only an operator with neither
+    falls back to |e0|, floored at 1e-300."""
     h = self.hamiltonian
-    if hasattr(h,"op"):
-        tot = 0.0
-        for t in h.op:
-            if any(f[0]!="Id" for f in t[1:]): tot += abs(complex(t[0]))
-        if tot>0.0: return tot
+    tot = getattr(h,"coefficient_scale",None) # a StaticOperator
+    if hasattr(h,"op"): tot = coefficient_scale(h)[0]
+    if tot is not None and tot>0.0: return float(tot)
     return max(abs(float(np.real(e0))) if e0 is not None else 0.0,1e-300)
 
 

@@ -448,7 +448,8 @@ def get_four_correlation_tensor_fold(wf, accelerate=True, **kwargs):
     MBO = wf.MBO
     version = getattr(MBO, "itensor_version", None)
     if version not in ("python", 3):
-        raise ValueError("ctmode='fold' needs itensor_version='python' or 3")
+        raise NotImplementedError("ctmode='fold' needs itensor_version="
+                                  "'python' or 3; use ctmode='explicit'")
     cdag_ops = _single_factor_modes(MBO.Cdag)
     c_ops = _single_factor_modes(MBO.C)
     if cdag_ops is None or c_ops is None:
@@ -479,7 +480,9 @@ def get_four_correlation_tensor_batched(wf, accelerate=True, **kwargs):
     MBO = wf.MBO
     version = getattr(MBO, "itensor_version", None)
     if version != "python":
-        raise ValueError("ctmode='batched' needs itensor_version='python'")
+        raise NotImplementedError("ctmode='batched' needs itensor_version="
+                                  "'python'; use ctmode=None, the fastest "
+                                  "route of this backend")
     cdag_ops = _single_factor_modes(MBO.Cdag)
     c_ops = _single_factor_modes(MBO.C)
     if cdag_ops is None or c_ops is None:
@@ -546,7 +549,13 @@ def get_four_correlation_tensor_cpp(wf,accelerate=True,**kwargs):
         # as-is -- four_correlation_tensor_spinful() is the flavor-
         # resolved counterpart (mpscpp3/chain_session.h), returning the
         # same tensor over the 2*n flat fermionic modes this chain's n
-        # native sites represent.
+        # native sites represent. pyitensor's Chain has the same method,
+        # one AutoMPO per tuple of the same names.
+        if not hasattr(self._session,"four_correlation_tensor_spinful"):
+            raise NotImplementedError("ctmode=\"full\" on native spinful "
+                    "sites needs itensor_version=3 or \"python\", got "
+                    "itensor_version=%r; use ctmode=\"explicit\""
+                    %(self.itensor_version,))
         return self._session.four_correlation_tensor_spinful(wf.cpp_handle,accelerate)
     return self._session.four_correlation_tensor(wf.cpp_handle,accelerate)
 
@@ -600,8 +609,8 @@ def get_four_correlation_tensor_sweep(wf,accelerate=True,**kwargs):
     from .. import fermionchain
     if type(self)==fermionchain.Spinful_Fermionic_Chain_Native:
         raise NotImplementedError("ctmode=\"sweep\" has no native-spinful-site "
-                "counterpart yet; use ctmode=\"full\" "
-                "(four_correlation_tensor_spinful) instead")
+                "counterpart yet; use ctmode=\"fold\", the same tensor by "
+                "local folds on itensor_version=3 and \"python\"")
     if self.itensor_version=="julia_live": # mpsjulialive/fourpoint.jl
         from ..mpsjulialive import fourpoint
         return fourpoint.four_correlation_tensor_sweep(wf,accelerate)

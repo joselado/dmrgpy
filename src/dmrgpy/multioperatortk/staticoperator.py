@@ -9,25 +9,48 @@ from ..mps import MPS
 from copy import copy as _shallow_copy
 
 class StaticOperator():
+    """An already-built MPO. Next to its handle it carries
+    coefficient_scale, a bound on the spectral range of its non-constant
+    part, and constant, its constant part: for one built from a
+    MultiOperator they are that operator's sum of the magnitudes of the
+    non-constant coefficients and its constant terms
+    (groundstate.coefficient_scale), and the algebra below propagates
+    them, so that the sweep check of an H set as an MPO
+    (groundstate.energy_scale) is relative to the same scale as the same H
+    written as a MultiOperator. None when the origin is unknown."""
     def __init__(self,MO,MBO):
         """Init, takes as input a multioperator and the MBO"""
+        from ..groundstate import coefficient_scale
         self.MBO = MBO # store the many-body object
         self.cpp_handle = MBO._session.build_operator(MO.to_terms())
+        self.coefficient_scale,self.constant = coefficient_scale(MO)
+    def _with(self,handle,scale,constant):
+        out = self.copy()
+        out.cpp_handle = handle
+        out.coefficient_scale,out.constant = scale,constant
+        return out
     def __mul__(self,v):
         from ..multioperator import MultiOperator, isnumber
         if type(v)==MPS: # input is an MPS
             handle = self.MBO._session.apply_pure_operator(self.cpp_handle,v.cpp_handle)
             return MPS(self.MBO,cpp_handle=handle).copy()
         elif type(v)==StaticOperator: # input is an MPO
-            out = self.copy()
-            out.cpp_handle = self.MBO._session.multiply_operators(self.cpp_handle,v.cpp_handle)
-            return out
+            # (A1+c1)(A2+c2): the non-constant part is A1A2+c2A1+c1A2
+            s1,c1 = self.coefficient_scale,self.constant
+            s2,c2 = v.coefficient_scale,v.constant
+            known = None not in (s1,c1,s2,c2)
+            return self._with(self.MBO._session.multiply_operators(
+                    self.cpp_handle,v.cpp_handle),
+                    s1*s2+abs(c1)*s2+abs(c2)*s1 if known else None,
+                    c1*c2 if known else None)
         elif type(v)==MultiOperator: # input is a multioperator
             return self*StaticOperator(v,self.MBO)
         elif isnumber(v): # scalar rescale, no contraction/bond growth
-            out = self.copy()
-            out.cpp_handle = self.MBO._session.scale_operator(self.cpp_handle,complex(v))
-            return out
+            s,c = self.coefficient_scale,self.constant
+            return self._with(self.MBO._session.scale_operator(
+                    self.cpp_handle,complex(v)),
+                    None if s is None else abs(complex(v))*s,
+                    None if c is None else complex(v)*c)
         else:
             raise TypeError("Unrecognized type in __mul__ %s" % (type(v),))
     def __rmul__(self,v):
@@ -56,14 +79,18 @@ class StaticOperator():
             raise NotImplementedError("MPO sum is not implemented for "
                     "this backend yet (itensor_version 2, 3 and "
                     "'python' support it, 'julia_live' doesn't)")
-        out = self.copy()
-        out.cpp_handle = self.MBO._session.sum_operators(self.cpp_handle,v.cpp_handle)
-        return out
+        s1,c1 = self.coefficient_scale,self.constant
+        s2,c2 = v.coefficient_scale,v.constant
+        known = None not in (s1,c1,s2,c2)
+        return self._with(self.MBO._session.sum_operators(
+                self.cpp_handle,v.cpp_handle),
+                s1+s2 if known else None,c1+c2 if known else None)
     def __sub__(self,v): return self + (-1)*v
     def get_dagger(self):
-        out = self.copy()
-        out.cpp_handle = self.MBO._session.hermitian_operator(self.cpp_handle)
-        return out
+        c = self.constant
+        return self._with(self.MBO._session.hermitian_operator(
+                self.cpp_handle),self.coefficient_scale,
+                None if c is None else complex(c).conjugate())
     def copy(self):
         # A shallow copy is enough, for the same reasons as MPS.copy()
         # (see mps.py): the opaque cpp_handle is never mutated in place

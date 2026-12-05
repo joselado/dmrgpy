@@ -360,5 +360,5 @@ def test_batched_rejects_a_backend_it_cannot_serve():
         pytest.skip("requires the compiled mpscpp3 (ITensor v3) extension")
     fc, _h = hopping_interaction_chain(3)
     wf = fc.get_gs(mode="DMRG")
-    with pytest.raises(ValueError):
+    with pytest.raises(NotImplementedError):  # capabilities.REFUSAL
         wf.get_four_correlation_tensor(ctmode="batched")
