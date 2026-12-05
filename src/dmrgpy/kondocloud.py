@@ -142,7 +142,10 @@ def kondo_cloud(self, imp=None, lead=None, a=0.9, connected=False,
     docstring.
 
     imp is the impurity orbital and lead the lead orbitals ordered by
-    distance; both default to the layout anderson_lead stores. a is a
+    distance; both default to the layout anderson_lead stores. On a chain
+    in a Gaussian basis (set_gaussian_basis), lead lists original
+    orbitals, measured through the rotation, and imp must be a fixed
+    orbital, so the numbers are those of the site basis. a is a
     number or a list of numbers. connected=True takes the zz connected form
     the paper uses in a field. Without it, a warning says when
     |Sigma(L-1)| > sum_rule_tol, since then the state is not a singlet.
@@ -166,11 +169,25 @@ def kondo_cloud(self, imp=None, lead=None, a=0.9, connected=False,
     szd = vev(self.Sz[imp])
     sz2 = vev(self.Sz[imp]*self.Sz[imp])
     mu = sz2 - szd**2
+    # On a chain in a Gaussian basis the lead orbitals are the original
+    # ones, measured through the rotation; the impurity is fixed. A rotated
+    # S_i is a sum over all pairs of rotated modes, so one vev each.
+    from .kondoscreening import original_orbitals
+    rotate = original_orbitals(self, [imp], "get_kondo_cloud")
     # One sweep on "python" when every term sits on one or two sites (the
     # native chain, and the connected form on both), else one vev each.
     from . import correlator
     m = len(lead)
-    if connected:
+    if rotate is not None:
+        if connected:
+            norm = mu
+            szs = [rotate(self.Sz[i]) for i in lead]
+            corr = np.array([vev(self.Sz[imp]*sz) - szd*vev(sz)
+                             for sz in szs])
+        else:
+            norm = vev(_dot(self, imp, imp))
+            corr = np.array([vev(rotate(_dot(self, imp, i))) for i in lead])
+    elif connected:
         norm = mu
         both = correlator.sweep_vevs(self, [self.Sz[imp]*self.Sz[i]
                 for i in lead] + [self.Sz[i] for i in lead], mode=mode)

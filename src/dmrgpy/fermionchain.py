@@ -54,9 +54,12 @@ class Fermionic_Chain(Many_Body_Chain):
         """Set the Hamiltonian H of the original modes, rotated to the
         Gaussian basis `basis` (from get_gaussian_basis or natural_basis),
         and keep both on the chain as fc.gaussian_basis and
-        fc.site_hamiltonian, so that get_kondo_screening measures the
-        original bath. Without H the Hamiltonian kept by the last call is
-        used, so fc.set_gaussian_basis(fc.gaussian_basis.natural_basis())
+        fc.site_hamiltonian, so that get_kondo_screening and
+        get_kondo_cloud measure the original bath. A basis built on
+        another chain is copied and bound to this one, so one basis set on
+        several chains measures each chain with its natural_basis. Without
+        H the Hamiltonian kept by the last call is used, so
+        fc.set_gaussian_basis(fc.gaussian_basis.natural_basis())
         moves the chain to the natural orbitals of its ground state. A
         later set_hamiltonian drops both. Extra keywords go to
         set_hamiltonian."""
@@ -68,7 +71,13 @@ class Fermionic_Chain(Many_Body_Chain):
         if basis.V.shape[0]!=self.ns:
             raise ValueError("set_gaussian_basis: the basis has %d modes "
                     "and the chain %d" % (basis.V.shape[0],self.ns))
-        basis.chain = self # its natural_basis measures this chain
+        if basis.chain is not self:
+            # a basis of another chain is copied and bound to this one, so
+            # that the other chain keeps measuring itself with its
+            # natural_basis; V and the reference are never changed
+            import copy
+            basis = copy.copy(basis)
+            basis.chain = self
         self.set_hamiltonian(basis.rotate(H),**kwargs)
         self.gaussian_basis = basis
         self.site_hamiltonian = H

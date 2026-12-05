@@ -280,7 +280,8 @@ def anderson_chain(n, ed=-0.5, U=1.0, tD=0.2, Lambda=2.0, D=1.0, B=0.0,
     reference gives the same spectrum; it only decides how weakly
     entangled the ground state is in the new basis. fc.channels still
     lists the Wilson sites, which are now rotated orbitals, and
-    get_kondo_screening measures the original ones through the basis."""
+    get_kondo_screening and get_kondo_cloud measure the original ones
+    through the basis."""
     eds, tDs = np.atleast_1d(ed), np.atleast_1d(tD)
     if len(eds) != len(tDs) or len(eds) not in (1, 2):
         raise ValueError("ed and tD must both be numbers or both lists of two")

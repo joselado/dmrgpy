@@ -45,6 +45,24 @@ as an unscreened moment, so check both against a larger maxm.
 import numpy as np
 
 
+def original_orbitals(self, imps, name):
+    """None on a chain in the site basis. On a chain in a Gaussian basis
+    (Fermionic_Chain.set_gaussian_basis), the map basis.rotate that writes
+    an operator of the original orbitals in the chain's modes, after a
+    check that every impurity orbital in imps is a fixed orbital of the
+    basis, so that an operator on the impurity is measured as it is. Every
+    consumer of fc.channels goes through it: those indices are original
+    orbitals, and on the rotated chain the same indices are other modes."""
+    basis = getattr(self, "gaussian_basis", None)
+    if basis is None:
+        return None
+    if any(i not in basis.fixed for i in imps):
+        raise ValueError("%s: the impurity orbitals %s must be fixed "
+                         "orbitals of the chain's Gaussian basis (%s)"
+                         % (name, list(imps), basis.fixed))
+    return basis.rotate
+
+
 def kondo_screening(self, imp=None, bath=None, mode="DMRG"):
     """Return a dict with M_imp, M_env, M_n, schmidt (descending) and rho
     (the normalized single-occupancy block, modes ordered level by level,
@@ -69,16 +87,9 @@ def kondo_screening(self, imp=None, bath=None, mode="DMRG"):
     channels = bath if np.ndim(bath[0]) > 0 else None
     sites = [i for c in bath for i in c] if channels is not None else list(bath)
     vev = lambda op: self.vev(op, mode=mode)
-    basis = getattr(self, "gaussian_basis", None)
-    if basis is not None: # a chain in a Gaussian basis measures the
-        # original bath orbitals, through the rotation
-        if any(i not in basis.fixed for i in imps):
-            raise ValueError("get_kondo_screening: the impurity orbitals %s "
-                             "must be fixed orbitals of the chain's "
-                             "Gaussian basis (%s)" % (imps, basis.fixed))
-        szs = [basis.rotate(self.Sz[j]) for j in sites]
-    else:
-        szs = [self.Sz[j] for j in sites]
+    rotate = original_orbitals(self, imps, "get_kondo_screening")
+    szs = [self.Sz[j] if rotate is None else rotate(self.Sz[j])
+           for j in sites]
     mimp, mn = [], []
     for i in imps:
         pup = self.Nup[i] - self.Nup[i]*self.Ndn[i] # P^up

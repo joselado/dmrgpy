@@ -269,6 +269,17 @@ def _gaussian_state_dmrg(chain, kind, cm, eigval_cutoff, maxblocksize,
         gates = [(circuit.gate_matrix(c, s) if g == "hop" else
                   circuit.pair_gate_matrix(c, s), n)
                  for (g, n, c, s) in rotations]
+    if err > eigval_cutoff:
+        # the circuit keeps every decoupled occupation within eigval_cutoff
+        # of 0 or 1 unless a block reached maxblocksize first; rounding it
+        # then builds another state
+        warnings.warn("get_gaussian_state: the circuit decoupled a mode with "
+                      "occupation %.3e away from 0 or 1, above eigval_cutoff"
+                      "=%.1e, because its block reached maxblocksize=%s (or "
+                      "the end of the chain) first; the state is not the "
+                      "requested Gaussian state, raise maxblocksize"
+                      % (err, eigval_cutoff, maxblocksize),
+                      stacklevel=4)
     occ = np.rint(ns).astype(int)
     st = SiteArrays.product([_OCCUPIED if o == 1 else _EMPTY for o in occ])
     for (G, n) in reversed(gates):
@@ -369,11 +380,14 @@ def gaussian_state(chain, h=None, nf=None, cm=None, delta=None,
         for its mode to be decoupled; it sets the accuracy of the circuit.
     maxblocksize: the largest block of the circuit (default: no limit).
         A smaller one gives fewer gates and a smaller bond dimension, and
-        a less accurate state.
+        a less accurate state; a warning says when a block reached it
+        before its mode decoupled within eigval_cutoff.
     gutzwiller: on a Spinful_Fermionic_Chain, project out every doubly
         occupied orbital, prod_i (1 - Nup_i Ndn_i), and normalize.
     maxm, cutoff: the truncation of every gate (default: the chain's).
-    mode: "DMRG" (itensor_version=3, "python", "julia_live") or "ED"."""
+    mode: "DMRG" (itensor_version=3, "python", "julia_live") or "ED". ED
+        builds the exact state with no circuit, so eigval_cutoff and
+        maxblocksize do not apply there."""
     from .mode import resolve_mode
     mode = resolve_mode(chain, mode="DMRG" if mode is None else mode)
     _check_chain(chain, gutzwiller)

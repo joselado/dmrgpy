@@ -443,8 +443,8 @@ Hartree level of a half-filled impurity, which is the Fermi level at
 particle-hole symmetry. Any level gives the same spectrum, and it only
 decides how weakly entangled the ground state is. Away from particle-hole
 symmetry, and for two levels, the best reference is not settled.
-`get_kondo_screening` measures the original Wilson sites through the
-rotation, so its numbers are those of the site basis.
+`get_kondo_screening` and `get_kondo_cloud` measure the original Wilson
+sites through the rotation, so their numbers are those of the site basis.
 
 ### The Kondo cloud along a real-space lead
 

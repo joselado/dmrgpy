@@ -418,7 +418,13 @@ on `KondoScreeningMixin` (Sigma(x), xi_a, T_K of eq. 4). Sigma(L-1) = 0
 is exact only for a singlet, so L even at N = L; `half_filling=True`
 (the Nf sector) is needed away from ed = -U/2 and did not converge on
 `"python"` at L = 40. `tests/test_kondo_cloud.py`, `docs/development.md`
-4.8d.
+4.8d. On a chain in a Gaussian basis, fc.channels and a given `lead=` are
+original orbitals, and the cloud measures them through the rotation, as
+`get_kondo_screening` does: both go through
+`kondoscreening.original_orbitals`, which also refuses an impurity that is
+not a fixed orbital. Do NOT read fc.channels on such a chain without it;
+the sum rule cannot catch the error, since sum_i S_d.S_i is invariant
+under a rotation of the lead (`test_audit_2026_12_06_gaussian.py`).
 
 **The thermal Krylov route (2026-11-12)**, `get_kondo_spectrum(mode="ED",
 submode="KRYLOV")` in `kondospectrumtk/krylovkondo.py`, asked for by the

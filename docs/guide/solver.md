@@ -257,10 +257,11 @@ warning says so, and the state is one of the two, of definite parity. The keywor
   rotations that builds the state. A smaller value gives more gates and
   a more accurate state; 1e-8 is enough for a DMRG start.
 - `maxblocksize`: a smaller value gives a smaller bond dimension and a
-  less accurate state.
+  less accurate state. A warning says when it changes the state.
 - `maxm=`, `cutoff=`: the truncation (default: the chain's). A warning
   says when it changes the state.
-- `mode="ED"`: the same state as an exact vector.
+- `mode="ED"`: the exact Gaussian state as a vector, with no circuit,
+  so `eigval_cutoff` and `maxblocksize` do not apply.
 
 The examples `examples/fermion_models/gaussian_state` and
 `examples/fermion_models/gaussian_state_pairing` compare the correlations
@@ -315,9 +316,9 @@ orbitals) the gain we measured is smaller, about a factor 2 in `maxm` at
 equal accuracy. An operator on the impurity is measured as it is, and an
 operator of the original bath goes through `basis.rotate`. The chain
 keeps the basis as `fc.gaussian_basis` and the Hamiltonian of the
-original orbitals as `fc.site_hamiltonian`, so `get_kondo_screening`
-measures the original bath through the rotation and gives the numbers of
-the site basis; a later `set_hamiltonian` drops both. `basis.occupations`
+original orbitals as `fc.site_hamiltonian`, so `get_kondo_screening` and
+`get_kondo_cloud` measure the original bath through the rotation and give
+the numbers of the site basis; a later `set_hamiltonian` drops both. `basis.occupations`
 are the occupations of the rotated orbitals in the reference: the ones
 far from 0 and 1 carry the entanglement. On a Wilson chain,
 `wilsonchain.anderson_chain(..., basis="gaussian")` does all of this (see
