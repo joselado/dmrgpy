@@ -56,10 +56,16 @@ defined in [Dynamical correlators](dynamical-correlators.md#the-quantity).
 - `"maxent"`: the smoothest spectrum with the first six moments of
   $H-E_0$ in the state $B|\mathrm{GS}\rangle$. It gives the envelope of
   the spectrum, not its separate peaks.
-- `"CVMimag"`: the correction vector at 20 frequencies above the real
-  axis, continued to it with a Pade approximant. The total weight and the
-  peak positions are right, the peaks are smoothed: on a 6-site Heisenberg
-  chain the main peak is 8% lower than the exact one.
+- `"CVMimag"`: the resolvent at 20 frequencies $40\delta$ above the real
+  axis, continued to it with a Pade approximant. The continuation
+  amplifies the error of these 20 values by many orders of magnitude, so
+  they are solved to a relative accuracy of $10^{-10}$. On a 6-site
+  Heisenberg chain with $\delta=0.05$ the curve is within 6% of the peak
+  of the exact one, with the right weight, peak positions and peak
+  heights. Each call measures how much the curve moves when one of the 20
+  points is left out of the fit, and warns when this is above 10% of the
+  peak. This happens more often at larger $\delta$, where the 20 points
+  are far from the axis; `"CVM_explicit"` is then the better choice.
 
 As a rule: KPM for the full spectrum, CVM or TD for a narrow window at
 high resolution, TDZ when TD needs too large a bond dimension, EX or
@@ -132,8 +138,9 @@ the ground state itself, so `maxm` and `nsweeps` ([Ground state](ground-state.md
   `examples/dynamical_correlator/dynamical_correlator_kpm_energy_truncation`.
   It is experimental: compare with a run without it at one `kpm_scale`.
 - `sc.cvm_maxm` (CVM and CVM_explicit): the bond dimension of the
-  correction vector. By default it follows `sc.maxm`. Set it to give the
-  correction vector more states than the ground state has.
+  correction vector. By default it follows `sc.maxm`. Set it, to an
+  integer of at least 1, to give the correction vector more states than
+  the ground state has.
 - `sc.cvm_tol` (CVM): the relative tolerance of the solver (default
   $10^{-5}$). If a frequency point warns that it did not converge,
   increase `cvm_maxm`.
@@ -148,13 +155,14 @@ the ground state itself, so `maxm` and `nsweeps` ([Ground state](ground-state.md
   [PRB 66, 045114 (2002)](https://doi.org/10.1103/PhysRevB.66.045114).
   The correction vector is found by minimizing a functional with two-site
   sweeps, so the truncation is part of the ansatz. Set `cvm_nsweeps` and
-  `cvm_maxm`. The default `"cg"` works on every backend. The result is
+  `cvm_maxm`. The default `"cg"` works on every backend, and a pair the
+  variational solver cannot take goes to it with a warning. The result is
   a lower bound of the spectral weight, and close to a sharp peak it
   converges slowly with `cvm_maxm`; it warns when the truncation loses
   more than `cvm_weight_tol` of the weight. The variational solver is
   experimental: use it as a check of `submode="CVM_explicit"`.
 - `sc.inverse_nsweeps` (CVM_explicit, default 10): the largest number of
-  sweeps. The sweeps stop earlier when the weight stops changing, and the
+  sweeps, at least 1. The sweeps stop earlier when the weight stops changing, and the
   call warns naming this keyword when it still changes at the end. On
   `"julia_live"` and in a conserved sector the resolvent is solved by
   `applyinverse` (see [Operators](operators.md#states-and-operators)).

@@ -381,7 +381,7 @@ def applyinverse_dmrg(self,A,wf,delta=None,maxn=None):
         from .mpsjulialive.juliasession import Main
         if solver=="sweep": # mpsjulialive/implicit.jl, the same sweeps
             jlmps, history = Main.implicit_linear_solve(_julia_mpo(self,A),
-                    wf.jlmps,float(delta*norm),int(self.inverse_nsweeps),
+                    wf.jlmps,float(delta*norm),_checked_nsweeps(self),
                     int(self.maxm),float(self.cutoff))
             history = [float(r) for r in history]
             if min(history)>delta*norm:
@@ -403,7 +403,7 @@ def applyinverse_dmrg(self,A,wf,delta=None,maxn=None):
     if solver=="sweep": # pyitensor/implicit.py's linear_solve, and its
         # port Chain::apply_inverse_sweep on v3
         handle, history = self._session.apply_inverse_sweep(A.to_terms(),
-                wf.cpp_handle,delta*norm,int(self.inverse_nsweeps))
+                wf.cpp_handle,delta*norm,_checked_nsweeps(self))
         warn_sweep_residual(history,norm,delta)
         return mps.MPS(self,cpp_handle=handle).copy()
     handle = self._session.apply_inverse(A.to_terms(),wf.cpp_handle,
@@ -411,6 +411,12 @@ def applyinverse_dmrg(self,A,wf,delta=None,maxn=None):
     x = mps.MPS(self,cpp_handle=handle).copy()
     check_bicgstab(self,A,x,wf,norm,delta)
     return x
+
+
+def _checked_nsweeps(self):
+    """chain.inverse_nsweeps as an integer >= 1, or ValueError"""
+    from .cvm import inverse_nsweeps
+    return inverse_nsweeps(self)
 
 
 def warn_sweep_residual(history,norm,delta):

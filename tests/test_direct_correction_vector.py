@@ -147,13 +147,15 @@ def _heisenberg(version, n=6):
 
 @pytest.mark.parametrize("version", BACKENDS)
 def test_heisenberg_adjoint_and_general_pair_match_ed(version):
-    """an adjoint pair takes one solve, (Sx0, Sy1) two, and both are the
-    ED Lehmann density"""
+    """an adjoint pair takes one solve, (Sx0, Sy1) one too by complex
+    conjugation (a real H, Sy imaginary), a pair with a complex
+    coefficient two, and all are the ED Lehmann density"""
     sc = _heisenberg(version)
     sc.cvm_weight_tol = 1e-7
     es = np.linspace(0.2, 3.0, 5)
     for (A, B), nsol in (((sc.Sz[1], sc.Sz[1]), 1),
-                         ((sc.Sx[0], sc.Sy[1]), 2)):
+                         ((sc.Sx[0], sc.Sy[1]), 1),
+                         ((sc.Sx[0], sc.Sx[1] + 1j*sc.Sz[1]), 2)):
         _, y, rep = sc.get_dynamical_correlator(
             submode="CVM_explicit", name=(A, B), es=es, delta=0.2, info=True)
         _, ref = sc.get_dynamical_correlator(

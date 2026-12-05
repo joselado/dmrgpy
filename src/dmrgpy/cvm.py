@@ -26,11 +26,15 @@ def dynamical_correlator(self,es=np.linspace(0.,10.0,100),
     and the certificate "truncation_loss" with "b_norm_lost" (see
     dynamical_correlator_ddmrg).
     """
+    solver = resolve_cvm_solver(self) # a misspelled value raises here
+    check_delta(delta)
+    correction_vector_maxm(self) # cvm_maxm is checked before any work
     AB = operatornames.str2MO(self,name,i=i,j=j) # resolve operators once
     A,B = AB[0],AB[1]
     if _use_ddmrg(self,A,B): # variational solver (python, v3, julia_live)
         return dynamical_correlator_ddmrg(self,A,B,es=es,delta=delta,
                                           info=info)
+    if solver=="variational": _warn_variational_fallback(self,A,B)
     wf0 = self.get_gs() # computes or returns the cached GS; also sets self.e0
     # sweep parameters used both by B*wf0 below and by every CG solve
     with _cvm_sweep_params(self):
@@ -54,6 +58,82 @@ def dynamical_correlator(self,es=np.linspace(0.,10.0,100),
 
 
 
+CVM_SOLVERS = ("cg","variational")
+
+
+def resolve_cvm_solver(self):
+    """chain.cvm_solver, checked: "cg" or "variational", anything else
+    raises ValueError (it used to run the conjugate gradient for every
+    value but "variational", a misspelling included)."""
+    s = getattr(self,"cvm_solver","cg")
+    if not (isinstance(s,str) and s in CVM_SOLVERS):
+        raise ValueError("cvm_solver must be 'cg' or 'variational', got "
+                         +repr(s))
+    return s
+
+
+def check_delta(delta):
+    """The broadening of a resolvent route must be a positive number, as
+    on submode="TASK"; the wording is TASK's."""
+    try: ok = float(delta)>0.0
+    except (TypeError,ValueError): ok = False
+    if not ok: raise ValueError("delta must be positive, got %r" % (delta,))
+
+
+def _integer_at_least_one(value):
+    if isinstance(value,(bool,np.bool_)): return False
+    try: f = float(value)
+    except (TypeError,ValueError): return False
+    return np.isfinite(f) and f.is_integer() and f>=1.0
+
+
+def inverse_nsweeps(self):
+    """chain.inverse_nsweeps, checked: an integer >= 1. With 0 the direct
+    sweeps of CVM_explicit returned exact zeros with a clean
+    certificate."""
+    n = self.inverse_nsweeps
+    if not _integer_at_least_one(n):
+        raise ValueError("inverse_nsweeps must be an integer >= 1, got %r"
+                         % (n,))
+    return int(n)
+
+
+def check_resolvent_call(self,submode,**kwargs):
+    """The settings and the broadening of submode="CVM", "CVM_explicit"
+    and "CVMimag", checked before the ground state is touched
+    (dynamics.get_dynamical_correlator); the routes check them again for
+    their direct callers."""
+    if "delta" in kwargs: check_delta(kwargs["delta"])
+    correction_vector_maxm(self)
+    if submode=="CVM": resolve_cvm_solver(self)
+    else: inverse_nsweeps(self)
+
+
+def _first_time(self,what):
+    """True the first time a chain asks for this warning: the record is
+    kept on the chain, so a new chain warns again"""
+    seen = self.__dict__.setdefault("_cvm_warned",set())
+    if what in seen: return False
+    seen.add(what)
+    return True
+
+
+def _warn_variational_fallback(self,A,B):
+    """cvm_solver="variational" on a call it cannot serve takes the
+    conjugate gradient, a correct route; this says so, once per chain."""
+    if self.itensor_version not in ("python",3,"julia_live"):
+        why = "itensor_version=%r has no variational solver" % (
+                self.itensor_version,)
+    else:
+        why = ("the pair is not proven to be an adjoint pair A = B^dagger, "
+               "which the variational functional needs")
+    if not _first_time(self,"variational fallback: "+why): return
+    import warnings
+    warnings.warn("cvm_solver='variational': %s, so this correlator takes "
+                  "the conjugate gradient (cvm_solver='cg') instead" % why,
+                  RuntimeWarning,stacklevel=3)
+
+
 def _use_ddmrg(self,A,B):
     """Whether to route this correlator through the variational
     (Jeckelmann DDMRG) solver instead of the global conjugate gradient.
@@ -61,16 +141,20 @@ def _use_ddmrg(self,A,B):
     Three conditions, all necessary:
 
     * `self.cvm_solver == "variational"` -- opt-in, so the default path
-      stays byte-identical on every backend (see manybodychain.py).
-    * `itensor_version in ("python", 3)` -- the two backends that have
-      the two-site sweep (`pyitensor/ddmrg.py`, `Chain::ddmrg_correction_vector`
-      in `mpscpp3/chain_session.h`); v2 and julia_live use the CG.
+      stays byte-identical on every backend (see manybodychain.py). Any
+      value but "cg" and "variational" raises (resolve_cvm_solver).
+    * `itensor_version in ("python", 3, "julia_live")` -- the backends
+      that have the two-site sweep (`pyitensor/ddmrg.py`,
+      `Chain::ddmrg_correction_vector` in `mpscpp3/chain_session.h`,
+      `mpsjulialive/ddmrg.py`); v2 uses the CG.
     * A == B^dagger -- the variational principle needs a real quadratic
       form bounded below, i.e. the same operator on both sides. A general
       off-diagonal <GS|A (z-H)^-1 B|GS> has no such functional, so it
       falls back to CG rather than silently minimizing the wrong thing.
+
+    The fallback of the last two is warned by dynamical_correlator.
     """
-    if getattr(self,"cvm_solver","cg")!="variational": return False
+    if resolve_cvm_solver(self)!="variational": return False
     if self.itensor_version not in ("python",3,"julia_live"): return False
     # Unlike the CG path below, which only ever *applies* A and B (so the
     # already-built operators toMPO() returns work there unchanged), this
@@ -305,9 +389,15 @@ def correction_vector_maxm(self):
     """The bond dimension of the correction vector: chain.cvm_maxm, or
     the chain's maxm at the time of the call when cvm_maxm is None (the
     default since 2026-12-02), so that a script that raises maxm after
-    building the chain also raises it for every CVM route"""
+    building the chain also raises it for every CVM route. Any other value
+    than None or an integer >= 1 raises ValueError: 0 meant no cap on
+    "python" and raised on v3"""
     m = self.cvm_maxm
-    return int(self.maxm if m is None else m)
+    if m is None: return int(self.maxm)
+    if not _integer_at_least_one(m):
+        raise ValueError("cvm_maxm must be None (follow maxm) or an integer "
+                         ">= 1, got %r" % (m,))
+    return int(m)
 
 
 @contextlib.contextmanager
@@ -577,35 +667,183 @@ def _warn_if_unconverged(self,omega,best_res,tol,bnorm,factor=100.):
 
 
 
+# submode="CVMimag": the resolvent at CONTINUATION_POINTS frequencies
+# CONTINUATION_HEIGHT*delta above the real axis, continued down to delta
+# by a Pade fit. The continuation amplifies the error of its inputs by
+# many orders of magnitude: inputs solved to 1e-5 (BiCGSTAB at cvm_tol)
+# gave curves 0.38 to 0.61 of the peak off ED on 6 sites, inputs solved
+# to about 1e-12 give the floor of the exact inputs. CONTINUATION_TOL is
+# the relative tolerance of each input, and CONTINUATION_SPREAD the
+# leave-one-out spread of the fit, in units of the peak, above which the
+# curve is returned with a warning.
+CONTINUATION_POINTS = 20
+CONTINUATION_HEIGHT = 40.
+CONTINUATION_TOL = 1e-10
+CONTINUATION_SPREAD = 0.1
+
+
+
+
 def dynamical_correlator_analytic_continuation(self,name=None,
-        delta=1e-1,es=np.linspace(0.,5.0,300)):
+        delta=1e-1,es=np.linspace(0.,5.0,300),i=0,j=0,info=False):
     """
-    Compute the dynamical correlator using analytic continuation
+    The dynamical correlator by analytic continuation: the resolvent
+    P_AB(z) = <GS|A (z+E0-H)^-1 B|GS> at CONTINUATION_POINTS points
+    z = x + i*CONTINUATION_HEIGHT*delta, x on the range of es, continued
+    to w + i*delta by a Pade fit (padetk). The result is the house density
+    of dynamics.py for any pair, by the algebra of the real-time routes
+    (timedependent.lehmann_density_from_one_sided): with
+    F[(A,B)] = i*P_AB(w+i*delta)/pi,
+
+        C_AB = ( F[(A,B)] + conj(F[(B^dagger,A^dagger)]) ) / 2,
+
+    which is -Im P_AB/pi for a proven adjoint pair (one set of solves) and
+    takes a second set of solves for any other pair. The array is complex.
+    It used to continue P of the pair (B^dagger,A^dagger) and return
+    -Im of it for every pair, 0.40 of the peak off for (C0,Cdag2) on a
+    6-site fermion chain with complex hoppings.
+
+    The inputs are the direct sweeps of CVM_explicit
+    (session.resolvent_correlator: B|GS> applied exactly, bond dimension
+    cvm_maxm, stop at a relative change of a tenth of CONTINUATION_TOL) on
+    "python" and v3 without a conserved sector, and applyinverse with
+    delta=CONTINUATION_TOL elsewhere. A BiCGSTAB solve there warns, since
+    its inputs are not accurate enough for the continuation.
+
+    The continuation is ill conditioned, so every call measures how much
+    the curve moves when one of the points is left out of the fit (the
+    median over the points), and warns when that is above
+    CONTINUATION_SPREAD of the peak. info=True
+    returns a dict as a third element: "spread" (that measure),
+    "solves_per_point", "route", and per input point "z", "change" and
+    "estimated_error" of the sweeps (None on applyinverse).
     """
-    A,B = name[0],name[1]
-    wf = self.get_gs() # get the ground state
-    wfa = A.get_dagger()*wf # apply A to the GS
-    wfb = B*wf # apply B to the GS
-    e0 = self.gs_energy() # ground state energy
-    Hp = self.hamiltonian - e0
-    def f(e): # function to compute
-        wfi = self.applyinverse(-self.hamiltonian+(e0+e),wfa)
-        return wfb.dot(wfi) # return result
-#    return es,-np.array([f(e+1j*delta*10) for e in es]).imag*2/np.pi # brute force
-    from .analyticcontinuation import imag2real
-    xz = es*1j
-    xz = np.linspace(delta*10,10.,100)*1j
-    xz = np.concatenate([-xz,xz])
-    xz = np.linspace(min(es),max(es),20) + delta*40*1j
-#    xz = [np.random.random()-.5+1j*np.random.random()+0.5j for i in range(40)]
-#    xz = 40.*np.array(xz)
-    outz = np.array([f(z) for z in xz]) # complex axis
-    esz,out = imag2real(xz,outz,x=es+1j*delta)
-    # -Im G/pi, the Lehmann density of dynamics.py's convention; this was
-    # -2 Im G/pi, twice the weight of every other route, unnoticed while
-    # dmrgpy.padetk was missing and the route could not run (2026-10-23)
-    out = -out.imag/np.pi
+    from . import timedependent
+    from .multioperatortk import canonical
+    check_delta(delta)
+    es = np.asarray(es,dtype=float)
+    if es.size==0: raise ValueError("es must not be empty")
+    pair = operatornames.str2MO(self,name,i=i,j=j)
+    wf = self.get_gs() # the chain's state
+    e0 = self.gs_energy()
+    xz = np.linspace(np.min(es),np.max(es),CONTINUATION_POINTS) + \
+            CONTINUATION_HEIGHT*delta*1j
+    w = es + 1j*delta
+    rep = dict(z=[],change=[],estimated_error=[],route=None)
+    def continuation(X,Y):
+        """the Pade continuation of P_XY from xz, at w, for all the points
+        and with each point left out"""
+        vals = _continuation_inputs(self,X,Y,wf,e0+xz,rep)
+        from .padetk import bruteforcepade as pade
+        def at_w(m):
+            if not np.any(vals): return np.zeros(len(w),dtype=complex)
+            p = pade.fit(xz[m],vals[m])
+            return np.array([p(x) for x in w])
+        allpts = np.ones(len(xz),dtype=bool)
+        loo = []
+        for k in range(len(xz)):
+            m = allpts.copy(); m[k] = False
+            loo.append(at_w(m))
+        return at_w(allpts),loo
+    A,B = pair[0],pair[1]
+    if timedependent._pair_is_self_adjoint(pair):
+        p,loo = continuation(A,B)
+        density = lambda q: -q.imag/np.pi + 0.0j
+        out = density(p)
+        others = [density(q) for q in loo]
+        nsolve = 1
+    else: # (F[(A,B)] + conj(F[(B^dagger,A^dagger)]))/2, F = i P/pi
+        Bd,Ad = timedependent._adjoint_pair(pair)
+        p1,loo1 = continuation(A,B)
+        p2,loo2 = continuation(Bd,Ad)
+        density = lambda q1,q2: 0.5j*(q1-np.conj(q2))/np.pi
+        out = density(p1,p2)
+        others = [density(q,p2) for q in loo1]+[density(p1,q) for q in loo2]
+        nsolve = 2
+    # The certificate: the median over the points of how far the curve
+    # moves when that point is left out of the fit, in units of its peak.
+    # The median and not the largest, since one left-out point can put a
+    # spurious pole of the fit next to the axis. Measured against ED on
+    # 6-site chains with the direct sweeps, it was 0.2 to 4 times the true
+    # error (0.0004 to 0.08 of the peak), and 1.27 on a run 1.38 off.
+    peak = np.max(np.abs(out))
+    spread = 0.0
+    if peak>0.0:
+        spread = float(np.median([np.max(np.abs(q-out)) for q in others]))
+        spread /= peak
+    if not spread<=CONTINUATION_SPREAD:
+        import warnings
+        warnings.warn(
+            "CVMimag: the analytic continuation is ill conditioned here: "
+            "leaving one of its %d points out of the fit moves the curve by "
+            "%.2g of its peak (the median over the points), above %g. The "
+            "returned curve can be off by about that much; "
+            "submode='CVM_explicit' solves the resolvent at each frequency "
+            "instead" % (CONTINUATION_POINTS,spread,CONTINUATION_SPREAD),
+            RuntimeWarning,stacklevel=3)
+    if info:
+        rep["spread"] = spread
+        rep["solves_per_point"] = nsolve
+        rep["tol"] = CONTINUATION_TOL
+        return es,out,rep
     return es,out
+
+
+def _continuation_inputs(self,X,Y,wf,zs,rep):
+    """P_XY(z) = <GS|X (z-H)^-1 Y|GS> at the absolute frequencies zs:
+    the direct sweeps where cvmexplicit.applies, applyinverse otherwise.
+    Appends the certificate of each point to rep."""
+    from . import cvmexplicit
+    from .multioperatortk import canonical
+    direct,_ = cvmexplicit.applies(self,X,Y)
+    if direct:
+        from .pyitensor.resolvent import DISCARDED_FACTOR
+        hermitian = bool(self.is_hermitian(self.hamiltonian))
+        terms_x = None if canonical.is_dagger_pair(X,Y) else \
+                X.get_dagger().to_terms()
+        recs = self._session.resolvent_correlator(
+                self.hamiltonian.to_terms(),Y.to_terms(),terms_x,
+                wf.cpp_handle,[complex(z) for z in zs],
+                correction_vector_maxm(self),inverse_nsweeps(self),
+                CONTINUATION_TOL,hermitian,"complex")
+        recs = [dict(r) for r in recs]
+        rep["route"] = "sweeps"
+        for z,r in zip(zs,recs):
+            rep["z"].append(complex(z))
+            rep["change"].append(r["change"])
+            rep["estimated_error"].append(DISCARDED_FACTOR*(
+                    r["discarded"][-1] if r["discarded"] else 0.0))
+        return np.array([r["G"] for r in recs],dtype=complex)
+    from .mpsalgebra import resolve_inverse_solver
+    wx = X.get_dagger()*wf # X^dagger|GS>, whose conjugate is <GS|X
+    wy = Y*wf
+    vals = []
+    for z in zs:
+        op = -self.hamiltonian+complex(z)
+        solver = resolve_inverse_solver(self,op)
+        if solver=="bicgstab": _warn_bicgstab_continuation(self)
+        vals.append(wx.dot(self.applyinverse(op,wy,delta=CONTINUATION_TOL)))
+        rep["z"].append(complex(z))
+        rep["change"].append(None)
+        rep["estimated_error"].append(None)
+    rep["route"] = "applyinverse"
+    return np.array(vals,dtype=complex)
+
+
+def _warn_bicgstab_continuation(self):
+    if not _first_time(self,"CVMimag BiCGSTAB"): return
+    import warnings
+    warnings.warn(
+        "CVMimag: the resolvent values of the continuation come from "
+        "BiCGSTAB here (%s), whose solves are not accurate enough for it: "
+        "on 6 sites they gave curves 0.4 to 0.6 of the peak off. Clear the "
+        "sector, set inverse_solver='sweep' where the backend has it, or "
+        "take submode='CVM_explicit'" % (
+            "conserved sector %s" % (self.conserved_sector,)
+            if getattr(self,"conserved_sector",None) else
+            "itensor_version=%r, inverse_solver=%r" % (
+                self.itensor_version,getattr(self,"inverse_solver",None))),
+        RuntimeWarning,stacklevel=5)
 
 
 

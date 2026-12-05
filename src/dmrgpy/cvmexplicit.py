@@ -15,7 +15,12 @@ What sets it apart from applyinverse, which this submode used before:
   chain's own, at its own maxm: cvm_maxm is the bond dimension of y only.
 - For a Hermitian H and an adjoint pair (A = B^dagger, proven by
   canonical.is_dagger_pair) G^A is the conjugate of G^R, so one solve per
-  frequency gives C = -Im G^R/pi. Any other case takes the two solves.
+  frequency gives C = -Im G^R/pi. For a Hermitian H that is real in the
+  site basis, operators A and B that are each real or imaginary there,
+  and a state real up to a phase (conjugation_symmetry), G^A = s conj(G^R)
+  with s = +-1, so one solve gives C = i(G^R - s conj(G^R))/(2 pi), with
+  the stop on the complex G as for two solves; this is every S^zz_ij or
+  G_ij of a real model. Any other case takes the two solves.
 - The sweeps stop on the change of the returned quantity, not on the
   residual of the vector, which is not a measure of the weight (0.36 of
   |b| at 12 sites and cvm_maxm=32, where the weight is right to 0.9%).
@@ -25,6 +30,9 @@ What sets it apart from applyinverse, which this submode used before:
   sweeps. Above the tolerance chain.cvm_weight_tol a RuntimeWarning names
   cvm_maxm, above a tenth of it one names inverse_nsweeps. The weights
   are returned either way.
+- delta must be positive, inverse_nsweeps and cvm_maxm (when set) are
+  integers >= 1; anything else raises ValueError before any solve, on
+  both backends.
 
 A conserved sector, an operator given as toMPO() output, and the other
 backends keep the route through applyinverse, with a warning on
@@ -62,24 +70,34 @@ def dynamical_correlator(self, A, B, es, delta, info=False):
     """The direct solve, see the module docstring. Returns (es, C) with C
     complex, or (es, C, rep) for info=True, rep a dict of lists with one
     entry per frequency (INFO_KEYS) plus "omega", "solves_per_frequency",
-    "tol", "cvm_maxm" and "backend"."""
+    "symmetry" ("adjoint", "conjugation" or None), "tol", "cvm_maxm" and
+    "backend"."""
     from .multioperatortk import canonical
+    from .cvm import correction_vector_maxm, check_delta, inverse_nsweeps
+    check_delta(delta)
+    tol = float(self.cvm_weight_tol)
+    if not (tol > 0.0):
+        raise ValueError("cvm_weight_tol must be positive, got %r" % (tol,))
+    maxm = correction_vector_maxm(self)
+    nsweeps = inverse_nsweeps(self)
     es = np.asarray(es)
     wf = self.get_gs()  # the chain's state, solved or set by the caller
     e0 = self.gs_energy()
     hermitian = bool(self.is_hermitian(self.hamiltonian))
     adjoint = bool(canonical.is_dagger_pair(A, B))
     one = hermitian and adjoint
+    # A pair that is not adjoint still takes one solve when complex
+    # conjugation maps the problem onto itself: G(z*) = s conj(G(z)).
+    sign = None
+    if hermitian and not adjoint:
+        sign = conjugation_symmetry(self, A, B, wf, tol)
+    mirror = sign is not None
     terms_a = None if adjoint else A.get_dagger().to_terms()
-    tol = float(self.cvm_weight_tol)
-    if not (tol > 0.0):
-        raise ValueError("cvm_weight_tol must be positive, got %r" % (tol,))
-    from .cvm import correction_vector_maxm
-    maxm = correction_vector_maxm(self)
-    nsweeps = int(self.inverse_nsweeps)
     zs = [e0 + e + 1j * delta for e in es]
-    if not one:
+    if not (one or mirror):
         zs = zs + [e0 + e - 1j * delta for e in es]
+    # the stop of a mirrored solve stays on the complex G: Im G alone has
+    # zeros for such a pair, and stopping on it moved the weight
     recs = self._session.resolvent_correlator(
         self.hamiltonian.to_terms(), B.to_terms(), terms_a, wf.cpp_handle,
         [complex(z) for z in zs], maxm, nsweeps, tol, hermitian,
@@ -89,11 +107,16 @@ def dynamical_correlator(self, A, B, es, delta, info=False):
     out = []
     rep = {k: [] for k in INFO_KEYS}
     for k in range(nw):
-        solves = [recs[k]] if one else [recs[k], recs[nw + k]]
+        solves = [recs[k]] if (one or mirror) else [recs[k], recs[nw + k]]
         if one:
             g = recs[k]["G"]
             out.append(complex(-g.imag / np.pi))
             weights = [-x.imag / np.pi for x in recs[k]["G_sweeps"]]
+        elif mirror:  # G^A = G(z - i delta) = s conj(G(z + i delta))
+            g = recs[k]["G"]
+            out.append(complex(0.5j * (g - sign * np.conj(g)) / np.pi))
+            weights = [complex(0.5j * (x - sign * np.conj(x)) / np.pi)
+                       for x in recs[k]["G_sweeps"]]
         else:
             gp, gm = recs[k]["G"], recs[nw + k]["G"]
             out.append(complex(0.5j * (gp - gm) / np.pi))
@@ -117,20 +140,63 @@ def dynamical_correlator(self, A, B, es, delta, info=False):
         rep["solves_at_cap"].append(sum(sum(r["at_cap"]) for r in solves))
         rep["matvecs"].append(sum(sum(r["matvecs"]) for r in solves))
         rep["seconds"].append(sum(sum(r["seconds"]) for r in solves))
+        # a solve with no sweep is exact only for a right-hand side or a
+        # bra of zero norm, (z - H)^-1 0 = 0
+        exact = all(r["sweeps"] > 0 or r["bnorm"] == 0.0 or
+                    r["anorm"] == 0.0 for r in solves)
         swept = all(r["sweeps"] > 0 for r in solves)
-        rep["converged"].append(bool(
+        rep["converged"].append(bool(exact and (
             (not swept) or (est <= tol and change is not None and
-                            change <= SWEEP_FRACTION * tol)))
+                            change <= SWEEP_FRACTION * tol))))
     _warn(self, es, rep, tol, maxm, nsweeps)
     out = np.array(out, dtype=complex)
     if info:
         rep["omega"] = list(es)
-        rep["solves_per_frequency"] = 1 if one else 2
+        rep["solves_per_frequency"] = 1 if (one or mirror) else 2
+        rep["symmetry"] = ("adjoint" if one else
+                           "conjugation" if mirror else None)
         rep["tol"] = tol
         rep["cvm_maxm"] = maxm
         rep["backend"] = self.itensor_version
         return es, out, rep
     return es, out
+
+
+def conjugation_symmetry(self, A, B, wf, tol):
+    """The sign s of G(z*) = s conj(G(z)), or None when it is not proven.
+
+    With K the complex conjugation in the site basis, K H K = H, K A K =
+    sA A, K B K = sB B and a state real up to a phase give
+    G(z*) = sA sB conj(G(z)) for G(z) = <GS|A (z - H)^-1 B|GS>. The three
+    operator facts come from the canonical form
+    (canonical.conjugation_sign: real coefficients and names with known
+    real or imaginary matrices). The state is accepted when its site
+    arrays are real, or when its imaginary part eps, measured by
+    1 - |<K gs|gs>|/<gs|gs> = 2 eps^2, has 2 eps at most a tenth of the
+    weight tolerance: the weight moves by about eps. The overlap resolves
+    eps only down to about 1e-8, so a tighter tolerance keeps two solves
+    unless the arrays are real."""
+    from .multioperatortk import canonical
+    if canonical.conjugation_sign(self.hamiltonian) != 1:
+        return None
+    sa, sb = canonical.conjugation_sign(A), canonical.conjugation_sign(B)
+    if sa is None or sb is None:
+        return None
+    try:
+        arrays = self._session.mps_site_arrays(wf.cpp_handle)
+    except Exception:
+        arrays = None
+    if arrays is not None and all(
+            not np.iscomplexobj(M) or not np.any(np.asarray(M).imag)
+            for M in arrays):
+        return sa * sb
+    norm = abs(wf.dot(wf))
+    if not norm > 0.0:
+        return None
+    defect = max(0.0, 1.0 - abs(wf.get_conjugate().dot(wf)) / norm)
+    if np.sqrt(2.0 * defect) <= SWEEP_FRACTION * tol:
+        return sa * sb
+    return None
 
 
 def _warn(self, es, rep, tol, maxm, nsweeps):

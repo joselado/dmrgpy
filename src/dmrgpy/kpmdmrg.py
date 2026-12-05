@@ -125,7 +125,9 @@ def check_kpm_arguments(self,delta=1e-1,**kwargs):
             +". Solver parameters are attributes of the chain "
             "(self.maxm, self.nsweeps, self.kpmmaxm, ...), not call "
             "arguments.")
-    if delta<0.0: raise ValueError("delta must be >= 0, got "+repr(delta))
+    # delta=0 returned a curve on v3 where the density is 0 off a pole, and
+    # raised OverflowError on "python" (an infinite moment count)
+    if not delta>0.0: raise ValueError("delta must be positive, got "+repr(delta))
     # the compiled bindings take an int and raised on any float, while
     # "python" rounded it down through int(), so the same value meant two
     # different things, or nothing, depending on the backend

@@ -278,6 +278,47 @@ def is_antihermitian(MO):
     return is_zero(MO + MO.get_dagger())
 
 
+# The sign each name takes under complex conjugation K in the site basis
+# of the MPS backends (pyitensor/sites, ITensor's site sets), K O K = s O:
+# +1 for a real matrix, -1 for an imaginary one. Only names whose matrix
+# is known on every site type that carries them are listed; "X", "Y" and
+# "Z" are left out, and a name not listed makes conjugation_sign refuse.
+_CONJUGATION_SIGN = dict(
+    [(n, 1) for n in ("Id", "Sx", "Sz", "Sp", "Sm", "S+", "S-", "N",
+                      "density", "Nup", "Ndn", "Ntot", "Nupdn",
+                      "F", "Fup", "Fdn") + _ODD + tuple(_LOCAL_LADDER)]
+    + [("Sy", -1)])
+
+
+def _name_conjugation_sign(name):
+    s = _CONJUGATION_SIGN.get(name, None)
+    if s is not None: return s
+    if len(name) > 1 and name[0] == "N" and name[1:].isdigit(): return 1
+    return None
+
+
+def conjugation_sign(MO):
+    """+1 if K MO K = MO is proven, -1 if K MO K = -MO is proven, None
+    otherwise, with K the complex conjugation in the site basis. A term
+    c*O1*O2*... maps to conj(c)*s1*s2*...*O1*O2*..., so the proof is the
+    canonical form of MO -/+ its image being empty. One-sided like the
+    rest of this module: None means not proven."""
+    image = multioperator.MultiOperator(term=False)
+    image.op = []
+    for term in MO.op:
+        s = 1
+        for o in term[1:]:
+            so = _name_conjugation_sign(o[0])
+            if so is None: return None
+            s *= so
+        image.op.append([complex(term[0]).conjugate()*s] + [list(o) for o in term[1:]])
+    image.i = len(image.op)-1
+    if len(image.op) == 0: return None
+    if is_zero(MO - image): return 1
+    if is_zero(MO + image): return -1
+    return None
+
+
 def is_dagger_pair(A, B):
     """True if A is provably B^dagger. False means not proven.
 

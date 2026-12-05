@@ -3,6 +3,8 @@ paths:
   - "src/dmrgpy/dynamics.py"
   - "src/dmrgpy/dynamicstk/**"
   - "src/dmrgpy/kpmdmrg.py"
+  - "src/dmrgpy/cvm.py"
+  - "src/dmrgpy/cvmexplicit.py"
   - "src/dmrgpy/algebra/kpm.py"
   - "src/dmrgpy/algebra/kpmextrapolate.py"
   - "src/dmrgpy/timedependent.py"
@@ -108,12 +110,24 @@ edited. The convention every submode returns is in the module docstring of
 - **`submode="CVM_explicit"` is the direct solve of the resolvent** on
   v3 and `"python"` (`cvmexplicit.py`, `docs/development.md` 4.14):
   (z - H) y = B|GS> by two-site sweeps at `cvm_maxm`, with B|GS> applied
-  exactly, one solve for a Hermitian H and an adjoint pair, a stop on the
-  change of the weight, and an error estimate of 100 times the discarded
-  weight of the last sweep. Do NOT go back to a stop on the residual of
-  the vector: it returned the right-hand side, so a weight of exactly 0,
-  and the residual is 0.36 of |b| where the weight is right to 0.9%. The
+  exactly, one solve for a Hermitian H and an adjoint pair, or for a pair
+  of a real model by complex conjugation (`conjugation_symmetry`, with the
+  stop kept on the complex G), a stop on the change of the weight, and
+  an error estimate of 100 times the discarded weight of the last sweep.
+  Do NOT go back to a stop on the residual of the vector: it returned the
+  right-hand side, so a weight of exactly 0, and the residual is 0.36 of
+  |b| where the weight is right to 0.9%. The
   variational route (`cvm_solver="variational"`) is a lower bound that
   converges slowly in `cvm_maxm` near a pole, since its functional needs
   the energy variance below eta^2; it is kept as a check, not as the
   working route (`test_direct_correction_vector.py`).
+  Its keywords are checked before any solve, the same on both backends:
+  `delta` > 0, `inverse_nsweeps` and `cvm_maxm` integers >= 1, and
+  `cvm_solver` "cg" or "variational" (`test_audit_2026_12_06_resolvent.py`).
+- **`submode="CVMimag"` continues inputs solved to 1e-10**, by the same
+  sweeps (`cvm.CONTINUATION_TOL`), for any pair: a pair that is not proven
+  adjoint takes the second continuation of TD/TDZ. Do NOT feed it BiCGSTAB
+  at `cvm_tol`: inputs 5e-6 off gave 0.38 to 0.61 of the peak against
+  0.04 to 0.06. Its certificate is the MEDIAN leave-one-out move of the
+  curve, warned above 0.1 of the peak; the largest move flags a spurious
+  pole, not the error (`test_audit_2026_12_06_resolvent.py`).

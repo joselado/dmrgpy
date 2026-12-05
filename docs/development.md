@@ -9000,7 +9000,21 @@ and $G=\langle GS|A\,y\rangle$. The correlator of `dynamics.py`'s
 convention is $C_{AB}=i(G^R-G^A)/2\pi$. For a Hermitian $H$ and an adjoint
 pair, $A=B^\dagger$ proven by `canonical.is_dagger_pair`, $G^A$ is the
 conjugate of $G^R$, so one solve per frequency gives $C=-\mathrm{Im}\,G^R/\pi$.
-Every other case takes the two solves, at $+i\eta$ and $-i\eta$.
+A pair that is not adjoint takes one solve too when complex conjugation
+$K$ in the site basis maps the problem onto itself
+(`cvmexplicit.conjugation_symmetry`): $KHK=H$, $KAK=s_AA$, $KBK=s_BB$ from
+the canonical form (`canonical.conjugation_sign`: real coefficients, and
+names with a known real or imaginary matrix, `Sy` imaginary), and a state
+real up to a phase (real site arrays, or $2\epsilon\leq$ a tenth of
+`cvm_weight_tol` with $1-|\langle K\,GS|GS\rangle|=2\epsilon^2$). Then
+$G(z^*)=s_As_B\,\overline{G(z)}$ and $C=i(G-s_A s_B\overline{G})/2\pi$, with
+the stop on the complex $G$, as for two solves: for such a pair
+$\mathrm{Im}\,G$ has zeros, and a stop on it took one sweep more and moved
+the weight by up to $8\times10^{-4}$ at `cvm_maxm=16`. Measured on a
+12-site Heisenberg chain and a 10-site interacting fermion chain against
+the two solves the route replaces: the same sweeps and certificates, the
+numbers equal to $5\times10^{-11}$ of the peak, and half the time. Every
+other case takes the two solves, at $+i\eta$ and $-i\eta$.
 
 The solve is a two-site sweep on a complex MPS $y$, the same sweep as the
 implicit steps (`implicit._galerkin_sweep` with $a_0=z$, $c_0=-1$). At bond
@@ -9123,6 +9137,42 @@ from `backend.xp()` and nothing is written in place: on d22's card,
 $3\times10^{-9}$, the difference of the two ground states, at 56 to 70
 times the time of one core at this size, compilation included. The old route gave exactly 0 on 8 sites at $\omega=0.3$ and
 `maxm` 4 and 8.
+
+The inputs it reads are checked before any solve, the same on both
+backends (`cvm.check_resolvent_call`, also run by
+`dynamics.get_dynamical_correlator` ahead of the ground state): `delta`
+positive, `inverse_nsweeps` an integer of at least 1 (0 returned exact
+zeros with `converged=True`), and `cvm_maxm` `None` or an integer of at
+least 1 (0 meant no cap on `"python"` and raised on v3). A frequency with
+no sweep is `converged` only when its right-hand side or its bra has zero
+norm. `submode="CVM"` checks `cvm_solver` the same way, `"cg"` or
+`"variational"`, and the variational route warns once per chain when it
+hands a pair it cannot take to the conjugate gradient.
+
+`submode="CVMimag"` (`cvm.dynamical_correlator_analytic_continuation`)
+takes its 20 resolvent values from the same session method,
+`resolvent_correlator`, with the relative tolerance
+`cvm.CONTINUATION_TOL` $=10^{-10}$ and the stop on the complex $G$, and
+from `applyinverse` at that tolerance with a sector, a compiled operator,
+v2 or `julia_live` (once-per-chain warning where that is BiCGSTAB). The
+Pade continuation from $40\delta$ amplifies the error of its inputs: from
+BiCGSTAB at `cvm_tol` $=10^{-5}$ (inputs $5\times10^{-6}$ off) the curve
+was 0.38 of the peak off ED on the 6-site Heisenberg chain at
+$\delta=0.05$ and 0.61 on a 6-site interacting fermion chain; from the
+sweeps (inputs $10^{-13}$ to $2\times10^{-12}$ off) it is 0.037 to 0.061
+and 0.03 to 0.07, against 0.034 and 0.045 from the exact inputs. A pair
+that is not proven adjoint takes the second continuation of the real-time
+routes, $C=(F[(A,B)]+\overline{F[(B^\dagger,A^\dagger)]})/2$ with
+$F=iP/\pi$. The certificate is the median over the 20 points of how far
+the curve moves when that point is left out of the fit, relative to the
+peak; it was 0.2 to 4 times the true error on those chains, and 1.27 on a
+run 1.38 off, and it warns above `cvm.CONTINUATION_SPREAD` $=0.1$. The
+largest leave-one-out move is not a certificate: one left-out point can
+put a spurious pole of the fit next to the axis (2.3 against a true
+error of 0.07). At $\delta=0.1$ on the Heisenberg chain the 20 points sit
+at $\mathrm{Im}\,z=4$, above the band, and the curve is noise limited by
+its $10^{-13}$ inputs (0.02 to 0.12 of the peak, one run in 16 at 1.4);
+a lower grid is the remaining lever.
 
 ## 5. Backend performance: v3 vs the pure-Python backend
 

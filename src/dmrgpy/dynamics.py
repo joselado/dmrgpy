@@ -214,6 +214,8 @@ def get_dynamical_correlator(self,submode="KPM",**kwargs):
     # before raising, and the first SECTOR call one it never read
     # (2026-09-24c audit, finding 11).
     if submode=="KPM" and hermitian: kpmdmrg.check_kpm_call(self,**kwargs)
+    if submode in ("CVM","CVM_explicit","CVMimag"):
+        cvm.check_resolvent_call(self,submode,**kwargs)
     if not hermitian and submode not in ("KPM","CVM","CVM_explicit","EX","maxent"):
         # Per-submode, not wholesale, and before the solve below, which
         # on a non-Hermitian H is a full NH-DMRG solve. This check used

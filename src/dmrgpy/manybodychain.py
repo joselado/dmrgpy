@@ -247,8 +247,10 @@ class Many_Body_Chain():
           # historical behavior) or "variational" (Jeckelmann's dynamical
           # DMRG: minimize <x|M|x>-2Re<b|x> by two-site sweeping, so the
           # truncation is part of the ansatz instead of an error injected
-          # after every operation -- itensor_version="python" or 3, and
-          # only for A=B^dagger; see pyitensor/ddmrg.py)
+          # after every operation -- itensor_version="python", 3 or
+          # "julia_live", and only for A=B^dagger, the conjugate gradient
+          # with a warning otherwise; see pyitensor/ddmrg.py). Any other
+          # value raises (cvm.resolve_cvm_solver)
       self.cvm_nsweeps = 6 # sweeps for cvm_solver="variational"
       self.cvm_local_maxiter = 200 # conjugate-gradient iterations of
           # each two-site solve of cvm_solver="variational"; the route

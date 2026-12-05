@@ -285,14 +285,16 @@ def _pair(c, which):
 
 
 def _continuation_inputs(c, A, B, delta, es):
-    """The resolvent values CVMimag continues from, the grid of
-    cvm.dynamical_correlator_analytic_continuation"""
+    """The resolvent values CVMimag continues from, P_AB(z) =
+    <GS|A (z-H)^-1 B|GS> on the grid of
+    cvm.dynamical_correlator_analytic_continuation: inverted against B|GS>
+    and overlapped with A^dagger|GS>, the order of the 2026-12-06 fix"""
     wf = c.get_gs()
     wfa = A.get_dagger()*wf
     wfb = B*wf
     e0 = c.gs_energy()
     xz = np.linspace(min(es), max(es), 20) + delta*40*1j
-    return np.array([wfb.dot(c.applyinverse(-c.hamiltonian+(e0+z), wfa))
+    return np.array([wfa.dot(c.applyinverse(-c.hamiltonian+(e0+z), wfb))
                      for z in xz])
 
 
