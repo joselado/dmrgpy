@@ -31,3 +31,16 @@ first. The file loads when `thermal.py` or a METTS file is read or edited.
   all commuting on each site with a charge or parity H conserves, which
   refuses every fermion chain (the author's pick). Do NOT go back to a list
   of diagonal names (`test_audit_2026_10_23*.py`, `test_audit_2026_11_21_metts.py`).
+- **The guard finds every Z_m that H keeps of a charge it breaks**, on any
+  local dimension (`mettsvev._shift_gcd`): with the eigenvalues of each
+  charge counted in integer steps, m is the gcd of the changes H makes,
+  read on the sum of each group of terms with one support, so a change
+  that cancels between terms (S+^3 written with Sx and Sy) is not
+  counted. Spin 1 with E(Sx^2-Sy^2) and ("Sz",), spin 1 and the
+  ferrimagnet XXZ with ("Sx",), bosons with a pair term and ("N",) (m=2)
+  and spin 3/2 with S+^3+S-^3 and ("Sz",) (m=3) froze at +-1 in the
+  symmetry before. On a chain with no fermion sites the same test decides
+  the U(1) case exactly, which replaced the random witness there (11 s on
+  30 spins 1 on "python", killed at 6 GB on 100). Do NOT go back to a
+  term-by-term shift count, and do NOT test the parity only as
+  prod_i 2O_i (`test_audit_2026_12_06_metts.py`).

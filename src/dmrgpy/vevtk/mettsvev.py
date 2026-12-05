@@ -104,6 +104,120 @@ def _parity_conserved(H, types, p):
     return True
 
 
+_DENSE_SUPPORT = 256 # largest support dimension a group is summed on
+
+
+def _local_groups(H, types):
+    """The terms of H by support: {sites: [(c, [A_k for k in sites])]},
+    with the factors of a term on one site multiplied in the order of the
+    term, as operators (the site tables store the transpose, see
+    sites/base.py), and a factor that is a multiple of the identity folded
+    into c. None when a factor names an operator the tables do not know.
+    Factors on different sites commute, which holds on spin, boson and
+    clock sites and not on fermion sites, so this is not called there."""
+    cache = {}
+    def op(t, name):
+        if (t, name) not in cache:
+            m = _matrix(t, name)
+            cache[(t, name)] = None if m is None else m.T
+        return cache[(t, name)]
+    groups = {}
+    for term in H.op:
+        c = term[0]
+        if c == 0: continue
+        local = {}
+        for (name, k) in term[1:]:
+            if name == "Id": continue
+            if not 0 <= k < len(types): return None
+            m = op(types[k], name)
+            if m is None: return None
+            local[k] = m if k not in local else local[k] @ m
+        sites, mats = [], []
+        for k in sorted(local):
+            A = local[k]
+            s = np.trace(A)/len(A)
+            if np.linalg.norm(A - s*np.eye(len(A))) <= \
+                    _MATRIX_TOL*np.linalg.norm(A):
+                c = c*s
+                continue
+            sites.append(k)
+            mats.append(A)
+        if not sites or c == 0: continue
+        groups.setdefault(tuple(sites), []).append((c, mats))
+    return groups
+
+
+def _integer_labels(q):
+    """[(V_k, n_k)]: the eigenbasis of each one-site part q_k of a charge
+    (table convention, Hermitian) and integer labels n_k >= 0 of its
+    eigenvalues, n = (lambda - lambda_min)/u with one step u for every
+    site. None when the steps of the spectra have no common unit."""
+    from fractions import Fraction
+    from math import lcm
+    eig = [np.linalg.eigh(qk.T) for qk in q]
+    scale = max(np.abs(l).max() for l, V in eig)
+    steps = [d for l, V in eig for d in l - l[0]
+             if d > 1e-9*max(scale, 1e-300)]
+    if not steps: return None
+    u0 = min(steps)
+    den = 1
+    for d in steps:
+        f = Fraction(d/u0).limit_denominator(12)
+        if abs(d/u0 - float(f)) > 1e-8*(d/u0): return None
+        den = lcm(den, f.denominator)
+    u = u0/den
+    return [(V, np.rint((l - l[0])/u).astype(int)) for l, V in eig]
+
+
+def _shift_gcd(groups, labels):
+    """The gcd m of every change of the label sum sum_k n_k that a group
+    of terms of H makes, decided on the sum of the group in the product
+    eigenbasis, so that changes which cancel between terms (S+^3 written
+    with Sx and Sy) are not counted. m = 0 means H conserves the label
+    sum, m >= 2 that it conserves exp(2 pi i sum_k n_k/m), and m = 1
+    that it conserves no such symmetry. A group on a support larger than
+    _DENSE_SUPPORT is read term by term, which can only add changes, so
+    m may then come out a divisor of the true one and never a wrong
+    multiple: a refusal stays backed by a symmetry H has."""
+    from math import gcd
+    m = 0
+    for sites, terms in groups.items():
+        rot = [labels[k][0] for k in sites]
+        lab = [labels[k][1] for k in sites]
+        if np.prod([len(n) for n in lab]) <= _DENSE_SUPPORT:
+            G, L = 0., np.zeros(1, dtype=int)
+            for n in lab: L = np.add.outer(L, n).ravel()
+            scale = 0.
+            for c, mats in terms:
+                T = np.ones((1, 1), dtype=complex)
+                for V, A in zip(rot, mats): T = np.kron(T, V.conj().T @ A @ V)
+                G = G + c*T
+                scale += abs(c)*np.prod([np.linalg.norm(A) for A in mats])
+            a, b = np.nonzero(np.abs(G) > 1e-10*scale)
+            for d in np.unique(np.abs(L[a] - L[b])): m = gcd(m, int(d))
+        else:
+            for c, mats in terms:
+                shifts = []
+                for V, n, A in zip(rot, lab, mats):
+                    a, b = np.nonzero(np.abs(V.conj().T @ A @ V)
+                                      > 1e-10*np.linalg.norm(A))
+                    shifts.append(np.unique(n[a] - n[b]))
+                if any(len(s) == 0 for s in shifts): continue
+                m = gcd(m, abs(int(sum(s[0] for s in shifts))))
+                for s in shifts:
+                    for d in s: m = gcd(m, abs(int(d - s[0])))
+        if m == 1: return 1
+    return m
+
+
+def _primes_up_to(n):
+    return [p for p in range(2, n+1) if all(p % d for d in range(2, p))]
+
+
+def _prime_factors(m):
+    return [p for p in _primes_up_to(m) if m % p == 0]
+
+
 def _check_basis(MB, basis_ops, caller="metts_vev"):
     """Refuse a collapse basis METTS cannot sample the thermal state with,
     on every backend and for both metts_vev and metts_dynamical_correlator
@@ -123,13 +237,28 @@ def _check_basis(MB, basis_ops, caller="metts_vev"):
     - the chain's conserved quantities (get_sector_charge_operators) and
       each basis name's own sum, Q = sum_k q_k: ("Nupdn",) and ("F",) on
       a Hubbard chain and ("N2",) on a Bose-Hubbard chain gave <Ntot> 6,
-      4, 2 by seed (2026-10-23, leads, finding 10). [H,Q] = 0 is proven
-      by the canonical form or tested on a random witness state, as
-      mpsalgebra.is_hermitian does, since the canonical form cannot prove
-      it when it rests on a same-site identity such as N C = 0;
-    - for a name O with (2O)^2 = 1 on every site, the parity prod_k 2O_k:
-      ("Sx",) on the transverse-field Ising chain with its field along x
-      gave <Px> = -1 at stderr 0 for 0.038;
+      4, 2 by seed (2026-10-23, leads, finding 10). On a chain with no
+      fermion sites [H,Q] = 0 is decided exactly by _shift_gcd below (m =
+      0), with no MPO to apply: the witness took 11 s on 30 spins 1 and
+      32 s on 16 spins 1/2 with all-pairs couplings on "python". On a
+      chain with fermion sites it is proven by the canonical form or
+      tested on a random witness state, as mpsalgebra.is_hermitian does,
+      since the canonical form cannot prove it when it rests on a
+      same-site identity such as N C = 0;
+    - on a chain with no fermion sites, every Z_p left over from the same
+      charges when H breaks them: with n_k the eigenvalues of q_k counted
+      in integer steps from the lowest, m is the gcd of the changes of
+      sum_k n_k that H makes (_shift_gcd), H conserves exp(2 pi i
+      sum_k n_k/p) for each prime p dividing m, and it freezes the chain
+      when every basis name commutes with it. ("Sx",) on the
+      transverse-field Ising chain with its field along x gave <Px> = -1
+      at stderr 0 for 0.038 (2026-11-21, finding 7); ("Sz",) on spin 1
+      with a rhombic anisotropy E(Sx^2-Sy^2) gave <P> = +-1 for 0.2255,
+      ("N",) on bosons with a pair term AA gave <(-1)^N> = +-1 for 0.0129,
+      and ("Sz",) on spin 3/2 with S+^3 + S-^3 froze in a Z3, with <H>
+      off by up to 14% (2026-12-06, finding metts-1). The test is exact
+      up to a cancellation between terms on different supports, so a
+      refusal is always backed by a symmetry H has;
     - on a chain with fermion sites, the fermion parity (-1)^N. Every
       Hermitian one-site operator of a fermion site keeps it, so on a
       chain whose H does not conserve N every basis is frozen in one
@@ -171,14 +300,25 @@ def _check_basis(MB, basis_ops, caller="metts_vev"):
     try: sector = sorted(MB.get_sector_charge_operators().items())
     except (NotImplementedError, AttributeError): sector = []
     for label, Q in sector:
-        charges.append(("the charge %s" % label, Q, _one_site_parts(types, Q)))
+        charges.append(("the charge %s" % label, Q, _one_site_parts(types, Q),
+                        None))
     for name in basis_ops:
         charges.append(("sum_i %s_i" % name,
                         sum(obj2MO([[name, i]]) for i in range(MB.ns)),
-                        mats[name]))
+                        mats[name], name))
+    fermions = any("Nf" in t.qn_names() for t in types)
+    groups = None if fermions else _local_groups(H, types)
+    zm = [] # (label, q, name, labels, m) with m >= 2 or m = 0
     wf = None # the random witness, drawn only when a charge needs it
-    for label, Q, q in charges:
-        if q is None or _is_scalar(q) or not frozen_by(q): continue
+    for label, Q, q, name in charges:
+        if q is None or _is_scalar(q): continue
+        labels = None if groups is None else _integer_labels(q)
+        if labels is not None: # exact, and no MPO to apply
+            m = _shift_gcd(groups, labels)
+            if m == 0 and frozen_by(q): _refuse_charge(caller, label)
+            if m != 1: zm.append((label, q, name, labels, m))
+            continue
+        if not frozen_by(q): continue
         C = H*Q - Q*H
         if not C.is_zero(): # not proven by the canonical form
             if wf is None: wf = MB.random_state()
@@ -187,24 +327,49 @@ def _check_basis(MB, basis_ops, caller="metts_vev"):
             if c is None or hq is None: continue
             # written so that a norm that is not a number does not refuse
             if not abs(c.dot(c)) <= 1e-20*abs(hq.dot(hq)): continue
-        raise ValueError("%s: H conserves %s and every basis operator "
-                "commutes with it on each site, so the samples never leave "
-                "the charge sector of the first one and the average is not "
-                "thermal. Add a basis operator that changes the charge "
-                "(e.g. basis_ops=(\"Sz\",\"Sx\") on spins), or use "
-                "mode=\"ED\"." % (caller, label))
-    for name in basis_ops:
-        p = [2.*M for M in mats[name]]
-        if not all(np.linalg.norm(pk @ pk - np.eye(len(pk)))
-                   <= _MATRIX_TOL*len(pk) for pk in p): continue
-        if not frozen_by(p) or not _parity_conserved(H, types, p): continue
-        raise ValueError("%s: H conserves the parity prod_i 2%s_i and every "
-                "basis operator commutes with it on each site, so the "
-                "samples never leave the parity sector of the first one and "
-                "the average is not thermal. Add a basis operator that "
-                "anticommutes with it (e.g. basis_ops=(\"Sz\",\"Sx\") on "
-                "spins), or use mode=\"ED\"." % (caller, name))
-    if not any("Nf" in t.qn_names() for t in types): return
+        _refuse_charge(caller, label)
+    if fermions:
+        _check_fermion_parity(H, types, frozen_by, caller)
+        return
+    bosons = any("Nb" in t.qn_names() for t in types)
+    for label, q, name, labels, m in zm:
+        if m == 0: primes = _primes_up_to(max(int(n.max()) for V, n in labels))
+        else: primes = _prime_factors(m)
+        for p in primes:
+            pk = [(V @ np.diag(np.exp(2j*np.pi*n/p)) @ V.conj().T).T
+                  for V, n in labels]
+            if not frozen_by(pk): continue
+            if p == 2 and name is not None and all(
+                    np.linalg.norm(4.*M @ M - np.eye(len(M)))
+                    <= _MATRIX_TOL*len(M) for M in q):
+                sym = "the parity prod_i 2%s_i" % name
+            else:
+                sym = ("the parity exp(i pi Q)" if p == 2 else
+                       "the Z%d symmetry exp(2 pi i Q/%d)" % (p, p)) + \
+                      ", with Q %s counted in integer steps from the lowest " \
+                      "eigenvalue on each site," % label
+            hint = ("A boson site has no Hermitian operator that changes "
+                    "the boson number, so use mode=\"ED\"." if bosons else
+                    "Add a basis operator that does not commute with it "
+                    "(e.g. basis_ops=(\"Sz\",\"Sx\") on spins), or use "
+                    "mode=\"ED\".")
+            raise ValueError("%s: H conserves %s and every basis operator "
+                    "commutes with it on each site, so the samples never "
+                    "leave the sector of the first one and the average is "
+                    "not thermal. %s" % (caller, sym, hint))
+
+
+def _refuse_charge(caller, label):
+    raise ValueError("%s: H conserves %s and every basis operator "
+            "commutes with it on each site, so the samples never leave "
+            "the charge sector of the first one and the average is not "
+            "thermal. Add a basis operator that changes the charge "
+            "(e.g. basis_ops=(\"Sz\",\"Sx\") on spins), or use "
+            "mode=\"ED\"." % (caller, label))
+
+
+def _check_fermion_parity(H, types, frozen_by, caller):
+    """On a chain with fermion sites, the fermion parity (-1)^N"""
     p = [np.diag([(-1.)**c for c in t.charges("Nf")]).astype(complex)
          if "Nf" in t.qn_names() else np.eye(t.dim, dtype=complex)
          for t in types]

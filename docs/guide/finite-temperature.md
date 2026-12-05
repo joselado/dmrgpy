@@ -181,12 +181,19 @@ is not available on `itensor_version=2`, where it raises an error. It
 also raises if the samples cannot leave one sector of a charge or a parity
 that $H$ conserves. This is the case when every basis operator commutes
 with a conserved particle number or $S^z_{\rm tot}$. It is also
-the case for a single $S^x$ when $H$ conserves $\sum_i S^x_i$ or
-$\prod_i 2S^x_i$. On a fermion chain it holds for every basis, since $H$
+the case for a single $S^x$ when $H$ conserves $\sum_i S^x_i$. A charge
+that $H$ breaks can still leave a discrete symmetry, and a basis that
+commutes with it is refused too. Examples are $\prod_i 2S^x_i$ on spin
+1/2, $e^{i\pi S^z_{\rm tot}}$ on spin 1 with an anisotropy
+$E(S_x^2-S_y^2)$, and $e^{2\pi i S^z_{\rm tot}/3}$ with a term
+$S_+^3+S_-^3$. On a fermion chain it holds for every basis, since $H$
 conserves the fermion parity and no Hermitian operator of one fermion site
 changes it. So METTS is for spin chains, and a fermion model is sampled as
-a spin chain through the Jordan-Wigner transformation. The default
-`basis_ops` avoids all of this on a spin chain.
+a spin chain through the Jordan-Wigner transformation. A boson chain with
+a pair term $AA+A^\dagger A^\dagger$ keeps the parity $(-1)^N$, and no
+Hermitian operator of one boson site changes it, so METTS raises there
+for every basis. The default `basis_ops` avoids all of this on a spin
+chain.
 
 The same sampling gives real-time thermal correlators
 $C_{AB}(t)=\langle A(t)B\rangle_T$ (arXiv:2405.18484). Each sample
