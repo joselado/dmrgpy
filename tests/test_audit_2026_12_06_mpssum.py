@@ -219,8 +219,9 @@ def test_contract_has_one_vocabulary(iv):
 
 @pytest.mark.parametrize("iv", BACKENDS)
 def test_contract_exact_refused_in_a_sector(iv):
-    """Finding 3: in a conserved sector "exact" is refused, the session's
-    own sum still works, and a typo is still a ValueError"""
+    """Finding 3: in a conserved sector "exact" is refused as well, the
+    session's own sums still work, the other known name is refused, and a
+    typo is still a ValueError"""
     sc = spinchain.Spin_Chain([2]*6, itensor_version=iv)
     sc.set_hamiltonian(sum(sc.Sx[i]*sc.Sx[i + 1] + sc.Sy[i]*sc.Sy[i + 1]
                            + sc.Sz[i]*sc.Sz[i + 1] for i in range(5))
@@ -231,6 +232,14 @@ def test_contract_exact_refused_in_a_sector(iv):
     x = sc.mps_sum([gs, sc.applyoperator(sc.Sz[1], gs)], [1., 0.5])
     with pytest.raises(capabilities.REFUSAL, match="conserved sector"):
         x.contract(method="exact")
+    have = {m for m, ok in _HAVE[iv].items() if ok and m != "exact"}
+    assert x.basis.contract_methods() == have
+    for m in ("pairwise", "densitymatrix"):
+        if m in have:
+            x.contract(method=m)
+        else:
+            with pytest.raises(capabilities.REFUSAL, match=repr(m)):
+                x.contract(method=m)
     x.contract()
     with pytest.raises(ValueError, match="unknown method"):
         x.contract(method="exct")
