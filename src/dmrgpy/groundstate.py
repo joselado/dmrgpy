@@ -1419,7 +1419,9 @@ def set_gs(MBO,wf):
             MBO.computed_gs = True # no session: the state is current as set
     elif mode=="ED": # ED mode
         v = unit_copy(wf).v # the ray; every ED reader used to read x as given
-        MBO.get_ED_obj() # generate the ED object
+        # a state of another conserved sector is refused, not stored as
+        # this sector's (2026-12-06 hole hunt, edstate-3)
+        MBO.get_ED_obj().state_vector(wf,"set_gs")
         MBO.ED_obj.computed_gs = True # comptued GS
         MBO.ED_obj.wf0 = v
         # every ED submode measures this state from its own energy, and

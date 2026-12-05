@@ -87,7 +87,9 @@ def get_dynamical_correlator(self,name=None,submode="KPM",
         # come back 4 times the spectrum of x, while its origin <x|H|x>/<x|x>
         # did not move (2026-09-25b hole hunt, finding 1)
         from ..groundstate import unit_copy
-        wf0 = unit_copy(wf0).v
+        from .edchain import State
+        # state_vector refuses a state of another conserved sector
+        wf0 = unit_copy(State(self.state_vector(wf0,"wf0="),self)).v
     if not herm: # non Hermitian Hamiltonians
         # Per-submode, not wholesale -- see the same fix in dynamics.py.
         # This used to substitute the explicit resolvent for every submode

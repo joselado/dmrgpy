@@ -168,7 +168,8 @@ once more for the lower edge of the spectrum.
     A file written on `itensor_version=3`, `"python"` or `"julia_live"`
     loads on any of the three. A state solved in a conserved sector is
     saved in its dense form, and loads on the chain with the sector
-    cleared. An ED state loads on a chain with the same conserved sector.
+    cleared. An ED state keeps the conserved sector it was solved in. It
+    loads, and is measured, only on a chain in that sector.
     `itensor_version=2` cannot save or load a state.
 
 ## Free-fermion states

@@ -317,7 +317,8 @@ def test_ed_state_round_trip(tmp_path):
     back = fresh.load_state(tmp_path/"ed_up")
     e_up = (np.vdot(up.v, (h*up).v)/np.vdot(up.v, up.v)).real
     assert e_up > sc.gs_energy(mode="ED") + 0.1
-    assert fresh.vev(h, wf=back, mode="ED").real/np.vdot(up.v, up.v).real \
+    # vev reads the state as its ray, as on every backend
+    assert fresh.vev(h, wf=back, mode="ED").real \
         == pytest.approx(e_up, abs=1e-10)
     # the state's own writer has no site list to record
     wf.save(tmp_path/"ed_bare")

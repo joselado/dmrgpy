@@ -100,8 +100,13 @@ def save_state(wf, name, chain=None):
     meta = dict(format=FORMAT, version=VERSION)
     if kind == "ED":
         v = np.ascontiguousarray(np.asarray(wf.v), dtype=complex).reshape(-1)
+        # the sector of the state, which its own ED object keeps, and not
+        # the chain's: after set_conserved_sector() moved the chain to a
+        # sector of the same dimension (Sz=+2 to -2), the header named the
+        # new one and the file loaded there in the wrong basis (2026-12-06
+        # hole hunt, edstate-3)
         meta.update(kind="ED", dim=int(v.size),
-                    sector=_sector(chain if chain is not None else wf.MBO),
+                    sector=_sector(wf.MBO),
                     sites=_site_labels(chain) if chain is not None else None,
                     backend="ED")
         arrays = {"v": v}

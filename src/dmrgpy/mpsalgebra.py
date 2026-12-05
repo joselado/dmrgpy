@@ -224,8 +224,10 @@ def applyinverse(self,A,wf,mode=None,**kwargs):
     # TypeError four frames deep
     if mode=="DMRG": return applyinverse_dmrg(self,A,wf,**kwargs)
     elif mode=="ED":
-        return wf.applyinverse(A)
-#        return self.get_ED_obj().applyoperator(A,wf)
+        # the keywords go on, so that a misspelled one raises TypeError
+        # as on DMRG; they used to be dropped here (2026-12-06 hole hunt,
+        # edstate-2)
+        return wf.applyinverse(A,**kwargs)
 
 
 def summps(self,wf1,wf2,mode=None,**kwargs):

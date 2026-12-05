@@ -86,7 +86,25 @@ first. The file loads when `manybodychain.py`, `groundstate.py`, `mode.py`,
   (`test_audit_2026_10_23_leads.py`).
 - **The DMRG `vev` has no `**kwargs`**: an unknown keyword raises, and
   `T>0` raises naming `mode="ED"` and `metts_vev()`
-  (`test_audit_2026_10_23.py`).
+  (`test_audit_2026_10_23.py`). The ED readers follow it: `EDchain.vev`
+  reads its `**kwargs` only at T>0 (`n=` of `thermal_vev_ex`), the ED
+  `get_excited`/`get_excited_states` take the DMRG keywords by name with
+  the default n=2, and `State.applyinverse` takes `delta=`/`maxn=`; do NOT
+  put a sink back, since a misspelled `wf0=` answered for the ground state
+  (`test_audit_2026_12_06_edstate.py`).
+- **An explicit `wf=` is read as its ray on every backend**:
+  `vev.multi_vev` and `EDchain.vev` take `groundstate.unit_copy(wf)`, so a
+  zero state raises ValueError everywhere (it was 0 on ED, NaN on v3,
+  ZeroDivisionError on `"python"`), and ED no longer returns `<x|op|x>`
+  for `<x|op|x>/<x|x>` (`test_audit_2026_12_06_edstate.py`).
+- **An ED state belongs to the sector it was solved in**: `wf.MBO` keeps
+  it, `EDchain.state_vector` refuses a state of another sector (vev,
+  exponential, set_gs, the correlator's `wf0=`, an EDOperator applied to
+  it), `State.dot` gives exactly 0 between sectors that fix the same
+  charges to other values and raises otherwise, and `save_state` writes
+  the state's sector. Compare sectors by value (`statefile._same_sector`),
+  never by object: `set_hamiltonian()` rebuilds the ED object
+  (`test_audit_2026_12_06_edstate.py`).
 - **One predicate, `correlationentropy._full_applies`, picks the default
   `dmmode`** in a sector and outside: `"full"` only for the chain's own C
   on spinless sites with a one-sweep session, else `"explicit"` in a sector

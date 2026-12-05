@@ -48,6 +48,36 @@ def _diagonal_of(Q,name):
     return d.real
 
 
+def _same_sector(a,b):
+    """Whether two conserved sectors (dicts, or None for no sector) are
+    the same, by value (statefile._same_sector)"""
+    from ..statefile import _same_sector as same
+    return same(a,b)
+
+
+def _sector_label(sec):
+    return str(dict(sec)) if sec else "none (the full space)"
+
+
+def _check_excited_keywords(name,method,solver):
+    """The keywords of the DMRG excited-state search that an exact solve
+    accepts and does not need: scale= and noise= of the penalty search,
+    nguard= of method="state_averaged" (excited.py). Anything else raises
+    TypeError, as on DMRG. These used to fall into a **kwargs: lowest_states
+    swallowed every keyword, so a misspelled one ran, while
+    lowest_eigenvalues refused purify= and scale=, which DMRG takes
+    (2026-12-06 hole hunt, edstate-2)."""
+    from ..excited import EXCITED_METHODS
+    if method not in EXCITED_METHODS:
+        raise ValueError("%s: unknown method %r, expected one of %s"
+                         % (name,method,EXCITED_METHODS))
+    allowed = {"nguard"} if method=="state_averaged" else {"scale","noise"}
+    unknown = sorted(set(solver)-allowed)
+    if unknown:
+        raise TypeError("%s() got unexpected keyword argument(s) %s for "
+                "method=%r" % (name,", ".join(unknown),method))
+
+
 class EDchain():
     """Generic class for an ED chain"""
     def __init__(self):
@@ -240,9 +270,18 @@ class EDchain():
         return self._lowest_energy
     def vev(self,op,T=0.,npow=1,wf=None,**kwargs):
         """Return a vacuum expectation value <GS|op^npow|GS>, or
-        <wf|op^npow|wf> for an explicit state wf, unnormalized as on DMRG
-        (vev.py::multi_vev). wf used to fall into **kwargs and be dropped,
-        so vev(op,wf=x,mode="ED") answered for the ground state.
+        <wf|op^npow|wf>/<wf|wf> for an explicit state wf: the state is read
+        as the ray wf/||wf|| (groundstate.unit_copy), as on every DMRG
+        backend (vev.py::multi_vev), and a zero state raises ValueError.
+        It used to return the raw <wf|op^npow|wf>, off by the factor
+        <wf|wf> (2026-12-06 hole hunt, edstate-1). A state of another
+        conserved sector than this object's raises ValueError rather than
+        being read in the wrong basis (edstate-3).
+
+        kwargs are read only at T>0, where they go to thermal_vev_ex (n=);
+        at T=0 an unknown keyword raises TypeError, as on DMRG. A
+        near-miss such as wf0= used to be dropped, and the call answered
+        for the ground state (edstate-2).
 
         npow is a real parameter here rather than something swallowed by
         **kwargs: Many_Body_Chain.vev(MO,npow=n,mode="ED") forwards it
@@ -258,11 +297,14 @@ class EDchain():
         if npow<0:
             raise ValueError("npow must be >= 0, got "+repr(npow))
         if T==0.: # zero temperature
+            if kwargs:
+                raise TypeError("vev() got unexpected keyword argument(s) "
+                        +", ".join(sorted(kwargs))+" (a state is wf=)")
             if npow==0: return 1.0 # <GS|1|GS>, same as vev.py::multi_vev
             if wf is None: wf0 = self.get_gs_array()
-            elif isinstance(wf,(State,np.ndarray)): wf0 = State(wf,self).v
-            else: raise TypeError("vev(mode=\"ED\"): wf must be an ED "
-                                  "state, got %s" % type(wf).__name__)
+            else:
+                from ..groundstate import unit_copy
+                wf0 = unit_copy(State(self.state_vector(wf,"vev"),self)).v
             op = self.MO2matrix(op) # return operator
             # apply the operator npow times to the state rather than
             # forming op^npow: the matrix is (sector) Hilbert-space sized
@@ -284,16 +326,55 @@ class EDchain():
                     "instead"%npow)
             from ..vevtk.thermalvev import thermal_vev_ex
             return thermal_vev_ex(self,op,T=T,**kwargs) # return thermal VEV
-    def get_excited(self,**kwargs):
-        """Excited states"""
+    def get_excited(self,n=2,purify=True,method="penalty",**solver):
+        """The n lowest eigenvalues, one per eigenstate. The keywords are
+        those of the DMRG get_excited (excited.py), so one call runs on
+        both; the solver keywords change nothing on an exact solve, and an
+        unknown keyword raises TypeError (see _check_excited_keywords)."""
+        _check_excited_keywords("get_excited",method,solver)
         h = self.get_hamiltonian()
-        return algebra.lowest_eigenvalues(h,**kwargs)
-    def get_excited_states(self,**kwargs):
-        """Excited states"""
+        return algebra.lowest_eigenvalues(h,n=n)
+    def get_excited_states(self,n=2,purify=True,method="penalty",**solver):
+        """The n lowest eigenvalues and their eigenstates, with the
+        keywords of the DMRG get_excited_states, as get_excited above."""
+        _check_excited_keywords("get_excited_states",method,solver)
         h = self.get_hamiltonian()
-        (es,ws) = algebra.lowest_states(h,**kwargs)
+        (es,ws) = algebra.lowest_states(h,n=n)
         ws = [State(w,self) for w in ws] # transform to states
         return (es,ws)
+    def state_vector(self,wf,what="this call"):
+        """The vector of the ED state wf in this object's basis.
+
+        An ED State keeps the ED object it was solved on, and so its
+        conserved sector. A State of another sector is refused with
+        ValueError naming both, also when the two sectors have the same
+        dimension (Sz=+k and Sz=-k, Nf=k and Nf=n-k), where the vector
+        used to be read in the wrong basis with no error (2026-12-06 hole
+        hunt, edstate-3). The sectors are compared by value, never by
+        object: set_hamiltonian() rebuilds the ED object, and a state of
+        the same sector stays valid. A bare array has no sector and is
+        taken by its dimension."""
+        if isinstance(wf,State):
+            mine = getattr(self,"conserved_sector",None)
+            its = getattr(wf.MBO,"conserved_sector",None)
+            if wf.MBO is not self and not _same_sector(mine,its):
+                raise ValueError("%s: the state was computed in the "
+                        "conserved sector %s and this chain is in %s, so "
+                        "its vector is in another basis. Measure it in its "
+                        "own sector, or compute it again in this one"
+                        % (what,_sector_label(its),_sector_label(mine)))
+            v = wf.v
+        elif isinstance(wf,np.ndarray): v = wf
+        else: raise TypeError("%s: an ED state must be an ED State or an "
+                "array, got %s" % (what,type(wf).__name__))
+        dim = self.sector_dimension()
+        if np.asarray(v).shape[0]!=dim:
+            raise ValueError("%s: the state has dimension %d and the space "
+                    "of this chain (conserved sector %s) has dimension %d"
+                    % (what,np.asarray(v).shape[0],
+                       _sector_label(getattr(self,"conserved_sector",None)),
+                       dim))
+        return v
     def create_operator(self,a,i=None,name=None):
         """Create the different operators"""
         ns = self.localdim # local dimensions
@@ -321,11 +402,11 @@ class EDchain():
         from . import distribution
         return distribution.get_distribution(self,**kwargs)
     def exponential(self,h,wf):
-        """Exponential of a wavefunction"""
-#        wf = State(wf,self) # convert to State
-        h = self.MO2matrix(h) # convert to matrix 
-#        print(wf) ; exit()
-        return State(algebra.expm(h)@wf.v,self) # return
+        """exp(h)|wf>, with h built in this object's sector (state_vector
+        refuses a state of another one)"""
+        v = self.state_vector(wf,"exponential")
+        h = self.MO2matrix(h) # convert to matrix
+        return State(algebra.expm(h)@v,self) # return
     def get_ED_obj(self): return self
     def MO2matrix(self,m): 
         if type(m)==EDOperator: return m.SO # static operator
@@ -424,7 +505,13 @@ class State():
         else: raise TypeError("cannot multiply an ED State by "
                 "an object of type %s" % type(a).__name__) # not implemented
     def __add__(self,a):
-        if isinstance(a,State): return type(self)(self.v + a.v,self.MBO)
+        if isinstance(a,State):
+            if self._orthogonal_sectors(a,"the sum"):
+                raise ValueError("the sum of two ED states of the "
+                        "conserved sectors %s and %s is in neither"
+                        % (_sector_label(self.MBO.conserved_sector),
+                           _sector_label(a.MBO.conserved_sector)))
+            return type(self)(self.v + a.v,self.MBO)
         else: raise TypeError("cannot add an object of type %s "
                 "to an ED State" % type(a).__name__)
     def get_fermionic_parity(self,**kwargs):
@@ -450,13 +537,32 @@ class State():
         return (-1)*self
     def overlap(self,a):
         if isinstance(a,State): # state object
-            return np.dot(np.conjugate(self.v),a.v)
+            return self.dot(a)
         else: raise TypeError("overlap of an ED State with an "
                 "object of type %s" % type(a).__name__) # not implemented
     def copy(self):
         from copy import deepcopy
         return deepcopy(self)
+    def _orthogonal_sectors(self,a,what):
+        """True when self and the State a live in conserved sectors that
+        fix the same charges to different values, so that they are exactly
+        orthogonal; False when the sectors are the same. Any other pair
+        (a sector against the full space, or two sectors that fix
+        different charges) has no common basis here and raises ValueError.
+        The vectors used to be contracted entry by entry whatever their
+        sectors: the ground states of Sz=+2 and Sz=-2 on 6 spins gave an
+        overlap of 0.439 for an exact 0 (2026-12-06 hole hunt,
+        edstate-3)."""
+        sa = getattr(self.MBO,"conserved_sector",None)
+        sb = getattr(a.MBO,"conserved_sector",None)
+        if self.MBO is a.MBO or _same_sector(sa,sb): return False
+        if sa and sb and set(sa)==set(sb): return True
+        raise ValueError("%s of two ED states of the conserved sectors %s "
+                "and %s, which have no common basis"
+                % (what,_sector_label(sa),_sector_label(sb)))
     def dot(self,a):
+        if isinstance(a,State) and self._orthogonal_sectors(a,"overlap"):
+            return 0.0j # charge eigenstates of different charge
         return np.sum(np.conjugate(self.v)*a.v)
     def aMb(self,M,b): return self.dot(M*b)
     def normalize(self,tol=1e-8):
@@ -502,7 +608,13 @@ class State():
                     ctmode))
         return entanglement.get_four_correlation_tensor(self,
                                     ctmode="explicit",**kwargs)
-    def applyinverse(self,a,**kwargs):
+    def applyinverse(self,a,delta=None,maxn=None):
+        """A^-1|self>, solved exactly. delta= and maxn= are the tolerance
+        and the iteration cap of the DMRG solve
+        (mpsalgebra.applyinverse_dmrg), taken by name so that one call runs
+        on both and a misspelled keyword raises TypeError; they used to
+        fall into a **kwargs that nothing read (2026-12-06 hole hunt,
+        edstate-2)."""
         if type(a)==multioperator.MultiOperator: # multioperator
             A = self.MBO.MO2matrix(a)  # get the matrix
         elif type(a)==EDOperator: # multioperator
@@ -571,6 +683,9 @@ class EDOperator():
     def __mul__(self,v):
         from ..multioperator import MultiOperator
         if isinstance(v,State): # input is a state
+            if isinstance(self.MBO,EDchain): # refuse another sector's state
+                return State(self.SO@self.MBO.state_vector(v,"an operator "
+                        "applied to a state"),self.MBO)
             return State(self.SO@v.v,self.MBO)
         elif type(v)==EDOperator: # input is an MPO
             out = self.copy() # copy

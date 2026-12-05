@@ -219,8 +219,9 @@ def test_degenerate_filling_warns():
 
 
 def test_ed_vev_reads_an_explicit_state():
-    """vev(op, wf=x, mode="ED") is <x|op|x>, as on DMRG; it used to drop
-    wf= and answer for the ground state."""
+    """vev(op, wf=x, mode="ED") is <x|op|x>/<x|x>, as on DMRG; it used to
+    drop wf= and answer for the ground state. This x has unit norm, so the
+    normalization is pinned in test_audit_2026_12_06_edstate.py."""
     fc = fermionchain.Fermionic_Chain(4)
     fc.set_hamiltonian(sum(fc.N))  # ground state: the vacuum
     h = _hopping(4)

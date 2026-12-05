@@ -19,10 +19,16 @@ def thermal_vev_ex(MB,Op,mode="ED",T=0.,**kwargs):
         if dim<=maxsize: # small enough to diagonalize exactly anyway
             kwargs["n"] = dim # use the full spectrum, no truncation
             n_used = dim
-        else: n_used = 10 # matches algebra.lowest_states' own default
+        else:
+            # passed on explicitly: the ED get_excited_states defaults to
+            # the 2 states of the DMRG one
+            n_used = 10
+            kwargs["n"] = n_used
     else: n_used = n_requested
     truncated = n_used<dim # did we actually leave out any eigenstates?
-    (es,wfs) = MB.get_excited_states(mode=mode,**kwargs) # get excited states
+    # MB is the ED object (EDchain.vev), whose get_excited_states takes no
+    # mode=
+    (es,wfs) = MB.get_excited_states(**kwargs) # get excited states
     es = es - np.min(es) # with respect to the GS
     if T>0.: # finite temperature
         beta = 1./T # beta

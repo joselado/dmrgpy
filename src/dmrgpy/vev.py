@@ -41,6 +41,12 @@ def multi_vev(self,MO,wf=None,npow=1,T=0.):
     if MO.name!="vev_multioperator": raise RuntimeError("multi_vev: operator name was not set by obj2MO, got %r" % MO.name)
     if npow==0: return 1.0
     if wf is None: wf = self.get_gs() # get the ground state
+    else:
+        # the ray x/||x||, as every backend reads an explicit state; a zero
+        # state raises ValueError here, where v3 returned NaN and "python"
+        # raised ZeroDivisionError (2026-12-06 hole hunt, edstate-1)
+        from .groundstate import unit_copy
+        wf = unit_copy(wf)
     self._session.set_sweep_params(self.maxm,self.nsweeps,self.cutoff,self.noise)
     self._session.set_verbose(self.verbose)
     self._session.set_mpomaxm(max(self.maxm,self.mpomaxm))

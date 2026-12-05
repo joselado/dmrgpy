@@ -98,9 +98,6 @@ class MBFermion(edchain.EDchain):
         if self.EDHamiltonian is None:
             self.EDHamiltonian = self.sector_restrict(self.h,"the Hamiltonian")
         return self.EDHamiltonian
-    def get_excited(self,**kwargs):
-        """Excited states"""
-        return algebra.lowest_eigenvalues(self.get_hamiltonian(),**kwargs)
     def get_cd(self,i):
         """
         Return the creation operator for site i in the many body basis
