@@ -116,6 +116,10 @@ def test_ed_vev_refuses_an_unknown_keyword():
     x1 = s2.get_excited_states(n=2)[1][1]
     with pytest.raises(TypeError, match="wf0"):
         s2.vev(s2.Sz[0], wf0=x1)
+    # the same fallback keeps the DMRG count and keywords: 4 levels and
+    # TypeError on purify= before
+    assert len(s2.get_excited()) == 2
+    assert len(s2.get_excited(n=2, purify=False)) == 2
     # the finite-temperature route still reads its own keyword
     full = sc.vev(sc.Sz[0], T=0.5).real
     assert sc.vev(sc.Sz[0], T=0.5, n=64).real == pytest.approx(full,
@@ -181,6 +185,18 @@ def test_ed_state_of_another_sector_is_refused():
     for op in (h, sum(sc.Sz)):
         with pytest.raises(ValueError, match="sector"):
             sc.vev(op, wf=wf, mode="ED")
+    # the other readers of a state: it does not become the chain's ground
+    # state, the correlator does not start from it, and the chain's
+    # operators are not applied to it
+    with pytest.raises(ValueError, match="sector"):
+        sc.set_gs(wf)
+    with pytest.raises(ValueError, match="sector"):
+        sc.get_dynamical_correlator(mode="ED", submode="ED", wf0=wf,
+                name=(sc.Sz[0], sc.Sz[0]), es=np.linspace(-1., 1., 5))
+    with pytest.raises(ValueError, match="sector"):
+        sc.exponential(0.1*h, wf)
+    with pytest.raises(ValueError, match="sector"):
+        sc.toMPO(h, mode="ED")*wf
     # the control: same sector, new Hamiltonian, new ED object
     sc.set_conserved_sector(Sz=2)
     h2 = h+0.1*sc.Sz[1]*sc.Sz[3]
