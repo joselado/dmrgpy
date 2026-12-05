@@ -92,7 +92,9 @@ which is 0.1 at the default `delta=1e-2`. A result that is not close to
 an integer means that a level sits at the edge of the window. On a finite
 chain a degeneracy is often split by an amount that decays with the
 length, so choose `delta` relative to that splitting. `mode="ED"` uses
-exact diagonalization.
+exact diagonalization. For a non-Hermitian $H$ the count is over the real
+parts, so a complex-conjugate pair counts twice; `dmode="complex"` counts
+the levels at the complex value of $E_0$ instead.
 
 The states of the manifold are `sc.get_gs_manifold(n=2, tol=1e-3)`, the
 eigenstates within `tol` of $E_0$ (more states are searched when all `n`

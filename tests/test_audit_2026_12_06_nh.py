@@ -171,3 +171,78 @@ def test_nh_generalized_problem_stays_in_its_sector(version):
     lam = _quiet(lambda: ch.gs_energy_generalized(metric(ch)))
     assert _level_distance(lam, w) < 1e-8
     assert ch.vev(q).real == pytest.approx(2, abs=1e-8)
+
+
+# ---------------------------------------------------------------- nh-2
+
+def _nonreciprocal_offset(n, version, offset):
+    fc, _ = _nonreciprocal_free(n, version)
+    h = fc.hamiltonian + offset
+    fc.set_hamiltonian(h)
+    return fc
+
+
+def _nonreciprocal_free(n, version):
+    """The chain of _nonreciprocal without a sector."""
+    fc = fermionchain.Fermionic_Chain(n)
+    if version is None:
+        fc.mode = "ED"
+    elif version == "python":
+        fc.setup_python()
+    else:
+        fc.setup_cpp(version=version)
+    h = 0
+    for i in range(n - 1):
+        h = h + 1.0 * fc.Cdag[i] * fc.C[i + 1] + 0.6 * fc.Cdag[i + 1] * fc.C[i]
+    for i in range(n):
+        h = h + 1j * 0.7 * (-1)**i * fc.N[i]
+    for i in range(n - 1):
+        h = h + 0.5 * (fc.N[i] - 0.5) * (fc.N[i + 1] - 0.5)
+    fc.maxm = 64
+    fc.nsweeps = 12
+    fc.set_hamiltonian(h)
+    return fc, sum(fc.N)
+
+
+@pytest.mark.parametrize("version", VERSIONS)
+def test_nh_gs_degeneracy_is_shift_invariant(version):
+    """get_gs_degeneracy() of a non-Hermitian H on DMRG counts the levels
+    of smallest real part, the same for H and H + c and the same as
+    mode="ED" (the ground level of this 4-site chain is a conjugate pair,
+    2.0102 with the default delta). It searched the levels nearest
+    1.2*e0, and returned 1.01 for H + 3 and the degeneracy of a
+    mid-spectrum level for H + 10."""
+    ref = _nonreciprocal_offset(4, None, 0.).get_gs_degeneracy(mode="ED")
+    for offset in (0., 3., 10.):
+        ch = _nonreciprocal_offset(4, version, offset)
+        deg = _quiet(ch.get_gs_degeneracy)
+        assert deg == pytest.approx(ref, abs=2e-3), offset
+
+
+@pytest.mark.parametrize("version", VERSIONS)
+def test_nh_gs_degeneracy_takes_dmode_on_dmrg(version):
+    """dmode="complex" counts the levels at the complex value of the
+    ground level, 1 for a conjugate pair; on DMRG it raised TypeError
+    from eigenvalue_degeneracy, while mode="ED" took it."""
+    ref = _nonreciprocal_offset(4, None, 0.).get_gs_degeneracy(
+        mode="ED", dmode="complex")
+    ch = _nonreciprocal_offset(4, version, 0.)
+    deg = _quiet(lambda: ch.get_gs_degeneracy(dmode="complex"))
+    assert deg == pytest.approx(ref, abs=2e-3)
+    assert deg == pytest.approx(1.0, abs=2e-2)
+
+
+def test_gs_degeneracy_refuses_an_unknown_mode():
+    """An unknown mode returned None."""
+    ch = _nonreciprocal_offset(4, None, 0.)
+    with pytest.raises(ValueError, match="mode"):
+        ch.get_gs_degeneracy(mode="dmrg")
+
+
+@pytest.mark.parametrize("version", [VERSIONS[1]])
+def test_nh_gs_degeneracy_counts_the_copies_of_the_pt_chain(version):
+    """The PT-symmetric XX chain of 6 sites: four levels share the
+    smallest real part (E0 twice, E0 +- i gamma), one of them an exact
+    copy that the Arnoldi search finds by rounding only."""
+    sc, _ = _pt_xx(6, version, {})  # no sector
+    assert _quiet(sc.get_gs_degeneracy) == pytest.approx(4.0, abs=2e-3)

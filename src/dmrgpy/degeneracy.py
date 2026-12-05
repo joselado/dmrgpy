@@ -4,15 +4,24 @@ import numpy as np
 
 
 def gs_degeneracy(self,mode="DMRG",**kwargs):
-    """Compute the degeneracy of the ground state"""
-    if mode=="DMRG": # for DMRG, it depends
-        if self.is_hermitian(self.hamiltonian): # brute force should be ok
-            return gs_degeneracy_simple(self,mode=mode,**kwargs)
-        else: # non Hermitian is more tricky (due to the excited states)
-            e0 = self.gs_energy(**kwargs) # ground state energy
-            return eigenvalue_degeneracy(self,self.hamiltonian,1.2*e0,**kwargs)
-    elif mode=="ED": # brute force should be fine
-        return gs_degeneracy_simple(self,mode=mode,**kwargs)
+    """Compute the degeneracy of the ground state: the number of levels
+    that share the smallest real part, read from the lowest levels of
+    get_excited (gs_degeneracy_simple) on every mode and for a Hermitian
+    or a non-Hermitian H alike.
+
+    A non-Hermitian H on DMRG used to search the levels nearest 1.2*e0 by
+    shift-invert (eigenvalue_degeneracy). That target is not invariant
+    under H -> H + c and is off the real line of a complex e0, so the
+    count depended on a constant and missed the partner of a conjugate
+    pair: 1.01 for H + 3 against 2.01 for H on a 4-site non-reciprocal
+    chain, about 1.2 against 2.2 at 6 sites (2026-12-06 hole hunt,
+    finding nh-2). get_excited of a non-Hermitian H is the repaired
+    Arnoldi search, ordered by real part, the order the count is defined
+    in, and it needs no target; it also takes dmode= as mode="ED" does."""
+    if mode not in ("DMRG","ED"):
+        raise ValueError("get_gs_degeneracy: unknown mode %r, use \"DMRG\" "
+                         "or \"ED\"" % (mode,))
+    return gs_degeneracy_simple(self,mode=mode,**kwargs)
 
 
 
@@ -43,12 +52,15 @@ def eigenvalue_degeneracy(self,A,e,n=3,emode="real",delta=1e-2):
     """Given an operator and a certain eigenvalue, estimate
     what is the degeneracy.
 
-    For a non-Hermitian A, an exactly-degenerate cluster whose right
-    eigenvectors are not mutually orthogonal (e.g. a complex-conjugate
-    pair -- confirmed possible with substantial overlap, |<v1|v2>| of
-    order 0.4, not merely a small numerical artifact) can be undercounted:
-    the underlying deflation is only a heuristic there, not a rigorous
-    orthogonal projection -- see shift_invert_excited_states's docstring.
+    For a non-Hermitian A the count is that of the n+2 levels nearest the
+    target e, so e has to lie on the real line of the level and close to
+    it: a target off that line (a multiple of a complex level, as
+    gs_degeneracy took before 2026-12-06) leaves the partner of a
+    complex-conjugate pair out of the search, and the count reads 1 for
+    2. With a real target next to the level the deflation resolves the
+    pair (see shift_invert_excited_states's docstring for the cases where
+    it is only a heuristic). The levels carry the tolerance of the search
+    (delta), so the count does too.
     """
     # shift-invert IRAM (ARPACK mode 3, adapted for dmrgpy's only
     # approximate applyinverse -- see arpacktk.mpsiram_shift_invert's
@@ -62,7 +74,7 @@ def eigenvalue_degeneracy(self,A,e,n=3,emode="real",delta=1e-2):
     send_session_parameters(self)
     while True: # this is mostly a DMRG implementation
         es,ws = shift_invert_excited_states(self,A,e=e,delta=delta,nwf=n+2,
-            maxiter=20,verbose=1)
+            maxiter=20,verbose=getattr(self,"verbose",0))
         if emode=="real":
             emin = np.min(es.real) # ground state energy
             des = np.abs(es.real-emin)**2 # distance to the minimum energy
