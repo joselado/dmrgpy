@@ -20,8 +20,8 @@ stored. That is also where v3's speedup comes from (measured 2.0x at
 n=40, 4.2x at n=60, see get_sites.h) -- and where its sharp edges come
 from, since building a flux-violating operator aborts the process.
 
-pyitensor keeps storage dense (see index.py: only site indices carry a
-grading, Link indices don't, and nothing here is block-sparse), so there
+pyitensor keeps storage dense (see index.py: an index only labels its
+states by charge, and nothing here is block-sparse), so there
 is no speedup, and confinement has to be arranged rather than inherited.
 Two things arrange it, and they cover different failure modes:
 
@@ -47,6 +47,13 @@ Two things arrange it, and they cover different failure modes:
     unpenalized H regardless -- while turning any leaked amplitude into an
     energy cost that self-damps. It also makes the solve well-posed from
     any start state, in-sector or not.
+
+The penalty holds the state, not the bases of its bonds: the dense SVD
+rotates every group of equal singular values across charge blocks, and the
+truncation cuts through the group. So every variational solve ends with
+grading.py's pass (Chain._grade), which brings the solved state to a form
+with charge eigenstates as bond bases, labelled Link indices and no weight
+outside the sector.
 
 Nothing outside the variational solves needs the penalty: time evolution,
 KPM and correlators are linear maps of an in-sector state under

@@ -4058,6 +4058,37 @@ Three consequences of the dense choice:
   locks that down. Every solve also checks its converged state's
   $\langle(\hat Q-q)^2\rangle$ and raises rather than reporting the wrong
   sector's energy.
+- *The bond bases are graded at the end of a solve*
+  (`pyitensor/grading.py`, since 2026-12-06). The penalty holds the
+  state in its sector, but not the bases of its bonds. The dense SVD of a
+  two-site tensor returns an arbitrary rotation of every group of equal
+  singular values, the Schmidt values of a symmetric state are degenerate
+  across charge blocks (a spin multiplet holds every $S^z$), and `maxm` or
+  the cutoff cuts through such a group: a mixed vector is kept, its
+  partner is dropped, and the left basis of the bond is not closed under
+  the charge. On the head of an NRG hand-over (one spin on 7 Wilson
+  sites, `maxm=64`) the last kept vector of the cut bond had 5.7e-2 of its
+  $2S^z$ variance across the cut, and `nrgmps.graded_basis` or the check
+  of the start shell raised at the three couplings tried; a singular
+  value with no partner within 1e-3 had a variance below 1e-13, so the
+  rounding of the SVD alone is not the cause. So `gs_energy`,
+  `gs_energy_generalized` and `excited_states` end with
+  `Chain._grade` (and `excited.get_excited_states` grades its purified
+  states, which are sums of the session's):
+  `Grading.grade` diagonalizes the reduced density matrix
+  of every left block inside its charge blocks (`block_svd`), sets the
+  entries of the last tensor off the target charge to zero, and sweeps
+  back block by block to the orthogonality centre. The state it leaves
+  has charge eigenstates as bond bases, `Link` indices labelled by the
+  charge left of the bond, and every tensor exactly zero outside its
+  charge blocks (`Grading.is_graded` tests that on the data). It removes
+  the weight the state had outside the sector, 1e-12 to 3e-11 on those
+  heads, and refuses above `LOSS_TOL` = 1e-6, where `_grade` warns and
+  returns the state as it is. The sweeps are unchanged. A later move of
+  the state with the dense SVD (`position`) loses the labels and keeps
+  the span, as long as it does not truncate.
+  `tests/test_sector_graded_bonds.py` pins the property with a measure
+  that shares no code with `grading.py`.
 - *The start state is a sum of random in-sector product states*
   (`sector_mps`), from the same exact dynamic program over reachable
   partial charges as `chain_session.h`'s `sector_state_plan` (greedy

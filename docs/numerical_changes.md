@@ -3020,3 +3020,38 @@ operator or a state with an imaginary part keeps the complex route
   last-sweep change is 1.5e-10 to 2.6e-6 of the energy scale over six
   seeds, against 5e-9 to 1e-8 on the complex route. The sweep check of
   the ground state reads that and warns, naming maxm.
+
+## The 2026-12-06 graded bonds of a `"python"` sector state
+
+A ground state, a generalized ground state or an excited state solved in
+a conserved sector on `itensor_version="python"` is now brought to a
+graded form at the end of the solve (`pyitensor/grading.py`): every bond
+basis is made of charge eigenstates and the state has no weight outside
+its sector. Before, the penalty held the state in the sector to about
+1e-11 in $\langle(\hat Q-q)^2\rangle$, and the bond bases were not closed
+under the charges, since the dense SVD rotates the degenerate Schmidt
+values of different charge blocks and the truncation cuts through them.
+
+- **Energies move by the weight the state had outside the sector.** On
+  one spin on 7 Wilson sites (Nf = 8, 2Sz = 0, `maxm=64`, 20 sweeps) the
+  energy moved by 8e-12, 1e-12 and 3e-12 at JK = 0.3, 0.4 and 0.5
+  `lambda_factor(4)`, and $\langle(\hat Q-q)^2\rangle$ went from 6e-11 to
+  2e-15. On a 12-site Heisenberg chain at 2Sz = 0 cut at `maxm=10`, a
+  solve that warns that it is not converged, the state had 3.8e-8 outside
+  the sector and the energy moved by 3.0e-8, from -5.142070745 to
+  -5.142070775. A converged solve that fits in its bond dimension does
+  not move (the 80-site chain at `maxm=64`: the same energy to 1e-10).
+- **The NRG hand-over of a `"python"` head no longer raises at random.**
+  `nrgmps.head_tail_poles` on that chain raised "graded_basis: 2S^z of
+  the left basis is not an integer" (off by 1.7e-5, 9.7e-8 and 5.6e-7 at
+  the three couplings, against 1e-8) or "the start shell Hamiltonian is
+  not block diagonal" (2.6e-2 off the blocks). The start shell is now
+  block diagonal to 2e-15. The spectra of a head that passed before move
+  by the same small amount as its state.
+- **New warning.** A solved state that passes the sector check and still
+  has more than 1e-6 of its weight outside the sector is returned as it
+  is, with a `RuntimeWarning` that its bond bases could not be graded.
+
+The sweeps, the penalty and the result of every other backend are
+unchanged. The cost is one pass over the bonds, 0.03 s on a 40-site
+chain at `maxm=64` against 9 s for the solve.

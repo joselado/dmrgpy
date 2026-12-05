@@ -28,6 +28,7 @@ from .mpsalgebra import real_copy, complex_copy_inplace
 from .metts import metts_thermal_average as _metts_thermal_average
 from .metts import metts_dynamical_correlator as _metts_dynamical_correlator
 from . import sector as sectortk
+from .grading import Grading
 from .sites import SiteX, site_qn_names
 from .sites.base import is_fermionic
 from .svd import svd
@@ -376,6 +377,7 @@ class Chain:
         self._penalty = None  # cached penalty MPO, at the chosen strength
         self._penalty_strength = None  # the strength _penalty was built at
         self._probe = None  # cached penalty MPO at strength 1, for checks
+        self._grading_cache = None  # charge labels of the sector, grading.py
         self._solve_H_cache = None
         self._h_terms = []
         self._sector_draws = 0
@@ -626,8 +628,41 @@ class Chain:
         self._bandwidth_max = None
         self._penalty = None
         self._probe = None
+        self._grading_cache = None
         self._solve_H_cache = None
         self._promoted_gs = None
+
+    def _grading(self):
+        """The charge labels of the current sector (grading.Grading), None
+        outside a sector."""
+        if not self.sector:
+            return None
+        if self._grading_cache is None:
+            self._grading_cache = Grading(self.sites, self.sector)
+        return self._grading_cache
+
+    def _grade(self, wf, where):
+        """Bring a solved sector state to graded form (Grading.grade), in
+        place: its bond bases become charge eigenstates, as the hand-over
+        of nrgmps.py needs, and the weight it has outside the sector is
+        projected away. The sweeps hold the state in its sector by the
+        penalty, but their dense SVD rotates every group of equal singular
+        values across charge blocks and the truncation cuts through the
+        group, so the bond bases of the solved state are not closed under
+        the charges (grading.py's docstring has the measurement). A state
+        that passed _check_in_sector and still has more than
+        grading.LOSS_TOL of its weight outside the sector is returned as it
+        is, with a warning."""
+        import warnings
+        g = self._grading()
+        if not g.grade(wf):
+            warnings.warn(
+                "%s: the bond bases of the state could not be graded by the "
+                "charges of the sector (%s), since %.1e of its weight is "
+                "outside the sector; the state is returned as it is. Raise "
+                "nsweeps." % (where, ", ".join("%s=%d" % kv
+                                                 for kv in self.sector),
+                              g.last_loss), RuntimeWarning, stacklevel=3)
 
     def _ampo(self, terms):
         """AutoMPO for a term list, sector-checked first. Every operator
@@ -829,6 +864,9 @@ class Chain:
             # there, so the two agree to dust -- reporting <H> keeps that
             # true by construction rather than by argument).
             self._check_in_sector(self.wf0, "gs_energy")
+            # ...and grade the bond bases of the state (grading.py), before
+            # the energy, which is then that of the projected state
+            self._grade(self.wf0, "gs_energy")
             psi = self.wf0.copy()
             psi.normalize()
             energy = inner(psi, self.H, psi).real
@@ -918,6 +956,7 @@ class Chain:
             # eigenvalue although the state is converged. Report the
             # quotient under the unpenalized H instead, as gs_energy does.
             self._check_in_sector(self.wf0, "gs_energy_generalized")
+            self._grade(self.wf0, "gs_energy_generalized")  # see gs_energy
             psi = self.wf0.copy()
             psi.normalize()
             lam = inner(psi, self.H, psi).real / inner(psi, A, psi).real
@@ -957,6 +996,10 @@ class Chain:
             wfs = [complex_copy_inplace(w) for w in wfs]
         if do_gram_schmidt:
             wfs = self._gram_schmidt(wfs)
+        if self.sector:
+            # see gs_energy; after the Gram-Schmidt, whose sums split densely
+            for wf in wfs:
+                self._grade(wf, "excited_states")
         energies, fluctuations, wavefunctions = [], [], []
         for wf in wfs:
             fluctuations.append(self._energy_fluctuation(wf, self.H))

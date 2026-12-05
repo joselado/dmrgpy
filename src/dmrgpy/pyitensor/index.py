@@ -16,8 +16,10 @@ already had, leaving storage dense (see sector.py's module docstring for
 what that buys and what it costs). Two consequences worth stating plainly:
 the labels never affect Index equality or contraction (a graded Index and
 its dense twin differ only by identity, exactly as a v3 QN site index does),
-and only *site* indices are ever graded -- Link indices minted by svd()/
-sim() stay ungraded, since nothing here exploits their block structure.
+and Link indices minted by svd()/sim() stay ungraded. The one exception
+is grading.py: the Link indices of a solved sector state carry the charge
+of the block left of the bond, set by the pass that grades its bond
+bases at the end of the solve.
 
 Two Index objects are the "same leg" for contraction/addition purposes iff
 they compare equal, which requires both the same identity and the same

@@ -195,7 +195,22 @@ def get_excited_states(self,n=2,purify=True,method="penalty",**kwargs):
         from .algebra.arnolditk import rediagonalize
         es,ws = rediagonalize(self.hamiltonian,ws) # rediagonalize
         if ne<n: n = ne # redefine
-        return (es[0:n],ws[0:n])
+        return (es[0:n],_grade_sector_states(self,ws[0:n]))
+
+
+def _grade_sector_states(self,ws):
+    """The states ws of a conserved sector on itensor_version="python" with
+    their bond bases graded by the charges of the sector (pyitensor's
+    grading.py), in place. The session grades the states it solves; the
+    purified states are sums of them, and a sum is split by the dense SVD,
+    which leaves bond bases that are not closed under the charges when it
+    truncates. Other backends and chains without a sector return ws as it
+    is."""
+    session = getattr(self,"_session",None)
+    if self.itensor_version=="python" and getattr(session,"sector",None):
+        for w in ws:
+            session._grade(w.cpp_handle,"get_excited_states")
+    return ws
 
 
 from .algebra.arnolditk import gram_smith
