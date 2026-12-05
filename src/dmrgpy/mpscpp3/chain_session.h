@@ -309,6 +309,17 @@ struct IdmrgAutomatonRow
     std::vector<Cplx> flat;
     };
 
+// The bytes the Krylov basis of one Chain::lanczos_fom call may hold, the
+// C++ copy of pyitensor/implicit.py's FOM_BASIS_BYTES; past it the
+// update is summed by a second pass of the recurrence. Process-global so
+// that a test can force that route (bindings.cc's set_fom_basis_bytes).
+inline long&
+fom_basis_bytes()
+    {
+    static long bytes = 1L<<28;
+    return bytes;
+    }
+
 // The Jackson-kernel resolution calibration, the C++ copy of
 // algebra/kpm.py::polynomials_for_broadening (which carries the relation
 // this solves, the measurements behind the constant, and why the floor is
@@ -3033,8 +3044,11 @@ class Chain
     // mvh, the port of implicit.py's lanczos_fom: Lanczos on the residual
     // of x0, the Galerkin solution in the Krylov space from the
     // tridiagonal, the residual |beta_k c_k| checked every `check` steps
-    // against tol |rhs|, and a second pass of the recurrence to sum the
-    // update. Returns (x, relative residual, products with H).
+    // against tol |rhs|. The Krylov vectors are kept while they fit in
+    // fom_basis_bytes() and the update is summed from them; past the cap
+    // they are dropped and a second pass of the recurrence sums the
+    // update, at twice the products. Both routes give the same tensor to
+    // the bit. Returns (x, relative residual, products with H).
     static std::tuple<ITensor,double,long>
     lanczos_fom(std::function<ITensor(ITensor const&)> const& mvh, Cplx z,
                 ITensor const& rhs, ITensor const& x0, double tol,
@@ -3047,21 +3061,31 @@ class Chain
         double n0 = norm(r0);
         if (n0<=tol*bn) return std::make_tuple(x0,n0/bn,nmv);
         ITensor q = r0/n0, qm;
+        long per = (long)dim(inds(q))*(long)sizeof(Cplx);
+        long cap = fom_basis_bytes();
+        bool keep = per<=cap;
+        std::vector<ITensor> basis;
         std::vector<double> al, be;
         double beta = 0.0, est = std::numeric_limits<double>::infinity();
+        double amax = 0.0;
         std::vector<Cplx> c;
         for (int k=0;k<maxiter;++k)
             {
+            if (keep)
+                {
+                if ((long)(basis.size()+1)*per<=cap) basis.push_back(q);
+                else { keep = false; basis.clear(); basis.shrink_to_fit(); }
+                }
             ITensor w = mvh(q);
             nmv += 1;
             if (qm) w -= beta*qm;
             double a = eltC(dag(q)*w).real();
             w -= a*q;
             al.push_back(a);
+            amax = std::max(amax,std::abs(a));
             beta = norm(w);
             be.push_back(beta);
-            double scale = std::abs(z);
-            for (auto v : al) scale = std::max(scale,std::abs(v));
+            double scale = std::max(std::abs(z),amax);
             bool breakdown = beta<=1E-14*scale;
             if ((k+1)%check==0 || breakdown || k==maxiter-1)
                 {
@@ -3073,6 +3097,12 @@ class Chain
             q = w/beta;
             }
         int kk = (int)al.size();
+        if (keep)
+            {
+            ITensor upd = (c[0]*n0)*basis[0];
+            for (int k=1;k<kk;++k) upd += (c[k]*n0)*basis[k];
+            return std::make_tuple(x0+upd,est/bn,nmv);
+            }
         q = r0/n0;
         qm = ITensor();
         ITensor upd = (c[0]*n0)*q;

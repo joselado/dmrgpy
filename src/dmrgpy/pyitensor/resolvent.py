@@ -17,8 +17,9 @@ and GMRES(30) stays for a non-Hermitian H. Measured on 12 sites of a Kondo
 chain at cvm_maxm 32 and 48, at equal weights: near a pole (omega 0.3)
 Lanczos took 190 products with H_eff per local solve and 23 s and 28 s,
 GMRES(30) 252 products and 34 s and 40 s; away from it (omega 0) Lanczos
-took 4.4 s and 7.7 s and GMRES 2.7 s and 4.2 s, since Lanczos pays two
-passes. Below 12 sites GMRES needs fewer products at the same time. Im
+took 4.4 s and 7.7 s and GMRES 2.7 s and 4.2 s, since Lanczos then paid
+two passes; it now keeps its Krylov basis (implicit.FOM_BASIS_BYTES) and
+pays one, which halves its products. Im
 z != 0 keeps every local problem regular, |z - E| >= eta for every Ritz
 value E.
 

@@ -241,6 +241,17 @@ PYBIND11_MODULE(_dmrgcpp, m)
     m.def("get_realify_spin_terms",
           []() { return realify_spin_terms_enabled(); },
           "Whether the Sy-elimination rewrite is currently enabled.");
+    m.def("set_fom_basis_bytes",
+          [](long bytes) { fom_basis_bytes() = bytes; },
+          py::arg("bytes"),
+          "Set the bytes the Krylov basis of one local Lanczos solve of "
+          "resolvent_correlator may hold (default 2**28); past it the "
+          "update is summed by a second pass, with the same result. "
+          "Process-global, exposed so a test can force that route.");
+    m.def("get_fom_basis_bytes",
+          []() { return fom_basis_bytes(); },
+          "The byte cap of the stored Krylov basis of the local Lanczos "
+          "solves of resolvent_correlator.");
 
     // module_local(): without it, pybind11 registers "MPS"/"MPO"/"Chain" in
     // a process-wide type registry keyed by typeid() -- and since

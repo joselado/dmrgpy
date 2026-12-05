@@ -9026,14 +9026,19 @@ are applied exactly to the chain's own state, at its own `maxm`. The
 bond dimension of $y$ is `cvm_maxm`. The start is $b$ made canonical and
 truncated to `cvm_maxm`. For a Hermitian $H$ the local problem is solved
 by Lanczos on $H_\mathrm{eff}$ with the Galerkin solution in the Krylov
-space (`implicit.lanczos_fom`, the full orthogonalization method, two
-passes and no stored basis, residual $|\beta_kc_k|\leq10^{-10}|b|$). For a
+space (`implicit.lanczos_fom`, the full orthogonalization method,
+residual $|\beta_kc_k|\leq10^{-10}|b|$). It keeps its Krylov vectors up
+to $2^{28}$ bytes (`implicit.FOM_BASIS_BYTES`, `fom_basis_bytes()` on v3)
+and sums the update from them; past the cap it drops them and repeats the
+recurrence, which gives the same vector to the bit at twice the products
+with $H_\mathrm{eff}$. For a
 non-Hermitian $H$ it is restarted GMRES(30), with a cap of 1000 products.
 At equal weights on 12 sites, at `cvm_maxm` 32 and 48, near a pole
 ($\omega=0.3$) Lanczos took 190 products with $H_\mathrm{eff}$ per local
 problem and 23 s and 28 s per frequency, GMRES(30) 252 products and 34 s
 and 40 s; away from it ($\omega=0$) GMRES was faster, 2.7 s and 4.2 s
-against 4.4 s and 7.7 s, since Lanczos pays two passes. On 8 and 10 sites
+against 4.4 s and 7.7 s, measured when Lanczos still paid two passes.
+On 8 and 10 sites
 the two take the same time. The cap of 300 products the old route gave
 GMRES ended 32 to 54 of about 100 local solves near the pole on 12 sites.
 $\mathrm{Im}\,z\neq0$ keeps every local problem regular.

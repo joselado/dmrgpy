@@ -158,6 +158,13 @@ def _tridiagonal_resolvent(alphas, betas, z):
     return sla.solve_banded((1, 1), ab, e1)
 
 
+# The bytes the Krylov basis of one lanczos_fom call may hold. Below the
+# cap the basis is kept and the update is summed from it; above it the
+# basis is dropped and a second pass of the recurrence sums the update,
+# with three vectors in memory. Both give the same vector to the bit.
+FOM_BASIS_BYTES = 1 << 28
+
+
 def lanczos_fom(matvec_h, z, rhs, x0, tol=1e-10, maxiter=2000, check=10):
     """x solving (z - H) x = rhs for a Hermitian H given by its matvec, on
     flat vectors of the backend namespace. Lanczos on the residual r0 of x0
@@ -165,10 +172,13 @@ def lanczos_fom(matvec_h, z, rhs, x0, tol=1e-10, maxiter=2000, check=10):
     (z - T_k) c = |r0| e1 with T_k the tridiagonal of the recurrence (the
     full orthogonalization method). Its residual is |beta_k c_k| exactly,
     checked every `check` steps, and the iteration stops once it is at most
-    tol |rhs| or after maxiter steps. No basis is stored: a second pass
-    repeats the recurrence to sum the update, so the cost is about twice
-    the steps in products with H, and the memory is three vectors. A
-    complex z off the real axis keeps every projected system regular.
+    tol |rhs| or after maxiter steps. The Krylov vectors are kept while
+    they fit in FOM_BASIS_BYTES, and the update is summed from them; past
+    the cap they are dropped and a second pass repeats the recurrence to
+    sum the update, which costs twice the products with H and three
+    vectors of memory. The two routes give the same vector to the bit,
+    since they do the same operations in the same order. A complex z off
+    the real axis keeps every projected system regular.
     Returns (x, relative residual, products with H)."""
     xp = bk.xp()
 
@@ -183,9 +193,18 @@ def lanczos_fom(matvec_h, z, rhs, x0, tol=1e-10, maxiter=2000, check=10):
     if n0 <= tol * bn:
         return x0, n0 / bn, nmv
     q, qm = r0 / n0, None
+    # a list and not rows of one array: a device array is immutable, and
+    # writing a row would copy the whole block
+    per = int(q.size) * np.dtype(q.dtype).itemsize
+    basis = [] if per <= FOM_BASIS_BYTES else None
     alphas, betas = [], []
-    beta, est, c = 0.0, np.inf, None
+    beta, est, c, amax = 0.0, np.inf, None, 0.0
     for k in range(int(maxiter)):
+        if basis is not None:
+            if (len(basis) + 1) * per <= FOM_BASIS_BYTES:
+                basis.append(q)
+            else:
+                basis = None
         w = matvec_h(q)
         nmv += 1
         if qm is not None:
@@ -193,9 +212,10 @@ def lanczos_fom(matvec_h, z, rhs, x0, tol=1e-10, maxiter=2000, check=10):
         a = float(np.real(bk.scalar(xp.vdot(q, w))))
         w = w - a * q
         alphas.append(a)
+        amax = max(amax, abs(a))
         beta = norm(w)
         betas.append(beta)
-        scale = max(abs(z), max(abs(v) for v in alphas))
+        scale = max(abs(z), amax)
         breakdown = beta <= 1e-14 * scale  # an invariant subspace: exact
         if (k + 1) % check == 0 or breakdown or k == int(maxiter) - 1:
             c = _tridiagonal_resolvent(alphas, betas, z)
@@ -205,6 +225,11 @@ def lanczos_fom(matvec_h, z, rhs, x0, tol=1e-10, maxiter=2000, check=10):
         qm, q = q, w / beta
     kk = len(alphas)
     c = c * n0
+    if basis is not None:
+        upd = basis[0] * complex(c[0])
+        for k in range(1, kk):
+            upd = upd + basis[k] * complex(c[k])
+        return x0 + upd, est / bn, nmv
     q, qm = r0 / n0, None
     upd = q * complex(c[0])
     for k in range(kk - 1):
