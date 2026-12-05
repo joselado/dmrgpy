@@ -76,7 +76,7 @@ from .dmrg import (_all_right_environments, _extend_left, _extend_right,
 from .index import Index
 from .mpsalgebra import inner
 from .mpsalgebra import sum as mps_sum
-from .svd import eigh_truncate
+from .svd import _truncate, eigh_truncate
 from .tensor import ITensor, dag
 
 
@@ -248,8 +248,80 @@ def _krylov_schur_smallest_real(matvec, x0, krylovdim, restarts,
     return lam, x
 
 
+def _edge_labels(grading, link, open_value):
+    """The charge labels (dim, nq) of a link of a graded state, or
+    open_value at an open end (link None): the empty block (charge 0) on
+    the left, the target on the right. A link without labels means the
+    state left its graded form, which the sector sweep never does; it
+    raises rather than solving without the mask."""
+    if link is None:
+        return open_value
+    q = grading._labels(link)
+    if q is None:
+        raise RuntimeError("nhdmrg: a link of the sector state carries no "
+                           "charge labels")
+    return q
+
+
+def _sector_bond(grading, order_in, b):
+    """What the sector sweep needs at the bond (b, b+1) with the two-site
+    axes order_in: the allowed entries of the two-site tensor, flattened
+    (q_l + q_b + q_{b+1} = q_r, link labels being the charge of the block
+    left of the bond), and the labels of the rows of the two kept sides,
+    (left link, s_b) for the right-moving half and (s_{b+1}, right link)
+    for the left-moving one, each the charge left of the new bond."""
+    left = order_in[0] if not order_in[0].hastags("Site") else None
+    right = order_in[-1] if not order_in[-1].hastags("Site") else None
+    nq = len(grading.names)
+    ql = _edge_labels(grading, left, np.zeros((1, nq), dtype=np.int64))
+    qr = _edge_labels(grading, right, grading.target)
+    q1, q2 = grading.site_q[b - 1], grading.site_q[b]
+    k = grading._key
+    allowed = ((k(ql)[:, None, None, None] + k(q1)[None, :, None, None]
+                + k(q2)[None, None, :, None]) == k(qr)[None, None, None, :])
+    rows_right = (ql[:, None, :] + q1[None, :, :]).reshape(-1, nq)
+    rows_left = (qr[None, :, :] - q2[:, None, :]).reshape(-1, nq)
+    return allowed.reshape(-1), rows_right, rows_left
+
+
+def _block_eigh_truncate(rho, keys, cutoff, maxdim, mindim=1):
+    """eigh_truncate of the part of rho inside its charge blocks: each
+    block of equal key is diagonalized alone, the eigenvalues of all
+    blocks are merged in descending order (stable, so ties keep the block
+    order) and cut by the same Cutoff/MaxDim/mindim rule, and every kept
+    vector lives in one block. A dense eigh mixes the vectors of equal
+    eigenvalues in different blocks, so that the kept bond basis is not
+    made of charge eigenstates (grading.py's docstring). Returns
+    (Uk, keep, rows), rows one row of the block of each kept vector."""
+    xp = backend.xp()
+    keys = np.asarray(keys)
+    blocks = []
+    for key in np.unique(keys):
+        idx = np.nonzero(keys == key)[0]
+        w, v = xp.linalg.eigh(rho[idx[:, None], idx[None, :]])
+        blocks.append((idx, v, np.asarray(backend.to_host(w)).real))
+    evals = np.concatenate([b[2] for b in blocks])
+    owner = np.concatenate([np.full(len(b[2]), j) for j, b in enumerate(blocks)])
+    local = np.concatenate([np.arange(len(b[2])) for b in blocks])
+    order = np.argsort(-evals, kind="stable")
+    svals = np.sqrt(np.clip(evals[order], 0.0, None))
+    keep, _ = _truncate(svals, cutoff, maxdim, mindim)
+    keep = min(keep, len(svals))
+    owner, local = owner[order[:keep]], local[order[:keep]]
+    Uk = backend.zeros((rho.shape[0], keep))
+    rows = np.zeros(keep, dtype=int)
+    for j, (idx, v, _) in enumerate(blocks):
+        pos = np.nonzero(owner == j)[0]
+        if len(pos) == 0:
+            continue
+        rows[pos] = idx[0]
+        Uk = backend.setblock(Uk, (idx[:, None], pos[None, :]), v[:, local[pos]])
+    return Uk, keep, rows
+
+
 def _nhdmrg_one_sweep(psil, psir, H, HA, maxdim, cutoff, noise,
-                      krylovdim, restarts, energy_hint, have_energy_hint):
+                      krylovdim, restarts, energy_hint, have_energy_hint,
+                      grading=None):
     """One full forward-then-backward NH-DMRG sweep against a fixed
     (H, HA=H^dagger) pair, mutating psil/psir in place. Builds its own
     left/right environments from scratch (self-contained, like dmrg.py's
@@ -268,7 +340,19 @@ def _nhdmrg_one_sweep(psil, psir, H, HA, maxdim, cutoff, noise,
     = conj(E)|psil>, the callers' convention); in between it holds
     conj(psil), the transposed left state wl the sweep works with (module
     docstring), solved against H^T = conj(HA) with its eigenvalue
-    anchored to the right solve's E itself."""
+    anchored to the right solve's E itself.
+
+    grading (a grading.Grading, in a conserved sector): psil and psir are
+    graded (charge labels on every link, zero outside the charge blocks),
+    and the sweep keeps them so. Both local solves act on the allowed
+    entries of the two-site tensor only (_sector_bond), and the shared
+    isometry is diagonalized block by block (_block_eigh_truncate), each
+    new link labelled with its charge. This is what the QN indices of v3
+    do. Without it the sector was held by nothing: the rounding outside
+    the sector grows in the eigen-solve, and the sweep returned the level
+    of another sector, an exact eigenpair that the certificate passes
+    (0.86 off on a 6-site non-reciprocal chain at Nf=2, 2026-12-06 hole
+    hunt, finding nh-1)."""
     n = psir.length()
     energy = energy_hint
     have_energy = have_energy_hint
@@ -297,6 +381,14 @@ def _nhdmrg_one_sweep(psil, psir, H, HA, maxdim, cutoff, noise,
                 Lh, Lbra_h, H, psir, b, Rh, Rbra_h)
             mv_l, _, _, x0l = two_site_heff(
                 La, Lbra_a, HT, psil, b, Ra, Rbra_a)
+            if grading is not None:
+                allowed, rows_right, rows_left = _sector_bond(
+                    grading, order_in, b)
+                mask = backend.asarray(allowed.astype(float))
+                mv_r = (lambda f, m: (lambda x: f(x) * m))(mv_r, mask)
+                mv_l = (lambda f, m: (lambda x: f(x) * m))(mv_l, mask)
+                x0r = backend.asarray(x0r) * mask
+                x0l = backend.asarray(x0l) * mask
             er, thr = _krylov_schur_smallest_real(
                 mv_r, x0r, krylovdim, restarts,
                 sel="SRTieBreak" if have_energy else "SR", target=energy)
@@ -375,9 +467,14 @@ def _nhdmrg_one_sweep(psil, psir, H, HA, maxdim, cutoff, noise,
                 Ar = Xr.transpose_to(keep_out + rest_out).reshape(kd, -1)
                 nt = Al @ Ar.conj().T
                 rho = rho + (noise / 2.0) * (nt + nt.conj().T)
-            Uk, keep = eigh_truncate(rho, cutoff, maxdim, mindim=1)
-
-            link = Index(keep, tags="Link")
+            if grading is None:
+                Uk, keep = eigh_truncate(rho, cutoff, maxdim, mindim=1)
+                link = Index(keep, tags="Link")
+            else:
+                rowq = rows_right if ha == 1 else rows_left
+                Uk, keep, rep = _block_eigh_truncate(
+                    rho, grading._key(rowq), cutoff, maxdim, mindim=1)
+                link = grading._link(rowq[rep], "Link")
             keep_shape = tuple(ind.dim for ind in keep_inds)
             site_T = ITensor(tuple(keep_inds) + (link,),
                              Uk.reshape(keep_shape + (keep,)))
@@ -448,23 +545,37 @@ def _biorthonormalize(psil, psir):
     psir.set_A(1, psir.A(1) * fr)
 
 
-def nhdmrg(H, HA, psi0, sweeps, krylovdim=20, restarts=2, quiet=True):
+def _start_pair(psi0, grading):
+    """psir and the sweep's start psil = conj(psir) from psi0, with the
+    centre at site 1 and unit norm; in a sector psir is graded first
+    (after the QR of position(), which returns links without labels), so
+    that both start on the same labelled links."""
+    psir = psi0
+    psir.position(1)
+    psir.normalize()
+    if grading is not None and not grading.grade(psir):
+        raise RuntimeError("nhdmrg: the start state has %.1e of its weight "
+                           "outside the sector" % grading.last_loss)
+    return _conj_chain(psir), psir
+
+
+def nhdmrg(H, HA, psi0, sweeps, krylovdim=20, restarts=2, quiet=True,
+           grading=None):
     """Run NH-DMRG for the non-Hermitian MPO H (HA must be its adjoint,
     built from MultiOperator.get_dagger()'s terms). psi0 seeds both the
     right state and the sweep's transposed left state wl, as the
     reference starts from psil0 = psir0 = psi (so the adjoint psil starts
-    as conj(psi0)). Returns (energy, psil, psir) with <psil|psir> = 1."""
-    psir = psi0
-    psir.position(1)
-    psir.normalize()
-    psil = _conj_chain(psir)
+    as conj(psi0)). grading (in a conserved sector) keeps both states
+    graded, see _nhdmrg_one_sweep. Returns (energy, psil, psir) with
+    <psil|psir> = 1."""
+    psil, psir = _start_pair(psi0, grading)
 
     energy = 0.0 + 0.0j
     have_energy = False
     for sweep_i in range(sweeps.nsweep):
         maxdim, cutoff, noise, _niter = sweeps.at(sweep_i)
         energy = _nhdmrg_one_sweep(psil, psir, H, HA, maxdim, cutoff, noise,
-                krylovdim, restarts, energy, have_energy)
+                krylovdim, restarts, energy, have_energy, grading=grading)
         have_energy = True
         if not quiet:
             print("NH-DMRG sweep {}: energy = {}".format(sweep_i, energy))
@@ -476,7 +587,7 @@ def nhdmrg(H, HA, psi0, sweeps, krylovdim=20, restarts=2, quiet=True):
 
 
 def nhdmrg_generalized(H, HA, A, psi0, sweeps, krylovdim=20, restarts=2,
-                       quiet=True, lam0=None):
+                       quiet=True, lam0=None, grading=None):
     """Non-Hermitian generalized-eigenvalue NH-DMRG: finds the smallest-
     real-part lambda solving H|psi_R>=lambda*A|psi_R> (equivalently
     H^dagger|psi_L>=conj(lambda)*A|psi_L>, since A is Hermitian) for a
@@ -515,11 +626,10 @@ def nhdmrg_generalized(H, HA, A, psi0, sweeps, krylovdim=20, restarts=2,
     accepted too), defaulting to the seed state's own (plain, since
     psi_L=psi_R=psi0 initially) generalized Rayleigh quotient
     <psi0|H|psi0>/<psi0|A|psi0>.
+
+    grading: the conserved sector, as in nhdmrg().
     """
-    psir = psi0
-    psir.position(1)
-    psir.normalize()
-    psil = _conj_chain(psir)  # wl = psi0 in the sweep, as in nhdmrg()
+    psil, psir = _start_pair(psi0, grading)  # wl = psi0, as in nhdmrg()
 
     # None or NaN (real part) both mean "unset" -- NaN accepted too since
     # Chain::nhdmrg_generalized's own C++/pybind11 binding has no None
@@ -543,7 +653,7 @@ def nhdmrg_generalized(H, HA, A, psi0, sweeps, krylovdim=20, restarts=2,
         Heff = mps_sum(H, A * (-lam))
         HAeff = mps_sum(HA, A * (-np.conj(lam)))
         _nhdmrg_one_sweep(psil, psir, Heff, HAeff, maxdim, cutoff, noise,
-                krylovdim, restarts, 0.0 + 0.0j, False)
+                krylovdim, restarts, 0.0 + 0.0j, False, grading=grading)
         a_psi = inner(psil, A, psir)
         if not (abs(a_psi) > 1e-14):
             # "not (> tol)", not "< tol": see dmrg.py's identical guard

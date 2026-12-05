@@ -58,6 +58,15 @@ outside the sector.
 Nothing outside the variational solves needs the penalty: time evolution,
 KPM and correlators are linear maps of an in-sector state under
 charge-conserving operators, with no minimization to amplify dust.
+
+The non-Hermitian sweep (nhdmrg.py) is an eigen-solve that amplifies the
+dust as much as a variational one, and it holds the sector by the grading
+instead of the penalty: the pair starts graded, both local solves act on
+the entries allowed by the charges only, and the shared isometry is
+diagonalized block by block, so the states stay in the sector exactly, as
+with the QN indices of v3. A penalty there stretched the spectrum of the
+local problems, and on a sector level that is a conjugate pair the sweep
+did not converge (2026-12-06 hole hunt, finding nh-1).
 """
 
 import numpy as np

@@ -731,19 +731,33 @@ class Chain:
         psi.normalize()
         return abs(inner(psi, self._probe, psi))
 
-    def _check_in_sector(self, wf, where, tol=1e-6):
+    def _check_in_sector(self, wf, where, tol=1e-6, hint=None):
         if not self.sector:
             return
         dev = self._sector_deviation(wf)
         if dev > tol:
+            if hint is None:
+                hint = ("When H conserves the charge, raise the charge "
+                        "penalty with set_sector_penalty(), or the sweep "
+                        "count/bond dimension. When H itself drives the "
+                        "charge to another value (a penalty on the charge), "
+                        "no sector penalty helps: solve in that sector "
+                        "instead.")
             raise RuntimeError(
                 "%s: the converged state is not in the requested sector "
-                "(<(Q-q)^2> = %.3g). When H conserves the charge, raise "
-                "the charge penalty with set_sector_penalty(), or the sweep "
-                "count/bond dimension. When H itself drives the charge to "
-                "another value (a penalty on the charge), no sector penalty "
-                "helps: solve in that sector instead."
-                % (where, dev))
+                "(<(Q-q)^2> = %.3g). %s" % (where, dev, hint))
+
+    def _check_nh_pair_in_sector(self, psil, psir, where):
+        """The guard of the non-Hermitian solves in a sector: both states
+        of the pair in the sector, or RuntimeError, which the retry loops
+        of dmrgpy's nhdmrg.py treat as a bad draw. The graded sweep keeps
+        them there exactly (pyitensor/nhdmrg.py), so this fires only if
+        that is broken."""
+        hint = ("The non-Hermitian sweep of itensor_version='python' left "
+                "the sector %s; itensor_version=3 holds it by QN indices."
+                % ", ".join("%s=%d" % kv for kv in self.sector))
+        self._check_in_sector(psir, where, hint=hint)
+        self._check_in_sector(psil, where, hint=hint)
 
     def _check_wf_sites(self, wf, where):
         """Refuse a wavefunction that belongs to a different *sector* site
@@ -1251,8 +1265,14 @@ class Chain:
         # (see dmrgpy's nhdmrg.py retry loop)
         psi0 = self._default_mps()
         sweeps = self._make_sweeps()
-        return _nhdmrg(H, HA, psi0, sweeps, krylovdim=krylovdim,
-                       restarts=restarts, quiet=not self.verbose)
+        # in a sector the sweep keeps the pair graded, so that it stays in
+        # the sector exactly (pyitensor/nhdmrg.py, _nhdmrg_one_sweep);
+        # without the labels it returned another sector's level
+        out = _nhdmrg(H, HA, psi0, sweeps, krylovdim=krylovdim,
+                      restarts=restarts, quiet=not self.verbose,
+                      grading=self._grading())
+        self._check_nh_pair_in_sector(out[1], out[2], "nhdmrg")
+        return out
 
     def nhdmrg_generalized(self, terms_h, terms_hadj, terms_a,
             krylovdim=20, restarts=2, lam0=None):
@@ -1277,9 +1297,11 @@ class Chain:
         # caller's eigen-residual check and a redraw.
         psi0 = self._default_mps()
         sweeps = self._make_sweeps()
-        return _nhdmrg_generalized(H, HA, A, psi0, sweeps,
+        out = _nhdmrg_generalized(H, HA, A, psi0, sweeps,
                 krylovdim=krylovdim, restarts=restarts,
-                quiet=not self.verbose, lam0=lam0)
+                quiet=not self.verbose, lam0=lam0, grading=self._grading())
+        self._check_nh_pair_in_sector(out[1], out[2], "nhdmrg_generalized")
+        return out
 
     def apply_pure_operator(self, A, wf):
         return self._apply_mpo(A, wf)

@@ -30,6 +30,19 @@ or a file under `nonhermitian/` is read or edited. The Ritz tie window is in
   on the 10-site PT-symmetric XX chain every attempt stopped at a
   non-eigenpair, Re E up to 0.03 below the spectrum
   (`test_audit_2026_11_15_nh.py`).
+- **The `"python"` NH-DMRG holds a sector by grading, not by the
+  penalty.** In a conserved sector `Chain.nhdmrg` and
+  `nhdmrg_generalized` start from a graded state and `_nhdmrg_one_sweep`
+  keeps the pair graded: both local Krylov solves are masked to the
+  entries allowed by the link and site charges, and the shared isometry
+  is diagonalized block by block with labelled links
+  (`_block_eigh_truncate`). Without it the rounding outside the sector
+  grew in the eigen-solve and the sweep returned another sector's level,
+  an exact eigenpair the certificate passed (0.86 off at 6 sites, Nf=2).
+  The charge penalty in its place failed on a conjugate-pair sector level
+  (0 of 25 certified at 10 sites, Nf=4). Both states are then checked in
+  the sector, and a failure is a redrawn attempt
+  (`test_audit_2026_12_06_nh.py`).
 - **A non-Hermitian `gs_energy()` on DMRG is imaginary time first.**
   `nh_gs_method` (a setting, in `method_key`) defaults to
   `"imaginary_time"`: `nhlevels.py` on v3 and `"python"` without a
