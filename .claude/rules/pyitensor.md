@@ -123,8 +123,11 @@ either way.
 
 ## The ground state of a sector is block-sparse
 
-Since 2026-12-06 `Chain.gs_energy` in a conserved sector runs the two-site
-sweep of `pyitensor/qndmrg.py` on charge blocks, as v3 does with QN
+Since 2026-12-06 `Chain.gs_energy` in a conserved sector can run the
+two-site sweep of `pyitensor/qndmrg.py` on charge blocks (off by default,
+`qndmrg.ENABLED`, since the same night: a start with no amplitude in a
+charge H conserves exactly, the singly occupied impurity of
+`ysr.kondo_chain` at Sz=0, gave +1.149 for -2.005), as v3 does with QN
 indices, and hands back the graded dense MPS of `grading.py`. It is about
 13 times faster than the dense route at 60 sites and faster than v3, and it
 needs no charge penalty, since a block tensor has nowhere to store an

@@ -476,8 +476,9 @@ Pure-Python backend (`.claude/rules/pyitensor.md`):
   one of them (`test_python_real_arithmetic.py`).
 - The sum of H and the charge penalty of a `"python"` sector solve is the
   direct sum, never compressed (`test_audit_2026_11_15_sector.py`).
-- The `"python"` ground state of a sector is block-sparse (`qndmrg.py`):
-  its MPO comes from the automaton compressed by charge blocks, never from
+- The block-sparse ground state of a `"python"` sector (`qndmrg.py`, off
+  by default while a start that misses a charge H conserves is open) takes
+  its MPO from the automaton compressed by charge blocks, never from
   `Chain.H` (`test_sector_block_dmrg.py`).
 - The `"python"` DMRG local solves take the in-place matvec and the thin
   SVD split, and time evolution keeps the transposing plan; do NOT extend
