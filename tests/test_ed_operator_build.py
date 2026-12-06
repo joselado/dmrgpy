@@ -187,3 +187,23 @@ def test_mo2matrix_equals_the_identity_route(build, stored_alike):
     new.sum_duplicates()
     assert same_sparse(ref, new)
 
+
+def test_kpm_moments_equal_the_old_recursion():
+    """2.*(m@a) against the old (2.*m)@a, scaling by 2 being exact"""
+    rng = np.random.default_rng(1)
+    sc, h = _spin(["S=1/2"]*6)
+    sc.set_hamiltonian(h)
+    m = csc_matrix(sc.get_ED_obj().get_hamiltonian()/10., dtype=np.complex128)
+    vi = rng.normal(size=m.shape[0]) + 1j*rng.normal(size=m.shape[0])
+    vj = rng.normal(size=m.shape[0]) + 1j*rng.normal(size=m.shape[0])
+    vi, vj = vi/np.linalg.norm(vi), vj/np.linalg.norm(vj)
+    n = 40
+    ref = np.zeros(n, dtype=np.complex128)
+    am, a = vi.copy(), m@vi
+    ref[0], ref[1] = np.conjugate(vj)@vi, np.conjugate(vj)@a
+    for ii in range(2, n):
+        ap = 2.*m@a - am  # the old spelling, (2.*m)@a
+        ref[ii] = np.conjugate(vj)@ap
+        am, a = a.copy(), ap.copy()
+    assert np.array_equal(ref, kpm.get_moments_vivj_python(m, vi, vj, n=n))
+

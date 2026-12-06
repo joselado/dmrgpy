@@ -48,7 +48,7 @@ def python_kpm_moments(v,m,n=100):
   mus[0] = bk.copy()  # mu0
   mus[1] = bk1.copy() # mu1
   for i in range(1,n): 
-    ap = 2*m@a - am # recursion relation
+    ap = 2*(m@a) - am # recursion relation
     bk = algebra.braket_ww(a,a)
 #    bk = (np.transpose(np.conjugate(a))*a)[0,0] # scalar product
     bk1 = algebra.braket_ww(ap,a)
@@ -75,7 +75,7 @@ def python_kpm_moments_clear(v,m,n=100):
   mu = (np.transpose(np.conjugate(a0))*a)[0,0] # scalar product
   mus[1] = mu # mu1
   for i in range(1,2*n): 
-    ap = 2*m*a - am # recursion relation
+    ap = 2*(m*a) - am # recursion relation
     mu = (np.transpose(np.conjugate(a0))*a)[0,0] # scalar product
     mus[i] = mu # store
     am = a.copy() # new variables
@@ -102,7 +102,7 @@ def get_momentsA(v,m,n=100,A=None):
   mus[1] = bk1 # mu1
   for i in range(2,n): 
 #    print(A)
-    ap = 2.*m@a - am # recursion relation
+    ap = 2.*(m@a) - am # recursion relation
     bk = algebra.braket_wAw(ap,A,v)
 #    bk = (np.transpose(np.conjugate(ap))*A*v)[0,0] # scalar product
     mus[i] = bk
@@ -133,7 +133,7 @@ def get_moments_ij(m0,n=100,i=0,j=0,use_fortran=use_fortran):
     mus[0] = bk  # mu0
     mus[1] = bk1 # mu1
     for ii in range(2,n): 
-      ap = 2.*m*a - am # recursion relation
+      ap = 2.*(m*a) - am # recursion relation
       bk = ap[j,0] # scalar product
       mus[ii] = bk
       am = a.copy() # new variables
@@ -204,7 +204,7 @@ def get_moments_vivj_python(m0,vi,vj,n=100):
   mus[0] = bk  # mu0
   mus[1] = bk1 # mu1
   for ii in range(2,n):
-    ap = 2.*m@a - am # recursion relation
+    ap = 2.*(m@a) - am # recursion relation
     bk = algebra.braket_ww(vj,ap)
 #    bk = (vj.H*ap).todense().trace()[0,0]
     check_kpm_moment(bk,bound)
