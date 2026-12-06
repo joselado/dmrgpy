@@ -28,6 +28,13 @@ def blocks(monkeypatch):
     return seen
 
 
+@pytest.fixture(autouse=True)
+def _block_route_on(monkeypatch):
+    """The route is off by default while the Kondo-chain start is open
+    (qndmrg.ENABLED); these tests are of the route itself."""
+    monkeypatch.setattr(qndmrg, "ENABLED", True)
+
+
 def ed_sector(chain, h, charges):
     """Lowest eigenvalue of h restricted to the sector where every
     (diagonal) operator of charges takes its target."""

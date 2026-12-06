@@ -102,8 +102,14 @@ from .tensor import ITensor
 
 # The ground state of a sector takes the block route when this is True and
 # the route serves the case (see the module docstring); False sends every
-# sector ground state to the dense route with the charge penalty.
-ENABLED = True
+# sector ground state to the dense route with the charge penalty. Off by
+# default since 2026-12-06: on the 4-site Kondo chain of ysr.kondo_chain
+# at Sz=0 the block route returned +1.1492010594 where the sector ground
+# state is -2.0054710722 (the charge penalty of the impurity, so a start
+# with no amplitude in the singly occupied impurity that a solve which
+# conserves every charge of H exactly cannot leave), see
+# tests/test_ysr_parity.py::test_auto_parity_takes_the_sector_route_on_a_mixture.
+ENABLED = False
 
 
 class NotBlockable(Exception):
