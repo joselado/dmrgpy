@@ -3406,3 +3406,11 @@ starts from another state and moves by its solver noise.
 - Hermitian TDVP steps on `"python"` take the in-place matvec: <Sz> of a
   Neel quench moves by 8e-15 at 30 sites, a TD spectrum by 3.3e-9 of its
   peak; 1.05x to 1.10x faster; the Lindbladian is unchanged bit for bit.
+- The exact MPS sum of `"python"` with a cutoff or a maxdim
+  (`sum_many(method="exact")`, `sum_mps_weighted(method="exact")`,
+  `nhlevels._combine`) moves every input to center 1 before its sweep.
+  The cancellation [b, a] with [1/eps, -1/eps] at eps=1e-6 on 8 sites is
+  about 2e-8 off on every seed and both apply kernels, where it was 4e-9
+  to 1.1e-4 depending on the gauge of b; at eps=1e-8 it is 1.7e-6 (5.9e-7
+  before on the seeds that worked). Other swept exact sums move at
+  rounding.
