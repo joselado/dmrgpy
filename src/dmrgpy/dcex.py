@@ -88,9 +88,22 @@ def dynamical_correlator(self,name="XX",i=0,j=0,delta=2e-2,
     # needs no such intermediate MPS (and thus no compression error) for
     # any of Sop/Aop/Bop/Hop.
     Sop = np.array([[wsex[a].dot(wsex[b]) for b in range(n)] for a in range(n)])
-    Aop = np.array([[wsex[a].aMb(A,wsex[b]) for b in range(n)] for a in range(n)])
-    Bop = np.array([[wsex[a].aMb(B,wsex[b]) for b in range(n)] for a in range(n)])
-    Hop = np.array([[wsex[a].aMb(h,wsex[b]) for b in range(n)] for a in range(n)])
+    from .edtk.edchain import State
+    mats = None
+    if isinstance(wsex[0],State):
+        # ED vectors: aMb converts the MultiOperator to a sparse matrix at
+        # every call, so the three lines below built H 400 times and A
+        # and B 400 times each at nex=20, 91 to 96% of a call (2026-12-06
+        # hole hunt, finding nh-4). Each matrix is built once here and
+        # every element is formed with aMb's own arithmetic, so the
+        # matrices are the same to the bit.
+        mats = {"A":self.MO2matrix(A),"B":self.MO2matrix(B),
+                "h":self.MO2matrix(h)}
+        Aop,Bop,Hop = (_ed_elements(mats[k],wsex) for k in ("A","B","h"))
+    else:
+        Aop = np.array([[wsex[a].aMb(A,wsex[b]) for b in range(n)] for a in range(n)])
+        Bop = np.array([[wsex[a].aMb(B,wsex[b]) for b in range(n)] for a in range(n)])
+        Hop = np.array([[wsex[a].aMb(h,wsex[b]) for b in range(n)] for a in range(n)])
     # H is diagonalized in this (possibly non-orthogonal) basis via the
     # generalized eigenvalue problem Hc=eSc, solved by canonical (Loewdin)
     # orthogonalization rather than scipy.linalg.eigh(Hop,b=Sop) directly:
@@ -116,8 +129,13 @@ def dynamical_correlator(self,name="XX",i=0,j=0,delta=2e-2,
     keep = sval>1e-8*np.max(sval)
     U = svec[:,keep]/np.sqrt(sval[keep])
     Hred = np.conjugate(U.T)@Hop@U
-    if not self.is_hermitian(h):
-        return _non_hermitian(self,wsex_raw,U,Hred,Aop,Bop,B,es,delta)
+    if mats is None: hermitian = self.is_hermitian(h)
+    else: # EDchain.is_hermitian on the matrix built above
+        from .algebra import algebra
+        hermitian = algebra.is_hermitian(mats["h"])
+    if not hermitian:
+        return _non_hermitian(self,wsex_raw,U,Hred,Aop,Bop,B,es,delta,
+                              mats=mats)
     esex,vs = eigh(Hred) # well-conditioned, ordinary eigenvalue problem
     C = U@vs # column n: raw-basis coefficients of rediagonalized state |n>
     wsex = C.T # coefficients back in the original nex-state basis
@@ -155,7 +173,7 @@ def dynamical_correlator(self,name="XX",i=0,j=0,delta=2e-2,
 
 
 
-def _non_hermitian(self,ws,U,Hred,Aop,Bop,B,es,delta):
+def _non_hermitian(self,ws,U,Hred,Aop,Bop,B,es,delta,mats=None):
     """The EX correlator of a non-Hermitian H, a Lehmann sum over the
     levels of H in the span of the basis ws, in the house convention of
     the non-Hermitian CVM (nonhermitian/dynamics.py): <GS|A (z-H)^-1 B|GS>
@@ -208,8 +226,9 @@ def _non_hermitian(self,ws,U,Hred,Aop,Bop,B,es,delta):
     if isinstance(ws[0],State): # ED vectors: the true left states
         V = np.array([w.v for w in ws]).T # the raw basis as columns
         R = V@C # the right states in the full space
-        L = _true_left_states(self,esex,R)
-        bgs = _ed_matrix(self,B)@(V@wf0) # B|GS> in the full space
+        L = _cached_left_states(self,esex,R)
+        MB = _ed_matrix(self,B) if mats is None else mats["B"]
+        bgs = MB@(V@wf0) # B|GS> in the full space
         c2 = [np.vdot(L[:,k],bgs) for k in range(C.shape[1])]
     else:
         c2 = [np.conjugate(CL[:,k]).dot(wfb) for k in range(C.shape[1])]
@@ -237,29 +256,120 @@ def _ed_matrix(self,op):
     return self.MO2matrix(op)
 
 
+def _ed_elements(M,ws):
+    """<a|M|b> over the ED vectors ws for the sparse matrix M, formed as
+    State.aMb forms each element (the sum of conj(a.v)*(M@b.v)), with one
+    product M@b.v per vector."""
+    Mv = [M@w.v for w in ws]
+    return np.array([[np.sum(np.conjugate(a.v)*Mv[b]) for b in range(len(ws))]
+                     for a in ws])
+
+
+def _cached_left_states(self,esex,R):
+    """_true_left_states, kept with the cached basis: the left states
+    depend on the basis and on H only, so a second operator pair on the
+    same basis costs no diagonalization of H^dagger (a dense eig, 2.1 s at
+    dimension 1024). The key is the cached basis itself (the object
+    get_cached_excited_states keeps, replaced whenever the basis is), and
+    the levels it gave."""
+    base = getattr(self,"_dcex_excited_cache",None)
+    cache = getattr(self,"_dcex_left_cache",None)
+    if (base is not None and cache is not None and cache[0] is base[1]
+            and np.array_equal(cache[1],esex)):
+        return cache[2]
+    L = _true_left_states(self,esex,R)
+    if base is not None: self._dcex_left_cache = (base[1],np.array(esex),L)
+    return L
+
+
+# The measured left states of _true_left_states: a left residual or a
+# biorthogonality error above this (relative to the scale of the levels,
+# and to 1) means the left states of a kept level were not all found.
+LEFT_CHECK_TOL = 1e-6
+
+
+def _left_candidates(esex,el,win):
+    """The indices of the left values el (eigenvalues of H^dagger) that
+    pair_left_right needs for the kept levels esex: every one whose
+    conjugate lies inside the window win of a kept level, which holds
+    the left states of every copy of the level, and the nearest one of
+    each kept level in any case."""
+    D = np.abs(np.asarray(esex)[:,None]-np.conjugate(np.asarray(el))[None,:])
+    near = set(np.flatnonzero(D.min(axis=0)<=win).tolist())
+    near |= set(np.argmin(D,axis=1).tolist())
+    return sorted(near)
+
+
 def _true_left_states(self,esex,R):
     """The left eigenvectors of H for the levels esex whose right states
     are the columns of R (ED vectors), as columns L with L^dag R = 1
-    inside each level: the lowest states of H^dagger, paired with the
-    right ones by algebra.blockdavidson.pair_left_right (nearest conjugate
-    value, each used once, the left states of a level rotated inside its
-    group)."""
+    inside each level: the eigenvectors of H^dagger taken by their
+    eigenvalue, every one whose conjugate lies in the tie window of a
+    kept level, paired with the right ones by
+    algebra.blockdavidson.pair_left_right (nearest conjugate value, each
+    used once, the left states of a level rotated inside its group).
+
+    They were the n+6 lowest states of H^dagger in eigen_order, whose
+    order inside a set of levels with one real part is reversed with
+    respect to H (Im conj(E) = -Im E): when such a set at the cut had more
+    than six members beyond the kept ones, the left states of a kept level
+    were missing. The call raised an opaque ValueError, or, with part of
+    the left states of a degenerate level present, returned left states
+    that are not left eigenvectors and wrong residues with no warning
+    (nex=31 to 33 on the 6-site PT-symmetric XX chain, 2026-12-06 hole
+    hunt, finding nh-5). Below algebra.maxsize the whole spectrum of
+    H^dagger is at hand, from the full diagonalization lowest_states
+    already did; above it the ARPACK search is widened until it holds the
+    whole set of levels that share the real part of the cut. The result
+    is measured, left residual and L^dag R = 1, and a failure raises."""
+    import scipy.linalg as dlg
     from .algebra import algebra
-    from .algebra.blockdavidson import pair_left_right
+    from .algebra.blockdavidson import pair_left_right,_tie_window
     h = self.get_hamiltonian() # the EDchain's matrix
+    hd = algebra.dagger(h)
     n,dim = R.shape[1],R.shape[0]
-    k = min(dim,n+6)
-    el,vl = algebra.lowest_states(algebra.dagger(h),n=k)
-    Lc = np.array([np.asarray(v).reshape(-1) for v in vl]).T
+    esex = np.asarray(esex)
+    win = _tie_window(esex)
+    if dim<=algebra.maxsize:
+        hdd = hd.toarray() if hasattr(hd,"toarray") else np.asarray(hd)
+        el,Lc = dlg.eig(hdd)
+    else:
+        # the ARPACK search, widened until its values pass the real part
+        # of the cut, so that the set of levels sharing it is whole
+        top = float(np.max(esex.real))
+        k = min(dim,n+6)
+        kcap = max(k,dim-2-algebra._extra_states) # what eigs can return
+        while True:
+            el,vl = algebra.lowest_states(hd,n=k)
+            el = np.asarray(el)
+            Lc = np.array([np.asarray(v).reshape(-1) for v in vl]).T
+            if k>=kcap or np.max(el.real)>top+win: break
+            k = min(kcap,2*k)
+    sel = _left_candidates(esex,el,win)
+    el,Lc = np.asarray(el)[sel],Lc[:,sel]
     Lc = Lc/np.linalg.norm(Lc,axis=0)
     R = R/np.linalg.norm(R,axis=0)
     ra = np.linalg.norm(h@R-R*esex,axis=0)
-    rl = np.linalg.norm(algebra.dagger(h)@Lc-Lc*np.asarray(el),axis=0)
+    rl = np.linalg.norm(hd@Lc-Lc*el,axis=0)
     groups,X,kappa,assigned = pair_left_right(esex,ra,el,rl,
             np.conjugate(Lc.T)@R,np.conjugate(Lc.T)@Lc)
     L = np.zeros(R.shape,dtype=complex)
     for (ri,li),Xg in zip(groups,X):
         L[:,ri] = Lc[:,li]@Xg
+    # the measurement: left eigenvectors, biorthonormal to R
+    scale = max(float(np.max(np.abs(esex))),float(np.ptp(esex.real)),1e-300)
+    nl = np.linalg.norm(L,axis=0)
+    resl = np.linalg.norm(hd@L-L*np.conjugate(esex),axis=0)/nl/scale
+    bio = np.max(np.abs(np.conjugate(L.T)@R-np.eye(n)))
+    if not (np.max(resl)<=LEFT_CHECK_TOL and bio<=LEFT_CHECK_TOL):
+        raise ValueError(
+            "submode='EX': the left states of the %d kept levels could not "
+            "be formed (largest left residual %.1e of the scale of the "
+            "levels, largest error of L^dag R = 1 %.1e). The levels that "
+            "share the real part of the cut, Re E = %.6g, are not all "
+            "available; take nex at the edge of a set of levels with one "
+            "real part, or submode='CVM'"
+            %(n,float(np.max(resl)),bio,float(np.max(esex.real))))
     return L # <L_n|R_n> = 1 for the unit R_n, which the columns of R are
 
 

@@ -410,8 +410,17 @@ def _biorthogonal_coefficients(M, G):
     G = L^dag L. For one left state per right state and an invertible M
     this is M^-dag; for one right state it is the projection of r on the
     span of L, as algebra._left_in_eigenspace takes it. Raises when the
-    group has fewer left than right states, or when M^dag G^+ M is
-    singular."""
+    group has fewer left than right states, or when the span of L does
+    not reach every right state: the singular values of G^(+1/2) M, the
+    overlaps of the right states with an orthonormal basis of span(L),
+    have their smallest below 1/KAPPA_MAX of the largest (and of 1).
+
+    The test used to read the smallest singular value of the formed
+    product M^dag G^+ M against KAPPA_MAX^-2 = 1e-24. That product carries
+    a rounding of about 1e-16 of its largest value, so a rank-deficient
+    group (one left state of a level against four right ones) passed with
+    1e-18 to 1e-16, and the rotated left states had |L'^dag R - 1| of 2.6
+    to 230 (2026-12-06 hole hunt, finding nh-5)."""
     m, n = M.shape
     if m < n:
         raise ValueError("pair_left_right: a group has %d left and %d right "
@@ -419,12 +428,13 @@ def _biorthogonal_coefficients(M, G):
     w, U = np.linalg.eigh((G + G.conj().T) / 2)
     keep = w > GRAM_FLOOR * w.max()
     Gp = (U[:, keep] / w[keep]) @ U[:, keep].conj().T
-    W = M.conj().T @ Gp @ M
-    s = np.linalg.svd(W, compute_uv=False)
-    if not s[-1] > 0. or s[-1] < KAPPA_MAX**-2 * max(1., s[0]):
+    Y = (U[:, keep] / np.sqrt(w[keep])).conj().T @ M # G^(+1/2) M, rotated
+    s = np.linalg.svd(Y, compute_uv=False)
+    if len(s) < n or not s[-1] > 0. or s[-1] < max(1., s[0]) / KAPPA_MAX:
         raise ValueError("pair_left_right: the left states of a group are "
                 "(near) orthogonal to its right states, smallest singular "
-                "value of M^dag G^+ M %.1e" % s[-1])
+                "value of G^(+1/2) M %.1e" % (s[-1] if len(s) == n else 0.))
+    W = M.conj().T @ Gp @ M
     return Gp @ M @ np.linalg.inv(W)
 
 
