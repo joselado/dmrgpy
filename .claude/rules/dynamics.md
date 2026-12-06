@@ -81,6 +81,22 @@ edited. The convention every submode returns is in the module docstring of
   reorthogonalization removes (`test_nh_time_evolution.py`). `TDVP_GSE` stops growing the
   bond dimension after `tdvp_gse_sweeps` steps, so a growing-entanglement
   quench saturates; recorded, not changed.
+- **A `"python"` TDVP step reuses its environments** (2026-12-06,
+  `tdvp.REUSE_ENVIRONMENTS`): the right-to-left half-sweep takes the left
+  environments of the left-to-right one, and the loops of `chain.py` hand
+  the right environments of one step to the next in a dict they own
+  (`env_cache`). The stored ones are used only when the tensors of sites
+  2..n and of H are the same objects, which the dict holds, so a freed id
+  cannot fool it. The loops only rescale site 1 between steps; a loop that
+  touches another site just recomputes. The host Krylov loop works in
+  place (`tdvp.HOST_IN_PLACE`). Both are the same numbers bit for bit.
+  The two-site split of a Hermitian sweep takes the thin SVD with no Gram
+  attempt (`tdvp.SPLIT_GRAM_HERMITIAN = False`), which moves results by
+  rounding; the non-Hermitian sweeps keep the Gram route, so
+  `test_lindblad.py` is untouched. The in-place matvec plan for the
+  Hermitian sweeps only was measured at 1.11x on a TD correlator (30
+  sites, maxm 40) and is NOT on: it waits for the author's pick
+  (`test_tdvp_reuse.py`).
 - **`mode="ED"` real-time routes are `expm_multiply`**, start from the
   cached ground state when called without `wf=`, and
   `evolve_and_measure`/`evolution_ABA` raise on an unknown keyword on DMRG,

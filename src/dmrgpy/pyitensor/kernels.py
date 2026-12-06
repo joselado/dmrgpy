@@ -155,6 +155,7 @@ only NumPy/SciPy installed.
 
 import functools
 import importlib.util
+import math
 import string
 
 import numpy as np
@@ -366,9 +367,9 @@ def _plan_contraction_chain(pieces, order_in, order_out):
         a_free_dims = tuple(cur_inds[i].dim for i in a_free)
         a_axes_dims = tuple(cur_inds[i].dim for i in a_axes)
         b_free_dims = tuple(p.inds[j].dim for j in b_free)
-        a_free_size = int(np.prod(a_free_dims)) if a_free_dims else 1
-        a_axes_size = int(np.prod(a_axes_dims)) if a_axes_dims else 1
-        b_free_size = int(np.prod(b_free_dims)) if b_free_dims else 1
+        a_free_size = math.prod(a_free_dims)
+        a_axes_size = math.prod(a_axes_dims)
+        b_free_size = math.prod(b_free_dims)
         perm_a = tuple(a_free + a_axes)
         perm_b = tuple(b_axes + b_free)
         out_shape = a_free_dims + b_free_dims

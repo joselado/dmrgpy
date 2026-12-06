@@ -6,9 +6,11 @@
    environments of one step to the next (`tdvp.REUSE_ENVIRONMENTS`).
 2. The host Lanczos loop of the Krylov exponential works in place
    (`tdvp.HOST_IN_PLACE`).
+3. The two-site split of a Hermitian sweep takes the thin SVD at once
+   (`tdvp.SPLIT_GRAM_HERMITIAN = False`).
 
-Both do the same operations on the same numbers, so the results are the
-same bit for bit.
+The first two do the same operations on the same numbers, so the results
+are the same bit for bit. The third moves them by rounding.
 """
 
 import numpy as np
@@ -69,6 +71,25 @@ def test_reused_environments_give_the_same_td_correlator(monkeypatch):
     assert np.array_equal(out[False], out[True])
 
 
+def test_a_trajectory_builds_its_environments_once(monkeypatch):
+    """With reuse on, a trajectory of nt steps builds the full right and
+    left environments once, at its first step, instead of once per half
+    sweep."""
+    sc, wf = _neel_quench(8, 16)
+    calls = []
+    for name in ("_all_right_environments", "_all_left_environments"):
+        real = getattr(tdvp, name)
+
+        def spy(*a, _real=real, _name=name, **k):
+            calls.append(_name)
+            return _real(*a, **k)
+
+        monkeypatch.setattr(tdvp, name, spy)
+    timedependent.evolve_and_measure(sc, operator=sc.Sz[3], nt=6, dt=0.05,
+                                     wf=wf)
+    assert calls == ["_all_right_environments"]
+
+
 def test_stored_environments_of_another_state_are_not_used():
     """A cache filled by one state does not serve another: the step of the
     second state is the step without a cache."""
@@ -111,3 +132,15 @@ def test_in_place_krylov_loop_takes_any_matvec(monkeypatch, kind):
         out[on] = tdvp._lanczos_expm_multiply(matvec, v0.copy(), -0.3j,
                                               niter=30)
     assert np.array_equal(out[False], out[True])
+
+
+def test_thin_svd_split_moves_a_trajectory_by_rounding(monkeypatch):
+    """The Hermitian split without the Gram route: the same trajectory to
+    rounding, at a bond dimension where the Gram route is taken."""
+    sc, wf = _neel_quench(12, 32)
+    out = {}
+    for gram in (True, False):
+        monkeypatch.setattr(tdvp, "SPLIT_GRAM_HERMITIAN", gram)
+        _ts, out[gram] = timedependent.evolve_and_measure(
+                sc, operator=sc.Sz[5], nt=30, dt=0.05, wf=wf)
+    assert np.max(np.abs(out[True] - out[False])) < 1e-9

@@ -919,6 +919,24 @@ def _gauge_center(psi, target):
     return psi
 
 
+# Whether the two-site split of a Hermitian TDVP sweep tries the Gram route
+# of svd._svd_truncated first (True) or takes the thin SVD at once (False,
+# since 2026-12-06), as the DMRG split does. The split of a two-site TDVP
+# step is a square (chi d, d chi) matrix, where the Gram route costs an
+# eigh of the same size plus a thin SVD of the kept block, more than the
+# one thin SVD: on a TD correlator at 30 sites, maxm 40, cutoff 1e-12, it
+# was tried on 4600 of 6090 splits and fell back on 1709 of those, and the
+# thin SVD alone made the run 1.19x faster, with the spectrum moved by
+# 1e-10. The non-Hermitian sweeps keep the Gram route: its threshold
+# _GRAM_MIN_RELATIVE_SV was set on the stiff Lindbladian of
+# test_lindblad.py, which this leaves bit for bit where it was.
+SPLIT_GRAM_HERMITIAN = False
+
+
+def _split_gram(hermitian):
+    return SPLIT_GRAM_HERMITIAN or not hermitian
+
+
 def _half_sweep_lr(psi, H, tau, cutoff, maxdim, niter, hermitian=True,
                    right_env=None):
     """Returns the left environments it built, those of the final tensors
@@ -937,7 +955,8 @@ def _half_sweep_lr(psi, H, tau, cutoff, maxdim, niter, hermitian=True,
         left_link = _link_at(psi, i, i - 1)
         s_i = next(ind for ind in psi.A(i).inds if ind.hastags("Site"))
         U, S, V, spec = svd(theta, ([left_link] if left_link else []) + [s_i],
-                             cutoff=cutoff, maxdim=maxdim)
+                             cutoff=cutoff, maxdim=maxdim,
+                             gram=_split_gram(hermitian))
         psi.set_A(i, U)
         C = S * V
         # Write the (not yet backward-evolved) placeholder so site i+1
@@ -972,7 +991,8 @@ def _half_sweep_rl(psi, H, tau, cutoff, maxdim, niter, hermitian=True,
         s_j = next(ind for ind in psi.A(i + 1).inds if ind.hastags("Site"))
         right_of_bond = [s_j] + ([right_link] if right_link else [])
         left_of_bond = [ind for ind in theta.inds if ind not in right_of_bond]
-        U, S, V, spec = svd(theta, left_of_bond, cutoff=cutoff, maxdim=maxdim)
+        U, S, V, spec = svd(theta, left_of_bond, cutoff=cutoff, maxdim=maxdim,
+                             gram=_split_gram(hermitian))
         psi.set_A(i + 1, V)
         C = U * S
         psi.set_A(i, C)
