@@ -28,6 +28,7 @@ from .mpsalgebra import real_copy, complex_copy_inplace
 from .metts import metts_thermal_average as _metts_thermal_average
 from .metts import metts_dynamical_correlator as _metts_dynamical_correlator
 from . import sector as sectortk
+from . import qndmrg as _qndmrg
 from .grading import Grading
 from .sites import SiteX, site_qn_names
 from .sites.base import is_fermionic
@@ -860,24 +861,30 @@ class Chain:
         # is made complex again afterwards for the rest of the engine. In a
         # sector the start is complex (sector.sector_mps), so it stays
         # complex.
-        Hs = self._solve_H()
-        Hr = (self._real_operator(Hs) if REAL_ARITHMETIC and not self.sector
-              else None)
-        if fresh:
-            with _bk.real_arithmetic(Hr is not None):
-                self.wf0 = self._default_mps(sweeps.at(0)[0],
-                                             real=Hr is not None)
-        self._check_wf_sites(self.wf0, "gs_energy")
-        real = False
-        if Hr is not None:
-            with _bk.real_arithmetic():
-                psi_r = real_copy(self.wf0)
-            if psi_r is not None:
-                self.wf0, Hs, real = psi_r, Hr, True
-        with _bk.real_arithmetic(real):
-            energy = self._gs_sweeps(Hs, sweeps, fresh, record)
-        if real:
-            complex_copy_inplace(self.wf0)
+        # In a sector the block-sparse sweep (qndmrg.py) solves exactly in
+        # the sector, with no penalty; it returns None for a case it does
+        # not serve, and the dense route below runs.
+        energy = (_qndmrg.sector_gs(self, sweeps, fresh, record)
+                  if self.sector else None)
+        if energy is None:
+            Hs = self._solve_H()
+            Hr = (self._real_operator(Hs)
+                  if REAL_ARITHMETIC and not self.sector else None)
+            if fresh:
+                with _bk.real_arithmetic(Hr is not None):
+                    self.wf0 = self._default_mps(sweeps.at(0)[0],
+                                                 real=Hr is not None)
+            self._check_wf_sites(self.wf0, "gs_energy")
+            real = False
+            if Hr is not None:
+                with _bk.real_arithmetic():
+                    psi_r = real_copy(self.wf0)
+                if psi_r is not None:
+                    self.wf0, Hs, real = psi_r, Hr, True
+            with _bk.real_arithmetic(real):
+                energy = self._gs_sweeps(Hs, sweeps, fresh, record)
+            if real:
+                complex_copy_inplace(self.wf0)
         if self.sector:
             # The solve minimized H + the charge penalty; report <H>, which
             # is the sector's own energy (the penalty is identically zero
