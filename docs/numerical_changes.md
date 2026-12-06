@@ -3268,3 +3268,14 @@ starts from another state and moves by its solver noise.
   by Sz_0 Sz_1 returned <2Sz_0> = +-1 at stderr 0 for an exact 0 with
   `basis_ops=("Sz",)`, and the Ising chain with Sx Sx Sx triples returned
   <4Sz_1 Sz_2> = +-1 for -0.4621, with <H> off by 0.39 to 1.11.
+- ED of a real Hamiltonian runs in real arithmetic: the deflated ARPACK
+  solve (`algebra._deflated_lowest_hermitian`), the dense branch of
+  `lowest_eigenvalues` and `get_diagonalized_hamiltonian`. The levels agree
+  with the complex route to about 1e-13, the ground state of a real H has
+  an exactly zero imaginary part, and inside a degenerate level the member
+  returned may differ (ARPACK already picked it at random); sums over whole
+  levels do not see it (5e-15). The thermal Lehmann sum takes its kernel in
+  closed form (8e-15 relative), and an ED state times a MultiOperator is
+  applied term by term outside a sector (1e-15). The common ED calls are
+  1.4 to 3.5 times faster; the differences from master sit inside master's
+  own run-to-run spread (up to 2.5e-14 on KPM).
