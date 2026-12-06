@@ -535,7 +535,8 @@ def _davidson_ground_state(matvec, x0, diag, niter, rtol, hdiag=None, vtol=None)
     conjugates the vector and never the store. The steps and the stops
     are those of the full product; the Ritz values move by rounding. On
     get_excited_states(n=3) of a 20-site Heisenberg chain (20 steps per
-    penalized solve) this took the call from 12.9 s to 10.1 s."""
+    penalized solve) this took the call from 6.93 s to 6.05 s in float64
+    and from 14.51 s to 11.75 s in complex128."""
     xp = bk.xp()
     nx = float(bk.to_host(xp.linalg.norm(x0)))
     if nx == 0:
@@ -761,8 +762,8 @@ def _dmrg_one_sweep(psi, H, maxdim, cutoff, niter, niter_floor=None,
     build makes, so they are the same numbers; only their dangling bra
     links are other Index objects. The caller passes the same dict only
     while H, the penalty and psi stay as the last sweep left them, as
-    dmrg() does (60-site Heisenberg chain at maxm 64: 3.6% of the solve,
-    twice that in a sector)."""
+    dmrg() does (100-site Heisenberg chain at maxm 64: 7.75 s to 7.23 s
+    for the solve)."""
     n = psi.length()
     energy = None
 
