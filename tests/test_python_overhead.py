@@ -6,8 +6,8 @@ or two factors is written out (multioperatortk/canonical.py), and has to
 give the general rewrite's signature and coefficient bit for bit. The sum
 of two MultiOperators no longer builds a copy it throws away. And
 importing dmrgpy, or running the first one-sweep correlator, no longer
-imports jax, scipy.signal, scipy.interpolate or scipy.integrate, which
-cost about 0.6 s of every script.
+imports jax, numba, scipy.signal, scipy.interpolate or scipy.integrate,
+which cost about 0.6 s of every script.
 """
 
 import subprocess
@@ -159,11 +159,11 @@ def test_importing_a_chain_leaves_the_slow_modules_unloaded():
         "import sys\n"
         "from dmrgpy import spinchain, fermionchain\n"
         "import dmrgpy.pyitensor.kernels as k\n"
-        "for m in ('jax','scipy.signal','scipy.interpolate',"
+        "for m in ('jax','numba','scipy.signal','scipy.interpolate',"
         "'scipy.integrate'):\n"
         "    print(m in sys.modules)\n"
         "print(k.available())\n")
-    assert loaded == ["False"]*5
+    assert loaded == ["False"]*6
 
 
 def test_jax_is_imported_and_set_to_64_bit_when_its_path_is_asked_for():
@@ -176,3 +176,14 @@ def test_jax_is_imported_and_set_to_64_bit_when_its_path_is_asked_for():
         "print(k.available())\n"
         "print(k.jax.config.jax_enable_x64, k._einsum_jax is not None)\n")
     assert out == ["False", "True", "True", "True"]
+
+
+def test_numba_is_imported_when_its_path_is_asked_for():
+    pytest.importorskip("numba")
+    out = _fresh_python(
+        "import sys\n"
+        "import dmrgpy.pyitensor.kernels as k\n"
+        "print('numba' in sys.modules)\n"
+        "k.USE_NUMBA = True\n"
+        "print(k.available_numba(), 'numba' in sys.modules)\n")
+    assert out == ["False", "True", "True"]

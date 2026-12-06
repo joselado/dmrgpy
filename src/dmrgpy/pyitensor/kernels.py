@@ -193,11 +193,24 @@ def _load_jax():
     jax, jnp, _einsum_jax = _jax, _jnp, _einsum
     return True
 
-try:
-    import numba
-    _HAVE_NUMBA = True
-except ImportError:
-    _HAVE_NUMBA = False
+# numba too is imported on first use (_load_numba), since its path is off
+# by default (USE_NUMBA below) and the import costs about 0.1 s.
+_HAVE_NUMBA = importlib.util.find_spec("numba") is not None
+numba = None
+
+
+def _load_numba():
+    """Import numba, once. False when it is not importable after all."""
+    global numba, _HAVE_NUMBA
+    if numba is not None:
+        return True
+    try:
+        import numba as _numba
+    except ImportError:
+        _HAVE_NUMBA = False
+        return False
+    numba = _numba
+    return True
 
 
 def _detect_default_use_jax():
@@ -255,7 +268,7 @@ def available():
 def available_numba():
     """Whether make_matvec() will actually dispatch to the numba path.
     Checked before available() -- see make_matvec()'s dispatch order."""
-    return _HAVE_NUMBA and USE_NUMBA
+    return _HAVE_NUMBA and USE_NUMBA and _load_numba()
 
 
 def compile_contraction(operand_inds, output_inds):
@@ -318,6 +331,7 @@ def _get_numba_contractor(perm_a, shape_a2, perm_b, shape_b2):
     if f is not None:
         return f
 
+    _load_numba()
     @numba.njit(fastmath=True)
     def _contract(A, B):
         At = A.transpose(perm_a).copy().reshape(shape_a2)

@@ -1,5 +1,4 @@
 import numpy as np
-from numba import jit
 import scipy.linalg as lg
 from numpy.polynomial.polynomial import polyfit
 #from statsmodels.tsa.ar_model import sarimax 

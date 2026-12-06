@@ -52,10 +52,10 @@ Issues = "https://github.com/joselado/dmrgpy/issues"
 
 # Extras for optional, non-default backends/tools that are only imported
 # lazily by specific submodules -- never required just to `import dmrgpy`.
-# (numba is NOT here: algebra/kpmextrapolate.py imports it at module level,
-# and that module is reached unconditionally via manybodychain -> dynamics
-# -> kpmdmrg -> algebra.kpm -> algebra.kpmextrapolate, so it's a core
-# dependency in practice, not an optional one.)
+# (numba is NOT here: edtk/dynamics.py, the ED dynamical correlator, and
+# kondospectrumtk/ decorate their kernels with it at module level, without
+# a fallback, so it's a core dependency in practice, not an optional one.
+# It is no longer imported by `import dmrgpy` itself, which saves 0.1 s.)
 [project.optional-dependencies]
 # juliacall, not the "julia" (PyJulia) distribution: the live Julia backend
 # was migrated from PyJulia to juliacall/PythonCall.jl (mpsjulialive/
