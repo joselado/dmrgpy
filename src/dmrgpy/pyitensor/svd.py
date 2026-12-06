@@ -155,7 +155,7 @@ def _gram_spectrum_impl(mat, left):
 _gram_spectrum = bk.jit(_gram_spectrum_impl, static_argnums=(1,))
 
 
-def _svd_truncated(mat, cutoff, maxdim, mindim):
+def _svd_truncated(mat, cutoff, maxdim, mindim, gram=True):
     """(U_keep, S_all, S_all_on_host, Vh_keep, keep, discarded) for `mat`,
     i.e. a thin SVD already truncated by _truncate()'s Cutoff/MaxDim/mindim
     rule.
@@ -185,10 +185,17 @@ def _svd_truncated(mat, cutoff, maxdim, mindim):
     Falls back to the exact SVD whenever the smallest *kept* singular value
     is too small for the squared spectrum to resolve (see
     _GRAM_MIN_RELATIVE_SV) -- so this is a speedup, never a silent
-    accuracy trade."""
+    accuracy trade.
+
+    gram=False takes the thin SVD at once. The local split of a DMRG
+    ground-state sweep asks for it (dmrg.py's _apply_local_update): there
+    the smallest kept singular value is below _GRAM_MIN_RELATIVE_SV of the
+    largest on most bonds (591 of 780 splits at 40 sites), so the Gram
+    attempt was thrown away and the exact SVD followed anyway."""
     m, n = mat.shape
+    use_gram = gram
     gram = None
-    if min(m, n) >= _GRAM_MIN_DIM:
+    if use_gram and min(m, n) >= _GRAM_MIN_DIM:
         left = m <= n
         try:
             gram = _gram_spectrum(mat, left)
@@ -242,7 +249,8 @@ def _svd_truncated(mat, cutoff, maxdim, mindim):
     return U[:, :keep], S, S_host, Vh[:keep, :], keep, discarded
 
 
-def svd(T, left_inds, cutoff=0.0, maxdim=None, mindim=1, tags="Link"):
+def svd(T, left_inds, cutoff=0.0, maxdim=None, mindim=1, tags="Link",
+        gram=True):
     """Split ITensor T into U * S * V (contracting U*S*V reconstructs T up
     to the requested truncation), grouping `left_inds` onto U and every
     other index of T onto V. Returns (U, S, V, spectrum) -- mirrors
@@ -255,6 +263,9 @@ def svd(T, left_inds, cutoff=0.0, maxdim=None, mindim=1, tags="Link"):
     S into either side (`U*S` for a right-canonical partner, `S*V` for a
     left-canonical one) depending on which way an MPS sweep is moving,
     exactly as ITensor's own three-tensor split allows.
+
+    gram=False skips the Gram-matrix route of _svd_truncated and takes the
+    thin SVD directly; every caller but the DMRG local split keeps it.
     """
     left_inds = list(left_inds)
     for ind in left_inds:
@@ -269,7 +280,7 @@ def svd(T, left_inds, cutoff=0.0, maxdim=None, mindim=1, tags="Link"):
     mat = arr.reshape(ldim, rdim)
 
     U, S, S_host, Vh, keep, discarded = _svd_truncated(mat, cutoff, maxdim,
-                                                       mindim)
+                                                       mindim, gram)
 
     keep_true = keep          # before any padding: what was actually kept
     pad_to = bk.pad_bonds()

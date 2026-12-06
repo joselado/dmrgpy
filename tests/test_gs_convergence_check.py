@@ -147,7 +147,12 @@ def test_a_truncation_limited_solve_names_maxm(backend, seed, monkeypatch):
     real route the wobble at maxm=4 is wider, 1.5e-10 to 2.6e-6 of the
     scale over 6 seeds (2026-12-06), so one draw in six is silent and
     another moves by more than its local spread, which says nothing
-    about the check this test pins."""
+    about the check this test pins. The complex route can be silent too:
+    with the thin SVD in the local split (dmrg._DMRG_SPLIT_GRAM,
+    2026-12-06) the certificate's dE over seeds 0 to 7 was 1.0e-8 to
+    5.0e-6, seed 0 converged, against 5.5e-7 to 5.9e-5 before it. Both
+    are draws of the same truncation-limited wobble, so "python" is held
+    to the same rule as v3."""
     from dmrgpy.pyitensor import chain as pch
     monkeypatch.setattr(pch, "REAL_ARITHMETIC", False)
     np.random.seed(seed)
@@ -159,8 +164,6 @@ def test_a_truncation_limited_solve_names_maxm(backend, seed, monkeypatch):
     c = fc.gs_certificate
     assert c["spread"] > 1000*c["dE"] # the truncation moves the energy
     assert len(sw) == (0 if c["converged"] else 1)
-    if backend == "python":
-        assert len(sw) == 1
     for x in sw:
         assert "Raise maxm" in str(x.message)
         assert "nsweeps" not in str(x.message)

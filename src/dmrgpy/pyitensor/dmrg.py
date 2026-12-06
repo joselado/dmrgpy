@@ -698,16 +698,37 @@ def _local_ground_state(L, Lbra, R, Rbra, H, ket, i, niter, niter_floor=None,
     return float(eval0.real), theta
 
 
-def _apply_local_update(ket, i, theta, cutoff, maxdim, direction):
+# Whether the local solves of dmrg() and dmrg_excited() try svd()'s Gram
+# route before the thin SVD (_apply_local_update's gram=). At a cutoff of
+# 1e-12 the smallest kept singular value is below _GRAM_MIN_RELATIVE_SV of
+# the largest on most bulk bonds, so the Gram attempt was thrown away
+# there; the thin SVD alone is exact. Measured on d22, median of 3 against
+# the Gram attempt: Heisenberg chain of 60 sites at maxm 64 3.58 s to
+# 3.34 s, 100 sites at maxm 128 21.7 s to 19.3 s, spinless fermions at 40
+# sites 2.22 s to 2.03 s, Hubbard chain of 20 orbitals 2.55 s to 2.51 s;
+# energies moved by 1e-11. A split by the density matrix of the side that
+# stays orthonormal, with no SVD at all, was 16% faster still, and was
+# refused: it rotates the kept vectors of small singular value s by about
+# eps (s_max/s)^2, and the real-gauge residual of an NRG head
+# (test_nrgmps.py) went from 8.8e-12 to 1.7e-10.
+_DMRG_SPLIT_GRAM = False
+
+
+def _apply_local_update(ket, i, theta, cutoff, maxdim, direction,
+                        gram=True):
     """SVD-split theta (spanning sites i,i+1) back into ket.A(i)/ket.A(i+1)
     with truncation, moving the orthogonality center in `direction`
     ('right': keep U left-orthogonal at i, absorb S*V into i+1; 'left':
     mirror). Returns the Spectrum of the split; its truncerr is the
-    discarded weight, the fraction of |theta|^2 the truncation dropped."""
+    discarded weight, the fraction of |theta|^2 the truncation dropped.
+    gram=False takes the thin SVD with no Gram attempt, as the local solves
+    of dmrg() and dmrg_excited() ask (_DMRG_SPLIT_GRAM); every other
+    caller (ddmrg.py, implicit.py) keeps svd() as it was."""
     left_link = _link_at(ket, i, i - 1)
     s_i = next(ind for ind in ket.A(i).inds if ind.hastags("Site"))
     left_inds = ([left_link] if left_link else []) + [s_i]
-    U, S, V, spec = svd(theta, left_inds, cutoff=cutoff, maxdim=maxdim)
+    U, S, V, spec = svd(theta, left_inds, cutoff=cutoff, maxdim=maxdim,
+                        gram=gram)
     if direction == "right":
         ket.set_A(i, U)
         ket.set_A(i + 1, S * V)
@@ -764,7 +785,8 @@ def _dmrg_one_sweep(psi, H, maxdim, cutoff, niter, niter_floor=None,
             pen = (penalty,) + pleft[i - 1] + pright[i + 2]
         energy, theta = _local_ground_state(L, Lbra, R, Rbra, H, psi, i, niter,
                                             niter_floor, noise, pen)
-        spec = _apply_local_update(psi, i, theta, cutoff, maxdim, "right")
+        spec = _apply_local_update(psi, i, theta, cutoff, maxdim, "right",
+                                   gram=_DMRG_SPLIT_GRAM)
         if record is not None:
             record.append((energy, float(spec.truncerr)))
         left_env[i] = _extend_left(L, Lbra, H, psi, i)
@@ -783,7 +805,8 @@ def _dmrg_one_sweep(psi, H, maxdim, cutoff, niter, niter_floor=None,
             pen = (penalty,) + pleft[i - 1] + pright[i + 2]
         energy, theta = _local_ground_state(L, Lbra, R, Rbra, H, psi, i, niter,
                                             niter_floor, noise, pen)
-        spec = _apply_local_update(psi, i, theta, cutoff, maxdim, "left")
+        spec = _apply_local_update(psi, i, theta, cutoff, maxdim, "left",
+                                   gram=_DMRG_SPLIT_GRAM)
         if record is not None:
             record.append((energy, float(spec.truncerr)))
         right_env[i + 1] = _extend_right(R, Rbra, H, psi, i + 1)
@@ -1240,7 +1263,8 @@ def dmrg_excited(psi, H, penalty_states, weight, sweeps, quiet=True,
             energy, theta = _local_ground_state_penalized(
                 L, Lbra, R, Rbra, H, psi, i, niter, projs, weight, pen,
                 budget=budget)
-            _apply_local_update(psi, i, theta, cutoff, maxdim, "right")
+            _apply_local_update(psi, i, theta, cutoff, maxdim, "right",
+                                   gram=_DMRG_SPLIT_GRAM)
             left_env[i] = _extend_left(L, Lbra, H, psi, i)
             if charge_penalty is not None:
                 pleft[i] = _extend_left(pleft[i - 1][0], pleft[i - 1][1],
@@ -1262,7 +1286,8 @@ def dmrg_excited(psi, H, penalty_states, weight, sweeps, quiet=True,
             energy, theta = _local_ground_state_penalized(
                 L, Lbra, R, Rbra, H, psi, i, niter, projs, weight, pen,
                 budget=budget)
-            _apply_local_update(psi, i, theta, cutoff, maxdim, "left")
+            _apply_local_update(psi, i, theta, cutoff, maxdim, "left",
+                                   gram=_DMRG_SPLIT_GRAM)
             right_env[i + 1] = _extend_right(R, Rbra, H, psi, i + 1)
             if charge_penalty is not None:
                 pright[i + 1] = _extend_right(pright[i + 2][0],
