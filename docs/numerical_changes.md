@@ -3236,3 +3236,21 @@ starts from another state and moves by its solver noise.
   with a mode other than "ED". `vev(op, wf=<ED state>)` on a DMRG chain
   returns the ED value (it raised AttributeError), and `get_gs_degeneracy`
   and `get_gs_manifold` stop at the dimension of the space.
+- With `kpm_extrapolate=True` the ED KPM curve is extrapolated as on DMRG
+  (ED ignored the flag and returned the plain curve), and both routes check
+  the mode and the statsmodels import before any solve.
+- The cost fields of the `CVM_explicit` info (`matvecs`, `solves`,
+  `solves_at_cap`, `seconds`) count a warm solve that was redone cold: on
+  an 8-site Heisenberg chain at `cvm_maxm=8`, delta 0.2, the matvecs at
+  omega=0.55 go from 268 to 536 on `"python"` and v3. The spectrum and
+  the certificate do not change.
+- New errors: `summps` with an unknown keyword (TypeError);
+  `get_excited_states` on DMRG in a conserved sector with n above the
+  dimension of the sector (ValueError); METTS with a basis name that some
+  sites do not carry (ValueError before any evolution; v3 raised
+  RuntimeError mid-sampling). The reuse of an unconverged NH-DMRG state
+  warns (RuntimeWarning) instead of printing.
+- The finite-T ED sums take n= as a cap again (above the space it is the
+  whole sum), a zero state raises ValueError in `get_magnetization`,
+  `get_density` and `get_correlator` (it returned NaN), and CBE on a real
+  H no longer drops the imaginary part of its expansion directions.
