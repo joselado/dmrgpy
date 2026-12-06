@@ -3361,3 +3361,10 @@ starts from another state and moves by its solver noise.
   0.2910). No accepted number changes; a term on a large support no longer
   sends the guard to the random witness (0.08 s against 15.7 s at 20
   all-pairs spins).
+- The excited-state check takes its reference variance as the ground-state
+  variance floored at 1e-12 S^2, S the energy scale of H, instead of an
+  absolute 1e-8, so its verdict no longer depends on the units of H; v3's
+  `Chain::energy_fluctuation` computes the exact <HH> - 2E<H> + E^2 itself.
+  On v3 XXZ in a field on 12 sites, penalty states that mixed two levels
+  are now flagged at H scaled by 1e-3 and 1, where the old floor missed
+  them. No variance value moves.
