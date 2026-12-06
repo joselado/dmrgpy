@@ -9,7 +9,8 @@
 #     Tau = diag(w^k), w = exp(2 pi i/n). The Z_n strings of
 #     parafermionchain.py are explicit Tau factors in the terms, so no
 #     ITensors fermion machinery is involved.
-#   Names missing on the stock types: N0..N98 projectors on Boson sites,
+#   Names missing on the stock types: N0..N98 projectors and the
+#     quadratures X, P on Boson sites,
 #     Sp/Sm/ISy and friends on S=1/2 and S=1, Sy/S2/FermiPhase on
 #     Electron, and an identity "F" on every non-fermionic type (ITensorMPS
 #     puts Op("F",n) on every site a fermionic term crosses, and a spin
@@ -149,4 +150,23 @@ for k in 0:98
     $k < d && (M[$k + 1, $k + 1] = 1.0)
     return M
   end
+end
+
+# the quadratures X = A + Adag and P = i(Adag - A) on Boson sites,
+# Hermitian names that change the boson number, so that a METTS collapse
+# can mix the number states (pyitensor/sites/boson.py, bosonfour.h)
+function dmrgpy_boson_lowering(d::Int) # M[out, in], A|k> = sqrt(k)|k-1>
+  M = zeros(Float64, d, d)
+  for k in 1:(d - 1)
+    M[k, k + 1] = sqrt(k)
+  end
+  return M
+end
+function ITensors.op(::OpName"X", ::SiteType"Qudit", d::Int)
+  a = dmrgpy_boson_lowering(d)
+  return a + transpose(a)
+end
+function ITensors.op(::OpName"P", ::SiteType"Qudit", d::Int)
+  a = dmrgpy_boson_lowering(d)
+  return im * (transpose(a) - a)
 end

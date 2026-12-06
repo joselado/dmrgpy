@@ -19,8 +19,9 @@ from .base import SiteType, build_matrix
 
 
 def _boson_ops(dim):
-    """N, Adag, A, and the occupation-number projectors N0..N{dim-1},
-    generalizing the original hardcoded N/N0-N3/A/Adag entries."""
+    """N, Adag, A, the quadratures X and P, and the occupation-number
+    projectors N0..N{dim-1}, generalizing the original hardcoded
+    N/N0-N3/A/Adag entries."""
     maxOcc = dim - 1
     ops = {
         "N": build_matrix(dim, [(k + 1, k + 1, float(k)) for k in range(dim)]),
@@ -29,6 +30,11 @@ def _boson_ops(dim):
     }
     for k in range(dim):
         ops["N" + str(k)] = build_matrix(dim, [(k + 1, k + 1, 1.0)])
+    # the quadratures X = A + Adag and P = i(Adag - A), Hermitian names
+    # that change the boson number, so that a METTS collapse can mix the
+    # number states (the table stores transposes, which is linear)
+    ops["X"] = ops["A"] + ops["Adag"]
+    ops["P"] = 1j*(ops["Adag"] - ops["A"])
     return ops
 
 

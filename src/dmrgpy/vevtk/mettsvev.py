@@ -412,6 +412,20 @@ def _classes(q):
     return out
 
 
+def _mixing_hint(boson, what):
+    """The advice of a refusal: a basis operator that mixes the states
+    the collapse keeps apart, the boson quadrature X when every site
+    concerned is a boson site, or mode="ED". what names the symmetry or
+    the basis that the operator must not commute with."""
+    if boson:
+        return ("Add the boson quadrature X = A + Adag, which changes the "
+                "boson number, as basis_ops=(\"N\",\"X\"), or use "
+                "mode=\"ED\".")
+    return ("Add a basis operator that does not commute with %s (e.g. "
+            "basis_ops=(\"Sz\",\"Sx\") on spins), or use mode=\"ED\"."
+            % what)
+
+
 def _check_weighted(caller, label, mats, classes, split, bosons,
                     states=False):
     """Refuse a collapse frozen in a symmetry prod_k u_k with u_k a
@@ -520,11 +534,7 @@ def _check_weighted(caller, label, mats, classes, split, bosons,
         else:
             sym = "the Z%d symmetry prod_k exp(2 pi i a_k(n_k)/%d) with %s " \
                   "and a = %s," % (m, m, n, where)
-    hint = ("A boson site has no Hermitian operator that changes the boson "
-            "number, so use mode=\"ED\"." if all(bosons[k] for k in where)
-            else
-            "Add a basis operator that does not commute with it (e.g. "
-            "basis_ops=(\"Sz\",\"Sx\") on spins), or use mode=\"ED\".")
+    hint = _mixing_hint(all(bosons[k] for k in where), "it")
     raise ValueError("%s: H conserves %s and every basis operator commutes "
             "with it on each site, so the samples never leave the sector of "
             "the first one and the average is not thermal. %s"
@@ -735,11 +745,7 @@ def _check_connected(caller, label, classes, split, bosons):
                     RuntimeWarning, stacklevel=3)
         return
     stuck = [k for k in range(len(ncls)) if not free[k]]
-    hint = ("A boson site has no Hermitian operator that changes the boson "
-            "number, so use mode=\"ED\"." if all(bosons[k] for k in stuck)
-            else
-            "Add a basis operator that does not commute with %s (e.g. "
-            "basis_ops=(\"Sz\",\"Sx\") on spins), or use mode=\"ED\"." % label)
+    hint = _mixing_hint(all(bosons[k] for k in stuck), label)
     raise ValueError("%s: H moves the collapse states of the sites %s only "
             "when other sites are in particular states (a kinetic "
             "constraint, as P Sx P), and the basis operators do not move "
@@ -944,11 +950,7 @@ def _check_basis(MB, basis_ops, caller="metts_vev"):
                        "the Z%d symmetry exp(2 pi i Q/%d)" % (p, p)) + \
                       ", with Q %s counted in integer steps from the lowest " \
                       "eigenvalue on each site," % label
-            hint = ("A boson site has no Hermitian operator that changes "
-                    "the boson number, so use mode=\"ED\"." if bosons else
-                    "Add a basis operator that does not commute with it "
-                    "(e.g. basis_ops=(\"Sz\",\"Sx\") on spins), or use "
-                    "mode=\"ED\".")
+            hint = _mixing_hint(bosons, "it")
             raise ValueError("%s: H conserves %s and every basis operator "
                     "commutes with it on each site, so the samples never "
                     "leave the sector of the first one and the average is "

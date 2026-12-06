@@ -137,9 +137,10 @@ def boson_drive(v, n=3):
 
 MIXING = [(spin1_rhombic, ("Sz", "Sx")), (spin1_xxz, ("Sz", "Sx")),
           (ferrimagnet, ("Sz", "Sx")), (spin32_cubic, ("Sz", "Sx")),
-          (spin1_xfield, ("Sz",)), (boson_drive, ("N",))]
+          (spin1_xfield, ("Sz",)), (boson_drive, ("N",)),
+          (boson_pair, ("N", "X"))]
 MIXING_IDS = ["spin1-rhombic", "spin1-xxz", "ferri", "spin32-Z3",
-              "spin1-xfield-Sz", "boson-drive-N"]
+              "spin1-xfield-Sz", "boson-drive-N", "boson-pair-NX"]
 
 
 @pytest.mark.parametrize("chain,basis", MIXING, ids=MIXING_IDS)

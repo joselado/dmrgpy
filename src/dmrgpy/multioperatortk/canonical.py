@@ -94,7 +94,7 @@ _ODD = ("C", "Cdag", "Cup", "Cdagup", "Cdn", "Cdagdn")
 # kinds is therefore left as written, see _mixes_representations.
 _LOCAL_LADDER = frozenset(("A", "Adag", "Aup", "Adagup", "Adn", "Adagdn"))
 
-_EVEN = ("Id", "X", "Y", "Z", "Sx", "Sy", "Sz", "Sp", "Sm", "S+", "S-",
+_EVEN = ("Id", "X", "Y", "Z", "P", "Sx", "Sy", "Sz", "Sp", "Sm", "S+", "S-",
          "N", "density", "Nup", "Ndn", "Ntot",
          "A", "Adag", "Aup", "Adagup", "Adn", "Adagdn",
          "F", "Fup", "Fdn")

@@ -28,7 +28,11 @@ class BosonChain(EDchain):
             dop[("Adag",i)] = np.transpose(np.conjugate(op)) # creation
             dop[("density",i)] = np.transpose(np.conjugate(op))@op
             dop[("N",i)] = np.transpose(np.conjugate(op))@op
-        for i in range(self.nsites): 
+            # the quadratures X = A + Adag and P = i(Adag - A), the same
+            # operators the DMRG backends build under these names
+            dop[("X",i)] = op + np.transpose(np.conjugate(op))
+            dop[("P",i)] = 1j*(np.transpose(np.conjugate(op)) - op)
+        for i in range(self.nsites):
             op = one2many(ids,ids[i],i)
             dop[("Id",i)] = op
         # now create the occupation operators: "N<k>" is the projector

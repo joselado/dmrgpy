@@ -112,6 +112,25 @@ class BosonFourSite
             {
             for(auto occ : range1(maxOcc)) Op.set(s=occ+1,sP=occ,std::sqrt((Real)occ));
             }
+        else if (opname == "X")
+            {
+            // quadrature X = A + Adag, Hermitian and number-changing, so
+            // that a METTS collapse can mix the number states
+            for(auto occ : range1(maxOcc))
+                {
+                Op.set(s=occ,sP=occ+1,std::sqrt((Real)occ));
+                Op.set(s=occ+1,sP=occ,std::sqrt((Real)occ));
+                }
+            }
+        else if (opname == "P")
+            {
+            // quadrature P = i(Adag - A)
+            for(auto occ : range1(maxOcc))
+                {
+                Op.set(s=occ,sP=occ+1,std::sqrt((Real)occ)*Cplx_i);
+                Op.set(s=occ+1,sP=occ,-std::sqrt((Real)occ)*Cplx_i);
+                }
+            }
         else if (opname.size()>1 && opname[0]=='N' &&
                  std::all_of(opname.begin()+1,opname.end(),::isdigit))
             {

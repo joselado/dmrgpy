@@ -58,6 +58,9 @@ class Bosonic_Chain(Many_Body_Chain):
         self.N = [self.get_operator("N",i) for i in range(self.ns)]
         self.A = [self.get_operator("A",i) for i in range(self.ns)]
         self.Adag = [self.get_operator("Adag",i) for i in range(self.ns)]
+        # the quadratures X = A + Adag and P = i(Adag - A)
+        self.X = [self.get_operator("X",i) for i in range(self.ns)]
+        self.P = [self.get_operator("P",i) for i in range(self.ns)]
         # occupation-number projectors N0..N{maxnb[i]-1}, per site
         self.D = [[self.get_operator("N"+str(k),i) for k in range(self.maxnb[i])]
                    for i in range(self.ns)]
@@ -183,6 +186,8 @@ class SpinBoson_Chain(Many_Body_Chain):
         self.N = [self.get_operator("N",i) for i in range(self.ns)]
         self.A = [self.get_operator("A",i) for i in range(self.ns)]
         self.Adag = [self.get_operator("Adag",i) for i in range(self.ns)]
+        self.X = [self.get_operator("X",i) for i in range(self.ns)]
+        self.P = [self.get_operator("P",i) for i in range(self.ns)]
         self.Sx = [self.get_operator("Sx",i) for i in range(self.ns)]
         self.Sy = [self.get_operator("Sy",i) for i in range(self.ns)]
         self.Sz = [self.get_operator("Sz",i) for i in range(self.ns)]
@@ -200,6 +205,8 @@ class SpinBoson_Chain(Many_Body_Chain):
                 self.N[i] = 0 # set to zero
                 self.A[i] = 0 # set to zero
                 self.Adag[i] = 0 # set to zero
+                self.X[i] = 0 # set to zero
+                self.P[i] = 0 # set to zero
         # D0..D3 convenience aliases, kept for backwards compatibility.
         # 0 at a spin site, as the other per-site operators are, and only
         # defined when every boson site actually has >=4 levels.
