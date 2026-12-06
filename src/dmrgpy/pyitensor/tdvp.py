@@ -70,6 +70,7 @@ TDVP/tdvp.h+TDVP/basisextension.h's own NumCenter=1 + addBasis() pairing.
 
 import numpy as np
 from scipy.linalg import eigh_tridiagonal, expm
+from scipy.linalg.lapack import get_lapack_funcs
 
 from . import backend as bk
 from .dmrg import (_all_left_environments, _all_right_environments,
@@ -547,11 +548,24 @@ def _eigh_tridiagonal_robust(alphas, betas):
     reproducible at a fixed Lanczos step, not transient/load-dependent.
     'stebz' (bisection + inverse iteration) is slower but does not share
     this failure mode, so it's used as a fallback rather than letting a
-    single degenerate Krylov step abort an entire quench."""
+    single degenerate Krylov step abort an entire quench.
+
+    The first try is LAPACK's stevd called directly, the driver
+    eigh_tridiagonal's 'auto' picks on recent scipy, without the checks
+    of its wrapper: the matrix is a few Lanczos steps, and the wrapper
+    took most of the 10 us of a call, 5% to 13% of a real-time evolution
+    at 20 to 30 sites (2026-12-06). On an older scipy, whose default was
+    'stemr', the results move at rounding level."""
+    w, v, info = _STEVD(alphas, betas, compute_v=True)
+    if info == 0:
+        return w, v
     try:
         return eigh_tridiagonal(alphas, betas)
     except np.linalg.LinAlgError:
         return eigh_tridiagonal(alphas, betas, lapack_driver="stebz")
+
+
+_STEVD, = get_lapack_funcs(("stevd",), dtype=np.float64)
 
 
 def _arnoldi_expm_multiply(matvec, v0, coeff, niter=30, tol=1e-12,

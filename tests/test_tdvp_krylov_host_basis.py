@@ -63,3 +63,20 @@ def test_rows_match_the_column_layout_and_the_exact_exponential(monkeypatch):
     exact = sla.expm(coeff * H) @ v
     assert np.max(np.abs(new - old)) <= 1e-12 * np.max(np.abs(old))
     assert np.max(np.abs(new - exact)) <= 1e-8 * np.max(np.abs(exact))
+
+
+def test_tridiagonal_eigensolver_and_its_fallback(monkeypatch):
+    """stevd called directly gives the eigenpairs of eigh_tridiagonal; a
+    failed stevd (info != 0) falls back to it"""
+    rng = np.random.default_rng(1)
+    a, b = rng.normal(size=8), np.abs(rng.normal(size=7))
+    ref_w, ref_v = sla.eigh_tridiagonal(a, b)
+    w, v = tdvp._eigh_tridiagonal_robust(a.copy(), b.copy())
+    assert np.allclose(w, ref_w, rtol=0, atol=1e-13)
+    assert np.allclose(np.abs(v), np.abs(ref_v), rtol=0, atol=1e-12)
+    T = np.diag(a) + np.diag(b, 1) + np.diag(b, -1)
+    assert np.allclose(T @ v, v * w, atol=1e-12)
+    monkeypatch.setattr(tdvp, "_STEVD",
+                        lambda d, e, compute_v=True: (d, None, 1))
+    w2, v2 = tdvp._eigh_tridiagonal_robust(a.copy(), b.copy())
+    assert np.array_equal(w2, ref_w) and np.array_equal(v2, ref_v)
