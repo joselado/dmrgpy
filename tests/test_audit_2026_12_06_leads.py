@@ -51,10 +51,14 @@ ED_SUBMODES = ["ED", "EX", "ROOTN", "TD", "KPM", "CVM", "INV"]
 @pytest.mark.parametrize("delta", [0.0, -0.1])
 @pytest.mark.parametrize("submode", DMRG_SUBMODES)
 def test_nonpositive_delta_raises_on_every_dmrg_submode(submode, delta):
+    """each call is otherwise valid: nex below the 16 states of the space
+    for EX, a conserved sector for SECTOR"""
     sc = _heisenberg("python")
+    extra = {"EX": dict(nex=6)}.get(submode, {})
+    if submode == "SECTOR": sc.set_conserved_sector(Sz=0)
     with pytest.raises(ValueError, match="delta must be positive"):
         sc.get_dynamical_correlator(submode=submode, delta=delta,
-                                    name=(sc.Sz[0], sc.Sz[0]))
+                                    name=(sc.Sz[0], sc.Sz[0]), **extra)
 
 
 @pytest.mark.parametrize("delta", [0.0, -0.1])
