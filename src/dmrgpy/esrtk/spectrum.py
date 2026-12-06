@@ -452,14 +452,16 @@ def _sum_sigma(chain, basis, C, e0, Hb):
                  + 2 |mu_j| sum_a |c_a|^2 (||h_a|| + |e0| ||b_a||) ||b_a||]/n2
                  + 2 sigma_j ROUNDOFF W_H sum_a |c_a| ||b_a||/sqrt(n2),
 
-    the first two terms the pair elements (the variance is a small
+    ROUNDOFF the rounding of a pair element on L sites, 8 eps sqrt(L)
+    (mpssum._roundoff), the first two terms the pair elements (the variance is a small
     difference of them, so it loses the digits of the cancellation twice;
     the second one is X, rounded on the scale of H b_a), the last the
     rounding of the vectors h_a, W_H the sum of the moduli of the
     coefficients of H - e0. Returns (sigma, dsigma), dsigma the half width
     of the range of sigma that var_j +- dvar_j gives."""
     from .. import multioperator
-    from ..mpssum import ROUNDOFF
+    from ..mpssum import _roundoff
+    ROUNDOFF = _roundoff(chain)  # 8 eps sqrt(L), as MPSSum takes it
     s = chain._session
     Hs = chain.hamiltonian - e0*multioperator.identity()
     terms = Hs.to_terms()
