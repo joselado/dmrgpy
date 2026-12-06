@@ -44,3 +44,17 @@ first. The file loads when `thermal.py` or a METTS file is read or edited.
   30 spins 1 on "python", killed at 6 GB on 100). Do NOT go back to a
   term-by-term shift count, and do NOT test the parity only as
   prod_i 2O_i (`test_audit_2026_12_06_metts.py`).
+- **The guard also finds a symmetry with a weight of its own on each
+  site** (`mettsvev._check_weighted`, `_Lattice`): a product over the
+  sites of a function of the eigenvalue of a basis name, or of a sector
+  charge, on each site. Each site and eigenvalue gets an integer label,
+  and the label changes of the pieces of H and of the collapse in every
+  basis name generate a lattice. A conserved U that every basis name
+  commutes with exists exactly when the Hermite form of that lattice is
+  not the identity, a missing pivot for a U(1) and a pivot above 1 for
+  a Z_m. ("Sz",) froze at +-1 on a spin coupled to a transverse-field
+  Ising chain by Sz_0 Sz_1 only (it keeps Sz_0) and on an Ising chain
+  with Sx Sx Sx triples (it keeps 4Sz_1Sz_2 and 8Sz_0Sz_2Sz_3), on
+  "python" and v3. The collapse moves go in first, so the default basis
+  fills the lattice without reading H. Do NOT test the charges only as
+  uniform sums over the sites (`test_audit_2026_12_06b_metts.py`).

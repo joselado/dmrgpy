@@ -186,7 +186,11 @@ that $H$ breaks can still leave a discrete symmetry, and a basis that
 commutes with it is refused too. Examples are $\prod_i 2S^x_i$ on spin
 1/2, $e^{i\pi S^z_{\rm tot}}$ on spin 1 with an anisotropy
 $E(S_x^2-S_y^2)$, and $e^{2\pi i S^z_{\rm tot}/3}$ with a term
-$S_+^3+S_-^3$. On a fermion chain it holds for every basis, since $H$
+$S_+^3+S_-^3$. The symmetry can also act on part of the chain, with a
+weight of its own on each site. Examples are $S^z_0$ of a spin coupled
+to the rest only by $S^z_0S^z_1$, and $4S^z_1S^z_2$ on an Ising chain
+with a term $S^x_iS^x_{i+1}S^x_{i+2}$. With `basis_ops=("Sz",)` both are
+refused. On a fermion chain it holds for every basis, since $H$
 conserves the fermion parity and no Hermitian operator of one fermion site
 changes it. So METTS is for spin chains, and a fermion model is sampled as
 a spin chain through the Jordan-Wigner transformation. A boson chain with
