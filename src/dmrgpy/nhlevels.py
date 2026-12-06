@@ -42,7 +42,8 @@ reads the left Ritz vector closest to conj(E) and maximally overlapping
 with the right one, and biorthonormalizes the pair; gs_energy_imaginary_time
 stores it as nhdmrg.gs_energy_nhdmrg stores NH-DMRG's, behind the same
 two-sided certificate; when the certificate fails it runs NH-DMRG and keeps
-the better of the two pairs. The Ritz vector is compressed to the chain's
+its pair if it passes, and otherwise the pair of smaller backward error
+(nhdmrg.backward_error), with a warning. The Ritz vector is compressed to the chain's
 maxm, which has to hold every tied level at once: on the 16-site PT chain
 (16 tied levels) the levels come out at maxm=30, the stored pair passes the
 certificate at maxm=64 only.
@@ -315,9 +316,11 @@ def gs_energy_imaginary_time(self, **kwargs):
     two-sided certificate at its tol= (1e-4 by default), and the pair
     stored as NH-DMRG's is (nhdmrg.store_nh_pair). When the route raises
     it hands the solve to NH-DMRG with the same keywords; when the
-    certificate fails it runs NH-DMRG and keeps the pair of smaller
-    residual, so no chain NH-DMRG solves is worse off. H= is refused as
-    on the NH-DMRG route, through it."""
+    certificate fails it runs NH-DMRG and keeps its pair if that one
+    passes, and otherwise the pair of smaller backward error, the
+    residual per unit norm (nhdmrg.backward_error, kept with kappa in
+    self._nh_last_backward), so no chain NH-DMRG solves is worse off. H=
+    is refused as on the NH-DMRG route, through it."""
     from . import nhdmrg as fnh
     if "H" in kwargs or not available(self):
         return fnh.gs_energy_nhdmrg(self, **kwargs)
@@ -344,9 +347,31 @@ def gs_energy_imaginary_time(self, **kwargs):
         E2, psil2, psir2 = fnh.nhdmrg(self, **{k: v for k, v in kwargs.items()
                                                if k in known})
         resid2, tol2 = self._nh_last_residual
-        if resid2 <= resid:
+        if resid2 < tol:  # NH-DMRG's pair passes the certificate
+            self._nh_last_backward = fnh.backward_error(
+                Hc, Hcd, up, rscale, e_id, E2, psil2, psir2)
             return fnh.store_nh_pair(self, E2, psil2, psir2)
-        print("Warning: the imaginary-time pair, at relative residual "
-              + str(resid) + ", is kept over NH-DMRG's")
+        # Both miss: the pair of smaller backward error is kept, the
+        # residual per unit norm of each state (fnh.backward_error). The
+        # certificate carries a factor sqrt(kappa), so on an ill-conditioned
+        # level it kept a stalled NH-DMRG pair 0.43 to 0.71 below the
+        # spectrum over an imaginary-time pair 0.01 to 0.03 from the level
+        # (the open Hatano-Nelson chain at t_r/t_l = 0.05, 10 sites, kappa
+        # 1.2e6; 2026-12-06 hole hunt, finding nh-3).
+        b1 = fnh.backward_error(Hc, Hcd, up, rscale, e_id, E, psil, psir)
+        b2 = fnh.backward_error(Hc, Hcd, up, rscale, e_id, E2, psil2, psir2)
+        if b2[0] <= b1[0]:
+            self._nh_last_backward = b2
+            return fnh.store_nh_pair(self, E2, psil2, psir2)
+        import warnings
+        warnings.warn("the imaginary-time pair, at relative residual %.3g "
+                      "(backward error %.3g, kappa %.3g), is kept over "
+                      "NH-DMRG's (%.3g, backward error %.3g); both are above "
+                      "tol %g" % (resid, b1[0], b1[1], resid2, b2[0], tol),
+                      RuntimeWarning, stacklevel=2)
+        self._nh_last_backward = b1
+    else:
+        self._nh_last_backward = fnh.backward_error(
+            Hc, Hcd, up, rscale, e_id, E, psil, psir)
     self._nh_last_residual = (resid, tol)
     return fnh.store_nh_pair(self, E, psil, psir)

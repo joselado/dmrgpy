@@ -104,8 +104,11 @@ def pt_chain(n, g, v):
 @pytest.mark.parametrize("v", BACKENDS)
 def test_unconverged_nhdmrg_state_warns_on_every_reuse(v, capsys):
     sc = pt_chain(4, 0.3, v)
-    sc.gs_energy(tol=1e-30, ntries=1)  # a tolerance no solve can reach
-    assert "did not reach the residual tolerance" in capsys.readouterr().out
+    # a tolerance no solve can reach; the solve warns (a RuntimeWarning
+    # since 2026-12-06), every reuse prints
+    with pytest.warns(RuntimeWarning, match="did not reach the residual tolerance"):
+        sc.gs_energy(tol=1e-30, ntries=1)
+    capsys.readouterr()
     for read in (sc.gs_energy, sc.get_gs, lambda: sc.vev(sc.Sz[0])):
         read()
         assert "did not converge" in capsys.readouterr().out

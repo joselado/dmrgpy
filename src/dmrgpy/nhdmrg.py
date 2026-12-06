@@ -97,6 +97,37 @@ def _certificate(Hc,Hcd,up,rscale,e_id,energy,psil,psir):
             up*(rscale+abs(energy-e_id)))
 
 
+def backward_error(Hc,Hcd,up,rscale,e_id,energy,psil,psir):
+    """(b, kappa) of a pair: b the residual per unit norm of each state,
+    max(||H r - E r||/||r||, ||H^dag l - E* l||/||l||) over the same
+    c + |E - e_id| as _certificate, which is the backward error of the
+    pair, and kappa = ||l|| ||r|| / |<l|r>|, its condition number.
+
+    The certificate is formed on states with <l|r> = 1 and ||l|| = ||r||,
+    so it is b times sqrt(kappa). That factor does not matter on a
+    well-conditioned level (kappa 1 to 30 on the test chains), and it
+    decides a comparison on an ill-conditioned one: on the open
+    Hatano-Nelson chain at t_r/t_l = 0.05 with 10 sites (kappa 1.2e6) a
+    pair 0.01 to 0.03 from the level has a certificate of 2 to 16 and a
+    stalled NH-DMRG pair 0.43 to 0.71 below every level one of 0.36 to
+    0.95, while b reads 1e-3 to 1.5e-2 against 0.18 to 0.25 (2026-12-06
+    hole hunt, finding nh-3). It is the certificate of the block Davidson
+    solver, with kappa next to it (the author's pick of 2026-11-30). The
+    pass or fail test stays the certificate, which also refuses a left and
+    a right state that are eigenvectors and pair badly."""
+    eu = energy*up
+    r = Hc*psir - eu*psir
+    l = Hcd*psil - eu.conjugate()*psil
+    nr = abs(psir.dot(psir))**0.5
+    nl = abs(psil.dot(psil))**0.5
+    den = up*(rscale+abs(energy-e_id))
+    if not (nr>0. and nl>0.): return float("inf"),float("inf")
+    b = max(abs(r.dot(r))**0.5/nr,abs(l.dot(l))**0.5/nl)/den
+    ov = abs(psil.dot(psir))
+    kappa = nl*nr/ov if ov>0. else float("inf")
+    return b,kappa
+
+
 def certificate_scales(H):
     """(Hc, Hcd, up, rscale, e_id) for _certificate, as nhdmrg() forms
     them from H (see its docstring)."""
@@ -267,9 +298,14 @@ def nhdmrg(self,H=None,krylovdim=20,restarts=2,tol=1e-4,ntries=5):
     resid,energy,psil,psir = best
     self._nh_last_residual = (resid,tol) # read by gs_energy_nhdmrg
     if resid>=tol:
-        print("Warning: nhdmrg did not reach the residual tolerance "
-              "after",ntries,"tries (best relative residual "+str(resid)+
-              "); consider raising nsweeps, maxm or krylovdim")
+        # a RuntimeWarning that names the certificate, the author's pick of
+        # 2026-12-01 for every uncertified result (it was a print, which a
+        # caller that filters or escalates warnings did not see)
+        import warnings
+        warnings.warn("nhdmrg did not reach the residual tolerance after "
+                      +str(ntries)+" tries (best relative residual "
+                      +str(resid)+", tol "+str(tol)+"); consider raising "
+                      "nsweeps, maxm or krylovdim",RuntimeWarning,stacklevel=2)
     return energy,psil,psir
 
 
@@ -433,9 +469,12 @@ def nhdmrg_generalized(self,A,H=None,krylovdim=20,restarts=2,tol=1e-4,
             +repr(last_error)) from last_error
     resid,lam,psil,psir = best
     if resid>=tol:
-        print("Warning: nhdmrg_generalized did not reach the residual "
-              "tolerance after",ntries,"tries (best relative residual "+
-              str(resid)+"); consider raising nsweeps, maxm or krylovdim")
+        import warnings # a RuntimeWarning, as nhdmrg()'s
+        warnings.warn("nhdmrg_generalized did not reach the residual "
+                      "tolerance after "+str(ntries)+" tries (best relative "
+                      "residual "+str(resid)+", tol "+str(tol)+"); consider "
+                      "raising nsweeps, maxm or krylovdim",RuntimeWarning,
+                      stacklevel=2)
     return lam,psil,psir
 
 

@@ -213,10 +213,10 @@ def test_the_better_pair_is_kept_when_both_miss(monkeypatch, capsys):
     np.random.seed(29)
     sc, h = nh_asymmetric_hopping_chain(6, "python")
     ev = _ed(sc)
-    e = sc.gs_energy(tol=1e-30)  # nothing passes
+    with pytest.warns(RuntimeWarning, match="kept over NH-DMRG"):
+        e = sc.gs_energy(tol=1e-30)  # nothing passes
     assert np.min(np.abs(ev - e)) < 1e-6
     assert sc._gs_unconverged is not None
-    assert "kept over NH-DMRG" in capsys.readouterr().out
 
 
 def test_a_route_that_raises_falls_back_to_nhdmrg(monkeypatch):

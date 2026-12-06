@@ -47,8 +47,12 @@ or a file under `nonhermitian/` is read or edited. The Ritz tie window is in
   `nh_gs_method` (a setting, in `method_key`) defaults to
   `"imaginary_time"`: `nhlevels.py` on v3 and `"python"` without a
   sector, its pair checked by `nhdmrg()`'s own certificate and stored by
-  `nhdmrg.store_nh_pair`; a failed check runs `nhdmrg()` and keeps the
-  pair of smaller residual, a raised route and every other backend go to
+  `nhdmrg.store_nh_pair`; a failed check runs `nhdmrg()` and keeps its
+  pair if it passes, and otherwise the pair of smaller backward error
+  (`nhdmrg.backward_error`, the residual per unit norm, with kappa in
+  `_nh_last_backward`), never the smaller certificate, which carries
+  sqrt(kappa) and kept a stalled pair 0.43 to 0.71 below the spectrum of
+  the 10-site Hatano-Nelson chain at t_r/t_l = 0.05; a raised route and every other backend go to
   `gs_energy_nhdmrg`; `mode="ED"` is untouched. The pair taken is the
   smallest real part among the accepted Ritz pairs below the certificate's
   tolerance, and only a tie inside the Ritz tie window goes by residual
@@ -56,6 +60,18 @@ or a file under `nonhermitian/` is read or edited. The Ritz tie window is in
   grid is in units of the largest coefficient off the identity, since an
   offset as the unit leaves nothing projected. `get_nh_levels()` returns
   the accepted Ritz pairs (`test_nh_levels.py`).
+- **EX on ED takes its left states by eigenvalue.** `dcex._true_left_states`
+  passes to `pair_left_right` every eigenvector of H^dagger whose conjugate
+  value lies in the tie window of a kept level (all of them below
+  `algebra.maxsize`; above it the ARPACK search is widened until its values
+  pass the real part of the cut), and raises naming `nex` when the measured
+  left residual or L^dag R = 1 fails. The n+6 lowest states of H^dagger in
+  `eigen_order` reversed the order inside a set of levels with one real
+  part, which raised at some cuts and returned wrong residues silently at
+  others (0.134 off a peak of 0.120 on the 6-site PT chain at nex=33).
+  `_biorthogonal_coefficients` tests the singular values of G^(+1/2) M
+  against 1/KAPPA_MAX, never the formed product M^dag G^+ M, whose rounding
+  let a rank-deficient group through (`test_audit_2026_12_06_nh.py`).
 - **ED orders a non-Hermitian spectrum by real part first**:
   `algebra.eigen_order`, behind `sorteigen`, groups real parts at 1e-10 of
   the largest |E| and orders by Im only inside a group;

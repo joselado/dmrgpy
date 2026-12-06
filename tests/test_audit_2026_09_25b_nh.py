@@ -331,8 +331,9 @@ def test_certificate_flags_an_unconverged_run_at_any_units(version, s, c):
     if version == "python": np.random.seed(7)
     sc = _chain(version, maxm=2, nsweeps=1)
     sc.set_hamiltonian(s*_ham(sc) + c)
-    _, out = _quiet(nhdmrg.nhdmrg, sc)
-    assert "Warning: nhdmrg did not reach" in out
+    # a RuntimeWarning since 2026-12-06 (a print before)
+    with pytest.warns(RuntimeWarning, match="nhdmrg did not reach"):
+        _quiet(nhdmrg.nhdmrg, sc)
 
 
 @pytest.mark.parametrize("version", [_backend("python"), _backend(3)])
@@ -343,8 +344,8 @@ def test_generalized_certificate_flags_an_unconverged_run_in_small_units(version
     if version == "python": np.random.seed(7)
     sc = _chain(version, maxm=2, nsweeps=1)
     sc.set_hamiltonian(1e-5*_ham(sc))
-    _, out = _quiet(nhdmrg.nhdmrg_generalized, sc, 1 + 0.2*sc.Sz[0])
-    assert "Warning: nhdmrg_generalized did not reach" in out
+    with pytest.warns(RuntimeWarning, match="nhdmrg_generalized did not reach"):
+        _quiet(nhdmrg.nhdmrg_generalized, sc, 1 + 0.2*sc.Sz[0])
 
 
 @pytest.mark.parametrize("version", [_backend(3), _backend(2), _backend("python")])

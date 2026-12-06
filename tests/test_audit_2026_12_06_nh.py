@@ -7,10 +7,22 @@ non-Hermitian eigensolvers.
   get_excited_states(n=1), gs_energy_generalized), an exact eigenpair
   that the certificate passed: 0.86 off on the 6-site non-reciprocal
   chain at Nf=2, with <N> = 3. The sweep now keeps the pair graded.
+- nh-2: get_gs_degeneracy() of a non-Hermitian H on DMRG searched the
+  levels nearest 1.2*e0, which moves with H -> H + c and misses the
+  partner of a conjugate pair; it now counts the lowest levels.
+- nh-3: when both routes of the default non-Hermitian gs_energy() miss
+  the certificate, the pair of smaller backward error is kept, not the
+  one of smaller certificate, which carries sqrt(kappa).
+- nh-4: submode="EX" on ED built the matrix of H, A and B at every
+  matrix element.
+- nh-5: submode="EX" on ED took its left states from a sort of
+  H^dagger, and lost those of a kept level inside a set of levels with
+  one real part (a raise, or wrong residues silently).
 
-Every anchor is scipy.linalg.eigvals of the ED matrix restricted to the
-sector (EDchain.MO2matrix restricts it), never another MPS backend: v3
-stalls on some levels tied in real part."""
+The anchors are exact: scipy eigenvalues of the ED matrix (restricted to
+the sector, EDchain.MO2matrix restricts it), the dual basis inv(VR)^dag,
+the Hermitian twin of the Hatano-Nelson chain; never another MPS
+backend, since v3 stalls on some levels tied in real part."""
 
 import contextlib
 import io
@@ -246,3 +258,236 @@ def test_nh_gs_degeneracy_counts_the_copies_of_the_pt_chain(version):
     copy that the Arnoldi search finds by rounding only."""
     sc, _ = _pt_xx(6, version, {})  # no sector
     assert _quiet(sc.get_gs_degeneracy) == pytest.approx(4.0, abs=2e-3)
+
+
+# ---------------------------------------------------------- nh-4, nh-5
+
+def _pt_ed(n=6, g=0.3):
+    sc = spinchain.Spin_Chain(["S=1/2"] * n)
+    h = 0
+    for i in range(n - 1):
+        h = h + sc.Sx[i] * sc.Sx[i + 1] + sc.Sy[i] * sc.Sy[i + 1]
+    for i in range(n):
+        h = h + 1j * g * (-1)**i * sc.Sz[i]
+    sc.mode = "ED"
+    sc.set_hamiltonian(h)
+    return sc
+
+
+def _fm_ed(n=8, g=0.2):
+    """Ferromagnetic Heisenberg chain in an imaginary field: nine distinct
+    levels -1.75 + 0.2 i m share the smallest real part."""
+    sc = spinchain.Spin_Chain(["S=1/2"] * n)
+    h = 0
+    for i in range(n - 1):
+        h = h - (sc.Sx[i] * sc.Sx[i + 1] + sc.Sy[i] * sc.Sy[i + 1]
+                 + sc.Sz[i] * sc.Sz[i + 1])
+    for i in range(n):
+        h = h + 1j * g * sc.Sz[i]
+    sc.mode = "ED"
+    sc.set_hamiltonian(h)
+    return sc
+
+
+_ES = np.linspace(-1., 6., 60)
+_DELTA = 0.2
+
+
+def _ex_reference(ch, a, b, nlev):
+    """EX's convention, <GS|a (z-H)^-1 b|GS> with <GS| the conjugate of
+    the chain's right ground state, summed over the nlev lowest levels
+    (eigen_order) with the dual basis inv(VR)^dag as left states."""
+    from dmrgpy.algebra import algebra
+    ed = ch.get_ED_obj()
+    H = _dense(ed.MO2matrix(ch.hamiltonian))
+    w, VR = np.linalg.eig(H)
+    o = algebra.eigen_order(w)
+    w, VR = w[o], VR[:, o]
+    VL = np.linalg.inv(VR).conj().T
+    gs = ch.get_gs().v
+    gs = gs / np.linalg.norm(gs)
+    e_ref = np.vdot(gs, H @ gs)
+    A, B = _dense(ed.MO2matrix(a)), _dense(ed.MO2matrix(b))
+    c1 = [np.vdot(gs, A @ VR[:, k]) for k in range(nlev)]
+    c2 = [np.vdot(VL[:, k], B @ gs) for k in range(nlev)]
+    ee = w[:nlev] - e_ref
+    adv = sum(c1[k] * c2[k] / (_ES - ee[k] + 1j * _DELTA) for k in range(nlev))
+    ret = sum(c2[k] * c1[k] / (_ES - ee[k] - 1j * _DELTA) for k in range(nlev))
+    return 1j * (adv - ret) / (2 * np.pi)
+
+
+@pytest.mark.parametrize("make,nex,nlev,j", [
+    # cuts that run before and after
+    (_pt_ed, 20, 20, 0), (_pt_ed, 20, 20, 1),
+    # raised: the left states of the kept 4-fold level at -0.2012i missing
+    (_pt_ed, 28, 28, 0), (_pt_ed, 28, 28, 1),
+    # returned wrong residues silently, 5.4e-2 and 0.134 off; the kept
+    # part of the 8-fold level at 0 has zero residue for these pairs, so
+    # the 28 lowest levels are the answer
+    (_pt_ed, 31, 28, 0), (_pt_ed, 33, 28, 0), (_pt_ed, 33, 28, 1),
+    # raised: nine distinct levels share the smallest real part
+    (_fm_ed, 1, 1, 0), (_fm_ed, 2, 2, 0),
+])
+def test_ex_on_ed_takes_the_left_states_by_eigenvalue(make, nex, nlev, j):
+    """submode="EX" on ED for a non-Hermitian H took its left states from
+    the n+6 lowest states of H^dagger, whose order inside a set of levels
+    with one real part is reversed with respect to H."""
+    ch = make()
+    y = ch.get_dynamical_correlator(submode="EX", name=(ch.Sz[0], ch.Sz[j]),
+                                    es=_ES, delta=_DELTA, nex=nex)[1]
+    ref = _ex_reference(ch, ch.Sz[0], ch.Sz[j], nlev)
+    assert np.max(np.abs(y - ref)) < 1e-9 * max(1., np.max(np.abs(ref)))
+
+
+@pytest.mark.parametrize("make,nex,size", [(_pt_ed, 31, 10), (_fm_ed, 1, 100)])
+def test_ex_left_states_above_maxsize(make, nex, size, monkeypatch):
+    """Above algebra.maxsize the left states come from ARPACK, widened
+    until its values pass the real part of the cut. The basis is solved
+    densely first, so that only the left states take that branch."""
+    from dmrgpy.algebra import algebra
+    ch = make()
+    call = lambda: ch.get_dynamical_correlator(
+        submode="EX", name=(ch.Sz[0], ch.Sz[0]), es=_ES, delta=_DELTA,
+        nex=nex)[1]
+    call()
+    ch.get_ED_obj()._dcex_left_cache = None
+    sizes = []
+    lowest = algebra.lowest_states
+
+    def spy(h, n=10, **kw):
+        if h.shape[0] > algebra.maxsize:
+            sizes.append(n)
+        return lowest(h, n=n, **kw)
+    monkeypatch.setattr(algebra, "lowest_states", spy)
+    monkeypatch.setattr(algebra, "maxsize", size)
+    y = call()
+    monkeypatch.setattr(algebra, "maxsize", 2000)
+    assert len(sizes) >= 2  # the search was widened
+    ref = _ex_reference(ch, ch.Sz[0], ch.Sz[0], 28 if nex == 31 else nex)
+    assert np.max(np.abs(y - ref)) < 1e-9 * max(1., np.max(np.abs(ref)))
+
+
+def test_biorthogonal_coefficients_refuse_a_rank_deficient_group():
+    """One left state of the span of four right states, and three left
+    states orthogonal to all four: no rotation of them is biorthogonal.
+    The product M^dag G^+ M had its smallest singular value at 1e-18 to
+    1e-16, above the old threshold of 1e-24, and the function returned
+    left states with |L'^dag R - 1| of 2.6 to 7.1."""
+    from dmrgpy.algebra.blockdavidson import _biorthogonal_coefficients
+    rng = np.random.default_rng(1)
+    Q, _ = np.linalg.qr(rng.normal(size=(40, 8)) + 1j * rng.normal(size=(40, 8)))
+    R = Q[:, :4]
+    l0 = R @ (rng.normal(size=4) + 1j * rng.normal(size=4))
+    L = np.column_stack([l0 / np.linalg.norm(l0), Q[:, 4:7]])
+    with pytest.raises(ValueError, match="orthogonal"):
+        _biorthogonal_coefficients(L.conj().T @ R, L.conj().T @ L)
+
+
+def test_ex_on_ed_builds_each_operator_once(monkeypatch):
+    """With nex=8 one call of EX on ED built H, A and B at every one of its
+    3*nex^2 matrix elements; now three builds per call, and the left states
+    are kept with the basis."""
+    from dmrgpy.edtk import edchain
+    ch = _pt_ed()
+    call = lambda j: ch.get_dynamical_correlator(
+        submode="EX", name=(ch.Sz[0], ch.Sz[j]), es=_ES, delta=_DELTA, nex=8)
+    call(0)  # the basis
+    builds = []
+    orig = edchain.EDchain.MO2matrix
+    monkeypatch.setattr(edchain.EDchain, "MO2matrix",
+                        lambda self, m: builds.append(1) or orig(self, m))
+    import dmrgpy.dcex as dcex
+    left = []
+    true_left = dcex._true_left_states
+    monkeypatch.setattr(dcex, "_true_left_states",
+                        lambda *a: left.append(1) or true_left(*a))
+    call(1)
+    assert len(builds) <= 4
+    assert len(left) == 0
+
+
+# ---------------------------------------------------------------- nh-3
+
+def test_backward_error_is_the_certificate_without_sqrt_kappa():
+    """On an exact eigenpair of an ill-conditioned level the certificate
+    (states with <l|r> = 1, ||l|| = ||r||) is the backward error times
+    sqrt(kappa): the choice between two failing pairs reads the backward
+    error, the pass or fail test the certificate."""
+    from dmrgpy import nhdmrg as fnh
+    fc = fermionchain.Fermionic_Chain(8)
+    fc.mode = "ED"
+    h = 0
+    for i in range(7):
+        h = h + 0.05 * fc.Cdag[i] * fc.C[i + 1] + fc.Cdag[i + 1] * fc.C[i]
+    for i in range(7):
+        h = h + 0.5 * (fc.N[i] - 0.5) * (fc.N[i + 1] - 0.5)
+    fc.set_hamiltonian(h)
+    H = _dense(fc.get_ED_obj().MO2matrix(h))
+    w, vl, vr = sla.eig(H, left=True, right=True)
+    k = int(np.argmin(w.real))
+    r, l = vr[:, k], vl[:, k]
+    ov = np.vdot(l, r)
+    kappa = np.linalg.norm(l) * np.linalg.norm(r) / abs(ov)
+    assert kappa > 1e3  # the skin effect: an ill-conditioned level
+    from dmrgpy.edtk.edchain import State
+    ed = fc.get_ED_obj()
+    # a pair 1e-6 off along a random direction, normalized as nhdmrg's
+    rng = np.random.default_rng(0)
+    d = rng.normal(size=r.shape) + 1j * rng.normal(size=r.shape)
+    r2 = r / np.linalg.norm(r) + 1e-6 * d / np.linalg.norm(d)
+    l2 = l / np.linalg.norm(l)
+    s = np.sqrt(np.vdot(l2, r2))
+    R, L = State(r2 / s, ed), State(l2 / np.conj(s), ed)
+    E = complex(np.vdot(L.v, H @ R.v) / np.vdot(L.v, R.v))
+    Hc, Hcd, up, rscale, e_id = fnh.certificate_scales(fc.hamiltonian)
+    cert = fnh._certificate(Hc, Hcd, up, rscale, e_id, E, L, R)
+    b, kap = fnh.backward_error(Hc, Hcd, up, rscale, e_id, E, L, R)
+    assert kap == pytest.approx(kappa, rel=1e-3)
+    assert cert / b == pytest.approx(np.sqrt(kappa), rel=0.5)
+
+
+def _hatano_nelson(n, tr, version):
+    """The open interacting Hatano-Nelson chain, hoppings t_r and 1; its
+    levels are those of the Hermitian twin with hopping sqrt(t_r), an
+    exact similarity, and its ground level has kappa 1.2e6 at 10 sites and
+    t_r = 0.05 (the skin effect)."""
+    fc = fermionchain.Fermionic_Chain(n)
+    if version is None:
+        t = np.sqrt(tr)
+        tr, tl = t, t
+        fc.mode = "ED"
+    else:
+        tl = 1.0
+        if version == "python":
+            fc.setup_python()
+        else:
+            fc.setup_cpp(version=version)
+    h = 0
+    for i in range(n - 1):
+        h = h + tr * fc.Cdag[i] * fc.C[i + 1] + tl * fc.Cdag[i + 1] * fc.C[i]
+    for i in range(n - 1):
+        h = h + 0.5 * (fc.N[i] - 0.5) * (fc.N[i + 1] - 0.5)
+    fc.maxm = 64
+    fc.nsweeps = 12
+    fc.set_hamiltonian(h)
+    return fc
+
+
+@pytest.mark.parametrize("seed", [0, 1])
+@pytest.mark.parametrize("version", VERSIONS)
+def test_nh_gs_keeps_the_pair_of_smaller_backward_error(version, seed):
+    """Both routes miss the certificate on the 10-site Hatano-Nelson chain
+    at t_r/t_l = 0.05: the imaginary-time pair is 0.016 to 0.018 from E0,
+    and NH-DMRG stalls below the spectrum. The certificate, which carries
+    sqrt(kappa), kept the stalled pair, 0.38 to 0.71 off; the backward
+    error keeps the other, with its warning and the unconverged mark."""
+    e0 = np.linalg.eigvalsh(_dense(_hatano_nelson(10, 0.05, None)
+                                   .get_ED_obj().get_hamiltonian()))[0]
+    np.random.seed(seed)
+    fc = _hatano_nelson(10, 0.05, version)
+    with pytest.warns(RuntimeWarning):
+        e = _quiet(fc.gs_energy)
+    assert abs(e - e0) < 0.05
+    assert fc._gs_unconverged is not None
+    b, kappa = fc._nh_last_backward
+    assert b < 0.05 and kappa > 1e5
