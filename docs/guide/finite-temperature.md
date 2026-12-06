@@ -190,7 +190,16 @@ $S_+^3+S_-^3$. The symmetry can also act on part of the chain, with a
 weight of its own on each site. Examples are $S^z_0$ of a spin coupled
 to the rest only by $S^z_0S^z_1$, and $4S^z_1S^z_2$ on an Ising chain
 with a term $S^x_iS^x_{i+1}S^x_{i+2}$. With `basis_ops=("Sz",)` both are
-refused. On a fermion chain it holds for every basis, since $H$
+refused. A projector such as `Proj0` of a clock site collapses on the
+number states, so it is refused where $H$ keeps $\sum_iN_i$ mod $Z$.
+A kinetic constraint can also trap the samples, with no symmetry at all.
+In the PXP chain, $P^\downarrow_{i-1}S^x_iP^\downarrow_{i+1}$ flips a
+spin only when both neighbours are down, so the product states split
+into fragments. A basis whose operators do not mix the states of a
+site, as `("Sz",)` here, is accepted only if every site can flip for
+every state of its neighbours, directly or with the help of sites that
+can. This test is sufficient and not necessary, so it can refuse a
+basis that would work. On a fermion chain it holds for every basis, since $H$
 conserves the fermion parity and no Hermitian operator of one fermion site
 changes it. So METTS is for spin chains, and a fermion model is sampled as
 a spin chain through the Jordan-Wigner transformation. A boson chain with

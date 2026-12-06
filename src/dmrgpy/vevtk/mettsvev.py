@@ -212,7 +212,8 @@ def _product_pieces(c, mats):
         B = A - a*np.eye(len(A))
         o = []
         if abs(a) > _MATRIX_TOL*np.linalg.norm(A): o.append((False, a))
-        if np.linalg.norm(B) > _MATRIX_TOL*np.linalg.norm(A): o.append((True, B))
+        if np.linalg.norm(B) > _MATRIX_TOL*np.linalg.norm(A):
+            o.append((True, B))
         opts.append(o)
     if sum(len(o) == 2 for o in opts) > _MAX_MIXED: return None
     out = []
@@ -420,9 +421,12 @@ def _check_weighted(caller, label, mats, classes, split, bosons,
     its phases vanish on the lattice L the moves generate. The moves are
     the nonzero blocks of the pieces of H between classes, and the blocks
     of every basis name between two classes of one site, which the
-    collapse can mix. So the sampling is frozen exactly when
-    Z^dim/L is not trivial, which _Lattice decides. label names q in
-    the message, classes = _classes(q), split is a callable that gives
+    collapse can mix. So a symmetry of this form freezes the sampling
+    exactly when Z^dim/L is not trivial, which _Lattice decides; a
+    fragmentation with no such symmetry is _check_connected's. label
+    names q in
+    the message, classes = _classes(q) or _collapse_classes (then states
+    is True, for the message), split is a callable that gives
     _split_by_support of H (or None), and bosons says per site whether
     it is a boson site, for the hint."""
     index, dim = [], 0
@@ -642,6 +646,9 @@ def _check_connected(caller, label, classes, split, bosons):
         table[D] = (ctx, ca[keep][:, ~inD], ca[keep][:, inD], cb[keep][:, inD],
                     [k for k in Ubar if k in D])
     free = [n == 1 for n in ncls]
+    bysite = {} # the moves that change site k
+    for D in table:
+        for k in D: bysite.setdefault(k, []).append(D)
     def connected(n, E):
         parent = list(range(n))
         def find(x):
@@ -655,8 +662,9 @@ def _check_connected(caller, label, classes, split, bosons):
         for k in range(len(ncls)):
             if free[k]: continue
             E = set()
-            for D, (ctx, cc, pre, post, Ds) in table.items():
-                if k not in D or not all(free[j] for j in D if j != k):
+            for D in bysite.get(k, []):
+                ctx, cc, pre, post, Ds = table[D]
+                if not all(free[j] for j in D if j != k):
                     continue
                 j = Ds.index(k)
                 nf = [i for i, s in enumerate(ctx) if not free[s]]
@@ -742,6 +750,19 @@ def _check_basis(MB, basis_ops, caller="metts_vev"):
       Sx Sx Sx triples, which keeps 4Sz_1Sz_2 and 8Sz_0Sz_2Sz_3
       (2026-12-06, second hunt). The default basis fills the lattice
       with the collapse alone, so it never reads H here;
+    - on a chain with no fermion sites, the same on the states the
+      collapse samples (_collapse_classes), one class per eigenvector
+      inside a degenerate eigenvalue of a name: ("Proj0",) on a Z3 clock
+      chain collapses on the number states, so it keeps sum_k N_k mod 3,
+      and gave <Prod Tau + h.c.> = 2 or -1 at stderr 0 for 0.2910
+      (2026-12-06, third hunt);
+    - on a chain with no fermion sites, a basis that does not move the
+      samples between its classes is accepted only when the moves of H
+      connect every product state (_check_connected). A kinetic
+      constraint fragments them with no symmetry of the form above:
+      ("Sz",) on the PXP chain gave <H> = -0.305, -1.956, -1.903 by seed
+      for -1.6748 (third hunt). This test is sufficient and not
+      necessary, so this refusal alone is not backed by a symmetry;
     - on a chain with fermion sites, the fermion parity (-1)^N. Every
       Hermitian one-site operator of a fermion site keeps it, so on a
       chain whose H does not conserve N every basis is frozen in one

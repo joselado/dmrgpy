@@ -41,9 +41,10 @@ first. The file loads when `thermal.py` or a METTS file is read or edited.
   and spin 3/2 with S+^3+S-^3 and ("Sz",) (m=3) froze at +-1 in the
   symmetry before. On a chain with no fermion sites the same test decides
   the U(1) case exactly, which replaced the random witness there (11 s on
-  30 spins 1 on "python", killed at 6 GB on 100). Do NOT go back to a
-  term-by-term shift count, and do NOT test the parity only as
-  prod_i 2O_i (`test_audit_2026_12_06_metts.py`).
+  30 spins 1 on "python", killed at 6 GB on 100), except where two
+  products share one support above 256 states (see the last rule). Do NOT
+  go back to a term-by-term shift count, and do NOT test the parity only
+  as prod_i 2O_i (`test_audit_2026_12_06_metts.py`).
 - **The guard also finds a symmetry with a weight of its own on each
   site** (`mettsvev._check_weighted`, `_Lattice`): a product over the
   sites of a function of the eigenvalue of a basis name, or of a sector
@@ -58,3 +59,28 @@ first. The file loads when `thermal.py` or a METTS file is read or edited.
   "python" and v3. The collapse moves go in first, so the default basis
   fills the lattice without reading H. Do NOT test the charges only as
   uniform sums over the sites (`test_audit_2026_12_06b_metts.py`).
+- **The guard reads the states the collapse samples, and refuses a
+  basis it cannot show connected** (`mettsvev._collapse_classes`,
+  `_check_connected`). The classes are the eigenvectors `eigh` gives
+  for each name, one by one inside a degenerate eigenvalue, joined
+  where two names overlap: ("Proj0",) on a Z3 clock chain collapses on
+  the number states and froze in sum_k N_k mod 3 (<Prod Tau + h.c.> = 2
+  or -1 at stderr 0 for 0.2910). When the names do not mix the classes
+  of a site, only H moves the samples, and a kinetic constraint
+  fragments the product states with no symmetry prod_k u_k: ("Sz",) on
+  the PXP chain gave <H> = -0.305, -1.956, -1.903 by seed for -1.6748.
+  Such a basis is accepted only when a closure over free sites shows
+  every product state connected: a site is free when the moves of H
+  that change it, with free sites only, connect its classes for every
+  class of its other neighbours, a move being the sum of every piece
+  that changes exactly those sites, so that P Sx P is seen as
+  conditional. This refusal is sufficient and not necessary, and it is
+  the one refusal not backed by a symmetry. The default basis has one
+  class per site and never reads H. A product term on a support above
+  `_DENSE_SUPPORT` is split sparsely into traceless pieces
+  (`_product_pieces`), so the exact test reaches it (0.1 s against 15
+  to 35 s of random witness at 20 all-pairs spins); two products on one
+  such support can cancel, and only there the witness is kept. Do NOT
+  label the classes by distinct eigenvalues only, and do NOT read a
+  move piece by piece in `_check_connected`
+  (`test_audit_2026_12_06c_metts.py`).
