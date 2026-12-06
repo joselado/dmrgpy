@@ -214,9 +214,14 @@ def _compress(Ws, charges, site_keys, cutoff, maxdim, real=False):
         qs = site_keys[k]
         cq = (qs[:, None, None] - qs[None, :, None]
               + charges[k + 1][None, None, :]).reshape(-1)
-        U, Vh, s, keep, _, rep = block_svd(Ws[k].reshape(A, d*d*B),
-                                           charges[k], cq, cutoff=cutoff,
-                                           maxdim=maxdim)
+        U, Vh, s, keep, lost, rep = block_svd(Ws[k].reshape(A, d*d*B),
+                                              charges[k], cq, cutoff=cutoff,
+                                              maxdim=maxdim)
+        if maxdim and keep >= maxdim and lost > 0.0:
+            # mpomaxm cuts the operator: the block cut and the dense cut of
+            # Chain.H would then be two different operators, and the sweep
+            # would minimize one while gs_energy reports the other
+            raise NotBlockable("mpomaxm truncates the operator")
         U, Vh = cast(U), cast(Vh)
         Ws[k] = Vh.reshape(keep, d, d, B)
         US = U*xp.asarray(s[:keep], dtype=dt)[None, :]

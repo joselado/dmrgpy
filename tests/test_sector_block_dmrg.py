@@ -247,3 +247,18 @@ def test_the_switch_and_the_fallbacks_take_the_dense_route(blocks, monkeypatch):
     sc.restart()
     assert sc.gs_energy() == pytest.approx(ref, abs=1e-6)
     assert len(blocks) == 0
+
+
+def test_an_operator_cut_by_mpomaxm_is_not_blocked(blocks):
+    """When the bond cap of the operator cuts H, the block cut and the
+    dense cut of the session's MPO are two operators; the block operator
+    is then refused (NotBlockable), and the dense route solves."""
+    fc, h = long_range(9)
+    fc.set_hamiltonian(h)
+    fc.set_conserved_sector(Nf=4)
+    fc.gs_energy()
+    s = fc._session
+    ampo, g = s._ampo(s._h_terms), s._grading()
+    assert qndmrg.block_mpo(ampo, g, cutoff=1e-14, maxdim=1000).maxdim() > 4
+    with pytest.raises(qndmrg.NotBlockable):
+        qndmrg.block_mpo(ampo, g, cutoff=1e-14, maxdim=4)
