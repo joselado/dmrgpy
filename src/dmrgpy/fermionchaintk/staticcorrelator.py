@@ -29,9 +29,7 @@ def get_correlator_spinless(self,name="cdc",mode="DMRG",**kwargs):
 
 def get_density_spinless(self,**kwargs):
     """Return the electronic density"""
-    out = correlator.sweep_vevs(self,self.N[:self.ns],**kwargs) # "python" and v3
-    if out is None:
-        out = [self.vev(self.N[i],**kwargs) for i in range(self.ns)]
+    out = correlator.profile_vevs(self,self.N[:self.ns],**kwargs) # "python" and v3
     return np.array(out).real
 
 
@@ -44,11 +42,9 @@ def get_density_spinless(self,**kwargs):
 def get_density_fluctuation_spinless(self,**kwargs):
     """Return the electronic density"""
     d = self.get_density_spinless(**kwargs) # get the density
-    d2 = correlator.sweep_vevs(self,[self.N[i]*self.N[i]
+    d2 = correlator.profile_vevs(self,[self.N[i]*self.N[i]
             for i in range(self.ns)],**kwargs) # one sweep on "python" and v3
-    if d2 is None:
-        d2 = np.array([self.vev(self.N[i]*self.N[i],**kwargs) for i in range(self.ns)])
-    return d2-d**2 # return density fluctuations
+    return d2.real-d**2 # return density fluctuations
 
 
 
@@ -82,8 +78,15 @@ def get_magnetization_spinful(self,**kwargs):
     Sx/Sy/Sz MultiOperators exactly.
     """
     pairsxc = [(2*i,2*i+1) for i in range(self.ns//2)]
-    xc = np.array(self.get_correlator_spinless(pairs=pairsxc,
-            name="cdc",**kwargs))
+    if "Sz" in (getattr(self,"conserved_sector",None) or {}):
+        # cdag_up c_dn changes Sz by one, so in an Sz sector (mode="ED"
+        # only on this chain) <Sx> and <Sy> are exact zeros; the charge
+        # tables of the spinless sites do not carry Sz, so
+        # correlator.sector_part cannot tell
+        xc = np.zeros(len(pairsxc),dtype=np.complex128)
+    else:
+        xc = np.array(self.get_correlator_spinless(pairs=pairsxc,
+                name="cdc",**kwargs))
     mx = xc.real # get mx
     my = xc.imag # get my
     ds = self.get_density_spinless(**kwargs) # get density
@@ -102,8 +105,9 @@ def get_onsite_pairing_spinful(self,**kwargs):
     Return the expectation value of the onsite pairing
     """
     pairs = [(2*i,2*i+1) for i in range(self.ns//2)]
-    cs = np.array([self.vev(self.C[i]*self.C[j],**kwargs) for (i,j) in pairs])
-    return cs
+    # an exact zero in a conserved Nf sector (correlator.sector_part)
+    return correlator.sector_vevs(self,[self.C[i]*self.C[j]
+            for (i,j) in pairs],**kwargs)
 
 
 def get_pairing_spinless(self,pairs=[[]],**kwargs):

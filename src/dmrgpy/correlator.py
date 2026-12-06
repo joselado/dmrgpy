@@ -69,6 +69,66 @@ def _pieces(op):
     return out
 
 
+def sector_part(self, op):
+    """The part of op that conserves the chain's conserved sector, which
+    is all of op that a state of the sector can measure: a part that
+    changes a conserved charge maps the state out of the sector, so its
+    expectation value is exactly zero. op itself when no sector is set or
+    when op conserves the sector, None when no part of op conserves it
+    (Sx, Sy or S+ in an Sz sector), and the conserving part of an
+    operator of no definite charge (Sx + Sz gives Sz). The charges are
+    those of the site types (multioperatortk.charge), the same rules the
+    sector applies to H. op itself, measured and refused as before, when
+    the split is not defined (a factor that is neither of definite charge
+    nor an Sx or Sy of a site with S+ and S-)."""
+    sector = getattr(self, "conserved_sector", None)
+    if not sector:
+        return op
+    from .multioperatortk import charge
+    names = tuple(sorted(sector))
+    zero = tuple(0 for _ in names)
+    q = charge.multioperator_charge(self, op, names)
+    if q is not None:
+        return op if tuple(q) == zero else None
+    parts = charge.charge_components(self, op, names)
+    if parts is None:
+        return op
+    return parts.get(zero)
+
+
+def sector_vevs(self, ops, **kwargs):
+    """<op> for every operator of ops by vev(), each one by its part that
+    conserves the sector (sector_part), and an exact zero for an operator
+    with no such part (a pairing <c c> in an Nf sector). The per-term
+    counterpart of profile_vevs, for the readers that do not sweep."""
+    out = []
+    for o in ops:
+        part = sector_part(self, o)
+        out.append(0j if part is None else self.vev(part, **kwargs))
+    return np.array(out)
+
+
+def profile_vevs(self, ops, **kwargs):
+    """<op> for every operator of ops, by one sweep where sweep_vevs
+    serves the list and by vev() otherwise. In a conserved sector each
+    operator is measured by its conserving part (sector_part), and one
+    with no such part gives an exact zero without a measurement, so a
+    profile of Sx, Sy and Sz in an Sz sector reads 0 for the first two
+    instead of raising. The profile readers of the chains go through
+    here."""
+    ops = list(ops)
+    kept = [sector_part(self, o) for o in ops]
+    idx = [k for k, o in enumerate(kept) if o is not None]
+    out = np.zeros(len(ops), dtype=np.complex128)
+    if idx:
+        sub = [kept[k] for k in idx]
+        r = sweep_vevs(self, sub, **kwargs)
+        if r is None:
+            r = [self.vev(o, **kwargs) for o in sub]
+        out[idx] = np.asarray(r)
+    return out
+
+
 def sweep_vevs(self, ops, **kwargs):
     """<op> for every operator of `ops`, normalized as vev() normalizes,
     from one sweep of the state on itensor_version="python" and 3. None when
@@ -184,6 +244,7 @@ def get_correlator(self,pairs=[[]],name="SS",**kwargs):
     ladder = None
     if name=="SS" and ONE_SWEEP and getattr(self,"itensor_version",None) in ("python",3):
         ladder = _ladder_ss(self,pairs)
-    out = sweep_vevs(self,ops if ladder is None else ladder,**kwargs)
-    if out is not None: return out
-    return np.array([self.vev(o,**kwargs) for o in ops])
+    if ladder is not None:
+        out = sweep_vevs(self,ladder,**kwargs)
+        if out is not None: return out
+    return profile_vevs(self,ops,**kwargs)

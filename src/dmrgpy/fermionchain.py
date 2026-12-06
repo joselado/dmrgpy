@@ -479,18 +479,20 @@ class Spinful_Fermionic_Chain_Native(KondoSpectrumMixin,KondoScreeningMixin,ESRS
         return np.array([self.vev(Ni,**kwargs).real for Ni in self.Ntot])
     def get_magnetization(self,**kwargs):
         """Return magnetization"""
-        mx = np.array([self.vev(self.Sx[i],**kwargs).real
-                for i in range(len(self.Sx))])
-        my = np.array([self.vev(self.Sy[i],**kwargs).real
-                for i in range(len(self.Sy))])
-        mz = np.array([self.vev(self.Sz[i],**kwargs).real
-                for i in range(len(self.Sz))])
-        return np.array([mx,my,mz]).T # return magnetization
+        # in a conserved Sz sector <Sx> and <Sy> are exact zeros
+        # (correlator.profile_vevs)
+        from . import correlator
+        n = len(self.Sz)
+        m = correlator.profile_vevs(self,list(self.Sx[:n])+list(self.Sy[:n])
+                +list(self.Sz[:n]),**kwargs).real
+        return np.array([m[:n],m[n:2*n],m[2*n:]]).T # return magnetization
     def get_onsite_pairing(self,**kwargs):
         """
         Return the expectation value of the onsite pairing
         """
-        return np.array([self.vev(Di,**kwargs) for Di in self.Delta])
+        # an exact zero in a conserved Nf sector (correlator.sector_part)
+        from . import correlator
+        return correlator.sector_vevs(self,self.Delta,**kwargs)
     def get_density_fluctuation(self,**kwargs):
         """Return the electronic density fluctuations"""
         d = self.get_density(**kwargs) # total density

@@ -275,8 +275,12 @@ def test_callers_take_the_sweep(tmp_path, monkeypatch):
 def test_an_operator_that_breaks_the_sector_still_raises():
     c = spins("sector")
     assert correlator.sweep_vevs(c, c.Sx) is None
+    # <Sx> = <Sy> = 0 exactly in an Sz sector: the profile reads zeros
+    # (2026-12-06 size benchmark), and a single vev(Sx) still refuses
+    m = c.get_magnetization()
+    assert np.all(m[0] == 0.0) and np.all(m[1] == 0.0)
     with pytest.raises(ValueError):
-        c.get_magnetization()  # as before: vev(Sx) raises
+        c.vev(c.Sx[0])
     # S.S as a sum conserves Sz, so it takes the sweep in its ladder form
     ss = correlator.get_correlator(c, pairs=[(0, 1), (2, 5)], name="SS")
     with per_term():

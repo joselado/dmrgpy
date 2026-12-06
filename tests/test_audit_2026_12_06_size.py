@@ -1,0 +1,138 @@
+"""Regressions of three findings of the size benchmark of 2026-12-06.
+
+- get_gs_degeneracy() weighed each level with an absolute window of
+  about 0.1, so it counted the lowest excitations of a chain as
+  degenerate (1.24 for the unique ground state of a 12-site XX chain on
+  ED, 1.97 at 16 sites) and changed when H was multiplied by a number;
+  its level loop asked for more states while the count stayed at least
+  n, and did not end in 420 s at 40 sites. The window is now relative to
+  the energy scale per site of H and to the accuracy of the levels, and
+  the loop doubles its request up to nmax.
+- kpmmaxm was 50 whatever maxm, and nothing warned when the truncation
+  of the Chebyshev vectors limited the spectrum (1.3% off at 24 sites,
+  3.5% at 40). It now follows maxm (at least 50) and the accelerated
+  recursion checks its own truncation.
+- get_magnetization() raised in a conserved Sz sector, because Sx and Sy
+  do not conserve Sz; their expectation values are exact zeros there.
+"""
+import warnings
+
+import numpy as np
+import pytest
+
+from dmrgpy import cppext, fermionchain, spinchain
+
+MPS_VERSIONS = [
+    pytest.param("python", id="python"),
+    pytest.param(3, id="v3", marks=pytest.mark.skipif(
+        not cppext.available(3),
+        reason="requires the compiled mpscpp3 (ITensor v3) extension")),
+]
+ALL = MPS_VERSIONS + [pytest.param("ED", id="ED")]
+
+
+def _spin_chain(n, version, maxm=64):
+    sc = spinchain.Spin_Chain(["S=1/2"] * n)
+    if version == "ED":
+        sc.mode = "ED"
+    elif version == "python":
+        sc.setup_python()
+    else:
+        sc.setup_cpp(version=version)
+    sc.maxm = maxm
+    return sc
+
+
+def _xx(n, version, scale=1.0, maxm=64):
+    sc = _spin_chain(n, version, maxm)
+    sc.set_hamiltonian(scale * sum(sc.Sx[i] * sc.Sx[i + 1] + sc.Sy[i] * sc.Sy[i + 1]
+                                   for i in range(n - 1)))
+    return sc
+
+
+def _quiet(f):
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        return f()
+
+
+# --------------------------------------------------- magnetization
+
+
+@pytest.mark.parametrize("version", ALL)
+def test_magnetization_in_an_sz_sector(version):
+    """Heisenberg chain of 4 sites in the sector of one flipped spin
+    (Sz=2 in units of 1/2): <Sx> = <Sy> = 0 exactly, <Sz> as vev()."""
+    sc = _spin_chain(4, version)
+    sc.set_hamiltonian(sum(sc.Sx[i] * sc.Sx[i + 1] + sc.Sy[i] * sc.Sy[i + 1]
+                           + sc.Sz[i] * sc.Sz[i + 1] for i in range(3)))
+    sc.set_conserved_sector(Sz=2)
+    mode = "ED" if version == "ED" else "DMRG"
+    m = _quiet(lambda: sc.get_magnetization(mode=mode))
+    assert np.all(m[0] == 0.0) and np.all(m[1] == 0.0)
+    mz = [sc.vev(sc.Sz[i], mode=mode).real for i in range(4)]
+    assert m[2] == pytest.approx(mz, abs=1e-8)
+    assert np.sum(m[2]) == pytest.approx(1.0, abs=1e-6)
+
+
+@pytest.mark.parametrize("version", ALL)
+def test_magnetization_of_the_native_hubbard_chain_in_a_sector(version):
+    """Native Hubbard chain of 4 sites at Nf=4, Sz=0: <Sx> = <Sy> = 0
+    exactly, <Sz> = 0 by the spin-flip symmetry, and the onsite pairing
+    is an exact zero."""
+    fc = fermionchain.Spinful_Fermionic_Chain_Native(4)
+    if version == "ED":
+        fc.mode = "ED"
+    elif version == "python":
+        fc.setup_python()
+    else:
+        fc.setup_cpp(version=version)
+    fc.maxm = 64
+    h = 0
+    for i in range(3):
+        h = h - (fc.Cdagup[i] * fc.Cup[i + 1] + fc.Cdagdn[i] * fc.Cdn[i + 1])
+    h = h + h.get_dagger()
+    h = h + 4.0 * sum(fc.Nup[i] * fc.Ndn[i] for i in range(4))
+    fc.set_hamiltonian(h)
+    fc.set_conserved_sector(Nf=4, Sz=0)
+    mode = "ED" if version == "ED" else "DMRG"
+    m = _quiet(lambda: fc.get_magnetization(mode=mode))
+    assert m.shape == (4, 3)
+    assert np.all(m[:, 0] == 0.0) and np.all(m[:, 1] == 0.0)
+    assert m[:, 2] == pytest.approx(0.0, abs=1e-6)
+    # <c_dn c_up> changes Nf by 2: an exact zero as well, where it raised
+    p = _quiet(lambda: fc.get_onsite_pairing(mode=mode))
+    assert len(p) == 4 and np.all(p == 0.0)
+
+
+def test_profile_vevs_keeps_the_conserving_part():
+    """Sx + Sz in an Sz sector is measured as Sz, S+ is an exact zero, and
+    without a sector nothing changes."""
+    from dmrgpy import correlator
+    sc = _spin_chain(4, "ED")
+    sc.set_hamiltonian(sum(sc.Sx[i] * sc.Sx[i + 1] + sc.Sy[i] * sc.Sy[i + 1]
+                           + sc.Sz[i] * sc.Sz[i + 1] for i in range(3))
+                       + 0.3 * sc.Sz[0])
+    sc.set_conserved_sector(Sz=2)
+    out = correlator.profile_vevs(sc, [sc.Sx[0] + sc.Sz[0],
+                                       sc.get_operator("S+", 1)], mode="ED")
+    assert out[0] == pytest.approx(sc.vev(sc.Sz[0], mode="ED"), abs=1e-10)
+    assert out[1] == 0.0
+
+
+def test_magnetization_of_the_spinful_chain_in_an_sz_sector_on_ed():
+    """Spinful_Fermionic_Chain (spinless sites, an Sz sector on ED only)
+    of 3 orbitals at Nf=3, Sz=1 (one more up than down): <Sx> = <Sy> = 0
+    exactly, and the <Sz> profile sums to 1/2."""
+    fc = fermionchain.Spinful_Fermionic_Chain(3)
+    fc.mode = "ED"
+    h = 0
+    for i in range(2):
+        h = h - (fc.Cdagup[i] * fc.Cup[i + 1] + fc.Cdagdn[i] * fc.Cdn[i + 1])
+    h = h + h.get_dagger()
+    h = h + 2.0 * sum(fc.Nup[i] * fc.Ndn[i] for i in range(3))
+    fc.set_hamiltonian(h)
+    fc.set_conserved_sector(Nf=3, Sz=1)
+    m = _quiet(lambda: fc.get_magnetization(mode="ED"))
+    assert np.all(m[:, 0] == 0.0) and np.all(m[:, 1] == 0.0)
+    assert np.sum(m[:, 2]) == pytest.approx(0.5, abs=1e-8)

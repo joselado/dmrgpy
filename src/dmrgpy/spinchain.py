@@ -124,14 +124,11 @@ class Spin_Chain(KondoSpectrumMixin,ESRSpectrumMixin,Many_Body_Chain):
         """Return the magnetization on each site, and save it to
         MAGNETIZATION.OUT"""
         n = self.ns
-        m = correlator.sweep_vevs(self,self.Sx[:n]+self.Sy[:n]+self.Sz[:n],
-                **kwargs) # one sweep on "python" and v3, None elsewhere
-        if m is not None:
-            mx,my,mz = list(m[:n]),list(m[n:2*n]),list(m[2*n:])
-        else:
-            mx = [self.vev(self.Sx[i],**kwargs) for i in range(self.ns)]
-            my = [self.vev(self.Sy[i],**kwargs) for i in range(self.ns)]
-            mz = [self.vev(self.Sz[i],**kwargs) for i in range(self.ns)]
+        # one sweep on "python" and v3; in a conserved Sz sector <Sx> and
+        # <Sy> are exact zeros (correlator.profile_vevs)
+        m = correlator.profile_vevs(self,self.Sx[:n]+self.Sy[:n]+self.Sz[:n],
+                **kwargs)
+        mx,my,mz = list(m[:n]),list(m[n:2*n]),list(m[2*n:])
         np.savetxt("MAGNETIZATION.OUT",np.array([mx,my,mz]).T)
         return np.array([mx,my,mz]).real
     def get_full_SS_correlator(self,**kwargs):

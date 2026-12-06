@@ -260,8 +260,12 @@ def test_an_operator_that_breaks_the_sector_still_raises():
         s.correlation_sweep(wf, "Sx", "Sx")
     with pytest.raises(ValueError, match="conserved-sector"):
         s.correlation_sweep(wf, "S+", "Sz", pairs=[(0, 3)])
+    # <Sx> = <Sy> = 0 exactly in an Sz sector: the profile reads zeros
+    # (2026-12-06 size benchmark), and a single vev(Sx) still refuses
+    m = chain.get_magnetization()
+    assert np.all(m[0] == 0.0) and np.all(m[1] == 0.0)
     with pytest.raises(ValueError):
-        chain.get_magnetization()  # as before: vev(Sx) raises
+        chain.vev(chain.Sx[0])
     fc, s, wf = _state("spinless-sector")
     with pytest.raises(ValueError, match="conserved-sector"):
         s.correlation_sweep(wf, "C", "C")

@@ -103,7 +103,9 @@ Common profiles have their own methods, each returning one value per site:
   Spinful fermionic chains.
 - `get_magnetization()`: $\langle S^x_i\rangle$, $\langle S^y_i\rangle$,
   $\langle S^z_i\rangle$. A $3\times n$ array on spin chains, and an
-  $n\times 3$ array on spinful fermionic chains.
+  $n\times 3$ array on spinful fermionic chains. In a conserved $S^z$
+  sector $\langle S^x_i\rangle$ and $\langle S^y_i\rangle$ are exactly
+  zero by symmetry, and they are returned as zeros.
 
 ## Static correlators
 
