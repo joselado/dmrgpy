@@ -40,7 +40,8 @@ the end of every variational solve of a sector (chain.py's _grade), so
 the sweeps themselves are unchanged: they keep the dense split and the
 penalty.
 
-The storage stays dense, so there is no speedup from the blocks.
+The storage stays dense, so there is no speedup from the blocks here; the
+block-sparse ground state of a sector is qndmrg.py.
 
 Backends: the array namespace is backend.xp(), so the factorizations run
 on the device. The labels, the grouping and the truncation rule are host

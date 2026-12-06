@@ -231,4 +231,5 @@ def test_a_new_hamiltonian_sets_the_default_penalty_strength():
     sc.set_sector_penalty(100.0)
     sc.set_hamiltonian(h)
     sc.gs_energy()
+    ses._penalty_mpo() # built when a dense solve needs it (not by the block route)
     assert ses._penalty_strength == 100.0

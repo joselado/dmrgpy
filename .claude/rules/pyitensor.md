@@ -76,9 +76,11 @@ downstream ever sees a float64 array. Two rules keep it safe: only turn
 real arithmetic on where every input of the sweep is real, and allocate a
 store that may receive their values with `backend.zeros_for(shape,
 arrays)`, never with a dtype taken from one input, since NumPy drops the
-imaginary part of a complex value written into a real array. A sector
+imaginary part of a complex value written into a real array. A dense sector
 solve stays complex (its start, `sector.sector_mps`, has complex
-coefficients). `pyitensor.chain.REAL_ARITHMETIC = False` turns it off
+coefficients); the block-sparse ground state of a sector (below) runs a
+real H in float64 from a real start. `pyitensor.chain.REAL_ARITHMETIC =
+False` turns both off
 (`tests/test_python_real_arithmetic.py`).
 
 ## The DMRG sweep
@@ -118,3 +120,36 @@ for start draws 2 to 6 and 1 without it, and 5, 6, 7, 6, 7 and more than 9
 with it. The 2x of the first prototype came from the start draw: it ran
 the aligned solve on the second draw of `sector_mps`, which converges fast
 either way.
+
+## The ground state of a sector is block-sparse
+
+Since 2026-12-06 `Chain.gs_energy` in a conserved sector runs the two-site
+sweep of `pyitensor/qndmrg.py` on charge blocks, as v3 does with QN
+indices, and hands back the graded dense MPS of `grading.py`. It is about
+8 times faster than the dense route at 60 sites and on par with v3, and it
+needs no charge penalty, since a block tensor has nowhere to store an
+amplitude outside the sector. Three things in it are load-bearing:
+
+- The MPO is the exact machine of `mpobuilder._automaton_mpo`, read
+  channel by channel, never `Chain.H`. The compressing SVD of `to_mpo`
+  rotates channels of equal weight (S+ and S- of a Heisenberg chain) into
+  mixtures of charges, so the channels of `Chain.H` have no definite
+  charge. Do NOT build the block operator from the compressed MPO.
+- The block route conserves EXACTLY every charge H conserves, also the
+  ones the sector does not fix (S^z on a Hubbard chain at fixed Nf). Its
+  start must span those charges (`sector.sector_mps` draws each site from
+  every state of the same fixed charges); a start in one S^z sector
+  converged slowly to the lowest state of the right S^z, through the
+  first-sweep noise only (1e-8 off ED after 10 sweeps on a 5-site
+  Hubbard chain, where the dense route was at 3e-12).
+- It calls `dmrg._davidson_ground_state` through the module, so a test
+  that wraps it sees these solves too, and it shares the Davidson budget,
+  the stops, `svd._truncate` and the first-sweep noise rule of the dense
+  sweep. A change to those in `dmrg.py` reaches both routes.
+
+The route falls back to the dense route, with no warning, for CBE, padded
+bonds, a device backend (the code takes `backend.xp()` but was not run
+under JAX), an operator with a channel of no definite charge and a start
+that cannot be graded; `qndmrg.ENABLED = False` turns it off. Excited
+states, the generalized solve, the band edges and the non-Hermitian solves
+of a sector stay dense with the penalty (`tests/test_sector_block_dmrg.py`).

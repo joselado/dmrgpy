@@ -20,10 +20,14 @@ stored. That is also where v3's speedup comes from (measured 2.0x at
 n=40, 4.2x at n=60, see get_sites.h) -- and where its sharp edges come
 from, since building a flux-violating operator aborts the process.
 
-pyitensor keeps storage dense (see index.py: an index only labels its
-states by charge, and nothing here is block-sparse), so there
-is no speedup, and confinement has to be arranged rather than inherited.
-Two things arrange it, and they cover different failure modes:
+In pyitensor only the ground state of a sector is built this way:
+Chain.gs_energy runs the
+block-sparse sweep of qndmrg.py, which stores every tensor by charge
+blocks as v3 does, needs no penalty and is as fast as v3, and hands back
+a dense graded state. Everything else keeps storage dense (see index.py:
+an index only labels its states by charge), so there is no speedup, and
+confinement has to be arranged rather than inherited. Two things arrange
+it, and they cover different failure modes:
 
   * The Hamiltonian is normalized and charge-checked before it is built
     (`sector_terms`), exactly as v3 does -- so the operator actually being

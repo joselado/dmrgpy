@@ -4101,6 +4101,37 @@ Three consequences of the dense choice:
   `Chain._default_mps` means excited states and band edges inherit the
   in-sector start for free.
 
+**The ground state of a sector is block-sparse (`pyitensor/qndmrg.py`).**
+Since 2026-12-06 `Chain.gs_energy` in a sector runs the two-site sweep on
+charge blocks, the counterpart of v3's QN-blocked `dmrg()`. A site tensor
+is stored per local basis state, `A[(qa, s)]`, a matrix between the block
+of charge `qa` on its left bond and the block of `qa + q_s` on its right
+bond. The two-site tensor is one matrix per charge of the middle bond, so
+the local problem lives on the blocks of the target charge and the SVD is
+block by block, with the singular values of all blocks merged and cut by
+`svd._truncate`. The state cannot leave its sector, so the sweep needs no
+penalty. The effective Hamiltonian acts as
+`sum_b LW[b] M RW[b]^T`, with `LW` and `RW` the environments contracted
+with the MPO tensor of their side for every channel `b` of the middle MPO
+bond, and the same `LW`, `RW` give the next environment. The MPO is the
+exact machine of `mpobuilder._automaton_mpo`, read channel by channel: each
+channel is a partial product of operators of definite charge, while the
+compressing SVD of `to_mpo` rotates channels of equal weight (S+ and S- of
+a Heisenberg chain) into mixtures of charges. The result goes back as the
+graded dense MPS of `grading.py`, complex128, centre at site 1, and
+`gs_energy` still checks the sector, grades (a no-op now) and reports
+$\langle H\rangle$ with its own dense MPO. A real H from a real start runs
+in float64. The route is taken for the two-site method on the NumPy
+backend; CBE, padded bonds, a device backend, an operator with a channel of
+no definite charge and a start that cannot be graded fall back to the dense
+route without a warning, and `qndmrg.ENABLED = False` sends every sector
+ground state there. Excited states, the generalized solve, the band edges
+and the non-Hermitian solves of a sector are still dense with the penalty.
+On one core, Heisenberg at $S^z=0$ with 10 sweeps: 2.3 s at 40 sites and
+`maxm=100` (dense 17.6 s, v3 2.8 s), 5.6 s at 60 sites and `maxm=200`
+(dense 46.5 s, v3 5.8 s); `tests/test_sector_block_dmrg.py` pins it
+against sector ED, the dense route and v3.
+
 Two smaller differences from `mpscpp3`. `tevol_method="TEBD"` *works*
 here, where v3 refuses it: v3's gate assembly sums bond gates before their
 fluxes agree, while these gates are dense and simply inherit the
