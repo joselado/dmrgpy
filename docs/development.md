@@ -9372,6 +9372,25 @@ route is out of reach for this grid: 0.7 of the peak off on `"python"` and
 at 0.74 to 0.96, so every call warns (the old route was 0.64 to 0.94 off
 there, silently).
 
+The two certificates do not see a correction vector truncated by
+`cvm_maxm`: truncation biases the values of both grids smoothly and in the
+same way, so the two continuations agree and leaving one point out moves
+nothing. On a 10-site XXZ chain ($J_z=2$, $(S^z_0,S^z_0)$, $\delta=0.2$) the
+curve is 0.66 of the peak off ED at `cvm_maxm=3` and 0.23 at 4, with a
+spread below 0.014 and a bias below 0.05 on `"python"` and v3, against
+0.15 to 0.16 off untruncated, where the call warns on the bias. So the call
+also reads the certificate of its inputs, `estimated_error` (100 times the
+discarded weight of the last sweep, 14.4 and 0.56 there, $2\times10^{-10}$
+untruncated), by the rule of `CVM_explicit`, `cvmexplicit.truncated`: a
+warning naming `cvm_maxm` when it is above `cvm_weight_tol` at any input
+point, and the largest in `info["truncation"]`. At `cvm_maxm=8` the
+estimate is $1.4\times10^{-3}$, the curve is 0.19 to 0.2 off, near the
+untruncated floor, and the call stays silent. An `es` of zero width
+raises `ValueError` before the ground state (`cvm.check_continuation_grid`,
+also in `check_resolvent_call`): the 20 points coincide and the fit is
+0/0, which returned a NaN curve with spread and bias 0.0. A curve that is
+not finite now reads NaN in both certificates and warns.
+
 ## 5. Backend performance: v3 vs the pure-Python backend
 
 The pure-Python backend (`itensor_version="python"`) trades raw speed for

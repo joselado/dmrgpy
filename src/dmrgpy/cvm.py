@@ -107,6 +107,26 @@ def check_resolvent_call(self,submode,**kwargs):
     correction_vector_maxm(self)
     if submode=="CVM": resolve_cvm_solver(self)
     else: inverse_nsweeps(self)
+    if submode=="CVMimag":
+        from .cvmexplicit import weight_tolerance
+        weight_tolerance(self)
+        if "es" in kwargs: check_continuation_grid(kwargs["es"])
+
+
+def check_continuation_grid(es):
+    """The frequencies of submode="CVMimag" as an array: not empty, and
+    spanning a range, since the fit points are spread over [min(es),
+    max(es)]. On a grid of zero width the 20 points coincide and the fit
+    is 0/0: es=[1.0] gave a NaN curve with spread and bias 0.0."""
+    es = np.asarray(es,dtype=float)
+    if es.size==0: raise ValueError("es must not be empty")
+    if not (np.max(es)>np.min(es)):
+        raise ValueError("submode='CVMimag' needs es to span a range of "
+                "frequencies: its %d fit points are spread over [min(es), "
+                "max(es)], here of width %r. Give es a range, or take "
+                "submode='CVM_explicit' for single frequencies"
+                % (CONTINUATION_POINTS,float(np.max(es)-np.min(es))))
+    return es
 
 
 def _first_time(self,what):
@@ -725,16 +745,31 @@ def dynamical_correlator_analytic_continuation(self,name=None,
     one more solve per point; it sees the bias of a grid far from the
     axis, which the spread does not. The call warns when either is above
     CONTINUATION_SPREAD. The returned curve is the one of the main grid.
+    A NaN or an infinity in the curve makes both read NaN, and warns.
+
+    Neither sees a correction vector truncated by cvm_maxm, which biases
+    both grids alike. The third certificate is that of the sweeps:
+    "estimated_error", 100 times the discarded weight of the last sweep,
+    with the rule of CVM_explicit, a warning naming cvm_maxm when it is
+    above cvm_weight_tol at any input point.
+
+    es must span a range (max(es) > min(es)): on a single frequency the
+    points of the fit coincide, and the call raises ValueError before any
+    solve.
+
     info=True returns a dict as a third element: "spread", "bias",
-    "solves_per_point" (per point of the main grid), "solves" (all of
-    them), "route", and per input point, main grids first, "z", "change"
-    and "estimated_error" of the sweeps (None on applyinverse).
+    "truncation" (the largest "estimated_error", None on applyinverse),
+    "cvm_maxm", "cvm_weight_tol", "solves_per_point" (per point of the
+    main grid), "solves" (all of them), "route", and per input point,
+    main grids first, "z", "change" and "estimated_error" of the sweeps
+    (None on applyinverse).
     """
     from . import timedependent
     from .multioperatortk import canonical
+    from . import cvmexplicit
     check_delta(delta)
-    es = np.asarray(es,dtype=float)
-    if es.size==0: raise ValueError("es must not be empty")
+    es = check_continuation_grid(es)
+    tol = cvmexplicit.weight_tolerance(self)
     pair = operatornames.str2MO(self,name,i=i,j=j)
     wf = self.get_gs() # the chain's state
     e0 = self.gs_energy()
@@ -798,9 +833,13 @@ def dynamical_correlator_analytic_continuation(self,name=None,
     # alone missed curves where the main grid lacks the points for the
     # poles (2 of 83 on perturbed exact inputs), and the lower half of the
     # main grid, at no cost, read 0.02 on a curve 0.155 off.
+    # A curve that is not finite (a NaN or an infinity of the fit) has no
+    # certificate: both read NaN, which the warning below takes as above
+    # the threshold, and never 0.0, the value of a clean fit.
     peak = np.max(np.abs(out))
     spread,bias = 0.0,0.0
-    if peak>0.0:
+    if not np.isfinite(peak): spread,bias = np.nan,np.nan
+    elif peak>0.0:
         spread = float(np.median([np.max(np.abs(q-out)) for q in others]))
         spread /= peak
         bias = float(np.max(np.abs(check-out)))/peak
@@ -817,7 +856,32 @@ def dynamical_correlator_analytic_continuation(self,name=None,
             "instead" % (CONTINUATION_POINTS,CHECK_HEIGHT,bias,
                          CONTINUATION_POINTS,spread,CONTINUATION_SPREAD),
             RuntimeWarning,stacklevel=3)
+    # The third certificate: the truncation of the inputs by cvm_maxm, by
+    # the rule of CVM_explicit. Truncation biases both grids the same way,
+    # so the spread and the bias do not see it: on a 10-site XXZ chain
+    # (Jz=2, (Sz0,Sz0), delta=0.2) cvm_maxm=4 gave inputs with an estimate
+    # of 0.56 and a curve 0.23 of the peak off ED, with spread 0.009 and
+    # bias 0.05, against 0.16 off untruncated (estimate 2e-10).
+    est = rep["estimated_error"]
+    known = [e for e in est if e is not None]
+    truncation = max(known) if known else None
+    maxm = correction_vector_maxm(self)
+    bad = cvmexplicit.truncated(est,tol)
+    if bad:
+        import warnings
+        warnings.warn(
+            "CVMimag: the estimated relative error of the resolvent values "
+            "it continues, from the bond dimension of the correction vector "
+            "(100 times the discarded weight of the last sweep), is above "
+            "cvm_weight_tol=%g at %d of %d points, up to %.2g. Truncation "
+            "biases both grids alike, so the spread and the bias do not "
+            "see it; raise chain.cvm_maxm (now %d). The curve is returned "
+            "uncertified." % (tol,len(bad),len(est),truncation,maxm),
+            RuntimeWarning,stacklevel=3)
     if info:
+        rep["truncation"] = truncation
+        rep["cvm_maxm"] = maxm
+        rep["cvm_weight_tol"] = tol
         rep["spread"] = spread
         rep["bias"] = bias
         rep["solves_per_point"] = nsolve

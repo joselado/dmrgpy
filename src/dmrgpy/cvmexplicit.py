@@ -49,6 +49,28 @@ INFO_KEYS = ("weight", "discarded", "estimated_error", "change", "sweeps",
              "solves", "solves_at_cap", "matvecs", "seconds", "converged")
 
 
+def weight_tolerance(self):
+    """chain.cvm_weight_tol, checked: a positive number. It is the
+    threshold of the truncation certificate of CVM_explicit and of the
+    inputs of CVMimag (truncated)."""
+    try:
+        tol = float(self.cvm_weight_tol)
+    except (TypeError, ValueError):
+        tol = None
+    if tol is None or not (tol > 0.0):
+        raise ValueError("cvm_weight_tol must be positive, got %r"
+                         % (self.cvm_weight_tol,))
+    return tol
+
+
+def truncated(est, tol):
+    """The positions whose truncation certificate, DISCARDED_FACTOR times
+    the discarded weight of the last sweep, is above tol: the one rule of
+    CVM_explicit and of the inputs of CVMimag. An entry None (no sweeps,
+    the route through applyinverse) has no certificate and is skipped."""
+    return [k for k, e in enumerate(est) if e is not None and e > tol]
+
+
 def applies(self, A, B):
     """Whether this chain and pair take the direct sweeps; the reason when
     they do not, or None. The ED object (edtk/edchain.py) reaches the same
@@ -77,9 +99,7 @@ def dynamical_correlator(self, A, B, es, delta, info=False):
     from .multioperatortk import canonical
     from .cvm import correction_vector_maxm, check_delta, inverse_nsweeps
     check_delta(delta)
-    tol = float(self.cvm_weight_tol)
-    if not (tol > 0.0):
-        raise ValueError("cvm_weight_tol must be positive, got %r" % (tol,))
+    tol = weight_tolerance(self)
     maxm = correction_vector_maxm(self)
     nsweeps = inverse_nsweeps(self)
     es = np.asarray(es)
@@ -209,7 +229,7 @@ def _warn(self, es, rep, tol, maxm, nsweeps):
     """One warning per cause and per call, for the frequencies where the
     certificate is above the tolerance."""
     est = rep["estimated_error"]
-    bad = [k for k, e in enumerate(est) if e > tol]
+    bad = truncated(est, tol)
     if bad:
         worst = max(bad, key=lambda k: est[k])
         warnings.warn(

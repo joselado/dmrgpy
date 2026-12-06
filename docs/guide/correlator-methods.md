@@ -71,7 +71,12 @@ defined in [Dynamical correlators](dynamical-correlators.md#the-quantity).
   at $20\delta$ above the axis, which doubles the number of solves, and it measures how
   much the curve moves when one of the 20 points is left out of the fit.
   It warns when either is above 10% of the peak, and `info=True` returns
-  both. Use `"CVM_explicit"` where it warns.
+  both. A correction vector cut by `cvm_maxm` shifts both continuations
+  in the same way, so these two checks do not see it. The call also reads
+  the truncation estimate of its resolvent values, as `"CVM_explicit"` does, and
+  warns naming `cvm_maxm` when it is above `cvm_weight_tol`. Use
+  `"CVM_explicit"` where it warns, and also for a single frequency:
+  `es` must span a range, since the 20 points are spread over it.
 
 As a rule: KPM for the full spectrum, CVM or TD for a narrow window at
 high resolution, TDZ when TD needs too large a bond dimension, EX or
@@ -147,14 +152,14 @@ the ground state itself, so `maxm` and `nsweeps` ([Ground state](ground-state.md
   `kpm_truncate_nsweeps` and `kpm_truncate_threshold`. See
   `examples/dynamical_correlator/dynamical_correlator_kpm_energy_truncation`.
   It is experimental: compare with a run without it at one `kpm_scale`.
-- `sc.cvm_maxm` (CVM and CVM_explicit): the bond dimension of the
+- `sc.cvm_maxm` (CVM, CVM_explicit and CVMimag): the bond dimension of the
   correction vector. By default it follows `sc.maxm`. Set it, to an
   integer of at least 1, to give the correction vector more states than
   the ground state has.
 - `sc.cvm_tol` (CVM): the relative tolerance of the solver (default
   $10^{-5}$). If a frequency point warns that it did not converge,
   increase `cvm_maxm`.
-- `sc.cvm_weight_tol` (CVM_explicit, default $10^{-2}$): the relative
+- `sc.cvm_weight_tol` (CVM_explicit and CVMimag, default $10^{-2}$): the relative
   error accepted on the spectral weight. The method estimates its error
   from the weight discarded by the truncation, and warns naming
   `cvm_maxm` when the estimate is larger. The result is not a bound: with
