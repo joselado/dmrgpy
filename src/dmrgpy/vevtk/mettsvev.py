@@ -195,15 +195,69 @@ def _traceless_pieces(G, dims):
     return out
 
 
+_MAX_MIXED = 12 # largest number of factors with a trace and a traceless part
+
+
+def _product_pieces(c, mats):
+    """[(T, c_T, [B_k])]: the traceless split of one product term c prod_k
+    A_k, with A_k = a_k Id + B_k and B_k traceless, so the piece on the
+    positions T is c prod_{k not in T} a_k prod_{k in T} B_k. Sparse: a
+    factor that is traceless or a multiple of Id gives one choice, so
+    only the factors with both parts branch. None above _MAX_MIXED such
+    factors."""
+    from itertools import product
+    opts = []
+    for A in mats:
+        a = np.trace(A)/len(A)
+        B = A - a*np.eye(len(A))
+        o = []
+        if abs(a) > _MATRIX_TOL*np.linalg.norm(A): o.append((False, a))
+        if np.linalg.norm(B) > _MATRIX_TOL*np.linalg.norm(A): o.append((True, B))
+        opts.append(o)
+    if sum(len(o) == 2 for o in opts) > _MAX_MIXED: return None
+    out = []
+    for choice in product(*opts):
+        T = tuple(j for j, (keep, x) in enumerate(choice) if keep)
+        if not T: continue # a constant
+        cT = c
+        for keep, x in choice:
+            if not keep: cT = cT*x
+        out.append((T, cT, [x for keep, x in choice if keep]))
+    return out
+
+
 def _split_by_support(groups):
-    """(pieces, large): H as {sites: X}, its pieces traceless on each
-    site of their support summed over every term (_traceless_pieces), and
-    the groups on a support larger than _DENSE_SUPPORT, kept as terms"""
-    pieces, large = {}, {}
+    """(pieces, large, exact): H as {sites: X}, its pieces traceless on
+    each site of their support summed over every term (_traceless_pieces),
+    and the pieces on a support larger than _DENSE_SUPPORT, kept as
+    products {sites: [(c, [B_k])]}. A group on a large support is split
+    term by term (_product_pieces), which needs no dense support: its
+    pieces on a small support are summed with the others, and a large
+    support that gets one product only is exact, since the elements of a
+    product are the products of the elements of its factors and pieces on
+    different supports are independent. exact is False when a large
+    support gets two products or more, which can cancel, or a term has
+    too many factors with both parts (then it is kept whole)."""
+    pieces, large, exact = {}, {}, True
+    def add(key, X):
+        pieces[key] = pieces.get(key, 0.) + X
     for sites, terms in groups.items():
         dims = [len(A) for A in terms[0][1]]
         if np.prod(dims) > _DENSE_SUPPORT:
-            large[sites] = terms
+            for c, mats in terms:
+                split = _product_pieces(c, mats)
+                if split is None:
+                    large.setdefault(sites, []).append((c, mats))
+                    exact = False
+                    continue
+                for T, cT, Bs in split:
+                    key = tuple(sites[j] for j in T)
+                    if np.prod([len(B) for B in Bs]) > _DENSE_SUPPORT:
+                        large.setdefault(key, []).append((cT, Bs))
+                        continue
+                    X = np.ones((1, 1), dtype=complex)
+                    for B in Bs: X = np.kron(X, B)
+                    add(key, cT*X)
             continue
         G = 0.
         for c, mats in terms:
@@ -211,12 +265,12 @@ def _split_by_support(groups):
             for A in mats: T = np.kron(T, A)
             G = G + c*T
         for T, X in _traceless_pieces(G, dims).items():
-            key = tuple(sites[j] for j in T)
-            pieces[key] = pieces.get(key, 0.) + X
-    return pieces, large
+            add(tuple(sites[j] for j in T), X)
+    if any(len(t) > 1 for t in large.values()): exact = False
+    return pieces, large, exact
 
 
-def _shift_gcd(pieces, large, labels):
+def _shift_gcd(pieces, large, exact, labels):
     """(m, exact): m is the gcd of every change of the label sum
     sum_k n_k that H makes. m = 0 means H conserves the label sum, m >= 2
     that it conserves exp(2 pi i sum_k n_k/m), and m = 1 that it
@@ -224,11 +278,12 @@ def _shift_gcd(pieces, large, labels):
     _split_by_support, summed over every term, so that changes which
     cancel between terms (S+^3 written with Sx and Sy, or a term that is
     the identity on one of its sites) are not counted; that split is
-    unique, so the answer is exact. A group on a support larger than
-    _DENSE_SUPPORT is read term by term instead, which can only add
-    changes, so m may then come out a divisor of the true one, never a
-    wrong multiple, and exact is False. Either way a Z_m refusal is
-    backed by a symmetry H has."""
+    unique, so the answer is exact. A piece on a support larger than
+    _DENSE_SUPPORT is read as its products, one by one: exactly when the
+    support has one product (exact from _split_by_support), and else
+    adding changes only, so m may then come out a divisor of the true
+    one, never a wrong multiple, and exact is False. Either way a Z_m
+    refusal is backed by a symmetry H has."""
     from math import gcd
     m = 0
     for sites, terms in large.items():
@@ -253,7 +308,7 @@ def _shift_gcd(pieces, large, labels):
             L = np.add.outer(L, labels[k][1]).ravel()
         a, b = np.nonzero(np.abs(V.conj().T @ X @ V) > 1e-10*scale)
         for d in np.unique(np.abs(L[a] - L[b])): m = gcd(m, int(d))
-    return m, not large
+    return m, exact
 
 
 def _primes_up_to(n):
@@ -354,7 +409,8 @@ def _classes(q):
     return out
 
 
-def _check_weighted(caller, label, mats, classes, split, bosons):
+def _check_weighted(caller, label, mats, classes, split, bosons,
+                    states=False):
     """Refuse a collapse frozen in a symmetry prod_k u_k with u_k a
     function of the class of q_k on site k, with a weight of its own on
     each site. Such a U is a character of the label lattice: with one
@@ -393,7 +449,7 @@ def _check_weighted(caller, label, mats, classes, split, bosons):
                 if s != t: L.add(move(k, s, t))
     if L.full(): return # the default basis stops here, H is not read
     if split() is None: return # a name the tables do not know
-    pieces, large = split()
+    pieces, large = split()[:2]
     for sites, terms in large.items(): # term by term: adds moves only
         for c0, mats_t in terms:
             pairs = [block_pairs(k, A, 1e-10*np.linalg.norm(A))
@@ -434,7 +490,9 @@ def _check_weighted(caller, label, mats, classes, split, bosons):
     two = all(len(w) == 2 for w in where.values())
     if two:
         a2 = {k: w[1] for k, w in where.items()}
-        n = "n_k = 0, 1 the lower and upper eigenvalue of %s on site k" % \
+        n = ("n_k = 0, 1 the collapse state of site k, the eigenvectors "
+             "of %s in order of eigenvalue" if states else
+             "n_k = 0, 1 the lower and upper eigenvalue of %s on site k") % \
             label
         if m == 0:
             sym = "the charge sum_k a_k n_k with %s and a = %s" % (n, a2)
@@ -445,8 +503,10 @@ def _check_weighted(caller, label, mats, classes, split, bosons):
             sym = "the Z%d symmetry exp(2 pi i sum_k a_k n_k/%d) with %s " \
                   "and a = %s," % (m, m, n, a2)
     else:
-        n = "n_k = 0, 1, ... the distinct eigenvalues of %s on site k " \
-            "from the lowest" % label
+        n = ("n_k = 0, 1, ... the collapse state of site k, the "
+             "eigenvectors of %s in order of eigenvalue" if states else
+             "n_k = 0, 1, ... the distinct eigenvalues of %s on site k "
+             "from the lowest") % label
         if m == 0:
             sym = "the charge sum_k a_k(n_k) with %s and a = %s" % (n, where)
         else:
@@ -461,6 +521,169 @@ def _check_weighted(caller, label, mats, classes, split, bosons):
             "with it on each site, so the samples never leave the sector of "
             "the first one and the average is not thermal. %s"
             % (caller, sym, hint))
+
+
+def _collapse_classes(mats):
+    """[(V_k, c_k)]: the states the collapse samples on each site and
+    their class. The collapse in a name projects onto the eigenvectors
+    np.linalg.eigh gives for it, one by one also inside a degenerate
+    eigenvalue, as the "python" sampler does. Two such vectors of
+    different names with a nonzero overlap can follow each other, so the
+    classes are the connected sets of the overlap graph of all names,
+    which span orthogonal subspaces that every name keeps. V_k are the
+    vectors of the first name, which span every class. The default basis
+    has one class per site; a single name or names that commute on a site
+    have one class per vector there."""
+    names = list(mats)
+    out = []
+    for k in range(len(mats[names[0]])):
+        Vs = [np.linalg.eigh(mats[nm][k].T)[1] for nm in names]
+        d = len(Vs[0])
+        parent = list(range(d*len(Vs)))
+        def find(x):
+            while parent[x] != x: x = parent[x]
+            return x
+        for i in range(len(Vs)):
+            for j in range(i+1, len(Vs)):
+                a, b = np.nonzero(np.abs(Vs[i].conj().T @ Vs[j]) > 1e-8)
+                for x, y in zip(a, b): parent[find(i*d + x)] = find(j*d + y)
+        roots, c = {}, []
+        for x in range(d): c.append(roots.setdefault(find(x), len(roots)))
+        out.append((Vs[0], np.array(c, dtype=int)))
+    return out
+
+
+_MAX_CONTEXT = 1024 # largest support and number of neighbour states read
+
+
+def _embed(X, U, Ubar, dims):
+    """X on the sites U as an operator on the sites Ubar (both sorted)"""
+    rest = [k for k in Ubar if k not in U]
+    order = list(U) + rest
+    Y = np.kron(X, np.eye(int(np.prod([dims[k] for k in rest]))))
+    d = [dims[k] for k in order]
+    perm = [order.index(k) for k in Ubar]
+    Y = Y.reshape(d + d).transpose(perm + [len(d) + p for p in perm])
+    n = int(np.prod(d))
+    return Y.reshape(n, n)
+
+
+def _check_connected(caller, label, classes, split, bosons):
+    """Refuse a collapse basis whose classes (_collapse_classes) H moves
+    only under a condition the guard cannot lift. With more than one
+    class on a site, only H moves the samples between classes, and a
+    kinetic constraint (P_dn Sx P_dn of the PXP chain) splits the product
+    states into fragments that the Markov chain never leaves, with no
+    symmetry of the form prod_k u_k for _check_weighted to find: on 6
+    spins ("Sz",) gave <H> = -0.305, -1.956, -1.903 by seed for an exact
+    -1.6748 (2026-12-06, third hunt). The test is a sufficient condition
+    for connected product states, by a closure over free sites: a site is
+    free when, for every class of its neighbours that are not free, the
+    moves of H that change it, together with free sites only, connect all
+    its classes. A move with the changed sites D is the sum of every piece
+    of H that changes exactly D, read on the union of their supports, so a
+    cancellation between pieces (P_dn Sx P_dn = Sx/4 - ...) is seen. A
+    site with one class is free, a free site can be set to any class with
+    the rest kept, and when every site is free every product state reaches
+    every other one. A move that a piece on a support above _DENSE_SUPPORT
+    also makes, or that needs more than _MAX_CONTEXT states, is not used.
+    So a refusal here is not backed by a symmetry: the chain may be
+    connected through moves the closure does not use, and the default
+    basis, which has one class per site, never comes here."""
+    ncls = [int(c.max()) + 1 for V, c in classes]
+    if all(n == 1 for n in ncls): return
+    got = split()
+    if got is None: return # a name the tables do not know
+    pieces, large = got[:2]
+    dims = {k: len(c) for k, (V, c) in enumerate(classes)}
+    def rotation(U):
+        V = np.ones((1, 1))
+        for k in U: V = np.kron(V, classes[k][0])
+        return V
+    def class_of(U, idx): # class of each site of U at the flat indices idx
+        sub = np.unravel_index(idx, [dims[k] for k in U])
+        return np.stack([classes[k][1][s] for k, s in zip(U, sub)], axis=1)
+    scale = max([np.linalg.norm(X) for X in pieces.values()] + [1e-300])
+    tol = 1e-10*scale
+    supports = {} # D -> the supports of the pieces that change exactly D
+    for U, X in pieces.items():
+        V = rotation(U)
+        a, b = np.nonzero(np.abs(V.conj().T @ X @ V) > tol)
+        if len(a) == 0: continue
+        diff = class_of(U, a) != class_of(U, b)
+        for row in np.unique(diff, axis=0):
+            D = tuple(k for k, x in zip(U, row) if x)
+            if D: supports.setdefault(D, set()).add(U)
+    def touched_by_large(D): # a large product also changes exactly D
+        for T, prods in large.items():
+            if not set(D) <= set(T): continue
+            for c0, Bs in prods:
+                ok = True
+                for k, B in zip(T, Bs):
+                    V, c = classes[k]
+                    a, b = np.nonzero(np.abs(V.conj().T @ B @ V) >
+                                      1e-10*np.linalg.norm(B))
+                    if k in D: ok = ok and bool(np.any(c[a] != c[b]))
+                    else: ok = ok and bool(np.any(c[a] == c[b]))
+                if ok: return True
+        return False
+    table = {} # D -> (context sites, their classes, before, after)
+    for D, Us in supports.items():
+        Ubar = sorted(set().union(*Us))
+        if np.prod([dims[k] for k in Ubar]) > _MAX_CONTEXT: continue
+        if touched_by_large(D): continue
+        Y = sum(_embed(pieces[U], U, Ubar, dims) for U in Us)
+        V = rotation(Ubar)
+        a, b = np.nonzero(np.abs(V.conj().T @ Y @ V) > tol)
+        ca, cb = class_of(Ubar, a), class_of(Ubar, b)
+        inD = np.array([k in D for k in Ubar])
+        keep = np.all((ca != cb) == inD, axis=1)
+        ctx = [k for k in Ubar if k not in D]
+        table[D] = (ctx, ca[keep][:, ~inD], ca[keep][:, inD], cb[keep][:, inD],
+                    [k for k in Ubar if k in D])
+    free = [n == 1 for n in ncls]
+    def connected(n, E):
+        parent = list(range(n))
+        def find(x):
+            while parent[x] != x: x = parent[x]
+            return x
+        for s, t in E: parent[find(s)] = find(t)
+        return len(set(find(x) for x in range(n))) == 1
+    changed = True
+    while changed and not all(free):
+        changed = False
+        for k in range(len(ncls)):
+            if free[k]: continue
+            E = set()
+            for D, (ctx, cc, pre, post, Ds) in table.items():
+                if k not in D or not all(free[j] for j in D if j != k):
+                    continue
+                j = Ds.index(k)
+                nf = [i for i, s in enumerate(ctx) if not free[s]]
+                sizes = [ncls[ctx[i]] for i in nf]
+                if np.prod(sizes) > _MAX_CONTEXT: continue
+                groups = {}
+                for row, p, q in zip(cc, pre[:, j], post[:, j]):
+                    key = tuple(row[nf])
+                    groups.setdefault(key, set()).add((int(p), int(q)))
+                if len(groups) < int(np.prod(sizes)): continue
+                E |= set.intersection(*groups.values())
+            if connected(ncls[k], E):
+                free[k] = changed = True
+    if all(free): return
+    stuck = [k for k in range(len(ncls)) if not free[k]]
+    hint = ("A boson site has no Hermitian operator that changes the boson "
+            "number, so use mode=\"ED\"." if all(bosons[k] for k in stuck)
+            else
+            "Add a basis operator that does not commute with %s (e.g. "
+            "basis_ops=(\"Sz\",\"Sx\") on spins), or use mode=\"ED\"." % label)
+    raise ValueError("%s: H moves the collapse states of the sites %s only "
+            "when other sites are in particular states (a kinetic "
+            "constraint, as P Sx P), and the basis operators do not move "
+            "them, so the guard cannot show that the samples reach every "
+            "product state of the basis. A fragmented H keeps them in the "
+            "fragment of the first sample, with an error bar that does not "
+            "show it. %s" % (caller, stuck, hint))
 
 
 def _check_basis(MB, basis_ops, caller="metts_vev"):
@@ -661,6 +884,14 @@ def _check_basis(MB, basis_ops, caller="metts_vev"):
         if q is None or _is_scalar(q): continue
         _check_weighted(caller, name or label[len("the charge "):], mats,
                         _classes(q), get_split, nb)
+    # the same on the states the collapse samples, one class per vector
+    # inside a degenerate eigenvalue (Proj0 of a clock site collapses on
+    # the number states, which keeps sum_k N_k mod Z), and then the moves
+    # of H that depend on other sites (a kinetic constraint)
+    label = ", ".join(basis_ops)
+    classes = _collapse_classes(mats)
+    _check_weighted(caller, label, mats, classes, get_split, nb, states=True)
+    _check_connected(caller, label, classes, get_split, nb)
 
 
 def _refuse_charge(caller, label):
