@@ -1,5 +1,5 @@
 [    0.9s] args ['4', '3', '4,8,12,16']
-[    0.9s] dmrgpy from /u/40/ladovj1/data/Documents/programs/dmrgpy/.claude/worktrees/agent-a0307b6ddd6c61ecf/src/dmrgpy/__init__.py
+[    0.9s] dmrgpy from <home>/...
 [    1.7s] ED ground state: residual |H g - E g| = 5.1e-15, gap to the next level of the sector 2.841e-01
 [    1.8s] ns=10 sector dim 5988 nnz 56688  levels [-4.2413515408 -3.9572411067 -3.7416021419 -3.7331477856]  gs bonds [4, 16, 37, 23, 23, 23, 37, 16, 4] (discarded 9.7e-15)
 [    1.8s] channel e: target sector dim 4500 nnz 41096, ||B gs||^2 = 0.10858785399, MPS against sparse 5.8e-08, chi(B gs) = 37

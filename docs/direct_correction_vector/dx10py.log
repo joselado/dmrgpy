@@ -1,7 +1,7 @@
-/tmp/claude-3291340/-u-40-ladovj1-data-Documents-programs-dmrgpy/d4d43595-89b7-4fcc-bce9-fa01be758a86/scratchpad/build/direct/run/dx.py:9: UserWarning: ITensor v3 (dmrgpy's default C++ DMRG backend) is not compiled, so chains default to itensor_version="python", the pure-Python DMRG backend. That is a real MPS solver and needs no compiler, but it is substantially slower than compiled ITensor; to build the C++ backend, run `python install.py --itensor-version=3` from a clone of the dmrgpy repository. Passing itensor_version=3 explicitly on this machine falls back to exact diagonalization instead, which does not scale past small systems.
+<scratch>/dx.py:9: UserWarning: ITensor v3 (dmrgpy's default C++ DMRG backend) is not compiled, so chains default to itensor_version="python", the pure-Python DMRG backend. That is a real MPS solver and needs no compiler, but it is substantially slower than compiled ITensor; to build the C++ backend, run `python install.py --itensor-version=3` from a clone of the dmrgpy repository. Passing itensor_version=3 explicitly on this machine falls back to exact diagonalization instead, which does not scale past small systems.
   from dmrgpy import ysr, mode
 [    0.8s] args ['4', 'python', '4,8,12,16']
-[    0.8s] dmrgpy from /u/40/ladovj1/data/Documents/programs/dmrgpy/.claude/worktrees/agent-a0307b6ddd6c61ecf/src/dmrgpy/__init__.py
+[    0.8s] dmrgpy from <home>/...
 [    1.8s] ED ground state: residual |H g - E g| = 5.1e-15, gap to the next level of the sector 2.841e-01
 [    1.8s] ns=10 sector dim 5988 nnz 56688  levels [-4.2413515408 -3.9572411067 -3.7416021419 -3.7331477856]  gs bonds [4, 16, 37, 23, 23, 23, 37, 16, 4] (discarded 9.7e-15)
 [    1.9s] channel e: target sector dim 4500 nnz 41096, ||B gs||^2 = 0.10858785399, MPS against sparse 5.8e-08, chi(B gs) = 37

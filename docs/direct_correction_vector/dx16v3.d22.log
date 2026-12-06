@@ -1,5 +1,5 @@
 [    0.5s] args ['7', '3', '64', '--omegas', '0.3', '--noed']
-[    0.5s] dmrgpy from /l/ladovj1/mpssum/direct/tree/src/dmrgpy/__init__.py
+[    0.5s] dmrgpy from <d22>/mpssum/direct/tree/src/dmrgpy/__init__.py
 [   20.9s] library ground state on 3: E0 -5.4343864774, 20s
 [ 1094.4s] ROW {"kind": "dx", "ns": 16, "backend": "3", "chi": 64, "omega": 0.3, "ed": null, "A": 0.08399321575719054, "t": 1073.4461569786072, "weights": [0.08302181348155156, 0.0839800925694595, 0.08399321575719054], "disc": 0.000688205927181107, "est": 0.0688205927181107, "change": 0.00015624104414547183, "sweeps": 3, "solves": 90, "at_cap": 0, "matvecs": 37127, "conv": false, "warn": ["CVM_explicit: the estimated relative error of the weight from the bond"]}
 [ 1094.4s]   chi= 64 omega=0.3: A=0.0839932158 A/ED-1 +nan | est 6.9e-02 (ratio nan) change 1.6e-04 | sweeps 3, 90 solves (0 at cap), 37127 matvecs, 1073.4s | warnings 1

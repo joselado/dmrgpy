@@ -1,5 +1,5 @@
 [    0.5s] args ['6', 'python', '32,48,64']
-[    0.5s] dmrgpy from /l/ladovj1/mpssum/direct/tree/src/dmrgpy/__init__.py
+[    0.5s] dmrgpy from <d22>/mpssum/direct/tree/src/dmrgpy/__init__.py
 [   12.0s] ED ground state: residual |H g - E g| = 8.5e-15, gap to the next level of the sector 2.327e-01
 [   12.5s] ns=14 sector dim 920232 nnz 12396256  levels [-5.2233336964 -4.9906131594 -4.9777519445 -4.9749621767]  gs bonds [4, 16, 64, 128, 94, 37, 36, 37, 94, 128, 64, 16, 4] (discarded 9.4e-15)
 [   14.4s] channel e: target sector dim 749376 nnz 9924964, ||B gs||^2 = 0.109453980832, MPS against sparse 8.2e-08, chi(B gs) = 128
