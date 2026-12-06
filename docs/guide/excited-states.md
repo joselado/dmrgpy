@@ -95,8 +95,9 @@ number of sites. So the count does not change when $H$ is multiplied by a
 number or shifted by a constant. A level within about $w/2$ of $E_0$
 counts as one, and a level beyond $2w$ as zero. The default `tol=1e-3`
 counts the levels that are degenerate up to a small fraction of the
-local energy, and it stays below the finite-size gaps of a chain of a
-hundred sites. On a finite chain a degeneracy is often split by an amount
+local energy. It stays below the finite-size gap of a critical chain,
+which is of order $1/L$ in units of the local energy, up to a few hundred
+sites. On a finite chain a degeneracy is often split by an amount
 that decays with the length, so choose `tol` relative to that splitting;
 a count far from an integer warns naming `tol`. With DMRG the levels are
 known only up to the square root of their energy variance, and $w$ is at
