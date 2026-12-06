@@ -319,6 +319,23 @@ def _check_basis(MB, basis_ops, caller="metts_vev"):
     mats = {}
     for name in basis_ops:
         m = None if types is None else [_matrix(t, name) for t in types]
+        if m is not None and any(M is None for M in m) and \
+                any(M is not None for M in m):
+            # a name some sites carry and others do not: the collapse
+            # draws an eigenstate of the name on every site, so a site
+            # without it cannot be collapsed and the sample is not a
+            # product state. Every backend refuses it in its sampler
+            # (ValueError on "python", RuntimeError on v3); this refuses
+            # it here, by one type and before any evolution.
+            missing = sorted(set(type(t).__name__ if not isinstance(t, type)
+                                 else t.__name__
+                                 for t, M in zip(types, m) if M is None))
+            sites = [k for k, M in enumerate(m) if M is None]
+            raise ValueError("%s: basis operator %r is not defined on "
+                    "sites %s (site types %s), and the collapse needs an "
+                    "eigenbasis of a basis operator on every site. Every "
+                    "basis operator must exist on every site of the chain."
+                    % (caller, name, sites, ", ".join(missing)))
         if m is None or any(M is None for M in m):
             # not in the tables: the backend's own probe, which raises on
             # a name the backend does not know either
