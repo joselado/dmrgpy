@@ -548,8 +548,8 @@ def gs_energy_nhdmrg(self,**kwargs):
     its **kwargs here for non-Hermitian Hamiltonians, and the previous
     Arnoldi route accepted a different set of solver knobs
     (maxit/delta/nkry_min/... -- see algebra/arnolditk.py's mpsarnoldi),
-    so a strict signature would turn previously-working calls like
-    get_gs_degeneracy(delta=...) into TypeErrors.
+    so a strict signature would turn previously-working calls with those
+    knobs into TypeErrors.
 
     H= is the exception, refused rather than ignored: the result is stored
     as the chain's state, and a pair solved for another operator is not

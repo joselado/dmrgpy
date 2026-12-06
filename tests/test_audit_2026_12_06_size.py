@@ -56,6 +56,67 @@ def _quiet(f):
         return f()
 
 
+# ------------------------------------------------------------ degeneracy
+
+def test_degeneracy_of_a_unique_ground_state_is_one_at_any_scale():
+    """XX chain of 12 sites, unique ground state and a gap of 0.12 to a
+    doublet: the count was 1.2422 at scale 1 and 1.0000 at scale 10."""
+    for scale in (0.1, 1.0, 10.0):
+        sc = _xx(12, "ED", scale)
+        d = _quiet(lambda: sc.get_gs_degeneracy(mode="ED"))
+        assert d == pytest.approx(1.0, abs=1e-6), scale
+
+
+def _ed_degeneracy(build, n):
+    sc = _spin_chain(n, "ED")
+    sc.set_hamiltonian(build(sc, n))
+    return sc.get_gs_degeneracy(mode="ED")
+
+
+def test_degeneracy_counts_the_multiplets_on_ed():
+    """Heisenberg 12 (singlet), XX 16 (unique, gap 0.09), XX 13 (a zero
+    mode, Sz = +-1/2), TFIM at g=0.5
+    on 12 sites (two levels split by 3.7e-4, then a gap of 1.08) and the
+    ferromagnet of 6 sites (7 levels)."""
+    heis = lambda sc, n: sum(sc.Sx[i] * sc.Sx[i + 1] + sc.Sy[i] * sc.Sy[i + 1]
+                             + sc.Sz[i] * sc.Sz[i + 1] for i in range(n - 1))
+    xx = lambda sc, n: sum(sc.Sx[i] * sc.Sx[i + 1] + sc.Sy[i] * sc.Sy[i + 1]
+                           for i in range(n - 1))
+    tfim = lambda sc, n: (-4 * sum(sc.Sx[i] * sc.Sx[i + 1] for i in range(n - 1))
+                          - 2 * 0.5 * sum(sc.Sz))
+    ferro = lambda sc, n: -1.0 * heis(sc, n)
+    assert _ed_degeneracy(heis, 12) == pytest.approx(1.0, abs=1e-6)
+    assert _ed_degeneracy(xx, 16) == pytest.approx(1.0, abs=1e-6)
+    assert _ed_degeneracy(xx, 13) == pytest.approx(2.0, abs=1e-6)  # zero mode
+    assert _ed_degeneracy(tfim, 12) == pytest.approx(2.0, abs=1e-3)
+    assert _ed_degeneracy(ferro, 6) == pytest.approx(7.0, abs=1e-6)
+
+
+@pytest.mark.parametrize("version", MPS_VERSIONS)
+def test_degeneracy_of_the_xx_chain_on_dmrg(version):
+    """16-site XX chain on DMRG: 1, where the absolute window gave 1.97."""
+    sc = _xx(16, version)
+    assert _quiet(sc.get_gs_degeneracy) == pytest.approx(1.0, abs=1e-3)
+
+
+def test_degeneracy_loop_is_bounded_by_nmax():
+    """The 13 levels of the 12-site ferromagnet with nmax=8: the count
+    stops at 8 and warns naming nmax."""
+    sc = _spin_chain(12, "ED")
+    sc.set_hamiltonian(-1.0 * sum(sc.Sx[i] * sc.Sx[i + 1] + sc.Sy[i] * sc.Sy[i + 1]
+                                  + sc.Sz[i] * sc.Sz[i + 1] for i in range(11)))
+    with pytest.warns(RuntimeWarning, match="nmax"):
+        d = sc.get_gs_degeneracy(mode="ED", nmax=8)
+    assert d == pytest.approx(8.0, abs=1e-6)
+    assert sc.get_gs_degeneracy(mode="ED") == pytest.approx(13.0, abs=1e-6)
+
+
+def test_degeneracy_refuses_the_old_absolute_delta():
+    sc = _xx(4, "ED")
+    with pytest.raises(TypeError, match="tol"):
+        sc.get_gs_degeneracy(mode="ED", delta=1e-2)
+
+
 # --------------------------------------------------- magnetization
 
 

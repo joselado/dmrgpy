@@ -80,21 +80,30 @@ phase. Examples are the two ordered states of an Ising chain and the four
 edge states of an open Haldane chain, whose splitting is shown in
 [Low-lying spectrum](#low-lying-spectrum). We count the levels close to $E_0$,
 
-$$g\approx\sum_i\exp\!\left[-\left(\frac{(E_i-E_0)^2}{\delta}\right)^2\right],$$
+$$g=\sum_i\exp\!\left[-\left(\frac{E_i-E_0}{w}\right)^4\right],$$
 
-adding excited states $E_i$ until the count stops growing:
+adding excited states $E_i$ until a level is clearly outside the window:
 
 ```python
 g = sc.get_gs_degeneracy()             # close to an integer
-g = sc.get_gs_degeneracy(delta=1e-4)   # a stricter window
+g = sc.get_gs_degeneracy(tol=1e-5)     # a stricter window
 ```
 
-A level counts when $|E_i-E_0|$ is smaller than about $\sqrt{\delta}$,
-which is 0.1 at the default `delta=1e-2`. A result that is not close to
-an integer means that a level sits at the edge of the window. On a finite
-chain a degeneracy is often split by an amount that decays with the
-length, so choose `delta` relative to that splitting. `mode="ED"` uses
-exact diagonalization. For a non-Hermitian $H$ the count is over the real
+The width is $w=\mathrm{tol}\cdot s$, with $s$ the energy scale of $H$
+per site, the sum of the magnitudes of its coefficients divided by the
+number of sites. So the count does not change when $H$ is multiplied by a
+number or shifted by a constant. A level within about $w/2$ of $E_0$
+counts as one, and a level beyond $2w$ as zero. The default `tol=1e-3`
+counts the levels that are degenerate up to a small fraction of the
+local energy, and it stays below the finite-size gaps of a chain of a
+hundred sites. On a finite chain a degeneracy is often split by an amount
+that decays with the length, so choose `tol` relative to that splitting;
+a count far from an integer warns naming `tol`. With DMRG the levels are
+known only up to the square root of their energy variance, and $w$ is at
+least that, with a warning naming `maxm` and `nsweeps` when it is the
+wider one. At most `nmax=32` levels are searched, and a ground level with
+more members warns naming `nmax`. `mode="ED"` uses exact
+diagonalization. For a non-Hermitian $H$ the count is over the real
 parts, so a complex-conjugate pair counts twice; `dmode="complex"` counts
 the levels at the complex value of $E_0$ instead.
 

@@ -23,7 +23,7 @@ def get_spectrum(c, eta=1.0):
             h = h + t[i, j]*fc.Cdag[i]*fc.C[j]
     fc.set_hamiltonian(h)
     (es, wfs) = fc.get_excited_states(mode="ED", n=10)
-    return es - es[0], fc.get_gs_degeneracy(mode="ED", delta=0.1)
+    return es - es[0], fc.get_gs_degeneracy(mode="ED", tol=0.1)
 
 cs = np.linspace(0.0, 1.0, 20) # strength of the closing bond
 xs, ys = [], []

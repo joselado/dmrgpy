@@ -390,7 +390,7 @@ def stored_answer_holds(self,kwargs):
       sweep from the state; any other keyword goes to the solver, which
       reads it (gs_energy_nhdmrg()'s H=, tol=, ...), refuses it, or, on the
       non-Hermitian route, ignores it after solving again, as it does on a
-      chain that is not current (so get_gs_degeneracy(delta=...) on a
+      chain that is not current (so a keyword such as delta= on a
       current non-Hermitian chain re-solves; answering it from the stored
       state also answered gs_energy(H=H2) with the stored energy of H).
       reconverge=False and maxdepth= stay here rather than going on: the

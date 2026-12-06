@@ -52,6 +52,7 @@ def get_excited_states_dmrg(self,n=2,noise=0.0,scale=10.0):
         fluctuations = [abs(_vev.energy_variance(self,self.hamiltonian,
                 wf=w)) for w in wfs]
         _warn_unconverged_excited_states(energies,fluctuations)
+        self.excited_variances = np.abs(np.array(fluctuations))
         return energies,wfs
     wf0 = self.get_gs()
     self._session.set_sweep_params(self.maxm,self.nsweeps,self.cutoff,self.noise)
@@ -62,6 +63,8 @@ def get_excited_states_dmrg(self,n=2,noise=0.0,scale=10.0):
     wfs = [mps.MPS(MBO=self,cpp_handle=h).copy() for h in handles]
     fluctuations = _session_variances(self,fluctuations,wfs)
     _warn_unconverged_excited_states(energies,fluctuations)
+    # the exact variance of every state, read by degeneracy._level_accuracy
+    self.excited_variances = np.abs(np.array(fluctuations))
     return np.array(energies),wfs
 
 
@@ -115,6 +118,8 @@ def get_excited_states_sa(self,n=2,nguard=0):
     send_hamiltonian(self) # H on the session, without solving a ground state
     energies,fluctuations,handles = self._session.excited_states_sa(n,nguard)
     _warn_unconverged_excited_states(energies,fluctuations)
+    # the variance of every state, read by degeneracy._level_accuracy
+    self.excited_variances = np.abs(np.array(fluctuations))
     wfs = [mps.MPS(MBO=self,cpp_handle=h).copy() for h in handles]
     return np.array(energies),wfs
 

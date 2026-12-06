@@ -221,7 +221,7 @@ def test_nh_gs_degeneracy_is_shift_invariant(version):
     """get_gs_degeneracy() of a non-Hermitian H on DMRG counts the levels
     of smallest real part, the same for H and H + c and the same as
     mode="ED" (the ground level of this 4-site chain is a conjugate pair,
-    2.0102 with the default delta). It searched the levels nearest
+    2.0102 with the absolute window of before 2026-12-06, 2 now). It searched the levels nearest
     1.2*e0, and returned 1.01 for H + 3 and the degeneracy of a
     mid-spectrum level for H + 10."""
     ref = _nonreciprocal_offset(4, None, 0.).get_gs_degeneracy(mode="ED")
