@@ -36,7 +36,10 @@ def evolution_ABC(self,h,A=None,B=None,C=None,wf=None,nt=100,dt=0.01):
     else: # use the wavefunction provided
         if isinstance(wf,State): wf = wf.v # get the vector
     wfA = Aop@wf # apply operator
-    wfC = Cop@wf # apply operator
+    # C is A in evolve_and_measure (both the identity) and in evolution_ABA,
+    # and then the two states are one: it is evolved once, not twice
+    same = C is A
+    wfC = wfA if same else Cop@wf # apply operator
     cs = [] # empty list
     for it in range(nt): # loop
         # Measure *before* evolving, so cs[k] is the t=k*dt value and lines
@@ -52,7 +55,8 @@ def evolution_ABC(self,h,A=None,B=None,C=None,wf=None,nt=100,dt=0.01):
         # -Hop: evolve() applies e^{+iht}, so this is e^{-iHt}, forward in
         # time (see the docstring)
         wfA = evolve(wfA,-Hop,t=dt,dt=dt) # evolve wavefunction
-        wfC = evolve(wfC,-Hop,t=dt,dt=dt) # evolve wavefunction
+        if same: wfC = wfA
+        else: wfC = evolve(wfC,-Hop,t=dt,dt=dt) # evolve wavefunction
     cs = np.array(cs) # to array
     return ts,cs # return
 
