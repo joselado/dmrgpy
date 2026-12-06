@@ -80,3 +80,41 @@ imaginary part of a complex value written into a real array. A sector
 solve stays complex (its start, `sector.sector_mps`, has complex
 coefficients). `pyitensor.chain.REAL_ARITHMETIC = False` turns it off
 (`tests/test_python_real_arithmetic.py`).
+
+## The DMRG sweep
+
+Four things make a `"python"` ground-state sweep about 1.3x to 1.6x faster
+since 2026-12-06, and each has a limit that is easy to cross.
+
+- The Davidson basis lives in two row stores of `niter` rows, written with
+  `backend.setrow`, and the Rayleigh matrix grows by one column per step
+  (`_davidson_ground_state`). Allocate the stores with `zeros_for`, so that
+  a real solve stays real.
+- `dmrg()` hands the right environments of its backward half-sweep to the
+  next sweep in a dict it owns. Never key such a store by `id()`, since a
+  freed tensor's id is reused, and do not pass the dict where H changes
+  between sweeps (`dmrg_generalized`).
+- The DMRG local solves take the matvec plan in which the vector is never
+  transposed (`kernels._plan_vector_in_place`, `two_site_heff(...,
+  in_place=True)`). Time evolution keeps the old plan on purpose: the stiff
+  Lindbladian of `test_lindblad.py` cancels to 1e-8 of its terms near the
+  steady state, a perturbation of 1e-11 of the matvec output moved its
+  occupations by 7e-4 to 1e-2 against ED, and the new sums moved them by
+  3e-3. Do NOT turn it on for TDVP without fixing that sensitivity first.
+- The DMRG split takes the thin SVD with no Gram attempt
+  (`_DMRG_SPLIT_GRAM`), since at a cutoff of 1e-12 the Gram route gave up on
+  most bulk bonds anyway. Do NOT replace it by the density-matrix split
+  (eigh of the Gram matrix on the orthonormal side, no SVD): it was 16%
+  faster, but it rotates the kept vectors of small singular value s by about
+  eps (s_max/s)^2, and the real-gauge residual of an NRG head
+  (`test_nrgmps.py`) went from 8.8e-12 to 1.7e-10.
+
+Aligning every bond basis of a sector solve with the charges of its block
+(rotate the kept basis to diagonalize the block charge after each split)
+was implemented and measured, and it does not speed up the sweeps: on the
+100-site Heisenberg chain at Sz=0 and maxm 64, the sweep at which the
+energy is within 1e-8 of its last value was 5, 6, 8, 5, 8 and more than 9
+for start draws 2 to 6 and 1 without it, and 5, 6, 7, 6, 7 and more than 9
+with it. The 2x of the first prototype came from the start draw: it ran
+the aligned solve on the second draw of `sector_mps`, which converges fast
+either way.
