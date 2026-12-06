@@ -3356,7 +3356,12 @@ starts from another state and moves by its solver noise.
   state connected; before, ("Sz",) on the 6-site PXP chain at T=0.5 gave
   <H> = -0.305, -1.956, -1.903 by seed on `"python"` and 0.600, -0.795,
   -1.884 on v3 for an exact -1.6748. A basis connected only through
-  conditional moves runs and warns. The projector names of a Z3 or Z4
+  conditional moves raises too, naming a basis that mixes the sites and
+  `mode="ED"`; it ran with a warning before, and the East chain with
+  ("Sz",) at T=0.5 kept <Sz_4> = -0.5 at stderr 0 over 60 samples for an
+  exact -0.131. The guard now refuses 3.1% of the connected spin cases of
+  its fuzz (0.8% before), and more on boson and clock sites with diagonal
+  names only. The projector names of a Z3 or Z4
   clock chain raise (they gave <Prod Tau + h.c.> = 2 or -1 at stderr 0 for
   0.2910). No accepted number changes; a term on a large support no longer
   sends the guard to the random witness (0.08 s against 15.7 s at 20
@@ -3368,3 +3373,10 @@ starts from another state and moves by its solver noise.
   On v3 XXZ in a field on 12 sites, penalty states that mixed two levels
   are now flagged at H scaled by 1e-3 and 1, where the old floor missed
   them. No variance value moves.
+- The boson sites define the quadratures `X` = A + Adag and
+  `P` = i(Adag - A) on v3, `"python"`, `julia_live` and ED (`bc.X`, `bc.P`).
+  METTS with `basis_ops=("N","X")` runs on a boson chain with a pair term,
+  which was refused for every basis: on the 3-site Bose-Hubbard chain with
+  0.4(AA + Adag Adag) at T=0.5 it gives <H> between -3.771 and -3.749 over
+  three seeds on `"python"` and v3, at error 0.010, for an exact -3.7575.
+  No existing number moves.
