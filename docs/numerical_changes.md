@@ -3139,3 +3139,18 @@ starts from another state and moves by its solver noise.
   returned [0.1032, 0.1040] at delta=0, `"python"` an OverflowError),
   `cvm_maxm` or `inverse_nsweeps` below 1 (zeros returned as converged),
   an unknown `cvm_solver`.
+
+## The 2026-12-06 ED construction speedups
+
+- Every entry of an assembled ED operator (`multioperator.MO2matrix`) is
+  the same number as before. On spin-1 and mixed-spin chains the entries
+  are stored in another order, since the old route took it from a sparse
+  product that reversed each row, so H@v moves by rounding there, at most
+  1.3e-15. ED energies stay inside their run-to-run noise of 1e-15 to
+  1e-14 (ARPACK starts from a random vector). On every other chain the
+  matrix is stored exactly as before, and the spin and fermion operators
+  of the ED chains are identical array for array.
+- `get_kpm_emax` on ED asks for the top level only. emax moves by solver
+  noise, about 1e-12 at 16 sites, the number of polynomials does not
+  change (204, 240, 276 at 12, 14, 16 sites), and the KPM curve moves by
+  at most 7e-14 for a peak of 0.30, its own run-to-run spread.
