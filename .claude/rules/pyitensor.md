@@ -126,7 +126,7 @@ either way.
 Since 2026-12-06 `Chain.gs_energy` in a conserved sector runs the two-site
 sweep of `pyitensor/qndmrg.py` on charge blocks, as v3 does with QN
 indices, and hands back the graded dense MPS of `grading.py`. It is about
-8 times faster than the dense route at 60 sites and on par with v3, and it
+13 times faster than the dense route at 60 sites and faster than v3, and it
 needs no charge penalty, since a block tensor has nowhere to store an
 amplitude outside the sector. Three things in it are load-bearing:
 

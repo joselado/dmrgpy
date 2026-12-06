@@ -4129,10 +4129,16 @@ no definite charge and a start that cannot be graded fall back to the dense
 route without a warning, and `qndmrg.ENABLED = False` sends every sector
 ground state there. Excited states, the generalized solve, the band edges
 and the non-Hermitian solves of a sector are still dense with the penalty.
-On one core, Heisenberg at $S^z=0$ with 10 sweeps: 2.3 s at 40 sites and
-`maxm=100` (dense 17.6 s, v3 2.8 s), 5.6 s at 60 sites and `maxm=200`
-(dense 46.5 s, v3 5.8 s); `tests/test_sector_block_dmrg.py` pins it
-against sector ED, the dense route and v3.
+On one core with 10 sweeps, Heisenberg at $S^z=0$: 1.6 s at 40 sites and
+`maxm=100` (dense 17.6 s, v3 2.7 s), 3.5 s at 60 sites and `maxm=200`
+(dense 46.5 s, v3 5.7 s), 7.4 s at 100 sites and `maxm=128` (v3 10.3 s);
+the native Hubbard chain at 24 sites, $N_f=24$, $S^z=0$, `maxm=128`: 3.7 s
+(dense 194 s, v3 17.2 s). `tests/test_sector_block_dmrg.py` pins it
+against sector ED, the dense route and v3. One consequence for TASK: the
+block state keeps the sector exactly, without the zero-weight bond
+directions of the dense solve, and on the promoted spin-1 parity state at
+`cutoff=0` (`tests/test_ysr_parity.py`) its spectrum is 1.4e-5 off ED
+against 2e-8 for the dense route.
 
 Two smaller differences from `mpscpp3`. `tevol_method="TEBD"` *works*
 here, where v3 refuses it: v3's gate assembly sums bond gates before their
