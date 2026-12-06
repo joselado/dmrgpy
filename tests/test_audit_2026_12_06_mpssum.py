@@ -75,11 +75,16 @@ def test_fallback_truncates_nothing(iv, seed):
     assert info["fallback"] == "exact sum"
     assert info["truncation_error"] == 0.
     assert info["relative_error"] > mpssum.TOL
-    assert abs(v - ref)/ref < 1e-9
+    # The bound is the construction of b, not the fallback: b = a + eps(c1+c2)
+    # is formed by a summed and canonicalized MPS, whose rounding the 1/eps
+    # of x amplifies, 6e-12 to 8e-11 with the OpenBLAS build of d22 and
+    # 1e-9 to 3e-9 with the MKL build of the workstation on v3. The old
+    # fallback was 3e-2 to 2e-1 off, so 1e-7 still separates them.
+    assert abs(v - ref)/ref < 1e-7
     with pytest.warns(RuntimeWarning, match="nothing truncated"):
         e, info = x.expectation(h, info=True)
     assert info["fallback"] == "exact sum"
-    assert abs(e - num/ref) < 1e-9
+    assert abs(e - num/ref) < 1e-7
     y = x.contract(method="exact")
     assert _bond(sc, y) <= sc.maxm
 
