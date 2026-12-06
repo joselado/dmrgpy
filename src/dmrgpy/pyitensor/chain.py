@@ -2657,22 +2657,27 @@ class Chain:
         # 1.6*delta instead.
         from ..algebra.kpm import polynomials_for_broadening
         n = polynomials_for_broadening(1.0/scale,delta,n_scale=kpm_n_scale)
+        # A pair of equal operators (an autocorrelator) is built and applied
+        # once: the second build and apply gave the same arrays bit for bit,
+        # and the check of the accelerated recursion then needs no MPS sum.
+        same_ops = KPM_FAST and _same_terms(terms_i, terms_j)
         m1 = self._mpo(terms_i)
-        m2 = self._mpo(terms_j)
+        m2 = m1 if same_ops else self._mpo(terms_j)
         wf = self.wf0
         # float64 when H, both operators and the state are real, as in
         # gs_energy; the moments come back as Python complex either way
         real = False
         if REAL_ARITHMETIC and not self.sector:
             with _bk.real_arithmetic():
-                parts = [_real_mpo(scaled_H), _real_mpo(m1), _real_mpo(m2),
+                rm1 = _real_mpo(m1)
+                parts = [_real_mpo(scaled_H), rm1, rm1 if same_ops else _real_mpo(m2),
                          real_copy(self.wf0)]
             if all(p is not None for p in parts):
                 scaled_H, m1, m2, wf = parts
                 real = True
         with _bk.real_arithmetic(real):
             psi1 = self._apply_mpo_with(m1, wf, kpm_cutoff, kpmmaxm)
-            psi2 = self._apply_mpo_with(m2, wf, kpm_cutoff, kpmmaxm)
+            psi2 = psi1 if same_ops else self._apply_mpo_with(m2, wf, kpm_cutoff, kpmmaxm)
             moments = self._kpm_moments(scaled_H, psi1, psi2, n, kpmmaxm,
                                         kpm_cutoff, kpm_accelerate)
         return moments, emin, emax, scale, n
@@ -3259,9 +3264,19 @@ class Chain:
         check_kpm_moment(mu, bound)
 
     def _kpm_moments(self, m, vi, vj, n, kpmmaxm, kpmcutoff, accelerate):
-        if accelerate and self._same_mps(vi, vj, self.maxm, self.cutoff):
+        if accelerate and (vi is vj or self._same_mps(vi, vj, self.maxm, self.cutoff)):
             return self._kpm_moments_accelerated(m, vi, n, kpmmaxm, kpmcutoff)
         return self._kpm_moments_full(m, vi, vj, n, kpmmaxm, kpmcutoff)
+
+
+def _same_terms(terms_i, terms_j):
+    """Whether two term lists (MultiOperator.to_terms()) are literally the
+    same list, coefficient for coefficient. Anything that does not compare
+    cleanly counts as different, which only costs the second build."""
+    try:
+        return bool(terms_i == terms_j)
+    except (TypeError, ValueError):
+        return False
 
 
 def _is_left_zero_mode(G, d, rtol=1e-10):

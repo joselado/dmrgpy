@@ -151,3 +151,28 @@ def test_unknown_kernel_names_raise(monkeypatch):
     monkeypatch.setattr(ma, "SUM_DENSITYMATRIX_KERNEL", "fused")
     with pytest.raises(ValueError):
         ma._sum_densitymatrix([x, x], maxdim=4)
+
+
+def test_autocorrelator_applies_its_operator_once(monkeypatch):
+    """An equal pair is built and applied once and needs no MPS sum to be
+    recognized as equal; a cross pair still takes the check. The moments
+    are those of the old path (test_kpm_moments_equal_the_old_path)."""
+    calls = []
+    orig = pch.Chain._same_mps
+
+    def spy(self, *args, **kwargs):
+        calls.append(1)
+        return orig(self, *args, **kwargs)
+    monkeypatch.setattr(pch.Chain, "_same_mps", spy)
+    sc = spinchain.Spin_Chain(["S=1/2"] * 5, itensor_version="python")
+    h = 0
+    for i in range(4):
+        h = h + sc.Sx[i] * sc.Sx[i + 1] + sc.Sy[i] * sc.Sy[i + 1] + sc.Sz[i] * sc.Sz[i + 1]
+    sc.set_hamiltonian(h)
+    es = np.linspace(-1, 4, 30)
+    sc.get_dynamical_correlator(mode="DMRG", submode="KPM", name=(sc.Sz[2], sc.Sz[2]),
+                                es=es, delta=0.2)
+    assert calls == []
+    sc.get_dynamical_correlator(mode="DMRG", submode="KPM", name=(sc.Sz[1], sc.Sz[2]),
+                                es=es, delta=0.2)
+    assert calls == [1]
