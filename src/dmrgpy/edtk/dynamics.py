@@ -19,6 +19,13 @@ def get_dynamical_correlator(self,name=None,submode="KPM",
     if name is None:
         raise ValueError("get_dynamical_correlator: name (the two-operator "
                           "tuple) must be given")
+    # the broadening of every ED submode, also at T>0, before any
+    # diagonalization: delta<=0 returned a curve on KPM, ED, EX, INV, CVM
+    # and ROOTN and divided by zero on TD (2026-12-06 hole hunt, left
+    # open). The DMRG submodes check it in dynamics.py.
+    if "delta" in kwargs:
+        from ..cvm import check_delta
+        check_delta(kwargs["delta"])
 
     # `name` arrives already normalized to a MultiOperator pair by
     # Many_Body_Chain.get_dynamical_correlator (an EDchain has no

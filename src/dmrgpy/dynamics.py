@@ -196,6 +196,11 @@ def get_dynamical_correlator(self,submode="KPM",**kwargs):
             +"; expected one of "+", ".join(SUBMODES))
     if self.itensor_version not in (2,3,"python","julia_live"):
         raise ValueError("get_dynamical_correlator: unknown itensor_version %r" % self.itensor_version)
+    # The broadening of every submode, checked once here and before any
+    # solve. delta<=0 has no meaning on any of them: TD divided by it, and
+    # EX, ROOTN and TDZ returned a curve for it (2026-12-06 hole hunt,
+    # left open). The ED submodes check it in edtk/dynamics.py.
+    if "delta" in kwargs: cvm.check_delta(kwargs["delta"])
     # the chain's current ground state, on the Python side and on the
     # session alike, and the Hamiltonian on the session: free on a
     # solved chain, the hand-off of a state set_gs()/set_initial_wf()
