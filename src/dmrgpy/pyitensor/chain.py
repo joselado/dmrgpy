@@ -858,9 +858,9 @@ class Chain:
         # A real H solved from a real start runs in float64 (REAL_ARITHMETIC,
         # backend.real_arithmetic): a fresh start is drawn real, a warm one
         # is taken when its imaginary parts are exactly zero, and the state
-        # is made complex again afterwards for the rest of the engine. In a
-        # sector the start is complex (sector.sector_mps), so it stays
-        # complex.
+        # is made complex again afterwards for the rest of the engine. The
+        # dense route of a sector starts complex (sector.sector_mps), so it
+        # stays complex; the block route below makes the same choice itself.
         # In a sector the block-sparse sweep (qndmrg.py) solves exactly in
         # the sector, with no penalty; it returns None for a case it does
         # not serve, and the dense route below runs.

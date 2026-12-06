@@ -381,7 +381,8 @@ def _block_split(mats, cutoff, maxdim):
     owner = np.concatenate([np.full(len(b[4]), k)
                             for k, b in enumerate(blocks)]) if blocks else []
     order = np.argsort(-svals, kind="stable")
-    keep_n, truncerr = _truncate(svals[order], cutoff,
+    s_sorted = svals[order]
+    keep_n, truncerr = _truncate(s_sorted, cutoff,
                                  maxdim if maxdim else None, 1)
     keep_n = min(keep_n, len(svals))
     counts = np.bincount(np.asarray(owner)[order[:keep_n]],
@@ -576,6 +577,10 @@ class _Sweeper:
             else:
                 parts.append(xp.zeros(r*c, dtype=st.dtype))
         x0 = xp.concatenate(parts)
+        if not float(bk.to_host(xp.linalg.norm(x0))) > 0:
+            # a start of the dtype of the state, not the complex one
+            # _davidson_ground_state would draw
+            x0 = xp.asarray(rng.standard_normal(dim), dtype=st.dtype)
         if noise > 0:
             r = rng.standard_normal(dim)
             if np.issubdtype(np.dtype(st.dtype), np.complexfloating):
@@ -821,8 +826,9 @@ def sector_gs(chain, sweeps, fresh, record):
     """The block route of Chain.gs_energy in a sector: solves on the
     chain's state (a fresh in-sector start when fresh), sets chain.wf0 to
     the graded dense result and returns the energy of the last local solve,
-    or returns None, touching nothing, when the route does not serve the
-    case (the dense route then runs).
+    or returns None when the route does not serve the case (the dense
+    route then runs, with chain.wf0 and the count of sector draws as they
+    were).
 
     A real H from a real state runs in float64, as the dense route does
     outside a sector (chain.REAL_ARITHMETIC, which also turns it off here):
@@ -832,13 +838,14 @@ def sector_gs(chain, sweeps, fresh, record):
     from . import chain as _chainmod
     from . import sector as _sectortk
     from .mpsalgebra import real_copy
-    if not _served(chain):
+    if not _served(chain) or sweeps.nsweep < 1:
         return None
     H = block_operator(chain)
     if H is None:
         return None
     g = chain._grading()
     real = bool(H.real and _chainmod.REAL_ARITHMETIC)
+    draws = chain._sector_draws
     if fresh:
         # Chain._default_mps, with the coefficients real for a real H
         chain._sector_draws += 1
@@ -855,14 +862,18 @@ def sector_gs(chain, sweeps, fresh, record):
         real = wr is not None
         wf = wr if real else wf
     with bk.real_arithmetic(real):
-        if not g.grade(wf):
-            return None
         try:
+            if not g.grade(wf):
+                raise NotBlockable("a start outside the sector")
             st, phys = from_dense(wf, g, complex)
+            if real:
+                st = _real_blocks(st) or st
+            energy = dmrg_blocks(st, H, sweeps, noisy_start=fresh,
+                                 record=record)
         except NotBlockable:
+            chain._sector_draws = draws
+            if record is not None:
+                del record[:]
             return None
-        if real:
-            st = _real_blocks(st) or st
-        energy = dmrg_blocks(st, H, sweeps, noisy_start=fresh, record=record)
     chain.wf0 = to_dense(st, phys, g)
     return energy
