@@ -79,7 +79,7 @@ class Bosonic_Chain(Many_Body_Chain):
         return Many_Body_Chain.initialize(self,**kwargs)
     def get_density(self,**kwargs):
         """Return the average boson occupation in each site"""
-        out = correlator.sweep_vevs(self,self.N[:self.ns],**kwargs) # "python"
+        out = correlator.sweep_vevs(self,self.N[:self.ns],**kwargs) # "python" and v3
         if out is None:
             out = [self.vev(self.N[i],**kwargs) for i in range(self.ns)]
         return np.array(out).real
@@ -87,7 +87,7 @@ class Bosonic_Chain(Many_Body_Chain):
         """Return the occupation-number fluctuations <N^2>-<N>^2 in each site"""
         d = self.get_density(**kwargs) # get the density
         d2 = correlator.sweep_vevs(self,[self.N[i]*self.N[i]
-                for i in range(self.ns)],**kwargs) # one sweep on "python"
+                for i in range(self.ns)],**kwargs) # one sweep on "python" and v3
         if d2 is None:
             d2 = np.array([self.vev(self.N[i]*self.N[i],**kwargs) for i in range(self.ns)])
         return d2.real-d**2

@@ -125,7 +125,7 @@ class Spin_Chain(KondoSpectrumMixin,ESRSpectrumMixin,Many_Body_Chain):
         MAGNETIZATION.OUT"""
         n = self.ns
         m = correlator.sweep_vevs(self,self.Sx[:n]+self.Sy[:n]+self.Sz[:n],
-                **kwargs) # one sweep on "python", None elsewhere
+                **kwargs) # one sweep on "python" and v3, None elsewhere
         if m is not None:
             mx,my,mz = list(m[:n]),list(m[n:2*n]),list(m[2*n:])
         else:

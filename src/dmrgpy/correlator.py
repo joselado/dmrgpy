@@ -2,21 +2,25 @@ from . import operatornames
 import numpy as np
 
 
-# On itensor_version="python" the profiles and the two-point loops below
-# go through one sweep of the state (pyitensor/chain.py's sweep_measure,
-# the algorithm of ITensorMPS.jl's expect and correlation_matrix) instead
-# of one MPO and one contraction of the whole chain per vev. Set to False
-# to take the per-term vev on every backend: that is the reference the
-# sweep is checked against (tests/test_pyitensor_expect_sweep.py).
+# On itensor_version="python" and 3 the profiles and the two-point loops
+# below go through one sweep of the state (pyitensor/chain.py's
+# sweep_measure, the algorithm of ITensorMPS.jl's expect and
+# correlation_matrix, and its NumPy port over the v3 site arrays in
+# v3sweep.py) instead of one MPO and one contraction of the whole chain
+# per vev. Set to False to take the per-term vev on every backend: that is
+# the reference the sweep is checked against
+# (tests/test_pyitensor_expect_sweep.py, tests/test_v3_sweep_vevs.py).
 ONE_SWEEP = True
 
 
 def _route(self, kwargs):
     """(session, state) for the one-sweep route, or None when the per-term
     vev answers: another backend, mode="ED" (asked or forced), a chain too
-    short for DMRG, or a keyword other than mode= and wf= (npow=, T=, or
-    one vev() refuses)."""
-    if not ONE_SWEEP or getattr(self, "itensor_version", None) != "python":
+    short for DMRG, a keyword other than mode= and wf= (npow=, T=, or one
+    vev() refuses), or on v3 a site type the sweep does not serve
+    (v3sweep.SERVED_CODES)."""
+    version = getattr(self, "itensor_version", None)
+    if not ONE_SWEEP or version not in ("python", 3):
         return None
     if set(kwargs) - {"mode", "wf"}:
         return None
@@ -24,7 +28,11 @@ def _route(self, kwargs):
         return None  # get_mode() falls back to ED, and prints it
     if self.get_mode(mode=kwargs.get("mode", "DMRG")) != "DMRG":
         return None
-    session = getattr(self, "_session", None)
+    if version == 3:
+        from . import v3sweep
+        session = v3sweep.adapter(self)
+    else:
+        session = getattr(self, "_session", None)
     if not hasattr(session, "sweep_measure"):
         return None
     wf = kwargs.get("wf")
@@ -63,12 +71,13 @@ def _pieces(op):
 
 def sweep_vevs(self, ops, **kwargs):
     """<op> for every operator of `ops`, normalized as vev() normalizes,
-    from one sweep of the state on itensor_version="python". None when
+    from one sweep of the state on itensor_version="python" and 3. None when
     the per-term vev has to answer: see _route, plus an operator with a
     term on three sites or more, a fermion-odd one-site term or pair (its
     string runs to the end of the chain), and, in a conserved sector, a
     term that does not conserve the sector on its own (vev() then raises,
-    or answers a sum such as Sx Sx + Sy Sy that conserves it as a sum)."""
+    or answers a sum such as Sx Sx + Sy Sy that conserves it as a sum),
+    and on v3 a name the pyitensor site type does not define."""
     ops = list(ops)
     if not ops:
         return None
@@ -82,11 +91,14 @@ def sweep_vevs(self, ops, **kwargs):
     from .pyitensor.sites.base import is_fermionic
     def odd(names):
         return sum(1 for x in names if is_fermionic(x)) % 2 == 1
+    serves = getattr(session, "serves", None)
     ones, twos = {}, {}
     for pieces in split:
         for c, groups in pieces:
             factors = [(x, s+1) for s, names in groups for x in names]
             if not session.conserves_sector(factors):
+                return None
+            if serves is not None and not serves(factors):
                 return None
             if len(groups) == 1:
                 (s, p), = groups
@@ -126,8 +138,14 @@ def _ladder_ss(self, pairs):
     """S_i.S_j as Sz Sz + (S+ S- + S- S+)/2 for every pair, the form whose
     every term conserves Sz, so that the sweep also serves an Sz sector.
     None unless Sx, Sy and Sz are the sites' own one-site operators and
-    every site of the session defines S+ and S-."""
-    sites = getattr(getattr(self, "_session", None), "sites", None)
+    every site of the session (the dense pyitensor sites of the v3
+    adapter) defines S+ and S-."""
+    if getattr(self, "itensor_version", None) == 3:
+        from . import v3sweep
+        session = v3sweep.adapter(self)
+    else:
+        session = getattr(self, "_session", None)
+    sites = getattr(session, "sites", None)
     if sites is None:
         return None
     for k in range(self.ns):
@@ -161,7 +179,7 @@ def get_correlator(self,pairs=[[]],name="SS",**kwargs):
           return opi[i]*opj[j]
     ops = [getop(i,j) for (i,j) in pairs]
     ladder = None
-    if name=="SS" and ONE_SWEEP and getattr(self,"itensor_version",None)=="python":
+    if name=="SS" and ONE_SWEEP and getattr(self,"itensor_version",None) in ("python",3):
         ladder = _ladder_ss(self,pairs)
     out = sweep_vevs(self,ops if ladder is None else ladder,**kwargs)
     if out is not None: return out

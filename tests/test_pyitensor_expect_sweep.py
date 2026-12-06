@@ -10,7 +10,8 @@ from functools import lru_cache
 import numpy as np
 import pytest
 
-from dmrgpy import bosonchain, correlator, fermionchain, kondocloud, spinchain
+from dmrgpy import (bosonchain, correlator, cppext, fermionchain, kondocloud,
+                    spinchain)
 
 TOL = 1e-12
 
@@ -35,12 +36,12 @@ def _solve(chain, h, sector=None):
 
 
 @lru_cache(maxsize=None)
-def spins(kind="half"):
+def spins(kind="half", version="python"):
     """A complex state: XXZ with a Dzyaloshinskii-Moriya term, and fields
     that break Sz conservation unless a sector is asked for."""
     labels = {"half": ["S=1/2"]*8, "mixed": ["S=1/2", "S=1"]*3,
               "sector": ["S=1/2"]*8}[kind]
-    sc = spinchain.Spin_Chain(labels, itensor_version="python", maxm=40,
+    sc = spinchain.Spin_Chain(labels, itensor_version=version, maxm=40,
                               nsweeps=8)
     n = sc.ns
     h = 0
@@ -56,10 +57,10 @@ def spins(kind="half"):
 
 
 @lru_cache(maxsize=None)
-def spinless(kind="plain"):
+def spinless(kind="plain", version="python"):
     """Spinless fermions with a complex hopping. "parity" adds a pairing
     term, so the state is not one of definite particle number."""
-    fc = fermionchain.Fermionic_Chain(8, itensor_version="python", maxm=40,
+    fc = fermionchain.Fermionic_Chain(8, itensor_version=version, maxm=40,
                                       nsweeps=8)
     n = fc.ns
     h = 0
@@ -73,8 +74,8 @@ def spinless(kind="plain"):
 
 
 @lru_cache(maxsize=None)
-def interleaved():
-    fc = fermionchain.Spinful_Fermionic_Chain(4, itensor_version="python",
+def interleaved(version="python"):
+    fc = fermionchain.Spinful_Fermionic_Chain(4, itensor_version=version,
                                               maxm=40, nsweeps=8)
     h = 0
     for i in range(3):
@@ -87,8 +88,8 @@ def interleaved():
 
 
 @lru_cache(maxsize=None)
-def native():
-    fc = fermionchain.Spinful_Fermionic_Chain_Native(4, itensor_version="python",
+def native(version="python"):
+    fc = fermionchain.Spinful_Fermionic_Chain_Native(4, itensor_version=version,
                                                      maxm=40, nsweeps=8)
     h = 0
     for i in range(3):
@@ -101,8 +102,8 @@ def native():
 
 
 @lru_cache(maxsize=None)
-def bosons():
-    bc = bosonchain.Bosonic_Chain(6, maxnb=[3]*6, itensor_version="python",
+def bosons(version="python"):
+    bc = bosonchain.Bosonic_Chain(6, maxnb=[3]*6, itensor_version=version,
                                   maxm=40, nsweeps=8)
     n = bc.ns
     h = 0
@@ -115,12 +116,12 @@ def bosons():
 
 
 CHAINS = {
-    "spins": lambda: spins("half"),
-    "mixed-spins": lambda: spins("mixed"),
-    "spin-sector": lambda: spins("sector"),
-    "spinless": lambda: spinless("plain"),
-    "spinless-parity": lambda: spinless("parity"),
-    "spinless-sector": lambda: spinless("sector"),
+    "spins": lambda v="python": spins("half", v),
+    "mixed-spins": lambda v="python": spins("mixed", v),
+    "spin-sector": lambda v="python": spins("sector", v),
+    "spinless": lambda v="python": spinless("plain", v),
+    "spinless-parity": lambda v="python": spinless("parity", v),
+    "spinless-sector": lambda v="python": spinless("sector", v),
     "interleaved": interleaved,
     "native": native,
     "bosons": bosons,
@@ -284,16 +285,23 @@ def test_sweep_runs_on_jax():
 
 # -- the callers, against their old per-term loops ------------------------
 
+# The callers on itensor_version=3 take the NumPy sweep of v3sweep.py,
+# checked here against the old per-term v3 route on the same state.
+VERSIONS = pytest.mark.parametrize("version", [
+    "python", pytest.param(3, marks=pytest.mark.skipif(
+        not cppext.available(3), reason="v3 extension not compiled"))])
+
 def _same(new, old):
     new, old = np.asarray(new), np.asarray(old)
     assert new.shape == old.shape
     assert np.max(np.abs(new - old)) < TOL
 
 
+@VERSIONS
 @pytest.mark.parametrize("case", ["spins", "mixed-spins"])
-def test_get_magnetization(case, tmp_path, monkeypatch):
+def test_get_magnetization(case, version, tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)  # it writes MAGNETIZATION.OUT
-    chain = CHAINS[case]()
+    chain = CHAINS[case](version)
     new = chain.get_magnetization()
     with per_term():
         old = chain.get_magnetization()
@@ -308,6 +316,7 @@ def test_get_magnetization(case, tmp_path, monkeypatch):
 PAIRS = [(0, 3), (3, 0), (2, 2), (1, 5), (5, 1), (6, 7)]
 
 
+@VERSIONS
 @pytest.mark.parametrize("case,name", [
     ("spins", "SS"), ("spins", "ZZ"), ("spins", "XY"), ("spins", "+-"),
     ("spins", "++"), ("spins", "XX"), ("mixed-spins", "SS"),
@@ -316,8 +325,8 @@ PAIRS = [(0, 3), (3, 0), (2, 2), (1, 5), (5, 1), (6, 7)]
     ("spinless", "density"), ("spinless-parity", "cc"),
     ("spinless-sector", "cdc"), ("interleaved", "cdc"),
 ])
-def test_get_correlator(case, name):
-    chain = CHAINS[case]()
+def test_get_correlator(case, name, version):
+    chain = CHAINS[case](version)
     pairs = [p for p in PAIRS if max(p) < chain.ns]
     new = correlator.get_correlator(chain, pairs=pairs, name=name)
     with per_term():
@@ -325,12 +334,13 @@ def test_get_correlator(case, name):
     _same(new, old)
 
 
+@VERSIONS
 @pytest.mark.parametrize("case", ["spins", "spin-sector", "spinless",
                                   "spinless-sector"])
-def test_chain_get_correlator(case):
+def test_chain_get_correlator(case, version):
     """Many_Body_Chain.get_correlator (Sz Sz on a spin chain, Cdag C on a
     spinless one) takes the sweep too."""
-    chain = CHAINS[case]()
+    chain = CHAINS[case](version)
     if type(chain) not in (spinchain.Spin_Chain, fermionchain.Fermionic_Chain):
         pytest.skip("get_correlator covers these two classes only")
     pairs = [p for p in PAIRS if max(p) < chain.ns]
@@ -340,10 +350,11 @@ def test_chain_get_correlator(case):
     _same(new, old)
 
 
+@VERSIONS
 @pytest.mark.parametrize("case", ["spinless", "spinless-sector",
                                   "spinless-parity", "interleaved", "bosons"])
-def test_density_loops(case):
-    chain = CHAINS[case]()
+def test_density_loops(case, version):
+    chain = CHAINS[case](version)
     calls = [chain.get_density, chain.get_density_fluctuation]
     if case == "interleaved":
         calls += [chain.get_density_spinless,
@@ -356,8 +367,9 @@ def test_density_loops(case):
         _same(new, old)
 
 
-def test_ed_and_other_keywords_keep_the_old_path():
-    chain = CHAINS["spinless"]()
+@VERSIONS
+def test_ed_and_other_keywords_keep_the_old_path(version):
+    chain = CHAINS["spinless"](version)
     _same(chain.get_density(mode="ED"),
           [chain.vev(chain.N[i], mode="ED").real for i in range(chain.ns)])
     assert correlator.sweep_vevs(chain, chain.N, mode="ED") is None
@@ -365,15 +377,16 @@ def test_ed_and_other_keywords_keep_the_old_path():
     assert correlator.sweep_vevs(chain, chain.N) is not None
 
 
+@VERSIONS
 @pytest.mark.parametrize("chain_kind,connected,half", [
     ("native", False, False), ("native", True, False),
     ("native", False, True), ("interleaved", True, False),
     ("interleaved", False, False),
 ])
-def test_get_kondo_cloud(chain_kind, connected, half):
+def test_get_kondo_cloud(chain_kind, connected, half, version):
     fc = kondocloud.anderson_lead(6, ed=-0.5, U=1.0, Gamma=0.5,
                                   chain=chain_kind, half_filling=half,
-                                  itensor_version="python")
+                                  itensor_version=version)
     fc.maxm = 40
     fc.nsweeps = 8
     fc.cutoff = 1e-12
