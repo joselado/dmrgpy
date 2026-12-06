@@ -1426,14 +1426,15 @@ class Chain:
                     maxdim=(maxdim if maxdim > 0 else None),
                     bond_maxdim=self.maxm)
 
-    def _tdvp_onesite_step(self, psi, H, dt, hermitian=None):
+    def _tdvp_onesite_step(self, psi, H, dt, hermitian=None, env_cache=None):
         """One one-site TDVP step (mutating psi, as _tdvp_step_fn does)
         with `backend.set_pad_bonds` suspended -- the per-step half of
         quench_tdvp_gse()/evolve_and_measure_tdvp_gse()'s exemption from
         padding, see `_strip_bond_padding` for the other half."""
         with _bk.pad_bonds_suspended():
             return _tdvp_step_fn(psi, H, dt, cutoff=self.cutoff, maxdim=self.maxm,
-                    niter=50, num_center=1, hermitian=hermitian)
+                    niter=50, num_center=1, hermitian=hermitian,
+                    env_cache=env_cache)
 
     def evolve_taylor_step(self, H, wf, z):
         """Applies one Taylor-expanded exp(z*H) step (_evoloperator()
@@ -1567,6 +1568,7 @@ class Chain:
         psi2 = self._apply_mpo(A2, self.wf0)
         norm0 = np.sqrt(inner(psi1, psi1))
         herm = mpo_is_hermitian(Hshift)  # once, not per step; see tdvp_step
+        envs = {}  # the environments one step hands the next, see tdvp_step
         correlator = []
         for _ in range(nt):
             # Measure before evolving, so correlator[k] is C(k*dt),
@@ -1574,7 +1576,7 @@ class Chain:
             # pairs it with -- see evolution_dmrg_DC()'s own comment there.
             correlator.append(inner(psi2, psi1))
             psi1 = _tdvp_step_fn(psi1, Hshift, dt, cutoff=self.cutoff, maxdim=self.maxm, niter=50,
-                                 hermitian=herm)
+                                 hermitian=herm, env_cache=envs)
             psi1.normalize()
             psi1 = psi1 * norm0
         return correlator, psi1
@@ -1604,6 +1606,7 @@ class Chain:
         psi = wf.copy()
         norm0 = np.sqrt(abs(inner(psi, psi)))
         herm = mpo_is_hermitian(H)  # once, not per step; see tdvp_step
+        envs = {}  # the environments one step hands the next, see tdvp_step
         correlator = []
         for _ in range(nt):
             # Measure before evolving, so correlator[k] is C(k*dt),
@@ -1611,7 +1614,7 @@ class Chain:
             # pairs it with -- see evolution_dmrg_DC()'s own comment there.
             correlator.append(inner(psi, A, psi))
             psi = _tdvp_step_fn(psi, H, dt, cutoff=self.cutoff, maxdim=self.maxm, niter=50,
-                                hermitian=herm)
+                                hermitian=herm, env_cache=envs)
             psi = _renormalized(psi, norm0)
         return correlator, psi
 
@@ -1643,6 +1646,7 @@ class Chain:
         psi1 = _strip_bond_padding(psi1)
         norm0 = np.sqrt(inner(psi1, psi1))
         herm = mpo_is_hermitian(Hshift)  # once, not per step; see tdvp_step
+        envs = {}  # the environments one step hands the next, see tdvp_step
         correlator = []
         for it in range(nt):
             # Measure before evolving, so correlator[k] is C(k*dt),
@@ -1651,7 +1655,8 @@ class Chain:
             correlator.append(inner(psi2, psi1))
             if it < gse_sweeps:
                 psi1 = self.global_subspace_expand(Hshift, psi1, krylov_order, gse_cutoff)
-            psi1 = self._tdvp_onesite_step(psi1, Hshift, dt, hermitian=herm)
+            psi1 = self._tdvp_onesite_step(psi1, Hshift, dt, hermitian=herm,
+                                           env_cache=envs)
             psi1.normalize()
             psi1 = psi1 * norm0
         return correlator, psi1
@@ -1668,6 +1673,7 @@ class Chain:
         psi = _strip_bond_padding(wf.copy())
         norm0 = np.sqrt(abs(inner(psi, psi)))
         herm = mpo_is_hermitian(H)  # once, not per step; see tdvp_step
+        envs = {}  # the environments one step hands the next, see tdvp_step
         correlator = []
         for it in range(nt):
             # Measure before evolving, so correlator[k] is C(k*dt),
@@ -1676,7 +1682,8 @@ class Chain:
             correlator.append(inner(psi, A, psi))
             if it < gse_sweeps:
                 psi = self.global_subspace_expand(H, psi, krylov_order, gse_cutoff)
-            psi = self._tdvp_onesite_step(psi, H, dt, hermitian=herm)
+            psi = self._tdvp_onesite_step(psi, H, dt, hermitian=herm,
+                                          env_cache=envs)
             # One-site TDVP does not truncate, so this is a roundoff-level
             # correction here; kept for the symmetry with
             # evolve_and_measure_tdvp() and with v3's copy of this loop.

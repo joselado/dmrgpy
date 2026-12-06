@@ -288,7 +288,17 @@ def _host_reorthogonalize(Q, w):
 def _krylov_run_host(matvec, basis, coeff, m, n, tol, errgoal):
     """The per-iteration host Lanczos loop of _lanczos_expm_multiply.
     Returns (Q, alphas, betas, k, converged, c): the k basis vectors kept,
-    the projected coefficients, and the stopping verdict."""
+    the projected coefficients, and the stopping verdict.
+
+    With NumPy arrays and HOST_IN_PLACE on, the three-term residual, the
+    reorthogonalization and the normalization write into the matvec's
+    own output and into the next row of the basis, instead of making a
+    new vector at each operation. The operations and their order are
+    those of the expressions they replace, so the numbers are the same
+    bit for bit (tests/test_tdvp_reuse.py)."""
+    if HOST_IN_PLACE and basis.in_place_ok():
+        return _krylov_run_host_in_place(matvec, basis, coeff, m, n, tol,
+                                         errgoal)
     _xp = bk.xp()
     alphas = []
     betas = []
@@ -313,6 +323,50 @@ def _krylov_run_host(matvec, basis, coeff, m, n, tol, errgoal):
         if converged is not None:
             return Qk, alphas, betas, k, converged, c
         basis.append(w / beta)
+
+    raise AssertionError("unreachable: the k == m verdict always returns")
+
+
+# Whether the host Lanczos loop of the Krylov exponential works in place
+# (_krylov_run_host_in_place). The same numbers either way; False is the
+# reference the regression test compares against.
+HOST_IN_PLACE = True
+
+
+def _krylov_run_host_in_place(matvec, basis, coeff, m, n, tol, errgoal):
+    """_krylov_run_host on NumPy arrays, with no new vector per operation:
+    w -= alpha q, w -= beta q_prev, w -= Q (Q^dagger w), and w / beta
+    written straight into the next row of the basis. Each line computes
+    the same temporaries in the same order as the expression it replaces,
+    so the result is identical. The matvec output is copied first when it
+    cannot be written or may alias the basis, which a user matvec such as
+    `lambda x: x` would."""
+    buf = basis._buf
+    alphas = []
+    betas = []
+    for it in range(m):
+        q = buf[it]
+        w = matvec(q)
+        if (not isinstance(w, np.ndarray) or not w.flags.writeable
+                or w.dtype != buf.dtype or np.may_share_memory(w, buf)):
+            w = np.array(w, dtype=complex)
+        alpha = float(np.vdot(q, w).real)
+        alphas.append(alpha)
+        w -= alpha * q
+        if it > 0:
+            w -= betas[it - 1] * buf[it - 1]
+        Qk = basis.matrix()  # every basis vector built so far
+        w -= Qk @ (w.conj() @ Qk).conj()
+        beta = float(np.linalg.norm(w))
+        betas.append(beta)
+
+        k = it + 1
+        converged, c = _krylov_verdict(alphas, betas, coeff, k, m, n, tol,
+                                       errgoal)
+        if converged is not None:
+            return Qk, alphas, betas, k, converged, c
+        np.divide(w, beta, out=buf[k])
+        basis._k += 1
 
     raise AssertionError("unreachable: the k == m verdict always returns")
 
@@ -531,6 +585,13 @@ class _KrylovBasis:
     def column(self, i):
         return self._cols[i] if self._on_device else self._buf[i]
 
+    def in_place_ok(self):
+        """Whether the basis is the host row buffer of this class, which
+        _krylov_run_host_in_place writes into. A subclass with another
+        layout (the column reference of test_tdvp_krylov_host_basis.py)
+        keeps the loop that only calls its methods."""
+        return type(self) is _ROW_BASIS and not self._on_device
+
     def matrix(self):
         """The (n, k) basis built so far."""
         if not self._on_device:
@@ -538,6 +599,11 @@ class _KrylovBasis:
         if self._stacked is None:
             self._stacked = bk.xp().column_stack(self._cols)
         return self._stacked
+
+
+# The class itself, kept apart from the module name _KrylovBasis, which a
+# test may point at a subclass of another layout.
+_ROW_BASIS = _KrylovBasis
 
 
 def _eigh_tridiagonal_robust(alphas, betas):
@@ -853,9 +919,15 @@ def _gauge_center(psi, target):
     return psi
 
 
-def _half_sweep_lr(psi, H, tau, cutoff, maxdim, niter, hermitian=True):
+def _half_sweep_lr(psi, H, tau, cutoff, maxdim, niter, hermitian=True,
+                   right_env=None):
+    """Returns the left environments it built, those of the final tensors
+    of sites 1..n-1, which _half_sweep_rl takes as its own (see
+    tdvp_step). `right_env` is the environments of psi as it enters, when
+    the caller has them."""
     n = psi.length()
-    right_env = _all_right_environments(H, psi)  # sites i+1..N, ket = psi BEFORE this half-sweep
+    if right_env is None:
+        right_env = _all_right_environments(H, psi)  # sites i+1..N, ket = psi BEFORE this half-sweep
     left_env = {0: (None, None)}
     for i in range(1, n):
         L, Lbra = left_env[i - 1]
@@ -880,11 +952,16 @@ def _half_sweep_lr(psi, H, tau, cutoff, maxdim, niter, hermitian=True):
             C_evolved = _evolve_one_site(Lnew, Lnewbra, H, psi, i + 1, R2next, R2nextbra, tau, niter, hermitian)
             psi.set_A(i + 1, C_evolved)
     psi.center = n
+    return left_env
 
 
-def _half_sweep_rl(psi, H, tau, cutoff, maxdim, niter, hermitian=True):
+def _half_sweep_rl(psi, H, tau, cutoff, maxdim, niter, hermitian=True,
+                   left_env=None):
+    """Mirror of _half_sweep_lr: returns the right environments of the
+    final tensors of sites 2..n, and takes `left_env` when given."""
     n = psi.length()
-    left_env = _all_left_environments(H, psi)  # sites 1..i-1, ket = psi BEFORE this half-sweep
+    if left_env is None:
+        left_env = _all_left_environments(H, psi)  # sites 1..i-1, ket = psi BEFORE this half-sweep
     right_env = {n + 1: (None, None)}
     for i in range(n - 1, 0, -1):
         L2, L2bra = left_env[i - 1]
@@ -907,9 +984,10 @@ def _half_sweep_rl(psi, H, tau, cutoff, maxdim, niter, hermitian=True):
             C_evolved = _evolve_one_site(L2prev, L2prevbra, H, psi, i, Rnew, Rnewbra, tau, niter, hermitian)
             psi.set_A(i, C_evolved)
     psi.center = 1
+    return right_env
 
 
-def _half_sweep_lr_onesite(psi, H, tau, niter, hermitian=True):
+def _half_sweep_lr_onesite(psi, H, tau, niter, hermitian=True, right_env=None):
     """One-site analogue of _half_sweep_lr() above: at each site i,
     forward-evolve psi.A(i) alone (one_site_heff, not two_site_heff -- no
     truncation, since one-site TDVP must conserve bond dimension exactly),
@@ -921,7 +999,8 @@ def _half_sweep_lr_onesite(psi, H, tau, niter, hermitian=True):
     TDVP/tdvp.h's NumCenter=1 sweep. Pair with global_subspace_expand()
     (gse.py) beforehand -- this alone never grows bond dimension."""
     n = psi.length()
-    right_env = _all_right_environments(H, psi)  # sites i+1..N, BEFORE this half-sweep
+    if right_env is None:
+        right_env = _all_right_environments(H, psi)  # sites i+1..N, BEFORE this half-sweep
     left_env = {0: (None, None)}
     for i in range(1, n + 1):
         L, Lbra = left_env[i - 1]
@@ -951,12 +1030,15 @@ def _half_sweep_lr_onesite(psi, H, tau, niter, hermitian=True):
         C_evolved = _evolve_zero_site(Lnew, Lnewbra, Rn, Rnbra, C, new_link, right_link, tau, niter, hermitian)
         psi.set_A(i + 1, C_evolved * orig_next)
     psi.center = n
+    return left_env
 
 
-def _half_sweep_rl_onesite(psi, H, tau, niter, hermitian=True):
-    """Mirror of _half_sweep_lr_onesite() above, sweeping right to left."""
+def _half_sweep_rl_onesite(psi, H, tau, niter, hermitian=True, left_env=None):
+    """Mirror of _half_sweep_lr_onesite() above, sweeping right to left;
+    the environments go in and out as in _half_sweep_rl."""
     n = psi.length()
-    left_env = _all_left_environments(H, psi)  # sites 1..i-1, BEFORE this half-sweep
+    if left_env is None:
+        left_env = _all_left_environments(H, psi)  # sites 1..i-1, BEFORE this half-sweep
     right_env = {n + 1: (None, None)}
     for i in range(n, 0, -1):
         L2, L2bra = left_env[i - 1]
@@ -981,10 +1063,46 @@ def _half_sweep_rl_onesite(psi, H, tau, niter, hermitian=True):
         C_evolved = _evolve_zero_site(L2, L2bra, Rnew, Rnewbra, C, left_link, new_link, tau, niter, hermitian)
         psi.set_A(i - 1, orig_prev * C_evolved)
     psi.center = 1
+    return right_env
+
+
+# Whether a TDVP step reuses environments it already has: the left ones
+# of its left-to-right half-sweep in the right-to-left one, and, with an
+# `env_cache` from the caller, the right ones of the previous step in the
+# next. The same contractions of the same tensors either way, so the
+# numbers are the same bit for bit; False is the reference the regression
+# test compares against (tests/test_tdvp_reuse.py).
+REUSE_ENVIRONMENTS = True
+
+
+def _stored_right_environments(env_cache, psi, H):
+    """The right environments the previous step left in `env_cache`, when
+    they are still those of psi and H, else None.
+
+    They are the environments of the tensors of sites 2..n as the last
+    right-to-left half-sweep left them, so they hold exactly when every
+    one of those tensors, and every tensor of H, is the same object it
+    was. The cache keeps the objects themselves, so an identity test
+    cannot be fooled by a reused id. The loops of chain.py only rescale
+    site 1 between steps (normalize, _renormalized), which keeps them."""
+    if env_cache is None or not REUSE_ENVIRONMENTS:
+        return None
+    entry = env_cache.get("right")
+    if entry is None:
+        return None
+    H_tensors, psi_tensors, env = entry
+    n = psi.length()
+    if len(psi_tensors) != n or len(H_tensors) != H.length():
+        return None
+    if any(H.A(k) is not H_tensors[k - 1] for k in range(1, H.length() + 1)):
+        return None
+    if any(psi.A(k) is not psi_tensors[k - 1] for k in range(2, n + 1)):
+        return None
+    return env
 
 
 def tdvp_step(psi, H, dt, cutoff, maxdim, niter=50, num_center=2,
-              hermitian=None):
+              hermitian=None, env_cache=None):
     """One real-time step exp(-i*dt*H) via TDVP: a left-to-right half-sweep
     evolving by dt/2, then a right-to-left half-sweep evolving by another
     dt/2 -- mirrors mpscpp3/chain_session.h's tdvp_step(). num_center=2
@@ -1002,7 +1120,14 @@ def tdvp_step(psi, H, dt, cutoff, maxdim, niter=50, num_center=2,
     itself through mpsalgebra.mpo_is_hermitian, once per call. It is a
     property of the operator and never of dt: an imaginary or complex dt
     with a Hermitian H (METTS, TDZ) stays on Lanczos. A caller looping
-    over many steps with one H can decide once and pass the answer."""
+    over many steps with one H can decide once and pass the answer.
+
+    `env_cache` is a dict the caller owns for one trajectory under one H:
+    the step leaves the right environments of its last half-sweep in it,
+    and the next step starts from them when psi's tensors of sites 2..n
+    and H's tensors are still the ones they were built from
+    (_stored_right_environments). Never share one dict between two states
+    evolved in turn; it is only slower then, not wrong."""
     if hermitian is None:
         hermitian = mpo_is_hermitian(H)
     tau = dt / 2.0
@@ -1013,10 +1138,22 @@ def tdvp_step(psi, H, dt, cutoff, maxdim, niter=50, num_center=2,
     # TDVP/tdvp.h's own `if(!isOrtho(psi) || psi.leftLim()!=0)
     # psi.position(1)` guard.
     _gauge_center(psi, 1)
+    right_env = _stored_right_environments(env_cache, psi, H)
     if num_center == 1:
-        _half_sweep_lr_onesite(psi, H, tau, niter, hermitian)
-        _half_sweep_rl_onesite(psi, H, tau, niter, hermitian)
+        left_env = _half_sweep_lr_onesite(psi, H, tau, niter, hermitian,
+                                          right_env=right_env)
+        right_env = _half_sweep_rl_onesite(
+                psi, H, tau, niter, hermitian,
+                left_env=left_env if REUSE_ENVIRONMENTS else None)
     else:
-        _half_sweep_lr(psi, H, tau, cutoff, maxdim, niter, hermitian)
-        _half_sweep_rl(psi, H, tau, cutoff, maxdim, niter, hermitian)
+        left_env = _half_sweep_lr(psi, H, tau, cutoff, maxdim, niter,
+                                  hermitian, right_env=right_env)
+        right_env = _half_sweep_rl(
+                psi, H, tau, cutoff, maxdim, niter, hermitian,
+                left_env=left_env if REUSE_ENVIRONMENTS else None)
+    if env_cache is not None:
+        env_cache["right"] = (
+                tuple(H.A(k) for k in range(1, H.length() + 1)),
+                tuple(psi.A(k) for k in range(1, psi.length() + 1)),
+                right_env)
     return psi
