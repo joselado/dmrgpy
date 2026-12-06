@@ -411,3 +411,30 @@ def test_the_local_solves_stop_on_the_scale_of_h_not_of_the_penalty(monkeypatch)
         out[sector] = (e, np.median(scales))
     assert out[True][0] == pytest.approx(out[False][0], abs=DMRG_TOL)
     assert out[True][1] == pytest.approx(out[False][1], rel=0.5)
+
+
+def test_every_state_of_a_full_sector_after_another_sector():
+    """The 15 states of the 2S^z=2 sector of a 6-site Heisenberg chain,
+    solved after the Sz=0 and 2S^z=-2 sectors on the same chain (the
+    sequence of submode="SECTOR" for S^x). The 13th solve stopped in the
+    2S^z=0 sector (<(Q-q)^2> = 4) and raised, since its start lay almost
+    inside the span of the states already found; it is now retried from
+    new in-sector starts (Chain.excited_states)."""
+    n = 6
+    sc = spinchain.Spin_Chain([2] * n)
+    sc.setup_python()
+    h = 0
+    for i in range(n - 1):
+        h = h + sc.Sx[i]*sc.Sx[i+1] + sc.Sy[i]*sc.Sy[i+1] + sc.Sz[i]*sc.Sz[i+1]
+    sc.set_hamiltonian(h)
+    sc.maxm, sc.nsweeps = 40, 8
+    ed = spinchain.Spin_Chain([2] * n)
+    ed.set_hamiltonian(h)
+    for t in (-2, 2):
+        sc.set_conserved_sector(Sz=0)
+        sc.gs_energy()
+        sc.set_conserved_sector(Sz=t)
+        es, _ = sc.get_excited_states(n=15, purify=False)
+        ed.set_conserved_sector(Sz=t)
+        ref = np.sort(np.real(ed.get_excited(n=15, mode="ED")))
+        assert np.sort(np.real(es)) == pytest.approx(ref, abs=1e-6)

@@ -46,6 +46,9 @@ from .tensor import ITensor, commonIndex, contract_many, dag, delta, noPrime, pr
 from . import backend as _bk
 
 _BUILD_CUTOFF = 1e-14  # mo_terms.h's build_mpo() never exposes a cutoff knob at all
+# Starts an excited-state solve in a sector gets before it raises (see
+# Chain.excited_states).
+_EXCITED_SECTOR_TRIES = 3
 
 # A ground-state solve of a real Hamiltonian from a real start runs in
 # float64 (backend.real_arithmetic): about twice as fast as complex128, with
@@ -988,11 +991,21 @@ class Chain:
                 wfs, Hs, real = [psi_r], Hr, True
         with _bk.real_arithmetic(real):
             for _ in range(1, n):
-                psi1 = self._default_mps(real=real)
-                dmrg_excited(psi1, Hs, wfs, weight, sweeps,
-                              quiet=not self.verbose,
-                              penalty=self._penalty_mpo() if self.sector else None)
-                psi1.normalize()
+                # In a sector a solve can stop in a neighbouring sector (a
+                # 2S^z off by one unit, <(Q-q)^2> = 4) when its start lies
+                # almost inside the span of the states already found, as
+                # for the last states of a sector that is nearly full: the
+                # solve is then retried from new in-sector starts before
+                # _check_in_sector raises.
+                for attempt in range(_EXCITED_SECTOR_TRIES):
+                    psi1 = self._default_mps(real=real)
+                    dmrg_excited(psi1, Hs, wfs, weight, sweeps,
+                                  quiet=not self.verbose,
+                                  penalty=self._penalty_mpo() if self.sector else None)
+                    psi1.normalize()
+                    if (not self.sector or attempt == _EXCITED_SECTOR_TRIES - 1
+                            or self._sector_deviation(psi1) <= 1e-6):
+                        break
                 self._check_in_sector(psi1, "excited_states")
                 wfs.append(psi1)
         if real:
