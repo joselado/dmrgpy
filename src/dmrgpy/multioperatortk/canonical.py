@@ -143,6 +143,42 @@ def parity(name):
 
 
 def _canonical_signature(term):
+    """_canonical_signature_general (below) for every term, with the terms
+    of one and two factors, which is nearly every term of a Hamiltonian,
+    written out: the same signature and the same coefficient, bit for bit
+    (tests/test_python_overhead.py checks one against the other). The
+    proof of a 100-site Hamiltonian with 15000 terms spent 0.2 s here."""
+    n = len(term)
+    if n == 2: # one factor: nothing to reorder, identity or not
+        o = term[1]
+        return ((o[0], o[1]),), term[0]
+    if n != 3:
+        return _canonical_signature_general(term)
+    c = term[0]
+    oa, ob = term[1], term[2]
+    na, sa, nb, sb = oa[0], oa[1], ob[0], ob[1]
+    pa = _PARITY.get(na, None)
+    if pa is None: pa = parity(na)
+    pb = _PARITY.get(nb, None)
+    if pb is None: pb = parity(nb)
+    fa, fb = (na, sa), (nb, sb)
+    if pa is None or pb is None: # not ours to reorder
+        return (fa, fb), c
+    if (pa == 1 or pb == 1) and (na in _LOCAL_LADDER or nb in _LOCAL_LADDER):
+        return (fa, fb), c # sign depends on site order
+    if na == "Id":
+        if nb == "Id": return (fa, fb), c # nothing but identities
+        return (fb,), c
+    if nb == "Id": return (fa,), c
+    if sa > sb:
+        if pa and pb: c = -c
+        return (fb, fa), c
+    if sa == sb and is_diagonal(na) and is_diagonal(nb):
+        return tuple(sorted((fa, fb))), c
+    return (fa, fb), c
+
+
+def _canonical_signature_general(term):
     """Rewrite one term [c,[name,site],...] into (signature,coefficient),
     the signature being a tuple of (name,site) pairs in canonical order.
 
