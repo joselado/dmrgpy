@@ -338,6 +338,18 @@ class EDchain():
                     "instead"%npow)
             from ..vevtk.thermalvev import thermal_vev_ex
             return thermal_vev_ex(self,op,T=T,**kwargs) # return thermal VEV
+    def _check_states_fit(self,name,n,h):
+        """More states than the space of the solve holds (the sector, if
+        one is set) raise ValueError, as on DMRG (excited.py, which counts
+        the full space). The ED answer used to be cut to the dimension
+        with no word (2026-12-06 hole hunt, left open); a caller that
+        grows n until a level closes stops at sector_dimension()."""
+        dim = h.shape[0]
+        if n>dim:
+            raise ValueError("%s: asked for %d states, but the space of "
+                    "this chain (conserved sector %s) has dimension %d"
+                    % (name,n,_sector_label(getattr(self,"conserved_sector",
+                                                    None)),dim))
     def get_excited(self,n=2,purify=True,method="penalty",**solver):
         """The n lowest eigenvalues, one per eigenstate. The keywords are
         those of the DMRG get_excited (excited.py), so one call runs on
@@ -345,12 +357,14 @@ class EDchain():
         unknown keyword raises TypeError (see _check_excited_keywords)."""
         _check_excited_keywords("get_excited",method,solver)
         h = self.get_hamiltonian()
+        self._check_states_fit("get_excited",n,h)
         return algebra.lowest_eigenvalues(h,n=n)
     def get_excited_states(self,n=2,purify=True,method="penalty",**solver):
         """The n lowest eigenvalues and their eigenstates, with the
         keywords of the DMRG get_excited_states, as get_excited above."""
         _check_excited_keywords("get_excited_states",method,solver)
         h = self.get_hamiltonian()
+        self._check_states_fit("get_excited_states",n,h)
         (es,ws) = algebra.lowest_states(h,n=n)
         ws = [State(w,self) for w in ws] # transform to states
         return (es,ws)

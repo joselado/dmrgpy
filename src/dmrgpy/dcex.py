@@ -26,9 +26,14 @@ def get_cached_excited_states(self,n=20,scale=10.0,**kwargs):
     the chain holds, reprojected onto the basis, with a span check
     (_reference_coefficients) for when it does not."""
     from .groundstate import solver_key
+    from .edtk.edchain import EDchain
     # the ED chain (edtk/dynamics.py) comes through here too, and has no
     # solver parameters
     params = solver_key(self) if hasattr(self,"maxm") else None
+    # on ED, nex above the dimension of the space is the whole spectrum,
+    # the exact answer; the ED reader refuses n above it, so it is cut
+    # here (DMRG raises above the dimension of the space, excited.py)
+    if isinstance(self,EDchain): n = min(n,self.get_hamiltonian().shape[0])
     key = (n,scale,getattr(self,"excited_gram_schmidt",False),params)
     cache = getattr(self,"_dcex_excited_cache",None)
     if cache is not None and cache[0]==key:

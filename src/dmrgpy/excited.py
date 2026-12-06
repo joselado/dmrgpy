@@ -114,6 +114,20 @@ def hilbert_dimension(self):
     return dim
 
 
+def space_dimension(self,mode="DMRG"):
+    """The most states an excited-state search of this chain can return
+    under mode=: the dimension of the ED space (the conserved sector, if
+    one is set), which the ED readers refuse to exceed, or on DMRG that of
+    the full Hilbert space (hilbert_dimension, None when unknown). For the
+    callers that grow n until a level closes, which used to rely on the
+    ED readers cutting n to the dimension with no word."""
+    from .edtk.edchain import EDchain
+    if isinstance(self,EDchain): return self.get_hamiltonian().shape[0]
+    if self.get_mode(mode=mode)=="ED":
+        return self._ed_reader().get_hamiltonian().shape[0]
+    return hilbert_dimension(self)
+
+
 def get_excited(*args,**kwargs):
     """Return the excited state energies"""
     (es,ws) = get_excited_states(*args,**kwargs)

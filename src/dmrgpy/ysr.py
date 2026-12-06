@@ -1451,13 +1451,16 @@ def _ed_ground_level(fc):
     """The ED states of the lowest level of fc, the ones within
     GROUND_LEVEL_TOL max(1, |E0|) of E0, asking for more states until the
     level is closed."""
+    from .excited import space_dimension
+    dim = space_dimension(fc, mode="ED") # the ED readers refuse more
     n = 4
     while True:
+        n = min(n, dim)
         es, ws = fc.get_excited_states(mode="ED", n=n)
         es = np.real(np.asarray(es))
         tie = GROUND_LEVEL_TOL*max(1.0, abs(es[0]))
         k = int(np.sum(es <= es[0] + tie))
-        if k < len(es) or len(es) < n:
+        if k < len(es) or n == dim:
             return list(ws[:k])
         n *= 2
 

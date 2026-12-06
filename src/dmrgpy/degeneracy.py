@@ -27,8 +27,13 @@ def gs_degeneracy(self,mode="DMRG",**kwargs):
 
 def gs_degeneracy_simple(self,dmode="real",delta=1e-2,n=1,**kwargs):
     """Compute the degeneracy of the ground state with a minimal algorithm"""
+    # the loop asks for more states until the level closes, and stops at
+    # the dimension of the space, which the ED readers refuse to exceed
+    from .excited import space_dimension
+    dim = space_dimension(self,mode=kwargs.get("mode","DMRG"))
     while True:
-        es = self.get_excited(n=n+2,**kwargs) # get the eigenenergies
+        nreq = n+2 if dim is None else min(n+2,dim)
+        es = self.get_excited(n=nreq,**kwargs) # get the eigenenergies
         if dmode=="real":
             emin = np.min(es.real) # ground state energy
             des = np.abs(es.real-emin)**2 # distance to the minimum energy
@@ -41,6 +46,7 @@ def gs_degeneracy_simple(self,dmode="real",delta=1e-2,n=1,**kwargs):
         else: raise ValueError("Unknown dmode %s" % (dmode,))
         deg = np.sum(np.exp(-(des/delta)**2)) # return degeneracy
         if deg<n: break # consider it done
+        if nreq<n+2: break # every state of the space is in es
         n = n + 1 # add one
     return deg # return the degeneracy
 
