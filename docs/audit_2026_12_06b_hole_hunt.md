@@ -287,7 +287,7 @@ Other defects the reviewer met:
 
 severity **MEDIUM** &middot; CONFIRMED &middot; lens `nh-metts-misc` &middot; id `metts-1` &middot; introduced by: older. The night tree (6541732e) prints byte-identical output for metts_miss.py, and its guard also accepts c5 in metts_oracle.py. Tonight's 7f997338 and 442be413 widened the uniform test to Z_m and do not cover charges weighted per site. No docs/audit_*.md or known_issue file lists this class.
 
-**Status**: OPEN
+**Status**: FIXED in `88218579`. `mettsvev._check_weighted` reads the label changes of the pieces of H and of the collapse as a lattice (`_Lattice`, exact Hermite form); a form that is not the identity is a U(1) or Z_m with weights per site that freezes the basis, and the guard refuses before any sampling, naming a witness character. The Ising impurity and the triples chain are refused on `"python"` and v3 through both calls; the default basis never reads H; 0.05 to 0.21 s on 100 sites. Pinned by `tests/test_audit_2026_12_06b_metts.py`.
 
 **Where**: src/dmrgpy/vevtk/mettsvev.py:267-421 (_check_basis). The charge list holds only the sector charges and each basis name's uniform sum, and _shift_gcd:219-256 reduces every change to the scalar sum_k n_k
 
@@ -405,7 +405,7 @@ Other defects the reviewer met:
 
 severity **MEDIUM** &middot; NARROWED &middot; lens `resolvent-cvm` &middot; id `cvmimag-1` &middot; introduced by: ae9f3076 introduced the certificate and the guide claim 'the runs further off warn'. The error is older. On the night tree (6541732e) the same calls are 0.27 to 0.52 off, once 1.356, with no warning at all (repro_cvmimag_cert_old.py). This is not covered by the record's Left open entry, which is about 10 sites at delta=0.05, where the certificate does warn.
 
-**Status**: OPEN
+**Status**: FIXED in `15d43473` and `f99f30ca`, as a certificate. `CVMimag` also solves 20 points at 20 delta (`cvm.CHECK_HEIGHT`) and continues through both grids; the distance to the returned curve is `info["bias"]`, warned above 0.1 of the peak with the spread. Over 140 runs every curve more than 0.1 off ED warned (77 of 77), the 6-site delta=0.05 cases stayed silent, and 8 of 63 runs under 0.1 warned, all at 8 sites and delta=0.05. The returned curve does not change; the solves double. The height of the grid stays an author's pick. Pinned by `tests/test_audit_2026_12_06b_cvmimag.py`.
 
 **Where**: src/dmrgpy/cvm.py, dynamical_correlator_analytic_continuation: the spread = median over points of max|loo - out| / peak, warned only above CONTINUATION_SPREAD = 0.1. The claim it contradicts is in docs/guide/correlator-methods.md (CVMimag item): 'the runs further off warn'.
 
