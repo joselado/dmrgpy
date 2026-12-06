@@ -1250,6 +1250,10 @@ PYBIND11_MODULE(_dmrgcpp, m)
                     d["sweeps"] = r.sweeps;
                     d["bnorm"] = r.bnorm;
                     d["anorm"] = r.anorm;
+                    d["redo_solves"] = r.redo_solves;
+                    d["redo_at_cap"] = r.redo_at_cap;
+                    d["redo_matvecs"] = r.redo_matvecs;
+                    d["redo_seconds"] = r.redo_seconds;
                     out.append(d);
                     }
                 return out;

@@ -3384,6 +3384,10 @@ class Chain
         std::vector<long> matvecs;
         int sweeps = 0;
         double bnorm = 0.0, anorm = 0.0;
+        // the cost of a warm solve that resolvent_correlator dropped and
+        // redid from b before this one, 0 when there was none
+        long redo_solves = 0, redo_at_cap = 0, redo_matvecs = 0;
+        double redo_seconds = 0.0;
         };
 
     // Whether a record of resolvent_solve passes its own certificate, the
@@ -3464,7 +3468,8 @@ class Chain
     // |z - z_prev| <= |Im z| (pyitensor/resolvent.py's warm_neighbour)
     // and that solution passed its certificate (resolvent_certified), and
     // from b otherwise; a warm solve that ends uncertified is done again
-    // from b. Dense indices only.
+    // from b, and its cost goes into the redo_* fields of the record.
+    // Dense indices only.
     std::vector<ResolventRecord>
     resolvent_correlator(std::vector<MOTerm> const& terms_h,
                          std::vector<MOTerm> const& terms_b,
@@ -3495,10 +3500,16 @@ class Chain
                                        warm ? &y : nullptr,&ynew);
             if (warm && !resolvent_certified(rec,tol))
                 {
+                auto dropped = rec;
                 ynew = MPS();
                 rec = resolvent_solve(H,b,a,terms_a==nullptr,z,maxdim,
                                       nsweeps,tol,hermitian,monitor_imag,
                                       nullptr,&ynew);
+                // the warm solve was paid for: its cost stays in the record
+                for (auto v : dropped.solves) rec.redo_solves += v;
+                for (auto v : dropped.at_cap) rec.redo_at_cap += v;
+                for (auto v : dropped.matvecs) rec.redo_matvecs += v;
+                for (auto v : dropped.seconds) rec.redo_seconds += v;
                 }
             out.push_back(rec);
             have_y = length(ynew)>0;

@@ -126,7 +126,9 @@ def resolvent_solve(H, b, a, z, maxdim, cutoff, nsweeps, tol, hermitian,
     "change" (the last relative change, None after one sweep),
     "discarded" (sum of the discarded weights of each sweep's two-site
     splits, per sweep), "solves", "at_cap", "matvecs" and "seconds" (per
-    sweep), "sweeps", "bnorm" and "anorm"."""
+    sweep), "sweeps", "bnorm" and "anorm", and "redo_solves",
+    "redo_at_cap", "redo_matvecs" and "redo_seconds", the cost of a warm
+    solve that resolvent_correlator dropped before this one (0 here)."""
     if maxiter is None:
         maxiter = 2000 if hermitian else 1000
     if local_tol is None:
@@ -136,7 +138,8 @@ def resolvent_solve(H, b, a, z, maxdim, cutoff, nsweeps, tol, hermitian,
     anorm = bnorm if a is b else _norm(a)
     rec = dict(G=0j, G_sweeps=[], change=None, discarded=[], solves=[],
                at_cap=[], matvecs=[], seconds=[], sweeps=0, bnorm=bnorm,
-               anorm=anorm)
+               anorm=anorm, redo_solves=0, redo_at_cap=0, redo_matvecs=0,
+               redo_seconds=0.0)
     if bnorm == 0.0 or anorm == 0.0:  # (z - H)^-1 0 = 0, and <0|y> = 0
         return b.copy(), rec
     floor = 1e-10 * anorm * bnorm / max(abs(z.imag), 1e-300)

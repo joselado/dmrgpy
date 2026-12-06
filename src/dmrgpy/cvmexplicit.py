@@ -138,10 +138,14 @@ def dynamical_correlator(self, A, B, es, delta, info=False):
         rep["estimated_error"].append(est)
         rep["change"].append(change)
         rep["sweeps"].append(max(r["sweeps"] for r in solves))
-        rep["solves"].append(sum(sum(r["solves"]) for r in solves))
-        rep["solves_at_cap"].append(sum(sum(r["at_cap"]) for r in solves))
-        rep["matvecs"].append(sum(sum(r["matvecs"]) for r in solves))
-        rep["seconds"].append(sum(sum(r["seconds"]) for r in solves))
+        # the cost counts every solve that ran, a warm one that was
+        # redone cold included (its "redo_*" fields)
+        def cost(key):
+            return sum(sum(r[key]) + r.get("redo_" + key, 0) for r in solves)
+        rep["solves"].append(cost("solves"))
+        rep["solves_at_cap"].append(cost("at_cap"))
+        rep["matvecs"].append(cost("matvecs"))
+        rep["seconds"].append(cost("seconds"))
         # a solve with no sweep is exact only for a right-hand side or a
         # bra of zero norm, (z - H)^-1 0 = 0
         exact = all(r["sweeps"] > 0 or r["bnorm"] == 0.0 or

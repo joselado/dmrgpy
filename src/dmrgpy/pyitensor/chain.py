@@ -1902,7 +1902,9 @@ class Chain:
         passed its certificate (resolvent.certified), else from b; a warm
         solve that ends uncertified is done again from b, so a number
         that is not certified is the one of a cold start. Returns one
-        record per z (resolvent.resolvent_solve)."""
+        record per z (resolvent.resolvent_solve), whose "redo_solves",
+        "redo_at_cap", "redo_matvecs" and "redo_seconds" are the cost of
+        the warm solve that was dropped, 0 where there was none."""
         from .resolvent import certified, resolvent_solve, warm_neighbour
         self._reject_sector("resolvent_correlator")
         H = self._mpo(terms_h)
@@ -1925,7 +1927,11 @@ class Chain:
                     certified(out[-1], float(tol)))
             y, rec = solve(z, y if warm else None)
             if warm and not certified(rec, float(tol)):
+                dropped = rec
                 y, rec = solve(z, None)
+                # the warm solve was paid for: its cost stays in the record
+                for key in ("solves", "at_cap", "matvecs", "seconds"):
+                    rec["redo_" + key] = sum(dropped[key])
             z_prev = z
             out.append(rec)
         return out
