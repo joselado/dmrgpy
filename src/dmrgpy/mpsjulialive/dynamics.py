@@ -103,14 +103,16 @@ def kpm_moments(self,mi,mj,delta,n_scale):
     Hscaled = MPO(Hscaled_MO,MBO=self)
     Aop = MPO(mi,MBO=self)
     Bop = MPO(mj,MBO=self)
-    psi1 = Mainjl.apply_op(Aop.jlmpo,wf0.jlmps,self.kpmmaxm,self.kpmcutoff)
-    psi2 = Mainjl.apply_op(Bop.jlmpo,wf0.jlmps,self.kpmmaxm,self.kpmcutoff)
-    if self.kpm_accelerate and _same_mps(psi1,psi2,self.kpmmaxm,self.kpmcutoff):
+    from ..kpmdmrg import kpm_bond_dimension
+    kpmmaxm = kpm_bond_dimension(self)
+    psi1 = Mainjl.apply_op(Aop.jlmpo,wf0.jlmps,kpmmaxm,self.kpmcutoff)
+    psi2 = Mainjl.apply_op(Bop.jlmpo,wf0.jlmps,kpmmaxm,self.kpmcutoff)
+    if self.kpm_accelerate and _same_mps(psi1,psi2,kpmmaxm,self.kpmcutoff):
         moments = _kpm_moments_accelerated(Hscaled.jlmpo,psi1,
-                n,self.kpmmaxm,self.kpmcutoff)
+                n,kpmmaxm,self.kpmcutoff)
     else:
         moments = _kpm_moments_full(Hscaled.jlmpo,psi1,psi2,
-                n,self.kpmmaxm,self.kpmcutoff)
+                n,kpmmaxm,self.kpmcutoff)
     return np.array(moments),emin,emax,scale,n
 
 

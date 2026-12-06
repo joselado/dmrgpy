@@ -367,6 +367,22 @@ def _odd(names):
     return sum(1 for x in names if is_fermionic(x)) % 2 == 1
 
 
+
+def kpm_doubling_gap(doubled, direct):
+    """The truncation check of the accelerated KPM recursion: the largest
+    |<vi|a_k> - mu_k| over the orders k that both carry, relative to
+    mu_0. mu_k of the doubling formula (2<a_j|a_j> - mu_0 and
+    2<a_j|a_j+1> - mu_1) and the direct overlap <vi|a_k> are the same
+    number for exact Chebyshev vectors, whatever H and vi, and differ by
+    the error the truncation of the vectors to kpmmaxm puts in the
+    moments."""
+    k = min(len(doubled), len(direct))
+    if k < 3:
+        return 0.0
+    d = np.abs(np.asarray(direct[2:k]) - np.asarray(doubled[2:k]))
+    return float(np.max(d) / max(abs(doubled[0]), 1e-300))
+
+
 class Chain:
     def __init__(self, site_types):
         self.site_types = list(site_types)
@@ -3281,6 +3297,10 @@ class Chain:
         bound = abs(mu0)
         out.append(mu0)
         out.append(mu1)
+        # the truncation check: <vi|a_k> read directly against the moment
+        # mu_k of the doubling formula, which agree exactly when nothing
+        # is truncated (kpm_doubling_gap)
+        direct = [mu0, mu1]
         for _ in range(n // 2):
             ap = self._chebyshev_step(m, a, am, kpmcutoff, kpmmaxm)
             self._maybe_energy_truncate(ap, m)
@@ -3288,11 +3308,14 @@ class Chain:
             bk1 = 2.0 * inner(a, ap) - mu1
             out.append(bk)
             out.append(bk1)
+            direct.append(inner(vi, ap))
             # both moments of the step, since the pair is appended together
             self._check_kpm_moment(bk, bound)
             self._check_kpm_moment(bk1, bound)
             am = a * 1.0
             a = ap * 1.0
+        if not self.kpm_energy_truncate:
+            self.kpm_doubling_gap = kpm_doubling_gap(out, direct)
         return out
 
     @staticmethod
@@ -3318,6 +3341,7 @@ class Chain:
         check_kpm_moment(mu, bound)
 
     def _kpm_moments(self, m, vi, vj, n, kpmmaxm, kpmcutoff, accelerate):
+        self.kpm_doubling_gap = None  # measured on the accelerated route
         if accelerate and (vi is vj or self._same_mps(vi, vj, self.maxm, self.cutoff)):
             return self._kpm_moments_accelerated(m, vi, n, kpmmaxm, kpmcutoff)
         return self._kpm_moments_full(m, vi, vj, n, kpmmaxm, kpmcutoff)

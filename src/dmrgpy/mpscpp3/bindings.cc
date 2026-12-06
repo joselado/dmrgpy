@@ -770,6 +770,11 @@ PYBIND11_MODULE(_dmrgcpp, m)
                py::arg("kpm_scale"),py::arg("kpm_accelerate"),
                py::arg("kpm_n_scale"),py::arg("delta"),py::arg("kpm_cutoff"),
                "Returns (moments, emin, emax, scale, num_polynomials)")
+        .def("kpm_doubling_gap",&Chain::kpm_doubling_gap,
+               "The truncation check of the last accelerated KPM recursion: "
+               "max_k |<vi|a_k> - mu_k|/mu_0 over the orders the direct "
+               "overlap and the doubling formula both give; -1 when the "
+               "last recursion did not measure it")
         .def("general_kpm",[](Chain& self, std::vector<PyTerm> const& terms_x,
                                MPS const& wfa, MPS const& wfb, int kpmmaxm,
                                bool kpm_accelerate, int num_polynomials,

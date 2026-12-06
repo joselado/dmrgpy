@@ -119,8 +119,11 @@ pair = (sc.Sz[0], sc.Sz[0])
 The accuracy of every method also depends on
 the ground state itself, so `maxm` and `nsweeps` ([Ground state](ground-state.md)) come first.
 
-- `sc.kpmmaxm` (KPM): the bond dimension of the Chebyshev vectors. Increase
-  it until the spectrum stops changing.
+- `sc.kpmmaxm` (KPM): the bond dimension of the Chebyshev vectors. The
+  default `None` takes `maxm`, and at least 50. For an autocorrelator
+  $(A,A^\dagger)$ the calculation compares two estimates of each moment,
+  which agree when the vectors are not truncated, and warns naming
+  `kpmmaxm` when they differ by more than $10^{-3}$ of the total weight.
 - `sc.kpm_scale` (KPM, default 0.7): how much of $[-1,1]$ the spectrum of
   $H$ fills after rescaling. Do not go below 0.5; the calculation raises an
   error when the expansion becomes unstable.

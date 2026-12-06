@@ -4229,6 +4229,9 @@ class Chain
         return out;
         }
 
+    double
+    kpm_doubling_gap() const { return kpm_doubling_gap_; }
+
     KPMResult
     kpm_dynamical_correlator(std::vector<MOTerm> const& terms_i,
                              std::vector<MOTerm> const& terms_j,
@@ -14423,6 +14426,11 @@ class Chain
         double bound = std::abs(mu0);
         out.push_back(mu0);
         out.push_back(mu1);
+        // the truncation check (kpm_doubling_gap): <vi|a_k> read directly
+        // against the moment mu_k of the doubling formula, which agree
+        // exactly when nothing is truncated; the largest difference
+        // relative to mu0, mirroring pyitensor/chain.py's kpm_doubling_gap
+        std::vector<Cplx> direct{mu0,mu1};
         for (int i=0;i<n/2;i++)
             {
             ap = apply_mpo(m,a,{"MaxDim",kpmmaxm,"Cutoff",kpmcutoff});
@@ -14431,12 +14439,18 @@ class Chain
             Cplx bk1 = 2.0*innerC(a,ap) - mu1;
             out.push_back(bk);
             out.push_back(bk1);
+            direct.push_back(innerC(vi,ap));
             // both moments of the step, since the pair is appended together
             check_kpm_moment(bk,bound);
             check_kpm_moment(bk1,bound);
             am = 1.0*a;
             a = 1.0*ap;
             }
+        double gap = 0.0;
+        auto kmax = std::min(out.size(),direct.size());
+        for (std::size_t k=2;k<kmax;k++)
+            gap = std::max(gap,std::abs(direct[k]-out[k]));
+        kpm_doubling_gap_ = gap/std::max(std::abs(mu0),1e-300);
         return out;
         }
 
@@ -14498,6 +14512,7 @@ class Chain
     kpm_moments(MPO const& m, MPS const& vi, MPS const& vj, int n,
                 int kpmmaxm, double kpmcutoff, bool accelerate) const
         {
+        kpm_doubling_gap_ = -1.0; // not measured on the full route
         if (accelerate && same_mps(vi,vj,maxm_,cutoff_))
             return kpm_moments_accelerated(m,vi,n,kpmmaxm,kpmcutoff);
         return kpm_moments_full(m,vi,vj,n,kpmmaxm,kpmcutoff);
@@ -14874,6 +14889,9 @@ class Chain
     SiteSet dense_sites_;
     std::vector<std::pair<std::string,int>> sector_;
     bool has_sector_ = false;
+    // the truncation check of the last accelerated KPM recursion, -1 when
+    // the last one did not measure it (kpm_moments_accelerated)
+    mutable double kpm_doubling_gap_ = -1.0;
     mutable int sector_draws_ = 0; // varies sector_mps()'s arrangement per call
     // the seed of sector_mps()'s draws is this base plus sector_draws_: the
     // base is new for every session of the process, so new chains start

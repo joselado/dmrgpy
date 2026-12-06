@@ -11,6 +11,45 @@ from .algebra import kpm
 from .algebra.kpm import generate_profile
 
 
+# The bond dimension of the Chebyshev vectors when kpmmaxm is None (the
+# default): the chain's maxm at the time of the call, and at least the
+# old fixed default of 50, since the vectors T_n(H)A|GS> carry more
+# entanglement than the ground state.
+KPM_MAXM_FLOOR = 50
+# The truncation check of the accelerated recursion: the largest
+# |<vi|a_k> - mu_k|/mu_0 (kpm_doubling_gap) above which the spectrum warns
+# naming kpmmaxm.
+KPM_DOUBLING_TOL = 1e-3
+
+
+def kpm_bond_dimension(self):
+    """The bond dimension of the KPM Chebyshev vectors: chain.kpmmaxm, or
+    when it is None (the default) the larger of the chain's maxm at the
+    time of the call and KPM_MAXM_FLOOR, so that a script that raises
+    maxm also raises it. Every reader goes through here."""
+    m = self.kpmmaxm
+    return int(max(self.maxm,KPM_MAXM_FLOOR) if m is None else m)
+
+
+def check_kpm_truncation(self,gap):
+    """Warn naming kpmmaxm when the truncation of the Chebyshev vectors
+    limits the moments: gap is kpm_doubling_gap of the session, the
+    largest difference between <vi|a_k> and the moment mu_k of the
+    doubling formula relative to mu_0, which is zero for exact vectors.
+    Measured on the accelerated route of an autocorrelator only (None or
+    a negative gap is not judged); a cross correlator has no such second
+    estimate at no cost."""
+    if gap is None or gap<0.0 or not np.isfinite(gap): return
+    if gap>KPM_DOUBLING_TOL:
+        import warnings
+        warnings.warn("KPM: the Chebyshev vectors are truncated at "
+            "kpmmaxm=%d, and the moments carry an error of %.2e of the "
+            "total weight (the direct and the doubled moments differ by "
+            "that much, above %.0e); the spectrum is not converged, raise "
+            "kpmmaxm" % (kpm_bond_dimension(self),gap,KPM_DOUBLING_TOL),
+            RuntimeWarning,stacklevel=4)
+
+
 def _sync_kpm_energy_truncation(self, enabled=None):
     """Push kpm_energy_truncate*'s current values onto self._session, if
     it understands them. `enabled` overrides self.kpm_energy_truncate for
@@ -219,15 +258,18 @@ def dynamical_correlator_moments(self,name=None,delta=1e-1,i=0,j=0,**kwargs):
         # docstring) -- not the setter+branch pattern used for "python".
         moments,emin,emax,scale,n = self._session.kpm_dynamical_correlator_truncated(
                 mi.to_terms(),mj.to_terms(),
-                self.kpmmaxm,self.kpm_scale,self.kpm_accelerate,
+                kpm_bond_dimension(self),self.kpm_scale,self.kpm_accelerate,
                 n_scale,delta,self.kpmcutoff,
                 self.kpm_truncate_dK,self.kpm_truncate_nsweeps,self.kpm_truncate_threshold)
     else:
         _sync_kpm_energy_truncation(self)
         moments,emin,emax,scale,n = self._session.kpm_dynamical_correlator(
                 mi.to_terms(),mj.to_terms(),
-                self.kpmmaxm,self.kpm_scale,self.kpm_accelerate,
+                kpm_bond_dimension(self),self.kpm_scale,self.kpm_accelerate,
                 n_scale,delta,self.kpmcutoff)
+        if not self.kpm_energy_truncate:
+            gap = getattr(self._session,"kpm_doubling_gap",None)
+            check_kpm_truncation(self,gap() if callable(gap) else gap)
     # Exactly n moments, the calibrated count. Every backend's loop (v2,
     # v3 and its truncated variant, "python") returns 2+n, or 2+2*(n//2)
     # on the accelerated path, a leftover of the file-based kpmcorrelator.h

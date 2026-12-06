@@ -99,7 +99,9 @@ class Many_Body_Chain():
           # state like the cache above
       self.use_ampo_hamiltonian = False # use ampo Hamiltonian
       # additional arguments
-      self.kpmmaxm = 50 # bond dimension in KPM
+      self.kpmmaxm = None # bond dimension of the KPM Chebyshev vectors;
+          # None follows the chain's maxm at the time of the call, at
+          # least 50 (kpmdmrg.kpm_bond_dimension), a number fixes it
       self.maxm = 30 # bond dimension in wavefunctions
       self.mpomaxm = 5000 # bond dimension for operators
       self.nsweeps = 15 # number of sweeps

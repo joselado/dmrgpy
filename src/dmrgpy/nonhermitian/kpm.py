@@ -72,6 +72,7 @@ def dynamical_correlator_nhkpm(self,name=None,delta=1e-1,
     wfb = mj*psil
     ident = multioperator.identity()
     out = np.zeros(len(es),dtype=np.complex128)
+    from ..kpmdmrg import kpm_bond_dimension
     for i in range(len(es)):
         z = e0+es[i]+1j*delta
         hs = (z*ident-self.hamiltonian)*(1./E_max)
@@ -83,12 +84,12 @@ def dynamical_correlator_nhkpm(self,name=None,delta=1e-1,
             from ..mpsjulialive.juliasession import Main
             mu_n = Main.nhkpm_moments(get_MPO(hs,self),get_MPO(hs_dag,self),
                     wfa.jlmps,wfb.jlmps,int(n),
-                    int(self.kpmmaxm),float(self.kpmcutoff))
+                    kpm_bond_dimension(self),float(self.kpmcutoff))
             mu_n = [complex(x) for x in mu_n]
         else:
             mu_n = self._session.nhkpm_moments(hs.to_terms(),
                     hs_dag.to_terms(),wfa.cpp_handle,wfb.cpp_handle,int(n),
-                    int(self.kpmmaxm),float(self.kpmcutoff))
+                    kpm_bond_dimension(self),float(self.kpmcutoff))
         out[i] = kpm.spec_from_moments_nh(np.array(mu_n),kernel=kernel)
     return es,out
 

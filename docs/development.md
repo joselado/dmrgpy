@@ -9465,7 +9465,8 @@ several times slower.
 Dynamical correlators are generally worse for the Python backend than
 plain ground-state DMRG (2–4x vs 1.3–2.6x at comparable n): KPM performs
 many moment-recursion sweeps at a fixed, comparatively large bond
-dimension (`kpmmaxm=50` by default, vs `maxm=30` for ground states), so
+dimension (`kpmmaxm=50` by default at the time, vs `maxm=30` for ground
+states; since 2026-12-06 the default follows `maxm`, at least 50), so
 the missing block-sparsity cost is paid on every sweep rather than
 amortized. Systems around n≈30 were not benchmarked to completion here —
 extrapolating from this table, expect a KPM correlator run at that size

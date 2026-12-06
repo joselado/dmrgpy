@@ -117,6 +117,40 @@ def test_degeneracy_refuses_the_old_absolute_delta():
         sc.get_gs_degeneracy(mode="ED", delta=1e-2)
 
 
+# ------------------------------------------------------------------ KPM
+
+def test_kpmmaxm_follows_maxm():
+    """kpmmaxm=None (the default) is the chain's maxm at the call, at least
+    50; a number fixes it. It was 50 whatever maxm."""
+    from dmrgpy.kpmdmrg import kpm_bond_dimension
+    sc = _spin_chain(4, "python", maxm=128)
+    assert sc.kpmmaxm is None
+    assert kpm_bond_dimension(sc) == 128
+    sc.maxm = 30
+    assert kpm_bond_dimension(sc) == 50
+    sc.kpmmaxm = 20
+    assert kpm_bond_dimension(sc) == 20
+
+
+def _kpm_warnings(version, kpmmaxm):
+    sc = _xx(16, version)
+    sc.kpmmaxm = kpmmaxm
+    _quiet(sc.gs_energy)
+    with warnings.catch_warnings(record=True) as W:
+        warnings.simplefilter("always")
+        sc.get_dynamical_correlator(name=(sc.Sz[7], sc.Sz[7]),
+                                    es=np.linspace(-0.5, 2.5, 50), delta=0.1)
+    return [w for w in W if "kpmmaxm" in str(w.message)]
+
+
+@pytest.mark.parametrize("version", MPS_VERSIONS)
+def test_kpm_warns_when_the_chebyshev_vectors_are_truncated(version):
+    """16-site XX chain at delta=0.1: kpmmaxm=8 warns naming kpmmaxm,
+    kpmmaxm=64 does not."""
+    assert len(_kpm_warnings(version, 8)) == 1
+    assert len(_kpm_warnings(version, 64)) == 0
+
+
 # --------------------------------------------------- magnetization
 
 
