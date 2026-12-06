@@ -3077,3 +3077,65 @@ three returned -1.42008937, the lowest state of another S^z, for the exact
 start now takes a random state among those with the same conserved charges,
 so the start spans the charges the sector leaves free. Every sector solve
 starts from another state and moves by its solver noise.
+
+## The 2026-12-06 hole hunt (`docs/audit_2026_12_06_hole_hunt.md`)
+
+- `get_kondo_cloud` on a chain in a Gaussian basis (`set_gaussian_basis`,
+  `wilsonchain.anderson_chain(basis="gaussian")`) is the cloud of the
+  original lead, equal to the site basis on ED, v3 and `"python"`; before,
+  it was that of the rotated orbitals. `kondocloud.anderson_lead(6,
+  ed=-0.5, U=1, Gamma=0.5, chain="interleaved")` in its U=0 basis: Sigma
+  from [1, 0.0016, 0.0008, 3e-5, 2e-5, 0] to [1, 0.351, 0.358, 0.148,
+  0.149, 0], xi_0.9 from 1 to 5. One `GaussianBasis` set on two chains no
+  longer makes the first measure the second (<n_imp,up> 0.6848 to 0.5931).
+- ED reads an explicit state as its ray: `vev(op, wf=x)`,
+  `get_magnetization(wf=x)` and `gs_energy_fluctuation(wf=x)` on
+  `mode="ED"` (and on the v3 chain below 3 sites that falls back to ED)
+  return <x|op|x>/<x|x>, as v3 and `"python"` always did. On the 6-site
+  XXZ chain with x = Sx_1|gs>: <Sz0> 0.011970 to 0.047880, <H> -0.293479
+  to -1.173915. A zero state raises `ValueError` on every backend (0j on
+  ED, NaN on v3, ZeroDivisionError on `"python"` before). This corrects
+  the premise of "The 2026-11-21 explicit state of the ED vev": the DMRG
+  backends were never unnormalized. ED `get_excited()` with no `n` returns
+  2 levels as DMRG does (10 before); the ED overlap of two sectors of the
+  same charges is exactly 0 (0.439 before); an ED state read on a chain in
+  another sector raises.
+- `get_charge_gap` solves the shifted sector when a sector is set (0.802445
+  on ED, v3 and `"python"` for the 7-site spinless chain at Nf=3, which
+  hung on ED and aborted on v3), and raises on a non-integer or
+  out-of-range target and at a penalty of 4 times the scale of H.
+- An H set as an MPO is judged by the coefficient scale its
+  `StaticOperator` carries: S^2_total on 6 sites no longer warns (scale
+  1e-15 to 108), and the tolerance of `toMPO(h + c)` tightens to that of h
+  (9.99e-6 to 4.60e-8 at XX24 + 1e4), so a solve there that was silent can
+  now warn.
+- METTS refuses a collapse basis frozen in a Z_m that H keeps on any local
+  dimension. Calls that raised nothing and returned a frozen average now
+  raise: spin 1 with E(Sx^2-Sy^2) and ("Sz",) (<P> = +-1 for 0.2255, <H>
+  2 to 3% off), spin-1 XXZ and the S=1/2-S=1 ferrimagnet with ("Sx",),
+  bosons with a pair term with ("N",), spin 3/2 with S+^3 + S-^3 and
+  ("Sz",) (<H> -6.16 to -7.41 for -7.12).
+- `MPSSum.norm2/norm/expectation/matrix_element(ket=None)` on `"python"`
+  and v3 outside a sector, when the cancellation estimate is above `tol`
+  and the summed state needs a bond above maxm, move from 3e-2 to 2.3e-1
+  off the exact value to within 1e-10 (the norm of the 10-spin case at
+  seed 1: 1.8529 to 1.9698218775). `info["error"]` and
+  `info["relative_error"]` grow by sqrt(L), so a call whose old estimate
+  lay between tol/sqrt(L) and tol now falls back or warns. `"pairwise"` on
+  `"python"` and `"densitymatrix"` on v3 raise `NotImplementedError` (they
+  raised `ValueError`), and a typo on v2 and `julia_live` raises
+  `ValueError`.
+- `CVMimag` returns the house density for a pair that is not adjoint
+  ((C0, Cdag2) of a 6-site fermion chain with complex hoppings: 0.4009 to
+  7e-4 of the peak), complex for every pair, and its 20 inputs are solved
+  to 1e-10 by the `CVM_explicit` sweeps: on v3 the 6-site Heisenberg chain
+  at delta=0.05 moves from 0.376 to 0.035 to 0.066 of the peak off ED and
+  its main peak from 0.923 to 1.000 of the exact height. A curve whose
+  leave-one-out certificate is above 0.1 of the peak warns.
+- `CVM_explicit` takes one solve per frequency where conjugation maps the
+  problem onto itself, at most 1.1e-10 of the peak from the two-solve
+  route, in half the time; `info["solves_per_frequency"]` goes from 2 to 1.
+- New `ValueError`s: delta <= 0 on CVM, CVM_explicit, CVMimag and KPM (v3
+  returned [0.1032, 0.1040] at delta=0, `"python"` an OverflowError),
+  `cvm_maxm` or `inverse_nsweeps` below 1 (zeros returned as converged),
+  an unknown `cvm_solver`.
