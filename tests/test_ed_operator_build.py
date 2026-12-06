@@ -63,3 +63,22 @@ def test_spin_operators_equal_the_loop(spins):
             assert a.dtype == np.complex128
             assert same_sparse(a, b)
 
+
+@pytest.mark.parametrize("n", [1, 2, 5, 7])
+def test_fermion_destroy_equals_the_loop(n):
+    basis = states.generate_basis(n)
+    bdict = states.get_dictionary(basis)
+    for i in range(n):
+        assert same_sparse(states.destroy(basis, bdict, n, i),
+                           states.destroy_bits(n, i))
+
+
+def test_mbfermion_basis_is_built_on_read():
+    mb = MBFermion(4)
+    assert mb.nMB == 16
+    assert mb._basis is None  # not built by the constructor
+    ref = states.generate_basis(4)
+    assert np.array_equal(np.array(mb.basis), np.array(ref))
+    assert mb.basis_dict == states.get_dictionary(ref)
+
+

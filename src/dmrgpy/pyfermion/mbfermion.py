@@ -26,10 +26,13 @@ class MBFermion(edchain.EDchain):
         self.n = n # number of different levels
         if n>nmax: raise ValueError("Number of levels %d exceeds the maximum %d" % (n,nmax)) # too big system
         self.c_dict = dict() # dictionary with the annhilation operators
-        self.basis = states.generate_basis(self.n,fconf) # basis
-        self.nMB = len(self.basis) # dimension of many body hamiltonian
-        self.basis_dict = states.get_dictionary(self.basis) # dictionary
-        self.h = csc_matrix(([],([],[])),shape=(self.nMB,self.nMB)) # Hamil
+        # the basis is every occupation of the n levels, the first level
+        # running fastest; its list and dictionary are built only when
+        # read, since the operators come from bit operations (get_c)
+        self._basis = None
+        self._basis_dict = None
+        self.nMB = 1<<self.n # dimension of many body hamiltonian
+        self.h =csc_matrix(([],([],[])),shape=(self.nMB,self.nMB)) # Hamil
         self.C = [self.get_c(i) for i in range(n)]
         self.N = [self.get_density(i) for i in range(n)]
         Id = self.get_identity() # identity
@@ -42,10 +45,32 @@ class MBFermion(edchain.EDchain):
         if i in self.c_dict: # if already computed
             return self.c_dict[i] # return matrix
         else: # not computed yet
-            m = states.destroy(self.basis,self.basis_dict,self.n,i)
-#            m = m.H
+            # the same matrix as states.destroy(self.basis,...), array
+            # for array, without a loop over the basis states
+            m = states.destroy_bits(self.n,i)
             self.c_dict[i] = m # store matrix
             return m
+    @property
+    def basis(self):
+        """List of the occupation vectors of the basis, built on first
+        read"""
+        if self._basis is None:
+            self._basis = states.generate_basis(self.n)
+        return self._basis
+    @basis.setter
+    def basis(self,b):
+        self._basis = b
+        self._basis_dict = None
+    @property
+    def basis_dict(self):
+        """Dictionary from an occupation vector to its index in the basis,
+        built on first read"""
+        if self._basis_dict is None:
+            self._basis_dict = states.get_dictionary(self.basis)
+        return self._basis_dict
+    @basis_dict.setter
+    def basis_dict(self,d):
+        self._basis_dict = d
     def clean(self):
         """
         Initialize the Hamiltonian

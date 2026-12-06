@@ -206,6 +206,28 @@ def destroy(basis,bdict,nm,isite):
 
 
 
+def destroy_bits(nm,isite):
+  """Annihilation operator of level isite in the full basis of nm levels,
+  the same matrix as destroy(generate_basis(nm),...,nm,isite), array for
+  array, built with bit operations.
+
+  In generate_basis the first level runs fastest, so basis state ib holds
+  the occupation (ib>>k)&1 of level k. The operator takes a state with
+  level isite filled to ib-2^isite, with the sign (-1) to the number of
+  filled levels below isite, as fermi_sign gives it."""
+  dim = 1<<nm # dimension of the Fock space
+  ib = np.arange(dim,dtype=np.int_)
+  ib = ib[((ib>>isite)&1)==1] # states with this level filled
+  below = ib&((1<<isite)-1) # occupations of the levels below isite
+  nbelow = np.zeros(len(ib),dtype=np.int_)
+  for k in range(isite): nbelow += (below>>k)&1 # filled levels below
+  vals = np.where(nbelow%2==0,1.0,-1.0).astype(np.complex128) # sign
+  mi = csc_matrix((vals,(ib-(1<<isite),ib)),shape=(dim,dim)) # matrix
+  # added to an empty matrix as destroy does, so the result has the same
+  # canonical storage
+  return csc_matrix(([],([],[])),shape=(dim,dim)) + mi
+
+
 if __name__=="__main__":
   nsites = 3 # 3 electrons
   basis = generate_basis(nsites) # return the basis
