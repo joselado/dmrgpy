@@ -59,13 +59,15 @@ defined in [Dynamical correlators](dynamical-correlators.md#the-quantity).
 - `"CVMimag"`: the resolvent at 20 frequencies $40\delta$ above the real
   axis, continued to it with a Pade approximant. The continuation
   amplifies the error of these 20 values by many orders of magnitude, so
-  they are solved to a relative accuracy of $10^{-10}$. On a 6-site
-  Heisenberg chain with $\delta=0.05$ the curve is within 6% of the peak
-  of the exact one, with the right weight, peak positions and peak
-  heights. Each call measures how much the curve moves when one of the 20
-  points is left out of the fit, and warns when this is above 10% of the
-  peak. This happens more often at larger $\delta$, where the 20 points
-  are far from the axis; `"CVM_explicit"` is then the better choice.
+  they are solved to a relative accuracy of $10^{-10}$. Even so the
+  result changes from run to run. On a 6-site Heisenberg chain with
+  $\delta=0.05$ the curve is usually 2 to 7% of the peak away from the
+  exact one, with the right weight, peak positions and peak heights. Each
+  call measures how much the curve moves when one of the 20 points is
+  left out of the fit, and warns when this is above 10% of the peak; the
+  runs further off warn. This happens more often at larger $\delta$ and on
+  longer chains: on a 10-site Heisenberg chain the curve is far from the
+  exact one and every call warns. Use `"CVM_explicit"` there.
 
 As a rule: KPM for the full spectrum, CVM or TD for a narrow window at
 high resolution, TDZ when TD needs too large a bond dimension, EX or

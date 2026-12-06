@@ -56,6 +56,8 @@ def applies(self, A, B):
     if getattr(self, "itensor_version", None) not in ("python", 3) or \
             getattr(self, "_session", None) is None:
         return False, None
+    if getattr(self, "mode", "DMRG") == "ED":  # an ED state has no MPS
+        return False, None
     if getattr(self, "conserved_sector", None):
         return False, ("a conserved sector is set (%s), and the sweeps work "
                        "on dense sites only" % (self.conserved_sector,))

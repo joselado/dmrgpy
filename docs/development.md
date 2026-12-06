@@ -9172,7 +9172,11 @@ put a spurious pole of the fit next to the axis (2.3 against a true
 error of 0.07). At $\delta=0.1$ on the Heisenberg chain the 20 points sit
 at $\mathrm{Im}\,z=4$, above the band, and the curve is noise limited by
 its $10^{-13}$ inputs (0.02 to 0.12 of the peak, one run in 16 at 1.4);
-a lower grid is the remaining lever.
+a lower grid is the remaining lever. On 10 sites at $\delta=0.05$ the
+route is out of reach for this grid: 0.7 of the peak off on `"python"` and
+6.6 to 7.1 on v3, with inputs converged to $10^{-12}$ and the certificate
+at 0.74 to 0.96, so every call warns (the old route was 0.64 to 0.94 off
+there, silently).
 
 ## 5. Backend performance: v3 vs the pure-Python backend
 
