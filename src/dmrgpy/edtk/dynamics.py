@@ -550,7 +550,10 @@ def dynamical_correlator_finite_T(h,a0,b0,T,delta=2e-2,
     Uh = np.conjugate(np.transpose(Ufull))
     A = np.array(Uh@(a0@Ufull)) # (n,n): <i|A|j>
     B = np.array(Uh@(b0@Ufull)) # (n,n): <j|B|i>
-    out = dynamical_sum_thermal(ex,ex,es,delta,A,B,weights) # perform the summation
+    if thermal_closed_kernel: # the kernel in closed form, see below
+        out = dynamical_sum_thermal_closed(ex,ex,es,delta,A,B,weights)
+    else:
+        out = dynamical_sum_thermal(ex,ex,es,delta,A,B,weights) # perform the summation
     # Same kernel, same convention fix as dynamical_correlator_ED above:
     # i*out/(2*pi) is the (thermally weighted) complex Lehmann density,
     # dynamics.py's house convention; -out.imag/(2*pi) dropped Im of the
@@ -585,6 +588,41 @@ def dynamical_sum_thermal(ex_i,ex_j,ws,delta,A,B,weights):
                             - 1./(w-1j*delta+ex_i[i]-ex_j[j]))
         out[iw] = out[iw] + wi*acc
     return out # return dynamical correlator
+
+
+# dynamical_correlator_finite_T sums with the kernel in closed form
+# (dynamical_sum_thermal_closed). A switch only so that the old loop can be
+# measured against it.
+thermal_closed_kernel = True
+
+
+@jit(nopython=True)
+def dynamical_sum_thermal_closed(ex_i,ex_j,ws,delta,A,B,weights):
+    """dynamical_sum_thermal with its kernel in closed form,
+
+        1/(x+i*delta) - 1/(x-i*delta) = -2i*delta/(x^2+delta^2),
+
+    x = w+E_i-E_j: one real division per term instead of two complex
+    ones, and the common factor -2i*delta taken out of the sum. The
+    terms and their order are the same, so the result agrees with
+    dynamical_sum_thermal to rounding (the difference of the two complex
+    divisions is itself exact to rounding, since their real parts are the
+    same number and cancel exactly)."""
+    ni = len(ex_i)
+    nj = len(ex_j)
+    d2 = delta*delta
+    out = np.zeros(len(ws),dtype=np.complex128) # initialize
+    for i in range(ni): # loop over every initial state
+      wi = weights[i]
+      if wi==0.0: continue # skip states with no Boltzmann weight at all
+      for iw in range(len(ws)): # loop over frequencies
+        w = ws[iw]
+        acc = 0.0+0.0j
+        for j in range(nj): # loop over the final states
+            x = w+ex_i[i]-ex_j[j]
+            acc = acc + (A[i,j]*B[j,i])*(1.0/(x*x+d2))
+        out[iw] = out[iw] + wi*acc
+    return out*(-2j*delta) # return dynamical correlator
 
 
 def dynamical_correlator_inv(h0,wf0,e0,A,B,es=np.linspace(-1,10,600),

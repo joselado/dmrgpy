@@ -78,6 +78,12 @@ def _check_excited_keywords(name,method,solver):
                 "method=%r" % (name,", ".join(unknown),method))
 
 
+# get_diagonalized_hamiltonian diagonalizes a real Hamiltonian in real
+# arithmetic. A switch only so that the complex route can be measured
+# against it.
+real_dense_eigh = True
+
+
 class EDchain():
     """Generic class for an ED chain"""
     def __init__(self):
@@ -228,10 +234,21 @@ class EDchain():
             return out
         else: return self.EDHamiltonian
     def get_diagonalized_hamiltonian(self):
-        """Return Hamiltonian in diagonal form, eigenvalues and eigenvectors"""
+        """Return Hamiltonian in diagonal form, eigenvalues and eigenvectors.
+
+        A Hamiltonian whose stored entries are all real is diagonalized in
+        real arithmetic, several times cheaper, and the eigenvectors are
+        returned complex128 as before. Inside a degenerate level the real
+        eigh picks another basis than the complex one; every consumer
+        (the Lehmann sums of edtk/dynamics.py at T=0 and T>0) sums over
+        whole levels, so it does not depend on it."""
         if self.Diagonalized_Hamiltonian is None:
             h = self.get_hamiltonian() # get the Hamiltonian
-            emu,vs = algebra.eigh(h) # eigenvectors and eigenvalues
+            hr = algebra._real_matrix(h) if real_dense_eigh else None
+            if hr is not None: # real symmetric: real eigenvectors
+                emu,vs = algebra.eigh(hr)
+                vs = np.asarray(vs).astype(np.complex128)
+            else: emu,vs = algebra.eigh(h) # eigenvectors and eigenvalues
             self.Diagonalized_Hamiltonian = (emu,vs) # store
             return (emu,vs)
         else: return self.Diagonalized_Hamiltonian

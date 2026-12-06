@@ -356,7 +356,10 @@ def lowest_eigenvalues(h,n=10):
   else:
     if info: print("Full diagonalization")
     if ishermitian(h):
-      eig = dlg.eigvalsh(h.todense())
+      # real symmetric: real arithmetic, the same levels to rounding (the
+      # values only, so no choice of vectors inside a level is involved)
+      hr = _real_matrix(h) if real_arpack else None
+      eig = dlg.eigvalsh(todense(hr) if hr is not None else h.todense())
     else:
       eig = dlg.eigvals(h.todense())
       eig,eigvec = sorteigen(eig,eig)
