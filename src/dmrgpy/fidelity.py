@@ -33,7 +33,11 @@ def get_fidelity(MBO,H0,H1,l=1.0,delta=1e-4,
         Hm = H0 + (l-dl)*H1 # full Hamiltonian
         H = H0 + l*H1 # full Hamiltonian
         MBO.set_hamiltonian(H) # set the Hamiltonian
-        wfs = MBO.get_gs_manifold(n=n,tol=delta,**kwargs) # get GS manifold
+        # delta is an energy here, and the tol of get_gs_manifold is
+        # relative to the energy scale per site of H
+        from .degeneracy import level_scale
+        wfs = MBO.get_gs_manifold(n=n,tol=delta/level_scale(MBO),
+                **kwargs) # get GS manifold
         ngs = len(wfs) # ground state degeneracy
         MBO.set_hamiltonian(Hp) # set the Hamiltonian
         (e,wfsp) = MBO.get_excited_states(n=ngs,purify=False,

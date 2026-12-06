@@ -1380,26 +1380,63 @@ def gs_energy_generalized(self,A,lam0=None):
 
 
 
-def get_gs_manifold(MBO,n=2,tol=1e-3,**kwargs):
-    """Return the ground state manifold, i.e. all the states with the
-    lowest energy"""
-    # at most every state of the space, which the ED readers refuse to
-    # exceed; then the manifold is complete whatever its size
+def get_gs_manifold(MBO,n=2,tol=None,nmax=None,**kwargs):
+    """Return the ground-state manifold: the eigenstates whose energy is
+    within the window w of the lowest one, |E_i - E_0| <= w.
+
+    The window is the one of get_gs_degeneracy (degeneracy.py),
+    w = max(tol*s, a): s is the energy scale per site of H
+    (degeneracy.level_scale), so the manifold does not change when H is
+    multiplied by a number or shifted by a constant, and a is the
+    accuracy of the levels (0 on ED, the largest sqrt of the energy
+    variance of the DMRG states). tol defaults to DEGENERACY_TOL (1e-3),
+    a relative number; it was an absolute energy before 2026-12-06. A
+    level between w/2 and 2w sits at the edge of the window and warns
+    naming tol.
+
+    The search starts with n states and doubles the request while every
+    state found is inside the window, up to nmax states (default
+    DEGENERACY_NMAX) and the dimension of the space; a manifold with at
+    least nmax members warns naming nmax."""
     from .excited import space_dimension
-    dim = space_dimension(MBO,mode=kwargs.get("mode","DMRG"))
-    nreq = n if dim is None else min(n,dim)
-    (es,wfs) = MBO.get_excited_states(n=nreq,**kwargs)
-    es = np.array(es) # defensive: the boolean mask below needs an ndarray
-    e0 = es[0] # ground state
-    ngs = len(es[np.abs(es-e0)<tol]) # number of ground states
-    if ngs<nreq or nreq<n: # all the GS found
-        wfo = []
-        for (e,w) in zip(es,wfs):
-            if np.abs(e-e0)<tol: wfo.append(w)
-        return wfo
-    else: 
-        print("Recalling with ",n+1,"states")
-        return get_gs_manifold(MBO,n=n+1,tol=tol,**kwargs)
+    from .degeneracy import (DEGENERACY_TOL,DEGENERACY_NMAX,level_scale,
+            _level_accuracy)
+    if tol is None: tol = DEGENERACY_TOL
+    if nmax is None: nmax = DEGENERACY_NMAX
+    if not (tol>0.0):
+        raise ValueError("get_gs_manifold: tol must be positive, got %r"
+                         % (tol,))
+    mode = kwargs.get("mode","DMRG")
+    dim = space_dimension(MBO,mode=mode)
+    cap = max(int(nmax),int(n)) if dim is None else min(max(int(nmax),
+            int(n)),dim)
+    window = tol*level_scale(MBO)
+    nreq = min(int(n),cap)
+    while True:
+        MBO.excited_variances = None # the n==1 route does not set them
+        (es,wfs) = MBO.get_excited_states(n=nreq,**kwargs)
+        es = np.array(es) # the masks below need an ndarray
+        des = np.abs(es-es[0]) # es[0] is the ground state
+        acc = _level_accuracy(MBO,mode,len(es))
+        w = window if acc is None else max(window,acc)
+        inside = des<=w
+        if not np.all(inside): break # a level outside closes the manifold
+        if len(es)>=cap:
+            if dim is None or cap<dim:
+                warnings.warn("get_gs_manifold: all %d states found lie "
+                    "within the window %.3g of E0, so the manifold has at "
+                    "least %d members; raise nmax (now %d) to search "
+                    "further" % (len(es),w,len(es),int(nmax)),
+                    RuntimeWarning,stacklevel=3)
+            break
+        nreq = min(2*nreq,cap)
+    edge = (des>0.5*w) & (des<2.0*w)
+    if np.any(edge):
+        warnings.warn("get_gs_manifold: a level lies %.3g from E0, at the "
+            "edge of the window %.3g (tol=%g of the energy scale per site "
+            "%.3g); change tol to place it" % (float(np.min(des[edge])),w,
+            tol,level_scale(MBO)),RuntimeWarning,stacklevel=3)
+    return [wf for (wf,ok) in zip(wfs,inside) if ok]
 
 
 

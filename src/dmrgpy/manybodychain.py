@@ -1566,7 +1566,10 @@ class Many_Body_Chain():
       # propagates into overlap/vev/entropy calls and fails far from here
       else: raise ValueError("Unrecognized mode "+repr(mode))
   def get_gs_manifold(self,**kwargs):
-      """Return the ground-state manifold"""
+      """Return the ground-state manifold: the eigenstates within the
+      window of get_gs_degeneracy of E0, with tol (default 1e-3) relative
+      to the energy scale per site of H and n (default 2) the first
+      number of states searched (groundstate.get_gs_manifold)."""
       return groundstate.get_gs_manifold(self,**kwargs)
   def gs_energy(self,mode="DMRG",**kwargs):
       """Return the ground state energy.
