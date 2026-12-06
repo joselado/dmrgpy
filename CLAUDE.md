@@ -284,7 +284,10 @@ finding 4 warns on DMRG and keeps the free-spin band on the Krylov
 routes). The night of 2026-12-06 added
 `docs/audit_2026_12_06_hole_hunt.md` (23 findings over the 68 commits
 since, hunted with repros run on a second workstation and every finding
-reviewed, all fixed the same night). One more record is not a hunt:
+reviewed, all fixed the same night). Two more hunts over the night's own work followed before the
+morning: `docs/audit_2026_12_06b_hole_hunt.md` (7 findings, the v3 half
+of the sector start left open) and `docs/audit_2026_12_06c_hole_hunt.md`
+(5 findings, all fixed). One more record is not a hunt:
 `docs/audit_2026_11_15_hole_hunt.md` holds four defects found by the
 2026-11-15 backend benchmark, one fixed at the size it was found at, two
 fixed on 2026-12-06 and one open (see "Left open" below). Four things to
@@ -479,6 +482,12 @@ Finite temperature (`.claude/rules/thermal.md`):
   that is not the identity is a conserved U(1) or Z_m that freezes the
   basis; a basis name some sites lack is refused
   (`test_audit_2026_12_06b_metts.py`, `test_audit_2026_12_06_leads2.py`).
+- The METTS guard labels the states the collapse samples, one class per
+  eigenvector (`mettsvev._collapse_classes`), and accepts a basis that does
+  not mix them only when a closure over free sites shows every product
+  state connected (`_check_connected`), warning when that needs
+  conditional moves; do NOT label classes by distinct eigenvalues only,
+  and do NOT read a move piece by piece (`test_audit_2026_12_06c_metts.py`).
 
 MPS algebra (`.claude/rules/mps-algebra.md`):
 

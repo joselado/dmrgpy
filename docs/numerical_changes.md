@@ -3350,3 +3350,14 @@ starts from another state and moves by its solver noise.
   session drew the same start. The v3 start still has no singly occupied
   site at even Nf, so a native Hubbard chain in a field (n=4, Nf=4,
   B=0.5) stays 0.02 to 0.46 above sector ED: open.
+- METTS refuses more collapse bases (`docs/audit_2026_12_06c_hole_hunt.md`):
+  a basis whose names do not mix the states of a site, on an H whose moves
+  there depend on other sites, raises unless the guard shows every product
+  state connected; before, ("Sz",) on the 6-site PXP chain at T=0.5 gave
+  <H> = -0.305, -1.956, -1.903 by seed on `"python"` and 0.600, -0.795,
+  -1.884 on v3 for an exact -1.6748. A basis connected only through
+  conditional moves runs and warns. The projector names of a Z3 or Z4
+  clock chain raise (they gave <Prod Tau + h.c.> = 2 or -1 at stderr 0 for
+  0.2910). No accepted number changes; a term on a large support no longer
+  sends the guard to the random witness (0.08 s against 15.7 s at 20
+  all-pairs spins).
