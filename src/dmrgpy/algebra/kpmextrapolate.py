@@ -90,7 +90,7 @@ def require_statsmodels():
     before any moment is computed: without it the whole moment
     computation ran and then failed on the import."""
     try:
-        import statsmodels.tsa.ar_model # noqa: F401
+        from statsmodels.tsa.ar_model import AutoReg # noqa: F401
     except ImportError as e:
         raise ImportError("kpm_extrapolate=True needs statsmodels, which "
                           "is not installed (pip install statsmodels, or "
@@ -117,8 +117,6 @@ def extrapolate_moments(mus0,fac,extrapolation_mode="1/n"):
     test = mus[L:T] # test data
 #    model = AR(train).fit(ic="aic") # get the model
     lags = round(12*(len(train)/100.)**(1/4.))
-    from statsmodels.tsa.ar_model import AR
-    from statsmodels.tsa.arima_model import ARIMA
     from statsmodels.tsa.ar_model import AutoReg
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")

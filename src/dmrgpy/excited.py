@@ -130,6 +130,11 @@ def sector_dimension(self):
     target = tuple(int(sector[k]) for k in names)
     try: types = [_site_class(int(code)) for code in self.sites]
     except (ValueError,TypeError,KeyError): return None
+    # a quantity no site table carries is the charge of an ED-only sector
+    # (Sz of the interleaved spinful chain, built from operators): not
+    # counted here, rather than counted as 0
+    if any(not any(k in t.qn_names() for t in types) for k in names):
+        return None
     counts = {tuple(0 for _ in names):1}
     for t in types:
         own = t.qn_names()

@@ -123,6 +123,20 @@ def test_the_sector_dimension_on_dmrg_is_that_of_ed(make, sector):
     assert excited.search_space_dimension(dm) == ref
 
 
+def test_an_ed_only_sector_charge_is_not_counted_as_zero():
+    """the interleaved spinful chain has spinless sites, so its Sz sector
+    exists on ED only: the count is None there, never 0"""
+    from dmrgpy import excited
+    fc = _on(fermionchain.Spinful_Fermionic_Chain(3), "ED")
+    h = 0
+    for i in range(2):
+        h = h + fc.Cdagup[i] * fc.Cup[i + 1] + fc.Cdagdn[i] * fc.Cdn[i + 1]
+    fc.set_hamiltonian(h + h.get_dagger() + 0.3 * sum(fc.Nup))
+    fc.set_conserved_sector(Nf=3, Sz=1)
+    assert excited.sector_dimension(fc) is None
+    assert len(fc.get_excited(n=2)) == 2
+
+
 def test_the_sector_dimension_is_counted_at_any_size():
     """C(100, 50) states, counted without building anything"""
     from math import comb
