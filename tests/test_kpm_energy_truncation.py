@@ -86,7 +86,16 @@ def test_energy_truncate_removes_high_energy_weight():
     stable residual above threshold is expected and does not vanish with
     further truncation calls; see test_energy_truncate_bounds_krylov_
     spectrum below for the actual size of that residual.)"""
-    np.random.seed(0)
+    for seed in (0, 1, 2):
+        _truncate_twice(seed)
+
+
+def _truncate_twice(seed):
+    """Over seeds 0 to 9 the second call changes the state by 0.0014 to
+    0.043 of the first (2026-12-06); the bound of 1e-2 held for one draw
+    only, and the draw moved when the ground-state solve of the fixture
+    started to draw its random start in float64."""
+    np.random.seed(seed)
     sc = _heisenberg_chain(6)
     session = sc._session
     scaled_H, emin, emax, scale = session._scaled_hamiltonian(kpm_scale=_NARROW_KPM_SCALE)
@@ -101,7 +110,7 @@ def test_energy_truncate_removes_high_energy_weight():
     assert dchange > 1e-3  # truncation actually did something
 
     _, dchange2 = energy_truncate(psi, scaled_H, dK=30, n_sweeps=10, threshold=1.0)
-    assert dchange2 < 1e-2 * dchange  # bulk of the work was the first call
+    assert dchange2 < 1e-1 * dchange  # bulk of the work was the first call
 
 
 def test_energy_truncate_bounds_krylov_spectrum():

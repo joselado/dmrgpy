@@ -27,7 +27,9 @@ def test_pade_factors_are_the_diagonal_approximant():
     for order in (2, 4, 6):
         z = 1e-2
         R = np.prod([(1-b*z)/(1+b*z) for b in imaginarytime.step_factors(1.0, order)])
-        assert abs(R-np.exp(-z)) < 10*z**(order+1)/factorial(order)
+        # the bound of order 6 is 1.4e-16, below the rounding of R itself
+        assert abs(R-np.exp(-z)) < max(10*z**(order+1)/factorial(order),
+                                       8*np.finfo(float).eps)
         for z in np.geomspace(1e-3, 1e4, 50):
             R = np.prod([(1-b*z)/(1+b*z) for b in imaginarytime.step_factors(1.0, order)])
             assert abs(R) <= 1+1e-12

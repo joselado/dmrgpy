@@ -140,7 +140,14 @@ def test_bare_proof_would_have_taken_eig(request, which, monkeypatch):
     monkeypatch.setattr(disentangle, "_is_hermitian", lambda w, A: A.is_hermitian())
     out = mpsalgebra.disentangle_manifold(wfs, _unproven(chain, which))
     # 0.35, 0.32 and 0.165 measured
-    assert np.max(np.abs(_gram(out) - np.eye(len(out)))) > 1e-3
+    err = np.max(np.abs(_gram(out) - np.eye(len(out))))
+    if which == "fermion" and err < 1e-12:
+        # the old decision fails only when LAPACK's eig returns a basis of
+        # the degenerate level that is not orthonormal: it does with MKL
+        # and did not with the cluster's LAPACK on 2026-12-06 (4.4e-16),
+        # so there is nothing to rebuild there
+        pytest.skip("this LAPACK's eig gives an orthonormal basis here")
+    assert err > 1e-3
 
 
 def _projectors(evals, V, tol=1e-8):
