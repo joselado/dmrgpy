@@ -1291,10 +1291,15 @@ class Many_Body_Chain():
           # back to the one that built it -- so push them across here,
           # the same shape as kpmdmrg._sync_kpm_energy_truncation pushing
           # the truncation knobs onto a session. The truncation flag goes
-          # across only so that the ED route can refuse it.
+          # across only so that the ED route can refuse it; the moment
+          # extrapolation is applied there as on DMRG (it used to be
+          # ignored on ED, 2026-12-06 hole hunt, left open)
           edobj.kpm_scale = self.kpm_scale
           edobj.kpm_n_scale = self.kpm_n_scale
           edobj.kpm_energy_truncate = self.kpm_energy_truncate
+          edobj.kpm_extrapolate = self.kpm_extrapolate
+          edobj.kpm_extrapolate_factor = self.kpm_extrapolate_factor
+          edobj.kpm_extrapolate_mode = self.kpm_extrapolate_mode
           return edobj.get_dynamical_correlator(**kwargs)
   def get_spectral_function(self,*args,**kwargs):
       """Single-particle spectral function A_ij(w) of a fermionic chain,

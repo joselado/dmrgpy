@@ -84,6 +84,19 @@ def check_extrapolation_mode(mode):
                             mode))
 
 
+def require_statsmodels():
+    """The extrapolation fits an autoregressive model with statsmodels, an
+    optional dependency (the extra dmrgpy[stats]). Checked with the mode,
+    before any moment is computed: without it the whole moment
+    computation ran and then failed on the import."""
+    try:
+        import statsmodels.tsa.ar_model # noqa: F401
+    except ImportError as e:
+        raise ImportError("kpm_extrapolate=True needs statsmodels, which "
+                          "is not installed (pip install statsmodels, or "
+                          "the extra dmrgpy[stats])") from e
+
+
 def extrapolate_moments(mus0,fac,extrapolation_mode="1/n"):
     """Extrapolate moments"""
     check_extrapolation_mode(extrapolation_mode)

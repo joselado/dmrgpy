@@ -590,7 +590,8 @@ def polynomials_for_broadening(half_width,delta,n_scale=1,nmin=16):
     return max(int(nmin),npol*n_scale)
 
 
-def dm_vivj_energy(m_in,vi,vj,scale=10.,npol=None,ne=500,x=None):
+def dm_vivj_energy(m_in,vi,vj,scale=10.,npol=None,ne=500,x=None,
+        transform=None):
   """Return the correlation function, the Jackson-damped Chebyshev
   reconstruction of <vj|delta(E-m_in)|vi>, on a grid spanning
   [-0.95,0.95]*scale or at the energies x if given.
@@ -605,9 +606,12 @@ def dm_vivj_energy(m_in,vi,vj,scale=10.,npol=None,ne=500,x=None):
   until finding 3 of docs/audit_2026_09_24_hole_hunt.md, so ED's
   get_distribution integrated to 1/scale. It is left as it is, rather
   than normalized like dm_ij_energy, because doing so means changing
-  both callers in step."""
+  both callers in step. transform, when given, maps the npol moments to
+  the moments that are reconstructed (the moment extrapolation of
+  kpm_extrapolate)."""
   if npol is None: npol = ne
   mus = get_moments_vivj(m_in/scale,vi,vj,n=npol)
+  if transform is not None: mus = np.asarray(transform(mus))
   if np.sum(np.abs(mus.imag))>0.001:
 #    print("WARNING, off diagonal has nonzero imaginary elements",np.sum(np.abs(mus.imag)))
     pass

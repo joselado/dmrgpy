@@ -80,6 +80,11 @@ def get_dynamical_correlator(self,name=None,submode="KPM",
                 "fewer than 3 sites.")
         from ..algebra.kpm import validate_kpm_n_scale
         validate_kpm_n_scale(getattr(self,"kpm_n_scale",1))
+        if getattr(self,"kpm_extrapolate",False):
+            from ..algebra import kpmextrapolate
+            kpmextrapolate.check_extrapolation_mode(
+                getattr(self,"kpm_extrapolate_mode","plain"))
+            kpmextrapolate.require_statsmodels()
     # A state set with set_gs(), or passed as wf0=, is measured from its
     # own energy <v|H|v>, the convention of EX here and of every DMRG
     # submode; the solved ground state from e0. The KPM window stays on
@@ -242,10 +247,21 @@ def dynamical_correlator_kpm(h,e0,wf0,A,B,chain=None,
     kpm_scale = getattr(chain,"kpm_scale",0.7)
     n_scale = getattr(chain,"kpm_n_scale",1)
     half = width*kpm_scale # physical half-width of the rescaled interval
+    # kpm_extrapolate, as on DMRG (kpmdmrg.dynamical_correlator_moments):
+    # the moments of a broadening kpm_extrapolate_factor times wider,
+    # continued to that factor times more by kpm.extrapolate_moments
+    transform = None
+    if getattr(chain,"kpm_extrapolate",False):
+        fac = chain.kpm_extrapolate_factor
+        mode = chain.kpm_extrapolate_mode
+        delta = delta*fac
+        transform = lambda mus: kpm.extrapolate_moments(mus,fac=fac,
+                extrapolation_mode=mode)
     npol = kpm.polynomials_for_broadening(half,delta,n_scale=n_scale)
     mc = m - idm*(width/2.) # centre the band, as the DMRG route does
     (xs,ys) = kpm.dm_vivj_energy(mc,vi,vj,scale=half,
-                                npol=npol,ne=npol*10,x=es-width/2.)
+                                npol=npol,ne=npol*10,x=es-width/2.,
+                                transform=transform)
     # xs is the centred grid, so the requested energies go back out
     return es,np.conjugate(ys)*half/np.pi # return correlator
 
