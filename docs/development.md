@@ -9024,7 +9024,15 @@ overlap environments $\langle y|b\rangle$. No MPO of $z-H$ is built and
 $b=B|GS\rangle$ is never compressed: $B|GS\rangle$ and $A^\dagger|GS\rangle$
 are applied exactly to the chain's own state, at its own `maxm`. The
 bond dimension of $y$ is `cvm_maxm`. The start is $b$ made canonical and
-truncated to `cvm_maxm`. For a Hermitian $H$ the local problem is solved
+truncated to `cvm_maxm`, or the solution at the frequency before when the
+two are neighbours, $|z-z'|\leq\eta$ with $\mathrm{Im}\,z$ of the same
+sign, and that solution passed its certificate (`resolvent.warm_neighbour`
+and `resolvent.certified`). A warm solve that ends without its
+certificate is done again from $b$, so a number that is not certified is
+always the one of a cold start: where `cvm_maxm` is short the warm start
+moved the weight by up to 3% (20 sites, `cvm_maxm=30`, $\omega\approx2.5$)
+and saved no time. On the certified part of a dense grid it saves a third
+of the time at the same weights to $10^{-6}$. For a Hermitian $H$ the local problem is solved
 by Lanczos on $H_\mathrm{eff}$ with the Galerkin solution in the Krylov
 space (`implicit.lanczos_fom`, the full orthogonalization method,
 residual $|\beta_kc_k|\leq10^{-10}|b|$). It keeps its Krylov vectors up

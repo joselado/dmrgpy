@@ -1889,9 +1889,14 @@ class Chain:
         None when A^dagger = B, and then a is b. H is built from terms_h.
         hermitian=True takes Lanczos for the local solves (H must be
         Hermitian), else GMRES. nsweeps is the cap on the sweeps and tol
-        the relative tolerance whose tenth ends them (resolvent.py).
-        Returns one record per z (resolvent.resolvent_solve)."""
-        from .resolvent import resolvent_solve
+        the relative tolerance whose tenth ends them (resolvent.py). The
+        solve at z starts from the solution at the z before it when the
+        two are neighbours (resolvent.warm_neighbour) and that solution
+        passed its certificate (resolvent.certified), else from b; a warm
+        solve that ends uncertified is done again from b, so a number
+        that is not certified is the one of a cold start. Returns one
+        record per z (resolvent.resolvent_solve)."""
+        from .resolvent import certified, resolvent_solve, warm_neighbour
         self._reject_sector("resolvent_correlator")
         H = self._mpo(terms_h)
 
@@ -1902,11 +1907,19 @@ class Chain:
             return out
         b = exact(terms_b)
         a = b if terms_a is None else exact(terms_a)
+        def solve(z, y0):
+            return resolvent_solve(H, b, a, complex(z), int(maxdim),
+                                   self.cutoff, int(nsweeps), float(tol),
+                                   bool(hermitian), monitor=monitor, y0=y0)
         out = []
+        y, z_prev = None, None
         for z in zs:
-            _, rec = resolvent_solve(H, b, a, complex(z), int(maxdim),
-                                     self.cutoff, int(nsweeps), float(tol),
-                                     bool(hermitian), monitor=monitor)
+            warm = (warm_neighbour(z_prev, z) and
+                    certified(out[-1], float(tol)))
+            y, rec = solve(z, y if warm else None)
+            if warm and not certified(rec, float(tol)):
+                y, rec = solve(z, None)
+            z_prev = z
             out.append(rec)
         return out
 

@@ -248,6 +248,16 @@ PYBIND11_MODULE(_dmrgcpp, m)
           "resolvent_correlator may hold (default 2**28); past it the "
           "update is summed by a second pass, with the same result. "
           "Process-global, exposed so a test can force that route.");
+    m.def("set_resolvent_warm_start",
+          [](bool on) { resolvent_warm_start() = on; },
+          py::arg("on"),
+          "Enable/disable (default: enabled) the warm start of "
+          "resolvent_correlator from the solution at the neighbouring z. "
+          "Process-global, exposed so a test can compare against cold "
+          "starts.");
+    m.def("get_resolvent_warm_start",
+          []() { return resolvent_warm_start(); },
+          "Whether resolvent_correlator warm-starts between neighbours.");
     m.def("get_fom_basis_bytes",
           []() { return fom_basis_bytes(); },
           "The byte cap of the stored Krylov basis of the local Lanczos "

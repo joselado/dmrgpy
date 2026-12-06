@@ -320,6 +320,16 @@ fom_basis_bytes()
     return bytes;
     }
 
+// Whether Chain::resolvent_correlator starts a solve from the solution at
+// the neighbouring z before it, the C++ copy of pyitensor/resolvent.py's
+// WARM_START (bindings.cc's set_resolvent_warm_start).
+inline bool&
+resolvent_warm_start()
+    {
+    static bool on = true;
+    return on;
+    }
+
 // The Jackson-kernel resolution calibration, the C++ copy of
 // algebra/kpm.py::polynomials_for_broadening (which carries the relation
 // this solves, the measurements behind the constant, and why the floor is
@@ -3363,17 +3373,31 @@ class Chain
         double bnorm = 0.0, anorm = 0.0;
         };
 
+    // Whether a record of resolvent_solve passes its own certificate, the
+    // port of pyitensor/resolvent.py's certified: 100 times the discarded
+    // weight of the last sweep at most tol, and the last change at most a
+    // tenth of tol. A record with no sweep is not certified.
+    static bool
+    resolvent_certified(ResolventRecord const& r, double tol)
+        {
+        if (r.discarded.empty() || std::isnan(r.change)) return false;
+        return 100.0*r.discarded.back()<=tol && r.change<=0.1*tol;
+        }
+
     // y solving (z - H) y = b by two-site sweeps, the port of
     // pyitensor/resolvent.py's resolvent_solve: the start is b made
     // canonical and truncated to maxdim, every sweep is galerkin_sweep
     // with a0 = z, c0 = -1, and after each sweep G = <a|y>; the sweeps stop
     // after at least two once the relative change of Im G (monitor_imag)
     // or of G is at most a tenth of tol, relative to |q| with a floor of
-    // 1e-10 |a||b|/|Im z|, or after nsweeps.
+    // 1e-10 |a||b|/|Im z|, or after nsweeps. y0, when given, replaces b as
+    // the start (the solution at a neighbouring z), and y_out, when
+    // given, receives the solution.
     ResolventRecord
     resolvent_solve(MPO const& H, MPS const& b, MPS const& a, bool same,
                     Cplx z, int maxdim, int nsweeps, double tol,
-                    bool hermitian, bool monitor_imag) const
+                    bool hermitian, bool monitor_imag,
+                    MPS const* y0 = nullptr, MPS* y_out = nullptr) const
         {
         ResolventRecord rec;
         rec.bnorm = std::sqrt(std::abs(innerC(b,b)));
@@ -3381,7 +3405,7 @@ class Chain
         if (rec.bnorm==0.0 || rec.anorm==0.0) return rec;
         double floor = 1E-10*rec.anorm*rec.bnorm/std::max(std::abs(z.imag()),1E-300);
         int maxiter = hermitian ? 2000 : 1000;
-        MPS y = b;
+        MPS y = y0 ? *y0 : b;
         int n = length(y);
         y.position(n,{"Cutoff",-1.0,"MaxDim",std::max(1000000,maxLinkDim(y))});
         y.position(1,{"Cutoff",cutoff_,"MaxDim",maxdim});
@@ -3411,6 +3435,7 @@ class Chain
             prev = q;
             have_prev = true;
             }
+        if (y_out) *y_out = y;
         return rec;
         }
 
@@ -3418,7 +3443,12 @@ class Chain
     // and a = A^dagger wf applied exactly (exact_apply_mpo), terms_a empty
     // meaning A^dagger = B and a = b; H from terms_h. The session surface
     // of pyitensor/chain.py's resolvent_correlator, which cvmexplicit.py
-    // calls for submode="CVM_explicit". Dense indices only.
+    // calls for submode="CVM_explicit". The solve at z starts from the
+    // solution at the z before it when Im z has the same sign,
+    // |z - z_prev| <= |Im z| (pyitensor/resolvent.py's warm_neighbour)
+    // and that solution passed its certificate (resolvent_certified), and
+    // from b otherwise; a warm solve that ends uncertified is done again
+    // from b. Dense indices only.
     std::vector<ResolventRecord>
     resolvent_correlator(std::vector<MOTerm> const& terms_h,
                          std::vector<MOTerm> const& terms_b,
@@ -3434,9 +3464,30 @@ class Chain
         MPS b = exact_apply_mpo(mpo_from_terms(terms_b),wf);
         MPS a = terms_a ? exact_apply_mpo(mpo_from_terms(*terms_a),wf) : b;
         std::vector<ResolventRecord> out;
-        for (auto const& z : zs)
-            out.push_back(resolvent_solve(H,b,a,terms_a==nullptr,z,maxdim,
-                                          nsweeps,tol,hermitian,monitor_imag));
+        MPS y;
+        bool have_y = false;
+        for (size_t k=0;k<zs.size();++k)
+            {
+            Cplx z = zs[k];
+            bool warm = have_y && resolvent_warm_start() &&
+                ((z.imag()>0)==(zs[k-1].imag()>0)) &&
+                std::abs(z-zs[k-1])<=std::abs(z.imag()) &&
+                resolvent_certified(out.back(),tol);
+            MPS ynew;
+            auto rec = resolvent_solve(H,b,a,terms_a==nullptr,z,maxdim,
+                                       nsweeps,tol,hermitian,monitor_imag,
+                                       warm ? &y : nullptr,&ynew);
+            if (warm && !resolvent_certified(rec,tol))
+                {
+                ynew = MPS();
+                rec = resolvent_solve(H,b,a,terms_a==nullptr,z,maxdim,
+                                      nsweeps,tol,hermitian,monitor_imag,
+                                      nullptr,&ynew);
+                }
+            out.push_back(rec);
+            have_y = length(ynew)>0;
+            if (have_y) y = ynew;
+            }
         return out;
         }
 

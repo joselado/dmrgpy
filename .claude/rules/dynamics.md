@@ -131,3 +131,10 @@ edited. The convention every submode returns is in the module docstring of
   0.04 to 0.06. Its certificate is the MEDIAN leave-one-out move of the
   curve, warned above 0.1 of the peak; the largest move flags a spurious
   pole, not the error (`test_audit_2026_12_06_resolvent.py`).
+- **`CVM_explicit` warm-starts only from a certified neighbour**, on
+  `"python"` (`resolvent.certified`) and v3 (`resolvent_certified`), and
+  redoes from B|GS> a warm solve that ends uncertified. Do NOT warm-start
+  from any neighbour: where `cvm_maxm` is short (20 sites, maxm 30,
+  omega 1.6 to 2.5) the warm start moved the weight by 3e-3 to 3e-2, above
+  a tenth of `cvm_weight_tol`, and saved no time
+  (`test_resolvent_krylov_basis.py`).

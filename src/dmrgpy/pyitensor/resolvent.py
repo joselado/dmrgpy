@@ -53,6 +53,31 @@ SWEEP_FRACTION = 0.1
 # 100 times the sum of the discarded weights of the last sweep is the
 # estimate of the relative error from the bond dimension.
 DISCARDED_FACTOR = 100.0
+# Whether resolvent_correlator starts the solve at z from the solution at
+# the z before it, when the two are neighbours (warm_neighbour).
+WARM_START = True
+
+
+def warm_neighbour(z_prev, z):
+    """Whether the solution at z_prev is a start for the solve at z: Im z
+    of the same sign, and |z - z_prev| at most |Im z|, the broadening, so
+    the two resolvents differ by less than the width of a line."""
+    if z_prev is None or not WARM_START:
+        return False
+    z_prev, z = complex(z_prev), complex(z)
+    return (np.sign(z.imag) == np.sign(z_prev.imag) and
+            abs(z - z_prev) <= abs(z.imag))
+
+
+def certified(rec, tol):
+    """Whether a record of resolvent_solve passes its own certificate, the
+    test cvmexplicit.py reads: DISCARDED_FACTOR times the discarded weight
+    of the last sweep at most tol, and the last change at most
+    SWEEP_FRACTION*tol. A record with no sweep is not certified."""
+    if not rec["discarded"] or rec["change"] is None:
+        return False
+    return (DISCARDED_FACTOR * rec["discarded"][-1] <= tol and
+            rec["change"] <= SWEEP_FRACTION * tol)
 
 
 def _norm(mps):
@@ -61,11 +86,12 @@ def _norm(mps):
 
 def resolvent_solve(H, b, a, z, maxdim, cutoff, nsweeps, tol, hermitian,
                     monitor="imag", local_tol=1e-10, maxiter=None,
-                    krylov=30, min_sweeps=2):
+                    krylov=30, min_sweeps=2, y0=None):
     """y solving (z - H) y = b by two-site sweeps, and the record of the
     solve. b and a are MPS on the sites of the MPO H; a may be b itself.
 
-    The start is b made canonical and truncated to maxdim. A sweep is a
+    The start is b made canonical and truncated to maxdim, or y0 when it
+    is given (the solution at a neighbouring z). A sweep is a
     right and a left half sweep. After each sweep G = <a|y> is formed; the
     sweeps stop after at least `min_sweeps` once the relative change of
     the monitored quantity, Im G for monitor="imag" and G for "complex",
@@ -91,7 +117,7 @@ def resolvent_solve(H, b, a, z, maxdim, cutoff, nsweeps, tol, hermitian,
     if bnorm == 0.0 or anorm == 0.0:  # (z - H)^-1 0 = 0, and <0|y> = 0
         return b.copy(), rec
     floor = 1e-10 * anorm * bnorm / max(abs(z.imag), 1e-300)
-    y = _fresh_copy(b)
+    y = _fresh_copy(b if y0 is None else y0)
     n = y.length()
     y.position(n)
     y.position(1, cutoff=cutoff, maxdim=maxdim)

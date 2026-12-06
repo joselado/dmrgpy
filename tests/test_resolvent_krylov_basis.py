@@ -118,3 +118,100 @@ def test_cvm_explicit_is_bit_identical_without_the_basis(version, monkeypatch):
         assert r0["sweeps"] == r1["sweeps"]
         # the second pass costs about twice the products
         assert sum(r1["matvecs"]) > 1.5 * sum(r0["matvecs"])
+
+
+# The warm start of resolvent_correlator: the solve at z starts from the
+# solution at the z before it when Im z has the same sign,
+# |z - z_prev| <= |Im z| (resolvent.warm_neighbour) and that solution is
+# certified (resolvent.certified), else from b; a warm solve that ends
+# uncertified is redone from b.
+
+def _set_warm(version, on):
+    if version == 3:
+        cppext.get_backend(3).set_resolvent_warm_start(on)
+    else:
+        from dmrgpy.pyitensor import resolvent
+        resolvent.WARM_START = on
+
+
+def _records(sc, A, B, zs, version, warm, maxdim=16):
+    from dmrgpy.multioperatortk import canonical
+    adjoint = bool(canonical.is_dagger_pair(A, B))
+    _set_warm(version, warm)
+    try:
+        recs = sc._session.resolvent_correlator(
+            sc.hamiltonian.to_terms(), B.to_terms(),
+            None if adjoint else A.get_dagger().to_terms(),
+            sc.get_gs().cpp_handle, [complex(z) for z in zs], maxdim, 10, 1e-2,
+            True, "imag" if adjoint else "complex")
+    finally:
+        _set_warm(version, True)
+    return [dict(r) for r in recs]
+
+
+VERSIONS = ["python", pytest.param(3, marks=pytest.mark.skipif(
+    not cppext.available(3), reason="needs the compiled v3 extension"))]
+
+
+@pytest.mark.parametrize("version", VERSIONS)
+def test_warm_start_only_between_neighbours(version):
+    """z far apart, and the first z of the other sign, start cold: their
+    records are those of cold starts to the bit. At cvm_maxm=16, exact on
+    8 sites, every solve is certified, so the neighbours start warm."""
+    sc = _heisenberg(8, version)
+    e0 = sc.gs_energy()
+    A, B = sc.Sz[2], sc.Sz[4]  # not an adjoint pair: z+ and z- solves
+    zs = [e0 + 0.5 + 0.2j, e0 + 0.6 + 0.2j, e0 + 1.5 + 0.2j,
+          e0 + 0.5 - 0.2j, e0 + 0.6 - 0.2j]
+    cold = _records(sc, A, B, zs, version, False)
+    warm = _records(sc, A, B, zs, version, True)
+    for k in (0, 2, 3):  # first, a jump of 0.9 > 0.2, the first z-
+        assert warm[k]["G"] == cold[k]["G"]
+        assert warm[k]["G_sweeps"] == cold[k]["G_sweeps"]
+    for k in (1, 4):  # neighbours: a warm start, the same G within tol
+        assert warm[k]["G_sweeps"] != cold[k]["G_sweeps"]
+        assert abs(warm[k]["G"] - cold[k]["G"]) <= 1e-3 * abs(cold[k]["G"])
+
+
+@pytest.mark.parametrize("version", VERSIONS)
+def test_uncertified_solves_are_those_of_cold_starts(version):
+    """at a bond dimension far too small no solve passes its certificate,
+    so no number moves: every record is that of a cold start, to the bit"""
+    from dmrgpy.pyitensor import resolvent
+    sc = _heisenberg(8, version)
+    e0 = sc.gs_energy()
+    zs = [e0 + w + 0.2j for w in np.linspace(0.4, 1.2, 9)]
+    cold = _records(sc, sc.Sz[3], sc.Sz[3], zs, version, False, maxdim=2)
+    warm = _records(sc, sc.Sz[3], sc.Sz[3], zs, version, True, maxdim=2)
+    assert not any(resolvent.certified(r, 1e-2) for r in cold)
+    for rc, rw in zip(cold, warm):
+        assert rw["G_sweeps"] == rc["G_sweeps"]
+        assert rw["discarded"] == rc["discarded"]
+
+
+@pytest.mark.parametrize("version", VERSIONS)
+def test_warm_start_on_a_dense_grid_matches_cold_and_ed(version):
+    """a grid of spacing delta/5 across the low poles: warm and cold
+    agree to a tenth of cvm_weight_tol, and both are the ED curve"""
+    sc = _heisenberg(8, version)
+    sc.cvm_maxm = 16  # the exact bond dimension of 8 sites
+    A = B = sc.Sz[3]
+    es = np.linspace(0.2, 1.4, 31)
+    _set_warm(version, False)
+    try:
+        _, cold, rc = _cvm_grid(sc, A, B, es)
+    finally:
+        _set_warm(version, True)
+    _, warm, rw = _cvm_grid(sc, A, B, es)
+    _, ref = sc.get_dynamical_correlator(mode="ED", submode="INV",
+                                         name=(A, B), es=es, delta=0.2)
+    assert np.max(np.abs(warm - cold) / np.abs(cold)) <= 1e-3
+    assert np.max(np.abs(warm - ref)) <= 1e-3 * np.max(np.abs(ref))
+    assert rw["converged"] == rc["converged"]
+
+
+def _cvm_grid(sc, A, B, es):
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        return sc.get_dynamical_correlator(
+            submode="CVM_explicit", name=(A, B), es=es, delta=0.2, info=True)
