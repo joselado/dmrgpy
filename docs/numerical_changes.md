@@ -3380,3 +3380,10 @@ starts from another state and moves by its solver noise.
   0.4(AA + Adag Adag) at T=0.5 it gives <H> between -3.771 and -3.749 over
   three seeds on `"python"` and v3, at error 0.010, for an exact -3.7575.
   No existing number moves.
+- `get_excited_states` on DMRG also warns on any state, the ground state
+  included, whose energy variance is above 1e-10 S^2, naming maxm and
+  nsweeps; the warning also reaches `get_gap`, `get_gs_degeneracy`, the
+  SECTOR correlators, fidelity and the effective Hamiltonian. No number
+  changes. The default maxm=30 in 15 sweeps warns from about 24 sites on
+  (Heisenberg, t-V, XXZ), where its energies are off by up to 1.5e-6 of S
+  at 100 sites.

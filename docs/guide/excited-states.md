@@ -26,7 +26,10 @@ DMRG finds each excited state as the ground state of $H$ plus a penalty
 on the states already found. This search can converge to a wrong state.
 When the energy variance of a state is much larger than that of the ground
 state, a warning is printed, and the state should be checked with more
-sweeps, a larger `maxm` or `mode="ED"` on a smaller chain. The keywords are:
+sweeps, a larger `maxm` or `mode="ED"` on a smaller chain. A state whose
+variance is above $10^{-10}$ of the squared energy scale of $H$ also warns,
+naming `maxm` and `nsweeps`, since then all the states are limited by the
+schedule. The keywords are:
 
 - `n`: the number of states (default 2). With `mode="ED"`, an `n` larger
   than the dimension of the space, or of the conserved sector, raises
