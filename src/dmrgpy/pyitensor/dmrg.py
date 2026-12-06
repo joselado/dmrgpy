@@ -340,14 +340,17 @@ def _all_left_environments(H, ket):
     return env
 
 
-def two_site_heff(L, Lbra, H, ket, i, R, Rbra):
+def two_site_heff(L, Lbra, H, ket, i, R, Rbra, in_place=False):
     """The 2-site effective Hamiltonian at bond (i,i+1), as a matvec over
     flat arrays shaped like ket.A(i)*ket.A(i+1) -- shared by dmrg.py's own
     Lanczos ground-state search and tdvp.py's Krylov real-time propagation,
     so both build the identical operator. Returns (matvec, order_in,
     shape, x0) where x0 is ket's own current 2-site tensor, flattened in
     `order_in`'s axis order (which the caller reshapes results back into
-    to build an ITensor)."""
+    to build an ITensor). in_place=True, which the DMRG local solves pass,
+    takes the matvec plan in which the vector is never transposed
+    (kernels._plan_vector_in_place); the same operator, its sums in
+    another order."""
     Ti, Tj = ket.A(i), ket.A(i + 1)
     left_link = _link_at(ket, i, i - 1)
     right_link = _link_at(ket, i + 1, i + 2)
@@ -362,7 +365,8 @@ def two_site_heff(L, Lbra, H, ket, i, R, Rbra):
     order_out = ([Lbra] if Lbra else []) + [s_i_out, s_j_out] + ([Rbra] if Rbra else [])
     H_i, H_j = H.A(i), H.A(i + 1)
     pieces = [p for p in (L, H_i, H_j, R) if p is not None]
-    matvec = kernels.make_matvec(pieces, order_in, shape, order_out)
+    matvec = kernels.make_matvec(pieces, order_in, shape, order_out,
+                                 in_place=in_place)
 
     return matvec, order_in, shape, x0
 
@@ -641,7 +645,8 @@ def _local_ground_state(L, Lbra, R, Rbra, H, ket, i, niter, niter_floor=None,
     start (_noisy_start). penalty, when given, is (P, PL, PLbra, PR, PRbra):
     an MPO that H already contains and its environments, whose diagonal is
     taken out of the one that sets the Davidson stop (see dmrg())."""
-    matvec, order_in, shape, x0 = two_site_heff(L, Lbra, H, ket, i, R, Rbra)
+    matvec, order_in, shape, x0 = two_site_heff(L, Lbra, H, ket, i, R, Rbra,
+                                                in_place=True)
     x0 = _noisy_start(x0, noise)
 
     dim = x0.size
@@ -1072,7 +1077,8 @@ def _local_ground_state_penalized(L, Lbra, R, Rbra, H, ket, i, niter, projs, wei
     value for the sweep."""
     if budget is None:
         budget = DAVIDSON_NITER_PENALIZED
-    matvec_H, order_in, shape, x0 = two_site_heff(L, Lbra, H, ket, i, R, Rbra)
+    matvec_H, order_in, shape, x0 = two_site_heff(L, Lbra, H, ket, i, R, Rbra,
+                                                  in_place=True)
     proj_flats = [p.transpose_to(order_in).reshape(-1) for p in projs]
 
     def matvec(v):

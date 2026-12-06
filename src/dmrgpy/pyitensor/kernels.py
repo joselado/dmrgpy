@@ -368,7 +368,101 @@ def _make_matvec_numba(pieces, order_in, shape_in, order_out):
     return matvec
 
 
-def _make_matvec_planned(pieces, order_in, shape_in, order_out):
+def _plan_vector_in_place(pieces, order_in, order_out):
+    """A plan for the chain v(order_in) * pieces[0] * pieces[1] * ... in
+    which the vector is never transposed, or None when the chain does not
+    allow one.
+
+    _plan_contraction_chain moves the contracted legs of the vector to its
+    end before every matmul, which copies the vector at every step. Here
+    the operator is transposed instead, once per plan: at each step the
+    legs the piece contracts must be one contiguous block of the vector's
+    current layout (lead, block, trail), the piece is laid out as
+    (free, block), and one matmul replaces the block by the piece's free
+    legs in place: Op @ v(block, trail) with no lead, v(lead, block) @
+    Op^T with no trail, and the batched Op @ v(lead, block, trail)
+    otherwise. The free legs are ordered by their place in order_out
+    first, then the rest, which puts the legs the next piece contracts
+    next to each other in every chain dmrg.py and tdvp.py build: for the
+    two-site chain (l, s, t, r) * L * W_i * W_j * R the layouts are
+    (l', a, s, t, r), (l', s', b, t, r), (l', s', t', c, r) and
+    (l', s', t', r'), which is order_out with no final transpose.
+
+    Returns (steps, operands, final_perm, cur_shape): steps holds
+    (kind, lead, block, trail) sizes per piece, operands the piece arrays
+    laid out for it, final_perm the transpose into order_out (None when
+    the layout already is order_out) and cur_shape the dimensions of the
+    last layout."""
+    cur = list(order_in)
+    out = list(order_out)
+    steps = []
+    operands = []
+    for p in pieces:
+        pinds = list(p.inds)
+        pos = [k for k, ind in enumerate(cur) if ind in pinds]
+        if not pos or pos[-1] - pos[0] + 1 != len(pos):
+            return None
+        lo, hi = pos[0], pos[-1] + 1
+        block = cur[lo:hi]
+        free = [ind for ind in pinds if ind not in block]
+        if len(free) + len(block) != len(pinds) or any(ind in cur for ind in free):
+            return None
+        free.sort(key=lambda ind: out.index(ind) if ind in out
+                  else len(out) + pinds.index(ind))
+        lsz = int(np.prod([ind.dim for ind in cur[:lo]], dtype=int))
+        csz = int(np.prod([ind.dim for ind in block], dtype=int))
+        tsz = int(np.prod([ind.dim for ind in cur[hi:]], dtype=int))
+        fsz = int(np.prod([ind.dim for ind in free], dtype=int))
+        if lsz == 1 and tsz == 1:
+            kind = 0
+        elif lsz == 1:
+            kind = 1
+        elif tsz == 1:
+            kind = 2
+        else:
+            kind = 3
+        if kind == 2:
+            perm = [pinds.index(ind) for ind in block + free]
+            operands.append(p.array.transpose(perm).reshape(csz, fsz))
+        else:
+            perm = [pinds.index(ind) for ind in free + block]
+            operands.append(p.array.transpose(perm).reshape(fsz, csz))
+        steps.append((kind, lsz, csz, tsz))
+        cur = cur[:lo] + free + cur[hi:]
+    if len(cur) != len(out) or any(ind not in cur for ind in out):
+        return None
+    final_perm = tuple(cur.index(ind) for ind in out)
+    if final_perm == tuple(range(len(final_perm))):
+        final_perm = None
+    cur_shape = tuple(ind.dim for ind in cur)
+    return tuple(steps), tuple(operands), final_perm, cur_shape
+
+
+def _matvec_in_place_impl(v_flat, operands, steps, final_perm, cur_shape):
+    """The chain of _plan_vector_in_place: one matmul per piece, the vector
+    only reshaped (a view) between them. Method-only, so it runs unchanged
+    on a device array, and jitted like _matvec_chain_impl, with the plan
+    static and the operands traced."""
+    cur = v_flat
+    for (kind, lsz, csz, tsz), Op in zip(steps, operands):
+        if kind == 0:
+            cur = Op @ cur.reshape(csz)
+        elif kind == 1:
+            cur = Op @ cur.reshape(csz, tsz)
+        elif kind == 2:
+            cur = cur.reshape(lsz, csz) @ Op
+        else:
+            cur = Op @ cur.reshape(lsz, csz, tsz)
+    if final_perm is not None:
+        cur = cur.reshape(cur_shape).transpose(final_perm)
+    return cur.reshape(-1)
+
+
+_matvec_in_place = bk.jit(_matvec_in_place_impl, static_argnums=(2, 3, 4))
+
+
+def _make_matvec_planned(pieces, order_in, shape_in, order_out,
+                         in_place=False):
     """Same precomputed transpose+reshape+matmul plan as _make_matvec_numba
     (_plan_contraction_chain), executed directly in NumPy instead of through
     a numba-compiled closure -- no JIT compile tax, no host<->device
@@ -391,7 +485,32 @@ def _make_matvec_planned(pieces, order_in, shape_in, order_out):
     floating-point summation order (same tensordot-equivalent transpose/
     reshape/matmul per step, in the same left-to-right order as before) --
     it only removes redundant replanning, so it carries none of that
-    change's excited-state-convergence-margin risk."""
+    change's excited-state-convergence-margin risk.
+
+    With in_place=True the chain runs by _plan_vector_in_place whenever it
+    allows one, which every chain of dmrg.py and tdvp.py does: the vector
+    is never transposed, the operators are, once per plan. That changes
+    the order of the sums inside the matmuls, so results move by rounding
+    (1e-11 in the energy of a 60-site Heisenberg chain), and the ground-
+    state solve is 10% faster at 60 sites, maxm 64, in float64. Only the
+    DMRG local solves ask for it (dmrg.py's two_site_heff with
+    in_place=True). Time evolution keeps the plan below, bit for bit: the
+    stiff Lindbladian of test_lindblad.py amplifies the rounding of its
+    matvec (the Lindbladian applied to a state near the steady state
+    cancels to 1e-8 of its terms), and a perturbation of 1e-11 of the
+    matvec output moved its occupations by 7e-4 to 1e-2 against ED, so the
+    in-place sums moved them by 3e-3 there. A chain the in-place plan does
+    not cover keeps the plan below too."""
+    zc = (_plan_vector_in_place(pieces, order_in, order_out) if in_place
+          else None)
+    if zc is not None:
+        zsteps, zops, zperm, zshape = zc
+
+        def matvec(v_flat):
+            return _matvec_in_place(v_flat, zops, zsteps, zperm, zshape)
+
+        return matvec
+
     steps, final_perm = _plan_contraction_chain(pieces, order_in, order_out)
 
     # Hoist the *operand* side of every step out of the closure. `Bt`
@@ -463,7 +582,7 @@ def _matvec_chain_impl(v_flat, operands, shape_in, plan, final_perm,
 _matvec_chain = bk.jit(_matvec_chain_impl, static_argnums=(2, 3, 4, 5))
 
 
-def make_matvec(pieces, order_in, shape_in, order_out):
+def make_matvec(pieces, order_in, shape_in, order_out, in_place=False):
     """pieces: the fixed ITensor operators sandwiching the vector (e.g.
     [L, H_i, H_j, R], with None entries already filtered out by the
     caller). order_in/shape_in describe how a flat vector reshapes into
@@ -479,7 +598,11 @@ def make_matvec(pieces, order_in, shape_in, order_out):
     compiled jax.numpy.einsum call if JAX is available and enabled, else
     the plain-NumPy precomputed-plan chain (_make_matvec_planned) -- always
     available, no opt-in required, see its own docstring for why this is
-    make_matvec()'s default rather than a bare ITensor.__mul__ chain."""
+    make_matvec()'s default rather than a bare ITensor.__mul__ chain.
+
+    in_place=True asks the planned chain for the plan in which the vector
+    is never transposed (_plan_vector_in_place); see
+    _make_matvec_planned for who asks and why the others do not."""
     if bk.is_device():
         # Both opt-in paths below convert per call -- the numba contractor
         # takes host arrays, and the fused-einsum one ends in
@@ -488,7 +611,8 @@ def make_matvec(pieces, order_in, shape_in, order_out):
         # made the pre-port JAX path 5-11x slower (see backend.py). The
         # planned chain is method-only and stays resident, so it is the
         # only correct choice here regardless of what the flags say.
-        return _make_matvec_planned(pieces, order_in, shape_in, order_out)
+        return _make_matvec_planned(pieces, order_in, shape_in, order_out,
+                                    in_place)
 
     if available_numba():
         return _make_matvec_numba(pieces, order_in, shape_in, order_out)
@@ -505,4 +629,5 @@ def make_matvec(pieces, order_in, shape_in, order_out):
 
         return matvec
 
-    return _make_matvec_planned(pieces, order_in, shape_in, order_out)
+    return _make_matvec_planned(pieces, order_in, shape_in, order_out,
+                                in_place)
