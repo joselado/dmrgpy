@@ -12,8 +12,15 @@ def thermal_vev(MB,Op,submode="EX",**kwargs):
 
 
 def thermal_vev_ex(MB,Op,mode="ED",T=0.,**kwargs):
-    """Thermal VEV with excited states"""
-    dim = MB.get_hamiltonian().shape[0] # full Hilbert space dimension
+    """Thermal VEV with excited states: the Boltzmann sum over the exact
+    eigenstates of the ED object MB. mode= is "ED" or nothing; any other
+    value raises, since there is no other route here (it used to be taken
+    and dropped, 2026-12-06 hole hunt, left open)."""
+    if mode!="ED":
+        raise ValueError("thermal_vev_ex: mode=%r, but this is the exact "
+                "Boltzmann sum over ED eigenstates and has only mode=\"ED\"; "
+                "on an MPS backend use metts_vev()" % (mode,))
+    dim = MB.get_hamiltonian().shape[0] # dimension of the space (the sector)
     n_requested = kwargs.get("n",None)
     if n_requested is None: # caller did not ask for a specific truncation
         if dim<=maxsize: # small enough to diagonalize exactly anyway
