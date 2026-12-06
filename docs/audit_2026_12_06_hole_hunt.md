@@ -69,7 +69,7 @@ scratch, repository and d22 paths are written `<scratch>`, `<repo>`,
 
 `bug` &middot; severity **HIGH** &middot; CONFIRMED, NARROWED &middot; lens `nh-eigensolver` &middot; cluster `nh-1`
 
-**Status**: OPEN
+**Status**: FIXED in `add2e941`, NUMBERS CHANGE. The `"python"` NH-DMRG sweep holds a sector by grading: the pair starts graded, both local Krylov solves are masked to the allowed charge blocks, the shared isometry is diagonalized block by block and every new link is labelled, as the QN indices of v3 do; a pair outside the sector is a redrawn attempt. On the 6-site non-reciprocal chain at Nf=2 the energy went from -2.1714491-0.85097105j (0.86 off, <N>=3) to -2.04840686 (2.5e-15 off), on the PT XX chain at 2Sz=4 from -1.39612641-0.20120744j to -0.84955571, and the generalized problem from -2.09714826-0.91078299j to -1.9589077-0.04836283j; a conjugate-pair sector level at 10 sites, Nf=4, is certified in 1 to 2 s. Pinned by `tests/test_audit_2026_12_06_nh.py`.
 
 **Where**: src/dmrgpy/pyitensor/chain.py:1070-1087 (Chain.nhdmrg, no charge penalty; nhdmrg_generalized at 1089-1114 has the same shape), src/dmrgpy/pyitensor/sector.py:34-36 (penalty "used by gs_energy/excited_states only"), src/dmrgpy/nhlevels.py:70 and 322 (the imaginary-time route is not available in a sector, so the call goes to NH-DMRG), src/dmrgpy/excited.py:162 (n==1 short circuit to gs_energy)
 
@@ -1555,7 +1555,7 @@ Other defects the reviewer met:
 
 `bug` &middot; severity **MEDIUM** &middot; CONFIRMED, NARROWED &middot; lens `nh-eigensolver` &middot; cluster `nh-2`
 
-**Status**: OPEN
+**Status**: FIXED in `194208f8`, NUMBERS CHANGE. `get_gs_degeneracy` counts the lowest levels of `get_excited` for every mode and every H (`degeneracy.gs_degeneracy_simple`), so the DMRG branch takes `dmode=` and is shift invariant, and an unknown mode raises `ValueError`: 4 sites with H+3 went from 1.0085 to 1.0114 to 2.0102, the ED value. Pinned by `tests/test_audit_2026_12_06_nh.py`.
 
 **Where**: src/dmrgpy/degeneracy.py:12-13 (e0 = gs_energy(); eigenvalue_degeneracy(self, H, 1.2*e0)), src/dmrgpy/degeneracy.py:60-73 (the n+2 levels nearest the target, counted by real part), src/dmrgpy/algebra/arpacktk.py:677-720 (shift_invert_excited_states)
 
@@ -1702,7 +1702,7 @@ Other defects the reviewer met:
 
 `bug` &middot; severity **MEDIUM** &middot; CONFIRMED &middot; lens `nh-eigensolver` &middot; cluster `nh-3`
 
-**Status**: OPEN
+**Status**: FIXED in `dfb315a8` and `ce482d73`, NUMBERS CHANGE. When both non-Hermitian routes miss the certificate, the pair of smaller backward error (`nhdmrg.backward_error`, the residual per unit norm) is kept; pass or fail stays the certificate, and an uncertified result is a RuntimeWarning, no longer a print. On the 10-site Hatano-Nelson chain at t_r/t_l=0.05 the distance from the exact E0 went from 0.38 to 0.71 to 0.016 to 0.018 on both backends, still warned. Pinned by `tests/test_audit_2026_12_06_nh.py`.
 
 **Where**: src/dmrgpy/nhlevels.py:333-351 (resid from _certificate, NH-DMRG run, `if resid2 <= resid` keeps its pair), src/dmrgpy/nhdmrg.py:87-97 (_certificate takes the residual norms of states normalized to <psil|psir> = 1, not per unit norm)
 
@@ -1885,7 +1885,7 @@ Other defects the reviewer met:
 
 `bug` &middot; severity **MEDIUM** &middot; CONFIRMED, NARROWED &middot; lens `nh-eigensolver` &middot; cluster `nh-5`
 
-**Status**: OPEN
+**Status**: FIXED in `26593d4c` and `ce482d73`, NUMBERS CHANGE. EX on ED takes its left states by eigenvalue (`dcex._true_left_states`, every eigenvector of H^dagger in the tie window of a kept level, paired by `pair_left_right`), widening the ARPACK search above maxsize, and `blockdavidson._biorthogonal_coefficients` tests G^(1/2) M, never the formed M^dag G^+ M. On the 6-site PT chain nex=28 raised and now agrees with the dual-basis sum to 2.2e-13, nex=31 to 33 were wrong by up to 5.4e-2 of a peak of 0.619 and are now exact; the 8-site ferromagnet at nex=1 and 2 raised and is exact. Pinned by `tests/test_audit_2026_12_06_nh.py`.
 
 **Where**: src/dmrgpy/dcex.py:251-252 (k = min(dim, n+6); lowest_states(dagger(h), n=k)), src/dmrgpy/algebra/blockdavidson.py:408-430 (_biorthogonal_coefficients raises), src/dmrgpy/algebra/algebra.py:445-467 (eigen_order: imaginary part ascending inside a tie, which reverses for H^dagger)
 
@@ -2220,7 +2220,7 @@ Nothing can be saved for a Hermitian H with a general pair and no conjugation sy
 
 `performance` &middot; severity **LOW** &middot; CONFIRMED, NARROWED &middot; lens `nh-eigensolver` &middot; cluster `nh-4`
 
-**Status**: OPEN
+**Status**: FIXED in `26593d4c`; no number moves. `submode="EX"` on ED builds each operator matrix once per call and caches the left states with the basis: 5.87 s to 0.026 s at 9 sites, 1202 builds to 3. Pinned by `tests/test_audit_2026_12_06_nh.py::test_ex_on_ed_builds_each_operator_once`.
 
 **Where**: src/dmrgpy/dcex.py:91-93 (Aop, Bop, Hop by wsex[a].aMb(Op, wsex[b])), src/dmrgpy/edtk/edchain.py:461 and 399-405 (State.aMb -> State.__rmul__ -> MBO.MO2matrix(a) on every call), src/dmrgpy/dcex.py:251-252 (_true_left_states diagonalizes H^dagger again on every call)
 
@@ -3157,13 +3157,17 @@ What the fixes left open, by cluster.
 - `metts`: with a pair term a boson chain refuses every collapse basis, since every Hermitian boson name is diagonal; a quadrature name (A + A^dag) on the boson sites of the three backends would let METTS mix the parity, an author's pick. `SpinBoson_Chain` with ("Sz",) is not checked; the cost of the witness on large fermion chains was not measured.
 - `gaussian`: the circuit error is not returned as a certificate; a basis object stays bound to the chain that built it (storing no chain in `GaussianBasis` is the cleaner design); the cost of the rotated Kondo cloud at L=40 was not measured.
 
+- `nh`: the best-of-ntries order inside `nhdmrg()` still uses the certificate (neither number orders stalled attempts); `groundstate.warn_unconverged` still prints on reuse; `"python"` `get_excited(n=2)` at 10 sites, Nf=3 refuses (the Arnoldi route finds no state of the sector); at 12 sites, Nf=5, a conjugate-pair sector level stalls in 2 of 3 draws on `"python"` as on v3 (warned); EX at a cut inside an exactly degenerate level returns the least-norm projector without a warning; on the Hatano-Nelson chain EX raises at kappa above 1e12, as before.
+
 Found during the fix pass, outside the clusters.
 
 - FIXED in `719a4d3f`: on v3 a sector that fixes Nf alone kept the S^z of its start when H conserves S^z, since the start was a sum of permutations of one product state; a native Hubbard chain at Nf=3 in a field returned -1.42009 for the exact -2.22009 in one draw of three. The start now spans the charges the sector leaves free, on v3 and `"python"` (`tests/test_sector_conservation.py::test_a_sector_that_fixes_only_nf_reaches_every_sz`).
 - FIXED in `fd516e9c`: an excited sector solve of `"python"` could stop in a neighbouring sector at the last states of a nearly full sector, which the grading of the bond bases (`436313c7`) exposed in the SECTOR spectral function of S^x; it is retried from new in-sector starts.
 - Flaky under test order, not diagnosed: `tests/test_audit_2026_12_06_misc.py::test_full_four_point_tensor_on_native_spinful_python` and `tests/test_audit_2026_09_25b_cvm.py::test_cvm_resolves_a_line_at_full_bond_dimension[python]` each failed once inside a long batch and pass alone and in their own files.
 - The baseline full suite of `6541732e` on the cluster failed in 9 tests. Four compare file paths and failed because the job copied the tree per task; one is the NRG head that `216a6598` seeds; three (a Gaussian-basis gauge, the order of a conjugate pair of the JAX block Davidson, an ARPACK convergence) pass on the workstation and depend on the BLAS and the JAX plugins of the cluster.
-- `tensor_to_array` of `bindings.cc` copies element by element, about 40% of the new v3 sweep of static profiles at 100 sites.
+- FIXED in `fa67ebfd`: `tensor_to_array` of `bindings.cc` copied element by element, about 40% of the new v3 sweep of static profiles at 100 sites; it reads dense storage in one strided pass (0.157 s to 0.002 s for the arrays of a 100-site state, the same arrays to the bit).
+- FIXED: the real-arithmetic solve of `eb2078dd` hands TASK a real `"python"` state, for which `taskdmrg.real_gauge_state` returned the complex MPO of H, so the tangent space was complex again (`tests/test_kondo_speedups_task.py`).
+- `tests/test_kondo_speedups_task.py::test_a_real_export_gives_the_real_form_and_the_same_curve` fails with the OpenBLAS of d22, where the old complex products of its reference give exact zeros, and passes with MKL; the test reads rounding, not a defect.
 
 
 ## The hunters' leads, not reviewed

@@ -427,6 +427,10 @@ Non-Hermitian Hamiltonians (`.claude/rules/non-hermitian.md`):
 - ED orders a non-Hermitian spectrum by real part first
   (`algebra.eigen_order`), and takes the left state by its eigenvalue
   (`test_audit_2026_11_21_nh.py`).
+- `"python"` NH-DMRG holds a sector by grading (masked local solves, a
+  block-wise isometry), not by the charge penalty; when both routes miss
+  the certificate the pair of smaller backward error is kept, and EX on
+  ED takes its left states by eigenvalue (`test_audit_2026_12_06_nh.py`).
 
 Finite temperature (`.claude/rules/thermal.md`):
 

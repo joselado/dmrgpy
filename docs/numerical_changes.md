@@ -3161,3 +3161,24 @@ starts from another state and moves by its solver noise.
   of the level, as any solve may give. A ground-state energy and one `vev`
   on 16 spins take 2.3 s against 16.4 s, together with the operator
   speedups above.
+- A non-Hermitian ground state on `"python"` in a conserved sector is that
+  of the sector (`gs_energy`, `nhdmrg`, `get_excited_states(n=1)`,
+  `gs_energy_generalized`, and everything measured on it): the 6-site
+  non-reciprocal chain at Nf=2 moves from -2.1714491-0.85097105j to
+  -2.04840686, the PT XX chain at 2Sz=4 from -1.39612641-0.20120744j to
+  -0.84955571, the generalized problem with A = 1 + 0.2 N_0 from
+  -2.09714826-0.91078299j to -1.9589077-0.04836283j.
+- A non-Hermitian `get_gs_degeneracy()` on DMRG counts the lowest levels:
+  4 sites with H+3 from 1.01 to 2.0102, 6 sites from about 1.2 to 2.2021.
+- The default non-Hermitian `gs_energy()` when both routes miss the
+  certificate keeps the pair of smaller backward error: the 10-site
+  Hatano-Nelson chain at t_r/t_l=0.05 moves from 0.38 to 0.71 off the exact
+  E0 to 0.016 to 0.018 off, still warned. An uncertified `nhdmrg`,
+  `nhdmrg_generalized` or route choice is a RuntimeWarning, not a print.
+- `submode="EX"` on ED for a non-Hermitian H takes its left states by
+  eigenvalue: on the 6-site PT chain nex=31 to 33 were wrong by up to
+  5.4e-2 of a peak of 0.619 and are exact; cuts that raised (nex=28, the
+  8-site ferromagnet at nex=1 and 2) return the result, and a cut inside
+  an exactly degenerate level returns the least-norm projector. A left
+  basis that cannot be formed raises ValueError naming `nex`, and an
+  unknown mode of `get_gs_degeneracy` raises ValueError.
