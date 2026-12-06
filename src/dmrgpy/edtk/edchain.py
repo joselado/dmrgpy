@@ -125,6 +125,8 @@ class EDchain():
         self.Diagonalized_Hamiltonian = None
         self._kpm_emax_cache = None
         self.computed_gs = False
+        self.e0 = None # the stored energy was that of the previous sector
+        self._lowest_energy = None
         self.conserved_sector = None # cleared first: the charge operators
         self._sector_mask = None     # below must be assembled unrestricted
         self._sector_charge = None
@@ -234,8 +236,16 @@ class EDchain():
             return (emu,vs)
         else: return self.Diagonalized_Hamiltonian
     def gs_energy(self):
-        """Return ground state energy"""
-        return self.get_excited(n=1)[0]
+        """Return ground state energy. A chain that has not solved solves
+        once for the energy and the state together (get_gs_array), so a
+        gs_energy() followed by a read of the state costs one solve, not
+        two; after a solve the stored energy is returned. A state set with
+        set_gs() does not change the answer, the lowest eigenvalue."""
+        if not self.computed_gs:
+            self.get_gs_array()
+            return self.e0
+        if self.e0 is not None: return self.e0
+        return self.get_excited(n=1)[0] # a set state, and no solve yet
     def get_gs(self,array_mode=True):
         """Get the ground state"""
 #        if array_mode: 
@@ -249,7 +259,9 @@ class EDchain():
         else: 
 #          print("Computing GS")
 #          e0,wf0 = algebra.ground_state(self.get_hamiltonian())
-          (es,ws) = algebra.lowest_states(self.get_hamiltonian(),n=3)
+          # n=1: the deflated solver pays one round per level asked for,
+          # and only the lowest one is kept
+          (es,ws) = algebra.lowest_states(self.get_hamiltonian(),n=1)
           e0 = es[0]
           wf0 = ws[0]
           self.wf0 = wf0

@@ -3154,3 +3154,10 @@ starts from another state and moves by its solver noise.
   noise, about 1e-12 at 16 sites, the number of polynomials does not
   change (204, 240, 276 at 12, 14, 16 sites), and the KPM curve moves by
   at most 7e-14 for a peak of 0.30, its own run-to-run spread.
+- The ED ground state is solved once, for one level: `gs_energy()` stores
+  the state it solves, and `get_gs_array` asks the deflated solver for the
+  lowest level only (it asked for 3 and kept 1). The energy is the same
+  number; in a degenerate ground level the stored state is another member
+  of the level, as any solve may give. A ground-state energy and one `vev`
+  on 16 spins take 2.3 s against 16.4 s, together with the operator
+  speedups above.
