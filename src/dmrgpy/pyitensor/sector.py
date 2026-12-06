@@ -371,7 +371,7 @@ def sector_product_mps(sites, states):
     return psi
 
 
-def sector_mps(sites, sector, m, seed=0, cutoff=0.0):
+def sector_mps(sites, sector, m, seed=0, cutoff=0.0, real=False):
     """The starting state for a sector-mode solve: a normalized random
     superposition of up to `m` in-sector product states.
 
@@ -392,6 +392,9 @@ def sector_mps(sites, sector, m, seed=0, cutoff=0.0):
     equal-weight start returned the *highest* state of the sector instead
     of the lowest. Random coefficients break that symmetry while staying
     exactly in the sector, since every term of the sum is.
+
+    real=True draws real coefficients, for the float64 block route of a
+    real Hamiltonian (qndmrg.py); the default draws complex ones.
     """
     from .mpsalgebra import sum_many
     m = max(1, int(m))
@@ -419,7 +422,8 @@ def sector_mps(sites, sector, m, seed=0, cutoff=0.0):
     states = []
     for plan in unique:
         psi = sector_product_mps(sites, plan)
-        states.append(psi * complex(rng.randn(), rng.randn()))
+        c = rng.randn() if real else complex(rng.randn(), rng.randn())
+        states.append(psi * c)
     # exact: the density-matrix route keeps eigenvectors of roundoff-level
     # eigenvalues of rho, which can mix charges, and noise-free sector DMRG
     # relies on a start state that carries the charge exactly (SECTOR

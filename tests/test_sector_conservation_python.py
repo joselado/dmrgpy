@@ -82,7 +82,7 @@ def test_fermion_number_sector_matches_ed(nf):
     assert fc.vev(number).real == pytest.approx(nf, abs=1e-8)
 
 
-def test_the_charge_penalty_is_load_bearing():
+def test_the_charge_penalty_is_load_bearing(monkeypatch):
     """Turning the charge penalty off must break confinement -- otherwise
     the penalty is dead weight and this backend's sector mode could be
     simplified away.
@@ -92,8 +92,12 @@ def test_the_charge_penalty_is_load_bearing():
     and a target sector far from it. The start state is in the sector
     either way (Chain._default_mps is sector-aware), so what this isolates
     is exactly the SVD leakage pyitensor/sector.py describes, not a bad
-    starting point.
+    starting point. It runs on the dense route of the sector: the
+    block-sparse route of the ground state (pyitensor/qndmrg.py) has no
+    penalty and cannot leave its sector.
     """
+    from dmrgpy.pyitensor import qndmrg
+    monkeypatch.setattr(qndmrg, "ENABLED", False)
     n = 12
     fc = fermionchain.Fermionic_Chain(n)
     fc.setup_python()

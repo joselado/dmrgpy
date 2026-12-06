@@ -99,10 +99,6 @@ from .tensor import ITensor
 # sector ground state to the dense route with the charge penalty.
 ENABLED = True
 
-# An entry of the MPO machine below this, relative to its largest entry, is
-# a zero (an exact cancellation leaves rounding of this size).
-_ZERO_ENTRY = 1e-15
-
 
 class NotBlockable(Exception):
     """The operator or the state has no block form in this sector."""
@@ -119,10 +115,11 @@ class BlockMPO:
     (t, s, value), the nonzero elements <t|op_ab|s> of the operator that
     takes channel a of bond i-1 to channel b of bond i (t out, s in)."""
 
-    def __init__(self, charges, sites):
+    def __init__(self, charges, sites, real=False):
         self.charges = charges
         self.sites = sites
         self.n = len(sites)
+        self.real = real
 
     def maxdim(self):
         return max(len(c) for c in self.charges)
@@ -141,6 +138,7 @@ def block_mpo(ampo, grading):
     site_keys = [grading._key(q) for q in grading.site_q]
     charges = [np.zeros(1, dtype=np.int64)]
     alive = np.ones(1, dtype=bool)
+    real = True
     out = []
     for i in range(1, n + 1):
         T = mpo.A(i)
@@ -152,8 +150,8 @@ def block_mpo(ampo, grading):
         W = W.reshape((1 if left is None else left.dim, s.dim, s.dim,
                        1 if right is None else right.dim))
         qa, qs = charges[-1], site_keys[i - 1]
-        scale = float(np.max(np.abs(W))) if W.size else 0.0
-        nz = np.abs(W) > _ZERO_ENTRY*scale
+        real = real and not np.any(W.imag != 0)
+        nz = W != 0
         nz &= alive[:, None, None, None]
         a_i, s_i, t_i, b_i = np.nonzero(nz) # W[a, in, out, b]
         q = qa[a_i] + qs[t_i] - qs[s_i]
@@ -176,7 +174,10 @@ def block_mpo(ampo, grading):
         out.append([(a, b, ops) for (a, b), ops in sorted(entries.items())])
         charges.append(qb)
         alive = alive_b
-    return BlockMPO(charges, out)
+    if real:
+        out = [[(a, b, [(t, s_, v.real) for t, s_, v in ops])
+                for a, b, ops in site] for site in out]
+    return BlockMPO(charges, out, real)
 
 
 # -- layouts of the fused views ---------------------------------------------
@@ -684,28 +685,65 @@ def block_operator(chain):
     return bm
 
 
+def _real_blocks(st):
+    """st with float64 blocks when every imaginary part is exactly zero,
+    None otherwise."""
+    xp = bk.xp()
+    for A in st.A[1:]:
+        for b in A.values():
+            if xp.iscomplexobj(b) and bool(xp.any(b.imag != 0)):
+                return None
+    st.A = [None] + [{k: b.real for k, b in A.items()} for A in st.A[1:]]
+    st.dtype = np.float64
+    return st
+
+
 def sector_gs(chain, sweeps, fresh, record):
     """The block route of Chain.gs_energy in a sector: solves on the
     chain's state (a fresh in-sector start when fresh), sets chain.wf0 to
     the graded dense result and returns the energy of the last local solve,
     or returns None, touching nothing, when the route does not serve the
-    case (the dense route then runs)."""
+    case (the dense route then runs).
+
+    A real H from a real state runs in float64, as the dense route does
+    outside a sector (chain.REAL_ARITHMETIC, which also turns it off here):
+    the fresh start then has real coefficients (sector.sector_mps), and a
+    warm start is taken real when its imaginary parts are exactly zero.
+    The state handed back is complex128."""
+    from . import chain as _chainmod
+    from . import sector as _sectortk
+    from .mpsalgebra import real_copy
     if not _served(chain):
         return None
     H = block_operator(chain)
     if H is None:
         return None
     g = chain._grading()
-    wf = (chain._default_mps(sweeps.at(0)[0]) if fresh else chain.wf0)
+    real = bool(H.real and _chainmod.REAL_ARITHMETIC)
+    if fresh:
+        # Chain._default_mps, with the coefficients real for a real H
+        chain._sector_draws += 1
+        wf = _sectortk.sector_mps(chain.sites, chain.sector,
+                                  max(1, int(sweeps.at(0)[0])),
+                                  seed=chain._sector_draws, real=real)
+    else:
+        wf = chain.wf0
     chain._check_wf_sites(wf, "gs_energy")
-    if not fresh:
-        wf = wf.copy()
-    if not g.grade(wf):
-        return None
-    try:
-        st, phys = from_dense(wf, g, complex)
-    except NotBlockable:
-        return None
-    energy = dmrg_blocks(st, H, sweeps, noisy_start=fresh, record=record)
+    wf = wf.copy()
+    if real:
+        with bk.real_arithmetic():
+            wr = real_copy(wf)
+        real = wr is not None
+        wf = wr if real else wf
+    with bk.real_arithmetic(real):
+        if not g.grade(wf):
+            return None
+        try:
+            st, phys = from_dense(wf, g, complex)
+        except NotBlockable:
+            return None
+        if real:
+            st = _real_blocks(st) or st
+        energy = dmrg_blocks(st, H, sweeps, noisy_start=fresh, record=record)
     chain.wf0 = to_dense(st, phys, g)
     return energy
