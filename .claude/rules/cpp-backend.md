@@ -271,7 +271,9 @@ of the target are the same set of files, so add a new header folder to both
     over reachable partial charges (`sector_state_plan`; greedy dead-ends
     on a Hubbard chain at fixed `Nf` and `Sz`). The draws are seeded by a
     base that is new for every session of the process
-    (`sector_seed_base_`), so new chains no longer share one start. The
+    (`sector_seed_base_`), so new chains no longer share one start, and
+    the product states enter with random coefficients (an equal-weight sum
+    can be an exact eigenstate a sweep never leaves). The
     start still never reaches a singly occupied site at even Nf on native
     spinful sites: a Hubbard chain in a field at n=4, Nf=4, B=0.5 stays at
     2Sz=0, 0.02 to 0.46 above sector ED (`tests/test_sector_start.py`,

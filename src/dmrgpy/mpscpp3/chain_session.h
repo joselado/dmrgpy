@@ -6968,10 +6968,23 @@ class Chain
     sector_mps(int m) const
         {
         int k = std::max(1,std::min(m,16));
+        // random coefficients, as pyitensor/sector.py's sector_mps has: an
+        // equal-weight sum of product states can be an exact eigenstate of
+        // a symmetric H, which a sweep never leaves. With the draws varied
+        // per session, a 4-site hopping chain at Nf=2 stopped at such a
+        // state (<c0^dag c3> = -0.5, test_audit_2026_08_regressions.py's
+        // test_sector_correlation_matrix_default_mode_works)
+        std::mt19937 crng(sector_seed_base_ + 7919u*unsigned(sector_draws_));
+        std::normal_distribution<double> normal(0.0,1.0);
         auto plans = sector_state_arrangements(k);
         std::vector<MPS> parts;
         parts.reserve(plans.size());
-        for (auto const& plan : plans) parts.push_back(sector_product_mps(plan));
+        for (auto const& plan : plans)
+            {
+            auto psi = sector_product_mps(plan);
+            psi.ref(1) *= normal(crng);
+            parts.push_back(psi);
+            }
         MPS psi = (parts.size()==1) ? parts.front()
                                     : sum(parts,{"Cutoff",1e-14,"MaxDim",std::max(1,m)});
         psi.normalize();
