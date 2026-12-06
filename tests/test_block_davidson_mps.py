@@ -195,5 +195,10 @@ def test_jax_backend_agrees_with_numpy():
         bk.set_backend("numpy")
     tol = max(blockdavidson.MPS_TOL_MIN,
               blockdavidson.MPS_CUTOFF_FACTOR * np.sqrt(1e-12))
-    assert np.all(np.abs(out["jax"][0] - out["numpy"][0]) < 50 * tol)
+    # a conjugate pair has two levels with one real part, so sort_complex
+    # orders it by rounding: match each level to its nearest partner
+    a, b = out["jax"][0], out["numpy"][0]
+    dist = np.abs(a[:, None] - b[None, :])
+    assert np.all(dist.min(axis=1) < 50 * tol)
+    assert np.all(dist.min(axis=0) < 50 * tol)
     assert np.all(out["jax"][1] <= tol)
