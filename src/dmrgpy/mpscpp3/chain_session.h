@@ -6888,7 +6888,7 @@ class Chain
         int N = int(base.size());
         std::map<int,std::vector<int>> positions; // type code -> site positions
         for (int i=0;i<N;i++) positions[site_types_.at(i)].push_back(i);
-        std::mt19937 rng(1234u + unsigned(sector_draws_++));
+        std::mt19937 rng(sector_seed_base_ + unsigned(sector_draws_++));
         std::vector<std::vector<int>> out;
         out.push_back(base); // the deterministic plan is always one of them
         for (int r=1;r<k;r++)
@@ -14862,6 +14862,17 @@ class Chain
     std::vector<std::pair<std::string,int>> sector_;
     bool has_sector_ = false;
     mutable int sector_draws_ = 0; // varies sector_mps()'s arrangement per call
+    // the seed of sector_mps()'s draws is this base plus sector_draws_: the
+    // base is new for every session of the process, so new chains start
+    // differently (every session drew the same start before 2026-12-06),
+    // and a whole run is reproducible
+    unsigned sector_seed_base_ = next_sector_seed_base();
+    static unsigned
+    next_sector_seed_base()
+        {
+        static unsigned count = 0;
+        return 1234u + 104729u*(count++);
+        }
     MPO H_; bool have_H_ = false;
     // The power of two bringing the largest coefficient of H_'s terms into
     // [1,2), or 1.0 when it is already 1 or more (mo_terms.h's

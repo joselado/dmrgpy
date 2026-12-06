@@ -269,7 +269,16 @@ of the target are the same set of files, so add a new header folder to both
     state is a normalized `sum()` of random in-sector product states
     (`sector_mps`), with the per-site assignment coming from an exact DP
     over reachable partial charges (`sector_state_plan`; greedy dead-ends
-    on a Hubbard chain at fixed `Nf` and `Sz`).
+    on a Hubbard chain at fixed `Nf` and `Sz`). The draws are seeded by a
+    base that is new for every session of the process
+    (`sector_seed_base_`), so new chains no longer share one start. The
+    start still never reaches a singly occupied site at even Nf on native
+    spinful sites: a Hubbard chain in a field at n=4, Nf=4, B=0.5 stays at
+    2Sz=0, 0.02 to 0.46 above sector ED (`tests/test_sector_start.py`,
+    xfail). A random MPS by QN blocks fixed that and stopped the uncoupled
+    surrogate dimer of `test_ysr_parity.py` in a wrong S^z split in 8 of
+    10 starts, and a sum with half uniform draws failed both, so it is
+    open.
   - Building a non-QN-definite operator (`Sx` on Sz-conserving sites)
     aborts the process inside `ITensor::set`, and AutoMPO aborts on a
     flux-violating term even when its coefficient cancels exactly ("Index

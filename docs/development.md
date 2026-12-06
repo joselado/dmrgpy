@@ -4175,16 +4175,12 @@ The consequences of the dense choice:
   checked in the sector, and a failure is a redrawn attempt
   (`tests/test_audit_2026_12_06_nh.py`).
 - *The start state is a sum of random in-sector product states*
-  (`sector_mps`), from the same exact dynamic program over reachable
-  partial charges as `chain_session.h`'s `sector_state_plan` (greedy
-  dead-ends on a Hubbard chain at fixed `Nf` *and* `Sz`), shuffled as on
-  v3. Since 2026-12-06 each site of a shuffled summand then takes a random
-  local state among those with the same conserved charges, so the start
-  spans the charges the sector leaves free; a sum of permutations of one
-  product state kept every summand at one value of them, and when H
-  conserves such a charge the solve could not leave it (the 3-site native Hubbard chain at
-  $N_f=3$ in a field, -1.42009 for -2.22009 in one v3 draw of three,
-  `tests/test_sector_conservation.py::test_a_sector_that_fixes_only_nf_reaches_every_sz`). A single product
+  (`sector_mps`): half of them permute the plan of the same exact dynamic
+  program over reachable partial charges as `chain_session.h`'s
+  `sector_state_plan` (greedy dead-ends on a Hubbard chain at fixed `Nf`
+  *and* `Sz`), and half are drawn uniformly from the sector by the counts
+  of that program (`sector_state_arrangements`), so that the start
+  reaches every charge H conserves and the sector does not fix. A single product
   state would be a poor start for the same reason `default_mps()` avoids
   one: this backend's DMRG has noise only on the first sweep of a fresh
   start (a random part in each Lanczos start, `dmrg.py`'s `_noisy_start`,

@@ -172,22 +172,30 @@ amplitude outside the sector. Three things in it are load-bearing:
   long-range term (89 against 21 on a 30-site 1/r chain).
 - The block route conserves EXACTLY every charge H conserves, also the
   ones the sector does not fix (S^z on a Hubbard chain at fixed Nf, the
-  occupation of a Kondo impurity at fixed Sz). Its fresh start is
-  `qndmrg.random_block_state`, Gaussian blocks on every charge of every
-  bond that a product state of the sector passes through, so it has
-  weight on every block of every such charge. Do NOT go back to
-  `sector.sector_mps` for this route: at 2Sz = 0 its plan is all sites
-  empty, its permutations keep every site empty or doubly occupied, and
-  `ysr.kondo_chain` (5 Wilson sites, J = 0.6, Delta = 0.1) stopped at the
-  impurity penalty, +0.86 against -2.41, for every draw. And the first
-  sweep of a fresh start solves its local problems with at least
-  `qndmrg.FRESH_NITER` = 40 Davidson steps: the first local solve that
-  holds the impurity decides its occupation for good, and with 4 steps it
-  stopped at +4.18 where the local lowest state was -1.14 (2Sz = 1,
-  J = 1.2, Delta = 0, ends at +2.21 against -2.51). Do NOT lower it
-  (`tests/test_sector_block_dmrg.py::test_a_kondo_impurity_reaches_single_occupancy`).
-  A warm start keeps the blocks it has: a caller's start with no weight in
-  the lowest block of such a charge stays out of it.
+  occupation of a Kondo impurity, the S^z of each half of an uncoupled
+  surrogate dimer), and it settles in whichever block of such a charge
+  its start and first sweep favour; the dense route escapes through
+  rounding. That is why it is OFF by default (`qndmrg.ENABLED = False`,
+  2026-12-06). No start measured was right everywhere: the permutations
+  of one plan never reach a singly occupied impurity at 2Sz=0, a random
+  state by blocks with a converged first sweep stopped in a wrong S^z
+  split of the dimer of `test_ysr_parity.py` in 7 to 9 of 20 solves, and
+  the start of `sector.sector_mps` missed 1 of 270 Kondo solves of
+  one scan and 1 of 3 draws of `kondo_chain(5, J=0.6, Delta=0.1)` at
+  Sz=0 in another. Do NOT
+  turn it on before a start (or a fallback on a charge it cannot reach)
+  passes those three over many draws; `tests/test_sector_block_dmrg.py`
+  turns it on for its own tests.
+- The dense start, `sector.sector_mps`, sums product states of which
+  half permute the one plan of `sector_state_plan` and half are drawn
+  uniformly from the sector (`sector_state_arrangements`). Do NOT drop
+  either half: the permutations alone never reach a singly occupied site
+  at even Nf on native spinful sites (`get_excited` of
+  `ysr.kondo_chain(3)` at Nf=4, Sz=0 was 3.39 above ED), and the uniform
+  draws alone stopped the dimer in a wrong split in 4 of 10 starts
+  (`tests/test_sector_start.py`). The seed of every sector start of a
+  chain is a base drawn from numpy's global stream at its first sector
+  start plus the count of draws (`Chain._sector_seed`).
 - It calls `dmrg._davidson_ground_state` through the module, so a test
   that wraps it sees these solves too, and it shares the Davidson budget,
   the stops, `svd._truncate` and the first-sweep noise rule of the dense
@@ -196,7 +204,7 @@ amplitude outside the sector. Three things in it are load-bearing:
 The route falls back to the dense route, with no warning, for CBE, padded
 bonds, a device backend (the code takes `backend.xp()` but was not run
 under JAX), an operator with a channel of no definite charge and a start
-that cannot be graded; `qndmrg.ENABLED = False` turns it off (it is on by
-default). Excited
+that cannot be graded; `qndmrg.ENABLED` (False by default) switches it.
+Excited
 states, the generalized solve, the band edges and the non-Hermitian solves
 of a sector stay dense with the penalty (`tests/test_sector_block_dmrg.py`).

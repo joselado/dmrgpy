@@ -85,18 +85,6 @@ into the Davidson start from a generator of this module reseeded per call,
 and the same sweep record. Unlike the dense route, the start is brought to
 a right-orthonormal gauge first, so the first right sweep solves the right
 local problem.
-
-The route conserves exactly every charge that H conserves, also one the
-sector does not fix (the occupation of a Kondo impurity, which no term of
-H changes), and the dense route escapes a wrong block of such a charge
-only through rounding. Two things make the block route find the lowest
-block. A fresh start is a random state of the sector by blocks
-(random_block_state), with weight on every product state of the sector,
-so on every block of every such charge; a sum of permutations of one plan
-(sector.sector_mps, the dense start) had the impurity empty or doubly
-occupied in every term at 2Sz = 0. And the first sweep of a fresh start
-solves its local problems to convergence (FRESH_NITER), since the first
-solve whose two sites hold such a charge decides it for good.
 """
 
 import numpy as np
@@ -114,22 +102,23 @@ from .tensor import ITensor
 
 # The ground state of a sector takes the block route when this is True and
 # the route serves the case (see the module docstring); False sends every
-# sector ground state to the dense route with the charge penalty.
-ENABLED = True
-
-
-# Davidson steps, at least, of the local solves of the first sweep of a
-# fresh start. A charge that H conserves and the sector does not fix (the
-# occupation of a Kondo impurity, which no term changes) is decided for good
-# at the first local solve whose two sites hold it: the local problem is
-# block diagonal in that charge, so its lowest state lies in one block, and
-# the blocks it leaves get no weight that a later sweep could grow. With
-# the 4 steps of the later sweeps that first solve stopped far above its
-# lowest state (+4.18 against -1.14 on the 6-site Kondo chain at 2Sz = 1,
-# J = 1.2, Delta = 0) and kept a doubly occupied impurity; solved to
-# convergence it picks the block of lowest energy. The first sweep runs at
-# the smallest bond dimension of the ramp, so this costs little.
-FRESH_NITER = 40
+# sector ground state to the dense route with the charge penalty. Off by
+# default since 2026-12-06. The route conserves exactly every charge of H,
+# also one the sector does not fix (the occupation of a Kondo impurity,
+# the S^z of each half of a surrogate dimer with no coupling between its
+# halves), and it settles in whichever block of such a charge its start
+# and first sweep favour. No start measured on 2026-12-06 was right on
+# every case: the permutations of one plan never reach a singly occupied
+# impurity at 2Sz=0 (ysr.kondo_chain(4, J=0.6, Delta=0.1) at Sz=0 gave
+# +1.1492010594 for -2.0054710722); a random state by blocks with 40
+# Davidson steps on the first sweep fixed every Kondo case and stopped in
+# a wrong S^z split of the surrogate dimer of test_ysr_parity.py in 7 to 9
+# of 20 solves; the start of sector.sector_mps (half permutations, half
+# uniform draws) passed the dimer and missed Kondo solves, 1 of 270 in one
+# scan and 1 of 3 draws of kondo_chain(5, J=0.6, Delta=0.1) at Sz=0 in
+# another (+0.86 for -2.41). The dense route escapes such a block through
+# rounding.
+ENABLED = False
 
 
 class NotBlockable(Exception):
@@ -757,72 +746,6 @@ def to_dense(st, phys, grading):
     return psi
 
 
-def random_block_state(grading, m, rng, real=False):
-    """A random _BlockState in the sector of grading: every bond carries
-    every charge that some product state of the sector passes through, with
-    at least one vector, and every block is a Gaussian random matrix.
-
-    Its amplitude on a product state of the sector is a polynomial in the
-    random entries that is not identically zero (one choice of the entries
-    gives that product state alone), so it is not zero with probability
-    one. The start then has weight in every block of every charge that H
-    conserves and the sector does not fix (the occupation of an impurity
-    site that no term of H changes), which a solve that conserves them
-    exactly cannot reach otherwise. A sum of product states that permute
-    one plan (sector.sector_mps) can miss such a block: at 2Sz = 0 its
-    plan is all sites empty, and no start had a singly occupied impurity.
-
-    Bond dimensions: one vector per charge, and m minus the number of
-    charges shared by the charges in proportion to the number of product
-    states through them, each capped by that number on the left and on
-    the right of the bond."""
-    n = len(grading.site_q)
-    qs = [None] + [[int(k) for k in grading._key(q)] for q in grading.site_q]
-    tkey = int(grading._key(grading.target)[0])
-    left = [{0: 1}]
-    for i in range(1, n + 1):
-        c = {}
-        for Q, v in left[-1].items():
-            for q in qs[i]:
-                c[Q + q] = c.get(Q + q, 0) + v
-        left.append(c)
-    right = [None]*(n + 1)
-    right[n] = {tkey: 1}
-    for i in range(n, 0, -1):
-        c = {}
-        for Q, v in right[i].items():
-            for q in qs[i]:
-                c[Q - q] = c.get(Q - q, 0) + v
-        right[i - 1] = c
-    if 0 not in right[0]:
-        raise NotBlockable("an empty sector")
-    bonds = [{0: 1}]
-    for j in range(1, n):
-        cap = {Q: min(left[j][Q], right[j][Q]) for Q in left[j]
-               if Q in right[j]}
-        extra, total = max(0, int(m) - len(cap)), sum(cap.values())
-        bonds.append({Q: int(min(c, 1 + (extra*c)//total))
-                      for Q, c in sorted(cap.items())})
-    bonds.append({tkey: 1})
-    dtype = np.float64 if real else complex
-    xp = bk.xp()
-    A = [None]
-    for i in range(1, n + 1):
-        blocks = {}
-        for qa in sorted(bonds[i - 1]):
-            for s, q in enumerate(qs[i]):
-                db = bonds[i].get(qa + q)
-                if db is None:
-                    continue
-                shape = (bonds[i - 1][qa], db)
-                r = rng.standard_normal(shape)
-                if not real:
-                    r = r + 1j*rng.standard_normal(shape)
-                blocks[(qa, s)] = xp.asarray(r, dtype=dtype)
-        A.append(blocks)
-    return _BlockState(n, qs, bonds, A, dtype)
-
-
 def _right_canonicalize(st):
     """Bring a _BlockState to right-orthonormal sites 2..n, its norm on
     site 1, dropping directions of zero weight (exact, no truncation)."""
@@ -864,8 +787,6 @@ def dmrg_blocks(st, H, sweeps, noisy_start=True, record=None):
     for k in range(sweeps.nsweep):
         maxdim, cutoff, noise, niter = sweeps.at(k)
         noise = noise if noisy_start and k == 0 else 0.0
-        if noisy_start and k == 0:
-            niter = max(niter, FRESH_NITER)
         bonds = []
         for i in range(1, n):
             energy, mats, layL, layR, LW, RW = sw.local_solve(i, niter,
@@ -931,10 +852,11 @@ def sector_gs(chain, sweeps, fresh, record):
 
     A real H from a real state runs in float64, as the dense route does
     outside a sector (chain.REAL_ARITHMETIC, which also turns it off here):
-    the fresh start (random_block_state) then has real entries, and a
+    the fresh start then has real coefficients (sector.sector_mps), and a
     warm start is taken real when its imaginary parts are exactly zero.
     The state handed back is complex128."""
     from . import chain as _chainmod
+    from . import sector as _sectortk
     from .mpsalgebra import real_copy
     if not _served(chain) or sweeps.nsweep < 1:
         return None
@@ -944,33 +866,28 @@ def sector_gs(chain, sweeps, fresh, record):
     g = chain._grading()
     real = bool(H.real and _chainmod.REAL_ARITHMETIC)
     draws = chain._sector_draws
-    if not fresh:
+    if fresh:
+        # Chain._default_mps, with the coefficients real for a real H
+        chain._sector_draws += 1
+        wf = _sectortk.sector_mps(chain.sites, chain.sector,
+                                  max(1, int(sweeps.at(0)[0])),
+                                  seed=chain._sector_seed(), real=real)
+    else:
         wf = chain.wf0
-        chain._check_wf_sites(wf, "gs_energy")
-        wf = wf.copy()
-        if real:
-            with bk.real_arithmetic():
-                wr = real_copy(wf)
-            real = wr is not None
-            wf = wr if real else wf
+    chain._check_wf_sites(wf, "gs_energy")
+    wf = wf.copy()
+    if real:
+        with bk.real_arithmetic():
+            wr = real_copy(wf)
+        real = wr is not None
+        wf = wr if real else wf
     with bk.real_arithmetic(real):
         try:
-            if fresh:
-                # a random state of the sector by blocks, every block of
-                # every charge of H reached (random_block_state), with real
-                # entries for a real H
-                chain._sector_draws += 1
-                rng = np.random.default_rng([4242, chain._sector_draws])
-                st = random_block_state(g, max(1, int(sweeps.at(0)[0])), rng,
-                                        real=real)
-                phys = [None] + [chain.sites.si(i)
-                                 for i in range(1, st.n + 1)]
-            else:
-                if not g.grade(wf):
-                    raise NotBlockable("a start outside the sector")
-                st, phys = from_dense(wf, g, complex)
-                if real:
-                    st = _real_blocks(st) or st
+            if not g.grade(wf):
+                raise NotBlockable("a start outside the sector")
+            st, phys = from_dense(wf, g, complex)
+            if real:
+                st = _real_blocks(st) or st
             energy = dmrg_blocks(st, H, sweeps, noisy_start=fresh,
                                  record=record)
         except NotBlockable:

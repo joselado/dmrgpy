@@ -316,7 +316,36 @@ def sector_state_plan(sites, sector):
     return plan
 
 
-def sector_state_arrangements(sites, sector, k, seed=0):
+def _completion_weights(sites, names, target):
+    """weights[i] = {partial charge of sites 1..i-1: number of states of
+    sites i..n that complete it to target}, for i = 1..n+1, each layer
+    divided by its largest value (only ratios inside a layer are used), and
+    restricted to the partial charges that sites 1..i-1 can reach."""
+    n = sites.length()
+    charges = [None] + [[sites.state_charge(i, st, names)
+                         for st in range(1, sites.dim(i) + 1)]
+                        for i in range(1, n + 1)]
+    left = [None, {tuple([0]*len(target))}]
+    for i in range(1, n + 1):
+        left.append({tuple(a + b for a, b in zip(p, c))
+                     for p in left[i] for c in charges[i]})
+    weights = [None]*(n + 2)
+    weights[n + 1] = {tuple(target): 1.0}
+    for i in range(n, 0, -1):
+        layer = {}
+        nxt = weights[i + 1]
+        for p in left[i]:
+            w = 0.0
+            for c in charges[i]:
+                w += nxt.get(tuple(a + b for a, b in zip(p, c)), 0.0)
+            if w > 0:
+                layer[p] = w
+        top = max(layer.values()) if layer else 1.0
+        weights[i] = {p: w/top for p, w in layer.items()}
+    return charges, weights
+
+
+def _permuted_arrangements(sites, sector, k, seed=0):
     """`k` in-sector product states: the same multiset of local basis
     states as sector_state_plan()'s, shuffled among the sites that can host
     them. Permuting within one site-type code keeps every state legal on
@@ -353,6 +382,59 @@ def sector_state_arrangements(sites, sector, k, seed=0):
     return out
 
 
+def _uniform_arrangements(sites, sector, k, seed=0):
+    """`k` in-sector product states: sector_state_plan()'s plan, and k-1
+    product states drawn uniformly from all product states of the sector.
+    Each draw walks the sites from the left and takes the state of a site
+    with probability proportional to the number of ways the remaining sites
+    can complete the sector (_completion_weights), which is exactly the
+    uniform distribution over the product states of the sector."""
+    names = tuple(q for q, _ in sector)
+    target = [v for _, v in sector]
+    base = sector_state_plan(sites, sector)
+    out = [list(base)]  # the deterministic plan is always one of them
+    if k <= 1:
+        return out
+    charges, weights = _completion_weights(sites, names, target)
+    rng = np.random.RandomState(1234 + int(seed))
+    n = sites.length()
+    for _ in range(1, k):
+        p = tuple([0]*len(target))
+        plan = []
+        for i in range(1, n + 1):
+            nxt = weights[i + 1]
+            options = [tuple(a + b for a, b in zip(p, c)) for c in charges[i]]
+            w = np.array([nxt.get(o, 0.0) for o in options])
+            st = int(rng.choice(len(w), p=w/w.sum()))
+            plan.append(st + 1)
+            p = options[st]
+        out.append(plan)
+    return out
+
+
+def sector_state_arrangements(sites, sector, k, seed=0):
+    """`k` in-sector product states: half of them permutations of the one
+    plan of sector_state_plan() (_permuted_arrangements, the plan first),
+    and half drawn uniformly from all product states of the sector
+    (_uniform_arrangements).
+
+    The uniform half reaches every charge that H may conserve and the
+    sector does not fix: at even Nf on native spinful sites the plan has
+    only empty and doubly occupied sites, so no permutation had a singly
+    occupied site, and get_excited of ysr.kondo_chain(3) at Nf=4, Sz=0
+    stayed with an empty or doubly occupied impurity, 3.39 above ED. The
+    permuted half keeps the start that is balanced between the parts of a
+    chain: with the uniform draws alone the surrogate dimer of
+    test_ysr_parity.py (two spins on two baths with no coupling, whose
+    S^z splits are conserved) stopped in a wrong split in 4 of 10 starts."""
+    h = max(1, k // 2)
+    out = _permuted_arrangements(sites, sector, h, seed=seed)
+    if k > h:
+        out = out + _uniform_arrangements(sites, sector, k - h + 1,
+                                          seed=seed)[1:]
+    return out
+
+
 def sector_product_mps(sites, states):
     """A bond-dimension-1 product MPS from a per-site basis-state
     assignment (1-based states). Boundary sites carry no trivial edge link,
@@ -384,7 +466,9 @@ def sector_mps(sites, sector, m, seed=0, cutoff=0.0, real=False):
     eigenstate of the Hamiltonian has nothing to move it. Summing many of
     them keeps every amplitude inside the sector (a sum of in-sector states
     is in-sector) while giving the sweep a state with real bond dimension
-    to work with, mirroring chain_session.h's sector_mps().
+    to work with. Half of the product states are drawn uniformly from the
+    sector (sector_state_arrangements), so that the start reaches every
+    charge H conserves and the sector does not fix.
 
     The coefficients are random rather than all equal, which is not
     cosmetic: an *equal-weight* symmetric sum is itself an exact

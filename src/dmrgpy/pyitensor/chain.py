@@ -389,6 +389,12 @@ class Chain:
         self._solve_H_cache = None
         self._h_terms = []
         self._sector_draws = 0
+        # the seed of every sector start is this base plus the count of
+        # draws: the base is drawn from numpy's global stream at the first
+        # sector start (_sector_seed), so new chains start differently,
+        # np.random.seed reproduces a run, and a chain with no sector
+        # leaves the global stream where it was
+        self._sector_seed_base = None
         self.H = None
         self.have_H = False
         self.wf0 = None
@@ -2847,8 +2853,14 @@ class Chain:
             self._sector_draws += 1
             return sectortk.sector_mps(self.sites, self.sector,
                                         max(1, int(maxm)),
-                                        seed=self._sector_draws)
+                                        seed=self._sector_seed())
         return randomMPS(self.sites, max(1, int(maxm)), real=real)
+
+    def _sector_seed(self):
+        """The seed of the sector start of the current draw."""
+        if getattr(self, "_sector_seed_base", None) is None:
+            self._sector_seed_base = int(np.random.randint(0, 2**30))
+        return self._sector_seed_base + self._sector_draws
 
     def _real_operator(self, M):
         """_real_mpo of M, cached on the identity of M (the solve operator
