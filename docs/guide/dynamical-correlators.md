@@ -45,7 +45,8 @@ The keywords that every method shares are:
   string with two sites also works, `name="ZZ", i=0, j=3`, as do `"XX"`,
   `"YY"`, `"+-"`, `"cdc"` and `"densitydensity"`.
 - `es`: the frequency grid.
-- `delta`: the broadening. A pole becomes a line of full width $2\delta$.
+- `delta`: the broadening, a positive number. A pole becomes a line of
+  full width $2\delta$. A `delta` of zero or below raises `ValueError`.
 - `submode`: the method, see [Choosing a correlator method](correlator-methods.md). The default is
   `"KPM"`.
 - `mode="ED"`: exact diagonalization, for small chains and for checking.

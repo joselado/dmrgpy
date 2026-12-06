@@ -80,6 +80,19 @@ mz = [sc.vev(sc.Sz[i]).real for i in range(n)]   # magnetization profile
 e2 = sc.vev(h, npow=2)                           # <H^2>
 ```
 
+With `wf=` we measure in another state $|\psi\rangle$. The result is
+$\langle\psi|O|\psi\rangle/\langle\psi|\psi\rangle$, so the state does not
+have to be normalized, and a zero state raises `ValueError`. The state can
+also be an exact ED vector, for example to check DMRG against ED on the
+same small chain:
+
+```python
+wf = sc.get_gs()                                 # DMRG ground state
+print(sc.vev(sc.Sz[0]*sc.Sz[1], wf=2*wf).real)   # the same as with wf
+wed = sc.get_gs(mode="ED")                       # exact, small chains only
+print(sc.vev(sc.Sz[0]*sc.Sz[1], wf=wed).real)    # the exact value
+```
+
 Common profiles have their own methods, each returning one value per site:
 
 - `get_density()`: the occupation $\langle n_i\rangle$, summed over spin.

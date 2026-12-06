@@ -28,7 +28,9 @@ When the energy variance of a state is much larger than that of the ground
 state, a warning is printed, and the state should be checked with more
 sweeps, a larger `maxm` or `mode="ED"` on a smaller chain. The keywords are:
 
-- `n`: the number of states.
+- `n`: the number of states (default 2). With `mode="ED"`, an `n` larger
+  than the dimension of the space, or of the conserved sector, raises
+  `ValueError`.
 - `scale`: the weight of the penalty, in units of the bandwidth of $H$
   (default 10).
 - `purify=True` (default, `get_excited_states`): diagonalizes $H$ again in
@@ -129,8 +131,9 @@ $$H_\lambda=H+\lambda\big(A-A_0-d\big)^2,$$
 
 increasing $\lambda$ until the constraint holds, and returns
 $\Delta(d)=E_0(A_0+d)-E_0(A_0)$. Since $A$ has integer eigenvalues,
-$\lambda$ larger than twice the energy scale of $H$ is always enough. Past
-that the method raises.
+$\lambda$ larger than twice the energy scale of $H$ is always enough. The
+method doubles $\lambda$ up to 4 times that scale, and raises if the
+constraint still does not hold.
 
 ```python
 gap2 = fc.get_charge_gap(d=2)    # fc: a fermionic chain; add two particles
@@ -190,7 +193,8 @@ $\lVert H^\dagger|\psi_L\rangle-E^*|\psi_L\rangle\rVert$. The keywords are:
 - `fc.nh_gs_method` (default `"imaginary_time"`): `"nhdmrg"` makes
   `gs_energy()` use NH-DMRG. NH-DMRG is faster where it converges, and the
   imaginary-time route also runs it when its own result fails the residual
-  check, keeping the better of the two.
+  check, keeping the pair with the smaller residual. When neither passes,
+  that pair is returned with a warning.
 - `fc.maxm`: the state has to hold all the levels that share the real part
   at once, so a multiplet of many tied levels needs a larger bond
   dimension than one level does. Raise it when the check fails.
@@ -199,7 +203,10 @@ $\lVert H^\dagger|\psi_L\rangle-E^*|\psi_L\rangle\rVert$. The keywords are:
     The imaginary-time route and `get_nh_levels()` run on
     `itensor_version=3` and `"python"`, without a conserved sector. On the
     other backends `gs_energy()` uses NH-DMRG, which works on
-    `itensor_version=2`, `3`, `"python"` and `"julia_live"`.
+    `itensor_version=2`, `3`, `"python"` and `"julia_live"`. In a
+    conserved sector `gs_energy()` uses NH-DMRG too, and on
+    `itensor_version=3` and `"python"` it returns the level of smallest
+    real part inside the sector.
 
 See `examples/non_hermitian/nh_levels_imaginary_time`, where the four
 levels of smallest real part of a PT-symmetric XX chain come out together.

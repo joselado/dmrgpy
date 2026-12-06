@@ -123,6 +123,10 @@ the ground state itself, so `maxm` and `nsweeps` ([Ground state](ground-state.md
   Heisenberg chain of 10 sites the line agrees with the full calculation
   within 2 per cent of its peak, at half the cost. Check it against the
   full calculation on a small chain before using it in a scan.
+- `sc.kpm_extrapolate_mode` (KPM, default `"plain"`): how the moments
+  are rescaled before the extrapolation. `"plain"` takes them as they are,
+  `"1/n"` multiplies the moment $n$ by $n+1$, and `"power"` fits their
+  decay to a power law first. Another name raises `ValueError`.
 - `kernel=` (KPM): how the moments become a spectrum, `"jackson"`
   (default), `"lorentz"`, `"plain"` or `"hodc"`. The last is the high-order
   kernel of [arXiv:2512.03149](https://arxiv.org/abs/2512.03149), with
@@ -158,7 +162,8 @@ the ground state itself, so `maxm` and `nsweeps` ([Ground state](ground-state.md
   The correction vector is found by minimizing a functional with two-site
   sweeps, so the truncation is part of the ansatz. Set `cvm_nsweeps` and
   `cvm_maxm`. The default `"cg"` works on every backend, and a pair the
-  variational solver cannot take goes to it with a warning. The result is
+  variational solver cannot take goes to it with a warning. Another name
+  raises `ValueError`. The result is
   a lower bound of the spectral weight, and close to a sharp peak it
   converges slowly with `cvm_maxm`; it warns when the truncation loses
   more than `cvm_weight_tol` of the weight. The variational solver is
