@@ -68,11 +68,78 @@ terms_from_python(std::vector<PyTerm> const& pyterms)
     return out;
     }
 
+// The element-by-element copy behind tensor_to_array: one eltC() per
+// entry. Kept for storage that is not plain dense (a Diag tensor), and as
+// the reference the block copy below reproduces to the bit.
+static void
+tensor_to_array_by_element(ITensor const& T, std::vector<Index> const& order,
+                           std::vector<int> const& live, Cplx* data,
+                           py::ssize_t total)
+    {
+    std::vector<IndexVal> ivs;
+    for (int k : live) ivs.push_back(order[k]=1);
+    std::vector<int> cnt(live.size(),1);
+    for (py::ssize_t flat = 0; flat < total; ++flat)
+        {
+        data[flat] = T.eltC(ivs);
+        // row-major: the last live index runs fastest
+        for (int k = (int)live.size()-1; k >= 0; --k)
+            {
+            if (cnt[k] < dim(order[live[k]])) { ++cnt[k]; ivs[k] = (order[live[k]]=cnt[k]); break; }
+            cnt[k] = 1; ivs[k] = (order[live[k]]=1);
+            }
+        }
+    }
+
+// Reads dense storage at the offsets eltC() would compute, sum_k
+// stride_k*(i_k-1) with the strides of T's own IndexSet, walking the
+// output in row-major order. A real entry becomes Cplx(x,0.), as GetElt
+// returns it. Any other storage type answers false and is left alone.
+struct DenseGather
+    {
+    std::vector<long> stride; // storage stride of each live output axis
+    std::vector<long> extent; // dimension of each live output axis
+    Cplx* out = nullptr;
+    long total = 0;
+
+    template<typename V>
+    void
+    gather(V const* src)
+        {
+        int nl = (int)extent.size();
+        if (nl == 0) { if (total > 0) out[0] = Cplx(src[0]); return; }
+        std::vector<long> cnt(nl,0);
+        long off = 0;
+        long last = stride[nl-1], nlast = extent[nl-1];
+        long flat = 0;
+        while (flat < total)
+            {
+            for (long j = 0; j < nlast; ++j) out[flat++] = Cplx(src[off+j*last]);
+            // carry into the slower axes
+            int k = nl-2;
+            for (; k >= 0; --k)
+                {
+                if (++cnt[k] < extent[k]) { off += stride[k]; break; }
+                off -= stride[k]*(extent[k]-1);
+                cnt[k] = 0;
+                }
+            if (k < 0) break;
+            }
+        }
+    bool operator()(DenseReal const& d) { gather(d.data()); return true; }
+    bool operator()(DenseCplx const& d) { gather(d.data()); return true; }
+    template<typename S>
+    bool operator()(S const&) { return false; }
+    };
+
 // A dense copy of T with its indices in the given order, an absent
 // (default-constructed) Index standing for a length-1 axis at an open end.
-// Used to hand MPS and MPO site tensors to the tangent-space Krylov method,
-// which runs on numpy arrays (pyitensor/task.py). QN blocks are scattered
-// into the dense layout first, so a conserved-sector state exports too.
+// Used to hand MPS and MPO site tensors to the tangent-space Krylov method
+// and to the NumPy sweep of static observables (pyitensor/task.py,
+// v3sweep.py). QN blocks are scattered into the dense layout first, so a
+// conserved-sector state exports too. Dense storage is read in one strided
+// pass (DenseGather); any other storage takes the eltC() route, and both
+// give the same numbers to the bit.
 static py::array_t<Cplx>
 tensor_to_array(ITensor T, std::vector<Index> order)
     {
@@ -88,20 +155,36 @@ tensor_to_array(ITensor T, std::vector<Index> order)
         }
     py::array_t<Cplx> out(shape);
     auto* data = out.mutable_data();
-    std::vector<IndexVal> ivs;
-    for (int k : live) ivs.push_back(order[k]=1);
-    std::vector<int> cnt(live.size(),1);
     py::ssize_t total = out.size();
-    for (py::ssize_t flat = 0; flat < total; ++flat)
+    DenseGather g;
+    bool done = false;
+    ITensor const& Tc = T;
+    auto const& is = Tc.inds();
+    if (T.store() && is.order() == (int)live.size())
         {
-        data[flat] = T.eltC(ivs);
-        // row-major: the last live index runs fastest
-        for (int k = (int)live.size()-1; k >= 0; --k)
+        bool matched = true;
+        for (int k : live)
             {
-            if (cnt[k] < dim(order[live[k]])) { ++cnt[k]; ivs[k] = (order[live[k]]=cnt[k]); break; }
-            cnt[k] = 1; ivs[k] = (order[live[k]]=1);
+            int p = -1;
+            for (int j = 0; j < is.order(); ++j) if (is[j] == order[k]) { p = j; break; }
+            if (p < 0) { matched = false; break; }
+            g.stride.push_back((long)is.stride(p));
+            g.extent.push_back((long)dim(order[k]));
+            }
+        if (matched)
+            {
+            g.out = data; g.total = (long)total;
+            done = applyFunc(g,Tc.store());
+#ifdef USESCALE
+            if (done)
+                {
+                auto sc = Tc.scale().real0();
+                for (py::ssize_t f = 0; f < total; ++f) data[f] = data[f]*sc;
+                }
+#endif
             }
         }
+    if (!done) tensor_to_array_by_element(T,order,live,data,total);
     return out;
     }
 

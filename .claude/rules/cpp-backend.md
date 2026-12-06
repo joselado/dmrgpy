@@ -393,6 +393,9 @@ of the target are the same set of files, so add a new header folder to both
   one-term v3 MPO, which was off by order one in the prototype. A site
   type outside `SERVED_CODES` (the parafermions) and a name the pyitensor
   site type lacks (S+ on spin 3/2 and 5/2) keep the per-term route
-  (`tests/test_v3_sweep_vevs.py`). The export copies element by element
-  (`tensor_to_array`'s `eltC`), about 40% of the new time at 100 sites;
-  a block copy there is the next step.
+  (`tests/test_v3_sweep_vevs.py`). The export (`bindings.cc`'s
+  `tensor_to_array`, behind `mps_site_arrays` and `mpo_site_arrays`) reads
+  dense storage in one strided pass at the offsets `eltC()` computes, with
+  the strides of the tensor's own IndexSet, so the arrays are the same to
+  the bit; any other storage keeps the `eltC()` route. At 100 sites the
+  export went from 0.157 s to 0.002 s (2026-12-06).
