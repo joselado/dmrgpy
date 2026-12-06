@@ -9035,7 +9035,10 @@ and saved no time. On the certified part of a dense grid it saves a third
 of the time at the same weights to $10^{-6}$. For a Hermitian $H$ the local problem is solved
 by Lanczos on $H_\mathrm{eff}$ with the Galerkin solution in the Krylov
 space (`implicit.lanczos_fom`, the full orthogonalization method,
-residual $|\beta_kc_k|\leq10^{-10}|b|$). It keeps its Krylov vectors up
+residual $|\beta_kc_k|\leq\epsilon|b|$ with $\epsilon=10^{-6}$
+`cvm_weight_tol` within $[10^{-10},10^{-8}]$, `resolvent.local_tolerance`;
+a fixed $10^{-10}$ moved nothing the sweeps read and cost 15% to 30% more).
+It keeps its Krylov vectors up
 to $2^{28}$ bytes (`implicit.FOM_BASIS_BYTES`, `fom_basis_bytes()` on v3)
 and sums the update from them; past the cap it drops them and repeats the
 recurrence, which gives the same vector to the bit at twice the products

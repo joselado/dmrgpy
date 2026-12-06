@@ -320,6 +320,19 @@ fom_basis_bytes()
     return bytes;
     }
 
+// The largest relative residual of the local Lanczos solves of
+// Chain::resolvent_solve for a Hermitian H, the C++ copy of
+// pyitensor/resolvent.py's LOCAL_TOL, where the measurements are
+// (bindings.cc's set_resolvent_local_tol). The residual is 1e-6 tol
+// within [1e-10, this], as resolvent.local_tolerance; the GMRES of a
+// non-Hermitian H keeps 1e-10.
+inline double&
+resolvent_local_tol()
+    {
+    static double tol = 1E-8;
+    return tol;
+    }
+
 // Whether Chain::resolvent_correlator starts a solve from the solution at
 // the neighbouring z before it, the C++ copy of pyitensor/resolvent.py's
 // WARM_START (bindings.cc's set_resolvent_warm_start).
@@ -3405,6 +3418,8 @@ class Chain
         if (rec.bnorm==0.0 || rec.anorm==0.0) return rec;
         double floor = 1E-10*rec.anorm*rec.bnorm/std::max(std::abs(z.imag()),1E-300);
         int maxiter = hermitian ? 2000 : 1000;
+        double local_tol = hermitian ?
+            std::min(resolvent_local_tol(),std::max(1E-10,1E-6*tol)) : 1E-10;
         MPS y = y0 ? *y0 : b;
         int n = length(y);
         y.position(n,{"Cutoff",-1.0,"MaxDim",std::max(1000000,maxLinkDim(y))});
@@ -3415,7 +3430,8 @@ class Chain
             {
             auto t0 = std::chrono::steady_clock::now();
             SweepStats st;
-            galerkin_sweep(y,b,H,z,-1.0,1.0,maxdim,1E-10,30,maxiter,hermitian,st);
+            galerkin_sweep(y,b,H,z,-1.0,1.0,maxdim,local_tol,30,
+                           maxiter,hermitian,st);
             Cplx G = innerC(a,y);
             rec.G = G;
             rec.G_sweeps.push_back(G);

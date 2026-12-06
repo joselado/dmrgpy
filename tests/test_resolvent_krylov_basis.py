@@ -215,3 +215,39 @@ def _cvm_grid(sc, A, B, es):
         warnings.simplefilter("ignore")
         return sc.get_dynamical_correlator(
             submode="CVM_explicit", name=(A, B), es=es, delta=0.2, info=True)
+
+
+# The residual of the local Lanczos solves is 1e-6 cvm_weight_tol within
+# [1e-10, 1e-8] (resolvent.local_tolerance); GMRES keeps 1e-10.
+
+def test_local_tolerance_follows_the_sweep_tolerance():
+    from dmrgpy.pyitensor import resolvent
+    assert resolvent.local_tolerance(1e-2, True) == 1e-8
+    assert resolvent.local_tolerance(1e-7, True) == 1e-10
+    assert resolvent.local_tolerance(1e-3, True) == pytest.approx(1e-9)
+    assert resolvent.local_tolerance(1e-2, False) == 1e-10
+
+
+@pytest.mark.parametrize("version", VERSIONS)
+def test_local_tolerance_moves_the_weight_below_the_sweep_stop(version,
+                                                               monkeypatch):
+    """the weights at the default local residual (1e-8 here) and at the
+    old 1e-10 differ by far less than the sweep stop of 1e-3"""
+    from dmrgpy.pyitensor import resolvent
+    sc = _heisenberg(10, version)
+    sc.cvm_maxm = 16
+    A = B = sc.Sz[4]
+    es = np.linspace(0.3, 1.5, 4)
+    _, new, rn = _cvm_grid(sc, A, B, es)
+    if version == 3:
+        ext = cppext.get_backend(3)
+        ext.set_resolvent_local_tol(1e-10)
+    else:
+        monkeypatch.setattr(resolvent, "LOCAL_TOL", 1e-10)
+    try:
+        _, old, ro = _cvm_grid(sc, A, B, es)
+    finally:
+        if version == 3:
+            ext.set_resolvent_local_tol(1e-8)
+    assert np.max(np.abs(new - old) / np.abs(old)) <= 1e-5
+    assert sum(rn["matvecs"]) < sum(ro["matvecs"])

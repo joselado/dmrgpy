@@ -258,6 +258,16 @@ PYBIND11_MODULE(_dmrgcpp, m)
     m.def("get_resolvent_warm_start",
           []() { return resolvent_warm_start(); },
           "Whether resolvent_correlator warm-starts between neighbours.");
+    m.def("set_resolvent_local_tol",
+          [](double tol) { resolvent_local_tol() = tol; },
+          py::arg("tol"),
+          "Set the relative residual of the local Lanczos solves of "
+          "resolvent_correlator for a Hermitian H (default 1e-8; GMRES "
+          "keeps 1e-10). Process-global.");
+    m.def("get_resolvent_local_tol",
+          []() { return resolvent_local_tol(); },
+          "The relative residual of the local Lanczos solves of "
+          "resolvent_correlator for a Hermitian H.");
     m.def("get_fom_basis_bytes",
           []() { return fom_basis_bytes(); },
           "The byte cap of the stored Krylov basis of the local Lanczos "

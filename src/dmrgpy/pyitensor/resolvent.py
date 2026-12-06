@@ -53,6 +53,27 @@ SWEEP_FRACTION = 0.1
 # 100 times the sum of the discarded weights of the last sweep is the
 # estimate of the relative error from the bond dimension.
 DISCARDED_FACTOR = 100.0
+# The relative residual of the local solves of a sweep, the default of
+# resolvent_solve's local_tol (local_tolerance). For the Lanczos solves of
+# a Hermitian H it is LOCAL_TOL_RATIO times the tolerance tol of the
+# sweeps, within [LOCAL_TOL_GMRES, LOCAL_TOL]: 1e-8 at the default
+# cvm_weight_tol of 1e-2. The sweeps stop on a change of 0.1*tol, so the
+# old fixed 1e-10 was far below what they read: 1e-8 moved the weight by
+# 1e-9 to 2e-6 relative at 20 sites and saved 15% to 30%, 1e-7 still kept
+# the same sweeps, and 1e-6 doubled the sweeps at a hard frequency
+# (2026-12-06). The ratio keeps that margin of 1e5 below the sweep stop
+# at a smaller tol. GMRES, for a non-Hermitian H, was not measured and
+# keeps 1e-10.
+LOCAL_TOL = 1e-8
+LOCAL_TOL_RATIO = 1e-6
+LOCAL_TOL_GMRES = 1e-10
+
+
+def local_tolerance(tol, hermitian):
+    """The residual of the local solves of a sweep of tolerance tol."""
+    if not hermitian:
+        return LOCAL_TOL_GMRES
+    return min(LOCAL_TOL, max(LOCAL_TOL_GMRES, LOCAL_TOL_RATIO * tol))
 # Whether resolvent_correlator starts the solve at z from the solution at
 # the z before it, when the two are neighbours (warm_neighbour).
 WARM_START = True
@@ -85,7 +106,7 @@ def _norm(mps):
 
 
 def resolvent_solve(H, b, a, z, maxdim, cutoff, nsweeps, tol, hermitian,
-                    monitor="imag", local_tol=1e-10, maxiter=None,
+                    monitor="imag", local_tol=None, maxiter=None,
                     krylov=30, min_sweeps=2, y0=None):
     """y solving (z - H) y = b by two-site sweeps, and the record of the
     solve. b and a are MPS on the sites of the MPO H; a may be b itself.
@@ -108,6 +129,8 @@ def resolvent_solve(H, b, a, z, maxdim, cutoff, nsweeps, tol, hermitian,
     sweep), "sweeps", "bnorm" and "anorm"."""
     if maxiter is None:
         maxiter = 2000 if hermitian else 1000
+    if local_tol is None:
+        local_tol = local_tolerance(tol, hermitian)
     z = complex(z)
     bnorm = _norm(b)
     anorm = bnorm if a is b else _norm(a)
