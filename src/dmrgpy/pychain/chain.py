@@ -94,14 +94,38 @@ def get_smi(spins,basis,ispin,bdict=None):
 
 
 def generate_chain(spins):
-  """Generate the terms for a certain Hamiltonian from a certain basis"""
-  basis = generate_basis(spins) # get the basis vectors
-  bdict = get_dictionary(basis) # generate dictionary
+  """Generate the terms for a certain Hamiltonian from a certain basis.
+
+  The basis is the mixed-radix numbering of generate_basis (the first spin
+  runs fastest), so the projection of spin i in basis state ib is
+  (ib//stride_i)%(2s_i+1), and raising it by one moves to ib+stride_i.
+  This builds the same matrices as the loops over the basis states
+  (get_szi, get_spi, get_smi), array for array, including the explicit
+  zero on the diagonal at the end of each ladder, without a dictionary
+  lookup per state."""
+  ms = np.array([int(2*s+1) for s in spins],dtype=np.int_) # projections
+  strides = np.ones(len(spins),dtype=np.int_)
+  strides[1:] = np.cumprod(ms)[:-1] # first spin runs fastest
+  dim = int(np.prod(ms)) # dimension of the Hilbert space
+  ib = np.arange(dim,dtype=np.int_) # index of each basis state
+  basis = (ib[:,None]//strides[None,:])%ms[None,:] # projections
   sxs,sys,szs = [],[],[]
   for ispin in range(len(spins)): # loop over different spins
-    szi = get_szi(spins,basis,ispin) # get sz operator
-    smi = get_smi(spins,basis,ispin,bdict=bdict) # get s- operator
-    spi = get_spi(spins,basis,ispin,bdict=bdict) # get s+ operator
+    l = spins[ispin] # total spin in this site
+    v = basis[:,ispin] # projection counter of this site
+    m = v - l # value of the z component
+    szi = csc_matrix(((v - l).astype(np.complex128),(ib,ib)),
+            shape=(dim,dim)) # get Sz
+    top = v==2*spins[ispin] # the ladder does not go up from here
+    vals = np.zeros(dim,dtype=np.complex128)
+    vals[~top] = np.sqrt(l*(l+1) - m[~top]*(m[~top]+1)) # prefactor
+    jj = np.where(top,ib,ib+strides[ispin]) # zero on the diagonal at top
+    spi = csc_matrix((vals,(jj,ib)),shape=(dim,dim)) # get S+
+    bottom = v==0 # the ladder does not go down from here
+    vals = np.zeros(dim,dtype=np.complex128)
+    vals[~bottom] = np.sqrt(l*(l+1) - m[~bottom]*(m[~bottom]-1))
+    jj = np.where(bottom,ib,ib-strides[ispin])
+    smi = csc_matrix((vals,(jj,ib)),shape=(dim,dim)) # get S-
     sxi = (spi + smi)/2. # sxi
     syi = (spi - smi)/2j # syi
     sxs.append(sxi)
