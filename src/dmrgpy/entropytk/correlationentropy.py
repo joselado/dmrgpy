@@ -36,7 +36,7 @@ def get_correlation_matrix_finiteT(self,T=1.,n=None,**kwargs):
     dim = self.get_ED_obj().get_hamiltonian().shape[0] # full Hilbert space dimension
     if n is None: # caller did not request a specific truncation
         n_used = dim if dim<=maxsize else 10 # matches lowest_states' own default
-    else: n_used = n
+    else: n_used = min(int(n),dim) # a cap: above the space it is the whole sum
     truncated = n_used<dim # did we actually leave out any eigenstates?
     (es,wfs) = self.get_excited_states(mode="ED",n=n_used)
     es = es - np.min(es) # with respect to the GS

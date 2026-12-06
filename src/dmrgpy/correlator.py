@@ -118,6 +118,9 @@ def sweep_vevs(self, ops, **kwargs):
     two = {(p, q, i, j): v for (p, q, pairs), vals in zip(twos, v2)
            for (i, j), v in zip(pairs, vals)}
     norm = session.overlap(wf, wf).real
+    if not np.isfinite(norm) or norm <= 0.0:  # as groundstate.unit_copy
+        raise ValueError("the state has zero norm (<wf|wf> = %r): an "
+                         "expectation value of it is not defined" % (norm,))
     out = []
     for pieces in split:
         total = 0j

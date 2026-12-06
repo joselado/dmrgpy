@@ -31,7 +31,9 @@ def thermal_vev_ex(MB,Op,mode="ED",T=0.,**kwargs):
             # the 2 states of the DMRG one
             n_used = 10
             kwargs["n"] = n_used
-    else: n_used = n_requested
+    else: # a cap on the states summed: above the space it is the whole sum
+        n_used = min(int(n_requested),dim)
+        kwargs["n"] = n_used
     truncated = n_used<dim # did we actually leave out any eigenstates?
     # MB is the ED object (EDchain.vev), whose get_excited_states takes no
     # mode=

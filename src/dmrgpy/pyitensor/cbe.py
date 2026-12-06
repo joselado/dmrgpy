@@ -364,7 +364,8 @@ def expand_bond_right(psi, H, i, L, Lbra, R2, R2bra, maxdim, delta,
     if nt == 0:
         return 0
     new = Index(k + nt, tags="Link")
-    Bex = xp.concatenate([B, Bt.astype(B.dtype)], axis=0)
+    dt = xp.result_type(B, Bt)  # never the dtype of one input
+    Bex = xp.concatenate([B.astype(dt), Bt.astype(dt)], axis=0)
     Cex = xp.concatenate([C, xp.zeros(C.shape[:2] + (nt,), dtype=C.dtype)], axis=2)
     left_inds = ([ll] if ll is not None else []) + [s_i, new]
     right_inds = [new, s_j] + ([lr] if lr is not None else [])
@@ -399,7 +400,8 @@ def expand_bond_left(psi, H, i, L2, L2bra, R, Rbra, maxdim, delta,
     if nt == 0:
         return 0
     new = Index(k + nt, tags="Link")
-    Aex = xp.concatenate([A, At.astype(A.dtype)], axis=2)
+    dt = xp.result_type(A, At)  # never the dtype of one input
+    Aex = xp.concatenate([A.astype(dt), At.astype(dt)], axis=2)
     Cex = xp.concatenate([C, xp.zeros((nt,) + C.shape[1:], dtype=C.dtype)], axis=0)
     left_inds = ([ll] if ll is not None else []) + [s_i, new]
     right_inds = [new, s_j] + ([lr] if lr is not None else [])
