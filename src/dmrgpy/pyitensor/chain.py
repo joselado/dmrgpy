@@ -48,8 +48,12 @@ from . import backend as _bk
 
 _BUILD_CUTOFF = 1e-14  # mo_terms.h's build_mpo() never exposes a cutoff knob at all
 # Starts an excited-state solve in a sector gets before it raises (see
-# Chain.excited_states).
-_EXCITED_SECTOR_TRIES = 3
+# Chain.excited_states). A retry costs only when a solve stops outside the
+# sector. With the start that also draws uniform product states
+# (sector.sector_state_arrangements, 2026-12-06) the last state of a full
+# 4-state sector (4 Heisenberg sites at Sz=2) stopped outside it in all 3
+# tries for 3 of 8 seeds; 10 tries passed 8 of 8.
+_EXCITED_SECTOR_TRIES = 10
 
 # A ground-state solve of a real Hamiltonian from a real start runs in
 # float64 (backend.real_arithmetic): about twice as fast as complex128, with
