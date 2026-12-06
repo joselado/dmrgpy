@@ -3,8 +3,31 @@ import numpy as np
 from . import mps
 
 
-def _warn_unconverged_excited_states(energies,fluctuations,factor=100.0,floor=1e-8):
-    """fluctuations[i] is the energy variance <(H-<H>)^2> of the i-th
+# The excited-state check: a state warns when its energy variance is above
+# EXCITED_VARIANCE_FACTOR times that of the ground state of the same solve,
+# floored at EXCITED_VARIANCE_FLOOR*S^2, S = groundstate.energy_scale. The
+# floor is relative so that the verdict does not change when H is scaled;
+# it sits about ten times above the roundoff of the exact variance (1e-14
+# to 1e-13 S^2 on exact states, 12 sites). Measured on 12 to 40 sites
+# (Heisenberg, t-V, XXZ in a field, v3 and "python", H scaled by 1e-3, 1
+# and 1e3, 2026-12-06): states solved to maxm=48 in 10 sweeps sit at up to
+# 29 times the reference, growing with the size, and the v3 penalty states
+# of the XXZ chain that mixed two levels at 78 to 28000 times (the one at
+# 78, 2e-7 of S off in energy, is missed). A solve whose ground state is
+# as loose as its excited states (small maxm) gives ratios of order 1 and
+# is not caught here.
+EXCITED_VARIANCE_FACTOR = 100.0
+EXCITED_VARIANCE_FLOOR = 1e-12
+
+
+def _warn_unconverged_excited_states(energies,fluctuations,scale=None,
+        factor=EXCITED_VARIANCE_FACTOR,floor=EXCITED_VARIANCE_FLOOR):
+    """scale is the energy scale S of H (groundstate.energy_scale); the
+    reference variance is floored at floor*S^2. Without a scale the floor
+    is relative to the largest |E| of the states, the same bound up to a
+    factor of order one.
+
+    fluctuations[i] is the energy variance <(H-<H>)^2> of the i-th
     returned state, with nothing truncated (_session_variances).
     fluctuations[0] is the plain, unpenalized ground state's own
     fluctuation: a reliable per-Hamiltonian reference for how tight DMRG
@@ -17,16 +40,25 @@ def _warn_unconverged_excited_states(energies,fluctuations,factor=100.0,floor=1e
     that reference is a cheap, already-computed sign a state is not a
     clean eigenstate, worth surfacing even though nothing here can fix it
     automatically."""
-    ref = max(fluctuations[0],floor)
+    if scale is None:
+        scale = max(abs(complex(e)) for e in energies)
+    ref = max(fluctuations[0],floor*float(scale)**2,1e-300)
     for i,f in enumerate(fluctuations):
         if f>factor*ref:
             warnings.warn(
                 "excited_states: state {} (E={:.6g}) has energy "
-                "fluctuation <H^2>-<H>^2 = {:.3g}, {:.1f}x the ground "
-                "state's ({:.3g}) -- this excited state may not have "
+                "fluctuation <H^2>-<H>^2 = {:.3g}, {:.1f}x the reference "
+                "({:.3g}, the ground state's or {:g} of the squared energy "
+                "scale of H if larger) -- this excited state may not have "
                 "converged to a genuine eigenstate; treat its energy "
                 "and wavefunction with caution".format(
-                    i,energies[i],f,f/ref,ref))
+                    i,energies[i],f,f/ref,ref,floor))
+
+
+def _scale(self,energies):
+    """The energy scale of H the excited-state check is relative to."""
+    from .groundstate import energy_scale
+    return energy_scale(self,np.real(energies[0]) if len(energies) else None)
 
 
 def get_excited_states_dmrg(self,n=2,noise=0.0,scale=10.0):
@@ -51,7 +83,8 @@ def get_excited_states_dmrg(self,n=2,noise=0.0,scale=10.0):
         from . import vev as _vev
         fluctuations = [abs(_vev.energy_variance(self,self.hamiltonian,
                 wf=w)) for w in wfs]
-        _warn_unconverged_excited_states(energies,fluctuations)
+        _warn_unconverged_excited_states(energies,fluctuations,
+                scale=_scale(self,energies))
         self.excited_variances = np.abs(np.array(fluctuations))
         return energies,wfs
     wf0 = self.get_gs()
@@ -62,39 +95,30 @@ def get_excited_states_dmrg(self,n=2,noise=0.0,scale=10.0):
             n,scale,self.excited_gram_schmidt)
     wfs = [mps.MPS(MBO=self,cpp_handle=h).copy() for h in handles]
     fluctuations = _session_variances(self,fluctuations,wfs)
-    _warn_unconverged_excited_states(energies,fluctuations)
+    _warn_unconverged_excited_states(energies,fluctuations,
+            scale=_scale(self,energies))
     # the exact variance of every state, read by degeneracy._level_accuracy
     self.excited_variances = np.abs(np.array(fluctuations))
     return np.array(energies),wfs
 
 
 def _session_variances(self,fluctuations,wfs):
-    """The energy variance of each state the session returned. v2's and
-    v3's Chain::energy_fluctuation applies H to the state truncated to
-    maxm, which keeps E|psi> and cuts the residual (H-E)|psi>, the quantity
-    measured, so it read 2e-3 to 4e-2 of the variance (2026-12-06).
-    "python" computes it exactly in the session. On v3 it is
-    <H H> - 2E<H> + E^2 by the operator set of the session's own H, two
-    uncompressed layers and nothing applied, so nothing is truncated and an
-    H set as an MPO is covered; its floor is the roundoff of numbers of
-    order E^2 (3e-11 at E = -81), and it costs about a tenth of
-    vev.energy_variance (0.3 s against 4 s per state, 100 sites at
-    maxm=64). v2 has no operator set and takes vev.energy_variance, the
-    route of gs_energy_fluctuation()."""
-    if self.itensor_version not in (2,3): return list(fluctuations)
-    from .groundstate import unit_copy
-    opset = getattr(self._session,"operator_set_matrix_element",None)
-    if opset is None:
-        from . import vev as _vev
-        return [abs(_vev.energy_variance(self,self.hamiltonian,wf=w))
-                for w in wfs]
-    H = self._session.hamiltonian_mpo()
-    out = []
-    for w in wfs:
-        p = unit_copy(w).cpp_handle
-        e = opset([(1.0,[H])],0.0,p,p).real
-        out.append(abs(opset([(1.0,[H,H]),(-2.0*e,[H])],e*e,p,p).real))
-    return out
+    """The energy variance of each state the session returned, with
+    nothing truncated. "python" and v3 compute it in the session: "python"
+    as ||(H-E)|psi>||^2 off one exact apply of H-E, v3 as <H H> - 2E<H> +
+    E^2 by the operator set of the session's own H (Chain::
+    energy_fluctuation), two uncompressed layers and nothing applied, so an
+    H set as an MPO and a sector are covered; its floor is the roundoff of
+    numbers of order E^2 (3e-11 at E = -81). v2's Chain::
+    energy_fluctuation applies H truncated to maxm, which keeps E|psi> and
+    cuts the residual (H-E)|psi>, the quantity measured, so it read 2e-3
+    to 4e-2 of the variance (2026-12-06); v2 is frozen and its states are
+    measured here by vev.energy_variance, the route of
+    gs_energy_fluctuation()."""
+    if self.itensor_version!=2: return [abs(f) for f in fluctuations]
+    from . import vev as _vev
+    return [abs(_vev.energy_variance(self,self.hamiltonian,wf=w))
+            for w in wfs]
 
 
 def get_excited_states_sa(self,n=2,nguard=0):
@@ -117,7 +141,8 @@ def get_excited_states_sa(self,n=2,nguard=0):
     _session_parameters(self)
     send_hamiltonian(self) # H on the session, without solving a ground state
     energies,fluctuations,handles = self._session.excited_states_sa(n,nguard)
-    _warn_unconverged_excited_states(energies,fluctuations)
+    _warn_unconverged_excited_states(energies,fluctuations,
+            scale=_scale(self,energies))
     # the variance of every state, read by degeneracy._level_accuracy
     self.excited_variances = np.abs(np.array(fluctuations))
     wfs = [mps.MPS(MBO=self,cpp_handle=h).copy() for h in handles]

@@ -107,3 +107,28 @@ def test_variance_in_a_conserved_sector(version, monkeypatch):
         true = _anchor(sc, h, wf)
         assert true > 1e-5
         assert f == pytest.approx(true, rel=1e-6)
+
+
+def _flagged(energies, variances, scale):
+    import warnings
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
+        excited._warn_unconverged_excited_states(energies, variances,
+                                                 scale=scale)
+    return sorted(int(str(w.message).split()[2]) for w in caught)
+
+
+# var/S^2 of the five states of two solves at maxm=48 and 10 sweeps on v3
+# (2026-12-06): XXZ in a field on 12 sites, where states 2 and 3 mixed two
+# levels and the ground state is exact to roundoff, and Heisenberg on 40
+# sites, where every state is converged.
+MIXED = (31.1, [4.7e-14, 2.3e-14, 1.6e-9, 2.9e-10, 5.9e-14])
+CONVERGED = (117.0, [5.2e-12, 4.6e-11, 1.0e-11, 1.9e-11, 1.3e-10])
+
+
+@pytest.mark.parametrize("s", [1e-3, 1.0, 1e3])
+def test_the_excited_state_check_does_not_depend_on_the_scale_of_h(s):
+    for (S, v), expected in ((MIXED, [2, 3]), (CONVERGED, [])):
+        energies = [-0.15*S*s]*len(v)
+        variances = [x*(S*s)**2 for x in v]
+        assert _flagged(energies, variances, S*s) == expected
