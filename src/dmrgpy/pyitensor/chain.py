@@ -55,6 +55,10 @@ _EXCITED_SECTOR_TRIES = 3
 # float64 (backend.real_arithmetic): about twice as fast as complex128, with
 # the same energy to rounding. False keeps every solve complex.
 REAL_ARITHMETIC = True
+# The Chebyshev step of the KPM recursion tells the density-matrix sum that
+# its first input, the output of the density-matrix apply, is
+# right-orthogonal (_chebyshev_step). False sends it through mps_sum.
+KPM_FAST = True
 # Rank tolerance of the real gauge of an MPO (_real_mpo): a bond whose real
 # span is smaller than its dimension at this tolerance is not taken, and the
 # solve stays complex, so no weak channel is ever cut to get a real MPO.
@@ -3158,6 +3162,23 @@ class Chain:
                 "meaningless. Raise kpm_scale, or set "
                 "kpm_energy_truncate=False." % (100.*change/nrm_before))
 
+    def _chebyshev_step(self, m, a, am, kpmcutoff, kpmmaxm):
+        """2 m|a> - |am>, as the apply of m truncated to kpmmaxm and then
+        the sum truncated to kpmmaxm. The density-matrix apply returns a
+        state with center 1 and right-orthogonal tensors on sites 2..n, so
+        the density-matrix sum is told that its first input has the
+        identity as its self-environment (mpsalgebra._sum_densitymatrix);
+        the state is the same as through mps_sum to rounding. Any other
+        apply or sum method, or KPM_FAST = False, takes mps_sum."""
+        from . import mpsalgebra as _ma
+        ap = self._apply_mpo_with(m, a, kpmcutoff, kpmmaxm)
+        if (KPM_FAST and _ma.APPLY_METHOD == "densitymatrix"
+                and _ma.SUM_METHOD == "densitymatrix" and ap.center == 1
+                and isinstance(am, MPS)):
+            return _ma._sum_densitymatrix([ap * 2.0, am * (-1.0)], cutoff=kpmcutoff,
+                                          maxdim=kpmmaxm, right_orthogonal=(True, False))
+        return mps_sum(ap * 2.0, am * (-1.0), cutoff=kpmcutoff, maxdim=kpmmaxm)
+
     def _kpm_moments_full(self, m, vi, vj, n, kpmmaxm, kpmcutoff):
         out = []
         v = vi * 1.0
@@ -3170,8 +3191,7 @@ class Chain:
         out.append(inner(vj, v))
         out.append(inner(vj, a))
         for _ in range(n):
-            ap = self._apply_mpo_with(m, a, kpmcutoff, kpmmaxm)
-            ap = mps_sum(ap * 2.0, am * (-1.0), cutoff=kpmcutoff, maxdim=kpmmaxm)
+            ap = self._chebyshev_step(m, a, am, kpmcutoff, kpmmaxm)
             self._maybe_energy_truncate(ap, m)
             out.append(inner(vj, ap))
             self._check_kpm_moment(out[-1], bound)
@@ -3190,8 +3210,7 @@ class Chain:
         out.append(mu0)
         out.append(mu1)
         for _ in range(n // 2):
-            ap = self._apply_mpo_with(m, a, kpmcutoff, kpmmaxm)
-            ap = mps_sum(ap * 2.0, am * (-1.0), cutoff=kpmcutoff, maxdim=kpmmaxm)
+            ap = self._chebyshev_step(m, a, am, kpmcutoff, kpmmaxm)
             self._maybe_energy_truncate(ap, m)
             bk = 2.0 * inner(a, a) - mu0
             bk1 = 2.0 * inner(a, ap) - mu1
