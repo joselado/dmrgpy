@@ -279,7 +279,10 @@ since that one, hunted by read-only agents with every repro run by the
 lead, all fixed on 2026-11-21; three only in part: finding 1 on DMRG is a
 guard rather than a closing stage, finding 3's DMRG half warns, and
 finding 4 warns on DMRG and keeps the free-spin band on the Krylov
-routes). One more record is not a hunt:
+routes). The night of 2026-12-06 added
+`docs/audit_2026_12_06_hole_hunt.md` (23 findings over the 68 commits
+since, hunted with repros run on a second workstation and every finding
+reviewed, all fixed the same night). One more record is not a hunt:
 `docs/audit_2026_11_15_hole_hunt.md` holds four defects found by the
 2026-11-15 backend benchmark, one fixed at the size it was found at, two
 fixed on 2026-12-06 and one open (see "Left open" below). Four things to
@@ -351,6 +354,19 @@ Ground state, session, dispatch and static observables
 - One predicate, `correlationentropy._full_applies`, picks the default
   `dmmode` in a sector and outside; do NOT add a condition to one branch
   only (`test_audit_2026_11_21_corrmat.py`).
+- An explicit state is read as its ray and in its own sector on every
+  backend: `vev.multi_vev` and `EDchain.vev` take `unit_copy(wf)`,
+  `EDchain.state_vector` refuses an ED state of another sector, and the
+  ED readers keep no `**kwargs` sink (`test_audit_2026_12_06_edstate.py`).
+- An H set as an MPO is judged by the coefficient scale its
+  `StaticOperator` carries, never by |e0| unless the origin is unknown;
+  `get_charge_gap` refuses an unreachable target, solves the shifted
+  sector in a sector and bounds its penalty at 4 times the scale of H
+  (`test_audit_2026_12_06_misc.py`).
+- The start of a sector solve spans the charges the sector leaves free
+  (v3 `sector_state_arrangements`, `pyitensor/sector.py`); do NOT go back
+  to permutations of one product state
+  (`test_sector_conservation.py::test_a_sector_that_fixes_only_nf_reaches_every_sz`).
 
 Thresholds (`.claude/rules/thresholds.md`):
 
@@ -394,6 +410,11 @@ Dynamical correlators and real-time evolution
   from the discarded weight; do NOT go back to a stop on the residual of
   the vector, which returned the right-hand side and a weight of 0
   (`test_direct_correction_vector.py`).
+- `CVMimag` continues 20 inputs solved to 1e-10 by the `CVM_explicit`
+  sweeps, for any pair, and warns when its leave-one-out certificate is
+  above 0.1 of the peak; do NOT feed it BiCGSTAB at `cvm_tol`.
+  `CVM_explicit` takes one solve where conjugation proves the second one,
+  with the stop kept on the complex G (`test_audit_2026_12_06_resolvent.py`).
 
 Non-Hermitian Hamiltonians (`.claude/rules/non-hermitian.md`):
 
@@ -418,6 +439,10 @@ Finite temperature (`.claude/rules/thermal.md`):
   (`mettsvev._check_basis`), which refuses every fermion chain (the
   author's pick); do NOT go back to a list of diagonal names
   (`test_audit_2026_10_23*.py`, `test_audit_2026_11_21_metts.py`).
+- The METTS guard finds every Z_m that H keeps of a charge it breaks, on
+  any local dimension, by the gcd of the label changes read on pieces of
+  H summed over supports (`mettsvev._shift_gcd`); do NOT go back to a
+  term-by-term count or to prod_i 2O_i (`test_audit_2026_12_06_metts.py`).
 
 MPS algebra (`.claude/rules/mps-algebra.md`):
 
@@ -425,6 +450,10 @@ MPS algebra (`.claude/rules/mps-algebra.md`):
   warns above 10 delta and raises above 1. Do NOT loosen it to quiet a
   test, and do NOT make `sum_mps_weighted(method="exact")` the default
   (`test_bicgstab_residual_check.py`, `test_audit_2026_11_21_exact-arith.py`).
+- The fallback of MPSSum forms the exact sum with maxm lifted to the sum
+  of the bond dimensions and cutoff 0, its rounding estimate is 8 eps
+  sqrt(L), and `contract(method=)` has one vocabulary on every backend
+  (`test_audit_2026_12_06_mpssum.py`).
 
 Pure-Python backend (`.claude/rules/pyitensor.md`):
 
@@ -452,6 +481,10 @@ Kondo, NRG and ESR-STM (`.claude/rules/kondo.md`):
   (`test_audit_2026_11_21_esr_window.py`).
 - The Krylov Kondo stop reads residual intervals: a Ritz state is in the
   window when theta - r <= top (`test_audit_2026_11_21_kondo_krylov.py`).
+- On a chain in a Gaussian basis, `get_kondo_cloud` and
+  `get_kondo_screening` measure `fc.channels` and `lead=`/`bath=` as
+  original orbitals through `kondoscreening.original_orbitals`
+  (`test_audit_2026_12_06_gaussian.py`).
 
 **Out of scope by construction** for every hunt: the vendored ITensor and
 TDVP folders, the three legacy quirks `.claude/rules/cpp-backend.md` lists
