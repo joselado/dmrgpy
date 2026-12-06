@@ -385,6 +385,7 @@ class Many_Body_Chain():
       memo[id(self)] = out
       for k,v in self.__dict__.items():
           if k=="_session": out.__dict__[k] = None
+          elif k=="pychain_object": out.__dict__[k] = None # a cache, rebuilt
           elif k=="_session_ham_cache": out.__dict__[k] = None
               # groundstate.py's Hamiltonian-send cache holds a reference
               # to the session itself: deepcopying it would try to copy
@@ -906,6 +907,8 @@ class Many_Body_Chain():
           groundstate.mark_warm_start(self) # the julia_live warm start
           self.computed_gs = False
           self.has_ED_obj = False
+          if getattr(self,"pychain_object",None) is not None:
+              self.pychain_object = None # get_pychain's cache
           self._gs_supplied = False
           self._dcex_excited_cache = None
           self._sector_states_cache = None
@@ -945,6 +948,8 @@ class Many_Body_Chain():
       self.computed_gs = False
       self.gs_from_file = False
       self.has_ED_obj = False # restart ED obj
+      if getattr(self,"pychain_object",None) is not None:
+          self.pychain_object = None # pychainwrapper.get_pychain's cache
       self.skip_dmrg_gs = False
       self.wf0 = None # initial file for GS
       self.gs_certificate = None # ...and the sweep check of its solve

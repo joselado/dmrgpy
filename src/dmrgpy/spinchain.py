@@ -110,7 +110,7 @@ class Spin_Chain(KondoSpectrumMixin,ESRSpectrumMixin,Many_Body_Chain):
         if self.has_ED_obj:
             return self.ED_obj
         else:
-            self.ED_obj = pychainwrapper.get_pychain(self)
+            self.ED_obj = pychainwrapper.build_pychain(self) # its own
             self.has_ED_obj = True # store
             return self.ED_obj
     def get_pychain(self):
