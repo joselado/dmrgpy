@@ -128,9 +128,22 @@ edited. The convention every submode returns is in the module docstring of
   sweeps (`cvm.CONTINUATION_TOL`), for any pair: a pair that is not proven
   adjoint takes the second continuation of TD/TDZ. Do NOT feed it BiCGSTAB
   at `cvm_tol`: inputs 5e-6 off gave 0.38 to 0.61 of the peak against
-  0.04 to 0.06. Its certificate is the MEDIAN leave-one-out move of the
-  curve, warned above 0.1 of the peak; the largest move flags a spurious
-  pole, not the error (`test_audit_2026_12_06_resolvent.py`).
+  0.04 to 0.06. It has two certificates, each warned above 0.1 of the
+  peak. The spread is the MEDIAN leave-one-out move of the curve; the
+  largest move flags a spurious pole, not the error. The bias is the
+  distance to the continuation through the main grid and a second grid
+  of 20 points at `cvm.CHECK_HEIGHT` = 20 delta, main grid first, which
+  doubles the solves. The spread cannot see the bias of the grid at 40
+  delta: with exact inputs an 8-site Heisenberg chain at delta=0.1 is
+  0.16 of the peak off with a spread of 0.013. Over 140 runs of the
+  sweeps on 6 to 8 sites the bias was above 0.1 on all 77 curves more
+  than 0.1 off and below it on 61 of the 63 others. Do NOT drop the bias for the
+  spread alone, and do NOT take the second grid alone (it missed curves
+  where the main grid lacks the points for the poles) or the lower half
+  of the main grid (0.02 on a curve 0.155 off). The returned curve stays
+  the one of the main grid, whose height is the author's open pick
+  (`test_audit_2026_12_06_resolvent.py`,
+  `test_audit_2026_12_06b_cvmimag.py`).
 - **`CVM_explicit` warm-starts only from a certified neighbour**, on
   `"python"` (`resolvent.certified`) and v3 (`resolvent_certified`), and
   redoes from B|GS> a warm solve that ends uncertified. Do NOT warm-start

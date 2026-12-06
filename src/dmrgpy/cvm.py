@@ -673,11 +673,17 @@ def _warn_if_unconverged(self,omega,best_res,tol,bnorm,factor=100.):
 # many orders of magnitude: inputs solved to 1e-5 (BiCGSTAB at cvm_tol)
 # gave curves 0.38 to 0.61 of the peak off ED on 6 sites, inputs solved
 # to about 1e-12 give the floor of the exact inputs. CONTINUATION_TOL is
-# the relative tolerance of each input, and CONTINUATION_SPREAD the
-# leave-one-out spread of the fit, in units of the peak, above which the
-# curve is returned with a warning.
+# the relative tolerance of each input. The curve has two certificates,
+# both in units of its peak and warned above CONTINUATION_SPREAD: the
+# leave-one-out spread of the fit, which sees noisy inputs, and the bias,
+# the distance to the continuation through the main grid together with a
+# second grid of CONTINUATION_POINTS points CHECK_HEIGHT*delta above the
+# axis. The spread cannot see the bias of a grid far from the axis: with
+# exact inputs, an 8-site Heisenberg chain at delta=0.1 is 0.16 of the
+# peak off with a spread of 0.013. The second grid doubles the solves.
 CONTINUATION_POINTS = 20
 CONTINUATION_HEIGHT = 40.
+CHECK_HEIGHT = 20.
 CONTINUATION_TOL = 1e-10
 CONTINUATION_SPREAD = 0.1
 
@@ -710,13 +716,19 @@ def dynamical_correlator_analytic_continuation(self,name=None,
     delta=CONTINUATION_TOL elsewhere. A BiCGSTAB solve there warns, since
     its inputs are not accurate enough for the continuation.
 
-    The continuation is ill conditioned, so every call measures how much
-    the curve moves when one of the points is left out of the fit (the
-    median over the points), and warns when that is above
-    CONTINUATION_SPREAD of the peak. info=True
-    returns a dict as a third element: "spread" (that measure),
-    "solves_per_point", "route", and per input point "z", "change" and
-    "estimated_error" of the sweeps (None on applyinverse).
+    The continuation is ill conditioned, and it has two certificates,
+    in units of the peak of the curve. The spread is how much the curve
+    moves when one of the points is left out of the fit (the median over
+    the points); it sees noisy inputs. The bias is the distance to the
+    continuation through the main grid and a second grid of
+    CONTINUATION_POINTS points at Im z = CHECK_HEIGHT*delta, which costs
+    one more solve per point; it sees the bias of a grid far from the
+    axis, which the spread does not. The call warns when either is above
+    CONTINUATION_SPREAD. The returned curve is the one of the main grid.
+    info=True returns a dict as a third element: "spread", "bias",
+    "solves_per_point" (per point of the main grid), "solves" (all of
+    them), "route", and per input point, main grid first, "z", "change"
+    and "estimated_error" of the sweeps (None on applyinverse).
     """
     from . import timedependent
     from .multioperatortk import canonical
@@ -726,64 +738,87 @@ def dynamical_correlator_analytic_continuation(self,name=None,
     pair = operatornames.str2MO(self,name,i=i,j=j)
     wf = self.get_gs() # the chain's state
     e0 = self.gs_energy()
-    xz = np.linspace(np.min(es),np.max(es),CONTINUATION_POINTS) + \
-            CONTINUATION_HEIGHT*delta*1j
+    xr = np.linspace(np.min(es),np.max(es),CONTINUATION_POINTS)
+    xz = xr + CONTINUATION_HEIGHT*delta*1j
+    xc = xr + CHECK_HEIGHT*delta*1j # the second grid, for the bias
+    xall = np.concatenate([xz,xc]) # main grid first, a fixed order
     w = es + 1j*delta
     rep = dict(z=[],change=[],estimated_error=[],route=None)
+    from .padetk import bruteforcepade as pade
+    def at_w(zs,vals):
+        if not np.any(vals): return np.zeros(len(w),dtype=complex)
+        p = pade.fit(zs,vals)
+        return np.array([p(x) for x in w])
     def continuation(X,Y):
-        """the Pade continuation of P_XY from xz, at w, for all the points
-        and with each point left out"""
+        """the Pade continuation of P_XY at w: from the main grid, from
+        the main grid with each point left out, and from both grids"""
         vals = _continuation_inputs(self,X,Y,wf,e0+xz,rep)
-        from .padetk import bruteforcepade as pade
-        def at_w(m):
-            if not np.any(vals): return np.zeros(len(w),dtype=complex)
-            p = pade.fit(xz[m],vals[m])
-            return np.array([p(x) for x in w])
-        allpts = np.ones(len(xz),dtype=bool)
+        vc = _continuation_inputs(self,X,Y,wf,e0+xc,rep)
         loo = []
         for k in range(len(xz)):
-            m = allpts.copy(); m[k] = False
-            loo.append(at_w(m))
-        return at_w(allpts),loo
+            m = np.ones(len(xz),dtype=bool); m[k] = False
+            loo.append(at_w(xz[m],vals[m]))
+        both = at_w(xall,np.concatenate([vals,vc]))
+        return at_w(xz,vals),loo,both
     A,B = pair[0],pair[1]
     if timedependent._pair_is_self_adjoint(pair):
-        p,loo = continuation(A,B)
+        p,loo,pb = continuation(A,B)
         density = lambda q: -q.imag/np.pi + 0.0j
         out = density(p)
         others = [density(q) for q in loo]
+        check = density(pb)
         nsolve = 1
     else: # (F[(A,B)] + conj(F[(B^dagger,A^dagger)]))/2, F = i P/pi
         Bd,Ad = timedependent._adjoint_pair(pair)
-        p1,loo1 = continuation(A,B)
-        p2,loo2 = continuation(Bd,Ad)
+        p1,loo1,pb1 = continuation(A,B)
+        p2,loo2,pb2 = continuation(Bd,Ad)
         density = lambda q1,q2: 0.5j*(q1-np.conj(q2))/np.pi
         out = density(p1,p2)
         others = [density(q,p2) for q in loo1]+[density(p1,q) for q in loo2]
+        check = density(pb1,pb2)
         nsolve = 2
-    # The certificate: the median over the points of how far the curve
-    # moves when that point is left out of the fit, in units of its peak.
-    # The median and not the largest, since one left-out point can put a
-    # spurious pole of the fit next to the axis. Measured against ED on
-    # 6-site chains with the direct sweeps, it was 0.2 to 4 times the true
-    # error (0.0004 to 0.08 of the peak), and 1.27 on a run 1.38 off.
+    # The spread: the median over the points of how far the curve moves
+    # when that point is left out of the fit, in units of its peak. The
+    # median and not the largest, since one left-out point can put a
+    # spurious pole of the fit next to the axis. It sees noisy inputs but
+    # not the bias of the grid: with exact inputs on an 8-site Heisenberg
+    # chain at delta=0.1 the curve is 0.16 of the peak off with a spread
+    # of 0.013. The bias: the largest distance to the continuation through
+    # both grids, which differs from the returned one in the height of its
+    # lowest points and in its number of points. Against the exact Lehmann
+    # sum, on 140 runs of the sweeps on "python" and v3 (Heisenberg and
+    # interacting fermions, 6 to 8 sites, delta 0.05 and 0.1), it was
+    # above 0.1 on every one of the 77 curves more than 0.1 off (0.101 to
+    # 2.8, 0.3 to 6 times the error) and below it on 61 of the 63 others
+    # (0.101 on a curve 0.092 off, 0.27 on one 0.072 off); on 6 sites it
+    # equals the error to about 1e-3. The continuation of the second grid
+    # alone missed curves where the main grid lacks the points for the
+    # poles (2 of 83 on perturbed exact inputs), and the lower half of the
+    # main grid, at no cost, read 0.02 on a curve 0.155 off.
     peak = np.max(np.abs(out))
-    spread = 0.0
+    spread,bias = 0.0,0.0
     if peak>0.0:
         spread = float(np.median([np.max(np.abs(q-out)) for q in others]))
         spread /= peak
-    if not spread<=CONTINUATION_SPREAD:
+        bias = float(np.max(np.abs(check-out)))/peak
+    if not (spread<=CONTINUATION_SPREAD and bias<=CONTINUATION_SPREAD):
         import warnings
         warnings.warn(
             "CVMimag: the analytic continuation is ill conditioned here: "
-            "leaving one of its %d points out of the fit moves the curve by "
-            "%.2g of its peak (the median over the points), above %g. The "
-            "returned curve can be off by about that much; "
+            "the continuation through a second grid of %d points %g delta "
+            "above the axis is %.2g of the peak away from the returned "
+            "curve, and leaving one of the %d points of the fit out moves "
+            "it by %.2g (the median over the points), against %g. The "
+            "returned curve can be off by about the larger of the two; "
             "submode='CVM_explicit' solves the resolvent at each frequency "
-            "instead" % (CONTINUATION_POINTS,spread,CONTINUATION_SPREAD),
+            "instead" % (CONTINUATION_POINTS,CHECK_HEIGHT,bias,
+                         CONTINUATION_POINTS,spread,CONTINUATION_SPREAD),
             RuntimeWarning,stacklevel=3)
     if info:
         rep["spread"] = spread
+        rep["bias"] = bias
         rep["solves_per_point"] = nsolve
+        rep["solves"] = 2*nsolve*CONTINUATION_POINTS
         rep["tol"] = CONTINUATION_TOL
         return es,out,rep
     return es,out

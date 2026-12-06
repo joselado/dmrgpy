@@ -9332,16 +9332,41 @@ sweeps (inputs $10^{-13}$ to $2\times10^{-12}$ off) it is 0.037 to 0.061
 and 0.03 to 0.07, against 0.034 and 0.045 from the exact inputs. A pair
 that is not proven adjoint takes the second continuation of the real-time
 routes, $C=(F[(A,B)]+\overline{F[(B^\dagger,A^\dagger)]})/2$ with
-$F=iP/\pi$. The certificate is the median over the 20 points of how far
-the curve moves when that point is left out of the fit, relative to the
-peak; it was 0.2 to 4 times the true error on those chains, and 1.27 on a
-run 1.38 off, and it warns above `cvm.CONTINUATION_SPREAD` $=0.1$. The
-largest leave-one-out move is not a certificate: one left-out point can
-put a spurious pole of the fit next to the axis (2.3 against a true
-error of 0.07). At $\delta=0.1$ on the Heisenberg chain the 20 points sit
-at $\mathrm{Im}\,z=4$, above the band, and the curve is noise limited by
-its $10^{-13}$ inputs (0.02 to 0.12 of the peak, one run in 16 at 1.4);
-a lower grid is the remaining lever. On 10 sites at $\delta=0.05$ the
+$F=iP/\pi$. There are two certificates, relative to the peak, and the
+call warns when either is above `cvm.CONTINUATION_SPREAD` $=0.1$. The
+spread is the median over the 20 points of how far the curve moves when
+that point is left out of the fit; it sees noisy inputs. The largest
+leave-one-out move is not a certificate: one left-out point can put a
+spurious pole of the fit next to the axis (2.3 against a true error of
+0.07). The spread does not see the bias of the grid. At $\delta=0.1$ the
+20 points sit at $\mathrm{Im}\,z=4$, above the band of the Heisenberg
+chain, and with exact inputs the 8-site curve is 0.16 of the peak off
+with a spread of 0.013; from the sweeps 7 of 8 runs were 0.21 to 0.28
+off and silent. The bias is the largest distance between the returned
+curve and the continuation through the 20 points together with 20 more
+at `cvm.CHECK_HEIGHT` $=20\delta$, in that order (a 40-point continued
+fraction is order sensitive in floating point). It differs from the
+returned curve in the height of its lowest points and in its number of
+points, and it doubles the solves; the solves at $20\delta$ take longer,
+so the call took 1.9 to 3.2 times as long on 12 to 20 sites (v3 at 20
+sites: 18 s for the main grid, 39 s for the second). Over 140 runs of the
+sweeps on `"python"` and v3 (Heisenberg $S^z_0$ on 6, 7 and 8 sites,
+$S^z_3$ in a field, the pair $(S^z_3,S^z_5)$, interacting fermions
+$(C_1,C_1^\dagger)$ on 6 and 8 sites, $\delta=0.05$ and 0.1) it was
+above 0.1 on all 77 curves more than 0.1 off (0.101 to 2.8, 0.3 to 6
+times the error) and below it on 61 of the 63 others (0.101 on a curve
+0.092 off, 0.27 on one 0.072 off). On 6 sites the combined continuation
+is exact to $10^{-3}$ and the bias equals the error. Two cheaper estimates
+failed on perturbed exact inputs: the second grid alone missed 2 of 83
+curves above 0.1 (0.07 on a curve 0.31 off, where the 20 points over
+$[-3,8]$ are too few for the poles at either height), and the lower half
+of the main grid, at no cost, read 0.02 on a curve 0.155 off. The
+returned curve stays the one of the 40$\delta$ grid, whose height is the
+author's open pick; on the 8-site Heisenberg and fermion runs at
+$\delta=0.1$, where the returned curve was 0.14 to 0.31 off, the combined
+continuation was 0.017 to 0.08 off in 31 of 32 runs and 0.36 in one, and
+the continuation of the second grid alone 0.02 to 0.14 in 31 and 0.52 in
+one. On 10 sites at $\delta=0.05$ the
 route is out of reach for this grid: 0.7 of the peak off on `"python"` and
 6.6 to 7.1 on v3, with inputs converged to $10^{-12}$ and the certificate
 at 0.74 to 0.96, so every call warns (the old route was 0.64 to 0.94 off
