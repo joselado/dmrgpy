@@ -398,7 +398,156 @@ SUM_METHOD = "densitymatrix"  # the author's pick of 2026-11-15
 _SUM_METHODS = ("exact", "densitymatrix")
 
 
-def _sum_densitymatrix(chains, cutoff=0.0, maxdim=None):
+# Which implementation _sum_densitymatrix runs, read at call time: "arrays"
+# (_sum_densitymatrix_arrays, the default since 2026-12-06) or "itensor"
+# (_sum_densitymatrix_itensor, the reference it is tested against).
+SUM_DENSITYMATRIX_KERNEL = "arrays"
+
+
+def _sum_densitymatrix(chains, cutoff=0.0, maxdim=None, right_orthogonal=None):
+    """The density-matrix sum of MPS; see _sum_densitymatrix_itensor for
+    the algorithm and its limits, and _sum_densitymatrix_arrays for the
+    kernel that runs by default and for `right_orthogonal`."""
+    if SUM_DENSITYMATRIX_KERNEL == "arrays":
+        return _sum_densitymatrix_arrays(chains, cutoff=cutoff, maxdim=maxdim,
+                                         right_orthogonal=right_orthogonal)
+    if SUM_DENSITYMATRIX_KERNEL == "itensor":
+        return _sum_densitymatrix_itensor(chains, cutoff=cutoff, maxdim=maxdim)
+    raise ValueError("_sum_densitymatrix: unknown kernel %r (have: arrays, itensor)"
+                     % (SUM_DENSITYMATRIX_KERNEL,))
+
+
+def _sum_densitymatrix_arrays(chains, cutoff=0.0, maxdim=None, right_orthogonal=None):
+    """The density-matrix sum of _sum_densitymatrix_itensor, the same
+    environments, density matrices and carries, on plain arrays in the
+    layout x[a,s,b] (left link, site, right link, a link of dimension 1 at
+    the two ends). The reference builds every contraction as an ITensor,
+    and at the bond dimensions of a KPM recursion (chi of 64 or less) the
+    index bookkeeping of those small contractions cost more than the
+    contractions themselves.
+
+    Two shortcuts, both exact up to rounding. The environment F_ba is the
+    adjoint of F_ab, so only a <= b is contracted. And an input whose
+    tensors on sites 2..n are right-orthogonal, as the output of
+    _apply_densitymatrix (center 1) is, has F_aa equal to the identity
+    on every bond the sweep reads, so it is not built: `right_orthogonal`
+    is a sequence of one flag per input saying so. The caller vouches for
+    it; None (the default) assumes nothing.
+
+    One site index per tensor is read; anything else goes to the
+    reference. Only arrays of backend.xp(), no write in place, and the
+    spectrum of rho is the only thing that goes to the host."""
+    chains = list(chains)
+    nchain = len(chains)
+    n = chains[0].length()
+    for c in chains[1:]:
+        if c.length() != n:
+            raise ValueError("_sum_densitymatrix: mismatched chain length {} vs {}"
+                             .format(n, c.length()))
+    for c in chains:
+        if any(_link_at(c, k, k + 1) is None for k in range(1, n)):
+            raise ValueError("_sum_densitymatrix: every interior bond of every "
+                             "input needs a link")
+    if right_orthogonal is None:
+        right_orthogonal = [False] * nchain
+    right_orthogonal = [bool(f) for f in right_orthogonal]
+    if len(right_orthogonal) != nchain:
+        raise ValueError("_sum_densitymatrix: one right_orthogonal flag per input")
+    phys = []
+    for j in range(n):
+        p = [ind for ind in chains[0].A(j + 1).inds if ind.hastags("Site")]
+        for c in chains[1:]:
+            if set(ind for ind in c.A(j + 1).inds if ind.hastags("Site")) != set(p):
+                raise ValueError("_sum_densitymatrix: different site indices at "
+                                 "site {}".format(j + 1))
+        phys.append(p)
+    if n == 1 or any(len(p) != 1 for p in phys):
+        return _sum_densitymatrix_itensor(chains, cutoff=cutoff, maxdim=maxdim)
+    phys = [p[0] for p in phys]
+    xp = bk.xp()
+
+    X = []  # X[a][j]: input a at site j, layout (left, s, right)
+    for c in chains:
+        links = [_link_at(c, k, k + 1) for k in range(1, n)]
+        row = []
+        for j in range(n):
+            left = [links[j - 1]] if j > 0 else []
+            right = [links[j]] if j < n - 1 else []
+            dl = links[j - 1].dim if j > 0 else 1
+            dr = links[j].dim if j < n - 1 else 1
+            row.append(c.A(j + 1).transpose_to(left + [phys[j]] + right)
+                       .reshape(dl, phys[j].dim, dr))
+        X.append(row)
+
+    # F[j][(a, b)], a <= b: sites j..n-1 of <psi_b|psi_a>, (link of a, link
+    # of b) on the left of site j; None where it is the identity.
+    def env_pair(a, b, j, Fr):
+        Xa, Xb = X[a][j], X[b][j]
+        da, d, ra = Xa.shape
+        db, _, rb = Xb.shape
+        t = Xa.reshape(da * d, ra) if Fr is None else Xa.reshape(da * d, ra) @ Fr
+        return t.reshape(da, d * rb) @ xp.conj(Xb).reshape(db, d * rb).T
+
+    F = [None] * n
+    pairs = [(a, b) for a in range(nchain) for b in range(a, nchain)]
+    F[n - 1] = {(a, b): (None if (a == b and right_orthogonal[a])
+                         else env_pair(a, b, n - 1, None)) for (a, b) in pairs}
+    for j in range(n - 2, 0, -1):
+        F[j] = {(a, b): (None if (a == b and right_orthogonal[a])
+                         else env_pair(a, b, j, F[j + 1][(a, b)])) for (a, b) in pairs}
+
+    def env_at(j, a, b):
+        """F_ab, None for the identity, read off F_ba = F_ab^dag for a > b."""
+        if a <= b:
+            return F[j][(a, b)]
+        f = F[j][(b, a)]
+        return None if f is None else xp.conj(f).T
+
+    tensors = [None] * n
+    L = [X[a][0] for a in range(nchain)]  # carries, (kept left, s, link of a)
+    left = None
+    for j in range(n - 1):
+        m, d = L[0].shape[0], L[0].shape[1]
+        D = m * d
+        Lm = [La.reshape(D, La.shape[2]) for La in L]
+        rho = None
+        for b in range(nchain):
+            Tb = None
+            for a in range(nchain):
+                f = env_at(j + 1, a, b)
+                t = Lm[a] if f is None else Lm[a] @ f
+                Tb = t if Tb is None else Tb + t
+            r = Tb @ xp.conj(Lm[b]).T
+            rho = r if rho is None else rho + r
+        mat = 0.5 * (rho + rho.conj().T)
+        cap = 0
+        for a in range(nchain):
+            cap += X[a][j].shape[2]
+        if maxdim:
+            cap = min(cap, int(maxdim))
+        U, keep = eigh_truncate(mat, cutoff, cap)
+        bnew = Index(keep, tags="Link,l={}".format(j + 1))
+        if left is None:
+            tensors[j] = ITensor((phys[j], bnew), U.reshape(d, keep))
+        else:
+            tensors[j] = ITensor((left, phys[j], bnew), U.reshape(m, d, keep))
+        Ud = xp.conj(U).T
+        L = []
+        for a in range(nchain):
+            Xn = X[a][j + 1]
+            L.append(((Ud @ Lm[a]) @ Xn.reshape(Xn.shape[0], -1))
+                     .reshape(keep, Xn.shape[1], Xn.shape[2]))
+        left = bnew
+    last = L[0]
+    for t in L[1:]:
+        last = last + t
+    tensors[n - 1] = ITensor((left, phys[n - 1]), last.reshape(last.shape[0], last.shape[1]))
+    out = MPS(tensors)
+    out.center = n
+    return out
+
+
+def _sum_densitymatrix_itensor(chains, cutoff=0.0, maxdim=None):
     """The sum of K MPS on the same site indices by the density-matrix
     algorithm, after ITensorMPS.jl's +(psi...; alg="densitymatrix")
     (abstractmps.jl, MIT). The sum is never formed at bond dimension
@@ -835,7 +984,171 @@ def _relabel(T, mapping):
     return ITensor(tuple(mapping.get(ind, ind) for ind in T.inds), T.array)
 
 
+# Which implementation _apply_densitymatrix runs, read at call time:
+# "arrays" (_apply_densitymatrix_arrays, the default since 2026-12-06) or
+# "itensor" (_apply_densitymatrix_itensor, the reference it is tested
+# against). Both form the same truncation of the same product.
+DENSITYMATRIX_KERNEL = "arrays"
+
+
 def _apply_densitymatrix(K, x, cutoff=0.0, maxdim=None):
+    """K (MPO) applied to x (MPS) by the density-matrix algorithm; see
+    _apply_densitymatrix_itensor for the algorithm and its limits, and
+    _apply_densitymatrix_arrays for the kernel that runs by default."""
+    if DENSITYMATRIX_KERNEL == "arrays":
+        return _apply_densitymatrix_arrays(K, x, cutoff=cutoff, maxdim=maxdim)
+    if DENSITYMATRIX_KERNEL == "itensor":
+        return _apply_densitymatrix_itensor(K, x, cutoff=cutoff, maxdim=maxdim)
+    raise ValueError("_apply_densitymatrix: unknown kernel %r (have: arrays, itensor)"
+                     % (DENSITYMATRIX_KERNEL,))
+
+
+def _apply_densitymatrix_legs(K, x):
+    """The site tensors and the legs of K and x that both density-matrix
+    kernels read: (Ks, xs, kl, xl, s_in, s_out), 0-based lists, with K's
+    links made fresh when K and x share one."""
+    n = K.length()
+    Ks = [K.A(i) for i in range(1, n + 1)]
+    xs = [x.A(i) for i in range(1, n + 1)]
+    kl = [commonIndex(Ks[j], Ks[j + 1]) for j in range(n - 1)]
+    xl = [commonIndex(xs[j], xs[j + 1]) for j in range(n - 1)]
+    if any(l is None for l in kl + xl):
+        raise ValueError("_apply_densitymatrix: every interior bond of K and "
+                         "x needs a link")
+    if set(kl) & set(xl):
+        # A link shared by K and x would be contracted by K*x as if it
+        # were a physical leg. Chains built separately never share one.
+        Ks = _fresh_link_copy(K)
+        kl = [commonIndex(Ks[j], Ks[j + 1]) for j in range(n - 1)]
+    s_in = [commonIndex(Ks[j], xs[j], "Site") for j in range(n)]
+    if any(s is None for s in s_in):
+        raise ValueError("_apply_densitymatrix: K and x share no site index "
+                         "at some site")
+    s_out = [next(ind for ind in Ks[j].inds
+                  if ind.hastags("Site") and ind != s_in[j])
+             for j in range(n)]
+    return Ks, xs, kl, xl, s_in, s_out
+
+
+def _apply_densitymatrix_arrays(K, x, cutoff=0.0, maxdim=None):
+    """The density-matrix apply of _apply_densitymatrix_itensor, the same
+    environments, density matrices and carries, written on plain arrays
+    in a fixed layout so that no large intermediate is ever transposed.
+
+    Every site tensor is taken once into the layout x[a,s,b] (left link,
+    site, right link) and K[k,o,s,r] (left link, out leg, in leg, right
+    link), with a link of dimension 1 at the two ends, so the first and
+    the last site are not special. The left environment of
+    <x|K^dag K|x> is E[a,k,k',a'] (ket links, then bra links), and one
+    site moves it by three matrix products:
+
+        T1[b,(s k k'),a'] = x^T E                 d w^2 chi^3
+        T2[b,(r r' s'),a'] = Q^T T1, batched over b   d^2 w^4 chi^2
+        E'[(b r r'),b'] = T2 conj(x)              d w^2 chi^3
+
+    with Q[(s k k'),(r r' s')] = sum_o K[k,o,s,r] conj(K[k',o,s',r']),
+    built once per site from K alone. The reference contracts K and then
+    K^dag into the environment one at a time, and each of those small
+    contractions transposed the whole chi^2 w^2 d intermediate first: on
+    a 30-site Heisenberg chain at kpmmaxm=64 that line was 29% of a KPM
+    correlator, at 23 GF/s against about 45 for the large products.
+
+    The backward sweep keeps the carry as R[a,k,o,c] (left links, out
+    leg, kept bond on the right), so the density matrix of site j is
+    rho = R^T E conj(R) on ((o c),(o' c')), the same matrix in the same
+    row order as the reference, and the carry moves left by
+    R' = K (x (R conj(U))) with no transpose of a large tensor either.
+    The result is the reference's state to rounding, except where a cut
+    falls inside a degenerate multiplet of rho, where the two pick
+    different members as any two roundings do. The site legs, the tags of
+    the new links and the gauge (center 1) are the reference's.
+
+    Everything is an array of backend.xp(): transposes and reshapes of
+    small tensors, matmul and einsum, no write in place, and only the
+    spectrum of rho goes to the host, so this runs on the JAX backend.
+    The dtype follows the inputs, so a real K and a real x stay float64
+    inside real_arithmetic()."""
+    n = K.length()
+    if x.length() != n:
+        raise ValueError("_apply_densitymatrix: MPO has %d sites, MPS has %d"
+                         % (n, x.length()))
+    if n == 1:
+        return _apply_densitymatrix_itensor(K, x, cutoff=cutoff, maxdim=maxdim)
+    Ks, xs, kl, xl, s_in, s_out = _apply_densitymatrix_legs(K, x)
+    xp = bk.xp()
+
+    X, W = [], []
+    for j in range(n):
+        left_x = [xl[j - 1]] if j > 0 else []
+        right_x = [xl[j]] if j < n - 1 else []
+        a = xl[j - 1].dim if j > 0 else 1
+        b = xl[j].dim if j < n - 1 else 1
+        X.append(xs[j].transpose_to(left_x + [s_in[j]] + right_x)
+                 .reshape(a, s_in[j].dim, b))
+        left_k = [kl[j - 1]] if j > 0 else []
+        right_k = [kl[j]] if j < n - 1 else []
+        k = kl[j - 1].dim if j > 0 else 1
+        r = kl[j].dim if j < n - 1 else 1
+        W.append(Ks[j].transpose_to(left_k + [s_out[j], s_in[j]] + right_k)
+                 .reshape(k, s_out[j].dim, s_in[j].dim, r))
+
+    # E[j]: sites 0..j, layout (a, k, k', a') on the right links of site j.
+    E = []
+    env = xp.ones((1, 1, 1, 1), dtype=X[0].dtype)
+    for j in range(n - 1):
+        Xj, Wj = X[j], W[j]
+        a, d, b = Xj.shape
+        k, o, _, r = Wj.shape
+        Wc = xp.conj(Wj)
+        Q = xp.einsum("kosr,lotq->sklrqt", Wj, Wc).reshape(d * k * k, r * r * d)
+        Xt = Xj.transpose(0, 2, 1).reshape(a, b * d)           # (a, (b s))
+        T1 = (Xt.T @ env.reshape(a, k * k * a)).reshape(b, d * k * k, a)
+        T2 = xp.matmul(Q.T, T1)                                 # (b, (r r' s'), a')
+        Xc = xp.conj(Xj).transpose(1, 0, 2).reshape(d * a, b)  # ((s' a'), b')
+        env = (T2.reshape(b * r * r, d * a) @ Xc).reshape(b, r, r, b)
+        E.append(env)
+
+    tensors = [None] * n
+    P = xp.ones((1, 1, 1), dtype=X[0].dtype)  # (b, r, c): right carry
+    b_ind = None                               # output bond on the right of site j
+    for j in range(n - 1, 0, -1):
+        Xj, Wj = X[j], W[j]
+        a, d, b = Xj.shape
+        k, o, _, r = Wj.shape
+        c = P.shape[2]
+        r1 = (Xj.reshape(a * d, b) @ P.reshape(b, r * c)).reshape(a, d * r, c)
+        R = xp.matmul(Wj.reshape(k * o, d * r), r1)           # (a, (k o), c)
+        R2 = R.reshape(a * k, o * c)
+        Rc = xp.conj(R).reshape(a, k, o * c).transpose(1, 0, 2).reshape(k * a, o * c)
+        envj = E[j - 1]
+        M = envj.reshape(a * k, k * a) @ Rc                    # ((a k), (o' c'))
+        mat = R2.T @ M                                         # ((o c), (o' c'))
+        mat = 0.5 * (mat + mat.conj().T)
+        cap = a * k
+        if maxdim:
+            cap = min(cap, int(maxdim))
+        U, keep = eigh_truncate(mat, cutoff, cap)
+        bnew = Index(keep, tags="Link,l={}".format(j))
+        if b_ind is None:
+            tensors[j] = ITensor((bnew, s_out[j]), U.T.reshape(keep, o))
+        else:
+            tensors[j] = ITensor((bnew, s_out[j], b_ind), U.T.reshape(keep, o, c))
+        P = (R2 @ xp.conj(U)).reshape(a, k, keep)              # (b, r, c) of site j-1
+        b_ind = bnew
+
+    Xj, Wj = X[0], W[0]
+    a, d, b = Xj.shape
+    k, o, _, r = Wj.shape
+    c = P.shape[2]
+    r1 = (Xj.reshape(a * d, b) @ P.reshape(b, r * c)).reshape(a, d * r, c)
+    R = xp.matmul(Wj.reshape(k * o, d * r), r1)               # (1, (1 o), c)
+    tensors[0] = ITensor((s_out[0], b_ind), R.reshape(o, c))
+    out = MPS(tensors)
+    out.center = 1
+    return out
+
+
+def _apply_densitymatrix_itensor(K, x, cutoff=0.0, maxdim=None):
     """K (MPO) applied to x (MPS) by the density-matrix algorithm of
     Stoudenmire and White, New J. Phys. 12, 055026 (2010), the default of
     ITensorMPS.jl's apply(A, psi; alg="densitymatrix"), whose mpo.jl this
