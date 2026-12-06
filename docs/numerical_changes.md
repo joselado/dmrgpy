@@ -3254,3 +3254,17 @@ starts from another state and moves by its solver noise.
   whole sum), a zero state raises ValueError in `get_magnetization`,
   `get_density` and `get_correlator` (it returned NaN), and CBE on a real
   H no longer drops the imaginary part of its expansion directions.
+- `submode="CVMimag"` also solves 20 points at Im z = 20 delta
+  (`cvm.CHECK_HEIGHT`) and continues through both grids; the distance
+  between that curve and the returned one is `info["bias"]`, warned above
+  0.1 of the peak together with the leave-one-out spread. The returned
+  curve does not change (bit for bit on `"python"`). Curves that were
+  silent now warn: on an 8-site Heisenberg chain at delta=0.1, 7 of 8 runs
+  0.21 to 0.28 off ED were silent and all warn now. The solves per call
+  double and the call takes 1.9 to 3.2 times as long.
+- METTS also refuses a collapse basis that commutes with a symmetry H
+  keeps with a weight of its own on each site (a single-site Sz_0, a Z2 x
+  Z2 of products of Sz): a spin coupled to a transverse-field Ising chain
+  by Sz_0 Sz_1 returned <2Sz_0> = +-1 at stderr 0 for an exact 0 with
+  `basis_ops=("Sz",)`, and the Ising chain with Sx Sx Sx triples returned
+  <4Sz_1 Sz_2> = +-1 for -0.4621, with <H> off by 0.39 to 1.11.

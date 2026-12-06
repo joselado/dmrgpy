@@ -411,8 +411,11 @@ Dynamical correlators and real-time evolution
   the vector, which returned the right-hand side and a weight of 0
   (`test_direct_correction_vector.py`).
 - `CVMimag` continues 20 inputs solved to 1e-10 by the `CVM_explicit`
-  sweeps, for any pair, and warns when its leave-one-out certificate is
-  above 0.1 of the peak; do NOT feed it BiCGSTAB at `cvm_tol`.
+  sweeps, for any pair, and warns when either certificate is above 0.1 of
+  the peak: the leave-one-out spread, or the bias, the distance to the
+  continuation through a second grid at 20 delta; do NOT feed it BiCGSTAB
+  at `cvm_tol`, and do NOT drop the bias for the spread alone
+  (`test_audit_2026_12_06b_cvmimag.py`).
   `CVM_explicit` takes one solve where conjugation proves the second one,
   with the stop kept on the complex G (`test_audit_2026_12_06_resolvent.py`).
 - `CVM_explicit` warm-starts only from a certified neighbour and redoes
@@ -420,6 +423,9 @@ Dynamical correlators and real-time evolution
   `cvm_weight_tol` (`test_resolvent_krylov_basis.py`). delta is checked
   once in each dispatcher, DMRG and ED, before any solve
   (`test_audit_2026_12_06_leads.py`).
+- `summps`, like `applyoperator`, has no `**kwargs`; on DMRG in a sector
+  n of `get_excited_states` is checked against `excited.sector_dimension`
+  (`test_audit_2026_12_06_leads2.py`).
 
 Non-Hermitian Hamiltonians (`.claude/rules/non-hermitian.md`):
 
@@ -452,6 +458,12 @@ Finite temperature (`.claude/rules/thermal.md`):
   any local dimension, by the gcd of the label changes read on pieces of
   H summed over supports (`mettsvev._shift_gcd`); do NOT go back to a
   term-by-term count or to prod_i 2O_i (`test_audit_2026_12_06_metts.py`).
+- The METTS guard also finds a symmetry with a weight per site
+  (`mettsvev._check_weighted`, `_Lattice`): the label changes of the
+  pieces of H and of the collapse generate a lattice, and a Hermite form
+  that is not the identity is a conserved U(1) or Z_m that freezes the
+  basis; a basis name some sites lack is refused
+  (`test_audit_2026_12_06b_metts.py`, `test_audit_2026_12_06_leads2.py`).
 
 MPS algebra (`.claude/rules/mps-algebra.md`):
 
