@@ -129,11 +129,15 @@ def test_stm_spectrum_on_the_middle_spin_against_ed(version):
     """TASK against ED with the tip on the middle spin, whose bath site
     is two sites away. The 6 sites saturate at maxm=64, so the tangent
     space is the whole space: 4.4e-12 ("python") and 2.6e-12 (3) on a
-    peak of 0.442, with and without pad_bonds="full"."""
+    peak of 0.442, with and without pad_bonds="full". Without it the
+    tangent space holds the whole space only when the solve keeps the
+    Schmidt values that vanish by symmetry, which it does or not by
+    rounding: 9.2e-3 off on the cluster's BLAS (2026-12-06) and exact here,
+    so the test pads the bonds, which makes the space whole on any BLAS."""
     fc = ysr.spin_chain_on_metal(3, 3, site=1, itensor_version=version,
                                  **_KW)
     fc.maxm, fc.nsweeps = 64, 20
-    _, d = ysr.get_stm_spectrum(fc, _ES, delta=_DELTA)
+    _, d = ysr.get_stm_spectrum(fc, _ES, delta=_DELTA, pad_bonds="full")
     assert np.max(np.abs(d - _ed(1)[1])) < 1e-8
 
 
