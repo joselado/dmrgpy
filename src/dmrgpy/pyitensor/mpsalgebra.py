@@ -883,8 +883,9 @@ def _apply_chain(K, X, out_cls, cutoff=0.0, maxdim=None):
     enforce (cutoff=0 and no maxdim), where the exact sweep already *is*
     the whole answer -- note that in that case the result keeps QR-sized
     bonds rather than rank-revealed ones, an identical operator stored
-    slightly more loosely; every call site inside this package passes a
-    maxdim, so that path is library-use only.
+    slightly more loosely. Two callers rely on that path: implicit.py's
+    _residual, and chain.py's _energy_fluctuation, which reads the norm
+    off the centre the skipped sweep leaves on the last site.
 
     This differs from the textbook-simplest approach (contract K.A(i)*X.A(i)
     at *every* site first, mechanically fusing each site's K-link and X-link

@@ -3029,7 +3029,7 @@ class Chain:
         dh = mps_sum(H, to_mpo(ampo, cutoff=_BUILD_CUTOFF, maxdim=self.mpomaxm) * (-e),
                      cutoff=0.0, maxdim=None)
         r = applyMPO(dh, psi1, cutoff=0.0, maxdim=None, method="exact")
-        c = r.A(r.length()).array
+        c = r.A(r.center).array
         xp = _bk.xp()
         return float(abs(_bk.scalar(xp.vdot(c, c))))
 

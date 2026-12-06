@@ -76,3 +76,20 @@ def test_state_averaged_variance_is_the_variance_of_the_state(monkeypatch):
         true = _anchor(sc, h, wf)
         assert true > 1e-5
         assert f == pytest.approx(true, rel=1e-6)
+
+
+@pytest.mark.filterwarnings("ignore")
+@pytest.mark.skipif(not cppext.available(3),
+                    reason="needs the compiled itensor_version=3 extension")
+def test_variance_with_a_hamiltonian_set_as_an_mpo(monkeypatch):
+    # vev.energy_variance takes no StaticOperator, so this has its own route
+    sc, h = _chain(3)
+    sc.set_hamiltonian(sc.toMPO(h))
+    sc.maxm, sc.nsweeps = 6, 2
+    seen = _captured(monkeypatch)
+    es, wfs = sc.get_excited_states(n=2, purify=False)
+    assert len(seen) == 1 and len(seen[0]) == 2
+    for f, wf in zip(seen[0], wfs):
+        true = _anchor(sc, h, wf)
+        assert true > 1e-5
+        assert f == pytest.approx(true, rel=1e-6)
