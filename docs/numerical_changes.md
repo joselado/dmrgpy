@@ -3299,3 +3299,23 @@ starts from another state and moves by its solver noise.
   apply and the sum (`applyoperator`, CVM, NH-KPM, the MPO-Taylor
   evolution, GSE, NH-DMRG) move at the same rounding or truncation level.
   The KPM correlator is 1.37 times faster at 30 sites.
+- Excited states on `"python"` stop their sweeps once a sweep no longer
+  moves any local eigenvalue by more than 1e-12 of the bandwidth, for two
+  pairs of sweeps (`EXCITED_STOP_TOL`), and a state still moving by more
+  than 1e-9 at the end of the schedule sweeps on, at most `nsweeps` more.
+  So `nsweeps` is the usual length of a solve, no longer its exact length;
+  `EXCITED_STOP_TOL = None` gives the full schedule. The levels move by at
+  most 5e-12 on 20- and 40-site chains, except the triplet of the 40-site
+  Heisenberg chain at maxm 64, whose members truncation splits by 1.2e-8 to
+  1.8e-8 in one run: a level moves by up to 8.3e-9 there. About 2 times
+  faster.
+- `CVMimag` reads the truncation certificate of its inputs, by the rule of
+  `CVM_explicit`, and warns naming `cvm_maxm` above `cvm_weight_tol`: a
+  10-site XXZ chain at `cvm_maxm=4` was 0.23 of the peak off ED and silent.
+  An `es` of zero width raises before the ground state (it returned NaN
+  with certificates of 0), a non-finite curve reads NaN in both
+  certificates, and a `cvm_weight_tol` of 0 or below raises.
+- Two-site TDVP of `"python"` reuses its environments between half-sweeps
+  and steps (bit for bit), and a Hermitian step splits by the thin SVD
+  with no Gram attempt: <Sz> moves by 1.4e-13 on a Neel quench at 30 sites,
+  a TD spectrum by up to 1.6e-9; non-Hermitian sweeps are unchanged.
