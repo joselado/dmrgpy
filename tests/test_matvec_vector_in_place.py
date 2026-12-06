@@ -1,10 +1,13 @@
-"""kernels.make_matvec(in_place=True), which the DMRG local solves use,
-runs the effective-Hamiltonian chain by a plan in which the vector is never
-transposed (_plan_vector_in_place). These tests hold it against the plain
-ITensor contraction of the same chain, for the two-site, one-site and
-zero-site chains, at the edges and in the bulk, real and complex, and check
-that a chain it cannot lay out falls back to the transposing plan, and that
-the default (time evolution) keeps the transposing plan bit for bit."""
+"""kernels.make_matvec(in_place=True), which the DMRG local solves and the
+Hermitian TDVP steps use, runs the effective-Hamiltonian chain by a plan in
+which the vector is never transposed (_plan_vector_in_place). These tests
+hold it against the plain ITensor contraction of the same chain, for the
+two-site, one-site and zero-site chains, at the edges and in the bulk, real
+and complex, and check that a chain it cannot lay out falls back to the
+transposing plan, that the default keeps the transposing plan bit for bit,
+and that a TDVP step asks for the in-place plan only when its generator is
+Hermitian (the non-Hermitian steps, the Lindbladian among them, keep the
+transposing plan)."""
 
 import numpy as np
 import pytest
@@ -115,3 +118,51 @@ def test_the_default_keeps_the_transposing_plan_bit_for_bit():
         final_perm == tuple(range(len(final_perm))))
     y = kernels.make_matvec(pieces, order_in, shape, order_out)(v)
     assert np.array_equal(y, y_old)
+
+
+def _tdvp_plans(monkeypatch, nonhermitian, num_center):
+    """The in_place argument of every matvec one TDVP step builds, on a
+    6-site Heisenberg chain, with a non-Hermitian onsite term or not."""
+    from dmrgpy import spinchain
+    from dmrgpy.pyitensor import tdvp
+    n = 6
+    sc = spinchain.Spin_Chain(["S=1/2"] * n, itensor_version="python")
+    h = sum(sc.Sx[i] * sc.Sx[i + 1] + sc.Sy[i] * sc.Sy[i + 1]
+            + sc.Sz[i] * sc.Sz[i + 1] for i in range(n - 1))
+    sc.maxm = 8
+    sc.set_hamiltonian(h)
+    psi = sc.get_gs().cpp_handle.copy()
+    if nonhermitian:
+        h = h + 0.3j * sc.Sz[0]
+    H = sc._session._mpo(h.to_terms())
+    seen = []
+    real = kernels.make_matvec
+
+    def spy(*a, **k):
+        seen.append(k.get("in_place", False))
+        return real(*a, **k)
+
+    monkeypatch.setattr(kernels, "make_matvec", spy)
+    with bk.pad_bonds_suspended():
+        tdvp.tdvp_step(psi, H, 0.05, cutoff=1e-12, maxdim=8,
+                       num_center=num_center)
+    return seen
+
+
+@pytest.mark.parametrize("num_center", [2, 1])
+def test_a_hermitian_tdvp_step_takes_the_in_place_plan(monkeypatch,
+                                                       num_center):
+    """Two-site (two-site and one-site chains) and one-site TDVP (one-site
+    and zero-site chains): every local matvec of a Hermitian step is the
+    in-place one, every one of a non-Hermitian step the transposing one."""
+    seen = _tdvp_plans(monkeypatch, False, num_center)
+    assert seen and all(seen)
+    seen = _tdvp_plans(monkeypatch, True, num_center)
+    assert seen and not any(seen)
+
+
+def test_the_tdvp_switch_turns_the_in_place_plan_off(monkeypatch):
+    from dmrgpy.pyitensor import tdvp
+    monkeypatch.setattr(tdvp, "IN_PLACE_HERMITIAN", False)
+    seen = _tdvp_plans(monkeypatch, False, 2)
+    assert seen and not any(seen)

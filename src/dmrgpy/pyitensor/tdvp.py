@@ -811,14 +811,33 @@ def _krylov_expm(hermitian):
     return _lanczos_expm_multiply if hermitian else _arnoldi_expm_multiply
 
 
+# Whether the local matvecs of a Hermitian TDVP sweep take the plan in
+# which the vector is never transposed (kernels._plan_vector_in_place,
+# True since 2026-12-06), as the DMRG local solves do. It covers the
+# two-site, one-site and zero-site chains, and so real time, imaginary
+# time (METTS) and complex time (TDZ) with a Hermitian H.
+# The non-Hermitian sweeps keep the transposing plan bit for bit: the
+# stiff Lindbladian of test_lindblad.py cancels to 1e-8 of its terms near
+# the steady state, and a perturbation of 1e-11 of its matvec output moved
+# the occupations by 7e-4 to 1e-2 against ED. A Hermitian generator has
+# no such amplification, and the step is about 1.2x faster.
+IN_PLACE_HERMITIAN = True
+
+
+def _in_place(hermitian):
+    return IN_PLACE_HERMITIAN and bool(hermitian)
+
+
 def _evolve_two_site(L, Lbra, H, ket, i, R, Rbra, tau, niter, hermitian=True):
-    matvec, order_in, shape, x0 = two_site_heff(L, Lbra, H, ket, i, R, Rbra)
+    matvec, order_in, shape, x0 = two_site_heff(L, Lbra, H, ket, i, R, Rbra,
+                                                in_place=_in_place(hermitian))
     evolved = _krylov_expm(hermitian)(matvec, x0, -1j * tau, niter=niter)
     return ITensor(tuple(order_in), evolved.reshape(shape))
 
 
 def _evolve_one_site(L, Lbra, H, ket, i, R, Rbra, tau, niter, hermitian=True):
-    matvec, order_in, shape, x0 = one_site_heff(L, Lbra, H, ket, i, R, Rbra)
+    matvec, order_in, shape, x0 = one_site_heff(L, Lbra, H, ket, i, R, Rbra,
+                                                in_place=_in_place(hermitian))
     evolved = _krylov_expm(hermitian)(matvec, x0, 1j * tau, niter=niter)
     return ITensor(tuple(order_in), evolved.reshape(shape))
 
@@ -828,7 +847,8 @@ def _evolve_one_site_forward(L, Lbra, H, ket, i, R, Rbra, tau, niter,
     """Forward (-i*tau) one-site evolution -- one-site TDVP's own local
     update, using the same one_site_heff() as _evolve_one_site() above
     (there used only for two-site TDVP's *backward* correction, +i*tau)."""
-    matvec, order_in, shape, x0 = one_site_heff(L, Lbra, H, ket, i, R, Rbra)
+    matvec, order_in, shape, x0 = one_site_heff(L, Lbra, H, ket, i, R, Rbra,
+                                                in_place=_in_place(hermitian))
     evolved = _krylov_expm(hermitian)(matvec, x0, -1j * tau, niter=niter)
     return ITensor(tuple(order_in), evolved.reshape(shape))
 
@@ -838,7 +858,9 @@ def _evolve_zero_site(L, Lbra, R, Rbra, C, left_link, right_link, tau, niter,
     """Backward (+i*tau) evolution of a bond tensor -- one-site TDVP's
     counterpart to _evolve_one_site() above, one rank lower (see
     dmrg.py's zero_site_heff())."""
-    matvec, order_in, shape, x0 = zero_site_heff(L, Lbra, R, Rbra, C, left_link, right_link)
+    matvec, order_in, shape, x0 = zero_site_heff(L, Lbra, R, Rbra, C,
+                                                 left_link, right_link,
+                                                 in_place=_in_place(hermitian))
     evolved = _krylov_expm(hermitian)(matvec, x0, 1j * tau, niter=niter)
     return ITensor(tuple(order_in), evolved.reshape(shape))
 

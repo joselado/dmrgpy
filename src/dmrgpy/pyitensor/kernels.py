@@ -522,15 +522,17 @@ def _make_matvec_planned(pieces, order_in, shape_in, order_out,
     is never transposed, the operators are, once per plan. That changes
     the order of the sums inside the matmuls, so results move by rounding
     (1e-11 in the energy of a 60-site Heisenberg chain), and the ground-
-    state solve is 10% faster at 60 sites, maxm 64, in float64. Only the
-    DMRG local solves ask for it (dmrg.py's two_site_heff with
-    in_place=True). Time evolution keeps the plan below, bit for bit: the
-    stiff Lindbladian of test_lindblad.py amplifies the rounding of its
-    matvec (the Lindbladian applied to a state near the steady state
-    cancels to 1e-8 of its terms), and a perturbation of 1e-11 of the
-    matvec output moved its occupations by 7e-4 to 1e-2 against ED, so the
-    in-place sums moved them by 3e-3 there. A chain the in-place plan does
-    not cover keeps the plan below too."""
+    state solve is 10% faster at 60 sites, maxm 64, in float64. The DMRG
+    local solves ask for it (dmrg.py's two_site_heff with in_place=True),
+    and so do the TDVP steps with a Hermitian generator
+    (tdvp.IN_PLACE_HERMITIAN). The non-Hermitian TDVP steps keep the plan
+    below, bit for bit: the stiff Lindbladian of test_lindblad.py
+    amplifies the rounding of its matvec (the Lindbladian applied to a
+    state near the steady state cancels to 1e-8 of its terms), and a
+    perturbation of 1e-11 of the matvec output moved its occupations by
+    7e-4 to 1e-2 against ED, so the in-place sums moved them by 3e-3
+    there. A chain the in-place plan does not cover keeps the plan below
+    too."""
     zc = (_plan_vector_in_place(pieces, order_in, order_out) if in_place
           else None)
     if zc is not None:

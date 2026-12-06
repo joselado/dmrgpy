@@ -8,9 +8,12 @@
    (`tdvp.HOST_IN_PLACE`).
 3. The two-site split of a Hermitian sweep takes the thin SVD at once
    (`tdvp.SPLIT_GRAM_HERMITIAN = False`).
+4. The local matvecs of a Hermitian sweep take the plan in which the
+   vector is never transposed (`tdvp.IN_PLACE_HERMITIAN`).
 
 The first two do the same operations on the same numbers, so the results
-are the same bit for bit. The third moves them by rounding.
+are the same bit for bit. The third and the fourth move them by rounding,
+and leave the non-Hermitian sweeps of a Lindbladian bit for bit.
 """
 
 import numpy as np
@@ -146,17 +149,32 @@ def test_thin_svd_split_moves_a_trajectory_by_rounding(monkeypatch):
     assert np.max(np.abs(out[True] - out[False])) < 1e-9
 
 
+def test_in_place_matvec_moves_a_trajectory_by_rounding(monkeypatch):
+    """The Hermitian sweeps with the in-place matvec: the same trajectory
+    to rounding, in two-site and in one-site TDVP."""
+    for method in ("TDVP", "TDVP_GSE"):
+        sc, wf = _neel_quench(12, 32, method)
+        out = {}
+        for on in (False, True):
+            monkeypatch.setattr(tdvp, "IN_PLACE_HERMITIAN", on)
+            _ts, out[on] = timedependent.evolve_and_measure(
+                    sc, operator=sc.Sz[5], nt=30, dt=0.05, wf=wf)
+        assert np.max(np.abs(out[True] - out[False])) < 1e-9
+
+
 def test_stiff_lindbladian_does_not_move(monkeypatch):
     """The stiff Bose-Hubbard Lindbladian of test_lindblad.py, which
     amplifies the rounding of its sweeps: the same spectrum and
     occupations bit for bit with every change of this file on and off,
-    since its sweeps are non-Hermitian and keep the Gram split."""
+    since its sweeps are non-Hermitian and keep the Gram split and the
+    transposing matvec."""
     from dmrgpy import bosonchain
     from dmrgpy.lindblad import Lindblad_Chain
     out = {}
     for on in (False, True):
         _set_new(monkeypatch, on)
         monkeypatch.setattr(tdvp, "SPLIT_GRAM_HERMITIAN", not on)
+        monkeypatch.setattr(tdvp, "IN_PLACE_HERMITIAN", on)
         L, N = 3, 2
         bc = bosonchain.Bosonic_Chain(L, maxnb=[N + 1] * L,
                                       itensor_version="python")

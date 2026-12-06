@@ -347,10 +347,10 @@ def two_site_heff(L, Lbra, H, ket, i, R, Rbra, in_place=False):
     so both build the identical operator. Returns (matvec, order_in,
     shape, x0) where x0 is ket's own current 2-site tensor, flattened in
     `order_in`'s axis order (which the caller reshapes results back into
-    to build an ITensor). in_place=True, which the DMRG local solves pass,
-    takes the matvec plan in which the vector is never transposed
-    (kernels._plan_vector_in_place); the same operator, its sums in
-    another order."""
+    to build an ITensor). in_place=True, which the DMRG local solves and
+    the Hermitian TDVP steps pass, takes the matvec plan in which the
+    vector is never transposed (kernels._plan_vector_in_place); the same
+    operator, its sums in another order."""
     Ti, Tj = ket.A(i), ket.A(i + 1)
     left_link = _link_at(ket, i, i - 1)
     right_link = _link_at(ket, i + 1, i + 2)
@@ -371,7 +371,7 @@ def two_site_heff(L, Lbra, H, ket, i, R, Rbra, in_place=False):
     return matvec, order_in, shape, x0
 
 
-def one_site_heff(L, Lbra, H, ket, i, R, Rbra):
+def one_site_heff(L, Lbra, H, ket, i, R, Rbra, in_place=False):
     """The 1-site effective Hamiltonian at site i alone -- the "backward
     evolution" piece that is specifically what makes two-site TDVP
     different from two independent single-bond time-evolution steps (see
@@ -379,7 +379,7 @@ def one_site_heff(L, Lbra, H, ket, i, R, Rbra):
     leg together, e.g. S*V from a neighboring bond's SVD split, temporarily
     written into ket.A(i) by the caller so link identities resolve
     consistently -- see tdvp.py's half-sweep functions). Same shape of
-    return value as two_site_heff()."""
+    return value as two_site_heff(), and the same in_place."""
     T = ket.A(i)
     left_link = _link_at(ket, i, i - 1)
     right_link = _link_at(ket, i, i + 1)
@@ -393,12 +393,14 @@ def one_site_heff(L, Lbra, H, ket, i, R, Rbra):
     order_out = ([Lbra] if Lbra else []) + [s_i_out] + ([Rbra] if Rbra else [])
     H_i = H.A(i)
     pieces = [p for p in (L, H_i, R) if p is not None]
-    matvec = kernels.make_matvec(pieces, order_in, shape, order_out)
+    matvec = kernels.make_matvec(pieces, order_in, shape, order_out,
+                                 in_place=in_place)
 
     return matvec, order_in, shape, x0
 
 
-def zero_site_heff(L, Lbra, R, Rbra, C, left_link, right_link):
+def zero_site_heff(L, Lbra, R, Rbra, C, left_link, right_link,
+                   in_place=False):
     """The 0-site ("bond") effective Hamiltonian sitting between two
     already-extended environments L (through some site i) and R (through
     site i+1 onward), with no local MPO tensor of its own in between since
@@ -410,14 +412,15 @@ def zero_site_heff(L, Lbra, R, Rbra, C, left_link, right_link):
     lower. C is the current bond tensor (indices left_link, right_link
     only); left_link must be the index shared with L's own dangling ket
     leg, right_link the one shared with R's. Same shape of return value
-    as one_site_heff/two_site_heff."""
+    as one_site_heff/two_site_heff, and the same in_place."""
     order_in = ([left_link] if left_link else []) + ([right_link] if right_link else [])
     shape = tuple(ind.dim for ind in order_in)
     x0 = C.transpose_to(order_in).reshape(-1)
 
     order_out = ([Lbra] if Lbra else []) + ([Rbra] if Rbra else [])
     pieces = [p for p in (L, R) if p is not None]
-    matvec = kernels.make_matvec(pieces, order_in, shape, order_out)
+    matvec = kernels.make_matvec(pieces, order_in, shape, order_out,
+                                 in_place=in_place)
 
     return matvec, order_in, shape, x0
 
