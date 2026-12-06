@@ -6794,6 +6794,24 @@ class Chain
                 std::shuffle(vals.begin(),vals.end(),rng);
                 for (size_t j=0;j<pos.size();++j) plan[pos.at(j)] = vals.at(j);
                 }
+            // Every site then takes a random state among those with the
+            // same conserved charges as the one it holds: the sector is
+            // unchanged, and a quantity the sector does not fix (the S^z
+            // of a Hubbard chain at fixed Nf) is no longer pinned to the
+            // value of the plan. A permutation alone keeps the multiset of
+            // local states, so every summand had the S^z of the plan, and
+            // a solve whose H conserves S^z could not leave it: a native
+            // Hubbard chain at Nf=3 with a field returned the lowest state
+            // of 2Sz=+1, -1.6350434280, for the -1.9235378423 of 2Sz=-1.
+            for (int i=0;i<N;i++)
+                {
+                auto q = state_charge(i+1,plan[i]);
+                std::vector<int> same;
+                for (int st=1;st<=int(dim(sites_(i+1)));st++)
+                    if (state_charge(i+1,st)==q) same.push_back(st);
+                if (same.size()>1)
+                    plan[i] = same.at(std::uniform_int_distribution<size_t>(0,same.size()-1)(rng));
+                }
             out.push_back(plan);
             }
         return out;

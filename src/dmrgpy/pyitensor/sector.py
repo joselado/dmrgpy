@@ -311,6 +311,7 @@ def sector_state_arrangements(sites, sector, k, seed=0):
     the site it lands on, and any permutation is charge-neutral by
     construction, so all of these live in the requested sector."""
     base = sector_state_plan(sites, sector)
+    names = tuple(k for k, _ in sector)
     codes = sites.site_codes()
     positions = {}
     for i, code in enumerate(codes):
@@ -324,6 +325,18 @@ def sector_state_arrangements(sites, sector, k, seed=0):
             rng.shuffle(vals)
             for j, i in enumerate(pos):
                 plan[i] = vals[j]
+        # each site then takes a random state among those with the same
+        # conserved charges: the sector is unchanged, and a quantity the
+        # sector does not fix (the S^z of a Hubbard chain at fixed Nf) is
+        # no longer pinned to the value of the plan, which a permutation
+        # alone keeps, so a solve whose H conserves it could not leave it
+        # (chain_session.h's sector_state_arrangements has the measurement)
+        for i in range(len(plan)):
+            q = sites.state_charge(i + 1, plan[i], names)
+            same = [st for st in range(1, sites.dim(i + 1) + 1)
+                    if sites.state_charge(i + 1, st, names) == q]
+            if len(same) > 1:
+                plan[i] = same[rng.randint(len(same))]
         out.append(plan)
     return out
 

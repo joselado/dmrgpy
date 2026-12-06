@@ -23,7 +23,7 @@ test_ed_and_other_backends_refuse_rather_than_answering_globally checks.
 import numpy as np
 import pytest
 
-from dmrgpy import fermionchain, spinchain
+from dmrgpy import cppext, fermionchain, spinchain
 from dmrgpy.multioperator import MO2matrix
 
 DMRG_TOL = 1e-6
@@ -628,3 +628,37 @@ def test_julia_live_hubbard_conserves_a_chosen_subset(version):
     sel = (np.abs(dn - n) < 1e-9) & (np.abs(dz - 2) < 1e-9)
     ref = float(np.linalg.eigvalsh(H[np.ix_(sel, sel)])[0])
     assert hc.gs_energy() == pytest.approx(ref, abs=DMRG_TOL)
+
+
+@pytest.mark.parametrize("version", [
+    pytest.param(3, marks=pytest.mark.skipif(not cppext.available(3),
+                                             reason="needs itensor_version=3")),
+    "python"])
+def test_a_sector_that_fixes_only_nf_reaches_every_sz(version):
+    """A sector that fixes Nf alone, on a Hubbard chain whose H also
+    conserves S^z, must give the lowest state over every S^z. The start was
+    a sum of permutations of one product state, all with its S^z, so the
+    solve could not leave it: on v3, one draw in three returned -1.42009
+    (the lowest state of another S^z) for the exact -2.22009. The start now
+    varies every quantity the sector does not fix."""
+    n = 3
+    ref = None
+    for seed in range(4):
+        np.random.seed(seed)
+        fc = fermionchain.Spinful_Fermionic_Chain_Native(n)
+        if version == "python":
+            fc.setup_python()
+        else:
+            fc.setup_cpp(version=version)
+        h = 0
+        for i in range(n - 1):
+            h = h + fc.Cdagup[i]*fc.Cup[i+1] + fc.Cdagdn[i]*fc.Cdn[i+1]
+        h = h + h.get_dagger()
+        for i in range(n):
+            h = h + 2.0*fc.Nup[i]*fc.Ndn[i] + 0.4*(fc.Nup[i] - fc.Ndn[i])
+        fc.set_hamiltonian(h)
+        fc.maxm, fc.nsweeps = 30, 10
+        fc.set_conserved_sector(Nf=3)
+        if ref is None:
+            ref = fc.gs_energy(mode="ED")
+        assert fc.gs_energy() == pytest.approx(ref, abs=1e-8)

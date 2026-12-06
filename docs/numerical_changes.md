@@ -3064,3 +3064,16 @@ states of its in-sector start has one electron on each spin, and no term
 of H changes the charge of a spin site. The heads of one spin, which
 passed without the seed, now start from it too, so their energies and
 spectra move within the convergence of the solve.
+
+## The 2026-12-06 start state of a sector that does not fix every charge
+
+The start state of a sector solve on v3 and `"python"` was a sum of
+permutations of one product state, all with the same value of every
+charge, also of the charges the sector does not fix. When H conserves such
+a charge, the solve could not leave its value. On the 3-site native
+Hubbard chain with U=2 and a field 0.4(N_up-N_dn), at Nf=3, one v3 draw in
+three returned -1.42008937, the lowest state of another S^z, for the exact
+-2.22008937, with a converged certificate and no warning. Each site of the
+start now takes a random state among those with the same conserved charges,
+so the start spans the charges the sector leaves free. Every sector solve
+starts from another state and moves by its solver noise.
