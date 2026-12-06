@@ -3287,3 +3287,15 @@ starts from another state and moves by its solver noise.
   s. One behaviour changed: importing dmrgpy no longer switches an
   installed jax to 64 bit; `kernels.USE_JAX=True` or
   `backend.set_backend("jax")` does.
+- The density-matrix apply and MPS sum of `"python"` run on plain arrays in
+  a fixed layout, the KPM Chebyshev step skips the environment of the
+  apply output and reads <a|a> off its center, `eigh_truncate` calls
+  scipy's `evd` driver on the host, and an autocorrelator builds and
+  applies its operator once. The states agree with the old kernels to
+  1e-14; a KPM correlator moves by 2e-10 to 9e-10 of mu0 at 60 sites and
+  maxm 128, and by 3.5e-5 to 1.5e-4 of mu0 at 30 sites and kpmmaxm 64,
+  where a cut falls inside a degenerate Schmidt pair (two ground-state
+  seeds of the old code differ by 1.3e-4 there). The other callers of the
+  apply and the sum (`applyoperator`, CVM, NH-KPM, the MPO-Taylor
+  evolution, GSE, NH-DMRG) move at the same rounding or truncation level.
+  The KPM correlator is 1.37 times faster at 30 sites.

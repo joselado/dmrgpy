@@ -494,6 +494,10 @@ Pure-Python backend (`.claude/rules/pyitensor.md`):
   by default while a start that misses a charge H conserves is open) takes
   its MPO from the automaton compressed by charge blocks, never from
   `Chain.H` (`test_sector_block_dmrg.py`).
+- The density-matrix apply and sum of `"python"` run on arrays with K and
+  K^dag folded into one Q per site; do NOT go back to contracting them one
+  at a time, and pass `right_orthogonal=` to the sum only for an input
+  you built (`test_pyitensor_densitymatrix_kernels.py`).
 - The `"python"` DMRG local solves take the in-place matvec and the thin
   SVD split, and time evolution keeps the transposing plan; do NOT extend
   either to TDVP or to `svd()` without `test_lindblad.py` and
