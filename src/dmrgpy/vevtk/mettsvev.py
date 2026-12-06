@@ -699,6 +699,7 @@ def _check_connected(caller, label, classes, split, bosons):
             if len(groups) < int(np.prod([ncls[ctx[i]] for i in outer])):
                 continue
             E |= set.intersection(*groups.values())
+            if connected(int(np.prod(shape)), E): return True
         return connected(int(np.prod(shape)), E)
     def closure(strict):
         free[:] = [n == 1 for n in ncls]
@@ -717,8 +718,8 @@ def _check_connected(caller, label, classes, split, bosons):
                     break
         return all(free)
     # strict: no move may depend on the class of a site it does not change
-    slow = [] if closure(True) else [k for k in range(len(ncls))
-                                     if not free[k]]
+    if closure(True): return # implies the plain closure
+    slow = [k for k in range(len(ncls)) if not free[k]]
     closure(False)
     if all(free):
         if slow: # connected, but through conditional moves only
