@@ -171,12 +171,23 @@ amplitude outside the sector. Three things in it are load-bearing:
   NOT drop the block compression: the machine has O(n) channels for a
   long-range term (89 against 21 on a 30-site 1/r chain).
 - The block route conserves EXACTLY every charge H conserves, also the
-  ones the sector does not fix (S^z on a Hubbard chain at fixed Nf). Its
-  start must span those charges (`sector.sector_mps` draws each site from
-  every state of the same fixed charges); a start in one S^z sector
-  converged slowly to the lowest state of the right S^z, through the
-  first-sweep noise only (1e-8 off ED after 10 sweeps on a 5-site
-  Hubbard chain, where the dense route was at 3e-12).
+  ones the sector does not fix (S^z on a Hubbard chain at fixed Nf, the
+  occupation of a Kondo impurity at fixed Sz). Its fresh start is
+  `qndmrg.random_block_state`, Gaussian blocks on every charge of every
+  bond that a product state of the sector passes through, so it has
+  weight on every block of every such charge. Do NOT go back to
+  `sector.sector_mps` for this route: at 2Sz = 0 its plan is all sites
+  empty, its permutations keep every site empty or doubly occupied, and
+  `ysr.kondo_chain` (5 Wilson sites, J = 0.6, Delta = 0.1) stopped at the
+  impurity penalty, +0.86 against -2.41, for every draw. And the first
+  sweep of a fresh start solves its local problems with at least
+  `qndmrg.FRESH_NITER` = 40 Davidson steps: the first local solve that
+  holds the impurity decides its occupation for good, and with 4 steps it
+  stopped at +4.18 where the local lowest state was -1.14 (2Sz = 1,
+  J = 1.2, Delta = 0, ends at +2.21 against -2.51). Do NOT lower it
+  (`tests/test_sector_block_dmrg.py::test_a_kondo_impurity_reaches_single_occupancy`).
+  A warm start keeps the blocks it has: a caller's start with no weight in
+  the lowest block of such a charge stays out of it.
 - It calls `dmrg._davidson_ground_state` through the module, so a test
   that wraps it sees these solves too, and it shares the Davidson budget,
   the stops, `svd._truncate` and the first-sweep noise rule of the dense
@@ -185,6 +196,7 @@ amplitude outside the sector. Three things in it are load-bearing:
 The route falls back to the dense route, with no warning, for CBE, padded
 bonds, a device backend (the code takes `backend.xp()` but was not run
 under JAX), an operator with a channel of no definite charge and a start
-that cannot be graded; `qndmrg.ENABLED = False` turns it off. Excited
+that cannot be graded; `qndmrg.ENABLED = False` turns it off (it is on by
+default). Excited
 states, the generalized solve, the band edges and the non-Hermitian solves
 of a sector stay dense with the penalty (`tests/test_sector_block_dmrg.py`).
