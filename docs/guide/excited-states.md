@@ -109,8 +109,8 @@ parts, so a complex-conjugate pair counts twice; `dmode="complex"` counts
 the levels at the complex value of $E_0$ instead.
 
 The states of the manifold are `sc.get_gs_manifold(n=2, tol=1e-3)`, the
-eigenstates within `tol` of $E_0$ (more states are searched when all `n`
-turn out degenerate), and `sc.vev(A, wf=w)` measures an operator in any
+eigenstates within `tol` of $E_0$, here an absolute energy (more states
+are searched when all `n` turn out degenerate), and `sc.vev(A, wf=w)` measures an operator in any
 of them. Here `sc` is an Ising chain
 $H=-\sum_iS^z_iS^z_{i+1}-0.2\sum_iS^x_i$ in its ordered phase:
 
