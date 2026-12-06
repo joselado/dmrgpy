@@ -55,6 +55,20 @@ def t_v(n, phase=1.0, version="python"):
     return fc, h, lambda c: sum(c.N)
 
 
+def long_range(n):
+    """Hopping and density interaction between every pair, decaying as
+    1/r: a machine with O(n) channels per bond, Jordan-Wigner strings of
+    every length and channels that die on the way."""
+    fc = fermionchain.Fermionic_Chain(n, itensor_version="python")
+    h = 0
+    for i in range(n):
+        for j in range(i + 1, n):
+            r = float(j - i)
+            h = h + (fc.Cdag[i]*fc.C[j] + fc.Cdag[j]*fc.C[i])/r
+            h = h + 0.5*fc.N[i]*fc.N[j]/r**2
+    return fc, h
+
+
 def hubbard(n, cls):
     hc = cls(n, itensor_version="python")
     h = 0
@@ -90,7 +104,15 @@ def _cases():
                      lambda c: [(sum(c.N), 3)]),
         "complex t-V Nf=4": (lambda: t_v(9, phase=np.exp(0.7j))[:2], dict(Nf=4),
                              lambda c: [(sum(c.N), 4)]),
-        "native hubbard Nf=4 Sz=0": (lambda: hubbard(5, nat), dict(Nf=4, Sz=0),
+        "t-V empty Nf=0": (lambda: t_v(6)[:2], dict(Nf=0),
+                           lambda c: [(sum(c.N), 0)]),
+        "t-V one hole Nf=5": (lambda: t_v(6)[:2], dict(Nf=5),
+                              lambda c: [(sum(c.N), 5)]),
+        "t-V full Nf=6": (lambda: t_v(6)[:2], dict(Nf=6),
+                          lambda c: [(sum(c.N), 6)]),
+        "long-range fermions Nf=4":(lambda: long_range(9), dict(Nf=4),
+                                     lambda c: [(sum(c.N), 4)]),
+        "native hubbard Nf=4 Sz=0":(lambda: hubbard(5, nat), dict(Nf=4, Sz=0),
                                      lambda c: [(total(c, 5), 4),
                                                 (spin(c, 5), 0)]),
         "native hubbard Nf=5": (lambda: hubbard(5, nat), dict(Nf=5),
