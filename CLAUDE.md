@@ -415,6 +415,11 @@ Dynamical correlators and real-time evolution
   above 0.1 of the peak; do NOT feed it BiCGSTAB at `cvm_tol`.
   `CVM_explicit` takes one solve where conjugation proves the second one,
   with the stop kept on the complex G (`test_audit_2026_12_06_resolvent.py`).
+- `CVM_explicit` warm-starts only from a certified neighbour and redoes
+  cold a warm solve that ends uncertified; its local residual follows
+  `cvm_weight_tol` (`test_resolvent_krylov_basis.py`). delta is checked
+  once in each dispatcher, DMRG and ED, before any solve
+  (`test_audit_2026_12_06_leads.py`).
 
 Non-Hermitian Hamiltonians (`.claude/rules/non-hermitian.md`):
 
@@ -471,6 +476,13 @@ Pure-Python backend (`.claude/rules/pyitensor.md`):
   one of them (`test_python_real_arithmetic.py`).
 - The sum of H and the charge penalty of a `"python"` sector solve is the
   direct sum, never compressed (`test_audit_2026_11_15_sector.py`).
+- The `"python"` ground state of a sector is block-sparse (`qndmrg.py`):
+  its MPO comes from the automaton compressed by charge blocks, never from
+  `Chain.H` (`test_sector_block_dmrg.py`).
+- The `"python"` DMRG local solves take the in-place matvec and the thin
+  SVD split, and time evolution keeps the transposing plan; do NOT extend
+  either to TDVP or to `svd()` without `test_lindblad.py` and
+  `test_nrgmps.py` (`test_matvec_vector_in_place.py`).
 
 Kondo, NRG and ESR-STM (`.claude/rules/kondo.md`):
 

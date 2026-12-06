@@ -3182,3 +3182,54 @@ starts from another state and moves by its solver noise.
   an exactly degenerate level returns the least-norm projector. A left
   basis that cannot be formed raises ValueError naming `nex`, and an
   unknown mode of `get_gs_degeneracy` raises ValueError.
+
+## The 2026-12-06 speedups and the leads of the hunt
+
+- The `"python"` TASK basis of a real H is real again: the real-arithmetic
+  solve hands over a real state, for which the export kept the complex MPO
+  of H, so the tangent space was complex and the real form of the TASK
+  matrices was lost. The spectra are the same to rounding.
+- The ground state of a conserved sector on `"python"` is block-sparse
+  (`pyitensor/qndmrg.py`), with no charge penalty in the solve. A
+  converged energy does not change: the Heisenberg chain at Sz=0 gives
+  -17.5414732998 at 40 sites and -26.4030151472 at 60 sites on both routes
+  and on v3, the native Hubbard chain at 24 sites -13.4060699722 against
+  -13.4060699703 on the dense route. An unconverged solve moves, since the
+  start of a real H has real coefficients and the first sweep runs in a
+  right-orthonormal gauge. The solve is 7 to 52 times faster. TASK on the
+  promoted spin-1 parity state at `cutoff=0` is 1.4e-5 off ED where the
+  dense route gave 2e-8, since the block state has none of the
+  zero-weight bond directions of the dense solve; `qndmrg.ENABLED = False`
+  gives the old route.
+- The `"python"` DMRG sweep (Davidson row stores, right environments kept
+  between sweeps, a matvec that does not transpose the vector, the thin
+  SVD split) moves results by rounding and by solver noise: ground states
+  by 1e-13 to 1e-11, the 100-site Heisenberg chain at maxm 64 with seed 7
+  by 1.8e-9 (master's own seeds spread 3.6e-10), excited levels by 2e-9
+  (spread 2.6e-9). Time evolution is unchanged to the bit. On the
+  truncation-limited 6-site chain at maxm=4 the last-sweep change is now
+  1e-8 to 5e-6 over seeds 0 to 7 (it was 5.5e-7 to 5.9e-5), so a seed that
+  warned can now pass the sweep check.
+- `CVM_explicit` on `"python"` and v3 keeps the Krylov basis of its local
+  solve (`info["matvecs"]` halves, the weight is the same to the bit),
+  warm-starts from a certified neighbouring frequency (certified weights
+  move by at most 3.1e-4 relative, uncertified ones not at all), and stops
+  its local solve at 1e-6 `cvm_weight_tol` within [1e-10, 1e-8] (certified
+  weights move by at most 3e-9; an uncertified v3 weight at omega 2.51 on
+  20 sites moved by 1.5e-2, and its `inverse_nsweeps` warning no longer
+  fires there, while its `cvm_maxm` warning still does).
+- `"python"` Hermitian real-time evolution keeps its Krylov basis in rows
+  and calls LAPACK stevd directly: <Sz_0(t)> moves by 2.3e-12, TD spectra
+  by up to 5e-9 on a peak of 8.7e-2; on a scipy older than 1.18 the
+  tridiagonal solve moves at rounding level.
+- New errors, each before any solve: `get_dynamical_correlator` with
+  delta <= 0 on every submode of DMRG and ED, also at T>0 (TD and TDZ
+  divided by zero, ED KPM overflowed, and EX, ROOTN, SECTOR and the ED
+  submodes ED, EX, ROOTN, CVM and INV returned a curve); an unknown
+  `kpm_extrapolate_mode` (ValueError naming "plain", "1/n", "power");
+  `applyoperator()` with an unknown keyword (TypeError); ED
+  `get_excited`/`get_excited_states` with n above the dimension of the
+  space or of the sector (ValueError; the answer was cut); `thermal_vev_ex`
+  with a mode other than "ED". `vev(op, wf=<ED state>)` on a DMRG chain
+  returns the ED value (it raised AttributeError), and `get_gs_degeneracy`
+  and `get_gs_manifold` stop at the dimension of the space.
