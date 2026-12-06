@@ -1,5 +1,7 @@
 """Regressions for the reviewed leads of docs/audit_2026_10_23_hole_hunt.md
 ("The leads, reviewed"), one test group per finding."""
+import warnings
+
 import numpy as np
 import pytest
 
@@ -101,20 +103,28 @@ def pt_chain(n, g, v):
     return sc
 
 
+def _reuse_messages(read):
+    """The RuntimeWarnings a read of the stored state gives, with every
+    warning recorded whatever the filters outside say"""
+    with warnings.catch_warnings(record=True) as record:
+        warnings.simplefilter("always")
+        read()
+    return [str(w.message) for w in record
+            if issubclass(w.category, RuntimeWarning)]
+
+
 @pytest.mark.parametrize("v", BACKENDS)
-def test_unconverged_nhdmrg_state_warns_on_every_reuse(v, capsys):
+def test_unconverged_nhdmrg_state_warns_on_every_reuse(v):
     sc = pt_chain(4, 0.3, v)
-    # a tolerance no solve can reach; the solve warns (a RuntimeWarning
-    # since 2026-12-06), every reuse prints
+    # a tolerance no solve can reach; the solve warns and every reuse
+    # warns (both a RuntimeWarning since 2026-12-06)
     with pytest.warns(RuntimeWarning, match="did not reach the residual tolerance"):
         sc.gs_energy(tol=1e-30, ntries=1)
-    capsys.readouterr()
     for read in (sc.gs_energy, sc.get_gs, lambda: sc.vev(sc.Sz[0])):
-        read()
-        assert "did not converge" in capsys.readouterr().out
+        assert any("did not converge" in m for m in _reuse_messages(read))
     sc.set_gs(sc.wf0.copy())  # a state the caller sets is not the solve's
-    sc.vev(sc.Sz[0])
-    assert "did not converge" not in capsys.readouterr().out
+    assert not any("did not converge" in m
+                   for m in _reuse_messages(lambda: sc.vev(sc.Sz[0])))
 
 
 @pytest.mark.parametrize("v", BACKENDS)
@@ -122,8 +132,9 @@ def test_converged_nhdmrg_state_is_reused_quietly(v, capsys):
     sc = pt_chain(4, 0.3, v)
     sc.gs_energy()
     capsys.readouterr()
-    sc.gs_energy()
-    sc.vev(sc.Sz[0])
+    messages = _reuse_messages(sc.gs_energy)
+    messages += _reuse_messages(lambda: sc.vev(sc.Sz[0]))
+    assert not any("converge" in m for m in messages)
     assert "converge" not in capsys.readouterr().out
 
 

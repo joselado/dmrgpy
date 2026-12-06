@@ -217,8 +217,10 @@ def require_hamiltonian(self):
 def warn_unconverged(self):
     """Repeat the warning of a solve that did not converge whenever its
     stored state is handed out again: the Hermitian sweep check
-    (check_gs_convergence(), a RuntimeWarning) and NH-DMRG's residual
-    below (a printed warning, as at its solve).
+    (check_gs_convergence()) and NH-DMRG's residual below, both a
+    RuntimeWarning, as at the solve. The NH-DMRG one was a print until
+    2026-12-06 (the author's pick of 2026-12-01: an uncertified result
+    warns, it never prints).
 
     NH-DMRG's warning is repeated whenever a stored state it did not converge
     is handed out again. It printed once, at the solve, and every later
@@ -233,10 +235,10 @@ def warn_unconverged(self):
                       _sweep_message(v[1]),RuntimeWarning,stacklevel=3)
     u = getattr(self,"_gs_unconverged",None)
     if u is None or u[0] is not self.wf0: return
-    print("Warning: the stored ground state is the best attempt of an "
-          "NH-DMRG solve that did not converge (relative residual "+
+    warnings.warn("reusing the stored ground state, the best attempt of "
+          "an NH-DMRG solve that did not converge (relative residual "+
           str(u[1])+", tol "+str(u[2])+"); consider raising nsweeps, maxm "
-          "or krylovdim and solving again")
+          "or krylovdim and solving again",RuntimeWarning,stacklevel=3)
 
 
 # The convergence check of a Hermitian ground-state solve
