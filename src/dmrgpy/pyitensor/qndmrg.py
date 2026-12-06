@@ -31,33 +31,37 @@ The two-site tensor of the bond (i, i+1) is then one matrix M[Q] per charge
 Q of the middle bond, rows the left-fused rows of site i and columns the
 right-fused columns of site i+1, and its SVD is block by block.
 
-The MPO keeps its channels one by one, each with a definite charge q_b
-(the charge the operator has moved across the bond). A left environment
-holds one block per channel a and ket charge qy, L[(a, qy)] of shape
-(bra dim of qy + q_a, ket dim of qy); a right environment the same with the
-bond on its right side. Per bond we build
+Every channel of the MPO has a definite charge q_b (the charge the
+operator has moved across the bond), and the channels of one bond are
+grouped by charge. A left environment holds one block per channel group
+qa and ket charge qy, L[(qa, qy)] of shape (channels of the group, bra dim
+of qy + qa, ket dim of qy); a right environment the same with the bond on
+its right side. Per bond we build, for every group qb of the middle bond,
 
-    LW[b][Q] = sum_a L[a] x W_i[a, b]       (bra rows at Q+q_b, ket rows at Q)
-    RW[b][Q] = sum_c W_{i+1}[b, c] x R[c]   (bra cols at Q+q_b, ket cols at Q)
+    LW[qb][Q] = sum_a L[a] x W_i[a, b]       (bra rows at Q+qb, ket rows at Q)
+    RW[qb][Q] = sum_c W_{i+1}[b, c] x R[c]   (bra cols at Q+qb, ket cols at Q)
 
 and the effective Hamiltonian acts as
 
-    (H_eff M)[Q + q_b] = sum_b LW[b][Q] M[Q] RW[b][Q]^T,
+    (H_eff M)[Q + qb] = sum_{b in qb} LW[b][Q] M[Q] RW[b][Q]^T,
 
-two matrix products per channel and charge. LW and RW are reused for the
-environment of the next bond, L' = U^dag LW U and R' = conj(V) RW V^T. The
-flop count is about a factor d above the best contraction order, which is
-small for the local dimensions of dmrgpy's chains, and the number of
-Python calls per matvec is a few times (channels x charges).
+a batched product and one matrix product per group and charge. LW and RW
+are reused for the environment of the next bond, L' = U^dag LW U and
+R' = conj(V) RW V^T. The flop count is about a factor d above the best
+contraction order, which is small for the local dimensions of dmrgpy's
+chains, and the number of Python calls does not grow with the number of
+channels.
 
-The MPO is taken from the finite-state machine of mpobuilder.py
-(_automaton_mpo), before its compression: every channel of the machine is
-a partial product of operators with a definite charge, so its charge can be
-read off its entries, while the compressing SVD of to_mpo rotates channels
-of equal weight (S+ and S- of a Heisenberg chain) into combinations with no
-definite charge. The machine is exact, so this operator is exactly the
-Hamiltonian the session holds, and Chain.gs_energy still reports <H> from
-its own dense MPO.
+The MPO is built from the finite-state machine of mpobuilder.py
+(_automaton_mpo): every channel of the machine is a partial product of
+operators with a definite charge, so its charge can be read off its
+entries. It is then compressed as to_mpo compresses (unit scale, the
+lowered cutoff of weak terms, an exact sweep and a truncating one), but
+every factorization is grading.block_svd inside the charge blocks of the
+bond. The compression of to_mpo itself cannot be used: its dense SVD
+rotates channels of equal weight (S+ and S- of a Heisenberg chain) into
+combinations with no definite charge. Chain.gs_energy still reports <H>
+from its own dense MPO.
 
 What it serves and what it does not
 -----------------------------------
@@ -89,7 +93,9 @@ from . import backend as bk
 from . import dmrg as _dmrg
 from .grading import _site_array
 from .index import Index
-from .mpobuilder import _automaton_mpo
+from .autompo import AutoMPO, HTerm
+from .mpobuilder import (MPO_CUTOFF_FLOOR, _automaton_mpo, _bond_cutoff_factor,
+                         _unit_scale_up)
 from .mpscontainer import MPS, _link_at
 from .svd import _truncate, thin_svd
 from .tensor import ITensor
@@ -107,39 +113,33 @@ class NotBlockable(Exception):
 # -- the operator -----------------------------------------------------------
 
 class BlockMPO:
-    """The MPO of a charge-conserving operator, channel by channel.
+    """The MPO of a charge-conserving operator, its channels grouped by
+    charge.
 
-    charges[k]: int64 array, the charge key of every channel of bond k
-    (k = 0..n; bond 0 and bond n carry one channel of charge 0).
-    sites[i-1]: list of (a, b, ops) for site i, where ops is a list of
-    (t, s, value), the nonzero elements <t|op_ab|s> of the operator that
-    takes channel a of bond i-1 to channel b of bond i (t out, s in)."""
+    groups[k]: {q: number of channels of charge q} on bond k (k = 0..n;
+    bond 0 and bond n carry one channel of charge 0).
+    sites[i-1]: {(qa, qb): (w, ts)} for site i, where w[a, b, t, s] is the
+    operator <t|op_ab|s> (t out, s in) that takes channel a of the group qa
+    of bond i-1 to channel b of the group qb of bond i, and ts the (t, s)
+    pairs where it is not zero."""
 
-    def __init__(self, charges, sites, real=False):
-        self.charges = charges
+    def __init__(self, groups, sites, real=False):
+        self.groups = groups
         self.sites = sites
         self.n = len(sites)
         self.real = real
 
     def maxdim(self):
-        return max(len(c) for c in self.charges)
+        return max(sum(g.values()) for g in self.groups)
 
 
-def block_mpo(ampo, grading):
-    """The BlockMPO of an AutoMPO whose terms conserve the sector (as
-    Chain._ampo leaves them), from the exact machine of mpobuilder.py.
-    Raises NotBlockable when a channel carries entries of two charges, or
-    when the operator does not conserve the total charge."""
-    if not ampo.terms:
-        raise NotBlockable("an empty operator")
+def _machine_arrays(ampo):
+    """The site arrays W[a, in, out, b] (host, an axis of length 1 at an
+    open end) of the exact machine of mpobuilder.py."""
     sites = ampo.sites
     n = sites.length()
     mpo = _automaton_mpo(ampo)
-    site_keys = [grading._key(q) for q in grading.site_q]
-    charges = [np.zeros(1, dtype=np.int64)]
-    alive = np.ones(1, dtype=bool)
-    real = True
-    out = []
+    Ws = []
     for i in range(1, n + 1):
         T = mpo.A(i)
         s = next(ind for ind in T.inds if ind.hastags("Site") and ind.plev == 0)
@@ -147,38 +147,138 @@ def block_mpo(ampo, grading):
         right = _link_at(mpo, i, i + 1) if i < n else None
         order = [x for x in (left, s, s.prime(1), right) if x is not None]
         W = np.asarray(bk.to_host(T.transpose_to(order)))
-        W = W.reshape((1 if left is None else left.dim, s.dim, s.dim,
-                       1 if right is None else right.dim))
-        qa, qs = charges[-1], site_keys[i - 1]
-        real = real and not np.any(W.imag != 0)
-        nz = W != 0
-        nz &= alive[:, None, None, None]
-        a_i, s_i, t_i, b_i = np.nonzero(nz) # W[a, in, out, b]
+        Ws.append(W.reshape((1 if left is None else left.dim, s.dim, s.dim,
+                             1 if right is None else right.dim)))
+    return Ws
+
+
+def _read_charges(Ws, site_keys):
+    """The charge of every channel, read off the nonzero entries, with the
+    channels that carry nothing removed (Ws is changed in place). Returns
+    charges[k] for the bonds k = 0..n. Raises NotBlockable when a channel
+    carries entries of two charges or the operator changes the total
+    charge."""
+    n = len(Ws)
+    charges = [np.zeros(1, dtype=np.int64)]
+    for i in range(n):
+        W, qa, qs = Ws[i], charges[-1], site_keys[i]
+        a_i, s_i, t_i, b_i = np.nonzero(W != 0) # W[a, in, out, b]
         q = qa[a_i] + qs[t_i] - qs[s_i]
         nb = W.shape[3]
         qb = np.zeros(nb, dtype=np.int64)
-        alive_b = np.zeros(nb, dtype=bool)
+        alive = np.zeros(nb, dtype=bool)
         for b in np.unique(b_i):
             qv = np.unique(q[b_i == b])
             if len(qv) != 1:
                 raise NotBlockable("channel %d of bond %d carries %d charges"
-                                   % (b, i, len(qv)))
-            qb[b] = qv[0]
-            alive_b[b] = True
-        if i == n and alive_b.any() and qb[0] != 0:
-            raise NotBlockable("the operator changes the total charge")
-        entries = {}
-        for a, s_, t, b in zip(a_i, s_i, t_i, b_i):
-            entries.setdefault((int(a), int(b)), []).append(
-                (int(t), int(s_), complex(W[a, s_, t, b])))
-        out.append([(a, b, ops) for (a, b), ops in sorted(entries.items())])
+                                   % (b, i + 1, len(qv)))
+            qb[b], alive[b] = qv[0], True
+        if i == n - 1:
+            if alive.any() and qb[0] != 0:
+                raise NotBlockable("the operator changes the total charge")
+        elif not alive.all():
+            Ws[i] = W[..., alive]
+            Ws[i + 1] = Ws[i + 1][alive]
+            qb = qb[alive]
         charges.append(qb)
-        alive = alive_b
-    if real:
-        out = [[(a, b, [(t, s_, v.real) for t, s_, v in ops])
-                for a, b, ops in site] for site in out]
-    return BlockMPO(charges, out, real)
+    return charges
 
+
+def _compress(Ws, charges, site_keys, cutoff, maxdim, real=False):
+    """to_mpo's two sweeps, block by block: an exact left-canonicalizing
+    sweep, then a return sweep that cuts each bond by svd._truncate with
+    cutoff and maxdim. Every factorization is grading.block_svd inside the
+    charge blocks of the bond, so every channel keeps a definite charge.
+    In place; returns the new charges. real=True keeps a real machine
+    real (block_svd returns complex arrays; their real part is exact)."""
+    from .grading import block_svd
+    xp = bk.xp()
+    n = len(Ws)
+    dt = np.float64 if real else complex
+    cast = (lambda a: a.real) if real else (lambda a: a)
+    Ws[:] = [xp.asarray(W.real if real else W, dtype=dt) for W in Ws]
+    for k in range(n - 1):
+        A, d, _, B = Ws[k].shape
+        qs = site_keys[k]
+        rq = (charges[k][:, None, None] - qs[None, :, None]
+              + qs[None, None, :]).reshape(-1)
+        U, Vh, s, keep, _, rep = block_svd(Ws[k].reshape(A*d*d, B), rq,
+                                           charges[k + 1])
+        U, Vh = cast(U), cast(Vh)
+        Ws[k] = U.reshape(A, d, d, keep)
+        SV = xp.asarray(s[:keep], dtype=dt)[:, None]*Vh
+        Ws[k + 1] = xp.tensordot(SV, Ws[k + 1], axes=(1, 0))
+        charges[k + 1] = rq[rep]
+    for k in range(n - 1, 0, -1):
+        A, d, _, B = Ws[k].shape
+        qs = site_keys[k]
+        cq = (qs[:, None, None] - qs[None, :, None]
+              + charges[k + 1][None, None, :]).reshape(-1)
+        U, Vh, s, keep, _, rep = block_svd(Ws[k].reshape(A, d*d*B),
+                                           charges[k], cq, cutoff=cutoff,
+                                           maxdim=maxdim)
+        U, Vh = cast(U), cast(Vh)
+        Ws[k] = Vh.reshape(keep, d, d, B)
+        US = U*xp.asarray(s[:keep], dtype=dt)[None, :]
+        Ws[k - 1] = xp.tensordot(Ws[k - 1], US, axes=(3, 0))
+        charges[k] = charges[k][rep]
+    Ws[:] = [np.asarray(bk.to_host(W)) for W in Ws]
+    return charges
+
+
+def block_mpo(ampo, grading, cutoff=0.0, maxdim=None):
+    """The BlockMPO of an AutoMPO whose terms conserve the sector (as
+    Chain._ampo leaves them): the exact machine of mpobuilder.py, its
+    channels read off its entries, then compressed as to_mpo compresses
+    (unit scale, the cutoff lowered by _bond_cutoff_factor, two sweeps)
+    but block by block, which keeps the charge of every channel. cutoff=0
+    and no maxdim keep the machine as built. Raises NotBlockable when a
+    channel carries entries of two charges, or when the operator does not
+    conserve the total charge."""
+    if not ampo.terms:
+        raise NotBlockable("an empty operator")
+    up = _unit_scale_up(max(abs(t.coef) for t in ampo.terms))
+    if up != 1.0:
+        scaled = AutoMPO(ampo.sites)
+        for t in ampo.terms:
+            u = HTerm(t.coef*up)
+            u.ops = list(t.ops)
+            scaled.terms.append(u)
+        ampo = scaled
+    site_keys = [grading._key(q) for q in grading.site_q]
+    Ws = _machine_arrays(ampo)
+    charges = _read_charges(Ws, site_keys)
+    if len(Ws) > 1 and (cutoff > 0.0 or maxdim):
+        f = _bond_cutoff_factor(ampo)
+        if f < 1.0 and cutoff > 0.0:
+            cutoff = min(cutoff, max(cutoff*f, MPO_CUTOFF_FLOOR))
+        real = not any(np.any(W.imag != 0) for W in Ws)
+        _compress(Ws, charges, site_keys, cutoff, maxdim, real)
+        charges = _read_charges(Ws, site_keys) # the same, and a check
+    if up != 1.0:
+        Ws[0] = Ws[0]*(1.0/up)
+    real = not any(np.any(W.imag != 0) for W in Ws)
+    xp = bk.xp()
+    dt = np.float64 if real else complex
+    idx = [{int(q): np.nonzero(c == q)[0] for q in np.unique(c)}
+           for c in charges]
+    sites = []
+    for i, W in enumerate(Ws):
+        W = W.real if real else W
+        blocks = {}
+        for qa, ia in idx[i].items():
+            for qb, ib in idx[i + 1].items():
+                # W[a, in, out, b] -> w[a, b, out, in]
+                w = W[ia][:, :, :, ib].transpose(0, 3, 2, 1)
+                nz = np.any(w != 0, axis=(0, 1))
+                if not nz.any():
+                    continue
+                ts = [(int(t), int(s)) for t, s in zip(*np.nonzero(nz))]
+                blocks[(qa, qb)] = (xp.asarray(np.ascontiguousarray(w),
+                                               dtype=dt), ts)
+        sites.append(blocks)
+    groups = [{q: len(ix) for q, ix in g.items()} for g in idx]
+    return BlockMPO(groups, sites, real)
 
 # -- layouts of the fused views ---------------------------------------------
 
@@ -298,87 +398,97 @@ def _block_split(mats, cutoff, maxdim):
 
 
 class _Sweeper:
+    """The environments of a _BlockState under a BlockMPO, and the local
+    solve and update of one bond.
+
+    L[k] (sites 1..k) and R[k] (sites k+1..n) are {(qc, qy): array (nc,
+    bra dim of qy+qc, ket dim of qy)} over the channel groups qc of bond k
+    and the ket charges qy. LW and RW of a bond are {(qb, Q): array (nb,
+    bra rows at Q+qb, ket rows at Q)} and {(qb, Q): array (nb, bra cols at
+    Q+qb, ket cols at Q)} over the channel groups qb of the middle bond."""
 
     def __init__(self, st, H):
+        xp = bk.xp()
         self.st, self.H = st, H
         n = st.n
-        self.L = [None]*(n + 1) # L[k]: sites 1..k, {(a, qy): (dx, dy)}
-        self.R = [None]*(n + 1) # R[k]: sites k+1..n
-        self.L[0] = {(0, 0): bk.xp().ones((1, 1), dtype=st.dtype)}
+        self.L = [None]*(n + 1)
+        self.R = [None]*(n + 1)
+        self.L[0] = {(0, 0): xp.ones((1, 1, 1), dtype=st.dtype)}
         tq = next(iter(st.bonds[n]))
-        self.R[n] = {(0, tq): bk.xp().ones((1, 1), dtype=st.dtype)}
+        self.R[n] = {(0, tq): xp.ones((1, 1, 1), dtype=st.dtype)}
 
-    # LW[b][Q] and RW[b][Q], as dicts {(b, Q): matrix}
+    def _dtype(self):
+        return (self.st.dtype if self.H.real
+                else np.result_type(self.st.dtype, complex))
+
     def _lw(self, i, layL):
+        """sum_a L[a] x W_i[a, b] on the left-fused rows of site i."""
         xp = bk.xp()
-        st, qs = self.st, self.st.qs[i]
-        qa_ch, qb_ch = self.H.charges[i - 1], self.H.charges[i]
-        Lenv = self.L[i - 1]
-        by_a = {}
-        for (a, qy), blk in Lenv.items():
-            by_a.setdefault(a, []).append((qy, blk))
+        qs = self.st.qs[i]
+        nb_of = self.H.groups[i]
+        by_qa = {}
+        for (qa, qb), wt in self.H.sites[i - 1].items():
+            by_qa.setdefault(qa, []).append((qb, wt))
         out = {}
-        for a, b, ops in self.H.sites[i - 1]:
-            envs = by_a.get(a)
-            if not envs:
-                continue
-            dqa, dqb = int(qa_ch[a]), int(qb_ch[b])
-            for qy, blk in envs:
-                qx = qy + dqa
-                for t, s, val in ops:
+        dt = self._dtype()
+        for (qa, qy), Lb in self.L[i - 1].items():
+            qx = qy + qa
+            for qb, (w, ts) in by_qa.get(qa, ()):
+                C = None
+                for t, s in ts:
                     Q = qy + qs[s]
-                    entK = layL.get(Q)
-                    entB = layL.get(Q + dqb)
+                    entK, entB = layL.get(Q), layL.get(Q + qb)
                     if entK is None or entB is None:
                         continue
-                    pk = entK[0].get((qy, s))
-                    pb = entB[0].get((qx, t))
+                    pk, pb = entK[0].get((qy, s)), entB[0].get((qx, t))
                     if pk is None or pb is None:
                         continue
-                    key = (b, Q)
+                    if C is None:
+                        # (nb, t, s, dx, dy)
+                        C = xp.tensordot(w, Lb, axes=(0, 0))
+                    key = (qb, Q)
                     M = out.get(key)
                     if M is None:
-                        M = out[key] = xp.zeros((entB[1], entK[1]),
-                                                dtype=st.dtype)
-                    idx = (slice(pb[0], pb[0] + pb[1]),
-                           slice(pk[0], pk[0] + pk[1]))
-                    out[key] = bk.setblock(M, idx, M[idx] + val*blk)
+                        M = out[key] = xp.zeros((nb_of[qb], entB[1], entK[1]),
+                                                dtype=dt)
+                    sl = (slice(None), slice(pb[0], pb[0] + pb[1]),
+                          slice(pk[0], pk[0] + pk[1]))
+                    out[key] = bk.setblock(M, sl, M[sl] + C[:, t, s])
         return out
 
     def _rw(self, j, layR):
+        """sum_c W_j[b, c] x R[c] on the right-fused columns of site j."""
         xp = bk.xp()
-        st, qs = self.st, self.st.qs[j]
-        qb_ch, qc_ch = self.H.charges[j - 1], self.H.charges[j]
-        Renv = self.R[j]
-        by_c = {}
-        for (c, qz), blk in Renv.items():
-            by_c.setdefault(c, []).append((qz, blk))
+        qs = self.st.qs[j]
+        nb_of = self.H.groups[j - 1]
+        by_qc = {}
+        for (qb, qc), wt in self.H.sites[j - 1].items():
+            by_qc.setdefault(qc, []).append((qb, wt))
         out = {}
-        for b, c, ops in self.H.sites[j - 1]:
-            envs = by_c.get(c)
-            if not envs:
-                continue
-            dqb, dqc = int(qb_ch[b]), int(qc_ch[c])
-            for qz, blk in envs:
-                qw = qz + dqc
-                for t, s, val in ops:
+        dt = self._dtype()
+        for (qc, qz), Rb in self.R[j].items():
+            qw = qz + qc
+            for qb, (w, ts) in by_qc.get(qc, ()):
+                C = None
+                for t, s in ts:
                     Q = qz - qs[s]
-                    entK = layR.get(Q)
-                    entB = layR.get(Q + dqb)
+                    entK, entB = layR.get(Q), layR.get(Q + qb)
                     if entK is None or entB is None:
                         continue
-                    pk = entK[0].get((s, qz))
-                    pb = entB[0].get((t, qw))
+                    pk, pb = entK[0].get((s, qz)), entB[0].get((t, qw))
                     if pk is None or pb is None:
                         continue
-                    key = (b, Q)
+                    if C is None:
+                        # (nb, t, s, dw, dz)
+                        C = xp.tensordot(w, Rb, axes=(1, 0))
+                    key = (qb, Q)
                     M = out.get(key)
                     if M is None:
-                        M = out[key] = xp.zeros((entB[1], entK[1]),
-                                                dtype=st.dtype)
-                    idx = (slice(pb[0], pb[0] + pb[1]),
-                           slice(pk[0], pk[0] + pk[1]))
-                    out[key] = bk.setblock(M, idx, M[idx] + val*blk)
+                        M = out[key] = xp.zeros((nb_of[qb], entB[1], entK[1]),
+                                                dtype=dt)
+                    sl = (slice(None), slice(pb[0], pb[0] + pb[1]),
+                          slice(pk[0], pk[0] + pk[1]))
+                    out[key] = bk.setblock(M, sl, M[sl] + C[:, t, s])
         return out
 
     def extend_right(self, j):
@@ -388,26 +498,26 @@ class _Sweeper:
         RW = self._rw(j, layR)
         V = {Q: st.right_fused(j, Q, layR) for Q in st.bonds[j - 1]
              if Q in layR}
-        self.R[j - 1] = self._project_right(RW, V, j - 1)
+        self.R[j - 1] = self._project_right(RW, V)
 
-    def _project_right(self, RW, V, bond):
-        qb_ch = self.H.charges[bond]
+    @staticmethod
+    def _project_right(RW, V):
         out = {}
-        for (b, Q), M in RW.items():
-            Vk, Vb = V.get(Q), V.get(Q + int(qb_ch[b]))
+        for (qb, Q), M in RW.items():
+            Vk, Vb = V.get(Q), V.get(Q + qb)
             if Vk is None or Vb is None:
                 continue
-            out[(b, Q)] = Vb.conj() @ (M @ Vk.T)
+            out[(qb, Q)] = (Vb.conj() @ M) @ Vk.T
         return out
 
-    def _project_left(self, LW, U, bond):
-        qb_ch = self.H.charges[bond]
+    @staticmethod
+    def _project_left(LW, U):
         out = {}
-        for (b, Q), M in LW.items():
-            Uk, Ub = U.get(Q), U.get(Q + int(qb_ch[b]))
+        for (qb, Q), M in LW.items():
+            Uk, Ub = U.get(Q), U.get(Q + qb)
             if Uk is None or Ub is None:
                 continue
-            out[(b, Q)] = Ub.conj().T @ (M @ Uk)
+            out[(qb, Q)] = (Ub.conj().T @ M) @ Uk
         return out
 
     def local_solve(self, i, niter, noise, rng):
@@ -421,28 +531,33 @@ class _Sweeper:
                  if Q in layR]
         LW = self._lw(i, layL)
         RW = self._rw(i + 1, layR)
-        qb_ch = self.H.charges[i]
         offs, off = {}, 0
         for Q, r, c in space:
             offs[Q] = (off, r, c)
             off += r*c
         dim = off
+        # (H_eff M)[Q+qb] = sum_b LW[b] M RW[b]^T, as one product over the
+        # channels of the group: [LW[1] .. LW[nb]] @ vstack(M RW[b]^T)
         terms = []
-        for (b, Q), lw in LW.items():
-            rw = RW.get((b, Q))
-            Qp = Q + int(qb_ch[b])
+        for (qb, Q), lw in LW.items():
+            rw = RW.get((qb, Q))
+            Qp = Q + qb
             if rw is None or Q not in offs or Qp not in offs:
                 continue
-            terms.append((Q, Qp, lw, rw.T))
+            nb, rB, rK = lw.shape
+            lw2 = xp.transpose(lw, (1, 0, 2)).reshape(rB, nb*rK)
+            terms.append((Q, Qp, lw2, xp.transpose(rw, (0, 2, 1)), nb*rK))
 
         def unflatten(x):
-            return {Q: x[o:o + r*c].reshape(r, c) for Q, (o, r, c) in offs.items()}
+            return {Q: x[o:o + r*c].reshape(r, c)
+                    for Q, (o, r, c) in offs.items()}
 
         def matvec(x):
             M = unflatten(x)
             out = {}
-            for Q, Qp, lw, rwT in terms:
-                y = lw @ (M[Q] @ rwT)
+            for Q, Qp, lw2, rwT, nrk in terms:
+                T = xp.matmul(M[Q], rwT) # (nb, rK, cB)
+                y = lw2 @ T.reshape(nrk, -1)
                 prev = out.get(Qp)
                 out[Qp] = y if prev is None else prev + y
             parts = []
@@ -475,16 +590,17 @@ class _Sweeper:
             e, vec = float(bk.to_host(w[0]).real), v[:, 0]
         else:
             diag = xp.zeros(dim)
-            for (b, Q), lw in LW.items():
-                if int(qb_ch[b]) != 0 or Q not in offs:
+            for (qb, Q), lw in LW.items():
+                if qb != 0 or Q not in offs:
                     continue
-                rw = RW.get((b, Q))
+                rw = RW.get((qb, Q))
                 if rw is None:
                     continue
                 o, r, c = offs[Q]
-                d = xp.outer(xp.diagonal(lw).real, xp.diagonal(rw).real)
+                dl = xp.diagonal(lw, axis1=1, axis2=2).real # (nb, r)
+                dr = xp.diagonal(rw, axis1=1, axis2=2).real # (nb, c)
                 diag = bk.setblock(diag, slice(o, o + r*c),
-                                   diag[o:o + r*c] + d.reshape(-1))
+                                   diag[o:o + r*c] + (dl.T @ dr).reshape(-1))
             e, vec = _dmrg._davidson_ground_state(
                 matvec, x0, diag, max(niter, _dmrg.DAVIDSON_NITER),
                 _dmrg._DAVIDSON_RTOL, vtol=_dmrg._DAVIDSON_VTOL)
@@ -501,11 +617,11 @@ class _Sweeper:
             st.set_left_fused(i, U, layL)
             st.set_right_fused(i + 1, {Q: S[Q][:, None]*Vh[Q] for Q in Vh},
                                layR)
-            self.L[i] = self._project_left(LW, U, i)
+            self.L[i] = self._project_left(LW, U)
         else:
             st.set_left_fused(i, {Q: U[Q]*S[Q][None, :] for Q in U}, layL)
             st.set_right_fused(i + 1, Vh, layR)
-            self.R[i] = self._project_right(RW, Vh, i)
+            self.R[i] = self._project_right(RW, Vh)
         return truncerr
 
 
@@ -672,13 +788,16 @@ def _served(chain):
 
 
 def block_operator(chain):
-    """The BlockMPO of the Hamiltonian the chain holds, cached on the
-    identity of chain.H (rebuilt whenever H or the sector changes)."""
+    """The BlockMPO of the Hamiltonian the chain holds, compressed with the
+    cutoff and maxdim of Chain.set_hamiltonian, cached on the identity of
+    chain.H (rebuilt whenever H or the sector changes)."""
+    from . import chain as _chainmod
     c = getattr(chain, "_block_mpo_cache", None)
     if c is not None and c[0] is chain.H:
         return c[1]
     try:
-        bm = block_mpo(chain._ampo(chain._h_terms), chain._grading())
+        bm = block_mpo(chain._ampo(chain._h_terms), chain._grading(),
+                       cutoff=_chainmod._BUILD_CUTOFF, maxdim=chain.mpomaxm)
     except NotBlockable:
         bm = None
     chain._block_mpo_cache = (chain.H, bm)

@@ -130,11 +130,15 @@ indices, and hands back the graded dense MPS of `grading.py`. It is about
 needs no charge penalty, since a block tensor has nowhere to store an
 amplitude outside the sector. Three things in it are load-bearing:
 
-- The MPO is the exact machine of `mpobuilder._automaton_mpo`, read
-  channel by channel, never `Chain.H`. The compressing SVD of `to_mpo`
+- The MPO is built from the machine of `mpobuilder._automaton_mpo`, whose
+  channels carry definite charges, and compressed block by block
+  (`qndmrg._compress`, `grading.block_svd` inside the charge blocks of a
+  bond), never taken from `Chain.H`. The compressing SVD of `to_mpo`
   rotates channels of equal weight (S+ and S- of a Heisenberg chain) into
   mixtures of charges, so the channels of `Chain.H` have no definite
-  charge. Do NOT build the block operator from the compressed MPO.
+  charge. Do NOT build the block operator from the compressed MPO, and do
+  NOT drop the block compression: the machine has O(n) channels for a
+  long-range term (89 against 21 on a 30-site 1/r chain).
 - The block route conserves EXACTLY every charge H conserves, also the
   ones the sector does not fix (S^z on a Hubbard chain at fixed Nf). Its
   start must span those charges (`sector.sector_mps` draws each site from

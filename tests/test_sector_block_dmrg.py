@@ -175,7 +175,7 @@ def test_the_block_operator_is_the_hamiltonian(blocks):
         sw = qndmrg._Sweeper(st, qndmrg.block_operator(s))
         for j in range(st.n, 0, -1):
             sw.extend_right(j)
-        value = complex(sw.R[0][(0, 0)][0, 0])
+        value = complex(sw.R[0][(0, 0)][0, 0, 0])
         assert value == pytest.approx(inner(psi, s.H, psi), abs=1e-10)
 
 
@@ -236,7 +236,7 @@ def test_the_switch_and_the_fallbacks_take_the_dense_route(blocks, monkeypatch):
         m.setattr(qndmrg, "ENABLED", False)
         assert sc.gs_energy() == pytest.approx(ref, abs=1e-8)
     with monkeypatch.context() as m:
-        def refuse(*args):
+        def refuse(*args, **kwargs):
             raise qndmrg.NotBlockable("refused for the test")
         m.setattr(qndmrg, "block_mpo", refuse)
         sc._session._block_mpo_cache = None

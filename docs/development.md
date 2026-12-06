@@ -4113,11 +4113,13 @@ block by block, with the singular values of all blocks merged and cut by
 penalty. The effective Hamiltonian acts as
 `sum_b LW[b] M RW[b]^T`, with `LW` and `RW` the environments contracted
 with the MPO tensor of their side for every channel `b` of the middle MPO
-bond, and the same `LW`, `RW` give the next environment. The MPO is the
-exact machine of `mpobuilder._automaton_mpo`, read channel by channel: each
-channel is a partial product of operators of definite charge, while the
-compressing SVD of `to_mpo` rotates channels of equal weight (S+ and S- of
-a Heisenberg chain) into mixtures of charges. The result goes back as the
+bond, and the same `LW`, `RW` give the next environment. The MPO is built
+from the machine of `mpobuilder._automaton_mpo`, where each channel is a
+partial product of operators of definite charge, and compressed as
+`to_mpo` compresses but with `grading.block_svd` inside the charge blocks
+of each bond; the compressing SVD of `to_mpo` itself rotates channels of
+equal weight (S+ and S- of a Heisenberg chain) into mixtures of charges.
+The result goes back as the
 graded dense MPS of `grading.py`, complex128, centre at site 1, and
 `gs_energy` still checks the sector, grades (a no-op now) and reports
 $\langle H\rangle$ with its own dense MPO. A real H from a real start runs
