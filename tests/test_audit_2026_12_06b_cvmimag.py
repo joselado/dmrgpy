@@ -81,7 +81,11 @@ def test_cvmimag_bias_is_seen_with_exact_inputs(version, monkeypatch):
     monkeypatch.setattr(cvm, "_continuation_inputs", _exact_inputs(sc, *name))
     err, rep, warned = _run(sc, name, np.linspace(0, 5, 300), 0.1)
     assert err > 0.1 # 0.155
-    assert rep["spread"] < cvm.CONTINUATION_SPREAD # 0.013, silent before
+    # the old certificate alone was silent here (spread 0.013 on "python");
+    # on v3 the spread follows the random start of the ground state and
+    # reached 0.106 in one run of two, so it is read on "python" only
+    if version == "python":
+        assert rep["spread"] < cvm.CONTINUATION_SPREAD
     assert warned and rep["bias"] > cvm.CONTINUATION_SPREAD
     assert 0.5*err < rep["bias"] < 2*err # 0.17 here
     assert rep["solves"] == 2*cvm.CONTINUATION_POINTS
