@@ -4,10 +4,8 @@ from . import mps
 
 
 def _warn_unconverged_excited_states(energies,fluctuations,factor=100.0,floor=1e-8):
-    """fluctuations[i] is <H^2>-<H>^2 for the i-th returned state
-    (mpscpp2/mpscpp3's Chain::excited_states and pyitensor's
-    Chain.excited_states both compute this for every state already, at no
-    extra cost -- it was simply discarded by the caller until now).
+    """fluctuations[i] is the energy variance <(H-<H>)^2> of the i-th
+    returned state, with nothing truncated (_session_variances).
     fluctuations[0] is the plain, unpenalized ground state's own
     fluctuation: a reliable per-Hamiltonian reference for how tight DMRG
     can make a genuine eigenstate at the current maxm/cutoff/nsweeps.
@@ -61,9 +59,24 @@ def get_excited_states_dmrg(self,n=2,noise=0.0,scale=10.0):
     self._session.set_mpomaxm(max(self.maxm,self.mpomaxm))
     energies,fluctuations,handles = self._session.excited_states(
             n,scale,self.excited_gram_schmidt)
-    _warn_unconverged_excited_states(energies,fluctuations)
     wfs = [mps.MPS(MBO=self,cpp_handle=h).copy() for h in handles]
+    fluctuations = _session_variances(self,fluctuations,wfs)
+    _warn_unconverged_excited_states(energies,fluctuations)
     return np.array(energies),wfs
+
+
+def _session_variances(self,fluctuations,wfs):
+    """The energy variance of each state the session returned. v2's and
+    v3's Chain::energy_fluctuation applies H to the state truncated to
+    maxm, which keeps E|psi> and cuts the residual (H-E)|psi>, the quantity
+    measured, so it read 2e-3 to 4e-2 of the variance (2026-12-06); those
+    are replaced by vev.energy_variance, the route of
+    gs_energy_fluctuation(). "python" computes it exactly in the session."""
+    if self.itensor_version in (2,3):
+        from . import vev as _vev
+        return [abs(_vev.energy_variance(self,self.hamiltonian,wf=w))
+                for w in wfs]
+    return list(fluctuations)
 
 
 def get_excited_states_sa(self,n=2,nguard=0):

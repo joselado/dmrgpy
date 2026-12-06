@@ -3012,12 +3012,20 @@ class Chain:
         return self._maximum_energy() - self._minimum_energy()
 
     def _energy_fluctuation(self, psi1, H):
+        """<psi|(H-<H>)^2|psi> of the normalized psi, as ||H psi - E psi||^2
+        with H psi and the difference formed with nothing truncated and the
+        norm read off the orthogonality centre (implicit.py's _residual,
+        the route of residual_norm). H psi truncated to maxm, as this was
+        before, keeps E psi and cuts the residual, which is the quantity
+        measured: 12 to 30 sites, Heisenberg and t-V, it read 2e-3 to 4e-2
+        of the variance, at the same bond dimension the state was solved
+        with (2026-12-06)."""
+        from .implicit import _residual
         psi1 = psi1.copy()
         psi1.normalize()
-        psi2 = self._apply_mpo(H, psi1, method="exact")  # see vev's powers
-        de = inner(psi1, psi2).real
-        de = inner(psi2, psi2).real - de * de
-        return de
+        e = inner(psi1, H, psi1).real
+        r = _residual(H, psi1, psi1 * e)
+        return r * r
 
     def _gram_schmidt(self, wfs):
         wfs = list(wfs)

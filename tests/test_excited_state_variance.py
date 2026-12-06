@@ -1,0 +1,78 @@
+"""The energy variance get_excited_states reads for each state, to warn on a
+state that is not an eigenstate, is the variance of that state.
+
+Chain::excited_states (v2, v3, "python") applied H to the state truncated
+to maxm, which keeps E|psi> and cuts the residual (H-E)|psi>, the quantity
+measured: on 12 to 30 sites, Heisenberg and t-V, it read 2e-3 to 4e-2 of
+the variance (2026-12-06). The anchor here is <H^2>-<H>^2 with H^2 as an
+exact MPO, which is accurate far above its roundoff floor, as for these
+states solved at maxm=6 in two sweeps.
+"""
+
+import numpy as np
+import pytest
+
+from dmrgpy import cppext, excited, spinchain
+
+
+def _backend(version):
+    marks = ()
+    if version in (2, 3):
+        marks = pytest.mark.skipif(not cppext.available(version),
+            reason="needs the compiled itensor_version=%d extension" % version)
+    ident = "v%d" % version if version in (2, 3) else str(version)
+    return pytest.param(version, id=ident, marks=marks)
+
+
+N = 12
+
+
+def _chain(version):
+    sc = spinchain.Spin_Chain(["S=1/2"]*N, itensor_version=version)
+    h = sum(sc.Sx[i]*sc.Sx[i+1] + sc.Sy[i]*sc.Sy[i+1] + sc.Sz[i]*sc.Sz[i+1]
+            for i in range(N-1))
+    sc.set_hamiltonian(h)
+    sc.maxm, sc.nsweeps = 6, 2
+    return sc, h
+
+
+def _anchor(sc, h, wf):
+    e = sc.vev(h, wf=wf).real
+    return abs(sc.vev(h*h, wf=wf).real - e*e)
+
+
+def _captured(monkeypatch):
+    seen = []
+    real = excited._warn_unconverged_excited_states
+    def spy(energies, fluctuations, **kwargs):
+        seen.append(list(fluctuations))
+        return real(energies, fluctuations, **kwargs)
+    monkeypatch.setattr(excited, "_warn_unconverged_excited_states", spy)
+    return seen
+
+
+@pytest.mark.filterwarnings("ignore")
+@pytest.mark.parametrize("version", [_backend("python"), _backend(3),
+                                     _backend(2)])
+def test_excited_state_variance_is_the_variance_of_the_state(version,
+                                                             monkeypatch):
+    sc, h = _chain(version)
+    seen = _captured(monkeypatch)
+    es, wfs = sc.get_excited_states(n=2, purify=False)
+    assert len(seen) == 1 and len(seen[0]) == len(wfs) == 2
+    for f, wf in zip(seen[0], wfs):
+        true = _anchor(sc, h, wf)
+        assert true > 1e-5   # far above the roundoff floor of the anchor
+        assert f == pytest.approx(true, rel=1e-6)
+
+
+@pytest.mark.filterwarnings("ignore")
+def test_state_averaged_variance_is_the_variance_of_the_state(monkeypatch):
+    sc, h = _chain("python")
+    seen = _captured(monkeypatch)
+    es, wfs = sc.get_excited_states(n=2, method="state_averaged")
+    assert len(seen) == 1 and len(seen[0]) == 2
+    for f, wf in zip(seen[0], wfs):
+        true = _anchor(sc, h, wf)
+        assert true > 1e-5
+        assert f == pytest.approx(true, rel=1e-6)
