@@ -87,3 +87,25 @@ def test_a_state_still_moving_at_the_end_sweeps_on_until_it_settles(monkeypatch)
     monkeypatch.setattr(pydmrg, "EXCITED_EXTEND_TOL", None)
     _, sweeps, _ = short(2)
     assert sweeps == [2] * len(sweeps)
+
+
+def test_the_kept_mpo_of_overlap_amb_follows_the_operator():
+    # Chain.overlap_aMb keeps the MPO of the last operator for the
+    # rediagonalization of the purified states; a new operator, or the
+    # same one in a sector, must not read the kept one
+    from dmrgpy.pyitensor.mpsalgebra import inner
+    c = _xxz(6)
+    c.gs_energy()
+    s = c._session
+    wf = c.get_gs()
+    h1 = c.hamiltonian.to_terms()
+    h2 = (c.hamiltonian + 0.7*c.Sz[2]*c.Sz[3]).to_terms()
+    for terms in (h1, h1, h2, h1):
+        got = s.overlap_aMb(wf.cpp_handle, terms, wf.cpp_handle)
+        ref = inner(wf.cpp_handle, s._mpo(terms), wf.cpp_handle)
+        assert got == ref
+    assert s.overlap_aMb(wf.cpp_handle, h2, wf.cpp_handle) != pytest.approx(
+        s.overlap_aMb(wf.cpp_handle, h1, wf.cpp_handle), abs=1e-3)
+    # a sector swaps the site set, which is part of the key
+    c.set_conserved_sector(Sz=0)
+    assert s._overlap_mpo_cache[0] is not s.sites
