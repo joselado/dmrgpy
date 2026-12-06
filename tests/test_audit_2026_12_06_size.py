@@ -10,8 +10,8 @@
   the loop doubles its request up to nmax.
 - kpmmaxm was 50 whatever maxm, and nothing warned when the truncation
   of the Chebyshev vectors limited the spectrum (1.3% off at 24 sites,
-  3.5% at 40). It now follows maxm (at least 50) and the accelerated
-  recursion checks its own truncation.
+  3.5% at 40). It now follows maxm and the accelerated recursion checks
+  its own truncation.
 - get_magnetization() raised in a conserved Sz sector, because Sx and Sy
   do not conserve Sz; their expectation values are exact zeros there.
 """
@@ -120,14 +120,14 @@ def test_degeneracy_refuses_the_old_absolute_delta():
 # ------------------------------------------------------------------ KPM
 
 def test_kpmmaxm_follows_maxm():
-    """kpmmaxm=None (the default) is the chain's maxm at the call, at least
-    50; a number fixes it. It was 50 whatever maxm."""
+    """kpmmaxm=None (the default) is the chain's maxm at the call; a number
+    fixes it. It was 50 whatever maxm, and then at least 50."""
     from dmrgpy.kpmdmrg import kpm_bond_dimension
     sc = _spin_chain(4, "python", maxm=128)
     assert sc.kpmmaxm is None
     assert kpm_bond_dimension(sc) == 128
     sc.maxm = 30
-    assert kpm_bond_dimension(sc) == 50
+    assert kpm_bond_dimension(sc) == 30
     sc.kpmmaxm = 20
     assert kpm_bond_dimension(sc) == 20
 

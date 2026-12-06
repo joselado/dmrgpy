@@ -54,6 +54,26 @@ edited. The convention every submode returns is in the module docstring of
   Jackson line peaks about 1.5x higher than a Lorentzian of equal FWHM.
   `get_distribution()`'s own KPM path is deliberately not on the
   calibration (`test_audit_2026_09_24_kpm.py`, `test_audit_2026_09_24b_kpm.py`).
+- **`kpmmaxm` follows `maxm` exactly, and the truncation is checked.**
+  `kpmmaxm=None`, the default, is the chain's `maxm` at the call
+  (`kpmdmrg.kpm_bond_dimension`, read by `kpmdmrg`, `nonhermitian/kpm.py`
+  and `mpsjulialive/dynamics.py`); it was 50 whatever `maxm`, then at least
+  50, and the author dropped the floor on 2026-12-06. The vectors
+  T_n(H)A|GS> carry more entanglement than the ground state, so the
+  accelerated recursion of an autocorrelator on v3 and `"python"` reads
+  each moment twice, as <vi|a_k> and by the doubling formula, and warns
+  naming `kpmmaxm` when the two differ by more than `KPM_DOUBLING_TOL` =
+  1e-3 of mu_0 (`kpm_doubling_gap`). Measured on d22 for <Sz_c Sz_c> at
+  delta=0.1 on XX and Heisenberg chains of 16 to 40 sites, `maxm` 10 to
+  64 on both backends (error = max |S - S_ref| over the peak, S_ref at
+  `kpmmaxm` 256 at 16 sites and XX 24, 128 beyond): every cell above
+  0.5% warned (the smallest warned error 0.51%), every cell without the
+  warning was at most 0.20% off, and the error is 0.6 to 5 times the
+  gap. At the default `maxm=30` (v3) the error is 0.5 to 1.5% at 16
+  sites and 2.5 to 18% at 24 to 40 sites, always warned. Do NOT put a floor back, and
+  do NOT loosen the tolerance to quiet a test. Open: julia_live, v2, the
+  non-Hermitian KPM, a cross correlator and `kpm_energy_truncate` have no
+  such check (`test_audit_2026_12_06_size.py`).
 - **`submode="TD"`/`"TDZ"` return the two-sided transform** written in
   terms of forward runs only, `(F[(A,B)] + conj(F[(B^dagger,A^dagger)]))/2`
   (`timedependent.lehmann_density_from_one_sided`), collapsing to `Re F`

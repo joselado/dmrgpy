@@ -402,10 +402,10 @@ Thresholds (`.claude/rules/thresholds.md`):
 Dynamical correlators and real-time evolution
 (`.claude/rules/dynamics.md`):
 
-- `kpmmaxm` follows maxm (at least 50, `kpmdmrg.kpm_bond_dimension`), and
+- `kpmmaxm` follows maxm exactly (`kpmdmrg.kpm_bond_dimension`), and
   the accelerated recursion warns naming `kpmmaxm` when the doubling
   identity of its moments fails above 1e-3; do NOT loosen it to quiet a
-  test (`test_audit_2026_12_06_size.py`).
+  test, and do NOT put a floor back (`test_audit_2026_12_06_size.py`).
 - KPM broadening is calibrated: every KPM route goes through
   `algebra/kpm.py::polynomials_for_broadening`, so `delta` is the
   broadening it is everywhere else; `get_distribution()` is deliberately

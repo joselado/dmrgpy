@@ -11,11 +11,6 @@ from .algebra import kpm
 from .algebra.kpm import generate_profile
 
 
-# The bond dimension of the Chebyshev vectors when kpmmaxm is None (the
-# default): the chain's maxm at the time of the call, and at least the
-# old fixed default of 50, since the vectors T_n(H)A|GS> carry more
-# entanglement than the ground state.
-KPM_MAXM_FLOOR = 50
 # The truncation check of the accelerated recursion: the largest
 # |<vi|a_k> - mu_k|/mu_0 (kpm_doubling_gap) above which the spectrum warns
 # naming kpmmaxm.
@@ -24,11 +19,15 @@ KPM_DOUBLING_TOL = 1e-3
 
 def kpm_bond_dimension(self):
     """The bond dimension of the KPM Chebyshev vectors: chain.kpmmaxm, or
-    when it is None (the default) the larger of the chain's maxm at the
-    time of the call and KPM_MAXM_FLOOR, so that a script that raises
-    maxm also raises it. Every reader goes through here."""
+    when it is None (the default) the chain's maxm at the time of the
+    call, so that a script that raises maxm also raises it. The vectors
+    T_n(H)A|GS> carry more entanglement than the ground state, so a long
+    chain can need more (2 to 18% off the peak at maxm=30 on 24 to 40
+    sites, .claude/rules/dynamics.md); the doubling check of the
+    accelerated recursion (check_kpm_truncation) warns naming kpmmaxm
+    then. Every reader goes through here."""
     m = self.kpmmaxm
-    return int(max(self.maxm,KPM_MAXM_FLOOR) if m is None else m)
+    return int(self.maxm if m is None else m)
 
 
 def check_kpm_truncation(self,gap):

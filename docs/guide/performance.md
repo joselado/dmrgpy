@@ -73,6 +73,5 @@ non-Hermitian DMRG run but do not get faster. For a script that does one
 calculation and exits, `backend.set_pad_bonds(maxm)` fixes all tensor
 shapes so that each kernel is compiled only once. With padding on, the
 default `backend.set_jit("auto")` also fuses the kernels. For a KPM
-correlator, keep `kpmmaxm` equal to `maxm`, which the default does from
-`maxm=50` up. See `docs/gpu_cpu_performance.md`
+correlator, keep `kpmmaxm` equal to `maxm`, which the default does. See `docs/gpu_cpu_performance.md`
 for the measurements.

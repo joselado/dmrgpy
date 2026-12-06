@@ -120,7 +120,9 @@ The accuracy of every method also depends on
 the ground state itself, so `maxm` and `nsweeps` ([Ground state](ground-state.md)) come first.
 
 - `sc.kpmmaxm` (KPM): the bond dimension of the Chebyshev vectors. The
-  default `None` takes `maxm`, and at least 50. For an autocorrelator
+  default `None` takes `maxm`. The vectors carry more entanglement than
+  the ground state, so a long gapless chain can need a larger value. For
+  an autocorrelator
   $(A,A^\dagger)$ the calculation compares two estimates of each moment,
   which agree when the vectors are not truncated, and warns naming
   `kpmmaxm` when they differ by more than $10^{-3}$ of the total weight.
