@@ -71,8 +71,22 @@ def fit_power_transform(mus):
 #    mus = extrapolate_moments_2(mus,np.sqrt(fac))
 #    return extrapolate_moments_2(mus,np.sqrt(fac))
 
+EXTRAPOLATION_MODES = ("plain","1/n","power")
+
+
+def check_extrapolation_mode(mode):
+    """kpm_extrapolate_mode must be one of EXTRAPOLATION_MODES; an unknown
+    value used to run the whole moment computation and then fail with
+    UnboundLocalError (2026-12-06 hole hunt, left open)."""
+    if mode not in EXTRAPOLATION_MODES:
+        raise ValueError("kpm_extrapolate_mode must be one of %s, got %r"
+                         % (", ".join(repr(m) for m in EXTRAPOLATION_MODES),
+                            mode))
+
+
 def extrapolate_moments(mus0,fac,extrapolation_mode="1/n"):
     """Extrapolate moments"""
+    check_extrapolation_mode(extrapolation_mode)
     if np.max(mus0.imag)>1e-4: raise NotImplementedError("Moment extrapolation is not implemented for complex moments, max imaginary part %g" % np.max(mus0.imag)) # not implemented
     mus = mus0.real
     if extrapolation_mode=="plain":

@@ -132,6 +132,9 @@ def check_kpm_arguments(self,delta=1e-1,**kwargs):
     # "python" rounded it down through int(), so the same value meant two
     # different things, or nothing, depending on the backend
     n_scale = kpm.validate_kpm_n_scale(self.kpm_n_scale)
+    if self.kpm_extrapolate:
+        from .algebra.kpmextrapolate import check_extrapolation_mode
+        check_extrapolation_mode(self.kpm_extrapolate_mode)
     if self.kpm_energy_truncate and self.itensor_version not in (3,"python"):
         # only v3 (native method) and "python" (setter + internal branch)
         # implement Holzner-style energy truncation; on itensor_version=2
