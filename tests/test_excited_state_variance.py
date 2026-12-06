@@ -118,12 +118,14 @@ def _flagged(energies, variances, scale):
     return sorted(int(str(w.message).split()[2]) for w in caught)
 
 
-# var/S^2 of the five states of two solves at maxm=48 and 10 sweeps on v3
-# (2026-12-06): XXZ in a field on 12 sites, where states 2 and 3 mixed two
-# levels and the ground state is exact to roundoff, and Heisenberg on 40
-# sites, where every state is converged.
+# var/S^2 of the states of two solves on v3 (2026-12-06): XXZ in a field on
+# 12 sites at maxm=48 and 10 sweeps, five states, where states 2 and 3 mixed
+# two levels and the ground state is exact to roundoff, and Heisenberg on 40
+# sites at maxm=64 and 12 sweeps, three states, every one converged. The
+# same Heisenberg solve at maxm=48 and 10 sweeps reaches 1.3e-10 S^2, above
+# the bound of excited.EXCITED_VARIANCE_BOUND, and warns.
 MIXED = (31.1, [4.7e-14, 2.3e-14, 1.6e-9, 2.9e-10, 5.9e-14])
-CONVERGED = (117.0, [5.2e-12, 4.6e-11, 1.0e-11, 1.9e-11, 1.3e-10])
+CONVERGED = (117.0, [4.7e-13, 7.8e-13, 1.1e-12])
 
 
 @pytest.mark.parametrize("s", [1e-3, 1.0, 1e3])

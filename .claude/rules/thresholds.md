@@ -8,6 +8,7 @@ paths:
   - "src/dmrgpy/rootndmrg.py"
   - "src/dmrgpy/kpmdmrg.py"
   - "src/dmrgpy/nrgmps.py"
+  - "src/dmrgpy/excited.py"
   - "src/dmrgpy/algebra/**"
   - "src/dmrgpy/pyitensor/mpobuilder.py"
   - "src/dmrgpy/pyitensor/nhdmrg.py"
@@ -23,6 +24,8 @@ paths:
   - "tests/test_audit_2026_09_25b_mpobuilder.py"
   - "tests/test_audit_2026_11_21_mpo_cutoff.py"
   - "tests/test_audit_2026_11_21_nrg.py"
+  - "tests/test_excited_state_variance.py"
+  - "tests/test_excited_variance_bound.py"
 ---
 
 # Thresholds are relative to a scale of the problem
@@ -64,3 +67,32 @@ or edited.
   strings that cancel in pairs, and an operator with m = 1 is built
   exactly as before. Do NOT edit the vendored svdMPO for this
   (`test_audit_2026_09_25_scale.py`, `test_audit_2026_11_21_mpo_cutoff.py`).
+- **The excited-state check has two tests, one warning per state.**
+  A state warns when its exact energy variance is above 100 times the
+  ground state's of the same solve, the reference floored at 1e-12 S^2,
+  S from `groundstate.energy_scale` (`excited.EXCITED_VARIANCE_FACTOR`,
+  `EXCITED_VARIANCE_FLOOR`). That ratio is of order 1 when the bond
+  dimension or the sweeps are too few for every state alike (0.3 to 45
+  at maxm=10 in 4 sweeps), so every state, the ground state included,
+  also warns above `EXCITED_VARIANCE_BOUND` = 1e-10 S^2, naming maxm and
+  nsweeps with their values. Measured on 2026-12-06 on the Heisenberg,
+  t-V and XXZ-in-a-field chains at 12, 24, 40, 60 and 100 sites, v3 and
+  `"python"`, three states per solve: converged solves (maxm=64 in 12
+  sweeps to 60 sites, maxm=128 in 10 sweeps at 60 and 100) sit at 3e-11
+  S^2 and below, and from 24 sites on maxm=20 in 6 sweeps sits at 9e-10
+  S^2 and above, maxm=10 in 4 sweeps at 1e-7 and above. The bound is
+  set by that separation, and it is on var/S^2, not per site: var/S^2
+  separates the two groups by a factor 28, var*L/S^2 by 11. The energy
+  error of a state, in units of S, is about L to 3L times its var/S^2
+  (6 to 11 times at 12 sites, 105 to 300 times at 100), so a state at
+  the bound is off by about 1e-9 of S at 12 sites and 1e-8 to 3e-8
+  at 100. maxm=64 at 100 sites warns (1.3e-10 on the XXZ chain, its
+  ground state 1.8e-9 of S above maxm=128's), and so does the default
+  maxm=30 in 15 sweeps from 24 sites on (up to 1.1e-8 S^2 at 100 sites,
+  energies off by up to 1.5e-6 of S at 100 sites); both are
+  right. A state next to a close level has a large energy error at a
+  small variance, since the error goes as the variance over the gap,
+  and can pass both tests (v3, XXZ, 100 sites, maxm=128: 7.4e-11 S^2,
+  4e-7 of S high). Do NOT go back to an absolute floor, and do NOT raise
+  the bound to quiet the default (`test_excited_state_variance.py`,
+  `test_excited_variance_bound.py`).

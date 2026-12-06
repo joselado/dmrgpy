@@ -390,8 +390,11 @@ Thresholds (`.claude/rules/thresholds.md`):
   inside `Chain::nhdmrg` (`test_audit_2026_09_25_scale.py`,
   `test_audit_2026_09_25b_{cvm,nh,cpp,ednum,mpobuilder}.py`).
 - The excited-state check floors its reference variance at 1e-12 S^2, S
-  from `groundstate.energy_scale`, factor 100; do NOT go back to an
-  absolute floor (`test_excited_state_variance.py`).
+  from `groundstate.energy_scale`, factor 100, and every state, the ground
+  state included, also warns above 1e-10 S^2 naming maxm and nsweeps; do
+  NOT go back to an absolute floor, and do NOT raise the bound to quiet the
+  default maxm=30 (`test_excited_state_variance.py`,
+  `test_excited_variance_bound.py`).
 - A weak term is covered by a cutoff of the MPO build that is one per
   bond; do NOT edit the vendored svdMPO for this
   (`test_audit_2026_11_21_mpo_cutoff.py`).

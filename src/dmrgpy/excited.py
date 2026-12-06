@@ -13,19 +13,47 @@ from . import mps
 # and 1e3, 2026-12-06): states solved to maxm=48 in 10 sweeps sit at up to
 # 29 times the reference, growing with the size, and the v3 penalty states
 # of the XXZ chain that mixed two levels at 78 to 28000 times (the one at
-# 78, 2e-7 of S off in energy, is missed). A solve whose ground state is
-# as loose as its excited states (small maxm) gives ratios of order 1 and
-# is not caught here.
+# 78, 2e-7 of S off in energy, is missed).
+#
+# A solve whose ground state is as loose as its excited states
+# (small maxm, few sweeps) gives ratios of order 1, so every state,
+# the ground state included, also warns when its variance is above
+# EXCITED_VARIANCE_BOUND*S^2. Measured on the same three chains at
+# 12, 24, 40, 60 and 100 sites, v3 and "python", three states per solve
+# (2026-12-06): converged states (maxm=64 in 12 sweeps to 60 sites, maxm=128
+# in 10 sweeps at 60 and 100 on v3) sit at 3e-11 S^2 and below, the short
+# schedules from 24 sites on at 9e-10 S^2 and above for maxm=20 in 6 sweeps,
+# 1e-7 and above for maxm=10 in 4 sweeps, 1.7e-6 and above for maxm=4 in
+# 2. The bound is set by that separation, a factor 28 on var/S^2 and 11
+# on the per-site var*L/S^2. The energy error of a state, in units of S,
+# is about L to 3L times its var/S^2 (6 to 11 times at 12 sites, 105 to
+# 300 times at 100 sites), so a state at the bound is off by about 1e-9 of
+# S at 12 sites and 1e-8 to 3e-8 of S at 100 sites. maxm=64 at 100 sites
+# ("python", XXZ) reaches 1.3e-10 and warns, and its ground state is 1.8e-9
+# of S above that of maxm=128. The default maxm=30 in 15 sweeps is above
+# the bound from 24 sites on (up to 1.1e-8 S^2 at 100 sites, energies off
+# by up to 1.5e-6 of S at 100 sites) and warns. Not caught by
+# either test: the third v3 penalty state of the XXZ chain at 100 sites,
+# maxm=128, at 7.4e-11 S^2 and 74 times the reference, whose energy is
+# 4e-7 of S above the "python" one at maxm=64, 5500 times its var/S^2:
+# the error goes as the variance over the gap to the nearest level, and
+# a close level gives a large error at a small variance.
 EXCITED_VARIANCE_FACTOR = 100.0
 EXCITED_VARIANCE_FLOOR = 1e-12
+EXCITED_VARIANCE_BOUND = 1e-10
 
 
 def _warn_unconverged_excited_states(energies,fluctuations,scale=None,
-        factor=EXCITED_VARIANCE_FACTOR,floor=EXCITED_VARIANCE_FLOOR):
+        factor=EXCITED_VARIANCE_FACTOR,floor=EXCITED_VARIANCE_FLOOR,
+        bound=EXCITED_VARIANCE_BOUND,maxm=None,nsweeps=None):
     """scale is the energy scale S of H (groundstate.energy_scale); the
     reference variance is floored at floor*S^2. Without a scale the floor
     is relative to the largest |E| of the states, the same bound up to a
-    factor of order one.
+    factor of order one. A state also warns, the ground state included,
+    when its variance is above bound*S^2 whatever the ground state's:
+    this catches a solve whose bond dimension or sweeps are too few for
+    every state alike, which the ratio to the ground state cannot see.
+    One warning per state, whichever test fires.
 
     fluctuations[i] is the energy variance <(H-<H>)^2> of the i-th
     returned state, with nothing truncated (_session_variances).
@@ -42,17 +70,28 @@ def _warn_unconverged_excited_states(energies,fluctuations,scale=None,
     automatically."""
     if scale is None:
         scale = max(abs(complex(e)) for e in energies)
-    ref = max(fluctuations[0],floor*float(scale)**2,1e-300)
+    s2 = float(scale)**2
+    ref = max(fluctuations[0],floor*s2,1e-300)
     for i,f in enumerate(fluctuations):
-        if f>factor*ref:
-            warnings.warn(
-                "excited_states: state {} (E={:.6g}) has energy "
-                "fluctuation <H^2>-<H>^2 = {:.3g}, {:.1f}x the reference "
-                "({:.3g}, the ground state's or {:g} of the squared energy "
-                "scale of H if larger) -- this excited state may not have "
-                "converged to a genuine eigenstate; treat its energy "
-                "and wavefunction with caution".format(
-                    i,energies[i],f,f/ref,ref,floor))
+        loose = f>bound*s2 # the schedule is too short for this state
+        mixed = f>factor*ref # far above the ground state of the same solve
+        if not (loose or mixed): continue
+        what = "ground state" if i==0 else "excited state"
+        msg = ("excited_states: state {} (E={:.6g}) has energy fluctuation "
+               "<H^2>-<H>^2 = {:.3g}".format(i,energies[i],f))
+        if loose:
+            msg += (", {:.2g} of the squared energy scale of H, above the "
+                    "bound {:g}: this {} is not converged; raise maxm{} or "
+                    "nsweeps{}".format(f/max(s2,1e-300),bound,what,
+                    "" if maxm is None else " (now {})".format(maxm),
+                    "" if nsweeps is None else " (now {})".format(nsweeps)))
+        if mixed:
+            msg += (", {:.1f}x the reference ({:.3g}, the ground state's or "
+                    "{:g} of the squared energy scale of H if larger) -- this "
+                    "excited state may not have converged to a genuine "
+                    "eigenstate; treat its energy and wavefunction with "
+                    "caution".format(f/ref,ref,floor))
+        warnings.warn(msg)
 
 
 def _scale(self,energies):
@@ -84,7 +123,8 @@ def get_excited_states_dmrg(self,n=2,noise=0.0,scale=10.0):
         fluctuations = [abs(_vev.energy_variance(self,self.hamiltonian,
                 wf=w)) for w in wfs]
         _warn_unconverged_excited_states(energies,fluctuations,
-                scale=_scale(self,energies))
+                scale=_scale(self,energies),
+                maxm=self.maxm,nsweeps=self.nsweeps)
         self.excited_variances = np.abs(np.array(fluctuations))
         return energies,wfs
     wf0 = self.get_gs()
@@ -96,7 +136,8 @@ def get_excited_states_dmrg(self,n=2,noise=0.0,scale=10.0):
     wfs = [mps.MPS(MBO=self,cpp_handle=h).copy() for h in handles]
     fluctuations = _session_variances(self,fluctuations,wfs)
     _warn_unconverged_excited_states(energies,fluctuations,
-            scale=_scale(self,energies))
+            scale=_scale(self,energies),
+            maxm=self.maxm,nsweeps=self.nsweeps)
     # the exact variance of every state, read by degeneracy._level_accuracy
     self.excited_variances = np.abs(np.array(fluctuations))
     return np.array(energies),wfs
@@ -142,7 +183,8 @@ def get_excited_states_sa(self,n=2,nguard=0):
     send_hamiltonian(self) # H on the session, without solving a ground state
     energies,fluctuations,handles = self._session.excited_states_sa(n,nguard)
     _warn_unconverged_excited_states(energies,fluctuations,
-            scale=_scale(self,energies))
+            scale=_scale(self,energies),
+            maxm=self.maxm,nsweeps=self.nsweeps)
     # the variance of every state, read by degeneracy._level_accuracy
     self.excited_variances = np.abs(np.array(fluctuations))
     wfs = [mps.MPS(MBO=self,cpp_handle=h).copy() for h in handles]
