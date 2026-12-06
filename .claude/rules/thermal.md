@@ -76,7 +76,10 @@ first. The file loads when `thermal.py` or a METTS file is read or edited.
   tried together when no single site is free), a move being the sum of
   every piece that changes exactly those sites, so that P Sx P is seen as
   conditional. This refusal is sufficient and not necessary, and it is
-  the one refusal not backed by a symmetry. A move is nonzero relative to
+  the one refusal not backed by a symmetry. A basis connected only
+  through conditional moves is accepted with a RuntimeWarning, since it
+  can mix slowly: an East chain with ("Sz",) kept <Sz_4> = -0.5 at stderr
+  0 over 60 samples for -0.131. A move is nonzero relative to
   the largest coefficient of H, never to the pieces alone, which can
   cancel to rounding ((Sx+iSy)^2 on spin 1/2). The default basis has one
   class per site and never reads H. A product term on a support above

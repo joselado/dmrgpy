@@ -199,7 +199,9 @@ into fragments. A basis whose operators do not mix the states of a
 site, as `("Sz",)` here, is accepted only if every site can flip for
 every state of its neighbours, directly or with the help of sites that
 can. This test is sufficient and not necessary, so it can refuse a
-basis that would work. On a fermion chain it holds for every basis, since $H$
+basis that would work. When a site flips only under a condition on its
+neighbours, METTS runs and warns, since such a chain can mix slowly
+with an error bar that does not show it. On a fermion chain it holds for every basis, since $H$
 conserves the fermion parity and no Hermitian operator of one fermion site
 changes it. So METTS is for spin chains, and a fermion model is sampled as
 a spin chain through the Jordan-Wigner transformation. A boson chain with

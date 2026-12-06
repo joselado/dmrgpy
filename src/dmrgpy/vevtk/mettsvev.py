@@ -599,7 +599,12 @@ def _check_connected(caller, label, classes, split, bosons):
     also makes, or that needs more than _MAX_CONTEXT states, is not used.
     So a refusal here is not backed by a symmetry: the chain may be
     connected through moves the closure does not use, and the default
-    basis, which has one class per site, never comes here."""
+    basis, which has one class per site, never comes here. A basis that
+    is connected only through moves that depend on the class of a site
+    they do not change (the closure with every context read for all its
+    classes fails) is accepted with a RuntimeWarning, since such a chain
+    mixes slowly: an East chain, P_up(i-1) Sx_i with Sx_0 free, kept
+    <Sz_4> = -0.5 at stderr 0 over 60 samples of ("Sz",) for -0.131."""
     ncls = [int(c.max()) + 1 for V, c in classes]
     if all(n == 1 for n in ncls): return
     got = split()
@@ -665,7 +670,7 @@ def _check_connected(caller, label, classes, split, bosons):
         for s, t in E: parent[find(s)] = find(t)
         return len(set(find(x) for x in range(n))) == 1
     from itertools import product
-    def group_free(G): # the classes of the sites G, all connected
+    def group_free(G, strict): # the classes of the sites G, all connected
         G = sorted(G)
         inG = set(G)
         shape = [ncls[k] for k in G]
@@ -675,7 +680,7 @@ def _check_connected(caller, label, classes, split, bosons):
             if not all(j in inG or free[j] for j in D): continue
             ctx, cc, pre, post, Dl = table[D]
             outer = [i for i, s in enumerate(ctx)
-                     if not free[s] and s not in inG]
+                     if (strict or not free[s]) and s not in inG]
             if np.prod([ncls[ctx[i]] for i in outer]) > _MAX_CONTEXT:
                 continue
             inner = [(i, s) for i, s in enumerate(ctx) if s in inG]
@@ -695,20 +700,39 @@ def _check_connected(caller, label, classes, split, bosons):
                 continue
             E |= set.intersection(*groups.values())
         return connected(int(np.prod(shape)), E)
-    changed = True
-    while changed and not all(free):
-        changed = False
-        for k in range(len(ncls)):
-            if not free[k] and group_free([k]):
-                free[k] = changed = True
-        if changed: continue
-        for D in table: # two sites that only move together
-            G = [j for j in D if not free[j]]
-            if len(G) == 2 and group_free(G):
-                for j in G: free[j] = True
-                changed = True
-                break
-    if all(free): return
+    def closure(strict):
+        free[:] = [n == 1 for n in ncls]
+        changed = True
+        while changed and not all(free):
+            changed = False
+            for k in range(len(ncls)):
+                if not free[k] and group_free([k], strict):
+                    free[k] = changed = True
+            if changed: continue
+            for D in table: # two sites that only move together
+                G = [j for j in D if not free[j]]
+                if len(G) == 2 and group_free(G, strict):
+                    for j in G: free[j] = True
+                    changed = True
+                    break
+        return all(free)
+    # strict: no move may depend on the class of a site it does not change
+    slow = [] if closure(True) else [k for k in range(len(ncls))
+                                     if not free[k]]
+    closure(False)
+    if all(free):
+        if slow: # connected, but through conditional moves only
+            import warnings
+            warnings.warn("%s: H moves the collapse states of the sites %s "
+                    "only under a condition on the state of other sites "
+                    "(a kinetic constraint), so "
+                    "the samples can mix slowly between product states, "
+                    "with an error bar that does not show it. A basis "
+                    "operator that does not commute with %s (e.g. "
+                    "basis_ops=(\"Sz\",\"Sx\") on spins) mixes every site "
+                    "in each collapse." % (caller, slow, label),
+                    RuntimeWarning, stacklevel=3)
+        return
     stuck = [k for k in range(len(ncls)) if not free[k]]
     hint = ("A boson site has no Hermitian operator that changes the boson "
             "number, so use mode=\"ED\"." if all(bosons[k] for k in stuck)

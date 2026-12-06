@@ -16,6 +16,8 @@ the METTS collapse basis guard.
    witness (15 to 35 s at 20 spins, 149 s at 100) although a product term
    has exact label changes."""
 import numpy as np
+import warnings
+
 import pytest
 from scipy.sparse.csgraph import connected_components
 
@@ -64,18 +66,23 @@ def test_pxp_with_a_mixing_basis_is_accepted(basis):
 def test_pxp_plus_free_flips_is_accepted():
     """an unconstrained Sx_i next to the constrained one: every site
     flips in every context, so ("Sz",) samples every state"""
-    _check_basis(pxp(extra=0.5), ("Sz",))
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        _check_basis(pxp(extra=0.5), ("Sz",))
 
 
 def test_a_constraint_seeded_by_a_free_site_is_accepted():
     """East-type chain: site 0 flips freely, site i flips only when site
-    i-1 is up. It is connected, through site 0"""
+    i-1 is up. It is connected, through site 0, and accepted with a
+    warning: it mixes slowly, and 60 samples of seed 2 on "python" kept
+    <Sz_4> = -0.5 at stderr 0 for an exact -0.131 at T=0.5"""
     n = 5
     sc = spinchain.Spin_Chain(["S=1/2"]*n, itensor_version="python")
     h = sc.Sx[0] + sum((0.5 + sc.Sz[i-1])*sc.Sx[i] for i in range(1, n))
     h = h + sum(0.3*sc.Sz[i] for i in range(n))
     sc.set_hamiltonian(h)
-    _check_basis(sc, ("Sz",))
+    with pytest.warns(RuntimeWarning, match="mix slowly"):
+        _check_basis(sc, ("Sz",))
 
 
 def _dense(sc, MO):
@@ -229,4 +236,6 @@ def test_two_sites_that_only_move_together_are_accepted():
     t = 2.94*sc.Sx[0]*p[1] + 0.15*p[0]*p[1]*p[1] + 0.73*sc.Sy[0]*p[1]
     sc.set_hamiltonian(t + t.get_dagger())
     assert _components(sc, "Sz") == 1
-    _check_basis(sc, ("Sz",))
+    with warnings.catch_warnings(): # no condition on other sites
+        warnings.simplefilter("error")
+        _check_basis(sc, ("Sz",))
