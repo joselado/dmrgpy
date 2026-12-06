@@ -234,7 +234,11 @@ def applyinverse(self,A,wf,mode=None,**kwargs):
         return wf.applyinverse(A,**kwargs)
 
 
-def summps(self,wf1,wf2,mode=None,**kwargs):
+def summps(self,wf1,wf2,mode=None):
+    """|wf1> + |wf2> on the backend the states live on. No other keyword:
+    the **kwargs this had took maxm=, cutoff= and anything else and
+    dropped it (2026-12-06 hole hunt, left open); the truncation is the
+    chain's maxm and cutoff."""
     mode = wavefunction_mode(wf1,mode=mode)
     if mode=="DMRG": return summps_dmrg(self,wf1,wf2)
     elif mode=="ED": return wf1 + wf2 #self.get_ED_obj().summps(A,wf1,wf2)

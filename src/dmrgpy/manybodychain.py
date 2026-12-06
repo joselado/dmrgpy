@@ -1131,9 +1131,9 @@ class Many_Body_Chain():
   def applyinverse(self,A,wf,**kwargs):
       """Apply an operator"""
       return mpsalgebra.applyinverse(self,A,wf,**kwargs)
-  def summps(self,wf1,wf2,**kwargs):
-      """Apply an operator"""
-      return mpsalgebra.summps(self,wf1,wf2,**kwargs)
+  def summps(self,wf1,wf2,mode=None):
+      """|wf1> + |wf2>, truncated at the chain's maxm and cutoff"""
+      return mpsalgebra.summps(self,wf1,wf2,mode=mode)
   def mps_sum(self,states,coefs=None,tol=None):
       """The sum sum_a coefs[a] |states[a]> kept as a list of pairs and
       never contracted (mpssum.MPSSum): overlaps and matrix elements come
