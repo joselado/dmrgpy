@@ -55,6 +55,28 @@ def _infinity_norm(h):
   return float(np.max(np.asarray(rows))) if h.shape[0]>0 else 0.
 
 
+# Solve a Hermitian matrix with real entries in real arithmetic (see
+# _deflated_lowest_hermitian). A switch only so that the complex route can
+# be measured against it.
+real_arpack = True
+
+
+def _real_matrix(h):
+  """The real part of h as a float64 matrix of the same kind, when the
+  imaginary part of every stored entry is exactly zero, else None. No
+  tolerance: a matrix with any imaginary entry, however small, stays on
+  the complex route."""
+  if issparse(h):
+    if h.dtype.kind!="c": return h.astype(np.float64)
+    if h.format not in ("csr","csc","coo","dia","bsr"): h = h.tocsr()
+    if np.any(h.data.imag): return None
+    return h.real
+  if not isinstance(h,np.ndarray): return None # a LinearOperator
+  if h.dtype.kind!="c": return np.asarray(h,dtype=np.float64)
+  if np.any(h.imag): return None
+  return np.ascontiguousarray(np.asarray(h.real))
+
+
 def _deflated_lowest_hermitian(h,n):
   """Lowest `n` eigenpairs of a Hermitian `h`, DEGENERATE LEVELS INCLUDED.
 
@@ -114,7 +136,7 @@ def _deflated_lowest_hermitian(h,n):
   is first multiplied by the power of two that brings that norm into
   [1,2), and the levels are divided back exactly (vectors are
   scale-free); at a norm of 1 or more nothing is scaled and the code runs
-  byte for byte as it always did. Four constants below are absolute
+  as it always did. Four constants below are absolute
   energies -- the residual acceptance 1e-7*(1+|ev|), the degenerate-
   partner window 1e-8*(1+|emin|), the parking sigma = es[0]+10*(1+|es[0]|)
   and the parked-copy skip at sigma-1 -- and in small units two of them
@@ -131,6 +153,17 @@ def _deflated_lowest_hermitian(h,n):
   scaling the window alone exposed more stalled rounds. The infinity norm
   bounds the spectral radius, so sigma stays above the spectrum. A
   constant offset still inflates |es[0]| and the norm alike, as before.
+
+  A matrix whose stored entries have an imaginary part exactly zero (any
+  Hamiltonian written without Sy-odd or complex terms) is solved in real
+  arithmetic: eigsh on a real symmetric matrix is the Lanczos of dsaupd,
+  where a complex one goes to the general Arnoldi of znaupd, and every
+  round is about 4 times cheaper. A real symmetric matrix has a real
+  orthonormal eigenbasis, so the deflation is the same one. The levels
+  are the same to rounding; a vector is the same ray up to a global
+  phase, and inside a degenerate level it may be another member, which
+  ARPACK already picks arbitrarily. The vectors are returned complex128,
+  as before, and the residual check stays against h itself.
   """
   hinf = _infinity_norm(h)
   if 0.<hinf<1.:
@@ -138,35 +171,41 @@ def _deflated_lowest_hermitian(h,n):
     es,vs = _deflated_lowest_hermitian(np.ldexp(1.,int(k))*h,n)
     return np.ldexp(es,-int(k)),vs
   dim = h.shape[0]
+  hs = _real_matrix(h) if real_arpack else None # None: complex arithmetic
+  real = hs is not None
+  if not real: hs = h # the matrix the rounds work with
+  dt = np.float64 if real else np.complex128
   es,vs = [],[] # levels and (orthonormal) eigenvectors found so far
   sigma = None # where deflated levels get parked; set after the first round
   while len(es)<n:
     m = len(es)
     k = min(n-m,dim-1-m) # no over-request: see _extra_states
     if k<1: break
-    if m==0: A = h # nothing to deflate yet
+    if m==0: A = hs # nothing to deflate yet
     else:
       V = np.array(vs).T # (dim,m)
+      if real: V = np.ascontiguousarray(V.real) # real vectors, see above
       Vh = np.conjugate(V.T)
       def mv(x,V=V,Vh=Vh,sg=sigma):
         x = np.asarray(x).reshape(-1)
         c = Vh@x
-        y = _matvec(h,x-V@c) # h P x
+        y = _matvec(hs,x-V@c) # h P x
         y = y - V@(Vh@y) # P h P x
         return y + sg*(V@c) # ... + sigma |V><V| x
-      A = slg.LinearOperator((dim,dim),matvec=mv,dtype=np.complex128)
+      A = slg.LinearOperator((dim,dim),matvec=mv,dtype=dt)
     e,vec = slg.eigsh(A,k=k,which="SA",maxiter=int(maxiter),tol=tol,
                       ncv=_ncv(k,dim))
     got,emin = 0,None
     for j in np.argsort(e.real):
       if sigma is not None and e[j].real>sigma-1.0: continue # a deflated copy
-      w = vec[:,j].astype(np.complex128)
+      w = vec[:,j].astype(dt)
       if vs: # re-orthogonalize against everything already found
         V = np.array(vs).T
+        if real: V = V.real
         w = w - V@(np.conjugate(V.T)@w)
       nw = np.linalg.norm(w)
       if nw<1e-6: continue # numerically inside the found space already
-      w = w/nw
+      w = (w/nw).astype(np.complex128) # returned complex, as always
       hw = _matvec(h,w)
       ev = np.real(np.conjugate(w)@hw) # Rayleigh quotient
       if np.linalg.norm(hw-ev*w)>1e-7*(1.0+abs(ev)): continue # not converged
