@@ -114,18 +114,50 @@ def hilbert_dimension(self):
     return dim
 
 
+def sector_dimension(self):
+    """The number of basis states of the chain's conserved sector, or None
+    when no sector is set or a site code has no charge table. Counted
+    from the charges of the site types alone, by a dynamic program over
+    the sites that keeps the number of product states per partial charge
+    (the counting version of pyitensor/sector.py's sector_state_plan), so
+    it costs nothing at any size and builds no ED object. The charges and
+    their units are those of set_conserved_sector on every backend (Sz in
+    2*Sz units), and a site that does not carry a quantity adds 0 to it."""
+    sector = dict(getattr(self,"conserved_sector",None) or {})
+    if not sector: return None
+    from .pyitensor.sites.siteset import _site_class
+    names = sorted(sector)
+    target = tuple(int(sector[k]) for k in names)
+    try: types = [_site_class(int(code)) for code in self.sites]
+    except (ValueError,TypeError,KeyError): return None
+    counts = {tuple(0 for _ in names):1}
+    for t in types:
+        own = t.qn_names()
+        local = [tuple(int(t.charges(k)[st]) if k in own else 0
+                       for k in names) for st in range(t.dim)]
+        new = {}
+        for q,c in counts.items():
+            for l in local:
+                p = tuple(a+b for a,b in zip(q,l))
+                new[p] = new.get(p,0)+c
+        counts = new
+    return counts.get(target,0)
+
+
 def space_dimension(self,mode="DMRG"):
     """The most states an excited-state search of this chain can return
     under mode=: the dimension of the ED space (the conserved sector, if
     one is set), which the ED readers refuse to exceed, or on DMRG that of
-    the full Hilbert space (hilbert_dimension, None when unknown). For the
-    callers that grow n until a level closes, which used to rely on the
-    ED readers cutting n to the dimension with no word."""
+    the conserved sector (sector_dimension) when one is set and of the
+    full Hilbert space otherwise (hilbert_dimension, None when unknown).
+    For the callers that grow n until a level closes, which used to rely
+    on the ED readers cutting n to the dimension with no word."""
     from .edtk.edchain import EDchain
     if isinstance(self,EDchain): return self.get_hamiltonian().shape[0]
     if self.get_mode(mode=mode)=="ED":
         return self._ed_reader().get_hamiltonian().shape[0]
-    return hilbert_dimension(self)
+    dim = sector_dimension(self)
+    return hilbert_dimension(self) if dim is None else dim
 
 
 def get_excited(*args,**kwargs):
@@ -155,12 +187,21 @@ def get_excited_states(self,n=2,purify=True,method="penalty",**kwargs):
     # and no clean failure: the non-Hermitian Krylov route in particular
     # spins for minutes printing "state is not normalizable" once it runs
     # out of directions (seen with dcex's own default nex=20 on a 4-site
-    # spin-1/2 chain, dimension 16), rather than saying so.
-    dim = hilbert_dimension(self)
+    # spin-1/2 chain, dimension 16), rather than saying so. In a conserved
+    # sector the space is the sector: the penalty route returned fewer
+    # states than asked with no error (one of n=2 at 4 sites, Sz=4, after
+    # three "not normalizable" prints), as ED refuses since 2026-12-06.
+    sdim = sector_dimension(self)
+    dim = hilbert_dimension(self) if sdim is None else sdim
     if dim is not None and dim>0 and n>dim:
+        if sdim is None:
+            raise ValueError(
+                "get_excited_states: asked for %d states, but this chain's "
+                "Hilbert space has dimension %d"%(n,dim))
         raise ValueError(
-            "get_excited_states: asked for %d states, but this chain's "
-            "Hilbert space has dimension %d"%(n,dim))
+            "get_excited_states: asked for %d states, but the conserved "
+            "sector %s of this chain has dimension %d"
+            %(n,dict(self.conserved_sector),dim))
     # the residuals of the non-Hermitian Arnoldi route belong to its last
     # call only
     self.excited_residuals = None
@@ -254,21 +295,13 @@ def send_session_parameters(self):
         _session_parameters(self)
 
 
-# Full dimensions up to which the dimension of a conserved sector is
-# counted on the ED object: a larger space is not built for a count
-SECTOR_COUNT_MAX = 10000 # the ED object of a boson chain refuses more
-
-
 def search_space_dimension(self):
     """The dimension of the space an Arnoldi search of this chain moves
-    in: that of the conserved sector when one is set and the full space
-    has at most SECTOR_COUNT_MAX states (counted on the ED object),
-    otherwise that of the full Hilbert space, or None when unknown."""
-    dim = hilbert_dimension(self)
-    if dim is None or not getattr(self,"conserved_sector",None): return dim
-    if dim>SECTOR_COUNT_MAX: return dim
-    try: return self.get_ED_obj().sector_dimension()
-    except Exception: return dim # a count is not worth failing the call
+    in: that of the conserved sector when one is set (sector_dimension,
+    counted from the site charges at any size), otherwise that of the
+    full Hilbert space, or None when unknown."""
+    dim = sector_dimension(self)
+    return hilbert_dimension(self) if dim is None else dim
 
 
 def _sector_constraint(self):
@@ -334,10 +367,8 @@ def excited_states_non_hermitian(self,n=3,recursive=False,
       by rounding only, as in ARPACK, since one search starts from one
       vector.
     - ncv defaults to max(40, 2*(n+nextra)+1). ncv and n+nextra are capped
-      by the dimension of the space (search_space_dimension: a conserved
-      sector is counted up to SECTOR_COUNT_MAX states of the full space; a
-      smaller sector of a larger space raises from the random restart of
-      the search, naming ncv); an explicit ncv shrinks nextra to ncv-2-n.
+      by the dimension of the space (search_space_dimension, the conserved
+      sector when one is set); an explicit ncv shrinks nextra to ncv-2-n.
       A space that cannot hold n+2 states (n+2 directions for a deflated
       search) raises ValueError, since ED is the route there. nextra is
       not used with recursive=True.
