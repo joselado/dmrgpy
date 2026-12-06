@@ -142,7 +142,10 @@ class MultiOperator():
         """Sum operation"""
         if a is None: return self.copy() # return the Hamiltonian
         elif type(a)==MultiOperator: # if it is a multioperator
-          out = self.copy() # create a copy
+          # what copy() gives, without its list(self.op), which the line
+          # after it threw away: half the cost of H = H + term
+          out = MultiOperator.__new__(MultiOperator)
+          out.name = self.name
           out.op = self.op + a.op # sum the two operators
           out.i = len(out.op)-1 # increase the index
           # No clean() here: the drop is relative to the largest
