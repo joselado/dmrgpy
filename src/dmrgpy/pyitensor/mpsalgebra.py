@@ -705,6 +705,19 @@ def _sum_densitymatrix_itensor(chains, cutoff=0.0, maxdim=None):
     return out
 
 
+def _norm_on_first_site(chain):
+    """chain itself when it claims center 1, otherwise a copy moved to
+    center 1 by a lossless sweep from site n (from the claimed center, or
+    from n when no center is known). Sites 2..n of the result are
+    right-orthogonal, and the norm and any scalar factor sit on site 1."""
+    if chain.center == 1:
+        return chain
+    out = chain.copy()
+    if out.center is None:
+        out.center = out.length()
+    return out.position(1)
+
+
 def sum_many(chains, cutoff=0.0, maxdim=None, method=None):
     """N-way direct sum of MPS (or MPO) chains: the same exact block-
     diagonal concatenation sum() does for two operands, generalized to K
@@ -754,6 +767,19 @@ def sum_many(chains, cutoff=0.0, maxdim=None, method=None):
     for c in chains[1:]:
         if c.length() != n:
             raise ValueError("sum_many: mismatched chain length {} vs {}".format(n, c.length()))
+    if (cutoff or maxdim is not None) and all(isinstance(c, MPS) for c in chains):
+        # The sweeps below start at site n and end at site 1. An operand
+        # whose norm sits at site n (center n, as the exact sum and apply
+        # return) carries it through the whole sweep, and at site 1 it meets
+        # the norm of an operand whose center is 1. The SVD error is
+        # absolute, eps times the norm of the whole site matrix, so the rows
+        # of the second operand pick up eps ||A|| ||B|| where they should
+        # pick up eps ||B||. When the two cancel, as in [b, a] with
+        # [1/eps, -1/eps] and b = a + eps c, this lost up to 1.1e-4 of c at
+        # eps = 1e-6 (8 sites), depending on the gauge of b. With every
+        # operand's norm on site 1 the rows that the sweep carries are
+        # orthonormal, and the error is about 2e-8.
+        chains = [_norm_on_first_site(c) for c in chains]
 
     new_links = {}
     for k in range(1, n):

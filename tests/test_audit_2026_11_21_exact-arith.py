@@ -362,7 +362,7 @@ def test_nh_levels_combination_resolves_a_cancellation(iv):
     """nhlevels._combine, the Ritz vectors of get_nh_levels: [b, a] with
     [1/eps, -1/eps], b = a + eps c formed exactly, returns c (eps = 1e-6,
     8 sites); the default sums were 4.7e-3 ("python") and 6.2e-4 (v3) off,
-    the exact one 4.4e-9"""
+    the exact one about 2e-8"""
     eps = 1e-6
     np.random.seed(1)
     sp = spinchain.Spin_Chain(["S=1/2"]*N, itensor_version="python")
@@ -389,3 +389,52 @@ def test_nh_levels_combination_resolves_a_cancellation(iv):
     y = nhlevels._combine(chain, snaps, [1./eps, -1./eps])
     vy = dense_state(chain._session, y.cpp_handle)
     assert np.linalg.norm(vy - vc)/np.linalg.norm(vc) < 1e-5
+
+
+@pytest.mark.parametrize("kernel", ["arrays", "itensor"])
+def test_exact_sum_is_accurate_whatever_the_gauge_of_its_inputs(kernel, monkeypatch):
+    """The cancellation above over six seeds and both kernels of the
+    density-matrix apply that forms c. b leaves its exact sum with center
+    n and a has center 1, so the exact sum once carried the 1/eps of b
+    through its sweep to site 1, where it met the 1/eps of a: the error
+    was set by the gauge of b, 1.1e-4 at seed 1 with the array kernel and
+    about 1e-8 elsewhere. Every input now has its norm on site 1 before
+    the sum, and the error is about 2e-8 on every seed."""
+    monkeypatch.setattr(ma, "DENSITYMATRIX_KERNEL", kernel)
+    eps = 1e-6
+    errs = []
+    for seed in range(1, 7):
+        np.random.seed(seed)
+        sp = spinchain.Spin_Chain(["S=1/2"]*N, itensor_version="python")
+        sp.set_hamiltonian(heis(sp))
+        sp.maxm, sp.nsweeps, sp.cutoff = 32, 12, 1e-14
+        sp.gs_energy()
+        a = sp.get_gs()
+        a = a*(1./np.sqrt(abs(a.dot(a))))
+        sp._session.set_sweep_params(sp.maxm, sp.nsweeps, sp.cutoff, sp.noise)
+        c = sp.Sz[0]*a
+        b_h = ma.sum_many([a.cpp_handle, c.cpp_handle*complex(eps)],
+                          cutoff=0.0, maxdim=10**6, method="exact")
+        assert b_h.center == N and a.cpp_handle.center == 1
+        y = nhlevels._combine(sp, [dmps.MPS(MBO=sp, cpp_handle=b_h), a],
+                              [1./eps, -1./eps])
+        vc = dense_state(sp._session, c.cpp_handle)
+        vy = dense_state(sp._session, y.cpp_handle)
+        errs.append(np.linalg.norm(vy - vc)/np.linalg.norm(vc))
+    assert max(errs) < 1e-6, errs
+
+
+def test_exact_sum_leaves_its_inputs_untouched():
+    """The inputs are moved to center 1 on copies: an input with center n
+    keeps its center and its tensors"""
+    np.random.seed(3)
+    sp = spinchain.Spin_Chain(["S=1/2"]*N, itensor_version="python")
+    sp.set_hamiltonian(heis(sp))
+    sp.maxm, sp.nsweeps, sp.cutoff = 32, 6, 1e-14
+    sp.gs_energy()
+    a = sp.get_gs().cpp_handle
+    b = ma.sum_many([a, a*0.5], cutoff=0.0, maxdim=10**6, method="exact")
+    before = [b.A(i) for i in range(1, N+1)]
+    ma.sum_many([b, a*(-1.0)], cutoff=1e-14, maxdim=32, method="exact")
+    assert b.center == N
+    assert all(b.A(i) is t for i, t in zip(range(1, N+1), before))

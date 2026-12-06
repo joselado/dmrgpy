@@ -1172,8 +1172,8 @@ class Chain:
         "exact" the direct sum truncated once. A sum whose coefficients
         cancel between nearly parallel states, as the Ritz vectors of
         nhlevels.py, needs "exact": [b, a] with [1/eps, -1/eps] and
-        b = a + eps c is 0.97 off c at eps = 1e-8 by the default, 5.8e-7
-        by "exact" (8 sites). The exact sum places every operand in
+        b = a + eps c is 0.4 to 1 off c at eps = 1e-8 by the default,
+        1.7e-6 by "exact" (8 sites). The exact sum places every operand in
         one block per site, (sum of bond dimensions)^2 numbers per site,
         so a caller with hundreds of states keeps the default."""
         wfs, coefs = list(wfs), list(coefs)

@@ -30,6 +30,19 @@ def _apply(kernel, K, x, cutoff, maxdim, monkeypatch):
     return ma._apply_densitymatrix(K, x, cutoff=cutoff, maxdim=maxdim)
 
 
+def _right_orthogonal_defect(m):
+    """max over sites 2..n of |A A^dag - 1|, A a site tensor as a matrix
+    from its left link to the rest"""
+    out = 0.0
+    for i in range(2, m.length() + 1):
+        A = m.A(i)
+        left = ma._link_at(m, i, i - 1)
+        rest = [ind for ind in A.inds if ind != left]
+        M = np.asarray(A.transpose_to([left] + rest)).reshape(left.dim, -1)
+        out = max(out, np.abs(M @ M.conj().T - np.eye(left.dim)).max())
+    return out
+
+
 def _sum(kernel, chains, cutoff, maxdim, monkeypatch, **kw):
     monkeypatch.setattr(ma, "SUM_DENSITYMATRIX_KERNEL", kernel)
     return ma._sum_densitymatrix(chains, cutoff=cutoff, maxdim=maxdim, **kw)
@@ -40,12 +53,17 @@ def _sum(kernel, chains, cutoff, maxdim, monkeypatch, **kw):
 def test_apply_kernel_equals_the_itensor_kernel(model, maxdim, monkeypatch):
     """A real Heisenberg MPO and a complex non-Hermitian long-range one on
     a complex random MPS, with and without a cut: the same state, the same
-    site legs, the gauge of center 1."""
+    site legs, the gauge of center 1, with sites 2..n right-orthogonal as
+    in the reference. The Chebyshev step and _chebyshev_norm2 read this
+    gauge, and the exact sum is accurate in a cancellation only when the
+    norm of every input sits where its center says."""
     sites, _ampo, K, x = _case(model, 9, 16)
     new = _apply("arrays", K, x, 0.0, maxdim, monkeypatch)
     old = _apply("itensor", K, x, 0.0, maxdim, monkeypatch)
     assert _rel(_vec(new, sites), _vec(old, sites)) < 1e-12
-    assert new.center == 1
+    assert new.center == old.center == 1
+    assert _right_orthogonal_defect(new) < 1e-12
+    assert _right_orthogonal_defect(old) < 1e-12
     for i in range(1, 10):
         site_new = [ind for ind in new.A(i).inds if ind.hastags("Site")]
         site_old = [ind for ind in old.A(i).inds if ind.hastags("Site")]
