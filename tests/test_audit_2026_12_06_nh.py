@@ -339,6 +339,31 @@ def test_ex_on_ed_takes_the_left_states_by_eigenvalue(make, nex, nlev, j):
     assert np.max(np.abs(y - ref)) < 1e-9 * max(1., np.max(np.abs(ref)))
 
 
+def test_ex_on_an_ill_conditioned_chain():
+    """The left states of the open Hatano-Nelson chain at t_r/t_l = 0.1, 8
+    sites, nex=20 (a clean cut, levels with kappa up to 8.5e4): the
+    measured check of the left states passes and the residues are the
+    dual-basis ones."""
+    ch = _hatano_nelson(8, 0.1, "ED")
+    for j in (0, 1):
+        y = ch.get_dynamical_correlator(submode="EX", name=(ch.C[0], ch.Cdag[j]),
+                                        es=_ES, delta=_DELTA, nex=20)[1]
+        ref = _ex_reference(ch, ch.C[0], ch.Cdag[j], 20)
+        assert np.max(np.abs(y - ref)) < 1e-8 * np.max(np.abs(ref))
+
+
+def test_ex_left_state_cache_follows_the_hamiltonian():
+    """The left states are kept with the cached basis, so a new
+    Hamiltonian on the same chain gives the answer of a fresh chain."""
+    ch = _hatano_nelson(8, 0.3, "ED")
+    call = lambda c: c.get_dynamical_correlator(
+        submode="EX", name=(c.C[0], c.Cdag[1]), es=_ES, delta=_DELTA, nex=12)[1]
+    call(ch)
+    fresh = _hatano_nelson(8, 0.6, "ED")
+    ch.set_hamiltonian(fresh.hamiltonian)
+    assert np.max(np.abs(call(ch) - call(fresh))) < 1e-12
+
+
 @pytest.mark.parametrize("make,nex,size", [(_pt_ed, 31, 10), (_fm_ed, 1, 100)])
 def test_ex_left_states_above_maxsize(make, nex, size, monkeypatch):
     """Above algebra.maxsize the left states come from ARPACK, widened
@@ -452,9 +477,12 @@ def _hatano_nelson(n, tr, version):
     exact similarity, and its ground level has kappa 1.2e6 at 10 sites and
     t_r = 0.05 (the skin effect)."""
     fc = fermionchain.Fermionic_Chain(n)
-    if version is None:
+    if version is None:  # the Hermitian twin, on ED
         t = np.sqrt(tr)
         tr, tl = t, t
+        fc.mode = "ED"
+    elif version == "ED":  # the chain itself, on ED
+        tl = 1.0
         fc.mode = "ED"
     else:
         tl = 1.0

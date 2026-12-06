@@ -292,11 +292,15 @@ def _left_candidates(esex,el,win):
     """The indices of the left values el (eigenvalues of H^dagger) that
     pair_left_right needs for the kept levels esex: every one whose
     conjugate lies inside the window win of a kept level, which holds
-    the left states of every copy of the level, and the nearest one of
-    each kept level in any case."""
+    the left states of every copy of the level, and in any case one
+    distinct left value per kept level, the nearest by an assignment, so
+    that a degenerate level whose copies are split by more than the
+    window (an ill-conditioned level carries an error of eps times its
+    kappa) still has as many left states as right ones."""
+    from scipy.optimize import linear_sum_assignment
     D = np.abs(np.asarray(esex)[:,None]-np.conjugate(np.asarray(el))[None,:])
     near = set(np.flatnonzero(D.min(axis=0)<=win).tolist())
-    near |= set(np.argmin(D,axis=1).tolist())
+    near |= set(int(j) for j in linear_sum_assignment(D)[1])
     return sorted(near)
 
 

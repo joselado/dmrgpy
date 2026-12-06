@@ -333,7 +333,7 @@ def gs_energy_imaginary_time(self, **kwargs):
             print("nhlevels: imaginary-time route failed (%r), using NH-DMRG" % (e,))
         return fnh.gs_energy_nhdmrg(self, **kwargs)
     Hc, Hcd, up, rscale, e_id = fnh.certificate_scales(H)
-    resid = fnh._certificate(Hc, Hcd, up, rscale, e_id, E, psil, psir)
+    resid, b, kappa = fnh._measure(Hc, Hcd, up, rscale, e_id, E, psil, psir)
     if not (resid < tol):
         if self.verbose > 0:
             print("nhlevels: imaginary-time pair at relative residual",
@@ -344,12 +344,11 @@ def gs_energy_imaginary_time(self, **kwargs):
         # pair kept above the tolerance is marked unconverged and warns
         # (store_nh_pair), as NH-DMRG's own is.
         known = ("krylovdim", "restarts", "tol", "ntries")
+        self._nh_last_backward = None  # nhdmrg() sets it for its pair
         E2, psil2, psir2 = fnh.nhdmrg(self, **{k: v for k, v in kwargs.items()
                                                if k in known})
         resid2, tol2 = self._nh_last_residual
         if resid2 < tol:  # NH-DMRG's pair passes the certificate
-            self._nh_last_backward = fnh.backward_error(
-                Hc, Hcd, up, rscale, e_id, E2, psil2, psir2)
             return fnh.store_nh_pair(self, E2, psil2, psir2)
         # Both miss: the pair of smaller backward error is kept, the
         # residual per unit norm of each state (fnh.backward_error). The
@@ -358,10 +357,11 @@ def gs_energy_imaginary_time(self, **kwargs):
         # spectrum over an imaginary-time pair 0.01 to 0.03 from the level
         # (the open Hatano-Nelson chain at t_r/t_l = 0.05, 10 sites, kappa
         # 1.2e6; 2026-12-06 hole hunt, finding nh-3).
-        b1 = fnh.backward_error(Hc, Hcd, up, rscale, e_id, E, psil, psir)
-        b2 = fnh.backward_error(Hc, Hcd, up, rscale, e_id, E2, psil2, psir2)
+        b1 = (b, kappa)
+        b2 = self._nh_last_backward  # nhdmrg()'s, of the pair it returned
+        if b2 is None:
+            b2 = fnh.backward_error(Hc, Hcd, up, rscale, e_id, E2, psil2, psir2)
         if b2[0] <= b1[0]:
-            self._nh_last_backward = b2
             return fnh.store_nh_pair(self, E2, psil2, psir2)
         import warnings
         warnings.warn("the imaginary-time pair, at relative residual %.3g "
@@ -369,9 +369,6 @@ def gs_energy_imaginary_time(self, **kwargs):
                       "NH-DMRG's (%.3g, backward error %.3g); both are above "
                       "tol %g" % (resid, b1[0], b1[1], resid2, b2[0], tol),
                       RuntimeWarning, stacklevel=2)
-        self._nh_last_backward = b1
-    else:
-        self._nh_last_backward = fnh.backward_error(
-            Hc, Hcd, up, rscale, e_id, E, psil, psir)
+    self._nh_last_backward = (b, kappa)
     self._nh_last_residual = (resid, tol)
     return fnh.store_nh_pair(self, E, psil, psir)

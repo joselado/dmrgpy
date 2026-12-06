@@ -89,12 +89,25 @@ def _certificate(Hc,Hcd,up,rscale,e_id,energy,psil,psir):
     docstring): max(||H psir - E psir||, ||H^dagger psil - E* psil||) over
     c + |E - e_id|, formed at the unit scale up (Hc = up*H, Hcd its
     adjoint). Shared with nhlevels.py's imaginary-time route."""
+    return _measure(Hc,Hcd,up,rscale,e_id,energy,psil,psir)[0]
+
+
+def _measure(Hc,Hcd,up,rscale,e_id,energy,psil,psir):
+    """(certificate, backward error, kappa) of a pair from one pair of
+    residual vectors (_certificate, backward_error)."""
     # at unit scale: up*(H psir - E psir), divided by up*(c + |E-e_id|)
     eu = energy*up
     r = Hc*psir - eu*psir
     l = Hcd*psil - eu.conjugate()*psil
-    return max(abs(r.dot(r))**0.5,abs(l.dot(l))**0.5)/(
-            up*(rscale+abs(energy-e_id)))
+    rr,rl = abs(r.dot(r))**0.5,abs(l.dot(l))**0.5
+    den = up*(rscale+abs(energy-e_id))
+    cert = max(rr,rl)/den
+    nr = abs(psir.dot(psir))**0.5
+    nl = abs(psil.dot(psil))**0.5
+    if not (nr>0. and nl>0.): return cert,float("inf"),float("inf")
+    ov = abs(psil.dot(psir))
+    kappa = nl*nr/ov if ov>0. else float("inf")
+    return cert,max(rr/nr,rl/nl)/den,kappa
 
 
 def backward_error(Hc,Hcd,up,rscale,e_id,energy,psil,psir):
@@ -115,17 +128,7 @@ def backward_error(Hc,Hcd,up,rscale,e_id,energy,psil,psir):
     solver, with kappa next to it (the author's pick of 2026-11-30). The
     pass or fail test stays the certificate, which also refuses a left and
     a right state that are eigenvectors and pair badly."""
-    eu = energy*up
-    r = Hc*psir - eu*psir
-    l = Hcd*psil - eu.conjugate()*psil
-    nr = abs(psir.dot(psir))**0.5
-    nl = abs(psil.dot(psil))**0.5
-    den = up*(rscale+abs(energy-e_id))
-    if not (nr>0. and nl>0.): return float("inf"),float("inf")
-    b = max(abs(r.dot(r))**0.5/nr,abs(l.dot(l))**0.5/nl)/den
-    ov = abs(psil.dot(psir))
-    kappa = nl*nr/ov if ov>0. else float("inf")
-    return b,kappa
+    return _measure(Hc,Hcd,up,rscale,e_id,energy,psil,psir)[1:]
 
 
 def certificate_scales(H):
@@ -273,9 +276,9 @@ def nhdmrg(self,H=None,krylovdim=20,restarts=2,tol=1e-4,ntries=5):
                 print("nhdmrg attempt",i,"raised",repr(e),
                       "-- retrying with a fresh random start")
             continue
-        resid = _certificate(Hc,Hcd,up,rscale,e_id,energy,psil,psir)
+        resid,b,kappa = _measure(Hc,Hcd,up,rscale,e_id,energy,psil,psir)
         if best is None or resid<best[0]:
-            best = (resid,energy,psil,psir)
+            best = (resid,energy,psil,psir,(b,kappa))
         if resid<tol: break
         if self.verbose>0:
             print("nhdmrg attempt",i,"did not converge, relative residual",
@@ -295,8 +298,11 @@ def nhdmrg(self,H=None,krylovdim=20,restarts=2,tol=1e-4,ntries=5):
             "biorthogonalizable, raising nsweeps, maxm or krylovdim may "
             "help; otherwise it is not a convergence problem. Last "
             "attempt's error: "+repr(last_error)) from last_error
-    resid,energy,psil,psir = best
+    resid,energy,psil,psir,backward = best
     self._nh_last_residual = (resid,tol) # read by gs_energy_nhdmrg
+    # (backward error, kappa) of the same pair, backward_error(); read by
+    # nhlevels.gs_energy_imaginary_time to choose between two failing pairs
+    self._nh_last_backward = backward
     if resid>=tol:
         # a RuntimeWarning that names the certificate, the author's pick of
         # 2026-12-01 for every uncertified result (it was a print, which a
