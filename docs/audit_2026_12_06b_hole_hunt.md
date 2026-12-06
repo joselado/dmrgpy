@@ -53,7 +53,7 @@ a 420 s limit.
 
 severity **HIGH** &middot; CONFIRMED &middot; lens `sector-start-grading` &middot; id `sector-1` &middot; introduced by: older. p3_excited.py gives the same python numbers on the tree at 6541732e. The start family is unchanged for these sectors by 719a4d3f, since the per-site redraw cannot create a single at even Nf.
 
-**Status**: OPEN
+**Status**: FIXED on `"python"` in `f7f08409` and `993c2e01`, NUMBERS CHANGE; OPEN on v3. The `"python"` sector start draws half of its product states uniformly from the sector, so it reaches every charge H conserves that the sector does not fix: `get_excited(n=3)` of `ysr.kondo_chain(3, J=0.6)` at Nf=4, Sz=0 went from [-1.66255, 1.774427, 2.487214] to [-1.66255, -1.393188, -0.907766], equal to ED, over 3 seeds; an excited sector solve gets 10 starts before it raises. The v3 half (the 5-site fermion Kondo impurity at Nf=4, 1.80 off) is open with the next finding. Pinned by `tests/test_sector_start.py`.
 
 **Where**: src/dmrgpy/pyitensor/chain.py excited_states (about lines 993-1045, the start self._default_mps and the retry of fd516e9c); src/dmrgpy/pyitensor/sector.py sector_mps / sector_state_arrangements; src/dmrgpy/pyitensor/dmrg.py dmrg_excited (no noise)
 
@@ -146,7 +146,7 @@ Other defects the reviewer met:
 
 severity **MEDIUM** &middot; NARROWED &middot; lens `sector-start-grading` &middot; id `sector-2` &middot; introduced by: older. The tree at 6541732e gives the same -2.3474265216 in every draw, and 719a4d3f did not reach this case although the record lists the class as FIXED. The get_charge_gap surface is new in 81e0a759: before it the sector case hung or aborted (the night run of get_charge_gap did not finish in 420 s), and now it returns the silently wrong 1.6293925329 on v3.
 
-**Status**: OPEN
+**Status**: PARTIAL in `f7f08409` and `f05c7a21`. The v3 start now has random coefficients and a seed base new for every session (every v3 session drew the same start). Its product states are still permutations of one plan, so at even Nf on native spinful sites it has no singly occupied site, and the Hubbard chains in a field stay 0.02 to 0.46 above sector ED: a random start by QN blocks fixed all 180 small cases but stopped the uncoupled surrogate dimer in a wrong S^z split in 8 of 10 seeds, so the cases are expected failures (`tests/test_sector_start.py`) and the fix is open.
 
 **Where**: src/dmrgpy/mpscpp3/chain_session.h sector_state_arrangements (about lines 6874-6916) and sector_state_plan; the same shape in src/dmrgpy/pyitensor/sector.py sector_state_arrangements (lines 319-353); src/dmrgpy/gap.py _shifted_sector_gap (new in 81e0a759)
 
@@ -888,7 +888,10 @@ A second hunter (lens `pyitensor-sweep`) found the same defect; its reviewer: Wi
 
 ## Left open, and new leads
 
-Filled in when the fixes of the open findings land.
+- The v3 sector start at even Nf on native spinful sites (finding `sector-2`): open, expected failures in `tests/test_sector_start.py`.
+- The block-sparse sector route of `"python"` stays off by default: it conserves exactly every charge H conserves, and the first local solve that holds such a charge decides its block for good; no start measured that night was right on every case (the Kondo impurity occupation and the S^z split of the uncoupled surrogate dimer pull in opposite directions).
+- `CVMimag`: the height of its grid (40 delta) is an author's pick; the bias certificate warns where it matters.
+- `tests/test_nrgmps.py::test_cut_and_fade_joins_of_tail_and_task` compares two TASK runs at 1e-14 and passes only when they are bit identical; a relative 2e-16 change of the head moves single pole weights by 1e-2.
 
 
 ## The hunters' leads, not reviewed
