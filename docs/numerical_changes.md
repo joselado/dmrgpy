@@ -3387,3 +3387,22 @@ starts from another state and moves by its solver noise.
   changes. The default maxm=30 in 15 sweeps warns from about 24 sites on
   (Heisenberg, t-V, XXZ), where its energies are off by up to 1.5e-6 of S
   at 100 sites.
+- The default `maxm` of a chain is 64 (it was 30), the author's pick of
+  2026-12-06, since the excited-state bound showed the old default
+  unconverged from about 24 sites on. Every default DMRG result moves by
+  its truncation error, and a default solve costs about 2 to 4 times more.
+  `kpmmaxm=None` is now `maxm` exactly, with no floor of 50: at the new
+  default a KPM autocorrelator on 24 to 40 sites is 0.2 to 2.2% off the
+  converged peak and warns above 0.5%; a script that sets `maxm` below 50
+  gets fewer KPM bonds than before (2.5 to 18% off at `maxm=30` on 24 to
+  40 sites, warned on v3 and `"python"`, silent on julia_live, v2, the
+  non-Hermitian KPM, cross correlators and `kpm_energy_truncate`); set
+  `kpmmaxm` to keep the old numbers.
+- `get_gs_manifold(tol=)` is relative, with the window of
+  `get_gs_degeneracy` (default 1e-3, `nmax=32`): on 6 sites with H scaled
+  by 1e-3 it gave 27/12/20 states for the ferromagnet/XX/Ising chain and
+  gives 7/1/2; `get_full_SS_correlator` follows it, and `get_fidelity`
+  keeps `delta` as an energy.
+- Hermitian TDVP steps on `"python"` take the in-place matvec: <Sz> of a
+  Neel quench moves by 8e-15 at 30 sites, a TD spectrum by 3.3e-9 of its
+  peak; 1.05x to 1.10x faster; the Lindbladian is unchanged bit for bit.

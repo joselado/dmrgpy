@@ -10,7 +10,7 @@ its Heisenberg chain.
 Each sweep moves through the chain and updates two sites at a time,
 keeping at most `sc.maxm` Schmidt states on every bond. The settings are:
 
-- `sc.maxm` (default 30): the bond dimension. The one that sets the
+- `sc.maxm` (default 64): the bond dimension. The one that sets the
   accuracy; increase it until the result stops changing.
 - `sc.nsweeps` (default 15): the number of sweeps. A gapped chain
   converges in a few sweeps, a critical or frustrated one needs more.

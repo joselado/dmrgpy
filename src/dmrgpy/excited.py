@@ -30,9 +30,10 @@ from . import mps
 # 300 times at 100 sites), so a state at the bound is off by about 1e-9 of
 # S at 12 sites and 1e-8 to 3e-8 of S at 100 sites. maxm=64 at 100 sites
 # ("python", XXZ) reaches 1.3e-10 and warns, and its ground state is 1.8e-9
-# of S above that of maxm=128. The default maxm=30 in 15 sweeps is above
-# the bound from 24 sites on (up to 1.1e-8 S^2 at 100 sites, energies off
-# by up to 1.5e-6 of S at 100 sites) and warns. Not caught by
+# of S above that of maxm=128. The old default maxm=30 in 15 sweeps was
+# above the bound from 24 sites on (up to 1.1e-8 S^2 at 100 sites,
+# energies off by up to 1.5e-6 of S), so the default is maxm=64 since
+# 2026-12-06 (the author's pick): silent to 60 sites, it warns at 100. Not caught by
 # either test: the third v3 penalty state of the XXZ chain at 100 sites,
 # maxm=128, at 7.4e-11 S^2 and 74 times the reference, whose energy is
 # 4e-7 of S above the "python" one at maxm=64, 5500 times its var/S^2:

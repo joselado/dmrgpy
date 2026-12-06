@@ -23,7 +23,7 @@ def kpm_bond_dimension(self):
     call, so that a script that raises maxm also raises it. The vectors
     T_n(H)A|GS> carry more entanglement than the ground state, so a long
     chain can need more (2 to 18% off the peak at maxm=30 on 24 to 40
-    sites, .claude/rules/dynamics.md); the doubling check of the
+    sites, 0.2 to 2% at the default maxm=64, .claude/rules/dynamics.md); the doubling check of the
     accelerated recursion (check_kpm_truncation) warns naming kpmmaxm
     then. Every reader goes through here."""
     m = self.kpmmaxm

@@ -69,8 +69,10 @@ edited. The convention every submode returns is in the module docstring of
   `kpmmaxm` 256 at 16 sites and XX 24, 128 beyond): every cell above
   0.5% warned (the smallest warned error 0.51%), every cell without the
   warning was at most 0.20% off, and the error is 0.6 to 5 times the
-  gap. At the default `maxm=30` (v3) the error is 0.5 to 1.5% at 16
-  sites and 2.5 to 18% at 24 to 40 sites, always warned. Do NOT put a floor back, and
+  gap. At the old default `maxm=30` (v3) the error was 0.5 to 1.5% at 16
+  sites and 2.5 to 18% at 24 to 40 sites, always warned; at the default
+  `maxm=64` since 2026-12-06 it is 0.2 to 2.2% from 24 to 40 sites,
+  warned above 0.5%. Do NOT put a floor back, and
   do NOT loosen the tolerance to quiet a test. Open: julia_live, v2, the
   non-Hermitian KPM, a cross correlator and `kpm_energy_truncate` have no
   such check (`test_audit_2026_12_06_size.py`).
@@ -113,10 +115,11 @@ edited. The convention every submode returns is in the module docstring of
   The two-site split of a Hermitian sweep takes the thin SVD with no Gram
   attempt (`tdvp.SPLIT_GRAM_HERMITIAN = False`), which moves results by
   rounding; the non-Hermitian sweeps keep the Gram route, so
-  `test_lindblad.py` is untouched. The in-place matvec plan for the
-  Hermitian sweeps only was measured at 1.11x on a TD correlator (30
-  sites, maxm 40, an unpinned run on a loaded host) and is NOT on: it
-  waits for the author's pick (`test_tdvp_reuse.py`).
+  `test_lindblad.py` is untouched. The Hermitian sweeps take the
+  in-place matvec plan (`tdvp.IN_PLACE_HERMITIAN`, the author's pick of
+  2026-12-06): 1.05x to 1.10x, results moved by rounding; the Lindbladian
+  keeps the transposing plan bit for bit (`test_tdvp_reuse.py`,
+  `test_matvec_vector_in_place.py`).
 - **`mode="ED"` real-time routes are `expm_multiply`**, start from the
   cached ground state when called without `wf=`, and
   `evolve_and_measure`/`evolution_ABA` raise on an unknown keyword on DMRG,

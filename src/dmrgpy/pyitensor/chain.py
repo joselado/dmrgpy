@@ -425,7 +425,7 @@ class Chain:
         # promote_to_dense() forces, see there and set_hamiltonian().
         self._promoted_gs = None
 
-        self.maxm = 30
+        self.maxm = 64
         self.nsweeps = 15
         self.cutoff = 1e-12
         self.noise = 1e-1

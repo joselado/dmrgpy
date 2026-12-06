@@ -87,10 +87,10 @@ or edited.
   (6 to 11 times at 12 sites, 105 to 300 times at 100), so a state at
   the bound is off by about 1e-9 of S at 12 sites and 1e-8 to 3e-8
   at 100. maxm=64 at 100 sites warns (1.3e-10 on the XXZ chain, its
-  ground state 1.8e-9 of S above maxm=128's), and so does the default
+  ground state 1.8e-9 of S above maxm=128's), and so did the old default
   maxm=30 in 15 sweeps from 24 sites on (up to 1.1e-8 S^2 at 100 sites,
-  energies off by up to 1.5e-6 of S at 100 sites); both are
-  right. A state next to a close level has a large energy error at a
+  energies off by up to 1.5e-6 of S at 100 sites); both are right, and
+  the author raised the default maxm to 64 on 2026-12-06 for it. A state next to a close level has a large energy error at a
   small variance, since the error goes as the variance over the gap,
   and can pass both tests (v3, XXZ, 100 sites, maxm=128: 7.4e-11 S^2,
   4e-7 of S high). Do NOT go back to an absolute floor, and do NOT raise
