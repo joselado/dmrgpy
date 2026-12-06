@@ -3199,8 +3199,11 @@ starts from another state and moves by its solver noise.
   right-orthonormal gauge. The solve is 7 to 52 times faster. TASK on the
   promoted spin-1 parity state at `cutoff=0` is 1.4e-5 off ED where the
   dense route gave 2e-8, since the block state has none of the
-  zero-weight bond directions of the dense solve; `qndmrg.ENABLED = False`
-  gives the old route.
+  zero-weight bond directions of the dense solve. The route is off by
+  default (`qndmrg.ENABLED = False`) until a start that misses a charge H
+  conserves exactly is handled: on the 4-site Kondo chain of
+  `ysr.kondo_chain` at Sz=0 it returned +1.1492010594 for -2.0054710722.
+  So no default number moves from it.
 - The `"python"` DMRG sweep (Davidson row stores, right environments kept
   between sweeps, a matvec that does not transpose the vector, the thin
   SVD split) moves results by rounding and by solver noise: ground states
