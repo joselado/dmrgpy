@@ -19,14 +19,16 @@ for kind in ["standard", "C2"]: # the model is quadratic, chi from the chain
         timp, e, t = wilsonchain.boson_bath_chain(n, alpha=alpha, s=s, kind=kind)
         chi[kind].append(1/(Omega + timp**2*wilsonchain.chain_green(e, t).real))
 
-# the same on the C2 chain with DMRG, chi = -<x>/eps
+# the same on the C2 chain with DMRG, chi = -<x>/eps. The bath levels go
+# down to Lambda^-N, so DMRG needs many sweeps to reach the slow modes.
+# What is left, about 1e-5, comes from the cutoff of maxnb=8 bosons per site.
 nd = [2, 4, 6]
 chid = []
 for n in nd:
     bc = wilsonchain.oscillator_chain(n, alpha=alpha, s=s, Omega=Omega,
                                       eps=0.05, maxnb=8)
     bc.maxm = 40 # bond dimension
-    bc.nsweeps = 20 # number of DMRG sweeps
+    bc.nsweeps = 80 # number of DMRG sweeps
     chid.append(-bc.vev(bc.x_imp).real/0.05)
 print("Max difference DMRG-exact =", np.max(np.abs(np.array(chid)-exact)))
 assert np.max(np.abs(np.array(chid)-exact)) < 1e-4
