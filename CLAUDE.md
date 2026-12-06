@@ -488,7 +488,7 @@ Finite temperature (`.claude/rules/thermal.md`):
 - The METTS guard labels the states the collapse samples, one class per
   eigenvector (`mettsvev._collapse_classes`), and accepts a basis that does
   not mix them only when a closure over free sites shows every product
-  state connected (`_check_connected`), warning when that needs
+  state connected (`_check_connected`), and refuses it when that needs
   conditional moves; do NOT label classes by distinct eigenvalues only,
   and do NOT read a move piece by piece (`test_audit_2026_12_06c_metts.py`).
 

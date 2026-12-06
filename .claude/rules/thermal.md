@@ -77,10 +77,16 @@ first. The file loads when `thermal.py` or a METTS file is read or edited.
   every piece that changes exactly those sites, so that P Sx P is seen as
   conditional. This refusal is sufficient and not necessary, and it is
   the one refusal not backed by a symmetry. A basis connected only
-  through conditional moves is accepted with a RuntimeWarning, since it
-  can mix slowly: an East chain with ("Sz",) kept <Sz_4> = -0.5 at stderr
-  0 over 60 samples for -0.131. A move is nonzero relative to
-  the largest coefficient of H, never to the pieces alone, which can
+  through conditional moves is refused as well, with its own message
+  ("conditional moves"), since it can mix slowly: an East chain with
+  ("Sz",) kept <Sz_4> = -0.5 at stderr 0 over 60 samples for -0.131. It
+  was accepted with a RuntimeWarning until the author's pick of
+  2026-12-06; do NOT go back to the warning. Every refusal names a
+  basis that mixes the sites: ("Sz","Sx") on spins and ("N","X") on
+  bosons, with the quadrature X = A + Adag that v3, "python",
+  julia_live and ED define on a boson site, with P = i(Adag - A) (v2 is
+  frozen and has neither; `test_boson_quadrature.py`). A move is nonzero
+  relative to the largest coefficient of H, never to the pieces alone, which can
   cancel to rounding ((Sx+iSy)^2 on spin 1/2). The default basis has one
   class per site and never reads H. A product term on a support above
   `_DENSE_SUPPORT` is split sparsely into traceless pieces

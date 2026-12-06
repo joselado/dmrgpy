@@ -7,7 +7,9 @@ the METTS collapse basis guard.
    of the basis. On the PXP-type chain sum_i P_dn(i-1) Sx_i P_dn(i+1)
    + 0.3 sum_i Sz_i, basis_ops=("Sz",) was accepted and gave <H> = -0.305,
    -1.956, -1.903 by seed on "python" (exact -1.6748), each seed frozen in
-   the fragment of its first sample.
+   the fragment of its first sample. A basis connected only through
+   moves that depend on other sites (an East chain) mixes slowly, and is
+   refused as well (the author's pick; it warned before).
 2. On a Z3 or Z4 clock chain the projector names Proj0, Proj1, ... collapse
    onto the number states, so the samples keep sum_k N_k mod Z. The guard
    read them by their distinct eigenvalues and accepted ("Proj0",):
@@ -71,18 +73,30 @@ def test_pxp_plus_free_flips_is_accepted():
         _check_basis(pxp(extra=0.5), ("Sz",))
 
 
-def test_a_constraint_seeded_by_a_free_site_is_accepted():
-    """East-type chain: site 0 flips freely, site i flips only when site
-    i-1 is up. It is connected, through site 0, and accepted with a
-    warning: it mixes slowly, and 60 samples of seed 2 on "python" kept
-    <Sz_4> = -0.5 at stderr 0 for an exact -0.131 at T=0.5"""
-    n = 5
+def east(n=5):
     sc = spinchain.Spin_Chain(["S=1/2"]*n, itensor_version="python")
     h = sc.Sx[0] + sum((0.5 + sc.Sz[i-1])*sc.Sx[i] for i in range(1, n))
     h = h + sum(0.3*sc.Sz[i] for i in range(n))
     sc.set_hamiltonian(h)
-    with pytest.warns(RuntimeWarning, match="mix slowly"):
-        _check_basis(sc, ("Sz",))
+    return sc
+
+
+def test_a_constraint_seeded_by_a_free_site_is_refused():
+    """East-type chain: site 0 flips freely, site i flips only when site
+    i-1 is up. It is connected, through site 0, but it mixes slowly: 60
+    samples of seed 2 on "python" kept <Sz_4> = -0.5 at stderr 0 for an
+    exact -0.131 at T=0.5. It was accepted with a warning, and is refused
+    since the author's pick of 2026-12-06, naming a mixing basis"""
+    with pytest.raises(ValueError, match="conditional moves") as err:
+        _check_basis(east(), ("Sz",))
+    assert 'basis_ops=("Sz","Sx")' in str(err.value)
+    assert 'mode="ED"' in str(err.value)
+
+
+def test_a_constraint_seeded_by_a_free_site_takes_a_mixing_basis():
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        _check_basis(east(), ("Sz", "Sx"))
 
 
 def _dense(sc, MO):

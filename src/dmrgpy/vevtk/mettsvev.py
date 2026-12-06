@@ -612,9 +612,10 @@ def _check_connected(caller, label, classes, split, bosons):
     basis, which has one class per site, never comes here. A basis that
     is connected only through moves that depend on the class of a site
     they do not change (the closure with every context read for all its
-    classes fails) is accepted with a RuntimeWarning, since such a chain
-    mixes slowly: an East chain, P_up(i-1) Sx_i with Sx_0 free, kept
-    <Sz_4> = -0.5 at stderr 0 over 60 samples of ("Sz",) for -0.131."""
+    classes fails) is refused too, with its own message, since such a
+    chain mixes slowly: an East chain, P_up(i-1) Sx_i with Sx_0 free,
+    kept <Sz_4> = -0.5 at stderr 0 over 60 samples of ("Sz",) for -0.131
+    (the author's pick, 2026-12-06; it warned before)."""
     ncls = [int(c.max()) + 1 for V, c in classes]
     if all(n == 1 for n in ncls): return
     got = split()
@@ -730,20 +731,15 @@ def _check_connected(caller, label, classes, split, bosons):
     # strict: no move may depend on the class of a site it does not change
     if closure(True): return # implies the plain closure
     slow = [k for k in range(len(ncls)) if not free[k]]
-    closure(False)
-    if all(free):
-        if slow: # connected, but through conditional moves only
-            import warnings
-            warnings.warn("%s: H moves the collapse states of the sites %s "
-                    "only under a condition on the state of other sites "
-                    "(a kinetic constraint), so "
-                    "the samples can mix slowly between product states, "
-                    "with an error bar that does not show it. A basis "
-                    "operator that does not commute with %s (e.g. "
-                    "basis_ops=(\"Sz\",\"Sx\") on spins) mixes every site "
-                    "in each collapse." % (caller, slow, label),
-                    RuntimeWarning, stacklevel=3)
-        return
+    if closure(False): # connected, but through conditional moves only
+        raise ValueError("%s: H moves the collapse states of the sites %s "
+                "only under a condition on the state of other sites "
+                "(conditional moves, a kinetic constraint), and the basis "
+                "operators do not move them. The product states are "
+                "connected, but the samples can mix slowly between them, "
+                "with an error bar that does not show it. %s"
+                % (caller, slow,
+                   _mixing_hint(all(bosons[k] for k in slow), label)))
     stuck = [k for k in range(len(ncls)) if not free[k]]
     hint = _mixing_hint(all(bosons[k] for k in stuck), label)
     raise ValueError("%s: H moves the collapse states of the sites %s only "
@@ -823,7 +819,9 @@ def _check_basis(MB, basis_ops, caller="metts_vev"):
       constraint fragments them with no symmetry of the form above:
       ("Sz",) on the PXP chain gave <H> = -0.305, -1.956, -1.903 by seed
       for -1.6748 (third hunt). This test is sufficient and not
-      necessary, so this refusal alone is not backed by a symmetry;
+      necessary, so this refusal alone is not backed by a symmetry. A
+      basis connected only through moves that depend on the state of
+      other sites mixes slowly, and is refused as well;
     - on a chain with fermion sites, the fermion parity (-1)^N. Every
       Hermitian one-site operator of a fermion site keeps it, so on a
       chain whose H does not conserve N every basis is frozen in one

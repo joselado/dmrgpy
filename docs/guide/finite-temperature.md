@@ -198,17 +198,22 @@ spin only when both neighbours are down, so the product states split
 into fragments. A basis whose operators do not mix the states of a
 site, as `("Sz",)` here, is accepted only if every site can flip for
 every state of its neighbours, directly or with the help of sites that
-can. This test is sufficient and not necessary, so it can refuse a
-basis that would work. When a site flips only under a condition on its
-neighbours, METTS runs and warns, since such a chain can mix slowly
-with an error bar that does not show it. On a fermion chain it holds for every basis, since $H$
+can, with no condition on them. A site that flips only under a
+condition on its neighbours is refused too. An example is the East
+chain, where $(\tfrac12+S^z_{i-1})S^x_i$ flips spin $i$ only when spin
+$i-1$ is up: the product states are connected, but the samples mix
+slowly, with an error bar that does not show it. This test is
+sufficient and not necessary, so it can refuse a basis that would work.
+The error message names a basis that mixes every site, such as
+`("Sz","Sx")`. On a fermion chain METTS raises for every basis, since $H$
 conserves the fermion parity and no Hermitian operator of one fermion site
 changes it. So METTS is for spin chains, and a fermion model is sampled as
 a spin chain through the Jordan-Wigner transformation. A boson chain with
-a pair term $AA+A^\dagger A^\dagger$ keeps the parity $(-1)^N$, and no
-Hermitian operator of one boson site changes it, so METTS raises there
-for every basis. The default `basis_ops` avoids all of this on a spin
-chain.
+a pair term $AA+A^\dagger A^\dagger$ keeps the parity $(-1)^N$, and `N`
+keeps it on each site, so `basis_ops=("N",)` is refused there. The
+quadrature `X`, $X=A+A^\dagger$, changes the boson number, so
+`basis_ops=("N","X")` mixes the number states on any boson chain. The
+default `basis_ops` avoids all of this on a spin chain.
 
 The same sampling gives real-time thermal correlators
 $C_{AB}(t)=\langle A(t)B\rangle_T$ (arXiv:2405.18484). Each sample
