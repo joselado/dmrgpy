@@ -29,6 +29,9 @@ def _solve(sector):
 @pytest.mark.parametrize("sector", [False, True])
 def test_reused_environments_give_the_same_solve_bit_for_bit(monkeypatch,
                                                              sector):
+    if sector:  # the dense sweep in a sector, not the block route
+        from dmrgpy.pyitensor import qndmrg
+        monkeypatch.setattr(qndmrg, "ENABLED", False)
     built = []
     sweep = dm._dmrg_one_sweep
 

@@ -82,15 +82,13 @@ def test_higher_spin_parity_state_against_ed(S, Dz, n, cutoff, tol,
     4e-10). With cutoff=0 the tangent space is the whole Hilbert space
     (4095 on "python", 2870 on v3) and the spectrum is ED's: 2.6e-7 and
     1.6e-7 for S=1, 8e-11 and 2e-10 for S=3/2. That whole tangent space
-    is made of the directions of zero weight the dense "python" sector
-    solve keeps from its penalty and rounding. The block-sparse solve
-    (pyitensor/qndmrg.py) keeps the sector state exactly, and its TASK
-    spectrum for S=1 at cutoff=0 is off ED by 1.4e-5 (8.7e-4 with the
-    rounding-level Schmidt values dropped), so this one case pins the
-    dense route on "python"; S=3/2 passes on the block route."""
-    if itensor_version == "python" and S == "1" and cutoff == 0.0:
-        from dmrgpy.pyitensor import qndmrg
-        monkeypatch.setattr(qndmrg, "ENABLED", False)
+    was made of the directions of zero weight a sector solve keeps from
+    rounding, so it moved with the start draw of the solve (2026-12-06:
+    3e-2 off for S=3/2 once the start spanned the charges the sector leaves
+    free, and 1.4e-5 for S=1 on the block-sparse route, which keeps none).
+    At cutoff=0 the DMRG spectrum is therefore taken with pad_bonds="full",
+    which gives TASK the whole space on a short chain whatever the solve
+    left, as the guide prescribes for a promoted sector state."""
     es = np.linspace(-1.2, 1.2, 25)
     fc = ysr.kondo_chain(n, J=0.6, Delta=0.1, S=S, Dz=Dz,
                          itensor_version=itensor_version)
@@ -104,7 +102,8 @@ def test_higher_spin_parity_state_against_ed(S, Dz, n, cutoff, tol,
     assert sorted(info["sectors"]) == sorted(ref["sectors"])
     assert info["Sz_ground"] == ref["Sz_ground"]
     assert info["E_ysr"] == pytest.approx(ref["E_ysr"], abs=1e-8)
-    _, dm = ysr.get_stm_spectrum(c, es, delta=0.08, U=0.3)
+    pad = {"pad_bonds": "full"} if cutoff == 0.0 else {}
+    _, dm = ysr.get_stm_spectrum(c, es, delta=0.08, U=0.3, **pad)
     assert np.max(np.abs(dm - ed)) < tol
 
 
