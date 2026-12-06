@@ -14158,14 +14158,22 @@ class Chain
     double
     bandwidth() { return maximum_energy()-minimum_energy(); }
 
+    // The energy variance <(H-E)^2> of psi1, E = <H>, as the operator set
+    // H H - 2E H + E^2: two uncompressed layers of H and nothing applied,
+    // so nothing is truncated, in a sector too. Applying H truncated to
+    // maxm, as before, kept E|psi> and cut the residual (H-E)|psi>, the
+    // quantity measured, and read 2e-3 to 4e-2 of the variance. The floor
+    // is the roundoff of numbers of order E^2.
     double
     energy_fluctuation(MPS psi1, MPO const& H) const
         {
         psi1.normalize();
-        auto psi2 = apply_mpo(H,psi1,{"MaxDim",maxm_,"Cutoff",cutoff_});
-        double de = innerC(psi1,psi2).real();
-        de = innerC(psi2,psi2).real()-de*de;
-        return de;
+        double e = innerC(psi1,H,psi1).real();
+        std::vector<std::pair<Cplx,std::vector<MPO>>> terms;
+        terms.push_back({Cplx(1.0),{H,H}});
+        terms.push_back({Cplx(-2.0*e),{H}});
+        return std::abs(operator_set_matrix_element(terms,Cplx(e*e),
+                                                    psi1,psi1).real());
         }
 
     std::vector<MPS>
