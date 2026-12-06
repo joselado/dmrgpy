@@ -29,7 +29,7 @@ MAX_GRANDFATHERED = 67
 # UNLISTED and of the grandfathered rows. With this pin a new method
 # cannot be put into one of them; it needs a row of its own, after the
 # gate.
-MAX_NAMES_OUTSIDE_THE_GATE = 114
+MAX_NAMES_OUTSIDE_THE_GATE = 113
 
 
 def _cells(line):
