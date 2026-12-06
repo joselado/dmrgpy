@@ -3179,6 +3179,19 @@ class Chain:
                                           maxdim=kpmmaxm, right_orthogonal=(True, False))
         return mps_sum(ap * 2.0, am * (-1.0), cutoff=kpmcutoff, maxdim=kpmmaxm)
 
+    def _chebyshev_norm2(self, a):
+        """<a|a> for a vector of the recursion. Every one of them is an
+        apply output (center 1, right-orthogonal on sites 2..n) or a sum
+        output (center n, left-orthogonal on sites 1..n-1), whose tensors
+        are eigenvectors of a density matrix, so the norm is that of the
+        center tensor to rounding. The energy truncation changes the gauge,
+        so it, KPM_FAST = False or another center takes inner()."""
+        n = a.length()
+        if KPM_FAST and not self.kpm_energy_truncate and a.center in (1, n):
+            arr = a.A(a.center).array
+            return _bk.scalar(_bk.xp().vdot(arr, arr))
+        return inner(a, a)
+
     def _kpm_moments_full(self, m, vi, vj, n, kpmmaxm, kpmcutoff):
         out = []
         v = vi * 1.0
@@ -3212,7 +3225,7 @@ class Chain:
         for _ in range(n // 2):
             ap = self._chebyshev_step(m, a, am, kpmcutoff, kpmmaxm)
             self._maybe_energy_truncate(ap, m)
-            bk = 2.0 * inner(a, a) - mu0
+            bk = 2.0 * self._chebyshev_norm2(a) - mu0
             bk1 = 2.0 * inner(a, ap) - mu1
             out.append(bk)
             out.append(bk1)

@@ -121,6 +121,34 @@ with it. The 2x of the first prototype came from the start draw: it ran
 the aligned solve on the second draw of `sector_mps`, which converges fast
 either way.
 
+## The density-matrix apply and sum run on arrays
+
+Since 2026-12-06 `mpsalgebra._apply_densitymatrix` and
+`_sum_densitymatrix` run on plain arrays in a fixed layout
+(`_apply_densitymatrix_arrays`, `_sum_densitymatrix_arrays`). The ITensor
+kernels stay as the reference (`DENSITYMATRIX_KERNEL` and
+`SUM_DENSITYMATRIX_KERNEL = "itensor"`), and
+`tests/test_pyitensor_densitymatrix_kernels.py` holds the two together to
+1e-12. Three things in there are easy to undo by accident.
+
+- The environment of the apply moves by three matrix products, with K and
+  K^dag folded into one small matrix Q per site. Do NOT go back to
+  contracting K and then K^dag one at a time: each of those small
+  contractions copied the whole chi^2 w^2 d intermediate, 29% of a KPM
+  correlator on 30 sites at kpmmaxm=64.
+- `right_orthogonal=` of the sum skips the self-environment of an input.
+  Only a caller that built that input may pass it, as
+  `Chain._chebyshev_step` does for the apply output (center 1). A wrong
+  flag gives a wrong state, not an error.
+- `Chain._chebyshev_norm2` reads <a|a> of a KPM vector off its center
+  tensor, which holds only for the outputs of the apply and the sum; the
+  energy truncation changes the gauge and takes `inner()`.
+
+The fused Chebyshev step, one density-matrix truncation of 2H|a> - |am>
+in place of the apply and the sum, was prototyped twice and not taken: it
+is 1.15x at 30 sites and kpmmaxm=50, and it moves the spectrum at the
+truncation level, since it is another truncation.
+
 ## The ground state of a sector is block-sparse
 
 Since 2026-12-06 `Chain.gs_energy` in a conserved sector can run the
