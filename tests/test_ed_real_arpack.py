@@ -77,3 +77,7 @@ def test_real_matrix_of_the_dense_and_sparse_kinds():
         assert r is not None and r.dtype == np.float64
         d = r.toarray() if hasattr(r, "toarray") else np.asarray(r)
         assert np.array_equal(d, h.toarray().real)
+        data = r.data if hasattr(r, "toarray") else np.asarray(r)
+        src = m.data if hasattr(m, "toarray") else np.asarray(m)
+        assert not np.shares_memory(data, src) # not a view of the cache
+        assert data.flags.c_contiguous

@@ -70,7 +70,9 @@ def _real_matrix(h):
     if h.dtype.kind!="c": return h.astype(np.float64)
     if h.format not in ("csr","csc","coo","dia","bsr"): h = h.tocsr()
     if np.any(h.data.imag): return None
-    return h.real
+    # an owned copy: h.real shares a strided view of h's data, and an
+    # in-place sort of it would reorder the real parts of h itself
+    return h.real.copy()
   if not isinstance(h,np.ndarray): return None # a LinearOperator
   if h.dtype.kind!="c": return np.asarray(h,dtype=np.float64)
   if np.any(h.imag): return None
