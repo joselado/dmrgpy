@@ -300,7 +300,9 @@ def _shift_gcd(pieces, large, exact, labels):
             m = gcd(m, abs(int(sum(s[0] for s in shifts))))
             for s in shifts:
                 for d in s: m = gcd(m, abs(int(d - s[0])))
-    scale = max([np.linalg.norm(X) for X in pieces.values()] + [0.])
+    # at least 1, the largest coefficient of H, so that pieces that cancel
+    # to rounding are not read as moves
+    scale = max([np.linalg.norm(X) for X in pieces.values()] + [1.])
     for sites, X in pieces.items():
         if m == 1: break
         V, L = np.ones((1, 1)), np.zeros(1, dtype=int)
@@ -466,7 +468,9 @@ def _check_weighted(caller, label, mats, classes, split, bosons,
             for k, p in zip(sites, pairs):
                 for st in p[1:]:
                     L.add(_comb(1, move(k, *st), -1, move(k, *p[0])))
-    scale = max([np.linalg.norm(X) for X in pieces.values()] + [0.])
+    # at least 1, the largest coefficient of H, so that pieces that cancel
+    # to rounding are not read as moves
+    scale = max([np.linalg.norm(X) for X in pieces.values()] + [1.])
     for sites, X in pieces.items():
         if L.full(): return
         V = np.ones((1, 1))
@@ -584,7 +588,9 @@ def _check_connected(caller, label, classes, split, bosons):
     for connected product states, by a closure over free sites: a site is
     free when, for every class of its neighbours that are not free, the
     moves of H that change it, together with free sites only, connect all
-    its classes. A move with the changed sites D is the sum of every piece
+    its classes; when no single site can be freed, two sites that one
+    move changes are tried together, as one site with the pairs of
+    classes. A move with the changed sites D is the sum of every piece
     of H that changes exactly D, read on the union of their supports, so a
     cancellation between pieces (P_dn Sx P_dn = Sx/4 - ...) is seen. A
     site with one class is free, a free site can be set to any class with
@@ -607,7 +613,9 @@ def _check_connected(caller, label, classes, split, bosons):
     def class_of(U, idx): # class of each site of U at the flat indices idx
         sub = np.unravel_index(idx, [dims[k] for k in U])
         return np.stack([classes[k][1][s] for k, s in zip(U, sub)], axis=1)
-    scale = max([np.linalg.norm(X) for X in pieces.values()] + [1e-300])
+    # at least 1, the largest coefficient of H, so that pieces that cancel
+    # to rounding are not read as moves
+    scale = max([np.linalg.norm(X) for X in pieces.values()] + [1.])
     tol = 1e-10*scale
     supports = {} # D -> the supports of the pieces that change exactly D
     for U, X in pieces.items():
@@ -656,28 +664,50 @@ def _check_connected(caller, label, classes, split, bosons):
             return x
         for s, t in E: parent[find(s)] = find(t)
         return len(set(find(x) for x in range(n))) == 1
+    from itertools import product
+    def group_free(G): # the classes of the sites G, all connected
+        G = sorted(G)
+        inG = set(G)
+        shape = [ncls[k] for k in G]
+        if np.prod(shape) > _MAX_CONTEXT: return False
+        E = set()
+        for D in set(D for k in G for D in bysite.get(k, [])):
+            if not all(j in inG or free[j] for j in D): continue
+            ctx, cc, pre, post, Dl = table[D]
+            outer = [i for i, s in enumerate(ctx)
+                     if not free[s] and s not in inG]
+            if np.prod([ncls[ctx[i]] for i in outer]) > _MAX_CONTEXT:
+                continue
+            inner = [(i, s) for i, s in enumerate(ctx) if s in inG]
+            moved = [(Dl.index(s), s) for s in G if s in D]
+            rest = [s for s in G if s not in D and s not in ctx]
+            groups = {}
+            for r, p, q in zip(cc, pre, post):
+                x = {s: int(r[i]) for i, s in inner}
+                y = dict(x)
+                for j, s in moved: x[s], y[s] = int(p[j]), int(q[j])
+                e = groups.setdefault(tuple(r[outer]), set())
+                for combo in product(*[range(ncls[s]) for s in rest]):
+                    for s, v in zip(rest, combo): x[s] = y[s] = v
+                    e.add((int(np.ravel_multi_index([x[s] for s in G], shape)),
+                           int(np.ravel_multi_index([y[s] for s in G], shape))))
+            if len(groups) < int(np.prod([ncls[ctx[i]] for i in outer])):
+                continue
+            E |= set.intersection(*groups.values())
+        return connected(int(np.prod(shape)), E)
     changed = True
     while changed and not all(free):
         changed = False
         for k in range(len(ncls)):
-            if free[k]: continue
-            E = set()
-            for D in bysite.get(k, []):
-                ctx, cc, pre, post, Ds = table[D]
-                if not all(free[j] for j in D if j != k):
-                    continue
-                j = Ds.index(k)
-                nf = [i for i, s in enumerate(ctx) if not free[s]]
-                sizes = [ncls[ctx[i]] for i in nf]
-                if np.prod(sizes) > _MAX_CONTEXT: continue
-                groups = {}
-                for row, p, q in zip(cc, pre[:, j], post[:, j]):
-                    key = tuple(row[nf])
-                    groups.setdefault(key, set()).add((int(p), int(q)))
-                if len(groups) < int(np.prod(sizes)): continue
-                E |= set.intersection(*groups.values())
-            if connected(ncls[k], E):
+            if not free[k] and group_free([k]):
                 free[k] = changed = True
+        if changed: continue
+        for D in table: # two sites that only move together
+            G = [j for j in D if not free[j]]
+            if len(G) == 2 and group_free(G):
+                for j in G: free[j] = True
+                changed = True
+                break
     if all(free): return
     stuck = [k for k in range(len(ncls)) if not free[k]]
     hint = ("A boson site has no Hermitian operator that changes the boson "

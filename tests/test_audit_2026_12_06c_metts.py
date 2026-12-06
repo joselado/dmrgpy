@@ -206,3 +206,27 @@ def test_two_products_on_one_large_support_stay_inexact():
     sc.set_hamiltonian(a + sc.Sz[9])
     groups = mettsvev._local_groups(sc.hamiltonian, types)
     assert mettsvev._split_by_support(groups)[2]
+
+
+def test_a_term_that_cancels_to_rounding_is_not_a_move():
+    """(Sx+iSy)^2 vanishes on spin 1/2, so H below is a constant. Its
+    expanded terms cancel in the pieces to rounding, which the guard read
+    as moves relative to that rounding, and accepted ("Sx",), with every
+    product state its own fragment (found by the fuzz of this fix)"""
+    sc = spinchain.Spin_Chain(["S=1/2", "S=1"], itensor_version="python")
+    pp = [(sc.Sx[k] + 1j*sc.Sy[k])*(sc.Sx[k] + 1j*sc.Sy[k]) for k in (0, 1)]
+    t = 1.59*pp[0]*pp[1] + 0.45*sc.Sz[0]*sc.Sz[0]
+    sc.set_hamiltonian(t + t.get_dagger())
+    with pytest.raises(ValueError):
+        _check_basis(sc, ("Sx",))
+
+
+def test_two_sites_that_only_move_together_are_accepted():
+    """spin 1 pair with moves that change both sites at once, connected
+    with no single free site: the pair step of the closure sees it"""
+    sc = spinchain.Spin_Chain(["S=1", "S=1"], itensor_version="python")
+    p = [sc.Sx[k] + 1j*sc.Sy[k] for k in (0, 1)]
+    t = 2.94*sc.Sx[0]*p[1] + 0.15*p[0]*p[1]*p[1] + 0.73*sc.Sy[0]*p[1]
+    sc.set_hamiltonian(t + t.get_dagger())
+    assert _components(sc, "Sz") == 1
+    _check_basis(sc, ("Sz",))
