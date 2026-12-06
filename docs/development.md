@@ -3266,7 +3266,13 @@ Notable, deliberate implementation details (not bugs to "fix"):
     partial charges (`sector_state_plan`), exact rather than greedy
     because a Hubbard chain at fixed `Nf` *and* `Sz` dead-ends a greedy
     fill; arrangements are then shuffled within each site-type code,
-    which is charge-neutral by construction. The old `default_mps()`
+    which is charge-neutral by construction. Since 2026-12-06 every site
+    of a shuffled arrangement then takes a random local state among those
+    with the same conserved charges (`sector_state_arrangements`), so the
+    start spans the charges the sector leaves free. The shuffle alone
+    kept every summand at one value of them, and a solve where H conserves
+    such a charge could not leave it (-1.42009 for -2.22009 on the 3-site
+    native Hubbard chain at $N_f=3$ in a field, one draw in three). The old `default_mps()`
     comment about DMRG being "stuck at the product energy no matter how
     large a noise term" is about the *all-first-basis-state* start it was
     measured with — that state is the unique state of its own sector, so
@@ -3304,6 +3310,28 @@ Notable, deliberate implementation details (not bugs to "fix"):
   too (§4.3a). `"julia_live"` has its own QN implementation, on a second
   Julia site set (see "The parity surface on `julia_live`" in section
   4.6).
+- **Static profiles and pairs go through one NumPy sweep** (`v3sweep.py`,
+  reached from `correlator.sweep_vevs`, since 2026-12-06). The per-term
+  route builds one AutoMPO per operator and contracts the chain twice per
+  value. Here the site arrays of the state are read once
+  (`mps_site_arrays`, after `promote_mps` in a sector), the right
+  environments are built once and one left walk serves every pair that
+  starts at a site. The conventions are those of `pyitensor/chain.py`'s
+  `sweep_measure`, strings and signs included, and every term is checked
+  against the sector as the per-term route checks it. The one-site
+  matrices come from the pyitensor site types, transposed since their
+  storage is (in, out), and never from a one-term v3 MPO, which was off by
+  order one in the prototype. A site type outside `SERVED_CODES` (the
+  parafermions) and a name the pyitensor site type lacks keep the
+  per-term route. The export behind `mps_site_arrays`/`mpo_site_arrays`
+  (`bindings.cc`'s `tensor_to_array`) reads dense Real or Cplx storage in
+  one strided pass at the offsets `eltC()` computes from the tensor's own
+  IndexSet, so the arrays are the same to the bit; other storage keeps the
+  `eltC()` route. At 100 sites and `maxm=128` the sweep took
+  `get_magnetization()` from 13.6 s to 0.39 s and a row of
+  `get_correlator` from 4.5 s to 0.28 s, at 1e-14 from the per-term route
+  (`tests/test_v3_sweep_vevs.py`); in a later run the strided export
+  took them from 0.37 s to 0.20 s and from 0.28 s to 0.12 s.
 - **Promotion out of a sector** (`Chain::promote_to_dense`/`promote_mps`,
   `Many_Body_Chain.promote_to_dense()`/`promote_mps(wf)`): leaves sector
   mode *keeping* the state computed inside it, which
@@ -3654,6 +3682,42 @@ kept block is refactorized by a thin SVD (`ec2e2eb`), so a padded state kept
 its padding and left the unpadded run by 8.9e-8. It now drops weights below
 `_STRIP_CUTOFF` = 1e-28 (s below about 1e-14 of the largest).
 
+**A real Hamiltonian runs in float64.** Since 2026-12-06 a ground-state
+solve (`Chain.gs_energy`), the excited states, the band-edge bound
+(`_maximum_energy`) and the KPM recursion of a real H from a real state run
+inside `backend.real_arithmetic()`, where `backend.asarray` keeps a real
+array float64 instead of making it complex128. The operator is made real
+by `chain._real_mpo`, which refuses a bond whose real span is smaller than
+its dimension rather than cutting it, so no weak channel is lost, and the
+state is made complex128 again before it leaves the solve, so nothing
+downstream sees a float64 array. A complex H, operator or state keeps the
+complex route, a sector solve stays complex (its start has complex
+coefficients), and `chain.REAL_ARITHMETIC = False` turns the route off.
+Two rules keep it safe: real arithmetic is turned on only where every
+input of the sweep is real, and a store that may receive the values of
+several arrays is allocated by `backend.zeros_for(shape, arrays)`, never
+with the dtype of one of them, since NumPy drops the imaginary part of a
+complex value written into a real array. The gain is about a factor 2 (the
+100-site Heisenberg chain at `maxm=128`, 171 s to 59 s), at the same
+energy to 1e-12 (`tests/test_python_real_arithmetic.py`). The TASK export
+gives a real state the real MPO of H, so its tangent space stays real.
+
+**The ground-state sweep.** Four changes of 2026-12-06 make it 1.3 to 1.6
+times faster, each with a limit that is easy to cross. The Davidson basis
+lives in two row stores of `niter` rows, allocated with `zeros_for` so
+that a real solve stays real. `dmrg()` hands the right environments of its
+backward half-sweep to the next sweep in a dict it owns, never keyed by
+`id()` (a freed tensor's id is reused), and not where H changes between
+sweeps (`dmrg_generalized`). The local solves use the matvec plan in which
+the vector is never transposed (`two_site_heff(..., in_place=True)`); time
+evolution keeps the old plan, since the stiff Lindbladian of
+`test_lindblad.py` cancels to 1e-8 of its terms near the steady state and
+moved by 3e-3 with the new sums. The split is the thin SVD with no Gram
+attempt (`_DMRG_SPLIT_GRAM`); the density-matrix split was 16% faster but
+rotates the kept vectors of small singular value s by about
+eps (s_max/s)^2, and the real-gauge residual of an NRG head went from
+8.8e-12 to 1.7e-10.
+
 **MPO construction (`mpobuilder.py::to_mpo`).** Every operator this
 backend touches — the Hamiltonian, but equally every `vev`/correlator/
 time-evolution vertex — is built here, and it is worth knowing what
@@ -4003,8 +4067,9 @@ basis state, per conserved quantity (`index.py`, from the per-site-type
 in integer $2S^z$). That is all it gains. Real ITensor v3's QN indices also
 sort their basis states into contiguous per-charge blocks and make every
 tensor built on them block-sparse; these only *label* the states they
-already had, so storage stays dense, `Link` indices are never graded, and
-no contraction or SVD in the engine changes at all. `SiteX(site_types,
+already had, so storage stays dense, `Link` indices are not graded
+during the sweeps (the end of a solve labels them, below), and no
+contraction or SVD in the engine changes at all. `SiteX(site_types,
 conserved)` mints the graded set with fresh Index identities (mirroring
 v3, where a QN site set is necessarily a different object), and the
 session keeps its own permanently dense `dense_sites` alongside, so
@@ -4012,7 +4077,7 @@ session keeps its own permanently dense `dense_sites` alongside, so
 position-based, so it still works on a state handed back long after the
 sector that produced it was cleared.
 
-Three consequences of the dense choice:
+The consequences of the dense choice:
 
 - *The term-list normalization is still needed, for a different reason.*
   `sector_terms` transcribes `mo_terms.h`'s `expand_xy_terms` +
@@ -4037,7 +4102,12 @@ Three consequences of the dense choice:
   Q_k-q_k)^2$ instead of $H$, with the penalty MPO built in closed form as
   the standard bond-dimension-3 $(\sum_i B_i)^2$ automaton
   (`charge_penalty_mpo`) rather than by handing $O(N^2)$ two-site terms to
-  `mpobuilder.py`. It is identically zero on the target sector and
+  `mpobuilder.py`. H and the penalty are added as the exact direct sum,
+  at a link dimension of H plus 3, and never compressed: the penalty
+  grows as $\lambda N^2$, and the SVD sweeps of a compressed sum lost H
+  next to it (the 80-site Heisenberg chain at $S^z=0$, `maxm=128`, gave
+  +36.42 for -70.53 until 2026-12-06,
+  `tests/test_audit_2026_11_15_sector.py`). It is identically zero on the target sector and
   `gs_energy` reports $\langle H\rangle$ under the plain Hamiltonian
   regardless, so no reported number changes (in a sector,
   `gs_energy_generalized` likewise reports $\langle H\rangle/\langle
@@ -4089,10 +4159,32 @@ Three consequences of the dense choice:
   the span, as long as it does not truncate.
   `tests/test_sector_graded_bonds.py` pins the property with a measure
   that shares no code with `grading.py`.
+- *The non-Hermitian sweep of a sector holds it by grading, not by the
+  penalty* (since 2026-12-06). `Chain.nhdmrg` and `nhdmrg_generalized`
+  start from a graded state and `nhdmrg._nhdmrg_one_sweep` keeps the pair
+  graded: both local Krylov solves act only on the entries allowed by the
+  charges of the links and sites, and the shared isometry is diagonalized
+  block by block, each new link labelled with its charge
+  (`_block_eigh_truncate`). This is what the QN indices of v3 do. Without
+  it the rounding outside the sector grew in the eigen-solve and the sweep
+  returned the level of another sector, an exact eigenpair that passed the
+  certificate (-2.1714-0.8510j with $\langle N\rangle=3$ for -2.0484 on
+  the 6-site non-reciprocal chain at $N_f=2$). A charge penalty in its
+  place did not converge on a sector level that is a conjugate pair (0 of
+  25 attempts certified at 10 sites, $N_f=4$). The returned pair is
+  checked in the sector, and a failure is a redrawn attempt
+  (`tests/test_audit_2026_12_06_nh.py`).
 - *The start state is a sum of random in-sector product states*
   (`sector_mps`), from the same exact dynamic program over reachable
   partial charges as `chain_session.h`'s `sector_state_plan` (greedy
-  dead-ends on a Hubbard chain at fixed `Nf` *and* `Sz`). A single product
+  dead-ends on a Hubbard chain at fixed `Nf` *and* `Sz`), shuffled as on
+  v3. Since 2026-12-06 each site of a shuffled summand then takes a random
+  local state among those with the same conserved charges, so the start
+  spans the charges the sector leaves free; a sum of permutations of one
+  product state kept every summand at one value of them, and when H
+  conserves such a charge the solve could not leave it (the 3-site native Hubbard chain at
+  $N_f=3$ in a field, -1.42009 for -2.22009 in one v3 draw of three,
+  `tests/test_sector_conservation.py::test_a_sector_that_fixes_only_nf_reaches_every_sz`). A single product
   state would be a poor start for the same reason `default_mps()` avoids
   one: this backend's DMRG has noise only on the first sweep of a fresh
   start (a random part in each Lanczos start, `dmrg.py`'s `_noisy_start`,
@@ -4101,9 +4193,22 @@ Three consequences of the dense choice:
   `Chain._default_mps` means excited states and band edges inherit the
   in-sector start for free.
 
-**The ground state of a sector is block-sparse (`pyitensor/qndmrg.py`).**
-Since 2026-12-06 `Chain.gs_energy` in a sector runs the two-site sweep on
-charge blocks, the counterpart of v3's QN-blocked `dmrg()`. A site tensor
+**A block-sparse ground state of a sector, off by default
+(`pyitensor/qndmrg.py`).** Since 2026-12-06 `Chain.gs_energy` in a sector
+can run the two-site sweep on charge blocks, the counterpart of v3's
+QN-blocked `dmrg()`. The route is off (`qndmrg.ENABLED = False`), so every
+sector ground state still takes the dense route with the penalty above.
+The reason is the start: a solve that keeps every charge of H exactly
+cannot leave a start with no amplitude in a charge that H conserves, and
+on the 4-site Kondo chain of `ysr.kondo_chain` at $S^z=0$ it returned
++1.1492010594 for the sector ground state -2.0054710722, since the start
+had no weight on the singly occupied impurity
+(`tests/test_ysr_parity.py::test_auto_parity_takes_the_sector_route_on_a_mixture`).
+The dense route leaves such a start, since its first-sweep noise and the
+rounding of the dense SVD give a small weight to the other values of that
+charge, which the sweeps then grow. Turning the route on needs a start that
+spans every charge H conserves. What follows describes the route as it
+runs with `ENABLED = True`. A site tensor
 is stored per local basis state, `A[(qa, s)]`, a matrix between the block
 of charge `qa` on its left bond and the block of `qa + q_s` on its right
 bond. The two-site tensor is one matrix per charge of the middle bond, so
@@ -4126,8 +4231,8 @@ $\langle H\rangle$ with its own dense MPO. A real H from a real start runs
 in float64. The route is taken for the two-site method on the NumPy
 backend; CBE, padded bonds, a device backend, an operator with a channel of
 no definite charge and a start that cannot be graded fall back to the dense
-route without a warning, and `qndmrg.ENABLED = False` sends every sector
-ground state there. Excited states, the generalized solve, the band edges
+route without a warning, and `qndmrg.ENABLED = False` (the default)
+sends every sector ground state there. Excited states, the generalized solve, the band edges
 and the non-Hermitian solves of a sector are still dense with the penalty.
 On one core with 10 sweeps, Heisenberg at $S^z=0$: 1.6 s at 40 sites and
 `maxm=100` (dense 17.6 s, v3 2.7 s), 3.5 s at 60 sites and `maxm=200`
@@ -9566,6 +9671,7 @@ flow) and the tables of the thermal kernel stay on the host.
 | `src/dmrgpy/gaussianbasis.py`, `gaussianmpstk/basis.py` | The Gaussian basis of an impurity model (`get_gaussian_basis`, arXiv:2212.09798): the unitary V of the Fishman-White circuit of a reference correlation matrix, run per run of rotated modes from its far end toward the fixed modes (a run between two fixed modes raises), with the gates on the fixed modes dropped, so V is the identity there; each spin on its own when the reference does not mix them. `GaussianBasis.rotate` rewrites a MultiOperator term by term, collecting the terms that share their other factors into a vector or matrix rotated in one product, and refuses a term with more than two C/Cdag on rotated modes or another name there. Backend-agnostic: the result is an ordinary MultiOperator. `Fermionic_Chain.set_gaussian_basis(basis, H)` sets the rotated H and keeps `fc.gaussian_basis` and `fc.site_hamiltonian`; `Many_Body_Chain.set_hamiltonian` sets both to None, so a basis never outlives its Hamiltonian, and `get_kondo_screening` rotates the bath `Sz` only when the chain keeps one. `GaussianBasis.natural_basis` measures `<f_r^dag f_s>` on the chain, takes it back to the original modes (V^dagger Lambda' V) and builds a new basis of the original modes, with the spin-mixing block of the measured matrix dropped when the parent keeps the spins apart (a DMRG state carries 1e-8 to 2e-4 of it, above the 1e-12 at which `_rotation` would mix the spins). `wilsonchain.anderson_chain(basis="gaussian")` builds its reference from the levels below the Fermi level (occupation 1/2 at zero), per spin |
 | `src/dmrgpy/gaussianmps.py`, `gaussianmpstk/` | Gaussian states as MPS (`get_gaussian_state`, Slater determinants and BdG ground states): the Fishman-White circuit of Givens and Bogoliubov rotations from the (generalized) correlation matrix (arXiv:1504.07701, after ITensorGaussianMPS.jl), applied as two-site gates on the site arrays, which go in and out of v3, `"python"` and `julia_live` through the bridge of `mpsalgebratk/hadamard.py`; ED builds a Slater determinant directly and a BdG state as the ground state of its parent Hamiltonian |
 | `src/dmrgpy/statefile.py` | States on disk (`wf.save`, `Many_Body_Chain.save_state`/`load_state`): one `.npz` file per state, with a JSON header (format version, kind, site list, sector, writing backend) and either the site arrays of the MPS, as `mps_site_arrays` exports them with no change of gauge or norm, or the ED vector. It goes in and out through the array bridge of `mpsalgebratk/hadamard.py`, so a file written on v3, `"python"` or `julia_live` loads on any of the three; the three importers build dense links only, so an MPS loads on a chain with no sector, and a sector state is stored as its dense form. v2 has no array bridge and raises. Written through a temporary file and `os.replace`, read with `allow_pickle=False` |
+| `src/dmrgpy/v3sweep.py` | static profiles and two-point values on `itensor_version=3` by one NumPy sweep over the site arrays of the state (4.4) |
 | `src/dmrgpy/kpmdmrg.py` | Kernel Polynomial Method dynamical correlators |
 | `src/dmrgpy/nonhermitian/kpm.py` | non-Hermitian KPM dynamical correlator (NHKPM.jl port, ED + itensor_version=3) |
 | `src/dmrgpy/tdz.py` | complex-time-evolution dynamical correlator ("TDZ", arXiv:2311.10909) |
