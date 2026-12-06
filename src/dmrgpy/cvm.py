@@ -727,7 +727,7 @@ def dynamical_correlator_analytic_continuation(self,name=None,
     CONTINUATION_SPREAD. The returned curve is the one of the main grid.
     info=True returns a dict as a third element: "spread", "bias",
     "solves_per_point" (per point of the main grid), "solves" (all of
-    them), "route", and per input point, main grid first, "z", "change"
+    them), "route", and per input point, main grids first, "z", "change"
     and "estimated_error" of the sweeps (None on applyinverse).
     """
     from . import timedependent
@@ -749,20 +749,22 @@ def dynamical_correlator_analytic_continuation(self,name=None,
         if not np.any(vals): return np.zeros(len(w),dtype=complex)
         p = pade.fit(zs,vals)
         return np.array([p(x) for x in w])
-    def continuation(X,Y):
-        """the Pade continuation of P_XY at w: from the main grid, from
-        the main grid with each point left out, and from both grids"""
-        vals = _continuation_inputs(self,X,Y,wf,e0+xz,rep)
-        vc = _continuation_inputs(self,X,Y,wf,e0+xc,rep)
+    def continuation(vals,vc):
+        """the Pade continuation at w: from the main grid, from the main
+        grid with each point left out, and from both grids"""
         loo = []
         for k in range(len(xz)):
             m = np.ones(len(xz),dtype=bool); m[k] = False
             loo.append(at_w(xz[m],vals[m]))
         both = at_w(xall,np.concatenate([vals,vc]))
         return at_w(xz,vals),loo,both
+    # every main grid is solved before any second grid, so the inputs of
+    # the returned curve are those of a call without the check
+    inputs = lambda X,Y,x: _continuation_inputs(self,X,Y,wf,e0+x,rep)
     A,B = pair[0],pair[1]
     if timedependent._pair_is_self_adjoint(pair):
-        p,loo,pb = continuation(A,B)
+        vals = inputs(A,B,xz)
+        p,loo,pb = continuation(vals,inputs(A,B,xc))
         density = lambda q: -q.imag/np.pi + 0.0j
         out = density(p)
         others = [density(q) for q in loo]
@@ -770,8 +772,9 @@ def dynamical_correlator_analytic_continuation(self,name=None,
         nsolve = 1
     else: # (F[(A,B)] + conj(F[(B^dagger,A^dagger)]))/2, F = i P/pi
         Bd,Ad = timedependent._adjoint_pair(pair)
-        p1,loo1,pb1 = continuation(A,B)
-        p2,loo2,pb2 = continuation(Bd,Ad)
+        v1,v2 = inputs(A,B,xz),inputs(Bd,Ad,xz)
+        p1,loo1,pb1 = continuation(v1,inputs(A,B,xc))
+        p2,loo2,pb2 = continuation(v2,inputs(Bd,Ad,xc))
         density = lambda q1,q2: 0.5j*(q1-np.conj(q2))/np.pi
         out = density(p1,p2)
         others = [density(q,p2) for q in loo1]+[density(p1,q) for q in loo2]

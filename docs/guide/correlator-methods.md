@@ -61,14 +61,14 @@ defined in [Dynamical correlators](dynamical-correlators.md#the-quantity).
   amplifies the error of these 20 values by many orders of magnitude, so
   they are solved to a relative accuracy of $10^{-10}$. Even so the
   result changes from run to run. On a 6-site Heisenberg chain with
-  $\delta=0.05$ the curve is usually 2 to 7% of the peak away from the
+  $\delta=0.05$ the curve is 0.4 to 9% of the peak away from the
   exact one, with the right weight, peak positions and peak heights. Far
   from the axis the 20 points miss the sharp features, so the curve is
   biased even with exact inputs: on an 8-site Heisenberg chain with
   $\delta=0.1$ it is 16% of the peak off with exact inputs, and 20 to 30%
   with the solved ones. Each call checks itself in
   two ways. It continues a second time, through the 20 points and 20 more
-  at $20\delta$ above the axis, which doubles the cost, and it measures how
+  at $20\delta$ above the axis, which doubles the number of solves, and it measures how
   much the curve moves when one of the 20 points is left out of the fit.
   It warns when either is above 10% of the peak, and `info=True` returns
   both. Use `"CVM_explicit"` where it warns.
