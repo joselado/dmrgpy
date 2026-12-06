@@ -43,11 +43,13 @@ def _levels(build, seed, n=3):
     return es, list(c._session.excited_sweeps), c
 
 
+@pytest.mark.parametrize("seed", [1, 2, 3])
 @pytest.mark.parametrize("build", [_xxz, _tv])
-def test_the_stop_keeps_the_levels_and_saves_sweeps(build, monkeypatch):
-    new, sweeps, c = _levels(build, 3)
+def test_the_stop_keeps_the_levels_and_saves_sweeps(build, seed, monkeypatch):
+    # old and new from the same seed, over several seeds
+    new, sweeps, c = _levels(build, seed)
     monkeypatch.setattr(pydmrg, "EXCITED_STOP_TOL", None)
-    old, sweeps_old, _ = _levels(build, 3)
+    old, sweeps_old, _ = _levels(build, seed)
     assert sweeps_old == [15] * len(sweeps_old)
     assert max(sweeps) < 15
     assert new == pytest.approx(old, abs=1e-9)
@@ -106,6 +108,12 @@ def test_the_kept_mpo_of_overlap_amb_follows_the_operator():
         assert got == ref
     assert s.overlap_aMb(wf.cpp_handle, h2, wf.cpp_handle) != pytest.approx(
         s.overlap_aMb(wf.cpp_handle, h1, wf.cpp_handle), abs=1e-3)
-    # a sector swaps the site set, which is part of the key
+    # another array mode, and a sector, which swaps the site set, are
+    # part of the key
+    from dmrgpy.pyitensor import backend as bk
+    with bk.real_arithmetic():
+        s.overlap_aMb(wf.cpp_handle, h1, wf.cpp_handle)
+    assert s._overlap_mpo_cache[3] != (bk.backend_name(), bk.real_ok(),
+                                       bk.pad_bonds())
     c.set_conserved_sector(Sz=0)
     assert s._overlap_mpo_cache[0] is not s.sites

@@ -1121,15 +1121,17 @@ class Chain:
         # (algebra/krylov.py's rediagonalize) ask for <i|H|j> of every
         # pair of states with the same H, and building the MPO was two
         # thirds of each call (20-site Heisenberg chain). The key is
-        # everything _mpo reads; the same terms give the same MPO.
+        # everything _mpo reads, the array backend and its real and padding
+        # modes included; the same terms give the same MPO.
+        mode = (_bk.backend_name(), _bk.real_ok(), _bk.pad_bonds())
         c = getattr(self, "_overlap_mpo_cache", None)
         if (c is not None and c[0] is self.sites and c[1] == self.sector
-                and c[2] == self.mpomaxm and c[3] == terms):
-            A = c[4]
+                and c[2] == self.mpomaxm and c[3] == mode and c[4] == terms):
+            A = c[5]
         else:
             A = self._mpo(terms)
             self._overlap_mpo_cache = (self.sites, list(self.sector),
-                                       self.mpomaxm, list(terms), A)
+                                       self.mpomaxm, mode, list(terms), A)
         return inner(wf1, A, wf2)
 
     def sum_mps(self, wf1, wf2):
