@@ -69,42 +69,29 @@ def _session_variances(self,fluctuations,wfs):
     """The energy variance of each state the session returned. v2's and
     v3's Chain::energy_fluctuation applies H to the state truncated to
     maxm, which keeps E|psi> and cuts the residual (H-E)|psi>, the quantity
-    measured, so it read 2e-3 to 4e-2 of the variance (2026-12-06); those
-    are replaced by vev.energy_variance, the route of
-    gs_energy_fluctuation(). "python" computes it exactly in the session."""
+    measured, so it read 2e-3 to 4e-2 of the variance (2026-12-06).
+    "python" computes it exactly in the session. On v3 it is
+    <H H> - 2E<H> + E^2 by the operator set of the session's own H, two
+    uncompressed layers and nothing applied, so nothing is truncated and an
+    H set as an MPO is covered; its floor is the roundoff of numbers of
+    order E^2 (3e-11 at E = -81), and it costs about a tenth of
+    vev.energy_variance (0.3 s against 4 s per state, 100 sites at
+    maxm=64). v2 has no operator set and takes vev.energy_variance, the
+    route of gs_energy_fluctuation()."""
     if self.itensor_version not in (2,3): return list(fluctuations)
-    from . import vev as _vev
-    from .multioperatortk.staticoperator import StaticOperator
-    h = self.hamiltonian
-    if not isinstance(h,StaticOperator):
-        return [abs(_vev.energy_variance(self,h,wf=w)) for w in wfs]
-    return [_mpo_variance(self,h,w) for w in wfs]
-
-
-def _mpo_variance(self,h,wf):
-    """||(H-E)|wf>||^2 of the normalized wf for an H set as an MPO
-    (StaticOperator, v3), which vev.energy_variance does not take: H|wf>
-    and the sum with -E|wf> by the session with the maxm cap lifted and
-    the cutoff at 0, since a cutoff acts relative to ||H wf||, about |E|,
-    far above the residual, as residual_norm_untruncated does on v2."""
-    from . import vev as _vev
     from .groundstate import unit_copy
-    from .mpsalgebra import summps_dmrg
-    w = unit_copy(wf)
-    old, oldcut = self.maxm, self.cutoff
-    self.maxm, self.cutoff = _vev._UNCAPPED, 0.
-    try:
-        self._session.set_sweep_params(self.maxm,self.nsweeps,self.cutoff,
-                self.noise)
-        hw = h*w
-        e = w.dot(hw).real
-        r = summps_dmrg(self,hw,w*(-e))
-        out = abs(r.dot(r))
-    finally:
-        self.maxm, self.cutoff = old, oldcut
-        self._session.set_sweep_params(self.maxm,self.nsweeps,self.cutoff,
-                self.noise)
-    return float(out)
+    opset = getattr(self._session,"operator_set_matrix_element",None)
+    if opset is None:
+        from . import vev as _vev
+        return [abs(_vev.energy_variance(self,self.hamiltonian,wf=w))
+                for w in wfs]
+    H = self._session.hamiltonian_mpo()
+    out = []
+    for w in wfs:
+        p = unit_copy(w).cpp_handle
+        e = opset([(1.0,[H])],0.0,p,p).real
+        out.append(abs(opset([(1.0,[H,H]),(-2.0*e,[H])],e*e,p,p).real))
+    return out
 
 
 def get_excited_states_sa(self,n=2,nguard=0):

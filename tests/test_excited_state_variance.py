@@ -93,3 +93,17 @@ def test_variance_with_a_hamiltonian_set_as_an_mpo(monkeypatch):
         true = _anchor(sc, h, wf)
         assert true > 1e-5
         assert f == pytest.approx(true, rel=1e-6)
+
+
+@pytest.mark.filterwarnings("ignore")
+@pytest.mark.parametrize("version", [_backend("python"), _backend(3)])
+def test_variance_in_a_conserved_sector(version, monkeypatch):
+    sc, h = _chain(version)
+    sc.set_conserved_sector(Sz=0)
+    seen = _captured(monkeypatch)
+    es, wfs = sc.get_excited_states(n=2, purify=False)
+    assert len(seen) == 1 and len(seen[0]) == 2
+    for f, wf in zip(seen[0], wfs):
+        true = _anchor(sc, h, wf)
+        assert true > 1e-5
+        assert f == pytest.approx(true, rel=1e-6)
