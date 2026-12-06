@@ -210,7 +210,11 @@ def overlap_aMb_dmrg_MO(self,wf1,A,wf2):
     return self._session.overlap_aMb(wf1.cpp_handle,A.to_terms(),wf2.cpp_handle)
 
 
-def applyoperator(self,A,wf,mode=None,**kwargs):
+def applyoperator(self,A,wf,mode=None):
+    """A|wf> on the backend the state lives on. No other keyword: the
+    **kwargs this had took maxm=, cutoff= and anything else and dropped
+    it (2026-12-06 hole hunt, left open); the truncation is the chain's
+    maxm and cutoff."""
     mode = wavefunction_mode(wf,mode=mode)
     if mode=="DMRG": return applyoperator_dmrg(self,A,wf)
     elif mode=="ED":

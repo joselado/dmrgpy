@@ -1010,7 +1010,13 @@ class Many_Body_Chain():
       return degeneracy.gs_degeneracy(self,**kwargs)
   def vev(self,MO,mode="DMRG",**kwargs):
       """Compute the vacuum expectation value <GS|MO|GS> of an operator,
-      dispatching between DMRG and ED"""
+      dispatching between DMRG and ED. An explicit ED state wf= is read
+      by the ED reader whatever the chain's mode, as the MPS algebra
+      takes the backend from the state (mpsalgebra.wavefunction_mode); it
+      used to reach the DMRG reader and raise AttributeError (2026-12-06
+      hole hunt, left open)."""
+      from .edtk.edchain import State
+      if isinstance(kwargs.get("wf",None),State): mode = "ED"
       mode = self.get_mode(mode=mode) # overwrite mode
       if mode=="DMRG":
           if self.itensor_version in (2,3,"python"): # C++ or pure-Python version
@@ -1119,9 +1125,9 @@ class Many_Body_Chain():
   def exponential(self,h,wf,**kwargs):
       """Compute the overlap"""
       return mpsalgebra.exponential(self,h,wf,**kwargs)
-  def applyoperator(self,A,wf,**kwargs):
+  def applyoperator(self,A,wf,mode=None):
       """Apply an operator"""
-      return mpsalgebra.applyoperator(self,A,wf,**kwargs)
+      return mpsalgebra.applyoperator(self,A,wf,mode=mode)
   def applyinverse(self,A,wf,**kwargs):
       """Apply an operator"""
       return mpsalgebra.applyinverse(self,A,wf,**kwargs)
