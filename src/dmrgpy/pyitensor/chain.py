@@ -1003,7 +1003,8 @@ class Chain:
         psi0 = self.wf0.copy()
         psi0.normalize()
         wfs = [psi0]
-        weight = self._bandwidth() * scale_lagrange
+        bandwidth = self._bandwidth()
+        weight = bandwidth * scale_lagrange
         # float64 when H and the ground state are real, as in gs_energy
         Hs = self._solve_H()
         Hr = (self._real_operator(Hs) if REAL_ARITHMETIC and not self.sector
@@ -1014,6 +1015,9 @@ class Chain:
                 psi_r = real_copy(psi0)
             if psi_r is not None:
                 wfs, Hs, real = [psi_r], Hr, True
+        # the sweeps each state took (dmrg_excited stops once they no
+        # longer move it, relative to the bandwidth of H)
+        self.excited_sweeps = []
         with _bk.real_arithmetic(real):
             for _ in range(1, n):
                 # In a sector a solve can stop in a neighbouring sector (a
@@ -1024,9 +1028,12 @@ class Chain:
                 # _check_in_sector raises.
                 for attempt in range(_EXCITED_SECTOR_TRIES):
                     psi1 = self._default_mps(real=real)
+                    changes = []
                     dmrg_excited(psi1, Hs, wfs, weight, sweeps,
                                   quiet=not self.verbose,
-                                  penalty=self._penalty_mpo() if self.sector else None)
+                                  penalty=self._penalty_mpo() if self.sector else None,
+                                  stop_scale=bandwidth, record=changes)
+                    self.excited_sweeps.append(len(changes))
                     psi1.normalize()
                     if (not self.sector or attempt == _EXCITED_SECTOR_TRIES - 1
                             or self._sector_deviation(psi1) <= 1e-6):

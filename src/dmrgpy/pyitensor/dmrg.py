@@ -462,6 +462,35 @@ DAVIDSON_NITER_PENALIZED = 20
 # do not bring them back.
 DAVIDSON_NITER_PENALIZED_EARLY = 20
 PENALIZED_FULL_SWEEPS = 2
+# dmrg_excited stops its sweeps once they no longer move the state: when
+# every local eigenvalue of a sweep, bond by bond, is within
+# EXCITED_STOP_TOL times the scale the caller passes (stop_scale, the
+# bandwidth of H for Chain.excited_states) of the same bond's eigenvalue in
+# the previous sweep, for EXCITED_STOP_PAIRS consecutive pairs of sweeps.
+# Only full-budget sweeps count (_penalized_budget). None or 0 runs every
+# sweep of the schedule, as before 2026-12-06. Measured on d22 at maxm 64
+# (15 sweeps): the energy of every penalized state of a Heisenberg chain of
+# 20 and 40 sites, an XXZ chain in a field and a spinless t-V chain of 20
+# sites settles to 1e-13 after 2 to 3 sweeps and then moves by 1e-15 to
+# 6e-13 over the remaining 12, so the stop keeps the levels and saves most
+# of the sweeps. A state that keeps moving runs the whole schedule, and a
+# state whose last scheduled sweep still moved a local eigenvalue by more
+# than EXCITED_EXTEND_TOL times the scale keeps sweeping, at the last
+# sweep's settings, until the stop above or EXCITED_EXTRA_FACTOR times the
+# schedule's length in extra sweeps. Such a state is one that escapes a
+# saddle of the penalized energy slowly: on the native spinful-fermion
+# chain of test_excited_states_pyitensor.py (seed 1, maxm 30, 15 sweeps)
+# the fifth penalized state moves by 3e-7 to 2e-4 of the bandwidth per
+# sweep for 13 sweeps before it settles on its level, 4e-3 below the next
+# one. The full schedule settled it at its 15th sweep; with the stop, the
+# earlier states differ at 1e-11 and its escape took longer, so 15 sweeps
+# left it 2.2e-6 off ED. The extension is the same on every route: it
+# turns a state that would be returned unconverged (and warned about by
+# its fluctuation) into a converged one.
+EXCITED_STOP_TOL = 1e-12
+EXCITED_STOP_PAIRS = 2
+EXCITED_EXTEND_TOL = 1e-9
+EXCITED_EXTRA_FACTOR = 1
 _DAVIDSON_RTOL = 1e-12
 _DAVIDSON_RTOL_PENALIZED = 1e-8
 _DAVIDSON_VTOL = 1e-14
@@ -1174,7 +1203,7 @@ def _penalized_budget(sweep_i, nsweep):
 
 
 def dmrg_excited(psi, H, penalty_states, weight, sweeps, quiet=True,
-                 penalty=None):
+                 penalty=None, stop_scale=None, record=None):
     """Two-site DMRG penalized against overlap with `penalty_states` (each
     weighted by `weight`) -- mirrors chain_session.h's
     dmrg(psi1,H_,wfs,sweeps,args-with-Weight) overload, used by
@@ -1227,14 +1256,48 @@ def dmrg_excited(psi, H, penalty_states, weight, sweeps, quiet=True,
 
     The Davidson step budget of the local solves depends on the sweep
     (_penalized_budget, see DAVIDSON_NITER_PENALIZED): full on the last
-    PENALIZED_FULL_SWEEPS sweeps, DAVIDSON_NITER_PENALIZED_EARLY before."""
+    PENALIZED_FULL_SWEEPS sweeps, DAVIDSON_NITER_PENALIZED_EARLY before.
+
+    stop_scale, when given with EXCITED_STOP_TOL set, ends the sweeps
+    early once they no longer move the state: every local eigenvalue of a
+    sweep within EXCITED_STOP_TOL*stop_scale of the same bond's in the
+    previous sweep, for EXCITED_STOP_PAIRS consecutive pairs of
+    full-budget sweeps. It also lets a state that still moves by more than
+    EXCITED_EXTEND_TOL*stop_scale at the end of the schedule sweep on, up
+    to EXCITED_EXTRA_FACTOR times the schedule's length more, until that
+    stop. The stop falls after a backward half-sweep, as the
+    last sweep of the schedule does, so the state leaves in the same
+    gauge. It reads host floats only (the local eigenvalues), so it runs
+    unchanged on a device backend. record, when a list, gets one entry per
+    sweep run: the largest change of a local eigenvalue against the
+    previous sweep (None for the first one)."""
     n = psi.length()
     k_states = len(penalty_states)
     charge_penalty = penalty
     energy = None
-    for sweep_i in range(sweeps.nsweep):
-        maxdim, cutoff, noise, niter = sweeps.at(sweep_i)
-        budget = _penalized_budget(sweep_i, sweeps.nsweep)
+    stop_tol = None
+    if stop_scale is not None and EXCITED_STOP_TOL:
+        stop_tol = EXCITED_STOP_TOL * abs(float(stop_scale))
+    prev_bonds = None
+    quiet_pairs = 0
+    change = None
+    nsweep = sweeps.nsweep
+    extra = (int(EXCITED_EXTRA_FACTOR * nsweep)
+             if stop_tol is not None and EXCITED_EXTEND_TOL else 0)
+    for sweep_i in range(nsweep + extra):
+        if sweep_i < nsweep:
+            maxdim, cutoff, noise, niter = sweeps.at(sweep_i)
+            budget = _penalized_budget(sweep_i, nsweep)
+        else:
+            # past the schedule (see EXCITED_EXTEND_TOL): only a state
+            # whose last scheduled sweep still moved goes on
+            if sweep_i == nsweep and not (
+                    change is not None
+                    and change > EXCITED_EXTEND_TOL * abs(float(stop_scale))):
+                break
+            maxdim, cutoff, noise, niter = sweeps.at(nsweep - 1)
+            budget = DAVIDSON_NITER_PENALIZED
+        bonds = []
 
         if sweep_i == 0:
             # Only the first sweep builds the right environments from
@@ -1264,6 +1327,7 @@ def dmrg_excited(psi, H, penalty_states, weight, sweeps, quiet=True,
             energy, theta = _local_ground_state_penalized(
                 L, Lbra, R, Rbra, H, psi, i, niter, projs, weight, pen,
                 budget=budget)
+            bonds.append(energy)
             _apply_local_update(psi, i, theta, cutoff, maxdim, "right",
                                    gram=_DMRG_SPLIT_GRAM)
             left_env[i] = _extend_left(L, Lbra, H, psi, i)
@@ -1287,6 +1351,7 @@ def dmrg_excited(psi, H, penalty_states, weight, sweeps, quiet=True,
             energy, theta = _local_ground_state_penalized(
                 L, Lbra, R, Rbra, H, psi, i, niter, projs, weight, pen,
                 budget=budget)
+            bonds.append(energy)
             _apply_local_update(psi, i, theta, cutoff, maxdim, "left",
                                    gram=_DMRG_SPLIT_GRAM)
             right_env[i + 1] = _extend_right(R, Rbra, H, psi, i + 1)
@@ -1299,5 +1364,20 @@ def dmrg_excited(psi, H, penalty_states, weight, sweeps, quiet=True,
 
         if not quiet:
             print("sweep {}: penalized energy = {}".format(sweep_i, energy))
+
+        change = None
+        if prev_bonds is not None:
+            change = max(abs(a - b) for a, b in zip(bonds, prev_bonds))
+        prev_bonds = bonds
+        if record is not None:
+            record.append(change)
+        if stop_tol is not None:
+            if (change is not None and change <= stop_tol
+                    and budget == DAVIDSON_NITER_PENALIZED):
+                quiet_pairs += 1
+            else:
+                quiet_pairs = 0
+            if quiet_pairs >= EXCITED_STOP_PAIRS:
+                break
 
     return energy
