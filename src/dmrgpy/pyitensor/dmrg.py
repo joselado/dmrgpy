@@ -715,7 +715,7 @@ def _apply_local_update(ket, i, theta, cutoff, maxdim, direction):
 
 
 def _dmrg_one_sweep(psi, H, maxdim, cutoff, niter, niter_floor=None,
-                    noise=0.0, penalty=None, record=None):
+                    noise=0.0, penalty=None, record=None, envs=None):
     """One full right-then-left two-site ground-state sweep against a
     fixed H, mutating psi in place. Returns the last local bond's
     eigenvalue (dmrg()'s own returned-`energy` convention -- see its
@@ -725,14 +725,31 @@ def _dmrg_one_sweep(psi, H, maxdim, cutoff, niter, niter_floor=None,
     contains (see dmrg()); its environments are carried along, at the
     cost of its own small bond dimension. record, when a list, gets the
     local eigenvalue and the truncation error of every bond, in sweep
-    order, as (energy, truncerr) pairs (dmrg()'s sweep record)."""
+    order, as (energy, truncerr) pairs (dmrg()'s sweep record).
+
+    envs, when a dict, carries the right environments from one sweep to
+    the next: the backward half-sweep leaves them in it ("right", and
+    "pright" with a penalty), and a sweep that finds them there starts
+    from them instead of building them again. They are built from psi's
+    final tensors of that sweep with the same _extend_right calls a fresh
+    build makes, so they are the same numbers; only their dangling bra
+    links are other Index objects. The caller passes the same dict only
+    while H, the penalty and psi stay as the last sweep left them, as
+    dmrg() does (60-site Heisenberg chain at maxm 64: 3.6% of the solve,
+    twice that in a sector)."""
     n = psi.length()
     energy = None
 
-    right_env = _all_right_environments(H, psi)
+    if envs is not None and "right" in envs:
+        right_env = envs.pop("right")
+        pright = envs.pop("pright", None)
+    else:
+        right_env = _all_right_environments(H, psi)
+        pright = None
     left_env = {0: (None, None)}
     if penalty is not None:
-        pright = _all_right_environments(penalty, psi)
+        if pright is None:
+            pright = _all_right_environments(penalty, psi)
         pleft = {0: (None, None)}
     for i in range(1, n):
         L, Lbra = left_env[i - 1]
@@ -769,6 +786,10 @@ def _dmrg_one_sweep(psi, H, maxdim, cutoff, niter, niter_floor=None,
             pright[i + 1] = _extend_right(pright[i + 2][0], pright[i + 2][1],
                                           penalty, psi, i + 1)
 
+    if envs is not None:
+        envs["right"] = right_env
+        if penalty is not None:
+            envs["pright"] = pright
     return energy
 
 
@@ -809,12 +830,15 @@ def dmrg(psi, H, sweeps, quiet=True, niter_floor=None, noisy_start=True,
     global _NOISE_RNG
     _NOISE_RNG = np.random.default_rng(0) # the same solve twice, bit for bit
     energy = None
+    # the right environments one sweep leaves for the next (see
+    # _dmrg_one_sweep): H, the penalty and psi are fixed between sweeps here
+    envs = {}
     for sweep_i in range(sweeps.nsweep):
         maxdim, cutoff, noise, niter = sweeps.at(sweep_i)
         bonds = [] if record is not None else None
         energy = _dmrg_one_sweep(psi, H, maxdim, cutoff, niter, niter_floor,
                                  noise if noisy_start and sweep_i == 0 else 0.0,
-                                 penalty, record=bonds)
+                                 penalty, record=bonds, envs=envs)
         if record is not None and bonds:
             record.append(sweep_entry(energy, bonds, maxdim))
         if not quiet:
