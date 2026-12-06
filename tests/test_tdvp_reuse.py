@@ -144,3 +144,33 @@ def test_thin_svd_split_moves_a_trajectory_by_rounding(monkeypatch):
         _ts, out[gram] = timedependent.evolve_and_measure(
                 sc, operator=sc.Sz[5], nt=30, dt=0.05, wf=wf)
     assert np.max(np.abs(out[True] - out[False])) < 1e-9
+
+
+def test_stiff_lindbladian_does_not_move(monkeypatch):
+    """The stiff Bose-Hubbard Lindbladian of test_lindblad.py, which
+    amplifies the rounding of its sweeps: the same spectrum and
+    occupations bit for bit with every change of this file on and off,
+    since its sweeps are non-Hermitian and keep the Gram split."""
+    from dmrgpy import bosonchain
+    from dmrgpy.lindblad import Lindblad_Chain
+    out = {}
+    for on in (False, True):
+        _set_new(monkeypatch, on)
+        monkeypatch.setattr(tdvp, "SPLIT_GRAM_HERMITIAN", not on)
+        L, N = 3, 2
+        bc = bosonchain.Bosonic_Chain(L, maxnb=[N + 1] * L,
+                                      itensor_version="python")
+        bc.set_hamiltonian(
+                sum(-(bc.Adag[j + 1] * bc.A[j] + bc.Adag[j] * bc.A[j + 1])
+                    for j in range(L - 1))
+                + 0.5 * sum(bc.N[j] * (bc.N[j] - 1) for j in range(L)))
+        bc.maxm = 64
+        jumps = [np.sqrt(10.0) * (bc.Adag[j + 1] + bc.Adag[j])
+                 * (bc.A[j + 1] - bc.A[j]) for j in range(L - 1)]
+        lc = Lindblad_Chain(bc, jumps)
+        lam, res, obs = lc.get_spectrum(nk=20, dt=0.5, alpha=0.2,
+                                        start=([1, 1, 0], [0, 1, 1]))
+        out[on] = (np.asarray(lam), np.asarray(res),
+                   np.array([obs(bc.N[j], 0) for j in range(L)]))
+    for a, b in zip(out[False], out[True]):
+        assert np.array_equal(a, b)

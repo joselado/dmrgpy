@@ -95,8 +95,8 @@ edited. The convention every submode returns is in the module docstring of
   rounding; the non-Hermitian sweeps keep the Gram route, so
   `test_lindblad.py` is untouched. The in-place matvec plan for the
   Hermitian sweeps only was measured at 1.11x on a TD correlator (30
-  sites, maxm 40) and is NOT on: it waits for the author's pick
-  (`test_tdvp_reuse.py`).
+  sites, maxm 40, an unpinned run on a loaded host) and is NOT on: it
+  waits for the author's pick (`test_tdvp_reuse.py`).
 - **`mode="ED"` real-time routes are `expm_multiply`**, start from the
   cached ground state when called without `wf=`, and
   `evolve_and_measure`/`evolution_ABA` raise on an unknown keyword on DMRG,

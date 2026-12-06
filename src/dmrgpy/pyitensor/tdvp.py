@@ -925,11 +925,13 @@ def _gauge_center(psi, target):
 # step is a square (chi d, d chi) matrix, where the Gram route costs an
 # eigh of the same size plus a thin SVD of the kept block, more than the
 # one thin SVD: on a TD correlator at 30 sites, maxm 40, cutoff 1e-12, it
-# was tried on 4600 of 6090 splits and fell back on 1709 of those, and the
-# thin SVD alone made the run 1.19x faster, with the spectrum moved by
-# 1e-10. The non-Hermitian sweeps keep the Gram route: its threshold
-# _GRAM_MIN_RELATIVE_SV was set on the stiff Lindbladian of
-# test_lindblad.py, which this leaves bit for bit where it was.
+# was tried on 4600 of 6090 splits and fell back on 1709 of those. One
+# split is 1.2x to 1.8x faster by the thin SVD at chi 40 to 64, and a Neel
+# quench at 30 sites, maxm 64, 70 steps, 1.08x faster (median of 3, one
+# P-core thread), with <Sz> moved by 1e-13. The non-Hermitian sweeps keep
+# the Gram route: its threshold _GRAM_MIN_RELATIVE_SV was set on the stiff
+# Lindbladian of test_lindblad.py, which this leaves bit for bit where it
+# was.
 SPLIT_GRAM_HERMITIAN = False
 
 
