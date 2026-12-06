@@ -207,3 +207,20 @@ def test_kpm_moments_equal_the_old_recursion():
         am, a = a.copy(), ap.copy()
     assert np.array_equal(ref, kpm.get_moments_vivj_python(m, vi, vj, n=n))
 
+
+def test_kpm_emax_is_the_top_level():
+    """The KPM window asks the deflated solver for the top level only
+    (n=1); it has to be the top of the spectrum, here the (N+1)-fold
+    ferromagnetic multiplet at (N-1)/4 of the Heisenberg chain, on the
+    ARPACK path (dimension 4096)"""
+    n = 12
+    sc = spinchain.Spin_Chain(["S=1/2"]*n, mode="ED")
+    sc.set_hamiltonian(sum(sc.Sx[i]*sc.Sx[i+1] + sc.Sy[i]*sc.Sy[i+1]
+                           + sc.Sz[i]*sc.Sz[i+1] for i in range(n-1)))
+    e0 = sc.gs_energy(mode="ED")
+    ed = sc.get_ED_obj()
+    from scipy.sparse import identity
+    h = ed.get_hamiltonian()
+    m = h - e0*identity(h.shape[0])
+    emax = eddynamics.get_kpm_emax(None, m, e0)
+    assert emax == pytest.approx((n-1)/4. - e0, abs=1e-9)

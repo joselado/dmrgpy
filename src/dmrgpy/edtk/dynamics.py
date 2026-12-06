@@ -192,7 +192,11 @@ def get_kpm_emax(chain,m,e0):
     if chain is not None and chain._kpm_emax_cache is not None:
         (cached_e0,cached_emax) = chain._kpm_emax_cache
         if cached_e0==e0: return cached_emax
-    emax = -algebra.lowest_eigenvalues(-m,n=3)[0] # lowest energy
+    # n=1: only the top level is read. Asking for 3 made the deflated
+    # ARPACK solve work through the top multiplet (the (N+1)-fold
+    # ferromagnetic one of a Heisenberg chain) for nothing, about half of
+    # the whole ED KPM correlator at 16 spins
+    emax = -algebra.lowest_eigenvalues(-m,n=1)[0] # top of the spectrum
     if chain is not None: chain._kpm_emax_cache = (e0,emax)
     return emax
 
