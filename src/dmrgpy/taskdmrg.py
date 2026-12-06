@@ -181,21 +181,27 @@ def real_gauge_state(Ms,Ws):
     the normalized states. That part is the imaginary part the solve
     left, since a solved state is real only to the accuracy of the solve;
     it is resolved down to about 1e-8, the square root of the rounding of
-    the overlap. Arrays that are real already give (Ms, Ws, 0.0).
+    the overlap. Arrays that are real already (the real-arithmetic solve
+    of a real H) give them in real storage, the real H and 0.0.
     (Ms, Ws, None), the arrays as given, keeps the complex gauge: with
     REAL_GAUGE off, for a complex H, for a state that is not real up to a
     phase (a member of a degenerate manifold is in general a complex
     mixture of two real states, and real_gauge refuses it), and for a
     dropped part above REAL_GAUGE_DROP."""
     from .pyitensor import backend
-    host = [np.asarray(backend.to_host(M)) for M in Ms]
-    if all(not np.iscomplexobj(M) or not np.any(M.imag) for M in host):
-        return Ms,Ws,0.0
     if not REAL_GAUGE: return Ms,Ws,None
     from .pyitensor import task
     from .nrgmps import real_gauge
+    host = [np.asarray(backend.to_host(M)) for M in Ms]
     Wr = task.real_mpo(Ws)
     if Wr is None: return Ms,Ws,None # a complex H
+    if all(not np.iscomplexobj(M) or not np.any(M.imag) for M in host):
+        # a real state, as the real-arithmetic solve of a real H leaves it
+        # (in complex storage): it takes real storage and the real H, or
+        # the tangent space is complex through H alone
+        xp = backend.xp()
+        return ([xp.asarray(np.ascontiguousarray(np.real(M))) for M in host],
+                Wr,0.0)
     As,_,Cs = task.mixed_gauge(host)
     As = [np.asarray(backend.to_host(A)) for A in As]
     Cs = [np.asarray(backend.to_host(C)) for C in Cs]
