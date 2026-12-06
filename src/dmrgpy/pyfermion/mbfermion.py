@@ -127,12 +127,18 @@ class MBFermion(edchain.EDchain):
         """
         Return the creation operator for site i in the many body basis
         """
-        return np.conjugate(self.get_c(i)).T # return the dagger
+        # kept per site like get_c: every term of a MultiOperator asks for
+        # it again, and it used to be formed again each time
+        d = self.__dict__.setdefault("_cd_dict",dict())
+        if i not in d: d[i] = np.conjugate(self.get_c(i)).T # the dagger
+        return d[i]
     def get_density(self,i):
         """
         Return the density operator
         """
-        return self.get_cd(i)@self.get_c(i)
+        d = self.__dict__.setdefault("_n_dict",dict()) # kept, as get_cd
+        if i not in d: d[i] = self.get_cd(i)@self.get_c(i)
+        return d[i]
     def one2many(self,m0):
         """
         Convert a single body Hamiltonian into a many body one

@@ -507,8 +507,16 @@ class State():
         """Multiply by something"""
         from ..algebra.algebra import ismatrix
         if type(a)==multioperator.MultiOperator: # multioperator
-            A = self.MBO.MO2matrix(a)  # get the matrix
-            w = A@self.v # multiply
+            w = None
+            # term by term on the vector, with no matrix assembled, where
+            # no conserved sector is set (sector_restrict, which refuses an
+            # operator that changes the charge, works on the matrix)
+            if multioperator.matrix_free_apply \
+                    and getattr(self.MBO,"_sector_mask",None) is None:
+                w = multioperator.apply_to_vector(a,self.MBO,self.v)
+            if w is None:
+                A = self.MBO.MO2matrix(a)  # get the matrix
+                w = A@self.v # multiply
             return type(self)(w,self.MBO) # create a new object
         elif multioperator.isnumber(a):
             w = a*self.v # multiply

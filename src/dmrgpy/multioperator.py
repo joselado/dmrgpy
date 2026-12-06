@@ -385,6 +385,82 @@ def list2MO(l):
 
 
 
+# An ED state is multiplied by a MultiOperator term by term (apply_to_vector)
+# rather than through the assembled matrix. A switch only so that the
+# matrix route can be measured against it.
+matrix_free_apply = True
+
+_IDENTITY = object() # what _monomial returns for an identity matrix
+_monomial_cache = dict() # id(matrix) -> (weakref, columns, values)
+
+
+def _monomial(F):
+    """(columns, values) of a square sparse matrix with at most one stored
+    entry per row, as two arrays over the rows (value 0 where a row is
+    empty); _IDENTITY for a diagonal of ones (the "Id" factor, built anew
+    on every call); None for any other matrix. Kept per matrix object,
+    since a chain's stored single-site operators come back in every
+    term."""
+    import weakref
+    from scipy.sparse import issparse
+    if not issparse(F) or F.shape[0]!=F.shape[1]: return None
+    if F.format=="dia" and len(F.offsets)==1 and F.offsets[0]==0 \
+            and F.data.shape[1]>=F.shape[0] \
+            and np.all(F.data[0,:F.shape[0]]==1):
+        return _IDENTITY
+    key = id(F)
+    got = _monomial_cache.get(key)
+    if got is not None and got[0]() is F: return got[1],got[2]
+    R = F.tocsr() # a copy unless it is csr already
+    nper = np.diff(R.indptr)
+    if nper.size and nper.max()>1: return None
+    rows = np.flatnonzero(nper) # the rows with an entry
+    col = np.zeros(R.shape[0],dtype=np.intp)
+    val = np.zeros(R.shape[0],dtype=R.data.dtype)
+    col[rows] = R.indices[R.indptr[rows]]
+    val[rows] = R.data[R.indptr[rows]]
+    try:
+        ref = weakref.ref(F,lambda r,k=key: _monomial_cache.pop(k,None))
+    except TypeError: return col,val # cannot be kept, still usable
+    _monomial_cache[key] = (ref,col,val)
+    return col,val
+
+
+def apply_to_vector(MO,obj,v):
+    """MO@v on the basis of obj, term by term, without assembling the
+    matrix of MO. A product term c*F1@...@Fk of factors with at most one
+    stored entry per row has one entry per row too, at col_k[...
+    col_1[i]] with the value c*v1[i]*v2[col_1[i]]*..., so its action on
+    v is a gather, (M v)[i] = m_i v[col_i]; an identity factor is
+    skipped. Returns None when a factor is of another kind (spin 1, a
+    dense operator), and the caller assembles the matrix then. The sum
+    over terms is in another order than in MO2matrix(MO)@v, so the two
+    agree to rounding."""
+    v = np.asarray(v)
+    if v.ndim!=1: return None
+    n = v.shape[0]
+    terms = []
+    for iop in _filter_small(MO.op):
+        reps = []
+        for t in iop[1:]:
+            F = obj.get_operator(t[0],t[1])
+            if F.shape[0]!=n: return None
+            r = _monomial(F)
+            if r is None: return None
+            if r is not _IDENTITY: reps.append(r)
+        terms.append((iop[0],reps))
+    out = np.zeros(n,dtype=np.result_type(v.dtype,np.complex128))
+    for c,reps in terms:
+        if not reps: out += c*v ; continue # a number times the identity
+        col,val = reps[0]
+        val = c*val
+        for (cb,vb) in reps[1:]:
+            val = val*vb[col]
+            col = cb[col]
+        out += val*v[col]
+    return out
+
+
 def MO2matrix(MO,obj):
     """Given a certain object containing the method "get_operator",
     return a matrix"""
