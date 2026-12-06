@@ -819,10 +819,10 @@ def _krylov_expm(hermitian):
 # The non-Hermitian sweeps keep the transposing plan bit for bit: the
 # stiff Lindbladian of test_lindblad.py cancels to 1e-8 of its terms near
 # the steady state, and a perturbation of 1e-11 of its matvec output moved
-# the occupations by 7e-4 to 1e-2 against ED. A Hermitian generator has
-# no such amplification: on a Neel quench of the Heisenberg chain at maxm
-# 64, 100 steps of 0.05, <Sz> moved by 8e-15 at 30 sites and 4.5e-15 at
-# 60, with the quench 1.09x faster at 30 sites and 1.08x to 1.10x at 60; a
+# the occupations by 7e-4 to 1e-2 against ED. With a Hermitian generator
+# the move was measured to be rounding: on a Neel quench of the
+# Heisenberg chain at maxm 64, 100 steps of 0.05, <Sz> moved by 8e-15 at
+# 30 sites and 4.5e-15 at 60, with the quench 1.09x faster at 30 sites and 1.08x to 1.10x at 60; a
 # TD spectrum at 30 sites, maxm 40, moved by 3.3e-9 of its peak, 1.05x
 # faster.
 IN_PLACE_HERMITIAN = True

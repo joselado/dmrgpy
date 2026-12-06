@@ -106,8 +106,9 @@ since 2026-12-06, and each has a limit that is easy to cross.
   keep the old plan bit for bit, on purpose: the stiff Lindbladian of
   `test_lindblad.py` cancels to 1e-8 of its terms near the steady state, a
   perturbation of 1e-11 of the matvec output moved its occupations by 7e-4
-  to 1e-2 against ED, and the new sums moved them by 3e-3. A Hermitian
-  generator has no such cancellation: on a Neel quench of the Heisenberg
+  to 1e-2 against ED, and the new sums moved them by 3e-3. With a
+  Hermitian generator the move was measured to be rounding: on a Neel
+  quench of the Heisenberg
   chain at maxm 64 and 100 steps of 0.05, <Sz> of the middle site moved
   by 8e-15 at 30 sites and 4.5e-15 at 60, and a TD spectrum at 30 sites,
   maxm 40, by 3.3e-9 of its peak; the quench was 1.09x faster at 30 sites
