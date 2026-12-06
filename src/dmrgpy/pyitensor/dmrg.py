@@ -521,7 +521,17 @@ def _davidson_ground_state(matvec, x0, diag, niter, rtol, hdiag=None, vtol=None)
     core (15 s on v3), with the energy unchanged at 1e-11.
 
     The basis lives on the backend (the device, for a device backend); the
-    k x k Rayleigh matrix, k <= niter, comes back to the host for eigh."""
+    k x k Rayleigh matrix, k <= niter, comes back to the host for eigh.
+
+    The basis and its products are rows of two stores allocated once, of
+    niter rows (bk.setrow writes them), and the Rayleigh matrix grows by
+    one column per step, <v_i|A v_m>, mirrored into its row, instead of
+    a column_stack of the whole basis and a full V^H A V at every step. A
+    vector is projected out of the basis as t - (V t*)* V, which
+    conjugates the vector and never the store. The steps and the stops
+    are those of the full product; the Ritz values move by rounding. On
+    get_excited_states(n=3) of a 20-site Heisenberg chain (20 steps per
+    penalized solve) this took the call from 12.9 s to 10.1 s."""
     xp = bk.xp()
     nx = float(bk.to_host(xp.linalg.norm(x0)))
     if nx == 0:
@@ -529,17 +539,26 @@ def _davidson_ground_state(matvec, x0, diag, niter, rtol, hdiag=None, vtol=None)
         nx = float(bk.to_host(xp.linalg.norm(x0)))
     hdiag = diag if hdiag is None else hdiag
     dscale = float(bk.to_host(xp.max(xp.abs(hdiag)))) if hdiag.size else 0.0
-    V = [x0 / nx]
-    AV = [matvec(V[0])]
+    v = x0 / nx
+    av = matvec(v)
+    rows = max(1, int(niter))
+    # float64 only inside real_arithmetic with a real start and a real
+    # product, complex128 otherwise (backend.zeros_for), and the Rayleigh
+    # matrix of the same kind, so that a real solve stays real
+    V = bk.zeros_for((rows, v.size), (v, av))
+    AV = bk.zeros_for((rows, v.size), (v, av))
+    M = np.zeros((rows, rows), dtype=np.dtype(V.dtype))
+    V = bk.setrow(V, 0, v)
+    AV = bk.setrow(AV, 0, av)
+    M[0, 0] = bk.to_host(xp.vdot(v, av)).real
+    m = 1
     theta_prev = None
     for k in range(niter):
-        Vm, AVm = xp.column_stack(V), xp.column_stack(AV)
-        M = bk.to_host(Vm.conj().T @ AVm)
-        w, s = np.linalg.eigh((M + M.conj().T) / 2)
+        w, s = np.linalg.eigh(M[:m, :m])
         theta = float(w[0])
         s0 = bk.asarray(s[:, 0])
-        u = Vm @ s0
-        r = AVm @ s0 - theta * u
+        u = s0 @ V[:m]
+        r = s0 @ AV[:m] - theta * u
         scale = max(abs(theta), dscale)
         rn = float(bk.to_host(xp.linalg.norm(r)))
         if k == niter - 1 or not rn > rtol * scale:
@@ -557,7 +576,7 @@ def _davidson_ground_state(matvec, x0, diag, niter, rtol, hdiag=None, vtol=None)
         t = r / den
         nt0 = float(bk.to_host(xp.linalg.norm(t)))
         for _ in range(2):
-            t = t - Vm @ (Vm.conj().T @ t)
+            _, t = bk.project_rows(V, t, m)
         nt = float(bk.to_host(xp.linalg.norm(t)))
         if not nt > 1e-10 * nt0:
             # The preconditioned correction lies in the basis. This happens
@@ -569,12 +588,21 @@ def _davidson_ground_state(matvec, x0, diag, niter, rtol, hdiag=None, vtol=None)
             t = r
             nt0 = rn
             for _ in range(2):
-                t = t - Vm @ (Vm.conj().T @ t)
+                _, t = bk.project_rows(V, t, m)
             nt = float(bk.to_host(xp.linalg.norm(t)))
             if not nt > 1e-10 * nt0:
                 break                # the residual lies in the basis
-        V.append(t / nt)
-        AV.append(matvec(V[-1]))
+        v = t / nt
+        av = matvec(v)
+        V = bk.setrow(V, m, v)
+        AV = bk.setrow(AV, m, av)
+        # the new column <v_i|A v_m>, i <= m, and its mirror in row m: the
+        # matrix is Hermitian by construction, with a real diagonal
+        col = bk.to_host(bk.row_overlaps(V, av, m + 1))[:m + 1]
+        M[:m + 1, m] = col
+        M[m, :m] = np.conj(col[:m])
+        M[m, m] = col[m].real
+        m += 1
     return theta, u / xp.linalg.norm(u)
 
 
