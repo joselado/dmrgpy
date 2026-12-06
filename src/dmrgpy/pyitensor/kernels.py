@@ -154,23 +154,44 @@ only NumPy/SciPy installed.
 """
 
 import functools
+import importlib.util
 import string
 
 import numpy as np
 
 from . import backend as bk
 
-try:
-    import jax
-    import jax.numpy as jnp
+# jax is imported on first use (_load_jax), not here: the path is off by
+# default (USE_JAX below), and importing jax costs about 0.35 s, which every
+# first one-sweep correlator on v3 paid through v3sweep -> pyitensor.
+_HAVE_JAX = importlib.util.find_spec("jax") is not None
+jax = jnp = _einsum_jax = None
+
+
+def _load_jax():
+    """Import jax, switch it to 64-bit and compile the fused einsum, once.
+    False when jax is not importable after all."""
+    global jax, jnp, _einsum_jax, _HAVE_JAX
+    if jax is not None:
+        return True
+    try:
+        import jax as _jax
+        import jax.numpy as _jnp
+    except ImportError:
+        _HAVE_JAX = False
+        return False
     # ITensor amplitudes and Hamiltonians are complex128 throughout (see
     # tensor.py's module docstring); JAX defaults every array to float32/
     # complex64 unless this is set, which would silently corrupt
     # cutoff-based truncation and every energy/overlap computed downstream.
-    jax.config.update("jax_enable_x64", True)
-    _HAVE_JAX = True
-except ImportError:
-    _HAVE_JAX = False
+    _jax.config.update("jax_enable_x64", True)
+
+    @functools.partial(_jax.jit, static_argnames=("subscripts",))
+    def _einsum(subscripts, v, pieces):
+        return _jnp.einsum(subscripts, v, *pieces)
+
+    jax, jnp, _einsum_jax = _jax, _jnp, _einsum
+    return True
 
 try:
     import numba
@@ -228,7 +249,7 @@ _LETTERS = string.ascii_letters  # 52 distinct single-character einsum labels
 
 def available():
     """Whether make_matvec() will actually dispatch to the JAX path."""
-    return _HAVE_JAX and USE_JAX
+    return _HAVE_JAX and USE_JAX and _load_jax()
 
 
 def available_numba():
@@ -259,12 +280,6 @@ def compile_contraction(operand_inds, output_inds):
     in_subs = [''.join(get_label(ind) for ind in inds) for inds in operand_inds]
     out_sub = ''.join(get_label(ind) for ind in output_inds)
     return ','.join(in_subs) + '->' + out_sub
-
-
-if _HAVE_JAX:
-    @functools.partial(jax.jit, static_argnames=("subscripts",))
-    def _einsum_jax(subscripts, v, pieces):
-        return jnp.einsum(subscripts, v, *pieces)
 
 
 _numba_contractor_cache = {}

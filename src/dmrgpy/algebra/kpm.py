@@ -6,7 +6,6 @@ import numpy.random as rand
 from scipy.sparse import coo_matrix,csc_matrix,bmat
 import numbers
 import numpy as np
-from scipy.signal import hilbert
 from . import algebra
 
 # check that the fortran library exists

@@ -8,7 +8,6 @@ from scipy.sparse import identity
 
 
 
-from scipy.integrate import solve_ivp
 
 
 def evolve(w,h,t=0.0,mode="scipy",dt=0.01,de=0.0,dp=0.0):

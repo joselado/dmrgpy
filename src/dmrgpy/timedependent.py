@@ -1,7 +1,6 @@
 from __future__ import print_function
 from . import operatornames
 import numpy as np
-from scipy.interpolate import interp1d
 from . import multioperator
 from .edtk import timedependent as tded
 
@@ -747,6 +746,7 @@ def _fourier_transform_correlator(ts,cs,dt,es=None,window=[-1,10],
                 fit_start_fraction=lp_fit_start_fraction,
                 max_pole_radius=lp_max_pole_radius)
     cs = cs*_damping_window(ts,delta,damping=damping) # damping/window taper
+    from scipy.interpolate import interp1d # here: 0.3 s to import
     # interpolate the time evolution
     ftr = interp1d(ts,cs.real,fill_value=0.0,bounds_error=False)
     fti = interp1d(ts,cs.imag,fill_value=0.0,bounds_error=False)
