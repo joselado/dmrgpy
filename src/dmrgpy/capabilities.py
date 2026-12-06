@@ -218,6 +218,18 @@ _ROWS_SINCE_GATE = (
                gate=("tests/test_mpssum.py::test_sum_matches_ed",
                      "tests/test_mpssum.py::"
                      "test_python_matches_v3_at_larger_size")),
+    # 1. The charge gap E0(N+d) - E0(N) of a fermion chain (gap.py): a
+    # penalty on N, or the shifted sector when the chain holds one.
+    # julia_live has the code path (gs_energy and its sectors), no run.
+    Capability("gap.charge", 1, (_Y, _Y, _U), ("get_charge_gap",),
+               gate=("tests/test_audit_2026_12_06_misc.py::"
+                     "test_charge_gap_in_an_nf_sector_is_the_shifted_sector_gap",
+                     "tests/test_audit_2026_12_06_misc.py::"
+                     "test_charge_gap_in_an_nf_sz_sector_takes_both_spins",
+                     "tests/test_audit_2026_12_06_misc.py::"
+                     "test_charge_gap_on_the_interleaved_spinful_chain",
+                     "tests/test_audit_2026_12_06_leads2.py::"
+                     "test_charge_gap_python_matches_v3_at_a_larger_size")),
 )
 
 CAPABILITIES = {}
@@ -268,7 +280,7 @@ UNLISTED = frozenset((
     "get_density_spinless", "get_density_spinful",
     "get_density_fluctuation", "get_density_fluctuation_spinless",
     "get_density_fluctuation_spinful", "get_pairing", "get_onsite_pairing",
-    "get_charge_gap", "get_gr",
+    "get_gr",
     # entanglement
     "get_site_entropy", "get_pair_entropy", "get_mutual_information",
     "get_correlation_eigenvalues", "get_correlation_entropy",

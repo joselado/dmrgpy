@@ -8852,6 +8852,15 @@ switch. A method graduates by one edit of the table (`experimental=False`
 and its `gate=`), and the decorator stays where it is and becomes silent.
 `reset_experimental_warnings()` makes every row warn again, for a test.
 
+Two rows were added after the gate, both stable with their gate tests:
+`algebra.mps_sum` (`mps_sum`, `tests/test_mpssum.py`) and `gap.charge`
+(`get_charge_gap`, which was in `UNLISTED` until 2026-12-06). The gate
+of `gap.charge` is the charge gap against ED restricted to the sectors on
+three fermion chains (spinless, native spinful, interleaved spinful) in
+`tests/test_audit_2026_12_06_misc.py`, and `"python"` against v3 at 14
+sites in `tests/test_audit_2026_12_06_leads2.py`. Both leave `julia_live`
+as `"untested"`: the code path is there and was not run.
+
 How to add a public method: put its name in the `methods` of an existing
 row, or add a row to `_ROWS_SINCE_GATE` with a status per backend, add
 the matching row with its tag to `ROADMAP.md`, decorate the entry point

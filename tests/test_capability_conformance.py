@@ -96,6 +96,13 @@ def p_sector(b):
     return np.array([sc.gs_energy(), sc.vev(sztot)])
 
 
+def p_charge_gap(b):
+    fc = _fermion(b)
+    out = [fc.get_charge_gap()]
+    fc.set_conserved_sector(Nf=3)
+    return np.array(out + [fc.get_charge_gap()])
+
+
 def p_bond_ramp(b):
     sc = _spin(b)
     sc.bond_ramp = True
@@ -390,6 +397,7 @@ PROBES = {
     "gs.cbe": Probe(p_gs_cbe),
     "excited.penalty": Probe(p_excited, tol=1e-5),
     "sector": Probe(p_sector),
+    "gap.charge": Probe(p_charge_gap),
     "gs.bond_ramp": Probe(p_bond_ramp),
     "algebra.applyinverse": Probe(p_applyinverse, tol=1e-5),
     "algebra.exponential": Probe(p_exponential, tol=1e-5),

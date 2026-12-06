@@ -23,7 +23,7 @@ TAG = "<!-- cap:"
 # These two sets can only shrink. A new public method goes into a row of
 # the table, and a new row is experimental or names its gate tests; raise
 # one of these numbers only with the author's word.
-MAX_UNLISTED = 52
+MAX_UNLISTED = 51
 MAX_GRANDFATHERED = 67
 # The method names that sit outside the gate: those of INFRASTRUCTURE, of
 # UNLISTED and of the grandfathered rows. With this pin a new method
