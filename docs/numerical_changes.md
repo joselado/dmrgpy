@@ -3279,3 +3279,11 @@ starts from another state and moves by its solver noise.
   applied term by term outside a sector (1e-15). The common ED calls are
   1.4 to 3.5 times faster; the differences from master sit inside master's
   own run-to-run spread (up to 2.5e-14 on KPM).
+- The Python layer around v3 makes no number move: the session receives the
+  same calls with the same arguments (a digest of every call on nine
+  scripts). Importing a chain no longer imports jax, numba,
+  scipy.signal, scipy.interpolate or scipy.integrate (0.75 s to 0.2 s),
+  and the Hermiticity proof of a 15000-term H takes 0.12 s against 0.32
+  s. One behaviour changed: importing dmrgpy no longer switches an
+  installed jax to 64 bit; `kernels.USE_JAX=True` or
+  `backend.set_backend("jax")` does.

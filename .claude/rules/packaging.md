@@ -34,11 +34,13 @@ python -m twine upload dist/*    # the real thing
 
 Things in here that are load-bearing and easy to break:
 
-- **`numba` is a core dependency, not an extra.** `algebra/kpmextrapolate.py`
-  imports it at module level and sits on the unconditional
-  `manybodychain -> dynamics -> kpmdmrg -> algebra.kpm` import path, so
-  without it even `import dmrgpy.spinchain` raises `ModuleNotFoundError`.
-  This is unrelated to pyitensor's own opt-in numba/JAX matvec kernel
+- **`numba` is a core dependency, not an extra.** `edtk/dynamics.py`
+  (the ED dynamical correlator) and `kondospectrumtk/` decorate their
+  kernels with it at module level, without a fallback. Since 2026-12-06 it
+  is no longer on the import path of a chain (the unused `jit` import of
+  `algebra/kpmextrapolate.py` is gone, `pyitensor/kernels.py` loads it on
+  first use), which saves 0.1 s per import; keep it off that path
+  (`tests/test_python_overhead.py`). This is unrelated to pyitensor's own opt-in numba/JAX matvec kernel
   (`pyitensor/kernels.py`), which is properly `try/except`-guarded and
   genuinely optional.
 - **`requires-python = ">=3.10"` is set by numba**, which declares

@@ -95,8 +95,10 @@ repo and run `install.py`. The release steps and what is load-bearing in
 `pyproject.toml`, `release_pypi.py`, `.gitignore` and `juliapkg.json`.
 Three of its rules matter outside those files:
 
-- `numba` is a core dependency, not an extra: `algebra/kpmextrapolate.py`
-  imports it at module level, on the import path of every chain.
+- `numba` is a core dependency, not an extra: `edtk/dynamics.py` and
+  `kondospectrumtk/` decorate their kernels with it at module level,
+  without a fallback. It is off the import path of a chain since
+  2026-12-06 and should stay off it (0.1 s; `test_python_overhead.py`).
 - Every module in the wheel must byte-compile, and the wheel says
   `OS Independent`: the ED and `"python"` backends run on Windows, so a
   shell command in their code path breaks that.
