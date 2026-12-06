@@ -526,10 +526,12 @@ Pure-Python backend (`.claude/rules/pyitensor.md`):
   K^dag folded into one Q per site; do NOT go back to contracting them one
   at a time, and pass `right_orthogonal=` to the sum only for an input
   you built (`test_pyitensor_densitymatrix_kernels.py`).
-- The `"python"` DMRG local solves take the in-place matvec and the thin
-  SVD split, and time evolution keeps the transposing plan; do NOT extend
-  either to TDVP or to `svd()` without `test_lindblad.py` and
-  `test_nrgmps.py` (`test_matvec_vector_in_place.py`).
+- The `"python"` DMRG local solves and the Hermitian TDVP steps take the
+  in-place matvec and the thin SVD split; the non-Hermitian TDVP steps
+  (the Lindbladian) keep the transposing plan and the Gram split, and the
+  default of `svd()` is unchanged. Do NOT extend either to non-Hermitian
+  TDVP or to `svd()` without `test_lindblad.py` and `test_nrgmps.py`
+  (`test_matvec_vector_in_place.py`, `test_tdvp_reuse.py`).
 
 Kondo, NRG and ESR-STM (`.claude/rules/kondo.md`):
 

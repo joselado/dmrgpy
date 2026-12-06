@@ -98,11 +98,25 @@ since 2026-12-06, and each has a limit that is easy to cross.
   between sweeps (`dmrg_generalized`).
 - The DMRG local solves take the matvec plan in which the vector is never
   transposed (`kernels._plan_vector_in_place`, `two_site_heff(...,
-  in_place=True)`). Time evolution keeps the old plan on purpose: the stiff
-  Lindbladian of `test_lindblad.py` cancels to 1e-8 of its terms near the
-  steady state, a perturbation of 1e-11 of the matvec output moved its
-  occupations by 7e-4 to 1e-2 against ED, and the new sums moved them by
-  3e-3. Do NOT turn it on for TDVP without fixing that sensitivity first.
+  in_place=True)`), and so do the TDVP steps with a Hermitian generator
+  since 2026-12-06 (`tdvp.IN_PLACE_HERMITIAN`, on the two-site, one-site
+  and zero-site chains): real time, METTS in imaginary time, TDZ in
+  complex time, and any other `tdvp_step` whose MPO
+  `mpsalgebra.mpo_is_hermitian` accepts. The non-Hermitian TDVP steps
+  keep the old plan bit for bit, on purpose: the stiff Lindbladian of
+  `test_lindblad.py` cancels to 1e-8 of its terms near the steady state, a
+  perturbation of 1e-11 of the matvec output moved its occupations by 7e-4
+  to 1e-2 against ED, and the new sums moved them by 3e-3. A Hermitian
+  generator has no such cancellation: on a Neel quench of the Heisenberg
+  chain at maxm 64 and 100 steps of 0.05, <Sz> of the middle site moved
+  by 8e-15 at 30 sites and 4.5e-15 at 60, and a TD spectrum at 30 sites,
+  maxm 40, by 3.3e-9 of its peak; the quench was 1.09x faster at 30 sites
+  and 1.08x to 1.10x at 60, the TD spectrum 1.05x (d22, BLAS on one
+  thread, before and after alternated, other jobs on the host).
+  Do NOT turn it on for a non-Hermitian step without fixing that
+  sensitivity first (`test_tdvp_reuse.py::test_stiff_lindbladian_does_not_move`,
+  `test_matvec_vector_in_place.py`). CBE-TDVP (`cbe.py`) and the iDMRG
+  window (`idmrg_window.py`) were not measured and keep the old plan.
 - The DMRG split takes the thin SVD with no Gram attempt
   (`_DMRG_SPLIT_GRAM`), since at a cutoff of 1e-12 the Gram route gave up on
   most bulk bonds anyway. Do NOT replace it by the density-matrix split
