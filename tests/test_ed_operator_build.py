@@ -82,3 +82,108 @@ def test_mbfermion_basis_is_built_on_read():
     assert mb.basis_dict == states.get_dictionary(ref)
 
 
+def mo2matrix_reference(MO, obj):
+    """MO2matrix as it was: every product started from c*Id"""
+    out = 0.0*obj.get_identity()
+    for iop in multioperator._filter_small(MO.op):
+        otmp = iop[0]*obj.get_identity()
+        for i in range(len(iop)-1):
+            term = iop[i+1]
+            otmp = otmp@obj.get_operator(term[0], term[1])
+        out = out + otmp
+    return out
+
+
+def _heisenberg(sc, n):
+    h = 0
+    for i in range(n-1):
+        h = h + sc.Sx[i]*sc.Sx[i+1] + sc.Sy[i]*sc.Sy[i+1] \
+              + 0.7*sc.Sz[i]*sc.Sz[i+1]
+    return h + 0.3*sc.Sz[0] + 0.2*sc.Sx[n-1] + 0.1
+
+
+def _spin(labels):
+    sc = spinchain.Spin_Chain(labels, mode="ED")
+    return sc, _heisenberg(sc, len(labels))
+
+
+def _mixed():
+    labels = ["1/2", "F", "1", "F"]
+    mc = mixedchain.Mixed_Spin_Fermion_Chain(labels, itensor_version="python")
+    return mc, _heisenberg(mc, len(labels))
+
+
+def _spinless():
+    fc = fermionchain.Fermionic_Chain(5, mode="ED")
+    h = 0
+    for i in range(4):
+        h = h + fc.Cdag[i]*fc.C[i+1] + 0.5*fc.N[i]*fc.N[i+1]
+    h = h + h.get_dagger() + 0.3*fc.N[0] - 0.2
+    return fc, h
+
+
+def _spinful():
+    fc = fermionchain.Spinful_Fermionic_Chain(3, mode="ED")
+    h = 0
+    for i in range(2):
+        h = h + fc.Cdagup[i]*fc.Cup[i+1] + fc.Cdagdn[i]*fc.Cdn[i+1]
+    h = h + h.get_dagger()
+    for i in range(3):
+        h = h + 4.0*(fc.Nup[i]-0.5)*(fc.Ndn[i]-0.5)
+    return fc, h
+
+
+def _boson():
+    bc = bosonchain.Bosonic_Chain(3, maxnb=[4]*3)
+    h = 0
+    for i in range(2):
+        h = h + bc.Adag[i]*bc.A[i+1] + bc.Adag[i+1]*bc.A[i]
+    for i in range(3):
+        h = h + 0.3*bc.N[i]*bc.N[i] + 0.5*(bc.A[i] + bc.Adag[i])
+    return bc, h
+
+
+def _parafermion():
+    pf = parafermionchain.Parafermionic_Chain(4)
+    h = 0
+    for i in range(3):
+        h = h + pf.Chi[i]*pf.Chid[i+1]
+    return pf, h + h.get_dagger()
+
+
+def same_storage(A, B):
+    """Same format and the same stored arrays, in the same order"""
+    return (A.format == B.format and A.shape == B.shape
+            and A.dtype == B.dtype
+            and np.array_equal(A.indptr, B.indptr)
+            and np.array_equal(A.indices, B.indices)
+            and np.array_equal(A.data, B.data))
+
+
+@pytest.mark.parametrize("build,stored_alike", [
+    (lambda: _spin(["S=1/2"]*6), True),
+    (lambda: _spin(["S=1"]*4), False),
+    (lambda: _spin(["S=1/2", "S=1", "S=3/2", "S=1/2"]), False),
+    (_mixed, True), (_spinless, True), (_spinful, True), (_boson, True),
+    (_parafermion, True),
+], ids=["spin12", "spin1", "mixedspins", "spinfermion", "spinless",
+        "spinful", "boson", "parafermion"])
+def test_mo2matrix_equals_the_identity_route(build, stored_alike):
+    """Every entry is the same number, and on most chains the matrix is
+    stored exactly as before. On spin-1 and mixed-spin chains the old
+    route inherited the order of each row from a sparse product, which
+    reversed it, so there only the values are compared: the order moves a
+    product with a vector by rounding"""
+    chain, h = build()
+    chain.set_hamiltonian(h)
+    ed = chain.get_ED_obj()
+    ref = mo2matrix_reference(h, ed)
+    new = multioperator.MO2matrix(h, ed)
+    if stored_alike:
+        assert same_storage(ref, new)
+    ref = ref.tocsr(copy=True)
+    new = new.tocsr(copy=True)
+    ref.sum_duplicates()  # sorted storage, same values
+    new.sum_duplicates()
+    assert same_sparse(ref, new)
+

@@ -388,7 +388,12 @@ def list2MO(l):
 def MO2matrix(MO,obj):
     """Given a certain object containing the method "get_operator",
     return a matrix"""
-    out = 0.0*obj.get_identity() # initialize
+    Id = obj.get_identity() # identity, built once
+    out = 0.0*Id # initialize
+    # the format a product (c*Id)@F comes out in: csc from a csc identity,
+    # csr from any other sparse one (dia, csr)
+    fmt = "csc" if getattr(Id,"format",None)=="csc" else "csr"
+    from scipy.sparse import issparse
     # This is a consumption point (like write()/to_terms()), so drop
     # near-zero-coefficient terms here too -- e.g. the "0*identity()"
     # placeholder that "0 + MultiOperator" (the "h = 0; h = h + term"
@@ -398,10 +403,23 @@ def MO2matrix(MO,obj):
     # has no ("Id",1) entry) crashes get_operator() below even though
     # its contribution is exactly zero.
     for iop in _filter_small(MO.op): # loop over components
-        otmp = iop[0]*obj.get_identity() # factor
-        for i in range(len(iop)-1): # loop over terms in the product
-            term = iop[i+1] # get this term
-            otmp = otmp@obj.get_operator(term[0],term[1]) # multiply
+        if len(iop)==1: # a bare number times the identity
+            otmp = iop[0]*Id
+        else:
+            # the coefficient times the first factor, in the format
+            # (c*Id)@first factor had, rather than that product: the same
+            # entries without a sparse product per term. c*F is a new
+            # matrix, so the cached operator get_operator returns is not
+            # touched. Where the old product reversed the stored order of
+            # each row (spin-1 and mixed-spin chains) the order differs,
+            # which moves H@v by rounding only
+            # (tests/test_ed_operator_build.py)
+            term = iop[1]
+            otmp = iop[0]*obj.get_operator(term[0],term[1])
+            if issparse(otmp) and issparse(Id): otmp = otmp.asformat(fmt)
+            for i in range(2,len(iop)): # rest of the product
+                term = iop[i] # get this term
+                otmp = otmp@obj.get_operator(term[0],term[1]) # multiply
         out = out + otmp
     return out # return matrix
 
