@@ -151,6 +151,23 @@ def test_kpm_warns_when_the_chebyshev_vectors_are_truncated(version):
     assert len(_kpm_warnings(version, 64)) == 0
 
 
+@pytest.mark.parametrize("version", MPS_VERSIONS)
+def test_the_default_kpmmaxm_below_50_warns_when_it_truncates(version):
+    """kpmmaxm left at None takes maxm, also below 50: on the 16-site XX
+    chain maxm=20 truncates the Chebyshev vectors (doubling gap 3e-2) and
+    warns naming kpmmaxm=20; maxm=64 does not (gap 1e-5)."""
+    for maxm, nwarn in ((20, 1), (64, 0)):
+        sc = _xx(16, version, maxm=maxm)
+        _quiet(sc.gs_energy)
+        with warnings.catch_warnings(record=True) as W:
+            warnings.simplefilter("always")
+            sc.get_dynamical_correlator(name=(sc.Sz[7], sc.Sz[7]),
+                    es=np.linspace(-0.5, 2.5, 50), delta=0.1)
+        W = [w for w in W if "kpmmaxm" in str(w.message)]
+        assert len(W) == nwarn
+        if nwarn: assert "kpmmaxm=%d" % maxm in str(W[0].message)
+
+
 # --------------------------------------------------- magnetization
 
 
