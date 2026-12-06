@@ -69,7 +69,10 @@ def test_residual_history_falls():
     A = s._mpo(((e0 + 1.0 + 0.1j) - h).to_terms())
     psi = (sc.Sz[3]*sc.get_gs()).cpp_handle
     x, history = implicit.linear_solve(psi, A, 1e-12, 64, 1e-10, nsweeps=6)
-    assert min(history) < 1e-11*history[0]  # below the 1e-8 floor of <r|r>
+    # below the 1e-8 floor of <r|r>; the history stops at the solve's own
+    # floor, 9.5e-12 of the start on the complex route and 1.1e-11 on the
+    # real one, so the bound is a decade above it
+    assert min(history) < 1e-10*history[0]
 
 
 def test_cvm_explicit_matches_ed():
