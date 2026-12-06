@@ -3319,3 +3319,34 @@ starts from another state and moves by its solver noise.
   and steps (bit for bit), and a Hermitian step splits by the thin SVD
   with no Gram attempt: <Sz> moves by 1.4e-13 on a Neel quench at 30 sites,
   a TD spectrum by up to 1.6e-9; non-Hermitian sweeps are unchanged.
+- The energy variance behind the warning "this excited state may not have
+  converged" (`get_excited_states`, penalty and state-averaged, v2, v3 and
+  `"python"`) is the exact <(H-<H>)^2> of each state. The session applied
+  H to the state truncated to maxm, which cut the residual (H-E)|psi>, so
+  the variance read 2e-3 to 4e-2 of the true one on 12 to 30 sites; the
+  warning can now fire where it did not. Energies and states do not move,
+  and `gs_energy_fluctuation`, which was exact, does not either.
+- `get_gs_degeneracy` counts the levels within a window relative to the
+  energy scale per site and to the accuracy of the levels (`tol=1e-3`,
+  `nmax=32`; `delta=` raises TypeError): the XX chain gives 1 at 12 sites
+  (1.2422 before) and 16 sites (1.9689), 2.7952 at 24 sites on DMRG becomes
+  1, the 4-site non-reciprocal pair 2.0102 becomes 2.0000, the 6-site
+  transverse Ising chain 2.0 becomes 1.0005 (its splitting is 1.7e-3).
+- `kpmmaxm` follows maxm, with a floor of 50, and the accelerated KPM
+  recursion warns naming `kpmmaxm` when the doubling identity of its
+  moments fails above 1e-3 of mu_0. Spectra move only where maxm > 50: on
+  the XX chain at 24 sites and maxm=128 the peak of <Sz_c Sz_c> at
+  delta=0.1 goes from 0.212866 to 0.214129.
+- `get_magnetization`, `get_onsite_pairing` and the density readers in a
+  conserved sector return exact zeros for the components that change a
+  conserved charge, instead of raising.
+- The start of a sector solve on `"python"` draws half of its product
+  states uniformly from the sector and keeps half as permutations of one
+  plan: `get_excited(n=3)` of `ysr.kondo_chain(3, J=0.6)` at Nf=4, Sz=0 was
+  [-1.66255, 1.774427, 2.487214] and is [-1.66255, -1.393188, -0.907766],
+  equal to ED. Its seed comes from numpy's global stream at the first
+  sector start of a chain. On v3 the seed base is new for every session
+  and the product states have random coefficients; before, every v3
+  session drew the same start. The v3 start still has no singly occupied
+  site at even Nf, so a native Hubbard chain in a field (n=4, Nf=4,
+  B=0.5) stays 0.02 to 0.46 above sector ED: open.
