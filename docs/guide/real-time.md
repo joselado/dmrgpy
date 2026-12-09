@@ -84,6 +84,40 @@ each time in `ts`. Note that `evolve_WF` applies $e^{+iht}$, so pass `-h`
 for the physical evolution. With the states, we compute any overlap, for
 example the return amplitude $\langle\psi(0)|\psi(t)\rangle$.
 
+## Non-Hermitian quench
+
+For a non-Hermitian $H_1$, `evolve_and_measure` gives the normalized
+$\langle\psi(t)|O|\psi(t)\rangle/\langle\psi(t)|\psi(t)\rangle$, the
+no-jump trajectory of an open system. The biorthogonal formulation uses a
+second observable. We evolve a right state under $H$ and a left state under
+$H^\dagger$, both from $|\psi(0)\rangle$:
+
+$$O_{LR}(t)=\frac{\langle L(t)|O|R(t)\rangle}{\langle L(t)|R(t)\rangle},\qquad
+|R(t)\rangle=e^{-iHt}|\psi(0)\rangle,\quad |L(t)\rangle=e^{-iH^\dagger t}|\psi(0)\rangle.$$
+
+This is $\langle\psi(0)|e^{iHt}Oe^{-iHt}|\psi(0)\rangle$, the Heisenberg
+picture of a non-Hermitian generator. It enters the dynamical quantum phase
+transitions of non-Hermitian chains. For a Hermitian $H$ the two
+observables are the same.
+
+```python
+sc.set_hamiltonian(h0)
+wf0 = sc.get_gs()
+sc.set_hamiltonian(h1 + 0.3j*sc.Sz[0])     # non-Hermitian H1
+(ts, sz, info) = sc.evolve_and_measure_biorthogonal(sc.Sz[2], wf0,
+                                                   nt=100, dt=0.05, info=True)
+```
+
+The overlap $\langle L(t)|R(t)\rangle$ is conserved by the exact evolution,
+so its drift `info["eps"]` measures the error of the truncation and of the
+time step. The method warns when it exceeds $10^{-3}$; then raise
+`sc.maxm` or lower `dt`. `info["beta"]` is $|\langle L|R\rangle|$ for unit
+states: it decays when gain and loss pull the two states apart, and then
+the ratio is more sensitive to truncation. It uses two-site TDVP, on
+`itensor_version=3` and `"python"`; `mode="ED"` states are evolved exactly.
+The method follows arXiv:2609.15099 (Javanmard and Kazemian), with each
+state truncated on its own.
+
 ## Choosing the propagator
 
 `sc.tevol_method` selects the algorithm:

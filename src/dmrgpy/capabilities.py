@@ -230,6 +230,15 @@ _ROWS_SINCE_GATE = (
                      "test_charge_gap_on_the_interleaved_spinful_chain",
                      "tests/test_audit_2026_12_06_leads2.py::"
                      "test_charge_gap_python_matches_v3_at_a_larger_size")),
+    # 3. Biorthogonal real-time evolution after a non-Hermitian quench
+    # (biorthogonalevolution.py, arXiv:2609.15099's independent scheme).
+    # julia_live raises, the author's pick of 2026-12-09.
+    Capability("evolution.biorthogonal", 3, _NO_JULIA,
+               ("evolve_and_measure_biorthogonal",),
+               gate=("tests/test_biorthogonal_evolution.py::"
+                     "test_matches_exact_biorthogonal_evolution",
+                     "tests/test_biorthogonal_evolution.py::"
+                     "test_python_matches_v3_at_larger_size")),
 )
 
 CAPABILITIES = {}

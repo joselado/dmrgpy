@@ -1,0 +1,188 @@
+"""Biorthogonal real-time evolution after a non-Hermitian quench.
+
+    O_LR(t) = <L(t)|O|R(t)> / <L(t)|R(t)>,
+    |R(t)> = e^{-iHt}|psi0>,   |L(t)> = e^{-iH^dagger t}|psi0>,
+
+so that <L(t)| = <psi0|e^{iHt}, and the numerator is the Heisenberg
+operator e^{iHt} O e^{-iHt} in the start state. For a Hermitian H the two
+states are one and O_LR(t) is the normalized <psi(t)|O|psi(t)>, what
+timedependent.evolve_and_measure returns.
+
+The scheme is the independent one of arXiv:2609.15099 (Javanmard and
+Kazemian): R is evolved under H and the ket L under H^dagger, each by the
+chain's own real-time step with its own truncation. The left ket is
+evolved forward with e^{-i dt H^dagger}, H^dagger taken on the
+MultiOperator; NH-DMRG's transposed left state is another object, and
+conj(L) under H^T with the same step would be e^{+iH^dagger t}.
+
+The certificate is exact: <L(t)|R(t)> = <psi0|psi0> for the exact
+evolution, so eps(t) = |<L(t)|R(t)>/<psi0|psi0> - 1| measures the error
+of the integration and of the truncation together (Eq. 18 there). The
+norms carry physics under a non-Hermitian H, so each state is brought to
+unit norm after a step and the logarithm of the factor is accumulated;
+the observable is a ratio and does not see it, eps does. The plan and the
+measured checks are in docs/biorthogonal_tdvp_plan.md.
+"""
+
+import warnings
+
+import numpy as np
+
+from . import multioperator
+from .capabilities import REFUSAL
+
+
+# The drift of <L|R> above which a result is warned (the author's pick of
+# 2026-12-09).
+EPS_WARN = 1e-3
+
+
+class BiorthogonalDriftWarning(UserWarning):
+    """The conserved overlap <L(t)|R(t)> drifted above EPS_WARN."""
+
+
+def evolve_and_measure_biorthogonal(self, operator, wf, nt=1000, dt=1e-2,
+                                    mode=None, info=False):
+    """(ts, values) with values[k] = O_LR(k*dt), and a dict as a third
+    element with info=True: "eps" and "beta" per time, "certificate" (the
+    largest eps), "converged" (certificate <= EPS_WARN), "hermitian" (one
+    state evolved), "log_norm_left"/"log_norm_right" (the accumulated
+    log norms) and "cost" (number of steps per state)."""
+    from .mpsalgebra import wavefunction_mode
+    if wf is None:
+        raise ValueError("wf is the start state of the quench and is "
+                         "required: an eigenstate of H does not evolve")
+    route = wavefunction_mode(wf, mode=mode)
+    O = multioperator.obj2MO(operator)
+    h = multioperator.obj2MO(self.hamiltonian)
+    hermitian = bool(h.is_hermitian())
+    nt = int(nt)
+    if route == "ED":
+        out = _evolve_ed(self, h, O, wf, nt, dt, hermitian)
+    else:
+        out = _evolve_mps(self, h, O, wf, nt, dt, hermitian)
+    values, eps, beta, logl, logr = out
+    ts = np.array([dt*k for k in range(nt)])
+    certificate = float(np.max(eps)) if len(eps) else 0.0
+    if certificate > EPS_WARN:
+        k = int(np.argmax(eps))
+        warnings.warn(
+            "biorthogonal evolution: <L(t)|R(t)> drifted by %.2e from its "
+            "conserved value at t=%.4g (warned above %.0e); raise maxm "
+            "(now %s) or lower dt (now %g)"
+            % (certificate, ts[k], EPS_WARN, getattr(self, "maxm", None), dt),
+            BiorthogonalDriftWarning, stacklevel=3)
+    values = np.array(values, dtype=complex)
+    if not info:
+        return ts, values
+    rep = {"eps": np.array(eps), "beta": np.array(beta),
+           "certificate": certificate,
+           "converged": bool(certificate <= EPS_WARN),
+           "hermitian": hermitian,
+           "log_norm_left": np.array(logl), "log_norm_right": np.array(logr),
+           "cost": {"steps_per_state": nt,
+                    "states": 1 if hermitian else 2},
+           "route": route}
+    return ts, values, rep
+
+
+def _eps(lr, logl, logr, n0):
+    """|<L|R>/<psi0|psi0> - 1| with <L|R> = e^{logl+logr} lr."""
+    with np.errstate(over="ignore", invalid="ignore"):
+        e = abs(np.exp(logl + logr)*lr/n0 - 1.0)
+    return float(e) if np.isfinite(e) else np.inf
+
+
+def _loop(nt, overlap, braket, step_r, step_l, norm, scale, psi0, n0,
+          hermitian):
+    """The measure-then-step loop shared by both routes. step_l is None
+    when H is Hermitian, and then L is R."""
+    r = psi0
+    l = psi0
+    n_start = norm(psi0)
+    r = scale(r, 1.0/n_start)
+    l = r
+    logr = logl = float(np.log(n_start))
+    values, eps, beta, logls, logrs = [], [], [], [], []
+    for k in range(nt):
+        # measure before stepping, so entry k is time k*dt, as in
+        # timedependent.evolve_and_measure
+        lr = overlap(l, r)
+        values.append(braket(l, r)/lr)
+        beta.append(abs(lr))
+        eps.append(_eps(lr, logl, logr, n0))
+        logls.append(logl)
+        logrs.append(logr)
+        if k == nt - 1:
+            break
+        r = step_r(r)
+        nr = norm(r)
+        r = scale(r, 1.0/nr)
+        logr += float(np.log(nr))
+        if hermitian:
+            l, logl = r, logr
+        else:
+            l = step_l(l)
+            nl = norm(l)
+            l = scale(l, 1.0/nl)
+            logl += float(np.log(nl))
+    return values, eps, beta, logls, logrs
+
+
+def _evolve_ed(self, h, O, wf, nt, dt, hermitian):
+    from .edtk import tdtk
+    from .edtk.edchain import State
+    edobj = self.get_ED_obj()
+    H = edobj.get_operator(h)
+    A = edobj.get_operator(O)
+    v0 = np.array(wf.v if isinstance(wf, State) else wf, dtype=complex)
+    n0 = complex(np.vdot(v0, v0))
+    # tdtk.evolve applies e^{+iht}, so -H gives e^{-iHt}
+    step_r = tdtk.stepper(-H, dt)
+    step_l = None if hermitian else tdtk.stepper(-H.conj().T, dt)
+    return _loop(nt, lambda l, r: complex(np.vdot(l, r)),
+                 lambda l, r: complex(np.vdot(l, A@r)),
+                 step_r, step_l, lambda v: float(np.linalg.norm(v)),
+                 lambda v, c: v*c, v0, n0, hermitian)
+
+
+def _evolve_mps(self, h, O, wf, nt, dt, hermitian):
+    from .timedependent import check_tevol_method
+    from . import mps as mpsmod
+    if self.itensor_version not in (3, "python"):
+        raise REFUSAL("evolve_and_measure_biorthogonal runs on "
+                      "itensor_version=3 and \"python\" only (got %r); "
+                      "mode=\"ED\" is the exact route"
+                      % (self.itensor_version,))
+    check_tevol_method(self)
+    if self.tevol_method not in ("TDVP", "AUTO"):
+        # the step is two-site TDVP with its norm change kept, which the
+        # other integrators do not offer; said, not done silently
+        warnings.warn("evolve_and_measure_biorthogonal: tevol_method=%r is "
+                      "not available for this method, two-site TDVP is "
+                      "used instead" % (self.tevol_method,), UserWarning,
+                      stacklevel=4)
+    from .groundstate import send_hamiltonian
+    send_hamiltonian(self)
+    self._session.set_sweep_params(self.maxm, self.nsweeps, self.cutoff,
+                                   self.noise)
+    self._session.set_mpomaxm(max(self.maxm, self.mpomaxm))
+    Hop = self.toMPO(h)
+    Hd = None if hermitian else self.toMPO(h.get_dagger())
+    Aop = self.toMPO(O)
+    n0 = complex(wf.dot(wf))
+
+    def make_step(op):
+        # normalize=0: under a non-Hermitian H the norm change at real dt
+        # is physics, and the certificate needs it (v3 normalizes after a
+        # real dt by default)
+        def step(psi):
+            handle = self._session.tdvp_step(op.cpp_handle, psi.cpp_handle,
+                                             dt, 2, 50, 0)
+            return mpsmod.MPS(self, cpp_handle=handle).copy()
+        return step
+    return _loop(nt, lambda l, r: complex(l.dot(r)),
+                 lambda l, r: complex(Aop.aMb(l, r)),
+                 make_step(Hop), None if hermitian else make_step(Hd),
+                 lambda psi: float(psi.norm()),
+                 lambda psi, c: psi*c, wf.copy(), n0, hermitian)

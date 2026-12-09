@@ -1393,7 +1393,7 @@ class Chain:
                               krylov=int(krylov), maxiter=int(maxiter),
                               shift_energy=bool(shift_energy))
 
-    def tdvp_step(self, H, wf, dt, num_center=2):
+    def tdvp_step(self, H, wf, dt, num_center=2, niter=50, normalize=-1):
         """One TDVP step of size dt, given an already-built MPO H (e.g.
         from build_operator()) and a raw MPS handle wf -- lets a caller
         (tdz.py's TDZ submode) drive the evolution one variable-sized step
@@ -1424,10 +1424,18 @@ class Chain:
         preceding global_subspace_expand() call exists to add."""
         if num_center == 1:
             with _bk.pad_bonds_suspended():
-                return _tdvp_step_fn(wf.copy(), H, dt, cutoff=self.cutoff,
-                        maxdim=self.maxm, niter=50, num_center=num_center)
-        return _tdvp_step_fn(wf.copy(), H, dt, cutoff=self.cutoff,
-                maxdim=self.maxm, niter=50, num_center=num_center)
+                out = _tdvp_step_fn(wf.copy(), H, dt, cutoff=self.cutoff,
+                        maxdim=self.maxm, niter=niter, num_center=num_center)
+        else:
+            out = _tdvp_step_fn(wf.copy(), H, dt, cutoff=self.cutoff,
+                    maxdim=self.maxm, niter=niter, num_center=num_center)
+        # normalize as v3's Chain::tdvp_step takes it: 1 always, and -1
+        # and 0 never here, since this step has never normalized (-1 on v3
+        # normalizes after a real dt, which this route leaves to the
+        # callers, all of which restore their own norm)
+        if normalize == 1:
+            out = _renormalized(out, 1.0)
+        return out
 
     def global_subspace_expand(self, H, phi, krylov_order, cutoff, maxdim=0):
         """Krylov-subspace global subspace expansion (arXiv:2005.06104),

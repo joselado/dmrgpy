@@ -1458,6 +1458,15 @@ class Many_Body_Chain():
       Rayleigh-Ritz on the last states; see nhlevels.py"""
       from .nhlevels import levels
       return levels(self,**kwargs)
+  def evolve_and_measure_biorthogonal(self,operator,wf,**kwargs):
+      """Biorthogonal observable after a quench from wf:
+      <L(t)|O|R(t)>/<L(t)|R(t)>, with R evolved under H and the ket L
+      under H^dagger. Returns (ts, values), and a dict with info=True;
+      warns when the conserved <L|R> drifts above 1e-3. Equal to the
+      normalized <psi(t)|O|psi(t)> for a Hermitian H. See
+      biorthogonalevolution.py"""
+      from .biorthogonalevolution import evolve_and_measure_biorthogonal
+      return evolve_and_measure_biorthogonal(self,operator,wf,**kwargs)
   def gs_energy_fluctuation(self,**kwargs):
       """Compute the energy fluctuation sqrt(|<H^2>-<H>^2|), a measure of
       how sharply the computed state is an eigenstate of H (~0 when it

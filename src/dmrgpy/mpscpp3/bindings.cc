@@ -1017,7 +1017,7 @@ PYBIND11_MODULE(_dmrgcpp, m)
                "Returns (correlator, final_wf)")
         .def("tdvp_step",&Chain::tdvp_step,
              py::arg("H"),py::arg("wf"),py::arg("dt"),py::arg("num_center")=2,
-             py::arg("niter")=50,
+             py::arg("niter")=50,py::arg("normalize")=-1,
              "One TDVP step of size dt (may be complex -- see "
              "TDVP/README.md's own \"t\" convention) applied to an "
              "already-built MPO H and MPS wf, one-site (num_center=1) or "
@@ -1028,7 +1028,10 @@ PYBIND11_MODULE(_dmrgcpp, m)
              "(used by the \"TDZ\" complex-time-evolution dynamical "
              "correlator, see tdz.py, whose per-step contour increment "
              "varies with t). One-site TDVP doesn't grow bond dimension "
-             "on its own -- pair with global_subspace_expand() below.")
+             "on its own -- pair with global_subspace_expand() below. "
+             "normalize=-1 normalizes after a real dt only, 0 never, 1 "
+             "always; a non-Hermitian H at real dt needs 0 to keep its "
+             "norm change.")
         .def("metts_vev",[](Chain& self, std::vector<std::vector<PyTerm>> const& terms_ops,
                              double T, int nsamples, int nwarmup,
                              double dbeta_half_step,

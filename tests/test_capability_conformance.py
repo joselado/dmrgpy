@@ -225,6 +225,15 @@ def p_tdvp(b):
     return _evolution(b, "TDVP")
 
 
+def p_biorthogonal(b):
+    """<L(t)|Sz_0|R(t)>/<L|R> after a quench to the non-Hermitian chain."""
+    sc = _spin(b)
+    wf = sc.applyoperator(sc.Sx[1], sc.get_gs())
+    sc.set_hamiltonian(sc.hamiltonian + 0.3j * sc.Sz[0] + 0.2 * sc.Sx[2])
+    out = sc.evolve_and_measure_biorthogonal(sc.Sz[0], wf, nt=20, dt=0.05)
+    return np.array(out[1])[[1, 5, 10, 19]]
+
+
 def p_tdvp_gse(b):
     return _evolution(b, "TDVP_GSE")
 
@@ -412,6 +421,7 @@ PROBES = {
     "entropy.bond": Probe(p_bond_entropy, r_bond_entropy),
     "algebra.elementwise": Probe(p_elementwise),
     "evolution.tdvp": Probe(p_tdvp, tol=1e-5),
+    "evolution.biorthogonal": Probe(p_biorthogonal, tol=1e-5),
     "evolution.tdvp_gse": Probe(p_tdvp_gse, tol=1e-5),
     "evolution.tdvp_cbe": Probe(p_tdvp_cbe, tol=1e-5),
     "evolution.tebd": Probe(p_tebd, tol=1e-5),

@@ -419,6 +419,10 @@ Dynamical correlators and real-time evolution
   takes the Arnoldi route, chosen by `mpsalgebra.mpo_is_hermitian(H)` and
   never by `dt` (`test_pyitensor_time_evolution_review.py`,
   `test_nh_time_evolution.py`).
+- `evolve_and_measure_biorthogonal` evolves R under H and the ket L under
+  H^dagger with v3's `tdvp_step(normalize=0)`, keeping the norms, since
+  its certificate is the conserved <L|R>; do NOT let it take the default
+  normalization of a real dt (`test_biorthogonal_evolution.py`).
 - `mode="ED"` real-time routes are `expm_multiply` and start from the
   cached ground state when called without `wf=`
   (`test_audit_2026_09_24c_realtime.py`).

@@ -2197,7 +2197,8 @@ class Chain
     // different value, hence the added (default-preserving) parameter
     // rather than a second near-duplicate method.
     MPS
-    tdvp_step(MPO const& H, MPS psi, Cplx dt, int num_center=2, int niter=50) const
+    tdvp_step(MPO const& H, MPS psi, Cplx dt, int num_center=2, int niter=50,
+              int normalize=-1) const
         {
         Cplx t = Cplx(0.0,-1.0)*dt;
         auto sweeps = Sweeps(1);
@@ -2237,7 +2238,14 @@ class Chain
         // evolution is what this flag was doing for them anyway -- their
         // restore now also absorbs the small truncation drift that
         // forced normalization used to mask.
-        bool norm_preserving = (dt.imag() == 0.0);
+        //
+        // A real dt preserves the norm only for a Hermitian H. A caller
+        // that evolves under a non-Hermitian H and needs the norm change
+        // (the biorthogonal evolution, biorthogonalevolution.py, whose
+        // certificate is the conserved <L|R>) passes normalize=0; -1 is
+        // the rule above, 1 always normalizes.
+        bool norm_preserving = (normalize < 0) ? (dt.imag() == 0.0)
+                                               : (normalize != 0);
         tdvp(psi,H,t,sweeps,{"Quiet",!verbose_,"Silent",!verbose_,
                               "NumCenter",num_center,
                               "Truncate",num_center==2,

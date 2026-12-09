@@ -368,7 +368,12 @@ of the target are the same set of files, so add a new header folder to both
   made v3's TDZ return too much spectral weight (the 2026-09 audit measured
   36% too much, 0.340676 against an exact 0.25, finding #7; the post-fix
   0.249473 re-measures, the "before" figure does not now that the extension
-  has been rebuilt). Only the two-site TDVP algorithm is used
+  has been rebuilt). The rule is right for a Hermitian H only: a
+  real-dt step under a non-Hermitian H changes the norm by physics, so
+  `tdvp_step` takes `normalize=` (-1 the rule above, the default; 0
+  never; 1 always), and the biorthogonal evolution
+  (`biorthogonalevolution.py`) passes 0, since its certificate needs the
+  norms (`test_biorthogonal_evolution.py`). Only the two-site TDVP algorithm is used
   (`NumCenter=2`); the global subspace expansion machinery in
   `TDVP/basisextension.h` (mainly useful for one-site TDVP or long-range
   Hamiltonians) is not wired in, since two-site TDVP already grows bond
