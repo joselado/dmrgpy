@@ -9440,6 +9440,34 @@ also in `check_resolvent_call`): the 20 points coincide and the fit is
 0/0, which returned a NaN curve with spread and bias 0.0. A curve that is
 not finite now reads NaN in both certificates and warns.
 
+### 4.15 Biorthogonal real-time evolution (`biorthogonalevolution.py`)
+
+We will now see how `evolve_and_measure_biorthogonal` is built. It returns
+<L(t)|O|R(t)>/<L(t)|R(t)>, with R evolved under H and the ket L under
+H^dagger, both from the start state. This is the independent scheme of
+arXiv:2609.15099: each state is evolved by the chain's two-site TDVP step
+with its own truncation. The coupled cross-Gram scheme is not built.
+
+- One Python loop serves v3 and `"python"`. It calls
+  `self._session.tdvp_step(H, psi, dt, 2, 50, 0)` with two MPOs, H and
+  H^dagger, built once from the MultiOperator (`get_dagger()`). The left
+  ket is evolved forward. This is not the transposed left state of
+  NH-DMRG.
+- The last argument is `normalize=0`. v3's step normalizes after a real
+  dt by default, which is right only for a Hermitian H. The loop puts
+  each state to unit norm itself and accumulates the logarithm of the
+  factor, since the norm change is physics here.
+- The certificate is the drift of <L|R>, which the exact evolution
+  conserves. It warns above `EPS_WARN` = 1e-3 (`BiorthogonalDriftWarning`).
+- When `MultiOperator.is_hermitian()` proves H Hermitian, L is R and one
+  state is evolved.
+- The route follows the state (`wavefunction_mode`). An ED state goes
+  through `EDchain.state_vector`, so a state of another sector is
+  refused, and both vectors are evolved with `expm_multiply`.
+- `julia_live` and v2 raise `NotImplementedError`.
+
+The measured checks are in `docs/biorthogonal_tdvp_plan.md`.
+
 ## 5. Backend performance: v3 vs the pure-Python backend
 
 The pure-Python backend (`itensor_version="python"`) trades raw speed for

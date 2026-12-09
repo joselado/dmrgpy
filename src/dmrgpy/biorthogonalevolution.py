@@ -44,7 +44,8 @@ class BiorthogonalDriftWarning(UserWarning):
 def evolve_and_measure_biorthogonal(self, operator, wf, nt=1000, dt=1e-2,
                                     mode=None, info=False):
     """(ts, values) with values[k] = O_LR(k*dt), and a dict as a third
-    element with info=True: "eps" and "beta" per time, "certificate" (the
+    element with info=True: "eps" (also as "residuals") and "beta" per
+    time, "certificate" (the
     largest eps), "converged" (certificate <= EPS_WARN), "hermitian" (one
     state evolved), "log_norm_left"/"log_norm_right" (the accumulated
     log norms) and "cost" (number of steps per state)."""
@@ -75,7 +76,8 @@ def evolve_and_measure_biorthogonal(self, operator, wf, nt=1000, dt=1e-2,
     values = np.array(values, dtype=complex)
     if not info:
         return ts, values
-    rep = {"eps": np.array(eps), "beta": np.array(beta),
+    rep = {"eps": np.array(eps), "residuals": np.array(eps),
+           "beta": np.array(beta),
            "certificate": certificate,
            "converged": bool(certificate <= EPS_WARN),
            "hermitian": hermitian,
@@ -131,11 +133,13 @@ def _loop(nt, overlap, braket, step_r, step_l, norm, scale, psi0, n0,
 
 def _evolve_ed(self, h, O, wf, nt, dt, hermitian):
     from .edtk import tdtk
-    from .edtk.edchain import State
     edobj = self.get_ED_obj()
     H = edobj.get_operator(h)
     A = edobj.get_operator(O)
-    v0 = np.array(wf.v if isinstance(wf, State) else wf, dtype=complex)
+    # state_vector refuses a state of another conserved sector, also one
+    # of the same dimension
+    v0 = np.array(edobj.state_vector(
+        wf, what="evolve_and_measure_biorthogonal"), dtype=complex)
     n0 = complex(np.vdot(v0, v0))
     # tdtk.evolve applies e^{+iht}, so -H gives e^{-iHt}
     step_r = tdtk.stepper(-H, dt)
