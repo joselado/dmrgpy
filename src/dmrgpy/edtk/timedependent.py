@@ -2,6 +2,7 @@ import numpy as np
 from scipy.sparse import linalg as slg
 from scipy.sparse import identity
 from .tdtk import evolve # evolve the wavefunction
+from . import tdtk
 from .. import multioperator
 from .edchain import State
 
@@ -41,6 +42,9 @@ def evolution_ABC(self,h,A=None,B=None,C=None,wf=None,nt=100,dt=0.01):
     same = C is A
     wfC = wfA if same else Cop@wf # apply operator
     cs = [] # empty list
+    # -Hop: evolve() applies e^{+iht}, so this is e^{-iHt}, forward in
+    # time (see the docstring); built once, see tdtk.stepper
+    step = tdtk.stepper(-Hop,dt)
     for it in range(nt): # loop
         # Measure *before* evolving, so cs[k] is the t=k*dt value and lines
         # up with the ts grid built above -- same fix, and same reason, as
@@ -52,11 +56,9 @@ def evolution_ABC(self,h,A=None,B=None,C=None,wf=None,nt=100,dt=0.01):
         # convention or every such comparison is off by one step.
         c = np.conjugate(wfC)@Bop@wfA # compute braket
         cs.append(c) # store value
-        # -Hop: evolve() applies e^{+iht}, so this is e^{-iHt}, forward in
-        # time (see the docstring)
-        wfA = evolve(wfA,-Hop,t=dt,dt=dt) # evolve wavefunction
+        wfA = step(wfA) # evolve wavefunction
         if same: wfC = wfA
-        else: wfC = evolve(wfC,-Hop,t=dt,dt=dt) # evolve wavefunction
+        else: wfC = step(wfC) # evolve wavefunction
     cs = np.array(cs) # to array
     return ts,cs # return
 
@@ -122,6 +124,7 @@ def evolution_DC(self,h=None,name=None,nt=100,dt=0.01,wf0=None,e0=None,**kwargs)
     wfc = np.conjugate(wf0) # conjugate wavefunction
     cs = [] # empty list
     ht = Hop - e0*identity(Hop.shape[0],dtype=np.complex128)
+    step = tdtk.stepper(ht,dt) # built once, see tdtk.stepper
     for it in range(nt): # loop
         # Measure *before* evolving, so cs[k] is C(k*dt) and lines up with
         # the ts=[0,dt,...,(nt-1)*dt] grid built above -- see the
@@ -133,7 +136,7 @@ def evolution_DC(self,h=None,name=None,nt=100,dt=0.01,wf0=None,e0=None,**kwargs)
         # ED stays a valid cross-check of them.
         c = wfc@Bop@wf # store
         cs.append(c) # store value
-        wf = evolve(wf,ht,t=dt,dt=dt) # evolve wavefunction
+        wf = step(wf) # evolve wavefunction
         wf = wf.reshape((wf.shape[0]))
     cs = np.array(cs) # to array
     return ts,cs # return

@@ -187,7 +187,14 @@ def get_moments_vivj_python(m0,vi,vj,n=100):
   edtk/dynamics.py (the non-Hermitian KPM uses get_mu_n_nh instead) and
   edtk/distribution.py, whose X is Hermitian by construction (its scale
   comes from eigsh), where the check also catches a `scale` too small for
-  X."""
+  X.
+
+  With the ED device switch on (edtk/device.py) a matrix of dimension
+  device.MIN_DIM or more is expanded on the device, with the same
+  recursion and the same check, run on the whole array after the loop."""
+  from ..edtk import device
+  if device.on_device(m0.shape[0]):
+    return device.kpm_moments(m0,vi,vj,n)
   m = csc_matrix(m0,dtype=np.complex128)
   mus = np.zeros(n,dtype=np.complex128) # empty arrray for the moments
   bound = np.sqrt(np.abs(algebra.braket_ww(vi,vi).real
@@ -236,6 +243,9 @@ def get_mu_n_nh(hs,hs_dag,wfa,wfb,n=100):
   length n, complex, with mu_n[k] = <wfb|vn[2k-1]> in the notation of the
   reference (only the odd-order Chebyshev vectors of the coupled H/H^dagger
   recursion enter the final reconstruction, see spec_from_moments_nh)."""
+  from ..edtk import device
+  if device.on_device(hs.shape[0]):
+    device._warn_host("the non-Hermitian ED KPM")
   hs = csc_matrix(hs,dtype=np.complex128)
   hs_dag = csc_matrix(hs_dag,dtype=np.complex128)
   v = algebra.matrix2vector(wfa)

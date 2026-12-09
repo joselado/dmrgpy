@@ -22,6 +22,20 @@ def evolve(w,h,t=0.0,mode="scipy",dt=0.01,de=0.0,dp=0.0):
     return scipy_evolution(w,h,t)
   else: raise ValueError("Unknown time evolution mode %s" % mode)
 
+def stepper(h,t):
+  """The map w -> evolve(w,h,t=t) for one fixed h and t, built once for
+  a loop of steps. With the ED device switch on (edtk/device.py) and a
+  Hermitian h of dimension device.MIN_DIM or more, the matrix goes to the
+  device once and every step is a Chebyshev expansion there; otherwise it
+  is evolve() itself, unchanged."""
+  from . import device
+  if device.on_device(h.shape[0]):
+    from ..algebra import algebra
+    if algebra.is_hermitian(h): return device.Stepper(h,t)
+    device._warn_host("non-Hermitian ED real-time evolution")
+  return lambda w: evolve(w,h,t=t,dt=t)
+
+
 def scipy_evolution(psi,h,t):
   """e^{+iht}|psi>, exactly (to rounding) and unitarily.
 

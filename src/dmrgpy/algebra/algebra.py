@@ -177,6 +177,10 @@ def _deflated_lowest_hermitian(h,n):
   real = hs is not None
   if not real: hs = h # the matrix the rounds work with
   dt = np.float64 if real else np.complex128
+  # with the ED device switch on, the Krylov solve of each round runs on
+  # the device; everything around it below is the same code
+  from ..edtk import device
+  hdev = device.upload(hs,dt) if device.on_device(dim) else None
   es,vs = [],[] # levels and (orthonormal) eigenvectors found so far
   sigma = None # where deflated levels get parked; set after the first round
   while len(es)<n:
@@ -195,8 +199,15 @@ def _deflated_lowest_hermitian(h,n):
         y = y - V@(Vh@y) # P h P x
         return y + sg*(V@c) # ... + sigma |V><V| x
       A = slg.LinearOperator((dim,dim),matvec=mv,dtype=dt)
-    e,vec = slg.eigsh(A,k=k,which="SA",maxiter=int(maxiter),tol=tol,
-                      ncv=_ncv(k,dim))
+    def arpack(A=A,k=k):
+      return slg.eigsh(A,k=k,which="SA",maxiter=int(maxiter),tol=tol,
+                       ncv=_ncv(k,dim))
+    if hdev is None: e,vec = arpack()
+    else: # the same round on the device (edtk/device.py), V padded to n
+      Vp = np.zeros((dim,n),dtype=dt)
+      if m>0: Vp[:,:m] = V
+      e,vec = device.lowest_hermitian(hdev,Vp,sigma if m>0 else 0.,k,dt,
+                                      arpack)
     got,emin = 0,None
     for j in np.argsort(e.real):
       if sigma is not None and e[j].real>sigma-1.0: continue # a deflated copy
@@ -385,6 +396,9 @@ def lowest_states(h,n=10,**kwargs):
       # level can still lose copies -- non-Hermitian ED is not the path used
       # to validate DMRG, and a correct non-Hermitian version needs
       # biorthogonal (left/right) deflation rather than this one.
+      from ..edtk import device
+      if device.on_device(h.shape[0]):
+        device._warn_host("the non-Hermitian ED eigensolver")
       k = _arpack_k(n,h.shape[0])
       eig,eigvec = slg.eigs(h,k=k,which="SR",maxiter=int(maxiter),tol=tol,
                             ncv=_ncv(k,h.shape[0]))

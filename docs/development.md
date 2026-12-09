@@ -2950,6 +2950,48 @@ is *not* deflated — the projector needs orthogonal eigenvectors — and can
 still drop copies. See `docs/ed_vs_dmrg_degenerate_multiplets.md` and
 `tests/test_ed_degenerate_levels.py`.
 
+#### 4.3b The ED device switch (`edtk/device.py`)
+
+`device.set_backend("jax")` moves three sparse ED routes to a GPU. The
+switch is global and separate from `pyitensor.backend`, so ED can run on
+the card while the MPS backend stays on the CPU. On the RTX A2000 of d22
+(slow float64) that is the useful setting: the ED routes are products of
+a sparse matrix with a vector, so they are limited by memory bandwidth,
+and they win 8 to 14 times over one CPU core at 18 and 20 sites (KPM
+loop of 500 moments 0.50 s against 4.2 s, a Lanczos step 1.9 ms against
+23.5 ms at 18 sites), while TASK on the pyitensor backend loses there.
+Each route is chosen by `device.on_device(dim)`: the switch is on and the
+dimension is at least `device.MIN_DIM`. jax is imported only when the
+switch is set, so it stays off the import path.
+
+- `kpm.get_moments_vivj_python` hands the whole recursion to
+  `device.kpm_moments`, one jitted loop. The moment bound is checked on
+  the whole array after the loop, and a moment that is not finite fails
+  it too, since a diverging recursion overflows to nan and `abs(nan)` is
+  not above any bound.
+- `algebra._deflated_lowest_hermitian` replaces only its `eigsh` call by
+  `device.lowest_hermitian`, a thick-restart Lanczos with full
+  reorthogonalization (two passes of classical Gram-Schmidt) and ARPACK's
+  stop at `tol=0`. The unit scale, the real or complex choice, sigma, the
+  acceptance of the lowest level, the reorthogonalization against the
+  found levels and the residual check stay the same code. V is padded to
+  n columns, so one round shape is compiled per call. When the restart
+  budget runs out, the round goes back to ARPACK with a warning.
+- `tdtk.stepper(h, t)` builds a `device.Stepper` once per real-time loop
+  (`evolution_ABC`, `evolution_DC`), so H is uploaded once. A step is a
+  Chebyshev expansion of e^{+iht} over the Gershgorin interval, with
+  Bessel coefficients cut where every further one is below 1e-18 and the
+  phase of the centre taken out exactly, so a constant offset in H does
+  not lengthen it. It agrees with `expm_multiply` to about 1e-16.
+
+The matrix is a jit argument, never a captured constant: captured, XLA
+constant-folds it for minutes (3 minutes at dimension 2^20). The
+non-Hermitian routes (`eigs`, `get_mu_n_nh`, a non-Hermitian real-time
+step) stay on the host and warn once each. Building H, imaginary time
+(`imaginarytime._ed`) and the dense paths below `algebra.maxsize` stay on
+the host. `tests/test_ed_device.py` runs every route under jax on the CPU
+against the host.
+
 ### 4.4 The in-process C++ backend (ITensor v2 and v3)
 
 `mpscpp2/bindings.cc` and `mpscpp3/bindings.cc` each compile a pybind11

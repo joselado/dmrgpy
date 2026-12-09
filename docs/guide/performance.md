@@ -75,3 +75,23 @@ shapes so that each kernel is compiled only once. With padding on, the
 default `backend.set_jit("auto")` also fuses the kernels. For a KPM
 correlator, keep `kpmmaxm` equal to `maxm`, which the default does. See `docs/gpu_cpu_performance.md`
 for the measurements.
+
+Exact diagonalization has its own switch. It moves the sparse ED routes
+to the GPU: the Krylov solve of the ground and excited states, the KPM
+moments of a dynamical correlator, and real-time evolution. These are
+products of a sparse matrix with a vector, so they are limited by memory
+bandwidth and not by double-precision arithmetic, and a consumer card
+also gives a speedup. The switch is separate from the one above, so ED
+can run on the GPU while the MPS backend stays on the CPU:
+
+```python
+from dmrgpy.edtk import device
+device.set_backend("jax")        # "numpy", the default, goes back to the CPU
+```
+
+The results agree with the CPU ones to rounding. Only a Hermitian matrix
+of dimension at least `device.MIN_DIM` goes to the GPU. A smaller one is
+faster on the CPU. A non-Hermitian matrix stays on
+the CPU and warns once. Building the Hamiltonian, imaginary-time
+evolution and the full diagonalization below dimension 2000 stay on the
+CPU.
