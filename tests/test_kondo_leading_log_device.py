@@ -69,6 +69,10 @@ CASES = {
     "thermal": (lambda: _chain(3, T=2.), {}),
     "thermal, onshell T0": (lambda: _chain(3, T=2.), {"onshell": "T0"}),
     "stopped": (_free_spin, {"Jrho_s": -0.2, "eVs": EVS_WIDE}),
+    # the energy cut of the eigenbasis: 5 of the 16 states
+    "cut, complex": (lambda: _chain(4, by=3e-5),
+                     {"eVs": np.linspace(-6e-4, 6e-4, 9) + 1.3e-6, "omega0": 4e-4,
+                      "Gamma0": 1e-6, "e_cut": 1.2e-3}),
 }
 
 

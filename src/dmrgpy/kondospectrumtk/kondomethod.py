@@ -130,7 +130,13 @@ class KondoSpectrumMixin():
               does it at T=0 from 32 states on and otherwise runs the
               dense flow; True asks for it at any size and T and warns
               when it cannot run (a transverse field, a GPU); False is the
-              dense flow.
+              dense flow. e_cut (order="LL" only, default None) runs the
+              flow on the eigenstates up to e_cut above the ground state
+              (in the units of H), which keeps every occupied state and
+              every final state open at a bias, and warns when the error
+              of the cut at first order in Jrho_s (the third order on the
+              full spectrum minus that on the kept states) is above 1e-2
+              of the peak; the products cost (kept/d)^3 of the full ones.
           mode: "ED" (default) always uses full ED diagonalization of this
               chain's Hamiltonian (every eigenstate is needed as a
               possible virtual intermediate state), via
@@ -338,6 +344,9 @@ class KondoSpectrumMixin():
             # the S^z blocks of the leading-log flow (None: automatic)
             sz_blocks = kwargs.pop("sz_blocks", None) if (
                 order == "LL" and submode is None) else None
+            # the energy cut of the eigenbasis of the leading-log flow
+            e_cut = kwargs.pop("e_cut", None) if (
+                order == "LL" and submode is None) else None
             if kwargs:
                 raise TypeError(
                     "get_kondo_spectrum(mode=\"ED\"%s) got unexpected keyword "
@@ -350,7 +359,7 @@ class KondoSpectrumMixin():
                     "full-spectrum route does not use -- its T=0 already "
                     "averages a degenerate ground manifold -- or "
                     "parameters of submode=\"KRYLOV\" (nkry, p_cut, su2, tol), "
-                    "which need that submode, or mem_gb and sz_blocks, which need "
+                    "which need that submode, or mem_gb, sz_blocks and e_cut, which need "
                     "order=\"LL\" without a submode, or not "
                     "parameters of this method at all (check the spelling "
                     "of Jrho_s, U, T, T0, omega0, Gamma0, order, kB)")
@@ -368,7 +377,8 @@ class KondoSpectrumMixin():
                                                        kB, **krylov)
             return self._get_kondo_spectrum_ed(eV, site, Jrho_s, U, T, T0,
                                                 omega0, Gamma0, order, kB,
-                                                mem_gb=mem_gb, sz_blocks=sz_blocks)
+                                                mem_gb=mem_gb, sz_blocks=sz_blocks,
+                                                e_cut=e_cut)
         elif mode == "DMRG":
             if not T >= 0.:
                 raise ValueError("T must be >= 0, got %r" % (T,))
@@ -388,7 +398,8 @@ class KondoSpectrumMixin():
                                                  omega0=omega0, Gamma0=Gamma0,
                                                  order=order)
     def _get_kondo_spectrum_ed(self, eV, site, Jrho_s, U, T, T0, omega0,
-                                Gamma0, order, kB, mem_gb=None, sz_blocks=None):
+                                Gamma0, order, kB, mem_gb=None, sz_blocks=None,
+                                e_cut=None):
         from .edkondo import KondoSpectrum
         from . import conductance
         from .stepfunctions import cached_fbuilder
@@ -397,7 +408,8 @@ class KondoSpectrumMixin():
             from .leadinglog import leading_log_dIdV
             return eV, leading_log_dIdV(ks, eV, Jrho_s, U=U, T0=T0,
                                         omega0=omega0, Gamma0=Gamma0,
-                                        mem_gb=mem_gb, sz_blocks=sz_blocks)
+                                        mem_gb=mem_gb, sz_blocks=sz_blocks,
+                                        e_cut=e_cut)
         dIdV = conductance.second_order_dIdV(ks, eV, T0=T0, U=U)
         if order == 3:
             # shared between both calls below, and kept across calls at

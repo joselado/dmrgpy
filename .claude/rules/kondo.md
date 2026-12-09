@@ -615,6 +615,25 @@ along z, B=0), 3% at 1 K, where the thermal tip sum is not blocked; dI/dV
 moves by below 4e-11 of the peak. `info["sz_blocks"]` says whether the
 blocks ran (`tests/test_kondo_leading_log_sz_blocks.py`).
 
+**The energy cut of the leading-log eigenbasis (2026-12-09)**, `e_cut=` on
+`leading_log_dIdV` and `get_kondo_spectrum(order="LL")`, None by default
+(README section 7, asked for in
+`docs/new_methods/kondo_leading_log/request_truncated_eigenbasis.md`). The
+flow runs on a `_CutSpectrum` of the states up to e_cut, set at the first
+lines of `leading_log_dIdV`, so everything below sees the cut spectrum;
+the occupied states, every final state open at a bias and whole levels
+are always kept, and a lower e_cut is raised with a warning. The check:
+the third order on the full spectrum minus that on the kept states is the
+exact error at first order, and `cut_error` is that times
+max(1, max_coupling/|Jrho_s|), warned above `CUT_TOL` = 1e-2. Do NOT drop
+the growth factor: the first-order number alone was 5 to 6.6 times below
+the error on the 924-state trimer at Jrho_s = -0.15 (coupling 0.15 to
+0.86), and with it 1.05 to 1.63; on a 6-spin chain 0.74 to 1.8 where the
+error is above 1e-4, and up to 10 times low below that. Do NOT use the
+sum-rule weight (`cut_weight`) as the check, it is 3 to 20 times looser.
+On the trimer 1 eV keeps 363 states and moves dI/dV by 1.9e-5 of the peak
+(`tests/test_kondo_leading_log_cut.py`).
+
 **The leading-log flow on a device (2026-11-12)**, `leadinglog_device.py`,
 is the same flow with the state on a GPU, taken by `_joint_flow` when
 `pyitensor.backend.set_backend("jax")` is on (`leadinglog._on_device`,

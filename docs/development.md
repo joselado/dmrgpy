@@ -7076,6 +7076,17 @@ form needs `BLOCK_FROM` (3) or more chunks of at most `BLOCK_COLUMNS` (8)
 occupied columns each.
 Measurements are in the method's README, section 7.
 
+`e_cut` (2026-12-09) restricts the spectrum before anything else reads
+it: `leading_log_dIdV` replaces `ks` by a `_CutSpectrum`, the energies,
+populations and spin matrices of the kept states, at its first lines, so
+the occupied states, the thermal kernel, the memory model, the device
+route, the S^z blocks (through a restricted `eigenbasis_operator`) and the
+NaN mask around the stop all see the cut spectrum and nothing below them
+changed. The full `ks` is read once more, for the certificate
+(`_cut_error`, the third order on both spectra). With `e_cut=None` nothing
+is wrapped, and a cut above the spectrum is not wrapped either
+(`tests/test_kondo_leading_log_cut.py`).
+
 ### 4.8d Kondo screening on a Wilson chain (`wilsonchain.py`, `kondoscreening.py`)
 
 This is the NRG-MPS method of Stocker and Zilberberg, arXiv:2501.10746,

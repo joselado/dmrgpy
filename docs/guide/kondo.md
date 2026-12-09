@@ -135,6 +135,20 @@ renormalizes the couplings and not the energies, so the steps stay at the
 bare excitation energies. The derivation and its checks are in
 `docs/new_methods/kondo_leading_log/` in the repository.
 
+An impurity with many states, such as a short Hubbard chain, has most of
+its eigenstates far above the band cutoff $\omega_0$. A virtual state at
+an energy $E$ above the occupied states enters the flow with a weight that
+falls as $\omega_0/E$. So `e_cut=1.0` runs the flow on the eigenstates up
+to 1 above the ground state only, in the units of $H$. The occupied states
+and every final state that is open at a bias are always kept, and the cost
+of the flow falls as the cube of the number of kept states. The call
+checks the cut. At first order in $J\rho_s$ its error is exactly the third
+order on the full spectrum minus the third order on the kept states, and
+the logs enlarge it as they enlarge the coupling. The call warns, naming
+`e_cut`, when this estimate is above $10^{-2}$ of the peak. For a Hubbard
+chain of 6 spinful orbitals in a sector of 924 states, with $\omega_0=0.5$ eV, `e_cut=1.0` keeps 363 states
+and changes $dI/dV$ by $2\times10^{-5}$ of its peak.
+
 !!! note "Backends"
     `order="LL"` works with `mode="ED"` only, at any temperature. It runs
     on a GPU, with the same numbers, when the array backend is JAX:

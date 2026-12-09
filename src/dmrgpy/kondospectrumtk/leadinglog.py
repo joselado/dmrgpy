@@ -120,6 +120,16 @@ REAL_TOL = 1e-12
 # 1.11x on 5 to 7 spins at 1 and 2 K). The author's picks, 2026-11-14.
 SZ_BLOCKS_FROM = 32
 
+# with e_cut, the flow runs on the states up to e_cut, and the call warns
+# when the first-order error of that cut, the third order on the whole
+# spectrum minus the third order on the kept states, is above this fraction
+# of the peak of the third-order curve (see _CutSpectrum)
+CUT_TOL = 1e-2
+
+# a state within this fraction of the spread of the spectrum above the
+# highest kept state is kept with it, so that the cut never splits a level
+CUT_DEGENERACY = 1e-9
+
 # an entry of the tip spin above this fraction of its largest one counts
 # for the S^z labels of the states (_sz_labels); what lies below it off the
 # blocks is the leak of the eigenbasis, 8e-13 on the 8-spin chain of
@@ -1057,6 +1067,86 @@ def usable_memory():
     return min(free) if free else None
 
 
+class _CutSpectrum():
+    """The spectrum ks restricted to the states keep: the energies, the
+    populations (not renormalized) and the tip spin matrices between kept
+    states, and every other operator the same way (eigenbasis_operator,
+    for the S^z blocks). The flow on it is the flow on the full spectrum
+    with the intermediate states outside keep removed."""
+    def __init__(self, ks, keep):
+        self.keep = np.asarray(keep, dtype=int)
+        ix = np.ix_(self.keep, self.keep)
+        self.e = np.asarray(ks.e, dtype=float)[self.keep]
+        self.p = np.asarray(ks.p)[self.keep]
+        self.Sx, self.Sy, self.Sz = (np.asarray(s)[ix] for s in (ks.Sx, ks.Sy, ks.Sz))
+        self.dim = len(self.keep)
+        self.T, self.kB = ks.T, ks.kB
+        self.chain = getattr(ks, "chain", None)
+        reader = getattr(ks, "eigenbasis_operator", None)
+        if reader is not None:
+            self.eigenbasis_operator = lambda op: np.asarray(reader(op))[ix]
+
+
+def _cut_states(ks, e_cut, occ, eVs):
+    """The states kept by e_cut (an energy above the ground state, in the
+    units of ks.e), and the cut in effect. The occupied states and every
+    final state whose step is open at a bias (conductance._final_states)
+    are always kept, since the second order needs them; a lower e_cut is
+    raised to the highest of them, with a warning. A level is never split:
+    a state within CUT_DEGENERACY of the spread above the highest kept one
+    is kept too."""
+    from .conductance import _final_states
+    e = np.asarray(ks.e, dtype=float)
+    needed = np.union1d(occ, _final_states(ks, occ, eVs))
+    floor = np.max(e[needed])
+    if e_cut < floor:
+        warnings.warn("leading_log_dIdV: e_cut=%g drops an occupied state or a final "
+                      "state open at a bias; the cut is raised to %g, the highest of "
+                      "them" % (e_cut, floor), RuntimeWarning, stacklevel=3)
+        e_cut = floor
+    top = np.max(e[e <= e_cut])
+    keep = np.nonzero(e <= top + CUT_DEGENERACY*max(np.ptp(e), 1e-300))[0]
+    return keep, float(e_cut)
+
+
+def _cut_error(ks, kept, eVs, Jrho_s, U, T0, omega0, Gamma0, p_cut):
+    """The first-order error of the cut: at first order in Jrho_s the flow
+    is the third order (conductance.py), so its error is the third order on
+    the full spectrum ks minus that on the kept states, exactly, with the
+    potential term when U != 0 (the second order is the same on both,
+    since the cut keeps every open final state). Returns (error, peak):
+    the largest difference over the biases and the largest value of the
+    full second plus third order, the scale it is measured against."""
+    from . import conductance
+    from .stepfunctions import cached_fbuilder
+    Fb = (cached_fbuilder(ks.T, omega0=omega0, Gamma0=Gamma0, kB=ks.kB)
+          if ks.T > 0. else None)
+
+    def third(s):
+        g = conductance.third_order_kondo_dIdV(s, eVs, Jrho_s, T0=T0, omega0=omega0,
+                                               Gamma0=Gamma0, p_cut=p_cut, Fb=Fb)
+        if U != 0.:
+            g = g + conductance.third_order_potential_dIdV(s, eVs, Jrho_s, U, T0=T0,
+                                                           omega0=omega0, Gamma0=Gamma0,
+                                                           p_cut=p_cut, Fb=Fb)
+        return g
+    full = third(ks)
+    diff = full - third(kept)
+    peak = np.max(np.abs(conductance.second_order_dIdV(ks, eVs, T0=T0, U=U, p_cut=p_cut)
+                         + full)) if len(eVs) else 0.
+    return (float(np.max(np.abs(diff))) if len(eVs) else 0.), float(peak)
+
+
+def _cut_weight(ks, keep, occ):
+    """The largest share over the occupied states a of the sum rule
+    sum_b |<a|S|b>|^2 = <a|S.S|a> that lies on the states the cut drops."""
+    total = sum(np.sum(np.abs(np.asarray(s)[occ])**2, axis=1) for s in (ks.Sx, ks.Sy, ks.Sz))
+    kept = sum(np.sum(np.abs(np.asarray(s)[np.ix_(occ, keep)])**2, axis=1)
+               for s in (ks.Sx, ks.Sy, ks.Sz))
+    share = np.where(total > 0., 1. - kept/np.where(total > 0., total, 1.), 0.)
+    return float(max(np.max(share), 0.)) if len(occ) else 0.
+
+
 def _ll_piece(ks, eVs, Jrho_s, U, T0, omega0, Gamma0, occ, rtol, atol,
               pole_threshold, kernel, onshell_kernel, open_cut, sz_blocks=None):
     """dI/dV and the running tip coupling at the biases eVs, from one
@@ -1102,7 +1192,7 @@ def leading_log_dIdV(ks, eVs, Jrho_s, U=0.0, T0=1.0, omega0=20e-3,
                      Gamma0=5e-6, p_cut=P_CUT, rtol=1e-10, atol=1e-14,
                      pole_threshold=1.0, stop_margin=10.0, return_info=False,
                      onshell="thermal", open_cut=1e-2, mem_gb=None,
-                     sz_blocks=None):
+                     sz_blocks=None, e_cut=None):
     """dI/dV with the leading logs summed to all orders, in the units of
     conductance.py (2*pi*e^2*T0^2/hbar). At first order in Jrho_s it is
     second_order_dIdV + third_order_kondo_dIdV + third_order_potential_dIdV
@@ -1163,17 +1253,55 @@ def leading_log_dIdV(ks, eVs, Jrho_s, U=0.0, T0=1.0, omega0=20e-3,
     the largest entry, and a rotated one moves dI/dV at the rtol of the
     flow (below 4e-11 of the peak, measured).
 
+    e_cut (default None, every state) runs the flow on the states up to
+    e_cut above the ground state, in the units of ks.e, with the spin
+    matrices restricted to them. An intermediate state c enters through
+    kernels that fall as omega0/|e_c - e_i| far above omega0, so a cut a
+    few omega0 above the occupied states is controlled, and the products
+    cost (kept/d)^3 of the full ones. The occupied states and every final
+    state open at a bias are always kept (a lower e_cut is raised to them,
+    with a warning), and a level is never split. The check is exact at
+    first order: there the flow is the third order, so the third order on
+    the full spectrum minus that on the kept states is the error of the
+    cut at first order in Jrho_s, at a cost of n_occ d^2, relative to the
+    peak of the full second plus third order. The logs carry it as they
+    carry the coupling, so the estimate of the error of the flow is that
+    number times the growth of the sample coupling, max_coupling/|Jrho_s|,
+    and above CUT_TOL it warns naming e_cut. Measured against the full
+    flow it is 0.74 to 1.8 of the true error wherever that is above 1e-4
+    of the peak (README, section 7); below, it can miss by 10, on errors
+    of 1e-5.
+
     return_info=True also returns a dict with D_stop, max_coupling (the
     largest running sample coupling, Jrho_s itself at the start), coupling
     (the running tip coupling at each bias), n_occ, n_chunks, sz_blocks
     (True when every flow ran on the S^z blocks) and sz_rotated (True when
-    one ran in the eigenbasis of S^z_tot)."""
+    one ran in the eigenbasis of S^z_tot); with e_cut also e_cut (the cut
+    in effect), n_kept, cut_error (the estimate above, over the peak),
+    cut_error_first_order (the exact error at first order) and cut_weight (the largest share of the sum rule <a|S.S|a> of an
+    occupied state a on the dropped states)."""
     if onshell not in ("thermal", "T0"):
         raise ValueError("onshell must be \"thermal\" or \"T0\", got %r" % (onshell,))
     if not ks.T >= 0.:
         raise ValueError("T must be >= 0, got %r" % (ks.T,))
     eVs = np.asarray(eVs, dtype=float)
     occ = _occupied_states(ks, p_cut)
+    cut = None
+    if e_cut is not None:
+        if not e_cut >= 0.:
+            raise ValueError("e_cut must be a nonnegative energy, got %r" % (e_cut,))
+        keep, e_cut = _cut_states(ks, e_cut, occ, eVs)
+        cut = {"e_cut": e_cut, "n_kept": len(keep), "cut_error": 0.,
+               "cut_error_first_order": 0., "cut_weight": 0.}
+        if len(keep) < len(ks.e):
+            kept = _CutSpectrum(ks, keep)
+            cut["cut_weight"] = _cut_weight(ks, keep, occ)
+            error, peak = _cut_error(ks, kept, eVs, Jrho_s, U, T0, omega0, Gamma0, p_cut)
+            cut["cut_error_first_order"] = error/peak if peak > 0. else 0.
+            # the occupied states are kept and max(p) with them, so the
+            # same states are occupied on the cut spectrum
+            ks = kept
+            occ = _occupied_states(ks, p_cut)
     e = np.asarray(ks.e, dtype=float)
     n = len(eVs)
     kernel = onshell_kernel = None
@@ -1240,6 +1368,22 @@ def leading_log_dIdV(ks, eVs, Jrho_s, U=0.0, T0=1.0, omega0=20e-3,
     info = {"D_stop": D_stop, "max_coupling": max_coupling, "coupling": coupling,
             "n_occ": len(occ), "n_chunks": len(pieces), "sz_blocks": sz_blocked,
             "sz_rotated": sz_rotated}
+    if cut is not None:
+        # the logs carry the error of the cut as they carry the coupling:
+        # the first-order error times the growth of the sample coupling
+        # was 0.87 to 1.15 of the error of the flow on the trimer of the
+        # README (section 7) and 0.74 to 1.8 on a 6-spin chain, wherever
+        # the error was above 1e-4 of the peak
+        growth = max(1., max_coupling/abs(Jrho_s)) if Jrho_s != 0. else 1.
+        cut["cut_error"] = cut["cut_error_first_order"]*growth
+        info.update(cut)
+        if cut["cut_error"] > CUT_TOL:
+            warnings.warn("leading_log_dIdV: the cut e_cut=%g keeps %d states, and its "
+                          "error is about %.2g of the peak (above %g), the error at "
+                          "first order in Jrho_s times the growth of the coupling; "
+                          "raise e_cut" % (cut["e_cut"], cut["n_kept"],
+                                           cut["cut_error"], CUT_TOL),
+                          RuntimeWarning, stacklevel=2)
     bad = coupling >= pole_threshold
     if np.any(coupling >= WARN_COUPLING):
         warnings.warn("leading_log_dIdV: the running coupling reaches %.2g at "

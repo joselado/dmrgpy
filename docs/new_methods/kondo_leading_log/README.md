@@ -588,6 +588,82 @@ spectrum has no blocks, the dense flow without a warning. `sz_blocks=True`
 asks for the blocks at any size and temperature and warns when they
 cannot run; `sz_blocks=False` is the dense flow bit for bit.
 
+### The energy cut of the eigenbasis
+
+The question here is whether the flow needs every eigenstate. An impurity
+of a few correlated orbitals has a spectrum that is wide compared with the
+band cutoff: a Hubbard chain of 6 spinful orbitals with complex hoppings,
+in its Nf=6 sector (924 states, called the trimer below, since its
+orbitals come in three cells), spans 2.35 eV, against omega0 = 0.5 eV, and only 81 of its states lie
+below omega0. An intermediate state c enters the flow through kernels of
+the form 1/(D + omega0 + |x|) with x of the order of e_c - e_i, whose
+integral falls as omega0/|x| for |x| above omega0. So a state far above
+omega0 contributes little, but only as a power, not exponentially.
+
+`e_cut` runs the flow on the states up to e_cut above the ground state,
+with the spin matrices restricted to them (`_CutSpectrum`). The occupied
+states and every final state open at a bias (`conductance._final_states`,
+with its 40 kT at T>0) are always kept, since the second order needs them;
+a lower e_cut is raised to them with a warning. A level is never split.
+
+The check rests on one exact fact: at first order in Jrho_s the flow is
+the third order, so the third order on the full spectrum minus the third
+order on the kept states is the error of the cut at first order, at a
+cost of n_occ d^2 and with no flow. At higher order the logs carry this
+error as they carry the coupling, so the estimate `cut_error` is that
+first-order number times the growth of the sample coupling,
+max_coupling/|Jrho_s|, both relative to the peak of the full second plus
+third order. Above `CUT_TOL` = 1e-2 the call warns naming e_cut. The share
+of the sum rule <a|S.S|a> of an occupied state on the dropped states is
+reported too (`cut_weight`), but it is 3 to 20 times looser.
+
+Measured on the trimer (tip on orbital 1, Jrho_s = -0.15, omega0 = 0.5 eV,
+Gamma0 = 1e-3 eV, 41 biases over +-50 meV, complex route). The full flow
+took 1392 s at T=0 and 1451 s at 1 K on the RTX A2000 of d22, two flows
+sharing the card; the cuts ran on two CPU threads of the same host, which
+was loaded by 14 other processes. The error is the largest difference to
+the full flow over the biases, relative to its peak (33.9 at T=0); the
+estimate is `cut_error`.
+
+| T | e_cut (eV) | kept | time | error | estimate | error at zero bias |
+|---|---|---|---|---|---|---|
+| 0 | 0.5 | 81 | 8 s | 8.1e-3 | 4.9e-3 | 7.3e-3 |
+| 0 | 0.75 | 210 | 58 s | 9.1e-5 | 7.5e-5 | 9.1e-5 |
+| 0 | 1.0 | 363 | 195 s | 1.9e-5 | 1.8e-5 | 1.7e-5 |
+| 0 | 1.5 | 726 | 1259 s | 3.0e-7 | 2.7e-7 | 2.7e-7 |
+| 1 K | 0.5 | 81 | 15 s | 8.0e-3 | 4.9e-3 | 7.3e-3 |
+| 1 K | 0.75 | 210 | 83 s | 9.1e-5 | 7.5e-5 | 9.1e-5 |
+| 1 K | 1.0 | 363 | 241 s | 1.9e-5 | 1.8e-5 | 1.7e-5 |
+
+So the error falls by 100 between 0.5 and 0.75 eV, is 2e-5 of the peak
+at 1 eV, where the products cost 16 times less than the full ones, and
+3e-7 at 1.5 eV. The rows at 1 K repeat those at T=0 to three digits, so
+1.5 eV was run at T=0 only. The
+estimate is 1.05 to 1.63 times below the error, and the first-order number
+alone was 5 to 6.6 times below it: the sample coupling grows from 0.15 to
+0.86 in this flow, and the error grows with it. On a 6-spin chain
+(`tests/test_kondo_leading_log_cut.py`, omega0 = 0.4 meV, spread 3.8 meV)
+at Jrho_s from -0.05 to -0.3, real and complex, T=0 and 0.1 K, the
+estimate is 0.74 to 1.8 of the error wherever the error is above 1e-4 of
+the peak. Below that it can be 10 times too low (2.7e-5 against an
+estimate of 2.2e-6 at Jrho_s = -0.3), where the part of the error of
+second order in the dropped weight is no longer small next to the first
+order. A cut above the spectrum gives the full flow to the bit.
+
+When the flow stops at the Kondo scale, the biases near zero and near an
+energy difference of the spectrum are NaN. On a cut spectrum these are the
+differences of the kept states only, so a stopped cut flow can return a
+number at a bias where the full flow returns NaN, at a difference that
+involves a dropped state. Such a difference is not an open transition,
+since every open final state is kept.
+
+The scripts of the table are in `cut_check/` (`run_ll.py` for one flow,
+`compare.py` for the table).
+
+For the tetramer (12870 states) the cut has not been measured; the dense
+diagonalization is in reach, and a cut at the same energy would keep
+several thousand states.
+
 What is not done. The tip vertex is integrated as part of the state, so
 its 13 stages are kept like those of the couplings. It does not enter
 any right-hand side, so a quadrature that accumulates its stages would
@@ -757,3 +833,10 @@ shared the host with two other jobs, at 9 and 10 spins.
 block form of the tip part when the occupied columns need 3 or more
 chunks of at most 8 columns, and the memory budget is capped at the
 allocator limit of JAX.
+
+2026-12-09: `e_cut` runs the flow on the eigenstates below an energy, with
+an estimate of its error from the third order and the growth of the
+coupling (end of section 7), asked for by a project that computes the
+STM spectrum of short Hubbard chains (`request_truncated_eigenbasis.md`).
+On a 924-state chain of that kind a cut at 1 eV keeps 363 states and
+moves dI/dV by 2e-5 of its peak. Nothing changes without the keyword.
