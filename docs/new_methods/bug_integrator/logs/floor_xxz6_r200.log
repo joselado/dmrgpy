@@ -1,0 +1,10 @@
+xxz L=6 rate=200.0 maxdim=8 (4*maxdim=32, full middle bond 64) z=0.500+0.000j; |G|_1=613
+ start ket [0, 1, 0, 1, 0, 1] bra [0, 1, 0, 1, 0, 1]: exact norms 0.39 0.67 0.86 0.95 0.98 0.99; floor (max rel) 7.6e-09
+   BUG x1     max rel err 8.63e-04  abs 3.5e-04     0.7s matvecs 2810
+   BUG x2     max rel err 8.00e-04  abs 3.1e-04     0.6s matvecs 2853
+   midBUG x1  max rel err 4.17e-04  abs 2.9e-04     1.1s matvecs 4010
+   midBUG x2  max rel err 3.66e-04  abs 3.6e-04     1.1s matvecs 5115
+   TDVP2 x1 failed: LinAlgError
+   TDVP2 x2   max rel err 2.38e+39  abs 2.4e+39     2.1s
+   TDVP2 x4   max rel err 2.84e-04  abs 2.1e-04     1.7s
+   TDVP2 x8   max rel err 5.02e-06  abs 5.0e-06     2.1s

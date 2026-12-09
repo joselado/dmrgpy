@@ -1,0 +1,57 @@
+bh L=3 rate=10.0 maxdim=64 (4*maxdim=256, full middle bond 27) z=0.490-0.099j; |G|_1=354
+ start ket [1, 1, 0] bra [1, 1, 0]: exact norms 1 1 1 1 1 1; floor (max rel) 6.9e-15
+   BUG x1     max rel err 1.32e-01  abs 1.3e-01     0.8s matvecs 1600
+   BUG x2     max rel err 9.36e-02  abs 9.4e-02     0.6s matvecs 1596
+   midBUG x1  max rel err 1.24e-06  abs 1.2e-06     0.5s matvecs 1301
+   midBUG x2  max rel err 2.17e-06  abs 2.2e-06     0.9s matvecs 2350
+   TDVP2 x1   max rel err 4.88e+18  abs 4.9e+18     2.1s
+   TDVP2 x2   max rel err 2.05e+02  abs 2.0e+02     1.6s
+   TDVP2 x4   max rel err 2.89e-01  abs 2.9e-01     1.6s
+   TDVP2 x8   max rel err 2.94e-03  abs 2.9e-03     2.3s
+ start ket [1, 1, 0] bra [0, 1, 1]: exact norms 0.00018 6.8e-08 3.2e-11 2.4e-14 1.6e-14 1.7e-14; floor (max rel) 3.3e-15
+   BUG x1     max rel err 1.28e+12  abs 2.1e-02     0.9s matvecs 1927
+   BUG x2     max rel err 6.58e+11  abs 1.1e-02     1.1s matvecs 2223
+   midBUG x1  max rel err 1.14e-01  abs 1.9e-15     1.1s matvecs 2481
+   midBUG x2  max rel err 1.52e-01  abs 2.5e-15     1.2s matvecs 3041
+   TDVP2 x1   max rel err 5.76e+32  abs 1.1e+19     2.1s
+   TDVP2 x2   max rel err 1.07e+15  abs 1.7e+01     1.7s
+   TDVP2 x4   max rel err 9.35e+11  abs 1.5e-02     1.7s
+   TDVP2 x8   max rel err 5.93e+10  abs 9.5e-04     2.3s
+xxz L=6 rate=50.0 maxdim=12 (4*maxdim=48, full middle bond 64) z=0.500+0.000j; |G|_1=163
+ start ket [0, 1, 0, 1, 0, 1] bra [0, 1, 0, 1, 0, 1]: exact norms 0.39 0.67 0.86 0.94 0.98 0.99; floor (max rel) 1.5e-08
+   BUG x1     max rel err 4.73e-03  abs 3.5e-03     0.5s matvecs 1637
+   BUG x2     max rel err 3.58e-03  abs 2.9e-03     0.5s matvecs 2413
+   midBUG x1  max rel err 3.57e-03  abs 3.4e-03     0.7s matvecs 2752
+   midBUG x2  max rel err 5.35e-04  abs 5.3e-04     0.9s matvecs 4061
+   TDVP2 x1   max rel err 8.05e+01  abs 5.7e+01     0.9s
+   TDVP2 x2   max rel err 5.24e-05  abs 2.6e-05     0.8s
+   TDVP2 x4   max rel err 4.49e-06  abs 4.4e-06     1.1s
+   TDVP2 x8   max rel err 4.76e-06  abs 4.7e-06     1.8s
+ start ket [0, 1, 0, 1, 0, 1] bra [1, 0, 1, 0, 1, 0]: exact norms 1.4e-07 6.5e-09 3.1e-10 1.6e-11 1.3e-12 2.5e-13; floor (max rel) 4.2e-05
+   BUG x1     max rel err 1.41e+03  abs 6.5e-08     0.8s matvecs 2367
+   BUG x2     max rel err 3.85e+03  abs 1.2e-08     0.8s matvecs 2951
+   midBUG x1  max rel err 1.21e+04  abs 9.8e-09     1.2s matvecs 3222
+   midBUG x2  max rel err 3.69e+03  abs 6.6e-09     1.6s matvecs 4729
+   TDVP2 x1   max rel err 2.35e+05  abs 1.5e-07     1.0s
+   TDVP2 x2   max rel err 2.26e+03  abs 1.2e-08     1.2s
+   TDVP2 x4   max rel err 5.99e+04  abs 1.2e-07     1.6s
+   TDVP2 x8   max rel err 1.07e+03  abs 3.7e-10     2.6s
+xxz L=6 rate=50.0 maxdim=8 (4*maxdim=32, full middle bond 64) z=0.490-0.099j; |G|_1=163
+ start ket [0, 1, 0, 1, 0, 1] bra [0, 1, 0, 1, 0, 1]: exact norms 0.4 0.69 0.88 0.96 0.98 0.99; floor (max rel) 4.7e-07
+   BUG x1     max rel err 4.35e-03  abs 3.2e-03     0.4s matvecs 1624
+   BUG x2     max rel err 3.55e-03  abs 2.8e-03     0.5s matvecs 2413
+   midBUG x1  max rel err 3.68e-03  abs 3.4e-03     0.7s matvecs 2729
+   midBUG x2  max rel err 5.39e-04  abs 5.3e-04     0.9s matvecs 4062
+   TDVP2 x1   max rel err 2.24e+00  abs 1.2e+00     0.8s
+   TDVP2 x2   max rel err 3.23e-05  abs 1.3e-05     0.9s
+   TDVP2 x4   max rel err 3.97e-06  abs 3.9e-06     1.9s
+   TDVP2 x8   max rel err 3.99e-06  abs 4.0e-06     2.5s
+ start ket [0, 1, 0, 1, 0, 1] bra [1, 0, 1, 0, 1, 0]: exact norms 1.4e-07 7.3e-09 3.8e-10 2.1e-11 1.6e-12 3e-13; floor (max rel) 3.6e-04
+   BUG x1     max rel err 3.25e+03  abs 7.2e-08     0.6s matvecs 2259
+   BUG x2     max rel err 5.20e+03  abs 4.1e-08     0.7s matvecs 2918
+   midBUG x1  max rel err 5.28e+03  abs 2.0e-08     1.0s matvecs 3247
+   midBUG x2  max rel err 3.05e+03  abs 1.7e-08     1.2s matvecs 4726
+   TDVP2 x1   max rel err 3.90e+06  abs 2.0e-06     0.8s
+   TDVP2 x2   max rel err 8.76e+03  abs 4.5e-08     1.1s
+   TDVP2 x4   max rel err 1.50e+04  abs 6.3e-08     1.6s
+   TDVP2 x8   max rel err 1.65e+02  abs 1.5e-09     2.4s

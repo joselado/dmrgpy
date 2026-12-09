@@ -543,7 +543,8 @@ dt=0.5 because the rates grow with the number of bosons. A second model
 (Fable) agreed with this reading: the stopping test cannot cure it, and
 the principled fix is a forward-only integrator, the basis-update and
 Galerkin (BUG) scheme, built for exactly this failure of the backward
-step. That is a new integrator and is left for later. What is committed
+step. That is a new integrator and is left for later. Its plan and a first prototype
+are in `docs/new_methods/bug_integrator/` (2026-12-09). What is committed
 is sub-stepping: `substeps` TDVP steps per snapshot, doubled while a step
 of the real branch grows the norm by more than $e$, overflows, or moves
 the trace by more than $10^{-2}$ of $\lVert 1_q\rVert$. On 3 sites with

@@ -26,3 +26,7 @@ public API.
   whose spin on the metal is an Anderson level
   (`ysr.anderson_spin_chain`), with the site orders, the TASK route on
   several baths and the NRG route on a level.
+- `bug_integrator/`: a plan, with a prototype on arrays and its checks
+  against exact evolution, for the basis-update and Galerkin integrator
+  in place of two-site TDVP under a dissipative generator (CLIK-MPS and
+  `Lindblad_Chain`). Not in `src/` yet.
