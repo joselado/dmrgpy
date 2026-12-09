@@ -94,13 +94,19 @@ def test_cvmimag_bias_is_seen_with_exact_inputs(version, monkeypatch):
 @pytest.mark.parametrize("version", BACKENDS)
 def test_cvmimag_bias_stays_silent_where_the_curve_is_close(version,
                                                            monkeypatch):
-    """6 sites at delta=0.05: exact inputs 0.006 off, and the bias says so"""
+    """6 sites at delta=0.05: exact inputs below the bound, and the bias
+    says how far. The Pade fit amplifies rounding: a DMRG e0 4e-15 off the
+    exact one moves the curve from 0.006 to 0.083 of the peak off ED,
+    depending on the random start (3 seeds of 12 on "python"), and the bias
+    reads the error to 1e-4 on every seed, so it is checked against the
+    error and not against a fixed value"""
     sc = _heisenberg(version, 6)
     name = (sc.Sz[0], sc.Sz[0])
     with monkeypatch.context() as m:
         m.setattr(cvm, "_continuation_inputs", _exact_inputs(sc, *name))
         err, rep, warned = _run(sc, name, np.linspace(0, 5, 300), 0.05)
-    assert err < 0.02 and rep["bias"] < 0.02 and not warned
+    assert err < cvm.CONTINUATION_SPREAD and not warned
+    assert abs(rep["bias"]-err) < 5e-3
 
 
 @pytest.mark.parametrize("version", BACKENDS)
