@@ -238,7 +238,9 @@ _ROWS_SINCE_GATE = (
                gate=("tests/test_biorthogonal_evolution.py::"
                      "test_matches_exact_biorthogonal_evolution",
                      "tests/test_biorthogonal_evolution.py::"
-                     "test_python_matches_v3_at_larger_size")),
+                     "test_python_matches_v3_at_larger_size",
+                     "tests/test_biorthogonal_evolution.py::"
+                     "test_paper_long_range_ising_matches_exact")),
 )
 
 CAPABILITIES = {}

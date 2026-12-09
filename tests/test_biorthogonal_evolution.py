@@ -207,3 +207,39 @@ def test_ed_state_of_another_sector_is_refused():
     fc.set_hamiltonian(h + 0.3j*fc.N[0])
     with pytest.raises(ValueError, match="sector"):
         fc.evolve_and_measure_biorthogonal(fc.N[2], wf, nt=3, dt=0.1)
+
+
+def _paper_chain(sc, n, k):
+    """arXiv:2609.15099, Eq. (S23), in Pauli operators: J=-1, h=0.5,
+    alpha=6, imaginary field -ik along z."""
+    h = 0
+    for i in range(n):
+        for j in range(i + 1, n):
+            h = h - 4*sc.Sz[i]*sc.Sz[j]/abs(i - j)**6
+    return h - sum(2*0.5*sc.Sx[i] + 2j*k*sc.Sz[i] for i in range(n))
+
+
+@pytest.mark.parametrize("version", BACKENDS)
+def test_paper_long_range_ising_matches_exact(version):
+    """The paper's quench from |+>^L at L=8; the error is the time step
+    (docs/biorthogonal_tdvp_plan.md, check 7)."""
+    n, nt, dt, k = 8, 31, 0.05, 0.15
+    sc = spinchain.Spin_Chain([2]*n, itensor_version=version)
+    sc.maxm = 16
+    sc.set_hamiltonian(-sum(sc.Sx[i] for i in range(n)))
+    wf = sc.get_gs()
+    sc.set_hamiltonian(_paper_chain(sc, n, k))
+    ts, vals = sc.evolve_and_measure_biorthogonal(2*sc.Sx[4], wf, nt=nt,
+                                                  dt=dt)
+    ed = spinchain.Spin_Chain([2]*n, mode="ED")
+    dense = lambda o: ed.get_ED_obj().get_operator(o).toarray()
+    H = dense(_paper_chain(ed, n, k))
+    A = dense(2*ed.Sx[4])
+    r = np.ones(2**n, dtype=complex)/np.sqrt(2**n)
+    l = r.copy()
+    U, Ud = dlg.expm(-1j*dt*H), dlg.expm(-1j*dt*H.conj().T)
+    ref = []
+    for _ in range(nt):
+        ref.append(np.vdot(l, A@r)/np.vdot(l, r))
+        r, l = U@r, Ud@l
+    assert np.max(np.abs(vals - np.array(ref))) < 1e-4

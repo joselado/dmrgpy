@@ -9459,6 +9459,8 @@ with its own truncation. The coupled cross-Gram scheme is not built.
   factor, since the norm change is physics here.
 - The certificate is the drift of <L|R>, which the exact evolution
   conserves. It warns above `EPS_WARN` = 1e-3 (`BiorthogonalDriftWarning`).
+  It measures the truncation only: a time-step error acts as a changed
+  H', and evolving R with H' and L with H'^dagger conserves <L|R> too.
 - When `MultiOperator.is_hermitian()` proves H Hermitian, L is R and one
   state is evolved.
 - The route follows the state (`wavefunction_mode`). An ED state goes

@@ -17,7 +17,11 @@ conj(L) under H^T with the same step would be e^{+iH^dagger t}.
 
 The certificate is exact: <L(t)|R(t)> = <psi0|psi0> for the exact
 evolution, so eps(t) = |<L(t)|R(t)>/<psi0|psi0> - 1| measures the error
-of the integration and of the truncation together (Eq. 18 there). The
+of the truncation (Eq. 18 there). It does not see the time-step error: a
+step error acts as a changed H', and e^{-i dt H'} on R with
+e^{-i dt H'^dagger} on L conserves <L|R> just as well (measured on the
+paper's chain, 3.8e-5 at dt=0.05 and 1.5e-5 at dt=0.025 with eps 3e-7);
+dt is checked by halving it. The
 norms carry physics under a non-Hermitian H, so each state is brought to
 unit norm after a step and the logarithm of the factor is accumulated;
 the observable is a ratio and does not see it, eps does. The plan and the
@@ -70,8 +74,9 @@ def evolve_and_measure_biorthogonal(self, operator, wf, nt=1000, dt=1e-2,
         warnings.warn(
             "biorthogonal evolution: <L(t)|R(t)> drifted by %.2e from its "
             "conserved value at t=%.4g (warned above %.0e); raise maxm "
-            "(now %s) or lower dt (now %g)"
-            % (certificate, ts[k], EPS_WARN, getattr(self, "maxm", None), dt),
+            "(now %s) or lower cutoff (now %s)"
+            % (certificate, ts[k], EPS_WARN, getattr(self, "maxm", None),
+               getattr(self, "cutoff", None)),
             BiorthogonalDriftWarning, stacklevel=3)
     values = np.array(values, dtype=complex)
     if not info:

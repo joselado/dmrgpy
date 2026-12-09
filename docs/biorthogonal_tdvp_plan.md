@@ -36,8 +36,11 @@ Three points fix the implementation.
   <psi0|e^{iHt}e^{-iHt}|psi0> = <psi0|psi0>, the overlap is conserved by
   the exact evolution. Its drift
   eps(t) = |<L(t)|R(t)>/<psi0|psi0> - 1|
-  is the error of the integration and of the truncation together. This is
-  Eq. 18 of the paper, which uses it as a consistency check.
+  is the error of the truncation. This is Eq. 18 of the paper, which uses
+  it as a consistency check. It is blind to the time-step error: a step
+  error acts as a changed H', and R under e^{-i dt H'} with L under
+  e^{-i dt H'^dagger} conserves <L|R> exactly (measured in check 7). So
+  the warning names `maxm` and `cutoff`, and dt is checked by halving it.
 - The norms are physics. Under a non-Hermitian H the norm of R grows or
   decays, so the loop cannot restore the input norm as `evolve_and_measure`
   does. Each state is put to unit norm after every step, to avoid overflow,
@@ -111,6 +114,39 @@ eps already contains this amplification, so the warning is on eps alone.
 6. The warning: a run at small maxm whose eps passes 1e-3 warns. Result: the Ising chain at maxm=2 warns
    (`test_drift_above_the_bound_warns`); the Heisenberg chain at maxm=2,
    error 6.7e-4, correctly does not.
+
+7. The paper's model, Eq. (S23) of its supplement:
+   H = J sum_{i<j} Z_i Z_j/|i-j|^alpha - h sum_i X_i - i k sum_i Z_i
+   (Pauli), J=-1, h=0.5, alpha=6, quenched from |+>^L. The formula and the
+   parameters were read in the paper; |+> as the X eigenstate, the open
+   chain and the absence of a Kac factor are inferred. Biorthogonal <Z>
+   and <X> at the middle site, dt=0.05, t up to 3
+   (`docs/biorthogonal_tdvp/paper_benchmark.py`). The paper compares the
+   DQPT rate with ED instead; its formula was not read, so it is not here.
+   Result, the same on v3 and `"python"` to the digits shown:
+
+       L   k     maxm   error Z   error X   eps      min beta
+       10  0.05   8     4.7e-3    5.8e-3    1.7e-3   0.56   warns
+       10  0.05  16     3.3e-6    3.8e-5    9.4e-6   0.56
+       10  0.05  32     3.3e-6    3.8e-5    2.6e-7   0.56
+       10  0.15   8     1.3e-2    2.8e-2    5.3e-2   0.010  warns
+       10  0.15  16     7.1e-5    5.8e-5    6.6e-4   0.009
+       10  0.15  32     2.6e-5    5.6e-5    2.3e-5   0.009
+       20  0.05  16     v3 vs python 1.6e-9     2.6e-4   0.38
+       20  0.05  32     v3 vs python 1.6e-9     6.9e-6   0.38
+       20  0.15  16     v3 vs python 1.5e-8     1.3e-2   below 1e-3   warns
+       20  0.15  32     v3 vs python 1.8e-8     2.2e-3   below 1e-3   warns
+
+   At L=10 and maxm 16 and 32 the error does not change with maxm, and it
+   is smallest against the full-range H (cutting the range at 5 gives
+   4.3e-5, at 3 gives 5.2e-4), so it is not the MPO. It is the time step:
+   3.8e-5 at dt=0.05 and 1.5e-5 at dt=0.025 on <X>, while eps stays at
+   3e-7 to 5e-7. So eps is blind to the time-step error, as argued under
+   "The method". At k=0.15 and L=20 the overlap beta falls below 1e-3, the
+   gain and loss pull L and R apart, and the drift warns even at maxm=32.
+   This is where the paper sees the cusp turn into a broad maximum. The
+   paper reports 2 to 4e-5 against ED for the DQPT rate at L=10, the same
+   order as our time-step error at dt=0.05, for another quantity.
 
 Later, not in stage 1: the paper's long-range Ising DQPT shift (cusp from
 t*|J| = 1.84 to 1.04 at k/|J| = 0.05, L = 20 to 32, chi = 16 to 32), and
