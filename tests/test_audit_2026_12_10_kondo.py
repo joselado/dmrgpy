@@ -9,6 +9,9 @@
   still normalized.
 - get_kondo_cloud sums the spins of an impurity of several sites, and its
   connected form checks the sum rule in an eigenstate of the total Sz.
+- the e_cut check of leading_log_dIdV takes the error at second order in
+  Jrho_s, which sees a dropped state two spin flips from the occupied
+  ones; the returned dI/dV does not change.
 """
 import copy
 import warnings
@@ -263,3 +266,76 @@ def test_connected_check_runs_on_dmrg(version):
     ed = fc.get_kondo_cloud(mode="ED", connected=True)
     dm = fc.get_kondo_cloud(connected=True)
     assert np.max(np.abs(dm["Sigma"] - ed["Sigma"])) < 1e-5
+# --- the e_cut check of the leading-log flow, at second order ------------
+
+def _adatom(E=0.0, T=0.0):
+    """An S=2 adatom, D Sz^2 + B Sz (+ E (Sx^2 - Sy^2)), as the
+    KondoSpectrum of its tip spin: levels at 0, 0.95, 1.05, 3.9 and 4.1
+    meV. At E=0 a cut at 2 meV drops m=+-2, two spin flips from the
+    ground state m=0, so no single tip-spin operator reaches them."""
+    from types import SimpleNamespace
+    from test_kondo_spectrum_tmatrix import _spin
+    S = _spin(2)
+    H = 1e-3*S[2]@S[2] + 5e-5*S[2] + E*(S[0]@S[0] - S[1]@S[1])
+    e, v = np.linalg.eigh(H)
+    e = e - e[0]
+    Se = [v.conj().T @ s @ v for s in S]
+    kB = 8.617333262e-5
+    p = (e <= 1e-9*e[-1]).astype(float) if T == 0. else np.exp(-e/(kB*T))
+    return SimpleNamespace(e=e, p=p/p.sum(), dim=len(e), T=T, kB=kB,
+                           Sx=Se[0], Sy=Se[1], Sz=Se[2])
+
+
+LL_EVS = np.linspace(-1.5e-3, 1.5e-3, 31) + 1.3e-6
+
+
+def _ll(ks, J, omega0, e_cut=None):
+    from dmrgpy.kondospectrumtk import leadinglog
+    with warnings.catch_warnings(record=True) as w:
+        warnings.simplefilter("always")
+        g, info = leadinglog.leading_log_dIdV(ks, LL_EVS, J, omega0=omega0,
+                Gamma0=1e-6, sz_blocks=False, return_info=True, e_cut=e_cut)
+    info["warned"] = any("raise e_cut" in str(x.message) for x in w)
+    return g, info
+
+
+def test_the_cut_check_sees_states_two_spin_flips_away():
+    """The case of the finding: 7.2% of the peak, cut_error was exactly 0
+    and nothing warned. The first order is still 0; the second order sees
+    it, and the dI/dV is the flow on the kept states built by hand, so the
+    returned curve did not change."""
+    from types import SimpleNamespace
+    from dmrgpy.kondospectrumtk import leadinglog
+    ks = _adatom()
+    full, _ = _ll(ks, -0.05, 20e-3)
+    cut, info = _ll(ks, -0.05, 20e-3, e_cut=2e-3)
+    true = np.max(np.abs(cut - full))/np.max(np.abs(full))
+    assert info["n_kept"] == 3 and true > 0.05
+    assert info["cut_error_first_order"] == 0.0
+    assert info["cut_error_second_order"] > leadinglog.CUT_TOL
+    assert info["warned"]
+    assert 0.5*true < info["cut_error"] < 2.0*true
+    keep = np.arange(3)
+    hand = SimpleNamespace(e=ks.e[keep], p=ks.p[keep], dim=3, T=0., kB=ks.kB,
+                           Sx=ks.Sx[:3, :3], Sy=ks.Sy[:3, :3], Sz=ks.Sz[:3, :3])
+    ref, _ = _ll(hand, -0.05, 20e-3)
+    assert np.array_equal(cut, ref)
+
+
+@pytest.mark.parametrize("E,T", [(0.0, 0.0), (1e-4, 0.0), (0.0, 0.05)])
+@pytest.mark.parametrize("omega0", [20e-3, 2e-3, 4e-4])
+@pytest.mark.parametrize("J", [-0.02, -0.05])
+def test_the_cut_check_tracks_the_error_of_the_adatom(E, T, omega0, J):
+    """Over omega0 from 0.4 to 20 meV, an E term that lets the first
+    order see the dropped states, and T=0.05 K, the estimate is between
+    half and twice the error of the flow (measured 0.9 to 1.5), and it
+    warns when that error is above CUT_TOL."""
+    from dmrgpy.kondospectrumtk import leadinglog
+    ks = _adatom(E, T)
+    full, _ = _ll(ks, J, omega0)
+    cut, info = _ll(ks, J, omega0, e_cut=2e-3)
+    true = np.max(np.abs(cut - full))/np.max(np.abs(full))
+    assert 0.5*true < info["cut_error"] < 2.0*true
+    assert info["cut_error"] >= info["cut_error_first_order"]
+    if true > 1.5*leadinglog.CUT_TOL:
+        assert info["warned"]

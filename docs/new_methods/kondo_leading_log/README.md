@@ -609,13 +609,37 @@ a lower e_cut is raised to them with a warning. A level is never split.
 The check rests on one exact fact: at first order in Jrho_s the flow is
 the third order, so the third order on the full spectrum minus the third
 order on the kept states is the error of the cut at first order, at a
-cost of n_occ d^2 and with no flow. At higher order the logs carry this
-error as they carry the coupling, so the estimate `cut_error` is that
-first-order number times the growth of the sample coupling,
-max_coupling/|Jrho_s|, both relative to the peak of the full second plus
-third order. Above `CUT_TOL` = 1e-2 the call warns naming e_cut. The share
-of the sum rule <a|S.S|a> of an occupied state on the dropped states is
-reported too (`cut_weight`), but it is 3 to 20 times looser.
+cost of n_occ d^2 and with no flow.
+
+This first-order number is blind to one kind of dropped state. The third
+order sees a dropped state c only through <c|S|i>, with i occupied. A
+state two spin flips away from every occupied state, on an impurity that
+conserves S^z, has <c|S|i> = 0, and it enters the flow only at the next
+order. Let us take the simplest case, an S=2 adatom with D Sz^2 + B Sz
+(levels at 0, 1 and 4 meV) and a cut at 2 meV, which drops m=+-2. At
+omega0 = 20 meV and Jrho_s = -0.05 the cut moves dI/dV by 7.2% of the
+peak, and the first-order number is exactly 0.
+
+So the check also takes the error at second order. A dropped state c
+dresses the sample vertex between two kept states x and y. At first order
+in Jrho_s this is
+
+    dG^l_xy = -(i/2) Jrho_s sum_c eps_jkl S^k_xc S^j_cy [F(e_y - e_c) + F(e_c - e_x)],
+
+with the cuts of G at omega = 0 (section 3). With the cuts of the tip
+vertex at the bias in place of these, the golden rule of S + dG is the
+third order of `conductance.py` exactly, which fixes the sign and the
+normalization. The third order on the kept states with S -> S + dG, to
+first order in dG, is then the error of the cut at second order
+(`cut_error_second_order`). It costs two third orders on the kept states
+and the products of dG on the rows of the occupied and open final states.
+At higher order the logs carry both errors as they carry the coupling, so
+the estimate `cut_error` is the larger of the two numbers times the
+growth of the sample coupling, max_coupling/|Jrho_s|, all relative to
+the peak of the full second plus third order. Above `CUT_TOL` = 1e-2 the
+call warns naming e_cut. The share of the sum rule <a|S.S|a> of an
+occupied state on the dropped states is reported too (`cut_weight`), but
+it is 3 to 20 times looser.
 
 Measured on the trimer (tip on orbital 1, Jrho_s = -0.15, omega0 = 0.5 eV,
 Gamma0 = 1e-3 eV, 41 biases over +-50 meV, complex route). The full flow
@@ -643,12 +667,24 @@ estimate is 1.05 to 1.63 times below the error, and the first-order number
 alone was 5 to 6.6 times below it: the sample coupling grows from 0.15 to
 0.86 in this flow, and the error grows with it. On a 6-spin chain
 (`tests/test_kondo_leading_log_cut.py`, omega0 = 0.4 meV, spread 3.8 meV)
-at Jrho_s from -0.05 to -0.3, real and complex, T=0 and 0.1 K, the
-estimate is 0.74 to 1.8 of the error wherever the error is above 1e-4 of
-the peak. Below that it can be 10 times too low (2.7e-5 against an
-estimate of 2.2e-6 at Jrho_s = -0.3), where the part of the error of
-second order in the dropped weight is no longer small next to the first
-order. A cut above the spectrum gives the full flow to the bit.
+at Jrho_s from -0.05 to -0.3, real and complex, T=0 and 0.1 K, every
+dropped state is reached by one spin flip, the first order is the larger
+term, and the estimate is 0.74 to 1.8 of the error wherever the error is
+above 1e-4 of the peak. Below that the first order alone could be 10 times
+too low (2.7e-5 against an estimate of 2.2e-6 at Jrho_s = -0.3, a case
+not rerun), where the second order is no longer small. With the
+second-order term, at Jrho_s = -0.3 and a cut at 3 meV (errors of 4e-7 to
+5e-7, real and complex, T=0 and 0.1 K), the estimate is 0.95 to 1.27 of
+the error. The table above was
+measured before the second-order term existed and was not rerun. Since
+`cut_error` takes the larger of the two terms, its estimates can only be
+higher now.
+On the S=2 adatom (omega0 from 0.4 to 20 meV, Jrho_s from -0.02 to -0.1,
+T=0 and 0.05 K, with and without an E (Sx^2 - Sy^2) term of 0.1 meV that
+lets the first order see m=+-2) the estimate is 0.9 to 1.5 of the error, where
+the first order alone was 0, or 16 to 143 times too low with E = 0.01 meV.
+A cut above the spectrum gives the full flow to the bit, and the returned
+dI/dV does not depend on the check.
 
 When the flow stops at the Kondo scale, the biases near zero and near an
 energy difference of the spectrum are NaN. On a cut spectrum these are the

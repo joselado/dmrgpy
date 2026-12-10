@@ -3439,3 +3439,12 @@ starts from another state and moves by its solver noise.
   0.94 to 0 and `xi` from NaN to 5. `imp=0` gives the old numbers, and
   with `connected=True` it now warns. A one-site impurity and the
   two-level `anderson_chain` do not change.
+- `leading_log_dIdV(e_cut=)` and `get_kondo_spectrum(order="LL", e_cut=)`
+  check the cut at second order in Jrho_s too, and `info` gains
+  `cut_error_second_order`. `cut_error` is now the growth of the coupling
+  times the larger of the first- and second-order errors. The returned
+  dI/dV does not change. On an S=2 adatom (D Sz^2 + B Sz, cut at 2 meV,
+  omega0 = 20 meV, Jrho_s = -0.05) `cut_error` goes from 0 to about 0.09
+  for a true error of 0.072 of the peak, and the call now warns. Where
+  the first order dominates, as on the 6-spin chain of the tests,
+  `cut_error` does not move.
