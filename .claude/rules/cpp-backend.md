@@ -360,6 +360,23 @@ of the target are the same set of files, so add a new header folder to both
   back to the old routes only brings the floor back.
   `cvm_dynamical_correlator` (v3 `submode="CVM"`) takes the same
   recurrence.
+- **A state of another site set raises ValueError, never aborts.** A state
+  whose site indices are not those of the operator it meets (another
+  chain, a deepcopy, another sector, the same sector set again) aborted
+  the process inside ITensor (`findIndex`, applyMPO's `Error()`). The
+  session methods that take a ket check it first with `require_sites`
+  (against `sites_`, or against the MPO they are given) and throw
+  `std::invalid_argument`: `vev`, `apply_operator`, `apply_pure_operator`,
+  `overlap_aMb` and `overlap_aMb_operator` (ket only), `exponential_apply`,
+  `residual_norm`, `set_wavefunction`, `tdvp_step`, `tdvp_cbe_step`,
+  `tdvp_arnoldi_step`, `evolve_taylor_step` and every
+  `evolve_and_measure*`. The check refuses only states that share no
+  site index with the operator, which abort today. `overlap` is left
+  alone, since `innerC(MPS,MPS)` matches the site indices of the bra
+  itself and a dot across chains works; a new method that takes a ket
+  calls `require_sites`. `"python"` raises the same message from
+  `_check_wf_sites` (2026-12-10 audit,
+  `test_audit_2026_12_10_low.py::test_a_state_of_another_site_set_raises_value_error`).
 - **Plain `inner()` throws on complex MPS/MPO** ("Cannot use inner(...) with
   complex MPS/MPO, use innerC(...) instead"), unlike v2's `overlap()` (which
   just silently returns the real part regardless). Since `MOTerm::coef` is

@@ -96,3 +96,24 @@ or edited.
   4e-7 of S high). Do NOT go back to an absolute floor, and do NOT raise
   the bound to quiet the default (`test_excited_state_variance.py`,
   `test_excited_variance_bound.py`).
+- **The device Lanczos of ED stops at eps times the spectral extent of
+  its projected matrix** (`edtk/device.py`'s `lowest_hermitian`): the
+  Ritz residual of every wanted pair at most eps max_j|theta_j|, the
+  rounding floor of the residual. ARPACK's stop at tol=0, eps
+  max(|theta_i|, eps^(2/3)), cannot be reached for a level at zero: the
+  AKLT chain (E0=0, 8 sites) ran all 5000 restarts, about 205 s, before
+  its fallback to ARPACK; it takes 14 restarts now (1.4 s), with the
+  levels 9e-17 from the host. Do NOT go back to a stop relative to the
+  level's own |theta| (2026-12-10 audit,
+  `test_audit_2026_12_10_low.py::test_device_lanczos_converges_on_a_level_at_zero`).
+- **The v3 variance of an excited-state solve leaves out the constant of
+  H.** `Chain::energy_fluctuation`, <H H> - 2E<H> + E^2, has a roundoff
+  of order eps E^2, and a constant C in H enters E: at C/S = 470 states
+  that match ED read 1.3e-10 to 2e-10 S^2, above the bound. When H is a
+  MultiOperator with a constant, `excited._variances_without_constant`
+  measures every state again by the same operator set on H - C, built
+  from the terms of H without its identity terms, so the variance is
+  that of C = 0 (8e-18 S^2 or less at C = 1e4 and 1e5). Var(H+C) =
+  Var(H) exactly, so do NOT judge a variance with the constant in it. An
+  H set as an MPO keeps the session's number, open (2026-12-10 audit,
+  `test_audit_2026_12_10_low.py::test_v3_variance_does_not_see_a_constant_in_h`).

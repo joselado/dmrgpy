@@ -912,6 +912,7 @@ class Chain
         if (has_sector_ != hasQNs(wf(1)))
             throw std::invalid_argument("Chain::set_wavefunction: this wavefunction was built with a different "
                   "conserved-sector setting than the chain currently has");
+        require_sites(wf,"set_wavefunction");
         check_sector(wf,"set_wavefunction");
         wf0_ = wf;
         have_wf0_ = true;
@@ -1494,6 +1495,7 @@ class Chain
     std::complex<double>
     vev(std::vector<MOTerm> const& terms, MPS const& wf, int npow=1)
         {
+        require_sites(wf,"vev");
         auto A = mpo_from_terms(terms);
         auto psi = wf;
         psi /= sqrt(innerC(psi,psi).real()); // normalize
@@ -1512,6 +1514,7 @@ class Chain
     MPS
     apply_operator(std::vector<MOTerm> const& terms, MPS const& wf)
         {
+        require_sites(wf,"apply_operator");
         auto A = mpo_from_terms(terms);
         auto args = Args("Cutoff",cutoff_,"MaxDim",maxm_);
         return apply_mpo(A,wf,args);
@@ -1526,6 +1529,7 @@ class Chain
     std::complex<double>
     overlap_aMb(MPS const& wf1, std::vector<MOTerm> const& terms, MPS const& wf2) const
         {
+        require_sites(wf2,"overlap_aMb");
         auto A = mpo_from_terms(terms);
         return innerC(wf1,A,wf2);
         }
@@ -1587,6 +1591,7 @@ class Chain
                   MPS const& b) const
         {
         reject_sector("residual_norm");
+        require_sites(x,"residual_norm");
         auto A = mpo_from_terms(terms);
         auto Ax = exact_apply_mpo(A,x);
         MPS mb = b;
@@ -1664,6 +1669,7 @@ class Chain
     exponential_apply(std::vector<MOTerm> const& terms, MPS const& wf,
                        std::complex<double> tau, int nsteps) const
         {
+        require_sites(wf,"exponential_apply");
         auto H = mpo_from_terms(terms);
         auto taui = tau/double(nsteps);
         auto expH = custom_exp(H,taui);
@@ -1691,6 +1697,7 @@ class Chain
     MPS
     apply_pure_operator(MPO const& A, MPS const& wf) const
         {
+        require_sites(A,wf,"apply_pure_operator");
         auto args = Args("Cutoff",cutoff_,"MaxDim",maxm_);
         return apply_mpo(A,wf,args);
         }
@@ -1749,6 +1756,7 @@ class Chain
     std::complex<double>
     overlap_aMb_operator(MPS const& wf1, MPO const& A, MPS const& wf2) const
         {
+        require_sites(A,wf2,"overlap_aMb_operator");
         return innerC(wf1,A,wf2);
         }
 
@@ -1807,6 +1815,7 @@ class Chain
                         std::vector<MOTerm> const& terms_op,
                         MPS const& wf, int nt, double dt, bool fit_td=true)
         {
+        require_sites(wf,"evolve_and_measure");
         auto args = Args("Cutoff",cutoff_,"MaxDim",maxm_);
         auto ampo = ampo_from_terms(terms_h);
         auto expH = evoloperator(to_mpo_unit(ampo),dt);
@@ -1841,6 +1850,7 @@ class Chain
     MPS
     evolve_taylor_step(MPO const& H, MPS const& wf, Cplx z) const
         {
+        require_sites(H,wf,"evolve_taylor_step");
         auto expH = evoloperator(H,z);
         auto args = Args("Cutoff",cutoff_,"MaxDim",maxm_);
         return apply_mpo(expH,wf,args);
@@ -1893,6 +1903,7 @@ class Chain
                              std::vector<MOTerm> const& terms_op,
                              MPS const& wf, int nt, double dt)
         {
+        require_sites(wf,"evolve_and_measure_tdvp");
         auto H = mpo_from_terms(terms_h);
         auto A = mpo_from_terms(terms_op);
         auto psi = wf;
@@ -1978,6 +1989,7 @@ class Chain
                                  int gse_sweeps, int krylov_order,
                                  double gse_cutoff)
         {
+        require_sites(wf,"evolve_and_measure_tdvp_gse");
         auto H = mpo_from_terms(terms_h);
         auto A = mpo_from_terms(terms_op);
         auto psi = wf;
@@ -2009,6 +2021,7 @@ class Chain
     MPS
     tdvp_cbe_step(MPO const& H, MPS psi, Cplx dt) const
         {
+        require_sites(H,psi,"tdvp_cbe_step");
         reject_sector("tevol_method='TDVP_CBE'");
         cbe::tdvp_cbe_step(psi,H,dt,cutoff_,maxm_,cbe_delta_,50,true,
                            cbe::mpo_is_hermitian(H));
@@ -2023,6 +2036,7 @@ class Chain
     MPS
     tdvp_arnoldi_step(MPO const& H, MPS psi, Cplx dt, int niter=50) const
         {
+        require_sites(H,psi,"tdvp_arnoldi_step");
         reject_sector("tdvp_arnoldi_step");
         cbe::tdvp_arnoldi_step(psi,H,dt,cutoff_,maxm_,niter);
         return psi;
@@ -2070,6 +2084,7 @@ class Chain
                                 MPS const& wf, int nt, double dt)
         {
         reject_sector("tevol_method='TDVP_CBE'");
+        require_sites(wf,"evolve_and_measure_tdvp_cbe");
         auto H = mpo_from_terms(terms_h);
         auto A = mpo_from_terms(terms_op);
         auto psi = wf;
@@ -2149,6 +2164,7 @@ class Chain
                              MPS const& wf, int nt, double dt)
         {
         reject_sector("evolve_and_measure_tebd"); // see tebd.h: its gate assembly is dense-only
+        require_sites(wf,"evolve_and_measure_tebd");
         auto h_bonds = bond_hamiltonians(sites_,terms_h);
         auto gates = build_tebd_gates(sites_,h_bonds,dt);
         auto A = mpo_from_terms(terms_op);
@@ -2215,6 +2231,7 @@ class Chain
     tdvp_step(MPO const& H, MPS psi, Cplx dt, int num_center=2, int niter=50,
               int normalize=-1) const
         {
+        require_sites(H,psi,"tdvp_step");
         Cplx t = Cplx(0.0,-1.0)*dt;
         auto sweeps = Sweeps(1);
         sweeps.maxdim() = maxm_;
@@ -7176,6 +7193,43 @@ class Chain
             if (q.val(sq.first) != sq.second)
                 throw std::runtime_error(tinyformat::format("Chain::%s: the state is in sector %s, not the "
                       "requested %s",where,qn_string(q),sector_string()));
+        }
+
+    // A state whose site indices are not those of the operator it meets
+    // (a state of another chain, of a copy of this chain, or of another
+    // conserved-sector setting, even the same sector set again) aborts
+    // inside ITensor (findIndex, applyMPO's Error()), which Python cannot
+    // catch. These refuse it with a ValueError instead, with the message
+    // of "python" (pyitensor/chain.py's _check_wf_sites). ITensor matches
+    // the bra of innerC(x,A,y) and both states of innerC(x,y) itself, so
+    // only a ket is checked (2026-12-10 audit).
+    void
+    require_sites(MPS const& psi, char const* where) const
+        {
+        bool same = (length(psi)==sites_.length());
+        for (int j=1; same && j<=length(psi); ++j)
+            same = hasIndex(psi(j),sites_(j));
+        if (!same) throw_foreign_sites(where);
+        }
+
+    void
+    require_sites(MPO const& A, MPS const& psi, char const* where) const
+        {
+        bool same = (length(psi)==length(A));
+        for (int j=1; same && j<=length(psi); ++j)
+            same = length(commonInds(inds(A(j)),inds(psi(j))))>0;
+        if (!same) throw_foreign_sites(where);
+        }
+
+    [[noreturn]] void
+    throw_foreign_sites(char const* where) const
+        {
+        throw std::invalid_argument(tinyformat::format("Chain::%s: this "
+              "wavefunction belongs to a different site set than the chain "
+              "currently has (a state of another chain, of a copy of this "
+              "chain, or of another conserved-sector setting). Rebuild it "
+              "on this chain; a state of another sector converts with "
+              "promote_mps() after promote_to_dense().",where));
         }
 
     // v2's plain "MPS(sites_)" (no InitState) doesn't carry over as a bare

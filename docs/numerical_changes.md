@@ -3472,3 +3472,26 @@ bond-dimension ramp, as excited states always did.
   for a true error of 0.072 of the peak, and the call now warns. Where
   the first order dominates, as on the 6-spin chain of the tests,
   `cut_error` does not move.
+
+## The 2026-12-10 hole hunt
+
+- On `itensor_version=3` the energy variance of the states of
+  `get_excited_states` (`excited_variances`, the excited-state warnings
+  and the accuracy of the levels in `get_gs_degeneracy` and
+  `get_gs_manifold`) is measured on H without its constant when H, a
+  MultiOperator, has one. The session's <H H> - 2E<H> + E^2 has a
+  roundoff of order eps E^2: on an 8-site Heisenberg chain with a
+  constant C = 1e4 (C/S = 470) converged states read 1.3e-10 to 2e-10
+  of S^2 and warned "not converged; raise maxm", and 8.4e-9 to 1.7e-8 at
+  C = 1e5. They read 8e-18 S^2 or less now, the value at C = 0, with no
+  warning. No energy changes, and nothing changes at C = 0. An H set as
+  an MPO keeps the old number.
+- On `itensor_version="python"` the Davidson stop of the DMRG local
+  solves (ground state and penalized excited states) is relative to the
+  scale of H without its constant. It was relative to max(|theta|,
+  max|diag H_eff|), which both carry the constant C, so a large C
+  loosened it: on an 8-site Heisenberg chain with C = 1e5 (C/S = 4700)
+  the excited levels were 6e-9 to 1e-8 of S off ED, at any maxm and
+  nsweeps, with warnings that named maxm; they are 2e-11 of S off now,
+  and at C = 1e4 3.6e-13 against 1.8e-10. Only a solve with a constant
+  in H moves; at C = 0 the energies and states are the same bit for bit.
