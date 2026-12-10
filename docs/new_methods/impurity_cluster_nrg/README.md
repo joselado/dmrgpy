@@ -153,10 +153,13 @@ The default, `window=None`, keeps every state below the lowest ceiling
 and floor. That cut is set by what was stored, not by the physics, so it
 warns too. It matters more than one would guess. On a five-site cluster
 with an odd number of electrons and a zero-bias peak, the floor of dn = 3
-cut at about 5 times the larger charge gap, and the ceiling of 120 states
-per sector at dn = 4 at about 7 times. The zero-bias conductance changed
-by up to a factor of 2 between the two, at the same keep. In both cases
-the window held only about 0.55 of the sum rule of the tip operator. A
+cut at about 5 times the larger charge gap, and the floor of dn = 4 at
+about 7 times. The zero-bias conductance changed by up to a factor of 2
+between the two, at the same keep. The dn = 4 file with its window set
+to the first cut gave the dn = 3 curve back to 3%, and twice as many
+states per sector changed nothing, so it is the states between the two
+cuts that matter. In both cases the window held only about 0.55 of the
+sum rule of the tip operator. A
 likely reason is that the exchange of the cluster spin with the metal
 comes from virtual charge states at all energies, and the Kondo scale
 depends exponentially on it. So the window is converged by storing more,
