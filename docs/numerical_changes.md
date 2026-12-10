@@ -3414,3 +3414,11 @@ starts from another state and moves by its solver noise.
   to 1.1e-4 depending on the gauge of b; at eps=1e-8 it is 1.7e-6 (5.9e-7
   before on the seeds that worked). Other swept exact sums move at
   rounding.
+
+## The 2026-12-10 hole hunt, the Kondo fixes
+
+- `ysr.get_stm_spectrum` on ED after `set_gs()` and then `restart()` or
+  `set_hamiltonian()` averages over a degenerate ground level on its
+  first call, as on every later call. On two spins on a metal
+  (`spin_chain_on_metal(3, 2, site=[0, 2], Js=0.5, JK=2, Delta=0.3,
+  Upen=6)`) that first call was 0.26 to 0.33 of the peak off the average.

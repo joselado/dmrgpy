@@ -1171,3 +1171,12 @@ statement it used to carry; the sections above have the measurements.
   in the window, since a Ritz value lies above the eigenvalue it approaches,
   and with S^z_tot conserved the start is put on its sector, so the space
   stops once it is spanned (`test_audit_2026_11_21_kondo_krylov.py`).
+
+## The durable rules of the 2026-12-10 hunt
+
+- **`ysr.get_stm_spectrum` reads the mark of a `set_gs()` state only from
+  a current ED object** (`fc.has_ED_obj`). `restart()` and
+  `set_hamiltonian()`, with or without restart, retire the ED object by
+  that flag only, and the stale mark skipped the average over a
+  degenerate ground level on the first ED call (0.26 to 0.33 of the peak
+  off on two spins on a metal) (`test_audit_2026_12_10_kondo.py`).
