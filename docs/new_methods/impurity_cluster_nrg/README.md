@@ -48,6 +48,9 @@ for key in ["f_end", "c_end"]:
   orbital (`dense_cluster_blocks`), or {key: weight} with F by orbital
   (`fermion_impurity_shell`).
 - `mu`: the Fermi level of the metal in the energies of the cluster.
+  E and F do not depend on it: a scan in mu builds a new shell from the
+  same E and F (K = E - mu Ne) and runs the NRG again. The cluster is
+  diagonalized once.
 - `window`: the states of the cluster kept, K - K0 <= window; None keeps
   all of them.
 - `ceiling`, `floor`: what a partly stored cluster does not hold; a
@@ -258,8 +261,9 @@ changed when we ran it.
 - The pair hopping. The plan expected the factor exp(2i(phi_f - phi_c))
   of a pair hopping in the real gauge to be +1 or -1. On a model with
   complex hoppings the factor can be a phase that is neither, so that H
-  is real in no gauge. The plan named this as a stop condition, and the stage-A script
-  stops there. The method itself needs a real H.
+  is real in no gauge. The plan named this as a stop condition. The physical term is
+  the pair hopping of the real orbitals, so in the gauge of the hoppings
+  it carries that phase; written that way, H is real in the real gauge and the method applies. The method itself needs a real H.
 - The electron numbers outside the stored ones limit the window. With
   Ne - dn to Ne + dn stored, the window may not reach the lowest state
   of Ne - dn - 1 or Ne + dn + 1, since states of those numbers would
