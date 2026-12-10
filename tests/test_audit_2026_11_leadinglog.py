@@ -91,8 +91,8 @@ def test_the_table_sum_is_the_sum_on_the_fly():
     for D in (3e-2, 1e-4, 4e-6):
         ref = np.empty((n, d, nl)); got = np.empty((n, d, nl))
         leadinglog._hole_sum(Q, w, e, D, -1., W0, G0, ref)
-        R, Wt = leadinglog._hole_tables(w, e, W0, G0)
-        leadinglog._hole_sum_table(Q, R, Wt, D, got)
+        R = leadinglog._hole_tables(w, e, W0, G0)
+        leadinglog._hole_sum_table(Q, R, w, e, W0, D, got)
         assert np.max(np.abs(got - ref)) < 1e-14*np.max(np.abs(ref))
 
 
@@ -100,7 +100,7 @@ def test_the_table_is_off_above_the_cap_and_the_numbers_do_not_move(monkeypatch)
     ks = _spin_half_chain(4)
     w = np.array([1e-3, -2e-3, 3e-4]); e = np.asarray(ks.e)
     assert leadinglog._hole_tables(w, e, W0, G0) is not None
-    monkeypatch.setattr(leadinglog, "HOLE_TABLE_BYTES", 16*len(w)*ks.dim**2 - 1)
+    monkeypatch.setattr(leadinglog, "HOLE_TABLE_BYTES", 8*len(w)*ks.dim**2 - 1)
     assert leadinglog._hole_tables(w, e, W0, G0) is None
     off = leadinglog.leading_log_dIdV(ks, EVS[::4], -0.05, U=0.25)
     monkeypatch.setattr(leadinglog, "HOLE_TABLE_BYTES", 256e6)

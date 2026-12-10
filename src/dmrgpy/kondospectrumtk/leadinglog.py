@@ -103,10 +103,11 @@ _EPS = np.finfo(float).eps
 # the largest bare vertex.
 BARE_FLOOR = 0.1
 
-# _joint_flow tabulates, once per flow, the two D-independent arrays of the
-# exchange sum of the tip vertex, sqrt(x^2+Gamma0^2) and omega0+|x| for every
-# final state, bias and intermediate state: 16 n d^2 bytes for n distinct
-# incoming energies. Above this size the sum computes them on the fly.
+# _joint_flow tabulates, once per flow, the D-independent square root of the
+# exchange sum of the tip vertex, sqrt(x^2+Gamma0^2) for every final state,
+# bias and intermediate state: 8 n d^2 bytes for n distinct incoming
+# energies (omega0+|x| is formed again, an addition). Above this size the
+# sum computes the square root on the fly.
 HOLE_TABLE_BYTES = 256e6
 
 # a vertex is real in block form when the bare one is, to this relative
@@ -467,19 +468,24 @@ def _hole_sum(Q, w, e, D, Dlow, omega0, Gamma0, out):
 
 
 @njit(cache=True, fastmath=True)
-def _hole_sum_table(Q, R, Wt, D, out):
-    """The same sum as _hole_sum for Dlow < 0 with the D-independent parts
-    tabulated: R[a,k,c] = sqrt(x^2+Gamma0^2), Wt[a,k,c] = omega0+|x|,
-    x = w[k]-e[a]+e[c], so that K = (Wt-R)/((D+R)(D+Wt)). One division per
-    element, and the same value as _hole_sum to roundoff."""
+def _hole_sum_table(Q, R, w, e, omega0, D, out):
+    """The same sum as _hole_sum for Dlow < 0 with the square root
+    tabulated: R[a,k,c] = sqrt(x^2+Gamma0^2), x = w[k]-e[a]+e[c], and
+    Wt = omega0+|x| formed as the table of _hole_tables formed it, so that
+    K = (Wt-R)/((D+R)(D+Wt)). One division per element and one table read,
+    and the same value as _hole_sum to roundoff. Where two tables also fit,
+    one is not faster (Triton, d=128 and 256); it halves the memory, so
+    at the same HOLE_TABLE_BYTES the table fits at d=512 with 122
+    energies, where the sum on the fly takes 1.7 times longer."""
     d, nk, _ = R.shape
     nl = Q.shape[1]
     row = np.empty(d)
     for a in range(d):
         for k in range(nk):
+            u = w[k] - e[a]
             for c in range(d):
                 r = R[a, k, c]
-                wt = Wt[a, k, c]
+                wt = omega0 + abs(u + e[c])
                 row[c] = (wt - r)/((D + r)*(D + wt))
             for l in range(nl):
                 acc = 0.
@@ -551,19 +557,18 @@ def _hole_sum_blocks(Q, w, es, omega0, Gamma0, D, out, perm, rows, lo, hi, l_ptr
 
 
 def _hole_tables(w, e, omega0, Gamma0):
-    """The tables of _hole_sum_table, or None when they would take more
-    than HOLE_TABLE_BYTES (two arrays of d*n*d doubles)."""
+    """The table of _hole_sum_table, or None when it would take more than
+    HOLE_TABLE_BYTES (one array of d*n*d doubles)."""
     n, d = len(w), len(e)
-    if 16*n*d*d > HOLE_TABLE_BYTES:
+    if 8*n*d*d > HOLE_TABLE_BYTES:
         return None
     ax = np.abs((w[None, :, None] - e[:, None, None]) + e[None, None, :])
-    return (np.ascontiguousarray(np.sqrt(ax*ax + Gamma0*Gamma0)),
-            np.ascontiguousarray(omega0 + ax))
+    return np.ascontiguousarray(np.sqrt(ax*ax + Gamma0*Gamma0))
 
 
 def _hole_call(Q, w, e, D, Dlow, omega0, Gamma0, out, tables):
     if tables is not None and Dlow < 0.:
-        _hole_sum_table(Q, tables[0], tables[1], D, out)
+        _hole_sum_table(Q, tables, w, e, omega0, D, out)
     else:
         _hole_sum(Q, w, e, D, Dlow, omega0, Gamma0, out)
 
