@@ -231,21 +231,54 @@ def collapse_to_cps(psi, sites, opname, rng, eigcache=None):
     return new_cps, outcomes
 
 
+GSE_STEPS = 2 # leading steps of a METTS sample preceded by an expansion
+GSE_CUTOFF = 1e-8 # cutoff of that expansion, the tdvp_gse_cutoff default
+
+
 def imaginary_time_evolve(psi, H, dbeta_half, nsteps, cutoff, maxdim, niter=30,
-                          hermitian=None, implicit=None):
+                          hermitian=None, implicit=None, gse_order=0):
     """Evolve psi by e^{-dbeta_half*H}, via nsteps of imaginary-time TDVP
     (dt=-1j*(dbeta_half/nsteps) passed to tdvp_step's own -i*dt real-time
     convention -- see this module's docstring for why that gives genuine
     decay rather than rotation), renormalizing after every step since
     imaginary-time evolution isn't norm-preserving (unlike the real-time
     case tdvp_step was originally written for). `hermitian` is
-    tdvp_step's, decided here once for all nsteps when None."""
+    tdvp_step's, decided here once for all nsteps when None.
+
+    gse_order > 1 enlarges the bonds of psi before each of the first
+    GSE_STEPS steps by a global subspace expansion of that Krylov order
+    (gse.py), which leaves the state itself unchanged. A METTS sample
+    starts from a product state, and the two-site update of TDVP, or of
+    the implicit route, sees a term of H only through the two sites it
+    updates: a term that reaches beyond two neighbours (S_0.S_2, the
+    closing bond of a ring, Sx_0 Sx_1 Sx_2) acts on the product state
+    as a mean field and cannot open the bonds it crosses. The sample
+    then stays close to the product state, and the thermal average came
+    out 18.7% too high on a spin-1 star and 1.4 to 2.2% on Heisenberg
+    rings of 4 to 8 sites (2026-12-10 audit). Measured with the exact
+    METTS Markov chain of the spin-1 star at T=1: one expansion of
+    order 3 left 1.3e-3 of <H> on TDVP and 2.7e-2 on the implicit route
+    (whose first step on the logarithmic grid is short), an expansion
+    before each of the first two steps leaves 1e-5 and 2.4e-4, the
+    second one acting on the state the first step entangled.
+    The expansion takes its own cutoff, GSE_CUTOFF, as TDVP_GSE does:
+    on v3 the expansion at the chain's cutoff of 1e-12 kept directions
+    of rounding size at the ends of the chain, where the bond already
+    holds the whole space, and changed the state (fidelity 0.95 on the
+    spin-1 star). v3's Chain::metts_imaginary_evolve does the same."""
+    def expand(psi):
+        from .gse import global_subspace_expand
+        with bk.pad_bonds_suspended():
+            return global_subspace_expand(H, psi, gse_order, GSE_CUTOFF,
+                                          maxdim=maxdim, bond_maxdim=maxdim)
+    nexpand = GSE_STEPS if gse_order > 1 else 0
     if implicit is not None:
         # the implicit steps of a logarithmic grid (implicit.py,
         # arXiv:2606.02930): `implicit` is the plan imaginarytime.py
         # builds, one list of betas per step, and replaces the TDVP steps
         from .implicit import implicit_step
-        for betas in implicit["steps"]:
+        for k, betas in enumerate(implicit["steps"]):
+            if k < nexpand: psi = expand(psi)
             psi = implicit_step(psi, H, betas, implicit["shift"], cutoff,
                                 maxdim, nsweeps=implicit["nsweeps"],
                                 tol=implicit["tol"],
@@ -256,7 +289,8 @@ def imaginary_time_evolve(psi, H, dbeta_half, nsteps, cutoff, maxdim, niter=30,
     if hermitian is None:
         hermitian = mpo_is_hermitian(H)
     dt = -1j * (dbeta_half / nsteps)
-    for _ in range(nsteps):
+    for k in range(nsteps):
+        if k < nexpand: psi = expand(psi)
         psi = tdvp_step(psi, H, dt, cutoff=cutoff, maxdim=maxdim, niter=niter,
                         hermitian=hermitian)
         psi.normalize()
@@ -265,7 +299,7 @@ def imaginary_time_evolve(psi, H, dbeta_half, nsteps, cutoff, maxdim, niter=30,
 
 def _metts_single_chain(H, sites, ops, beta, nsamples, nwarmup,
                          dbeta_half_step, cutoff, maxdim, basis_ops,
-                         initial_cps, seed, niter, implicit=None):
+                         initial_cps, seed, niter, implicit=None, gse_order=3):
     """One full METTS Markov chain (nwarmup discarded + nsamples retained
     iterations), sequential -- the body metts_thermal_average() always ran
     before njobs= was added. Returns (means, stderrs, nsamples) -- the
@@ -284,7 +318,8 @@ def _metts_single_chain(H, sites, ops, beta, nsamples, nwarmup,
     herm = mpo_is_hermitian(H)  # once, not per step; see tdvp_step
     for it in range(total_iters):
         phi = imaginary_time_evolve(cps, H, beta_half, nsteps, cutoff, maxdim, niter=niter,
-                                    hermitian=herm, implicit=implicit)
+                                    hermitian=herm, implicit=implicit,
+                                    gse_order=gse_order)
         if it >= nwarmup:
             for j, A in enumerate(ops):
                 samples[j].append(inner(phi, A, phi))
@@ -372,7 +407,7 @@ def _pool_chain_results(results, nops):
 def metts_thermal_average(H, sites, ops, beta, nsamples, nwarmup=20,
                            dbeta_half_step=0.05, cutoff=1e-10, maxdim=200,
                            basis_ops=("Sz",), initial_cps=None, seed=None,
-                           niter=30, njobs=1, implicit=None):
+                           niter=30, njobs=1, implicit=None, gse_order=3):
     """Estimate Tr[A e^{-beta H}]/Tr[e^{-beta H}] for each MPO A in `ops`
     via METTS sampling (arXiv:1002.1305).
 
@@ -406,6 +441,10 @@ def metts_thermal_average(H, sites, ops, beta, nsamples, nwarmup=20,
         work that would otherwise make multiprocessing redundant. njobs=1
         (the default) is unchanged from before this parameter existed --
         same single-process sequential chain, same seed reproducibility.
+    gse_order: Krylov order of the expansion of each product state before
+        its evolution (see imaginary_time_evolve). 0 skips it, which is
+        right only when every term of H acts on at most two neighbouring
+        sites; vevtk/mettsvev.py decides this from the terms.
 
     Returns (means, stderrs): means[j] is the sample mean of ops[j],
     stderrs[j] its naive iid standard error over the nsamples retained
@@ -438,7 +477,8 @@ def metts_thermal_average(H, sites, ops, beta, nsamples, nwarmup=20,
     if njobs == 1:
         means, stderrs, _ = _metts_single_chain(
             H, sites, ops, beta, nsamples, nwarmup, dbeta_half_step,
-            cutoff, maxdim, basis_ops, initial_cps, seed, niter, implicit)
+            cutoff, maxdim, basis_ops, initial_cps, seed, niter, implicit,
+            gse_order)
         return means, stderrs
 
     if initial_cps is not None:
@@ -450,13 +490,14 @@ def metts_thermal_average(H, sites, ops, beta, nsamples, nwarmup=20,
     if len(chunk_sizes) == 1:
         means, stderrs, _ = _metts_single_chain(
             H, sites, ops, beta, chunk_sizes[0], nwarmup, dbeta_half_step,
-            cutoff, maxdim, basis_ops, None, seed, niter, implicit)
+            cutoff, maxdim, basis_ops, None, seed, niter, implicit,
+            gse_order)
         return means, stderrs
 
     seeds = np.random.SeedSequence(seed).spawn(len(chunk_sizes))
     tasks = [
         (H, sites, ops, beta, n_local, nwarmup, dbeta_half_step, cutoff,
-         maxdim, basis_ops, None, seeds[k], niter, implicit)
+         maxdim, basis_ops, None, seeds[k], niter, implicit, gse_order)
         for k, n_local in enumerate(chunk_sizes)
     ]
     # 'spawn', not the Linux default 'fork': confirmed directly this
@@ -511,7 +552,7 @@ def _metts_dynamical_single_chain(H, sites, A, B, beta, nt, dt, nsamples,
                                    nwarmup, dbeta_half_step, cutoff, maxdim,
                                    basis_ops, initial_cps, seed, niter,
                                    tdvp_cutoff, tdvp_maxdim, tdvp_niter,
-                                   implicit=None):
+                                   implicit=None, gse_order=3):
     """One full METTS Markov chain (nwarmup discarded + nsamples retained
     iterations) producing the time-dependent correlator C^i(t) for every
     retained sample -- the dynamical analog of _metts_single_chain()
@@ -531,7 +572,8 @@ def _metts_dynamical_single_chain(H, sites, A, B, beta, nt, dt, nsamples,
     herm = mpo_is_hermitian(H)  # once, not per step; see tdvp_step
     for it in range(total_iters):
         phi = imaginary_time_evolve(cps, H, beta_half, nsteps, cutoff, maxdim, niter=niter,
-                                    hermitian=herm, implicit=implicit)
+                                    hermitian=herm, implicit=implicit,
+                                    gse_order=gse_order)
         if it >= nwarmup:
             v = applyMPO(B, phi, cutoff=tdvp_cutoff, maxdim=tdvp_maxdim)
             v.noPrime("Site")
@@ -589,7 +631,8 @@ def metts_dynamical_correlator(H, sites, A, B, beta, nt, dt, nsamples,
                                 basis_ops=("Sz", "Sx"), initial_cps=None,
                                 seed=None, niter=30,
                                 tdvp_cutoff=None, tdvp_maxdim=None,
-                                tdvp_niter=50, njobs=1, implicit=None):
+                                tdvp_niter=50, njobs=1, implicit=None,
+                                gse_order=3):
     """Estimate the real-time finite-temperature correlator
     C_AB(t) = <A(t)B>_beta = <e^{iHt} A e^{-iHt} B>_beta via dynamical
     METTS sampling (arXiv:2405.18484, Sec. II, Algorithm 1).
@@ -617,6 +660,7 @@ def metts_dynamical_correlator(H, sites, A, B, beta, nt, dt, nsamples,
     njobs: as in metts_thermal_average() above -- run njobs independent
         Markov chains in parallel worker processes and pool statistics
         (itensor_version="python" only).
+    gse_order: as in metts_thermal_average() above.
 
     Returns (means, stderrs): means[k] is the sample-averaged C_AB(k*dt)
     (complex), stderrs[k] its naive iid standard error over nsamples --
@@ -654,7 +698,7 @@ def metts_dynamical_correlator(H, sites, A, B, beta, nt, dt, nsamples,
         means, stderrs, _ = _metts_dynamical_single_chain(
             H, sites, A, B, beta, nt, dt, nsamples, nwarmup, dbeta_half_step,
             cutoff, maxdim, basis_ops, initial_cps, seed, niter,
-            tdvp_cutoff, tdvp_maxdim, tdvp_niter, implicit)
+            tdvp_cutoff, tdvp_maxdim, tdvp_niter, implicit, gse_order)
         return means, stderrs
 
     if initial_cps is not None:
@@ -667,14 +711,14 @@ def metts_dynamical_correlator(H, sites, A, B, beta, nt, dt, nsamples,
         means, stderrs, _ = _metts_dynamical_single_chain(
             H, sites, A, B, beta, nt, dt, chunk_sizes[0], nwarmup, dbeta_half_step,
             cutoff, maxdim, basis_ops, None, seed, niter,
-            tdvp_cutoff, tdvp_maxdim, tdvp_niter, implicit)
+            tdvp_cutoff, tdvp_maxdim, tdvp_niter, implicit, gse_order)
         return means, stderrs
 
     seeds = np.random.SeedSequence(seed).spawn(len(chunk_sizes))
     tasks = [
         (H, sites, A, B, beta, nt, dt, n_local, nwarmup, dbeta_half_step,
          cutoff, maxdim, basis_ops, None, seeds[k], niter,
-         tdvp_cutoff, tdvp_maxdim, tdvp_niter, implicit)
+         tdvp_cutoff, tdvp_maxdim, tdvp_niter, implicit, gse_order)
         for k, n_local in enumerate(chunk_sizes)
     ]
     # 'spawn', not fork -- see metts_thermal_average()'s own comment on

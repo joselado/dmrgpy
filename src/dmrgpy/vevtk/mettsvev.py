@@ -30,6 +30,34 @@ import numpy as np
 
 _MATRIX_TOL = 1e-12 # relative, for the one-site matrix tests of _check_basis
 
+GSE_ORDER = 3 # Krylov order of the expansion of each METTS product state
+
+
+def expansion_order(MB):
+    """The Krylov order of the global subspace expansion each METTS sample
+    takes before its imaginary-time evolution: GSE_ORDER when a term of H
+    acts on sites further apart than two neighbours, 0 otherwise.
+
+    The evolution starts from a product state, and its two-site update
+    (TDVP, or the sweeps of the implicit route) sees a term only through
+    the two sites it updates, so a term reaching further (S_0.S_2, the
+    closing bond of a ring, Sx_0 Sx_1 Sx_2) acts on the product state as
+    a mean field and never opens the bonds it crosses: 18.7% on a spin-1
+    star, 1.4 to 2.2% on Heisenberg rings of 4 to 8 sites, before the
+    expansion (2026-12-10 audit). A term on two neighbours, or on one
+    site, is seen whole by the update of its bond, so a chain with only
+    such terms needs no expansion, and its numbers are those of the
+    plain evolution. Read off the supports of the terms, with the
+    Jordan-Wigner strings in, so a string only makes the test stricter;
+    an H with no terms to read takes the expansion."""
+    h = getattr(MB, "hamiltonian", None)
+    try: terms = h.to_terms()
+    except AttributeError: return GSE_ORDER
+    for _, factors in terms:
+        sites = [i for name, i in factors if name != "Id"]
+        if sites and max(sites) - min(sites) > 1: return GSE_ORDER
+    return 0
+
 
 def _site_types(MB):
     """The pyitensor site type of every site of MB, from its site-type
@@ -196,6 +224,56 @@ def _traceless_pieces(G, dims):
 
 
 _MAX_MIXED = 12 # largest number of factors with a trace and a traceless part
+_SPARSE_NNZ = 1 << 23 # largest number of entries a sparse piece may reach
+
+
+class _SparsePiece:
+    """A traceless piece of H on a support above _DENSE_SUPPORT, kept as
+    the products sum_j c_j (x)_k B_jk it is the sum of and summed only
+    sparsely, so that the guard reads it exactly where a dense sum would
+    not fit: the hopping of bosons with 17 states per site is two
+    products on 289 states. Its entries in a rotated basis come from the
+    rotated factors, sum_j c_j (x)_k V_k^dag B_jk V_k, which is again a
+    sparse Kronecker sum. Built only when that sum has at most
+    _SPARSE_NNZ entries in any basis (prod_k d_k^2 per product)."""
+    def __init__(self, prods):
+        self.prods = list(prods)
+    def rotated(self, Vs):
+        from scipy import sparse
+        out = None
+        for c, Bs in self.prods:
+            X = sparse.csr_matrix(np.ones((1, 1), dtype=complex))
+            for V, B in zip(Vs, Bs):
+                R = V.conj().T @ B @ V
+                R[np.abs(R) <= 1e-14*np.linalg.norm(B)] = 0.
+                X = sparse.kron(X, sparse.csr_matrix(R), format="csr")
+            out = c*X if out is None else out + c*X
+        return out.tocsr()
+    def norm(self):
+        if not hasattr(self, "_norm"):
+            X = self.rotated([np.eye(len(B)) for B in self.prods[0][1]])
+            self._norm = float(np.sqrt(np.sum(np.abs(X.data)**2)))
+        return self._norm
+    def dense(self):
+        return self.rotated([np.eye(len(B))
+                             for B in self.prods[0][1]]).toarray()
+
+
+def _norm(X):
+    return X.norm() if isinstance(X, _SparsePiece) else np.linalg.norm(X)
+
+
+def _entries(X, Vs, tol):
+    """(a, b): the flat indices of the entries of V^dag X V above tol, V
+    the Kronecker product of the one-site rotations Vs, for a dense piece
+    or a _SparsePiece."""
+    if isinstance(X, _SparsePiece):
+        Y = X.rotated(Vs).tocoo()
+        keep = np.abs(Y.data) > tol
+        return Y.row[keep], Y.col[keep]
+    V = np.ones((1, 1))
+    for W in Vs: V = np.kron(V, W)
+    return np.nonzero(np.abs(V.conj().T @ X @ V) > tol)
 
 
 def _product_pieces(c, mats):
@@ -230,18 +308,24 @@ def _product_pieces(c, mats):
 def _split_by_support(groups):
     """(pieces, large, exact): H as {sites: X}, its pieces traceless on
     each site of their support summed over every term (_traceless_pieces),
-    and the pieces on a support larger than _DENSE_SUPPORT, kept as
-    products {sites: [(c, [B_k])]}. A group on a large support is split
-    term by term (_product_pieces), which needs no dense support: its
-    pieces on a small support are summed with the others, and a large
-    support that gets one product only is exact, since the elements of a
-    product are the products of the elements of its factors and pieces on
-    different supports are independent. exact is False when a large
-    support gets two products or more, which can cancel, or a term has
-    too many factors with both parts (then it is kept whole)."""
+    and the pieces on a support larger than _DENSE_SUPPORT that are too
+    dense to read, kept as products {sites: [(c, [B_k])]}. A group on a
+    large support is split term by term (_product_pieces), which needs no
+    dense support: its pieces on a small support are summed with the
+    others, and those on a large support are summed sparsely
+    (_SparsePiece), which is exact, so the moves of a boson hopping with
+    17 states per site are read like any other. Only the products whose
+    sparse sum could pass _SPARSE_NNZ entries stay in `large`, and a
+    large support that gets one product only is still exact, since the
+    elements of a product are the products of the elements of its
+    factors and pieces on different supports are independent. exact is
+    False when a large support of `large` gets two products or more,
+    which can cancel, or a term has too many factors with both parts
+    (then it is kept whole)."""
     pieces, large, exact = {}, {}, True
+    raw = {} # traceless products on a large support, summed at the end
     def add(key, X):
-        pieces[key] = pieces.get(key, 0.) + X
+        pieces[key] = pieces[key] + X if key in pieces else X
     for sites, terms in groups.items():
         dims = [len(A) for A in terms[0][1]]
         if np.prod(dims) > _DENSE_SUPPORT:
@@ -254,7 +338,7 @@ def _split_by_support(groups):
                 for T, cT, Bs in split:
                     key = tuple(sites[j] for j in T)
                     if np.prod([len(B) for B in Bs]) > _DENSE_SUPPORT:
-                        large.setdefault(key, []).append((cT, Bs))
+                        raw.setdefault(key, []).append((cT, Bs))
                         continue
                     X = np.ones((1, 1), dtype=complex)
                     for B in Bs: X = np.kron(X, B)
@@ -267,6 +351,12 @@ def _split_by_support(groups):
             G = G + c*T
         for T, X in _traceless_pieces(G, dims).items():
             add(tuple(sites[j] for j in T), X)
+    for key, prods in raw.items():
+        if sum(np.prod([len(B)**2 for B in Bs]) for c, Bs in prods) \
+                <= _SPARSE_NNZ:
+            pieces[key] = _SparsePiece(prods)
+        else:
+            large.setdefault(key, []).extend(prods)
     if any(len(t) > 1 for t in large.values()): exact = False
     return pieces, large, exact
 
@@ -302,14 +392,12 @@ def _shift_gcd(pieces, large, exact, labels):
                 for d in s: m = gcd(m, abs(int(d - s[0])))
     # at least 1, the largest coefficient of H, so that pieces that cancel
     # to rounding are not read as moves
-    scale = max([np.linalg.norm(X) for X in pieces.values()] + [1.])
+    scale = max([_norm(X) for X in pieces.values()] + [1.])
     for sites, X in pieces.items():
         if m == 1: break
-        V, L = np.ones((1, 1)), np.zeros(1, dtype=int)
-        for k in sites:
-            V = np.kron(V, labels[k][0])
-            L = np.add.outer(L, labels[k][1]).ravel()
-        a, b = np.nonzero(np.abs(V.conj().T @ X @ V) > 1e-10*scale)
+        L = np.zeros(1, dtype=int)
+        for k in sites: L = np.add.outer(L, labels[k][1]).ravel()
+        a, b = _entries(X, [labels[k][0] for k in sites], 1e-10*scale)
         for d in np.unique(np.abs(L[a] - L[b])): m = gcd(m, int(d))
     return m, exact
 
@@ -484,12 +572,10 @@ def _check_weighted(caller, label, mats, classes, split, bosons,
                     L.add(_comb(1, move(k, *st), -1, move(k, *p[0])))
     # at least 1, the largest coefficient of H, so that pieces that cancel
     # to rounding are not read as moves
-    scale = max([np.linalg.norm(X) for X in pieces.values()] + [1.])
+    scale = max([_norm(X) for X in pieces.values()] + [1.])
     for sites, X in pieces.items():
         if L.full(): return
-        V = np.ones((1, 1))
-        for k in sites: V = np.kron(V, classes[k][0])
-        a, b = np.nonzero(np.abs(V.conj().T @ X @ V) > 1e-10*scale)
+        a, b = _entries(X, [classes[k][0] for k in sites], 1e-10*scale)
         if len(a) == 0: continue
         dims = [len(classes[k][1]) for k in sites]
         ca, cb = np.unravel_index(a, dims), np.unravel_index(b, dims)
@@ -605,9 +691,14 @@ def _check_connected(caller, label, classes, split, bosons):
     cancellation between pieces (P_dn Sx P_dn = Sx/4 - ...) is seen. A
     site with one class is free, a free site can be set to any class with
     the rest kept, and when every site is free every product state reaches
-    every other one. A move that a piece on a support above _DENSE_SUPPORT
-    also makes, or that needs more than _MAX_CONTEXT states, is not used.
-    So a refusal here is not backed by a symmetry: the chain may be
+    every other one. A move that a product too dense to sum (the `large`
+    of _split_by_support) also makes, or that needs more than
+    _MAX_CONTEXT states, is not used, and a refusal after such a move
+    says that the guard cannot show the basis connected, naming the cap,
+    rather than a kinetic constraint: with the hopping of bosons with 17
+    states per site read product by product, ("N",) on a Bose-Hubbard
+    chain was refused as a kinetic constraint (2026-12-10 audit). So a
+    refusal here is not backed by a symmetry: the chain may be
     connected through moves the closure does not use, and the default
     basis, which has one class per site, never comes here. A basis that
     is connected only through moves that depend on the class of a site
@@ -631,12 +722,11 @@ def _check_connected(caller, label, classes, split, bosons):
         return np.stack([classes[k][1][s] for k, s in zip(U, sub)], axis=1)
     # at least 1, the largest coefficient of H, so that pieces that cancel
     # to rounding are not read as moves
-    scale = max([np.linalg.norm(X) for X in pieces.values()] + [1.])
+    scale = max([_norm(X) for X in pieces.values()] + [1.])
     tol = 1e-10*scale
     supports = {} # D -> the supports of the pieces that change exactly D
     for U, X in pieces.items():
-        V = rotation(U)
-        a, b = np.nonzero(np.abs(V.conj().T @ X @ V) > tol)
+        a, b = _entries(X, [classes[k][0] for k in U], tol)
         if len(a) == 0: continue
         diff = class_of(U, a) != class_of(U, b)
         for row in np.unique(diff, axis=0):
@@ -656,11 +746,25 @@ def _check_connected(caller, label, classes, split, bosons):
                 if ok: return True
         return False
     table = {} # D -> (context sites, their classes, before, after)
+    unread = [] # the caps that kept a move of H out of the closure
+    for T in large: # their moves are never read, only blocked below
+        unread.append("products too dense to sum on a support above %d "
+                      "states (above %d entries)"
+                      % (_DENSE_SUPPORT, _SPARSE_NNZ))
     for D, Us in supports.items():
         Ubar = sorted(set().union(*Us))
-        if np.prod([dims[k] for k in Ubar]) > _MAX_CONTEXT: continue
-        if touched_by_large(D): continue
-        Y = sum(_embed(pieces[U], U, Ubar, dims) for U in Us)
+        if np.prod([dims[k] for k in Ubar]) > _MAX_CONTEXT:
+            unread.append("a move on %d states, above the %d read" % (
+                    int(np.prod([dims[k] for k in Ubar])), _MAX_CONTEXT))
+            continue
+        if touched_by_large(D):
+            unread.append("products too dense to sum on a support above %d "
+                          "states (above %d entries)"
+                          % (_DENSE_SUPPORT, _SPARSE_NNZ))
+            continue
+        Y = sum(_embed(pieces[U].dense() if isinstance(pieces[U],
+                       _SparsePiece) else pieces[U], U, Ubar, dims)
+                for U in Us)
         V = rotation(Ubar)
         a, b = np.nonzero(np.abs(V.conj().T @ Y @ V) > tol)
         ca, cb = class_of(Ubar, a), class_of(Ubar, b)
@@ -731,6 +835,16 @@ def _check_connected(caller, label, classes, split, bosons):
     # strict: no move may depend on the class of a site it does not change
     if closure(True): return # implies the plain closure
     slow = [k for k in range(len(ncls)) if not free[k]]
+    if unread: # a move the closure did not read may connect them
+        closure(False)
+        stuck = [k for k in range(len(ncls)) if not free[k]] or slow
+        raise ValueError("%s: the guard cannot show the basis connected: H "
+                "moves the collapse states of the sites %s, and the basis "
+                "operators do not move them, but the guard did not read "
+                "every move of H (%s). This is a limit of the test, not a "
+                "kinetic constraint it found. %s"
+                % (caller, stuck, "; ".join(sorted(set(unread))),
+                   _mixing_hint(all(bosons[k] for k in stuck), label)))
     if closure(False): # connected, but through conditional moves only
         raise ValueError("%s: H moves the collapse states of the sites %s "
                 "only under a condition on the state of other sites "
@@ -1137,16 +1251,17 @@ def metts_vev(MB, Op, T, nsamples=200, nwarmup=20, dbeta_half_step=0.05,
     MB._session.set_mpomaxm(max(MB.maxm, MB.mpomaxm))
     MB._session.set_hamiltonian(MB.hamiltonian.to_terms())
     terms_ops = [op.to_terms() for op in ops]
+    gse_order = expansion_order(MB)
     if MB.itensor_version == "python":
         means, stderrs = MB._session.metts_vev(
             terms_ops, T, nsamples, nwarmup,
             dbeta_half_step, list(basis_ops), seed_arg, niter, njobs=njobs,
-            **session_plan_kwargs(MB, plan))
+            gse_order=gse_order, **session_plan_kwargs(MB, plan))
     else:
         means, stderrs = MB._session.metts_vev(
             terms_ops, T, nsamples, nwarmup,
             dbeta_half_step, list(basis_ops), seed_arg, niter,
-            **session_plan_kwargs(MB, plan))
+            gse_order=gse_order, **session_plan_kwargs(MB, plan))
     if single:
         return means[0], stderrs[0]
     return list(zip(means, stderrs))

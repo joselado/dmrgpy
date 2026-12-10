@@ -179,16 +179,18 @@ def metts_dynamical_correlator(MB, name, T, nt=200, dt=0.1, nsamples=100,
     MB._session.set_mpomaxm(max(MB.maxm, MB.mpomaxm))
     MB._session.set_hamiltonian(MB.hamiltonian.to_terms())
     terms_a, terms_b = A.to_terms(), B.to_terms()
+    from .mettsvev import expansion_order
+    gse_order = expansion_order(MB)
     if MB.itensor_version == "python":
         means, stderrs = MB._session.metts_dynamical_correlator(
             terms_a, terms_b, T, nt, dt, nsamples, nwarmup, dbeta_half_step,
             list(basis_ops), seed_arg, niter, tdvp_cutoff=tdvp_cutoff,
             tdvp_maxdim=tdvp_maxdim, tdvp_niter=tdvp_niter, njobs=njobs,
-            **session_plan_kwargs(MB, plan))
+            gse_order=gse_order, **session_plan_kwargs(MB, plan))
     else:
         means, stderrs = MB._session.metts_dynamical_correlator(
             terms_a, terms_b, T, nt, dt, nsamples, nwarmup, dbeta_half_step,
             list(basis_ops), seed_arg, niter, tdvp_niter,
-            **session_plan_kwargs(MB, plan))
+            gse_order=gse_order, **session_plan_kwargs(MB, plan))
     ts = np.array([dt * k for k in range(nt)])
     return ts, np.array(means), np.array(stderrs)

@@ -2453,24 +2453,66 @@ class Chain
         }
 
     // How the METTS loops below evolve a product state by beta/2, see
-    // ImplicitPlan above the class.
+    // ImplicitPlan above the class. gse_order>1 enlarges the bonds before
+    // each of the first two steps by a global subspace expansion of that
+    // Krylov order, which leaves the state unchanged: the two-site update
+    // of TDVP, or of the implicit route, sees a term of H only through
+    // the two sites it updates, so on a product state a term reaching
+    // beyond two neighbours (S_0.S_2, the closing bond of a ring) acts as
+    // a mean field and never opens the bonds it crosses. METTS was 18.7%
+    // too high on a spin-1 star and 1.4 to 2.2% on Heisenberg rings of 4
+    // to 8 sites (2026-12-10 audit). One expansion left 1.3e-3 (TDVP) and
+    // 2.7e-2 (implicit) on the spin-1 star, two leave 1e-5 and 2.4e-4;
+    // pyitensor/metts.py's imaginary_time_evolve (GSE_STEPS) does the same.
+    // The expansion takes the cutoff 1E-8 of TDVP_GSE (GSE_CUTOFF there),
+    // not cutoff_: at 1E-12 addBasis() kept directions of rounding size at
+    // the ends of the chain, where a bond already holds the whole space,
+    // and the second expansion changed the state (fidelity 0.95, <H> of
+    // the spin-1 star 1.6e-3 low).
     MPS
     metts_imaginary_evolve(MPS phi, int nsteps, Cplx dt, int niter,
-                           ImplicitPlan const& plan) const
+                           ImplicitPlan const& plan, int gse_order) const
         {
+        int const nexpand = gse_order>1 ? 2 : 0;
+        double const gse_cutoff = 1E-8;
         if (plan.steps.empty())
             {
             for (int s=0; s<nsteps; ++s)
                 {
+                if (s<nexpand)
+                    phi = global_subspace_expand(H_,phi,gse_order,gse_cutoff,0);
                 phi = tdvp_step(H_,phi,dt,2,niter);
                 phi /= sqrt(innerC(phi,phi).real());
                 }
             return phi;
             }
+        int k = 0;
         for (auto const& betas : plan.steps)
+            {
+            if (k++<nexpand)
+                phi = global_subspace_expand(H_,phi,gse_order,gse_cutoff,0);
             phi = implicit_step(phi,betas,plan.shift,plan.shift_energy,
                                 plan.nsweeps,plan.tol,plan.krylov,plan.maxiter);
+            }
         return phi;
+        }
+
+    // One METTS sample: wf evolved by exp(-H/(2T)) and normalized, as the
+    // loops below evolve each collapsed product state. The audit tests
+    // build the METTS Markov chain from it with no sampling noise
+    // (tests/test_audit_2026_12_10_metts.py).
+    MPS
+    metts_evolve(MPS const& wf, double T, double dbeta_half_step, int niter,
+                 ImplicitPlan const& plan, int gse_order) const
+        {
+        reject_sector("metts_evolve");
+        if (!have_H_) throw std::runtime_error("Chain::metts_evolve called before set_hamiltonian");
+        if (!(T>0)) throw std::invalid_argument("Chain::metts_evolve: T must be > 0");
+        if (!(dbeta_half_step>0)) throw std::invalid_argument("Chain::metts_evolve: dbeta_half_step must be > 0");
+        double beta_half = 1.0/(2.0*T);
+        int nsteps = std::max(1,(int)std::ceil(beta_half/dbeta_half_step));
+        Cplx dt = Cplx(0.0,-1.0)*(beta_half/double(nsteps));
+        return metts_imaginary_evolve(wf,nsteps,dt,niter,plan,gse_order);
         }
 
     // METTS (Minimally Entangled Typical Thermal States; E.M. Stoudenmire
@@ -2508,7 +2550,7 @@ class Chain
               int nwarmup, double dbeta_half_step,
               std::vector<std::string> const& basis_ops,
               unsigned long seed, int niter=30,
-              ImplicitPlan const& plan=ImplicitPlan()) const
+              ImplicitPlan const& plan=ImplicitPlan(), int gse_order=3) const
         {
         reject_sector("metts_vev");
         if (!have_H_) Error("Chain::metts_vev called before set_hamiltonian");
@@ -2534,7 +2576,7 @@ class Chain
         int total_iters = nwarmup+nsamples;
         for (int it=0; it<total_iters; ++it)
             {
-            MPS phi = metts_imaginary_evolve(cps,nsteps,dt,niter,plan);
+            MPS phi = metts_imaginary_evolve(cps,nsteps,dt,niter,plan,gse_order);
             if (it>=nwarmup)
                 {
                 for (int k=0; k<nops; ++k) samples[k].push_back(innerC(phi,ops[k],phi));
@@ -2603,7 +2645,7 @@ class Chain
               int nwarmup, double dbeta_half_step,
               std::vector<std::string> const& basis_ops,
               unsigned long seed, int niter=30, int tdvp_niter=50,
-              ImplicitPlan const& plan=ImplicitPlan()) const
+              ImplicitPlan const& plan=ImplicitPlan(), int gse_order=3) const
         {
         reject_sector("metts_dynamical_correlator");
         if (!have_H_) Error("Chain::metts_dynamical_correlator called before set_hamiltonian");
@@ -2631,7 +2673,7 @@ class Chain
         int total_iters = nwarmup+nsamples;
         for (int it=0; it<total_iters; ++it)
             {
-            MPS phi = metts_imaginary_evolve(cps,nsteps,dtau,niter,plan);
+            MPS phi = metts_imaginary_evolve(cps,nsteps,dtau,niter,plan,gse_order);
             if (it>=nwarmup)
                 {
                 MPS v = apply_mpo(B,phi,args);

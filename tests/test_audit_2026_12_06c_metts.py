@@ -213,15 +213,21 @@ def test_a_large_product_term_is_read_exactly(no_witness):
         _check_basis(_big_term_chain(12, 9, True), ("Sz",))
 
 
-def test_two_products_on_one_large_support_stay_inexact():
-    """two products on the same 9-site support can cancel, so that case
-    keeps the witness: _split_by_support says it is not exact"""
+def test_two_products_on_one_large_support_stay_inexact(monkeypatch):
+    """two products on the same 9-site support can cancel: they are
+    summed sparsely since 2026-12-10, which is exact, and only a sum too
+    dense for that (here with _SPARSE_NNZ lowered) keeps the witness, as
+    _split_by_support says"""
     sc = spinchain.Spin_Chain(["S=1/2"]*10, itensor_version="python")
     a, b = 1., 1.
     for k in range(9): a = a*sc.Sx[k]; b = b*sc.Sy[k]
     sc.set_hamiltonian(a + b + sc.Sz[9])
     types = _site_types(sc)
     groups = mettsvev._local_groups(sc.hamiltonian, types)
+    pieces, large, exact = mettsvev._split_by_support(groups)
+    assert exact and not large
+    assert isinstance(pieces[tuple(range(9))], mettsvev._SparsePiece)
+    monkeypatch.setattr(mettsvev, "_SPARSE_NNZ", 1000)
     pieces, large, exact = mettsvev._split_by_support(groups)
     assert not exact
     sc.set_hamiltonian(a + sc.Sz[9])
