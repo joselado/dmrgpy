@@ -397,8 +397,15 @@ def general_kpm_moments_cpp_ext(self,X,wfa,wfb,num_p,accelerate):
     # the two backends disagree. See the user guide's "Available only for
     # the (A,B)-operator dynamical correlator" note.
     _sync_kpm_energy_truncation(self, enabled=False)
+    # the Chebyshev vectors at kpmmaxm, as on the correlator routes; it
+    # read maxm, and the doubling gap was computed and never read, so a
+    # truncated distribution was silent: 0.57% of the peak at 64 sites of
+    # the critical Ising chain with a gap 13 times the tolerance
+    # (2026-12-10 hole hunt)
     mus = self._session.general_kpm(X.to_terms(),wfa.cpp_handle,wfb.cpp_handle,
-            self.maxm,accelerate,int(num_p),self.cutoff)
+            kpm_bond_dimension(self),accelerate,int(num_p),self.cutoff)
+    gap = getattr(self._session,"kpm_doubling_gap",None)
+    check_kpm_truncation(self,gap() if callable(gap) else gap)
     return np.array(mus)
 
 

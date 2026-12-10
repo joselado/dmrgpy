@@ -3436,3 +3436,11 @@ starts from another state and moves by its solver noise.
   `random_mps()` draws a state of bond dimension `maxm` at the call; on a
   fresh v3 chain it was 30, and after a call at another `maxm` it was
   that value on both backends.
+- `get_distribution` and `get_distribution_moments` on DMRG truncate the
+  Chebyshev vectors at `kpmmaxm`, which follows `maxm` by default, and
+  warn naming `kpmmaxm` when the doubling check shows the truncation.
+  At the default `kpmmaxm=None` the numbers do not change. With
+  `kpmmaxm` set they do: on the 12-site critical Ising chain
+  with X the total Sz, `maxm=8, kpmmaxm=64` gave the moments of `maxm=8`
+  (0.10 of mu_0 off the exact ones, 7.6% of the peak) and now gives the
+  exact ones to 3e-7. At `maxm=8` the same 7.6% now warns.

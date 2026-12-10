@@ -75,7 +75,12 @@ edited. The convention every submode returns is in the module docstring of
   warned above 0.5%. Do NOT put a floor back, and
   do NOT loosen the tolerance to quiet a test. Open: julia_live, v2, the
   non-Hermitian KPM, a cross correlator and `kpm_energy_truncate` have no
-  such check (`test_audit_2026_12_06_size.py`).
+  such check (`test_audit_2026_12_06_size.py`). `get_distribution` and
+  `get_distribution_moments` take `kpm_bond_dimension` too and read the
+  gap (`general_kpm_moments_cpp_ext`). Before, they read `maxm` and never
+  the gap, and were silent at 0.57% of the peak on 64 sites of the
+  critical Ising chain with a gap 13 times the tolerance. Their delta stays off the
+  calibration, as above (`test_audit_2026_12_10_kpm_session.py`).
 - **`submode="TD"`/`"TDZ"` return the two-sided transform** written in
   terms of forward runs only, `(F[(A,B)] + conj(F[(B^dagger,A^dagger)]))/2`
   (`timedependent.lehmann_density_from_one_sided`), collapsing to `Re F`

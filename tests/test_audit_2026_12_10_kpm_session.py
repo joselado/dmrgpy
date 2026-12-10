@@ -129,3 +129,64 @@ def test_the_correction_vector_puts_the_session_back(version):
     s = MPS(sb, cpp_handle=sb._session.sum_mps(w.cpp_handle,
                                                w.cpp_handle)).copy()
     assert abs(_norm2(s) / (4 * _norm2(w)) - 1) < 1e-10
+
+
+def _tfim(version, n, g=1.0):
+    sc = spinchain.Spin_Chain([2] * n, itensor_version=version)
+    h = 0
+    for i in range(n - 1):
+        h = h - sc.Sz[i] * sc.Sz[i + 1]
+    for i in range(n):
+        h = h - 0.5 * g * sc.Sx[i]
+    sc.set_hamiltonian(h)
+    return sc
+
+
+def _exact_distribution_moments(n, shift, scale, K):
+    """Chebyshev moments of X'=(X-shift)/scale, X the total Sz, in the
+    ground state of the critical Ising chain, from ED."""
+    sc = _tfim(3 if cppext.available(3) else "python", n)
+    X = sum(sc.Sz[i] for i in range(n))
+    ed = sc.get_ED_obj()
+    v = np.asarray(sc.get_gs(mode="ED").v).reshape(-1)
+    op = ed.get_operator(X)
+    xd = np.real(op.diagonal() if hasattr(op, "diagonal") else np.diag(op))
+    p = np.abs(v) ** 2
+    xp = (xd - shift) / scale
+    return np.array([np.sum(p * C.chebval(xp, [0] * k + [1]))
+                     for k in range(K)])
+
+
+def _distribution(sc, X, wf):
+    with warnings.catch_warnings(record=True) as W:
+        warnings.simplefilter("always")
+        mus, shift, scale = sc.get_distribution_moments(X=X, wf=wf, delta=0.1)
+    return np.real(np.array(mus)), shift, scale, \
+        [w for w in W if "kpmmaxm" in str(w.message)]
+
+
+@pytest.mark.parametrize("version", VERSIONS)
+def test_the_distribution_follows_kpmmaxm_and_checks_it(version):
+    """10-site critical Ising chain, X the total Sz: at maxm=64 the moments
+    are the exact ones and nothing warns; kpmmaxm=64 at maxm=8 gives the
+    same moments (kpmmaxm was ignored); kpmmaxm=4 and maxm=8 truncate and
+    warn naming kpmmaxm (they were silent)."""
+    n = 10
+    sc = _tfim(version, n)
+    X = sum(sc.Sz[i] for i in range(n))
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        wf = sc.get_gs()
+    mus, shift, scale, W = _distribution(sc, X, wf)
+    exact = _exact_distribution_moments(n, shift, scale, len(mus))
+    assert np.max(np.abs(mus - exact)) < 1e-5 * exact[0]
+    assert not W
+    sc.maxm, sc.kpmmaxm = 8, 64
+    mus8, _, _, W = _distribution(sc, X, wf)
+    assert np.max(np.abs(mus8 - exact)) < 1e-5 * exact[0]
+    assert not W
+    for maxm, kpmmaxm in ((64, 4), (8, None)):
+        sc.maxm, sc.kpmmaxm = maxm, kpmmaxm
+        mus_t, _, _, W = _distribution(sc, X, wf)
+        assert np.max(np.abs(mus_t - exact)) > 1e-2 * exact[0]
+        assert W, (maxm, kpmmaxm)
