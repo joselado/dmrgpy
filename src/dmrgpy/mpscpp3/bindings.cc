@@ -1040,7 +1040,8 @@ PYBIND11_MODULE(_dmrgcpp, m)
                              std::vector<std::vector<Cplx>> const& itime_steps,
                              double itime_shift, bool itime_shift_energy,
                              int itime_nsweeps, double itime_tol,
-                             int itime_krylov, int itime_maxiter) {
+                             int itime_krylov, int itime_maxiter,
+                             int gse_order) {
                 std::vector<std::vector<MOTerm>> terms_ops_cpp;
                 terms_ops_cpp.reserve(terms_ops.size());
                 for (auto const& terms_op : terms_ops)
@@ -1049,7 +1050,8 @@ PYBIND11_MODULE(_dmrgcpp, m)
                     itime_shift_energy,itime_nsweeps,itime_tol,itime_krylov,
                     itime_maxiter};
                 return self.metts_vev(terms_ops_cpp,T,nsamples,
-                    nwarmup,dbeta_half_step,basis_ops,seed,niter,plan);
+                    nwarmup,dbeta_half_step,basis_ops,seed,niter,plan,
+                    gse_order);
             }, py::arg("terms_ops"),py::arg("T"),py::arg("nsamples")=200,
                py::arg("nwarmup")=20,py::arg("dbeta_half_step")=0.05,
                py::arg("basis_ops")=std::vector<std::string>{"Sz","Sx"},
@@ -1058,12 +1060,34 @@ PYBIND11_MODULE(_dmrgcpp, m)
                py::arg("itime_shift")=0.0,py::arg("itime_shift_energy")=false,
                py::arg("itime_nsweeps")=1,py::arg("itime_tol")=1E-10,
                py::arg("itime_krylov")=10,py::arg("itime_maxiter")=100,
+               py::arg("gse_order")=3,
                "Finite-temperature <A> for one or more operators via METTS "
                "sampling (White & Stoudenmire, arXiv:1002.1305 -- see "
                "Chain::metts_vev's own comment and pyitensor/metts.py for "
                "the full algorithm). terms_ops is a list of operators, all "
                "measured on the same sampled Markov chain. Returns "
                "(means, stderrs), lists matching terms_ops.")
+        .def("metts_evolve",[](Chain& self, MPS const& wf, double T,
+                             double dbeta_half_step, int niter,
+                             std::vector<std::vector<Cplx>> const& itime_steps,
+                             double itime_shift, bool itime_shift_energy,
+                             int itime_nsweeps, double itime_tol,
+                             int itime_krylov, int itime_maxiter,
+                             int gse_order) {
+                ImplicitPlan plan{itime_steps,itime_shift,
+                    itime_shift_energy,itime_nsweeps,itime_tol,itime_krylov,
+                    itime_maxiter};
+                return self.metts_evolve(wf,T,dbeta_half_step,niter,plan,
+                                         gse_order);
+            }, py::arg("wf"),py::arg("T"),py::arg("dbeta_half_step")=0.05,
+               py::arg("niter")=30,
+               py::arg("itime_steps")=std::vector<std::vector<Cplx>>{},
+               py::arg("itime_shift")=0.0,py::arg("itime_shift_energy")=false,
+               py::arg("itime_nsweeps")=1,py::arg("itime_tol")=1E-10,
+               py::arg("itime_krylov")=10,py::arg("itime_maxiter")=100,
+               py::arg("gse_order")=3,
+               "One METTS sample: wf evolved by exp(-H/(2T)) and normalized, "
+               "as metts_vev evolves each collapsed product state.")
         .def("metts_dynamical_correlator",
             [](Chain& self, std::vector<PyTerm> const& terms_a,
                std::vector<PyTerm> const& terms_b,
@@ -1074,14 +1098,14 @@ PYBIND11_MODULE(_dmrgcpp, m)
                std::vector<std::vector<Cplx>> const& itime_steps,
                double itime_shift, bool itime_shift_energy,
                int itime_nsweeps, double itime_tol,
-               int itime_krylov, int itime_maxiter) {
+               int itime_krylov, int itime_maxiter, int gse_order) {
                 ImplicitPlan plan{itime_steps,itime_shift,
                     itime_shift_energy,itime_nsweeps,itime_tol,itime_krylov,
                     itime_maxiter};
                 return self.metts_dynamical_correlator(
                     terms_from_python(terms_a),terms_from_python(terms_b),
                     T,nt,dt,nsamples,nwarmup,dbeta_half_step,basis_ops,
-                    seed,niter,tdvp_niter,plan);
+                    seed,niter,tdvp_niter,plan,gse_order);
             }, py::arg("terms_a"),py::arg("terms_b"),py::arg("T"),
                py::arg("nt")=200,py::arg("dt")=0.1,py::arg("nsamples")=100,
                py::arg("nwarmup")=20,py::arg("dbeta_half_step")=0.05,
@@ -1091,6 +1115,7 @@ PYBIND11_MODULE(_dmrgcpp, m)
                py::arg("itime_shift")=0.0,py::arg("itime_shift_energy")=false,
                py::arg("itime_nsweeps")=1,py::arg("itime_tol")=1E-10,
                py::arg("itime_krylov")=10,py::arg("itime_maxiter")=100,
+               py::arg("gse_order")=3,
                "Real-time finite-temperature correlator C_AB(t)=<A(t)B>_T "
                "via dynamical METTS sampling (Wang, McClarty, Dankova, "
                "Honecker & Wietek, arXiv:2405.18484, Sec. II -- see "

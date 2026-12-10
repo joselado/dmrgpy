@@ -30,6 +30,34 @@ import numpy as np
 
 _MATRIX_TOL = 1e-12 # relative, for the one-site matrix tests of _check_basis
 
+GSE_ORDER = 3 # Krylov order of the expansion of each METTS product state
+
+
+def expansion_order(MB):
+    """The Krylov order of the global subspace expansion each METTS sample
+    takes before its imaginary-time evolution: GSE_ORDER when a term of H
+    acts on sites further apart than two neighbours, 0 otherwise.
+
+    The evolution starts from a product state, and its two-site update
+    (TDVP, or the sweeps of the implicit route) sees a term only through
+    the two sites it updates, so a term reaching further (S_0.S_2, the
+    closing bond of a ring, Sx_0 Sx_1 Sx_2) acts on the product state as
+    a mean field and never opens the bonds it crosses: 18.7% on a spin-1
+    star, 1.4 to 2.2% on Heisenberg rings of 4 to 8 sites, before the
+    expansion (2026-12-10 audit). A term on two neighbours, or on one
+    site, is seen whole by the update of its bond, so a chain with only
+    such terms needs no expansion, and its numbers are those of the
+    plain evolution. Read off the supports of the terms, with the
+    Jordan-Wigner strings in, so a string only makes the test stricter;
+    an H with no terms to read takes the expansion."""
+    h = getattr(MB, "hamiltonian", None)
+    try: terms = h.to_terms()
+    except AttributeError: return GSE_ORDER
+    for _, factors in terms:
+        sites = [i for name, i in factors if name != "Id"]
+        if sites and max(sites) - min(sites) > 1: return GSE_ORDER
+    return 0
+
 
 def _site_types(MB):
     """The pyitensor site type of every site of MB, from its site-type
@@ -1137,16 +1165,17 @@ def metts_vev(MB, Op, T, nsamples=200, nwarmup=20, dbeta_half_step=0.05,
     MB._session.set_mpomaxm(max(MB.maxm, MB.mpomaxm))
     MB._session.set_hamiltonian(MB.hamiltonian.to_terms())
     terms_ops = [op.to_terms() for op in ops]
+    gse_order = expansion_order(MB)
     if MB.itensor_version == "python":
         means, stderrs = MB._session.metts_vev(
             terms_ops, T, nsamples, nwarmup,
             dbeta_half_step, list(basis_ops), seed_arg, niter, njobs=njobs,
-            **session_plan_kwargs(MB, plan))
+            gse_order=gse_order, **session_plan_kwargs(MB, plan))
     else:
         means, stderrs = MB._session.metts_vev(
             terms_ops, T, nsamples, nwarmup,
             dbeta_half_step, list(basis_ops), seed_arg, niter,
-            **session_plan_kwargs(MB, plan))
+            gse_order=gse_order, **session_plan_kwargs(MB, plan))
     if single:
         return means[0], stderrs[0]
     return list(zip(means, stderrs))

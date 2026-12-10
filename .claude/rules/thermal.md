@@ -96,3 +96,34 @@ first. The file loads when `thermal.py` or a METTS file is read or edited.
   label the classes by distinct eigenvalues only, and do NOT read a
   move piece by piece in `_check_connected`
   (`test_audit_2026_12_06c_metts.py`).
+- **A METTS sample takes a global subspace expansion before each of its
+  first two steps when a term of H skips a site**
+  (`mettsvev.expansion_order`, `pyitensor/metts.py`'s
+  `imaginary_time_evolve` and `GSE_STEPS`, v3's
+  `metts_imaginary_evolve`). Each sample starts from a product state,
+  and the two-site update of TDVP, or of the implicit route, sees a
+  term only through the two sites it updates: a term that reaches
+  beyond two neighbours (S_0.S_2, the closing bond of a ring, a
+  contiguous Sx_0 Sx_1 Sx_2) acts on the product state as a mean field
+  and never opens the bonds it crosses. The METTS Markov chain built
+  exactly from the library's own evolution gave <H> 20.7% high on a
+  spin-1/2 star, 18.7% on a spin-1 star and 1.4% on a Heisenberg ring
+  of 4 sites, on "python" and v3, and the implicit route as much. One
+  expansion of Krylov order 3 closes the rings and the spin-1/2 star
+  but leaves 1.3e-3 on the spin-1 star with TDVP and 2.7e-2 with the
+  implicit steps, whose first step on the logarithmic grid is short;
+  order 4 or 5 once does not help the implicit route, a second
+  expansion before the second step closes both (below 1e-5 and 2.4e-4, the
+  latter the route's own error). The expansion takes its own cutoff,
+  1e-8 (`GSE_CUTOFF`, the `tdvp_gse_cutoff` default), on both backends:
+  at the chain's 1e-12 v3's `addBasis()` kept directions of rounding
+  size at the chain ends, where a bond already holds the whole space,
+  and the second expansion changed the state (fidelity 0.95, the spin-1
+  star 1.6e-3 low); do NOT pass `cutoff_` there. The order is read off
+  the supports of the terms: max(site) - min(site) > 1 in any term takes it, a chain
+  with only one-site and neighbour terms does not, and so keeps the
+  numbers of the plain evolution bit for bit. Do NOT decide it from the
+  bond dimension of H, do NOT count only two-site terms that skip a
+  site, do NOT go back to one expansion, and do NOT drop it on the
+  implicit route (`test_audit_2026_12_10_metts.py`, with the exact chain
+  of every product state).

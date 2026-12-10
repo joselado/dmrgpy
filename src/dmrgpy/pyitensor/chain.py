@@ -26,6 +26,7 @@ from .mpsalgebra import randomMPS, traceC, mpo_dagger, mpo_is_hermitian
 from .mpsalgebra import _fresh_link_copy, sum_many
 from .mpsalgebra import real_copy, complex_copy_inplace
 from .metts import metts_thermal_average as _metts_thermal_average
+from .metts import imaginary_time_evolve as _metts_imaginary_time_evolve
 from .metts import metts_dynamical_correlator as _metts_dynamical_correlator
 from . import sector as sectortk
 from . import qndmrg as _qndmrg
@@ -465,6 +466,19 @@ class Chain:
 
     def random_mps(self):
         return self._default_mps()
+
+    def product_mps(self, vecs):
+        """The product state with local vector vecs[j-1] on site j (bond
+        dimension 1), the same as v3's Chain::product_mps."""
+        self._reject_sector("product_mps")
+        n = self.sites.length()
+        if len(vecs) != n:
+            raise ValueError("Chain.product_mps: one local vector per site is needed")
+        for j in range(1, n + 1):
+            if len(vecs[j - 1]) != self.sites.dim(j):
+                raise ValueError("Chain.product_mps: local vector of the wrong dimension")
+        from .metts import product_state
+        return product_state(self.sites, vecs)
 
     def set_sweep_params(self, maxm, nsweeps, cutoff, noise):
         self.maxm = maxm
@@ -2750,7 +2764,7 @@ class Chain:
 
     def metts_vev(self, terms_ops, T, nsamples=200, nwarmup=20,
                   dbeta_half_step=0.05, basis_ops=("Sz", "Sx"), seed=None, niter=30,
-                  njobs=1, implicit=None):
+                  njobs=1, implicit=None, gse_order=3):
         """Finite-temperature <A> for one or more operators A via METTS
         sampling (White & Stoudenmire, arXiv:1002.1305 -- see metts.py for
         the full algorithm). Reuses self.H (already built by
@@ -2783,13 +2797,31 @@ class Chain:
             self.H, self.sites, ops, beta, nsamples, nwarmup=nwarmup,
             dbeta_half_step=dbeta_half_step, cutoff=self.cutoff, maxdim=self.maxm,
             basis_ops=basis_ops, seed=seed, niter=niter, njobs=njobs,
-            implicit=implicit)
+            implicit=implicit, gse_order=gse_order)
+
+    def metts_evolve(self, wf, T, dbeta_half_step=0.05, niter=30,
+                     implicit=None, gse_order=3):
+        """One METTS sample: wf (a product state) evolved by
+        exp(-H/(2T)) and normalized, exactly as metts_vev evolves each
+        collapsed state (the optional expansion of order gse_order, then
+        the TDVP steps of dbeta_half_step or the implicit plan). The
+        audit tests build the METTS Markov chain from it with no
+        sampling noise (tests/test_audit_2026_12_10_metts.py)."""
+        if not self.have_H:
+            raise RuntimeError("Chain.metts_evolve called before set_hamiltonian")
+        self._reject_sector("metts_evolve")
+        beta_half = 0.5 / T
+        nsteps = max(1, int(np.ceil(beta_half / dbeta_half_step)))
+        return _metts_imaginary_time_evolve(
+            wf.copy(), self.H, beta_half, nsteps, self.cutoff, self.maxm,
+            niter=niter, implicit=implicit, gse_order=gse_order)
 
     def metts_dynamical_correlator(self, terms_a, terms_b, T, nt, dt, nsamples,
                                     nwarmup=20, dbeta_half_step=0.05,
                                     basis_ops=("Sz", "Sx"), seed=None, niter=30,
                                     tdvp_cutoff=None, tdvp_maxdim=None,
-                                    tdvp_niter=50, njobs=1, implicit=None):
+                                    tdvp_niter=50, njobs=1, implicit=None,
+                                    gse_order=3):
         """Real-time finite-temperature correlator C_AB(t)=<A(t)B>_T via
         dynamical METTS sampling (arXiv:2405.18484, Sec. II) -- see
         metts.py's metts_dynamical_correlator() for the algorithm itself.
@@ -2819,7 +2851,7 @@ class Chain:
             dbeta_half_step=dbeta_half_step, cutoff=self.cutoff, maxdim=self.maxm,
             tdvp_cutoff=tdvp_cutoff, tdvp_maxdim=tdvp_maxdim,
             basis_ops=basis_ops, seed=seed, niter=niter, tdvp_niter=tdvp_niter,
-            njobs=njobs, implicit=implicit)
+            njobs=njobs, implicit=implicit, gse_order=gse_order)
 
     def nhkpm_moments(self, terms_hs, terms_hs_dag, wfa, wfb, n, kpmmaxm, kpmcutoff):
         """Non-Hermitian KPM (port of NHKPM.jl, see

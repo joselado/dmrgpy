@@ -3414,3 +3414,40 @@ starts from another state and moves by its solver noise.
   to 1.1e-4 depending on the gauge of b; at eps=1e-8 it is 1.7e-6 (5.9e-7
   before on the seeds that worked). Other swept exact sums move at
   rounding.
+
+## The 2026-12-10 hole hunt
+
+- METTS (`metts_vev`, `metts_dynamical_correlator`) on v3 and `"python"`
+  takes a global subspace expansion (Krylov order 3, cutoff 1e-8) before
+  each of the first two imaginary-time steps of every sample, when a term of H acts
+  on sites further apart than two neighbours (`mettsvev.expansion_order`).
+  Each sample starts from a product state, and the two-site update of
+  TDVP, or of the implicit route, cannot open a bond that only such a
+  term crosses, so the samples stayed close to product states. Measured
+  with the METTS Markov chain built exactly from the library's own
+  evolution of every product state, at T=1 with the default basis, the
+  bias of <H> against thermal ED went:
+  - spin-1/2 star S0.S2 + S2.S3 + 0.8 Sx1 Sx2 + 0.4 sum Sx, 4 sites:
+    +0.1152 (20.7%) to 0.0000 with TDVP, +0.1121 to +0.0015 on the
+    implicit route;
+  - the same star with spin 1: +0.5034 on v3 and +0.5053 on `"python"`
+    (18.7%) to 0.0000 with TDVP,
+    +0.4872 to -0.0002 on the implicit route;
+  - Heisenberg ring with 0.4 sum Sx: +0.0129 (1.4%) at 4 sites and
+    +0.0231 (1.8%) at 6 sites to 0.0000 with TDVP;
+  - the spin-1 star with a Heisenberg link 0.8 S1.S2: +0.0496 to 0.0000
+    (TDVP), +0.0165 to -0.0016 (implicit, -0.0015 its own error on the
+    open chain).
+  The METTS averages on such chains move by these biases, within their
+  statistical error otherwise. A chain with only one-site and
+  nearest-neighbour terms takes no expansion, and its numbers are those
+  of before bit for bit at a fixed seed (the open chain keeps its error
+  of 2e-5 with TDVP and 1.5e-4 on the implicit route at 4 sites).
+  julia_live is unchanged and still biased.
+  A sample at T=1 and the default maxm=64 costs more where the
+  expansion is taken, part of it the TDVP of the more entangled state:
+  on v3 0.20 to 0.27 s (20 sites) and 0.40 to 0.58 s (40) on the ring,
+  0.23 to 0.26 s and 0.53 to 0.60 s on J1-J2; on `"python"` 0.54 to
+  0.70 s and 1.10 to 1.46 s on the ring, 0.60 to 0.68 s and 1.32 to
+  1.52 s on J1-J2, of which the second expansion is 0.04 to 0.17 s.
+  Forced on the open chain it added 11 to 18%.
