@@ -6,14 +6,13 @@ here with their own Jordan-Wigner operators, on three models: the spin
 cluster of spin_cluster_shell, one Anderson level, and Hubbard clusters
 of two and three orbitals with a pair hopping and a Hund exchange."""
 
-import warnings
-
 import numpy as np
 import pytest
 
-from dmrgpy import capabilities, nrgspectral, wilsonchain
+from dmrgpy import nrgspectral, wilsonchain
 
-warnings.simplefilter("ignore", capabilities.ExperimentalWarning)
+pytestmark = pytest.mark.filterwarnings(
+    "ignore::dmrgpy.capabilities.ExperimentalWarning")
 
 ZS = np.array([0.3+0.05j, -0.2+0.01j, 0.01+0.003j, 1.5+0.2j, -0.05+0.02j,
                0.002+0.001j, -0.7+0.1j, 0.12+0.02j])
@@ -264,14 +263,13 @@ def test_no_bath_gives_the_poles_of_the_cluster(window):
         assert r.total < 0.999
 
 
-@pytest.mark.parametrize("T,keep", [(0.0, 120), (0.1, 150)])
+@pytest.mark.parametrize("T,keep", [(0.0, 120), (0.5, 150)])
 def test_truncated_tail_equals_short_chain(T, keep):
     """Truncation: the dimer on two coupled Wilson sites and three with
     t = 0. The truncation acts from the last coupled shell on, where
     every discarded state is an exact eigenstate, so the truncated
     result must be the untruncated one of the short chain; at T > 0 this
-    tests the backward pass and the kept-discarded terms (measured
-    3e-15)."""
+    tests the backward pass and the kept-discarded terms."""
     model = CLUSTERS["dimer"]
     eps, t = wilsonchain.wilson_chain(2, Lambda=2.0, band=(-1.0, 1.0),
                                       z=0.1, mesh="zp")
@@ -287,6 +285,8 @@ def test_truncated_tail_equals_short_chain(T, keep):
                          - resolvent(r5.omega, r5.weight))) < 1e-11
     assert r5.total == pytest.approx(r5.sum_rule, abs=1e-12)
     assert r5.trace == pytest.approx(1.0, abs=1e-12)
+    if T > 0:
+        assert np.sum(r5.discarded_weight[:-1]) > 0.1
 
 
 def test_sum_rule_on_a_long_chain():

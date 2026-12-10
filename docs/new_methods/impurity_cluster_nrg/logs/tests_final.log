@@ -1,0 +1,33 @@
+[trun] cluster-nrg step start 19:13:28
+      2 tests/test_impurity_cluster_nrg.py::test_validation
+      2 tests/test_impurity_cluster_nrg.py::test_truncated_tail_equals_short_chain[0.5-150]
+      2 tests/test_impurity_cluster_nrg.py::test_truncated_tail_equals_short_chain[0.0-120]
+34 tests collected in 1.76s
+tests/test_nrgmps.py::test_auto_joins_the_flipped_basis_only_for_a_head_with_a_moment[3]
+  tests/test_nrgmps.py:373: RuntimeWarning: head_tail_poles: the hand-over basis at the Wilson site 1 holds 52 states, below the about 100 the tail needs (measured on one spin at rho J = 0.2: 35% low with 16 states, 3% with 64); raise fc.maxm or m
+    chi = {s: nrgmps.head_tail_poles(c, symmetric=s, **kw).chi
+
+tests/test_nrgmps.py::test_a_python_sector_solve_keeps_the_deep_wilson_hoppings
+  tests/test_nrgmps.py:429: RuntimeWarning: the DMRG ground state did not converge: the energy changed by 1.25e-05 over the last of 4 sweeps, above 1e-09 of the energy scale of H (27.3); the energy and state are returned as they are. Raise maxm: the local energies of the last sweep spread over 8.14e-04, more than ten times that change, so the truncation at maxdim=16 moves the energy, and more sweeps will not.
+    fc.gs_energy()
+
+tests/test_nrgmps.py::test_a_handover_past_a_lost_bond_warns
+  tests/test_nrgmps.py:463: RuntimeWarning: head_tail_poles: the hand-over basis at the Wilson site 3 holds 32 states, below the about 100 the tail needs (measured on one spin at rho J = 0.2: 35% low with 16 states, 3% with 64); raise fc.maxm or m
+    nrgmps.head_tail_poles(fc, m=2, keep=100, task=False, n_tail=20)
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+============================= slowest 8 durations ==============================
+52.05s call     tests/test_nrgmps.py::test_cut_and_fade_joins_of_tail_and_task
+51.79s call     tests/test_nrgmps.py::test_cut_and_fade_joins_of_tail_and_task
+33.91s call     tests/test_nrgmps.py::test_head_tail_join_carries_the_sum_rule
+33.88s call     tests/test_nrgmps.py::test_head_tail_join_carries_the_sum_rule
+11.99s call     tests/test_nrgspectral.py::test_unitary_limit_of_the_kondo_resonance
+11.97s call     tests/test_nrgspectral.py::test_unitary_limit_of_the_kondo_resonance
+11.97s call     tests/test_nrgmps.py::test_head_state_takes_the_lower_zeeman_member[3]
+11.94s call     tests/test_nrgmps.py::test_head_state_takes_the_lower_zeeman_member[3]
+=========================== short test summary info ============================
+FAILED tests/test_nrgmps.py::test_handover_with_a_complete_basis_equals_the_full_nrg[0-0.0-python]
+1 failed, 213 passed, 276 deselected, 23 warnings in 476.37s (0:07:56)
+tail T=0 keep=120: 1.3e-15, nkept [ 16  64 121 124 128 128], discarded weight before last 0.000
+tail T=0.5 keep=150: 1.8e-15, nkept [ 16  64 150 152 160 192], discarded weight before last 0.687
+[trun] cluster-nrg step end 19:22:06 rc=0

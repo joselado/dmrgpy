@@ -151,3 +151,53 @@ their own Jordan-Wigner operators, so they share no code with the shell.
   of the short chain to 3e-15 at T = 0 and T = 0.1, with total = sum_rule
   to 1e-12. On a 16-site chain at keep 80 the weights add up to the sum
   rule to 1e-11.
+
+## 8. Where the plan was wrong or incomplete
+
+The plan was written from reading the code, with no run. These points
+changed when we ran it.
+
+- The pair hopping. The plan expected the factor exp(2i(phi_f - phi_c))
+  of a pair hopping in the real gauge to be +1 or -1. On a model with
+  complex hoppings the factor can be a phase that is neither, so that H
+  is real in no gauge. The plan named this as a stop condition, and the stage-A script
+  stops there. The method itself needs a real H.
+- The electron numbers outside the stored ones limit the window. With
+  Ne - dn to Ne + dn stored, the window may not reach the lowest state
+  of Ne - dn - 1 or Ne + dn + 1, since states of those numbers would
+  then be missing inside it. With dn = 2 that floor can sit below the
+  strong poles of the hybridizing orbital, so dn has to follow the
+  window, and the window has to follow the poles. `fermion_impurity_shell`
+  raises when the window reaches the floor.
+- The separation of scales is measured against the next hopping, not
+  against omega_n (`ecut_next`). The first Wilson hoppings are larger than
+  tD, so a ratio over omega_n looks safe exactly where it is not.
+- The check of the fermion signs uses a full dense diagonalization of
+  the cluster with its Wilson chain, built from its own Jordan-Wigner
+  operators, in place of `_shell_from_dense`, which shares the labels
+  and the site order with the shell.
+- Two helpers were added: `dense_cluster_blocks` for a small cluster
+  given in full, which the tests use, and `bath_hopping`, the tD of a
+  half width Gamma on either mesh.
+
+## 9. What the method does not contain
+
+- One channel. The cluster couples to one Wilson chain through one
+  orbital or one real combination. Two independent baths need two
+  interleaved chains and a new iteration.
+- A complex H. The iteration transposes and never conjugates.
+- The virtual states above the window. Their second-order exchange with
+  the metal is lost, and `share` does not see it.
+- An exact start shell for large clusters. The eigenstates of the cluster
+  are an input, so a cluster of a few thousand states in the window is
+  the practical limit, set by keep.
+
+## 10. Papers
+
+- Anders and Schiller, the complete basis of discarded states,
+  cond-mat/0604517.
+- Weichselbaum and von Delft, the full density matrix, cond-mat/0607497.
+- Peters, Pruschke and Anders, the sum rule of the complete basis,
+  cond-mat/0607494.
+- Bulla, Costi and Pruschke, the review of the NRG, cond-mat/0611651.
+- Zitko and Pruschke, the z-averaged mesh ("zp"), arXiv:0810.4002.
