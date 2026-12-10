@@ -28,7 +28,10 @@ keeping at most `sc.maxm` Schmidt states on every bond. The settings are:
   locate the right state and gain little from a large bond dimension, so
   this makes the solve cheaper without changing the result. Set it to
   `False` to run every sweep at `maxm`; `sc.bond_ramp_fraction` (default
-  0.5) is the fraction of the sweeps spent growing.
+  0.5) is the fraction of the sweeps spent growing. A first solve in a
+  conserved sector on `itensor_version=3` runs every sweep at `maxm`,
+  since there the early sweeps at a small bond dimension can settle in
+  the wrong value of a charge the sector does not fix.
 - `sc.verbose = True`: prints the progress of each sweep, to see whether
   `nsweeps` is enough.
 

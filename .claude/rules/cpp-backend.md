@@ -273,14 +273,32 @@ of the target are the same set of files, so add a new header folder to both
     base that is new for every session of the process
     (`sector_seed_base_`), so new chains no longer share one start, and
     the product states enter with random coefficients (an equal-weight sum
-    can be an exact eigenstate a sweep never leaves). The
-    start still never reaches a singly occupied site at even Nf on native
-    spinful sites: a Hubbard chain in a field at n=4, Nf=4, B=0.5 stays at
-    2Sz=0, 0.02 to 0.46 above sector ED (`tests/test_sector_start.py`,
-    xfail). A random MPS by QN blocks fixed that and stopped the uncoupled
-    surrogate dimer of `test_ysr_parity.py` in a wrong S^z split in 8 of
-    10 starts, and a sum with half uniform draws failed both, so it is
-    open.
+    can be an exact eigenstate a sweep never leaves). Half of the product
+    states permute the plan and half are drawn from the sector, stratified
+    by the charges the sites carry and the sector does not fix
+    (`sector_state_arrangements`, `sector_uniform_arrangements`), as on
+    `"python"`; at most 48 distinct ones. A fresh sector solve in
+    `gs_energy` runs at the full `maxm` from its first sweep, without the
+    bond-dimension ramp, as `excited_states` always did. No local solve
+    leaves a charge H conserves and the sector does not fix, and
+    ITensor's noise term is made of H, so the first sweeps decide the
+    value of such a charge. The permutations alone never reach a singly
+    occupied site at even Nf on native spinful sites (a Hubbard chain in
+    a field at n=4, Nf=4 stayed 0.02 to 0.75 above sector ED, no
+    warning). The mixed start under the ramp stopped the uncoupled
+    surrogate dimer of `test_ysr_parity.py` at 2Sz=0 in a wrong S^z
+    split, 3.4e-3 or 0.235 above ED with no warning, in 5 of 8 starts,
+    and in 0 of 18 at full `maxm`. Do NOT drop either half of the start,
+    and do NOT put a fresh sector solve back on the ramp. Measured and
+    not kept: two solves keeping the lower energy (also passes the
+    dimer, but only through the permutation start), a ramp from the
+    bond dimension of the start (dimer 2 of 10 wrong), a full start
+    under the ramp (4 of 10), noise held over the ramp (4 of 10), and a
+    random part in the first local tensors as `"python"`'s
+    `_noisy_start` (nothing measurable). Still open
+    (`tests/test_sector_start.py`, xfail): at n=6, Nf=5, U=2, B=1,
+    2Sz=-5 and 2Sz=-3 are 3.3e-4 apart, and 8 of 26 draws were more
+    than 2e-5 off after 20 sweeps, each with a convergence warning.
   - Building a non-QN-definite operator (`Sx` on Sz-conserving sites)
     aborts the process inside `ITensor::set`, and AutoMPO aborts on a
     flux-violating term even when its coefficient cancels exactly ("Index

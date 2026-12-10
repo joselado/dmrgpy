@@ -368,12 +368,13 @@ Ground state, session, dispatch and static observables
   `get_charge_gap` refuses an unreachable target, solves the shifted
   sector in a sector and bounds its penalty at 4 times the scale of H
   (`test_audit_2026_12_06_misc.py`).
-- The start of a `"python"` sector solve mixes permutations of one plan
-  with product states drawn uniformly from the sector, so it reaches every
-  charge H conserves that the sector does not fix; v3 still starts from
-  permutations with random coefficients, open at even Nf on native
-  spinful sites; do NOT go back to permutations alone on `"python"`
-  (`test_sector_start.py`,
+- The start of a sector solve mixes permutations of one plan with
+  product states drawn from the sector, on `"python"` and on v3, so it
+  reaches every charge H conserves that the sector does not fix; a fresh
+  v3 sector solve runs at full `maxm` from its first sweep, since the
+  ramp's first sweeps chose such a charge too early; do NOT go back to
+  permutations alone, and do NOT put a fresh v3 sector solve back on the
+  ramp (`test_sector_start.py`,
   `test_sector_conservation.py::test_a_sector_that_fixes_only_nf_reaches_every_sz`).
 - An excited-state variance is the exact <(H-<H>)^2>, never read off a
   truncated H|psi> (`test_excited_state_variance.py`). The window of
