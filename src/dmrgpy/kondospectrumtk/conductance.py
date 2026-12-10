@@ -522,6 +522,17 @@ def _kondo_one_block_transposed(ks, eVs, eps_if, eps_im, e_fm, fin, pc, Fcall):
     return out
 
 
+def _hub_sum(R, Th, F):
+    """sum_{h,f,m} R[h,f,m] Th[e,h,f] F[e,h,m] for every e: R (h,f,m), Th
+    (e,h,f) and F (e,h,m). The index h is in all three, so np.einsum can
+    only run it in its own loops (c_einsum, no BLAS); here the sum over m
+    is a matrix product per h, Y[h] = F[:,h,:] R[h]^T, and the sum over h
+    and f is the small (h,e,f) product with Th. The same sum to roundoff
+    (about 1e-16 of each term), in another order."""
+    Y = np.matmul(F.transpose(1, 0, 2), R.transpose(0, 2, 1)) # [h,e,f]
+    return np.einsum('hef,ehf->e', Y, Th)
+
+
 def _kondo_hub_blocks(ks, eVs, occ, fin, S, real, Fcall, even):
     """The third-order Kondo sum, both diagrams and both directions, when
     the coefficients of every occupied state do not fit in one block.
@@ -582,17 +593,14 @@ def _kondo_hub_blocks(ks, eVs, occ, fin, S, real, Fcall, even):
                     Thx = _theta_raw(ks, s*vc[:, None, None] - x_hi[None, :, :])
                     Rx = R
                 Thx *= p[occ][None, None, :]
-                out[s0:s0+nv] += np.einsum('him,ehi,ehm->e', Rx, Thx, F[s],
-                                           optimize=True)
+                out[s0:s0+nv] += _hub_sum(Rx, Thx, F[s])
                 if not occupied: continue
                 # direct diagram, hub i = h: sum_fm p_h Th(h,f) R[h,f,m] F(h,m)
                 if even: Fd = F[-s]
                 else:
                     Fd = Fcall((s*vc[:, None, None] - e_mh[None, :, :]).ravel()
                                ).reshape(nv, len(H), dim)
-                out[s0:s0+nv] += np.einsum('hfm,ehf,ehm->e', R,
-                                           Thd[s]*p[H][None, :, None], Fd,
-                                           optimize=True)
+                out[s0:s0+nv] += _hub_sum(R, Thd[s]*p[H][None, :, None], Fd)
     return out
 
 

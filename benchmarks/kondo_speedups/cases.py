@@ -179,3 +179,22 @@ CASES["krylov_n12_T1K_B0"] = _case("submode=KRYLOV, 12 spins at zero field, T=1 
                                    "items 11 12 and the su2 default",
                                    lambda: krylov_chain(field=False), krylov_call,
                                    KRYLOV_WATCH, 2)
+
+
+def ll_cut_call(e_cut):
+    def call(sc):
+        eV = np.linspace(-3e-3, 3e-3, 61) + 1e-5
+        return sc.get_kondo_spectrum(eV, site=0, Jrho_s=-0.05, U=0.25, T=0.,
+                                     order="LL", e_cut=e_cut)[1]
+    return call
+
+
+# appended on 2026-12-10: lighter stand-ins for the two heavy cases (one run
+# of each fits in a 15 minute step), and the energy cut of the leading-log
+# flow (cfc6cb56) on the chain of ll_n9_T0
+CASES["ed_T10K_n10_b61"] = _case("mode=ED, 10 spins, T=10 K, 61 biases; items 4 5 (light ed_T10K_n10_b241)",
+                                 *ed_call(10, 10., 61), ED_WATCH, 2)
+CASES["ll_n7_T2K"] = _case("order=LL on the CPU, 7 spins, T=2 K, 61 biases; items 13 14 (light ll_n8_T2K)",
+                           lambda: ll_chain(7), ll_call(2.), LL_WATCH, 2)
+CASES["ll_n9_T0_ecut5"] = _case("order=LL on the CPU, 9 spins, T=0, 61 biases, e_cut=5 meV",
+                                lambda: ll_chain(9), ll_cut_call(5e-3), LL_WATCH, 2)

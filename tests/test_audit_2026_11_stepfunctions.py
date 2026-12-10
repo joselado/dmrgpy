@@ -145,3 +145,26 @@ def test_get_kondo_spectrum_builds_the_thermal_table_once(monkeypatch):
     sc.get_kondo_spectrum(eV, **dict(kw, omega0=10e-3))
     assert len(built) == 2
     sf._cached_fbuilder.cache_clear()
+
+
+@pytest.mark.parametrize("T,omega0", [(0.3, 20e-3), (1., 20e-3), (20., 20e-3),
+                                      (1., 2e-3)])
+def test_fbuilder_kernel_equals_scipy(monkeypatch, T, omega0):
+    """_spline_or_F0, the numba route of FBuilder.__call__ for large arrays,
+    gives scipy's spline to the last bit inside the table (at the knots,
+    between them, at both ends) and F0 outside it, NaN for NaN."""
+    fb = sf.FBuilder(T, omega0=omega0)
+    k = fb._knots
+    rng = np.random.default_rng(3)
+    x = np.concatenate([k, -k, 0.5*(k[1:] + k[:-1]), np.nextafter(k, -1.),
+                        np.nextafter(k, 1.), rng.uniform(k[0], k[-1], 5000),
+                        [k[0], k[-1], 2*k[-1], -3*k[-1], 0., -0., 1e3, np.nan]])
+    ref = fb._scipy_call(x)
+    monkeypatch.setattr(sf, "SPLINE_NUMBA_POINTS", 1)
+    got = fb(x)
+    inside = (x >= fb._F_min) & (x <= fb._F_max)
+    assert np.array_equal(got[inside], ref[inside])
+    assert np.array_equal(np.isnan(got), np.isnan(ref))
+    out = ~inside & ~np.isnan(x)
+    assert np.max(np.abs(got[out] - ref[out])/np.abs(ref[out])) < 1e-15
+    assert np.array_equal(fb(x.reshape(-1, 1)).ravel(), got, equal_nan=True)
