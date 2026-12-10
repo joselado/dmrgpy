@@ -229,10 +229,14 @@ def lowest_hermitian(M, V, sigma, k, dtype, eigsh_fallback):
     the host as eigsh returns them, (values, (dim,k) vectors).
 
     M is a device matrix (upload), V a host (dim, nv) array whose zero
-    columns do nothing. The stop is ARPACK's at tol=0: the Ritz residual
-    |beta y_m| of every wanted pair at most eps*max(|theta|, eps^(2/3)).
-    When LANCZOS_MAX_RESTARTS is spent the round is handed to
-    eigsh_fallback() with a warning."""
+    columns do nothing. The stop is the Ritz residual |beta y_m| of every
+    wanted pair at most eps times the spectral extent of T, max_j|theta_j|,
+    the rounding floor of the residual. A stop relative to the level's own
+    |theta_i| (ARPACK's at tol=0, floored at eps^(2/3)) cannot be reached
+    for a level near zero: the AKLT chain (E0=0) ran the whole restart
+    budget, about 200 s against 0.09 s on the host, before the fallback
+    (2026-12-10 audit). When LANCZOS_MAX_RESTARTS is spent the round is
+    handed to eigsh_fallback() with a warning."""
     jnp = _JAX.numpy
     K = _kernels()
     dim = M.shape[0]
@@ -260,8 +264,7 @@ def lowest_hermitian(M, V, sigma, k, dtype, eigsh_fallback):
         theta, Y = np.linalg.eigh(T)
         beta = abs(C[m, m - 1])
         res = beta * np.abs(Y[m - 1, :k])
-        if np.all(res <= eps * np.maximum(np.abs(theta[:k]),
-                                          eps ** (2. / 3.))):
+        if np.all(res <= eps * np.max(np.abs(theta))):
             X = np.asarray(K["ritz"](Q, jnp.asarray(Y[:, :k])))
             return theta[:k], X
         Q = K["restart"](Q, jnp.asarray(Y[:, :keep]))

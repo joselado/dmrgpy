@@ -96,3 +96,13 @@ or edited.
   4e-7 of S high). Do NOT go back to an absolute floor, and do NOT raise
   the bound to quiet the default (`test_excited_state_variance.py`,
   `test_excited_variance_bound.py`).
+- **The device Lanczos of ED stops at eps times the spectral extent of
+  its projected matrix** (`edtk/device.py`'s `lowest_hermitian`): the
+  Ritz residual of every wanted pair at most eps max_j|theta_j|, the
+  rounding floor of the residual. ARPACK's stop at tol=0, eps
+  max(|theta_i|, eps^(2/3)), cannot be reached for a level at zero: the
+  AKLT chain (E0=0, 8 sites) ran all 5000 restarts, about 205 s, before
+  its fallback to ARPACK; it takes 14 restarts now (1.4 s), with the
+  levels 9e-17 from the host. Do NOT go back to a stop relative to the
+  level's own |theta| (2026-12-10 audit,
+  `test_audit_2026_12_10_low.py::test_device_lanczos_converges_on_a_level_at_zero`).

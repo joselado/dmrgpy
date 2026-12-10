@@ -108,3 +108,42 @@ def test_a_state_of_another_site_set_raises_value_error(version):
         assert float(out["dot"][0]) == pytest.approx(1.0, abs=1e-8)
     else:
         assert out["dot"][0] == "ValueError"
+
+
+# The device Lanczos stop near zero. Its stop was relative to the level's
+# own |theta| (ARPACK's at tol=0), which the rounding of the residual never
+# reaches for a level at zero: the AKLT chain (E0=0, 4-fold) ran the whole
+# restart budget, about 200 s, before it fell back to ARPACK. The floor is
+# now eps times the spectral extent of the projected matrix.
+
+def _aklt_matrix(n):
+    from dmrgpy import spinchain
+    sc = spinchain.Spin_Chain(["S=1"]*n)
+    h = 0
+    for i in range(n-1):
+        ss = sc.Sx[i]*sc.Sx[i+1] + sc.Sy[i]*sc.Sy[i+1] + sc.Sz[i]*sc.Sz[i+1]
+        h = h + 0.5*ss + (1./6.)*ss*ss + 1./3.
+    sc.set_hamiltonian(h)
+    return sc.get_ED_obj().get_hamiltonian()
+
+
+def test_device_lanczos_converges_on_a_level_at_zero(monkeypatch):
+    pytest.importorskip("jax")
+    import warnings
+    import numpy as np
+    from dmrgpy.algebra import algebra
+    from dmrgpy.edtk import device
+    H = _aklt_matrix(8) # dim 6561, above device.MIN_DIM
+    assert H.shape[0] >= device.MIN_DIM
+    # 200 restarts is ten times what the fixed stop needs here; the old
+    # one ran all of them and warned
+    monkeypatch.setattr(device, "LANCZOS_MAX_RESTARTS", 200)
+    device.set_backend("jax")
+    try:
+        with warnings.catch_warnings():
+            warnings.simplefilter("error")
+            es, vs = algebra.lowest_states(H, n=4)
+    finally:
+        device.set_backend("numpy")
+    # the four AKLT ground states of an open chain sit exactly at zero
+    assert np.max(np.abs(es)) < 1e-12
