@@ -156,11 +156,45 @@ def _session_variances(self,fluctuations,wfs):
     cuts the residual (H-E)|psi>, the quantity measured, so it read 2e-3
     to 4e-2 of the variance (2026-12-06); v2 is frozen and its states are
     measured here by vev.energy_variance, the route of
-    gs_energy_fluctuation()."""
+    gs_energy_fluctuation(). On v3 an H with a constant is measured again
+    without it (_variances_without_constant)."""
+    if self.itensor_version==3:
+        return _variances_without_constant(self,fluctuations,wfs)
     if self.itensor_version!=2: return [abs(f) for f in fluctuations]
     from . import vev as _vev
     return [abs(_vev.energy_variance(self,self.hamiltonian,wf=w))
             for w in wfs]
+
+
+def _variances_without_constant(self,fluctuations,wfs):
+    """The v3 variances of the states, measured again on H-C when H, a
+    MultiOperator, has a constant C. <H H> - 2E<H> + E^2 is a difference of
+    numbers of order E^2, so its roundoff, eps E^2, grows with C: on an
+    8-site Heisenberg chain with C/S = 470, states that match ED to 1e-11
+    read 1.3e-10 to 2e-10 S^2 and warned "raise maxm", where
+    vev.energy_variance gives 1e-25 S^2. The variance does not depend on
+    C, so the same operator set of H-C, built from the terms of H without
+    its constant ones (Chain::operator_set_matrix_element), gives it at the
+    roundoff of the energy without C. Nothing changes for C=0. An H set as
+    an MPO keeps the session's number, and so its constant (2026-12-10
+    audit)."""
+    out = [abs(f) for f in fluctuations]
+    h = self.hamiltonian
+    if not hasattr(h,"op"): return out # an H set as an MPO
+    from .groundstate import coefficient_scale,native_strings
+    if coefficient_scale(h)[1]==0: return out
+    terms = [t for t in h.to_terms(native_strings=native_strings(self))
+             if any(name!="Id" for (name,_) in t[1])]
+    if not terms: return out # H is a constant: every state is exact
+    s = self._session
+    h0 = s.build_operator(terms)
+    for i,w in enumerate(wfs):
+        nrm = s.overlap(w.cpp_handle,w.cpp_handle).real
+        e0 = s.overlap_aMb_operator(w.cpp_handle,h0,w.cpp_handle).real/nrm
+        var = s.operator_set_matrix_element([(1.0,[h0,h0]),(-2.0*e0,[h0])],
+                e0*e0,w.cpp_handle,w.cpp_handle).real/nrm
+        out[i] = abs(var)
+    return out
 
 
 def get_excited_states_sa(self,n=2,nguard=0):

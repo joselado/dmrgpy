@@ -147,3 +147,44 @@ def test_device_lanczos_converges_on_a_level_at_zero(monkeypatch):
         device.set_backend("numpy")
     # the four AKLT ground states of an open chain sit exactly at zero
     assert np.max(np.abs(es)) < 1e-12
+
+
+# A constant in H and the v3 variance. <H H> - 2E<H> + E^2 has a roundoff
+# of order eps E^2, so at C/S of about 470 converged states read 1e-10 S^2
+# and warned "not converged; raise maxm". The variance does not depend on
+# C: Var(H+C) = Var(H) on the same states.
+
+def _heisenberg(version, L=8, C=0.0):
+    from dmrgpy import spinchain
+    sc = spinchain.Spin_Chain(["S=1/2"]*L, itensor_version=version)
+    h = 0
+    for i in range(L-1):
+        h = h + sc.Sx[i]*sc.Sx[i+1] + sc.Sy[i]*sc.Sy[i+1] + sc.Sz[i]*sc.Sz[i+1]
+    h = h + 0.3*sc.Sz[0] # lifts the degeneracy of the levels
+    sc.set_hamiltonian(h + C if C else h)
+    sc.maxm = 64
+    sc.nsweeps = 15
+    return sc, h
+
+
+@pytest.mark.skipif(not cppext.available(3), reason="v3 extension not built")
+def test_v3_variance_does_not_see_a_constant_in_h():
+    import warnings
+    import numpy as np
+    from dmrgpy import vev
+    from dmrgpy.groundstate import energy_scale
+    C = 1e4
+    sc, h = _heisenberg(3, C=C)
+    S = energy_scale(sc)
+    assert C/S > 400
+    with warnings.catch_warnings(record=True) as w:
+        warnings.simplefilter("always")
+        es, wfs = sc.get_excited_states(n=3, purify=False)
+    assert not [x for x in w if "fluctuation" in str(x.message)]
+    ed = np.sort(np.real(_heisenberg(3)[0].get_excited(n=3, mode="ED")))
+    assert np.allclose(np.array(es) - C, ed, atol=1e-8*S)
+    # the same states measured on H without the constant, nothing truncated
+    exact = np.array([abs(vev.energy_variance(sc, h, wf=x)) for x in wfs])
+    var = np.array(sc.excited_variances)
+    assert np.all(var < 1e-14*S**2)
+    assert np.allclose(var, exact, rtol=0.0, atol=1e-14*S**2)
