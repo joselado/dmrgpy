@@ -202,8 +202,14 @@ first three are recorded in the test itself.
   chain: BiCGSTAB diverged twice (relative residual 1e3 and 1e47, a
   `RuntimeError`) and one spectrum was 2.5e-4 off. At 6 sites `maxm=40`
   truncates nothing, so this is not the divergence under truncation that
-  is already open. `"python"` passed 7 runs of 7. The cell is an xfail
-  that is not strict (`KNOWN_UNSTABLE`).
+  is already open. `"python"` passed 7 runs of 7. The cell was an xfail
+  that is not strict (`KNOWN_UNSTABLE`). Since 2026-12-02 the cell is the
+  direct solve of the resolvent and no BiCGSTAB runs there. On
+  2026-12-10 it passed 2000 runs in one process on the workstation, 1000
+  on Triton and 60 separate pytest processes on Triton, always 2.6e-9 or
+  1.2e-9 off ED, so the entry was removed. The probe reaches only the
+  cold start of one solve per frequency: its grid step 0.3 is above
+  `delta=0.2`, so no warm start, and `(Sz0,Sz0)` is an adjoint pair.
 - `timedependent.evolve_and_measure(sc, ...)` on a chain pinned to ED
   (`sc.mode="ED"`) with the default `mode=` raises
   `AttributeError: 'State' object has no attribute 'cpp_handle'`. The

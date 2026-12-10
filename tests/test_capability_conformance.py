@@ -511,11 +511,14 @@ KNOWN_DISAGREEMENTS = {
 # (key, backend): reason with the measured rate. Random starts stay
 # random, so such a cell is an xfail that is not strict. It is a defect
 # to fix, and the entry goes when it is fixed.
+#
+# ("dynamical.cvm_explicit", 3) was here with 3 failures in 59 runs of
+# 2026-12-01, when the cell went through BiCGSTAB. Since 2026-12-02 it
+# is the direct solve of the resolvent, and on 2026-12-10 it passed 2000
+# runs in one process on the workstation, 1000 on Triton and 60 separate
+# pytest processes on Triton, always 1e-9 off ED; 60 more processes are
+# in docs/direct_correction_vector/probe_v3_repeat.log.
 KNOWN_UNSTABLE = {
-    ("dynamical.cvm_explicit", 3):
-        "3 runs of 59 on 2026-12-01: BiCGSTAB diverged twice (relative "
-        "residual 1e3 and 1e47, a RuntimeError) and one spectrum was "
-        "2.5e-4 off, on 6 sites where maxm=40 truncates nothing",
     ("dynamical.cvm", "julia_live"):
         "3 runs of 6 on 2026-12-01 returned minus the spectrum, right to "
         "6e-9 in size: the overall sign is random",
