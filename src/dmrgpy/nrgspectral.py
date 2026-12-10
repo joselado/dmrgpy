@@ -1220,6 +1220,9 @@ def impurity_poles(start, Gamma, n=40, Lambda=2.0, D=0.5, z=0.0, mesh="zp",
     return r
 
 
+COMB_TOL = 0.05 # impurity_didv warns above this estimate of the comb
+
+
 @capabilities.experimental("stm.nrg_cluster")
 def impurity_didv(es, start, Gamma, T, nz=8, b=0.15, omega0=None,
                   spin_factor=2.0, **kwargs):
@@ -1233,9 +1236,17 @@ def impurity_didv(es, start, Gamma, T, nz=8, b=0.15, omega0=None,
     spectrum: 2 is the sum over spin, which SU(2) allows. Extra keywords
     go to impurity_poles (n, Lambda, D, mesh, keep, ...).
 
+    The comb of the twist average is checked: info["comb"][name] is half
+    the largest difference between the averages over the even and the
+    odd twists (at T = 0 over the biases above the floor), over the
+    largest value of the curve there, an upper estimate
+    of the comb left in the average of all nz (measured about 3 times
+    above it). Above COMB_TOL it warns, naming nz and b; nz*b of about 1
+    or more keeps it below 2%.
+
     Returns (es, {name: dI/dV}, info) with info["results"] (the
-    NRGSpectrum of each twist), info["z"] and info["A_z"] ({name: curve
-    per twist})."""
+    NRGSpectrum of each twist), info["z"], info["A_z"] ({name: curve
+    per twist}) and info["comb"]."""
     from .ysrtk.zaverage import twists
     es = np.asarray(es, dtype=float)
     if T < 0.0:
@@ -1252,4 +1263,22 @@ def impurity_didv(es, start, Gamma, T, nz=8, b=0.15, omega0=None,
                 es, om, wt, T=T, omega_N=r.omega_n[-1], b=b, omega0=omega0,
                 floor=floor))
         out[name] = np.mean(Az[name], axis=0)
-    return es, out, dict(results=res, z=zs, A_z=Az)
+    comb = {}
+    # at T = 0 a bias below the floor is read at the floor, where the
+    # twists differ by their last shells and the average does not
+    sel = np.abs(es) > floor if T == 0.0 else np.ones(len(es), bool)
+    for name, cur in Az.items():
+        cur = np.array(cur)[:, sel]
+        top = np.max(np.abs(out[name][sel])) if np.any(sel) else 0.0
+        if len(cur) < 2 or len(cur) % 2 or top == 0.0:
+            comb[name] = None
+            continue
+        half = np.abs(cur[0::2].mean(axis=0) - cur[1::2].mean(axis=0))
+        comb[name] = float(0.5*np.max(half)/top)
+    bad = {k: c for k, c in comb.items() if c is not None and c > COMB_TOL}
+    if bad:
+        warnings.warn("impurity_didv: the comb of the twist average is up to "
+                      "%.3g of the maximum (%s); raise nz or b (nz=%d, "
+                      "b=%g)" % (max(bad.values()), ", ".join(sorted(bad)),
+                                 nz, b), RuntimeWarning, stacklevel=2)
+    return es, out, dict(results=res, z=zs, A_z=Az, comb=comb)

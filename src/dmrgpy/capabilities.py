@@ -257,6 +257,8 @@ _ROWS_SINCE_GATE = (
                      "tests/test_impurity_cluster_nrg.py::"
                      "test_cluster_against_dense_ed",
                      "tests/test_impurity_cluster_nrg.py::"
+                     "test_peak_on_a_doublet_and_dip_on_a_singlet",
+                     "tests/test_impurity_cluster_nrg.py::"
                      "test_friedel_sum_rule_of_the_anderson_level")),
 )
 

@@ -12,6 +12,39 @@ The capability row is `stm.nrg_cluster`, experimental. The design is
 a plan kept outside the repository; the section "Where the plan
 was wrong or incomplete" below says where we departed from it.
 
+## How to call it
+
+The cluster comes in as its eigenstates. For a small cluster given as
+matrices in a Fock basis, `dense_cluster_blocks` makes them. For a larger
+one diagonalized elsewhere, pass E and F orbital by orbital, with the
+coupling vector v.
+
+```python
+from dmrgpy import nrgspectral
+# H, cup, cdn: the cluster in a Fock basis, real gauge
+E, F, ops = nrgspectral.dense_cluster_blocks(H, cup, cdn, v=0,
+                                             tips={"end": 0, "mid": 2})
+start = nrgspectral.fermion_impurity_shell(E, F, ops, mu=mu, window=None)
+es, didv, info = nrgspectral.impurity_didv(es, start, Gamma, T, nz=8,
+                                           b=0.15, keep=1500)
+# didv["end_up"], didv["mid_up"]: dI/dV of a tip on each orbital
+```
+
+- `v`: the orbital that hybridizes, an index or real weights, one per
+  orbital (`dense_cluster_blocks`), or {key: weight} with F by orbital
+  (`fermion_impurity_shell`).
+- `mu`: the Fermi level of the metal in the energies of the cluster.
+- `window`: the states of the cluster kept, K - K0 <= window; None keeps
+  all of them.
+- `ceiling`, `floor`: what a partly stored cluster does not hold; a
+  window past them is cut and warns.
+- `Gamma`: the half width of a free level on the hybridizing orbital.
+- `T`: the temperature of the tip and of the density matrix.
+- `nz`, `b`: the number of twists and the log-Gaussian width. The comb of
+  the twist average and the broadening of features at finite energy both
+  depend on them; see the section on convergence below.
+- `keep`, `Lambda`, `D`, `n`: the NRG itself, passed to `impurity_poles`.
+
 ## 1. The question
 
 The spin cluster of `spin_cluster_shell` couples to the metal by a Kondo

@@ -375,3 +375,37 @@ def test_coupling_vector_on_blocks_by_orbital(v, T):
                              - resolvent(*rb.by_operator[key]))) < 1e-10
     with pytest.raises(ValueError, match="does not hold"):
         nrgspectral.fermion_impurity_shell(E, Forb, v={"o7": 1.0})
+
+
+def half_filled_chain(ns, U=1.0, t=0.2):
+    c = modes(2*ns)
+    H = cluster_h(c[0::2], c[1::2], e=[-U/2]*ns,
+                  hop={(i, i + 1): t for i in range(ns - 1)}, U=[U]*ns)
+    E, F, ops = nrgspectral.dense_cluster_blocks(H, c[0::2], c[1::2], v=0)
+    return nrgspectral.fermion_impurity_shell(E, F, ops)
+
+
+def test_peak_on_a_doublet_and_dip_on_a_singlet():
+    """The STM pattern on a synthetic model: half-filled Hubbard chains
+    (U = 1, t = 0.2), bath and tip on the end site, Gamma = 0.12,
+    T = 0.002. The trimer has a doublet ground state and shows a Kondo
+    peak at zero bias (measured G0/G(0.02) = 2.56, G0/G(0.05) = 4.09);
+    the dimer is a singlet and shows a gap up to its singlet-triplet
+    step at J = 4t^2/U, with no peak (G0/G(0.05) = 0.006). The comb
+    estimate stays below COMB_TOL at nz = 4, b = 0.3, and warns at
+    nz = 2, b = 0.05."""
+    es = np.array([-0.3, -0.05, -0.02, 0.0, 0.02, 0.05, 0.3])
+    kw = dict(nz=4, b=0.3, D=1.0, keep=300)
+    _, A3, info3 = nrgspectral.impurity_didv(es, half_filled_chain(3), 0.12,
+                                             0.002, **kw)
+    _, A2, info2 = nrgspectral.impurity_didv(es, half_filled_chain(2), 0.12,
+                                             0.002, **kw)
+    y3, y2 = A3["d_up"], A2["d_up"]
+    assert np.allclose(y3, y3[::-1], rtol=1e-3) # particle-hole symmetry
+    assert y3[3]/y3[2] > 1.5 and y3[3]/y3[1] > 2.0
+    assert y2[3]/y2[1] < 0.05 and y2[3]/y2[0] < 0.01
+    assert info3["comb"]["d_up"] < nrgspectral.COMB_TOL
+    assert info2["comb"]["d_up"] < nrgspectral.COMB_TOL
+    with pytest.warns(RuntimeWarning, match="comb"):
+        nrgspectral.impurity_didv(es, half_filled_chain(3), 0.12, 0.002,
+                                  nz=2, b=0.05, D=1.0, keep=100)
