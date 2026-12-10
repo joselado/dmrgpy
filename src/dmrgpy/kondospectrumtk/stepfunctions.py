@@ -1,5 +1,6 @@
 import functools
 import numpy as np
+from numba import njit
 from scipy.integrate import simpson
 from scipy.interpolate import CubicSpline
 
@@ -168,6 +169,59 @@ def _F_convolve(x, kT, omega0, Gamma0, npts=8001, width=60.):
     return out
 
 
+# FBuilder.__call__ evaluates arrays of at least this many points with the
+# numba kernel _spline_or_F0 and smaller ones through scipy; the two give
+# the same values. Below this size the gain is a few ms. The first numba
+# call of a process costs about 0.6 s even with the kernel in the disk
+# cache (Triton, 2026-12-10), so a route that calls no other numba kernel
+# pays that once.
+SPLINE_NUMBA_POINTS = 100000
+
+
+@njit(cache=True)
+def _spline_or_F0(x, knots, c, lo, hi, inv_h, inv_logr, omega0, G2, out):
+    """out = the cubic spline (knots, c) inside [knots[0], knots[-1]] and
+    F0 outside, in one pass. It makes the operations of scipy's PPoly in
+    the same order, so inside it is the same value to the last bit: the
+    interval j with knots[j] <= x < knots[j+1] (the last one for x at the
+    top knot), and c[3,j] + c[2,j] s + c[1,j] s^2 + c[0,j] s^3, s = x -
+    knots[j], summed from the constant term with the powers of s formed by
+    repeated products. On the uniform part of the table, knots[lo] to
+    knots[hi] with step 1/inv_h, the interval is guessed from x and
+    corrected against the knots. On the geometric parts outside it, of
+    ratio r with 1/log(r) = inv_logr, the guess is from log(x/knots[hi])
+    above and from log(x/knots[lo]) below, and corrected the same way, so
+    the interval is the one of a bisection whatever the guess. No
+    fastmath, so nothing is reordered or contracted."""
+    n = len(knots)
+    a, b = knots[0], knots[n - 1]
+    xlo, xhi = knots[lo], knots[hi]
+    for i in range(len(x)):
+        xv = x[i]
+        if a <= xv <= b:
+            if xv > xhi:
+                j = hi + int(np.log(xv/xhi)*inv_logr)
+            elif xv < xlo:
+                j = lo - 1 - int(np.log(xv/xlo)*inv_logr)
+            else:
+                j = lo + int((xv - xlo)*inv_h)
+            if j > n - 2: j = n - 2
+            if j < 0: j = 0
+            while j > 0 and xv < knots[j]: j -= 1
+            while j < n - 2 and xv >= knots[j + 1]: j += 1
+            s = xv - knots[j]
+            z = s
+            res = c[3, j]
+            res = res + c[2, j]*z
+            z = z*s
+            res = res + c[1, j]*z
+            z = z*s
+            res = res + c[0, j]*z
+            out[i] = res
+        else:
+            out[i] = np.log(omega0 + abs(xv)) - 0.5*np.log(xv*xv + G2)
+
+
 def _merge_grid(points, min_gap):
     """Sorted union of grid points with near-duplicates removed: two
     nodes closer than min_gap make a cubic spline ill-conditioned (it
@@ -235,6 +289,16 @@ class FBuilder():
             self._F_spline = CubicSpline(grid, self._direct(grid),
                                          extrapolate=False)
             self._F_min, self._F_max = grid[0], grid[-1]
+            # the arrays of _spline_or_F0: the knots, the coefficients and
+            # the uniform part of the grid (the dense one, kept whole by the
+            # merge)
+            self._knots = np.ascontiguousarray(self._F_spline.x)
+            self._coef = np.ascontiguousarray(self._F_spline.c)
+            self._lo = int(np.searchsorted(self._knots, dense[0]))
+            self._hi = int(np.searchsorted(self._knots, dense[-1], side="right")) - 1
+            self._inv_h = (len(dense) - 1)/(dense[-1] - dense[0])
+            # 1/log of the ratio of the geometric parts (0 without them)
+            self._inv_logr = (399./np.log(top/(40*kT))) if top > 40*kT else 0.
             x = np.concatenate([grid, 0.5*(grid[1:] + grid[:-1])])
             Fx = self(x)
             self.odd_part = float(np.max(np.abs(Fx - self(-x)))/np.max(np.abs(Fx)))
@@ -244,6 +308,17 @@ class FBuilder():
     def __call__(self, x):
         x = np.atleast_1d(np.asarray(x, dtype=float))
         if self._F_spline is None: return self._direct(x)
+        if x.size >= SPLINE_NUMBA_POINTS:
+            flat = np.ascontiguousarray(x).ravel()
+            out = np.empty(flat.shape)
+            _spline_or_F0(flat, self._knots, self._coef, self._lo, self._hi,
+                          self._inv_h, self._inv_logr, float(self.omega0),
+                          float(self.Gamma0**2), out)
+            return out.reshape(x.shape)
+        return self._scipy_call(x)
+    def _scipy_call(self, x):
+        """__call__ through scipy's spline and F0, the reference of
+        _spline_or_F0 (and the route below SPLINE_NUMBA_POINTS)."""
         inside = (x >= self._F_min) & (x <= self._F_max)
         if inside.all(): return self._F_spline(x)
         out = np.empty_like(x)
