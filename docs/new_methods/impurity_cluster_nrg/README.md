@@ -1,0 +1,153 @@
+# A fermionic many-body cluster as the impurity of the NRG
+
+This folder documents a cluster of interacting fermion orbitals as the
+impurity of the spectral NRG of `src/dmrgpy/nrgspectral.py`. One orbital
+of the cluster, or a real combination of its orbitals, hybridizes with a
+flat metallic band, and the result is the spectral function of any
+orbital of the cluster, at T = 0 or T > 0, with the STM dI/dV of a normal
+tip on top. The code is `dense_cluster_blocks`, `fermion_impurity_shell`,
+`bath_hopping`, `impurity_poles` and `impurity_didv` in
+`nrgspectral.py`, and the tests are `tests/test_impurity_cluster_nrg.py`.
+The capability row is `stm.nrg_cluster`, experimental. The design is
+a plan kept outside the repository; the section "Where the plan
+was wrong or incomplete" below says where we departed from it.
+
+## 1. The question
+
+The spin cluster of `spin_cluster_shell` couples to the metal by a Kondo
+exchange, so its charge is frozen. A cluster whose charge states lie
+close to the Fermi level, a mixed-valence segment, needs the charge
+fluctuations themselves. The simplest such impurity is one Anderson
+level. What we want is the same for a cluster of many orbitals with any
+interaction, given by its exact eigenstates.
+
+## 2. The model
+
+The cluster has eigenstates |a> with energy E_a, electron number Ne_a and
+2S^z_a. The metal is a flat band of half width D, half filled, with its
+Fermi level at mu of the cluster:
+
+    H = sum_a (E_a - mu Ne_a) |a><a| + tD sum_s (d^dag_s f_0s + h.c.)
+        + sum_n eps_n N_n + sum_n t_n (f^dag_n f_{n+1} + h.c.),
+    d_s = sum_i v_i a_is,   Gamma = pi tD^2 / (2 D).
+
+Gamma is the half width of a free level. The output is, for every tip
+orbital u,
+
+    A_u(w) = sum_ab (p_a + p_b) |<a|a^dag_{u,up}|b>|^2 delta(w - E_a + E_b),
+
+and dI/dV(V) = 2 int dw A_u(w) [-f'(w - V)], the factor 2 being the sum
+over spin, which SU(2) allows. A removal pole sits at negative bias, at
+(E_0(Ne) - E_n(Ne-1)) - mu.
+
+## 3. The cluster alone is the first shell
+
+The iteration of `nrgspectral.iterate` adds a site through
+t (f^dag_last f_new + h.c.), where f_last is given as the matrices
+F[s] = <lower|f_last,s|upper> of the shell, and the new site carries the
+Jordan-Wigner sign (-1)^Q of the old state. Nothing in it asks that
+"last" is a Wilson site. So the cluster alone is the start shell, with
+the matrices of the hybridizing orbital d as F, and the first added site
+is the Wilson site 0 with t = tD. The iteration does not change.
+
+- The labels are (Q, 2Sz) = (Ne - qref, 2Sz) with qref even, so that
+  (-1)^Q is the fermion parity of the shell, which the sign of the next
+  site needs. The energies are K = E - mu Ne.
+- The fermion order is: all cluster spin-orbitals first, then the Wilson
+  sites. A cluster operator then acts as O x 1 with no sign, and
+  f_0s (|a> x |alpha>) = (-1)^{Ne_a} |a> x c_s |alpha>. The signs inside
+  the cluster need no convention of ours, since H, d and the tip
+  operators come from the same diagonalization.
+- The tip operators are carried as creation-like matrices, transposes of
+  the annihilation ones, with the shift (1, s).
+- The sum rule. {a, a^dag} = 1 holds on any subspace, so the anticommutator
+  of an orbital is the identity on the stored states, and
+  `spectral_poles` reports sum_rule = 1 per orbital. The weights that the
+  states of the shell give, `total`, are below 1 when a window cut states
+  of the cluster, and `share` = total/sum_rule is the part of the weight
+  that the kept states hold.
+- At B = 0 the energies of (Q, 2Sz) and (Q, -2Sz) are set to their mean,
+  and the iteration does the same on every shell (`info["B"] = 0`).
+
+## 4. Truncation of the cluster
+
+There are two cuts, and they are different.
+
+- The window. `fermion_impurity_shell(window=W)` keeps the states with
+  K - K0 <= W, the cut moved up past levels within 1e-9 of it, so a
+  multiplet is kept whole even though the shell works in 2S^z blocks. A
+  state cut by the window is not in the Hilbert space at all: the
+  hybridization cannot reach it, and its weight is missing from
+  `total`. A cut by a number of states per sector would split multiplets
+  between the 2S^z blocks, which is why the cut is an energy.
+- keep. `iterate` keeps the lowest `keep` states of every shell,
+  shell 0 included. A state of shell 0 discarded by keep stays in the
+  complete basis of Anders and Schiller: it gives the bare poles of the
+  cluster above the cut, with the hybridization switched off for it.
+
+So convergence in keep cannot detect what the window removes, and the two
+have to be varied separately.
+
+A sector computed only up to some energy (Lanczos) declares its ceiling,
+the first energy it does not hold, and the window may not reach a
+ceiling; the electron numbers outside the stored ones declare their
+lowest energy, and the window may not reach that either. Both raise.
+
+## 5. The real gauge
+
+`nrgspectral` is real: it transposes, it never conjugates. A cluster built
+with complex hoppings has to be brought to a real gauge first, by a phase
+per orbital, a_j -> exp(i phi_j) a_j, which multiplies every Fock state
+by exp(i sum_j phi_j n_j). The annihilation matrix of orbital j in the new
+basis is the Fock matrix of a_j itself, standing for exp(-i phi_j) a_j,
+so the spectrum of an orbital does not change. A combination v is then
+in the real gauge. A term that is not gauge invariant, such as a pair
+hopping a^dag_i a_j a^dag_i a_j, takes the factor exp(2i(phi_j - phi_i))
+there, and if that factor is not +1 or -1 no gauge makes H real.
+
+## 6. The bath
+
+`impurity_poles` takes the Wilson chain `wilsonchain.wilson_chain(n,
+Lambda, (-D, D), z, mesh)` with tD = `bath_hopping(Gamma, D, Lambda,
+mesh)`: sqrt(2 D Gamma/pi) on `mesh="zp"`, whose z-averaged density of
+states at site 0 is 1/(2D) at every energy, and that times
+sqrt(A_Lambda) on `mesh="mean"`. The shell 0 has the scale D. Each shell
+records `emax_kept`, the highest kept energy, and `ecut_next`, that over
+the hopping of the next site: the first Wilson hoppings are larger than
+tD and comparable to the window, which is where the separation of scales
+is worst. `impurity_didv` is the twist average of `curve` over nz meshes,
+as `stm_spectrum`, with the thermal convolution of `thermal_didv` at
+T > 0.
+
+## 7. Checks against ED
+
+Every check compares the poles on the resolvent sum_k w_k/(x - omega_k)
+at eight complex x, as `tests/test_nrgspectral.py` does. The references
+are dense diagonalizations of the cluster and a short Wilson chain, with
+their own Jordan-Wigner operators, so they share no code with the shell.
+
+- The spin cluster (V1 of the plan). The exact first shell of two spins
+  and the Wilson site 0 (`spin_cluster_shell`), passed through
+  `fermion_impurity_shell` as if it were a fermion cluster, gives the
+  poles of `chain_poles`: 3e-14 untruncated on 4 sites, and 0 at keep 60
+  on 7 sites, at T = 0 and T = 0.05, for the tip vertices and for the
+  density of states of site 0.
+- One Anderson level (V2). On four Wilson sites at T = 0 and 0.05, 3e-13
+  from the dense diagonalization of the level and the chain, also with
+  the level energy moved into mu (E = (0, 0, U), mu = -ed). The Friedel
+  sum rule of the symmetric level, U = 10 Gamma, Lambda = 4, two twists:
+  pi Gamma A(0) = 0.991, 0.9993 and 0.9999 at keep 150, 300 and 600.
+- Hubbard clusters of two and three orbitals (V3), with a pair hopping
+  and a Hund exchange, so that the fermion signs of spin flips and of
+  pair moves are both tested. The hybridizing orbital is one orbital or
+  a combination, every orbital is a tip, mu = 0.12, T = 0 and T > 0:
+  1.3e-12 at most, and every orbital holds its weight 1 to 1e-12.
+- tD = 0. With no site added the poles are the Lehmann sum of the bare
+  cluster, averaged over its ground multiplet, to 3e-14; with a window
+  that keeps 15 of 64 states the poles are those between the kept states
+  and `total` = 0.874 is their weight.
+- Truncation. The dimer on two coupled Wilson sites and three with t = 0,
+  truncated from the last coupled shell on, gives the untruncated result
+  of the short chain to 3e-15 at T = 0 and T = 0.1, with total = sum_rule
+  to 1e-12. On a 16-site chain at keep 80 the weights add up to the sum
+  rule to 1e-11.

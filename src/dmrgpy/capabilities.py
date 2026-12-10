@@ -241,6 +241,23 @@ _ROWS_SINCE_GATE = (
                      "test_python_matches_v3_at_larger_size",
                      "tests/test_biorthogonal_evolution.py::"
                      "test_paper_long_range_ising_matches_exact")),
+    # 4. A fermionic many-body cluster as the impurity of the NRG
+    # (nrgspectral.py). Pure NumPy, no MPS backend; checked against dense
+    # ED of the cluster with a short Wilson chain on three models.
+    Capability("stm.nrg_cluster", 4, (_A, _A, _A),
+               functions=("nrgspectral:fermion_impurity_shell",
+                          "nrgspectral:dense_cluster_blocks",
+                          "nrgspectral:impurity_poles",
+                          "nrgspectral:impurity_didv"),
+               experimental=True,
+               gate=("tests/test_impurity_cluster_nrg.py::"
+                     "test_spin_cluster_as_a_fermion_cluster",
+                     "tests/test_impurity_cluster_nrg.py::"
+                     "test_anderson_level_against_dense_ed",
+                     "tests/test_impurity_cluster_nrg.py::"
+                     "test_cluster_against_dense_ed",
+                     "tests/test_impurity_cluster_nrg.py::"
+                     "test_friedel_sum_rule_of_the_anderson_level")),
 )
 
 CAPABILITIES = {}

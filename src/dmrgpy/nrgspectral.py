@@ -107,7 +107,7 @@ is (U^2/2 + 3/8) times the density of states per spin of the first site.
 
 import numpy as np
 
-from . import wilsonchain
+from . import capabilities, wilsonchain
 from .nrgthermo import _NLOC, _S2LOC, _CLOC, _components, _block_hamiltonian
 
 LOG4 = np.log(4.0)
@@ -668,12 +668,19 @@ def spectral_poles(start, eps, t, keep=400, T=0.0, flip=None,
                        omega_n=np.array([sh.omega for sh in shells]),
                        E0=np.array([sh.e0 for sh in shells]),
                        nkept=np.array([sum(sh.nk.values()) for sh in shells]),
+                       emax_kept=np.array([_emax_kept(sh) for sh in shells]),
                        discarded_weight=wD,
                        spectrum=np.concatenate([last.e[l] for l in labs]),
                        labels=[l for l in labs for _ in last.e[l]],
                        keep=keep, flip=flip,
                        stop=getattr(shells[-1], "stop", "chain"),
                        nshells=len(shells))
+
+
+def _emax_kept(sh):
+    """The highest kept energy of a shell, relative to its ground."""
+    return max([float(e[k - 1]) for lab, e in sh.e.items()
+                for k in [sh.nk.get(lab, 0)] if k > 0], default=0.0)
 
 
 def _flip_symmetric(start, tol=1e-13):
@@ -837,3 +844,345 @@ def curve(es, omega, weight, T=0.0, omega_N=None, b=0.6, omega0=None,
         side = broaden(np.array([lo, -lo]), omega, weight, b=b, omega0=omega0)
         A[z] = 0.5*(side[0] + side[1])
     return A
+
+
+# ---------------------------------------------------------------------------
+# A fermionic many-body cluster as the impurity
+# (docs/new_methods/impurity_cluster_nrg/README.md)
+# ---------------------------------------------------------------------------
+
+SNAP = 1e-9 # the window cut moves up past levels within SNAP of it
+
+
+def _as_blocks(blocks):
+    return {(tuple(int(x) for x in lo), tuple(int(x) for x in up)):
+            np.asarray(M, dtype=float) for (lo, up), M in blocks.items()}
+
+
+@capabilities.experimental("stm.nrg_cluster")
+def dense_cluster_blocks(H, cup, cdn, v=None, tips=None, tol=1e-10):
+    """The input of fermion_impurity_shell from a small cluster given in
+    full: H its Hamiltonian in a Fock basis (dense or sparse, real), cup
+    and cdn the annihilation operators c_{i up}, c_{i dn} of its orbitals
+    in the same basis. The electron number and 2S^z must be diagonal in
+    that basis. v (default the last orbital) is the orbital that
+    hybridizes with the metal, d_s = sum_i v_i c_{i s}, a list of
+    real weights with sum v_i^2 = 1, or an orbital index. tips is
+    {name: orbital index} (default {"d": v}), the tip orbitals, whose
+    spin-up spectra are computed.
+
+    Returns (E, F, ops): E {(Ne, 2Sz): energies, ascending}, F {s:
+    {(lower, upper): <lower|d_s|upper>}} and ops {name + "_up": (1,
+    blocks)}, as fermion_impurity_shell takes them."""
+    def dense(M):
+        M = M.toarray() if hasattr(M, "toarray") else np.asarray(M)
+        if np.max(np.abs(np.imag(M)), initial=0.0) > tol:
+            raise ValueError("dense_cluster_blocks needs real matrices (a "
+                             "real gauge)")
+        return np.real(M).astype(float)
+
+    H = dense(H)
+    cu = [dense(c) for c in cup]
+    cd = [dense(c) for c in cdn]
+    no = len(cu)
+    if len(cd) != no or no == 0:
+        raise ValueError("cup and cdn need one matrix per orbital")
+    nu = sum(c.T @ c for c in cu)
+    nd = sum(c.T @ c for c in cd)
+    for M in (nu, nd):
+        if np.max(np.abs(M - np.diag(np.diag(M)))) > tol:
+            raise ValueError("the electron number and S^z must be diagonal "
+                             "in the basis of H")
+    Ne = np.rint(np.diag(nu) + np.diag(nd)).astype(int)
+    s2 = np.rint(np.diag(nu) - np.diag(nd)).astype(int)
+    labs = sorted(set(zip(Ne.tolist(), s2.tolist())))
+    idx = {lab: np.where((Ne == lab[0]) & (s2 == lab[1]))[0] for lab in labs}
+    E, V = {}, {}
+    for lab, ix in idx.items():
+        sub = H[np.ix_(ix, ix)]
+        off = np.abs(H[ix][:, np.setdiff1d(np.arange(len(Ne)), ix)])
+        if off.size and np.max(off) > tol*max(1.0, np.max(np.abs(H))):
+            raise ValueError("H does not conserve the electron number and "
+                             "S^z")
+        E[lab], V[lab] = np.linalg.eigh(sub)
+
+    def weights(u):
+        if np.ndim(u) == 0:
+            if u != int(u) or not 0 <= u < no:
+                raise ValueError("an orbital index must be one of 0..%d, "
+                                 "got %r" % (no - 1, u))
+            w = np.zeros(no)
+            w[int(u)] = 1.0
+            return w
+        w = np.asarray(u, dtype=float)
+        if w.shape != (no,):
+            raise ValueError("a combination needs one weight per orbital")
+        return w
+
+    def blocks(w, s):
+        A = sum(wi*(cu[i] if s == 1 else cd[i]) for i, wi in enumerate(w)
+                if wi != 0.0)
+        out = {}
+        for up in labs:
+            lo = (up[0] - 1, up[1] - s)
+            if lo not in idx:
+                continue
+            M = V[lo].T @ A[np.ix_(idx[lo], idx[up])] @ V[up]
+            if np.any(M):
+                out[(lo, up)] = M
+        return out
+
+    vd = weights(no - 1 if v is None else v)
+    F = {s: blocks(vd, s) for s in (1, -1)}
+    if tips is None:
+        ops = {"d_up": (1, F[1], float(vd @ vd))}
+    else:
+        ops = {}
+        for name, u in tips.items():
+            w = weights(u)
+            ops[str(name) + "_up"] = (1, blocks(w, 1), float(w @ w))
+    return E, F, ops
+
+
+@capabilities.experimental("stm.nrg_cluster")
+def fermion_impurity_shell(E, F, ops=None, mu=0.0, window=None, qref=0,
+                           ceiling=None, floor=None, omega=1.0, snap=SNAP,
+                           flip=True, info=None):
+    """The StartShell of a fermionic cluster alone, the impurity of the
+    NRG; iterate then adds the Wilson site 0 with the hopping tD of
+    d_s = the hybridizing orbital (impurity_poles).
+
+    E: {(Ne, 2Sz): energies, ascending}, the eigenstates of the cluster
+    by electron number and 2S^z. F: {s: {(lower, upper): M}}, s = +1 (up)
+    and -1 (dn), M = <lower|d_s|upper> between the eigenstates, lower =
+    (Ne-1, 2Sz-s), upper = (Ne, 2Sz), real. ops: {name: (s, blocks)} or
+    (s, blocks, norm), blocks as F[s], the annihilation matrices of a tip
+    orbital a, whose spectrum is that of a^dag_s; norm is {a, a^dag}
+    (1 for an orbital, sum v^2 for a combination, None when it is not a
+    multiple of the identity, which drops the sum rule). None: {"d_up":
+    (1, F[1], 1.0)}.
+
+    mu: the energies are K = E - mu Ne, the grand-canonical ones of a
+    metal with its Fermi level at mu. window: keep the states with
+    K <= K0 + window (K0 the lowest K), the cut moved up past levels
+    within snap of it, so that a multiplet is kept whole; None keeps
+    every state below the lowest ceiling. ceiling: {(Ne, 2Sz): the first
+    energy E that the sector does not hold, inf when complete} (default
+    every sector complete); the window may not reach a ceiling. floor:
+    {Ne: lowest energy E} of the electron numbers that E does not hold;
+    the window may not reach one either. qref: even, the labels of the
+    shell are (Ne - qref, 2Sz), so that (-1)^Q is the fermion parity.
+    flip (default True, a cluster with no field) sets the energies of
+    (Ne, 2Sz) and (Ne, -2Sz) to their mean and lets the iteration do the
+    same on every shell. omega is the scale of the shell (impurity_poles
+    sets D).
+
+    The spectra are those of the operators in the cluster as it is given:
+    a cluster built in a complex gauge has to be brought to a real one
+    first, and v of a combination is then in that gauge.
+
+    Returns a StartShell, with info: mu, window, K0, the cut, the ground
+    label, nstates and nstates_all (before the window)."""
+    if qref != int(qref) or int(qref) % 2:
+        raise ValueError("qref must be even, so that (-1)^Q is the fermion "
+                         "parity, got %r" % (qref,))
+    qref = int(qref)
+    E = {(int(k[0]), int(k[1])): np.asarray(e, dtype=float).ravel()
+         for k, e in E.items()}
+    for lab, e in E.items():
+        if np.any(np.diff(e) < 0.0):
+            raise ValueError("the energies of %r are not ascending" % (lab,))
+    E = {lab: e for lab, e in E.items() if len(e)}
+    if not E:
+        raise ValueError("fermion_impurity_shell needs at least one state")
+    F = {s: _as_blocks(F[s]) for s in (1, -1)}
+    if ops is None:
+        ops = {"d_up": (1, F[1], 1.0)}
+    ceiling = {} if ceiling is None else {
+        (int(k[0]), int(k[1])): float(c) for k, c in ceiling.items()}
+    floor = {} if floor is None else {int(k): float(x)
+                                      for k, x in floor.items()}
+    E = {lab: e.copy() for lab, e in E.items()}
+    if flip:
+        for (ne, s2), e in list(E.items()):
+            p = (ne, -s2)
+            if s2 > 0 and p in E:
+                m = min(len(e), len(E[p]))
+                avg = 0.5*(e[:m] + E[p][:m])
+                E[(ne, s2)][:m] = avg
+                E[p][:m] = avg
+    K = {lab: e - mu*lab[0] for lab, e in E.items()}
+    K0 = min(float(k[0]) for k in K.values())
+    ground = min(K, key=lambda lab: K[lab][0])
+    roof = min([c - mu*lab[0] for lab, c in ceiling.items()
+                if np.isfinite(c)], default=np.inf)
+    for ne, x in floor.items():
+        if ne in {lab[0] for lab in E}:
+            raise ValueError("floor names Ne=%d, which E holds" % ne)
+    low = min([x - mu*ne for ne, x in floor.items()], default=np.inf)
+    if low <= K0:
+        raise ValueError("the electron number %d, outside E, holds a state "
+                         "below the ground state of E at this mu"
+                         % min(floor, key=lambda ne: floor[ne] - mu*ne))
+    if window is None:
+        top = min(roof, low)
+        cut = top - 2*snap if np.isfinite(top) else np.inf
+    else:
+        if window < 0.0:
+            raise ValueError("window must be >= 0, got %r" % (window,))
+        cut = K0 + float(window)
+        allK = np.sort(np.concatenate(list(K.values())))
+        above = allK[allK > cut]
+        while len(above) and above[0] - cut <= snap:
+            cut = above[0]
+            above = above[1:]
+        if cut + snap >= roof:
+            raise ValueError("the window (K up to %.6g above the ground "
+                             "state) reaches a ceiling of a sector, %.6g "
+                             "above it: a state of that sector inside the "
+                             "window is missing" % (cut - K0, roof - K0))
+    if np.isfinite(low) and cut + snap >= low:
+        raise ValueError("the window reaches the lowest state of an electron "
+                         "number outside E, %.6g above the ground state"
+                         % (low - K0))
+    nk = {lab: int(np.sum(k <= cut + snap)) for lab, k in K.items()}
+    nk = {lab: n for lab, n in nk.items() if n > 0}
+
+    def lab_of(lab):
+        return (lab[0] - qref, lab[1])
+
+    def cutb(blocks, s):
+        out = {}
+        for (lo, up), M in blocks.items():
+            if lo not in nk or up not in nk:
+                continue
+            if lo != (up[0] - 1, up[1] - s):
+                raise ValueError("block %r does not lower (Ne, 2Sz) by "
+                                 "(1, %d)" % ((lo, up), s))
+            if M.shape[0] < nk[lo] or M.shape[1] < nk[up]:
+                raise ValueError("block %r has shape %r, the sectors hold "
+                                 "%d and %d states" % ((lo, up), M.shape,
+                                                      len(E[lo]), len(E[up])))
+            out[(lo, up)] = M[:nk[lo], :nk[up]]
+        return out
+
+    Es = {lab_of(lab): K[lab][:n] for lab, n in nk.items()}
+    Fs = {s: {(lab_of(lo), lab_of(up)): M
+              for (lo, up), M in cutb(F[s], s).items()} for s in (1, -1)}
+    opsb, shift, anti = {}, {}, {}
+    for name, spec in ops.items():
+        s, blocks = int(spec[0]), _as_blocks(spec[1])
+        norm = spec[2] if len(spec) > 2 else 1.0
+        if s not in (1, -1):
+            raise ValueError("the spin of operator %r must be +1 or -1" % name)
+        opsb[name] = {(lab_of(up), lab_of(lo)): M.T
+                      for (lo, up), M in cutb(blocks, s).items()}
+        shift[name] = (1, s)
+        anti[name] = None if norm is None else {
+            lab: float(norm)*np.eye(len(e)) for lab, e in Es.items()}
+    if any(a is None for a in anti.values()):
+        anti = None
+    out = {} if info is None else dict(info)
+    out.update(B=0.0 if flip else None, mu=float(mu), window=window,
+               K0=K0, cut=float(cut), ground=lab_of(ground), qref=qref,
+               nstates=int(sum(nk.values())),
+               nstates_all=int(sum(len(e) for e in E.values())))
+    return StartShell(Es, Fs, opsb, shift, anti=anti, omega=omega, info=out)
+
+
+def bath_hopping(Gamma, D=0.5, Lambda=2.0, mesh="zp"):
+    """The hopping tD from the hybridizing orbital to the Wilson site 0
+    of a flat band on [-D, D] that gives the half width Gamma = pi rho
+    tD^2, rho = 1/(2D): sqrt(2 D Gamma/pi), times sqrt(A_Lambda) on
+    mesh="mean", where the chain has the low-energy density of states
+    rho/A_Lambda."""
+    from .ysr import lambda_factor
+    if Gamma < 0.0:
+        raise ValueError("Gamma must be >= 0, got %r" % (Gamma,))
+    tD = np.sqrt(2.0*D*Gamma/np.pi)
+    return tD*np.sqrt(lambda_factor(Lambda)) if mesh == "mean" else tD
+
+
+@capabilities.experimental("stm.nrg_cluster")
+def impurity_poles(start, Gamma, n=40, Lambda=2.0, D=0.5, z=0.0, mesh="zp",
+                   keep=2000, T=0.0, wilson=None, **kwargs):
+    """Poles of the spectra of the operators of start, a cluster shell of
+    fermion_impurity_shell, with the hybridizing orbital coupled to a
+    flat band of half width D, Fermi level at mu of the shell,
+
+        tD sum_s (d^dag_s f_0s + h.c.) + Wilson chain,
+
+    tD = bath_hopping(Gamma, D, Lambda, mesh): Gamma is the half width
+    of a free level. The chain is wilsonchain.wilson_chain(n, Lambda,
+    (-D, D), z, mesh), or wilson=(eps, t) with n and n-1 values. keep
+    and T as in spectral_poles; at T > 0 the chain stops at the first
+    shell below T/100 unless stop_omega is given. Extra keywords go to
+    spectral_poles.
+
+    Returns the NRGSpectrum with tD, eps, t (the n-1 hoppings of the
+    chain), share (total over sum_rule, the share of the weight that the
+    states of the shell hold) and, per shell n, emax_kept (the highest
+    kept energy), ecut_next (that over the hopping of the next site:
+    the separation of scales that the truncation needs, small is safe)
+    and ecut_omega (that over omega_n)."""
+    if wilson is None:
+        eps, t = wilsonchain.wilson_chain(n, Lambda=Lambda, band=(-D, D),
+                                          z=z, mesh=mesh)
+    else:
+        eps, t = (np.asarray(x, dtype=float) for x in wilson)
+        if len(eps) != n or len(t) != n - 1:
+            raise ValueError("wilson=(eps, t) needs %d energies and %d "
+                             "hoppings" % (n, n - 1))
+    tD = bath_hopping(Gamma, D=D, Lambda=Lambda, mesh=mesh)
+    if T > 0.0:
+        kwargs.setdefault("stop_omega", T/100.0)
+    st = StartShell(start.E, start.F, start.ops, start.shift,
+                    anti=start.anti, omega=D, info=start.info)
+    hops = np.concatenate([[tD], t])
+    r = spectral_poles(st, eps, hops, keep=keep, T=T, **kwargs)
+    r.tD, r.eps, r.t = tD, eps, t
+    r.Gamma, r.D, r.Lambda, r.z, r.mesh = Gamma, D, Lambda, z, mesh
+    r.share = (r.total/r.sum_rule if r.sum_rule else None)
+    emax = np.array(r.emax_kept)
+    nxt = np.full(len(emax), np.nan) # the last shell has no next site
+    m = min(len(hops), len(emax))
+    nxt[:m] = np.abs(hops[:m])
+    with np.errstate(divide="ignore", invalid="ignore"):
+        r.ecut_next = emax/nxt
+        r.ecut_omega = emax/r.omega_n
+    return r
+
+
+@capabilities.experimental("stm.nrg_cluster")
+def impurity_didv(es, start, Gamma, T, nz=8, b=0.15, omega0=None,
+                  spin_factor=2.0, **kwargs):
+    """dI/dV of a tip on each orbital of start (fermion_impurity_shell)
+    at the biases es (in the energy unit of the cluster, Fermi level of
+    the metal at 0), from the poles of impurity_poles averaged over nz
+    twists z = k/nz, each broadened by the log-Gaussian kernel of width
+    b and, at T > 0, convolved with the Fermi function of the tip
+    (curve, thermal_didv, omega0 default T/4; at T = 0 the floor of
+    curve, one for all twists). spin_factor multiplies the spin-up
+    spectrum: 2 is the sum over spin, which SU(2) allows. Extra keywords
+    go to impurity_poles (n, Lambda, D, mesh, keep, ...).
+
+    Returns (es, {name: dI/dV}, info) with info["results"] (the
+    NRGSpectrum of each twist), info["z"] and info["A_z"] ({name: curve
+    per twist})."""
+    from .ysrtk.zaverage import twists
+    es = np.asarray(es, dtype=float)
+    if T < 0.0:
+        raise ValueError("T must be >= 0, got %r" % (T,))
+    zs = twists(nz)
+    res = [impurity_poles(start, Gamma, z=z, T=T, **kwargs) for z in zs]
+    floor = FLOOR*max(r.omega_n[-1] for r in res)
+    out, Az = {}, {}
+    for name in start.ops:
+        Az[name] = []
+        for r in res:
+            om, wt = r.by_operator[name]
+            Az[name].append(spin_factor*curve(
+                es, om, wt, T=T, omega_N=r.omega_n[-1], b=b, omega0=omega0,
+                floor=floor))
+        out[name] = np.mean(Az[name], axis=0)
+    return es, out, dict(results=res, z=zs, A_z=Az)
