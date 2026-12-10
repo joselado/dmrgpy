@@ -41,8 +41,9 @@ first. The file loads when `thermal.py` or a METTS file is read or edited.
   and spin 3/2 with S+^3+S-^3 and ("Sz",) (m=3) froze at +-1 in the
   symmetry before. On a chain with no fermion sites the same test decides
   the U(1) case exactly, which replaced the random witness there (11 s on
-  30 spins 1 on "python", killed at 6 GB on 100), except where two
-  products share one support above 256 states (see the last rule). Do NOT
+  30 spins 1 on "python", killed at 6 GB on 100), except where
+  products too dense to sum sparsely share one support above 256 states
+  (see the rules on `_check_connected` and on `_SparsePiece`). Do NOT
   go back to a term-by-term shift count, and do NOT test the parity only
   as prod_i 2O_i (`test_audit_2026_12_06_metts.py`).
 - **The guard also finds a symmetry with a weight of its own on each
@@ -92,7 +93,9 @@ first. The file loads when `thermal.py` or a METTS file is read or edited.
   `_DENSE_SUPPORT` is split sparsely into traceless pieces
   (`_product_pieces`), so the exact test reaches it (0.1 s against 15
   to 35 s of random witness at 20 all-pairs spins); two products on one
-  such support can cancel, and only there the witness is kept. Do NOT
+  such support are summed sparsely since 2026-12-10 (see the rule on
+  `_SparsePiece`), and only a group too dense for that keeps the
+  witness. Do NOT
   label the classes by distinct eigenvalues only, and do NOT read a
   move piece by piece in `_check_connected`
   (`test_audit_2026_12_06c_metts.py`).
@@ -127,3 +130,14 @@ first. The file loads when `thermal.py` or a METTS file is read or edited.
   site, do NOT go back to one expansion, and do NOT drop it on the
   implicit route (`test_audit_2026_12_10_metts.py`, with the exact chain
   of every product state).
+- **A traceless piece of H on a support above `_DENSE_SUPPORT` is summed
+  sparsely** (`mettsvev._SparsePiece`), so the guard reads its moves
+  exactly: the hopping of bosons with 17 states per site (two products
+  on 289 states) was read product by product, its move was dropped, and
+  ("N",) on a Bose-Hubbard chain was refused as a kinetic constraint
+  after 26.7 s of random witness at 6 sites. Only products whose sparse
+  sum could pass `_SPARSE_NNZ` entries stay in `large`. A refusal of
+  `_check_connected` after a move it did not read (above `_MAX_CONTEXT`
+  states, or a product too dense to sum) says that it cannot show the
+  basis connected and names the cap, never a kinetic constraint
+  (`test_audit_2026_12_10_metts.py`).

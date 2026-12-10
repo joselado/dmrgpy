@@ -1,32 +1,41 @@
 """Regressions for the hole hunt of 2026-12-10 (lens boson-metts): METTS.
 
-Each METTS sample starts from a product state, and the two-site update
-of TDVP (or of the implicit route) sees a term of H only through the
-two sites it updates. A term that reaches beyond two neighbours acts on
-the product state as a mean field and never opens the bonds it
-crosses, so the samples stayed close to product states. The METTS
-Markov chain built exactly from the library's own evolution of each
-product state (no sampling) gave <H> 20.7% above thermal ED on a
-spin-1/2 star (S0.S2 + S2.S3 + 0.8 Sx1 Sx2 + 0.4 sum Sx, T=1), 18.7% on
-the spin-1 star and 1.4% on a Heisenberg ring of 4 sites, on "python"
-and v3, and the implicit route as much. When a term of H skips a site,
-each sample now takes a global subspace expansion (Krylov order 3)
-before each of its first two steps; one expansion left 1.3e-3 (TDVP)
-and 2.7e-2 (implicit) on the spin-1 star.
+1. Each METTS sample starts from a product state, and the two-site update
+   of TDVP (or of the implicit route) sees a term of H only through the
+   two sites it updates. A term that reaches beyond two neighbours acts on
+   the product state as a mean field and never opens the bonds it
+   crosses, so the samples stayed close to product states. The METTS
+   Markov chain built exactly from the library's own evolution of each
+   product state (no sampling) gave <H> 20.7% above thermal ED on a
+   spin-1/2 star (S0.S2 + S2.S3 + 0.8 Sx1 Sx2 + 0.4 sum Sx, T=1), 18.7% on
+   the spin-1 star and 1.4% on a Heisenberg ring of 4 sites, on "python"
+   and v3, and the implicit route as much. When a term of H skips a site,
+   each sample now takes a global subspace expansion (Krylov order 3)
+   before each of its first two steps; one expansion left 1.3e-3 (TDVP)
+   and 2.7e-2 (implicit) on the spin-1 star.
+2. The METTS guard sent a boson hopping with 17 states per site (289 on
+   its support, above the dense cap of 256) to the products it reads one
+   by one, dropped the move, and refused a plain Bose-Hubbard chain with
+   ("N",) as a kinetic constraint, after 26.7 s of random witness at 6
+   sites. Such a group is now summed sparsely, so its moves are exact.
 
-The tests use the exact Markov chain of the reviewer: every
+The tests of part 1 use the exact Markov chain of the reviewer: every
 product state of both bases is evolved by the session's metts_evolve, the
 transition matrices |<j|phi_i>|^2 are formed, and the stationary <H> is
 compared with thermal ED. No METTS statistics enter."""
+import io
+import contextlib
 import itertools
+import time
 import warnings
 
 import numpy as np
 import pytest
 
-from dmrgpy import cppext, spinchain
+from dmrgpy import bosonchain, cppext, spinchain
 from dmrgpy.imaginarytime import metts_plan, session_plan_kwargs
 from dmrgpy.vevtk import mettsvev
+from dmrgpy.vevtk.mettsvev import _check_basis
 
 
 BACKENDS = ["python",
@@ -171,3 +180,38 @@ def test_nearest_neighbour_chain_is_unchanged(backend):
                                ["Sz", "Sx"], 7, 30, gse_order=0, **kw)
     assert got[0] == means[0]
 
+
+def boson_chain(n, nb):
+    bc = bosonchain.Bosonic_Chain(n, maxnb=[nb]*n, itensor_version="python")
+    h = sum(-1.0*(bc.Adag[i]*bc.A[i+1] + bc.Adag[i+1]*bc.A[i])
+            for i in range(n-1))
+    h = h + sum(0.5*(bc.N[i]*bc.N[i] - bc.N[i]) - 0.2*bc.N[i]
+                for i in range(n))
+    bc.set_hamiltonian(h + 0.3*bc.X[0])
+    return bc
+
+
+def test_boson_hopping_above_the_dense_cap_is_read_exactly(monkeypatch):
+    # 17 states per site, 289 on the support of a hopping: summed
+    # sparsely, so ("N",) is accepted as at 16 states, with no witness
+    def refuse(self, *a, **k):
+        raise RuntimeError("the guard drew the random witness")
+    monkeypatch.setattr(bosonchain.Bosonic_Chain, "random_state", refuse)
+    bc = boson_chain(6, 17)
+    t0 = time.time()
+    with contextlib.redirect_stdout(io.StringIO()):
+        _check_basis(bc, ("N",))
+    assert time.time() - t0 < 5.
+
+
+def test_a_move_the_guard_cannot_read_is_named_as_such(monkeypatch):
+    # with the move cap lowered below the 289 states of a hopping, the
+    # refusal says that the guard did not read a move, not that H has a
+    # kinetic constraint
+    monkeypatch.setattr(mettsvev, "_MAX_CONTEXT", 200)
+    with pytest.raises(ValueError, match="cannot show the basis connected") \
+            as e:
+        with contextlib.redirect_stdout(io.StringIO()):
+            _check_basis(boson_chain(4, 17), ("N",))
+    assert "above the 200 read" in str(e.value)
+    assert "(a kinetic constraint, as P Sx P)" not in str(e.value)
