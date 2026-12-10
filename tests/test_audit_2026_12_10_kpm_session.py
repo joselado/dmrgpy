@@ -190,3 +190,73 @@ def test_the_distribution_follows_kpmmaxm_and_checks_it(version):
         mus_t, _, _, W = _distribution(sc, X, wf)
         assert np.max(np.abs(mus_t - exact)) > 1e-2 * exact[0]
         assert W, (maxm, kpmmaxm)
+
+
+def _xx(version, n=10):
+    sc = spinchain.Spin_Chain([2] * n, itensor_version=version)
+    h = 0
+    for i in range(n - 1):
+        h = h + sc.Sx[i] * sc.Sx[i + 1] + sc.Sy[i] * sc.Sy[i + 1]
+    sc.set_hamiltonian(h)
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        sc.gs_energy()
+    return sc
+
+
+@pytest.mark.parametrize("version", VERSIONS)
+def test_the_exact_first_moments_agree_with_ed(version):
+    """The reference of the first-moment check, mu_0 = <A^dag A> and
+    mu_1 = scale (<A^dag H A> - c <A^dag A>), against ED."""
+    sc = _xx(version)
+    A = sc.Sz[5]
+    mus, emin, emax, scale, _, _ = kpmdmrg.dynamical_correlator_moments(
+        sc, name=(A, A), delta=0.1)
+    (mu0, mu1), bound = kpmdmrg.correlator_first_moments(
+        sc, A, A, emin, emax, scale)
+    e0 = sc.vev(A * A, mode="ED").real
+    e1 = sc.vev(A * sc.hamiltonian * A, mode="ED").real
+    assert abs(mu0 - e0) < 1e-9 and abs(bound - e0) < 1e-9
+    assert abs(mu1 - scale * (e1 - 0.5 * (emin + emax) * e0)) < 1e-9
+    # converged moments agree with it
+    assert abs(mus[0] - mu0) < 1e-6 * e0 and abs(mus[1] - mu1) < 1e-6 * e0
+
+
+@pytest.mark.parametrize("version", VERSIONS)
+@pytest.mark.parametrize("kpmmaxm", [2, 3])
+def test_a_recursion_closed_on_one_delta_warns(version, kpmmaxm):
+    """10-site XX chain, <Sz5 Sz5> at delta=0.1: kpmmaxm 2 and 3 warn
+    naming kpmmaxm, through the first two moments where the doubling gap
+    is at rounding (v3 at kpmmaxm=2, 1e-14), and kpmmaxm=64 does not."""
+    sc = _xx(version)
+    A = sc.Sz[5]
+    for m, expect in ((64, False), (kpmmaxm, True)):
+        sc.kpmmaxm = m
+        with warnings.catch_warnings(record=True) as W:
+            warnings.simplefilter("always")
+            sc.get_dynamical_correlator(submode="KPM", name=(A, A),
+                                        es=np.linspace(-0.5, 5, 50),
+                                        delta=0.1)
+        W = [w for w in W if "kpmmaxm" in str(w.message)]
+        assert bool(W) == expect, (m, [str(w.message) for w in W])
+    if version == 3 and kpmmaxm == 2:
+        assert sc._session.kpm_doubling_gap() < kpmdmrg.KPM_DOUBLING_TOL
+        assert any("first two moments" in str(w.message) for w in W)
+
+
+@pytest.mark.parametrize("version", VERSIONS)
+def test_a_cross_correlator_is_checked_too(version):
+    """A cross pair has no doubling gap; its first two moments are still
+    checked: (Sz4, Sz5) on the 10-site XX chain warns at kpmmaxm=2 and not
+    at 64."""
+    sc = _xx(version)
+    pair = (sc.Sz[4], sc.Sz[5])
+    for m, expect in ((64, False), (2, True)):
+        sc.kpmmaxm = m
+        with warnings.catch_warnings(record=True) as W:
+            warnings.simplefilter("always")
+            sc.get_dynamical_correlator(submode="KPM", name=pair,
+                                        es=np.linspace(-0.5, 5, 50),
+                                        delta=0.1)
+        W = [w for w in W if "first two moments" in str(w.message)]
+        assert bool(W) == expect, m

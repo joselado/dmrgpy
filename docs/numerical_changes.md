@@ -3438,9 +3438,14 @@ starts from another state and moves by its solver noise.
   that value on both backends.
 - `get_distribution` and `get_distribution_moments` on DMRG truncate the
   Chebyshev vectors at `kpmmaxm`, which follows `maxm` by default, and
-  warn naming `kpmmaxm` when the doubling check shows the truncation.
-  At the default `kpmmaxm=None` the numbers do not change. With
-  `kpmmaxm` set they do: on the 12-site critical Ising chain
+  warn naming `kpmmaxm` when the doubling check or the first two moments
+  show the truncation. At the default `kpmmaxm=None` the numbers do not
+  change. With `kpmmaxm` set they do: on the 12-site critical Ising chain
   with X the total Sz, `maxm=8, kpmmaxm=64` gave the moments of `maxm=8`
   (0.10 of mu_0 off the exact ones, 7.6% of the peak) and now gives the
   exact ones to 3e-7. At `maxm=8` the same 7.6% now warns.
+- Every KPM correlator on v3 and `"python"` also checks its first two
+  moments against the exact ones and warns naming `kpmmaxm`. The numbers
+  do not change. On 10-site XX and Heisenberg chains at `kpmmaxm` 2 and
+  3, v3 returned a spectrum 1.5 to 1.95 of its peak off ED with no
+  warning; it warns now.
