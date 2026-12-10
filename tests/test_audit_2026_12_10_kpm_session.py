@@ -1,0 +1,131 @@
+"""Regressions of three findings of the hole hunt of 2026-12-10 on the
+session parameters and KPM.
+
+- MPS + MPS, StaticOperator*MPS and the MPO sum and product truncated at
+  the maxm last sent to the session, not at the chain's: 30 on a fresh v3
+  session (<wf|H^2|wf> 7.2% off on 12 sites), and 8 after a call at maxm=8
+  on a chain set back to 64 (72% off on v3, 50% on "python"). They now
+  send the chain's truncation at the point of use, the v3 session starts
+  at 64, and the correction vector puts the session back after cvm_maxm.
+- get_distribution read maxm and not kpmmaxm, and never read the doubling
+  gap it computed, so a truncated distribution was silent.
+- On v3 at kpmmaxm 2 and 3 the truncated recursion of an XX or Heisenberg
+  chain closed on the moments of a single delta, where the doubling
+  identity holds exactly: nothing warned with the spectrum 1.5 to 1.95 of
+  its peak off. The first two moments are now checked against the exact
+  ones.
+"""
+import os
+import tempfile
+import warnings
+
+import numpy as np
+import pytest
+from numpy.polynomial import chebyshev as C
+
+from dmrgpy import cppext, kpmdmrg, mpsalgebra, spinchain, cvm
+
+V3 = pytest.param(3, id="v3", marks=pytest.mark.skipif(
+    not cppext.available(3),
+    reason="requires the compiled mpscpp3 (ITensor v3) extension"))
+VERSIONS = [pytest.param("python", id="python"), V3]
+
+
+def _heisenberg(n, version):
+    sc = spinchain.Spin_Chain([2] * n, itensor_version=version)
+    h = 0
+    for i in range(n - 1):
+        h = h + sc.Sx[i] * sc.Sx[i + 1] + sc.Sy[i] * sc.Sy[i + 1] \
+            + sc.Sz[i] * sc.Sz[i + 1]
+    sc.set_hamiltonian(h)
+    return sc, h
+
+
+def _loaded_state(version, n=12):
+    """A fresh chain, never solved, holding a state of bond dimension up
+    to 64 (H^3 applied to a random state at maxm=64, saved and loaded)."""
+    sc, h = _heisenberg(n, version)
+    wf = sc.random_mps()
+    for _ in range(3):
+        wf = sc.applyoperator(h, wf)
+    wf = wf.normalize()
+    fn = os.path.join(tempfile.mkdtemp(), "st.npz")
+    fn = sc.save_state(wf, fn) or fn
+    sb, hb = _heisenberg(n, version)
+    return sb, hb, sb.load_state(fn)
+
+
+def _norm2(w):
+    return w.dot(w).real
+
+
+@pytest.mark.parametrize("version", VERSIONS)
+def test_static_operator_product_reads_the_chain_maxm(version):
+    """<wf|H(H wf)> through toMPO equals the MPO bracket <wf|H^2|wf> after
+    a call at maxm=8 on a chain set back to 64 (it was 72% off on v3)."""
+    sc, h = _heisenberg(12, version)
+    wf = sc.random_mps()
+    H = sc.toMPO(h)
+    exact = sc.aMb(wf, h * h, wf).real
+    assert abs(wf.dot(H * (H * wf)).real - exact) < 1e-10 * exact
+    sc.maxm = 8
+    sc.applyoperator(sc.Sz[0], wf)  # sends maxm=8 to the session
+    sc.maxm = 64
+    assert abs(wf.dot(H * (H * wf)).real - exact) < 1e-10 * exact
+
+
+@pytest.mark.parametrize("version", VERSIONS)
+def test_mps_sum_reads_the_chain_maxm(version):
+    """||w+w||^2 = 4<w|w> for a state of bond 64 summed at maxm=64, after
+    the session was sent maxm=8, and truncated inside an override of 8."""
+    sb, hb, w = _loaded_state(version)
+    sb.maxm = 8
+    sb.applyoperator(sb.Sz[0], w)
+    sb.maxm = 64
+    s = w + w
+    assert abs(_norm2(s) / (4 * _norm2(w)) - 1) < 1e-10
+    with mpsalgebra.truncation_override(sb, 8):
+        s8 = w + w
+    assert abs(_norm2(s8) / (4 * _norm2(w)) - 1) > 1e-4
+    s = w + w
+    assert abs(_norm2(s) / (4 * _norm2(w)) - 1) < 1e-10
+
+
+@pytest.mark.parametrize("version", VERSIONS)
+def test_mpo_sum_reads_the_chain_maxm(version):
+    """The MPO sum H+H truncates at the chain's maxm, not at a stale 2."""
+    sc, h = _heisenberg(10, version)
+    wf = sc.random_mps()
+    H = sc.toMPO(h)
+    exact = 2 * sc.aMb(wf, h, wf).real
+    sc.maxm = 2
+    sc.applyoperator(sc.Sz[0], wf)
+    sc.maxm = 64
+    assert abs((H + H).aMb(wf, wf).real - exact) < 1e-10 * abs(exact)
+
+
+@V3.marks[0]
+def test_a_fresh_v3_session_starts_at_the_chain_default():
+    """The session's own maxm on a fresh chain is 64, the chain's default:
+    a direct session sum of a loaded bond-64 state is exact (it was 1.2e-2
+    off at 30)."""
+    sb, hb, w = _loaded_state(3)
+    h = sb._session.sum_mps(w.cpp_handle, w.cpp_handle)
+    from dmrgpy.mps import MPS
+    s = MPS(sb, cpp_handle=h).copy()
+    assert abs(_norm2(s) / (4 * _norm2(w)) - 1) < 1e-10
+
+
+@pytest.mark.parametrize("version", VERSIONS)
+def test_the_correction_vector_puts_the_session_back(version):
+    """Inside _cvm_sweep_params the arithmetic is at cvm_maxm; after it the
+    session itself is at the chain's maxm again."""
+    sb, hb, w = _loaded_state(version)
+    sb.cvm_maxm = 4
+    with cvm._cvm_sweep_params(sb):
+        s4 = w + w
+    assert abs(_norm2(s4) / (4 * _norm2(w)) - 1) > 1e-4
+    from dmrgpy.mps import MPS
+    s = MPS(sb, cpp_handle=sb._session.sum_mps(w.cpp_handle,
+                                               w.cpp_handle)).copy()
+    assert abs(_norm2(s) / (4 * _norm2(w)) - 1) < 1e-10

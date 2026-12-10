@@ -31,7 +31,11 @@ class StaticOperator():
         return out
     def __mul__(self,v):
         from ..multioperator import MultiOperator, isnumber
+        # the session truncates at the values it was last sent, so send
+        # the chain's first (mpsalgebra.push_sweep_params)
+        from ..mpsalgebra import push_sweep_params
         if type(v)==MPS: # input is an MPS
+            push_sweep_params(self.MBO)
             handle = self.MBO._session.apply_pure_operator(self.cpp_handle,v.cpp_handle)
             return MPS(self.MBO,cpp_handle=handle).copy()
         elif type(v)==StaticOperator: # input is an MPO
@@ -39,6 +43,7 @@ class StaticOperator():
             s1,c1 = self.coefficient_scale,self.constant
             s2,c2 = v.coefficient_scale,v.constant
             known = None not in (s1,c1,s2,c2)
+            push_sweep_params(self.MBO) # the product truncates at mpomaxm
             return self._with(self.MBO._session.multiply_operators(
                     self.cpp_handle,v.cpp_handle),
                     s1*s2+abs(c1)*s2+abs(c2)*s1 if known else None,
@@ -82,6 +87,9 @@ class StaticOperator():
         s1,c1 = self.coefficient_scale,self.constant
         s2,c2 = v.coefficient_scale,v.constant
         known = None not in (s1,c1,s2,c2)
+        # the MPO sum truncates at the session's maxm and cutoff
+        from ..mpsalgebra import push_sweep_params
+        push_sweep_params(self.MBO)
         return self._with(self.MBO._session.sum_operators(
                 self.cpp_handle,v.cpp_handle),
                 s1+s2 if known else None,c1+c2 if known else None)

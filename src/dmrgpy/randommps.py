@@ -5,6 +5,10 @@ from .mps import MPS
 def random_mps_dummy(self,normalize=True):
     """Generate a random MPS, beware of a complicated statistial
     distribution"""
+    # the bond dimension of the random state is the session's maxm, so
+    # send the chain's first (mpsalgebra.push_sweep_params)
+    from .mpsalgebra import push_sweep_params
+    push_sweep_params(self)
     out = MPS(self,cpp_handle=self._session.random_mps()).copy()
     norm = np.sqrt(out.overlap(out))
     return (1./norm)*out # return the eigenvector

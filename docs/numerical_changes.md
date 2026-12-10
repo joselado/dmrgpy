@@ -3414,3 +3414,25 @@ starts from another state and moves by its solver noise.
   to 1.1e-4 depending on the gauge of b; at eps=1e-8 it is 1.7e-6 (5.9e-7
   before on the seeds that worked). Other swept exact sums move at
   rounding.
+
+## The 2026-12-10 hole hunt (`docs/audit_2026_12_10_hole_hunt.md`)
+
+- MPS arithmetic truncates at the chain's `maxm` and `cutoff` at the
+  time of the call. `wf1 + wf2`, `toMPO(op)*wf`, the MPO sum
+  `toMPO(a) + toMPO(b)`, the MPO product and `exponential()` on DMRG
+  truncated at the values last sent to the session. On a fresh v3 chain
+  that was 30, the session's own default, which is now 64 as the chain's.
+  On the 12-site Heisenberg chain with a random state, <wf|H(H wf)>
+  through `toMPO` was 1.8515 against the exact 1.9945 on a fresh v3
+  chain (7.2% low), and after a call at `maxm=8` on a chain set back to
+  64 it was 0.5546 on v3 (72% low) and 1.0585 against 2.0996 on
+  `"python"` (50% low); now all three agree with the MPO bracket to
+  1e-15. A loaded state of bond 64 summed with itself on a fresh v3 chain
+  lost 1.2% of its norm squared; now 1e-15. After a `CVM` call with
+  `cvm_maxm` below `maxm`, the session goes back to `maxm`.
+  `cvm_correction_vector()` called directly without `b=` now solves at
+  `cvm_maxm`, as its docstring says, where it ran at `maxm` after its own
+  `B|GS>`; with the default `cvm_maxm=None` nothing changes.
+  `random_mps()` draws a state of bond dimension `maxm` at the call; on a
+  fresh v3 chain it was 30, and after a call at another `maxm` it was
+  that value on both backends.

@@ -14932,7 +14932,7 @@ class Chain
     bool have_bandwidth_min_ = false, have_bandwidth_max_ = false;
     double bandwidth_emin_ = 0.0, bandwidth_emax_ = 0.0;
 
-    int maxm_ = 30;
+    int maxm_ = 64; // Many_Body_Chain.maxm, so a session never sent it agrees
     int nsweeps_ = 15;
     double cutoff_ = 1e-12;
     double noise_ = 1e-1;

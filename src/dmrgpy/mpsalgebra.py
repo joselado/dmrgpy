@@ -134,6 +134,7 @@ def exponential_dmrg(self,h,wfa,dt=1.0,nt=1000,nt0=None):
                 int(self.maxm),int(max(self.maxm,self.mpomaxm)),
                 float(self.cutoff),self.jlsites)
         return _julia_mps(self,jlmps)
+    push_sweep_params(self) # it truncates at the session's maxm
     handle = self._session.exponential_apply(h.to_terms(),wfa.cpp_handle,
             tau,int(nt0))
     return mps.MPS(self,cpp_handle=handle).copy()
@@ -284,12 +285,63 @@ def scale_mps(self,wf,x,mode=None):
     return applyoperator(self,x*identity(),wf)
 
 
+def arithmetic_params(self):
+    """The bond dimension and cutoff the MPS arithmetic of a session
+    truncates at: the chain's maxm and cutoff, or inside
+    truncation_override the values it set."""
+    ov = getattr(self,"_truncation_override",None)
+    if ov is not None: return ov
+    return int(self.maxm),float(self.cutoff)
+
+
+def push_sweep_params(self):
+    """Send the chain's truncation to its session, at the point of use.
+    The sessions keep the values they were last sent, and their MPS sum,
+    StaticOperator*MPS and the MPO sum and product truncate at those, so
+    an entry that does not send them first truncates at a stale value:
+    30, the v3 session's own default, on a fresh chain, or 8 after a call
+    at maxm=8 on a chain set back to 64 (<wf|H^2|wf> 72% off on v3 and
+    50% on "python", 12 sites; 2026-12-10 hole hunt). Every entry that
+    truncates calls this first."""
+    m,cut = arithmetic_params(self)
+    s = self._session
+    s.set_sweep_params(m,self.nsweeps,cut,self.noise)
+    s.set_verbose(self.verbose)
+    s.set_mpomaxm(max(m,self.mpomaxm))
+
+
+class truncation_override():
+    """Inside the block the MPS arithmetic of the chain (MPS sums,
+    StaticOperator*MPS, MPO sums and products) truncates at maxm and
+    cutoff instead of the chain's, on the session backends; on exit the
+    previous values are in force and sent to the session again. For the
+    routes that need another bond dimension for a while: the correction
+    vector at cvm_maxm, the block Davidson product with the cap lifted.
+    applyoperator keeps the chain's maxm, as before."""
+    def __init__(self,chain,maxm,cutoff=None):
+        self.chain = chain
+        self.value = (int(maxm),
+                      float(chain.cutoff if cutoff is None else cutoff))
+    def __enter__(self):
+        c = self.chain
+        self.old = getattr(c,"_truncation_override",None)
+        c._truncation_override = self.value
+        push_sweep_params(c)
+        return self
+    def __exit__(self,*args):
+        c = self.chain
+        c._truncation_override = self.old
+        push_sweep_params(c)
+        return False
+
+
 def summps_dmrg(self,wf1,wf2):
-    """Apply operator to a many body wavefunction"""
+    """|wf1> + |wf2>, truncated at the chain's maxm and cutoff"""
     if _is_julia(wf1):
         from .mpsjulialive.juliasession import Main
         return _julia_mps(self,Main.summps(wf1.jlmps,wf2.jlmps,
             int(self.maxm),float(self.cutoff)))
+    push_sweep_params(self)
     handle = self._session.sum_mps(wf1.cpp_handle,wf2.cpp_handle)
     return mps.MPS(self,cpp_handle=handle).copy()
 
@@ -472,7 +524,10 @@ def residual_norm_untruncated(self,A,x,b):
             getattr(self,"conserved_sector",None):
         exact = None # v3's residual_norm places dense blocks only
     old, oldcut = self.maxm, self.cutoff
+    oldov = getattr(self,"_truncation_override",None)
     self.maxm, self.cutoff = vev._UNCAPPED, 0.
+    # the sum below must not take a truncation_override in force
+    self._truncation_override = (vev._UNCAPPED, 0.)
     try:
         if not julia:
             # the MPO of A is built at mpomaxm by every route
@@ -493,10 +548,8 @@ def residual_norm_untruncated(self,A,x,b):
             res = np.sqrt(abs(r.dot(r)))
     finally:
         self.maxm, self.cutoff = old, oldcut
-        if not julia:
-            self._session.set_sweep_params(self.maxm,self.nsweeps,
-                    self.cutoff,self.noise)
-            self._session.set_mpomaxm(max(self.maxm,self.mpomaxm))
+        self._truncation_override = oldov
+        if not julia: push_sweep_params(self)
     return res
 
 
@@ -652,7 +705,7 @@ def is_hermitian(self,op):
         # own sweep parameters would otherwise run at 8 (v3 CLIK did)
         session = getattr(self,"_session",None)
         if session is not None and hasattr(session,"set_sweep_params"):
-            session.set_sweep_params(self.maxm,self.nsweeps,self.cutoff,self.noise)
+            push_sweep_params(self)
     return not norm>tol
 
 

@@ -442,15 +442,19 @@ def _cvm_sweep_params(self):
     cmaxm = correction_vector_maxm(self)
     if self.itensor_version=="julia_live":
         self.maxm = cmaxm
-    else:
-        self._session.set_sweep_params(cmaxm,self.nsweeps,self.cutoff,self.noise)
-        self._session.set_verbose(self.verbose)
-        self._session.set_mpomaxm(max(cmaxm,self.mpomaxm))
-    try:
-        yield
-    finally:
-        if self.itensor_version=="julia_live":
+        try:
+            yield
+        finally:
             self.maxm = maxm0
+        return
+    # MPS sums and StaticOperator products send the truncation at the
+    # point of use (mpsalgebra.push_sweep_params), and inside the block it
+    # is cvm_maxm; on exit the session is set back to the chain's maxm. It
+    # stayed at cvm_maxm before, so a later MPS sum truncated there
+    # (2026-12-06 hole hunt, a lead of the resolvent lens)
+    from .mpsalgebra import truncation_override
+    with truncation_override(self,cmaxm):
+        yield
 
 
 
