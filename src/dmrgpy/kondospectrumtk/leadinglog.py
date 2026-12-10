@@ -567,6 +567,60 @@ def _hole_call(Q, w, e, D, Dlow, omega0, Gamma0, out, tables):
         _hole_sum(Q, w, e, D, Dlow, omega0, Gamma0, out)
 
 
+@njit(cache=True)
+def _direct_kernel(G4, Ac, P):
+    """P[j,i,a,n,c] = G4[i,a,0,c] Ac[0,j,n,c] + G4[i,a,1,c] Ac[1,j,n,c]."""
+    m, d = Ac.shape[1], Ac.shape[3]
+    for j in range(m):
+        for i in range(2):
+            for a in range(d):
+                for n in range(2):
+                    for c in range(d):
+                        P[j, i, a, n, c] = (G4[i, a, 0, c]*Ac[0, j, n, c]
+                                            + G4[i, a, 1, c]*Ac[1, j, n, c])
+
+
+@njit(cache=True)
+def _exchange_kernel(A4, Gc, Q):
+    """Q[a,i,n,j,c] = A4[0,a,n,c] Gc[0,i,j,c] + A4[1,a,n,c] Gc[1,i,j,c]."""
+    m, d = Gc.shape[2], Gc.shape[3]
+    for a in range(d):
+        for i in range(2):
+            for n in range(2):
+                for j in range(m):
+                    for c in range(d):
+                        Q[a, i, n, j, c] = (A4[0, a, n, c]*Gc[0, i, j, c]
+                                            + A4[1, a, n, c]*Gc[1, i, j, c])
+
+
+# The two operands of _tip_bracket sum over the electron spin k, two terms.
+# np.einsum ran that sum as a loop of its own, at 6 to 15 ns per entry on
+# one core, which was 30% of the leading-log flow at 2 K on 7 spins; the
+# kernels above make the same two products and one sum, in the same order
+# and without fastmath, so the operands are the same to the last bit.
+
+def _direct_operand(G4, A4, cols):
+    """P[j,i,a,n,c] = sum_k G4[i,a,k,c] A4[k,c,n,cols[j]], the operand of
+    the direct sum of _tip_bracket."""
+    G4 = np.ascontiguousarray(G4)
+    Ac = np.ascontiguousarray(A4[:, :, :, cols].transpose(0, 3, 2, 1)) # [k,j,n,c]
+    d, m = G4.shape[1], len(cols)
+    P = np.empty((m, 2, d, 2, d), dtype=np.result_type(G4, Ac))
+    _direct_kernel(G4, Ac, P)
+    return P
+
+
+def _exchange_operand(A4, G4, cols):
+    """Q[a,i,n,j,c] = sum_k A4[k,a,n,c] G4[i,c,k,cols[j]], the operand of
+    the exchange sum of _tip_bracket."""
+    A4 = np.ascontiguousarray(A4)
+    Gc = np.ascontiguousarray(G4[:, :, :, cols].transpose(2, 0, 3, 1)) # [k,i,j,c]
+    d, m = A4.shape[1], len(cols)
+    Q = np.empty((d, 2, 2, m, d), dtype=np.result_type(A4, Gc))
+    _exchange_kernel(A4, Gc, Q)
+    return Q
+
+
 def _tip_bracket(Gb, Ab, cols, w, e, D, Dlow, omega0, Gamma0, tables=None,
                  kernel=None):
     """The bracket of _rate for the tip vertex at each incoming energy w[k],
@@ -586,7 +640,7 @@ def _tip_bracket(Gb, Ab, cols, w, e, D, Dlow, omega0, Gamma0, tables=None,
     G4 = Gb.reshape(2, d, 2, d)
     A4 = Ab.reshape(2, d, 2, d)
     # direct: sum_c G[a,c] A[c,b] K(w-(e_c-e_b)); P[j,(i,a,n),c]
-    P = np.einsum('iakc,kcnj->jianc', G4, A4[:, :, :, cols]).reshape(m, 4*d, d)
+    P = _direct_operand(G4, A4, cols).reshape(m, 4*d, d)
     x = w[None, None, :] - (e[None, :, None] - e[cols][:, None, None]) # [j,c,k]
     if kernel is not None:
         Kp = kernel(x, D, Dlow)
@@ -600,7 +654,7 @@ def _tip_bracket(Gb, Ab, cols, w, e, D, Dlow, omega0, Gamma0, tables=None,
         def hole_of(Qr, out):
             _hole_call(Qr, w, e, D, Dlow, omega0, Gamma0, out, tables)
     if not (np.iscomplexobj(Gb) or np.iscomplexobj(Ab)):
-        Q = np.einsum('kanc,ickj->ainjc', A4, G4[:, :, :, cols]).reshape(d, 4*m, d)
+        Q = _exchange_operand(A4, G4, cols).reshape(d, 4*m, d)
         hole = np.empty((n, d, 4*m))
         hole_of(np.ascontiguousarray(Q), hole)
         part = np.matmul(P, Kp).reshape(m, 2, d, 2, n).transpose(4, 1, 2, 3, 0)
@@ -609,7 +663,7 @@ def _tip_bracket(Gb, Ab, cols, w, e, D, Dlow, omega0, Gamma0, tables=None,
             + 1j*np.matmul(np.ascontiguousarray(P.imag), Kp)) # [j,(i,a,n),k]
     part = part.reshape(m, 2, d, 2, n).transpose(4, 1, 2, 3, 0)
     # exchange: sum_c A[a,c] K(w-(e_a-e_c)) G[c,b]; Q[a,(i,n,j),c]
-    Q = np.einsum('kanc,ickj->ainjc', A4, G4[:, :, :, cols]).reshape(d, 4*m, d)
+    Q = _exchange_operand(A4, G4, cols).reshape(d, 4*m, d)
     Qr = np.ascontiguousarray(np.concatenate([Q.real, Q.imag], axis=1))
     hole = np.empty((n, d, 8*m))
     hole_of(Qr, hole)
