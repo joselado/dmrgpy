@@ -248,7 +248,13 @@ be varied one at a time.
 - keep and the window. These change the physics, not the smoothing,
   and are compared at a fixed nz and b. At nz = 2 and b = 0.15 the comb
   was larger than their effect, so a convergence test in keep at small
-  nz b measures the comb.
+  nz b measures the comb. On a three-site cluster with a zero-bias
+  peak, nz = 8 and b = 0.15, keep = 1500 against keep = 3000 moved the
+  peak height by 2% and the rest of the curve by at most 5%. A window
+  cut at a fixed energy, with keep = 1500, did the same. The error is
+  not monotone in keep: keep = 2000 was closer at zero bias and further
+  at the edge of the bias range. So the check is made against a larger
+  keep over the bias range that is fitted.
 
 The thermal convolution of a fine bias grid is cheap: one broadening on
 a shared grid, about 2 s per twist and operator for 1000 biases.
