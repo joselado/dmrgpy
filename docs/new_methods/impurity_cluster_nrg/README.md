@@ -30,6 +30,20 @@ es, didv, info = nrgspectral.impurity_didv(es, start, Gamma, T, nz=8,
 # didv["end_up"], didv["mid_up"]: dI/dV of a tip on each orbital
 ```
 
+When the metal couples to the orbital under the tip, a different
+orbital for each spectrum, each spectrum is its own NRG run. With E and
+F given orbital by orbital (F = {key: {s: blocks}}) this is one loop:
+
+```python
+curves = {}
+for key in ["f_end", "c_end"]:
+    start = nrgspectral.fermion_impurity_shell(E, F, v={key: 1.0},
+                                               tips=[key], mu=mu)
+    _, A, info = nrgspectral.impurity_didv(es, start, Gamma, T, nz=8,
+                                           b=0.15, keep=1500)
+    curves[key] = A[key + "_up"]
+```
+
 - `v`: the orbital that hybridizes, an index or real weights, one per
   orbital (`dense_cluster_blocks`), or {key: weight} with F by orbital
   (`fermion_impurity_shell`).
@@ -196,6 +210,12 @@ their own Jordan-Wigner operators, so they share no code with the shell.
 - The coupling vector on blocks given orbital by orbital
   (`fermion_impurity_shell(v=, tips=)`) gives the poles of the dense
   route, where d is built in the Fock space, to 1.3e-12.
+- The STM pattern on a synthetic model. Half-filled Hubbard chains
+  (U = 1, t = 0.2), with the bath and the tip on the end site,
+  Gamma = 0.12, T = 0.002. The trimer has a doublet ground state and
+  shows a Kondo peak at zero bias, G(0)/G(0.05) = 4.1. The dimer is a
+  singlet and shows a gap up to its singlet-triplet step, with
+  G(0)/G(0.05) = 0.006 and no peak.
 - tD = 0. With no site added the poles are the Lehmann sum of the bare
   cluster, averaged over its ground multiplet, to 3e-14; with a window
   that keeps 15 of 64 states the poles are those between the kept states
@@ -205,6 +225,30 @@ their own Jordan-Wigner operators, so they share no code with the shell.
   of the short chain to 3e-15 at T = 0 and T = 0.1, with total = sum_rule
   to 1e-12. On a 16-site chain at keep 80 the weights add up to the sum
   rule to 1e-11.
+
+## 7a. Convergence of a dI/dV curve
+
+Three things set the accuracy of a curve at finite bias, and they have to
+be varied one at a time.
+
+- The comb. Each twist z gives poles on its own logarithmic mesh, and
+  the log-Gaussian of width b smooths them. With Lambda = 2 the comb
+  left in the average falls fast with nz times b: on a cluster with a
+  spin step at finite bias, measured against 16 twists, it was about 25%
+  at nz b = 0.24, 2% at 0.8 and 1% at 1.2. `impurity_didv` reports an
+  upper estimate of it in `info["comb"]`, about 3 times the measured one,
+  and warns above 5%.
+- The broadening. A larger b moves a step at finite bias down and widens
+  it, by roughly b times its bias in the 10 to 90% rise. b = 0.15 with
+  nz = 8 kept the steepest point of such a step within 3% of its value
+  at b = 0.03.
+- keep and the window. These change the physics, not the smoothing,
+  and are compared at a fixed nz and b. At nz = 2 and b = 0.15 the comb
+  was larger than their effect, so a convergence test in keep at small
+  nz b measures the comb.
+
+The thermal convolution of a fine bias grid is cheap: one broadening on
+a shared grid, about 2 s per twist and operator for 1000 biases.
 
 ## 8. Where the plan was wrong or incomplete
 
