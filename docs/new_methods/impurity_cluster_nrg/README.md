@@ -89,9 +89,26 @@ So convergence in keep cannot detect what the window removes, and the two
 have to be varied separately.
 
 A sector computed only up to some energy (Lanczos) declares its ceiling,
-the first energy it does not hold, and the window may not reach a
-ceiling; the electron numbers outside the stored ones declare their
-lowest energy, and the window may not reach that either. Both raise.
+the first energy it does not hold. The electron numbers outside the
+stored ones, Ne - dn - 1 and Ne + dn + 1 for a cluster stored from
+Ne - dn to Ne + dn, declare their lowest energy, the floor. A window
+that reaches a ceiling or a floor would miss states inside it, so it is
+cut just below them, with a `RuntimeWarning` that says whether to store
+more states or more electron numbers (dn). `info` keeps both distances,
+`ceiling_gap` and `floor_gap`. Without a floor the electron numbers
+outside E cannot be checked, so a caller that stores only some of them
+passes their floors.
+
+## 4a. The coupling vector
+
+The orbital that hybridizes is a keyword. `dense_cluster_blocks(v=)`
+takes an orbital index or a list of real weights, one per orbital, and
+builds d = sum_i v_i a_i in the Fock space. For a cluster diagonalized
+elsewhere, F can be given orbital by orbital, F = {key: {s: blocks}},
+and `fermion_impurity_shell(v={key: weight}, tips=[keys])` forms the
+blocks of d and the tip operators from them. The weights are in the real
+gauge of the cluster. tD multiplies d as it is, so with sum v^2 = 1
+Gamma is still the half width of a free level.
 
 ## 5. The real gauge
 
@@ -139,9 +156,13 @@ their own Jordan-Wigner operators, so they share no code with the shell.
   pi Gamma A(0) = 0.991, 0.9993 and 0.9999 at keep 150, 300 and 600.
 - Hubbard clusters of two and three orbitals (V3), with a pair hopping
   and a Hund exchange, so that the fermion signs of spin flips and of
-  pair moves are both tested. The hybridizing orbital is one orbital or
-  a combination, every orbital is a tip, mu = 0.12, T = 0 and T > 0:
-  1.3e-12 at most, and every orbital holds its weight 1 to 1e-12.
+  pair moves are both tested. The hybridizing orbital is the end orbital,
+  the middle one or a combination, every orbital is a tip, mu = 0.12,
+  T = 0 and T > 0: 1.3e-12 at most, and every orbital holds its weight 1
+  to 1e-12.
+- The coupling vector on blocks given orbital by orbital
+  (`fermion_impurity_shell(v=, tips=)`) gives the poles of the dense
+  route, where d is built in the Fock space, to 1.3e-12.
 - tD = 0. With no site added the poles are the Lehmann sum of the bare
   cluster, averaged over its ground multiplet, to 3e-14; with a window
   that keeps 15 of 64 states the poles are those between the kept states
@@ -168,7 +189,7 @@ changed when we ran it.
   then be missing inside it. With dn = 2 that floor can sit below the
   strong poles of the hybridizing orbital, so dn has to follow the
   window, and the window has to follow the poles. `fermion_impurity_shell`
-  raises when the window reaches the floor.
+  cuts the window below the floor and warns, naming dn.
 - The separation of scales is measured against the next hopping, not
   against omega_n (`ecut_next`). The first Wilson hoppings are larger than
   tD, so a ratio over omega_n looks safe exactly where it is not.

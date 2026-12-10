@@ -105,6 +105,8 @@ kondo_chain agree with its ED dynamical correlator; at J = 0 the spectrum
 is (U^2/2 + 3/8) times the density of states per spin of the first site.
 """
 
+import warnings
+
 import numpy as np
 
 from . import capabilities, wilsonchain
@@ -747,8 +749,9 @@ def broaden(es, omega, weight, b=0.6, omega0=None):
 
 # the window and the grid of the thermal convolution, in units of T
 THERMAL_WINDOW = 40.0 # -f' is below 4e-18 of its peak beyond 40 T
-THERMAL_POINTS = 16 # points per T
+THERMAL_POINTS = 64 # points per T
 THERMAL_FAR = 60.0 # |V| beyond this, in units of T: dI/dV = A_b(V)
+THERMAL_CHUNK = 1024 # grid points per call of broaden (memory: x npoles)
 
 
 def thermal_didv(es, omega, weight, T, b=0.6, omega0=None):
@@ -759,20 +762,31 @@ def thermal_didv(es, omega, weight, T, b=0.6, omega0=None):
     T > 0 has the right weight but not its shape (the module docstring),
     and the convolution averages over that window. For |V| above
     THERMAL_FAR*T, where A_b changes on the scale b|V|, the convolution is
-    left out (its correction is of order (T/V)^2)."""
+    left out (its correction is of order (T/V)^2). A_b is computed once,
+    on one grid of THERMAL_POINTS points per T shared by every bias
+    (offset by half a step, so w = 0 is never a point), and the
+    convolution of each bias is a sum over that grid."""
     es = np.asarray(es, dtype=float)
     if T <= 0.0:
         raise ValueError("thermal_didv needs T > 0")
     if omega0 is None:
         omega0 = T/4.0
     out = broaden(es, omega, weight, b=b, omega0=omega0)
-    m = int(THERMAL_WINDOW*THERMAL_POINTS)
-    x = (np.arange(-m, m) + 0.5)*(T/THERMAL_POINTS) # never w - V = 0
-    k = 1.0/(4.0*T*np.cosh(x/(2.0*T))**2)
-    dx = x[1] - x[0]
-    for i in np.where(np.abs(es) < THERMAL_FAR*T)[0]:
-        out[i] = np.sum(broaden(es[i] + x, omega, weight, b=b,
-                                omega0=omega0)*k)*dx
+    near = np.where(np.abs(es) < THERMAL_FAR*T)[0]
+    if not len(near):
+        return out
+    dx = T/THERMAL_POINTS
+    lo = np.floor((np.min(es[near]) - THERMAL_WINDOW*T)/dx)
+    hi = np.ceil((np.max(es[near]) + THERMAL_WINDOW*T)/dx)
+    g = (np.arange(lo, hi + 1) + 0.5)*dx
+    A = np.concatenate([broaden(g[j:j + THERMAL_CHUNK], omega, weight, b=b,
+                                omega0=omega0)
+                        for j in range(0, len(g), THERMAL_CHUNK)])
+    for i in near:
+        x = g - es[i]
+        m = np.abs(x) < THERMAL_WINDOW*T
+        k = 1.0/(4.0*T*np.cosh(x[m]/(2.0*T))**2)
+        out[i] = np.sum(A[m]*k)*dx
     return out
 
 
@@ -944,10 +958,39 @@ def dense_cluster_blocks(H, cup, cdn, v=None, tips=None, tol=1e-10):
     return E, F, ops
 
 
+def _combine_orbitals(F, v, tips, ops):
+    """F by orbital and the coupling vector v to the F of d = sum v a and
+    the tip operators (fermion_impurity_shell)."""
+    orb = {k: {s: _as_blocks(F[k][s]) for s in (1, -1)} for k in F}
+    missing = [k for k in v if k not in orb]
+    if missing:
+        raise ValueError("v names orbitals that F does not hold: %r"
+                         % (missing,))
+    w = {k: float(x) for k, x in v.items() if float(x) != 0.0}
+    if not w:
+        raise ValueError("the coupling vector v is zero")
+    Fd = {}
+    for s in (1, -1):
+        acc = {}
+        for k, x in w.items():
+            for key, M in orb[k][s].items():
+                acc[key] = acc[key] + x*M if key in acc else x*M
+        Fd[s] = acc
+    ops = {} if ops is None else dict(ops)
+    if tips is None:
+        ops.setdefault("d_up", (1, Fd[1], sum(x*x for x in w.values())))
+    else:
+        for k in tips:
+            if k not in orb:
+                raise ValueError("tip %r is not an orbital of F" % (k,))
+            ops["%s_up" % (k,)] = (1, orb[k][1], 1.0)
+    return Fd, ops
+
+
 @capabilities.experimental("stm.nrg_cluster")
 def fermion_impurity_shell(E, F, ops=None, mu=0.0, window=None, qref=0,
                            ceiling=None, floor=None, omega=1.0, snap=SNAP,
-                           flip=True, info=None):
+                           flip=True, info=None, v=None, tips=None):
     """The StartShell of a fermionic cluster alone, the impurity of the
     NRG; iterate then adds the Wilson site 0 with the hopping tD of
     d_s = the hybridizing orbital (impurity_poles).
@@ -962,15 +1005,27 @@ def fermion_impurity_shell(E, F, ops=None, mu=0.0, window=None, qref=0,
     multiple of the identity, which drops the sum rule). None: {"d_up":
     (1, F[1], 1.0)}.
 
+    v, the coupling vector, for F given by orbital: F = {key: {s:
+    blocks}}, one entry per orbital of the cluster, and v = {key:
+    weight}; the orbital that hybridizes is then d = sum_key v[key] a_key
+    (real weights in the real gauge of the cluster; tD multiplies d as it
+    is, so sum v^2 = 1 keeps Gamma the half width of a free level). tips
+    (with v) is a list of keys of F whose spectra are computed, as
+    "<key>_up"; with tips None, ops gets "d_up".
+
     mu: the energies are K = E - mu Ne, the grand-canonical ones of a
     metal with its Fermi level at mu. window: keep the states with
     K <= K0 + window (K0 the lowest K), the cut moved up past levels
     within snap of it, so that a multiplet is kept whole; None keeps
-    every state below the lowest ceiling. ceiling: {(Ne, 2Sz): the first
-    energy E that the sector does not hold, inf when complete} (default
-    every sector complete); the window may not reach a ceiling. floor:
-    {Ne: lowest energy E} of the electron numbers that E does not hold;
-    the window may not reach one either. qref: even, the labels of the
+    every state below the lowest ceiling and floor. ceiling: {(Ne, 2Sz):
+    the first energy E that the sector does not hold, inf when complete}
+    (default every sector complete). floor: {Ne: lowest energy E} of the
+    electron numbers that E does not hold (Ne - dn - 1 and Ne + dn + 1 of
+    a file that stores Ne - dn to Ne + dn); without it the electron
+    numbers outside E cannot be checked. A window that reaches a ceiling
+    or a floor would miss states: it is cut below them, with a
+    RuntimeWarning that names what to store. A floor below the ground
+    state of E raises. qref: even, the labels of the
     shell are (Ne - qref, 2Sz), so that (-1)^Q is the fermion parity.
     flip (default True, a cluster with no field) sets the energies of
     (Ne, 2Sz) and (Ne, -2Sz) to their mean and lets the iteration do the
@@ -995,9 +1050,14 @@ def fermion_impurity_shell(E, F, ops=None, mu=0.0, window=None, qref=0,
     E = {lab: e for lab, e in E.items() if len(e)}
     if not E:
         raise ValueError("fermion_impurity_shell needs at least one state")
-    F = {s: _as_blocks(F[s]) for s in (1, -1)}
-    if ops is None:
-        ops = {"d_up": (1, F[1], 1.0)}
+    if v is None:
+        if tips is not None:
+            raise ValueError("tips needs F by orbital and a coupling vector v")
+        F = {s: _as_blocks(F[s]) for s in (1, -1)}
+        if ops is None:
+            ops = {"d_up": (1, F[1], 1.0)}
+    else:
+        F, ops = _combine_orbitals(F, v, tips, ops)
     ceiling = {} if ceiling is None else {
         (int(k[0]), int(k[1])): float(c) for k, c in ceiling.items()}
     floor = {} if floor is None else {int(k): float(x)
@@ -1036,15 +1096,21 @@ def fermion_impurity_shell(E, F, ops=None, mu=0.0, window=None, qref=0,
         while len(above) and above[0] - cut <= snap:
             cut = above[0]
             above = above[1:]
-        if cut + snap >= roof:
-            raise ValueError("the window (K up to %.6g above the ground "
-                             "state) reaches a ceiling of a sector, %.6g "
-                             "above it: a state of that sector inside the "
-                             "window is missing" % (cut - K0, roof - K0))
-    if np.isfinite(low) and cut + snap >= low:
-        raise ValueError("the window reaches the lowest state of an electron "
-                         "number outside E, %.6g above the ground state"
-                         % (low - K0))
+        top = min(roof, low)
+        if cut + snap >= top:
+            if roof <= low:
+                why = ("a sector holds no states from %.6g above the ground "
+                       "state on: store more states" % (roof - K0))
+            else:
+                why = ("an electron number outside E has a state %.6g above "
+                       "the ground state: store more electron numbers (dn)"
+                       % (low - K0))
+            asked = cut - K0
+            cut = top - 2*snap
+            warnings.warn("fermion_impurity_shell: the window %.6g reaches "
+                          "past the states E holds (%s); it is cut at %.6g"
+                          % (asked, why, cut - K0), RuntimeWarning,
+                          stacklevel=2)
     nk = {lab: int(np.sum(k <= cut + snap)) for lab, k in K.items()}
     nk = {lab: n for lab, n in nk.items() if n > 0}
 
@@ -1084,6 +1150,7 @@ def fermion_impurity_shell(E, F, ops=None, mu=0.0, window=None, qref=0,
         anti = None
     out = {} if info is None else dict(info)
     out.update(B=0.0 if flip else None, mu=float(mu), window=window,
+               ceiling_gap=float(roof - K0), floor_gap=float(low - K0),
                K0=K0, cut=float(cut), ground=lab_of(ground), qref=qref,
                nstates=int(sum(nk.values())),
                nstates_all=int(sum(len(e) for e in E.values())))

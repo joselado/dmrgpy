@@ -3414,3 +3414,15 @@ starts from another state and moves by its solver noise.
   to 1.1e-4 depending on the gauge of b; at eps=1e-8 it is 1.7e-6 (5.9e-7
   before on the seeds that worked). Other swept exact sums move at
   rounding.
+
+## The 2026-12-10 thermal convolution of `nrgspectral.thermal_didv`
+
+`thermal_didv` now broadens the poles once, on one grid of 64 points per T
+shared by every bias, and sums the Fermi kernel of each bias over that
+grid. Before, it broadened the poles again for every bias on a grid of 16
+points per T around it. The result is the same integral with a finer
+step. On the poles of a cluster impurity it moves dI/dV by 2e-8 to 1e-7 of
+the maximum, for b from 0.6 to 0.05. `stm_spectrum` of a Kondo spin at
+T > 0 (JK = 0.2, b = 0.4) moves by 3e-6 at T = 3.5e-4 and 9e-5 at
+T = 3.5e-3, relative. A bias grid of 0.1 meV over 100 meV at 4.5 K went
+from 71 s to 1.7 s per twist and operator.

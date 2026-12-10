@@ -193,7 +193,8 @@ def test_anderson_level_against_dense_ed(T):
 
 @pytest.mark.parametrize("name,v,T", [
     ("dimer", [0.0, 1.0], 0.0), ("dimer", [0.6, 0.8], 0.03),
-    ("trimer", [0.0, 0.0, 1.0], 0.0), ("trimer", [0.0, 0.6, 0.8], 0.02)])
+    ("trimer", [0.0, 0.0, 1.0], 0.0), ("trimer", [0.0, 1.0, 0.0], 0.0),
+    ("trimer", [0.0, 0.6, 0.8], 0.02)])
 def test_cluster_against_dense_ed(name, v, T):
     """V3: a Hubbard cluster with a pair hopping and a Hund exchange,
     hybridizing through one orbital or a combination, with a tip on each
@@ -322,12 +323,55 @@ def test_validation():
     # a sector stored up to an energy: the window may not reach it
     E2 = {k: v for k, v in E.items()}
     ceiling = {(1, 1): 0.05, (1, -1): 0.05}
-    with pytest.raises(ValueError, match="ceiling"):
-        nrgspectral.fermion_impurity_shell(E2, F, ceiling=ceiling, window=1.0)
-    sh = nrgspectral.fermion_impurity_shell(E2, F, ceiling=ceiling)
+    with pytest.warns(RuntimeWarning, match="store more states"):
+        sh = nrgspectral.fermion_impurity_shell(E2, F, ceiling=ceiling,
+                                                window=1.0)
     assert sh.info["nstates"] == 3 # the doublon at 0.1 is above the ceiling
+    sh = nrgspectral.fermion_impurity_shell(E2, F, ceiling=ceiling)
+    assert sh.info["nstates"] == 3
     with pytest.raises(ValueError, match="outside E"):
         nrgspectral.fermion_impurity_shell(E, F, floor={3: -1.0}, mu=0.0)
+    # an electron number that E does not hold, 0.5 above the ground state:
+    # a window past it is cut below it, and says so
+    with pytest.warns(RuntimeWarning, match="dn"):
+        sh = nrgspectral.fermion_impurity_shell(E, F, floor={3: 0.3},
+                                                window=1.0)
+    assert sh.info["nstates"] == 4
+    assert sh.info["floor_gap"] == pytest.approx(0.5)
+    sh = nrgspectral.fermion_impurity_shell(E, F, floor={3: 0.3}, window=0.25)
+    assert sh.info["nstates"] == 3
     sh = nrgspectral.fermion_impurity_shell(E, F, window=0.0)
     assert sh.info["nstates"] == 2 # the doublet, both members
     assert sh.info["ground"] == (1, 1) or sh.info["ground"] == (1, -1)
+
+
+@pytest.mark.parametrize("v,T", [({0: 1.0}, 0.0), ({1: 0.6, 2: 0.8}, 0.02)])
+def test_coupling_vector_on_blocks_by_orbital(v, T):
+    """The coupling vector as a keyword: F given orbital by orbital and
+    combined by fermion_impurity_shell(v=) gives the poles of the dense
+    route, where the combination is built in the Fock space."""
+    model = CLUSTERS["trimer"]
+    c = modes(6)
+    H = cluster_h(c[0::2], c[1::2], **model)
+    Forb = {}
+    for i in range(3):
+        E, Fi, _ = nrgspectral.dense_cluster_blocks(H, c[0::2], c[1::2], v=i)
+        Forb["o%d" % i] = Fi
+    w = [v.get(i, 0.0) for i in range(3)]
+    Ed, Fd, opsd = nrgspectral.dense_cluster_blocks(
+        H, c[0::2], c[1::2], v=w, tips={"o0": 0, "o2": 2})
+    eps, t = wilsonchain.wilson_chain(4, Lambda=2.0, band=(-1.0, 1.0), z=0.2)
+    mu = 0.12
+    a = nrgspectral.fermion_impurity_shell(
+        E, Forb, mu=mu, v={"o%d" % i: x for i, x in v.items()},
+        tips=["o0", "o2"])
+    b = nrgspectral.fermion_impurity_shell(Ed, Fd, opsd, mu=mu)
+    ra, rb = [nrgspectral.impurity_poles(st, 0.05, n=4, D=1.0, keep=40, T=T,
+                                         wilson=(eps, t),
+                                         bins_per_decade=None)
+              for st in (a, b)]
+    for key in ("o0_up", "o2_up"):
+        assert np.max(np.abs(resolvent(*ra.by_operator[key])
+                             - resolvent(*rb.by_operator[key]))) < 1e-10
+    with pytest.raises(ValueError, match="does not hold"):
+        nrgspectral.fermion_impurity_shell(E, Forb, v={"o7": 1.0})
