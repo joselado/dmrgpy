@@ -797,8 +797,23 @@ class Chain
         // constraint, and is built directly at the ramp's starting bond
         // dimension rather than at the full maxm_ only to be truncated
         // on the first sweep.
+        //
+        // A fresh start in a conserved sector is the exception: it runs at
+        // the full maxm_ from the first sweep, as excited_states() always
+        // did. No local solve leaves a charge that H conserves and the
+        // sector does not fix (the S^z of a Hubbard chain at fixed Nf, the
+        // S^z split of two uncoupled halves, the charge of an impurity
+        // site), and ITensor's noise term is built from H, so it keeps
+        // them too. The start of sector_mps() holds every value of such a
+        // charge, and the first sweeps at the ramp's low bond dimension
+        // decide which one survives from environments that represent
+        // each value badly. Measured on the uncoupled surrogate dimer of
+        // test_ysr_parity.py at 2Sz=0 (maxm=64): with the ramp the solve
+        // stopped in a wrong S^z split, 3.4e-3 or 0.235 above ED with no
+        // warning, in 5 of 8 starts; at full maxm_ in 0 of 18.
         int floor_dim = 0;
         if (have_wf0_) floor_dim = maxLinkDim(wf0_);
+        else if (has_sector_) floor_dim = maxm_;
         auto sweeps = make_sweeps_ramped(nsweeps_,maxm_,floor_dim);
         bool fresh = !have_wf0_;
         if (!have_wf0_)
@@ -6887,19 +6902,136 @@ class Chain
         return plan;
         }
 
-    // `k` in-sector product states: the same multiset of local basis
-    // states as sector_state_plan()'s, shuffled among the sites that can
-    // host them. Permuting within one site-type code keeps every state
-    // legal on the site it lands on, and any permutation is charge-neutral
-    // by construction, so all of these live in the requested sector.
+    // `k` in-sector product states: half of them permutations of the one
+    // plan of sector_state_plan() (sector_permuted_arrangements, the plan
+    // first), and half drawn from all product states of the sector
+    // (sector_uniform_arrangements), as pyitensor/sector.py's
+    // sector_state_arrangements. The drawn half reaches every charge that
+    // H may conserve and the sector does not fix: at even Nf on native
+    // spinful sites the plan has only empty and doubly occupied sites, so
+    // no permutation had a singly occupied site, every summand had
+    // 2Sz=0, and a Hubbard chain in a field at n=4, Nf=4 stayed 0.02 to
+    // 0.75 above sector ED with no warning. The start alone is not
+    // enough: gs_energy() also runs a fresh sector solve at full maxm_
+    // from the first sweep (see the comment there).
     std::vector<std::vector<int>>
     sector_state_arrangements(int k) const
+        {
+        std::mt19937 rng(sector_seed_base_ + unsigned(sector_draws_++));
+        int h = std::max(1,k/2);
+        auto out = sector_permuted_arrangements(h,rng);
+        if (k>h)
+            {
+            auto uni = sector_uniform_arrangements(k-h,rng);
+            out.insert(out.end(),uni.begin(),uni.end());
+            }
+        return out;
+        }
+
+    // `k` product states of the sector, stratified by the charges the
+    // sites carry and the sector does not fix (the S^z of a Hubbard chain
+    // at fixed Nf): each draw picks one reachable value of those charges
+    // uniformly, then a product state uniformly among those of the sector
+    // with that value. Each draw walks the sites from the left and takes
+    // the state of a site with probability proportional to the number of
+    // ways the remaining sites can complete the target (pyitensor/
+    // sector.py's _completion_weights). Drawn uniformly over the product
+    // states alone, an extreme value is rare: 2Sz=-5 at n=6, Nf=5 is 6 of
+    // the 792 product states, and the solve stopped at 2Sz=-3, 3.3e-4
+    // above the ground state, in 4 of 6 starts.
+    std::vector<std::vector<int>>
+    sector_uniform_arrangements(int k, std::mt19937& rng) const
+        {
+        int N = sites_.length();
+        std::vector<std::string> names;
+        std::vector<int> target;
+        for (auto const& sq : sector_) { names.push_back(sq.first); target.push_back(sq.second); }
+        std::set<std::string> all;
+        for (auto c : site_types_) for (auto const& nm : site_qn_names(c)) all.insert(nm);
+        for (auto const& nm : all)
+            if (std::find(names.begin(),names.end(),nm)==names.end()) names.push_back(nm);
+        int nq = int(names.size());
+        auto full = SpinX(site_types_,all);
+        std::vector<std::vector<std::vector<int>>> charges(N+1);
+        for (int i=1;i<=N;i++)
+            for (int st=1;st<=int(dim(full(i)));++st)
+                {
+                auto q = qn(full(i)(st));
+                std::vector<int> c;
+                for (auto const& nm : names) c.push_back(q.val(nm));
+                charges[i].push_back(c);
+                }
+        auto add = [nq](std::vector<int> const& a, std::vector<int> const& b)
+            {
+            std::vector<int> c(nq);
+            for (int q=0;q<nq;q++) c[q] = a[q]+b[q];
+            return c;
+            };
+        std::vector<std::set<std::vector<int>>> left(N+2);
+        left[1].insert(std::vector<int>(nq,0));
+        for (int i=1;i<=N;i++)
+            for (auto const& p : left[i])
+                for (auto const& c : charges[i]) left[i+1].insert(add(p,c));
+        std::vector<std::vector<int>> targets; // full tuples in the sector
+        for (auto const& t : left[N+1])
+            if (std::equal(target.begin(),target.end(),t.begin())) targets.push_back(t);
+        std::map<std::vector<int>,std::vector<std::map<std::vector<int>,double>>> cache;
+        auto weights = [&](std::vector<int> const& t) -> std::vector<std::map<std::vector<int>,double>> const&
+            {
+            auto it = cache.find(t);
+            if (it!=cache.end()) return it->second;
+            std::vector<std::map<std::vector<int>,double>> w(N+2);
+            w[N+1][t] = 1.0;
+            for (int i=N;i>=1;--i)
+                {
+                double top = 0.0;
+                for (auto const& p : left[i])
+                    {
+                    double s = 0.0;
+                    for (auto const& c : charges[i])
+                        {
+                        auto jt = w[i+1].find(add(p,c));
+                        if (jt!=w[i+1].end()) s += jt->second;
+                        }
+                    if (s>0.0) { w[i][p] = s; top = std::max(top,s); }
+                    }
+                for (auto& kv : w[i]) kv.second /= top; // only ratios are used
+                }
+            return cache.emplace(t,std::move(w)).first->second;
+            };
+        std::vector<std::vector<int>> out;
+        if (targets.empty()) return out;
+        for (int r=0;r<k;r++)
+            {
+            auto const& t = targets.at(std::uniform_int_distribution<size_t>(0,targets.size()-1)(rng));
+            auto const& w = weights(t);
+            std::vector<int> p(nq,0), plan(N,1);
+            for (int i=1;i<=N;i++)
+                {
+                std::vector<double> ws;
+                for (auto const& c : charges[i])
+                    {
+                    auto it = w[i+1].find(add(p,c));
+                    ws.push_back(it==w[i+1].end() ? 0.0 : it->second);
+                    }
+                std::discrete_distribution<int> pick(ws.begin(),ws.end());
+                int st = pick(rng);
+                plan[i-1] = st+1;
+                p = add(p,charges[i].at(st));
+                }
+            out.push_back(plan);
+            }
+        return out;
+        }
+
+    // `k` permutations of sector_state_plan()'s plan, the plan first.
+    std::vector<std::vector<int>>
+    sector_permuted_arrangements(int k, std::mt19937& rng) const
         {
         auto base = sector_state_plan();
         int N = int(base.size());
         std::map<int,std::vector<int>> positions; // type code -> site positions
         for (int i=0;i<N;i++) positions[site_types_.at(i)].push_back(i);
-        std::mt19937 rng(sector_seed_base_ + unsigned(sector_draws_++));
         std::vector<std::vector<int>> out;
         out.push_back(base); // the deterministic plan is always one of them
         for (int r=1;r<k;r++)
@@ -6978,7 +7110,11 @@ class Chain
     MPS
     sector_mps(int m) const
         {
-        int k = std::max(1,std::min(m,16));
+        // more product states than the bond dimension, distinct only, and
+        // the truncating sum mixes them, as pyitensor/sector.py's sector_mps
+        // does; capped at 48 product states here, which keeps the sum cheap
+        // at a large maxm
+        int k = std::min(4*std::max(1,m)+8,48);
         // random coefficients, as pyitensor/sector.py's sector_mps has: an
         // equal-weight sum of product states can be an exact eigenstate of
         // a symmetric H, which a sweep never leaves. With the draws varied
@@ -6990,8 +7126,10 @@ class Chain
         auto plans = sector_state_arrangements(k);
         std::vector<MPS> parts;
         parts.reserve(plans.size());
+        std::set<std::vector<int>> seen;
         for (auto const& plan : plans)
             {
+            if (!seen.insert(plan).second) continue;
             auto psi = sector_product_mps(plan);
             psi.ref(1) *= normal(crng);
             parts.push_back(psi);

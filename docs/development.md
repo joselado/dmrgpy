@@ -3180,7 +3180,7 @@ the flat `make_sweeps()`: the first `floor(nsweeps*bond_ramp_fraction)`
 sweeps interpolate the bond dimension geometrically from
 `bond_ramp_start` up to `maxm`, the rest run at `maxm`, and the noise
 term decays by `bond_ramp_noise_decay` per ramping sweep and is off
-afterwards. Three things about it are load-bearing:
+afterwards. Four things about it are load-bearing:
 
 - **It is plumbed as its own session setter** (`Chain::set_bond_ramp`,
   bound in both `bindings.cc`), not as extra `set_sweep_params`
@@ -3201,6 +3201,15 @@ afterwards. Three things about it are load-bearing:
   reconvergence retry, which also disables the ramp outright) cannot
   throw that state away. A fresh start instead builds its random MPS
   directly at the ramp's first bond dimension.
+- **A fresh v3 start in a conserved sector skips the ramp** (since
+  2026-12-10): `gs_energy()` sets the floor to `maxm` there, so the start
+  and every sweep run at `maxm`, as `excited_states()` does. No local
+  solve leaves a charge H conserves and the sector does not fix, and the
+  first sweeps at the ramp's low bond dimension chose its value from
+  environments that represent each value badly: the uncoupled surrogate
+  dimer of `test_ysr_parity.py` stopped in a wrong S^z split in 5 of 8
+  draws, silently. It costs 1.45 to 1.5 times more on a 20-site Hubbard
+  chain at `maxm=128` (`.claude/rules/cpp-backend.md`).
 
 The ramp's shape is deliberately a *fraction of the schedule* rather than
 "double until you reach `maxm`". The latter was implemented first and
@@ -3314,7 +3323,14 @@ Notable, deliberate implementation details (not bugs to "fix"):
     start spans the charges the sector leaves free. The shuffle alone
     kept every summand at one value of them, and a solve where H conserves
     such a charge could not leave it (-1.42009 for -2.22009 on the 3-site
-    native Hubbard chain at $N_f=3$ in a field, one draw in three). The old `default_mps()`
+    native Hubbard chain at $N_f=3$ in a field, one draw in three). At
+    even $N_f$ on native spinful sites the plan has no singly occupied
+    site, so the redraw changed nothing and every summand had 2Sz=0
+    (0.02 to 0.75 above sector ED). Since 2026-12-10 half of the product
+    states are drawn from the sector instead, stratified by the charges
+    the sites carry and the sector does not fix
+    (`sector_uniform_arrangements`), as on `"python"`, and a fresh
+    sector solve runs without the ramp (above). The old `default_mps()`
     comment about DMRG being "stuck at the product energy no matter how
     large a noise term" is about the *all-first-basis-state* start it was
     measured with — that state is the unique state of its own sector, so

@@ -128,3 +128,20 @@ first. The file loads when `manybodychain.py`, `groundstate.py`, `mode.py`,
   (the lowest of the reachable Sz with a fixed Sz); the penalty route of
   `gap.sector_gap` stops at `PENALTY_SCALE_LIMIT` (4) times the energy
   scale of H with a `RuntimeError` (`test_audit_2026_12_06_misc.py`).
+- **The start of a sector solve reaches every charge H conserves and the
+  sector does not fix** (the S^z of a Hubbard chain at fixed Nf, the S^z
+  split of two uncoupled halves, the charge of an impurity site). No
+  local solve leaves such a charge, so a value the start lacks is never
+  found. On `"python"` and on v3 half of the product states of the start
+  permute one plan and half are drawn from the sector
+  (`pyitensor/sector.py`, `Chain::sector_state_arrangements`). On v3 a
+  fresh sector solve in `gs_energy` also runs at the full `maxm` from its
+  first sweep: under the bond-dimension ramp the uncoupled surrogate
+  dimer of `test_ysr_parity.py` stopped in a wrong S^z split, 3.4e-3 or
+  0.235 above ED with no warning, in 5 of 8 starts. The permutations
+  alone left a native Hubbard chain at even Nf in a field 0.02 to 0.75
+  above sector ED, silently. A slow case stays open and warns: at n=6,
+  Nf=5, U=2, B=1, 2Sz=-5 and 2Sz=-3 are 3.3e-4 apart, and draws more
+  than 2e-5 off say the solve did not converge
+  (`test_sector_start.py`). The rest is in `cpp-backend.md` and
+  `pyitensor.md`.

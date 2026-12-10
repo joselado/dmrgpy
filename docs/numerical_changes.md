@@ -3414,3 +3414,27 @@ starts from another state and moves by its solver noise.
   to 1.1e-4 depending on the gauge of b; at eps=1e-8 it is 1.7e-6 (5.9e-7
   before on the seeds that worked). Other swept exact sums move at
   rounding.
+
+## The 2026-12-10 start of a v3 sector solve
+
+A fresh ground-state solve in a conserved sector on `itensor_version=3`
+starts from another state and runs another schedule, so every v3 sector
+number moves by its solver noise, and some move by much more. Half of the
+product states of the start are now drawn from all product states of the
+sector, as on `"python"`, and there are up to 48 of them where there were
+16. The solve runs at the full `maxm` from its first sweep, without the
+bond-dimension ramp, as excited states always did.
+
+- A native Hubbard chain at even Nf in a field: at n=4, Nf=4, B=0.5 and
+  U=1, 2, 4 the v3 ground state was 0.021, 0.211 and 0.460 above sector
+  ED, at 2Sz=0, with no warning; at U=3, B=0.7 it was -2.3474265216 for
+  -3.1005432961. It is now at ED (U=2, 3, 4: within 4e-15 in 18 of 18
+  draws each; U=1: at 2Sz=-2 and within 1e-8 at 30 sweeps, up to 1.4e-6
+  off and warned at 12). `get_charge_gap` there gave 1.6293925329 for
+  2.3825093073 and now gives the ED gap.
+- At n=6, Nf=5, U=2, B=1 every draw sat 3.3e-4 above ED at 2Sz=-3 with no
+  warning. Now most draws converge to 2Sz=-5, and 8 of 26 were still more
+  than 2e-5 off after 20 sweeps, each with a convergence warning.
+- A fresh v3 sector solve costs more: 39 to 41 s against 27 s for a
+  Hubbard chain of 20 sites at Nf=20, `maxm=128`, `nsweeps=12`, on one
+  core. A warm start and every solve outside a sector keep the ramp.
