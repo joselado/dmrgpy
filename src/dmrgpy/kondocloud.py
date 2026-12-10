@@ -23,8 +23,18 @@ Sigma(0) = 1, and in a total-spin singlet <S_tot^2> = 0 gives
 Sigma(L-1) = 0 exactly. That is why the paper uses an even L at half
 filling: with L odd the ground state is a doublet and the sum rule fails.
 In a field the paper uses the connected zz form,
-(<Sz_d Sz_i> - <Sz_d><Sz_i>)/(<Sz_d Sz_d> - <Sz_d>^2), which has no sum
-rule.
+(<Sz_d Sz_i> - <Sz_d><Sz_i>)/(<Sz_d Sz_d> - <Sz_d>^2). It has a sum rule
+too: in an eigenstate of the total Sz, sum_{i>=1} of the connected
+correlation is <Sz_d Sz_tot> - <Sz_d><Sz_tot> - mu = -mu, so Sigma(L-1) = 0
+in a field as well. A doublet at zero field solved as a superposition of
+its two members is not such an eigenstate, and there the sum is not
+checked.
+
+An impurity of several sites (kondo_chain with S > 1/2, the spin chain of
+spin_chain_on_metal) is measured as the sum of their spins, S_d = sum_a
+S_a over fc.impurity, against a lead without any of them. One site alone
+would miss its correlation with the other impurity sites, which is part
+of the sum rule.
 
 The screening length is the paper's eq. 5, the first distance at which a
 fraction a of the moment is screened,
@@ -129,10 +139,36 @@ def screening_length(sigma, a=0.9):
 
 
 def _dot(self, i, j):
-    """S_i.S_j with real coefficients, Sz Sz + (S+ S- + S- S+)/2"""
+    """S_i.S_j with real coefficients, Sz Sz + (S+ S- + S- S+)/2; i and j
+    are sites or lists of sites, whose spins are summed"""
     sp = lambda k: self.Cdagup[k]*self.Cdn[k]
     sm = lambda k: self.Cdagdn[k]*self.Cup[k]
-    return self.Sz[i]*self.Sz[j] + 0.5*(sp(i)*sm(j) + sm(i)*sp(j))
+    out = None
+    for a in np.atleast_1d(i):
+        for b in np.atleast_1d(j):
+            a, b = int(a), int(b)
+            t = self.Sz[a]*self.Sz[b] + 0.5*(sp(a)*sm(b) + sm(a)*sp(b))
+            out = t if out is None else out + t
+    return out
+
+
+def _summed(ops, sites):
+    """ops[a] summed over the sites"""
+    out = ops[sites[0]]
+    for a in sites[1:]:
+        out = out + ops[a]
+    return out
+
+
+def _sz_total_variance(self, mode):
+    """<Sz_tot^2> - <Sz_tot>^2 of the state, zero in an eigenstate of the
+    total Sz"""
+    sz = _summed(self.Sz, list(range(len(self.Sz))))
+    if self.get_mode(mode=mode) == "ED":
+        return (np.real(self.vev(sz*sz, mode=mode))
+                - np.real(self.vev(sz, mode=mode))**2)
+    from . import vev as _vev
+    return np.real(_vev.energy_variance(self, sz))
 
 
 def kondo_cloud(self, imp=None, lead=None, a=0.9, connected=False,
@@ -141,39 +177,53 @@ def kondo_cloud(self, imp=None, lead=None, a=0.9, connected=False,
     correlation Sigma(x) and the screening length xi_a, see the module
     docstring.
 
-    imp is the impurity orbital and lead the lead orbitals ordered by
-    distance; both default to the layout anderson_lead stores. On a chain
-    in a Gaussian basis (set_gaussian_basis), lead lists original
-    orbitals, measured through the rotation, and imp must be a fixed
-    orbital, so the numbers are those of the site basis. a is a
+    imp is the impurity orbital, or a list of them whose spins are summed,
+    and lead the lead orbitals ordered by distance. Both default to the
+    layout the chain stores: imp to every site of fc.impurity (to its
+    first one when fc.channels has several, one per level, as the
+    two-level anderson_chain), and lead to fc.channels[0] (else every
+    other orbital) without the impurity sites.
+    On a chain in a Gaussian basis (set_gaussian_basis), lead lists
+    original orbitals, measured through the rotation, and imp must be
+    fixed orbitals, so the numbers are those of the site basis. a is a
     number or a list of numbers. connected=True takes the zz connected form
-    the paper uses in a field. Without it, a warning says when
-    |Sigma(L-1)| > sum_rule_tol, since then the state is not a singlet.
+    the paper uses in a field. A warning says when |Sigma(L-1)| >
+    sum_rule_tol: without connected, since then the state is not a
+    singlet or the lead and the impurity miss part of the chain; with it,
+    when the state is an eigenstate of the total Sz (its spread
+    sqrt(<dSz_tot^2>/mu) is below sum_rule_tol), since then the lead and
+    the impurity miss part of the chain.
     Returns a dict with
       x      distances 0..len(lead)
       SdSi   <S_d.S_i> over the lead (connected zz form if connected)
       SdSd   <S_d.S_d> (or <Sz_d^2> - <Sz_d>^2)
       Sigma  Sigma(x), Sigma[0] = 1
       xi     xi_a (one number, or a dict a -> xi_a)
-      sum_rule  Sigma(len(lead)), zero in a singlet when not connected
-      mu     <Sz_d^2> - <Sz_d>^2, the moment of the dot
-      nd     <n_d>"""
+      sum_rule  Sigma(len(lead)), zero in a singlet, and with connected
+             in an eigenstate of the total Sz
+      mu     <Sz_d^2> - <Sz_d>^2, the moment of the impurity
+      nd     <n_d>, summed over the impurity sites"""
+    ch = getattr(self, "channels", None)
     if imp is None:
-        imp = getattr(self, "impurity", [0])[0]
+        imps = [int(i) for i in getattr(self, "impurity", [0])]
+        if ch is not None and len(ch) > 1:
+            imps = imps[:1] # one level per channel: the level of channel 0
+    else:
+        imps = [int(i) for i in np.atleast_1d(imp)]
     if lead is None:
-        ch = getattr(self, "channels", None)
-        lead = ch[0] if ch is not None else [i for i in range(len(self.Sz))
-                                             if i != imp]
+        lead = ch[0] if ch is not None else range(len(self.Sz))
+        lead = [i for i in lead if i not in imps]
     lead = list(lead)
     vev = lambda op: np.real(self.vev(op, mode=mode))
-    szd = vev(self.Sz[imp])
-    sz2 = vev(self.Sz[imp]*self.Sz[imp])
+    Szd = _summed(self.Sz, imps)
+    szd = vev(Szd)
+    sz2 = vev(Szd*Szd)
     mu = sz2 - szd**2
     # On a chain in a Gaussian basis the lead orbitals are the original
     # ones, measured through the rotation; the impurity is fixed. A rotated
     # S_i is a sum over all pairs of rotated modes, so one vev each.
     from .kondoscreening import original_orbitals
-    rotate = original_orbitals(self, [imp], "get_kondo_cloud")
+    rotate = original_orbitals(self, imps, "get_kondo_cloud")
     # One sweep on "python" when every term sits on one or two sites (the
     # native chain, and the connected form on both), else one vev each.
     from . import correlator
@@ -182,27 +232,27 @@ def kondo_cloud(self, imp=None, lead=None, a=0.9, connected=False,
         if connected:
             norm = mu
             szs = [rotate(self.Sz[i]) for i in lead]
-            corr = np.array([vev(self.Sz[imp]*sz) - szd*vev(sz)
+            corr = np.array([vev(Szd*sz) - szd*vev(sz)
                              for sz in szs])
         else:
-            norm = vev(_dot(self, imp, imp))
-            corr = np.array([vev(rotate(_dot(self, imp, i))) for i in lead])
+            norm = vev(_dot(self, imps, imps))
+            corr = np.array([vev(rotate(_dot(self, imps, i))) for i in lead])
     elif connected:
         norm = mu
-        both = correlator.sweep_vevs(self, [self.Sz[imp]*self.Sz[i]
+        both = correlator.sweep_vevs(self, [Szd*self.Sz[i]
                 for i in lead] + [self.Sz[i] for i in lead], mode=mode)
         if both is None:
-            corr = np.array([vev(self.Sz[imp]*self.Sz[i]) - szd*vev(self.Sz[i])
+            corr = np.array([vev(Szd*self.Sz[i]) - szd*vev(self.Sz[i])
                              for i in lead])
         else:
             both = np.real(both)
             corr = both[:m] - szd*both[m:]
     else:
-        dots = correlator.sweep_vevs(self, [_dot(self, imp, i)
-                for i in [imp] + lead], mode=mode)
+        dots = correlator.sweep_vevs(self, [_dot(self, imps, imps)]
+                + [_dot(self, imps, i) for i in lead], mode=mode)
         if dots is None:
-            norm = vev(_dot(self, imp, imp))
-            corr = np.array([vev(_dot(self, imp, i)) for i in lead])
+            norm = vev(_dot(self, imps, imps))
+            corr = np.array([vev(_dot(self, imps, i)) for i in lead])
         else:
             dots = np.real(dots)
             norm, corr = dots[0], dots[1:]
@@ -215,11 +265,19 @@ def kondo_cloud(self, imp=None, lead=None, a=0.9, connected=False,
     else:
         xi = {ai: screening_length(sigma, ai) for ai in a}
     if not connected and abs(sigma[-1]) > sum_rule_tol:
-        warnings.warn("Sigma(L-1) = %.2e, not 0: the state is not a total-"
-            "spin singlet (odd L, a filling away from N = L, or a maxm too "
-            "small), so the sum rule does not close and xi_a is not the "
-            "paper's" % sigma[-1])
-    nd = vev(self.Nup[imp] + self.Ndn[imp])
+        warnings.warn("Sigma(L-1) = %.2e, not 0: either the state is not a "
+            "total-spin singlet (odd L, a filling away from N = L, a field, "
+            "or a maxm too small), or the impurity %s and the lead do not "
+            "cover every orbital of the chain; the sum rule does not close "
+            "and xi_a is not the paper's" % (sigma[-1], imps))
+    if connected and abs(sigma[-1]) > sum_rule_tol:
+        spread = np.sqrt(max(_sz_total_variance(self, mode), 0.0)/norm)
+        if spread <= sum_rule_tol: # an eigenstate of Sz_tot
+            warnings.warn("connected Sigma(L-1) = %.2e, not 0, in an "
+                "eigenstate of the total Sz: the impurity %s and the lead "
+                "do not cover every orbital of the chain, so xi_a misses "
+                "part of the correlation" % (sigma[-1], imps))
+    nd = vev(_summed({i: self.Nup[i] + self.Ndn[i] for i in imps}, imps))
     return {"x": np.arange(len(lead)+1), "SdSi": corr, "SdSd": norm,
             "Sigma": sigma, "xi": xi, "sum_rule": sigma[-1], "mu": mu,
             "nd": nd}

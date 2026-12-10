@@ -534,8 +534,13 @@ cloud does not fit in the lead yet.
 - `B` and `connected=True`: a field on the dot. Then $S^z_{\text{tot}}$
   is the only conserved spin, and we use the connected form
   $(\langle S^z_d S^z_i\rangle - \langle S^z_d\rangle\langle S^z_i\rangle)/
-  (\langle S^z_d S^z_d\rangle - \langle S^z_d\rangle^2)$, which has no sum
-  rule. `r["mu"]` is the moment $\langle (S^z_d)^2\rangle - \langle S^z_d\rangle^2$.
+  (\langle S^z_d S^z_d\rangle - \langle S^z_d\rangle^2)$. In an
+  eigenstate of $S^z_{\text{tot}}$ it also closes, $\Sigma(L-1)=0$, and a
+  warning says when it does not.
+  `r["mu"]` is the moment $\langle (S^z_d)^2\rangle - \langle S^z_d\rangle^2$.
+- `imp`: the impurity sites. By default all the sites of `fc.impurity`
+  on a chain with one channel, so for `ysr.kondo_chain` with $S>1/2$ the
+  cloud is that of the total impurity spin.
 - `maxm`: a metallic lead is entangled at every bond, so it needs a
   large bond dimension. At $L=40$, `maxm=64` gave $\xi_{0.9}=14$ and
   `maxm=80` and 100 gave 15. A too small bond dimension also breaks the

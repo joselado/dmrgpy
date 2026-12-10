@@ -1190,3 +1190,14 @@ statement it used to carry; the sections above have the measurements.
   (2e-32 on ED, 1e-16 on v3) was normalized into Schmidt values. Do NOT
   use a threshold on the trace: at tD=1e-9 a weight of 1.8e-19 is genuine
   (`test_audit_2026_12_10_kondo.py`).
+- **`get_kondo_cloud` sums the spins of an impurity of several sites.**
+  With `imp=None` and one channel (kondo_chain with S>1/2,
+  spin_chain_on_metal) the impurity spin is sum_a S_a over fc.impurity and
+  the lead is fc.channels[0] without the impurity sites; with several
+  channels (the two-level anderson_chain) the default stays the first
+  level against channel 0. Site 0 alone gave a connected Sigma(L-1) of
+  0.119 on kondo_chain(S=1) in a field, where the sum gives 0 to 1e-12.
+  The connected form has a sum rule in an eigenstate of Sz_tot, checked
+  when the spread sqrt(<dSz_tot^2>/mu) is below sum_rule_tol; a doublet
+  that mixes Sz (odd L at B=0) is not checked. Do NOT go back to "the
+  connected form has no sum rule" (`test_audit_2026_12_10_kondo.py`).

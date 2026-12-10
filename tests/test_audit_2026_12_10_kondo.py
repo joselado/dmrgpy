@@ -7,6 +7,8 @@
   charge of the impurity orbitals and the state holds a number of
   electrons there other than one; a tiny but genuine single occupancy is
   still normalized.
+- get_kondo_cloud sums the spins of an impurity of several sites, and its
+  connected form checks the sum rule in an eigenstate of the total Sz.
 """
 import copy
 import warnings
@@ -143,3 +145,121 @@ def test_screening_of_a_singly_occupied_frozen_level_is_unchanged():
     assert np.sum(r["schmidt"]**2) == pytest.approx(1.0, abs=1e-10)
 
 
+# --- get_kondo_cloud on an impurity of several sites ---------------------
+
+def _ed_cloud_by_hand(fc, imps, lead):
+    """The connected zz cloud of the summed impurity spin, from ED vevs"""
+    v = lambda op: np.real(fc.vev(op, mode="ED"))
+    Sd = fc.Sz[imps[0]]
+    for a in imps[1:]:
+        Sd = Sd + fc.Sz[a]
+    sd = v(Sd)
+    mu = v(Sd*Sd) - sd**2
+    corr = np.array([v(Sd*fc.Sz[i]) - sd*v(fc.Sz[i]) for i in lead])
+    return mu, 1.0 + np.concatenate([[0.0], np.cumsum(corr)])/mu
+
+
+def test_cloud_of_a_spin_one_impurity_sums_both_sites():
+    """kondo_chain(S=1) in a field: the ground state is an eigenstate of
+    the total Sz, so the connected Sigma closes at the end of the chain
+    for the summed spin (it was 0.119 for site 0 alone)."""
+    fc = ysr.kondo_chain(5, J=0.4, Lambda=2.0, S="1", B=0.05)
+    assert fc.impurity == [0, 1]
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        r = fc.get_kondo_cloud(mode="ED", connected=True)
+    mu, sigma = _ed_cloud_by_hand(fc, [0, 1], fc.channels[0])
+    assert r["mu"] == pytest.approx(mu, abs=1e-12)
+    assert np.max(np.abs(r["Sigma"] - sigma)) < 1e-10
+    assert abs(r["sum_rule"]) < 1e-10
+    assert r["nd"] == pytest.approx(2.0, abs=1e-10)
+    # one site alone misses its correlation with the other, and the
+    # connected check now says so
+    with pytest.warns(UserWarning, match="do not cover every orbital"):
+        one = fc.get_kondo_cloud(mode="ED", connected=True, imp=0)
+    assert abs(one["sum_rule"]) > 0.05
+
+
+@pytest.mark.parametrize("version", [_backend("python"), _backend(3)])
+def test_cloud_of_a_spin_one_impurity_dmrg_against_ed(version):
+    for seed in (1, 2):
+        np.random.seed(seed)
+        fc = ysr.kondo_chain(5, J=0.4, Lambda=2.0, S="1", B=0.05,
+                             itensor_version=version)
+        fc.maxm, fc.nsweeps, fc.cutoff = 64, 16, 1e-12
+        ed = fc.get_kondo_cloud(mode="ED", connected=True)
+        dm = fc.get_kondo_cloud(connected=True)
+        assert np.max(np.abs(dm["Sigma"] - ed["Sigma"])) < 1e-5
+        assert abs(dm["sum_rule"]) < 1e-5
+
+
+def test_cloud_of_a_spin_chain_on_metal_sums_its_spins():
+    fc = ysr.spin_chain_on_metal(2, 5, JK=0.4, Js=0.3, Lambda=2.0, B=0.05)
+    r = fc.get_kondo_cloud(mode="ED", connected=True)
+    mu, sigma = _ed_cloud_by_hand(fc, list(fc.impurity), fc.channels[0])
+    assert np.max(np.abs(r["Sigma"] - sigma)) < 1e-10
+    assert abs(r["sum_rule"]) < 1e-10
+
+
+def test_cloud_of_one_site_is_unchanged():
+    """A one-site impurity gives the numbers of the single-site code."""
+    fc = kondocloud.anderson_lead(6, ed=-0.5, U=1.0, Gamma=0.5, B=0.1)
+    r = fc.get_kondo_cloud(mode="ED", connected=True)
+    mu, sigma = _ed_cloud_by_hand(fc, [0], list(range(1, 6)))
+    assert np.max(np.abs(r["Sigma"] - sigma)) < 1e-12
+    assert abs(r["sum_rule"]) < 1e-10
+
+
+def test_connected_check_skips_a_state_that_mixes_sz():
+    """The odd-L doublet at zero field set as a superposition of its two
+    members is not an eigenstate of the total Sz: its connected Sigma(L-1)
+    is 2 m var(Sz_tot)/mu, not zero, and nothing is checked there."""
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore") # the warning of the odd L
+        fc = kondocloud.anderson_lead(5, ed=-0.5, U=1.0, Gamma=0.5)
+    es, ws = fc.get_excited_states(mode="ED", n=2)
+    assert abs(es[1] - es[0]) < 1e-10
+    # ED returns the doublet in any basis; of the six poles of its Bloch
+    # sphere one has var(Sz_tot) >= 1/6
+    best = 0.0
+    for wf in (ws[0], ws[1], ws[0] + ws[1], ws[0] - ws[1],
+               ws[0] + 1j*ws[1], ws[0] - 1j*ws[1]):
+        fc.set_gs(wf)
+        var = kondocloud._sz_total_variance(fc, "ED")
+        if var > best:
+            best, pick = var, wf
+    assert best > 0.15
+    fc.set_gs(pick)
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        r = fc.get_kondo_cloud(mode="ED", connected=True)
+    assert abs(r["sum_rule"]) > 1e-3
+
+
+def test_cloud_of_a_two_level_chain_keeps_the_first_level():
+    """One channel per level: the default stays the level of channel 0
+    against that channel, as before."""
+    fc = wilsonchain.anderson_chain(1, ed=[-0.5, -0.4], U=1.0, tD=[0.3, 0.3],
+                                    Lambda=2.0, B=0.05)
+    assert len(fc.impurity) == 2 and len(fc.channels) == 2
+    a = fc.get_kondo_cloud(mode="ED", connected=True)
+    b = fc.get_kondo_cloud(mode="ED", connected=True, imp=fc.impurity[0],
+                           lead=fc.channels[0])
+    assert np.array_equal(a["Sigma"], b["Sigma"]) and a["mu"] == b["mu"]
+
+
+@pytest.mark.parametrize("version", [_backend("python"), _backend(3)])
+def test_connected_check_runs_on_dmrg(version):
+    """The check reads var(Sz_tot) by vev.energy_variance on DMRG: it
+    warns for one site of the S=1 impurity, and the session answers the
+    summed cloud as ED does afterwards."""
+    fc = ysr.kondo_chain(5, J=0.4, Lambda=2.0, S="1", B=0.05,
+                         itensor_version=version)
+    fc.maxm, fc.nsweeps, fc.cutoff = 64, 16, 1e-12
+    with pytest.warns(UserWarning, match="do not cover every orbital"):
+        one = fc.get_kondo_cloud(connected=True, imp=0)
+    assert abs(one["sum_rule"]) > 0.05
+    assert fc.maxm == 64
+    ed = fc.get_kondo_cloud(mode="ED", connected=True)
+    dm = fc.get_kondo_cloud(connected=True)
+    assert np.max(np.abs(dm["Sigma"] - ed["Sigma"])) < 1e-5

@@ -3429,3 +3429,13 @@ starts from another state and moves by its solver noise.
   0.413] on ED and [1.088, 0.300, 0, 0] on v3, normalized from a trace of
   rounding noise; on `anderson_chain(3, ed=-3, tD=0)` they were [0.93,
   0.37]. All are now zeros. `M_imp` and `M_n` do not change.
+- `get_kondo_cloud` with the default `imp` on a chain whose impurity has
+  several sites and one channel (`kondo_chain` with S > 1/2,
+  `spin_chain_on_metal`) measures the summed impurity spin. On
+  `kondo_chain(5, J=0.4, Lambda=2, S="1", B=0.05)` with `connected=True`,
+  `mu` goes from 0.1009 to 0.1779, `Sigma(L-1)` from 0.119 to 0, `xi`
+  from NaN to 5 and `nd` from 1 to 2. On `spin_chain_on_metal(2, 5,
+  JK=0.4, Js=0.3, Lambda=2, B=0.05)` the connected `Sigma(L-1)` goes from
+  0.94 to 0 and `xi` from NaN to 5. `imp=0` gives the old numbers, and
+  with `connected=True` it now warns. A one-site impurity and the
+  two-level `anderson_chain` do not change.
