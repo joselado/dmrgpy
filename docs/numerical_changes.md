@@ -3422,3 +3422,10 @@ starts from another state and moves by its solver noise.
   first call, as on every later call. On two spins on a metal
   (`spin_chain_on_metal(3, 2, site=[0, 2], Js=0.5, JK=2, Delta=0.3,
   Upen=6)`) that first call was 0.26 to 0.33 of the peak off the average.
+- `get_kondo_screening` returns zero Schmidt coefficients and a zero `rho`,
+  with a warning, when H conserves the charge of the impurity orbitals and
+  the state holds a number of electrons there other than one. On
+  `kondo_chain(4, S="1")` the Schmidt values were [0.593, 0.512, 0.464,
+  0.413] on ED and [1.088, 0.300, 0, 0] on v3, normalized from a trace of
+  rounding noise; on `anderson_chain(3, ed=-3, tD=0)` they were [0.93,
+  0.37]. All are now zeros. `M_imp` and `M_n` do not change.

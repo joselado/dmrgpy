@@ -1180,3 +1180,13 @@ statement it used to carry; the sections above have the measurements.
   that flag only, and the stale mark skipped the average over a
   degenerate ground level on the first ED call (0.26 to 0.33 of the peak
   off on two spins on a metal) (`test_audit_2026_12_10_kondo.py`).
+- **`get_kondo_screening` reads a frozen impurity charge from H, not from
+  the size of the single-occupancy weight.** When no term of H changes
+  the charge of the impurity sites (`kondoscreening._impurity_charge_frozen`,
+  factor by factor with the charge tables of `multioperatortk/charge.py`)
+  and the state holds one number of electrons there other than one, the
+  block is exactly zero: schmidt and rho come back as zeros with a
+  RuntimeWarning, on every backend. Before, the trace of rounding noise
+  (2e-32 on ED, 1e-16 on v3) was normalized into Schmidt values. Do NOT
+  use a threshold on the trace: at tD=1e-9 a weight of 1.8e-19 is genuine
+  (`test_audit_2026_12_10_kondo.py`).

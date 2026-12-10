@@ -40,9 +40,25 @@ with mode="ED" for a cross-check. On DMRG, a bond dimension that is too
 small gives a state that breaks spin symmetry; in zero field this shows up
 as M_env != -M_imp and as unequal Schmidt coefficients, the same signature
 as an unscreened moment, so check both against a larger maxm.
+
+When H moves no charge on or off the impurity orbitals (the spin sites of
+kondo_chain(S="1"), a decoupled level) and the state holds a number of
+electrons there other than one, the single-occupancy block is exactly zero,
+and its trace is rounding noise of either sign (1e-32 on ED, 1e-16 on
+DMRG). The Schmidt coefficients and rho are then returned as zeros, with a
+warning. The charge is read from the terms of H (_impurity_charge_frozen),
+not from the size of the trace: a level coupled by tD=1e-9 has a genuine
+single occupancy of 1e-19.
 """
 
+import warnings
+
 import numpy as np
+
+
+# the state holds one number of electrons on the impurity when the variance
+# of that number, an integer, is below this
+CHARGE_VARIANCE_TOL = 1e-8
 
 
 def original_orbitals(self, imps, name):
@@ -106,7 +122,15 @@ def kondo_screening(self, imp=None, bath=None, mode="DMRG"):
                 for k in range(len(channels))]) for m in mn]
     rho = single_occupancy_block(self, imps, mode=mode)
     w = np.real(np.trace(rho))
-    if w > 0.0:
+    n = _impurity_charge_frozen(self, imps, mode)
+    if n is not None: # exactly no single occupancy, w is rounding noise
+        warnings.warn("get_kondo_screening: H moves no charge on or off the "
+            "impurity orbitals %s and the state holds %d electrons there, so "
+            "it has no single occupancy; schmidt and rho are zero"
+            % (imps, n), RuntimeWarning, stacklevel=3)
+        rho = np.zeros_like(rho)
+        schmidt = np.zeros(len(rho))
+    elif w > 0.0:
         rho = rho/w
         lam = np.linalg.eigvalsh(0.5*(rho + rho.conj().T))[::-1]
         schmidt = np.sqrt(np.clip(lam, 0.0, None))
@@ -116,6 +140,44 @@ def kondo_screening(self, imp=None, bath=None, mode="DMRG"):
         mimp, menv, mn = mimp[0], menv[0], mn[0]
     return {"M_imp": mimp, "M_env": menv, "M_n": mn,
             "schmidt": schmidt, "rho": rho}
+
+
+def _impurity_charge_frozen(self, imps, mode):
+    """The number of electrons on the impurity orbitals imps when H
+    conserves it and the state holds a single value other than one, else
+    None. H conserves it when no term of H changes the charge Nf of the
+    sites of those orbitals, read factor by factor with the charge tables
+    of the site types (multioperatortk/charge.py); a term whose charge is
+    not defined there, or an H that is not a MultiOperator, counts as not
+    conserving, and the block is then read as it is."""
+    from .multioperator import MultiOperator
+    H = getattr(self, "hamiltonian", None)
+    if not isinstance(H, MultiOperator):
+        return None
+    from .multioperatortk import charge
+    from .pyitensor.sector import combine_terms, expand_xy_terms, op_charge
+    if "Nf" not in charge.offered_qn_names(self):
+        return None
+    nimp = sum((self.Nup[i] + self.Ndn[i] for i in imps[1:]),
+               self.Nup[imps[0]] + self.Ndn[imps[0]])
+    on = {site for _, factors in nimp.to_terms() for _, site in factors}
+    sites = charge.chain_sites(self)
+    for _, factors in combine_terms(expand_xy_terms(sites, H.to_terms())):
+        q = 0
+        for name, site in factors:
+            if site in on:
+                c = op_charge(sites, name, site, ("Nf",))
+                if c is None:
+                    return None
+                q += c[0]
+        if q != 0:
+            return None
+    n1 = np.real(self.vev(nimp, mode=mode))
+    n2 = np.real(self.vev(nimp*nimp, mode=mode))
+    n = int(np.rint(n1))
+    if n2 - n1**2 > CHARGE_VARIANCE_TOL or n == 1:
+        return None # one electron, or a state that mixes the charges
+    return n
 
 
 def single_occupancy_block(self, imps, mode="DMRG"):
