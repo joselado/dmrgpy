@@ -9,6 +9,8 @@ paths:
   - "tests/test_bicgstab*.py"
   - "tests/test_audit_2026_11_21_exact-arith.py"
   - "src/dmrgpy/mpssum.py"
+  - "src/dmrgpy/multioperatortk/staticoperator.py"
+  - "src/dmrgpy/randommps.py"
   - "tests/test_mpssum.py"
   - "tests/test_audit_2026_12_06_mpssum.py"
 ---
@@ -59,3 +61,18 @@ is read or edited.
   `"pairwise"` and `"densitymatrix"` on every backend; an unknown name is
   a `ValueError` everywhere and a known name a backend has no route for
   is `capabilities.REFUSAL` (`MPSBasis.contract_methods`).
+- **MPS arithmetic sends the chain's truncation at the point of use.**
+  The sessions keep the `maxm`, `cutoff` and `mpomaxm` they were last
+  sent, and their MPS sum, StaticOperator*MPS, MPO sum and product and
+  `exponential_apply` truncate at those, and `random_mps()` draws its
+  bond dimension from them. Every Python entry that reaches
+  them calls `mpsalgebra.push_sweep_params` first, as `applyoperator`
+  always did; before, a fresh v3 session truncated at 30 and a chain set
+  from `maxm=8` back to 64 at 8 (<wf|H^2|wf> 7.2% and 72% off on v3, 50%
+  on `"python"`, 12 sites). A route that needs another bond dimension for
+  a while (`cvm._cvm_sweep_params` at `cvm_maxm`, the block Davidson
+  product with the cap lifted, the exact residual of BiCGSTAB) uses
+  `mpsalgebra.truncation_override`, which the push reads and which sends
+  the chain's values again on exit. Do NOT set the session directly
+  around MPS arithmetic: the next sum overrides it
+  (`test_audit_2026_12_10_kpm_session.py`).

@@ -575,12 +575,14 @@ class _Lifted:
         self.cap = vev._UNCAPPED if cap is None else int(cap)
 
     def __enter__(self):
-        c = self.chain
-        c._session.set_sweep_params(self.cap, c.nsweeps, 0., c.noise)
+        # through the override, since StaticOperator*MPS sends the
+        # chain's truncation to the session at the point of use
+        from ..mpsalgebra import truncation_override
+        self._ov = truncation_override(self.chain, self.cap, 0.)
+        self._ov.__enter__()
 
     def __exit__(self, *args):
-        c = self.chain
-        c._session.set_sweep_params(c.maxm, c.nsweeps, c.cutoff, c.noise)
+        self._ov.__exit__(*args)
 
 
 def _seeded_mps(self, rng, m):

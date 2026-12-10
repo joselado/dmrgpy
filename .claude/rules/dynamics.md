@@ -75,7 +75,26 @@ edited. The convention every submode returns is in the module docstring of
   warned above 0.5%. Do NOT put a floor back, and
   do NOT loosen the tolerance to quiet a test. Open: julia_live, v2, the
   non-Hermitian KPM, a cross correlator and `kpm_energy_truncate` have no
-  such check (`test_audit_2026_12_06_size.py`).
+  such check (`test_audit_2026_12_06_size.py`). `get_distribution` and
+  `get_distribution_moments` take `kpm_bond_dimension` too and read the
+  gap (`general_kpm_moments_cpp_ext`). Before, they read `maxm` and never
+  the gap, and were silent at 0.57% of the peak on 64 sites of the
+  critical Ising chain with a gap 13 times the tolerance. Their delta stays off the
+  calibration, as above (`test_audit_2026_12_10_kpm_session.py`).
+- **The first two moments are checked against the exact ones.** A
+  truncation can close the recursion on the moments of one delta,
+  mu_k = mu_0 T_k(mu_1/mu_0), where the doubling identity holds exactly:
+  on v3 at `kpmmaxm` 2 and 3 on 10-site XX and Heisenberg chains the gap
+  was 1e-14 with the spectrum 1.5 to 1.95 of its peak off ED. So every
+  KPM route on v3 and `"python"` (`kpm_energy_truncate` excepted) compares
+  mu_0 and mu_1 of the recursion with those of the vectors applied with
+  nothing truncated and the MPO bracket of the expanded operator
+  (`kpmdmrg.check_kpm_first_moments`, `correlator_first_moments`), and
+  warns naming `kpmmaxm` above `KPM_DOUBLING_TOL` of ||vi|| ||vj||. It also
+  covers the cross correlators and `kpm_accelerate=False`, which have no
+  doubling gap, but only for an error that reaches the first two
+  moments. Do NOT put a floor on `kpmmaxm` instead
+  (`test_audit_2026_12_10_kpm_session.py`).
 - **`submode="TD"`/`"TDZ"` return the two-sided transform** written in
   terms of forward runs only, `(F[(A,B)] + conj(F[(B^dagger,A^dagger)]))/2`
   (`timedependent.lehmann_density_from_one_sided`), collapsing to `Re F`

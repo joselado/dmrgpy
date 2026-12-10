@@ -3473,7 +3473,7 @@ bond-dimension ramp, as excited states always did.
   the first order dominates, as on the 6-spin chain of the tests,
   `cut_error` does not move.
 
-## The 2026-12-10 hole hunt
+## The 2026-12-10 hole hunt (`docs/audit_2026_12_10_hole_hunt.md`)
 
 - On `itensor_version=3` the energy variance of the states of
   `get_excited_states` (`excited_variances`, the excited-state warnings
@@ -3495,3 +3495,36 @@ bond-dimension ramp, as excited states always did.
   nsweeps, with warnings that named maxm; they are 2e-11 of S off now,
   and at C = 1e4 3.6e-13 against 1.8e-10. Only a solve with a constant
   in H moves; at C = 0 the energies and states are the same bit for bit.
+
+- MPS arithmetic truncates at the chain's `maxm` and `cutoff` at the
+  time of the call. `wf1 + wf2`, `toMPO(op)*wf`, the MPO sum
+  `toMPO(a) + toMPO(b)`, the MPO product and `exponential()` on DMRG
+  truncated at the values last sent to the session. On a fresh v3 chain
+  that was 30, the session's own default, which is now 64 as the chain's.
+  On the 12-site Heisenberg chain with a random state, <wf|H(H wf)>
+  through `toMPO` was 1.8515 against the exact 1.9945 on a fresh v3
+  chain (7.2% low), and after a call at `maxm=8` on a chain set back to
+  64 it was 0.5546 on v3 (72% low) and 1.0585 against 2.0996 on
+  `"python"` (50% low); now all three agree with the MPO bracket to
+  1e-15. A loaded state of bond 64 summed with itself on a fresh v3 chain
+  lost 1.2% of its norm squared; now 1e-15. After a `CVM` call with
+  `cvm_maxm` below `maxm`, the session goes back to `maxm`.
+  `cvm_correction_vector()` called directly without `b=` now solves at
+  `cvm_maxm`, as its docstring says, where it ran at `maxm` after its own
+  `B|GS>`; with the default `cvm_maxm=None` nothing changes.
+  `random_mps()` draws a state of bond dimension `maxm` at the call; on a
+  fresh v3 chain it was 30, and after a call at another `maxm` it was
+  that value on both backends.
+- `get_distribution` and `get_distribution_moments` on DMRG truncate the
+  Chebyshev vectors at `kpmmaxm`, which follows `maxm` by default, and
+  warn naming `kpmmaxm` when the doubling check or the first two moments
+  show the truncation. At the default `kpmmaxm=None` the numbers do not
+  change. With `kpmmaxm` set they do: on the 12-site critical Ising chain
+  with X the total Sz, `maxm=8, kpmmaxm=64` gave the moments of `maxm=8`
+  (0.10 of mu_0 off the exact ones, 7.6% of the peak) and now gives the
+  exact ones to 3e-7. At `maxm=8` the same 7.6% now warns.
+- Every KPM correlator on v3 and `"python"` also checks its first two
+  moments against the exact ones and warns naming `kpmmaxm`. The numbers
+  do not change. On 10-site XX and Heisenberg chains at `kpmmaxm` 2 and
+  3, v3 returned a spectrum 1.5 to 1.95 of its peak off ED with no
+  warning; it warns now.

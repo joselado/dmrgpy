@@ -49,6 +49,65 @@ def check_kpm_truncation(self,gap):
             RuntimeWarning,stacklevel=4)
 
 
+def check_kpm_first_moments(self,mus,exact,bound):
+    """Warn naming kpmmaxm when the first two moments of a recursion are
+    not the exact ones. exact is (mu_0, mu_1) from the vectors applied
+    with nothing truncated and the MPO bracket of the expanded operator,
+    and bound is ||vi|| ||vj|| of those vectors. The doubling check
+    cannot see a recursion that the truncation closes on the moments of a
+    single delta function, mu_k = mu_0 T_k(mu_1/mu_0): the doubling
+    identity then holds exactly. This happened on v3 at kpmmaxm 2 and 3
+    on XX and Heisenberg chains of 10 sites, gap 1e-14 and the spectrum
+    1.5 to 1.95 of its peak off ED, while mu_1/mu_0 was -0.356 against an
+    exact -0.412 (2026-12-10 hole hunt). The tolerance is the doubling
+    check's, KPM_DOUBLING_TOL of the bound; there is no floor on kpmmaxm."""
+    if bound is None or not bound>0.0 or len(mus)<2: return None
+    gap = max(abs(complex(mus[0])-exact[0]),abs(complex(mus[1])-exact[1]))
+    gap = float(gap/bound)
+    if not np.isfinite(gap): return gap
+    if gap>KPM_DOUBLING_TOL:
+        import warnings
+        warnings.warn("KPM: the Chebyshev vectors are truncated at "
+            "kpmmaxm=%d, and the first two moments differ from the exact "
+            "ones by %.2e of the total weight (above %.0e); the spectrum "
+            "is not converged, raise kpmmaxm"
+            % (kpm_bond_dimension(self),gap,KPM_DOUBLING_TOL),
+            RuntimeWarning,stacklevel=4)
+    return gap
+
+
+def _first_moments_apply(self,ops,wf_handle):
+    """The images of the state wf_handle under each MultiOperator of ops,
+    applied by the session with nothing truncated (maxm lifted, cutoff 0),
+    as MPS; the chain's truncation is in force again on return."""
+    from . import mps, vev
+    from .mpsalgebra import truncation_override
+    out = []
+    with truncation_override(self,vev._UNCAPPED,0.):
+        for op in ops:
+            h = self._session.apply_operator(op.to_terms(),wf_handle)
+            out.append(mps.MPS(self,cpp_handle=h).copy())
+    return out
+
+
+def _bound(v1,v2):
+    return float(np.sqrt(abs(v1.dot(v1).real)*abs(v2.dot(v2).real)))
+
+
+def correlator_first_moments(self,mi,mj,emin,emax,scale):
+    """((mu_0, mu_1), bound) of the correlator recursion with nothing
+    truncated: psi1 = mi|GS>, psi2 = mj|GS>, mu_0 = <psi2|psi1> and mu_1 =
+    <psi2|H~|psi1> with H~ = scale (H - (emin+emax)/2), the operator the
+    sessions expand (scaled_hamiltonian)."""
+    s = self._session
+    psi1,psi2 = _first_moments_apply(self,(mi,mj),s.gs_wavefunction())
+    mu0 = complex(psi2.dot(psi1))
+    hb = complex(s.overlap_aMb_operator(psi2.cpp_handle,s.hamiltonian_mpo(),
+                                        psi1.cpp_handle))
+    mu1 = scale*(hb-0.5*(emin+emax)*mu0)
+    return (mu0,mu1),_bound(psi1,psi2)
+
+
 def _sync_kpm_energy_truncation(self, enabled=None):
     """Push kpm_energy_truncate*'s current values onto self._session, if
     it understands them. `enabled` overrides self.kpm_energy_truncate for
@@ -269,6 +328,10 @@ def dynamical_correlator_moments(self,name=None,delta=1e-1,i=0,j=0,**kwargs):
         if not self.kpm_energy_truncate:
             gap = getattr(self._session,"kpm_doubling_gap",None)
             check_kpm_truncation(self,gap() if callable(gap) else gap)
+            if self.itensor_version in (3,"python"):
+                exact,bound = correlator_first_moments(self,mi,mj,emin,
+                                                       emax,scale)
+                check_kpm_first_moments(self,moments,exact,bound)
     # Exactly n moments, the calibrated count. Every backend's loop (v2,
     # v3 and its truncated variant, "python") returns 2+n, or 2+2*(n//2)
     # on the accelerated path, a leftover of the file-based kpmcorrelator.h
@@ -397,8 +460,20 @@ def general_kpm_moments_cpp_ext(self,X,wfa,wfb,num_p,accelerate):
     # the two backends disagree. See the user guide's "Available only for
     # the (A,B)-operator dynamical correlator" note.
     _sync_kpm_energy_truncation(self, enabled=False)
+    # the Chebyshev vectors at kpmmaxm, as on the correlator routes; it
+    # read maxm, and the doubling gap was computed and never read, so a
+    # truncated distribution was silent: 0.57% of the peak at 64 sites of
+    # the critical Ising chain with a gap 13 times the tolerance
+    # (2026-12-10 hole hunt)
     mus = self._session.general_kpm(X.to_terms(),wfa.cpp_handle,wfb.cpp_handle,
-            self.maxm,accelerate,int(num_p),self.cutoff)
+            kpm_bond_dimension(self),accelerate,int(num_p),self.cutoff)
+    gap = getattr(self._session,"kpm_doubling_gap",None)
+    check_kpm_truncation(self,gap() if callable(gap) else gap)
+    if self.itensor_version in (3,"python"):
+        mu0 = complex(wfb.dot(wfa))
+        mu1 = complex(self._session.overlap_aMb(wfb.cpp_handle,X.to_terms(),
+                                                wfa.cpp_handle))
+        check_kpm_first_moments(self,mus,(mu0,mu1),_bound(wfa,wfb))
     return np.array(mus)
 
 

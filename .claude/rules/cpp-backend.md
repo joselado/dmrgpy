@@ -220,6 +220,13 @@ of the target are the same set of files, so add a new header folder to both
 
 ## `mpscpp3`-specific behaviour
 
+- **The session's own `maxm_` is 64, the chain's default.** It was left at
+  30 when `Many_Body_Chain.maxm` went to 64, so a fresh v3 session
+  truncated MPS sums and StaticOperator products at 30 (<wf|H^2|wf> 7.2%
+  low on 12 sites). Python sends the chain's values before every use
+  (`mpsalgebra.push_sweep_params`, `.claude/rules/mps-algebra.md`); keep
+  the two defaults equal anyway. v2's `maxm_` is still 30, v2 being frozen
+  (`test_audit_2026_12_10_kpm_session.py`).
 - **Every site is built with `ConserveQNs=false` by default**
   (`mpscpp3/get_sites.h`), and `Chain`'s DMRG starting state is an actual
   `randomMPS(sites_,maxm_)`, not a plain product state (`chain_session.h`'s
