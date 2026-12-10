@@ -290,8 +290,10 @@ of the target are the same set of files, so add a new header folder to both
     split, 3.4e-3 or 0.235 above ED with no warning, in 5 of 8 starts,
     and in 0 of 18 at full `maxm`. Do NOT drop either half of the start,
     and do NOT put a fresh sector solve back on the ramp. Measured and
-    not kept: two solves keeping the lower energy (also passes the
-    dimer, but only through the permutation start), a ramp from the
+    not kept: two solves keeping the lower energy (passed the dimer in
+    16 of 16 draws, through the permutation start at least where the
+    mixed start alone fails, at about twice the cost by construction,
+    not timed cleanly), a ramp from the
     bond dimension of the start (dimer 2 of 10 wrong), a full start
     under the ramp (4 of 10), noise held over the ramp (4 of 10), and a
     random part in the first local tensors as `"python"`'s
