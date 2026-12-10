@@ -1017,7 +1017,10 @@ def fermion_impurity_shell(E, F, ops=None, mu=0.0, window=None, qref=0,
     metal with its Fermi level at mu. window: keep the states with
     K <= K0 + window (K0 the lowest K), the cut moved up past levels
     within snap of it, so that a multiplet is kept whole; None keeps
-    every state below the lowest ceiling and floor. ceiling: {(Ne, 2Sz):
+    every state below the lowest ceiling and floor, and warns when there
+    is one, since that cut is set by what was stored, not by the physics
+    (a curve of a five-site cluster changed by half between two such cuts,
+    both several times its charge gaps). ceiling: {(Ne, 2Sz):
     the first energy E that the sector does not hold, inf when complete}
     (default every sector complete). floor: {Ne: lowest energy E} of the
     electron numbers that E does not hold (Ne - dn - 1 and Ne + dn + 1 of
@@ -1084,9 +1087,24 @@ def fermion_impurity_shell(E, F, ops=None, mu=0.0, window=None, qref=0,
         raise ValueError("the electron number %d, outside E, holds a state "
                          "below the ground state of E at this mu"
                          % min(floor, key=lambda ne: floor[ne] - mu*ne))
+    top = min(roof, low)
+    if roof <= low:
+        why = ("a sector holds no states from %.6g above the ground "
+               "state on: store more states" % (roof - K0))
+    else:
+        why = ("an electron number outside E has a state %.6g above "
+               "the ground state: store more electron numbers (dn)"
+               % (low - K0))
     if window is None:
-        top = min(roof, low)
         cut = top - 2*snap if np.isfinite(top) else np.inf
+        if np.isfinite(top):
+            # the cut is set by what was stored, not by the physics: a
+            # curve can depend on it well below the cut
+            warnings.warn("fermion_impurity_shell: the default window is "
+                          "cut at %.6g above the ground state by the states "
+                          "E holds (%s); check the curve against a cut set "
+                          "by more stored states, or pass window="
+                          % (cut - K0, why), RuntimeWarning, stacklevel=2)
     else:
         if window < 0.0:
             raise ValueError("window must be >= 0, got %r" % (window,))
@@ -1096,15 +1114,7 @@ def fermion_impurity_shell(E, F, ops=None, mu=0.0, window=None, qref=0,
         while len(above) and above[0] - cut <= snap:
             cut = above[0]
             above = above[1:]
-        top = min(roof, low)
         if cut + snap >= top:
-            if roof <= low:
-                why = ("a sector holds no states from %.6g above the ground "
-                       "state on: store more states" % (roof - K0))
-            else:
-                why = ("an electron number outside E has a state %.6g above "
-                       "the ground state: store more electron numbers (dn)"
-                       % (low - K0))
             asked = cut - K0
             cut = top - 2*snap
             warnings.warn("fermion_impurity_shell: the window %.6g reaches "
@@ -1221,6 +1231,7 @@ def impurity_poles(start, Gamma, n=40, Lambda=2.0, D=0.5, z=0.0, mesh="zp",
 
 
 COMB_TOL = 0.05 # impurity_didv warns above this estimate of the comb
+SHARE_TOL = 0.99 # and below this share of the sum rule in the window
 
 
 @capabilities.experimental("stm.nrg_cluster")
@@ -1244,9 +1255,17 @@ def impurity_didv(es, start, Gamma, T, nz=8, b=0.15, omega0=None,
     above it). Above COMB_TOL it warns, naming nz and b; nz*b of about 1
     or more keeps it below 2%.
 
+    The window of start is checked too: info["share"] is the smallest
+    share of the sum rule of the operators that the states of the shell
+    hold, over the twists. Below SHARE_TOL it warns: the states above
+    the window are missing from the virtual processes that set the
+    low-energy scale as well, so the curve can depend on the cut well
+    below it. It is a flag, not an error bar: the cut is converged by
+    comparing curves at two cuts.
+
     Returns (es, {name: dI/dV}, info) with info["results"] (the
     NRGSpectrum of each twist), info["z"], info["A_z"] ({name: curve
-    per twist}) and info["comb"]."""
+    per twist}), info["comb"] and info["share"]."""
     from .ysrtk.zaverage import twists
     es = np.asarray(es, dtype=float)
     if T < 0.0:
@@ -1281,4 +1300,12 @@ def impurity_didv(es, start, Gamma, T, nz=8, b=0.15, omega0=None,
                       "%.3g of the maximum (%s); raise nz or b (nz=%d, "
                       "b=%g)" % (max(bad.values()), ", ".join(sorted(bad)),
                                  nz, b), RuntimeWarning, stacklevel=2)
-    return es, out, dict(results=res, z=zs, A_z=Az, comb=comb)
+    shares = [r.share for r in res if r.share is not None]
+    share = float(min(shares)) if shares else None
+    if share is not None and share < SHARE_TOL:
+        warnings.warn("impurity_didv: the window of the start shell holds "
+                      "%.3g of the sum rule of the operators; the states "
+                      "above it also set the low-energy scale, so check the "
+                      "curve against a larger window (more stored states, "
+                      "dn)" % share, RuntimeWarning, stacklevel=2)
+    return es, out, dict(results=res, z=zs, A_z=Az, comb=comb, share=share)

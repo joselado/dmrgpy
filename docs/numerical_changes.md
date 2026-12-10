@@ -3426,3 +3426,11 @@ the maximum, for b from 0.6 to 0.05. `stm_spectrum` of a Kondo spin at
 T > 0 (JK = 0.2, b = 0.4) moves by 3e-6 at T = 3.5e-4 and 9e-5 at
 T = 3.5e-3, relative. A bias grid of 0.1 meV over 100 meV at 4.5 K went
 from 71 s to 1.7 s per twist and operator.
+
+`fermion_impurity_shell` with `window=None` now warns when the cut is set
+by a ceiling or a floor of what was stored (a sector held only up to some
+energy, or electron numbers outside the stored ones). The states it keeps
+are unchanged.
+`impurity_didv` returns `info["share"]`, the smallest share of the sum
+rule of the operators held by the shell over the twists, and warns below
+`SHARE_TOL` = 0.99. Its curves are unchanged.

@@ -314,6 +314,21 @@ def test_friedel_sum_rule_of_the_anderson_level():
         np.array([0.0]), start, Gamma, T=0.0, nz=2, b=0.6, n=30,
         Lambda=4.0, D=1.0, keep=300, spin_factor=1.0)
     assert np.pi*Gamma*A["d_up"][0] == pytest.approx(1.0, abs=0.03)
+    assert info["share"] == pytest.approx(1.0, abs=1e-10)
+
+
+def test_a_window_that_cuts_the_sum_rule_warns():
+    """An Anderson level whose window keeps the doublet and the empty
+    level, 0.25 above it, and drops the doublon, 0.55 above it: part of
+    the weight of d_up is outside the shell, and impurity_didv says so."""
+    E, F = anderson_level(-0.25, 0.8)
+    start = nrgspectral.fermion_impurity_shell(E, F, window=0.3)
+    assert start.info["nstates"] == 3
+    with pytest.warns(RuntimeWarning, match="sum rule"):
+        _, _, info = nrgspectral.impurity_didv(
+            np.array([0.0]), start, 0.05, T=0.0, nz=2, b=0.6, n=30,
+            Lambda=4.0, D=1.0, keep=300, spin_factor=1.0)
+    assert info["share"] < nrgspectral.SHARE_TOL
 
 
 def test_validation():
@@ -327,8 +342,12 @@ def test_validation():
         sh = nrgspectral.fermion_impurity_shell(E2, F, ceiling=ceiling,
                                                 window=1.0)
     assert sh.info["nstates"] == 3 # the doublon at 0.1 is above the ceiling
-    sh = nrgspectral.fermion_impurity_shell(E2, F, ceiling=ceiling)
+    # the default window is then set by the ceiling, and says so
+    with pytest.warns(RuntimeWarning, match="default window.*store more"):
+        sh = nrgspectral.fermion_impurity_shell(E2, F, ceiling=ceiling)
     assert sh.info["nstates"] == 3
+    with pytest.warns(RuntimeWarning, match="default window.*dn"):
+        nrgspectral.fermion_impurity_shell(E, F, floor={3: 0.3})
     with pytest.raises(ValueError, match="outside E"):
         nrgspectral.fermion_impurity_shell(E, F, floor={3: -1.0}, mu=0.0)
     # an electron number that E does not hold, 0.5 above the ground state:

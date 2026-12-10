@@ -149,6 +149,26 @@ more states or more electron numbers (dn). `info` keeps both distances,
 outside E cannot be checked, so a caller that stores only some of them
 passes their floors.
 
+The default, `window=None`, keeps every state below the lowest ceiling
+and floor. That cut is set by what was stored, not by the physics, so it
+warns too. It matters more than one would guess. On a five-site cluster
+with an odd number of electrons and a zero-bias peak, the floor of dn = 3
+cut at about 5 times the larger charge gap, and the ceiling of 120 states
+per sector at dn = 4 at about 7 times. The zero-bias conductance changed
+by up to a factor of 2 between the two, at the same keep. In both cases
+the window held only about 0.55 of the sum rule of the tip operator. A
+likely reason is that the exchange of the cluster spin with the metal
+comes from virtual charge states at all energies, and the Kondo scale
+depends exponentially on it. So the window is converged by storing more,
+a larger dn and more states per sector, at fixed keep.
+
+`impurity_didv` flags this case: `info["share"]` is the share of the sum
+rule of the operators that the shell holds, and below 0.99 it warns. A
+complete cluster gives 1 to 1e-15. The share is a flag and not an error
+bar: on a four-site cluster a share of 0.94 against 0.98 moved the curve
+by 11 to 18% of its maximum, while on the five-site one the share moved
+by 0.3% and the curve by half.
+
 ## 4a. The coupling vector
 
 The orbital that hybridizes is a keyword. `dense_cluster_blocks(v=)`
