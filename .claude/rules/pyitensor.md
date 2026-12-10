@@ -29,6 +29,17 @@ then checked under `backend.set_backend("jax")` against its NumPy
 result. `pyitensor/task.py` is a worked example. When a step cannot run
 on the device, say so in the method's docstring.
 
+## A state of another site set raises ValueError
+
+`Chain._check_wf_sites` refuses a state whose site indices are not those
+of the session, or of the MPO it meets (`op=`): a state of another
+chain, of a deepcopy, or of another conserved-sector setting. It covers
+two ungraded site sets too since 2026-12-10, where a state of another
+chain gave "scalar() called on a rank-24 ITensor", and every method that
+takes a ket calls it; `overlap` checks the two states against each
+other. v3 throws the same ValueError (`.claude/rules/cpp-backend.md`,
+`test_audit_2026_12_10_low.py::test_a_state_of_another_site_set_raises_value_error`).
+
 ## The MPO builder
 
 MPO construction is not one of the simplifications `"python"` takes:

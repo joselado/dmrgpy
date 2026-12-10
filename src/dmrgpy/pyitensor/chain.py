@@ -790,34 +790,34 @@ class Chain:
         self._check_in_sector(psir, where, hint=hint)
         self._check_in_sector(psil, where, hint=hint)
 
-    def _check_wf_sites(self, wf, where):
-        """Refuse a wavefunction that belongs to a different *sector* site
-        set than this session currently has -- one computed in a sector and
-        handed back after it was cleared, or vice versa, or one from a
-        different sector. Contracting it would not fail loudly (dense
-        storage: the mismatched site indices would simply not contract,
-        silently producing an outer product), so it is checked rather than
-        discovered.
-
-        Deliberately narrower than "any site set that isn't ours": two
-        ungraded site sets of the same shape are left alone, since chains
-        cloned from one another have always been contracted together this
-        way and that is not what sector mode introduced."""
+    def _check_wf_sites(self, wf, where, op=None):
+        """Refuse a wavefunction whose site indices are not those of this
+        session's site set, or, when op is given, of the MPO op it meets:
+        a state of another chain, of a copy of this chain (a clone builds
+        its own site set), or of another conserved-sector setting, even
+        the same sector set again. Contracting it would not fail loudly
+        (dense storage: the mismatched site indices would simply not
+        contract, silently producing an outer product, and later an
+        unclear "scalar() called on a rank-24 ITensor"), so it is checked
+        rather than discovered. v3 throws the same ValueError
+        (chain_session.h's require_sites); only the ket is checked there,
+        since ITensor matches the bra itself (2026-12-10 audit)."""
         if wf is None:
             return
         site = sectortk.chain_site_index(wf)
         if site is None:
             return
-        mine = self.sites.si(1)
-        if site.hasqns() == mine.hasqns() and not site.hasqns():
-            return  # both ungraded: pre-existing behavior, untouched
+        mine = self.sites.si(1) if op is None else sectortk.chain_site_index(op)
+        if mine is None:
+            return
         if site != mine:
             raise ValueError(
                 "%s: this wavefunction belongs to a different site set than "
-                "the chain currently has -- it was built under a different "
-                "conserved-sector setting. Convert it with promote_mps() "
-                "after promote_to_dense(), or rebuild it in the current "
-                "sector." % where)
+                "the chain currently has (a state of another chain, of a "
+                "copy of this chain, or of another conserved-sector "
+                "setting). Rebuild it on this chain; a state of another "
+                "sector converts with promote_mps() after "
+                "promote_to_dense()." % where)
 
     def set_hamiltonian(self, terms):
         ampo = self._ampo(terms)
@@ -1125,8 +1125,9 @@ class Chain:
         return self._apply_mpo(A, wf)
 
     def overlap(self, wf1, wf2):
-        self._check_wf_sites(wf1, "overlap")
-        self._check_wf_sites(wf2, "overlap")
+        # inner() contracts the two states with each other only, so they
+        # need one site set between them, not this chain's
+        self._check_wf_sites(wf1, "overlap", op=wf2)
         return inner(wf1, wf2)
 
     def batched_bras(self, wfs):
@@ -1143,6 +1144,8 @@ class Chain:
         return BatchedBras(wfs)
 
     def overlap_aMb(self, wf1, terms, wf2):
+        self._check_wf_sites(wf1, "overlap_aMb")
+        self._check_wf_sites(wf2, "overlap_aMb")
         # The MPO of the last operator is kept: the purified excited states
         # (algebra/krylov.py's rediagonalize) ask for <i|H|j> of every
         # pair of states with the same H, and building the MPO was two
@@ -1296,6 +1299,7 @@ class Chain:
         return np.array(out, dtype=complex).reshape(dim, dim)
 
     def exponential_apply(self, terms, wf, tau, nsteps):
+        self._check_wf_sites(wf, "exponential_apply")
         H = self._mpo(terms)
         taui = tau / float(nsteps)
         expH = self._custom_exp(H, taui)
@@ -1362,6 +1366,7 @@ class Chain:
         return out
 
     def apply_pure_operator(self, A, wf):
+        self._check_wf_sites(wf, "apply_pure_operator", op=A)
         return self._apply_mpo(A, wf)
 
     def implicit_step(self, wf, betas, shift, shift_energy=False, nsweeps=1,
@@ -1422,6 +1427,7 @@ class Chain:
         is one step of a trajectory the caller drives, so a strip here
         would run on every step and delete the zero-weight directions a
         preceding global_subspace_expand() call exists to add."""
+        self._check_wf_sites(wf, "tdvp_step", op=H)
         if num_center == 1:
             with _bk.pad_bonds_suspended():
                 out = _tdvp_step_fn(wf.copy(), H, dt, cutoff=self.cutoff,
@@ -1478,6 +1484,7 @@ class Chain:
         here, matching mpscpp2/mpscpp3's own evolve_taylor_step()
         bindings (mpscpp2 has no TDVP, so this is its only route to
         TDZ)."""
+        self._check_wf_sites(wf, "evolve_taylor_step", op=H)
         expH = self._evoloperator(H, z)
         return self._apply_mpo(expH, wf)
 
@@ -1534,6 +1541,8 @@ class Chain:
         return mpo_dagger(A)
 
     def overlap_aMb_operator(self, wf1, A, wf2):
+        self._check_wf_sites(wf1, "overlap_aMb_operator", op=A)
+        self._check_wf_sites(wf2, "overlap_aMb_operator", op=A)
         return inner(wf1, A, wf2)
 
     def bond_entropy(self, wf, b):
@@ -1575,6 +1584,7 @@ class Chain:
         return correlator, psi1
 
     def evolve_and_measure(self, terms_h, terms_op, wf, nt, dt, fit_td=True):
+        self._check_wf_sites(wf, "evolve_and_measure")
         ampo_h = self._ampo(terms_h)
         expH = self._evoloperator(to_mpo(ampo_h, cutoff=_BUILD_CUTOFF, maxdim=self.mpomaxm), dt)
         A = self._mpo(terms_op)
@@ -1635,6 +1645,7 @@ class Chain:
         Neel quench at maxm=8, <psi|psi> fell to 0.982 by t=5 and <H> with
         it, a drift of 4.9e-2 where v3 drifts 1.8e-4 -- the same 1.8e-4
         once divided by the norm. See _renormalized()."""
+        self._check_wf_sites(wf, "evolve_and_measure_tdvp")
         H = self._mpo(terms_h)
         A = self._mpo(terms_op)
         psi = wf.copy()
@@ -1702,6 +1713,7 @@ class Chain:
         docstring for why `wf` is copied here too, and quench_tdvp_gse()'s
         for the exemption from `backend.set_pad_bonds` (the strip below
         runs on the copy, so the caller's `wf` keeps its padding)."""
+        self._check_wf_sites(wf, "evolve_and_measure_tdvp_gse")
         H = self._mpo(terms_h)
         A = self._mpo(terms_op)
         psi = _strip_bond_padding(wf.copy())
@@ -1739,6 +1751,7 @@ class Chain:
         for the reason given there; the expansion itself is
         rank-revealing, and the SVD that trims each bond drops zero
         singular values."""
+        self._check_wf_sites(wf, "tdvp_cbe_step", op=H)
         return self._cbe_step(wf.copy(), H, dt)
 
     def quench_tdvp_cbe(self, terms_h, terms_i, terms_j, nt, dt):
@@ -1774,6 +1787,7 @@ class Chain:
         """CBE counterpart of evolve_and_measure_tdvp(): `wf` is copied
         (the step mutates its input) and the norm is put back after every
         step, since the SVD that trims each bond discards weight."""
+        self._check_wf_sites(wf, "evolve_and_measure_tdvp_cbe")
         H = self._mpo(terms_h)
         A = self._mpo(terms_op)
         psi = _strip_bond_padding(wf.copy())
@@ -1825,6 +1839,7 @@ class Chain:
         the state is put back to `wf`'s own norm after every step (the
         TEBD truncation loses norm exactly as two-site TDVP's does; on the
         12-site Neel quench at maxm=8, <psi|psi> reached 0.970 by t=5)."""
+        self._check_wf_sites(wf, "evolve_and_measure_tebd")
         evolver = _TEBDEvolver(self.sites, terms_h, dt, cutoff=self.cutoff, maxdim=self.maxm)
         A = self._mpo(terms_op)
         psi = wf.copy()
