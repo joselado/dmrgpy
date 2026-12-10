@@ -1367,7 +1367,11 @@ def get_stm_spectrum(fc, es, delta=None, imp=None, site=None, U=0.0, q=0.0,
     if ground_level and not ed:
         raise ValueError("get_stm_spectrum: ground_level=True averages the "
                          "lowest level on ED only; this call runs DMRG")
-    injected = getattr(getattr(fc, "ED_obj", None), "_injected_state", False)
+    # the mark of a set_gs() state lives on the ED object, and restart()
+    # and set_hamiltonian() retire that object by has_ED_obj only, so the
+    # mark is read only from a current one (2026-12-10 hole hunt)
+    injected = (getattr(fc, "has_ED_obj", False)
+                and getattr(getattr(fc, "ED_obj", None), "_injected_state", False))
     if ed and ground_level is not False and not injected:
         members = _ed_ground_level(fc)
         if len(members) > 1: # the T = 0 average over the level

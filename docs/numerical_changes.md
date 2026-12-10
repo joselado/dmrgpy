@@ -3438,3 +3438,37 @@ bond-dimension ramp, as excited states always did.
 - A fresh v3 sector solve costs more: 39 to 41 s against 27 s for a
   Hubbard chain of 20 sites at Nf=20, `maxm=128`, `nsweeps=12`, on one
   core. A warm start and every solve outside a sector keep the ramp.
+
+## The 2026-12-10 hole hunt, the Kondo fixes
+
+- `ysr.get_stm_spectrum` on ED after `set_gs()` and then `restart()` or
+  `set_hamiltonian()` averages over a degenerate ground level on its
+  first call, as on every later call. On two spins on a metal
+  (`spin_chain_on_metal(3, 2, site=[0, 2], Js=0.5, JK=2, Delta=0.3,
+  Upen=6)`) that first call was 0.26 to 0.33 of the peak off the average.
+- `get_kondo_screening` returns zero Schmidt coefficients and a zero `rho`,
+  with a warning, when H conserves the charge of the impurity orbitals and
+  the state holds a number of electrons there other than one. On
+  `kondo_chain(4, S="1")` the Schmidt values were [0.593, 0.512, 0.464,
+  0.413] on ED and [1.088, 0.300, 0, 0] on v3, normalized from a trace of
+  rounding noise; on `anderson_chain(3, ed=-3, tD=0)` they were [0.93,
+  0.37]. All are now zeros. `M_imp` and `M_n` do not change.
+- `get_kondo_cloud` with the default `imp` on a chain whose impurity has
+  several sites and one channel (`kondo_chain` with S > 1/2,
+  `spin_chain_on_metal`) measures the summed impurity spin. On
+  `kondo_chain(5, J=0.4, Lambda=2, S="1", B=0.05)` with `connected=True`,
+  `mu` goes from 0.1009 to 0.1779, `Sigma(L-1)` from 0.119 to 0, `xi`
+  from NaN to 5 and `nd` from 1 to 2. On `spin_chain_on_metal(2, 5,
+  JK=0.4, Js=0.3, Lambda=2, B=0.05)` the connected `Sigma(L-1)` goes from
+  0.94 to 0 and `xi` from NaN to 5. `imp=0` gives the old numbers, and
+  with `connected=True` it now warns. A one-site impurity and the
+  two-level `anderson_chain` do not change.
+- `leading_log_dIdV(e_cut=)` and `get_kondo_spectrum(order="LL", e_cut=)`
+  check the cut at second order in Jrho_s too, and `info` gains
+  `cut_error_second_order`. `cut_error` is now the growth of the coupling
+  times the larger of the first- and second-order errors. The returned
+  dI/dV does not change. On an S=2 adatom (D Sz^2 + B Sz, cut at 2 meV,
+  omega0 = 20 meV, Jrho_s = -0.05) `cut_error` goes from 0 to about 0.09
+  for a true error of 0.072 of the peak, and the call now warns. Where
+  the first order dominates, as on the 6-spin chain of the tests,
+  `cut_error` does not move.

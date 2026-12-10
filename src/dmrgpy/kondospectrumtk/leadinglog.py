@@ -121,9 +121,10 @@ REAL_TOL = 1e-12
 SZ_BLOCKS_FROM = 32
 
 # with e_cut, the flow runs on the states up to e_cut, and the call warns
-# when the first-order error of that cut, the third order on the whole
-# spectrum minus the third order on the kept states, is above this fraction
-# of the peak of the third-order curve (see _CutSpectrum)
+# when the estimated error of that cut, from the third order on the whole
+# spectrum minus the third order on the kept states and from the error at
+# second order (_cut_error_second_order), is above this fraction of the
+# peak of the third-order curve (see _CutSpectrum)
 CUT_TOL = 1e-2
 
 # a state within this fraction of the spread of the spectrum above the
@@ -1137,6 +1138,76 @@ def _cut_error(ks, kept, eVs, Jrho_s, U, T0, omega0, Gamma0, p_cut):
     return (float(np.max(np.abs(diff))) if len(eVs) else 0.), float(peak)
 
 
+def _cut_error_second_order(ks, kept, eVs, Jrho_s, U, T0, omega0, Gamma0, p_cut):
+    """The error of the cut at second order in Jrho_s, which the first-order
+    check does not see for a dropped state c that no tip-spin operator
+    reaches from an occupied state (two spin flips away, on an impurity
+    that conserves S^z). Such a state enters through the sample vertex
+    between kept states: at first order in Jrho_s it adds
+
+        dG^l_xy = -(i/2) Jrho_s sum_c eps_jkl S^k_xc S^j_cy [F(e_y - e_c) + F(e_c - e_x)],
+
+    the vertex correction of the flow with the cuts of G at omega=0 (with
+    the cuts of the tip vertex at the bias in their place, the golden rule
+    of S + dG gives the third order of conductance.py exactly). The third
+    order on the kept states with S -> S + dG, to first order in dG, is
+    the error of the cut at second order. Returns its largest value over
+    the biases. dG is formed only on the rows of the occupied and the open
+    final states, the ones the third order reads, and filled in by its
+    Hermiticity; the dropped states are summed in chunks."""
+    import copy
+    from . import conductance
+    from .stepfunctions import cached_fbuilder
+    e = np.asarray(ks.e, dtype=float)
+    keep = kept.keep
+    drop = np.setdiff1d(np.arange(len(e)), keep)
+    if not len(drop) or not len(eVs) or Jrho_s == 0.:
+        return 0.
+    Fb = (cached_fbuilder(ks.T, omega0=omega0, Gamma0=Gamma0, kB=ks.kB)
+          if ks.T > 0. else None)
+    F = conductance._get_F(ks, omega0, Gamma0, Fb)
+    occ = conductance._occupied_states(kept, p_cut)
+    rows = np.union1d(occ, conductance._final_states(kept, occ, eVs))
+    S = [np.asarray(s) for s in (ks.Sx, ks.Sy, ks.Sz)]
+    ex, ey = e[keep][rows], e[keep]
+    acc = [0., 0., 0.]
+    chunk = max(1, int(conductance.CHUNK_ENTRIES)//len(keep))
+    for c0 in range(0, len(drop), chunk):
+        dc = drop[c0:c0+chunk]
+        Fcy = F((ey[None, :] - e[dc][:, None]).ravel()).reshape(len(dc), len(keep))
+        Fxc = F((e[dc][None, :] - ex[:, None]).ravel()).reshape(len(rows), len(dc))
+        A = [s[np.ix_(keep[rows], dc)] for s in S]
+        B = [s[np.ix_(dc, keep)] for s in S]
+        for l in range(3): # eps_jkl = +1 for j = l+1, k = l+2
+            j, k = (l+1) % 3, (l+2) % 3
+            acc[l] = acc[l] + (A[k] @ (B[j]*Fcy) + (A[k]*Fxc) @ B[j]
+                               - A[j] @ (B[k]*Fcy) - (A[j]*Fxc) @ B[k])
+    dG = []
+    for l in range(3):
+        d = np.zeros((len(keep), len(keep)), dtype=complex)
+        d[:, rows] = (-0.5j*Jrho_s*acc[l]).conj().T
+        d[rows, :] = -0.5j*Jrho_s*acc[l]
+        dG.append(d)
+    eps = 1e-3
+
+    def dressed(sign):
+        out = copy.copy(kept)
+        out.Sx, out.Sy, out.Sz = (s + sign*eps*d for s, d in
+                                  zip((kept.Sx, kept.Sy, kept.Sz), dG))
+        return out
+
+    def third(s):
+        g = conductance.third_order_kondo_dIdV(s, eVs, Jrho_s, T0=T0, omega0=omega0,
+                                               Gamma0=Gamma0, p_cut=p_cut, Fb=Fb)
+        if U != 0.:
+            g = g + conductance.third_order_potential_dIdV(s, eVs, Jrho_s, U, T0=T0,
+                                                           omega0=omega0, Gamma0=Gamma0,
+                                                           p_cut=p_cut, Fb=Fb)
+        return g
+    lin = (third(dressed(1.)) - third(dressed(-1.)))/(2.*eps)
+    return float(np.max(np.abs(lin)))
+
+
 def _cut_weight(ks, keep, occ):
     """The largest share over the occupied states a of the sum rule
     sum_b |<a|S|b>|^2 = <a|S.S|a> that lies on the states the cut drops."""
@@ -1264,13 +1335,21 @@ def leading_log_dIdV(ks, eVs, Jrho_s, U=0.0, T0=1.0, omega0=20e-3,
     first order: there the flow is the third order, so the third order on
     the full spectrum minus that on the kept states is the error of the
     cut at first order in Jrho_s, at a cost of n_occ d^2, relative to the
-    peak of the full second plus third order. The logs carry it as they
-    carry the coupling, so the estimate of the error of the flow is that
-    number times the growth of the sample coupling, max_coupling/|Jrho_s|,
+    peak of the full second plus third order. That number is blind to a
+    dropped state that no tip-spin operator reaches from an occupied state
+    (two spin flips away, on an impurity that conserves S^z), so the check
+    also takes the error at second order, the third order on the kept
+    states with the sample vertex dressed by the dropped ones
+    (_cut_error_second_order). The logs carry both as they carry the
+    coupling, so the estimate of the error of the flow is the larger of
+    the two times the growth of the sample coupling, max_coupling/|Jrho_s|,
     and above CUT_TOL it warns naming e_cut. Measured against the full
-    flow it is 0.74 to 1.8 of the true error wherever that is above 1e-4
-    of the peak (README, section 7); below, it can miss by 10, on errors
-    of 1e-5.
+    flow it is 0.74 to 1.8 of the true error on a 6-spin chain wherever
+    that is above 1e-4 of the peak, where the first order dominates, and
+    0.9 to 1.5 on an S=2 adatom whose dropped states are two flips away,
+    where the first order is 0 (README, section 7). Below 1e-4 the first
+    order alone could miss by 10; with the second order, at Jrho_s = -0.3
+    and errors of 4e-7 to 5e-7 on the 6-spin chain, it is 0.95 to 1.27.
 
     return_info=True also returns a dict with D_stop, max_coupling (the
     largest running sample coupling, Jrho_s itself at the start), coupling
@@ -1278,7 +1357,9 @@ def leading_log_dIdV(ks, eVs, Jrho_s, U=0.0, T0=1.0, omega0=20e-3,
     (True when every flow ran on the S^z blocks) and sz_rotated (True when
     one ran in the eigenbasis of S^z_tot); with e_cut also e_cut (the cut
     in effect), n_kept, cut_error (the estimate above, over the peak),
-    cut_error_first_order (the exact error at first order) and cut_weight (the largest share of the sum rule <a|S.S|a> of an
+    cut_error_first_order (the exact error at first order),
+    cut_error_second_order (the error at second order, over the peak) and
+    cut_weight (the largest share of the sum rule <a|S.S|a> of an
     occupied state a on the dropped states)."""
     if onshell not in ("thermal", "T0"):
         raise ValueError("onshell must be \"thermal\" or \"T0\", got %r" % (onshell,))
@@ -1292,12 +1373,16 @@ def leading_log_dIdV(ks, eVs, Jrho_s, U=0.0, T0=1.0, omega0=20e-3,
             raise ValueError("e_cut must be a nonnegative energy, got %r" % (e_cut,))
         keep, e_cut = _cut_states(ks, e_cut, occ, eVs)
         cut = {"e_cut": e_cut, "n_kept": len(keep), "cut_error": 0.,
-               "cut_error_first_order": 0., "cut_weight": 0.}
+               "cut_error_first_order": 0., "cut_error_second_order": 0.,
+               "cut_weight": 0.}
         if len(keep) < len(ks.e):
             kept = _CutSpectrum(ks, keep)
             cut["cut_weight"] = _cut_weight(ks, keep, occ)
             error, peak = _cut_error(ks, kept, eVs, Jrho_s, U, T0, omega0, Gamma0, p_cut)
             cut["cut_error_first_order"] = error/peak if peak > 0. else 0.
+            error = _cut_error_second_order(ks, kept, eVs, Jrho_s, U, T0, omega0,
+                                            Gamma0, p_cut)
+            cut["cut_error_second_order"] = error/peak if peak > 0. else 0.
             # the occupied states are kept and max(p) with them, so the
             # same states are occupied on the cut spectrum
             ks = kept
@@ -1370,17 +1455,20 @@ def leading_log_dIdV(ks, eVs, Jrho_s, U=0.0, T0=1.0, omega0=20e-3,
             "sz_rotated": sz_rotated}
     if cut is not None:
         # the logs carry the error of the cut as they carry the coupling:
-        # the first-order error times the growth of the sample coupling
-        # was 0.87 to 1.15 of the error of the flow on the trimer of the
-        # README (section 7) and 0.74 to 1.8 on a 6-spin chain, wherever
-        # the error was above 1e-4 of the peak
+        # the larger of the errors at first and second order times the
+        # growth of the sample coupling was 0.74 to 1.8 of the error of the
+        # flow on a 6-spin chain, wherever that was above 1e-4 of the peak,
+        # and 0.9 to 1.5 on an S=2 adatom whose dropped states are two spin
+        # flips away, where the first order is exactly 0 (README, section 7)
         growth = max(1., max_coupling/abs(Jrho_s)) if Jrho_s != 0. else 1.
-        cut["cut_error"] = cut["cut_error_first_order"]*growth
+        cut["cut_error"] = growth*max(cut["cut_error_first_order"],
+                                      cut["cut_error_second_order"])
         info.update(cut)
         if cut["cut_error"] > CUT_TOL:
             warnings.warn("leading_log_dIdV: the cut e_cut=%g keeps %d states, and its "
-                          "error is about %.2g of the peak (above %g), the error at "
-                          "first order in Jrho_s times the growth of the coupling; "
+                          "error is about %.2g of the peak (above %g), the larger of its "
+                          "errors at first and second order in Jrho_s times the growth "
+                          "of the coupling; "
                           "raise e_cut" % (cut["e_cut"], cut["n_kept"],
                                            cut["cut_error"], CUT_TOL),
                           RuntimeWarning, stacklevel=2)

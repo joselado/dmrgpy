@@ -7141,7 +7141,7 @@ the occupied states, the thermal kernel, the memory model, the device
 route, the S^z blocks (through a restricted `eigenbasis_operator`) and the
 NaN mask around the stop all see the cut spectrum and nothing below them
 changed. The full `ks` is read once more, for the certificate
-(`_cut_error`, the third order on both spectra). With `e_cut=None` nothing
+(`_cut_error`, the third order on both spectra, and `_cut_error_second_order`, the third order on the kept states with the vertex dressed by the dropped ones). With `e_cut=None` nothing
 is wrapped, and a cut above the spectrum is not wrapped either
 (`tests/test_kondo_leading_log_cut.py`).
 

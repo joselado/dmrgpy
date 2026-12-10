@@ -624,12 +624,18 @@ lines of `leading_log_dIdV`, so everything below sees the cut spectrum;
 the occupied states, every final state open at a bias and whole levels
 are always kept, and a lower e_cut is raised with a warning. The check:
 the third order on the full spectrum minus that on the kept states is the
-exact error at first order, and `cut_error` is that times
+exact error at first order, the error at second order is
+`_cut_error_second_order` (the rule of 2026-12-10 at the end of this
+file), and `cut_error` is the larger of the two times
 max(1, max_coupling/|Jrho_s|), warned above `CUT_TOL` = 1e-2. Do NOT drop
 the growth factor: the first-order number alone was 5 to 6.6 times below
 the error on the 924-state trimer at Jrho_s = -0.15 (coupling 0.15 to
-0.86), and with it 1.05 to 1.63; on a 6-spin chain 0.74 to 1.8 where the
-error is above 1e-4, and up to 10 times low below that. Do NOT use the
+0.86), and with it 1.05 to 1.63; on a 6-spin chain, where every dropped
+state is one spin flip away, 0.74 to 1.8 where the error is above 1e-4,
+and the first order alone up to 10 times low below that (with the second
+order 0.95 to 1.27 at Jrho_s = -0.3 and a 3 meV cut). It is blind to a
+dropped state two flips away (0 against 7.2% of the peak on an S=2
+adatom), so those numbers do not hold in general. Do NOT use the
 sum-rule weight (`cut_weight`) as the check, it is 3 to 20 times looser.
 On the trimer 1 eV keeps 363 states and moves dI/dV by 1.9e-5 of the peak
 (`tests/test_kondo_leading_log_cut.py`).
@@ -1171,3 +1177,47 @@ statement it used to carry; the sections above have the measurements.
   in the window, since a Ritz value lies above the eigenvalue it approaches,
   and with S^z_tot conserved the start is put on its sector, so the space
   stops once it is spanned (`test_audit_2026_11_21_kondo_krylov.py`).
+
+## The durable rules of the 2026-12-10 hunt
+
+- **`ysr.get_stm_spectrum` reads the mark of a `set_gs()` state only from
+  a current ED object** (`fc.has_ED_obj`). `restart()` and
+  `set_hamiltonian()`, with or without restart, retire the ED object by
+  that flag only, and the stale mark skipped the average over a
+  degenerate ground level on the first ED call (0.26 to 0.33 of the peak
+  off on two spins on a metal) (`test_audit_2026_12_10_kondo.py`).
+- **`get_kondo_screening` reads a frozen impurity charge from H, not from
+  the size of the single-occupancy weight.** When no term of H changes
+  the charge of the impurity sites (`kondoscreening._impurity_charge_frozen`,
+  factor by factor with the charge tables of `multioperatortk/charge.py`)
+  and the state holds one number of electrons there other than one, the
+  block is exactly zero: schmidt and rho come back as zeros with a
+  RuntimeWarning, on every backend. Before, the trace of rounding noise
+  (2e-32 on ED, 1e-16 on v3) was normalized into Schmidt values. Do NOT
+  use a threshold on the trace: at tD=1e-9 a weight of 1.8e-19 is genuine
+  (`test_audit_2026_12_10_kondo.py`).
+- **`get_kondo_cloud` sums the spins of an impurity of several sites.**
+  With `imp=None` and one channel (kondo_chain with S>1/2,
+  spin_chain_on_metal) the impurity spin is sum_a S_a over fc.impurity and
+  the lead is fc.channels[0] without the impurity sites; with several
+  channels (the two-level anderson_chain) the default stays the first
+  level against channel 0. Site 0 alone gave a connected Sigma(L-1) of
+  0.119 on kondo_chain(S=1) in a field, where the sum gives 0 to 1e-12.
+  The connected form has a sum rule in an eigenstate of Sz_tot, checked
+  when the spread sqrt(<dSz_tot^2>/mu) is below sum_rule_tol; a doublet
+  that mixes Sz (odd L at B=0) is not checked. Do NOT go back to "the
+  connected form has no sum rule" (`test_audit_2026_12_10_kondo.py`).
+- **The e_cut check of the leading-log flow has a second-order term.**
+  `leadinglog._cut_error_second_order` dresses the sample vertex between
+  kept states by the dropped ones at first order, dG^l_xy = -(i/2) Jrho_s
+  sum_c eps_jkl S^k_xc S^j_cy [F(e_y - e_c) + F(e_c - e_x)], and takes
+  the third order on the kept states to first order in dG. `cut_error`
+  is growth*max(first, second order). Without it a dropped state two spin
+  flips from the occupied ones (an S=2 adatom, D Sz^2, cut at 2 meV)
+  gave cut_error = 0 against a true error of 7.2% of the peak, silent.
+  The same vertex with the tip cuts at the bias reproduces the third
+  order of conductance.py exactly (ratio 1 to 1e-6), which fixes its
+  normalization. The returned dI/dV does not depend on the check. Do NOT
+  replace it by a weight share of S^a S^b on the dropped states: it has
+  no kernel, so it does not fall as omega0/|e_c| above omega0
+  (`test_audit_2026_12_10_kondo.py`).

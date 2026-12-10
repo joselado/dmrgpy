@@ -143,8 +143,11 @@ to 1 above the ground state only, in the units of $H$. The occupied states
 and every final state that is open at a bias are always kept, and the cost
 of the flow falls as the cube of the number of kept states. The call
 checks the cut. At first order in $J\rho_s$ its error is exactly the third
-order on the full spectrum minus the third order on the kept states, and
-the logs enlarge it as they enlarge the coupling. The call warns, naming
+order on the full spectrum minus the third order on the kept states. A
+dropped state two spin flips away from the occupied states is seen only
+at second order, through the vertex between kept states, and the check
+takes that order too. The logs enlarge both as they enlarge the
+coupling. The call warns, naming
 `e_cut`, when this estimate is above $10^{-2}$ of the peak. For a Hubbard
 chain of 6 spinful orbitals in a sector of 924 states, with $\omega_0=0.5$ eV, `e_cut=1.0` keeps 363 states
 and changes $dI/dV$ by $2\times10^{-5}$ of its peak.
@@ -534,8 +537,13 @@ cloud does not fit in the lead yet.
 - `B` and `connected=True`: a field on the dot. Then $S^z_{\text{tot}}$
   is the only conserved spin, and we use the connected form
   $(\langle S^z_d S^z_i\rangle - \langle S^z_d\rangle\langle S^z_i\rangle)/
-  (\langle S^z_d S^z_d\rangle - \langle S^z_d\rangle^2)$, which has no sum
-  rule. `r["mu"]` is the moment $\langle (S^z_d)^2\rangle - \langle S^z_d\rangle^2$.
+  (\langle S^z_d S^z_d\rangle - \langle S^z_d\rangle^2)$. In an
+  eigenstate of $S^z_{\text{tot}}$ it also closes, $\Sigma(L-1)=0$, and a
+  warning says when it does not.
+  `r["mu"]` is the moment $\langle (S^z_d)^2\rangle - \langle S^z_d\rangle^2$.
+- `imp`: the impurity sites. By default all the sites of `fc.impurity`
+  on a chain with one channel, so for `ysr.kondo_chain` with $S>1/2$ the
+  cloud is that of the total impurity spin.
 - `maxm`: a metallic lead is entangled at every bond, so it needs a
   large bond dimension. At $L=40$, `maxm=64` gave $\xi_{0.9}=14$ and
   `maxm=80` and 100 gave 15. A too small bond dimension also breaks the
