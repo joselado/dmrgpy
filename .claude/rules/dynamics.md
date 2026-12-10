@@ -190,3 +190,13 @@ edited. The convention every submode returns is in the module docstring of
   omega 1.6 to 2.5) the warm start moved the weight by 3e-3 to 3e-2, above
   a tenth of `cvm_weight_tol`, and saved no time
   (`test_resolvent_krylov_basis.py`).
+- **The drift of the biorthogonal evolution is a check, not an error
+  bound.** eps = |<L|R>/<psi0|psi0> - 1| of
+  `evolve_and_measure_biorthogonal` is conserved by the exact evolution,
+  but the ratio O_LR amplifies a truncation error by about 1/beta, beta =
+  |<L|R>| for unit states. On the 6-site non-normal XY chain the error
+  relative to max|O_LR| was 8 to 15 times eps while beta stayed above
+  1e-4 and up to 110 times eps below 1e-5, never above 3e-4 of
+  max|O_LR| while silent. The warning stays on eps alone (`EPS_WARN`):
+  do NOT warn on eps/min(beta), which fires on runs that agree with the
+  exact evolution (2026-12-10 audit, `docs/biorthogonal_tdvp_plan.md`).

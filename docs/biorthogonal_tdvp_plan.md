@@ -55,7 +55,15 @@ A second number, beta(t) = |<L(t)|R(t)>| for unit-norm L and R, is the
 global overlap ratio of the paper (its Eq. 14). It is not an error. It
 decays when gain and loss pull the two states apart, and then a fixed
 truncation error is amplified by roughly 1/beta in the ratio. The drift
-eps already contains this amplification, so the warning is on eps alone.
+eps is a consistency check of the truncation, not a bound on the error of
+O_LR. On the 6-site non-normal XY chain (hoppings e^{+g} and e^{-g},
+g=1.6 to 2.0, cutoff 1e-12, t=3) the error relative to max|O_LR| was 8 to
+15 times eps while beta stayed above 1e-4, and up to 110 times eps once
+beta fell below 1e-5 (g=2.0: 3e-4 against eps 2.7e-6, beta 1.7e-6). No
+silent run of that scan was off by more than 3e-4 of max|O_LR|. Beyond it
+the drift crossed 1e-3 and warned. A warning on eps/min(beta) fires on
+runs that agree with the exact evolution, so the warning stays on eps
+alone (2026-12-10 audit).
 
 ## Interface (the author's picks of 2026-12-09)
 

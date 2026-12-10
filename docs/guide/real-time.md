@@ -109,12 +109,14 @@ sc.set_hamiltonian(h1 + 0.3j*sc.Sz[0])     # non-Hermitian H1
 ```
 
 The overlap $\langle L(t)|R(t)\rangle$ is conserved by the exact evolution,
-so its drift `info["eps"]` measures the error of the truncation. The
+so its drift `info["eps"]` is a check of the truncation, not a bound on
+the error of $O_{LR}$. The
 method warns when it exceeds $10^{-3}$; then raise `sc.maxm` or lower
 `sc.cutoff`. The drift does not see the error of the time step, since a
 step error conserves the overlap too, so check `dt` by halving it. `info["beta"]` is $|\langle L|R\rangle|$ for unit
 states: it decays when gain and loss pull the two states apart, and then
-the ratio is more sensitive to truncation. It uses two-site TDVP, on
+the ratio is more sensitive to truncation. Once it falls below about
+$10^{-5}$, the error of $O_{LR}$ can be 100 times the drift. It uses two-site TDVP, on
 `itensor_version=3` and `"python"`; `mode="ED"` states are evolved exactly.
 The method follows arXiv:2609.15099 (Javanmard and Kazemian), with each
 state truncated on its own.

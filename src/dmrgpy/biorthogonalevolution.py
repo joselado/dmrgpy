@@ -16,8 +16,11 @@ MultiOperator; NH-DMRG's transposed left state is another object, and
 conj(L) under H^T with the same step would be e^{+iH^dagger t}.
 
 The certificate is exact: <L(t)|R(t)> = <psi0|psi0> for the exact
-evolution, so eps(t) = |<L(t)|R(t)>/<psi0|psi0> - 1| measures the error
-of the truncation (Eq. 18 there). It does not see the time-step error: a
+evolution, so eps(t) = |<L(t)|R(t)>/<psi0|psi0> - 1| is a check of the
+truncation (Eq. 18 there). It is not a bound on the error of O_LR: the
+ratio amplifies a truncation error by about 1/beta, beta = |<L|R>| for
+unit states, and once beta falls below about 1e-5 the error can be 100
+times eps. It does not see the time-step error: a
 step error acts as a changed H', and e^{-i dt H'} on R with
 e^{-i dt H'^dagger} on L conserves <L|R> just as well (measured on the
 paper's chain, 3.8e-5 at dt=0.05 and 1.5e-5 at dt=0.025 with eps 3e-7);
