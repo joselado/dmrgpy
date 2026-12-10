@@ -464,3 +464,202 @@ each Ritz vector, which the block Gram-Schmidt can flip (fixed in
 tests, 0 failures, 0 errors, 93 skips, all v2 or the known small-units
 xfails), and the other 23 groups passed in the first run (888 tests), but
 there about 118 v3 tests were skipped.
+
+## Measured on 2026-12-10
+
+We will now see where the time of every case of
+`benchmarks/kondo_speedups/cases.py` goes on the tree of 2026-12-10
+(`88522a6`), and what each change of the night bought. All numbers are
+from one Triton node type, an Intel Xeon Gold 6248 on one core with BLAS
+pinned (csl25 for the profile), the minimum of two runs in fresh
+processes, and the cumulative time of the watched functions from one more
+run under cProfile. Three light cases were added (`ae79559`): ED at 10 K
+with 61 biases and the leading-log flow on 7 spins at 2 K stand in for the
+two heavy cases, and `ll_n9_T0_ecut5` is the flow of `ll_n9_T0` with
+`e_cut=5e-3`.
+
+Note that every call includes about 1.5 s of imports. The runner sets
+`PYTHONDONTWRITEBYTECODE=1`, and `get_kondo_spectrum` imports the
+conductance module and numba on its first call. This is not a hot spot of
+the method, and it is the same before and after every change.
+
+| case | call | where the time goes |
+|---|---|---|
+| ED, 10 spins, T=0, 41 biases | 2.1 s | imports 1.5 s, `KondoSpectrum` 0.52 s (eigh 0.33 s), third-order Kondo term 0.19 s (F0 0.15 s) |
+| ED, 10 spins, 1 K, 41 biases | 3.5 s | third-order Kondo term 1.19 s, of which the F spline 0.91 s; imports 1.5 s |
+| ED, 9 spins, 20 K, 41 biases | 27.0 s | hub blocks of the third-order term 23.8 s, of which `c_einsum` 21.3 s; F 1.3 s, Theta 1.1 s, `levi_civita` 1.2 s, second order 0.9 s, potential term 0.7 s |
+| ED, 10 spins, 10 K, 61 biases | 236 s | hub blocks 232 s, of which `c_einsum` 220 s; F 7.2 s, Theta 5.7 s, `levi_civita` 4.6 s |
+| TASK, order 2, nkry=100, 121 biases | 2.6 s | the build 2.2 s (block Krylov 2.0 s, `apply_many` 1.2 s) |
+| TASK, order 3, nkry=300, 0.3 K, 241 biases | 15.1 s | the build 8.1 s (block Krylov 6.8 s), third-order Kondo term 7.8 s, of which the F spline 7.0 s (scipy's evaluation 6.6 s) |
+| TASK, n_gs=2, a scan of 4 values of U | 3.4 s | `get_excited_states` 1.9 s, the projected spectrum 1.4 s |
+| KRYLOV, 12 spins, 1 K, 61 biases | 33.9 s | third-order Kondo term 16.3 s (the F spline 11.8 s), `state_spectrum` 15.5 s (block Krylov 12.9 s, of which `orth` 9.7 s) |
+| KRYLOV, 12 spins, 1 K, zero field | 12.1 s | third-order Kondo term 5.1 s (F 3.5 s), `state_spectrum` 5.1 s (`orth` 3.6 s) |
+| LL, 9 spins, T=0, 61 biases | 200.8 s | right-hand side of the flow 184 s: `_bracket` 82 s, the hole sum 74 s, the operands of the tip vertex (einsum) 16.5 s |
+| LL, 9 spins, T=0, `e_cut=5e-3` | 121.3 s | right-hand side 109 s: the hole sum 50 s, `_bracket` 44 s, einsum 7.7 s |
+| LL, 7 spins, 2 K, 61 biases | 351.2 s | the operands of the tip vertex (einsum) 106 s, `_tip_bracket` itself 66 s, the DOP853 step itself 67 s, the thermal hole sum 42 s; peak 1.9 GB |
+
+So four things are pure implementation and large: the einsum of the hub
+blocks on ED at T>0, the scipy spline of F on the TASK and Krylov routes
+at T>0, the einsum that builds the operands of the tip vertex in the
+leading-log flow, and the hole sum of the flow. `_bracket` is four
+matrix products of 2d by 2d and is already BLAS. The step of DOP853 is
+inside scipy. The block Gram-Schmidt `orth` is bound by memory, and a
+version with fewer passes would change the Krylov basis at roundoff.
+
+### The hub blocks of the ED route (`033ef31`)
+
+In the hub blocks of `third_order_kondo_dIdV` the hub index sits in all
+three operands, so `np.einsum` could not hand the sum to BLAS and ran it
+in its own loops. `_hub_sum` makes the sum over the intermediate state a
+matrix product per hub, and then the small product with the step. We
+measured the third-order term alone on the same spectrum in one process,
+and the whole call against `88522a6` in fresh processes:
+
+| case | third-order term | call |
+|---|---|---|
+| ED, 9 spins, 20 K, 41 biases | 23.4 s to 3.1 s (7.5x) | 27.2 s to 7.0 s (3.9x) |
+| ED, 10 spins, 10 K, 61 biases | 225.7 s to 25.0 s (9.0x) | 237.4 s to 36.3 s (6.5x, one run each) |
+
+The curve moves by 2.7e-16 and 3.9e-16 of the peak on the whole call.
+The same change on the one-block sums, the path with one occupied state
+that TASK and Krylov take, gave 1.10x on ED at 1 K and 1.03x on the
+12-spin Krylov case, so those keep `np.einsum`.
+
+### The operands of the tip vertex (`6338ba7`)
+
+The direct and exchange sums of `_tip_bracket` first build an operand
+that sums two products over the electron spin. `np.einsum` ran it at 6
+to 15 ns per entry, and its output then needed a copy to be reshaped.
+Two numba kernels without fastmath make the same products and the same
+sum in the same order, so the operands are equal to the last bit, on the
+real and on the complex route. The new arrays are contiguous, so the
+reshape copy of the einsum output is gone as well:
+
+| impurity states d, occupied m | P, einsum to numba | Q, einsum to numba |
+|---|---|---|
+| 256, 1 | 3.0 to 0.2 ms | 2.2 to 0.2 ms |
+| 512, 1 | 12.3 to 1.4 ms | 8.9 to 1.4 ms |
+| 128, 20 | 15.9 to 1.2 ms | 12.0 to 1.0 ms |
+| 128, 100 | 87.0 to 13.7 ms | 67.1 to 13.6 ms |
+
+On the whole call the leading-log flow of 7 spins at 2 K with 61 biases
+goes from 354.6 s to 245.0 s (1.45x), and that of 9 spins at T=0 from
+206.6 s to 196.0 s (1.05x), where the einsum was only 8% of the flow.
+The curve is the same to the last bit in both, a difference of exactly 0.
+
+### The thermal Kondo log F (`67e9b99`)
+
+At T>0 the third-order Kondo term reads F(eps,T) off a cubic spline, and
+scipy's `PPoly` finds the interval of each point by bisection. The numba
+kernel `_spline_or_F0` guesses the interval from x on the uniform part of
+the table and from log(x) on its geometric tails, corrects the guess
+against the knots, and forms the cubic in the order of `PPoly`. So inside
+the table the value is the same to the last bit, and outside it is F0 as
+before. Arrays below `SPLINE_NUMBA_POINTS` = 1e5 stay on scipy.
+
+| what | before | after |
+|---|---|---|
+| 6.6 million points, 0.3 K and 1 K | 0.30 s | 0.12 s (2.4x, 2.7x) |
+| 6.6 million points, 10 K and 20 K | 0.33 s, 0.30 s | 0.06 s (5.7x, 5.3x) |
+| third-order term, TASK, 0.3 K | 7.81 s | 4.93 s (1.58x) |
+| third-order term, KRYLOV, 12 spins, 1 K | 16.57 s | 8.70 s (1.91x) |
+| third-order term, ED, 10 spins, 1 K | 1.17 s | 0.76 s (1.54x) |
+| call, TASK, order 3, 0.3 K | 15.0 s | 12.8 s (1.18x) |
+| call, KRYLOV, 12 spins, 1 K, a field | 34.3 s | 27.2 s (1.26x) |
+| call, KRYLOV, 12 spins, 1 K, zero field | 12.1 s | 10.5 s (1.16x) |
+| call, ED, 9 spins, 20 K | 6.9 s | 6.0 s (1.15x) |
+| call, ED, 10 spins, 1 K | 3.44 s | 3.62 s |
+
+The third-order rows are one process on the same spectrum, and there the
+curve does not move. On the whole call it does not move either, except on
+TASK, where two fresh processes differ by 1.2e-14 of the peak. The ED
+call at 1 K is 0.18 s slower. That route calls no other numba kernel,
+and the first numba call of a process costs about 0.6 s even from the
+disk cache. A user pays it once per session. A first version that
+bisected on the tails was slower than scipy at 0.3 K, since there most
+points lie above 40 kT, and a numpy version of the same operations was
+2.3x slower than scipy.
+
+### The three changes together
+
+The call before the night (`88522a6`) and after the three changes, all
+on csl25, from the steps above:
+
+| case | before | after |
+|---|---|---|
+| ED, 9 spins, 20 K, 41 biases | 27.2 s | 6.0 s (4.5x) |
+| ED, 10 spins, 10 K, 61 biases | 237.4 s | 36.3 s (6.5x, before the spline change) |
+| ED, 10 spins, 1 K, 41 biases | 3.42 s | 3.62 s |
+| TASK, order 3, nkry=300, 0.3 K | 15.1 s | 12.8 s (1.18x) |
+| KRYLOV, 12 spins, 1 K, a field | 34.2 s | 27.2 s (1.26x) |
+| KRYLOV, 12 spins, 1 K, zero field | 12.1 s | 10.5 s (1.16x) |
+| LL, 9 spins, T=0 | 206.6 s | 196.0 s (1.05x) |
+| LL, 7 spins, 2 K | 354.6 s | 245.0 s (1.45x) |
+
+### Parked: the table of the hole sum
+
+The exchange sum of the tip vertex reads two tables, sqrt(x^2+Gamma0^2)
+and omega0+|x|, of 16 n d^2 bytes for n incoming energies, built only
+below `HOLE_TABLE_BYTES` = 256 MB. On 9 spins at T=0 (d=512, n=122) they
+would take 512 MB, so the flow computes the kernel on the fly. A version
+that keeps only the square root, and forms omega0+|x| again, halves the
+table. Where both build tables it is not faster (0.0180 s against
+0.0190 s at d=256, 0.1524 s against 0.1522 s at d=128 with 400 columns).
+What it changes is which route runs: at d=512 the table now fits, and
+one sum goes from 0.134 s to 0.078 s. This is a change of memory at a
+given size, so it is a decision for the author. The options, measured on
+the leading-log flow of 9 spins at T=0 with 61 biases:
+
+| option | call | peak |
+|---|---|---|
+| keep it as it is | 196.0 s | 0.73 GB |
+| one table at the same cap | 164.9 s (1.19x) | 0.98 GB |
+| two tables with the cap at 512 MB | not measured, about the same time | about 1.2 GB |
+
+The curve moves by 6.5e-16 of the peak with one table. Two things come
+with either change. `memory_model`, which sets the chunks of `mem_gb`,
+does not count the table, and the Sz-block route (`_BlockHoleSum`) still
+budgets 16 bytes per element, so the cap would mean two different things
+on the two routes. The change is on the local branch
+`night/kondo-speed-one-table`, one commit on top of `6338ba7`.
+
+### Parked: the tolerance of the leading-log flow
+
+The flow integrates with DOP853 at `rtol=1e-10`. A looser `rtol` takes
+fewer steps. It is an accuracy knob, so it is the author's decision. At
+1e-9 the curve moves by a few 1e-11 of the peak at T=0, and from 1e-8
+down it moves by more than 1e-10 at 2 K. On the committed tree, 9 spins at T=0
+with 61 biases, one run each, the change measured against `rtol=1e-12`:
+
+| rtol | call | change of the curve |
+|---|---|---|
+| 1e-12 | 240.3 s | reference |
+| 1e-10, the default | 185.5 s | 3.5e-11 |
+| 1e-9 | 165.9 s (1.12x) | 1.2e-11 |
+| 1e-8 | 157.2 s (1.18x) | 5.4e-11 |
+| 1e-7 | 134.9 s (1.38x) | 1.2e-10 |
+
+At T=0, down to rtol=1e-8, the change is not monotonic and stays at a few 1e-11, so
+that is the noise of the flow at these tolerances. `rtol=1e-8` buys
+1.18x for a change of 8.6e-11 of the peak against the default, and
+`rtol=1e-7` buys 1.38x for 1.5e-10.
+
+At T>0 the loose tolerances move the curve more. On 7 spins at 2 K with
+61 biases, with 6 GB for the step:
+
+| rtol | call | change of the curve |
+|---|---|---|
+| 1e-12 | 312.6 s | reference |
+| 1e-10, the default | 235.4 s | 2.7e-11 |
+| 1e-8 | 180.1 s (1.31x) | 5.4e-10 |
+| 1e-7 | 165.4 s (1.42x) | 3.2e-10 |
+
+So a looser default would give 1.2 to 1.4x on the flow at a change of
+1e-10 to 6e-10 of the peak, and 1e-9 is the loosest value that stayed
+at a few 1e-11 at T=0. The options for the author are to keep 1e-10, to
+move to 1e-9 after checking it at T>0, or to move to 1e-8.
+
+The energy cut of the flow (`e_cut`, already in the code and off by
+default) on the same chain: `e_cut=5e-3` takes 111.6 s against 185.5 s
+(1.66x) and moves the curve by 3.3e-10 of the peak, and `e_cut=1e-2`
+keeps every state and changes nothing.
