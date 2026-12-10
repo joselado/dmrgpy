@@ -497,6 +497,7 @@ EXCITED_EXTRA_FACTOR = 1
 _DAVIDSON_RTOL = 1e-12
 _DAVIDSON_RTOL_PENALIZED = 1e-8
 _DAVIDSON_VTOL = 1e-14
+_EPS = float(np.finfo(np.float64).eps)
 
 
 def _heff_diagonal(L, Lbra, H, i, R, Rbra, order_in):
@@ -527,7 +528,8 @@ def _heff_diagonal(L, Lbra, H, i, R, Rbra, order_in):
     return d.reshape(-1).real
 
 
-def _davidson_ground_state(matvec, x0, diag, niter, rtol, hdiag=None, vtol=None):
+def _davidson_ground_state(matvec, x0, diag, niter, rtol, hdiag=None, vtol=None,
+                           shift=0.0):
     """Lowest eigenpair of a Hermitian matvec by Davidson with the Jacobi
     (diagonal) preconditioner, ITensor's davidson() in what matters: at most
     `niter` matvecs, the correction (H_ii - theta)^-1 r, and an early stop
@@ -536,7 +538,15 @@ def _davidson_ground_state(matvec, x0, diag, niter, rtol, hdiag=None, vtol=None)
     caller passes the diagonal of H without a penalty it added (whose weight
     would otherwise loosen the stop). With vtol it also stops once the Ritz
     value moves by less than vtol times that scale between two steps, the
-    stop _lanczos_ground_state uses. A converged sweep then takes 2 or 3
+    stop _lanczos_ground_state uses. shift is the constant of H (the
+    coefficient of its identity terms), taken out of theta and hdiag before
+    the scale is read, so that the stop does not loosen with a constant:
+    at a constant 4700 times the scale of H, penalized excited states of a
+    Heisenberg chain were 2e-8 to 3e-8 of the scale off ED, at any maxm
+    (2026-12-10 audit). Both stops are floored at 10 eps times the scale
+    with the constant, the rounding of theta and of the residual, which
+    is below them at shift=0, so a solve without a constant is the same
+    bit for bit. A converged sweep then takes 2 or 3
     matvecs per bond instead of 4, about a third of the time on a 4-cell
     sector chain at maxm=300. The vector is converged less than by the
     200-step Lanczos solve this replaces: the energy variance of an exact
@@ -576,6 +586,10 @@ def _davidson_ground_state(matvec, x0, diag, niter, rtol, hdiag=None, vtol=None)
         nx = float(bk.to_host(xp.linalg.norm(x0)))
     hdiag = diag if hdiag is None else hdiag
     dscale = float(bk.to_host(xp.max(xp.abs(hdiag)))) if hdiag.size else 0.0
+    dscale0 = dscale
+    if shift:
+        dscale0 = (float(bk.to_host(xp.max(xp.abs(hdiag - shift))))
+                   if hdiag.size else 0.0)
     v = x0 / nx
     av = matvec(v)
     rows = max(1, int(niter))
@@ -596,12 +610,14 @@ def _davidson_ground_state(matvec, x0, diag, niter, rtol, hdiag=None, vtol=None)
         s0 = bk.asarray(s[:, 0])
         u = s0 @ V[:m]
         r = s0 @ AV[:m] - theta * u
-        scale = max(abs(theta), dscale)
+        scale = max(abs(theta - shift), dscale0)
+        # the rounding of theta and r is set by the scale with the constant
+        rounding = 10.0 * _EPS * max(abs(theta), dscale)
         rn = float(bk.to_host(xp.linalg.norm(r)))
-        if k == niter - 1 or not rn > rtol * scale:
+        if k == niter - 1 or not rn > max(rtol * scale, rounding):
             break
         if (vtol is not None and theta_prev is not None
-                and abs(theta - theta_prev) < vtol * scale):
+                and abs(theta - theta_prev) < max(vtol * scale, rounding)):
             break
         theta_prev = theta
         # a denominator near zero is clamped relative to the operator's
@@ -665,7 +681,7 @@ def _noisy_start(x0, noise):
 
 
 def _local_ground_state(L, Lbra, R, Rbra, H, ket, i, niter, niter_floor=None,
-                        noise=0.0, penalty=None):
+                        noise=0.0, penalty=None, shift=0.0):
     """Diagonalize the 2-site effective Hamiltonian at bond (i,i+1) for its
     lowest eigenpair. Returns (energy, theta_ITensor).
 
@@ -677,7 +693,9 @@ def _local_ground_state(L, Lbra, R, Rbra, H, ket, i, niter, niter_floor=None,
     than a state. noise, when positive, mixes a random vector into the
     start (_noisy_start). penalty, when given, is (P, PL, PLbra, PR, PRbra):
     an MPO that H already contains and its environments, whose diagonal is
-    taken out of the one that sets the Davidson stop (see dmrg())."""
+    taken out of the one that sets the Davidson stop (see dmrg()). shift
+    is the constant of H, taken out of that scale too
+    (_davidson_ground_state)."""
     matvec, order_in, shape, x0 = two_site_heff(L, Lbra, H, ket, i, R, Rbra,
                                                 in_place=True)
     x0 = _noisy_start(x0, noise)
@@ -725,7 +743,7 @@ def _local_ground_state(L, Lbra, R, Rbra, H, ket, i, niter, niter_floor=None,
                                               order_in)
             eval0, evec0 = _davidson_ground_state(
                 matvec, x0, diag, max(niter, DAVIDSON_NITER), _DAVIDSON_RTOL,
-                hdiag=hdiag, vtol=_DAVIDSON_VTOL)
+                hdiag=hdiag, vtol=_DAVIDSON_VTOL, shift=shift)
 
     theta = ITensor(tuple(order_in), evec0.reshape(shape))
     return float(eval0.real), theta
@@ -774,7 +792,8 @@ def _apply_local_update(ket, i, theta, cutoff, maxdim, direction,
 
 
 def _dmrg_one_sweep(psi, H, maxdim, cutoff, niter, niter_floor=None,
-                    noise=0.0, penalty=None, record=None, envs=None):
+                    noise=0.0, penalty=None, record=None, envs=None,
+                    shift=0.0):
     """One full right-then-left two-site ground-state sweep against a
     fixed H, mutating psi in place. Returns the last local bond's
     eigenvalue (dmrg()'s own returned-`energy` convention -- see its
@@ -817,7 +836,8 @@ def _dmrg_one_sweep(psi, H, maxdim, cutoff, niter, niter_floor=None,
         if penalty is not None:
             pen = (penalty,) + pleft[i - 1] + pright[i + 2]
         energy, theta = _local_ground_state(L, Lbra, R, Rbra, H, psi, i, niter,
-                                            niter_floor, noise, pen)
+                                            niter_floor, noise, pen,
+                                            shift=shift)
         spec = _apply_local_update(psi, i, theta, cutoff, maxdim, "right",
                                    gram=_DMRG_SPLIT_GRAM)
         if record is not None:
@@ -837,7 +857,8 @@ def _dmrg_one_sweep(psi, H, maxdim, cutoff, niter, niter_floor=None,
         if penalty is not None:
             pen = (penalty,) + pleft[i - 1] + pright[i + 2]
         energy, theta = _local_ground_state(L, Lbra, R, Rbra, H, psi, i, niter,
-                                            niter_floor, noise, pen)
+                                            niter_floor, noise, pen,
+                                            shift=shift)
         spec = _apply_local_update(psi, i, theta, cutoff, maxdim, "left",
                                    gram=_DMRG_SPLIT_GRAM)
         if record is not None:
@@ -855,7 +876,7 @@ def _dmrg_one_sweep(psi, H, maxdim, cutoff, niter, niter_floor=None,
 
 
 def dmrg(psi, H, sweeps, quiet=True, niter_floor=None, noisy_start=True,
-         penalty=None, record=None):
+         penalty=None, record=None, shift=0.0):
     """Two-site ground-state DMRG. Mutates psi in place and returns the
     final energy -- mirrors ITensor's own dmrg(psi,H,sweeps,args) signature
     (minus the Args bag, which this package uses explicit kwargs for
@@ -887,7 +908,10 @@ def dmrg(psi, H, sweeps, quiet=True, niter_floor=None, noisy_start=True,
     check_gs_convergence): a dict with the sweep's energy (that of its last
     local solve, the value returned), the lowest and highest local
     eigenvalue of the sweep, its largest truncation error and its maxdim.
-    It costs nothing: the numbers are the sweep's own."""
+    It costs nothing: the numbers are the sweep's own.
+
+    shift is the constant of H, which the Davidson stop of the local
+    solves leaves out of its scale (_davidson_ground_state)."""
     global _NOISE_RNG
     _NOISE_RNG = np.random.default_rng(0) # the same solve twice, bit for bit
     energy = None
@@ -899,7 +923,8 @@ def dmrg(psi, H, sweeps, quiet=True, niter_floor=None, noisy_start=True,
         bonds = [] if record is not None else None
         energy = _dmrg_one_sweep(psi, H, maxdim, cutoff, niter, niter_floor,
                                  noise if noisy_start and sweep_i == 0 else 0.0,
-                                 penalty, record=bonds, envs=envs)
+                                 penalty, record=bonds, envs=envs,
+                                 shift=shift)
         if record is not None and bonds:
             record.append(sweep_entry(energy, bonds, maxdim))
         if not quiet:
@@ -1122,7 +1147,7 @@ def _bond_projections(penalty_states, left_ov, right_ov, i):
 
 
 def _local_ground_state_penalized(L, Lbra, R, Rbra, H, ket, i, niter, projs, weight,
-                                  penalty=None, budget=None):
+                                  penalty=None, budget=None, shift=0.0):
     """Same as _local_ground_state, but the matvec also adds
     weight*sum_k|proj_k><proj_k| (see this section's module-level note).
     penalty, when given, is (P, PL, PLbra, PR, PRbra) as in
@@ -1188,7 +1213,7 @@ def _local_ground_state_penalized(L, Lbra, R, Rbra, H, ket, i, niter, projs, wei
                                            order_in)
         eval0, evec0 = _davidson_ground_state(
             matvec, x0, diag, max(niter, budget),
-            _DAVIDSON_RTOL_PENALIZED, hdiag=hdiag)
+            _DAVIDSON_RTOL_PENALIZED, hdiag=hdiag, shift=shift)
 
     theta = ITensor(tuple(order_in), evec0.reshape(shape))
     return float(eval0.real), theta
@@ -1206,7 +1231,7 @@ def _penalized_budget(sweep_i, nsweep):
 
 
 def dmrg_excited(psi, H, penalty_states, weight, sweeps, quiet=True,
-                 penalty=None, stop_scale=None, record=None):
+                 penalty=None, stop_scale=None, record=None, shift=0.0):
     """Two-site DMRG penalized against overlap with `penalty_states` (each
     weighted by `weight`) -- mirrors chain_session.h's
     dmrg(psi1,H_,wfs,sweeps,args-with-Weight) overload, used by
@@ -1273,7 +1298,8 @@ def dmrg_excited(psi, H, penalty_states, weight, sweeps, quiet=True,
     gauge. It reads host floats only (the local eigenvalues), so it runs
     unchanged on a device backend. record, when a list, gets one entry per
     sweep run: the largest change of a local eigenvalue against the
-    previous sweep (None for the first one)."""
+    previous sweep (None for the first one). shift is the constant of H,
+    as in dmrg()."""
     n = psi.length()
     k_states = len(penalty_states)
     charge_penalty = penalty
@@ -1329,7 +1355,7 @@ def dmrg_excited(psi, H, penalty_states, weight, sweeps, quiet=True,
             projs = _bond_projections(penalty_states, left_ov, right_ov, i)
             energy, theta = _local_ground_state_penalized(
                 L, Lbra, R, Rbra, H, psi, i, niter, projs, weight, pen,
-                budget=budget)
+                budget=budget, shift=shift)
             bonds.append(energy)
             _apply_local_update(psi, i, theta, cutoff, maxdim, "right",
                                    gram=_DMRG_SPLIT_GRAM)
@@ -1353,7 +1379,7 @@ def dmrg_excited(psi, H, penalty_states, weight, sweeps, quiet=True,
             projs = _bond_projections(penalty_states, left_ov, right_ov, i)
             energy, theta = _local_ground_state_penalized(
                 L, Lbra, R, Rbra, H, psi, i, niter, projs, weight, pen,
-                budget=budget)
+                budget=budget, shift=shift)
             bonds.append(energy)
             _apply_local_update(psi, i, theta, cutoff, maxdim, "left",
                                    gram=_DMRG_SPLIT_GRAM)

@@ -188,3 +188,23 @@ def test_v3_variance_does_not_see_a_constant_in_h():
     var = np.array(sc.excited_variances)
     assert np.all(var < 1e-14*S**2)
     assert np.allclose(var, exact, rtol=0.0, atol=1e-14*S**2)
+
+
+# A constant in H and the "python" Davidson stop. The stop was relative to
+# max(|theta|, max|diag|), both of which carry the constant, so at C/S of
+# about 4700 the penalized excited states stopped 2e-8 to 3e-8 of S off ED
+# whatever maxm and nsweeps. The scale is now that of H without C.
+
+def test_python_excited_levels_do_not_move_with_a_constant():
+    import numpy as np
+    from dmrgpy.groundstate import energy_scale
+    sc0, _ = _heisenberg("python")
+    S = energy_scale(sc0)
+    ed = np.sort(np.real(sc0.get_excited(n=3, mode="ED")))
+    for C in (0.0, 1e5):
+        sc, _ = _heisenberg("python", C=C)
+        assert C/S < 1 or C/S > 4000
+        es, _ = sc.get_excited_states(n=3)
+        assert np.allclose(np.array(es) - C, ed, rtol=0.0, atol=2e-10*S), C
+        e0 = sc.gs_energy()
+        assert abs(e0 - C - ed[0]) < 2e-10*S, C

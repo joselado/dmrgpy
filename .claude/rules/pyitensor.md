@@ -234,3 +234,21 @@ that cannot be graded; `qndmrg.ENABLED` (False by default) switches it.
 Excited
 states, the generalized solve, the band edges and the non-Hermitian solves
 of a sector stay dense with the penalty (`tests/test_sector_block_dmrg.py`).
+
+## The Davidson stop leaves out the constant of H
+
+The stop of `dmrg._davidson_ground_state` is relative to the scale of
+H_eff, max(|theta|, max|hdiag|), and both carry a constant C of H. Since
+2026-12-10 the DMRG solves of `Chain.gs_energy` and `Chain.excited_states`
+pass `shift=` the constant of H (`Chain._h_constant`, the identity terms
+of `_h_terms`), and the scale is read on theta - C and hdiag - C. At
+C/S = 4700 the penalized excited states of an 8-site Heisenberg chain
+stopped 6e-9 to 1e-8 of S off ED, whatever maxm; they are 2e-11 off now.
+Both stops, the residual and the move of theta, are floored at 10 eps
+times the scale with the constant, the rounding of theta and of the
+residual, so that they stay reachable at large C; that floor is below
+rtol and vtol times the scale at C = 0, where every solve is the same
+bit for bit. CBE, the block-sparse sector route and the band edges pass
+no shift and keep the old stop. Do NOT read the scale off theta or the
+diagonal with the constant in it (2026-12-10 audit,
+`test_audit_2026_12_10_low.py::test_python_excited_levels_do_not_move_with_a_constant`).

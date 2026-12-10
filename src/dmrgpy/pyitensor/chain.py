@@ -819,6 +819,14 @@ class Chain:
                 "sector converts with promote_mps() after "
                 "promote_to_dense()." % where)
 
+    def _h_constant(self):
+        """The constant of H, the sum of the coefficients of its terms that
+        are identities only. The Davidson stop of the solves leaves it out
+        of its scale (dmrg._davidson_ground_state), so that a constant does
+        not loosen it."""
+        return float(sum(complex(c).real for c, f in self._h_terms
+                         if all(name == "Id" for name, _ in f)))
+
     def set_hamiltonian(self, terms):
         ampo = self._ampo(terms)
         h_terms = [(complex(c), list(f)) for c, f in terms]
@@ -955,7 +963,7 @@ class Chain:
             return dmrg(self.wf0, Hs, sweeps,
                         quiet=not self.verbose, noisy_start=fresh,
                         penalty=self._penalty_mpo() if self.sector else None,
-                        record=record)
+                        record=record, shift=self._h_constant())
 
     def gs_sweep_record(self):
         """The sweep record of the solve that produced the state held, one
@@ -1058,7 +1066,8 @@ class Chain:
                     dmrg_excited(psi1, Hs, wfs, weight, sweeps,
                                   quiet=not self.verbose,
                                   penalty=self._penalty_mpo() if self.sector else None,
-                                  stop_scale=bandwidth, record=changes)
+                                  stop_scale=bandwidth, record=changes,
+                                  shift=self._h_constant())
                     self.excited_sweeps.append(len(changes))
                     psi1.normalize()
                     if (not self.sector or attempt == _EXCITED_SECTOR_TRIES - 1
