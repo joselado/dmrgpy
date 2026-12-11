@@ -71,8 +71,12 @@ class Session:
         return self.s.tdvp_arnoldi_step(G, psi, 1j * z, niter)
 
     def expand(self, G, psi):
-        return self.s.global_subspace_expand(G, psi, _clik._GSE_ORDER,
-                                             self.cutoff, self.maxm)
+        out = self.s.global_subspace_expand(G, psi, _clik._GSE_ORDER,
+                                            self.cutoff, self.maxm)
+        # v3 returns psi unexpanded when the certificate fails, and counts it
+        from .pyitensor.gse import warn_session_rejections
+        warn_session_rejections(self.s, "CLIK-MPS")
+        return out
 
     def dagger(self, G):
         return self.s.hermitian_operator(G)

@@ -192,5 +192,8 @@ def metts_dynamical_correlator(MB, name, T, nt=200, dt=0.1, nsamples=100,
             terms_a, terms_b, T, nt, dt, nsamples, nwarmup, dbeta_half_step,
             list(basis_ops), seed_arg, niter, tdvp_niter,
             gse_order=gse_order, **session_plan_kwargs(MB, plan))
+        # v3 counts the expansions its certificate refused
+        from ..pyitensor.gse import warn_session_rejections
+        warn_session_rejections(MB._session, "METTS")
     ts = np.array([dt * k for k in range(nt)])
     return ts, np.array(means), np.array(stderrs)

@@ -220,6 +220,10 @@ def evolution_dmrg_DC(self,name="XX",nt=10000,dt=0.1,restart=True,**kwargs):
                 self.hamiltonian.to_terms(),A.to_terms(),B.to_terms(),
                 int(nt),dt,self.tdvp_gse_sweeps,self.tdvp_gse_krylov_order,
                 self.tdvp_gse_cutoff)
+        # v3 counts the expansions its certificate refused; "python" warns
+        # inside the expansion (pyitensor/gse.py)
+        from .pyitensor.gse import warn_session_rejections
+        warn_session_rejections(self._session,"TDVP_GSE")
     else:
         correlator,_wf = self._session.quench(
                 self.hamiltonian.to_terms(),A.to_terms(),B.to_terms(),
@@ -338,6 +342,8 @@ def evolve_and_measure_dmrg(self,operator=None,nt=1000,h=None,
                 h.to_terms(),operator.to_terms(),wf.cpp_handle,
                 int(nt),dt,self.tdvp_gse_sweeps,self.tdvp_gse_krylov_order,
                 self.tdvp_gse_cutoff)
+        from .pyitensor.gse import warn_session_rejections
+        warn_session_rejections(self._session,"TDVP_GSE")
     else:
         correlator,_wf = self._session.evolve_and_measure(
                 h.to_terms(),operator.to_terms(),wf.cpp_handle,
