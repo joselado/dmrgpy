@@ -454,3 +454,237 @@ def test_refusals():
         nrgclustermps.cluster_head_chain(hund_with_sy, [1.0, 0.0], TD, eps,
                                          t, order=[0, 0],
                                          itensor_version="python")
+
+
+# The certificates of head_tail_poles(info=True) (step 4 of the plan,
+# section 7). The bounds are provisional; the calibration on M2 and M3 is
+# docs/new_methods/impurity_cluster_nrg/calibrate_certificates.py.
+INFO_KEYS = {"basis_change", "handover_change", "ecut_next", "ecut_next_min",
+             "tail_weight", "task_missing", "converged", "cost", "bounds"}
+
+
+def exact_head(version, nh=3):
+    """The dimer coupled through orbital 0 on nh Wilson sites, mu = 0.12,
+    solved in Nf = nh + 2 at maxm 64: on 3 Wilson sites the largest bond
+    of the exact state is 16, so the head at maxm//2 = 32 is exact too."""
+    eps, t = wilson(nh)
+    fc = nrgclustermps.cluster_head_chain(hcluster(CLUSTERS["dimer"]),
+                                          [1.0, 0.0], TD, eps, t, mu=0.12,
+                                          itensor_version=version, maxm=64)
+    c, _ = nrgclustermps.sector_state(fc, nh + 2)
+    return c
+
+
+def curves(by_op, keys, T=0.0, b=0.6):
+    return {k: nrgspectral.curve(ES, *by_op[k], T=T, b=b) for k in keys}
+
+
+@pytest.mark.parametrize("version", VERSIONS)
+def test_info_contract_and_the_two_changes_on_an_exact_head(version):
+    """The contract of info=True, on the exact head of exact_head: the
+    default return is the ClusterHeadTailSpectrum alone, info=True returns
+    the same spectrum and a dict with exactly the keys of INFO_KEYS, and
+    the two changes are what their docstring says, recomputed here from
+    the half head that the call caches on c and from two tails at k0 = 0
+    and 1 (to 1e-10 of the peak). Since the head at maxm 64 and at 32 are
+    both exact, basis_change is zero up to the accuracy of the two solves
+    (not measured; the bound passed on 2026-12-11). handover_change is not zero here: the hand-over
+    basis is a Schmidt basis, not the whole block (the whole-block test
+    below gives zero); only its definition is pinned. A head without its
+    source, and export= with info=True, raise naming check_basis=False."""
+    c = exact_head(version)
+    tips = {"o0": 0, "o1": 1}
+    # raw poles: the two heads differ by rounding, which can move a pole
+    # across the edge of a bin
+    kw = dict(keep=None, Lambda=2.0, nkry=60, bins_per_decade=None)
+    r0 = nrgclustermps.head_tail_poles(c, 0, tips, **kw)
+    assert isinstance(r0, nrgclustermps.ClusterHeadTailSpectrum)
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore", RuntimeWarning) # handover_change
+        out = nrgclustermps.head_tail_poles(c, 0, tips, info=True, es=ES,
+                                            b=0.6, **kw)
+    r, info = out
+    assert set(info) == INFO_KEYS
+    for k in r0.by_operator:
+        for x, y in zip(r.by_operator[k], r0.by_operator[k]):
+            assert np.max(np.abs(x - y)) < 1e-10
+    keys = sorted(r.by_operator)
+    assert set(info["basis_change"]) == set(keys) | {"max"}
+    assert set(info["handover_change"]) == set(keys) | {"max"}
+    assert isinstance(info["ecut_next"], np.ndarray)
+    assert info["ecut_next_min"] is None # keep=None cuts nothing
+    assert set(info["tail_weight"]) == set(keys)
+    assert set(info["task_missing"]) == set(keys)
+    assert max(abs(x) for x in info["task_missing"].values()) < 1e-10
+    assert isinstance(info["converged"], bool)
+    assert set(info["cost"]) == {"result", "basis_change", "handover_change",
+                                 "total"}
+    assert all(info["cost"][k] >= 0.0 for k in info["cost"])
+    assert info["bounds"]["basis_change"] == nrgclustermps.BASIS_CHANGE_TOL
+    assert info["bounds"]["tail_weight"] is None # joined basis
+    A = curves(r.by_operator, keys)
+    peak = {k: np.max(np.abs(A[k])) for k in keys}
+    # basis_change: the same route on the half head, recomputed
+    (ch,) = c.head_half.values()
+    assert ch.maxm == 32 and ch.head_sector == c.head_sector
+    rh = nrgclustermps.head_tail_poles(ch, 0, tips, w_join=r.w_join,
+                                       window=r.window, **kw)
+    Ah = curves(rh.by_operator, keys)
+    for k in keys:
+        d = np.max(np.abs(A[k] - Ah[k]))/peak[k]
+        assert info["basis_change"][k] == pytest.approx(d, abs=1e-10)
+    assert info["basis_change"]["max"] < 1e-8
+    # handover_change: the tails alone at k0 = 0 and 1, below w_join/2
+    t0 = nrgclustermps.tail_poles(c, 0, tips, keep=None,
+                                  bins_per_decade=None)
+    t1 = nrgclustermps.tail_poles(c, 1, tips, keep=None,
+                                  bins_per_decade=None)
+    A0, A1 = curves(t0.by_operator, keys), curves(t1.by_operator, keys)
+    low = np.abs(ES) < 0.5*min(t0.omega_k0, t1.omega_k0)
+    for k in keys:
+        d = np.max(np.abs(A0[k] - A1[k])[low])/peak[k]
+        assert info["handover_change"][k] == pytest.approx(d, abs=1e-10)
+    with pytest.raises(ValueError, match="check_basis=False"):
+        nrgclustermps.head_tail_poles(c, 0, tips, info=True,
+                                      export=nrgmps.Export(c), **kw)
+    c.__dict__.pop("head_source")
+    with pytest.raises(ValueError, match="check_basis=False"):
+        nrgclustermps.head_tail_poles(c, 0, tips, info=True, **kw)
+
+
+@pytest.mark.parametrize("version", VERSIONS)
+def test_handover_change_is_zero_on_whole_blocks(version):
+    """With the whole block as the hand-over basis at k0 = 0 and at k0 + 1
+    = 1 (identity isometries up to the Wilson site 1, which hold the block
+    of site 0 too), both tails are the exact route of the same finite
+    chain at keep None (M1: 1.7e-11 on the resolvent), so handover_change
+    is zero to rounding: the check compares what it says it compares, at
+    the right sites. check_basis=False leaves basis_change out with no
+    solve and no warning, and without TASK nothing else can fail, so the
+    result is converged."""
+    c = exact_head(version)
+    tips = {"o0": 0, "o1": 1}
+    with warnings.catch_warnings(record=True) as wl:
+        warnings.simplefilter("always")
+        r, info = nrgclustermps.head_tail_poles(
+            c, 0, tips, keep=None, basis="plain", export=whole_block(c, 1),
+            states=None, task=False, Lambda=2.0, info=True,
+            check_basis=False, bins_per_decade=None)
+    assert not [w for w in wl if "head_tail_poles" in str(w.message)]
+    assert r.chi == 4**3
+    assert info["basis_change"] is None and info["cost"]["basis_change"] is None
+    assert info["handover_change"]["max"] < 1e-8
+    assert info["task_missing"] is None
+    assert info["converged"] is True
+    assert "head_half" not in c.__dict__
+
+
+@pytest.mark.parametrize("version", VERSIONS)
+def test_basis_change_of_a_truncated_head_warns_naming_maxm(version):
+    """The truncated head of test_truncated_handover_against_the_exact_route
+    (maxm 24 where the exact state needs 64, k0 = 1) against the same head
+    at maxm 12: the joined route with TASK is 0.074 of the peak off the
+    exact curve at maxm 24, and the basis at 12 holds half the states, so
+    the change is expected well above the provisional bound 0.05
+    (not measured; the bound passed on 2026-12-11). It warns once, naming basis_change and maxm,
+    and the result is not converged. The half head is solved once and
+    cached on the head state."""
+    np.random.seed(0)
+    eps, t = wilson(5)
+    fc = nrgclustermps.cluster_head_chain(hcluster(CLUSTERS["dimer"]),
+                                          [1.0, 0.0], TD, eps, t, mu=0.3,
+                                          itensor_version=version, maxm=24,
+                                          nsweeps=10)
+    with warnings.catch_warnings():
+        warnings.filterwarnings(
+            "ignore", message="the DMRG ground state did not converge")
+        c, _ = nrgclustermps.sector_state(fc, 7)
+    kw = dict(keep=None, Lambda=2.0, nkry=30)
+    with warnings.catch_warnings(record=True) as wl:
+        warnings.simplefilter("always")
+        r, info = nrgclustermps.head_tail_poles(c, 1, {"o0": 0}, info=True,
+                                                **kw)
+    found = [str(w.message) for w in wl if "basis_change" in str(w.message)]
+    assert len(found) == 1 and "raise maxm" in found[0]
+    # the bound is the provisional BASIS_CHANGE_TOL, not calibrated
+    assert info["basis_change"]["max"] > nrgclustermps.BASIS_CHANGE_TOL
+    assert info["converged"] is False
+    (ch,) = c.head_half.values()
+    assert ch.maxm == 12
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore", RuntimeWarning)
+        nrgclustermps.head_tail_poles(c, 1, {"o0": 0}, info=True, **kw)
+    assert len(c.head_half) == 1 and next(iter(c.head_half.values())) is ch
+    with warnings.catch_warnings(record=True) as wl:
+        warnings.simplefilter("always")
+        r, info = nrgclustermps.head_tail_poles(c, 1, {"o0": 0}, info=True,
+                                                check_basis=False, **kw)
+    assert info["basis_change"] is None
+    assert not [w for w in wl if "basis_change" in str(w.message)]
+
+
+@pytest.mark.parametrize("version", VERSIONS)
+def test_a_small_keep_warns_naming_keep(version):
+    """ecut_next of the tail, as impurity_poles reads it: the highest kept
+    energy of each shell over the hopping of the next site. On the exact
+    head of exact_head with the hand-over at k0 = 0 the tail has two
+    sites; keep = 4 cuts shell 1 from 4 chi states to about 4, a few
+    levels within the scale |t_0| of the shell, which is far below 3
+    times the next hopping (not measured; the bound passed on 2026-12-11), so it warns naming
+    ecut_next_min and keep, also with info=False. The start shell (kept
+    whole by keep0=None) and the last shell are not cuts; keep=None cuts
+    nothing and does not warn."""
+    c = exact_head(version)
+    with warnings.catch_warnings(record=True) as wl:
+        warnings.simplefilter("always")
+        r = nrgclustermps.head_tail_poles(c, 0, {"o0": 0}, keep=4,
+                                          task=False, Lambda=2.0)
+    tl = r.tail
+    assert list(tl.cut) == [False, True, False]
+    assert tl.ecut_next[1] == pytest.approx(tl.emax_kept[1]/abs(tl.t[1]),
+                                            rel=1e-12)
+    assert np.isnan(tl.ecut_next[-1])
+    assert tl.ecut_next_min == pytest.approx(tl.ecut_next[1], rel=1e-12)
+    # expected of order 1 at keep 4, not measured
+    assert tl.ecut_next_min < nrgclustermps.ECUT_NEXT_MIN
+    found = [str(w.message) for w in wl if "ecut_next_min" in str(w.message)]
+    assert len(found) == 1 and "raise keep" in found[0]
+    with warnings.catch_warnings(record=True) as wl:
+        warnings.simplefilter("always")
+        r = nrgclustermps.head_tail_poles(c, 0, {"o0": 0}, keep=None,
+                                          task=False, Lambda=2.0)
+    assert not [w for w in wl if "head_tail_poles" in str(w.message)]
+    assert r.tail.ecut_next_min is None and not np.any(r.tail.cut)
+
+
+@pytest.mark.parametrize("version", VERSIONS)
+def test_basis_change_at_finite_temperature_solves_the_scan_states_again(
+        version):
+    """At T > 0 the hand-over basis joins the other sectors of the charge
+    scan (states="auto"), and basis_change solves each of them again at
+    half its maxm too, so that the check sees the whole basis at maxm//2:
+    on the doublet of test_the_scan_states_join_the_basis_at_finite_
+    temperature the head and the sectors (6, 0) and (7, 1), all at maxm
+    64, get a copy at 32, cached on each state. The curves at T > 0 are
+    those of thermal_didv. The enriched basis holds the sum rule of the
+    tip in the tail to the bound TAIL_WEIGHT_TOL (1 - 1e-5 measured at
+    T = 0.03 on this head), so its check does not warn."""
+    eps, t = wilson(4)
+    fc = nrgclustermps.cluster_head_chain(hcluster(CLUSTERS["dimer"]),
+                                          [0.6, 0.8], TD, eps, t,
+                                          itensor_version=version, maxm=64)
+    c, e0, en = nrgclustermps.charge_scan(fc)
+    with warnings.catch_warnings(record=True) as wl:
+        warnings.simplefilter("always")
+        r, info = nrgclustermps.head_tail_poles(
+            c, 1, {"o1": 1}, keep=None, T=0.03, basis="enriched",
+            task=False, Lambda=2.0, info=True)
+    assert not [w for w in wl if "tail_weight" in str(w.message)]
+    assert abs(info["tail_weight"]["o1_up"] - 1.0) < 1e-3
+    assert info["bounds"]["tail_weight"] == nrgclustermps.TAIL_WEIGHT_TOL
+    assert r.states == [dict(Nf=6, Sz=0), dict(Nf=7, Sz=1)]
+    for s in [c] + c.head_scan["states"]:
+        (h,) = s.head_half.values()
+        assert h.maxm == 32 and h.head_sector == s.head_sector
+    assert np.isfinite(info["basis_change"]["max"])
+    assert np.isfinite(info["handover_change"]["max"])

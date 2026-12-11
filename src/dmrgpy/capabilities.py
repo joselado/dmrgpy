@@ -260,6 +260,28 @@ _ROWS_SINCE_GATE = (
                      "test_peak_on_a_doublet_and_dip_on_a_singlet",
                      "tests/test_impurity_cluster_nrg.py::"
                      "test_friedel_sum_rule_of_the_anderson_level")),
+    # 4. The same cluster with an MPS head in place of the exact first
+    # shell (nrgclustermps.py): DMRG in (Nf, 2Sz) sectors on the cluster
+    # and the first Wilson sites, handed over to the NRG tail. Needs
+    # sectors, so v3 and "python"; julia_live and v2 are refused. Checked
+    # against the exact-shell route on two clusters and both backends;
+    # no test compares v3 with "python" at a larger size yet.
+    Capability("stm.nrg_cluster_mps", 4, _NO_JULIA,
+               functions=("nrgclustermps:cluster_head_chain",
+                          "nrgclustermps:charge_scan",
+                          "nrgclustermps:tail_poles",
+                          "nrgclustermps:head_tail_poles",
+                          "nrgclustermps:cluster_poles",
+                          "nrgclustermps:cluster_didv"),
+               experimental=True,
+               gate=("tests/test_nrgclustermps.py::"
+                     "test_whole_block_handover_is_the_exact_route",
+                     "tests/test_nrgclustermps.py::"
+                     "test_truncated_handover_against_the_exact_route",
+                     "tests/test_nrgclustermps.py::"
+                     "test_joined_basis_with_task_against_the_exact_route",
+                     "tests/test_nrgclustermps_api.py::"
+                     "test_cluster_poles_against_the_exact_shell")),
 )
 
 CAPABILITIES = {}

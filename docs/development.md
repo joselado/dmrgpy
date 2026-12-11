@@ -8073,6 +8073,32 @@ The measurements behind every default are in
 `docs/new_methods/kondo_nrg_mps/README.md` and the rules in
 `.claude/rules/kondo.md`.
 
+A fermionic cluster as the impurity. `nrgspectral.py` also takes a
+cluster of interacting orbitals as the first shell:
+`dense_cluster_blocks` and `fermion_impurity_shell` turn its
+eigenstates, labelled (Ne - qref, 2Sz), into a `StartShell` whose f is
+the hybridizing orbital d = sum_i v_i a_i, and `impurity_poles` and
+`impurity_didv` add the Wilson chain with tD = `bath_hopping(Gamma)`.
+These are pure NumPy, with no backend. `nrgclustermps.py` replaces the
+exact cluster by an MPS head: `cluster_head_chain` puts the cluster and
+the first nh Wilson sites on one `Spinful_Fermionic_Chain_Native`,
+`charge_scan` solves it in the sectors Nf = n0 - 1, n0, n0 + 1,
+`handover_shell` writes the start shell in the left basis of the bond at
+the Wilson site k0 through `nrgmps.Export`, and `tail_poles` and
+`head_tail_poles` run the tail, with TASK on the head above the
+hand-over. `cluster_poles` and `cluster_didv` are the public calls,
+parallel to `impurity_poles` and `impurity_didv`. Backends: v3 and
+"python", which have sectors; v2 and julia_live are refused with a
+ValueError before the chain is built. The forward pass of the tail can
+run on a device: `spectral_poles(device=)` and `iterate(device=)` take
+the object of `nrgdevice.get_device` (PyTorch, "torch" or "torch:cpu",
+float64), which does the eigh of the blocks, the products of `_carry`
+and `_site_f` and, with binned poles, the trim, the backward pass and
+the Lehmann sum, while the control flow, the truncation and the lean
+store stay on the host. The design and
+the measurements are in `docs/new_methods/impurity_cluster_nrg/`
+(`README.md` and `mps_gpu_plan.md`).
+
 ### 4.8k Several spins on the metal, and an Anderson level (`ysr._chain_on_metal`)
 
 `spin_chain_on_metal(ns, n, site=[...])` with a list of spins and

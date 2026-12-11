@@ -86,6 +86,7 @@ real state on "python", and nrgmps.real_gauge makes the v3 state real.
 
 import copy
 import numbers
+import warnings
 
 import numpy as np
 
@@ -117,6 +118,22 @@ def _check_version(itensor_version):
                          % (itensor_version,))
 
 
+def _resolve_version(itensor_version):
+    """The backend of a head chain: None is cppext.default_backend(), and
+    3 without its compiled extension falls back to "python" with a
+    warning (an ED fallback has no session for the hand-over)."""
+    from . import cppext
+    if itensor_version is None:
+        itensor_version = cppext.default_backend()
+    _check_version(itensor_version)
+    if itensor_version == 3 and not cppext.available(3):
+        warnings.warn("nrgclustermps: the itensor_version=3 extension is not "
+                      "compiled, so the head runs on itensor_version="
+                      "\"python\"", RuntimeWarning, stacklevel=3)
+        itensor_version = "python"
+    return itensor_version
+
+
 def _check_cluster(h, no):
     """Raise unless h acts on the cluster sites 0..no-1 only and has real
     coefficients in its canonical form."""
@@ -144,7 +161,7 @@ def _check_cluster(h, no):
 
 
 def cluster_head_chain(hcluster, v, tD, eps, t, mu=0.0, order=None,
-                       itensor_version=3, maxm=128, nsweeps=20,
+                       itensor_version=None, maxm=128, nsweeps=20,
                        cutoff=1e-12):
     """The head chain of a cluster of no = len(v) spinful orbitals
     coupled to the first nh = len(eps) sites of a Wilson chain (module
@@ -165,7 +182,7 @@ def cluster_head_chain(hcluster, v, tD, eps, t, mu=0.0, order=None,
     The chain stores what the hand-over reads: impurity (the cluster
     sites), wilson (the Wilson sites), wilson_chain = (eps, t), tD, v,
     mu, orbital_pos (the site of each orbital), n_orbitals and B_imp = 0."""
-    _check_version(itensor_version)
+    itensor_version = _resolve_version(itensor_version)
     from . import fermionchain
     v = np.asarray(v)
     if np.iscomplexobj(v):
@@ -177,6 +194,9 @@ def cluster_head_chain(hcluster, v, tD, eps, t, mu=0.0, order=None,
     no = len(v)
     if no < 1:
         raise ValueError("v needs one weight per cluster orbital")
+    if not np.any(v != 0.0) or tD == 0.0:
+        raise ValueError("the cluster is not coupled to the bath: the "
+                         "coupling vector v is zero or tD = 0")
     eps = np.asarray(eps, dtype=float).ravel()
     t = np.asarray(t, dtype=float).ravel()
     nh = len(eps)
@@ -225,15 +245,19 @@ def sector_state(fc, Nf, Sz=None, maxm=None, nsweeps=None):
     """A copy of the head chain fc solved by DMRG in the sector (Nf
     electrons, 2S^z = Sz, default Nf mod 2) at maxm and nsweeps (default
     those of fc), promoted to dense indices so that its left bases are
-    graded. Returns (chain, E0); the chain records head_sector and
-    head_energy."""
+    graded. Returns (chain, E0); the chain records head_sector,
+    head_energy and head_source, a copy of fc before the solve, from which
+    the certificate basis_change of head_tail_poles solves the same sector
+    again at maxm//2 (_half_state)."""
     _check_version(fc.itensor_version)
     if Sz is None:
         Sz = Nf % 2
     if (Nf - Sz) % 2:
         raise ValueError("Nf and 2Sz must have the same parity, got %r and %r"
                          % (Nf, Sz))
-    c = copy.deepcopy(fc)
+    src = _source_copy(fc)
+    c = copy.deepcopy(src)
+    c.head_source = src
     if maxm is not None:
         c.maxm = maxm
     if nsweeps is not None:
@@ -277,9 +301,29 @@ def charge_scan(fc, ne=None, span=1, scan_maxm=SCAN_MAXM, scan_nsweeps=None):
         raise ValueError("charge_scan: no sector of n0 = %d within %d is "
                          "possible on %d sites" % (n0, span, no + nh))
     c, e0 = best
+    e_scan = e0
     if m_scan < fc.maxm:
         s = c.head_sector
         c, e0 = sector_state(fc, s["Nf"], s["Sz"])
+    nf = c.head_sector["Nf"]
+    if (nf in (n0 - span, n0 + span) and 0 < nf < 2*(no + nh)
+            and len(energies) > 1):
+        warnings.warn("charge_scan: the lowest sector Nf = %d is at the edge "
+                      "of the scan %d..%d, so a sector outside it may be "
+                      "lower; raise span (span=%d) or give ne"
+                      % (nf, n0 - span, n0 + span, span), RuntimeWarning,
+                      stacklevel=2)
+    others = [e for key, e in energies.items() if key[0] != nf]
+    if others:
+        gap = min(others) - e_scan
+        err = max(e_scan - e0, 0.0) # the error of the scan on the winner
+        if gap < 2.0*err:
+            warnings.warn("charge_scan: the next sector is %.3g above Nf = "
+                          "%d at the scan bond dimension, within twice the "
+                          "error of the scan on that sector (%.3g), so the "
+                          "order of the two is not resolved; raise scan_maxm "
+                          "(scan_maxm=%d)" % (gap, nf, err, m_scan),
+                          RuntimeWarning, stacklevel=2)
     c.head_scan = dict(energies=dict(energies), scan_maxm=m_scan,
                        maxm=fc.maxm, source=copy.deepcopy(fc), states=None)
     return c, e0, energies
@@ -418,11 +462,13 @@ def handover_shell(c, k0, tips, basis=DEFAULT_BASIS, states=None,
     if basis not in BASES:
         raise ValueError("basis must be one of %s, got %r" % (BASES, basis))
     no, nh = len(c.impurity), len(c.wilson)
-    if not 0 <= k0 < nh - 1:
+    if (isinstance(k0, bool) or not isinstance(k0, (int, np.integer))
+            or not 0 <= k0 < nh - 1):
         raise ValueError("k0 must be a Wilson site of the head before its "
                          "last one, 0..%d, got %r" % (nh - 2, k0))
     for name, u in tips.items():
-        if not (isinstance(u, (int, np.integer)) and 0 <= u < no):
+        if not (isinstance(u, (int, np.integer)) and not isinstance(u, bool)
+                and 0 <= u < no):
             raise ValueError("tip %r: the orbital must be an index 0..%d, "
                              "got %r" % (name, no - 1, u))
     if not tips:
@@ -516,11 +562,16 @@ def tail_poles(c, k0, tips, wilson=None, keep=2000, T=0.0,
     (the DMRG energy of c), sector (its (Nf, 2Sz) dict), sector_energies
     (the charge scan, {} for a state of sector_state), k0, chi and basis
     of the hand-over, omega_k0 (the scale of the hand-over shell), tD,
-    eps and t (the tail chain)."""
-    # TODO (plan steps 4 and 5): the certificates of section 7 of
-    # mps_gpu_plan.md (basis_change, handover_change, ecut_next, tail
-    # weight, twist scatter), info=True, and the public calls parallel to
-    # impurity_poles and impurity_didv.
+    eps and t (the tail chain), and per shell of the tail, as
+    nrgspectral.impurity_poles gives them: ecut_next (the highest kept
+    energy over the hopping of the next site, NaN where there is none),
+    ecut_omega (that over omega_n), cut (whether the shell was truncated:
+    shell 0 when keep0 dropped states of the hand-over basis, shell n
+    when it kept fewer than 4 times the kept states of shell n-1; never
+    the last shell, whose states all enter the Lehmann sum) and
+    ecut_next_min (the smallest ecut_next over the cut shells, None when
+    nothing was cut). The certificates that read them are those of
+    head_tail_poles."""
     eps_h, t_h = c.wilson_chain
     if wilson is None:
         eps, t = eps_h, t_h
@@ -547,7 +598,187 @@ def tail_poles(c, k0, tips, wilson=None, keep=2000, T=0.0,
                 if not isinstance(s, nrgmps.Export)]
     r.omega_k0 = sh.omega
     r.tD, r.eps, r.t = c.tD, eps[k0 + 1:], t[k0:]
+    # the separation of scales of every cut, as impurity_poles reads it
+    emax = np.asarray(r.emax_kept, dtype=float)
+    nxt = np.full(len(emax), np.nan) # the last site has no next one
+    m = min(len(r.t), len(emax))
+    nxt[:m] = np.abs(r.t[:m])
+    with np.errstate(divide="ignore", invalid="ignore"):
+        r.ecut_next = emax/nxt
+        r.ecut_omega = emax/np.asarray(r.omega_n, dtype=float)
+    nk = np.asarray(r.nkept)
+    whole = np.concatenate([[sum(len(e) for e in sh.E.values())],
+                            len(nrgspectral._NLOC)*nk[:-1]])
+    r.cut = nk < whole
+    r.cut[-1] = False
+    sel = r.cut & np.isfinite(r.ecut_next)
+    r.ecut_next_min = float(np.min(r.ecut_next[sel])) if np.any(sel) else None
     return r
+
+
+# The certificates of head_tail_poles (mps_gpu_plan.md section 7). Their
+# bounds are provisional: they are not calibrated yet, and
+# docs/new_methods/impurity_cluster_nrg/calibrate_certificates.py is the
+# run that calibrates them on the clusters M2 and M3 of section 5.
+BASIS_CHANGE_TOL = 0.05 # the curve of a tip moves by at most this, in units
+# of its peak, between the head at maxm//2 and the head at maxm
+HANDOVER_CHANGE_TOL = 0.05 # the tail curve of a tip moves by at most this,
+# in units of the peak of the curve, below w_join/2 between k0 and k0 + 1
+ECUT_NEXT_MIN = 3.0 # every cut of the tail keeps states up to at least this
+# times the hopping of the next site (M3: 11% off at 2.1, 1.7% at 3.0)
+TAIL_WEIGHT_TOL = 1e-3 # with basis="enriched" the tail weight of a tip is its
+# sum rule, 1, to this
+TASK_MISSING_TOL = 0.05 # TASK on the head misses at most this of the sum
+# rule of a tip, 1 (not measured on a cluster head: mps_gpu_plan.md section 12)
+# not calibrated; 0.05 is the size of the other two
+CHECK_B = 0.5 # the broadening b of nrgspectral.curve on which the changes are
+# read, that of the measurements of section 5
+CHECK_LOW = 1e-3 # the grid of the curves starts at this times the scale of
+# the last shell of the tail
+CHECK_POINTS = 200 # and has this many points per sign, evenly in log|w|
+_NOT_SOURCE = ("head_source", "head_scan", "head_half") # what a source drops
+
+
+def _source_copy(fc):
+    """A deep copy of the chain fc without the head states it may hold
+    (head_source, head_scan, head_half): the chain a check solves again."""
+    held = {k: fc.__dict__.pop(k) for k in _NOT_SOURCE if k in fc.__dict__}
+    try:
+        return copy.deepcopy(fc)
+    finally:
+        fc.__dict__.update(held)
+
+
+def _source_of(s):
+    """The unsolved chain the head state s was solved from (sector_state
+    keeps it as head_source, charge_scan as head_scan["source"]), or
+    None for an Export or a chain without one."""
+    if isinstance(s, nrgmps.Export):
+        return None
+    src = getattr(s, "head_source", None)
+    if src is None:
+        scan = getattr(s, "head_scan", None)
+        src = scan.get("source") if scan else None
+    return src
+
+
+def _check_sources(states):
+    """Raise unless every head state of the list can be solved again at
+    half its maxm (basis_change), before anything is solved."""
+    for s in states:
+        if _source_of(s) is None:
+            raise ValueError(
+                "head_tail_poles(info=True): basis_change solves every head "
+                "state again at maxm//2, but %s has no chain to solve it from "
+                "(use the states of sector_state or charge_scan, not an "
+                "Export), or pass check_basis=False to go without this "
+                "certificate" % ("an Export" if isinstance(s, nrgmps.Export)
+                                 else "a state"))
+        if s.maxm < 2:
+            raise ValueError("head_tail_poles(info=True): basis_change needs "
+                             "maxm >= 2, got %r; pass check_basis=False"
+                             % (s.maxm,))
+
+
+def _half_state(s):
+    """The head state s solved again in its sector at s.maxm//2 and
+    s.nsweeps, from its source (_source_of), cached on s in head_half. Its
+    warnings are not shown: that the solve at half the bond dimension is
+    worse is what basis_change measures."""
+    import warnings
+    m = s.maxm//2
+    cache = s.__dict__.setdefault("head_half", {})
+    key = (m, s.nsweeps)
+    if key not in cache:
+        sec = s.head_sector
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore")
+            cache[key] = sector_state(_source_of(s), sec["Nf"], sec["Sz"],
+                                      maxm=m, nsweeps=s.nsweeps)[0]
+    return cache[key]
+
+
+def _joined_poles(c, r, tips, task, nkry, w_join, window, join):
+    """The poles of each tip of head_tail_poles: those of the tail r below
+    w_join and those of TASK on the head c above it, joined by
+    nrgmps.join_share. Returns (by_operator, task dicts or None, tail
+    weight per tip)."""
+    by_op, tk, tail_weight = {}, {} if task else None, {}
+    for name, u in tips.items():
+        key = name + "_up"
+        o, w = r.by_operator[key]
+        tail_weight[key] = float(np.sum(w))
+        f = nrgmps.join_share(o, w_join, window, join if task else "cut")
+        sel = f > 0.0
+        om, wt = [o[sel]], [w[sel]*f[sel]]
+        if task:
+            p = tip_task_poles(c, u, nkry=nkry)
+            tk[key] = p
+            g = 1.0 - nrgmps.join_share(p["omega"], w_join, window, join)
+            selp = g > 0.0
+            om.append(p["omega"][selp])
+            wt.append(p["weight"][selp]*g[selp])
+        by_op[key] = (np.concatenate(om), np.concatenate(wt))
+    return by_op, tk, tail_weight
+
+
+def _check_grid(c, tail):
+    """The default grid es of the certificates of head_tail_poles: CHECK_POINTS
+    energies per sign, evenly in log|w|, from CHECK_LOW times the scale of
+    the last shell of the tail (an NRGSpectrum of tail_poles) to the band
+    edge, read off the Wilson chain as twice its largest hopping (on the
+    zp mesh at Lambda = 2 the first hopping is 0.545 D)."""
+    t = np.abs(np.concatenate([np.ravel(c.wilson_chain[1]),
+                               np.ravel(tail.t)]))
+    hi = 2.0*float(np.max(t)) # the chain holds no D, so this stands in
+    lo = min(CHECK_LOW*float(tail.omega_n[-1]), CHECK_LOW*hi)
+    x = np.logspace(np.log10(lo), np.log10(hi), CHECK_POINTS)
+    return np.concatenate([-x[::-1], x])
+
+
+def _curves(by_op, es, T, b):
+    return {k: nrgspectral.curve(es, o, w, T=T, b=b)
+            for k, (o, w) in by_op.items()}
+
+
+def _change(A, B, peak, sel=None):
+    """max |A - B| of each tip over the energies sel (default all), in units
+    of peak[tip], with "max" over the tips."""
+    out = {}
+    for k in A:
+        d = np.abs(A[k] - B[k])
+        if sel is not None:
+            d = d[sel]
+        dmax = float(np.max(d)) if len(d) else 0.0
+        out[k] = dmax/peak[k] if peak[k] > 0.0 else (0.0 if dmax == 0.0
+                                                      else np.inf)
+    out["max"] = max(out.values()) if out else 0.0
+    return out
+
+
+def _join_window(c, k0, wilson, window, Lambda, needed):
+    """The window of the fade join: window, else Lambda, else Lambda read
+    off the slope of log|t| of the nonzero Wilson hoppings from k0 on,
+    t_n ~ Lambda^(-n/2). Checked before any solve, and only when the join
+    uses it (needed); otherwise window or Lambda as given, or None. A
+    decoupled site (a zero hopping) is left out of the slope, which an
+    infinite window would otherwise turn into a spectrum with no poles."""
+    if window is None and Lambda is not None:
+        window = float(Lambda)
+    if window is None and needed:
+        t = c.wilson_chain[1] if wilson is None else wilson[1]
+        tw = np.abs(np.asarray(t, dtype=float).ravel())[k0:]
+        idx = np.nonzero(tw)[0]
+        if len(idx) < 3:
+            raise ValueError("head_tail_poles: the window of the fade join "
+                             "needs three nonzero Wilson hoppings from k0 on; "
+                             "pass Lambda= or window=")
+        i0, i1 = int(idx[0]), int(idx[-1])
+        window = float((tw[i0]/tw[i1])**(2.0/(i1 - i0)))
+    if window is not None and not (np.isfinite(window) and window > 1.0):
+        raise ValueError("head_tail_poles: the window of the fade join must "
+                         "be finite and above 1, got %r" % (window,))
+    return window
 
 
 class ClusterHeadTailSpectrum(object):
@@ -610,7 +841,8 @@ def tip_task_poles(c, u, nkry=90):
 def head_tail_poles(c, k0, tips, wilson=None, keep=2000, T=0.0,
                     basis=DEFAULT_BASIS, states="auto", tol=ENRICH_TOL,
                     export=None, task=True, nkry=90, w_join=None,
-                    window=None, join="fade", Lambda=None, **kwargs):
+                    window=None, join="fade", Lambda=None, info=False,
+                    check_basis=True, es=None, b=CHECK_B, **kwargs):
     """Poles of the spectra of a^dag_{u up} of the tip orbitals (tips:
     {name: orbital}) from the head state c: the NRG tail of tail_poles
     below w_join, and the TASK poles of the head (tip_task_poles, nkry
@@ -630,53 +862,103 @@ def head_tail_poles(c, k0, tips, wilson=None, keep=2000, T=0.0,
     keywords go to tail_poles. TASK is a T = 0 method on the lowest
     sector, so T has to be far below the lowest energy where it enters:
     a RuntimeWarning above a tenth of w_join/window ("fade") or of w_join
-    ("cut"). Returns a ClusterHeadTailSpectrum."""
+    ("cut"). Returns a ClusterHeadTailSpectrum, and with info=True the
+    pair (ClusterHeadTailSpectrum, info).
+
+    The certificates (mps_gpu_plan.md section 7). Their bounds are
+    provisional, not calibrated yet (the module constants below
+    tail_poles). Each one above its bound gives one RuntimeWarning that
+    names the keyword to raise and the value found; the result is
+    returned all the same. Three are cheap and always checked:
+    ecut_next_min of the tail (tail_poles) below ECUT_NEXT_MIN warns
+    naming keep; with basis="enriched" a tail weight off its sum rule 1
+    by more than TAIL_WEIGHT_TOL warns naming maxm (the tail ground state
+    is not the head state); a TASK missing weight above TASK_MISSING_TOL
+    warns naming nkry and maxm. Two need more solves and are computed
+    with info=True only:
+
+    - basis_change: the largest change of the curve of each tip, the
+      curve the caller gets (tail and TASK joined as above, TASK done
+      again), between this result and the same route on the head solved
+      again in its sector at maxm//2 and the same nsweeps (_half_state,
+      from the chain c was solved from, kept by sector_state and
+      charge_scan, and cached on c). The states joined into the basis are
+      solved again at half their maxm too. Above BASIS_CHANGE_TOL it
+      warns naming maxm. check_basis=False leaves it out (None, no
+      solve); otherwise a head without a source, an Export among the
+      states, or export= raise before anything is solved.
+    - handover_change: the largest change of the tail curve of each tip
+      (the poles of the tail alone, no TASK, no share) between the
+      hand-over at k0 and at k0 + 1, read below half the lower of their
+      two omega_k0: one more tail on the same head and states, with the
+      same export (so an export given for tests has to span the blocks of
+      both). Above HANDOVER_CHANGE_TOL it warns naming maxm, since a later
+      hand-over needs a larger basis. None, with a warning, when k0 + 1 is
+      not a Wilson site of the head before its last one.
+
+    A check that raises (the head at maxm//2 can fail a tolerance of the
+    hand-over, such as real_gauge or graded_basis) does not lose the
+    result: its change is inf for every tip, converged is False, and one
+    RuntimeWarning quotes the error and names maxm.
+
+    Both changes are in units of the peak of the curve of the tip that
+    this call returns, and every curve is nrgspectral.curve(es, omega,
+    weight, T=T, b=b): b defaults to CHECK_B = 0.5, the broadening of the
+    measurements of the plan, and es to a grid of CHECK_POINTS energies
+    per sign evenly in log|w| from CHECK_LOW = 1e-3 times the scale of
+    the last shell of the tail to the band edge, read as twice the largest
+    Wilson hopping (_check_grid).
+
+    info is a dict with exactly these keys: basis_change and
+    handover_change ({tip operator: change, "max": over the tips}, or
+    None as above); ecut_next (the array of the tail, per shell) and
+    ecut_next_min (over the cut shells, None without a cut); tail_weight
+    (per tip operator); task_missing (per tip operator, None with
+    task=False); converged (True when every certificate computed is under
+    its bound; a certificate left out by check_basis=False does not count,
+    a handover_change that cannot be computed makes it False); cost (wall
+    seconds: result, basis_change, handover_change, None for what was not
+    computed, and total) and bounds (the bounds used, tail_weight None
+    unless basis="enriched")."""
+    import time
     import warnings
+    t_start = time.perf_counter()
     if join not in nrgmps.JOINS:
         raise ValueError("join must be one of %s, got %r"
                          % (nrgmps.JOINS, join))
+    if info and check_basis:
+        # before any solve: the checks that cannot be made raise first
+        if export is not None:
+            raise ValueError("head_tail_poles(info=True): export= belongs to "
+                             "the head state c, and basis_change hands over "
+                             "from a head solved again at maxm//2; pass "
+                             "check_basis=False with export=")
+        _check_sources([c])
+    states = _auto_states(c, T, states, "head_tail_poles")
+    if info and check_basis:
+        _check_sources(states)
+    window = _join_window(c, k0, wilson, window, Lambda,
+                          task and join == "fade")
+    if basis == "plain" and c.head_sector.get("Sz", 0) != 0 and task:
+        warnings.warn("head_tail_poles: the plain basis of a head with 2Sz = "
+                      "%d is not closed under the flip of all spins, so its "
+                      "tail is not the spin average that TASK gives above "
+                      "w_join; use basis=\"joined\"" % c.head_sector["Sz"],
+                      RuntimeWarning, stacklevel=2)
     r = tail_poles(c, k0, tips, wilson=wilson, keep=keep, T=T, basis=basis,
-                   states=_auto_states(c, T, states, "head_tail_poles"),
-                   tol=tol, export=export, **kwargs)
+                   states=states, tol=tol, export=export, **kwargs)
     if w_join is None:
         w_join = r.omega_k0
-    if window is None and Lambda is not None:
-        window = float(Lambda)
-    if window is None:
-        # the Wilson hoppings t of the whole chain, the head's up to k0 and
-        # then the tail's (which starts with the head's, _check_prefix)
-        tw = np.abs(np.concatenate([c.wilson_chain[1][:k0], r.t]))[k0:]
-        if len(tw) < 3:
-            raise ValueError("head_tail_poles: the window needs three Wilson "
-                             "hoppings from k0 on; pass Lambda= or window=")
-        window = float((tw[0]/tw[-1])**(2.0/(len(tw) - 1)))
-    if not window > 1.0:
-        raise ValueError("head_tail_poles: window must be above 1, got %r"
-                         % (window,))
     w_task = w_join/window if join == "fade" else w_join
     if task and T > 0.1*w_task:
         warnings.warn("head_tail_poles: T = %.3g is not far below %.3g, where "
                       "the T = 0 TASK spectrum of the head enters (w_join = "
                       "%.3g, join=%r)" % (T, w_task, w_join, join),
                       RuntimeWarning, stacklevel=2)
-    by_op, tk, tail_weight = {}, {} if task else None, {}
-    for name, u in tips.items():
-        key = name + "_up"
-        o, w = r.by_operator[key]
-        tail_weight[key] = float(np.sum(w))
-        f = nrgmps.join_share(o, w_join, window, join if task else "cut")
-        sel = f > 0.0
-        om, wt = [o[sel]], [w[sel]*f[sel]]
-        if task:
-            p = tip_task_poles(c, u, nkry=nkry)
-            tk[key] = p
-            g = 1.0 - nrgmps.join_share(p["omega"], w_join, window, join)
-            selp = g > 0.0
-            om.append(p["omega"][selp])
-            wt.append(p["weight"][selp]*g[selp])
-        by_op[key] = (np.concatenate(om), np.concatenate(wt))
+    by_op, tk, tail_weight = _joined_poles(c, r, tips, task, nkry, w_join,
+                                           window, join)
     keys = list(by_op)
-    return ClusterHeadTailSpectrum(
+    out = ClusterHeadTailSpectrum(
         by_operator=by_op,
         omega=np.concatenate([by_op[k][0] for k in keys]),
         weight=np.concatenate([by_op[k][1] for k in keys]),
@@ -685,3 +967,409 @@ def head_tail_poles(c, k0, tips, wilson=None, keep=2000, T=0.0,
         head_energy=r.head_energy, sector=r.sector,
         sector_energies=r.sector_energies, states=r.states,
         sum_rule={k: 1.0 for k in keys}, tail_weight=tail_weight, T=T)
+    t_result = time.perf_counter() - t_start
+
+    # the cheap certificates, checked with info=False too
+    ok = True
+    if r.ecut_next_min is not None and r.ecut_next_min < ECUT_NEXT_MIN:
+        ok = False
+        warnings.warn("head_tail_poles: a cut of the tail keeps states up to "
+                      "%.3g times the hopping of the next site only "
+                      "(ecut_next_min, provisional bound %g), so the scales "
+                      "are not separated there; raise keep (keep=%r)"
+                      % (r.ecut_next_min, ECUT_NEXT_MIN, keep),
+                      RuntimeWarning, stacklevel=2)
+    if basis == "enriched":
+        off = {k: abs(w - 1.0) for k, w in tail_weight.items()}
+        if max(off.values()) > TAIL_WEIGHT_TOL:
+            ok = False
+            k = max(off, key=off.get)
+            warnings.warn("head_tail_poles: with basis=\"enriched\" the tail "
+                          "weight of %s is %.6g, off its sum rule 1 by more "
+                          "than %g (tail_weight, provisional bound), so the "
+                          "ground state of the tail is not the head state; "
+                          "raise maxm (maxm=%r)"
+                          % (k, tail_weight[k], TAIL_WEIGHT_TOL, c.maxm),
+                          RuntimeWarning, stacklevel=2)
+    task_missing = None
+    if task:
+        task_missing = {k: float(p["missing_weight"]) for k, p in tk.items()}
+        k = max(task_missing, key=lambda x: abs(task_missing[x]))
+        if abs(task_missing[k]) > TASK_MISSING_TOL:
+            ok = False
+            warnings.warn("head_tail_poles: TASK on the head misses %.3g of "
+                          "the sum rule of %s (task_missing, provisional "
+                          "bound %g); raise nkry or maxm (nkry=%r, maxm=%r)"
+                          % (task_missing[k], k, TASK_MISSING_TOL, nkry,
+                             c.maxm), RuntimeWarning, stacklevel=2)
+    if not info:
+        return out
+
+    if es is None:
+        es = _check_grid(c, r)
+    es = np.asarray(es, dtype=float)
+    A = _curves(by_op, es, T, b)
+    peak = {k: float(np.max(np.abs(a))) for k, a in A.items()}
+    failed = dict.fromkeys(list(A) + ["max"], np.inf)
+    basis_change, t_basis = None, None
+    if check_basis:
+        t0 = time.perf_counter()
+        try:
+            ch = _half_state(c)
+            sh = [_half_state(s) for s in states]
+            with warnings.catch_warnings():
+                warnings.simplefilter("ignore") # the cheap checks warn above
+                rh = tail_poles(ch, k0, tips, wilson=wilson, keep=keep, T=T,
+                                basis=basis, states=sh, tol=tol, **kwargs)
+                bh = _joined_poles(ch, rh, tips, task, nkry, w_join, window,
+                                   join)[0]
+            basis_change = _change(A, _curves(bh, es, T, b), peak)
+        except Exception as err: # the result is returned all the same
+            basis_change = dict(failed)
+            ok = False
+            warnings.warn("head_tail_poles: basis_change could not be "
+                          "computed, the route on the head at maxm=%d "
+                          "failed (%s: %s), so the result is not certified "
+                          "in maxm; raise maxm (maxm=%r)"
+                          % (c.maxm//2, type(err).__name__, err, c.maxm),
+                          RuntimeWarning, stacklevel=2)
+        t_basis = time.perf_counter() - t0
+        if np.isfinite(basis_change["max"]) and (
+                basis_change["max"] > BASIS_CHANGE_TOL):
+            ok = False
+            k = max((x for x in basis_change if x != "max"),
+                    key=basis_change.get)
+            warnings.warn("head_tail_poles: the curve of %s changes by %.3g "
+                          "of its peak between the head at maxm=%d and at "
+                          "maxm=%d (basis_change, provisional bound %g); "
+                          "raise maxm" % (k, basis_change[k], c.maxm,
+                                          c.maxm//2, BASIS_CHANGE_TOL),
+                          RuntimeWarning, stacklevel=2)
+    handover_change, t_handover = None, None
+    nh = len(c.wilson)
+    if k0 + 1 < nh - 1:
+        t0 = time.perf_counter()
+        try:
+            with warnings.catch_warnings():
+                warnings.simplefilter("ignore")
+                r1 = tail_poles(c, k0 + 1, tips, wilson=wilson, keep=keep,
+                                T=T, basis=basis, states=states, tol=tol,
+                                export=export, **kwargs)
+            keys0 = list(A)
+            A0 = _curves({k: r.by_operator[k] for k in keys0}, es, T, b)
+            A1 = _curves({k: r1.by_operator[k] for k in keys0}, es, T, b)
+            low = np.abs(es) < 0.5*min(r.omega_k0, r1.omega_k0)
+            handover_change = _change(A0, A1, peak, sel=low)
+        except Exception as err: # the result is returned all the same
+            handover_change = dict(failed)
+            ok = False
+            warnings.warn("head_tail_poles: handover_change could not be "
+                          "computed, the hand-over at k0=%d failed (%s: %s), "
+                          "so the result is not certified against the "
+                          "hand-over site; raise maxm (maxm=%r)"
+                          % (k0 + 1, type(err).__name__, err, c.maxm),
+                          RuntimeWarning, stacklevel=2)
+        t_handover = time.perf_counter() - t0
+        if np.isfinite(handover_change["max"]) and (
+                handover_change["max"] > HANDOVER_CHANGE_TOL):
+            ok = False
+            k = max((x for x in handover_change if x != "max"),
+                    key=handover_change.get)
+            warnings.warn("head_tail_poles: below w_join/2 the tail curve of "
+                          "%s changes by %.3g of the peak between the "
+                          "hand-over at k0=%d and at k0=%d (handover_change, "
+                          "provisional bound %g); raise maxm (maxm=%r), "
+                          "since a later hand-over needs a larger basis"
+                          % (k, handover_change[k], k0, k0 + 1,
+                             HANDOVER_CHANGE_TOL, c.maxm),
+                          RuntimeWarning, stacklevel=2)
+    else:
+        ok = False
+        warnings.warn("head_tail_poles: handover_change needs a hand-over at "
+                      "k0 + 1 = %d, which is not a Wilson site of the head "
+                      "before its last one (the head has %d), so the result "
+                      "is not certified against the hand-over site; add "
+                      "Wilson sites to the head or hand over earlier"
+                      % (k0 + 1, nh), RuntimeWarning, stacklevel=2)
+    inf = dict(
+        basis_change=basis_change, handover_change=handover_change,
+        ecut_next=np.array(r.ecut_next), ecut_next_min=r.ecut_next_min,
+        tail_weight=dict(tail_weight), task_missing=task_missing,
+        converged=bool(ok),
+        cost=dict(result=t_result, basis_change=t_basis,
+                  handover_change=t_handover,
+                  total=time.perf_counter() - t_start),
+        bounds=dict(basis_change=BASIS_CHANGE_TOL,
+                    handover_change=HANDOVER_CHANGE_TOL,
+                    ecut_next_min=ECUT_NEXT_MIN,
+                    tail_weight=(TAIL_WEIGHT_TOL if basis == "enriched"
+                                 else None),
+                    task_missing=TASK_MISSING_TOL))
+    return out, inf
+
+
+# ---------------------------------------------------------------------------
+# The public calls (step 5 of mps_gpu_plan.md), parallel to
+# nrgspectral.impurity_poles and impurity_didv
+# ---------------------------------------------------------------------------
+
+import inspect as _inspect
+
+from . import capabilities
+
+TWIST_SCATTER_TOL = 0.05 # cluster_didv warns above this scatter of the
+# zero-bias value over the twists (standard deviation over the mean);
+# provisional, not calibrated (mps_gpu_plan.md section 7)
+
+
+def _integer(x, name):
+    if isinstance(x, bool) or not isinstance(x, (int, np.integer)):
+        raise ValueError("%s must be an integer, got %r" % (name, x))
+    return int(x)
+
+
+def _check_public(v, Gamma, tips, nh, k0, n, T, itensor_version, D, Lambda,
+                  basis):
+    """The refusals of cluster_poles and cluster_didv, before any chain is
+    built or solved."""
+    if itensor_version is not None: # None: cppext.default_backend()
+        _check_version(itensor_version)
+    nh = _integer(nh, "nh")
+    k0 = _integer(k0, "k0")
+    n = _integer(n, "n")
+    if nh < 2:
+        raise ValueError("the head needs at least 2 Wilson sites, got nh = %d"
+                         % nh)
+    if not 0 <= k0 <= nh - 2:
+        raise ValueError("k0 must be a Wilson site of the head before its "
+                         "last one, 0..%d for nh = %d, got %d" % (nh - 2, nh,
+                                                                  k0))
+    if n <= nh:
+        raise ValueError("the Wilson chain must be longer than the head, so "
+                         "that the NRG tail continues it: n > nh, got n = %d "
+                         "and nh = %d" % (n, nh))
+    if not Gamma > 0.0:
+        raise ValueError("Gamma must be > 0, got %r" % (Gamma,))
+    if not T >= 0.0:
+        raise ValueError("T must be >= 0, got %r" % (T,))
+    if not D > 0.0:
+        raise ValueError("D must be > 0, got %r" % (D,))
+    if not Lambda > 1.0:
+        raise ValueError("Lambda must be > 1, got %r" % (Lambda,))
+    if basis not in BASES:
+        raise ValueError("basis must be one of %s, got %r" % (BASES, basis))
+    no = len(np.ravel(v))
+    if not isinstance(tips, dict) or not tips:
+        raise ValueError("tips must be a non-empty {name: orbital}, got %r"
+                         % (tips,))
+    for name, u in tips.items():
+        if not (isinstance(u, (int, np.integer)) and not isinstance(u, bool)
+                and 0 <= u < no):
+            raise ValueError("tip %r: the orbital must be an index 0..%d, "
+                             "got %r" % (name, no - 1, u))
+
+
+@capabilities.experimental("stm.nrg_cluster_mps")
+def cluster_poles(hcluster, v, Gamma, tips, nh=14, k0=2, n=40, Lambda=2.0,
+                  D=0.5, z=0.0, mesh="zp", mu=0.0, ne=None, maxm=128,
+                  keep=1200, T=0.0, itensor_version=None, device=None,
+                  info=False, order=None, nsweeps=20, scan_maxm=SCAN_MAXM,
+                  **kwargs):
+    """Poles of the spectra of a^dag_{u up} of the tip orbitals (tips:
+    {name: orbital}) of a cluster coupled through its orbital
+    d = sum_i v_i a_i to a flat band of half width D, with an MPS head in
+    place of the exact first shell of nrgspectral.impurity_poles: the
+    same model, Gamma and Wilson chain, so the two routes can be compared
+    call for call.
+
+    The Wilson chain is wilsonchain.wilson_chain(n, Lambda, (-D, D), z,
+    mesh), tD = nrgspectral.bath_hopping(Gamma, D, Lambda, mesh), and
+    Gamma is the half width of a free level on d. The head is the cluster
+    and the first nh sites of that chain (cluster_head_chain, with
+    hcluster, v, mu, order, maxm, nsweeps and itensor_version), solved in
+    the lowest of the sectors of charge_scan (ne the electrons of the
+    cluster, default one per orbital; scan_maxm the bond dimension of the
+    scan). The hand-over is at the Wilson site k0 and the NRG tail runs on
+    the sites k0 + 1 to n - 1 with keep states per shell, at T
+    (head_tail_poles, with Lambda as the window of the fade). The tail
+    of a twist starts from the head of the same twist: the head takes
+    eps[:nh] and t[:nh-1] of the one chain of n sites.
+
+    device runs the forward pass of the tail on a device
+    (nrgspectral.spectral_poles, nrgdevice): None the host, "torch" a
+    CUDA card, "torch:cpu" the same route on the CPU. Extra keywords go to
+    head_tail_poles (basis, states, task, nkry, join, window, ...) and from
+    there to spectral_poles.
+
+    Refused with a ValueError before any solve: a backend without sectors
+    on this route (v2, julia_live), nh < 2, k0 outside 0..nh-2, n <= nh,
+    Gamma <= 0, T < 0, D <= 0, Lambda <= 1, an unknown basis and a tip
+    that is not an orbital of the cluster.
+
+    Returns the ClusterHeadTailSpectrum of head_tail_poles with, besides
+    its own fields, Gamma, D, Lambda, z, mesh, n, nh, mu, tD and wilson
+    (the chain (eps, t) of n sites). With info=True it returns
+    (result, info), info the dict of the certificates of head_tail_poles
+    (basis_change, handover_change, ecut_next, ecut_next_min,
+    tail_weight, task_missing, converged, cost and bounds; section 7 of
+    docs/new_methods/impurity_cluster_nrg/mps_gpu_plan.md)."""
+    from . import wilsonchain
+    _check_public(v, Gamma, tips, nh, k0, n, T, itensor_version, D, Lambda,
+                  kwargs.get("basis", DEFAULT_BASIS))
+    nh, k0, n = int(nh), int(k0), int(n)
+    eps, t = wilsonchain.wilson_chain(n, Lambda=Lambda, band=(-D, D), z=z,
+                                      mesh=mesh)
+    tD = nrgspectral.bath_hopping(Gamma, D=D, Lambda=Lambda, mesh=mesh)
+    fc = cluster_head_chain(hcluster, v, tD, eps[:nh], t[:nh - 1], mu=mu,
+                            order=order, itensor_version=itensor_version,
+                            maxm=maxm, nsweeps=nsweeps)
+    c, _, _ = charge_scan(fc, ne=ne, scan_maxm=scan_maxm)
+    if info: # head_tail_poles takes info= only when it is asked for
+        kwargs["info"] = True
+    out = head_tail_poles(c, k0, tips, wilson=(eps, t), keep=keep, T=T,
+                          Lambda=Lambda, device=device, **kwargs)
+    r, certificates = out if info else (out, None)
+    r.Gamma, r.D, r.Lambda, r.z, r.mesh = Gamma, D, Lambda, z, mesh
+    r.n, r.nh, r.mu, r.tD = n, nh, mu, tD
+    r.wilson = (eps, t)
+    return (r, certificates) if info else r
+
+
+# the defaults of cluster_poles, which cluster_didv checks before its loop
+_POLES_DEFAULTS = {name: p.default for name, p in
+                   _inspect.signature(cluster_poles).parameters.items()
+                   if p.default is not _inspect.Parameter.empty}
+
+
+def twist_scatter(values):
+    """{name: [the zero-bias value of each twist]} -> {name: the standard
+    deviation over the absolute mean}, None for one twist or a zero
+    mean."""
+    out = {}
+    for name, x in values.items():
+        x = np.asarray(x, dtype=float)
+        m = abs(float(np.mean(x))) if len(x) else 0.0
+        out[name] = (float(np.std(x))/m if len(x) > 1 and m > 0.0 else None)
+    return out
+
+
+def _warn_twist_scatter(scatter, sectors, tol=TWIST_SCATTER_TOL):
+    """Warn once when a scatter of twist_scatter is above tol, naming the
+    keywords that can lower it: Lambda or nz when the lowest sector of
+    the head changes between twists, keep or maxm when it does not
+    (mps_gpu_plan.md section 7). Returns True when it warned."""
+    bad = {k: s for k, s in scatter.items() if s is not None and s > tol}
+    if not bad:
+        return False
+    import warnings
+    worst = max(bad.values())
+    if len(set(sectors)) > 1:
+        why = ("the lowest sector of the head changes between twists (%s), "
+               "so the scatter is a property of the discretized model, "
+               "which keep and maxm cannot cure: raise nz or change Lambda"
+               % ", ".join("(%d, %d)" % s for s in sectors))
+    else:
+        why = ("the lowest sector of the head is (%d, %d) at every twist, "
+               "so the scatter comes from the truncation: raise keep or "
+               "maxm" % sectors[0])
+    warnings.warn("cluster_didv: the zero-bias value scatters by %.3g of "
+                  "its mean over the twists (%s, above %g); %s"
+                  % (worst, ", ".join(sorted(bad)), tol, why),
+                  RuntimeWarning, stacklevel=4) # the caller of cluster_didv
+    return True
+
+
+@capabilities.experimental("stm.nrg_cluster_mps")
+def cluster_didv(es, hcluster, v, Gamma, tips, T, nz=4, b=0.6, omega0=None,
+                 spin_factor=2.0, info=False, **kwargs):
+    """dI/dV of a tip on each tip orbital (tips: {name: orbital}) at the
+    biases es, from the poles of cluster_poles averaged over nz twists
+    z = k/nz (ysrtk.zaverage.twists, as nrgspectral.impurity_didv), each
+    broadened by the log-Gaussian kernel of width b and, at T > 0,
+    convolved with the Fermi function of the tip (nrgspectral.curve,
+    thermal_didv, omega0 default T/4; at T = 0 the floor of curve, one
+    for all twists). spin_factor multiplies the spin-up spectrum: 2 is
+    the sum over spin, which SU(2) allows. Extra keywords go to
+    cluster_poles (nh, k0, n, Lambda, D, mesh, mu, maxm, keep,
+    itensor_version, device, ...), all but z, which nz sets. The defaults
+    nz = 4 and b = 0.6 keep nz b above 1, where the comb of the average
+    is small (docs/new_methods/impurity_cluster_nrg/README.md, section
+    7a), with fewer twists than impurity_didv, since each twist here is a
+    DMRG solve.
+
+    Each twist is solved cold, from its own charge scan. A warm start
+    from the head of the previous twist is not done: each twist is a new
+    chain and a new session, the head is a promoted sector state of its
+    own clone, and the lowest sector may change from twist to twist, which
+    is what the certificate below reads.
+
+    The twists are checked: twist_scatter is, per tip, the standard
+    deviation of the zero-bias value over the twists divided by its mean
+    (section 7 of docs/new_methods/impurity_cluster_nrg/mps_gpu_plan.md).
+    Above TWIST_SCATTER_TOL it warns once, and says whether the lowest
+    sector of the head changes between twists (then Lambda or nz is the
+    keyword) or not (then keep or maxm). At T = 0 the zero-bias value of
+    a twist is its curve read at the common floor of curve, where single
+    twists differ by their last shells, so the scatter holds that too and
+    the bound, which is not calibrated, can fire without a truncation
+    problem.
+
+    Returns (es, {name + "_up": dI/dV}), the keys of impurity_didv. With
+    info=True it returns (es, curves, info) with info["twists"] (the
+    info of cluster_poles of each twist), "twist_scatter", "sectors" (the
+    lowest sector (Nf, 2Sz) of the head of each twist), "converged" (every
+    twist converged and no scatter above its bound; one twist has no
+    scatter and does not fail it), "results" (the result of each twist),
+    "z" and "A_z" ({name + "_up": curve per twist})."""
+    from .ysrtk.zaverage import twists
+    es = np.asarray(es, dtype=float)
+    if "z" in kwargs:
+        raise ValueError("cluster_didv averages over the twists that nz "
+                         "sets; use cluster_poles for one z")
+    zs = twists(nz)
+    a = dict(_POLES_DEFAULTS)
+    a.update(kwargs)
+    _check_public(v, Gamma, tips, a["nh"], a["k0"], a["n"], T,
+                  a["itensor_version"], a["D"], a["Lambda"],
+                  a.get("basis", DEFAULT_BASIS))
+    res, infos = [], []
+    for z in zs:
+        out = cluster_poles(hcluster, v, Gamma, tips, z=z, T=T, info=info,
+                            **kwargs)
+        r, inf = out if info else (out, None)
+        res.append(r)
+        infos.append(inf)
+    floor = nrgspectral.FLOOR*max(r.tail.omega_n[-1] for r in res)
+    curves, Az, zero = {}, {}, {}
+    for name in tips:
+        key = name + "_up"
+        Az[key], zero[key] = [], []
+        for r in res:
+            om, wt = r.by_operator[key]
+            kw = dict(T=T, omega_N=r.tail.omega_n[-1], b=b, omega0=omega0,
+                      floor=floor)
+            Az[key].append(spin_factor*nrgspectral.curve(es, om, wt, **kw))
+            zero[key].append(spin_factor*float(nrgspectral.curve(
+                np.array([0.0]), om, wt, **kw)[0]))
+        curves[key] = np.mean(Az[key], axis=0)
+    sectors = [(int(r.sector["Nf"]), int(r.sector["Sz"])) for r in res]
+    scatter = twist_scatter(zero)
+    warned = _warn_twist_scatter(scatter, sectors)
+    if not info:
+        return es, curves
+    converged = (not warned) and all(bool(i.get("converged"))
+                                     for i in infos)
+    return es, curves, dict(twists=infos, twist_scatter=scatter,
+                            sectors=sectors, converged=converged,
+                            results=res, z=zs, A_z=Az)
+
+
+# The entry points of the capability stm.nrg_cluster_mps that are defined
+# above, marked here so that their definitions stay as they are. Each
+# warns once per process while the row is experimental.
+cluster_head_chain = capabilities.experimental("stm.nrg_cluster_mps")(
+    cluster_head_chain)
+charge_scan = capabilities.experimental("stm.nrg_cluster_mps")(charge_scan)
+tail_poles = capabilities.experimental("stm.nrg_cluster_mps")(tail_poles)
+head_tail_poles = capabilities.experimental("stm.nrg_cluster_mps")(
+    head_tail_poles)
