@@ -10,7 +10,10 @@ tip on top. The code is `dense_cluster_blocks`, `fermion_impurity_shell`,
 `nrgspectral.py`, and the tests are `tests/test_impurity_cluster_nrg.py`.
 The capability row is `stm.nrg_cluster`, experimental. The design is
 a plan kept outside the repository; the section "Where the plan
-was wrong or incomplete" below says where we departed from it.
+was wrong or incomplete" below says where we departed from it. The
+section "An MPS head in place of the exact shell" is the same model with
+the cluster and the first Wilson sites solved by DMRG
+(`nrgclustermps.py`), for clusters that do not diagonalize whole.
 
 ## How to call it
 
@@ -488,7 +491,116 @@ changed when we ran it.
   the practical limit. With `keep0=None` shell 0 is kept whole, and the
   limit is the keep of the later shells: every shell stores its
   eigenvectors, its operators and its density matrix, which grows as
-  keep squared.
+  keep squared. The section "An MPS head in place of the exact shell"
+  replaces the exact shell for that case.
+
+## 9a. An MPS head in place of the exact shell
+
+What limits the exact shell on a large cluster? First the
+diagonalization of the cluster itself. Second the first cut by keep,
+where shell 1, four times the cluster, is cut by energy while the
+scales are not yet separated: `ecut_next` of shell 1 is then close to
+1. The MPS head removes both. The cluster and the first nh Wilson sites
+are one fermionic MPS, solved by DMRG in (Nf, 2Sz) sectors. The left
+basis of its ground state at the Wilson site k0 is the start shell of
+the NRG tail. So nothing of the cluster is cut by energy: the
+entanglement of the ground state chooses the basis. The code is
+`src/dmrgpy/nrgclustermps.py`, the tests are `tests/test_nrgclustermps.py`
+and `tests/test_nrgclustermps_api.py`, and the capability row is
+`stm.nrg_cluster_mps`, experimental. The design and every measurement
+quoted here are in `mps_gpu_plan.md` of this folder.
+
+The cluster does not come as eigenstates here, but as a function
+`hcluster(fc, pos)` that returns its Hamiltonian as a MultiOperator on the
+chain `fc`, with orbital i on site `pos[i]`. It must be real (the
+section "The real gauge"). The public calls follow `impurity_poles` and `impurity_didv`,
+with the same model, Gamma and Wilson chain, and the same keys of the
+result (`name + "_up"`):
+
+```python
+from dmrgpy import nrgclustermps
+def hcluster(fc, pos): # a Hubbard dimer, orbital i on site pos[i]
+    h = 0
+    for p in pos:
+        h = h + U*fc.Nup[p]*fc.Ndn[p] - 0.5*U*(fc.Nup[p] + fc.Ndn[p])
+    a, b = pos
+    for x, y in ((a, b), (b, a)):
+        h = h + t12*(fc.Cdagup[x]*fc.Cup[y] + fc.Cdagdn[x]*fc.Cdn[y])
+    return h
+r = nrgclustermps.cluster_poles(hcluster, [1.0, 0.0], Gamma, {"end": 0},
+                                z=0.0, keep=1200, maxm=256)
+es, didv, info = nrgclustermps.cluster_didv(es, hcluster, [1.0, 0.0],
+                                            Gamma, {"end": 0}, T, nz=4,
+                                            keep=1200, maxm=256, info=True)
+# didv["end_up"]; info["twist_scatter"], info["sectors"]
+```
+
+When is the head the better choice? The exact shell is exact in the
+cluster, and it is the reference while the cluster diagonalizes whole
+and the first cut is safe. On the cluster M3 of the plan, one correlated
+orbital on a band of four orbitals, a first cut with `ecut_next` between
+1 and 1.5 was 20 to 45% off, and the exact shell needed keep 900 to
+come within 2%. With the head the first cut was at a lower scale and at
+`ecut_next` 3.4 against 1.5, and at keep 200 the zero-bias value was 2%
+off against 17%. The head does not remove the need for keep: the whole
+curve was still 7 to 16% off at keep 200 to 400. And the head has an
+error of its own, the one of the bond dimension, which `ecut_next` does
+not see: 9% at maxm 128 and 2.2% at maxm 256 with keep 1200 on M3.
+
+The knobs of the head replace window, dn and keep0 of the exact shell.
+
+- `maxm`: the bond dimension of the head, which sets chi, the size of
+  the hand-over basis (about 2 maxm for a doublet with the joined
+  basis). It is the knob of the error of the head.
+- `k0`: the Wilson site of the hand-over, 2 by default. The tail
+  resolves only what lies below w_join = t_k0. A later hand-over leaves
+  more of the dynamics to the basis: at maxm 128 the error below
+  w_join/2 on M3 was 9%, 28% and 37% at k0 = 2, 4 and 6.
+- `nh`: the Wilson sites of the head, 14 by default. The head needs
+  sites beyond k0 to fix the basis, and every probe used 12 to 14.
+- `keep`: the states per shell of the tail, 1200 by default.
+- `basis`: "joined" by default, the left bases of the ground state and
+  of its spin-flipped partner, with TASK on the head above w_join
+  (`nkry` blocks, `join="fade"`). "enriched" adds a^dag and a of the tip
+  orbitals applied to that basis, so it holds a^dag_u|GS> whole and the
+  tail alone carries the sum rule of the tip; "plain" is the basis of
+  the ground state alone.
+- `ne`, `mu`: the electrons of the cluster around which the head scans
+  Nf = n0 - 1, n0, n0 + 1, and the Fermi level in the energies of the
+  cluster.
+- `nz`, `b`: as in `impurity_didv`, with 4 and 0.6 by default, since
+  each twist is a DMRG solve. nz b above 1 keeps the comb small
+  (the section "Convergence of a dI/dV curve").
+- `device`: the forward pass of the tail on a device, as in
+  `spectral_poles`. `device="torch"` takes the first CUDA card through
+  PyTorch, and falls back to the host with a warning when there is none.
+  On a V100 one twist of a six-orbital cluster went from 280 s on one
+  core to 90 s at keep 6000, with the curve the same to 1.3e-14 of its
+  peak.
+
+The route certifies itself, since a large cluster has no reference.
+`cluster_poles(info=True)` returns, besides the result, the
+certificates of the section "How we test convergence of the head
+route" of the plan: `basis_change` (the curve at maxm against maxm/2),
+`handover_change` (k0 against k0 + 1), `ecut_next` of every shell of the tail, the tail weight of each tip and
+the weight TASK misses. `cluster_didv` adds the scatter of the twists,
+the standard deviation of the zero-bias value over its mean, together
+with the lowest sector of the head of each twist. A scatter with one
+sector says keep or maxm; a scatter with a change of sector is a
+property of the discretized model, and then Lambda or nz is the
+keyword. It warns above 0.05. None of these bounds is calibrated yet.
+
+What to keep in mind:
+
+- The head is a ground state, so the hand-over basis is a T = 0 choice.
+  At T > 0 the ground states of the other two sectors of the charge scan
+  join the basis, and T has to be far below w_join/Lambda, where TASK
+  enters.
+- Each twist has its own Wilson chain and so its own head. Each is
+  solved cold, from its own charge scan; a warm start from the previous
+  twist is not done.
+- Backends: v3 and "python", which have sectors. v2 and julia_live are
+  refused.
 
 ## 10. Papers
 
