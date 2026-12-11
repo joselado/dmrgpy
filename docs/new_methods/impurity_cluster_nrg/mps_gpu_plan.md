@@ -410,6 +410,26 @@ every block is padded to a few sizes. PyTorch 2.8.0+cu128 of
 compile: its first call costs what the second does, and its kernels
 match JAX to a few percent.
 
+**Phase 1 on a V100, 2026-12-11.** `device="torch"` of
+`nrgspectral.spectral_poles` (`nrgdevice.py`): the block eigh and the
+products of `_carry` and `_site_f` on the card, the rest on the host.
+Triton job 22224453 on dgx17, one twist of the six-orbital cluster at
+T = 4e-4 (36 shells):
+
+| keep | host | V100 + 1 core | curve, card against host | card memory |
+|---|---|---|---|---|
+| 3000 | 53.7 s (1 core) | 24.5 s | 2.0e-14 of the peak | 0.15 GB |
+| 6000 | 279.9 s (1 core) | 90.5 s | 1.3e-14 | 0.30 GB |
+| 10000 | 622.1 s (5 cores) | 296.9 s | 6.1e-15 | 0.77 GB |
+
+The kept states of every shell are the same and the shell energies
+agree to 2e-15. At keep 6000 the eigh goes from 158 s to 16 s and
+`_carry` from 47 s to 2 s; what is left is the trim and the Lehmann
+sum on the host, 34 s each, and at keep 10000 they are 237 s of the 297
+s. So phase 2, the sums of the trim, the Lehmann sum and the backward
+pass on the card, is what the next factor needs. The host memory, 13.5
+GB at keep 10000, is now the limit, not the card.
+
 ## 9. Order of implementation
 
 1. The two host gains of `_carry` and `_site_f`. No interface changes.
