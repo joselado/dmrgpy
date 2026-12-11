@@ -3713,7 +3713,8 @@ same draws of the start.
   60). Their energies move by the solver noise: -9.6e-11 at 60 Heisenberg
   sites and -2.3e-9 at 100, and on the Hubbard chain, where maxm 64 and 15
   sweeps are not converged, +1.6e-7 at 20 sites and +1.6e-6 at 60 (higher
-  than with the ramp).
+  than with the ramp). At 60 sites the sweep check now warns (the last
+  sweep moved the energy by 1.9e-6), where under the ramp it did not.
 
 `paritystate._solve_sector` (`parity_ground_state`) now checks that a single
 impurity spin holds one electron, as it did for several. A solve that ends

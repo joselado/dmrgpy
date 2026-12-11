@@ -292,10 +292,10 @@ charge the labels cannot see is never split. Under the ramp it took the
 `kondo_chain(5)` case to 0 of 400, but left 2 of 900 in the Kondo scan,
 silent and 3e-2 to 7e-2 off after a switch of group, and the dimer at 16
 of 400. With the full-maxm rule it puts the dimer in a wrong split more
-often (8 of its first 107 solves). A random start of a group that holds
-no weight must stay on the entries of the sector (penalty below half its
-strength): over the whole group four Davidson steps never got below the
-kept group.
+often (35 of 400 solves, against 3 of 400 without it). A random start of
+a group that holds no weight must stay on the entries of the sector
+(penalty below half its strength): over the whole group four Davidson
+steps never got below the kept group.
 
 Excited states do not take the ramp and were not changed.
 `paritystate._solve_sector` now runs `ysr._check_impurity_charge` for a

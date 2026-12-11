@@ -85,9 +85,10 @@ REAL_ARITHMETIC = True
 # where nothing missed, and on a 60-site Hubbard chain at that maxm the
 # energy came out 1.6e-6 higher. Solving each invariant group of the
 # two-site problem on its own (the idea of qndmrg on the branch
-# night/qndmrg-gate) was measured too: under the ramp it left 2 of 900 Kondo misses and the dimer
-# at 16 of 400, and with this rule it put the dimer in a wrong split in 8 of
-# its first 107 solves (this rule alone: 3 of 400), so it was not kept.
+# night/qndmrg-gate) was measured too: under the ramp it left 2 of 900
+# Kondo misses and the dimer at 16 of 400, and with this rule it put the
+# dimer in a wrong split in 35 of 400 solves (this rule alone: 3 of 400),
+# so it was not kept.
 SECTOR_FULL_MAXM = True
 # The Chebyshev step of the KPM recursion tells the density-matrix sum that
 # its first input, the output of the density-matrix apply, is
