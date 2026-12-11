@@ -344,21 +344,23 @@ mesh, T = 4e-4, 36 shells, one operator, one core of Triton:
 | keep | full: peak, time | lean: peak, time | disk: peak, time | stored, full and lean |
 |---|---|---|---|---|
 | 1500 | 1.70 GB, 18 s | 0.50 GB, 15 s | | 1.56 and 0.35 GB |
-| 3000 | 5.12 GB, 76 s | 1.46 GB, 59 s | 0.46 GB, 60 s | 5.05 and 1.24 GB |
+| 3000 | 5.12 GB, 76 s | 1.46 GB, 59 s | 0.60 GB, 58 s | 5.05 and 1.24 GB |
 | 4500 | | 2.95 GB, 151 s | | 2.64 GB lean |
 | 6000 | | 4.99 GB, 307 s | | 4.51 GB lean |
-| 8000 | | 8.49 GB, 647 s | | 7.79 GB lean |
+| 8000 | | 8.49 GB, 647 s | 2.37 GB, 654 s | 7.79 GB lean |
 
 The peak is the resident set of the process, 0.12 GB of it Python and
 the cluster. The lean store grows as keep^2, 0.12 to 0.15 GB per 1000^2
 of keep^2 here, and the peak sits 0.1 to 0.6 GB above it, which is the
 shell being built. The full storage was 4.1 times the lean one at keep
 3000, so it would take about 20 GB at keep 6000 and 36 GB at keep 8000.
-With "disk" the peak is that of the shell being built, and the files
-hold the lean store. The time went down by about a quarter, since the
-products with a dense R^n that was zero off its kept block are gone.
-Each further tip operator adds its two blocks per shell, roughly half of
-the lean store of one operator.
+With "disk" the files were on the scratch disk of Triton (Lustre). The
+peak is then the shell being built and the pages of the file in use,
+the files hold the lean store, and the time is that of "lean". The time
+went down by about a quarter against "full", since the products with a
+dense R^n that was zero off its kept block are gone. Each further tip
+operator adds its two blocks per shell, roughly half of the lean store
+of one operator.
 
 ## 7. Checks against ED
 
