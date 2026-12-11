@@ -33,11 +33,12 @@ bond dimension scan_maxm, and then every one of them again at maxm, from
 a new random start (starts=2), and the lowest energy at maxm decides. A
 sector solve of such a head has more than one fixed point: on the
 cluster M2 of mps_gpu_plan.md the solve of the sector Nf = 17 at maxm 32
-stopped 7e-3 above its lowest state, about the energy of one
-particle-hole pair of the Wilson sites, in one of two starts on v3 and
-in the one start measured on "python". So one start
-per sector cannot decide between sectors that lie closer than that. The
-state is promoted to dense indices, so that its left bases are graded.
+stopped 7e-3 above its lowest state in one of two starts on v3 and in
+the one start measured on "python", where the neighbour sectors are
+3.4e-3 and 4.1e-3 above that lowest state (E(16) + E(18) - 2 E(17) is
+7.6e-3). So one start per sector cannot decide between sectors that lie
+closer than that. The state is promoted to dense indices, so that its
+left bases are graded.
 
 The hand-over (handover_shell). At bond p = no + k0 the block is the
 cluster plus the Wilson sites 0..k0. Every operator of the start shell is
@@ -112,8 +113,8 @@ SCAN_STARTS = 2 # the solves of every sector of the charge scan, each from a
 # maxm of the head. Not calibrated: with a share p of the starts of a sector
 # that stop above its lowest state, n starts miss it with p^n (M2: about one
 # of two at maxm 32, so 2 starts leave one miss in four)
-SCAN_RETRIES = 2 # more solves of the lowest sector at the maxm of the head
-# when every one of them stopped above the energy of its scan
+SCAN_RETRIES = 2 # more solves of a sector at the maxm of the head when
+# every one of them stopped above the energy of its scan
 START_TOL = 1e-7 # two solves of a sector differ when their energies are
 # further apart than this, relative to max(1, |E|)
 REAL_TOL = 1e-12 # a coefficient of H_cluster is real to this, relative
@@ -327,10 +328,11 @@ def charge_scan(fc, ne=None, span=1, scan_maxm=SCAN_MAXM, scan_nsweeps=None,
     A solve at fc.maxm that ends above the scan of its sector by more than
     START_TOL has stopped in an excited state, since a larger bond
     dimension can only lower the energy. When this holds for every solve
-    of the lowest sector at fc.maxm, that sector is solved up to
-    SCAN_RETRIES more times; if it still holds, the state of the scan is
-    returned, at the scan bond dimension, with a RuntimeWarning that
-    names starts.
+    of a sector at fc.maxm, that sector is solved up to SCAN_RETRIES more
+    times, before the sectors are compared; if it still holds, the state
+    of the sector is that of its scan, at the scan bond dimension, and
+    when this sector is the lowest a RuntimeWarning says so and names
+    starts.
 
     Two more RuntimeWarnings: the lowest sector at the edge of the scan
     (it names span), and the next sector within twice the error of the
@@ -395,6 +397,14 @@ def charge_scan(fc, ne=None, span=1, scan_maxm=SCAN_MAXM, scan_nsweeps=None,
                 win = key
         return win
 
+    def again(key):
+        """Up to SCAN_RETRIES more solves of a sector at fc.maxm, while
+        every one of them is above its scan."""
+        n = 0
+        while state(key)[2] and n < SCAN_RETRIES:
+            solve(key, fc.maxm)
+            n += 1
+
     for key in keys:
         solve(key, m_scan, scan_nsweeps)
     energies = {key: solves[key][0]["energy"] for key in keys}
@@ -402,15 +412,14 @@ def charge_scan(fc, ne=None, span=1, scan_maxm=SCAN_MAXM, scan_nsweeps=None,
         win = lowest(energies)
         if m_scan < fc.maxm:
             solve(win, fc.maxm)
+            again(win)
     else:
         for key in keys:
             for _ in range(starts - 1):
                 solve(key, fc.maxm)
+        for key in keys: # before the sectors are compared
+            again(key)
         win = lowest({key: state(key)[1] for key in keys})
-    retries = 0
-    while state(win)[2] and retries < SCAN_RETRIES:
-        solve(win, fc.maxm)
-        retries += 1
     c, e0, missed = state(win)
     nf = win[0]
     final = {key: state(key)[1] for key in keys}

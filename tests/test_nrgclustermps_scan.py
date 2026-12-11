@@ -70,7 +70,10 @@ def scripted(monkeypatch, e17):
 
 
 def scan_warnings(wl):
-    return [str(w.message) for w in wl if "charge_scan" in str(w.message)]
+    """The messages of charge_scan itself (they start with its name and a
+    colon), without the ExperimentalWarning of its capability."""
+    return [str(w.message) for w in wl
+            if str(w.message).startswith("charge_scan: ")]
 
 
 def test_start_spread_counts_only_what_the_truncation_cannot_explain():

@@ -3760,24 +3760,24 @@ was solved at `maxm`.
 
 The head of a cluster can change sector, and with it the whole curve.
 The reason is that a sector solve of such a head can stop in an excited
-state of its sector. On the
-cluster M2 of `docs/new_methods/impurity_cluster_nrg/` (four Hubbard
-orbitals on 14 Wilson sites, maxm 64, 30 sweeps, Triton job 22230298) the
-scan gave (16, 0) at -1.8839674, (17, 1) at -1.8801279 and (18, 0) at
--1.8832578 on `"python"` and picked Nf = 16. The sector (17, 1) has
--1.8874025 at maxm 64. The scan solve of (17, 1) had stopped 7e-3 above
-its lowest state, about the energy of one particle-hole pair of the
-Wilson sites of the head. v3 gave both results in two repeats of one
-process, since its starts follow a counter of the process and not the
-seed of numpy.
+state of its sector. On the cluster M2 of
+`docs/new_methods/impurity_cluster_nrg/` (four Hubbard orbitals on 14
+Wilson sites, maxm 64, 30 sweeps, Triton job 22230298) the scan gave
+(16, 0) at -1.8839674, (17, 1) at -1.8801279 and (18, 0) at -1.8832578
+on `"python"` and picked Nf = 16. The sector (17, 1) has -1.8874025 at
+maxm 64. The scan solve of (17, 1) had stopped 7e-3 above its lowest
+state, where the two other sectors are 3.4e-3 and 4.1e-3 above it. v3
+gave both results in two repeats of one process, since its starts
+follow a counter of the process and not the seed of numpy.
 
 What changes for a caller:
 
 - A head whose scan solve stopped high in the true lowest sector now gets
   that sector when its solve at `maxm` finds the lower state.
 - A solve at `maxm` that ends above the scan of its sector is solved
-  again, up to two more times. Before, this was silent, also for the
-  head. If it stays, the state of the scan is returned with a warning.
+  again, up to two more times, in every sector. Before, this was
+  silent, also for the head. If it stays for the lowest sector, the
+  state of the scan is returned with a warning.
 - The warning on the order of the sectors reads the spread of the solves
   of a sector over their starts and names `starts`.
 - Every solve is kept in `head_scan["solves"]`, with `lowest`, `spread`

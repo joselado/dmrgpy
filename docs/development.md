@@ -8087,11 +8087,12 @@ one `starts` times from a new random start (2 by default: once at the
 scan bond dimension and once at `maxm`), keeps the lowest solve of each
 sector at `maxm` and takes the lowest sector as the head. Several starts
 are needed because a sector solve of such a head has more than one fixed
-point: a solve can stop one particle-hole pair of the Wilson sites above
-the lowest state of its sector. The solves
-and their spread are kept in `head_scan`, the spread goes into the
-warning on the order of the sectors, and the states at `maxm` are the
-ones that join the hand-over basis at T > 0. `handover_shell` writes the start shell in the left basis of the bond at
+point: a solve can stop in an excited state of its sector, as far above
+its lowest state as the next sectors are. The solves and their spread
+are kept in `head_scan`, the spread goes into the warning on the order
+of the sectors, and the states at `maxm` are the ones that join the
+hand-over basis at T > 0. `handover_shell` writes the start shell in the
+left basis of the bond at
 the Wilson site k0 through `nrgmps.Export`, and `tail_poles` and
 `head_tail_poles` run the tail, with TASK on the head above the
 hand-over. `cluster_poles` and `cluster_didv` are the public calls,
