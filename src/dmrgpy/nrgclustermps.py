@@ -812,7 +812,18 @@ def tip_task_poles(c, u, nkry=90):
     The head energy is checked first: TASK builds its tangent space on
     the state of the session, and if the session no longer held the
     sector state (a re-solve without the sector) every pole would belong
-    to another state, so a mismatch above E0_TOL raises."""
+    to another state, so a mismatch above E0_TOL raises.
+
+    The result is kept on c under (u, nkry, the head energy, maxm), since
+    TASK does not depend on the tail: a scan over keep, k0 or the join of
+    one head reads it once (the size ladder of mps_gpu_plan.md ran TASK
+    again at every keep, most of its time). Copies are returned."""
+    key = (int(u), int(nkry), getattr(c, "head_energy", None), c.maxm)
+    cache = c.__dict__.setdefault("_tip_task_cache", {})
+    if key in cache:
+        return {k: (v.copy() if isinstance(v, np.ndarray) else
+                    (list(v) if isinstance(v, list) else v))
+                for k, v in cache[key].items()}
     s = c.orbital_pos[u]
     om, wt, dims, sums = [], [], [], 0.0
     e0 = None
@@ -833,9 +844,12 @@ def tip_task_poles(c, u, nkry=90):
         dims.append(p["dimension"])
         sums += 0.5*p["sum_rule"][0]
     om, wt = np.concatenate(om), np.concatenate(wt)
-    return dict(omega=om, weight=wt, sum_rule=sums,
-                missing_weight=sums - float(np.sum(wt)), dimension=dims,
-                e0=e0)
+    out = dict(omega=om, weight=wt, sum_rule=sums,
+               missing_weight=sums - float(np.sum(wt)), dimension=dims,
+               e0=e0)
+    cache[key] = {k: (v.copy() if isinstance(v, np.ndarray) else v)
+                  for k, v in out.items()}
+    return out
 
 
 def head_tail_poles(c, k0, tips, wilson=None, keep=2000, T=0.0,

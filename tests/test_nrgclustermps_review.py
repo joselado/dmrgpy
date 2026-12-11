@@ -125,3 +125,26 @@ def test_head_chain_refusals_and_default_backend():
         nrgclustermps.handover_shell(c, 1.0, {"o1": 1})
     with pytest.raises(ValueError, match="the orbital must be an index"):
         nrgclustermps.handover_shell(c, 1, {"o1": True})
+
+
+def test_tip_task_poles_is_read_once_per_head(monkeypatch):
+    """TASK does not depend on the tail, so a second call on the same head
+    with the same orbital and nkry reads the kept result: no new Krylov
+    space, the same poles, and a copy that the caller can change."""
+    from dmrgpy import nrgmps
+    c, _ = nrgclustermps.sector_state(dimer_head(4), 5)
+    calls = []
+    task = nrgmps.task_poles
+
+    def counted(*a, **kw):
+        calls.append(1)
+        return task(*a, **kw)
+    monkeypatch.setattr(nrgmps, "task_poles", counted)
+    p1 = nrgclustermps.tip_task_poles(c, 1, nkry=10)
+    n1 = len(calls)
+    p1["weight"][:] = 0.0
+    p2 = nrgclustermps.tip_task_poles(c, 1, nkry=10)
+    assert n1 == 2 and len(calls) == 2
+    assert np.sum(p2["weight"]) > 0.5
+    nrgclustermps.tip_task_poles(c, 1, nkry=12)
+    assert len(calls) == 4
