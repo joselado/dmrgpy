@@ -54,7 +54,10 @@ Three bases (basis=):
   with a^dag_{u s}|l> and a_{u s}|l> for every tip orbital u and both
   spins, orthonormalized through their Gram matrix and cut at tol^2 of
   its largest eigenvalue. It holds a^dag_u|GS> and a_u|GS> exactly, so
-  the sum rule of each tip is complete in the tail at T = 0.
+  the sum rule of each tip is complete in the tail at T = 0 as far as
+  the ground state of the tail is the head state: to 2e-14 on an exact
+  head, and 1 - 5.4e-6 on a head at maxm 24 of a chain whose exact state
+  needs 64 (tests/test_nrgclustermps.py).
 
 states= adds the ground states of further sectors to the union (with
 their partners for "joined" and "enriched"), for a second sector within

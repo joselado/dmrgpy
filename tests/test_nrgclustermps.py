@@ -123,8 +123,10 @@ def test_whole_block_handover_is_the_exact_route(version, name, v, order,
 def test_whole_block_unions_are_the_exact_route(version):
     """The union of the enriched basis, and the union over two sector
     states, built on the whole block, span the block and give the exact
-    route: this checks a^dag and a applied to the left tensors, the
-    flipped partners and the grading of a union."""
+    route: this checks the Gram step, the grading of a union and the
+    matrix elements between the bases of two sessions. It cannot check
+    a^dag and a applied to the left tensors, since the span is the whole
+    block whatever they give; the sum-rule test below does."""
     model = CLUSTERS["dimer"]
     v = [0.6, 0.8]
     tips = {"o0": 0, "o1": 1}
@@ -202,7 +204,9 @@ def test_charge_scan_and_the_sum_rule_of_the_enriched_basis(version, seed):
     of the sum rule of the tip on the bath orbital, the joined one 5.7%
     (32 states) and its union with the ground state of Nf = 6 14% (48
     states), while the enriched basis (132 states) holds all of it
-    (measured to 2.4e-14)."""
+    (measured to 2.4e-14), which checks a^dag and a applied to the left
+    tensors. Seeds 0 to 3 and 7 gave the same numbers on both backends:
+    these heads converge to one state whatever the start."""
     np.random.seed(seed)
     model = CLUSTERS["dimer"]
     v = [0.6, 0.8]
@@ -260,11 +264,14 @@ def test_truncated_handover_against_the_exact_route(version, seed):
     the dimer coupled through orbital 0 on 5 Wilson sites, a doublet
     (Nf = 7), maxm = 24, hand-over at k0 = 1, where the right part holds
     64 states and the block 256. Measured on both backends and seeds 0
-    and 1, in units of the peak of A: the joined basis (48 states) 5.6e-2
-    below w_join/2, the enriched one (206 states) 1.55e-2 there and
-    1.7e-2 over the whole curve, with its tail weight 1 - 5.4e-6 (the
-    head state is not exact at maxm 24). The bounds are about three times
-    these."""
+    to 3 and 7, which gave the same numbers, in units of the peak of A:
+    the plain basis (24 states) 0.99 below w_join/2, the joined one (48
+    states) 5.6e-2 there and 0.19 over the whole curve, the enriched one
+    (206 states) 1.55e-2 there and 1.7e-2 over the whole curve, with its
+    tail weight 1 - 5.4e-6 (the head state is not exact at maxm 24). The
+    bounds are about three times these. At k0 = 2 the tail has two sites
+    and the joined and enriched bases were 73% and 40% off below
+    w_join/2, so the test hands over at k0 = 1."""
     np.random.seed(seed)
     eps, t = wilson(5)
     fc = nrgclustermps.cluster_head_chain(hcluster(CLUSTERS["dimer"]),
@@ -273,7 +280,8 @@ def test_truncated_handover_against_the_exact_route(version, seed):
                                           nsweeps=10)
     with warnings.catch_warnings():
         # 10 sweeps at maxm 24 stop where the truncation limits the energy
-        warnings.simplefilter("ignore", RuntimeWarning)
+        warnings.filterwarnings(
+            "ignore", message="the DMRG ground state did not converge")
         c, _ = nrgclustermps.sector_state(fc, 7)
     A = exact_curve()
     peak = np.max(A)
