@@ -217,7 +217,9 @@ def plain(x):
     if isinstance(x, (int, np.integer)):
         return int(x)
     if isinstance(x, (float, np.floating)):
-        return None if not np.isfinite(x) else float(x)
+        if np.isnan(x):
+            return None
+        return float(x) if np.isfinite(x) else str(float(x)) # "inf": failed
     return x
 
 
@@ -267,9 +269,15 @@ def main(argv):
             order=list(range(ns - 1, -1, -1)), itensor_version=version,
             maxm=maxm, nsweeps=30)
         t0 = time.time()
-        with warnings.catch_warnings(record=True) as wl:
-            warnings.simplefilter("always")
-            c, e0, en = nrgclustermps.charge_scan(fc, ne=p["ne"])
+        try:
+            with warnings.catch_warnings(record=True) as wl:
+                warnings.simplefilter("always")
+                c, e0, en = nrgclustermps.charge_scan(fc, ne=p["ne"])
+        except Exception as err: # one failure must not end the task
+            print(json.dumps(dict(model=name, maxm=maxm, stage="charge_scan",
+                                  error="%s: %s" % (type(err).__name__,
+                                                    err))), flush=True)
+            continue
         msgs = sorted(set(str(w.message)[:160] for w in wl
                           if "xperimental" not in str(w.message)))
         print("# %s maxm %d: sector %s, E0 %.10f, scan %s, %.0f s, "
@@ -279,11 +287,20 @@ def main(argv):
         for k0 in k0s:
             for keep in keeps:
                 t0 = time.time()
-                with warnings.catch_warnings(record=True) as wl:
-                    warnings.simplefilter("always")
-                    r, info = nrgclustermps.head_tail_poles(
-                        c, k0, tips, wilson=(eps, t), keep=keep, T=T,
-                        basis=basis, task=task, Lambda=LAMBDA, info=True)
+                try:
+                    with warnings.catch_warnings(record=True) as wl:
+                        warnings.simplefilter("always")
+                        r, info = nrgclustermps.head_tail_poles(
+                            c, k0, tips, wilson=(eps, t), keep=keep, T=T,
+                            basis=basis, task=task, Lambda=LAMBDA,
+                            info=True)
+                except Exception as err:
+                    print(json.dumps(dict(
+                        model=name, maxm=maxm, k0=k0, keep=keep,
+                        stage="head_tail_poles", time=time.time() - t0,
+                        error="%s: %s" % (type(err).__name__, err))),
+                        flush=True)
+                    continue
                 row = dict(model=name, version=str(version), basis=basis,
                            task=task, seed=seed, maxm=maxm, k0=k0, keep=keep,
                            sector=c.head_sector, chi=r.chi, w_join=r.w_join,

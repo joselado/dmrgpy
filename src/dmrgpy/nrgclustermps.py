@@ -588,6 +588,7 @@ TAIL_WEIGHT_TOL = 1e-3 # with basis="enriched" the tail weight of a tip is its
 # sum rule, 1, to this
 TASK_MISSING_TOL = 0.05 # TASK on the head misses at most this of the sum
 # rule of a tip, 1 (not measured on a cluster head: mps_gpu_plan.md section 12)
+# LEAD: no bound was given for it; 0.05 is the size of the other two
 CHECK_B = 0.5 # the broadening b of nrgspectral.curve on which the changes are
 # read, that of the measurements of section 5
 CHECK_LOW = 1e-3 # the grid of the curves starts at this times the scale of
@@ -687,7 +688,7 @@ def _check_grid(c, tail):
     zp mesh at Lambda = 2 the first hopping is 0.545 D)."""
     t = np.abs(np.concatenate([np.ravel(c.wilson_chain[1]),
                                np.ravel(tail.t)]))
-    hi = 2.0*float(np.max(t))
+    hi = 2.0*float(np.max(t)) # LEAD: the chain holds no D, so this stands in
     lo = min(CHECK_LOW*float(tail.omega_n[-1]), CHECK_LOW*hi)
     x = np.logspace(np.log10(lo), np.log10(hi), CHECK_POINTS)
     return np.concatenate([-x[::-1], x])
@@ -828,6 +829,11 @@ def head_tail_poles(c, k0, tips, wilson=None, keep=2000, T=0.0,
       hand-over needs a larger basis. None, with a warning, when k0 + 1 is
       not a Wilson site of the head before its last one.
 
+    A check that raises (the head at maxm//2 can fail a tolerance of the
+    hand-over, such as real_gauge or graded_basis) does not lose the
+    result: its change is inf for every tip, converged is False, and one
+    RuntimeWarning quotes the error and names maxm.
+
     Both changes are in units of the peak of the curve of the tip that
     this call returns, and every curve is nrgspectral.curve(es, omega,
     weight, T=T, b=b): b defaults to CHECK_B = 0.5, the broadening of the
@@ -942,20 +948,32 @@ def head_tail_poles(c, k0, tips, wilson=None, keep=2000, T=0.0,
     es = np.asarray(es, dtype=float)
     A = _curves(by_op, es, T, b)
     peak = {k: float(np.max(np.abs(a))) for k, a in A.items()}
+    failed = dict.fromkeys(list(A) + ["max"], np.inf)
     basis_change, t_basis = None, None
     if check_basis:
         t0 = time.perf_counter()
-        ch = _half_state(c)
-        sh = [_half_state(s) for s in states]
-        with warnings.catch_warnings():
-            warnings.simplefilter("ignore") # the cheap checks warn above
-            rh = tail_poles(ch, k0, tips, wilson=wilson, keep=keep, T=T,
-                            basis=basis, states=sh, tol=tol, **kwargs)
-            bh = _joined_poles(ch, rh, tips, task, nkry, w_join, window,
-                               join)[0]
-        basis_change = _change(A, _curves(bh, es, T, b), peak)
+        try:
+            ch = _half_state(c)
+            sh = [_half_state(s) for s in states]
+            with warnings.catch_warnings():
+                warnings.simplefilter("ignore") # the cheap checks warn above
+                rh = tail_poles(ch, k0, tips, wilson=wilson, keep=keep, T=T,
+                                basis=basis, states=sh, tol=tol, **kwargs)
+                bh = _joined_poles(ch, rh, tips, task, nkry, w_join, window,
+                                   join)[0]
+            basis_change = _change(A, _curves(bh, es, T, b), peak)
+        except Exception as err: # the result is returned all the same
+            basis_change = dict(failed)
+            ok = False
+            warnings.warn("head_tail_poles: basis_change could not be "
+                          "computed, the route on the head at maxm=%d "
+                          "failed (%s: %s), so the result is not certified "
+                          "in maxm; raise maxm (maxm=%r)"
+                          % (c.maxm//2, type(err).__name__, err, c.maxm),
+                          RuntimeWarning, stacklevel=2)
         t_basis = time.perf_counter() - t0
-        if basis_change["max"] > BASIS_CHANGE_TOL:
+        if np.isfinite(basis_change["max"]) and (
+                basis_change["max"] > BASIS_CHANGE_TOL):
             ok = False
             k = max((x for x in basis_change if x != "max"),
                     key=basis_change.get)
@@ -969,18 +987,29 @@ def head_tail_poles(c, k0, tips, wilson=None, keep=2000, T=0.0,
     nh = len(c.wilson)
     if k0 + 1 < nh - 1:
         t0 = time.perf_counter()
-        with warnings.catch_warnings():
-            warnings.simplefilter("ignore")
-            r1 = tail_poles(c, k0 + 1, tips, wilson=wilson, keep=keep, T=T,
-                            basis=basis, states=states, tol=tol,
-                            export=export, **kwargs)
-        keys0 = list(A)
-        A0 = _curves({k: r.by_operator[k] for k in keys0}, es, T, b)
-        A1 = _curves({k: r1.by_operator[k] for k in keys0}, es, T, b)
-        low = np.abs(es) < 0.5*min(r.omega_k0, r1.omega_k0)
-        handover_change = _change(A0, A1, peak, sel=low)
+        try:
+            with warnings.catch_warnings():
+                warnings.simplefilter("ignore")
+                r1 = tail_poles(c, k0 + 1, tips, wilson=wilson, keep=keep,
+                                T=T, basis=basis, states=states, tol=tol,
+                                export=export, **kwargs)
+            keys0 = list(A)
+            A0 = _curves({k: r.by_operator[k] for k in keys0}, es, T, b)
+            A1 = _curves({k: r1.by_operator[k] for k in keys0}, es, T, b)
+            low = np.abs(es) < 0.5*min(r.omega_k0, r1.omega_k0)
+            handover_change = _change(A0, A1, peak, sel=low)
+        except Exception as err: # the result is returned all the same
+            handover_change = dict(failed)
+            ok = False
+            warnings.warn("head_tail_poles: handover_change could not be "
+                          "computed, the hand-over at k0=%d failed (%s: %s), "
+                          "so the result is not certified against the "
+                          "hand-over site; raise maxm (maxm=%r)"
+                          % (k0 + 1, type(err).__name__, err, c.maxm),
+                          RuntimeWarning, stacklevel=2)
         t_handover = time.perf_counter() - t0
-        if handover_change["max"] > HANDOVER_CHANGE_TOL:
+        if np.isfinite(handover_change["max"]) and (
+                handover_change["max"] > HANDOVER_CHANGE_TOL):
             ok = False
             k = max((x for x in handover_change if x != "max"),
                     key=handover_change.get)

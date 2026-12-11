@@ -494,7 +494,9 @@ def test_info_contract_and_the_two_changes_on_an_exact_head(version):
     source, and export= with info=True, raise naming check_basis=False."""
     c = exact_head(version)
     tips = {"o0": 0, "o1": 1}
-    kw = dict(keep=None, Lambda=2.0, nkry=60)
+    # raw poles: the two heads differ by rounding, which can move a pole
+    # across the edge of a bin
+    kw = dict(keep=None, Lambda=2.0, nkry=60, bins_per_decade=None)
     r0 = nrgclustermps.head_tail_poles(c, 0, tips, **kw)
     assert isinstance(r0, nrgclustermps.ClusterHeadTailSpectrum)
     with warnings.catch_warnings():
@@ -533,8 +535,10 @@ def test_info_contract_and_the_two_changes_on_an_exact_head(version):
         assert info["basis_change"][k] == pytest.approx(d, abs=1e-10)
     assert info["basis_change"]["max"] < 1e-8 # LEAD: measured TO FILL
     # handover_change: the tails alone at k0 = 0 and 1, below w_join/2
-    t0 = nrgclustermps.tail_poles(c, 0, tips, keep=None)
-    t1 = nrgclustermps.tail_poles(c, 1, tips, keep=None)
+    t0 = nrgclustermps.tail_poles(c, 0, tips, keep=None,
+                                  bins_per_decade=None)
+    t1 = nrgclustermps.tail_poles(c, 1, tips, keep=None,
+                                  bins_per_decade=None)
     A0, A1 = curves(t0.by_operator, keys), curves(t1.by_operator, keys)
     low = np.abs(ES) < 0.5*min(t0.omega_k0, t1.omega_k0)
     for k in keys:
@@ -565,11 +569,11 @@ def test_handover_change_is_zero_on_whole_blocks(version):
         r, info = nrgclustermps.head_tail_poles(
             c, 0, tips, keep=None, basis="plain", export=whole_block(c, 1),
             states=None, task=False, Lambda=2.0, info=True,
-            check_basis=False)
+            check_basis=False, bins_per_decade=None)
     assert not [w for w in wl if "head_tail_poles" in str(w.message)]
     assert r.chi == 4**3
     assert info["basis_change"] is None and info["cost"]["basis_change"] is None
-    assert info["handover_change"]["max"] < 1e-8
+    assert info["handover_change"]["max"] < 1e-8 # LEAD: measured TO FILL
     assert info["task_missing"] is None
     assert info["converged"] is True
     assert "head_half" not in c.__dict__
@@ -641,6 +645,7 @@ def test_a_small_keep_warns_naming_keep(version):
                                             rel=1e-12)
     assert np.isnan(tl.ecut_next[-1])
     assert tl.ecut_next_min == pytest.approx(tl.ecut_next[1], rel=1e-12)
+    # LEAD: measured TO FILL (expected of order 1 at keep 4)
     assert tl.ecut_next_min < nrgclustermps.ECUT_NEXT_MIN
     found = [str(w.message) for w in wl if "ecut_next_min" in str(w.message)]
     assert len(found) == 1 and "raise keep" in found[0]
@@ -675,7 +680,7 @@ def test_basis_change_at_finite_temperature_solves_the_scan_states_again(
             c, 1, {"o1": 1}, keep=None, T=0.03, basis="enriched",
             task=False, Lambda=2.0, info=True)
     assert not [w for w in wl if "tail_weight" in str(w.message)]
-    assert abs(info["tail_weight"]["o1_up"] - 1.0) < 1e-3
+    assert abs(info["tail_weight"]["o1_up"] - 1.0) < 1e-3 # LEAD: TO FILL
     assert info["bounds"]["tail_weight"] == nrgclustermps.TAIL_WEIGHT_TOL
     assert r.states == [dict(Nf=6, Sz=0), dict(Nf=7, Sz=1)]
     for s in [c] + c.head_scan["states"]:
