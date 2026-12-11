@@ -36,8 +36,8 @@ ORBS = ["dxy", "dyz", "dz2", "dxz", "dx2y2"]
 # so long. Trigonal specifically, because the resulting pair degeneracy is
 # a symmetry constraint that holds for *any* trigonal d-shell tij, giving
 # a regression test that does not depend on these particular numbers
-# (suggested by the caller who reported the bug, checked against their
-# real VCl3 wannier tij as well as the synthetic one here).
+# (suggested by the caller who reported the bug, checked against a
+# tij of a real material as well as the synthetic one here).
 TIJ = np.diag([0.6, 0.05, 0.0, 0.05, 0.6])
 ES = np.linspace(0.0, 0.1, 151)
 
