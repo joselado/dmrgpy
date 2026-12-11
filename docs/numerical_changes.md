@@ -3747,3 +3747,52 @@ first shell is up to four times the cluster. `start_cut` reports nothing
 dropped by default. `keep0="keep"` gives the old numbers. Results of
 clusters that fit in `keep` do not move. `spectral_poles` and `iterate`,
 the routes under the spin heads of `nrgmps`, keep their default.
+
+## The 2026-12-11 several starts of the charge scan of the cluster head
+
+`nrgclustermps.charge_scan`, and with it `cluster_poles` and
+`cluster_didv`, solves every sector of the scan `starts` times, each from
+a new random start (`starts=2` by default): once at the scan bond
+dimension, as before, and once at the `maxm` of the head. The head is the
+sector whose lowest solve at `maxm` is the lowest. Before, the scan at
+`scan_maxm` chose the sector from one solve each, and only that sector
+was solved at `maxm`.
+
+The head of a cluster can change sector, and with it the whole curve.
+The reason is that a sector solve of such a head can stop in an excited
+state of its sector. On the
+cluster M2 of `docs/new_methods/impurity_cluster_nrg/` (four Hubbard
+orbitals on 14 Wilson sites, maxm 64, 30 sweeps, Triton job 22230298) the
+scan gave (16, 0) at -1.8839674, (17, 1) at -1.8801279 and (18, 0) at
+-1.8832578 on `"python"` and picked Nf = 16. The sector (17, 1) has
+-1.8874025 at maxm 64. The scan solve of (17, 1) had stopped 7e-3 above
+its lowest state, about the energy of one particle-hole pair of the
+Wilson sites of the head. v3 gave both results in two repeats of one
+process, since its starts follow a counter of the process and not the
+seed of numpy.
+
+What changes for a caller:
+
+- A head whose scan solve stopped high in the true lowest sector now gets
+  that sector when its solve at `maxm` finds the lower state.
+- A solve at `maxm` that ends above the scan of its sector is solved
+  again, up to two more times. Before, this was silent, also for the
+  head. If it stays, the state of the scan is returned with a warning.
+- The warning on the order of the sectors reads the spread of the solves
+  of a sector over their starts and names `starts`.
+- Every solve is kept in `head_scan["solves"]`, with `lowest`, `spread`
+  and `solved` next to the old keys. The returned `energies` are still
+  those of the scan.
+- At T > 0 the cost does not change: the states of the other sectors at
+  `maxm`, which the hand-over basis needs there, are the second starts.
+  At T = 0 a call costs two more sector solves at `maxm`.
+- `starts=1` gives the old route, with the check of the head against its
+  scan added.
+
+Two starts do not close the hole. When a share p of the starts of a
+sector stops high, n starts all miss with p^n, and nothing shows it. The
+share on M2 was about one start of two at maxm 32, from few repeats. It
+was not measured at maxm 64, and the mechanism is not settled: the
+quartet S = 3/2 of the sector, which no local solve leaves, or a doublet
+held by the truncation. A sector whose solves all agree is taken as
+solved.

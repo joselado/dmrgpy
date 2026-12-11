@@ -1680,6 +1680,9 @@ real.
   is cheaper for a large cluster but drops its high states.
 - `maxm` (second route): the bond dimension of the DMRG state. Raise it
   until the curve stops changing.
+- `starts` (second route): the number of DMRG solves of each charge
+  sector, each from a new random start (2 by default). The lowest one is
+  kept. Raise it when a warning says that the solves of a sector differ.
 - `k0`, `nh` (second route): the Wilson site where the NRG takes over
   (2 by default) and the Wilson sites in the DMRG state (14). A later
   `k0` needs a larger `maxm`.
