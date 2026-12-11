@@ -1055,7 +1055,13 @@ the scan holds (Nf, Nf mod 2) only and a low excited multiplet of the
 same charge (the triplet of two end spins) was missing: 0.10 to 0.15 of
 the peak off on a dimer with J = 0.01, 0.03 to 0.04 with it. Do NOT drop
 it to save the solve (`test_the_spin_state_of_the_head_charge_joins_the_
-basis_at_finite_temperature`).
+basis_at_finite_temperature`). A lowest sector at the edge of the first span
+makes `charge_scan` go on to the next charge, up to `SCAN_EXTEND` = 3
+(the head of a doped cluster was at the edge in 3 of 8 twists), and the
+scan states that join at T > 0 are the charges next to the head, Nf - 1
+and Nf + 1; do NOT go back to the other sectors of the first span, which
+missed Nf - 1 for a head at its edge (`test_nrgclustermps_review.py::
+test_the_charge_scan_goes_on_past_its_edge`).
 
 On v3 a sector solve keeps the impurity charges of its start, since no term
 of H moves charge on or off an impurity site: S > 1/2 (`ysr.py`,

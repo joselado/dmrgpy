@@ -157,6 +157,7 @@ ENRICH_TOL = 1e-3 # the Gram matrix of a union is cut at ENRICH_TOL^2 of its
 # largest eigenvalue, as in the prototype of the plan
 UNION_GRADE_TOL = 1e-6 # the labels of a union are integers to this
 SCAN_MAXM = 32 # the bond dimension of the charge scan
+SCAN_EXTEND = 3 # the most sectors a charge scan adds beyond its first span
 SCAN_STARTS = 2 # the solves of every sector of the charge scan, each from a
 # new random start: the first at the scan bond dimension, the others at the
 # maxm of the head. Measured on the cluster M2 (module docstring): 4 of 16
@@ -445,8 +446,13 @@ def charge_scan(fc, ne=None, span=1, scan_maxm=SCAN_MAXM, scan_nsweeps=None,
     when this sector is the lowest a RuntimeWarning says so and names
     starts.
 
-    Two more RuntimeWarnings: the lowest sector at the edge of the scan
-    (it names span), and the next sector within twice the error of the
+    A lowest sector at the edge of the scan (Nf = n0 - span or n0 + span)
+    makes the scan go on: the next charge beyond that edge is scanned
+    (with its starts), and the sectors are compared again, up to
+    SCAN_EXTEND more sectors; a doped or strongly coupled cluster can put
+    the lowest sector of the head more than one charge away from n0.
+    Two more RuntimeWarnings: the lowest sector still at the edge after
+    that (it names span), and the next sector within twice the error of the
     order. That error is the largest spread of the solves of one sector
     over their starts (_start_spread, over all sectors of the scan); with
     starts=1 it is also the energy the lowest sector gained from the scan
@@ -461,8 +467,10 @@ def charge_scan(fc, ne=None, span=1, scan_maxm=SCAN_MAXM, scan_nsweeps=None,
     kept for the sector}); spread ({(Nf, 2Sz): _start_spread of its
     solves}); solved ({(Nf, 2Sz): the chain kept for every other
     sector}, empty with starts=1, which scan_states reads, so that a
-    hand-over at T > 0 does not solve them again); and states (the cache
-    of scan_states, None until it is called)."""
+    hand-over at T > 0 does not solve them again); span ((lowest,
+    highest) Nf scanned) and extended (the sectors added beyond the first
+    span); and states (the cache of scan_states, None until it is
+    called)."""
     no = len(fc.impurity)
     nh = len(fc.wilson)
     n0 = (no if ne is None else int(ne)) + nh
@@ -479,7 +487,7 @@ def charge_scan(fc, ne=None, span=1, scan_maxm=SCAN_MAXM, scan_nsweeps=None,
     if not keys:
         raise ValueError("charge_scan: no sector of n0 = %d within %d is "
                          "possible on %d sites" % (n0, span, no + nh))
-    solves = {key: [] for key in keys}
+    solves = {}
     low = {} # (sector, maxm): (chain, energy) of its lowest solve there
 
     def solve(key, maxm, nsweeps=None):
@@ -516,21 +524,49 @@ def charge_scan(fc, ne=None, span=1, scan_maxm=SCAN_MAXM, scan_nsweeps=None,
             solve(key, fc.maxm)
             n += 1
 
-    for key in keys:
-        solve(key, m_scan, scan_nsweeps)
-    energies = {key: solves[key][0]["energy"] for key in keys}
-    if starts == 1: # the scan decides, and only its lowest sector goes on
-        win = lowest(energies)
-        if m_scan < fc.maxm:
-            solve(win, fc.maxm)
-            again(win)
-    else:
-        for key in keys:
-            for _ in range(starts - 1):
-                solve(key, fc.maxm)
-        for key in keys: # before the sectors are compared
-            again(key)
-        win = lowest({key: state(key)[1] for key in keys})
+    energies = {}
+
+    def add(new):
+        """Scan the sectors new, and with starts > 1 solve them at
+        fc.maxm too, before any comparison."""
+        for key in new:
+            solves[key] = []
+            solve(key, m_scan, scan_nsweeps)
+            energies[key] = solves[key][0]["energy"]
+        if starts > 1:
+            for key in new:
+                for _ in range(starts - 1):
+                    solve(key, fc.maxm)
+            for key in new:
+                again(key)
+
+    def decide():
+        if starts == 1: # the scan decides
+            return lowest(energies)
+        return lowest({key: state(key)[1] for key in keys})
+
+    add(keys)
+    win = decide()
+    lo, hi = keys[0][0], keys[-1][0]
+    extended = 0
+    # a lowest sector at the edge of the scan: the next charge beyond it
+    # is scanned too, up to SCAN_EXTEND times
+    while extended < SCAN_EXTEND and len(keys) > 1:
+        if win[0] == lo and lo > 0:
+            lo -= 1
+            new = [(lo, lo % 2)]
+        elif win[0] == hi and hi < 2*(no + nh):
+            hi += 1
+            new = [(hi, hi % 2)]
+        else:
+            break
+        keys = sorted(keys + new)
+        add(new)
+        win = decide()
+        extended += 1
+    if starts == 1 and m_scan < fc.maxm: # only the lowest sector goes on
+        solve(win, fc.maxm)
+        again(win)
     c, e0, missed = state(win)
     nf = win[0]
     final = {key: state(key)[1] for key in keys}
@@ -546,12 +582,12 @@ def charge_scan(fc, ne=None, span=1, scan_maxm=SCAN_MAXM, scan_nsweeps=None,
                       % (nfull, nf, fc.maxm, m_scan,
                          low[(win, fc.maxm)][1] - e0, m_scan, starts),
                       RuntimeWarning, stacklevel=2)
-    if (nf in (n0 - span, n0 + span) and 0 < nf < 2*(no + nh)
-            and len(energies) > 1):
+    if nf in (lo, hi) and 0 < nf < 2*(no + nh) and len(energies) > 1:
         warnings.warn("charge_scan: the lowest sector Nf = %d is at the edge "
-                      "of the scan %d..%d, so a sector outside it may be "
+                      "of the scan %d..%d, also after %d more sectors were "
+                      "scanned beyond it, so a sector outside it may be "
                       "lower; raise span (span=%d) or give ne"
-                      % (nf, n0 - span, n0 + span, span), RuntimeWarning,
+                      % (nf, lo, hi, extended, span), RuntimeWarning,
                       stacklevel=2)
     others = [key for key in keys if key != win]
     if others:
@@ -590,15 +626,19 @@ def charge_scan(fc, ne=None, span=1, scan_maxm=SCAN_MAXM, scan_nsweeps=None,
                        starts=starts,
                        solves={key: list(x) for key, x in solves.items()},
                        lowest=dict(final), spread=dict(spread),
-                       solved=solved)
+                       solved=solved, span=(lo, hi), extended=extended)
     return c, e0, energies
 
 
 def scan_states(c):
-    """The ground states of the sectors of the charge scan of c other than
-    its own, as a list of chains, cached in c.head_scan["states"]. These
-    are the states that join the hand-over basis at T > 0 (the author's
-    pick of 2026-12-11, mps_gpu_plan.md section 11, pick 3). A sector that
+    """The ground states of the sectors of the charge scan of c next to
+    its own, Nf - 1 and Nf + 1 of the head, as a list of chains, cached in
+    c.head_scan["states"]. These are the states that join the hand-over
+    basis at T > 0 (the author's pick of 2026-12-11, mps_gpu_plan.md
+    section 11, pick 3: the three sectors of the scan, which are the head
+    and these two when the head is at n0; a head at the edge of the first
+    span makes the scan go on, and then the neighbours are still the two
+    charges next to the head, not the two others of the first span). A sector that
     charge_scan solved at the maxm of the head (every sector with starts
     of 2 or more) gives the state kept there, head_scan["solved"], so
     nothing is solved again; any other one is solved here at the maxm of
@@ -613,7 +653,7 @@ def scan_states(c):
         scan["states"] = [solved[(nf, s2)] if (nf, s2) in solved
                           else sector_state(scan["source"], nf, s2)[0]
                           for (nf, s2) in sorted(scan["energies"])
-                          if (nf, s2) != own]
+                          if abs(nf - own[0]) == 1]
     return list(scan["states"])
 
 

@@ -46,6 +46,10 @@ HIGH32 = -1.8801279 # measured
 HIGH64 = -1.88015 # never seen: no start at maxm 64 stopped high
 E16 = {32: -1.8839674, 64: -1.88399} # 32 measured, 64 set
 E18 = {32: -1.8832578, 64: -1.88326} # 32 measured, 64 set
+# the next charges, set well above: a scan whose lowest sector is at its
+# edge goes on to them (SCAN_EXTEND) and stops there
+E15 = {32: -1.8700, 64: -1.8701} # set
+E19 = {32: -1.8700, 64: -1.8701} # set
 
 
 def scripted(monkeypatch, e17):
@@ -62,7 +66,8 @@ def scripted(monkeypatch, e17):
     def fake(chain, Nf, Sz=None, maxm=None, nsweeps=None):
         m = chain.maxm if maxm is None else maxm
         calls.append((Nf, m))
-        e = {16: E16, 18: E18}[Nf][m] if Nf != 17 else left[m].pop(0)
+        e = ({15: E15, 16: E16, 18: E18, 19: E19}[Nf][m] if Nf != 17
+             else left[m].pop(0))
         c = types.SimpleNamespace(
             maxm=m, nsweeps=chain.nsweeps if nsweeps is None else nsweeps,
             head_sector=dict(Nf=Nf, Sz=Nf % 2 if Sz is None else Sz),
@@ -138,11 +143,14 @@ def test_a_scan_solve_that_stops_high_no_longer_decides(monkeypatch):
 
     fc, calls = scripted(monkeypatch, {32: [HIGH32], 64: [LOW64]})
     c, e0, en = nrgclustermps.charge_scan(fc, ne=3, starts=1)
+    # Nf = 16 is at the edge, so the scan goes on to Nf = 15, which is
+    # higher, and stops
     assert c.head_sector == dict(Nf=16, Sz=0) and e0 == E16[64]
-    assert calls == [(16, 32), (17, 32), (18, 32), (16, 64)]
+    assert calls == [(16, 32), (17, 32), (18, 32), (15, 32), (16, 64)]
+    assert c.head_scan["span"] == (15, 18) and c.head_scan["extended"] == 1
     assert c.head_scan["solved"] == {}
-    nrgclustermps.scan_states(c) # solves the two others, as before
-    assert calls[4:] == [(17, 64), (18, 64)]
+    nrgclustermps.scan_states(c) # solves the two neighbours of Nf = 16
+    assert calls[5:] == [(15, 64), (17, 64)]
 
 
 def test_a_head_solve_above_its_scan_is_solved_again(monkeypatch):
@@ -190,10 +198,10 @@ def test_a_sector_that_never_reaches_its_scan_returns_the_scan(monkeypatch):
 def test_starts_that_all_stop_high_are_not_seen(monkeypatch):
     """The limit of several starts, stated in charge_scan: when both
     solves of Nf = 17 stop in the higher state, no warning on the starts
-    shows it, and the head is Nf = 16. The only sign is the warning of a
-    lowest sector at the edge of the scan, which this head gives because
-    Nf = 16 is n0 - 1. With a share p of the starts that stop high this
-    happens with p^starts. A third start that finds the lower state gives
+    shows it, and the head is Nf = 16. Nf = 16 is n0 - 1, at the edge of
+    the scan, so the scan goes on to Nf = 15, finds it higher, and then
+    nothing warns at all. With a share p of the starts that stop high
+    this happens with p^starts. A third start that finds the lower state gives
     Nf = 17, and the two solves at maxm 64 that differ go into the
     warning."""
     fc, calls = scripted(monkeypatch, {32: [HIGH32], 64: [HIGH64]})
@@ -201,8 +209,8 @@ def test_starts_that_all_stop_high_are_not_seen(monkeypatch):
         warnings.simplefilter("always")
         c, e0, en = nrgclustermps.charge_scan(fc, ne=3)
     msgs = scan_warnings(wl)
-    assert c.head_sector == dict(Nf=16, Sz=0) and not not_edge(msgs)
-    assert len(msgs) == 1 and "at the edge of the scan 16..18" in msgs[0]
+    assert c.head_sector == dict(Nf=16, Sz=0) and not msgs
+    assert c.head_scan["span"] == (15, 18)
     assert c.head_scan["spread"][(17, 1)] == 0.0
 
     fc, calls = scripted(monkeypatch, {32: [HIGH32], 64: [HIGH64, LOW64]})
@@ -259,11 +267,12 @@ def test_two_starts_on_a_real_head(version, monkeypatch):
         warnings.simplefilter("always")
         c, e0, en = nrgclustermps.charge_scan(fc)
     msgs = scan_warnings(wl)
-    assert not not_edge(msgs)
-    assert len(msgs) == 1 and "at the edge of the scan 5..7" in msgs[0]
+    # Nf = 5 is n0 - 1, so the scan went on to Nf = 4, which is higher,
+    # and nothing warns
+    assert not msgs
     assert c.head_sector == dict(Nf=5, Sz=1) and c.maxm == 64
     scan = c.head_scan
-    assert sorted(scan["solves"]) == [(5, 1), (6, 0), (7, 1)]
+    assert sorted(scan["solves"]) == [(4, 0), (5, 1), (6, 0), (7, 1)]
     for key, runs in scan["solves"].items():
         assert [r["maxm"] for r in runs] == [32, 64]
         assert runs[0]["energy"] == en[key]
@@ -277,8 +286,8 @@ def test_two_starts_on_a_real_head(version, monkeypatch):
     # one more solve, see spin_states)
     r = nrgclustermps.tail_poles(c, 1, {"o1": 1}, keep=None, T=0.03,
                                  states=nrgclustermps.scan_states(c))
-    assert r.states == [dict(Nf=6, Sz=0), dict(Nf=7, Sz=1)]
-    assert sorted(calls) == sorted([(nf, m) for nf in (5, 6, 7)
+    assert r.states == [dict(Nf=4, Sz=0), dict(Nf=6, Sz=0)]
+    assert sorted(calls) == sorted([(nf, m) for nf in (4, 5, 6, 7)
                                     for m in (32, 64)])
 
 

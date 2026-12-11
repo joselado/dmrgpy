@@ -226,7 +226,10 @@ def test_charge_scan_and_the_sum_rule_of_the_enriched_basis(version, seed):
                                           maxm=64)
     c, e0, en = nrgclustermps.charge_scan(fc)
     ref = head_sector_energies(model, v, eps, t, 0.0, sorted(en))
-    assert sorted(en) == [(5, 1), (6, 0), (7, 1)]
+    # Nf = 5 is n0 - 1, the edge of the first span, so the scan goes on to
+    # Nf = 4, which is higher (SCAN_EXTEND)
+    assert sorted(en) == [(4, 0), (5, 1), (6, 0), (7, 1)]
+    assert c.head_scan["span"] == (4, 7) and c.head_scan["extended"] == 1
     assert c.head_sector == dict(Nf=5, Sz=1)
     assert c.head_scan["scan_maxm"] == nrgclustermps.SCAN_MAXM
     assert e0 == pytest.approx(ref[(5, 1)], abs=1e-8)
@@ -441,15 +444,18 @@ def test_the_scan_states_join_the_basis_at_finite_temperature(version):
                                           maxm=64)
     c, e0, en = nrgclustermps.charge_scan(fc)
     tips = {"o1": 1}
-    scan = [dict(Nf=6, Sz=0), dict(Nf=7, Sz=1)]
-    # (T, su2, the three chi, the states joined, the members joined). The
-    # enriched basis at T = 0.03 keeps its 240 states with the closure
-    # (measured on both backends): it already holds the members.
+    # the neighbours Nf = 4 and 6 of the head Nf = 5 (the scan went on to
+    # Nf = 4, since Nf = 5 is n0 - 1); before 2026-12-12 they were the two
+    # other sectors of the first span, Nf = 6 and 7, and the bases held 48,
+    # 80 and 240 states, 48, 112 and 240 with the closure
+    scan = [dict(Nf=4, Sz=0), dict(Nf=6, Sz=0)]
+    # (T, su2, the three chi, the states joined, the members joined),
+    # measured on both backends (2026-12-12)
     for T, su2, chis, states, members in (
             (0.0, False, (16, 32, 132), [], None),
             (0.0, "auto", (16, 32, 132), [], 0),
-            (0.03, False, (48, 80, 240), scan, None),
-            (0.03, "auto", (48, 112, 240), scan, 1)):
+            (0.03, False, (48, 64, 196), scan, None),
+            (0.03, "auto", (48, 96, 204), scan, 1)):
         for basis, chi in zip(("plain", "joined", "enriched"), chis):
             # the scan states alone; states="auto" adds the spin state of
             # 2Sz + 2 (spin_states), tested in
@@ -466,7 +472,9 @@ def test_the_scan_states_join_the_basis_at_finite_temperature(version):
     st = c.head_scan["states"]
     assert [s.maxm for s in st] == [64, 64]
     assert nrgclustermps.scan_states(c)[0] is st[0]
-    assert np.sum(r.by_operator["o1_up"][1]) == pytest.approx(1.0, abs=1e-5)
+    # the enriched basis holds the sum rule to 1.1e-5 (both backends; to
+    # 1e-5 with Nf = 6 and 7 joined)
+    assert np.sum(r.by_operator["o1_up"][1]) == pytest.approx(1.0, abs=3e-5)
     c5, _ = nrgclustermps.sector_state(fc, 5)
     with pytest.warns(RuntimeWarning, match="has none"):
         nrgclustermps.tail_poles(c5, 1, tips, keep=None, T=0.03)
@@ -740,7 +748,7 @@ def test_basis_change_at_finite_temperature_solves_the_scan_states_again(
     assert not [w for w in wl if "tail_weight" in str(w.message)]
     assert abs(info["tail_weight"]["o1_up"] - 1.0) < 1e-3
     assert info["bounds"]["tail_weight"] == nrgclustermps.TAIL_WEIGHT_TOL
-    assert r.states == [dict(Nf=6, Sz=0), dict(Nf=7, Sz=1)]
+    assert r.states == [dict(Nf=4, Sz=0), dict(Nf=6, Sz=0)]
     for s in [c] + c.head_scan["states"]:
         (h,) = s.head_half.values()
         assert h.maxm == 32 and h.head_sector == s.head_sector

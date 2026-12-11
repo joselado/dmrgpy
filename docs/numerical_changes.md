@@ -3907,3 +3907,23 @@ and is 0.026 to 0.043 with it. When that level is far above T nothing
 moves beyond 1e-4 of the peak (a doublet head with its quartet 0.064
 above). Every T > 0 result of the route moves, by the weight of that
 level, and costs one more sector solve per twist; T = 0 is unchanged.
+
+## The 2026-12-12 charge scan that goes on past its edge
+
+`nrgclustermps.charge_scan` no longer stops at a lowest sector on the
+edge of its first span (Nf = n0 - 1 or n0 + 1): it scans the next charge
+beyond that edge, with its starts, and compares again, up to
+`SCAN_EXTEND` = 3 more sectors, and warns only when the lowest sector is
+still at the edge. Before, it warned and returned the edge sector, which
+is the wrong head when a sector further out is lower: on the bath of a
+center orbital of a doped 10-orbital cluster the head was at the edge in
+3 of 8 twists. On the test dimer with mu = 1.5 the head was Nf = 7 and is
+Nf = 8 now. At T > 0 the states that join the hand-over basis are the
+two charges next to the head, Nf - 1 and Nf + 1 (`scan_states`), which
+is the author's pick of the three sectors of the scan when the head is
+at n0. A head at the edge of the first span used to join Nf + 1 and
+Nf + 2 and miss Nf - 1; on the test dimer (head Nf = 5) the bases at
+T = 0.03 hold 48, 64 and 196 states (plain, joined, enriched) instead of
+48, 80 and 240. Every result whose head was at the edge of the first
+span moves: at T = 0 when a sector further out was lower, at T > 0 also
+through the states joined.

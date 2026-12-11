@@ -1659,6 +1659,20 @@ es, didv2 = nrgclustermps.cluster_didv(es, hcluster, [1.0, 0.0], 0.05,
 print(np.max(np.abs(didv2["end_up"] - didv["end_up"])))
 ```
 
+The cluster can also be a chain of its own, one site per spinful orbital
+(`Spinful_Fermionic_Chain_Native`), with its Hamiltonian set. This is
+the natural form for a Hubbard chain written with the usual operators of
+the chain:
+
+```python
+from dmrgpy import fermionchain
+fcl = fermionchain.Spinful_Fermionic_Chain_Native(2)
+fcl.set_hamiltonian(hcluster(fcl, [0, 1]))
+es, didv3 = nrgclustermps.cluster_didv(es, fcl, [1.0, 0.0], 0.05,
+                                       {"end": 0}, 1e-3, nz=2, keep=400,
+                                       nh=6, maxm=48)
+```
+
 The two curves differ by the bond dimension of the DMRG state and by the
 first cut, so they agree only as far as both are converged in `keep`
 and `maxm`. The second route runs on

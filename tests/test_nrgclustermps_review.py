@@ -74,15 +74,24 @@ def test_the_plain_basis_of_a_doublet_head_warns_with_task():
                                       basis="plain", Lambda=2.0, nkry=10)
 
 
-def test_the_charge_scan_warns_at_its_edge():
+def test_the_charge_scan_goes_on_past_its_edge(monkeypatch):
     """With mu = 1.5 both orbitals of the dimer want two electrons, so the
-    lowest sector of the default scan (n0 - 1 to n0 + 1) is its upper
-    edge, and a sector outside it is lower: charge_scan warns naming
-    span."""
+    lowest sector of the first span (n0 - 1 to n0 + 1 = 5..7) is its upper
+    edge. The scan goes on (SCAN_EXTEND) to Nf = 8 and 9 and finds Nf = 8,
+    inside 5..9, with no warning (measured, 2026-12-12). With no sector
+    allowed beyond the first span it stops at Nf = 7 and warns naming
+    span, as before."""
     fc = dimer_head(4, mu=1.5, maxm=32)
+    with warnings.catch_warnings(record=True) as wl:
+        warnings.simplefilter("always")
+        c, e0, en = nrgclustermps.charge_scan(fc)
+    assert c.head_sector["Nf"] == 8
+    assert c.head_scan["span"] == (5, 9) and c.head_scan["extended"] == 2
+    assert not [w for w in wl if "at the edge of the scan" in str(w.message)]
+    monkeypatch.setattr(nrgclustermps, "SCAN_EXTEND", 0)
     with pytest.warns(RuntimeWarning, match="at the edge of the scan"):
         c, e0, en = nrgclustermps.charge_scan(fc)
-    assert c.head_sector["Nf"] == max(k[0] for k in en)
+    assert c.head_sector["Nf"] == max(k[0] for k in en) == 7
 
 
 def test_site_f_on_the_device_with_no_piece(monkeypatch):
