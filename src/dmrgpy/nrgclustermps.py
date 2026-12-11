@@ -69,6 +69,38 @@ the basis a T = 0 choice. The union is checked only on small heads
 (tests/test_nrgclustermps.py), not on the cluster of the plan where two
 sectors compete (its measurement M3).
 
+The multiplet of a head (su2=, the author's pick of 2026-12-11). The
+head is solved at 2Sz = Nf mod 2, so a triplet is found as |1, 0> and a
+quartet as |3/2, 1/2>. Under truncation the left basis of that one
+member does not hold the left bases of the others, so the tail
+represents them worse and splits the multiplet, which acts on the
+moment like an anisotropy. With su2="auto" (default) or True the union
+also holds the left bases of (S^+)^k|GS>, k = 1 .. S - M0, normalized
+(multiplet_members); the flip images the union adds give the members of
+negative M. S^+|GS> is built exactly, the MPO of S^+_tot applied to the
+left tensors of the state, and its bonds are cut to the Schmidt values
+above sqrt(MEMBER_CUT) of the largest one by an SVD sweep, so that the
+member basis is the support of the state and has definite charges.
+<S^2> = ||S^+|GS>||^2 + M0(M0 + 1) and S is the allowed value nearest to
+it. A truncated head mixes in other multiplets with a weight of the
+order of its discarded weight, which moves <S^2> by that weight times
+the distance to the admixed value, 2S + 2 for the nearest one, while
+the rounding is ambiguous only half that distance away; so
+SU2_TOL = 1e-3 of S(S+1) + 1 (the 1 keeps the scale finite at S = 0)
+warns only for a head mixed at the per mille level, far from any
+ambiguity in the rounding. A head of S <= 1/2 at M0 = 0 or 1/2 has no
+member, and its basis is the one of su2=False bit for bit: "auto" and
+True give the same basis, and True only says that it was asked for.
+At T > 0 every state of states of S >= 1 gets its own members. The
+plain basis is the one left open under R = exp(-i pi S^y_tot), itself a
+rotation of SU(2), and members without their flip images would favour
+one sign of M, the split this closure removes: so su2=True raises with
+the plain basis, and "auto" leaves it as it is. On a truncated head the
+union is closed under R exactly, but under SU(2) only to the extent the
+head is an eigenstate of S^2 and to the cut of the Gram matrix; on an
+exact head it is closed, since the sum over M of the reduced density
+matrices of the members commutes with the block spin.
+
 The head poles (head_tail_poles). With the joined basis the tail holds
 only part of the sum rule of a tip, and the curve above the hand-over
 scale comes from TASK on the head state (tip_task_poles: a^dag_{u s}
@@ -393,6 +425,180 @@ def applied(ex, op, p):
     return out
 
 
+SU2_MODES = ("auto", True, False)
+SU2_TOL = 1e-3 # <S^2> of a head equals S(S+1) to this, relative to S(S+1) + 1
+# (module docstring, "The multiplet of a head")
+MEMBER_CUT = 1e-12 # a member state keeps the Schmidt values whose square is
+# above this times the square of the largest one of the bond
+SZ_TOL = 1e-6 # 2<S^z> of an exported state is an integer to this
+
+
+def _check_su2(su2, basis):
+    """Raise for an su2 that is not "auto", True or False, and for
+    su2=True with the plain basis (module docstring)."""
+    if not (su2 is True or su2 is False
+            or (isinstance(su2, str) and su2 == "auto")):
+        raise ValueError("su2 must be \"auto\", True or False, got %r"
+                         % (su2,))
+    if su2 is True and basis == "plain":
+        raise ValueError("su2=True closes the hand-over basis under SU(2), "
+                         "which holds the flip R = exp(-i pi S^y_tot), but "
+                         "the plain basis is the one left open under R; use "
+                         "basis=\"joined\" or \"enriched\", or su2=\"auto\"")
+
+
+def _ladder(c, sign):
+    """S^+_tot = sum_i c^dag_{i up} c_{i dn} (sign > 0) or S^-_tot = sum_i
+    c^dag_{i dn} c_{i up} of the chain c, as a MultiOperator. Each term is
+    one site and parity even: Jordan-Wigner gives F_0..F_{i-1} A^dag_{i up}
+    times F_0..F_{i-1} F^up_i A_{i dn}, whose strings square to the
+    identity site by site, so the MPO builder makes it local."""
+    op = 0
+    for i in range(len(c.Cdagup)):
+        if sign > 0:
+            op = op + c.Cdagup[i]*c.Cdn[i]
+        else:
+            op = op + c.Cdagdn[i]*c.Cup[i]
+    return op
+
+
+def _apply_mpo(As, W):
+    """The site tensors of W|psi>, W the MPO arrays (w_left, d_out, d_in,
+    w_right) and psi the MPS arrays As (chi_left, d, chi_right), exactly:
+    bond chi times the bond of W."""
+    out = []
+    for A, w in zip(As, W):
+        a, d, b = A.shape
+        wl, so, si, wr = w.shape
+        X = np.tensordot(w, A, axes=(2, 1)) # wl, so, wr, a, b
+        out.append(np.ascontiguousarray(
+            X.transpose(3, 0, 1, 4, 2).reshape(a*wl, so, b*wr)))
+    if any(np.iscomplexobj(M) for M in out):
+        big = max(float(np.max(np.abs(M))) for M in out)
+        if max(float(np.max(np.abs(np.imag(M)))) for M in out) <= 1e-12*big:
+            out = [np.ascontiguousarray(np.real(M)) for M in out]
+    return out
+
+
+def _schmidt_left(Ms, cut=MEMBER_CUT):
+    """Left isometries of the state of the MPS arrays Ms, with every bond
+    cut to its Schmidt values s with s^2 > cut s_max^2: a sweep of QR from
+    the right, then one of SVD from the left. task.mixed_gauge keeps a
+    rank-deficient bond and completes it arbitrarily, which in a union
+    would give vectors outside the support of the state, of no definite
+    charge; the SVD keeps the support only. Returns (As, Cs, norm), Cs the
+    site-centre tensors that real_gauge weighs by and norm that of the
+    state before the cut, or (None, None, 0.0) for a zero state."""
+    Ms = [np.asarray(M) for M in Ms]
+    L = len(Ms)
+    for j in range(L - 1, 0, -1):
+        a, d, b = Ms[j].shape
+        Q, R = np.linalg.qr(Ms[j].reshape(a, d*b).T)
+        Ms[j] = Q.T.reshape(Q.shape[1], d, b)
+        Ms[j - 1] = np.tensordot(Ms[j - 1], R.T, axes=(2, 0))
+    norm = float(np.linalg.norm(Ms[0]))
+    if norm == 0.0:
+        return None, None, 0.0
+    X = Ms[0]/norm
+    As, Cs = [], []
+    for j in range(L):
+        Cs.append(X)
+        if j == L - 1:
+            As.append(X/np.linalg.norm(X))
+            break
+        a, d, b = X.shape
+        U, s, Vh = np.linalg.svd(X.reshape(a*d, b), full_matrices=False)
+        k = max(1, int(np.sum(s**2 > cut*s[0]**2)))
+        As.append(np.ascontiguousarray(U[:, :k].reshape(a, d, k)))
+        X = np.tensordot(s[:k, None]*Vh[:k], Ms[j + 1], axes=(1, 0))
+    return As, Cs, norm
+
+
+def multiplet_members(c, ex=None, M0=None, where="multiplet_members"):
+    """The spin S of the head state of the Export ex (default
+    nrgmps.Export(c)) and the other members of its multiplet on the half
+    of S^z that holds it, as Exports (copies of ex with the left
+    isometries of the member), for the hand-over basis (module docstring,
+    "The multiplet of a head").
+
+    M0 is S^z of the state; None (default) reads it off the state as
+    <S^z_tot>, which must be a half integer to SZ_TOL, and handover_shell
+    passes head_sector["Sz"]/2 of a sector state. <S^2> = ||S^+|GS>||^2 +
+    M0(M0 + 1), from S^+|GS> built exactly (_apply_mpo) and before any
+    cut, and S is the allowed value (S - |M0| a non-negative integer)
+    nearest to it, with a RuntimeWarning when <S^2> is off S(S+1) by more
+    than SU2_TOL (S(S+1) + 1). For M0 >= 0 the members are
+    (S^+)^k|GS>, M = M0 + 1 .. S, and (S^-)^k|GS> down to M = 0 or 1/2,
+    each normalized and cut by _schmidt_left; for M0 < 0 the mirror. The
+    flip images that the union adds give the other half. A later ladder
+    norm off S(S+1) - M(M +- 1) by more than the same tolerance warns
+    too.
+
+    Returns (info, members): info = dict(S, S2, M, members), S2 the
+    measured <S^2> and members their number."""
+    import warnings
+    if ex is None:
+        ex = nrgmps.Export(c)
+    if M0 is None:
+        Szop = nrgmps.block_charges(c, ex.L - 1)[1]
+        m2 = 2.0*float(ex.block_matrix(Szop, ex.L - 1)[0, 0])
+        if abs(m2 - round(m2)) > SZ_TOL:
+            raise RuntimeError("%s: the state is not an eigenstate of S^z_tot "
+                               "(2<S^z> = %.8g); solve it in a sector"
+                               % (where, m2))
+        M0 = round(m2)/2.0
+    M0 = float(M0)
+    ups, dns = _ladder(c, 1), _ladder(c, -1)
+    W = {1: ex.mpo(ups), -1: ex.mpo(dns)}
+    As, Cs, nrm = _schmidt_left(_apply_mpo(ex.As, W[1]))
+    S2 = nrm**2 + M0*(M0 + 1.0)
+    a = abs(M0)
+    x = 0.5*(np.sqrt(1.0 + 4.0*max(S2, 0.0)) - 1.0)
+    S = a + max(0, int(round(x - a)))
+    scale = S*(S + 1.0) + 1.0
+    if abs(S2 - S*(S + 1.0)) > SU2_TOL*scale:
+        warnings.warn("%s: <S^2> = %.6g of the head state is not S(S+1) for "
+                      "the nearest S = %g to %g of S(S+1) + 1, so the state "
+                      "mixes multiplets and the members built from it are "
+                      "approximate; raise maxm" % (where, S2, S, SU2_TOL),
+                      RuntimeWarning, stacklevel=3)
+    if M0 >= 0:
+        n_up, n_dn = int(round(S - M0)), int(round(M0 - (M0 % 1.0)))
+    else:
+        n_up, n_dn = int(round(-(a % 1.0) - M0)), int(round(M0 + S))
+    members = []
+
+    def member(As, Cs):
+        As, _ = nrgmps.real_gauge(As, Cs)
+        out = copy.copy(ex)
+        out.As = [np.ascontiguousarray(A) for A in As]
+        return out
+
+    for sign, n in ((1, n_up), (-1, n_dn)):
+        cur, M = ex, M0
+        for k in range(n):
+            if sign > 0 and k == 0:
+                A, C, r = As, Cs, nrm
+            else:
+                A, C, r = _schmidt_left(_apply_mpo(cur.As, W[sign]))
+            if A is None:
+                break
+            if k > 0 or sign < 0:
+                want = S*(S + 1.0) - M*(M + sign)
+                if abs(r**2 - want) > SU2_TOL*scale:
+                    warnings.warn("%s: |S^%s|S, M = %g>|^2 = %.6g, not "
+                                  "S(S+1) - M(M %s 1) = %.6g for S = %g, so "
+                                  "the members are approximate; raise maxm"
+                                  % (where, "+" if sign > 0 else "-", M,
+                                     r**2, "+" if sign > 0 else "-", want, S),
+                                  RuntimeWarning, stacklevel=3)
+            cur = member(A, C)
+            members.append(cur)
+            M = M + sign
+    return dict(S=float(S), S2=float(S2), M=M0, members=len(members)), \
+        members
+
+
 def _union_basis(c, exports, p, tips, flip, enrich, tol):
     """The union of the left bases of bond p of exports (and of their
     flipped partners with flip, and of a^dag_{u s}, a_{u s} applied to all
@@ -440,8 +646,40 @@ def _union_basis(c, exports, p, tips, flip, enrich, tol):
     return bm, labels, G.shape[0]
 
 
+def _su2_exports(c, ex, export, states, where):
+    """The exports of the union of handover_shell with su2 (module
+    docstring, "The multiplet of a head"): the head (ex) and its members,
+    then every state of states and its members. The members come from the
+    state itself, never from a caller's export=, whose left tensors need
+    not be the state (an identity on the block, for tests); an Export
+    among the states is taken as the state it exports. Returns (exports,
+    su2 info): info = dict(S, S2, M of the head, members (their number
+    over the head and the states), states (the dict of multiplet_members
+    of each state))."""
+    cex = _with_cached_mpo(ex)
+    src = cex if export is None else _with_cached_mpo(nrgmps.Export(c))
+    head, mem = multiplet_members(c, src, c.head_sector["Sz"]/2.0, where)
+    exports = [cex] + mem
+    nmem = len(mem)
+    per_state = []
+    for s in states:
+        if isinstance(s, nrgmps.Export):
+            sx = _with_cached_mpo(s)
+            inf, mem = multiplet_members(c, sx, None, where)
+        else:
+            sx = _with_cached_mpo(nrgmps.Export(s))
+            inf, mem = multiplet_members(c, sx, s.head_sector["Sz"]/2.0,
+                                         where)
+        exports += [sx] + mem
+        nmem += len(mem)
+        per_state.append(inf)
+    info = dict(S=head["S"], S2=head["S2"], M=head["M"], members=nmem,
+                states=per_state)
+    return exports, info
+
+
 def handover_shell(c, k0, tips, basis=DEFAULT_BASIS, states=None,
-                   tol=ENRICH_TOL, omega=None, export=None):
+                   tol=ENRICH_TOL, omega=None, export=None, su2="auto"):
     """The StartShell of nrgspectral at the Wilson site k0 of the head
     state c (charge_scan or sector_state): the block Hamiltonian of the
     cluster and the Wilson sites 0..k0, the labels (Q, 2Sz), f_{p s} of
@@ -456,12 +694,19 @@ def handover_shell(c, k0, tips, basis=DEFAULT_BASIS, states=None,
     of the shell, by default that of the exact route at the same site,
     |tD| at k0 = 0 and |t[k0-1]| after. export: the nrgmps.Export of c
     (default built here), whose left tensors give the basis; a test can
-    pass identity isometries for the whole block.
+    pass identity isometries for the whole block. su2: "auto" (default)
+    or True joins the other members of the multiplet of the head and of
+    each state of S >= 1 (module docstring, "The multiplet of a head"),
+    False is the basis without them; True with the plain basis raises,
+    "auto" leaves the plain basis as it is.
 
     Returns (StartShell, Export). Its info holds k0, p, chi (the size of
     the hand-over basis), basis, nunion (the vectors of a union before
-    its cut, None otherwise) and B = 0, which turns on the average of
-    (Q, 2Sz) and (Q, -2Sz) in spectral_poles."""
+    its cut, None otherwise), su2 (None with su2=False or the plain
+    basis, else the dict of _su2_exports: S, S2 (the measured <S^2>) and
+    M of the head, members (the member states joined) and states (S, S2,
+    M and members of each state)) and B = 0, which turns on the average
+    of (Q, 2Sz) and (Q, -2Sz) in spectral_poles."""
     if basis not in BASES:
         raise ValueError("basis must be one of %s, got %r" % (BASES, basis))
     no, nh = len(c.impurity), len(c.wilson)
@@ -481,14 +726,20 @@ def handover_shell(c, k0, tips, basis=DEFAULT_BASIS, states=None,
     hops = np.concatenate([[c.tD], t])
     if omega is None:
         omega = abs(hops[k0])
+    _check_su2(su2, basis)
     ex = export if export is not None else nrgmps.Export(c)
     states = list(states or [])
     nunion = None
-    if basis == "enriched" or states:
-        exports = [_with_cached_mpo(ex)]
-        for s in states:
-            exports.append(_with_cached_mpo(
-                s if isinstance(s, nrgmps.Export) else nrgmps.Export(s)))
+    exports, su2_info = None, None
+    if su2 is not False and basis != "plain":
+        exports, su2_info = _su2_exports(c, ex, export, states,
+                                         "handover_shell")
+    if basis == "enriched" or states or (su2_info and su2_info["members"]):
+        if exports is None: # su2=False or the plain basis: as before
+            exports = [_with_cached_mpo(ex)]
+            for s in states:
+                exports.append(_with_cached_mpo(
+                    s if isinstance(s, nrgmps.Export) else nrgmps.Export(s)))
         bm, labels, nunion = _union_basis(c, exports, p, tips,
                                           flip=(basis != "plain"),
                                           enrich=(basis == "enriched"),
@@ -513,7 +764,7 @@ def handover_shell(c, k0, tips, basis=DEFAULT_BASIS, states=None,
         H, labels, cf, ops, shift, omega, anti=anti,
         block_tol=nrgmps.BLOCK_TOL,
         info=dict(k0=k0, p=p, chi=len(labels), basis=basis, nunion=nunion,
-                  B=0.0))
+                  B=0.0, su2=su2_info))
     return sh, ex
 
 
@@ -543,10 +794,11 @@ def _auto_states(c, T, states, where):
 
 def tail_poles(c, k0, tips, wilson=None, keep=2000, T=0.0,
                basis=DEFAULT_BASIS, states="auto", tol=ENRICH_TOL,
-               export=None, **kwargs):
+               export=None, su2="auto", **kwargs):
     """Poles of the spectra of a^dag_{u up} of the tip orbitals (tips:
     {name: orbital}) from the head state c with its hand-over at the
-    Wilson site k0 (handover_shell with basis, states, tol and export;
+    Wilson site k0 (handover_shell with basis, states, tol, export and
+    su2;
     states="auto", the default, joins the other sectors of the charge
     scan of c at T > 0 and none at T = 0, see scan_states) and the NRG
     tail on the Wilson sites after k0
@@ -564,7 +816,10 @@ def tail_poles(c, k0, tips, wilson=None, keep=2000, T=0.0,
     Returns the NRGSpectrum with, besides its own fields: head_energy
     (the DMRG energy of c), sector (its (Nf, 2Sz) dict), sector_energies
     (the charge scan, {} for a state of sector_state), k0, chi and basis
-    of the hand-over, omega_k0 (the scale of the hand-over shell), tD,
+    of the hand-over, su2 (the multiplet of the head and of the states
+    and the members joined, the info["su2"] of handover_shell, None with
+    su2=False or the plain basis), omega_k0 (the scale of the hand-over
+    shell), tD,
     eps and t (the tail chain), and per shell of the tail, as
     nrgspectral.impurity_poles gives them: ecut_next (the highest kept
     energy over the hopping of the next site, NaN where there is none),
@@ -584,9 +839,10 @@ def tail_poles(c, k0, tips, wilson=None, keep=2000, T=0.0,
             raise ValueError("wilson=(eps, t) needs n energies and n - 1 "
                              "hoppings, got %d and %d" % (len(eps), len(t)))
         nrgmps._check_prefix(eps, t, eps_h, t_h)
+    _check_su2(su2, basis) # before the scan states are solved
     states = _auto_states(c, T, states, "tail_poles")
     sh, ex = handover_shell(c, k0, tips, basis=basis, states=states,
-                            tol=tol, export=export)
+                            tol=tol, export=export, su2=su2)
     kwargs.setdefault("keep0", None)
     if T > 0.0:
         kwargs.setdefault("stop_omega", T/100.0)
@@ -597,6 +853,7 @@ def tail_poles(c, k0, tips, wilson=None, keep=2000, T=0.0,
     r.sector = dict(c.head_sector)
     r.sector_energies = dict(scan["energies"]) if scan else {}
     r.k0, r.chi, r.basis = k0, sh.info["chi"], basis
+    r.su2 = sh.info["su2"]
     r.states = [dict(s.head_sector) for s in states
                 if not isinstance(s, nrgmps.Export)]
     r.omega_k0 = sh.omega
@@ -794,8 +1051,9 @@ class ClusterHeadTailSpectrum(object):
     None with task=False), w_join, window, join, omega_k0, k0, chi,
     basis, head_energy, sector, sector_energies, states (the sectors
     joined into the hand-over basis), sum_rule (1 per tip),
-    tail_weight (per tip, the weight of its tail poles at every energy)
-    and T."""
+    tail_weight (per tip, the weight of its tail poles at every energy),
+    T and su2 (that of the tail: the measured multiplet of the head and
+    of the states and the members joined, None without them)."""
 
     def __init__(self, **kw):
         self.__dict__.update(kw)
@@ -859,7 +1117,8 @@ def head_tail_poles(c, k0, tips, wilson=None, keep=2000, T=0.0,
                     basis=DEFAULT_BASIS, states="auto", tol=ENRICH_TOL,
                     export=None, task=True, nkry=90, w_join=None,
                     window=None, join="fade", Lambda=None, info=False,
-                    check_basis=True, es=None, b=CHECK_B, **kwargs):
+                    check_basis=True, es=None, b=CHECK_B, su2="auto",
+                    **kwargs):
     """Poles of the spectra of a^dag_{u up} of the tip orbitals (tips:
     {name: orbital}) from the head state c: the NRG tail of tail_poles
     below w_join, and the TASK poles of the head (tip_task_poles, nkry
@@ -875,8 +1134,9 @@ def head_tail_poles(c, k0, tips, wilson=None, keep=2000, T=0.0,
     Lambda= there. task=False keeps the tail below w_join only.
 
     wilson, keep, T, basis, states (default "auto": the other sectors of
-    the charge scan join the basis at T > 0), tol, export and the extra
-    keywords go to tail_poles. TASK is a T = 0 method on the lowest
+    the charge scan join the basis at T > 0), tol, export, su2 (default
+    "auto": the members of the multiplet of a head or a state of S >= 1
+    join the basis) and the extra keywords go to tail_poles. TASK is a T = 0 method on the lowest
     sector, so T has to be far below the lowest energy where it enters:
     a RuntimeWarning above a tenth of w_join/window ("fade") or of w_join
     ("cut"). Returns a ClusterHeadTailSpectrum, and with info=True the
@@ -900,7 +1160,8 @@ def head_tail_poles(c, k0, tips, wilson=None, keep=2000, T=0.0,
       again in its sector at maxm//2 and the same nsweeps (_half_state,
       from the chain c was solved from, kept by sector_state and
       charge_scan, and cached on c). The states joined into the basis are
-      solved again at half their maxm too. Above BASIS_CHANGE_TOL it
+      solved again at half their maxm too, and with su2 the members of
+      the half head and of the half states are built from them. Above BASIS_CHANGE_TOL it
       warns naming maxm. check_basis=False leaves it out (None, no
       solve); otherwise a head without a source, an Export among the
       states, or export= raise before anything is solved.
@@ -943,6 +1204,7 @@ def head_tail_poles(c, k0, tips, wilson=None, keep=2000, T=0.0,
     if join not in nrgmps.JOINS:
         raise ValueError("join must be one of %s, got %r"
                          % (nrgmps.JOINS, join))
+    _check_su2(su2, basis)
     if info and check_basis:
         # before any solve: the checks that cannot be made raise first
         if export is not None:
@@ -963,7 +1225,8 @@ def head_tail_poles(c, k0, tips, wilson=None, keep=2000, T=0.0,
                       "w_join; use basis=\"joined\"" % c.head_sector["Sz"],
                       RuntimeWarning, stacklevel=2)
     r = tail_poles(c, k0, tips, wilson=wilson, keep=keep, T=T, basis=basis,
-                   states=states, tol=tol, export=export, **kwargs)
+                   states=states, tol=tol, export=export, su2=su2,
+                   **kwargs)
     if w_join is None:
         w_join = r.omega_k0
     w_task = w_join/window if join == "fade" else w_join
@@ -983,7 +1246,8 @@ def head_tail_poles(c, k0, tips, wilson=None, keep=2000, T=0.0,
         omega_k0=r.omega_k0, k0=k0, chi=r.chi, basis=basis,
         head_energy=r.head_energy, sector=r.sector,
         sector_energies=r.sector_energies, states=r.states,
-        sum_rule={k: 1.0 for k in keys}, tail_weight=tail_weight, T=T)
+        sum_rule={k: 1.0 for k in keys}, tail_weight=tail_weight, T=T,
+        su2=r.su2)
     t_result = time.perf_counter() - t_start
 
     # the cheap certificates, checked with info=False too
@@ -1037,7 +1301,8 @@ def head_tail_poles(c, k0, tips, wilson=None, keep=2000, T=0.0,
             with warnings.catch_warnings():
                 warnings.simplefilter("ignore") # the cheap checks warn above
                 rh = tail_poles(ch, k0, tips, wilson=wilson, keep=keep, T=T,
-                                basis=basis, states=sh, tol=tol, **kwargs)
+                                basis=basis, states=sh, tol=tol, su2=su2,
+                                **kwargs)
                 bh = _joined_poles(ch, rh, tips, task, nkry, w_join, window,
                                    join)[0]
             basis_change = _change(A, _curves(bh, es, T, b), peak)
@@ -1071,7 +1336,7 @@ def head_tail_poles(c, k0, tips, wilson=None, keep=2000, T=0.0,
                 warnings.simplefilter("ignore")
                 r1 = tail_poles(c, k0 + 1, tips, wilson=wilson, keep=keep,
                                 T=T, basis=basis, states=states, tol=tol,
-                                export=export, **kwargs)
+                                export=export, su2=su2, **kwargs)
             keys0 = list(A)
             A0 = _curves({k: r.by_operator[k] for k in keys0}, es, T, b)
             A1 = _curves({k: r1.by_operator[k] for k in keys0}, es, T, b)
@@ -1147,9 +1412,10 @@ def _integer(x, name):
 
 
 def _check_public(v, Gamma, tips, nh, k0, n, T, itensor_version, D, Lambda,
-                  basis):
+                  basis, su2="auto"):
     """The refusals of cluster_poles and cluster_didv, before any chain is
     built or solved."""
+    _check_su2(su2, basis if basis in BASES else None)
     if itensor_version is not None: # None: cppext.default_backend()
         _check_version(itensor_version)
     nh = _integer(nh, "nh")
@@ -1192,7 +1458,7 @@ def cluster_poles(hcluster, v, Gamma, tips, nh=14, k0=2, n=40, Lambda=2.0,
                   D=0.5, z=0.0, mesh="zp", mu=0.0, ne=None, maxm=128,
                   keep=1200, T=0.0, itensor_version=None, device=None,
                   info=False, order=None, nsweeps=20, scan_maxm=SCAN_MAXM,
-                  **kwargs):
+                  su2="auto", **kwargs):
     """Poles of the spectra of a^dag_{u up} of the tip orbitals (tips:
     {name: orbital}) of a cluster coupled through its orbital
     d = sum_i v_i a_i to a flat band of half width D, with an MPS head in
@@ -1215,13 +1481,16 @@ def cluster_poles(hcluster, v, Gamma, tips, nh=14, k0=2, n=40, Lambda=2.0,
 
     device runs the forward pass of the tail on a device
     (nrgspectral.spectral_poles, nrgdevice): None the host, "torch" a
-    CUDA card, "torch:cpu" the same route on the CPU. Extra keywords go to
-    head_tail_poles (basis, states, task, nkry, join, window, ...) and from
-    there to spectral_poles.
+    CUDA card, "torch:cpu" the same route on the CPU. su2 (default "auto")
+    joins the members of the multiplet of a head of S >= 1 to the
+    hand-over basis (module docstring, "The multiplet of a head"), False
+    leaves them out. Extra keywords go to head_tail_poles (basis, states,
+    task, nkry, join, window, ...) and from there to spectral_poles.
 
     Refused with a ValueError before any solve: a backend without sectors
     on this route (v2, julia_live), nh < 2, k0 outside 0..nh-2, n <= nh,
-    Gamma <= 0, T < 0, D <= 0, Lambda <= 1, an unknown basis and a tip
+    Gamma <= 0, T < 0, D <= 0, Lambda <= 1, an unknown basis, an su2 that
+    is not "auto", True or False, su2=True with basis="plain", and a tip
     that is not an orbital of the cluster.
 
     Returns the ClusterHeadTailSpectrum of head_tail_poles with, besides
@@ -1233,7 +1502,7 @@ def cluster_poles(hcluster, v, Gamma, tips, nh=14, k0=2, n=40, Lambda=2.0,
     docs/new_methods/impurity_cluster_nrg/mps_gpu_plan.md)."""
     from . import wilsonchain
     _check_public(v, Gamma, tips, nh, k0, n, T, itensor_version, D, Lambda,
-                  kwargs.get("basis", DEFAULT_BASIS))
+                  kwargs.get("basis", DEFAULT_BASIS), su2)
     nh, k0, n = int(nh), int(k0), int(n)
     eps, t = wilsonchain.wilson_chain(n, Lambda=Lambda, band=(-D, D), z=z,
                                       mesh=mesh)
@@ -1245,7 +1514,7 @@ def cluster_poles(hcluster, v, Gamma, tips, nh=14, k0=2, n=40, Lambda=2.0,
     if info: # head_tail_poles takes info= only when it is asked for
         kwargs["info"] = True
     out = head_tail_poles(c, k0, tips, wilson=(eps, t), keep=keep, T=T,
-                          Lambda=Lambda, device=device, **kwargs)
+                          Lambda=Lambda, device=device, su2=su2, **kwargs)
     r, certificates = out if info else (out, None)
     r.Gamma, r.D, r.Lambda, r.z, r.mesh = Gamma, D, Lambda, z, mesh
     r.n, r.nh, r.mu, r.tD = n, nh, mu, tD
@@ -1352,7 +1621,7 @@ def cluster_didv(es, hcluster, v, Gamma, tips, T, nz=4, b=0.6, omega0=None,
     a.update(kwargs)
     _check_public(v, Gamma, tips, a["nh"], a["k0"], a["n"], T,
                   a["itensor_version"], a["D"], a["Lambda"],
-                  a.get("basis", DEFAULT_BASIS))
+                  a.get("basis", DEFAULT_BASIS), a["su2"])
     res, infos = [], []
     for z in zs:
         out = cluster_poles(hcluster, v, Gamma, tips, z=z, T=T, info=info,
