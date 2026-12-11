@@ -242,10 +242,11 @@ there.
 
 Keeping shell 0 whole makes shell 1 four times larger, once. On the
 six-site cluster one twist took 6.7 s at keep 1000 with the cut and
-10.9 s whole, and 1.8 s against 5.9 s at keep 250. The blocks of shell 1
-are stored dense, which at a few thousand states in shell 0 costs less
-than the later shells together, since every shell keeps its eigenvectors
-and operators for the backward pass.
+10.9 s whole, and 1.8 s against 5.9 s at keep 250 (with the storage of
+before section 6a). Shell 1 is built dense once, and then trimmed like
+every other shell to what the backward pass reads (section 6a). Its
+store grows with its d states as d k, so with 4096 states in shell 0 and
+keep 3000 it holds about 1.5 times what a later shell holds.
 
 What `keep0=None` does not fix is the keep of the later shells. A large
 cluster leaves many low states in every shell, so it needs a larger keep
@@ -284,6 +285,74 @@ tD and comparable to the window, which is where the separation of scales
 is worst. `impurity_didv` is the twist average of `curve` over nz meshes,
 as `stm_spectrum`, with the thermal convolution of `thermal_didv` at
 T > 0.
+
+## 6a. Memory
+
+What does the backward pass read of each shell? The full density matrix
+needs R^n on the kept states of every shell, and the Lehmann sum needs
+the weights of the pairs of states that are not both kept. R^{n+1} is
+block diagonal, with a kept block RK and a diagonal R_D on the discarded
+states. So the backward step is U_K RK U_K^T plus U_D diag(R_D) U_D^T,
+restricted to the blocks of the old kept states, with U the eigenvectors
+of shell n+1 as columns. The first term needs only the kept columns U_K.
+The second term vanishes at T = 0 on every shell but the last. At T > 0
+R_D is one number per shell times exp(-E/T), so the forward pass forms
+it as one k x k matrix per label of the previous shell, and the backward
+pass scales it. The operator blocks follow the same logic. A kept-kept
+pair carries no pole off the last shell, and that block is read once, to
+carry the operator to the next shell. A discarded-discarded pair has the
+weight M^2 (R_a + R_b), zero at T = 0 and one number per shell times a
+known factor at T > 0, so the forward pass bins it. What is left are the
+kept-discarded and discarded-kept blocks, whose weights need RK.
+
+This is what `spectral_poles(store="lean")`, the default, keeps of every
+shell but the last, which stays whole:
+
+- `UK`, the kept columns of the eigenvectors: about d k numbers for d
+  states of which k are kept, against d^2 before.
+- `Z` (T > 0), the discarded part of the backward step: k^2.
+- the kept-discarded and discarded-kept blocks of each operator: about
+  2 k (d - k), against d^2 before.
+
+R^n is formed on the kept states only, and a shell's `UK` and `Z` are
+dropped once the backward pass has read them. With d = 4k this is about
+11 k^2 numbers per shell and operator, against about 48 k^2 for every
+block plus a dense R^n. Two cases keep the discarded-discarded blocks
+until the backward pass: raw poles (`bins_per_decade=None`), and T > 0
+with `stop_tol`. The bins hang on w_min, which by default is set by the
+last shell, and only the fixed-point stop leaves that shell unknown
+before the pass. `store="disk"` writes the same arrays to one file per
+shell under `spill_dir` (default the temporary directory of the system),
+reads them back through a memory map and removes them at the end.
+`store="full"` is the old route, every block and a dense R^n, kept as
+the reference. The three give the same poles to roundoff. On clusters of
+four orbitals, at T = 0 and T > 0, raw and binned, cut and whole on
+shell 0, with `stop_omega` and `stop_tol`, the weights differ by at most
+6e-17 and the broadened curves by 6e-16 of their peak
+(`test_lean_storage_gives_the_poles_of_the_full_one`).
+
+One twist on a synthetic cluster of six Hubbard orbitals (4096 states,
+random real hoppings at the eV scale, shell 0 whole), Lambda = 2, zp
+mesh, T = 4e-4, 36 shells, one operator, one core of Triton:
+
+| keep | full: peak, time | lean: peak, time | disk: peak, time | stored, full and lean |
+|---|---|---|---|---|
+| 1500 | 1.70 GB, 18 s | 0.50 GB, 15 s | | 1.56 and 0.35 GB |
+| 3000 | 5.12 GB, 76 s | 1.46 GB, 59 s | 0.46 GB, 60 s | 5.05 and 1.24 GB |
+| 4500 | | 2.95 GB, 151 s | | 2.64 GB lean |
+| 6000 | | 4.99 GB, 307 s | | 4.51 GB lean |
+| 8000 | | 8.49 GB, 647 s | | 7.79 GB lean |
+
+The peak is the resident set of the process, 0.12 GB of it Python and
+the cluster. The lean store grows as keep^2, 0.12 to 0.15 GB per 1000^2
+of keep^2 here, and the peak sits 0.1 to 0.6 GB above it, which is the
+shell being built. The full storage was 4.1 times the lean one at keep
+3000, so it would take about 20 GB at keep 6000 and 36 GB at keep 8000.
+With "disk" the peak is that of the shell being built, and the files
+hold the lean store. The time went down by about a quarter, since the
+products with a dense R^n that was zero off its kept block are gone.
+Each further tip operator adds its two blocks per shell, roughly half of
+the lean store of one operator.
 
 ## 7. Checks against ED
 

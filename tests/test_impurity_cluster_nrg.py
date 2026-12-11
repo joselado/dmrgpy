@@ -580,3 +580,60 @@ def test_keep0_validation():
     for bad in ("all", 0, True, 2.5):
         with pytest.raises(ValueError, match="keep0"):
             nrgspectral.impurity_poles(st, 0.03, n=2, keep=48, keep0=bad)
+
+
+@pytest.mark.parametrize("T,keep0,stop", [
+    (0.0, None, {}), (0.0, "keep", {"stop_tol": 0.05, "stop_extra": 2}),
+    (0.002, None, {}), (0.002, "keep", {"stop_tol": 0.05, "stop_extra": 2})])
+@pytest.mark.parametrize("bins_per_decade", [None, 200])
+def test_lean_storage_gives_the_poles_of_the_full_one(T, keep0, stop,
+                                                      bins_per_decade):
+    """store="lean" (the default) keeps of each shell but the last only
+    the kept columns of its eigenvectors, the kept-discarded blocks of
+    the operators and, at T > 0, the part of the backward step that its
+    discarded states give, and bins the discarded pairs in the forward
+    pass when the mesh is known before it (T > 0 and no stop_tol here).
+    The poles are those of store="full", which keeps every block, to
+    roundoff (measured 6e-17 of the largest weight), and so does "disk"
+    (not bit for bit: the arrays it reads back through a memory map can
+    sit at another alignment, which BLAS may round differently). Two tip
+    operators, keep below the cluster and the chain cut at several
+    shells."""
+    st = random_cluster("hub", 0)
+    ops = dict(st.ops)
+    ops["e_up"] = ops["d_up"] # a second operator, a copy of the first
+    st = nrgspectral.StartShell(st.E, st.F, ops, dict(st.shift, e_up=(1, 1)),
+                                anti=dict(st.anti, e_up=st.anti["d_up"]),
+                                omega=st.omega, info=st.info)
+    kw = dict(n=16, D=0.5, keep=60, keep0=keep0, T=T,
+              bins_per_decade=bins_per_decade, **stop)
+    r = {s: nrgspectral.impurity_poles(st, 0.03, store=s, **kw)
+         for s in ("full", "lean", "disk")}
+    full, lean = r["full"], r["lean"]
+    assert lean.nshells == full.nshells and lean.store == "lean"
+    top = np.max(np.abs(full.weight))
+    for x in (lean, r["disk"]):
+        for name in st.ops:
+            om0, w0 = full.by_operator[name]
+            om1, w1 = x.by_operator[name]
+            assert np.array_equal(om0, om1)
+            assert np.max(np.abs(w1 - w0)) < 1e-13*top
+        assert np.array_equal(x.omega, full.omega)
+        assert np.max(np.abs(x.weight - full.weight)) < 1e-13*top
+        assert x.trace == pytest.approx(full.trace, abs=1e-13)
+        assert x.total == pytest.approx(full.total, abs=1e-13)
+        assert x.sum_rule == pytest.approx(full.sum_rule, abs=1e-13)
+        assert np.max(np.abs(x.discarded_weight
+                             - full.discarded_weight)) < 1e-15
+    # what the shells hold: a third or less of the full storage, unless
+    # the discarded pairs wait for the backward pass (T > 0 with raw
+    # poles or the stop rule of the fixed point)
+    assert lean.stored_bytes == r["disk"].stored_bytes
+    binned = T == 0.0 or (bins_per_decade is not None and not stop)
+    assert lean.stored_bytes < full.stored_bytes/(3 if binned else 1.2)
+
+
+def test_store_validation():
+    st = random_cluster("hub", 0)
+    with pytest.raises(ValueError, match="store"):
+        nrgspectral.impurity_poles(st, 0.03, n=4, keep=48, store="memory")

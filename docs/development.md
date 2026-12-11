@@ -8024,7 +8024,13 @@ full density matrix, built on `nrgthermo`'s `_components` and
 by label (Q, 2Sz), f of its last site, the creation-like operators and
 their anticommutators), the forward pass `iterate` (with the stop rule at
 the fixed point), the backward pass `density_matrices` and the Lehmann sum
-`spectral_poles`. `spin_cluster_shell` builds the exact first shell of ns
+`spectral_poles`. By default (`store="lean"`) `spectral_poles` has
+`iterate` trim every shell but the last to what the backward pass reads
+(`_Lean`: the kept columns of the eigenvectors, the kept-discarded blocks
+of the operators, the discarded part of the backward step at T > 0) and
+runs its own backward pass on them (`_lean_density`, `_lean_poles`);
+`store="full"` keeps every block and is the reference route
+(`docs/new_methods/impurity_cluster_nrg/README.md` section 6a). `spin_cluster_shell` builds the exact first shell of ns
 spins and the first Wilson site by dense diagonalization (up to 10 spins);
 `chain_poles` and `stm_spectrum` run it on a Wilson chain and average
 twists; `curve` and `thermal_didv` turn poles into a curve at T = 0 and

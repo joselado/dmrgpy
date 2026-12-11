@@ -3681,3 +3681,15 @@ are unchanged.
 `impurity_didv` returns `info["share"]`, the smallest share of the sum
 rule of the operators held by the shell over the twists, and warns below
 `SHARE_TOL` = 0.99. Its curves are unchanged.
+
+## The 2026-12-11 storage of the NRG shells
+
+`nrgspectral.spectral_poles` keeps of every shell but the last only what
+the backward pass reads (`store="lean"`, the default; README section 6a of
+`docs/new_methods/impurity_cluster_nrg/`). The Lehmann sum is the same,
+with its terms summed in another order, so the poles of every route on top
+of it (`chain_poles`, `stm_spectrum`, `impurity_poles`, `impurity_didv`,
+the NRG tail of `nrgmps`) move at roundoff: at most 6e-17 of the largest
+weight and 6e-16 of the peak of a broadened curve on synthetic clusters,
+at T = 0 and T > 0. The pole positions and the mesh are unchanged.
+`store="full"` gives the old route.
