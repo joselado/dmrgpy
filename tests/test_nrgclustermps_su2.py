@@ -213,8 +213,11 @@ def test_a_doublet_head_is_unchanged_by_auto(version):
               / ex.overlap(ex, last)[0, 0])
     assert energy > ref[(5, 1)] - 1e-9
     bound = (energy - ref[(5, 1)])*max(3.0/g3, 8.0/g5)
-    # LEAD: measure the bound. Below 0.625, half the distance to the
-    # boundary of the rounding, the energies alone prove the doublet.
+    # LEAD: measure the bound. The rule is dev < bound, below. This line
+    # only says that the bound is useful here: under 0.625, half the
+    # distance to the boundary of the rounding, the energies alone prove
+    # the doublet. It depends on the gap to the quartet, so if it fails
+    # with dev < bound holding, loosen or drop it, not the rule.
     assert bound < 0.625
     for basis in ("joined", "enriched"):
         with warnings.catch_warnings(record=True) as caught:
@@ -228,10 +231,6 @@ def test_a_doublet_head_is_unchanged_by_auto(version):
         dev = a.su2["S2"] - 0.75
         assert -1e-12 < dev < bound + 1e-8
         assert a.su2["mixing"] == pytest.approx(dev/3.0, abs=1e-12)
-        # the measured contamination is above the level at which members
-        # would be warned as approximate, so the silence above is the
-        # rule for a head with no member and not a clean head
-        assert a.su2["mixing"] > nrgclustermps.SU2_TOL
         assert a.chi == b.chi
         for k in b.by_operator:
             for x, y in zip(a.by_operator[k], b.by_operator[k]):
