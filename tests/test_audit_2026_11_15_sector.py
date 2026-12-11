@@ -8,7 +8,7 @@ with no sweep."""
 
 import pytest
 
-from dmrgpy import spinchain
+from dmrgpy import groundstate, spinchain
 from dmrgpy.pyitensor import sector as sectortk
 from dmrgpy.pyitensor.mpsalgebra import inner
 
@@ -21,11 +21,11 @@ def test_penalized_operator_is_h_plus_the_penalty_on_long_chains(n):
         h = h + 2 * sc.SS(i, i + 1)
     sc.set_hamiltonian(h)
     sc.set_conserved_sector(Sz=0)
-    sc.get_gs  # the session holds H once the Hamiltonian is sent
+    # the session holds H once the Hamiltonian is sent, with no solve (a
+    # solve at maxm 4 and one sweep could stop outside the sector)
+    groundstate.send_hamiltonian(sc)
     s = sc._session
-    if not s.have_H:
-        sc.maxm, sc.nsweeps = 4, 1
-        sc.gs_energy()
+    assert s.have_H and s.sector
     S = s._solve_H()
     neel = sectortk.sector_product_mps(s.sites, [1 + (i % 2) for i in range(n)])
     up = sectortk.sector_product_mps(s.sites, [1] * n)
