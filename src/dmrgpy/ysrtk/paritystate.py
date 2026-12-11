@@ -239,8 +239,11 @@ def _solve_sector(fc, sz, mode):
     if dmrg and (_is_island(fc) or (ni > 1 and c.itensor_version == 3)):
         ysr._seed_impurity_charge(c, ni) # island_chain: every backend
     e0 = c.gs_energy(mode=mode)
-    if ni > 1 or _is_island(fc): # island_chain: every spin, ns = 1 too
-        ysr._check_impurity_charge(c, ni, mode)
+    # every impurity site holds one electron, also for one spin: a
+    # "python" sector solve of kondo_chain(5, J=0.6, Delta=0.1) at 2Sz=0
+    # stopped with the impurity empty, +3.27 above ED and no warning, in 8
+    # of 400 draws under the bond-dimension ramp (2026-12-11)
+    ysr._check_impurity_charge(c, ni, mode)
     return c, float(np.real(e0)), dmrg
 
 

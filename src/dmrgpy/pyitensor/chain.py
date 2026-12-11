@@ -64,6 +64,31 @@ SECTOR_LEAK_RAISE = 0.5
 # float64 (backend.real_arithmetic): about twice as fast as complex128, with
 # the same energy to rounding. False keeps every solve complex.
 REAL_ARITHMETIC = True
+# A fresh ground-state solve in a conserved sector runs at the full maxm from
+# its first sweep, without the bond-dimension ramp, as on v3 (chain_session.h)
+# and as the excited states and gs_energy_generalized always did. A warm
+# start and every solve outside a sector keep the ramp. The dense route
+# holds the sector by a penalty, and a charge H conserves and the sector
+# does not fix (the occupation of a Kondo impurity, the S^z of each half of
+# an uncoupled dimer) keeps whatever weight the first sweeps leave it: no
+# Krylov local solve enters a block of such a charge its start has no
+# weight in. The start (sector.sector_mps) has 7 to 27 percent of its weight
+# on a singly occupied impurity, and the low-maxdim sweeps of the ramp cut
+# it to zero. Measured on Triton against ED in the sector, ramp against full
+# maxm on the same draws (2026-12-11): kondo_chain(5, J=0.6, Delta=0.1) at
+# Sz=0, 8 of 400 draws at +3.27 to 0 of 400; the Kondo scan of
+# 2026-12-06 (n 2 to 6, J 0.3/0.6/1.2, Delta 0/0.1, 2Sz 0/1/2, maxm 60,
+# 15 sweeps, ten draws a point) 11 of 900 to 0 of 900; the surrogate dimer
+# of test_ysr_parity.py, 16 of 400 to 3 of 400. Every one of those misses
+# had converged=True and no warning. It costs 1.7x to 1.9x on a fresh
+# Heisenberg or Hubbard solve of 20 to 100 sites at maxm 64 and 15 sweeps,
+# where nothing missed, and on a 60-site Hubbard chain at that maxm the
+# energy came out 1.6e-6 higher. Solving each invariant group of the
+# two-site problem on its own (the idea of qndmrg on the branch
+# night/qndmrg-gate) was measured too: under the ramp it left 2 of 900 Kondo misses and the dimer
+# at 16 of 400, and with this rule it put the dimer in a wrong split in 8 of
+# its first 107 solves (this rule alone: 3 of 400), so it was not kept.
+SECTOR_FULL_MAXM = True
 # The Chebyshev step of the KPM recursion tells the density-matrix sum that
 # its first input, the output of the density-matrix apply, is
 # right-orthogonal (_chebyshev_step). False sends it through mps_sum.
@@ -947,9 +972,15 @@ class Chain:
         # ramp's early low-maxdim sweeps -- pass its bond dimension as the
         # ramp floor. A fresh start is built directly at the ramp's first
         # maxdim rather than at the full maxm only to be truncated.
+        # A fresh start of a sector is built at the full maxm instead and
+        # runs there from its first sweep (SECTOR_FULL_MAXM).
         floor_dim = 0 if self.wf0 is None else _max_link_dim(self.wf0)
-        sweeps = self._make_sweeps_ramped(self.nsweeps, self.maxm, floor_dim)
         fresh = self.wf0 is None
+        if fresh and self.sector and SECTOR_FULL_MAXM:
+            sweeps = self._make_sweeps(self.nsweeps, self.maxm)
+        else:
+            sweeps = self._make_sweeps_ramped(self.nsweeps, self.maxm,
+                                              floor_dim)
         # the sweep record of this solve (dmrg.dmrg's record=), read by
         # gs_sweep_record() and groundstate.check_gs_convergence
         record = []

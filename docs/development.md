@@ -4258,10 +4258,17 @@ on the 4-site Kondo chain of `ysr.kondo_chain` at $S^z=0$ it returned
 +1.1492010594 for the sector ground state -2.0054710722, since the start
 had no weight on the singly occupied impurity
 (`tests/test_ysr_parity.py::test_auto_parity_takes_the_sector_route_on_a_mixture`).
-The dense route leaves such a start, since its first-sweep noise and the
-rounding of the dense SVD give a small weight to the other values of that
-charge, which the sweeps then grow. Turning the route on needs a start that
-spans every charge H conserves. What follows describes the route as it
+The dense route has the same weakness. Its first-sweep noise gives some
+weight to every value of such a charge, but a sweep that truncates can cut
+it, and no later Krylov solve brings it back; rounding does not either.
+Under the bond-dimension ramp the low-maxdim first sweeps did so on
+`kondo_chain(5, J=0.6, Delta=0.1)` at $S^z=0$ in 8 of 400 draws (+3.27,
+the impurity empty, no warning), so since 2026-12-11 a fresh sector solve
+on `"python"` runs at the full `maxm` from its first sweep, as on v3
+(`pyitensor.chain.SECTOR_FULL_MAXM`; 0 of 400 there, and the surrogate
+dimer of `test_ysr_parity.py` from 16 of 400 wrong S^z splits to 3 of
+400). Turning the block route on needs a start that spans every charge H
+conserves. What follows describes the route as it
 runs with `ENABLED = True`. A site tensor
 is stored per local basis state, `A[(qa, s)]`, a matrix between the block
 of charge `qa` on its left bond and the block of `qa + q_s` on its right
