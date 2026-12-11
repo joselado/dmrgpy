@@ -131,9 +131,10 @@ edited. The convention every submode returns is in the module docstring of
   that projected matrix. Near an eigenstate the matrix is rounding noise,
   its eigenvectors mix the old basis in, and they were kept: A A^dagger
   0.3 to 0.6 off the identity, bonds of 24 where the first bond holds 2,
-  1-F up to 0.14, and `TDVP_GSE` at the defaults 1e-2 to 6e-2 off ED in
-  5 of 8 runs on a 6-site spin-1 ground state under its own H (v3), 3e-6
-  to 3e-5 in every run at 8 sites of spin 1/2. A METTS sample of a ring
+  1-F up to 0.14, and `TDVP_GSE` at the defaults up to 1.2e-1 off ED,
+  above 1e-2 in 4 or 5 of 8 runs, on a 6-site spin-1 ground state under
+  its own H (v3), 3e-6
+  to 1e-4 in every run at 8 sites of spin 1/2. A METTS sample of a ring
   started polarized along x, with a weak 1e-4 Sz_0 on top, came out 1-F
   = 0.14 to 1.0 off exp(-H/2T)|p>. Now three things hold, the same in
   both: no eigenvalue at or below 100 eps times the norm of the
