@@ -33,8 +33,10 @@ def test_v3_and_python_give_the_same_cluster_curve():
     within the convergence of a DMRG solve at maxm 64, and curves of both
     tips that agree in units of their peak. The difference measures the
     two DMRG solves and the two TASK spectra; the NRG tail is the same
-    code. Bounds set from the run of 2026-12-11 on Triton (printed
-    below), about three times the measured values."""
+    code. Measured on Triton on 2026-12-11: the head energies agree to
+    3.1e-9, the curves to 6.8e-3 (tip on orbital 0) and 1.26e-2 (orbital
+    2) of their peak, both chi 64; the bounds are 2.4 times the larger.
+    It takes about 18 minutes, most of it the "python" head."""
     tips = {"o0": 0, "o2": 2}
     out = {}
     for version in (3, "python"):
