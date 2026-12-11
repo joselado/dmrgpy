@@ -4,6 +4,7 @@ eigensolver and the real-time step run through JAX, and every result is
 the host one to rounding. The suite runs it on whatever device JAX has,
 the CPU in practice; MIN_DIM is lowered so small chains take the route.
 """
+import os
 import subprocess
 import sys
 import warnings
@@ -212,6 +213,11 @@ def test_switch_names_and_import_path():
         device.set_backend("cupy")
     code = ("import sys, dmrgpy.edtk.device, dmrgpy.algebra.algebra; "
             "print('jax' in sys.modules)")
+    # this checkout's src, as tests/conftest.py puts it first: without it
+    # the child imports whatever dmrgpy site-packages holds, or none
+    src = os.path.abspath(os.path.join(os.path.dirname(
+        os.path.abspath(__file__)), "..", "src"))
+    env = dict(os.environ, PYTHONPATH=src)
     out = subprocess.run([sys.executable, "-c", code], capture_output=True,
-                         text=True, check=True).stdout.split()[-1]
+                         text=True, check=True, env=env).stdout.split()[-1]
     assert out == "False"
