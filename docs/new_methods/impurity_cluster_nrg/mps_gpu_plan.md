@@ -620,3 +620,35 @@ v3 sector solves were twice as slow as `"python"` on these heads.
 5. A second read of `nrgclustermps.py` by a reviewer agent that did not
    write it (Fable if the fermion signs are in question).
 6. The size ladder of step 6 as a Triton job, then a larger cluster, by the author.
+
+## 14. Checkpoint, 2026-12-11 evening
+
+On master, not pushed: steps 1 to 5 and phases 1 and 2 of the device
+port (merges 09924ff3 and 25c97310), the fixes of the Fable review
+(12fbaa08), the twist scatter in units of the peak (3f280883), TASK read
+once per head and the v3 against "python" test (8934f3bf, 24e6b3f4).
+
+**Measured today.** v3 against "python" on the trimer with an 11-site
+head: head energies to 3.1e-9, curves to 0.7% and 1.3% of the peak.
+The device route: section 8. TASK on an exact cluster head is the exact
+route to 5e-11.
+
+**Running on Triton at this checkpoint.**
+
+- The calibration of the certificates on M2 and M3 (worker 22226863,
+  steps cal_*): about 27 min per point at maxm 64 with every check; it
+  may not finish inside the 6 h of the worker, and each point prints a
+  JSON line in `out/cal_*.log`.
+- The full suite without julia_live (array 22228477, 5 tasks, in
+  `full/`), with the guide snippets in task 0.
+- The size ladder of step 6 (branch `night/cluster-ladder`, scripts in
+  this folder): the exact route of 5, 6 and 7 orbitals on a V100 (job
+  22228663, with the keep series 10000 to 28000 of the 0.4% question) and
+  the head route at maxm 128 and 256 (array 22228664). The six clusters
+  are doublets. `ladder_compare.py runs` reads the results.
+
+**Open.** The bounds of the certificates and of the twist scatter are
+not calibrated. A head with S >= 1 gets a basis closed under the flip
+but not under SU(2) (the author's decision). The host memory (13.6 GB
+at keep 10000) and the block Hamiltonians on the host limit the device
+route; the DMRG head is not on the card.
