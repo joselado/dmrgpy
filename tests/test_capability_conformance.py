@@ -392,6 +392,46 @@ def p_parity_odd(b):
     return fc.overlap(w, w)
 
 
+def _cluster_head_probe():
+    """The cluster head of the NRG on the dimer of
+    tests/test_impurity_cluster_nrg.py on 3 Wilson sites, with an exact
+    head (maxm 64): the tail from the whole block (the hand-over basis
+    spanning the block) and TASK on the head, each as the resolvent of
+    the tip at eight complex frequencies."""
+    from test_impurity_cluster_nrg import CLUSTERS, resolvent
+    from test_nrgclustermps import TD, exact_route, hcluster, whole_block, wilson
+    return CLUSTERS["dimer"], resolvent, TD, exact_route, hcluster, \
+        whole_block, wilson
+
+
+def p_nrg_cluster_mps(b):
+    from dmrgpy import nrgclustermps
+    model, resolvent, TD, _, hcluster, whole_block, wilson = \
+        _cluster_head_probe()
+    eps, t = wilson(3)
+    fc = nrgclustermps.cluster_head_chain(hcluster(model), [1.0, 0.0], TD,
+                                          eps, t, mu=0.12,
+                                          itensor_version=b, maxm=64)
+    c, _ = nrgclustermps.sector_state(fc, 5)
+    r = nrgclustermps.tail_poles(c, 0, {"o0": 0}, keep=None, basis="plain",
+                                 export=whole_block(c, 0), states=None,
+                                 bins_per_decade=None)
+    p = nrgclustermps.tip_task_poles(c, 0, nkry=60)
+    return np.concatenate([resolvent(*r.by_operator["o0_up"]),
+                           resolvent(p["omega"], p["weight"])])
+
+
+def r_nrg_cluster_mps():
+    """The exact-shell route of the same chain, twice: the tail and TASK
+    both give the exact poles on this exact head."""
+    model, resolvent, TD, exact_route, _, _, wilson = _cluster_head_probe()
+    eps, t = wilson(3)
+    rr = exact_route(model, [1.0, 0.0], {"o0": 0}, eps, t, 0.12, 0.0,
+                     bins_per_decade=None)
+    x = resolvent(*rr.by_operator["o0_up"])
+    return np.concatenate([x, x])
+
+
 class Probe:
     """A probe, its reference (ED by default) and its tolerance."""
 
@@ -454,6 +494,10 @@ PROBES = {
     "sites.mixed": Probe(p_mixed_chain),
     "sites.parity_odd": Probe(p_parity_odd),
     "correlator.four_point.full": Probe(p_four_point_full, tol=1e-5),
+    # the exact route of the same chain; measured 5e-11 (TASK, v3) and
+    # 1.7e-11 (whole block) in tests/test_nrgclustermps.py
+    "stm.nrg_cluster_mps": Probe(p_nrg_cluster_mps, r_nrg_cluster_mps,
+                                 tol=1e-8),
 }
 
 # Rows with no probe yet, each with the reason. Their cells are not
@@ -487,16 +531,13 @@ NO_PROBE = {
     "stm.nrg": "to write",
     "stm.nrg_cluster": "pure NumPy, no MPS backend: checked against dense ED "
                        "in tests/test_impurity_cluster_nrg.py",
-    "stm.nrg_cluster_mps": "to write; the route is checked against the "
-                           "exact-shell route of impurity_poles in "
-                           "tests/test_nrgclustermps_api.py",
     "esr.spectrum": "to write, against mode=\"ED\"",
     "thermal.purification": "to write, against the ED Boltzmann sum",
     "thermal.ed_sum": "ED only",
     "thermal.metts_vev": "a stochastic average",
     "thermal.metts_dynamical": "a stochastic average",
 }
-MAX_NO_PROBE = 30
+MAX_NO_PROBE = 29
 
 # Cells whose probe disagrees with the table, as (key, backend): reason.
 # Each is a strict xfail: it must be settled in the code or by the

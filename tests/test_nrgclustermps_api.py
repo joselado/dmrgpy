@@ -108,9 +108,7 @@ def _never(fc, pos):
 @pytest.mark.parametrize("change,match", [
     (dict(k0=-1), "k0"), (dict(k0=NH - 1), "k0"), (dict(nh=1), "nh"),
     (dict(n=NH), "n > nh"), (dict(Gamma=0.0), "Gamma"),
-    (dict(Gamma=-0.1), "Gamma"), (dict(itensor_version=2), "\"python\" or 3"),
-    (dict(itensor_version="julia_live"), "\"python\" or 3"),
-    (dict(T=-1e-3), "T must"), (dict(tips={}), "tips"),
+    (dict(Gamma=-0.1), "Gamma"), (dict(T=-1e-3), "T must"), (dict(tips={}), "tips"),
     (dict(tips={"x": 2}), "orbital"), (dict(tips={"x": 0.0}), "orbital"),
     (dict(basis="exact"), "basis"), (dict(Lambda=1.0), "Lambda"),
     (dict(D=0.0), "D must"), (dict(nh=6.0), "integer")])
@@ -279,3 +277,13 @@ def test_device_reaches_the_tail(monkeypatch):
     # peak with the same start shell; here the two heads are separate
     # seeded solves, so 1e-10 leaves room
     assert np.max(np.abs(A1 - A0)) < 1e-10*np.max(A0)
+
+
+@pytest.mark.parametrize("version", [2, "julia_live"])
+def test_backends_without_the_route_raise_not_implemented(version):
+    """v2 and julia_live have no sectors on this route: the "no" cells of
+    the capability row stm.nrg_cluster_mps, which raise the table's
+    refusal, NotImplementedError, before the head chain is built."""
+    kw = dict(KW, itensor_version=version)
+    with pytest.raises(NotImplementedError, match="\"python\" or 3"):
+        nrgclustermps.cluster_poles(_never, V, GAMMA, TIPS, **kw)

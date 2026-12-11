@@ -1675,8 +1675,9 @@ real.
 - `nz`, `b`: the number of twisted meshes and the log-Gaussian width;
   `nz*b` of about 1 or more gives a smooth average.
 - `T`: the temperature of the tip and of the metal.
-- `keep0=None` (first route): keeps every state of the cluster in the
-  first shell, which is safer for a large cluster.
+- `keep0` (first route): the states of the cluster kept in the first
+  shell, all of them by default. A number cuts the cluster there, which
+  is cheaper for a large cluster but drops its high states.
 - `maxm` (second route): the bond dimension of the DMRG state. Raise it
   until the curve stops changing.
 - `k0`, `nh` (second route): the Wilson site where the NRG takes over
@@ -1685,7 +1686,9 @@ real.
 - `info=True` (second route): also returns the checks of convergence.
   The curve of each twist at zero bias should agree; when it does not,
   a warning says whether to raise `keep` and `maxm` or `nz`.
-- `device="torch"` (second route): runs the NRG part on a CUDA card.
+- `device="torch"` (both routes): runs the NRG part on a CUDA card. It
+  needs PyTorch with CUDA (`pip install dmrgpy[gpu]`), and without a
+  card it runs on the CPU with a warning.
 
 ## A spin chain on a superconducting island
 

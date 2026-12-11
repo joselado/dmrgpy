@@ -67,6 +67,10 @@ julia = ["juliacall"]       # mpsjulialive/juliasession.py (itensor_version="jul
 jax = ["jax"]               # pyitensor/kernels.py
 stats = ["statsmodels"]     # algebra/kpmextrapolate.py (function-local import)
 parallel = ["multiprocess", "dill"]  # parallel.py, algebra/parallel.py, parallelslurm.py
+# nrgdevice.py, the NRG forward pass on a CUDA card (device="torch"); a
+# torch with CUDA has to match the card's driver, so pick the build from
+# pytorch.org when the default wheel does not see the card
+gpu = ["torch"]
 full = ["dmrgpy[julia,jax,stats,parallel]"]
 
 # NOTE: this PyPI package ships the pure-Python part of dmrgpy only (the ED

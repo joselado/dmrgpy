@@ -425,7 +425,7 @@ def test_refusals():
     model = CLUSTERS["dimer"]
     eps, t = wilson(3)
     for version in (2, "julia_live"):
-        with pytest.raises(ValueError, match="\"python\" or 3"):
+        with pytest.raises(NotImplementedError, match="\"python\" or 3"):
             nrgclustermps.cluster_head_chain(hcluster(model), [1.0, 0.0],
                                              TD, eps, t,
                                              itensor_version=version)

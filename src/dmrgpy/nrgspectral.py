@@ -1959,8 +1959,10 @@ def impurity_poles(start, Gamma, n=40, Lambda=2.0, D=0.5, z=0.0, mesh="zp",
     and T as in spectral_poles; at T > 0 the chain stops at the first
     shell below T/100 unless stop_omega is given. Extra keywords go to
     spectral_poles, keep0 among them: the states kept on the start shell,
-    the cluster itself, by default keep. A cluster state above that cut
-    never hybridizes, which start_cut measures (start_cut below); when
+    the cluster itself, by default None, the whole cluster (the author's
+    pick of 2026-12-11; keep0="keep" is the old cut by keep). A cluster
+    state above a cut never hybridizes, which start_cut measures
+    (start_cut below); when
     the cluster is cut and its dropped states carry more than
     START_CUT_TOL of the exchange weight of the hybridizing orbital, a
     RuntimeWarning names keep0.
@@ -1985,7 +1987,7 @@ def impurity_poles(start, Gamma, n=40, Lambda=2.0, D=0.5, z=0.0, mesh="zp",
         kwargs.setdefault("stop_omega", T/100.0)
     st = StartShell(start.E, start.F, start.ops, start.shift,
                     anti=start.anti, omega=D, info=start.info)
-    keep0 = kwargs.get("keep0", KEEP0_SAME)
+    keep0 = kwargs.setdefault("keep0", None)
     cut = start_cut(st, keep, keep0, D=D, Gamma=Gamma)
     _warn_start_cut(cut, keep, keep0, START_CUT_TOL)
     hops = np.concatenate([[tD], t])
@@ -2039,7 +2041,8 @@ def impurity_didv(es, start, Gamma, T, nz=8, b=0.15, omega0=None,
 
     The cut of the cluster by keep is checked: info["start_cut"] is the
     dict of start_cut (how many states of the cluster keep0, by default
-    keep, drops, and the share of the transitions out of its ground
+    None, the whole cluster, drops, and the share of the transitions out
+    of its ground
     manifold that end on them), and above START_CUT_TOL of the exchange
     weight it warns once, naming keep0.
 

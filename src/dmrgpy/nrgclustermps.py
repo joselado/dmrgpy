@@ -112,8 +112,11 @@ def _hop(fc, a, b):
 
 
 def _check_version(itensor_version):
+    """A backend without this route (v2, julia_live) raises
+    NotImplementedError, the refusal of a "no" cell of the capability
+    table (capabilities.REFUSAL)."""
     if itensor_version not in VERSIONS:
-        raise ValueError("nrgclustermps needs conserved sectors: "
+        raise NotImplementedError("nrgclustermps needs conserved sectors: "
                          "itensor_version=\"python\" or 3, got %r"
                          % (itensor_version,))
 

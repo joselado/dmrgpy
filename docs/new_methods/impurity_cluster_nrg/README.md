@@ -65,8 +65,8 @@ for key in ["f_end", "c_end"]:
   depend on them; see the section on convergence below.
 - `keep`, `Lambda`, `D`, `n`: the NRG itself, passed to `impurity_poles`.
 - `keep0`: the states kept on shell 0, the cluster itself. By default it
-  is `keep`; `keep0=None` keeps the whole cluster and cuts from shell 1
-  on. See section 4b.
+  is `None`, the whole cluster, cut from shell 1 on (the author's pick of
+  2026-12-11); `keep0="keep"` is the old cut by `keep`. See section 4b.
 
 ## 1. The question
 
@@ -137,7 +137,7 @@ There are two cuts, and they are different.
   `total`. A cut by a number of states per sector would split multiplets
   between the 2S^z blocks, which is why the cut is an energy.
 - keep. `iterate` keeps the lowest `keep` states of every shell, and
-  shell 0 is cut by `keep0`, which is `keep` by default. A state of
+  shell 0 is cut by `keep0`, which keeps it whole by default. A state of
   shell 0 discarded this way stays in the complete basis of Anders and
   Schiller: it gives the bare poles of the cluster above the cut, with
   the hybridization switched off for it.

@@ -466,19 +466,26 @@ def random_cluster(kind, seed, ns=4, scale=0.25):
     return nrgspectral.fermion_impurity_shell(E, F, ops, mu=mu)
 
 
-def test_keep0_default_is_the_cut_by_keep():
-    """keep0 left out cuts the cluster by keep, as before it existed:
-    the same poles, bit for bit, as keep0="keep" and keep0=keep."""
+def test_keep0_default_keeps_the_whole_cluster():
+    """keep0 left out keeps the whole cluster in the start shell (the
+    author's pick of 2026-12-11): the same poles, bit for bit, as
+    keep0=None, with nothing dropped; keep0="keep" is the old cut by keep,
+    the same as keep0=keep."""
     st = random_cluster("hub", 0)
     kw = dict(n=10, D=0.5, keep=48, bins_per_decade=None)
     r = [nrgspectral.impurity_poles(st, 0.03, **kw),
-         nrgspectral.impurity_poles(st, 0.03, keep0="keep", **kw),
-         nrgspectral.impurity_poles(st, 0.03, keep0=48, **kw)]
-    for x in r[1:]:
-        assert np.array_equal(x.omega, r[0].omega)
-        assert np.array_equal(x.weight, r[0].weight)
-    assert r[0].nkept[0] < st.info["nstates"]
-    assert r[0].start_cut["dropped"] == st.info["nstates"] - r[0].nkept[0]
+         nrgspectral.impurity_poles(st, 0.03, keep0=None, **kw)]
+    assert np.array_equal(r[1].omega, r[0].omega)
+    assert np.array_equal(r[1].weight, r[0].weight)
+    assert r[0].nkept[0] == st.info["nstates"]
+    assert r[0].start_cut["dropped"] == 0
+    old = [nrgspectral.impurity_poles(st, 0.03, keep0="keep", **kw),
+           nrgspectral.impurity_poles(st, 0.03, keep0=48, **kw)]
+    assert np.array_equal(old[0].omega, old[1].omega)
+    assert np.array_equal(old[0].weight, old[1].weight)
+    assert old[0].nkept[0] < st.info["nstates"]
+    assert old[0].start_cut["dropped"] == (st.info["nstates"]
+                                           - old[0].nkept[0])
 
 
 def test_keep0_changes_nothing_when_keep_holds_the_cluster():

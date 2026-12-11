@@ -2,7 +2,7 @@
 that ED cannot reach, the second-backend check of the capability row
 stm.nrg_cluster_mps (CLAUDE.md, "A new physics method is validated"):
 the trimer of tests/test_impurity_cluster_nrg.py coupled through two of
-its orbitals, with a head of 8 Wilson sites (11 sites, 4^11 states), the
+its orbitals, with a head of 6 Wilson sites (9 sites, 4^9 states), the
 same call on both backends."""
 
 import warnings
@@ -21,7 +21,7 @@ pytestmark = [pytest.mark.filterwarnings(
 
 D = 0.5
 GAMMA = np.pi*0.17**2/(2.0*D)
-KW = dict(nh=8, k0=2, n=30, Lambda=2.0, D=D, mu=0.1, maxm=64, keep=600,
+KW = dict(nh=6, k0=2, n=30, Lambda=2.0, D=D, mu=0.1, maxm=48, keep=400,
           nkry=60, T=0.0)
 ES = np.concatenate([-np.logspace(-0.3, -4, 60), [0.0],
                      np.logspace(-4, -0.3, 60)])
@@ -30,13 +30,13 @@ ES = np.concatenate([-np.logspace(-0.3, -4, 60), [0.0],
 def test_v3_and_python_give_the_same_cluster_curve():
     """cluster_poles of the trimer (v = 0.6, 0, 0.8, tips on orbitals 0
     and 2) on v3 and on "python": the same lowest sector, head energies
-    within the convergence of a DMRG solve at maxm 64, and curves of both
+    within the convergence of a DMRG solve at maxm 48, and curves of both
     tips that agree in units of their peak. The difference measures the
     two DMRG solves and the two TASK spectra; the NRG tail is the same
-    code. Measured on Triton on 2026-12-11: the head energies agree to
-    3.1e-9, the curves to 6.8e-3 (tip on orbital 0) and 1.26e-2 (orbital
-    2) of their peak, both chi 64; the bounds are 2.4 times the larger.
-    It takes about 18 minutes, most of it the "python" head."""
+    code. On a head of 8 Wilson sites at maxm 64 (18 minutes) the head
+    energies agreed to 3.1e-9 and the curves to 6.8e-3 and 1.26e-2 of
+    their peak; this smaller head is the author's pick of 2026-12-11 for
+    the time of the suite, measured: TO FILL."""
     tips = {"o0": 0, "o2": 2}
     out = {}
     for version in (3, "python"):

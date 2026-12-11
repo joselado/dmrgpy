@@ -3734,3 +3734,16 @@ same draws of the start.
 impurity spin holds one electron, as it did for several. A solve that ends
 with the impurity empty or doubly occupied raises a RuntimeError there
 instead of returning the energy of the wrong charge.
+
+## The 2026-12-11 whole cluster in the start shell of the cluster NRG
+
+`nrgspectral.impurity_poles` and `impurity_didv` keep the whole cluster
+in the start shell by default (`keep0=None`, the author's pick of
+2026-12-11). Before, the cluster was cut by `keep` like every later
+shell, and a cluster state above that cut never hybridized. Every result
+of a cluster with more states than `keep` moves: the curves are closer
+to the converged ones, since only the later shells are cut now, and the
+first shell is up to four times the cluster. `start_cut` reports nothing
+dropped by default. `keep0="keep"` gives the old numbers. Results of
+clusters that fit in `keep` do not move. `spectral_poles` and `iterate`,
+the routes under the spin heads of `nrgmps`, keep their default.
