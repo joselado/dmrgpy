@@ -16,6 +16,7 @@ paths:
   - "src/dmrgpy/nrgmps.py"
   - "src/dmrgpy/nrgthermo.py"
   - "src/dmrgpy/nrgspectral.py"
+  - "src/dmrgpy/nrgclustermps.py"
   - "tests/test_nrg*.py"
   - "tests/test_open_wilson_chain.py"
   - "tests/test_audit_*kondo*.py"
@@ -919,6 +920,22 @@ come in a complex gauge and
 `real_gauge` weights by the bond matrix (unweighted, Schmidt values of
 1e-6 failed it at 3.7e-4), with a tolerance of 1e-4 because a solved
 state is real only to the accuracy of the solve (2.5e-7 at 20 sweeps).
+That tolerance holds for a state at its full bond dimension only. Below
+it the complex sector sweeps of "python" do not pin the phases of the
+weak directions (residual 6.9e-4, 1.3e-4 and 3e-9 for three starts of a
+6-site head at maxm 12 of 32, no better after 40 sweeps), so since
+2026-12-11 `Export` goes through `real_export`: above 1e-4 the state is
+accepted when the weight the real gauge removes (2.75e-7 there, the
+imaginary part of the state) is within `truncation_weight`, the largest
+discarded weight of the last sweep times the number of bonds (1.4e-3),
+and refused otherwise, as is any state with no sweep record. The record
+is `gs_certificate`, which the first read after `promote_to_dense`
+clears (a set state has none), so `sector_state` and `head_state` keep
+it with the energy of the solve (`keep_sweep_record`); do NOT drop that
+call, without it every promoted head has a bound of zero. Do NOT
+raise `REAL_TOL` instead, and do NOT scale it by a Schmidt value: the
+largest residual sits on the last bond, whose Schmidt values are all
+0.5 (`tests/test_nrgmps_real_export.py`).
 The hand-over basis needs about 150 states (m = 4, maxm >= 160): 64
 states were 3% low on 3 spins, and with keep 1600 on both sides head and
 tail agree with the exact route to 8e-4 (keep 800 against 1600 gave the
@@ -1015,6 +1032,24 @@ of the job's memory. `spill_dir` must be on a disk for the same reason. Same pol
 stored block without a copy: a view keeps the whole parent alive, and
 the start shell's blocks belong to the caller (`impurity_didv` passes
 one StartShell to every twist).
+
+**The SU(2) closure of the cluster hand-over (2026-12-11).** A head of
+`nrgclustermps` is solved as one member of its multiplet (a triplet as
+|1, 0>), and under truncation the tail splits the multiplet like an
+anisotropy. So `su2="auto"`, the default (the author's pick), joins the
+left bases of (S^+)^k|GS> and their flip images to the joined and
+enriched basis, for the head and for every joined state of S >= 1. The
+number of members comes from the S nearest to <S^2> = ||S^+|GS>||^2 +
+M0(M0 + 1); do NOT read it off a norm: a truncated doublet has
+<S^2> = 0.7566 (maxm 8 of 16) and must build none, with the basis of
+`su2=False` bit for bit. `mixing` = |<S^2> - S(S+1)|/(2S + 2) warns above
+`SU2_TOL` = 1e-3 only when members are built, and with no member only
+when S itself is in doubt; do NOT warn on the mixing of a head with no
+member. Do NOT add members to the plain basis, which is left open under
+the flip by design. A result with a state of S >= 1 in its basis moved
+(48 to 80 states and 80 to 112 on the test dimer, whose Nf = 6 state is
+a triplet), see the ledger (`tests/test_nrgclustermps_su2.py`,
+`tests/test_nrgclustermps.py`).
 
 On v3 a sector solve keeps the impurity charges of its start, since no term
 of H moves charge on or off an impurity site: S > 1/2 (`ysr.py`,

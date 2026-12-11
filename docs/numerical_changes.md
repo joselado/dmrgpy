@@ -3747,3 +3747,71 @@ first shell is up to four times the cluster. `start_cut` reports nothing
 dropped by default. `keep0="keep"` gives the old numbers. Results of
 clusters that fit in `keep` do not move. `spectral_poles` and `iterate`,
 the routes under the spin heads of `nrgmps`, keep their default.
+
+## The 2026-12-11 SU(2) closure of the hand-over basis of the cluster NRG
+
+`nrgclustermps` closes the hand-over basis of a head of spin S >= 1
+under SU(2) by default (`su2="auto"`, the author's pick of 2026-12-11).
+The head is solved at 2Sz = Nf mod 2, so a triplet is found as |1, 0>.
+The joined and the enriched basis now also hold the left bases of the
+other members of the multiplet, (S^+)^k|GS> and their flip images. The
+same holds for every state of S >= 1 that joins the basis: the scan
+states at T > 0 and a state passed in `states`. Every result of
+`cluster_poles`, `cluster_didv`, `head_tail_poles` and `tail_poles` whose
+head or joined state has S >= 1 moves, since its hand-over basis is
+larger. Measured on the dimer of the tests on 4 Wilson sites (maxm 64,
+hand-over at k0 = 1, both backends), where the lowest level of Nf = 6 is
+a triplet:
+
+- The joined basis of the doublet head with the Nf = 6 state, at T = 0:
+  48 states before, 80 now. The 32 new states are the left bases of
+  |1, 1> and |1, -1>, 16 each, and the basis is the one built by hand
+  from the ground state of the sector (6, 2), label by label. The share
+  of the sum rule of the tip in the tail went from 0.1448 to 0.3160, and
+  the largest distance of the curve to the exact route from 0.856 to
+  0.745 of its peak. Both bases are far too small for the curve; the
+  numbers only say which way it moves.
+- The joined basis at T = 0.03, with the scan states of Nf = 6 and 7:
+  80 states before, 112 now. The share of the sum rule went from 0.5388
+  to 0.5715. The curve did not move: its distance to the exact route is
+  0.2662 before and 0.2660 now below half the hand-over scale, and
+  0.5584 and 0.5585 over the whole range.
+- The enriched basis at T = 0.03 keeps its 240 states, since it already
+  holds the members. Its distance to the exact route is 8.26e-3 before
+  and 8.27e-3 now.
+
+A head and joined states of S <= 1/2 give the same basis bit for bit, at
+any truncation, and the plain basis does not change. `su2=False` gives
+the old numbers. Each result keeps `su2`: the measured <S^2>, S and
+`mixing` of the head and of each joined state, `mixing` being the
+distance of <S^2> to S(S+1) over 2S + 2, the weight of the next
+multiplet. When members are built from a state with a mixing above 1e-3,
+a RuntimeWarning says that they are approximate and names `maxm`.
+
+## The 2026-12-11 real gauge of a truncated head on `"python"`
+
+`nrgmps.Export` no longer refuses a `"python"` head state below its exact
+bond dimension. The dense sector solve of `"python"` is complex, and
+under truncation its sweeps do not pin the phases of the weakly weighted
+directions of the state. `real_gauge` then stopped at its tolerance of
+1e-4 with "the state is not real up to a phase", for some starts and not
+for others: on a 6-site head at maxm 12 of 32 the residual was 6.9e-4,
+1.3e-4 and 3e-9 for three starts, and 4.3e-6 and 1.7e-4 after 20 and 40
+sweeps. v3 sweeps in reals and was never refused.
+
+A residual above the tolerance is now accepted when the weight that the
+real gauge removes from the state is within the truncation of its solve,
+the largest discarded weight of the last sweep times the number of bonds
+(`nrgmps.real_export`, `truncation_weight`). On that head the removed
+weight is 2.75e-7 at most, the imaginary part of the state, against a
+truncation of 1.4e-3; the real state is 2.4e-7 lower in energy and its
+block charges are integers to 1e-14. The start that came out real and
+the two that did not give the same hand-over (curve error 0.122 of the
+peak on the plain basis for all three).
+
+A state with a residual up to 1e-4 is exported as before, bit for bit.
+A state that is not real for another reason is still refused: a complex
+mixture of a degenerate level, or any state with no sweep record.
+`Export` keeps `real_residual` and `real_dropped`. This covers every
+route that hands a `"python"` head over: `nrgclustermps` and the
+`submode="NRG"` head of `ysr.get_stm_spectrum`.

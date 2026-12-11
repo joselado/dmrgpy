@@ -590,6 +590,34 @@ sector says keep or maxm; a scatter with a change of sector is a
 property of the discretized model, and then Lambda or nz is the
 keyword. It warns above 0.05. None of these bounds is calibrated yet.
 
+What happens to a head of spin S >= 1? The head is solved at 2Sz = Nf
+mod 2, so a triplet is found as |1, 0>. Under truncation the left basis
+of this one member does not hold the left bases of |1, +1> and
+|1, -1>, so the tail represents those members worse and splits the
+multiplet. In the NRG this acts on the moment like an anisotropy. The
+joined basis does not help, since the flip R = exp(-i pi S^y_tot) maps
+|1, 0> onto itself. So `su2="auto"`, the default, also joins the left
+bases of (S^+)^k|GS>, k = 1 to S - M0, and the flip images give the
+members of negative M. We build S^+|GS> exactly, the MPO of S^+_tot
+applied to the state, and cut its bonds by their Schmidt values, so
+the member basis is the support of the state. The same norm gives
+<S^2> = ||S^+|GS>||^2 + M0(M0 + 1), and S is the allowed value nearest
+to it. A truncated head is not an exact eigenstate of S^2. Its `mixing`,
+the distance of <S^2> to S(S+1) in units of the distance to the next
+multiplet, 2S + 2, is the weight of that multiplet in the state. When
+members are built, a mixing above 1e-3 warns that they are approximate.
+A singlet or a doublet has no member and its basis does not change,
+whatever its mixing is: the number of members comes from the rounded S,
+so a contaminated doublet builds none. It warns only when <S^2> is so
+far from S(S+1) that S itself is in doubt. At T > 0 each scan state of S >= 1 gets its own members, and
+`basis_change` builds them again on the head at maxm/2. On an exact head
+the union is closed under the block spin; on a truncated head only as
+far as the head is an eigenstate of S^2. `su2=False` is the basis
+without the members, and `su2=True` with the plain basis is refused,
+since that basis is left open under R by design. The test is
+`tests/test_nrgclustermps_su2.py`, on a Hund dimer whose head is a
+triplet; its bounds are not measured yet.
+
 What to keep in mind:
 
 - The head is a ground state, so the hand-over basis is a T = 0 choice.
