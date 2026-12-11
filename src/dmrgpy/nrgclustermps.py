@@ -1044,3 +1044,269 @@ def head_tail_poles(c, k0, tips, wilson=None, keep=2000, T=0.0,
                                  else None),
                     task_missing=TASK_MISSING_TOL))
     return out, inf
+
+
+# ---------------------------------------------------------------------------
+# The public calls (step 5 of mps_gpu_plan.md), parallel to
+# nrgspectral.impurity_poles and impurity_didv
+# ---------------------------------------------------------------------------
+
+import inspect as _inspect
+
+from . import capabilities
+
+TWIST_SCATTER_TOL = 0.05 # cluster_didv warns above this scatter of the
+# zero-bias value over the twists (standard deviation over the mean);
+# provisional, not calibrated (mps_gpu_plan.md section 7)
+
+
+def _integer(x, name):
+    if isinstance(x, bool) or not isinstance(x, (int, np.integer)):
+        raise ValueError("%s must be an integer, got %r" % (name, x))
+    return int(x)
+
+
+def _check_public(v, Gamma, tips, nh, k0, n, T, itensor_version, D, Lambda,
+                  basis):
+    """The refusals of cluster_poles and cluster_didv, before any chain is
+    built or solved."""
+    _check_version(itensor_version)
+    nh = _integer(nh, "nh")
+    k0 = _integer(k0, "k0")
+    n = _integer(n, "n")
+    if nh < 2:
+        raise ValueError("the head needs at least 2 Wilson sites, got nh = %d"
+                         % nh)
+    if not 0 <= k0 <= nh - 2:
+        raise ValueError("k0 must be a Wilson site of the head before its "
+                         "last one, 0..%d for nh = %d, got %d" % (nh - 2, nh,
+                                                                  k0))
+    if n <= nh:
+        raise ValueError("the Wilson chain must be longer than the head, so "
+                         "that the NRG tail continues it: n > nh, got n = %d "
+                         "and nh = %d" % (n, nh))
+    if not Gamma > 0.0:
+        raise ValueError("Gamma must be > 0, got %r" % (Gamma,))
+    if not T >= 0.0:
+        raise ValueError("T must be >= 0, got %r" % (T,))
+    if not D > 0.0:
+        raise ValueError("D must be > 0, got %r" % (D,))
+    if not Lambda > 1.0:
+        raise ValueError("Lambda must be > 1, got %r" % (Lambda,))
+    if basis not in BASES:
+        raise ValueError("basis must be one of %s, got %r" % (BASES, basis))
+    no = len(np.ravel(v))
+    if not isinstance(tips, dict) or not tips:
+        raise ValueError("tips must be a non-empty {name: orbital}, got %r"
+                         % (tips,))
+    for name, u in tips.items():
+        if not (isinstance(u, (int, np.integer)) and not isinstance(u, bool)
+                and 0 <= u < no):
+            raise ValueError("tip %r: the orbital must be an index 0..%d, "
+                             "got %r" % (name, no - 1, u))
+
+
+@capabilities.experimental("stm.nrg_cluster_mps")
+def cluster_poles(hcluster, v, Gamma, tips, nh=14, k0=2, n=40, Lambda=2.0,
+                  D=0.5, z=0.0, mesh="zp", mu=0.0, ne=None, maxm=128,
+                  keep=1200, T=0.0, itensor_version=3, device=None,
+                  info=False, order=None, nsweeps=20, scan_maxm=SCAN_MAXM,
+                  **kwargs):
+    """Poles of the spectra of a^dag_{u up} of the tip orbitals (tips:
+    {name: orbital}) of a cluster coupled through its orbital
+    d = sum_i v_i a_i to a flat band of half width D, with an MPS head in
+    place of the exact first shell of nrgspectral.impurity_poles: the
+    same model, Gamma and Wilson chain, so the two routes can be compared
+    call for call.
+
+    The Wilson chain is wilsonchain.wilson_chain(n, Lambda, (-D, D), z,
+    mesh), tD = nrgspectral.bath_hopping(Gamma, D, Lambda, mesh), and
+    Gamma is the half width of a free level on d. The head is the cluster
+    and the first nh sites of that chain (cluster_head_chain, with
+    hcluster, v, mu, order, maxm, nsweeps and itensor_version), solved in
+    the lowest of the sectors of charge_scan (ne the electrons of the
+    cluster, default one per orbital; scan_maxm the bond dimension of the
+    scan). The hand-over is at the Wilson site k0 and the NRG tail runs on
+    the sites k0 + 1 to n - 1 with keep states per shell, at T
+    (head_tail_poles, with Lambda as the window of the fade). The tail
+    of a twist starts from the head of the same twist: the head takes
+    eps[:nh] and t[:nh-1] of the one chain of n sites.
+
+    device runs the forward pass of the tail on a device
+    (nrgspectral.spectral_poles, nrgdevice): None the host, "torch" a
+    CUDA card, "torch:cpu" the same route on the CPU. Extra keywords go to
+    head_tail_poles (basis, states, task, nkry, join, window, ...) and from
+    there to spectral_poles.
+
+    Refused with a ValueError before any solve: a backend without sectors
+    on this route (v2, julia_live), nh < 2, k0 outside 0..nh-2, n <= nh,
+    Gamma <= 0, T < 0, D <= 0, Lambda <= 1, an unknown basis and a tip
+    that is not an orbital of the cluster.
+
+    Returns the ClusterHeadTailSpectrum of head_tail_poles with, besides
+    its own fields, Gamma, D, Lambda, z, mesh, n, nh, mu, tD and wilson
+    (the chain (eps, t) of n sites). With info=True it returns
+    (result, info), info the dict of the certificates of head_tail_poles
+    (basis_change, handover_change, ecut_next, ecut_next_min,
+    tail_weight, task_missing, converged, cost and bounds; section 7 of
+    docs/new_methods/impurity_cluster_nrg/mps_gpu_plan.md)."""
+    from . import wilsonchain
+    _check_public(v, Gamma, tips, nh, k0, n, T, itensor_version, D, Lambda,
+                  kwargs.get("basis", DEFAULT_BASIS))
+    nh, k0, n = int(nh), int(k0), int(n)
+    eps, t = wilsonchain.wilson_chain(n, Lambda=Lambda, band=(-D, D), z=z,
+                                      mesh=mesh)
+    tD = nrgspectral.bath_hopping(Gamma, D=D, Lambda=Lambda, mesh=mesh)
+    fc = cluster_head_chain(hcluster, v, tD, eps[:nh], t[:nh - 1], mu=mu,
+                            order=order, itensor_version=itensor_version,
+                            maxm=maxm, nsweeps=nsweeps)
+    c, _, _ = charge_scan(fc, ne=ne, scan_maxm=scan_maxm)
+    if info: # head_tail_poles takes info= only when it is asked for
+        kwargs["info"] = True
+    out = head_tail_poles(c, k0, tips, wilson=(eps, t), keep=keep, T=T,
+                          Lambda=Lambda, device=device, **kwargs)
+    r, certificates = out if info else (out, None)
+    r.Gamma, r.D, r.Lambda, r.z, r.mesh = Gamma, D, Lambda, z, mesh
+    r.n, r.nh, r.mu, r.tD = n, nh, mu, tD
+    r.wilson = (eps, t)
+    return (r, certificates) if info else r
+
+
+# the defaults of cluster_poles, which cluster_didv checks before its loop
+_POLES_DEFAULTS = {name: p.default for name, p in
+                   _inspect.signature(cluster_poles).parameters.items()
+                   if p.default is not _inspect.Parameter.empty}
+
+
+def twist_scatter(values):
+    """{name: [the zero-bias value of each twist]} -> {name: the standard
+    deviation over the absolute mean}, None for one twist or a zero
+    mean."""
+    out = {}
+    for name, x in values.items():
+        x = np.asarray(x, dtype=float)
+        m = abs(float(np.mean(x))) if len(x) else 0.0
+        out[name] = (float(np.std(x))/m if len(x) > 1 and m > 0.0 else None)
+    return out
+
+
+def _warn_twist_scatter(scatter, sectors, tol=TWIST_SCATTER_TOL):
+    """Warn once when a scatter of twist_scatter is above tol, naming the
+    keywords that can lower it: Lambda or nz when the lowest sector of
+    the head changes between twists, keep or maxm when it does not
+    (mps_gpu_plan.md section 7). Returns True when it warned."""
+    bad = {k: s for k, s in scatter.items() if s is not None and s > tol}
+    if not bad:
+        return False
+    import warnings
+    worst = max(bad.values())
+    if len(set(sectors)) > 1:
+        why = ("the lowest sector of the head changes between twists (%s), "
+               "so the scatter is a property of the discretized model, "
+               "which keep and maxm cannot cure: raise nz or change Lambda"
+               % ", ".join("(%d, %d)" % s for s in sectors))
+    else:
+        why = ("the lowest sector of the head is (%d, %d) at every twist, "
+               "so the scatter comes from the truncation: raise keep or "
+               "maxm" % sectors[0])
+    warnings.warn("cluster_didv: the zero-bias value scatters by %.3g of "
+                  "its mean over the twists (%s, above %g); %s"
+                  % (worst, ", ".join(sorted(bad)), tol, why),
+                  RuntimeWarning, stacklevel=4) # the caller of cluster_didv
+    return True
+
+
+@capabilities.experimental("stm.nrg_cluster_mps")
+def cluster_didv(es, hcluster, v, Gamma, tips, T, nz=4, b=0.6, omega0=None,
+                 spin_factor=2.0, info=False, **kwargs):
+    """dI/dV of a tip on each tip orbital (tips: {name: orbital}) at the
+    biases es, from the poles of cluster_poles averaged over nz twists
+    z = k/nz (ysrtk.zaverage.twists, as nrgspectral.impurity_didv), each
+    broadened by the log-Gaussian kernel of width b and, at T > 0,
+    convolved with the Fermi function of the tip (nrgspectral.curve,
+    thermal_didv, omega0 default T/4; at T = 0 the floor of curve, one
+    for all twists). spin_factor multiplies the spin-up spectrum: 2 is
+    the sum over spin, which SU(2) allows. Extra keywords go to
+    cluster_poles (nh, k0, n, Lambda, D, mesh, mu, maxm, keep,
+    itensor_version, device, ...), all but z, which nz sets. The defaults
+    nz = 4 and b = 0.6 keep nz b above 1, where the comb of the average
+    is small (docs/new_methods/impurity_cluster_nrg/README.md, section
+    7a), with fewer twists than impurity_didv, since each twist here is a
+    DMRG solve.
+
+    Each twist is solved cold, from its own charge scan. A warm start
+    from the head of the previous twist is not done: each twist is a new
+    chain and a new session, the head is a promoted sector state of its
+    own clone, and the lowest sector may change from twist to twist, which
+    is what the certificate below reads.
+
+    The twists are checked: twist_scatter is, per tip, the standard
+    deviation of the zero-bias value over the twists divided by its mean
+    (section 7 of docs/new_methods/impurity_cluster_nrg/mps_gpu_plan.md).
+    Above TWIST_SCATTER_TOL it warns once, and says whether the lowest
+    sector of the head changes between twists (then Lambda or nz is the
+    keyword) or not (then keep or maxm). At T = 0 the zero-bias value of
+    a twist is its curve read at the common floor of curve, where single
+    twists differ by their last shells, so the scatter holds that too and
+    the bound, which is not calibrated, can fire without a truncation
+    problem.
+
+    Returns (es, {name + "_up": dI/dV}), the keys of impurity_didv. With
+    info=True it returns (es, curves, info) with info["twists"] (the
+    info of cluster_poles of each twist), "twist_scatter", "sectors" (the
+    lowest sector (Nf, 2Sz) of the head of each twist), "converged" (every
+    twist converged and no scatter above its bound; one twist has no
+    scatter and does not fail it), "results" (the result of each twist),
+    "z" and "A_z" ({name + "_up": curve per twist})."""
+    from .ysrtk.zaverage import twists
+    es = np.asarray(es, dtype=float)
+    if "z" in kwargs:
+        raise ValueError("cluster_didv averages over the twists that nz "
+                         "sets; use cluster_poles for one z")
+    zs = twists(nz)
+    a = dict(_POLES_DEFAULTS)
+    a.update(kwargs)
+    _check_public(v, Gamma, tips, a["nh"], a["k0"], a["n"], T,
+                  a["itensor_version"], a["D"], a["Lambda"],
+                  a.get("basis", DEFAULT_BASIS))
+    res, infos = [], []
+    for z in zs:
+        out = cluster_poles(hcluster, v, Gamma, tips, z=z, T=T, info=info,
+                            **kwargs)
+        r, inf = out if info else (out, None)
+        res.append(r)
+        infos.append(inf)
+    floor = nrgspectral.FLOOR*max(r.tail.omega_n[-1] for r in res)
+    curves, Az, zero = {}, {}, {}
+    for name in tips:
+        key = name + "_up"
+        Az[key], zero[key] = [], []
+        for r in res:
+            om, wt = r.by_operator[key]
+            kw = dict(T=T, omega_N=r.tail.omega_n[-1], b=b, omega0=omega0,
+                      floor=floor)
+            Az[key].append(spin_factor*nrgspectral.curve(es, om, wt, **kw))
+            zero[key].append(spin_factor*float(nrgspectral.curve(
+                np.array([0.0]), om, wt, **kw)[0]))
+        curves[key] = np.mean(Az[key], axis=0)
+    sectors = [(int(r.sector["Nf"]), int(r.sector["Sz"])) for r in res]
+    scatter = twist_scatter(zero)
+    warned = _warn_twist_scatter(scatter, sectors)
+    if not info:
+        return es, curves
+    converged = (not warned) and all(bool(i.get("converged"))
+                                     for i in infos)
+    return es, curves, dict(twists=infos, twist_scatter=scatter,
+                            sectors=sectors, converged=converged,
+                            results=res, z=zs, A_z=Az)
+
+
+# The entry points of the capability stm.nrg_cluster_mps that are defined
+# above, marked here so that their definitions stay as they are. Each
+# warns once per process while the row is experimental.
+cluster_head_chain = capabilities.experimental("stm.nrg_cluster_mps")(
+    cluster_head_chain)
+charge_scan = capabilities.experimental("stm.nrg_cluster_mps")(charge_scan)
+tail_poles = capabilities.experimental("stm.nrg_cluster_mps")(tail_poles)
+head_tail_poles = capabilities.experimental("stm.nrg_cluster_mps")(
+    head_tail_poles)

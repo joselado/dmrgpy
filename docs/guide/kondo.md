@@ -1577,6 +1577,120 @@ narrower than all eight states.
 The examples are `examples/kondo/kondo_resonance_nrg` and
 `examples/kondo/spin_chain_nrg_head_tail`.
 
+## A cluster of orbitals by NRG
+
+We now replace the spin by a small cluster of interacting orbitals. Its
+charge
+fluctuates, so a Kondo exchange is not enough: the metal hybridizes
+with one orbital of the cluster, or with a real combination of its
+orbitals,
+
+$$
+H = H_c - \mu N_c + t_D \sum_s \left(d^\dagger_s f_{0s} + \mathrm{h.c.}\right) + H_{\rm Wilson},
+\qquad d_s = \sum_i v_i\, a_{is},
+\qquad \Gamma = \frac{\pi t_D^2}{2D},
+$$
+
+with $H_c$ the cluster with any interaction, $\mu$ the Fermi level of
+the metal in the energies of the cluster, and $\Gamma$ the half width of
+a free level on $d$. The quantity is the spectral function of an orbital
+$u$ of the cluster,
+
+$$
+A_u(\omega)=\sum_{ab}(p_a+p_b)\,\lvert\langle a|a^\dagger_{u\uparrow}|b\rangle\rvert^2\,\delta(\omega-E_a+E_b),
+$$
+
+and a normal tip above that orbital measures
+$dI/dV(V)\propto 2\int d\omega\, A_u(\omega)\,[-f'(\omega-V)]$, the 2 being
+the sum over spin. A doublet cluster shows a Kondo peak at zero bias, and
+a singlet a gap. Both routes below are experimental.
+
+The first route diagonalizes the whole cluster and takes all its
+eigenstates as the first NRG shell. The cluster comes as matrices in a
+Fock basis:
+
+<!-- LEAD: run this snippet -->
+
+```python
+import numpy as np
+from dmrgpy import nrgspectral
+U, t12 = 1.0, 0.1 # a half-filled Hubbard dimer
+Z, a = np.diag([1.0, -1.0]), np.array([[0.0, 1.0], [0.0, 0.0]])
+c = [] # c[2i] is orbital i with spin up, c[2i+1] with spin down
+for j in range(4):
+    m = np.ones((1, 1))
+    for o in [Z]*j + [a] + [np.eye(2)]*(3 - j):
+        m = np.kron(m, o)
+    c.append(m)
+cup, cdn = c[0::2], c[1::2]
+H = sum(U*(cu.T @ cu) @ (cd.T @ cd) - 0.5*U*(cu.T @ cu + cd.T @ cd)
+        for cu, cd in zip(cup, cdn))
+H = H + t12*sum(x[0].T @ x[1] + x[1].T @ x[0] for x in (cup, cdn))
+E, F, ops = nrgspectral.dense_cluster_blocks(H, cup, cdn, v=0,
+                                             tips={"end": 0, "far": 1})
+start = nrgspectral.fermion_impurity_shell(E, F, ops, mu=0.0)
+es = np.linspace(-0.3, 0.3, 121)
+es, didv, info = nrgspectral.impurity_didv(es, start, 0.05, 1e-3, nz=4,
+                                           b=0.6, keep=800)
+# didv["end_up"] and didv["far_up"]: dI/dV above each orbital
+```
+
+The cluster has to fit in memory with all its eigenstates, and the first
+cut by `keep` is where the NRG is least accurate, since the cluster
+scales and the first Wilson hoppings are not yet separated. The second
+route avoids both. The cluster and the first Wilson sites are solved by
+DMRG, and the NRG goes on from the bond basis of that state at a Wilson
+site near the start of the chain. Below the energy of that site the
+spectrum comes from the NRG, and above it from TASK on the DMRG state,
+as in [The Kondo resonance by NRG](#the-kondo-resonance-by-nrg). Here the
+cluster comes as a function that writes its Hamiltonian on the chain,
+with orbital `i` on site `pos[i]`:
+
+<!-- LEAD: run this snippet -->
+
+```python
+from dmrgpy import nrgclustermps
+def hcluster(fc, pos): # the same dimer
+    h = 0
+    for p in pos:
+        h = h + U*fc.Nup[p]*fc.Ndn[p] - 0.5*U*(fc.Nup[p] + fc.Ndn[p])
+    for x, y in ((pos[0], pos[1]), (pos[1], pos[0])):
+        h = h + t12*(fc.Cdagup[x]*fc.Cup[y] + fc.Cdagdn[x]*fc.Cdn[y])
+    return h
+es, didv2 = nrgclustermps.cluster_didv(es, hcluster, [1.0, 0.0], 0.05,
+                                       {"end": 0}, 1e-3, keep=800,
+                                       nh=8, maxm=64)
+print(np.max(np.abs(didv2["end_up"] - didv["end_up"])))
+```
+
+The two curves differ by the bond dimension of the DMRG state and by the
+first cut, so they agree only as far as both are converged in `keep`
+and `maxm`. The second route runs on
+`itensor_version=3` and `"python"`, and the cluster Hamiltonian must be
+real.
+
+- `v`: the orbital that hybridizes, an index or real weights, one per
+  orbital. In `cluster_didv` it is always a list of weights.
+- `tips`: `{name: orbital}`, the orbitals under the tip; the curves come
+  back as `name + "_up"`.
+- `mu`: the Fermi level of the metal in the energies of the cluster.
+- `keep`: the states kept per Wilson site. Raise it until the curve
+  stops changing.
+- `nz`, `b`: the number of twisted meshes and the log-Gaussian width;
+  `nz*b` of about 1 or more gives a smooth average.
+- `T`: the temperature of the tip and of the metal.
+- `keep0=None` (first route): keeps every state of the cluster in the
+  first shell, which is safer for a large cluster.
+- `maxm` (second route): the bond dimension of the DMRG state. Raise it
+  until the curve stops changing.
+- `k0`, `nh` (second route): the Wilson site where the NRG takes over
+  (2 by default) and the Wilson sites in the DMRG state (14). A later
+  `k0` needs a larger `maxm`.
+- `info=True` (second route): also returns the checks of convergence.
+  The curve of each twist at zero bias should agree; when it does not,
+  a warning says whether to raise `keep` and `maxm` or `nz`.
+- `device="torch"` (second route): runs the NRG part on a CUDA card.
+
 ## A spin chain on a superconducting island
 
 We now take a chain of spins 1/2 whose last spin sits on a small

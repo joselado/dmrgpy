@@ -487,13 +487,16 @@ NO_PROBE = {
     "stm.nrg": "to write",
     "stm.nrg_cluster": "pure NumPy, no MPS backend: checked against dense ED "
                        "in tests/test_impurity_cluster_nrg.py",
+    "stm.nrg_cluster_mps": "to write; the route is checked against the "
+                           "exact-shell route of impurity_poles in "
+                           "tests/test_nrgclustermps_api.py",
     "esr.spectrum": "to write, against mode=\"ED\"",
     "thermal.purification": "to write, against the ED Boltzmann sum",
     "thermal.ed_sum": "ED only",
     "thermal.metts_vev": "a stochastic average",
     "thermal.metts_dynamical": "a stochastic average",
 }
-MAX_NO_PROBE = 29
+MAX_NO_PROBE = 30
 
 # Cells whose probe disagrees with the table, as (key, backend): reason.
 # Each is a strict xfail: it must be settled in the code or by the
