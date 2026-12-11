@@ -287,7 +287,11 @@ since, hunted with repros run on a second workstation and every finding
 reviewed, all fixed the same night). Two more hunts over the night's own work followed before the
 morning: `docs/audit_2026_12_06b_hole_hunt.md` (7 findings, the v3 half
 of the sector start left open) and `docs/audit_2026_12_06c_hole_hunt.md`
-(5 findings, all fixed). One more record is not a hunt:
+(5 findings, all fixed). The night of 2026-12-10 added
+`docs/audit_2026_12_10_hole_hunt.md` (16 findings: 15 from an
+eight-lens hunt over the 28 commits since, and one, the global subspace
+expansion, found during its fix pass; all fixed but one, which is the
+author's choice). One more record is not a hunt:
 `docs/audit_2026_11_15_hole_hunt.md` holds four defects found by the
 2026-11-15 backend benchmark, one fixed at the size it was found at, two
 fixed on 2026-12-06 and one open (see "Left open" below). Four things to
@@ -382,6 +386,9 @@ Ground state, session, dispatch and static observables
   accuracy of the levels, with its level loop bounded by `nmax`; profile
   readers in a sector read a component that changes a conserved charge as
   an exact zero (`test_audit_2026_12_06_size.py`).
+- A state of another site set raises ValueError on v3 and `"python"`,
+  never aborts; v3 `dot` across two chains still works
+  (`test_audit_2026_12_10_low.py`).
 
 Thresholds (`.claude/rules/thresholds.md`):
 
@@ -399,6 +406,10 @@ Thresholds (`.claude/rules/thresholds.md`):
 - A weak term is covered by a cutoff of the MPO build that is one per
   bond; do NOT edit the vendored svdMPO for this
   (`test_audit_2026_11_21_mpo_cutoff.py`).
+- The ED device Lanczos stops at eps times the spectral extent of its
+  tridiagonal matrix, and the v3 excited-state variance and the
+  `"python"` Davidson stop leave out the constant of H; do NOT read a
+  scale that carries the constant (`test_audit_2026_12_10_low.py`).
 
 Dynamical correlators and real-time evolution
 (`.claude/rules/dynamics.md`):
@@ -455,6 +466,17 @@ Dynamical correlators and real-time evolution
 - `summps`, like `applyoperator`, has no `**kwargs`; on DMRG in a sector
   n of `get_excited_states` is checked against `excited.sector_dimension`
   (`test_audit_2026_12_06_leads2.py`).
+- KPM checks mu_0 and mu_1 of its recursion against the exact brackets
+  on every route but `kpm_energy_truncate`, and the distribution follows
+  `kpmmaxm` with the truncation check
+  (`test_audit_2026_12_10_kpm_session.py`).
+- The global subspace expansion keeps the state: a floor against the
+  unprojected norm, a second projection, and a certificate that returns
+  the input with a warning; v3 runs dmrgpy's own copy, not the vendored
+  `addBasis()`; do NOT move the cutoff to the unprojected trace
+  (`test_audit_2026_12_10_gse.py`).
+- The drift of the biorthogonal evolution is a consistency check, not an
+  error bound; do NOT warn on eps/min(beta) (`test_biorthogonal_evolution.py`).
 
 Non-Hermitian Hamiltonians (`.claude/rules/non-hermitian.md`):
 
@@ -499,6 +521,10 @@ Finite temperature (`.claude/rules/thermal.md`):
   state connected (`_check_connected`), and refuses it when that needs
   conditional moves; do NOT label classes by distinct eigenvalues only,
   and do NOT read a move piece by piece (`test_audit_2026_12_06c_metts.py`).
+- A METTS sample takes a global subspace expansion before each of its
+  first two steps when a term of H skips a site, on `"python"` and v3,
+  and the guard sums a large piece sparsely; do NOT expand a
+  nearest-neighbour chain (`test_audit_2026_12_10_metts.py`).
 
 MPS algebra (`.claude/rules/mps-algebra.md`):
 
@@ -510,6 +536,10 @@ MPS algebra (`.claude/rules/mps-algebra.md`):
   of the bond dimensions and cutoff 0, its rounding estimate is 8 eps
   sqrt(L), and `contract(method=)` has one vocabulary on every backend
   (`test_audit_2026_12_06_mpssum.py`).
+- MPS arithmetic sends the chain's truncation at the point of use
+  (`mpsalgebra.push_sweep_params`), and a route with its own bond
+  dimension sets `truncation_override`; v3's session default is 64
+  (`test_audit_2026_12_10_kpm_session.py`).
 
 Pure-Python backend (`.claude/rules/pyitensor.md`):
 
@@ -557,6 +587,11 @@ Kondo, NRG and ESR-STM (`.claude/rules/kondo.md`):
   `get_kondo_screening` measure `fc.channels` and `lead=`/`bath=` as
   original orbitals through `kondoscreening.original_orbitals`
   (`test_audit_2026_12_06_gaussian.py`).
+- `ysr.get_stm_spectrum` reads the mark of a `set_gs()` state only from
+  a live ED object, `get_kondo_screening` reads a frozen impurity charge
+  from H, `get_kondo_cloud` sums the spins of an impurity of several
+  sites, and the `e_cut` check of the leading-log flow has a second-order
+  term (`test_audit_2026_12_10_kondo.py`).
 
 **Out of scope by construction** for every hunt: the vendored ITensor and
 TDVP folders, the three legacy quirks `.claude/rules/cpp-backend.md` lists
