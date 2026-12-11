@@ -536,7 +536,7 @@ v3 sector solves were twice as slow as `"python"` on these heads.
    calibration on M2 and M3 (the drivers `conv2.py`, `keepscan.py`,
    `headscan.py` of the prototype session, in
    `/tmp/claude-3291340/s/977626655777/scratchpad/night/cluster-mps-gpu/`,
-   are in a scratch folder that a reboot clears), the public calls next
+   are copied to `$WRKDIR/calculations/dmrgpy-mpshead/prototype/` on Triton, and the probes of the head agent to `agentB_probes/` there), the public calls next
    to `impurity_poles` and `impurity_didv`, the capability row
    `stm.nrg_cluster_mps`, the README of this folder and the guide.
 5. A second read of `nrgclustermps.py` by a reviewer agent that did not
