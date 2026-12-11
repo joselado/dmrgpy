@@ -380,6 +380,36 @@ this plan runs on the card: eigh and U^T B U in float64 and float32 at
 d = 500, 1000, 2000 and 3000, against one core and 12 threads of the
 same host. The port goes on only for a card that wins the eigh.
 
+**The gate on a V100, 2026-12-11.** Triton job 22223688 on dgx9, a
+Tesla V100-SXM2-16GB with a Xeon E5-2698 v4 at 2.2 GHz, float64:
+
+| d | eigh V100 | eigh 1 core | eigh 5 cores | U^T B U V100 | U^T B U 1 core |
+|---|---|---|---|---|---|
+| 500 | 0.0066 s | 0.037 s | 0.025 s | 0.0004 s | 0.013 s |
+| 1000 | 0.016 s | 0.226 s | 0.113 s | 0.0011 s | 0.098 s |
+| 2000 | 0.060 s | 1.42 s | 0.72 s | 0.0049 s | 0.754 s |
+| 3000 | 0.156 s | 4.63 s | 2.18 s | 0.015 s | 2.53 s |
+
+So the card wins the eigh, 24 times one core and 12 times five cores at
+d = 2000, and the products 75 to 150 times: the gate passes. float32
+gains only 1.5 times on the eigh of this card, so the port stays in
+float64. One twist of the six-orbital cluster on the host of the card:
+62 s at keep 3000, 322 s at keep 6000 on one core (eigh 181, `_carry`
+55, `_site_f` 5 after step 1 of section 13, trim 39, Lehmann and
+backward 39) and 205 s on five cores. With the eigh and the transforms
+on the card we estimate about 100 s for a twist, and about 30 s once the
+trim and the Lehmann sum move too.
+
+The library is not the one this plan assumed. JAX compiles every
+operation once per array shape, also when it runs eagerly: the first
+eigh at a new size cost 0.14 to 0.18 s against 0.006 to 0.016 s for the
+second, the first row slice 0.05 s. A shell has 79 blocks and hundreds
+of slices of new shapes, so the compiles cost more than the work, unless
+every block is padded to a few sizes. PyTorch 2.8.0+cu128 of
+`scicomp-python-env/2025.2` runs on the V100 (sm_70 in its build) with no
+compile: its first call costs what the second does, and its kernels
+match JAX to a few percent.
+
 ## 9. Order of implementation
 
 1. The two host gains of `_carry` and `_site_f`. No interface changes.
