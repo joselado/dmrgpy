@@ -34,7 +34,7 @@ n+1 is added as in nrgthermo (its block Hamiltonian, with the
 Jordan-Wigner sign (-1)^Q of the old state on f_{n+1}); every shell keeps
 all its eigenvalues and eigenvectors, the lowest `keep` states are kept
 (the cut moved up past near degenerate partners), and the rest are
-discarded. An operator on the first sites is carried as O x 1 into the
+discarded; the start shell is cut by `keep0`, by default `keep` as well. An operator on the first sites is carried as O x 1 into the
 next product basis, with no sign. Together, the discarded states of every
 shell and all states of the last one are a complete basis of the Fock
 space of the whole chain (Anders and Schiller, cond-mat/0604517), in
@@ -109,7 +109,7 @@ import warnings
 
 import numpy as np
 
-from . import capabilities, wilsonchain
+from . import capabilities, nrgdevice, wilsonchain
 from .nrgthermo import _NLOC, _S2LOC, _CLOC, _components, _block_hamiltonian
 
 LOG4 = np.log(4.0)
@@ -348,10 +348,16 @@ def _truncate(e, keep, omega):
     return {lab: int(np.sum(v <= ecut)) for lab, v in e.items()}
 
 
-def _carry(blocks, nk, comps, U, shift):
+def _carry(blocks, nk, comps, U, shift, dev=None, Ud=None):
     """An operator on the first sites, O x 1 in the product basis of the
     next shell, between all its eigenstates. blocks are the matrices of
-    the previous shell (all states), of which the kept ones are used."""
+    the previous shell (all states), of which the kept ones are used.
+
+    The product-basis matrix is zero outside a few blocks, so
+    U[lo]^T M U[li] is formed from the row slices of U that meet a block,
+    stacked into one product, never from the dense M. With dev (a
+    nrgdevice.TorchDevice) and Ud (the eigenvectors on it), a product of
+    at least nrgdevice.FLOP_MIN multiply-adds runs on the device."""
     out = {}
     pos = {lab: {(l, a): (o, k) for l, a, o, k in cl}
            for lab, (cl, d) in comps.items()}
@@ -359,23 +365,38 @@ def _carry(blocks, nk, comps, U, shift):
         lo = (li[0] + shift[0], li[1] + shift[1])
         if lo not in comps:
             continue
-        M = np.zeros((comps[lo][1], d))
-        hit = False
+        pieces = []
         for l, a, o, k in cl:
             lp = (l[0] + shift[0], l[1] + shift[1])
             if (lp, a) not in pos[lo] or (lp, l) not in blocks:
                 continue
             o2, k2 = pos[lo][(lp, a)]
-            M[o2:o2+k2, o:o+k] = blocks[(lp, l)][:k2, :k]
-            hit = True
-        if hit:
-            out[(lo, li)] = U[lo].T @ M @ U[li]
+            pieces.append(((lp, l), o2, k2, o, k))
+        if not pieces:
+            continue
+        rows = sum(p[2] for p in pieces)
+        if dev is not None and (rows*U[lo].shape[1]*U[li].shape[1]
+                                >= nrgdevice.FLOP_MIN):
+            out[(lo, li)] = dev.stacked(
+                [Ud[lo][o2:o2+k2] for key, o2, k2, o, k in pieces],
+                [dev.put(blocks[key][:k2, :k]) @ Ud[li][o:o+k]
+                 for key, o2, k2, o, k in pieces])
+            continue
+        left = [U[lo][o2:o2+k2] for key, o2, k2, o, k in pieces]
+        right = [blocks[key][:k2, :k] @ U[li][o:o+k]
+                 for key, o2, k2, o, k in pieces]
+        out[(lo, li)] = (np.concatenate(left, axis=0).T
+                         @ np.concatenate(right, axis=0))
     return out
 
 
-def _site_f(comps, U, nk):
+def _site_f(comps, U, nk, dev=None, Ud=None):
     """<lower|f_{N s}|upper> of the site just added, between kept states,
-    with the Jordan-Wigner sign (-1)^Q of the old state."""
+    with the Jordan-Wigner sign (-1)^Q of the old state. The matrix in the
+    product basis is a sum of signed identity blocks, so it is applied as
+    row slices of the two eigenvector sets, stacked into one product, on
+    the device for a product of at least nrgdevice.FLOP_MIN multiply-adds
+    when dev and Ud (the eigenvectors on it) are given."""
     F = {1: {}, -1: {}}
     for s in (1, -1):
         for lab, k in nk.items():
@@ -384,15 +405,28 @@ def _site_f(comps, U, nk):
                 continue
             cl, d = comps[lab]
             cl2, d2 = comps[lab2]
+            k2 = nk[lab2]
             pos2 = {(l, a): (o, kk) for l, a, o, kk in cl2}
-            M = np.zeros((d2, d))
+            pieces = []
             for (a1, a2), cv in _CLOC[s].items():
                 for l, a, o, kk in cl:
                     if a == a2 and (l, a1) in pos2:
                         o1 = pos2[(l, a1)][0]
                         sign = -1.0 if l[0] % 2 else 1.0
-                        M[o1:o1+kk, o:o+kk] += cv*sign*np.eye(kk)
-            F[s][(lab2, lab)] = U[lab2][:, :nk[lab2]].T @ M @ U[lab][:, :k]
+                        pieces.append((cv*sign, o1, o, kk))
+            rows = sum(p[3] for p in pieces)
+            if dev is not None and rows*k2*k >= nrgdevice.FLOP_MIN:
+                F[s][(lab2, lab)] = dev.stacked(
+                    [c*Ud[lab2][o1:o1+kk, :k2] for c, o1, o, kk in pieces],
+                    [Ud[lab][o:o+kk, :k] for c, o1, o, kk in pieces])
+                continue
+            left = [c*U[lab2][o1:o1+kk, :k2] for c, o1, o, kk in pieces]
+            right = [U[lab][o:o+kk, :k] for c, o1, o, kk in pieces]
+            if left:
+                F[s][(lab2, lab)] = (np.concatenate(left, axis=0).T
+                                     @ np.concatenate(right, axis=0))
+            else:
+                F[s][(lab2, lab)] = np.zeros((k2, k))
     return F
 
 
@@ -411,11 +445,43 @@ def _levels(sh, nlev):
     return e[:nlev]/sh.omega
 
 
+def _check_keep(keep, name="keep"):
+    if keep is not None and (isinstance(keep, bool) or not
+                             isinstance(keep, (int, np.integer)) or keep < 1):
+        raise ValueError("%s must be None (keep all) or a positive integer,"
+                         " got %r" % (name, keep))
+
+
+KEEP0_SAME = "keep" # keep0 default: the start shell is cut by keep too
+
+
+def _start_keep(keep, keep0):
+    """The number of states kept on the start shell: keep for
+    keep0 = KEEP0_SAME, otherwise keep0 (None keeps all)."""
+    if isinstance(keep0, str):
+        if keep0 != KEEP0_SAME:
+            raise ValueError("keep0 must be %r (cut the start shell by keep), "
+                             "None (keep all of it) or a positive integer, "
+                             "got %r" % (KEEP0_SAME, keep0))
+        return keep
+    _check_keep(keep0, "keep0")
+    return keep0
+
+
 def iterate(start, eps, t, keep=400, flip=False, stop_tol=None, stop_nlev=16,
-            stop_extra=4, stop_omega=None):
+            stop_extra=4, stop_omega=None, keep0=KEEP0_SAME, _lean=None,
+            device=None):
     """The forward pass: from the StartShell start, add one site per
     (eps[k], t[k]), t[k] the hopping from the last site of the previous
     shell to the new one. Returns the list of _Shell, start first.
+
+    keep states are kept on every shell after the start shell, and keep0
+    on the start shell: by default (KEEP0_SAME) keep as well, None keeps
+    all of it, an integer that many. A state of the start shell that is
+    not kept stays in the complete basis with its bare energy and is never
+    coupled to the chain, so the start shell of a large impurity (a
+    cluster with thousands of states) is better kept whole, keep0=None,
+    at the cost of a shell 1 with 4 times its states.
 
     The stop rule (both off by default, so that every site is added):
     with stop_tol, the lowest stop_nlev levels of shell N in units of its
@@ -424,21 +490,31 @@ def iterate(start, eps, t, keep=400, flip=False, stop_tol=None, stop_nlev=16,
     point, which has period two in N), stop_extra more shells are added
     and the pass stops. With stop_omega, it stops at the first shell with
     omega_N <= stop_omega. The last shell records why it stopped in
-    stop ("fixed point", "omega", or "chain" when eps ran out)."""
+    stop ("fixed point", "omega", or "chain" when eps ran out).
+
+    _lean (a _Lean, spectral_poles' default) trims every shell but the
+    last once it is built, to what the backward pass and the Lehmann sum
+    read (_Lean.trim); without it every shell keeps all its eigenvectors
+    and operator blocks.
+
+    device runs the eigh of the blocks and the products of _carry and
+    _site_f on a device (nrgdevice: None the host, "torch" a CUDA card,
+    "torch:cpu" the same route on the CPU, for tests)."""
     if len(eps) != len(t):
         raise ValueError("iterate needs one hopping per added site")
-    if keep is not None and (isinstance(keep, bool) or not
-                             isinstance(keep, (int, np.integer)) or keep < 1):
-        raise ValueError("keep must be None (keep all) or a positive integer,"
-                         " got %r" % (keep,))
+    _check_keep(keep)
+    k0 = _start_keep(keep, keep0)
+    dev = nrgdevice.get_device(device)
     e0 = min(v[0] for v in start.E.values() if len(v))
     erel = {lab: np.asarray(v) - e0 for lab, v in start.E.items()}
-    sh = _Shell(e=erel, e0=e0, de=0.0, nk=_truncate(erel, keep, start.omega),
+    sh = _Shell(e=erel, e0=e0, de=0.0, nk=_truncate(erel, k0, start.omega),
                 U=None, comps=None, ops=start.ops, omega=start.omega)
+    if _lean is not None and len(eps):
+        sh = _lean.trim(sh, 0)
     shells = [sh]
     F = start.F
     conv, countdown, why = [], None, "chain"
-    for ek, tk in zip(eps, t):
+    for j, (ek, tk) in enumerate(zip(eps, t)):
         nk = sh.nk
         kE = {lab: sh.e[lab][:k] for lab, k in nk.items() if k > 0}
         kF = {s: {key: M[:nk[key[0]], :nk[key[1]]]
@@ -447,10 +523,17 @@ def iterate(start, eps, t, keep=400, flip=False, stop_tol=None, stop_nlev=16,
               for s in (1, -1)}
         comps = _components(kE)
         old = {"E": kE, "F": kF}
-        eig = {}
-        for new, (cl, d) in comps.items():
-            H = _block_hamiltonian(old, cl, d, ek, "hop", tk)
-            eig[new] = np.linalg.eigh(H)
+        eig, Ud = {}, None
+        if dev is None:
+            for new, (cl, d) in comps.items():
+                H = _block_hamiltonian(old, cl, d, ek, "hop", tk)
+                eig[new] = np.linalg.eigh(H)
+        else:
+            Ud = {}
+            for new, (cl, d) in comps.items():
+                H = _block_hamiltonian(old, cl, d, ek, "hop", tk)
+                e, V, Ud[new] = dev.eigh(H)
+                eig[new] = (e, V)
         if flip:
             _flip_average(eig)
         e0 = min(e[0] for e, _ in eig.values())
@@ -462,27 +545,35 @@ def iterate(start, eps, t, keep=400, flip=False, stop_tol=None, stop_nlev=16,
         for name, blocks in sh.ops.items():
             kept = {key: M for key, M in blocks.items()
                     if nk.get(key[0], 0) > 0 and nk.get(key[1], 0) > 0}
-            ops[name] = _carry(kept, nk, comps, U, start.shift[name])
-        F = _site_f(comps, U, nk_new)
+            ops[name] = _carry(kept, nk, comps, U, start.shift[name],
+                               dev=dev, Ud=Ud)
+        if _lean is not None:
+            sh.ops = None # its kept-kept blocks, read by _carry just above
+        F = _site_f(comps, U, nk_new, dev=dev, Ud=Ud)
         sh = _Shell(e=erel, e0=sh.e0 + e0, de=e0, nk=nk_new, U=U, comps=comps,
                     ops=ops, omega=omega)
         shells.append(sh)
+        done = False
         if stop_omega is not None and omega <= stop_omega:
-            why = "omega"
+            why, done = "omega", True
+        else:
+            if stop_tol is not None and countdown is None and len(shells) >= 3:
+                a = _levels(shells[-1], stop_nlev)
+                b = _levels(shells[-3], stop_nlev)
+                m = min(len(a), len(b))
+                conv.append(m > 0 and float(np.max(np.abs(a[:m] - b[:m])))
+                            < stop_tol)
+                if len(conv) >= 2 and conv[-1] and conv[-2]:
+                    countdown = int(stop_extra)
+            if countdown is not None:
+                if countdown <= 0:
+                    why, done = "fixed point", True
+                else:
+                    countdown -= 1
+        if _lean is not None and not done and j < len(eps) - 1:
+            sh = shells[-1] = _lean.trim(sh, len(shells) - 1, Ud=Ud)
+        if done:
             break
-        if stop_tol is not None and countdown is None and len(shells) >= 3:
-            a = _levels(shells[-1], stop_nlev)
-            b = _levels(shells[-3], stop_nlev)
-            m = min(len(a), len(b))
-            conv.append(m > 0 and float(np.max(np.abs(a[:m] - b[:m])))
-                        < stop_tol)
-            if len(conv) >= 2 and conv[-1] and conv[-2]:
-                countdown = int(stop_extra)
-        if countdown is not None:
-            if countdown <= 0:
-                why = "fixed point"
-                break
-            countdown -= 1
     shells[-1].stop = why
     return shells
 
@@ -492,13 +583,13 @@ def _logsumexp(x):
     return m + np.log(np.sum(np.exp(x - m)))
 
 
-def density_matrices(shells, T=0.0, deg_tol=DEG_TOL):
-    """The reduced density matrix R^n of the full density matrix on every
-    shell, {lab: matrix} over all states of the shell (kept first), and
-    the weight of the discarded states of each shell, sum_s R^n_ss over
-    D_n (its total over the shells is 1)."""
+def _discarded_weights(shells, T, deg_tol):
+    """RD[n] = {lab: the diagonal of R^n on the discarded states of shell
+    n} (all states of the last shell), and the log of the shift of shell
+    n, logC[n] = (N-n) ln 4 - rel[n]/T - ln Z at T > 0 (None at T = 0),
+    so that RD[n] = exp(logC[n] - E/T) on the discarded energies E."""
     N = len(shells) - 1
-    RD = []
+    RD, logC = [], None
     if T > 0.0:
         # the ground energy of shell n relative to that of the last shell,
         # a sum of the small increments of the later shells, so that it
@@ -516,6 +607,7 @@ def density_matrices(shells, T=0.0, deg_tol=DEG_TOL):
             logs += [v for v in d.values() if len(v)]
         logZ = _logsumexp(np.concatenate(logs))
         RD = [{lab: np.exp(v - logZ) for lab, v in d.items()} for d in RD]
+        logC = [(N - n)*LOG4 - rel[n]/T - logZ for n in range(N + 1)]
     else:
         last = shells[N]
         tol = deg_tol*last.omega
@@ -526,6 +618,17 @@ def density_matrices(shells, T=0.0, deg_tol=DEG_TOL):
                            for lab, e in sh.e.items()})
             else:
                 RD.append({lab: (e <= tol)/float(g) for lab, e in sh.e.items()})
+    return RD, logC
+
+
+def density_matrices(shells, T=0.0, deg_tol=DEG_TOL):
+    """The reduced density matrix R^n of the full density matrix on every
+    shell, {lab: matrix} over all states of the shell (kept first), and
+    the weight of the discarded states of each shell, sum_s R^n_ss over
+    D_n (its total over the shells is 1). shells as iterate gives them
+    without _lean (every eigenvector stored)."""
+    N = len(shells) - 1
+    RD = _discarded_weights(shells, T, deg_tol)[0]
     R = [None]*(N + 1)
     R[N] = {lab: np.diag(v) for lab, v in RD[N].items()}
     for n in range(N - 1, -1, -1):
@@ -552,14 +655,18 @@ class _Collector(object):
     w_min into one bin at w = 0."""
 
     def __init__(self, bins_per_decade, w_min, w_max):
+        """w_max None: the bins grow as poles come (the forward pass of
+        spectral_poles, before the largest energy is known); absorb then
+        adds them to a collector with the same w_min and bins_per_decade."""
         self.raw = bins_per_decade is None
         self.w, self.W = [], []
         if not self.raw:
             self.lw0 = np.log10(w_min)
             self.nper = float(bins_per_decade)
-            self.nb = int(np.ceil((np.log10(w_max) - self.lw0)*self.nper)) + 1
-            self.pos = np.zeros(self.nb)
-            self.neg = np.zeros(self.nb)
+            self.nb = (None if w_max is None else
+                       int(np.ceil((np.log10(w_max) - self.lw0)*self.nper)) + 1)
+            self.pos = np.zeros(self.nb or 0)
+            self.neg = np.zeros(self.nb or 0)
             self.zero = 0.0
             self.w_min = w_min
 
@@ -575,10 +682,30 @@ class _Collector(object):
         self.zero += float(np.sum(W[z]))
         w, W, a = w[~z], W[~z], a[~z]
         i = np.clip(((np.log10(a) - self.lw0)*self.nper).astype(int), 0,
-                    self.nb - 1)
+                    None if self.nb is None else self.nb - 1)
         p = w > 0
-        self.pos += np.bincount(i[p], weights=W[p], minlength=self.nb)
-        self.neg += np.bincount(i[~p], weights=W[~p], minlength=self.nb)
+        if self.nb is not None:
+            self.pos += np.bincount(i[p], weights=W[p], minlength=self.nb)
+            self.neg += np.bincount(i[~p], weights=W[~p], minlength=self.nb)
+            return
+        for side, sel in (("pos", p), ("neg", ~p)):
+            b = np.bincount(i[sel], weights=W[sel])
+            acc = getattr(self, side)
+            if len(b) > len(acc):
+                acc = np.concatenate([acc, np.zeros(len(b) - len(acc))])
+            acc[:len(b)] += b
+            setattr(self, side, acc)
+
+    def absorb(self, other, scale):
+        """Add scale times the bins of other (a growing collector on the
+        same mesh); bins past the top go to the top one, as add clips."""
+        for side in ("pos", "neg"):
+            mine, b = getattr(self, side), scale*getattr(other, side)
+            m = min(len(b), self.nb)
+            mine[:m] += b[:m]
+            if len(b) > self.nb:
+                mine[-1] += np.sum(b[self.nb:])
+        self.zero += scale*other.zero
 
     def poles(self):
         if self.raw:
@@ -590,6 +717,476 @@ class _Collector(object):
         wt = np.concatenate([self.neg[::-1], [self.zero], self.pos])
         sel = wt != 0.0
         return om[sel], wt[sel]
+
+
+class _DeviceCollector(object):
+    """A binned _Collector whose bins are on a device (nrgdevice): add
+    takes device arrays, absorb another _DeviceCollector, and poles
+    returns host arrays, those of _Collector. The bins are summed in
+    another order than on the host (index_add), so they agree to the
+    rounding of the sums."""
+
+    def __init__(self, dev, bins_per_decade, w_min, w_max):
+        th = dev.torch
+        self.dev, self.raw = dev, False
+        self.lw0 = np.log10(w_min)
+        self.nper = float(bins_per_decade)
+        self.nb = (None if w_max is None else
+                   int(np.ceil((np.log10(w_max) - self.lw0)*self.nper)) + 1)
+        self.pos = th.zeros(self.nb or 0, dtype=th.float64, device=dev.dev)
+        self.neg = th.zeros(self.nb or 0, dtype=th.float64, device=dev.dev)
+        self.zero = th.zeros((), dtype=th.float64, device=dev.dev)
+        self.w_min = w_min
+
+    def add(self, w, W):
+        th = self.dev.torch
+        w, W = w.reshape(-1), W.reshape(-1)
+        sel = W != 0.0
+        w, W = w[sel], W[sel]
+        a = th.abs(w)
+        z = a < self.w_min
+        self.zero = self.zero + th.sum(W[z])
+        w, W, a = w[~z], W[~z], a[~z]
+        i = ((th.log10(a) - self.lw0)*self.nper).to(th.int64).clamp(min=0)
+        if self.nb is not None:
+            i = i.clamp(max=self.nb - 1)
+        p = w > 0
+        for side, sel in (("pos", p), ("neg", ~p)):
+            ii, WW = i[sel], W[sel]
+            if ii.numel() == 0:
+                continue
+            acc = getattr(self, side)
+            if self.nb is None:
+                need = int(th.max(ii)) + 1
+                if need > acc.numel():
+                    acc = th.cat([acc, th.zeros(need - acc.numel(),
+                                                dtype=acc.dtype,
+                                                device=acc.device)])
+            setattr(self, side, acc.index_add(0, ii, WW))
+
+    def absorb(self, other, scale):
+        for side in ("pos", "neg"):
+            mine, b = getattr(self, side), scale*getattr(other, side)
+            m = min(b.numel(), self.nb)
+            mine[:m] += b[:m]
+            if b.numel() > self.nb:
+                mine[-1] += self.dev.torch.sum(b[self.nb:])
+        self.zero = self.zero + scale*other.zero
+
+    def poles(self):
+        c = _Collector(self.nper, 10.0**self.lw0, None)
+        c.nb = self.nb
+        c.pos, c.neg = self.dev.get(self.pos), self.dev.get(self.neg)
+        c.zero = float(self.zero)
+        return c.poles()
+
+
+def _collector(dev, bins_per_decade, w_min, w_max):
+    """A _Collector, on the device when there is one and the poles are
+    binned."""
+    if dev is None or bins_per_decade is None:
+        return _Collector(bins_per_decade, w_min, w_max)
+    return _DeviceCollector(dev, bins_per_decade, w_min, w_max)
+
+
+class _Ref(object):
+    """An array of a shell spilled to disk: its offset and shape."""
+
+    def __init__(self, off, shape):
+        self.off, self.shape = off, shape
+
+
+def _walk(obj, leaf):
+    """obj with every array (or _Ref) replaced by leaf(it)."""
+    if isinstance(obj, (np.ndarray, _Ref)):
+        return leaf(obj)
+    if isinstance(obj, dict):
+        return {k: _walk(v, leaf) for k, v in obj.items()}
+    if isinstance(obj, tuple):
+        return tuple(_walk(v, leaf) for v in obj)
+    return obj
+
+
+class _Spilled(object):
+    """Arrays of one shell in one file, read back through a memory map,
+    so that only the shell in use is in memory. The file has no name
+    (tempfile.TemporaryFile), so the system removes it when it is closed
+    or the process ends, also when the process is killed."""
+
+    def __init__(self, directory, obj):
+        import tempfile
+        arrays, size = [], [0]
+
+        def ref(a):
+            if a.dtype != np.float64:
+                raise TypeError("a spilled shell holds real arrays, got %s"
+                                % a.dtype)
+            arrays.append(a)
+            size[0] += a.size
+            return _Ref(size[0] - a.size, a.shape)
+        self.template = _walk(obj, ref)
+        self.size = max(1, size[0])
+        self.file = tempfile.TemporaryFile(prefix="nrgspectral-",
+                                           dir=directory)
+        for a in arrays:
+            np.ascontiguousarray(a).tofile(self.file)
+        if not size[0]:
+            np.zeros(1).tofile(self.file)
+        self.file.flush()
+
+    def load(self):
+        flat = np.memmap(self.file, dtype=float, mode="r",
+                         shape=(self.size,))
+        return _walk(self.template, lambda r: flat[r.off:r.off + int(
+            np.prod(r.shape, dtype=int))].reshape(r.shape))
+
+    def close(self):
+        self.file.close()
+
+
+def _nbytes(obj):
+    if isinstance(obj, np.ndarray):
+        return obj.nbytes
+    if isinstance(obj, dict):
+        return sum(_nbytes(v) for v in obj.values())
+    if isinstance(obj, (tuple, list)):
+        return sum(_nbytes(v) for v in obj)
+    return 0
+
+
+class _Lean(object):
+    """The storage of spectral_poles (store="lean" or "disk"). A shell
+    that is not the last keeps, once trimmed (trim):
+
+    - UK: the kept columns of its eigenvectors, the only ones the
+      backward pass needs at T = 0;
+    - Z (T > 0): {l: sum over the components (l, a) of
+      U_D[o:o+k] diag(x) U_D[o:o+k]^T}, the part of the backward step
+      that its discarded states give, with x = exp(-(E - emin)/T), emin
+      the lowest discarded energy; the step scales it by
+      exp(logC - emin/T) (_discarded_weights);
+    - ops: per operator block, the kept-discarded and discarded-kept
+      blocks, the ones whose weights need R^n of the backward pass. The
+      kept-kept block carries no pole off the last shell, and is kept
+      only until the next shell has been built from it. The
+      discarded-discarded block has the weight M^2 (x_a + x_b) times the
+      same scale: zero at T = 0, so it is dropped, and at T > 0 binned
+      here, unscaled, per shell and operator (bins, when the mesh is
+      known before the pass), or kept (raw poles, or a mesh that waits
+      for the stop rule of the fixed point).
+
+    With spill (a directory, or "" for the temporary directory of the
+    system) the trimmed arrays go to one file per shell
+    and are read back through a memory map.
+
+    With dev (nrgdevice) the products of Z run on the device from the
+    eigenvectors there (trim's Ud), and the discarded pairs are binned
+    there; what is stored stays on the host."""
+
+    def __init__(self, T, mesh=None, spill=None, dev=None):
+        self.T, self.mesh, self.spill = float(T), mesh, spill
+        self.dev = dev
+        self.bins = {} # (n, name) -> _Collector of the discarded pairs
+        self.bytes = 0 # what the trimmed shells hold
+        self.files = [] # the _Spilled shells, closed by spectral_poles
+
+    def trim(self, sh, n, Ud=None):
+        T, nk, e = self.T, sh.nk, sh.e
+        dev = self.dev
+        x, emin = None, None
+        if T > 0.0:
+            ed = [v[nk[lab]:] for lab, v in e.items() if len(v) > nk[lab]]
+            if ed:
+                emin = min(float(np.min(v)) for v in ed)
+                x = {lab: np.exp(-(v[nk[lab]:] - emin)/T)
+                     for lab, v in e.items()}
+        UK, Z = None, None
+        if sh.U is not None:
+            UK = {lab: np.array(U[:, :nk[lab]]) for lab, U in sh.U.items()}
+            if x is not None and dev is not None and Ud is not None:
+                Z = {}
+                for lab, (cl, d) in sh.comps.items():
+                    UD = Ud[lab][:, nk[lab]:]
+                    if UD.shape[1] == 0:
+                        continue
+                    A = UD*dev.put(x[lab])[None, :]
+                    for l, a, o, k in cl:
+                        if k == 0:
+                            continue
+                        blk = A[o:o+k] @ UD[o:o+k].T
+                        Z[l] = Z[l] + blk if l in Z else blk
+                Z = {l: dev.get(v) for l, v in Z.items()}
+            elif x is not None:
+                Z = {}
+                for lab, (cl, d) in sh.comps.items():
+                    UD = sh.U[lab][:, nk[lab]:]
+                    if UD.shape[1] == 0:
+                        continue
+                    A = UD*x[lab][None, :]
+                    for l, a, o, k in cl:
+                        if k == 0:
+                            continue
+                        blk = A[o:o+k] @ UD[o:o+k].T
+                        Z[l] = Z[l] + blk if l in Z else blk
+        kk, lean = {}, {}
+        for name, blocks in sh.ops.items():
+            kk[name], lean[name] = {}, {}
+            for (lo, li), M in blocks.items():
+                ko, ki = nk[lo], nk[li]
+                if ko and ki:
+                    kk[name][(lo, li)] = np.array(M[:ko, :ki])
+                DD = None
+                if x is not None and M.shape[0] > ko and M.shape[1] > ki:
+                    D = M[ko:, ki:]
+                    if self.mesh is None:
+                        DD = np.array(D)
+                    elif dev is not None:
+                        Dd = dev.put(D)
+                        W = Dd*(Dd*dev.put(x[li])[None, :]
+                                + dev.put(x[lo])[:, None]*Dd)
+                        w = (dev.put(e[lo][ko:])[:, None]
+                             - dev.put(e[li][ki:])[None, :])
+                        col = self.bins.get((n, name))
+                        if col is None:
+                            col = self.bins[(n, name)] = _DeviceCollector(
+                                dev, self.mesh[0], self.mesh[1], None)
+                        col.add(w, W)
+                    else:
+                        W = D*(D*x[li][None, :] + x[lo][:, None]*D)
+                        w = e[lo][ko:, None] - e[li][None, ki:]
+                        col = self.bins.get((n, name))
+                        if col is None:
+                            col = self.bins[(n, name)] = _Collector(
+                                self.mesh[0], self.mesh[1], None)
+                        col.add(w.ravel(), W.ravel())
+                lean[name][(lo, li)] = (np.array(M[:ko, ki:]),
+                                        np.array(M[ko:, :ki]), DD)
+        store = dict(UK=UK, Z=Z, ops=lean)
+        self.bytes += _nbytes(store)
+        if self.spill is not None:
+            store = _Spilled(self.spill or None, store)
+            self.files.append(store)
+        return _Shell(e=e, e0=sh.e0, de=sh.de, nk=nk, comps=sh.comps,
+                      omega=sh.omega, ops=kk, U=None, emin=emin, store=store)
+
+
+def _stored(sh):
+    """The trimmed arrays of a shell (read back from disk if spilled)."""
+    s = sh.store
+    return s.load() if isinstance(s, _Spilled) else s
+
+
+def _last_omega(omega0, t, stop_omega):
+    """The scale of the last shell of iterate without stop_tol."""
+    om = omega0
+    for tk in t:
+        om = abs(tk) if tk != 0.0 else om
+        if stop_omega is not None and om <= stop_omega:
+            break
+    return om
+
+
+def _lean_density(shells, T, deg_tol, dev=None):
+    """The backward pass on trimmed shells: RK[n] = {lab: R^n on the kept
+    states} (n < N), RD as _discarded_weights, and R[N] = {lab: R^N}.
+    Each shell's UK and Z are read once and dropped. With dev the RK are
+    computed and kept on the device (_lean_density_device)."""
+    N = len(shells) - 1
+    RD, logC = _discarded_weights(shells, T, deg_tol)
+    RN = {lab: np.diag(v) for lab, v in RD[N].items()}
+    if dev is not None:
+        RK = _lean_density_device(shells, T, RD, logC, dev)
+        return RK, RD, RN, logC
+    RK = [None]*(N + 1)
+    for n in range(N - 1, -1, -1):
+        sh, nxt = shells[n], shells[n + 1]
+        acc = {lab: np.zeros((k, k)) for lab, k in sh.nk.items()}
+        if n + 1 == N:
+            for lab, (cl, d) in nxt.comps.items():
+                Y = nxt.U[lab] @ RN[lab] @ nxt.U[lab].T
+                for l, a, o, k in cl:
+                    acc[l] += Y[o:o+k, o:o+k]
+        else:
+            st = _stored(nxt)
+            for lab, (cl, d) in nxt.comps.items():
+                U = st["UK"][lab]
+                if U.shape[1] == 0:
+                    continue
+                A = U @ RK[n + 1][lab]
+                for l, a, o, k in cl:
+                    if k:
+                        acc[l] += A[o:o+k] @ U[o:o+k].T
+            if st["Z"]:
+                c = np.exp(logC[n + 1] - nxt.emin/T)
+                for l, Zl in st["Z"].items():
+                    acc[l] += c*Zl
+            del st
+            if not isinstance(nxt.store, _Spilled):
+                nxt.store["UK"] = nxt.store["Z"] = None
+        RK[n] = {lab: 0.5*(M + M.T) for lab, M in acc.items()}
+    return RK, RD, RN, logC
+
+
+def _lean_density_device(shells, T, RD, logC, dev):
+    """RK of _lean_density on the device: the same steps, with the kept
+    eigenvectors and Z of each shell sent once, and R^n kept there."""
+    th = dev.torch
+    N = len(shells) - 1
+    RK = [None]*(N + 1)
+    for n in range(N - 1, -1, -1):
+        sh, nxt = shells[n], shells[n + 1]
+        acc = {lab: th.zeros((k, k), dtype=th.float64, device=dev.dev)
+               for lab, k in sh.nk.items()}
+        if n + 1 == N:
+            for lab, (cl, d) in nxt.comps.items():
+                U = dev.put(nxt.U[lab])
+                Y = (U*dev.put(RD[N][lab])[None, :]) @ U.T
+                for l, a, o, k in cl:
+                    acc[l] += Y[o:o+k, o:o+k]
+        else:
+            st = _stored(nxt)
+            for lab, (cl, d) in nxt.comps.items():
+                if st["UK"][lab].shape[1] == 0:
+                    continue
+                U = dev.put(st["UK"][lab])
+                A = U @ RK[n + 1][lab]
+                for l, a, o, k in cl:
+                    if k:
+                        acc[l] += A[o:o+k] @ U[o:o+k].T
+            if st["Z"]:
+                c = float(np.exp(logC[n + 1] - nxt.emin/T))
+                for l, Zl in st["Z"].items():
+                    acc[l] += c*dev.put(Zl)
+            del st
+            if not isinstance(nxt.store, _Spilled):
+                nxt.store["UK"] = nxt.store["Z"] = None
+        RK[n] = {lab: 0.5*(M + M.T) for lab, M in acc.items()}
+    return RK
+
+
+def _lean_poles(shells, start, lean, T, deg_tol, bins_per_decade, w_min,
+                w_max, dev=None):
+    """The Lehmann sum of spectral_poles on trimmed shells, shell by
+    shell in the order of the full route. Returns (by_op, allc, R0, RD).
+    With dev and binned poles the backward pass, the weights and the bins
+    are on the device (_lean_poles_device)."""
+    if dev is not None and bins_per_decade is not None:
+        return _lean_poles_device(shells, start, lean, T, deg_tol,
+                                  bins_per_decade, w_min, w_max, dev)
+    N = len(shells) - 1
+    RK, RD, RN, logC = _lean_density(shells, T, deg_tol)
+    by_op = {}
+    allc = _Collector(bins_per_decade, w_min, w_max)
+    for name in start.ops:
+        col = _Collector(bins_per_decade, w_min, w_max)
+        for n, sh in enumerate(shells):
+            if n == N:
+                for (lo, li), M in sh.ops[name].items():
+                    W = M*(M @ RN[li] + RN[lo] @ M)
+                    w = sh.e[lo][:, None] - sh.e[li][None, :]
+                    col.add(w.ravel(), W.ravel())
+                    allc.add(w.ravel(), W.ravel())
+                continue
+            st = _stored(sh)
+            for (lo, li), (KD, DK, DD) in st["ops"][name].items():
+                ko, ki = sh.nk[lo], sh.nk[li]
+                elo, eli = sh.e[lo], sh.e[li]
+                rlo, rli = RD[n][lo], RD[n][li]
+                W1 = KD*(KD*rli[None, :] + RK[n][lo] @ KD)
+                w1 = elo[:ko, None] - eli[None, ki:]
+                W2 = DK*(DK @ RK[n][li] + rlo[:, None]*DK)
+                w2 = elo[ko:, None] - eli[None, :ki]
+                if DD is not None: # the rows of the full block, in order
+                    W2 = np.hstack([W2, DD*(DD*rli[None, :]
+                                            + rlo[:, None]*DD)])
+                    w2 = elo[ko:, None] - eli[None, :]
+                W = np.concatenate([W1.ravel(), W2.ravel()])
+                w = np.concatenate([w1.ravel(), w2.ravel()])
+                col.add(w, W)
+                allc.add(w, W)
+            del st
+            dd = lean.bins.get((n, name))
+            if dd is not None:
+                c = np.exp(logC[n] - sh.emin/T)
+                col.absorb(dd, c)
+                allc.absorb(dd, c)
+        by_op[name] = col
+    if N == 0:
+        R0 = RN
+    else:
+        R0 = {}
+        for lab, e in shells[0].e.items():
+            k = shells[0].nk[lab]
+            M = np.zeros((len(e), len(e)))
+            M[:k, :k] = RK[0][lab]
+            M[k:, k:] = np.diag(RD[0][lab])
+            R0[lab] = M
+    return by_op, allc, R0, RD
+
+
+def _lean_poles_device(shells, start, lean, T, deg_tol, bins_per_decade,
+                       w_min, w_max, dev):
+    """_lean_poles on the device: the same weights, from blocks sent once
+    per shell and operator, binned there."""
+    N = len(shells) - 1
+    RK, RD, RN, logC = _lean_density(shells, T, deg_tol, dev=dev)
+    put = dev.put
+    by_op = {}
+    allc = _DeviceCollector(dev, bins_per_decade, w_min, w_max)
+    for name in start.ops:
+        col = _DeviceCollector(dev, bins_per_decade, w_min, w_max)
+        for n, sh in enumerate(shells):
+            e = {lab: put(v) for lab, v in sh.e.items()}
+            r = {lab: put(v) for lab, v in RD[n].items()}
+            if n == N:
+                for (lo, li), M in sh.ops[name].items():
+                    Md = put(M)
+                    W = Md*(Md*r[li][None, :] + r[lo][:, None]*Md)
+                    w = e[lo][:, None] - e[li][None, :]
+                    col.add(w, W)
+                    allc.add(w, W)
+                continue
+            st = _stored(sh)
+            for (lo, li), (KD, DK, DD) in st["ops"][name].items():
+                ko, ki = sh.nk[lo], sh.nk[li]
+                elo, eli = e[lo], e[li]
+                rlo, rli = r[lo], r[li]
+                if KD.size:
+                    KDd = put(KD)
+                    W1 = KDd*(KDd*rli[None, :] + RK[n][lo] @ KDd)
+                    w1 = elo[:ko, None] - eli[None, ki:]
+                    col.add(w1, W1)
+                    allc.add(w1, W1)
+                if DK.size:
+                    DKd = put(DK)
+                    W2 = DKd*(DKd @ RK[n][li] + rlo[:, None]*DKd)
+                    w2 = elo[ko:, None] - eli[None, :ki]
+                    col.add(w2, W2)
+                    allc.add(w2, W2)
+                if DD is not None and DD.size:
+                    DDd = put(DD)
+                    W3 = DDd*(DDd*rli[None, :] + rlo[:, None]*DDd)
+                    w3 = elo[ko:, None] - eli[None, ki:]
+                    col.add(w3, W3)
+                    allc.add(w3, W3)
+            del st
+            dd = lean.bins.get((n, name))
+            if dd is not None:
+                c = float(np.exp(logC[n] - sh.emin/T))
+                col.absorb(dd, c)
+                allc.absorb(dd, c)
+        by_op[name] = col
+    if N == 0:
+        R0 = RN
+    else:
+        R0 = {}
+        for lab, e in shells[0].e.items():
+            k = shells[0].nk[lab]
+            M = np.zeros((len(e), len(e)))
+            M[:k, :k] = dev.get(RK[0][lab])
+            M[k:, k:] = np.diag(RD[0][lab])
+            R0[lab] = M
+    return by_op, allc, R0, RD
 
 
 class NRGSpectrum(object):
@@ -609,12 +1206,14 @@ class NRGSpectrum(object):
 def spectral_poles(start, eps, t, keep=400, T=0.0, flip=None,
                    bins_per_decade=200, w_min=None, deg_tol=DEG_TOL,
                    shells=None, stop_tol=None, stop_nlev=16, stop_extra=4,
-                   stop_omega=None):
+                   stop_omega=None, keep0=KEEP0_SAME, store="lean",
+                   spill_dir=None, device=None):
     """Poles of A(w) of every operator of start (a StartShell) on the
     chain that continues it with the onsite energies eps and hoppings t
     (t[k] links the last site of the previous shell to the site of
     eps[k]), by the complete-basis NRG of the module docstring, keeping
-    keep states per shell (None keeps all), at temperature T (0 is the
+    keep states per shell (None keeps all; keep0 on the start shell, as
+    in iterate), at temperature T (0 is the
     ground manifold of the last shell). flip (default: when the start
     shell is symmetric under the flip of all spins, which holds at B = 0)
     sets the spectra of (Q, 2Sz) and (Q, -2Sz) to their mean on every
@@ -624,23 +1223,100 @@ def spectral_poles(start, eps, t, keep=400, T=0.0, flip=None,
     one bin at w = 0. shells, the output of iterate, skips the forward
     pass. stop_tol, stop_nlev, stop_extra and stop_omega are the stop rule
     of iterate (off by default: every site of eps is added). Returns an
-    NRGSpectrum; its stop says why the forward pass ended."""
+    NRGSpectrum; its stop says why the forward pass ended.
+
+    store sets what the forward pass keeps for the backward pass (README
+    section 6a of docs/new_methods/impurity_cluster_nrg): "lean" (the
+    default) keeps of each shell but the last only what the backward
+    pass and the Lehmann sum read (_Lean), "disk" the same in one file
+    per shell under spill_dir (default the temporary directory of the
+    system), removed at the end, and "full" every eigenvector and
+    operator block, with R^n dense on every shell, which is the reference
+    route and the one taken for shells given by the caller. The three
+    give the same poles to roundoff. The files of "disk" have no name and
+    go when the call ends; spill_dir has to be on a disk, since a file on
+    a tmpfs (/tmp on many clusters) is memory. stored_bytes on the result
+    is what
+    the shells held at the end of the forward pass (and R for "full").
+
+    device runs the forward pass on a device (iterate, nrgdevice): None
+    the host, "torch" a CUDA card through PyTorch (the host, with a
+    warning, when there is none), "torch:cpu" the same route on the CPU.
+    The poles agree with the host to the rounding of the two eigensolvers;
+    shells given by the caller are not recomputed."""
     eps, t = np.asarray(eps, dtype=float), np.asarray(t, dtype=float)
     if T < 0.0:
         raise ValueError("T must be >= 0, got %r" % (T,))
+    device = nrgdevice.get_device(device) # once, so that it warns once
+    if store not in ("lean", "disk", "full"):
+        raise ValueError("store must be \"lean\", \"disk\" or \"full\", got "
+                         "%r" % (store,))
     if flip is None:
         flip = _flip_symmetric(start)
-    if shells is None:
+    if shells is not None:
+        if store == "disk":
+            warnings.warn("spectral_poles: shells given by the caller hold "
+                          "every block, so store=\"disk\" is not used",
+                          RuntimeWarning, stacklevel=2)
+        store = "full"
+    if store == "full":
+        if shells is None:
+            shells = iterate(start, eps, t, keep=keep, flip=flip,
+                             stop_tol=stop_tol, stop_nlev=stop_nlev,
+                             stop_extra=stop_extra, stop_omega=stop_omega,
+                             keep0=keep0, device=device)
+        return _poles_full(start, shells, T, deg_tol, bins_per_decade, w_min,
+                           keep, keep0, flip)
+    spill = (spill_dir or "") if store == "disk" else None
+    lean = None
+    try:
+        # the discarded pairs are binned in the forward pass at T > 0 when
+        # the mesh is known before it, which the stop rule of the fixed
+        # point is not
+        mesh = None
+        if T > 0.0 and bins_per_decade is not None and (
+                w_min is not None or stop_tol is None):
+            wm = w_min
+            if wm is None:
+                wm = 1e-4*min(_last_omega(start.omega, t, stop_omega), T)
+            mesh = (bins_per_decade, wm)
+        lean = _Lean(T, mesh=mesh, spill=spill, dev=device)
         shells = iterate(start, eps, t, keep=keep, flip=flip,
                          stop_tol=stop_tol, stop_nlev=stop_nlev,
-                         stop_extra=stop_extra, stop_omega=stop_omega)
+                         stop_extra=stop_extra, stop_omega=stop_omega,
+                         keep0=keep0, _lean=lean, device=device)
+        last = shells[-1]
+        stored = lean.bytes + _nbytes(last.U) + _nbytes(last.ops)
+        spread = max(float(max(np.max(e) for e in sh.e.values()))
+                     for sh in shells)
+        if w_min is None:
+            w_min = 1e-4*(min(last.omega, T) if T > 0 else last.omega)
+        if mesh is not None and mesh[1] != w_min:
+            raise RuntimeError("spectral_poles: the mesh of the forward pass "
+                               "(w_min %r) is not that of the shells (%r)"
+                               % (mesh[1], w_min))
+        cols, allc, R0, RD = _lean_poles(shells, start, lean, T, deg_tol,
+                                         bins_per_decade, w_min,
+                                         2.0*spread + w_min, dev=device)
+    finally:
+        for f in (lean.files if lean is not None else []):
+            f.close()
+    wD = np.array([sum(float(np.sum(v)) for v in d.values()) for d in RD])
+    return _result(start, shells, T, R0, wD, cols, allc, keep, keep0, flip,
+                   stored, store)
+
+
+def _poles_full(start, shells, T, deg_tol, bins_per_decade, w_min, keep,
+                keep0, flip):
+    """spectral_poles on shells that hold every eigenvector and block."""
     N = len(shells) - 1
     R, wD = density_matrices(shells, T=T, deg_tol=deg_tol)
-    trace = sum(float(np.trace(M)) for M in R[0].values())
+    stored = sum(_nbytes(sh.U) + _nbytes(sh.ops) + _nbytes(R[n])
+                 for n, sh in enumerate(shells))
     spread = max(float(max(np.max(e) for e in sh.e.values())) for sh in shells)
     if w_min is None:
         w_min = 1e-4*(min(shells[-1].omega, T) if T > 0 else shells[-1].omega)
-    by_op, total = {}, 0.0
+    cols = {}
     allc = _Collector(bins_per_decade, w_min, 2.0*spread + w_min)
     for name in start.ops:
         col = _Collector(bins_per_decade, w_min, 2.0*spread + w_min)
@@ -653,6 +1329,16 @@ def spectral_poles(start, eps, t, keep=400, T=0.0, flip=None,
                 w = sh.e[lo][:, None] - sh.e[li][None, :]
                 col.add(w.ravel(), W.ravel())
                 allc.add(w.ravel(), W.ravel())
+        cols[name] = col
+    return _result(start, shells, T, R[0], wD, cols, allc, keep, keep0, flip,
+                   stored, "full")
+
+
+def _result(start, shells, T, R0, wD, cols, allc, keep, keep0, flip, stored,
+            store):
+    trace = sum(float(np.trace(M)) for M in R0.values())
+    by_op, total = {}, 0.0
+    for name, col in cols.items():
         om, wt = col.poles()
         by_op[name] = (om, wt)
         total += float(np.sum(wt))
@@ -662,10 +1348,11 @@ def spectral_poles(start, eps, t, keep=400, T=0.0, flip=None,
         sum_rule = 0.0
         for name, blocks in start.anti.items():
             for lab, M in blocks.items():
-                sum_rule += float(np.sum(R[0][lab]*M))
+                sum_rule += float(np.sum(R0[lab]*M))
     last = shells[-1]
     labs = sorted(last.e)
     return NRGSpectrum(omega=om, weight=wt, by_operator=by_op,
+                       store=store, stored_bytes=int(stored),
                        sum_rule=sum_rule, total=total, T=T, trace=trace,
                        omega_n=np.array([sh.omega for sh in shells]),
                        E0=np.array([sh.e0 for sh in shells]),
@@ -674,7 +1361,7 @@ def spectral_poles(start, eps, t, keep=400, T=0.0, flip=None,
                        discarded_weight=wD,
                        spectrum=np.concatenate([last.e[l] for l in labs]),
                        labels=[l for l in labs for _ in last.e[l]],
-                       keep=keep, flip=flip,
+                       keep=keep, keep0=keep0, flip=flip,
                        stop=getattr(shells[-1], "stop", "chain"),
                        nshells=len(shells))
 
@@ -1167,6 +1854,82 @@ def fermion_impurity_shell(E, F, ops=None, mu=0.0, window=None, qref=0,
     return StartShell(Es, Fs, opsb, shift, anti=anti, omega=omega, info=out)
 
 
+START_CUT_TOL = 5e-3 # start_cut: warn above this share of the exchange weight (README 4)
+
+
+def start_cut(start, keep, keep0=KEEP0_SAME, D=None, Gamma=0.0,
+              deg_tol=DEG_TOL):
+    """What the cut of the start shell by keep (or keep0, as in iterate)
+    drops. A dropped state keeps its bare poles in the complete basis but
+    never hybridizes, so the virtual charge processes through it, which
+    set the exchange with the metal and so the low-energy scale, are lost.
+
+    For every operator O (hyb, the hybridizing orbital d_s of both spins,
+    and each operator of start.ops) the transitions out of the ground
+    manifold g of the start shell (within deg_tol*omega), O|g> and
+    O^dag|g>, are summed over the states x of the shell: weight is the
+    share of sum |<x|O|g>|^2 that goes to dropped states, and exchange
+    that of sum |<x|O|g>|^2 ln(1 + D/max(E_x - E_g, Gamma)), the
+    second-order weight of a virtual state at E_x over a flat band of
+    half width D (D defaults to start.omega).
+
+    Returns a dict: keep0 (the number of states kept on the start shell,
+    None for all), nstates, kept, dropped, e_kept (the highest kept
+    energy above the ground state), e_dropped (the lowest dropped one,
+    None when nothing is dropped), weight and exchange ({name: share})."""
+    k0 = _start_keep(keep, keep0)
+    D = start.omega if D is None else float(D)
+    e0 = min(v[0] for v in start.E.values() if len(v))
+    erel = {lab: np.asarray(v) - e0 for lab, v in start.E.items()}
+    nk = _truncate(erel, k0, start.omega)
+    nall = sum(len(e) for e in erel.values())
+    kept = sum(nk.values())
+    low = [float(e[nk[lab]]) for lab, e in erel.items() if nk[lab] < len(e)]
+    tol = deg_tol*start.omega
+    ground = {lab: np.where(e <= tol)[0] for lab, e in erel.items()}
+    ground = {lab: g for lab, g in ground.items() if len(g)}
+    floor = max(float(Gamma), 1e-12*D)
+
+    def shares(groups):
+        tot, drop = np.zeros(2), np.zeros(2)
+        for blocks in groups:
+            for (a, b), M in blocks.items():
+                # O|g> (g in the column label) and O^dag|g> (in the row one)
+                for lg, lx, Mg in ((b, a, M), (a, b, M.T)):
+                    if lg not in ground or lx not in erel:
+                        continue
+                    w2 = np.sum(Mg[:, ground[lg]]**2, axis=1)
+                    ex = np.log1p(D/np.maximum(erel[lx][:len(w2)], floor))
+                    out = np.arange(len(w2)) >= nk[lx]
+                    tot += [np.sum(w2), np.sum(w2*ex)]
+                    drop += [np.sum(w2[out]), np.sum(w2[out]*ex[out])]
+        with np.errstate(invalid="ignore", divide="ignore"):
+            r = np.where(tot > 0.0, drop/tot, 0.0)
+        return float(r[0]), float(r[1])
+
+    weight, exchange = {}, {}
+    groups = {"hyb": [start.F[1], start.F[-1]]}
+    groups.update({name: [blocks] for name, blocks in start.ops.items()})
+    for name, g in groups.items():
+        weight[name], exchange[name] = shares(g)
+    return dict(keep0=k0, nstates=nall, kept=kept, dropped=nall - kept,
+                e_kept=_emax_kept(_Shell(e=erel, nk=nk)),
+                e_dropped=min(low) if low else None, weight=weight,
+                exchange=exchange)
+
+
+def _warn_start_cut(cut, keep, keep0, tol):
+    if cut["dropped"] and cut["exchange"]["hyb"] > tol:
+        warnings.warn("the start shell is cut by keep=%r (keep0=%r): %d of "
+                      "its %d states, from %.4g above its ground state, "
+                      "never hybridize, and they carry %.3g of the exchange "
+                      "weight of the hybridizing orbital; keep the start "
+                      "shell whole with keep0=None, or raise keep0"
+                      % (keep, keep0, cut["dropped"], cut["nstates"],
+                         cut["e_dropped"], cut["exchange"]["hyb"]),
+                      RuntimeWarning, stacklevel=3)
+
+
 def bath_hopping(Gamma, D=0.5, Lambda=2.0, mesh="zp"):
     """The hopping tD from the hybridizing orbital to the Wilson site 0
     of a flat band on [-D, D] that gives the half width Gamma = pi rho
@@ -1194,9 +1957,15 @@ def impurity_poles(start, Gamma, n=40, Lambda=2.0, D=0.5, z=0.0, mesh="zp",
     (-D, D), z, mesh), or wilson=(eps, t) with n and n-1 values. keep
     and T as in spectral_poles; at T > 0 the chain stops at the first
     shell below T/100 unless stop_omega is given. Extra keywords go to
-    spectral_poles.
+    spectral_poles, keep0 among them: the states kept on the start shell,
+    the cluster itself, by default keep. A cluster state above that cut
+    never hybridizes, which start_cut measures (start_cut below); when
+    the cluster is cut and its dropped states carry more than
+    START_CUT_TOL of the exchange weight of the hybridizing orbital, a
+    RuntimeWarning names keep0.
 
-    Returns the NRGSpectrum with tD, eps, t (the n-1 hoppings of the
+    Returns the NRGSpectrum with start_cut (the dict of start_cut), tD,
+    eps, t (the n-1 hoppings of the
     chain), share (total over sum_rule, the share of the weight that the
     states of the shell hold) and, per shell n, emax_kept (the highest
     kept energy), ecut_next (that over the hopping of the next site:
@@ -1215,8 +1984,12 @@ def impurity_poles(start, Gamma, n=40, Lambda=2.0, D=0.5, z=0.0, mesh="zp",
         kwargs.setdefault("stop_omega", T/100.0)
     st = StartShell(start.E, start.F, start.ops, start.shift,
                     anti=start.anti, omega=D, info=start.info)
+    keep0 = kwargs.get("keep0", KEEP0_SAME)
+    cut = start_cut(st, keep, keep0, D=D, Gamma=Gamma)
+    _warn_start_cut(cut, keep, keep0, START_CUT_TOL)
     hops = np.concatenate([[tD], t])
     r = spectral_poles(st, eps, hops, keep=keep, T=T, **kwargs)
+    r.start_cut = cut
     r.tD, r.eps, r.t = tD, eps, t
     r.Gamma, r.D, r.Lambda, r.z, r.mesh = Gamma, D, Lambda, z, mesh
     r.share = (r.total/r.sum_rule if r.sum_rule else None)
@@ -1263,15 +2036,25 @@ def impurity_didv(es, start, Gamma, T, nz=8, b=0.15, omega0=None,
     below it. It is a flag, not an error bar: the cut is converged by
     comparing curves at two cuts.
 
+    The cut of the cluster by keep is checked: info["start_cut"] is the
+    dict of start_cut (how many states of the cluster keep0, by default
+    keep, drops, and the share of the transitions out of its ground
+    manifold that end on them), and above START_CUT_TOL of the exchange
+    weight it warns once, naming keep0.
+
     Returns (es, {name: dI/dV}, info) with info["results"] (the
     NRGSpectrum of each twist), info["z"], info["A_z"] ({name: curve
-    per twist}), info["comb"] and info["share"]."""
+    per twist}), info["comb"], info["share"] and info["start_cut"]."""
     from .ysrtk.zaverage import twists
     es = np.asarray(es, dtype=float)
     if T < 0.0:
         raise ValueError("T must be >= 0, got %r" % (T,))
     zs = twists(nz)
-    res = [impurity_poles(start, Gamma, z=z, T=T, **kwargs) for z in zs]
+    with warnings.catch_warnings(): # the cut of shell 0 warns once, below
+        warnings.filterwarnings("ignore", message="the start shell is cut")
+        res = [impurity_poles(start, Gamma, z=z, T=T, **kwargs) for z in zs]
+    cut = res[0].start_cut
+    _warn_start_cut(cut, res[0].keep, res[0].keep0, START_CUT_TOL)
     floor = FLOOR*max(r.omega_n[-1] for r in res)
     out, Az = {}, {}
     for name in start.ops:
@@ -1308,4 +2091,5 @@ def impurity_didv(es, start, Gamma, T, nz=8, b=0.15, omega0=None,
                       "above it also set the low-energy scale, so check the "
                       "curve against a larger window (more stored states, "
                       "dn)" % share, RuntimeWarning, stacklevel=2)
-    return es, out, dict(results=res, z=zs, A_z=Az, comb=comb, share=share)
+    return es, out, dict(results=res, z=zs, A_z=Az, comb=comb, share=share,
+                         start_cut=cut)

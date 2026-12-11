@@ -1,0 +1,594 @@
+# The cluster NRG with an MPS head, and on the GPU: plan
+
+This is a design, written on 2026-12-11. Nothing of it is implemented.
+It answers two requests: the impurity-cluster NRG of this folder should
+also work with an MPS, and it should also run on the GPU. Every choice
+that a quick measurement can decide has that measurement next to it.
+The probes ran on synthetic clusters only and are not in the repository,
+so each measurement gives its parameters. The section "What we could not
+measure" lists what is still open.
+
+## 1. What limits the cluster NRG today
+
+There are three limits, and they are not of the same kind.
+
+The first is the diagonalization of the cluster, stage A. For a five-site
+two-orbital cluster at dn = 6 it took 6.6 h and 5 GB, with sectors of up
+to 63504 states. Six or seven sites are out of reach.
+
+The second is the truncation right after the cluster. On a five-site
+two-orbital cluster, with shell 0 kept whole, the zero-bias dI/dV did not
+converge with keep up to the largest keep the memory allows. It moved up
+and down with keep, at Lambda = 2 and at Lambda = 3. The values of the
+single twists scattered strongly inside one run. The diagnostic `ecut_next` of shell 1 was close to 1 there, meaning
+that the highest kept energy was at the next hopping. So the separation
+of scales fails at the first cut, where a shell of 4 times the cluster is
+cut to keep.
+
+The third is the time of `iterate` at keep 3000 to 8000, which the
+section "The GPU" profiles.
+
+The second limit changes the priority. A faster stage A or a faster
+`iterate` does not help a curve that does not converge. So the central
+question of this plan is the following. Can an MPS head of the cluster
+plus the first Wilson sites, which picks its basis by entanglement and
+not by energy, give a curve that converges? And how do we test that it
+did?
+
+## 2. Three routes with an MPS, and the one we take
+
+**Stage A by DMRG.** The lowest states of every cluster sector come from
+DMRG in place of the exact diagonalization, and the rest of the route
+stays. We do not take it, for two reasons. The result is the same shell 0
+as today, so the cut of shell 1 is the same, and the second limit stays.
+And the route needs every state of the window in every sector, with the
+matrix elements of the bath orbital between all of them, while the
+overlap-penalty DMRG costs one solve per state and one penalty per lower
+state. Our probe of its cost (the lowest 4, 8 and 16 states of one sector
+of a six-orbital cluster on v3) did not finish in five minutes and was
+stopped, so we have no number for it.
+
+**The whole chain as an MPS.** The cluster and the full Wilson chain are
+one MPS and the spectrum comes from TASK. We do not take it. The measured
+facts of `docs/new_methods/kondo_nrg_mps/README.md` hold here too: TASK
+does not resolve the curve below about T_K/3, it is a T = 0 method, and
+its cost grows as chi^3 per pole.
+
+**An MPS head and an NRG tail.** The cluster and the first nh Wilson
+sites are a fermionic MPS, solved by DMRG in (Nf, Sz) sectors. The left
+basis of the ground state at a bond inside the Wilson chain, graded by
+charge, becomes the start shell of the NRG. The tail is the unchanged
+`nrgspectral.spectral_poles`. This is the route of `nrgmps.py` for spin
+heads, and we take it. It removes stage A, and it replaces the cut of
+shell 1 by a cut that the entanglement of the ground state chooses.
+
+## 3. The head
+
+**The model.** The head Hamiltonian is
+
+    H = H_cluster - mu N_cluster
+        + tD sum_i v_i sum_s (a^dag_{i s} f_{0 s} + h.c.)
+        + sum_n eps_n n_n + sum_n t_n sum_s (f^dag_{n s} f_{n+1 s} + h.c.)
+
+with v the real coupling vector of the section "The coupling vector" of
+the README, tD from `bath_hopping`, and eps, t the first nh sites of the
+Wilson chain of the twist. One orbital or a real combination of orbitals
+is the same code: v has one or several nonzero entries.
+
+**The chain.** A `Spinful_Fermionic_Chain_Native` of no + nh sites. The
+cluster orbitals are the first no sites and the Wilson sites follow. The
+orbital with the largest |v_i| sits next to the Wilson chain, so that the
+strongest hybridization is a first-neighbor term. The order of the other
+orbitals is the caller's (`order=`). We did not measure other orders.
+
+**The input.** The cluster comes as a function `hcluster(fc, pos)` that
+returns the cluster Hamiltonian as a MultiOperator on the chain `fc`,
+with orbital i on site `pos[i]`. The exact route takes eigenstates, which
+is what the MPS route avoids, so the two routes cannot share the input.
+
+**The sectors.** The head solves the sectors Nf = n0 - 1, n0, n0 + 1
+around the filling n0 = (cluster electrons) + nh, with 2 Sz = Nf mod 2,
+at a small bond dimension, and then the lowest one at `maxm`. This is
+`nrgmps.head_state` with a charge scan added.
+
+**The backends.** v3 and `"python"`, both through
+`set_conserved_sector`. v2 has no sectors and is refused. `julia_live` is
+not in the first version.
+
+**The fermion signs.** They are not rebuilt by hand. Every operator of
+the hand-over shell is a block matrix of the backend's own MPO in the
+left basis (`nrgmps.Export.block_matrix`): the block Hamiltonian, the
+annihilators of the last block site, and the tip operators with their
+strings inside the block. The start shell is then
+`nrgspectral._shell_from_dense` with Q the charge of the block.
+
+**The real gauge.** The cluster is brought to its real gauge first, with
+the orbital phases of the section "The real gauge" of the README, and
+the head refuses a cluster that has none. A real H gives a real state on
+`"python"` (`backend.real_arithmetic`), and `nrgmps.real_gauge` makes the
+v3 state real. The measured residual of the imaginary part was 0 in every
+probe.
+
+**What is reused.** From `nrgmps.py`: `Export` (`block_matrix`,
+`overlap`, `flipped`), `real_gauge`, `block_charges`, `graded_basis`,
+`_joined_basis`, `block_hamiltonian`, `spin_flip_matrix`,
+`lost_wilson_bonds`, and the TASK machinery of `head_task_poles`. From
+`nrgspectral.py`: `_shell_from_dense`, `spectral_poles`, `curve`,
+`thermal_didv`, the lean and disk stores.
+
+**What is new.** The head chain of a cluster with a coupling vector, the
+charge scan, the tip operators a^dag_u of any orbital in the block, the
+enriched hand-over basis and the union over sectors of the next section,
+the certificates of the section "How we test convergence", and the public
+calls.
+
+## 4. The hand-over basis
+
+The hand-over is at the Wilson site k0. The block is the cluster plus the
+Wilson sites 0 to k0, and its basis is the left basis of the head state
+at that bond. We measured three choices.
+
+- **Plain.** The left Schmidt basis of the ground state, chi = maxm
+  states. For a doublet it is not closed under the spin flip, and it is
+  poor: 3 to 26% of the peak at chi = 256 (measurement M2).
+- **Joined.** The union with the basis of the spin-flipped partner,
+  `_joined_basis`, about 2 maxm states. This is the default of `nrgmps`
+  and it converges with chi (M2).
+- **Enriched.** The union of the joined basis with a^dag_{u s}|l> and
+  a_{u s}|l> for the tip orbital u and both spins, orthonormalized
+  through the Gram matrix and cut at 1e-3 of its largest eigenvalue. It
+  holds a^dag_u|GS> exactly, so the sum rule of that tip is complete in
+  the tail. About 10 maxm states before the cut.
+
+A fourth choice is prototyped and not measured: the union over the
+ground states of several sectors. It matters when a second sector lies
+within a few T of the lowest one, as in measurement M3, since the thermal
+state then lives in both.
+
+**What replaces window, dn and keep0.** Nothing of the cluster is cut by
+energy or by charge: the MPS holds every cluster state. The three knobs
+of the head are `maxm` (the bond dimension of the head, which sets chi),
+`k0` (the hand-over site) and `nh` (the Wilson sites of the head). The
+tail keeps its `keep`. The `start_cut` check has no meaning here and is
+replaced by the certificates of the section "How we test convergence".
+
+**Where to hand over.** Early, at k0 = 2. The measurements say why. The
+tail resolves only what lies below the hand-over scale w_join = t_k0. A
+late hand-over leaves the dynamics inside the block to the basis, which
+holds them poorly: at maxm = 128 the error below w_join/2 in M3 is 9% of
+the peak at k0 = 2, 28% at k0 = 4 and 37% at k0 = 6. The head still needs
+sites beyond k0 to fix the basis, and all probes used nh = 12 to 14.
+
+**Above the hand-over scale.** With the joined basis the tail holds only
+0.25 to 0.75 of the sum rule, and the upper part of the curve must come
+from head poles, as in `nrgmps` (`head_task_poles`, `join="fade"`). With
+the enriched basis at k0 = 2 the tail alone gave the whole curve of the
+bath orbital to 1.2% of the peak in M2, where the reference itself moves
+by 0.8%. The default is the author's pick (section "The author's picks").
+
+**Temperature.** The head is a ground state, so the basis is a T = 0
+choice. The tail does the full density matrix at T as today. The
+condition of `nrgmps` stays: T far below w_join/Lambda.
+
+**The twists.** Each twist has its own Wilson chain and so its own head.
+The head of a twist starts from the state of the previous one.
+
+## 5. Measurements
+
+All runs are on one core of a laptop (Intel Core Ultra 5 225U), D = 0.5,
+Lambda = 2, the zp mesh, T = 4e-4, one twist, broadening b = 0.5. The
+synthetic clusters have energies at the eV scale times 0.25.
+
+**M1. The signs, mu and the coupling vector are exact.** We took the
+whole block as the hand-over basis, with no truncation, and compared the
+resolvent with the exact-shell route at keep = None. The clusters are the
+dimer and the trimer of `tests/test_impurity_cluster_nrg.py`, with pair
+hopping and Hund exchange, each with three coupling vectors (one orbital,
+another orbital, a combination), at T = 0 and T = 0.03, with the
+hand-over at k0 = 0 and 1. Of the 48 comparisons the largest deviation is
+1.7e-11 on `"python"` and 1.5e-12 on v3, and the sum rule holds to 1e-12.
+
+**M2. The joined basis converges with chi.** A Hubbard cluster of four
+orbitals with random real hoppings, a doublet, removal edge 0.04 below
+the Fermi level, Gamma = 0.02. The head has 14 Wilson sites and the tail
+keep is 1500. The reference is the exact-shell route at keep 3000, which
+differs from keep 1500 by 0.8% of the peak. The error of the tail below
+w_join/2, tip on the bath orbital, in units of the peak:
+
+| k0 | w_join | chi 128 | chi 255 | chi 490 to 512 |
+|---|---|---|---|---|
+| 2 | 0.208 | 8.9% | 0.3% | 0.1% |
+| 4 | 0.120 | 30% | 2.5% | 0.1% |
+| 6 | 0.063 | 46% | 13% | 0.7% |
+| 8 | 0.032 | 9.7% | 3.8% | 2.1% |
+
+For a tip on the far orbital the error at the largest chi is 5.1%, 1.6%,
+0.8% and 1.4%, against 2.4% of uncertainty of the reference. The
+enriched basis at maxm = 128 gave a tail weight of 1.000 and an error
+over the whole curve of 1.2% (k0 = 2), 2.1% (k0 = 4) and 7.5% (k0 = 6),
+against 3.5%, 4.8% and 15% for the joined basis. One v3 sector solve of
+the 18 sites took 77 s, 111 s and 173 s at maxm 64, 128 and 256, and a
+tail 16 to 20 s.
+
+**M3. A cluster on which a small keep fails.** One correlated orbital on
+a band of four orbitals, 1024 states, with mu in the middle of the two
+charge gaps. Its add and removal edges are at 0.003, so two charge
+sectors compete: in the head the singlet of Nf = 16 is the ground state
+and the doublet of Nf = 17 lies 5e-4 above. Gamma = 0.03. The exact-shell
+route with shell 0 whole:
+
+| keep | `ecut_next` of shell 1 | A(0) | error of the curve |
+|---|---|---|---|
+| 100 | 1.13 | 4.30 | 45% |
+| 150 | 1.37 | 4.86 | 35% |
+| 200 | 1.53 | 6.39 | 23% |
+| 400 | 2.11 | 7.28 | 11% |
+| 600 | 2.50 | 7.54 | 3.7% |
+| 900 | 3.04 | 7.72 | 1.7% |
+| 1200 | 3.46 | 7.67 | 1.8% |
+| 2400 | 4.92 | 7.74 | reference |
+
+The error is the largest deviation of the curve of the bath orbital from
+the reference below 0.1, in units of its peak. So the reference is good
+to about 2%, and a first cut with `ecut_next` between 1 and 1.5 is wrong
+by 20 to 45%. This is the regime of the cluster of section 1. The curve
+here approaches the reference from below. We did not reproduce a value
+that moves up and down with keep.
+
+The head route on the same cluster, 12 Wilson sites, hand-over at k0 = 2,
+basis of the ground state:
+
+| tail keep | exact shell | head, maxm 128 | head, maxm 256 | `ecut_next` of the first cut |
+|---|---|---|---|---|
+| 100 | 4.30, 45% | 6.21, 30% | | 2.9 |
+| 200 | 6.39, 23% | 7.17, 16% | 7.59, 14% | 3.4 |
+| 400 | 7.28, 11% | 7.50, 12% | 7.55, 7.3% | 4.9 |
+| 1200 | 7.67, 1.8% | 7.57, 9.4% | 7.70, 2.2% | 10.3 |
+
+Each entry is A(0) and the error of the curve. The last column is for
+maxm 256 (2.9 is for maxm 128). At k0 = 4 and maxm 256 the entries are
+7.44 and 15%, 7.68 and 10%, 7.75 and 7.3%.
+
+We read three things from it. The head route converges to the reference
+in maxm and in keep: 2.2% at maxm 256 and keep 1200, which is the
+accuracy of the reference. At a small keep it is better than the exact
+shell, mostly at zero bias (2% against 17% at keep 200), because its
+first cut is at a lower scale and at a higher `ecut_next` (3.4 against
+1.5). And it does not remove the need for keep: the error of the curve
+at keep 200 to 400 is 7 to 16%, only 1.5 times below the exact shell. The
+head also has its own error, the one of chi, which is 9% at maxm 128 and
+is not seen by `ecut_next`.
+
+## 6. The answer to the central question, as far as we have it
+
+On the synthetic cluster the head gives a curve that converges, and it
+moves the first cut out of the regime where the scales are not separated.
+It is not a cure by itself. We expect the cluster of section 1 to go from
+`ecut_next` near 1 to between 2 and 3 at the same keep, and M3 says that
+this is the edge of convergence (11% at 2.1, 3.7% at 2.5, 1.7% at 3.0),
+not the inside. Whether that cluster converges is decided by the
+certificates below on the cluster itself, and no synthetic test can
+promise it.
+
+The head also gives one piece of information that the exact shell cannot.
+The DMRG energies of the sectors of the head are variational and do not
+depend on any NRG cut. If the lowest sector changes from twist to twist,
+the scatter of the twists is a property of the discretized model, and
+keep cannot cure it. In M3 two sectors are 5e-4 apart, which is the
+situation where this happens.
+
+## 7. How we test convergence of the head route
+
+There is no reference on a large cluster, so the route certifies itself.
+A result is returned with these five numbers in `info`, and it warns,
+naming the keyword to raise, when one of them is above its bound.
+
+- `basis_change`: the largest change of the curve between the hand-over
+  basis at maxm and the one at maxm/2, in units of the peak. It is the
+  check of chi. In M3 it is at least 7% between maxm 128 and 256, which
+  says rightly that maxm 128 is not converged. Keyword: `maxm`.
+- `handover_change`: the same between k0 and k0 + 1 below w_join/2. It
+  costs one more tail and no head. Keyword: `maxm`, since a later
+  hand-over needs a larger chi.
+- `ecut_next` of every shell of the tail, with the bound that M3 gives:
+  below 3 the result is warned. Keyword: `keep`.
+- The tail weight of each tip against its sum rule. With the enriched
+  basis it must be 1. With the joined basis it says how much of the
+  curve the head poles have to carry.
+- The scatter of the twists at zero bias, the standard deviation over
+  the mean, together with the lowest sector of each twist. A scatter
+  with one sector says keep or maxm. A scatter with a change of sector
+  says Lambda or the number of twists.
+
+The bounds of the first, second and last are not calibrated. Their
+calibration on the synthetic clusters of M2 and M3 is the first task of
+the implementation after the route works.
+
+## 8. The GPU
+
+**Where the time goes.** One operator, 36 shells, a six-orbital Hubbard
+cluster of 4096 states with shell 0 whole, one core:
+
+| keep | total | block eigh | `_carry` | `_site_f` | trim | Lehmann | backward | block H |
+|---|---|---|---|---|---|---|---|---|
+| 1500 | 21 s | 10.1 | 4.1 | 1.4 | 2.6 | 2.1 | 0.5 | 0.4 |
+| 3000 | 90 s | 40.9 | 19.2 | 7.6 | 10.6 | 8.2 | 2.6 | 1.0 |
+| 6000 | 529 s | 244.5 | 124.4 | 47.1 | 52.0 | 40.1 | 17.4 | 3.4 |
+
+At keep 6000 a shell has 24011 states in 79 blocks. The largest blocks of
+a late shell are 1826, 1467, 1467, 1447, 1447 and 1212, the largest of
+the run is 1866, and the sum of d^3 is about 2.8e10 per shell. The
+eigensolver is 46% of the time, the two transforms U^T M U are 33%, and
+the binning inside trim and Lehmann is 7%. Peak memory was 1.33 GB with
+the disk store.
+
+**Two host gains come first.** `_carry` and `_site_f` build a dense
+d x d matrix that is zero outside four k x k blocks and then form
+U^T M U. The same result from row slices of U is 1.5 to 1.9 times faster
+for `_carry` and 9.5 times for `_site_f` (d = 1000 and 2000, deviation
+3e-15). At keep 6000 this is about 90 s of the 529 s, on any machine,
+with no device.
+
+**Threads.** On the laptop, 12 threads against one give 1.5 for the
+eigensolver at d = 3000 (7.4 s to 4.9 s) and 3.6 for the products (28 to
+99 GFLOP/s). This is a laptop, and a workstation will do better. It is
+the cheapest speedup, and it must be weighed against running the twists
+in parallel, one core each, which is what the runs do today.
+
+**What goes to the device.** First the block eigh and the transforms of
+`_carry` and `_site_f`, which are 79% of the time. The host keeps the control flow, the
+energies, the truncation, `_components` and the lean store. The H blocks
+are assembled on the host and sent, and the eigenvalues come back. The
+arrays go through `backend.xp()` with an explicit float64, since
+`backend.asarray` makes complex128 outside `real_arithmetic()`. In-place
+writes become concatenations or `backend.setblock`. JAX runs eagerly,
+since the block shapes change from shell to shell. The sums of the trim,
+the Lehmann sum and the backward pass follow in a second phase. One shell needs under 1 GB on
+the card at keep 6000, and the lean store stays on the host or on disk,
+so the 12 GB budget of the host is not touched.
+
+**The verdict for an A2000-class card in float64: it does not pay.** We
+could not run the benchmark, since the workstation with the card did not
+resolve by name from here, at every attempt. The verdict rests on what
+is measured already. This card does float64 at about 1/64 of float32,
+about 180 GFLOP/s in a 4096 x 4096 product in an earlier measurement of
+this project. `docs/gpu_cpu_performance.md` records that on it dense
+float64 products are slower than six cores of its own host. The products
+are a third of our time and the eigensolver is half of it, and on the
+H200 below the eigensolver gains 6 times less than the products. So we
+estimate no gain against the 12 threads of that host, and at most a
+factor 2 against one core. This is an estimate, not a measurement.
+
+**The card class for which it pays.** A card with float64 at full rate
+(V100, A100, H100, H200). `docs/pyitensor_gpu_port_plan.md` measured on an
+H200, in complex128 at dimension 1024, a factor 121 for eigh and 688 for
+products against one core, and 27 and 166 against eight cores. Our blocks
+are 1000 to 1900 in real float64, the same regime. The first phase is
+79% of the time, so the total gain is bounded near 5 until the second
+phase moves too.
+
+**Single precision is the one way a small card could pay.** We emulated
+a float32 eigensolver, with every product in float64, at keep 1500. The
+curve changed by 5e-7 to 1.6e-6 of the peak and the sum rule by 1e-8. The
+ground energies of the shells moved by 2e-8, which is 4e-3 of the scale
+of the last shell at T = 4e-4 and 1.8e-2 at T = 0. So it would need a
+float64 refinement of the eigenvalues in the late shells. It is an
+option behind the gate below, not part of the first port.
+
+**The gate.** Before any device code of the NRG is kept, the probe of
+this plan runs on the card: eigh and U^T B U in float64 and float32 at
+d = 500, 1000, 2000 and 3000, against one core and 12 threads of the
+same host. The port goes on only for a card that wins the eigh.
+
+**The gate on a V100, 2026-12-11.** Triton job 22223688 on dgx9, a
+Tesla V100-SXM2-16GB with a Xeon E5-2698 v4 at 2.2 GHz, float64:
+
+| d | eigh V100 | eigh 1 core | eigh 5 cores | U^T B U V100 | U^T B U 1 core |
+|---|---|---|---|---|---|
+| 500 | 0.0066 s | 0.037 s | 0.025 s | 0.0004 s | 0.013 s |
+| 1000 | 0.016 s | 0.226 s | 0.113 s | 0.0011 s | 0.098 s |
+| 2000 | 0.060 s | 1.42 s | 0.72 s | 0.0049 s | 0.754 s |
+| 3000 | 0.156 s | 4.63 s | 2.18 s | 0.015 s | 2.53 s |
+
+So the card wins the eigh, 24 times one core and 12 times five cores at
+d = 2000, and the products 75 to 150 times: the gate passes. float32
+gains only 1.5 times on the eigh of this card, so the port stays in
+float64. One twist of the six-orbital cluster on the host of the card:
+62 s at keep 3000, 322 s at keep 6000 on one core (eigh 181, `_carry`
+55, `_site_f` 5 after step 1 of section 13, trim 39, Lehmann and
+backward 39) and 205 s on five cores. With the eigh and the transforms
+on the card we estimate about 100 s for a twist, and about 30 s once the
+trim and the Lehmann sum move too.
+
+The library is not the one this plan assumed. JAX compiles every
+operation once per array shape, also when it runs eagerly: the first
+eigh at a new size cost 0.14 to 0.18 s against 0.006 to 0.016 s for the
+second, the first row slice 0.05 s. A shell has 79 blocks and hundreds
+of slices of new shapes, so the compiles cost more than the work, unless
+every block is padded to a few sizes. PyTorch 2.8.0+cu128 of
+`scicomp-python-env/2025.2` runs on the V100 (sm_70 in its build) with no
+compile: its first call costs what the second does, and its kernels
+match JAX to a few percent.
+
+**Phase 1 on a V100, 2026-12-11.** `device="torch"` of
+`nrgspectral.spectral_poles` (`nrgdevice.py`): the block eigh and the
+products of `_carry` and `_site_f` on the card, the rest on the host.
+Triton job 22224453 on dgx17, one twist of the six-orbital cluster at
+T = 4e-4 (36 shells):
+
+| keep | host | V100 + 1 core | curve, card against host | card memory |
+|---|---|---|---|---|
+| 3000 | 53.7 s (1 core) | 24.5 s | 2.0e-14 of the peak | 0.15 GB |
+| 6000 | 279.9 s (1 core) | 90.5 s | 1.3e-14 | 0.30 GB |
+| 10000 | 622.1 s (5 cores) | 296.9 s | 6.1e-15 | 0.77 GB |
+
+The kept states of every shell are the same and the shell energies
+agree to 2e-15. At keep 6000 the eigh goes from 158 s to 16 s and
+`_carry` from 47 s to 2 s; what is left is the trim and the Lehmann
+sum on the host, 34 s each, and at keep 10000 they are 237 s of the 297
+s. So phase 2, the sums of the trim, the Lehmann sum and the backward
+pass on the card, is what the next factor needs. The host memory, 13.5
+GB at keep 10000, is now the limit, not the card.
+
+## 9. Order of implementation
+
+1. The two host gains of `_carry` and `_site_f`. No interface changes.
+   The test is equality with today's shells to 1e-12.
+2. The head route with the tail only: the head chain, the charge scan,
+   the hand-over shell with the plain and the joined basis, in a new
+   module next to `nrgmps.py`. Tests M1 and M2.
+3. The enriched basis and the union over sectors, with `basis=` as the
+   keyword. The measurement of the union on M3 comes here.
+4. The certificates of section 7, `info=True`, and their calibration on
+   M2 and M3. The twists with a warm start.
+5. The public calls, parallel to `impurity_poles` and `impurity_didv`,
+   the capability row and the documentation.
+6. A size ladder as a Slurm job: 5, 6 and 7 orbitals, with the exact
+   shell where it converges. Then the cluster of section 1, by the
+   author.
+7. The forward pass on the device through `backend.xp`, after the gate
+   of section 8.
+
+## 10. Tests and gates
+
+- **ED on two models.** The whole-block hand-over against the exact
+  shell at keep = None on the dimer and the trimer of the existing tests,
+  as in M1, to 1e-9. And a truncated head against the exact shell on the
+  four-orbital Hubbard cluster and on the Anderson-like cluster, as in M2
+  and M3, to the bound that the certificates state.
+- **A second backend.** Every one of these on v3 and on `"python"`, and
+  the two against each other on a cluster of six orbitals, where the
+  exact shell is slow.
+- **Random starts.** The head tests run over several seeds and assert on
+  the spread, not on one seed.
+- **The capability row.** A new row, `stm.nrg_cluster_mps`, experimental
+  until it names these tests. The functions are module functions, so the
+  row lists them by hand in `Capability.functions`.
+- **Uncertified results.** A result whose certificate is above its bound
+  is returned with a warning that names `maxm`, `keep` or the twists. It
+  is never refused and never silent.
+- **NumPy against JAX.** The device forward pass against the NumPy one on
+  the CPU build of JAX: every shell energy to 1e-10 of its scale and the
+  poles to 1e-9, in float64. The tests do not need a card.
+- **No full suite in an agent.** Each step runs its own tests and those
+  of the files it touched.
+
+## 11. The author's picks
+
+1. What comes first.
+   - The head route, steps 1 to 5: it is the only item that can change
+     whether the curve converges.
+   - The host gains and threads only: about 1.2 times faster at once, no
+     new method.
+   - The device port first: no gain on the A2000, a large one on a
+     full-rate card.
+2. The default of the hand-over basis.
+   - Enriched, at k0 = 2, tail only: the whole curve from one NRG, and a
+     complete sum rule; chi near 10 maxm, and 66 to 92 s to build at maxm
+     256 in the prototype.
+   - Joined, with TASK on the head above w_join: the route of `nrgmps`,
+     already tested for spins; TASK costs chi^3 per pole and is T = 0.
+   - Both, with the enriched basis as the default and TASK as its check.
+3. The states that fix the basis at T > 0.
+   - The ground states of every sector within 10 T of the lowest.
+   - Always the three sectors of the charge scan.
+   - The lowest sector only, as measured here.
+4. The device.
+   - Wait for the gate on the card, then decide.
+   - Port now and measure on a full-rate card.
+   - Drop the device for the NRG and keep threads.
+
+## 12. What we could not measure
+
+- The card. The workstation did not resolve by name, so there is no
+  number of ours for eigh or products on it.
+- The scatter of the twists, on the exact shell and on the head, on a
+  synthetic cluster. The probes were written and not run.
+- The union over sectors of the hand-over basis, on M3, where the second
+  sector is 5e-4 above the first and T is 4e-4. It may explain the 9% of
+  maxm 128.
+- A value that moves up and down with keep. M3 fails at a small keep,
+  but from one side.
+- The order of the orbitals inside the cluster, and a chain order against
+  a folded one.
+- The cost of stage A by DMRG.
+- The head beyond five orbitals, with several orbitals per site, and the
+  time of the head on `"python"`. Only its exactness is measured there.
+- TASK on a fermionic cluster head. It is measured for spin heads only.
+- Why the float32 eigenvalues lose accuracy relative to the late shells.
+
+## 13. Checkpoint, 2026-12-11 at 13:30
+
+The work continues on the branch `night/cluster-mps-head`, in the
+worktree `dmrgpy-wt-mps-head`. The branch is `night/cluster-mps-gpu`
+(keep0, the lean and disk stores, this plan) with master merged in. None
+of it is merged into master or pushed.
+
+**The author's picks** of section 11, given on 2026-12-11:
+
+- Pick 1, what comes first: the head route, steps 1 to 5.
+- Pick 2, the default basis: joined, with TASK on the head above w_join,
+  the route of `nrgmps` (`head_task_poles`, `join="fade"`).
+- Pick 3, the states that fix the basis at T > 0: always the ground
+  states of the three sectors of the charge scan.
+- Pick 4, the device: not asked, since the card did not resolve by name.
+- Runs: every test and probe of this work goes to Triton, not to the
+  local machine and not to d22.
+
+**Done.**
+
+- Step 1, `ce9389ff`: `_carry` and `_site_f` from row slices, with
+  `test_sliced_carry_and_site_f_equal_the_dense_products` in
+  `tests/test_impurity_cluster_nrg.py`. Not run yet.
+- Steps 2 and 3, `3f308aeb` and `f5f2ee9b`: `src/dmrgpy/nrgclustermps.py`
+  (`cluster_head_chain`, `sector_state`, `charge_scan`, `handover_shell`
+  with `basis="plain"|"joined"|"enriched"` and `states=`, `tail_poles`,
+  `applied`) and `tests/test_nrgclustermps.py`, 19 tests, which passed
+  locally in 132 s before the pick of Triton. The whole-block hand-over
+  equals the exact-shell route to 1.5e-11 on v3 and `"python"`. The
+  enriched basis holds the tip sum rule to 2.4e-14 on an exact head, and
+  1 - 5.4e-6 at maxm 24. A truncated joined basis at maxm 24, k0 = 1, is
+  5.6e-2 of the peak off below w_join/2 and 0.19 over the whole curve,
+  which is what TASK on the head has to carry.
+
+**Notes from the implementation.** `order[j]` is the orbital on site j,
+the inverse of the prototype. The enriched Gram cut is tol^2 = 1e-6 of
+the largest eigenvalue. "joined" on a 2Sz = 0 head is the plain basis.
+At k0 = 2 a head of 5 Wilson sites leaves too short a tail (73% and 40%
+off), so the tests use k0 = 1. The seeds 0 to 7 give the same head on
+these small clusters, so the spread over random starts is not exercised.
+v3 sector solves were twice as slow as `"python"` on these heads.
+
+**Next, in order.**
+
+1. Run the tests on Triton. The tree is ready at
+   `$WRKDIR/calculations/dmrgpy-mpshead/tree` (a copy of the built
+   `dmrgpy-night1210/base` with the branch files synced at `ce9389ff`'s
+   content). Its v3 `.so` is from an older `chain_session.h`, so the job
+   rebuilds it: `worker.sbatch` there (4 cores, 16G, 8 h, the default
+   partition; `sbatch --test-only` gave an immediate start) builds with
+   `install.py --extension-only --build-only`, touches `READY`, and holds
+   the cores for `srun --jobid` steps until `$W/STOP`. It was NOT
+   submitted: ask the author first. Re-sync the branch before running
+   (`git ls-files -z | rsync -a --from0 --files-from=- ./ host:tree/`),
+   and use `pytest -p no:importnb` there. The files to run:
+   `test_impurity_cluster_nrg.py`, `test_nrgspectral.py`,
+   `test_nrgmps.py`, `test_nrgclustermps.py`.
+2. Pick 2 in code: `DEFAULT_BASIS = "joined"` is already the constant;
+   add the head poles above w_join with `head_task_poles` and the fade
+   join of `nrgmps.head_tail_poles`, for a fermionic cluster head (TASK
+   on such a head is not measured yet, section 12).
+3. Pick 3 in code: `tail_poles` joins the ground states of all three
+   sectors of `charge_scan` into the hand-over basis by default (today
+   `states=None`). `charge_scan` must then return the three states, not
+   only the lowest.
+4. Steps 4 and 5: the certificates of section 7 with `info=True`, their
+   calibration on M2 and M3 (the drivers `conv2.py`, `keepscan.py`,
+   `headscan.py` of the prototype session, in
+   `/tmp/claude-3291340/s/977626655777/scratchpad/night/cluster-mps-gpu/`,
+   are copied to `$WRKDIR/calculations/dmrgpy-mpshead/prototype/` on Triton, and the probes of the head agent to `agentB_probes/` there), the public calls next
+   to `impurity_poles` and `impurity_didv`, the capability row
+   `stm.nrg_cluster_mps`, the README of this folder and the guide.
+5. A second read of `nrgclustermps.py` by a reviewer agent that did not
+   write it (Fable if the fermion signs are in question).
+6. The size ladder of step 6 as a Triton job, then a larger cluster, by the author.

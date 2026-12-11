@@ -129,7 +129,11 @@ accurate (106% of the peak at 6 spins and keep = 400). keep = 1600 is
 the default of the examples with several spins.
 
 Beyond 6 spins the reference is keep = 6400, on one core of Triton (Xeon
-Gold 6248), 12 to 14 min and about 30 GB per run. At Js = 1e-3 D, as in
+Gold 6248), 12 to 14 min and about 30 GB per run (with the storage of
+before 2026-12-11; the shells now keep only what the backward pass reads,
+3.5 times less on the cluster of
+`docs/new_methods/impurity_cluster_nrg/README.md` section 6a, not
+measured on these chains). At Js = 1e-3 D, as in
 the table, keep = 3200 is 0.16% of the peak off at 6 spins, 1.0% at 7 and
 16% at 8, and keep = 1600 is 1.4%, 17% and 111% off. At Js = 1e-2 D on 7
 spins keep = 3200 is 0.19% off with the metal under spin 3 and 0.31%

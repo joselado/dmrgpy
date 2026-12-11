@@ -975,6 +975,47 @@ tail is still cut at w_join. The window weights (`overlap`) are the
 check without a reference: 2% apart at nkry 150, 8 to 29% at nkry 30.
 `tests/test_nrgspectral.py`, `tests/test_nrgmps.py`.
 
+**The cut of the cluster shell (2026-12-11).** `iterate(keep0=)` cuts
+the start shell with its own number; the default `"keep"` is the old
+rule, bit for bit, and `keep0=None` keeps the whole cluster.
+`start_cut` (on every `impurity_poles` result and in `impurity_didv`'s
+info) gives the share of the transitions out of the ground manifold
+that end on dropped cluster states, weighted by ln(1 + D/dE), and warns
+above `START_CUT_TOL` = 5e-3 naming keep0: below 1e-3 the cut moved no
+synthetic curve by more than 0.015 of its peak. Do NOT read a curve that
+still moves with keep as the cut of shell 0 without that share: on
+synthetic clusters the keep of the later shells moved the curve more in
+70 of 72 cases. Making `keep0=None` the default moves every result of a
+cluster larger than keep; it is a pick for the author
+(README section 4b of `docs/new_methods/impurity_cluster_nrg/`,
+`tests/test_impurity_cluster_nrg.py`).
+
+**The storage of the shells (2026-12-11).** `spectral_poles(store=)`
+is "lean" by default: once shell n+1 is built, shell n keeps only the
+kept columns of its eigenvectors, the kept-discarded and discarded-kept
+blocks of each operator, and at T > 0 the discarded part of the backward
+step (`_Lean`, one k x k matrix per old label, scaled at the end by
+exp(logC - emin/T) of `_discarded_weights`); the last shell stays whole,
+and R^n exists only on the kept states. The kept-kept block of an
+operator is read once, by `_carry`, and carries no pole off the last
+shell. The discarded-discarded pairs are zero at T = 0 and binned in the
+forward pass at T > 0, which needs the mesh before the pass: w_min comes
+from `_last_omega`, the omega rule of `iterate` replayed on t, so a
+change to that rule goes into both, and `spectral_poles` raises when they
+disagree. With raw poles or `stop_tol` at T > 0 those blocks wait for
+the backward pass. "full" is the old route and the reference, and the
+one taken for `shells=`; "disk" spills the lean arrays to one unnamed
+file per shell (`tempfile.TemporaryFile`), which the system removes
+also when the run is killed. Do NOT give them names: a named spill of an
+OOM-killed run stayed in /tmp of a Triton node, a tmpfs, and held 6.6 GB
+of the job's memory. `spill_dir` must be on a disk for the same reason. Same poles to roundoff (1.1e-15 of the weights and of a curve),
+3.5 times less memory and a quarter less time at keep 3000 on a
+4096-state cluster (README section 6a,
+`test_lean_storage_gives_the_poles_of_the_full_one`). Do NOT slice a
+stored block without a copy: a view keeps the whole parent alive, and
+the start shell's blocks belong to the caller (`impurity_didv` passes
+one StartShell to every twist).
+
 On v3 a sector solve keeps the impurity charges of its start, since no term
 of H moves charge on or off an impurity site: S > 1/2 (`ysr.py`,
 `_seed_impurity_charge`) and several surrogate spins

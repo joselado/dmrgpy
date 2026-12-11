@@ -61,6 +61,9 @@ for key in ["f_end", "c_end"]:
   the twist average and the broadening of features at finite energy both
   depend on them; see the section on convergence below.
 - `keep`, `Lambda`, `D`, `n`: the NRG itself, passed to `impurity_poles`.
+- `keep0`: the states kept on shell 0, the cluster itself. By default it
+  is `keep`; `keep0=None` keeps the whole cluster and cuts from shell 1
+  on. See section 4b.
 
 ## 1. The question
 
@@ -130,10 +133,11 @@ There are two cuts, and they are different.
   hybridization cannot reach it, and its weight is missing from
   `total`. A cut by a number of states per sector would split multiplets
   between the 2S^z blocks, which is why the cut is an energy.
-- keep. `iterate` keeps the lowest `keep` states of every shell,
-  shell 0 included. A state of shell 0 discarded by keep stays in the
-  complete basis of Anders and Schiller: it gives the bare poles of the
-  cluster above the cut, with the hybridization switched off for it.
+- keep. `iterate` keeps the lowest `keep` states of every shell, and
+  shell 0 is cut by `keep0`, which is `keep` by default. A state of
+  shell 0 discarded this way stays in the complete basis of Anders and
+  Schiller: it gives the bare poles of the cluster above the cut, with
+  the hybridization switched off for it.
 
 So convergence in keep cannot detect what the window removes, and the two
 have to be varied separately.
@@ -183,6 +187,79 @@ blocks of d and the tip operators from them. The weights are in the real
 gauge of the cluster. tD multiplies d as it is, so with sum v^2 = 1
 Gamma is still the half width of a free level.
 
+## 4b. The cut of shell 0
+
+What does a cluster state above the keep of shell 0 lose? Its bare pole
+stays, but the virtual charge processes through it are gone. These
+processes give the exchange of the cluster with the metal, and the Kondo
+scale depends on it exponentially. `keep0=None` keeps shell 0 whole and
+cuts from shell 1 on, which is the usual NRG choice for a large impurity.
+
+`start_cut` measures what the cut drops, and `impurity_poles` and
+`impurity_didv` always report it (`r.start_cut`, `info["start_cut"]`).
+It counts the dropped states and gives the lowest dropped energy. For
+the hybridizing orbital d (`hyb`) and for each tip operator O, it sums
+|<x|O|g>|^2 and |<x|O^dag|g>|^2 over the ground manifold g of the cluster
+and over the states x of shell 0, and gives the share that ends on
+dropped states in two forms:
+
+- `weight`, the plain share.
+- `exchange`, the share weighted by ln(1 + D/max(E_x - E_g, Gamma)). This
+  is the second-order weight of a virtual state at E_x over a flat band
+  of half width D, so a state far above the band counts as D/E_x.
+
+When shell 0 is cut and the exchange share of d is above
+`START_CUT_TOL` = 5e-3, a `RuntimeWarning` names `keep0`, once per
+`impurity_didv` call. The threshold comes from synthetic clusters of four
+to six orbitals (Hubbard clusters and a correlated level on a small band,
+random real hoppings, the bath on orbital 0).
+
+The simplest check cuts shell 0 alone. With keep=None on two Wilson
+sites every later shell is exact, and keep0 is the only cut. On four
+four-orbital clusters the error of the resolvent, relative to that of
+the whole cluster, was 0.1 to 4 times the exchange share from shares of
+0.4 down to 2e-4, at T = 0 and T > 0 alike. At keep0 = 32, 64, 128 and
+192 one cluster gave errors of 5.3e-2, 3.0e-2, 7.6e-4 and 2.1e-6 at
+shares of 0.40, 0.011, 2.1e-4 and 4e-7. Below 1e-4 the error can be
+larger than the share (1.6e-3 at a share of 1e-4 on one cluster).
+
+On full curves (one twist, in units of the peak) the cut of shell 0 and
+the keep of the later shells act together:
+
+- Below an exchange share of 1e-3 (104 cases at keep 96 to 400) the cut
+  moved the curve by at most 0.015.
+- From 5e-3 to 3e-2 it moved the curve by 0.003 to 0.25, and above 3e-2
+  by 0.008 to 0.9.
+- On a six-site Hubbard cluster with 4096 states, the cut at keep 250,
+  500 and 1000 had exchange shares of 7e-3, 1.4e-3 and 3e-4, and moved
+  the curve by 0.042, 0.002 and 5e-4.
+
+So 5e-3 is a share where the cut alone is an error of about 1e-2. The
+share is a flag, not an error bar. On one five-site cluster at keep 100
+a share of 3.5e-3 moved the curve by 0.11 and the warning missed it,
+while the curve with shell 0 whole was itself 0.17 off the reference
+there.
+
+Keeping shell 0 whole makes shell 1 four times larger, once. On the
+six-site cluster one twist took 6.7 s at keep 1000 with the cut and
+10.9 s whole, and 1.8 s against 5.9 s at keep 250 (with the storage of
+before section 6a). Shell 1 is built dense once, and then trimmed like
+every other shell to what the backward pass reads (section 6a). Its
+store grows with its d states as d k, so with 4096 states in shell 0 and
+keep 3000 it holds about 1.5 times what a later shell holds.
+
+What `keep0=None` does not fix is the keep of the later shells. A large
+cluster leaves many low states in every shell, so it needs a larger keep
+on all of them, and `start_cut` does not see that. On five-site clusters
+(1024 states) with shell 0 whole, the curve moved by 0.01 to 3
+between keep k and 1.25 k at k = 100 to 400. Against a reference with
+shell 0 whole at keep 1400, the change from the cut of shell 0 was
+larger than that in 2 of 72 cases, and shell 0 whole changed the error
+by more than 0.02 in 8 of them: it lowered the error in 5 and raised it
+in 3, all at keep 100 or 200. So most of the error was the keep of the
+later shells, and at a small keep shell 0 whole is not always closer to
+the reference.
+
 ## 5. The real gauge
 
 `nrgspectral` is real: it transposes, it never conjugates. A cluster built
@@ -208,6 +285,82 @@ tD and comparable to the window, which is where the separation of scales
 is worst. `impurity_didv` is the twist average of `curve` over nz meshes,
 as `stm_spectrum`, with the thermal convolution of `thermal_didv` at
 T > 0.
+
+## 6a. Memory
+
+What does the backward pass read of each shell? The full density matrix
+needs R^n on the kept states of every shell, and the Lehmann sum needs
+the weights of the pairs of states that are not both kept. R^{n+1} is
+block diagonal, with a kept block RK and a diagonal R_D on the discarded
+states. So the backward step is U_K RK U_K^T plus U_D diag(R_D) U_D^T,
+restricted to the blocks of the old kept states, with U the eigenvectors
+of shell n+1 as columns. The first term needs only the kept columns U_K.
+The second term vanishes at T = 0 on every shell but the last. At T > 0
+R_D is one number per shell times exp(-E/T), so the forward pass forms
+it as one k x k matrix per label of the previous shell, and the backward
+pass scales it. The operator blocks follow the same logic. A kept-kept
+pair carries no pole off the last shell, and that block is read once, to
+carry the operator to the next shell. A discarded-discarded pair has the
+weight M^2 (R_a + R_b), zero at T = 0 and one number per shell times a
+known factor at T > 0, so the forward pass bins it. What is left are the
+kept-discarded and discarded-kept blocks, whose weights need RK.
+
+This is what `spectral_poles(store="lean")`, the default, keeps of every
+shell but the last, which stays whole:
+
+- `UK`, the kept columns of the eigenvectors: about d k numbers for d
+  states of which k are kept, against d^2 before.
+- `Z` (T > 0), the discarded part of the backward step: k^2.
+- the kept-discarded and discarded-kept blocks of each operator: about
+  2 k (d - k), against d^2 before.
+
+R^n is formed on the kept states only, and a shell's `UK` and `Z` are
+dropped once the backward pass has read them. With d = 4k this is about
+11 k^2 numbers per shell and operator, against about 48 k^2 for every
+block plus a dense R^n. Two cases keep the discarded-discarded blocks
+until the backward pass: raw poles (`bins_per_decade=None`), and T > 0
+with `stop_tol`. The bins hang on w_min, which by default is set by the
+last shell, and only the fixed-point stop leaves that shell unknown
+before the pass. `store="disk"` writes the same arrays to one file per
+shell under `spill_dir` (default the temporary directory of the system)
+and reads them back through a memory map. The files have no name, so the
+system removes them at the end, also when the process is killed.
+`spill_dir` has to be on a disk: a file on a tmpfs is memory, and on the
+compute nodes of Triton /tmp is a tmpfs whose files count as memory of
+the job, so there "disk" with the default saves nothing.
+`store="full"` is the old route, every block and a dense R^n, kept as
+the reference. The three give the same poles to roundoff. On clusters of
+four orbitals, at T = 0 and T > 0, raw and binned, cut and whole on
+shell 0, with `stop_omega` and `stop_tol`, the weights differ by less
+than 6e-17 and the broadened curves by 6e-16 of their peak
+(`test_lean_storage_gives_the_poles_of_the_full_one`). On the cluster of
+six orbitals below, at keep 1500 and 3000, they differ by 1.1e-15 of the
+largest weight and of the peak.
+
+One twist on a synthetic cluster of six Hubbard orbitals (4096 states,
+random real hoppings at the eV scale, shell 0 whole), Lambda = 2, zp
+mesh, T = 4e-4, 36 shells, one operator, one core of Triton:
+
+| keep | full: peak, time | lean: peak, time | disk: peak, time | stored, full and lean |
+|---|---|---|---|---|
+| 1500 | 1.70 GB, 18 s | 0.50 GB, 15 s | | 1.56 and 0.35 GB |
+| 3000 | 5.12 GB, 76 s | 1.46 GB, 59 s | 0.60 GB, 58 s | 5.05 and 1.24 GB |
+| 4500 | | 2.95 GB, 151 s | | 2.64 GB lean |
+| 6000 | | 4.99 GB, 307 s | | 4.51 GB lean |
+| 8000 | | 8.49 GB, 647 s | 2.37 GB, 654 s | 7.79 GB lean |
+
+The peak is the resident set of the process, 0.12 GB of it Python and
+the cluster. The lean store grows as keep^2, 0.12 to 0.15 GB per 1000^2
+of keep^2 here, and the peak sits 0.1 to 0.6 GB above it, which is the
+shell being built. The full storage was 4.1 times the lean one at keep
+3000, so it would take about 20 GB at keep 6000 and 36 GB at keep 8000.
+With "disk" the files were on the scratch disk of Triton (Lustre). The
+peak is then the shell being built and the pages of the file in use,
+the files hold the lean store, and the time is that of "lean". The time
+went down by about a quarter against "full", since the products with a
+dense R^n that was zero off its kept block are gone. Each further tip
+operator adds its two blocks per shell, roughly half of the lean store
+of one operator.
 
 ## 7. Checks against ED
 
@@ -251,6 +404,12 @@ their own Jordan-Wigner operators, so they share no code with the shell.
   of the short chain to 3e-15 at T = 0 and T = 0.1, with total = sum_rule
   to 1e-12. On a 16-site chain at keep 80 the weights add up to the sum
   rule to 1e-11.
+- Shell 0 whole. A four-orbital cluster (256 states) with `keep0=None`,
+  the Wilson site 0 coupled and three sites after it with t = 0, cut at
+  keep 100 on shell 1, gives the untruncated cluster with one site to
+  1e-11; cut by keep on shell 0 it does not. With keep above the size of
+  the cluster, `keep0=None` gives the same poles bit for bit, and the
+  default gives those of `keep0=keep` bit for bit.
 
 ## 7a. Convergence of a dI/dV curve
 
@@ -278,6 +437,11 @@ be varied one at a time.
   not monotone in keep: keep = 2000 was closer at zero bias and further
   at the edge of the bias range. So the check is made against a larger
   keep over the bias range that is fitted.
+- The cut of shell 0 by keep is a separate error from the keep of the
+  later shells, and `keep0=None` removes it (section 4b, the cut of
+  shell 0). When `info["start_cut"]` shows a small exchange share, a
+  curve that still moves with keep needs a larger keep on every shell,
+  not a whole shell 0.
 
 The thermal convolution of a fine bias grid is cheap: one broadening on
 a shared grid, about 2 s per twist and operator for 1000 biases.
@@ -321,7 +485,10 @@ changed when we ran it.
   the metal is lost, and `share` does not see it.
 - An exact start shell for large clusters. The eigenstates of the cluster
   are an input, so a cluster of a few thousand states in the window is
-  the practical limit, set by keep.
+  the practical limit. With `keep0=None` shell 0 is kept whole, and the
+  limit is the keep of the later shells: every shell stores its
+  eigenvectors, its operators and its density matrix, which grows as
+  keep squared.
 
 ## 10. Papers
 
