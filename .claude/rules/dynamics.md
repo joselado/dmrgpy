@@ -122,6 +122,40 @@ edited. The convention every submode returns is in the module docstring of
   reorthogonalization removes (`test_nh_time_evolution.py`). `TDVP_GSE` stops growing the
   bond dimension after `tdvp_gse_sweeps` steps, so a growing-entanglement
   quench saturates; recorded, not changed.
+- **The global subspace expansion returns the same state, through exact
+  isometries, on both backends** (`pyitensor/gse.py`, and v3's
+  `gse_add_basis` in `chain_session.h`, dmrgpy's own copy of the
+  vendored `addBasis()`, which is no longer called). The new directions
+  are eigenvectors of the companions' density matrix projected onto the
+  complement of the state's basis, truncated relative to the trace of
+  that projected matrix. Near an eigenstate the matrix is rounding noise,
+  its eigenvectors mix the old basis in, and they were kept: A A^dagger
+  0.3 to 0.6 off the identity, bonds of 24 where the first bond holds 2,
+  1-F up to 0.14, and `TDVP_GSE` at the defaults 1e-2 to 6e-2 off ED in
+  5 of 8 runs on a 6-site spin-1 ground state under its own H (v3), 3e-6
+  to 3e-5 in every run at 8 sites of spin 1/2. A METTS sample of a ring
+  started polarized along x, with a weak 1e-4 Sz_0 on top, came out 1-F
+  = 0.14 to 1.0 off exp(-H/2T)|p>. Now three things hold, the same in
+  both: no eigenvalue at or below 100 eps times the norm of the
+  UNPROJECTED matrix is kept (`_new_direction_count`,
+  `gse_new_direction_count`); the kept block is projected out of the old
+  basis twice, and replaced by its left singular vectors above 1/2 when
+  it is then not orthonormal to 1e-12; and a certificate, 1-F above
+  1e-12 or an enlarged tensor off an isometry by more than 1e-10, returns
+  the input unexpanded with an `ExpansionWarning` naming the route
+  ("python" warns inside the expansion, v3 counts in
+  `take_gse_rejections()` and `gse.warn_session_rejections` warns after
+  `TDVP_GSE`, CLIK-MPS and METTS). Do NOT drop the floor, the second
+  projection or the certificate. Do NOT move the cutoff to the trace of
+  the unprojected matrix either: measured, it drops weak genuine
+  directions in an ordinary quench, and one-site TDVP then depends on
+  rounding (the units test of `test_pyitensor_time_evolution_review.py`
+  1.8e-6 off for 1e-8, the v3 left-edge test of
+  `test_audit_2026_09_24c_realtime.py` 1.04e-5 for 1e-5). The genuine
+  directions of a converged ground state, 1e-15 to 3e-11 of the norm,
+  are kept, so its edge bonds can grow past the left space, up to
+  `krylov_order` times it; that growth is exact
+  (`test_audit_2026_12_10_gse.py`).
 - **A `"python"` TDVP step reuses its environments** (2026-12-06,
   `tdvp.REUSE_ENVIRONMENTS`): the right-to-left half-sweep takes the left
   environments of the left-to-right one, and the loops of `chain.py` hand
