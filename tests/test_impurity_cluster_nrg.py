@@ -649,7 +649,7 @@ def test_store_validation():
     assert r.store == "full"
 
 
-def _dense_carry(blocks, nk, comps, U, shift):
+def _dense_carry(blocks, nk, comps, U, shift, dev=None, Ud=None):
     """The product-basis form of nrgspectral._carry, as it was before the
     row slices: the dense matrix M and U^T M U."""
     out = {}
@@ -673,7 +673,7 @@ def _dense_carry(blocks, nk, comps, U, shift):
     return out
 
 
-def _dense_site_f(comps, U, nk):
+def _dense_site_f(comps, U, nk, dev=None, Ud=None):
     """The product-basis form of nrgspectral._site_f, as it was before
     the row slices."""
     F = {1: {}, -1: {}}

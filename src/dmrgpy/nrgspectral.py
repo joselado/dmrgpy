@@ -109,7 +109,7 @@ import warnings
 
 import numpy as np
 
-from . import capabilities, wilsonchain
+from . import capabilities, nrgdevice, wilsonchain
 from .nrgthermo import _NLOC, _S2LOC, _CLOC, _components, _block_hamiltonian
 
 LOG4 = np.log(4.0)
@@ -348,14 +348,16 @@ def _truncate(e, keep, omega):
     return {lab: int(np.sum(v <= ecut)) for lab, v in e.items()}
 
 
-def _carry(blocks, nk, comps, U, shift):
+def _carry(blocks, nk, comps, U, shift, dev=None, Ud=None):
     """An operator on the first sites, O x 1 in the product basis of the
     next shell, between all its eigenstates. blocks are the matrices of
     the previous shell (all states), of which the kept ones are used.
 
     The product-basis matrix is zero outside a few blocks, so
     U[lo]^T M U[li] is formed from the row slices of U that meet a block,
-    stacked into one product, never from the dense M."""
+    stacked into one product, never from the dense M. With dev (a
+    nrgdevice.TorchDevice) and Ud (the eigenvectors on it), a product of
+    at least nrgdevice.FLOP_MIN multiply-adds runs on the device."""
     out = {}
     pos = {lab: {(l, a): (o, k) for l, a, o, k in cl}
            for lab, (cl, d) in comps.items()}
@@ -363,25 +365,38 @@ def _carry(blocks, nk, comps, U, shift):
         lo = (li[0] + shift[0], li[1] + shift[1])
         if lo not in comps:
             continue
-        left, right = [], []
+        pieces = []
         for l, a, o, k in cl:
             lp = (l[0] + shift[0], l[1] + shift[1])
             if (lp, a) not in pos[lo] or (lp, l) not in blocks:
                 continue
             o2, k2 = pos[lo][(lp, a)]
-            left.append(U[lo][o2:o2+k2])
-            right.append(blocks[(lp, l)][:k2, :k] @ U[li][o:o+k])
-        if left:
-            out[(lo, li)] = (np.concatenate(left, axis=0).T
-                             @ np.concatenate(right, axis=0))
+            pieces.append(((lp, l), o2, k2, o, k))
+        if not pieces:
+            continue
+        rows = sum(p[2] for p in pieces)
+        if dev is not None and (rows*U[lo].shape[1]*U[li].shape[1]
+                                >= nrgdevice.FLOP_MIN):
+            out[(lo, li)] = dev.stacked(
+                [Ud[lo][o2:o2+k2] for key, o2, k2, o, k in pieces],
+                [dev.put(blocks[key][:k2, :k]) @ Ud[li][o:o+k]
+                 for key, o2, k2, o, k in pieces])
+            continue
+        left = [U[lo][o2:o2+k2] for key, o2, k2, o, k in pieces]
+        right = [blocks[key][:k2, :k] @ U[li][o:o+k]
+                 for key, o2, k2, o, k in pieces]
+        out[(lo, li)] = (np.concatenate(left, axis=0).T
+                         @ np.concatenate(right, axis=0))
     return out
 
 
-def _site_f(comps, U, nk):
+def _site_f(comps, U, nk, dev=None, Ud=None):
     """<lower|f_{N s}|upper> of the site just added, between kept states,
     with the Jordan-Wigner sign (-1)^Q of the old state. The matrix in the
     product basis is a sum of signed identity blocks, so it is applied as
-    row slices of the two eigenvector sets, stacked into one product."""
+    row slices of the two eigenvector sets, stacked into one product, on
+    the device for a product of at least nrgdevice.FLOP_MIN multiply-adds
+    when dev and Ud (the eigenvectors on it) are given."""
     F = {1: {}, -1: {}}
     for s in (1, -1):
         for lab, k in nk.items():
@@ -392,14 +407,21 @@ def _site_f(comps, U, nk):
             cl2, d2 = comps[lab2]
             k2 = nk[lab2]
             pos2 = {(l, a): (o, kk) for l, a, o, kk in cl2}
-            left, right = [], []
+            pieces = []
             for (a1, a2), cv in _CLOC[s].items():
                 for l, a, o, kk in cl:
                     if a == a2 and (l, a1) in pos2:
                         o1 = pos2[(l, a1)][0]
                         sign = -1.0 if l[0] % 2 else 1.0
-                        left.append((cv*sign)*U[lab2][o1:o1+kk, :k2])
-                        right.append(U[lab][o:o+kk, :k])
+                        pieces.append((cv*sign, o1, o, kk))
+            rows = sum(p[3] for p in pieces)
+            if dev is not None and rows*k2*k >= nrgdevice.FLOP_MIN:
+                F[s][(lab2, lab)] = dev.stacked(
+                    [c*Ud[lab2][o1:o1+kk, :k2] for c, o1, o, kk in pieces],
+                    [Ud[lab][o:o+kk, :k] for c, o1, o, kk in pieces])
+                continue
+            left = [c*U[lab2][o1:o1+kk, :k2] for c, o1, o, kk in pieces]
+            right = [U[lab][o:o+kk, :k] for c, o1, o, kk in pieces]
             if left:
                 F[s][(lab2, lab)] = (np.concatenate(left, axis=0).T
                                      @ np.concatenate(right, axis=0))
@@ -447,7 +469,8 @@ def _start_keep(keep, keep0):
 
 
 def iterate(start, eps, t, keep=400, flip=False, stop_tol=None, stop_nlev=16,
-            stop_extra=4, stop_omega=None, keep0=KEEP0_SAME, _lean=None):
+            stop_extra=4, stop_omega=None, keep0=KEEP0_SAME, _lean=None,
+            device=None):
     """The forward pass: from the StartShell start, add one site per
     (eps[k], t[k]), t[k] the hopping from the last site of the previous
     shell to the new one. Returns the list of _Shell, start first.
@@ -472,11 +495,16 @@ def iterate(start, eps, t, keep=400, flip=False, stop_tol=None, stop_nlev=16,
     _lean (a _Lean, spectral_poles' default) trims every shell but the
     last once it is built, to what the backward pass and the Lehmann sum
     read (_Lean.trim); without it every shell keeps all its eigenvectors
-    and operator blocks."""
+    and operator blocks.
+
+    device runs the eigh of the blocks and the products of _carry and
+    _site_f on a device (nrgdevice: None the host, "torch" a CUDA card,
+    "torch:cpu" the same route on the CPU, for tests)."""
     if len(eps) != len(t):
         raise ValueError("iterate needs one hopping per added site")
     _check_keep(keep)
     k0 = _start_keep(keep, keep0)
+    dev = nrgdevice.get_device(device)
     e0 = min(v[0] for v in start.E.values() if len(v))
     erel = {lab: np.asarray(v) - e0 for lab, v in start.E.items()}
     sh = _Shell(e=erel, e0=e0, de=0.0, nk=_truncate(erel, k0, start.omega),
@@ -495,10 +523,17 @@ def iterate(start, eps, t, keep=400, flip=False, stop_tol=None, stop_nlev=16,
               for s in (1, -1)}
         comps = _components(kE)
         old = {"E": kE, "F": kF}
-        eig = {}
-        for new, (cl, d) in comps.items():
-            H = _block_hamiltonian(old, cl, d, ek, "hop", tk)
-            eig[new] = np.linalg.eigh(H)
+        eig, Ud = {}, None
+        if dev is None:
+            for new, (cl, d) in comps.items():
+                H = _block_hamiltonian(old, cl, d, ek, "hop", tk)
+                eig[new] = np.linalg.eigh(H)
+        else:
+            Ud = {}
+            for new, (cl, d) in comps.items():
+                H = _block_hamiltonian(old, cl, d, ek, "hop", tk)
+                e, V, Ud[new] = dev.eigh(H)
+                eig[new] = (e, V)
         if flip:
             _flip_average(eig)
         e0 = min(e[0] for e, _ in eig.values())
@@ -510,10 +545,11 @@ def iterate(start, eps, t, keep=400, flip=False, stop_tol=None, stop_nlev=16,
         for name, blocks in sh.ops.items():
             kept = {key: M for key, M in blocks.items()
                     if nk.get(key[0], 0) > 0 and nk.get(key[1], 0) > 0}
-            ops[name] = _carry(kept, nk, comps, U, start.shift[name])
+            ops[name] = _carry(kept, nk, comps, U, start.shift[name],
+                               dev=dev, Ud=Ud)
         if _lean is not None:
             sh.ops = None # its kept-kept blocks, read by _carry just above
-        F = _site_f(comps, U, nk_new)
+        F = _site_f(comps, U, nk_new, dev=dev, Ud=Ud)
         sh = _Shell(e=erel, e0=sh.e0 + e0, de=e0, nk=nk_new, U=U, comps=comps,
                     ops=ops, omega=omega)
         shells.append(sh)
@@ -960,7 +996,7 @@ def spectral_poles(start, eps, t, keep=400, T=0.0, flip=None,
                    bins_per_decade=200, w_min=None, deg_tol=DEG_TOL,
                    shells=None, stop_tol=None, stop_nlev=16, stop_extra=4,
                    stop_omega=None, keep0=KEEP0_SAME, store="lean",
-                   spill_dir=None):
+                   spill_dir=None, device=None):
     """Poles of A(w) of every operator of start (a StartShell) on the
     chain that continues it with the onsite energies eps and hoppings t
     (t[k] links the last site of the previous shell to the site of
@@ -990,7 +1026,13 @@ def spectral_poles(start, eps, t, keep=400, T=0.0, flip=None,
     go when the call ends; spill_dir has to be on a disk, since a file on
     a tmpfs (/tmp on many clusters) is memory. stored_bytes on the result
     is what
-    the shells held at the end of the forward pass (and R for "full")."""
+    the shells held at the end of the forward pass (and R for "full").
+
+    device runs the forward pass on a device (iterate, nrgdevice): None
+    the host, "torch" a CUDA card through PyTorch (the host, with a
+    warning, when there is none), "torch:cpu" the same route on the CPU.
+    The poles agree with the host to the rounding of the two eigensolvers;
+    shells given by the caller are not recomputed."""
     eps, t = np.asarray(eps, dtype=float), np.asarray(t, dtype=float)
     if T < 0.0:
         raise ValueError("T must be >= 0, got %r" % (T,))
@@ -1010,7 +1052,7 @@ def spectral_poles(start, eps, t, keep=400, T=0.0, flip=None,
             shells = iterate(start, eps, t, keep=keep, flip=flip,
                              stop_tol=stop_tol, stop_nlev=stop_nlev,
                              stop_extra=stop_extra, stop_omega=stop_omega,
-                             keep0=keep0)
+                             keep0=keep0, device=device)
         return _poles_full(start, shells, T, deg_tol, bins_per_decade, w_min,
                            keep, keep0, flip)
     spill = (spill_dir or "") if store == "disk" else None
@@ -1030,7 +1072,7 @@ def spectral_poles(start, eps, t, keep=400, T=0.0, flip=None,
         shells = iterate(start, eps, t, keep=keep, flip=flip,
                          stop_tol=stop_tol, stop_nlev=stop_nlev,
                          stop_extra=stop_extra, stop_omega=stop_omega,
-                         keep0=keep0, _lean=lean)
+                         keep0=keep0, _lean=lean, device=device)
         last = shells[-1]
         stored = lean.bytes + _nbytes(last.U) + _nbytes(last.ops)
         spread = max(float(max(np.max(e) for e in sh.e.values()))
