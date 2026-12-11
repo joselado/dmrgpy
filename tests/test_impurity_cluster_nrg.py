@@ -520,35 +520,36 @@ def test_whole_cluster_cut_from_shell_1_equals_short_chain(T):
     assert r4.trace == pytest.approx(1.0, abs=1e-12)
 
 
-@pytest.mark.parametrize("kind,seed,scale,Gamma,keep", [
-    ("and", 1, 0.5, 0.01, 48), ("hub", 0, 0.25, 0.03, 32)])
-def test_whole_cluster_lowers_the_error_of_a_cut_that_drops_exchange(
-        kind, seed, scale, Gamma, keep):
-    """At a keep that drops a large share of the exchange weight of the
-    cluster (0.21 and 0.06), keeping the cluster whole brings the curve
-    closer to the reference (cluster whole, keep 800) than the cut by
-    keep, in units of the peak at one twist (measured 0.52 against 0.34
-    and 0.42 against 0.28). Both errors are large: the later shells need
-    a larger keep, which keep0 does not change."""
+@pytest.mark.parametrize("kind,seed,scale,Gamma", [
+    ("and", 1, 0.5, 0.01), ("hub", 0, 0.25, 0.03)])
+def test_the_cut_of_the_cluster_alone_follows_its_exchange_share(
+        kind, seed, scale, Gamma):
+    """keep=None on two Wilson sites, so that every later shell is exact
+    and only the cluster is cut, by keep0. As keep0 grows, the error of
+    the poles against the whole cluster falls with the exchange share of
+    start_cut (measured 5.3e-2, 3.0e-2, 7.6e-4, 2.1e-6 at shares 0.40,
+    0.011, 2.1e-4, 4e-7, and 6.2e-2, 2.9e-2, 5.3e-4, 2.3e-5 at 0.061,
+    0.028, 3.5e-4, 2.5e-6), and a share above START_CUT_TOL is an error
+    above 1e-3 of the resolvent."""
     st = random_cluster(kind, seed, scale=scale)
-    T = Gamma/40.0
-    es = np.linspace(-3*Gamma, 3*Gamma, 61)
-
-    def curve(keep, keep0):
-        r = nrgspectral.impurity_poles(st, Gamma, n=60, D=0.5, keep=keep,
-                                       keep0=keep0, T=T)
-        return 2*nrgspectral.curve(es, *r.by_operator["d_up"], T=T,
-                                   omega_N=r.omega_n[-1], b=0.3), r
-
-    ref, _ = curve(800, None)
-    top = np.max(ref)
-    with pytest.warns(RuntimeWarning, match="keep0"):
-        old, r = curve(keep, "keep")
-    new, _ = curve(keep, None)
-    assert r.start_cut["exchange"]["hyb"] > 0.05
-    e_old = np.max(np.abs(old - ref))/top
-    e_new = np.max(np.abs(new - ref))/top
-    assert e_new < e_old - 0.1
+    eps, t = wilsonchain.wilson_chain(2, Lambda=2.0, band=(-0.5, 0.5),
+                                      z=0.1, mesh="zp")
+    kw = dict(n=2, D=0.5, keep=None, wilson=(eps, t), bins_per_decade=None)
+    ref = nrgspectral.impurity_poles(st, Gamma, keep0=None, **kw)
+    R = resolvent(ref.omega, ref.weight)
+    errs, shares = [], []
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore", RuntimeWarning)
+        for k0 in (32, 64, 128, 192):
+            r = nrgspectral.impurity_poles(st, Gamma, keep0=k0, **kw)
+            errs.append(np.max(np.abs(resolvent(r.omega, r.weight) - R))
+                        / np.max(np.abs(R)))
+            shares.append(r.start_cut["exchange"]["hyb"])
+    assert np.all(np.diff(errs) < 0) and np.all(np.diff(shares) < 0)
+    assert errs[-1] < 1e-4
+    for e, x in zip(errs, shares):
+        if x > nrgspectral.START_CUT_TOL:
+            assert e > 1e-3
 
 
 def test_start_cut_warns_only_when_the_cut_drops_exchange():

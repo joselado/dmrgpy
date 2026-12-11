@@ -63,7 +63,7 @@ for key in ["f_end", "c_end"]:
 - `keep`, `Lambda`, `D`, `n`: the NRG itself, passed to `impurity_poles`.
 - `keep0`: the states kept on shell 0, the cluster itself. By default it
   is `keep`; `keep0=None` keeps the whole cluster and cuts from shell 1
-  on. See the cut of shell 0 in section 4.
+  on. See section 4b.
 
 ## 1. The question
 
@@ -142,69 +142,6 @@ There are two cuts, and they are different.
 So convergence in keep cannot detect what the window removes, and the two
 have to be varied separately.
 
-### The cut of shell 0
-
-What does a cluster state above the keep of shell 0 lose? Its bare pole
-stays, but the virtual charge processes through it are gone. These
-processes give the exchange of the cluster with the metal, and the Kondo
-scale depends on it exponentially. `keep0=None` keeps shell 0 whole and
-cuts from shell 1 on, which is the usual NRG choice for a large impurity.
-
-`start_cut` measures what the cut drops, and `impurity_poles` and
-`impurity_didv` always report it (`r.start_cut`, `info["start_cut"]`).
-It counts the dropped states and gives the lowest dropped energy. For
-the hybridizing orbital d (`hyb`) and for each tip operator O, it sums
-|<x|O|g>|^2 and |<x|O^dag|g>|^2 over the ground manifold g of the cluster
-and over the states x of shell 0, and gives the share that ends on
-dropped states in two forms:
-
-- `weight`, the plain share.
-- `exchange`, the share weighted by ln(1 + D/max(E_x - E_g, Gamma)). This
-  is the second-order weight of a virtual state at E_x over a flat band
-  of half width D, so a state far above the band counts as D/E_x.
-
-When shell 0 is cut and the exchange share of d is above
-`START_CUT_TOL` = 5e-3, a `RuntimeWarning` names `keep0`, once per
-`impurity_didv` call. The threshold comes from synthetic clusters of four
-to six orbitals (Hubbard clusters and a correlated level on a small band,
-random real hoppings, the bath on orbital 0, one twist, curves in units
-of their peak):
-
-- Below an exchange share of 1e-3 (104 cases at keep 96 to 400) the cut
-  moved the curve by at most 0.015.
-- From 5e-3 to 3e-2 it moved the curve by 0.003 to 0.25, and above 3e-2
-  by 0.008 to 0.9.
-- On a six-site Hubbard cluster with 4096 states, the cut at keep 250,
-  500 and 1000 had exchange shares of 7e-3, 1.4e-3 and 3e-4, and moved
-  the curve by 0.042, 0.002 and 5e-4.
-
-So the warning stays silent where the cut does not matter, with a factor
-of 5 of margin over the largest share that moved nothing. The share is a
-flag, not an error bar: between 1e-3 and 5e-3 single cases still moved
-by 0.11, at keep 100, where the keep of the later shells alone moves the
-curve by more.
-
-Keeping shell 0 whole makes shell 1 four times larger, once. On the
-six-site cluster one twist took 6.7 s at keep 1000 with the cut and
-10.9 s whole, and 1.8 s against 5.9 s at keep 250. The blocks of shell 1
-are stored dense, which at a few thousand states in shell 0 costs less
-than the later shells together, since every shell keeps its eigenvectors
-and operators for the backward pass.
-
-What `keep0=None` does not fix is the keep of the later shells. A large
-cluster leaves many low states in every shell, so it needs a larger keep
-on all of them, and `start_cut` does not see that. On five-site clusters
-(1024 states) with shell 0 whole, the curve moved by 0.01 to 3
-between keep k and 1.25 k at k = 100 to 400. Against a reference with
-shell 0 whole at keep 1400, the change from the cut of shell 0 was
-larger than that in 2 of 72 cases, and shell 0 whole changed the error
-by more than 0.02 in 8 of them: it lowered the error in 5 and raised it
-in 3, all at keep 100 or 200. Where the cut drops a large exchange share
-(0.06 and 0.21 on two four-site clusters) shell 0 whole lowered the
-error against a reference at keep 800 from 0.42 to 0.28 and from 0.52
-to 0.34 of the peak. Most of the error was still the keep of the later
-shells.
-
 A sector computed only up to some energy (Lanczos) declares its ceiling,
 the first energy it does not hold. The electron numbers outside the
 stored ones, Ne - dn - 1 and Ne + dn + 1 for a cluster stored from
@@ -249,6 +186,78 @@ and `fermion_impurity_shell(v={key: weight}, tips=[keys])` forms the
 blocks of d and the tip operators from them. The weights are in the real
 gauge of the cluster. tD multiplies d as it is, so with sum v^2 = 1
 Gamma is still the half width of a free level.
+
+## 4b. The cut of shell 0
+
+What does a cluster state above the keep of shell 0 lose? Its bare pole
+stays, but the virtual charge processes through it are gone. These
+processes give the exchange of the cluster with the metal, and the Kondo
+scale depends on it exponentially. `keep0=None` keeps shell 0 whole and
+cuts from shell 1 on, which is the usual NRG choice for a large impurity.
+
+`start_cut` measures what the cut drops, and `impurity_poles` and
+`impurity_didv` always report it (`r.start_cut`, `info["start_cut"]`).
+It counts the dropped states and gives the lowest dropped energy. For
+the hybridizing orbital d (`hyb`) and for each tip operator O, it sums
+|<x|O|g>|^2 and |<x|O^dag|g>|^2 over the ground manifold g of the cluster
+and over the states x of shell 0, and gives the share that ends on
+dropped states in two forms:
+
+- `weight`, the plain share.
+- `exchange`, the share weighted by ln(1 + D/max(E_x - E_g, Gamma)). This
+  is the second-order weight of a virtual state at E_x over a flat band
+  of half width D, so a state far above the band counts as D/E_x.
+
+When shell 0 is cut and the exchange share of d is above
+`START_CUT_TOL` = 5e-3, a `RuntimeWarning` names `keep0`, once per
+`impurity_didv` call. The threshold comes from synthetic clusters of four
+to six orbitals (Hubbard clusters and a correlated level on a small band,
+random real hoppings, the bath on orbital 0).
+
+The simplest check cuts shell 0 alone. With keep=None on two Wilson
+sites every later shell is exact, and keep0 is the only cut. On four
+four-orbital clusters the error of the resolvent, relative to that of
+the whole cluster, was 0.1 to 4 times the exchange share from shares of
+0.4 down to 2e-4, at T = 0 and T > 0 alike. At keep0 = 32, 64, 128 and
+192 one cluster gave errors of 5.3e-2, 3.0e-2, 7.6e-4 and 2.1e-6 at
+shares of 0.40, 0.011, 2.1e-4 and 4e-7. Below 1e-4 the error can be
+larger than the share (1.6e-3 at a share of 1e-4 on one cluster).
+
+On full curves (one twist, in units of the peak) the cut of shell 0 and
+the keep of the later shells act together:
+
+- Below an exchange share of 1e-3 (104 cases at keep 96 to 400) the cut
+  moved the curve by at most 0.015.
+- From 5e-3 to 3e-2 it moved the curve by 0.003 to 0.25, and above 3e-2
+  by 0.008 to 0.9.
+- On a six-site Hubbard cluster with 4096 states, the cut at keep 250,
+  500 and 1000 had exchange shares of 7e-3, 1.4e-3 and 3e-4, and moved
+  the curve by 0.042, 0.002 and 5e-4.
+
+So 5e-3 is a share where the cut alone is an error of about 1e-2. The
+share is a flag, not an error bar. On one five-site cluster at keep 100
+a share of 3.5e-3 moved the curve by 0.11 and the warning missed it,
+while the curve with shell 0 whole was itself 0.17 off the reference
+there.
+
+Keeping shell 0 whole makes shell 1 four times larger, once. On the
+six-site cluster one twist took 6.7 s at keep 1000 with the cut and
+10.9 s whole, and 1.8 s against 5.9 s at keep 250. The blocks of shell 1
+are stored dense, which at a few thousand states in shell 0 costs less
+than the later shells together, since every shell keeps its eigenvectors
+and operators for the backward pass.
+
+What `keep0=None` does not fix is the keep of the later shells. A large
+cluster leaves many low states in every shell, so it needs a larger keep
+on all of them, and `start_cut` does not see that. On five-site clusters
+(1024 states) with shell 0 whole, the curve moved by 0.01 to 3
+between keep k and 1.25 k at k = 100 to 400. Against a reference with
+shell 0 whole at keep 1400, the change from the cut of shell 0 was
+larger than that in 2 of 72 cases, and shell 0 whole changed the error
+by more than 0.02 in 8 of them: it lowered the error in 5 and raised it
+in 3, all at keep 100 or 200. So most of the error was the keep of the
+later shells, and at a small keep shell 0 whole is not always closer to
+the reference.
 
 ## 5. The real gauge
 
@@ -352,7 +361,7 @@ be varied one at a time.
   at the edge of the bias range. So the check is made against a larger
   keep over the bias range that is fitted.
 - The cut of shell 0 by keep is a separate error from the keep of the
-  later shells, and `keep0=None` removes it (section 4, the cut of
+  later shells, and `keep0=None` removes it (section 4b, the cut of
   shell 0). When `info["start_cut"]` shows a small exchange share, a
   curve that still moves with keep needs a larger keep on every shell,
   not a whole shell 0.

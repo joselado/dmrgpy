@@ -987,7 +987,7 @@ still moves with keep as the cut of shell 0 without that share: on
 synthetic clusters the keep of the later shells moved the curve more in
 70 of 72 cases. Making `keep0=None` the default moves every result of a
 cluster larger than keep; it is a pick for the author
-(README section 4 of `docs/new_methods/impurity_cluster_nrg/`,
+(README section 4b of `docs/new_methods/impurity_cluster_nrg/`,
 `tests/test_impurity_cluster_nrg.py`).
 
 On v3 a sector solve keeps the impurity charges of its start, since no term
