@@ -233,6 +233,58 @@ def _check_cluster(h, no):
     return h
 
 
+def cluster_from_operator(h):
+    """hcluster(fc, pos) of a cluster Hamiltonian given as an operator:
+    h is a Spinful_Fermionic_Chain_Native of the no cluster orbitals with
+    its Hamiltonian set, or a MultiOperator built on such a chain (orbital
+    i on site i). The returned function moves every factor of every term
+    from site i to site pos[i] of the head chain, which has the same site
+    type, so the operator names carry over unchanged. A chain of another
+    class (Spinful_Fermionic_Chain has two sites per orbital) is refused;
+    a MultiOperator from one is caught by cluster_head_chain, since its
+    sites run past the cluster."""
+    from . import fermionchain
+    from .multioperator import MultiOperator
+    if isinstance(h, fermionchain.Spinful_Fermionic_Chain_Native):
+        if h.hamiltonian is None:
+            raise ValueError("the cluster chain has no Hamiltonian; call "
+                             "set_hamiltonian first")
+        h = h.hamiltonian
+    elif isinstance(h, fermionchain.Many_Body_Chain):
+        raise ValueError("the cluster must be a Spinful_Fermionic_Chain_"
+                         "Native (one site per spinful orbital), got %s"
+                         % type(h).__name__)
+    if not isinstance(h, MultiOperator):
+        raise TypeError("hcluster must be a function hcluster(fc, pos), a "
+                        "Spinful_Fermionic_Chain_Native or a MultiOperator, "
+                        "got %s" % type(h).__name__)
+    terms = [list(term) for term in h.op]
+
+    def hcluster(fc, pos):
+        out = MultiOperator.__new__(MultiOperator)
+        out.name = h.name
+        out.op = []
+        for term in terms:
+            new = [term[0]]
+            for f in term[1:]:
+                if not 0 <= f[1] < len(pos):
+                    # left as it is, for _check_cluster to refuse
+                    new.append([f[0], f[1]])
+                else:
+                    new.append([f[0], pos[f[1]]])
+            out.op.append(new)
+        out.i = len(out.op) - 1
+        return out
+    return hcluster
+
+
+def _as_hcluster(hcluster):
+    """The function form of every accepted cluster input."""
+    if callable(hcluster) and not hasattr(hcluster, "op"):
+        return hcluster
+    return cluster_from_operator(hcluster)
+
+
 def cluster_head_chain(hcluster, v, tD, eps, t, mu=0.0, order=None,
                        itensor_version=None, maxm=128, nsweeps=20,
                        cutoff=1e-12):
@@ -243,7 +295,10 @@ def cluster_head_chain(hcluster, v, tD, eps, t, mu=0.0, order=None,
 
     hcluster(fc, pos) returns the cluster Hamiltonian as a MultiOperator
     on fc with orbital i on site pos[i]; it must be real (module
-    docstring) and act on the cluster sites only. v: the real coupling
+    docstring) and act on the cluster sites only. hcluster can also be a
+    Spinful_Fermionic_Chain_Native of the no orbitals with its
+    Hamiltonian set, or a MultiOperator built on one
+    (cluster_from_operator). v: the real coupling
     vector, one weight per orbital. tD: the hopping of d = sum_i v_i a_i
     to the Wilson site 0. eps: the nh onsite energies, t: the nh - 1
     hoppings between the Wilson sites of the head. mu is subtracted as
@@ -289,7 +344,7 @@ def cluster_head_chain(hcluster, v, tD, eps, t, mu=0.0, order=None,
         pos[i] = site
     fc = fermionchain.Spinful_Fermionic_Chain_Native(
         no + nh, itensor_version=itensor_version)
-    hc = _check_cluster(hcluster(fc, list(pos)), no)
+    hc = _check_cluster(_as_hcluster(hcluster)(fc, list(pos)), no)
     h = 0 if hc is None else hc
     if mu != 0.0:
         for i in range(no):
