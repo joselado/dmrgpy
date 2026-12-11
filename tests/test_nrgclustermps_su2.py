@@ -91,15 +91,15 @@ def test_exact_head_is_a_triplet_and_its_union_is_closed(version):
     c, e0 = solved(fc, NF, 0)
     eps, t = wilson(NH)
     ref = head_sector_energies(TRIPLET, V, eps, t, 0.0, [(NF, 0)])
-    assert e0 == pytest.approx(ref[(NF, 0)], abs=1e-8)
+    assert e0 == pytest.approx(ref[(NF, 0)], abs=1e-8) # LEAD: measure
     info, members = nrgclustermps.multiplet_members(c)
-    assert info["S2"] == pytest.approx(2.0, abs=1e-8)
+    assert info["S2"] == pytest.approx(2.0, abs=1e-8) # LEAD: measure
     assert info["S"] == 1.0 and info["M"] == 0.0
     assert info["members"] == 1 and len(members) == 1
     r = nrgclustermps.tail_poles(c, 1, TIPS, keep=None, basis="joined",
                                  su2=True)
     assert r.su2["S"] == 1.0 and r.su2["members"] == 1
-    assert r.su2["S2"] == pytest.approx(2.0, abs=1e-8)
+    assert r.su2["S2"] == pytest.approx(2.0, abs=1e-8) # LEAD: measure
     assert abs(multiplet_split(r)) < 1e-8 # LEAD: measure
 
 
@@ -122,7 +122,7 @@ def test_truncated_triplet_head_split_and_curve(version):
                                    su2=False)
     assert off.su2 is None
     assert on.su2["S"] == 1.0 and on.su2["members"] == 1
-    assert off.chi <= MAXM_TRUNCATED < on.chi
+    assert off.chi <= MAXM_TRUNCATED < on.chi # LEAD: measure both chi
     s_on, s_off = abs(multiplet_split(on)), abs(multiplet_split(off))
     assert s_off > 1e-3 # LEAD: measure
     assert s_on < 1e-3 and s_on < 0.1*s_off # LEAD: measure
@@ -186,7 +186,9 @@ def test_a_doublet_head_is_unchanged_by_auto(version):
         b = nrgclustermps.tail_poles(c, 1, TIPS, keep=None, basis=basis,
                                      states=None, su2=False)
         assert a.su2["S"] == 0.5 and a.su2["members"] == 0
-        assert a.su2["S2"] == pytest.approx(0.75, abs=1e-3)
+        # LEAD: measure; maxm 8 is below the exact 16, and the bound is
+        # the scale of the warning, 1e-3 of S(S+1) + 1
+        assert a.su2["S2"] == pytest.approx(0.75, abs=1.75e-3)
         assert a.chi == b.chi
         for k in b.by_operator:
             for x, y in zip(a.by_operator[k], b.by_operator[k]):
@@ -203,7 +205,7 @@ def test_scan_states_get_their_members_at_finite_temperature(version):
     measures."""
     fc = triplet_chain(version, 64)
     c, _, en = nrgclustermps.charge_scan(fc)
-    assert c.head_sector == dict(Nf=NF, Sz=0)
+    assert c.head_sector == dict(Nf=NF, Sz=0) # the dense order, LEAD: measure
     r = nrgclustermps.tail_poles(c, 1, TIPS, keep=None, T=0.03)
     assert r.states == [dict(Nf=NF - 1, Sz=1), dict(Nf=NF + 1, Sz=1)]
     assert r.su2["S"] == 1.0
@@ -239,6 +241,8 @@ def test_basis_change_builds_the_members_of_the_half_head(version,
                                                 Lambda=2.0, nkry=30,
                                                 info=True)
     assert r.su2["members"] == 1
+    # LEAD: measure; the half head at maxm 6 must pass graded_basis and
+    # real_gauge for this, which the two spy asserts below do not need
     assert np.isfinite(info["basis_change"]["max"])
     assert any(ch is c for ch in seen)
     assert any(ch is not c for ch in seen) # the head at maxm//2
