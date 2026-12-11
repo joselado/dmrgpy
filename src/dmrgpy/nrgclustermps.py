@@ -84,13 +84,26 @@ member basis is the support of the state and has definite charges.
 <S^2> = ||S^+|GS>||^2 + M0(M0 + 1) and S is the allowed value nearest to
 it. A truncated head mixes in other multiplets with a weight of the
 order of its discarded weight, which moves <S^2> by that weight times
-the distance to the admixed value, 2S + 2 for the nearest one, while
-the rounding is ambiguous only half that distance away; so
-SU2_TOL = 1e-3 of S(S+1) + 1 (the 1 keeps the scale finite at S = 0)
-warns only for a head mixed at the per mille level, far from any
-ambiguity in the rounding. A head of S <= 1/2 at M0 = 0 or 1/2 has no
-member, and its basis is the one of su2=False bit for bit: "auto" and
-True give the same basis, and True only says that it was asked for.
+the distance to the admixed value, 2S + 2 for the nearest one. The
+measure is therefore mixing = |<S^2> - S(S+1)|/(2S + 2) (over 2S when
+<S^2> is below S(S+1) and S - 1 is allowed), the weight of the
+neighbouring multiplet that gives this <S^2>. For S = |M0| every other
+multiplet the state can hold has a larger spin, and mixing is an upper
+bound of the weight outside the multiplet. The number of members is
+S - M0 of the rounded S and is never read off a norm, so the
+contamination of a doublet builds no member, whatever ||S^+|GS>|| is.
+Inside a member of a head of S >= 1 the contamination is kept, since
+its weight is far above MEMBER_CUT: it adds vectors of the charges of
+the member to the union, and takes none away. There are two warnings.
+When members are built they are approximate above mixing = SU2_TOL =
+1e-3, the per mille level, and the warning names maxm. When none is
+built the basis is the one of su2=False bit for bit, and the truncation
+of the head is reported by its own checks; the only thing this step can
+get wrong is S, so it warns when <S^2> is more than half way from
+S(S+1) to the boundary of the rounding (S + 3/4 above it, a mixing of
+about 0.2), and is silent below. A head of S <= 1/2 at M0 = 0 or 1/2
+has no member: "auto" and True give the same basis, and True only says
+that it was asked for.
 At T > 0 every state of states of S >= 1 gets its own members. The
 plain basis is the one left open under R = exp(-i pi S^y_tot), itself a
 rotation of SU(2), and members without their flip images would favour
@@ -426,8 +439,9 @@ def applied(ex, op, p):
 
 
 SU2_MODES = ("auto", True, False)
-SU2_TOL = 1e-3 # <S^2> of a head equals S(S+1) to this, relative to S(S+1) + 1
-# (module docstring, "The multiplet of a head")
+SU2_TOL = 1e-3 # the members of a head are warned as approximate when its
+# <S^2> is off S(S+1) by more than this, relative to the distance to the
+# next multiplet, 2S + 2 (module docstring, "The multiplet of a head")
 MEMBER_CUT = 1e-12 # a member state keeps the Schmidt values whose square is
 # above this times the square of the largest one of the bond
 SZ_TOL = 1e-6 # 2<S^z> of an exported state is an integer to this
@@ -526,16 +540,25 @@ def multiplet_members(c, ex=None, M0=None, where="multiplet_members"):
     passes head_sector["Sz"]/2 of a sector state. <S^2> = ||S^+|GS>||^2 +
     M0(M0 + 1), from S^+|GS> built exactly (_apply_mpo) and before any
     cut, and S is the allowed value (S - |M0| a non-negative integer)
-    nearest to it, with a RuntimeWarning when <S^2> is off S(S+1) by more
-    than SU2_TOL (S(S+1) + 1). For M0 >= 0 the members are
-    (S^+)^k|GS>, M = M0 + 1 .. S, and (S^-)^k|GS> down to M = 0 or 1/2,
-    each normalized and cut by _schmidt_left; for M0 < 0 the mirror. The
-    flip images that the union adds give the other half. A later ladder
-    norm off S(S+1) - M(M +- 1) by more than the same tolerance warns
-    too.
+    nearest to it. mixing = |<S^2> - S(S+1)| over the distance to the
+    next multiplet (2S + 2 above, 2S below when S - 1 is allowed) is the
+    weight of that multiplet that gives this <S^2>, and for S = |M0| an
+    upper bound of the weight outside the multiplet. For M0 >= 0 the
+    members are (S^+)^k|GS>, M = M0 + 1 .. S, and (S^-)^k|GS> down to
+    M = 0 or 1/2, each normalized and cut by _schmidt_left; for M0 < 0
+    the mirror. The flip images that the union adds give the other half.
+    Their number follows from the rounded S alone: a state of S = |M0|
+    with other multiplets mixed in builds none.
 
-    Returns (info, members): info = dict(S, S2, M, members), S2 the
-    measured <S^2> and members their number."""
+    A RuntimeWarning when members are built and mixing is above SU2_TOL
+    (they are approximate), or when a later ladder norm is off S(S+1) -
+    M(M +- 1) by more than SU2_TOL (2S + 2). With no member the basis
+    does not depend on <S^2>, and the warning comes only when S is in
+    doubt: <S^2> more than half way from S(S+1) to the boundary of the
+    rounding.
+
+    Returns (info, members): info = dict(S, S2, M, mixing, members), S2
+    the measured <S^2> and members their number."""
     import warnings
     if ex is None:
         ex = nrgmps.Export(c)
@@ -555,17 +578,33 @@ def multiplet_members(c, ex=None, M0=None, where="multiplet_members"):
     a = abs(M0)
     x = 0.5*(np.sqrt(1.0 + 4.0*max(S2, 0.0)) - 1.0)
     S = a + max(0, int(round(x - a)))
-    scale = S*(S + 1.0) + 1.0
-    if abs(S2 - S*(S + 1.0)) > SU2_TOL*scale:
-        warnings.warn("%s: <S^2> = %.6g of the head state is not S(S+1) for "
-                      "the nearest S = %g to %g of S(S+1) + 1, so the state "
-                      "mixes multiplets and the members built from it are "
-                      "approximate; raise maxm" % (where, S2, S, SU2_TOL),
-                      RuntimeWarning, stacklevel=3)
+    dev = S2 - S*(S + 1.0)
+    # gap: the distance of S(S+1) to the next allowed value on the side of
+    # <S^2>; edge: its distance to the boundary of the rounding there
+    if dev >= 0.0 or S == a:
+        gap, edge = 2.0*S + 2.0, S + 0.75
+    else:
+        gap, edge = 2.0*S, S + 0.25
+    mixing = abs(dev)/gap
     if M0 >= 0:
         n_up, n_dn = int(round(S - M0)), int(round(M0 - (M0 % 1.0)))
     else:
         n_up, n_dn = int(round(-(a % 1.0) - M0)), int(round(M0 + S))
+    if n_up + n_dn > 0:
+        if mixing > SU2_TOL:
+            warnings.warn("%s: <S^2> = %.6g of the head state is off S(S+1) "
+                          "for the nearest S = %g by %.1e of the distance to "
+                          "the next multiplet (above %g), so the state mixes "
+                          "multiplets and the members built from it are "
+                          "approximate; raise maxm"
+                          % (where, S2, S, mixing, SU2_TOL),
+                          RuntimeWarning, stacklevel=3)
+    elif abs(dev) > 0.5*edge:
+        warnings.warn("%s: <S^2> = %.6g of the head state is closer to the "
+                      "boundary of the rounding than to S(S+1) for S = %g, "
+                      "so its spin is in doubt; no member is built and the "
+                      "hand-over basis is the one of su2=False; raise maxm"
+                      % (where, S2, S), RuntimeWarning, stacklevel=3)
     members = []
 
     def member(As, Cs):
@@ -585,7 +624,7 @@ def multiplet_members(c, ex=None, M0=None, where="multiplet_members"):
                 break
             if k > 0 or sign < 0:
                 want = S*(S + 1.0) - M*(M + sign)
-                if abs(r**2 - want) > SU2_TOL*scale:
+                if abs(r**2 - want) > SU2_TOL*(2.0*S + 2.0):
                     warnings.warn("%s: |S^%s|S, M = %g>|^2 = %.6g, not "
                                   "S(S+1) - M(M %s 1) = %.6g for S = %g, so "
                                   "the members are approximate; raise maxm"
@@ -595,8 +634,8 @@ def multiplet_members(c, ex=None, M0=None, where="multiplet_members"):
             cur = member(A, C)
             members.append(cur)
             M = M + sign
-    return dict(S=float(S), S2=float(S2), M=M0, members=len(members)), \
-        members
+    return dict(S=float(S), S2=float(S2), M=M0, mixing=float(mixing),
+                members=len(members)), members
 
 
 def _union_basis(c, exports, p, tips, flip, enrich, tol):
@@ -653,9 +692,9 @@ def _su2_exports(c, ex, export, states, where):
     state itself, never from a caller's export=, whose left tensors need
     not be the state (an identity on the block, for tests); an Export
     among the states is taken as the state it exports. Returns (exports,
-    su2 info): info = dict(S, S2, M of the head, members (their number
-    over the head and the states), states (the dict of multiplet_members
-    of each state))."""
+    su2 info): info = dict(S, S2, M and mixing of the head, members
+    (their number over the head and the states), states (the dict of
+    multiplet_members of each state))."""
     cex = _with_cached_mpo(ex)
     src = cex if export is None else _with_cached_mpo(nrgmps.Export(c))
     head, mem = multiplet_members(c, src, c.head_sector["Sz"]/2.0, where)
@@ -673,8 +712,8 @@ def _su2_exports(c, ex, export, states, where):
         exports += [sx] + mem
         nmem += len(mem)
         per_state.append(inf)
-    info = dict(S=head["S"], S2=head["S2"], M=head["M"], members=nmem,
-                states=per_state)
+    info = dict(S=head["S"], S2=head["S2"], M=head["M"],
+                mixing=head["mixing"], members=nmem, states=per_state)
     return exports, info
 
 
@@ -703,10 +742,11 @@ def handover_shell(c, k0, tips, basis=DEFAULT_BASIS, states=None,
     Returns (StartShell, Export). Its info holds k0, p, chi (the size of
     the hand-over basis), basis, nunion (the vectors of a union before
     its cut, None otherwise), su2 (None with su2=False or the plain
-    basis, else the dict of _su2_exports: S, S2 (the measured <S^2>) and
-    M of the head, members (the member states joined) and states (S, S2,
-    M and members of each state)) and B = 0, which turns on the average
-    of (Q, 2Sz) and (Q, -2Sz) in spectral_poles."""
+    basis, else the dict of _su2_exports: S, S2 (the measured <S^2>), M
+    and mixing (multiplet_members) of the head, members (the member
+    states joined) and states (S, S2, M, mixing and members of each
+    state)) and B = 0, which turns on the average of (Q, 2Sz) and
+    (Q, -2Sz) in spectral_poles."""
     if basis not in BASES:
         raise ValueError("basis must be one of %s, got %r" % (BASES, basis))
     no, nh = len(c.impurity), len(c.wilson)

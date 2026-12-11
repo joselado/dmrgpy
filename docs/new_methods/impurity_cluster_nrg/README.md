@@ -602,9 +602,14 @@ members of negative M. We build S^+|GS> exactly, the MPO of S^+_tot
 applied to the state, and cut its bonds by their Schmidt values, so
 the member basis is the support of the state. The same norm gives
 <S^2> = ||S^+|GS>||^2 + M0(M0 + 1), and S is the allowed value nearest
-to it, with a warning when <S^2> is off S(S+1) by more than 1e-3 of
-S(S+1) + 1. A singlet or a doublet has no member and its basis does not
-change. At T > 0 each scan state of S >= 1 gets its own members, and
+to it. A truncated head is not an exact eigenstate of S^2. Its `mixing`,
+the distance of <S^2> to S(S+1) in units of the distance to the next
+multiplet, 2S + 2, is the weight of that multiplet in the state. When
+members are built, a mixing above 1e-3 warns that they are approximate.
+A singlet or a doublet has no member and its basis does not change,
+whatever its mixing is: the number of members comes from the rounded S,
+so a contaminated doublet builds none. It warns only when <S^2> is so
+far from S(S+1) that S itself is in doubt. At T > 0 each scan state of S >= 1 gets its own members, and
 `basis_change` builds them again on the head at maxm/2. On an exact head
 the union is closed under the block spin; on a truncated head only as
 far as the head is an eigenstate of S^2. `su2=False` is the basis

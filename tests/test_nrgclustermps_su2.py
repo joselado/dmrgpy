@@ -14,7 +14,7 @@ import warnings
 import numpy as np
 import pytest
 
-from dmrgpy import nrgclustermps, nrgspectral
+from dmrgpy import nrgclustermps, nrgmps, nrgspectral
 from test_impurity_cluster_nrg import CLUSTERS
 from test_nrgclustermps import (ES, TD, VERSIONS, exact_route,
                                 head_sector_energies, hcluster, wilson)
@@ -116,12 +116,18 @@ def test_truncated_triplet_head_split_and_curve(version):
     np.random.seed(0)
     fc = triplet_chain(version, MAXM_TRUNCATED, nsweeps=10)
     c, _ = solved(fc, NF, 0)
-    on = nrgclustermps.tail_poles(c, 1, TIPS, keep=None, basis="joined",
-                                  su2=True)
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
+        on = nrgclustermps.tail_poles(c, 1, TIPS, keep=None, basis="joined",
+                                      su2=True)
     off = nrgclustermps.tail_poles(c, 1, TIPS, keep=None, basis="joined",
                                    su2=False)
     assert off.su2 is None
     assert on.su2["S"] == 1.0 and on.su2["members"] == 1
+    # a member is built here, so it is warned as approximate exactly when
+    # the mixing of the head is above SU2_TOL (LEAD: measure the mixing)
+    warned = [w for w in caught if "are approximate" in str(w.message)]
+    assert bool(warned) == (on.su2["mixing"] > nrgclustermps.SU2_TOL)
     assert off.chi <= MAXM_TRUNCATED < on.chi # LEAD: measure both chi
     s_on, s_off = abs(multiplet_split(on)), abs(multiplet_split(off))
     assert s_off > 1e-3 # LEAD: measure
@@ -172,7 +178,23 @@ def test_a_doublet_head_is_unchanged_by_auto(version):
     sites at Nf = 5, maxm 8, below its exact bond dimension 16) has S =
     1/2 at M0 = 1/2, so no member: su2="auto" gives the poles and the last
     shell of su2=False bit for bit, on the joined basis (nrgmps
-    ._joined_basis) and on the enriched one (the union), at T = 0."""
+    ._joined_basis) and on the enriched one (the union), at T = 0.
+
+    The truncated head is not an eigenstate of S^2: <S^2> was measured
+    at 0.75660 on "python" and 0.75640 on v3 (Triton, 22228965), a
+    mixing of 2.2e-3, above SU2_TOL. It is still a doublet and builds no
+    member, since the number of members comes from the rounded S, and
+    with no member nothing depends on <S^2>, so there is no warning.
+
+    <S^2> is checked against what the energy of the state allows, not
+    against the measured number. The state is in (Nf, 2Sz) = (5, 1), so
+    it holds S = 1/2, 3/2 and 5/2 only, and H commutes with S^2. With
+    w_S the weight of spin S and E_S the lowest level of that spin,
+    E >= E_1/2 + w_3/2 (E_3/2 - E_1/2) + w_5/2 (E_5/2 - E_1/2), and
+    <S^2> - 3/4 = 3 w_3/2 + 8 w_5/2. So
+    <S^2> - 3/4 <= (E - E_1/2) max(3/(E_3/2 - E_1/2), 8/(E_5/2 - E_1/2))
+    for every state of the sector, truncated or not. E_3/2 and E_5/2 are
+    the lowest levels of the sectors 2Sz = 3 and 5."""
     np.random.seed(0)
     eps, t = wilson(3)
     fc = nrgclustermps.cluster_head_chain(hcluster(CLUSTERS["dimer"]),
@@ -180,15 +202,36 @@ def test_a_doublet_head_is_unchanged_by_auto(version):
                                           itensor_version=version, maxm=8,
                                           nsweeps=10)
     c, _ = solved(fc, 5)
+    ref = head_sector_energies(CLUSTERS["dimer"], [1.0, 0.0], eps, t, 0.12,
+                               [(5, 1), (5, 3), (5, 5)])
+    g3, g5 = ref[(5, 3)] - ref[(5, 1)], ref[(5, 5)] - ref[(5, 1)]
+    assert g3 > 1e-6 and g5 > 1e-6 # the lowest level of Nf = 5 is a doublet
+    # <H> of the exported state itself, the one <S^2> is measured on
+    ex = nrgmps.Export(c)
+    last = ex.L - 1
+    energy = (ex.block_matrix(nrgmps.block_hamiltonian(c, last), last)[0, 0]
+              / ex.overlap(ex, last)[0, 0])
+    assert energy > ref[(5, 1)] - 1e-9
+    bound = (energy - ref[(5, 1)])*max(3.0/g3, 8.0/g5)
+    # LEAD: measure the bound. Below 0.625, half the distance to the
+    # boundary of the rounding, the energies alone prove the doublet.
+    assert bound < 0.625
     for basis in ("joined", "enriched"):
-        a = nrgclustermps.tail_poles(c, 1, TIPS, keep=None, basis=basis,
-                                     states=None)
+        with warnings.catch_warnings(record=True) as caught:
+            warnings.simplefilter("always")
+            a = nrgclustermps.tail_poles(c, 1, TIPS, keep=None, basis=basis,
+                                         states=None)
+        assert not [w for w in caught if "<S^2>" in str(w.message)]
         b = nrgclustermps.tail_poles(c, 1, TIPS, keep=None, basis=basis,
                                      states=None, su2=False)
         assert a.su2["S"] == 0.5 and a.su2["members"] == 0
-        # LEAD: measure; maxm 8 is below the exact 16, and the bound is
-        # the scale of the warning, 1e-3 of S(S+1) + 1
-        assert a.su2["S2"] == pytest.approx(0.75, abs=1.75e-3)
+        dev = a.su2["S2"] - 0.75
+        assert -1e-12 < dev < bound + 1e-8
+        assert a.su2["mixing"] == pytest.approx(dev/3.0, abs=1e-12)
+        # the measured contamination is above the level at which members
+        # would be warned as approximate, so the silence above is the
+        # rule for a head with no member and not a clean head
+        assert a.su2["mixing"] > nrgclustermps.SU2_TOL
         assert a.chi == b.chi
         for k in b.by_operator:
             for x, y in zip(a.by_operator[k], b.by_operator[k]):
