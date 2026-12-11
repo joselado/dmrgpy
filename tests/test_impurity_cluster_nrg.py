@@ -6,6 +6,8 @@ here with their own Jordan-Wigner operators, on three models: the spin
 cluster of spin_cluster_shell, one Anderson level, and Hubbard clusters
 of two and three orbitals with a pair hopping and a Hund exchange."""
 
+import warnings
+
 import numpy as np
 import pytest
 
@@ -428,3 +430,152 @@ def test_peak_on_a_doublet_and_dip_on_a_singlet():
     with pytest.warns(RuntimeWarning, match="comb"):
         nrgspectral.impurity_didv(es, half_filled_chain(3), 0.12, 0.002,
                                   nz=2, b=0.05, D=1.0, keep=100)
+
+
+def random_cluster(kind, seed, ns=4, scale=0.25):
+    """A synthetic cluster of ns orbitals with random real hoppings:
+    "hub", every orbital a Hubbard site, or "and", orbital 0 a correlated
+    level (e0 = -U/2) on a small band of the others. The bath and the tip
+    sit on orbital 0, and mu is in the middle of the charge gaps of the
+    odd electron number below ns, so the ground state is a doublet."""
+    rng = np.random.default_rng(seed)
+    if kind == "hub":
+        e = rng.uniform(-0.3, 0.3, ns)
+        U = rng.uniform(1.5, 3.0, ns)
+        hop = {(i, j): rng.uniform(-0.6, 0.6) for i in range(ns)
+               for j in range(i + 1, ns)}
+        for i in range(ns - 1):
+            hop[(i, i + 1)] = rng.choice([-1, 1])*rng.uniform(0.8, 1.5)
+    else:
+        e = np.concatenate([[0.0], rng.uniform(-1.5, 1.5, ns - 1)])
+        U = np.zeros(ns)
+        U[0] = rng.uniform(2.5, 4.0)
+        e[0] = -U[0]/2
+        hop = {(0, j): rng.uniform(-0.8, 0.8) for j in range(1, ns)}
+        for i in range(1, ns - 1):
+            hop[(i, i + 1)] = rng.uniform(-1.0, 1.0)
+    c = modes(2*ns)
+    H = scale*cluster_h(c[0::2], c[1::2], e=e, hop=hop, U=U)
+    E, F, ops = nrgspectral.dense_cluster_blocks(H, c[0::2], c[1::2], v=0,
+                                                 tips={"d": 0})
+    E0 = {}
+    for (ne, s2), x in E.items():
+        E0[ne] = min(E0.get(ne, np.inf), x[0])
+    no = ns if ns % 2 else ns - 1
+    mu = 0.5*(E0[no + 1] - E0[no - 1])
+    return nrgspectral.fermion_impurity_shell(E, F, ops, mu=mu)
+
+
+def test_keep0_default_is_the_cut_by_keep():
+    """keep0 left out cuts the cluster by keep, as before it existed:
+    the same poles, bit for bit, as keep0="keep" and keep0=keep."""
+    st = random_cluster("hub", 0)
+    kw = dict(n=10, D=0.5, keep=48, bins_per_decade=None)
+    r = [nrgspectral.impurity_poles(st, 0.03, **kw),
+         nrgspectral.impurity_poles(st, 0.03, keep0="keep", **kw),
+         nrgspectral.impurity_poles(st, 0.03, keep0=48, **kw)]
+    for x in r[1:]:
+        assert np.array_equal(x.omega, r[0].omega)
+        assert np.array_equal(x.weight, r[0].weight)
+    assert r[0].nkept[0] < st.info["nstates"]
+    assert r[0].start_cut["dropped"] == st.info["nstates"] - r[0].nkept[0]
+
+
+def test_keep0_changes_nothing_when_keep_holds_the_cluster():
+    """With keep above the 256 states of the cluster nothing is cut, and
+    keep0=None gives the same poles bit for bit."""
+    st = random_cluster("and", 1)
+    kw = dict(n=8, D=0.5, keep=300, bins_per_decade=None)
+    a = nrgspectral.impurity_poles(st, 0.03, **kw)
+    b = nrgspectral.impurity_poles(st, 0.03, keep0=None, **kw)
+    assert np.array_equal(a.omega, b.omega)
+    assert np.array_equal(a.weight, b.weight)
+    assert a.start_cut["dropped"] == 0 and a.start_cut["e_dropped"] is None
+    assert a.start_cut["exchange"]["hyb"] == 0.0
+
+
+@pytest.mark.parametrize("T", [0.0, 0.05])
+def test_whole_cluster_cut_from_shell_1_equals_short_chain(T):
+    """keep0=None with the cut on shell 1: the cluster and the Wilson
+    site 0 are coupled, the three sites after them are not (t = 0), so
+    every state discarded on shell 1 is an exact eigenstate and the
+    result must be the untruncated one of the cluster with one site. The
+    cluster cut by keep (the default) is not."""
+    st = random_cluster("hub", 0)
+    eps, _ = wilsonchain.wilson_chain(2, Lambda=2.0, band=(-1.0, 1.0),
+                                      z=0.1, mesh="zp")
+    kw = dict(D=1.0, T=T, bins_per_decade=None)
+    r1 = nrgspectral.impurity_poles(st, 0.05, n=1, keep=None,
+                                    wilson=(eps[:1], []), **kw)
+    tail = (np.concatenate([eps[:1], np.zeros(3)]), np.zeros(3))
+    r4 = nrgspectral.impurity_poles(st, 0.05, n=4, keep=100, keep0=None,
+                                    wilson=tail, **kw)
+    old = nrgspectral.impurity_poles(st, 0.05, n=4, keep=100, wilson=tail,
+                                     **kw)
+    assert r4.nkept[0] == 256 and r4.nkept[1] < 1024
+    ref = resolvent(r1.omega, r1.weight)
+    assert np.max(np.abs(resolvent(r4.omega, r4.weight) - ref)) < 1e-11
+    assert np.max(np.abs(resolvent(old.omega, old.weight) - ref)) > 1e-3
+    assert r4.total == pytest.approx(r4.sum_rule, abs=1e-12)
+    assert r4.trace == pytest.approx(1.0, abs=1e-12)
+
+
+@pytest.mark.parametrize("kind,seed,scale,Gamma,keep", [
+    ("and", 1, 0.5, 0.01, 48), ("hub", 0, 0.25, 0.03, 32)])
+def test_whole_cluster_lowers_the_error_of_a_cut_that_drops_exchange(
+        kind, seed, scale, Gamma, keep):
+    """At a keep that drops a large share of the exchange weight of the
+    cluster (0.21 and 0.06), keeping the cluster whole brings the curve
+    closer to the reference (cluster whole, keep 800) than the cut by
+    keep, in units of the peak at one twist (measured 0.52 against 0.34
+    and 0.42 against 0.28). Both errors are large: the later shells need
+    a larger keep, which keep0 does not change."""
+    st = random_cluster(kind, seed, scale=scale)
+    T = Gamma/40.0
+    es = np.linspace(-3*Gamma, 3*Gamma, 61)
+
+    def curve(keep, keep0):
+        r = nrgspectral.impurity_poles(st, Gamma, n=60, D=0.5, keep=keep,
+                                       keep0=keep0, T=T)
+        return 2*nrgspectral.curve(es, *r.by_operator["d_up"], T=T,
+                                   omega_N=r.omega_n[-1], b=0.3), r
+
+    ref, _ = curve(800, None)
+    top = np.max(ref)
+    with pytest.warns(RuntimeWarning, match="keep0"):
+        old, r = curve(keep, "keep")
+    new, _ = curve(keep, None)
+    assert r.start_cut["exchange"]["hyb"] > 0.05
+    e_old = np.max(np.abs(old - ref))/top
+    e_new = np.max(np.abs(new - ref))/top
+    assert e_new < e_old - 0.1
+
+
+def test_start_cut_warns_only_when_the_cut_drops_exchange():
+    """The warning reads the share of the exchange weight of the
+    hybridizing orbital that the cut of the cluster drops: above
+    START_CUT_TOL it warns, once per impurity_didv call, and a cut that
+    drops only states with no weight from the ground state is silent."""
+    st = random_cluster("and", 1, scale=0.5)
+    kw = dict(n=12, D=0.5, nz=2, b=0.3)
+    with pytest.warns(RuntimeWarning, match="keep0") as rec:
+        _, _, info = nrgspectral.impurity_didv(np.array([0.0]), st, 0.01,
+                                               0.0, keep=48, **kw)
+    assert sum("keep0" in str(w.message) for w in rec) == 1
+    cut = info["start_cut"]
+    assert cut["dropped"] > 0 and cut["exchange"]["hyb"] > 0.05
+    assert 0.0 < cut["weight"]["d_up"] <= 1.0
+    with warnings.catch_warnings(record=True) as rec:
+        warnings.simplefilter("always")
+        _, _, info = nrgspectral.impurity_didv(np.array([0.0]), st, 0.01,
+                                               0.0, keep=128, **kw)
+    assert info["start_cut"]["dropped"] > 0
+    assert info["start_cut"]["exchange"]["hyb"] < nrgspectral.START_CUT_TOL
+    assert not any("keep0" in str(w.message) for w in rec)
+
+
+def test_keep0_validation():
+    st = random_cluster("hub", 0)
+    for bad in ("all", 0, True, 2.5):
+        with pytest.raises(ValueError, match="keep0"):
+            nrgspectral.impurity_poles(st, 0.03, n=2, keep=48, keep0=bad)

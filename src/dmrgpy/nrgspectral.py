@@ -34,7 +34,7 @@ n+1 is added as in nrgthermo (its block Hamiltonian, with the
 Jordan-Wigner sign (-1)^Q of the old state on f_{n+1}); every shell keeps
 all its eigenvalues and eigenvectors, the lowest `keep` states are kept
 (the cut moved up past near degenerate partners), and the rest are
-discarded. An operator on the first sites is carried as O x 1 into the
+discarded; the start shell is cut by `keep0`, by default `keep` as well. An operator on the first sites is carried as O x 1 into the
 next product basis, with no sign. Together, the discarded states of every
 shell and all states of the last one are a complete basis of the Fock
 space of the whole chain (Anders and Schiller, cond-mat/0604517), in
@@ -411,11 +411,42 @@ def _levels(sh, nlev):
     return e[:nlev]/sh.omega
 
 
+def _check_keep(keep, name="keep"):
+    if keep is not None and (isinstance(keep, bool) or not
+                             isinstance(keep, (int, np.integer)) or keep < 1):
+        raise ValueError("%s must be None (keep all) or a positive integer,"
+                         " got %r" % (name, keep))
+
+
+KEEP0_SAME = "keep" # keep0 default: the start shell is cut by keep too
+
+
+def _start_keep(keep, keep0):
+    """The number of states kept on the start shell: keep for
+    keep0 = KEEP0_SAME, otherwise keep0 (None keeps all)."""
+    if isinstance(keep0, str):
+        if keep0 != KEEP0_SAME:
+            raise ValueError("keep0 must be %r (cut the start shell by keep), "
+                             "None (keep all of it) or a positive integer, "
+                             "got %r" % (KEEP0_SAME, keep0))
+        return keep
+    _check_keep(keep0, "keep0")
+    return keep0
+
+
 def iterate(start, eps, t, keep=400, flip=False, stop_tol=None, stop_nlev=16,
-            stop_extra=4, stop_omega=None):
+            stop_extra=4, stop_omega=None, keep0=KEEP0_SAME):
     """The forward pass: from the StartShell start, add one site per
     (eps[k], t[k]), t[k] the hopping from the last site of the previous
     shell to the new one. Returns the list of _Shell, start first.
+
+    keep states are kept on every shell after the start shell, and keep0
+    on the start shell: by default (KEEP0_SAME) keep as well, None keeps
+    all of it, an integer that many. A state of the start shell that is
+    not kept stays in the complete basis with its bare energy and is never
+    coupled to the chain, so the start shell of a large impurity (a
+    cluster with thousands of states) is better kept whole, keep0=None,
+    at the cost of a shell 1 with 4 times its states.
 
     The stop rule (both off by default, so that every site is added):
     with stop_tol, the lowest stop_nlev levels of shell N in units of its
@@ -427,13 +458,11 @@ def iterate(start, eps, t, keep=400, flip=False, stop_tol=None, stop_nlev=16,
     stop ("fixed point", "omega", or "chain" when eps ran out)."""
     if len(eps) != len(t):
         raise ValueError("iterate needs one hopping per added site")
-    if keep is not None and (isinstance(keep, bool) or not
-                             isinstance(keep, (int, np.integer)) or keep < 1):
-        raise ValueError("keep must be None (keep all) or a positive integer,"
-                         " got %r" % (keep,))
+    _check_keep(keep)
+    k0 = _start_keep(keep, keep0)
     e0 = min(v[0] for v in start.E.values() if len(v))
     erel = {lab: np.asarray(v) - e0 for lab, v in start.E.items()}
-    sh = _Shell(e=erel, e0=e0, de=0.0, nk=_truncate(erel, keep, start.omega),
+    sh = _Shell(e=erel, e0=e0, de=0.0, nk=_truncate(erel, k0, start.omega),
                 U=None, comps=None, ops=start.ops, omega=start.omega)
     shells = [sh]
     F = start.F
@@ -609,12 +638,13 @@ class NRGSpectrum(object):
 def spectral_poles(start, eps, t, keep=400, T=0.0, flip=None,
                    bins_per_decade=200, w_min=None, deg_tol=DEG_TOL,
                    shells=None, stop_tol=None, stop_nlev=16, stop_extra=4,
-                   stop_omega=None):
+                   stop_omega=None, keep0=KEEP0_SAME):
     """Poles of A(w) of every operator of start (a StartShell) on the
     chain that continues it with the onsite energies eps and hoppings t
     (t[k] links the last site of the previous shell to the site of
     eps[k]), by the complete-basis NRG of the module docstring, keeping
-    keep states per shell (None keeps all), at temperature T (0 is the
+    keep states per shell (None keeps all; keep0 on the start shell, as
+    in iterate), at temperature T (0 is the
     ground manifold of the last shell). flip (default: when the start
     shell is symmetric under the flip of all spins, which holds at B = 0)
     sets the spectra of (Q, 2Sz) and (Q, -2Sz) to their mean on every
@@ -633,7 +663,8 @@ def spectral_poles(start, eps, t, keep=400, T=0.0, flip=None,
     if shells is None:
         shells = iterate(start, eps, t, keep=keep, flip=flip,
                          stop_tol=stop_tol, stop_nlev=stop_nlev,
-                         stop_extra=stop_extra, stop_omega=stop_omega)
+                         stop_extra=stop_extra, stop_omega=stop_omega,
+                         keep0=keep0)
     N = len(shells) - 1
     R, wD = density_matrices(shells, T=T, deg_tol=deg_tol)
     trace = sum(float(np.trace(M)) for M in R[0].values())
@@ -674,7 +705,7 @@ def spectral_poles(start, eps, t, keep=400, T=0.0, flip=None,
                        discarded_weight=wD,
                        spectrum=np.concatenate([last.e[l] for l in labs]),
                        labels=[l for l in labs for _ in last.e[l]],
-                       keep=keep, flip=flip,
+                       keep=keep, keep0=keep0, flip=flip,
                        stop=getattr(shells[-1], "stop", "chain"),
                        nshells=len(shells))
 
@@ -1167,6 +1198,82 @@ def fermion_impurity_shell(E, F, ops=None, mu=0.0, window=None, qref=0,
     return StartShell(Es, Fs, opsb, shift, anti=anti, omega=omega, info=out)
 
 
+START_CUT_TOL = 5e-3 # start_cut: warn above this share of the exchange weight (README 4)
+
+
+def start_cut(start, keep, keep0=KEEP0_SAME, D=None, Gamma=0.0,
+              deg_tol=DEG_TOL):
+    """What the cut of the start shell by keep (or keep0, as in iterate)
+    drops. A dropped state keeps its bare poles in the complete basis but
+    never hybridizes, so the virtual charge processes through it, which
+    set the exchange with the metal and so the low-energy scale, are lost.
+
+    For every operator O (hyb, the hybridizing orbital d_s of both spins,
+    and each operator of start.ops) the transitions out of the ground
+    manifold g of the start shell (within deg_tol*omega), O|g> and
+    O^dag|g>, are summed over the states x of the shell: weight is the
+    share of sum |<x|O|g>|^2 that goes to dropped states, and exchange
+    that of sum |<x|O|g>|^2 ln(1 + D/max(E_x - E_g, Gamma)), the
+    second-order weight of a virtual state at E_x over a flat band of
+    half width D (D defaults to start.omega).
+
+    Returns a dict: keep0 (the number of states kept on the start shell,
+    None for all), nstates, kept, dropped, e_kept (the highest kept
+    energy above the ground state), e_dropped (the lowest dropped one,
+    None when nothing is dropped), weight and exchange ({name: share})."""
+    k0 = _start_keep(keep, keep0)
+    D = start.omega if D is None else float(D)
+    e0 = min(v[0] for v in start.E.values() if len(v))
+    erel = {lab: np.asarray(v) - e0 for lab, v in start.E.items()}
+    nk = _truncate(erel, k0, start.omega)
+    nall = sum(len(e) for e in erel.values())
+    kept = sum(nk.values())
+    low = [float(e[nk[lab]]) for lab, e in erel.items() if nk[lab] < len(e)]
+    tol = deg_tol*start.omega
+    ground = {lab: np.where(e <= tol)[0] for lab, e in erel.items()}
+    ground = {lab: g for lab, g in ground.items() if len(g)}
+    floor = max(float(Gamma), 1e-12*D)
+
+    def shares(groups):
+        tot, drop = np.zeros(2), np.zeros(2)
+        for blocks in groups:
+            for (a, b), M in blocks.items():
+                # O|g> (g in the column label) and O^dag|g> (in the row one)
+                for lg, lx, Mg in ((b, a, M), (a, b, M.T)):
+                    if lg not in ground or lx not in erel:
+                        continue
+                    w2 = np.sum(Mg[:, ground[lg]]**2, axis=1)
+                    ex = np.log1p(D/np.maximum(erel[lx][:len(w2)], floor))
+                    out = np.arange(len(w2)) >= nk[lx]
+                    tot += [np.sum(w2), np.sum(w2*ex)]
+                    drop += [np.sum(w2[out]), np.sum(w2[out]*ex[out])]
+        with np.errstate(invalid="ignore", divide="ignore"):
+            r = np.where(tot > 0.0, drop/tot, 0.0)
+        return float(r[0]), float(r[1])
+
+    weight, exchange = {}, {}
+    groups = {"hyb": [start.F[1], start.F[-1]]}
+    groups.update({name: [blocks] for name, blocks in start.ops.items()})
+    for name, g in groups.items():
+        weight[name], exchange[name] = shares(g)
+    return dict(keep0=k0, nstates=nall, kept=kept, dropped=nall - kept,
+                e_kept=_emax_kept(_Shell(e=erel, nk=nk)),
+                e_dropped=min(low) if low else None, weight=weight,
+                exchange=exchange)
+
+
+def _warn_start_cut(cut, keep, keep0, tol):
+    if cut["dropped"] and cut["exchange"]["hyb"] > tol:
+        warnings.warn("the start shell is cut by keep=%r (keep0=%r): %d of "
+                      "its %d states, from %.4g above its ground state, "
+                      "never hybridize, and they carry %.3g of the exchange "
+                      "weight of the hybridizing orbital; keep the start "
+                      "shell whole with keep0=None, or raise keep0"
+                      % (keep, keep0, cut["dropped"], cut["nstates"],
+                         cut["e_dropped"], cut["exchange"]["hyb"]),
+                      RuntimeWarning, stacklevel=3)
+
+
 def bath_hopping(Gamma, D=0.5, Lambda=2.0, mesh="zp"):
     """The hopping tD from the hybridizing orbital to the Wilson site 0
     of a flat band on [-D, D] that gives the half width Gamma = pi rho
@@ -1194,9 +1301,15 @@ def impurity_poles(start, Gamma, n=40, Lambda=2.0, D=0.5, z=0.0, mesh="zp",
     (-D, D), z, mesh), or wilson=(eps, t) with n and n-1 values. keep
     and T as in spectral_poles; at T > 0 the chain stops at the first
     shell below T/100 unless stop_omega is given. Extra keywords go to
-    spectral_poles.
+    spectral_poles, keep0 among them: the states kept on the start shell,
+    the cluster itself, by default keep. A cluster state above that cut
+    never hybridizes, which start_cut measures (start_cut below); when
+    the cluster is cut and its dropped states carry more than
+    START_CUT_TOL of the exchange weight of the hybridizing orbital, a
+    RuntimeWarning names keep0.
 
-    Returns the NRGSpectrum with tD, eps, t (the n-1 hoppings of the
+    Returns the NRGSpectrum with start_cut (the dict of start_cut), tD,
+    eps, t (the n-1 hoppings of the
     chain), share (total over sum_rule, the share of the weight that the
     states of the shell hold) and, per shell n, emax_kept (the highest
     kept energy), ecut_next (that over the hopping of the next site:
@@ -1215,8 +1328,12 @@ def impurity_poles(start, Gamma, n=40, Lambda=2.0, D=0.5, z=0.0, mesh="zp",
         kwargs.setdefault("stop_omega", T/100.0)
     st = StartShell(start.E, start.F, start.ops, start.shift,
                     anti=start.anti, omega=D, info=start.info)
+    keep0 = kwargs.get("keep0", KEEP0_SAME)
+    cut = start_cut(st, keep, keep0, D=D, Gamma=Gamma)
+    _warn_start_cut(cut, keep, keep0, START_CUT_TOL)
     hops = np.concatenate([[tD], t])
     r = spectral_poles(st, eps, hops, keep=keep, T=T, **kwargs)
+    r.start_cut = cut
     r.tD, r.eps, r.t = tD, eps, t
     r.Gamma, r.D, r.Lambda, r.z, r.mesh = Gamma, D, Lambda, z, mesh
     r.share = (r.total/r.sum_rule if r.sum_rule else None)
@@ -1263,15 +1380,25 @@ def impurity_didv(es, start, Gamma, T, nz=8, b=0.15, omega0=None,
     below it. It is a flag, not an error bar: the cut is converged by
     comparing curves at two cuts.
 
+    The cut of the cluster by keep is checked: info["start_cut"] is the
+    dict of start_cut (how many states of the cluster keep0, by default
+    keep, drops, and the share of the transitions out of its ground
+    manifold that end on them), and above START_CUT_TOL of the exchange
+    weight it warns once, naming keep0.
+
     Returns (es, {name: dI/dV}, info) with info["results"] (the
     NRGSpectrum of each twist), info["z"], info["A_z"] ({name: curve
-    per twist}), info["comb"] and info["share"]."""
+    per twist}), info["comb"], info["share"] and info["start_cut"]."""
     from .ysrtk.zaverage import twists
     es = np.asarray(es, dtype=float)
     if T < 0.0:
         raise ValueError("T must be >= 0, got %r" % (T,))
     zs = twists(nz)
-    res = [impurity_poles(start, Gamma, z=z, T=T, **kwargs) for z in zs]
+    with warnings.catch_warnings(): # the cut of shell 0 warns once, below
+        warnings.filterwarnings("ignore", message="the start shell is cut")
+        res = [impurity_poles(start, Gamma, z=z, T=T, **kwargs) for z in zs]
+    cut = res[0].start_cut
+    _warn_start_cut(cut, res[0].keep, res[0].keep0, START_CUT_TOL)
     floor = FLOOR*max(r.omega_n[-1] for r in res)
     out, Az = {}, {}
     for name in start.ops:
@@ -1308,4 +1435,5 @@ def impurity_didv(es, start, Gamma, T, nz=8, b=0.15, omega0=None,
                       "above it also set the low-energy scale, so check the "
                       "curve against a larger window (more stored states, "
                       "dn)" % share, RuntimeWarning, stacklevel=2)
-    return es, out, dict(results=res, z=zs, A_z=Az, comb=comb, share=share)
+    return es, out, dict(results=res, z=zs, A_z=Az, comb=comb, share=share,
+                         start_cut=cut)
