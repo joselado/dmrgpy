@@ -55,6 +55,46 @@ def test_the_device_route_on_the_cpu_gives_the_host_poles(T, store,
     agree(r, rr, 1e-10)
 
 
+def bins_agree(a, b, tol):
+    """Binned poles (omega, weight) of a and b, as maps from the bin to
+    its weight: a bin that one side holds with a weight of rounding size
+    and the other drops as exactly zero counts as zero."""
+    da = dict(zip(np.round(a[0], 12), a[1]))
+    db = dict(zip(np.round(b[0], 12), b[1]))
+    top = max(np.max(np.abs(a[1])), np.max(np.abs(b[1])))
+    for key in set(da) | set(db):
+        assert abs(da.get(key, 0.0) - db.get(key, 0.0)) < tol*top, key
+
+
+@pytest.mark.parametrize("T,stop", [(0.0, {}), (0.002, {}),
+                                    (0.002, {"stop_tol": 0.05,
+                                             "stop_extra": 2})])
+@pytest.mark.parametrize("store", ["lean", "disk"])
+def test_the_binned_route_on_the_device_gives_the_host_bins(T, stop, store,
+                                                            monkeypatch):
+    """Phase 2: with binned poles the trim (its Z products and the bins
+    of the discarded pairs), the backward pass and the Lehmann sum run on
+    the device too, here PyTorch on the CPU with every block and product
+    sent through it. The bins are those of the host to rounding, at T = 0,
+    at T > 0, and at T > 0 with the stop rule, where the discarded pairs
+    wait for the backward pass; and so are the trace, the sum rule and
+    the discarded weights."""
+    monkeypatch.setattr(nrgdevice, "DEVICE_MIN", 1)
+    monkeypatch.setattr(nrgdevice, "FLOP_MIN", 0)
+    st = random_cluster("hub", 0)
+    kw = dict(n=16, D=0.5, keep=60, T=T, bins_per_decade=200, store=store,
+              **stop)
+    rr = nrgspectral.impurity_poles(st, 0.03, **kw)
+    r = nrgspectral.impurity_poles(st, 0.03, device="torch:cpu", **kw)
+    for name in rr.by_operator:
+        bins_agree(r.by_operator[name], rr.by_operator[name], 1e-11)
+    bins_agree((r.omega, r.weight), (rr.omega, rr.weight), 1e-11)
+    assert r.trace == pytest.approx(rr.trace, abs=1e-12)
+    assert r.total == pytest.approx(rr.total, abs=1e-12)
+    assert r.sum_rule == pytest.approx(rr.sum_rule, abs=1e-12)
+    assert np.max(np.abs(r.discarded_weight - rr.discarded_weight)) < 1e-12
+
+
 def test_the_thresholds_split_host_and_device(monkeypatch):
     """At the default thresholds the small blocks of this cluster stay on
     the host, and a threshold between them sends part of the shell to the
@@ -106,3 +146,17 @@ def test_the_card_gives_the_host_poles(T):
         warnings.simplefilter("error", RuntimeWarning)
         r = poles(st, "torch", T, keep=400)
     agree(r, rr, 1e-9)
+
+
+@pytest.mark.skipif(not torch.cuda.is_available(), reason="no CUDA card")
+@pytest.mark.parametrize("T", [0.0, 0.002])
+def test_the_card_gives_the_host_bins(T):
+    """Phase 2 on a CUDA card, binned poles at keep 400, default
+    thresholds: the bins of the host to rounding."""
+    st = random_cluster("hub", 0)
+    kw = dict(n=16, D=0.5, keep=400, T=T, bins_per_decade=200)
+    rr = nrgspectral.impurity_poles(st, 0.03, **kw)
+    r = nrgspectral.impurity_poles(st, 0.03, device="torch", **kw)
+    for name in rr.by_operator:
+        bins_agree(r.by_operator[name], rr.by_operator[name], 1e-10)
+    assert r.trace == pytest.approx(rr.trace, abs=1e-12)

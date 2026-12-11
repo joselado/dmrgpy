@@ -571,7 +571,7 @@ def iterate(start, eps, t, keep=400, flip=False, stop_tol=None, stop_nlev=16,
                 else:
                     countdown -= 1
         if _lean is not None and not done and j < len(eps) - 1:
-            sh = shells[-1] = _lean.trim(sh, len(shells) - 1)
+            sh = shells[-1] = _lean.trim(sh, len(shells) - 1, Ud=Ud)
         if done:
             break
     shells[-1].stop = why
@@ -719,6 +719,76 @@ class _Collector(object):
         return om[sel], wt[sel]
 
 
+class _DeviceCollector(object):
+    """A binned _Collector whose bins are on a device (nrgdevice): add
+    takes device arrays, absorb another _DeviceCollector, and poles
+    returns host arrays, those of _Collector. The bins are summed in
+    another order than on the host (index_add), so they agree to the
+    rounding of the sums."""
+
+    def __init__(self, dev, bins_per_decade, w_min, w_max):
+        th = dev.torch
+        self.dev, self.raw = dev, False
+        self.lw0 = np.log10(w_min)
+        self.nper = float(bins_per_decade)
+        self.nb = (None if w_max is None else
+                   int(np.ceil((np.log10(w_max) - self.lw0)*self.nper)) + 1)
+        self.pos = th.zeros(self.nb or 0, dtype=th.float64, device=dev.dev)
+        self.neg = th.zeros(self.nb or 0, dtype=th.float64, device=dev.dev)
+        self.zero = th.zeros((), dtype=th.float64, device=dev.dev)
+        self.w_min = w_min
+
+    def add(self, w, W):
+        th = self.dev.torch
+        w, W = w.reshape(-1), W.reshape(-1)
+        sel = W != 0.0
+        w, W = w[sel], W[sel]
+        a = th.abs(w)
+        z = a < self.w_min
+        self.zero = self.zero + th.sum(W[z])
+        w, W, a = w[~z], W[~z], a[~z]
+        i = ((th.log10(a) - self.lw0)*self.nper).to(th.int64).clamp(min=0)
+        if self.nb is not None:
+            i = i.clamp(max=self.nb - 1)
+        p = w > 0
+        for side, sel in (("pos", p), ("neg", ~p)):
+            ii, WW = i[sel], W[sel]
+            if ii.numel() == 0:
+                continue
+            acc = getattr(self, side)
+            if self.nb is None:
+                need = int(th.max(ii)) + 1
+                if need > acc.numel():
+                    acc = th.cat([acc, th.zeros(need - acc.numel(),
+                                                dtype=acc.dtype,
+                                                device=acc.device)])
+            setattr(self, side, acc.index_add(0, ii, WW))
+
+    def absorb(self, other, scale):
+        for side in ("pos", "neg"):
+            mine, b = getattr(self, side), scale*getattr(other, side)
+            m = min(b.numel(), self.nb)
+            mine[:m] += b[:m]
+            if b.numel() > self.nb:
+                mine[-1] += self.dev.torch.sum(b[self.nb:])
+        self.zero = self.zero + scale*other.zero
+
+    def poles(self):
+        c = _Collector(self.nper, 10.0**self.lw0, None)
+        c.nb = self.nb
+        c.pos, c.neg = self.dev.get(self.pos), self.dev.get(self.neg)
+        c.zero = float(self.zero)
+        return c.poles()
+
+
+def _collector(dev, bins_per_decade, w_min, w_max):
+    """A _Collector, on the device when there is one and the poles are
+    binned."""
+    if dev is None or bins_per_decade is None:
+        return _Collector(bins_per_decade, w_min, w_max)
+    return _DeviceCollector(dev, bins_per_decade, w_min, w_max)
+
+
 class _Ref(object):
     """An array of a shell spilled to disk: its offset and shape."""
 
@@ -807,16 +877,22 @@ class _Lean(object):
 
     With spill (a directory, or "" for the temporary directory of the
     system) the trimmed arrays go to one file per shell
-    and are read back through a memory map."""
+    and are read back through a memory map.
 
-    def __init__(self, T, mesh=None, spill=None):
+    With dev (nrgdevice) the products of Z run on the device from the
+    eigenvectors there (trim's Ud), and the discarded pairs are binned
+    there; what is stored stays on the host."""
+
+    def __init__(self, T, mesh=None, spill=None, dev=None):
         self.T, self.mesh, self.spill = float(T), mesh, spill
+        self.dev = dev
         self.bins = {} # (n, name) -> _Collector of the discarded pairs
         self.bytes = 0 # what the trimmed shells hold
         self.files = [] # the _Spilled shells, closed by spectral_poles
 
-    def trim(self, sh, n):
+    def trim(self, sh, n, Ud=None):
         T, nk, e = self.T, sh.nk, sh.e
+        dev = self.dev
         x, emin = None, None
         if T > 0.0:
             ed = [v[nk[lab]:] for lab, v in e.items() if len(v) > nk[lab]]
@@ -827,7 +903,20 @@ class _Lean(object):
         UK, Z = None, None
         if sh.U is not None:
             UK = {lab: np.array(U[:, :nk[lab]]) for lab, U in sh.U.items()}
-            if x is not None:
+            if x is not None and dev is not None and Ud is not None:
+                Z = {}
+                for lab, (cl, d) in sh.comps.items():
+                    UD = Ud[lab][:, nk[lab]:]
+                    if UD.shape[1] == 0:
+                        continue
+                    A = UD*dev.put(x[lab])[None, :]
+                    for l, a, o, k in cl:
+                        if k == 0:
+                            continue
+                        blk = A[o:o+k] @ UD[o:o+k].T
+                        Z[l] = Z[l] + blk if l in Z else blk
+                Z = {l: dev.get(v) for l, v in Z.items()}
+            elif x is not None:
                 Z = {}
                 for lab, (cl, d) in sh.comps.items():
                     UD = sh.U[lab][:, nk[lab]:]
@@ -851,6 +940,17 @@ class _Lean(object):
                     D = M[ko:, ki:]
                     if self.mesh is None:
                         DD = np.array(D)
+                    elif dev is not None:
+                        Dd = dev.put(D)
+                        W = Dd*(Dd*dev.put(x[li])[None, :]
+                                + dev.put(x[lo])[:, None]*Dd)
+                        w = (dev.put(e[lo][ko:])[:, None]
+                             - dev.put(e[li][ki:])[None, :])
+                        col = self.bins.get((n, name))
+                        if col is None:
+                            col = self.bins[(n, name)] = _DeviceCollector(
+                                dev, self.mesh[0], self.mesh[1], None)
+                        col.add(w, W)
                     else:
                         W = D*(D*x[li][None, :] + x[lo][:, None]*D)
                         w = e[lo][ko:, None] - e[li][None, ki:]
@@ -886,13 +986,17 @@ def _last_omega(omega0, t, stop_omega):
     return om
 
 
-def _lean_density(shells, T, deg_tol):
+def _lean_density(shells, T, deg_tol, dev=None):
     """The backward pass on trimmed shells: RK[n] = {lab: R^n on the kept
     states} (n < N), RD as _discarded_weights, and R[N] = {lab: R^N}.
-    Each shell's UK and Z are read once and dropped."""
+    Each shell's UK and Z are read once and dropped. With dev the RK are
+    computed and kept on the device (_lean_density_device)."""
     N = len(shells) - 1
     RD, logC = _discarded_weights(shells, T, deg_tol)
     RN = {lab: np.diag(v) for lab, v in RD[N].items()}
+    if dev is not None:
+        RK = _lean_density_device(shells, T, RD, logC, dev)
+        return RK, RD, RN, logC
     RK = [None]*(N + 1)
     for n in range(N - 1, -1, -1):
         sh, nxt = shells[n], shells[n + 1]
@@ -923,10 +1027,52 @@ def _lean_density(shells, T, deg_tol):
     return RK, RD, RN, logC
 
 
+def _lean_density_device(shells, T, RD, logC, dev):
+    """RK of _lean_density on the device: the same steps, with the kept
+    eigenvectors and Z of each shell sent once, and R^n kept there."""
+    th = dev.torch
+    N = len(shells) - 1
+    RK = [None]*(N + 1)
+    for n in range(N - 1, -1, -1):
+        sh, nxt = shells[n], shells[n + 1]
+        acc = {lab: th.zeros((k, k), dtype=th.float64, device=dev.dev)
+               for lab, k in sh.nk.items()}
+        if n + 1 == N:
+            for lab, (cl, d) in nxt.comps.items():
+                U = dev.put(nxt.U[lab])
+                Y = (U*dev.put(RD[N][lab])[None, :]) @ U.T
+                for l, a, o, k in cl:
+                    acc[l] += Y[o:o+k, o:o+k]
+        else:
+            st = _stored(nxt)
+            for lab, (cl, d) in nxt.comps.items():
+                if st["UK"][lab].shape[1] == 0:
+                    continue
+                U = dev.put(st["UK"][lab])
+                A = U @ RK[n + 1][lab]
+                for l, a, o, k in cl:
+                    if k:
+                        acc[l] += A[o:o+k] @ U[o:o+k].T
+            if st["Z"]:
+                c = float(np.exp(logC[n + 1] - nxt.emin/T))
+                for l, Zl in st["Z"].items():
+                    acc[l] += c*dev.put(Zl)
+            del st
+            if not isinstance(nxt.store, _Spilled):
+                nxt.store["UK"] = nxt.store["Z"] = None
+        RK[n] = {lab: 0.5*(M + M.T) for lab, M in acc.items()}
+    return RK
+
+
 def _lean_poles(shells, start, lean, T, deg_tol, bins_per_decade, w_min,
-                w_max):
+                w_max, dev=None):
     """The Lehmann sum of spectral_poles on trimmed shells, shell by
-    shell in the order of the full route. Returns (by_op, allc, R0, RD)."""
+    shell in the order of the full route. Returns (by_op, allc, R0, RD).
+    With dev and binned poles the backward pass, the weights and the bins
+    are on the device (_lean_poles_device)."""
+    if dev is not None and bins_per_decade is not None:
+        return _lean_poles_device(shells, start, lean, T, deg_tol,
+                                  bins_per_decade, w_min, w_max, dev)
     N = len(shells) - 1
     RK, RD, RN, logC = _lean_density(shells, T, deg_tol)
     by_op = {}
@@ -973,6 +1119,71 @@ def _lean_poles(shells, start, lean, T, deg_tol, bins_per_decade, w_min,
             k = shells[0].nk[lab]
             M = np.zeros((len(e), len(e)))
             M[:k, :k] = RK[0][lab]
+            M[k:, k:] = np.diag(RD[0][lab])
+            R0[lab] = M
+    return by_op, allc, R0, RD
+
+
+def _lean_poles_device(shells, start, lean, T, deg_tol, bins_per_decade,
+                       w_min, w_max, dev):
+    """_lean_poles on the device: the same weights, from blocks sent once
+    per shell and operator, binned there."""
+    N = len(shells) - 1
+    RK, RD, RN, logC = _lean_density(shells, T, deg_tol, dev=dev)
+    put = dev.put
+    by_op = {}
+    allc = _DeviceCollector(dev, bins_per_decade, w_min, w_max)
+    for name in start.ops:
+        col = _DeviceCollector(dev, bins_per_decade, w_min, w_max)
+        for n, sh in enumerate(shells):
+            e = {lab: put(v) for lab, v in sh.e.items()}
+            r = {lab: put(v) for lab, v in RD[n].items()}
+            if n == N:
+                for (lo, li), M in sh.ops[name].items():
+                    Md = put(M)
+                    W = Md*(Md*r[li][None, :] + r[lo][:, None]*Md)
+                    w = e[lo][:, None] - e[li][None, :]
+                    col.add(w, W)
+                    allc.add(w, W)
+                continue
+            st = _stored(sh)
+            for (lo, li), (KD, DK, DD) in st["ops"][name].items():
+                ko, ki = sh.nk[lo], sh.nk[li]
+                elo, eli = e[lo], e[li]
+                rlo, rli = r[lo], r[li]
+                if KD.size:
+                    KDd = put(KD)
+                    W1 = KDd*(KDd*rli[None, :] + RK[n][lo] @ KDd)
+                    w1 = elo[:ko, None] - eli[None, ki:]
+                    col.add(w1, W1)
+                    allc.add(w1, W1)
+                if DK.size:
+                    DKd = put(DK)
+                    W2 = DKd*(DKd @ RK[n][li] + rlo[:, None]*DKd)
+                    w2 = elo[ko:, None] - eli[None, :ki]
+                    col.add(w2, W2)
+                    allc.add(w2, W2)
+                if DD is not None and DD.size:
+                    DDd = put(DD)
+                    W3 = DDd*(DDd*rli[None, :] + rlo[:, None]*DDd)
+                    w3 = elo[ko:, None] - eli[None, ki:]
+                    col.add(w3, W3)
+                    allc.add(w3, W3)
+            del st
+            dd = lean.bins.get((n, name))
+            if dd is not None:
+                c = float(np.exp(logC[n] - sh.emin/T))
+                col.absorb(dd, c)
+                allc.absorb(dd, c)
+        by_op[name] = col
+    if N == 0:
+        R0 = RN
+    else:
+        R0 = {}
+        for lab, e in shells[0].e.items():
+            k = shells[0].nk[lab]
+            M = np.zeros((len(e), len(e)))
+            M[:k, :k] = dev.get(RK[0][lab])
             M[k:, k:] = np.diag(RD[0][lab])
             R0[lab] = M
     return by_op, allc, R0, RD
@@ -1036,6 +1247,7 @@ def spectral_poles(start, eps, t, keep=400, T=0.0, flip=None,
     eps, t = np.asarray(eps, dtype=float), np.asarray(t, dtype=float)
     if T < 0.0:
         raise ValueError("T must be >= 0, got %r" % (T,))
+    device = nrgdevice.get_device(device) # once, so that it warns once
     if store not in ("lean", "disk", "full"):
         raise ValueError("store must be \"lean\", \"disk\" or \"full\", got "
                          "%r" % (store,))
@@ -1068,7 +1280,7 @@ def spectral_poles(start, eps, t, keep=400, T=0.0, flip=None,
             if wm is None:
                 wm = 1e-4*min(_last_omega(start.omega, t, stop_omega), T)
             mesh = (bins_per_decade, wm)
-        lean = _Lean(T, mesh=mesh, spill=spill)
+        lean = _Lean(T, mesh=mesh, spill=spill, dev=device)
         shells = iterate(start, eps, t, keep=keep, flip=flip,
                          stop_tol=stop_tol, stop_nlev=stop_nlev,
                          stop_extra=stop_extra, stop_omega=stop_omega,
@@ -1085,7 +1297,7 @@ def spectral_poles(start, eps, t, keep=400, T=0.0, flip=None,
                                % (mesh[1], w_min))
         cols, allc, R0, RD = _lean_poles(shells, start, lean, T, deg_tol,
                                          bins_per_decade, w_min,
-                                         2.0*spread + w_min)
+                                         2.0*spread + w_min, dev=device)
     finally:
         for f in (lean.files if lean is not None else []):
             f.close()

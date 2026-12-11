@@ -1,13 +1,16 @@
 """The device of the forward pass of the NRG of nrgspectral (phase 1 of
 section 8 of docs/new_methods/impurity_cluster_nrg/mps_gpu_plan.md).
 
-What moves to the device: the eigh of the blocks of a shell, and the
-stacked products of _carry and _site_f, which were 79% of the time of a
-twist on the host. The eigenvectors of a shell stay on the device for
-those products, and come back to the host as well, since the trim, the
-backward pass and the Lehmann sum read them there; the operator blocks
-come back to the host. The control flow, the energies, the truncation and
-the lean store stay on the host.
+What moves to the device. Phase 1: the eigh of the blocks of a shell,
+and the stacked products of _carry and _site_f, which were 79% of the
+time of a twist on the host; the eigenvectors of a shell stay on the
+device for those products and come back to the host as well. Phase 2,
+with binned poles: the products of the trim (Z) and the bins of its
+discarded pairs, the backward pass, whose R^n stays on the device, and
+the weights and bins of the Lehmann sum. The control flow, the energies,
+the truncation and the lean store (what it holds is on the host, or on
+disk) stay on the host, and so does the Lehmann sum of raw poles
+(bins_per_decade=None).
 
 The library is PyTorch (the author's pick of 2026-12-11), an optional
 import: JAX compiles every operation once per array shape, also eagerly,
@@ -46,7 +49,11 @@ class TorchDevice(object):
         self.name = "torch:" + str(self.dev)
 
     def put(self, a):
-        return self.torch.from_numpy(np.ascontiguousarray(a)).to(self.dev)
+        a = np.ascontiguousarray(a)
+        if not a.flags.writeable:
+            a = a.copy() # a memory map of the disk store, which PyTorch
+            # would share on the CPU and warns about everywhere
+        return self.torch.from_numpy(a).to(self.dev)
 
     def get(self, a):
         return a.cpu().numpy()
