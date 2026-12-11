@@ -3815,3 +3815,19 @@ mixture of a degenerate level, or any state with no sweep record.
 `Export` keeps `real_residual` and `real_dropped`. This covers every
 route that hands a `"python"` head over: `nrgclustermps` and the
 `submode="NRG"` head of `ysr.get_stm_spectrum`.
+
+## The 2026-12-11 fused apply and block projection of TASK
+
+The block Krylov solve of TASK (`pyitensor/task.py`, `block_krylov`)
+applies H to a block of tangent vectors with the two environments summed
+before they meet the MPO tensor, so each site contracts with W twice
+instead of six times, and it projects a block of candidates against the
+Krylov store with one matrix product per pass. The stopping rule, the
+residuals, the variance and the warnings are unchanged. On a cluster
+head of 17 sites at maxm 64 (tangent dimension 139263, 182 Krylov
+vectors) the solve takes 44 to 46 s instead of 70 to 72 s, a factor 1.55
+to 1.63. The converged Ritz values move by 4e-15 of the largest |Hq|,
+the first six moments by 2e-14 and the broadened curve by 5e-12 of its
+peak, so no published number moves above rounding. `FUSED_APPLY` and
+`BLOCK_ORTHOGONALIZATION` in `task.py` keep the old routes for a
+comparison.

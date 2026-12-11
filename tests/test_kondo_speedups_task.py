@@ -408,24 +408,48 @@ def test_the_converged_ritz_values_are_the_old_ones():
 
 
 def test_a_krylov_candidate_is_gauged_twice_and_not_overlapped_again(monkeypatch):
+    """Every candidate is gauged after each of its two projection passes,
+    and its Hq overlaps come from the first pass. With the block
+    projection (task.BLOCK_ORTHOGONALIZATION) the two passes gauge the
+    block as a stack (gauge_many, counted by rows), and a candidate that
+    cancels inside its block takes two more passes of project_rows, each
+    gauged (counted by the calls of project_rows, which only that redo
+    makes)."""
     ts, starts = _starts(22, True)
-    counts = {"gauge": 0, "overlap": 0}
+    counts = {"gauge": 0, "rows": 0, "overlap": 0, "redo": 0}
     gauge, overlap = task.TangentSpace.gauge, task._overlap_columns
+    gauge_many = task.TangentSpace.gauge_many
+    project_rows = task.backend.project_rows
 
     def g(self, X):
         counts["gauge"] += 1
         return gauge(self, X)
 
+    def gm(self, V):
+        counts["rows"] += V.shape[0]
+        return gauge_many(self, V)
+
     def o(*a):
         counts["overlap"] += 1
         return overlap(*a)
 
+    def p(*a):
+        counts["redo"] += 1
+        return project_rows(*a)
+
     monkeypatch.setattr(task.TangentSpace, "gauge", g)
+    monkeypatch.setattr(task.TangentSpace, "gauge_many", gm)
     monkeypatch.setattr(task, "_overlap_columns", o)
+    monkeypatch.setattr(task.backend, "project_rows", p)
     store, n, Hq, _ = task.block_krylov(ts, starts, 4, residual=True)
     assert n == 5 * len(starts)  # every candidate of these tensors is kept
     assert counts["overlap"] == 0
-    assert counts["gauge"] == 3 * len(starts) + 2 * (n - len(starts))
+    if task.BLOCK_ORTHOGONALIZATION:
+        # the first gauge of each start, then each redo pass gauged once
+        assert counts["gauge"] == len(starts) + counts["redo"]
+        assert counts["rows"] == 2 * n
+    else:
+        assert counts["gauge"] == 3 * len(starts) + 2 * (n - len(starts))
 
 
 # ---------------------------------------------------------------- item 7
