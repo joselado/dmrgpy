@@ -288,10 +288,12 @@ reviewed, all fixed the same night). Two more hunts over the night's own work fo
 morning: `docs/audit_2026_12_06b_hole_hunt.md` (7 findings, the v3 half
 of the sector start left open) and `docs/audit_2026_12_06c_hole_hunt.md`
 (5 findings, all fixed). The night of 2026-12-10 added
-`docs/audit_2026_12_10_hole_hunt.md` (16 findings: 15 from an
-eight-lens hunt over the 28 commits since, and one, the global subspace
-expansion, found during its fix pass; all fixed but one, which is the
-author's choice). One more record is not a hunt:
+`docs/audit_2026_12_10_hole_hunt.md` (17 findings: 15 from an
+eight-lens hunt over the 28 commits since, one, the global subspace
+expansion, found during its fix pass, and one, a silent wrong block of a
+`"python"` sector solve, found by the measurement of the `qndmrg` gate
+the next morning; all fixed but one, which is the author's choice, and
+the last in part). One more record is not a hunt:
 `docs/audit_2026_11_15_hole_hunt.md` holds four defects found by the
 2026-11-15 backend benchmark, one fixed at the size it was found at, two
 fixed on 2026-12-06 and one open (see "Left open" below). Four things to
@@ -375,11 +377,13 @@ Ground state, session, dispatch and static observables
 - The start of a sector solve mixes permutations of one plan with
   product states drawn from the sector, on `"python"` and on v3, so it
   reaches every charge H conserves that the sector does not fix; a fresh
-  v3 sector solve runs at full `maxm` from its first sweep, since the
-  ramp's first sweeps chose such a charge too early; do NOT go back to
-  permutations alone, and do NOT put a fresh v3 sector solve back on the
-  ramp (`test_sector_start.py`,
-  `test_sector_conservation.py::test_a_sector_that_fixes_only_nf_reaches_every_sz`).
+  sector solve runs at full `maxm` from its first sweep, on v3 and on
+  `"python"` (`chain.SECTOR_FULL_MAXM`, `pyitensor.md`), since the ramp's
+  first sweeps chose such a charge too early, or cut it silently; do NOT
+  go back to permutations alone, and do NOT put a fresh sector solve back
+  on the ramp (`test_sector_start.py`,
+  `test_sector_conservation.py::test_a_sector_that_fixes_only_nf_reaches_every_sz`,
+  `test_audit_2026_12_10_dense_miss.py`).
 - An excited-state variance is the exact <(H-<H>)^2>, never read off a
   truncated H|psi> (`test_excited_state_variance.py`). The window of
   `get_gs_degeneracy` is relative to the energy scale per site and to the
