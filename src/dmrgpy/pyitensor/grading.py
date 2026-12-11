@@ -60,7 +60,8 @@ from .tensor import ITensor
 
 # Weight (relative to the norm) grade() may remove from a state: what a
 # state has outside its sector. Chain._check_in_sector accepts a state
-# below 1e-6 in <(Q-q)^2>, which bounds this weight.
+# below 1e-6 in <(Q-q)^2>, which bounds this weight; the end of a ground
+# state solve (Chain._settle_in_sector) passes its own, larger tol.
 LOSS_TOL = 1e-6
 # A singular value below this, relative to the largest, is a zero of the
 # factorization: grade() drops it instead of keeping its vector.

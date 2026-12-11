@@ -3622,6 +3622,19 @@ bond-dimension ramp, as excited states always did.
   0.477 s against 0.467 s on `"python"`; the quench of 8 steps 4.81 s
   against 4.49 s on v3, about the spread between runs, and
   4.15 s against 4.13 s on `"python"`.
+- On `itensor_version="python"` a ground-state solve in a conserved
+  sector (`gs_energy`, `gs_energy_generalized`) that ends a little
+  outside its sector is projected into it and returned, where it raised
+  "the converged state is not in the requested sector". The leak comes
+  from the truncation of the dense split. It hit the seed solve of
+  `nrgmps.head_state` at maxm 16 in 3 of 200 draws (<(Q-q)^2> 1.2e-6 to
+  1.9e-6) and an 80-site Heisenberg chain at maxm 4 and one sweep in 2
+  of 20 (1.1e-5 and 4.5e-5); none raises now, and the returned states
+  are in the sector to 1e-14 to 3e-13, the rounding of the probe. A
+  solve that passed before returns the same numbers, since the same
+  projection already ran after the check. A leak above what the
+  truncation of the last sweep explains warns, and a state with more
+  than half of its weight outside the sector still raises.
 
 ## The 2026-12-10 thermal convolution of `nrgspectral.thermal_didv`
 

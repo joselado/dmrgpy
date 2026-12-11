@@ -252,6 +252,32 @@ Excited
 states, the generalized solve, the band edges and the non-Hermitian solves
 of a sector stay dense with the penalty (`tests/test_sector_block_dmrg.py`).
 
+## A solved state of a sector is projected into it
+
+The Hermitian sweep of a sector holds the charge by the penalty only, and
+every split that truncates puts weight outside the sector again: the dense
+SVD mixes charges inside a group of equal singular values and the
+truncation cuts through the group. On the seed solve of an NRG head
+(`nrgmps.head_state`, maxm 16) one truncated split took <(Q-q)^2> from
+1.8e-7 to 1.0e-3, and the solve ended above 1e-6 in 3 of 200 draws; an
+80-site Heisenberg chain at maxm 4 and one sweep did so in 2 of 20. At the
+default maxm and nsweeps no case measured leaked (Heisenberg 40 and 100
+sites, Hubbard 16 sites, at most 7e-13). Since 2026-12-10
+`Chain._settle_in_sector` ends `gs_energy` and `gs_energy_generalized` in
+a sector: `Grading.grade` projects the state into the sector exactly, and
+the energy is that of the projected state. It is silent up to
+`grading.LOSS_TOL` or up to what the truncation of the last sweep explains
+(its largest discarded weight times the number of bonds), warns above
+that, and raises the RuntimeError of `_check_in_sector` only above
+`SECTOR_LEAK_RAISE` = 1/2 of the weight, a state in another sector (H
+drives the charge away, or the penalty is too weak). Do NOT go back to
+the raise at 1e-6 in <(Q-q)^2>, and do NOT expect one more dense sweep
+after the projection to keep the state in the sector: it truncates again.
+Masked local solves alone, as NH-DMRG has, would not help either, since
+the leak enters at the split, not in the local solve. Excited states and
+the NH solves keep their own checks
+(`test_audit_2026_12_10_sector_leak.py`).
+
 ## The Davidson stop leaves out the constant of H
 
 The stop of `dmrg._davidson_ground_state` is relative to the scale of

@@ -55,6 +55,10 @@ _BUILD_CUTOFF = 1e-14  # mo_terms.h's build_mpo() never exposes a cutoff knob at
 # 4-state sector (4 Heisenberg sites at Sz=2) stopped outside it in all 3
 # tries for 3 of 8 seeds; 10 tries passed 8 of 8.
 _EXCITED_SECTOR_TRIES = 10
+# Above this weight outside its sector, a solved ground state of a sector is
+# in another sector (H drives the charge away, or the penalty is too weak),
+# and Chain._settle_in_sector raises instead of projecting it back.
+SECTOR_LEAK_RAISE = 0.5
 
 # A ground-state solve of a real Hamiltonian from a real start runs in
 # float64 (backend.real_arithmetic): about twice as fast as complex128, with
@@ -792,6 +796,49 @@ class Chain:
                 "%s: the converged state is not in the requested sector "
                 "(<(Q-q)^2> = %.3g). %s" % (where, dev, hint))
 
+    def _settle_in_sector(self, wf, where, record=None):
+        """Bring a solved state of a sector into the sector exactly, in
+        place: the grading of its bond bases (Grading.grade) projects away
+        the weight it has outside the sector. The Hermitian sweep holds the
+        state in its sector only by the charge penalty, and every split
+        that truncates puts weight outside it again: the dense SVD mixes
+        charges inside a group of equal singular values and the truncation
+        cuts through the group. Measured on the seed solve of an NRG head
+        (maxm 16, nrgmps.head_state), one truncating split took the
+        out-of-sector part from 1.8e-7 to 1.0e-3 in <(Q-q)^2>, and the
+        sweep left about 1e-6, in 3 of 200 draws above 1e-6, where a
+        RuntimeError used to stop the solve (2026-12-10 hole hunt). The
+        state is projected whenever the weight removed is below
+        SECTOR_LEAK_RAISE: silently up to grading.LOSS_TOL or up to what
+        the truncation of the last sweep explains (record, the sweep record
+        of the solve: its largest discarded weight times the number of
+        bonds), and with a RuntimeWarning above that. Above
+        SECTOR_LEAK_RAISE the state is in another sector, and the
+        RuntimeError of _check_in_sector is raised, the state untouched."""
+        import warnings
+        from .grading import LOSS_TOL
+        if not self.sector:
+            return
+        dev = self._sector_deviation(wf)
+        if dev <= 1e-6:
+            self._grade(wf, where)
+            return
+        g = self._grading()
+        if not g.grade(wf, tol=SECTOR_LEAK_RAISE):
+            self._check_in_sector(wf, where, tol=0.0)
+        bound = LOSS_TOL
+        if record:
+            bound = max(bound, (wf.length() - 1)*float(record[-1]["truncerr"]))
+        if g.last_loss > bound:
+            warnings.warn(
+                "%s: the solved state had %.1e of its weight outside the "
+                "sector (%s), more than the truncation of its last sweep "
+                "explains; it was projected into the sector, and the energy "
+                "is that of the projected state. Raise nsweeps or maxm."
+                % (where, g.last_loss, ", ".join("%s=%d" % kv
+                                                  for kv in self.sector)),
+                RuntimeWarning, stacklevel=3)
+
     def _check_nh_pair_in_sector(self, psil, psir, where):
         """The guard of the non-Hermitian solves in a sector: both states
         of the pair in the sector, or RuntimeError, which the retry loops
@@ -942,10 +989,10 @@ class Chain:
             # is the sector's own energy (the penalty is identically zero
             # there, so the two agree to dust -- reporting <H> keeps that
             # true by construction rather than by argument).
-            self._check_in_sector(self.wf0, "gs_energy")
-            # ...and grade the bond bases of the state (grading.py), before
-            # the energy, which is then that of the projected state
-            self._grade(self.wf0, "gs_energy")
+            # The state is projected into the sector exactly first, by the
+            # grading of its bond bases (grading.py), and the energy is
+            # that of the projected state (_settle_in_sector).
+            self._settle_in_sector(self.wf0, "gs_energy", record)
             psi = self.wf0.copy()
             psi.normalize()
             energy = inner(psi, self.H, psi).real
@@ -1034,8 +1081,7 @@ class Chain:
             # puts it 1e-12 to 5e-12 off the sector's own generalized
             # eigenvalue although the state is converged. Report the
             # quotient under the unpenalized H instead, as gs_energy does.
-            self._check_in_sector(self.wf0, "gs_energy_generalized")
-            self._grade(self.wf0, "gs_energy_generalized")  # see gs_energy
+            self._settle_in_sector(self.wf0, "gs_energy_generalized")
             psi = self.wf0.copy()
             psi.normalize()
             lam = inner(psi, self.H, psi).real / inner(psi, A, psi).real
