@@ -1466,7 +1466,8 @@ class Chain:
             out = _renormalized(out, 1.0)
         return out
 
-    def global_subspace_expand(self, H, phi, krylov_order, cutoff, maxdim=0):
+    def global_subspace_expand(self, H, phi, krylov_order, cutoff, maxdim=0,
+                               route="the global subspace expansion"):
         """Krylov-subspace global subspace expansion (arXiv:2005.06104),
         growing phi's bond dimension using H so one-site TDVP can keep up
         with two-site TDVP's own SVD-driven growth. maxdim=0 (matching
@@ -1487,7 +1488,7 @@ class Chain:
         with _bk.pad_bonds_suspended():
             return _global_subspace_expand_fn(H, phi, krylov_order, cutoff,
                     maxdim=(maxdim if maxdim > 0 else None),
-                    bond_maxdim=self.maxm)
+                    bond_maxdim=self.maxm, route=route)
 
     def _tdvp_onesite_step(self, psi, H, dt, hermitian=None, env_cache=None):
         """One one-site TDVP step (mutating psi, as _tdvp_step_fn does)
@@ -1722,7 +1723,8 @@ class Chain:
             # pairs it with -- see evolution_dmrg_DC()'s own comment there.
             correlator.append(inner(psi2, psi1))
             if it < gse_sweeps:
-                psi1 = self.global_subspace_expand(Hshift, psi1, krylov_order, gse_cutoff)
+                psi1 = self.global_subspace_expand(Hshift, psi1, krylov_order, gse_cutoff,
+                                                    route="TDVP_GSE")
             psi1 = self._tdvp_onesite_step(psi1, Hshift, dt, hermitian=herm,
                                            env_cache=envs)
             psi1.normalize()
@@ -1750,7 +1752,8 @@ class Chain:
             # pairs it with -- see evolution_dmrg_DC()'s own comment there.
             correlator.append(inner(psi, A, psi))
             if it < gse_sweeps:
-                psi = self.global_subspace_expand(H, psi, krylov_order, gse_cutoff)
+                psi = self.global_subspace_expand(H, psi, krylov_order, gse_cutoff,
+                                                  route="TDVP_GSE")
             psi = self._tdvp_onesite_step(psi, H, dt, hermitian=herm,
                                           env_cache=envs)
             # One-site TDVP does not truncate, so this is a roundoff-level
