@@ -31,14 +31,18 @@ The sectors (charge_scan). The head solves Nf = n0 - 1, n0, n0 + 1,
 n0 = (cluster electrons) + nh, with 2Sz = Nf mod 2 (B = 0), at a small
 bond dimension scan_maxm, and then every one of them again at maxm, from
 a new random start (starts=2), and the lowest energy at maxm decides. A
-sector solve of such a head has more than one fixed point: on the
-cluster M2 of mps_gpu_plan.md the solve of the sector Nf = 17 at maxm 32
-stopped 7e-3 above its lowest state in one of two starts on v3 and in
-the one start measured on "python", where the neighbour sectors are
-3.4e-3 and 4.1e-3 above that lowest state (E(16) + E(18) - 2 E(17) is
-7.6e-3). So one start per sector cannot decide between sectors that lie
-closer than that. The state is promoted to dense indices, so that its
-left bases are graded.
+sector solve at the scan bond dimension can stop in an excited state: on
+the cluster M2 of mps_gpu_plan.md, 3 of 8 starts of the sector Nf = 17
+at maxm 32 on v3, and 1 of 8 on "python", stopped 7e-3 above its lowest
+state, where the two other sectors are 3.4e-3 and 4.1e-3 above it. That
+state has mixed spin (<S^2> = 1.71 in a sector whose lowest state is a
+doublet) and lies one particle-hole pair of the free levels of the
+Wilson sites of the head (7.4e-3) above the lowest one. The truncation
+holds it: at maxm 64 none of 8 starts stopped there on either backend,
+and a sweep at maxm 64 from such a state comes down to the lowest one.
+So the scan at maxm 32 cannot decide alone, and the solves at maxm do.
+The state is promoted to dense indices, so that its left bases are
+graded.
 
 The hand-over (handover_shell). At bond p = no + k0 the block is the
 cluster plus the Wilson sites 0..k0. Every operator of the start shell is
@@ -110,9 +114,13 @@ UNION_GRADE_TOL = 1e-6 # the labels of a union are integers to this
 SCAN_MAXM = 32 # the bond dimension of the charge scan
 SCAN_STARTS = 2 # the solves of every sector of the charge scan, each from a
 # new random start: the first at the scan bond dimension, the others at the
-# maxm of the head. Not calibrated: with a share p of the starts of a sector
-# that stop above its lowest state, n starts miss it with p^n (M2: about one
-# of two at maxm 32, so 2 starts leave one miss in four)
+# maxm of the head. Measured on the cluster M2 (module docstring): 4 of 16
+# starts of its lowest sector stopped high at maxm 32 and none of 16 at maxm
+# 64, so one solve at the maxm of the head is what decides, and 2 is enough
+# there. <S^2> of a scan state is not read as a sign of a miss: the scan
+# states of the two even sectors of M2 have <S^2> = 0.98 at maxm 32 with
+# the right energy (0.002 at maxm 64), so it would flag two sectors of
+# three there, and it costs a vev of L^2 terms inside the sector per solve
 SCAN_RETRIES = 2 # more solves of a sector at the maxm of the head when
 # every one of them stopped above the energy of its scan
 START_TOL = 1e-7 # two solves of a sector differ when their energies are

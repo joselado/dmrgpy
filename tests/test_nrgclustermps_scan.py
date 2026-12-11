@@ -11,15 +11,19 @@ v3 in one repeat of two,
 
 and picked Nf = 16, while the sector Nf = 17 has -1.887085 at maxm 32 (v3,
 the other repeat) and -1.8874025 at maxm 64: the scan solve of Nf = 17
-stopped 7e-3 above its lowest state (Triton job 22230298).
+stopped 7e-3 above its lowest state (Triton job 22230298). Over 8 new
+starts of that sector at maxm 32, 3 stopped there on v3 and 1 on
+"python", with <S^2> = 1.71, a state of mixed spin that the truncation
+holds; at maxm 64 none of 8 did on either backend, and a sweep at maxm
+64 from a state that had stopped high came down to the lowest state.
 
 The selection logic is tested here on scripted solves with those
 energies, since one M2 solve takes about a minute: sector_state is
 replaced by a function that hands out the energies of a script. The
-energies at maxm 64 of Nf = 16 and 18, and of the higher state of
-Nf = 17, were not measured and are set next to their maxm 32 values. One
-test runs a real small head, and one, off by default, the cluster M2
-itself."""
+energies at maxm 64 of Nf = 16 and 18 are set next to their maxm 32
+values, and the higher state of Nf = 17 at maxm 64 was never seen: it is
+there to script a solve at maxm 64 that misses. One test runs a real
+small head, and one, off by default, the cluster M2 itself."""
 
 import os
 import sys
@@ -39,9 +43,9 @@ VERSIONS = ["python"] + ([3] if cppext.available(3) else [])
 # the two states of the sector Nf = 17 of M2, and its neighbours
 LOW32, LOW64 = -1.887085, -1.8874025 # measured
 HIGH32 = -1.8801279 # measured
-HIGH64 = -1.88015 # not measured
-E16 = {32: -1.8839674, 64: -1.88399} # 32 measured, 64 not
-E18 = {32: -1.8832578, 64: -1.88326} # 32 measured, 64 not
+HIGH64 = -1.88015 # never seen: no start at maxm 64 stopped high
+E16 = {32: -1.8839674, 64: -1.88399} # 32 measured, 64 set
+E18 = {32: -1.8832578, 64: -1.88326} # 32 measured, 64 set
 
 
 def scripted(monkeypatch, e17):
@@ -74,6 +78,14 @@ def scan_warnings(wl):
     colon), without the ExperimentalWarning of its capability."""
     return [str(w.message) for w in wl
             if str(w.message).startswith("charge_scan: ")]
+
+
+def not_edge(msgs):
+    """msgs without the warning of a lowest sector at the edge of the
+    scan, which is right for a head whose lowest sector is n0 - 1 and is
+    not what these tests are about (test_nrgclustermps_review.py has
+    it)."""
+    return [m for m in msgs if "at the edge of the scan" not in m]
 
 
 def test_start_spread_counts_only_what_the_truncation_cannot_explain():
@@ -177,16 +189,21 @@ def test_a_sector_that_never_reaches_its_scan_returns_the_scan(monkeypatch):
 
 def test_starts_that_all_stop_high_are_not_seen(monkeypatch):
     """The limit of several starts, stated in charge_scan: when both
-    solves of Nf = 17 stop in the higher state nothing shows it, and the
-    head is Nf = 16 with no warning. With a share p of the starts that
-    stop high this happens with p^starts. A third start that finds the
-    lower state gives Nf = 17, and the two solves at maxm 64 that differ
-    go into the warning."""
+    solves of Nf = 17 stop in the higher state, no warning on the starts
+    shows it, and the head is Nf = 16. The only sign is the warning of a
+    lowest sector at the edge of the scan, which this head gives because
+    Nf = 16 is n0 - 1. With a share p of the starts that stop high this
+    happens with p^starts. A third start that finds the lower state gives
+    Nf = 17, and the two solves at maxm 64 that differ go into the
+    warning."""
     fc, calls = scripted(monkeypatch, {32: [HIGH32], 64: [HIGH64]})
     with warnings.catch_warnings(record=True) as wl:
         warnings.simplefilter("always")
         c, e0, en = nrgclustermps.charge_scan(fc, ne=3)
-    assert c.head_sector == dict(Nf=16, Sz=0) and not scan_warnings(wl)
+    msgs = scan_warnings(wl)
+    assert c.head_sector == dict(Nf=16, Sz=0) and not not_edge(msgs)
+    assert len(msgs) == 1 and "at the edge of the scan 16..18" in msgs[0]
+    assert c.head_scan["spread"][(17, 1)] == 0.0
 
     fc, calls = scripted(monkeypatch, {32: [HIGH32], 64: [HIGH64, LOW64]})
     with pytest.warns(RuntimeWarning, match="spread of the solves"):
@@ -221,9 +238,10 @@ def test_two_starts_on_a_real_head(version, monkeypatch):
     which converges to one state whatever the start): every sector has
     one solve at maxm 32 and one at maxm 64, the head is the solve at
     maxm 64 of Nf = 5, the spread of the starts is solver noise, nothing
-    warns, and the tail at T > 0 takes the two other states at maxm 64
-    without a new solve (6 solves in all, where the route before solved
-    3 + 1 + 2)."""
+    warns about the starts (Nf = 5 is n0 - 1, so the edge of the scan
+    warns, as it should), and the tail at T > 0 takes the two other states
+    at maxm 64 without a new solve (6 solves in all, where the route
+    before solved 3 + 1 + 2)."""
     from test_nrgclustermps import TD, hcluster, wilson
     from test_impurity_cluster_nrg import CLUSTERS
     eps, t = wilson(4)
@@ -240,15 +258,18 @@ def test_two_starts_on_a_real_head(version, monkeypatch):
     with warnings.catch_warnings(record=True) as wl:
         warnings.simplefilter("always")
         c, e0, en = nrgclustermps.charge_scan(fc)
-    assert not scan_warnings(wl)
+    msgs = scan_warnings(wl)
+    assert not not_edge(msgs)
+    assert len(msgs) == 1 and "at the edge of the scan 5..7" in msgs[0]
     assert c.head_sector == dict(Nf=5, Sz=1) and c.maxm == 64
     scan = c.head_scan
     assert sorted(scan["solves"]) == [(5, 1), (6, 0), (7, 1)]
     for key, runs in scan["solves"].items():
         assert [r["maxm"] for r in runs] == [32, 64]
         assert runs[0]["energy"] == en[key]
-        # LEAD: measure the spread on both backends; the bound is that of
-        # the scan of test_charge_scan_and_the_sum_rule_of_the_enriched_basis
+        # the bound of the scan energies of test_charge_scan_and_the_sum_
+        # rule_of_the_enriched_basis; it held on both backends (Triton job
+        # 22231938)
         assert scan["spread"][key] < 1e-6
         assert abs(scan["lowest"][key] - runs[1]["energy"]) < 1e-6
     assert e0 == scan["lowest"][(5, 1)]
@@ -264,13 +285,12 @@ def test_two_starts_on_a_real_head(version, monkeypatch):
 def test_the_scan_of_m2_finds_its_doublet(version):
     """The cluster M2 itself, off by default (set DMRGPY_SCAN_M2=1): with
     starts=4 the head is the sector (17, 1), whose energy at maxm 64 is
-    -1.8874025, and the solves of every sector are recorded. With a share
-    of one start of two that stops high, four starts miss with 1/16, so
-    this test can fail on a draw; the seed is set for "python", and v3
-    draws its starts from a counter of the process.
-    LEAD: measure, on both backends: the sector, the energy, the spread
-    of each sector (expected about 7e-3 for (17, 1) and below 1e-4 for
-    the two others), whether the spread warning fires, and the time."""
+    -1.8874025, and the solves of every sector are recorded. It passed on
+    both backends (26 minutes for the two, Triton job 22231938). The
+    three solves of a sector at maxm 64 decide, and none of 16 starts of
+    (17, 1) at maxm 64 stopped high, so a failure here on a draw would be
+    news; the seed is set for "python", and v3 draws its starts from a
+    counter of the process."""
     here = os.path.dirname(os.path.abspath(__file__))
     sys.path.insert(0, os.path.join(here, "..", "docs", "new_methods",
                                     "impurity_cluster_nrg"))
@@ -293,5 +313,5 @@ def test_the_scan_of_m2_finds_its_doublet(version):
     print(version, c.head_sector, e0, c.head_scan["solves"],
           c.head_scan["spread"], scan_warnings(wl))
     assert c.head_sector == dict(Nf=17, Sz=1)
-    assert e0 == pytest.approx(LOW64, abs=2e-5) # LEAD: measure
+    assert e0 == pytest.approx(LOW64, abs=2e-5)
     assert all(len(x) == 4 for x in c.head_scan["solves"].values())

@@ -3789,10 +3789,19 @@ What changes for a caller:
 - `starts=1` gives the old route, with the check of the head against its
   scan added.
 
-Two starts do not close the hole. When a share p of the starts of a
-sector stops high, n starts all miss with p^n, and nothing shows it. The
-share on M2 was about one start of two at maxm 32, from few repeats. It
-was not measured at maxm 64, and the mechanism is not settled: the
-quartet S = 3/2 of the sector, which no local solve leaves, or a doublet
-held by the truncation. A sector whose solves all agree is taken as
-solved.
+The state that stops high is held by the truncation of the scan. On M2,
+over 8 new starts of the sector (17, 1) at maxm 32, 3 stopped there on
+v3 and 1 on `"python"`. It has <S^2> = 1.71, between the 3/4 of the
+doublet and the 15/4 of the quartet, which is at -1.87946, so it is a
+state of mixed spin. It lies one particle-hole pair of the free levels
+of the Wilson sites of the head (7.4e-3) above the lowest state. At maxm
+64 none of 8 starts stopped there on either backend, and a sweep at maxm
+64 from such a state comes down to -1.8874026. So the solve at `maxm`
+is the one that decides, and two starts are enough on this cluster.
+
+What stays open: when every solve of a sector stops high, at the scan
+and at `maxm`, nothing shows it, and a sector whose solves all agree is
+taken as solved. <S^2> of a scan state is not used as a sign of a miss.
+The scan states of the sectors (16, 0) and (18, 0) have <S^2> = 0.98 at
+maxm 32 with the right energy, and 0.002 at maxm 64, so it would flag
+two sectors of three on M2.
