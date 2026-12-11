@@ -569,6 +569,11 @@ Pure-Python backend (`.claude/rules/pyitensor.md`):
   non-Hermitian TDVP or to `svd()` without `test_lindblad.py` and
   `test_nrgmps.py` (`test_matvec_vector_in_place.py`,
   `test_tdvp_reuse.py`).
+- A `"python"` sector ground state is projected into its sector by its
+  grading before its energy is read, silently up to the loss its
+  truncation explains, with a warning above it, and raises only above
+  half of the weight; the leak enters at a truncated split, so another
+  dense sweep brings it back (`test_audit_2026_12_10_sector_leak.py`).
 
 Kondo, NRG and ESR-STM (`.claude/rules/kondo.md`):
 
