@@ -1628,8 +1628,8 @@ E, F, ops = nrgspectral.dense_cluster_blocks(H, cup, cdn, v=0,
                                              tips={"end": 0, "far": 1})
 start = nrgspectral.fermion_impurity_shell(E, F, ops, mu=0.0)
 es = np.linspace(-0.3, 0.3, 121)
-es, didv, info = nrgspectral.impurity_didv(es, start, 0.05, 1e-3, nz=4,
-                                           b=0.6, keep=800)
+es, didv, info = nrgspectral.impurity_didv(es, start, 0.05, 1e-3, nz=2,
+                                           b=0.6, keep=400)
 # didv["end_up"] and didv["far_up"]: dI/dV above each orbital
 ```
 
@@ -1654,8 +1654,8 @@ def hcluster(fc, pos): # the same dimer
         h = h + t12*(fc.Cdagup[x]*fc.Cup[y] + fc.Cdagdn[x]*fc.Cdn[y])
     return h
 es, didv2 = nrgclustermps.cluster_didv(es, hcluster, [1.0, 0.0], 0.05,
-                                       {"end": 0}, 1e-3, keep=800,
-                                       nh=8, maxm=64)
+                                       {"end": 0}, 1e-3, nz=2, keep=400,
+                                       nh=6, maxm=48)
 print(np.max(np.abs(didv2["end_up"] - didv["end_up"])))
 ```
 

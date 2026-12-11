@@ -1118,8 +1118,9 @@ import inspect as _inspect
 from . import capabilities
 
 TWIST_SCATTER_TOL = 0.05 # cluster_didv warns above this scatter of the
-# zero-bias value over the twists (standard deviation over the mean);
-# provisional, not calibrated (mps_gpu_plan.md section 7)
+# zero-bias value over the twists (standard deviation over the peak of
+# the averaged curve); provisional, not calibrated (mps_gpu_plan.md
+# section 7)
 
 
 def _integer(x, name):
@@ -1241,14 +1242,16 @@ _POLES_DEFAULTS = {name: p.default for name, p in
                    if p.default is not _inspect.Parameter.empty}
 
 
-def twist_scatter(values):
-    """{name: [the zero-bias value of each twist]} -> {name: the standard
-    deviation over the absolute mean}, None for one twist or a zero
-    mean."""
+def twist_scatter(values, peaks):
+    """{name: [the zero-bias value of each twist]} and {name: the peak of
+    the averaged curve} -> {name: the standard deviation over the peak},
+    None for one twist or a zero peak. In units of the peak, as every
+    other certificate: over the mean it blew up at a zero-bias dip (0.44
+    on a singlet dimer whose twists agree)."""
     out = {}
     for name, x in values.items():
         x = np.asarray(x, dtype=float)
-        m = abs(float(np.mean(x))) if len(x) else 0.0
+        m = abs(float(peaks.get(name, 0.0)))
         out[name] = (float(np.std(x))/m if len(x) > 1 and m > 0.0 else None)
     return out
 
@@ -1273,7 +1276,7 @@ def _warn_twist_scatter(scatter, sectors, tol=TWIST_SCATTER_TOL):
                "so the scatter comes from the truncation: raise keep or "
                "maxm" % sectors[0])
     warnings.warn("cluster_didv: the zero-bias value scatters by %.3g of "
-                  "its mean over the twists (%s, above %g); %s"
+                  "the peak over the twists (%s, above %g); %s"
                   % (worst, ", ".join(sorted(bad)), tol, why),
                   RuntimeWarning, stacklevel=4) # the caller of cluster_didv
     return True
@@ -1304,7 +1307,8 @@ def cluster_didv(es, hcluster, v, Gamma, tips, T, nz=4, b=0.6, omega0=None,
     is what the certificate below reads.
 
     The twists are checked: twist_scatter is, per tip, the standard
-    deviation of the zero-bias value over the twists divided by its mean
+    deviation of the zero-bias value over the twists divided by the peak
+    of the averaged curve
     (section 7 of docs/new_methods/impurity_cluster_nrg/mps_gpu_plan.md).
     Above TWIST_SCATTER_TOL it warns once, and says whether the lowest
     sector of the head changes between twists (then Lambda or nz is the
@@ -1353,7 +1357,8 @@ def cluster_didv(es, hcluster, v, Gamma, tips, T, nz=4, b=0.6, omega0=None,
                 np.array([0.0]), om, wt, **kw)[0]))
         curves[key] = np.mean(Az[key], axis=0)
     sectors = [(int(r.sector["Nf"]), int(r.sector["Sz"])) for r in res]
-    scatter = twist_scatter(zero)
+    scatter = twist_scatter(zero, {k: float(np.max(np.abs(c)))
+                                   for k, c in curves.items()})
     warned = _warn_twist_scatter(scatter, sectors)
     if not info:
         return es, curves

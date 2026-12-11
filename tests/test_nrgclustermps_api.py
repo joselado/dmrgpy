@@ -137,14 +137,20 @@ def test_cluster_didv_refuses_z_and_a_bad_nz():
 
 
 def test_twist_scatter_and_its_warning():
-    """twist_scatter is the standard deviation over the mean, None for one
-    twist or a zero mean. The warning names Lambda and nz when the lowest
-    sector changes between twists, and keep and maxm when it does not."""
-    s = nrgclustermps.twist_scatter({"a_up": [1.0, 1.2], "b_up": [2.0, 2.0],
-                                     "c_up": [3.0], "d_up": [1.0, -1.0]})
-    assert s["a_up"] == pytest.approx(0.1/1.1, rel=1e-12)
+    """twist_scatter is the standard deviation over the peak of the
+    averaged curve, None for one twist or a zero peak, and finite at a
+    zero-bias dip, where the mean is near zero. The warning names Lambda
+    and nz when the lowest sector changes between twists, and keep and
+    maxm when it does not."""
+    s = nrgclustermps.twist_scatter(
+        {"a_up": [1.0, 1.2], "b_up": [2.0, 2.0], "c_up": [3.0],
+         "d_up": [1.0, -1.0], "e_up": [1e-3, -1e-3]},
+        {"a_up": 2.0, "b_up": 2.0, "c_up": 3.0, "d_up": 0.0, "e_up": 1.0})
+    assert s["a_up"] == pytest.approx(0.1/2.0, rel=1e-12)
     assert s["b_up"] == 0.0
     assert s["c_up"] is None and s["d_up"] is None
+    assert s["e_up"] == pytest.approx(1e-3, rel=1e-12)
+    s = {"a_up": 0.1/1.1, "b_up": 0.0, "c_up": None, "d_up": None}
     with warnings.catch_warnings():
         warnings.simplefilter("error")
         assert not nrgclustermps._warn_twist_scatter(
@@ -164,7 +170,7 @@ def _fake_twists(weights, sectors):
     def fake(hcluster, v, Gamma, tips, z=0.0, T=0.0, info=False, **kw):
         k = zs.index(z)
         r = types.SimpleNamespace(
-            by_operator={"o0_up": (np.array([-0.01, 0.01]),
+            by_operator={"o0_up": (np.array([-5e-5, 5e-5]),
                                    weights[k]*np.array([0.5, 0.5]))},
             tail=types.SimpleNamespace(omega_n=np.array([1e-6])),
             sector=dict(Nf=sectors[k][0], Sz=sectors[k][1]))
@@ -191,7 +197,7 @@ def test_cluster_didv_info_and_its_scatter(monkeypatch):
     assert info["sectors"] == [(7, 1), (7, 1)]
     assert info["twist_scatter"]["o0_up"] == pytest.approx(0.0, abs=1e-14)
     assert info["converged"] is True
-    om = np.array([-0.01, 0.01])
+    om = np.array([-5e-5, 5e-5])
     floor = nrgspectral.FLOOR*1e-6
     ref = 2.0*nrgspectral.curve(ES, om, np.array([0.5, 0.5]), T=0.0,
                                 omega_N=1e-6, b=0.6, floor=floor)
@@ -205,8 +211,14 @@ def test_cluster_didv_info_and_its_scatter(monkeypatch):
     with pytest.warns(RuntimeWarning, match="raise nz or change Lambda"):
         _, _, info = nrgclustermps.cluster_didv(
             ES, _never, V, GAMMA, TIPS, 0.0, nz=2, info=True)
-    assert info["twist_scatter"]["o0_up"] == pytest.approx(0.1/1.1,
-                                                           rel=1e-9)
+    zero = [2.0*w*nrgspectral.curve(np.array([0.0]), om,
+                                    np.array([0.5, 0.5]), T=0.0,
+                                    omega_N=1e-6, b=0.6, floor=floor)[0]
+            for w in (1.0, 1.2)]
+    peak = np.max(np.abs(info["A_z"]["o0_up"][0]
+                         + info["A_z"]["o0_up"][1]))/2.0
+    assert info["twist_scatter"]["o0_up"] == pytest.approx(
+        np.std(zero)/peak, rel=1e-9)
     assert info["converged"] is False
 
 
