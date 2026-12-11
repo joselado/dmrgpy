@@ -11,7 +11,9 @@ NumPy with the conventions derived and tested on their own:
 
 For each mode i we take the smallest block Lambda[i:i+B,i:i+B] that has an
 eigenvalue within eigval_cutoff of 0 or 1, and rotate its eigenvector onto
-mode i with B-1 nearest-neighbor Givens rotations. Mode i is then
+mode i with B-1 nearest-neighbor Givens rotations; an eigenvalue at 0
+and one at 1 to roundoff are a tie, and the one at 0 is taken
+(pick_occupation). Mode i is then
 decoupled from the rest up to eigval_cutoff, and we go on with mode i+1.
 At the end V Lambda V^dagger is diagonal, with the occupations ns on the
 diagonal, V being the product of all the rotations.
@@ -65,6 +67,27 @@ def _occupation_error(x):
     return min(abs(x), abs(1.0-x))
 
 
+# Two occupations closer to 0 or 1 than each other by less than this are a
+# tie. On a bipartite chain at half filling S L S = 1 - L, with S the
+# sublattice sign, so a block with an exact 0 has an exact 1 too, and which
+# one comes out closer is decided by the roundoff of the LAPACK build. The
+# two picks give two different circuits, both exact. Occupations are in
+# [0, 1], so the scale is 1.
+TIE_TOLERANCE = 1e-12
+
+
+def pick_occupation(n):
+    """The index of the eigenvalue in n that the circuit decouples: the
+    one closest to 0 or 1, and among those within TIE_TOLERANCE of it the
+    lowest, so an empty mode comes before a filled one regardless of
+    roundoff. Returns (index, its distance to 0 or 1)."""
+    n = np.asarray(n, dtype=float)
+    errs = np.minimum(np.abs(n), np.abs(1.0-n))
+    near = np.nonzero(errs <= np.min(errs)+TIE_TOLERANCE)[0]
+    p = int(near[np.argmin(n[near])])
+    return p, float(errs[p])
+
+
 def correlation_matrix_to_circuit(L, eigval_cutoff=1e-8, maxblocksize=None,
                                   minblocksize=1):
     """(ns, rotations, error) for the correlation matrix L.
@@ -84,11 +107,11 @@ def correlation_matrix_to_circuit(L, eigval_cutoff=1e-8, maxblocksize=None,
         for B in range(minblocksize, maxblocksize+1):
             j = min(i+B, N)
             n, u = np.linalg.eigh(L[i:j, i:j])
-            errs = [_occupation_error(x) for x in n]
-            p = int(np.argmin(errs))
-            if errs[p] <= eigval_cutoff or j == N:
+            p, err = pick_occupation(n)
+            if min(_occupation_error(x) for x in n) <= eigval_cutoff \
+                    or j == N:
                 break
-        error = max(error, errs[p])
+        error = max(error, err)
         block = givens_rotations(u[:, p])
         for (k, c, s) in block:
             rotate(L, i+k, c, s)

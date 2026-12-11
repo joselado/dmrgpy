@@ -3623,6 +3623,32 @@ bond-dimension ramp, as excited states always did.
   against 4.49 s on v3, about the spread between runs, and
   4.15 s against 4.13 s on `"python"`.
 
+- The circuit of a Gaussian basis (`get_gaussian_basis`, `natural_basis`,
+  `anderson_chain(basis="gaussian")`) and of `get_gaussian_state` takes
+  the empty mode when a block has an occupation at 0 and one at 1 to
+  roundoff (`gaussianmpstk.circuit.pick_occupation`). This happens on
+  every bipartite chain at half filling, the particle-hole symmetric
+  Anderson and Wilson chains included. The old pick was the smaller of
+  two roundoff errors, so it depended on the LAPACK build: V was 1.24 off
+  between Triton and the workstation on the 8-site chain of
+  `test_gaussian_basis_anderson.py`, and its natural basis at U=0 was not
+  the basis on Triton. On the workstation V changes in 24 of the 56 bases
+  that the Gaussian tests build, and the circuit of `get_gaussian_state`
+  in 5 of 12. What changes on any solver is what is written in the new
+  modes: V, the order of `GaussianBasis.occupations`, the coefficients of
+  the rotated Hamiltonian and a correlation matrix measured on the rotated
+  chain. Both circuits are exact and V is unitary, so on ED the spectrum
+  and every quantity taken back to the original modes do not move. DMRG
+  in the Gaussian basis moves at the truncation level: on
+  the Anderson chain of
+  `test_natural_basis_of_a_dmrg_state_drops_the_spin_mixing` (v3,
+  maxm=16) the energy moves by 3.3e-6 (1.4e-8 between two runs) and that
+  of its natural basis by 1.9e-6; on the deep Wilson chain of
+  `test_deep_wilson_chain_screening_on_dmrg` at maxm=32 and 64 the change
+  is inside the spread between runs. The measurements in the `gaussianbasis.py` docstring
+  (`docs/gaussian_basis_comparison/README.md`) were taken with the old
+  pick and were not redone.
+
 ## The 2026-12-10 thermal convolution of `nrgspectral.thermal_didv`
 
 `thermal_didv` now broadens the poles once, on one grid of 64 points per T
