@@ -98,11 +98,13 @@ def test_two_spins_handover_with_a_complete_basis(version):
 def test_real_gauge_of_a_complex_python_state():
     """The "python" backend returns a state that is real up to a phase in
     a complex gauge; the export puts it in a real one, and the residual
-    of the conjugation test is at roundoff."""
+    of the conjugation test is at the accuracy of the solve: over 16
+    random starts it was 2e-13 to 9.2e-11, and 1.4e-10 in one run of the
+    full suite (2026-12-11), so the bound is 1e-9."""
     c, e0 = _head(1, 5, "python")
     ex = nrgmps.Export(c)
     assert all(not np.iscomplexobj(A) for A in ex.As)
-    assert ex.real_residual < 1e-10
+    assert ex.real_residual < 1e-9
 
 
 def test_graded_basis_refuses_a_mixed_basis():
