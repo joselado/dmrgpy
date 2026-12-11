@@ -3889,3 +3889,21 @@ taken as solved. <S^2> of a scan state is not used as a sign of a miss.
 The scan states of the sectors (16, 0) and (18, 0) have <S^2> = 0.98 at
 maxm 32 with the right energy, and 0.002 at maxm 64, so it would flag
 two sectors of three on M2.
+
+## The 2026-12-11 spin state of the head's charge at T > 0
+
+At T > 0 `states="auto"` of `nrgclustermps` (and so `cluster_poles` and
+`cluster_didv`) joins to the hand-over basis, besides the ground states
+of the other sectors of the charge scan, the lowest state of the head's
+own charge at 2Sz + 2 (`spin_states`, solved at the maxm of the head),
+with the members of its multiplet from the SU(2) closure. The sectors of
+the scan are (Nf, Nf mod 2) only, so before, the basis held no excited
+multiplet of the same charge and a larger spin, and the tail missed the
+thermal weight of such a level: on a dimer of two singly occupied
+orbitals with J = 4t^2/U = 0.01 on 4 Wilson sites (a singlet head with
+its triplet 9.6e-3 above), the joined curve of the bath orbital was
+0.104 to 0.146 of the peak off the exact route at T = 0.0025 to 0.04,
+and is 0.026 to 0.043 with it. When that level is far above T nothing
+moves beyond 1e-4 of the peak (a doublet head with its quartet 0.064
+above). Every T > 0 result of the route moves, by the weight of that
+level, and costs one more sector solve per twist; T = 0 is unchanged.

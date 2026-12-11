@@ -451,8 +451,12 @@ def test_the_scan_states_join_the_basis_at_finite_temperature(version):
             (0.03, False, (48, 80, 240), scan, None),
             (0.03, "auto", (48, 112, 240), scan, 1)):
         for basis, chi in zip(("plain", "joined", "enriched"), chis):
+            # the scan states alone; states="auto" adds the spin state of
+            # 2Sz + 2 (spin_states), tested in
+            # test_the_spin_state_of_the_head_charge_joins_the_basis_at_finite_temperature
+            st = nrgclustermps.scan_states(c) if T > 0 else "auto"
             r = nrgclustermps.tail_poles(c, 1, tips, keep=None, T=T,
-                                         basis=basis, su2=su2)
+                                         basis=basis, su2=su2, states=st)
             assert r.states == states
             assert r.chi == chi
             if su2 is False or basis == "plain":
@@ -731,6 +735,7 @@ def test_basis_change_at_finite_temperature_solves_the_scan_states_again(
         warnings.simplefilter("always")
         r, info = nrgclustermps.head_tail_poles(
             c, 1, {"o1": 1}, keep=None, T=0.03, basis="enriched",
+            states=nrgclustermps.scan_states(c),
             task=False, Lambda=2.0, info=True)
     assert not [w for w in wl if "tail_weight" in str(w.message)]
     assert abs(info["tail_weight"]["o1_up"] - 1.0) < 1e-3
@@ -741,3 +746,42 @@ def test_basis_change_at_finite_temperature_solves_the_scan_states_again(
         assert h.maxm == 32 and h.head_sector == s.head_sector
     assert np.isfinite(info["basis_change"]["max"])
     assert np.isfinite(info["handover_change"]["max"])
+
+
+@pytest.mark.parametrize("version", VERSIONS)
+def test_the_spin_state_of_the_head_charge_joins_the_basis_at_finite_temperature(
+        version):
+    """At T > 0 the lowest state of the head's charge at 2Sz + 2 joins the
+    hand-over basis (spin_states, part of states="auto"). The dimer of two
+    singly occupied orbitals with a small hopping (J = 4 t^2/U = 0.01) on
+    4 Wilson sites has a singlet head and its triplet 9.6e-3 above (both
+    backends). Without the triplet the joined curve of the bath orbital is
+    0.104, 0.108 and 0.146 of the peak off the exact route at T = 0.0025,
+    0.01 and 0.04, with it 0.038, 0.026 and 0.043 (both backends, maxm
+    64). The bound at T = 0.01 is 0.04 and a third of the error without."""
+    model = dict(e=[-0.5, -0.5], hop={(0, 1): 0.05}, U=[1.0, 1.0], Jp=0.0,
+                 JH=0.0)
+    v, tips, T = [1.0, 0.0], {"o0": 0}, 0.01
+    eps, t = wilson(4)
+    fc = nrgclustermps.cluster_head_chain(hcluster(model), v, TD, eps, t,
+                                          itensor_version=version, maxm=64)
+    np.random.seed(0)
+    c, e0, _ = nrgclustermps.charge_scan(fc)
+    assert c.head_sector == dict(Nf=6, Sz=0)
+    sp = nrgclustermps.spin_states(c)
+    assert [s.head_sector for s in sp] == [dict(Nf=6, Sz=2)]
+    assert sp[0].head_energy - e0 == pytest.approx(9.626e-3, abs=1e-5)
+    assert nrgclustermps.spin_states(c)[0] is sp[0]
+    rr = exact_route(model, v, tips, eps, t, 0.0, T)
+    A = nrgspectral.curve(ES, *rr.by_operator["o0_up"], T=T, b=0.6)
+
+    def err(states):
+        r = nrgclustermps.tail_poles(c, 1, tips, keep=None, T=T,
+                                     basis="joined", states=states)
+        B = nrgspectral.curve(ES, *r.by_operator["o0_up"], T=T, b=0.6)
+        return r, float(np.max(np.abs(A - B))/np.max(np.abs(A)))
+
+    r0, e_scan = err(nrgclustermps.scan_states(c))
+    r1, e_auto = err("auto")
+    assert dict(Nf=6, Sz=2) in r1.states and dict(Nf=6, Sz=2) not in r0.states
+    assert e_auto < 0.04 and e_auto < e_scan/3

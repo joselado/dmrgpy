@@ -273,7 +273,10 @@ def test_two_starts_on_a_real_head(version, monkeypatch):
         assert scan["spread"][key] < 1e-6
         assert abs(scan["lowest"][key] - runs[1]["energy"]) < 1e-6
     assert e0 == scan["lowest"][(5, 1)]
-    r = nrgclustermps.tail_poles(c, 1, {"o1": 1}, keep=None, T=0.03)
+    # the scan states alone (states="auto" adds the spin state of 2Sz + 2,
+    # one more solve, see spin_states)
+    r = nrgclustermps.tail_poles(c, 1, {"o1": 1}, keep=None, T=0.03,
+                                 states=nrgclustermps.scan_states(c))
     assert r.states == [dict(Nf=6, Sz=0), dict(Nf=7, Sz=1)]
     assert sorted(calls) == sorted([(nf, m) for nf in (5, 6, 7)
                                     for m in (32, 64)])

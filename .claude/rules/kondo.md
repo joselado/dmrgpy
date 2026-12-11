@@ -1049,7 +1049,13 @@ member. Do NOT add members to the plain basis, which is left open under
 the flip by design. A result with a state of S >= 1 in its basis moved
 (48 to 80 states and 80 to 112 on the test dimer, whose Nf = 6 state is
 a triplet), see the ledger (`tests/test_nrgclustermps_su2.py`,
-`tests/test_nrgclustermps.py`).
+`tests/test_nrgclustermps.py`). At T > 0 `states="auto"` also joins
+the lowest state of the head's charge at 2Sz + 2 (`spin_states`), since
+the scan holds (Nf, Nf mod 2) only and a low excited multiplet of the
+same charge (the triplet of two end spins) was missing: 0.10 to 0.15 of
+the peak off on a dimer with J = 0.01, 0.03 to 0.04 with it. Do NOT drop
+it to save the solve (`test_the_spin_state_of_the_head_charge_joins_the_
+basis_at_finite_temperature`).
 
 On v3 a sector solve keeps the impurity charges of its start, since no term
 of H moves charge on or off an impurity site: S > 1/2 (`ysr.py`,

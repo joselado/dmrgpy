@@ -326,7 +326,8 @@ def test_scan_states_get_their_members_at_finite_temperature(version):
     ref = head_sector_energies(TRIPLET, V, eps, t, 0.0, sorted(en))
     for key, e in en.items():
         assert e == pytest.approx(ref[key], abs=1e-10)
-    r = nrgclustermps.tail_poles(c, 1, TIPS, keep=None, T=0.03)
+    r = nrgclustermps.tail_poles(c, 1, TIPS, keep=None, T=0.03,
+                                 states=nrgclustermps.scan_states(c))
     assert r.states == [dict(Nf=NF - 1, Sz=1), dict(Nf=NF + 1, Sz=1)]
     assert r.su2["S"] == 1.0
     assert len(r.su2["states"]) == 2

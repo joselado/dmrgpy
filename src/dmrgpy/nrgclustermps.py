@@ -617,6 +617,31 @@ def scan_states(c):
     return list(scan["states"])
 
 
+def spin_states(c):
+    """The lowest state of the charge of the head c at 2S^z + 2, as a list
+    of one chain (none when the sector is empty), cached in
+    c.head_scan["spin_states"]. It joins the hand-over basis at T > 0
+    with the states of scan_states: the sectors of the charge scan are
+    (Nf, Nf mod 2) only, so without it the basis holds no excited
+    multiplet of the same charge and a larger spin, such as the triplet
+    of two weakly coupled end spins of a long cluster, whose thermal
+    weight the tail then misses. It is solved at the maxm of the head
+    (sector_state), and the SU(2) closure of handover_shell adds its
+    lower members (multiplet_members) and their flip images. Raises for
+    a chain without a charge scan."""
+    scan = getattr(c, "head_scan", None)
+    if not scan or scan.get("source") is None:
+        raise ValueError("spin_states needs a chain of charge_scan")
+    if scan.get("spin_states") is None:
+        nf, s2 = c.head_sector["Nf"], c.head_sector["Sz"] + 2
+        n = len(scan["source"].impurity) + len(scan["source"].wilson)
+        out = []
+        if s2 <= min(nf, 2*n - nf):
+            out = [sector_state(scan["source"], nf, s2, maxm=c.maxm)[0]]
+        scan["spin_states"] = out
+    return list(scan["spin_states"])
+
+
 def _with_cached_mpo(ex):
     """ex with its mpo() kept per operator, shared by every copy of it
     (flipped, applied): a union builds the MPO of each operator once
@@ -1031,7 +1056,9 @@ def handover_shell(c, k0, tips, basis=DEFAULT_BASIS, states=None,
 
 def _auto_states(c, T, states, where):
     """The states that join the hand-over basis: states="auto" is none at
-    T = 0 and the other sectors of the charge scan at T > 0 (scan_states),
+    T = 0 and, at T > 0, the other sectors of the charge scan
+    (scan_states) and the lowest state of the head's charge at 2S^z + 2
+    (spin_states),
     with a warning when c has no charge scan; anything else is taken as
     it is (None or [] for none)."""
     if not (isinstance(states, str) and states == "auto"):
@@ -1042,7 +1069,7 @@ def _auto_states(c, T, states, where):
     if T <= 0.0:
         return []
     if getattr(c, "head_scan", None) and c.head_scan.get("source") is not None:
-        return scan_states(c)
+        return scan_states(c) + spin_states(c)
     import warnings
     warnings.warn("%s: at T > 0 the hand-over basis joins the ground states "
                   "of the sectors of the charge scan, but this head state has "
