@@ -3622,3 +3622,23 @@ bond-dimension ramp, as excited states always did.
   0.477 s against 0.467 s on `"python"`; the quench of 8 steps 4.81 s
   against 4.49 s on v3, about the spread between runs, and
   4.15 s against 4.13 s on `"python"`.
+
+## The 2026-12-10 thermal convolution of `nrgspectral.thermal_didv`
+
+`thermal_didv` now broadens the poles once, on one grid of 64 points per T
+shared by every bias, and sums the Fermi kernel of each bias over that
+grid. Before, it broadened the poles again for every bias on a grid of 16
+points per T around it. The result is the same integral with a finer
+step. On the poles of a cluster impurity it moves dI/dV by 2e-8 to 1e-7 of
+the maximum, for b from 0.6 to 0.05. `stm_spectrum` of a Kondo spin at
+T > 0 (JK = 0.2, b = 0.4) moves by 3e-6 at T = 3.5e-4 and 9e-5 at
+T = 3.5e-3, relative. A bias grid of 0.1 meV over 100 meV at 4.5 K went
+from 71 s to 1.7 s per twist and operator.
+
+`fermion_impurity_shell` with `window=None` now warns when the cut is set
+by a ceiling or a floor of what was stored (a sector held only up to some
+energy, or electron numbers outside the stored ones). The states it keeps
+are unchanged.
+`impurity_didv` returns `info["share"]`, the smallest share of the sum
+rule of the operators held by the shell over the twists, and warns below
+`SHARE_TOL` = 0.99. Its curves are unchanged.

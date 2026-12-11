@@ -1,0 +1,334 @@
+# A fermionic many-body cluster as the impurity of the NRG
+
+This folder documents a cluster of interacting fermion orbitals as the
+impurity of the spectral NRG of `src/dmrgpy/nrgspectral.py`. One orbital
+of the cluster, or a real combination of its orbitals, hybridizes with a
+flat metallic band, and the result is the spectral function of any
+orbital of the cluster, at T = 0 or T > 0, with the STM dI/dV of a normal
+tip on top. The code is `dense_cluster_blocks`, `fermion_impurity_shell`,
+`bath_hopping`, `impurity_poles` and `impurity_didv` in
+`nrgspectral.py`, and the tests are `tests/test_impurity_cluster_nrg.py`.
+The capability row is `stm.nrg_cluster`, experimental. The design is
+a plan kept outside the repository; the section "Where the plan
+was wrong or incomplete" below says where we departed from it.
+
+## How to call it
+
+The cluster comes in as its eigenstates. For a small cluster given as
+matrices in a Fock basis, `dense_cluster_blocks` makes them. For a larger
+one diagonalized elsewhere, pass E and F orbital by orbital, with the
+coupling vector v.
+
+```python
+from dmrgpy import nrgspectral
+# H, cup, cdn: the cluster in a Fock basis, real gauge
+E, F, ops = nrgspectral.dense_cluster_blocks(H, cup, cdn, v=0,
+                                             tips={"end": 0, "mid": 2})
+start = nrgspectral.fermion_impurity_shell(E, F, ops, mu=mu, window=None)
+es, didv, info = nrgspectral.impurity_didv(es, start, Gamma, T, nz=8,
+                                           b=0.15, keep=1500)
+# didv["end_up"], didv["mid_up"]: dI/dV of a tip on each orbital
+```
+
+When the metal couples to the orbital under the tip, a different
+orbital for each spectrum, each spectrum is its own NRG run. With E and
+F given orbital by orbital (F = {key: {s: blocks}}) this is one loop:
+
+```python
+curves = {}
+for key in ["f_end", "c_end"]:
+    start = nrgspectral.fermion_impurity_shell(E, F, v={key: 1.0},
+                                               tips=[key], mu=mu)
+    _, A, info = nrgspectral.impurity_didv(es, start, Gamma, T, nz=8,
+                                           b=0.15, keep=1500)
+    curves[key] = A[key + "_up"]
+```
+
+- `v`: the orbital that hybridizes, an index or real weights, one per
+  orbital (`dense_cluster_blocks`), or {key: weight} with F by orbital
+  (`fermion_impurity_shell`).
+- `mu`: the Fermi level of the metal in the energies of the cluster.
+  E and F do not depend on it: a scan in mu builds a new shell from the
+  same E and F (K = E - mu Ne) and runs the NRG again. The cluster is
+  diagonalized once.
+- `window`: the states of the cluster kept, K - K0 <= window; None keeps
+  all of them.
+- `ceiling`, `floor`: what a partly stored cluster does not hold; a
+  window past them is cut and warns.
+- `Gamma`: the half width of a free level on the hybridizing orbital.
+- `T`: the temperature of the tip and of the density matrix.
+- `nz`, `b`: the number of twists and the log-Gaussian width. The comb of
+  the twist average and the broadening of features at finite energy both
+  depend on them; see the section on convergence below.
+- `keep`, `Lambda`, `D`, `n`: the NRG itself, passed to `impurity_poles`.
+
+## 1. The question
+
+The spin cluster of `spin_cluster_shell` couples to the metal by a Kondo
+exchange, so its charge is frozen. A cluster whose charge states lie
+close to the Fermi level, a mixed-valence segment, needs the charge
+fluctuations themselves. The simplest such impurity is one Anderson
+level. What we want is the same for a cluster of many orbitals with any
+interaction, given by its exact eigenstates.
+
+## 2. The model
+
+The cluster has eigenstates |a> with energy E_a, electron number Ne_a and
+2S^z_a. The metal is a flat band of half width D, half filled, with its
+Fermi level at mu of the cluster:
+
+    H = sum_a (E_a - mu Ne_a) |a><a| + tD sum_s (d^dag_s f_0s + h.c.)
+        + sum_n eps_n N_n + sum_n t_n (f^dag_n f_{n+1} + h.c.),
+    d_s = sum_i v_i a_is,   Gamma = pi tD^2 / (2 D).
+
+Gamma is the half width of a free level. The output is, for every tip
+orbital u,
+
+    A_u(w) = sum_ab (p_a + p_b) |<a|a^dag_{u,up}|b>|^2 delta(w - E_a + E_b),
+
+and dI/dV(V) = 2 int dw A_u(w) [-f'(w - V)], the factor 2 being the sum
+over spin, which SU(2) allows. A removal pole sits at negative bias, at
+(E_0(Ne) - E_n(Ne-1)) - mu.
+
+## 3. The cluster alone is the first shell
+
+The iteration of `nrgspectral.iterate` adds a site through
+t (f^dag_last f_new + h.c.), where f_last is given as the matrices
+F[s] = <lower|f_last,s|upper> of the shell, and the new site carries the
+Jordan-Wigner sign (-1)^Q of the old state. Nothing in it asks that
+"last" is a Wilson site. So the cluster alone is the start shell, with
+the matrices of the hybridizing orbital d as F, and the first added site
+is the Wilson site 0 with t = tD. The iteration does not change.
+
+- The labels are (Q, 2Sz) = (Ne - qref, 2Sz) with qref even, so that
+  (-1)^Q is the fermion parity of the shell, which the sign of the next
+  site needs. The energies are K = E - mu Ne.
+- The fermion order is: all cluster spin-orbitals first, then the Wilson
+  sites. A cluster operator then acts as O x 1 with no sign, and
+  f_0s (|a> x |alpha>) = (-1)^{Ne_a} |a> x c_s |alpha>. The signs inside
+  the cluster need no convention of ours, since H, d and the tip
+  operators come from the same diagonalization.
+- The tip operators are carried as creation-like matrices, transposes of
+  the annihilation ones, with the shift (1, s).
+- The sum rule. {a, a^dag} = 1 holds on any subspace, so the anticommutator
+  of an orbital is the identity on the stored states, and
+  `spectral_poles` reports sum_rule = 1 per orbital. The weights that the
+  states of the shell give, `total`, are below 1 when a window cut states
+  of the cluster, and `share` = total/sum_rule is the part of the weight
+  that the kept states hold.
+- At B = 0 the energies of (Q, 2Sz) and (Q, -2Sz) are set to their mean,
+  and the iteration does the same on every shell (`info["B"] = 0`).
+
+## 4. Truncation of the cluster
+
+There are two cuts, and they are different.
+
+- The window. `fermion_impurity_shell(window=W)` keeps the states with
+  K - K0 <= W, the cut moved up past levels within 1e-9 of it, so a
+  multiplet is kept whole even though the shell works in 2S^z blocks. A
+  state cut by the window is not in the Hilbert space at all: the
+  hybridization cannot reach it, and its weight is missing from
+  `total`. A cut by a number of states per sector would split multiplets
+  between the 2S^z blocks, which is why the cut is an energy.
+- keep. `iterate` keeps the lowest `keep` states of every shell,
+  shell 0 included. A state of shell 0 discarded by keep stays in the
+  complete basis of Anders and Schiller: it gives the bare poles of the
+  cluster above the cut, with the hybridization switched off for it.
+
+So convergence in keep cannot detect what the window removes, and the two
+have to be varied separately.
+
+A sector computed only up to some energy (Lanczos) declares its ceiling,
+the first energy it does not hold. The electron numbers outside the
+stored ones, Ne - dn - 1 and Ne + dn + 1 for a cluster stored from
+Ne - dn to Ne + dn, declare their lowest energy, the floor. A window
+that reaches a ceiling or a floor would miss states inside it, so it is
+cut just below them, with a `RuntimeWarning` that says whether to store
+more states or more electron numbers (dn). `info` keeps both distances,
+`ceiling_gap` and `floor_gap`. Without a floor the electron numbers
+outside E cannot be checked, so a caller that stores only some of them
+passes their floors.
+
+The default, `window=None`, keeps every state below the lowest ceiling
+and floor. That cut is set by what was stored, not by the physics, so it
+warns too. It matters more than one would guess. On a five-site cluster
+with an odd number of electrons and a zero-bias peak, the floor of dn = 3
+cut at about 5 times the larger charge gap, and the floor of dn = 4 at
+about 7 times. The zero-bias conductance changed by up to a factor of 2
+between the two, at the same keep. The dn = 4 file with its window set
+to the first cut gave the dn = 3 curve back to 3%, and twice as many
+states per sector changed nothing, so it is the states between the two
+cuts that matter. In both cases the window held only about 0.55 of the
+sum rule of the tip operator. A
+likely reason is that the exchange of the cluster spin with the metal
+comes from virtual charge states at all energies, and the Kondo scale
+depends exponentially on it. So the window is converged by storing more,
+a larger dn and more states per sector, at fixed keep.
+
+`impurity_didv` flags this case: `info["share"]` is the share of the sum
+rule of the operators that the shell holds, and below 0.99 it warns. A
+complete cluster gives 1 to 1e-15. The share is a flag and not an error
+bar: on a four-site cluster a share of 0.94 against 0.98 moved the curve
+by 11 to 18% of its maximum, while on the five-site one the share moved
+by 0.3% and the curve by half.
+
+## 4a. The coupling vector
+
+The orbital that hybridizes is a keyword. `dense_cluster_blocks(v=)`
+takes an orbital index or a list of real weights, one per orbital, and
+builds d = sum_i v_i a_i in the Fock space. For a cluster diagonalized
+elsewhere, F can be given orbital by orbital, F = {key: {s: blocks}},
+and `fermion_impurity_shell(v={key: weight}, tips=[keys])` forms the
+blocks of d and the tip operators from them. The weights are in the real
+gauge of the cluster. tD multiplies d as it is, so with sum v^2 = 1
+Gamma is still the half width of a free level.
+
+## 5. The real gauge
+
+`nrgspectral` is real: it transposes, it never conjugates. A cluster built
+with complex hoppings has to be brought to a real gauge first, by a phase
+per orbital, a_j -> exp(i phi_j) a_j, which multiplies every Fock state
+by exp(i sum_j phi_j n_j). The annihilation matrix of orbital j in the new
+basis is the Fock matrix of a_j itself, standing for exp(-i phi_j) a_j,
+so the spectrum of an orbital does not change. A combination v is then
+in the real gauge. A term that is not gauge invariant, such as a pair
+hopping a^dag_i a_j a^dag_i a_j, takes the factor exp(2i(phi_j - phi_i))
+there, and if that factor is not +1 or -1 no gauge makes H real.
+
+## 6. The bath
+
+`impurity_poles` takes the Wilson chain `wilsonchain.wilson_chain(n,
+Lambda, (-D, D), z, mesh)` with tD = `bath_hopping(Gamma, D, Lambda,
+mesh)`: sqrt(2 D Gamma/pi) on `mesh="zp"`, whose z-averaged density of
+states at site 0 is 1/(2D) at every energy, and that times
+sqrt(A_Lambda) on `mesh="mean"`. The shell 0 has the scale D. Each shell
+records `emax_kept`, the highest kept energy, and `ecut_next`, that over
+the hopping of the next site: the first Wilson hoppings are larger than
+tD and comparable to the window, which is where the separation of scales
+is worst. `impurity_didv` is the twist average of `curve` over nz meshes,
+as `stm_spectrum`, with the thermal convolution of `thermal_didv` at
+T > 0.
+
+## 7. Checks against ED
+
+Every check compares the poles on the resolvent sum_k w_k/(x - omega_k)
+at eight complex x, as `tests/test_nrgspectral.py` does. The references
+are dense diagonalizations of the cluster and a short Wilson chain, with
+their own Jordan-Wigner operators, so they share no code with the shell.
+
+- The spin cluster (V1 of the plan). The exact first shell of two spins
+  and the Wilson site 0 (`spin_cluster_shell`), passed through
+  `fermion_impurity_shell` as if it were a fermion cluster, gives the
+  poles of `chain_poles`: 3e-14 untruncated on 4 sites, and 0 at keep 60
+  on 7 sites, at T = 0 and T = 0.05, for the tip vertices and for the
+  density of states of site 0.
+- One Anderson level (V2). On four Wilson sites at T = 0 and 0.05, 3e-13
+  from the dense diagonalization of the level and the chain, also with
+  the level energy moved into mu (E = (0, 0, U), mu = -ed). The Friedel
+  sum rule of the symmetric level, U = 10 Gamma, Lambda = 4, two twists:
+  pi Gamma A(0) = 0.991, 0.9993 and 0.9999 at keep 150, 300 and 600.
+- Hubbard clusters of two and three orbitals (V3), with a pair hopping
+  and a Hund exchange, so that the fermion signs of spin flips and of
+  pair moves are both tested. The hybridizing orbital is the end orbital,
+  the middle one or a combination, every orbital is a tip, mu = 0.12,
+  T = 0 and T > 0: 1.3e-12 at most, and every orbital holds its weight 1
+  to 1e-12.
+- The coupling vector on blocks given orbital by orbital
+  (`fermion_impurity_shell(v=, tips=)`) gives the poles of the dense
+  route, where d is built in the Fock space, to 1.3e-12.
+- The STM pattern on a synthetic model. Half-filled Hubbard chains
+  (U = 1, t = 0.2), with the bath and the tip on the end site,
+  Gamma = 0.12, T = 0.002. The trimer has a doublet ground state and
+  shows a Kondo peak at zero bias, G(0)/G(0.05) = 4.1. The dimer is a
+  singlet and shows a gap up to its singlet-triplet step, with
+  G(0)/G(0.05) = 0.006 and no peak.
+- tD = 0. With no site added the poles are the Lehmann sum of the bare
+  cluster, averaged over its ground multiplet, to 3e-14; with a window
+  that keeps 15 of 64 states the poles are those between the kept states
+  and `total` = 0.874 is their weight.
+- Truncation. The dimer on two coupled Wilson sites and three with t = 0,
+  truncated from the last coupled shell on, gives the untruncated result
+  of the short chain to 3e-15 at T = 0 and T = 0.1, with total = sum_rule
+  to 1e-12. On a 16-site chain at keep 80 the weights add up to the sum
+  rule to 1e-11.
+
+## 7a. Convergence of a dI/dV curve
+
+Three things set the accuracy of a curve at finite bias, and they have to
+be varied one at a time.
+
+- The comb. Each twist z gives poles on its own logarithmic mesh, and
+  the log-Gaussian of width b smooths them. With Lambda = 2 the comb
+  left in the average falls fast with nz times b: on a cluster with a
+  spin step at finite bias, measured against 16 twists, it was about 25%
+  at nz b = 0.24, 2% at 0.8 and 1% at 1.2. `impurity_didv` reports an
+  upper estimate of it in `info["comb"]`, about 3 times the measured one,
+  and warns above 5%.
+- The broadening. A larger b moves a step at finite bias down and widens
+  it, by roughly b times its bias in the 10 to 90% rise. b = 0.15 with
+  nz = 8 kept the steepest point of such a step within 3% of its value
+  at b = 0.03.
+- keep and the window. These change the physics, not the smoothing,
+  and are compared at a fixed nz and b. At nz = 2 and b = 0.15 the comb
+  was larger than their effect, so a convergence test in keep at small
+  nz b measures the comb. On a three-site cluster with a zero-bias
+  peak, nz = 8 and b = 0.15, keep = 1500 against keep = 3000 moved the
+  peak height by 2% and the rest of the curve by at most 5%. A window
+  cut at a fixed energy, with keep = 1500, did the same. The error is
+  not monotone in keep: keep = 2000 was closer at zero bias and further
+  at the edge of the bias range. So the check is made against a larger
+  keep over the bias range that is fitted.
+
+The thermal convolution of a fine bias grid is cheap: one broadening on
+a shared grid, about 2 s per twist and operator for 1000 biases.
+
+## 8. Where the plan was wrong or incomplete
+
+The plan was written from reading the code, with no run. These points
+changed when we ran it.
+
+- The pair hopping. The plan expected the factor exp(2i(phi_f - phi_c))
+  of a pair hopping in the real gauge to be +1 or -1. On a model with
+  complex hoppings the factor can be a phase that is neither, so that H
+  is real in no gauge. The plan named this as a stop condition. The physical term is
+  the pair hopping of the real orbitals, so in the gauge of the hoppings
+  it carries that phase; written that way, H is real in the real gauge and the method applies. The method itself needs a real H.
+- The electron numbers outside the stored ones limit the window. With
+  Ne - dn to Ne + dn stored, the window may not reach the lowest state
+  of Ne - dn - 1 or Ne + dn + 1, since states of those numbers would
+  then be missing inside it. With dn = 2 that floor can sit below the
+  strong poles of the hybridizing orbital, so dn has to follow the
+  window, and the window has to follow the poles. `fermion_impurity_shell`
+  cuts the window below the floor and warns, naming dn.
+- The separation of scales is measured against the next hopping, not
+  against omega_n (`ecut_next`). The first Wilson hoppings are larger than
+  tD, so a ratio over omega_n looks safe exactly where it is not.
+- The check of the fermion signs uses a full dense diagonalization of
+  the cluster with its Wilson chain, built from its own Jordan-Wigner
+  operators, in place of `_shell_from_dense`, which shares the labels
+  and the site order with the shell.
+- Two helpers were added: `dense_cluster_blocks` for a small cluster
+  given in full, which the tests use, and `bath_hopping`, the tD of a
+  half width Gamma on either mesh.
+
+## 9. What the method does not contain
+
+- One channel. The cluster couples to one Wilson chain through one
+  orbital or one real combination. Two independent baths need two
+  interleaved chains and a new iteration.
+- A complex H. The iteration transposes and never conjugates.
+- The virtual states above the window. Their second-order exchange with
+  the metal is lost, and `share` does not see it.
+- An exact start shell for large clusters. The eigenstates of the cluster
+  are an input, so a cluster of a few thousand states in the window is
+  the practical limit, set by keep.
+
+## 10. Papers
+
+- Anders and Schiller, the complete basis of discarded states,
+  cond-mat/0604517.
+- Weichselbaum and von Delft, the full density matrix, cond-mat/0607497.
+- Peters, Pruschke and Anders, the sum rule of the complete basis,
+  cond-mat/0607494.
+- Bulla, Costi and Pruschke, the review of the NRG, cond-mat/0611651.
+- Zitko and Pruschke, the z-averaged mesh ("zp"), arXiv:0810.4002.

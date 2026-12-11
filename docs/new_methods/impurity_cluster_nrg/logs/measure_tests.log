@@ -1,0 +1,25 @@
+[trun] cluster-nrg step start 18:58:17
+tests/test_impurity_cluster_nrg.py::test_spin_cluster_as_a_fermion_cluster[4-None-0.0-ldos]
+tests/test_impurity_cluster_nrg.py::test_spin_cluster_as_a_fermion_cluster[4-None-0.05-tip]
+tests/test_impurity_cluster_nrg.py::test_spin_cluster_as_a_fermion_cluster[7-60-0.0-tip]
+tests/test_impurity_cluster_nrg.py::test_spin_cluster_as_a_fermion_cluster[7-60-0.05-ldos]
+V1 n=4 keep=None T=0 ldos: 2.5e-14
+V1 n=4 keep=None T=0.05 tip: 4.5e-15
+V1 n=7 keep=60 T=0 tip: 0.0e+00
+V1 n=7 keep=60 T=0.05 ldos: 0.0e+00
+V2 T=0 form 0: 2.7e-13
+V2 T=0 form 1: 2.7e-13
+V2 T=0.05 form 0: 2.0e-13
+V2 T=0.05 form 1: 2.0e-13
+V3 dimer v=[0.0, 1.0] T=0: 1.3e-12
+V3 dimer v=[0.6, 0.8] T=0.03: 2.4e-13
+V3 trimer v=[0.0, 0.0, 1.0] T=0: 1.4e-13
+V3 trimer v=[0.0, 0.6, 0.8] T=0.02: 1.4e-13
+no bath window=None: 2.5e-14, nstates 64, total 1.0000
+no bath window=0.6: 2.3e-14, nstates 15, total 0.8742
+tail T=0 keep=120: 1.3e-15, nkept [ 16  64 121 124 128 128], discarded weight before last 0.000
+tail T=0.1 keep=150: 2.8e-15, nkept [ 16  64 150 152 160 192], discarded weight before last 0.012
+Friedel keep=150: pi Gamma A(0) = 0.9909 (1 s)
+Friedel keep=300: pi Gamma A(0) = 0.9993 (1 s)
+Friedel keep=600: pi Gamma A(0) = 0.9999 (3 s)
+[trun] cluster-nrg step end 18:58:45 rc=0

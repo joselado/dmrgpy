@@ -485,13 +485,15 @@ NO_PROBE = {
                         "route for it",
     "kondo.third_order": "to write, against mode=\"ED\"",
     "stm.nrg": "to write",
+    "stm.nrg_cluster": "pure NumPy, no MPS backend: checked against dense ED "
+                       "in tests/test_impurity_cluster_nrg.py",
     "esr.spectrum": "to write, against mode=\"ED\"",
     "thermal.purification": "to write, against the ED Boltzmann sum",
     "thermal.ed_sum": "ED only",
     "thermal.metts_vev": "a stochastic average",
     "thermal.metts_dynamical": "a stochastic average",
 }
-MAX_NO_PROBE = 28
+MAX_NO_PROBE = 29
 
 # Cells whose probe disagrees with the table, as (key, backend): reason.
 # Each is a strict xfail: it must be settled in the code or by the
