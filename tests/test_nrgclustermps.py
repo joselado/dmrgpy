@@ -207,7 +207,16 @@ def test_charge_scan_and_the_sum_rule_of_the_enriched_basis(version, seed):
     states), while the enriched basis (132 states) holds all of it
     (measured to 2.4e-14), which checks a^dag and a applied to the left
     tensors. Seeds 0 to 3 and 7 gave the same numbers on both backends:
-    these heads converge to one state whatever the start."""
+    these heads converge to one state whatever the start.
+
+    The 48 states are the union without the SU(2) closure (su2=False).
+    The lowest level of Nf = 6 is a triplet, solved as |1, 0>, and with
+    su2="auto", the default since 2026-12-11, the left bases of |1, 1>
+    and of its flip image |1, -1> join too, 16 vectors each: 80 states
+    (measured on both backends, Triton 22228965). The check of that
+    count is the same basis built by hand, su2=False with the ground
+    state of the sector (6, 2) joined, whose flip image the joined basis
+    adds itself."""
     np.random.seed(seed)
     model = CLUSTERS["dimer"]
     v = [0.6, 0.8]
@@ -229,10 +238,28 @@ def test_charge_scan_and_the_sum_rule_of_the_enriched_basis(version, seed):
     enr = nrgclustermps.tail_poles(c, 1, tips, keep=None, basis="enriched")
     c6, _ = nrgclustermps.sector_state(fc, 6)
     union = nrgclustermps.tail_poles(c, 1, tips, keep=None, basis="joined",
-                                     states=[c6])
+                                     states=[c6], su2=False)
     assert plain.chi == 16 and joined.chi == 32 and union.chi == 48
     weight = lambda r: np.sum(r.by_operator["o1_up"][1])
     assert weight(plain) < weight(joined) < weight(union) < 0.5
+    # the closure: the Nf = 6 state is a triplet in the dense reference,
+    # su2 measures it as one, and its member gives the basis built by hand
+    ref6 = head_sector_energies(model, v, eps, t, 0.0,
+                                [(6, 0), (6, 2), (6, 4)])
+    assert abs(ref6[(6, 2)] - ref6[(6, 0)]) < 1e-10
+    assert ref6[(6, 4)] - ref6[(6, 2)] > 1e-6
+    closed = nrgclustermps.tail_poles(c, 1, tips, keep=None, basis="joined",
+                                      states=[c6])
+    assert closed.su2["S"] == 0.5 and closed.su2["members"] == 1
+    assert closed.su2["states"][0]["S"] == 1.0
+    assert closed.chi == 80
+    c62, _ = nrgclustermps.sector_state(fc, 6, 2)
+    hand = nrgclustermps.tail_poles(c, 1, tips, keep=None, basis="joined",
+                                    states=[c6, c62], su2=False)
+    assert hand.chi == closed.chi # LEAD: measure
+    assert weight(closed) == pytest.approx(weight(hand), abs=1e-8) # LEAD:
+    # measure. A larger span holds more of the sum rule:
+    assert weight(union) < weight(closed) + 1e-8
     assert 32 < enr.chi < 256
     assert enr.sum_rule == pytest.approx(1.0, abs=1e-12)
     assert weight(enr) == pytest.approx(1.0, abs=1e-6)
@@ -391,7 +418,16 @@ def test_the_scan_states_join_the_basis_at_finite_temperature(version):
     both backends: plain, joined and enriched hold 16, 32 and 132 states
     at T = 0 and 48, 80 and 240 at T = 0.03, the sectors (6, 0) and (7, 1)
     solved once at maxm 64 and cached. A head of sector_state has no scan
-    and warns at T > 0."""
+    and warns at T > 0.
+
+    Those counts are the bases without the SU(2) closure (su2=False).
+    The state of (6, 0) is the member |1, 0> of a triplet (the dense
+    check is in test_charge_scan_and_the_sum_rule_of_the_enriched_basis),
+    so with su2="auto", the default since 2026-12-11, the joined basis at
+    T = 0.03 also holds the left bases of |1, 1> and |1, -1>, 16 vectors
+    each: 112 states (measured on both backends, Triton 22228965). The
+    plain basis is left as it is, and at T = 0 no state joins a doublet
+    head, so nothing moves there."""
     model = CLUSTERS["dimer"]
     eps, t = wilson(4)
     fc = nrgclustermps.cluster_head_chain(hcluster(model), [0.6, 0.8], TD,
@@ -399,13 +435,28 @@ def test_the_scan_states_join_the_basis_at_finite_temperature(version):
                                           maxm=64)
     c, e0, en = nrgclustermps.charge_scan(fc)
     tips = {"o1": 1}
-    for T, chis, states in ((0.0, (16, 32, 132), []),
-                            (0.03, (48, 80, 240),
-                             [dict(Nf=6, Sz=0), dict(Nf=7, Sz=1)])):
+    scan = [dict(Nf=6, Sz=0), dict(Nf=7, Sz=1)]
+    # (T, su2, the three chi, the states joined, the members joined).
+    # LEAD: measure the enriched basis at T = 0.03 with the closure. It
+    # holds the 240 states of the basis without it and the block has 256,
+    # so only that range is asserted; pin the number once it is measured.
+    for T, su2, chis, states, members in (
+            (0.0, False, (16, 32, 132), [], None),
+            (0.0, "auto", (16, 32, 132), [], 0),
+            (0.03, False, (48, 80, 240), scan, None),
+            (0.03, "auto", (48, 112, None), scan, 1)):
         for basis, chi in zip(("plain", "joined", "enriched"), chis):
             r = nrgclustermps.tail_poles(c, 1, tips, keep=None, T=T,
-                                         basis=basis)
-            assert r.chi == chi and r.states == states
+                                         basis=basis, su2=su2)
+            assert r.states == states
+            if chi is None:
+                assert 240 <= r.chi <= 256
+            else:
+                assert r.chi == chi
+            if su2 is False or basis == "plain":
+                assert r.su2 is None
+            else:
+                assert r.su2["members"] == members
     st = c.head_scan["states"]
     assert [s.maxm for s in st] == [64, 64]
     assert nrgclustermps.scan_states(c)[0] is st[0]

@@ -16,6 +16,7 @@ paths:
   - "src/dmrgpy/nrgmps.py"
   - "src/dmrgpy/nrgthermo.py"
   - "src/dmrgpy/nrgspectral.py"
+  - "src/dmrgpy/nrgclustermps.py"
   - "tests/test_nrg*.py"
   - "tests/test_open_wilson_chain.py"
   - "tests/test_audit_*kondo*.py"
@@ -1015,6 +1016,24 @@ of the job's memory. `spill_dir` must be on a disk for the same reason. Same pol
 stored block without a copy: a view keeps the whole parent alive, and
 the start shell's blocks belong to the caller (`impurity_didv` passes
 one StartShell to every twist).
+
+**The SU(2) closure of the cluster hand-over (2026-12-11).** A head of
+`nrgclustermps` is solved as one member of its multiplet (a triplet as
+|1, 0>), and under truncation the tail splits the multiplet like an
+anisotropy. So `su2="auto"`, the default (the author's pick), joins the
+left bases of (S^+)^k|GS> and their flip images to the joined and
+enriched basis, for the head and for every joined state of S >= 1. The
+number of members comes from the S nearest to <S^2> = ||S^+|GS>||^2 +
+M0(M0 + 1); do NOT read it off a norm: a truncated doublet has
+<S^2> = 0.7566 (maxm 8 of 16) and must build none, with the basis of
+`su2=False` bit for bit. `mixing` = |<S^2> - S(S+1)|/(2S + 2) warns above
+`SU2_TOL` = 1e-3 only when members are built, and with no member only
+when S itself is in doubt; do NOT warn on the mixing of a head with no
+member. Do NOT add members to the plain basis, which is left open under
+the flip by design. A result with a state of S >= 1 in its basis moved
+(48 to 80 states and 80 to 112 on the test dimer, whose Nf = 6 state is
+a triplet), see the ledger (`tests/test_nrgclustermps_su2.py`,
+`tests/test_nrgclustermps.py`).
 
 On v3 a sector solve keeps the impurity charges of its start, since no term
 of H moves charge on or off an impurity site: S > 1/2 (`ysr.py`,

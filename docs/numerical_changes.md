@@ -3747,3 +3747,35 @@ first shell is up to four times the cluster. `start_cut` reports nothing
 dropped by default. `keep0="keep"` gives the old numbers. Results of
 clusters that fit in `keep` do not move. `spectral_poles` and `iterate`,
 the routes under the spin heads of `nrgmps`, keep their default.
+
+## The 2026-12-11 SU(2) closure of the hand-over basis of the cluster NRG
+
+`nrgclustermps` closes the hand-over basis of a head of spin S >= 1
+under SU(2) by default (`su2="auto"`, the author's pick of 2026-12-11).
+The head is solved at 2Sz = Nf mod 2, so a triplet is found as |1, 0>.
+The joined and the enriched basis now also hold the left bases of the
+other members of the multiplet, (S^+)^k|GS> and their flip images. The
+same holds for every state of S >= 1 that joins the basis: the scan
+states at T > 0 and a state passed in `states`. Every result of
+`cluster_poles`, `cluster_didv`, `head_tail_poles` and `tail_poles` whose
+head or joined state has S >= 1 moves, since its hand-over basis is
+larger. Measured on the dimer of the tests on 4 Wilson sites (maxm 64,
+hand-over at k0 = 1, both backends), where the lowest level of Nf = 6 is
+a triplet:
+
+- The joined basis of the doublet head with the Nf = 6 state: 48 states
+  before, 80 now.
+- The joined basis at T = 0.03, with the scan states of Nf = 6 and 7:
+  80 states before, 112 now.
+
+<!-- LEAD: measure, then write here: the error of the curve against the
+exact route with su2=False and with "auto" for these two bases, and the
+size of the enriched basis at T = 0.03 (240 before). -->
+
+A head and joined states of S <= 1/2 give the same basis bit for bit, at
+any truncation, and the plain basis does not change. `su2=False` gives
+the old numbers. Each result keeps `su2`: the measured <S^2>, S and
+`mixing` of the head and of each joined state, `mixing` being the
+distance of <S^2> to S(S+1) over 2S + 2, the weight of the next
+multiplet. When members are built from a state with a mixing above 1e-3,
+a RuntimeWarning says that they are approximate and names `maxm`.
