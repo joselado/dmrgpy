@@ -647,3 +647,82 @@ def test_store_validation():
         r = nrgspectral.spectral_poles(st, eps[1:], t, shells=shells,
                                        store="disk")
     assert r.store == "full"
+
+
+def _dense_carry(blocks, nk, comps, U, shift):
+    """The product-basis form of nrgspectral._carry, as it was before the
+    row slices: the dense matrix M and U^T M U."""
+    out = {}
+    pos = {lab: {(l, a): (o, k) for l, a, o, k in cl}
+           for lab, (cl, d) in comps.items()}
+    for li, (cl, d) in comps.items():
+        lo = (li[0] + shift[0], li[1] + shift[1])
+        if lo not in comps:
+            continue
+        M = np.zeros((comps[lo][1], d))
+        hit = False
+        for l, a, o, k in cl:
+            lp = (l[0] + shift[0], l[1] + shift[1])
+            if (lp, a) not in pos[lo] or (lp, l) not in blocks:
+                continue
+            o2, k2 = pos[lo][(lp, a)]
+            M[o2:o2+k2, o:o+k] = blocks[(lp, l)][:k2, :k]
+            hit = True
+        if hit:
+            out[(lo, li)] = U[lo].T @ M @ U[li]
+    return out
+
+
+def _dense_site_f(comps, U, nk):
+    """The product-basis form of nrgspectral._site_f, as it was before
+    the row slices."""
+    F = {1: {}, -1: {}}
+    for s in (1, -1):
+        for lab, k in nk.items():
+            lab2 = (lab[0] - 1, lab[1] - s)
+            if k == 0 or nk.get(lab2, 0) == 0:
+                continue
+            cl, d = comps[lab]
+            cl2, d2 = comps[lab2]
+            pos2 = {(l, a): (o, kk) for l, a, o, kk in cl2}
+            M = np.zeros((d2, d))
+            for (a1, a2), cv in nrgspectral._CLOC[s].items():
+                for l, a, o, kk in cl:
+                    if a == a2 and (l, a1) in pos2:
+                        o1 = pos2[(l, a1)][0]
+                        sign = -1.0 if l[0] % 2 else 1.0
+                        M[o1:o1+kk, o:o+kk] += cv*sign*np.eye(kk)
+            F[s][(lab2, lab)] = U[lab2][:, :nk[lab2]].T @ M @ U[lab][:, :k]
+    return F
+
+
+@pytest.mark.parametrize("T,keep0", [(0.0, None), (0.02, 40)])
+def test_sliced_carry_and_site_f_equal_the_dense_products(monkeypatch, T,
+                                                         keep0):
+    """_carry and _site_f form U^T M U from row slices of U, without the
+    dense product-basis matrix M. Every shell and every pole is that of
+    the dense products to roundoff, with keep below the cluster and
+    with the cluster whole."""
+    st = random_cluster("hub", 1)
+    kw = dict(n=12, D=0.5, keep=80, keep0=keep0, T=T, store="full",
+              bins_per_decade=None)
+    eps, t = wilsonchain.wilson_chain(6, Lambda=2.0, band=(-0.5, 0.5),
+                                      z=0.0, mesh="zp")
+    t = np.concatenate([[0.1], t])
+    new = nrgspectral.iterate(st, eps, t, keep=80, keep0=keep0)
+    r_new = nrgspectral.impurity_poles(st, 0.03, **kw)
+    monkeypatch.setattr(nrgspectral, "_carry", _dense_carry)
+    monkeypatch.setattr(nrgspectral, "_site_f", _dense_site_f)
+    old = nrgspectral.iterate(st, eps, t, keep=80, keep0=keep0)
+    r_old = nrgspectral.impurity_poles(st, 0.03, **kw)
+    assert len(new) == len(old)
+    for a, b in zip(new, old):
+        assert a.nk == b.nk
+        for lab in a.e:
+            assert np.max(np.abs(a.e[lab] - b.e[lab]), initial=0.0) < 1e-12
+    for name in r_old.by_operator:
+        dev = np.max(np.abs(resolvent(*r_new.by_operator[name])
+                            - resolvent(*r_old.by_operator[name])))
+        assert dev < 1e-11
+    assert r_new.total == pytest.approx(r_old.total, abs=1e-12)
+

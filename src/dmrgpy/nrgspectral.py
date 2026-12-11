@@ -351,7 +351,11 @@ def _truncate(e, keep, omega):
 def _carry(blocks, nk, comps, U, shift):
     """An operator on the first sites, O x 1 in the product basis of the
     next shell, between all its eigenstates. blocks are the matrices of
-    the previous shell (all states), of which the kept ones are used."""
+    the previous shell (all states), of which the kept ones are used.
+
+    The product-basis matrix is zero outside a few blocks, so
+    U[lo]^T M U[li] is formed from the row slices of U that meet a block,
+    stacked into one product, never from the dense M."""
     out = {}
     pos = {lab: {(l, a): (o, k) for l, a, o, k in cl}
            for lab, (cl, d) in comps.items()}
@@ -359,23 +363,25 @@ def _carry(blocks, nk, comps, U, shift):
         lo = (li[0] + shift[0], li[1] + shift[1])
         if lo not in comps:
             continue
-        M = np.zeros((comps[lo][1], d))
-        hit = False
+        left, right = [], []
         for l, a, o, k in cl:
             lp = (l[0] + shift[0], l[1] + shift[1])
             if (lp, a) not in pos[lo] or (lp, l) not in blocks:
                 continue
             o2, k2 = pos[lo][(lp, a)]
-            M[o2:o2+k2, o:o+k] = blocks[(lp, l)][:k2, :k]
-            hit = True
-        if hit:
-            out[(lo, li)] = U[lo].T @ M @ U[li]
+            left.append(U[lo][o2:o2+k2])
+            right.append(blocks[(lp, l)][:k2, :k] @ U[li][o:o+k])
+        if left:
+            out[(lo, li)] = (np.concatenate(left, axis=0).T
+                             @ np.concatenate(right, axis=0))
     return out
 
 
 def _site_f(comps, U, nk):
     """<lower|f_{N s}|upper> of the site just added, between kept states,
-    with the Jordan-Wigner sign (-1)^Q of the old state."""
+    with the Jordan-Wigner sign (-1)^Q of the old state. The matrix in the
+    product basis is a sum of signed identity blocks, so it is applied as
+    row slices of the two eigenvector sets, stacked into one product."""
     F = {1: {}, -1: {}}
     for s in (1, -1):
         for lab, k in nk.items():
@@ -384,15 +390,21 @@ def _site_f(comps, U, nk):
                 continue
             cl, d = comps[lab]
             cl2, d2 = comps[lab2]
+            k2 = nk[lab2]
             pos2 = {(l, a): (o, kk) for l, a, o, kk in cl2}
-            M = np.zeros((d2, d))
+            left, right = [], []
             for (a1, a2), cv in _CLOC[s].items():
                 for l, a, o, kk in cl:
                     if a == a2 and (l, a1) in pos2:
                         o1 = pos2[(l, a1)][0]
                         sign = -1.0 if l[0] % 2 else 1.0
-                        M[o1:o1+kk, o:o+kk] += cv*sign*np.eye(kk)
-            F[s][(lab2, lab)] = U[lab2][:, :nk[lab2]].T @ M @ U[lab][:, :k]
+                        left.append((cv*sign)*U[lab2][o1:o1+kk, :k2])
+                        right.append(U[lab][o:o+kk, :k])
+            if left:
+                F[s][(lab2, lab)] = (np.concatenate(left, axis=0).T
+                                     @ np.concatenate(right, axis=0))
+            else:
+                F[s][(lab2, lab)] = np.zeros((k2, k))
     return F
 
 
