@@ -466,3 +466,79 @@ same host. The port goes on only for a card that wins the eigh.
   time of the head on `"python"`. Only its exactness is measured there.
 - TASK on a fermionic cluster head. It is measured for spin heads only.
 - Why the float32 eigenvalues lose accuracy relative to the late shells.
+
+## 13. Checkpoint, 2026-12-11 at 13:30
+
+The work continues on the branch `night/cluster-mps-head`, in the
+worktree `dmrgpy-wt-mps-head`. The branch is `night/cluster-mps-gpu`
+(keep0, the lean and disk stores, this plan) with master merged in. None
+of it is merged into master or pushed.
+
+**The author's picks** of section 11, given on 2026-12-11:
+
+- Pick 1, what comes first: the head route, steps 1 to 5.
+- Pick 2, the default basis: joined, with TASK on the head above w_join,
+  the route of `nrgmps` (`head_task_poles`, `join="fade"`).
+- Pick 3, the states that fix the basis at T > 0: always the ground
+  states of the three sectors of the charge scan.
+- Pick 4, the device: not asked, since the card did not resolve by name.
+- Runs: every test and probe of this work goes to Triton, not to the
+  local machine and not to d22.
+
+**Done.**
+
+- Step 1, `ce9389ff`: `_carry` and `_site_f` from row slices, with
+  `test_sliced_carry_and_site_f_equal_the_dense_products` in
+  `tests/test_impurity_cluster_nrg.py`. Not run yet.
+- Steps 2 and 3, `3f308aeb` and `f5f2ee9b`: `src/dmrgpy/nrgclustermps.py`
+  (`cluster_head_chain`, `sector_state`, `charge_scan`, `handover_shell`
+  with `basis="plain"|"joined"|"enriched"` and `states=`, `tail_poles`,
+  `applied`) and `tests/test_nrgclustermps.py`, 19 tests, which passed
+  locally in 132 s before the pick of Triton. The whole-block hand-over
+  equals the exact-shell route to 1.5e-11 on v3 and `"python"`. The
+  enriched basis holds the tip sum rule to 2.4e-14 on an exact head, and
+  1 - 5.4e-6 at maxm 24. A truncated joined basis at maxm 24, k0 = 1, is
+  5.6e-2 of the peak off below w_join/2 and 0.19 over the whole curve,
+  which is what TASK on the head has to carry.
+
+**Notes from the implementation.** `order[j]` is the orbital on site j,
+the inverse of the prototype. The enriched Gram cut is tol^2 = 1e-6 of
+the largest eigenvalue. "joined" on a 2Sz = 0 head is the plain basis.
+At k0 = 2 a head of 5 Wilson sites leaves too short a tail (73% and 40%
+off), so the tests use k0 = 1. The seeds 0 to 7 give the same head on
+these small clusters, so the spread over random starts is not exercised.
+v3 sector solves were twice as slow as `"python"` on these heads.
+
+**Next, in order.**
+
+1. Run the tests on Triton. The tree is ready at
+   `$WRKDIR/calculations/dmrgpy-mpshead/tree` (a copy of the built
+   `dmrgpy-night1210/base` with the branch files synced at `ce9389ff`'s
+   content). Its v3 `.so` is from an older `chain_session.h`, so the job
+   rebuilds it: `worker.sbatch` there (4 cores, 16G, 8 h, the default
+   partition; `sbatch --test-only` gave an immediate start) builds with
+   `install.py --extension-only --build-only`, touches `READY`, and holds
+   the cores for `srun --jobid` steps until `$W/STOP`. It was NOT
+   submitted: ask the author first. Re-sync the branch before running
+   (`git ls-files -z | rsync -a --from0 --files-from=- ./ host:tree/`),
+   and use `pytest -p no:importnb` there. The files to run:
+   `test_impurity_cluster_nrg.py`, `test_nrgspectral.py`,
+   `test_nrgmps.py`, `test_nrgclustermps.py`.
+2. Pick 2 in code: `DEFAULT_BASIS = "joined"` is already the constant;
+   add the head poles above w_join with `head_task_poles` and the fade
+   join of `nrgmps.head_tail_poles`, for a fermionic cluster head (TASK
+   on such a head is not measured yet, section 12).
+3. Pick 3 in code: `tail_poles` joins the ground states of all three
+   sectors of `charge_scan` into the hand-over basis by default (today
+   `states=None`). `charge_scan` must then return the three states, not
+   only the lowest.
+4. Steps 4 and 5: the certificates of section 7 with `info=True`, their
+   calibration on M2 and M3 (the drivers `conv2.py`, `keepscan.py`,
+   `headscan.py` of the prototype session, in
+   `/tmp/claude-3291340/s/977626655777/scratchpad/night/cluster-mps-gpu/`,
+   are in a scratch folder that a reboot clears), the public calls next
+   to `impurity_poles` and `impurity_didv`, the capability row
+   `stm.nrg_cluster_mps`, the README of this folder and the guide.
+5. A second read of `nrgclustermps.py` by a reviewer agent that did not
+   write it (Fable if the fermion signs are in question).
+6. The size ladder of step 6 as a Triton job, then a larger cluster, by the author.
