@@ -321,6 +321,44 @@ def project_rows(store, w, count):
     return _rows_chunked(store, w, count, True)
 
 
+def project_rows_many(store, W, count):
+    """project_rows on every row w_k of a (p, N) stack W at once: (C,
+    W - C Q) with C[k, i] = <q_i|w_k> over the first `count` rows q_i of
+    the store, C of shape (p, count) on NumPy and (p, rows) on JAX (zero
+    from `count` on, as row_overlaps). It is one classical Gram-Schmidt
+    pass for each row, the same arithmetic as p calls of project_rows
+    up to the order of the sums.
+
+    On NumPy the pass is two matrix products, each reading the store once
+    for the whole stack: p calls of project_rows read it 2p times, and a
+    block Krylov step of TASK on a long head is bound by that reading, not
+    by the flops. A real store meets a complex stack by its real and
+    imaginary parts, made contiguous so that the products go to BLAS,
+    never by a complex copy of the store. On JAX the rows go one by one
+    through the chunked loop of project_rows, which bounds every copy of
+    the store."""
+    p = W.shape[0]
+    if _NAME == "numpy":
+        Q = store[:count]
+        if count == 0:
+            return np.zeros((p, 0), dtype=np.result_type(store.dtype,
+                                                         W.dtype)), W
+        if np.iscomplexobj(W) and not np.iscomplexobj(Q):
+            Qt = Q.T
+            C = (np.ascontiguousarray(W.real) @ Qt
+                 + 1j * (np.ascontiguousarray(W.imag) @ Qt))
+            return C, W - (np.ascontiguousarray(C.real) @ Q
+                           + 1j * (np.ascontiguousarray(C.imag) @ Q))
+        if np.iscomplexobj(Q):
+            C = (W.conj() @ Q.T).conj()
+        else:
+            C = W @ Q.T
+        return C, W - C @ Q
+    out = [_rows_chunked(store, W[k], count, True) for k in range(p)]
+    return (_XP.stack([c for c, _ in out]),
+            _XP.stack([w for _, w in out]))
+
+
 _PAD_BONDS = None
 
 
