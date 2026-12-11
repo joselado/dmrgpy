@@ -121,7 +121,8 @@ def _step(psi, G, z, cutoff, maxdim, niter, hermitian, one_site=False,
     if one_site:
         with bk.pad_bonds_suspended():
             psi = global_subspace_expand(G, psi, _GSE_ORDER, cutoff,
-                                         maxdim=maxdim, bond_maxdim=maxdim)
+                                         maxdim=maxdim, bond_maxdim=maxdim,
+                                         route="CLIK-MPS")
             out = tdvp_step(psi.copy(), G, 1j * z, cutoff=cutoff,
                             maxdim=maxdim, niter=niter, num_center=1,
                             hermitian=hermitian)
@@ -207,7 +208,8 @@ def _branch_attempt(G, psi0, z, nk, cutoff, maxdim, niter, hermitian,
         if m < _GSE_STEPS and not one_site:
             with bk.pad_bonds_suspended():
                 psi = global_subspace_expand(G, psi, _GSE_ORDER, cutoff,
-                                             maxdim=maxdim, bond_maxdim=maxdim)
+                                             maxdim=maxdim, bond_maxdim=maxdim,
+                                             route="CLIK-MPS")
         if not gated:
             psi, _ = _step(psi, G, z, cutoff, maxdim, niter, hermitian,
                            one_site, substeps)

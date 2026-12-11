@@ -417,11 +417,19 @@ of the target are the same set of files, so add a new header folder to both
   `tdvp_step` takes `normalize=` (-1 the rule above, the default; 0
   never; 1 always), and the biorthogonal evolution
   (`biorthogonalevolution.py`) passes 0, since its certificate needs the
-  norms (`test_biorthogonal_evolution.py`). Only the two-site TDVP algorithm is used
-  (`NumCenter=2`); the global subspace expansion machinery in
-  `TDVP/basisextension.h` (mainly useful for one-site TDVP or long-range
-  Hamiltonians) is not wired in, since two-site TDVP already grows bond
-  dimension via SVD like two-site DMRG.
+  norms (`test_biorthogonal_evolution.py`). The default `"TDVP"` is the
+  two-site algorithm (`NumCenter=2`), which grows bond dimension via SVD
+  like two-site DMRG; one-site TDVP runs after a global subspace
+  expansion (`TDVP_GSE`, CLIK-MPS, the METTS expansion).
+- **The global subspace expansion is dmrgpy's own** (`gse_add_basis` and
+  `gse_bond_step` in `chain_session.h`, since 2026-12-10): a copy of
+  `TDVP/basisextension.h`'s `addBasis()` with a noise floor against
+  the unprojected norm, a second projection and a
+  certificate, the same construction as `pyitensor/gse.py`. The vendored
+  file stays unmodified and `addBasis()` is no longer called; its
+  rounding-noise directions changed the state near an eigenstate. The
+  rule and the numbers are in `.claude/rules/dynamics.md`
+  (`test_audit_2026_12_10_gse.py`).
 - **`evolve_and_measure_*` loops restore the input norm `norm0` after each
   step**, as every `quench_*` loop always did; v3's copy scales by
   `norm0/nrm` rather than calling `MPS::normalize()`, which aborts below an

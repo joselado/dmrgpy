@@ -1128,7 +1128,15 @@ PYBIND11_MODULE(_dmrgcpp, m)
              py::arg("cutoff"),py::arg("maxdim")=0,
              "Krylov-subspace global subspace expansion (arXiv:2005.06104), "
              "growing phi's bond dimension using H so one-site TDVP can "
-             "keep up with two-site TDVP's own SVD-driven growth.")
+             "keep up with two-site TDVP's own SVD-driven growth. It "
+             "returns phi unexpanded when its certificate fails, and "
+             "counts it for take_gse_rejections().")
+        .def("take_gse_rejections",&Chain::take_gse_rejections,
+             "How many global subspace expansions were returned "
+             "unexpanded since the last read (1-F above 1e-12 or an "
+             "enlarged tensor off an isometry); the read resets the "
+             "count. pyitensor/gse.py's warn_session_rejections warns "
+             "on it.")
         .def("evolve_taylor_step",&Chain::evolve_taylor_step,
              py::arg("H"),py::arg("wf"),py::arg("z"),
              "Applies one Taylor-expanded exp(z*H) step (z may be "

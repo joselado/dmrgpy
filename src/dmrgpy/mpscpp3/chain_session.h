@@ -18,10 +18,14 @@
 // global_subspace_expand() below only exist in this file. tdvp_step()'s
 // num_center parameter selects one-site (1) or two-site (2, the default)
 // TDVP; two-site TDVP grows bond dimension via SVD the same way two-site
-// DMRG does, so global_subspace_expand() (TDVP/basisextension.h's
-// addBasis(), implementing the Krylov-subspace basis-enrichment scheme of
-// arXiv:2005.06104/Phys. Rev. B 102, 094315) is what lets one-site TDVP
-// grow bond dimension instead -- see TDVP/README.md for the algorithm.
+// DMRG does, so global_subspace_expand() (the Krylov-subspace
+// basis-enrichment scheme of arXiv:2005.06104/Phys. Rev. B 102, 094315, as
+// TDVP/basisextension.h's addBasis() implements it, run since 2026-12-10
+// through dmrgpy's own corrected copy gse_add_basis() below) is what lets
+// one-site TDVP grow bond dimension instead -- see TDVP/README.md for the
+// algorithm. basisextension.h stays included as it came (its includes
+// are shared with the rest of this file), and addBasis() is no longer
+// called.
 #include "TDVP/tdvp.h"
 #include "TDVP/basisextension.h"
 #include "cbe.h" // controlled bond expansion, a port of pyitensor/cbe.py
@@ -361,6 +365,209 @@ static inline int kpm_polynomials_for_broadening(double half_width,
     int npol = int(std::round(jackson_fwhm_factor*half_width/(2.0*delta)));
     npol *= (n_scale>0 ? n_scale : 1);
     return npol<16 ? 16 : npol;
+    }
+
+
+// The global subspace expansion, dmrgpy's own copy of TDVP/basisextension.h's
+// addBasis()/addBasisWorker()/denmatSumDecomp() (right-to-left sweep, one
+// centre), which Chain::global_subspace_expand calls since 2026-12-10. The
+// vendored file stays as it came. pyitensor/gse.py is the same construction
+// and its module docstring ("Which directions are kept") the reference.
+//
+// The vendored worker takes the new directions from the eigenvectors of
+// the companions' density matrix projected onto the complement of the
+// state's own basis U1, truncated relative to the trace of the PROJECTED
+// matrix. Near an eigenstate that matrix is rounding noise of order
+// eps*|rho2|, its eigenvectors mix U1 into the complement, and they were
+// kept: on a 6-site spin-1 ground state A A^dagger came out 0.5 off the
+// identity, bonds of 55 where the space holds 3, and 1-F up to 0.14, so
+// TDVP_GSE at its default cutoff was 3e-2 to 1e-1 off ED in 4 of 8 runs
+// (2026-12-10 audit). Here
+//  - the discarded weight is still measured against the trace of the
+//    projected matrix, but no eigenvalue at or below GSE_NOISE_FLOOR
+//    times the norm of the UNPROJECTED one is kept
+//    (gse_new_direction_count); a base on the unprojected trace drops
+//    weak genuine directions in an ordinary quench, and one-site TDVP
+//    then depends on rounding (measured on "python", not taken);
+//  - the kept vectors are projected out of U1 twice, and replaced by the
+//    left singular vectors of singular value above 1/2 when they are then
+//    not orthonormal to GSE_ORTH_TOL;
+//  - the largest |A A^dagger - 1| of an enlarged tensor is returned for
+//    the certificate of Chain::global_subspace_expand.
+static double const GSE_NOISE_FLOOR = 100*std::numeric_limits<double>::epsilon();
+static double const GSE_ORTH_TOL = 1E-12;
+static double const GSE_FIDELITY_TOL = 1E-12;
+static double const GSE_ISOMETRY_TOL = 1E-10;
+
+// How many of the leading eigenvectors of the projected density matrix to
+// keep: the smallest eigenvalues are dropped while their sum stays at or
+// below cutoff times the sum of all of them (truncate() with a relative
+// cutoff, as the vendored worker), and none at or below
+// GSE_NOISE_FLOOR*norm_rho2, the norm of the unprojected matrix, is kept.
+// pyitensor/gse.py's _new_direction_count is the same rule.
+static inline long
+gse_new_direction_count(std::vector<double> lam, double norm_rho2,
+                        double cutoff)
+    {
+    for (auto& x : lam) if (x < 0) x = 0;
+    std::sort(lam.begin(),lam.end(),std::greater<double>());
+    long n = long(lam.size());
+    double total = 0.0;
+    for (auto x : lam) total += x;
+    long dropped = 0;
+    double tail = 0.0;
+    for (long i=n-1; i>=0; --i)
+        {
+        tail += lam[i];
+        if (tail <= cutoff*total) ++dropped;
+        else break;
+        }
+    long above = 0;
+    for (auto x : lam) if (x > GSE_NOISE_FLOOR*norm_rho2) ++above;
+    return std::max(0L,std::min(n-dropped,above));
+    }
+
+// One bond of the right-to-left sweep: denmatSumDecomp(...,Fromright)
+// with the three changes above. Bs.front() is the state's frontier
+// tensor, Bs[1..] the companions'.
+static inline void
+gse_bond_step(std::vector<MPS> const& psis, MPS& res, std::vector<ITensor>& Bs,
+              int b, double cutoff, bool quiet, double& iso_err)
+    {
+    auto [V1,S1,U1] = svd(Bs.front(),leftLinkIndex(res,b));
+    auto& newoc = res(b-1);
+    auto& activeInds = Bs.front().inds();
+    auto cinds = stdx::reserve_vector<Index>(activeInds.r());
+    for (auto& I : activeInds)
+        if (!hasIndex(newoc,I)) cinds.push_back(I);
+    auto [cmb,mid] = combiner(std::move(cinds));
+
+    if (dim(mid) <= dim(commonIndex(U1,S1)))
+        {
+        res.ref(b) = U1;
+        if (!quiet) printfln("GSE: at bond %d, already the whole space.",b);
+        }
+    else
+        {
+        ITensor rho2;
+        auto psi = psis.begin();
+        for (auto B=Bs.begin()+1; B!=Bs.end(); ++B, ++psi)
+            rho2 += prime(*B)*dag(prime(*B,leftLinkIndex(*psi,b)));
+        rho2.swapPrime(0,1);
+        U1 *= cmb;
+        rho2 *= cmb;
+        cmb.prime();
+        cmb.dag();
+        rho2 *= cmb;
+        cmb.noPrime();
+
+        auto proj2 = toDense(delta(dag(mid),prime(mid)))-dag(U1)*prime(U1,mid);
+        auto normrho2 = norm(rho2);
+        rho2 *= mapPrime(proj2,0,2);
+        rho2 *= proj2;
+        rho2.mapPrime(2,0);
+        rho2.swapPrime(0,1);
+        auto normPrho2P = norm(rho2);
+
+        bool added = false;
+        if (normrho2 > 0 && normPrho2P/normrho2 >= 1E-12)
+            {
+            ITensor U2, D2;
+            auto spec = diag_hermitian(rho2,U2,D2,{"Truncate",false});
+            auto ev = spec.eigsKept();
+            std::vector<double> lam;
+            for (auto j : range(ev)) lam.push_back(ev(j));
+            long keep = gse_new_direction_count(lam,normrho2,cutoff);
+            if (keep>0 && keep<long(lam.size()))
+                {
+                U2 = ITensor(); D2 = ITensor();
+                diag_hermitian(rho2,U2,D2,{"Truncate",true,"MaxDim",int(keep),
+                                           "Cutoff",-1.0});
+                }
+            if (keep>0)
+                {
+                U2.dag();
+                auto i2 = commonIndex(U2,D2);
+                for (int pass=0; pass<2; ++pass) U2 -= U1*(dag(U1)*U2);
+                auto G = dag(U2)*prime(U2,i2);
+                if (norm(G-toDense(delta(dag(i2),prime(i2)))) > GSE_ORTH_TOL)
+                    {
+                    ITensor X(mid), S, Y;
+                    auto sspec = svd(U2,X,S,Y,{"Cutoff",0.25,"AbsoluteCutoff",true});
+                    if (sspec.eigsKept()(0) > 0.25)
+                        {
+                        U2 = X;
+                        i2 = commonIndex(X,S);
+                        }
+                    else keep = 0;
+                    }
+                if (keep>0)
+                    {
+                    auto i1 = commonIndex(U1,S1);
+                    auto sumind = Index(dim(i1)+dim(i2),"Link");
+                    sumind.setDir(i1.dir());
+                    ITensor expand1,expand2;
+                    plussers(i1,i2,sumind,expand1,expand2);
+                    auto U = U1*expand1+U2*expand2;
+                    res.ref(b) = cmb*U;
+                    auto Gr = dag(res(b))*prime(res(b),sumind);
+                    iso_err = std::max(iso_err,
+                        norm(Gr-toDense(delta(dag(sumind),prime(sumind)))));
+                    added = true;
+                    }
+                }
+            }
+        if (!added)
+            {
+            res.ref(b) = cmb*U1;
+            if (!quiet) printfln("GSE: at bond %d, no new direction.",b);
+            }
+        }
+
+    // the frontier tensors of the next bond
+    Bs.front() *= dag(res(b));
+    Bs.front() *= res(b-1);
+    auto psi = psis.begin();
+    for (auto B=Bs.begin()+1; B!=Bs.end(); ++B, ++psi)
+        {
+        (*B) *= dag(res(b));
+        (*B) *= (*psi).A(b-1);
+        }
+    }
+
+// addBasis(): the krylov_order-1 normalized companions H^k phi, each
+// applied with the cutoff (maxdim<=0) or at bond dimension maxdim, then the
+// right-to-left sweep of gse_bond_step. Returns the largest isometry error.
+static inline double
+gse_add_basis(MPS& phi, MPO const& H, int krylov_order, double cutoff,
+              int maxdim, bool quiet)
+    {
+    auto psis = std::vector<MPS>(krylov_order-1);
+    for (int i=0; i<krylov_order-1; ++i)
+        {
+        auto args1 = maxdim>0
+            ? Args("Method=","DensityMatrix","MaxDim=",maxdim,"Nsweep=",2)
+            : Args("Method=","DensityMatrix","Cutoff=",cutoff,"Nsweep=",2);
+        psis.at(i) = applyMPO(H,i==0 ? phi : psis.at(i-1),args1);
+        psis.at(i).noPrime();
+        // unit weight in the density matrix, as addBasis's DoNormalize;
+        // a zero companion (phi an eigenvector at eigenvalue 0) is left
+        // as it is, where MPS::normalize() would abort
+        double nrm = std::sqrt(std::abs(innerC(psis.at(i),psis.at(i))));
+        if (nrm > 0) psis.at(i) *= 1.0/nrm;
+        }
+    int N = length(phi);
+    for (auto& p : psis) p.position(N);
+    phi.position(N);
+
+    auto Bs = std::vector<ITensor>(psis.size()+1);
+    Bs.front() = phi(N);
+    for (size_t k=0; k<psis.size(); ++k) Bs[k+1] = psis[k].A(N);
+    double iso_err = 0.0;
+    for (int b=N; b>1; --b)
+        gse_bond_step(psis,phi,Bs,b,cutoff,quiet,iso_err);
+    phi.Aref(1) = Bs.front();
+    return iso_err;
     }
 
 
@@ -2468,7 +2675,9 @@ class Chain
     // not cutoff_: at 1E-12 addBasis() kept directions of rounding size at
     // the ends of the chain, where a bond already holds the whole space,
     // and the second expansion changed the state (fidelity 0.95, <H> of
-    // the spin-1 star 1.6e-3 low).
+    // the spin-1 star 1.6e-3 low). Those directions are the noise that
+    // gse_add_basis now drops by its floor and certifies away; the 1E-8
+    // stays, the cutoff the measurements above were taken at.
     MPS
     metts_imaginary_evolve(MPS phi, int nsteps, Cplx dt, int niter,
                            ImplicitPlan const& plan, int gse_order) const
@@ -2738,23 +2947,27 @@ class Chain
         return {means,stderrs};
         }
 
-    // Global subspace expansion (TDVP/basisextension.h's addBasis()):
-    // enriches phi's local bases with a Krylov subspace {phi, H*phi,
-    // H^2*phi, ...} of dimension krylov_order, then discards the least
-    // significant directions via density-matrix truncation -- the
-    // Yang-White scheme (arXiv:2005.06104) that lets one-site TDVP grow
-    // bond dimension the way two-site TDVP does via SVD. Mirrors
-    // TDVP/sample/run.cc's own call: a flat per-order cutoff (truncK, one
-    // entry per one of the krylov_order-1 MPO applications) is simpler to
-    // expose as a single Python-level knob than a per-order vector, and
-    // is what the sample itself uses (epsilonK = {1E-12, 1E-12}). When
-    // maxdim>0 the maxdimK overload is used instead (README's "typical
-    // strategy" for when phi's bond dimension is no longer small: cap
-    // each Krylov application at a fixed bond dimension rather than a
-    // fixed truncation error) -- exposed for that future use case, but
-    // every current caller (quench_tdvp_gse/evolve_and_measure_tdvp_gse
-    // below, and pyitensor/gse.py's mirrored maxdim parameter) always
-    // passes maxdim=0, so this branch is unreached in practice today.
+    // Global subspace expansion: enriches phi's local bases with a Krylov
+    // subspace {phi, H*phi, H^2*phi, ...} of dimension krylov_order, then
+    // discards the least significant directions via density-matrix
+    // truncation -- the Yang-White scheme (arXiv:2005.06104) that lets
+    // one-site TDVP grow bond dimension the way two-site TDVP does via
+    // SVD. Since 2026-12-10 it runs gse_add_basis() above, dmrgpy's own
+    // copy of TDVP/basisextension.h's addBasis() with the noise floor and
+    // the re-orthogonalization, and then checks its answer (below). A
+    // flat per-order cutoff (one entry per one of the krylov_order-1 MPO
+    // applications) is what TDVP/sample/run.cc uses. When maxdim>0 each
+    // Krylov application is capped at that bond dimension instead of
+    // truncated by the cutoff (README's "typical strategy" once phi's
+    // bond dimension is no longer small); quench_tdvp_gse,
+    // evolve_and_measure_tdvp_gse and metts_imaginary_evolve pass 0, and
+    // cliksession.py's expand() passes the chain's maxm.
+    //
+    // The certificate: 1-F between phi and the answer above
+    // GSE_FIDELITY_TOL, or an enlarged tensor off an isometry by more than
+    // GSE_ISOMETRY_TOL, returns phi unexpanded and counts the call in
+    // gse_rejections_, which Python reads with take_gse_rejections() and
+    // warns on (pyitensor/gse.py's warn_session_rejections).
     MPS
     global_subspace_expand(MPO const& H, MPS phi, int krylov_order,
                             double cutoff, int maxdim) const
@@ -2766,21 +2979,9 @@ class Chain
         // argument just below underflows to a huge unsigned value and
         // throws std::length_error instead of doing nothing.
         if (krylov_order<=1) return phi;
-        auto args = Args("Cutoff",cutoff,"Method","DensityMatrix",
-                          "KrylovOrd",krylov_order,"DoNormalize",true,
-                          "Quiet",!verbose_);
-        if (maxdim>0)
-            {
-            auto maxdimK = std::vector<int>(krylov_order-1,maxdim);
-            addBasis(phi,H,maxdimK,args);
-            }
-        else
-            {
-            auto truncK = std::vector<Real>(krylov_order-1,cutoff);
-            addBasis(phi,H,truncK,args);
-            }
-        // addBasis()/denmatSumDecomp() (basisextension.h, vendored
-        // unmodified from upstream) only bounds each bond's *new*
+        MPS const input = phi;
+        double iso_err = gse_add_basis(phi,H,krylov_order,cutoff,maxdim,!verbose_);
+        // gse_add_basis(), like addBasis() before it, only bounds each bond's *new*
         // directions by cutoff -- there's no per-call cap on the
         // resulting *total* bond dimension, so for a large-enough system
         // with genuinely entangled Krylov vectors, every one of the
@@ -2825,7 +3026,31 @@ class Chain
             phi.position(length(phi),{"Cutoff",-1.0,"MaxDim",maxm_});
             phi.position(1,{"Cutoff",-1.0,"MaxDim",maxm_});
             }
+        // the certificate, on the state that is returned: one overlap and
+        // two norms (a zero phi has no state to keep)
+        double nin = std::abs(innerC(input,input));
+        if (nin > 0)
+            {
+            double nout = std::abs(innerC(phi,phi));
+            double fid = nout > 0
+                ? std::abs(innerC(input,phi))/std::sqrt(nin*nout) : 0.0;
+            if (1.0-fid > GSE_FIDELITY_TOL || iso_err > GSE_ISOMETRY_TOL)
+                {
+                ++gse_rejections_;
+                return input;
+                }
+            }
         return phi;
+        }
+
+    // How many expansions global_subspace_expand() returned unexpanded
+    // since the last read; the read resets the count.
+    int
+    take_gse_rejections()
+        {
+        int n = gse_rejections_;
+        gse_rejections_ = 0;
+        return n;
         }
 
     double
@@ -15142,6 +15367,9 @@ class Chain
     // the truncation check of the last accelerated KPM recursion, -1 when
     // the last one did not measure it (kpm_moments_accelerated)
     mutable double kpm_doubling_gap_ = -1.0;
+    // the expansions global_subspace_expand() returned unexpanded since
+    // the last take_gse_rejections()
+    mutable int gse_rejections_ = 0;
     mutable int sector_draws_ = 0; // varies sector_mps()'s arrangement per call
     // the seed of sector_mps()'s draws is this base plus sector_draws_: the
     // base is new for every session of the process, so new chains start

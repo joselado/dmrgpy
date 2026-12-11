@@ -270,7 +270,8 @@ def imaginary_time_evolve(psi, H, dbeta_half, nsteps, cutoff, maxdim, niter=30,
         from .gse import global_subspace_expand
         with bk.pad_bonds_suspended():
             return global_subspace_expand(H, psi, gse_order, GSE_CUTOFF,
-                                          maxdim=maxdim, bond_maxdim=maxdim)
+                                          maxdim=maxdim, bond_maxdim=maxdim,
+                                          route="METTS")
     nexpand = GSE_STEPS if gse_order > 1 else 0
     if implicit is not None:
         # the implicit steps of a logarithmic grid (implicit.py,

@@ -3563,3 +3563,62 @@ bond-dimension ramp, as excited states always did.
   0.70 s and 1.10 to 1.46 s on the ring, 0.60 to 0.68 s and 1.32 to
   1.52 s on J1-J2, of which the second expansion is 0.04 to 0.17 s.
   Forced on the open chain it added 11 to 18%.
+
+- The global subspace expansion (`tevol_method="TDVP_GSE"`, CLIK-MPS and
+  the METTS expansion, on v3 and `"python"`) returns the state it was
+  given, through exact isometries. Its new directions are eigenvectors
+  of the companions' density matrix after the projection out of the
+  state's own basis, truncated relative to the trace of that projected
+  matrix. Near an eigenstate the matrix is rounding noise, so it kept
+  directions of noise that were not orthogonal to the old basis: one
+  expansion of a converged ground state changed it by up to 1-F = 0.12
+  (8 sites of spin 1/2) and 0.1 (6 sites of spin 1), with A A^dagger up
+  to 0.6 off the identity and bonds of 24 where the first bond holds 2.
+  Now no eigenvalue at or below 100 eps of the norm of the unprojected
+  matrix is kept, the new block is projected out twice, and an expansion
+  with 1-F above 1e-12 or a tensor off an isometry is skipped with an
+  `ExpansionWarning`. The cutoff itself is unchanged. Measured on the
+  Heisenberg chain with 0.3 sum Sx + 0.1 sum (i+1) Sz, 30 steps of
+  dt=0.05, max |<O(t)> - ED| of O = Sz_0 + Sx_(n-1) + Sz_(n/2), before
+  and after, on one Triton node:
+  - the ground state under its own H at the library defaults (only
+    `tevol_method="TDVP_GSE"` set), 8 random starts in each of two runs:
+    6 sites of spin 1 on v3 1e-7 to 1.2e-1 (4 or 5 of 8 above 1e-2) to
+    1.0e-10 to 1.7e-10, on `"python"` 2.2e-8 to 1.6e-7 to 1.7e-11 to
+    2.3e-11; 8 sites of spin 1/2 2.8e-6 to 9.9e-5 (v3) and 1.6e-6 to
+    6.1e-5 (`"python"`) to 3.3e-10 and 1.8e-10, the level of plain TDVP
+    (1.4e-10 and 1.8e-10);
+  - the same at `tdvp_gse_cutoff` 1e-14 to 1e-8, and after a weak quench
+    hx 0.3 to 0.301: up to 0.2 (v3) and 0.19 (`"python"`) to at most
+    1.8e-9, the error of plain TDVP on the same chain;
+  - a quench hx 0.3 to 1.0, where nothing is near an eigenstate: on
+    6 sites of spin 1 at 1e-14 4.7e-2 (v3) and 4.0e-2 (`"python"`) to
+    1.8e-10 and 3.4e-11; the other cells at maxm=64 were 1.4e-10 to
+    5.5e-9 before and are 3.4e-11 to 1.8e-10 after, and those
+    at maxm=6 stay at the error of the truncation (5.4e-4 to 2.3e-3);
+  - in the sector Sz=0 on v3 (Heisenberg with a gradient field): from
+    the ground state at the default cutoff 1.2e-5 and 1.8e-5 (8 sites of
+    spin 1/2, 6 of spin 1) to 1.3e-13 and 2.0e-12, a quench of the
+    gradient to 0.15 at 1e-14 1.9e-2 and 1.9e-1 to 1.9e-9 and 5.3e-10.
+  A METTS sample of a Heisenberg ring of 6 sites of spin 1/2 or 5 of
+  spin 1 with 0.4 sum Sx + 1e-4 Sz_0, started polarized along x (a
+  collapse in the Sx basis), was 1-F = 0.14 to 1.0 off exp(-H/2T)|p> at
+  T = 1 and 0.3 on both backends; it is 1.6e-9 at most now. With
+  1e-2 Sz_0 on spin 1, v3 was 0.91 off at T = 1 and is 3.6e-10 now; at
+  T = 0.3 that chain was 1.0 off on `"python"` and is 2.1e-3 off on
+  both backends now, as v3 was before. That residual is not from the
+  noise of the expansion and was not traced further. The METTS averages
+  of such chains move by what the samples move. On the CLIK-MPS checks
+  of the tests (3-site seeded Bose-Hubbard, 4-site driven XXZ) v3 does
+  not move, and `"python"` moves at 4e-9 in lambda_1 of the
+  Bose-Hubbard chain (|lambda_1 - ED| 4.40e-7 to 4.45e-7). The 5-site
+  check of the CLIK-MPS paper (`docs/clik_mps_repro/night_2026_10_30/bh5.py
+  64 20 0.5 0.2`, `"python"`) gives the same eight eigenvalues to five
+  digits, lambda_1 = -0.84144+0.81401i, 7e-4 off ED as recorded. A healthy
+  TDVP_GSE quench moves at the truncation level: a staggered-field
+  quench of the 30-site Heisenberg chain at maxm=48 moves <Sz> after
+  8 steps by 2.4e-10 on v3 and 2.5e-10 on `"python"`. One expansion of
+  order 3 of its ground state takes 0.21 s against 0.175 s on v3 and
+  0.477 s against 0.467 s on `"python"`; the quench of 8 steps 4.81 s
+  against 4.49 s on v3, about the spread between runs, and
+  4.15 s against 4.13 s on `"python"`.

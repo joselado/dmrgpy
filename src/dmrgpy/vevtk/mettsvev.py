@@ -1262,6 +1262,9 @@ def metts_vev(MB, Op, T, nsamples=200, nwarmup=20, dbeta_half_step=0.05,
             terms_ops, T, nsamples, nwarmup,
             dbeta_half_step, list(basis_ops), seed_arg, niter,
             gse_order=gse_order, **session_plan_kwargs(MB, plan))
+        # v3 counts the expansions its certificate refused
+        from ..pyitensor.gse import warn_session_rejections
+        warn_session_rejections(MB._session, "METTS")
     if single:
         return means[0], stderrs[0]
     return list(zip(means, stderrs))

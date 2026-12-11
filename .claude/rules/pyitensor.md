@@ -40,6 +40,23 @@ takes a ket calls it; `overlap` checks the two states against each
 other. v3 throws the same ValueError (`.claude/rules/cpp-backend.md`,
 `test_audit_2026_12_10_low.py::test_a_state_of_another_site_set_raises_value_error`).
 
+## The global subspace expansion keeps the state exactly
+
+`gse.global_subspace_expand` (TDVP_GSE, CLIK-MPS, the METTS expansion)
+truncates relative to the projected density matrix of the companions, as
+before, but keeps no eigenvalue at or below `NOISE_FLOOR` = 100 eps times
+the norm of the unprojected one, projects the kept block out of the old
+basis twice (`_orthogonalize`), and certifies the answer: 1-F above
+`FIDELITY_TOL` = 1e-12 or an enlarged tensor off an isometry by more than
+`ISOMETRY_TOL` = 1e-10 returns the input with an `ExpansionWarning`
+naming the route. Without the floor the eigenvectors of rounding noise
+near an eigenstate were kept and changed the state by up to 1-F = 0.14
+(2026-12-10 audit). A cutoff against the unprojected trace was measured
+and is wrong: one-site TDVP then depends on rounding. v3's
+`gse_add_basis` in `mpscpp3/chain_session.h` is the same construction;
+change both together. The rule, with the numbers, is in
+`.claude/rules/dynamics.md` (`test_audit_2026_12_10_gse.py`).
+
 ## The MPO builder
 
 MPO construction is not one of the simplifications `"python"` takes:

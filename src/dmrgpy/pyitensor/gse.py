@@ -52,15 +52,124 @@ synchronizations per bond is affordable here in a way it would not be
 inside a Krylov recursion: an expansion runs only for the leading
 `tdvp_gse_sweeps` steps of an evolution (3 by default), not once per time
 step.
+
+Which directions are kept
+-------------------------
+The property above holds only if the new rows U2 are orthogonal to V1 to
+rounding. Near an eigenstate the companions are phi itself up to a small
+residual, so the projected density matrix is rounding noise of order eps
+||rho2||, and its eigenvectors of noise size mix V1 into the complement.
+The truncation is relative to the trace of that projected matrix, so
+with nothing else it kept them: a 6-site spin-1 ground state expanded at
+a cutoff of 1e-10 came back with A A^dagger off the identity by 0.5,
+bonds of 46 where the space holds 3, and 1-F = 0.1, and TDVP_GSE at its
+default cutoff was 3e-2 to 1e-1 off ED in half of its runs (2026-12-10
+audit). Three things keep it exact now, the same on v3 (`gse_add_basis`
+in mpscpp3/chain_session.h):
+
+- `_new_direction_count`: the discarded weight is still measured against
+  the trace of the projected matrix, but no eigenvalue at or below
+  `NOISE_FLOOR` times the norm of the UNPROJECTED matrix is ever kept.
+  A base on the unprojected trace was measured and not taken: it drops
+  weak genuine directions in an ordinary quench, and one-site TDVP then
+  depends on rounding (the units test of
+  test_pyitensor_time_evolution_review.py, 1.8e-6 off for 1e-8).
+- `_orthogonalize`: the kept vectors are projected out of V1 twice, and
+  if they are then not orthonormal to `ORTH_TOL`, they are replaced by
+  the left singular vectors of singular value above 1/2.
+- A certificate on the whole expansion: if 1-F against the input is
+  above `FIDELITY_TOL`, or an enlarged tensor is off an isometry by more
+  than `ISOMETRY_TOL`, the input is returned unexpanded and
+  `ExpansionWarning` names the route.
+
+Genuine directions of a converged ground state (1e-15 to 3e-11 of the
+norm) are kept, so its edge bonds can grow past the left space, up to
+`krylov_order` times it; that growth is exact.
 """
+
+import warnings
 
 import numpy as np
 
 from . import backend as bk
 from .index import Index
 from .mpsalgebra import applyMPO, inner, _link_at
-from .svd import svd, eigh_truncate
+from .svd import svd, eigh_descending, thin_svd
 from .tensor import ITensor
+
+# An eigenvalue of the projected density matrix at or below this, times
+# the Frobenius norm of the unprojected one, is rounding noise and is never
+# kept. Measured on 6 and 8 sites of spin 1 and 1/2: the noise sits at 1e-21
+# to 6e-17 of the norm with order-one overlap with V1, the genuine
+# directions of a converged ground state at 1e-15 to 3e-11 with overlap
+# below 1e-7.
+NOISE_FLOOR = 100 * np.finfo(float).eps
+# The new vectors after the two projections are used as they are when
+# ||U2^dagger U2 - 1|| is below this.
+ORTH_TOL = 1e-12
+# The certificate of one expansion: 1-F against the input, and the largest
+# ||A A^dagger - 1|| of an enlarged tensor.
+FIDELITY_TOL = 1e-12
+ISOMETRY_TOL = 1e-10
+
+
+class ExpansionWarning(RuntimeWarning):
+    """A global subspace expansion changed the state, so it was skipped
+    and the evolution went on from the unexpanded state."""
+
+
+def expansion_message(route):
+    return ("%s: a global subspace expansion changed the state (1-F above "
+            "%.0e or an enlarged tensor off an isometry), so it was skipped "
+            "and the step went on from the unexpanded state" % (route, FIDELITY_TOL))
+
+
+def warn_session_rejections(session, route, stacklevel=3):
+    """Warn once when the C++ session (v3) skipped an expansion in the call
+    that just returned. The count is reset by the read. A session without
+    the counter ("python", whose expansion warns itself) is a no-op."""
+    take = getattr(session, "take_gse_rejections", None)
+    if take is not None and take() > 0:
+        warnings.warn(expansion_message(route), ExpansionWarning,
+                      stacklevel=stacklevel)
+
+
+def _new_direction_count(values, norm_rho2, cutoff, room):
+    """How many of the leading eigenvectors of the projected density
+    matrix to keep. values: its eigenvalues, descending, on the host. The
+    smallest are dropped while their sum stays <= cutoff times the sum of
+    all of them (ITensor's relative truncate()), none at or below
+    NOISE_FLOOR * norm_rho2, the norm of the unprojected matrix, is kept,
+    and at most `room` (None: no cap). gse_new_direction_count in
+    mpscpp3/chain_session.h is the same rule."""
+    lam = np.clip(np.asarray(values, dtype=float), 0.0, None)
+    n = len(lam)
+    tail = np.cumsum(lam[::-1])   # tail[j-1]: the sum of the j smallest
+    keep = n - int(np.count_nonzero(tail <= cutoff * lam.sum()))
+    keep = min(keep, int(np.count_nonzero(lam > NOISE_FLOOR * norm_rho2)))
+    if room is not None:
+        keep = min(keep, room)
+    return max(0, keep)
+
+
+def _orthogonalize(U2, V1_mat):
+    """The new directions as orthonormal columns orthogonal to the rows of
+    V1_mat: two projections out of V1, then, only if the columns are not
+    orthonormal to ORTH_TOL, the left singular vectors of singular value
+    above 1/2 (a column mostly inside V1 is dropped rather than
+    renormalized into a direction of noise)."""
+    _xp = bk.xp()
+    k = U2.shape[1]
+    if k == 0:
+        return U2
+    V1_dag = V1_mat.conj().T
+    for _ in range(2):
+        U2 = U2 - V1_dag @ (V1_mat @ U2)
+    G = U2.conj().T @ U2
+    if float(bk.to_host(_xp.linalg.norm(G - bk.eye(k)))) <= ORTH_TOL:
+        return U2
+    X, S, _ = thin_svd(U2)
+    return X[:, :int(np.count_nonzero(bk.to_host(S) > 0.5))]
 
 
 def _gse_bond_step(B_phi, left_link, B_companions, right_inds, cutoff, bond_maxdim=None):
@@ -136,7 +245,12 @@ def _gse_bond_step(B_phi, left_link, B_companions, right_inds, cutoff, bond_maxd
         # n=20, default settings, bond dimension ran to 370 on the v3
         # backend before being capped there the same way).
         room = None if bond_maxdim is None else max(0, bond_maxdim - m)
-        U2, _keep2 = eigh_truncate(rho2_proj, cutoff, room, mindim=0)
+        # The cutoff is relative to the projected matrix and the noise floor
+        # to the norm of the unprojected one (module docstring, "Which
+        # directions are kept").
+        values, evecs, order = eigh_descending(rho2_proj)
+        keep2 = _new_direction_count(values, norm_rho2, cutoff, room)
+        U2 = _orthogonalize(evecs[:, order[:keep2]], V1_mat)
 
     # new_res_mat: (new_dim, combined), ROWS orthonormal -- V1's own m rows
     # (phi's existing subspace, unchanged) followed by keep2 brand-new rows
@@ -167,10 +281,15 @@ def _gse_bond_step(B_phi, left_link, B_companions, right_inds, cutoff, bond_maxd
     new_B_companions = [ITensor((Bk_lefts[k], new_link), Bk_mats[k] @ new_res_dag)
                          for k in range(len(B_companions))]
 
-    return new_res_b, new_B_phi, new_B_companions
+    # how far the enlarged tensor is from an isometry, for the certificate
+    # of global_subspace_expand; one scalar comes home
+    iso_err = float(bk.to_host(_xp.abs(new_res_mat @ new_res_dag - bk.eye(new_dim)).max()))
+
+    return new_res_b, new_B_phi, new_B_companions, iso_err
 
 
-def global_subspace_expand(H, phi, krylov_order, cutoff, maxdim=None, bond_maxdim=None):
+def global_subspace_expand(H, phi, krylov_order, cutoff, maxdim=None, bond_maxdim=None,
+                           route="the global subspace expansion"):
     """Grow phi's bond dimension using a krylov_order-dimensional Krylov
     subspace {phi, H*phi, ..., H^(krylov_order-1)*phi} built from the MPO
     H, discarding directions below `cutoff` (maxdim caps each individual
@@ -185,7 +304,9 @@ def global_subspace_expand(H, phi, krylov_order, cutoff, maxdim=None, bond_maxdi
     the *same* state as phi (see module docstring), with (generally)
     larger bond dimensions -- pair with one-site TDVP
     (tdvp_step(...,num_center=1)), which alone cannot grow bond
-    dimension."""
+    dimension. `route` names the caller in the ExpansionWarning that the
+    certificate raises when it returns phi unexpanded (module docstring,
+    "Which directions are kept")."""
     if krylov_order <= 1:
         return phi.copy()
 
@@ -221,11 +342,13 @@ def global_subspace_expand(H, phi, krylov_order, cutoff, maxdim=None, bond_maxdi
     B_phi = res.A(n)
     B_companions = [c.A(n) for c in companions]
 
+    iso_err = 0.0
     for b in range(n, 1, -1):
         left_link = _link_at(res, b - 1, b)
         right_inds = [ind for ind in B_phi.inds if ind != left_link]
-        new_res_b, new_B_phi, new_B_companions = _gse_bond_step(
+        new_res_b, new_B_phi, new_B_companions, err = _gse_bond_step(
                 B_phi, left_link, B_companions, right_inds, cutoff, bond_maxdim)
+        iso_err = max(iso_err, err)
         res.set_A(b, new_res_b)
         B_phi = new_B_phi * res.A(b - 1)
         B_companions = [Ck * comp.A(b - 1)
@@ -233,4 +356,15 @@ def global_subspace_expand(H, phi, krylov_order, cutoff, maxdim=None, bond_maxdi
 
     res.set_A(1, B_phi)
     res.center = 1
+    # The certificate: the same state, through exact isometries. One
+    # overlap and two norms.
+    # A zero phi has no state to keep and is returned as it came out.
+    nphi = abs(inner(phi, phi))
+    if nphi == 0:
+        return res
+    nres = abs(inner(res, res))
+    fid = abs(inner(phi, res)) / np.sqrt(nphi * nres) if nres > 0 else 0.0
+    if 1.0 - fid > FIDELITY_TOL or iso_err > ISOMETRY_TOL:
+        warnings.warn(expansion_message(route), ExpansionWarning, stacklevel=2)
+        return phi.copy()
     return res

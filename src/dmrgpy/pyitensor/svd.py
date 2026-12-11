@@ -80,6 +80,19 @@ def eigh_truncate(rho, cutoff, maxdim, mindim=1):
     Krylov-subspace basis enrichment and pyitensor/nhdmrg.py's fidelity
     truncation both reduce to exactly this step, once each has built its
     own (differently constructed) rho."""
+    values, evecs, order = eigh_descending(rho)
+    svals = np.sqrt(np.clip(values, 0.0, None))
+    keep, _discarded = _truncate(svals, cutoff, maxdim, mindim)
+    # only the kept columns are gathered, not the whole D x D matrix
+    return evecs[:, order[:keep]], keep
+
+
+def eigh_descending(rho):
+    """Eigendecomposition of a Hermitian matrix rho, for a caller that
+    applies its own truncation rule (gse.py). Returns (values, evecs,
+    order): values are the eigenvalues on the host in descending order,
+    and evecs[:, order[k]] is the eigenvector of values[k]. The columns
+    are not gathered here, so a caller gathers only those it keeps."""
     if bk.is_device():
         evals, evecs = bk.xp().linalg.eigh(rho)
     else:
@@ -88,12 +101,9 @@ def eigh_truncate(rho, cutoff, maxdim, mindim=1):
         # matrices of the density-matrix apply and sum, with less wrapper
         # work around it: 4.1 ms against 3.5 ms at D=256 on d22.
         evals, evecs = _scipy_linalg().eigh(rho, driver="evd", check_finite=False)
-    svals = bk.to_host(evals)          # O(chi): the spectrum goes to the host
-    order = np.argsort(svals)[::-1]
-    svals = np.sqrt(np.clip(svals[order], 0.0, None))
-    keep, _discarded = _truncate(svals, cutoff, maxdim, mindim)
-    # only the kept columns are gathered, not the whole D x D matrix
-    return evecs[:, order[:keep]], keep
+    values = bk.to_host(evals)          # O(chi): the spectrum goes to the host
+    order = np.argsort(values)[::-1]
+    return values[order], evecs, order
 
 
 def _scipy_linalg():
