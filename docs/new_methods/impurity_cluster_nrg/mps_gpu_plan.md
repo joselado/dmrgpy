@@ -430,6 +430,34 @@ s. So phase 2, the sums of the trim, the Lehmann sum and the backward
 pass on the card, is what the next factor needs. The host memory, 13.5
 GB at keep 10000, is now the limit, not the card.
 
+**Phase 2 on a V100, 2026-12-11.** With binned poles the trim, the
+backward pass and the Lehmann sum run on the card too. Triton job
+22225752 on dgx9, the same twist, the host poles of job 22224453 as
+reference:
+
+| keep | host | V100 phase 1 | V100 phase 2 | curve, card against host | card memory |
+|---|---|---|---|---|---|
+| 3000 | 53.7 s (1 core) | 24.5 s | 24.3 s | 1.4e-14 of the peak | 0.20 GB |
+| 6000 | 279.9 s (1 core) | 90.5 s | 41.6 s | 1.2e-14 | 0.70 GB |
+| 10000 | 622.1 s (5 cores) | 296.9 s | 88.9 s | 9.4e-15 | 1.8 GB |
+| 14000 | | | 190.8 s (disk store) | | 3.4 GB |
+| 20000 | | | 907.5 s (disk store) | | 6.5 GB |
+
+So a twist at keep 10000 is 7 times faster on the card than on five
+cores. At keep 6000 the eigh on the card is now 16 s of 42 s, and the
+block Hamiltonians, assembled on the host, grow to 48 s at keep 20000.
+The disk store on the Lustre scratch is slow to read back: at keep 20000
+the Lehmann sum and the backward pass took 524 s of 908 s, against 17 s
+at keep 10000 with the lean store. A local disk or the lean store with
+more host memory (13.6 GB at keep 10000) is the next thing to try for
+large keep.
+
+The convergence in keep of this cluster, the curve of the bath orbital
+against keep 20000: 0.42% of the peak at keep 10000 and 0.40% at keep
+14000. The difference does not fall between 10000 and 14000, so either
+keep 20000 is itself off by about 0.4%, or there is a floor of that size
+that keep does not remove (one twist only). We have not settled which.
+
 ## 9. Order of implementation
 
 1. The two host gains of `_carry` and `_site_f`. No interface changes.
