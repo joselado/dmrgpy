@@ -512,8 +512,10 @@ quoted here are in `mps_gpu_plan.md` of this folder.
 
 The cluster does not come as eigenstates here, but as a function
 `hcluster(fc, pos)` that returns its Hamiltonian as a MultiOperator on the
-chain `fc`, with orbital i on site `pos[i]`. It must be real (the
-section "The real gauge"). The public calls follow `impurity_poles` and `impurity_didv`,
+chain `fc`, with orbital i on site `pos[i]`, or as a
+`Spinful_Fermionic_Chain_Native` of its orbitals with the Hamiltonian
+set (or that MultiOperator), which `cluster_from_operator` moves onto
+the head. It must be real (the section "The real gauge"). The public calls follow `impurity_poles` and `impurity_didv`,
 with the same model, Gamma and Wilson chain, and the same keys of the
 result (`name + "_up"`):
 
@@ -567,7 +569,15 @@ The knobs of the head replace window, dn and keep0 of the exact shell.
   the ground state alone.
 - `ne`, `mu`: the electrons of the cluster around which the head scans
   Nf = n0 - 1, n0, n0 + 1, and the Fermi level in the energies of the
-  cluster.
+  cluster. When the lowest sector is at an edge of that span, the scan
+  goes on to the next charge, up to three more, so the head is the lowest
+  sector even when the cluster is doped or the bath moves a charge (on a
+  doped 10-orbital cluster with the bath on a center orbital the first
+  span put the head at its edge in 3 of 8 twists).
+- `starts`: each sector is solved from 2 random starts by default, one at
+  the scan bond dimension and one at maxm, and the lower one is kept: a
+  scan solve can stop in a state of mixed spin held by the truncation,
+  7e-3 above the lowest one.
 - `nz`, `b`: as in `impurity_didv`, with 4 and 0.6 by default, since
   each twist is a DMRG solve. nz b above 1 keeps the comb small
   (the section "Convergence of a dI/dV curve").
@@ -621,9 +631,19 @@ triplet; its bounds are not measured yet.
 What to keep in mind:
 
 - The head is a ground state, so the hand-over basis is a T = 0 choice.
-  At T > 0 the ground states of the other two sectors of the charge scan
-  join the basis, and T has to be far below w_join/Lambda, where TASK
-  enters.
+  At T > 0 the ground states of the charges next to the head, Nf - 1 and
+  Nf + 1, join the basis, and so does the lowest state of the head's own
+  charge at 2Sz + 2 (`spin_states`), with its members. The second one
+  matters for a long cluster, whose end spins are weakly coupled: their
+  triplet lies just above the singlet, and without it a dimer with
+  J = 0.01 was 0.10 to 0.15 of the peak off the exact route at T of
+  order J, 0.03 to 0.04 with it. T has to be far below w_join/Lambda,
+  where TASK enters.
+- A head of a long cluster can mix nearly degenerate multiplets (<S^2>
+  of 0.97 for a sector of 2Sz = 0, between singlet and triplet, on a
+  doped 10-orbital cluster at maxm 128). Then no member is built from it,
+  with a warning that names maxm, and the spin state above is what holds
+  the other multiplet.
 - Each twist has its own Wilson chain and so its own head. Each is
   solved cold, from its own charge scan; a warm start from the previous
   twist is not done.
