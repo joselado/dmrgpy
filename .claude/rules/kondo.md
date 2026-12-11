@@ -1004,8 +1004,11 @@ from `_last_omega`, the omega rule of `iterate` replayed on t, so a
 change to that rule goes into both, and `spectral_poles` raises when they
 disagree. With raw poles or `stop_tol` at T > 0 those blocks wait for
 the backward pass. "full" is the old route and the reference, and the
-one taken for `shells=`; "disk" spills the lean arrays to one file per
-shell. Same poles to roundoff (6e-17 of the weights, 6e-16 of a curve),
+one taken for `shells=`; "disk" spills the lean arrays to one unnamed
+file per shell (`tempfile.TemporaryFile`), which the system removes
+also when the run is killed. Do NOT give them names: a named spill of an
+OOM-killed run stayed in /tmp of a Triton node, a tmpfs, and held 6.6 GB
+of the job's memory. `spill_dir` must be on a disk for the same reason. Same poles to roundoff (1.1e-15 of the weights and of a curve),
 3.5 times less memory and a quarter less time at keep 3000 on a
 4096-state cluster (README section 6a,
 `test_lean_storage_gives_the_poles_of_the_full_one`). Do NOT slice a

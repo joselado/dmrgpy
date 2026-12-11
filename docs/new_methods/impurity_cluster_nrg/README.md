@@ -322,14 +322,20 @@ until the backward pass: raw poles (`bins_per_decade=None`), and T > 0
 with `stop_tol`. The bins hang on w_min, which by default is set by the
 last shell, and only the fixed-point stop leaves that shell unknown
 before the pass. `store="disk"` writes the same arrays to one file per
-shell under `spill_dir` (default the temporary directory of the system),
-reads them back through a memory map and removes them at the end.
+shell under `spill_dir` (default the temporary directory of the system)
+and reads them back through a memory map. The files have no name, so the
+system removes them at the end, also when the process is killed.
+`spill_dir` has to be on a disk: a file on a tmpfs is memory, and on the
+compute nodes of Triton /tmp is a tmpfs whose files count as memory of
+the job, so there "disk" with the default saves nothing.
 `store="full"` is the old route, every block and a dense R^n, kept as
 the reference. The three give the same poles to roundoff. On clusters of
 four orbitals, at T = 0 and T > 0, raw and binned, cut and whole on
-shell 0, with `stop_omega` and `stop_tol`, the weights differ by at most
-6e-17 and the broadened curves by 6e-16 of their peak
-(`test_lean_storage_gives_the_poles_of_the_full_one`).
+shell 0, with `stop_omega` and `stop_tol`, the weights differ by less
+than 6e-17 and the broadened curves by 6e-16 of their peak
+(`test_lean_storage_gives_the_poles_of_the_full_one`). On the cluster of
+six orbitals below, at keep 1500 and 3000, they differ by 1.1e-15 of the
+largest weight and of the peak.
 
 One twist on a synthetic cluster of six Hubbard orbitals (4096 states,
 random real hoppings at the eV scale, shell 0 whole), Lambda = 2, zp

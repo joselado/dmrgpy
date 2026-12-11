@@ -594,9 +594,10 @@ def test_lean_storage_gives_the_poles_of_the_full_one(T, keep0, stop,
     discarded states give, and bins the discarded pairs in the forward
     pass when the mesh is known before it (T > 0 and no stop_tol here).
     The poles are those of store="full", which keeps every block, to
-    roundoff (measured 6e-17 of the largest weight), and so does "disk"
-    (not bit for bit: the arrays it reads back through a memory map can
-    sit at another alignment, which BLAS may round differently). Two tip
+    roundoff (measured below 6e-17, with weights up to 0.2), and so
+    does "disk" (not bit for bit: the arrays it reads back through a
+    memory map can sit at another alignment, which BLAS may round
+    differently). Two tip
     operators, keep below the cluster and the chain cut at several
     shells."""
     st = random_cluster("hub", 0)
@@ -634,6 +635,15 @@ def test_lean_storage_gives_the_poles_of_the_full_one(T, keep0, stop,
 
 
 def test_store_validation():
+    """An unknown store raises, and shells given by the caller (which
+    hold every block) take the full route, with a warning when "disk" was
+    asked for."""
     st = random_cluster("hub", 0)
     with pytest.raises(ValueError, match="store"):
         nrgspectral.impurity_poles(st, 0.03, n=4, keep=48, store="memory")
+    eps, t = wilsonchain.wilson_chain(4, Lambda=2.0, band=(-0.5, 0.5))
+    shells = nrgspectral.iterate(st, eps[1:], t, keep=48)
+    with pytest.warns(RuntimeWarning, match="disk"):
+        r = nrgspectral.spectral_poles(st, eps[1:], t, shells=shells,
+                                       store="disk")
+    assert r.store == "full"

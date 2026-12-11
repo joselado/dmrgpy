@@ -690,10 +690,13 @@ def _walk(obj, leaf):
 
 
 class _Spilled(object):
-    """Arrays of one shell in one .npy file, read back through a memory
-    map, so that only the shell in use is in memory."""
+    """Arrays of one shell in one file, read back through a memory map,
+    so that only the shell in use is in memory. The file has no name
+    (tempfile.TemporaryFile), so the system removes it when it is closed
+    or the process ends, also when the process is killed."""
 
-    def __init__(self, path, obj):
+    def __init__(self, directory, obj):
+        import tempfile
         arrays, size = [], [0]
 
         def ref(a):
@@ -704,20 +707,23 @@ class _Spilled(object):
             size[0] += a.size
             return _Ref(size[0] - a.size, a.shape)
         self.template = _walk(obj, ref)
-        self.path = path
-        flat = np.lib.format.open_memmap(path, mode="w+", dtype=float,
-                                         shape=(max(1, size[0]),))
-        off = 0
+        self.size = max(1, size[0])
+        self.file = tempfile.TemporaryFile(prefix="nrgspectral-",
+                                           dir=directory)
         for a in arrays:
-            flat[off:off + a.size] = a.ravel()
-            off += a.size
-        flat.flush()
-        del flat
+            np.ascontiguousarray(a).tofile(self.file)
+        if not size[0]:
+            np.zeros(1).tofile(self.file)
+        self.file.flush()
 
     def load(self):
-        flat = np.load(self.path, mmap_mode="r")
+        flat = np.memmap(self.file, dtype=float, mode="r",
+                         shape=(self.size,))
         return _walk(self.template, lambda r: flat[r.off:r.off + int(
             np.prod(r.shape, dtype=int))].reshape(r.shape))
+
+    def close(self):
+        self.file.close()
 
 
 def _nbytes(obj):
@@ -751,13 +757,15 @@ class _Lean(object):
       known before the pass), or kept (raw poles, or a mesh that waits
       for the stop rule of the fixed point).
 
-    With spill (a directory) the trimmed arrays go to one file per shell
+    With spill (a directory, or "" for the temporary directory of the
+    system) the trimmed arrays go to one file per shell
     and are read back through a memory map."""
 
     def __init__(self, T, mesh=None, spill=None):
         self.T, self.mesh, self.spill = float(T), mesh, spill
         self.bins = {} # (n, name) -> _Collector of the discarded pairs
         self.bytes = 0 # what the trimmed shells hold
+        self.files = [] # the _Spilled shells, closed by spectral_poles
 
     def trim(self, sh, n):
         T, nk, e = self.T, sh.nk, sh.e
@@ -808,9 +816,8 @@ class _Lean(object):
         store = dict(UK=UK, Z=Z, ops=lean)
         self.bytes += _nbytes(store)
         if self.spill is not None:
-            import os
-            store = _Spilled(os.path.join(self.spill, "shell%03d.npy" % n),
-                             store)
+            store = _Spilled(self.spill or None, store)
+            self.files.append(store)
         return _Shell(e=e, e0=sh.e0, de=sh.de, nk=nk, comps=sh.comps,
                       omega=sh.omega, ops=kk, U=None, emin=emin, store=store)
 
@@ -967,7 +974,10 @@ def spectral_poles(start, eps, t, keep=400, T=0.0, flip=None,
     system), removed at the end, and "full" every eigenvector and
     operator block, with R^n dense on every shell, which is the reference
     route and the one taken for shells given by the caller. The three
-    give the same poles to roundoff. stored_bytes on the result is what
+    give the same poles to roundoff. The files of "disk" have no name and
+    go when the call ends; spill_dir has to be on a disk, since a file on
+    a tmpfs (/tmp on many clusters) is memory. stored_bytes on the result
+    is what
     the shells held at the end of the forward pass (and R for "full")."""
     eps, t = np.asarray(eps, dtype=float), np.asarray(t, dtype=float)
     if T < 0.0:
@@ -978,6 +988,10 @@ def spectral_poles(start, eps, t, keep=400, T=0.0, flip=None,
     if flip is None:
         flip = _flip_symmetric(start)
     if shells is not None:
+        if store == "disk":
+            warnings.warn("spectral_poles: shells given by the caller hold "
+                          "every block, so store=\"disk\" is not used",
+                          RuntimeWarning, stacklevel=2)
         store = "full"
     if store == "full":
         if shells is None:
@@ -987,10 +1001,8 @@ def spectral_poles(start, eps, t, keep=400, T=0.0, flip=None,
                              keep0=keep0)
         return _poles_full(start, shells, T, deg_tol, bins_per_decade, w_min,
                            keep, keep0, flip)
-    import shutil
-    import tempfile
-    spill = (tempfile.mkdtemp(prefix="nrgspectral-", dir=spill_dir)
-             if store == "disk" else None)
+    spill = (spill_dir or "") if store == "disk" else None
+    lean = None
     try:
         # the discarded pairs are binned in the forward pass at T > 0 when
         # the mesh is known before it, which the stop rule of the fixed
@@ -1021,8 +1033,8 @@ def spectral_poles(start, eps, t, keep=400, T=0.0, flip=None,
                                          bins_per_decade, w_min,
                                          2.0*spread + w_min)
     finally:
-        if spill is not None:
-            shutil.rmtree(spill, ignore_errors=True)
+        for f in (lean.files if lean is not None else []):
+            f.close()
     wD = np.array([sum(float(np.sum(v)) for v in d.values()) for d in RD])
     return _result(start, shells, T, R0, wD, cols, allc, keep, keep0, flip,
                    stored, store)
