@@ -564,9 +564,11 @@ def test_start_cut_warns_only_when_the_cut_drops_exchange():
     """The warning reads the share of the exchange weight of the
     hybridizing orbital that the cut of the cluster drops: above
     START_CUT_TOL it warns, once per impurity_didv call, and a cut that
-    drops only states with no weight from the ground state is silent."""
+    drops only states with no weight from the ground state is silent.
+    The cut is asked for by keep0="keep", since the default keeps the
+    whole cluster."""
     st = random_cluster("and", 1, scale=0.5)
-    kw = dict(n=12, D=0.5, nz=2, b=0.3)
+    kw = dict(n=12, D=0.5, nz=2, b=0.3, keep0="keep")
     with pytest.warns(RuntimeWarning, match="keep0") as rec:
         _, _, info = nrgspectral.impurity_didv(np.array([0.0]), st, 0.01,
                                                0.0, keep=48, **kw)
