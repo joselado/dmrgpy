@@ -886,7 +886,11 @@ def cluster_didv(es, hcluster, v, Gamma, tips, T, nz=4, b=0.6, omega0=None,
     (section 7 of docs/new_methods/impurity_cluster_nrg/mps_gpu_plan.md).
     Above TWIST_SCATTER_TOL it warns once, and says whether the lowest
     sector of the head changes between twists (then Lambda or nz is the
-    keyword) or not (then keep or maxm).
+    keyword) or not (then keep or maxm). At T = 0 the zero-bias value of
+    a twist is its curve read at the common floor of curve, where single
+    twists differ by their last shells, so the scatter holds that too and
+    the bound, which is not calibrated, can fire without a truncation
+    problem.
 
     Returns (es, {name + "_up": dI/dV}), the keys of impurity_didv. With
     info=True it returns (es, curves, info) with info["twists"] (the

@@ -1610,6 +1610,7 @@ eigenstates as the first NRG shell. The cluster comes as matrices in a
 Fock basis:
 
 <!-- LEAD: run this snippet -->
+
 ```python
 import numpy as np
 from dmrgpy import nrgspectral
@@ -1646,6 +1647,7 @@ cluster comes as a function that writes its Hamiltonian on the chain,
 with orbital `i` on site `pos[i]`:
 
 <!-- LEAD: run this snippet -->
+
 ```python
 from dmrgpy import nrgclustermps
 def hcluster(fc, pos): # the same dimer
@@ -1656,8 +1658,8 @@ def hcluster(fc, pos): # the same dimer
         h = h + t12*(fc.Cdagup[x]*fc.Cup[y] + fc.Cdagdn[x]*fc.Cdn[y])
     return h
 es, didv2 = nrgclustermps.cluster_didv(es, hcluster, [1.0, 0.0], 0.05,
-                                       {"end": 0, "far": 1}, 1e-3,
-                                       keep=800, maxm=128)
+                                       {"end": 0}, 1e-3, keep=800,
+                                       nh=8, maxm=64)
 print(np.max(np.abs(didv2["end_up"] - didv["end_up"])))
 ```
 

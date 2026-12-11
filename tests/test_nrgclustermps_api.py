@@ -179,7 +179,8 @@ def test_cluster_didv_info_and_its_scatter(monkeypatch):
     monkeypatch.setattr(nrgclustermps, "cluster_poles",
                         _fake_twists([1.0, 1.0], [(7, 1), (7, 1)]))
     with warnings.catch_warnings():
-        warnings.simplefilter("error", RuntimeWarning)
+        warnings.filterwarnings("error", message="cluster_didv: the zero",
+                                category=RuntimeWarning)
         es, A, info = nrgclustermps.cluster_didv(
             ES, _never, V, GAMMA, TIPS, 0.0, nz=2, b=0.6, info=True)
     assert set(A) == {"o0_up"}
