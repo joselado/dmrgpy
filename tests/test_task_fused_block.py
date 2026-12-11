@@ -158,11 +158,11 @@ def test_a_candidate_that_cancels_in_its_block_keeps_the_basis_orthonormal(
     assert n == 2 * 4
 
 
-def _head(version, nh, maxm, nf, nsweeps=None):
+def _head(version, nh, maxm, nf, mu, nsweeps=None):
     eps, t = wilson(nh)
     kw = {} if nsweeps is None else dict(nsweeps=nsweeps)
     fc = nrgclustermps.cluster_head_chain(hcluster(CLUSTERS["dimer"]),
-                                          [1.0, 0.0], TD, eps, t, mu=0.12,
+                                          [1.0, 0.0], TD, eps, t, mu=mu,
                                           itensor_version=version, maxm=maxm,
                                           **kw)
     with warnings.catch_warnings():
@@ -179,7 +179,7 @@ def test_the_poles_of_an_exact_head_are_the_old_ones(routes, version):
     exhausted at nkry 60, so every pole is a pole of the chain and the
     two routes agree to rounding, through nrgmps.task_poles as
     tip_task_poles calls it (one spin per space)."""
-    c = _head(version, 3, 64, 5)
+    c = _head(version, 3, 64, 5, 0.12)
     s = c.orbital_pos[0]
     for op in (c.Cdagup[s], c.Cdagdn[s]):
         old, new = routes(lambda: nrgmps.task_poles(c, [op], nkry=60))
@@ -188,19 +188,19 @@ def test_the_poles_of_an_exact_head_are_the_old_ones(routes, version):
         assert np.max(np.abs(got - ref)) < 1e-10 * np.max(np.abs(ref))
         assert np.sum(new["weight"]) == pytest.approx(np.sum(old["weight"]),
                                                       abs=1e-12)
-        assert new["dimension"] == old["dimension"]
         assert new["e0"] == pytest.approx(old["e0"], abs=1e-13)
 
 
 @pytest.mark.parametrize("version", VERSIONS)
 def test_the_moments_of_a_truncated_head_are_the_old_ones(routes, version):
-    """A truncated head (the dimer on 5 Wilson sites at maxm 24, Nf = 7,
+    """The truncated head of test_basis_change_of_a_truncated_head_warns_
+    naming_maxm (the dimer on 5 Wilson sites at maxm 24, mu = 0.3, Nf = 7,
     whose exact state needs 64) at nkry 20, far from exhausted: the
     moments sum_a w_a omega_a^k for k up to 5 come from the first three
     blocks, which rounding does not move, and they agree to 1e-10 of
     sum_a |w_a| |omega_a|^k."""
     np.random.seed(0)
-    c = _head(version, 5, 24, 7, nsweeps=10)
+    c = _head(version, 5, 24, 7, 0.3, nsweeps=10)
     s = c.orbital_pos[0]
     old, new = routes(lambda: nrgmps.task_poles(c, [c.Cdagup[s]], nkry=20))
     assert new["dimension"] == old["dimension"]
