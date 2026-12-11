@@ -86,6 +86,7 @@ real state on "python", and nrgmps.real_gauge makes the v3 state real.
 
 import copy
 import numbers
+import warnings
 
 import numpy as np
 
@@ -117,6 +118,22 @@ def _check_version(itensor_version):
                          % (itensor_version,))
 
 
+def _resolve_version(itensor_version):
+    """The backend of a head chain: None is cppext.default_backend(), and
+    3 without its compiled extension falls back to "python" with a
+    warning (an ED fallback has no session for the hand-over)."""
+    from . import cppext
+    if itensor_version is None:
+        itensor_version = cppext.default_backend()
+    _check_version(itensor_version)
+    if itensor_version == 3 and not cppext.available(3):
+        warnings.warn("nrgclustermps: the itensor_version=3 extension is not "
+                      "compiled, so the head runs on itensor_version="
+                      "\"python\"", RuntimeWarning, stacklevel=3)
+        itensor_version = "python"
+    return itensor_version
+
+
 def _check_cluster(h, no):
     """Raise unless h acts on the cluster sites 0..no-1 only and has real
     coefficients in its canonical form."""
@@ -144,7 +161,7 @@ def _check_cluster(h, no):
 
 
 def cluster_head_chain(hcluster, v, tD, eps, t, mu=0.0, order=None,
-                       itensor_version=3, maxm=128, nsweeps=20,
+                       itensor_version=None, maxm=128, nsweeps=20,
                        cutoff=1e-12):
     """The head chain of a cluster of no = len(v) spinful orbitals
     coupled to the first nh = len(eps) sites of a Wilson chain (module
@@ -165,7 +182,7 @@ def cluster_head_chain(hcluster, v, tD, eps, t, mu=0.0, order=None,
     The chain stores what the hand-over reads: impurity (the cluster
     sites), wilson (the Wilson sites), wilson_chain = (eps, t), tD, v,
     mu, orbital_pos (the site of each orbital), n_orbitals and B_imp = 0."""
-    _check_version(itensor_version)
+    itensor_version = _resolve_version(itensor_version)
     from . import fermionchain
     v = np.asarray(v)
     if np.iscomplexobj(v):
@@ -177,6 +194,9 @@ def cluster_head_chain(hcluster, v, tD, eps, t, mu=0.0, order=None,
     no = len(v)
     if no < 1:
         raise ValueError("v needs one weight per cluster orbital")
+    if not np.any(v != 0.0) or tD == 0.0:
+        raise ValueError("the cluster is not coupled to the bath: the "
+                         "coupling vector v is zero or tD = 0")
     eps = np.asarray(eps, dtype=float).ravel()
     t = np.asarray(t, dtype=float).ravel()
     nh = len(eps)
@@ -281,9 +301,29 @@ def charge_scan(fc, ne=None, span=1, scan_maxm=SCAN_MAXM, scan_nsweeps=None):
         raise ValueError("charge_scan: no sector of n0 = %d within %d is "
                          "possible on %d sites" % (n0, span, no + nh))
     c, e0 = best
+    e_scan = e0
     if m_scan < fc.maxm:
         s = c.head_sector
         c, e0 = sector_state(fc, s["Nf"], s["Sz"])
+    nf = c.head_sector["Nf"]
+    if (nf in (n0 - span, n0 + span) and 0 < nf < 2*(no + nh)
+            and len(energies) > 1):
+        warnings.warn("charge_scan: the lowest sector Nf = %d is at the edge "
+                      "of the scan %d..%d, so a sector outside it may be "
+                      "lower; raise span (span=%d) or give ne"
+                      % (nf, n0 - span, n0 + span, span), RuntimeWarning,
+                      stacklevel=2)
+    others = [e for key, e in energies.items() if key[0] != nf]
+    if others:
+        gap = min(others) - e_scan
+        err = max(e_scan - e0, 0.0) # the error of the scan on the winner
+        if gap < 2.0*err:
+            warnings.warn("charge_scan: the next sector is %.3g above Nf = "
+                          "%d at the scan bond dimension, within twice the "
+                          "error of the scan on that sector (%.3g), so the "
+                          "order of the two is not resolved; raise scan_maxm "
+                          "(scan_maxm=%d)" % (gap, nf, err, m_scan),
+                          RuntimeWarning, stacklevel=2)
     c.head_scan = dict(energies=dict(energies), scan_maxm=m_scan,
                        maxm=fc.maxm, source=copy.deepcopy(fc), states=None)
     return c, e0, energies
@@ -422,11 +462,13 @@ def handover_shell(c, k0, tips, basis=DEFAULT_BASIS, states=None,
     if basis not in BASES:
         raise ValueError("basis must be one of %s, got %r" % (BASES, basis))
     no, nh = len(c.impurity), len(c.wilson)
-    if not 0 <= k0 < nh - 1:
+    if (isinstance(k0, bool) or not isinstance(k0, (int, np.integer))
+            or not 0 <= k0 < nh - 1):
         raise ValueError("k0 must be a Wilson site of the head before its "
                          "last one, 0..%d, got %r" % (nh - 2, k0))
     for name, u in tips.items():
-        if not (isinstance(u, (int, np.integer)) and 0 <= u < no):
+        if not (isinstance(u, (int, np.integer)) and not isinstance(u, bool)
+                and 0 <= u < no):
             raise ValueError("tip %r: the orbital must be an index 0..%d, "
                              "got %r" % (name, no - 1, u))
     if not tips:
@@ -714,6 +756,31 @@ def _change(A, B, peak, sel=None):
     return out
 
 
+def _join_window(c, k0, wilson, window, Lambda, needed):
+    """The window of the fade join: window, else Lambda, else Lambda read
+    off the slope of log|t| of the nonzero Wilson hoppings from k0 on,
+    t_n ~ Lambda^(-n/2). Checked before any solve, and only when the join
+    uses it (needed); otherwise window or Lambda as given, or None. A
+    decoupled site (a zero hopping) is left out of the slope, which an
+    infinite window would otherwise turn into a spectrum with no poles."""
+    if window is None and Lambda is not None:
+        window = float(Lambda)
+    if window is None and needed:
+        t = c.wilson_chain[1] if wilson is None else wilson[1]
+        tw = np.abs(np.asarray(t, dtype=float).ravel())[k0:]
+        idx = np.nonzero(tw)[0]
+        if len(idx) < 3:
+            raise ValueError("head_tail_poles: the window of the fade join "
+                             "needs three nonzero Wilson hoppings from k0 on; "
+                             "pass Lambda= or window=")
+        i0, i1 = int(idx[0]), int(idx[-1])
+        window = float((tw[i0]/tw[i1])**(2.0/(i1 - i0)))
+    if window is not None and not (np.isfinite(window) and window > 1.0):
+        raise ValueError("head_tail_poles: the window of the fade join must "
+                         "be finite and above 1, got %r" % (window,))
+    return window
+
+
 class ClusterHeadTailSpectrum(object):
     """Result of head_tail_poles: by_operator (per tip operator name +
     "_up", the joined poles (omega, weight): the tail below w_join, TASK
@@ -870,23 +937,18 @@ def head_tail_poles(c, k0, tips, wilson=None, keep=2000, T=0.0,
     states = _auto_states(c, T, states, "head_tail_poles")
     if info and check_basis:
         _check_sources(states)
+    window = _join_window(c, k0, wilson, window, Lambda,
+                          task and join == "fade")
+    if basis == "plain" and c.head_sector.get("Sz", 0) != 0 and task:
+        warnings.warn("head_tail_poles: the plain basis of a head with 2Sz = "
+                      "%d is not closed under the flip of all spins, so its "
+                      "tail is not the spin average that TASK gives above "
+                      "w_join; use basis=\"joined\"" % c.head_sector["Sz"],
+                      RuntimeWarning, stacklevel=2)
     r = tail_poles(c, k0, tips, wilson=wilson, keep=keep, T=T, basis=basis,
                    states=states, tol=tol, export=export, **kwargs)
     if w_join is None:
         w_join = r.omega_k0
-    if window is None and Lambda is not None:
-        window = float(Lambda)
-    if window is None:
-        # the Wilson hoppings t of the whole chain, the head's up to k0 and
-        # then the tail's (which starts with the head's, _check_prefix)
-        tw = np.abs(np.concatenate([c.wilson_chain[1][:k0], r.t]))[k0:]
-        if len(tw) < 3:
-            raise ValueError("head_tail_poles: the window needs three Wilson "
-                             "hoppings from k0 on; pass Lambda= or window=")
-        window = float((tw[0]/tw[-1])**(2.0/(len(tw) - 1)))
-    if not window > 1.0:
-        raise ValueError("head_tail_poles: window must be above 1, got %r"
-                         % (window,))
     w_task = w_join/window if join == "fade" else w_join
     if task and T > 0.1*w_task:
         warnings.warn("head_tail_poles: T = %.3g is not far below %.3g, where "
@@ -1070,7 +1132,8 @@ def _check_public(v, Gamma, tips, nh, k0, n, T, itensor_version, D, Lambda,
                   basis):
     """The refusals of cluster_poles and cluster_didv, before any chain is
     built or solved."""
-    _check_version(itensor_version)
+    if itensor_version is not None: # None: cppext.default_backend()
+        _check_version(itensor_version)
     nh = _integer(nh, "nh")
     k0 = _integer(k0, "k0")
     n = _integer(n, "n")
@@ -1109,7 +1172,7 @@ def _check_public(v, Gamma, tips, nh, k0, n, T, itensor_version, D, Lambda,
 @capabilities.experimental("stm.nrg_cluster_mps")
 def cluster_poles(hcluster, v, Gamma, tips, nh=14, k0=2, n=40, Lambda=2.0,
                   D=0.5, z=0.0, mesh="zp", mu=0.0, ne=None, maxm=128,
-                  keep=1200, T=0.0, itensor_version=3, device=None,
+                  keep=1200, T=0.0, itensor_version=None, device=None,
                   info=False, order=None, nsweeps=20, scan_maxm=SCAN_MAXM,
                   **kwargs):
     """Poles of the spectra of a^dag_{u up} of the tip orbitals (tips:

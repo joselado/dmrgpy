@@ -415,7 +415,8 @@ def _site_f(comps, U, nk, dev=None, Ud=None):
                         sign = -1.0 if l[0] % 2 else 1.0
                         pieces.append((cv*sign, o1, o, kk))
             rows = sum(p[3] for p in pieces)
-            if dev is not None and rows*k2*k >= nrgdevice.FLOP_MIN:
+            if (dev is not None and pieces
+                    and rows*k2*k >= nrgdevice.FLOP_MIN):
                 F[s][(lab2, lab)] = dev.stacked(
                     [c*Ud[lab2][o1:o1+kk, :k2] for c, o1, o, kk in pieces],
                     [Ud[lab][o:o+kk, :k] for c, o1, o, kk in pieces])
