@@ -405,7 +405,7 @@ def real_export(As, Cs, allowed=0.0):
     "python" is complex (a start with complex coefficients, complex
     sweeps), and below the exact bond dimension its sweeps do not pin the
     phases of the weakly weighted directions: the residual was 6.9e-4,
-    1.3e-4 and 3e-9 for three starts of a head at maxm 12 of 64, and
+    1.3e-4 and 3e-9 for three starts of a head at maxm 12 of 32, and
     4.3e-6 and 1.7e-4 after 20 and 40 sweeps. v3 sweeps in reals and
     never comes here. The part removed is the imaginary part of the state
     at its best phase (2.75e-7 of the weight at the residual 6.9e-4, with

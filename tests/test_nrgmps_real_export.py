@@ -4,7 +4,7 @@ dimension (nrgmps.real_export, 2026-12-11).
 The dense sector solve of "python" is complex, and under truncation its
 sweeps do not pin the phases of the weakly weighted directions of the
 state. nrgmps.real_gauge then refused the state at its fixed tolerance of
-1e-4: the triplet head of test_nrgclustermps_su2.py at maxm 12 of 64 gave
+1e-4: the triplet head of test_nrgclustermps_su2.py at maxm 12 of 32 gave
 residuals of 6.9e-4, 1.3e-4 and 3e-9 for the seeds 0, 1 and 2 (Triton,
 22228965 and the diagnostic after it), on master too, while v3, which
 sweeps in reals, passed on every seed. The part that the real gauge
@@ -29,7 +29,7 @@ pytestmark = pytest.mark.filterwarnings(
 @pytest.mark.parametrize("version", VERSIONS)
 @pytest.mark.parametrize("seed", (0, 1, 2))
 def test_a_truncated_head_is_handed_over(version, seed):
-    """The head at maxm 12 of 64 and 10 sweeps is exported and handed
+    """The head at maxm 12 of 32 and 10 sweeps is exported and handed
     over on both backends, for every basis and every start. The export
     keeps its certificate: a residual within REAL_TOL, or a removed
     weight within the truncation of the solve. On "python" the energy of

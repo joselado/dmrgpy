@@ -923,7 +923,7 @@ state is real only to the accuracy of the solve (2.5e-7 at 20 sweeps).
 That tolerance holds for a state at its full bond dimension only. Below
 it the complex sector sweeps of "python" do not pin the phases of the
 weak directions (residual 6.9e-4, 1.3e-4 and 3e-9 for three starts of a
-6-site head at maxm 12 of 64, no better after 40 sweeps), so since
+6-site head at maxm 12 of 32, no better after 40 sweeps), so since
 2026-12-11 `Export` goes through `real_export`: above 1e-4 the state is
 accepted when the weight the real gauge removes (2.75e-7 there, the
 imaginary part of the state) is within `truncation_weight`, the largest

@@ -3795,7 +3795,7 @@ bond dimension. The dense sector solve of `"python"` is complex, and
 under truncation its sweeps do not pin the phases of the weakly weighted
 directions of the state. `real_gauge` then stopped at its tolerance of
 1e-4 with "the state is not real up to a phase", for some starts and not
-for others: on a 6-site head at maxm 12 of 64 the residual was 6.9e-4,
+for others: on a 6-site head at maxm 12 of 32 the residual was 6.9e-4,
 1.3e-4 and 3e-9 for three starts, and 4.3e-6 and 1.7e-4 after 20 and 40
 sweeps. v3 sweeps in reals and was never refused.
 
