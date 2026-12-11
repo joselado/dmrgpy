@@ -88,15 +88,15 @@ def spy_on(module, callers, record):
     solve made from one of `callers` (the direct caller's function name)
     and the number of matvecs it took."""
     davidson = module._davidson_ground_state
-    def spy(matvec, x0, diag, niter, rtol, hdiag=None, vtol=None):
+    def spy(matvec, x0, diag, niter, rtol, hdiag=None, vtol=None, **kw):
         if sys._getframe(1).f_code.co_name not in callers:
-            return davidson(matvec, x0, diag, niter, rtol, hdiag=hdiag, vtol=vtol)
+            return davidson(matvec, x0, diag, niter, rtol, hdiag=hdiag, vtol=vtol, **kw)
         d = diag if hdiag is None else hdiag
         count = [0]
         def counted(v):
             count[0] += 1
             return matvec(v)
-        out = davidson(counted, x0, diag, niter, rtol, hdiag=hdiag, vtol=vtol)
+        out = davidson(counted, x0, diag, niter, rtol, hdiag=hdiag, vtol=vtol, **kw)
         record.append((float(np.max(np.abs(np.asarray(d)))), count[0]))
         return out
     return spy

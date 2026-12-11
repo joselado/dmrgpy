@@ -399,10 +399,10 @@ def test_the_local_solves_stop_on_the_scale_of_h_not_of_the_penalty(monkeypatch)
     from dmrgpy.pyitensor import dmrg as dm
     scales = []
     davidson = dm._davidson_ground_state
-    def spy(matvec, x0, diag, niter, rtol, hdiag=None, vtol=None):
+    def spy(matvec, x0, diag, niter, rtol, hdiag=None, vtol=None, **kw):
         d = diag if hdiag is None else hdiag
         scales.append(float(np.max(np.abs(np.asarray(d)))))
-        return davidson(matvec, x0, diag, niter, rtol, hdiag=hdiag, vtol=vtol)
+        return davidson(matvec, x0, diag, niter, rtol, hdiag=hdiag, vtol=vtol, **kw)
     monkeypatch.setattr(dm, "_davidson_ground_state", spy)
     out = {}
     for sector in (False, True):
