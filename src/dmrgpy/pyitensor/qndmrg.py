@@ -116,8 +116,10 @@ from .tensor import ITensor
 # of 20 solves; the start of sector.sector_mps (half permutations, half
 # uniform draws) passed the dimer and missed Kondo solves, 1 of 270 in one
 # scan and 1 of 3 draws of kondo_chain(5, J=0.6, Delta=0.1) at Sz=0 in
-# another (+0.86 for -2.41). The dense route escapes such a block through
-# rounding.
+# another (+0.86 for -2.41). The dense route does not escape such a block
+# through rounding either: under the bond-dimension ramp it missed
+# kondo_chain(5, J=0.6, Delta=0.1) at Sz=0 in 8 of 400 draws, and it now
+# runs a fresh sector solve at the full maxm (chain.SECTOR_FULL_MAXM).
 ENABLED = False
 
 

@@ -3695,3 +3695,42 @@ broadened curves by 6e-16 of their peak, and on a cluster of six
 orbitals at keep 1500 and 3000 by 1.1e-15 of the largest weight and of
 the peak. The pole positions and the mesh are unchanged.
 `store="full"` gives the old route.
+
+## The 2026-12-11 fresh sector solve on `"python"` at full `maxm`
+
+A fresh ground-state solve in a conserved sector on `itensor_version="python"`
+now runs at the full `maxm` from its first sweep, without the bond-dimension
+ramp, as on v3. A warm start and every solve outside a sector keep the ramp.
+Every fresh `"python"` sector ground state moves by its solver noise, and
+some move by much more. Measured on Triton against ED in the sector, on the
+same draws of the start.
+
+- `ysr.kondo_chain(5, J=0.6, Delta=0.1)` at Sz=0 (maxm 60, 15 sweeps):
+  8 of 400 draws were +3.27 above ED with the impurity empty, converged and
+  with no warning. All 400 are now at ED. The 392 others did not move
+  (within 1e-12).
+- The Kondo scan of 2026-12-06 (n 2 to 6, J 0.3/0.6/1.2, Delta 0/0.1,
+  2Sz 0/1/2, maxm 60, 15 sweeps, ten draws a point): 11 of 900 missed ED
+  by more than 1e-6 of the energy scale, none warned. Now 0 of 900. Of the
+  889 others, 14 moved by more than 1e-10, at most by 4.8e-7. Ten of them
+  are the slowly converging point n=4, J=0.3, Delta=0.1, 2Sz=2, where the
+  sweep check warns on both schedules in most draws.
+- The surrogate dimer of `test_ysr_parity.py` through
+  `paritystate._solve_sector` (maxm 64, 20 sweeps, both sectors): 16 of
+  400 solves stopped in a wrong S^z split (3.4e-3, 0.118 or 0.235 above
+  ED), none warned. Now 3 of 400 (3.4e-3 above ED, draws that were right
+  before), still with no warning.
+- A fresh Heisenberg or Hubbard solve in a sector costs 1.7x to 1.9x more
+  (Heisenberg at Sz=0, maxm 64, 15 sweeps: 2.5 s to 4.6 s at 20 sites,
+  18.8 s to 32.6 s at 60, 33.7 s to 56.5 s at 100; Hubbard U=4 at half
+  filling and Sz=0: 34.2 s to 58.7 s at 20 sites, 135.6 s to 253.7 s at
+  60). Their energies move by the solver noise: -9.6e-11 at 60 Heisenberg
+  sites and -2.3e-9 at 100, and on the Hubbard chain, where maxm 64 and 15
+  sweeps are not converged, +1.6e-7 at 20 sites and +1.6e-6 at 60 (higher
+  than with the ramp). At 60 sites the sweep check now warns (the last
+  sweep moved the energy by 1.9e-6), where under the ramp it did not.
+
+`paritystate._solve_sector` (`parity_ground_state`) now checks that a single
+impurity spin holds one electron, as it did for several. A solve that ends
+with the impurity empty or doubly occupied raises a RuntimeError there
+instead of returning the energy of the wrong charge.

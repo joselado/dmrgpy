@@ -217,10 +217,13 @@ amplitude outside the sector. Three things in it are load-bearing:
   ones the sector does not fix (S^z on a Hubbard chain at fixed Nf, the
   occupation of a Kondo impurity, the S^z of each half of an uncoupled
   surrogate dimer), and it settles in whichever block of such a charge
-  its start and first sweep favour; the dense route escapes through
-  rounding. That is why it is OFF by default (`qndmrg.ENABLED = False`,
-  2026-12-06). No start measured was right everywhere: the permutations
-  of one plan never reach a singly occupied impurity at 2Sz=0, a random
+  its start and first sweep favour. The dense route does NOT escape
+  through rounding, as was written here before 2026-12-11: a miss of it
+  stays at the energy of the wrong block (+3.27 on every Kondo miss),
+  and under the bond-dimension ramp it missed as often (see "A fresh
+  sector solve runs at the full maxm"). The block route is OFF by
+  default (`qndmrg.ENABLED = False`, 2026-12-06). No start measured was
+  right everywhere: the permutations of one plan never reach a singly occupied impurity at 2Sz=0, a random
   state by blocks with a converged first sweep stopped in a wrong S^z
   split of the dimer of `test_ysr_parity.py` in 7 to 9 of 20 solves, and
   the start of `sector.sector_mps` missed 1 of 270 Kondo solves of
@@ -251,6 +254,53 @@ that cannot be graded; `qndmrg.ENABLED` (False by default) switches it.
 Excited
 states, the generalized solve, the band edges and the non-Hermitian solves
 of a sector stay dense with the penalty (`tests/test_sector_block_dmrg.py`).
+
+## A fresh sector solve runs at the full maxm
+
+Since 2026-12-11 a fresh ground-state solve of a sector in
+`Chain.gs_energy` runs at the full `maxm` from its first sweep, without
+the bond-dimension ramp (`chain.SECTOR_FULL_MAXM`), as v3 does
+(`.claude/rules/cpp-backend.md`) and as the excited states and
+`gs_energy_generalized` always did. A warm start and every solve outside
+a sector keep the ramp. The dense route holds the sector by the penalty,
+and a charge H conserves and the sector does not fix keeps whatever
+weight the first sweeps leave it, since no Krylov local solve enters a
+block its start has no weight in. The start of `sector.sector_mps` puts 7
+to 27 percent of its weight on a singly occupied Kondo impurity, and the
+low-maxdim sweeps of the ramp cut it to zero. Measured on Triton against
+ED in the sector, ramp against full maxm, on the same draws:
+`kondo_chain(5, J=0.6, Delta=0.1)` at Sz=0 went from 8 of 400 draws at
++3.27 to 0 of 400, the Kondo scan of 2026-12-06 (n 2 to 6, three J, two
+Delta, 2Sz 0/1/2, maxm 60, ten draws a point) from 11 of 900 to 0 of 900,
+and the surrogate dimer of `test_ysr_parity.py` from 16 of 400 to 3 of
+400 (a wrong S^z split, 3.4e-3 above ED). Every miss had converged=True
+and no warning, and the three dimer misses still have. It costs 1.7x to
+1.9x on a fresh Heisenberg or Hubbard solve of 20 to 100 sites at maxm 64
+(Kondo scan 1.4x, dimer 2.3x), and on a Hubbard chain of 60 sites,
+where maxm 64 and 15 sweeps are not converged, the energy came out 1.6e-6
+higher than with the ramp. Do NOT put a fresh sector solve back on the
+ramp without a check of the three cases above over many draws.
+
+Solving each invariant group of the two-site problem on its own, the idea
+of the block route on the branch night/qndmrg-gate (0db38321), was ported
+to the dense route and measured on the same draws, and not kept (the patch
+is not in the tree). The groups are the charges of the left block, read
+off the left link and the site i, joined by the moves of the terms that
+cross the bond; they come from the charges of the sector only, so Kondo
+works because the impurity S^z tells odd from even occupation, and a
+charge the labels cannot see is never split. Under the ramp it took the
+`kondo_chain(5)` case to 0 of 400, but left 2 of 900 in the Kondo scan,
+silent and 3e-2 to 7e-2 off after a switch of group, and the dimer at 16
+of 400. With the full-maxm rule it puts the dimer in a wrong split more
+often (35 of 400 solves, against 3 of 400 without it). A random start of
+a group that holds no weight must stay on the entries of the sector
+(penalty below half its strength): over the whole group four Davidson
+steps never got below the kept group.
+
+Excited states do not take the ramp and were not changed.
+`paritystate._solve_sector` now runs `ysr._check_impurity_charge` for a
+single impurity spin too: it caught every Kondo miss of this kind, which
+leaves the impurity empty (`test_audit_2026_12_10_dense_miss.py`).
 
 ## A solved state of a sector is projected into it
 

@@ -4,10 +4,10 @@ On the evening of 2026-12-10 we ran a hole hunt over the 28 commits
 `3249269a..88522a6e`, everything since `docs/audit_2026_12_06c_hole_hunt.md`.
 Eight hunters, one per lens, ran their repros on the workstation through one
 slot with a 4 GB cap, and on a Triton worker job, all against `88522a6e` with
-both extensions current. They returned 16 candidates, and the METTS fixer turned up a seventeenth during the fix pass, which went to its own reviewer. Every candidate went to
+both extensions current. They returned 16 candidates, and the METTS fixer turned up a seventeenth during the fix pass, which went to its own reviewer. On the morning of 2026-12-11 the measurement of the gate of the block-sparse sector route turned up an eighteenth, also reviewed on its own. Every candidate went to
 a reviewer briefed to refute it; three reviewers took the candidates by group.
 All agents ran on Opus. The reviewers refuted one candidate, narrowed eight and
-confirmed the rest, so 15 findings of the hunt and the one of the fix pass, 16 in all, are below. The refuted one is listed under
+confirmed the rest, so 15 findings of the hunt, the one of the fix pass and the one of the gate measurement, 17 in all, are below. The refuted one is listed under
 "Refuted" with its reason.
 
 This file is the evidence, not a task list. Each finding keeps its repro and
@@ -2221,6 +2221,324 @@ d=3 n=6 quench hx 0.3->0.301 python max|<O(t)>-ED|  sweeps=0 cut=1e-08: 1.6e-10 
 
 **Suggested fix**: floor the kept eigenvalues against the norm of the unprojected matrix, project the new block out of the old basis twice, and certify the result by one overlap, returning the input with a warning when it fails. On v3 this goes into dmrgpy's own code rather than the vendored folder. Numbers change for runs that start near an eigenstate.
 
+### 17. A fresh "python" ground-state solve in a conserved sector lands in the wrong block of a charge H conserves and the sector does not fix, silently: `kondo_chain(5, J=0.6, Delta=0.1)` at Sz=0 returns +0.865 for -2.407 in 5 of 200 draws, with converged=True and no warning
+
+severity **HIGH** &middot; CONFIRMED, NARROWED &middot; found by the measurement of the `qndmrg` gate and reviewed on its own &middot; id `dense-miss-1`
+
+**Status**: FIXED in `e4023c25` (with `8351201e`, `c030e4c3`), on 2026-12-11: a fresh sector solve on "python" runs at full maxm from its first sweep (`chain.SECTOR_FULL_MAXM`), and `paritystate._solve_sector` checks the charge of a single impurity spin. Same draws on Triton against ED in the sector: `kondo_chain(5)` 8 of 400 to 0, the Kondo scan 11 of 900 to 0, the dimer 16 of 400 to 3 (silent, open). NUMBERS CHANGE: the missed draws move to ED; of the draws that passed, `kondo_chain(5)` is unchanged to 1e-12, and 14 of 889 scan solves move by at most 4.8e-7. It costs 1.7x to 2.3x on a fresh sector solve; the cost is the author's choice. Ported and not kept: the group solve of the block route (2 of 900 silent in the scan under the ramp, 35 of 400 on the dimer at full maxm). Pinned by `tests/test_audit_2026_12_10_dense_miss.py`.
+
+**Where**: src/dmrgpy/pyitensor/chain.py (`Chain.gs_energy`, `_make_sweeps_ramped` on a fresh start); src/dmrgpy/pyitensor/sector.py (`sector_mps`, the start); reached by every `"python"` sector ground state, among them `ysr.kondo_chain`, `paritystate._solve_sector` and `surrogate._warm_sector_solve`
+
+A sector holds the charges it names, Nf or Sz. H can conserve more: the occupation of a Kondo impurity (no term moves charge on or off it), or the S^z of each half of an uncoupled surrogate dimer. The dense route holds the sector by a penalty, and a block of such a charge keeps whatever weight the first sweeps leave it, since no Krylov local solve enters a block its start has no weight in. The start of `sector.sector_mps` puts 7 to 27% of its weight on the singly occupied impurity on every draw. The low bond dimensions of the ramp cut it, by the second sweep, in a few draws in a hundred, and the solve then converges to an exact eigenstate of the wrong block. Nothing sees it: the sweep check reads the energy change of the last sweep, `_settle_in_sector` grades on the sector's own charges, and the variance is that of an eigenstate. v3 had the same problem on the same dimer and runs a fresh sector solve at full maxm since 2026-12-06; the rule was never ported. The rule file said the dense route escapes such a block through rounding, which is false.
+
+**Expected**: the ground state of the sector, as ED restricted to the sector gives it, on every draw, or a warning.
+
+Reviewer's probe on the Kondo chain, ramp, no ramp and a start at full maxm (`probe_k5.py`):
+
+```python
+"""Independent probe: dense sector ground state of ysr.kondo_chain(5, J=0.6,
+Delta=0.1) at Sz=0 on itensor_version="python", qndmrg.ENABLED left at
+its default. Varies np.random.seed(k) before the chain is built.
+usage: probe_k5.py <settings: default|m60> <k0> <k1>"""
+import sys, time, warnings
+import numpy as np
+from dmrgpy import ysr
+from dmrgpy.groundstate import energy_scale
+from dmrgpy.pyitensor import qndmrg
+
+mode, k0, k1 = sys.argv[1], int(sys.argv[2]), int(sys.argv[3])
+print("qndmrg.ENABLED =", qndmrg.ENABLED, flush=True)
+if mode == "fullstart":
+    # keep the ramp, but build the sector start at the full maxm
+    from dmrgpy.pyitensor import chain as pychain
+    _orig = pychain.Chain._default_mps
+    def _full(self, maxm=None, real=False):
+        return _orig(self, None, real=real)
+    pychain.Chain._default_mps = _full
+fe = ysr.kondo_chain(5, J=0.6, Delta=0.1, itensor_version="python")
+fe.set_conserved_sector(Sz=0)
+ref = float(np.real(fe.gs_energy(mode="ED")))
+scale = energy_scale(fe)
+print("ED sector ref %.10f scale %.3f" % (ref, scale), flush=True)
+t0 = time.time()
+miss = 0
+for k in range(k0, k1):
+    np.random.seed(k)
+    fc = ysr.kondo_chain(5, J=0.6, Delta=0.1, itensor_version="python")
+    if mode == "m60":
+        fc.maxm, fc.nsweeps = 60, 15
+    elif mode == "big":
+        fc.maxm, fc.nsweeps = 128, 40
+    elif mode == "noramp":
+        fc.bond_ramp = False
+    fc.set_conserved_sector(Sz=0)
+    with warnings.catch_warnings(record=True) as w:
+        warnings.simplefilter("always")
+        e = float(np.real(fc.gs_energy()))
+    cert = fc.gs_certificate or {}
+    d = e - ref
+    bad = d > 1e-6*scale
+    miss += bad
+    if bad or k < k0 + 3:
+        nimp = fc.vev(fc.Nup[0] + fc.Ndn[0]).real
+        nimp2 = fc.vev((fc.Nup[0] + fc.Ndn[0] - 1)*(fc.Nup[0] + fc.Ndn[0] - 1)).real
+        var = fc.gs_energy_fluctuation() if hasattr(fc, "gs_energy_fluctuation") else None
+        print("%s k=%d maxm=%s nsweeps=%s e=%.10f dE=%.3e N_imp=%.4f "
+              "<(N_imp-1)^2>=%.4f var=%s converged=%s cert_dE=%s nwarn=%d %s" % (
+                  "MISS" if bad else "ok", k, fc.maxm, fc.nsweeps, e, d, nimp,
+                  nimp2, var, cert.get("converged"), cert.get("dE"), len(w),
+                  [str(x.category.__name__) + ":" + str(x.message)[:100]
+                   for x in w]), flush=True)
+    elif w:
+        print("ok-with-warnings k=%d %s" % (k, [str(x.message)[:100] for x in w]),
+              flush=True)
+print("SUMMARY mode=%s draws=%d misses=%d time=%.1f" % (
+    mode, k1 - k0, miss, time.time() - t0), flush=True)
+```
+
+Output, the chain defaults (`k5_default_0_200.out`):
+
+```
+qndmrg.ENABLED = False
+ED sector ref -2.4066866446 scale 34.734
+ok k=0 maxm=64 nsweeps=15 e=-2.4066866446 dE=-1.332e-15 N_imp=1.0000 <(N_imp-1)^2>=0.0000 var=5.42618159122408e-12 converged=True cert_dE=5.773159728050814e-15 nwarn=0 []
+ok k=1 maxm=64 nsweeps=15 e=-2.4066866446 dE=-8.882e-16 N_imp=1.0000 <(N_imp-1)^2>=0.0000 var=5.446445864882575e-12 converged=True cert_dE=8.881784197001252e-16 nwarn=0 []
+ok k=2 maxm=64 nsweeps=15 e=-2.4066866446 dE=-2.665e-15 N_imp=1.0000 <(N_imp-1)^2>=0.0000 var=5.443648081478055e-12 converged=True cert_dE=4.440892098500626e-15 nwarn=0 []
+MISS k=8 maxm=64 nsweeps=15 e=0.8649365940 dE=3.272e+00 N_imp=1.9783 <(N_imp-1)^2>=1.0000 var=1.5590586698813873e-09 converged=True cert_dE=1.2434497875801753e-14 nwarn=0 []
+MISS k=49 maxm=64 nsweeps=15 e=0.8649365940 dE=3.272e+00 N_imp=0.4546 <(N_imp-1)^2>=1.0000 var=7.412645999147014e-10 converged=True cert_dE=4.9960036108132044e-15 nwarn=0 []
+MISS k=91 maxm=64 nsweeps=15 e=0.8649365940 dE=3.272e+00 N_imp=1.6801 <(N_imp-1)^2>=1.0000 var=1.2287352879960942e-10 converged=True cert_dE=1.0436096431476471e-14 nwarn=0 []
+MISS k=98 maxm=64 nsweeps=15 e=0.8649365940 dE=3.272e+00 N_imp=1.5202 <(N_imp-1)^2>=1.0000 var=3.3587873184902925e-10 converged=True cert_dE=1.2212453270876722e-15 nwarn=0 []
+MISS k=144 maxm=64 nsweeps=15 e=0.8649365940 dE=3.272e+00 N_imp=1.8883 <(N_imp-1)^2>=1.0000 var=9.535791402618872e-11 converged=True cert_dE=2.4424906541753444e-15 nwarn=0 []
+SUMMARY mode=default draws=200 misses=5 time=92.0
+```
+
+Output, without the ramp (`k5_noramp_0_200.out`):
+
+```
+qndmrg.ENABLED = False
+ED sector ref -2.4066866446 scale 34.734
+ok k=0 maxm=64 nsweeps=15 e=-2.4066866446 dE=-1.776e-15 N_imp=1.0000 <(N_imp-1)^2>=0.0000 var=4.527287890416399e-12 converged=True cert_dE=5.773159728050814e-15 nwarn=0 []
+ok k=1 maxm=64 nsweeps=15 e=-2.4066866446 dE=-2.220e-15 N_imp=1.0000 <(N_imp-1)^2>=0.0000 var=1.5368716214639439e-12 converged=True cert_dE=8.881784197001252e-16 nwarn=0 []
+ok k=2 maxm=64 nsweeps=15 e=-2.4066866446 dE=-2.220e-15 N_imp=1.0000 <(N_imp-1)^2>=0.0000 var=5.1460281176208035e-12 converged=True cert_dE=2.3092638912203256e-14 nwarn=0 []
+SUMMARY mode=noramp draws=200 misses=0 time=126.2
+```
+
+Reviewer's probe of the start weight against the sweeps (`probe_start.py`):
+
+```python
+"""Does the dense sector start of kondo_chain(5, J=0.6, Delta=0.1) at Sz=0
+carry weight on the singly occupied impurity, for miss and good draws? And
+where is it lost: after sweep 1, 2, 3 (nsweeps=1,2,3 from the same draw)?
+usage: probe_start.py k [k ...]"""
+import sys, warnings
+import numpy as np
+from dmrgpy import ysr
+from dmrgpy.pyitensor import chain as pychain
+
+warnings.simplefilter("ignore")
+orig = pychain.Chain._default_mps
+starts = []
+
+
+def wrapped(self, *a, **kw):
+    m = orig(self, *a, **kw)
+    starts.append(m.copy())
+    return m
+
+
+pychain.Chain._default_mps = wrapped
+
+
+def chain(k, nsweeps, maxm=64):
+    np.random.seed(k)
+    fc = ysr.kondo_chain(5, J=0.6, Delta=0.1, itensor_version="python")
+    fc.maxm, fc.nsweeps = maxm, nsweeps
+    fc.set_conserved_sector(Sz=0)
+    return fc
+
+
+for k in map(int, sys.argv[1:]):
+    row = []
+    for ns in (1, 2, 3, 15):
+        starts.clear()
+        fc = chain(k, ns)
+        e = float(np.real(fc.gs_energy()))
+        op = (fc.Nup[0] + fc.Ndn[0] - 1)*(fc.Nup[0] + fc.Ndn[0] - 1)
+        s = fc._session
+        w_start = [float(np.real(s.vev(op.to_terms(), m))) for m in starts]
+        row.append("ns=%d start=%s e=%.6f end=%.3e" % (
+            ns, ["%.4f" % x for x in w_start], e, float(np.real(fc.vev(op)))))
+    print("k=%d | %s" % (k, " | ".join(row)), flush=True)
+```
+
+Output (`start.out`):
+
+```
+k=8 | ns=1 start=['0.7042'] e=-2.379722 end=4.681e-06 | ns=2 start=['0.8541'] e=0.864938 end=1.000e+00 | ns=3 start=['0.8541'] e=0.864937 end=1.000e+00 | ns=15 start=['0.8541'] e=0.864937 end=1.000e+00
+k=49 | ns=1 start=['0.6595'] e=-1.004582 end=6.902e-05 | ns=2 start=['0.8734'] e=0.864937 end=1.000e+00 | ns=3 start=['0.8734'] e=0.864937 end=1.000e+00 | ns=15 start=['0.8734'] e=0.864937 end=1.000e+00
+k=91 | ns=1 start=['0.7154'] e=-1.579185 end=5.053e-08 | ns=2 start=['0.9335'] e=0.864937 end=1.000e+00 | ns=3 start=['0.9335'] e=0.864937 end=1.000e+00 | ns=15 start=['0.9335'] e=0.864937 end=1.000e+00
+k=98 | ns=1 start=['0.6672'] e=-2.406611 end=1.353e-08 | ns=2 start=['0.7291'] e=0.864937 end=1.000e+00 | ns=3 start=['0.7291'] e=0.864937 end=1.000e+00 | ns=15 start=['0.7291'] e=0.864937 end=1.000e+00
+k=144 | ns=1 start=['0.7427'] e=-2.403924 end=2.352e-07 | ns=2 start=['0.8914'] e=0.864937 end=1.000e+00 | ns=3 start=['0.8914'] e=0.864937 end=1.000e+00 | ns=15 start=['0.8914'] e=0.864937 end=1.000e+00
+k=0 | ns=1 start=['0.6094'] e=-2.406653 end=1.058e-09 | ns=2 start=['0.9607'] e=-2.334694 end=7.540e-06 | ns=3 start=['0.9607'] e=-2.406677 end=1.998e-10 | ns=15 start=['0.9607'] e=-2.406687 end=5.551e-16
+k=1 | ns=1 start=['0.6931'] e=-2.401368 end=2.564e-06 | ns=2 start=['0.7582'] e=-2.406463 end=6.570e-08 | ns=3 start=['0.7582'] e=-2.406687 end=5.551e-16 | ns=15 start=['0.7582'] e=-2.406687 end=5.551e-16
+k=2 | ns=1 start=['0.6271'] e=-2.394015 end=1.481e-06 | ns=2 start=['0.6686'] e=-2.406686 end=5.551e-16 | ns=3 start=['0.6686'] e=-2.406687 end=5.551e-16 | ns=15 start=['0.6686'] e=-2.406687 end=5.551e-16
+k=3 | ns=1 start=['0.7277'] e=-2.406522 end=1.511e-09 | ns=2 start=['0.8224'] e=-2.406655 end=4.266e-10 | ns=3 start=['0.8224'] e=-2.406687 end=5.551e-16 | ns=15 start=['0.8224'] e=-2.406687 end=5.551e-16
+```
+
+Reviewer's probe on the surrogate dimer through `paritystate._solve_sector` (`probe_dimer.py`):
+
+```python
+"""The surrogate dimer of tests/test_ysr_parity.py, sector 2Sz=0 solved as
+parity_ground_state does (paritystate._solve_sector -> _warm_sector_solve),
+on "python", qndmrg.ENABLED left at its default; warnings captured.
+usage: probe_dimer.py <ramp|noramp> k0 k1"""
+import sys, copy, time, warnings
+import numpy as np
+from dmrgpy.ysrtk import surrogate, paritystate
+from dmrgpy.groundstate import energy_scale
+from dmrgpy.pyitensor import qndmrg
+
+mode, k0, k1 = sys.argv[1], int(sys.argv[2]), int(sys.argv[3])
+print("qndmrg.ENABLED =", qndmrg.ENABLED, flush=True)
+D = dict(J=0.671, Delta=0.1, L=3)
+fe = surrogate.surrogate_kondo_chain(2, **D)
+ref = {}
+for sz in (0, 1):
+    c = copy.deepcopy(fe); c.set_conserved_sector(Sz=sz)
+    ref[sz] = float(np.real(c.gs_energy(mode="ED")))
+scale = energy_scale(fe)
+print("ED", ref, "scale %.2f" % scale, flush=True)
+t0 = time.time(); miss = 0
+for k in range(k0, k1):
+    np.random.seed(k)
+    fc = surrogate.surrogate_kondo_chain(2, itensor_version="python", **D)
+    fc.maxm, fc.nsweeps = 64, 20
+    if mode == "noramp":
+        fc.bond_ramp = False
+    with warnings.catch_warnings(record=True) as w:
+        warnings.simplefilter("always")
+        c, e, _ = paritystate._solve_sector(fc, 0, "DMRG")
+    d = e - ref[0]
+    bad = d > 1e-6*scale
+    miss += bad
+    if bad or w or k < k0 + 2:
+        half = [sum(c.vev(c.Nup[i] - c.Ndn[i]).real for i in range(h*4, h*4 + 4))
+                for h in (0, 1)]
+        cert = c.gs_certificate or {}
+        print("%s k=%d e=%.10f dE=%.3e 2Sz_halves=%.4f,%.4f converged=%s "
+              "nwarn=%d %s" % ("MISS" if bad else "ok", k, e, d, half[0],
+                               half[1], cert.get("converged"), len(w),
+                               [str(x.message)[:100] for x in w]), flush=True)
+print("SUMMARY mode=%s draws=%d misses=%d time=%.1f" % (
+    mode, k1 - k0, miss, time.time() - t0), flush=True)
+```
+
+Output, ramp (`dimer_ramp_0_100.out`):
+
+```
+qndmrg.ENABLED = False
+ED {0: -1.4649238782315086, 1: -1.4632150983839574} scale 52.85
+ok k=0 e=-1.4649238782 dE=2.220e-15 2Sz_halves=-0.0000,0.0000 converged=True nwarn=0 []
+ok k=1 e=-1.4649238782 dE=2.665e-15 2Sz_halves=-0.0000,-0.0000 converged=True nwarn=0 []
+MISS k=10 e=-1.4615063185 dE=3.418e-03 2Sz_halves=1.0000,-1.0000 converged=True nwarn=0 []
+MISS k=14 e=-1.4615063185 dE=3.418e-03 2Sz_halves=-1.0000,1.0000 converged=True nwarn=0 []
+MISS k=21 e=-1.4615063185 dE=3.418e-03 2Sz_halves=1.0000,-1.0000 converged=True nwarn=0 []
+MISS k=89 e=-1.4615063185 dE=3.418e-03 2Sz_halves=-1.0000,1.0000 converged=True nwarn=0 []
+MISS k=90 e=-1.4615063185 dE=3.418e-03 2Sz_halves=1.0000,-1.0000 converged=True nwarn=0 []
+SUMMARY mode=ramp draws=100 misses=5 time=101.3
+```
+
+Output, without the ramp (`dimer_noramp_0_100.out`):
+
+```
+qndmrg.ENABLED = False
+ED {0: -1.46492387823151, 1: -1.4632150983839567} scale 52.85
+ok k=0 e=-1.4649238782 dE=4.219e-15 2Sz_halves=0.0000,-0.0000 converged=True nwarn=0 []
+ok k=1 e=-1.4649238782 dE=3.553e-15 2Sz_halves=0.0000,-0.0000 converged=True nwarn=0 []
+SUMMARY mode=noramp draws=100 misses=0 time=329.1
+```
+
+Reviewer's probe of the STM spectrum of `test_surrogate_dimer_near_a_parity_degeneracy` (`probe_dimer_stm.py`):
+
+```python
+"""Consequence probe: the STM spectrum of test_surrogate_dimer_near_a_parity
+_degeneracy on "python", per draw, against its ED reference.
+usage: probe_dimer_stm.py k [k ...]"""
+import sys, time, warnings
+import numpy as np
+from dmrgpy.ysrtk import surrogate
+
+D = dict(J=0.671, Delta=0.1, L=3)
+ES = np.array([-0.05, -0.0017088, 0.0, 0.0017088, 0.05])
+fe = surrogate.surrogate_kondo_chain(2, **D)
+_, ed = surrogate.get_stm_spectrum(fe, ES, spin=0, delta=0.005, U=0.3,
+                                   mode="ED", submode="CVM")
+print("ED", np.round(ed, 6), flush=True)
+for k in map(int, sys.argv[1:]):
+    t0 = time.time()
+    np.random.seed(k)
+    fc = surrogate.surrogate_kondo_chain(2, itensor_version="python", **D)
+    fc.maxm, fc.nsweeps = 64, 20
+    with warnings.catch_warnings(record=True) as w:
+        warnings.simplefilter("always")
+        _, A = surrogate.get_stm_spectrum(fc, ES, spin=0, delta=0.005, U=0.3,
+                                          parity=True)
+    err = np.max(np.abs(A - ed))/np.max(ed)
+    print("k=%d rel_err=%.3e test_passes=%s A=%s nwarn=%d %s t=%.0fs" % (
+        k, err, err < 1e-6, np.round(A, 6), len(w),
+        [str(x.message)[:100] for x in w], time.time() - t0), flush=True)
+```
+
+Output, 40 draws (`dimer_stm_0_40.out`):
+
+```
+ED [ 0.190012 14.345071 16.148727 15.983229  0.197641]
+k=0 rel_err=2.173e-11 test_passes=True A=[ 0.190012 14.345071 16.148727 15.983229  0.197641] nwarn=0 [] t=3s
+k=1 rel_err=1.463e-11 test_passes=True A=[ 0.190012 14.345071 16.148727 15.983229  0.197641] nwarn=0 [] t=3s
+k=2 rel_err=3.588e-12 test_passes=True A=[ 0.190012 14.345071 16.148727 15.983229  0.197641] nwarn=0 [] t=3s
+k=3 rel_err=1.671e-11 test_passes=True A=[ 0.190012 14.345071 16.148727 15.983229  0.197641] nwarn=0 [] t=3s
+k=4 rel_err=1.291e-11 test_passes=True A=[ 0.190012 14.345071 16.148727 15.983229  0.197641] nwarn=0 [] t=3s
+k=5 rel_err=1.297e-11 test_passes=True A=[ 0.190012 14.345071 16.148727 15.983229  0.197641] nwarn=0 [] t=3s
+k=6 rel_err=1.402e-11 test_passes=True A=[ 0.190012 14.345071 16.148727 15.983229  0.197641] nwarn=0 [] t=3s
+k=7 rel_err=1.724e-11 test_passes=True A=[ 0.190012 14.345071 16.148727 15.983229  0.197641] nwarn=0 [] t=3s
+k=8 rel_err=1.838e-11 test_passes=True A=[ 0.190012 14.345071 16.148727 15.983229  0.197641] nwarn=0 [] t=3s
+k=9 rel_err=1.660e-11 test_passes=True A=[ 0.190012 14.345071 16.148727 15.983229  0.197641] nwarn=0 [] t=3s
+k=10 rel_err=4.996e-01 test_passes=False A=[0.101684 7.178643 8.080491 7.997765 0.107549] nwarn=0 [] t=3s
+k=11 rel_err=3.972e-12 test_passes=True A=[ 0.190012 14.345071 16.148727 15.983229  0.197641] nwarn=0 [] t=3s
+k=12 rel_err=6.653e-12 test_passes=True A=[ 0.190012 14.345071 16.148727 15.983229  0.197641] nwarn=0 [] t=3s
+k=13 rel_err=1.106e-11 test_passes=True A=[ 0.190012 14.345071 16.148727 15.983229  0.197641] nwarn=0 [] t=3s
+k=14 rel_err=1.006e-11 test_passes=True A=[ 0.190012 14.345071 16.148727 15.983229  0.197641] nwarn=0 [] t=3s
+k=15 rel_err=1.403e-11 test_passes=True A=[ 0.190012 14.345071 16.148727 15.983229  0.197641] nwarn=0 [] t=3s
+k=16 rel_err=1.707e-11 test_passes=True A=[ 0.190012 14.345071 16.148727 15.983229  0.197641] nwarn=0 [] t=3s
+k=17 rel_err=2.629e-11 test_passes=True A=[ 0.190012 14.345071 16.148727 15.983229  0.197641] nwarn=0 [] t=3s
+k=18 rel_err=1.646e-11 test_passes=True A=[ 0.190012 14.345071 16.148727 15.983229  0.197641] nwarn=0 [] t=3s
+k=19 rel_err=9.254e-12 test_passes=True A=[ 0.190012 14.345071 16.148727 15.983229  0.197641] nwarn=0 [] t=3s
+k=20 rel_err=1.688e-11 test_passes=True A=[ 0.190012 14.345071 16.148727 15.983229  0.197641] nwarn=0 [] t=3s
+k=21 rel_err=9.540e-08 test_passes=True A=[ 0.190012 14.34507  16.148725 15.983227  0.197641] nwarn=0 [] t=4s
+k=22 rel_err=9.922e-12 test_passes=True A=[ 0.190012 14.345071 16.148727 15.983229  0.197641] nwarn=0 [] t=3s
+k=23 rel_err=1.223e-11 test_passes=True A=[ 0.190012 14.345071 16.148727 15.983229  0.197641] nwarn=0 [] t=3s
+k=24 rel_err=4.404e-12 test_passes=True A=[ 0.190012 14.345071 16.148727 15.983229  0.197641] nwarn=0 [] t=3s
+k=25 rel_err=3.592e-12 test_passes=True A=[ 0.190012 14.345071 16.148727 15.983229  0.197641] nwarn=0 [] t=3s
+k=26 rel_err=1.466e-11 test_passes=True A=[ 0.190012 14.345071 16.148727 15.983229  0.197641] nwarn=0 [] t=3s
+k=27 rel_err=1.111e-11 test_passes=True A=[ 0.190012 14.345071 16.148727 15.983229  0.197641] nwarn=0 [] t=3s
+k=28 rel_err=1.473e-11 test_passes=True A=[ 0.190012 14.345071 16.148727 15.983229  0.197641] nwarn=0 [] t=3s
+k=29 rel_err=1.865e-11 test_passes=True A=[ 0.190012 14.345071 16.148727 15.983229  0.197641] nwarn=0 [] t=3s
+k=30 rel_err=1.683e-11 test_passes=True A=[ 0.190012 14.345071 16.148727 15.983229  0.197641] nwarn=0 [] t=3s
+k=31 rel_err=1.907e-11 test_passes=True A=[ 0.190012 14.345071 16.148727 15.983229  0.197641] nwarn=0 [] t=3s
+k=32 rel_err=1.660e-11 test_passes=True A=[ 0.190012 14.345071 16.148727 15.983229  0.197641] nwarn=0 [] t=3s
+k=33 rel_err=1.822e-11 test_passes=True A=[ 0.190012 14.345071 16.148727 15.983229  0.197641] nwarn=0 [] t=3s
+k=34 rel_err=1.646e-11 test_passes=True A=[ 0.190012 14.345071 16.148727 15.983229  0.197641] nwarn=0 [] t=3s
+k=35 rel_err=1.521e-11 test_passes=True A=[ 0.190012 14.345071 16.148727 15.983229  0.197641] nwarn=0 [] t=3s
+k=36 rel_err=1.315e-11 test_passes=True A=[ 0.190012 14.345071 16.148727 15.983229  0.197641] nwarn=0 [] t=3s
+k=37 rel_err=2.236e-11 test_passes=True A=[ 0.190012 14.345071 16.148727 15.983229  0.197641] nwarn=0 [] t=3s
+k=38 rel_err=1.974e-11 test_passes=True A=[ 0.190012 14.345071 16.148727 15.983229  0.197641] nwarn=0 [] t=3s
+k=39 rel_err=1.531e-11 test_passes=True A=[ 0.190012 14.345071 16.148727 15.983229  0.197641] nwarn=0 [] t=3s
+```
+
+**Reviewer**: CONFIRMED and narrowed. On the dimer, 5 of 100 draws at 2Sz=0 miss by 3.42e-3 with the halves at 2Sz=+1 and -1, and the STM spectrum of `test_surrogate_dimer_near_a_parity_degeneracy[python]` is half the ED one in 1 of 40 draws, so that test depends on the draw. Struck: the mechanism of the candidate (traced on the block route, through `qndmrg._Sweeper`; on the dense route the ramped sweeps lose the weight), "+3.2 to +4.9" for this chain (every miss is +3.272; the range is that of the Kondo scan), and any seed list as a pin (the miss seeds differ between machines). Not re-measured by the reviewer: the Kondo scan's 11 of 900 and the rates before tonight's commits, which stay the hunter's. No known issue or rule covers it; findings 1 and 3 of `docs/audit_2026_12_06b_hole_hunt.md` were a start with no weight on the charge, and here the start has it.
+
+**Suggested fix**: run a fresh sector solve at full maxm from its first sweep, as v3 does, and extend the impurity charge check of `paritystate._solve_sector` to a single impurity spin.
+
 ## Refuted
 
 - `excited-scale` A, "the degeneracy window of `get_gs_degeneracy` and `get_gs_manifold` is set by the largest local coupling, so the U=400 Hubbard chain of 4 sites counts 16 degenerate states where ED has 1". REFUTED: `docs/guide/excited-states.md` defines the window as tol times the local energy scale, which counts levels degenerate up to a small fraction of the local energy, and tells the user to choose `tol` against the splitting. The spin multiplet spans 0.024, 6e-5 of the scale, so 16 is the documented answer; at `tol=1e-5` the count is 1.0021 with a warning. The 2026-12-06b record set the precedent ("Not a hole: the guide documents the window"). A documentation lead stays for H with two separated scales, and `level_scale` divides by the number of spin-orbitals while the guide says sites.
@@ -2239,5 +2557,6 @@ d=3 n=6 quench hx 0.3->0.301 python max|<O(t)>-ED|  sweeps=0 cut=1e-08: 1.6e-10 
 - Finding 16 leads: the vendored `basisextension.h` still carries the construction, though nothing calls it; the expansion pins bonds at min(order d^b, d^(N-b)), not min(d^b, d^(N-b)), since the projected cutoff keeps genuine weak directions.
 - Two older defects showed in the full suite of the night and were fixed the same morning, outside the numbering above since no hunter found them.
   `tests/test_gaussian_basis_anderson.py::test_measured_correlation_matrix_is_the_reference_at_U0` failed on another LAPACK build: on a bipartite chain at half filling an empty and a filled mode tie exactly in `gaussianmpstk/circuit.py`, and roundoff chose between them (V differed by 1.24). FIXED in `ba751681` by a tie rule (`circuit.pick_occupation`), NUMBERS CHANGE at the truncation level of DMRG in the rotated basis (3.3e-6 in a v3 energy at maxm=16); ED is unchanged. Pinned by `tests/test_audit_2026_12_10_gauss_sign.py`.
-  A `"python"` sector solve raised in 1 to 2 of 100 draws (`test_nrgmps.py` handover, `test_audit_2026_11_15_sector.py` long chains), with <(Q-q)^2> of 1e-6 to 5e-5: a truncated dense split mixes charges inside a group of equal singular values. FIXED in `010ad993`: the state is projected into its sector by its grading before its energy is read, warned above the loss its truncation explains, and raised above half of the weight. Passing solves return the same numbers. Pinned by `tests/test_audit_2026_12_10_sector_leak.py`. Left open: `excited_states` keeps its raise at 1e-6, and `qndmrg` on by default (no leak, 3.7x faster on a 100-site Heisenberg chain) waits for the gate of `.claude/rules/pyitensor.md`.
+  A `"python"` sector solve raised in 1 to 2 of 100 draws (`test_nrgmps.py` handover, `test_audit_2026_11_15_sector.py` long chains), with <(Q-q)^2> of 1e-6 to 5e-5: a truncated dense split mixes charges inside a group of equal singular values. FIXED in `010ad993`: the state is projected into its sector by its grading before its energy is read, warned above the loss its truncation explains, and raised above half of the weight. Passing solves return the same numbers. Pinned by `tests/test_audit_2026_12_10_sector_leak.py`. Left open: `excited_states` keeps its raise at 1e-6, and `qndmrg` on by default (no leak, 3.7x faster on a 100-site Heisenberg chain) waits for the gate of `.claude/rules/pyitensor.md`, which it did not pass on the dimer (13 of 400 block solves against 16 of 400 dense ones under the ramp).
+- Finding 17 leads: three dimer draws in 400 still miss at full maxm, silent (one electron per spin site, a wrong S^z split); a direct `gs_energy()` of a Kondo chain in a sector has no impurity check; the full maxm costs 1.7x to 2.3x on a fresh sector solve, and a variant that drops the ramp only where a bond carries such a charge is the author's choice; `test_task_bond_padding.py::test_an_int_pad_inflates_the_pole_variances` depends on the random start through test order (2.7e-12 against 1e-12 in one sequence).
 - The Triton runner of the night collected every test file twice through the `importnb` plugin of that Python stack, so the pass counts taken there before 05:30 are doubled; pass and fail are unaffected.
