@@ -35,8 +35,10 @@ def test_v3_and_python_give_the_same_cluster_curve():
     two DMRG solves and the two TASK spectra; the NRG tail is the same
     code. On a head of 8 Wilson sites at maxm 64 (18 minutes) the head
     energies agreed to 3.1e-9 and the curves to 6.8e-3 and 1.26e-2 of
-    their peak; this smaller head is the author's pick of 2026-12-11 for
-    the time of the suite, measured: TO FILL."""
+    their peak. This smaller head (the author's pick of 2026-12-11, for
+    the time of the suite) takes 1.7 minutes, with the head energies
+    within 1.2e-8 and the curves within 3.2e-3 and 2.4e-3 of their peak;
+    the curve bound is three times the larger."""
     tips = {"o0": 0, "o2": 2}
     out = {}
     for version in (3, "python"):
@@ -64,4 +66,4 @@ def test_v3_and_python_give_the_same_cluster_curve():
           "chi %d %d" % (a.head_energy, b.head_energy, de, devs, a.chi,
                          b.chi))
     assert de < 1e-6*max(1.0, abs(a.head_energy))
-    assert max(devs.values()) < 0.03
+    assert max(devs.values()) < 0.01

@@ -565,10 +565,10 @@ of it is merged into master or pushed.
 
 **Done.**
 
-- Step 1, `ce9389ff`: `_carry` and `_site_f` from row slices, with
+- Step 1, `996a2895`: `_carry` and `_site_f` from row slices, with
   `test_sliced_carry_and_site_f_equal_the_dense_products` in
   `tests/test_impurity_cluster_nrg.py`. Not run yet.
-- Steps 2 and 3, `3f308aeb` and `f5f2ee9b`: `src/dmrgpy/nrgclustermps.py`
+- Steps 2 and 3, `5e6c92d1` and `8d64a57d`: `src/dmrgpy/nrgclustermps.py`
   (`cluster_head_chain`, `sector_state`, `charge_scan`, `handover_shell`
   with `basis="plain"|"joined"|"enriched"` and `states=`, `tail_poles`,
   `applied`) and `tests/test_nrgclustermps.py`, 19 tests, which passed
@@ -591,7 +591,7 @@ v3 sector solves were twice as slow as `"python"` on these heads.
 
 1. Run the tests on Triton. The tree is ready at
    `$WRKDIR/calculations/dmrgpy-mpshead/tree` (a copy of the built
-   `dmrgpy-night1210/base` with the branch files synced at `ce9389ff`'s
+   `dmrgpy-night1210/base` with the branch files synced at `996a2895`'s
    content). Its v3 `.so` is from an older `chain_session.h`, so the job
    rebuilds it: `worker.sbatch` there (4 cores, 16G, 8 h, the default
    partition; `sbatch --test-only` gave an immediate start) builds with
@@ -624,9 +624,9 @@ v3 sector solves were twice as slow as `"python"` on these heads.
 ## 14. Checkpoint, 2026-12-11 evening
 
 On master, not pushed: steps 1 to 5 and phases 1 and 2 of the device
-port (merges 09924ff3 and 25c97310), the fixes of the Fable review
-(12fbaa08), the twist scatter in units of the peak (3f280883), TASK read
-once per head and the v3 against "python" test (8934f3bf, 24e6b3f4).
+port (merges 768e4965 and adad4a7d), the fixes of the Fable review
+(be406602), the twist scatter in units of the peak (cce22319), TASK read
+once per head and the v3 against "python" test (ffae89a8, a680c710).
 
 **Measured today.** v3 against "python" on the trimer with an 11-site
 head: head energies to 3.1e-9, curves to 0.7% and 1.3% of the peak.

@@ -1,7 +1,6 @@
 # Fixed issue: iDMRG collapsed into a product state and reported `converged=True`
 
-Filed from the same external physics session (a triangulene heavy-fermion / Kondo-lattice
-calculation) that reported the `local_excitation_gap` deflation bug — that one is **fixed**
+Filed from the same external physics session that reported the `local_excitation_gap` deflation bug — that one is **fixed**
 (see `Chain::idmrg_local_excitation_gap`'s own comment and
 `tests/test_idmrg_local_gap_deflation.py`); so is this one, and the file is kept as the
 record of what the failure looked like and what it took to break it.

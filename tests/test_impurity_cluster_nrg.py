@@ -507,7 +507,8 @@ def test_whole_cluster_cut_from_shell_1_equals_short_chain(T):
     site 0 are coupled, the three sites after them are not (t = 0), so
     every state discarded on shell 1 is an exact eigenstate and the
     result must be the untruncated one of the cluster with one site. The
-    cluster cut by keep (the default) is not."""
+    cluster cut by keep (keep0="keep", the default before 2026-12-11) is
+    not."""
     st = random_cluster("hub", 0)
     eps, _ = wilsonchain.wilson_chain(2, Lambda=2.0, band=(-1.0, 1.0),
                                       z=0.1, mesh="zp")
@@ -517,8 +518,8 @@ def test_whole_cluster_cut_from_shell_1_equals_short_chain(T):
     tail = (np.concatenate([eps[:1], np.zeros(3)]), np.zeros(3))
     r4 = nrgspectral.impurity_poles(st, 0.05, n=4, keep=100, keep0=None,
                                     wilson=tail, **kw)
-    old = nrgspectral.impurity_poles(st, 0.05, n=4, keep=100, wilson=tail,
-                                     **kw)
+    old = nrgspectral.impurity_poles(st, 0.05, n=4, keep=100, keep0="keep",
+                                     wilson=tail, **kw)
     assert r4.nkept[0] == 256 and r4.nkept[1] < 1024
     ref = resolvent(r1.omega, r1.weight)
     assert np.max(np.abs(resolvent(r4.omega, r4.weight) - ref)) < 1e-11

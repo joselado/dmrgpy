@@ -1,5 +1,5 @@
 """Regressions of the review of 2026-12-11 of nrgclustermps and the device
-route of nrgspectral (a Fable read of the merge 09924ff3): a decoupled
+route of nrgspectral (a Fable read of the merge 768e4965): a decoupled
 last Wilson site gave a spectrum with no poles, the plain basis of a
 doublet head joined two different averages without a warning, the charge
 scan chose an edge sector or an unresolved one silently, _site_f on the

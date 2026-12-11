@@ -1,7 +1,6 @@
 # Fixed issue: `itensor_version=3` VUMPS did not return on a small-gap spinful model
 
-Filed from the same external physics session (a triangulene heavy-fermion / Kondo-lattice
-calculation) that reported the `local_excitation_gap` deflation bug — that one is
+Filed from the same external physics session that reported the `local_excitation_gap` deflation bug — that one is
 **fixed**, and so is this one — the file is kept as the record of what the failure looked
 like, what caused it, and which regimes it silently affected.
 
