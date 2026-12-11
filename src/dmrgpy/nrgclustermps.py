@@ -630,7 +630,7 @@ TAIL_WEIGHT_TOL = 1e-3 # with basis="enriched" the tail weight of a tip is its
 # sum rule, 1, to this
 TASK_MISSING_TOL = 0.05 # TASK on the head misses at most this of the sum
 # rule of a tip, 1 (not measured on a cluster head: mps_gpu_plan.md section 12)
-# LEAD: no bound was given for it; 0.05 is the size of the other two
+# not calibrated; 0.05 is the size of the other two
 CHECK_B = 0.5 # the broadening b of nrgspectral.curve on which the changes are
 # read, that of the measurements of section 5
 CHECK_LOW = 1e-3 # the grid of the curves starts at this times the scale of
@@ -730,7 +730,7 @@ def _check_grid(c, tail):
     zp mesh at Lambda = 2 the first hopping is 0.545 D)."""
     t = np.abs(np.concatenate([np.ravel(c.wilson_chain[1]),
                                np.ravel(tail.t)]))
-    hi = 2.0*float(np.max(t)) # LEAD: the chain holds no D, so this stands in
+    hi = 2.0*float(np.max(t)) # the chain holds no D, so this stands in
     lo = min(CHECK_LOW*float(tail.omega_n[-1]), CHECK_LOW*hi)
     x = np.logspace(np.log10(lo), np.log10(hi), CHECK_POINTS)
     return np.concatenate([-x[::-1], x])

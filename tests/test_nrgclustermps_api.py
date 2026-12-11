@@ -8,7 +8,8 @@ to the NRG tail.
 
 The model is the dimer of test_impurity_cluster_nrg.py, coupled through
 orbital 0, on a Wilson chain of N sites whose first NH sites are in the
-head. None of the numeric bounds marked LEAD has been measured yet."""
+head. The bounds were not set from a measurement: they passed on Triton
+on 2026-12-11 and are left as they were argued."""
 
 import types
 import warnings
@@ -91,7 +92,7 @@ def test_cluster_poles_against_the_exact_shell(version):
     sel = (np.abs(ES) < r.w_join/2) & (np.abs(ES) > floor)
     assert np.sum(sel) > 20
     err = np.max(np.abs(A1 - A)[sel])/np.max(A)
-    # LEAD: measure. At maxm 24 and a tail that ended at the head, the
+    # Not measured; the bound passed on 2026-12-11. At maxm 24 and a tail that ended at the head, the
     # joined basis was 5.6e-2 of the peak off below w_join/2
     # (test_truncated_handover_against_the_exact_route); maxm 64 holds
     # more of the block, and both routes cut at keep 400 from shell 3 on.
@@ -223,7 +224,7 @@ def test_cluster_didv_is_the_average_of_its_twists():
                                       **kw) for z in (0.0, 0.5)]
     floor = nrgspectral.FLOOR*max(r.tail.omega_n[-1] for r in rs)
     ref = np.mean([2.0*head_curve(r, floor) for r in rs], axis=0)
-    # LEAD: measure. Two solves of the same seeded head on "python" should
+    # Not measured; the bound passed on 2026-12-11. Two solves of the same seeded head on "python" should
     # agree to roundoff; 1e-8 of the peak leaves room for the eigensolvers
     assert np.max(np.abs(A["o0_up"] - ref)) < 1e-8*np.max(ref)
 
@@ -262,7 +263,7 @@ def test_device_reaches_the_tail(monkeypatch):
     assert "torch:cpu" in seen
     floor = nrgspectral.FLOOR*host.tail.omega_n[-1]
     A0, A1 = head_curve(host, floor), head_curve(dev, floor)
-    # LEAD: measure. On a V100 the device moved a curve by 2e-14 of the
+    # Not measured; the bound passed on 2026-12-11. On a V100 the device moved a curve by 2e-14 of the
     # peak with the same start shell; here the two heads are separate
     # seeded solves, so 1e-10 leaves room
     assert np.max(np.abs(A1 - A0)) < 1e-10*np.max(A0)

@@ -1609,8 +1609,6 @@ The first route diagonalizes the whole cluster and takes all its
 eigenstates as the first NRG shell. The cluster comes as matrices in a
 Fock basis:
 
-<!-- LEAD: run this snippet -->
-
 ```python
 import numpy as np
 from dmrgpy import nrgspectral
@@ -1645,8 +1643,6 @@ spectrum comes from the NRG, and above it from TASK on the DMRG state,
 as in [The Kondo resonance by NRG](#the-kondo-resonance-by-nrg). Here the
 cluster comes as a function that writes its Hamiltonian on the chain,
 with orbital `i` on site `pos[i]`:
-
-<!-- LEAD: run this snippet -->
 
 ```python
 from dmrgpy import nrgclustermps

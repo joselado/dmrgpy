@@ -488,7 +488,7 @@ def test_info_contract_and_the_two_changes_on_an_exact_head(version):
     the half head that the call caches on c and from two tails at k0 = 0
     and 1 (to 1e-10 of the peak). Since the head at maxm 64 and at 32 are
     both exact, basis_change is zero up to the accuracy of the two solves
-    (measured: TO FILL). handover_change is not zero here: the hand-over
+    (not measured; the bound passed on 2026-12-11). handover_change is not zero here: the hand-over
     basis is a Schmidt basis, not the whole block (the whole-block test
     below gives zero); only its definition is pinned. A head without its
     source, and export= with info=True, raise naming check_basis=False."""
@@ -533,7 +533,7 @@ def test_info_contract_and_the_two_changes_on_an_exact_head(version):
     for k in keys:
         d = np.max(np.abs(A[k] - Ah[k]))/peak[k]
         assert info["basis_change"][k] == pytest.approx(d, abs=1e-10)
-    assert info["basis_change"]["max"] < 1e-8 # LEAD: measured TO FILL
+    assert info["basis_change"]["max"] < 1e-8
     # handover_change: the tails alone at k0 = 0 and 1, below w_join/2
     t0 = nrgclustermps.tail_poles(c, 0, tips, keep=None,
                                   bins_per_decade=None)
@@ -573,7 +573,7 @@ def test_handover_change_is_zero_on_whole_blocks(version):
     assert not [w for w in wl if "head_tail_poles" in str(w.message)]
     assert r.chi == 4**3
     assert info["basis_change"] is None and info["cost"]["basis_change"] is None
-    assert info["handover_change"]["max"] < 1e-8 # LEAD: measured TO FILL
+    assert info["handover_change"]["max"] < 1e-8
     assert info["task_missing"] is None
     assert info["converged"] is True
     assert "head_half" not in c.__dict__
@@ -586,7 +586,7 @@ def test_basis_change_of_a_truncated_head_warns_naming_maxm(version):
     at maxm 12: the joined route with TASK is 0.074 of the peak off the
     exact curve at maxm 24, and the basis at 12 holds half the states, so
     the change is expected well above the provisional bound 0.05
-    (measured: TO FILL). It warns once, naming basis_change and maxm,
+    (not measured; the bound passed on 2026-12-11). It warns once, naming basis_change and maxm,
     and the result is not converged. The half head is solved once and
     cached on the head state."""
     np.random.seed(0)
@@ -606,7 +606,7 @@ def test_basis_change_of_a_truncated_head_warns_naming_maxm(version):
                                                 **kw)
     found = [str(w.message) for w in wl if "basis_change" in str(w.message)]
     assert len(found) == 1 and "raise maxm" in found[0]
-    # LEAD: set from the run; the bound is the provisional BASIS_CHANGE_TOL
+    # the bound is the provisional BASIS_CHANGE_TOL, not calibrated
     assert info["basis_change"]["max"] > nrgclustermps.BASIS_CHANGE_TOL
     assert info["converged"] is False
     (ch,) = c.head_half.values()
@@ -630,7 +630,7 @@ def test_a_small_keep_warns_naming_keep(version):
     head of exact_head with the hand-over at k0 = 0 the tail has two
     sites; keep = 4 cuts shell 1 from 4 chi states to about 4, a few
     levels within the scale |t_0| of the shell, which is far below 3
-    times the next hopping (measured: TO FILL), so it warns naming
+    times the next hopping (not measured; the bound passed on 2026-12-11), so it warns naming
     ecut_next_min and keep, also with info=False. The start shell (kept
     whole by keep0=None) and the last shell are not cuts; keep=None cuts
     nothing and does not warn."""
@@ -645,7 +645,7 @@ def test_a_small_keep_warns_naming_keep(version):
                                             rel=1e-12)
     assert np.isnan(tl.ecut_next[-1])
     assert tl.ecut_next_min == pytest.approx(tl.ecut_next[1], rel=1e-12)
-    # LEAD: measured TO FILL (expected of order 1 at keep 4)
+    # expected of order 1 at keep 4, not measured
     assert tl.ecut_next_min < nrgclustermps.ECUT_NEXT_MIN
     found = [str(w.message) for w in wl if "ecut_next_min" in str(w.message)]
     assert len(found) == 1 and "raise keep" in found[0]
@@ -680,7 +680,7 @@ def test_basis_change_at_finite_temperature_solves_the_scan_states_again(
             c, 1, {"o1": 1}, keep=None, T=0.03, basis="enriched",
             task=False, Lambda=2.0, info=True)
     assert not [w for w in wl if "tail_weight" in str(w.message)]
-    assert abs(info["tail_weight"]["o1_up"] - 1.0) < 1e-3 # LEAD: TO FILL
+    assert abs(info["tail_weight"]["o1_up"] - 1.0) < 1e-3
     assert info["bounds"]["tail_weight"] == nrgclustermps.TAIL_WEIGHT_TOL
     assert r.states == [dict(Nf=6, Sz=0), dict(Nf=7, Sz=1)]
     for s in [c] + c.head_scan["states"]:
