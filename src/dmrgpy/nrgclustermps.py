@@ -312,6 +312,9 @@ def sector_state(fc, Nf, Sz=None, maxm=None, nsweeps=None):
         c.nsweeps = nsweeps
     c.set_conserved_sector(Nf=int(Nf), Sz=int(Sz))
     e0 = float(np.real(c.gs_energy()))
+    # the truncation of the solve, for the real gauge of the hand-over:
+    # the promotion and the first read after it drop gs_certificate
+    nrgmps.keep_sweep_record(c, e0)
     c.promote_to_dense()
     c.head_sector = dict(Nf=int(Nf), Sz=int(Sz))
     c.head_energy = e0

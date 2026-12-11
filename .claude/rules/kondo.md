@@ -928,7 +928,11 @@ weak directions (residual 6.9e-4, 1.3e-4 and 3e-9 for three starts of a
 accepted when the weight the real gauge removes (2.75e-7 there, the
 imaginary part of the state) is within `truncation_weight`, the largest
 discarded weight of the last sweep times the number of bonds (1.4e-3),
-and refused otherwise, as is any state with no sweep record. Do NOT
+and refused otherwise, as is any state with no sweep record. The record
+is `gs_certificate`, which the first read after `promote_to_dense`
+clears (a set state has none), so `sector_state` and `head_state` keep
+it with the energy of the solve (`keep_sweep_record`); do NOT drop that
+call, without it every promoted head has a bound of zero. Do NOT
 raise `REAL_TOL` instead, and do NOT scale it by a Schmidt value: the
 largest residual sits on the last bond, whose Schmidt values are all
 0.5 (`tests/test_nrgmps_real_export.py`).

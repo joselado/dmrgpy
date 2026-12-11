@@ -152,6 +152,7 @@ def head_state(fc, Nf=None, Sz=None):
     ysr._seed_impurity_charge(c, ns)
     e0 = float(np.real(c.gs_energy()))
     ysr._check_impurity_charge(c, getattr(c, "penalized", ns), "DMRG")
+    keep_sweep_record(c, e0)
     c.promote_to_dense()
     c.head_sector = dict(Nf=int(Nf), Sz=int(Sz))
     return c, e0
@@ -331,14 +332,58 @@ def _mps_inner(bra, ket):
     return E[0, 0]
 
 
+HEAD_ENERGY_TOL = 1e-9 # the kept sweep record is that of the state the chain
+# holds while the energy of the chain is the solve's to this, relative to
+# max(1, |E|)
+
+
+def keep_sweep_record(c, e0):
+    """Keep the sweep record of the sector solve of the head c, of energy
+    e0, as c.head_sweep = dict(truncerr, energy), for truncation_weight.
+    Call it after the solve and before promote_to_dense.
+
+    The record of a solve is c.gs_certificate
+    (groundstate.check_gs_convergence), and it does not survive the
+    promotion: promote_to_dense marks the promoted copy as a set state,
+    and the first read after it (groundstate._take_injected_state, which
+    Export triggers through taskdmrg.ground_state) clears gs_certificate,
+    as for every set state, and the session drops its own record with
+    its energy. The promoted state is the solved one exactly, so its
+    truncation is still that of the solve."""
+    cert = getattr(c, "gs_certificate", None)
+    t = cert.get("truncerr") if isinstance(cert, dict) else None
+    c.head_sweep = (None if t is None
+                    else dict(truncerr=float(t), energy=float(e0)))
+
+
+def _sweep_record(fc):
+    """The sweep record that describes the state fc holds: gs_certificate
+    when the chain has one (a solve that was not promoted), else the
+    record kept by keep_sweep_record while the energy of the chain is
+    still that of the solve, so that a state set or solved later on the
+    same chain does not inherit it. None otherwise."""
+    cert = getattr(fc, "gs_certificate", None)
+    if isinstance(cert, dict):
+        return cert
+    kept = getattr(fc, "head_sweep", None)
+    e = getattr(fc, "e0", None)
+    if not isinstance(kept, dict) or e is None:
+        return None
+    e = float(np.real(e))
+    if abs(e - kept["energy"]) > HEAD_ENERGY_TOL*max(1.0, abs(kept["energy"])):
+        return None
+    return kept
+
+
 def truncation_weight(fc, nbonds):
     """The weight that the truncation of the ground-state solve of fc
-    explains: the largest discarded weight of its last sweep
-    (fc.gs_certificate, kept by groundstate.check_gs_convergence) times
-    the number of bonds, the bound that the sector projection of
-    "python" uses (Chain._settle_in_sector). 0.0 for a state with no
-    sweep record, such as one set by the caller."""
-    cert = getattr(fc, "gs_certificate", None)
+    explains: the largest discarded weight of its last sweep times the
+    number of bonds, the bound that the sector projection of "python"
+    uses (Chain._settle_in_sector). The record is fc.gs_certificate, or
+    for a head promoted to dense indices the one kept by
+    keep_sweep_record (_sweep_record). 0.0 for a state with no sweep
+    record, such as one set by the caller."""
+    cert = _sweep_record(fc)
     t = cert.get("truncerr") if isinstance(cert, dict) else None
     if t is None or not np.isfinite(t) or t <= 0.0:
         return 0.0

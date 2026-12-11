@@ -50,7 +50,9 @@ def test_a_truncated_head_is_handed_over(version, seed):
     if version == 3: # real arrays, nothing to remove
         assert ex.real_residual == 0.0 and ex.real_dropped == 0.0
     else:
-        # the solve kept its sweep record (measured 1.4e-3 to 1.7e-3)
+        # the record of the solve, kept across the promotion to dense
+        # indices (measured 1.4e-3 to 1.7e-3 for the bound)
+        assert c.head_sweep["energy"] == e0
         assert allowed > 1e-6
         energy = ex.block_matrix(nrgmps.block_hamiltonian(c, last),
                                  last)[0, 0]/norm2
@@ -144,4 +146,29 @@ def test_truncation_weight_reads_the_sweep_record():
     c.gs_certificate = dict(truncerr=2e-4)
     assert nrgmps.truncation_weight(c, 5) == pytest.approx(1e-3)
     c.gs_certificate = dict(truncerr=None)
+    assert nrgmps.truncation_weight(c, 5) == 0.0
+
+
+def test_the_sweep_record_of_a_head_follows_its_state():
+    """A head promoted to dense indices loses gs_certificate at its first
+    read (a set state has none), so sector_state and head_state keep the
+    record of the solve with its energy (keep_sweep_record). It counts
+    while the chain still has that energy, and not for a state set or
+    solved on the chain afterwards."""
+    class Chain(object):
+        gs_certificate = dict(truncerr=3e-4)
+    c = Chain()
+    nrgmps.keep_sweep_record(c, -2.0)
+    assert c.head_sweep == dict(truncerr=3e-4, energy=-2.0)
+    c.gs_certificate = None # the first read after the promotion
+    c.e0 = -2.0 + 1e-13
+    assert nrgmps.truncation_weight(c, 5) == pytest.approx(1.5e-3)
+    c.e0 = -1.9 # another state on the chain
+    assert nrgmps.truncation_weight(c, 5) == 0.0
+    c.e0 = -2.0
+    c.gs_certificate = dict(truncerr=1e-5) # a new solve has its own record
+    assert nrgmps.truncation_weight(c, 5) == pytest.approx(5e-5)
+    c.gs_certificate = None
+    nrgmps.keep_sweep_record(c, -2.0) # a solve with no record keeps none
+    assert c.head_sweep is None
     assert nrgmps.truncation_weight(c, 5) == 0.0
