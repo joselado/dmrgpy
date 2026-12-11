@@ -112,7 +112,7 @@ def test_whole_block_handover_is_the_exact_route(version, name, v, order,
         rr = exact_route(model, v, tips, eps, t, mu, T, bins_per_decade=None)
         r = nrgclustermps.tail_poles(c, k0, tips, keep=None, T=T,
                                      basis="plain", export=whole_block(c, k0),
-                                     bins_per_decade=None)
+                                     states=None, bins_per_decade=None)
         assert r.chi == 4**(no + k0 + 1)
         assert max_deviation(r, rr) < 1e-9
         assert r.sum_rule == pytest.approx(no, abs=1e-9)
@@ -138,7 +138,8 @@ def test_whole_block_unions_are_the_exact_route(version):
     c, _ = nrgclustermps.sector_state(fc, 5)
     c2, _ = nrgclustermps.sector_state(fc, 4)
     rr = exact_route(model, v, tips, eps, t, mu, 0.03, bins_per_decade=None)
-    for kw in (dict(basis="enriched"), dict(basis="joined", states=[c2])):
+    for kw in (dict(basis="enriched", states=None),
+               dict(basis="joined", states=[c2])):
         r = nrgclustermps.tail_poles(c, 0, tips, keep=None, T=0.03,
                                      export=whole_block(c, 0),
                                      bins_per_decade=None, **kw)
@@ -300,6 +301,120 @@ def test_truncated_handover_against_the_exact_route(version, seed):
             assert 48 < r.chi < 256
             assert np.sum(r.by_operator["o0_up"][1]) == pytest.approx(
                 1.0, abs=2e-5)
+
+
+@pytest.mark.parametrize("version", VERSIONS)
+@pytest.mark.parametrize("v,order", [([1.0, 0.0], None), ([0.6, 0.8], [1, 0])])
+def test_task_on_an_exact_head_is_the_exact_route(version, v, order):
+    """TASK on the head state alone (tip_task_poles), on a head whose
+    state is exact (the dimer on 3 Wilson sites, maxm 64 where 16 is
+    exact, mu = 0.12), against the exact route of the same finite chain,
+    for a tip on site 0 and a tip behind the Jordan-Wigner string of site
+    0. With exact bonds the one-site tangent space holds the whole space
+    orthogonal to the state, so the poles are those of the chain. This
+    pins the string of a^dag inside the head, the electron poles at +w
+    and the hole poles at -w of the tail's convention, and the average
+    of the two spins (weight 1/2 each). Measured on "python" up to 9e-12
+    of the resolvent, the weight 1 to 1e-15, at nkry 60, 150 and 300."""
+    model = CLUSTERS["dimer"]
+    eps, t = wilson(3)
+    tips = {"o0": 0, "o1": 1}
+    fc = nrgclustermps.cluster_head_chain(hcluster(model), v, TD, eps, t,
+                                          mu=0.12, order=order,
+                                          itensor_version=version, maxm=64)
+    c, e0 = nrgclustermps.sector_state(fc, 5)
+    rr = exact_route(model, v, tips, eps, t, 0.12, 0.0, bins_per_decade=None)
+    for name, u in tips.items():
+        p = nrgclustermps.tip_task_poles(c, u, nkry=60)
+        o, w = rr.by_operator[name + "_up"]
+        ref = resolvent(o, w)
+        dev = np.max(np.abs(resolvent(p["omega"], p["weight"]) - ref))
+        assert dev < 1e-9*np.max(np.abs(ref))
+        assert np.sum(p["weight"]) == pytest.approx(1.0, abs=1e-12)
+        assert p["sum_rule"] == pytest.approx(1.0, abs=1e-12)
+        assert p["e0"] == pytest.approx(e0, abs=1e-10)
+    c.head_energy = e0 + 0.01 # as if the session held another state
+    with pytest.raises(RuntimeError, match="not the head state"):
+        nrgclustermps.tip_task_poles(c, 0, nkry=2)
+
+
+@pytest.mark.parametrize("version", VERSIONS)
+def test_joined_basis_with_task_against_the_exact_route(version):
+    """The default route of the cluster head (the author's pick of
+    2026-12-11): the joined hand-over basis with TASK on the head above
+    w_join, joined by the fade of nrgmps.join_share, on the truncated
+    head of test_truncated_handover_against_the_exact_route (maxm 24, k0
+    = 1), window Lambda = 2. Measured on both backends, in units of the
+    peak of A over the whole curve: the joined tail alone (task=False,
+    kept below w_join) 0.36, with TASK 0.074 with the fade and 0.080 with
+    the step; the enriched basis with TASK 1.66e-2. TASK misses 1e-15 of
+    the sum rule of the tip and moved nothing between nkry 30 and 200
+    (at window 1.15, seeds 0 and 1). The bounds are about twice these."""
+    np.random.seed(0)
+    eps, t = wilson(5)
+    fc = nrgclustermps.cluster_head_chain(hcluster(CLUSTERS["dimer"]),
+                                          [1.0, 0.0], TD, eps, t, mu=0.3,
+                                          itensor_version=version, maxm=24,
+                                          nsweeps=10)
+    with warnings.catch_warnings():
+        warnings.filterwarnings(
+            "ignore", message="the DMRG ground state did not converge")
+        c, _ = nrgclustermps.sector_state(fc, 7)
+    A = exact_curve()
+    peak = np.max(A)
+
+    def err(**kw):
+        r = nrgclustermps.head_tail_poles(c, 1, {"o0": 0}, keep=None,
+                                          Lambda=2.0, nkry=30, **kw)
+        A1 = nrgspectral.curve(ES, *r.by_operator["o0_up"], T=0.0, b=0.6)
+        return np.max(np.abs(A1 - A))/peak, r
+
+    alone, _ = err(task=False)
+    fade, r = err()
+    cut, _ = err(join="cut")
+    enr, _ = err(basis="enriched")
+    assert alone > 0.3
+    assert fade < 0.15 and cut < 0.16
+    assert enr < 0.03
+    assert r.basis == "joined" and r.join == "fade" and r.window == 2.0
+    p = r.task["o0_up"]
+    assert abs(p["missing_weight"]) < 1e-10
+    assert np.sum(r.weight) == pytest.approx(1.0, abs=0.05)
+
+
+@pytest.mark.parametrize("version", VERSIONS)
+def test_the_scan_states_join_the_basis_at_finite_temperature(version):
+    """The author's pick of 2026-12-11: at T > 0 the ground states of the
+    other sectors of the charge scan join the hand-over basis
+    (states="auto", scan_states), at T = 0 none does. On the doublet of
+    test_charge_scan_and_the_sum_rule_of_the_enriched_basis, measured on
+    both backends: plain, joined and enriched hold 16, 32 and 132 states
+    at T = 0 and 48, 80 and 240 at T = 0.03, the sectors (6, 0) and (7, 1)
+    solved once at maxm 64 and cached. A head of sector_state has no scan
+    and warns at T > 0."""
+    model = CLUSTERS["dimer"]
+    eps, t = wilson(4)
+    fc = nrgclustermps.cluster_head_chain(hcluster(model), [0.6, 0.8], TD,
+                                          eps, t, itensor_version=version,
+                                          maxm=64)
+    c, e0, en = nrgclustermps.charge_scan(fc)
+    tips = {"o1": 1}
+    for T, chis, states in ((0.0, (16, 32, 132), []),
+                            (0.03, (48, 80, 240),
+                             [dict(Nf=6, Sz=0), dict(Nf=7, Sz=1)])):
+        for basis, chi in zip(("plain", "joined", "enriched"), chis):
+            r = nrgclustermps.tail_poles(c, 1, tips, keep=None, T=T,
+                                         basis=basis)
+            assert r.chi == chi and r.states == states
+    st = c.head_scan["states"]
+    assert [s.maxm for s in st] == [64, 64]
+    assert nrgclustermps.scan_states(c)[0] is st[0]
+    assert np.sum(r.by_operator["o1_up"][1]) == pytest.approx(1.0, abs=1e-5)
+    c5, _ = nrgclustermps.sector_state(fc, 5)
+    with pytest.warns(RuntimeWarning, match="has none"):
+        nrgclustermps.tail_poles(c5, 1, tips, keep=None, T=0.03)
+    with pytest.raises(ValueError, match="charge_scan"):
+        nrgclustermps.scan_states(c5)
 
 
 def test_refusals():

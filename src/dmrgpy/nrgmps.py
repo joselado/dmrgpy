@@ -1086,21 +1086,24 @@ def _session_arrays(c, ops):
     return Ms, Ws, Wo
 
 
-def head_task_poles(c, U=0.0, nkry=90, q=0.0):
-    """TASK poles of the STM spectrum of the head state c (a solved chain,
-    one of definite parity), from one block Krylov space
-    (pyitensor.task.block_krylov, nkry blocks) started from P X^dag_sigma
-    |GS> and P X_sigma|GS> of both tip spins, so that four starts share one
-    basis and every application of H acts on a block of four. Returns a
-    dict with "omega" (the electron poles at +w, the hole poles at -w),
-    "weight", "missing_weight" (the sum rule <{X, X^dag}> minus the
-    weights: the part of X^dag|GS> outside the one-site tangent space and
-    the Krylov space) and "dimension" (of the Krylov basis). Only the
-    column <alpha|O|GS> is computed, not the operator between Ritz states
-    that task.projected_spectrum also builds."""
-    from .ysr import tunneling_operators
+def task_poles(c, creators, nkry=90):
+    """TASK poles of the spectra of the creation operators creators
+    (MultiOperators of definite parity) on the head state c (a solved
+    chain), from one block Krylov space (pyitensor.task.block_krylov,
+    nkry blocks) started from P X^dag|GS> and P X|GS> of every X^dag of
+    creators, so that all starts share one basis and every application of
+    H acts on the whole block. Returns a dict with "omega" and "weight"
+    (all operators together, the electron poles at +w, the hole poles at
+    -w), "columns" (one (omega, weight) per operator of creators, its
+    electron and hole poles together), "sum_rule" (one <{X, X^dag}> per
+    operator), "missing_weight" (sum of the sum rules minus the
+    weights: the part outside the one-site tangent space and the Krylov
+    space), "dimension" (of the Krylov basis) and "e0" (the energy of the
+    state the tangent space is built on). Only the column <alpha|O|GS> is
+    computed, not the operator between Ritz states that
+    task.projected_spectrum also builds."""
     from .pyitensor import task, backend
-    Xd = tunneling_operators(c, U=U, q=q, site=len(c.impurity))
+    Xd = list(creators)
     X = [x.get_dagger() for x in Xd]
     Ms, Ws, Wo = _session_arrays(c, Xd + X)
     ts = task.TangentSpace(Ms, Ws)
@@ -1115,10 +1118,30 @@ def head_task_poles(c, U=0.0, nkry=90, q=0.0):
         sign = 1.0 if k < len(Xd) else -1.0 # electron at +w, hole at -w
         om.append(sign*ws)
         wt.append(np.abs(amp)**2)
-    om, wt = np.concatenate(om), np.concatenate(wt)
-    total = 0.0
+    m = len(Xd)
+    columns = [(np.concatenate([om[k], om[k + m]]),
+                np.concatenate([wt[k], wt[k + m]])) for k in range(m)]
+    sums = []
     for x in Xd:
         xd = x.get_dagger()
-        total += float(np.real(c.vev(x*xd + xd*x)))
-    return dict(omega=om, weight=wt, missing_weight=total - float(np.sum(wt)),
-                dimension=n)
+        sums.append(float(np.real(c.vev(x*xd + xd*x))))
+    om, wt = np.concatenate(om), np.concatenate(wt)
+    return dict(omega=om, weight=wt, columns=columns, sum_rule=sums,
+                missing_weight=sum(sums) - float(np.sum(wt)), dimension=n,
+                e0=float(ts.e0))
+
+
+def head_task_poles(c, U=0.0, nkry=90, q=0.0):
+    """TASK poles of the STM spectrum of the head state c (a solved chain,
+    one of definite parity): task_poles of the tunneling operators X^dag
+    of both tip spins (ysr.tunneling_operators), four starts in one
+    block Krylov space of nkry blocks. Returns a dict with "omega" (the
+    electron poles at +w, the hole poles at -w), "weight",
+    "missing_weight" (the sum rule <{X, X^dag}> minus the weights: the
+    part of X^dag|GS> outside the one-site tangent space and the Krylov
+    space) and "dimension" (of the Krylov basis)."""
+    from .ysr import tunneling_operators
+    Xd = tunneling_operators(c, U=U, q=q, site=len(c.impurity))
+    p = task_poles(c, Xd, nkry=nkry)
+    return dict(omega=p["omega"], weight=p["weight"],
+                missing_weight=p["missing_weight"], dimension=p["dimension"])

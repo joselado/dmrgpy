@@ -61,9 +61,21 @@ Three bases (basis=):
 
 states= adds the ground states of further sectors to the union (with
 their partners for "joined" and "enriched"), for a second sector within
-a few T of the lowest one. The union is checked only on small heads
+a few T of the lowest one. In tail_poles and head_tail_poles the default
+states="auto" takes, at T > 0, the ground states of the other sectors of
+the charge scan, solved at the full maxm (scan_states, the author's pick
+of 2026-12-11), and none at T = 0, where the head is a ground state and
+the basis a T = 0 choice. The union is checked only on small heads
 (tests/test_nrgclustermps.py), not on the cluster of the plan where two
 sectors compete (its measurement M3).
+
+The head poles (head_tail_poles). With the joined basis the tail holds
+only part of the sum rule of a tip, and the curve above the hand-over
+scale comes from TASK on the head state (tip_task_poles: a^dag_{u s}
+and a_{u s} of both spins, averaged as the tail averages its partner
+sectors), joined with the tail by nrgmps.join_share, join="fade" by
+default: the route of nrgmps.head_tail_poles for spin heads, and the
+author's pick of 2026-12-11 for the cluster.
 
 nrgspectral is real (it transposes, it never conjugates), so the cluster
 Hamiltonian must be real: a cluster with complex coefficients is refused
@@ -81,14 +93,16 @@ from . import nrgmps, nrgspectral
 
 VERSIONS = ("python", 3) # the backends with conserved sectors
 BASES = ("plain", "joined", "enriched")
-DEFAULT_BASIS = "joined" # provisional, until the author's pick of the
-# default hand-over basis (mps_gpu_plan.md section 11, pick 2)
+DEFAULT_BASIS = "joined" # the author's pick of 2026-12-11 (mps_gpu_plan.md
+# section 11, pick 2), with TASK on the head above w_join (head_tail_poles)
 ENRICH_TOL = 1e-3 # the Gram matrix of a union is cut at ENRICH_TOL^2 of its
 # largest eigenvalue, as in the prototype of the plan
 UNION_GRADE_TOL = 1e-6 # the labels of a union are integers to this
 SCAN_MAXM = 32 # the bond dimension of the charge scan
 REAL_TOL = 1e-12 # a coefficient of H_cluster is real to this, relative
 SECTOR_TIE = 1e-12 # a sector is lower when below the best by this, relative
+E0_TOL = 1e-7 # TASK reads the state of the head: its energy equals the
+# head energy to this, relative to max(|E0|, |tD|), or the session re-solved
 
 
 def _hop(fc, a, b):
@@ -243,7 +257,10 @@ def charge_scan(fc, ne=None, span=1, scan_maxm=SCAN_MAXM, scan_nsweeps=None):
     Returns (chain, E0, energies): the solved and promoted chain of the
     lowest sector, its energy at fc.maxm, and {(Nf, 2Sz): energy} of every
     sector scanned at the scan bond dimension. The chain records
-    head_scan = dict(energies, scan_maxm, maxm)."""
+    head_scan = dict(energies, scan_maxm, maxm, source, states): source is
+    a copy of fc, from which scan_states solves the other sectors at
+    fc.maxm when a hand-over at T > 0 needs them, and states caches
+    them (None until then)."""
     no = len(fc.impurity)
     nh = len(fc.wilson)
     n0 = (no if ne is None else int(ne)) + nh
@@ -264,8 +281,27 @@ def charge_scan(fc, ne=None, span=1, scan_maxm=SCAN_MAXM, scan_nsweeps=None):
         s = c.head_sector
         c, e0 = sector_state(fc, s["Nf"], s["Sz"])
     c.head_scan = dict(energies=dict(energies), scan_maxm=m_scan,
-                       maxm=fc.maxm)
+                       maxm=fc.maxm, source=copy.deepcopy(fc), states=None)
     return c, e0, energies
+
+
+def scan_states(c):
+    """The ground states of the sectors of the charge scan of c other than
+    its own, each solved at the maxm of the scanned chain (sector_state),
+    as a list of chains, cached in c.head_scan["states"]. These are the
+    states that join the hand-over basis at T > 0 (the author's pick of
+    2026-12-11, mps_gpu_plan.md section 11, pick 3): two more DMRG solves
+    at full maxm for the default span of 1. Raises for a chain without a
+    charge scan."""
+    scan = getattr(c, "head_scan", None)
+    if not scan or scan.get("source") is None:
+        raise ValueError("scan_states needs a chain of charge_scan")
+    if scan["states"] is None:
+        own = (c.head_sector["Nf"], c.head_sector["Sz"])
+        scan["states"] = [sector_state(scan["source"], nf, s2)[0]
+                          for (nf, s2) in sorted(scan["energies"])
+                          if (nf, s2) != own]
+    return list(scan["states"])
 
 
 def _with_cached_mpo(ex):
@@ -432,13 +468,39 @@ def handover_shell(c, k0, tips, basis=DEFAULT_BASIS, states=None,
     return sh, ex
 
 
+def _auto_states(c, T, states, where):
+    """The states that join the hand-over basis: states="auto" is none at
+    T = 0 and the other sectors of the charge scan at T > 0 (scan_states),
+    with a warning when c has no charge scan; anything else is taken as
+    it is (None or [] for none)."""
+    if not (isinstance(states, str) and states == "auto"):
+        if isinstance(states, str):
+            raise ValueError("states must be \"auto\", None or a list of "
+                             "sector states, got %r" % (states,))
+        return list(states or [])
+    if T <= 0.0:
+        return []
+    if getattr(c, "head_scan", None) and c.head_scan.get("source") is not None:
+        return scan_states(c)
+    import warnings
+    warnings.warn("%s: at T > 0 the hand-over basis joins the ground states "
+                  "of the sectors of the charge scan, but this head state has "
+                  "none (a chain of sector_state, not of charge_scan); the "
+                  "basis holds its own sector only. Use charge_scan, or pass "
+                  "states= (states=None to silence this)" % where,
+                  RuntimeWarning, stacklevel=3)
+    return []
+
+
 def tail_poles(c, k0, tips, wilson=None, keep=2000, T=0.0,
-               basis=DEFAULT_BASIS, states=None, tol=ENRICH_TOL,
+               basis=DEFAULT_BASIS, states="auto", tol=ENRICH_TOL,
                export=None, **kwargs):
     """Poles of the spectra of a^dag_{u up} of the tip orbitals (tips:
     {name: orbital}) from the head state c with its hand-over at the
-    Wilson site k0 (handover_shell with basis, states, tol and export)
-    and the NRG tail on the Wilson sites after k0
+    Wilson site k0 (handover_shell with basis, states, tol and export;
+    states="auto", the default, joins the other sectors of the charge
+    scan of c at T > 0 and none at T = 0, see scan_states) and the NRG
+    tail on the Wilson sites after k0
     (nrgspectral.spectral_poles, keep states per shell, at T).
 
     wilson=(eps, t): the whole Wilson chain of the twist, n energies and
@@ -468,6 +530,7 @@ def tail_poles(c, k0, tips, wilson=None, keep=2000, T=0.0,
             raise ValueError("wilson=(eps, t) needs n energies and n - 1 "
                              "hoppings, got %d and %d" % (len(eps), len(t)))
         nrgmps._check_prefix(eps, t, eps_h, t_h)
+    states = _auto_states(c, T, states, "tail_poles")
     sh, ex = handover_shell(c, k0, tips, basis=basis, states=states,
                             tol=tol, export=export)
     kwargs.setdefault("keep0", None)
@@ -480,6 +543,145 @@ def tail_poles(c, k0, tips, wilson=None, keep=2000, T=0.0,
     r.sector = dict(c.head_sector)
     r.sector_energies = dict(scan["energies"]) if scan else {}
     r.k0, r.chi, r.basis = k0, sh.info["chi"], basis
+    r.states = [dict(s.head_sector) for s in states
+                if not isinstance(s, nrgmps.Export)]
     r.omega_k0 = sh.omega
     r.tD, r.eps, r.t = c.tD, eps[k0 + 1:], t[k0:]
     return r
+
+
+class ClusterHeadTailSpectrum(object):
+    """Result of head_tail_poles: by_operator (per tip operator name +
+    "_up", the joined poles (omega, weight): the tail below w_join, TASK
+    above, both in the window with join="fade", each weight times its
+    share of nrgmps.join_share), omega and weight (all tips together),
+    tail (the NRGSpectrum of tail_poles), task (per tip operator the dict
+    of the TASK poles, with "missing_weight" = 1 minus their weight, or
+    None with task=False), w_join, window, join, omega_k0, k0, chi,
+    basis, head_energy, sector, sector_energies, states (the sectors
+    joined into the hand-over basis), sum_rule (1 per tip),
+    tail_weight (per tip, the weight of its tail poles at every energy)
+    and T."""
+
+    def __init__(self, **kw):
+        self.__dict__.update(kw)
+
+
+def tip_task_poles(c, u, nkry=90):
+    """TASK poles of the spectrum of a^dag_{u up} of the orbital u on the
+    head state c, averaged with that of a^dag_{u dn}, as the tail averages
+    (Q, 2Sz) with (Q, -2Sz) at B = 0: one block Krylov space of nkry
+    blocks per spin (nrgmps.task_poles), started from P a^dag_{u s}|GS>
+    and P a_{u s}|GS>, each weight times 1/2. The electron poles are at
+    +w, the hole poles at -w, as in the tail. Returns a dict with omega,
+    weight, sum_rule (1), missing_weight (1 minus the weights, the part
+    outside the one-site tangent space and the Krylov spaces), dimension
+    (per spin) and e0.
+
+    The head energy is checked first: TASK builds its tangent space on
+    the state of the session, and if the session no longer held the
+    sector state (a re-solve without the sector) every pole would belong
+    to another state, so a mismatch above E0_TOL raises."""
+    s = c.orbital_pos[u]
+    om, wt, dims, sums = [], [], [], 0.0
+    e0 = None
+    for op in (c.Cdagup[s], c.Cdagdn[s]):
+        p = nrgmps.task_poles(c, [op], nkry=nkry)
+        if e0 is None:
+            e0 = p["e0"]
+            ref = getattr(c, "head_energy", None)
+            if ref is not None:
+                scale = max(abs(ref), abs(getattr(c, "tD", 0.0)), 1e-300)
+                if abs(e0 - ref) > E0_TOL*scale:
+                    raise RuntimeError(
+                        "tip_task_poles: the session holds a state of energy "
+                        "%.12g, not the head state (%.12g): TASK would read "
+                        "another state" % (e0, ref))
+        om.append(p["omega"])
+        wt.append(0.5*p["weight"])
+        dims.append(p["dimension"])
+        sums += 0.5*p["sum_rule"][0]
+    om, wt = np.concatenate(om), np.concatenate(wt)
+    return dict(omega=om, weight=wt, sum_rule=sums,
+                missing_weight=sums - float(np.sum(wt)), dimension=dims,
+                e0=e0)
+
+
+def head_tail_poles(c, k0, tips, wilson=None, keep=2000, T=0.0,
+                    basis=DEFAULT_BASIS, states="auto", tol=ENRICH_TOL,
+                    export=None, task=True, nkry=90, w_join=None,
+                    window=None, join="fade", Lambda=None, **kwargs):
+    """Poles of the spectra of a^dag_{u up} of the tip orbitals (tips:
+    {name: orbital}) from the head state c: the NRG tail of tail_poles
+    below w_join, and the TASK poles of the head (tip_task_poles, nkry
+    blocks) above it, joined per tip by nrgmps.join_share, the route of
+    nrgmps.head_tail_poles for spin heads and the author's pick of
+    2026-12-11 (mps_gpu_plan.md section 11, pick 2). w_join defaults to
+    omega_k0, the scale of the hand-over shell; join="fade" (default) is
+    a cosine in log|w| from w_join/window to w_join*window, "cut" a step
+    at w_join. window defaults to Lambda, the discretization of the Wilson
+    chain; without Lambda= it is estimated from the slope of log|t| of
+    the Wilson hoppings from k0 on, t_n ~ Lambda^(-n/2), which is only
+    rough on a short chain (1.15 for Lambda = 2 on 5 sites), so pass
+    Lambda= there. task=False keeps the tail below w_join only.
+
+    wilson, keep, T, basis, states (default "auto": the other sectors of
+    the charge scan join the basis at T > 0), tol, export and the extra
+    keywords go to tail_poles. TASK is a T = 0 method on the lowest
+    sector, so T has to be far below the lowest energy where it enters:
+    a RuntimeWarning above a tenth of w_join/window ("fade") or of w_join
+    ("cut"). Returns a ClusterHeadTailSpectrum."""
+    import warnings
+    if join not in nrgmps.JOINS:
+        raise ValueError("join must be one of %s, got %r"
+                         % (nrgmps.JOINS, join))
+    r = tail_poles(c, k0, tips, wilson=wilson, keep=keep, T=T, basis=basis,
+                   states=_auto_states(c, T, states, "head_tail_poles"),
+                   tol=tol, export=export, **kwargs)
+    if w_join is None:
+        w_join = r.omega_k0
+    if window is None and Lambda is not None:
+        window = float(Lambda)
+    if window is None:
+        # the Wilson hoppings t of the whole chain, the head's up to k0 and
+        # then the tail's (which starts with the head's, _check_prefix)
+        tw = np.abs(np.concatenate([c.wilson_chain[1][:k0], r.t]))[k0:]
+        if len(tw) < 3:
+            raise ValueError("head_tail_poles: the window needs three Wilson "
+                             "hoppings from k0 on; pass Lambda= or window=")
+        window = float((tw[0]/tw[-1])**(2.0/(len(tw) - 1)))
+    if not window > 1.0:
+        raise ValueError("head_tail_poles: window must be above 1, got %r"
+                         % (window,))
+    w_task = w_join/window if join == "fade" else w_join
+    if task and T > 0.1*w_task:
+        warnings.warn("head_tail_poles: T = %.3g is not far below %.3g, where "
+                      "the T = 0 TASK spectrum of the head enters (w_join = "
+                      "%.3g, join=%r)" % (T, w_task, w_join, join),
+                      RuntimeWarning, stacklevel=2)
+    by_op, tk, tail_weight = {}, {} if task else None, {}
+    for name, u in tips.items():
+        key = name + "_up"
+        o, w = r.by_operator[key]
+        tail_weight[key] = float(np.sum(w))
+        f = nrgmps.join_share(o, w_join, window, join if task else "cut")
+        sel = f > 0.0
+        om, wt = [o[sel]], [w[sel]*f[sel]]
+        if task:
+            p = tip_task_poles(c, u, nkry=nkry)
+            tk[key] = p
+            g = 1.0 - nrgmps.join_share(p["omega"], w_join, window, join)
+            selp = g > 0.0
+            om.append(p["omega"][selp])
+            wt.append(p["weight"][selp]*g[selp])
+        by_op[key] = (np.concatenate(om), np.concatenate(wt))
+    keys = list(by_op)
+    return ClusterHeadTailSpectrum(
+        by_operator=by_op,
+        omega=np.concatenate([by_op[k][0] for k in keys]),
+        weight=np.concatenate([by_op[k][1] for k in keys]),
+        tail=r, task=tk, w_join=w_join, window=window, join=join,
+        omega_k0=r.omega_k0, k0=k0, chi=r.chi, basis=basis,
+        head_energy=r.head_energy, sector=r.sector,
+        sector_energies=r.sector_energies, states=r.states,
+        sum_rule={k: 1.0 for k in keys}, tail_weight=tail_weight, T=T)
