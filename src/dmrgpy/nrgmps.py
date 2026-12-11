@@ -162,7 +162,13 @@ class Export(object):
     (chi_{j-1}, d, chi_j)) and a builder of MPO arrays for any
     MultiOperator (mpo(op)), on "python" and on 3. pad_bonds goes to
     task.mixed_gauge ("full" completes every left basis to the whole
-    space of its block, for tests)."""
+    space of its block, for tests).
+
+    The state is taken in a real gauge (real_export). real_residual is
+    the residual of real_gauge and real_dropped the weight of the state
+    that the real gauge removed, 1 - |<real|state>|^2. A residual above
+    REAL_TOL is accepted when that weight is within the truncation of
+    the solve (truncation_weight), and refused otherwise."""
 
     def __init__(self, fc, pad_bonds=None):
         from . import taskdmrg
@@ -183,7 +189,8 @@ class Export(object):
         As, _, Cs = task.mixed_gauge([np.asarray(M) for M in Ms])
         As = [np.asarray(backend.to_host(A)) for A in As]
         Cs = [np.asarray(backend.to_host(C)) for C in Cs]
-        As, self.real_residual = real_gauge(As, Cs)
+        As, self.real_residual, self.real_dropped = real_export(
+            As, Cs, allowed=truncation_weight(fc, len(As) - 1))
         if pad_bonds is not None: # padded after the real gauge, so in reals
             As, _, _ = task.mixed_gauge(As, pad_bonds=pad_bonds)
             As = [np.ascontiguousarray(np.real(backend.to_host(A)))
@@ -275,8 +282,10 @@ def real_gauge(As, Cs=None, tol=REAL_TOL):
     real H in its sector is real, and a 7-site "python" solve at 20
     sweeps was real to 2.5e-7 with a residual of 1.1e-6. The real basis
     is the closest one to the weighted span, so it moves the left basis by
-    about as much. Raises above tol (1e-4), which no converged state
-    reaches."""
+    about as much. Raises above tol (1e-4), which no state converged at
+    its full bond dimension reaches. A truncated state of the complex
+    sector solve of "python" does reach it (real_export), so Export
+    calls with tol = inf and judges the result itself."""
     if all(not np.iscomplexobj(A) or not np.any(A.imag) for A in As):
         return [np.ascontiguousarray(np.real(A)) for A in As], 0.0
     out, res = [], 0.0
@@ -310,6 +319,84 @@ def real_gauge(As, Cs=None, tol=REAL_TOL):
                            "complex conjugation (residual %.2e): the state "
                            "is not real up to a phase" % res)
     return out, res
+
+
+def _mps_inner(bra, ket):
+    """<bra|ket> of two lists of site arrays (chi_left, d, chi_right), by
+    pair contractions."""
+    E = np.ones((1, 1))
+    for A, B in zip(bra, ket):
+        X = np.tensordot(E, np.conj(A), axes=(0, 0)) # ket bond, s, bra bond
+        E = np.tensordot(X, B, axes=([0, 1], [0, 1])) # bra bond, ket bond
+    return E[0, 0]
+
+
+def truncation_weight(fc, nbonds):
+    """The weight that the truncation of the ground-state solve of fc
+    explains: the largest discarded weight of its last sweep
+    (fc.gs_certificate, kept by groundstate.check_gs_convergence) times
+    the number of bonds, the bound that the sector projection of
+    "python" uses (Chain._settle_in_sector). 0.0 for a state with no
+    sweep record, such as one set by the caller."""
+    cert = getattr(fc, "gs_certificate", None)
+    t = cert.get("truncerr") if isinstance(cert, dict) else None
+    if t is None or not np.isfinite(t) or t <= 0.0:
+        return 0.0
+    return float(nbonds)*float(t)
+
+
+def real_export(As, Cs, allowed=0.0):
+    """The state of the left isometries As in a real gauge, for a
+    hand-over: (real As, residual, dropped), with real_gauge and its
+    residual, and dropped = 1 - |<real|state>|^2, the weight of the state
+    that the real gauge removed (0.0 for arrays that are real already).
+
+    Up to REAL_TOL the result is that of real_gauge, as before. Above it
+    the state is accepted when dropped <= allowed, the weight that the
+    truncation of its solve explains (truncation_weight), and its last
+    tensor is normalized; otherwise the RuntimeError of real_gauge.
+
+    Why a truncated state is not refused. The dense sector solve of
+    "python" is complex (a start with complex coefficients, complex
+    sweeps), and below the exact bond dimension its sweeps do not pin the
+    phases of the weakly weighted directions: the residual was 6.9e-4,
+    1.3e-4 and 3e-9 for three starts of a head at maxm 12 of 64, and
+    4.3e-6 and 1.7e-4 after 20 and 40 sweeps. v3 sweeps in reals and
+    never comes here. The part removed is the imaginary part of the state
+    at its best phase (2.75e-7 of the weight at the residual 6.9e-4, with
+    a truncation of 1.4e-3). For a real H and a real sector the real part
+    of a variational state is one too, with an energy above that of the
+    state by at most dropped/(1 - dropped) times its energy error (it was
+    2.4e-7 lower there), and its block charges stay integers (to 1e-14).
+    The start that came out real gave the same hand-over as the two that
+    did not (split of the triplet 1.29, 1.29, 1.32 and curve error 0.122
+    for all three on the plain basis).
+
+    The scale is the truncation of the solve, not a Schmidt value: the
+    largest residual sits on the last bond and the last tensor, where
+    the four Schmidt values are all 0.5, so a tolerance relative to the
+    smallest Schmidt value of a bond has no meaning there. A state that
+    is not real up to a phase for another reason (a complex mixture of a
+    degenerate level, dropped of order 0.1, or any state with no sweep
+    record) is refused as before."""
+    out, res = real_gauge(As, Cs, tol=np.inf)
+    if res == 0.0:
+        return out, 0.0, 0.0
+    nr = float(np.real(_mps_inner(out, out)))
+    n = float(np.real(_mps_inner(As, As)))
+    dropped = 1.0
+    if nr > 0.0 and n > 0.0:
+        dropped = max(0.0, 1.0 - abs(_mps_inner(out, As))**2/(nr*n))
+    if res > REAL_TOL:
+        if not dropped <= allowed:
+            raise RuntimeError(
+                "real_gauge: the left basis is not closed under complex "
+                "conjugation (residual %.2e) and the real gauge removes "
+                "%.2e of the weight of the state, more than the truncation "
+                "of its solve explains (%.2e): the state is not real up to "
+                "a phase" % (res, dropped, allowed))
+        out[-1] = out[-1]/np.sqrt(nr)
+    return out, res, dropped
 
 
 def block_hamiltonian(fc, p):

@@ -920,6 +920,18 @@ come in a complex gauge and
 `real_gauge` weights by the bond matrix (unweighted, Schmidt values of
 1e-6 failed it at 3.7e-4), with a tolerance of 1e-4 because a solved
 state is real only to the accuracy of the solve (2.5e-7 at 20 sweeps).
+That tolerance holds for a state at its full bond dimension only. Below
+it the complex sector sweeps of "python" do not pin the phases of the
+weak directions (residual 6.9e-4, 1.3e-4 and 3e-9 for three starts of a
+6-site head at maxm 12 of 64, no better after 40 sweeps), so since
+2026-12-11 `Export` goes through `real_export`: above 1e-4 the state is
+accepted when the weight the real gauge removes (2.75e-7 there, the
+imaginary part of the state) is within `truncation_weight`, the largest
+discarded weight of the last sweep times the number of bonds (1.4e-3),
+and refused otherwise, as is any state with no sweep record. Do NOT
+raise `REAL_TOL` instead, and do NOT scale it by a Schmidt value: the
+largest residual sits on the last bond, whose Schmidt values are all
+0.5 (`tests/test_nrgmps_real_export.py`).
 The hand-over basis needs about 150 states (m = 4, maxm >= 160): 64
 states were 3% low on 3 spins, and with keep 1600 on both sides head and
 tail agree with the exact route to 8e-4 (keep 800 against 1600 gave the

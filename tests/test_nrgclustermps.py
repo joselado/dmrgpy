@@ -256,9 +256,15 @@ def test_charge_scan_and_the_sum_rule_of_the_enriched_basis(version, seed):
     c62, _ = nrgclustermps.sector_state(fc, 6, 2)
     hand = nrgclustermps.tail_poles(c, 1, tips, keep=None, basis="joined",
                                     states=[c6, c62], su2=False)
-    assert hand.chi == closed.chi # LEAD: measure
-    assert weight(closed) == pytest.approx(weight(hand), abs=1e-8) # LEAD:
-    # measure. A larger span holds more of the sum rule:
+    assert hand.chi == closed.chi
+    # The two bases come from two solves, the member from S^+ on the
+    # state of (6, 0) and the other from the state of (6, 2), each a
+    # state to about the square root of its energy error (4e-13 at maxm
+    # 64, so about 1e-6), and the weight moves at first order in that.
+    # Measured: 0.316011 for both, 1.1e-8 apart at most (v3, seed 0),
+    # against 0.144781 without the closure.
+    assert weight(closed) == pytest.approx(weight(hand), abs=1e-5)
+    # a larger span holds more of the sum rule
     assert weight(union) < weight(closed) + 1e-8
     assert 32 < enr.chi < 256
     assert enr.sum_rule == pytest.approx(1.0, abs=1e-12)
@@ -436,23 +442,19 @@ def test_the_scan_states_join_the_basis_at_finite_temperature(version):
     c, e0, en = nrgclustermps.charge_scan(fc)
     tips = {"o1": 1}
     scan = [dict(Nf=6, Sz=0), dict(Nf=7, Sz=1)]
-    # (T, su2, the three chi, the states joined, the members joined).
-    # LEAD: measure the enriched basis at T = 0.03 with the closure. It
-    # holds the 240 states of the basis without it and the block has 256,
-    # so only that range is asserted; pin the number once it is measured.
+    # (T, su2, the three chi, the states joined, the members joined). The
+    # enriched basis at T = 0.03 keeps its 240 states with the closure
+    # (measured on both backends): it already holds the members.
     for T, su2, chis, states, members in (
             (0.0, False, (16, 32, 132), [], None),
             (0.0, "auto", (16, 32, 132), [], 0),
             (0.03, False, (48, 80, 240), scan, None),
-            (0.03, "auto", (48, 112, None), scan, 1)):
+            (0.03, "auto", (48, 112, 240), scan, 1)):
         for basis, chi in zip(("plain", "joined", "enriched"), chis):
             r = nrgclustermps.tail_poles(c, 1, tips, keep=None, T=T,
                                          basis=basis, su2=su2)
             assert r.states == states
-            if chi is None:
-                assert 240 <= r.chi <= 256
-            else:
-                assert r.chi == chi
+            assert r.chi == chi
             if su2 is False or basis == "plain":
                 assert r.su2 is None
             else:
