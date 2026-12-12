@@ -135,8 +135,8 @@ def test_exact_head_is_a_triplet_and_its_union_is_closed(version):
 @pytest.mark.parametrize("version", VERSIONS)
 def test_truncated_triplet_head_split_and_curve(version):
     """A head below its exact bond dimension (maxm 12, hand-over at k0 =
-    1). Without su2 the joined basis of |1, 0> (2Sz = 0, so the plain
-    basis) splits the triplet in the last shell of the tail; with su2
+    1). The plain basis of |1, 0> splits the triplet in the last shell
+    of the tail; with su2
     the split is far smaller, and the curve of the tip is closer to the
     exact route (keep None on both).
 
@@ -150,7 +150,7 @@ def test_truncated_triplet_head_split_and_curve(version):
       the discarded weight (3e-4), since for S above |M0| a singlet and
       a quintet move <S^2> in opposite directions ("python" seed 1 is
       below 2). Bound 1e-4, 4 times the largest.
-    - states without su2: 12 in every run. With su2: 45 to 47 on
+    - states of the plain basis: 12 in every run. With su2: 45 to 47 on
       "python", 33 to 39 on v3. Bounds: above 24, 9 below the smallest,
       and at most 60, the head and two members of at most twice its
       bond (the bond of S^+_tot is 2).
@@ -177,9 +177,15 @@ def test_truncated_triplet_head_split_and_curve(version):
         warnings.simplefilter("always")
         on = nrgclustermps.tail_poles(c, 1, TIPS, keep=None, basis="joined",
                                       su2=True)
-    off = nrgclustermps.tail_poles(c, 1, TIPS, keep=None, basis="joined",
+    off = nrgclustermps.tail_poles(c, 1, TIPS, keep=None, basis="plain",
                                    su2=False)
-    assert off.su2 is None
+    closed = nrgclustermps.tail_poles(c, 1, TIPS, keep=None,
+                                      basis="joined", su2=False)
+    assert off.su2 is None and closed.su2 is None
+    # closed under R only (14 and 22 states on 2026-12-13, since a 2Sz = 0
+    # head takes the joined basis): larger than the plain basis, smaller
+    # than the one with the member
+    assert MAXM_TRUNCATED <= closed.chi < on.chi
     assert on.su2["S"] == 1.0 and on.su2["members"] == 1
     # a member is built here, so it is warned as approximate exactly when
     # the mixing of the head is above SU2_TOL, which it is not

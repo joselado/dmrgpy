@@ -924,9 +924,15 @@ def head_tail_poles(fc, m=4, k0=None, n_tail=None, keep=800, T=0.0, U=0.0,
     when the MPO of H has dropped a Wilson bond inside the hand-over block
     (lost_wilson_bonds, README section 9). symmetric goes to handover_shell,
     a hand-over basis closed under the flip of all spins: "auto" (the
-    default) takes it for a head with a moment (2Sz != 0) at B = 0, the
-    case whose own left basis is not closed (README section 5), True asks
-    for it and raises at B != 0, False is the plain left basis. flip goes
+    default) takes it for every head at B = 0: a head with a moment
+    (2Sz != 0) has a left basis that is not closed (README section 5),
+    and so has a truncated head with 2Sz = 0, which is not an eigenstate
+    of R = exp(-i pi S^y_tot), so that two starts of one sector give R|GS>
+    and |GS>, whose plain bases hand over the up and the down spectrum
+    (audit_2026_12_13, measured 4.3e-2 of the peak apart on a cluster
+    head); on a head closed under R to JOIN_TOL the joined basis adds
+    nothing.
+    True asks for it and raises at B != 0, False is the plain left basis. flip goes
     to nrgspectral.spectral_poles (None: the average of partner spectra at
     B = 0, kept on with either basis).
     Returns a HeadTailSpectrum."""
@@ -965,11 +971,7 @@ def head_tail_poles(fc, m=4, k0=None, n_tail=None, keep=800, T=0.0, U=0.0,
     else:
         c, e0 = head_state(fc, Nf=Nf, Sz=Sz)
     if symmetric == "auto":
-        s2 = (getattr(c, "head_sector", None) or {}).get("Sz")
-        if s2 is None:
-            Sz_tot = sum(c.Sz[i] for i in range(c.ns))
-            s2 = int(round(2*float(np.real(c.vev(Sz_tot)))))
-        symmetric = getattr(c, "B_imp", 0.0) == 0.0 and s2 != 0
+        symmetric = getattr(c, "B_imp", 0.0) == 0.0
     sh, ex = handover_shell(c, k0, U=U, Lambda=Lambda, pad_bonds=pad_bonds,
                             symmetric=symmetric, q=q)
     omega_k0 = sh.omega

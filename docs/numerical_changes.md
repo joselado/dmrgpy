@@ -4006,3 +4006,62 @@ in `cluster_poles`, None from `head_tail_poles`), every sector solve keeps
 its sweep record (`head_sweeps`, `head_scan["solves"]`), and the result
 of `cluster_poles` carries `head_scan` without its chains. These move no
 number.
+
+## The 2026-12-13 hole hunt of the cluster NRG with an MPS head
+
+The record is `docs/audit_2026_12_13_hole_hunt.md`. What moves:
+
+The hand-over basis of a head with 2Sz = 0 is closed under the flip of
+all spins R = exp(-i pi S^y_tot), as it was already for 2Sz != 0
+(`basis="joined"` of the cluster route, `symmetric="auto"` of
+`nrgmps.head_tail_poles`). A truncated head with 2Sz = 0 is not an
+eigenstate of R, so two starts of one sector gave |GS> and R|GS> at one
+energy, and the plain basis of each handed over the up or the down
+spectrum. On the dimer of `tests/test_nrgclustermps_api.py` (T = 0, keep
+200 or 400), against the exact-shell route below w_join/2, in units of
+the peak:
+
+| maxm | plain basis (the two outcomes) | joined basis |
+|---|---|---|
+| 24 | 0.469 or 0.749 | 0.267 (chi 24 to 39) |
+| 32 | 0.259 or 0.329 | 0.156 (chi 32 to 44) |
+| 64 | 0.053 | 0.053 on v3, 0.041 to 0.054 on "python" (chi 64 to 81) |
+
+The tail weight rises by about 0.05 at maxm 32, and a curve of one start
+moves by up to 0.22 of the peak. On "python" the closed basis holds 39 to
+44 states at maxm 32 and 67 to 81 at maxm 64 (v3: 44 and 64), so its
+curve moves with the start by up to 8.9e-2 of the peak at maxm 32 (3.6e-2
+with the plain basis); on the trimer of `test_nrgclustermps_backends.py`
+(maxm 48) "python" holds 54 states against 46 on v3, and the two curves
+differ by 3.3e-2 of the peak (3.2e-3 before), "python" 0.40 and v3 0.42
+of the peak off the exact route. A head with members of SU(2) or with
+joined states at T > 0 already took the union with flip images and is
+unchanged.
+
+At T > 0 the state of the head's charge that joins the basis is the
+lowest of (Nf, 2S + 2), S measured on the head, not (Nf, 2Sz + 2). The
+two differ for a head of S >= 1 solved at 2Sz = Nf mod 2, where 2Sz + 2
+was the head's own member. On the triplet dimer of the SU(2) tests at
+T = 0.1 the curve did not move (0.0000 of the peak); a head with a
+higher multiplet of its charge close above it can move.
+
+The default order of the cluster on the head (`graph_order`) is read from
+the simplified operator, so a term of zero coefficient no longer sets it
+(on the test dimer written with a Jp and a JH term of zero coefficient,
+[3, 2, 0, 1] becomes [0, 2, 3, 1]). The H set on the chain is unchanged;
+the truncation and the start noise of the head move with the order.
+
+TASK on a "python" head runs on the real gauge of the state when it drops
+at most 1e-12 of the weight: the curve moved by 3.1e-7 of its peak on a
+trimer head (2.68 times faster). v3 heads are unchanged to the bit. The
+apply of TASK runs on matmul of laid-out operands: equal to rounding
+(1e-15), 1.15 to 1.23 times faster at chi 256.
+
+What raises or warns now and did not: a cluster with a Zeeman field (a
+term that breaks R, above 1e-6 of the largest coefficient); a bad b, es,
+join, window, task, states, keep, nkry or task_tol, and an unknown
+keyword, before the head chain is built instead of after the charge
+scan; a certificate that is inf or NaN (b=nan, a tip of zero peak) fails
+with a warning and converged False, where it passed; `didv_from_twists`
+refuses a T other than that of its results, a repeated z and results of
+another model, and warns on a comb that is not complete.

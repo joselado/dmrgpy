@@ -293,7 +293,11 @@ eight-lens hunt over the 28 commits since, one, the global subspace
 expansion, found during its fix pass, and one, a silent wrong block of a
 `"python"` sector solve, found by the measurement of the `qndmrg` gate
 the next morning; all fixed but one, which is the author's choice, and
-the last in part). One more record is not a hunt:
+the last in part). The night of 2026-12-12 added
+`docs/audit_2026_12_13_hole_hunt.md` (12 findings over the 37 commits of
+the cluster NRG with an MPS head, bugs and speed together, read-only
+hunters with every repro run by the lead; 11 fixed the same night, one
+speed item open). One more record is not a hunt:
 `docs/audit_2026_11_15_hole_hunt.md` holds four defects found by the
 2026-11-15 backend benchmark, one fixed at the size it was found at, two
 fixed on 2026-12-06 and one open (see "Left open" below). Four things to
@@ -601,6 +605,17 @@ Kondo, NRG and ESR-STM (`.claude/rules/kondo.md`):
   from H, `get_kondo_cloud` sums the spins of an impurity of several
   sites, and the `e_cut` check of the leading-log flow has a second-order
   term (`test_audit_2026_12_10_kondo.py`).
+- The hand-over basis at B = 0 is closed under the spin flip for every
+  2Sz, a truncated 2Sz = 0 head included, which is not an eigenstate of
+  R and otherwise handed over its up or its down spectrum by chance; do
+  NOT give it the plain basis back (`test_audit_2026_12_13_handover.py`).
+- The cluster route refuses its arguments and keywords before any solve,
+  refuses a cluster that breaks the spin flip (`FLIP_TOL` = 1e-6, not
+  REAL_TOL), and fails an inf or NaN certificate; `spin_states` steps
+  from the measured S (`test_audit_2026_12_13_cluster.py`).
+- TASK on a `"python"` head takes the real gauge only for a real H and a
+  drop of at most 1e-12, and its apply is matmul on laid-out operands
+  (`test_audit_2026_12_13_task.py`).
 
 **Out of scope by construction** for every hunt: the vendored ITensor and
 TDVP folders, the three legacy quirks `.claude/rules/cpp-backend.md` lists

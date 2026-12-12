@@ -701,7 +701,8 @@ What to keep in mind:
 - The head is a ground state, so the hand-over basis is a T = 0 choice.
   At T > 0 the ground states of the charges next to the head, Nf - 1 and
   Nf + 1, join the basis, and so does the lowest state of the head's own
-  charge at 2Sz + 2 (`spin_states`), with its members. The second one
+  charge at 2S + 2 (`spin_states`, S measured on the head), with its
+  members. The second one
   matters for a long cluster, whose end spins are weakly coupled: their
   triplet lies just above the singlet, and without it a dimer with
   J = 0.01 was 0.10 to 0.15 of the peak off the exact route at T of

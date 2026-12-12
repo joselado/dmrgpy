@@ -59,9 +59,16 @@ Three bases (basis=):
 
 - "plain": the graded left basis of the ground state, chi <= maxm.
 - "joined": that and the left basis of the flipped partner R|GS>,
-  R = exp(-i pi S^y_tot) (nrgmps._joined_basis), for a head with
-  2Sz != 0; a head with 2Sz = 0 gets the plain basis, as
-  nrgmps.handover_shell(symmetric="auto").
+  R = exp(-i pi S^y_tot) (nrgmps._joined_basis), for every 2Sz. A
+  truncated head with 2Sz = 0 is not an eigenstate of R, so two starts
+  of one sector can give |GS> and R|GS>, whose plain bases hand over the
+  up and the down spectrum: on the dimer of the tests at maxm 32 the
+  plain basis gave two curves 4.3e-2 of the peak apart, 0.26 and 0.33 of
+  the peak off the exact route, and the joined one 0.156 on v3 and 0.163
+  to 0.164 on "python" (audit_2026_12_13). It adds the flipped
+  directions that lie at least JOIN_TOL outside the span, so their number
+  can follow the truncation: at maxm 64 v3 joins none and "python" 3 to
+  17.
 - "enriched": the union of the left bases of the state and its partner
   with a^dag_{u s}|l> and a_{u s}|l> for every tip orbital u and both
   spins, orthonormalized through their Gram matrix and cut at tol^2 of
@@ -1555,7 +1562,7 @@ def handover_shell(c, k0, tips, basis=DEFAULT_BASIS, states=None,
                                           tol=tol)
     else:
         Nop, Szop = nrgmps.block_charges(c, p)
-        if basis == "joined" and c.head_sector["Sz"] != 0:
+        if basis == "joined":
             bj, labels = nrgmps._joined_basis(c, ex, p, Nop, Szop)
             bm = lambda op, symmetric=False: bj(op)
         else:

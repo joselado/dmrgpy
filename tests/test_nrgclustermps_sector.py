@@ -303,11 +303,16 @@ KW = dict(API, z=Z, nkry=20, maxm=32, keep=200)
 # "python" (median 2.6e-2) and 3.55e-2 on v3. On v3 the head energy was
 # the same to 1e-14 in every run, and the difference came from the first
 # run of the process alone, free, against all the others, free and fixed,
-# which agreed to 4e-11 (its tail had 2200 poles against 2199). So free
-# and fixed differ by no more than repeats of one call. The bounds are
-# about twice the largest measured value.
+# which agreed to 4e-11 (its tail had 2200 poles against 2199). That was
+# the plain basis of a 2Sz = 0 head handing over its up or its down
+# spectrum (audit_2026_12_13, finding 1). With the basis closed under the
+# flip, measured again on 2026-12-13 (6 runs on "python", 4 on v3, free
+# and fixed alternating): v3 1.2e-4 of the peak, energies to 1.3e-15;
+# "python" 8.9e-2 at w = -0.077, energies over 4.2e-6, with 39 to 44
+# states in the basis, since the flipped directions it joins follow the
+# truncation of "python". The bounds are about twice the largest value.
 TOL_ENERGY = 2e-5
-TOL_CURVE = 0.08
+TOL_CURVE = {3: 1e-3, "python": 0.18}
 _FREE = {}
 
 
@@ -361,7 +366,7 @@ def test_the_free_sector_given_is_the_free_head(version):
     assert abs(r1.head_energy - r0.head_energy) < TOL_ENERGY
     floor = nrgspectral.FLOOR*max(r0.tail.omega_n[-1], r1.tail.omega_n[-1])
     A0, A1 = curve(r0, floor), curve(r1, floor)
-    assert np.max(np.abs(A1 - A0)) < TOL_CURVE*np.max(A0)
+    assert np.max(np.abs(A1 - A0)) < TOL_CURVE[version]*np.max(A0)
 
 
 @pytest.mark.parametrize("version", VERSIONS)

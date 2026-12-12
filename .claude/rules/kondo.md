@@ -30,6 +30,10 @@ paths:
   - "tests/test_audit_2026_11_task.py"
   - "tests/test_audit_2026_11_twotime.py"
   - "tests/test_audit_2026_11_13_reread.py"
+  - "tests/test_audit_2026_12_13_cluster.py"
+  - "tests/test_audit_2026_12_13_handover.py"
+  - "tests/test_audit_2026_12_13_task.py"
+  - "src/dmrgpy/pyitensor/task.py"
 ---
 
 # STM/Kondo tunneling spectra (`kondospectrumtk/`)
@@ -898,7 +902,23 @@ cut nearly dependent directions was still 60% off without the average,
 probably because a split of the partner levels acts on the free moment as
 a field. Do
 NOT drop the average either (the exact route is the same with or without
-it, to 1e-4). `Export.overlap` contracts in pairs (chi^3 d); do NOT fold
+it, to 1e-4). Since 2026-12-13 `symmetric="auto"` and the cluster
+`basis="joined"` close the basis under R for EVERY 2Sz at B = 0, a head
+with 2Sz = 0 included: a truncated 2Sz = 0 head is not an eigenstate of R
+(1 - |<GS|R|GS>| = 7.8e-6 on the test dimer at maxm 32), two starts of one
+sector gave |GS> and R|GS> at one energy, and the plain basis of each
+handed over the up or the down spectrum: two curves 4.3e-2 of the peak
+apart, chosen by the v3 start seed (a session counter) or by start noise,
+0.26 and 0.33 of the peak off the exact route against 0.156 joined on
+v3 (0.163 to 0.164 on "python"). The number of flipped directions it
+joins follows the truncation on "python", whose cut does not respect
+degenerate multiplets (39 to 44 states at maxm 32, where v3 has 44; 54
+against 46 on the trimer of the backend test), so the curve of "python"
+moves with the start near the join. Do NOT pin the size of a joined
+basis on "python", and do NOT bound the agreement of two backends below
+their distance to the exact route. Do NOT give a 2Sz = 0 head the plain
+basis back
+(`tests/test_audit_2026_12_13_handover.py`, docs/audit_2026_12_13_hole_hunt.md). `Export.overlap` contracts in pairs (chi^3 d); do NOT fold
 it back into one three-operand `np.einsum`, which NumPy runs as a loop
 over all five indices (chi^4 d: 166 s of a 250 s call at 258 states, more
 than an hour at 408). On 9 spins (a Kondo resonance) the joined bases of
@@ -1050,7 +1070,9 @@ the flip by design. A result with a state of S >= 1 in its basis moved
 (48 to 80 states and 80 to 112 on the test dimer, whose Nf = 6 state is
 a triplet), see the ledger (`tests/test_nrgclustermps_su2.py`,
 `tests/test_nrgclustermps.py`). At T > 0 `states="auto"` also joins
-the lowest state of the head's charge at 2Sz + 2 (`spin_states`), since
+the lowest state of the head's charge at 2S + 2 (`spin_states`, S read
+from the head by `_head_multiplet`; at 2Sz + 2 an S >= 1 head solved at
+2Sz = Nf mod 2 got its own member, 2.9e-13 from it), since
 the scan holds (Nf, Nf mod 2) only and a low excited multiplet of the
 same charge (the triplet of two end spins) was missing: 0.10 to 0.15 of
 the peak off on a dimer with J = 0.01, 0.03 to 0.04 with it. Do NOT drop
@@ -1100,8 +1122,36 @@ recheck), never the per-sector protections: the starts, the retries of
 charge neighbours, which join the basis at T > 0 (`scan_states`). A
 2Sz above Nf mod 2 also scans (Nf, 2Sz - 2), which only the warning
 reads: a scanned sector below the head by more than twice the start
-spread warns. A negative 2Sz is refused, since `spin_states` steps 2Sz
-up (`test_nrgclustermps_sector.py`).
+spread warns. A negative 2Sz is refused, since `spin_states` steps up
+from the head (`test_nrgclustermps_sector.py`).
+
+**Refusals and certificates of the cluster route (2026-12-13).** Every
+argument of the tail (b, es, join, window, task, states, keep, nkry,
+task_tol) and every keyword is checked before the head chain is built
+(`_check_tail_args`, `_check_extra`, which reads the signatures of
+head_tail_poles, tail_poles and nrgspectral.spectral_poles: a stand-in
+for one of them in a test keeps the signature with functools.wraps).
+A certificate that is inf or NaN fails (one warning, converged False):
+the bound tests read `not x <= bound`; do NOT go back to `isfinite(x) and
+x > bound`, which passed b=nan and a tip of zero peak silently.
+`didv_from_twists` reads T from the results and refuses another T, a
+repeated z and results of another model. A cluster that breaks the spin
+flip R (a Zeeman field) is refused in `_check_cluster`: a symbolic proof
+first, then the exact rms of H - R H R^dag at `FLIP_TOL` = 1e-6 of the
+largest coefficient, since the v3 MPO builder rounds an exactly symmetric
+difference to 4.9e-9; do NOT tighten it to REAL_TOL
+(`tests/test_audit_2026_12_13_cluster.py`).
+
+**TASK in reals on a "python" head (2026-12-13).** `nrgmps._task_state`
+hands TASK the real gauge of the state of a real H when it drops at most
+`TASK_REAL_DROP` = 1e-12 of the weight (or real_export's own REAL_TOL
+branch), 2.68 times faster for a curve 3e-7 of the peak away. Do NOT use
+the truncation weight that Export accepts there: the e0 guard of TASK
+reads the energy at 1e-7 and the real part of a truncated head moves it by
+about the dropped weight times the bandwidth. `_apply_many_fused` runs on
+xp.matmul of operands laid out once per operator (no transpose copy in a
+tensordot, 1.15 to 1.23 times faster, equal to rounding); do NOT put the
+tensordot form back (`tests/test_audit_2026_12_13_task.py`).
 
 **TASK in two stages (2026-12-12).** `cluster_poles(task="defer")` and
 `head_tail_poles(task="defer")` stop before the TASK runs and return a

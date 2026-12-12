@@ -37,8 +37,17 @@ def test_v3_and_python_give_the_same_cluster_curve():
     energies agreed to 3.1e-9 and the curves to 6.8e-3 and 1.26e-2 of
     their peak. This smaller head (the author's pick of 2026-12-11, for
     the time of the suite) takes 1.7 minutes, with the head energies
-    within 1.2e-8 and the curves within 3.2e-3 and 2.4e-3 of their peak;
-    the curve bound is three times the larger."""
+    within 1.2e-8 and the curves within 3.2e-3 and 2.4e-3 of their peak,
+    with the plain basis of a 2Sz = 0 head on both. Since 2026-12-13 that
+    basis is closed under the flip of all spins (audit_2026_12_13): v3,
+    whose truncation keeps whole multiplets, joins nothing (46 states),
+    and "python" joins 6 directions (54 states), which moves its curve
+    toward the exact route (0.4035 against 0.4222 of the peak off over the
+    whole range, v3 0.4243). Over three seeds of "python" against three v3
+    calls the curves agreed to 3.3e-2 of their peak at most. Both are about
+    0.4 of the peak off the exact route at this maxm, so the bound, twice
+    the largest, is the spread of the starts and of the two truncations,
+    not the accuracy of either."""
     tips = {"o0": 0, "o2": 2}
     out = {}
     for version in (3, "python"):
@@ -66,4 +75,4 @@ def test_v3_and_python_give_the_same_cluster_curve():
           "chi %d %d" % (a.head_energy, b.head_energy, de, devs, a.chi,
                          b.chi))
     assert de < 1e-6*max(1.0, abs(a.head_energy))
-    assert max(devs.values()) < 0.01
+    assert max(devs.values()) < 0.07

@@ -1,0 +1,2085 @@
+# Audit, 2026-12-13: seven-lens hole hunt of the cluster NRG with an MPS head
+
+This hunt ran in the night of 2026-12-12 to 2026-12-13 on commit
+`11de86a7`, a clean tree, over the 37 commits `a826799c..11de86a7`, which
+are all on the cluster NRG with an MPS head (`nrgclustermps.py`,
+`nrgmps.py`, `pyitensor/task.py`, `pyitensor/backend.py`). Seven Opus
+hunters read the code and wrote repro scripts without running them, as
+the author asked on 2026-11-15; the lead ran every script, on a frozen
+copy of `11de86a7` with its compiled extensions once the fixes started,
+and every finding below was handed to a reviewer briefed to refute it.
+Five lenses hunted bugs and two hunted speed. One finding, the first,
+came from a measurement of the lead and was diagnosed by a Fable agent.
+Refuted candidates are listed at the end without their scripts.
+
+This file is the evidence, not a task list. Each finding keeps its repro
+and gains a **Status** line. The outputs below are the outputs that ran,
+with the warning lines and the shell job lines left out.
+
+## The seven lenses
+
+| Lens | Brief |
+|---|---|
+| `scan` | the head chain, its order, the charge scan, sector=, the states joined at T > 0 |
+| `su2` | the hand-over basis, the SU(2) closure, the union and its flip images, the real gauge |
+| `task` | the correctness of TASK on the head: block Krylov, the stop on the curve, the join |
+| `certificates` | the certificates of head_tail_poles, cluster_poles, cluster_didv, didv_from_twists |
+| `deferred` | TASK in two stages: the pending data, finish_task, its checks |
+| `perf-task` | the cost of TASK on "python" |
+| `perf-head` | the cost of the rest of a twist: sector solves, hand-over, tail |
+
+## Scope
+
+Out of scope by construction: the vendored ITensor and TDVP folders, the
+legacy quirks of `.claude/rules/cpp-backend.md`, the open
+`docs/known_issue_*.md` items, everything recorded in an earlier
+`docs/audit_*.md` record, and `julia_live`. Already known and not new:
+basis_change re-solves the half head from one cold start
+(`docs/new_methods/impurity_cluster_nrg/reproducible_head_design.md`),
+and the sector solves of a 34-site head vary by 5e-3 to 1.3e-2 from
+start to start. Every repro ran as
+
+```bash
+MKL_NUM_THREADS=1 OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 PYTHONPATH=<this worktree>/src python3 <script>
+```
+
+with at most two such processes at once and 4 GB each.
+
+## Findings
+
+### 1. A truncated cluster head with 2Sz = 0 hands over its up or its down spectrum, chosen by the start: two curves 4.3e-2 of the peak apart, and 0.26 or 0.33 of the peak off the exact route where the closed basis is 0.156
+
+`bug` &middot; severity **HIGH** &middot; CONFIRMED &middot; lead, diagnosed by a Fable agent
+
+**Status**: FIXED. `nrgclustermps.handover_shell` gives every head the
+joined basis with `basis="joined"`, and `nrgmps.head_tail_poles` takes
+`symmetric="auto"` as closed for every 2Sz at B = 0. NUMBERS CHANGE (see
+the table below and `docs/numerical_changes.md`). Pinned by
+`tests/test_audit_2026_12_13_handover.py`. The choice between keeping
+the closure, reverting it, a new cut and a new "python" truncation was
+handed to a Fable agent as the author's delegate, which kept the closure
+on both backends: it is closer to the exact route in every measured row,
+and it removes the outcome chosen by the start on v3 (4.4e-2 to 1.7e-4).
+It costs reproducibility on "python": the number of flipped directions
+it joins follows the truncation of "python", which does not respect
+degenerate multiplets, so its curve moves with the start by up to 8.9e-2
+of the peak at maxm 32 (3.6e-2 with the plain basis), and on the trimer
+of the backend test v3 and "python" now differ by 3.3e-2 (3.2e-3), with
+"python" the closer one to the exact route. The tests of both were
+measured again and re-bounded; see "Left open".
+
+**Where**: `nrgclustermps.py` `handover_shell` (the branch
+`basis == "joined" and c.head_sector["Sz"] != 0`), `nrgmps.py`
+`head_tail_poles` (`symmetric = ... and s2 != 0`).
+
+Three identical calls of `cluster_poles` in one process, on the dimer of
+`tests/test_nrgclustermps_api.py` at maxm 32 and keep 200, gave two
+results: call 0 had 2200 tail poles and a total weight of 0.90731, calls
+1 and 2 had 2199 poles and 0.90196, with the head energy equal to 1e-15.
+A second process gave the same three numbers, so on v3 the outcome
+followed the position of the call; on "python" it followed start noise.
+
+```python
+import sys, warnings
+sys.path.insert(0, "<repo>/tests")
+import numpy as np
+from dmrgpy import nrgclustermps, nrgspectral
+from test_nrgclustermps import hcluster
+from test_nrgclustermps_api import GAMMA, KW as API, MODEL, TIPS, V, Z, ES
+warnings.simplefilter("ignore")
+kw = dict(API, z=Z, nkry=20, maxm=32, keep=200)
+version = sys.argv[1]
+version = int(version) if version == "3" else version
+curves = []
+for k in range(3):
+    r = nrgclustermps.cluster_poles(hcluster(MODEL), V, GAMMA, TIPS, itensor_version=version, **kw)
+    key = sorted(r.by_operator)[0]
+    om, wt = r.by_operator[key]
+    om, wt = np.asarray(om), np.asarray(wt)
+    nt = len(np.asarray(r.tail.by_operator[key][0])) if hasattr(r, "tail") and hasattr(r.tail, "by_operator") else None
+    curves.append((om, wt))
+    print("call %d: head E %.15f, poles %d, tail poles %s, sum w %.12f, chi %s, states %s" % (
+        k, float(getattr(r, "head_energy", np.nan)), len(om), nt, wt.sum(), getattr(r, "chi", None),
+        getattr(r, "states", None)), flush=True)
+grid = np.linspace(-0.3, 0.3, 601)
+def cv(om, wt, b=0.02):
+    return (wt[None, :]/np.pi*b/((grid[:, None]-om[None, :])**2+b*b)).sum(1)
+c = [cv(*x) for x in curves]
+pk = np.max(np.abs(c[0]))
+print("diff 0-1 %.3g, 0-2 %.3g, 1-2 %.3g (of the peak, Lorentzian b 0.02)" % (
+    np.max(np.abs(c[0]-c[1]))/pk, np.max(np.abs(c[0]-c[2]))/pk, np.max(np.abs(c[1]-c[2]))/pk))
+```
+
+```
+call 0: head E -2.529639712341928, poles 2137, tail poles 2200, sum w 0.907312119025, chi 32, states []
+call 1: head E -2.529639712341928, poles 2137, tail poles 2199, sum w 0.901960760473, chi 32, states []
+call 2: head E -2.529639712341927, poles 2137, tail poles 2199, sum w 0.901960760470, chi 32, states []
+diff 0-1 0.0439, 0-2 0.0439, 1-2 2.01e-09 (of the peak, Lorentzian b 0.02)
+```
+
+```
+call 0: head E -2.529639712341928, poles 2137, tail poles 2200, sum w 0.907312119025, chi 32, states []
+call 1: head E -2.529639712341928, poles 2137, tail poles 2199, sum w 0.901960760473, chi 32, states []
+call 2: head E -2.529639712341927, poles 2137, tail poles 2199, sum w 0.901960760470, chi 32, states []
+diff 0-1 0.0439, 0-2 0.0439, 1-2 2.01e-09 (of the peak, Lorentzian b 0.02)
+```
+
+```
+call 0: head E -2.529635224925831, poles 2137, tail poles 2199, sum w 0.901853625624, chi 32, states []
+call 1: head E -2.529640216219354, poles 2137, tail poles 2200, sum w 0.907218844457, chi 32, states []
+call 2: head E -2.529638907002894, poles 2137, tail poles 2199, sum w 0.901849560625, chi 32, states []
+diff 0-1 0.0459, 0-2 0.000177, 1-2 0.0459 (of the peak, Lorentzian b 0.02)
+```
+
+The keep cut of the tail, the ground manifold of the last shell and the
+Schmidt values were the same in both outcomes. The mechanism: a truncated
+head with 2Sz = 0 is not an eigenstate of the flip of all spins
+R = exp(-i pi S^y_tot), so two starts of one sector reach |GS> and R|GS>
+at one energy. The plain left basis of each is not closed under R, and
+since the tail holds a^dag_{u up} only, the two hand over the up and the
+down spectrum. The v3 start seed is `1234 + 104729*count` of a session
+counter, which is why the outcome followed the call position. The basis
+for 2Sz != 0 was already closed under R (2026-11-14), and so was a head
+with members or joined states; a bare 2Sz = 0 head at T = 0 was left with
+the plain basis on purpose, on the reasoning that it is a singlet. The
+three measurements of the Fable agent decide it:
+
+```python
+"""m1: is the truncated 2Sz = 0 head an eigenstate of the spin flip
+R = exp(-i pi S^y_tot), and is the head of one call the R image of the head
+of another call?
+
+Usage: python fable_m1.py 3 [nshift]     (or "python" for the backend)
+nshift (default 0): cluster_poles calls with starts=1 made before the three
+measured calls. They only move the session counter of v3
+(next_sector_seed_base), so the class of each call position should change
+with nshift if the class follows the seed and not the position.
+
+Three calls with task=False, as sztrace.py. The heads are kept and read
+after the three calls, so the sequence of sessions is that of sztrace.py.
+
+PREDICTIONS
+A  (the truncated head breaks R; the two outcomes are psi and R psi):
+   - 1 - |<psi|R|psi>| and <S^z_j> are far above roundoff, <S^z_j> has
+     opposite signs in the two classes;
+   - the left basis at the hand-over bond (after site p = no + k0 = 3) is
+     not closed under R: singular values of <a|R|b> below 1;
+   - calls of different tail weight: 1 - |<psi_a|R|psi_b>| is orders below
+     1 - |<psi_a|psi_b>|; calls of equal weight: the reverse.
+B  (the head is R symmetric and the same in every call; a cut downstream
+   decides): all R defects at roundoff, <S^z_j> = 0, both overlaps 1.
+C  (two unrelated states of equal energy, a cut inside a multiplet at the
+   hand-over bond): neither overlap is 1; the label counts at the bond
+   differ between calls.
+
+The computed verdict is set for v3, whose solves agree to 1e-15 (ROUND).
+On "python" the solves differ by 5e-6 in energy, so read the numbers.
+"""
+import sys
+import warnings
+sys.path.insert(0, "<11de86a7>/tests")
+import numpy as np
+from dmrgpy import nrgclustermps as ncm, nrgmps
+from test_nrgclustermps import hcluster
+from test_nrgclustermps_api import GAMMA, KW as API, MODEL, TIPS, V, Z
+warnings.simplefilter("ignore")
+kw = dict(API, z=Z, nkry=20, maxm=32, keep=200, task=False)
+version = sys.argv[1] if len(sys.argv) > 1 else "3"
+version = 3 if version == "3" else version
+nshift = int(sys.argv[2]) if len(sys.argv) > 2 else 0
+NCALLS = 3
+ROUND = 1e-8 # an R defect below this is roundoff or the accuracy of the solve
+
+for _ in range(nshift): # moves the seed counter only
+    ncm.cluster_poles(hcluster(MODEL), V, GAMMA, TIPS, itensor_version=version,
+                      **dict(kw, starts=1))
+
+heads = []
+_h0 = ncm.head_tail_poles
+def grab(c, k0, tips, **k):
+    heads.append((c, k0))
+    return _h0(c, k0, tips, **k)
+ncm.head_tail_poles = grab
+
+weights = []
+for k in range(NCALLS):
+    r = ncm.cluster_poles(hcluster(MODEL), V, GAMMA, TIPS,
+                          itensor_version=version, **kw)
+    key = sorted(r.by_operator)[0]
+    weights.append(float(np.sum(r.by_operator[key][1])))
+ncm.head_tail_poles = _h0
+
+
+def norm_inner(a, b):
+    """<a|b> of two lists of site arrays, normalized."""
+    return nrgmps._mps_inner(a, b)/np.sqrt(
+        abs(nrgmps._mps_inner(a, a))*abs(nrgmps._mps_inner(b, b)))
+
+
+exs, exrs, broken = [], [], []
+for k, (c, k0) in enumerate(heads):
+    ex = nrgmps.Export(c)
+    exr = ex.flipped(nrgmps.spin_flip_matrix(c, ex))
+    exs.append(ex)
+    exrs.append(exr)
+    L = ex.L
+    p = len(c.impurity) + k0 # handover_shell: block = sites 0..p
+    nrm = float(np.real(ex.overlap(ex, L - 1)[0, 0]))
+    rexp = float(np.real(ex.overlap(exr, L - 1)[0, 0]))/nrm
+    sz = [float(np.real(ex.block_matrix(c.Sz[j], L - 1)[0, 0]))/nrm
+          for j in range(L)]
+    defect = []
+    for j in range(L - 1):
+        sv = np.linalg.svd(ex.overlap(exr, j), compute_uv=False)
+        defect.append(1.0 - float(sv.min()))
+    print("call %d: head E %.15f, sum w %.12f, chi at the hand-over bond "
+          "(after site %d) %d" % (k, c.head_energy, weights[k], p, ex.chi(p)))
+    sec = (c.head_sector["Nf"], c.head_sector["Sz"])
+    print("  solves of the sector %s in the scan, in order (maxm, energy); "
+          "the lowest is kept, the first one on a tie: %s"
+          % (sec, " ".join("(%d, %.15f)" % (x["maxm"], x["energy"])
+                           for x in c.head_scan["solves"][sec])))
+    print("  1 - |<psi|R|psi>| = %.3e" % (1.0 - abs(rexp)))
+    print("  <S^z_j>, j = 0..%d: %s" % (L - 1, " ".join("%+.3e" % x
+                                                        for x in sz)))
+    print("  R defect of the left basis after site j (1 - smallest singular "
+          "value of <a|R|b>): %s" % " ".join("%.2e" % x for x in defect))
+    # by label at the hand-over bond
+    Nop, Szop = nrgmps.block_charges(c, p)
+    VA, la = nrgmps.graded_basis(ex.block_matrix(Nop, p),
+                                 ex.block_matrix(Szop, p))
+    O = ex.overlap(exr, p)
+    unequal, worst = [], (0.0, None)
+    for (q, s) in sorted(set(la)):
+        ia = [i for i, x in enumerate(la) if x == (q, s)]
+        ib = [i for i, x in enumerate(la) if x == (q, -s)]
+        if len(ia) != len(ib):
+            unequal.append(((q, s), len(ia), len(ib)))
+            continue
+        sv = np.linalg.svd(VA[:, ia].T @ O @ VA[:, ib], compute_uv=False)
+        d = 1.0 - float(sv.min())
+        if d > worst[0]:
+            worst = (d, (q, s))
+    counts = {}
+    for lab in la:
+        counts[lab] = counts.get(lab, 0) + 1
+    print("  labels (Q, 2Sz): states at the hand-over bond: %s"
+          % sorted(counts.items()))
+    print("  labels whose partner (Q, -2Sz) has another number of states "
+          "(the flip average skips them): %s" % (unequal or "none"))
+    print("  largest R defect of a label with equal counts: %.2e at %s"
+          % worst, flush=True)
+    broken.append(max(defect) > ROUND or abs(1.0 - abs(rexp)) > ROUND)
+
+print()
+relation = {}
+for a in range(NCALLS):
+    for b in range(a + 1, NCALLS):
+        d_same = 1.0 - abs(norm_inner(exs[a].As, exs[b].As))
+        d_flip = 1.0 - abs(norm_inner(exs[a].As, exrs[b].As))
+        p = len(heads[a][0].impurity) + heads[a][1]
+        s_same = np.linalg.svd(exs[a].overlap(exs[b], p), compute_uv=False)
+        s_flip = np.linalg.svd(exs[a].overlap(exrs[b], p), compute_uv=False)
+        if max(d_same, d_flip) < ROUND:
+            rel = "same state, R symmetric"
+        elif d_flip < 1e-2*d_same:
+            rel = "R partner"
+        elif d_same < 1e-2*d_flip:
+            rel = "same state"
+        else:
+            rel = "neither"
+        relation[(a, b)] = rel
+        print("calls %d, %d: 1 - |<a|b>| = %.3e, 1 - |<a|R|b>| = %.3e; "
+              "hand-over spans: 1 - min sv direct %.2e, flipped %.2e; "
+              "sum w differ by %.3e -> %s"
+              % (a, b, d_same, d_flip, 1.0 - s_same.min(), 1.0 - s_flip.min(),
+                 abs(weights[a] - weights[b]), rel))
+
+gap = max(weights) - min(weights)
+two = gap > 1e-6
+consistent = all(
+    (rel == "R partner") == (abs(weights[a] - weights[b]) > 0.5*gap)
+    for (a, b), rel in relation.items()) if two else False
+if not any(broken):
+    verdict = ("B: every head is R symmetric to %.0e, so the head is not "
+               "the source; look downstream of the hand-over" % ROUND)
+elif two and consistent and all(rel != "neither" for rel in relation.values()):
+    verdict = ("A: the truncated head breaks the spin flip, and calls of "
+               "different weight hold psi and R psi")
+elif not two:
+    verdict = ("the heads break R but the three calls gave one outcome here; "
+               "run again with another nshift")
+else:
+    verdict = ("C or mixed: the heads break R but the pairs are not all "
+               "'same' or 'R partner' in step with the weights; read the "
+               "label counts above")
+print("VERDICT:", verdict)
+```
+
+```
+call 0: head E -2.529639712341928, sum w 0.356125870361, chi at the hand-over bond (after site 3) 32
+  solves of the sector (8, 0) in the scan, in order (maxm, energy); the lowest is kept, the first one on a tie: (32, -2.529639712341928) (32, -2.529639712341926)
+  1 - |<psi|R|psi>| = 7.824e-06
+  <S^z_j>, j = 0..7: -6.736e-05 +1.233e-05 -2.105e-05 +5.639e-06 -1.303e-05 +1.424e-05 +2.540e-06 +6.669e-05
+  R defect of the left basis after site j (1 - smallest singular value of <a|R|b>): 0.00e+00 2.22e-16 1.91e-06 1.00e+00 1.00e+00 7.58e-04 1.58e-05
+  labels (Q, 2Sz): states at the hand-over bond: [((2, -2), 1), ((2, 0), 3), ((2, 2), 1), ((3, -3), 1), ((3, -1), 3), ((3, 1), 3), ((4, -2), 3), ((4, 0), 7), ((4, 2), 3), ((5, -1), 3), ((5, 1), 3), ((6, 0), 1)]
+  labels whose partner (Q, -2Sz) has another number of states (the flip average skips them): [((3, -3), 1, 0)]
+  largest R defect of a label with equal counts: 8.82e-04 at (4, 2)
+call 1: head E -2.529639712341928, sum w 0.350529964906, chi at the hand-over bond (after site 3) 32
+  solves of the sector (8, 0) in the scan, in order (maxm, energy); the lowest is kept, the first one on a tie: (32, -2.529639712341928) (32, -2.529639620273546)
+  1 - |<psi|R|psi>| = 7.824e-06
+  <S^z_j>, j = 0..7: +6.736e-05 -1.233e-05 +2.105e-05 -5.639e-06 +1.303e-05 -1.424e-05 -2.540e-06 -6.669e-05
+  R defect of the left basis after site j (1 - smallest singular value of <a|R|b>): 1.11e-16 4.44e-16 1.91e-06 1.00e+00 1.00e+00 7.58e-04 1.58e-05
+  labels (Q, 2Sz): states at the hand-over bond: [((2, -2), 1), ((2, 0), 3), ((2, 2), 1), ((3, -1), 3), ((3, 1), 3), ((3, 3), 1), ((4, -2), 3), ((4, 0), 7), ((4, 2), 3), ((5, -1), 3), ((5, 1), 3), ((6, 0), 1)]
+  labels whose partner (Q, -2Sz) has another number of states (the flip average skips them): [((3, 3), 1, 0)]
+  largest R defect of a label with equal counts: 8.82e-04 at (4, 2)
+call 2: head E -2.529639712341927, sum w 0.350529964910, chi at the hand-over bond (after site 3) 32
+  solves of the sector (8, 0) in the scan, in order (maxm, energy); the lowest is kept, the first one on a tie: (32, -2.529639712341927) (32, -2.529639712341927)
+  1 - |<psi|R|psi>| = 7.824e-06
+  <S^z_j>, j = 0..7: +6.736e-05 -1.233e-05 +2.105e-05 -5.639e-06 +1.303e-05 -1.424e-05 -2.540e-06 -6.669e-05
+  R defect of the left basis after site j (1 - smallest singular value of <a|R|b>): 1.11e-16 3.33e-16 1.91e-06 1.00e+00 1.00e+00 7.58e-04 1.58e-05
+  labels (Q, 2Sz): states at the hand-over bond: [((2, -2), 1), ((2, 0), 3), ((2, 2), 1), ((3, -1), 3), ((3, 1), 3), ((3, 3), 1), ((4, -2), 3), ((4, 0), 7), ((4, 2), 3), ((5, -1), 3), ((5, 1), 3), ((6, 0), 1)]
+  labels whose partner (Q, -2Sz) has another number of states (the flip average skips them): [((3, 3), 1, 0)]
+  largest R defect of a label with equal counts: 8.82e-04 at (4, 2)
+
+calls 0, 1: 1 - |<a|b>| = 7.824e-06, 1 - |<a|R|b>| = 0.000e+00; hand-over spans: 1 - min sv direct 1.00e+00, flipped 7.77e-16; sum w differ by 5.596e-03 -> R partner
+calls 0, 2: 1 - |<a|b>| = 7.824e-06, 1 - |<a|R|b>| = 1.110e-16; hand-over spans: 1 - min sv direct 1.00e+00, flipped 7.77e-16; sum w differ by 5.596e-03 -> R partner
+calls 1, 2: 1 - |<a|b>| = -2.220e-16, 1 - |<a|R|b>| = 7.824e-06; hand-over spans: 1 - min sv direct 1.22e-15, flipped 1.00e+00; sum w differ by 4.213e-12 -> same state
+VERDICT: A: the truncated head breaks the spin flip, and calls of different weight hold psi and R psi
+```
+
+```python
+"""m2: the swap. The tail computes a^dag_{u up} only. On the hand-over
+basis R B the up spectrum is the down spectrum of B (H commutes with R,
+R c_up R^dag = c_dn), so the tail from export=ex.flipped(u) is the down
+spectrum of the same head.
+
+Usage: python fable_m2.py 3      (or "python")
+
+Three calls with task=False, heads kept and read after the calls. For each
+head: the tail weight and curve on B (the route) and on R B.
+
+PREDICTIONS
+A  (the head breaks R; outcomes are psi and R psi): inside every call the
+   weight on B and on R B differ by the gap between the two outcomes
+   (0.3561 against 0.3505 through the join, about 1.6%), and between two
+   calls of different outcome they swap: w_B(a) = w_RB(b) and
+   w_RB(a) = w_B(b) to the accuracy of the solves (1e-8 or better on v3).
+B  (the basis is closed under R): w_B = w_RB to roundoff in every call,
+   while w_B still differs between calls.
+C  (unrelated states): the two weights of a call differ or not, but they
+   do not swap between calls.
+
+"route sum w" is the result of cluster_poles(task=False), the tail poles
+below w_join (the step of _join_poles), the number of sztrace.py (0.3561
+or 0.3505). "tail" is the raw tail of tail_poles, every pole, so its sum is
+larger; the two are not meant to agree.
+"""
+import sys
+import warnings
+sys.path.insert(0, "<11de86a7>/tests")
+import numpy as np
+from dmrgpy import nrgclustermps as ncm, nrgmps
+from test_nrgclustermps import hcluster
+from test_nrgclustermps_api import GAMMA, KW as API, MODEL, TIPS, V, Z
+warnings.simplefilter("ignore")
+kw = dict(API, z=Z, nkry=20, maxm=32, keep=200, task=False)
+version = sys.argv[1] if len(sys.argv) > 1 else "3"
+version = 3 if version == "3" else version
+NCALLS = 3
+
+heads = []
+_h0 = ncm.head_tail_poles
+def grab(c, k0, tips, **k):
+    heads.append((c, k0, dict(tips), k["wilson"], k["keep"]))
+    return _h0(c, k0, tips, **k)
+ncm.head_tail_poles = grab
+route = []
+for k in range(NCALLS):
+    r = ncm.cluster_poles(hcluster(MODEL), V, GAMMA, TIPS,
+                          itensor_version=version, **kw)
+    key = sorted(r.by_operator)[0]
+    route.append(float(np.sum(r.by_operator[key][1])))
+ncm.head_tail_poles = _h0
+
+grid = np.linspace(-0.3, 0.3, 601)
+def curve(om, wt, b=0.02):
+    om, wt = np.asarray(om), np.asarray(wt)
+    return (wt[None, :]/np.pi*b/((grid[:, None] - om[None, :])**2 + b*b)).sum(1)
+
+wB, wR, cB, cR = [], [], [], []
+for k, (c, k0, tips, wil, keep) in enumerate(heads):
+    ex = nrgmps.Export(c)
+    exr = ex.flipped(nrgmps.spin_flip_matrix(c, ex))
+    out = []
+    for e in (ex, exr):
+        t = ncm.tail_poles(c, k0, tips, wilson=wil, keep=keep, T=0.0,
+                           export=e)
+        om, wt = t.by_operator[key]
+        out.append((float(np.sum(wt)), curve(om, wt), len(np.asarray(om))))
+    wB.append(out[0][0]); cB.append(out[0][1])
+    wR.append(out[1][0]); cR.append(out[1][1])
+    print("call %d: head E %.15f, route sum w (below w_join) %.12f | raw "
+          "tail on B: %d poles, sum w %.12f | raw tail on R B: %d poles, "
+          "sum w %.12f | B - R B %+.3e"
+          % (k, c.head_energy, route[k], out[0][2], out[0][0], out[1][2],
+             out[1][0], out[0][0] - out[1][0]), flush=True)
+
+peak = max(np.max(np.abs(x)) for x in cB)
+gap = max(wB) - min(wB)
+inside = max(abs(a - b) for a, b in zip(wB, wR))
+print()
+swaps = []
+for a in range(NCALLS):
+    for b in range(a + 1, NCALLS):
+        direct = abs(wB[a] - wB[b])
+        swap = max(abs(wB[a] - wR[b]), abs(wR[a] - wB[b]))
+        cdir = np.max(np.abs(cB[a] - cB[b]))/peak
+        cswp = max(np.max(np.abs(cB[a] - cR[b])),
+                   np.max(np.abs(cR[a] - cB[b])))/peak
+        print("calls %d, %d: |w_B(a) - w_B(b)| = %.3e, swap error "
+              "max(|w_B(a) - w_RB(b)|, |w_RB(a) - w_B(b)|) = %.3e; curves: "
+              "direct %.3e, swapped %.3e of the peak"
+              % (a, b, direct, swap, cdir, cswp))
+        if direct > 0.5*gap and gap > 1e-6:
+            swaps.append(swap/gap)
+if inside < 1e-2*max(gap, 1e-7):
+    verdict = ("B: up and down weights agree inside every call (%.1e), the "
+               "hand-over basis is closed under R; the head is not the "
+               "source" % inside)
+elif gap <= 1e-6:
+    verdict = ("the basis is not closed under R (B - R B = %.3e) but the "
+               "three calls gave one outcome; repeat" % inside)
+elif swaps and max(swaps) < 1e-2:
+    verdict = ("A: the two outcomes are the up and the down spectrum of one "
+               "R-broken head (swap error %.1e of the gap %.3e)"
+               % (max(swaps), gap))
+else:
+    verdict = ("C: the weights differ inside a call (%.3e) but do not swap "
+               "between calls (swap error %s of the gap)"
+               % (inside, ["%.2e" % x for x in swaps]))
+print("VERDICT:", verdict)
+```
+
+```
+call 0: head E -2.529639712341928, route sum w (below w_join) 0.356125870361 | raw tail on B: 2200 poles, sum w 0.725752736936 | raw tail on R B: 2199 poles, sum w 0.723523606364 | B - R B +2.229e-03
+call 1: head E -2.529639712341928, route sum w (below w_join) 0.350529964906 | raw tail on B: 2199 poles, sum w 0.723523606338 | raw tail on R B: 2200 poles, sum w 0.725752736910 | B - R B -2.229e-03
+call 2: head E -2.529639712341927, route sum w (below w_join) 0.350529964910 | raw tail on B: 2199 poles, sum w 0.723523606286 | raw tail on R B: 2200 poles, sum w 0.725752736858 | B - R B -2.229e-03
+
+calls 0, 1: |w_B(a) - w_B(b)| = 2.229e-03, swap error max(|w_B(a) - w_RB(b)|, |w_RB(a) - w_B(b)|) = 2.616e-11; curves: direct 4.348e-02, swapped 4.181e-11 of the peak
+calls 0, 2: |w_B(a) - w_B(b)| = 2.229e-03, swap error max(|w_B(a) - w_RB(b)|, |w_RB(a) - w_B(b)|) = 7.813e-11; curves: direct 4.348e-02, swapped 1.251e-10 of the peak
+calls 1, 2: |w_B(a) - w_B(b)| = 5.181e-11, swap error max(|w_B(a) - w_RB(b)|, |w_RB(a) - w_B(b)|) = 2.229e-03; curves: direct 8.325e-11, swapped 4.348e-02 of the peak
+VERDICT: A: the two outcomes are the up and the down spectrum of one R-broken head (swap error 3.5e-08 of the gap 2.229e-03)
+```
+
+```python
+"""m3: the candidate fix. handover_shell gives a head with 2Sz = 0 the
+plain basis also with basis="joined" (nrgclustermps.py, the branch
+`basis == "joined" and c.head_sector["Sz"] != 0`). Here the same heads are
+handed over with nrgmps._joined_basis, whose 2Sz = 0 branch exists and is
+closed under R exactly.
+
+Usage: python fable_m3.py 3      (or "python")
+
+The repository is not edited: handover_shell reads head_sector["Sz"] only
+in that branch when su2=False (a singlet head has no member, so su2="auto"
+gives the same basis), so the entry is set to 2 for the one call and put
+back. Nothing else on the path of tail_poles reads it at T = 0, except the
+copy in r.sector.
+
+PREDICTIONS
+A  (the head breaks R; outcomes are psi and R psi): the joined basis is
+   larger than the plain one (chi above 32), and since
+   span(B, R B) = span(R B, R R B), the three calls agree on it: the
+   spread of the joined curves is orders below the spread of the plain
+   ones (down to the accuracy of the solves).
+B  (the plain basis is closed under R): chi joined = chi plain = 32, the
+   joined result is the plain one, and the spread between calls stays.
+C  (unrelated states): chi grows, the spread shrinks at most partly.
+"""
+import sys
+import warnings
+sys.path.insert(0, "<11de86a7>/tests")
+import numpy as np
+from dmrgpy import nrgclustermps as ncm, nrgmps
+from test_nrgclustermps import hcluster
+from test_nrgclustermps_api import GAMMA, KW as API, MODEL, TIPS, V, Z
+warnings.simplefilter("ignore")
+kw = dict(API, z=Z, nkry=20, maxm=32, keep=200, task=False)
+version = sys.argv[1] if len(sys.argv) > 1 else "3"
+version = 3 if version == "3" else version
+NCALLS = 3
+
+heads = []
+_h0 = ncm.head_tail_poles
+def grab(c, k0, tips, **k):
+    heads.append((c, k0, dict(tips), k["wilson"], k["keep"]))
+    return _h0(c, k0, tips, **k)
+ncm.head_tail_poles = grab
+for k in range(NCALLS):
+    r = ncm.cluster_poles(hcluster(MODEL), V, GAMMA, TIPS,
+                          itensor_version=version, **kw)
+    key = sorted(r.by_operator)[0]
+ncm.head_tail_poles = _h0
+
+grid = np.linspace(-0.3, 0.3, 601)
+def curve(om, wt, b=0.02):
+    om, wt = np.asarray(om), np.asarray(wt)
+    return (wt[None, :]/np.pi*b/((grid[:, None] - om[None, :])**2 + b*b)).sum(1)
+
+
+def joined_tail(c, k0, tips, wil, keep):
+    """tail_poles on _joined_basis for a head of 2Sz = 0 (docstring)."""
+    true = c.head_sector
+    if true["Sz"] != 0:
+        raise SystemExit("the head is not at 2Sz = 0: %r" % (true,))
+    c.head_sector = dict(true, Sz=2)
+    try:
+        return ncm.tail_poles(c, k0, tips, wilson=wil, keep=keep, T=0.0,
+                              su2=False)
+    finally:
+        c.head_sector = true
+
+
+plain, joined = [], []
+for k, (c, k0, tips, wil, keep) in enumerate(heads):
+    tp = ncm.tail_poles(c, k0, tips, wilson=wil, keep=keep, T=0.0)
+    tj = joined_tail(c, k0, tips, wil, keep)
+    row = []
+    for t in (tp, tj):
+        om, wt = t.by_operator[key]
+        row.append((t.chi, len(np.asarray(om)), float(np.sum(wt)),
+                    curve(om, wt)))
+    plain.append(row[0])
+    joined.append(row[1])
+    print("call %d: head E %.15f | plain: chi %d, %d poles, sum w %.12f | "
+          "joined at 2Sz = 0: chi %d, %d poles, sum w %.12f"
+          % (k, c.head_energy, row[0][0], row[0][1], row[0][2], row[1][0],
+             row[1][1], row[1][2]), flush=True)
+
+peak = max(np.max(np.abs(x[3])) for x in plain)
+def spread(rows):
+    return max(np.max(np.abs(rows[a][3] - rows[b][3]))/peak
+               for a in range(NCALLS) for b in range(a + 1, NCALLS))
+sp, sj = spread(plain), spread(joined)
+wp = max(x[2] for x in plain) - min(x[2] for x in plain)
+wj = max(x[2] for x in joined) - min(x[2] for x in joined)
+grew = max(x[0] for x in joined) > max(x[0] for x in plain)
+print()
+print("spread of the three calls, plain : curve %.3e of the peak, sum w %.3e"
+      % (sp, wp))
+print("spread of the three calls, joined: curve %.3e of the peak, sum w %.3e"
+      % (sj, wj))
+print("largest change plain -> joined of one call: %.3e of the peak"
+      % max(np.max(np.abs(a[3] - b[3]))/peak for a, b in zip(plain, joined)))
+if not grew:
+    verdict = ("B: the joined basis is the plain one (chi %d), the plain "
+               "basis is closed under R and the fix changes nothing"
+               % plain[0][0])
+elif sp < 1e-4:
+    verdict = ("the three calls gave one outcome on the plain basis; chi "
+               "grew, so the head breaks R, but the spread is not tested; "
+               "repeat")
+elif sj < 1e-2*sp:
+    verdict = ("A, and the fix works: closing the hand-over basis of a "
+               "2Sz = 0 head under R removes the two outcomes (%.1e -> %.1e "
+               "of the peak)" % (sp, sj))
+else:
+    verdict = ("C: the basis grows but the calls still differ (%.1e -> %.1e "
+               "of the peak); R breaking is not the whole mechanism"
+               % (sp, sj))
+print("VERDICT:", verdict)
+```
+
+```
+call 0: head E -2.529639712341928 | plain: chi 32, 2200 poles, sum w 0.725752736936 | joined at 2Sz = 0: chi 44, 2213 poles, sum w 0.773554257716
+call 1: head E -2.529639712341928 | plain: chi 32, 2199 poles, sum w 0.723523606338 | joined at 2Sz = 0: chi 44, 2212 poles, sum w 0.773551874942
+call 2: head E -2.529639712341927 | plain: chi 32, 2199 poles, sum w 0.723523606286 | joined at 2Sz = 0: chi 44, 2212 poles, sum w 0.773551875326
+
+spread of the three calls, plain : curve 4.348e-02 of the peak, sum w 2.229e-03
+spread of the three calls, joined: curve 1.900e-04 of the peak, sum w 2.383e-06
+largest change plain -> joined of one call: 2.210e-01 of the peak
+VERDICT: A, and the fix works: closing the hand-over basis of a 2Sz = 0 head under R removes the two outcomes (4.3e-02 -> 1.9e-04 of the peak)
+```
+
+**Expected**: one result per input, and the closed basis is the more
+accurate one. Against the exact-shell route below w_join/2:
+
+```python
+"""Plain against R-closed (joined at 2Sz=0) hand-over basis of a 2Sz=0 head, against the
+exact-shell route, below w_join/2 (the metric of test_cluster_poles_against_the_exact_shell)."""
+import sys, warnings
+sys.path.insert(0, "<11de86a7>/tests")
+import numpy as np
+from dmrgpy import nrgclustermps as ncm, nrgspectral
+from test_nrgclustermps import hcluster
+import test_nrgclustermps_api as api
+warnings.simplefilter("ignore")
+version = sys.argv[1]; version = 3 if version == "3" else version
+rr = api.exact_route()
+heads = []
+_h0 = ncm.head_tail_poles
+def grab(c, k0, tips, **k):
+    heads.append((c, k0, dict(tips), k["wilson"], k["keep"]))
+    return _h0(c, k0, tips, **k)
+ncm.head_tail_poles = grab
+for maxm in (24, 32, 64):
+    for rep in range(3):
+        kw = dict(api.KW, z=api.Z, nkry=20, maxm=maxm, task=False)
+        heads.clear()
+        r = ncm.cluster_poles(hcluster(api.MODEL), api.V, api.GAMMA, api.TIPS, itensor_version=version, **kw)
+        c, k0, tips, wil, keep = heads[0]
+        if c.head_sector["Sz"] != 0:
+            print("maxm", maxm, "head", c.head_sector, "not 2Sz=0, skip"); continue
+        out = {}
+        for name in ("plain", "joined"):
+            true = c.head_sector
+            if name == "joined":
+                c.head_sector = dict(true, Sz=2)
+            try:
+                t = ncm.tail_poles(c, k0, tips, wilson=wil, keep=keep, T=0.0, su2=False)
+            finally:
+                c.head_sector = true
+            floor = nrgspectral.FLOOR*max(t.omega_n[-1], rr.omega_n[-1])
+            A = nrgspectral.curve(api.ES, *rr.by_operator["o0_up"], T=0.0, omega_N=rr.omega_n[-1], b=0.6, floor=floor)
+            A1 = nrgspectral.curve(api.ES, *t.by_operator["o0_up"], T=0.0, omega_N=t.omega_n[-1], b=0.6, floor=floor)
+            wj = r.w_join
+            sel = (np.abs(api.ES) < wj/2) & (np.abs(api.ES) > floor)
+            out[name] = (np.max(np.abs(A1 - A)[sel])/np.max(A), t.chi, float(np.sum(t.by_operator["o0_up"][1])))
+        print("maxm %d rep %d: plain err %.4f (chi %d, w %.5f) | joined err %.4f (chi %d, w %.5f)" % (
+            maxm, rep, out["plain"][0], out["plain"][1], out["plain"][2], out["joined"][0], out["joined"][1], out["joined"][2]), flush=True)
+```
+
+```
+maxm 24 rep 0: plain err 0.4686 (chi 24, w 0.67768) | joined err 0.2672 (chi 39, w 0.72013)
+maxm 24 rep 1: plain err 0.7486 (chi 24, w 0.62705) | joined err 0.2672 (chi 39, w 0.72009)
+maxm 24 rep 2: plain err 0.7486 (chi 24, w 0.62705) | joined err 0.2672 (chi 39, w 0.72009)
+maxm 32 rep 0: plain err 0.3290 (chi 32, w 0.72405) | joined err 0.1558 (chi 44, w 0.77381)
+maxm 32 rep 1: plain err 0.3290 (chi 32, w 0.72405) | joined err 0.1558 (chi 44, w 0.77381)
+maxm 32 rep 2: plain err 0.2587 (chi 32, w 0.72622) | joined err 0.1559 (chi 44, w 0.77381)
+maxm 64 rep 0: plain err 0.0528 (chi 64, w 0.84911) | joined err 0.0528 (chi 64, w 0.84911)
+maxm 64 rep 1: plain err 0.0528 (chi 64, w 0.84911) | joined err 0.0528 (chi 64, w 0.84911)
+maxm 64 rep 2: plain err 0.0528 (chi 64, w 0.84911) | joined err 0.0528 (chi 64, w 0.84911)
+```
+
+```
+maxm 24 rep 0: plain err 0.4635 (chi 24, w 0.67894) | joined err 0.2641 (chi 39, w 0.72102)
+maxm 24 rep 1: plain err 0.7516 (chi 24, w 0.62697) | joined err 0.2641 (chi 39, w 0.72099)
+maxm 24 rep 2: plain err 0.4635 (chi 24, w 0.67894) | joined err 0.2641 (chi 39, w 0.72102)
+maxm 32 rep 0: plain err 0.3289 (chi 32, w 0.72420) | joined err 0.1625 (chi 44, w 0.77251)
+maxm 32 rep 1: plain err 0.3289 (chi 32, w 0.72415) | joined err 0.1636 (chi 43, w 0.77217)
+maxm 32 rep 2: plain err 0.2589 (chi 32, w 0.72631) | joined err 0.1639 (chi 44, w 0.77248)
+maxm 64 rep 0: plain err 0.0524 (chi 64, w 0.84913) | joined err 0.0421 (chi 70, w 0.85449)
+maxm 64 rep 1: plain err 0.0540 (chi 64, w 0.84934) | joined err 0.0541 (chi 67, w 0.85572)
+maxm 64 rep 2: plain err 0.0529 (chi 64, w 0.84913) | joined err 0.0411 (chi 81, w 0.87058)
+```
+
+**Reviewer**: the Fable diagnosis came with three measurements and their
+predictions per hypothesis, and all three came out as the hypothesis of
+the broken flip predicted (m1: call 0 holds R|GS> of calls 1 and 2
+exactly; m2: the tail of R B in one call equals the tail of B in the
+other to 4e-11 of the peak; m3: the joined basis removes the spread). The
+lead's own first reading of the labels was at the bond after site 2, one
+bond before the hand-over, which the Fable agent corrected.
+
+**Note**: at T > 0 the states joined by `states="auto"` send the
+hand-over through the union with flip images, which was already closed
+under R, so the production twists at T = 4.5 K were not affected. What
+moves is every T = 0 result of a 2Sz = 0 head with no SU(2) member, on the
+cluster route and on the spin-head route of `nrgmps.head_tail_poles`.
+
+### 2. A Zeeman field on the cluster passes silently, and the route returns the higher member of the head with a flip-averaged tail: the field 0.02 puts the solved 2Sz = +1 head 3.7e-2 above 2Sz = -1
+
+`bug` &middot; severity **MEDIUM** &middot; CONFIRMED &middot; lens `scan`
+
+**Status**: FIXED. `_check_cluster` refuses a cluster that breaks R,
+before any solve: a symbolic proof first, then the exact root mean square
+of H - R H R^dag at `FLIP_TOL` = 1e-6 of the largest coefficient (the v3
+MPO builder rounds an exactly symmetric difference to 4.9e-9). Pinned by
+`tests/test_audit_2026_12_13_cluster.py`.
+
+**Where**: `nrgclustermps.py` `_check_cluster`, which checked only that H
+is real and on the cluster sites; the route assumes B = 0 in the scan
+keys (Nf, Nf mod 2), in `B=0.0` of the shell, in the flip average of the
+tail and in the single tip spin with `spin_factor=2`.
+
+```bash
+MKL_NUM_THREADS=1 OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 PYTHONPATH=<11de86a7>/src python3 cand6.py
+```
+
+```python
+"""cand6: nothing refuses a cluster Hamiltonian with a Zeeman term. The route
+assumes B = 0 throughout (the scan holds 2Sz = Nf mod 2 >= 0 only,
+_check_sector refuses a negative 2Sz "with no field", spin_states steps 2Sz
+up, the head chain sets B_imp = 0, and the start shell records B = 0, so the
+tail averages (Q, 2Sz) with (Q, -2Sz)), while _check_cluster checks only that
+H is real and on the cluster sites. A real field h (n_up - n_dn) on an
+orbital passes, and the head is solved at 2Sz = +1 although the state at
+2Sz = -1 is lower by about the Zeeman energy. Two sector solves of a 5-site
+head on "python"."""
+import sys
+import warnings
+import numpy as np
+
+sys.path.insert(0, "<repo>/tests")
+from dmrgpy import nrgclustermps  # noqa: E402
+from test_impurity_cluster_nrg import CLUSTERS  # noqa: E402
+from test_nrgclustermps import TD, hcluster, wilson  # noqa: E402
+
+warnings.simplefilter("ignore")
+H = 0.02 # the Zeeman energy per unit of 2Sz on both orbitals
+base = hcluster(CLUSTERS["dimer"])
+
+
+def with_field(fc, pos):
+    out = base(fc, pos)
+    for i in range(2):
+        out = out + H*(fc.Nup[pos[i]] - fc.Ndn[pos[i]])
+    return out
+
+
+eps, t = wilson(3)
+try:
+    fc = nrgclustermps.cluster_head_chain(with_field, [1.0, 0.0], TD, eps, t,
+                                          itensor_version="python", maxm=64)
+    refused = None
+except Exception as err:
+    refused = "%s: %s" % (type(err).__name__, err)
+print("cluster_head_chain refused the field:", refused)
+if refused is None:
+    print("B_imp of the head chain:", fc.B_imp)
+    np.random.seed(0)
+    _, ep = nrgclustermps.sector_state(fc, 5, 1)
+    np.random.seed(0)
+    _, em = nrgclustermps.sector_state(fc, 5, -1)
+    print("E(Nf=5, 2Sz=+1) = %.10f, E(Nf=5, 2Sz=-1) = %.10f, difference %.3e"
+          % (ep, em, ep - em))
+    try:
+        nrgclustermps._check_sector((5, -1), 5)
+        neg = "accepted"
+    except ValueError as err:
+        neg = "refused (%s)" % str(err)[:60]
+    print("sector=(5, -1):", neg)
+    hole = ep - em > 1e-6
+else:
+    hole = False
+print("VERDICT: %s" % ("HOLE: a field passes and the scan solves only the "
+                       "higher 2Sz = +1 member" if hole else "no hole"))
+```
+
+```
+cluster_head_chain refused the field: None
+B_imp of the head chain: 0.0
+E(Nf=5, 2Sz=+1) = -1.1581648254, E(Nf=5, 2Sz=-1) = -1.1949220526, difference 3.676e-02
+sector=(5, -1): refused (sector: 2Sz must be >= 0, its spin flip -2Sz is the same sta)
+VERDICT: HOLE: a field passes and the scan solves only the higher 2Sz = +1 member
+exit 0
+```
+
+**Reviewer (CONFIRMED)**: every place that assumes no field was checked,
+and none of them would be right with one; a field can change the charge
+sector that wins, not only the member. `cluster_from_operator` has the
+same hole. A real term that breaks S^z raises at the first sector solve
+and is not silent. Not recorded anywhere. New lead: a cluster that keeps
+the flip and breaks SU(2) (an XXZ coupling) passes too.
+
+### 3. A certificate that is inf or NaN passes: with b=nan, basis_change and handover_change come back inf with converged True and no warning
+
+`bug` &middot; severity **MEDIUM** &middot; CONFIRMED &middot; lens `certificates`
+
+**Status**: FIXED. Every bound test of `_phase_b` reads `not x <= bound`,
+so inf and NaN fail with one warning and converged False. Pinned by
+`tests/test_audit_2026_12_13_cluster.py`.
+
+**Where**: `nrgclustermps.py` `_phase_b`, the tests
+`np.isfinite(change) and change > TOL`, which existed to keep the failed
+path to one warning and also swallowed every inf that `_change` returns
+(a zero peak or a NaN curve). The reviewer found the reachable form with
+the default b: a tip whose returned poles are all cut by the join while
+the other route's are not.
+
+The script is the one of finding 4, case (b).
+
+### 4. Bad arguments are refused only after the expensive work: a typo in `task` after 6 sector solves, b=0 after three tails and two TASK stages, seven keywords of cluster_poles after the charge scan
+
+`bug` &middot; severity **MEDIUM** &middot; CONFIRMED &middot; lenses `certificates` and `deferred`
+
+**Status**: FIXED. `_check_tail_args` and `_check_extra` run in
+`_check_public` and at the top of `head_tail_poles`, before the head chain
+is built; `_join_window` runs before `_auto_states`; `cluster_didv`
+checks b, omega0 and spin_factor before its twists; `task` is no longer
+cast by `bool()`. Pinned by `tests/test_audit_2026_12_13_cluster.py`.
+
+```bash
+MKL_NUM_THREADS=1 OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 PYTHONPATH=<11de86a7>/src python3 cand3.py
+```
+
+```python
+"""cand3: the inputs of the certificates and of the join are checked only
+after the solves. (a) head_tail_poles(info=True, b=0) solves the tail, the
+half head, the tail at k0 + 1 and TASK on both heads, then raises in
+broaden_poles; (e) on the deferred route the same b=0 is refused only by
+finish_task, after its TASK runs. (b) b=nan is never refused: every curve
+is NaN, _change turns that into inf, and the bound test
+`np.isfinite(change) and change > TOL` lets inf pass without a warning
+and without setting converged False. (c) cluster_poles reaches
+charge_scan before join=, window=, task= or states= is checked.
+(d) cluster_didv(b=0) runs every twist before broaden_poles refuses b."""
+import warnings
+import numpy as np
+from common import (ncm, hcluster, MODEL, V, GAMMA, TIPS, LAMBDA, D, MESH,
+                    MU, head)
+
+warnings.simplefilter("ignore")
+NH, K0, N, MAXM, KEEP, NKRY = 4, 1, 16, 32, 200, 30
+c, wil = head(NH, N, 0.3, MAXM)
+kw = dict(wilson=wil, keep=KEEP, T=0.0, Lambda=LAMBDA, nkry=NKRY)
+calls = dict(tail_poles=0, task_stage=0)
+real_tp, real_ts = ncm.tail_poles, ncm._task_stage
+
+
+def tp(*a, **k):
+    calls["tail_poles"] += 1
+    return real_tp(*a, **k)
+
+
+def ts(*a, **k):
+    calls["task_stage"] += 1
+    return real_ts(*a, **k)
+
+
+ncm.tail_poles, ncm._task_stage = tp, ts
+late = 0
+# (a)
+try:
+    ncm.head_tail_poles(c, K0, TIPS, info=True, b=0.0, **kw)
+    print("(a) b=0: accepted")
+except ValueError as err:
+    print("(a) b=0: ValueError (%s) after %d tail_poles and %d TASK stages"
+          % (err, calls["tail_poles"], calls["task_stage"]))
+    late += calls["tail_poles"] > 0 and "b must be positive" in str(err)
+# (e)
+calls.update(tail_poles=0, task_stage=0)
+pend = ncm.head_tail_poles(c, K0, TIPS, info=True, b=0.0, task="defer", **kw)
+n1 = dict(calls)
+try:
+    ncm.finish_task(pend)
+    print("(e) deferred b=0: accepted")
+except ValueError as err:
+    print("(e) deferred b=0: first stage returned a %s after %d tail_poles; "
+          "finish_task raised ValueError (%s) after %d TASK stages"
+          % (type(pend).__name__, n1["tail_poles"], err,
+             calls["task_stage"] - n1["task_stage"]))
+    late += (calls["task_stage"] - n1["task_stage"] > 0
+             and "b must be positive" in str(err))
+# (b)
+r_ref, inf_ref = ncm.head_tail_poles(c, K0, TIPS, info=True, **kw)
+print("(b) default b on the same head: basis_change %.4g, handover_change "
+      "%s, converged %s" % (inf_ref["basis_change"]["max"],
+                            inf_ref["handover_change"],
+                            inf_ref["converged"]))
+with warnings.catch_warnings(record=True) as ws:
+    warnings.simplefilter("always")
+    r, inf = ncm.head_tail_poles(c, K0, TIPS, info=True, b=float("nan"),
+                                 **kw)
+named = [str(w.message)[:60] for w in ws
+         if "basis_change" in str(w.message)
+         or "handover_change" in str(w.message)]
+print("(b) b=nan: basis_change %s, handover_change %s, converged %s, "
+      "warnings on them: %s" % (inf["basis_change"],
+                                inf["handover_change"], inf["converged"],
+                                named))
+silent = (not np.isfinite(inf["basis_change"]["max"])) and not named
+print("(b) converged with b=nan %s, with the default b %s"
+      % (inf["converged"], inf_ref["converged"]))
+late += silent
+ncm.tail_poles, ncm._task_stage = real_tp, real_ts
+# (c)
+
+
+class Reached(Exception):
+    pass
+
+
+def stub(*a, **k):
+    raise Reached()
+
+
+real_cs = ncm.charge_scan
+ncm.charge_scan = stub
+KW = dict(nh=NH, k0=K0, n=N, Lambda=LAMBDA, D=D, mesh=MESH, mu=MU,
+          maxm=MAXM, keep=KEEP, nkry=NKRY, itensor_version="python")
+after = []
+for bad in (dict(join="step"), dict(window=0.5), dict(task="later"),
+            dict(states="x"), dict(keep=0), dict(nkyr=30),
+            dict(wilson=([0.0], []))):
+    try:
+        ncm.cluster_poles(hcluster(MODEL), V, GAMMA, TIPS, **dict(KW, **bad))
+    except Reached:
+        after.append(bad)
+    except Exception as err:
+        print("(c) %s refused first: %s" % (bad, type(err).__name__))
+ncm.charge_scan = real_cs
+print("(c) refused only after charge_scan was reached (%d of 7): %s"
+      % (len(after), after))
+late += len(after) > 0
+# (d)
+n_twists = [0]
+
+
+def fake(hc, v, Gamma, tips, z=0.0, T=0.0, info=False, **k):
+    n_twists[0] += 1
+    import types
+    rr = types.SimpleNamespace(
+        by_operator={"o0_up": (np.array([-5e-5, 5e-5]), np.array([.5, .5]))},
+        tail=types.SimpleNamespace(omega_n=np.array([1e-6])),
+        sector=dict(Nf=7, Sz=1))
+    return (rr, {"converged": True}) if info else rr
+
+
+real_cp = ncm.cluster_poles
+ncm.cluster_poles = fake
+try:
+    ncm.cluster_didv(np.linspace(-0.1, 0.1, 5), None, V, GAMMA, TIPS, 0.0,
+                     nz=4, b=0.0)
+    print("(d) cluster_didv b=0: accepted")
+except ValueError as err:
+    print("(d) cluster_didv b=0: ValueError (%s) after %d twists"
+          % (err, n_twists[0]))
+    late += n_twists[0] > 0 and "b must be positive" in str(err)
+ncm.cluster_poles = real_cp
+# (f) at T > 0 the states of the basis are solved before window= is read
+nsec = [0]
+real_ss = ncm.sector_state
+
+
+def ss(*a, **k):
+    nsec[0] += 1
+    return real_ss(*a, **k)
+
+
+ncm.sector_state = ss
+try:
+    ncm.head_tail_poles(c, K0, TIPS, wilson=wil, keep=KEEP, T=0.01,
+                        Lambda=None, window=0.5, nkry=NKRY)
+    print("(f) T=0.01, window=0.5: accepted")
+except ValueError as err:
+    print("(f) T=0.01, window=0.5: ValueError (%s) after %d sector solves"
+          % (str(err)[:70], nsec[0]))
+    late += nsec[0] > 0 and "window" in str(err)
+ncm.sector_state = real_ss
+print("VERDICT: %s" % ("CONFIRMED, %d of 6 cases refuse late or not at all"
+                       % late if late else "NOT CONFIRMED"))
+```
+
+```
+(a) b=0: ValueError (b must be positive, got 0.0) after 3 tail_poles and 2 TASK stages
+(e) deferred b=0: first stage returned a PendingTask after 3 tail_poles; finish_task raised ValueError (b must be positive, got 0.0) after 2 TASK stages
+(b) default b on the same head: basis_change 0.01545, handover_change {'o0_up': 0.029245134999394268, 'max': 0.029245134999394268}, converged True
+(b) b=nan: basis_change {'o0_up': inf, 'max': inf}, handover_change {'o0_up': inf, 'max': inf}, converged True, warnings on them: []
+(b) converged with b=nan True, with the default b True
+(c) refused only after charge_scan was reached (7 of 7): [{'join': 'step'}, {'window': 0.5}, {'task': 'later'}, {'states': 'x'}, {'keep': 0}, {'nkyr': 30}, {'wilson': ([0.0], [])}]
+(d) cluster_didv b=0: ValueError (b must be positive, got 0.0) after 4 twists
+(f) T=0.01, window=0.5: ValueError (head_tail_poles: the window of the fade join must be finite and above ) after 1 sector solves
+VERDICT: CONFIRMED, 6 of 6 cases refuse late or not at all
+exit 0
+```
+
+```python
+"""cand3: cluster_poles refuses a task that is neither True, False nor
+"defer" (a typo such as task="Defer") only inside head_tail_poles, after
+cluster_head_chain and the whole charge scan have run: _check_public,
+"the refusals of cluster_poles ... before any chain is built or solved",
+does not look at task. On a production head the scan is hours of
+sector solves lost to a typo. Model of tests/test_nrgclustermps_api.py
+on "python" at maxm 32."""
+import sys
+import warnings
+
+sys.path.insert(0, "<repo>/tests")
+import numpy as np
+from dmrgpy import nrgclustermps
+from test_nrgclustermps import hcluster
+from test_nrgclustermps_api import GAMMA, KW, MODEL, TIPS, V, Z
+
+real, calls = nrgclustermps.sector_state, []
+
+
+def counted(*a, **kw):
+    calls.append(1)
+    return real(*a, **kw)
+
+
+nrgclustermps.sector_state = counted
+kw = dict(KW, z=Z, itensor_version="python", maxm=32, keep=200, nkry=20)
+results = {}
+for task in ("Defer", "later"):
+    del calls[:]
+    np.random.seed(0)
+    try:
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore")
+            nrgclustermps.cluster_poles(hcluster(MODEL), V, GAMMA, TIPS,
+                                        task=task, **kw)
+        results[task] = ("accepted", len(calls))
+    except ValueError as err:
+        results[task] = ("refused: %s" % err, len(calls))
+    print("task=%r: %s after %d sector solves" % ((task,) + results[task]))
+late = [t for t, (msg, n) in results.items()
+        if msg.startswith("refused") and n > 0]
+print("VERDICT: %s (%d of 2 typos refused only after the scan solved)"
+      % ("CONFIRMED" if late else "REFUTED", len(late)))
+```
+
+```
+task='Defer': refused: task must be True, False or "defer", got 'Defer' after 6 sector solves
+task='later': refused: task must be True, False or "defer", got 'later' after 6 sector solves
+VERDICT: CONFIRMED (2 of 2 typos refused only after the scan solved)
+exit 0
+```
+
+**Reviewer (CONFIRMED, MEDIUM)**: the docstring of `cluster_poles` does
+not promise these refusals, but the package principle (refuse before any
+solve) does. On the deferred route a b=0 raises only in `finish_task`,
+possibly in another job.
+
+### 5. didv_from_twists averages results without checking them: a twist given twice gives a twist scatter of 0, so its certificate passes while the curve is 0.20 of the peak off
+
+`bug` &middot; severity **MEDIUM** &middot; NARROWED &middot; lenses `certificates` and `deferred`
+
+**Status**: FIXED. T is read from the results; a different T, a repeated
+z and results of another model are refused, and a comb that is not
+complete warns. Pinned by `tests/test_audit_2026_12_13_cluster.py`.
+
+```python
+"""cand2: didv_from_twists averages whatever results it is given. It
+does not check that the T it is given is the T of the poles, that the
+twists share their settings (maxm, keep), or that each z appears once (a
+twist given twice is averaged as two, its scatter is 0 and the twist
+certificate passes), although every result carries T, z and head_scan.
+The configuration is that of
+tests/test_nrgclustermps_operator.py::test_didv_from_twists_is_the_average_of_cluster_didv
+(dimer, nh 4, maxm 32, keep 200, the other keywords at their defaults)."""
+import warnings
+import numpy as np
+from common import ncm, hcluster, MODEL
+
+warnings.simplefilter("ignore")
+V, TIPS, GAMMA = [1.0, 0.0], {"end": 0}, 0.05
+ES = np.linspace(-0.3, 0.3, 31)
+KEY = "end_up"
+
+
+def poles(z, maxm, seed=0):
+    np.random.seed(seed)
+    return ncm.cluster_poles(hcluster(MODEL), V, GAMMA, TIPS, z=z, nh=4,
+                             maxm=maxm, keep=200, itensor_version="python")
+
+
+r0, r5 = poles(0.0, 32), poles(0.5, 32)
+ref, ex = ncm.didv_from_twists(ES, [r0, r5], 0.0)
+print("reference [z=0, z=0.5] at T=0: scatter %s, warned %s"
+      % (ex["twist_scatter"], ex["warned"]))
+cases = [("T=0.02 on poles of T=%g" % r0.T, lambda: [r0, r5], 0.02)]
+
+
+def mixed():
+    return [r0, poles(0.5, 64)]
+
+
+cases.append(("maxm 32 with maxm 64", mixed, 0.0))
+cases.append(("the twist z=0 twice", lambda: [r0, r0], 0.0))
+accepted = 0
+for name, make, T in cases:
+    try:
+        rs = make()
+    except Exception as err:
+        print("%s: the solve failed (%s: %s), case skipped"
+              % (name, type(err).__name__, err))
+        continue
+    try:
+        cur, ex = ncm.didv_from_twists(ES, rs, T)
+    except Exception as err:
+        print("%s: refused, %s: %s" % (name, type(err).__name__, err))
+        continue
+    accepted += 1
+    d = np.max(np.abs(cur[KEY] - ref[KEY]))/np.max(np.abs(ref[KEY]))
+    print("%s: accepted, z = %s, T of the poles %s, maxm %s, scatter %s, "
+          "warned %s, off the reference by %.3g of its peak"
+          % (name, [x.z for x in rs], [x.T for x in rs],
+             [x.head_scan["maxm"] for x in rs], ex["twist_scatter"],
+             ex["warned"], d))
+print("VERDICT: %s" % ("CONFIRMED, %d inconsistent twist sets averaged "
+                       "without a refusal" % accepted if accepted else
+                       "NOT CONFIRMED, no inconsistent set was averaged"))
+```
+
+```
+reference [z=0, z=0.5] at T=0: scatter {'end_up': 0.01864241498179059}, warned False
+T=0.02 on poles of T=0: accepted, z = [0.0, 0.5], T of the poles [0.0, 0.0], maxm [32, 32], scatter {'end_up': 0.009369004668064122}, warned False, off the reference by 0.0522 of its peak
+maxm 32 with maxm 64: accepted, z = [0.0, 0.5], T of the poles [0.0, 0.0], maxm [32, 64], scatter {'end_up': 0.018642414867048367}, warned False, off the reference by 2.03e-07 of its peak
+the twist z=0 twice: accepted, z = [0.0, 0.0], T of the poles [0.0, 0.0], maxm [32, 32], scatter {'end_up': 0.0}, warned False, off the reference by 0.202 of its peak
+VERDICT: CONFIRMED, 3 inconsistent twist sets averaged without a refusal
+exit 0
+```
+
+```python
+"""cand1: didv_from_twists, the second half of the deferred pipeline that
+cluster_didv's refusal of task="defer" points to, does not check that the
+results it averages belong to one average: a T other than the T the
+twists were solved at, and the same twist twice, are both accepted
+without a word and give another curve. The results carry T and z.
+
+Model and sizes as tests/test_nrgclustermps_operator.py::
+test_didv_from_twists_is_the_average_of_cluster_didv (dimer, nz=2, nh=4,
+maxm=32, keep=200, "python")."""
+import sys
+import warnings
+
+import numpy as np
+
+sys.path.insert(0, "<repo>/tests")
+from dmrgpy import nrgclustermps as ncm
+from test_impurity_cluster_nrg import CLUSTERS
+from test_nrgclustermps import hcluster
+
+T = 1e-3
+es = np.linspace(-0.3, 0.3, 31)
+kw = dict(nz=2, keep=200, nh=4, maxm=32, itensor_version="python")
+np.random.seed(0)
+with warnings.catch_warnings():
+    warnings.simplefilter("ignore")
+    es, ref, info = ncm.cluster_didv(es, hcluster(CLUSTERS["dimer"]),
+                                     [1.0, 0.0], 0.05, {"end": 0}, T,
+                                     info=True, **kw)
+res = info["results"]
+print("T of the results:", [r.T for r in res], " z:", [r.z for r in res])
+peak = float(np.max(np.abs(ref["end_up"])))
+
+
+def attempt(label, results, Tc):
+    try:
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore")
+            c, _ = ncm.didv_from_twists(es, results, Tc)
+    except ValueError as err:
+        print("%-34s refused: %s" % (label, err))
+        return None
+    d = float(np.max(np.abs(c["end_up"] - ref["end_up"])))/peak
+    print("%-34s accepted, max change %.3g of the peak" % (label, d))
+    return d
+
+
+same = attempt("same twists, same T", res, T)
+cases = [attempt("T = 0 for twists solved at T=1e-3", res, 0.0),
+         attempt("T = 1e-2 for twists solved at 1e-3", res, 1e-2),
+         attempt("the twist z=%g twice" % res[0].z, [res[0], res[0]], T)]
+silent = [d for d in cases if d is not None and d > 1e-6]
+print("VERDICT: %s (%d of 3 inconsistent inputs accepted with a change "
+      "above 1e-6 of the peak; same inputs change %.1g)"
+      % ("CONFIRMED" if silent else "REFUTED", len(silent),
+         same if same is not None else float("nan")))
+```
+
+```
+T of the results: [0.001, 0.001]  z: [np.float64(0.0), np.float64(0.5)]
+same twists, same T                accepted, max change 0 of the peak
+T = 0 for twists solved at T=1e-3  accepted, max change 0.0474 of the peak
+T = 1e-2 for twists solved at 1e-3 accepted, max change 0.108 of the peak
+the twist z=0 twice                accepted, max change 0.137 of the peak
+VERDICT: CONFIRMED (3 of 3 inconsistent inputs accepted with a change above 1e-6 of the peak; same inputs change 0)
+exit 0
+```
+
+**Reviewer (NARROWED)**: mixing maxm is not a hole (2e-7 of the peak). The
+holes are a T other than that of the results (0.047 and 0.108 of the
+peak) and a repeated z.
+
+### 6. TASK on a "python" head runs in complex128: the dense sector solve leaves a complex gauge (max|Im| 0.82), and its real gauge, which drops 1.1e-15 of the weight, makes TASK 2.68 times faster
+
+`performance` &middot; CONFIRMED &middot; lenses `perf-task` and `task`
+
+**Status**: FIXED. `nrgmps._task_state` hands TASK the real gauge of the
+state of a real H when it drops at most `TASK_REAL_DROP` = 1e-12. NUMBERS
+CHANGE by 3.1e-7 of the peak on "python" heads; v3 unchanged to the bit.
+Pinned by `tests/test_audit_2026_12_13_task.py`.
+
+```python
+"""perf-task cand2: on a "python" cluster head, TASK runs in complex128,
+because the dense sector solve returns a state in a complex gauge and
+nrgmps.task_inputs hands s.wf0 to TangentSpace with no real gauge
+(task.mixed_gauge's real_if_exact needs imaginary parts exactly zero).
+The same TASK on the real gauge of the state (nrgmps.real_export) runs in
+float64. Prints the dtypes, the time of both runs at the same nkry, the
+distance of their curves, and the dropped weight of the real gauge, which
+is the tolerance of the change (not rounding). Also prints the fill of the
+tangent-space tensors (lead: block sparsity of a sector state)."""
+import sys
+import time
+import warnings
+import numpy as np
+sys.path.insert(0, "<repo>/tests")
+from dmrgpy import cppext, nrgclustermps, nrgmps
+from dmrgpy.pyitensor import task
+from test_nrgclustermps import hcluster, wilson, TD
+from test_impurity_cluster_nrg import CLUSTERS
+
+warnings.simplefilter("ignore")
+NKRY = 40
+es = np.linspace(-1.5, 1.5, 601)
+b = 0.05
+
+
+def curve(p):
+    z = es[:, None] + 1j * b
+    return -np.imag(np.sum(p["weight"][None, :] / (z - p["omega"][None, :]), axis=1))
+
+
+def fill(arrs, cut=1e-12):
+    tot = sum(a.size for a in arrs)
+    nz = sum(int(np.sum(np.abs(a) > cut * np.max(np.abs(a)))) for a in arrs)
+    return nz / tot
+
+
+results = []
+for version in ["python"] + ([3] if cppext.available(3) else []):
+    model = CLUSTERS["trimer"]
+    eps, t = wilson(7)  # 3 + 7 = 10 sites
+    fc = nrgclustermps.cluster_head_chain(hcluster(model), [1.0, 0.0, 0.0], TD,
+                                          eps, t, mu=0.0,
+                                          itensor_version=version, maxm=32)
+    c, e0 = nrgclustermps.sector_state(fc, 10, 0)
+    x = nrgclustermps._head_task_inputs(c, [0])
+    Ms, Ws = x["Ms"], x["Ws"]
+    imag = max(float(np.max(np.abs(np.imag(M)))) for M in Ms)
+    ts = task.TangentSpace([np.asarray(M) for M in Ms], Ws)
+    print("[%s] head e0 %.10f, max|Im| of the exported state %.2e, "
+          "TangentSpace dtype %s, H dtype %s, tangent dimension %d"
+          % (version, e0, imag, ts.As[0].dtype, ts.Ws[0].dtype, ts.dimension()))
+    big = [a for a in ts.As if min(a.shape[0], a.shape[2]) >= 16]
+    print("[%s] fill above 1e-12 of max: A (bonds >= 16) %.3f, LH %.3f"
+          % (version, fill(big), fill([E for E in ts.LH if E.size > 1000])))
+    spin = x["spins"][0][0]
+    inp = dict(spin, Ms=Ms, Ws=Ws)
+    t0 = time.perf_counter()
+    p = nrgmps.task_poles_from_inputs(inp, nkry=NKRY)
+    t_c = time.perf_counter() - t0
+    As, Bs, Cs = task.mixed_gauge([np.asarray(M) for M in Ms])
+    Ar, res, dropped = nrgmps.real_export([np.asarray(A) for A in As],
+                                          [np.asarray(C) for C in Cs], allowed=1.0)
+    inp_r = dict(spin, Ms=Ar, Ws=Ws)
+    ts_r = task.TangentSpace(Ar, Ws)
+    t0 = time.perf_counter()
+    pr = nrgmps.task_poles_from_inputs(inp_r, nkry=NKRY)
+    t_r = time.perf_counter() - t0
+    A0, A1 = curve(p), curve(pr)
+    dev = float(np.max(np.abs(A1 - A0)) / np.max(np.abs(A0)))
+    print("[%s] real gauge: residual %.2e, dropped weight %.2e, dtype %s; "
+          "e0 %.12f vs %.12f" % (version, res, dropped, ts_r.As[0].dtype,
+                                 p["e0"], pr["e0"]))
+    print("[%s] TASK nkry %d: complex-gauge run %.2f s, real-gauge run %.2f s, "
+          "speedup %.2fx; curve |real-orig|/peak = %.2e; weights %.12f %.12f"
+          % (version, NKRY, t_c, t_r, t_c / t_r, dev, np.sum(p["weight"]),
+             np.sum(pr["weight"])))
+    results.append((version, ts.As[0].dtype, t_c / t_r, dev))
+
+v, dt, sp, dev = results[0]
+ok = np.issubdtype(dt, np.complexfloating) and sp > 1.3 and dev < 1e-3
+print("VERDICT: %s (python TASK dtype %s, real gauge %.2fx faster, curve moved "
+      "%.1e of the peak)" % ("python heads run TASK complex; real gauge is "
+                             "faster within tolerance" if ok else
+                             "claim NOT supported", dt, sp, dev))
+```
+
+```
+VERDICT: python heads run TASK complex; real gauge is faster within tolerance (python TASK dtype complex128, real gauge 2.68x faster, curve moved 3.1e-07 of the peak)
+exit 0
+```
+
+**Reviewer**: the first version took the gauge up to the truncation weight
+that Export accepts (1.4e-3), and the reviewer showed that the e0 guard
+of TASK (1e-7) would then raise on a correct truncated head, and that a
+complex H was not excluded. The bound and the real-H condition are the
+answer to that review.
+
+### 7. The fused apply of TASK copies five arrays of n chi^2 d D per site inside tensordot: laid out once per operator and contracted by matmul, it is 1.15 to 1.23 times faster, equal to 1e-15
+
+`performance` &middot; CONFIRMED &middot; lens `perf-task`
+
+**Status**: FIXED in `pyitensor/task.py` (`_fixed_left`,
+`_apply_many_fused`, `_add_into`). Equal to rounding. Pinned by
+`tests/test_audit_2026_12_13_task.py`; the old bit-level test
+`test_task_krylov_stop.py::test_the_laid_out_operands_give_the_old_apply`
+now compares to 1e-12.
+
+```python
+"""perf-task cand1: the TASK apply (TangentSpace._apply_many_fused, HEAD)
+against the same products in layouts where every GEMM reads views and
+writes what the next one reads (no transpose copies before tensordot,
+in-place adds). Same products, same flops; only memory traffic changes.
+
+1) equality at chi 16 (apply, and the Ritz values of block_krylov with
+   the new apply patched in), 2) timing at chi 256, d 4, D_mpo 12 and 24,
+   n = 1 (what batch_size() gives at production size) and n = 2.
+Run with BLAS on one thread."""
+import time
+import numpy as np
+from dmrgpy.pyitensor import task
+
+rng = np.random.default_rng(1)
+
+
+def random_chain(L, chi, d, D, symmetric=False):
+    bonds = [min(d ** l, d ** (L - l), chi) for l in range(L + 1)]
+    Ms = [rng.standard_normal((bonds[l], d, bonds[l + 1])) for l in range(L)]
+    wb = [1] + [D] * (L - 1) + [1]
+    Ws = []
+    for l in range(L):
+        W = rng.standard_normal((wb[l], d, d, wb[l + 1])) / np.sqrt(D * d)
+        if symmetric:  # real symmetric operator: every site symmetric in (t, s)
+            W = W + W.transpose(0, 2, 1, 3)
+        Ws.append(W)
+    return Ms, Ws
+
+
+def new_fixed(ts, op):
+    """The operands that do not depend on the vectors, laid out once per
+    operator (as _fixed_left does for FX and RE1)."""
+    Ws, LE, RE = op
+    L, As = ts.L, ts.As
+    LEc = [np.ascontiguousarray(E).reshape(E.shape[0] * E.shape[1], E.shape[2])
+           for E in LE[:L]]  # (bra mpo, ket)
+    REo = [None] + [np.ascontiguousarray(R.transpose(1, 2, 0)).reshape(
+        R.shape[1] * R.shape[2], R.shape[0]) for R in RE[1:]]  # (mpo ket, bra)
+    REk = [None, None] + [np.ascontiguousarray(R.transpose(2, 1, 0)).reshape(
+        R.shape[2], R.shape[1] * R.shape[0]) for R in RE[2:]]  # (ket, mpo bra)
+    FX2 = []
+    for l in range(L - 1):
+        X = np.tensordot(LE[l], As[l], axes=(2, 0))  # a w s z
+        X = np.tensordot(X, Ws[l], axes=([1, 2], [0, 2]))  # a z t y
+        a, z, t, y = X.shape
+        FX2.append(np.ascontiguousarray(X.transpose(0, 2, 1, 3)).reshape(a * t, z * y))
+    WL = [np.ascontiguousarray(W.transpose(1, 3, 0, 2)).reshape(
+        W.shape[1] * W.shape[3], W.shape[0] * W.shape[2]) for W in Ws]  # (t y, w s)
+    WR = [np.ascontiguousarray(W).reshape(W.shape[0] * W.shape[1],
+                                          W.shape[2] * W.shape[3]) for W in Ws]  # (w t, s y)
+    return LEc, REo, REk, FX2, WL, WR
+
+
+def new_apply(ts, op, T, fx):
+    """apply_many(op, T) with Rc stored as (n, ket, mpo, bra), Lc as
+    (n, bra, mpo, ket), the left sum X as (n, bra, mpo, s, ket'), Z as
+    (n, bra, t, mpo', ket') and the right sum as (n, ket, s, mpo', bra')."""
+    LEc, REo, REk, FX2, WL, WR = fx
+    Ws = op[0]
+    L, As, Bs = ts.L, ts.As, ts.Bs
+    n = T[0].shape[0]
+    Rc = [None] * (L + 1)
+    for l in range(L - 1, 0, -1):
+        a, s, b = As[l].shape
+        wl, t, _, wr = Ws[l].shape
+        X = np.matmul(T[l].reshape(n, a * s, b), REk[l + 1])  # n, a s, wr b'
+        if l < L - 1:
+            X += np.matmul(As[l].reshape(a * s, b), Rc[l + 1].reshape(n, b, wr * b))
+        X = np.matmul(WR[l], X.reshape(n * a, s * wr, b))  # n a, wl t, b'
+        Rc[l] = np.matmul(X.reshape(n * a * wl, t * b),
+                          Bs[l].conj().reshape(a, s * b).T).reshape(n, a, wl, a)
+    out, Lc = [], None
+    for l in range(L):
+        a, s, b = As[l].shape
+        wl, t, _, wr = Ws[l].shape
+        X = np.matmul(LEc[l], T[l].reshape(n, a, s * b))  # n, a wl, s b
+        if l > 0:
+            X += np.matmul(Lc.reshape(n, a * wl, a), Bs[l].reshape(a, s * b))
+        Z = np.matmul(WL[l], X.reshape(n * a, wl * s, b))  # n a, t wr, b
+        del X
+        Z = Z.reshape(n, a * t, wr * b)
+        y = np.matmul(Z, REo[l + 1])  # n, a t, b
+        if l < L - 1:
+            y += np.matmul(FX2[l], Rc[l + 1].reshape(n, b * wr, b))
+            Lc = np.matmul(As[l].conj().reshape(a * s, b).T, Z)  # n, b, wr b
+        del Z
+        Rc[l + 1] = None
+        A2 = As[l].reshape(a * s, b)
+        y = y - np.matmul(A2, np.matmul(A2.conj().T, y))  # gauge
+        out.append(y.reshape(n, a, s, b))
+    return out
+
+
+def stack(ts, n):
+    V = rng.standard_normal((n, ts.flat_size()))
+    return ts.unflat_many(ts.gauge_many(V))
+
+
+def rel(X, Y):
+    return max(float(np.max(np.abs(x - y))) for x, y in zip(X, Y)) / \
+        max(float(np.max(np.abs(y))) for y in Y)
+
+
+# ---------------------------------------------------------------- 1) equality
+Ms, Ws = random_chain(8, 16, 4, 12, symmetric=True)
+ts = task.TangentSpace(Ms, Ws)
+op = (ts.Ws, ts.LH, ts.RH)
+fx = new_fixed(ts, op)
+T = stack(ts, 2)
+old = ts.apply_many(op, T)
+unf = ts._apply_many_unfused(op, T)
+new = new_apply(ts, op, T, fx)
+e_apply = rel(new, old)
+e_unf = rel(old, unf)
+print("chi 16: |new-old|/|old| = %.2e   (HEAD fused vs unfused: %.2e)"
+      % (e_apply, e_unf))
+
+starts = [ts.unflat(rng.standard_normal(ts.flat_size())) for _ in range(2)]
+_, n0, Hq0 = task.block_krylov(ts, starts, 10)
+orig = task.TangentSpace._apply_many_fused
+cache = {}
+def patched(self, op, T):
+    key = (id(self), id(op[1]))
+    if key not in cache:
+        cache[key] = new_fixed(self, op)
+    return new_apply(self, op, T, cache[key])
+task.TangentSpace._apply_many_fused = patched
+try:
+    _, n1, Hq1 = task.block_krylov(ts, starts, 10)
+finally:
+    task.TangentSpace._apply_many_fused = orig
+w0, w1 = np.linalg.eigvalsh(Hq0), np.linalg.eigvalsh(Hq1)
+e_ritz = float(np.max(np.abs(w0 - w1)) / np.max(np.abs(w0))) if n0 == n1 else np.inf
+print("chi 16: block_krylov 10 blocks, %d/%d vectors, Ritz values |new-old|/max = %.2e"
+      % (n0, n1, e_ritz))
+
+# ---------------------------------------------------------------- 2) timing
+def best(f, reps=2):
+    out = []
+    for _ in range(reps):
+        t0 = time.perf_counter()
+        f()
+        out.append(time.perf_counter() - t0)
+    return min(out)
+
+speed = []
+for D, n in [(12, 1), (12, 2), (24, 1), (24, 2)]:
+    Ms, Ws = random_chain(12, 256, 4, D)
+    ts = task.TangentSpace(Ms, Ws)
+    op = (ts.Ws, ts.LH, ts.RH)
+    ts._fixed_left(op)  # warm HEAD's constant operands
+    t0 = time.perf_counter()
+    fx = new_fixed(ts, op)
+    t_fixed = time.perf_counter() - t0
+    T = stack(ts, n)
+    old = ts.apply_many(op, T)
+    new = new_apply(ts, op, T, fx)
+    e = rel(new, old)
+    t_old = best(lambda: ts.apply_many(op, T))
+    t_new = best(lambda: new_apply(ts, op, T, fx))
+    speed.append(t_old / t_new)
+    print("chi 256 D %2d n %d: HEAD %.2f s  new %.2f s  speedup %.2fx  "
+          "(per vector %.2f / %.2f s; new layouts once per operator %.2f s)  "
+          "|new-old|/|old| = %.1e" % (D, n, t_old, t_new, t_old / t_new,
+                                      t_old / n, t_new / n, t_fixed, e))
+    assert e < 1e-12
+    del ts, op, fx, T, old, new
+
+ok = e_apply < 1e-12 and e_ritz < 1e-10 and min(speed) > 1.05
+print("VERDICT: %s (apply equal to %.1e, Ritz to %.1e, speedup %.2fx to %.2fx)"
+      % ("layout rewrite is equal and faster" if ok else "claim NOT supported",
+         e_apply, e_ritz, min(speed), max(speed)))
+```
+
+```
+chi 16: |new-old|/|old| = 9.29e-16   (HEAD fused vs unfused: 1.06e-15)
+chi 16: block_krylov 10 blocks, 22/22 vectors, Ritz values |new-old|/max = 1.17e-15
+chi 256 D 12 n 1: HEAD 2.74 s  new 2.34 s  speedup 1.17x  (per vector 2.74 / 2.34 s; new layouts once per operator 0.54 s)  |new-old|/|old| = 1.1e-15
+chi 256 D 12 n 2: HEAD 5.98 s  new 4.86 s  speedup 1.23x  (per vector 2.99 / 2.43 s; new layouts once per operator 0.54 s)  |new-old|/|old| = 1.2e-15
+chi 256 D 24 n 1: HEAD 5.86 s  new 5.09 s  speedup 1.15x  (per vector 5.86 / 5.09 s; new layouts once per operator 1.28 s)  |new-old|/|old| = 1.4e-15
+chi 256 D 24 n 2: HEAD 12.06 s  new 9.98 s  speedup 1.21x  (per vector 6.03 / 4.99 s; new layouts once per operator 1.29 s)  |new-old|/|old| = 1.5e-15
+VERDICT: layout rewrite is equal and faster (apply equal to 9.3e-16, Ritz to 1.2e-15, speedup 1.15x to 1.23x)
+exit 0
+```
+
+**Reviewer**: no finding in the apply (every layout traced, the first and
+last site, bonds of 1, aliasing of the in-place adds, JAX).
+
+### 8. For a head of S >= 1 the state joined at T > 0 is its own member: spin_states solves (Nf, 2Sz + 2), 2.9e-13 from the head, and the larger multiplet it promises is never joined
+
+`cost` &middot; severity **LOW** &middot; NARROWED &middot; lenses `scan` and `su2`
+
+**Status**: FIXED. `spin_states` solves (Nf, 2S + 2), S read once per head
+(`_head_multiplet`), with Sz + 2 as a warned fallback. NUMBERS CHANGE for
+heads of S >= 1 at T > 0 (0.0000 of the peak on the triplet dimer).
+Pinned by `tests/test_audit_2026_12_13_cluster.py`.
+
+```python
+"""cand2: at T > 0, spin_states joins the lowest state of (Nf, 2Sz + 2). For a
+head of S >= 1 solved at 2Sz = Nf mod 2 (a triplet as |1, 0>) that state is
+the head's own member |1, 1>, which the SU(2) closure already builds, so the
+solve adds nothing and the low excited multiplet of the same charge (the
+singlet of two ferromagnetically coupled end spins) is missing from the
+hand-over basis, the error spin_states was added to remove.
+
+The model mirrors tests/test_nrgclustermps.py::test_the_spin_state_of_the_
+head_charge_joins_the_basis_at_finite_temperature: the same two singly
+occupied orbitals on 4 Wilson sites, once with the antiferromagnetic
+superexchange of that test (singlet head, triplet above) and once with a
+ferromagnetic Hund coupling of about the same size (triplet head, singlet
+above). Runs on "python", maxm 64, keep None."""
+import sys
+import numpy as np
+
+sys.path.insert(0, "<repo>/tests")
+from dmrgpy import nrgclustermps, nrgspectral  # noqa: E402
+from test_nrgclustermps import TD, ES, exact_route, hcluster, wilson  # noqa
+
+import warnings  # noqa: E402
+warnings.simplefilter("ignore")
+
+V, TIPS, T, K0 = [1.0, 0.0], {"o0": 0}, 0.01, 1
+MODELS = {
+    "AF (test)": dict(e=[-0.5, -0.5], hop={(0, 1): 0.05}, U=[1.0, 1.0],
+                      Jp=0.0, JH=0.0),
+    "FM": dict(e=[-0.5, -0.5], hop={}, U=[1.0, 1.0], Jp=0.0, JH=0.005),
+}
+out = {}
+for name, model in MODELS.items():
+    eps, t = wilson(4)
+    fc = nrgclustermps.cluster_head_chain(hcluster(model), V, TD, eps, t,
+                                          itensor_version="python", maxm=64)
+    np.random.seed(0)
+    c, e0, _ = nrgclustermps.charge_scan(fc)
+    sp = nrgclustermps.spin_states(c)
+    dE = sp[0].head_energy - e0 if sp else float("nan")
+    info, mem = nrgclustermps.multiplet_members(
+        c, None, c.head_sector["Sz"]/2.0)
+    rr = exact_route(model, V, TIPS, eps, t, 0.0, T)
+    A = nrgspectral.curve(ES, *rr.by_operator["o0_up"], T=T, b=0.6)
+
+    def err(states):
+        r = nrgclustermps.tail_poles(c, K0, TIPS, keep=None, T=T,
+                                     basis="joined", states=states)
+        B = nrgspectral.curve(ES, *r.by_operator["o0_up"], T=T, b=0.6)
+        return float(np.max(np.abs(A - B))/np.max(np.abs(A))), r.chi
+
+    e_scan, chi_scan = err(nrgclustermps.scan_states(c))
+    e_auto, chi_auto = err("auto")
+    out[name] = (info["S"], dE, e_scan, e_auto)
+    print("%-9s head %s S = %g (<S^2> %.6f), spin state %s at %+.3e from the "
+          "head; error of the curve over the peak: scan states only %.4f "
+          "(chi %d), auto %.4f (chi %d)"
+          % (name, c.head_sector, info["S"], info["S2"],
+             [s.head_sector for s in sp], dE, e_scan, chi_scan, e_auto,
+             chi_auto))
+
+S_fm, dE_fm, es_fm, ea_fm = out["FM"]
+S_af, dE_af, es_af, ea_af = out["AF (test)"]
+redundant = S_fm >= 1 and abs(dE_fm) < 1e-6
+print("VERDICT: %s (FM: S = %g, spin state %.1e from the head, auto %.4f vs "
+      "scan-only %.4f; AF: auto %.4f)"
+      % ("HOLE: for the S >= 1 head the spin state is its own member and the "
+         "FM curve stays off" if redundant and ea_fm > 2*ea_af else
+         ("spin state redundant, but the FM error is small" if redundant
+          else "no hole: the spin state is a new multiplet"),
+         S_fm, dE_fm, ea_fm, es_fm, ea_af))
+```
+
+```
+AF (test) head {'Nf': 6, 'Sz': 0} S = 0 (<S^2> 0.000000), spin state [{'Nf': 6, 'Sz': 2}] at +9.626e-03 from the head; error of the curve over the peak: scan states only 0.1076 (chi 80), auto 0.0257 (chi 128)
+FM        head {'Nf': 6, 'Sz': 0} S = 1 (<S^2> 2.000000), spin state [{'Nf': 6, 'Sz': 2}] at +2.891e-13 from the head; error of the curve over the peak: scan states only 0.0517 (chi 112), auto 0.0517 (chi 112)
+VERDICT: HOLE: for the S >= 1 head the spin state is its own member and the FM curve stays off (FM: S = 1, spin state 2.9e-13 from the head, auto 0.0517 vs scan-only 0.0517; AF: auto 0.0257)
+exit 0
+```
+
+```python
+"""cand1: spin_states of a head of S >= 1 solves a member of the head's own
+multiplet, not an excited multiplet of larger spin.
+
+spin_states(c) solves the lowest state of (Nf, 2Sz + 2) of the head. Its
+docstring and kondo.md say this is "an excited multiplet of the same charge
+and a larger spin". That holds only when the head has S = |M0|. The triplet
+head of test_nrgclustermps_su2.py is found as |1, 0> (sector (6, 0)), so
+(6, 2) holds |1, 1>, a member of the head's own triplet, degenerate with it
+and equal to S^+|GS>/norm, which the SU(2) closure already joins. The
+excited multiplet of larger spin, the quintet in (6, 4), is not joined. The
+same head pinned with sector=(6, 2) gets the quintet instead, so the T > 0
+basis depends on which member of the head multiplet was solved.
+
+The verdict reads only exact facts: the sector and energy of spin_states
+for both heads, and the overlap of the (6, 2) state with the member. The
+curves at T = 0.1 against the exact route are printed as context."""
+import sys
+import warnings
+
+import numpy as np
+
+sys.path.insert(0, "<repo>/tests")
+from dmrgpy import nrgclustermps as ncm, nrgmps, nrgspectral
+from test_nrgclustermps import VERSIONS, ES, exact_route, wilson
+from test_nrgclustermps_su2 import NF, NH, TIPS, TRIPLET, V, triplet_chain
+
+warnings.simplefilter("ignore")
+T = 0.1
+ok = True
+d02 = None
+for version in VERSIONS:
+    np.random.seed(0)
+    fc = triplet_chain(version, 64)
+    c0, e0, _ = ncm.charge_scan(fc, sector=(NF, 0), starts=1, scan_maxm=64)
+    c2, e2, _ = ncm.charge_scan(fc, sector=(NF, 2), starts=1, scan_maxm=64)
+    sp0 = ncm.spin_states(c0)
+    sp2 = ncm.spin_states(c2)
+    info, mem = ncm.multiplet_members(c0)
+    ov = abs(nrgmps._mps_inner(mem[0].As, nrgmps.Export(sp0[0]).As))
+    gap0 = sp0[0].head_energy - e0
+    gap2 = sp2[0].head_energy - e0
+    print(version, "head (6,0): S =", info["S"], "S2 =", info["S2"],
+          "members =", info["members"])
+    print(version, "spin_states of the (6,0) head:", sp0[0].head_sector,
+          "E - E_head = %.3e" % gap0,
+          "|<S^+GS/norm | spin state>| = %.12f" % ov)
+    print(version, "spin_states of the (6,2) head:", sp2[0].head_sector,
+          "E - E_head = %.6f" % gap2)
+    ok = ok and (sp0[0].head_sector == dict(Nf=NF, Sz=2)
+                 and abs(gap0) < 1e-6 and ov > 0.9999
+                 and sp2[0].head_sector == dict(Nf=NF, Sz=4))
+    if version == "python": # context: the curve at T = 0.1, python only
+        eps, t = wilson(NH)
+        rr = exact_route(TRIPLET, V, TIPS, eps, t, 0.0, T)
+        A = nrgspectral.curve(ES, *rr.by_operator["o0_up"], T=T, b=0.6)
+        quintet = ncm.sector_state(c0.head_scan["source"], NF, 4,
+                                   maxm=c0.maxm)[0]
+
+        def err(c, states):
+            r = ncm.tail_poles(c, 1, TIPS, keep=None, T=T, states=states)
+            B = nrgspectral.curve(ES, *r.by_operator["o0_up"], T=T, b=0.6)
+            return r, B, float(np.max(np.abs(A - B))/np.max(np.abs(A)))
+        out = {}
+        for name, c, st in (
+                ("(6,0) head, states=auto", c0, "auto"),
+                ("(6,2) head, states=auto", c2, "auto"),
+                ("(6,0) head, auto + quintet", c0,
+                 ncm.scan_states(c0) + ncm.spin_states(c0) + [quintet])):
+            r, B, e = err(c, st)
+            out[name] = B
+            print(version, name, "chi =", r.chi, "members =",
+                  r.su2["members"], "states =", r.states,
+                  "curve error against the exact route / peak = %.4f" % e)
+        d02 = float(np.max(np.abs(out["(6,0) head, states=auto"]
+                                  - out["(6,2) head, states=auto"]))
+                    / np.max(np.abs(A)))
+        print(version, "the same head solved as |1,0> and as |1,1>, "
+              "states=auto: curves differ by %.4f of the peak at T = %g"
+              % (d02, T))
+print("VERDICT:", ("CONFIRMED, spin_states of an S=1 head at 2Sz=0 is the "
+      "head's own member and the quintet is never joined" if ok else
+      "REFUTED, spin_states joins a state outside the head multiplet")
+      + ("" if d02 is None else "; the two members of one head give curves "
+         "%.4f of the peak apart at T = %g" % (d02, T)))
+```
+
+```
+python head (6,0): S = 1.0 S2 = 1.999999999999994 members = 1
+python spin_states of the (6,0) head: {'Nf': 6, 'Sz': 2} E - E_head = 1.071e-12 |<S^+GS/norm | spin state>| = 1.000000000000
+python spin_states of the (6,2) head: {'Nf': 6, 'Sz': 4} E - E_head = 0.372481
+python (6,0) head, states=auto chi = 112 members = 2 states = [{'Nf': 5, 'Sz': 1}, {'Nf': 7, 'Sz': 1}, {'Nf': 6, 'Sz': 2}] curve error against the exact route / peak = 0.0423
+python (6,2) head, states=auto chi = 112 members = 3 states = [{'Nf': 5, 'Sz': 1}, {'Nf': 7, 'Sz': 1}, {'Nf': 6, 'Sz': 4}] curve error against the exact route / peak = 0.0423
+python (6,0) head, auto + quintet chi = 112 members = 4 states = [{'Nf': 5, 'Sz': 1}, {'Nf': 7, 'Sz': 1}, {'Nf': 6, 'Sz': 2}, {'Nf': 6, 'Sz': 4}] curve error against the exact route / peak = 0.0423
+python the same head solved as |1,0> and as |1,1>, states=auto: curves differ by 0.0000 of the peak at T = 0.1
+3 head (6,0): S = 1.0 S2 = 1.9999999999999996 members = 1
+3 spin_states of the (6,0) head: {'Nf': 6, 'Sz': 2} E - E_head = -1.954e-14 |<S^+GS/norm | spin state>| = 1.000000000000
+3 spin_states of the (6,2) head: {'Nf': 6, 'Sz': 4} E - E_head = 0.372481
+VERDICT: CONFIRMED, spin_states of an S=1 head at 2Sz=0 is the head's own member and the quintet is never joined; the two members of one head give curves 0.0000 of the peak apart at T = 0.1
+exit 0
+```
+
+**Reviewer (NARROWED)**: the curve does not move on the test dimer, with
+or without the quintet, so this is a wasted full-maxm solve and a broken
+promise of the docstring, not a wrong number there.
+
+### 9. The edge warning of charge_scan says "raise span", a keyword cluster_poles did not take
+
+`bug` &middot; severity **LOW** &middot; CONFIRMED &middot; lens `scan`
+
+**Status**: FIXED. `cluster_poles(span=1)` forwards it; the warning also
+names `sector=`.
+
+```python
+"""cand4: the edge warning of charge_scan tells the caller to "raise span
+(span=1)", but cluster_poles and cluster_didv, the public routes that call
+charge_scan, have no span keyword and pass none (cluster_didv forwards its
+kwargs to cluster_poles, whose extra kwargs go to head_tail_poles), so the
+keyword the warning names cannot be given from them. Scripted solves (no
+DMRG): the lowest sector stays at the edge after SCAN_EXTEND more sectors."""
+import inspect
+import types
+import warnings
+
+from dmrgpy import nrgclustermps
+
+# energies fall with Nf without end, so the head is always at the top edge
+SCRIPT = {nf: {32: [-1.0 - 0.01*nf], 256: [-1.001 - 0.01*nf]}
+          for nf in range(10, 30)}
+fc = types.SimpleNamespace(impurity=[0, 1, 2, 3], wilson=list(range(4, 18)),
+                           maxm=256, nsweeps=30)
+
+
+def fake(chain, Nf, Sz=None, maxm=None, nsweeps=None):
+    m = chain.maxm if maxm is None else maxm
+    e = SCRIPT[Nf][m][0]
+    return types.SimpleNamespace(
+        maxm=m, nsweeps=chain.nsweeps, head_sweeps=None,
+        head_sector=dict(Nf=Nf, Sz=Nf % 2 if Sz is None else Sz),
+        head_energy=e, head_source=chain), e
+
+
+nrgclustermps.sector_state = fake
+with warnings.catch_warnings(record=True) as wl:
+    warnings.simplefilter("always")
+    c, e0, en = nrgclustermps.charge_scan(fc, ne=3)
+msgs = [str(w.message) for w in wl if "edge" in str(w.message)]
+for m in msgs:
+    print("warning:", m)
+params = inspect.signature(nrgclustermps.cluster_poles.__wrapped__
+                           if hasattr(nrgclustermps.cluster_poles,
+                                      "__wrapped__")
+                           else nrgclustermps.cluster_poles).parameters
+src = inspect.getsource(inspect.unwrap(nrgclustermps.cluster_poles))
+call = [ln.strip() for ln in src.splitlines() if "charge_scan(fc" in ln]
+print("cluster_poles has a span keyword:", "span" in params)
+print("its call of charge_scan:", call)
+named = any("raise span" in m for m in msgs)
+print("VERDICT: %s" % ("HOLE: the edge warning names span, which "
+                       "cluster_poles cannot take" if named and
+                       "span" not in params else "no hole"))
+```
+
+```
+warning: charge_scan: the lowest sector Nf = 21 is at the edge of the scan 16..21, also after 3 more sectors were scanned beyond it, so a sector outside it may be lower; raise span (span=1) or give ne
+cluster_poles has a span keyword: False
+its call of charge_scan: ['c, _, _ = charge_scan(fc, ne=ne, scan_maxm=scan_maxm, starts=starts,']
+VERDICT: HOLE: the edge warning names span, which cluster_poles cannot take
+exit 0
+```
+
+### 10. order= given as a NumPy permutation is refused with "the truth value of an array is ambiguous" while a list works
+
+`bug` &middot; severity **LOW** &middot; CONFIRMED &middot; lens `scan`
+
+**Status**: FIXED (`isinstance(order, str)` before the string compares).
+
+```python
+"""cand3: cluster_head_chain (and so cluster_poles and cluster_didv) refuses an
+order given as a NumPy permutation, the natural output of np.argsort, with an
+unrelated error: `order == "index"` on an int array is an elementwise
+comparison (all False since NumPy 1.25), and `if` on it raises "The truth
+value of an array ... is ambiguous". The same permutation as a list works.
+No solve: the chain is only built."""
+import sys
+import numpy as np
+
+sys.path.insert(0, "<repo>/tests")
+from dmrgpy import nrgclustermps  # noqa: E402
+from test_impurity_cluster_nrg import CLUSTERS  # noqa: E402
+from test_nrgclustermps import TD, hcluster, wilson  # noqa: E402
+
+eps, t = wilson(4)
+model = CLUSTERS["trimer"]
+res = {}
+for label, order in (("list", [2, 0, 1]), ("tuple", (2, 0, 1)),
+                     ("np.array", np.array([2, 0, 1])),
+                     ("np.argsort", np.argsort([0.3, 0.5, 0.1]))):
+    try:
+        fc = nrgclustermps.cluster_head_chain(
+            hcluster(model), [0.5, 0.5, 0.7], TD, eps, t, order=order,
+            itensor_version="python")
+        res[label] = ("ok", fc.orbital_pos)
+    except Exception as err:  # what the claim is about
+        res[label] = (type(err).__name__, str(err)[:90])
+    print("order as %-10s -> %s" % (label, res[label]))
+bad = res["list"][0] == "ok" and res["np.array"][0] != "ok"
+print("VERDICT: %s" % ("HOLE: a NumPy permutation is refused with %s while "
+                       "the list works" % res["np.array"][0] if bad else
+                       "no hole: a NumPy permutation is accepted"))
+```
+
+```
+order as list       -> ('ok', [1, 2, 0])
+order as tuple      -> ('ok', [1, 2, 0])
+order as np.array   -> ('ValueError', 'The truth value of an array with more than one element is ambiguous. Use a.any() or a.all(')
+order as np.argsort -> ('ValueError', 'The truth value of an array with more than one element is ambiguous. Use a.any() or a.all(')
+VERDICT: HOLE: a NumPy permutation is refused with ValueError while the list works
+exit 0
+```
+
+### 11. Terms of zero coefficient set the default order of the head: two spellings of one Hamiltonian give [3, 2, 0, 1] and [0, 2, 3, 1]
+
+`bug` &middot; severity **LOW** &middot; CONFIRMED &middot; lens `scan`
+
+**Status**: FIXED. The default order is read from the simplified operator;
+the H set on the chain is unchanged. NUMBERS CHANGE through the order
+(truncation and start noise of the head).
+
+```python
+"""cand5: graph_order reads the raw terms of the cluster operator, and
+`0.0*op` keeps its terms (MultiOperator.multiply_scalar), so a term with a
+zero coefficient, such as the pair hopping or the Hund term of an hcluster
+written for every model with Jp = 0 and JH = 0, counts as a neighbour of
+the bath orbital and sets the default order of the head. _check_cluster
+simplifies only for its own checks and hands graph_order the raw operator.
+No solve: the head chain is only built."""
+import sys
+
+sys.path.insert(0, "<repo>/tests")
+from dmrgpy import fermionchain, nrgclustermps  # noqa: E402
+from test_nrgclustermps import TD, hcluster, wilson  # noqa: E402
+
+# four orbitals, bath on orbital 1, its one real neighbour orbital 2; the
+# hcluster of the tests always adds Jp and JH terms on orbitals 0 and 1
+model = dict(e=[0.0, 0.0, 0.0, 0.0], hop={(1, 2): 0.3, (2, 3): 0.2,
+                                         (0, 3): 0.1},
+             U=[1.0, 1.0, 1.0, 1.0], Jp=0.0, JH=0.0)
+v = [0.0, 1.0, 0.0, 0.0]
+fc0 = fermionchain.Spinful_Fermionic_Chain_Native(4)
+h = hcluster(model)(fc0, list(range(4)))
+raw = nrgclustermps.graph_order(h, v)
+clean = nrgclustermps.graph_order(h.simplify(), v)
+eps, t = wilson(4)
+fc = nrgclustermps.cluster_head_chain(hcluster(model), v, TD, eps, t,
+                                      itensor_version="python")
+default = [fc.orbital_pos.index(j) for j in range(4)]
+print("terms raw %d, simplified %d" % (len(h.op), len(h.simplify().op)))
+print("graph_order on the raw operator:        ", raw)
+print("graph_order on the simplified operator: ", clean)
+print("default order of cluster_head_chain:    ", default)
+print("VERDICT: %s" % ("HOLE: terms of zero coefficient set the default "
+                       "order" if raw != clean and default == raw else
+                       "no hole"))
+```
+
+```
+terms raw 33, simplified 16
+graph_order on the raw operator:         [3, 2, 0, 1]
+graph_order on the simplified operator:  [0, 2, 3, 1]
+default order of cluster_head_chain:     [3, 2, 0, 1]
+VERDICT: HOLE: terms of zero coefficient set the default order
+exit 0
+```
+
+### 12. The union of the hand-over contracts the blocks between two flipped partners again, which follow from the others by symmetry to 1.5e-15: 27% of the union contractions
+
+`performance` &middot; CONFIRMED &middot; lens `perf-head`
+
+**Status**: OPEN. Not done in this pass.
+
+```python
+"""cand3 (perf-head): the block contractions of _union_basis.
+
+With m exports (head, states and members) and flip=True the union has
+n = 2m generators [e_1, R e_1, e_2, R e_2, ...], R = (x)u the spin flip of
+spin_flip_matrix, real and orthogonal. M(op) contracts every pair from
+site 0: n(n+1)/2 block_matrix (or overlap) calls for G, N, Sz and H, n^2
+for f_up, f_dn and each tip. For two flipped partners
+
+    <R g|O|R h> = <g|R^T O R|h>,
+
+and R^T O R is O for G (R orthogonal), N, and the block H of a B = 0,
+SU(2) head; -Sz for Sz; -f_dn for f_up and f_up for f_dn (from
+R c_up R^T = c_dn, R c_dn R^T = -c_up, the relations spin_flip_matrix
+fixes, and R keeps the parity of every site, so it commutes with the
+Jordan-Wigner string). So the m(m+1)/2 (R, R) blocks of each symmetric
+operator and the m^2 of f_up and f_dn follow from blocks computed anyway.
+
+Part A checks these relations on the trimer head at T > 0 (exports of the
+head, scan_states and spin_states) and measures the share of the
+contraction time they would save. Part B prints the dtype of the MPO
+arrays Export.mpo returns (a complex W runs every contraction in complex
+arithmetic on real isometries). Part C times one block_matrix at the
+production shape (chi 256, d 4, 23 block sites, MPO bond 12, random real
+isometries) with a real and with a complex W.
+"""
+import sys
+import time
+import warnings
+
+import numpy as np
+
+sys.path.insert(0, "<11de86a7>/tests")
+
+from dmrgpy import cppext, nrgclustermps, nrgmps, wilsonchain
+from test_impurity_cluster_nrg import CLUSTERS
+from test_nrgclustermps import TD, hcluster
+
+version = 3 if cppext.available(3) else "python"
+NH, MAXM, K0 = (7, 48, 2) if version == 3 else (5, 24, 1)
+eps, t = wilsonchain.wilson_chain(NH, Lambda=2.0, band=(-0.5, 0.5), z=0.3,
+                                  mesh="zp")
+fc = nrgclustermps.cluster_head_chain(hcluster(CLUSTERS["trimer"]),
+                                      [0.0, 0.6, 0.8], TD, eps, t,
+                                      itensor_version=version, maxm=MAXM)
+np.random.seed(3)
+with warnings.catch_warnings():
+    warnings.simplefilter("ignore")
+    c, e0, en = nrgclustermps.charge_scan(fc, scan_maxm=MAXM//3)
+    states = nrgclustermps.scan_states(c) + nrgclustermps.spin_states(c)
+    exs = [nrgmps.Export(c)] + [nrgmps.Export(s) for s in states]
+p = len(c.impurity) + K0
+shared = nrgclustermps._with_cached_mpo(exs[0])
+for e in exs:
+    e.mpo = shared.mpo # one cache, so that part A times contractions only
+u = nrgmps.spin_flip_matrix(c, exs[0])
+gens = []
+for e in exs:
+    gens += [e, e.flipped(u)]
+Nop, Szop = nrgmps.block_charges(c, p)
+ops = dict(G=None, N=Nop, Sz=Szop, H=nrgmps.block_hamiltonian(c, p),
+           Cup=c.Cup[p], Cdn=c.Cdn[p])
+for name, op in ops.items():
+    if op is not None:
+        shared.mpo(op) # build once, outside the timings
+print("backend", version, "head", len(fc.impurity) + NH, "sites, maxm",
+      MAXM, "bond p =", p, "exports", len(exs), "generators", len(gens),
+      "chi", [g.chi(p) for g in exs])
+
+# Part B
+print("Part B, dtype of Export.mpo:",
+      {k: str(shared.mpo(op)[0].dtype) for k, op in ops.items()
+       if op is not None})
+cplx = any(np.iscomplexobj(shared.mpo(op)[0]) for op in ops.values()
+           if op is not None)
+
+# Part A
+SYM = ("G", "N", "Sz", "H")
+blocks, times = {}, {}
+for name, op in ops.items():
+    n = len(gens)
+    for i in range(n):
+        for j in range(n):
+            if name in SYM and j < i:
+                continue
+            t0 = time.perf_counter()
+            b = (gens[i].overlap(gens[j], p) if op is None
+                 else gens[i].block_matrix(op, p, gens[j]))
+            times[(name, i, j)] = time.perf_counter() - t0
+            blocks[(name, i, j)] = b
+rule = dict(G=("G", 1.0), N=("N", 1.0), Sz=("Sz", -1.0), H=("H", 1.0),
+            Cup=("Cdn", -1.0), Cdn=("Cup", 1.0))
+t_all = sum(times.values())
+t_save, worst = 0.0, {}
+for name in ops:
+    src, sign = rule[name]
+    scale = max(np.max(np.abs(b)) for (k, _, _), b in blocks.items()
+                if k == name)
+    dev = 0.0
+    for (k, i, j), b in blocks.items():
+        if k != name or i % 2 == 0 or j % 2 == 0:
+            continue
+        ref = blocks[(src, i - 1, j - 1)]
+        dev = max(dev, float(np.max(np.abs(b - sign*ref)))/scale)
+        t_save += times[(k, i, j)]
+    worst[name] = dev
+    print("Part A %-3s blocks %3d, (R,R) blocks %3d, max |<Rg|O|Rh> - "
+          "rule|/max %.2e" % (name, sum(1 for k in blocks if k[0] == name),
+                              sum(1 for k in blocks if k[0] == name
+                                  and k[1] % 2 and k[2] % 2), dev))
+print("Part A: (R,R) blocks take %.3f s of %.3f s of contractions (%.0f%%)"
+      % (t_save, t_all, 100*t_save/t_all))
+
+# Part C
+rng = np.random.default_rng(0)
+chi, d, L, w = 256, 4, 23, 12
+As, a = [], 1
+for j in range(L):
+    b = min(chi, a*d)
+    Q, _ = np.linalg.qr(rng.standard_normal((a*d, b)))
+    As.append(np.ascontiguousarray(Q.reshape(a, d, b)))
+    a = b
+W = [rng.standard_normal((1 if j == 0 else w, d, d, 1 if j == L - 1 else w))
+     for j in range(L)]
+ex = nrgmps.Export.__new__(nrgmps.Export)
+ex.As, ex.L = As, L
+tc = {}
+for kind, WW in (("real", W), ("complex", [x.astype(complex) for x in W])):
+    ex.mpo = lambda op, WW=WW: WW
+    t0 = time.perf_counter()
+    Mr = ex.block_matrix(None, L - 1)
+    tc[kind] = time.perf_counter() - t0
+print("Part C, one block_matrix at chi %d, w %d, %d sites: real W %.2f s, "
+      "complex W %.2f s (x%.1f)" % (chi, w, L, tc["real"], tc["complex"],
+                                    tc["complex"]/tc["real"]))
+ok = max(worst.values()) < 1e-10
+print("VERDICT: the (R,R) blocks %s the rule to %.1e and are %.0f%% of the "
+      "union contractions; Export.mpo is %s, so a real W would save %s" % (
+          "follow" if ok else "do NOT follow", max(worst.values()),
+          100*t_save/t_all, "complex" if cplx else "real",
+          "x%.1f per contraction" % (tc["complex"]/tc["real"]) if cplx
+          else "nothing"))
+```
+
+```
+backend 3 head 10 sites, maxm 48 bond p = 5 exports 4 generators 8 chi [48, 48, 48, 48]
+Part B, dtype of Export.mpo: {'N': 'float64', 'Sz': 'float64', 'H': 'float64', 'Cup': 'float64', 'Cdn': 'float64'}
+Part A G   blocks  36, (R,R) blocks  10, max |<Rg|O|Rh> - rule|/max 3.87e-24
+Part A N   blocks  36, (R,R) blocks  10, max |<Rg|O|Rh> - rule|/max 8.83e-18
+Part A Sz  blocks  36, (R,R) blocks  10, max |<Rg|O|Rh> - rule|/max 2.22e-16
+Part A H   blocks  36, (R,R) blocks  10, max |<Rg|O|Rh> - rule|/max 5.74e-16
+Part A Cup blocks  64, (R,R) blocks  16, max |<Rg|O|Rh> - rule|/max 1.45e-15
+Part A Cdn blocks  64, (R,R) blocks  16, max |<Rg|O|Rh> - rule|/max 1.45e-15
+Part A: (R,R) blocks take 0.068 s of 0.255 s of contractions (27%)
+Part C, one block_matrix at chi 256, w 12, 23 sites: real W 3.40 s, complex W 11.71 s (x3.4)
+VERDICT: the (R,R) blocks follow the rule to 1.5e-15 and are 27% of the union contractions; Export.mpo is real, so a real W would save nothing
+exit 0
+```
+
+## Refuted, or not confirmed by their own run
+
+- `scan` cand1, a recheck that leaves a third sector unchecked: the
+  existing spread warning fires.
+- `deferred` cand2, constants of the finish not in `_FINISH_CONSTANTS`: a
+  changed THERMAL_POINTS moved nothing measurable.
+- `certificates` cand1, a grid that stops below the cluster bands: the
+  extended grid moves the change by less than 1e-3; the change grows from
+  0.33 to 0.56 as b goes from 0.6 to 0.15.
+- `task` cand1 and cand2, a TASK stop that certifies a curve it does not
+  converge: 1.7e-6 of the peak at b 0.3, 4.1e-5 with a deeper join; only
+  b = 0.1 reaches 4e-3.
+- `perf-head` cand1, an energy stop for the v3 sector solves: in the sweep
+  records of a production twist (maxm 256) no solve has two sweeps below
+  3.3e-9 in 30, so it would save nothing there.
+- `perf-head` cand2, repeated Export, MPO and member builds: bit-equal,
+  but 1% of the call.
+
+## Left open, and new leads
+
+- The start spread of the "python" route with the closed basis (finding
+  1): 8.9e-2 of the peak at maxm 32 on the dimer, 39 to 44 states. Two
+  leads: a cut of the flipped directions by their weight in the
+  symmetrized density matrix (rho + R rho R^dag)/2, closed under R
+  exactly, gated on whether the "python" extras sit a decade below the
+  joined directions of v3; and a truncation of the "python" head solves
+  that keeps whole multiplets, as ITensor v3 does, as a keyword for the
+  head only, measured by the spread of the head energy over starts.
+- Finding 12, the symmetry of the union blocks.
+- An anisotropic cluster that keeps the flip and breaks SU(2) passes the
+  check; whether to refuse it, or refuse it without sector=, is the
+  author's pick.
+- The 136 s that a production profile charged to `check_gs_convergence`
+  are not explained by its own code (it would need 7e6 terms of H).
+- The Gram cut of `_union_basis` is relative to the largest eigenvalue,
+  which grows with near-duplicate generators.
+- `multiplet_members` with M0 None checks only the mean of S^z.
+- The `_head_multiplet` cache keys on the head energy, which `set_gs`
+  does not change; no code path does that today.
+- `_fixed_left` keeps three copies of the environments per operator,
+  not counted by `batch_size`; the JAX store is sized by the cap of
+  blocks, not by the stop.
+- Two tests fail when run after the other `test_nrgmps*.py` files and
+  pass alone, on `11de86a7` too: `test_nrgmps_real_export.py::test_a_truncated_head_is_handed_over[1-3]`
+  (chi 11 against 12) and `test_task_bond_padding.py::test_an_int_pad_inflates_the_pole_variances`
+  (1.87e-12 against 1e-12, a lead of the 2026-12-10 record).
+
+## Not a finding: the GPU stage of TASK
+
+The two-stage route of 2026-12-12 was validated the same night on a GPU node:
+on an H100 the finish of two production twists (20 orbitals, maxm 256)
+took 66 and 78 s against 1964 and 2089 s with NumPy on one core, the
+Krylov stop took the same decisions, and the curves agree to 4.2e-8 of
+the peak at b 0.5 and 4.6e-7 at b 0.15.
