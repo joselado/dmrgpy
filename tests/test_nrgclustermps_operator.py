@@ -126,6 +126,12 @@ def test_graph_order_gives_the_same_operator_on_the_head():
         h, v, TD, eps, t, order=nrgclustermps.graph_order(h, v), **kw)
     assert a.orbital_pos == b.orbital_pos
     assert (a.hamiltonian - b.hamiltonian).is_zero()
+    # the default is the graph order, "index" the order of the index
+    c = nrgclustermps.cluster_head_chain(h, v, TD, eps, t, **kw)
+    assert c.orbital_pos == a.orbital_pos
+    d = nrgclustermps.cluster_head_chain(h, [1.0, 0, 0, 0, 0], TD, eps, t,
+                                         order="index", **kw)
+    assert [d.orbital_pos[i] for i in range(n)] == [4, 0, 1, 2, 3]
     with pytest.raises(ValueError, match="order must be"):
         nrgclustermps.cluster_head_chain(h, v, TD, eps, t, order="bfs", **kw)
 

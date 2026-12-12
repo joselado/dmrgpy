@@ -3927,3 +3927,22 @@ T = 0.03 hold 48, 64 and 196 states (plain, joined, enriched) instead of
 48, 80 and 240. Every result whose head was at the edge of the first
 span moves: at T = 0 when a sector further out was lower, at T > 0 also
 through the states joined.
+
+## The 2026-12-12 order of the cluster orbitals on the head
+
+`nrgclustermps.cluster_head_chain` (and so `cluster_poles` and
+`cluster_didv`) still puts the orbital of largest |v_i| on the last
+cluster site, next to the Wilson chain, and now orders the others by
+their index or its reverse, whichever puts the orbitals that share a term
+with the bath orbital nearer to it (`graph_order`); before it was always
+the order of the index (now `order="index"`). A chain coupled at its
+first orbital is then reversed, so its hoppings no longer cross the
+whole cluster. Measured over three random starts per order at maxm 128:
+on a doped 10-orbital chain with the bath on its end orbital the
+truncation error of the head is 2.7e-6 to 3.3e-6 against 5.4e-5 to
+7.8e-5, and the energy -1.53670 to -1.53671 against -1.53545 to -1.53634;
+on 20 orbitals -3.29678 to -3.29763 against -3.28496 to -3.29107, lower
+than the index order at maxm 256 (-3.28915). With the bath on an
+interior orbital the two orders agree within the spread of the starts.
+Every result of a cluster whose bath orbital is near its first orbital
+moves, by the truncation of the head.
