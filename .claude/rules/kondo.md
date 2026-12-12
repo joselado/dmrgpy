@@ -1061,10 +1061,13 @@ makes `charge_scan` go on to the next charge, up to `SCAN_EXTEND` = 3
 scan states that join at T > 0 are the charges next to the head, Nf - 1
 and Nf + 1; do NOT go back to the other sectors of the first span, which
 missed Nf - 1 for a head at its edge (`test_nrgclustermps_review.py::
-test_the_charge_scan_goes_on_past_its_edge`). The default order of the head is
-`graph_order`: the index order or its reverse, the bath orbital last.
-Do NOT fold the cluster around its bath orbital: on 20 orbitals the
-fold was 5.3e-2 higher in energy at maxm 128 than one long hopping.
+test_the_charge_scan_goes_on_past_its_edge`). The default order of the head is the
+index order with the bath orbital last; `order="graph"` (the index
+order or its reverse) is an option, not measured to be better. Do NOT
+fold the cluster around its bath orbital: on 20 orbitals the fold was
+5e-2 higher in energy at maxm 128. One sector solve of such a head
+varies by 5e-3 from start to start at maxm 128, so compare orders over
+several starts, never one solve each.
 
 On v3 a sector solve keeps the impurity charges of its start, since no term
 of H moves charge on or off an impurity site: S > 1/2 (`ysr.py`,

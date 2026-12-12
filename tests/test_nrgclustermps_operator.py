@@ -101,6 +101,15 @@ def test_graph_order_reverses_a_chain_coupled_near_its_start():
     v = np.zeros(n)
     v[1] = 1.0
     assert nrgclustermps.graph_order(h, v) == [6, 5, 4, 3, 2, 0, 1]
+    # a constant written with an identity factor on the bath orbital, as
+    # (N - 1/2) products leave it, joins nothing
+    fc0 = fermionchain.Spinful_Fermionic_Chain_Native(n)
+    hc = h + 0.3*(fc0.Nup[n - 1] - 0.5)*(fc0.Ndn[1] - 0.5)
+    hc = hc + sum(0.1*(fc0.Nup[i] - 0.5)*(fc0.Ndn[i] - 0.5) for i in range(n))
+    assert any(f[0] == "Id" for t in hc.op for f in t[1:])
+    v = np.zeros(n)
+    v[0] = 1.0
+    assert nrgclustermps.graph_order(hc, v) == [6, 5, 4, 3, 2, 1, 0]
 
 
 def test_graph_order_gives_the_same_operator_on_the_head():

@@ -298,17 +298,22 @@ def graph_order(h, v):
     distances to site no - 1; the order of the index on a tie). A chain
     coupled at its end is then in order up to the bath orbital, where the
     index order made the hoppings of that orbital cross up to no - 2
-    bonds. A fold of the chain around its bath orbital was measured and is
-    not used: on 20 orbitals with the bath in the middle its head was 5e-2
-    higher in energy at maxm 128, since every cut of the fold holds the
-    entanglement of both arms, against 5e-3 lower for the bath at the end
-    with the reversed order (2026-12-12)."""
+    bonds. Whether that lowers the energy of the head at a given maxm is
+    not measured yet: one sector solve of a 20-orbital head at maxm 128
+    differs from start to start by 5e-3, so a comparison needs several
+    starts. A fold of the chain around its bath orbital (every hopping
+    within two bonds) was measured and is not used: on 20 orbitals with
+    the bath in the middle its head was 5e-2 higher in energy at maxm
+    128, since every cut of the fold holds the entanglement of both arms
+    (2026-12-12)."""
     v = np.asarray(v, dtype=float).ravel()
     no = len(v)
     u = int(np.argmax(np.abs(v)))
     nb = set()
     for term in h.op:
-        sites = {f[1] for f in term[1:] if 0 <= f[1] < no}
+        # an identity factor (a constant times "Id" on some site, as the
+        # normal ordering of an interaction leaves it) joins nothing
+        sites = {f[1] for f in term[1:] if 0 <= f[1] < no and f[0] != "Id"}
         if u in sites:
             nb |= sites - {u}
 
@@ -339,11 +344,11 @@ def cluster_head_chain(hcluster, v, tD, eps, t, mu=0.0, order=None,
     to the Wilson site 0. eps: the nh onsite energies, t: the nh - 1
     hoppings between the Wilson sites of the head. mu is subtracted as
     -mu N_cluster. order: the orbitals in the order of the sites (order[j]
-    is the orbital on site j); by default (None, or "graph") the orbital
-    of largest |v_i| is on site no - 1, next to the Wilson chain, and the
-    others keep the order of their index, or its reverse when the
-    orbitals the bath orbital shares a term with then sit nearer to it
-    (graph_order; before 2026-12-12 always the order of the index). maxm, nsweeps and cutoff are the DMRG settings of the chain.
+    is the orbital on site j); by default the orbital of largest |v_i| is
+    on site no - 1, next to the Wilson chain, and the others keep the
+    order of their index. order="graph" takes that order or its reverse,
+    whichever puts the orbitals the bath orbital shares a term with
+    nearer to it (graph_order), which is not measured to be better yet. maxm, nsweeps and cutoff are the DMRG settings of the chain.
 
     The chain stores what the hand-over reads: impurity (the cluster
     sites), wilson (the Wilson sites), wilson_chain = (eps, t), tD, v,
@@ -370,16 +375,19 @@ def cluster_head_chain(hcluster, v, tD, eps, t, mu=0.0, order=None,
         raise ValueError("the head needs at least 2 Wilson sites, with nh "
                          "energies and nh - 1 hoppings; got %d and %d"
                          % (nh, len(t)))
-    if isinstance(order, str) and order != "graph":
-        raise ValueError("order must be None, \"graph\" or a permutation "
-                         "of the orbitals, got %r" % (order,))
-    if order is None or isinstance(order, str):
+    if isinstance(order, str):
+        if order != "graph":
+            raise ValueError("order must be None, \"graph\" or a "
+                             "permutation of the orbitals, got %r" % (order,))
         fc0 = fermionchain.Spinful_Fermionic_Chain_Native(
             no + nh, itensor_version=itensor_version)
         h0 = _check_cluster(_as_hcluster(hcluster)(fc0, list(range(no))), no)
         if h0 is None:
             h0 = MultiOperator()
         order = graph_order(h0, v)
+    if order is None:
+        u = int(np.argmax(np.abs(v)))
+        order = [i for i in range(no) if i != u] + [u]
     order = [int(i) for i in order]
     if sorted(order) != list(range(no)):
         raise ValueError("order must be a permutation of the %d orbitals, "
