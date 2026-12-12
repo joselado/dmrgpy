@@ -690,7 +690,9 @@ units of the peak, against the spread of the exact route over keep):
 At 10 orbitals and maxm 256 every certificate of every twist passed. At
 20 orbitals (one hole) one twist is not converged at maxm 256: on an
 interior bath orbital `basis_change` fell from 0.365 at maxm 128 to
-0.134 at maxm 256, at 4.2 hours and 12 GB on one core, and the heads mix
+0.134 at maxm 256, at 4.2 hours and 12 GB on one core; on the end bath
+orbital with the reversed order it fell from 0.41 to 0.070, at 2.9 hours
+and 12 GB, with the charge of the head the same at both maxm. The heads mix
 spin multiplets, as weakly coupled end spins make them nearly
 degenerate. BLAS threads do not shorten a sector solve (1, 4 and 8
 threads gave 510, 626 and 642 s at maxm 256), so the cost is one core per
