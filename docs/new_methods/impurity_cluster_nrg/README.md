@@ -558,6 +558,13 @@ The knobs of the head replace window, dn and keep0 of the exact shell.
   resolves only what lies below w_join = t_k0. A later hand-over leaves
   more of the dynamics to the basis: at maxm 128 the error below
   w_join/2 on M3 was 9%, 28% and 37% at k0 = 2, 4 and 6.
+- `order`: the orbitals on the sites of the head. By default the bath
+  orbital is on the last cluster site and the others keep the order of
+  their index or its reverse, whichever puts the neighbours of the bath
+  orbital nearer to it. For a chain coupled at its first orbital this
+  reverses the chain; on 10 orbitals it made the truncation error of the
+  head 20 times smaller. A fold of the chain around a middle bath orbital
+  is worse, by 5e-2 in energy on 20 orbitals.
 - `nh`: the Wilson sites of the head, 14 by default. The head needs
   sites beyond k0 to fix the basis, and every probe used 12 to 14.
 - `keep`: the states per shell of the tail, 1200 by default.
