@@ -3927,3 +3927,19 @@ T = 0.03 hold 48, 64 and 196 states (plain, joined, enriched) instead of
 48, 80 and 240. Every result whose head was at the edge of the first
 span moves: at T = 0 when a sector further out was lower, at T > 0 also
 through the states joined.
+
+## The 2026-12-12 order of the cluster orbitals on the head
+
+`nrgclustermps.cluster_head_chain` (and so `cluster_poles` and
+`cluster_didv`) still puts the orbital of largest |v_i| on the last
+cluster site, next to the Wilson chain, but now orders the others by
+their index or its reverse, whichever puts the orbitals that share a term
+with the bath orbital nearer to it (`graph_order`); before it was always
+the order of the index. A chain coupled at its first orbital is now
+reversed, so its hoppings no longer cross the whole cluster: on 20
+orbitals with the bath on orbital 1 the head energy at maxm 128 is
+-3.29189 against -3.28664 (and at maxm 64 already -3.28240), on 10
+orbitals -1.53634 against -1.53545. A bath orbital in the middle keeps
+the old order exactly. A fold of the chain around the bath orbital was
+measured and is not used: it was 5.3e-2 higher at maxm 128 on 20
+orbitals. Results move only by the truncation of the head.

@@ -148,6 +148,7 @@ import warnings
 import numpy as np
 
 from . import nrgmps, nrgspectral
+from .multioperator import MultiOperator
 
 VERSIONS = ("python", 3) # the backends with conserved sectors
 BASES = ("plain", "joined", "enriched")
@@ -286,6 +287,40 @@ def _as_hcluster(hcluster):
     return cluster_from_operator(hcluster)
 
 
+def graph_order(h, v):
+    """The order of the orbitals on the sites of the head (order[j] is the
+    orbital on site j) for the cluster Hamiltonian h, a MultiOperator with
+    orbital i on site i, and the coupling vector v. The orbitals keep a
+    linear order, the order of their index or its reverse, with the
+    orbital of largest |v_i| moved to site no - 1, next to the Wilson
+    chain; of the two, the one whose bath orbital has the orbitals it
+    shares a term with on the nearer sites (the smaller sum of their
+    distances to site no - 1; the order of the index on a tie). A chain
+    coupled at its end is then in order up to the bath orbital, where the
+    index order made the hoppings of that orbital cross up to no - 2
+    bonds. A fold of the chain around its bath orbital was measured and is
+    not used: on 20 orbitals with the bath in the middle its head was 5e-2
+    higher in energy at maxm 128, since every cut of the fold holds the
+    entanglement of both arms, against 5e-3 lower for the bath at the end
+    with the reversed order (2026-12-12)."""
+    v = np.asarray(v, dtype=float).ravel()
+    no = len(v)
+    u = int(np.argmax(np.abs(v)))
+    nb = set()
+    for term in h.op:
+        sites = {f[1] for f in term[1:] if 0 <= f[1] < no}
+        if u in sites:
+            nb |= sites - {u}
+
+    def cost(order):
+        pos = {o: k for k, o in enumerate(order)}
+        return sum(no - 1 - pos[i] for i in nb)
+
+    fwd = [i for i in range(no) if i != u] + [u]
+    rev = [i for i in range(no - 1, -1, -1) if i != u] + [u]
+    return rev if cost(rev) < cost(fwd) else fwd
+
+
 def cluster_head_chain(hcluster, v, tD, eps, t, mu=0.0, order=None,
                        itensor_version=None, maxm=128, nsweeps=20,
                        cutoff=1e-12):
@@ -304,9 +339,11 @@ def cluster_head_chain(hcluster, v, tD, eps, t, mu=0.0, order=None,
     to the Wilson site 0. eps: the nh onsite energies, t: the nh - 1
     hoppings between the Wilson sites of the head. mu is subtracted as
     -mu N_cluster. order: the orbitals in the order of the sites (order[j]
-    is the orbital on site j); by default the orbital of largest |v_i|
-    is on site no - 1, next to the Wilson chain, and the others keep their
-    order. maxm, nsweeps and cutoff are the DMRG settings of the chain.
+    is the orbital on site j); by default (None, or "graph") the orbital
+    of largest |v_i| is on site no - 1, next to the Wilson chain, and the
+    others keep the order of their index, or its reverse when the
+    orbitals the bath orbital shares a term with then sit nearer to it
+    (graph_order; before 2026-12-12 always the order of the index). maxm, nsweeps and cutoff are the DMRG settings of the chain.
 
     The chain stores what the hand-over reads: impurity (the cluster
     sites), wilson (the Wilson sites), wilson_chain = (eps, t), tD, v,
@@ -333,9 +370,16 @@ def cluster_head_chain(hcluster, v, tD, eps, t, mu=0.0, order=None,
         raise ValueError("the head needs at least 2 Wilson sites, with nh "
                          "energies and nh - 1 hoppings; got %d and %d"
                          % (nh, len(t)))
-    if order is None:
-        u = int(np.argmax(np.abs(v)))
-        order = [i for i in range(no) if i != u] + [u]
+    if isinstance(order, str) and order != "graph":
+        raise ValueError("order must be None, \"graph\" or a permutation "
+                         "of the orbitals, got %r" % (order,))
+    if order is None or isinstance(order, str):
+        fc0 = fermionchain.Spinful_Fermionic_Chain_Native(
+            no + nh, itensor_version=itensor_version)
+        h0 = _check_cluster(_as_hcluster(hcluster)(fc0, list(range(no))), no)
+        if h0 is None:
+            h0 = MultiOperator()
+        order = graph_order(h0, v)
     order = [int(i) for i in order]
     if sorted(order) != list(range(no)):
         raise ValueError("order must be a permutation of the %d orbitals, "

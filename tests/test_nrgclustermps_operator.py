@@ -70,3 +70,52 @@ def test_a_chain_without_hamiltonian_and_other_objects_are_refused():
     with pytest.raises(TypeError, match="hcluster must be"):
         nrgclustermps.cluster_head_chain(np.eye(4), [1.0, 0.0], TD, eps, t,
                                          itensor_version="python")
+
+
+def chain_operator(n):
+    """A spinful chain of n orbitals with nearest-neighbour hopping, as a
+    MultiOperator with orbital i on site i."""
+    fc0 = fermionchain.Spinful_Fermionic_Chain_Native(n)
+    h = 0
+    for i in range(n - 1):
+        h = h + (fc0.Cdagup[i]*fc0.Cup[i + 1] + fc0.Cdagdn[i]*fc0.Cdn[i + 1])
+    return h + h.get_dagger()
+
+
+def test_graph_order_reverses_a_chain_coupled_near_its_start():
+    """graph_order keeps the chain linear and picks its direction: coupled
+    at its first orbital the chain is reversed, so that the neighbour of
+    the bath orbital is next to it; coupled at its last orbital or in its
+    middle it keeps the order of the index, the bath orbital last."""
+    n = 7
+    h = chain_operator(n)
+    v = np.zeros(n)
+    v[0] = 1.0
+    assert nrgclustermps.graph_order(h, v) == [6, 5, 4, 3, 2, 1, 0]
+    v = np.zeros(n)
+    v[n - 1] = 1.0
+    assert nrgclustermps.graph_order(h, v) == list(range(n))
+    v = np.zeros(n)
+    v[3] = 1.0
+    assert nrgclustermps.graph_order(h, v) == [0, 1, 2, 4, 5, 6, 3]
+    v = np.zeros(n)
+    v[1] = 1.0
+    assert nrgclustermps.graph_order(h, v) == [6, 5, 4, 3, 2, 0, 1]
+
+
+def test_graph_order_gives_the_same_operator_on_the_head():
+    """order="graph" is only another order of the sites: the head chain
+    holds the same operator as with the permutation given by hand."""
+    eps, t = wilson(4)
+    n = 5
+    h = chain_operator(n)
+    v = [0.0, 0.0, 1.0, 0.0, 0.0]
+    kw = dict(itensor_version="python")
+    a = nrgclustermps.cluster_head_chain(h, v, TD, eps, t, order="graph",
+                                         **kw)
+    b = nrgclustermps.cluster_head_chain(
+        h, v, TD, eps, t, order=nrgclustermps.graph_order(h, v), **kw)
+    assert a.orbital_pos == b.orbital_pos
+    assert (a.hamiltonian - b.hamiltonian).is_zero()
+    with pytest.raises(ValueError, match="order must be"):
+        nrgclustermps.cluster_head_chain(h, v, TD, eps, t, order="bfs", **kw)
