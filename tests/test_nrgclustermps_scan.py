@@ -114,9 +114,12 @@ def test_a_scan_solve_that_stops_high_no_longer_decides(monkeypatch):
     high (the scan can be the truncation). The energies of the scan are
     returned as they were, every solve is recorded, and the states of the
     other sectors at maxm 64 serve the hand-over at T > 0 without a new
-    solve. With starts=1, the route before 2026-12-11, the same solves
-    give Nf = 16."""
-    fc, calls = scripted(monkeypatch, {32: [HIGH32], 64: [LOW64]})
+    solve. The scan of Nf = 17 gained 7.3e-3 on its way to maxm 64, more
+    than the 3.4e-3 between Nf = 17 and 16 there, so the scan cannot have
+    checked their order and both are solved once more at maxm 64
+    (recheck, 2026-12-12); here they find the same states. With starts=1,
+    the route before 2026-12-11, the same solves give Nf = 16."""
+    fc, calls = scripted(monkeypatch, {32: [HIGH32], 64: [LOW64, LOW64]})
     with warnings.catch_warnings(record=True) as wl:
         warnings.simplefilter("always")
         c, e0, en = nrgclustermps.charge_scan(fc, ne=3)
@@ -125,18 +128,22 @@ def test_a_scan_solve_that_stops_high_no_longer_decides(monkeypatch):
     assert e0 == LOW64 and c.head_energy == LOW64
     assert en == {(16, 0): E16[32], (17, 1): HIGH32, (18, 0): E18[32]}
     assert calls == [(16, 32), (17, 32), (18, 32), (16, 64), (17, 64),
-                     (18, 64)]
+                     (18, 64), (17, 64), (16, 64)]
     scan = c.head_scan
     assert scan["energies"] == en and scan["starts"] == 2
     assert scan["scan_maxm"] == 32 and scan["maxm"] == 64
     assert scan["solves"][(17, 1)] == [dict(maxm=32, energy=HIGH32),
+                                       dict(maxm=64, energy=LOW64),
                                        dict(maxm=64, energy=LOW64)]
+    assert scan["recheck"] == [(17, 1), (16, 0)]
+    assert scan["gap"] == pytest.approx(E16[64] - LOW64)
+    assert scan["gains"][(17, 1)] == pytest.approx(HIGH32 - LOW64)
     assert scan["lowest"] == {(16, 0): E16[64], (17, 1): LOW64,
                               (18, 0): E18[64]}
     assert scan["spread"] == {(16, 0): 0.0, (17, 1): 0.0, (18, 0): 0.0}
     assert scan["states"] is None
     st = nrgclustermps.scan_states(c)
-    assert len(calls) == 6 # nothing solved again
+    assert len(calls) == 8 # nothing solved again
     assert [s.head_sector["Nf"] for s in st] == [16, 18]
     assert [s.maxm for s in st] == [64, 64]
     assert nrgclustermps.scan_states(c)[0] is st[0]
@@ -213,11 +220,14 @@ def test_starts_that_all_stop_high_are_not_seen(monkeypatch):
     assert c.head_scan["span"] == (15, 18)
     assert c.head_scan["spread"][(17, 1)] == 0.0
 
-    fc, calls = scripted(monkeypatch, {32: [HIGH32], 64: [HIGH64, LOW64]})
+    # the gain of Nf = 17 from its scan (7.3e-3) is above its gap to
+    # Nf = 16 (3.4e-3), so both are solved once more (recheck)
+    fc, calls = scripted(monkeypatch, {32: [HIGH32],
+                                       64: [HIGH64, LOW64, LOW64]})
     with pytest.warns(RuntimeWarning, match="spread of the solves"):
         c, e0, en = nrgclustermps.charge_scan(fc, ne=3, starts=3)
     assert c.head_sector == dict(Nf=17, Sz=1) and e0 == LOW64
-    assert len(calls) == 9
+    assert len(calls) == 11 and c.head_scan["recheck"] == [(17, 1), (16, 0)]
 
 
 def test_solver_noise_is_not_a_miss(monkeypatch):

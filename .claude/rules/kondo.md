@@ -1069,6 +1069,29 @@ the end orbital, the same for an interior one. Do NOT fold the cluster around it
 varies by 5e-3 from start to start at maxm 128, so compare orders over
 several starts, never one solve each.
 
+**The Krylov stop of TASK and the scan check of the cluster head
+(2026-12-12).** TASK on a cluster head (`tip_task_poles` from
+`head_tail_poles`) stops on the curve it feeds: its poles weighted by
+the share of the join, broadened at T and CHECK_B, changing by less than
+`TASK_TOL` = 3e-3 of the peak at two checks in a row, with every pole of
+the window that carries weight at a Ritz residual below `TASK_RESIDUAL`
+times b|w|; nkry is the cap, and reaching it warns naming nkry. The bound
+follows the error bars of the route (basis_change, 0.05), not rounding.
+Do NOT read the Krylov convergence off `task_missing`: it does not depend
+on nkry (below 1.2e-15 from nkry 10 to 90 while the curve moved by
+3e-2), it is the part of a^dag|GS> outside the tangent space, and its
+warning names maxm. Do NOT key the TASK cache without the tolerance, the
+cap and the join (`test_nrgclustermps_task_stop.py`). In `charge_scan`,
+when the gap between the two lowest sectors at maxm is below the largest
+gain of a sector from its scan, both are solved once more at maxm
+(`recheck`): a solve stopped in an excited state by less than its
+truncation gain ends below its scan and is not seen as a miss, so the
+order rested on one unchecked solve each. With scan_maxm at or above
+maxm the gain is a spread of two starts at equal maxm, not a truncation
+gain, and the check stays: more starts are what such an order needs. Do
+NOT drop the recheck to save the two solves
+(`test_the_scan_rechecks_an_order_its_gains_hide`).
+
 On v3 a sector solve keeps the impurity charges of its start, since no term
 of H moves charge on or off an impurity site: S > 1/2 (`ysr.py`,
 `_seed_impurity_charge`) and several surrogate spins

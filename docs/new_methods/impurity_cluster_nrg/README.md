@@ -574,6 +574,17 @@ The knobs of the head replace window, dn and keep0 of the exact shell.
   orbitals applied to that basis, so it holds a^dag_u|GS> whole and the
   tail alone carries the sum rule of the tip; "plain" is the basis of
   the ground state alone.
+- `nkry`, `task_tol`: the cap of the Krylov space of TASK, 90 blocks by
+  default, and its stop, 3e-3 by default. TASK stops when the curve it
+  feeds above w_join/window (window is Lambda by default) changes by
+  less than `task_tol` of its peak at two checks in a row, five blocks
+  apart, and every pole with weight there has a Ritz residual below its
+  broadening b|w|. The bound follows the error bars of the route, not
+  rounding: it is an order of magnitude below the 0.05 of
+  `basis_change`. A run whose poles do not pass this is returned and
+  warns naming `nkry`. A run passes at the
+  earliest after about 11 blocks, so `nkry` below that always warns.
+  `task_tol=None` builds `nkry` blocks with no stop.
 - `ne`, `mu`: the electrons of the cluster around which the head scans
   Nf = n0 - 1, n0, n0 + 1, and the Fermi level in the energies of the
   cluster. When the lowest sector is at an edge of that span, the scan
@@ -584,7 +595,13 @@ The knobs of the head replace window, dn and keep0 of the exact shell.
 - `starts`: each sector is solved from 2 random starts by default, one at
   the scan bond dimension and one at maxm, and the lower one is kept: a
   scan solve can stop in a state of mixed spin held by the truncation,
-  7e-3 above the lowest one.
+  7e-3 above the lowest one. When the gap between the two lowest sectors
+  at maxm is below the energy a sector gained from its scan to maxm, the
+  scan cannot have checked their order, so both are solved once more at
+  maxm and the lower solve of each is kept. With `scan_maxm` at or above
+  maxm that gain is the spread of two starts at equal maxm instead of a
+  truncation gain, and the same check asks for one more start. Two solves at equal maxm
+  that differ by more than half the gap warn naming `starts`.
 - `nz`, `b`: as in `impurity_didv`, with 4 and 0.6 by default, since
   each twist is a DMRG solve. nz b above 1 keeps the comb small
   (the section "Convergence of a dI/dV curve").
@@ -599,8 +616,16 @@ The route certifies itself, since a large cluster has no reference.
 `cluster_poles(info=True)` returns, besides the result, the
 certificates of the section "How we test convergence of the head
 route" of the plan: `basis_change` (the curve at maxm against maxm/2),
-`handover_change` (k0 against k0 + 1), `ecut_next` of every shell of the tail, the tail weight of each tip and
-the weight TASK misses. `cluster_didv` adds the scatter of the twists,
+`handover_change` (k0 against k0 + 1), `ecut_next` of every shell of the tail, the tail weight of each tip,
+the weight TASK misses (`task_missing`, the part of a^dag|GS> outside
+the one-site tangent space, a question of maxm and not of `nkry`) and
+`task_krylov`, the certificate of the Krylov stop of TASK per tip: the
+blocks of each spin, the last change of the curve, the largest residual
+ratio and whether it converged. `cost` gives the wall seconds of the
+charge scan (`scan`), of the result and of the two checks. The
+result carries `head_scan`, the record of the charge scan, whose
+`solves` keep the sweep record of every sector solve, so a production
+run tells at which sweep the solves converged. `cluster_didv` adds the scatter of the twists,
 the standard deviation of the zero-bias value over its mean, together
 with the lowest sector of the head of each twist. A scatter with one
 sector says keep or maxm; a scatter with a change of sector is a

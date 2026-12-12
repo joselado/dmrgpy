@@ -249,7 +249,8 @@ def test_cluster_poles_info_has_the_certificates_of_head_tail_poles():
                                           info=True, **KW)
     assert set(info) >= {"basis_change", "handover_change", "ecut_next",
                          "ecut_next_min", "tail_weight", "task_missing",
-                         "converged", "cost", "bounds"}
+                         "task_krylov", "converged", "cost", "bounds"}
+    assert info["cost"]["scan"] > 0.0
     assert r.n == N and r.sector == head_route("python").sector
 
 

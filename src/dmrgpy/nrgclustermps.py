@@ -431,8 +431,11 @@ def sector_state(fc, Nf, Sz=None, maxm=None, nsweeps=None):
     electrons, 2S^z = Sz, default Nf mod 2) at maxm and nsweeps (default
     those of fc), promoted to dense indices so that its left bases are
     graded. Returns (chain, E0); the chain records head_sector,
-    head_energy and head_source, a copy of fc before the solve, from which
-    the certificate basis_change of head_tail_poles solves the same sector
+    head_energy, head_sweeps (the sweep record of the solve, one dict per
+    sweep with energy, emin, emax, truncerr and maxdim, read from the
+    session before the promotion; None when the session keeps none) and
+    head_source, a copy of fc before the solve, from which the
+    certificate basis_change of head_tail_poles solves the same sector
     again at maxm//2 (_half_state)."""
     _check_version(fc.itensor_version)
     if Sz is None:
@@ -452,10 +455,33 @@ def sector_state(fc, Nf, Sz=None, maxm=None, nsweeps=None):
     # the truncation of the solve, for the real gauge of the hand-over:
     # the promotion and the first read after it drop gs_certificate
     nrgmps.keep_sweep_record(c, e0)
+    c.head_sweeps = _session_sweeps(c)
     c.promote_to_dense()
     c.head_sector = dict(Nf=int(Nf), Sz=int(Sz))
     c.head_energy = e0
     return c, e0
+
+
+_SWEEP_KEYS = ("energy", "emin", "emax", "truncerr", "maxdim")
+
+
+def _session_sweeps(c):
+    """The sweep record of the last solve of the session of c, one dict
+    per sweep (energy, emin, emax, truncerr, maxdim), as
+    groundstate.sweep_certificate reads it: "python" gives dicts, v3
+    tuples in that order. None when the session keeps no record. It is
+    read before promote_to_dense, after which the session holds a set
+    state and its record is empty."""
+    s = getattr(c, "_session", None)
+    if s is None or not hasattr(s, "gs_sweep_record"):
+        return None
+    out = []
+    for r in s.gs_sweep_record():
+        d = dict(r) if isinstance(r, dict) else dict(zip(_SWEEP_KEYS, r))
+        out.append({k: (float(v) if isinstance(v, (numbers.Number,
+                                                   np.number)) else v)
+                    for k, v in d.items()})
+    return out or None
 
 
 def _start_spread(solves):
@@ -502,6 +528,24 @@ def charge_scan(fc, ne=None, span=1, scan_maxm=SCAN_MAXM, scan_nsweeps=None,
     when this sector is the lowest a RuntimeWarning says so and names
     starts.
 
+    That test is blind when the truncation gain of a sector, its scan
+    energy minus its energy at fc.maxm, is larger than the offset of a
+    solve stopped in an excited state: such a solve still ends below its
+    scan, and the order of the sectors then rests on one unchecked solve
+    each (on a head of 34 sites the gain from maxm 32 to 256 is larger
+    than the 5e-3 by which starts of one sector differ at maxm 128). So
+    with starts > 1, after the solves at fc.maxm, the gap between the two
+    lowest sectors there is compared with the largest gain of a sector:
+    when the gap is below it, both sectors are solved once more at
+    fc.maxm from a new random start, the lower solve of each is kept,
+    and the order is decided again (recheck). The spread of two solves at
+    equal maxm is counted by _start_spread, so an order that is still
+    within twice that spread gives the warning on the spread below, which
+    names starts. Each sector is solved again at most once per scan. When
+    scan_maxm is not below fc.maxm the scan is itself a solve at fc.maxm,
+    and the gain is then the spread of two starts at equal bond dimension,
+    not a truncation gain; the check is the same.
+
     A lowest sector at the edge of the scan (Nf = n0 - span or n0 + span)
     makes the scan go on: the next charge beyond that edge is scanned
     (with its starts), and the sectors are compared again, up to
@@ -519,7 +563,13 @@ def charge_scan(fc, ne=None, span=1, scan_maxm=SCAN_MAXM, scan_nsweeps=None,
     first solve of every sector, at the scan bond dimension. The chain
     records head_scan, a dict with: energies, scan_maxm, maxm and source
     (a copy of fc); starts; solves ({(Nf, 2Sz): [dict(maxm, energy) of
-    every solve, in order]}); lowest ({(Nf, 2Sz): the energy of the state
+    every solve, in order, with sweeps, the sweep record of the solve
+    (sector_state's head_sweeps), when the session keeps one]}); gains
+    ({(Nf, 2Sz): the energy gained from the scan to the state kept},
+    None with starts=1); gap (the gap between the two lowest sectors at
+    fc.maxm that the last recheck read, None when there was none); recheck
+    (the sectors solved once more, in order, [] when the gap was above
+    every gain); lowest ({(Nf, 2Sz): the energy of the state
     kept for the sector}); spread ({(Nf, 2Sz): _start_spread of its
     solves}); solved ({(Nf, 2Sz): the chain kept for every other
     sector}, empty with starts=1, which scan_states reads, so that a
@@ -548,7 +598,10 @@ def charge_scan(fc, ne=None, span=1, scan_maxm=SCAN_MAXM, scan_nsweeps=None,
 
     def solve(key, maxm, nsweeps=None):
         c, e = sector_state(fc, key[0], key[1], maxm=maxm, nsweeps=nsweeps)
-        solves[key].append(dict(maxm=int(maxm), energy=float(e)))
+        entry = dict(maxm=int(maxm), energy=float(e))
+        if getattr(c, "head_sweeps", None) is not None:
+            entry["sweeps"] = [dict(x) for x in c.head_sweeps]
+        solves[key].append(entry)
         if (key, maxm) not in low or e < low[(key, maxm)][1]:
             low[(key, maxm)] = (c, e)
 
@@ -581,6 +634,39 @@ def charge_scan(fc, ne=None, span=1, scan_maxm=SCAN_MAXM, scan_nsweeps=None,
             n += 1
 
     energies = {}
+    rechecked = [] # the sectors solved once more by recheck, in order
+    checked = dict(gap=None) # the gap that recheck read last
+
+    def gains():
+        """The energy each sector gained from its scan to the state kept
+        for it, the truncation gain when both solves found its lowest
+        state (0 for a sector whose state is its scan)."""
+        return {key: max(energies[key] - state(key)[1], 0.0) for key in keys}
+
+    def recheck():
+        """With starts > 1: when the gap between the two lowest sectors at
+        fc.maxm is below the largest gain of a sector from its scan to
+        fc.maxm, the scan cannot have checked their order, since a solve
+        at fc.maxm stopped in an excited state by less than that gain
+        still ends below its scan. The two sectors are then solved once
+        more at fc.maxm, each at most once per scan, so that their order
+        rests on two solves at equal bond dimension, whose spread
+        _start_spread counts. When scan_maxm is not below fc.maxm the
+        scan is a solve at fc.maxm itself, and the gain is then the
+        spread of two starts at equal bond dimension rather than a
+        truncation gain; the check is the same, and more starts are what
+        an order within that spread needs."""
+        if starts < 2 or len(keys) < 2:
+            return
+        en = {key: state(key)[1] for key in keys}
+        two = sorted(keys, key=lambda key: en[key])[:2]
+        checked["gap"] = en[two[1]] - en[two[0]]
+        if checked["gap"] >= max(gains().values()):
+            return
+        for key in two:
+            if key not in rechecked:
+                rechecked.append(key)
+                solve(key, fc.maxm)
 
     def add(new):
         """Scan the sectors new, and with starts > 1 solve them at
@@ -595,6 +681,7 @@ def charge_scan(fc, ne=None, span=1, scan_maxm=SCAN_MAXM, scan_nsweeps=None,
                     solve(key, fc.maxm)
             for key in new:
                 again(key)
+            recheck()
 
     def decide():
         if starts == 1: # the scan decides
@@ -682,7 +769,9 @@ def charge_scan(fc, ne=None, span=1, scan_maxm=SCAN_MAXM, scan_nsweeps=None,
                        starts=starts,
                        solves={key: list(x) for key, x in solves.items()},
                        lowest=dict(final), spread=dict(spread),
-                       solved=solved, span=(lo, hi), extended=extended)
+                       solved=solved, span=(lo, hi), extended=extended,
+                       gains=(gains() if starts > 1 else None),
+                       gap=checked["gap"], recheck=list(rechecked))
     return c, e0, energies
 
 
@@ -1129,12 +1218,15 @@ def handover_shell(c, k0, tips, basis=DEFAULT_BASIS, states=None,
     else:
         Nop, Szop = nrgmps.block_charges(c, p)
         if basis == "joined" and c.head_sector["Sz"] != 0:
-            bm, labels = nrgmps._joined_basis(c, ex, p, Nop, Szop)
+            bj, labels = nrgmps._joined_basis(c, ex, p, Nop, Szop)
+            bm = lambda op, symmetric=False: bj(op)
         else:
             V, labels = nrgmps.graded_basis(ex.block_matrix(Nop, p),
                                             ex.block_matrix(Szop, p))
-            bm = lambda op: V.T @ ex.block_matrix(op, p) @ V
-    H = bm(nrgmps.block_hamiltonian(c, p))
+            bm = lambda op, symmetric=False: V.T @ ex.block_matrix(op, p) @ V
+    # H is real symmetric, so a union builds the blocks j >= i only; the
+    # other bases have one block and ignore the keyword
+    H = bm(nrgmps.block_hamiltonian(c, p), symmetric=True)
     H = 0.5*(H + H.T)
     cf = {1: bm(c.Cup[p]), -1: bm(c.Cdn[p])}
     ops, anti, shift = {}, {}, {}
@@ -1275,6 +1367,28 @@ TAIL_WEIGHT_TOL = 1e-3 # with basis="enriched" the tail weight of a tip is its
 TASK_MISSING_TOL = 0.05 # TASK on the head misses at most this of the sum
 # rule of a tip, 1 (not measured on a cluster head: mps_gpu_plan.md section 12)
 # not calibrated; 0.05 is the size of the other two
+TASK_TOL = 3e-3 # the Krylov stop of TASK (tip_task_poles): the curve TASK
+# feeds changes by less than this, in units of its peak, at two consecutive
+# checks. It follows the error bars of the route, not rounding: the plots
+# carry basis_change, bounded at 0.05 of the peak and measured at 0.07 at
+# maxm 256 on 20 orbitals, and this is an order of magnitude below them. A
+# change between two checks underestimates the distance to the converged
+# curve, so the bound is not 1e-2, and two checks are asked for
+TASK_RESIDUAL = 1.0 # and every pole of the window that carries weight has a
+# Ritz residual r below this times b|w|, the width of the log-Gaussian at its
+# frequency: at most (r/x)^2 of the weight of a Ritz vector lies further than
+# x from its Ritz value, so at most a quarter of it beyond two widths. A
+# residual small against the broadening, not against rounding: on the test
+# heads (a dimer on 6 and 8 Wilson sites) the largest ratio stays between
+# 0.2 and 0.7 from 35 to 115 blocks while the curve changes by 1e-7 to
+# 1e-9, since the interior Ritz values of a discretized band do not converge
+# one by one, and a bound of 0.3 sent one of them to the cap
+TASK_POLE_SHARE = 1e-3 # a pole carries weight when it holds more than this
+# share of the weight TASK gives the window
+TASK_EVERY = 5 # the stop is checked every this many Krylov blocks
+TASK_GRID_REACH = 3.0 # the grid of the stop starts this many b below the
+# lower edge of the TASK share in ln|w|, where the log-Gaussian of a pole
+# at that edge is below 1e-4 of its peak
 CHECK_B = 0.5 # the broadening b of nrgspectral.curve on which the changes are
 # read, that of the measurements of section 5
 CHECK_LOW = 1e-3 # the grid of the curves starts at this times the scale of
@@ -1342,10 +1456,12 @@ def _half_state(s):
     return cache[key]
 
 
-def _joined_poles(c, r, tips, task, nkry, w_join, window, join):
+def _joined_poles(c, r, tips, task, nkry, w_join, window, join, T=0.0,
+                  b=CHECK_B, task_tol=None):
     """The poles of each tip of head_tail_poles: those of the tail r below
-    w_join and those of TASK on the head c above it, joined by
-    nrgmps.join_share. Returns (by_operator, task dicts or None, tail
+    w_join and those of TASK on the head c above it (tip_task_poles with
+    the Krylov stop at task_tol on the curve it feeds at T and b), joined
+    by nrgmps.join_share. Returns (by_operator, task dicts or None, tail
     weight per tip)."""
     by_op, tk, tail_weight = {}, {} if task else None, {}
     for name, u in tips.items():
@@ -1356,7 +1472,8 @@ def _joined_poles(c, r, tips, task, nkry, w_join, window, join):
         sel = f > 0.0
         om, wt = [o[sel]], [w[sel]*f[sel]]
         if task:
-            p = tip_task_poles(c, u, nkry=nkry)
+            p = tip_task_poles(c, u, nkry=nkry, tol=task_tol, w_join=w_join,
+                               window=window, join=join, T=T, b=b)
             tk[key] = p
             g = 1.0 - nrgmps.join_share(p["omega"], w_join, window, join)
             selp = g > 0.0
@@ -1443,37 +1560,243 @@ class ClusterHeadTailSpectrum(object):
         self.__dict__.update(kw)
 
 
-def tip_task_poles(c, u, nkry=90):
+def _task_lower_edge(w_join, window, join):
+    """The lower edge of the energies where TASK enters the joined
+    spectrum: w_join/window with join="fade", w_join with "cut", None
+    without a join (TASK alone)."""
+    if w_join is None:
+        return None
+    return w_join/window if join == "fade" else w_join
+
+
+class _TaskStop(object):
+    """The stop of one TASK run (one spin of tip_task_poles), called by
+    nrgmps.task_poles every TASK_EVERY blocks with the poles it would
+    return at that size (p: omega, weight, residual, blocks).
+
+    The curve is the one TASK feeds: its poles weighted by the share
+    1 - nrgmps.join_share that the join gives them (1 without a join),
+    broadened by nrgspectral.curve at T and b as the certificates of
+    head_tail_poles broaden them, on a grid of CHECK_POINTS energies per
+    sign evenly in log|w|. The grid runs from TASK_GRID_REACH b below the
+    lower edge of the share in ln|w| (CHECK_LOW times its top without a
+    join) to the band edge of _check_grid, or to the largest pole of the
+    first check times exp(TASK_GRID_REACH b) when that is higher (the
+    bands of a cluster can lie above the band of the metal); it is fixed
+    at the first check, so that every check compares curves on one grid.
+    The crossover omega0 of the kernel is the default of curve, as in the
+    certificates (_curves): the smallest pole at T = 0, T/4 at T > 0.
+
+    A check reads the change of the curve since the previous check, max
+    |A - A_prev| over the peak of A, and the largest residual ratio r/(b
+    max(|w|, edge)) of the poles that reach the window and carry weight: a
+    Ritz value w with residual r has an eigenvalue in [|w| - r, |w| + r],
+    so a pole reaches the window when |w| + r is at least its lower edge
+    (the rule of kondospectrumtk.krylovkondo.block_krylov, whose window
+    has an upper edge instead), and it carries weight when its weight is
+    above TASK_POLE_SHARE of the weight TASK gives the window. The run
+    stops when the change is below tol at two consecutive checks and the
+    ratio is below TASK_RESIDUAL at the last one."""
+
+    def __init__(self, c, tol, w_join, window, join, T, b):
+        self.c, self.tol, self.T, self.b = c, float(tol), float(T), float(b)
+        self.w_join, self.window, self.join = w_join, window, join
+        self.edge = _task_lower_edge(w_join, window, join)
+        self.es = self.lo = self.prev = None
+        self.below = 0
+        self.checks = [] # dict(blocks, change, residual) of every check
+
+    def share(self, om):
+        if self.w_join is None:
+            return np.ones(len(om))
+        return 1.0 - nrgmps.join_share(om, self.w_join, self.window,
+                                       self.join)
+
+    def _grid(self, top):
+        t = np.abs(np.ravel(self.c.wilson_chain[1]))
+        hi = max(2.0*float(np.max(t)) if len(t) else 0.0,
+                 top*np.exp(TASK_GRID_REACH*self.b))
+        if hi <= 0.0:
+            hi = 1.0
+        if self.edge is not None and self.edge > 0.0:
+            lo = self.edge*np.exp(-TASK_GRID_REACH*self.b)
+        else:
+            lo = CHECK_LOW*hi
+        lo = min(lo, 0.5*hi)
+        x = np.logspace(np.log10(lo), np.log10(hi), CHECK_POINTS)
+        return np.concatenate([-x[::-1], x]), lo
+
+    def measure(self, p):
+        """(change, residual ratio) of the poles p against the last
+        check; the curve of p becomes the last check."""
+        om = np.asarray(p["omega"], dtype=float)
+        wt = np.asarray(p["weight"], dtype=float)
+        r = p.get("residual")
+        r = (np.zeros(len(om)) if r is None
+             else np.abs(np.asarray(r, dtype=float)))
+        g = self.share(om)
+        sel = g > 0.0
+        if self.es is None:
+            top = float(np.max(np.abs(om[sel]))) if np.any(sel) else 0.0
+            self.es, self.lo = self._grid(top)
+        A = (nrgspectral.curve(self.es, om[sel], wt[sel]*g[sel], T=self.T,
+                               b=self.b)
+             if np.any(sel) else np.zeros(len(self.es)))
+        peak = float(np.max(np.abs(A)))
+        if self.prev is None:
+            change = np.inf
+        else:
+            d = float(np.max(np.abs(A - self.prev)))
+            change = d/peak if peak > 0.0 else (0.0 if d == 0.0 else np.inf)
+        self.prev = A
+        edge = self.edge if self.edge is not None else 0.0
+        win = float(np.sum(wt[sel]*g[sel]))
+        reach = np.abs(om) + r >= edge
+        heavy = wt > TASK_POLE_SHARE*win if win > 0.0 else wt > 0.0
+        test = reach & heavy
+        scale = self.b*np.maximum(np.abs(om), max(edge, self.lo))
+        ratio = float(np.max(r[test]/scale[test])) if np.any(test) else 0.0
+        return change, ratio
+
+    def __call__(self, p):
+        change, ratio = self.measure(p)
+        self.below = self.below + 1 if change <= self.tol else 0
+        held = ("change" if self.below < 2 else
+                ("residual" if ratio > TASK_RESIDUAL else None))
+        self.checks.append(dict(blocks=int(p.get("blocks", -1)),
+                                change=float(change), residual=ratio,
+                                held=held))
+        return held is None
+
+
+def _task_run(c, op, nkry, tol, w_join, window, join, T, b):
+    """One TASK run of tip_task_poles (one spin) with the Krylov stop of
+    _TaskStop at tol (None: nkry blocks, no stop). Returns (p, krylov),
+    p the dict of nrgmps.task_poles and krylov the certificate of the
+    poles returned: blocks (built), stopped (the stop ended it before
+    nkry), exhausted (the Krylov space was exhausted before nkry, so the
+    poles are exact on the tangent space), change (from the curve of the
+    last check inside the run to the curve of the poles returned) and
+    residual (the largest residual ratio of the poles returned that enter
+    the gate), both None with tol=None; held (what keeps the poles
+    returned from the stop: "change", "residual", or None), checks (the
+    number of checks, the one of the poles returned included) and
+    converged (None with tol=None).
+
+    The certificate describes the poles returned, which are not those of
+    the last check: a stopped run returns one block more than the poles
+    it accepted, and a run at the cap returns nkry blocks. So the poles
+    returned are measured once more. A stopped run is converged when they
+    pass the residual gate (Ritz residuals are not monotone pole by pole,
+    so the larger space can fail it; it is kept, as the larger space,
+    and not converged); a run at the cap is converged when that measure
+    passes the whole stop, the change at two checks in a row included,
+    and an exhausted space always is."""
+    if tol is None:
+        p = nrgmps.task_poles(c, [op], nkry=nkry, compress_h=True)
+        res = p.get("residual")
+        exhausted = res is not None and not np.any(np.asarray(res) != 0.0)
+        return p, dict(blocks=int(p.get("blocks", nkry)), stopped=False,
+                       exhausted=bool(exhausted), change=None,
+                       residual=None, held=None, checks=0, converged=None)
+    st = _TaskStop(c, tol, w_join, window, join, T, b)
+    p = nrgmps.task_poles(c, [op], nkry=nkry, stop=st, every=TASK_EVERY,
+                          compress_h=True)
+    stopped = bool(p.get("stopped", False))
+    res = p.get("residual")
+    exhausted = (not stopped and res is not None
+                 and not np.any(np.asarray(res) != 0.0))
+    blocks = int(p.get("blocks", nkry))
+    if not st.checks or st.checks[-1]["blocks"] != blocks:
+        st(p) # the poles returned, against the last check
+    last = st.checks[-1]
+    if exhausted:
+        held = None
+    elif stopped:
+        held = "residual" if last["residual"] > TASK_RESIDUAL else None
+    else:
+        held = last["held"]
+    return p, dict(blocks=blocks, stopped=stopped, exhausted=bool(exhausted),
+                   change=last["change"], residual=last["residual"],
+                   held=held, checks=len(st.checks),
+                   converged=held is None)
+
+
+def _merge_krylov(runs, tol, nkry):
+    """The certificate of tip_task_poles from those of its two runs."""
+    def worst(k):
+        x = [r[k] for r in runs if r[k] is not None]
+        return float(max(x)) if x else None
+    conv = [r["converged"] for r in runs]
+    return dict(tol=tol, nkry=int(nkry),
+                blocks=[r["blocks"] for r in runs],
+                stopped=[r["stopped"] for r in runs],
+                exhausted=[r["exhausted"] for r in runs],
+                held=[r["held"] for r in runs],
+                checks=[r["checks"] for r in runs],
+                change=worst("change"), residual=worst("residual"),
+                converged=(None if tol is None else all(conv)))
+
+
+def tip_task_poles(c, u, nkry=90, tol=None, w_join=None, window=None,
+                   join="fade", T=0.0, b=CHECK_B):
     """TASK poles of the spectrum of a^dag_{u up} of the orbital u on the
     head state c, averaged with that of a^dag_{u dn}, as the tail averages
-    (Q, 2Sz) with (Q, -2Sz) at B = 0: one block Krylov space of nkry
-    blocks per spin (nrgmps.task_poles), started from P a^dag_{u s}|GS>
-    and P a_{u s}|GS>, each weight times 1/2. The electron poles are at
-    +w, the hole poles at -w, as in the tail. Returns a dict with omega,
-    weight, sum_rule (1), missing_weight (1 minus the weights, the part
-    outside the one-site tangent space and the Krylov spaces), dimension
-    (per spin) and e0.
+    (Q, 2Sz) with (Q, -2Sz) at B = 0: one block Krylov space of at most
+    nkry blocks per spin (nrgmps.task_poles, with the MPO of H compressed,
+    compress_h=True), started from P a^dag_{u s}|GS> and P a_{u s}|GS>,
+    each weight times 1/2. The electron poles are at +w, the hole poles at
+    -w, as in the tail. Returns a dict with omega, weight, residual (the
+    Ritz residual of each pole, NaN when task_poles gave none), sum_rule
+    (1),
+    missing_weight (1 minus the weights: the part of a^dag_{u s}|GS> and
+    a_{u s}|GS> outside the one-site tangent space, which the size of the
+    Krylov space does not change, since the starts are in it), dimension
+    (per spin), e0 and krylov, the certificate of the Krylov space.
+
+    The Krylov stop (tol, None for nkry blocks with no stop, the default
+    of a direct call; head_tail_poles passes TASK_TOL). Each spin is a
+    separate run with its own stop (_TaskStop), which reads the curve that
+    TASK feeds: the poles weighted by 1 - nrgmps.join_share(w_join,
+    window, join), broadened at T and b. The run stops when that curve
+    changes by less than tol of its peak at two consecutive checks
+    (TASK_EVERY blocks apart) and every pole of the window that carries
+    weight has a Ritz residual below TASK_RESIDUAL times b|w|. The bound
+    follows the error bars of the route (TASK_TOL). nkry is the cap: a
+    run that reaches it without the stop is returned as it is, and
+    head_tail_poles warns naming nkry. krylov = dict(tol, nkry, blocks,
+    stopped, exhausted, held and checks (per spin; held says what keeps
+    the poles returned from the stop, "change" or "residual", None
+    otherwise; checks counts the measures, the poles returned included),
+    change and residual (the largest over the spins of the change from
+    the last check inside the run to the poles returned and of the
+    residual ratio of the poles returned), converged (the poles returned
+    of both runs pass the stop, _task_run; None with tol=None)).
 
     The head energy is checked first: TASK builds its tangent space on
     the state of the session, and if the session no longer held the
     sector state (a re-solve without the sector) every pole would belong
     to another state, so a mismatch above E0_TOL raises.
 
-    The result is kept on c under (u, nkry, the head energy, maxm), since
-    TASK does not depend on the tail: a scan over keep, k0 or the join of
-    one head reads it once (the size ladder of mps_gpu_plan.md ran TASK
-    again at every keep, most of its time). Copies are returned."""
-    key = (int(u), int(nkry), getattr(c, "head_energy", None), c.maxm)
+    The result is kept on c under u, nkry, tol, the join (w_join, window,
+    join), T, b, the head energy and maxm, since TASK does not depend on
+    the tail: a scan over keep of one head reads it once (the size ladder
+    of mps_gpu_plan.md ran TASK again at every keep, most of its time).
+    A change of k0 or of the join moves the window, and so the stop, and
+    runs TASK again. Copies are returned."""
+    key = (int(u), int(nkry), None if tol is None else float(tol),
+           None if w_join is None else float(w_join),
+           None if window is None else float(window), join, float(T),
+           float(b), getattr(c, "head_energy", None), c.maxm)
     cache = c.__dict__.setdefault("_tip_task_cache", {})
     if key in cache:
-        return {k: (v.copy() if isinstance(v, np.ndarray) else
-                    (list(v) if isinstance(v, list) else v))
-                for k, v in cache[key].items()}
+        return copy.deepcopy(cache[key])
     s = c.orbital_pos[u]
-    om, wt, dims, sums = [], [], [], 0.0
+    om, wt, res, dims, sums, runs = [], [], [], [], 0.0, []
     e0 = None
     for op in (c.Cdagup[s], c.Cdagdn[s]):
-        p = nrgmps.task_poles(c, [op], nkry=nkry)
+        p, kr = _task_run(c, op, nkry, tol, w_join, window, join, T, b)
+        runs.append(kr)
         if e0 is None:
             e0 = p["e0"]
             ref = getattr(c, "head_energy", None)
@@ -1486,14 +1809,15 @@ def tip_task_poles(c, u, nkry=90):
                         "another state" % (e0, ref))
         om.append(p["omega"])
         wt.append(0.5*p["weight"])
+        res.append(np.full(len(p["omega"]), np.nan) if p.get("residual")
+                   is None else np.asarray(p["residual"], dtype=float))
         dims.append(p["dimension"])
         sums += 0.5*p["sum_rule"][0]
     om, wt = np.concatenate(om), np.concatenate(wt)
-    out = dict(omega=om, weight=wt, sum_rule=sums,
-               missing_weight=sums - float(np.sum(wt)), dimension=dims,
-               e0=e0)
-    cache[key] = {k: (v.copy() if isinstance(v, np.ndarray) else v)
-                  for k, v in out.items()}
+    out = dict(omega=om, weight=wt, residual=np.concatenate(res),
+               sum_rule=sums, missing_weight=sums - float(np.sum(wt)),
+               dimension=dims, e0=e0, krylov=_merge_krylov(runs, tol, nkry))
+    cache[key] = copy.deepcopy(out)
     return out
 
 
@@ -1502,11 +1826,11 @@ def head_tail_poles(c, k0, tips, wilson=None, keep=2000, T=0.0,
                     export=None, task=True, nkry=90, w_join=None,
                     window=None, join="fade", Lambda=None, info=False,
                     check_basis=True, es=None, b=CHECK_B, su2="auto",
-                    **kwargs):
+                    task_tol=TASK_TOL, **kwargs):
     """Poles of the spectra of a^dag_{u up} of the tip orbitals (tips:
     {name: orbital}) from the head state c: the NRG tail of tail_poles
-    below w_join, and the TASK poles of the head (tip_task_poles, nkry
-    blocks) above it, joined per tip by nrgmps.join_share, the route of
+    below w_join, and the TASK poles of the head (tip_task_poles, at most
+    nkry blocks, with the Krylov stop at task_tol) above it, joined per tip by nrgmps.join_share, the route of
     nrgmps.head_tail_poles for spin heads and the author's pick of
     2026-12-11 (mps_gpu_plan.md section 11, pick 2). w_join defaults to
     omega_k0, the scale of the hand-over shell; join="fade" (default) is
@@ -1516,6 +1840,25 @@ def head_tail_poles(c, k0, tips, wilson=None, keep=2000, T=0.0,
     the Wilson hoppings from k0 on, t_n ~ Lambda^(-n/2), which is only
     rough on a short chain (1.15 for Lambda = 2 on 5 sites), so pass
     Lambda= there. task=False keeps the tail below w_join only.
+
+    The Krylov space of TASK stops on the curve it feeds
+    (tip_task_poles): its poles weighted by the share the join gives them
+    and broadened at T and CHECK_B, as the certificates below read them by
+    default (a b= or es= given for the certificates does not move the
+    result). A run
+    stops when that curve changes by less than task_tol (default TASK_TOL
+    = 3e-3) of its peak at two consecutive checks, TASK_EVERY blocks
+    apart, and every pole with weight in the window has a Ritz residual
+    below TASK_RESIDUAL times b|w|. The bound follows the error bars of
+    the route, not rounding: basis_change is bounded at 0.05 of the peak,
+    and this is an order of magnitude below it. nkry is the cap; a run
+    whose poles do not pass the stop is returned as it is, with a
+    RuntimeWarning that names nkry and the change found. The first check
+    has no curve before it and two changes in a row are asked for, so a
+    run passes at the earliest with its third measure, at about 11 blocks
+    (checks after 4 and 9 blocks and the poles returned): nkry below that
+    always warns, unless the Krylov space is exhausted. task_tol=None
+    builds nkry blocks with no stop.
 
     wilson, keep, T, basis, states (default "auto": the other sectors of
     the charge scan join the basis at T > 0), tol, export, su2 (default
@@ -1535,8 +1878,10 @@ def head_tail_poles(c, k0, tips, wilson=None, keep=2000, T=0.0,
     naming keep; with basis="enriched" a tail weight off its sum rule 1
     by more than TAIL_WEIGHT_TOL warns naming maxm (the tail ground state
     is not the head state); a TASK missing weight above TASK_MISSING_TOL
-    warns naming nkry and maxm. Two need more solves and are computed
-    with info=True only:
+    warns naming maxm: it is the part of a^dag|GS> and a|GS> outside the
+    one-site tangent space, which nkry does not change; a TASK run that
+    reaches nkry without its stop warns naming nkry. Two need more solves
+    and are computed with info=True only:
 
     - basis_change: the largest change of the curve of each tip, the
       curve the caller gets (tail and TASK joined as above, TASK done
@@ -1576,12 +1921,19 @@ def head_tail_poles(c, k0, tips, wilson=None, keep=2000, T=0.0,
     None as above); ecut_next (the array of the tail, per shell) and
     ecut_next_min (over the cut shells, None without a cut); tail_weight
     (per tip operator); task_missing (per tip operator, None with
-    task=False); converged (True when every certificate computed is under
-    its bound; a certificate left out by check_basis=False does not count,
-    a handover_change that cannot be computed makes it False); cost (wall
-    seconds: result, basis_change, handover_change, None for what was not
-    computed, and total) and bounds (the bounds used, tail_weight None
-    unless basis="enriched")."""
+    task=False); task_krylov (per tip operator the certificate of the
+    Krylov space of TASK, the krylov dict of tip_task_poles: tol, nkry,
+    blocks, stopped, exhausted and held per spin, change and residual of
+    the poles returned, and converged; None with task=False); converged
+    (True when every certificate computed is under its bound; a
+    certificate left out by check_basis=False does not count, a
+    handover_change that cannot be computed makes it False, and so does
+    a TASK run whose poles do not pass its stop); cost (wall seconds: scan, the charge scan, which
+    cluster_poles fills and is None here, result, basis_change,
+    handover_change, None for what was not computed, and total) and
+    bounds (the bounds used, tail_weight None unless basis="enriched",
+    task_krylov the change and residual bounds of the stop, None with
+    task_tol=None)."""
     import time
     import warnings
     t_start = time.perf_counter()
@@ -1619,8 +1971,11 @@ def head_tail_poles(c, k0, tips, wilson=None, keep=2000, T=0.0,
                       "the T = 0 TASK spectrum of the head enters (w_join = "
                       "%.3g, join=%r)" % (T, w_task, w_join, join),
                       RuntimeWarning, stacklevel=2)
+    # the stop reads the curve at CHECK_B, not at b of the certificates,
+    # so that info=, b= and es= do not change the result
     by_op, tk, tail_weight = _joined_poles(c, r, tips, task, nkry, w_join,
-                                           window, join)
+                                           window, join, T=T, b=CHECK_B,
+                                           task_tol=task_tol)
     keys = list(by_op)
     out = ClusterHeadTailSpectrum(
         by_operator=by_op,
@@ -1656,17 +2011,37 @@ def head_tail_poles(c, k0, tips, wilson=None, keep=2000, T=0.0,
                           "raise maxm (maxm=%r)"
                           % (k, tail_weight[k], TAIL_WEIGHT_TOL, c.maxm),
                           RuntimeWarning, stacklevel=2)
-    task_missing = None
+    task_missing, task_krylov = None, None
     if task:
         task_missing = {k: float(p["missing_weight"]) for k, p in tk.items()}
+        task_krylov = {k: copy.deepcopy(p["krylov"]) for k, p in tk.items()}
         k = max(task_missing, key=lambda x: abs(task_missing[x]))
         if abs(task_missing[k]) > TASK_MISSING_TOL:
             ok = False
             warnings.warn("head_tail_poles: TASK on the head misses %.3g of "
                           "the sum rule of %s (task_missing, provisional "
-                          "bound %g); raise nkry or maxm (nkry=%r, maxm=%r)"
-                          % (task_missing[k], k, TASK_MISSING_TOL, nkry,
-                             c.maxm), RuntimeWarning, stacklevel=2)
+                          "bound %g): that is the part of a^dag|GS> and "
+                          "a|GS> outside the one-site tangent space of the "
+                          "head, which a larger Krylov space does not "
+                          "change; raise maxm (maxm=%r)"
+                          % (task_missing[k], k, TASK_MISSING_TOL, c.maxm),
+                          RuntimeWarning, stacklevel=2)
+        bad = [k for k, x in task_krylov.items() if x["converged"] is False]
+        if bad:
+            ok = False
+            k = max(bad, key=lambda x: task_krylov[x]["change"])
+            x = task_krylov[k]
+            warnings.warn("head_tail_poles: the Krylov space of TASK for %s "
+                          "does not pass its stop at %s blocks (nkry = %d): "
+                          "the curve TASK feeds changed by %.3g of its peak "
+                          "at the last check (task_tol %g, at two checks in "
+                          "a row) and the largest residual of a pole with "
+                          "weight in the window is %.3g of its broadening "
+                          "(bound %g); raise nkry (nkry=%r)"
+                          % (k, "/".join(str(n) for n in x["blocks"]),
+                             int(nkry), x["change"], task_tol, x["residual"],
+                             TASK_RESIDUAL, nkry),
+                          RuntimeWarning, stacklevel=2)
     if not info:
         return out
 
@@ -1688,7 +2063,8 @@ def head_tail_poles(c, k0, tips, wilson=None, keep=2000, T=0.0,
                                 basis=basis, states=sh, tol=tol, su2=su2,
                                 **kwargs)
                 bh = _joined_poles(ch, rh, tips, task, nkry, w_join, window,
-                                   join)[0]
+                                   join, T=T, b=CHECK_B,
+                                   task_tol=task_tol)[0]
             basis_change = _change(A, _curves(bh, es, T, b), peak)
         except Exception as err: # the result is returned all the same
             basis_change = dict(failed)
@@ -1761,8 +2137,8 @@ def head_tail_poles(c, k0, tips, wilson=None, keep=2000, T=0.0,
         basis_change=basis_change, handover_change=handover_change,
         ecut_next=np.array(r.ecut_next), ecut_next_min=r.ecut_next_min,
         tail_weight=dict(tail_weight), task_missing=task_missing,
-        converged=bool(ok),
-        cost=dict(result=t_result, basis_change=t_basis,
+        task_krylov=task_krylov, converged=bool(ok),
+        cost=dict(scan=None, result=t_result, basis_change=t_basis,
                   handover_change=t_handover,
                   total=time.perf_counter() - t_start),
         bounds=dict(basis_change=BASIS_CHANGE_TOL,
@@ -1770,7 +2146,10 @@ def head_tail_poles(c, k0, tips, wilson=None, keep=2000, T=0.0,
                     ecut_next_min=ECUT_NEXT_MIN,
                     tail_weight=(TAIL_WEIGHT_TOL if basis == "enriched"
                                  else None),
-                    task_missing=TASK_MISSING_TOL))
+                    task_missing=TASK_MISSING_TOL,
+                    task_krylov=(None if task_tol is None else
+                                 dict(change=float(task_tol),
+                                      residual=TASK_RESIDUAL))))
     return out, inf
 
 
@@ -1787,6 +2166,10 @@ TWIST_SCATTER_TOL = 0.05 # cluster_didv warns above this scatter of the
 # zero-bias value over the twists (standard deviation over the peak of
 # the averaged curve); provisional, not calibrated (mps_gpu_plan.md
 # section 7)
+
+
+_SCAN_CHAINS = ("source", "solved", "states", "spin_states") # the chains
+# of head_scan, which the result of cluster_poles does not carry
 
 
 def _integer(x, name):
@@ -1875,7 +2258,7 @@ def cluster_poles(hcluster, v, Gamma, tips, nh=14, k0=2, n=40, Lambda=2.0,
     joins the members of the multiplet of a head of S >= 1 to the
     hand-over basis (module docstring, "The multiplet of a head"), False
     leaves them out. Extra keywords go to head_tail_poles (basis, states,
-    task, nkry, join, window, ...) and from there to spectral_poles.
+    task, nkry, task_tol, join, window, ...) and from there to spectral_poles.
 
     Refused with a ValueError before any solve: a backend without sectors
     on this route (v2, julia_live), nh < 2, k0 outside 0..nh-2, n <= nh,
@@ -1884,12 +2267,17 @@ def cluster_poles(hcluster, v, Gamma, tips, nh=14, k0=2, n=40, Lambda=2.0,
     that is not an orbital of the cluster.
 
     Returns the ClusterHeadTailSpectrum of head_tail_poles with, besides
-    its own fields, Gamma, D, Lambda, z, mesh, n, nh, mu, tD and wilson
-    (the chain (eps, t) of n sites). With info=True it returns
+    its own fields, Gamma, D, Lambda, z, mesh, n, nh, mu, tD, wilson
+    (the chain (eps, t) of n sites) and head_scan (the record of
+    charge_scan without the chains it holds: energies, solves with the
+    sweep record of every solve, lowest, spread, gains, gap, recheck,
+    span, extended, starts, scan_maxm and maxm). With info=True it returns
     (result, info), info the dict of the certificates of head_tail_poles
     (basis_change, handover_change, ecut_next, ecut_next_min,
-    tail_weight, task_missing, converged, cost and bounds; section 7 of
-    docs/new_methods/impurity_cluster_nrg/mps_gpu_plan.md)."""
+    tail_weight, task_missing, task_krylov, converged, cost and bounds;
+    section 7 of docs/new_methods/impurity_cluster_nrg/mps_gpu_plan.md),
+    with cost["scan"] the wall seconds of charge_scan, which cost["total"]
+    includes here."""
     from . import wilsonchain
     _check_public(v, Gamma, tips, nh, k0, n, T, itensor_version, D, Lambda,
                   kwargs.get("basis", DEFAULT_BASIS), su2)
@@ -1900,15 +2288,23 @@ def cluster_poles(hcluster, v, Gamma, tips, nh=14, k0=2, n=40, Lambda=2.0,
     fc = cluster_head_chain(hcluster, v, tD, eps[:nh], t[:nh - 1], mu=mu,
                             order=order, itensor_version=itensor_version,
                             maxm=maxm, nsweeps=nsweeps)
+    import time
+    t0 = time.perf_counter()
     c, _, _ = charge_scan(fc, ne=ne, scan_maxm=scan_maxm, starts=starts)
+    t_scan = time.perf_counter() - t0
     if info: # head_tail_poles takes info= only when it is asked for
         kwargs["info"] = True
     out = head_tail_poles(c, k0, tips, wilson=(eps, t), keep=keep, T=T,
                           Lambda=Lambda, device=device, su2=su2, **kwargs)
     r, certificates = out if info else (out, None)
+    if certificates is not None:
+        certificates["cost"]["scan"] = t_scan
+        certificates["cost"]["total"] += t_scan
     r.Gamma, r.D, r.Lambda, r.z, r.mesh = Gamma, D, Lambda, z, mesh
     r.n, r.nh, r.mu, r.tD = n, nh, mu, tD
     r.wilson = (eps, t)
+    r.head_scan = {k: copy.deepcopy(x) for k, x in c.head_scan.items()
+                   if k not in _SCAN_CHAINS}
     return (r, certificates) if info else r
 
 

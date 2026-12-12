@@ -525,7 +525,8 @@ def test_refusals():
 # section 7). The bounds are provisional; the calibration on M2 and M3 is
 # docs/new_methods/impurity_cluster_nrg/calibrate_certificates.py.
 INFO_KEYS = {"basis_change", "handover_change", "ecut_next", "ecut_next_min",
-             "tail_weight", "task_missing", "converged", "cost", "bounds"}
+             "tail_weight", "task_missing", "task_krylov", "converged",
+             "cost", "bounds"}
 
 
 def exact_head(version, nh=3):
@@ -582,9 +583,12 @@ def test_info_contract_and_the_two_changes_on_an_exact_head(version):
     assert set(info["task_missing"]) == set(keys)
     assert max(abs(x) for x in info["task_missing"].values()) < 1e-10
     assert isinstance(info["converged"], bool)
-    assert set(info["cost"]) == {"result", "basis_change", "handover_change",
-                                 "total"}
-    assert all(info["cost"][k] >= 0.0 for k in info["cost"])
+    assert set(info["cost"]) == {"scan", "result", "basis_change",
+                                 "handover_change", "total"}
+    assert info["cost"]["scan"] is None # filled by cluster_poles
+    assert all(info["cost"][k] >= 0.0 for k in info["cost"] if k != "scan")
+    assert set(info["task_krylov"]) == set(keys)
+    assert all(x["converged"] for x in info["task_krylov"].values())
     assert info["bounds"]["basis_change"] == nrgclustermps.BASIS_CHANGE_TOL
     assert info["bounds"]["tail_weight"] is None # joined basis
     A = curves(r.by_operator, keys)

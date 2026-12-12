@@ -3946,3 +3946,63 @@ than the index order at maxm 256 (-3.28915). With the bath on an
 interior orbital the two orders agree within the spread of the starts.
 Every result of a cluster whose bath orbital is near its first orbital
 moves, by the truncation of the head.
+
+## The 2026-12-12 Krylov stop of TASK and the scan check of the cluster head
+
+Four changes to the route of `nrgclustermps` (`head_tail_poles`,
+`cluster_poles`, `cluster_didv`).
+
+TASK on the head now stops on the curve it feeds. Before, it always built
+`nkry` = 90 blocks per spin and nothing checked its Krylov convergence:
+`task_missing` does not depend on nkry (below 1.2e-15 from nkry 10 to 90
+while the curve moved by 3e-2), so its warning, which named nkry, could
+not be set off by a small Krylov space. Now each spin run is checked
+every 5 blocks on its poles weighted by the share the join gives TASK and
+broadened at T and b = 0.5, and it stops when that curve changes by less than
+`task_tol` = 3e-3 of its peak at two checks in a row and every pole with
+weight in the window has a Ritz residual below b|w|. The tolerance
+follows the error bars of the route, not rounding: `basis_change` is
+bounded at 0.05 of the peak and was measured at 0.07 at maxm 256 on 20
+orbitals, and 3e-3 is an order of magnitude below that. nkry stays the
+cap; a run that reaches it is returned and warns naming nkry, and
+`info["task_krylov"]` holds the certificate. The warning on
+`task_missing` names maxm now. The MPO of H is compressed to its exact
+rank for TASK (`compress_h=True`). `nrgmps.task_poles`, and with it the
+spin route of `head_task_poles`, now always asks `block_krylov` for the
+residuals and counts 8 bytes per number for a real run when it sizes its
+chunks, which changes the order of the sums: its poles move by rounding
+only (3e-15).
+
+The block Hamiltonian of a union basis is built from its blocks j >= i
+(`symmetric=True`). On the enriched union of a dimer on 6 Wilson sites
+the two forms differ by 8e-12 to 2.4e-11 of the largest entry on both
+backends, and their eigenvalues by less than 1e-9 of it: the rounding of
+the Gram cut, whose inverse square roots reach 1/ENRICH_TOL. The curve
+of a tail on such a union was not measured (the enriched tail of the
+test head ran past the ten minutes of a local run); the plain and joined
+bases ignore the keyword.
+
+The charge scan solves the two lowest sectors once more at maxm when
+their gap there is below the energy a sector gained from its scan to
+maxm (`head_scan["recheck"]`). On the scripted case of the review, a
+sector whose scan and first solve at maxm both stopped 5e-3 above its
+lowest state while the truncation gained 1.5e-2, the head was the wrong
+sector with no warning, and is the right one now with a warning on the
+spread that names `starts`. It costs two more sector solves when it
+fires; on the real test heads (a dimer on 4 Wilson sites) it does not.
+
+What moves, measured on one solved head each, a dimer and a trimer on 6
+Wilson sites at maxm 32, k0 = 1, on `"python"`: both spins of every tip
+stop at 25 blocks. On the dimer the joined curve of the new code is
+2.4e-6 of its peak from that of the code before (14.4 s to 4.6 s), and
+at 90 blocks with no stop the compressed H alone moves it by 1.2e-9. On
+the trimer the stop moves the curve by 2.5e-5 of its peak against 90
+blocks with no stop, at T = 0 and T = 1e-3 (36 s to 17 s, both with the
+compressed H). On v3 the stop also ends at 25 blocks on the dimer, with
+the TASK curve 2.5e-6 from that of 90 blocks.
+
+The certificates `cost` gain `scan` (the wall time of the charge scan,
+in `cluster_poles`, None from `head_tail_poles`), every sector solve keeps
+its sweep record (`head_sweeps`, `head_scan["solves"]`), and the result
+of `cluster_poles` carries `head_scan` without its chains. These move no
+number.
