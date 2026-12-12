@@ -1706,6 +1706,10 @@ real.
 - `device="torch"` (both routes): runs the NRG part on a CUDA card. It
   needs PyTorch with CUDA (`pip install dmrgpy[gpu]`), and without a
   card it runs on the CPU with a warning.
+- `nrgclustermps.didv_from_twists(es, results, T, b=)` (second route):
+  the average of `cluster_didv` from a list of `cluster_poles` results,
+  one per twist `z = k/nz`. For a large cluster each twist takes hours,
+  so the twists can run as separate jobs and be averaged afterwards.
 
 ## A spin chain on a superconducting island
 

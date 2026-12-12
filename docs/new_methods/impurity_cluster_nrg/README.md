@@ -646,7 +646,9 @@ What to keep in mind:
   the other multiplet.
 - Each twist has its own Wilson chain and so its own head. Each is
   solved cold, from its own charge scan; a warm start from the previous
-  twist is not done.
+  twist is not done. Since a twist of a large cluster takes hours on one core,
+  `didv_from_twists` averages the results of `cluster_poles` solved
+  apart (one per job of an array), exactly as `cluster_didv` does.
 - Backends: v3 and "python", which have sectors. v2 and julia_live are
   refused.
 
