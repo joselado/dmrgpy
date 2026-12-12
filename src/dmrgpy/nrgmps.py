@@ -1286,7 +1286,27 @@ def task_poles(c, creators, nkry=90, stop=None, every=5, compress_h=False):
     nothing on a cluster head (bonds 19 and 7 where 16 and 6 are exact),
     and each costs work in every application of H. It is off by default,
     since the head of a deep spin chain holds Wilson hoppings that such a
-    cut, relative to the largest channel of a bond, could drop."""
+    cut, relative to the largest channel of a bond, could drop.
+
+    task_poles is task_poles_from_inputs(task_inputs(c, creators,
+    compress_h), nkry, stop, every): the export of the arrays from the
+    chain, then the Krylov run on them, which needs no chain and runs on
+    the pyitensor backend that is set."""
+    return task_poles_from_inputs(task_inputs(c, creators,
+                                              compress_h=compress_h),
+                                  nkry=nkry, stop=stop, every=every)
+
+
+def task_inputs(c, creators, compress_h=False):
+    """What task_poles reads from the chain c (a solved chain) for the
+    creation operators creators, as a dict of host NumPy arrays and plain
+    values that holds no session and pickles: Ms (the site arrays of the
+    state), Ws (those of the MPO of H; with compress_h=True made real when
+    they are exactly real and compressed to their exact rank, as
+    task_poles describes), Wo (the MPO arrays of the starts, X^dag of
+    every creator first, then every X, each compressed by
+    task.compress_mpo), sums (<{X, X^dag}> of every creator) and nx (the
+    number of creators). task_poles_from_inputs runs TASK on it."""
     from .pyitensor import task, backend
     Xd = list(creators)
     X = [x.get_dagger() for x in Xd]
@@ -1295,13 +1315,33 @@ def task_poles(c, creators, nkry=90, stop=None, every=5, compress_h=False):
         # real first, so that the SVDs of a real H run in real arithmetic
         # and its compressed arrays stay real (a complex H costs 3.35x)
         Ws = task.compress_mpo(task.real_if_exact(Ws))
-    ts = task.TangentSpace(Ms, Ws)
-    starts = [ts.project_operator(task.compress_mpo(W)) for W in Wo]
+    Wo = [task.compress_mpo(W) for W in Wo]
     sums = []
     for x in Xd:
         xd = x.get_dagger()
         sums.append(float(np.real(c.vev(x*xd + xd*x))))
-    nx, e0 = len(Xd), float(ts.e0)
+
+    def host(arrays):
+        return [np.asarray(backend.to_host(a)) for a in arrays]
+    return dict(Ms=host(Ms), Ws=host(Ws), Wo=[host(W) for W in Wo],
+                sums=sums, nx=len(Xd))
+
+
+def task_poles_from_inputs(inputs, nkry=90, stop=None, every=5):
+    """The Krylov run of task_poles on the arrays of task_inputs, on the
+    pyitensor backend that is set (backend.set_backend): the inputs are
+    moved to it once, here, and only the Krylov-space matrices and the
+    overlaps come back. Returns the dict of task_poles; nkry, stop and
+    every as there."""
+    from .pyitensor import task, backend
+    xp = backend.xp()
+    Ms = [xp.asarray(a) for a in inputs["Ms"]]
+    Ws = [xp.asarray(a) for a in inputs["Ws"]]
+    Wo = [[xp.asarray(a) for a in W] for W in inputs["Wo"]]
+    sums, nx = list(inputs["sums"]), int(inputs["nx"])
+    ts = task.TangentSpace(Ms, Ws)
+    starts = [ts.project_operator(W) for W in Wo]
+    e0 = float(ts.e0)
     flats = [ts.flat(b) for b in starts]
     hook, every, stopped = None, int(every), []
     if stop is not None:

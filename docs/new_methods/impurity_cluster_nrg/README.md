@@ -632,6 +632,27 @@ sector says keep or maxm; a scatter with a change of sector is a
 property of the discretized model, and then Lambda or nz is the
 keyword. It warns above 0.05. None of these bounds is calibrated yet.
 
+How do we put TASK on a GPU while the rest stays on one core? On a
+cluster of many orbitals TASK is about half of a twist, and it is the
+one part that a card speeds up. So the route can run in two stages.
+`cluster_poles(..., task="defer")` does the head, the scan, the
+hand-over, the tails and the export of every TASK input, and returns a
+`PendingTask`, host NumPy arrays and plain values that pickle. A GPU job
+over many twists then calls `pyitensor.backend.set_backend("jax")` and
+`finish_task(pending)` on each, which runs TASK with its Krylov stop,
+the join and the certificates, and returns what `cluster_poles` returns
+inline, `r` or `(r, info)`. With `info=True` the head at maxm/2 of
+`basis_change` is deferred as well. The saved inputs carry the key of the
+TASK run (cap, tolerance, join, T, head energy, maxm), and the finish
+refuses a mismatch. On NumPy the finish equals the inline route to the
+bit on one solved head, once the two routes read the same tail: the tail
+of a hand-over itself moves by about 1e-15 from call to call. On JAX
+the Krylov entries differ from NumPy far above rounding once Ritz pairs
+converge, so a run can stop one check earlier or later: there we compare
+the curves, which agree to a tenth of `task_tol`, and never the poles. `head_tail_poles(task="defer")` is the
+same at the level of one head, and `cluster_didv` refuses it, since
+`didv_from_twists` averages the finished twists.
+
 What happens to a head of spin S >= 1? The head is solved at 2Sz = Nf
 mod 2, so a triplet is found as |1, 0>. Under truncation the left basis
 of this one member does not hold the left bases of |1, +1> and

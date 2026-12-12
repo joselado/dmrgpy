@@ -701,3 +701,59 @@ Measurements at maxm 512 are running. The open questions are whether
 maxm 512 converges the 20-orbital heads, and whether the Krylov cut of
 the cluster (a design is in the session notes, not in this folder) can
 replace part of the head where the end spins are spectators.
+
+## 16. TASK on the card, in two stages
+
+We will now see how the twists of a large cluster put TASK on a GPU while
+the rest stays on one core each. On a 20-orbital head at maxm 256 with
+the certificates off, TASK is about half of a twist (4127 s of 8435 s and
+4983 s of 9984 s, two twists). The rest is the head, the charge scan, the
+hand-over and the tail, which the card does not speed up (a JAX head
+sweep on an H200 was 7 to 10 times slower than v3 on one core). TASK
+itself on the H200, 182 Krylov vectors with the compressed H: 27 s at
+maxm 256 and 40 s at maxm 512, against 8.3 s and 51 s per vector on one
+core, with the eigenvalues equal to 1e-14. So the card gains about 70 at
+maxm 256 and over 200 at maxm 512 on TASK, and the twist is bounded by
+the factor 2 that the other half leaves. The split pays most at maxm 512,
+where TASK on one core is hours per spin.
+
+**Two stages.** Nothing in the CPU part needs the TASK poles: the tail,
+the tail of the head at maxm/2 (`basis_change`) and the tail at k0 + 1
+(`handover_change`) are independent of them. So:
+
+1. A CPU array, one task per twist: the head, the scan, the hand-over,
+   the tails, and the export of every TASK input (the site arrays of the
+   state, H compressed and the starts, the sum rules, e0), into one
+   pending file per twist. With `info=True` there are two heads per
+   twist, the head and `_half_state(c)`, and both are exported.
+2. One GPU job: for every pending file, TASK with its Krylov stop on the
+   card, then the join and the certificates, and the same result
+   `cluster_poles` gives inline. The join and the certificates are
+   seconds, so a third CPU stage would break the rule of 30 minutes per
+   task.
+
+**The seam is the arrays.** `task_poles` reads the chain only for the
+export (`_session_arrays`) and the sum rules, and `_TaskStop` only for
+the largest Wilson hopping. So the export and the Krylov run become two
+functions, the inline route calls both, and the deferred route saves the
+first and runs the second elsewhere. `_task_run`, `_merge_krylov`, the
+certificate and the warnings are the same code on both routes. Saved
+inputs carry the key of the TASK cache (u, nkry, tol, the join, T, b,
+the head energy, maxm), and the finish refuses a mismatch, since poles
+stopped for another join would be joined silently. The e0 guard of
+`tip_task_poles` runs on the card side as well.
+
+**What is checked.** On NumPy the deferred route equals the inline one
+to the bit. On JAX the Krylov entries differ from NumPy far above
+rounding once Ritz pairs converge (`.claude/rules/kondo.md`), so a run
+can stop one check earlier or later: there the curves are compared, and
+must agree well within `TASK_TOL`. `task_poles` with `stop=` and
+`compress_h=True` runs on JAX's CPU device in the tests before any card
+job.
+
+**Cost.** At maxm 256 a pending file is about 110 MB per head. With the
+stop the production heads should end near 25 blocks (52 vectors), so a
+twist is about a minute on the card with the compiles, and 76 twists
+about one to two hours of one GPU. The dense Krylov store at maxm 512
+fit the H200; its peak card memory is read from the job, and the store
+of allowed entries waits until a card of 80 GB has to hold maxm 512.

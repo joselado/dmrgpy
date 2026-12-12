@@ -143,12 +143,12 @@ def test_tip_task_poles_is_read_once_per_head(monkeypatch):
     from dmrgpy import nrgmps
     c, _ = nrgclustermps.sector_state(dimer_head(4), 5)
     calls = []
-    task = nrgmps.task_poles
+    task = nrgmps.task_poles_from_inputs
 
     def counted(*a, **kw):
         calls.append(1)
         return task(*a, **kw)
-    monkeypatch.setattr(nrgmps, "task_poles", counted)
+    monkeypatch.setattr(nrgmps, "task_poles_from_inputs", counted)
     p1 = nrgclustermps.tip_task_poles(c, 1, nkry=10)
     n1 = len(calls)
     p1["weight"][:] = 0.0

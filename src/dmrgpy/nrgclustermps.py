@@ -1456,31 +1456,55 @@ def _half_state(s):
     return cache[key]
 
 
-def _joined_poles(c, r, tips, task, nkry, w_join, window, join, T=0.0,
-                  b=CHECK_B, task_tol=None):
-    """The poles of each tip of head_tail_poles: those of the tail r below
-    w_join and those of TASK on the head c above it (tip_task_poles with
-    the Krylov stop at task_tol on the curve it feeds at T and b), joined
-    by nrgmps.join_share. Returns (by_operator, task dicts or None, tail
-    weight per tip)."""
-    by_op, tk, tail_weight = {}, {} if task else None, {}
+def _task_stage(head, tips, nkry, w_join, window, join, T=0.0, b=CHECK_B,
+                task_tol=None):
+    """TASK of every tip of head_tail_poles on one head, {name + "_up":
+    the dict of tip_task_poles}, with the Krylov stop at task_tol on the
+    curve it feeds at T and b. head is the solved chain (the inline
+    route: tip_task_poles, with its cache on the chain) or the saved
+    inputs of _head_task_inputs (finish_task: _tip_task_run on them,
+    whose keys finish_task checks first, _check_task_key). Both routes
+    end in _tip_task_run, so the stop, the e0 guard and the certificate
+    are one code."""
+    tk, done = {}, {}
     for name, u in tips.items():
+        if isinstance(head, dict):
+            if int(u) not in done:
+                done[int(u)] = _tip_task_run(head, u, nkry, task_tol, w_join,
+                                             window, join, T, b)
+                p = done[int(u)]
+            else: # as the cache of the inline route: a copy
+                p = copy.deepcopy(done[int(u)])
+        else:
+            p = tip_task_poles(head, u, nkry=nkry, tol=task_tol,
+                               w_join=w_join, window=window, join=join, T=T,
+                               b=b)
+        tk[name + "_up"] = p
+    return tk
+
+
+def _join_poles(by_operator, tips, tk, w_join, window, join):
+    """The poles of each tip of head_tail_poles: those of the tail
+    (by_operator of tail_poles) below w_join and those of TASK (tk, of
+    _task_stage, None for none) above it, joined by nrgmps.join_share.
+    Returns (by_operator, tail weight per tip)."""
+    by_op, tail_weight = {}, {}
+    for name in tips:
         key = name + "_up"
-        o, w = r.by_operator[key]
+        o, w = by_operator[key]
         tail_weight[key] = float(np.sum(w))
-        f = nrgmps.join_share(o, w_join, window, join if task else "cut")
+        f = nrgmps.join_share(o, w_join, window,
+                              join if tk is not None else "cut")
         sel = f > 0.0
         om, wt = [o[sel]], [w[sel]*f[sel]]
-        if task:
-            p = tip_task_poles(c, u, nkry=nkry, tol=task_tol, w_join=w_join,
-                               window=window, join=join, T=T, b=b)
-            tk[key] = p
+        if tk is not None:
+            p = tk[key]
             g = 1.0 - nrgmps.join_share(p["omega"], w_join, window, join)
             selp = g > 0.0
             om.append(p["omega"][selp])
             wt.append(p["weight"][selp]*g[selp])
         by_op[key] = (np.concatenate(om), np.concatenate(wt))
-    return by_op, tk, tail_weight
+    return by_op, tail_weight
 
 
 def _check_grid(c, tail):
@@ -1569,6 +1593,14 @@ def _task_lower_edge(w_join, window, join):
     return w_join/window if join == "fade" else w_join
 
 
+def _wilson_hmax(c):
+    """The largest |hopping| of the Wilson chain of the head c (0 for a
+    chain with none): all that _TaskStop reads of the chain, its band edge
+    being twice that, as in _check_grid."""
+    t = np.abs(np.ravel(c.wilson_chain[1]))
+    return float(np.max(t)) if len(t) else 0.0
+
+
 class _TaskStop(object):
     """The stop of one TASK run (one spin of tip_task_poles), called by
     nrgmps.task_poles every TASK_EVERY blocks with the poles it would
@@ -1596,10 +1628,14 @@ class _TaskStop(object):
     has an upper edge instead), and it carries weight when its weight is
     above TASK_POLE_SHARE of the weight TASK gives the window. The run
     stops when the change is below tol at two consecutive checks and the
-    ratio is below TASK_RESIDUAL at the last one."""
+    ratio is below TASK_RESIDUAL at the last one. hmax is the largest
+    |hopping| of the Wilson chain of the head (_wilson_hmax), the one
+    number the stop reads of the chain, so that it runs on saved inputs
+    as well."""
 
-    def __init__(self, c, tol, w_join, window, join, T, b):
-        self.c, self.tol, self.T, self.b = c, float(tol), float(T), float(b)
+    def __init__(self, hmax, tol, w_join, window, join, T, b):
+        self.hmax, self.tol = float(hmax), float(tol)
+        self.T, self.b = float(T), float(b)
         self.w_join, self.window, self.join = w_join, window, join
         self.edge = _task_lower_edge(w_join, window, join)
         self.es = self.lo = self.prev = None
@@ -1613,9 +1649,7 @@ class _TaskStop(object):
                                        self.join)
 
     def _grid(self, top):
-        t = np.abs(np.ravel(self.c.wilson_chain[1]))
-        hi = max(2.0*float(np.max(t)) if len(t) else 0.0,
-                 top*np.exp(TASK_GRID_REACH*self.b))
+        hi = max(2.0*self.hmax, top*np.exp(TASK_GRID_REACH*self.b))
         if hi <= 0.0:
             hi = 1.0
         if self.edge is not None and self.edge > 0.0:
@@ -1669,8 +1703,9 @@ class _TaskStop(object):
         return held is None
 
 
-def _task_run(c, op, nkry, tol, w_join, window, join, T, b):
-    """One TASK run of tip_task_poles (one spin) with the Krylov stop of
+def _task_run(inputs, hmax, nkry, tol, w_join, window, join, T, b):
+    """One TASK run of tip_task_poles (one spin, inputs the dict of
+    nrgmps.task_inputs, hmax that of _wilson_hmax) with the Krylov stop of
     _TaskStop at tol (None: nkry blocks, no stop). Returns (p, krylov),
     p the dict of nrgmps.task_poles and krylov the certificate of the
     poles returned: blocks (built), stopped (the stop ended it before
@@ -1693,15 +1728,15 @@ def _task_run(c, op, nkry, tol, w_join, window, join, T, b):
     passes the whole stop, the change at two checks in a row included,
     and an exhausted space always is."""
     if tol is None:
-        p = nrgmps.task_poles(c, [op], nkry=nkry, compress_h=True)
+        p = nrgmps.task_poles_from_inputs(inputs, nkry=nkry)
         res = p.get("residual")
         exhausted = res is not None and not np.any(np.asarray(res) != 0.0)
         return p, dict(blocks=int(p.get("blocks", nkry)), stopped=False,
                        exhausted=bool(exhausted), change=None,
                        residual=None, held=None, checks=0, converged=None)
-    st = _TaskStop(c, tol, w_join, window, join, T, b)
-    p = nrgmps.task_poles(c, [op], nkry=nkry, stop=st, every=TASK_EVERY,
-                          compress_h=True)
+    st = _TaskStop(hmax, tol, w_join, window, join, T, b)
+    p = nrgmps.task_poles_from_inputs(inputs, nkry=nkry, stop=st,
+                                      every=TASK_EVERY)
     stopped = bool(p.get("stopped", False))
     res = p.get("residual")
     exhausted = (not stopped and res is not None
@@ -1783,25 +1818,90 @@ def tip_task_poles(c, u, nkry=90, tol=None, w_join=None, window=None,
     the tail: a scan over keep of one head reads it once (the size ladder
     of mps_gpu_plan.md ran TASK again at every keep, most of its time).
     A change of k0 or of the join moves the window, and so the stop, and
-    runs TASK again. Copies are returned."""
-    key = (int(u), int(nkry), None if tol is None else float(tol),
-           None if w_join is None else float(w_join),
-           None if window is None else float(window), join, float(T),
-           float(b), getattr(c, "head_energy", None), c.maxm)
+    runs TASK again. Copies are returned.
+
+    The call is the export of the head (_head_task_inputs, host arrays)
+    and the run on it (_tip_task_run), the two halves that the deferred
+    route of head_tail_poles runs in two processes."""
+    key = _tip_task_key(u, nkry, tol, w_join, window, join, T, b,
+                        getattr(c, "head_energy", None), c.maxm)
     cache = c.__dict__.setdefault("_tip_task_cache", {})
     if key in cache:
         return copy.deepcopy(cache[key])
-    s = c.orbital_pos[u]
+    out = _tip_task_run(_head_task_inputs(c, [u]), u, nkry, tol, w_join,
+                        window, join, T, b)
+    cache[key] = copy.deepcopy(out)
+    return out
+
+
+def _tip_task_key(u, nkry, tol, w_join, window, join, T, b, head_energy,
+                  maxm):
+    """The key of the TASK result of tip_task_poles, kept on the head and
+    carried by the saved inputs of the deferred route."""
+    return (int(u), int(nkry), None if tol is None else float(tol),
+            None if w_join is None else float(w_join),
+            None if window is None else float(window), join, float(T),
+            float(b), head_energy, maxm)
+
+
+def _head_task_inputs(c, orbitals):
+    """What TASK reads of the head c for the tip orbitals, as host arrays
+    and plain values (no session): Ms and Ws of nrgmps.task_inputs (the
+    state and H compressed, once per head), per orbital u in spins[u] the
+    starts and sum rule of a^dag_{u up} and of a^dag_{u dn} (Wo, sums, nx),
+    and the values the run reads of the chain: head_energy and tD (the e0
+    guard), maxm (the key) and hmax (the stop)."""
+    out = dict(head_energy=getattr(c, "head_energy", None),
+               tD=getattr(c, "tD", 0.0), maxm=c.maxm, hmax=_wilson_hmax(c),
+               Ms=None, Ws=None, spins={}, keys={})
+    for u in orbitals:
+        if int(u) in out["spins"]:
+            continue
+        s = c.orbital_pos[u]
+        x = nrgmps.task_inputs(c, [c.Cdagup[s], c.Cdagdn[s]],
+                               compress_h=True)
+        if out["Ms"] is None:
+            out["Ms"], out["Ws"] = x["Ms"], x["Ws"]
+        out["spins"][int(u)] = [dict(Wo=[x["Wo"][i], x["Wo"][i + 2]],
+                                     sums=[x["sums"][i]], nx=1)
+                                for i in (0, 1)]
+    return out
+
+
+def _check_task_key(inputs, u, nkry, tol, w_join, window, join, T, b,
+                    head):
+    """Raise ValueError unless the saved TASK inputs of the orbital u were
+    exported for this TASK (_tip_task_key: the cap, the tolerance, the
+    join, T, b, and the head energy and maxm of the head it belongs to,
+    head, recorded in phase A): poles stopped for another join, or of
+    another head, would be joined without a word."""
+    want = _tip_task_key(u, nkry, tol, w_join, window, join, T, b, *head)
+    have = inputs["keys"].get(int(u))
+    if have != want:
+        raise ValueError("finish_task: the TASK inputs of orbital %d were "
+                         "saved for %r, and the finish asks for %r "
+                         "(u, nkry, task_tol, w_join, window, join, T, b, "
+                         "head energy, maxm)" % (int(u), have, want))
+
+
+def _tip_task_run(inputs, u, nkry=90, tol=None, w_join=None, window=None,
+                  join="fade", T=0.0, b=CHECK_B):
+    """The run part of tip_task_poles on the saved inputs of
+    _head_task_inputs: one _task_run per spin, the e0 guard, and the
+    output dict. It reads no chain, and runs on the pyitensor backend
+    that is set."""
     om, wt, res, dims, sums, runs = [], [], [], [], 0.0, []
     e0 = None
-    for op in (c.Cdagup[s], c.Cdagdn[s]):
-        p, kr = _task_run(c, op, nkry, tol, w_join, window, join, T, b)
+    for spin in inputs["spins"][int(u)]:
+        x = dict(spin, Ms=inputs["Ms"], Ws=inputs["Ws"])
+        p, kr = _task_run(x, inputs["hmax"], nkry, tol, w_join, window, join,
+                          T, b)
         runs.append(kr)
         if e0 is None:
             e0 = p["e0"]
-            ref = getattr(c, "head_energy", None)
+            ref = inputs["head_energy"]
             if ref is not None:
-                scale = max(abs(ref), abs(getattr(c, "tD", 0.0)), 1e-300)
+                scale = max(abs(ref), abs(inputs["tD"]), 1e-300)
                 if abs(e0 - ref) > E0_TOL*scale:
                     raise RuntimeError(
                         "tip_task_poles: the session holds a state of energy "
@@ -1814,11 +1914,9 @@ def tip_task_poles(c, u, nkry=90, tol=None, w_join=None, window=None,
         dims.append(p["dimension"])
         sums += 0.5*p["sum_rule"][0]
     om, wt = np.concatenate(om), np.concatenate(wt)
-    out = dict(omega=om, weight=wt, residual=np.concatenate(res),
-               sum_rule=sums, missing_weight=sums - float(np.sum(wt)),
-               dimension=dims, e0=e0, krylov=_merge_krylov(runs, tol, nkry))
-    cache[key] = copy.deepcopy(out)
-    return out
+    return dict(omega=om, weight=wt, residual=np.concatenate(res),
+                sum_rule=sums, missing_weight=sums - float(np.sum(wt)),
+                dimension=dims, e0=e0, krylov=_merge_krylov(runs, tol, nkry))
 
 
 def head_tail_poles(c, k0, tips, wilson=None, keep=2000, T=0.0,
@@ -1840,6 +1938,14 @@ def head_tail_poles(c, k0, tips, wilson=None, keep=2000, T=0.0,
     the Wilson hoppings from k0 on, t_n ~ Lambda^(-n/2), which is only
     rough on a short chain (1.15 for Lambda = 2 on 5 sites), so pass
     Lambda= there. task=False keeps the tail below w_join only.
+    task="defer" does everything but the TASK runs and returns a
+    PendingTask, host data that pickles, with the TASK inputs of the head
+    (and of the half head of basis_change with info=True);
+    finish_task(pending), in this or another process and on any pyitensor
+    backend, runs TASK and returns what this call returns inline. With
+    info=True the solves of the certificates (the head at maxm//2 and the
+    tail at k0 + 1) run before TASK, on both routes, so an error of TASK
+    on the head (its e0 guard) raises after them.
 
     The Krylov space of TASK stops on the curve it feeds
     (tip_task_poles): its poles weighted by the share the join gives them
@@ -1930,13 +2036,42 @@ def head_tail_poles(c, k0, tips, wilson=None, keep=2000, T=0.0,
     handover_change that cannot be computed makes it False, and so does
     a TASK run whose poles do not pass its stop); cost (wall seconds: scan, the charge scan, which
     cluster_poles fills and is None here, result, basis_change,
-    handover_change, None for what was not computed, and total) and
+    handover_change, None for what was not computed, task, the TASK
+    runs of both heads, which result and basis_change include, and
+    total; on the deferred route see finish_task) and
     bounds (the bounds used, tail_weight None unless basis="enriched",
     task_krylov the change and residual bounds of the stop, None with
     task_tol=None)."""
     import time
-    import warnings
     t_start = time.perf_counter()
+    defer = isinstance(task, str)
+    if defer and task != "defer":
+        raise ValueError("task must be True, False or \"defer\", got %r"
+                         % (task,))
+    P = _phase_a(c, k0, tips, wilson=wilson, keep=keep, T=T, basis=basis,
+                 states=states, tol=tol, export=export, task=bool(task),
+                 nkry=nkry, w_join=w_join, window=window, join=join,
+                 Lambda=Lambda, info=info, check_basis=check_basis, es=es,
+                 b=b, su2=su2, task_tol=task_tol, kwargs=kwargs,
+                 t_start=t_start)
+    if defer:
+        return _defer(P, c, t_start)
+    _inline_task(P, c)
+    return _phase_b(P, 0.0, t_start)
+
+
+def _phase_a(c, k0, tips, wilson, keep, T, basis, states, tol, export, task,
+             nkry, w_join, window, join, Lambda, info, check_basis, es, b,
+             su2, task_tol, kwargs, t_start):
+    """Phase A of head_tail_poles: everything but TASK and what reads it.
+    The refusals, the tail r, the default w_join and, with info=True, the
+    grid es, the tail of the head at maxm//2 (half) and the tail at k0 + 1
+    (handover), each failure recorded as (type name, message) for phase
+    B. Returns the dict that phase B reads, with the values it needs of
+    c, and the chains that TASK runs on (head and, under half["ch"], the
+    half head), which the deferred route drops after the export."""
+    import time
+    import warnings
     if join not in nrgmps.JOINS:
         raise ValueError("join must be one of %s, got %r"
                          % (nrgmps.JOINS, join))
@@ -1959,7 +2094,7 @@ def head_tail_poles(c, k0, tips, wilson=None, keep=2000, T=0.0,
                       "%d is not closed under the flip of all spins, so its "
                       "tail is not the spin average that TASK gives above "
                       "w_join; use basis=\"joined\"" % c.head_sector["Sz"],
-                      RuntimeWarning, stacklevel=2)
+                      RuntimeWarning, stacklevel=3)
     r = tail_poles(c, k0, tips, wilson=wilson, keep=keep, T=T, basis=basis,
                    states=states, tol=tol, export=export, su2=su2,
                    **kwargs)
@@ -1970,12 +2105,119 @@ def head_tail_poles(c, k0, tips, wilson=None, keep=2000, T=0.0,
         warnings.warn("head_tail_poles: T = %.3g is not far below %.3g, where "
                       "the T = 0 TASK spectrum of the head enters (w_join = "
                       "%.3g, join=%r)" % (T, w_task, w_join, join),
-                      RuntimeWarning, stacklevel=2)
-    # the stop reads the curve at CHECK_B, not at b of the certificates,
-    # so that info=, b= and es= do not change the result
-    by_op, tk, tail_weight = _joined_poles(c, r, tips, task, nkry, w_join,
-                                           window, join, T=T, b=CHECK_B,
-                                           task_tol=task_tol)
+                      RuntimeWarning, stacklevel=3)
+    P = dict(k0=k0, tips=dict(tips), keep=keep, T=T, basis=basis, task=task,
+             nkry=nkry, w_join=w_join, window=window, join=join, info=info,
+             check_basis=check_basis, b=b, task_tol=task_tol, maxm=c.maxm,
+             head=(getattr(c, "head_energy", None), c.maxm),
+             nh=len(c.wilson), r=r, es=None, half=None, handover=None,
+             tk=None, th=None,
+             cost=dict(result=time.perf_counter() - t_start, task=0.0,
+                       basis_change=None, handover_change=None))
+    if not info:
+        return P
+    if es is None:
+        es = _check_grid(c, r)
+    P["es"] = np.asarray(es, dtype=float)
+    keys = [name + "_up" for name in tips]
+    if check_basis:
+        t0 = time.perf_counter()
+        half = dict(ch=None, by_operator=None, error=None, head=None)
+        try:
+            ch = _half_state(c)
+            sh = [_half_state(s) for s in states]
+            with warnings.catch_warnings():
+                warnings.simplefilter("ignore") # the cheap checks warn
+                rh = tail_poles(ch, k0, tips, wilson=wilson, keep=keep, T=T,
+                                basis=basis, states=sh, tol=tol, su2=su2,
+                                **kwargs)
+            half["ch"] = ch
+            half["head"] = (getattr(ch, "head_energy", None), ch.maxm)
+            half["by_operator"] = {k: rh.by_operator[k] for k in keys}
+        except Exception as err: # recorded, warned in phase B
+            half["error"] = (type(err).__name__, str(err))
+        P["half"] = half
+        P["cost"]["basis_change"] = time.perf_counter() - t0
+    if k0 + 1 < P["nh"] - 1:
+        t0 = time.perf_counter()
+        handover = dict(by_operator=None, omega_k0=None, error=None)
+        try:
+            with warnings.catch_warnings():
+                warnings.simplefilter("ignore")
+                r1 = tail_poles(c, k0 + 1, tips, wilson=wilson, keep=keep,
+                                T=T, basis=basis, states=states, tol=tol,
+                                export=export, su2=su2, **kwargs)
+            handover["by_operator"] = {k: r1.by_operator[k] for k in keys}
+            handover["omega_k0"] = r1.omega_k0
+        except Exception as err: # recorded, warned in phase B
+            handover["error"] = (type(err).__name__, str(err))
+        P["handover"] = handover
+        P["cost"]["handover_change"] = time.perf_counter() - t0
+    return P
+
+
+def _task_args(P):
+    return dict(nkry=P["nkry"], w_join=P["w_join"], window=P["window"],
+                join=P["join"], T=P["T"], b=CHECK_B, task_tol=P["task_tol"])
+
+
+def _half_task(P, head):
+    """TASK on the half head of basis_change (head: its chain or its saved
+    inputs) into P["th"], its warnings not shown and a failure recorded in
+    P["half"]["error"], as the inline route did inside the try of
+    basis_change."""
+    import time
+    import warnings
+    t0 = time.perf_counter()
+    try:
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore")
+            P["th"] = _task_stage(head, P["tips"], **_task_args(P))
+    except Exception as err: # recorded, warned in phase B
+        P["half"]["error"] = (type(err).__name__, str(err))
+    dt = time.perf_counter() - t0
+    P["cost"]["task"] += dt
+    P["cost"]["basis_change"] += dt
+
+
+def _half_needs_task(P):
+    half = P["half"]
+    return P["task"] and half is not None and half["error"] is None
+
+
+def _inline_task(P, c):
+    """TASK of the inline route on the head c and on the half head, into
+    P (tk and th), with its time in cost."""
+    import time
+    if P["task"]:
+        # the stop reads the curve at CHECK_B, not at b of the
+        # certificates, so that info=, b= and es= do not change the result
+        t0 = time.perf_counter()
+        P["tk"] = _task_stage(c, P["tips"], **_task_args(P))
+        dt = time.perf_counter() - t0
+        P["cost"]["task"] += dt
+        P["cost"]["result"] += dt
+    if _half_needs_task(P):
+        _half_task(P, P["half"]["ch"])
+
+
+def _phase_b(P, t_base, t_start):
+    """Phase B of head_tail_poles, a function of the data of phase A and
+    of the TASK results (P["tk"] and P["th"]) only: the join, the
+    ClusterHeadTailSpectrum, the cheap certificates with their warnings,
+    and with info=True basis_change, handover_change and the info dict.
+    The inline route and finish_task both end here. The total cost is
+    t_base plus the time since t_start."""
+    import time
+    import warnings
+    t_b = time.perf_counter()
+    tips, r, k0 = P["tips"], P["r"], P["k0"]
+    keep, nkry, task_tol, maxm = P["keep"], P["nkry"], P["task_tol"], P["maxm"]
+    T, b, basis = P["T"], P["b"], P["basis"]
+    w_join, window, join = P["w_join"], P["window"], P["join"]
+    tk = P["tk"] if P["task"] else None
+    by_op, tail_weight = _join_poles(r.by_operator, tips, tk, w_join, window,
+                                     join)
     keys = list(by_op)
     out = ClusterHeadTailSpectrum(
         by_operator=by_op,
@@ -1987,7 +2229,7 @@ def head_tail_poles(c, k0, tips, wilson=None, keep=2000, T=0.0,
         sector_energies=r.sector_energies, states=r.states,
         sum_rule={k: 1.0 for k in keys}, tail_weight=tail_weight, T=T,
         su2=r.su2)
-    t_result = time.perf_counter() - t_start
+    t_result = P["cost"]["result"] + time.perf_counter() - t_b
 
     # the cheap certificates, checked with info=False too
     ok = True
@@ -1998,7 +2240,7 @@ def head_tail_poles(c, k0, tips, wilson=None, keep=2000, T=0.0,
                       "(ecut_next_min, provisional bound %g), so the scales "
                       "are not separated there; raise keep (keep=%r)"
                       % (r.ecut_next_min, ECUT_NEXT_MIN, keep),
-                      RuntimeWarning, stacklevel=2)
+                      RuntimeWarning, stacklevel=3)
     if basis == "enriched":
         off = {k: abs(w - 1.0) for k, w in tail_weight.items()}
         if max(off.values()) > TAIL_WEIGHT_TOL:
@@ -2009,10 +2251,10 @@ def head_tail_poles(c, k0, tips, wilson=None, keep=2000, T=0.0,
                           "than %g (tail_weight, provisional bound), so the "
                           "ground state of the tail is not the head state; "
                           "raise maxm (maxm=%r)"
-                          % (k, tail_weight[k], TAIL_WEIGHT_TOL, c.maxm),
-                          RuntimeWarning, stacklevel=2)
+                          % (k, tail_weight[k], TAIL_WEIGHT_TOL, maxm),
+                          RuntimeWarning, stacklevel=3)
     task_missing, task_krylov = None, None
-    if task:
+    if tk is not None:
         task_missing = {k: float(p["missing_weight"]) for k, p in tk.items()}
         task_krylov = {k: copy.deepcopy(p["krylov"]) for k, p in tk.items()}
         k = max(task_missing, key=lambda x: abs(task_missing[x]))
@@ -2024,8 +2266,8 @@ def head_tail_poles(c, k0, tips, wilson=None, keep=2000, T=0.0,
                           "a|GS> outside the one-site tangent space of the "
                           "head, which a larger Krylov space does not "
                           "change; raise maxm (maxm=%r)"
-                          % (task_missing[k], k, TASK_MISSING_TOL, c.maxm),
-                          RuntimeWarning, stacklevel=2)
+                          % (task_missing[k], k, TASK_MISSING_TOL, maxm),
+                          RuntimeWarning, stacklevel=3)
         bad = [k for k, x in task_krylov.items() if x["converged"] is False]
         if bad:
             ok = False
@@ -2041,30 +2283,24 @@ def head_tail_poles(c, k0, tips, wilson=None, keep=2000, T=0.0,
                           % (k, "/".join(str(n) for n in x["blocks"]),
                              int(nkry), x["change"], task_tol, x["residual"],
                              TASK_RESIDUAL, nkry),
-                          RuntimeWarning, stacklevel=2)
-    if not info:
+                          RuntimeWarning, stacklevel=3)
+    if not P["info"]:
         return out
 
-    if es is None:
-        es = _check_grid(c, r)
-    es = np.asarray(es, dtype=float)
+    es = P["es"]
     A = _curves(by_op, es, T, b)
     peak = {k: float(np.max(np.abs(a))) for k, a in A.items()}
     failed = dict.fromkeys(list(A) + ["max"], np.inf)
     basis_change, t_basis = None, None
-    if check_basis:
+    if P["check_basis"]:
         t0 = time.perf_counter()
+        half = P["half"]
         try:
-            ch = _half_state(c)
-            sh = [_half_state(s) for s in states]
-            with warnings.catch_warnings():
-                warnings.simplefilter("ignore") # the cheap checks warn above
-                rh = tail_poles(ch, k0, tips, wilson=wilson, keep=keep, T=T,
-                                basis=basis, states=sh, tol=tol, su2=su2,
-                                **kwargs)
-                bh = _joined_poles(ch, rh, tips, task, nkry, w_join, window,
-                                   join, T=T, b=CHECK_B,
-                                   task_tol=task_tol)[0]
+            if half["error"] is not None:
+                raise _Recorded(*half["error"])
+            th = P["th"] if P["task"] else None
+            bh = _join_poles(half["by_operator"], tips, th, w_join, window,
+                             join)[0]
             basis_change = _change(A, _curves(bh, es, T, b), peak)
         except Exception as err: # the result is returned all the same
             basis_change = dict(failed)
@@ -2073,9 +2309,9 @@ def head_tail_poles(c, k0, tips, wilson=None, keep=2000, T=0.0,
                           "computed, the route on the head at maxm=%d "
                           "failed (%s: %s), so the result is not certified "
                           "in maxm; raise maxm (maxm=%r)"
-                          % (c.maxm//2, type(err).__name__, err, c.maxm),
-                          RuntimeWarning, stacklevel=2)
-        t_basis = time.perf_counter() - t0
+                          % (maxm//2, _error_name(err), err, maxm),
+                          RuntimeWarning, stacklevel=3)
+        t_basis = P["cost"]["basis_change"] + time.perf_counter() - t0
         if np.isfinite(basis_change["max"]) and (
                 basis_change["max"] > BASIS_CHANGE_TOL):
             ok = False
@@ -2084,23 +2320,21 @@ def head_tail_poles(c, k0, tips, wilson=None, keep=2000, T=0.0,
             warnings.warn("head_tail_poles: the curve of %s changes by %.3g "
                           "of its peak between the head at maxm=%d and at "
                           "maxm=%d (basis_change, provisional bound %g); "
-                          "raise maxm" % (k, basis_change[k], c.maxm,
-                                          c.maxm//2, BASIS_CHANGE_TOL),
-                          RuntimeWarning, stacklevel=2)
+                          "raise maxm" % (k, basis_change[k], maxm,
+                                          maxm//2, BASIS_CHANGE_TOL),
+                          RuntimeWarning, stacklevel=3)
     handover_change, t_handover = None, None
-    nh = len(c.wilson)
+    nh = P["nh"]
     if k0 + 1 < nh - 1:
         t0 = time.perf_counter()
+        ho = P["handover"]
         try:
-            with warnings.catch_warnings():
-                warnings.simplefilter("ignore")
-                r1 = tail_poles(c, k0 + 1, tips, wilson=wilson, keep=keep,
-                                T=T, basis=basis, states=states, tol=tol,
-                                export=export, su2=su2, **kwargs)
+            if ho["error"] is not None:
+                raise _Recorded(*ho["error"])
             keys0 = list(A)
             A0 = _curves({k: r.by_operator[k] for k in keys0}, es, T, b)
-            A1 = _curves({k: r1.by_operator[k] for k in keys0}, es, T, b)
-            low = np.abs(es) < 0.5*min(r.omega_k0, r1.omega_k0)
+            A1 = _curves({k: ho["by_operator"][k] for k in keys0}, es, T, b)
+            low = np.abs(es) < 0.5*min(r.omega_k0, ho["omega_k0"])
             handover_change = _change(A0, A1, peak, sel=low)
         except Exception as err: # the result is returned all the same
             handover_change = dict(failed)
@@ -2109,9 +2343,9 @@ def head_tail_poles(c, k0, tips, wilson=None, keep=2000, T=0.0,
                           "computed, the hand-over at k0=%d failed (%s: %s), "
                           "so the result is not certified against the "
                           "hand-over site; raise maxm (maxm=%r)"
-                          % (k0 + 1, type(err).__name__, err, c.maxm),
-                          RuntimeWarning, stacklevel=2)
-        t_handover = time.perf_counter() - t0
+                          % (k0 + 1, _error_name(err), err, maxm),
+                          RuntimeWarning, stacklevel=3)
+        t_handover = P["cost"]["handover_change"] + time.perf_counter() - t0
         if np.isfinite(handover_change["max"]) and (
                 handover_change["max"] > HANDOVER_CHANGE_TOL):
             ok = False
@@ -2123,8 +2357,8 @@ def head_tail_poles(c, k0, tips, wilson=None, keep=2000, T=0.0,
                           "provisional bound %g); raise maxm (maxm=%r), "
                           "since a later hand-over needs a larger basis"
                           % (k, handover_change[k], k0, k0 + 1,
-                             HANDOVER_CHANGE_TOL, c.maxm),
-                          RuntimeWarning, stacklevel=2)
+                             HANDOVER_CHANGE_TOL, maxm),
+                          RuntimeWarning, stacklevel=3)
     else:
         ok = False
         warnings.warn("head_tail_poles: handover_change needs a hand-over at "
@@ -2132,15 +2366,15 @@ def head_tail_poles(c, k0, tips, wilson=None, keep=2000, T=0.0,
                       "before its last one (the head has %d), so the result "
                       "is not certified against the hand-over site; add "
                       "Wilson sites to the head or hand over earlier"
-                      % (k0 + 1, nh), RuntimeWarning, stacklevel=2)
+                      % (k0 + 1, nh), RuntimeWarning, stacklevel=3)
     inf = dict(
         basis_change=basis_change, handover_change=handover_change,
         ecut_next=np.array(r.ecut_next), ecut_next_min=r.ecut_next_min,
         tail_weight=dict(tail_weight), task_missing=task_missing,
         task_krylov=task_krylov, converged=bool(ok),
         cost=dict(scan=None, result=t_result, basis_change=t_basis,
-                  handover_change=t_handover,
-                  total=time.perf_counter() - t_start),
+                  handover_change=t_handover, task=P["cost"]["task"],
+                  total=t_base + time.perf_counter() - t_start),
         bounds=dict(basis_change=BASIS_CHANGE_TOL,
                     handover_change=HANDOVER_CHANGE_TOL,
                     ecut_next_min=ECUT_NEXT_MIN,
@@ -2151,6 +2385,225 @@ def head_tail_poles(c, k0, tips, wilson=None, keep=2000, T=0.0,
                                  dict(change=float(task_tol),
                                       residual=TASK_RESIDUAL))))
     return out, inf
+
+
+class _Recorded(Exception):
+    """A failure of phase A, recorded as (type name, message) and raised
+    again in phase B, so that its warning quotes the error as the inline
+    route did."""
+
+    def __init__(self, name, message):
+        Exception.__init__(self, message)
+        self.name = name
+
+
+def _error_name(err):
+    return err.name if isinstance(err, _Recorded) else type(err).__name__
+
+
+# ---------------------------------------------------------------------------
+# TASK in two stages (mps_gpu_plan.md section 16): the CPU part of
+# head_tail_poles or cluster_poles with task="defer", then finish_task,
+# for instance on a GPU node
+# ---------------------------------------------------------------------------
+
+PENDING_VERSION = 1 # the layout of a PendingTask; finish_task refuses others
+
+
+class PendingTask(object):
+    """What head_tail_poles(task="defer") and cluster_poles(task="defer")
+    return: the whole result but the TASK runs, as host NumPy arrays and
+    plain values that pickle (no session, no ITensor, pybind or JAX
+    object). version (PENDING_VERSION), level ("head_tail_poles" or
+    "cluster_poles"), phase (the data of phase A of head_tail_poles: the
+    tail, the join, the keywords the certificates read, and with info=True
+    the tails of the half head and at k0 + 1 or their recorded failures),
+    inputs (the TASK inputs of the head, "head", and of the half head of
+    basis_change, "half", each of _head_task_inputs with the key of every
+    orbital, None where there is no run), t_stage1 (the wall seconds of
+    this stage), constants (the module constants the finish reads,
+    _FINISH_CONSTANTS) and cluster (the fields cluster_poles sets on its
+    result, None at the level of head_tail_poles). finish_task turns it into the
+    result."""
+
+    def __init__(self, **kw):
+        self.version = PENDING_VERSION
+        self.__dict__.update(kw)
+
+
+_HOST_TYPES = (type(None), bool, int, float, complex, str, np.generic)
+
+# the module constants that finish_task reads: saved by the first stage and
+# compared by the finish, so that a finish with another dmrgpy refuses
+# rather than stop or certify by other rules
+_FINISH_CONSTANTS = ("TASK_RESIDUAL", "TASK_POLE_SHARE", "TASK_GRID_REACH",
+                     "TASK_EVERY", "E0_TOL", "CHECK_B", "CHECK_POINTS",
+                     "CHECK_LOW", "BASIS_CHANGE_TOL", "HANDOVER_CHANGE_TOL",
+                     "ECUT_NEXT_MIN", "TAIL_WEIGHT_TOL", "TASK_MISSING_TOL")
+
+
+def _finish_constants():
+    g = globals()
+    return {name: g[name] for name in _FINISH_CONSTANTS}
+
+
+def _check_host(x, where="pending"):
+    """Raise ValueError unless x holds only host data: plain values, NumPy
+    arrays of numbers, containers of them, and the result classes of this
+    route (NRGSpectrum, ClusterHeadTailSpectrum, PendingTask)."""
+    if isinstance(x, _HOST_TYPES):
+        return
+    if isinstance(x, np.ndarray):
+        if x.dtype == object:
+            raise ValueError("task=\"defer\": the pending object would hold "
+                             "an array of Python objects at %s, which cannot "
+                             "be saved as host data" % where)
+        return
+    if isinstance(x, (list, tuple, set, frozenset)):
+        for i, y in enumerate(x):
+            _check_host(y, "%s[%d]" % (where, i))
+        return
+    if isinstance(x, dict):
+        for k, y in x.items():
+            _check_host(k, "%s key %r" % (where, k))
+            _check_host(y, "%s[%r]" % (where, k))
+        return
+    if type(x) in (nrgspectral.NRGSpectrum, ClusterHeadTailSpectrum,
+                   PendingTask):
+        for k, y in x.__dict__.items():
+            _check_host(y, "%s.%s" % (where, k))
+        return
+    raise ValueError("task=\"defer\": the pending object would hold a %s at "
+                     "%s, which is not host data and cannot be finished in "
+                     "another process" % (type(x).__name__, where))
+
+
+def _saved_inputs(c, P):
+    """The TASK inputs of the head c for the tips of P, with the key of
+    every orbital (_tip_task_key), for the deferred route."""
+    inp = _head_task_inputs(c, P["tips"].values())
+    a = _task_args(P)
+    inp["keys"] = {u: _tip_task_key(u, a["nkry"], a["task_tol"],
+                                    a["w_join"], a["window"], a["join"],
+                                    a["T"], a["b"], inp["head_energy"],
+                                    inp["maxm"])
+                   for u in inp["spins"]}
+    return inp
+
+
+def _defer(P, c, t_start):
+    """The deferred route of head_tail_poles: export the TASK inputs of the
+    head and of the half head at the point where the inline route runs
+    TASK (an export of the half head that fails is recorded, as its run
+    would be), drop the chains, and return the PendingTask."""
+    import time
+    import warnings
+    inputs = dict(head=None, half=None)
+    if P["task"]:
+        t0 = time.perf_counter()
+        inputs["head"] = _saved_inputs(c, P)
+        dt = time.perf_counter() - t0
+        P["cost"]["task"] += dt
+        P["cost"]["result"] += dt
+    if _half_needs_task(P):
+        t0 = time.perf_counter()
+        try:
+            with warnings.catch_warnings():
+                warnings.simplefilter("ignore")
+                inputs["half"] = _saved_inputs(P["half"]["ch"], P)
+        except Exception as err: # recorded, warned in phase B
+            P["half"]["error"] = (type(err).__name__, str(err))
+        dt = time.perf_counter() - t0
+        P["cost"]["task"] += dt
+        P["cost"]["basis_change"] += dt
+    if P["half"] is not None:
+        P["half"]["ch"] = None
+    pending = PendingTask(level="head_tail_poles", phase=P, inputs=inputs,
+                          cluster=None, constants=_finish_constants(),
+                          t_stage1=time.perf_counter() - t_start)
+    _check_host(pending)
+    return pending
+
+
+def finish_task(pending):
+    """The second stage of the deferred route: the result of the call
+    that gave pending (head_tail_poles or cluster_poles with
+    task="defer"), as that call returns it inline, the result r, or
+    (r, info) when info=True was asked. It runs the TASK runs from the
+    saved inputs, with the same Krylov stop and e0 guard as the inline
+    route (_tip_task_run), then the join, the cheap certificates with
+    their warnings and, with info=True, basis_change and handover_change
+    (phase B of head_tail_poles). It reads no chain, and runs on the
+    pyitensor backend that is set (pyitensor.backend.set_backend("jax")
+    puts the Krylov space on a GPU); pending is not changed, so it can be
+    finished again.
+
+    On NumPy the result equals the inline one to the bit, on the same
+    solved head. On JAX the Krylov entries differ from NumPy far above
+    rounding once Ritz pairs converge, so a run may stop one check earlier
+    or later: the curves agree within TASK_TOL/10 of their peak, the
+    poles do not.
+
+    Refused with a ValueError before any run: an object that is not a
+    PendingTask, a version other than PENDING_VERSION, a module constant
+    the finish reads (_FINISH_CONSTANTS: the stop, the e0 guard, the grid
+    and the bounds of the certificates) other than the one saved in the
+    first stage, named in the error, and saved inputs
+    whose key (orbital, nkry, task_tol, the join, T, b, head energy and
+    maxm) is not that of the TASK the finish runs, since poles stopped for
+    another join would be joined without a word.
+
+    The costs of info: each one is the sum of its parts in the first
+    stage and in the finish (the export of the TASK inputs counts as
+    TASK), task the seconds of the TASK exports and runs of both heads,
+    and total the wall time of the first stage plus that of the finish
+    (plus the charge scan for cluster_poles)."""
+    import time
+    t0 = time.perf_counter()
+    if not isinstance(pending, PendingTask):
+        raise ValueError("finish_task needs the PendingTask of "
+                         "cluster_poles(task=\"defer\") or "
+                         "head_tail_poles(task=\"defer\"), got %s"
+                         % type(pending).__name__)
+    version = getattr(pending, "version", None)
+    if version != PENDING_VERSION:
+        raise ValueError("finish_task: the pending object has version %r, "
+                         "and this dmrgpy finishes version %d only; run the "
+                         "first stage again with this version"
+                         % (version, PENDING_VERSION))
+    now, then = _finish_constants(), pending.constants
+    for name in sorted(set(now) | set(then)):
+        if now.get(name) != then.get(name):
+            raise ValueError("finish_task: %s is %r in the first stage and %r "
+                             "here; finish with the dmrgpy of the first stage "
+                             "or run it again" % (name, then.get(name),
+                                                  now.get(name)))
+    P = copy.deepcopy(pending.phase)
+    a = _task_args(P)
+    for which in ("head", "half"):
+        inp = pending.inputs[which]
+        if inp is not None:
+            head = P["head"] if which == "head" else P["half"]["head"]
+            for u in P["tips"].values():
+                _check_task_key(inp, u, a["nkry"], a["task_tol"],
+                                a["w_join"], a["window"], a["join"], a["T"],
+                                a["b"], head)
+    if P["task"]:
+        if pending.inputs["head"] is None:
+            raise ValueError("finish_task: the pending object holds no TASK "
+                             "inputs of the head")
+        t1 = time.perf_counter()
+        P["tk"] = _task_stage(pending.inputs["head"], P["tips"], **a)
+        dt = time.perf_counter() - t1
+        P["cost"]["task"] += dt
+        P["cost"]["result"] += dt
+    if _half_needs_task(P):
+        _half_task(P, pending.inputs["half"])
+    out = _phase_b(P, pending.t_stage1, t0)
+    if pending.level == "cluster_poles":
+        r, certificates = out if P["info"] else (out, None)
+        _apply_cluster(r, certificates, copy.deepcopy(pending.cluster))
+    return out
 
 
 # ---------------------------------------------------------------------------
@@ -2259,6 +2712,10 @@ def cluster_poles(hcluster, v, Gamma, tips, nh=14, k0=2, n=40, Lambda=2.0,
     hand-over basis (module docstring, "The multiplet of a head"), False
     leaves them out. Extra keywords go to head_tail_poles (basis, states,
     task, nkry, task_tol, join, window, ...) and from there to spectral_poles.
+    task="defer" returns the PendingTask of head_tail_poles with the
+    fields below saved in it, and finish_task(pending) returns what this
+    call returns inline (the route of a GPU job over many twists,
+    mps_gpu_plan.md section 16).
 
     Refused with a ValueError before any solve: a backend without sectors
     on this route (v2, julia_live), nh < 2, k0 outside 0..nh-2, n <= nh,
@@ -2296,16 +2753,28 @@ def cluster_poles(hcluster, v, Gamma, tips, nh=14, k0=2, n=40, Lambda=2.0,
         kwargs["info"] = True
     out = head_tail_poles(c, k0, tips, wilson=(eps, t), keep=keep, T=T,
                           Lambda=Lambda, device=device, su2=su2, **kwargs)
+    cluster = dict(t_scan=t_scan, fields=dict(
+        Gamma=Gamma, D=D, Lambda=Lambda, z=z, mesh=mesh, n=n, nh=nh, mu=mu,
+        tD=tD, wilson=(eps, t),
+        head_scan={k: copy.deepcopy(x) for k, x in c.head_scan.items()
+                   if k not in _SCAN_CHAINS}))
+    if isinstance(out, PendingTask):
+        out.level, out.cluster = "cluster_poles", cluster
+        _check_host(out)
+        return out
     r, certificates = out if info else (out, None)
-    if certificates is not None:
-        certificates["cost"]["scan"] = t_scan
-        certificates["cost"]["total"] += t_scan
-    r.Gamma, r.D, r.Lambda, r.z, r.mesh = Gamma, D, Lambda, z, mesh
-    r.n, r.nh, r.mu, r.tD = n, nh, mu, tD
-    r.wilson = (eps, t)
-    r.head_scan = {k: copy.deepcopy(x) for k, x in c.head_scan.items()
-                   if k not in _SCAN_CHAINS}
+    _apply_cluster(r, certificates, cluster)
     return (r, certificates) if info else r
+
+
+def _apply_cluster(r, certificates, cluster):
+    """The fields cluster_poles sets on the result r of head_tail_poles,
+    and the charge scan in its cost: the inline route and finish_task."""
+    if certificates is not None:
+        certificates["cost"]["scan"] = cluster["t_scan"]
+        certificates["cost"]["total"] += cluster["t_scan"]
+    for k, x in cluster["fields"].items():
+        setattr(r, k, x)
 
 
 # the defaults of cluster_poles, which cluster_didv checks before its loop
@@ -2402,6 +2871,11 @@ def cluster_didv(es, hcluster, v, Gamma, tips, T, nz=4, b=0.6, omega0=None,
     if "z" in kwargs:
         raise ValueError("cluster_didv averages over the twists that nz "
                          "sets; use cluster_poles for one z")
+    if isinstance(kwargs.get("task"), str):
+        raise ValueError("cluster_didv cannot defer TASK (task=%r): call "
+                         "cluster_poles(task=\"defer\") for each twist, "
+                         "finish_task on each, and didv_from_twists on the "
+                         "results" % (kwargs["task"],))
     zs = twists(nz)
     a = dict(_POLES_DEFAULTS)
     a.update(kwargs)
@@ -2490,3 +2964,4 @@ head_tail_poles = capabilities.experimental("stm.nrg_cluster_mps")(
 # cluster_didv calls the unmarked one, so that it warns once, as itself
 didv_from_twists = capabilities.experimental("stm.nrg_cluster_mps")(
     _didv_from_twists)
+finish_task = capabilities.experimental("stm.nrg_cluster_mps")(finish_task)

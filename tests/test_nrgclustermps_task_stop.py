@@ -246,8 +246,8 @@ def test_the_task_stop_ends_before_the_cap(version):
     assert kf["converged"] is None and kf["blocks"] == [90, 90]
     assert ps["missing_weight"] == pytest.approx(pf["missing_weight"],
                                                  abs=1e-10)
-    st = nrgclustermps._TaskStop(c, tol, T=0.0, b=nrgclustermps.CHECK_B,
-                                 **jw)
+    st = nrgclustermps._TaskStop(nrgclustermps._wilson_hmax(c), tol, T=0.0,
+                                 b=nrgclustermps.CHECK_B, **jw)
     st.measure(pf)
     dist = st.measure(ps)[0]
     print(version, ks["blocks"], ks["change"], ks["residual"], dist)
@@ -307,12 +307,12 @@ def test_the_task_cache_keys_on_the_stop(version, monkeypatch):
     c, _ = head(version)
     jw = join_of(c)
     calls = []
-    task = nrgmps.task_poles
+    task = nrgmps.task_poles_from_inputs
 
     def counted(*a, **kw):
         calls.append(kw.get("stop") is not None)
         return task(*a, **kw)
-    monkeypatch.setattr(nrgmps, "task_poles", counted)
+    monkeypatch.setattr(nrgmps, "task_poles_from_inputs", counted)
     c.__dict__.pop("_tip_task_cache", None)
     nrgclustermps.tip_task_poles(c, 0, nkry=40, tol=1e-2, **jw)
     nrgclustermps.tip_task_poles(c, 0, nkry=40, tol=1e-2, **jw)

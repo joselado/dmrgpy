@@ -1092,6 +1092,29 @@ gain, and the check stays: more starts are what such an order needs. Do
 NOT drop the recheck to save the two solves
 (`test_the_scan_rechecks_an_order_its_gains_hide`).
 
+**TASK in two stages (2026-12-12).** `cluster_poles(task="defer")` and
+`head_tail_poles(task="defer")` stop before the TASK runs and return a
+`PendingTask` of host arrays (the tails, the TASK inputs of the head and,
+with info=True, of the half head, `nrgmps.task_inputs`), and
+`finish_task` runs TASK on any pyitensor backend and returns the inline
+result. The two routes share the code after the export: `_task_stage`
+and `_tip_task_run` (the stop, the e0 guard, `_merge_krylov`) and phase
+B of `head_tail_poles` (`_phase_b`: the join, the cheap certificates,
+basis_change, handover_change and the info dict). Do NOT duplicate the
+stop or the certificates in a driver script or a GPU job: call
+`finish_task`. The saved inputs carry the key of `_tip_task_cache`
+(u, nkry, tol, the join, T, b, head energy, maxm), checked against
+the head energy and maxm phase A recorded for each head, and the pending
+object carries the module constants the finish reads
+(`_FINISH_CONSTANTS`); the finish refuses a mismatch of either; do NOT
+drop those checks. On NumPy the finish is the
+inline route to the bit on one solved head, and on JAX the curves agree
+within TASK_TOL/10 (the Krylov entries do not, so never compare poles).
+The tail of a hand-over is not the same to the bit from call to call on
+one head (about 1e-15; one np.random seed before each call makes it so on
+"python", not on v3), so a test of the two routes reads each tail once
+(`test_nrgclustermps_deferred_task.py`).
+
 On v3 a sector solve keeps the impurity charges of its start, since no term
 of H moves charge on or off an impurity site: S > 1/2 (`ysr.py`,
 `_seed_impurity_charge`) and several surrogate spins

@@ -584,7 +584,7 @@ def test_info_contract_and_the_two_changes_on_an_exact_head(version):
     assert max(abs(x) for x in info["task_missing"].values()) < 1e-10
     assert isinstance(info["converged"], bool)
     assert set(info["cost"]) == {"scan", "result", "basis_change",
-                                 "handover_change", "total"}
+                                 "handover_change", "task", "total"}
     assert info["cost"]["scan"] is None # filled by cluster_poles
     assert all(info["cost"][k] >= 0.0 for k in info["cost"] if k != "scan")
     assert set(info["task_krylov"]) == set(keys)
