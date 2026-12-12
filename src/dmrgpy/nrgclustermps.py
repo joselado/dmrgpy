@@ -139,6 +139,21 @@ Hamiltonian must be real: a cluster with complex coefficients is refused
 and has to be brought to its real gauge first (section "The real gauge"
 of docs/new_methods/impurity_cluster_nrg/README.md). A real H gives a
 real state on "python", and nrgmps.real_gauge makes the v3 state real.
+
+The spin flip of the cluster. The route assumes B = 0: the charge scan
+holds 2Sz = Nf mod 2 >= 0 only, a negative 2Sz is refused, the head
+chain records B_imp = 0 and the tail averages (Q, 2Sz) with (Q, -2Sz).
+A Zeeman field on the cluster breaks all of this without a warning (a
+higher member of the head, flip averaged). So cluster_head_chain refuses
+a cluster Hamiltonian H that does not keep R = exp(-i pi S^y_tot)
+(c_up -> c_dn, c_dn -> -c_up): R H R^dag is built term by term, and the
+two are compared symbolically, which proves the ordinary clusters
+(hoppings, U, pair hopping, Hund coupling). That proof is one-sided, so
+when it does not close, the root mean square of the eigenvalues of
+H - R H R^dag is computed from the MPO of the session's builder, and
+above FLIP_TOL of the largest coefficient of H the cluster is refused.
+A cluster that keeps the flip and breaks SU(2) (an XXZ or Ising
+coupling) is not refused.
 """
 
 import copy
@@ -172,6 +187,11 @@ SCAN_RETRIES = 2 # more solves of a sector at the maxm of the head when
 # every one of them stopped above the energy of its scan
 START_TOL = 1e-7 # two solves of a sector differ when their energies are
 # further apart than this, relative to max(1, |E|)
+FLIP_TOL = 1e-6 # the exact check of the spin flip refuses a cluster whose
+# H - R H R^dag has eigenvalues of root mean square above this, relative to
+# the largest coefficient: the MPO builder of v3 rounds an exactly
+# symmetric difference to 4.9e-9 there, and a field below this is far
+# below the gaps of the head sectors that the route resolves
 REAL_TOL = 1e-12 # a coefficient of H_cluster is real to this, relative
 SECTOR_TIE = 1e-12 # a sector is lower when below the best by this, relative
 E0_TOL = 1e-7 # TASK reads the state of the head: its energy equals the
@@ -209,9 +229,11 @@ def _resolve_version(itensor_version):
     return itensor_version
 
 
-def _check_cluster(h, no):
+def _check_cluster(h, no, fc=None):
     """Raise unless h acts on the cluster sites 0..no-1 only and has real
-    coefficients in its canonical form."""
+    coefficients in its canonical form, and, with the head chain fc, unless
+    h keeps the spin flip R = exp(-i pi S^y_tot) (_check_flip): the route
+    assumes B = 0 (module docstring, "The spin flip of the cluster")."""
     if isinstance(h, numbers.Number):
         if h != 0:
             raise ValueError("hcluster must return a MultiOperator, got the "
@@ -232,7 +254,147 @@ def _check_cluster(h, no):
                 raise ValueError("the cluster Hamiltonian acts on site %d, "
                                  "outside the cluster sites 0..%d"
                                  % (f[1], no - 1))
+    if fc is not None and hs.op:
+        _check_flip(hs, cmax, fc)
     return h
+
+
+# R = exp(-i pi S^y) on a native spinful site, factor by factor: R c_up R^dag
+# = c_dn, R c_dn R^dag = -c_up, the daggers alike, N_up <-> N_dn, and the
+# spin rotated by pi about y (S^x, S^z -> -S^x, -S^z)
+_FLIP = {"Cup": ("Cdn", 1.0), "Cdn": ("Cup", -1.0),
+         "Cdagup": ("Cdagdn", 1.0), "Cdagdn": ("Cdagup", -1.0),
+         "Nup": ("Ndn", 1.0), "Ndn": ("Nup", 1.0), "Id": ("Id", 1.0),
+         "Ntot": ("Ntot", 1.0), "Sx": ("Sx", -1.0), "Sy": ("Sy", 1.0),
+         "Sz": ("Sz", -1.0)}
+_UP = frozenset(("Cup", "Cdagup", "Nup")) # the factors of one spin
+_DN = frozenset(("Cdn", "Cdagdn", "Ndn"))
+_ODD = frozenset(("Cup", "Cdagup", "Cdn", "Cdagdn"))
+
+
+def _flipped(hs):
+    """R hs R^dag for an operator hs on native spinful sites, term by term
+    with _FLIP (new term lists, hs is not changed), or None when a factor
+    has a name _FLIP does not know."""
+    out = MultiOperator.__new__(MultiOperator)
+    out.name = hs.name
+    out.op = []
+    for term in hs.op:
+        c, new = term[0], []
+        for f in term[1:]:
+            if f[0] not in _FLIP:
+                return None
+            name, sign = _FLIP[f[0]]
+            c = c*sign
+            new.append([name, f[1]])
+        out.op.append([c] + new)
+    out.i = len(out.op) - 1
+    return out
+
+
+def _spin_ordered(hs):
+    """{signature: coefficient} of an operator in canonical form (factors
+    sorted by site), with the factors of each site put up before down: two
+    neighbouring factors of one site and of opposite spins are exchanged,
+    with a sign when both are fermionic (c_{i up} and c_{i dn}
+    anticommute; N_{i up} commutes with both c_{i dn} and N_{i dn}).
+    Factors of one spin keep their order, and a factor of no spin (Sx,
+    Id) is not moved past. It collects two spellings of one term that the
+    canonical form leaves apart, such as the flip image of the pair
+    hopping, whose factors of one site come in the other order."""
+    out = {}
+    for term in hs.op:
+        c, fs = term[0], [list(f) for f in term[1:]]
+        moved = True
+        while moved:
+            moved = False
+            for j in range(len(fs) - 1):
+                a, b = fs[j], fs[j + 1]
+                if a[1] == b[1] and a[0] in _DN and b[0] in _UP:
+                    fs[j], fs[j + 1] = b, a
+                    if a[0] in _ODD and b[0] in _ODD:
+                        c = -c
+                    moved = True
+        key = tuple((f[0], f[1]) for f in fs)
+        out[key] = out.get(key, 0.0) + c
+    return out
+
+
+def _hs_rms(fc, op):
+    """sqrt(Tr(op^dag op)/dim) of the operator op on the chain fc, from the
+    MPO arrays of the session's own builder (no state needed, as
+    nrgmps.lost_wilson_bonds reads them): the root mean square of its
+    eigenvalues for a Hermitian op, exactly zero for the zero operator up
+    to the rounding of the build."""
+    from .pyitensor import task
+    s = fc._session
+    terms = op.to_terms()
+    if fc.itensor_version == "python":
+        W = task.mpo_arrays(s._mpo(terms))
+    elif fc.itensor_version == 3:
+        W = s.mpo_site_arrays(s.build_operator(terms))
+    else:
+        raise NotImplementedError("the spin flip check needs itensor_version="
+                                  "\"python\" or 3, got %r"
+                                  % (fc.itensor_version,))
+    env = np.ones((1, 1))
+    for w in W:
+        w = np.asarray(w)
+        x = np.tensordot(env, np.conj(w), axes=(0, 0)) # a', s, t, b
+        env = np.tensordot(x, w, axes=([0, 1, 2], [0, 1, 2]))/w.shape[1]
+    return float(np.sqrt(max(float(np.real(env[0, 0])), 0.0)))
+
+
+def _check_flip(hs, cmax, fc):
+    """Raise ValueError unless the cluster Hamiltonian hs (canonical form,
+    largest coefficient cmax) keeps the spin flip R = exp(-i pi S^y_tot)
+    of the head chain fc. The proof is symbolic first: R hs R^dag term by
+    term (_flipped), and both put in one spelling (_spin_ordered); equal
+    coefficients to REAL_TOL cmax prove it. That proof is one-sided, as
+    the canonical form is, so when it does not close the difference is
+    decided exactly: the root mean square of the eigenvalues of
+    hs - R hs R^dag (_hs_rms, from the MPO of the session's builder), and
+    above FLIP_TOL cmax the cluster is refused (that builder rounds). A name _FLIP does not know,
+    or an exact check that fails to run, leaves the question open: the
+    cluster is accepted with a RuntimeWarning, never refused."""
+    import warnings
+    rs = _flipped(hs)
+    if rs is None:
+        names = sorted({f[0] for term in hs.op for f in term[1:]
+                        if f[0] not in _FLIP})
+        warnings.warn("cluster_head_chain: the spin flip of the cluster "
+                      "Hamiltonian is not checked, since it names %s, which "
+                      "the check does not know; this route assumes the "
+                      "cluster has no magnetic field" % ", ".join(names),
+                      RuntimeWarning, stacklevel=4)
+        return
+    a, b = _spin_ordered(hs), _spin_ordered(rs.simplify())
+    tol = REAL_TOL*max(cmax, 1e-300)
+    if all(abs(a.get(k, 0.0) - b.get(k, 0.0)) <= tol for k in set(a) | set(b)):
+        return # proven
+    d = (hs - rs).simplify() # a constant is its own image and cancels
+    try:
+        dmax = max([abs(term[0]) for term in d.op], default=0.0)
+        rms = dmax*_hs_rms(fc, d*(1.0/dmax)) if dmax > 0.0 else 0.0
+    except Exception as err: # not decided: accepted, and said so
+        warnings.warn("cluster_head_chain: the spin flip of the cluster "
+                      "Hamiltonian could not be checked (%s: %s); this route "
+                      "assumes the cluster has no magnetic field"
+                      % (type(err).__name__, err), RuntimeWarning,
+                      stacklevel=4)
+        return
+    if rms > FLIP_TOL*max(cmax, 1e-300):
+        raise ValueError("the cluster Hamiltonian does not keep the spin flip "
+                         "R = exp(-i pi S^y_tot) (c_up -> c_dn, c_dn -> "
+                         "-c_up): H - R H R^dag has eigenvalues of root mean "
+                         "square %.3g, %.3g of its largest coefficient. A "
+                         "magnetic field on the cluster (a Zeeman term "
+                         "h (n_up - n_dn)) does this, and the route assumes "
+                         "B = 0: the charge scan holds 2Sz >= 0 only and the "
+                         "tail averages (Q, 2Sz) with (Q, -2Sz), so it would "
+                         "return another member, flip averaged, without a "
+                         "warning. Take the field out of the cluster"
+                         % (rms, rms/max(cmax, 1e-300)))
 
 
 def cluster_from_operator(h):
@@ -295,7 +457,11 @@ def graph_order(h, v):
     orbital of largest |v_i| moved to site no - 1, next to the Wilson
     chain; of the two, the one whose bath orbital has the orbitals it
     shares a term with on the nearer sites (the smaller sum of their
-    distances to site no - 1; the order of the index on a tie). A chain
+    distances to site no - 1; the order of the index on a tie). A term of
+    zero coefficient shares nothing, and cluster_head_chain passes the
+    canonical form (MultiOperator.simplify), where terms that cancel are
+    gone too, so a Jp or JH of 0 written into the cluster does not set
+    the order. A chain
     coupled at its end is then in order up to the bath orbital, where the
     index order made the hoppings of that orbital cross up to no - 2
     bonds. Measured over three starts each at maxm 128 (2026-12-12): with
@@ -314,6 +480,8 @@ def graph_order(h, v):
     u = int(np.argmax(np.abs(v)))
     nb = set()
     for term in h.op:
+        if term[0] == 0:
+            continue # a term of zero coefficient joins nothing
         # an identity factor (a constant times "Id" on some site, as the
         # normal ordering of an interaction leaves it) joins nothing
         sites = {f[1] for f in term[1:] if 0 <= f[1] < no and f[0] != "Id"}
@@ -339,7 +507,11 @@ def cluster_head_chain(hcluster, v, tD, eps, t, mu=0.0, order=None,
 
     hcluster(fc, pos) returns the cluster Hamiltonian as a MultiOperator
     on fc with orbital i on site pos[i]; it must be real (module
-    docstring) and act on the cluster sites only. hcluster can also be a
+    docstring), act on the cluster sites only and keep the spin flip
+    R = exp(-i pi S^y_tot) (module docstring, "The spin flip of the
+    cluster"): a Zeeman field is refused with a ValueError before any
+    solve, an anisotropic cluster that keeps the flip is not. hcluster
+    can also be a
     Spinful_Fermionic_Chain_Native of the no orbitals with its
     Hamiltonian set, or a MultiOperator built on one
     (cluster_from_operator). v: the real coupling
@@ -347,7 +519,8 @@ def cluster_head_chain(hcluster, v, tD, eps, t, mu=0.0, order=None,
     to the Wilson site 0. eps: the nh onsite energies, t: the nh - 1
     hoppings between the Wilson sites of the head. mu is subtracted as
     -mu N_cluster. order: the orbitals in the order of the sites (order[j]
-    is the orbital on site j); by default (None, or "graph") the orbital
+    is the orbital on site j, a list, a tuple or a NumPy array); by
+    default (None, or "graph") the orbital
     of largest |v_i| is on site no - 1, next to the Wilson chain, and the
     others keep the order of their index or its reverse, whichever puts
     the orbitals the bath orbital shares a term with nearer to it
@@ -382,15 +555,19 @@ def cluster_head_chain(hcluster, v, tD, eps, t, mu=0.0, order=None,
     if isinstance(order, str) and order not in ("graph", "index"):
         raise ValueError("order must be None, \"graph\", \"index\" or a "
                          "permutation of the orbitals, got %r" % (order,))
-    if order == "index":
+    # a string is compared with a string only, so that a NumPy permutation
+    # is taken as a list is
+    if isinstance(order, str) and order == "index":
         u = int(np.argmax(np.abs(v)))
         order = [i for i in range(no) if i != u] + [u]
-    elif order is None or order == "graph":
+    elif order is None or (isinstance(order, str) and order == "graph"):
         fc0 = fermionchain.Spinful_Fermionic_Chain_Native(
             no + nh, itensor_version=itensor_version)
         h0 = _check_cluster(_as_hcluster(hcluster)(fc0, list(range(no))), no)
-        if h0 is None:
-            h0 = MultiOperator()
+        # the order is read off the canonical form, where a term of zero
+        # coefficient (a Jp or JH of 0 written into the cluster) is gone;
+        # the H of the chain below is the operator as given
+        h0 = MultiOperator() if h0 is None else h0.simplify()
         order = graph_order(h0, v)
     order = [int(i) for i in order]
     if sorted(order) != list(range(no)):
@@ -401,7 +578,9 @@ def cluster_head_chain(hcluster, v, tD, eps, t, mu=0.0, order=None,
         pos[i] = site
     fc = fermionchain.Spinful_Fermionic_Chain_Native(
         no + nh, itensor_version=itensor_version)
-    hc = _check_cluster(_as_hcluster(hcluster)(fc, list(pos)), no)
+    # the spin flip is checked here, on the chain of the head, before any
+    # solve (a Zeeman field is refused)
+    hc = _check_cluster(_as_hcluster(hcluster)(fc, list(pos)), no, fc)
     h = 0 if hc is None else hc
     if mu != 0.0:
         for i in range(no):
@@ -591,7 +770,7 @@ def charge_scan(fc, ne=None, span=1, scan_maxm=SCAN_MAXM, scan_nsweeps=None,
     SCAN_EXTEND more sectors; a doped or strongly coupled cluster can put
     the lowest sector of the head more than one charge away from n0.
     Two more RuntimeWarnings: the lowest sector still at the edge after
-    that (it names span), and the next sector within twice the error of the
+    that (it names span, ne and sector=), and the next sector within twice the error of the
     order. That error is the largest spread of the solves of one sector
     over their starts (_start_spread, over all sectors of the scan); with
     starts=1 it is also the energy the lowest sector gained from the scan
@@ -815,7 +994,8 @@ def charge_scan(fc, ne=None, span=1, scan_maxm=SCAN_MAXM, scan_nsweeps=None,
         warnings.warn("charge_scan: the lowest sector Nf = %d is at the edge "
                       "of the scan %d..%d, also after %d more sectors were "
                       "scanned beyond it, so a sector outside it may be "
-                      "lower; raise span (span=%d) or give ne"
+                      "lower; raise span (span=%d) or give ne, or give "
+                      "sector= to fix the head"
                       % (nf, lo, hi, extended, span), RuntimeWarning,
                       stacklevel=2)
     others = [key for key in keys if key != win]
@@ -907,22 +1087,43 @@ def scan_states(c):
 
 
 def spin_states(c):
-    """The lowest state of the charge of the head c at 2S^z + 2, as a list
-    of one chain (none when the sector is empty), cached in
-    c.head_scan["spin_states"]. It joins the hand-over basis at T > 0
-    with the states of scan_states: the sectors of the charge scan are
-    (Nf, Nf mod 2) only, so without it the basis holds no excited
-    multiplet of the same charge and a larger spin, such as the triplet
-    of two weakly coupled end spins of a long cluster, whose thermal
-    weight the tail then misses. It is solved at the maxm of the head
-    (sector_state), and the SU(2) closure of handover_shell adds its
-    lower members (multiplet_members) and their flip images. Raises for
-    a chain without a charge scan."""
+    """The lowest state of the charge of the head c at 2S^z = 2S + 2, S
+    the spin of the head, as a list of one chain (none when the sector is
+    empty), cached in c.head_scan["spin_states"]. It joins the hand-over
+    basis at T > 0 with the states of scan_states: the sectors of the
+    charge scan are (Nf, Nf mod 2) only, so without it the basis holds no
+    excited multiplet of the same charge and a larger spin, such as the
+    triplet of two weakly coupled end spins of a long cluster, whose
+    thermal weight the tail then misses. The step is from the measured
+    spin S of the head (_head_multiplet, the measurement the SU(2)
+    closure of handover_shell reads, made once per head), not from its
+    2S^z: a head of S >= 1 solved at 2S^z = Nf mod 2 holds its own member
+    at 2S^z + 2 (the |1, 1> of a triplet |1, 0>), which the closure
+    builds already, and a solve there gives back the head's own multiplet
+    (2.9e-13 from the head energy, measured). The lowest state at 2S + 2
+    is the first sector the multiplet of the head has no member in. When
+    S cannot be read (the measurement raises) the step is 2S^z + 2, with
+    a RuntimeWarning that quotes the error. This holds for a fixed sector
+    of charge_scan (sector=) with 2S^z above Nf mod 2 as well. It is
+    solved at the maxm of the head (sector_state), and the SU(2) closure
+    of handover_shell adds its lower members (multiplet_members) and
+    their flip images. Raises for a chain without a charge scan."""
     scan = getattr(c, "head_scan", None)
     if not scan or scan.get("source") is None:
         raise ValueError("spin_states needs a chain of charge_scan")
     if scan.get("spin_states") is None:
-        nf, s2 = c.head_sector["Nf"], c.head_sector["Sz"] + 2
+        nf, sz = c.head_sector["Nf"], c.head_sector["Sz"]
+        try:
+            s2 = int(round(2.0*_head_multiplet(c)["info"]["S"])) + 2
+        except Exception as err: # the spin of the head cannot be read
+            import warnings
+            s2 = sz + 2
+            warnings.warn("spin_states: the spin S of the head could not be "
+                          "read (%s: %s), so the spin state is solved at "
+                          "2Sz + 2 = %d of the head, which is a member of "
+                          "the head's own multiplet when its S is above "
+                          "|Sz|" % (type(err).__name__, err, s2),
+                          RuntimeWarning, stacklevel=2)
         n = len(scan["source"].impurity) + len(scan["source"].wilson)
         out = []
         if s2 <= min(nf, 2*n - nf):
@@ -1173,6 +1374,34 @@ def multiplet_members(c, ex=None, M0=None, where="multiplet_members"):
                 members=len(members)), members
 
 
+def _head_multiplet(c, src=None):
+    """multiplet_members of the head state c at M0 = head_sector["Sz"]/2,
+    measured once per head and kept on c (c._head_multiplet, keyed by its
+    sector, head energy and maxm), with the RuntimeWarnings the
+    measurement gave: dict(info, members, warnings). spin_states reads S
+    off it before the hand-over, and _su2_exports reads the members and
+    shows the warnings again, so that S^+|GS> is built once per head and
+    the warnings come where they came before, from handover_shell. src:
+    the Export of c to measure on (default nrgmps.Export(c)). The members
+    depend on the state only, not on the bond of the hand-over."""
+    import warnings
+    key = (c.head_sector["Nf"], c.head_sector["Sz"],
+           getattr(c, "head_energy", None), c.maxm)
+    hit = c.__dict__.get("_head_multiplet")
+    if hit is None or hit["key"] != key:
+        if src is None:
+            src = _with_cached_mpo(nrgmps.Export(c))
+        with warnings.catch_warnings(record=True) as wl:
+            warnings.simplefilter("always")
+            info, members = multiplet_members(c, src,
+                                              c.head_sector["Sz"]/2.0,
+                                              "handover_shell")
+        hit = dict(key=key, info=info, members=members,
+                   warnings=[(w.message, w.category) for w in wl])
+        c.__dict__["_head_multiplet"] = hit
+    return hit
+
+
 def _union_basis(c, exports, p, tips, flip, enrich, tol):
     """The union of the left bases of bond p of exports (and of their
     flipped partners with flip, and of a^dag_{u s}, a_{u s} applied to all
@@ -1230,9 +1459,14 @@ def _su2_exports(c, ex, export, states, where):
     su2 info): info = dict(S, S2, M and mixing of the head, members
     (their number over the head and the states), states (the dict of
     multiplet_members of each state))."""
+    import warnings
     cex = _with_cached_mpo(ex)
     src = cex if export is None else _with_cached_mpo(nrgmps.Export(c))
-    head, mem = multiplet_members(c, src, c.head_sector["Sz"]/2.0, where)
+    # measured once per head (_head_multiplet), its warnings shown here
+    hit = _head_multiplet(c, src)
+    for message, category in hit["warnings"]:
+        warnings.warn(message, category, stacklevel=4)
+    head, mem = hit["info"], list(hit["members"])
     exports = [cex] + mem
     nmem = len(mem)
     per_state = []
@@ -1349,8 +1583,9 @@ def handover_shell(c, k0, tips, basis=DEFAULT_BASIS, states=None,
 def _auto_states(c, T, states, where):
     """The states that join the hand-over basis: states="auto" is none at
     T = 0 and, at T > 0, the other sectors of the charge scan
-    (scan_states) and the lowest state of the head's charge at 2S^z + 2
-    (spin_states),
+    (scan_states) and the lowest state of the head's charge at 2S^z =
+    2S + 2, S the measured spin of the head (spin_states, which measures
+    S also with su2=False or the plain basis),
     with a warning when c has no charge scan; anything else is taken as
     it is (None or [] for none)."""
     if not (isinstance(states, str) and states == "auto"):
@@ -1498,12 +1733,14 @@ CHECK_B = 0.5 # the broadening b of nrgspectral.curve on which the changes are
 CHECK_LOW = 1e-3 # the grid of the curves starts at this times the scale of
 # the last shell of the tail
 CHECK_POINTS = 200 # and has this many points per sign, evenly in log|w|
-_NOT_SOURCE = ("head_source", "head_scan", "head_half") # what a source drops
+_NOT_SOURCE = ("head_source", "head_scan", "head_half",
+               "_head_multiplet") # what a source drops
 
 
 def _source_copy(fc):
     """A deep copy of the chain fc without the head states it may hold
-    (head_source, head_scan, head_half): the chain a check solves again."""
+    (head_source, head_scan, head_half, and the multiplet measured by
+    _head_multiplet): the chain a check solves again."""
     held = {k: fc.__dict__.pop(k) for k in _NOT_SOURCE if k in fc.__dict__}
     try:
         return copy.deepcopy(fc)
@@ -1641,8 +1878,27 @@ def _change(A, B, peak, sel=None):
         dmax = float(np.max(d)) if len(d) else 0.0
         out[k] = dmax/peak[k] if peak[k] > 0.0 else (0.0 if dmax == 0.0
                                                       else np.inf)
-    out["max"] = max(out.values()) if out else 0.0
+    out["max"] = out[_worst(out)] if out else 0.0
     return out
+
+
+def _magnitude(x):
+    """x for the order of _worst, with NaN above every number."""
+    return np.inf if np.isnan(x) else x
+
+
+def _worst(values):
+    """The key of the largest value of the dict values ("max" left out),
+    NaN counted as the largest, so that a certificate that is not a number
+    is the one a warning names."""
+    return max((k for k in values if k != "max"),
+               key=lambda k: _magnitude(values[k]))
+
+
+def _over(x, bound):
+    """A certificate x fails its bound: above it, or not a number (NaN
+    fails too, where x > bound would be False)."""
+    return not x <= bound
 
 
 def _join_window(c, k0, wilson, window, Lambda, needed):
@@ -1668,6 +1924,72 @@ def _join_window(c, k0, wilson, window, Lambda, needed):
         raise ValueError("head_tail_poles: the window of the fade join must "
                          "be finite and above 1, got %r" % (window,))
     return window
+
+
+def _real_above(x, low):
+    """x is a real number (not a bool), finite and above low."""
+    if isinstance(x, (bool, np.bool_)) or not isinstance(
+            x, (numbers.Real, np.floating, np.integer)):
+        return False
+    return bool(np.isfinite(x) and x > low)
+
+
+def _is_int(x):
+    return isinstance(x, (int, np.integer)) and not isinstance(
+        x, (bool, np.bool_))
+
+
+def _check_tail_args(b=CHECK_B, es=None, join="fade", window=None, task=True,
+                     states="auto", keep=None, nkry=90, task_tol=TASK_TOL,
+                     where="head_tail_poles"):
+    """The keywords of head_tail_poles that only a late step reads (the
+    certificates, the join, TASK), checked before anything is solved:
+    by head_tail_poles before any tail, sector state or TASK, and by
+    _check_public, so that cluster_poles and cluster_didv refuse before
+    the head chain is built. A ValueError for: b (the broadening of the
+    certificates) not finite and > 0; es given and not a non-empty 1d
+    array of finite energies; join not one of nrgmps.JOINS; window given
+    and not finite and above 1; task not True, False or "defer" (None, 1
+    or "later" are refused, not read as true or false); states not
+    "auto", None or a list (or tuple) of states; keep not None nor an
+    integer >= 1; nkry not an integer >= 1; task_tol given and not finite
+    and > 0."""
+    if not _real_above(b, 0.0):
+        raise ValueError("%s: b, the broadening of the certificates, must be "
+                         "finite and > 0, got %r" % (where, b))
+    if es is not None:
+        try:
+            x = np.asarray(es, dtype=float)
+        except (TypeError, ValueError):
+            x = None
+        if x is None or x.ndim != 1 or len(x) == 0 or not np.all(
+                np.isfinite(x)):
+            raise ValueError("%s: es, the energies of the certificates, must "
+                             "be a non-empty 1d array of finite numbers, got "
+                             "%r" % (where, es))
+    if not (isinstance(join, str) and join in nrgmps.JOINS):
+        raise ValueError("join must be one of %s, got %r"
+                         % (nrgmps.JOINS, join))
+    if window is not None and not _real_above(window, 1.0):
+        raise ValueError("%s: the window of the fade join must be finite and "
+                         "above 1, got %r" % (where, window))
+    if not (isinstance(task, (bool, np.bool_))
+            or (isinstance(task, str) and task == "defer")):
+        raise ValueError("task must be True, False or \"defer\", got %r"
+                         % (task,))
+    if not (states is None or isinstance(states, (list, tuple))
+            or (isinstance(states, str) and states == "auto")):
+        raise ValueError("states must be \"auto\", None or a list of sector "
+                         "states, got %r" % (states,))
+    if keep is not None and not (_is_int(keep) and keep >= 1):
+        raise ValueError("%s: keep must be None or an integer >= 1, got %r"
+                         % (where, keep))
+    if not (_is_int(nkry) and nkry >= 1):
+        raise ValueError("%s: nkry must be an integer >= 1, got %r"
+                         % (where, nkry))
+    if task_tol is not None and not _real_above(task_tol, 0.0):
+        raise ValueError("%s: task_tol must be None or finite and > 0, got %r"
+                         % (where, task_tol))
 
 
 class ClusterHeadTailSpectrum(object):
@@ -2079,6 +2401,19 @@ def head_tail_poles(c, k0, tips, wilson=None, keep=2000, T=0.0,
     ("cut"). Returns a ClusterHeadTailSpectrum, and with info=True the
     pair (ClusterHeadTailSpectrum, info).
 
+    Refused with a ValueError before any tail, sector state or TASK is
+    solved (_check_tail_args): b not finite and > 0, es not a non-empty
+    1d array of finite energies, join not "fade" or "cut", window not
+    finite and above 1, task other than True, False or "defer" (None is
+    refused, not read as False), states other than "auto", None or a
+    list, keep other than None or an integer >= 1, nkry other than an
+    integer >= 1, task_tol other than None or finite and > 0; an su2 that
+    is not "auto", True or False, or True with the plain basis; and with
+    info=True and check_basis, export= or a head without a source. The
+    window of the fade join is found before states="auto" solves the
+    sector states of T > 0, so a chain that cannot give it is refused
+    before them too.
+
     The certificates (mps_gpu_plan.md section 7). Their bounds are
     provisional, not calibrated yet (the module constants below
     tail_poles). Each one above its bound gives one RuntimeWarning that
@@ -2116,7 +2451,12 @@ def head_tail_poles(c, k0, tips, wilson=None, keep=2000, T=0.0,
     A check that raises (the head at maxm//2 can fail a tolerance of the
     hand-over, such as real_gauge or graded_basis) does not lose the
     result: its change is inf for every tip, converged is False, and one
-    RuntimeWarning quotes the error and names maxm.
+    RuntimeWarning quotes the error and names maxm. A change that is
+    computed and is not a finite number (inf from a tip whose curve has a
+    peak of zero on es, or NaN) fails its bound as a change above it
+    does: converged is False, with one RuntimeWarning that names es and
+    b. The same holds for every bound of the cheap certificates: a value
+    that is NaN fails it.
 
     Both changes are in units of the peak of the curve of the tip that
     this call returns, and every curve is nrgspectral.curve(es, omega,
@@ -2148,12 +2488,9 @@ def head_tail_poles(c, k0, tips, wilson=None, keep=2000, T=0.0,
     task_tol=None)."""
     import time
     t_start = time.perf_counter()
-    defer = isinstance(task, str)
-    if defer and task != "defer":
-        raise ValueError("task must be True, False or \"defer\", got %r"
-                         % (task,))
+    defer = isinstance(task, str) and task == "defer"
     P = _phase_a(c, k0, tips, wilson=wilson, keep=keep, T=T, basis=basis,
-                 states=states, tol=tol, export=export, task=bool(task),
+                 states=states, tol=tol, export=export, task=task,
                  nkry=nkry, w_join=w_join, window=window, join=join,
                  Lambda=Lambda, info=info, check_basis=check_basis, es=es,
                  b=b, su2=su2, task_tol=task_tol, kwargs=kwargs,
@@ -2176,9 +2513,10 @@ def _phase_a(c, k0, tips, wilson, keep, T, basis, states, tol, export, task,
     half head), which the deferred route drops after the export."""
     import time
     import warnings
-    if join not in nrgmps.JOINS:
-        raise ValueError("join must be one of %s, got %r"
-                         % (nrgmps.JOINS, join))
+    # before any tail, sector state or TASK is solved
+    _check_tail_args(b=b, es=es, join=join, window=window, task=task,
+                     states=states, keep=keep, nkry=nkry, task_tol=task_tol)
+    task = isinstance(task, str) or bool(task) # "defer" runs TASK later
     _check_su2(su2, basis)
     if info and check_basis:
         # before any solve: the checks that cannot be made raise first
@@ -2188,11 +2526,12 @@ def _phase_a(c, k0, tips, wilson, keep, T, basis, states, tol, export, task,
                              "from a head solved again at maxm//2; pass "
                              "check_basis=False with export=")
         _check_sources([c])
+    # the window before the states: at T > 0 "auto" solves sector states
+    window = _join_window(c, k0, wilson, window, Lambda,
+                          task and join == "fade")
     states = _auto_states(c, T, states, "head_tail_poles")
     if info and check_basis:
         _check_sources(states)
-    window = _join_window(c, k0, wilson, window, Lambda,
-                          task and join == "fade")
     if basis == "plain" and c.head_sector.get("Sz", 0) != 0 and task:
         warnings.warn("head_tail_poles: the plain basis of a head with 2Sz = "
                       "%d is not closed under the flip of all spins, so its "
@@ -2335,9 +2674,11 @@ def _phase_b(P, t_base, t_start):
         su2=r.su2)
     t_result = P["cost"]["result"] + time.perf_counter() - t_b
 
-    # the cheap certificates, checked with info=False too
+    # the cheap certificates, checked with info=False too. Every bound
+    # test reads "not below the bound" (_over), so that a certificate that
+    # is NaN fails it rather than pass silently
     ok = True
-    if r.ecut_next_min is not None and r.ecut_next_min < ECUT_NEXT_MIN:
+    if r.ecut_next_min is not None and not r.ecut_next_min >= ECUT_NEXT_MIN:
         ok = False
         warnings.warn("head_tail_poles: a cut of the tail keeps states up to "
                       "%.3g times the hopping of the next site only "
@@ -2347,9 +2688,9 @@ def _phase_b(P, t_base, t_start):
                       RuntimeWarning, stacklevel=3)
     if basis == "enriched":
         off = {k: abs(w - 1.0) for k, w in tail_weight.items()}
-        if max(off.values()) > TAIL_WEIGHT_TOL:
+        k = _worst(off)
+        if _over(off[k], TAIL_WEIGHT_TOL):
             ok = False
-            k = max(off, key=off.get)
             warnings.warn("head_tail_poles: with basis=\"enriched\" the tail "
                           "weight of %s is %.6g, off its sum rule 1 by more "
                           "than %g (tail_weight, provisional bound), so the "
@@ -2361,8 +2702,8 @@ def _phase_b(P, t_base, t_start):
     if tk is not None:
         task_missing = {k: float(p["missing_weight"]) for k, p in tk.items()}
         task_krylov = {k: copy.deepcopy(p["krylov"]) for k, p in tk.items()}
-        k = max(task_missing, key=lambda x: abs(task_missing[x]))
-        if abs(task_missing[k]) > TASK_MISSING_TOL:
+        k = _worst({x: abs(y) for x, y in task_missing.items()})
+        if _over(abs(task_missing[k]), TASK_MISSING_TOL):
             ok = False
             warnings.warn("head_tail_poles: TASK on the head misses %.3g of "
                           "the sum rule of %s (task_missing, provisional "
@@ -2394,11 +2735,12 @@ def _phase_b(P, t_base, t_start):
     es = P["es"]
     A = _curves(by_op, es, T, b)
     peak = {k: float(np.max(np.abs(a))) for k, a in A.items()}
-    failed = dict.fromkeys(list(A) + ["max"], np.inf)
+    unknown = dict.fromkeys(list(A) + ["max"], np.inf) # a check that raised
     basis_change, t_basis = None, None
     if P["check_basis"]:
         t0 = time.perf_counter()
         half = P["half"]
+        raised = False # warned below already, so warned once
         try:
             if half["error"] is not None:
                 raise _Recorded(*half["error"])
@@ -2407,7 +2749,8 @@ def _phase_b(P, t_base, t_start):
                              join)[0]
             basis_change = _change(A, _curves(bh, es, T, b), peak)
         except Exception as err: # the result is returned all the same
-            basis_change = dict(failed)
+            basis_change = dict(unknown)
+            raised = True
             ok = False
             warnings.warn("head_tail_poles: basis_change could not be "
                           "computed, the route on the head at maxm=%d "
@@ -2416,22 +2759,33 @@ def _phase_b(P, t_base, t_start):
                           % (maxm//2, _error_name(err), err, maxm),
                           RuntimeWarning, stacklevel=3)
         t_basis = P["cost"]["basis_change"] + time.perf_counter() - t0
-        if np.isfinite(basis_change["max"]) and (
-                basis_change["max"] > BASIS_CHANGE_TOL):
+        if not raised and _over(basis_change["max"], BASIS_CHANGE_TOL):
             ok = False
-            k = max((x for x in basis_change if x != "max"),
-                    key=basis_change.get)
-            warnings.warn("head_tail_poles: the curve of %s changes by %.3g "
-                          "of its peak between the head at maxm=%d and at "
-                          "maxm=%d (basis_change, provisional bound %g); "
-                          "raise maxm" % (k, basis_change[k], maxm,
-                                          maxm//2, BASIS_CHANGE_TOL),
-                          RuntimeWarning, stacklevel=3)
+            k = _worst(basis_change)
+            if np.isfinite(basis_change[k]):
+                warnings.warn("head_tail_poles: the curve of %s changes by "
+                              "%.3g of its peak between the head at maxm=%d "
+                              "and at maxm=%d (basis_change, provisional "
+                              "bound %g); raise maxm"
+                              % (k, basis_change[k], maxm, maxm//2,
+                                 BASIS_CHANGE_TOL),
+                              RuntimeWarning, stacklevel=3)
+            else:
+                warnings.warn("head_tail_poles: basis_change of %s is %r, "
+                              "not a finite number: the curve of the tip on "
+                              "the grid "
+                              "es has a peak of %r (zero or not finite), so "
+                              "its change between the head at maxm=%d and at "
+                              "maxm=%d cannot be measured and the result is "
+                              "not certified in maxm; check es and b"
+                              % (k, basis_change[k], peak.get(k), maxm,
+                                 maxm//2), RuntimeWarning, stacklevel=3)
     handover_change, t_handover = None, None
     nh = P["nh"]
     if k0 + 1 < nh - 1:
         t0 = time.perf_counter()
         ho = P["handover"]
+        raised = False # warned below already, so warned once
         try:
             if ho["error"] is not None:
                 raise _Recorded(*ho["error"])
@@ -2441,7 +2795,8 @@ def _phase_b(P, t_base, t_start):
             low = np.abs(es) < 0.5*min(r.omega_k0, ho["omega_k0"])
             handover_change = _change(A0, A1, peak, sel=low)
         except Exception as err: # the result is returned all the same
-            handover_change = dict(failed)
+            handover_change = dict(unknown)
+            raised = True
             ok = False
             warnings.warn("head_tail_poles: handover_change could not be "
                           "computed, the hand-over at k0=%d failed (%s: %s), "
@@ -2450,19 +2805,30 @@ def _phase_b(P, t_base, t_start):
                           % (k0 + 1, _error_name(err), err, maxm),
                           RuntimeWarning, stacklevel=3)
         t_handover = P["cost"]["handover_change"] + time.perf_counter() - t0
-        if np.isfinite(handover_change["max"]) and (
-                handover_change["max"] > HANDOVER_CHANGE_TOL):
+        if not raised and _over(handover_change["max"], HANDOVER_CHANGE_TOL):
             ok = False
-            k = max((x for x in handover_change if x != "max"),
-                    key=handover_change.get)
-            warnings.warn("head_tail_poles: below w_join/2 the tail curve of "
-                          "%s changes by %.3g of the peak between the "
-                          "hand-over at k0=%d and at k0=%d (handover_change, "
-                          "provisional bound %g); raise maxm (maxm=%r), "
-                          "since a later hand-over needs a larger basis"
-                          % (k, handover_change[k], k0, k0 + 1,
-                             HANDOVER_CHANGE_TOL, maxm),
-                          RuntimeWarning, stacklevel=3)
+            k = _worst(handover_change)
+            if np.isfinite(handover_change[k]):
+                warnings.warn("head_tail_poles: below w_join/2 the tail curve "
+                              "of %s changes by %.3g of the peak between the "
+                              "hand-over at k0=%d and at k0=%d "
+                              "(handover_change, provisional bound %g); "
+                              "raise maxm (maxm=%r), since a later hand-over "
+                              "needs a larger basis"
+                              % (k, handover_change[k], k0, k0 + 1,
+                                 HANDOVER_CHANGE_TOL, maxm),
+                              RuntimeWarning, stacklevel=3)
+            else:
+                warnings.warn("head_tail_poles: handover_change of %s is %r, "
+                              "not a finite number: the curve of the tip on "
+                              "the grid "
+                              "es has a peak of %r (zero or not finite), so "
+                              "the change between the hand-over at k0=%d and "
+                              "at k0=%d cannot be measured and the result is "
+                              "not certified against the hand-over site; "
+                              "check es and b"
+                              % (k, handover_change[k], peak.get(k), k0,
+                                 k0 + 1), RuntimeWarning, stacklevel=3)
     else:
         ok = False
         warnings.warn("head_tail_poles: handover_change needs a hand-over at "
@@ -2735,10 +3101,70 @@ def _integer(x, name):
     return int(x)
 
 
+_SET_HERE = ("c", "k0", "tips", "wilson", "start", "eps", "t") # the
+# arguments of head_tail_poles, tail_poles and spectral_poles that
+# cluster_poles sets itself, so that a keyword of that name is refused
+
+
+def _signature_defaults(f):
+    return {name: p.default for name, p in
+            _inspect.signature(f).parameters.items()
+            if p.default is not _inspect.Parameter.empty}
+
+
+def _keywords(*functions):
+    """The names that the functions take by keyword (no *args or
+    **kwargs), read off their signatures."""
+    out = set()
+    for f in functions:
+        for name, p in _inspect.signature(f).parameters.items():
+            if p.kind in (p.POSITIONAL_OR_KEYWORD, p.KEYWORD_ONLY):
+                out.add(name)
+    return out
+
+
+def _check_extra(extra, keep, where, own=()):
+    """The extra keywords of cluster_poles (extra, which go to
+    head_tail_poles and from there to tail_poles and
+    nrgspectral.spectral_poles), before any chain is built: a TypeError
+    for a keyword that cluster_poles sets itself (_SET_HERE: wilson, the
+    chain of n sites it builds from n, Lambda, D, z and mesh, and the
+    positional arguments of those calls) and for one that none of those
+    functions takes (a typo would otherwise reach Python's own refusal
+    after the charge scan), and _check_tail_args on the keywords of
+    head_tail_poles with keep of cluster_poles. own: further names that
+    are taken (those of cluster_poles, for cluster_didv)."""
+    extra = dict(extra or {})
+    taken = (_keywords(head_tail_poles, tail_poles,
+                       nrgspectral.spectral_poles) | set(own))
+    taken -= set(_SET_HERE)
+    set_here = sorted(k for k in extra if k in _SET_HERE)
+    if set_here:
+        raise TypeError("%s sets %s itself (the Wilson chain of n sites from "
+                        "n, Lambda, D, z and mesh, the head and the tips), so "
+                        "it does not take %s"
+                        % (where, ", ".join(set_here),
+                           ", ".join("%s=" % k for k in set_here)))
+    unknown = sorted(k for k in extra if k not in taken)
+    if unknown:
+        raise TypeError("%s got the keyword%s %s, which no function of its "
+                        "route takes (head_tail_poles, tail_poles, "
+                        "nrgspectral.spectral_poles)"
+                        % (where, "s" if len(unknown) > 1 else "",
+                           ", ".join(repr(k) for k in unknown)))
+    a = _signature_defaults(head_tail_poles)
+    a.update(extra)
+    _check_tail_args(b=a["b"], es=a["es"], join=a["join"], window=a["window"],
+                     task=a["task"], states=a["states"], keep=keep,
+                     nkry=a["nkry"], task_tol=a["task_tol"], where=where)
+
+
 def _check_public(v, Gamma, tips, nh, k0, n, T, itensor_version, D, Lambda,
-                  basis, su2="auto", sector=None, ne=None):
+                  basis, su2="auto", sector=None, ne=None, span=1, keep=None,
+                  extra=None, where="cluster_poles", own=()):
     """The refusals of cluster_poles and cluster_didv, before any chain is
-    built or solved."""
+    built or solved: their own keywords, and the extra keywords that go to
+    head_tail_poles (_check_extra)."""
     _check_su2(su2, basis if basis in BASES else None)
     if itensor_version is not None: # None: cppext.default_backend()
         _check_version(itensor_version)
@@ -2767,9 +3193,15 @@ def _check_public(v, Gamma, tips, nh, k0, n, T, itensor_version, D, Lambda,
     if basis not in BASES:
         raise ValueError("basis must be one of %s, got %r" % (BASES, basis))
     no = len(np.ravel(v))
+    span = _integer(span, "span")
+    if span < 0:
+        raise ValueError("span must be >= 0, got %d" % span)
     if _check_sector(sector, no + nh) is not None and ne is not None:
         raise ValueError("sector= fixes the head, so ne is not read; give "
                          "sector or ne, got ne=%r" % (ne,))
+    if _check_sector(sector, no + nh) is not None and span != 1:
+        raise ValueError("sector= fixes the head, so span is not read; give "
+                         "sector or span, got span=%r" % (span,))
     if not isinstance(tips, dict) or not tips:
         raise ValueError("tips must be a non-empty {name: orbital}, got %r"
                          % (tips,))
@@ -2778,6 +3210,7 @@ def _check_public(v, Gamma, tips, nh, k0, n, T, itensor_version, D, Lambda,
                 and 0 <= u < no):
             raise ValueError("tip %r: the orbital must be an index 0..%d, "
                              "got %r" % (name, no - 1, u))
+    _check_extra(extra, keep, where, own)
 
 
 @capabilities.experimental("stm.nrg_cluster_mps")
@@ -2785,7 +3218,7 @@ def cluster_poles(hcluster, v, Gamma, tips, nh=14, k0=2, n=40, Lambda=2.0,
                   D=0.5, z=0.0, mesh="zp", mu=0.0, ne=None, maxm=128,
                   keep=1200, T=0.0, itensor_version=None, device=None,
                   info=False, order=None, nsweeps=20, scan_maxm=SCAN_MAXM,
-                  su2="auto", starts=None, sector=None, **kwargs):
+                  su2="auto", starts=None, sector=None, span=1, **kwargs):
     """Poles of the spectra of a^dag_{u up} of the tip orbitals (tips:
     {name: orbital}) of a cluster coupled through its orbital
     d = sum_i v_i a_i to a flat band of half width D, with an MPS head in
@@ -2799,7 +3232,9 @@ def cluster_poles(hcluster, v, Gamma, tips, nh=14, k0=2, n=40, Lambda=2.0,
     and the first nh sites of that chain (cluster_head_chain, with
     hcluster, v, mu, order, maxm, nsweeps and itensor_version), solved in
     the lowest of the sectors of charge_scan (ne the electrons of the
-    cluster, default one per orbital; scan_maxm the bond dimension of the
+    cluster, default one per orbital; span (default 1) the charges scanned
+    on each side of n0 = ne + nh before the scan goes on past its edge;
+    scan_maxm the bond dimension of the
     scan; starts the solves of every sector, each from a new random
     start, default SCAN_STARTS = 2: one at scan_maxm and one at maxm, and
     at T > 0 the states at maxm are the ones that join the hand-over
@@ -2828,14 +3263,24 @@ def cluster_poles(hcluster, v, Gamma, tips, nh=14, k0=2, n=40, Lambda=2.0,
     call returns inline (the route of a GPU job over many twists,
     mps_gpu_plan.md section 16).
 
-    Refused with a ValueError before any solve: a backend without sectors
+    Refused with a ValueError before the head chain is built, so before
+    any solve: a backend without sectors
     on this route (v2, julia_live), nh < 2, k0 outside 0..nh-2, n <= nh,
     Gamma <= 0, T < 0, D <= 0, Lambda <= 1, an unknown basis, an su2 that
     is not "auto", True or False, su2=True with basis="plain", a tip
-    that is not an orbital of the cluster, and a sector that is not an
+    that is not an orbital of the cluster, a span that is not an integer
+    >= 0, and a sector that is not an
     int or a pair of ints, or not a sector of the head chain (Nf outside
     0..2(no + nh), 2Sz of the other parity or negative, 2Sz above
-    min(Nf, 2(no + nh) - Nf)), or a sector given with ne.
+    min(Nf, 2(no + nh) - Nf)), or a sector given with ne or with a span
+    other than 1; keep other than None or an integer >= 1, and the
+    keywords of head_tail_poles that _check_tail_args refuses (b, es,
+    join, window, task, states, nkry, task_tol). Refused with a TypeError
+    before the head chain is built: wilson= and the other arguments that
+    cluster_poles sets itself, and a keyword that neither head_tail_poles,
+    tail_poles nor nrgspectral.spectral_poles takes. A cluster that does
+    not keep the spin flip (a Zeeman field) is refused by
+    cluster_head_chain, also before any solve.
 
     Returns the ClusterHeadTailSpectrum of head_tail_poles with, besides
     its own fields, Gamma, D, Lambda, z, mesh, n, nh, mu, tD, wilson
@@ -2851,7 +3296,8 @@ def cluster_poles(hcluster, v, Gamma, tips, nh=14, k0=2, n=40, Lambda=2.0,
     includes here."""
     from . import wilsonchain
     _check_public(v, Gamma, tips, nh, k0, n, T, itensor_version, D, Lambda,
-                  kwargs.get("basis", DEFAULT_BASIS), su2, sector, ne)
+                  kwargs.get("basis", DEFAULT_BASIS), su2, sector, ne,
+                  span=span, keep=keep, extra=kwargs)
     nh, k0, n = int(nh), int(k0), int(n)
     eps, t = wilsonchain.wilson_chain(n, Lambda=Lambda, band=(-D, D), z=z,
                                       mesh=mesh)
@@ -2861,8 +3307,8 @@ def cluster_poles(hcluster, v, Gamma, tips, nh=14, k0=2, n=40, Lambda=2.0,
                             maxm=maxm, nsweeps=nsweeps)
     import time
     t0 = time.perf_counter()
-    c, _, _ = charge_scan(fc, ne=ne, scan_maxm=scan_maxm, starts=starts,
-                          sector=sector)
+    c, _, _ = charge_scan(fc, ne=ne, span=int(span), scan_maxm=scan_maxm,
+                          starts=starts, sector=sector)
     t_scan = time.perf_counter() - t0
     if info: # head_tail_poles takes info= only when it is asked for
         kwargs["info"] = True
@@ -2918,7 +3364,9 @@ def _warn_twist_scatter(scatter, sectors, tol=TWIST_SCATTER_TOL):
     the head changes between twists, and sector= to solve every twist in
     one sector, keep or maxm when it does not (mps_gpu_plan.md section
     7). Returns True when it warned."""
-    bad = {k: s for k, s in scatter.items() if s is not None and s > tol}
+    # a NaN scatter fails the bound, as a scatter above it
+    bad = {k: s for k, s in scatter.items()
+           if s is not None and not s <= tol}
     if not bad:
         return False
     import warnings
@@ -2981,6 +3429,12 @@ def cluster_didv(es, hcluster, v, Gamma, tips, T, nz=4, b=0.6, omega0=None,
     the bound, which is not calibrated, can fire without a truncation
     problem.
 
+    Refused before any twist is solved: z (nz sets the twists),
+    task="defer" (cluster_poles and finish_task per twist, then
+    didv_from_twists), b not finite and > 0, omega0 not None nor finite
+    and > 0, spin_factor not finite and > 0, and everything cluster_poles
+    refuses before its head chain is built (span included).
+
     Returns (es, {name + "_up": dI/dV}), the keys of impurity_didv. With
     info=True it returns (es, curves, info) with info["twists"] (the
     info of cluster_poles of each twist), "twist_scatter", "sectors" (the
@@ -2994,18 +3448,23 @@ def cluster_didv(es, hcluster, v, Gamma, tips, T, nz=4, b=0.6, omega0=None,
     if "z" in kwargs:
         raise ValueError("cluster_didv averages over the twists that nz "
                          "sets; use cluster_poles for one z")
-    if isinstance(kwargs.get("task"), str):
+    task = kwargs.get("task")
+    if isinstance(task, str) and task == "defer": # other values: task must be
         raise ValueError("cluster_didv cannot defer TASK (task=%r): call "
                          "cluster_poles(task=\"defer\") for each twist, "
                          "finish_task on each, and didv_from_twists on the "
                          "results" % (kwargs["task"],))
     zs = twists(nz)
+    _check_didv_args(b, omega0, spin_factor, "cluster_didv")
     a = dict(_POLES_DEFAULTS)
     a.update(kwargs)
+    own = set(_POLES_DEFAULTS) # the keywords of cluster_poles itself
     _check_public(v, Gamma, tips, a["nh"], a["k0"], a["n"], T,
                   a["itensor_version"], a["D"], a["Lambda"],
                   a.get("basis", DEFAULT_BASIS), a["su2"], a["sector"],
-                  a["ne"])
+                  a["ne"], span=a["span"], keep=a["keep"],
+                  extra={k: x for k, x in kwargs.items() if k not in own},
+                  where="cluster_didv")
     res, infos = [], []
     for z in zs:
         out = cluster_poles(hcluster, v, Gamma, tips, z=z, T=T, info=info,
@@ -3025,8 +3484,85 @@ def cluster_didv(es, hcluster, v, Gamma, tips, T, nz=4, b=0.6, omega0=None,
                             results=res, z=zs, A_z=extra["A_z"])
 
 
-def _didv_from_twists(es, results, T, b=0.6, omega0=None, spin_factor=2.0,
-                      keys=None):
+def _check_didv_args(b, omega0, spin_factor, where):
+    """The keywords of the dI/dV of the twists, before any twist is
+    solved or averaged: b finite and > 0, omega0 None or finite and > 0,
+    spin_factor finite and > 0."""
+    if not _real_above(b, 0.0):
+        raise ValueError("%s: b must be finite and > 0, got %r" % (where, b))
+    if omega0 is not None and not _real_above(omega0, 0.0):
+        raise ValueError("%s: omega0 must be None or finite and > 0, got %r"
+                         % (where, omega0))
+    if not _real_above(spin_factor, 0.0):
+        raise ValueError("%s: spin_factor must be finite and > 0, got %r"
+                         % (where, spin_factor))
+
+
+# the fields of a result of cluster_poles (set by _apply_cluster, and k0
+# of head_tail_poles) that every twist of one average shares: the model
+# and its discretization. maxm, keep and the others may differ
+_TWIST_FIELDS = ("Gamma", "D", "Lambda", "mesh", "n", "nh", "mu", "k0")
+TWIST_Z_TOL = 1e-12 # two twists are the same z to this
+
+
+def _check_twists(results, T):
+    """The T of the average and the refusals of didv_from_twists on the
+    results (module docstring of didv_from_twists). Returns T."""
+    import warnings
+    have = [getattr(r, "T", None) for r in results]
+    if T is None:
+        Ts = sorted({float(x) for x in have if x is not None})
+        if not Ts:
+            raise ValueError("didv_from_twists: T is not given and the "
+                             "results carry none; pass T=")
+        if len(Ts) > 1:
+            raise ValueError("didv_from_twists: the results were solved at "
+                             "different T (%s); one average has one T"
+                             % ", ".join("%g" % x for x in Ts))
+        T = Ts[0]
+    if not (_real_above(T, -1.0) and T >= 0.0):
+        raise ValueError("didv_from_twists: T must be finite and >= 0, got %r"
+                         % (T,))
+    T = float(T)
+    for x in have:
+        if x is not None and abs(float(x) - T) > 1e-12*max(abs(T), 1e-300):
+            raise ValueError("didv_from_twists: a twist was solved at T = %r "
+                             "and the average asks for T = %r; the tail of a "
+                             "twist holds the Boltzmann weights of its own T, "
+                             "so pass T=None to read it off the results"
+                             % (x, T))
+    for name in _TWIST_FIELDS:
+        vals = [getattr(r, name, None) for r in results]
+        if all(x is None for x in vals):
+            continue
+        if any(x != vals[0] for x in vals):
+            raise ValueError("didv_from_twists: the twists differ in %s (%s), "
+                             "so they are not the twists of one model and one "
+                             "discretization" % (name, ", ".join(
+                                 repr(x) for x in vals)))
+    zs = [getattr(r, "z", None) for r in results]
+    if any(x is None for x in zs):
+        return T
+    z = np.sort(np.asarray(zs, dtype=float))
+    if np.any(np.diff(z) <= TWIST_Z_TOL):
+        raise ValueError("didv_from_twists: a twist is there twice (z = %s); "
+                         "each z of the average once" % ", ".join(
+                             "%g" % x for x in zs))
+    from .ysrtk.zaverage import twists
+    comb = twists(len(z))
+    if np.max(np.abs(z - comb)) > TWIST_Z_TOL:
+        warnings.warn("didv_from_twists: the twists z = %s are not the comb "
+                      "z = k/%d, k = 0..%d, of an average of %d twists "
+                      "(ysrtk.zaverage.twists, as cluster_didv), so the "
+                      "average is not the one of cluster_didv(nz=%d); pass "
+                      "the results of every twist of the comb"
+                      % (", ".join("%g" % x for x in z), len(z), len(z) - 1,
+                         len(z), len(z)), RuntimeWarning, stacklevel=4)
+    return T
+
+
+def _didv_from_twists(es, results, T=None, b=0.6, omega0=None,
+                      spin_factor=2.0, keys=None):
     """The dI/dV of cluster_didv from the results of cluster_poles at the
     twists of an average (the same model and keywords, one z each): the
     curve of every tip, broadened with the log-Gaussian kernel of width b
@@ -3039,6 +3575,22 @@ def _didv_from_twists(es, results, T, b=0.6, omega0=None, spin_factor=2.0,
     the operators to average (default every one of the results, which
     are name + "_up" of the tips).
 
+    T defaults to None, the T the results were solved at (their field T,
+    one for all). Refused with a ValueError before anything is averaged:
+    no result; a T given that differs from the T of a result, or results
+    of different T, since the tail of a twist holds the Boltzmann weights
+    of its own T; T not finite and >= 0, b not finite and > 0, omega0 not
+    None nor finite and > 0, spin_factor not finite and > 0; a z that is
+    there twice (to TWIST_Z_TOL), which would weigh one mesh twice; and
+    results that differ in a field of the model or of its discretization
+    (_TWIST_FIELDS: Gamma, D, Lambda, mesh, n, nh, mu and k0). A field
+    that no result carries is not compared, so results of
+    head_tail_poles, which hold no z or model fields, are averaged as
+    given. The results may differ in maxm, keep and the other settings.
+    A set of z that is not the comb z = k/nz of nz twists
+    (ysrtk.zaverage.twists) gives a RuntimeWarning: its average is not
+    the one of cluster_didv.
+
     Returns (curves, extra): curves {name + "_up": dI/dV}, extra a dict
     with A_z ({key: curve per twist}), twist_scatter, sectors (the lowest
     sector (Nf, 2Sz) of the head of each twist) and warned (whether the
@@ -3048,6 +3600,8 @@ def _didv_from_twists(es, results, T, b=0.6, omega0=None, spin_factor=2.0,
     if not results:
         raise ValueError("didv_from_twists needs the result of at least one "
                          "twist")
+    _check_didv_args(b, omega0, spin_factor, "didv_from_twists")
+    T = _check_twists(results, T)
     if keys is None:
         keys = sorted(results[0].by_operator)
     keys = list(keys)

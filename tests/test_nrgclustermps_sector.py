@@ -180,8 +180,12 @@ def test_a_head_of_larger_spin_has_the_neighbours_of_its_charge(
     charge neighbours (16, 0) and (18, 0) and the next lower spin (17, 1)
     of the head's charge, which is the lowest of them, so the warning
     names it. scan_states gives the two charge neighbours only and
-    spin_states the head's charge at 2Sz + 2 = 5."""
+    spin_states the head's charge at 2S + 2 = 5, S = 3/2 read from the
+    head (scripted here)."""
     fc, calls = scripted(monkeypatch)
+    monkeypatch.setattr(nrgclustermps, "_head_multiplet",
+                        lambda c, src=None: dict(info=dict(S=1.5),
+                                                 members=[], warnings=[]))
     c, e0, msgs = scan(fc, sector=(17, 3))
     assert sorted({k[:2] for k in calls}) == [(16, 0), (17, 1), (17, 3),
                                               (18, 0)]
