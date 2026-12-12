@@ -1218,49 +1218,125 @@ def _session_arrays(c, ops):
     return Ms, Ws, Wo
 
 
-def task_poles(c, creators, nkry=90):
+def _task_dict(Hq, C, nx, sums, e0, residual, blocks):
+    """The dict of task_poles from the projected matrix Hq of a Krylov
+    basis of n vectors, the (n, 2 nx) overlaps C[i, k] = <q_i|b_k> of the
+    starts b_k (the nx electron starts P X^dag|GS> first, then the nx hole
+    starts P X|GS>), the sum rules, the energy e0 of the state, and
+    residual(V), the residual norm of every Ritz vector, the columns of
+    the eigenvectors V of Hq."""
+    ws, V = np.linalg.eigh(Hq)
+    Vh = V.conj().T
+    res = np.asarray(residual(V), dtype=float)
+    om, wt = [], []
+    for k in range(C.shape[1]):
+        amp = Vh @ C[:, k]
+        sign = 1.0 if k < nx else -1.0  # electron at +w, hole at -w
+        om.append(sign*ws)
+        wt.append(np.abs(amp)**2)
+    columns = [(np.concatenate([om[k], om[k + nx]]),
+                np.concatenate([wt[k], wt[k + nx]])) for k in range(nx)]
+    om, wt = np.concatenate(om), np.concatenate(wt)
+    return dict(omega=om, weight=wt, columns=columns, sum_rule=list(sums),
+                missing_weight=sum(sums) - float(np.sum(wt)),
+                dimension=int(Hq.shape[0]), e0=float(e0),
+                residual=np.tile(res, C.shape[1]), blocks=int(blocks))
+
+
+def task_poles(c, creators, nkry=90, stop=None, every=5, compress_h=False):
     """TASK poles of the spectra of the creation operators creators
     (MultiOperators of definite parity) on the head state c (a solved
     chain), from one block Krylov space (pyitensor.task.block_krylov,
-    nkry blocks) started from P X^dag|GS> and P X|GS> of every X^dag of
-    creators, so that all starts share one basis and every application of
-    H acts on the whole block. Returns a dict with "omega" and "weight"
-    (all operators together, the electron poles at +w, the hole poles at
-    -w), "columns" (one (omega, weight) per operator of creators, its
-    electron and hole poles together), "sum_rule" (one <{X, X^dag}> per
-    operator), "missing_weight" (sum of the sum rules minus the
-    weights: the part outside the one-site tangent space and the Krylov
-    space), "dimension" (of the Krylov basis) and "e0" (the energy of the
-    state the tangent space is built on). Only the column <alpha|O|GS> is
-    computed, not the operator between Ritz states that
-    task.projected_spectrum also builds."""
+    at most nkry blocks) started from P X^dag|GS> and P X|GS> of every
+    X^dag of creators, so that all starts share one basis and every
+    application of H acts on the whole block. Returns a dict with "omega"
+    and "weight" (all operators together, the electron poles at +w, the
+    hole poles at -w), "columns" (one (omega, weight) per operator of
+    creators, its electron and hole poles together), "sum_rule" (one
+    <{X, X^dag}> per operator), "missing_weight" (sum of the sum rules
+    minus the weights: the part outside the one-site tangent space and
+    the Krylov space), "dimension" (of the Krylov basis), "e0" (the
+    energy of the state the tangent space is built on), "blocks" (the
+    Krylov blocks after the start block), "residual" (aligned with
+    "omega": the norm ||(P(H-E0)P - w)|u>|| of the Ritz vector of every
+    pole, the same for the poles of one Ritz vector from every start; 0
+    for an eigenvector of P H P, and the Krylov error of a pole that is
+    not converged) and "stopped" (True when stop ended the run before
+    nkry blocks). Only the column <alpha|O|GS> is computed, not the
+    operator between Ritz states that task.projected_spectrum also builds.
+
+    stop (None by default) is a stop the caller defines, with nkry as the
+    cap. After every `every` Krylov blocks, at block s, it is called as
+    stop(p), p the dict that task_poles returns for nkry = s - 1, with
+    "stopped" False: the Krylov bases are nested, so the poles of a
+    smaller run are those of the leading block of Hq, and the residual of
+    a Ritz vector u of the leading m vectors is ||Hq[m:m', :m] u||, since
+    their images lie in the span of the first m' (the end of block s),
+    up to the candidates dropped at a breakdown (below 1e-10 of their
+    norm). When it returns True the run ends at block s and the dict
+    returned is that of nkry = s, one block more than the p it accepted,
+    with "stopped" True; every key then describes that space, the residual
+    from the remainders of its last block (block_krylov(residual=True)),
+    as at the end of a run that is not stopped. A stop that never returns
+    True gives the run without a stop, to the bit.
+
+    compress_h=True compresses the MPO arrays of H to their exact rank
+    (task.compress_mpo, singular values below 1e-13 of their bond dropped)
+    before the tangent space is built: svdMPO leaves channels that carry
+    nothing on a cluster head (bonds 19 and 7 where 16 and 6 are exact),
+    and each costs work in every application of H. It is off by default,
+    since the head of a deep spin chain holds Wilson hoppings that such a
+    cut, relative to the largest channel of a bond, could drop."""
     from .pyitensor import task, backend
     Xd = list(creators)
     X = [x.get_dagger() for x in Xd]
     Ms, Ws, Wo = _session_arrays(c, Xd + X)
+    if compress_h:
+        # real first, so that the SVDs of a real H run in real arithmetic
+        # and its compressed arrays stay real (a complex H costs 3.35x)
+        Ws = task.compress_mpo(task.real_if_exact(Ws))
     ts = task.TangentSpace(Ms, Ws)
     starts = [ts.project_operator(task.compress_mpo(W)) for W in Wo]
-    store, n, Hq = task.block_krylov(ts, starts, int(nkry))
-    ws, V = np.linalg.eigh(Hq)
-    Vh = V.conj().T
-    om, wt = [], []
-    for k, b in enumerate(starts):
-        amp = Vh @ backend.to_host(backend.row_overlaps(store, ts.flat(b),
-                                                        n))[:n]
-        sign = 1.0 if k < len(Xd) else -1.0 # electron at +w, hole at -w
-        om.append(sign*ws)
-        wt.append(np.abs(amp)**2)
-    m = len(Xd)
-    columns = [(np.concatenate([om[k], om[k + m]]),
-                np.concatenate([wt[k], wt[k + m]])) for k in range(m)]
     sums = []
     for x in Xd:
         xd = x.get_dagger()
         sums.append(float(np.real(c.vev(x*xd + xd*x))))
-    om, wt = np.concatenate(om), np.concatenate(wt)
-    return dict(omega=om, weight=wt, columns=columns, sum_rule=sums,
-                missing_weight=sum(sums) - float(np.sum(wt)), dimension=n,
-                e0=float(ts.e0))
+    nx, e0 = len(Xd), float(ts.e0)
+    flats = [ts.flat(b) for b in starts]
+    hook, every, stopped = None, int(every), []
+    if stop is not None:
+        if every < 1:
+            raise ValueError("every must be a positive integer, got %r"
+                             % (every,))
+
+        def hook(count, Hq, bounds, C):
+            if len(bounds) < 2:
+                return False
+            m = bounds[-2]
+            p = _task_dict(Hq[:m, :m], C[:m], nx, sums, e0,
+                           lambda V: np.linalg.norm(Hq[m:count, :m] @ V,
+                                                    axis=0),
+                           len(bounds) - 2)
+            p["stopped"] = False
+            if stop(p):
+                stopped.append(len(bounds) - 1)
+                return True
+            return False
+    ends = []
+    store, n, Hq, (jl, R) = task.block_krylov(
+        ts, starts, int(nkry), residual=True, stop=hook, every=every,
+        overlaps=flats if hook is not None else None, bounds=ends)
+    C = np.stack([backend.to_host(backend.row_overlaps(store, f, n))[:n]
+                  for f in flats], axis=1)
+
+    def residual(V):
+        if not len(R):  # an exhausted space: nothing leaves it
+            return np.zeros(V.shape[1])
+        Vl = V[jl:, :]
+        return np.sqrt(np.abs(np.einsum("jf,jk,kf->f", Vl.conj(), R, Vl)))
+    p = _task_dict(Hq, C, nx, sums, e0, residual, len(ends) - 1)
+    p["stopped"] = bool(stopped)
+    return p
 
 
 def head_task_poles(c, U=0.0, nkry=90, q=0.0):

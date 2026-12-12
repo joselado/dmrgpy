@@ -465,7 +465,8 @@ def pad_mps_bonds(Ms, pad_bonds):
 # the Lanczos from P O|GS> loses at its start and at its first step.
 EXPANSION_FEEDS = ("operator", "krylov")
 # Bytes apply_many may hold for one stack of tangent vectors (the stacked
-# environments and the largest intermediate, counted as complex).
+# environments and the largest intermediate, counted at the size of the
+# type of the run, TangentSpace.batch_size).
 BATCH_BYTES = 1 << 28
 # apply_many contracts each ket once per site (_apply_many_fused): the sum
 # LE T + Lc B meets W once and serves both the output and the next left
@@ -897,14 +898,22 @@ class TangentSpace:
             k += a.size
         return out
 
-    def batch_size(self, op=None):
+    def batch_size(self, op=None, dtype=None):
         """How many tangent vectors apply_many takes at once for the
         operator `op` (default H), so that the stacked right environments
-        and the largest intermediate stay within BATCH_BYTES."""
+        and the largest intermediate stay within BATCH_BYTES. The entries
+        are counted at the size of the type the stack runs in: that of the
+        isometries, of the operator and of `dtype` (the type of the
+        vectors, when the caller knows it) together, 8 bytes for a real
+        run and 16 for a complex one."""
         Ws = (op if op is not None else (self.Ws,))[0]
+        kinds = [self.As[0].dtype] + [W.dtype for W in Ws]
+        if dtype is not None:
+            kinds.append(dtype)
+        size = np.dtype(np.result_type(*kinds)).itemsize
         envs = sum(a.shape[2] ** 2 * W.shape[3] for a, W in zip(self.As, Ws))
         work = max(a.size * max(W.shape[0], W.shape[3]) for a, W in zip(self.As, Ws))
-        return int(max(1, BATCH_BYTES // (16 * (envs + 3 * work + 2 * self.flat_size()))))
+        return int(max(1, BATCH_BYTES // (size * (envs + 3 * work + 2 * self.flat_size()))))
 
     def gauge_many(self, V):
         """gauge() on every row of an (n, N) stack of flat tangent vectors,
@@ -924,23 +933,39 @@ class TangentSpace:
         return self._apply_many_unfused(op, T)
 
     def _fixed_left(self, op):
-        """LE[l] A_l W_l, as (a, z, t, y), for l < L-1: the open site of
-        the term of apply() whose ket is A on the left of the open site and
-        the vector on its right. It does not depend on the vectors, so it
-        is kept for the last operator it was built for, held by reference
-        (never by id(), which a freed list can pass on) together with the
-        isometries; expand() drops it."""
-        Ws, LE, _ = op
+        """The operands of _apply_many_fused that do not depend on the
+        vectors, for the operator `op`, as (FX, RE1): FX[l] is LE[l] A_l
+        W_l laid out as (a, t, z, y), for l < L-1, the open site of the
+        term of apply() whose ket is A on the left of the open site and
+        the vector on its right, and RE1[l] the right environment RE[l]
+        laid out as (z, x, y). tensordot copies an operand whose
+        contracted axes are not in the order it needs, and with LE A W
+        and RE as they come it copied both at every site of every apply;
+        laid out once here, the products read the same matrices in the
+        same memory order, so the result is the same to the bit. The
+        price is one more copy of the right environments of the operator.
+        RE as the output term reads it, (z, y, x), is already a view in
+        that order (_ext_right returns a transpose), so a copy there would
+        cost memory for nothing and hand BLAS the other storage order,
+        which moved a complex apply by rounding. They are kept for the
+        last operator they were built for, held by reference (never by
+        id(), which a freed list can pass on) together with the
+        isometries; expand() drops them."""
+        Ws, LE, RE = op
         c = self._fixed
-        if c is not None and c[0] is LE and c[1] is Ws and c[2] is self.As:
-            return c[3]
+        if (c is not None and c[0] is LE and c[1] is Ws and c[2] is self.As
+                and c[3] is RE):
+            return c[4]
         xp = backend.xp()
-        out = []
+        layout = getattr(xp, "ascontiguousarray", xp.asarray)  # JAX has none
+        FX = []
         for l in range(self.L - 1):
             X = xp.tensordot(LE[l], self.As[l], axes=(2, 0))  # a w s z
-            out.append(xp.tensordot(X, Ws[l], axes=([1, 2], [0, 2])))  # a z t y
-        self._fixed = (LE, Ws, self.As, out)
-        return out
+            X = xp.tensordot(X, Ws[l], axes=([1, 2], [0, 2]))  # a z t y
+            FX.append(layout(X.transpose(0, 2, 1, 3)))  # a t z y
+        RE1 = [None, None] + [layout(R.transpose(2, 0, 1)) for R in RE[2:]]  # z x y
+        self._fixed = (LE, Ws, self.As, RE, (FX, RE1))
+        return self._fixed[4]
 
     def _apply_many_fused(self, op, T):
         """apply_many with every ket contracted once per site.
@@ -955,14 +980,17 @@ class TangentSpace:
         the same way from T_l RE + A_l Rc. Per site this is ten
         contractions with the stack against eighteen for the unfused
         route, and two with W, the largest, against six. Only the order of
-        the sums changes, so it is apply_many to rounding."""
+        the sums changes, so it is apply_many to rounding. The operands
+        that do not depend on the vectors (LE A W and RE for the right
+        environments) come laid out as the products read them
+        (_fixed_left)."""
         Ws, LE, RE = op
         L, As, Bs = self.L, self.As, self.Bs
         xp = backend.xp()
-        fixed = self._fixed_left(op)
+        FX, RE1 = self._fixed_left(op)
         Rc = [None] * (L + 1)
         for l in range(L - 1, 0, -1):
-            X = xp.tensordot(T[l], RE[l + 1], axes=(3, 2))  # n b s x y
+            X = xp.tensordot(T[l], RE1[l + 1], axes=(3, 0))  # n b s x y
             if l < L - 1:
                 X = X + xp.tensordot(As[l], Rc[l + 1],
                                      axes=(2, 3)).transpose(2, 0, 1, 3, 4)
@@ -980,8 +1008,8 @@ class TangentSpace:
             y = xp.tensordot(Z, RE[l + 1],
                              axes=([2, 4], [2, 1])).transpose(1, 0, 2, 3)  # n a t x
             if l < L - 1:
-                y = y + xp.tensordot(fixed[l], Rc[l + 1],
-                                     axes=([1, 3], [3, 2])).transpose(2, 0, 1, 3)
+                y = y + xp.tensordot(FX[l], Rc[l + 1],
+                                     axes=([2, 3], [3, 2])).transpose(2, 0, 1, 3)
                 Lc = xp.tensordot(As[l].conj(), Z,
                                   axes=([0, 1], [0, 3])).transpose(1, 0, 3, 2)  # n x y z
             del Z
@@ -1335,7 +1363,19 @@ def _overlap_columns(store, ys, n):
                      for y in ys], axis=1)
 
 
-def block_krylov(ts, starts, nkry, breakdown=1e-10, residual=False):
+def _projected_matrix(Hu, count, dtype):
+    """The Hermitian (count, count) projected matrix of the first count
+    basis vectors from the upper triangle of Hu, real for a real basis."""
+    upper = np.triu(Hu[:count, :count])
+    Hq = upper + np.triu(upper, 1).conj().T
+    Hq = 0.5 * (Hq + Hq.conj().T)  # real diagonal
+    if not np.iscomplexobj(np.zeros(0, dtype=dtype)):
+        Hq = Hq.real
+    return Hq
+
+
+def block_krylov(ts, starts, nkry, breakdown=1e-10, residual=False,
+                 every=None, stop=None, overlaps=None, bounds=None):
     """Orthonormal basis of the block Krylov space of P(H-E0)P from the
     tangent vectors `starts`, nkry blocks beyond the starting one, and the
     projected Hamiltonian in it, Hq[i,j] = <q_i|P(H-E0)P|q_j>.
@@ -1368,7 +1408,27 @@ def block_krylov(ts, starts, nkry, breakdown=1e-10, residual=False):
 
     On a device the basis, the images and the remainders stay there; what
     comes to the host is the overlaps of Hq, a vector of the length of
-    the basis per image, and R, block by block, never a tangent vector."""
+    the basis per image, and R, block by block, never a tangent vector.
+
+    stop (None by default) is a stop the caller defines, with nkry as the
+    cap: after every `every` Krylov blocks (5 by default), at the blocks
+    s = every, 2 every, ... below nkry, it is called as
+    stop(count, Hq, bounds), count the number of basis vectors of the
+    start block and the s Krylov blocks after it, Hq their (count, count)
+    projected matrix on the host, and bounds the list of the basis counts
+    at the end of each of those s + 1 blocks (a block can be smaller than
+    the one before it after a breakdown). When it returns True the basis
+    stops growing there, and the return is that of a run with nkry = s,
+    the residual entry included: the check sits where that run takes its
+    last step, so a stopped run is that run (Krylov bases are nested). The
+    block s + 1 is then never built. A check costs one pass of overlaps
+    over the basis, the one that run makes on its last block. With
+    overlaps= a list of flat vectors v_k (ts.flat), stop takes a fourth
+    argument, the host (count, len(overlaps)) array <q_i|v_k>, which is
+    what a caller that has no store needs to read its starts on the Ritz
+    vectors. With bounds= a list, the basis count at the end of every
+    block is appended to it. stop=None is the run without checks, to the
+    bit."""
     xp = backend.xp()
     N = ts.flat_size()
     starts = real_starts(ts, starts)
@@ -1467,12 +1527,19 @@ def block_krylov(ts, starts, nkry, breakdown=1e-10, residual=False):
     if BLOCK_ORTHOGONALIZATION:
         add = add_block
 
+    if stop is not None and every is None:
+        every = 5
+    if stop is not None and (isinstance(every, bool) or int(every) < 1):
+        raise ValueError("block_krylov: every must be a positive integer, "
+                         "got %r" % (every,))
+
     # The starts that survive their own orthogonalization size the store:
     # no later block is larger than the one before it, so count*(nkry+1)
     # rows hold the whole basis. For S, S^dagger pairs of Hermitian
     # operators (TaskKondoSpectrum's Sx, Sy, Sz) half the starts are
     # duplicates, and sizing by len(starts) doubled a store of tens of GB.
     add(starts)
+    ends = [count]  # the basis count at the end of every block
     first = store
     nmax = min(N, count * (nkry + 1))
     store = xp.zeros((nmax, N), dtype=dtype)
@@ -1487,12 +1554,24 @@ def block_krylov(ts, starts, nkry, breakdown=1e-10, residual=False):
         if n == done:
             break
         last = step == nkry
+        # a check: the columns of this block in Hu are read as on the last
+        # step of a run with nkry = step and residual=False, chunk by chunk
+        # with the same products, so that Hu[:n, :n] is complete and what
+        # stop() sees is what that run returns (with residual=True, where
+        # that run reads them from its residual passes, to rounding). If
+        # it does not stop, add() below writes the same columns again from
+        # its first projection pass, as without the check, and if it does,
+        # the last step below runs as in that run
+        check = (stop is not None and 0 < step < nkry
+                 and step % int(every) == 0)
         Hb, chunks = [], []
-        nb = ts.batch_size()
+        nb = ts.batch_size(dtype=dtype)
         for j0 in range(done, n, nb):  # the whole block at once
             j1 = min(n, j0 + nb)
             hs = ts.flat_many(ts.apply_h_many(ts.unflat_many(store[j0:j1])))
-            if last and not residual:  # no projection pass to read them from
+            # no projection pass to read them from on the last step (the
+            # residual passes write them when there is one)
+            if (last and not residual) or check:
                 Hu[:n, j0:j1] = _overlap_columns(store, hs, n)
             if BLOCK_ORTHOGONALIZATION:
                 chunks.append(hs)
@@ -1502,6 +1581,14 @@ def block_krylov(ts, starts, nkry, breakdown=1e-10, residual=False):
         if BLOCK_ORTHOGONALIZATION:
             Hb = chunks[0] if len(chunks) == 1 else xp.concatenate(chunks)
             del chunks
+        if check:
+            args = (n, _projected_matrix(Hu, n, dtype), list(ends))
+            if overlaps is not None:
+                args += (np.stack([backend.to_host(
+                    backend.row_overlaps(store, v, n))[:n] for v in overlaps],
+                    axis=1),)
+            if stop(*args):
+                last = True
         if last:
             if residual and BLOCK_ORTHOGONALIZATION:
                 # the two passes of the branch below, on the whole block
@@ -1530,11 +1617,11 @@ def block_krylov(ts, starts, nkry, breakdown=1e-10, residual=False):
         add(Hb, cols=np.arange(done, n))
         done = n
         del Hb
-    upper = np.triu(Hu[:count, :count])
-    Hq = upper + np.triu(upper, 1).conj().T
-    Hq = 0.5 * (Hq + Hq.conj().T)  # real diagonal
-    if not np.iscomplexobj(np.zeros(0, dtype=dtype)):
-        Hq = Hq.real
+        if count > n:
+            ends.append(count)
+    Hq = _projected_matrix(Hu, count, dtype)
+    if bounds is not None:
+        bounds.extend(ends)
     if residual:
         if left is None:  # nothing leaves an exhausted space
             left = (count, np.zeros((0, 0)))
@@ -1599,7 +1686,7 @@ def projected_spectrum(ts, ops, nkry, residual=False, column=False):
         if not column:
             real = real_basis and not any(xp.iscomplexobj(x) for x in Wc)
             G = np.zeros((n, n), dtype=float if real else complex)  # <q_i|O|q_j>
-            nb = ts.batch_size(op)
+            nb = ts.batch_size(op, dtype=store.dtype)
             for j0 in range(0, n, nb):  # the basis in stacks, not vector by vector
                 j1 = min(n, j0 + nb)
                 ys = ts.flat_many(ts.apply_many(op, ts.unflat_many(store[j0:j1])))
