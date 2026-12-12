@@ -333,7 +333,10 @@ def _old_fused(ts, op, T):
 
 @pytest.mark.parametrize("real", [True, False])
 @pytest.mark.parametrize("n", [1, 4])
-def test_the_laid_out_operands_give_the_old_apply_to_the_bit(real, n):
+def test_the_laid_out_operands_give_the_old_apply(real, n):
+    """Equal to the bit until 2026-12-13; the matmul layout of that night
+    (test_audit_2026_12_13_task.py) blocks the GEMMs differently, so the
+    two agree to rounding."""
     rand, Ms, Ws = _tensors(43, real=real)
     ts = task.TangentSpace(Ms, Ws)
     op = ts.operator(_one_site_mpo(rand(3, 3), 2))
@@ -342,7 +345,7 @@ def test_the_laid_out_operands_give_the_old_apply_to_the_bit(real, n):
     for o in (op, (ts.Ws, ts.LH, ts.RH), op):  # the layout follows o
         old = ts.flat_many(_old_fused(ts, o, ts.unflat_many(V)))
         new = ts.flat_many(ts._apply_many_fused(o, ts.unflat_many(V)))
-        assert _same(new, old)
+        assert np.max(np.abs(new - old)) <= 1e-12*np.max(np.abs(old))
 
 
 def test_the_batch_counts_a_real_run_at_eight_bytes():

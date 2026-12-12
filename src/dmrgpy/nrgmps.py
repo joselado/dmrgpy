@@ -1200,7 +1200,8 @@ def get_stm_spectrum(fc, es, U=0.0, head="dmrg", nz=1, b=None, omega0=None,
 
 def _session_arrays(c, ops):
     """The ground state, H and the MPO of every MultiOperator of ops as
-    site arrays, on "python" and on 3, as taskdmrg exports them."""
+    site arrays, on "python" and on 3, as taskdmrg exports them, the state
+    in a real gauge when it is real up to a phase (_task_state)."""
     from . import taskdmrg
     from .pyitensor import task
     taskdmrg.ground_state(c)
@@ -1215,7 +1216,43 @@ def _session_arrays(c, ops):
         Ws = s.mpo_site_arrays(s.hamiltonian_mpo())
         Wo = [s.mpo_site_arrays(s.build_operator(op.to_terms()))
               for op in ops]
-    return Ms, Ws, Wo
+    return _task_state(c, Ms, Ws), Ws, Wo
+
+
+TASK_REAL_DROP = 1e-12 # TASK takes the real gauge of a complex state only
+# when it drops at most this weight (taskdmrg.REAL_GAUGE_DROP squared)
+
+
+def _task_state(c, Ms, Ws):
+    """The site arrays Ms of the state of c as TASK takes them: unchanged
+    when they are real (v3, to the bit), else, for a real H (Ws), their
+    real gauge (task.mixed_gauge, then real_export) when it drops at most
+    TASK_REAL_DROP of the weight, so that the Krylov run is in float64.
+    The bound is that of taskdmrg.real_gauge_state, not the truncation
+    weight Export accepts: the e0 guard of TASK compares the energy of
+    this state with the head energy at 1e-7, and the real part of a
+    truncated head moves the energy by about its dropped weight times the
+    bandwidth (2.4e-7 for 2.75e-7 dropped, real_export). The dense sector solve of "python" returns its state in
+    a complex gauge (max|Im| 0.82 on a trimer head), and TASK on it ran in
+    complex128, 2.68 times slower at nkry 40 for a curve within 3.1e-7 of
+    its peak. When real_export refuses (a state that is not real up to a
+    phase, for instance the ground state of a complex H), the complex
+    arrays are kept as they are, as before: TASK is correct on a complex
+    state, only slower."""
+    from .pyitensor import task, backend
+    host = [np.asarray(backend.to_host(M)) for M in Ms]
+    if all(not np.iscomplexobj(M) or not np.any(M.imag) for M in host):
+        return Ms
+    if task.real_mpo([np.asarray(backend.to_host(W)) for W in Ws]) is None:
+        return Ms # a complex H: its ground state is not real
+    As, _, Cs = task.mixed_gauge(host)
+    As = [np.asarray(backend.to_host(A)) for A in As]
+    Cs = [np.asarray(backend.to_host(C)) for C in Cs]
+    try:
+        As, _, dropped = real_export(As, Cs, allowed=TASK_REAL_DROP)
+    except RuntimeError:
+        return Ms
+    return As
 
 
 def _task_dict(Hq, C, nx, sums, e0, residual, blocks):

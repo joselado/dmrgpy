@@ -471,9 +471,11 @@ BATCH_BYTES = 1 << 28
 # apply_many contracts each ket once per site (_apply_many_fused): the sum
 # LE T + Lc B meets W once and serves both the output and the next left
 # environment, T RE + A Rc meets W once for the next right environment,
-# and LE A W, which does not depend on the vectors, is kept per operator.
-# False is the old route, one contraction chain per term
-# (_apply_many_unfused), kept as the reference of the tests.
+# and LE A W, which does not depend on the vectors, is kept per operator,
+# with the environments laid out so that every product is a matmul on
+# views (TangentSpace._fixed_left). False is the old route, one
+# contraction chain per term (_apply_many_unfused), kept as the reference
+# of the tests.
 FUSED_APPLY = True
 # block_krylov projects a whole block against the basis it already holds
 # with one matrix product per pass (backend.project_rows_many), then the
@@ -721,6 +723,16 @@ def _open1_r(Le, W, K, Re):
     return X.transpose(2, 0, 1, 3)
 
 
+def _add_into(X, Y):
+    """X + Y, written into X on NumPy when X already has the type of the
+    sum (X is a fresh product the caller owns); a new array otherwise, and
+    always on a device backend, whose arrays are immutable."""
+    if backend.is_device() or np.result_type(X.dtype, Y.dtype) != X.dtype:
+        return X + Y
+    X += Y
+    return X
+
+
 def _proj_left_many(X, A):
     """_proj_left on a stack X[n,a,d,b]."""
     xp = backend.xp()
@@ -782,7 +794,7 @@ class TangentSpace:
         self.As, self.Bs, self.Cs = mixed_gauge(Ms, pad_bonds=pad_bonds)
         self.Ws = Ws = real_if_exact(Ws)
         self.L = len(Ms)
-        self._fixed = None  # LE A W per site of one operator, apply_many
+        self._fixed = None  # the laid-out operands of one operator, apply_many
         self.LH = _left_envs(self.As, Ws)
         self.RH = _right_envs(self.Bs, Ws)
         self.e0 = float(backend.xp().vdot(
@@ -905,7 +917,9 @@ class TangentSpace:
         are counted at the size of the type the stack runs in: that of the
         isometries, of the operator and of `dtype` (the type of the
         vectors, when the caller knows it) together, 8 bytes for a real
-        run and 16 for a complex one."""
+        run and 16 for a complex one. The operands that _fixed_left lays
+        out once per operator (copies of the environments, LE A W) do not
+        grow with the stack and are not counted."""
         Ws = (op if op is not None else (self.Ws,))[0]
         kinds = [self.As[0].dtype] + [W.dtype for W in Ws]
         if dtype is not None:
@@ -934,23 +948,28 @@ class TangentSpace:
 
     def _fixed_left(self, op):
         """The operands of _apply_many_fused that do not depend on the
-        vectors, for the operator `op`, as (FX, RE1): FX[l] is LE[l] A_l
-        W_l laid out as (a, t, z, y), for l < L-1, the open site of the
-        term of apply() whose ket is A on the left of the open site and
-        the vector on its right, and RE1[l] the right environment RE[l]
-        laid out as (z, x, y). tensordot copies an operand whose
-        contracted axes are not in the order it needs, and with LE A W
-        and RE as they come it copied both at every site of every apply;
-        laid out once here, the products read the same matrices in the
-        same memory order, so the result is the same to the bit. The
-        price is one more copy of the right environments of the operator.
-        RE as the output term reads it, (z, y, x), is already a view in
-        that order (_ext_right returns a transpose), so a copy there would
-        cost memory for nothing and hand BLAS the other storage order,
-        which moved a complex apply by rounding. They are kept for the
-        last operator they were built for, held by reference (never by
-        id(), which a freed list can pass on) together with the
-        isometries; expand() drops them."""
+        vectors, for the operator `op`, laid out once so that every
+        product of the apply is a matrix product on views, with no
+        transpose copy of a stacked operand:
+
+        - LEc[l], the left environment LE[l] as a (bra mpo, ket) matrix;
+        - REo[l], the right environment RE[l] as (mpo ket, bra), read by
+          the output term, and REk[l] as (ket, mpo bra), read by the
+          right environments;
+        - FX[l], LE[l] A_l W_l as (a t, z y), for l < L-1, the open site
+          of the term of apply() whose ket is A on the left of the open
+          site and the vector on its right;
+        - WL[l], W_l as (t wr, wl s), and WR[l], W_l as (wl t, s wr).
+
+        The price is one more copy of the left environments and two of
+        the right ones per operator (at chi 256, D 20 about 0.35 GB
+        each), which batch_size does not count, since it bounds what
+        grows with the stack. tensordot copied an operand whose contracted
+        axes were not in the order it needs, at every site of every apply:
+        five copies of the size of a stacked two-site tensor per site.
+        They are kept for the last operator they were built for, held by
+        reference (never by id(), which a freed list can pass on) together
+        with the isometries; expand() drops them."""
         Ws, LE, RE = op
         c = self._fixed
         if (c is not None and c[0] is LE and c[1] is Ws and c[2] is self.As
@@ -958,13 +977,24 @@ class TangentSpace:
             return c[4]
         xp = backend.xp()
         layout = getattr(xp, "ascontiguousarray", xp.asarray)  # JAX has none
+        L = self.L
+        LEc = [layout(E).reshape(E.shape[0] * E.shape[1], E.shape[2])
+               for E in LE[:L]]  # (bra mpo, ket)
+        REo = [None] + [layout(R.transpose(1, 2, 0)).reshape(
+            R.shape[1] * R.shape[2], R.shape[0]) for R in RE[1:]]  # (mpo ket, bra)
+        REk = [None, None] + [layout(R.transpose(2, 1, 0)).reshape(
+            R.shape[2], R.shape[1] * R.shape[0]) for R in RE[2:]]  # (ket, mpo bra)
         FX = []
-        for l in range(self.L - 1):
+        for l in range(L - 1):
             X = xp.tensordot(LE[l], self.As[l], axes=(2, 0))  # a w s z
             X = xp.tensordot(X, Ws[l], axes=([1, 2], [0, 2]))  # a z t y
-            FX.append(layout(X.transpose(0, 2, 1, 3)))  # a t z y
-        RE1 = [None, None] + [layout(R.transpose(2, 0, 1)) for R in RE[2:]]  # z x y
-        self._fixed = (LE, Ws, self.As, RE, (FX, RE1))
+            a, z, t, y = X.shape
+            FX.append(layout(X.transpose(0, 2, 1, 3)).reshape(a * t, z * y))
+        WL = [layout(W.transpose(1, 3, 0, 2)).reshape(
+            W.shape[1] * W.shape[3], W.shape[0] * W.shape[2]) for W in Ws]  # (t wr, wl s)
+        WR = [layout(W).reshape(W.shape[0] * W.shape[1],
+                                W.shape[2] * W.shape[3]) for W in Ws]  # (wl t, s wr)
+        self._fixed = (LE, Ws, self.As, RE, (LEc, REo, REk, FX, WL, WR))
         return self._fixed[4]
 
     def _apply_many_fused(self, op, T):
@@ -980,41 +1010,55 @@ class TangentSpace:
         the same way from T_l RE + A_l Rc. Per site this is ten
         contractions with the stack against eighteen for the unfused
         route, and two with W, the largest, against six. Only the order of
-        the sums changes, so it is apply_many to rounding. The operands
-        that do not depend on the vectors (LE A W and RE for the right
-        environments) come laid out as the products read them
-        (_fixed_left)."""
-        Ws, LE, RE = op
+        the sums changes, so it is apply_many to rounding.
+
+        Every product is a matmul on views: Rc is kept as (n, ket, mpo,
+        bra), Lc as (n, bra, mpo, ket), the left sum X as (n, bra mpo, s
+        ket'), Z as (n, bra t, mpo' ket') and the right sum as (n, ket s,
+        mpo' bra'), each the layout the next product reads, with the
+        operands that do not depend on the vectors laid out once per
+        operator (_fixed_left). The sums are in place on NumPy (_add_into).
+        Measured against the tensordot form it replaces: equal to 1e-15,
+        and 1.15x to 1.23x faster at chi 256, D 12 and 24, stacks of one
+        and two vectors (BLAS on one thread)."""
+        Ws = op[0]
         L, As, Bs = self.L, self.As, self.Bs
         xp = backend.xp()
-        FX, RE1 = self._fixed_left(op)
+        LEc, REo, REk, FX, WL, WR = self._fixed_left(op)
+        n = T[0].shape[0]
         Rc = [None] * (L + 1)
         for l in range(L - 1, 0, -1):
-            X = xp.tensordot(T[l], RE1[l + 1], axes=(3, 0))  # n b s x y
+            a, s, b = As[l].shape
+            wl, t, _, wr = Ws[l].shape
+            X = xp.matmul(T[l].reshape(n, a * s, b), REk[l + 1])  # n, a s, wr b'
             if l < L - 1:
-                X = X + xp.tensordot(As[l], Rc[l + 1],
-                                     axes=(2, 3)).transpose(2, 0, 1, 3, 4)
-            X = xp.tensordot(X, Ws[l], axes=([2, 4], [2, 3]))  # n b x w t
-            X = xp.tensordot(Bs[l].conj(), X, axes=([1, 2], [4, 2]))  # a n b w
-            Rc[l] = X.transpose(1, 0, 3, 2)  # n a w b
+                X = _add_into(X, xp.matmul(As[l].reshape(a * s, b),
+                                           Rc[l + 1].reshape(n, b, wr * b)))
+            X = xp.matmul(WR[l], X.reshape(n * a, s * wr, b))  # n a, wl t, b'
+            Rc[l] = xp.matmul(X.reshape(n * a * wl, t * b),
+                              Bs[l].conj().reshape(a, s * b).T
+                              ).reshape(n, a, wl, a)  # n, ket, mpo, bra
         out, Lc = [], None
         for l in range(L):
-            X = xp.tensordot(LE[l], T[l], axes=(2, 1))  # a w n s z
+            a, s, b = As[l].shape
+            wl, t, _, wr = Ws[l].shape
+            X = xp.matmul(LEc[l], T[l].reshape(n, a, s * b))  # n, a wl, s b
             if l > 0:
-                X = X + xp.tensordot(Lc, Bs[l],
-                                     axes=(3, 0)).transpose(1, 2, 0, 3, 4)
-            Z = xp.tensordot(X, Ws[l], axes=([1, 3], [0, 2]))  # a n z t y
+                X = _add_into(X, xp.matmul(Lc.reshape(n, a * wl, a),
+                                           Bs[l].reshape(a, s * b)))
+            Z = xp.matmul(WL[l], X.reshape(n * a, wl * s, b))  # n a, t wr, b
             del X
-            y = xp.tensordot(Z, RE[l + 1],
-                             axes=([2, 4], [2, 1])).transpose(1, 0, 2, 3)  # n a t x
+            Z = Z.reshape(n, a * t, wr * b)
+            y = xp.matmul(Z, REo[l + 1])  # n, a t, b
             if l < L - 1:
-                y = y + xp.tensordot(FX[l], Rc[l + 1],
-                                     axes=([2, 3], [3, 2])).transpose(2, 0, 1, 3)
-                Lc = xp.tensordot(As[l].conj(), Z,
-                                  axes=([0, 1], [0, 3])).transpose(1, 0, 3, 2)  # n x y z
+                y = _add_into(y, xp.matmul(FX[l],
+                                           Rc[l + 1].reshape(n, b * wr, b)))
+                Lc = xp.matmul(As[l].conj().reshape(a * s, b).T, Z)  # n, b, wr b
             del Z
             Rc[l + 1] = None
-            out.append(_proj_left_many(y, As[l]))
+            A2 = As[l].reshape(a * s, b)
+            y = y - xp.matmul(A2, xp.matmul(A2.conj().T, y))  # the gauge
+            out.append(y.reshape(n, a, s, b))
         return out
 
     def _apply_many_unfused(self, op, T):
