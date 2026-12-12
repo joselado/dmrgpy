@@ -119,3 +119,25 @@ def test_graph_order_gives_the_same_operator_on_the_head():
     assert (a.hamiltonian - b.hamiltonian).is_zero()
     with pytest.raises(ValueError, match="order must be"):
         nrgclustermps.cluster_head_chain(h, v, TD, eps, t, order="bfs", **kw)
+
+
+def test_didv_from_twists_is_the_average_of_cluster_didv():
+    """didv_from_twists on the results of the twists of cluster_didv gives
+    its curves bit for bit, in any order of the twists, and its scatter;
+    a twist without an operator is refused."""
+    from dmrgpy import nrgclustermps as ncm
+    model = CLUSTERS["dimer"]
+    es = np.linspace(-0.3, 0.3, 31)
+    kw = dict(nz=2, keep=200, nh=4, maxm=32, itensor_version="python")
+    np.random.seed(0)
+    es, curves, info = ncm.cluster_didv(es, hcluster(model), [1.0, 0.0],
+                                        0.05, {"end": 0}, 1e-3, info=True,
+                                        **kw)
+    res = info["results"]
+    for order in (res, res[::-1]):
+        c2, extra = ncm.didv_from_twists(es, order, 1e-3)
+        assert np.array_equal(c2["end_up"], curves["end_up"])
+    assert extra["twist_scatter"] == info["twist_scatter"]
+    assert sorted(extra["sectors"]) == sorted(info["sectors"])
+    with pytest.raises(ValueError, match="has no"):
+        ncm.didv_from_twists(es, res, 1e-3, keys=["far_up"])

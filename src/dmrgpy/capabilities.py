@@ -272,7 +272,8 @@ _ROWS_SINCE_GATE = (
                           "nrgclustermps:tail_poles",
                           "nrgclustermps:head_tail_poles",
                           "nrgclustermps:cluster_poles",
-                          "nrgclustermps:cluster_didv"),
+                          "nrgclustermps:cluster_didv",
+                          "nrgclustermps:didv_from_twists"),
                experimental=True,
                gate=("tests/test_nrgclustermps.py::"
                      "test_whole_block_handover_is_the_exact_route",

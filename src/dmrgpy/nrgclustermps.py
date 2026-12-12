@@ -2007,12 +2007,54 @@ def cluster_didv(es, hcluster, v, Gamma, tips, T, nz=4, b=0.6, omega0=None,
         r, inf = out if info else (out, None)
         res.append(r)
         infos.append(inf)
-    floor = nrgspectral.FLOOR*max(r.tail.omega_n[-1] for r in res)
+    curves, extra = _didv_from_twists(es, res, T, b=b, omega0=omega0,
+                                     spin_factor=spin_factor,
+                                     keys=[name + "_up" for name in tips])
+    if not info:
+        return es, curves
+    converged = (not extra["warned"]) and all(bool(i.get("converged"))
+                                              for i in infos)
+    return es, curves, dict(twists=infos, twist_scatter=extra["twist_scatter"],
+                            sectors=extra["sectors"], converged=converged,
+                            results=res, z=zs, A_z=extra["A_z"])
+
+
+def _didv_from_twists(es, results, T, b=0.6, omega0=None, spin_factor=2.0,
+                      keys=None):
+    """The dI/dV of cluster_didv from the results of cluster_poles at the
+    twists of an average (the same model and keywords, one z each): the
+    curve of every tip, broadened with the log-Gaussian kernel of width b
+    and the Fermi function of the tip at T > 0, with one floor for all
+    twists (nrgspectral.FLOOR times the largest omega_N), averaged over
+    the twists, and their scatter at zero bias (twist_scatter, which warns
+    above TWIST_SCATTER_TOL). This is the second half of cluster_didv,
+    for twists solved apart, for instance one per job of an array: pass
+    the results in any order, the average does not depend on it. keys:
+    the operators to average (default every one of the results, which
+    are name + "_up" of the tips).
+
+    Returns (curves, extra): curves {name + "_up": dI/dV}, extra a dict
+    with A_z ({key: curve per twist}), twist_scatter, sectors (the lowest
+    sector (Nf, 2Sz) of the head of each twist) and warned (whether the
+    scatter warned)."""
+    es = np.asarray(es, dtype=float)
+    results = list(results)
+    if not results:
+        raise ValueError("didv_from_twists needs the result of at least one "
+                         "twist")
+    if keys is None:
+        keys = sorted(results[0].by_operator)
+    keys = list(keys)
+    for r in results:
+        missing = [k for k in keys if k not in r.by_operator]
+        if missing:
+            raise ValueError("didv_from_twists: a twist has no %s (it holds "
+                             "%s)" % (missing, sorted(r.by_operator)))
+    floor = nrgspectral.FLOOR*max(r.tail.omega_n[-1] for r in results)
     curves, Az, zero = {}, {}, {}
-    for name in tips:
-        key = name + "_up"
+    for key in keys:
         Az[key], zero[key] = [], []
-        for r in res:
+        for r in results:
             om, wt = r.by_operator[key]
             kw = dict(T=T, omega_N=r.tail.omega_n[-1], b=b, omega0=omega0,
                       floor=floor)
@@ -2020,17 +2062,12 @@ def cluster_didv(es, hcluster, v, Gamma, tips, T, nz=4, b=0.6, omega0=None,
             zero[key].append(spin_factor*float(nrgspectral.curve(
                 np.array([0.0]), om, wt, **kw)[0]))
         curves[key] = np.mean(Az[key], axis=0)
-    sectors = [(int(r.sector["Nf"]), int(r.sector["Sz"])) for r in res]
+    sectors = [(int(r.sector["Nf"]), int(r.sector["Sz"])) for r in results]
     scatter = twist_scatter(zero, {k: float(np.max(np.abs(c)))
                                    for k, c in curves.items()})
     warned = _warn_twist_scatter(scatter, sectors)
-    if not info:
-        return es, curves
-    converged = (not warned) and all(bool(i.get("converged"))
-                                     for i in infos)
-    return es, curves, dict(twists=infos, twist_scatter=scatter,
-                            sectors=sectors, converged=converged,
-                            results=res, z=zs, A_z=Az)
+    return curves, dict(A_z=Az, twist_scatter=scatter, sectors=sectors,
+                        warned=warned)
 
 
 # The entry points of the capability stm.nrg_cluster_mps that are defined
@@ -2042,3 +2079,6 @@ charge_scan = capabilities.experimental("stm.nrg_cluster_mps")(charge_scan)
 tail_poles = capabilities.experimental("stm.nrg_cluster_mps")(tail_poles)
 head_tail_poles = capabilities.experimental("stm.nrg_cluster_mps")(
     head_tail_poles)
+# cluster_didv calls the unmarked one, so that it warns once, as itself
+didv_from_twists = capabilities.experimental("stm.nrg_cluster_mps")(
+    _didv_from_twists)
