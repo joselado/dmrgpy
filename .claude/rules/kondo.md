@@ -1090,7 +1090,18 @@ order rested on one unchecked solve each. With scan_maxm at or above
 maxm the gain is a spread of two starts at equal maxm, not a truncation
 gain, and the check stays: more starts are what such an order needs. Do
 NOT drop the recheck to save the two solves
-(`test_the_scan_rechecks_an_order_its_gains_hide`).
+(`test_the_scan_rechecks_an_order_its_gains_hide`). `sector=` of
+`charge_scan`, `cluster_poles` and `cluster_didv` fixes the head sector
+(`head_scan["fixed"]`), since on a large head two solves of one twist
+can land in two sectors closer than their start-to-start noise. A fixed
+sector skips the decision (the comparison, the scan past the edge, the
+recheck), never the per-sector protections: the starts, the retries of
+`again()` and the lowest solve kept. Do NOT drop the solves of its two
+charge neighbours, which join the basis at T > 0 (`scan_states`). A
+2Sz above Nf mod 2 also scans (Nf, 2Sz - 2), which only the warning
+reads: a scanned sector below the head by more than twice the start
+spread warns. A negative 2Sz is refused, since `spin_states` steps 2Sz
+up (`test_nrgclustermps_sector.py`).
 
 **TASK in two stages (2026-12-12).** `cluster_poles(task="defer")` and
 `head_tail_poles(task="defer")` stop before the TASK runs and return a

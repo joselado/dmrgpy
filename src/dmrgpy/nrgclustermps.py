@@ -500,8 +500,47 @@ def _start_spread(solves):
     return out
 
 
+def _check_sector(sector, nsites):
+    """The sector= of charge_scan and cluster_poles as a pair of ints
+    (Nf, 2Sz), or None. sector is an int Nf (2Sz = Nf mod 2) or a pair
+    (Nf, 2Sz) of a head chain of nsites sites (cluster plus its Wilson
+    sites). Raises ValueError for anything else: a type that is not an
+    int or a pair of ints (bools refused), Nf outside 0..2 nsites, 2Sz of
+    the other parity than Nf, a negative 2Sz (the spin flip of -2Sz,
+    with no field on this route, and spin_states steps 2Sz up), and 2Sz
+    above min(Nf, 2 nsites - Nf)."""
+    if sector is None:
+        return None
+
+    def is_int(x):
+        return isinstance(x, (int, np.integer)) and not isinstance(
+            x, (bool, np.bool_))
+    if is_int(sector):
+        nf, s2 = int(sector), int(sector) % 2
+    elif (isinstance(sector, (tuple, list)) and len(sector) == 2
+          and all(is_int(x) for x in sector)):
+        nf, s2 = int(sector[0]), int(sector[1])
+    else:
+        raise ValueError("sector must be an integer Nf or a pair (Nf, 2Sz) "
+                         "of integers, got %r" % (sector,))
+    if not 0 <= nf <= 2*nsites:
+        raise ValueError("sector: Nf must be 0..%d on a head of %d sites, "
+                         "got %d" % (2*nsites, nsites, nf))
+    if (nf - s2) % 2:
+        raise ValueError("sector: Nf and 2Sz must have the same parity, got "
+                         "%d and %d" % (nf, s2))
+    if s2 < 0:
+        raise ValueError("sector: 2Sz must be >= 0, its spin flip -2Sz is "
+                         "the same state with no field, got 2Sz = %d" % s2)
+    if s2 > min(nf, 2*nsites - nf):
+        raise ValueError("sector: 2Sz is at most min(Nf, %d - Nf) = %d for "
+                         "Nf = %d on a head of %d sites, got 2Sz = %d"
+                         % (2*nsites, min(nf, 2*nsites - nf), nf, nsites, s2))
+    return (nf, s2)
+
+
 def charge_scan(fc, ne=None, span=1, scan_maxm=SCAN_MAXM, scan_nsweeps=None,
-                starts=None):
+                starts=None, sector=None):
     """The ground state of the head chain fc over the sectors
     Nf = n0 - span .. n0 + span, n0 = ne + nh (ne the electrons of the
     cluster, default one per orbital), 2Sz = Nf mod 2.
@@ -558,8 +597,35 @@ def charge_scan(fc, ne=None, span=1, scan_maxm=SCAN_MAXM, scan_nsweeps=None,
     starts=1 it is also the energy the lowest sector gained from the scan
     to fc.maxm, since the other sectors were not solved there.
 
+    sector fixes the head: an int Nf, or a pair (Nf, 2Sz), of the head
+    chain (the cluster and its Wilson sites; 2Sz defaults to Nf mod 2).
+    Then nothing decides the sector: no comparison of the sectors, no
+    scan past the edge and no recheck, and ne and span are refused. The
+    sectors scanned are the head's own and its two charge neighbours
+    (Nf - 1, (Nf - 1) mod 2) and (Nf + 1, (Nf + 1) mod 2), where they
+    exist, and (Nf, 2Sz - 2) when 2Sz is above Nf mod 2, which only the
+    warning below reads, each with every protection above (the scan,
+    the starts, the retries of a sector whose solves all stopped above its scan, the
+    lowest solve kept), so that scan_states and spin_states read them as
+    in a free scan. This is what keeps the twists of one average in one
+    sector when the sectors of a large head are closer than the noise of
+    a solve from start to start. The warning on a head sector whose solves
+    all stopped above its scan stays; the warnings on the edge and on the
+    order do not apply. Instead a RuntimeWarning says when a neighbour is
+    below the fixed sector by more than twice the error of the order
+    above (at least START_TOL relative to max(1, |E0|)); the head is
+    still solved in the sector asked for. With starts=1 a neighbour is
+    known at the scan bond dimension only, which can only put it higher,
+    so the truncation cannot make that warning fire there, but it can
+    keep it silent.
+    Refused with a ValueError before any solve: a sector that is not an
+    int or a pair of ints, Nf outside 0..2(no + nh), 2Sz of the other
+    parity, a negative 2Sz, 2Sz above min(Nf, 2(no + nh) - Nf), and a
+    sector given with ne or with a span other than 1.
+
     Returns (chain, E0, energies): the solved and promoted chain of the
-    lowest sector, its energy, and {(Nf, 2Sz): energy} of the scan, the
+    lowest sector (of sector= when given), its energy, and
+    {(Nf, 2Sz): energy} of the scan, the
     first solve of every sector, at the scan bond dimension. The chain
     records head_scan, a dict with: energies, scan_maxm, maxm and source
     (a copy of fc); starts; solves ({(Nf, 2Sz): [dict(maxm, energy) of
@@ -575,11 +641,17 @@ def charge_scan(fc, ne=None, span=1, scan_maxm=SCAN_MAXM, scan_nsweeps=None,
     sector}, empty with starts=1, which scan_states reads, so that a
     hand-over at T > 0 does not solve them again); span ((lowest,
     highest) Nf scanned) and extended (the sectors added beyond the first
-    span); and states (the cache of scan_states, None until it is
-    called)."""
+    span); fixed (the pair (Nf, 2Sz) of sector=, None when the scan
+    decided); and states (the cache of scan_states, None until it is
+    called). With sector= given, extended is 0, recheck [] and gap
+    None."""
     no = len(fc.impurity)
     nh = len(fc.wilson)
-    n0 = (no if ne is None else int(ne)) + nh
+    fixed = _check_sector(sector, no + nh)
+    if fixed is not None and (ne is not None or span != 1):
+        raise ValueError("charge_scan: sector= fixes the head, so ne and "
+                         "span are not read; give sector or ne/span, got "
+                         "ne=%r, span=%r" % (ne, span))
     m_scan = fc.maxm if scan_maxm is None else min(int(scan_maxm), fc.maxm)
     if starts is None:
         starts = SCAN_STARTS
@@ -588,8 +660,16 @@ def charge_scan(fc, ne=None, span=1, scan_maxm=SCAN_MAXM, scan_nsweeps=None,
         raise ValueError("charge_scan: starts must be an integer >= 1, got %r"
                          % (starts,))
     starts = int(starts)
-    keys = [(nf, nf % 2) for nf in range(n0 - span, n0 + span + 1)
-            if 0 <= nf <= 2*(no + nh)]
+    if fixed is None:
+        n0 = (no if ne is None else int(ne)) + nh
+        keys = [(nf, nf % 2) for nf in range(n0 - span, n0 + span + 1)
+                if 0 <= nf <= 2*(no + nh)]
+    else: # the head, its two charge neighbours and its next lower spin
+        keys = sorted([fixed] + [(nf, nf % 2) for nf in (fixed[0] - 1,
+                                                         fixed[0] + 1)
+                                 if 0 <= nf <= 2*(no + nh)]
+                      + ([(fixed[0], fixed[1] - 2)]
+                         if fixed[1] > fixed[0] % 2 else []))
     if not keys:
         raise ValueError("charge_scan: no sector of n0 = %d within %d is "
                          "possible on %d sites" % (n0, span, no + nh))
@@ -655,8 +735,9 @@ def charge_scan(fc, ne=None, span=1, scan_maxm=SCAN_MAXM, scan_nsweeps=None,
         scan is a solve at fc.maxm itself, and the gain is then the
         spread of two starts at equal bond dimension rather than a
         truncation gain; the check is the same, and more starts are what
-        an order within that spread needs."""
-        if starts < 2 or len(keys) < 2:
+        an order within that spread needs. A fixed sector has no order
+        to check."""
+        if fixed is not None or starts < 2 or len(keys) < 2:
             return
         en = {key: state(key)[1] for key in keys}
         two = sorted(keys, key=lambda key: en[key])[:2]
@@ -684,6 +765,8 @@ def charge_scan(fc, ne=None, span=1, scan_maxm=SCAN_MAXM, scan_nsweeps=None,
             recheck()
 
     def decide():
+        if fixed is not None: # sector= decides
+            return fixed
         if starts == 1: # the scan decides
             return lowest(energies)
         return lowest({key: state(key)[1] for key in keys})
@@ -694,7 +777,7 @@ def charge_scan(fc, ne=None, span=1, scan_maxm=SCAN_MAXM, scan_nsweeps=None,
     extended = 0
     # a lowest sector at the edge of the scan: the next charge beyond it
     # is scanned too, up to SCAN_EXTEND times
-    while extended < SCAN_EXTEND and len(keys) > 1:
+    while fixed is None and extended < SCAN_EXTEND and len(keys) > 1:
         if win[0] == lo and lo > 0:
             lo -= 1
             new = [(lo, lo % 2)]
@@ -716,16 +799,19 @@ def charge_scan(fc, ne=None, span=1, scan_maxm=SCAN_MAXM, scan_nsweeps=None,
     spread = {key: _start_spread(solves[key]) for key in keys}
     if missed:
         nfull = sum(1 for x in solves[win] if x["maxm"] == fc.maxm)
-        warnings.warn("charge_scan: the %d solves of the lowest sector Nf = "
-                      "%d at maxm = %d all stopped above the energy of its "
-                      "scan at maxm = %d, the lowest of them by %.3g, so a "
-                      "random start of this sector can stop in an excited "
-                      "state; the head returned is the state of the scan, "
-                      "at maxm = %d; raise starts (starts=%d)"
-                      % (nfull, nf, fc.maxm, m_scan,
+        what = ("lowest sector Nf = %d" % nf if fixed is None else
+                "sector (Nf, 2Sz) = (%d, %d) of sector=" % fixed)
+        warnings.warn("charge_scan: the %d solves of the %s at maxm = %d all "
+                      "stopped above the energy of its scan at maxm = %d, "
+                      "the lowest of them by %.3g, so a random start of this "
+                      "sector can stop in an excited state; the head "
+                      "returned is the state of the scan, at maxm = %d; "
+                      "raise starts (starts=%d)"
+                      % (nfull, what, fc.maxm, m_scan,
                          low[(win, fc.maxm)][1] - e0, m_scan, starts),
                       RuntimeWarning, stacklevel=2)
-    if nf in (lo, hi) and 0 < nf < 2*(no + nh) and len(energies) > 1:
+    if (fixed is None and nf in (lo, hi) and 0 < nf < 2*(no + nh)
+            and len(energies) > 1):
         warnings.warn("charge_scan: the lowest sector Nf = %d is at the edge "
                       "of the scan %d..%d, also after %d more sectors were "
                       "scanned beyond it, so a sector outside it may be "
@@ -738,6 +824,23 @@ def charge_scan(fc, ne=None, span=1, scan_maxm=SCAN_MAXM, scan_nsweeps=None,
         err_start = spread[worst]
         if err_start <= START_TOL*max(1.0, abs(e0)):
             err_start = 0.0 # the solves of every sector agree
+    if others and fixed is not None:
+        # nothing was decided, so the order is not in doubt; a neighbour
+        # below the head by more than twice that error says that the sector
+        # asked for is not the lowest, and solver noise never does
+        err = max(err_start, START_TOL*max(1.0, abs(e0)))
+        below = min(others, key=lambda key: final[key])
+        if e0 - final[below] > 2.0*err:
+            warnings.warn("charge_scan: the sector (Nf, 2Sz) = (%d, %d) of "
+                          "sector= is not the lowest of the sectors scanned: "
+                          "(%d, %d) is %.3g below it, more than twice the "
+                          "error of the order, the spread of the solves of "
+                          "one sector over their random starts, at least "
+                          "START_TOL (%.3g); the head is solved in "
+                          "(%d, %d), as asked"
+                          % (fixed + below + (e0 - final[below], err)
+                             + fixed), RuntimeWarning, stacklevel=2)
+    elif others:
         if starts == 1:
             # the other sectors are known at the scan bond dimension only
             gap = min(energies[key] for key in others) - energies[win]
@@ -771,7 +874,8 @@ def charge_scan(fc, ne=None, span=1, scan_maxm=SCAN_MAXM, scan_nsweeps=None,
                        lowest=dict(final), spread=dict(spread),
                        solved=solved, span=(lo, hi), extended=extended,
                        gains=(gains() if starts > 1 else None),
-                       gap=checked["gap"], recheck=list(rechecked))
+                       gap=checked["gap"], recheck=list(rechecked),
+                       fixed=fixed)
     return c, e0, energies
 
 
@@ -2632,7 +2736,7 @@ def _integer(x, name):
 
 
 def _check_public(v, Gamma, tips, nh, k0, n, T, itensor_version, D, Lambda,
-                  basis, su2="auto"):
+                  basis, su2="auto", sector=None, ne=None):
     """The refusals of cluster_poles and cluster_didv, before any chain is
     built or solved."""
     _check_su2(su2, basis if basis in BASES else None)
@@ -2663,6 +2767,9 @@ def _check_public(v, Gamma, tips, nh, k0, n, T, itensor_version, D, Lambda,
     if basis not in BASES:
         raise ValueError("basis must be one of %s, got %r" % (BASES, basis))
     no = len(np.ravel(v))
+    if _check_sector(sector, no + nh) is not None and ne is not None:
+        raise ValueError("sector= fixes the head, so ne is not read; give "
+                         "sector or ne, got ne=%r" % (ne,))
     if not isinstance(tips, dict) or not tips:
         raise ValueError("tips must be a non-empty {name: orbital}, got %r"
                          % (tips,))
@@ -2678,7 +2785,7 @@ def cluster_poles(hcluster, v, Gamma, tips, nh=14, k0=2, n=40, Lambda=2.0,
                   D=0.5, z=0.0, mesh="zp", mu=0.0, ne=None, maxm=128,
                   keep=1200, T=0.0, itensor_version=None, device=None,
                   info=False, order=None, nsweeps=20, scan_maxm=SCAN_MAXM,
-                  su2="auto", starts=None, **kwargs):
+                  su2="auto", starts=None, sector=None, **kwargs):
     """Poles of the spectra of a^dag_{u up} of the tip orbitals (tips:
     {name: orbital}) of a cluster coupled through its orbital
     d = sum_i v_i a_i to a flat band of half width D, with an MPS head in
@@ -2698,8 +2805,12 @@ def cluster_poles(hcluster, v, Gamma, tips, nh=14, k0=2, n=40, Lambda=2.0,
     at T > 0 the states at maxm are the ones that join the hand-over
     basis, so the second start costs nothing there; starts=1 solves only
     the lowest sector of the scan at maxm, two solves fewer at T = 0, and
-    trusts one start per sector). The hand-over is at the Wilson site k0
-    and the NRG tail runs on
+    trusts one start per sector). sector (default None) fixes the sector
+    of the head instead, an int Nf or a pair (Nf, 2Sz) of the head chain,
+    2Sz = Nf mod 2 by default (charge_scan): the head is solved there,
+    and only its charge neighbours are scanned besides it, which join the
+    basis at T > 0; a warning says when a neighbour is clearly lower.
+    The hand-over is at the Wilson site k0 and the NRG tail runs on
     the sites k0 + 1 to n - 1 with keep states per shell, at T
     (head_tail_poles, with Lambda as the window of the fade). The tail
     of a twist starts from the head of the same twist: the head takes
@@ -2720,24 +2831,27 @@ def cluster_poles(hcluster, v, Gamma, tips, nh=14, k0=2, n=40, Lambda=2.0,
     Refused with a ValueError before any solve: a backend without sectors
     on this route (v2, julia_live), nh < 2, k0 outside 0..nh-2, n <= nh,
     Gamma <= 0, T < 0, D <= 0, Lambda <= 1, an unknown basis, an su2 that
-    is not "auto", True or False, su2=True with basis="plain", and a tip
-    that is not an orbital of the cluster.
+    is not "auto", True or False, su2=True with basis="plain", a tip
+    that is not an orbital of the cluster, and a sector that is not an
+    int or a pair of ints, or not a sector of the head chain (Nf outside
+    0..2(no + nh), 2Sz of the other parity or negative, 2Sz above
+    min(Nf, 2(no + nh) - Nf)), or a sector given with ne.
 
     Returns the ClusterHeadTailSpectrum of head_tail_poles with, besides
     its own fields, Gamma, D, Lambda, z, mesh, n, nh, mu, tD, wilson
     (the chain (eps, t) of n sites) and head_scan (the record of
     charge_scan without the chains it holds: energies, solves with the
     sweep record of every solve, lowest, spread, gains, gap, recheck,
-    span, extended, starts, scan_maxm and maxm). With info=True it returns
-    (result, info), info the dict of the certificates of head_tail_poles
-    (basis_change, handover_change, ecut_next, ecut_next_min,
+    span, extended, fixed, starts, scan_maxm and maxm). With info=True it
+    returns (result, info), info the dict of the certificates of
+    head_tail_poles (basis_change, handover_change, ecut_next, ecut_next_min,
     tail_weight, task_missing, task_krylov, converged, cost and bounds;
     section 7 of docs/new_methods/impurity_cluster_nrg/mps_gpu_plan.md),
     with cost["scan"] the wall seconds of charge_scan, which cost["total"]
     includes here."""
     from . import wilsonchain
     _check_public(v, Gamma, tips, nh, k0, n, T, itensor_version, D, Lambda,
-                  kwargs.get("basis", DEFAULT_BASIS), su2)
+                  kwargs.get("basis", DEFAULT_BASIS), su2, sector, ne)
     nh, k0, n = int(nh), int(k0), int(n)
     eps, t = wilsonchain.wilson_chain(n, Lambda=Lambda, band=(-D, D), z=z,
                                       mesh=mesh)
@@ -2747,7 +2861,8 @@ def cluster_poles(hcluster, v, Gamma, tips, nh=14, k0=2, n=40, Lambda=2.0,
                             maxm=maxm, nsweeps=nsweeps)
     import time
     t0 = time.perf_counter()
-    c, _, _ = charge_scan(fc, ne=ne, scan_maxm=scan_maxm, starts=starts)
+    c, _, _ = charge_scan(fc, ne=ne, scan_maxm=scan_maxm, starts=starts,
+                          sector=sector)
     t_scan = time.perf_counter() - t0
     if info: # head_tail_poles takes info= only when it is asked for
         kwargs["info"] = True
@@ -2800,8 +2915,9 @@ def twist_scatter(values, peaks):
 def _warn_twist_scatter(scatter, sectors, tol=TWIST_SCATTER_TOL):
     """Warn once when a scatter of twist_scatter is above tol, naming the
     keywords that can lower it: Lambda or nz when the lowest sector of
-    the head changes between twists, keep or maxm when it does not
-    (mps_gpu_plan.md section 7). Returns True when it warned."""
+    the head changes between twists, and sector= to solve every twist in
+    one sector, keep or maxm when it does not (mps_gpu_plan.md section
+    7). Returns True when it warned."""
     bad = {k: s for k, s in scatter.items() if s is not None and s > tol}
     if not bad:
         return False
@@ -2810,7 +2926,8 @@ def _warn_twist_scatter(scatter, sectors, tol=TWIST_SCATTER_TOL):
     if len(set(sectors)) > 1:
         why = ("the lowest sector of the head changes between twists (%s), "
                "so the scatter is a property of the discretized model, "
-               "which keep and maxm cannot cure: raise nz or change Lambda"
+               "which keep and maxm cannot cure: raise nz or change "
+               "Lambda, or give sector= to solve every twist in one sector"
                % ", ".join("(%d, %d)" % s for s in sectors))
     else:
         why = ("the lowest sector of the head is (%d, %d) at every twist, "
@@ -2845,7 +2962,12 @@ def cluster_didv(es, hcluster, v, Gamma, tips, T, nz=4, b=0.6, omega0=None,
     from the head of the previous twist is not done: each twist is a new
     chain and a new session, the head is a promoted sector state of its
     own clone, and the lowest sector may change from twist to twist, which
-    is what the certificate below reads.
+    is what the certificate below reads. On a large head the lowest
+    sectors can be closer than the noise of a solve from start to start,
+    and then two twists land in different sectors by chance. sector=
+    (an int Nf or a pair (Nf, 2Sz), passed to cluster_poles) solves every
+    twist in that one sector, with the charge scan reduced to its two
+    neighbours.
 
     The twists are checked: twist_scatter is, per tip, the standard
     deviation of the zero-bias value over the twists divided by the peak
@@ -2853,8 +2975,8 @@ def cluster_didv(es, hcluster, v, Gamma, tips, T, nz=4, b=0.6, omega0=None,
     (section 7 of docs/new_methods/impurity_cluster_nrg/mps_gpu_plan.md).
     Above TWIST_SCATTER_TOL it warns once, and says whether the lowest
     sector of the head changes between twists (then Lambda or nz is the
-    keyword) or not (then keep or maxm). At T = 0 the zero-bias value of
-    a twist is its curve read at the common floor of curve, where single
+    keyword, or sector=) or not (then keep or maxm). At T = 0 the
+    zero-bias value of a twist is its curve read at the common floor of curve, where single
     twists differ by their last shells, so the scatter holds that too and
     the bound, which is not calibrated, can fire without a truncation
     problem.
@@ -2862,7 +2984,8 @@ def cluster_didv(es, hcluster, v, Gamma, tips, T, nz=4, b=0.6, omega0=None,
     Returns (es, {name + "_up": dI/dV}), the keys of impurity_didv. With
     info=True it returns (es, curves, info) with info["twists"] (the
     info of cluster_poles of each twist), "twist_scatter", "sectors" (the
-    lowest sector (Nf, 2Sz) of the head of each twist), "converged" (every
+    sector (Nf, 2Sz) of the head of each twist, the lowest one or that of
+    sector=), "converged" (every
     twist converged and no scatter above its bound; one twist has no
     scatter and does not fail it), "results" (the result of each twist),
     "z" and "A_z" ({name + "_up": curve per twist})."""
@@ -2881,7 +3004,8 @@ def cluster_didv(es, hcluster, v, Gamma, tips, T, nz=4, b=0.6, omega0=None,
     a.update(kwargs)
     _check_public(v, Gamma, tips, a["nh"], a["k0"], a["n"], T,
                   a["itensor_version"], a["D"], a["Lambda"],
-                  a.get("basis", DEFAULT_BASIS), a["su2"])
+                  a.get("basis", DEFAULT_BASIS), a["su2"], a["sector"],
+                  a["ne"])
     res, infos = [], []
     for z in zs:
         out = cluster_poles(hcluster, v, Gamma, tips, z=z, T=T, info=info,

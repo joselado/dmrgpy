@@ -1697,6 +1697,10 @@ real.
 - `starts` (second route): the number of DMRG solves of each charge
   sector, each from a new random start (2 by default). The lowest one is
   kept. Raise it when a warning says that the solves of a sector differ.
+- `sector` (second route): fixes the sector of the DMRG state, an
+  integer $N_f$ or a pair $(N_f, 2S_z)$ with $2S_z \ge 0$, counted over
+  the cluster and its `nh` Wilson sites. By default each twist takes its own lowest sector.
+  Give it when two twists land in different sectors.
 - `k0`, `nh` (second route): the Wilson site where the NRG takes over
   (2 by default) and the Wilson sites in the DMRG state (14). A later
   `k0` needs a larger `maxm`.

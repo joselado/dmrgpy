@@ -602,6 +602,20 @@ The knobs of the head replace window, dn and keep0 of the exact shell.
   maxm that gain is the spread of two starts at equal maxm instead of a
   truncation gain, and the same check asks for one more start. Two solves at equal maxm
   that differ by more than half the gap warn naming `starts`.
+- `sector`: fixes the sector of the head, an int Nf or a pair (Nf, 2Sz)
+  of the head chain (2Sz is Nf mod 2 by default, never negative, and
+  `ne` is refused with it). On a large head the
+  lowest sectors can be closer than the noise of a solve from start to
+  start, so two solves of one twist can land in two sectors, and the
+  twists of one average mix sectors. With `sector` nothing is decided:
+  no comparison, no scan past the edge and no recheck. The head and its
+  two charge neighbours are still solved with their starts and retries,
+  since the neighbours join the basis at T > 0; a 2Sz above Nf mod 2
+  also scans (Nf, 2Sz - 2). A warning says when one of them is below
+  the head by more than twice the spread of the
+  starts; the head is then still solved in the sector asked for.
+  `cluster_didv(sector=...)` solves every twist in that sector, and
+  `head_scan["fixed"]` records it.
 - `nz`, `b`: as in `impurity_didv`, with 4 and 0.6 by default, since
   each twist is a DMRG solve. nz b above 1 keeps the comb small
   (the section "Convergence of a dI/dV curve").
@@ -630,7 +644,8 @@ the standard deviation of the zero-bias value over its mean, together
 with the lowest sector of the head of each twist. A scatter with one
 sector says keep or maxm; a scatter with a change of sector is a
 property of the discretized model, and then Lambda or nz is the
-keyword. It warns above 0.05. None of these bounds is calibrated yet.
+keyword, or `sector` to solve every twist in one sector. It warns
+above 0.05. None of these bounds is calibrated yet.
 
 How do we put TASK on a GPU while the rest stays on one core? On a
 cluster of many orbitals TASK is about half of a twist, and it is the
