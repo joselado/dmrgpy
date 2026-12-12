@@ -652,3 +652,50 @@ not calibrated. A head with S >= 1 gets a basis closed under the flip
 but not under SU(2) (the author's decision). The host memory (13.6 GB
 at keep 10000) and the block Hamiltonians on the host limit the device
 route; the DMRG head is not on the card.
+
+## 15. Checkpoint, 2026-12-12 morning: toward 20 orbitals
+
+The aim of the night was a head route that works for a Hubbard-like chain
+of up to 20 orbitals. What changed in the code, each with its test and a
+ledger entry:
+
+- The cluster can be given as a `Spinful_Fermionic_Chain_Native` of its
+  orbitals with the Hamiltonian set, or as its MultiOperator
+  (`cluster_from_operator`).
+- At T > 0 the basis joins the lowest state of the head's charge at
+  2Sz + 2 (`spin_states`): without it a dimer with J = 0.01 was 0.10 to
+  0.15 of the peak off the exact route, 0.03 to 0.04 with it.
+- The charge scan goes on past its edge (`SCAN_EXTEND` = 3), and the scan
+  states that join at T > 0 are the head's Nf - 1 and Nf + 1.
+- The head orders the cluster by `graph_order`: the index order or its
+  reverse, whichever puts the neighbours of the bath orbital nearer to it.
+  Over three starts per order at maxm 128, a doped 10-orbital chain with
+  the bath on its end orbital has a truncation error 20 times smaller,
+  and a 20-orbital one is 5.7e-3 lower in energy. A fold around a middle
+  bath orbital was 5e-2 higher and is not used. One sector solve of a
+  20-orbital head varies by 5e-3 from start to start at maxm 128, so a
+  comparison of two settings needs several starts.
+- `didv_from_twists` averages twists solved as separate jobs.
+
+What the gates against the exact cluster NRG gave, with the bath on the
+tip orbital, T of order 1e-3 of the cluster scale and 8 twists (errors in
+units of the peak, against the spread of the exact route over keep):
+
+| cluster | maxm | error | exact spread | minutes per twist |
+|---|---|---|---|---|
+| 6 orbitals, Ne 6 (triplet) | 128 | 0.060 and 0.043 | 0.065 and 0.085 | 25 to 30 |
+| 8 orbitals, Ne 8 | 256 | 0.066 (end) | 0.088 | 85 |
+| 10 orbitals, Ne 9 | 256 | 0.058 and 0.026 | 0.041 and 0.049 | 90 to 150 |
+
+At 10 orbitals and maxm 256 every certificate of every twist passed. At
+20 orbitals (one hole) one twist is not converged at maxm 256: on an
+interior bath orbital `basis_change` fell from 0.365 at maxm 128 to
+0.134 at maxm 256, at 4.2 hours and 12 GB on one core, and the heads mix
+spin multiplets, as weakly coupled end spins make them nearly
+degenerate. BLAS threads do not shorten a sector solve (1, 4 and 8
+threads gave 510, 626 and 642 s at maxm 256), so the cost is one core per
+twist, and a run of every orbital at 8 twists is hundreds of core hours.
+Measurements at maxm 512 are running. The open questions are whether
+maxm 512 converges the 20-orbital heads, and whether the Krylov cut of
+the cluster (a design is in the session notes, not in this folder) can
+replace part of the head where the end spins are spectators.
