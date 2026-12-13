@@ -2001,8 +2001,9 @@ def _check_grid(c, tail):
 
 
 def _curves(by_op, es, T, b):
-    return {k: nrgspectral.curve(es, o, w, T=T, b=b)
-            for k, (o, w) in by_op.items()}
+    """nrgspectral.curve of every tip at T and b; the tips that broaden
+    with one omega0 (all at T > 0) share one kernel (nrgspectral.curves)."""
+    return nrgspectral.curves(es, by_op, T=T, b=b)
 
 
 def _change(A, B, peak, sel=None):
@@ -2260,7 +2261,7 @@ class _TaskStop(object):
         change, ratio = self.measure(p)
         self.below = self.below + 1 if change <= self.tol else 0
         held = ("change" if self.below < 2 else
-                ("residual" if ratio > TASK_RESIDUAL else None))
+                ("residual" if not ratio <= TASK_RESIDUAL else None))
         self.checks.append(dict(blocks=int(p.get("blocks", -1)),
                                 change=float(change), residual=ratio,
                                 held=held))
@@ -2312,7 +2313,7 @@ def _task_run(inputs, hmax, nkry, tol, w_join, window, join, T, b):
     if exhausted:
         held = None
     elif stopped:
-        held = "residual" if last["residual"] > TASK_RESIDUAL else None
+        held = "residual" if not last["residual"] <= TASK_RESIDUAL else None
     else:
         held = last["held"]
     return p, dict(blocks=blocks, stopped=stopped, exhausted=bool(exhausted),

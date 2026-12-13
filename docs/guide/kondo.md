@@ -1565,10 +1565,19 @@ narrower than all eight states.
   number of electrons is one member of a doublet, and a truncated head
   with an even number is not exactly flip symmetric either. `False` uses
   the bond basis of the state alone, a few percent off when the metal
-  does not screen the moment.
+  does not screen the moment. It is taken also in a magnetic field,
+  where it keeps both members of a multiplet the field splits less than
+  the tail resolves.
+- `su2`: a head of spin $S \geq 1$ is one member of a multiplet, and a
+  truncated head splits that multiplet like an anisotropy. `"auto"` (the
+  default) also hands over the bond basis of the other members on its
+  side of $S^z$, so the multiplet stays degenerate; `False` leaves them
+  out.
 - `nkry`: the Krylov blocks of TASK on the head, which gives the
   spectrum above that energy. The default 90 gives it to about 1% on
   three spins; 30 is about three times faster and about 11% off there.
+  A warning names `nkry` when the curve TASK gives has not stopped
+  changing at `nkry` blocks.
 - `join`: how the tail and TASK meet. `"fade"` (the default) mixes the
   two over a factor $\Lambda$ on each side of the energy of the hand-over;
   `"cut"` switches at that energy, which leaves an error of a few percent

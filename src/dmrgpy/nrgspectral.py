@@ -697,6 +697,36 @@ class _Collector(object):
             acc[:len(b)] += b
             setattr(self, side, acc)
 
+    def index(self, w):
+        """The bin of every pole energy w of a binned collector, for
+        add_indexed: 0 the bin at w = 0, 1 + 2i the positive bin i and
+        2 + 2i the negative bin i, those of add. It depends on the mesh
+        only, so the operators of one shell, whose poles of a block pair
+        sit at the same energies, share it."""
+        a = np.abs(w)
+        z = a < self.w_min
+        i = ((np.log10(np.where(z, self.w_min, a)) - self.lw0)
+             *self.nper).astype(int)
+        np.clip(i, 0, None if self.nb is None else self.nb - 1, out=i)
+        return np.where(z, 0, 1 + 2*i + (w < 0))
+
+    def add_indexed(self, idx, W):
+        """add of the poles of weights W at the bins idx (index), with one
+        bincount: the same bins to the order of the sums."""
+        b = np.bincount(idx, weights=W, minlength=1 if self.nb is None
+                        else 1 + 2*self.nb)
+        self.zero += float(b[0])
+        if self.nb is not None:
+            self.pos += b[1::2]
+            self.neg += b[2::2]
+            return
+        for side, part in (("pos", b[1::2]), ("neg", b[2::2])):
+            acc = getattr(self, side)
+            if len(part) > len(acc):
+                acc = np.concatenate([acc, np.zeros(len(part) - len(acc))])
+            acc[:len(part)] += part
+            setattr(self, side, acc)
+
     def absorb(self, other, scale):
         """Add scale times the bins of other (a growing collector on the
         same mesh); bins past the top go to the top one, as add clips."""
@@ -930,6 +960,7 @@ class _Lean(object):
                         blk = A[o:o+k] @ UD[o:o+k].T
                         Z[l] = Z[l] + blk if l in Z else blk
         kk, lean = {}, {}
+        idx = {} # (lo, li) -> the bins of its discarded pairs (host)
         for name, blocks in sh.ops.items():
             kk[name], lean[name] = {}, {}
             for (lo, li), M in blocks.items():
@@ -953,13 +984,17 @@ class _Lean(object):
                                 dev, self.mesh[0], self.mesh[1], None)
                         col.add(w, W)
                     else:
+                        # the bins of w depend on (lo, li) only, so the
+                        # operators share them, one bincount each
                         W = D*(D*x[li][None, :] + x[lo][:, None]*D)
-                        w = e[lo][ko:, None] - e[li][None, ki:]
                         col = self.bins.get((n, name))
                         if col is None:
                             col = self.bins[(n, name)] = _Collector(
                                 self.mesh[0], self.mesh[1], None)
-                        col.add(w.ravel(), W.ravel())
+                        if (lo, li) not in idx or len(idx[(lo, li)]) != W.size:
+                            w = e[lo][ko:, None] - e[li][None, ki:]
+                            idx[(lo, li)] = col.index(w.ravel())
+                        col.add_indexed(idx[(lo, li)], W.ravel())
                 lean[name][(lo, li)] = (np.array(M[:ko, ki:]),
                                         np.array(M[ko:, :ki]), DD)
         store = dict(UK=UK, Z=Z, ops=lean)
@@ -1076,42 +1111,70 @@ def _lean_poles(shells, start, lean, T, deg_tol, bins_per_decade, w_min,
                                   bins_per_decade, w_min, w_max, dev)
     N = len(shells) - 1
     RK, RD, RN, logC = _lean_density(shells, T, deg_tol)
-    by_op = {}
-    allc = _Collector(bins_per_decade, w_min, w_max)
-    for name in start.ops:
-        col = _Collector(bins_per_decade, w_min, w_max)
-        for n, sh in enumerate(shells):
-            if n == N:
+    binned = bins_per_decade is not None
+    # shell by shell, operator by operator: the energies of a block pair
+    # and their bins are the same for every operator, so binned they are
+    # computed once per shell (idx); the poles of each operator are added
+    # in the order of the full route
+    by_op = {name: _Collector(bins_per_decade, w_min, w_max)
+             for name in start.ops}
+    for n, sh in enumerate(shells):
+        idx = {}
+        if n == N:
+            for name, col in by_op.items():
                 for (lo, li), M in sh.ops[name].items():
                     W = M*(M @ RN[li] + RN[lo] @ M)
-                    w = sh.e[lo][:, None] - sh.e[li][None, :]
-                    col.add(w.ravel(), W.ravel())
-                    allc.add(w.ravel(), W.ravel())
-                continue
-            st = _stored(sh)
+                    if not binned:
+                        w = sh.e[lo][:, None] - sh.e[li][None, :]
+                        col.add(w.ravel(), W.ravel())
+                        continue
+                    if (lo, li) not in idx or len(idx[(lo, li)]) != W.size:
+                        w = sh.e[lo][:, None] - sh.e[li][None, :]
+                        idx[(lo, li)] = col.index(w.ravel())
+                    col.add_indexed(idx[(lo, li)], W.ravel())
+            continue
+        st = _stored(sh)
+        for name, col in by_op.items():
             for (lo, li), (KD, DK, DD) in st["ops"][name].items():
                 ko, ki = sh.nk[lo], sh.nk[li]
                 elo, eli = sh.e[lo], sh.e[li]
                 rlo, rli = RD[n][lo], RD[n][li]
                 W1 = KD*(KD*rli[None, :] + RK[n][lo] @ KD)
-                w1 = elo[:ko, None] - eli[None, ki:]
                 W2 = DK*(DK @ RK[n][li] + rlo[:, None]*DK)
-                w2 = elo[ko:, None] - eli[None, :ki]
                 if DD is not None: # the rows of the full block, in order
                     W2 = np.hstack([W2, DD*(DD*rli[None, :]
                                             + rlo[:, None]*DD)])
-                    w2 = elo[ko:, None] - eli[None, :]
                 W = np.concatenate([W1.ravel(), W2.ravel()])
+                key = (lo, li, DD is not None)
+                if binned and key in idx and len(idx[key]) == W.size:
+                    col.add_indexed(idx[key], W)
+                    continue
+                w1 = elo[:ko, None] - eli[None, ki:]
+                if DD is not None:
+                    w2 = elo[ko:, None] - eli[None, :]
+                else:
+                    w2 = elo[ko:, None] - eli[None, :ki]
                 w = np.concatenate([w1.ravel(), w2.ravel()])
-                col.add(w, W)
-                allc.add(w, W)
-            del st
+                if binned:
+                    idx[key] = col.index(w)
+                    col.add_indexed(idx[key], W)
+                else:
+                    col.add(w, W)
+        del st
+        for name, col in by_op.items():
             dd = lean.bins.get((n, name))
             if dd is not None:
-                c = np.exp(logC[n] - sh.emin/T)
-                col.absorb(dd, c)
-                allc.absorb(dd, c)
-        by_op[name] = col
+                col.absorb(dd, np.exp(logC[n] - sh.emin/T))
+    # every operator's poles once more for the sum: the sum of the bins,
+    # or the raw poles of the operators one after the other, the order of
+    # the full route
+    allc = _Collector(bins_per_decade, w_min, w_max)
+    for col in by_op.values():
+        if binned:
+            allc.absorb(col, 1.0)
+        else:
+            allc.w += col.w
+            allc.W += col.W
     if N == 0:
         R0 = RN
     else:
@@ -1423,7 +1486,8 @@ TINY = 1e-150 # w = 0 is the mean of the limits from both sides (TINY^2 > 0)
 def broaden(es, omega, weight, b=0.6, omega0=None):
     """ysrtk.zaverage.broaden_poles at gap 0, except at es == 0, where
     broaden_poles gives 0 and this gives the mean of the limits from
-    w > 0 and w < 0."""
+    w > 0 and w < 0. weight may be a matrix, one column of weights per
+    curve (curves)."""
     from .ysrtk.zaverage import broaden_poles
     es = np.asarray(es, dtype=float)
     A = broaden_poles(es, omega, weight, b=b, omega0=omega0)[0]
@@ -1453,7 +1517,9 @@ def thermal_didv(es, omega, weight, T, b=0.6, omega0=None):
     left out (its correction is of order (T/V)^2). A_b is computed once,
     on one grid of THERMAL_POINTS points per T shared by every bias
     (offset by half a step, so w = 0 is never a point), and the
-    convolution of each bias is a sum over that grid."""
+    convolution of each bias is a sum over that grid. weight may be a
+    matrix, one column of weights per curve on the same poles (curves);
+    the result then has one column per curve."""
     es = np.asarray(es, dtype=float)
     if T <= 0.0:
         raise ValueError("thermal_didv needs T > 0")
@@ -1467,14 +1533,25 @@ def thermal_didv(es, omega, weight, T, b=0.6, omega0=None):
     lo = np.floor((np.min(es[near]) - THERMAL_WINDOW*T)/dx)
     hi = np.ceil((np.max(es[near]) + THERMAL_WINDOW*T)/dx)
     g = (np.arange(lo, hi + 1) + 0.5)*dx
-    A = np.concatenate([broaden(g[j:j + THERMAL_CHUNK], omega, weight, b=b,
+    chunk = THERMAL_CHUNK
+    if np.ndim(weight) == 2 and len(omega):
+        # the kernel of a call has chunk x len(omega) entries: no more than
+        # that of the curve with the most poles, alone
+        most = int(np.max(np.count_nonzero(np.asarray(weight), axis=0),
+                          initial=1))
+        chunk = max(1, (THERMAL_CHUNK*max(most, 1))//len(omega))
+    A = np.concatenate([broaden(g[j:j + chunk], omega, weight, b=b,
                                 omega0=omega0)
-                        for j in range(0, len(g), THERMAL_CHUNK)])
+                        for j in range(0, len(g), chunk)])
+    At = A.T.copy() if A.ndim == 2 else None # a contiguous row per curve
     for i in near:
         x = g - es[i]
         m = np.abs(x) < THERMAL_WINDOW*T
         k = 1.0/(4.0*T*np.cosh(x[m]/(2.0*T))**2)
-        out[i] = np.sum(A[m]*k)*dx
+        if At is None:
+            out[i] = np.sum(A[m]*k)*dx
+        else:
+            out[i] = np.sum(At[:, m]*k, axis=1)*dx
     return out
 
 
@@ -1529,7 +1606,8 @@ def curve(es, omega, weight, T=0.0, omega_N=None, b=0.6, omega0=None,
     spectrum no longer changes. A twist average has to pass one floor
     for all its meshes, or each mesh is read at the same place of its own
     comb. At T > 0: thermal_didv with omega0 (default T/4) when
-    tip_fermi, else broaden with omega0 (default T)."""
+    tip_fermi, else broaden with omega0 (default T). weight may be a
+    matrix, one column of weights per curve (curves)."""
     es = np.asarray(es, dtype=float)
     if T > 0.0 and tip_fermi:
         return thermal_didv(es, omega, weight, T, b=b, omega0=omega0)
@@ -1546,6 +1624,70 @@ def curve(es, omega, weight, T=0.0, omega_N=None, b=0.6, omega0=None,
         side = broaden(np.array([lo, -lo]), omega, weight, b=b, omega0=omega0)
         A[z] = 0.5*(side[0] + side[1])
     return A
+
+
+def _curve_omega0(omega, T, omega_N, omega0, tip_fermi):
+    """The omega0 that curve(omega=omega) broadens with: the one given,
+    else T/4 (thermal_didv), T, omega_N, and with none of them that of
+    ysrtk.zaverage.broaden_poles at gap 0, the smallest |w| of the poles
+    of this curve (1e-12 without any)."""
+    if omega0 is not None:
+        return omega0
+    if T > 0.0:
+        return T/4.0 if tip_fermi else T
+    if omega_N is not None:
+        return omega_N
+    xi = np.sqrt(np.maximum(omega**2 - 0.0*0.0, 0.0))
+    pos = xi[xi > 0.0]
+    return np.min(pos) if len(pos) else 1e-12
+
+
+def curves(es, poles, T=0.0, omega_N=None, b=0.6, omega0=None,
+           tip_fermi=True, floor=None):
+    """curve of several sets of poles on one grid es with the same
+    arguments: poles is {name: (omega, weight)}, and the result
+    {name: A}, A = curve(es, omega, weight, ...) to the rounding of the
+    sums. The sets that broaden with the same omega0 (all of them at
+    T > 0 or with omega_N; at T = 0 with neither each has its own, see
+    curve) share one kernel, on the union of their poles with a column
+    of weights per set, which is the gain when the sets share their
+    poles (the tips of one NRG tail sit on the same bins); a set alone
+    in its omega0, or with an energy or a weight that is not finite (so
+    that a NaN stays on its own curve), is curve itself."""
+    es = np.asarray(es, dtype=float)
+    data, groups = {}, {}
+    for name, (om, wt) in poles.items():
+        om = np.asarray(om, dtype=float).ravel()
+        wt = np.asarray(wt, dtype=float).ravel()
+        if om.shape != wt.shape:
+            raise ValueError("curves: the poles of %r have %d energies and "
+                             "%d weights" % (name, len(om), len(wt)))
+        data[name] = (om, wt)
+        if np.all(np.isfinite(om)) and np.all(np.isfinite(wt)):
+            key = float(_curve_omega0(om, T, omega_N, omega0, tip_fermi))
+        else:
+            key = ("alone", name)
+        groups.setdefault(key, []).append(name)
+    kw = dict(T=T, omega_N=omega_N, b=b, tip_fermi=tip_fermi, floor=floor)
+    out = {}
+    for w0, names in groups.items():
+        if len(names) == 1:
+            om, wt = data[names[0]]
+            out[names[0]] = curve(es, om, wt, omega0=omega0, **kw)
+            continue
+        om_u, inv = np.unique(np.concatenate([data[k][0] for k in names]),
+                              return_inverse=True)
+        inv = inv.ravel()
+        W = np.zeros((len(om_u), len(names)))
+        off = 0
+        for j, k in enumerate(names):
+            wt = data[k][1]
+            np.add.at(W, (inv[off:off + len(wt)], j), wt)
+            off += len(wt)
+        A = curve(es, om_u, W, omega0=w0, **kw)
+        for j, k in enumerate(names):
+            out[k] = np.array(A[:, j])
+    return {name: out[name] for name in poles}
 
 
 # ---------------------------------------------------------------------------

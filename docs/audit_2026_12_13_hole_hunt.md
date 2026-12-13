@@ -2374,6 +2374,700 @@ for version in (3, "python"):
 python sector {'Nf': 16, 'Sz': 0} chi 92 92 resolvent diff 3.30e-12 of peak warnings [] time 0.7 s vs 0.7 s
 ```
 
+## The third hunt, over the NRG tail and the spin route
+
+Three more read-only Opus lenses then read code the night had not touched:
+`tail` (the physics of the NRG tail in `nrgspectral.py`), `tailcost` (its
+cost at production keep) and `spinroute` (the Kondo NRG with an MPS head
+of `nrgmps.py` beyond the flip closure). Their repros ran on `a47ffffe`.
+
+### T1. On the exact route a cluster with a Zeeman field was averaged over the spin flip, which gave the zero-field curve to 1e-14 of the peak
+
+`bug` &middot; severity **MEDIUM** &middot; CONFIRMED &middot; lens `tail`
+
+**Status**: FIXED (`d6708eb7`): `fermion_impurity_shell` compares the
+spectra of 2Sz and -2Sz and switches the average off, with a warning,
+above `FLIP_SPECTRUM_TOL` = 1e-8 of the spread of the energies. Pinned by
+`tests/test_audit_2026_12_13_tail.py`.
+
+```python
+"""cand1 (tail): a Zeeman field on a fermion cluster is erased silently by
+fermion_impurity_shell(flip=True), the default.
+
+With H(B) = H(0) + B Sz_tot the eigenvectors do not depend on B (Sz_tot is
+conserved) and the energies of (Ne, 2Sz) are E0 + B Sz. The default flip
+sets (Ne, 2Sz) and (Ne, -2Sz) to their mean, which is E0: the start shell
+of B is that of B = 0 to roundoff, info["B"] is 0.0, so the iteration
+averages too, and impurity_didv returns the B = 0 curve with no warning.
+The MPS cluster route refuses such a cluster since 2026-12-13
+(nrgclustermps._check_cluster, finding 2 of that record).
+
+PREDICTION: flip default, B = 0.05 against B = 0: max diff below 1e-10 of
+the peak. flip=False, B = 0.05 against B = 0: above 5e-2 of the peak. No
+RuntimeWarning on the default call.
+One core, below 1 GB, about 1 to 3 minutes."""
+import os
+for _k in ("OMP_NUM_THREADS", "MKL_NUM_THREADS", "OPENBLAS_NUM_THREADS"):
+    os.environ[_k] = "1"
+import sys
+sys.path.insert(0, "<11de86a7>3/src")
+import warnings
+import numpy as np # before dmrgpy
+from dmrgpy import nrgspectral
+
+TRIMER = dict(e=[0.05, -0.1, 0.02], hop={(0, 1): 0.3, (1, 2): -0.25,
+                                         (0, 2): 0.05},
+              U=[0.9, 0.6, 0.8], Jp=0.12, JH=0.08)
+
+
+def modes(nm):
+    Z, a = np.diag([1.0, -1.0]), np.array([[0.0, 1.0], [0.0, 0.0]])
+    out = []
+    for j in range(nm):
+        m = np.ones((1, 1))
+        for o in [Z]*j + [a] + [np.eye(2)]*(nm - j - 1):
+            m = np.kron(m, o)
+        out.append(m)
+    return out
+
+
+def cluster_h(cu, cd, e, hop, U, Jp=0.0, JH=0.0):
+    no = len(e)
+    n = [cu[i].T @ cu[i] + cd[i].T @ cd[i] for i in range(no)]
+    H = sum(e[i]*n[i] + U[i]*(cu[i].T @ cu[i]) @ (cd[i].T @ cd[i])
+            for i in range(no))
+    for (i, j), t in hop.items():
+        for c in (cu, cd):
+            h = c[i].T @ c[j]
+            H = H + t*(h + h.T)
+    p = cu[0].T @ cu[1] @ cd[0].T @ cd[1]
+    H = H + Jp*(p + p.T)
+    z0, p0 = 0.5*(cu[0].T @ cu[0] - cd[0].T @ cd[0]), cu[0].T @ cd[0]
+    z1, p1 = 0.5*(cu[1].T @ cu[1] - cd[1].T @ cd[1]), cu[1].T @ cd[1]
+    H = H - 2*JH*(z0 @ z1 + 0.5*(p0 @ p1.T + p0.T @ p1))
+    return H
+
+
+c = modes(6)
+cu, cd = c[0::2], c[1::2]
+H0 = cluster_h(cu, cd, **TRIMER)
+Sz = 0.5*sum(cu[i].T @ cu[i] - cd[i].T @ cd[i] for i in range(3))
+es = np.linspace(-0.6, 0.6, 121) + 1e-3
+T, GAMMA = 0.01, 0.05
+KW = dict(nz=2, b=0.3, spin_factor=1.0, n=30, keep=300, D=1.0, Lambda=2.0)
+
+
+def run(B, flip):
+    E, F, ops = nrgspectral.dense_cluster_blocks(H0 + B*Sz, cu, cd,
+                                                 v=[0.6, 0.0, 0.8],
+                                                 tips={"o0": 0, "o2": 2})
+    with warnings.catch_warnings(record=True) as rec:
+        warnings.simplefilter("always")
+        st = nrgspectral.fermion_impurity_shell(E, F, ops, mu=0.12, flip=flip)
+        _, out, info = nrgspectral.impurity_didv(es, st, GAMMA, T, **KW)
+    # the comb warning of nz*b < 1 is about the twist average, not the field
+    runtime = [str(w.message)[:90] for w in rec
+               if issubclass(w.category, RuntimeWarning)
+               and "comb" not in str(w.message)]
+    return out, info, runtime, st
+
+
+A0, i0, w0, s0 = run(0.0, True)
+AB, iB, wB, sB = run(0.05, True)
+AF, iF, wF, sF = run(0.05, False)
+print("start info B (default flip, B=0.05):", sB.info["B"],
+      " flip used:", iB["results"][0].flip)
+print("RuntimeWarnings of the default call at B=0.05:", wB)
+dflip, dtrue = 0.0, 0.0
+for k in A0:
+    peak = np.max(np.abs(A0[k]))
+    a = np.max(np.abs(AB[k] - A0[k]))/peak
+    b = np.max(np.abs(AF[k] - A0[k]))/peak
+    dflip, dtrue = max(dflip, a), max(dtrue, b)
+    print("%s: peak %.4g, |A(B, flip=True) - A(0)|/peak = %.3e, "
+          "|A(B, flip=False) - A(0)|/peak = %.3e" % (k, peak, a, b))
+ok = dflip < 1e-10 and dtrue > 5e-2 and not wB
+print("VERDICT: %s (default flip erases B: %.2e; the field moves the curve "
+      "by %.2e; warnings on the default call: %d)"
+      % ("CONFIRMED" if ok else "NOT CONFIRMED", dflip, dtrue, len(wB)))
+```
+
+```
+  E, F, ops = nrgspectral.dense_cluster_blocks(H0 + B*Sz, cu, cd,
+start info B (default flip, B=0.05): 0.0  flip used: True
+o0_up: peak 2.736, |A(B, flip=True) - A(0)|/peak = 6.493e-15, |A(B, flip=False) - A(0)|/peak = 2.872e-01
+o2_up: peak 1.664, |A(B, flip=True) - A(0)|/peak = 1.054e-14, |A(B, flip=False) - A(0)|/peak = 2.917e-01
+VERDICT: CONFIRMED (default flip erases B: 1.05e-14; the field moves the curve by 2.92e-01; warnings on the default call: 0)
+exit 0
+```
+
+### T2. On the spin route any field, even 1e-9, dropped the joined basis, and the tail was 61% max and -19% mean relative off the exact route
+
+`bug` &middot; severity **MEDIUM** &middot; CONFIRMED &middot; lens `spinroute`
+
+**Status**: FIXED. The joined basis is a larger variational basis and
+needs no symmetry of H, so `symmetric="auto"` takes it at any field,
+with H left out of the flip rules of the shortcut there; the partner
+average of the tail stays off at B != 0. At B = 1e-9 the tail is 6% max
+and -0.4% mean off the exact route (as at B = 0), at B = 1e-3 7% and
+-0.3% (7% and -0.4% before). NUMBERS CHANGE for every spin-route call at
+B != 0. Pinned by
+`tests/test_nrgmps.py::test_a_symmetric_handover_at_a_field_leaves_h_out_of_the_shortcut`.
+
+```python
+"""cand1 (spinroute): at any B != 0 the spin-head route hands over the
+plain left basis of a doublet head with no flip average, the combination
+docs/new_methods/kondo_nrg_mps/README.md section 5 measured at 60% max
+relative (-23% mean) off the exact route on 3 spins with the metal under
+the middle spin, where the joined basis is 5.6% (-0.4%). A field far below
+every scale (1e-9) therefore moves the curve by the README's gap, silently.
+
+Mechanism: head_tail_poles takes symmetric = (B_imp == 0) for "auto"
+(nrgmps.py:1123-1124), handover_shell refuses symmetric=True at B != 0
+(nrgmps.py:856-858) although the joined basis is only a larger variational
+basis, and nrgspectral._flip_symmetric turns the partner average off for
+any recorded B != 0 (nrgspectral.py:1383-1384). Nothing warns.
+
+Model of the README: 3 spins, Js = 1e-2, rho JK = 0.15, metal under the
+middle spin (site=1), Lambda = 4, one mesh; head of 10 Wilson sites
+(Nf = 13, a doublet) at maxm 128 to stay inside 15 minutes; task=False,
+so only the tail is compared, read from w_join/3 down to 1e-6 (both
+signs). keep = 800 on both sides, the same stop rule. Every head is the
+member 2Sz = -1 (the lower one for B > 0), solved from seed 0.
+
+Usage: python cand1.py [B]   (default 1e-9; run also with 1e-3, a field
+that is physical but still below w_join)
+
+PREDICTION (B = 1e-9): exact(B) vs exact(0) < 1e-3 of the peak; head B=0
+(joined + average) within about 2% of the peak and below 10% relative of
+the exact route; head B=1e-9 2% to 10% of the peak and 30% to 60% max
+relative, |mean relative| above 5%; head B=0 with symmetric=False,
+flip=False within about 1e-3 of the peak of head B=1e-9 (exposed to the
+start noise of two v3 solves). No warning names the field or the basis.
+PREDICTION (B = 1e-3, less sure): the plain-basis error persists (max
+relative above 20%) against chain_poles at B = 1e-3.
+"""
+import os
+for k in ("MKL_NUM_THREADS", "OMP_NUM_THREADS", "OPENBLAS_NUM_THREADS"):
+    os.environ[k] = "1"
+import sys
+sys.path.insert(0, "<11de86a7>3/src")
+import time
+import warnings
+
+import numpy as np
+
+from dmrgpy import cppext, nrgmps, nrgspectral, ysr
+
+V = 3 if cppext.available(3) else "python"
+BF = float(sys.argv[1]) if len(sys.argv) > 1 else 1e-9
+NS, SITE, JS, LAM, N = 3, 1, 0.01, 4.0, 10
+JK = 0.3
+KEEP, MAXM = 800, 128
+t0 = time.time()
+
+
+def head(B):
+    fc = ysr.spin_chain_on_metal(NS, N, site=SITE, Js=JS, JK=JK, Lambda=LAM,
+                                 B=B, itensor_version=V)
+    fc.maxm, fc.nsweeps = MAXM, 20
+    return fc
+
+
+def run(fc, **kw):
+    with warnings.catch_warnings(record=True) as rec:
+        warnings.simplefilter("always")
+        r = nrgmps.head_tail_poles(fc, m=4, keep=KEEP, task=False, **kw)
+    return r, [str(w.message)[:100] for w in rec]
+
+
+np.random.seed(0)
+r0, w0 = run(head(0.0), Sz=-1)               # B = 0: joined + average
+c0 = r0.chain
+print("backend %r; B=0 head %s chi %d w_join %.3e (%.0f s)"
+      % (V, c0.head_sector, r0.chi, r0.w_join, time.time() - t0))
+rp, _ = run(c0, solved=True, symmetric=False, flip=False)
+print("B=0 same head, plain and no average: chi %d" % rp.chi)
+np.random.seed(0)
+rb, wb = run(head(BF), Sz=-1)                # B = BF: the route's own choice
+print("B=%g head %s chi %d (%.0f s)" % (BF, rb.chain.head_sector, rb.chi,
+                                        time.time() - t0))
+print("warnings at B=%g: %s" % (BF, wb))
+
+ex = {}
+for B in (0.0, BF):
+    ex[B] = nrgspectral.chain_poles(ns=NS, n=nrgmps.max_sites(LAM), site=SITE,
+                                    Js=JS, JK=JK, Lambda=LAM, B=B, keep=KEEP,
+                                    stop_tol=1e-4, stop_extra=6)
+print("exact routes done (%.0f s)" % (time.time() - t0))
+
+wj = min(r0.w_join, rb.w_join)
+pos = np.logspace(np.log10(wj/3.0), -6, 80)
+es = np.concatenate([-pos, pos[::-1]])
+wN = [r.omega_N for r in (r0, rp, rb)] + [x.omega_n[-1] for x in ex.values()]
+floor = nrgspectral.FLOOR*max(wN)
+
+
+def A(r, wn):
+    return nrgspectral.curve(es, r.omega, r.weight, omega_N=wn, b=0.8,
+                             floor=floor)
+
+
+A0, Ap, Ab = A(r0, r0.omega_N), A(rp, rp.omega_N), A(rb, rb.omega_N)
+E0, Eb = A(ex[0.0], ex[0.0].omega_n[-1]), A(ex[BF], ex[BF].omega_n[-1])
+
+
+def dev(X, R):
+    """max |X - R| / peak, max relative and mean relative where R is above
+    5% of its peak."""
+    pk = np.max(R)
+    m = R > 0.05*pk
+    rel = (X[m] - R[m])/R[m]
+    return np.max(np.abs(X - R))/pk, np.max(np.abs(rel)), np.mean(rel)
+
+
+rows = {}
+for name, X, R in (("exact B vs exact 0", Eb, E0),
+                   ("head 0 joined vs exact 0", A0, E0),
+                   ("head B vs exact B", Ab, Eb),
+                   ("head 0 plain/no-avg vs exact 0", Ap, E0),
+                   ("head 0 plain/no-avg vs head B", Ap, Ab)):
+    rows[name] = dev(X, R)
+    print("%-32s %.3e of the peak, max rel %.3e, mean rel %+.3e"
+          % ((name,) + rows[name]))
+j, b = rows["head 0 joined vs exact 0"], rows["head B vs exact B"]
+silent = not [m for m in wb if "field" in m or "flip" in m or "basis" in m
+              and "holds" not in m]
+print("time %.0f s" % (time.time() - t0))
+print("VERDICT: B = %g: head route %.2e of the peak, %.0f%% max and %+.1f%% "
+      "mean relative off the exact route, against %.2e, %.0f%% and %+.1f%% "
+      "for the joined basis at B = 0; %s"
+      % (BF, b[0], 100*b[1], 100*b[2], j[0], 100*j[1], 100*j[2],
+         ("CONFIRMED, silent" if silent else "CONFIRMED, but warned")
+         if b[1] > 2*j[1] and abs(b[2]) > 2*abs(j[2]) else "NOT CONFIRMED"))
+```
+
+```
+backend 3; B=0 head {'Nf': 13, 'Sz': -1} chi 252 w_join 3.902e-02 (40 s)
+B=0 same head, plain and no average: chi 127
+B=1e-09 head {'Nf': 13, 'Sz': -1} chi 127 (76 s)
+warnings at B=1e-09: []
+exact routes done (92 s)
+exact B vs exact 0               2.455e-03 of the peak, max rel 6.773e-03, mean rel -2.368e-04
+head 0 joined vs exact 0         6.469e-02 of the peak, max rel 6.469e-02, mean rel -3.713e-03
+head B vs exact B                7.044e-02 of the peak, max rel 6.066e-01, mean rel -1.937e-01
+head 0 plain/no-avg vs exact 0   7.017e-02 of the peak, max rel 6.074e-01, mean rel -1.938e-01
+head 0 plain/no-avg vs head B    5.256e-07 of the peak, max rel 9.989e-06, mean rel +4.547e-07
+time 93 s
+VERDICT: B = 1e-09: head route 7.04e-02 of the peak, 61% max and -19.4% mean relative off the exact route, against 6.47e-02, 6% and -0.4% for the joined basis at B = 0; CONFIRMED, silent
+exit 0
+```
+
+After the fix:
+
+```
+backend 3; B=0 head {'Nf': 13, 'Sz': -1} chi 252 w_join 3.902e-02 (41 s)
+B=0 same head, plain and no average: chi 127
+B=1e-09 head {'Nf': 13, 'Sz': -1} chi 252 (79 s)
+warnings at B=1e-09: []
+exact routes done (95 s)
+exact B vs exact 0               2.455e-03 of the peak, max rel 6.773e-03, mean rel -2.368e-04
+head 0 joined vs exact 0         6.469e-02 of the peak, max rel 6.469e-02, mean rel -3.713e-03
+head B vs exact B                6.486e-02 of the peak, max rel 6.486e-02, mean rel -3.846e-03
+head 0 plain/no-avg vs exact 0   7.017e-02 of the peak, max rel 6.074e-01, mean rel -1.938e-01
+head 0 plain/no-avg vs head B    5.259e-02 of the peak, max rel 6.061e-01, mean rel -1.902e-01
+time 95 s
+VERDICT: B = 1e-09: head route 6.49e-02 of the peak, 6% max and -0.4% mean relative off the exact route, against 6.47e-02, 6% and -0.4% for the joined basis at B = 0; NOT CONFIRMED
+```
+
+```
+backend 3; B=0 head {'Nf': 13, 'Sz': -1} chi 252 w_join 3.902e-02 (40 s)
+B=0 same head, plain and no average: chi 127
+B=0.001 head {'Nf': 13, 'Sz': -1} chi 254 (76 s)
+warnings at B=0.001: []
+exact routes done (90 s)
+exact B vs exact 0               6.712e-02 of the peak, max rel 5.107e-01, mean rel -2.311e-01
+head 0 joined vs exact 0         6.469e-02 of the peak, max rel 6.469e-02, mean rel -3.713e-03
+head B vs exact B                6.616e-02 of the peak, max rel 6.616e-02, mean rel -2.753e-03
+head 0 plain/no-avg vs exact 0   7.017e-02 of the peak, max rel 6.074e-01, mean rel -1.938e-01
+head 0 plain/no-avg vs head B    7.228e-02 of the peak, max rel 1.131e+00, mean rel +1.484e-01
+time 90 s
+VERDICT: B = 0.001: head route 6.62e-02 of the peak, 7% max and -0.3% mean relative off the exact route, against 6.47e-02, 6% and -0.4% for the joined basis at B = 0; NOT CONFIRMED
+```
+
+### T3. The spin route certified nothing: TASK ran nkry blocks with no stop, and nkry 8 against 90 moved the curve by 0.17 of the peak, silently
+
+`bug` &middot; severity **MEDIUM** &middot; CONFIRMED &middot; lens `spinroute`
+
+**Status**: FIXED in part. `head_tail_poles` now carries the certificate
+of the cluster's Krylov stop (`task["krylov"]`), run as an observer so
+the poles stay those of nkry blocks, and warns naming nkry when the curve
+has not stopped changing, and naming maxm when the TASK missing weight is
+above `TASK_MISSING_TOL`. The residual gate of the cluster route is kept
+in the certificate but not in the warning: on this head it reads 1.97 at
+nkry 90 and at 180, while the window weights move by 0.4% between them,
+so `TASK_RESIDUAL`, tuned on cluster heads, does not fit a spin head; its
+retuning is open. Pinned by `tests/test_audit_2026_12_13_spinroute.py`.
+
+```python
+"""cand2 (spinroute): head_tail_poles of nrgmps (the spin-head route behind
+ysr.get_stm_spectrum(submode="NRG")) returns its certificates and warns on
+none: the TASK part runs exactly nkry blocks with no stop and no residual
+or missing-weight check (head_task_poles, nrgmps.py:1574-1587, drops the
+residuals), the tail missing weight and the window weights `overlap` are
+returned only (nrgmps.py:1160-1194), and get_stm_spectrum drops all of it
+unless return_poles. The cluster route checks the same quantities
+(nrgclustermps.py:2841-2871: TASK_MISSING_TOL, the Krylov stop naming
+nkry). kondo.md records TASK 11% off the exact route at nkry = 30 and the
+window weights 8 to 29% apart there.
+
+One spin at rho J = 0.2, Lambda = 4, head of 10 Wilson sites at maxm 64,
+one mesh; one solved head, then nkry = 8 and nkry = 90 with keep = 400.
+
+PREDICTION: the curve at nkry = 8 is more than 5% of the peak off the one
+at nkry = 90 from w_join/Lambda to D; the window weights of tail and TASK
+on one side of w_join differ by more than 20% at nkry = 8; the only
+warnings are the hand-over size (chi < 100) or none: nothing names nkry,
+the Krylov space or the missing weight.
+"""
+import os
+for k in ("MKL_NUM_THREADS", "OMP_NUM_THREADS", "OPENBLAS_NUM_THREADS"):
+    os.environ[k] = "1"
+import sys
+sys.path.insert(0, "<11de86a7>3/src")
+import time
+import warnings
+
+import numpy as np
+
+from dmrgpy import cppext, nrgmps, nrgspectral, ysr
+
+V = 3 if cppext.available(3) else "python"
+LAM = 4.0
+t0 = time.time()
+fc = ysr.spin_chain_on_metal(1, 10, JK=0.4*ysr.lambda_factor(LAM),
+                             Lambda=LAM, itensor_version=V)
+fc.maxm, fc.nsweeps = 64, 20
+np.random.seed(0)
+with warnings.catch_warnings():
+    warnings.simplefilter("ignore")
+    c, e0 = nrgmps.head_state(fc)
+print("backend %r, head %s (%.0f s)" % (V, c.head_sector, time.time() - t0))
+
+res = {}
+for nk in (8, 90):
+    with warnings.catch_warnings(record=True) as rec:
+        warnings.simplefilter("always")
+        r = nrgmps.head_tail_poles(c, solved=True, m=4, keep=400, nkry=nk)
+    msgs = [str(w.message)[:110] for w in rec
+            if "Experimental" not in type(w.message).__name__]
+    res[nk] = (r, msgs)
+    ov = r.overlap
+    print("nkry %d: warnings %s" % (nk, msgs))
+    print("   window weights tail/task positive %.4f/%.4f negative %.4f/%.4f"
+          % (ov[("tail", "positive")], ov[("task", "positive")],
+             ov[("tail", "negative")], ov[("task", "negative")]))
+    print("   TASK missing %.3e, tail missing %.3e of the sum rule %.4f"
+          % (r.task["missing_weight"]/r.sum_rule, r.missing_weight/r.sum_rule,
+             r.sum_rule))
+
+r8, r90 = res[8][0], res[90][0]
+pos = np.logspace(np.log10(r90.w_join/LAM), 0, 80)
+es = np.concatenate([-pos[::-1], pos])
+floor = nrgspectral.FLOOR*max(r8.omega_N, r90.omega_N)
+A8 = nrgspectral.curve(es, r8.omega, r8.weight, omega_N=r8.omega_N, b=0.8,
+                       floor=floor)
+A90 = nrgspectral.curve(es, r90.omega, r90.weight, omega_N=r90.omega_N,
+                        b=0.8, floor=floor)
+d = float(np.max(np.abs(A8 - A90))/np.max(A90))
+ov = r8.overlap
+gap = max(abs(ov[("tail", s)] - ov[("task", s)])
+          / max(ov[("tail", s)], ov[("task", s)], 1e-300)
+          for s in ("positive", "negative"))
+named = [m for m in res[8][1] if "nkry" in m or "Krylov" in m
+         or "missing" in m or "window" in m]
+print("time %.0f s" % (time.time() - t0))
+print("VERDICT: nkry 8 vs 90: %.2e of the peak above w_join/Lambda; window "
+      "weights %.0f%% apart at nkry 8; warnings naming nkry/missing/window: "
+      "%d; %s" % (d, 100*gap, len(named),
+                  "CONFIRMED (uncertified and silent)"
+                  if d > 0.05 and not named else "NOT CONFIRMED"))
+```
+
+```
+backend 3, head {'Nf': 11, 'Sz': 1} (20 s)
+nkry 8: warnings []
+   window weights tail/task positive 0.0677/0.0952 negative 0.0677/0.0952
+   TASK missing 5.427e-16, tail missing 5.705e-01 of the sum rule 0.6138
+nkry 90: warnings []
+   window weights tail/task positive 0.0677/0.0688 negative 0.0677/0.0688
+   TASK missing 1.085e-15, tail missing 5.705e-01 of the sum rule 0.6138
+time 40 s
+VERDICT: nkry 8 vs 90: 1.73e-01 of the peak above w_join/Lambda; window weights 29% apart at nkry 8; warnings naming nkry/missing/window: 0; CONFIRMED (uncertified and silent)
+exit 0
+```
+
+### T4. A triplet head was closed under the flip but not under S^+: 57% off the exact route, with the triplet split by 1.8e-2 omega_N
+
+`bug` &middot; severity **HIGH** &middot; CONFIRMED &middot; lens `spinroute`
+
+**Status**: FIXED in part (`su2="auto"`): the other members of the
+multiplet join the hand-over basis through the union of the cluster
+route, and a doublet keeps the joined basis exactly. On this head at
+maxm 64 the tail moves from 57% to 45% off and the split from 1.8e-2 to
+8.8e-3 omega_N; the rest is the truncation of the head, since at maxm 128
+the same route is 16% off with a split of 1.7e-5 omega_N. NUMBERS CHANGE
+for heads of S >= 1. Pinned by
+`tests/test_audit_2026_12_13_spinroute.py::test_a_triplet_head_joins_its_members`.
+
+After the fix, at maxm 64 and at maxm 128:
+
+```
+backend 3 head {'Nf': 14, 'Sz': 0} <S^2> 1.957385 chi 270 w_join 1.953e-02 (40 s)
+head: ground label (102, 0), lowest of 2Sz -2/0/2 ['3.479e-32', '0.000e+00', '3.479e-32'], split 8.821e-03 omega_N
+exact: ground label (99, -2), lowest of 2Sz -2/0/2 ['0.000e+00', '3.696e-43', '0.000e+00'], split 9.370e-14 omega_N
+time 51 s
+VERDICT: triplet head, chi 270: 4.55e-01 of the peak and 45% relative off the exact route, last-shell triplet split 8.82e-03 omega_N; CONFIRMED
+```
+
+```
+backend 3 head {'Nf': 14, 'Sz': 0} <S^2> 2.000000 chi 358 w_join 1.953e-02 (47 s)
+head: ground label (102, -2), lowest of 2Sz -2/0/2 ['0.000e+00', '6.900e-35', '0.000e+00'], split 1.749e-05 omega_N
+exact: ground label (99, 0), lowest of 2Sz -2/0/2 ['6.316e-43', '0.000e+00', '6.316e-43'], split 1.601e-13 omega_N
+time 57 s
+VERDICT: triplet head, chi 358: 1.63e-01 of the peak and 16% relative off the exact route, last-shell triplet split 1.75e-05 omega_N; NOT CONFIRMED
+```
+
+```python
+"""cand4 (spinroute): a triplet head on the spin route is closed under the
+flip R only, never under S^+, so the hand-over can split the multiplet
+like an anisotropy. The cluster route joins the members (S^+)^k|GS>
+(nrgclustermps._su2_exports, su2="auto", 2026-12-11) because of exactly
+this; nrgmps._joined_basis has no such step (nrgmps.py:612-775), and
+nrgmps.real_export's docstring itself quotes a triplet split 1.29, 1.29,
+1.32 on the plain basis (nrgmps.py:416-417). The README's 3-spin heads of
+12 sites are doublets; its triplet (7 spins under spin 3) was measured
+only at 168 to 422 states.
+
+Model: 3 spins, Js = 1e-2, rho JK = 0.15, metal under the middle spin,
+Lambda = 4, head of 11 Wilson sites (Nf = 14: a triplet, 2Sz = 0), maxm
+64 (a truncated head), keep 800 in the tail and in the exact route,
+task=False, read from w_join/3 down to 1e-6. Also the lowest level of
+the last shell in (Q0, 2Sz) for 2Sz = -2, 0, 2, Q0 the charge of the
+ground state, in units of omega_N.
+
+PREDICTION (less sure): the head route is further from the exact route
+than the doublet head of cand1 at B = 0 (more than 3% of the peak, more
+than 10% relative), and its last shell splits 2Sz = 0 from +-2 by more
+than DEG_TOL = 1e-4 omega_N, where the exact route has them degenerate to
+1e-10 omega_N. If the split is below 1e-4 omega_N and the error below 2%,
+NOT CONFIRMED (the joined basis is enough at this size).
+"""
+import os
+for k in ("MKL_NUM_THREADS", "OMP_NUM_THREADS", "OPENBLAS_NUM_THREADS"):
+    os.environ[k] = "1"
+import sys
+sys.path.insert(0, "<11de86a7>3/src")
+import time
+import warnings
+
+import numpy as np
+
+from dmrgpy import cppext, nrgmps, nrgspectral, ysr
+
+V = 3 if cppext.available(3) else "python"
+NS, SITE, JS, LAM, N, JK, KEEP = 3, 1, 0.01, 4.0, 11, 0.3, 800
+t0 = time.time()
+fc = ysr.spin_chain_on_metal(NS, N, site=SITE, Js=JS, JK=JK, Lambda=LAM,
+                             itensor_version=V)
+fc.maxm, fc.nsweeps = 64, 20
+np.random.seed(0)
+with warnings.catch_warnings():
+    warnings.simplefilter("ignore")
+    r = nrgmps.head_tail_poles(fc, m=4, keep=KEEP, task=False)
+c = r.chain
+St = [0, 0, 0]
+for i in range(c.ns):
+    St = [St[0] + c.Sx[i], St[1] + c.Sy[i], St[2] + c.Sz[i]]
+S2 = float(np.real(c.vev(St[0]*St[0] + St[1]*St[1] + St[2]*St[2])))
+print("backend %r head %s <S^2> %.6f chi %d w_join %.3e (%.0f s)"
+      % (V, c.head_sector, S2, r.chi, r.w_join, time.time() - t0))
+ex = nrgspectral.chain_poles(ns=NS, n=nrgmps.max_sites(LAM), site=SITE, Js=JS,
+                             JK=JK, Lambda=LAM, keep=KEEP, stop_tol=1e-4,
+                             stop_extra=6)
+
+
+def split(res, wN):
+    lab = res.labels
+    e = np.asarray(res.spectrum)
+    g = lab[int(np.argmin(e))]
+    low = {}
+    for s2 in (-2, 0, 2):
+        ix = [i for i, l in enumerate(lab) if l == (g[0], s2)]
+        low[s2] = float(np.min(e[ix])) if ix else np.nan
+    return g, (max(low.values()) - min(low.values()))/wN, low
+
+
+for name, res, wN in (("head", r.tail, r.omega_N),
+                      ("exact", ex, ex.omega_n[-1])):
+    g, sp, low = split(res, wN)
+    print("%s: ground label %s, lowest of 2Sz -2/0/2 %s, split %.3e omega_N"
+          % (name, g, ["%.3e" % v for v in low.values()], sp))
+pos = np.logspace(np.log10(r.w_join/3.0), -6, 80)
+es = np.concatenate([-pos, pos[::-1]])
+floor = nrgspectral.FLOOR*max(r.omega_N, ex.omega_n[-1])
+A = nrgspectral.curve(es, r.omega, r.weight, omega_N=r.omega_N, b=0.8,
+                      floor=floor)
+E = nrgspectral.curve(es, ex.omega, ex.weight, omega_N=ex.omega_n[-1], b=0.8,
+                      floor=floor)
+pk = np.max(E)
+m = E > 0.05*pk
+d, rel = np.max(np.abs(A - E))/pk, np.max(np.abs(A[m] - E[m])/E[m])
+sp = split(r.tail, r.omega_N)[1]
+print("time %.0f s" % (time.time() - t0))
+print("VERDICT: triplet head, chi %d: %.2e of the peak and %.0f%% relative "
+      "off the exact route, last-shell triplet split %.2e omega_N; %s"
+      % (r.chi, d, 100*rel, sp, "CONFIRMED" if (sp > 1e-4 and d > 0.02)
+         else "NOT CONFIRMED"))
+```
+
+```
+backend 3 head {'Nf': 14, 'Sz': 0} <S^2> 1.957385 chi 128 w_join 1.953e-02 (39 s)
+head: ground label (102, 0), lowest of 2Sz -2/0/2 ['7.048e-32', '0.000e+00', '7.048e-32'], split 1.787e-02 omega_N
+exact: ground label (99, 0), lowest of 2Sz -2/0/2 ['5.192e-43', '0.000e+00', '5.192e-43'], split 1.316e-13 omega_N
+time 51 s
+VERDICT: triplet head, chi 128: 5.69e-01 of the peak and 57% relative off the exact route, last-shell triplet split 1.79e-02 omega_N; CONFIRMED
+exit 0
+```
+
+### T5. Keywords the spin route did not read were accepted: head="exact" with join, symmetric, m, k0 or nkry, and Nf, Sz with solved=True
+
+`bug` &middot; severity **LOW** &middot; CONFIRMED &middot; lens `spinroute`
+
+**Status**: FIXED: both raise a ValueError naming the keywords; the late
+refusal of `symmetric=True` at B != 0 is gone with T2. Pinned by
+`tests/test_nrgmps.py::test_keywords_that_are_not_read_are_refused`.
+
+```
+(a) ValueError after 12.1 s: handover_shell: symmetric=True needs B = 0, where H commutes with the 
+(b) returned a curve of 5 points, no exception
+(c) asked Nf=4, Sz=-1; the result's head {'Nf': 7, 'Sz': 1}; warnings naming them []
+VERDICT: (a) ValueError after 12.1 s: handover_shell: symmetric=True needs B = 0, where H commutes with the  | (b) returned a curve of 5 points, no exception | (c) asked Nf=4, Sz=-1; the result's head {'Nf': 7, 'Sz': 1}; warnings naming them []
+exit 0
+```
+
+### T6. The NRG tail binned the poles once per tip and the sum over tips a second time: 1.30x on the tail at keep 3000
+
+`cost` &middot; CONFIRMED &middot; lens `tailcost`
+
+**Status**: FIXED: `_lean_poles` runs shell by shell with one bin index
+per block pair shared by the tips (`_Collector.index`, `add_indexed`),
+the sum over tips is the sum of the tip bins, and `_Lean.trim` shares the
+index of its discarded pairs. On the module at keep 1500 the Lehmann pass
+went from 6.42 to 2.42 s and the trim with its binning from about 3.9 to
+2.3 s. Same bins to rounding. Pinned by
+`tests/test_audit_2026_12_13_tailcost.py`, which keeps the old code
+verbatim as the reference.
+
+Before, and the module after the fix at keep 1500 (the "current" rows are
+the verbatim old code of the script, the "module call" row is the
+module):
+
+```
+keep 1500: k0 3, 33 shells, omega 0.161..2.75e-06 (T 0.000388), states per shell up to 6032, largest block 536, labels on the last 60, lean store 649 MB
+  DD bins: replica vs module 1.70e-16, prototype vs module 0.00e+00 (87835412 DD pairs over all tips, 21955424 with a live x per tip)
+  Lehmann replica vs module _lean_poles 0.00e+00 (bit-equal expected); prototype vs replica 0.00e+00 per tip, 6.81e-16 for allc
+  part B, last shell: W 0.356 s -> 0.057 s (diff 0.0e+00), U R U^T 0.094 s -> 0.022 s (diff 8.1e-16)
+  forward 15.80 s net (eigh 6.53, carry 6.42, site_f 0.22, block H 0.30, module trim 2.26 incl. its DD binning ~3.89)
+  backward: density 0.40 s, Lehmann current 6.14 s (module call with density 2.42 s), prototype 1.66 s; 64496042 KD+DK pairs over the tips
+  DD binning in the forward: current 3.89 s, prototype 1.53 s
+  tail: current 22.34 s, prototype 15.50 s, speedup 1.441
+VERDICT: NOT CONFIRMED: the prototype or the replica differs above 1e-12 (see the diffs above)
+```
+
+```
+keep 700: k0 3, 33 shells, omega 0.161..2.75e-06 (T 0.000388), states per shell up to 2840, largest block 270, labels on the last 52, lean store 154 MB
+  DD bins: replica vs module 0.00e+00, prototype vs module 1.05e-16 (20713608 DD pairs over all tips, 5178404 with a live x per tip)
+  Lehmann replica vs module _lean_poles 0.00e+00 (bit-equal expected); prototype vs replica 0.00e+00 per tip, 2.88e-16 for allc
+  part B, last shell: W 0.042 s -> 0.015 s (diff 0.0e+00), U R U^T 0.012 s -> 0.005 s (diff 1.1e-15)
+  forward 3.79 s net (eigh 1.32, carry 0.94, site_f 0.06, block H 0.13, module trim 1.29 incl. its DD binning ~1.07)
+  backward: density 0.09 s, Lehmann current 1.63 s (module call with density 1.72 s), prototype 0.42 s; 15301174 KD+DK pairs over the tips
+  DD binning in the forward: current 1.07 s, prototype 0.46 s
+  tail: current 5.50 s, prototype 3.69 s, speedup 1.491
+keep 1500: k0 3, 33 shells, omega 0.161..2.75e-06 (T 0.000388), states per shell up to 6032, largest block 536, labels on the last 60, lean store 649 MB
+  DD bins: replica vs module 0.00e+00, prototype vs module 2.00e-16 (87835412 DD pairs over all tips, 21955424 with a live x per tip)
+  Lehmann replica vs module _lean_poles 0.00e+00 (bit-equal expected); prototype vs replica 1.11e-21 per tip, 6.81e-16 for allc
+  part B, last shell: W 0.326 s -> 0.056 s (diff 0.0e+00), U R U^T 0.094 s -> 0.021 s (diff 4.2e-16)
+  forward 18.06 s net (eigh 6.37, carry 6.36, site_f 0.22, block H 0.30, module trim 4.74 incl. its DD binning ~3.92)
+  backward: density 0.40 s, Lehmann current 5.94 s (module call with density 6.42 s), prototype 1.61 s; 64496042 KD+DK pairs over the tips
+  DD binning in the forward: current 3.92 s, prototype 1.55 s
+  tail: current 24.40 s, prototype 17.69 s, speedup 1.379
+  extrapolated to keep 3000: fwd_net      74.8 s (exponent 2.05)
+  extrapolated to keep 3000: eigh         26.7 s (exponent 2.07)
+  extrapolated to keep 3000: carry        36.0 s (exponent 2.50)
+  extrapolated to keep 3000: dens          1.6 s (exponent 1.96)
+  extrapolated to keep 3000: leh_cur      19.3 s (exponent 1.70)
+  extrapolated to keep 3000: leh_pro       5.5 s (exponent 1.77)
+  extrapolated to keep 3000: dd_cur       12.8 s (exponent 1.71)
+  extrapolated to keep 3000: dd_pro        4.7 s (exponent 1.59)
+keep 3000 (extrapolated): tail 95.6 s -> 73.7 s, speedup 1.299 (binning part 32.1 s -> 10.1 s)
+VERDICT: HOLE: shared bin index and allc from the tip sums give 1.30x on the tail at keep 3000, same bins to 1e-12
+exit 0
+```
+
+### T7. The thermal curve built one kernel per tip: 4.4x on a curve of four tips
+
+`cost` &middot; CONFIRMED &middot; lens `tailcost`
+
+**Status**: FIXED: `nrgspectral.curves` broadens several tips with one
+kernel on the union of their poles, grouped by their omega0, and
+`nrgclustermps._curves` takes it; the kernel builds its columns by class
+(h = 1, h = 0, the rest), with the old entries bit for bit. Same curves
+to 1e-14 of the peak. Pinned by `tests/test_audit_2026_12_13_tailcost.py`.
+
+```
+tail at keep 700: 5.6 s, 33 shells, omega_N 2.75e-06
+tail poles: 4 tips, poles per tip [3647, 3647, 3647, 3647], union 3647, thermal grid 12697 points
+  curve of all tips: current 7.90 s, column classes 6.47 s (1.22x, diff 8.1e-16 of the peak), one kernel for the union 1.67 s (4.72x, diff 1.1e-14)
+tail + 300 TASK-like poles: 4 tips, poles per tip [3947, 3947, 3947, 3947], union 4847, thermal grid 12697 points
+  curve of all tips: current 8.47 s, column classes 6.75 s (1.26x, diff 6.2e-16 of the peak), one kernel for the union 1.92 s (4.41x, diff 9.6e-15)
+per curve call (one tip): 1.97 s tail only, 2.12 s with lines
+VERDICT: HOLE: curve at T > 0 is 1.22x (classes) and 4.41x (one kernel for all tips) faster, same curves to 1e-12
+exit 0
+```
+
+Not confirmed by their own run: the share of the sum rule of
+`impurity_didv` summed over tips (no window where one tip falls below
+0.99 while the sum stays above it); a spike of the zero bin at T = 0
+without omega_N (the zero-bin weight is 4e-23). Leads: `_carry` forms a
+block nothing reads at T = 0 (1.57x on `_carry` there, nothing at
+T > 0, where production runs); at T = 0 the per-spin channels of a doublet
+split by B below DEG_TOL omega_N are mixed equally, while any T far below
+B polarizes them (0.26 on one channel, the spin sum unaffected, so dI/dV
+is not); the eigh of the (Q, -2Sz) blocks could come from the flip at
+B = 0; and two TASK runs on one state agree to 1e-10 of a sum rule of
+0.6, not to the bit, when the hand-over before them contracts its blocks
+in another order (mechanism not found).
+
+```
+keep 700: k0 3, 32 shells, last omega 2.75e-06 (T 0.000388)
+  eigh 1.38 s, site_f 0.07 s; carry: current 0.96 s, restricted T=0 0.76 s, restricted T>0 0.97 s, restricted+stacked T>0 0.99 s
+  share of the output products formed: T=0 0.467, T>0 0.952 (XCUT), T>0 exact zeros of x only 1.000
+  max diff on the formed region: res0 1.7e-15, resT 1.1e-15, stkT 1.2e-15; largest dropped DD weight / largest DD weight of its shell: 1.27e-26
+keep 1500: k0 3, 32 shells, last omega 2.75e-06 (T 0.000388)
+  eigh 6.65 s, site_f 0.25 s; carry: current 6.51 s, restricted T=0 4.62 s, restricted T>0 6.63 s, restricted+stacked T>0 6.80 s
+  share of the output products formed: T=0 0.466, T>0 0.959 (XCUT), T>0 exact zeros of x only 1.000
+  max diff on the formed region: res0 1.7e-15, resT 1.3e-15, stkT 1.4e-15; largest dropped DD weight / largest DD weight of its shell: 6.33e-27
+  extrapolated to keep 3000: eigh      27.9 s (exponent 2.07)
+  extrapolated to keep 3000: cur       37.3 s (exponent 2.52)
+  extrapolated to keep 3000: res0      23.8 s (exponent 2.36)
+  extrapolated to keep 3000: resT      37.9 s (exponent 2.52)
+  extrapolated to keep 3000: stkT      39.2 s (exponent 2.53)
+carry speedup at keep 3000 (extrapolated): T=0 1.57, T>0 0.98, T>0 stacked 0.95
+VERDICT: HOLE: the carry forms blocks nobody reads: 0.98x at T > 0 and 1.57x at T = 0 on _carry at keep 3000
+exit 0
+```
+
 ## Refuted, or not confirmed by their own run
 
 - `scan` cand1, a recheck that leaves a third sector unchecked: the

@@ -130,24 +130,50 @@ def log_gaussian(x, xp, b):
             /(b*x*np.sqrt(np.pi)))
 
 
-def _half_line_density(x, xp, wp, b, omega0):
-    """Density on x > 0 of the poles xp >= 0 with weights wp."""
-    x = np.asarray(x, dtype=float)
-    out = np.zeros(len(x))
-    if len(xp) == 0:
-        return out
-    xp = np.asarray(xp, dtype=float)
-    wp = np.asarray(wp, dtype=float)
+def _half_line_kernel(xg, xp, b, omega0):
+    """K = h lg + (1 - h) gauss of the module docstring at the points xg
+    (a column) and the poles xp, formed column by column class: h == 1
+    (the poles at or above omega0) takes lg alone and h == 0 (far below
+    omega0) gauss alone, the entries of the full form bit for bit, since
+    the other part is finite and multiplied by an exact zero."""
     with np.errstate(divide="ignore"):
         h = np.where(xp >= omega0, 1.0,
                      np.exp(-(np.log(np.maximum(xp, 1e-300)/omega0)/b)**2))
+    one, zero = h == 1.0, h == 0.0
+    mid = ~(one | zero)
+    K = np.empty((xg.shape[0], len(xp)))
+
+    def gauss(p):
+        g = (np.exp(-((xg - p)/omega0)**2) + np.exp(-((xg + p)/omega0)**2))
+        return g/(omega0*np.sqrt(np.pi))
+
+    def lg(p):
+        with np.errstate(divide="ignore", invalid="ignore", over="ignore"):
+            return np.where(p > 0.0, log_gaussian(xg, np.maximum(p, 1e-300),
+                                                  b), 0.0)
+    if np.any(one):
+        K[:, one] = lg(xp[one])
+    if np.any(zero):
+        K[:, zero] = gauss(xp[zero])
+    if np.any(mid):
+        hm = h[mid]
+        K[:, mid] = hm*lg(xp[mid]) + (1.0 - hm)*gauss(xp[mid])
+    return K
+
+
+def _half_line_density(x, xp, wp, b, omega0):
+    """Density on x > 0 of the poles xp >= 0 with weights wp, one weight
+    per pole (shape (n,)) or one column of weights per curve (shape
+    (n, m), the curves of several sets of weights on the same poles from
+    one kernel; the result is then (len(x), m))."""
+    x = np.asarray(x, dtype=float)
+    wp = np.asarray(wp, dtype=float)
+    out = np.zeros((len(x),) + wp.shape[1:])
+    if len(xp) == 0:
+        return out
+    xp = np.asarray(xp, dtype=float)
     good = x > 0.0
-    xg = x[good][:, None]
-    gauss = (np.exp(-((xg - xp)/omega0)**2) + np.exp(-((xg + xp)/omega0)**2))
-    gauss = gauss/(omega0*np.sqrt(np.pi))
-    with np.errstate(divide="ignore", invalid="ignore", over="ignore"):
-        lg = np.where(xp > 0.0, log_gaussian(xg, np.maximum(xp, 1e-300), b), 0.0)
-    K = h*lg + (1.0 - h)*gauss
+    K = _half_line_kernel(x[good][:, None], xp, b, omega0)
     out[good] = K @ wp
     return out
 
@@ -178,7 +204,9 @@ def broaden_poles(es, omega, weight, b=0.4, omega0=None, gap=0.0,
     (subgap) are added as Lorentzians of half-width delta_sub (left out
     if delta_sub is None). omega0 is the energy, in the xi variable, below
     which the log-Gaussian becomes a Gaussian of width omega0 (default
-    the smallest |xi| of the continuum poles). Returns (A, subgap), with
+    the smallest |xi| of the continuum poles). weight may also be a
+    matrix with one column per set of weights on the same poles (then A
+    has one column per set, from one kernel). Returns (A, subgap), with
     subgap a dict of the subgap poles ("omega", "weight")."""
     es = np.asarray(es, dtype=float)
     omega = np.asarray(omega, dtype=float)
@@ -192,7 +220,7 @@ def broaden_poles(es, omega, weight, b=0.4, omega0=None, gap=0.0,
     if omega0 is None:
         pos = xi[xi > 0.0]
         omega0 = np.min(pos) if len(pos) else 1e-12
-    A = np.zeros(len(es))
+    A = np.zeros((len(es),) + weight.shape[1:])
     xe = np.sqrt(np.maximum(es*es - gap*gap, 0.0))
     oc, wc = omega[cont], weight[cont]
     zero = oc == 0.0 # only at gap = 0: half of such a pole goes to each side
@@ -205,7 +233,8 @@ def broaden_poles(es, omega, weight, b=0.4, omega0=None, gap=0.0,
         ws = np.concatenate([wc[on], 0.5*wc[zero]])
         dens = _half_line_density(xe[out], xs, ws, b, omega0)
         if gap > 0.0: # back from xi to w, the BCS change of variables
-            dens = dens*np.abs(es[out])/np.maximum(xe[out], 1e-300)
+            col = (slice(None),) + (None,)*(dens.ndim - 1)
+            dens = dens*np.abs(es[out])[col]/np.maximum(xe[out], 1e-300)[col]
         A[out] = A[out] + dens
     subgap = dict(omega=omega[sub], weight=weight[sub])
     if delta_sub is not None and np.any(sub):

@@ -817,8 +817,55 @@ def spin_flip_matrix(fc, export):
                        "c_dn and R c_dn R^dag = -c_up")
 
 
+def _check_su2(su2, symmetric):
+    """Raise for an su2 that is not "auto", True or False, and for
+    su2=True with symmetric=False (nrgclustermps._check_su2)."""
+    if not (su2 is True or su2 is False
+            or (isinstance(su2, str) and su2 == "auto")):
+        raise ValueError("su2 must be \"auto\", True or False, got %r"
+                         % (su2,))
+    if su2 is True and symmetric is False:
+        raise ValueError("su2=True closes the hand-over basis under SU(2), "
+                         "which holds the flip R = exp(-i pi S^y_tot), but "
+                         "symmetric=False is the plain basis, left open "
+                         "under R; use symmetric=True or \"auto\", or "
+                         "su2=\"auto\"")
+
+
+def _head_members(fc, ex, export, pad_bonds):
+    """The exports of the union of handover_shell with su2: the head (ex,
+    with its MPO kept per operator) and the other members of its
+    multiplet on its half of S^z (nrgclustermps.multiplet_members, M0 =
+    head_sector["Sz"]/2 of a sector state, else read off the state). The
+    members come from the state itself, never from a caller's export= or
+    a padded export, whose left tensors need not be the state
+    (nrgclustermps._su2_exports). At B != 0 the field mixes the multiplets
+    of a head (it acts on the spins only, so S^2_tot is not conserved),
+    and a warning of the mixing says so. Returns (exports, info), info the
+    dict of multiplet_members (S, S2, M, mixing, members)."""
+    import warnings
+    from . import nrgclustermps as ncm
+    cex = ncm._with_cached_mpo(ex)
+    src = cex if (export is None and pad_bonds is None) \
+        else ncm._with_cached_mpo(Export(fc))
+    hs = getattr(fc, "head_sector", None) or {}
+    M0 = hs["Sz"]/2.0 if hs.get("Sz") is not None else None
+    B = getattr(fc, "B_imp", 0.0)
+    with warnings.catch_warnings(record=True) as wl:
+        warnings.simplefilter("always")
+        info, members = ncm.multiplet_members(fc, src, M0, "handover_shell")
+    for w in wl:
+        msg = str(w.message)
+        if B != 0.0:
+            msg += (" (at B = %g the field on the spins mixes the multiplets "
+                    "itself, so part of this is not the truncation; "
+                    "su2=False leaves the members out)" % B)
+        warnings.warn(msg, w.category, stacklevel=3)
+    return [cex] + members, info
+
+
 def handover_shell(fc, k0, U=0.0, imp=None, export=None, pad_bonds=None,
-                   Lambda=None, symmetric=False, q=0.0):
+                   Lambda=None, symmetric=False, q=0.0, su2="auto"):
     """The StartShell of nrgspectral at the Wilson site k0 of the DMRG
     state of fc: the block Hamiltonian, the labels, f_{p s} and the tip
     vertices X^dag_sigma (ysr.tunneling_operators with U and imp, the
@@ -828,13 +875,33 @@ def handover_shell(fc, k0, U=0.0, imp=None, export=None, pad_bonds=None,
     labels is the charge of the whole block (spin sites included), whose
     parity is the Jordan-Wigner sign of the next site.
 
-    symmetric=True (B = 0 only) hands over the span of the left bases of
+    symmetric=True hands over the span of the left bases of
     the state and of its partner R|GS> under the flip of all spins
     (R = exp(-i pi S^y_tot), spin_flip_matrix), orthonormalized through
     their overlap, so that the basis is closed under the flip also for a
     head with a moment (an odd number of electrons), whose own left basis
-    is not."""
+    is not. It needs no symmetry of H, so it is taken at any field.
+
+    su2 ("auto", the default, or True; only with symmetric=True) also
+    closes that basis under S^+_tot and S^-_tot for a head of S >= 1, as
+    the cluster route does (nrgclustermps, "The multiplet of a head"): a
+    head is solved as one member of its multiplet (a triplet as |1, 0>),
+    and its truncated left basis splits the multiplet in the tail like an
+    anisotropy (a triplet head of 3 spins, 0.57 of the peak off the exact
+    route, its last shell split by 1.8e-2 omega_N against 1e-13 exact).
+    The other members on its half of S^z, (S^+)^k|GS> or (S^-)^k|GS>
+    (multiplet_members, S read as the allowed value nearest to the
+    measured <S^2>, mixing warned above SU2_TOL), join with their flip
+    images through nrgclustermps._union_basis (flip=True, cut at
+    ENRICH_TOL, the JOIN_TOL of _joined_basis), which is closed under R
+    and S^+ alike; with no member (S = |M0|, every doublet and singlet)
+    the basis is the one of _joined_basis, bit for bit. The members are a
+    larger variational basis, so they are joined at any field too. False
+    leaves them out. info["su2"] holds the dict of multiplet_members (None
+    with su2=False or symmetric=False) and info["nunion"] the vectors of
+    the union before its cut (None without members)."""
     from .ysr import tunneling_operators
+    _check_su2(su2, symmetric)
     ns, wil = _layout(fc)
     if not 0 <= k0 < len(wil) - 1:
         raise ValueError("k0 must be a Wilson site before the last one, "
@@ -852,18 +919,40 @@ def handover_shell(fc, k0, U=0.0, imp=None, export=None, pad_bonds=None,
     for X in Xs:
         Xd = X.get_dagger()
         antis.append(X*Xd + Xd*X)
+    su2_info, nunion = None, None
     if symmetric:
-        if getattr(fc, "B_imp", 0.0) != 0.0:
-            raise ValueError("handover_shell: symmetric=True needs B = 0, "
-                             "where H commutes with the flip of all spins")
+        # the joined basis is a larger variational basis, so it needs no
+        # symmetry of H: at B != 0 it holds both members of a multiplet the
+        # field splits less than the tail resolves, which the plain basis of
+        # the lower member alone does not (61% off the exact route at
+        # B = 1e-9 on three spins, audit_2026_12_13); the tail averages the
+        # partner spectra only at B = 0 (nrgspectral._flip_symmetric).
         # R^T O R of the operators read below (spin_flip_matrix: R c_up
-        # R^dag = c_dn, R c_dn R^dag = -c_up), H itself at B = 0; X^dag_s
-        # is a spinor like c^dag_s, and {X, X^dag} of one spin goes to that
-        # of the other
-        flips = [(hb, 1.0), (fu, (fd, -1.0)), (fd, (fu, 1.0)),
+        # R^dag = c_dn, R c_dn R^dag = -c_up), H itself only at B = 0;
+        # X^dag_s is a spinor like c^dag_s, and {X, X^dag} of one spin goes
+        # to that of the other
+        flips = [(fu, (fd, -1.0)), (fd, (fu, 1.0)),
                  (Xs[0], (Xs[1], -1.0)), (Xs[1], (Xs[0], 1.0)),
                  (antis[0], (antis[1], 1.0)), (antis[1], (antis[0], 1.0))]
-        bm, labels = _joined_basis(fc, ex, p, Nop, Szop, flips=flips)
+        if getattr(fc, "B_imp", 0.0) == 0.0:
+            flips.append((hb, 1.0))
+        if su2 is not False:
+            exports, su2_info = _head_members(fc, ex, export, pad_bonds)
+        if su2_info is not None and su2_info["members"]:
+            # the union of the head, its members and their flip images,
+            # with the rules the cluster route gives it (f_up, f_dn, and H
+            # at B = 0); the tip vertices and their anticommutators are
+            # contracted in full, and only H is read as symmetric there
+            from . import nrgclustermps as ncm
+            ufl = [(fu, (fd, -1.0)), (fd, (fu, 1.0))]
+            if getattr(fc, "B_imp", 0.0) == 0.0:
+                ufl.append((hb, 1.0))
+            bu, labels, nunion = ncm._union_basis(
+                fc, exports, p, {}, flip=True, enrich=False,
+                tol=ncm.ENRICH_TOL, flips=ufl)
+            bm = lambda op, symmetric=False: bu(op, symmetric and op is hb)
+        else:
+            bm, labels = _joined_basis(fc, ex, p, Nop, Szop, flips=flips)
         V = np.eye(len(labels))
     else:
         bm = lambda op, symmetric=False: ex.block_matrix(op, p)
@@ -880,7 +969,9 @@ def handover_shell(fc, k0, U=0.0, imp=None, export=None, pad_bonds=None,
                                        anti=anti, block_tol=BLOCK_TOL,
                                        info=dict(k0=k0, p=p, chi=chi,
                                                  U=U, B=getattr(fc, "B_imp",
-                                                                0.0)))
+                                                                0.0),
+                                                 su2=su2_info,
+                                                 nunion=nunion))
     return sh, ex
 
 
@@ -1028,7 +1119,8 @@ class HeadTailSpectrum(object):
     minus the weight of the tail poles at every energy: the part of
     X^dag|GS> outside the hand-over basis), overlap (the weights of both
     routes in the window w_join/window to w_join*window, by sign of w,
-    and on each side of w_join), join and the head chain (chain)."""
+    and on each side of w_join), join, su2 (the multiplet of the head,
+    handover_shell's info["su2"]) and the head chain (chain)."""
 
     def __init__(self, **kw):
         self.__dict__.update(kw)
@@ -1038,7 +1130,7 @@ def head_tail_poles(fc, m=4, k0=None, n_tail=None, keep=800, T=0.0, U=0.0,
                     nkry=90, w_join=None, stop_tol=1e-4, stop_extra=6,
                     wilson_tail=None, task=True, Nf=None, Sz=None,
                     window=None, solved=False, pad_bonds=None, symmetric="auto",
-                    flip=None, join="fade", q=0.0):
+                    flip=None, join="fade", q=0.0, su2="auto"):
     """Poles of the STM spectrum A(w) of ysr.py on the chain fc (a
     ysr.spin_chain_on_metal, or a spin-1/2 ysr.kondo_chain at Delta = 0,
     or a ysr.anderson_spin_chain with one level, whose tip vertex is
@@ -1074,17 +1166,34 @@ def head_tail_poles(fc, m=4, k0=None, n_tail=None, keep=800, T=0.0, U=0.0,
     when the MPO of H has dropped a Wilson bond inside the hand-over block
     (lost_wilson_bonds, README section 9). symmetric goes to handover_shell,
     a hand-over basis closed under the flip of all spins: "auto" (the
-    default) takes it for every head at B = 0: a head with a moment
+    default) takes it for every head and every field: a head with a moment
     (2Sz != 0) has a left basis that is not closed (README section 5),
     and so has a truncated head with 2Sz = 0, which is not an eigenstate
     of R = exp(-i pi S^y_tot), so that two starts of one sector give R|GS>
     and |GS>, whose plain bases hand over the up and the down spectrum
     (audit_2026_12_13, measured 4.3e-2 of the peak apart on a cluster
     head); on a head closed under R to JOIN_TOL the joined basis adds
-    nothing.
-    True asks for it and raises at B != 0, False is the plain left basis. flip goes
+    nothing. At B != 0 it keeps both members of a multiplet the field
+    splits less than the tail resolves, which the basis of the lower
+    member alone loses (61% off the exact route at B = 1e-9 on three
+    spins, audit_2026_12_13).
+    True asks for it, False is the plain left basis. su2 goes to
+    handover_shell: "auto" (the default) and True also join the left
+    bases of the other members of the multiplet of a head of S >= 1, as
+    the cluster route does (nrgclustermps.multiplet_members), False leaves
+    them out; True with symmetric=False raises. flip goes
     to nrgspectral.spectral_poles (None: the average of partner spectra at
     B = 0, kept on with either basis).
+
+    TASK carries the certificates of the cluster route
+    (nrgclustermps._phase_b): the change of the curve TASK feeds between
+    the last two Krylov checks and the Ritz residuals of its poles in the
+    window (head_task_poles with tol = nrgclustermps.TASK_TOL, in
+    task["krylov"]; a RuntimeWarning naming nkry when they fail at nkry
+    blocks), and the TASK missing weight, the part of X^dag|GS> and X|GS>
+    outside the one-site tangent space (a RuntimeWarning naming maxm
+    above nrgclustermps.TASK_MISSING_TOL of the sum rule). The poles are
+    those of nkry blocks either way: the certificate stops nothing.
     Returns a HeadTailSpectrum."""
     import warnings
     from .ysr import tunneling_operators
@@ -1099,6 +1208,7 @@ def head_tail_poles(fc, m=4, k0=None, n_tail=None, keep=800, T=0.0, U=0.0,
                          % (symmetric,))
     if join not in JOINS:
         raise ValueError("join must be one of %s, got %r" % (JOINS, join))
+    _check_su2(su2, symmetric)
     tunneling_operators(fc, U=U, q=q, site=_layout(fc)[0]) # U, q before any solve
     # k0 and the tail from fc, before the solve, so that a refused hand-over
     # does not pay for a DMRG solve (the solved copy keeps fc's Wilson chain)
@@ -1117,13 +1227,17 @@ def head_tail_poles(fc, m=4, k0=None, n_tail=None, keep=800, T=0.0, U=0.0,
     wp = getattr(fc, "wilson_params", None) or {}
     Lambda = wp.get("Lambda", abs(t[0]/t[2]) if len(t) > 2 else 4.0)
     if solved:
+        if Nf is not None or Sz is not None:
+            raise ValueError("head_tail_poles: with solved=True the state of "
+                             "fc is used as it is, so Nf and Sz are not read; "
+                             "set the sector of fc instead")
         c, e0 = fc, float(np.real(fc.gs_energy()))
     else:
         c, e0 = head_state(fc, Nf=Nf, Sz=Sz)
-    if symmetric == "auto":
-        symmetric = getattr(c, "B_imp", 0.0) == 0.0
+    if symmetric == "auto": # the joined basis, at any field (handover_shell)
+        symmetric = True
     sh, ex = handover_shell(c, k0, U=U, Lambda=Lambda, pad_bonds=pad_bonds,
-                            symmetric=symmetric, q=q)
+                            symmetric=symmetric, q=q, su2=su2)
     omega_k0 = sh.omega
     lost = [k for k in lost_wilson_bonds(c) if k < k0]
     if lost:
@@ -1166,7 +1280,10 @@ def head_tail_poles(fc, m=4, k0=None, n_tail=None, keep=800, T=0.0, U=0.0,
     om, wt = [r.omega[sel]], [r.weight[sel]*f[sel]]
     p = None
     if task:
-        p = head_task_poles(c, U=U, nkry=nkry, q=q)
+        from . import nrgclustermps as ncm
+        p = head_task_poles(c, U=U, nkry=nkry, q=q, tol=ncm.TASK_TOL,
+                            w_join=w_join, window=window, join=join, T=T)
+        _warn_task(p, nkry, c.maxm)
         g = 1.0 - join_share(p["omega"], w_join, window, join)
         selp = g > 0.0
         om.append(p["omega"][selp])
@@ -1190,7 +1307,46 @@ def head_tail_poles(fc, m=4, k0=None, n_tail=None, keep=800, T=0.0, U=0.0,
                             sum_rule=sum_rule,
                             missing_weight=r.sum_rule - r.total,
                             overlap=ov, window=(lo, hi), chain=c, T=T,
-                            omega_N=r.omega_n[-1], join=join)
+                            omega_N=r.omega_n[-1], join=join,
+                            su2=sh.info.get("su2"))
+
+
+def _warn_task(p, nkry, maxm):
+    """The warnings of head_tail_poles on its TASK poles p (the dict of
+    head_task_poles with a certificate), with the bounds of the cluster
+    route (nrgclustermps._phase_b): the missing weight relative to the sum
+    rule above TASK_MISSING_TOL, which names maxm (it does not depend on
+    nkry), and a curve that has not stopped changing at nkry blocks, which
+    names nkry. A certificate that is NaN fails."""
+    import warnings
+    from . import nrgclustermps as ncm
+    sr = p["sum_rule"]
+    share = abs(p["missing_weight"])/sr if sr > 0.0 else np.inf
+    p["missing_share"] = float(share)
+    if ncm._over(share, ncm.TASK_MISSING_TOL):
+        warnings.warn("head_tail_poles: TASK on the head misses %.3g of the "
+                      "sum rule (task[\"missing_share\"], provisional bound "
+                      "%g): that is the part of X^dag|GS> and X|GS> outside "
+                      "the one-site tangent space of the head, which a "
+                      "larger Krylov space does not change; raise maxm "
+                      "(maxm=%r)" % (share, ncm.TASK_MISSING_TOL, maxm),
+                      RuntimeWarning, stacklevel=3)
+    x = p["krylov"]
+    # the warning reads the change of the curve only: the residual gate of
+    # the cluster route (TASK_RESIDUAL, tuned on cluster heads) fails on a
+    # converged spin head (a residual of 1.97 at nkry 90 and 180 on one spin
+    # at rho J = 0.2, whose window weights moved by 0.4% from 90 to 180,
+    # audit_2026_12_13), so the residual stays in the certificate only
+    held = x["held"] if x is not None else None
+    held = list(held) if isinstance(held, (list, tuple)) else [held]
+    if x is not None and x["converged"] is False and "change" in held:
+        warnings.warn("head_tail_poles: the Krylov space of TASK does not "
+                      "pass its certificate at %d blocks (nkry = %d): the "
+                      "curve TASK feeds changed by %.3g of its peak at the "
+                      "last check (bound %g, at two checks in a row); raise "
+                      "nkry (nkry=%r)"
+                      % (x["blocks"][0], int(nkry), x["change"], x["tol"],
+                         nkry), RuntimeWarning, stacklevel=3)
 
 
 def stm_spectrum(es, ns=1, n_head=12, site=None, Js=0.5, JK=0.2, Lambda=4.0,
@@ -1271,7 +1427,7 @@ def get_stm_spectrum(fc, es, U=0.0, head="dmrg", nz=1, b=None, omega0=None,
                      T=0.0, keep=800, m=4, k0=None, n_tail=None, nkry=90,
                      stop_tol=1e-4, stop_extra=6, tip_fermi=True,
                      return_poles=False, symmetric="auto", join="fade",
-                     q=0.0):
+                     q=0.0, su2="auto"):
     """ysr.get_stm_spectrum(fc, es, submode="NRG"): A(w) at the energies es,
     in the units of the TASK route (the chain's own normalization;
     multiply by fc.dos_factor for the continuum, for the composite vertex
@@ -1281,7 +1437,8 @@ def get_stm_spectrum(fc, es, U=0.0, head="dmrg", nz=1, b=None, omega0=None,
     the parameters fc stores, with fc's solver settings).
 
     head="dmrg" (the default) is head_tail_poles(fc, m, k0, n_tail, keep,
-    T, U, nkry, stop_tol, stop_extra, symmetric, join) for every twist: the
+    T, U, nkry, stop_tol, stop_extra, symmetric, join, su2) for every
+    twist: the
     DMRG head (fc's own maxm, nsweeps and cutoff), the NRG tail and the
     TASK poles of the
     head above the scale of the hand-over. head="exact" skips DMRG: the
@@ -1310,6 +1467,19 @@ def get_stm_spectrum(fc, es, U=0.0, head="dmrg", nz=1, b=None, omega0=None,
         raise NotImplementedError("head=\"exact\" builds a start shell of "
                                   "spins only; an Anderson level takes "
                                   "head=\"dmrg\"")
+    if head == "exact": # the keywords of the DMRG head are not read there
+        given = dict(m=m, k0=k0, nkry=nkry, symmetric=symmetric, join=join,
+                     su2=su2)
+        import inspect
+        sig = inspect.signature(get_stm_spectrum).parameters
+        defaults = {k: sig[k].default for k in given}
+        bad = sorted(k for k in given if given[k] != defaults[k])
+        if bad:
+            raise ValueError("head=\"exact\" has no DMRG head, so %s %s not "
+                             "read; leave %s out or use head=\"dmrg\""
+                             % (", ".join(bad), "is" if len(bad) == 1
+                                else "are", "it" if len(bad) == 1
+                                else "them"))
     if b is None:
         b = 0.8 if nz == 1 else (0.6 if nz < 4 else 0.4)
     ns, wil = _layout(fc)
@@ -1335,7 +1505,7 @@ def get_stm_spectrum(fc, es, U=0.0, head="dmrg", nz=1, b=None, omega0=None,
             r = head_tail_poles(c, m=m, k0=k0, n_tail=n_tail, keep=keep, T=T,
                                 U=U, nkry=nkry, stop_tol=stop_tol,
                                 stop_extra=stop_extra, symmetric=symmetric,
-                                join=join, q=q)
+                                join=join, q=q, su2=su2)
             scales.append(r.omega_N)
         results.append(r)
     floor = nrgspectral.FLOOR*max(scales)
@@ -1571,7 +1741,42 @@ def task_poles_from_inputs(inputs, nkry=90, stop=None, every=5):
     return p
 
 
-def head_task_poles(c, U=0.0, nkry=90, q=0.0):
+def _task_certificate(inputs, hmax, nkry, tol, w_join, window, join, T):
+    """The Krylov run of head_task_poles with the certificate of the
+    cluster route and no stop: nrgclustermps._TaskStop reads the curve
+    TASK feeds (its poles weighted by 1 - join_share, broadened at T and
+    CHECK_B) every TASK_EVERY blocks, but it only records, so the run is
+    the one of nkry blocks to the bit (task_poles: a stop that never
+    returns True). The poles returned are then measured once more against
+    the last check, as at the cap of nrgclustermps._task_run: they are
+    converged when the curve changed by at most tol of its peak at the
+    last two checks and every pole of the window that carries weight has
+    a Ritz residual below TASK_RESIDUAL times b|w|, or when the Krylov
+    space is exhausted. Returns (p, krylov), krylov the certificate dict
+    of nrgclustermps._merge_krylov for this one run."""
+    from . import nrgclustermps as ncm
+    st = ncm._TaskStop(hmax, tol, w_join, window, join, T, ncm.CHECK_B)
+
+    def watch(p):
+        st(p)
+        return False # record only: the poles of nkry blocks, unchanged
+    p = task_poles_from_inputs(inputs, nkry=nkry, stop=watch,
+                               every=ncm.TASK_EVERY)
+    res = p.get("residual")
+    exhausted = res is not None and not np.any(np.asarray(res) != 0.0)
+    blocks = int(p.get("blocks", nkry))
+    if not st.checks or st.checks[-1]["blocks"] != blocks:
+        st(p) # the poles returned, against the last check
+    last = st.checks[-1]
+    held = None if exhausted else last["held"]
+    run = dict(blocks=blocks, stopped=False, exhausted=bool(exhausted),
+               change=last["change"], residual=last["residual"], held=held,
+               checks=len(st.checks), converged=held is None)
+    return p, ncm._merge_krylov([run], tol, nkry)
+
+
+def head_task_poles(c, U=0.0, nkry=90, q=0.0, tol=None, w_join=None,
+                    window=None, join="fade", T=0.0):
     """TASK poles of the STM spectrum of the head state c (a solved chain,
     one of definite parity): task_poles of the tunneling operators X^dag
     of both tip spins (ysr.tunneling_operators), four starts in one
@@ -1579,9 +1784,28 @@ def head_task_poles(c, U=0.0, nkry=90, q=0.0):
     electron poles at +w, the hole poles at -w), "weight",
     "missing_weight" (the sum rule <{X, X^dag}> minus the weights: the
     part of X^dag|GS> outside the one-site tangent space and the Krylov
-    space) and "dimension" (of the Krylov basis)."""
+    space), "dimension" (of the Krylov basis), "residual" (the Ritz
+    residual of every pole, task_poles), "sum_rule" (the sum over both
+    spins of <{X, X^dag}>) and "krylov".
+
+    tol (None by default: no check, krylov None) is the bound of the
+    Krylov certificate of the cluster route (_task_certificate,
+    head_tail_poles passes nrgclustermps.TASK_TOL), read on the curve TASK
+    feeds through the join (w_join, window, join; w_join None: all of
+    TASK) at T. It does not stop the run: the poles are those of nkry
+    blocks to the bit, with or without tol."""
     from .ysr import tunneling_operators
     Xd = tunneling_operators(c, U=U, q=q, site=len(c.impurity))
-    p = task_poles(c, Xd, nkry=nkry)
+    krylov = None
+    if tol is None:
+        p = task_poles(c, Xd, nkry=nkry)
+    else:
+        inputs = task_inputs(c, Xd)
+        t = np.abs(np.asarray(wilson_parameters(c)[1], dtype=float))
+        hmax = float(np.max(t)) if len(t) else 0.0
+        p, krylov = _task_certificate(inputs, hmax, nkry, tol, w_join,
+                                      window, join, T)
     return dict(omega=p["omega"], weight=p["weight"],
-                missing_weight=p["missing_weight"], dimension=p["dimension"])
+                missing_weight=p["missing_weight"], dimension=p["dimension"],
+                residual=p["residual"],
+                sum_rule=float(np.sum(p["sum_rule"])), krylov=krylov)

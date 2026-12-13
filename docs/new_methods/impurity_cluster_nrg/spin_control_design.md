@@ -389,3 +389,31 @@ change.
 6. SU(2) symmetric tensors.
    - "not now".
    - "plan it as its own project".
+
+## Step 0, measured (2026-12-13)
+
+Four cold solves of one sector per orbital, v3, 30 sweeps, at maxm 64 and
+128, on the 20-orbital head with 14 Wilson sites:
+
+| orbital, sector | maxm | energies of the four starts | <S^2> |
+|---|---|---|---|
+| o1, (32, 0) | 64 | -3.29517, -3.28931, -3.28860, -3.28864 | 2.49, 2.07, 2.94, 2.91 |
+| o1, (32, 0) | 128 | -3.29803, -3.29798, -3.29801, -3.29805 | 0.99, 1.00, 0.97, 1.10 |
+| o10, (34, 0) | 64 | -3.27113, -3.26695, -3.28144, -3.27138 | 4.21, 3.42, 2.38, 3.96 |
+| o10, (34, 0) | 128 | -3.28668, -3.27632, -3.27698, -3.27763 | 1.72, 3.07, 3.02, 2.88 |
+| o13, (33, 1) | 64 | -3.29345, -3.29505, -3.29326, -3.29490 | 3.00, 3.07, 1.73, 3.01 |
+| o13, (33, 1) | 128 | -3.30032, -3.29864, -3.29946, -3.30032 | 1.90, 2.86, 2.83, 1.91 |
+
+Two different things happen. For o1 at maxm 128 the four starts agree
+to 6e-5 in energy, <S^2> is close to 1, the states overlap by about 0.2,
+and the spans of {psi, R psi} of two starts agree to 3e-3 to 5e-2: this
+is one broken-symmetry state and its flip image, which the closure of
+the hand-over under R already takes care of. For o10 and o13 the starts
+land in orthogonal states (overlaps below 1e-3, spans of {psi, R psi}
+orthogonal too) whose energies differ by up to 1e-2 at maxm 128, above
+the last hopping of the head (5.6e-3). These are different local minima
+of the sector solve, not a mixture of the members of one multiplet. So
+a spin term does not address the spread of o10 and o13: the lever there
+is the minimization itself (more starts with the lowest kept, or warm
+paths, which gave a spread of 9e-4 at maxm 128 on o1), and the spin term
+stays an option for the singlet-triplet choice of o1 only.

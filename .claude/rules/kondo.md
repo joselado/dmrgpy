@@ -35,6 +35,9 @@ paths:
   - "tests/test_audit_2026_12_13_task.py"
   - "tests/test_audit_2026_12_13_union.py"
   - "tests/test_audit_2026_12_13_joined.py"
+  - "tests/test_audit_2026_12_13_spinroute.py"
+  - "tests/test_audit_2026_12_13_tail.py"
+  - "tests/test_audit_2026_12_13_tailcost.py"
   - "tests/test_sector_graded_bonds.py"
   - "src/dmrgpy/pyitensor/task.py"
 ---
@@ -1156,6 +1159,25 @@ and symmetry checked on a random probe basis of bond dimension 3 at
 `JOINED_FLIP_TOL` = 1e-7 before use, and builds each MPO once; do NOT
 drop the probe check, since a wrong image would silently change the
 tail (`tests/test_audit_2026_12_13_joined.py`).
+
+The spin route of `nrgmps` (third hunt of audit_2026_12_13). The joined
+basis is a larger variational basis, so `symmetric="auto"` takes it at
+any field, with H out of the flip rules at B != 0 and the partner
+average of the tail off there; do NOT go back to the plain basis at
+B != 0 (61% off at B = 1e-9). A head of S >= 1 joins the other members
+of its multiplet through `nrgclustermps._union_basis` (`su2="auto"`,
+`_head_members`), and a doublet keeps `_joined_basis` exactly. The TASK
+of the spin route carries the certificate of the cluster's Krylov stop
+as an observer (the poles stay those of nkry blocks) and warns naming
+nkry on the change of the curve only, since `TASK_RESIDUAL` fails on a
+converged spin head (1.97 at nkry 90 and 180); do NOT add the residual
+gate to that warning without re-tuning it on spin heads
+(`tests/test_audit_2026_12_13_spinroute.py`). `fermion_impurity_shell`
+switches its flip average off, with a warning, when the spectra of 2Sz
+and -2Sz differ by more than `FLIP_SPECTRUM_TOL` = 1e-8 of their spread
+(`tests/test_audit_2026_12_13_tail.py`). The NRG tail bins its poles
+once per block pair for all tips, and `nrgspectral.curves` broadens
+several tips with one kernel (`tests/test_audit_2026_12_13_tailcost.py`).
 
 **TASK in reals on a "python" head (2026-12-13).** `nrgmps._task_state`
 hands TASK the real gauge of the state of a real H when it drops at most

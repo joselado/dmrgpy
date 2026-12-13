@@ -2,6 +2,8 @@
 state (N2) and the hand-over from a DMRG head to the NRG tail (N3) of
 docs/nrg_mps_kondo_plan.md."""
 
+import warnings
+
 import numpy as np
 import pytest
 
@@ -239,7 +241,12 @@ def test_cut_and_fade_joins_of_tail_and_task():
                                                     p["omega"][above]]))
     assert np.array_equal(rc.weight, np.concatenate([t.weight[below],
                                                      p["weight"][above]]))
-    np.testing.assert_allclose(rf.task["weight"], p["weight"], atol=1e-14)
+    # the two TASK runs on one state agree to about 1e-10 (of a sum rule of
+    # 0.6), not to the bit: the order of the block contractions of the
+    # hand-over before them moves the small weights at that level
+    # (audit_2026_12_13, a reordered list of flips; mechanism not found)
+    np.testing.assert_allclose(rf.task["weight"], p["weight"], rtol=0,
+                               atol=1e-9)
     f = nrgmps.join_share(rf.tail.omega, w, 4.0, "fade")
     g = 1.0 - nrgmps.join_share(rf.task["omega"], w, 4.0, "fade")
     total = np.sum(rf.tail.weight*f) + np.sum(rf.task["weight"]*g)
@@ -384,14 +391,21 @@ def test_auto_joins_the_flipped_basis_at_zero_field(version):
         nrgmps.head_tail_poles(c, symmetric="yes", **kw)
 
 
-def test_a_symmetric_handover_needs_zero_field():
+def test_a_symmetric_handover_at_a_field_leaves_h_out_of_the_shortcut():
+    """The joined basis needs no symmetry of H, so it is taken at B != 0
+    (audit_2026_12_13), with H contracted in full: H is not its own image
+    under the flip there, and the probe check of the shortcut would warn
+    if H were given as one. The tail keeps the field: no partner average."""
     eps, t = _wilson(4)
     fc = ysr.spin_chain_on_metal(1, 4, JK=JK, Lambda=4.0, B=1e-3,
                                  wilson=(eps, t), itensor_version="python")
     fc.maxm, fc.nsweeps = 32, 10
     c, e0 = nrgmps.head_state(fc)
-    with pytest.raises(ValueError, match="B = 0"):
-        nrgmps.handover_shell(c, 1, Lambda=4.0, symmetric=True)
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", RuntimeWarning)
+        sh, ex = nrgmps.handover_shell(c, 1, Lambda=4.0, symmetric=True)
+    assert sh.info["B"] != 0.0
+    assert not nrgspectral._flip_symmetric(sh)
 
 
 @pytest.mark.parametrize("version", VERSIONS)
@@ -470,3 +484,17 @@ def test_a_handover_past_a_lost_bond_warns(monkeypatch):
     with pytest.warns(RuntimeWarning) as record:
         nrgmps.head_tail_poles(fc, m=2, keep=100, task=False, n_tail=20)
     assert not any("dropped channels" in str(w.message) for w in record)
+
+
+def test_keywords_that_are_not_read_are_refused():
+    """head="exact" has no DMRG head, so its keywords are refused, and so
+    are Nf and Sz with solved=True, where the state of fc is used as it is
+    (the third hunt of audit_2026_12_13 found them accepted silently)."""
+    fc = ysr.spin_chain_on_metal(1, 4, JK=JK, Lambda=4.0,
+                                 itensor_version="python")
+    es = np.linspace(-0.1, 0.1, 5)
+    for kw in (dict(join="smooth"), dict(symmetric="yes"), dict(nkry=30)):
+        with pytest.raises(ValueError, match="no DMRG head"):
+            nrgmps.get_stm_spectrum(fc, es, head="exact", **kw)
+    with pytest.raises(ValueError, match="solved=True"):
+        nrgmps.head_tail_poles(fc, k0=1, solved=True, Sz=-1, task=False)

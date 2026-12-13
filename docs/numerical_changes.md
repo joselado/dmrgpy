@@ -4011,6 +4011,25 @@ number.
 
 The record is `docs/audit_2026_12_13_hole_hunt.md`. What moves:
 
+On the spin route of `nrgmps` (`head_tail_poles`, `get_stm_spectrum`,
+`stm_spectrum`), `symmetric="auto"` takes the joined basis at any field,
+not only at B = 0. On three spins with the metal under the middle spin,
+a field of 1e-9 had put the tail 61% max and -19% mean off the exact
+route, and it is now 6% and -0.4%, as at B = 0; at B = 1e-3 it moves from
+7% and -0.4% to 7% and -0.3%. A head of spin S >= 1 (`su2="auto"`) also
+hands over the bond basis of the other members of its multiplet: on a
+triplet of three spins at maxm 64 the tail moves from 57% to 45% off the
+exact route and the split of the triplet in the last shell from 1.8e-2
+to 8.8e-3 omega_N (at maxm 128 the route is 16% off, split 1.7e-5).
+Doublet heads are unchanged.
+
+On the exact route of `nrgspectral`, a cluster with a Zeeman field is no
+longer averaged over the spin flip by `fermion_impurity_shell`: the
+average had given the zero-field curve (to 1e-14 of the peak on a trimer
+at B = 0.05, against 0.29 of the peak for the field), and it is now
+switched off with a warning. The binning of the NRG poles and the curves
+of several tips (`nrgspectral.curves`) give the same numbers to rounding.
+
 The hand-over basis of a head with 2Sz = 0 is closed under the flip of
 all spins R = exp(-i pi S^y_tot), as it was already for 2Sz != 0
 (`basis="joined"` of the cluster route, `symmetric="auto"` of
