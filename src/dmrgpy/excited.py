@@ -228,6 +228,11 @@ def get_excited_states_sa(self,n=2,nguard=0):
 
 EXCITED_METHODS = ("penalty","state_averaged")
 
+# the keywords get_excited_states_dmrg takes besides n: scale= sets the
+# overlap penalty between states and noise= is a no-op kept for old calls,
+# so neither has anything to act on at n=1
+PENALTY_ONLY_KEYWORDS = ("noise","scale")
+
 
 def hilbert_dimension(self):
     """The dimension of the chain's Hilbert space, or None when a site
@@ -364,6 +369,13 @@ def get_excited_states(self,n=2,purify=True,method="penalty",**kwargs):
 #        print("Non-Hermitian Hamiltonian, using Arnoldi method")
         return excited_states_non_hermitian(self,n=n,**kwargs)
     if n==1: # workaround for just the ground state
+        # the keywords of the overlap-penalty search (PENALTY_ONLY_KEYWORDS,
+        # which get_excited_states_dmrg takes at n>=2 and the ED reader at
+        # any n) have no penalty to act on with one state; they are dropped
+        # here, and anything else still goes to get_gs/gs_energy, which
+        # refuse an unknown keyword
+        kwargs = {k:v for k,v in kwargs.items()
+                  if k not in PENALTY_ONLY_KEYWORDS}
         w = self.get_gs(**kwargs)
         e0 = self.gs_energy(**kwargs)
         # np.array, not a bare list: every other return of this function
@@ -378,7 +390,13 @@ def get_excited_states(self,n=2,purify=True,method="penalty",**kwargs):
     if not purify: # just compute excited states
         return get_excited_states_dmrg(self,n=n,**kwargs) # compute 
     else: # purify the states
-        es,ws = get_excited_states_dmrg(self,n=n+2,**kwargs) # compute
+        # two extra states to purify with, but never more than the space
+        # (the sector, when one is set) holds: the guard above checks n
+        # only, and on "python" an extra state with no room in a sector
+        # left it through the charge penalty and raised for a legal n
+        # (n=6 of the 6 states of Nf=2 on 4 spinless sites)
+        nsolve = n+2 if (dim is None or dim<=0) else min(n+2,dim)
+        es,ws = get_excited_states_dmrg(self,n=nsolve,**kwargs) # compute
         ws = gram_smith(ws) # orthogonalize the MPS
         ws = remove_none(ws) # remove None wavefunctions
         ne = len(ws) # number of states

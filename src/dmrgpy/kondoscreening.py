@@ -182,20 +182,26 @@ def _impurity_charge_frozen(self, imps, mode):
 
 def single_occupancy_block(self, imps, mode="DMRG"):
     """<a|rho_imp|b> on the states with one electron on the impurity
-    orbitals imps, modes ordered level by level, up then down"""
+    orbitals imps, modes ordered level by level, up then down. In a
+    conserved sector an entry that changes a conserved charge (c^dag_dn
+    c_up in an Sz sector) is an exact zero, read by correlator.sector_vevs
+    without a measurement; outside a sector every entry is vev() as
+    before."""
+    from .correlator import sector_vevs
     c = [op for i in imps for op in (self.Cup[i], self.Cdn[i])]
     cd = [op for i in imps for op in (self.Cdagup[i], self.Cdagdn[i])]
     nm = [op for i in imps for op in (self.Nup[i], self.Ndn[i])]
     m = len(c)
-    rho = np.zeros((m, m), dtype=complex)
+    ops = []
     for a in range(m):
         for b in range(m):
             op = cd[b]*c[a] if a != b else nm[a]
             for k in range(m):
                 if k != a and k != b:
                     op = op - op*nm[k] # times (1 - n_k)
-            rho[a, b] = self.vev(op, mode=mode)
-    return rho
+            ops.append(op)
+    return np.array(sector_vevs(self, ops, mode=mode),
+                    dtype=complex).reshape(m, m)
 
 
 class KondoScreeningMixin():
