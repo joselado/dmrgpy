@@ -1333,9 +1333,12 @@ def get_stm_spectrum(fc, es, delta=None, imp=None, site=None, U=0.0, q=0.0,
     between two superconducting leads (JK = 2) the tip on the left and on
     the right spin then differed by 0.13 of the peak. A level degenerate
     only by spin rotation gives the same curve for every member, so the
-    average changes it at roundoff only. False takes the ground state of
-    the chain as it is, and so does ED after set_gs. On DMRG, True raises
-    (use get_kondo_spectrum's n_gs for a manifold there)."""
+    average changes it at roundoff only. A level of one member is set on
+    a copy of the chain too, so a state just above it (a doublet 1e-6
+    above a singlet near a YSR transition) is not averaged in. False
+    takes the ground state of the chain as it is, and so does ED after
+    set_gs. On DMRG, True raises (use get_kondo_spectrum's n_gs for a
+    manifold there)."""
     es = np.asarray(es, dtype=float)
     if submode == "NRG":
         # experimental while its row of the capability table says so
@@ -1379,7 +1382,12 @@ def get_stm_spectrum(fc, es, delta=None, imp=None, site=None, U=0.0, q=0.0,
                 and getattr(getattr(fc, "ED_obj", None), "_injected_state", False))
     if ed and ground_level is not False and not injected:
         members = _ed_ground_level(fc)
-        if len(members) > 1: # the T = 0 average over the level
+        # the T = 0 average over the level, also for a level of one
+        # member: the ED routes read an unset ground state as every state
+        # within their absolute dex = 1e-5, which near a YSR transition
+        # took the doublet into a singlet ground state with equal weight
+        # (0.33 of the peak off, 2026-12-13 hole hunt)
+        if members:
             c, out = copy.deepcopy(fc), 0.0
             for wf in members:
                 c.set_gs(wf)

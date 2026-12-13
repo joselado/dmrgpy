@@ -34,6 +34,9 @@ P_CUT = 1e-6
 # the half width 1/(2 pi T2) of a free-spin line (in energy, h/(2 pi T2)):
 # its energy is then within that of an eigenvalue
 RITZ_TOL = 0.1
+# The number of DMRG eigenstates by default (nstates=, read on mode="DMRG"
+# only; any other value on mode="ED" raises)
+NSTATES = 16
 # The operator norm of the drive, for the estimate of the saturation of the
 # strongest line (lineshape.band_margin), is taken from NORM_ITER steps of
 # power iteration on its ED matrix
@@ -145,7 +148,7 @@ def get_esr_spectrum(chain, f, tip=None, site=0, drive=None, detection=None,
                      T=1.0, T1=100., T2=50., f_ref=None, rabi=1e-3,
                      vrf_over_vdc=0.,
                      phase=0., site_weights=None, mode="ED", submode=None,
-                     nstates=16, nkry=None, method="rates", nharm=2,
+                     nstates=NSTATES, nkry=None, method="rates", nharm=2,
                      p_cut=P_CUT, h=H_EV_GHZ, kB=KB_EV_K, return_parts=False,
                      return_poles=False):
     """See ESRSpectrumMixin.get_esr_spectrum"""
@@ -157,6 +160,23 @@ def get_esr_spectrum(chain, f, tip=None, site=0, drive=None, detection=None,
                              or not isinstance(nkry, (int, np.integer))
                              or nkry < 1):
         raise ValueError("nkry must be a positive integer, got %r" % (nkry,))
+    # a keyword the call does not read raises rather than being ignored:
+    # nkry sizes the Krylov space of submode="KRYLOV" only, nstates the
+    # DMRG eigenstates only (decided on the mode asked for, so that the
+    # automatic fallback of mode="DMRG" to ED keeps its nstates)
+    if nkry is not None and submode is None:
+        raise ValueError("get_esr_spectrum: nkry= sizes the Krylov space of "
+                         "submode=\"KRYLOV\" and is not read with "
+                         "submode=None; leave it out")
+    if mode == "ED" and nstates != NSTATES:
+        raise ValueError("get_esr_spectrum: nstates= is the number of DMRG "
+                         "eigenstates and is not read on mode=\"ED\"; leave "
+                         "it out, or use mode=\"DMRG\"")
+    if mode == "DMRG" and (isinstance(nstates, bool)
+                           or not isinstance(nstates, (int, np.integer))
+                           or nstates < 1):
+        raise ValueError("nstates must be a positive integer, got %r"
+                         % (nstates,))
     if method not in ("rates", "floquet"):
         raise ValueError("method must be \"rates\" or \"floquet\"")
     if method == "floquet" and mode != "ED":
@@ -277,7 +297,7 @@ class ESRSpectrumMixin():
                          detection=None, T=1.0, T1=100., T2=50., f_ref=None,
                          rabi=1e-3, vrf_over_vdc=0., phase=0.,
                          site_weights=None,
-                         mode="ED", submode=None, nstates=16, nkry=None,
+                         mode="ED", submode=None, nstates=NSTATES, nkry=None,
                          method="rates", nharm=2,
                          p_cut=P_CUT, h=H_EV_GHZ, kB=KB_EV_K,
                          return_parts=False, return_poles=False):
@@ -349,6 +369,8 @@ class ESRSpectrumMixin():
               Faster when few states are populated and many lie in the
               window, slower when most are populated; raises when nkry is
               too small to converge the final states of the window lines.
+              nkry with submode=None, and nstates other than its default
+              on mode="ED", raise, since neither is read there.
               Both raise, naming submode=None, when a final state relaxes
               into states below emax that the basis does not hold (on DMRG
               this is checked when H conserves Sz, as it does with the tip

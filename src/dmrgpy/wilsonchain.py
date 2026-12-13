@@ -592,7 +592,7 @@ def boson_bath_chain(n, alpha=0.1, s=0.4, wc=1.0, Lambda=2.0, kind="C2",
     open_wilson_chain."""
     if s <= 0.0:
         raise ValueError("the bath exponent s must be positive")
-    timp = np.sqrt(2.0*alpha*wc/(1.0 + s))
+    timp = wc*np.sqrt(2.0*alpha/(1.0 + s)) # t^2 = int_0^wc 2 alpha wc^(1-s) w^s dw
     dos = lambda e: e**s if e > 0.0 else 0.0
     if kind == "standard":
         eps, t = wilson_chain(n, Lambda=Lambda, band=(0.0, wc), dos=dos)

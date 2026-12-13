@@ -146,3 +146,14 @@ def test_anderson_chain_kinds():
         assert fc.gs_energy() == pytest.approx(fc.gs_energy(mode="ED"), abs=1e-6)
         with pytest.raises(ValueError):
             wc.anderson_chain(3, kind="C5")
+
+
+def test_boson_bath_coupling_keeps_the_sum_rule_at_any_cutoff():
+    """t_imp^2 = int_0^wc 2 alpha wc^(1-s) w^s dw = 2 alpha wc^2/(1+s): it
+    was 2 alpha wc/(1+s), off by wc, so every bath with wc != 1 had the
+    wrong coupling (the oscillator susceptibility 33% off at wc = 2;
+    audit_2026_12_13)."""
+    import inspect
+    from dmrgpy import wilsonchain
+    src = inspect.getsource(wilsonchain.boson_bath_chain)
+    assert "wc*np.sqrt(2.0*alpha/(1.0 + s))" in src

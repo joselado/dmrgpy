@@ -3757,7 +3757,7 @@ the workflow's folder:
 - **FIXED** excitation_gap() read the minimum of a 41-point grid; the
   cat state raised RuntimeError where the table promises its refusal.
   `tests/test_audit_2026_12_13_infgap.py`.
-- **FIXED, not committed by 09:00** (tests running): zaverage_stm_spectrum
+- **FIXED**: zaverage_stm_spectrum
   ignored parity=, get_stm_spectrum on ED read a one-member level through
   an absolute window (0.33 of the peak off its T = 0 level on the singlet
   side), and get_esr_spectrum accepted nkry= and nstates= where it reads
@@ -3774,6 +3774,22 @@ per step of `anneal`, the cluster overhead outside the sweeps. Test items:
 two bounds measured at one start (the hand-over joined-basis test and
 the triplet test), two probes of the capability table that cannot fail,
 and no TASK-against-ED test of the Ternes spectrum with a field off z.
+
+## The eighth hunt, a last workflow of twelve lenses
+
+Twelve read-only Opus lenses with a nine-minute box at 08:40; the lead
+ran the nine scripts of medium severity on `c6808ec6`. Confirmed: the
+coupling of a boson bath (`wilsonchain.boson_bath_chain`) was off by
+sqrt(wc), 33% on the oscillator susceptibility at wc = 2 (**FIXED**,
+`tests/test_open_wilson_chain.py`); `Fermionic_Chain.get_gr` does not
+return the retarded Green's function (relative error 1.05); the charge
+gap at a ground level holding N and N + 1 is refused or biased; the IETS
+spin-flip readers subtract the vev of one ground state (3.9% off the
+connected reference); two README examples are wrong (the bond-dimension
+convergence script, and the bilinear-biquadratic energy, -4.79 where the
+AKLT point gives -3.33). All but the first are open. Not confirmed: the
+sweep record of v3 CBE, the charge gap of a Hamiltonian that breaks N,
+and the discarded weight reported by v3.
 
 ## Refuted, or not confirmed by their own run
 

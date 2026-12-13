@@ -566,9 +566,11 @@ def zaverage_stm_spectrum(n, es, J=0.2, Delta=0.0, Lambda=4.0, D=1.0, nz=4,
             info["E0"].append(fc.gs_energy())
         ops = None if operators is None else operators(fc_gs)
         # the pole check at the widths of this broadening, one warning
-        # over all the twists (below)
+        # over all the twists (below); the state is chosen above, so
+        # stm_poles neither probes nor solves it again (parity=False), and
+        # its elastic-weight warning still reads it
         with taskdmrg.collect_loose_poles() as found:
-            p = stm_poles(fc_gs, U=U, nkry=nkry, operators=ops,
+            p = stm_poles(fc_gs, U=U, nkry=nkry, operators=ops, parity=False,
                           pad_bonds=pad_bonds, expand_bonds=expand_bonds,
                           expand_rounds=expand_rounds,
                           width=_pole_width(fc, None, b=b, omega0=omega0,

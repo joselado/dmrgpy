@@ -4072,6 +4072,12 @@ right-hand side of the CVM conjugate gradient is cut at cvm_maxm.
 Implicit purification expands first when a term skips a site (8.4e-4 at
 T = 1 on a ring). maxent with odd n uses n moments. excitation_gap() is
 refined between grid points.
+On ED, `ysr.get_stm_spectrum` reads a ground level of one member as
+that level (it was read through an absolute window of 1e-5, 0.33 of the
+peak off on the singlet side of a YSR transition). The coupling of a
+boson bath is t_imp = wc sqrt(2 alpha/(1+s)): every `spin_boson_chain`
+and `oscillator_chain` with wc != 1 changes (the oscillator
+susceptibility was 33% low at wc = 2); wc = 1 is unchanged.
 
 The hand-over basis of a head with 2Sz = 0 is closed under the flip of
 all spins R = exp(-i pi S^y_tot), as it was already for 2Sz != 0
