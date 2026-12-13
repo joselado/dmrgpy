@@ -1554,6 +1554,25 @@ def curve(es, omega, weight, T=0.0, omega_N=None, b=0.6, omega0=None,
 # ---------------------------------------------------------------------------
 
 SNAP = 1e-9 # the window cut moves up past levels within SNAP of it
+FLIP_SPECTRUM_TOL = 1e-8 # fermion_impurity_shell averages the spectra of
+# 2Sz and -2Sz only when they agree to this, relative to the spread of the
+# energies: a cluster with a field (H(B) = H(0) + B Sz) has the
+# eigenvectors of B = 0, and the average gave the B = 0 shell exactly
+
+
+def _flip_gap(E):
+    """The largest difference between the spectra of (Ne, 2Sz) and
+    (Ne, -2Sz), on their common length, over the spread of all energies."""
+    allE = np.concatenate([np.asarray(e, dtype=float) for e in E.values()])
+    spread = float(np.max(allE) - np.min(allE)) if allE.size else 0.0
+    gap = 0.0
+    for (ne, s2), e in E.items():
+        p = E.get((ne, -s2))
+        if s2 > 0 and p is not None:
+            m = min(len(e), len(p))
+            if m:
+                gap = max(gap, float(np.max(np.abs(e[:m] - p[:m]))))
+    return gap/spread if spread > 0.0 else 0.0
 
 
 def _as_blocks(blocks):
@@ -1718,7 +1737,9 @@ def fermion_impurity_shell(E, F, ops=None, mu=0.0, window=None, qref=0,
     RuntimeWarning that names what to store. A floor below the ground
     state of E raises. qref: even, the labels of the
     shell are (Ne - qref, 2Sz), so that (-1)^Q is the fermion parity.
-    flip (default True, a cluster with no field) sets the energies of
+    flip (default True, a cluster with no field; switched off with a
+    warning when the spectra of 2Sz and -2Sz differ by more than
+    FLIP_SPECTRUM_TOL, as a field makes them) sets the energies of
     (Ne, 2Sz) and (Ne, -2Sz) to their mean and lets the iteration do the
     same on every shell. omega is the scale of the shell (impurity_poles
     sets D).
@@ -1754,6 +1775,15 @@ def fermion_impurity_shell(E, F, ops=None, mu=0.0, window=None, qref=0,
     floor = {} if floor is None else {int(k): float(x)
                                       for k, x in floor.items()}
     E = {lab: e.copy() for lab, e in E.items()}
+    if flip:
+        gap = _flip_gap(E)
+        if gap > FLIP_SPECTRUM_TOL:
+            warnings.warn("fermion_impurity_shell: the spectra of 2Sz and "
+                          "-2Sz differ by %.3g of the spread of the energies "
+                          "(a magnetic field?), which the flip average would "
+                          "erase; it is switched off (flip=False)" % gap,
+                          RuntimeWarning, stacklevel=2)
+            flip = False
     if flip:
         for (ne, s2), e in list(E.items()):
             p = (ne, -s2)
