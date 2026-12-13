@@ -1744,6 +1744,7 @@ class Chain
     MPS
     sum_mps(MPS const& wf1, MPS const& wf2) const
         {
+        require_same_sites(wf1,wf2,"sum_mps");
         return sum(wf1,wf2,{"MaxDim",maxm_,"Cutoff",cutoff_});
         }
 
@@ -1771,6 +1772,7 @@ class Chain
         std::vector<MPS> terms;
         for (size_t k=0;k<wfs.size();++k)
             {
+            require_same_sites(wfs[0],wfs[k],"sum_mps_weighted");
             MPS t = wfs[k];
             t *= coefs[k];
             terms.push_back(t);
@@ -7485,6 +7487,19 @@ class Chain
         bool same = (length(psi)==length(A));
         for (int j=1; same && j<=length(psi); ++j)
             same = length(commonInds(inds(A(j)),inds(psi(j))))>0;
+        if (!same) throw_foreign_sites(where);
+        }
+
+    // The operands of a sum must share their site indices with each other
+    // (ITensor's operator+= aborts otherwise, 2026-12-13 audit). They are
+    // compared with each other, not with sites_, so states promoted to the
+    // dense sites still add while the chain is in a sector.
+    void
+    require_same_sites(MPS const& a, MPS const& b, char const* where) const
+        {
+        bool same = (length(a)==length(b));
+        for (int j=1; same && j<=length(a); ++j)
+            same = hasIndex(b(j),siteIndex(a,j));
         if (!same) throw_foreign_sites(where);
         }
 

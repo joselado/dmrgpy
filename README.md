@@ -264,14 +264,20 @@ ns = 6 # number of sites in the spin chain
 spins = ["S=1" for i in range(ns)] # S=1 chain
 sc = spinchain.Spin_Chain(spins) # create spin chain object
 h = 0 # initialize Hamiltonian
-Si = [sc.Sx,sc.Sy,sc.Sz] # store the three components
-for i in range(ns-1): # loop 
-    for S in Si: h = h + S[i]*S[i+1]  # bilinear
-    for S in Si: h = h + 1./3.*S[i]*S[i+1]*S[i]*S[i+1]  # biquadratic
+for i in range(ns-1): # loop over bonds
+    ss = sc.Sx[i]*sc.Sx[i+1] + sc.Sy[i]*sc.Sy[i+1] + sc.Sz[i]*sc.Sz[i+1]
+    h = h + ss + 1./3.*ss*ss # bilinear and biquadratic
 sc.set_hamiltonian(h) # create the Hamiltonian
 print("Energy with DMRG",sc.gs_energy(mode="DMRG"))
 print("Energy with ED",sc.gs_energy(mode="ED"))
+print("Exact AKLT energy",-2./3.*(ns-1))
 ```
+
+The Hamiltonian is `H = sum_i S_i.S_{i+1} + 1/3 (S_i.S_{i+1})^2`. With
+the factor 1/3 this is the AKLT model, whose ground state energy on an
+open chain is exactly -2/3 per bond, -10/3 for 6 sites. Note that the
+biquadratic term is the square of the full `S_i.S_{i+1}`, so it is built
+from `ss` and not component by component.
 
 ## Magnetization of an S=1 spin chain with an edge magnetic field
 ```python
@@ -293,7 +299,6 @@ print("Mz",mz)
 ## Bond dimension energy convergence for an S=1/2 Heisenberg chain
 ```python
 from dmrgpy import spinchain
-import numpy as np
 n= 30 # size of the chain
 spins = ["S=1/2" for i in range(n)] # S=1/2 chain
 sc = spinchain.Spin_Chain(spins) # create spin chain object
@@ -307,12 +312,23 @@ es,des = [],[] # storage of energies and fluctuations
 for maxm in bds: # loop over bond dimension
   sc.set_hamiltonian(h) # create the Hamiltonian
   sc.maxm = maxm # set the bond dimension
+  sc.nsweeps = 10 # number of DMRG sweeps
   e = sc.gs_energy() # get the ground state energy
-  wf = sc.get_gs() ; de = wf.dot(h*(h*wf)) # Energy square
-  de = np.sqrt(np.abs(de-e**2)) # energy fluctuation
+  de = sc.gs_energy_fluctuation() # sqrt(<H^2>-<H>^2)
   es.append(e/n) # store energy
   des.append(de/n) # energy fluctuation
+import matplotlib.pyplot as plt
+plt.errorbar(bds,es,yerr=des,marker="o",capsize=5)
+plt.xlabel("bond dimension") ; plt.ylabel("energy per site") ; plt.show()
 ```
+
+The plot shows the energy per site against the bond dimension, with the
+energy fluctuation per site `sqrt(<H^2>-<H>^2)/n` as error bar. The
+fluctuation is zero for an exact eigenstate, so it tells how close the
+DMRG state is to an eigenstate of H. Compute it with
+`gs_energy_fluctuation()`, and not as `wf.dot(h*(h*wf))`, because `h*wf`
+is cut to the bond dimension `maxm` and the fluctuation then comes out
+much too small.
 
 ![Alt text](images/bond_dimension.png?raw=true "Convergence of the energy as a function of the bond dimension for an S=1/2 chain")
 

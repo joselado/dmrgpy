@@ -208,3 +208,20 @@ def test_python_excited_levels_do_not_move_with_a_constant():
         assert np.allclose(np.array(es) - C, ed, rtol=0.0, atol=2e-10*S), C
         e0 = sc.gs_energy()
         assert abs(e0 - C - ed[0]) < 2e-10*S, C
+
+
+@pytest.mark.parametrize("version", [3, "python"])
+def test_a_sum_of_states_of_two_site_sets_raises(version):
+    """wf_a + wf_b of two chains aborted the process on v3 (ITensor's
+    operator+=); both backends raise ValueError now (audit_2026_12_13)."""
+    from dmrgpy import spinchain, cppext
+    if version == 3 and not cppext.available(3):
+        pytest.skip("no v3 extension")
+    def one():
+        sc = spinchain.Spin_Chain(["S=1/2"]*4, itensor_version=version)
+        sc.set_hamiltonian(sum(sc.Sz[i]*sc.Sz[i+1] for i in range(3)))
+        return sc.get_gs()
+    wa, wb = one(), one()
+    with pytest.raises(ValueError):
+        wa + wb
+    assert abs((wa + wa).dot(wa) - 2.0) < 1e-8

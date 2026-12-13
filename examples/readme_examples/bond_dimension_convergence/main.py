@@ -5,7 +5,6 @@ import os ; import sys ; sys.path.append(os.getcwd()+'/../../../src')
 # chain. We plot the energy per site, and the energy fluctuation
 # sqrt(<H^2>-<H>^2) per site as an error bar. The fluctuation is zero
 # for an exact eigenstate, so it tells how good the state is.
-import numpy as np
 from dmrgpy import spinchain
 
 n = 30 # number of sites
@@ -21,8 +20,7 @@ for maxm in bds:
     sc.maxm = maxm # bond dimension
     sc.nsweeps = 10 # number of DMRG sweeps
     e = sc.gs_energy()
-    wf = sc.get_gs()
-    de = np.sqrt(np.abs(wf.dot(h*(h*wf)) - e**2)) # energy fluctuation
+    de = sc.gs_energy_fluctuation() # energy fluctuation
     es.append(e/n)
     des.append(de/n)
     print(maxm, e/n, de/n)
