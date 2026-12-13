@@ -299,7 +299,8 @@ the cluster NRG with an MPS head, bugs and speed together, read-only
 hunters with every repro run by the lead, all fixed the same night, and
 four more from a second hunt over those fixes, three fixed, and seven
 from a third hunt over the NRG tail and the spin route, all fixed, two in
-part). One more record is not a hunt:
+part, and eight from a fourth over the sector solve, the superconducting
+substrate and the infinite chains, six fixed and two left as picks). One more record is not a hunt:
 `docs/audit_2026_11_15_hole_hunt.md` holds four defects found by the
 2026-11-15 backend benchmark, one fixed at the size it was found at, two
 fixed on 2026-12-06 and one open (see "Left open" below). Four things to
@@ -623,6 +624,9 @@ Kondo, NRG and ESR-STM (`.claude/rules/kondo.md`):
   nkry on the change of the curve only; the exact route switches its flip
   average off when a field splits the spectra
   (`test_audit_2026_12_13_spinroute.py`, `test_audit_2026_12_13_tail.py`).
+- `charge_scan` reports the spread of a sector with one solve at maxm as
+  None and warns naming starts; do NOT report it as 0
+  (`test_audit_2026_12_13_scanspread.py`).
 
 **Out of scope by construction** for every hunt: the vendored ITensor and
 TDVP folders, the three legacy quirks `.claude/rules/cpp-backend.md` lists
@@ -1023,6 +1027,9 @@ rules, with the reasoning and the measurements in
   list-like, so a leftover `Es[p]` raises instead of materializing a chi^4
   array; v3's static observables come from the extracted unit cell
   (`idmrg_cell_`), never from tiling the per-micro-step `idmrg_U_`.
+- Every reader of an infinite chain solves again when a setting of the
+  stored solve changed (`_ensure_ground_state`), and the grouped "python"
+  correlator forms no rank-4 tensor (`test_audit_2026_12_13_infinite.py`).
 - Any `itensor_version=3` VUMPS energy from before 2026-09-12 on a model
   whose exact state is smaller than the requested `maxm` is not comparable
   (`docs/known_issue_v3_vumps_variational_floor.md`, FIXED;

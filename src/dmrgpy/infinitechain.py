@@ -244,6 +244,53 @@ def _window_hamiltonian(h_intra, h_inter, n_uc, n_window):
     return _wrap_terms(terms, "h_window")
 
 
+def _transfer_spectral_radius(Es):
+    """The spectral radius of the unit-cell transfer matrix of `Es`, a
+    `pyitensor.idmrg._TransferChain` (the self-overlap chain or the mixed
+    one `overlap` builds, whose ket and bra bond dimensions may differ).
+
+    Above `idmrg._DENSE_EIG_MAX` it is a matrix-free Arnoldi
+    (scipy.sparse.linalg.eigs, k=1, which="LM") on a matvec that walks the
+    site tensors, O(n_uc chi^3 d) per step and no chi^4 array; the dense
+    `eigvals` of the composed matrix it replaces is O(chi^6) in time and
+    chi^4 in memory, 4 GB at chi=128. Below that size, and when ARPACK
+    does not converge, the dense route runs. The start vector is a seeded
+    random one, not the identity: the mixed matrix need not be square in
+    its bond legs, and a symmetric start can be orthogonal to the dominant
+    eigenvector, which would return a smaller radius silently. A tied
+    pair of opposite sign (a state and its spin-flipped copy) is no
+    problem here, since only the modulus is read."""
+    from .pyitensor import idmrg
+    n_pos = len(Es)
+    first, last = Es.shape(0), Es.shape(n_pos - 1)
+    shape = (last[2], last[3])
+    n = shape[0] * shape[1]
+    closes = shape == (first[0], first[1])
+    if closes and n > idmrg._DENSE_EIG_MAX:
+        from scipy.sparse.linalg import ArpackError, LinearOperator, eigs
+
+        def matvec(x):
+            X = np.asarray(x).reshape(shape)
+            for p in range(n_pos - 1, -1, -1):
+                X = Es.apply_right(p, X)
+            return X.reshape(-1)
+
+        rng = np.random.default_rng(0)
+        v0 = rng.normal(size=n) + 1j * rng.normal(size=n)
+        op = LinearOperator((n, n), dtype=complex, matvec=matvec)
+        try:
+            w = eigs(op, k=1, which="LM", tol=0, maxiter=10000, v0=v0,
+                     ncv=min(n - 1, idmrg._ARPACK_NCV),
+                     return_eigenvectors=False)
+            return float(np.max(np.abs(w)))
+        except (ArpackError, ValueError):
+            pass
+    T4 = idmrg._compose_chain(Es)
+    chi_ket, chi_bra = T4.shape[0], T4.shape[1]
+    w = np.linalg.eigvals(T4.reshape(chi_ket * chi_bra, chi_ket * chi_bra))
+    return float(np.max(np.abs(w)))
+
+
 class _V3Uniform:
     """A grouped mixed-gauge VUMPS state of an itensor_version=3 chain as
     plain arrays: AL, AR of shape (D, d_g, D), C of shape (D, D), the
@@ -503,6 +550,14 @@ class Infinite_Many_Body_Chain:
                                   # *fresh* Chain() has none of them, and
                                   # re-running gs_energy() on a new
                                   # instance would silently lose them.
+        self._solve_key = None   # the settings the stored state was solved
+                                  # with (_solve_settings at the end of
+                                  # gs_energy); _stored_state_holds compares
+                                  # it against the current ones
+        self._h_token = 0        # bumped by set_hamiltonian: the
+                                  # Hamiltonian's part of that key, an
+                                  # integer so it survives copy/deepcopy/
+                                  # pickle (an id() would not)
         self._session3_has_vumps = False  # itensor_version=3 only: whether
                                            # self._session3 last ran
                                            # vumps_ground_state (True) or
@@ -636,6 +691,66 @@ class Infinite_Many_Body_Chain:
         self._session3 = None
         self._session3_has_vumps = False
         self._julia_vumps = None
+        self._solve_key = None
+        self._h_token = getattr(self, "_h_token", 0) + 1
+
+    def _solve_settings(self):
+        """The settings the ground-state solve of this backend and
+        gs_method reads, exactly the arguments gs_energy passes to it, plus
+        the backend, the gs_method and the Hamiltonian. `verbose` is left
+        out (it changes no number), and so is `cutoff` on VUMPS, which
+        does not read it."""
+        v, m = self.itensor_version, self.gs_method
+        key = (v, m, getattr(self, "_h_token", 0))
+        if m == "idmrg":
+            key += (self.maxm, self.cutoff, self.maxiter, self.etol,
+                    self.niter, self.noise, self.noise_iters)
+            if v == 3:
+                key += (self.restarts,)
+        elif v == 3:
+            key += (self.maxm, self.etol, self.maxiter, self.vumps_nrestarts,
+                    max(self.niter, 2))
+        else:
+            key += (self.maxm, self.etol, self.maxiter, self.niter,
+                    self.vumps_nrestarts)
+        return key
+
+    def _has_stored_state(self):
+        """Whether a state for the current backend and gs_method is
+        stored, whatever settings it was solved with."""
+        v, m = self.itensor_version, self.gs_method
+        if v == "julia_live":
+            return self._julia_vumps is not None
+        if v == "python":
+            if m == "idmrg":
+                return self._result is not None
+            if m == "vumps":
+                return self._vumps_result is not None
+            return False
+        if v == 3 and m in ("idmrg", "vumps"):
+            return (self._session3 is not None
+                    and self._session3_has_vumps == (m == "vumps"))
+        return False
+
+    def _stored_state_holds(self):
+        """The one condition under which a reader uses the stored state
+        instead of solving again, the infinite-chain counterpart of
+        groundstate.stored_answer_holds: a state for this backend and
+        gs_method is stored, and the settings it was solved with
+        (_solve_settings) are the current ones. A state from
+        apply_operator/summps (`_state_origin`) depends on no setting and
+        always holds, since gs_energy refuses it; so does a state put in
+        by hand with no key."""
+        if not self._has_stored_state():
+            return False
+        if self._state_origin is not None or self._solve_key is None:
+            return True
+        return self._solve_key == self._solve_settings()
+
+    def _ensure_ground_state(self):
+        """Solve the ground state unless the stored one holds."""
+        if not self._stored_state_holds():
+            self.gs_energy()
 
     def _refuse_julia_live(self, caller):
         """julia_live has a native Julia VUMPS ground state with its static
@@ -796,6 +911,9 @@ class Infinite_Many_Body_Chain:
                 "Infinite_Many_Body_Chain.gs_energy: gs_method={!r} is not "
                 "implemented -- only \"idmrg\" and \"vumps\" are supported "
                 "for itensor_version=3".format(self.gs_method))
+        # stored before any warning, so a warning raised as an error does
+        # not leave a state without its key
+        self._solve_key = self._solve_settings()
         if self.gs_method == "idmrg" and self.n_uc == 1:
             self._measure_cell_asymmetry()
         if self._cell_is_dimerized():
@@ -982,27 +1100,23 @@ class Infinite_Many_Body_Chain:
                 self.n_uc - 1, p))
         if self.itensor_version == "julia_live":
             self._check_julia_live_scope("vev")
-            if self._julia_vumps is None:
-                self.gs_energy()
+            self._ensure_ground_state()
             self._warn_unconverged_vumps_state("vev")
             from .mpsjulialive import vumps as jlvumps
             return jlvumps.onsite_expectation(self._julia_vumps, opname, p)
         if self.itensor_version == "python" and self.gs_method == "idmrg":
-            if self._result is None:
-                self.gs_energy()
+            self._ensure_ground_state()
             if self._cell_is_dimerized():
                 self._warn_dimerized_cell("vev")
             from .pyitensor import idmrg
             return idmrg.onsite_expectation(self._result, opname, p)
         if self.itensor_version == "python" and self.gs_method == "vumps":
-            if self._vumps_result is None:
-                self.gs_energy()
+            self._ensure_ground_state()
             self._warn_unconverged_vumps_state("vev")
             from .pyitensor import vumps
             return vumps.onsite_expectation(self._vumps_result, opname, p)
         if self.itensor_version == 3 and self.gs_method == "vumps":
-            if self._session3 is None or not self._session3_has_vumps:
-                self.gs_energy()
+            self._ensure_ground_state()
             self._warn_unconverged_vumps_state("vev")
             # Which of the two snapshots the run left behind (grouped, or
             # the per-site one the sequential solver keeps) is the C++
@@ -1012,8 +1126,7 @@ class Infinite_Many_Body_Chain:
             # grouped reader that had nothing to read.
             return self._session3.vumps_onsite_expectation(opname, p)
         if self.itensor_version == 3 and self.gs_method == "idmrg":
-            if self._session3 is None or self._session3_has_vumps:
-                self.gs_energy()
+            self._ensure_ground_state()
             if self._cell_is_dimerized():
                 self._warn_dimerized_cell("vev")
             return self._session3.idmrg_onsite_expectation(opname, p)
@@ -1067,34 +1180,29 @@ class Infinite_Many_Body_Chain:
                     opname_i, opname_j))
         if self.itensor_version == "julia_live":
             self._check_julia_live_scope("correlator")
-            if self._julia_vumps is None:
-                self.gs_energy()
+            self._ensure_ground_state()
             self._warn_unconverged_vumps_state("correlator")
             from .mpsjulialive import vumps as jlvumps
             return jlvumps.two_point_correlator(
                 self._julia_vumps, opname_i, p_i, opname_j, r)
         if self.itensor_version == "python" and self.gs_method == "idmrg":
-            if self._result is None:
-                self.gs_energy()
+            self._ensure_ground_state()
             if self._cell_is_dimerized():
                 self._warn_dimerized_cell("correlator")
             from .pyitensor import idmrg
             return idmrg.two_point_correlator(self._result, opname_i, p_i, opname_j, r)
         if self.itensor_version == "python" and self.gs_method == "vumps":
-            if self._vumps_result is None:
-                self.gs_energy()
+            self._ensure_ground_state()
             self._warn_unconverged_vumps_state("correlator")
             from .pyitensor import vumps
             return vumps.two_point_correlator(self._vumps_result, opname_i, p_i, opname_j, r)
         if self.itensor_version == 3 and self.gs_method == "vumps":
-            if self._session3 is None or not self._session3_has_vumps:
-                self.gs_energy()
+            self._ensure_ground_state()
             self._warn_unconverged_vumps_state("correlator")
             # See vev for why the snapshot, not n_uc, picks the reader.
             return self._session3.vumps_two_point_correlator(opname_i, p_i, opname_j, r)
         if self.itensor_version == 3 and self.gs_method == "idmrg":
-            if self._session3 is None or self._session3_has_vumps:
-                self.gs_energy()
+            self._ensure_ground_state()
             if self._cell_is_dimerized():
                 self._warn_dimerized_cell("correlator")
             return self._session3.idmrg_two_point_correlator(
@@ -1158,12 +1266,10 @@ class Infinite_Many_Body_Chain:
                 "supported -- got itensor_version={!r}".format(
                     caller, self.itensor_version))
         if self.gs_method == "idmrg":
-            if self._result is None:
-                self.gs_energy()
+            self._ensure_ground_state()
             return self._result
         if self.gs_method == "vumps":
-            if self._vumps_result is None:
-                self.gs_energy()
+            self._ensure_ground_state()
             if getattr(self._vumps_result, "multisite", False):
                 raise NotImplementedError(
                     "Infinite_Many_Body_Chain.{}: the VUMPS state of this "
@@ -1192,8 +1298,7 @@ class Infinite_Many_Body_Chain:
                 "compiled backend cannot be exported or loaded back); use "
                 "itensor_version=\"python\" for gs_method=\"idmrg\", got "
                 "gs_method={!r}".format(caller, self.gs_method))
-        if self._session3 is None or not self._session3_has_vumps:
-            self.gs_energy()
+        self._ensure_ground_state()
         try:
             D, d_g, AL, AR, C = self._session3.vumps_get_snapshot()
         except RuntimeError:
@@ -1590,14 +1695,10 @@ class Infinite_Many_Body_Chain:
         # fixed-point solvers refuse a tied dominant eigenvalue, which the
         # iDMRG state of a symmetry-broken phase (a cat of the two ordered
         # states) has, while the fidelity itself is well defined there.
-        def radius(Es):
-            T4 = idmrg._compose_chain(Es)
-            chi_ket, chi_bra = T4.shape[0], T4.shape[1]
-            w = np.linalg.eigvals(T4.reshape(chi_ket*chi_bra, chi_ket*chi_bra))
-            return np.max(np.abs(w))
-        rad_ab = radius(idmrg._transfer_chain(cell_a, n_a, bra_list=cell_b))
-        rad_aa = radius(idmrg._transfer_chain(cell_a, n_a))
-        rad_bb = radius(idmrg._transfer_chain(cell_b, n_a))
+        rad_ab = _transfer_spectral_radius(
+            idmrg._transfer_chain(cell_a, n_a, bra_list=cell_b))
+        rad_aa = _transfer_spectral_radius(idmrg._transfer_chain(cell_a, n_a))
+        rad_bb = _transfer_spectral_radius(idmrg._transfer_chain(cell_b, n_a))
         f = rad_ab/np.sqrt(rad_aa*rad_bb)
         return float(f**(1.0/n_sites))
 
@@ -1698,8 +1799,7 @@ class Infinite_Many_Body_Chain:
                 "(itensor_version=3 is handled separately, directly inside "
                 "excitation_energies/excitation_gap)")
         self._require_ground_state("excitation_energies")
-        if self._vumps_result is None:
-            self.gs_energy()
+        self._ensure_ground_state()
         self._warn_unconverged_vumps_state("excitation_energies")
         if self._excitation_env is None:
             from .pyitensor import idmrg_excitations
@@ -1759,8 +1859,7 @@ class Infinite_Many_Body_Chain:
                 "with gs_method=\"vumps\", are supported -- set "
                 "self.gs_method = \"vumps\" before calling "
                 "gs_energy()/excitation_energies()")
-        if self._session3 is None or not self._session3_has_vumps:
-            self.gs_energy()
+        self._ensure_ground_state()
         self._warn_unconverged_vumps_state("excitation_energies")
         return np.array(self._session3.vumps_excitation_energies(k, n))
 
@@ -1909,8 +2008,7 @@ class Infinite_Many_Body_Chain:
                 "unit cell -- only parity-even (e.g. density/spin) operators "
                 "have a well-defined single-site spectral weight here".format(
                     opname))
-        if self._session3 is None or not self._session3_has_vumps:
-            self.gs_energy()
+        self._ensure_ground_state()
         self._warn_unconverged_vumps_state("spectral_weights")
         w, wt, total = self._session3.vumps_spectral_weights(
             opname, p, float(k), int(n))
@@ -2024,8 +2122,7 @@ class Infinite_Many_Body_Chain:
                     "pyitensor.idmrg.local_excitation_gap_windowed is a "
                     "prototype, not stable API, and was deliberately not "
                     "ported to the v3 C++ backend")
-            if self._session3 is None or self._session3_has_vumps:
-                self.gs_energy()
+            self._ensure_ground_state()
             gap, e0_fresh, e0_stored = \
                 self._session3.idmrg_local_excitation_gap_detail(niter)
             _warn_if_growth_missed_local_ground_state(e0_fresh, e0_stored)
@@ -2035,8 +2132,7 @@ class Infinite_Many_Body_Chain:
                 "Infinite_Many_Body_Chain.local_excitation_gap: only "
                 "itensor_version=\"python\" and itensor_version=3 are "
                 "supported, got {!r}".format(self.itensor_version))
-        if self._result is None:
-            self.gs_energy()
+        self._ensure_ground_state()
         from .pyitensor import idmrg
         if window == 0:
             gap, e0_fresh, e0_stored = idmrg.local_excitation_gap(
@@ -2136,8 +2232,9 @@ class Infinite_Many_Body_Chain:
 
         A key the temporary chain does not have raises TypeError, and so
         do `itensor_version` and `mode`, which the chain has but which
-        cannot take effect here, since the window always runs on
-        itensor_version="python" (a misspelled key used to be set where
+        cannot take effect here, since the window always runs on this
+        chain's own backend, itensor_version=3 when the infinite chain is
+        on 3 and "python" otherwise (a misspelled key used to be set where
         nothing reads it, and the call returned the default spectrum bit
         for bit; 2026-09-24b audit, finding 6).
 
@@ -2146,11 +2243,12 @@ class Infinite_Many_Body_Chain:
         (es, correlator), exactly like a finite chain's own
         get_dynamical_correlator.
 
-        Unlike vev/correlator, this does not need self._result (no
-        dependency on a previously converged IDMRGResult, or even on
-        self.itensor_version -- it only needs the Hamiltonian specification
-        from set_hamiltonian), so it works regardless of which backend
-        gs_energy() itself used.
+        Unlike vev/correlator, this does not need a solved infinite
+        state (no dependency on a previously converged IDMRGResult or
+        VUMPSResult -- it only needs the Hamiltonian specification from
+        set_hamiltonian), so it works regardless of gs_method and of
+        whether gs_energy() ran; self.itensor_version only picks the
+        backend of the window.
 
         == A genuinely infinite-chain KPM (not implemented here) ==
 
@@ -2380,8 +2478,7 @@ class Infinite_Many_Body_Chain:
                     "snapshot, which gs_method=\"vumps\" does not build) -- "
                     "set self.gs_method = \"idmrg\" before calling "
                     "gs_energy()/td_dynamical_correlator()")
-            if self._result is None:
-                self.gs_energy()
+            self._ensure_ground_state()
             from .pyitensor import idmrg_window
             return idmrg_window.dynamical_correlator_komega(
                 self._result, n_window, opname_i, opname_j, dt, nt,
@@ -2400,8 +2497,7 @@ class Infinite_Many_Body_Chain:
                 "snapshot, which gs_method=\"vumps\" does not build) -- set "
                 "self.gs_method = \"idmrg\" before calling "
                 "gs_energy()/td_dynamical_correlator()")
-        if self._session3 is None or self._session3_has_vumps:
-            self.gs_energy()
+        self._ensure_ground_state()
         # Same default margin idmrg_window.py's own dynamical_correlator_td
         # uses -- computed here since the v3 binding needs a concrete list
         # (no Python-side IDMRGResult to read n_uc off of on this path).

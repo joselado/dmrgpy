@@ -236,6 +236,12 @@ def broaden_poles(es, omega, weight, b=0.4, omega0=None, gap=0.0,
             col = (slice(None),) + (None,)*(dens.ndim - 1)
             dens = dens*np.abs(es[out])[col]/np.maximum(xe[out], 1e-300)[col]
         A[out] = A[out] + dens
+    at0 = es == 0.0
+    if gap == 0.0 and np.any(at0): # w = 0 is on neither side: the mean of
+        # the limits from both (it was 0, a hole at zero bias)
+        side = broaden_poles(np.array([1e-150, -1e-150]), omega, weight,
+                             b=b, omega0=omega0)[0]
+        A[at0] = 0.5*(side[0] + side[1])
     subgap = dict(omega=omega[sub], weight=weight[sub])
     if delta_sub is not None and np.any(sub):
         lor = delta_sub/(np.pi*((es[:, None] - omega[sub][None, :])**2

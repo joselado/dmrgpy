@@ -69,7 +69,8 @@ cells, for the energy, `vev` and `correlator`; everything else raises an
 error there, and so does `itensor_version=2`. The keywords are:
 
 - `ic.maxm`, `ic.cutoff`: the bond dimension (default 30) and the
-  truncation cutoff. Increase `maxm` until the results stop changing.
+  truncation cutoff; in the ground-state solve only iDMRG reads the
+  cutoff. Increase `maxm` until the results stop changing.
 - `ic.maxiter`, `ic.etol`: the maximal number of iterations and the
   energy tolerance.
 - `ic.vumps_nrestarts`: the number of random starts of VUMPS (default 4).

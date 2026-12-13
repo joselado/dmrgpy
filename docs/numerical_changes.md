@@ -4030,6 +4030,21 @@ at B = 0.05, against 0.29 of the peak for the field), and it is now
 switched off with a warning. The binning of the NRG poles and the curves
 of several tips (`nrgspectral.curves`) give the same numbers to rounding.
 
+`charge_scan` reports the spread of a sector as None, not 0.0, when no two
+of its solves share a bond dimension, and warns, naming starts, when the
+head rests on one solve at maxm, which every default call with a scan
+below maxm does. On the substrate route, `ysrtk.zaverage.broaden_poles`
+at gap 0 gives the grid point w = 0 the mean of the limits from both
+sides (it gave 0), `ysr.tip_convolution` gives w = 0 half weight (a flat
+sample gave rho_tip(V + dw/2): 8.75 at V = +0.30 next to a tip gap of
+0.303, now the midpoint 4.37 on both signs of V), and `subgap_energies`
+refuses a chain of several spins. On infinite chains, `vev` and
+`correlator` solve again when `maxm` or another setting of the solve
+changed since the stored one (the critical TFIM at r = 12 gave the
+maxm = 2 value 0.0955 after `maxm = 16`, against 0.1012), and the grouped
+VUMPS correlator of "python" gives the same numbers without its rank-4
+tensors.
+
 The hand-over basis of a head with 2Sz = 0 is closed under the flip of
 all spins R = exp(-i pi S^y_tot), as it was already for 2Sz != 0
 (`basis="joined"` of the cluster route, `symmetric="auto"` of

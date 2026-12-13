@@ -299,6 +299,11 @@ def subgap_energies(fc, mode="DMRG", nrestart=1, sectors=None,
             "parities are split by a finite-size level of the Wilson chain "
             "and E_free - E_screened is not a subgap energy; use "
             "island_energies")
+    if len(getattr(fc, "impurities", ())) > 1:
+        raise ValueError("subgap_energies is for one impurity spin: this "
+            "chain holds %d (surrogate_kondo_chain), whose parity sectors do "
+            "not fix the state of each spin; use "
+            "ysrtk.surrogate.sector_energies" % len(fc.impurities))
     if getattr(fc, "Delta_sc", 0.0) == 0.0:
         raise ValueError("subgap_energies needs a gap, Delta > 0: at "
             "Delta = 0 the particle number is conserved too, so an Sz "
@@ -1573,7 +1578,10 @@ def tip_convolution(es, A, Delta_tip, gamma=0.0, Vs=None):
     Vs = np.asarray(Vs, dtype=float)
     def current(V):
         rho = bcs_dos(es - V, Delta_tip, gamma) if Delta_tip > 0 else 1.0
-        occ = (es < V).astype(float) - (es < 0.0).astype(float)
+        # theta(-w) at the grid point w = 0 is 1/2 (the midpoint rule), so
+        # the curve of a flat sample is not shifted by half a step
+        occ = (es < V).astype(float) - ((es < 0.0).astype(float)
+                                         + 0.5*(es == 0.0))
         return np.sum(rho*A*occ)*dw
     h = dw
     I1 = np.array([current(V + h/2) for V in Vs])

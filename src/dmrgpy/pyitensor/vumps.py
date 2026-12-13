@@ -1580,22 +1580,27 @@ def two_point_correlator(result, opname_i, p_i, opname_j, r):
     # summed away here), leaving just the (ket-bond, bra-bond) legs open.
     X = np.einsum('lor,loR->rR', AC_op, np.conj(AC)) / norm
 
+    # Each cell step is applied matrix-free, as two tensordots on the
+    # grouped AR (idmrg._apply_site_transfer_from_left, the same staging
+    # as vumps_ms._push_left): O(D^3 d_g) work and no (D,D,D,D) transfer
+    # tensor. Building E_AR and E_AR_op with einsum('lpr,LpR->lLrR') held
+    # two such tensors per call, 16*D^4 bytes each (860 MB peak at D=72,
+    # about 8.6 GB at D=128), for the same number to 1e-14. The v3 twin
+    # (Chain::vx_op_transfer_matrix in mpscpp3/chain_session.h) still
+    # builds the rank-4 tensor and is left open: a memory limit, not a
+    # wrong number.
     if cell_offset > 1:
         # Every fully-crossed cell carries F on ALL of its sub-sites when
         # the string is open, and the plain transfer tensor otherwise.
         M_cross = (_embed_group_operator(sites_uc, n_uc, _string_ops(0, n_uc))
                    if strung else None)
-        AR_cross = AR if M_cross is None else np.einsum('io,lir->lor', M_cross, AR)
-        E_AR = np.einsum('lpr,LpR->lLrR', AR_cross, np.conj(AR))
         for _ in range(cell_offset - 1):
-            X = idmrg._apply_transfer_from_left(E_AR, X)
+            X = idmrg._apply_site_transfer_from_left(AR, M_cross, X)
 
     ops_j = {p_j: mats[1]}
     ops_j.update(_string_ops(0, p_j))               # string up to p_j
     Mj_embed = _embed_group_operator(sites_uc, n_uc, ops_j)
-    AR_op = np.einsum('io,lir->lor', Mj_embed, AR)
-    E_AR_op = np.einsum('lpr,LpR->lLrR', AR_op, np.conj(AR))
-    X = idmrg._apply_transfer_from_left(E_AR_op, X)
+    X = idmrg._apply_site_transfer_from_left(AR, Mj_embed, X)
 
     return complex(coef * np.trace(X))
 

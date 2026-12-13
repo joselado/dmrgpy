@@ -81,13 +81,27 @@ def scan(fc, **kw):
     return c, e0, scan_warnings(wl)
 
 
+SINGLE = "rests on a single solve" # the head is one draw at maxm (default
+# starts=2 with scan_maxm below maxm, test_audit_2026_12_13_scanspread.py)
+
+
+def split(msgs):
+    """(the warnings of a head that rests on a single solve at maxm, the
+    others)."""
+    return ([m for m in msgs if SINGLE in m],
+            [m for m in msgs if SINGLE not in m])
+
+
 def test_a_fixed_neighbour_is_solved_as_asked(monkeypatch):
     """sector=16 on a head whose lowest sector is (17, 1): the head is
     (16, 0) at maxm 64, the scan holds 15, 16 and 17 with their starts and
     nothing else (no recheck, no scan past the edge), and one warning says
-    that (17, 1) is 3.4e-3 below the sector asked for. The neighbours at
+    that (17, 1) is 3.4e-3 below the sector asked for, with the spread
+    not measured (one solve of every sector at maxm 64); another says
+    that the head rests on that single solve. The neighbours at
     maxm 64 serve the hand-over at T > 0 with no new solve. A free scan
-    of the same script gives (17, 1) with fixed None."""
+    of the same script gives (17, 1) with fixed None, and the warning on
+    its single solve only."""
     fc, calls = scripted(monkeypatch)
     c, e0, msgs = scan(fc, sector=16)
     assert c.head_sector == dict(Nf=16, Sz=0) and c.maxm == 64
@@ -99,9 +113,11 @@ def test_a_fixed_neighbour_is_solved_as_asked(monkeypatch):
     assert s["extended"] == 0 and s["recheck"] == [] and s["gap"] is None
     assert s["span"] == (15, 17)
     assert sorted(s["solves"]) == [(15, 1), (16, 0), (17, 1)]
-    (msg,) = msgs
+    single, (msg,) = split(msgs)
+    assert len(single) == 1 and "(16, 0) of sector=" in single[0]
     assert "(Nf, 2Sz) = (16, 0) of sector= is not the lowest" in msg
     assert "(17, 1) is 0.00341 below" in msg and "as asked" in msg
+    assert "not measured" in msg
     st = nrgclustermps.scan_states(c)
     assert [x.head_sector for x in st] == [dict(Nf=15, Sz=1),
                                            dict(Nf=17, Sz=1)]
@@ -110,18 +126,26 @@ def test_a_fixed_neighbour_is_solved_as_asked(monkeypatch):
     fc, calls = scripted(monkeypatch)
     c, e0, msgs = scan(fc)
     assert c.head_sector == dict(Nf=17, Sz=1)
-    assert c.head_scan["fixed"] is None and not msgs
+    single, rest = split(msgs)
+    assert c.head_scan["fixed"] is None and len(single) == 1 and not rest
 
 
 def test_the_fixed_lowest_sector_is_silent(monkeypatch):
     """sector=(17, 1), the lowest sector: the same head as the free scan,
-    with no warning, from the three sectors only."""
+    from the three sectors only, and no warning on the order. With the
+    default starts the head is one solve at maxm 64, which warns; with
+    starts=3 (two solves at maxm 64 that agree) nothing warns."""
     fc, calls = scripted(monkeypatch)
     c, e0, msgs = scan(fc, sector=(17, 1))
     assert c.head_sector == dict(Nf=17, Sz=1)
-    assert e0 == SCRIPT[(17, 1)][64] and not msgs
+    single, rest = split(msgs)
+    assert e0 == SCRIPT[(17, 1)][64] and len(single) == 1 and not rest
     assert sorted({k[:2] for k in calls}) == [(16, 0), (17, 1), (18, 0)]
     assert c.head_scan["fixed"] == (17, 1)
+    fc, calls = scripted(monkeypatch)
+    c, e0, msgs = scan(fc, sector=(17, 1), starts=3)
+    assert e0 == SCRIPT[(17, 1)][64] and not msgs
+    assert c.head_scan["spread"][(17, 1)] == 0.0
 
 
 def test_a_neighbour_below_within_the_spread_is_silent(monkeypatch):
@@ -143,14 +167,16 @@ def test_starts_one_with_a_fixed_sector(monkeypatch):
     """starts=1: the three sectors are scanned once at maxm 32, and only
     the head is solved at maxm 64. The neighbour (17, 1) is known at maxm
     32 only, which can only put it higher, and it is still 3.1e-3 below
-    the head: the warning fires. scan_states solves the two neighbours at
+    the head: the warning fires. The head is one solve at maxm 64, which
+    warns too. scan_states solves the two neighbours at
     maxm 64."""
     fc, calls = scripted(monkeypatch)
     c, e0, msgs = scan(fc, sector=16, starts=1)
     assert calls == [(15, 1, 32), (16, 0, 32), (17, 1, 32), (16, 0, 64)]
     assert c.head_sector == dict(Nf=16, Sz=0) and e0 == SCRIPT[(16, 0)][64]
     assert c.head_scan["solved"] == {} and c.head_scan["gains"] is None
-    (msg,) = msgs
+    single, (msg,) = split(msgs)
+    assert len(single) == 1 and "starts=1" in single[0]
     assert "(17, 1) is 0.00309 below" in msg
     nrgclustermps.scan_states(c)
     assert calls[4:] == [(15, 1, 64), (17, 1, 64)]
@@ -190,8 +216,8 @@ def test_a_head_of_larger_spin_has_the_neighbours_of_its_charge(
     assert sorted({k[:2] for k in calls}) == [(16, 0), (17, 1), (17, 3),
                                               (18, 0)]
     assert c.head_sector == dict(Nf=17, Sz=3) and e0 == SCRIPT[(17, 3)][64]
-    (msg,) = msgs
-    assert "(17, 1) is" in msg
+    single, (msg,) = split(msgs)
+    assert len(single) == 1 and "(17, 1) is" in msg
     st = nrgclustermps.scan_states(c) + nrgclustermps.spin_states(c)
     assert [x.head_sector for x in st] == [dict(Nf=16, Sz=0),
                                            dict(Nf=18, Sz=0),
@@ -211,7 +237,9 @@ def test_a_fixed_sector_at_the_end_of_the_charges(monkeypatch):
         assert c.head_sector == dict(Nf=nf, Sz=0)
         assert c.head_scan["fixed"] == (nf, 0)
         assert c.head_scan["span"] == (keys[0][0], keys[1][0])
-        assert len(msgs) == 1 # the neighbour is 0.5 below
+        single, rest = split(msgs)
+        # the neighbour is 0.5 below, and the head is one solve at maxm 64
+        assert len(rest) == 1 and len(single) == 1
 
 
 @pytest.mark.parametrize("sector,match", [
@@ -384,7 +412,10 @@ def test_a_neighbour_given_on_a_real_head(version):
     assert s["fixed"] == (9, 1)
     assert s["extended"] == 0 and s["recheck"] == [] and s["gap"] is None
     assert sorted(s["solves"]) == [(8, 0), (9, 1), (10, 0)]
-    (msg,) = msgs
+    single, (msg,) = split(msgs)
+    # the head warns when it is one solve at maxm (a retry can add one)
+    nfull = sum(1 for x in s["solves"][(9, 1)] if x["maxm"] == s["maxm"])
+    assert len(single) == (nfull == 1)
     assert "(Nf, 2Sz) = (9, 1) of sector= is not the lowest" in msg
     assert "(8, 0) is" in msg
 

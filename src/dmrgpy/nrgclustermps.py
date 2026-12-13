@@ -680,7 +680,23 @@ def _start_spread(solves):
     dimension. A larger bond dimension can only lower the energy, so
     such a difference is never the truncation; a solve that ends below
     one of a smaller bond dimension is not counted, since there the
-    truncation and the start cannot be told apart."""
+    truncation and the start cannot be told apart.
+
+    None when no two solves share a bond dimension: the spread is then
+    unknown, not 0. With scan_maxm below maxm the default starts=2 gives
+    one solve at scan_maxm and one at maxm per sector, and a solve at
+    maxm that stopped in an excited state by less than the truncation
+    gain from the scan ends below the scan, so the formula above gave
+    exactly 0 there for a single draw (on a head of 34 sites at maxm 128
+    two starts of one sector land in orthogonal local minima up to 1e-2
+    apart). A solve at maxm above its scan by more than START_TOL makes
+    charge_scan solve the sector again at maxm, so such a pair never
+    stays alone."""
+    counts = {}
+    for a in solves:
+        counts[a["maxm"]] = counts.get(a["maxm"], 0) + 1
+    if not any(n > 1 for n in counts.values()):
+        return None
     out = 0.0
     for a in solves:
         for b in solves:
@@ -769,7 +785,11 @@ def charge_scan(fc, ne=None, span=1, scan_maxm=SCAN_MAXM, scan_nsweeps=None,
     and the order is decided again (recheck). The spread of two solves at
     equal maxm is counted by _start_spread, so an order that is still
     within twice that spread gives the warning on the spread below, which
-    names starts. Each sector is solved again at most once per scan. When
+    names starts. When the gap is above every gain the order is checked,
+    since a solve stopped high by less than its gain cannot cross a gap
+    larger than that gain, but the state of the head itself is then still
+    one draw at fc.maxm. Each sector is solved again at most once per
+    scan. When
     scan_maxm is not below fc.maxm the scan is itself a solve at fc.maxm,
     and the gain is then the spread of two starts at equal bond dimension,
     not a truncation gain; the check is the same.
@@ -782,9 +802,29 @@ def charge_scan(fc, ne=None, span=1, scan_maxm=SCAN_MAXM, scan_nsweeps=None,
     Two more RuntimeWarnings: the lowest sector still at the edge after
     that (it names span, ne and sector=), and the next sector within twice the error of the
     order. That error is the largest spread of the solves of one sector
-    over their starts (_start_spread, over all sectors of the scan); with
-    starts=1 it is also the energy the lowest sector gained from the scan
-    to fc.maxm, since the other sectors were not solved there.
+    over their starts (_start_spread, over the sectors of the scan whose
+    spread is known); with starts=1 it is also the energy the lowest
+    sector gained from the scan to fc.maxm, since the other sectors were
+    not solved there. A spread is known only for a sector with two solves
+    at one bond dimension, and an unknown spread is None, never 0: when
+    no sector has one, the error of the order is unknown and this warning
+    is not read (in a free scan with starts > 1 the order is then the one
+    the recheck has checked by the gains).
+
+    The state of the head is certified against the starts only when its
+    sector has at least two solves at fc.maxm. When it rests on a single
+    solve there (and is not the scan state of a sector whose solves all
+    stopped above the scan, which warns on its own), a RuntimeWarning says
+    so and names starts: starts counts the scan, so with scan_maxm below
+    fc.maxm the default starts=2 is one solve at fc.maxm per sector and
+    starts=3 gives two, and with scan_maxm at or above fc.maxm starts=2
+    gives two. The reason, in measured terms: on a head of 34 sites at
+    maxm 128 two starts of one sector land in orthogonal local minima up
+    to 1e-2 apart in energy, one start in four finding the lowest
+    (docs/new_methods/impurity_cluster_nrg/spin_control_design.md, Step
+    0), and a solve stopped there by less
+    than its truncation gain ends below its scan, where no check sees it.
+    This warning fires with starts=1 too, and with sector= the same.
 
     sector fixes the head: an int Nf, or a pair (Nf, 2Sz), of the head
     chain (the cluster and its Wilson sites; 2Sz defaults to Nf mod 2).
@@ -803,7 +843,11 @@ def charge_scan(fc, ne=None, span=1, scan_maxm=SCAN_MAXM, scan_nsweeps=None,
     order do not apply. Instead a RuntimeWarning says when a neighbour is
     below the fixed sector by more than twice the error of the order
     above (at least START_TOL relative to max(1, |E0|)); the head is
-    still solved in the sector asked for. With starts=1 a neighbour is
+    still solved in the sector asked for. When that error is unknown (no
+    sector has two solves at one bond dimension) the bound is START_TOL
+    alone, and the warning says that the spread was not measured, so that
+    a neighbour below the head may also be a head solve stopped high.
+    With starts=1 a neighbour is
     known at the scan bond dimension only, which can only put it higher,
     so the truncation cannot make that warning fire there, but it can
     keep it silent.
@@ -826,7 +870,8 @@ def charge_scan(fc, ne=None, span=1, scan_maxm=SCAN_MAXM, scan_nsweeps=None,
     (the sectors solved once more, in order, [] when the gap was above
     every gain); lowest ({(Nf, 2Sz): the energy of the state
     kept for the sector}); spread ({(Nf, 2Sz): _start_spread of its
-    solves}); solved ({(Nf, 2Sz): the chain kept for every other
+    solves, None when no two of them share a bond dimension}); solved
+    ({(Nf, 2Sz): the chain kept for every other
     sector}, empty with starts=1, which scan_states reads, so that a
     hand-over at T > 0 does not solve them again); span ((lowest,
     highest) Nf scanned) and extended (the sectors added beyond the first
@@ -986,8 +1031,8 @@ def charge_scan(fc, ne=None, span=1, scan_maxm=SCAN_MAXM, scan_nsweeps=None,
     nf = win[0]
     final = {key: state(key)[1] for key in keys}
     spread = {key: _start_spread(solves[key]) for key in keys}
+    nfull = sum(1 for x in solves[win] if x["maxm"] == fc.maxm)
     if missed:
-        nfull = sum(1 for x in solves[win] if x["maxm"] == fc.maxm)
         what = ("lowest sector Nf = %d" % nf if fixed is None else
                 "sector (Nf, 2Sz) = (%d, %d) of sector=" % fixed)
         warnings.warn("charge_scan: the %d solves of the %s at maxm = %d all "
@@ -999,6 +1044,22 @@ def charge_scan(fc, ne=None, span=1, scan_maxm=SCAN_MAXM, scan_nsweeps=None,
                       % (nfull, what, fc.maxm, m_scan,
                          low[(win, fc.maxm)][1] - e0, m_scan, starts),
                       RuntimeWarning, stacklevel=2)
+    if not missed and nfull == 1:
+        # the head is one draw at fc.maxm: its spread is unknown, and a
+        # solve stopped high by less than its gain from the scan is not seen
+        what = ("lowest sector Nf = %d" % nf if fixed is None else
+                "sector (Nf, 2Sz) = (%d, %d) of sector=" % fixed)
+        need = 3 if m_scan < fc.maxm else 2
+        warnings.warn("charge_scan: the state of the %s rests on a single "
+                      "solve at maxm = %d, so its spread over random starts "
+                      "is unknown (None in head_scan['spread']), and on a "
+                      "head of 34 sites at maxm 128 one start in four found "
+                      "the lowest state of a sector, the others up to 1e-2 "
+                      "above it; raise starts "
+                      "(starts=%d; starts counts the scan solve at maxm = "
+                      "%d, so starts=%d gives two solves at maxm = %d)"
+                      % (what, fc.maxm, starts, m_scan, need, fc.maxm),
+                      RuntimeWarning, stacklevel=2)
     if (fixed is None and nf in (lo, hi) and 0 < nf < 2*(no + nh)
             and len(energies) > 1):
         warnings.warn("charge_scan: the lowest sector Nf = %d is at the edge "
@@ -1009,8 +1070,13 @@ def charge_scan(fc, ne=None, span=1, scan_maxm=SCAN_MAXM, scan_nsweeps=None,
                       % (nf, lo, hi, extended, span), RuntimeWarning,
                       stacklevel=2)
     others = [key for key in keys if key != win]
-    if others:
-        worst = max(keys, key=lambda key: spread[key])
+    # the error of the order: the largest spread among the sectors whose
+    # spread is known (two solves at one bond dimension); None when no
+    # sector has one, which is unknown and never read as 0
+    known = [key for key in keys if spread[key] is not None]
+    worst, err_start = None, None
+    if others and known:
+        worst = max(known, key=lambda key: spread[key])
         err_start = spread[worst]
         if err_start <= START_TOL*max(1.0, abs(e0)):
             err_start = 0.0 # the solves of every sector agree
@@ -1018,17 +1084,25 @@ def charge_scan(fc, ne=None, span=1, scan_maxm=SCAN_MAXM, scan_nsweeps=None,
         # nothing was decided, so the order is not in doubt; a neighbour
         # below the head by more than twice that error says that the sector
         # asked for is not the lowest, and solver noise never does
-        err = max(err_start, START_TOL*max(1.0, abs(e0)))
+        floor = START_TOL*max(1.0, abs(e0))
+        err = floor if err_start is None else max(err_start, floor)
         below = min(others, key=lambda key: final[key])
         if e0 - final[below] > 2.0*err:
+            if err_start is None:
+                bound = ("more than twice START_TOL (%.3g); the spread of the "
+                         "solves of one sector over their random starts was "
+                         "not measured, since no sector has two solves at "
+                         "one bond dimension, so the head solve may also "
+                         "have stopped high (raise starts)" % err)
+            else:
+                bound = ("more than twice the error of the order, the spread "
+                         "of the solves of one sector over their random "
+                         "starts, at least START_TOL (%.3g)" % err)
             warnings.warn("charge_scan: the sector (Nf, 2Sz) = (%d, %d) of "
                           "sector= is not the lowest of the sectors scanned: "
-                          "(%d, %d) is %.3g below it, more than twice the "
-                          "error of the order, the spread of the solves of "
-                          "one sector over their random starts, at least "
-                          "START_TOL (%.3g); the head is solved in "
-                          "(%d, %d), as asked"
-                          % (fixed + below + (e0 - final[below], err)
+                          "(%d, %d) is %.3g below it, %s; the head is solved "
+                          "in (%d, %d), as asked"
+                          % (fixed + below + (e0 - final[below], bound)
                              + fixed), RuntimeWarning, stacklevel=2)
     elif others:
         if starts == 1:
@@ -1047,7 +1121,10 @@ def charge_scan(fc, ne=None, span=1, scan_maxm=SCAN_MAXM, scan_nsweeps=None,
                               RuntimeWarning, stacklevel=2)
         else:
             gap = min(final[key] for key in others) - e0
-        if err_start > 0.0 and gap < 2.0*err_start:
+        # an unknown error of the order is not read: with starts > 1 the
+        # order was then checked by the gains (recheck), and the head, one
+        # draw at fc.maxm, has the warning above
+        if err_start is not None and err_start > 0.0 and gap < 2.0*err_start:
             warnings.warn("charge_scan: the next sector is %.3g above Nf = "
                           "%d, within twice the spread of the solves of one "
                           "sector over their random starts (%.3g, the %d "
@@ -3427,7 +3504,8 @@ def cluster_poles(hcluster, v, Gamma, tips, nh=14, k0=2, n=40, Lambda=2.0,
     its own fields, Gamma, D, Lambda, z, mesh, n, nh, mu, tD, wilson
     (the chain (eps, t) of n sites) and head_scan (the record of
     charge_scan without the chains it holds: energies, solves with the
-    sweep record of every solve, lowest, spread, gains, gap, recheck,
+    sweep record of every solve, lowest, spread (None for a sector with
+    no two solves at one bond dimension), gains, gap, recheck,
     span, extended, fixed, starts, scan_maxm and maxm). With info=True it
     returns (result, info), info the dict of the certificates of
     head_tail_poles (basis_change, handover_change, ecut_next, ecut_next_min,

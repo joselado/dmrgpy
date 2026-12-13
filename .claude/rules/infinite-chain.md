@@ -7,6 +7,7 @@ paths:
   - "tests/test_infinite*.py"
   - "tests/test_idmrg*.py"
   - "tests/test_vumps*.py"
+  - "tests/test_audit_2026_12_13_infinite.py"
   - "tests/test_lanczos_residual_criterion.py"
   - "examples/idmrg/**"
 ---
@@ -359,7 +360,23 @@ points and 5.8e-17 in the observables). The class is deliberately not
 list-like, so a leftover `Es[p]` raises instead of quietly materializing
 again.
 
+## Stored state and the grouped reader (audit_2026_12_13)
+
+Every reader of an infinite chain asks `_ensure_ground_state`, which
+solves again when the settings of the stored solve (`_solve_settings`:
+the backend, gs_method, the Hamiltonian token and what that solver reads)
+differ from the chain's; do NOT go back to a test on `_vumps_result is
+None` alone, which served the state of maxm = 2 after maxm = 16. The
+grouped VUMPS correlator of "python" walks the transfer of each cell with
+two tensordots and never forms a (D, D, D, D) tensor (860 MB at D = 72
+before), and `overlap` takes its spectral radius by Arnoldi above the
+dense size (`tests/test_audit_2026_12_13_infinite.py`).
+
 ## Open
+
+The v3 grouped correlator (`Chain::vx_op_transfer_matrix`) still forms a
+rank-4 transfer tensor, 8.6 GB at D = 128: a memory limit, not a wrong
+number (audit_2026_12_13).
 
 `pyitensor/idmrg_excitations.py::_deflated_lanczos_run`'s `max(1,|lam|)`
 reference is still absolute (2026-09-25b, left open). `"python"`'s Lanczos

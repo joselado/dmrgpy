@@ -107,7 +107,9 @@ def test_a_gap_above_every_gain_is_not_solved_again(monkeypatch):
     """When the two lowest sectors at maxm are further apart than any
     sector gained from its scan, the scan has checked their order and
     nothing is solved again: the six solves of starts=2, recheck empty,
-    and the gap that was read recorded."""
+    and the gap that was read recorded. The head is then one solve at
+    maxm, so the one warning is that its spread is unknown, naming
+    starts."""
     script = {16: {32: [-1.862], 256: [-1.863]},
               17: {32: [-1.870], 256: [-1.871]},
               18: {32: [-1.850], 256: [-1.851]}}
@@ -115,7 +117,12 @@ def test_a_gap_above_every_gain_is_not_solved_again(monkeypatch):
     with warnings.catch_warnings(record=True) as wl:
         warnings.simplefilter("always")
         c, e0, en = nrgclustermps.charge_scan(fc, ne=3)
-    assert not [w for w in wl if str(w.message).startswith("charge_scan")]
+    (msg,) = [str(w.message) for w in wl
+              if str(w.message).startswith("charge_scan")]
+    assert "Nf = 17 rests on a single solve at maxm = 256" in msg
+    assert "starts=3 gives two solves" in msg
+    assert c.head_scan["spread"] == {(16, 0): None, (17, 1): None,
+                                     (18, 0): None}
     assert c.head_sector == dict(Nf=17, Sz=1) and e0 == -1.871
     assert len(calls) == 6 and c.head_scan["recheck"] == []
     assert c.head_scan["gap"] == pytest.approx(8e-3)

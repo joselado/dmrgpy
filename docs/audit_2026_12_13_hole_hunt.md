@@ -3068,6 +3068,266 @@ VERDICT: HOLE: the carry forms blocks nobody reads: 0.98x at T > 0 and 1.57x at 
 exit 0
 ```
 
+## The fourth hunt, over the sector solve, the superconducting substrate and the infinite chains
+
+Three more read-only Opus lenses: `sector` (the conserved-sector solve
+and its starts, motivated by the step 0 measurement of the design note of
+spin control), `ysrsc` (the spin chain on a superconductor, `ysr`,
+`ysrtk`, `nrgthermo`) and `infinite` (iDMRG and VUMPS). Their repros ran
+on `40031751`.
+
+### F1. With a scan below maxm, charge_scan had one solve per sector at maxm and reported its spread as 0, so a head with sector= was a single draw that its certificate called measured
+
+`bug` &middot; severity **MEDIUM** &middot; CONFIRMED &middot; lens `sector`
+
+**Status**: FIXED, the certificate (the number of solves is the author's
+pick): `_start_spread` is None when no two solves of a sector share a
+bond dimension, the error of the order is unknown then and not
+START_TOL, and charge_scan warns, naming starts, when the head rests on
+one solve at maxm (starts=3 gives two there). Every default call of
+charge_scan, cluster_poles and cluster_didv now warns, as it should on
+this head, where four starts at maxm 128 landed in orthogonal states up
+to 1e-2 apart. Pinned by `tests/test_audit_2026_12_13_scanspread.py`.
+
+```python
+"""cand2: with scan_maxm < fc.maxm, charge_scan(starts=2) solves every
+sector ONCE at fc.maxm (the scan is the other "start"), and _start_spread
+then reports 0 for every sector, since a solve at a larger maxm below one
+at a smaller maxm is never counted. With sector= the recheck is skipped,
+so the head returned at fc.maxm is one random start and its spread is 0,
+and the check on the neighbours uses err = START_TOL. Retries (again())
+fire only when the solve at fc.maxm is ABOVE the scan, which a large
+truncation gain hides (Step 0: o10 at maxm 128, one start in four lowest).
+
+The script runs a tiny head (2 Hubbard orbitals on 4 Wilson sites, 6
+sites, maxm 16, scan_maxm 8) through charge_scan with sector= and without,
+and prints how many solves each sector had at each maxm, the spread and
+the recheck list. This checks the logic only; the size on the real head
+is Step 0's table (P(lowest) about 1/4 per sector at maxm 128 for o10 and
+o13, energies up to 1e-2 apart).
+
+PREDICTION (sector=): every sector has exactly 1 solve at maxm 8 and 1 at
+maxm 16; spread is 0.0 for every sector; recheck []. Free scan: the
+sectors outside the two lowest have 1 solve at maxm 16; spread 0.0 for
+those. Cost: under a minute.
+"""
+import os
+os.environ["MKL_NUM_THREADS"] = "1"
+os.environ["OMP_NUM_THREADS"] = "1"
+os.environ["OPENBLAS_NUM_THREADS"] = "1"
+import sys
+import warnings
+import numpy as np
+sys.path.insert(0, "<11de86a7>5/src")
+from dmrgpy import cppext, nrgclustermps, nrgspectral, wilsonchain
+
+warnings.simplefilter("ignore")
+version = 3 if cppext.available(3) else "python"
+U, e, t12 = 0.5, -0.25, 0.3
+
+
+def hcl(fc, pos):
+    out = 0
+    for i in range(2):
+        p = pos[i]
+        out = out + e*(fc.Nup[p] + fc.Ndn[p]) + U*fc.Nup[p]*fc.Ndn[p]
+    return out + t12*nrgclustermps._hop(fc, pos[0], pos[1])
+
+
+nh = 4
+eps, t = wilsonchain.wilson_chain(20, Lambda=2.0, band=(-0.5, 0.5), z=0.0,
+                                  mesh="zp")
+tD = nrgspectral.bath_hopping(0.05, D=0.5, Lambda=2.0, mesh="zp")
+np.random.seed(0)
+fc = nrgclustermps.cluster_head_chain(hcl, [1.0, 0.3], tD, eps[:nh],
+                                      t[:nh - 1], itensor_version=version,
+                                      maxm=16, nsweeps=12)
+n0 = 2 + nh
+bad = False
+for label, kw in (("sector=", dict(sector=(n0, n0 % 2))),
+                  ("free scan", dict(ne=2))):
+    c, e0, en = nrgclustermps.charge_scan(fc, scan_maxm=8, **kw)
+    hs = c.head_scan
+    print("%s (version %s): head %s E0 %.10f recheck %s"
+          % (label, version, c.head_sector, e0, hs["recheck"]))
+    for key, sv in sorted(hs["solves"].items()):
+        n8 = sum(1 for x in sv if x["maxm"] == 8)
+        n16 = sum(1 for x in sv if x["maxm"] == 16)
+        print("  sector %s: solves at maxm 8: %d, at maxm 16: %d, spread %r"
+              % (key, n8, n16, hs["spread"][key]))
+        if label == "sector=" and (n16 != 1 or hs["spread"][key] != 0.0):
+            bad = True
+print("VERDICT: %s (with sector= each sector has one solve at fc.maxm and "
+      "a spread of 0 by construction)" % ("REFUTED" if bad else "CONFIRMED"))
+```
+
+```
+sector= (version 3): head {'Nf': 6, 'Sz': 0} E0 -1.8910972040 recheck []
+  sector (5, 1): solves at maxm 8: 1, at maxm 16: 1, spread 0.0
+  sector (6, 0): solves at maxm 8: 1, at maxm 16: 1, spread 0.0
+  sector (7, 1): solves at maxm 8: 1, at maxm 16: 1, spread 0.0
+free scan (version 3): head {'Nf': 6, 'Sz': 0} E0 -1.8910972040 recheck []
+  sector (5, 1): solves at maxm 8: 1, at maxm 16: 1, spread 0.0
+  sector (6, 0): solves at maxm 8: 1, at maxm 16: 1, spread 0.0
+  sector (7, 1): solves at maxm 8: 1, at maxm 16: 1, spread 0.0
+VERDICT: CONFIRMED (with sector= each sector has one solve at fc.maxm and a spread of 0 by construction)
+exit 0
+```
+
+A measurement of the same lens, not a finding: on a smaller head (4
+orbitals on 14 Wilson sites, maxm 32), the plain solve reaches the
+lowest state in 6 of 10 starts, and a solve that first sweeps 10 times
+with a random field that keeps S^z, then 20 times without it, in 8 of
+10, a difference inside the counting error of ten starts. Whether that carries to the 34-site head is open. The v3
+start does not follow numpy's seed (a static counter of the process), so
+two processes that build their chains in one order solve the same
+starts; "python" follows the seed.
+
+```
+version 3 numpy seed 0: [-6.4870068796968745, -6.491279917908431, -6.493180677206325]
+version 3 numpy seed 1: [-6.4870068796968745, -6.491279917908431, -6.493180677206325]
+version python numpy seed 0: [-6.4734487661139894, -6.47662686794979, -6.475706830511735]
+version python numpy seed 1: [-6.472610522944386, -6.461644184314266, -6.4875042315057225]
+v3: seed 0 == seed 1 to 1e-9: True; three chains differ: True
+python: seed 0 == seed 1: False
+VERDICT: CONFIRMED (v3 sector start ignores numpy's seed and repeats across processes; python follows it)
+exit 0
+```
+
+### F2. broaden_poles gave exactly 0 at the grid point w = 0 at gap 0, a hole at zero bias on the substrate route
+
+`bug` &middot; severity **LOW** &middot; CONFIRMED &middot; lens `ysrsc`
+
+**Status**: FIXED: w = 0 takes the mean of the limits from both sides,
+as `nrgspectral.broaden` already did. Pinned by
+`tests/test_audit_2026_12_13_ysr.py`.
+
+```
+bdg_chain_dos at Delta=0, n=30, Lambda=4:
+  w = -1.0e-05   A = 0.500000
+  w = -1.0e-150   A = 0.066971
+  w = +0.0e+00   A = 0.000000
+  w = +1.0e-150   A = 0.066971
+  w = +1.0e-05   A = 0.500000
+z=0 mesh: broaden_poles A(0) = 0.000000, nrgspectral.broaden A(0) = 0.057971, A(+-1e-150) = 0.057971 0.057971
+VERDICT: CONFIRMED
+exit 0
+```
+
+### F3. subgap_energies read a surrogate chain of two spins as one spin, and two free doublets came back as a singlet
+
+`bug` &middot; severity **MEDIUM** &middot; CONFIRMED &middot; lens `ysrsc`
+
+**Status**: FIXED: refused, naming `surrogate.sector_energies`. Pinned by
+`tests/test_audit_2026_12_13_ysr.py`.
+
+```
+W = 0.561768, zero-bandwidth E_ysr(N=1) = 3JW/4 - Delta = -0.3736022995
+N=1: E_ysr = -0.3736022995  ground_state = doublet
+N=2: E_ysr = +0.3736022995  ground_state = singlet  (E_even -1.0000000000, E_odd -0.6263977005)
+VERDICT: CONFIRMED
+exit 0
+```
+
+### F4. tip_convolution shifted the bias by half a grid step: 8.75 at V = +0.30 and 0 at V = -0.30 for a flat sample
+
+`bug` &middot; severity **LOW** &middot; CONFIRMED &middot; lens `ysrsc`
+
+**Status**: FIXED: the grid point w = 0 has half weight (the midpoint
+rule), and the curve of a flat sample is symmetric in V. Pinned by
+`tests/test_audit_2026_12_13_ysr.py`.
+
+```
+V=+0.29  tip_convolution=0.0000  exact rho_tip(V)=0.0000  rho_tip(V+dw/2)=0.0000
+V=+0.30  tip_convolution=8.7465  exact rho_tip(V)=0.0000  rho_tip(V+dw/2)=8.7465
+V=+0.31  tip_convolution=3.6578  exact rho_tip(V)=4.7324  rho_tip(V+dw/2)=3.6578
+V=+0.32  tip_convolution=2.7650  exact rho_tip(V)=3.1094  rho_tip(V+dw/2)=2.7650
+V=-0.30  tip_convolution=0.0000  exact rho_tip(V)=0.0000  rho_tip(V+dw/2)=0.0000
+V=-0.31  tip_convolution=8.7465  exact rho_tip(V)=4.7324  rho_tip(V+dw/2)=8.7465
+V=-0.32  tip_convolution=3.6578  exact rho_tip(V)=3.1094  rho_tip(V+dw/2)=3.6578
+VERDICT: CONFIRMED
+exit 0
+```
+
+### F5. The crossing T_K of nrgthermo moves with Lambda (1.034, 1.073, 1.116 at Lambda 2, 3, 4) because its even-odd average interpolates linearly in T on a geometric grid; in ln T the spread is 1%
+
+`physics` &middot; CONFIRMED &middot; lens `ysrsc`
+
+**Status**: OPEN, the author's pick: interpolate in ln T, or keep the
+form of the reference and correct the documented "finite-Lambda" ratios.
+The default Wilson T_K is not affected.
+
+```
+Lambda=2 n=70 bb=1.5 keep=800  T_K(wilson)=1.139210e-05  T_cross(module)=1.177611e-05  T_cross(lnT)=1.143436e-05  ratio_module=1.0337  ratio_lnT=1.0037  module/lnT=1.0299  first-order prediction=1.0302  (4 s)
+Lambda=3 n=50 bb=1 keep=800  T_K(wilson)=1.238183e-05  T_cross(module)=1.329029e-05  T_cross(lnT)=1.234884e-05  ratio_module=1.0734  ratio_lnT=0.9973  module/lnT=1.0762  first-order prediction=1.0764  (3 s)
+Lambda=4 n=40 bb=0.75 keep=400  T_K(wilson)=1.339179e-05  T_cross(module)=1.494252e-05  T_cross(lnT)=1.328926e-05  ratio_module=1.1158  ratio_lnT=0.9923  module/lnT=1.1244  first-order prediction=1.1225  (1 s)
+spread over Lambda: module 0.0821, lnT 0.0114
+VERDICT: CONFIRMED (the Lambda dependence of the crossing T_K is mostly the linear-in-T interpolation)
+exit 0
+```
+
+### F6. rate_parameters(Lambda=) multiplies by A_Lambda on every mesh, also on "zp", where the chain weight is already the continuum residue (1.155 of it)
+
+`interface` &middot; CONFIRMED &middot; lens `ysrsc`
+
+**Status**: OPEN, the author's pick (a `mesh=` or `dos_factor=` keyword).
+
+```
+continuum residue 1.005113e-03
+mean mesh, rate_parameters(Lambda=4): 1.004596e-03  ratio 0.9995
+zp mesh,   rate_parameters(Lambda=4): 1.160103e-03  ratio 1.1542
+zp/mean 1.1548  A_Lambda 1.1552
+VERDICT: CONFIRMED
+exit 0
+```
+
+### F7. The grouped VUMPS correlator held two rank-4 transfer tensors: 860 MB at D = 72, 8.6 GB at D = 128
+
+`cost` &middot; CONFIRMED &middot; lens `infinite`
+
+**Status**: FIXED on "python" (a matrix-free walk of two tensordots per
+cell step, the same numbers to 1e-14), and the spectral radius of
+`overlap` by Arnoldi above the dense size; the v3 twin in C++ is open, a
+memory limit and not a wrong number. Pinned by
+`tests/test_audit_2026_12_13_infinite.py`.
+
+```
+D= 24  grouped peak     10.7 MB   0.032 s | sequential peak   0.08 MB   0.003 s | rel diff 4.4e-15 | 16*D^4 = 5.3 MB
+D= 48  grouped peak    170.3 MB   0.160 s | sequential peak   0.30 MB   0.002 s | rel diff 1.3e-15 | 16*D^4 = 84.9 MB
+D= 72  grouped peak    860.7 MB   0.836 s | sequential peak   0.67 MB   0.003 s | rel diff 1.6e-14 | 16*D^4 = 430.0 MB
+peak ratio D=72/D=48 = 5.05 (D^4: 5.06, D^2: 2.25)
+extrapolated grouped peak at D=128: 8.6 GB
+VERDICT: CONFIRMED quartic memory in grouped VUMPS correlator, routes agree
+exit 0
+```
+
+### F8. After a change of maxm, vev and correlator of an infinite chain served the state of the older solve, on both backends
+
+`bug` &middot; severity **MEDIUM** &middot; CONFIRMED &middot; lens `infinite`
+
+**Status**: FIXED: the settings of the solve are kept with its state
+(`_solve_settings`), and every reader solves again when they changed
+(`_stored_state_holds`, `_ensure_ground_state`). Pinned by
+`tests/test_audit_2026_12_13_infinite.py`.
+
+```
+  Sx Sx at r=12: stale 0.116833  fresh maxm=16 0.088036  maxm=2 0.116833
+backend python: exact e0 -1.2732395447
+  maxm=2 solve, then maxm=16 set : correlator 0.0955026437  e0 -1.2725424859
+  fresh maxm=16                  : correlator 0.1012188677  e0 -1.2732389399
+  maxm=2 value                   : correlator 0.0955026437
+  Sx Sx at r=12: stale 0.116833  fresh maxm=16 0.087891  maxm=2 0.116833
+backend 3: exact e0 -1.2732395447
+  maxm=2 solve, then maxm=16 set : correlator 0.0955026437  e0 -1.2725424859
+  fresh maxm=16                  : correlator 0.1012452826  e0 -1.2732388660
+  maxm=2 value                   : correlator 0.0955026437
+VERDICT: CONFIRMED stale state served after maxm change on ['python', 3]
+exit 0
+```
+
+Not confirmed: a cell of two local dimensions and the per-site values of
+non-uniform fermion cells agree with their references on every route.
+
 ## Refuted, or not confirmed by their own run
 
 - `scan` cand1, a recheck that leaves a third sector unchecked: the

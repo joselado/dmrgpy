@@ -38,6 +38,8 @@ paths:
   - "tests/test_audit_2026_12_13_spinroute.py"
   - "tests/test_audit_2026_12_13_tail.py"
   - "tests/test_audit_2026_12_13_tailcost.py"
+  - "tests/test_audit_2026_12_13_scanspread.py"
+  - "tests/test_audit_2026_12_13_ysr.py"
   - "tests/test_sector_graded_bonds.py"
   - "src/dmrgpy/pyitensor/task.py"
 ---
@@ -1178,6 +1180,14 @@ and -2Sz differ by more than `FLIP_SPECTRUM_TOL` = 1e-8 of their spread
 (`tests/test_audit_2026_12_13_tail.py`). The NRG tail bins its poles
 once per block pair for all tips, and `nrgspectral.curves` broadens
 several tips with one kernel (`tests/test_audit_2026_12_13_tailcost.py`).
+`_start_spread` is None when no two solves of a sector share a bond
+dimension, and charge_scan warns naming starts when the head rests on one
+solve at maxm; do NOT report such a spread as 0, since sector solves of
+a 34-site head land in local minima up to 1e-2 apart
+(`tests/test_audit_2026_12_13_scanspread.py`). `broaden_poles` fills
+w = 0 at gap 0 with the mean of both sides, `tip_convolution` gives
+w = 0 half weight, and `subgap_energies` refuses several spins
+(`tests/test_audit_2026_12_13_ysr.py`).
 
 **TASK in reals on a "python" head (2026-12-13).** `nrgmps._task_state`
 hands TASK the real gauge of the state of a real H when it drops at most

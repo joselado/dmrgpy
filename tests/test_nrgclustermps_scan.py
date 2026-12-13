@@ -97,14 +97,21 @@ def test_start_spread_counts_only_what_the_truncation_cannot_explain():
     """The spread of the solves of a sector over their starts: a solve
     above another one of the same or of a smaller bond dimension counts,
     a solve below one of a smaller bond dimension does not, since the
-    truncation explains it."""
+    truncation explains it. With no two solves at one bond dimension the
+    spread is unknown, None, never 0 (test_audit_2026_12_13_scanspread.py):
+    one solve at maxm 32 and one at maxm 64 is one draw at maxm 64."""
     f = nrgclustermps._start_spread
-    assert f([dict(maxm=32, energy=HIGH32), dict(maxm=64, energy=LOW64)]) == 0
+    assert f([dict(maxm=32, energy=HIGH32), dict(maxm=64, energy=LOW64)]) \
+        is None
     assert f([dict(maxm=32, energy=LOW32), dict(maxm=64, energy=HIGH64)]) \
-        == pytest.approx(HIGH64 - LOW32)
+        is None
+    assert f([dict(maxm=32, energy=LOW32), dict(maxm=64, energy=HIGH64),
+              dict(maxm=64, energy=HIGH64)]) == pytest.approx(HIGH64 - LOW32)
+    assert f([dict(maxm=32, energy=HIGH32), dict(maxm=64, energy=LOW64),
+              dict(maxm=64, energy=LOW64)]) == 0
     assert f([dict(maxm=64, energy=LOW64), dict(maxm=64, energy=HIGH64)]) \
         == pytest.approx(HIGH64 - LOW64)
-    assert f([dict(maxm=32, energy=LOW32)]) == 0
+    assert f([dict(maxm=32, energy=LOW32)]) is None
 
 
 def test_a_scan_solve_that_stops_high_no_longer_decides(monkeypatch):
@@ -140,7 +147,8 @@ def test_a_scan_solve_that_stops_high_no_longer_decides(monkeypatch):
     assert scan["gains"][(17, 1)] == pytest.approx(HIGH32 - LOW64)
     assert scan["lowest"] == {(16, 0): E16[64], (17, 1): LOW64,
                               (18, 0): E18[64]}
-    assert scan["spread"] == {(16, 0): 0.0, (17, 1): 0.0, (18, 0): 0.0}
+    # (18, 0), not rechecked, has one solve at maxm 64: unknown
+    assert scan["spread"] == {(16, 0): 0.0, (17, 1): 0.0, (18, 0): None}
     assert scan["states"] is None
     st = nrgclustermps.scan_states(c)
     assert len(calls) == 8 # nothing solved again
@@ -204,21 +212,26 @@ def test_a_sector_that_never_reaches_its_scan_returns_the_scan(monkeypatch):
 
 def test_starts_that_all_stop_high_are_not_seen(monkeypatch):
     """The limit of several starts, stated in charge_scan: when both
-    solves of Nf = 17 stop in the higher state, no warning on the starts
+    solves of Nf = 17 stop in the higher state, no warning on the spread
     shows it, and the head is Nf = 16. Nf = 16 is n0 - 1, at the edge of
-    the scan, so the scan goes on to Nf = 15, finds it higher, and then
-    nothing warns at all. With a share p of the starts that stop high
-    this happens with p^starts. A third start that finds the lower state gives
-    Nf = 17, and the two solves at maxm 64 that differ go into the
-    warning."""
+    the scan, so the scan goes on to Nf = 15 and finds it higher. With a
+    share p of the starts that stop high this happens with p^starts. The
+    head rests on one solve at maxm 64, so its spread is unknown (None,
+    not the 0 reported before 2026-12-13) and the one warning says so and
+    names starts. A third start that finds the lower state gives Nf = 17,
+    and the two solves at maxm 64 that differ go into the warning."""
     fc, calls = scripted(monkeypatch, {32: [HIGH32], 64: [HIGH64]})
     with warnings.catch_warnings(record=True) as wl:
         warnings.simplefilter("always")
         c, e0, en = nrgclustermps.charge_scan(fc, ne=3)
     msgs = scan_warnings(wl)
-    assert c.head_sector == dict(Nf=16, Sz=0) and not msgs
+    assert c.head_sector == dict(Nf=16, Sz=0)
+    (msg,) = msgs
+    assert "Nf = 16 rests on a single solve at maxm = 64" in msg
+    assert "starts=2" in msg and "starts=3 gives two solves" in msg
     assert c.head_scan["span"] == (15, 18)
-    assert c.head_scan["spread"][(17, 1)] == 0.0
+    assert c.head_scan["spread"][(17, 1)] is None
+    assert c.head_scan["spread"][(16, 0)] is None
 
     # the gain of Nf = 17 from its scan (7.3e-3) is above its gap to
     # Nf = 16 (3.4e-3), so both are solved once more (recheck)
@@ -233,13 +246,16 @@ def test_starts_that_all_stop_high_are_not_seen(monkeypatch):
 def test_solver_noise_is_not_a_miss(monkeypatch):
     """A solve at maxm 64 that ends above the scan by less than START_TOL
     is the same state: it is kept, nothing is solved again and nothing
-    warns."""
+    warns about a miss. The head is one solve at maxm 64, so the one
+    warning is the one of a head with an unknown spread."""
     fc, calls = scripted(monkeypatch, {32: [LOW32], 64: [LOW32 + 1e-9]})
     with warnings.catch_warnings(record=True) as wl:
         warnings.simplefilter("always")
         c, e0, en = nrgclustermps.charge_scan(fc, ne=3)
     assert c.maxm == 64 and e0 == LOW32 + 1e-9
-    assert len(calls) == 6 and not scan_warnings(wl)
+    (msg,) = scan_warnings(wl)
+    assert len(calls) == 6 and "rests on a single solve" in msg
+    assert c.head_scan["spread"][(17, 1)] is None
 
 
 @pytest.mark.parametrize("starts", [0, -1, True, 1.5, "2"])
@@ -255,9 +271,10 @@ def test_two_starts_on_a_real_head(version, monkeypatch):
     """A dimer on 4 Wilson sites (the head of test_nrgclustermps.py,
     which converges to one state whatever the start): every sector has
     one solve at maxm 32 and one at maxm 64, the head is the solve at
-    maxm 64 of Nf = 5, the spread of the starts is solver noise, nothing
-    warns about the starts (Nf = 5 is n0 - 1, so the edge of the scan
-    warns, as it should), and the tail at T > 0 takes the two other states
+    maxm 64 of Nf = 5, the spread of every sector is unknown (None, one
+    solve at maxm 64 each), the one warning is that the head rests on a
+    single solve at maxm 64 and names starts, and the tail at T > 0
+    takes the two other states
     at maxm 64 without a new solve (6 solves in all, where the route
     before solved 3 + 1 + 2)."""
     from test_nrgclustermps import TD, hcluster, wilson
@@ -278,18 +295,20 @@ def test_two_starts_on_a_real_head(version, monkeypatch):
         c, e0, en = nrgclustermps.charge_scan(fc)
     msgs = scan_warnings(wl)
     # Nf = 5 is n0 - 1, so the scan went on to Nf = 4, which is higher,
-    # and nothing warns
-    assert not msgs
+    # and the edge does not warn; the head is one draw at maxm 64
+    (msg,) = msgs
+    assert "Nf = 5 rests on a single solve at maxm = 64" in msg
+    assert "starts=3 gives two solves" in msg
     assert c.head_sector == dict(Nf=5, Sz=1) and c.maxm == 64
     scan = c.head_scan
     assert sorted(scan["solves"]) == [(4, 0), (5, 1), (6, 0), (7, 1)]
     for key, runs in scan["solves"].items():
         assert [r["maxm"] for r in runs] == [32, 64]
         assert runs[0]["energy"] == en[key]
+        assert scan["spread"][key] is None
         # the bound of the scan energies of test_charge_scan_and_the_sum_
         # rule_of_the_enriched_basis; it held on both backends (Triton job
         # 22231938)
-        assert scan["spread"][key] < 1e-6
         assert abs(scan["lowest"][key] - runs[1]["energy"]) < 1e-6
     assert e0 == scan["lowest"][(5, 1)]
     # the scan states alone (states="auto" adds the spin state of 2Sz + 2,
