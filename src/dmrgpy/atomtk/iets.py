@@ -15,8 +15,72 @@ def check_iorb(iorb,norb):
         raise ValueError("iorb must be in [0,%d), got %d"%(norb,iorb))
 
 
+def resolve_submode(fc,mode,submode):
+    """The submode of the correlators of an IETS call. With submode=None
+    the exact Lehmann sum (submode="ED") is taken when the call runs on
+    ED, and a call that runs on DMRG must name one, since the DMRG
+    dispatcher has no "ED" submode and used to refuse the old default
+    deep in the loop, after the first vev."""
+    mode = fc.get_mode(mode=mode) # the solver the call actually runs on
+    if submode is not None: return mode,submode
+    if mode=="ED": return mode,"ED"
+    raise ValueError("IETS with mode='DMRG' needs an explicit submode=, "
+                     "for instance submode='CVM' or submode='KPM' (the "
+                     "default submode='ED' is the exact Lehmann sum and "
+                     "exists only on mode='ED')")
+
+
+def check_energies(es):
+    """Keep the positive energies of es, and refuse a grid with none."""
+    es = np.array(es,dtype=float).reshape(-1)
+    es = es[es>0.] # only positive energies
+    if len(es)==0:
+        raise ValueError("es has no positive energy; pass a grid such as "
+                         "es=np.linspace(0.,0.1,101)")
+    return es
+
+
+def elastic_average(fc,A,mode,submode,kwargs):
+    """The average of A over the initial states of the correlator, the
+    number an IETS operator is shifted by so that the elastic line is
+    removed. The exact Lehmann sum (mode="ED", submode="ED") starts from
+    every state of the ground manifold below dex with equal weight, or
+    from the Boltzmann ensemble at T>0, so the shift is the average of
+    <n|A|n> with those same weights. Then the shifted correlator is the
+    connected one, C_AA^dag(w) - |<A>|^2 delta(w), exactly. The vev of
+    one ground state left |<A>_member|^2 - |<A>_manifold|^2 on the zero
+    energy line instead, which depends on the member eigh returned (3.9%
+    of the peak on the d5 sextet). A state set with set_gs() or passed
+    as wf0=, and every other submode, start from one state, which is
+    what fc.vev reads."""
+    T = kwargs.get("T",0.)
+    if mode=="ED" and submode=="ED":
+        edobj = fc._ed_reader()
+        # T>0 is the thermal sum whatever the state (it reads neither wf0=
+        # nor a set_gs() state); at T=0 those start from their own state
+        injected = (kwargs.get("wf0") is not None
+                    or getattr(edobj,"_injected_state",False))
+        if T>0. or not injected:
+            from ..edtk.edchain import EDOperator
+            emu,vs = edobj.get_diagonalized_hamiltonian()
+            ex = np.asarray(emu) - np.min(emu) # ascending excitations
+            if T>0.: # the weights of dynamical_correlator_finite_T
+                w = np.exp(-ex/T) ; w = w/np.sum(w)
+            else: # the manifold of dynamical_correlator_ED, same default
+                nex = len(ex[ex<kwargs.get("dex",1e-5)])
+                w = np.zeros(len(ex)) ; w[:nex] = 1./nex
+            keep = w>0. # states with no weight need no matrix element
+            U = np.array(vs)[:,keep]
+            a = EDOperator(A,edobj).SO # A as a matrix
+            diag = np.sum(np.conjugate(U)*np.asarray(a@U),axis=0) # <n|A|n>
+            return complex(np.sum(w[keep]*diag))
+    if kwargs.get("wf0") is not None:
+        return fc.vev(A,mode=mode,wf=kwargs["wf0"])
+    return fc.vev(A,mode=mode)
+
+
 def get_orbital_cotunneling(fc,es=[0.],mode="ED",
-                            submode="ED",delta=1e-3,
+                            submode=None,delta=1e-3,
                             iorb=0,
                             **kwargs):
     """Get the orbital cotunneling component of the IETS.
@@ -24,8 +88,13 @@ def get_orbital_cotunneling(fc,es=[0.],mode="ED",
     The operators are MultiOperators, which every backend and every
     submode accept. They used to be built with toMPO(), and then
     `A01 - <A01>` raised TypeError on every DMRG backend, since an MPO
-    minus a number is not defined there."""
-    es = np.array(es) ; es = es[es>0.] # only positive energies
+    minus a number is not defined there.
+
+    Each operator is shifted by its average over the initial states of
+    the correlator (elastic_average), so the spectrum is the connected
+    one. submode=None is "ED" on mode="ED" and must be given on DMRG."""
+    es = check_energies(es) # only positive energies
+    mode,submode = resolve_submode(fc,mode,submode)
 
     Cdagup, Cup, Cdagdn, Cdn = fc.Cdagup, fc.Cup, fc.Cdagdn, fc.Cdn
 
@@ -38,7 +107,7 @@ def get_orbital_cotunneling(fc,es=[0.],mode="ED",
         for Op1 in [Cdagup[iorb],Cdagdn[iorb]]: # loop over input orbital
             for Op2 in [Cup[iorbj],Cdn[iorbj]]: # loop over output orbital
                 A01 = Op1*Op2 # in and out
-                A01 = A01 - fc.vev(A01,mode=mode) # minus the average
+                A01 = A01 - elastic_average(fc,A01,mode,submode,kwargs)
                 T01 = (A01,A01.get_dagger()) # positive bias operator
                 T10 = (A01.get_dagger(),A01) # negative bias operator
                 x_pos,ypt = fc.get_dynamical_correlator(name=T01,
@@ -62,19 +131,24 @@ def get_orbital_cotunneling(fc,es=[0.],mode="ED",
     return x_combined, y_combined    
 
 
-def get_spinflip(fc,es=[0.],mode="ED",submode="ED",delta=1e-3,
+def get_spinflip(fc,es=[0.],mode="ED",submode=None,delta=1e-3,
                  iorb=0, # orbital for the spin flip
                  **kwargs,
                  ):
-    """Get the spin flip excitations"""
-    es = np.array(es) ; es = es[es>0.] # only positive energies
+    """Get the spin flip excitations, the connected correlator of the
+    spin of orbital iorb: each S_a is shifted by its average over the
+    initial states of the correlator (elastic_average). submode=None is
+    "ED" on mode="ED" and must be given on DMRG."""
+    es = check_energies(es) # only positive energies
+    mode,submode = resolve_submode(fc,mode,submode)
     ne=len(es) # number of energies
  
     check_iorb(iorb,len(fc.Sx)) # sanity check on the requested orbital
     Sis = [fc.Sx[iorb],fc.Sy[iorb],fc.Sz[iorb]] # spin operators in the input orbital
     y_sum = 0. # initialize
     for Si in Sis: # loop over spin operators
-        name = (Si - fc.vev(Si,mode=mode), Si - fc.vev(Si,mode=mode)) # correlator to compute
+        c = elastic_average(fc,Si,mode,submode,kwargs) # elastic part
+        name = (Si - c, Si - c) # correlator to compute
         x, y = fc.get_dynamical_correlator(delta=delta, name=name, 
                 es=es,mode=mode,submode=submode,**kwargs)
         y_sum = y_sum + y # add contribution

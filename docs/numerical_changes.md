@@ -4078,6 +4078,14 @@ peak off on the singlet side of a YSR transition). The coupling of a
 boson bath is t_imp = wc sqrt(2 alpha/(1+s)): every `spin_boson_chain`
 and `oscillator_chain` with wc != 1 changes (the oscillator
 susceptibility was 33% low at wc = 2); wc = 1 is unchanged.
+`get_charge_gap` without a sector, at a ground level that holds N and
+N + 1, takes an integer reference N and gives 0 for the step inside the
+level (it had been refused or biased); it warns when the reference is
+ambiguous. The IETS readers `get_spinflip` and
+`get_orbital_cotunneling` on ED subtract the average of the operator
+over the same states the correlator sums over, so the elastic line is
+gone exactly at a degenerate ground level (3.9% off before); their
+default submode follows mode and DMRG asks for one by name.
 
 The hand-over basis of a head with 2Sz = 0 is closed under the flip of
 all spins R = exp(-i pi S^y_tot), as it was already for 2Sz != 0

@@ -1,3 +1,5 @@
+import warnings
+
 import numpy as np
 from .excited import gram_smith
 
@@ -33,14 +35,22 @@ def _penalty_gap(mbo,A,n0,e0,d,lagrange,info,mode):
     h0 = mbo.hamiltonian # get the Hamiltonian
     # the scale of h0, read before the penalty is added to it
     lam_max = PENALTY_SCALE_LIMIT*groundstate.energy_scale(mbo,e0)
-    B = A - n0 - d # operator for the Lagrange multiplier
+    e1 = _penalty_energy(mbo,h0,A,n0+d,lagrange,lam_max,info,mode)
+    return float(np.real(e1-e0)) # return the energy difference
+
+
+def _penalty_energy(mbo,h0,A,target,lagrange,lam_max,info,mode):
+    """The lowest energy of h0 + lagrange*(A-target)^2 once its lowest
+    state has <A> within 0.1 of target, lagrange doubled up to lam_max.
+    Leaves the penalized Hamiltonian on mbo."""
+    B = A - target # operator for the Lagrange multiplier
     while True:
       h1 = h0 + lagrange*B*B # define a Hamiltonian that has a minimum at +d VEV
       mbo.set_hamiltonian(h1) # set the new Hamiltonian
       e1 = mbo.gs_energy(mode=mode) # lowest energy with the penalty
       n1 = mbo.vev(A,mode=mode).real # expectation value in that state
-      if abs(n1-n0-d)<1e-1: break # break the loop
-      if info: print("Not found yet, recomputing",n0,n1,d)
+      if abs(n1-target)<1e-1: return e1
+      if info: print("Not found yet, recomputing",target,n1)
       if lagrange>=lam_max:
           raise RuntimeError("sector_gap: the target <A> = %.6g was not "
                   "reached: with the penalty lambda = %.3g, %g times the "
@@ -48,15 +58,72 @@ def _penalty_gap(mbo,A,n0,e0,d,lagrange,info,mode):
                   "Either the target is not an eigenvalue of A, A does not "
                   "commute with H, or the solve did not converge (raise "
                   "nsweeps or maxm)."
-                  % (n0+d,lagrange,PENALTY_SCALE_LIMIT,n1))
+                  % (target,lagrange,PENALTY_SCALE_LIMIT,n1))
       lagrange = min(2*lagrange,lam_max) # twice as big, up to the bound
-    return float(np.real(e1-e0)) # return the energy difference
+
+
+# Two particle numbers belong to the ground level of charge_gap when their
+# lowest energies differ by at most this fraction of the energy scale of H.
+DEGENERACY_TOL = 1e-6
+# <N> of the ground state farther than this from an integer means that the
+# state mixes particle numbers.
+MIXED_N_TOL = 1e-3
+
+
+def _penalty_charge_gap(mbo,Q,n0,e0,d,nmax,lagrange,info,mode):
+    """The penalty route of charge_gap: E0(N+d) - e0 with N an integer of
+    the ground level. N starts at round(<N>); the particle numbers on the
+    side of N opposite to d are added to the level while their lowest
+    energy is within DEGENERACY_TOL of e0, and the one farthest from the
+    target is the reference, the lowest for d > 0 and the highest for
+    d < 0. A level that holds N and N+1 then gives 0 for d = +1 and for
+    d = -1, whatever superposition the solver returned."""
+    from . import groundstate
+    h0 = mbo.hamiltonian
+    scale = groundstate.energy_scale(mbo,e0) # read before any penalty
+    lam_max = PENALTY_SCALE_LIMIT*scale
+    tol = DEGENERACY_TOL*scale
+    nint = int(round(n0))
+    ref = nint
+    if d!=0:
+        step = -1 if d>0 else 1
+        m = nint+step
+        while 0<=m<=nmax:
+            em = _penalty_energy(mbo,h0,Q,m,lagrange,lam_max,info,mode)
+            if float(np.real(em-e0))>tol: break
+            ref = m
+            m += step
+    e1 = _penalty_energy(mbo,h0,Q,ref+d,lagrange,lam_max,info,mode)
+    # the level may also hold the particle number next to N on the side of
+    # d, which leaves the reference as it is but makes N ambiguous; for
+    # |d| = 1 that is the target itself
+    other = None
+    if d!=0 and ref==nint:
+        nd = nint+(1 if d>0 else -1)
+        en = e1 if abs(d)==1 else _penalty_energy(mbo,h0,Q,nd,lagrange,
+                                                  lam_max,info,mode)
+        if float(np.real(en-e0))<=tol: other = nd
+    if ref!=nint or other is not None or abs(n0-nint)>MIXED_N_TOL:
+        held = sorted(set([ref,nint]+([other] if other is not None else [])))
+        held = ("N = %d" % held[0] if len(held)==1 else
+                "N = %d to %d" % (held[0],held[-1]))
+        warnings.warn("get_charge_gap: the particle number of the ground "
+                "level is ambiguous (<N> = %.6g, and %s within %.2g of its "
+                "energy); the gap is E0(%d) - E0(%d), from N = %d, the "
+                "particle number of the level farthest from the target"
+                % (n0,held,tol,ref+d,ref,ref),stacklevel=3)
+    return float(np.real(e1-e0))
 
 
 def charge_gap(self,Q,nmax,d=1,lagrange=1.0,info=False,mode="DMRG"):
     """E0(N+d) - E0(N) for the particle number Q = sum of the densities of
     a fermionic chain with nmax modes, N the particle number of its
-    ground state.
+    ground state. When the ground level holds several particle numbers
+    (a zero mode, N and N+1 at one energy), N is the one of them farthest
+    from N+d, so that E0(N+d) - E0(N) is the energy to add d particles to
+    the ground level: 0 for d = +1 or -1 when the level holds N and N+1.
+    The call then warns that N is ambiguous. Without a conserved sector
+    this takes one more solve per particle number checked.
 
     d must be an integer, since N has integer eigenvalues, and N+d must lie
     in 0..nmax; anything else raises ValueError before any solve of the
@@ -84,7 +151,7 @@ def charge_gap(self,Q,nmax,d=1,lagrange=1.0,info=False,mode="DMRG"):
     n0 = mbo.vev(Q,mode=mode).real
     _check_target(int(round(n0)),d,nmax)
     if not sector: # the penalty route
-        return _penalty_gap(mbo,Q,n0,e0,d,lagrange,info,mode)
+        return _penalty_charge_gap(mbo,Q,n0,e0,d,nmax,lagrange,info,mode)
     return _shifted_sector_gap(self,sector,int(round(n0)),d,nmax,e0,mode)
 
 

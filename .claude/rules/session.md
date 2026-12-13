@@ -159,3 +159,14 @@ the solve excepted), since a typo of operators= returned the matrix of the
 whole chain. `Bosonic_Chain` refuses a maxnb entry outside 1..99 before
 any session is built, since the site code is 100 + dim and v3 aborts the
 process on another code (`tests/test_audit_2026_12_13_entangle.py`).
+
+## The charge gap at a degenerate level (2026-12-13)
+
+`gap.charge_gap` on the penalty route works with an integer reference
+N: round(<N>), moved down for d > 0 (up for d < 0) while the
+neighbouring number is degenerate with e0 within 1e-6 of the energy
+scale, so a level holding N and N + 1 gives 0 for d = 1 whatever
+superposition the solver returned. It passed the raw <N> before. Do NOT
+pass a non-integer N to `_penalty_energy`
+(`tests/test_audit_2026_12_13_chargegap.py`).
+
