@@ -4086,6 +4086,11 @@ ambiguous. The IETS readers `get_spinflip` and
 over the same states the correlator sums over, so the elastic line is
 gone exactly at a degenerate ground level (3.9% off before); their
 default submode follows mode and DMRG asks for one by name.
+`Fermionic_Chain.get_gr` returns the retarded Green's function
+G^R_ij(w), with w measured from E0: the exact Lehmann sum on ED and the
+direct resolvent on "python" and v3 (it had returned the KPM density of
+`cdc`, 1.05 off G^R). v2, julia_live, a sector and a non-Hermitian H
+raise NotImplementedError.
 
 The hand-over basis of a head with 2Sz = 0 is closed under the flip of
 all spins R = exp(-i pi S^y_tot), as it was already for 2Sz != 0

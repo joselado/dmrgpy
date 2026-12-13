@@ -327,22 +327,15 @@ def test_clone_bandwidth_and_thermal_state():
 
 # ---------------------------------------------- fermion Green's function
 
-def test_get_gr_against_python():
-    """fermionchain.get_gr calls kpmdmrg.get_dynamical_correlator
-    directly, with name="cdc"/"ccd"; it needs a parity-odd MPO for a
-    single C on julia_live."""
+def test_get_gr_is_refused_on_julia_live():
+    """get_gr returns the retarded Green's function since 2026-12-13,
+    through the direct resolvent of "python" and v3; julia_live, whose
+    CVM_explicit still goes through applyinverse, refuses it rather than
+    return the density it gave before."""
     from dmrgpy import fermionchain
-    out = {}
-    es = np.linspace(-2.0, 2.0, 41)
-    for version in (JULIA, "python"):
-        fc = fermionchain.Fermionic_Chain(4, itensor_version=version)
-        fc.maxm = 30
-        h = sum(fc.Cdag[i] * fc.C[i + 1] + fc.Cdag[i + 1] * fc.C[i]
-                for i in range(3))
-        fc.set_hamiltonian(h + 0.1 * fc.N[0])
-        if version == JULIA:
-            from dmrgpy.mpsjulialive.mpo import MPO
-        x, y = fc.get_gr(delta=0.1, es=es, i=1, j=1)
-        out[version] = np.asarray(y)
-    peak = np.max(np.abs(out["python"]))
-    assert np.max(np.abs(out[JULIA] - out["python"])) < 5e-2 * peak
+    fc = fermionchain.Fermionic_Chain(4, itensor_version=JULIA)
+    h = sum(fc.Cdag[i] * fc.C[i + 1] + fc.Cdag[i + 1] * fc.C[i]
+            for i in range(3))
+    fc.set_hamiltonian(h + 0.1 * fc.N[0])
+    with pytest.raises(NotImplementedError):
+        fc.get_gr(delta=0.1, es=np.linspace(-2.0, 2.0, 41), i=1, j=1)

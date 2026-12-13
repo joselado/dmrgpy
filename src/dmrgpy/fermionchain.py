@@ -125,7 +125,8 @@ class Fermionic_Chain(Many_Body_Chain):
 #            MBF = self.get_ED_obj() # get the object
 #            return algebra.lowest_eigenvalues(MBF.h,**kwargs)
     def get_gr(self,**kwargs):
-        """Return the retarded Green's function"""
+        """Return (es, G^R_ij(w)), the retarded Green's function of the
+        ground state, see the module function get_gr"""
         return get_gr(self,**kwargs)
     def gs_energy(self,mode="DMRG",**kwargs):
         """Compute ground state energy, overrriding the method"""
@@ -168,30 +169,141 @@ class Fermionic_Chain(Many_Body_Chain):
 
 
 
-def get_gr(self,delta=0.002,es=np.linspace(-10.0,10.0,800),i=0,j=0):
-    """Compute the advanced Green's function"""
-    from . import kpmdmrg
-    (x1,y1) = kpmdmrg.get_dynamical_correlator(self,es=es,i=i,j=j,
-            name="cdc",delta=delta)
-    (x2,y2) = kpmdmrg.get_dynamical_correlator(self,es=es,i=i,j=j,
-            name="ccd",delta=delta)
-    x1 = x1 + self.e0 # shift by the fermi energy
-    x2 = x2 + self.e0 # shift by the fermi energy
-    # define interpolating function
-    from scipy.interpolate import interp1d
-    f1r = interp1d(x1, y1.real,fill_value=0.0,bounds_error=False)
-    f1i = interp1d(x1, y1.imag,fill_value=0.0,bounds_error=False)
-    f2r = interp1d(x2, y2.real,fill_value=0.0,bounds_error=False)
-    f2i = interp1d(x2, y2.imag,fill_value=0.0,bounds_error=False)
-    # compute the result
-    yr = f1r(es) #+ f2r(-es) # real part
-    yi = f1i(es) #- f2i(-es) # imaginary part
-    # now add the imaginary part
-    from scipy.signal import hilbert
-    y = yr + 1j*hilbert(yr) + 1j*yi - hilbert(yi)
-#    y = 1j*y
-#    y = 1j*yr
-    return (es,y)
+def get_gr(self,delta=0.002,es=np.linspace(-10.0,10.0,800),i=0,j=0,
+           mode="DMRG"):
+    """Retarded Green's function of the chain's ground state |GS>,
+
+        G^R_ij(w) = <GS| c_i (w + i delta - (H - E0))^-1 c_j^dag |GS>
+                  + <GS| c_j^dag (w + i delta + (H - E0))^-1 c_i |GS>,
+
+    on the frequencies es, measured from E0 (a chemical potential is a
+    term of H). For free fermions with H = sum_ab c_a^dag T_ab c_b this is
+    [(w + i delta - T)^-1]_ij, so -Im G^R_ii/pi is the local spectral
+    function, Lorentzian of half width delta, with the particle and the
+    hole poles on both sides of w = 0. Returns (es, G), G complex.
+
+    Both terms are resolvents in the upper half plane evaluated directly,
+    never a density turned into a Green's function:
+    G^R = R_{c_i,c_j^dag}(w + i delta) - R_{c_j^dag,c_i}(-w - i delta),
+    R_AB(z) = <GS|A (z - (H - E0))^-1 B|GS>. On mode="ED" R is the exact
+    Lehmann sum over the full spectrum. On mode="DMRG" it is the direct
+    resolvent solve of submode="CVM_explicit" (cvmexplicit.py), on
+    itensor_version="python" and 3, with bond dimension chain.cvm_maxm,
+    sweeps chain.inverse_nsweeps and tolerance chain.cvm_weight_tol; a
+    frequency whose solve misses its certificate is returned with a
+    RuntimeWarning naming the two keywords. itensor_version=2,
+    "julia_live", a conserved sector (c_j^dag leaves it) and a
+    non-Hermitian H raise NotImplementedError."""
+    from .cvm import check_delta
+    from . import groundstate
+    check_delta(delta)
+    delta = float(delta)
+    es = np.asarray(es)
+    if es.ndim!=1 or es.size==0 or np.iscomplexobj(es) or \
+            not np.all(np.isfinite(es)):
+        raise ValueError("get_gr: es must be a non-empty one-dimensional "
+                         "array of real frequencies")
+    es = es.astype(float)
+    ns = len(self.C)
+    for name,k in (("i",i),("j",j)):
+        if isinstance(k,bool) or not isinstance(k,(int,np.integer)) or \
+                not 0<=k<ns:
+            raise ValueError("get_gr: %s must be a site index in [0,%d), "
+                             "got %r" % (name,ns,k))
+    groundstate.require_hamiltonian(self)
+    if getattr(self,"conserved_sector",None):
+        raise NotImplementedError(
+            "get_gr: a conserved sector is set (%s), and c_j^dag|GS> and "
+            "c_i|GS> are in other sectors; clear it with "
+            "set_conserved_sector()" % (self.conserved_sector,))
+    mode = self.get_mode(mode=mode)
+    if not self.is_hermitian(self.hamiltonian):
+        raise NotImplementedError("get_gr: the retarded Green's function "
+                                  "is implemented for a Hermitian H only")
+    if mode=="ED": G = _gr_ed(self,es,delta,int(i),int(j))
+    else: G = _gr_dmrg(self,es,delta,int(i),int(j))
+    return (es,G)
+
+
+def _gr_ed(self,es,delta,i,j):
+    """G^R of get_gr on mode="ED": the exact Lehmann sum of both resolvents
+    over the eigenstates of H, from the state the ED object holds (the
+    solved ground state, or a state set with set_gs(), measured from its
+    own energy, as edtk/dynamics.py does)."""
+    edobj = self._ed_reader()
+    h = edobj.get_hamiltonian()
+    wf0 = np.asarray(edobj.get_gs_array(),dtype=np.complex128).ravel()
+    wf0 = wf0/np.linalg.norm(wf0)
+    if getattr(edobj,"_injected_state",False):
+        e_ref = float(np.real(np.conjugate(wf0)@(h@wf0)))
+    else: e_ref = float(edobj.lowest_energy())
+    emu,vs = edobj.get_diagonalized_hamiltonian()
+    emu = np.real(np.asarray(emu))
+    U = np.asarray(vs)
+    Uh = np.conjugate(U.T)
+    def resolvent(A,B,zs):
+        a0 = edobj.get_operator(A)
+        b0 = edobj.get_operator(B)
+        ad = Uh@np.asarray(a0.conj().T@wf0).ravel() # <n|A^dag|GS>
+        bv = Uh@np.asarray(b0@wf0).ravel() # <n|B|GS>
+        m = np.conjugate(ad)*bv # <GS|A|n><n|B|GS>
+        zs = np.asarray(zs,dtype=np.complex128)
+        return np.sum(m[None,:]/(zs[:,None]+e_ref-emu[None,:]),axis=1)
+    gp = resolvent(self.C[i],self.Cdag[j],es+1j*delta)
+    gh = resolvent(self.Cdag[j],self.C[i],-es-1j*delta)
+    return np.asarray(gp-gh,dtype=np.complex128)
+
+
+def _gr_dmrg(self,es,delta,i,j):
+    """G^R of get_gr on mode="DMRG": both resolvents by the direct sweeps
+    of the session's resolvent_correlator, the solver of
+    submode="CVM_explicit", with its certificate read per frequency."""
+    if self.itensor_version not in ("python",3) or \
+            getattr(self,"_session",None) is None:
+        raise NotImplementedError(
+            "get_gr: the retarded Green's function on DMRG needs the direct "
+            "resolvent solve of itensor_version='python' or 3 (got %r); "
+            "use mode='ED' at small size" % (self.itensor_version,))
+    from . import cvm, cvmexplicit
+    from .groundstate import ground_state_on_session
+    from .multioperatortk import canonical
+    from .pyitensor.resolvent import certified, DISCARDED_FACTOR
+    tol = cvmexplicit.weight_tolerance(self)
+    maxm = cvm.correction_vector_maxm(self)
+    nsweeps = cvm.inverse_nsweeps(self)
+    ground_state_on_session(self) # the chain's state, on the session too
+    wf = self.get_gs()
+    e0 = self.gs_energy()
+    terms_h = self.hamiltonian.to_terms()
+    def resolvent(A,B,zs):
+        terms_a = (None if canonical.is_dagger_pair(A,B)
+                   else A.get_dagger().to_terms())
+        recs = self._session.resolvent_correlator(terms_h,B.to_terms(),
+                terms_a,wf.cpp_handle,[complex(z) for z in zs],maxm,
+                nsweeps,tol,True,"complex")
+        return [dict(r) for r in recs]
+    rp = resolvent(self.C[i],self.Cdag[j],[e0+w+1j*delta for w in es])
+    rh = resolvent(self.Cdag[j],self.C[i],[e0-w-1j*delta for w in es])
+    G = np.array([complex(p["G"])-complex(q["G"]) for p,q in zip(rp,rh)],
+                 dtype=np.complex128)
+    def passed(rec):
+        # a solve with no sweep is exact only for a zero right-hand side
+        # or a zero bra, (z - H)^-1 0 = 0
+        if rec["sweeps"]==0: return rec["bnorm"]==0.0 or rec["anorm"]==0.0
+        return certified(rec,tol)
+    bad = [k for k in range(len(es)) if not (passed(rp[k]) and passed(rh[k]))]
+    if bad:
+        import warnings
+        est = [max(DISCARDED_FACTOR*r["discarded"][-1] if r["discarded"]
+                   else 0.0 for r in (rp[k],rh[k])) for k in bad]
+        warnings.warn(
+            "get_gr: the resolvent solves miss their certificate "
+            "(cvm_weight_tol=%g) at %d of %d frequencies, the largest "
+            "truncation estimate %.2g; raise chain.cvm_maxm (now %d) or "
+            "chain.inverse_nsweeps (now %d). G^R is returned uncertified."
+            % (tol,len(bad),len(es),max(est),maxm,nsweeps),
+            RuntimeWarning,stacklevel=3)
+    return G
 
 
 
