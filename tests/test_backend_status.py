@@ -119,22 +119,6 @@ def test_a_failed_first_import_does_not_import_again(fake_backend,
     assert calls == [] and cppext._backends[3] is None
 
 
-def test_v2_warning_does_not_talk_about_the_default(fake_backend):
-    suffix = sysconfig.get_config_var("EXT_SUFFIX")
-    (fake_backend / ("_dmrgcpp"+suffix)).write_text("")
-    with pytest.warns(RuntimeWarning) as record:
-        cppext._record_failure(2, ImportError("boom"))
-    assert "pure-Python backend" not in str(record[0].message)
-
-
-def test_backends_emptied_by_hand_still_explain_themselves(monkeypatch):
-    """Tests simulate a missing extension by setting cppext._backends to
-    None; explain() must still give a sentence then."""
-    monkeypatch.setitem(cppext._backends, 3, None)
-    monkeypatch.setitem(cppext._states, 3, dict(state="ok", error=None))
-    assert "is not compiled" in cppext.explain(3)
-
-
 def test_stale_extension_warns_once_loaded(fake_backend):
     d = _backend_folder(fake_backend)
     buildinfo.stamp(d)

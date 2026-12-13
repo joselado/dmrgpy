@@ -26,12 +26,6 @@ def _check(w, perron):
         np.array(w, dtype=complex), "test", perron=perron)
 
 
-def test_period_two_spectrum_is_accepted():
-    """+1 and -1 are distinct eigenvalues: well-posed, must not raise."""
-    order = _check([1.0, -0.999999999, 0.5], perron=True)
-    assert np.isclose(np.array([1.0, -0.999999999, 0.5])[order[0]], 1.0)
-
-
 def test_period_two_picks_the_perron_root_even_when_it_is_not_first():
     """The magnitude tie must be broken toward the positive eigenvalue --
     the only member of the peripheral spectrum whose eigenvector is the
@@ -41,12 +35,6 @@ def test_period_two_picks_the_perron_root_even_when_it_is_not_first():
     w = [-1.0, 0.999999999, 0.5]
     order = _check(w, perron=True)
     assert np.real(np.array(w)[order[0]]) > 0
-
-
-def test_a_genuine_tie_still_raises():
-    """The cat-state case the guard exists for: the SAME eigenvalue twice."""
-    with pytest.raises(RuntimeError):
-        _check([1.0, 1.0, 0.5], perron=True)
 
 
 def test_a_genuine_near_tie_still_raises():

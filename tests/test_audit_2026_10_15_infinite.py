@@ -26,7 +26,6 @@ import pytest
 
 from dmrgpy import cppext
 from dmrgpy import infinitechain
-from dmrgpy.pyitensor import idmrg
 
 BACKENDS = ["python",
             pytest.param(3, marks=pytest.mark.skipif(
@@ -56,12 +55,6 @@ def _heisenberg(n_uc):
             return _dot(ic, "C", 0, "R", 0)
         return _dot(ic, "C", 0, "C", 1) + _dot(ic, "C", 1, "R", 0)
     return h_of
-
-
-def _no_warning(fn):
-    with warnings.catch_warnings():
-        warnings.simplefilter("error", RuntimeWarning)
-        return fn()
 
 
 @pytest.mark.parametrize("itv", BACKENDS)
@@ -96,7 +89,7 @@ def test_majumdar_ghosh_two_site_cell_is_exact(itv):
     assert np.allclose(nnn, 0.0, atol=1e-10)
 
 
-@pytest.mark.parametrize("itv", BACKENDS)
+@pytest.mark.parametrize("itv", ["python"])
 def test_heisenberg_two_site_cell_mean_bond_is_the_energy(itv):
     """The bonds alternate (finite-maxm dimerization of the iDMRG fixed
     point), and their mean is e to the truncation error: 4.2e-7 at maxm=16
@@ -124,32 +117,6 @@ def test_heisenberg_one_site_cell_warns_that_it_is_dimerized(itv):
     assert b0 - e > 0.02
 
 
-def test_one_site_cell_both_bonds_average_to_the_energy():
-    """On "python" the second bond of the n_uc=1 cell can be read directly:
-    the two bonds are the n_uc=2 pair, and their mean is e (the residual
-    1.3e-5 is the unconverged alternation of the density itself)."""
-    ic = _idmrg("python", ["1/2"], _heisenberg(1), maxm=16)
-    with warnings.catch_warnings():
-        warnings.simplefilter("ignore", RuntimeWarning)
-        e = ic.gs_energy()
-    b = [sum(idmrg.two_point_correlator(ic._result, o, p, o, 1).real
-             for o in OPS) for p in (0, 1)]
-    assert np.mean(b) == pytest.approx(e, abs=1e-4)
-    assert abs(b[0] - b[1]) > 0.03
-
-
-@pytest.mark.skipif(not cppext.available(3), reason="needs the mpscpp3 extension")
-def test_cell_bond_weights_agree_between_backends():
-    w = []
-    for itv in ("python", 3):
-        ic = _idmrg(itv, ["1/2"], _heisenberg(1), maxm=16)
-        with warnings.catch_warnings():
-            warnings.simplefilter("ignore", RuntimeWarning)
-            ic.gs_energy()
-        w.append(ic._cell_asymmetry)
-    assert np.allclose(w[0], w[1], atol=1e-5)
-
-
 def _unconverged_vumps(itv):
     ic = infinitechain.Infinite_Spin_Chain(["1/2"], itensor_version=itv)
     ic.set_hamiltonian(_heisenberg(1)(ic))
@@ -169,15 +136,3 @@ def test_unconverged_vumps_observables_warn_with_the_mismatch(itv):
         ic.vev("Sz", 0)
     with pytest.warns(RuntimeWarning, match="did not converge.*gauge mismatch"):
         ic.correlator("Sz", 0, "Sz", 1)
-
-
-@pytest.mark.parametrize("itv", BACKENDS)
-def test_converged_vumps_observables_do_not_warn(itv):
-    ic = infinitechain.Infinite_Spin_Chain(["1/2"], itensor_version=itv)
-    ic.set_hamiltonian(-4*ic.SzC[0]*ic.SzR[0] - 3.0*ic.SxC[0])
-    ic.gs_method = "vumps"
-    ic.maxm, ic.maxiter = 4, 300
-    ic.gs_energy()
-    assert ic.converged
-    _no_warning(lambda: ic.vev("Sx", 0))
-    _no_warning(lambda: ic.correlator("Sz", 0, "Sz", 1))

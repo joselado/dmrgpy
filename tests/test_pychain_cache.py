@@ -54,16 +54,3 @@ def test_cache_follows_the_hamiltonian_the_sector_and_restart():
     p = sc.get_pychain()
     sc.set_hamiltonian(sc.hamiltonian, restart=False) # same object, new call
     assert sc.get_pychain() is not p
-
-
-def test_the_ed_object_is_not_the_cached_one():
-    sc = _chain()
-    p = sc.get_pychain()
-    ed = sc.get_ED_obj()
-    assert ed is not p
-    e0 = sc.gs_energy(mode="ED")
-    assert not p.computed_gs # a solve never reaches the cache
-    exact = np.linalg.eigvalsh(sc.get_full_hamiltonian().toarray())[0]
-    assert abs(e0 - exact) < 1e-10
-    c = sc.clone()
-    assert c.pychain_object is None # a clone rebuilds its own

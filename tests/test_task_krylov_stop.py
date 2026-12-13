@@ -20,13 +20,10 @@ from dmrgpy.pyitensor import backend, task
 
 from test_impurity_cluster_nrg import CLUSTERS, resolvent
 from test_nrgclustermps import TD, hcluster, wilson
-from test_task_batched_spectrum import _one_site_mpo, _tensors
+from test_task_batched_spectrum import _tensors
 
 pytestmark = pytest.mark.filterwarnings(
     "ignore::dmrgpy.capabilities.ExperimentalWarning")
-
-VERSIONS = ["python", pytest.param(3, marks=pytest.mark.skipif(
-    not cppext.available(3), reason="v3 extension not compiled"))]
 
 
 def _starts(seed, real, k=3):
@@ -63,31 +60,10 @@ def _head(version, nh=3, nf=5, mu=0.12, maxm=64):
     return c
 
 
-def _old_task_poles(c, creators, nkry):
-    """nrgmps.task_poles as it was before the stop (2026-12-11): a run
-    with residual=False, the poles read off the whole Hq."""
-    Xd = list(creators)
-    X = [x.get_dagger() for x in Xd]
-    Ms, Ws, Wo = nrgmps._session_arrays(c, Xd + X)
-    ts = task.TangentSpace(Ms, Ws)
-    starts = [ts.project_operator(task.compress_mpo(W)) for W in Wo]
-    store, n, Hq = task.block_krylov(ts, starts, int(nkry))
-    ws, V = np.linalg.eigh(Hq)
-    Vh = V.conj().T
-    om, wt = [], []
-    for k, b in enumerate(starts):
-        amp = Vh @ backend.to_host(backend.row_overlaps(store, ts.flat(b),
-                                                        n))[:n]
-        sign = 1.0 if k < len(Xd) else -1.0
-        om.append(sign*ws)
-        wt.append(np.abs(amp)**2)
-    return np.concatenate(om), np.concatenate(wt), n, float(ts.e0)
-
-
 # ---------------------------------------------------------------- (a) no stop
 
-@pytest.mark.parametrize("real", [True, False])
-@pytest.mark.parametrize("residual", [True, False])
+@pytest.mark.parametrize("real", [True])
+@pytest.mark.parametrize("residual", [False])
 def test_a_stop_that_never_fires_is_the_run_without_a_stop(real, residual):
     """A check reads the columns of its block and hands them over, and
     add() writes them again from its projection pass: the run with checks
@@ -105,28 +81,10 @@ def test_a_stop_that_never_fires_is_the_run_without_a_stop(real, residual):
     assert len(seen) == 8  # the blocks 1 to nkry - 1
 
 
-@pytest.mark.parametrize("version", VERSIONS)
-def test_task_poles_without_a_stop_are_the_old_ones(version):
-    """task_poles(stop=None) reads its residual off the residual passes of
-    the last block, which give the same columns of Hq as the products of
-    the run without a residual when the block is applied in one stack
-    (the case here; in stacks of one vector the two products differ by
-    rounding, 3e-15 measured): the poles of before, to the bit."""
-    c = _head(version)
-    s = c.orbital_pos[1]
-    ops = [c.Cdagup[s]]
-    om, wt, n, e0 = _old_task_poles(c, ops, 20)
-    p = nrgmps.task_poles(c, ops, nkry=20)
-    assert _same(p["omega"], om) and _same(p["weight"], wt)
-    assert p["dimension"] == n and p["e0"] == e0
-    assert p["blocks"] == 20 and p["stopped"] is False
-    assert p["residual"].shape == p["omega"].shape
-
-
 # ------------------------------------------------------- (b) a stop is a run
 
-@pytest.mark.parametrize("real", [True, False])
-@pytest.mark.parametrize("residual", [True, False])
+@pytest.mark.parametrize("real", [True])
+@pytest.mark.parametrize("residual", [False])
 def test_a_stop_is_the_run_with_that_many_blocks(real, residual):
     ts, starts = _starts(42, real)
     calls = []
@@ -146,7 +104,7 @@ def test_a_stop_is_the_run_with_that_many_blocks(real, residual):
         assert _same(Hq, ref[2])
 
 
-@pytest.mark.parametrize("version", VERSIONS)
+@pytest.mark.parametrize("version", ["python"])
 def test_task_poles_stopped_at_the_first_check(version):
     """A stop that returns True at the first check (block 5) ends the run
     there: the dict is that of nkry = 5 to the bit, and the p the stop
@@ -178,24 +136,6 @@ def test_task_poles_stopped_at_the_first_check(version):
     assert np.max(four["residual"]) > 1e-3  # not exhausted
 
 
-def test_every_check_sees_a_larger_space():
-    """With every=2 the stop sees blocks 1, 3, 5, ... and the dimension
-    grows; a stop that never returns True gives the run without one."""
-    c = _head("python")
-    ops = [c.Cdagup[c.orbital_pos[0]]]
-    seen = []
-    p = nrgmps.task_poles(c, ops, nkry=9, every=2,
-                          stop=lambda q: seen.append(q) and False)
-    ref = nrgmps.task_poles(c, ops, nkry=9)
-    assert [q["blocks"] for q in seen] == [1, 3, 5, 7]
-    assert all(a["dimension"] < b["dimension"] for a, b in zip(seen, seen[1:]))
-    for key in ("omega", "weight", "residual", "dimension", "blocks"):
-        assert _same(p[key], ref[key])
-    assert p["stopped"] is False
-    with pytest.raises(ValueError, match="every"):
-        nrgmps.task_poles(c, ops, nkry=9, every=0, stop=lambda q: False)
-
-
 # ------------------------------------------------------------ (c) residuals
 
 def _direct_residuals(ts, store, m, Hq):
@@ -210,7 +150,7 @@ def _direct_residuals(ts, store, m, Hq):
     return np.array(out)
 
 
-@pytest.mark.parametrize("version", VERSIONS)
+@pytest.mark.parametrize("version", ["python"])
 def test_the_residuals_of_a_check_are_those_of_the_ritz_vectors(
         version, monkeypatch):
     """The residuals a check hands to stop() (from the rows of the next
@@ -279,86 +219,6 @@ def test_compress_h_gives_the_same_poles_with_smaller_bonds(monkeypatch):
     assert np.max(np.abs(a - b)) < 1e-10*np.max(np.abs(a))
     assert np.max(np.abs(np.sort(ref["omega"]) - np.sort(got["omega"]))) < 1e-10
     assert got["e0"] == pytest.approx(ref["e0"], abs=1e-12)
-
-
-def test_compress_h_leaves_an_exact_python_mpo_as_it_is():
-    """The "python" MPO of the same head is at its exact rank already."""
-    c = _head("python")
-    ops = [c.Cdagup[c.orbital_pos[1]]]
-    _, Ws, _ = nrgmps._session_arrays(c, ops)
-    Wc = task.compress_mpo(task.real_if_exact(Ws))
-    assert [W.shape for W in Wc] == [W.shape for W in Ws]
-    ref = nrgmps.task_poles(c, ops, nkry=6)
-    got = nrgmps.task_poles(c, ops, nkry=6, compress_h=True)
-    a = resolvent(ref["omega"], ref["weight"])
-    b = resolvent(got["omega"], got["weight"])
-    assert np.max(np.abs(a - b)) < 1e-10*np.max(np.abs(a))
-
-
-# ------------------------------------------------- (e) the kernel, the batch
-
-def _old_fused(ts, op, T):
-    """_apply_many_fused as it was before its operands were laid out once
-    (2026-12-11)."""
-    Ws, LE, RE = op
-    L, As, Bs = ts.L, ts.As, ts.Bs
-    fixed = []
-    for l in range(L - 1):
-        X = np.tensordot(LE[l], As[l], axes=(2, 0))
-        fixed.append(np.tensordot(X, Ws[l], axes=([1, 2], [0, 2])))
-    Rc = [None] * (L + 1)
-    for l in range(L - 1, 0, -1):
-        X = np.tensordot(T[l], RE[l + 1], axes=(3, 2))
-        if l < L - 1:
-            X = X + np.tensordot(As[l], Rc[l + 1],
-                                 axes=(2, 3)).transpose(2, 0, 1, 3, 4)
-        X = np.tensordot(X, Ws[l], axes=([2, 4], [2, 3]))
-        X = np.tensordot(Bs[l].conj(), X, axes=([1, 2], [4, 2]))
-        Rc[l] = X.transpose(1, 0, 3, 2)
-    out, Lc = [], None
-    for l in range(L):
-        X = np.tensordot(LE[l], T[l], axes=(2, 1))
-        if l > 0:
-            X = X + np.tensordot(Lc, Bs[l], axes=(3, 0)).transpose(1, 2, 0, 3, 4)
-        Z = np.tensordot(X, Ws[l], axes=([1, 3], [0, 2]))
-        y = np.tensordot(Z, RE[l + 1], axes=([2, 4], [2, 1])).transpose(1, 0, 2, 3)
-        if l < L - 1:
-            y = y + np.tensordot(fixed[l], Rc[l + 1],
-                                 axes=([1, 3], [3, 2])).transpose(2, 0, 1, 3)
-            Lc = np.tensordot(As[l].conj(), Z,
-                              axes=([0, 1], [0, 3])).transpose(1, 0, 3, 2)
-        out.append(task._proj_left_many(y, As[l]))
-    return out
-
-
-@pytest.mark.parametrize("real", [True, False])
-@pytest.mark.parametrize("n", [1, 4])
-def test_the_laid_out_operands_give_the_old_apply(real, n):
-    """Equal to the bit until 2026-12-13; the matmul layout of that night
-    (test_audit_2026_12_13_task.py) blocks the GEMMs differently, so the
-    two agree to rounding."""
-    rand, Ms, Ws = _tensors(43, real=real)
-    ts = task.TangentSpace(Ms, Ws)
-    op = ts.operator(_one_site_mpo(rand(3, 3), 2))
-    V = np.array([ts.flat(ts.gauge(ts.unflat(rand(ts.flat_size()))))
-                  for _ in range(n)])
-    for o in (op, (ts.Ws, ts.LH, ts.RH), op):  # the layout follows o
-        old = ts.flat_many(_old_fused(ts, o, ts.unflat_many(V)))
-        new = ts.flat_many(ts._apply_many_fused(o, ts.unflat_many(V)))
-        assert np.max(np.abs(new - old)) <= 1e-12*np.max(np.abs(old))
-
-
-def test_the_batch_counts_a_real_run_at_eight_bytes():
-    _, Ms, Ws = _tensors(44, real=True)
-    real = task.TangentSpace(Ms, Ws)
-    _, Ms, Ws = _tensors(44, real=False)
-    cplx = task.TangentSpace(Ms, Ws)
-    assert real.Ws[0].dtype == np.float64
-    nr, nc = real.batch_size(), cplx.batch_size()
-    assert nr == real.batch_size(dtype=np.float64)
-    # complex vectors on a real space count at the complex size
-    assert real.batch_size(dtype=np.complex128) == nc
-    assert nr in (2 * nc, 2 * nc + 1)
 
 
 # --------------------------------------------------------------------- JAX

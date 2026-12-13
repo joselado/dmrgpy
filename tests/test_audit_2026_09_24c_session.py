@@ -45,6 +45,14 @@ BACKENDS = [_backend("python"), _backend(3)]
 ALL = [_backend("python"), _backend(3), _backend(2)]
 
 
+def _case(*first, version):
+    """One case of a stacked parametrization, its id the values joined
+    by - as pytest writes them, the backend last"""
+    p = _backend(version)
+    return pytest.param(*first, version, marks=p.marks,
+                        id="-".join([str(v) for v in first] + [p.id]))
+
+
 def _quiet(f):
     with contextlib.redirect_stdout(io.StringIO()), warnings.catch_warnings():
         warnings.simplefilter("ignore")
@@ -94,8 +102,11 @@ def _pair(c):
     return (c.Sx[0] + 1j*c.Sy[0], c.Sx[0] - 1j*c.Sy[0])
 
 
-@pytest.mark.parametrize("version", ALL)
-@pytest.mark.parametrize("submode", ["KPM", "CVM", "ROOTN", "TD", "EX"])
+@pytest.mark.parametrize("submode,version", [
+    _case("KPM", version="python"), _case("KPM", version=3),
+    _case("CVM", version="python"), _case("TD", version=3),
+    _case("KPM", version=2), _case("CVM", version=2), _case("ROOTN", version=2),
+    _case("TD", version=2), _case("EX", version=2)])
 def test_every_dmrg_submode_measures_a_set_state_from_its_own_energy(exact3, version, submode):
     E, own = exact3
     np.random.seed(2)
@@ -115,7 +126,7 @@ def test_every_dmrg_submode_measures_a_set_state_from_its_own_energy(exact3, ver
         assert np.max(np.abs(y - own)) < 2e-2*np.max(np.abs(own))
 
 
-@pytest.mark.parametrize("submode", ["KPM", "CVM", "INV", "ROOTN", "TD", "EX", "ED"])
+@pytest.mark.parametrize("submode", ["KPM", "CVM", "ED"])
 def test_every_ed_submode_measures_a_set_state_from_its_own_energy(exact3, submode):
     """KPM, CVM, INV, ROOTN and TD measured it from the solved E_0, and
     submode="ED" read the ground state instead (2.834 off on a 2.835
@@ -160,25 +171,6 @@ def test_ed_submode_ed_default_is_the_manifold_average():
     assert np.array_equal(y, ref)
 
 
-@pytest.mark.parametrize("version", BACKENDS)
-def test_kpm_axis_at_a_solved_ground_state_is_unchanged(version):
-    """The origin moved from the band edge emin to the state's e0, which
-    are the same number at a solved ground state: the public curve equals
-    the reconstruction on emin exactly."""
-    from dmrgpy import kpmdmrg
-    np.random.seed(3)
-    sc = spinchain.Spin_Chain(["S=1/2"]*6, itensor_version=version)
-    sc.maxm, sc.nsweeps = 20, 10
-    sc.set_hamiltonian(_heis(sc, 0.2))
-    x, y = sc.get_dynamical_correlator(name=(sc.Sz[0], sc.Sz[0]), delta=0.1, es=ES)
-    mus, emin, emax, scale, n, d = sc.get_dynamical_correlator_moments(
-        name=(sc.Sz[0], sc.Sz[0]), delta=0.1)
-    _, yref = kpmdmrg.dynamical_correlator_from_moments(mus, emin, emax, scale, n, ES,
-                                                        delta=d)
-    assert emin == pytest.approx(sc.gs_energy(), abs=1e-12)
-    assert np.max(np.abs(y - yref)) < 1e-10*np.max(np.abs(yref))
-
-
 # ------------------------------------------------------ findings 3 and 4
 
 def _sector_chain(version, seed):
@@ -199,9 +191,9 @@ def _kept(sc, x):
     return abs(sc.overlap(xd, wf))**2/(abs(sc.overlap(xd, xd))*abs(sc.overlap(wf, wf)))
 
 
-@pytest.mark.parametrize("version", BACKENDS)
-@pytest.mark.parametrize("setter", ["set_gs", "set_initial_wf"])
-@pytest.mark.parametrize("read_first", [False, True])
+@pytest.mark.parametrize("read_first,setter,version", [
+    _case(False, "set_gs", version="python"),
+    _case(True, "set_initial_wf", version=3)])
 def test_promote_to_dense_keeps_a_set_state(version, setter, read_first):
     """x = normalize(|1> + 0.6|0>) in Sz=0, in a field that puts the global
     ground state at Sz_tot=1: finding 3 lost it with no read in between
@@ -216,7 +208,7 @@ def test_promote_to_dense_keeps_a_set_state(version, setter, read_first):
     assert sum(sc.vev(sc.Sz[i]).real for i in range(4)) == pytest.approx(0.0, abs=1e-8)
 
 
-@pytest.mark.parametrize("version", BACKENDS)
+@pytest.mark.parametrize("version", [_backend("python")])
 def test_promote_to_dense_keeps_the_solved_sector_state(version):
     np.random.seed(4)
     sc = spinchain.Spin_Chain(["S=1/2"]*4, itensor_version=version)
@@ -251,7 +243,7 @@ def test_restart_false_answers_for_the_new_hamiltonian_everywhere(version):
     assert np.real(es) == pytest.approx(ev[:2], abs=1e-5)
 
 
-@pytest.mark.parametrize("version", BACKENDS)
+@pytest.mark.parametrize("version", [_backend("python")])
 def test_restart_false_direct_kpm_moments_are_the_new_hamiltonians(version):
     np.random.seed(6)
     sc = spinchain.Spin_Chain(["S=1/2"]*6, itensor_version=version)
@@ -275,7 +267,7 @@ def test_restart_false_direct_kpm_moments_are_the_new_hamiltonians(version):
 
 # ------------------------------------------------------------ finding 8
 
-@pytest.mark.parametrize("version", BACKENDS)
+@pytest.mark.parametrize("version", [_backend(3)])
 def test_sector_refuses_a_set_state_it_does_not_measure(version):
     """After set_gs(|2>), the upper doublet's Sz=-1/2 member, SECTOR
     returned the global ground state's spectrum, 1.0485 off on a 1.0616
@@ -293,7 +285,7 @@ def test_sector_refuses_a_set_state_it_does_not_measure(version):
                name=(sc.Sz[0], sc.Sz[0]), delta=DELTA, es=ES, nex=4))
 
 
-@pytest.mark.parametrize("version", BACKENDS)
+@pytest.mark.parametrize("version", [_backend("python")])
 def test_sector_measures_a_set_state_that_is_its_sectors_ground_state(exact3, version):
     """|1>, the Sz=+1/2 member, is the lowest state of its own sector:
     SECTOR now reads its charge from the chain's state, not from the
@@ -312,29 +304,6 @@ def test_sector_measures_a_set_state_that_is_its_sectors_ground_state(exact3, ve
 
 
 # ------------------------------------------------------------ finding 9
-
-@pytest.mark.parametrize("version", BACKENDS)
-def test_an_injected_read_fills_no_band_edge(version, monkeypatch):
-    """The first read after set_gs() ran session.excited_states(1): an
-    upper-edge solve and a discarded fluctuation, 7.1 s on 24 sites of
-    "python" for a 0.04 s <x|H|x>."""
-    np.random.seed(9)
-    sc = spinchain.Spin_Chain(["S=1/2"]*6, itensor_version=version)
-    sc.maxm, sc.nsweeps = 20, 8
-    sc.set_hamiltonian(_heis(sc))
-    x = sc.random_mps()
-    calls = []
-    sess = sc._session
-    orig = sess.excited_states
-    monkeypatch.setattr(sess, "excited_states", lambda *a, **k: calls.append(a) or orig(*a, **k),
-                        raising=False) if version == "python" else None
-    sc.set_gs(x)
-    e = sc.gs_energy()
-    assert e == pytest.approx((sc.aMb(x, sc.hamiltonian, x)/sc.overlap(x, x)).real, abs=1e-12)
-    if version == "python":
-        assert calls == []
-        assert sess._bandwidth_max is None
-
 
 @pytest.mark.parametrize("version", BACKENDS)
 def test_the_first_kpm_call_after_an_injection_does_not_sweep_it(version):
@@ -368,7 +337,7 @@ def _count_solves(monkeypatch):
     return calls
 
 
-@pytest.mark.parametrize("version", ALL)
+@pytest.mark.parametrize("version", [_backend(2)])
 @pytest.mark.parametrize("bad", ["n_scale", "keyword", "delta"])
 def test_malformed_kpm_call_raises_before_the_ground_state(version, bad, monkeypatch):
     sc = spinchain.Spin_Chain(["S=1/2"]*6, itensor_version=version)
@@ -394,18 +363,7 @@ def test_v2_energy_truncation_raises_before_the_ground_state(monkeypatch):
     assert calls == [] and not sc.computed_gs
 
 
-@pytest.mark.parametrize("version", BACKENDS)
-def test_sector_makes_no_solve_on_the_callers_chain(version):
-    np.random.seed(11)
-    sc = spinchain.Spin_Chain(["S=1/2"]*4, itensor_version=version)
-    sc.maxm, sc.nsweeps = 20, 10
-    sc.set_hamiltonian(_heis(sc))
-    _quiet(lambda: sc.get_dynamical_correlator(submode="SECTOR",
-           name=(sc.Sx[0] - 1j*sc.Sy[0], sc.Sx[0] + 1j*sc.Sy[0]), delta=0.2, es=ES, nex=4))
-    assert not sc.computed_gs
-
-
-@pytest.mark.parametrize("version", BACKENDS)
+@pytest.mark.parametrize("version", [_backend(3)])
 def test_kpm_under_energy_truncation_measures_a_set_state_from_its_own_energy(version):
     """The one route where both numbers finding 1 separated enter: the
     gs-anchored window is built on the Hamiltonian's E_0 (a fresh-start

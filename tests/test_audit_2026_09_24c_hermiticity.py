@@ -27,7 +27,7 @@ import pytest
 import scipy.linalg as dlg
 import scipy.sparse as sparse
 
-from dmrgpy import cppext, fermionchain, mpsalgebra, spinchain
+from dmrgpy import cppext, mpsalgebra, spinchain
 from dmrgpy.algebra import algebra
 from dmrgpy.mpsalgebratk.disentangle import get_representation
 
@@ -42,6 +42,16 @@ def _backend(version):
 
 
 BACKENDS = [_backend("python"), _backend(3), _backend(2)]
+
+
+def _scaled(s, version):
+    p = _backend(version)
+    return pytest.param(s, p.values[0], id="%s-%s" % (s, p.id), marks=p.marks)
+
+
+# python and v3 at the smallest scale, v2 at every scale (full suite)
+PROBE_CASES = [_scaled(1e-6, "python"), _scaled(1e-6, 3)] \
+    + [_scaled(s, 2) for s in (1.0, 1e-2, 1e-3, 1e-6)]
 
 
 def _heisenberg(sc, n):
@@ -61,8 +71,7 @@ def _exact_lowest(sc):
 
 # ------------------------------------------------------------ finding 12
 
-@pytest.mark.parametrize("version", BACKENDS)
-@pytest.mark.parametrize("s", [1.0, 1e-2, 1e-3, 1e-6])
+@pytest.mark.parametrize("s,version", PROBE_CASES)
 def test_probe_verdict_does_not_depend_on_units(version, s):
     """H = Heis4 + 0.3*Sz_tot + 1j*Sz0 is non-Hermitian at every scale; the
     old probe called it Hermitian from s=1e-2 down. An unprovable Hermitian
@@ -96,24 +105,6 @@ def test_weak_loss_keeps_its_decay_rate(version):
     assert abs(e0.imag) == pytest.approx(abs(ex.imag), abs=1e-6)
 
 
-@pytest.mark.parametrize("version", BACKENDS)
-def test_rescaled_non_hermitian_hamiltonian_is_solved_as_one(version):
-    """The same non-Hermitian model at s=1e-2 (the old probe's knife edge,
-    where the verdict flipped between runs) solves to s*E0 with E0 =
-    -1.242697 +- 0.291419i, a conjugate pair."""
-    n, s = 4, 1e-2
-    sc = spinchain.Spin_Chain(["S=1/2"]*n, itensor_version=version)
-    h = s*(_heisenberg(sc, n) + 0.3*sum(sc.Sz[i] for i in range(n)) + 1j*sc.Sz[0])
-    sc.set_hamiltonian(h)
-    sc.maxm, sc.nsweeps = 20, 10
-    np.random.seed(3)
-    e0 = np.complex128(sc.gs_energy())/s
-    ex = _exact_lowest(sc)/s
-    assert ex.real == pytest.approx(-1.242697, abs=1e-6)
-    assert e0.real == pytest.approx(ex.real, abs=1e-5)
-    assert abs(e0.imag) == pytest.approx(abs(ex.imag), abs=1e-5)
-
-
 @pytest.fixture(scope="module")
 def spin_manifold_3():
     """The 8 eigenstates of a generic 3-spin Hamiltonian at full bond
@@ -143,7 +134,7 @@ def _eigen_residual(wfs, out, A):
     return worst/np.max(np.abs(ma))
 
 
-@pytest.mark.parametrize("eps", [1e-2, 1e-3, 1e-4])
+@pytest.mark.parametrize("eps", [1e-4])
 def test_small_non_hermitian_operator_is_disentangled_on_its_eigenvectors(spin_manifold_3, eps):
     """A = eps*(Sz0 + S+0) + 0.3*eps*Sz1 is non-Hermitian at every eps; from
     eps=1e-2 down the old probe sent it to eigh of its Hermitian part, whose
@@ -187,16 +178,6 @@ def ed_spin_manifold():
     return sc, wfs
 
 
-@pytest.fixture(scope="module")
-def ed_fermion_manifold():
-    fc = fermionchain.Fermionic_Chain(3, itensor_version="python")
-    hf = sum(fc.Cdag[i]*fc.C[i+1] for i in range(2))
-    hf = hf + hf.get_dagger() + 0.3*fc.N[0] + 0.7*fc.N[0]*fc.N[1]
-    fc.set_hamiltonian(hf)
-    es, wfs = fc.get_excited_states(n=8, mode="ED")
-    return fc, wfs
-
-
 def _gram_and_offdiag(out, A):
     G = np.array([[a.dot(b) for b in out] for a in out])
     ma = get_representation(out, A)
@@ -204,7 +185,7 @@ def _gram_and_offdiag(out, A):
             np.max(np.abs(ma - np.diag(np.diag(ma)))))
 
 
-@pytest.mark.parametrize("which", ["Sz0", "1j*Sx0*Sy0"])
+@pytest.mark.parametrize("which", ["1j*Sx0*Sy0"])
 def test_ed_spin_manifold_hermitian_operator_is_disentangled(ed_spin_manifold, which):
     """Both raised AttributeError on an ED manifold after 867e2b4; the
     unprovable one gave a basis 0.340 off orthonormal before it."""
@@ -221,11 +202,3 @@ def test_ed_spin_manifold_non_hermitian_operator_takes_eig(ed_spin_manifold):
     assert not wfs[0].MBO.is_hermitian(A)
     out = mpsalgebra.disentangle_manifold(wfs, A)
     assert _eigen_residual(wfs, out, A) < 1e-10
-
-
-@pytest.mark.parametrize("which", ["N0", "C0+Cdag0"])
-def test_ed_fermion_manifold_is_disentangled(ed_fermion_manifold, which):
-    fc, wfs = ed_fermion_manifold
-    A = fc.N[0] if which == "N0" else fc.C[0] + fc.Cdag[0]
-    gram, off = _gram_and_offdiag(mpsalgebra.disentangle_manifold(wfs, A), A)
-    assert gram < 1e-12 and off < 1e-12

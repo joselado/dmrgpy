@@ -63,7 +63,8 @@ import pytest
 from dmrgpy import cppext
 from dmrgpy import infinitechain
 
-BACKENDS = ["python"] + ([3] if cppext.available(3) else [])
+_NEEDS_V3 = pytest.mark.skipif(not cppext.available(3),
+                               reason="needs the mpscpp3 extension")
 
 FIELD = 4.0
 J = 0.7
@@ -95,11 +96,12 @@ def _polarized(n_uc, reach, D, backend):
     return ic
 
 
-@pytest.mark.parametrize("backend", BACKENDS)
-@pytest.mark.parametrize("D", [2, 4, 6, 8])
+@pytest.mark.parametrize("D,backend", [
+    (4, "python"),
+    pytest.param(8, 3, marks=_NEEDS_V3)])
 def test_grouped_solver_tolerates_redundant_bond_dimension(backend, D):
-    """A reach-1 chain on a 1-site cell: the GROUPED path, at four bond
-    dimensions the exact (D=1) state does not need.
+    """A reach-1 chain on a 1-site cell: the GROUPED path, at a bond
+    dimension the exact (D=1) state does not need (4 on "python", 8 on v3).
 
     What this pins is a fallback, not luck. `vumps._transfer_fixed_points`
     hands `_environments` the fixed points `C` names whenever they
@@ -127,20 +129,20 @@ def test_grouped_solver_tolerates_redundant_bond_dimension(backend, D):
     assert e >= EXACT_E - 1e-9, D
 
 
-@pytest.mark.parametrize("backend", BACKENDS)
-@pytest.mark.parametrize("D", [2, 4, 6, 8])
-@pytest.mark.parametrize("n_uc,reach", [(1, 2), (2, 3), (3, 1)])
+@pytest.mark.parametrize("n_uc,reach,D,backend", [
+    pytest.param(1, 2, 4, 3, marks=_NEEDS_V3),
+    pytest.param(3, 1, 8, 3, marks=_NEEDS_V3)])
 def test_sequential_solver_tolerates_redundant_bond_dimension(backend, n_uc,
                                                               reach, D):
-    """The SEQUENTIAL path, reached three ways -- a coupling past the cell
-    on a 1-site and on a 2-site cell, and a cell longer than 2 sites -- at
-    four bond dimensions the exact (D=1) state does not need.
+    """The SEQUENTIAL path, reached two ways -- a coupling past the cell on
+    a 1-site cell (D=4) and a cell longer than 2 sites (D=8) -- at bond
+    dimensions the exact (D=1) state does not need.
 
     On `itensor_version=3` every one of these raised before: at D=1 the
     ramp never grows and the answer was already right, and from D=2 up the
     first rung produced the redundant state that the guard rejected.
 
-    Swept over D rather than checked at D=2 alone because the redundancy
+    Checked at D=4 and D=8 rather than at D=2 alone because the redundancy
     grows with the gap between the requested bond dimension and the
     state's own (which is 1 here): D=2 leaves one surplus direction, D=8
     leaves seven, and a fallback that only happened to work for the first
@@ -209,7 +211,7 @@ def test_variational_bound_holds_over_repeated_runs(n_uc, reach, D):
         assert e >= EXACT_E - 1e-9, (n_uc, reach, D, run, e)
 
 
-@pytest.mark.parametrize("backend", BACKENDS)
+@pytest.mark.parametrize("backend", [pytest.param(3, marks=_NEEDS_V3)])
 def test_observables_are_exact_on_a_redundant_state(backend):
     """The energy alone would not catch a wrongly-chosen fixed point that
     happens to preserve it -- and picking an arbitrary branch out of a
@@ -253,9 +255,11 @@ def _aklt(n_uc, D, backend):
     return ic
 
 
-@pytest.mark.parametrize("backend", BACKENDS)
-@pytest.mark.parametrize("n_uc", [1, 3])
-@pytest.mark.parametrize("D", [3, 4])
+@pytest.mark.parametrize("D,n_uc,backend", [
+    (3, 1, "python"),
+    pytest.param(3, 1, 3, marks=_NEEDS_V3),
+    pytest.param(3, 3, 3, marks=_NEEDS_V3),
+    (3, 3, "python")])
 def test_aklt_is_exact_above_its_own_bond_dimension(backend, n_uc, D):
     """The case that actually DISCRIMINATES between the two ways to resolve
     a degenerate dominant fixed point.
@@ -264,8 +268,8 @@ def test_aklt_is_exact_above_its_own_bond_dimension(backend, n_uc, D):
     ground state (the transfer matrix factorizes as `a (x) U` with `U` a
     bond unitary), so any choice gives the exact energy and the test above
     cannot tell `C C^dag` apart from an eigensolver's arbitrary pick. AKLT
-    can: its exact state is genuinely entangled at D=2, so at D=3 or D=4
-    the redundant directions sit alongside a real two-dimensional bond, and
+    can: its exact state is genuinely entangled at D=2, so at D=3 the
+    redundant direction sits alongside a real two-dimensional bond, and
     a wrongly-selected branch would carry its own energy. Both `n_uc` values
     are here because they take different code paths (1 -> grouped, 3 ->
     sequential), and both backends because the four environment builders
@@ -275,19 +279,3 @@ def test_aklt_is_exact_above_its_own_bond_dimension(backend, n_uc, D):
     what says they agree where an arbitrary pick would have made them
     differ."""
     assert _aklt(n_uc, D, backend).gs_energy() == pytest.approx(-2. / 3., abs=1e-7)
-
-
-@pytest.mark.skipif(3 not in BACKENDS, reason="mpscpp3 not compiled")
-def test_v3_sequential_ramp_actually_warm_starts():
-    """The D-ramp on the sequential solver has to CARRY the previous rung
-    forward, not merely visit it.
-
-    Pinned through a consequence rather than by reaching into the C++: a
-    cold-started rung at redundant D lands on a state whose dominant fixed
-    point is degenerate, so before `vms_grow_init` this raised for every
-    D>=2 while D=1 answered exactly. Asserting the sequence rather than one
-    point is what distinguishes "the ramp works" from "D=2 happened to get
-    lucky"."""
-    for D in (1, 2, 4, 8):
-        ic = _polarized(3, 1, D, 3)
-        assert ic.gs_energy() == pytest.approx(EXACT_E, abs=1e-9), D

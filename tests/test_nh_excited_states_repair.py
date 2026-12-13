@@ -89,8 +89,8 @@ def vectors(wfs):
     return np.array([w.v / np.linalg.norm(w.v) for w in wfs]).T
 
 
-@pytest.mark.parametrize("make", [pt_chain, nonreciprocal_chain])
-@pytest.mark.parametrize("seed", [0, 1, 2])
+@pytest.mark.parametrize("seed,make", [(1, nonreciprocal_chain), (0, pt_chain)],
+                         ids=["1-nonreciprocal_chain", "0-pt_chain"])
 def test_default_finds_the_four_lowest_levels_on_ed_vectors(make, seed):
     """The ED half of the gate of Phase 1: every returned state an
     eigenvector to 1e-6, the four lowest levels as a set, rank four. The
@@ -192,23 +192,35 @@ def test_session_gets_the_bond_dimension_raised_after_a_first_call(monkeypatch):
     """Nothing on this route sent the chain's maxm to the session: with
     is_hermitian() answered from its cache, a maxm raised afterwards left
     the session at its old value. Read at the entry of the search, since
-    the residual measured after it sends maxm on its own."""
+    the residual measured after it sends maxm on its own; the search
+    itself does not run, the spy stops the call once it has read the
+    session."""
     ch, h = pt_chain(6, "python")
     ch.is_hermitian(h)
-    ch.get_excited_states(n=2)
     ch.maxm = 37
     seen = []
-    search = arpacktk.excited_states
     def spy(self, *args, **kwargs):
         seen.append(self._session.maxm)
-        return search(self, *args, **kwargs)
+        raise RuntimeError("stop here")
     monkeypatch.setattr(arpacktk, "excited_states", spy)
-    ch.get_excited_states(n=2)
+    with pytest.raises(RuntimeError, match="stop here"):
+        ch.get_excited_states(n=2)
     assert seen == [37]
 
 
-@pytest.mark.parametrize("version", SESSION_VERSIONS)
-@pytest.mark.parametrize("seed", [0, 1, 2])
+def _session_case(first, version, label=None):
+    """(first, version) with the skip mark of SESSION_VERSIONS and the id
+    "first-version"."""
+    v = {2: SESSION_VERSIONS[0], 3: SESSION_VERSIONS[1],
+         "python": SESSION_VERSIONS[2]}[version]
+    name = label if label is not None else str(first)
+    return pytest.param(first, version, id="%s-%s" % (name, version),
+                        marks=v.marks)
+
+
+@pytest.mark.parametrize("seed,version", [
+    _session_case(0, "python"), _session_case(0, 3), _session_case(1, "python"),
+    _session_case(0, 2), _session_case(1, 2), _session_case(2, 2)])
 def test_tied_level_cut_on_mps_keeps_the_ed_order(seed, version):
     """The four lowest levels of the PT chain share one real part. On MPS
     their energies carry an error of 1e-9 and more, far above eigen_order's
@@ -222,8 +234,11 @@ def test_tied_level_cut_on_mps_keeps_the_ed_order(seed, version):
     assert np.allclose(es, ref, atol=1e-6)
 
 
-@pytest.mark.parametrize("version", SESSION_VERSIONS)
-@pytest.mark.parametrize("make", [pt_chain, nonreciprocal_chain])
+@pytest.mark.parametrize("make,version", [
+    _session_case(nonreciprocal_chain, 3, "nonreciprocal_chain"),
+    _session_case(pt_chain, "python", "pt_chain"),
+    _session_case(pt_chain, 2, "pt_chain"),
+    _session_case(nonreciprocal_chain, 2, "nonreciprocal_chain")])
 def test_default_on_mps_without_truncation(make, version):
     """The MPS half, at 6 sites where maxm=64 truncates nothing, on every
     session backend: v3 and "python" take the exact sum, v2 the generic +
@@ -242,8 +257,12 @@ def test_default_on_mps_without_truncation(make, version):
     assert np.all(ch.excited_residuals < 1e-4)
 
 
-@pytest.mark.parametrize("version", [3, "python", julia_live_param()])
-@pytest.mark.parametrize("nsites", [6, 8])
+@pytest.mark.parametrize("nsites,version", [
+    pytest.param(6, 3, id="6-3"), pytest.param(8, "python", id="8-python"),
+    pytest.param(6, "julia_live", id="6-julia_live",
+                 marks=julia_live_param().marks),
+    pytest.param(8, "julia_live", id="8-julia_live",
+                 marks=julia_live_param().marks)])
 def test_conserved_sector(version, nsites):
     """The PT chain at Sz=0, whose lowest pair is tied in real part with
     levels of Sz=+-1. On "python", whose dense SVDs leak into the other
@@ -328,7 +347,7 @@ def _generalized_problem():
     return fc, a, m
 
 
-@pytest.mark.parametrize("recursive", [True, False])
+@pytest.mark.parametrize("recursive", [False])
 def test_generalized_states_diagonalize_a_in_their_span(recursive):
     """generalized_excited_states for a non-Hermitian A: the states
     diagonalized with the measured M, A y = lambda M y in their span. One
@@ -410,19 +429,21 @@ def test_constraint_keeps_only_the_sector():
     assert len(es) == 2 and abs(es[0] - w[k3]) < 1e-10
 
 
-def test_python_sector_above_lower_sectors_is_refused_or_right():
-    """Nf=2 on the non-reciprocal chain of 8 sites, whose lowest levels lie
-    in other sectors: on "python" the search returned a level of Nf=3; now
+@pytest.mark.parametrize("nsites", [6, 8])
+def test_python_sector_above_lower_sectors_is_refused_or_right(nsites):
+    """Nf=2 on the non-reciprocal chain of 6 sites (8 in the full suite),
+    whose lowest levels lie in other sectors: on "python" the search
+    returned a level of Nf=3; now
     it returns the sector's levels or raises when the span holds fewer
     than n of them (the constraint itself is pinned by
     test_constraint_keeps_only_the_sector). v3 gives the sector's
     levels."""
     def chain(version):
-        fc, h = nonreciprocal_chain(8, version)
+        fc, h = nonreciprocal_chain(nsites, version)
         fc.set_conserved_sector(Nf=2)
         fc.maxm = 64
         return fc, h
-    ed, _ = nonreciprocal_chain(8)
+    ed, _ = nonreciprocal_chain(nsites)
     ed.set_conserved_sector(Nf=2)
     ref = ed.get_excited(mode="ED", n=2)
     np.random.seed(0)

@@ -23,13 +23,15 @@ produce a plausible-looking wrong number rather than a crash:
 import numpy as np
 import pytest
 
-from dmrgpy import spinchain, fermionchain
+from dmrgpy import spinchain
 
 TOL = 1e-6
 
 from _helpers import julia_live_param
 
 BACKENDS = [2, 3, "python", julia_live_param()]
+NO_V3 = [2, "python", julia_live_param()]
+NO_PYTHON = [2, 3, julia_live_param()]
 
 
 def heisenberg(n=8, itensor_version=3, maxm=30, nsweeps=12):
@@ -57,7 +59,7 @@ def test_ramped_ground_state_matches_ed(version):
     assert e_dmrg == pytest.approx(e_ed, abs=TOL)
 
 
-@pytest.mark.parametrize("version", BACKENDS)
+@pytest.mark.parametrize("version", NO_V3)
 def test_ramp_and_flat_schedules_agree(version):
     """Ramped and un-ramped schedules must converge to the same energy
     *and* the same state (checked through a local observable, which a
@@ -76,7 +78,7 @@ def test_ramp_and_flat_schedules_agree(version):
             sc_flat.vev(sc_flat.Sz[i]).real, abs=1e-5)
 
 
-@pytest.mark.parametrize("version", BACKENDS)
+@pytest.mark.parametrize("version", NO_PYTHON)
 def test_toggling_the_ramp_invalidates_the_energy_cache(version):
     """gs_energy_single() only re-sends the Hamiltonian to the session
     when its cache key changed, and the session keeps its own energy
@@ -125,16 +127,7 @@ def test_warm_start_is_not_truncated_by_the_ramp(version):
     assert e_second == pytest.approx(e_first, abs=TOL)
 
 
-@pytest.mark.parametrize("version", BACKENDS)
-def test_ramp_disabled_still_works(version):
-    """bond_ramp=False must reproduce the original flat schedule."""
-    sc = heisenberg(itensor_version=version)
-    sc.bond_ramp = False
-    e_ed = heisenberg(itensor_version=version).gs_energy(mode="ED")
-    assert sc.gs_energy() == pytest.approx(e_ed, abs=TOL)
-
-
-@pytest.mark.parametrize("version", BACKENDS)
+@pytest.mark.parametrize("version", NO_PYTHON)
 def test_ramp_start_above_maxm_is_a_flat_schedule(version):
     """A ramp whose starting bond dimension already exceeds the target
     has nothing to ramp; it must degrade to the flat schedule rather
@@ -181,8 +174,7 @@ def test_python_backend_ramp_schedule_shape():
     assert noise[:8] == sorted(noise[:8], reverse=True)
 
 
-@pytest.mark.parametrize("fraction,expected_cheap", [(0.25, 4), (0.5, 8),
-                                                     (0.75, 12)])
+@pytest.mark.parametrize("fraction,expected_cheap", [(0.75, 12)])
 def test_ramp_fraction_controls_how_much_of_the_schedule_ramps(
         fraction, expected_cheap):
     """bond_ramp_fraction is the fraction of the sweeps spent below the
@@ -211,45 +203,6 @@ def test_warm_start_floor_disables_the_early_truncation():
 
     assert min(cold) < 64
     assert min(warm) >= 64
-
-
-def test_inhomogeneous_hubbard_ramp_matches_flat():
-    """A spatially inhomogeneous Heisenberg-Hubbard chain -- the model
-    examples/groundstate/bond_dimension_ramp uses at n=30, here at a
-    size the test suite can afford. Site-dependent hopping, Hubbard U
-    and Heisenberg exchange, so no two bonds are equivalent and the
-    ground state has real spatial structure for the ramp to reproduce.
-    """
-    n = 6
-
-    def build(ramp):
-        fc = fermionchain.Spinful_Fermionic_Chain(n)
-        h = 0
-        for i in range(n - 1):
-            t = 1.0 + 0.3 * np.cos(2 * np.pi * i / 7.0)
-            J = 0.4 + 0.3 * np.sin(2 * np.pi * i / 5.0)
-            h = h + t * fc.Cdagup[i] * fc.Cup[i + 1]
-            h = h + t * fc.Cdagdn[i] * fc.Cdn[i + 1]
-            h = h + J * (fc.Sx[i] * fc.Sx[i + 1] + fc.Sy[i] * fc.Sy[i + 1]
-                         + fc.Sz[i] * fc.Sz[i + 1])
-        for i in range(n):
-            U = 2.0 + 1.5 * np.cos(2 * np.pi * i / 11.0)
-            h = h + U * (fc.Nup[i] - .5) * (fc.Ndn[i] - .5)
-        h = h + h.get_dagger()
-        h = 0.5 * h
-        fc.maxm = 40
-        fc.nsweeps = 14
-        fc.bond_ramp = ramp
-        fc.set_hamiltonian(h)
-        return fc
-
-    fc_ramp, fc_flat = build(True), build(False)
-    e_ramp, e_flat = fc_ramp.gs_energy(), fc_flat.gs_energy()
-    assert e_ramp == pytest.approx(e_flat, abs=1e-5)
-
-    d_ramp = np.array(fc_ramp.get_density()).real
-    d_flat = np.array(fc_flat.get_density()).real
-    assert np.max(np.abs(d_ramp - d_flat)) < 1e-4
 
 
 @pytest.mark.parametrize("version", [julia_live_param()])

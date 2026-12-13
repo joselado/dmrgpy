@@ -82,20 +82,6 @@ def test_mixed_commutator_of_norm_four_is_not_proven_zero():
     assert not fc.is_zero_operator(X, ntries=3)
 
 
-def test_simplify_keeps_the_value_of_a_mixed_term():
-    """simplify() used to flip the sign of Cdag_3 Adag_0, one sign per
-    C-type factor written left of an A-type factor on a lower site."""
-    fc = fermion_chain()
-    np.random.seed(3)
-    w1 = fc.random_mps()
-    w2 = fc.random_mps()
-    T = fc.Cdag[3] * fc.Adag[0]
-    literal = fc.aMb(w1, T, w2)
-    canonical_value = fc.aMb(w1, T.simplify(), w2)
-    assert abs(literal) > 1e-2 # a sign flip would be visible
-    assert canonical_value == pytest.approx(literal, abs=1e-10)
-
-
 def test_td_pair_mixing_representations_is_not_a_dagger_pair():
     """The record's TD pair: A and B^dagger differ by the sign of one term
     (Adag_0 Cdag_1 = -Cdag_1 Adag_0), and proving them a dagger pair sent
@@ -141,18 +127,8 @@ def test_isy_dagger_is_minus_isy():
     assert not ISy.is_hermitian()
 
 
-def test_chain_hermiticity_probe_sees_the_phase_of_isy():
-    """The chain-level check falls back to a numerical probe of
-    op-op.get_dagger() for ISy, so it used to call ISy Hermitian and
-    1j*ISy = -Sy not Hermitian, exactly the wrong way round."""
-    sc = spin_chain_in_a_field(n=3)
-    ISy = sc.get_operator("ISy", 0)
-    assert not sc.is_hermitian(ISy)
-    assert sc.is_hermitian(1j * ISy)
-
-
 @pytest.mark.parametrize("submode,kwargs",
-        [("KPM", dict(delta=0.2)), ("TD", dict(delta=0.4, dt=0.1))])
+        [("KPM", dict(delta=0.2))])
 def test_isy_correlator_equals_its_1j_sy_spelling(submode, kwargs):
     """get_operator("ISy",0) and 1j*Sy[0] are the same operator, so they
     have to give the same correlator; with ISy in the first slot KPM

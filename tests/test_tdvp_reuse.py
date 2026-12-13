@@ -19,7 +19,7 @@ and leave the non-Hermitian sweeps of a Lindbladian bit for bit.
 import numpy as np
 import pytest
 
-from dmrgpy import spinchain, timedependent
+from dmrgpy import spinchain
 from dmrgpy.pyitensor import tdvp
 
 
@@ -42,57 +42,6 @@ def _set_new(monkeypatch, on):
     monkeypatch.setattr(tdvp, "HOST_IN_PLACE", on)
 
 
-@pytest.mark.parametrize("method", ["TDVP", "TDVP_GSE"])
-def test_reused_environments_give_the_same_trajectory(monkeypatch, method):
-    """evolve_and_measure, two-site and one-site TDVP: the same numbers
-    with the environments reused and the Krylov loop in place."""
-    sc, wf = _neel_quench(10, 16, method)
-    out = {}
-    for on in (False, True):
-        _set_new(monkeypatch, on)
-        _ts, out[on] = timedependent.evolve_and_measure(
-                sc, operator=sc.Sz[4] + sc.Sx[2] * sc.Sx[3], nt=12, dt=0.05,
-                wf=wf)
-    assert np.array_equal(out[False], out[True])
-
-
-def test_reused_environments_give_the_same_td_correlator(monkeypatch):
-    """quench_tdvp, the loop of submode="TD": the same spectrum."""
-    n = 10
-    sc = spinchain.Spin_Chain(["S=1/2"] * n, itensor_version="python")
-    sc.set_hamiltonian(sum(sc.Sx[i] * sc.Sx[i + 1] + sc.Sy[i] * sc.Sy[i + 1]
-                           + sc.Sz[i] * sc.Sz[i + 1] for i in range(n - 1)))
-    sc.maxm = 16
-    sc.get_gs()
-    es = np.linspace(-0.5, 4, 30)
-    out = {}
-    for on in (False, True):
-        _set_new(monkeypatch, on)
-        out[on] = sc.get_dynamical_correlator(
-                submode="TD", name=(sc.Sz[4], sc.Sz[4]), es=es, delta=0.4,
-                nt=15, dt=0.05)[1]
-    assert np.array_equal(out[False], out[True])
-
-
-def test_a_trajectory_builds_its_environments_once(monkeypatch):
-    """With reuse on, a trajectory of nt steps builds the full right and
-    left environments once, at its first step, instead of once per half
-    sweep."""
-    sc, wf = _neel_quench(8, 16)
-    calls = []
-    for name in ("_all_right_environments", "_all_left_environments"):
-        real = getattr(tdvp, name)
-
-        def spy(*a, _real=real, _name=name, **k):
-            calls.append(_name)
-            return _real(*a, **k)
-
-        monkeypatch.setattr(tdvp, name, spy)
-    timedependent.evolve_and_measure(sc, operator=sc.Sz[3], nt=6, dt=0.05,
-                                     wf=wf)
-    assert calls == ["_all_right_environments"]
-
-
 def test_stored_environments_of_another_state_are_not_used():
     """A cache filled by one state does not serve another: the step of the
     second state is the step without a cache."""
@@ -110,7 +59,7 @@ def test_stored_environments_of_another_state_are_not_used():
         assert np.array_equal(ref.A(k).array, got.A(k).array)
 
 
-@pytest.mark.parametrize("kind", ["identity", "readonly", "real"])
+@pytest.mark.parametrize("kind", ["real"])
 def test_in_place_krylov_loop_takes_any_matvec(monkeypatch, kind):
     """A matvec that hands back its input, a read-only array or a real
     one leaves the in-place loop on the numbers of the old one."""
@@ -137,39 +86,21 @@ def test_in_place_krylov_loop_takes_any_matvec(monkeypatch, kind):
     assert np.array_equal(out[False], out[True])
 
 
-def test_thin_svd_split_moves_a_trajectory_by_rounding(monkeypatch):
-    """The Hermitian split without the Gram route: the same trajectory to
-    rounding, at a bond dimension where the Gram route is taken."""
-    sc, wf = _neel_quench(12, 32)
-    out = {}
-    for gram in (True, False):
-        monkeypatch.setattr(tdvp, "SPLIT_GRAM_HERMITIAN", gram)
-        _ts, out[gram] = timedependent.evolve_and_measure(
-                sc, operator=sc.Sz[5], nt=30, dt=0.05, wf=wf)
-    assert np.max(np.abs(out[True] - out[False])) < 1e-9
-
-
-def test_in_place_matvec_moves_a_trajectory_by_rounding(monkeypatch):
-    """The Hermitian sweeps with the in-place matvec: the same trajectory
-    to rounding, in two-site and in one-site TDVP."""
-    for method in ("TDVP", "TDVP_GSE"):
-        sc, wf = _neel_quench(12, 32, method)
-        out = {}
-        for on in (False, True):
-            monkeypatch.setattr(tdvp, "IN_PLACE_HERMITIAN", on)
-            _ts, out[on] = timedependent.evolve_and_measure(
-                    sc, operator=sc.Sz[5], nt=30, dt=0.05, wf=wf)
-        assert np.max(np.abs(out[True] - out[False])) < 1e-9
-
-
-def test_stiff_lindbladian_does_not_move(monkeypatch):
-    """The stiff Bose-Hubbard Lindbladian of test_lindblad.py, which
-    amplifies the rounding of its sweeps: the same spectrum and
+@pytest.mark.parametrize("kappa,nk,alpha", [(1.0, 10, None), (10.0, 20, 0.2)],
+                         ids=["kappa1", "kappa10"])
+def test_stiff_lindbladian_does_not_move(monkeypatch, kappa, nk, alpha):
+    """The Bose-Hubbard Lindbladian of test_lindblad.py, stiff at kappa=10,
+    which amplifies the rounding of its sweeps: the same spectrum and
     occupations bit for bit with every change of this file on and off,
     since its sweeps are non-Hermitian and keep the Gram split and the
-    transposing matvec."""
+    transposing matvec. A change of the rounding of the first step shows
+    at any stiffness, so the default suite runs kappa=1 with 10 snapshots
+    and the full suite the stiff case."""
     from dmrgpy import bosonchain
     from dmrgpy.lindblad import Lindblad_Chain
+    kwargs = dict(nk=nk, dt=0.5, start=([1, 1, 0], [0, 1, 1]))
+    if alpha is not None:
+        kwargs["alpha"] = alpha
     out = {}
     for on in (False, True):
         _set_new(monkeypatch, on)
@@ -183,11 +114,10 @@ def test_stiff_lindbladian_does_not_move(monkeypatch):
                     for j in range(L - 1))
                 + 0.5 * sum(bc.N[j] * (bc.N[j] - 1) for j in range(L)))
         bc.maxm = 64
-        jumps = [np.sqrt(10.0) * (bc.Adag[j + 1] + bc.Adag[j])
+        jumps = [np.sqrt(kappa) * (bc.Adag[j + 1] + bc.Adag[j])
                  * (bc.A[j + 1] - bc.A[j]) for j in range(L - 1)]
         lc = Lindblad_Chain(bc, jumps)
-        lam, res, obs = lc.get_spectrum(nk=20, dt=0.5, alpha=0.2,
-                                        start=([1, 1, 0], [0, 1, 1]))
+        lam, res, obs = lc.get_spectrum(**kwargs)
         out[on] = (np.asarray(lam), np.asarray(res),
                    np.array([obs(bc.N[j], 0) for j in range(L)]))
     for a, b in zip(out[False], out[True]):

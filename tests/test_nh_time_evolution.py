@@ -91,9 +91,16 @@ def _dmrg(version, n, gamma, nt, dt, site, tevol_method="TDVP"):
     return np.array(c)
 
 
-@pytest.mark.parametrize("version", [_backend("python"), _backend(3),
-                                     julia_live_param()])
-@pytest.mark.parametrize("gamma", [0.7j, 0.3 - 0.5j])
+def _gamma_case(gamma, b):
+    return pytest.param(gamma, *b.values, id="%s-%s" % (gamma, b.id),
+                        marks=b.marks)
+
+
+@pytest.mark.parametrize("gamma,version", [
+    _gamma_case(0.7j, _backend("python")),
+    _gamma_case(0.3 - 0.5j, _backend(3)),
+    _gamma_case(0.7j, julia_live_param()),
+    _gamma_case(0.3 - 0.5j, julia_live_param())])
 def test_nh_tdvp_follows_exact_normalized_evolution(version, gamma):
     """Was 3.6e-3 off on "python" at gamma=0.7i; v3 is 9e-7 off. On
     julia_live the exponentiator is Arnoldi, chosen by is_hermitian(h)."""
@@ -148,7 +155,7 @@ def _random_matrix(n, seed, hermitian):
     return (A + A.conj().T) / 2 if hermitian else A
 
 
-@pytest.mark.parametrize("niter", [30, 4])
+@pytest.mark.parametrize("niter", [4])
 def test_arnoldi_exponentiator_matches_dense_expm(niter):
     """niter=4 forces the sub-stepping branch."""
     A = _random_matrix(40, 1, hermitian=False)
@@ -158,14 +165,6 @@ def test_arnoldi_exponentiator_matches_dense_expm(niter):
                                             niter=niter)
         ref = dlg.expm(coeff * A) @ v0
         assert np.linalg.norm(got - ref) < 1e-9 * np.linalg.norm(ref)
-
-
-def test_arnoldi_agrees_with_lanczos_on_a_hermitian_operator():
-    A = _random_matrix(40, 3, hermitian=True)
-    v0 = np.random.default_rng(4).normal(size=40) + 0j
-    lan = tdvptk._lanczos_expm_multiply(lambda x: A @ x, v0, -0.1j, niter=30)
-    arn = tdvptk._arnoldi_expm_multiply(lambda x: A @ x, v0, -0.1j, niter=30)
-    assert np.linalg.norm(lan - arn) < 1e-9
 
 
 def test_hermitian_h_keeps_the_lanczos_route(monkeypatch):

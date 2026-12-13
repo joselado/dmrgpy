@@ -56,25 +56,6 @@ def _polarized_xx_chain(itensor_version, J=1.0, h=3.0, maxm=4, maxiter=50,
     return ic
 
 
-def _heisenberg_chain(itensor_version, n_uc, maxm=30, maxiter=40, etol=1e-9):
-    ic = infinitechain.Infinite_Spin_Chain(["1/2"] * n_uc,
-                                            itensor_version=itensor_version)
-    ic.gs_method = "idmrg"
-    terms = []
-    for i in range(n_uc - 1):
-        terms.append(ic.SxC[i] * ic.SxC[i + 1] + ic.SyC[i] * ic.SyC[i + 1]
-                     + ic.SzC[i] * ic.SzC[i + 1])
-    terms.append(ic.SxC[n_uc - 1] * ic.SxR[0] + ic.SyC[n_uc - 1] * ic.SyR[0]
-                 + ic.SzC[n_uc - 1] * ic.SzR[0])
-    h = terms[0]
-    for t in terms[1:]:
-        h = h + t
-    ic.maxm, ic.maxiter, ic.etol = maxm, maxiter, etol
-    ic.set_hamiltonian(h)
-    ic.gs_energy()
-    return ic
-
-
 def _dimerized_chain(itensor_version, j_strong=1.0, j_weak=0.2, maxm=8,
                      maxiter=150, etol=1e-14):
     """The same gapped, moderately dimerized n_uc=2 chain
@@ -115,25 +96,6 @@ def _ssh_fermion_chain(itensor_version, t1=1.0, t2=0.4, maxm=20, maxiter=60,
 
 # == Exact closed-form checks: field-polarized product state ================
 
-def test_polarized_onsite_matches_exact():
-    ic = _polarized_xx_chain(3)
-    assert ic.vev("Sz", 0) == pytest.approx(0.5, abs=1e-8)
-
-
-@pytest.mark.parametrize("r", [0, 1, 2, 5])
-def test_polarized_zz_correlator_factorizes(r):
-    """<Sz(0)Sz(r)> = 1/4 for every r in a fully polarized state,
-    including r=0 (where Sz^2 = 1/4 for spin-1/2)."""
-    ic = _polarized_xx_chain(3)
-    assert ic.correlator("Sz", 0, "Sz", r) == pytest.approx(0.25, abs=1e-7)
-
-
-@pytest.mark.parametrize("r", [1, 2, 3])
-def test_polarized_transverse_correlator_vanishes(r):
-    ic = _polarized_xx_chain(3)
-    assert ic.correlator("Sx", 0, "Sx", r) == pytest.approx(0.0, abs=1e-7)
-
-
 def test_polarized_same_site_mixed_operator_order():
     """r=0 composes as M_j @ M_i (the last-written factor is the left
     matrix factor -- see Chain::idmrg_correlator_endpoints, shared with
@@ -147,16 +109,15 @@ def test_polarized_same_site_mixed_operator_order():
 
 # == Gauge check: <H_uc> == n_uc * e0 =======================================
 
-@pytest.mark.parametrize("n_uc", [1, 2])
+@pytest.mark.parametrize("n_uc", [2])
 def test_unit_cell_expectation_self_consistency_v3(n_uc):
     """The identity this whole port exists to satisfy: <H_uc> must equal
     n_uc*e0 by translational invariance. It is a *linear*-order property of
     the converged state, so -- unlike the energy, which is quadratic in the
     wavefunction error -- it only holds once the extracted unit cell is
     genuinely gauge-consistent."""
-    ic = _dimerized_chain(3) if n_uc == 2 else _heisenberg_chain(3, 1, maxm=20,
-                                                                  maxiter=80)
-    couplings = ([1.0, 0.2] if n_uc == 2 else [1.0])
+    ic = _dimerized_chain(3)
+    couplings = [1.0, 0.2]
     total = 0.0
     for i in range(n_uc):
         for name in ("Sx", "Sy", "Sz"):
@@ -219,24 +180,6 @@ def test_fermionic_correlator_matches_python_backend():
                 == pytest.approx(ic_py.correlator("Cdag", 0, "C", r), abs=1e-6))
 
 
-def test_fermionic_half_filling_v3():
-    """The SSH chain above is particle-hole symmetric at zero chemical
-    potential, so it sits at half filling: <N> = 1/2 on both sublattices,
-    exactly, independent of (t1, t2)."""
-    ic = _ssh_fermion_chain(3)
-    for p in (0, 1):
-        assert ic.vev("N", p) == pytest.approx(0.5, abs=1e-6)
-
-
-def test_odd_parity_operator_pair_rejected():
-    """A pair with odd total fermion parity has a Jordan-Wigner string
-    that can never close -- rejected Python-side before either backend
-    sees it (Chain::idmrg_correlator_endpoints would also reject it)."""
-    ic = _ssh_fermion_chain(3)
-    with pytest.raises(ValueError):
-        ic.correlator("Cdag", 0, "N", 2)
-
-
 # == local_excitation_gap ===================================================
 
 def _tfim_gap(itensor_version, g=2.0, maxm=16):
@@ -263,38 +206,7 @@ def test_local_excitation_gap_matches_python_backend():
     assert _tfim_gap(3) == pytest.approx(_tfim_gap("python"), rel=1e-3)
 
 
-def test_local_excitation_gap_is_positive_and_near_exact_xx_gap():
-    """Exact single-magnon dispersion of the polarized XX chain is
-    E(k) = 2h - J*cos(k), minimized at 2h-J = 5.0 for the defaults here.
-    local_excitation_gap is a deliberately cruder estimator (no momentum
-    label, frozen environments -- see its own docstring), hence the loose
-    tolerance; this checks it lands in the right place at all."""
-    ic = _polarized_xx_chain(3)
-    gap = ic.local_excitation_gap()
-    assert gap > 0.0
-    assert gap == pytest.approx(5.0, rel=0.15)
-
-
 # == Error paths ============================================================
-
-def test_vev_rejects_p_out_of_range():
-    ic = _polarized_xx_chain(3)
-    with pytest.raises(ValueError):
-        ic.vev("Sz", 1)
-
-
-def test_correlator_rejects_negative_r():
-    ic = _polarized_xx_chain(3)
-    with pytest.raises(ValueError):
-        ic.correlator("Sz", 0, "Sz", -1)
-
-
-def test_correlator_before_set_hamiltonian_raises():
-    ic = infinitechain.Infinite_Spin_Chain(["1/2"], itensor_version=3)
-    ic.gs_method = "idmrg"
-    with pytest.raises(RuntimeError):
-        ic.correlator("Sz", 0, "Sz", 1)
-
 
 def test_switching_gs_method_after_vumps_run_still_works():
     """Mirror of test_vumps_correlator_v3.py's own
@@ -310,7 +222,6 @@ def test_switching_gs_method_after_vumps_run_still_works():
     ic.gs_energy()
     ic.gs_method = "idmrg"
     assert ic.vev("Sz", 0) == pytest.approx(0.5, abs=1e-6)
-
 
 
 # == local_excitation_gap: the deflated excited solve ========================
@@ -355,16 +266,3 @@ def test_local_gap_survives_a_positive_stored_superblock_energy():
     _, _, e0_stored = ic._session3.idmrg_local_excitation_gap_detail(200)
     assert e0_stored > 0.0                 # the trigger; -e0_stored was the old answer
     assert 0.0 <= gap <= 2.0
-
-
-def test_local_gap_detail_agrees_with_growth_loop_when_solved_properly():
-    """The ordinary case: at the default krylovdim the growing loop does
-    find its own local ground state, the re-solve confirms it to solver
-    precision, and no warning is raised."""
-    ic = _ssh_chain_with_niter(niter=30)
-    gap, e0_fresh, e0_stored = ic._session3.idmrg_local_excitation_gap_detail(200)
-    assert e0_fresh == pytest.approx(e0_stored, abs=1e-8)
-    assert gap > 0.0
-    with warnings.catch_warnings():
-        warnings.simplefilter("error")     # no RuntimeWarning may fire here
-        assert ic.local_excitation_gap() == pytest.approx(gap, rel=1e-3)

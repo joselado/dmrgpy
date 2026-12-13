@@ -85,11 +85,27 @@ FROZEN_IDS = ["heis-Sz", "heis-Sx", "isingx-Sx", "hop-N", "hop-n",
               "heis-S-"]
 
 
+def _frozen_case(b, label):
+    """One backend of BACKENDS with one row of FROZEN, id "backend-label"."""
+    if not hasattr(b, "values"):
+        b = pytest.param(b)
+    v = b.values[0]
+    return pytest.param(v, *FROZEN[FROZEN_IDS.index(label)],
+                        id="%s-%s" % (v, label), marks=b.marks)
+
+
+PY, V3, JL = BACKENDS
+FROZEN_VEV = ([_frozen_case(PY, x) for x in ("heis-Sz", "heis-Sx", "kitaev-N")]
+              + [_frozen_case(V3, x) for x in ("isingx-Sx", "heis-S-")]
+              + [_frozen_case(JL, x) for x in FROZEN_IDS])
+FROZEN_DC = [_frozen_case(PY, "heis-Sz")] + [_frozen_case(JL, x)
+                                             for x in FROZEN_IDS]
+
+
 # Finding 6 (every backend, both calls) and finding 7 (one non-diagonal
 # name, the Z2 parities, the aliases of N)
 
-@pytest.mark.parametrize("chain,basis,match", FROZEN, ids=FROZEN_IDS)
-@pytest.mark.parametrize("v", BACKENDS)
+@pytest.mark.parametrize("v,chain,basis,match", FROZEN_VEV)
 def test_metts_vev_refuses_a_frozen_basis(v, chain, basis, match):
     sc, h = chain(v)
     with pytest.raises(ValueError, match=match) as err:
@@ -97,8 +113,7 @@ def test_metts_vev_refuses_a_frozen_basis(v, chain, basis, match):
     assert str(err.value).startswith("metts_vev:")
 
 
-@pytest.mark.parametrize("chain,basis,match", FROZEN, ids=FROZEN_IDS)
-@pytest.mark.parametrize("v", BACKENDS)
+@pytest.mark.parametrize("v,chain,basis,match", FROZEN_DC)
 def test_metts_dynamical_correlator_refuses_a_frozen_basis(v, chain, basis,
                                                            match):
     sc, h = chain(v)
@@ -108,7 +123,7 @@ def test_metts_dynamical_correlator_refuses_a_frozen_basis(v, chain, basis,
     assert str(err.value).startswith("metts_dynamical_correlator:")
 
 
-@pytest.mark.parametrize("v", BACKENDS)
+@pytest.mark.parametrize("v", [PY, JL])
 def test_a_mixing_basis_passes_the_guard(v):
     """The default basis, and ("Sz",) on the Ising chain with its field
     along x, where neither Sztot nor prod_i 2Sz_i is conserved (the
@@ -140,15 +155,6 @@ def test_a_mixing_basis_samples_every_sector_and_matches_ed(v):
 
 
 # Finding 6, defence in depth: the eigenbasis of the collapse operator
-
-def test_python_eigenbasis_refuses_a_non_hermitian_name():
-    from dmrgpy.pyitensor import metts
-    from dmrgpy.pyitensor.sites import SiteX
-    sites = SiteX([2, 2])
-    evals, _ = metts._eigenbasis(sites, "Sx", 1)
-    assert np.allclose(evals, [-0.5, 0.5])
-    with pytest.raises(ValueError, match="not Hermitian"):
-        metts._eigenbasis(sites, "S-", 1)
 
 
 @pytest.mark.parametrize("v", [julia_live_param()])

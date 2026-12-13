@@ -1251,7 +1251,7 @@ flag selecting between two genuinely different questions:
   magnitude, so there a magnitude tie really is ambiguous.
 
 The cat-state case the guard exists for is unaffected
-(`tests/test_vumps_imps_sum.py` still passes unchanged), and
+(`tests/test_infinite_chain_tools.py::test_summps_norm_mismatch_keeps_larger_branch` still passes unchanged), and
 `tests/test_transfer_degeneracy_guard.py` now pins both halves directly:
 period-2 and period-3 peripheral spectra accepted with the Perron root
 selected, genuine repeated eigenvalues still rejected, the mixed caller
@@ -1366,7 +1366,7 @@ to `IDMRGResult`), accepted directly by `onsite_expectation`/
 `.sites_uc`/`.n_uc`/`.AC`/`.AR`). Verified end-to-end against the
 untouched dominant branch's own `onsite_expectation`/`two_point_correlator`
 at genuinely entangled `D=2,3` (TFIM, gapped) to ~1e-6, not just the
-trivial `D=1` scalar case — see `tests/test_vumps_imps_sum.py` and
+trivial `D=1` scalar case — see `tests/test_infinite_chain_tools.py` and
 `examples/idmrg/vumps_imps_sum/main.py`.
 
 **Applying an MPO to a converged VUMPS iMPS (`pyitensor/vumps.py`'s
@@ -4425,7 +4425,7 @@ replaced by the truncating SVD. Every SVD in `cbe.py` is a full SVD
 columns orthonormal only to about `eps (s_max/s)^2`, so `1-AA^dag` was not
 a projector, local energies dropped below the ground state and the energy
 rose from sweep to sweep (L=40, maxm=50: -17.54 to -15.16).
-`tests/test_cbe.py::test_cbe_split_is_an_exact_isometry_where_the_gram_route_is_not`
+`tests/test_cbe.py::test_both_svd_routes_give_exact_isometries`
 pins it. `_noisy_start`
 is reused unchanged: noise on the first sweep of a fresh start only.
 
@@ -4939,8 +4939,8 @@ handed over byte-identical), which makes `get_rdm` the matrix of the ray
 whatever a backend's formula does, and `densitymatrix.jl` takes the
 last-site guard `pyitensor/chain.py` got for 2026-08 finding 16, line for
 line, where `get_rdm(i=ns-1)` raised `BoundsError` (finding 12). Validated directly: excited
-energies match the golden regression values in
-`tests/test_excited_states.py` to ~3e-15 on a 4-site chain, and
+energies matched the golden values of a 4-site chain to ~3e-15 (a
+test since replaced by `tests/test_excited_states_pyitensor.py`, against ED), and
 `get_rdm` matches the existing backend-agnostic `reduced_dm_projective`
 to ~1e-15. `n==1` and non-Hermitian excited states already worked before
 this — they route through `gs_energy()`/the generic MPS Arnoldi method
@@ -7068,7 +7068,7 @@ like the second-order term above, needing no excited-state enumeration
 either, and no new DMRG-side primitive. Verified (`mode="ED"`,
 `submode="ED"`) against the excited-state-sum
 `conductance.third_order_potential_dIdV` to ~0.07% relative error
-(`tests/test_kondo_spectrum_potentialdc.py`); a real `mode="DMRG"`,
+(`tests/test_audit_2026_09_24_kondo.py`); a real `mode="DMRG"`,
 `submode="KPM"` run through the full public API was tried directly but
 found impractically expensive for a routine test -- a single KPM
 dynamical-correlator call took ~40s on the development machine even with

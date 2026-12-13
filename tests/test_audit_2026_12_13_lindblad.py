@@ -22,8 +22,7 @@ def two_spins(case):
     return sc, Lindblad_Chain(sc, jumps, H=H)
 
 
-@pytest.mark.parametrize("case", ["A", "B"])
-@pytest.mark.parametrize("mode", ["ED", "DMRG"])
+@pytest.mark.parametrize("mode,case", [("ED", "A"), ("DMRG", "B")])
 def test_a_degenerate_steady_state_is_finite_and_warned(case, mode):
     """Both chains have several steady states. An imaginary mode tied with
     the zero set at rounding sorted first and was divided by its own trace,

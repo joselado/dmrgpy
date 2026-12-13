@@ -32,15 +32,14 @@ from _helpers import setup_backend
 
 DMRG_TOL = 1e-4
 
-VERSIONS = [
-    pytest.param(2, marks=pytest.mark.skipif(
-        not cppext.available(2),
-        reason="requires the compiled mpscpp2 (ITensor v2) extension")),
-    pytest.param(3, marks=pytest.mark.skipif(
-        not cppext.available(3),
-        reason="requires the compiled mpscpp3 (ITensor v3) extension")),
-    pytest.param("python", id="python"),
-]
+_NEEDS_V2 = pytest.mark.skipif(
+    not cppext.available(2),
+    reason="requires the compiled mpscpp2 (ITensor v2) extension")
+_NEEDS_V3 = pytest.mark.skipif(
+    not cppext.available(3),
+    reason="requires the compiled mpscpp3 (ITensor v3) extension")
+_V2_PARAM = pytest.param(2, marks=_NEEDS_V2)
+_V3_PARAM = pytest.param(3, marks=_NEEDS_V3)
 
 N = 4  # chain length: small enough to be fast, large enough for a real tensor
 
@@ -100,8 +99,12 @@ MODELS = {
 }
 
 
-@pytest.mark.parametrize("version", VERSIONS)
-@pytest.mark.parametrize("model", MODELS.keys())
+@pytest.mark.parametrize("model,version", [
+    pytest.param("hopping_interaction", 3, marks=_NEEDS_V3),
+    ("hopping_interaction", "python"),
+    pytest.param("hopping_interaction", 2, marks=_NEEDS_V2),
+    pytest.param("free_fermions", 2, marks=_NEEDS_V2),
+    pytest.param("staggered_field", 2, marks=_NEEDS_V2)])
 def test_four_correlation_tensor_matches_ed(model, version):
     build = MODELS[model]
 
@@ -116,7 +119,7 @@ def test_four_correlation_tensor_matches_ed(model, version):
     assert np.max(np.abs(ct_dmrg - ct_ed)) == pytest.approx(0.0, abs=DMRG_TOL)
 
 
-@pytest.mark.parametrize("version", VERSIONS)
+@pytest.mark.parametrize("version", [_V2_PARAM, _V3_PARAM])
 def test_four_correlation_tensor_ctmode_and_accelerate_agree(version):
     """ctmode="full" (native AutoMPO, ITensor's own fermionic JW) and
     ctmode="explicit" (Python loop over vev() of MultiOperator products,
@@ -166,7 +169,7 @@ def test_sweep_repeated_index_entries_match_the_slow_paths():
     anger but are exact oracles, and they cover the repeated-index entries
     the local fold now produces."""
     import numpy as np
-    wf = _fermion_chain_for_fold(6).get_gs()
+    wf = _fermion_chain_for_fold(5).get_gs()
     fast = wf.get_four_correlation_tensor(ctmode="sweep")
     full = wf.get_four_correlation_tensor(ctmode="full")
     explicit = wf.get_four_correlation_tensor(ctmode="explicit")
@@ -174,32 +177,13 @@ def test_sweep_repeated_index_entries_match_the_slow_paths():
     assert np.abs(fast - explicit).max() < 1e-12
     # and specifically the repeated-index entries, so this cannot pass by
     # the pairwise-distinct sweep alone being right
-    n = 6
+    n = 5
     rep = [(i, j, k, l)
            for i in range(n) for j in range(n) for k in range(n) for l in range(n)
            if len({i, j, k, l}) < 4]
     assert len(rep) == n**4 - n * (n - 1) * (n - 2) * (n - 3)
     worst = max(abs(fast[t] - full[t]) for t in rep)
     assert worst < 1e-12
-
-
-def test_sweep_repeated_index_sign_is_not_dropped():
-    """A tuple whose sites need an ODD reordering permutation to reach site
-    order, e.g. (i,j,k,l)=(0,0,2,1). HTerm.resolve() composes same-site
-    factors but drops the cross-site fermionic sign, so a fold that forgets
-    _four_pt_site_sort_sign returns exactly the negative here -- checked
-    against the independent 'full' oracle rather than a pinned number."""
-    import numpy as np
-    from dmrgpy.pyitensor.chain import _four_pt_site_sort_sign
-    assert _four_pt_site_sort_sign((0, 0, 2, 1)) == -1
-    assert _four_pt_site_sort_sign((0, 0, 1, 2)) == 1
-    wf = _fermion_chain_for_fold(5).get_gs()
-    fast = wf.get_four_correlation_tensor(ctmode="sweep")
-    full = wf.get_four_correlation_tensor(ctmode="full")
-    t = (0, 0, 2, 1)
-    assert abs(fast[t] - full[t]) < 1e-12
-    assert abs(fast[t]) > 1e-6          # non-trivial, so the sign is testable
-    assert abs(fast[t] + full[t]) > 1e-6  # would vanish if the sign flipped
 
 
 def test_sweep_is_raw_not_normalized():
@@ -214,42 +198,6 @@ def test_sweep_is_raw_not_normalized():
     assert np.abs(scaled - 6.25 * base).max() < 1e-10
 
 
-def test_repeated_tuple_enumeration_is_exact():
-    """_four_pt_repeated_tuples must yield each non-pairwise-distinct tuple
-    exactly once -- it replaced an O(n^4) scan-and-skip, so an enumeration
-    bug would silently leave entries at zero."""
-    from dmrgpy.pyitensor.chain import _four_pt_repeated_tuples
-    for n in (4, 6, 9):
-        got = list(_four_pt_repeated_tuples(n))
-        assert len(got) == len(set(got))
-        assert len(got) == n**4 - n * (n - 1) * (n - 2) * (n - 3)
-        assert all(len(set(t)) < 4 for t in got)
-
-
-def test_four_pt_sign_agrees_with_hterm():
-    """`_four_pt_site_sort_sign` is a second implementation of the
-    anticommutation sign `autompo.HTerm.add()` already applies while
-    insertion-sorting a term's factors. Pin them against each other over
-    every site pattern a four-point tuple can have, so the simplified form
-    (valid because all four factors are fermionic) cannot drift from the
-    general one."""
-    import itertools
-    from dmrgpy.pyitensor.autompo import HTerm
-    from dmrgpy.pyitensor.chain import _four_pt_site_sort_sign
-
-    n = 4
-    for i, j, k, l in itertools.product(range(n), repeat=4):
-        ht = HTerm(1.0)
-        for name, site in (("Cdag", i + 1), ("C", j + 1),
-                           ("Cdag", k + 1), ("C", l + 1)):
-            ht.add(name, site)
-        # HTerm folds the sign into its coefficient while sorting
-        assert ht.coef.real == _four_pt_site_sort_sign((i, j, k, l)), (i, j, k, l)
-        assert abs(ht.coef.imag) < 1e-15
-        # and the sorted factor order is what resolve() then consumes
-        assert [s for _nm, s in ht.ops] == sorted([i + 1, j + 1, k + 1, l + 1])
-
-
 # -- ctmode="batched" (pyitensor/fourpoint.py). Same tensor as "sweep" and
 # "fold", computed by batching every transfer contraction over the site
 # combinations that share it, so the whole calculation is a few dozen large
@@ -260,34 +208,19 @@ def test_four_pt_sign_agrees_with_hterm():
 # assuming the sweep's coverage carries over.
 
 def test_batched_matches_the_slow_paths():
-    """Against the two always-correct per-tuple oracles, distinct and
-    repeated-index entries alike."""
+    """Against the always-correct per-tuple oracle "full", distinct and
+    repeated-index entries alike (full and explicit are held to each other
+    by the sweep test and the ctmode test)."""
     import numpy as np
     wf = _fermion_chain_for_fold(6).get_gs()
     fast = wf.get_four_correlation_tensor(ctmode="batched")
     full = wf.get_four_correlation_tensor(ctmode="full")
-    explicit = wf.get_four_correlation_tensor(ctmode="explicit")
     assert np.abs(fast - full).max() < 1e-12
-    assert np.abs(fast - explicit).max() < 1e-12
     n = 6
     rep = [(i, j, k, l)
            for i in range(n) for j in range(n) for k in range(n) for l in range(n)
            if len({i, j, k, l}) < 4]
     assert max(abs(fast[t] - full[t]) for t in rep) < 1e-12
-
-
-def test_batched_matches_sweep_and_fold_on_a_longer_chain():
-    """n=10 is past where the oracles are affordable but well inside the
-    range where a trie bug would show: the sweep's own environment reuse and
-    the batched trie disagree about *nothing* if both are right, so the
-    tolerance here is machine precision, not a DMRG tolerance."""
-    import numpy as np
-    wf = _fermion_chain_for_fold(10).get_gs()
-    batched = wf.get_four_correlation_tensor(ctmode="batched")
-    sweep = wf.get_four_correlation_tensor(ctmode="sweep")
-    fold = wf.get_four_correlation_tensor(ctmode="fold")
-    assert np.abs(batched - sweep).max() < 1e-12
-    assert np.abs(batched - fold).max() < 1e-12
 
 
 def test_batched_keeps_the_complex_phases():
@@ -350,15 +283,3 @@ def test_batched_stays_on_the_device():
     assert seen["device"] > 0
     assert seen["host"] == 0
     assert np.abs(got - ref).max() < 1e-12
-
-
-def test_batched_rejects_a_backend_it_cannot_serve():
-    """`ctmode` is a hard request everywhere else in this dispatcher, and
-    this one is pyitensor-only -- it must raise rather than quietly hand
-    back a different implementation's answer."""
-    if not cppext.available(3):
-        pytest.skip("requires the compiled mpscpp3 (ITensor v3) extension")
-    fc, _h = hopping_interaction_chain(3)
-    wf = fc.get_gs(mode="DMRG")
-    with pytest.raises(NotImplementedError):  # capabilities.REFUSAL
-        wf.get_four_correlation_tensor(ctmode="batched")

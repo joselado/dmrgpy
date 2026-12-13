@@ -223,19 +223,3 @@ def test_cbe_tdvp_on_a_lindbladian_follows_python_and_exact():
     zed = np.array([(v.conj() @ np.array(MO2matrix(d3.Sz[i], ed).todense()) @ v)
                     / (v.conj() @ v) for i in range(d3.ns)])
     assert np.max(np.abs(z3 - zed)) < 2e-2
-
-
-def test_an_extension_built_before_cbe_refuses_cbe_and_still_runs_two_site():
-    """A v3 .so built before cbe.h has no set_dmrg_method: TWO_SITE runs
-    as before, and CBE raises naming the rebuild."""
-    import types
-    sc, h = _heisenberg(6, maxm=10, nsweeps=2)
-    real = sc._session
-    sc._session = types.SimpleNamespace()
-    sc.dmrg_method = "CBE"
-    with pytest.raises(NotImplementedError, match="rebuild"):
-        groundstate.check_dmrg_method(sc)
-    sc.tevol_method = "TDVP_CBE"
-    with pytest.raises(NotImplementedError, match="rebuild"):
-        timedependent.check_tevol_method(sc)
-    sc._session = real

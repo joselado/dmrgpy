@@ -30,7 +30,7 @@ from dmrgpy import cppext, nrgclustermps, nrgmps, nrgspectral, ysr
 pytestmark = pytest.mark.filterwarnings(
     "ignore::dmrgpy.capabilities.ExperimentalWarning")
 
-VERSIONS = ["python"] + ([3] if cppext.available(3) else [])
+V3 = [3] if cppext.available(3) else []
 LAM = 4.0
 _HEADS = {}
 _EXACT = {}
@@ -44,12 +44,12 @@ def _solved(fc):
     return c
 
 
-def one_spin_head(version):
-    """The head of cand2: one spin at rho J = 0.2, 10 Wilson sites, maxm
-    64 (2Sz = 1)."""
-    key = ("one", version)
+def one_spin_head(version, n=10):
+    """The head of cand2: one spin at rho J = 0.2, n Wilson sites (10 in
+    cand2, an even n keeps the 2Sz = 1 doublet), maxm 64."""
+    key = ("one", version, n)
     if key not in _HEADS:
-        fc = ysr.spin_chain_on_metal(1, 10, JK=0.4*ysr.lambda_factor(LAM),
+        fc = ysr.spin_chain_on_metal(1, n, JK=0.4*ysr.lambda_factor(LAM),
                                      Lambda=LAM, itensor_version=version)
         fc.maxm, fc.nsweeps = 64, 20
         _HEADS[key] = _solved(fc)
@@ -104,14 +104,21 @@ def _tail_poles(c, **kw):
 # ---------------------------------------------------------------- (A) TASK
 
 
-@pytest.mark.parametrize("version", VERSIONS)
-def test_the_task_certificate_stops_nothing(version):
+# the head of 6 Wilson sites in the default suite, the 10 sites of cand2 in
+# the full suite
+HEAD_SIZES = [pytest.param(v, n, id="%d-%d" % (n, v)) for v in V3
+              for n in (6, 10)]
+
+
+@pytest.mark.parametrize("version,n", HEAD_SIZES)
+def test_the_task_certificate_stops_nothing(version, n):
     """The certificate reads the Krylov run and does not end it: on one
     export of the head, the poles with the certificate are those of the
     plain run, to the bit (task_poles: a stop that never returns True),
-    and the certificate describes nkry blocks."""
+    and the certificate describes nkry blocks. On a head of n Wilson
+    sites, 6 in the default suite and 10 in the full suite."""
     from dmrgpy.ysr import tunneling_operators
-    c = one_spin_head(version)
+    c = one_spin_head(version, n)
     inputs = nrgmps.task_inputs(c, tunneling_operators(c, site=len(
         c.impurity)))
     a = nrgmps.task_poles_from_inputs(inputs, nkry=20)
@@ -126,16 +133,19 @@ def test_the_task_certificate_stops_nothing(version):
     assert nrgmps.head_task_poles(c, nkry=5)["krylov"] is None
 
 
-@pytest.mark.parametrize("version", VERSIONS)
-def test_a_short_krylov_space_warns_naming_nkry(version):
+@pytest.mark.parametrize("version,n", HEAD_SIZES)
+def test_a_short_krylov_space_warns_naming_nkry(version, n):
     """At nkry 8 the curve TASK feeds is not converged (0.173 of the peak
     from nkry 90 on v3, cand2), and with two checks needed in a row (every
     TASK_EVERY = 5 blocks) it cannot pass: a warning names nkry and the
     certificate says converged False. At the default nkry 90 nothing names
     nkry, and the TASK missing weight, 5e-16 of the sum rule on v3 there,
-    does not warn."""
-    c = one_spin_head(version)
-    r8, w8 = _tail_poles(c, m=4, keep=400, nkry=8)
+    does not warn. The numbers are those of the head of 10 Wilson sites
+    (full suite); the default suite runs the head of 6 sites at keep 200
+    with a tail of 30 sites."""
+    c = one_spin_head(version, n)
+    kw = dict(keep=400) if n == 10 else dict(keep=200, n_tail=30)
+    r8, w8 = _tail_poles(c, m=4, nkry=8, **kw)
     assert any("nkry" in m and "Krylov" in m for m in w8), w8
     assert r8.task["krylov"]["converged"] is False
     # the warning is earned: the curve itself moved by more than the stop
@@ -143,7 +153,7 @@ def test_a_short_krylov_space_warns_naming_nkry(version):
     # would hold any curve)
     assert r8.task["krylov"]["change"] > nrgclustermps.TASK_TOL
     assert r8.task["krylov"]["nkry"] == 8
-    r90, w90 = _tail_poles(c, m=4, keep=400)
+    r90, w90 = _tail_poles(c, m=4, **kw)
     assert not any("nkry" in m or "TASK" in m for m in w90), w90
     # measured on v3: at 90 blocks the curve passes its change test, while
     # the residual gate of the cluster route reads 1.97 (also at 180, where
@@ -186,7 +196,7 @@ def _split(res, wN):
     return (max(low) - min(low))/wN
 
 
-@pytest.mark.parametrize("version", VERSIONS)
+@pytest.mark.parametrize("version", V3)
 def test_a_triplet_head_joins_its_members(version):
     """The triplet head of cand4 (2Sz = 0, <S^2> = 1.957 on v3) builds one
     member, S^+|GS>, which joins with the flip images; its mixing,
@@ -225,7 +235,7 @@ def test_a_triplet_head_joins_its_members(version):
     assert split < 0.75*split0
 
 
-@pytest.mark.parametrize("version", VERSIONS)
+@pytest.mark.parametrize("version", ["python"])
 def test_a_doublet_head_keeps_the_joined_basis(version):
     """A doublet (2Sz = 1, S = 1/2) has no other member on its half of
     S^z, so su2="auto" builds none and hands over the basis of su2=False,
@@ -244,14 +254,3 @@ def test_a_doublet_head_keeps_the_joined_basis(version):
     A = nrgspectral.curve(es, ra.omega, ra.weight, omega_N=ra.omega_N, b=0.8)
     B = nrgspectral.curve(es, rb.omega, rb.weight, omega_N=rb.omega_N, b=0.8)
     assert np.max(np.abs(A - B)) < 1e-10*np.max(np.abs(B))
-
-
-def test_su2_keywords_are_checked_before_the_solve():
-    """su2 is "auto", True or False, and su2=True needs the joined basis;
-    both are refused before the head is solved."""
-    fc = ysr.spin_chain_on_metal(1, 4, JK=0.4, Lambda=LAM,
-                                 itensor_version="python")
-    with pytest.raises(ValueError, match="su2 must be"):
-        nrgmps.head_tail_poles(fc, su2="yes", task=False)
-    with pytest.raises(ValueError, match="symmetric=False"):
-        nrgmps.head_tail_poles(fc, su2=True, symmetric=False, task=False)

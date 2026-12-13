@@ -17,8 +17,7 @@ from dmrgpy.pyitensor import clik
 from dmrgpy.pyitensor.mpsalgebra import applyMPO, inner, randomMPS, sum_many
 
 from _helpers import julia_live_param, setup_backend
-from test_nh_dmrg import (nh_asymmetric_hopping_chain, nh_fermion_chain,
-                          nh_pt_spin_chain)
+from test_nh_dmrg import nh_asymmetric_hopping_chain, nh_pt_spin_chain
 
 
 def _heisenberg(n=6, version="python"):
@@ -57,8 +56,7 @@ def test_a_level_degenerate_beyond_the_two_starts_is_found_twice():
     assert E[3] > E[1] + 0.5
 
 
-@pytest.mark.parametrize("model", [nh_asymmetric_hopping_chain,
-                                   nh_pt_spin_chain, nh_fermion_chain])
+@pytest.mark.parametrize("model", [nh_asymmetric_hopping_chain, nh_pt_spin_chain])
 def test_non_hermitian_lowest_levels_against_ed(model):
     sc, _ = model(6, "python")
     ev, _, _ = sc.get_krylov_spectrum()
@@ -83,7 +81,7 @@ def test_coefficient_residual_is_the_true_residual():
     S = sc._session
     G = S._mpo((-1 * h).to_terms())
     ks = clik.krylov_spectrum(G, S.sites, exact_residuals=True)
-    for k in range(4):
+    for k in range(2):
         true = _true_residual(ks, G, k)
         assert abs(ks.residuals[k] - true) < 1e-3 * true + 1e-8
 

@@ -245,7 +245,7 @@ def test_get_kondo_spectrum_order_LL():
     h = h + 0.5e-3*(sc.Sx[0]*sc.Sx[1] + sc.Sy[0]*sc.Sy[1] + sc.Sz[0]*sc.Sz[1])
     h = h + 0.3e-3*(sc.Sx[1]*sc.Sx[2] + sc.Sy[1]*sc.Sy[2] + sc.Sz[1]*sc.Sz[2])
     sc.set_hamiltonian(h)
-    eVs = np.linspace(-3e-3, 3e-3, 13) + 1.3e-5
+    eVs = np.linspace(-3e-3, 3e-3, 5) + 1.3e-5
     _, got = sc.get_kondo_spectrum(eVs, site=0, Jrho_s=-0.05, U=0.25, T=0.,
                                    order="LL")
     ks = KondoSpectrum(sc, 0, 0.)
@@ -378,7 +378,8 @@ def test_below_the_stop_the_quadrature_is_the_closed_form():
 # leading_log_dIdV(ks, EVS[::5], -0.05, U=0.25, rtol=1e-12) of the two-pass
 # implementation of 2026-11-06 (commit e4c8b28), which solved the on-shell
 # flow with dense output and then one flow per bias for the full d x d tip
-# vertex; the joint flow must give the same numbers
+# vertex; the joint flow must give the same numbers (read by
+# test_audit_2026_11_leadinglog.py)
 _TWO_PASS = {
     "S=1/2, Bx=10 T": [7.423359537055, 8.076148419175, 3.736654877698,
                        7.811601326244, 7.321681752024],
@@ -388,13 +389,6 @@ _TWO_PASS = {
                                                1.568310403449, 7.816335162193,
                                                7.321404128422],
 }
-
-
-@pytest.mark.parametrize("name", list(MODELS))
-def test_the_joint_flow_gives_the_two_pass_values(name):
-    ks = _ks(*MODELS[name])
-    got = leadinglog.leading_log_dIdV(ks, EVS[::5], -0.05, U=0.25)
-    assert got == pytest.approx(_TWO_PASS[name], rel=1e-9)
 
 
 # ---------------------------------------------------------------------

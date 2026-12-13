@@ -231,7 +231,7 @@ def _exact_rhos():
     return out
 
 
-@pytest.mark.parametrize("version", JULIA + [_backend("python"), _backend(3)])
+@pytest.mark.parametrize("version", JULIA)
 def test_get_rdm_is_the_density_matrix_of_the_ray_at_every_site(version):
     """Every site, the last one included (julia_live raised BoundsError
     there), matches the exact matrix, and after set_gs(c*s) and
@@ -318,7 +318,7 @@ def test_julia_kpm_same_vector_test_is_relative(version):
 
 # ---------------------------------------------------------------- lead
 
-@pytest.mark.parametrize("version", JULIA + [_backend("python"), _backend(3)])
+@pytest.mark.parametrize("version", JULIA + [_backend("python")])
 def test_ed_requests_for_mps_only_quantities_raise_on_every_backend(version):
     """get_rdm and the bond entropy have no ED implementation. On julia_live
     get_rdm(mode="ED") returned the DMRG matrix and, with sc.mode="ED",

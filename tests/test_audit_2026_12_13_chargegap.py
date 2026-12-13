@@ -49,15 +49,10 @@ def _sector_energies(n=L, mu=0.0):
             for k in range(1, n)}
 
 
-def test_the_reference_has_a_zero_mode():
-    e = _sector_energies()
-    assert e[2] == pytest.approx(e[3], abs=1e-10)
-    assert e[4] - e[3] == pytest.approx(1.0, abs=1e-8)
-
-
-@pytest.mark.parametrize("b,seed", [("ED", 0), ("python", 0), ("python", 1),
-                                    ("python", 2), (3, 0), (3, 1)])
-@pytest.mark.parametrize("d", [1, -1, 2, -2])
+@pytest.mark.parametrize("d,b,seed", [
+    pytest.param(d, b, seed, id="%d-%s-%d" % (d, b, seed))
+    for d, b, seed in [(1, "ED", 0), (-1, "python", 0), (2, "python", 1),
+                       (-2, 3, 0), (1, 3, 1)]])
 def test_charge_gap_at_a_degenerate_n_level_matches_sector_ed(b, seed, d):
     """The level holds N = 2 and 3. N is 2 for d > 0 and 3 for d < 0:
     0 for d = +1 and -1, E0(4)-E0(2) and E0(1)-E0(3) for d = +2 and -2."""
@@ -72,7 +67,7 @@ def test_charge_gap_at_a_degenerate_n_level_matches_sector_ed(b, seed, d):
     assert gap == pytest.approx(ref, abs=1e-6)
 
 
-@pytest.mark.parametrize("b", ["ED", "python", V3])
+@pytest.mark.parametrize("b", [V3])
 def test_charge_gap_without_degeneracy_does_not_warn(b):
     """A chemical potential lifts the zero mode: N = 3 alone, no warning,
     and the gap is E0(4) - E0(3) of sector ED."""

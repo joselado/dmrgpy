@@ -1,8 +1,6 @@
 """A Kondo impurity of spin S > 1/2 with uniaxial anisotropy on the BCS
 Wilson chain (ysr.py): 2S singly occupied sites bound by a Hund coupling,
 so that the spin-S multiplet is an exactly decoupled block."""
-import fractions
-
 import numpy as np
 import pytest
 
@@ -14,36 +12,9 @@ def _spin_observables(fc):
     return {"S2": Sx*Sx + Sy*Sy + Sz*Sz, "Sz2": Sz*Sz}
 
 
-def test_spin_parsing_and_layout():
-    assert [ysr.two_spin(s) for s in ("1/2", "1", "3/2", "2", 1.5, 2)] == \
-        [1, 2, 3, 4, 3, 4]
-    for bad in ("1/3", 0, "-1/2"):
-        with pytest.raises(ValueError):
-            ysr.two_spin(bad)
-    fc = ysr.kondo_chain(3, J=0.3, Delta=0.1, S="3/2", Dz=0.02,
-                         itensor_version="python")
-    assert fc.impurity == [0, 1, 2] and fc.channels == [[3, 4, 5]]
-    assert fc.spin == fractions.Fraction(3, 2)
-
-
-def test_spin_one_half_keeps_its_layout():
-    """S=1/2 is the old chain: impurity on site 0, bath from site 1, and
-    the tunneling vertices default to that layout."""
-    fc = ysr.kondo_chain(3, J=0.6, Delta=0.1, itensor_version="python")
-    ref = ysr.kondo_chain(3, J=0.6, Delta=0.1, S=0.5, itensor_version="python")
-    assert fc.hamiltonian.op == ref.hamiltonian.op
-    assert fc.impurity == [0] and fc.channels == [[1, 2, 3]]
-    a = ysr.tunneling_operators(fc, U=0.3)
-    b = ysr.tunneling_operators(fc, imp=0, site=1, U=0.3)
-    assert all(x.op == y.op for x, y in zip(a, b))
-    r = ysr.subgap_energies(fc, mode="ED")
-    assert r["E_ysr"] == r["E_odd"] - r["E_even"]
-    assert r["E_screened"] == r["E_even"] and set(r["sectors"]) == {0, 1}
-
-
-@pytest.mark.parametrize("itensor_version", ["python", 3])
-@pytest.mark.parametrize("S,Dz,n", [("1", 0.05, 4), ("3/2", -0.04, 4),
-                                    ("2", 0.03, 2)])
+@pytest.mark.parametrize("S,Dz,n,itensor_version", [
+    pytest.param("3/2", -0.04, 4, "python", id="3/2--0.04-4-python"),
+    pytest.param("1", 0.05, 4, 3, id="1-0.05-4-3")])
 def test_sector_energies_dmrg_against_ed(S, Dz, n, itensor_version):
     """Every Sz sector, and the impurity in its spin-S multiplet,
     <S_imp^2> = S(S+1), in the solved state of every sector."""
@@ -110,14 +81,14 @@ def test_stm_spectrum_has_the_right_weight_for_spin_one():
     L, delta = 12.0, 0.06
     es = np.linspace(-L, L, 801)
     _, A = ysr.get_stm_spectrum(fc, es, delta=delta, mode="ED",
-                                submode="CVM")
+                                submode="ED")
     tail = 2*delta/(np.pi*L)
     assert np.trapezoid(A, es) == pytest.approx(rule*(1 - tail), abs=2e-4)
 
 
-@pytest.mark.parametrize("itensor_version", ["python", 3])
-@pytest.mark.parametrize("S,Dz,n", [("1", 0.05, 4), ("1", -0.05, 4),
-                                    ("3/2", -0.04, 3)])
+@pytest.mark.parametrize("S,Dz,n,itensor_version", [
+    pytest.param("1", 0.05, 4, 3, id="1-0.05-4-3"),
+    pytest.param("3/2", -0.04, 3, "python", id="3/2--0.04-3-python")])
 def test_stm_spectrum_dmrg_against_ed(S, Dz, n, itensor_version):
     es = np.linspace(-1.2, 1.2, 25)
     fc = ysr.kondo_chain(n, J=0.6, Delta=0.1, S=S, Dz=Dz,

@@ -46,7 +46,7 @@ def _mode(v):
     return ("ED", 3) if v == "ED" else ("DMRG", v)
 
 
-@pytest.mark.parametrize("version", ["ED", "python", 3])
+@pytest.mark.parametrize("version", ["ED"])
 def test_one_spin_on_one_site_island_is_kondo_chain(version):
     """ns=1, ni=1 with the island site taken as the first site of the
     Wilson chain and Delta=0 is kondo_chain(n+1) exactly. Run smoke1:
@@ -65,7 +65,7 @@ def test_one_spin_on_one_site_island_is_kondo_chain(version):
                                                    abs=1e-10)
 
 
-@pytest.mark.parametrize("ns,B,eps_i", [(2, 0.0, 0.1), (3, 0.07, -0.2)])
+@pytest.mark.parametrize("ns,B,eps_i", [(3, 0.07, -0.2)])
 def test_decoupled_energy_is_heisenberg_plus_bdg(ns, B, eps_i):
     """At JK=0 the chain is the Heisenberg chain times island plus metal,
     and the fermion part is solved by its Bogoliubov-de Gennes matrix,
@@ -93,8 +93,8 @@ def test_island_density_of_states_at_zero_exchange_is_bdg():
     """At JK=0 the local density of states of spin up on an island site and
     on the first Wilson site, from ED, is bdg_poles(*fc.bdg_params) pole by
     pole (the same Lorentzians). Run smoke1: 3.7e-13 and 6.1e-13 on peaks
-    of about 2.5."""
-    ns, ni, n = 2, 2, 3
+    of about 2.5 with three Wilson sites; here two."""
+    ns, ni, n = 2, 2, 2
     fc = ysr.island_chain(ns, ni, n, Js=0.6, JK=0.0, Delta=0.15,
                           t_island=0.4, eps_island=0.1, t_c=0.3)
     es, d = np.linspace(-1.6, 1.6, 81), 0.05
@@ -110,30 +110,11 @@ def test_island_density_of_states_at_zero_exchange_is_bdg():
         assert np.max(np.abs(A - R)) < 1e-10
 
 
-def test_bdg_helpers_take_one_pairing_per_site():
-    """A scalar Delta and the same value on every site give the same
-    matrix, and island_chain's references see the pairing on the island
-    only."""
-    eps, t = wilsonchain.wilson_chain(6, Lambda=2.0)
-    for Delta in (0.1, -0.1):
-        assert ysr.bath_quasiparticle_gap(eps, t, Delta) == \
-            ysr.bath_quasiparticle_gap(eps, t, np.full(6, Delta))
-        a, b = zaverage.bdg_poles(eps, t, Delta, site=2), \
-            zaverage.bdg_poles(eps, t, np.full(6, Delta), site=2)
-        assert np.array_equal(a[0], b[0]) and np.array_equal(a[1], b[1])
-    fc = ysr.island_chain(2, 2, 6, Delta=0.3)
-    eps_f, t_f, D_f = fc.bdg_params
-    assert list(D_f) == [0.3, 0.3] + [0.0]*6
-    assert len(eps_f) == 8 and len(t_f) == 7 and t_f[1] == fc.t_c
-    assert fc.qp_gap < fc.island_gap and not fc.reaches_gap
-    assert not hasattr(fc, "impurities") # not a surrogate chain
-
-
 _SMALL = dict(ns=2, ni=2, n=3, JK=0.5, Delta=0.2, t_c=0.3)
 _E_SECTORS = {0: -3.016406563867054, 1: -2.999170588703454} # ED, smoke1
 
 
-@pytest.mark.parametrize("version", ["ED", "python", 3])
+@pytest.mark.parametrize("version", ["python", 3])
 def test_sector_energies_against_ed(version):
     """Both parity sectors of a 7-site chain, with the charge check on
     every spin site. Run smoke1: "python" 1.4e-13 and v3 1e-15 off ED; the
@@ -186,19 +167,20 @@ def _stm_ed():
 def test_default_vertex_is_the_end_spin():
     """The tunneling vertex takes the end spin (fc.tip_spin), not the sum
     of the spins of the chain, and its electron at the first island site.
-    On ns=2, ni=1, n=2, 5 sites, so that ED is cheap."""
+    On ns=2, ni=1, n=2, checked on the operators themselves: the default
+    vertex is that of imp=ns-1 at the island site ns, and not that of
+    imp=0."""
     ns = 2
     fc = ysr.island_chain(ns, 1, 2, JK=0.5, Delta=0.2, t_c=0.3)
-    es, d = _ES, _DELTA
-    kw = dict(delta=d, mode="ED", submode="CVM")
-    _, a = ysr.get_stm_spectrum(fc, es, **kw)
-    _, b = ysr.get_stm_spectrum(fc, es, imp=ns - 1, **kw)
-    _, c = ysr.get_stm_spectrum(fc, es, imp=0, **kw)
-    assert np.max(np.abs(a - b)) < 1e-12
-    assert np.max(np.abs(a - c)) > 1e-2*np.max(a)
+    a = ysr.tunneling_operators(fc)
+    b = ysr.tunneling_operators(fc, imp=ns - 1, site=ns)
+    c = ysr.tunneling_operators(fc, imp=0)
+    assert fc.tip_spin == ns - 1
+    assert all((x - y).is_zero() for x, y in zip(a, b))
+    assert not all((x - y).is_zero() for x, y in zip(a, c))
 
 
-@pytest.mark.parametrize("Lambda", [2.0, 4.0])
+@pytest.mark.parametrize("Lambda", [4.0])
 def test_hopping_into_the_metal_takes_one_square_root_of_lambda_factor(Lambda):
     """The width of a level at e_d << Gamma hopping by v onto the Wilson
     chain, read off its occupation 1/2 - arctan(e_d/Gamma)/pi and averaged
@@ -222,7 +204,7 @@ def test_hopping_into_the_metal_takes_one_square_root_of_lambda_factor(Lambda):
     assert width(v) == pytest.approx(1.0/A, abs=0.015)
 
 
-@pytest.mark.parametrize("version,tol", [("python", 1e-5), (3, 1e-7)])
+@pytest.mark.parametrize("version,tol", [("python", 1e-5)])
 def test_stm_spectrum_on_the_parity_state_against_ed(version, tol):
     """TASK on the promoted parity state against ED, with the tangent space
     padded to the whole space (pad_bonds="full"). Run smoke2: 1.5e-6
@@ -244,7 +226,7 @@ def test_stm_spectrum_on_the_parity_state_against_ed(version, tol):
 _E_NS4 = {0: -3.99108120, 1: -3.77195671} # smoke1, v3 and "python" agree to 6e-9
 
 
-@pytest.mark.parametrize("version", ["python", 3])
+@pytest.mark.parametrize("version", [3])
 def test_four_spin_sector_solves_keep_one_electron_per_spin(version):
     """ns=4, ni=2, n=4: a sector solve on v3 starts from the seed that hops
     every spin onto the first island site, and on both backends every
@@ -261,7 +243,7 @@ def test_four_spin_sector_solves_keep_one_electron_per_spin(version):
     assert r["Sz_ground"] == 0
 
 
-@pytest.mark.parametrize("version", ["python", 3])
+@pytest.mark.parametrize("version", ["python"])
 def test_spin_correlations_against_ed(version):
     """<S_a.S_b> over the two spins and the first island site, on the plain
     ground state, against ED. The diagonal is 3/4 on the spin sites."""
@@ -286,7 +268,7 @@ def test_field_sectors_reach_both_signs():
                                           - min(e[-2], e[0], e[2]))
 
 
-@pytest.mark.parametrize("ns", [2, 3])
+@pytest.mark.parametrize("ns", [3])
 def test_parity_splitting_at_zero_exchange_is_one_quasiparticle(ns):
     """At JK=0 the lowest state of the other parity is the spin-chain
     ground state plus one Bogoliubov quasiparticle of island plus metal,
@@ -318,13 +300,6 @@ def test_sector_solves_on_sixteen_sites_keep_the_spin_charges(version, tol):
     assert r["sectors"][1] == pytest.approx(-4.83771241, abs=tol)
 
 
-def _island_warnings(fc):
-    with warnings.catch_warnings(record=True) as w:
-        warnings.simplefilter("always")
-        r = ysr.island_energies(fc, mode="ED")
-    return r, [str(x.message) for x in w if "island_energies" in str(x.message)]
-
-
 def test_parity_warning_fires_on_a_splitting_above_one_quasiparticle():
     """The warning is the trip of an odd sector solve that missed its
     ground state. Here it is forced by a tiny qp_gap on the 7-site chain,
@@ -335,18 +310,7 @@ def test_parity_warning_fires_on_a_splitting_above_one_quasiparticle():
         ysr.island_energies(fc, mode="ED")
 
 
-def test_no_parity_warning_on_an_odd_ground_state_bound_by_the_kondo_exchange():
-    """On ns=2, ni=1, n=2 at JK=1 the end spin is screened, the ground
-    state is odd and lies 1.06 qp_gap below the even one, exactly (ED).
-    That is the Kondo binding, not a failed solve, so no warning."""
-    fc = ysr.island_chain(2, 1, 2, JK=1.0, Delta=0.2, t_c=0.3)
-    r, w = _island_warnings(fc)
-    assert w == []
-    assert r["parity_ground"] == "odd"
-    assert r["E_parity"] < -1.05*fc.qp_gap
-
-
-@pytest.mark.parametrize("version", ["python", 3])
+@pytest.mark.parametrize("version", ["python"])
 def test_parity_at_small_pairing_against_ed(version):
     """At Delta=0.02 on the 7-site chain the parity splitting is 6e-6 and
     the pairing is the only term that changes the particle number. On

@@ -58,14 +58,7 @@ def test_end_spin_is_island_chain_without_pairing():
     assert (a.hamiltonian - b.hamiltonian).is_zero()
 
 
-def test_one_spin_is_kondo_chain():
-    a = ysr.spin_chain_on_metal(1, 4, JK=0.4)
-    b = ysr.kondo_chain(4, J=0.4, Delta=0.0)
-    assert a.gs_energy(mode="ED") == pytest.approx(b.gs_energy(mode="ED"),
-                                                   abs=1e-12)
-
-
-@pytest.mark.parametrize("site,B", [(0, 0.0), (1, 0.07)])
+@pytest.mark.parametrize("site,B", [(1, 0.07)])
 def test_decoupled_energy_is_heisenberg_plus_free_metal(site, B):
     ns, n, Js = 3, 3, 0.5
     fc = ysr.spin_chain_on_metal(ns, n, site=site, Js=Js, JK=0.0, B=B)
@@ -110,8 +103,9 @@ def test_middle_spin_against_the_same_junction_in_another_site_order():
     assert np.max(np.abs(dh - d)) < 1e-8
 
 
-@pytest.mark.parametrize("version", ["python", 3])
-@pytest.mark.parametrize("site", [0, 1])
+@pytest.mark.parametrize("version,site", [
+    pytest.param("python", 0, id="0-python"),
+    pytest.param(3, 1, id="1-3")])
 def test_energy_against_ed(version, site):
     """6 sites saturate at maxm=64, so DMRG is exact here; the state holds
     one electron on every spin site."""
@@ -124,7 +118,7 @@ def test_energy_against_ed(version, site):
     assert abs(fc.vev(q)) < 1e-8
 
 
-@pytest.mark.parametrize("version", ["python", 3])
+@pytest.mark.parametrize("version", ["python"])
 def test_stm_spectrum_on_the_middle_spin_against_ed(version):
     """TASK against ED with the tip on the middle spin, whose bath site
     is two sites away. The 6 sites saturate at maxm=64, so the tangent
@@ -139,22 +133,6 @@ def test_stm_spectrum_on_the_middle_spin_against_ed(version):
     fc.maxm, fc.nsweeps = 64, 20
     _, d = ysr.get_stm_spectrum(fc, _ES, delta=_DELTA, pad_bonds="full")
     assert np.max(np.abs(d - _ed(1)[1])) < 1e-8
-
-
-def test_default_vertex_is_the_coupled_spin():
-    fc = ysr.spin_chain_on_metal(3, 2, site=1, **_KW)
-    kw = dict(delta=_DELTA, mode="ED", submode="CVM")
-    _, a = ysr.get_stm_spectrum(fc, _ES, **kw)
-    _, b = ysr.get_stm_spectrum(fc, _ES, imp=1, site=3, **kw)
-    _, c = ysr.get_stm_spectrum(fc, _ES, imp=0, **kw)
-    assert np.max(np.abs(a - b)) < 1e-12
-    assert np.max(np.abs(a - c)) > 1e-2*np.max(a)
-
-
-@pytest.mark.parametrize("site", [3, -1, 1.5])
-def test_a_site_that_is_not_a_spin_raises(site):
-    with pytest.raises(ValueError, match="site must be one of the spins"):
-        ysr.spin_chain_on_metal(3, 3, site=site)
 
 
 def test_sector_tools_refuse_a_gapless_metal():

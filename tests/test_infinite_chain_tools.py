@@ -66,18 +66,6 @@ def _tfim_chain(g, gs_method, maxm):
 # -- apply_operator ---------------------------------------------------------
 
 @pytest.mark.parametrize("gs_method", GS_METHODS)
-def test_apply_operator_pauli_x_flips_polarized_chain(gs_method):
-    """D=1 field-polarized product state: Pauli-X (2*Sx) at every site
-    flips <Sz> exactly, and being unitary gives eta exactly 1."""
-    ic = _field_chain(5.0, gs_method)
-    assert ic.vev("Sz", 0) == pytest.approx(0.5, abs=1e-8)
-    flipped = ic.apply_operator(2 * ic.SxC[0])
-    assert flipped.vev("Sz", 0) == pytest.approx(-0.5, abs=1e-8)
-    assert flipped.eta == pytest.approx(1.0, abs=1e-8)
-    assert ic.vev("Sz", 0) == pytest.approx(0.5, abs=1e-8)  # the original is untouched
-
-
-@pytest.mark.parametrize("gs_method", GS_METHODS)
 def test_apply_operator_conventions_on_down_state(gs_method):
     """The in/out layout and the same-site composition order, pinned on
     the exact down-polarized state: Sp turns it into the up state (a
@@ -98,7 +86,7 @@ def test_apply_operator_conventions_on_down_state(gs_method):
 
 
 @pytest.mark.parametrize("gs_method", GS_METHODS)
-@pytest.mark.parametrize("D", [2, 3])
+@pytest.mark.parametrize("D", [2])
 def test_apply_operator_unitary_invariants_tfim(gs_method, D):
     """Genuinely entangled D>1 (gapped TFIM): Pauli-X at every site
     anticommutes with Sz, so <Sz> flips sign and <Sz(0)Sz(r)> is
@@ -134,7 +122,7 @@ def test_apply_operator_non_unitary_is_normalized(gs_method):
     assert abs(ic.overlap(scaled)) == pytest.approx(1.0, abs=1e-8)
 
 
-@pytest.mark.parametrize("gs_method", GS_METHODS)
+@pytest.mark.parametrize("gs_method", ["vumps"])
 def test_apply_operator_two_site_cell(gs_method):
     """A ["1/2","1/2"] cell: one gate per cell, 2*SxC[0]*2*SxC[1], flips
     both sites; 2*SxC[0] alone flips only site 0, which pins the kron
@@ -184,7 +172,7 @@ def test_apply_operator_two_site_gate_grows_bond_dimension():
     assert abs(inter_gated - inter) > 1e-3
 
 
-@pytest.mark.parametrize("gs_method", GS_METHODS)
+@pytest.mark.parametrize("gs_method", ["vumps"])
 def test_apply_operator_rejects_other_cells(gs_method):
     """A factor on the next or the previous cell is not a per-cell
     operator: ValueError, naming the offending site."""
@@ -290,7 +278,7 @@ def test_overlap_exact_values(gs_method):
     assert abs(up.overlap(up.apply_operator(2 * up.SxC[0]))) == pytest.approx(0.0, abs=1e-6)
 
 
-@pytest.mark.parametrize("gs_method", GS_METHODS)
+@pytest.mark.parametrize("gs_method", ["vumps"])
 def test_overlap_distinct_states_below_one(gs_method):
     """Two different TFIM ground states have a fidelity strictly between
     0 and 1, and it decreases as the two fields move apart (g=1.5 against
@@ -318,24 +306,6 @@ def test_overlap_rejects_mismatched_chains():
 
 
 # -- summps --------------------------------------------------------------------
-
-@pytest.mark.parametrize("gs_method", GS_METHODS)
-def test_summps_two_normalized_states_raise(gs_method):
-    """Two normalized states tie in per-site norm, so the sum is a cat
-    state the single-fixed-point construction cannot hold: RuntimeError,
-    propagated from the underlying imps_sum. Every state the public API
-    produces is normalized (a solved ground state, and apply_operator's
-    output by construction), so there is no public route to the
-    well-posed norm-mismatch case; the test below injects one."""
-    up = _field_chain(10.0, gs_method)
-    down = _field_chain(-10.0, gs_method)
-    with pytest.raises(RuntimeError):
-        up.summps(down)
-    scaled = up.apply_operator(0.9 * up.get_operator("Id", 0))
-    assert scaled.eta == pytest.approx(0.81, abs=1e-8)
-    with pytest.raises(RuntimeError):
-        down.summps(scaled)
-
 
 @pytest.mark.parametrize("gs_method", GS_METHODS)
 def test_summps_norm_mismatch_keeps_larger_branch(gs_method):

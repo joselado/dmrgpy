@@ -32,8 +32,7 @@ def heads(model, v, order):
 
 
 @pytest.mark.parametrize("name,v,order", [
-    ("dimer", [1.0, 0.0], None), ("dimer", [0.6, 0.8], [1, 0]),
-    ("trimer", [0.0, 1.0, 0.0], None), ("trimer", [0.5, 0.5, 0.7], [2, 0, 1])])
+    ("trimer", [0.5, 0.5, 0.7], [2, 0, 1])])
 def test_the_operator_forms_give_the_head_of_the_function_form(name, v,
                                                                 order):
     if name not in CLUSTERS:
@@ -57,18 +56,6 @@ def test_an_interleaved_chain_is_refused():
         h = h + fc0.Cdag[i]*fc0.C[i + 1] if i + 1 < 4 else h
     with pytest.raises(ValueError, match="outside the cluster"):
         nrgclustermps.cluster_head_chain(h, [1.0, 0.0], TD, eps, t,
-                                         itensor_version="python")
-
-
-def test_a_chain_without_hamiltonian_and_other_objects_are_refused():
-    eps, t = wilson(4)
-    fc0 = fermionchain.Spinful_Fermionic_Chain_Native(2)
-    fc0.hamiltonian = None
-    with pytest.raises(ValueError, match="no Hamiltonian"):
-        nrgclustermps.cluster_head_chain(fc0, [1.0, 0.0], TD, eps, t,
-                                         itensor_version="python")
-    with pytest.raises(TypeError, match="hcluster must be"):
-        nrgclustermps.cluster_head_chain(np.eye(4), [1.0, 0.0], TD, eps, t,
                                          itensor_version="python")
 
 
@@ -112,38 +99,17 @@ def test_graph_order_reverses_a_chain_coupled_near_its_start():
     assert nrgclustermps.graph_order(hc, v) == [6, 5, 4, 3, 2, 1, 0]
 
 
-def test_graph_order_gives_the_same_operator_on_the_head():
-    """order="graph" is only another order of the sites: the head chain
-    holds the same operator as with the permutation given by hand."""
-    eps, t = wilson(4)
-    n = 5
-    h = chain_operator(n)
-    v = [0.0, 0.0, 1.0, 0.0, 0.0]
-    kw = dict(itensor_version="python")
-    a = nrgclustermps.cluster_head_chain(h, v, TD, eps, t, order="graph",
-                                         **kw)
-    b = nrgclustermps.cluster_head_chain(
-        h, v, TD, eps, t, order=nrgclustermps.graph_order(h, v), **kw)
-    assert a.orbital_pos == b.orbital_pos
-    assert (a.hamiltonian - b.hamiltonian).is_zero()
-    # the default is the graph order, "index" the order of the index
-    c = nrgclustermps.cluster_head_chain(h, v, TD, eps, t, **kw)
-    assert c.orbital_pos == a.orbital_pos
-    d = nrgclustermps.cluster_head_chain(h, [1.0, 0, 0, 0, 0], TD, eps, t,
-                                         order="index", **kw)
-    assert [d.orbital_pos[i] for i in range(n)] == [4, 0, 1, 2, 3]
-    with pytest.raises(ValueError, match="order must be"):
-        nrgclustermps.cluster_head_chain(h, v, TD, eps, t, order="bfs", **kw)
-
-
 def test_didv_from_twists_is_the_average_of_cluster_didv():
     """didv_from_twists on the results of the twists of cluster_didv gives
     its curves bit for bit, in any order of the twists, and its scatter;
-    a twist without an operator is refused."""
+    a twist without an operator is refused. A short head (3 Wilson sites,
+    the hand-over at k0 = 1) and a tail of 20 sites at keep 100, with no
+    half head: the comparison is of the route with itself."""
     from dmrgpy import nrgclustermps as ncm
     model = CLUSTERS["dimer"]
     es = np.linspace(-0.3, 0.3, 31)
-    kw = dict(nz=2, keep=200, nh=4, maxm=32, itensor_version="python")
+    kw = dict(nz=2, keep=100, nh=3, k0=1, n=20, maxm=32, check_basis=False,
+              itensor_version="python")
     np.random.seed(0)
     es, curves, info = ncm.cluster_didv(es, hcluster(model), [1.0, 0.0],
                                         0.05, {"end": 0}, 1e-3, info=True,

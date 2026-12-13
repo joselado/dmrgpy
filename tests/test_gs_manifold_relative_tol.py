@@ -24,6 +24,16 @@ VERSIONS = [
         not cppext.available(3),
         reason="requires the compiled mpscpp3 (ITensor v3) extension")),
 ]
+
+
+def _case(*first, version):
+    """One case of a stacked parametrization: the values, then
+    VERSIONS[version], the id the values joined by - as pytest writes them"""
+    p = VERSIONS[version]
+    return pytest.param(*first, *p.values, marks=p.marks,
+                        id="-".join([str(v) for v in first] + [p.id]))
+
+
 N = 6
 
 
@@ -62,9 +72,9 @@ def _manifold(version, model, scale):
     return sc, mode, wfs, edge
 
 
-@pytest.mark.parametrize("version", VERSIONS)
-@pytest.mark.parametrize("model", sorted(SIZE))
-@pytest.mark.parametrize("scale", [1e-3, 1.0, 1e3])
+@pytest.mark.parametrize("scale,model,version", [
+    _case(1e-3, "ferromagnet", version=1), _case(1e3, "ising", version=2),
+    _case(1e-3, "xx", version=0)])
 def test_the_manifold_does_not_change_when_h_is_scaled(version, model, scale):
     sc, mode, wfs, edge = _manifold(version, model, scale)
     assert len(wfs) == SIZE[model]
@@ -75,8 +85,9 @@ def test_the_manifold_does_not_change_when_h_is_scaled(version, model, scale):
         assert abs(e - e0) <= 1e-4 * scale # the Ising pair is split by 3e-5
 
 
-@pytest.mark.parametrize("version", VERSIONS)
-@pytest.mark.parametrize("model", sorted(SIZE))
+@pytest.mark.parametrize("model,version", [
+    _case("ising", version=0), _case("ising", version=2),
+    _case("ferromagnet", version=2)])
 def test_the_manifold_counts_what_get_gs_degeneracy_counts(version, model):
     sc, mode, wfs, edge = _manifold(version, model, 1.0)
     with warnings.catch_warnings():

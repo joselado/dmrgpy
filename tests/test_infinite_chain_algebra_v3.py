@@ -1,13 +1,12 @@
 """itensor_version=3 against "python" for the public iMPS algebra of
 Infinite_Many_Body_Chain (gs_method="vumps"): apply_operator (a unitary
 flip and a non-unitary operator, checking .eta and vev/correlator on the
-result), overlap and summps on the TFIM at D=1,2,3, and the finite window
-of kpm_finite following the backend of the infinite chain. gs_method="idmrg"
-on v3 must raise NotImplementedError (its cell cannot be exported)."""
+result), overlap and summps on the TFIM at D=2, and the finite window
+of kpm_finite following the backend of the infinite chain."""
 import numpy as np
 import pytest
 
-from dmrgpy import cppext, infinitechain
+from dmrgpy import capabilities, cppext, infinitechain
 from dmrgpy.infinitechain import _V3Uniform
 
 pytestmark = pytest.mark.skipif(
@@ -33,7 +32,7 @@ def _observables(ic):
                     + [ic.correlator("Sx", 0, "Sx", r) for r in (1, 2)])
 
 
-@pytest.mark.parametrize("D", [1, 2, 3])
+@pytest.mark.parametrize("D", [2])
 def test_apply_operator_unitary_flip(D):
     res = {}
     for v in (3, "python"):
@@ -48,7 +47,7 @@ def test_apply_operator_unitary_flip(D):
     assert res[3][1] == pytest.approx(res["python"][1], abs=1e-6)
 
 
-@pytest.mark.parametrize("D", [1, 2, 3])
+@pytest.mark.parametrize("D", [2])
 def test_apply_operator_non_unitary(D):
     res = {}
     for v in (3, "python"):
@@ -60,15 +59,6 @@ def test_apply_operator_non_unitary(D):
     assert res[3][0] == pytest.approx(res["python"][0], abs=1e-6)
     assert 0 < res[3][0] < 1
     assert res[3][1] == pytest.approx(res["python"][1], abs=1e-6)
-
-
-def test_apply_operator_chained_on_v3():
-    ic = _tfim(1.5, 2, 3)
-    twice = ic.apply_operator(2 * ic.SxC[0]).apply_operator(2 * ic.SxC[0])
-    assert twice.eta == pytest.approx(1.0, abs=1e-6)
-    assert _observables(twice) == pytest.approx(_observables(ic), abs=1e-6)
-    # the parent chain is untouched by deriving from it
-    assert ic.vev("Sz", 0) == pytest.approx(twice.vev("Sz", 0), abs=1e-6)
 
 
 def test_apply_operator_annihilating_raises():
@@ -83,7 +73,7 @@ def test_apply_operator_annihilating_raises():
         ic.apply_operator(ic.SxR[0])
 
 
-@pytest.mark.parametrize("D", [1, 2, 3])
+@pytest.mark.parametrize("D", [2])
 def test_overlap_matches_python(D):
     f = {}
     for v in (3, "python"):
@@ -108,23 +98,15 @@ def _scaled(ic, factor):
                    s.AR * factor, s.C * factor, factor**2), "test")
 
 
-@pytest.mark.parametrize("D", [1, 2, 3])
+@pytest.mark.parametrize("D", [2])
 def test_summps_dominant_branch(D):
     dom = _tfim(1.5, D, 3)
     other = _tfim(2.0, D, 3)
     summed = dom.summps(_scaled(other, 0.9))
     assert summed.eta == pytest.approx(1.0, abs=1e-6)
     assert _observables(summed) == pytest.approx(_observables(dom), abs=1e-6)
-    with pytest.raises(Exception):
+    with pytest.raises(capabilities.REFUSAL):
         dom.summps(other)  # two normalized states tie
-
-
-def test_idmrg_on_v3_raises():
-    ic = infinitechain.Infinite_Spin_Chain(["1/2"], itensor_version=3)
-    ic.gs_method = "idmrg"
-    ic.set_hamiltonian(-4.0 * ic.SxC[0] * ic.SxR[0] - 2.0 * ic.SzC[0])
-    with pytest.raises(NotImplementedError):
-        ic.apply_operator(2 * ic.SxC[0])
 
 
 def test_kpm_finite_window_follows_backend():

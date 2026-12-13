@@ -33,7 +33,7 @@ def heisenberg(n, J, b=0.):
     return sc
 
 
-@pytest.mark.parametrize("cls", CLASSES)
+@pytest.mark.parametrize("cls", CLASSES[:1])
 def test_task_matches_ed_on_hubbard(cls):
     eV = np.linspace(-0.6, 0.6, 9)
     fc = hubbard(cls, 4, 10., b=0.12)

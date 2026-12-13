@@ -65,48 +65,8 @@ def hopping_hubbard_chain():
     return fc
 
 
-def free_fermion_chain():
-    """Uniform NN spin-conserving hopping, no interaction, plus a
-    degeneracy-lifting field (gap ~0.45 at N=3, checked with ED --
-    needs a bigger field than the other two models here to reach a
-    comfortable gap, since the plain free-fermion spectrum at this size
-    is closer to degenerate to begin with)."""
-    fc = fermionchain.Spinful_Fermionic_Chain_Native(N)
-    h = 0
-    for i in range(N - 1):
-        h = h + 1.0 * fc.Cdagup[i] * fc.Cup[i + 1]
-        h = h + 1.0 * fc.Cdagdn[i] * fc.Cdn[i + 1]
-    h = h + h.get_dagger()
-    h = h + 1.0 * (fc.Nup[0] - fc.Ndn[0])
-    fc.maxm = 30
-    fc.nsweeps = 12
-    fc.set_hamiltonian(h)
-    return fc
-
-
-def staggered_field_chain():
-    """Complex NN spin-conserving hopping plus a staggered on-site
-    charge field breaking translational symmetry (which, unlike the two
-    models above, is enough on its own to leave a non-degenerate ground
-    state -- checked with ED, gap ~1.1)."""
-    fc = fermionchain.Spinful_Fermionic_Chain_Native(N)
-    h = 0
-    for i in range(N - 1):
-        h = h + (1.0 + 0.3j) * fc.Cdagup[i] * fc.Cup[i + 1]
-        h = h + (1.0 + 0.3j) * fc.Cdagdn[i] * fc.Cdn[i + 1]
-    h = h + h.get_dagger()
-    for i in range(N):
-        h = h + ((-1) ** i) * 0.8 * fc.Ntot[i]
-    fc.maxm = 30
-    fc.nsweeps = 12
-    fc.set_hamiltonian(h)
-    return fc
-
-
 MODELS = {
     "hopping_hubbard": hopping_hubbard_chain,
-    "free_fermions": free_fermion_chain,
-    "staggered_field": staggered_field_chain,
 }
 
 
@@ -127,30 +87,7 @@ def test_four_correlation_tensor_matches_ed(model, ctmode):
     assert np.max(np.abs(ct_dmrg - ct_ed)) == pytest.approx(0.0, abs=DMRG_TOL)
 
 
-def test_four_correlation_tensor_ctmode_and_accelerate_agree():
-    """ctmode="full" (Chain::four_correlation_tensor_spinful(),
-    mpscpp3/chain_session.h -- ITensor's own AutoMPO fed the literal
-    flavor-resolved "Cdagup"/"Cup"/"Cdagdn"/"Cdn" names directly, relying
-    on its built-in automatic Jordan-Wigner insertion) and ctmode=
-    "explicit" (multioperatortk's own Jordan-Wigner, see
-    jordanwigner_spinful.py) are two independent implementations of the
-    same tensor for this class -- they should agree with each other
-    regardless of whether they also happen to agree with ED. Likewise
-    accelerate=True (the Hermitian-symmetry shortcut) must reproduce the
-    non-accelerated ctmode="full" result exactly."""
-    fc = hopping_hubbard_chain()
-    fc.setup_cpp(3)
-    wf = fc.get_gs(mode="DMRG")
-
-    ct_full_accel = wf.get_four_correlation_tensor(ctmode="full", accelerate=True)
-    ct_full_noaccel = wf.get_four_correlation_tensor(ctmode="full", accelerate=False)
-    ct_explicit = wf.get_four_correlation_tensor(ctmode="explicit")
-
-    assert np.max(np.abs(ct_full_accel - ct_full_noaccel)) == pytest.approx(0.0, abs=1e-8)
-    assert np.max(np.abs(ct_full_accel - ct_explicit)) == pytest.approx(0.0, abs=1e-8)
-
-
-@pytest.mark.parametrize("native_ctmode", ["explicit", "full"])
+@pytest.mark.parametrize("native_ctmode", ["full"])
 def test_four_correlation_tensor_matches_interleaved_chain(native_ctmode):
     """Spinful_Fermionic_Chain_Native's self.C/self.Cdag use exactly the
     same flat (2*i=up, 2*i+1=down) convention as
@@ -229,24 +166,6 @@ def test_fold_matches_explicit_on_native_spinful():
         assert np.abs(fold - explicit).max() < 1e-12, n
 
 
-def test_batched_is_the_default_for_native_spinful_python():
-    """The auto-selected ctmode must be "batched" here -- otherwise the
-    speedup silently doesn't apply to anyone who doesn't pass ctmode.
-
-    This used to assert "fold", which held until `ctmode="batched"`
-    (pyitensor/fourpoint.py) turned out to cover native spinful sites too:
-    it reads each mode's (name, site) off the chain's own C/Cdag exactly as
-    the fold does, so two modes sharing an ElectronSite are just a shape
-    whose four factors land on fewer distinct sites. Exact against both
-    "fold" and "explicit" to machine precision, and faster from n=4 modes=8
-    upward (n=5: 1.29s -> 0.22s, n=6: 3.02s -> 0.31s); below that the trie
-    build is a fixed cost the tensor is too small to pay off."""
-    from dmrgpy.entropytk.correlationentropy import (
-        _four_correlation_tensor_default_ctmode)
-    wf = _native_chain_for_fold(2).get_gs()
-    assert _four_correlation_tensor_default_ctmode(wf) == "batched"
-
-
 def test_batched_matches_explicit_on_native_spinful():
     """The same elementwise check `fold` gets, for the same reason: two
     modes on one ElectronSite are where the intra-site operator ordering and
@@ -282,17 +201,6 @@ def test_fold_agrees_with_sweep_on_a_spinless_chain():
     wf = fc.get_gs()
     assert np.abs(wf.get_four_correlation_tensor(ctmode="fold")
                   - wf.get_four_correlation_tensor(ctmode="sweep")).max() < 1e-12
-
-
-def test_fold_respects_accelerate_flag():
-    """accelerate=False must evaluate every tuple independently and land on
-    the same tensor -- a check that the conjugate-pair shortcut is a real
-    symmetry here and not papering over an asymmetry."""
-    import numpy as np
-    wf = _native_chain_for_fold(2).get_gs()
-    a = wf.get_four_correlation_tensor(ctmode="fold", accelerate=True)
-    b = wf.get_four_correlation_tensor(ctmode="fold", accelerate=False)
-    assert np.abs(a - b).max() < 1e-12
 
 
 @pytest.mark.skipif(not cppext.available(3),

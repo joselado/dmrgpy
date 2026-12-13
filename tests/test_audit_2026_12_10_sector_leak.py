@@ -15,7 +15,7 @@ import warnings
 import numpy as np
 import pytest
 
-from dmrgpy import fermionchain, groundstate, spinchain
+from dmrgpy import fermionchain, spinchain
 from dmrgpy.pyitensor import chain as pchain
 from dmrgpy.pyitensor import sector as sectortk
 from dmrgpy.pyitensor.mpsalgebra import inner, sum as mps_sum
@@ -113,17 +113,3 @@ def test_a_state_in_another_sector_still_raises():
     fc.set_sector_penalty(0.0)
     with pytest.raises(RuntimeError, match="not in the requested sector"):
         fc.gs_energy()
-
-
-def test_the_long_chain_session_gets_h_without_a_solve():
-    """test_audit_2026_11_15_sector.py sends H with send_hamiltonian; the
-    session then holds H and the sector, and no state."""
-    sc = spinchain.Spin_Chain(["1/2"]*20, itensor_version="python")
-    h = 0
-    for i in range(19):
-        h = h + sc.SS(i, i + 1)
-    sc.set_hamiltonian(h)
-    sc.set_conserved_sector(Sz=0)
-    groundstate.send_hamiltonian(sc)
-    s = sc._session
-    assert s.have_H and s.sector and s.wf0 is None

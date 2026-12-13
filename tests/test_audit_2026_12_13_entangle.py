@@ -16,7 +16,7 @@ def chain(n, U, version):
     return fc
 
 
-@pytest.mark.parametrize("mode", ["ED", "DMRG"])
+@pytest.mark.parametrize("mode", ["DMRG"])
 def test_the_nambu_entropy_counts_each_mode_once(mode):
     """The Nambu eigenvalues come in pairs (nu, 1 - nu), and the two-term
     entropy counted each mode twice: S_Nambu = 2 S_electron exactly on a
@@ -41,7 +41,7 @@ def test_a_keyword_with_wf_is_not_swallowed():
     assert fc.get_correlation_matrix(wf=wf, operators=sub).shape == (3, 3)
 
 
-@pytest.mark.parametrize("maxnb0", [0, 100, 2.5])
+@pytest.mark.parametrize("maxnb0", [100])
 def test_a_boson_dimension_out_of_range_raises(maxnb0):
     """The site code of a boson is 100 + dim, so maxnb 0 or 100 named
     another site type, and v3 aborted the process (SIGABRT) where "python"

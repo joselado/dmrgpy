@@ -33,7 +33,7 @@ def _random_tt(rng, n, d, chi):
     return out
 
 
-@pytest.mark.parametrize("seed", range(4))
+@pytest.mark.parametrize("seed", range(2))
 def test_kernel_is_exact_at_full_bond_dimension(seed):
     """At maxdim = chi1*chi2 the sketch spans the whole product, so RSI is
     the exact product, whatever the random sketch."""
@@ -109,7 +109,7 @@ def test_participation_entropy_against_ED(backend):
         assert sd == pytest.approx(se, abs=1e-5)
 
 
-@pytest.mark.parametrize("backend", BACKENDS)
+@pytest.mark.parametrize("backend", [BACKENDS[0], BACKENDS[-1]])
 def test_elementwise_map_and_ED_mode(backend):
     sc = _heisenberg(8, backend)
     wf = sc.get_gs()
@@ -120,19 +120,3 @@ def test_elementwise_map_and_ED_mode(backend):
     we = sc.get_gs(mode="ED")
     pe = sc.hadamard_product(we, we, conj=(True, False))
     assert np.allclose(pe.v, np.abs(we.v)**2)
-
-
-@pytest.mark.parametrize("backend", BACKENDS)
-def test_arguments_are_checked(backend):
-    sc = _heisenberg(6, backend)
-    wf = sc.get_gs()
-    with pytest.raises(ValueError):
-        sc.hadamard_product(wf)
-    with pytest.raises(ValueError):
-        sc.hadamard_product(wf, wf, conj=(True,))
-    with pytest.raises(ValueError):
-        sc.hadamard_product(wf, wf, method="tci")
-    with pytest.raises(ValueError):
-        sc.get_participation_entropy(wf, q=1.5)
-    with pytest.raises(ValueError):
-        sc.hadamard_product(wf, sc.get_gs(mode="ED"))

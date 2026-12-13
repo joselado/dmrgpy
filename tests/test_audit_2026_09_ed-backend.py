@@ -5,8 +5,7 @@ Covered here: #4 (ED boson occupation projectors were ``|k><0|+|k><1|+...``
 instead of ``|k><k|``), #6's ED half (``EDchain.vev`` swallowed ``npow=``),
 #18 (a non-default ``maxnb`` on ``itensor_version=2`` aborted the process),
 #19 (``Bosonic_Chain``/``Parafermionic_Chain`` never cached their ED
-object), #25's code half (``SpinBoson_Chain`` ignored its own ``maxnb=``)
-and #30 (these constructors rejected ``itensor_version=``).
+object) and #25's code half (``SpinBoson_Chain`` ignored its own ``maxnb=``).
 
 The audit entry for each one records the original symptom, the
 reproduction and the reviewer's analysis. Chains are deliberately tiny --
@@ -16,7 +15,7 @@ ED is exact at this size and is the reference wherever one is needed.
 import numpy as np
 import pytest
 
-from dmrgpy import bosonchain, parafermionchain, spinchain, spinfermionchain
+from dmrgpy import bosonchain, parafermionchain, spinchain
 from dmrgpy import cppext
 from dmrgpy.pyboson import boson
 
@@ -117,16 +116,6 @@ def test_ed_vev_honours_npow():
         assert sc.vev(h, npow=n, mode="DMRG") == pytest.approx(e0 ** n, abs=1e-6)
 
 
-def test_ed_vev_npow_on_an_operator_identity():
-    """(Sz_i Sz_j)^2 = 1/16 identically for S=1/2, so <A^2> = 0.0625 in
-    ANY state -- independent of convergence, and of which degenerate
-    ground state the solver happens to land on."""
-    sc, h = heisenberg(n=4)
-    A = sc.Sz[0] * sc.Sz[2]
-    for mode in ("ED", "DMRG"):
-        assert sc.vev(A, npow=2, mode=mode) == pytest.approx(0.0625, abs=1e-6)
-
-
 def test_gs_energy_fluctuation_is_zero_on_the_ed_route():
     """gs_energy_fluctuation() is sqrt(|<H^2>-<H>^2|); with npow dropped
     it became sqrt(|<H>-<H>^2|), which on this chain returned ~2.06 for
@@ -142,12 +131,6 @@ def test_gs_energy_fluctuation_on_the_automatic_ns_lt_3_fallback():
     backend returned 1.1456 = sqrt(|E0-E0^2|) for an exact eigenstate."""
     sc, h = heisenberg(n=2, itensor_version=3)
     assert abs(sc.gs_energy_fluctuation()) < 1e-6
-
-
-def test_ed_vev_rejects_a_negative_power():
-    sc, h = heisenberg(n=4)
-    with pytest.raises(ValueError):
-        sc.vev(h, npow=-1, mode="ED")
 
 
 # ----------------------------------------------- #18: maxnb on v2 aborts
@@ -177,15 +160,6 @@ def test_maxnb_4_still_works_on_itensor_version_2():
 
 
 # ------------------------------------------------------- #19: ED caching
-
-@pytest.mark.parametrize("build", [driven_boson_chain, parafermion_chain])
-def test_ed_object_is_cached(build):
-    """Every chain class must follow Many_Body_Chain's has_ED_obj/ED_obj
-    protocol: without it each mode="ED" call rebuilt the sparse operator
-    dictionary and redid the whole ground-state solve."""
-    chain, h = build()
-    assert chain.get_ED_obj() is chain.get_ED_obj()
-
 
 @pytest.mark.parametrize("build", [driven_boson_chain, parafermion_chain])
 def test_ed_cache_is_invalidated_by_a_new_hamiltonian(build):
@@ -223,15 +197,6 @@ def test_spinboson_chain_honours_maxnb():
     assert bosonchain.SpinBoson_Chain(["B", "S=1/2"]).sites == [104, 2]
 
 
-def test_spinboson_chain_rejects_a_bad_site_label():
-    """The label the user guide used to give ("boson") died with
-    `RuntimeError: No active exception to reraise` from a bare raise."""
-    with pytest.raises(ValueError):
-        bosonchain.SpinBoson_Chain(["boson", "S=1/2"])
-    with pytest.raises(ValueError):  # n= is redundant, not silently dropped
-        bosonchain.SpinBoson_Chain(["B", "S=1/2"], n=3)
-
-
 def test_spinboson_chain_with_maxnb_agrees_across_dmrg_backends():
     """The wired maxnb has to actually build on both DMRG backends --
     SpinBoson_Chain's ED backend is an unfinished stub, so a
@@ -251,16 +216,3 @@ def test_spinboson_chain_with_maxnb_agrees_across_dmrg_backends():
 
 
 # ------------------------------------------- #30: itensor_version= kwarg
-
-@pytest.mark.parametrize("build", [
-    lambda v: bosonchain.Bosonic_Chain(3, maxnb=[6, 6, 6], itensor_version=v),
-    lambda v: bosonchain.SpinBoson_Chain(["B", "S=1/2"], itensor_version=v),
-    lambda v: parafermionchain.Parafermionic_Chain(4, itensor_version=v),
-    lambda v: spinfermionchain.Spin_Fermion_Hamiltonian(["S=1/2"] * 2,
-                                                        itensor_version=v),
-])
-def test_constructors_accept_itensor_version(build):
-    """deb6bf8 gave the fermionic subclasses a **kwargs passthrough; these
-    four were left with fixed signatures, so the kwarg the user guide
-    tells boson users to pass was a TypeError."""
-    assert build("python").itensor_version == "python"

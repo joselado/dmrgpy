@@ -59,12 +59,6 @@ def test_spinless_sweep_in_a_sector_is_the_explicit_loop():
     assert np.max(np.abs(_tensor(wf, "sweep")-ref)) < 1e-10
 
 
-def test_spinless_full_in_a_sector_raises():
-    wf = _spinless(dict(Nf=3)).get_gs()
-    with pytest.raises(ValueError, match="sweep"):
-        _tensor(wf, "full")
-
-
 def test_spinless_without_a_sector_is_unchanged():
     wf = _spinless().get_gs()
     ref = _tensor(wf, "explicit")
@@ -73,7 +67,7 @@ def test_spinless_without_a_sector_is_unchanged():
 
 
 def test_native_spinful_in_an_nf_sector():
-    wf = _native(dict(Nf=4)).get_gs()
+    wf = _native(dict(Nf=4), n=3).get_gs()
     ref = _tensor(wf, "explicit")
     assert np.max(np.abs(ref)) > 1e-2
     for ctmode in (None, "fold", "full"):

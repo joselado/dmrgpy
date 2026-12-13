@@ -90,18 +90,6 @@ def test_canonical_form_is_the_same_operator(statistics):
         assert np.max(np.abs(m0-m1))<1e-10, label
 
 
-def test_fermionic_sign_of_a_reordering():
-    """Two annihilation operators on different sites anticommute, so
-    their anticommutator has to cancel in the canonical form, while the
-    same pair on one site is left untouched and does not."""
-    fc = fermionchain.Fermionic_Chain(4)
-    assert (fc.C[0]*fc.C[2]+fc.C[2]*fc.C[0]).is_zero()
-    assert not (fc.C[0]*fc.C[2]-fc.C[2]*fc.C[0]).is_zero()
-    # bosonic factors commute instead, so it is the commutator that goes
-    sc = spinchain.Spin_Chain(["1/2"]*4)
-    assert (sc.Sx[0]*sc.Sz[2]-sc.Sz[2]*sc.Sx[0]).is_zero()
-
-
 def test_heisenberg_hamiltonian_is_proven_hermitian():
     """The case the sympy round trip got wrong, on every chain length,
     and the fermionic and bosonic analogues of it."""
@@ -173,26 +161,7 @@ def test_a_term_mixing_c_and_a_names_is_left_as_written():
     assert term[0]==pytest.approx(-1.0)
 
 
-def test_identities_and_zero_terms_are_dropped():
-    """The "h = 0; h = h + term" idiom leaves a 0*identity placeholder,
-    and an explicit identity factor multiplies nothing."""
-    sc = spinchain.Spin_Chain(["1/2"]*4)
-    h = sum([sc.SS(i,i+1) for i in range(3)],0)
-    assert len(h.simplify().op)==len(h.op)-1 # the placeholder is gone
-    idop = sc.get_operator("Id",0)
-    assert len((idop*sc.Sx[1]).simplify().op[0])==2 # coefficient plus Sx
-    assert (sc.Sx[0]-sc.Sx[0]).is_zero()
-
-
-def test_equal_terms_are_collected():
-    sc = spinchain.Spin_Chain(["1/2"]*4)
-    h = sc.Sx[0]*sc.Sx[1] + sc.Sx[1]*sc.Sx[0] + 2.0*sc.Sx[0]*sc.Sx[1]
-    out = h.simplify()
-    assert len(out.op)==1
-    assert abs(out.op[0][0]-4.0)<1e-12
-
-
-@pytest.mark.parametrize("itensor_version",[2,3,"python"])
+@pytest.mark.parametrize("itensor_version",[2])
 def test_ground_state_energy_is_unchanged(itensor_version):
     """The canonical form sits on the path every gs_energy() takes (the
     Hermiticity gate), so the energies it gates have to be untouched."""

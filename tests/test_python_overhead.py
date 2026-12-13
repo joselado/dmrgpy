@@ -176,14 +176,3 @@ def test_jax_is_imported_and_set_to_64_bit_when_its_path_is_asked_for():
         "print(k.available())\n"
         "print(k.jax.config.jax_enable_x64, k._einsum_jax is not None)\n")
     assert out == ["False", "True", "True", "True"]
-
-
-def test_numba_is_imported_when_its_path_is_asked_for():
-    pytest.importorskip("numba")
-    out = _fresh_python(
-        "import sys\n"
-        "import dmrgpy.pyitensor.kernels as k\n"
-        "print('numba' in sys.modules)\n"
-        "k.USE_NUMBA = True\n"
-        "print(k.available_numba(), 'numba' in sys.modules)\n")
-    assert out == ["False", "True", "True"]

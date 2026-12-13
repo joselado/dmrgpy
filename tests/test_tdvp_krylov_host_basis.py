@@ -40,17 +40,6 @@ def _problem(n=300, seed=7):
     return H, v
 
 
-def test_host_basis_is_rows_handed_out_as_columns():
-    q0 = np.arange(6.0) + 1j
-    b = tdvp._KrylovBasis(q0, 4)
-    b.append(2 * q0)
-    Q = b.matrix()
-    assert Q.shape == (6, 2) and Q.dtype == complex
-    assert Q.flags["F_CONTIGUOUS"]
-    assert np.array_equal(b.column(1), 2 * q0)
-    assert b.column(1).flags["C_CONTIGUOUS"]
-
-
 def test_rows_match_the_column_layout_and_the_exact_exponential(monkeypatch):
     H, v = _problem()
     coeff = -0.7j

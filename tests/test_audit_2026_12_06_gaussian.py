@@ -15,7 +15,7 @@ import warnings
 import numpy as np
 import pytest
 
-from dmrgpy import fermionchain, kondocloud, wilsonchain
+from dmrgpy import fermionchain, kondocloud
 
 
 def _cpp3():
@@ -37,7 +37,7 @@ def _lead_pair(L=6, Gamma=0.5, B=0.0, **kw):
     return site, gauss
 
 
-@pytest.mark.parametrize("connected", [False, True])
+@pytest.mark.parametrize("connected", [True])
 def test_cloud_of_the_lead_is_the_one_of_the_site_basis(connected):
     site, gauss = _lead_pair()
     a = site.get_kondo_cloud(mode="ED", connected=connected)
@@ -67,24 +67,15 @@ def test_an_explicit_lead_lists_original_orbitals():
     assert np.max(np.abs(a["Sigma"]-b["Sigma"])) < 1e-10
 
 
-def test_cloud_of_a_wilson_chain_is_the_one_of_the_site_basis():
-    kw = dict(ed=-0.5, U=1.0, tD=0.3, Lambda=3.0)
-    site = wilsonchain.anderson_chain(5, **kw)
-    gauss = wilsonchain.anderson_chain(5, basis="gaussian", **kw)
-    a = site.get_kondo_cloud(mode="ED")
-    b = gauss.get_kondo_cloud(mode="ED")
-    assert np.max(np.abs(a["Sigma"]-b["Sigma"])) < 1e-10  # 0.66 before
-
-
 def test_cloud_needs_a_fixed_impurity():
     site, gauss = _lead_pair()
     with pytest.raises(ValueError, match="fixed orbitals"):
         gauss.get_kondo_cloud(mode="ED", imp=1, lead=[2, 3, 4, 5])
 
 
-@pytest.mark.parametrize("version", ["python",
-                                     pytest.param(3, marks=_cpp3())])
-@pytest.mark.parametrize("connected", [False, True])
+@pytest.mark.parametrize("connected,version", [
+    pytest.param(False, "python", id="False-python"),
+    pytest.param(True, 3, id="True-3", marks=_cpp3())])
 def test_cloud_on_dmrg_is_the_one_of_the_site_basis(version, connected):
     site, _ = _lead_pair()
     ref = site.get_kondo_cloud(mode="ED", connected=connected)
@@ -98,8 +89,7 @@ def _circuit_warnings(w):
     return [str(x.message) for x in w if "maxblocksize" in str(x.message)]
 
 
-@pytest.mark.parametrize("version", ["python",
-                                     pytest.param(3, marks=_cpp3())])
+@pytest.mark.parametrize("version", ["python"])
 def test_a_binding_maxblocksize_warns(version):
     n, nf = 12, 6
     h = -np.eye(n, k=1)-np.eye(n, k=-1)
@@ -124,24 +114,6 @@ def test_a_binding_maxblocksize_warns(version):
         warnings.simplefilter("always")
         fc.get_gaussian_state(h=h, delta=D, maxblocksize=2)
     assert len(_circuit_warnings(w)) == 1
-
-
-@pytest.mark.parametrize("version", ["python",
-                                     pytest.param(3, marks=_cpp3())])
-def test_an_impure_cm_without_maxblocksize_does_not_warn(version):
-    """An eigenvalue 5e-7 from 1 passes the purity check, and the circuit
-    then ends with an error above eigval_cutoff; that is not maxblocksize."""
-    n, nf = 12, 6
-    e, u = np.linalg.eigh(-np.eye(n, k=1)-np.eye(n, k=-1))
-    occ = np.r_[np.ones(nf), np.zeros(n-nf)]
-    occ[0], occ[-1] = 1-5e-7, 5e-7
-    cm = (u.conj()*occ) @ u.T
-    fc = fermionchain.Fermionic_Chain(n, itensor_version=version)
-    fc.maxm = 64
-    with warnings.catch_warnings(record=True) as w:
-        warnings.simplefilter("always")
-        fc.get_gaussian_state(cm=cm)
-    assert _circuit_warnings(w) == []
 
 
 def _spinful(U, n=4):

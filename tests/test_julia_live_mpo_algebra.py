@@ -137,7 +137,9 @@ def test_fermion_evolution_aba_julia_matches_ed():
     assert np.max(np.abs(np.array(y) - np.array(ye))) < 1e-5
 
 
-@pytest.mark.parametrize("itensor_version", ORDER_BACKENDS)
+@pytest.mark.parametrize("itensor_version", [julia_live_param(),
+                                             pytest.param("python", id="python"),
+                                             _cpp_param(2)])
 def test_mpo_product_is_operator_product(itensor_version):
     """toMPO(A)*toMPO(B) is the operator A*B, B acting first: Sp and Sz
     on the same site do not commute, so the order shows"""

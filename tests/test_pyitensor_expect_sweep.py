@@ -128,33 +128,18 @@ CHAINS = {
 }
 
 ONE_SITE = [
-    ("spins", "Sz"), ("spins", "Sx"), ("spins", "Sy"), ("spins", "S+"),
-    ("spins", ("Sx", "Sz")),
-    ("mixed-spins", "Sx"), ("mixed-spins", "S-"),
-    ("spin-sector", "Sz"),
-    ("spinless", "N"), ("spinless", ("N", "N")), ("spinless", ("Cdag", "C")),
-    ("spinless-parity", "N"),
-    ("spinless-sector", "N"),
-    ("interleaved", "N"),
-    ("native", "Nup"), ("native", ("Cdagup", "Cdn")),
-    ("bosons", "N"), ("bosons", "A"), ("bosons", ("N", "N")),
+    ("spins", "S+"), ("mixed-spins", "S-"), ("spin-sector", "Sz"),
+    ("spinless", ("Cdag", "C")), ("native", ("Cdagup", "Cdn")), ("bosons", "A"),
 ]
 
 TWO_SITE = [
-    ("spins", "Sz", "Sz"), ("spins", "Sx", "Sx"), ("spins", "S+", "S-"),
-    ("spins", "S+", "S+"), ("spins", "Sx", "Sz"), ("spins", ("Sx", "Sz"), "Sy"),
-    ("mixed-spins", "S+", "S-"), ("mixed-spins", "Sx", "Sz"),
-    ("spin-sector", "S+", "S-"), ("spin-sector", "Sz", "Sz"),
-    ("spinless", "Cdag", "C"), ("spinless", "C", "Cdag"), ("spinless", "C", "C"),
-    ("spinless", "Cdag", "Cdag"), ("spinless", "N", "N"),
-    ("spinless-parity", "C", "C"), ("spinless-parity", "Cdag", "C"),
-    ("spinless-sector", "Cdag", "C"), ("spinless-sector", "N", "N"),
-    ("interleaved", "Cdag", "C"), ("interleaved", "C", "Cdag"),
-    ("interleaved", "N", "N"),
-    ("native", "Cdagup", "Cup"), ("native", "Cup", "Cdagdn"),
-    ("native", ("Cdagup", "Cdn"), ("Cdagdn", "Cup")), ("native", "Nup", "Ndn"),
-    ("bosons", "A", "Adag"), ("bosons", "Adag", "A"), ("bosons", "A", "A"),
-    ("bosons", "N", "N"),
+    ("spins", "S+", "S+"), ("spins", ("Sx", "Sz"), "Sy"),
+    ("mixed-spins", "S+", "S-"),
+    ("spinless", "C", "C"), ("spinless-parity", "C", "C"),
+    ("spinless-sector", "Cdag", "C"),
+    ("interleaved", "C", "Cdag"),
+    ("native", ("Cdagup", "Cdn"), ("Cdagdn", "Cup")),
+    ("bosons", "A", "A"),
 ]
 
 
@@ -211,14 +196,6 @@ def test_selected_pairs_and_several_requests_in_one_sweep():
                                                         pairs))) < TOL
     assert np.max(np.abs(v2[1] - s.correlation_per_pair(wf, "N", "N",
                                                         pairs))) < TOL
-
-
-def test_cdag_c_matrix_is_correlation_matrix_sweep():
-    _, s, wf = _state("interleaved")
-    ref = s.correlation_matrix_per_pair(wf)
-    out = s.correlation_matrix_sweep(wf)
-    assert np.max(np.abs(out - ref)) < TOL
-    assert np.max(np.abs(out - s.correlation_sweep(wf, "Cdag", "C"))) < 1e-13
 
 
 def test_unnormalized_state_scales_as_its_norm_squared():
@@ -291,9 +268,14 @@ def test_sweep_runs_on_jax():
 
 # The callers on itensor_version=3 take the NumPy sweep of v3sweep.py,
 # checked here against the old per-term v3 route on the same state.
-VERSIONS = pytest.mark.parametrize("version", [
-    "python", pytest.param(3, marks=pytest.mark.skipif(
-        not cppext.available(3), reason="v3 extension not compiled"))])
+def _cv(*values):
+    """A case whose last value is the backend, skipped where v3 is not built."""
+    marks = ()
+    if values[-1] == 3:
+        marks = pytest.mark.skipif(not cppext.available(3),
+                                   reason="v3 extension not compiled")
+    return pytest.param(*values, marks=marks)
+
 
 def _same(new, old):
     new, old = np.asarray(new), np.asarray(old)
@@ -301,8 +283,8 @@ def _same(new, old):
     assert np.max(np.abs(new - old)) < TOL
 
 
-@VERSIONS
-@pytest.mark.parametrize("case", ["spins", "mixed-spins"])
+@pytest.mark.parametrize("case,version", [_cv("spins", "python"),
+                                          _cv("mixed-spins", 3)])
 def test_get_magnetization(case, version, tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)  # it writes MAGNETIZATION.OUT
     chain = CHAINS[case](version)
@@ -320,15 +302,10 @@ def test_get_magnetization(case, version, tmp_path, monkeypatch):
 PAIRS = [(0, 3), (3, 0), (2, 2), (1, 5), (5, 1), (6, 7)]
 
 
-@VERSIONS
-@pytest.mark.parametrize("case,name", [
-    ("spins", "SS"), ("spins", "ZZ"), ("spins", "XY"), ("spins", "+-"),
-    ("spins", "++"), ("spins", "XX"), ("mixed-spins", "SS"),
-    ("spin-sector", "SS"), ("spin-sector", "ZZ"), ("spin-sector", "+-"),
-    ("spinless", "cdc"), ("spinless", "ccd"), ("spinless", "cc"),
-    ("spinless", "density"), ("spinless-parity", "cc"),
-    ("spinless-sector", "cdc"), ("interleaved", "cdc"),
-])
+@pytest.mark.parametrize("case,name,version", [
+    _cv("spins", "++", "python"), _cv("spin-sector", "+-", 3),
+    _cv("spinless", "cc", 3), _cv("spinless-parity", "cc", "python"),
+    _cv("interleaved", "cdc", 3)])
 def test_get_correlator(case, name, version):
     chain = CHAINS[case](version)
     pairs = [p for p in PAIRS if max(p) < chain.ns]
@@ -338,9 +315,8 @@ def test_get_correlator(case, name, version):
     _same(new, old)
 
 
-@VERSIONS
-@pytest.mark.parametrize("case", ["spins", "spin-sector", "spinless",
-                                  "spinless-sector"])
+@pytest.mark.parametrize("case,version", [_cv("spins", "python"),
+                                          _cv("spinless-sector", 3)])
 def test_chain_get_correlator(case, version):
     """Many_Body_Chain.get_correlator (Sz Sz on a spin chain, Cdag C on a
     spinless one) takes the sweep too."""
@@ -354,9 +330,8 @@ def test_chain_get_correlator(case, version):
     _same(new, old)
 
 
-@VERSIONS
-@pytest.mark.parametrize("case", ["spinless", "spinless-sector",
-                                  "spinless-parity", "interleaved", "bosons"])
+@pytest.mark.parametrize("case,version", [_cv("interleaved", "python"),
+                                          _cv("bosons", 3)])
 def test_density_loops(case, version):
     chain = CHAINS[case](version)
     calls = [chain.get_density, chain.get_density_fluctuation]
@@ -371,7 +346,7 @@ def test_density_loops(case, version):
         _same(new, old)
 
 
-@VERSIONS
+@pytest.mark.parametrize("version", ["python"])
 def test_ed_and_other_keywords_keep_the_old_path(version):
     chain = CHAINS["spinless"](version)
     _same(chain.get_density(mode="ED"),
@@ -381,12 +356,8 @@ def test_ed_and_other_keywords_keep_the_old_path(version):
     assert correlator.sweep_vevs(chain, chain.N) is not None
 
 
-@VERSIONS
-@pytest.mark.parametrize("chain_kind,connected,half", [
-    ("native", False, False), ("native", True, False),
-    ("native", False, True), ("interleaved", True, False),
-    ("interleaved", False, False),
-])
+@pytest.mark.parametrize("chain_kind,connected,half,version", [
+    _cv("native", True, False, "python"), _cv("native", False, True, 3)])
 def test_get_kondo_cloud(chain_kind, connected, half, version):
     fc = kondocloud.anderson_lead(6, ed=-0.5, U=1.0, Gamma=0.5,
                                   chain=chain_kind, half_filling=half,

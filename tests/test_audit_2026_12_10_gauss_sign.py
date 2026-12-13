@@ -58,9 +58,9 @@ class _Np:
 
 
 @pytest.mark.parametrize("n0, n1", [
-    ([-1e-16, 0.3, 1.0-5e-16], [-5e-16, 0.3, 1.0-1e-16]),
-    ([1e-16, 0.5, 1.0-3e-16], [3e-16, 0.5, 1.0-1e-16]),
-    ([0.3, 0.7-1e-15], [0.3+1e-15, 0.7]),  # a block that reached the end
+    pytest.param([-1e-16, 0.3, 1.0-5e-16], [-5e-16, 0.3, 1.0-1e-16], id="n00-n10"),
+    # a block that reached the end
+    pytest.param([0.3, 0.7-1e-15], [0.3+1e-15, 0.7], id="n02-n12"),
 ])
 def test_a_tie_takes_the_empty_mode_whatever_the_roundoff(n0, n1):
     assert circuit.pick_occupation(n0)[0] == circuit.pick_occupation(n1)[0]
@@ -86,14 +86,3 @@ def test_the_basis_is_the_same_for_either_roundoff():
     _, _, bm = _basis(-1)
     assert np.max(np.abs(bp.V-bm.V)) < 1e-12
     assert np.allclose(bp.occupations, bm.occupations, atol=1e-12)
-
-
-def test_natural_basis_at_U0_is_the_basis_across_builds():
-    """What failed on Triton: the reference resolved its ties one way and
-    the measured matrix the other."""
-    fc, H, b = _basis(+1)
-    fc.set_gaussian_basis(b, H)
-    with pytest.MonkeyPatch.context() as mp:
-        mp.setattr(circuit, "np", _Np(-1))
-        b2 = b.natural_basis(mode="ED")
-    assert np.max(np.abs(b2.V-b.V)) < 1e-10

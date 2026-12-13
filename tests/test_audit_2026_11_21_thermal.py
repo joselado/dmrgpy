@@ -27,7 +27,7 @@ import contextlib
 import numpy as np
 import pytest
 
-from dmrgpy import cppext, imaginarytime, thermal
+from dmrgpy import imaginarytime, thermal
 
 from test_audit_2026_09_25b_thermal import _spectrum, _new_stepper
 from test_thermal_anneal_implicit import _closed_form
@@ -77,7 +77,7 @@ def _quiet(f):
         return f()
 
 
-@pytest.mark.parametrize("mode", ["ED", "DMRG"])
+@pytest.mark.parametrize("mode", ["DMRG"])
 def test_a_temperature_sweep_on_one_object_follows_the_temperature(mode):
     """T=2.0, then 0.2, back to 2.0, then the plain ground state at T=0, on
     one object: each the energy of a fresh object at that T and the exact
@@ -130,27 +130,7 @@ def test_an_edit_in_place_of_anneal_options_is_read_on_dmrg():
     assert e2 == pytest.approx(four, abs=0.1*gap)
 
 
-def test_an_edit_in_place_of_anneal_options_is_read_on_ed():
-    """an unknown keyword put into the dict after a solve raises, as on a
-    fresh object, and once it is removed the state is purified again, with
-    MBChain holding it rather than the singlet the failed solve left"""
-    ev = _spectrum(N)[0]
-    opts = {}
-    tc, h = _make(1.0, "ED", anneal_method="implicit", anneal_options=opts)
-    wf, e, nst = _solve(tc, h)
-    assert e == pytest.approx(_exact(ev, 1.0), abs=1e-9)
-    opts["shift"] = 0.0
-    with pytest.raises(TypeError):
-        _quiet(tc.get_gs)
-    del opts["shift"]
-    wf2, e2, nst2 = _solve(tc, h)
-    assert e2 == pytest.approx(e, abs=1e-9)
-    assert np.real(_quiet(lambda: tc.MBChain.vev(h))) == pytest.approx(e, abs=1e-9)
-    opts["nsteps"] = 3  # a valid edit is a new key too
-    assert _solve(tc, h)[0] is not wf2
-
-
-@pytest.mark.parametrize("name,value", [("maxm", 12), ("nsweeps", 8)])
+@pytest.mark.parametrize("name,value", [("maxm", 12)])
 def test_a_new_solver_setting_of_the_chain_purifies_again(name, value):
     """a setting of MBChain changed after a solve: a new purification at
     that setting (Taylor steps printed again), with the Boltzmann energy"""
@@ -200,15 +180,3 @@ def test_the_key_sees_a_stepper_set_on_the_instance():
     assert thermal.purification_key(tc, 0.5) == key
     tc.anneal_order = thermal.Thermal_Spin_Chain.anneal_order
     assert thermal.purification_key(tc, 0.5) != key
-
-
-@pytest.mark.skipif(not cppext.available(3),
-                    reason="needs the compiled itensor_version=3 extension")
-def test_anneal_order_set_after_a_solve_keeps_the_taylor_stepper_on_v3():
-    """4 sites at T=0.01 on v3: the default takes the implicit grid (no
-    Taylor step printed), and anneal_order=8, its default value, set after
-    the solve takes the Taylor stepper, as on a fresh object"""
-    tc, h = _make(0.01, "DMRG", n=4, version=3, maxm=40)
-    assert _solve(tc, h)[2] == 0
-    tc.anneal_order = 8
-    assert _solve(tc, h)[2] > 0

@@ -172,17 +172,6 @@ def test_fig7d_10T_departs_from_the_figure_only_in_the_kondo_term():
     assert d[0] - d[-1] == pytest.approx(0.018, abs=0.006)
 
 
-def test_potential_term_vanishes_at_zero_field_at_any_T():
-    """Direct minus exchange: with every eps_im=0 the bracket is 0."""
-    eVs = np.linspace(-3e-3, 3e-3, 31)
-    for T in (0., 1.0):
-        ks = KondoSpectrum(_chain(0.), site=0, T=T)
-        dU = third_order_potential_dIdV(ks, eVs, -0.05, 0.25, T0=1.0)
-        assert np.allclose(dU, 0., atol=1e-14)
-        # while the Kondo term is a real peak there
-        assert third_order_kondo_dIdV(ks, np.array([0.]), -0.05)[0] > 1.
-
-
 def test_potential_term_exchange_diagram_sign_against_hand_built_sum():
     """The (121u)/(121uR) structure of the paper's Fig. 7c, written out
     by hand for the S=1/2 doublet: c*[g(eV)-g(-eV)] with

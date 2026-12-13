@@ -67,8 +67,7 @@ def _dense_slater(phi):
     return psi/np.linalg.norm(psi)
 
 
-@pytest.mark.parametrize("n,nf,maxblocksize", [(8, 3, None), (9, 5, 4),
-                                               (6, 0, None), (6, 6, None)])
+@pytest.mark.parametrize("n,nf,maxblocksize", [(9, 5, 4)])
 def test_circuit_is_the_slater_determinant(n, nf, maxblocksize):
     """The rotations diagonalize Lambda, and the gates on the product state
     give the dense Slater determinant, with nothing truncated."""
@@ -127,7 +126,8 @@ def test_mps_has_the_correlation_matrix(itensor_version):
     assert fc.vev(H, wf=wf).real == pytest.approx(np.sum(e[:nf]), abs=1e-8)
 
 
-@pytest.mark.parametrize("itensor_version", BACKENDS)
+@pytest.mark.parametrize("itensor_version", [pytest.param("python", id="python"),
+                                             julia_live_param()])
 def test_spinful_gutzwiller_against_ed(itensor_version):
     """The Gutzwiller-projected Fermi sea of a spinful chain: the same
     correlations on DMRG as on ED, and no double occupancy."""
@@ -146,9 +146,7 @@ def test_spinful_gutzwiller_against_ed(itensor_version):
     assert abs(fc.vev(sum(fc.N), wf=wf)-nf) < 1e-10
 
 
-@pytest.mark.parametrize("itensor_version", [_cpp_param(3),
-                                             pytest.param("python",
-                                                          id="python")])
+@pytest.mark.parametrize("itensor_version", [_cpp_param(3)])
 def test_dmrg_starts_from_the_gaussian_state(itensor_version):
     """A Hubbard chain solved from the U=0 Fermi sea gives the ED energy."""
     n, nf = 4, 4
@@ -233,7 +231,7 @@ def test_ed_vev_reads_an_explicit_state():
         fc.vev(sum(fc.N), wf=object(), mode="ED")
 
 
-@pytest.mark.parametrize("mode", ["ED", "DMRG"])
+@pytest.mark.parametrize("mode", ["DMRG"])
 def test_gutzwiller_of_a_full_band_raises(mode):
     """Two electrons in every orbital leave nothing after the projection."""
     fc = fermionchain.Spinful_Fermionic_Chain(3)
@@ -336,7 +334,8 @@ def test_bdg_mps_has_the_generalized_correlation_matrix(itensor_version):
     assert np.max(np.abs(_generalized(fc, wf)-G)) < 1e-8
 
 
-@pytest.mark.parametrize("itensor_version", BACKENDS)
+@pytest.mark.parametrize("itensor_version", [pytest.param("python", id="python"),
+                                             julia_live_param()])
 def test_spinful_swave_gutzwiller_against_ed(itensor_version):
     """An s-wave BdG state of a spinful chain, projected: the same
     generalized correlations on DMRG as on ED, and no double occupancy."""
@@ -375,7 +374,7 @@ def test_bdg_bad_input_raises():
         sf.get_gaussian_state(h=np.eye(2), delta=np.array([[0, 1], [0, 0]]))
 
 
-@pytest.mark.parametrize("mode", ["ED", "DMRG"])
+@pytest.mark.parametrize("mode", ["DMRG"])
 def test_bdg_exact_zero_modes_give_a_ground_state(mode):
     """At the ideal Kitaev point, mu=0 and t=Delta with open ends, the two
     end Majoranas give an exact zero mode: the state is one of the two

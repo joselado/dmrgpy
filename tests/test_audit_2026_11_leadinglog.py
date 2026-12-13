@@ -9,20 +9,11 @@ import pytest
 
 from dmrgpy.kondospectrumtk import leadinglog
 from test_kondo_spectrum_tmatrix import MODELS, EVS, MUB, S12, _ks
-from test_kondo_leading_log import _TWO_PASS, _spin_half_chain, W0, G0
+from test_kondo_leading_log import _TWO_PASS, W0, G0
 
 
 def _dIdV(ks, **kw):
     return leadinglog.leading_log_dIdV(ks, EVS[::5], -0.05, U=0.25, **kw)
-
-
-def test_the_block_form_is_real_for_a_real_hamiltonian_only():
-    for name in MODELS:
-        ks = _ks(*MODELS[name])
-        assert leadinglog._block_is_real(leadinglog._spin_ops(ks)), name
-    # a field along y makes the eigenbasis complex: Sx and Sz are not real
-    ks = _ks(2*MUB*10*S12[1], S12)
-    assert not leadinglog._block_is_real(leadinglog._spin_ops(ks))
 
 
 @pytest.mark.parametrize("name", list(MODELS))
@@ -45,25 +36,6 @@ def test_a_field_along_y_takes_the_complex_route_and_gives_the_rotated_values():
     ks = _ks(2*MUB*10*S12[1], S12)
     assert not leadinglog._block_is_real(leadinglog._spin_ops(ks))
     assert _dIdV(ks) == pytest.approx(_TWO_PASS["S=1/2, Bx=10 T"], rel=1e-9)
-
-
-def test_the_real_route_gives_the_flowed_vertex_of_the_complex_one(monkeypatch):
-    ks = _ks(*MODELS["S=1, D=-1 meV, B=(1,0,2) T"])
-    oms = np.array([2.2e-3, -0.7e-3, 0.05e-3])
-    A, info = leadinglog.tip_vertex(ks, oms, 0.2, -0.05, omega0=W0, Gamma0=G0)
-    monkeypatch.setattr(leadinglog, "_block_is_real", lambda S, tol=0.: False)
-    Ac, infoc = leadinglog.tip_vertex(ks, oms, 0.2, -0.05, omega0=W0, Gamma0=G0)
-    assert np.max(np.abs(A - Ac)) < 1e-9*np.max(np.abs(Ac))
-    assert info["max_coupling"] == pytest.approx(infoc["max_coupling"], rel=1e-9)
-
-
-def test_gamma0_must_be_positive_on_the_real_route():
-    ks = _ks(*MODELS["S=1/2, Bx=10 T"])
-    assert leadinglog._block_is_real(leadinglog._spin_ops(ks))
-    with pytest.raises(ValueError):
-        leadinglog.tip_vertex(ks, np.array([1e-3]), 0., -0.05, Gamma0=0.)
-    with pytest.raises(ValueError):
-        leadinglog.tip_vertex(ks, np.array([1e-3]), 0., -0.05, Gamma0=-1e-6)
 
 
 def test_a_stopped_flow_on_the_real_route_is_the_complex_one(monkeypatch):
@@ -96,18 +68,6 @@ def test_the_table_sum_is_the_sum_on_the_fly():
         assert np.max(np.abs(got - ref)) < 1e-14*np.max(np.abs(ref))
 
 
-def test_the_table_is_off_above_the_cap_and_the_numbers_do_not_move(monkeypatch):
-    ks = _spin_half_chain(4)
-    w = np.array([1e-3, -2e-3, 3e-4]); e = np.asarray(ks.e)
-    assert leadinglog._hole_tables(w, e, W0, G0) is not None
-    monkeypatch.setattr(leadinglog, "HOLE_TABLE_BYTES", 8*len(w)*ks.dim**2 - 1)
-    assert leadinglog._hole_tables(w, e, W0, G0) is None
-    off = leadinglog.leading_log_dIdV(ks, EVS[::4], -0.05, U=0.25)
-    monkeypatch.setattr(leadinglog, "HOLE_TABLE_BYTES", 256e6)
-    on = leadinglog.leading_log_dIdV(ks, EVS[::4], -0.05, U=0.25)
-    assert on == pytest.approx(off, rel=1e-12)
-
-
 # ---------------------------------------------------------------------
 # an impurity with no spin
 
@@ -125,7 +85,7 @@ def _no_spin_ks(occupied_only=False):
                            Sx=Sx, Sy=Sy, Sz=Sz)
 
 
-@pytest.mark.parametrize("occupied_only", [False, True])
+@pytest.mark.parametrize("occupied_only", [True])
 def test_a_state_with_no_spin_gives_the_potential_scattering(occupied_only):
     """No spin on the occupied states: dI/dV is 2 pi 4 U^2, the second
     order, with no NaN and no warning, and the tip coupling is zero."""

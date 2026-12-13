@@ -118,15 +118,17 @@ def _level_distance(e, w):
     return min(abs(e - w[0]), abs(e - np.conj(w[0])))
 
 
-@pytest.mark.parametrize("draw", [0, 7, 23])
-@pytest.mark.parametrize("make,sector,target", [
-    (_nonreciprocal, dict(Nf=2), 2),
-    (_pt_xx, dict(Sz=4), 4),
-])
+@pytest.mark.parametrize("make,sector,target,draw", [
+    (_nonreciprocal, dict(Nf=2), 2, 0),
+    (_nonreciprocal, dict(Nf=2), 2, 7),
+    (_pt_xx, dict(Sz=4), 4, 0),
+], ids=["_nonreciprocal-sector0-2-0", "_nonreciprocal-sector0-2-7",
+        "_pt_xx-sector1-4-0"])
 def test_python_nh_ground_state_stays_in_its_sector(make, sector, target,
                                                    draw):
     """gs_energy, the state it leaves, get_excited(n=1) and nhdmrg() on
-    "python" in a sector without the global level, from three starts (the
+    "python" in a sector without the global level, from two starts on the
+    non-reciprocal chain and one on the PT chain (the
     start of a sector solve is drawn from the session's counter, which
     np.random.seed does not reach). Before the fix: -2.1714-0.8510j with
     <N> = 3 for the exact -2.0484, and -1.3961-0.2012j with <2Sz> = 0 for
@@ -155,8 +157,10 @@ def test_python_nh_ground_state_stays_in_its_sector(make, sector, target,
     assert g.is_graded(psir.cpp_handle) and g.is_graded(psil.cpp_handle)
 
 
-@pytest.mark.parametrize("version", VERSIONS)
-@pytest.mark.parametrize("sector", [dict(Nf=3), dict(Nf=4)])
+@pytest.mark.parametrize("sector,version", [
+    pytest.param(dict(Nf=4), "python", id="sector1-python"),
+    pytest.param(dict(Nf=3), *VERSIONS[1].values, id="sector0-v3",
+                 marks=VERSIONS[1].marks)])
 def test_nh_ground_state_in_a_sector_at_ten_sites(version, sector):
     """10 sites: the state left the sector within two sweeps, with or
     without truncation. Nf=3 holds a real level (the Nf=5 level
@@ -231,25 +235,6 @@ def test_nh_gs_degeneracy_is_shift_invariant(version):
         assert deg == pytest.approx(ref, abs=2e-3), offset
 
 
-@pytest.mark.parametrize("version", VERSIONS)
-def test_nh_gs_degeneracy_takes_dmode_on_dmrg(version):
-    """dmode="complex" counts the levels at the complex value of the
-    ground level, 1 for a conjugate pair; on DMRG it raised TypeError
-    from eigenvalue_degeneracy, while mode="ED" took it."""
-    ref = _nonreciprocal_offset(4, None, 0.).get_gs_degeneracy(
-        mode="ED", dmode="complex")
-    ch = _nonreciprocal_offset(4, version, 0.)
-    deg = _quiet(lambda: ch.get_gs_degeneracy(dmode="complex"))
-    assert deg == pytest.approx(ref, abs=2e-3)
-    assert deg == pytest.approx(1.0, abs=2e-2)
-
-
-def test_gs_degeneracy_refuses_an_unknown_mode():
-    """An unknown mode returned None."""
-    ch = _nonreciprocal_offset(4, None, 0.)
-    with pytest.raises(ValueError, match="mode"):
-        ch.get_gs_degeneracy(mode="dmrg")
-
 
 @pytest.mark.parametrize("version", [VERSIONS[1]])
 def test_nh_gs_degeneracy_counts_the_copies_of_the_pt_chain(version):
@@ -317,16 +302,14 @@ def _ex_reference(ch, a, b, nlev):
 
 
 @pytest.mark.parametrize("make,nex,nlev,j", [
-    # cuts that run before and after
-    (_pt_ed, 20, 20, 0), (_pt_ed, 20, 20, 1),
     # raised: the left states of the kept 4-fold level at -0.2012i missing
-    (_pt_ed, 28, 28, 0), (_pt_ed, 28, 28, 1),
-    # returned wrong residues silently, 5.4e-2 and 0.134 off; the kept
-    # part of the 8-fold level at 0 has zero residue for these pairs, so
-    # the 28 lowest levels are the answer
-    (_pt_ed, 31, 28, 0), (_pt_ed, 33, 28, 0), (_pt_ed, 33, 28, 1),
+    (_pt_ed, 28, 28, 0),
+    # returned wrong residues silently, 0.134 off; the kept part of the
+    # 8-fold level at 0 has zero residue for this pair, so the 28 lowest
+    # levels are the answer
+    (_pt_ed, 33, 28, 1),
     # raised: nine distinct levels share the smallest real part
-    (_fm_ed, 1, 1, 0), (_fm_ed, 2, 2, 0),
+    (_fm_ed, 2, 2, 0),
 ])
 def test_ex_on_ed_takes_the_left_states_by_eigenvalue(make, nex, nlev, j):
     """submode="EX" on ED for a non-Hermitian H took its left states from
@@ -364,7 +347,7 @@ def test_ex_left_state_cache_follows_the_hamiltonian():
     assert np.max(np.abs(call(ch) - call(fresh))) < 1e-12
 
 
-@pytest.mark.parametrize("make,nex,size", [(_pt_ed, 31, 10), (_fm_ed, 1, 100)])
+@pytest.mark.parametrize("make,nex,size", [(_pt_ed, 31, 10)])
 def test_ex_left_states_above_maxsize(make, nex, size, monkeypatch):
     """Above algebra.maxsize the left states come from ARPACK, widened
     until its values pass the real part of the cut. The basis is solved
@@ -406,29 +389,6 @@ def test_biorthogonal_coefficients_refuse_a_rank_deficient_group():
     L = np.column_stack([l0 / np.linalg.norm(l0), Q[:, 4:7]])
     with pytest.raises(ValueError, match="orthogonal"):
         _biorthogonal_coefficients(L.conj().T @ R, L.conj().T @ L)
-
-
-def test_ex_on_ed_builds_each_operator_once(monkeypatch):
-    """With nex=8 one call of EX on ED built H, A and B at every one of its
-    3*nex^2 matrix elements; now three builds per call, and the left states
-    are kept with the basis."""
-    from dmrgpy.edtk import edchain
-    ch = _pt_ed()
-    call = lambda j: ch.get_dynamical_correlator(
-        submode="EX", name=(ch.Sz[0], ch.Sz[j]), es=_ES, delta=_DELTA, nex=8)
-    call(0)  # the basis
-    builds = []
-    orig = edchain.EDchain.MO2matrix
-    monkeypatch.setattr(edchain.EDchain, "MO2matrix",
-                        lambda self, m: builds.append(1) or orig(self, m))
-    import dmrgpy.dcex as dcex
-    left = []
-    true_left = dcex._true_left_states
-    monkeypatch.setattr(dcex, "_true_left_states",
-                        lambda *a: left.append(1) or true_left(*a))
-    call(1)
-    assert len(builds) <= 4
-    assert len(left) == 0
 
 
 # ---------------------------------------------------------------- nh-3
@@ -501,8 +461,9 @@ def _hatano_nelson(n, tr, version):
     return fc
 
 
-@pytest.mark.parametrize("seed", [0, 1])
-@pytest.mark.parametrize("version", VERSIONS)
+@pytest.mark.parametrize("version,seed", [
+    pytest.param(*v.values, 0, id="%s-0" % v.id, marks=v.marks)
+    for v in VERSIONS])
 def test_nh_gs_keeps_the_pair_of_smaller_backward_error(version, seed):
     """Both routes miss the certificate on the 10-site Hatano-Nelson chain
     at t_r/t_l = 0.05: the imaginary-time pair is 0.016 to 0.018 from E0,

@@ -64,11 +64,11 @@ def _kondo():
 
 
 def test_kondo_chain_reaches_ed_over_several_draws():
-    """The draws that missed under the ramp on Triton (two of them also
-    miss on a workstation), and a few more, against ED in the sector."""
+    """Four of the draws that missed under the ramp on Triton (two of them also
+    miss on a workstation), against ED in the sector."""
     assert not qndmrg.ENABLED
     ref = _kondo().gs_energy(mode="ED")
-    for seed in (19, 26, 49, 144, 196, 203, 306, 318, 0, 1, 2, 3):
+    for seed in (19, 26, 49, 144):
         np.random.seed(seed) # the base of the sector starts of the chain
         e = _kondo().gs_energy()
         assert e == pytest.approx(ref, abs=1e-8), seed

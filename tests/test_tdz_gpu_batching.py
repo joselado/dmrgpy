@@ -152,28 +152,3 @@ def test_batched_bras_reproduce_inner(krylov_default_restored):
     def bond_widths(chain):
         return tuple(chain.A(i).inds[-1].dim for i in range(1, chain.length()))
     assert len({bond_widths(b.cpp_handle) for b in bras}) > 1
-
-
-def test_tdz_spectrum_is_unchanged_by_either_optimization(krylov_default_restored):
-    """End to end: the same TDZ spectrum with each switch either way.
-
-    This is the claim that actually matters to a user -- the optimizations
-    are a scheduling change, so submode="TDZ" must return the same
-    correlator however the overlaps are batched and whenever the Krylov
-    coefficients are read back."""
-    es = np.linspace(-0.5, 3.0, 40)
-
-    def spectrum(defer, batched):
-        tdvp.set_krylov_defer_sync(defer)
-        tdzmod.set_batched_bras(batched)
-        sc = _heisenberg()
-        n = sc.ns
-        return sc.get_dynamical_correlator(
-                mode="DMRG", submode="TDZ",
-                name=(sc.Sz[n // 2], sc.Sz[n // 2]),
-                dt=0.1, nt=25, es=es)[1]
-
-    ref = spectrum(False, False)
-    for defer, batched in ((True, False), (False, True), (True, True)):
-        got = spectrum(defer, batched)
-        assert np.max(np.abs(got - ref)) < 1e-9, (defer, batched)

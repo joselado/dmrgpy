@@ -89,8 +89,8 @@ def _vectors(ts, rand, n, cplx=False):
     return np.array(V)
 
 
-@pytest.mark.parametrize("kind", ["real", "complex", "real space, complex vectors"])
-@pytest.mark.parametrize("n", [1, 3])
+@pytest.mark.parametrize("n,kind", [(1, "real"), (3, "complex"),
+                                    (1, "real space, complex vectors")])
 def test_the_matmul_apply_is_the_unfused_and_the_old_one(kind, n):
     """Random tensors: the new fused apply against the unfused route and
     the tensordot form of before, to 1e-12, for an operator, for H and
@@ -112,24 +112,7 @@ def test_the_matmul_apply_is_the_unfused_and_the_old_one(kind, n):
         assert np.array_equal(ts.flat_many(T), V)
 
 
-def test_a_block_krylov_space_has_the_ritz_values_of_the_old_apply(
-        monkeypatch):
-    """Three starts, ten blocks, before the Ritz pairs converge: the same
-    number of vectors and the same Ritz values to 1e-12 with the new apply
-    and with the tensordot form of before patched in."""
-    rand, Ms, Ws = _tensors(61, real=True)
-    ts = task.TangentSpace(Ms, Ws)
-    starts = [ts.gauge(ts.unflat(rand(ts.flat_size()))) for _ in range(3)]
-    _, n_new, Hq_new = task.block_krylov(ts, starts, 10)
-    monkeypatch.setattr(task.TangentSpace, "_apply_many_fused",
-                        lambda self, op, T: _old_fused(self, op, T))
-    _, n_old, Hq_old = task.block_krylov(ts, starts, 10)
-    assert n_new == n_old
-    w_new, w_old = np.linalg.eigvalsh(Hq_new), np.linalg.eigvalsh(Hq_old)
-    assert np.max(np.abs(w_new - w_old)) < 1e-12 * np.max(np.abs(w_old))
-
-
-@pytest.mark.parametrize("real", [True, False])
+@pytest.mark.parametrize("real", [False])
 def test_the_matmul_apply_on_jax_is_the_unfused_one(real):
     """Under JAX (immutable arrays, no in-place sums) the fused apply is
     the unfused one on the same tangent space, to 1e-12. The comparison

@@ -53,8 +53,10 @@ def ed_reference(pair_index):
     return np.asarray(y)
 
 
-@pytest.mark.parametrize("version", ["python", julia_live_param()])
-@pytest.mark.parametrize("pair_index", [0, 1])
+@pytest.mark.parametrize("pair_index,version", [
+    (1, "python"),
+    pytest.param(0, "julia_live", marks=julia_live_param().marks),
+    pytest.param(1, "julia_live", marks=julia_live_param().marks)])
 def test_nhkpm_matches_ed(version, pair_index):
     ref = ed_reference(pair_index)
     assert np.max(np.abs(ref)) > 1e-3

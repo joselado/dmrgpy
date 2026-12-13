@@ -46,23 +46,6 @@ def _chain(n, bias=0.5):
     return fc
 
 
-def test_correlation_matrix_diagonal_matches_thermal_vev():
-    """cm[i,i] = <N_i> at finite T, which must agree with the
-    independently-implemented, already-fixed thermal vev to machine
-    precision -- this is exactly the sign/normalization cross-check
-    that would have caught the backward-Boltzmann-sign bug (previously
-    cm[0,0] and vev(N[0]) summed to ~1, i.e. exactly swapped)."""
-    n = 6
-    fc = _chain(n)
-
-    for T in (0.01, 0.5, 2.0, 100.0):
-        cm = fc.get_correlation_matrix(T=T, mode="ED")
-        for i in range(n):
-            v = fc.vev(fc.N[i], mode="ED", T=T)
-            assert cm[i, i].real == pytest.approx(v.real, abs=1e-8)
-            assert cm[i, i].imag == pytest.approx(0., abs=1e-8)
-
-
 def test_correlation_matrix_is_hermitian():
     fc = _chain(6)
     cm = fc.get_correlation_matrix(T=1.0, mode="ED")

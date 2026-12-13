@@ -73,26 +73,6 @@ def multiplet_split(r):
     return (low[2] - low[0])/r.omega_n[-1]
 
 
-def test_the_head_is_a_triplet_in_the_dense_reference():
-    """The model: the lowest level of the head chain at Nf = 6 is in
-    2Sz = 0 and 2, not in 4, so it is a triplet, and Nf = 6 is below
-    Nf = 5 and 7. Measured, from dense matrices with no random start:
-    E(6, 2) - E(6, 0) = 0 to the last digit printed, E(6, 4) - E(6, 2) =
-    0.372481, and E(5, 1) - E(6, 0) = E(7, 1) - E(6, 0) = 0.173271, equal
-    by the particle-hole symmetry. The two gaps are pinned to 1e-5, ten
-    times their last digit, and the degeneracy to 1e-10, far above the
-    rounding of two eigvalsh of matrices of order one."""
-    eps, t = wilson(NH)
-    ref = head_sector_energies(TRIPLET, V, eps, t, 0.0,
-                               [(NF, 0), (NF, 2), (NF, 4), (NF - 1, 1),
-                                (NF + 1, 1)])
-    assert abs(ref[(NF, 2)] - ref[(NF, 0)]) < 1e-10
-    assert ref[(NF, 4)] - ref[(NF, 2)] == pytest.approx(0.372481, abs=1e-5)
-    for nf in (NF - 1, NF + 1):
-        assert ref[(nf, 1)] - ref[(NF, 0)] == pytest.approx(0.173271,
-                                                            abs=1e-5)
-
-
 @pytest.mark.parametrize("version", VERSIONS)
 def test_exact_head_is_a_triplet_and_its_union_is_closed(version):
     """At maxm 64 the head state is exact. <S^2> = 2 (the norm of S^+|GS>
@@ -132,7 +112,7 @@ def test_exact_head_is_a_triplet_and_its_union_is_closed(version):
     assert abs(multiplet_split(off)) > 1.0
 
 
-@pytest.mark.parametrize("version", VERSIONS)
+@pytest.mark.parametrize("version", ["python"])
 def test_truncated_triplet_head_split_and_curve(version):
     """A head below its exact bond dimension (maxm 12, hand-over at k0 =
     1). The plain basis of |1, 0> splits the triplet in the last shell
@@ -213,31 +193,7 @@ def test_truncated_triplet_head_split_and_curve(version):
     assert whole_on < whole_off - 1e-3 and whole_off > 0.99
 
 
-@pytest.mark.parametrize("version", VERSIONS)
-def test_su2_false_never_builds_members(version, monkeypatch):
-    """su2=False is the old route bit for bit: the multiplet is never
-    measured and no member is built, for every basis."""
-    np.random.seed(0)
-    fc = triplet_chain(version, MAXM_TRUNCATED, nsweeps=10)
-    c, _ = solved(fc, NF, 0)
-    c5, _ = solved(fc, NF - 1)
-
-    def refuse(*args, **kwargs):
-        raise AssertionError("su2=False built a member")
-
-    monkeypatch.setattr(nrgclustermps, "multiplet_members", refuse)
-    for kw in (dict(basis="plain"), dict(basis="joined"),
-               dict(basis="enriched"), dict(basis="joined", states=[c5])):
-        kw.setdefault("states", None)
-        r = nrgclustermps.tail_poles(c, 1, TIPS, keep=None, su2=False, **kw)
-        assert r.su2 is None
-    # "auto" with the plain basis is the plain basis, unmeasured
-    r = nrgclustermps.tail_poles(c, 1, TIPS, keep=None, basis="plain",
-                                 states=None)
-    assert r.su2 is None
-
-
-@pytest.mark.parametrize("version", VERSIONS)
+@pytest.mark.parametrize("version", ["python"])
 def test_a_doublet_head_is_unchanged_by_auto(version):
     """A doublet head (the dimer of test_nrgclustermps.py on 3 Wilson
     sites at Nf = 5, maxm 8, below its exact bond dimension 16) has S =
@@ -310,90 +266,3 @@ def test_a_doublet_head_is_unchanged_by_auto(version):
                 assert np.array_equal(x, y)
         assert np.array_equal(a.spectrum, b.spectrum)
         assert a.labels == b.labels
-
-
-@pytest.mark.parametrize("version", VERSIONS)
-def test_scan_states_get_their_members_at_finite_temperature(version):
-    """At T > 0 the scan states join the basis (states="auto"), and each
-    one of S >= 1 gets its own members: the count of members is that of
-    the head plus S - M0 of every state, from the multiplet each one
-    measures.
-
-    Measured on both backends (Triton, 2026-12-11): the scan finds
-    Nf = 6, as the dense levels say (Nf = 5 and 7 are 0.1733 above), with
-    every sector within 2.3e-13 of its dense energy (bound 1e-10, 400
-    times that). The two scan states are doublets, <S^2> = 3/4 to ten
-    digits, so they bring no member and the triplet head brings one: one
-    member in all, and 112 states in the default basis."""
-    fc = triplet_chain(version, 64)
-    c, _, en = nrgclustermps.charge_scan(fc)
-    assert c.head_sector == dict(Nf=NF, Sz=0)
-    eps, t = wilson(NH)
-    ref = head_sector_energies(TRIPLET, V, eps, t, 0.0, sorted(en))
-    for key, e in en.items():
-        assert e == pytest.approx(ref[key], abs=1e-10)
-    r = nrgclustermps.tail_poles(c, 1, TIPS, keep=None, T=0.03,
-                                 states=nrgclustermps.scan_states(c))
-    assert r.states == [dict(Nf=NF - 1, Sz=1), dict(Nf=NF + 1, Sz=1)]
-    assert r.su2["S"] == 1.0
-    assert len(r.su2["states"]) == 2
-    n = 1
-    for inf in r.su2["states"]:
-        assert inf["M"] == 0.5 and inf["S"] == 0.5
-        assert inf["S2"] == pytest.approx(0.75, abs=1e-8)
-        n += int(round(inf["S"] - inf["M"]))
-        assert inf["members"] == int(round(inf["S"] - inf["M"]))
-    assert r.su2["members"] == n == 1
-    assert r.chi == 112
-
-
-@pytest.mark.parametrize("version", VERSIONS)
-def test_basis_change_builds_the_members_of_the_half_head(version,
-                                                          monkeypatch):
-    """head_tail_poles passes su2 to its certificates: basis_change hands
-    over from the head solved again at maxm//2, and that head gets its own
-    members, as the head of the result and the hand-over at k0 + 1.
-
-    Measured on Triton, 2026-12-11: the half head at maxm 6 passes the
-    real gauge (residual at most 1e-10) and graded_basis on both
-    backends, it is a triplet with one member (mixing 3e-6 to 8.3e-4,
-    the largest on v3 and just under SU2_TOL), and basis_change is 0.035
-    to 0.055 of the peak on "python" (seeds 0 to 2, 0.042 at the seed 0
-    of this test) and 0.028 to 0.036 on three v3 solves. The bounds are
-    1e-3, 28 times below the smallest, and 0.2, 3.7 times the largest."""
-    np.random.seed(0)
-    fc = triplet_chain(version, MAXM_TRUNCATED, nsweeps=10)
-    c, _ = solved(fc, NF, 0)
-    seen = []
-    real = nrgclustermps.multiplet_members
-
-    def spy(chain, *args, **kwargs):
-        seen.append(chain)
-        return real(chain, *args, **kwargs)
-
-    monkeypatch.setattr(nrgclustermps, "multiplet_members", spy)
-    with warnings.catch_warnings():
-        warnings.simplefilter("ignore", RuntimeWarning) # uncalibrated bounds
-        r, info = nrgclustermps.head_tail_poles(c, 1, TIPS, keep=None,
-                                                Lambda=2.0, nkry=30,
-                                                info=True)
-    assert r.su2["members"] == 1
-    # the half head at maxm 6 must pass graded_basis and the real gauge
-    # for this, which the two spy asserts below do not need
-    assert 1e-3 < info["basis_change"]["max"] < 0.2
-    assert any(ch is c for ch in seen)
-    assert any(ch is not c for ch in seen) # the head at maxm//2
-
-
-def test_refusals():
-    """su2 is checked before any chain is built: a value other than
-    "auto", True or False, and su2=True with the plain basis, which is
-    left open under the flip R by design."""
-    h = hcluster(TRIPLET)
-    with pytest.raises(ValueError, match="su2 must be"):
-        nrgclustermps.cluster_poles(h, V, 0.1, TIPS, su2="yes")
-    with pytest.raises(ValueError, match="su2 must be"):
-        nrgclustermps.cluster_poles(h, V, 0.1, TIPS, su2=1)
-    with pytest.raises(ValueError, match="plain basis"):
-        nrgclustermps.cluster_poles(h, V, 0.1, TIPS, basis="plain", su2=True)
-    assert nrgclustermps._POLES_DEFAULTS["su2"] == "auto"

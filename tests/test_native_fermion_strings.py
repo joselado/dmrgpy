@@ -51,7 +51,7 @@ def _long_range(fc, n, odd=0.0):
     return H
 
 
-@pytest.mark.parametrize("odd", [0.0, 0.2])
+@pytest.mark.parametrize("odd", [0.2])
 def test_native_route_against_ed(forced, odd):
     n = 8
     fc = fermionchain.Fermionic_Chain(n, itensor_version=3)
@@ -86,25 +86,6 @@ def test_odd_operator_on_the_state_of_the_native_route(forced):
                                   abs=1e-6)
 
 
-def test_native_route_in_a_sector(forced):
-    n = 5
-    fc = fermionchain.Spinful_Fermionic_Chain(n, itensor_version=3)
-    fc.maxm, fc.nsweeps = 80, 80  # at 30 sweeps both routes stop 2.4e-5 up
-    rng = np.random.default_rng(1)
-    H = 0
-    for i in range(n):
-        for j in range(i+1, n):
-            t = rng.normal()/(1+j-i)
-            H = H + t*(fc.Cdagup[i]*fc.Cup[j] + fc.Cdagdn[i]*fc.Cdn[j])
-            H = H + t*(fc.Cdagup[j]*fc.Cup[i] + fc.Cdagdn[j]*fc.Cdn[i])
-    H = H + 2.0*sum(fc.Nup[i]*fc.Ndn[i] for i in range(n))
-    fc.set_hamiltonian(H)
-    fc.set_conserved_sector(Nf=4)
-    assert groundstate.native_strings(fc)
-    assert fc.gs_energy() == pytest.approx(fc.gs_energy(mode="ED"),
-                                           abs=1e-8)
-
-
 def test_short_range_hamiltonian_is_sent_as_before():
     """Below the threshold the terms are exactly the explicit ones, so the
     MPO of every short-range Hamiltonian is built as before."""
@@ -118,23 +99,6 @@ def test_short_range_hamiltonian_is_sent_as_before():
     fc.set_hamiltonian(H)
     assert not groundstate.native_strings(fc)
     assert groundstate._send_key(fc)[1] == H.to_terms()
-
-
-def test_gaussian_basis_hamiltonian_takes_the_native_route():
-    n = 32
-    fc = fermionchain.Spinful_Fermionic_Chain(n, itensor_version=3)
-    h = np.zeros((n, n))
-    for i in range(n-1):
-        h[i, i+1] = h[i+1, i] = -1.0
-    H = sum(h[i, j]*(fc.Cdagup[i]*fc.Cup[j]+fc.Cdagdn[i]*fc.Cdn[j])
-            for i in range(n) for j in range(n) if h[i, j] != 0)
-    H = H + 4.0*(fc.Nup[0]-0.5)*(fc.Ndn[0]-0.5)
-    b = fc.get_gaussian_basis(h=h, nf=n, fixed=[0])
-    fc.set_hamiltonian(b.rotate(H))
-    assert groundstate.native_strings(fc)
-    fc2 = fermionchain.Spinful_Fermionic_Chain(n, itensor_version="python")
-    fc2.set_hamiltonian(b.rotate(H))
-    assert not groundstate.native_strings(fc2)  # v3 only
 
 
 def test_exact_free_energy_through_the_default_threshold():

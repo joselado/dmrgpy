@@ -15,12 +15,8 @@ import warnings
 import numpy as np
 import pytest
 
-from dmrgpy import capabilities, cppext, infinitechain
+from dmrgpy import capabilities, infinitechain
 
-_NEEDS_V3 = pytest.mark.skipif(
-    not cppext.available(3),
-    reason="requires the compiled mpscpp3 (ITensor v3) extension")
-BACKENDS = ["python", pytest.param(3, marks=_NEEDS_V3)]
 
 # Field-polarized XX chain with a Dzyaloshinskii-Moriya term,
 #   H = -2 sum (Sx Sx + Sy Sy) + 4 dm sum (Sx_n Sy_n+1 - Sy_n Sx_n+1)
@@ -50,7 +46,7 @@ def _dm_chain(backend):
     return ic
 
 
-@pytest.mark.parametrize("backend", BACKENDS)
+@pytest.mark.parametrize("backend", ["python"])
 def test_excitation_gap_finds_a_minimum_between_grid_points(backend):
     ic = _dm_chain(backend)
     ks = np.linspace(-np.pi, np.pi, 41)
@@ -69,25 +65,6 @@ def test_excitation_gap_finds_a_minimum_between_grid_points(backend):
     assert single == pytest.approx(2 * G - 2, abs=1e-8)
 
 
-def test_excitation_gap_does_not_refine_a_flat_band():
-    """E(k) = B at every k for a field alone: every grid point is a local
-    minimum of the noise, and none is worth a refinement."""
-    ic = infinitechain.Infinite_Spin_Chain(["1/2"], itensor_version="python")
-    ic.gs_method = "vumps"
-    ic.maxm = 1
-    ic.set_hamiltonian(2.0 * ic.SzC[0])
-    calls = []
-    energies = ic.excitation_energies
-
-    def counted(k, n=1):
-        calls.append(k)
-        return energies(k, n=n)
-
-    ic.excitation_energies = counted
-    assert ic.excitation_gap() == pytest.approx(2.0, abs=1e-8)
-    assert len(calls) == 41
-
-
 def _tfim(g, backend, gs_method):
     ic = infinitechain.Infinite_Spin_Chain(["1/2"], itensor_version=backend)
     ic.gs_method = gs_method
@@ -100,8 +77,7 @@ def _tfim(g, backend, gs_method):
 
 
 @pytest.mark.parametrize("backend,gs_method", [
-    ("python", "vumps"), ("python", "idmrg"),
-    pytest.param(3, "vumps", marks=_NEEDS_V3)])
+    ("python", "vumps"), ("python", "idmrg")])
 def test_summps_of_two_normalized_states_is_the_refusal(backend, gs_method):
     assert capabilities.status("infinite.cat_state", backend) == capabilities.NO
     a, b = _tfim(1.5, backend, gs_method), _tfim(2.0, backend, gs_method)

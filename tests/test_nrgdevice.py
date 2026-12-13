@@ -5,8 +5,6 @@ PyTorch give the poles of the host route. device="torch:cpu" runs the
 same code on the CPU, so these run without a card; the last test runs
 on a CUDA card when there is one."""
 
-import warnings
-
 import numpy as np
 import pytest
 
@@ -37,16 +35,15 @@ def agree(r, rr, tol):
     assert r.total == pytest.approx(rr.total, abs=tol)
 
 
-@pytest.mark.parametrize("T", [0.0, 0.002])
-@pytest.mark.parametrize("store", ["lean", "full"])
+@pytest.mark.parametrize("T", [0.002])
+@pytest.mark.parametrize("store", ["lean"])
 def test_the_device_route_on_the_cpu_gives_the_host_poles(T, store,
                                                           monkeypatch):
     """With DEVICE_MIN = 1 and FLOP_MIN = 0 every block and every product
     of the forward pass goes through the device code, here PyTorch on the
     CPU: the poles are those of the host to the rounding of the two
     eigensolvers, on a Hubbard cluster of four orbitals cut at keep 60
-    over 16 shells, at T = 0 and T > 0, with the lean and the full
-    store."""
+    over 16 shells, at T > 0 with the lean store."""
     monkeypatch.setattr(nrgdevice, "DEVICE_MIN", 1)
     monkeypatch.setattr(nrgdevice, "FLOP_MIN", 0)
     st = random_cluster("hub", 0)
@@ -66,18 +63,17 @@ def bins_agree(a, b, tol):
         assert abs(da.get(key, 0.0) - db.get(key, 0.0)) < tol*top, key
 
 
-@pytest.mark.parametrize("T,stop", [(0.0, {}), (0.002, {}),
-                                    (0.002, {"stop_tol": 0.05,
+@pytest.mark.parametrize("T,stop", [(0.002, {"stop_tol": 0.05,
                                              "stop_extra": 2})])
-@pytest.mark.parametrize("store", ["lean", "disk"])
+@pytest.mark.parametrize("store", ["lean"])
 def test_the_binned_route_on_the_device_gives_the_host_bins(T, stop, store,
                                                             monkeypatch):
     """Phase 2: with binned poles the trim (its Z products and the bins
     of the discarded pairs), the backward pass and the Lehmann sum run on
     the device too, here PyTorch on the CPU with every block and product
-    sent through it. The bins are those of the host to rounding, at T = 0,
-    at T > 0, and at T > 0 with the stop rule, where the discarded pairs
-    wait for the backward pass; and so are the trace, the sum rule and
+    sent through it. The bins are those of the host to rounding at T > 0
+    with the stop rule, where the discarded pairs wait for the backward
+    pass; and so are the trace, the sum rule and
     the discarded weights."""
     monkeypatch.setattr(nrgdevice, "DEVICE_MIN", 1)
     monkeypatch.setattr(nrgdevice, "FLOP_MIN", 0)
@@ -95,31 +91,6 @@ def test_the_binned_route_on_the_device_gives_the_host_bins(T, stop, store,
     assert np.max(np.abs(r.discarded_weight - rr.discarded_weight)) < 1e-12
 
 
-def test_the_thresholds_split_host_and_device(monkeypatch):
-    """At the default thresholds the small blocks of this cluster stay on
-    the host, and a threshold between them sends part of the shell to the
-    device: the poles are the same either way."""
-    st = random_cluster("hub", 1)
-    rr = poles(st, None, 0.0)
-    monkeypatch.setattr(nrgdevice, "DEVICE_MIN", 20)
-    monkeypatch.setattr(nrgdevice, "FLOP_MIN", 2e4)
-    calls = {"eigh": 0, "stacked": 0}
-    eigh, stacked = nrgdevice.TorchDevice.eigh, nrgdevice.TorchDevice.stacked
-
-    def count_eigh(self, H):
-        calls["eigh"] += H.shape[0] >= nrgdevice.DEVICE_MIN
-        return eigh(self, H)
-
-    def count_stacked(self, left, right):
-        calls["stacked"] += 1
-        return stacked(self, left, right)
-    monkeypatch.setattr(nrgdevice.TorchDevice, "eigh", count_eigh)
-    monkeypatch.setattr(nrgdevice.TorchDevice, "stacked", count_stacked)
-    r = poles(st, "torch:cpu", 0.0)
-    assert calls["eigh"] > 0 and calls["stacked"] > 0
-    agree(r, rr, 1e-10)
-
-
 def test_device_validation():
     """An unknown device raises; "torch" without a CUDA card warns and runs
     on the host, with the host's poles."""
@@ -135,21 +106,7 @@ def test_device_validation():
 
 
 @pytest.mark.skipif(not torch.cuda.is_available(), reason="no CUDA card")
-@pytest.mark.parametrize("T", [0.0, 0.002])
-def test_the_card_gives_the_host_poles(T):
-    """On a CUDA card, at the default thresholds and at keep 400, where the
-    largest blocks of a shell are above DEVICE_MIN: the poles of the host
-    to the rounding of cuSOLVER against LAPACK."""
-    st = random_cluster("hub", 0)
-    rr = poles(st, None, T, keep=400)
-    with warnings.catch_warnings():
-        warnings.simplefilter("error", RuntimeWarning)
-        r = poles(st, "torch", T, keep=400)
-    agree(r, rr, 1e-9)
-
-
-@pytest.mark.skipif(not torch.cuda.is_available(), reason="no CUDA card")
-@pytest.mark.parametrize("T", [0.0, 0.002])
+@pytest.mark.parametrize("T", [0.002])
 def test_the_card_gives_the_host_bins(T):
     """Phase 2 on a CUDA card, binned poles at keep 400, default
     thresholds: the bins of the host to rounding."""

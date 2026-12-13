@@ -15,8 +15,8 @@ the caller set never reached the DMRG session.
 - Finding 12. `set_initial_wf`/`set_initial_wf_guess` never reached the
   session either, and on "python" the explicit `gs_energy(wf0=x)` moved
   the caller's own `x`. Pinned by a spy on `session.set_wavefunction`, the
-  overlap of the result with the target, <H> of the caller's state before
-  and after, and the transverse-field Ising example's seeded branch.
+  overlap of the result with the target and <H> of the caller's state before
+  and after.
 - Finding 13. `get_kondo_spectrum(n_gs>1)` ran a hidden sweep from each
   member, and on v3 at a split below `delta` the upper member relaxed
   into the lower one in most runs. Pinned over several runs, since the
@@ -124,9 +124,17 @@ def members(sc):
 
 # ------------------------------------------------------------ finding 11
 
-SUBMODES = [("KPM", {}, 5e-3), ("CVM", {}, 1e-6), ("ROOTN", {}, 1e-6),
-            ("TD", dict(dt=0.05), 1e-4), ("TDZ", dict(dt=0.05), 5e-3),
-            ("EX", dict(nex=8), 1e-6), ("CVM_explicit", {}, 1e-6)]
+SUBMODES = {"KPM": ({}, 5e-3), "TD": (dict(dt=0.05), 1e-4),
+            "EX": (dict(nex=8), 1e-6), "CVM_explicit": ({}, 1e-6)}
+
+
+def _submode_case(submode, version):
+    """One (version, submode) case, with the id and the skip mark of the
+    version"""
+    p = _backend(version)
+    extra, tol = SUBMODES[submode]
+    return pytest.param(version, submode, extra, tol,
+                        id="%s-%s" % (submode, p.id), marks=p.marks)
 
 
 def operator_pair(sc, submode):
@@ -138,9 +146,10 @@ def operator_pair(sc, submode):
     return [sc.Sx[0] + 1j*sc.Sy[0], sc.Sx[2] - 1j*sc.Sy[2]]
 
 
-@pytest.mark.parametrize("version", BACKENDS)
-@pytest.mark.parametrize("submode,extra,tol", SUBMODES,
-                         ids=[s[0] for s in SUBMODES])
+@pytest.mark.parametrize("version,submode,extra,tol", [
+    _submode_case("KPM", "python"), _submode_case("KPM", 3),
+    _submode_case("TD", 3), _submode_case("EX", "python"),
+    _submode_case("CVM_explicit", 3)])
 def test_every_submode_measures_the_member_set_gs_set(version, submode,
                                                       extra, tol, doublet):
     """KPM is held to mode="ED" KPM on the same member, the rest to the
@@ -168,8 +177,14 @@ def test_every_submode_measures_the_member_set_gs_set(version, submode,
     assert np.max(np.abs(got["up"] - got["dn"])) > 0.4
 
 
-@pytest.mark.parametrize("version", BACKENDS)
-@pytest.mark.parametrize("setter", ["set_gs", "set_initial_wf"])
+def _setter_case(setter, version):
+    p = _backend(version)
+    return pytest.param(version, setter, id="%s-%s" % (setter, p.id),
+                        marks=p.marks)
+
+
+@pytest.mark.parametrize("version,setter", [_setter_case("set_gs", 3),
+                                            _setter_case("set_initial_wf", "python")])
 def test_injected_state_is_not_swept_by_the_first_kpm_call(version, setter):
     """KPM rescales with the session's band edges, whose lower one is filled
     lazily by a session gs_energy(skip_dmrg=True), which sweeps whenever the
@@ -273,7 +288,7 @@ def test_the_callers_state_is_not_mutated(version):
     assert fidelity(x, keep) == pytest.approx(1.0, abs=1e-12)
 
 
-@pytest.mark.parametrize("version", BACKENDS)
+@pytest.mark.parametrize("version", [_backend("python")])
 def test_explicit_wf0_is_read_on_a_current_chain(version):
     """Many_Body_Chain.gs_energy returned the stored energy before reading
     its keywords, so gs_energy(wf0=x) on a solved chain ignored x"""
@@ -283,30 +298,6 @@ def test_explicit_wf0_is_read_on_a_current_chain(version):
     target = dn if np.real(sc.vev(Szt)) > 0 else up
     sc.gs_energy(wf0=target)
     assert fidelity(sc.get_gs(), target) == pytest.approx(1.0, abs=1e-8)
-
-
-@pytest.mark.parametrize("version", BACKENDS)
-def test_transverse_ising_warm_start_seeds_the_branch(version):
-    """examples/topological/transverse_ising_model: the ferromagnetic guess
-    seeds the symmetry-broken branch in the ordered phase. Without the
-    hand-off the chain returned the symmetric state, Mz/n ~ 0.001 on the
-    example's 40 sites where the seeded branch gives 0.4998. Sixteen sites
-    at B=0.1 put the tunnelling split of the two branches near 1e-11, far
-    below what a sweep resolves; at ten sites and B=0.2 it is about 1e-5
-    and a sweep from the seed finds the symmetric state on its own."""
-    np.random.seed(1)
-    n = 16
-    sc = spinchain.Spin_Chain(["S=1/2"]*n, itensor_version=version)
-    sc.maxm, sc.nsweeps = 20, 8
-    Mz = sum(sc.Sz)
-    sc.set_hamiltonian(-1*Mz)
-    wffe = sc.get_gs().copy()
-    h = 0
-    for i in range(n-1): h = h - sc.Sz[i]*sc.Sz[i+1]
-    for i in range(n): h = h + 0.1*sc.Sx[i]
-    sc.set_hamiltonian(h)
-    sc.set_initial_wf_guess(wffe)
-    assert np.real(sc.vev(Mz))/n > 0.45
 
 
 # ------------------------------------------------------ findings 13, 14, 15
@@ -390,27 +381,6 @@ def test_n_gs_averages_under_ex():
     assert np.allclose(vals[0], vals[1], rtol=0., atol=1e-6)
 
 
-def test_ex_at_a_unique_ground_state_is_unchanged(monkeypatch):
-    """At a unique ground state the chain's state is the basis's lowest
-    vector, so the reprojection gives what the shipped prescription gave
-    (the lowest vector itself, measured from its own energy), on the same
-    cached basis. Three delta off the crossing, where EX gives 0.9287 and
-    ED 1."""
-    from dmrgpy import dcex
-    np.random.seed(51)
-    sc = crossing_chain("python", -3e-4)
-    kw = dict(site=0, T=0.0, order=2, mode="DMRG", submode="EX", delta=1e-4,
-              es=KONDO_ES, nex=10)
-    with warnings.catch_warnings():
-        warnings.simplefilter("ignore")
-        _, new = sc.get_kondo_spectrum(EVS, **kw)
-        monkeypatch.setattr(dcex, "_reference_coefficients",
-                            lambda self, ws, C: np.eye(C.shape[1])[0])
-        _, old = sc.get_kondo_spectrum(EVS, **kw) # same cached basis
-    assert np.allclose(new/TP, 0.9287, atol=1e-3)
-    assert np.max(np.abs(new - old)) < 1e-12*np.max(np.abs(old))
-
-
 def test_ex_refuses_a_state_outside_its_basis():
     np.random.seed(4)
     sc = heisenberg("python", n=4)
@@ -423,7 +393,7 @@ def test_ex_refuses_a_state_outside_its_basis():
         sc.get_dynamical_correlator(**kw)
 
 
-@pytest.mark.parametrize("submode", ["SECTOR", "maxent"])
+@pytest.mark.parametrize("submode", ["SECTOR"])
 def test_n_gs_refuses_a_submode_that_does_not_read_the_state(submode):
     sc = crossing_chain("python", 0.0)
     with pytest.raises(NotImplementedError, match="n_gs"):

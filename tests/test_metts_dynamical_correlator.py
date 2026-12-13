@@ -24,14 +24,6 @@ from dmrgpy.edtk.edchain import EDOperator
 
 from _helpers import julia_available, julia_live_param, setup_backend
 
-VERSIONS = [
-    "python",
-    pytest.param(3, marks=pytest.mark.skipif(
-        not cppext.available(3),
-        reason="requires the compiled mpscpp3 (ITensor v3) extension")),
-    julia_live_param(),
-]
-
 
 def _heisenberg_field_chain(n, version, J=1.0, B=0.3):
     sc = spinchain.Spin_Chain(["S=1/2" for _ in range(n)])
@@ -70,8 +62,19 @@ def _ed_time_domain_reference(sc, name, T, ts):
     return out
 
 
-@pytest.mark.parametrize("version", VERSIONS)
-def test_metts_dynamical_correlator_matches_ed_lehmann_sum(version):
+# the "python" case of the default suite is one chain with 10 warmup steps;
+# python-njobs2 is the run on two worker processes, at the 30 warmup steps
+# of the other cases (three processes at most, CLAUDE.md)
+@pytest.mark.parametrize("version,njobs,nwarmup", [
+    pytest.param("python", 1, 10, id="python"),
+    pytest.param(3, 1, 30, id="3", marks=pytest.mark.skipif(
+        not cppext.available(3),
+        reason="requires the compiled mpscpp3 (ITensor v3) extension")),
+    pytest.param("python", 2, 30, id="python-njobs2"),
+    pytest.param("julia_live", 1, 30, id="julia_live",
+                 marks=julia_live_param().marks)])
+def test_metts_dynamical_correlator_matches_ed_lehmann_sum(version, njobs,
+                                                          nwarmup):
     """4-site Heisenberg+field chain: C_AB(t) for A=B=Sz[0] from dynamical
     METTS must agree with the exact ED Lehmann sum (within a generous
     multiple of METTS's own reported standard error) at every sampled
@@ -83,8 +86,8 @@ def test_metts_dynamical_correlator_matches_ed_lehmann_sum(version):
     nt, dt = 10, 0.2
 
     ts, means, stderrs = sc.metts_dynamical_correlator(
-        name, T, nt=nt, dt=dt, nsamples=40, nwarmup=30,
-        dbeta_half_step=0.08, seed=2024, njobs=4 if version == "python" else 1)
+        name, T, nt=nt, dt=dt, nsamples=40, nwarmup=nwarmup,
+        dbeta_half_step=0.08, seed=2024, njobs=njobs)
 
     ref = _ed_time_domain_reference(sc, name, T, ts)
 
@@ -129,7 +132,7 @@ def test_metts_dynamical_correlator_v3_rejects_short_chain():
                                        nsamples=2, nwarmup=1)
 
 
-@pytest.mark.parametrize("version", VERSIONS)
+@pytest.mark.parametrize("version", ["python", julia_live_param()])
 def test_metts_dynamical_correlator_rejects_non_positive_temperature(version):
     sc, h = _heisenberg_field_chain(3, version)
     with pytest.raises(ValueError):
@@ -138,40 +141,6 @@ def test_metts_dynamical_correlator_rejects_non_positive_temperature(version):
     with pytest.raises(ValueError):
         sc.metts_dynamical_correlator((sc.Sz[0], sc.Sz[0]), 0.0, nt=2, dt=0.1,
                                        nsamples=2, nwarmup=1)
-
-
-@pytest.mark.parametrize("version", VERSIONS)
-def test_metts_dynamical_correlator_rejects_empty_basis_ops(version):
-    sc, h = _heisenberg_field_chain(3, version)
-    with pytest.raises(ValueError):
-        sc.metts_dynamical_correlator((sc.Sz[0], sc.Sz[0]), 1.0, nt=2, dt=0.1,
-                                       nsamples=2, nwarmup=1, basis_ops=())
-
-
-@pytest.mark.parametrize("version", VERSIONS)
-def test_metts_dynamical_correlator_rejects_non_positive_nsamples(version):
-    sc, h = _heisenberg_field_chain(3, version)
-    with pytest.raises(ValueError):
-        sc.metts_dynamical_correlator((sc.Sz[0], sc.Sz[0]), 1.0, nt=2, dt=0.1,
-                                       nsamples=0, nwarmup=1)
-
-
-@pytest.mark.parametrize("version", VERSIONS)
-def test_metts_dynamical_correlator_rejects_non_positive_nt(version):
-    sc, h = _heisenberg_field_chain(3, version)
-    with pytest.raises(ValueError):
-        sc.metts_dynamical_correlator((sc.Sz[0], sc.Sz[0]), 1.0, nt=0, dt=0.1,
-                                       nsamples=2, nwarmup=1)
-
-
-def test_metts_dynamical_correlator_njobs_rejects_v3():
-    """Same reason as metts_vev's own njobs>1 guard: mpscpp3's Chain is a
-    single live in-process C++ session with no per-worker copy a
-    multiprocessing pool could hand out."""
-    sc, h = _heisenberg_field_chain(3, 3)
-    with pytest.raises(NotImplementedError):
-        sc.metts_dynamical_correlator((sc.Sz[0], sc.Sz[0]), 1.0, nt=2, dt=0.1,
-                                       nsamples=4, nwarmup=1, njobs=2)
 
 
 def test_metts_dynamical_correlator_njobs_rejects_julia_live():
@@ -209,25 +178,6 @@ def test_metts_dynamical_correlator_tdvp_cutoff_maxdim_reach_julia_live():
     assert len(ts) == len(means) == len(stderrs) == 3
 
 
-def test_metts_dynamical_correlator_tdvp_cutoff_maxdim_reach_python_backend():
-    """tdvp_cutoff/tdvp_maxdim must actually be reachable end-to-end from
-    Many_Body_Chain.metts_dynamical_correlator down to
-    pyitensor.metts.metts_dynamical_correlator (not silently dropped
-    somewhere in the vevtk/mettsdynamicalcorrelator.py <-> pyitensor.chain
-    <-> pyitensor.metts call chain, which used to leave them dead -- no
-    caller could ever set them to anything but their None-default,
-    confirmed by code review). Exercised via a value tight enough to
-    force truncation (tdvp_maxdim=1, well below what a real evolution
-    would need) so the call path is genuinely exercised, not just
-    accepted and ignored; only checks the call succeeds and returns
-    sane-shaped output, not the resulting numerical accuracy."""
-    sc, h = _heisenberg_field_chain(3, "python", B=0.4)
-    ts, means, stderrs = sc.metts_dynamical_correlator(
-        (sc.Sz[0], sc.Sz[0]), 1.0, nt=3, dt=0.1, nsamples=3, nwarmup=1,
-        seed=1, tdvp_cutoff=1e-6, tdvp_maxdim=1)
-    assert len(ts) == len(means) == len(stderrs) == 3
-
-
 def test_metts_dynamical_correlator_v3_rejects_tdvp_cutoff_maxdim():
     """v3's Chain::metts_dynamical_correlator has no separate real-time
     cutoff/maxdim knob at all -- passing either must raise rather than
@@ -239,10 +189,3 @@ def test_metts_dynamical_correlator_v3_rejects_tdvp_cutoff_maxdim():
     with pytest.raises(NotImplementedError):
         sc.metts_dynamical_correlator((sc.Sz[0], sc.Sz[0]), 1.0, nt=2, dt=0.1,
                                        nsamples=2, nwarmup=1, tdvp_maxdim=10)
-
-
-def test_metts_dynamical_correlator_rejects_non_positive_njobs():
-    sc, h = _heisenberg_field_chain(3, "python")
-    with pytest.raises(ValueError):
-        sc.metts_dynamical_correlator((sc.Sz[0], sc.Sz[0]), 1.0, nt=2, dt=0.1,
-                                       nsamples=4, nwarmup=1, njobs=0)

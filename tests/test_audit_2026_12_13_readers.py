@@ -13,7 +13,7 @@ from dmrgpy import correlator, cppext, entropy, fermionchain, spinchain
 TOL = 1e-12
 
 BACKENDS = ["python", pytest.param(3, marks=pytest.mark.skipif(
-    not cppext.available(3), reason="v3 extension not compiled")), "ED"]
+    not cppext.available(3), reason="v3 extension not compiled"))]
 
 
 def _native(version, L=5):
@@ -89,7 +89,7 @@ def _spin_chain(L=10):
     return sc
 
 
-@pytest.mark.parametrize("scale", [1.0, 2.0])
+@pytest.mark.parametrize("scale", [2.0])
 def test_all_bond_entropies_equal_the_per_bond_loop_on_python(scale):
     sc = _spin_chain()
     wf = scale*sc.random_state()  # norm^2 1 and 4
@@ -108,10 +108,3 @@ def test_all_bond_entropies_equal_the_per_bond_loop_on_python(scale):
     finally:
         entropy.ONE_SWEEP = old
     assert abs(entropy.central_charge(wf) - c_ref) < TOL
-
-
-def test_all_bond_entropies_of_a_zero_state_raise():
-    sc = _spin_chain(L=6)
-    wf = 0.0*sc.random_state()
-    with pytest.raises(ValueError):
-        entropy.all_bond_entropies(sc, wf)

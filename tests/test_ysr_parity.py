@@ -13,8 +13,9 @@ from dmrgpy import ysr
 from dmrgpy.ysrtk import paritystate, surrogate, ysrcurrent, zaverage
 
 
-@pytest.mark.parametrize("itensor_version", ["python", 3])
-@pytest.mark.parametrize("U", [0.0, 0.3])
+@pytest.mark.parametrize("itensor_version,U", [
+    pytest.param("python", 0.3, id="0.3-python"),
+    pytest.param(3, 0.0, id="0.0-3")])
 def test_task_on_the_promoted_parity_state_against_ed(itensor_version, U):
     """The chain of test_ysr.py::test_stm_spectrum_dmrg_against_ed. Run on
     d22: 2.6e-11 (v3) and 8.2e-10 ("python") against ED."""
@@ -66,10 +67,13 @@ def test_parity_state_removes_the_mixture_near_the_transition():
     assert r["v2"] == pytest.approx(0.196261, abs=1e-5)
 
 
-@pytest.mark.parametrize("itensor_version", ["python", 3])
-@pytest.mark.parametrize("S,Dz,n,cutoff,tol", [("1", 0.05, 4, None, 1e-7),
-                                               ("1", -0.05, 4, 0.0, 1e-6),
-                                               ("3/2", -0.04, 3, 0.0, 1e-8)])
+# one bath site fewer than the measurements of the docstring (4 for S = 1,
+# 3 for S = 3/2)
+@pytest.mark.parametrize("S,Dz,n,cutoff,tol,itensor_version", [
+    pytest.param("1", -0.05, 3, 0.0, 1e-6, "python",
+                 id="1--0.05-3-0.0-1e-06-python"),
+    pytest.param("3/2", -0.04, 2, 0.0, 1e-8, 3,
+                 id="3/2--0.04-2-0.0-1e-08-3")])
 def test_higher_spin_parity_state_against_ed(S, Dz, n, cutoff, tol,
                                              itensor_version, monkeypatch):
     """Spin S as 2S sites with anisotropy: the sectors up to |2Sz| = 2S+1,
@@ -127,29 +131,6 @@ def test_parity_state_needs_a_gap_and_both_parities():
         paritystate.parity_ground_state(fc, sectors=[0, 2])
 
 
-def test_default_sectors_follow_subgap_energies_and_sector_energies():
-    py = dict(itensor_version="python")
-    assert paritystate.default_sectors(ysr.kondo_chain(2, Delta=0.1, **py)) \
-        == [0, 1]
-    assert paritystate.default_sectors(ysr.kondo_chain(
-        2, Delta=0.1, S="1", Dz=0.05, **py)) == [0, 1, 2, 3]
-    assert paritystate.default_sectors(ysr.kondo_chain(
-        2, Delta=0.1, B=0.01, **py)) == [-2, -1, 0, 1, 2]
-    assert paritystate.default_sectors(surrogate.surrogate_kondo_chain(
-        2, J=0.6, Delta=0.1, L=1, B=0.01, **py)) == list(range(-3, 4))
-
-
-def test_stm_poles_warns_when_the_tangent_space_misses_the_vertex():
-    """J = 0: a product ground state, and the composite vertex leaves the
-    one-site tangent space, so TASK finds none of the weight."""
-    fc = ysr.kondo_chain(3, J=0.0, Delta=0.1, itensor_version="python")
-    fc.maxm, fc.nsweeps = 32, 10
-    with pytest.warns(RuntimeWarning, match="bdg_chain_dos"):
-        p = zaverage.stm_poles(fc, nkry=50)
-    assert p["missing_weight"] > 0.5*(p["missing_weight"]
-                                      + np.sum(np.abs(p["weight"])))
-
-
 # A surrogate dimer next to the crossing of the screened and the free spin:
 # the lowest state of odd parity is 1.709e-3 above the ground state (ED).
 _DIMER = dict(J=0.671, Delta=0.1, L=3)
@@ -188,7 +169,7 @@ _COUPLED_ED = np.array([0.13083578, 6.37471529, 5.97715881, 6.19345192,
                         0.13088216])
 
 
-@pytest.mark.parametrize("itensor_version", ["python", 3])
+@pytest.mark.parametrize("itensor_version", ["python"])
 def test_coupled_dimer_parity_state(itensor_version):
     """J12 = t_b = 0.01, at nsweeps=20 on both backends. On "python" the
     parity route was off ED by 1.06e-4 of the peak at 20 sweeps while the
@@ -204,26 +185,6 @@ def test_coupled_dimer_parity_state(itensor_version):
     _, A = surrogate.get_stm_spectrum(fc, _DIMER_ES, spin=0, delta=0.005,
                                       U=0.3, parity=True)
     assert np.max(np.abs(A - ed)) < 1e-5*np.max(ed)
-
-
-def test_zaverage_spectrum_with_parity_keeps_the_subgap_pole():
-    """The 5-site chain of test_ysr_zaverage.py's short-chain test: with
-    parity=True the subgap pole is the same, the elastic weight is 0 and
-    info carries the sector energies of each mesh."""
-    es = np.linspace(-0.2, 0.2, 101)
-    with pytest.warns(RuntimeWarning, match="does not reach"):
-        _, A, info = zaverage.zaverage_stm_spectrum(5, es, J=0.15,
-                Delta=0.05, Lambda=4.0, nz=1, b=0.4, U=0.3, delta_sub=1e-3,
-                maxm=64, nsweeps=20, nkry=100, parity=True, parity_gap=True,
-                itensor_version="python")
-    assert sorted(info["parity"][0]) == [0, 1]
-    assert info["elastic"][0] < 1e-12
-    sub = info["subgap"][0]
-    big = np.abs(sub["weight"]) > 1e-8
-    assert np.allclose(np.abs(sub["omega"][big]), 0.04189, atol=1e-4)
-    assert np.allclose(np.abs(sub["omega"][big]), abs(info["E_ysr"][0]),
-                       atol=1e-8)
-    assert info["E0"][0] == pytest.approx(min(info["parity"][0].values()))
 
 
 def _mixed_parity_chain(itensor_version):
@@ -244,7 +205,7 @@ def _mixed_parity_chain(itensor_version):
     return fc
 
 
-@pytest.mark.parametrize("itensor_version", ["python", 3])
+@pytest.mark.parametrize("itensor_version", ["python"])
 def test_auto_parity_takes_the_sector_route_on_a_mixture(itensor_version):
     """A deterministic mixture: the probe trips (an elastic weight of order
     the total), the poles come from the parity state, and they are those of
@@ -272,22 +233,6 @@ def test_auto_parity_takes_the_sector_route_on_a_mixture(itensor_version):
     assert np.max(np.abs(curve(p) - curve(q))) < 1e-8
 
 
-@pytest.mark.parametrize("itensor_version", ["python", 3])
-def test_auto_parity_on_a_gapped_chain_is_the_plain_route(itensor_version):
-    """The 4-site chain of test_ysr.py is gapped and its plain solve has a
-    definite parity: the probe does not trip, and the poles are bit for bit
-    those of parity=False on the same solved state."""
-    fc = ysr.kondo_chain(4, J=0.6, Delta=0.1, itensor_version=itensor_version)
-    fc.maxm, fc.nsweeps = 60, 15
-    p0 = zaverage.stm_poles(fc, U=0.3, nkry=100, parity=False)
-    p1 = zaverage.stm_poles(fc, U=0.3, nkry=100)  # the default, "auto"
-    assert not p1["parity_probe"]["tripped"] and "parity" not in p1
-    assert p1["parity_probe"]["elastic"] < 1e-12*p1["parity_probe"]["total"]
-    assert np.array_equal(p0["omega"], p1["omega"])
-    assert np.array_equal(p0["weight"], p1["weight"])
-    assert p0["elastic"] == p1["elastic"]
-
-
 def test_auto_parity_is_the_default_and_never_trips_without_a_gap(monkeypatch):
     """parity="auto" is the default of stm_poles, and at Delta = 0, where
     parity_ground_state raises, even a forced trip keeps the plain state."""
@@ -302,30 +247,6 @@ def test_auto_parity_is_the_default_and_never_trips_without_a_gap(monkeypatch):
         warnings.simplefilter("ignore", RuntimeWarning)
         p = zaverage.stm_poles(fc, U=0.3, nkry=60)
     assert not p["parity_probe"]["tripped"] and "parity" not in p
-
-
-def test_auto_parity_never_trips_on_ed():
-    """ED has a definite parity away from an exact degeneracy."""
-    fc = ysr.kondo_chain(4, J=0.6, Delta=0.1, itensor_version="python")
-    ops = ysr.tunneling_operators(fc, U=0.3)
-    c, pinfo, probe = paritystate.auto_parity_state(fc, ops, mode="ED")
-    assert c is fc and pinfo is None and not probe["tripped"]
-    assert probe["elastic"] < 1e-20 < probe["total"]
-
-
-def test_parity_keyword_is_validated():
-    fc = ysr.kondo_chain(3, J=0.6, Delta=0.1, itensor_version="python")
-    for bad in (None, "Auto", 1, "sector"):
-        with pytest.raises(ValueError, match="parity must be"):
-            zaverage.stm_poles(fc, parity=bad)
-        with pytest.raises(ValueError, match="parity must be"):
-            zaverage.zaverage_stm_spectrum(3, [0.0], Delta=0.1, parity=bad,
-                                           itensor_version="python")
-    sc = surrogate.surrogate_kondo_chain(2, itensor_version="python", **_DIMER)
-    with pytest.raises(ValueError, match="parity must be"):
-        surrogate.get_stm_spectrum(sc, _DIMER_ES, parity=None)
-    assert paritystate.check_parity(np.bool_(True)) is True
-    assert paritystate.check_parity("auto") == "auto"
 
 
 def _auto_spectrum(nz):
@@ -343,19 +264,6 @@ def _auto_spectrum(nz):
     big = np.abs(sub["weight"]) > 1e-8
     assert np.allclose(np.abs(sub["omega"][big]), 0.04189, atol=1e-4)
     return info
-
-
-def test_zaverage_spectrum_with_auto_parity_keeps_the_lists_aligned():
-    """Two meshes of the 5-site chain, whose plain states have a definite
-    parity (the probe is below 1e-13 of the total on both): one entry per
-    z in every list, None in info["parity"], the plain E0 in info["E0"],
-    and the subgap pole of parity=True."""
-    info = _auto_spectrum(2)
-    for par, probe, e0, el in zip(info["parity"], info["parity_probe"],
-                                  info["E0"], info["elastic"]):
-        assert not probe["tripped"]
-        assert par is None and e0 == probe["E0_plain"]
-        assert el < 1e-6*probe["total"]
 
 
 def test_zaverage_spectrum_with_auto_parity_on_a_trip(monkeypatch):

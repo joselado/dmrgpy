@@ -59,7 +59,7 @@ def _exact(A, v, coeff):
 
 # ------------------------------------------------ 1. Krylov exponentiator
 
-@pytest.mark.parametrize("s", [1.0, 1e-4, 1e-8, 1e-12])
+@pytest.mark.parametrize("s", [1e-12])
 def test_krylov_exponentiator_does_not_depend_on_the_units_of_h(s):
     """s*A evolved for 2/s is one dimensionless problem at every s. With
     the old estimate the error was 1.3e-11 at s=1, 2.6e-3 at s=1e-8 and
@@ -71,7 +71,7 @@ def test_krylov_exponentiator_does_not_depend_on_the_units_of_h(s):
     assert np.linalg.norm(out - ref) < 1e-10
 
 
-@pytest.mark.parametrize("c", [1e3, 1.0, 1e-8])
+@pytest.mark.parametrize("c", [1e-8])
 def test_krylov_exponentiator_error_is_relative_to_the_vector(c):
     """A state of norm 1e-8 used to come back 2.6e-3 off, relatively: the
     error goal was absolute in the vector."""
@@ -81,7 +81,7 @@ def test_krylov_exponentiator_error_is_relative_to_the_vector(c):
     assert np.linalg.norm(out / c - ref) < 1e-10
 
 
-@pytest.mark.parametrize("defer", [False, True])
+@pytest.mark.parametrize("defer", [True])
 def test_krylov_exponentiator_substeps_when_the_budget_runs_out(
         defer, krylov_default_restored):
     """|coeff| times the spectral width = 100 needs more than niter=50
@@ -129,7 +129,7 @@ def _neel_quench(version, n, s=1.0, method="TDVP", maxm=64):
     return sc, h1, wf
 
 
-@pytest.mark.parametrize("method", ["TDVP", "TDVP_GSE"])
+@pytest.mark.parametrize("method", ["TDVP_GSE"])
 def test_real_time_evolution_does_not_depend_on_the_units_of_h(method):
     """The same quench written in units 1e-12 times smaller (dt 1e12 times
     longer) is the same trajectory. On TDVP the Krylov exponentiator broke
@@ -148,7 +148,7 @@ def test_real_time_evolution_does_not_depend_on_the_units_of_h(method):
 def test_td_correlator_of_small_operators_is_their_scaled_correlator():
     """C[eps*A, eps*B] = eps^2 C[A, B]. The record's own discriminant: on
     "python" it was 8.76e-2 relative at eps=1e-8 and 2.42e-1 at 1e-9."""
-    n = 6
+    n = 4
     es = np.linspace(-0.5, 4, 40)
 
     def spectrum(eps):
@@ -158,7 +158,7 @@ def test_td_correlator_of_small_operators_is_their_scaled_correlator():
         sc.maxm = 32
         return sc.get_dynamical_correlator(
                 submode="TD", name=(eps * sc.Sz[0], eps * sc.Sz[3]),
-                es=es, delta=0.2)[1] / eps ** 2
+                es=es, delta=0.4)[1] / eps ** 2
 
     ref = spectrum(1.0)
     got = spectrum(1e-9)
@@ -170,13 +170,14 @@ def test_evolve_and_measure_restores_the_norm_truncation_removes(method):
     """At maxm=8 a 12-site Neel quench truncates at every step. The norm
     used to drift with it on "python" (<psi|psi> 0.982 by t=5 under TDVP,
     0.970 under TEBD, and <H> 4.9e-2 off its conserved value where v3's
-    TDVP drifted 1.8e-4), because nothing put it back."""
+    TDVP drifted 1.8e-4), because nothing put it back. Run here to t=2,
+    where the splits already discard weight at every step."""
     sc, h1, wf = _neel_quench("python", 12, method=method, maxm=8)
     _ts, norms = timedependent.evolve_and_measure(
-            sc, operator=sc.Sz[0] * 0 + 1, nt=101, dt=0.05, wf=wf)
+            sc, operator=sc.Sz[0] * 0 + 1, nt=41, dt=0.05, wf=wf)
     assert np.max(np.abs(norms - 1.0)) < 1e-10
     _ts, es = timedependent.evolve_and_measure(
-            sc, operator=h1, nt=101, dt=0.05, wf=wf)
+            sc, operator=h1, nt=41, dt=0.05, wf=wf)
     # what is left is the truncation's own drift of <H>, 1.8e-4 for TDVP
     # and 1.8e-3 for TEBD here
     assert np.max(np.abs(es - es[0])) < 5e-3
@@ -192,5 +193,5 @@ def test_evolve_and_measure_truncated_trajectory_matches_v3(method):
     for version in ("python", 3):
         sc, h1, wf = _neel_quench(version, 12, method=method, maxm=8)
         _ts, out[version] = timedependent.evolve_and_measure(
-                sc, operator=h1, nt=101, dt=0.05, wf=wf)
+                sc, operator=h1, nt=41, dt=0.05, wf=wf)
     assert np.max(np.abs(out["python"] - out[3])) < 1e-6

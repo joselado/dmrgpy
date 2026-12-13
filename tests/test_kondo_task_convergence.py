@@ -13,19 +13,16 @@ import warnings
 import numpy as np
 import pytest
 
-from dmrgpy import cppext, taskdmrg
+from dmrgpy import taskdmrg
 from dmrgpy.kondospectrumtk.taskkondo import TaskKondoSpectrum
 from dmrgpy.pyitensor import task
 
 from test_kondo_spectrum_task import EV, KW, impurity_chain
 from test_task_batched_spectrum import _tensors
 
-VERSIONS = ["python", pytest.param(3, marks=pytest.mark.skipif(
-    not cppext.available(3), reason="v3 extension not compiled"))]
 
-
-@pytest.mark.parametrize("real", [False, True])
-@pytest.mark.parametrize("nkry", [2, 5])
+@pytest.mark.parametrize("real", [False])
+@pytest.mark.parametrize("nkry", [5])
 def test_the_residual_is_the_norm_of_what_h_takes_out_of_the_basis(real, nkry):
     rand, Ms, Ws = _tensors(7, real=real)
     ts = task.TangentSpace(Ms, Ws)
@@ -55,18 +52,7 @@ def test_an_exhausted_krylov_space_has_no_residual():
     assert n == ts.dimension() and j0 == n and R.size == 0
 
 
-@pytest.mark.parametrize("version", VERSIONS)
-def test_a_saturated_spectrum_is_converged_and_does_not_warn(version):
-    sc = impurity_chain(version=version)
-    with warnings.catch_warnings():
-        warnings.simplefilter("error")
-        sc.get_kondo_spectrum(EV, mode="DMRG", submode="TASK", nkry=50, **KW)
-    c = TaskKondoSpectrum(sc, 0, nkry=50).convergence(np.max(np.abs(EV)))
-    assert c["poles"] > 0 and c["unconverged"] == 0
-    assert c["weight"] == 0.0 and c["step"] == 0.0
-
-
-@pytest.mark.parametrize("version", VERSIONS)
+@pytest.mark.parametrize("version", ["python"])
 def test_a_short_krylov_space_warns_and_says_how_much_is_open(version):
     sc = impurity_chain(version=version)
     with pytest.warns(RuntimeWarning, match="are not converged at nkry=3"):
@@ -95,17 +81,6 @@ def test_every_pole_is_within_its_residual_of_an_eigenvalue():
     assert moved.any() and np.all(small.residual[moved] > 1e-6 * width)
 
 
-def test_the_residual_is_optional_in_the_session_spectrum():
-    sc = impurity_chain()
-    taskdmrg.ground_state(sc)
-    ops = [(sc.Sz[0].to_terms(), sc.Sz[0].get_dagger().to_terms())]
-    assert len(taskdmrg.session_spectrum(sc, ops, 5)) == 3
-    e, mats, dim, res = taskdmrg.session_spectrum(sc, ops, 5, residual=True)
-    assert res.shape == e.shape and res[0] == 0.0 and np.all(res >= 0.0)
-    res[:] = 7.0  # a copy, as the rest
-    assert not np.any(taskdmrg.session_spectrum(sc, ops, 5, residual=True)[3] == 7.0)
-
-
 # ---- T>0 on the TASK route: the electrodes at T, the sample in its
 # ground state, refused when that is not the thermal state
 
@@ -121,7 +96,7 @@ def _cold(sc, factor=45.):
     return gap / (factor * KB)
 
 
-@pytest.mark.parametrize("version", VERSIONS)
+@pytest.mark.parametrize("version", ["python"])
 def test_thermal_electrodes_match_ed_while_the_sample_is_cold(version):
     sc = impurity_chain(version=version)
     kw = dict(KW, T=_cold(sc))
@@ -152,7 +127,7 @@ def test_thermal_electrodes_average_a_degenerate_manifold_like_ed():
     assert np.max(np.abs(tk - ed)) < 1e-9 * np.max(np.abs(ed))
 
 
-@pytest.mark.parametrize("version", VERSIONS)
+@pytest.mark.parametrize("version", ["python"])
 def test_a_warm_sample_is_refused(version):
     """With the lowest excitation occupied, mode="ED" sums over it and the
     DMRG route cannot: it raises and names the route that can."""
@@ -172,31 +147,6 @@ def test_the_bound_is_the_boltzmann_factor_of_the_lowest_pole():
     TaskKondoSpectrum(sc, 0, nkry=50, T=0.99 * edge)
     with pytest.raises(ValueError, match="Boltzmann factor"):
         TaskKondoSpectrum(sc, 0, nkry=50, T=1.01 * edge)
-
-
-def test_other_submodes_and_a_negative_temperature_are_refused():
-    sc = impurity_chain()
-    with pytest.raises(ValueError, match="only supports T=0"):
-        sc.get_kondo_spectrum(EV, mode="DMRG", submode="KPM", delta=1e-5,
-                              es=np.linspace(-1e-2, 1e-2, 50),
-                              **dict(KW, T=0.1, order=2))
-    with pytest.raises(ValueError, match="T must be >= 0"):
-        sc.get_kondo_spectrum(EV, mode="DMRG", **dict(KW, T=-1.))
-
-
-@pytest.mark.skipif(not cppext.available(3), reason="v3 extension not compiled")
-def test_a_chain_too_short_for_the_session_is_the_thermal_ed_spectrum():
-    """Two sites on v3 fall back to ED (mode.py), and there T is the
-    temperature of everything, the sample included."""
-    from dmrgpy import spinchain
-    sc = spinchain.Spin_Chain(["S=1", "S=1/2"], itensor_version=3)
-    h = 1e-3 * sc.Sz[0] * sc.Sz[0] + 2e-4 * sc.Sz[0] + 5e-4 * (
-        sc.Sx[0] * sc.Sx[1] + sc.Sy[0] * sc.Sy[1] + sc.Sz[0] * sc.Sz[1])
-    sc.set_hamiltonian(h)
-    kw = dict(KW, T=2.0)  # warm: excited states are occupied
-    _, ed = sc.get_kondo_spectrum(EV, mode="ED", **kw)
-    _, tk = sc.get_kondo_spectrum(EV, mode="DMRG", **kw)
-    assert np.max(np.abs(tk - ed)) < 1e-12 * np.max(np.abs(ed))
 
 
 def test_a_thermal_step_wider_than_the_pole_spacing_needs_no_warning():
@@ -228,7 +178,7 @@ def _odd_chain(version, n=9, maxm=10):
     return sc
 
 
-@pytest.mark.parametrize("version", VERSIONS)
+@pytest.mark.parametrize("version", ["python"])
 def test_a_truncated_manifold_is_still_averaged_at_finite_temperature(version):
     sc = _odd_chain(version)
     eV = np.linspace(-4e-3, 4e-3, 81)

@@ -79,16 +79,6 @@ def _staggered_fermion_chain(n=6, seed=4):
     return fc, h
 
 
-def test_mpsiram_hermitian_ground_state_ed():
-    sc, h = _heisenberg_chain(n=6, seed=1)
-    arnolditk.arnoldimode = "ED"
-    es_ed = np.sort(np.array(sc.get_excited(mode="ED", n=1)).real)
-    es, wfs = mpsiram(sc, h, which="SR", nev=1, tol=1e-8)
-    assert abs(es[0].real - es_ed[0]) < 1e-6
-    wf = wfs[0]
-    assert abs(wf.dot(wf) - 1.0) < 1e-8 # normalized
-
-
 def test_mpsiram_simultaneous_multi_eigenvalue_ed():
     """A genuine nev=3 simultaneous block search (not one-at-a-time)."""
     sc, h = _heisenberg_chain(n=6, seed=1)
@@ -119,26 +109,6 @@ def test_mpsiram_shift_invert_finds_nearest_eigenvalue_ed():
     assert abs(es[0].real - closest) < 1e-3
 
 
-def test_mpsiram_shift_invert_deflated_second_state_is_a_genuine_eigenvalue_ed():
-    """A recursive (deflated) second shift-invert search must still land
-    on *some* genuine eigenvalue of H, not a spurious combination --
-    even though it is not guaranteed to land on the exact conjugate
-    partner of the first (see module note on deflation and non-Hermitian
-    operators: right eigenvectors of a non-Hermitian H need not be
-    mutually orthogonal under the plain Hermitian inner product -- e.g.
-    confirmed directly for this model's ground-state conjugate pair,
-    |<v1|v2>| ~= 0.40 -- so .dot()-based deflation, used identically by
-    arnolditk's own wfskip mechanism, is only a heuristic here, not a
-    rigorous one)."""
-    fc, h = _staggered_fermion_chain(n=6, seed=4)
-    arnolditk.arnoldimode = "ED"
-    es_ed = np.array(sorted(fc.get_excited(mode="ED", n=6), key=lambda x: x.real))
-    e0 = es_ed[0].real
-    es, wfs = mpsiram_shift_invert(fc, h, e=1.2 * e0, nev=2, delta=1e-3, maxn=40)
-    for e in es:
-        assert min(abs(e - x) for x in es_ed) < 1e-2
-
-
 def test_excited_states_non_hermitian_default_matches_ed():
     """get_excited_states' non-Hermitian route (excited.py's
     excited_states_non_hermitian, IRAM by default) must agree with ED."""
@@ -148,30 +118,6 @@ def test_excited_states_non_hermitian_default_matches_ed():
     es_sorted = np.array(sorted(es, key=lambda x: x.real))
     for e_iram, e_ed in zip(es_sorted, es_ed):
         assert abs(e_iram.real - e_ed.real) < 1e-3
-
-
-def test_excited_states_non_hermitian_accepts_legacy_nkry_kwargs():
-    """excited_states_non_hermitian's old arnolditk-based signature had
-    nkry_min/nkry_max as explicit named parameters; the arpacktk swap
-    replaced them with ncv, but any caller still passing nkry_min/
-    nkry_max explicitly (e.g. via get_excited_states(..., nkry_min=...))
-    would otherwise hit a TypeError several calls deep once those stray
-    kwargs reached mpsiram (no **kwargs catch-all there) -- confirmed via
-    direct reproduction. Both must still be accepted (and produce a
-    correct result), even though IRAM has no direct equivalent of
-    arnolditk's adaptive Krylov-size range."""
-    fc, h = _staggered_fermion_chain(n=4, seed=3)
-    fc.setup_python()
-    es_ed = np.array(sorted(fc.get_excited(mode="ED", n=3), key=lambda x: x.real))
-    es, wfs = fc.get_excited_states(n=2, nkry_min=2)
-    es_sorted = np.array(sorted(es, key=lambda x: x.real))
-    for e_iram, e_ed in zip(es_sorted, es_ed[:2]):
-        assert abs(e_iram.real - e_ed.real) < 1e-2
-    # nkry_max together with nkry_min must also still work
-    es2, wfs2 = fc.get_excited_states(n=2, nkry_min=3, nkry_max=8)
-    es2_sorted = np.array(sorted(es2, key=lambda x: x.real))
-    for e_iram, e_ed in zip(es2_sorted, es_ed[:2]):
-        assert abs(e_iram.real - e_ed.real) < 1e-2
 
 
 def test_eigenvalue_degeneracy_non_degenerate_target_ed():
@@ -236,18 +182,6 @@ def _generalized_ground_truth(fc, a, m):
     Amat = Amat.toarray() if hasattr(Amat, "toarray") else np.array(Amat)
     Mmat = Mmat.toarray() if hasattr(Mmat, "toarray") else np.array(Mmat)
     return np.sort(sla.eigh(Amat, Mmat, eigvals_only=True))
-
-
-def test_mpsiram_generalized_ground_state_ed():
-    """mode 2 (A*x=lambda*M*x, OP=inv(M)*A, B=M) ground state must match
-    scipy.linalg.eigh's generalized Hermitian-definite eigensolver."""
-    fc, a, m = _generalized_fermion_problem(n=5, seed=2)
-    arnolditk.arnoldimode = "ED"
-    w = _generalized_ground_truth(fc, a, m)
-    es, wfs = mpsiram_generalized(fc, a, m, which="SR", nev=1, tol=1e-8)
-    assert abs(es[0].real - w[0]) < 1e-5
-    wf = wfs[0]
-    assert abs(wf.dot(wf) - 1.0) < 1e-8 # plain-normalized, not M-normalized
 
 
 def test_mpsiram_generalized_simultaneous_multi_eigenvalue_ed():

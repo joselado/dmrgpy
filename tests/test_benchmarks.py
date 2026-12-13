@@ -1,88 +1,23 @@
-"""Benchmark the current MultiOperator implementation's DMRG/ED energies
-and correlators against golden values computed with the
-pre-optimization implementation (see reference_data.py).
+"""Check that the MultiOperator algebra builds the Hamiltonian it is asked
+for, on a case with an exact answer.
 
-These are the main "did the optimization change any physics" checks:
-they build genuinely non-trivial Hamiltonians (via the "H = H + term"
-loop idiom, the all-pairs exchange sum, get_dagger, ...) and run real DMRG/ED
-calculations through the C++ backend and the ED fallback.
+The spinful hopping chain is built with the "H = H + term" idiom and
+H.get_dagger(), and solved by ED. At U=0 its ground state is the free Fermi
+sea, so the correlator <Cdag_0up C_iup> is the single-particle one, computed
+here from the hopping matrix.
 """
+import numpy as np
 import pytest
 
-from dmrgpy import spinchain, fermionchain
+from dmrgpy import fermionchain
 
-from reference_data import (
-    HEISENBERG_DMRG_ENERGY,
-    HEISENBERG_ED_ENERGY,
-    SET_EXCHANGE_NTERMS,
-    SET_EXCHANGE_DMRG_ENERGY,
-    SET_EXCHANGE_ED_ENERGY,
-    FERMION_CORRELATOR_U0,
-    FERMION_CORRELATOR_U2,
-    FERMION_CORRELATOR_U10,
-)
-
-DMRG_TOL = 1e-6  # DMRG is iterative/variational, not bit-exact
 ED_TOL = 1e-8
 
 
-def test_heisenberg_chain_energy_matches_reference():
-    """10-site Heisenberg chain built with the "h = h + term" idiom
-    used throughout this codebase; ground-state energy via DMRG and ED
-    must match the original implementation."""
-    n = 10
-    spins = ["S=1/2" for _ in range(n)]
-    sc = spinchain.Spin_Chain(spins)
-    h = 0
-    for i in range(n - 1):
-        h = h + sc.Sx[i] * sc.Sx[i + 1]
-        h = h + sc.Sy[i] * sc.Sy[i + 1]
-        h = h + sc.Sz[i] * sc.Sz[i + 1]
-    sc.set_hamiltonian(h)
-    assert sc.gs_energy(mode="DMRG") == pytest.approx(HEISENBERG_DMRG_ENERGY, abs=DMRG_TOL)
-    assert sc.gs_energy(mode="ED") == pytest.approx(HEISENBERG_ED_ENERGY, abs=ED_TOL)
-
-
-def test_all_pairs_exchange_energy_and_term_count_matches_reference():
-    """The all-pairs exchange Hamiltonian sum_{i,j} f(i,j) S_i.S_j must
-    produce the same term count (after an explicit clean()) and
-    ground-state energy as the original implementation.
-
-    This used to go through spinchain.set_exchange(fj), which has since
-    been removed; the loop below is exactly what it built, including the
-    sum over BOTH orderings of every pair (so a nearest-neighbour f=1
-    gives 2*sum_<ij> S_i.S_j). The reference values are unchanged, which
-    is the point -- they pin that the removal did not quietly change the
-    Hamiltonian this codebase's examples and benchmarks were using."""
-    n = 6
-    spins = ["S=1/2" for _ in range(n)]
-    sc = spinchain.Spin_Chain(spins)
-
-    def fj(i, j):
-        return 1.0 if abs(i - j) == 1 else 0.0
-
-    h = 0
-    for i in range(n):
-        for j in range(n):
-            if fj(i, j) != 0.0: h = h + fj(i, j) * sc.SS(i, j)
-    sc.set_hamiltonian(h)
-    hc = h.copy()
-    hc.clean()
-    assert len(hc.op) == SET_EXCHANGE_NTERMS
-    assert sc.gs_energy(mode="DMRG") == pytest.approx(SET_EXCHANGE_DMRG_ENERGY, abs=DMRG_TOL)
-    assert sc.gs_energy(mode="ED") == pytest.approx(SET_EXCHANGE_ED_ENERGY, abs=ED_TOL)
-
-
-@pytest.mark.parametrize("U,expected", [
-    (0., FERMION_CORRELATOR_U0),
-    (2., FERMION_CORRELATOR_U2),
-    (10., FERMION_CORRELATOR_U10),
-])
-def test_spinful_fermion_correlator_matches_reference(U, expected):
-    """Spinful fermion chain (nearest-neighbor hopping + Hubbard U),
-    built with the "H = H + term" idiom and H.get_dagger(); the
-    <Cdag_0up C_iup> ED correlator must match the original
-    implementation for several interaction strengths."""
+def test_spinful_fermion_correlator_matches_free_fermions():
+    """Spinful fermion chain with nearest-neighbor hopping at U=0; the
+    <Cdag_0up C_iup> ED correlator must be the one of the free Fermi sea,
+    sum over the occupied orbitals of phi_k(0) phi_k(i)."""
     L = 6
     fc = fermionchain.Spinful_Fermionic_Chain(L)
     H = 0
@@ -90,9 +25,13 @@ def test_spinful_fermion_correlator_matches_reference(U, expected):
         H = H + fc.Cdagup[i] * fc.Cup[i + 1]
         H = H + fc.Cdagdn[i] * fc.Cdn[i + 1]
     H = H + H.get_dagger()
-    for i in range(L):
-        H = H + U * (fc.Nup[i] - 0.5) * (fc.Ndn[i] - 0.5)
     fc.set_hamiltonian(H)
     wf0 = fc.get_gs(mode="ED")
     correlator = [wf0.dot((fc.Cdagup[0] * fc.Cup[i]) * wf0).real for i in range(L)]
-    assert correlator == pytest.approx(expected, abs=ED_TOL)
+    # free fermions: the many-body ground state fills every orbital of
+    # negative energy (none is at zero for an even L, so it is unique)
+    t = np.diag(np.ones(L - 1), 1)
+    eps, phi = np.linalg.eigh(t + t.T)
+    occ = phi[:, eps < 0]
+    expected = occ @ occ.T
+    assert correlator == pytest.approx(list(expected[0]), abs=ED_TOL)

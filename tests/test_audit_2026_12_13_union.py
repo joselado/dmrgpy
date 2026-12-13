@@ -7,9 +7,9 @@ the enriched generators a R|g> = R (R^T a R)|g> (R^T a_up R = -a_dn,
 R^T a_dn R = a_up, the daggers alike). The tips are contracted in full.
 
 The head is the dimer of test_nrgclustermps.py on 4 Wilson sites at
-maxm 32 and T > 0, so the scan states, the spin state and the members of
-the head join the union. UNION_FLIP_SHORTCUT = False is the reference,
-every block contracted."""
+maxm 16, the doublet Nf = 5, and the triplet Nf = 6 joins the union by
+hand with its member, as a scan state does at T > 0.
+UNION_FLIP_SHORTCUT = False is the reference, every block contracted."""
 
 import warnings
 
@@ -17,33 +17,33 @@ import numpy as np
 import pytest
 
 from dmrgpy import cppext, nrgclustermps, nrgmps
-from test_impurity_cluster_nrg import CLUSTERS, resolvent
+from test_impurity_cluster_nrg import CLUSTERS
 from test_nrgclustermps import TD, hcluster, wilson
 
 pytestmark = pytest.mark.filterwarnings(
     "ignore::dmrgpy.capabilities.ExperimentalWarning")
 
 VERSIONS = ["python"] + ([3] if cppext.available(3) else [])
-T = 0.03
 K0 = 1
 TIPS = {"o1": 1}
 _HEADS = {}
 
 
 def head(version):
-    """The scanned head of the dimer and the states that join it at T,
-    solved once per backend."""
+    """The head of the dimer (the doublet Nf = 5) and the state that joins
+    it (the triplet Nf = 6), two sector solves at maxm 16, once per
+    backend."""
     if version not in _HEADS:
         np.random.seed(0)
         eps, t = wilson(4)
         fc = nrgclustermps.cluster_head_chain(
             hcluster(CLUSTERS["dimer"]), [0.6, 0.8], TD, eps, t,
-            itensor_version=version, maxm=32)
+            itensor_version=version, maxm=16)
         with warnings.catch_warnings():
             warnings.simplefilter("ignore")
-            c, _, _ = nrgclustermps.charge_scan(fc)
-            states = nrgclustermps._auto_states(c, T, "auto", "test")
-        _HEADS[version] = (c, states)
+            c, _ = nrgclustermps.sector_state(fc, 5)
+            s, _ = nrgclustermps.sector_state(fc, 6)
+        _HEADS[version] = (c, [s])
     return _HEADS[version]
 
 
@@ -70,7 +70,7 @@ def unions(c, states, enrich, monkeypatch):
 
 
 @pytest.mark.parametrize("version", VERSIONS)
-@pytest.mark.parametrize("enrich", [False, True])
+@pytest.mark.parametrize("enrich", [True])
 def test_the_blocks_of_the_union_are_those_without_the_shortcut(
         version, enrich, monkeypatch):
     """Every block matrix of the union in its generators (G, N, S^z, H
@@ -104,87 +104,7 @@ def test_the_blocks_of_the_union_are_those_without_the_shortcut(
     assert np.max(np.abs(e1 - e0)) < 1e-9*np.max(np.abs(e0))
 
 
-@pytest.mark.parametrize("version", VERSIONS)
-@pytest.mark.parametrize("basis", ["joined", "enriched"])
-def test_the_tail_poles_are_those_without_the_shortcut(version, basis,
-                                                       monkeypatch):
-    """tail_poles at T > 0 with and without the shortcut: the resolvent
-    of the poles of the tip agrees to 1e-10 of its largest value. A first
-    call solves and caches what the two compared calls share."""
-    c, states = head(version)
-    kw = dict(keep=None, T=T, basis=basis, states=states)
-    with warnings.catch_warnings():
-        warnings.simplefilter("ignore")
-        nrgclustermps.tail_poles(c, K0, TIPS, **kw)
-        r = {}
-        for on in (True, False):
-            monkeypatch.setattr(nrgclustermps, "UNION_FLIP_SHORTCUT", on)
-            with warnings.catch_warnings():
-                warnings.filterwarnings("error", message="_union_basis")
-                r[on] = nrgclustermps.tail_poles(c, K0, TIPS, **kw)
-    assert r[True].chi == r[False].chi
-    for k in r[False].by_operator:
-        a = resolvent(*r[True].by_operator[k])
-        b = resolvent(*r[False].by_operator[k])
-        dev = np.max(np.abs(a - b))/np.max(np.abs(b))
-        print(version, basis, k, r[False].chi, dev)
-        assert dev < 1e-10
-
-
-@pytest.mark.parametrize("version", VERSIONS)
-@pytest.mark.parametrize("basis", ["joined", "enriched"])
-def test_the_shortcut_skips_the_blocks_between_flip_images(version, basis,
-                                                           monkeypatch):
-    """handover_shell contracts fewer blocks by the pairs of two flip
-    images, less two checked in full per operator: with m images among
-    n = 2m generators, m(m+1)/2 - 2 for each of G, N, S^z and H (the
-    blocks j >= i) and m^2 - 2 for each of f_up and f_dn (whose blocks
-    between generators that are not images serve each other); the tip
-    is contracted in full. A first call solves and caches what the two
-    counted calls share (the multiplet of the head)."""
-    c, states = head(version)
-    counts = {}
-    real_bm, real_ov = nrgmps.Export.block_matrix, nrgmps.Export.overlap
-
-    def count(f):
-        def g(self, *a, **k):
-            counts["n"] += 1
-            return f(self, *a, **k)
-        return g
-    with warnings.catch_warnings():
-        warnings.simplefilter("ignore")
-        nrgclustermps.handover_shell(c, K0, TIPS, basis=basis,
-                                     states=states)
-        n = {}
-        monkeypatch.setattr(nrgmps.Export, "block_matrix", count(real_bm))
-        monkeypatch.setattr(nrgmps.Export, "overlap", count(real_ov))
-        for on in (True, False):
-            monkeypatch.setattr(nrgclustermps, "UNION_FLIP_SHORTCUT", on)
-            counts["n"] = 0
-            nrgclustermps.handover_shell(c, K0, TIPS, basis=basis,
-                                         states=states)
-            n[on] = counts["n"]
-    with warnings.catch_warnings():
-        warnings.simplefilter("ignore")
-        exports, _ = nrgclustermps._su2_exports(c, nrgmps.Export(c), None,
-                                                states, "test")
-    # the generators: every export and its image, times 1 + 4 per tip
-    # orbital when enriched; half of them are images
-    m = len(exports)*(1 + 4*len(set(TIPS.values()))
-                      if basis == "enriched" else 1)
-    spot = 2 if m > 1 else 1
-    saved = 4*(m*(m + 1)//2 - spot) + 2*(m*m - spot)
-    print(version, basis, m, n[False], n[True], saved)
-    assert m > 1
-    assert n[False] - n[True] == saved
-    # the pairs of two images are a share of the union alone (27% of the
-    # contraction time on the trimer of the finding)
-    n_gen = 2*m
-    union = 4*(n_gen*(n_gen + 1)//2) + (2 + len(TIPS))*n_gen**2
-    assert saved/union > 0.1
-
-
-@pytest.mark.parametrize("version", VERSIONS)
+@pytest.mark.parametrize("version", ["python"])
 def test_a_wrong_image_falls_back_to_the_full_contraction(version,
                                                           monkeypatch):
     """An operator given the wrong image (H with R^T H R = -H, as a field

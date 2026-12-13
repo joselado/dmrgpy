@@ -23,8 +23,6 @@ import pytest
 
 from dmrgpy import infinitechain
 from dmrgpy.pyitensor import idmrg
-from dmrgpy.pyitensor import idmrg_excitations as idmrg_exc
-from dmrgpy.pyitensor import idmrg_window
 from dmrgpy.pyitensor import vumps_ms
 
 
@@ -57,9 +55,7 @@ def _polarized_chain(n_uc, reach, D, nrestarts=3):
 
 @pytest.mark.parametrize("n_uc,reach,D", [
     (3, 1, 4),      # n_uc>2 alone routes to the sequential solver
-    (3, 1, 6),
     (1, 2, 6),      # reach>1 routes there at any n_uc
-    (4, 1, 6),
 ])
 def test_sequential_vumps_never_returns_below_the_variational_minimum(
         n_uc, reach, D):
@@ -134,80 +130,6 @@ def test_zero_trace_fixed_point_is_rejected_rather_than_normalized():
         vumps_ms._trace_normalized_hermitian(M, "test")
 
 
-# ------------------------------------------------------------------ #9 --
-
-def test_op_transfer_matrix_is_contiguous_and_unchanged():
-    """#9: `_op_transfer_matrix` returned a stride-permuted (non-C-
-    contiguous) view, so every consumer's `.reshape(chi*chi, -1)` silently
-    copied the whole chi^4 tensor -- on EVERY application of a tensor that
-    is built once and applied thousands of times. The values must be
-    bit-for-bit what the transposed view held; only the layout changes.
-    """
-    rng = np.random.default_rng(0)
-    D, d = 7, 3
-    ket = rng.normal(size=(D, d, D)) + 1j * rng.normal(size=(D, d, D))
-    bra = rng.normal(size=(D, d, D)) + 1j * rng.normal(size=(D, d, D))
-    M = rng.normal(size=(d, d)) + 1j * rng.normal(size=(d, d))
-    for op in (None, M):
-        E4 = idmrg_exc._op_transfer_matrix(ket, bra, op)
-        assert E4.flags["C_CONTIGUOUS"], "the reshape in every consumer copies"
-        k = ket if op is None else np.einsum('io,lir->lor', op, ket)
-        reference = np.einsum('lpr,LpR->lLrR', k, np.conj(bra))
-        assert np.max(np.abs(E4 - reference)) == pytest.approx(0.0, abs=1e-13)
-        # and the reshape every consumer does is now a view, not a copy
-        assert np.shares_memory(E4.reshape(D * D, -1), E4)
-
-
-# ----------------------------------------------------------------- #20 --
-
-def test_matrix_free_site_transfer_matches_the_rank4_application():
-    """#20: `_dominant_fixed_point`'s ARPACK matvec applied materialized
-    chi^4 transfer tensors although the same file's `_apply_site_transfer`
-    does it in O(chi^3 d). The re-association is exact, so both directions
-    must reproduce the rank-4 application to rounding -- including with a
-    MIXED bra (what `imps_overlap` needs, and the reason the helpers grew
-    an explicit `bra=` argument)."""
-    rng = np.random.default_rng(1)
-    D, d = 6, 3
-    A = rng.normal(size=(D, d, D)) + 1j * rng.normal(size=(D, d, D))
-    B = rng.normal(size=(D, d, D)) + 1j * rng.normal(size=(D, d, D))
-    X = rng.normal(size=(D, D)) + 1j * rng.normal(size=(D, D))
-    for bra in (None, B):
-        E4 = idmrg_exc._op_transfer_matrix(A, A if bra is None else bra, None)
-        assert np.max(np.abs(
-            idmrg._apply_site_transfer(A, None, X, bra=bra)
-            - idmrg._apply_transfer(E4, X))) == pytest.approx(0.0, abs=1e-12)
-        assert np.max(np.abs(
-            idmrg._apply_site_transfer_from_left(A, None, X, bra=bra)
-            - idmrg._apply_transfer_from_left(E4, X))) == pytest.approx(
-                0.0, abs=1e-12)
-
-
-def test_fixed_points_are_identical_with_and_without_the_matrix_free_matvec():
-    """#20, end to end: the `sites=` route through `_dominant_fixed_point`
-    is a contraction-order change and nothing else, so both families of
-    fixed points -- and the eigenvalue -- must come out the same."""
-    ic = infinitechain.Infinite_Spin_Chain(["S=1/2"] * 2)
-    ic.set_hamiltonian(ic.SxC[0] * ic.SxC[1] + ic.SyC[0] * ic.SyC[1]
-                       + ic.SzC[0] * ic.SzC[1]
-                       + ic.SxC[1] * ic.SxR[0] + ic.SyC[1] * ic.SyR[0]
-                       + ic.SzC[1] * ic.SzR[0])
-    ic.maxm, ic.maxiter = 16, 15
-    ic.gs_method = "idmrg"
-    ic.gs_energy()
-    result = ic._result
-    cell, n_cell = idmrg._correlator_cell(result)
-    Es = idmrg._transfer_matrices(cell, n_cell)
-    arrays = [idmrg._to_array_lpr(T) for T in cell]
-    sites = (arrays, arrays)
-    for fn in (idmrg._all_right_fixed_points, idmrg._all_left_fixed_points):
-        plain = fn(Es, n_cell)
-        free = fn(Es, n_cell, sites=sites)
-        for a, b in zip(plain[0], free[0]):
-            assert np.max(np.abs(a - b)) == pytest.approx(0.0, abs=1e-10)
-        assert abs(plain[1] - free[1]) == pytest.approx(0.0, abs=1e-10)
-
-
 def _left_canonical_cell(chi, d, nsites, seed):
     """A list of exactly left-canonical (chi,d,chi) tensors, from the QR of
     a random (chi*d, chi) matrix -- a legitimate converged unit cell as far
@@ -233,13 +155,13 @@ def test_the_fixed_point_solve_allocates_no_rank4_transfer_tensor():
     which reaches the same code through `_canonicalize_periodic`.
 
     Asserted as a peak-allocation bound rather than a call count, since
-    that is the property the finding is about: one E4 at chi=32 is 16.8 MB,
-    ARPACK's own Krylov basis is ncv*chi^2*16 = 0.65 MB, and everything
+    that is the property the finding is about: one E4 at chi=24 is 5.3 MB,
+    ARPACK's own Krylov basis is ncv*chi^2*16 = 0.37 MB, and everything
     else on this path is O(chi^2), so half an E4 leaves a wide margin
     either way."""
     import tracemalloc
 
-    chi, d, nsites = 32, 2, 2
+    chi, d, nsites = 24, 2, 2
     assert chi * chi > idmrg._DENSE_EIG_MAX, "this must take the ARPACK route"
     cell = _left_canonical_cell(chi, d, nsites, seed=7)
     one_e4_bytes = chi ** 4 * 16
@@ -325,108 +247,3 @@ def test_the_first_observable_never_touches_the_rank4_route():
     # bound is loose enough for maxm=12.
     assert abs(sz) < 1e-2
     assert np.isfinite(c1.real) and abs(c1) > 1e-3
-
-
-# ------------------------------------------------------------- #8, #32 --
-
-def _compose_and_close(bra_arrays, ket_arrays, l, rho_R):
-    """`_close_array_chain`'s pre-fix inner contraction, verbatim: compose
-    the whole chain into one rank-4 transfer tensor, then close it. Kept
-    here as the reference the propagating form is checked against."""
-    E = None
-    for K, B in zip(ket_arrays, bra_arrays):
-        step = np.einsum('lir,LiR->lLrR', K, np.conj(B))
-        E = step if E is None else np.einsum('lLrR,rRsS->lLsS', E, step)
-    return np.einsum('rR,rR->', np.einsum('lL,lLrR->rR', l, E), rho_R)
-
-
-def test_propagated_chain_closure_matches_the_composed_one():
-    """#8: `_close_array_chain` composed the full (chi,chi,chi,chi)
-    transfer chain -- O(n chi^6) -- although the result was immediately
-    closed on both ends, which propagating the boundary matrix does in
-    O(n chi^3 d). Same scalar, only the contraction order differs.
-
-    The ket and bra are given DIFFERENT bond dimensions on purpose: a
-    shifted overlap between two independently evolved windows has exactly
-    that shape, and it is what a naively-square implementation would break
-    on."""
-    rng = np.random.default_rng(2)
-    d, nsites = 3, 7
-    chi_k, chi_b = 5, 4
-    ket = [rng.normal(size=(chi_k, d, chi_k))
-           + 1j * rng.normal(size=(chi_k, d, chi_k)) for _ in range(nsites)]
-    bra = [rng.normal(size=(chi_b, d, chi_b))
-           + 1j * rng.normal(size=(chi_b, d, chi_b)) for _ in range(nsites)]
-    l = rng.normal(size=(chi_k, chi_b)) + 1j * rng.normal(size=(chi_k, chi_b))
-    rho = rng.normal(size=(chi_k, chi_b)) + 1j * rng.normal(size=(chi_k, chi_b))
-    reference = _compose_and_close(bra, ket, l, rho)
-    got = idmrg_window._propagate_close(bra, ket, l, rho)
-    assert abs(got - reference) <= 1e-10 * abs(reference)
-
-
-def test_window_environment_is_built_once_and_reused():
-    """#32: `_close_array_chain` re-solved the call-invariant transfer-
-    matrix fixed points on every invocation, and `local_expectation` built
-    another copy of its own before calling it twice -- 25 full rebuilds for
-    a 4-step `td_dynamical_correlator`. They are functions of the converged
-    `IDMRGResult` alone, so they belong on it.
-
-    Counted rather than timed: the number of transfer-chain builds a run
-    makes is the thing the fix changes. The counter sits on
-    `_transfer_chain`, which is what the window environment builds since
-    #20's memory half landed (`_transfer_matrices`, the materializing
-    version, is no longer called on this path at all, so counting that one
-    would pass at zero forever)."""
-    ic = infinitechain.Infinite_Spin_Chain(["S=1/2"] * 2)
-    ic.set_hamiltonian(ic.SxC[0] * ic.SxC[1] + ic.SyC[0] * ic.SyC[1]
-                       + ic.SzC[0] * ic.SzC[1]
-                       + ic.SxC[1] * ic.SxR[0] + ic.SyC[1] * ic.SyR[0]
-                       + ic.SzC[1] * ic.SzR[0])
-    ic.maxm, ic.maxiter = 8, 12
-    ic.gs_method = "idmrg"
-    ic.gs_energy()
-
-    calls = []
-    original = idmrg._transfer_chain
-
-    def counted(*a, **k):
-        calls.append(1)
-        return original(*a, **k)
-
-    idmrg_window._idmrg_mod._transfer_chain = counted
-    try:
-        ks, ws, skw = ic.td_dynamical_correlator(
-            "Sz", 0, "Sz", n_window=6, dt=0.2, nt=3, maxdim=8,
-            x_values=[-1, 0, 1])
-    finally:
-        idmrg_window._idmrg_mod._transfer_chain = original
-    # One build for the window environment, plus _CorrelatorEnv's own; the
-    # pre-fix code made one per _close_array_chain call (18 here) plus
-    # local_expectation's own. Bounded below as well as above, so a later
-    # change that routes the environment through something else fails here
-    # rather than passing vacuously at zero.
-    assert 1 <= len(calls) <= 2, (
-        "the window environment is being rebuilt per call, or no longer "
-        "goes through _transfer_chain at all (counted {})".format(len(calls)))
-    assert np.isfinite(skw).all() and np.max(np.abs(skw)) > 0.0
-
-
-def test_window_local_expectation_is_uniform_on_the_ground_state():
-    """#8/#32 together, on the public surface: with no perturbation applied
-    the window's own `<Sz>` profile must read the ground state's (0 by
-    symmetry on a Heisenberg chain) at every site. This is the check that
-    would catch a re-association or a cache that changed the answer rather
-    than only the cost."""
-    ic = infinitechain.Infinite_Spin_Chain(["S=1/2"] * 2)
-    ic.set_hamiltonian(ic.SxC[0] * ic.SxC[1] + ic.SyC[0] * ic.SyC[1]
-                       + ic.SzC[0] * ic.SzC[1]
-                       + ic.SxC[1] * ic.SxR[0] + ic.SyC[1] * ic.SyR[0]
-                       + ic.SzC[1] * ic.SzR[0])
-    ic.maxm, ic.maxiter = 8, 12
-    ic.gs_method = "idmrg"
-    ic.gs_energy()
-    result = ic._result
-    window = idmrg_window.build_window(result, 4)
-    vals = [idmrg_window.local_expectation(window, result, s, "Sz")
-            for s in range(1, window.mps.length() + 1)]
-    assert np.max(np.abs(vals)) == pytest.approx(0.0, abs=1e-6)

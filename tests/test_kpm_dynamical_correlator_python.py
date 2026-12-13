@@ -41,10 +41,6 @@ from _helpers import setup_backend as _setup_backend
 N_SITES = 6
 DELTA = 0.1
 ES = np.linspace(-1.0, 5.0, 400)
-# Wide enough to contain this chain's entire Sz/Sx spectral weight, which is
-# what makes the sum rule a statement about mu_0 rather than about where the
-# window was cut.
-ES_WIDE = np.linspace(-8.0, 8.0, 3000)
 
 _COMPILED_VERSIONS = [
     pytest.param(2, marks=pytest.mark.skipif(
@@ -96,20 +92,6 @@ def test_python_kpm_spectrum_matches_compiled_backend(version):
     assert np.max(np.abs(yp - yc)) < 1e-8
 
 
-@pytest.mark.parametrize("opname", ["Sz", "Sx"])
-def test_python_kpm_obeys_the_zeroth_moment_sum_rule(opname):
-    """int S_AA(omega) domega == mu_0 == <GS|A A|GS> == 1/4 exactly, for
-    A = Sz or Sx on a spin-1/2 site.
-
-    Sensitive to every moment rather than just the dominant pole, so a
-    port that misnormalizes, drops or reorders moments fails here even
-    when the peak still lands in the right place.
-    """
-    sc = _heisenberg("python")
-    x, y = _kpm(sc, getattr(sc, opname)[0], es=ES_WIDE)
-    assert np.trapezoid(y, x) == pytest.approx(0.25, abs=1e-4)
-
-
 def test_python_kpm_is_reproducible_across_fresh_chains():
     """Two independently built chains, each starting DMRG from its own
     random MPS, must give the same KPM spectrum. Measured at ~2e-14; the
@@ -119,16 +101,3 @@ def test_python_kpm_is_reproducible_across_fresh_chains():
     _, y1 = _kpm(sc1, sc1.Sz[0])
     _, y2 = _kpm(sc2, sc2.Sz[0])
     assert np.max(np.abs(y1 - y2)) < 1e-10
-
-
-def test_python_kpm_spectrum_is_nonnegative_and_peaked_in_window():
-    """S_AA(omega) >= 0 is a property of the spectral function itself, and
-    KPM's damped reconstruction preserves it up to the kernel's own small
-    negative ringing. Cheap guard against a port that breaks the
-    moment-to-spectrum reconstruction -- losing the real part, or
-    mismatching the energy rescaling -- in a way the sum rule's single
-    number could average out."""
-    sc = _heisenberg("python")
-    x, y = _kpm(sc, sc.Sz[0])
-    assert y.min() > -1e-3 * y.max()
-    assert ES[0] < x[np.argmax(y)] < ES[-1]

@@ -13,7 +13,7 @@ import numpy as np
 import pytest
 import scipy.linalg as dlg
 
-from dmrgpy import cppext, fermionchain, spinchain
+from dmrgpy import cppext, spinchain
 from dmrgpy.biorthogonalevolution import BiorthogonalDriftWarning
 from dmrgpy import timedependent
 
@@ -106,7 +106,7 @@ def test_matches_exact_biorthogonal_evolution(version, model):
     assert not rep["hermitian"]
 
 
-@pytest.mark.parametrize("model", ["heisenberg", "ising"])
+@pytest.mark.parametrize("model", ["heisenberg"])
 def test_ed_route_matches_exact(model):
     n, nt, dt = 6, 21, 0.1
     sc = spinchain.Spin_Chain([2]*n, mode="ED")
@@ -128,7 +128,7 @@ def test_biorthogonal_is_not_the_normalized_observable():
     assert np.max(np.abs(bio - nrm)) > 1e-2
 
 
-@pytest.mark.parametrize("version", BACKENDS)
+@pytest.mark.parametrize("version", BACKENDS[:1])
 def test_hermitian_h_is_evolve_and_measure(version):
     n, nt, dt = 8, 15, 0.1
     sc = spinchain.Spin_Chain([2]*n, itensor_version=version)
@@ -149,15 +149,6 @@ def test_hermitian_h_is_evolve_and_measure(version):
     assert np.max(np.abs(vals - ref)) < 1e-8
 
 
-@pytest.mark.parametrize("version", BACKENDS)
-def test_first_value_is_the_start_expectation(version):
-    sc, wf = _chain(version, 6, "ising")
-    ts, vals = sc.evolve_and_measure_biorthogonal(sc.Sz[1], wf, nt=2,
-                                                  dt=0.1)
-    ref = sc.vev(sc.Sz[1], wf=wf)
-    assert vals[0] == pytest.approx(ref, abs=1e-10)
-
-
 def test_drift_above_the_bound_warns():
     """At maxm=2 the truncation breaks the conservation of <L|R>: on the
     Ising chain the error is 4.7e-3 and the drift 6.9e-3 by t=3."""
@@ -167,12 +158,6 @@ def test_drift_above_the_bound_warns():
             sc.Sz[3], wf, nt=31, dt=0.1, info=True)
     assert not rep["converged"]
     assert rep["certificate"] > 1e-3
-
-
-def test_start_state_is_required():
-    sc, wf = _chain("python", 4, "ising")
-    with pytest.raises(ValueError, match="start state"):
-        sc.evolve_and_measure_biorthogonal(sc.Sz[1], None, nt=2, dt=0.1)
 
 
 @pytest.mark.skipif(not cppext.available(3),
@@ -188,25 +173,6 @@ def test_python_matches_v3_at_larger_size():
                 sc.Sz[10], wf, nt=nt, dt=dt, info=True)
         out[version] = vals
     assert np.max(np.abs(out["python"] - out[3])) < 1e-6
-
-
-def test_ed_state_of_another_sector_is_refused():
-    """Nf=2 and Nf=4 on 6 spinless sites both have 15 states, so only the
-    sector check tells the two bases apart."""
-    n = 6
-    fc = fermionchain.Fermionic_Chain(n)
-    fc.mode = "ED"
-    h = 0
-    for i in range(n - 1):
-        h = h + fc.Cdag[i]*fc.C[i+1]
-    h = h + h.get_dagger()
-    fc.set_conserved_sector(Nf=2)
-    fc.set_hamiltonian(h)
-    wf = fc.get_gs()
-    fc.set_conserved_sector(Nf=4)
-    fc.set_hamiltonian(h + 0.3j*fc.N[0])
-    with pytest.raises(ValueError, match="sector"):
-        fc.evolve_and_measure_biorthogonal(fc.N[2], wf, nt=3, dt=0.1)
 
 
 def _paper_chain(sc, n, k):

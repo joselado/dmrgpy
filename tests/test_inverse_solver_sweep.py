@@ -14,7 +14,6 @@ import numpy as np
 import pytest
 
 from dmrgpy import cppext, spinchain
-from dmrgpy.pyitensor import implicit
 from _helpers import julia_live_param
 
 # every julia_live test carries the julia_live id, so -k "not julia_live"
@@ -43,7 +42,7 @@ def _exact(sc, A, B):
     return np.vdot(b, np.linalg.solve(Am, b))
 
 
-@pytest.mark.parametrize("which", ["complex", "definite", "indefinite"])
+@pytest.mark.parametrize("which", ["complex", "indefinite"])
 def test_resolvent_matches_ed(which):
     """z - H off the real axis, H - e below the spectrum, and H - e between
     two eigenvalues, at a bond dimension that holds every state"""
@@ -60,30 +59,6 @@ def test_resolvent_matches_ed(which):
         x = sc.applyinverse(A, psi, delta=1e-8)
     exact = _exact(sc, A, B)
     assert abs(psi.dot(x) - exact)/abs(exact) < 1e-7
-
-
-def test_residual_history_falls():
-    sc, h = _chain()
-    e0 = sc.gs_energy()
-    s = sc._session
-    A = s._mpo(((e0 + 1.0 + 0.1j) - h).to_terms())
-    psi = (sc.Sz[3]*sc.get_gs()).cpp_handle
-    x, history = implicit.linear_solve(psi, A, 1e-12, 64, 1e-10, nsweeps=6)
-    # below the 1e-8 floor of <r|r>; the history stops at the solve's own
-    # floor, 9.5e-12 of the start on the complex route and 1.1e-11 on the
-    # real one, so the bound is a decade above it
-    assert min(history) < 1e-10*history[0]
-
-
-def test_cvm_explicit_matches_ed():
-    sc, h = _chain()
-    B = sc.Sz[3]
-    es = np.linspace(0.3, 3.0, 6)
-    _, d = sc.get_dynamical_correlator(submode="CVM_explicit", name=(B, B),
-                                       es=es, delta=0.1)
-    _, dex = sc.get_dynamical_correlator(mode="ED", submode="ED", name=(B, B),
-                                         es=es, delta=0.1)
-    assert np.max(np.abs(np.real(d) - np.real(dex))) < 1e-6*np.max(np.abs(dex))
 
 
 def test_unknown_solver_raises():

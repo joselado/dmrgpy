@@ -45,7 +45,7 @@ def test_the_default_rule_is_accurate_from_infinite_temperature():
     assert gauss < 1e-8
 
 
-@pytest.mark.parametrize("T", [5.0, 0.5, 0.05])
+@pytest.mark.parametrize("T", [0.05])
 def test_ed_route_is_the_boltzmann_average(T):
     """mode="ED" evolves the exact e^{-tau H} on the grid"""
     ev = _spectrum(4)[0]
@@ -54,11 +54,11 @@ def test_ed_route_is_the_boltzmann_average(T):
     assert e == pytest.approx(_boltzmann(ev, T), abs=1e-9)
 
 
-@pytest.mark.parametrize("version", [
-    "python",
-    pytest.param(3, marks=pytest.mark.skipif(not cppext.available(3),
-                 reason="needs the compiled itensor_version=3 extension"))])
-@pytest.mark.parametrize("T", [1.0, 0.1])
+@pytest.mark.parametrize("T,version", [
+    (1.0, "python"),
+    pytest.param(0.1, 3, marks=pytest.mark.skipif(not cppext.available(3),
+                 reason="needs the compiled itensor_version=3 extension"))],
+    ids=["1.0-python", "0.1-3"])
 def test_dmrg_route_is_the_boltzmann_average(version, T):
     """4.1e-6 (relative) at T=1 and 6e-8 at T=0.1 on both backends: the
     floor is the truncation at cutoff=1e-12 of every factor solve, four
@@ -81,21 +81,6 @@ def test_julia_live_route_is_the_boltzmann_average(version):
                              anneal_method="implicit")
     assert nst == 0
     assert abs(e - exact)/abs(exact) < 1e-5
-
-
-def test_options_reach_the_steps():
-    """the trapezoid rule through anneal_options gives its own, larger
-    error, the one of its closed form"""
-    ev = _spectrum(4)[0]
-    e, m, nst, wl = _thermal(4, 1.0, mode="DMRG", anneal_method="implicit",
-                             anneal_options=dict(order=2, nsteps=8))
-    assert e == pytest.approx(_closed_form(ev, 1.0, 2, 8), abs=1e-5)
-    assert abs(e - _boltzmann(ev, 1.0)) > 1e-4
-
-
-def test_infinite_temperature_is_the_singlet_purification():
-    e, m, nst, wl = _thermal(3, float("inf"), anneal_method="implicit")
-    assert e == pytest.approx(0.0, abs=1e-12)
 
 
 def test_unknown_method_and_option_raise():
@@ -121,21 +106,6 @@ _v3 = pytest.mark.skipif(not cppext.available(3),
                          reason="needs the compiled itensor_version=3 extension")
 
 
-def test_counts_behind_the_choice():
-    """4 sites: 480 Taylor applications against 112 solves at T=0.01, the
-    grid; 16 against 64 at T=0.5, Taylor"""
-    tc = thermal.Thermal_Spin_Chain(["S=1/2"]*4, itensor_version="python")
-    h = sum(tc.Sx[i]*tc.Sx[i+1] + tc.Sy[i]*tc.Sy[i+1] + tc.Sz[i]*tc.Sz[i+1]
-            for i in range(3))
-    tc.set_hamiltonian(h)
-    ev = _spectrum(4)[0]
-    erange = (ev.min(), ev.max())
-    ta, im = thermal.anneal_counts(tc, 0.01, erange)
-    assert ta >= thermal._AUTO_RATIO*im
-    ta, im = thermal.anneal_counts(tc, 0.5, erange)
-    assert ta < im
-
-
 @_v3
 def test_default_takes_the_grid_on_v3_at_low_temperature():
     ev = _spectrum(4)[0]
@@ -158,27 +128,3 @@ def test_default_keeps_taylor_on_julia_live(version):
     wf = tc.MBChain.random_mps()
     assert thermal.auto_anneal_method(tc, wf, 0.01,
                                       (ev.min(), ev.max())) == "taylor"
-
-
-@pytest.mark.parametrize("mode", ["ED", "DMRG"])
-def test_default_keeps_taylor_on_python_and_ed(mode):
-    e, m, nst, wl = _thermal(4, 0.01, version="python", mode=mode)
-    assert nst > 0
-
-
-@_v3
-def test_default_keeps_a_configured_taylor_stepper():
-    e, m, nst, wl = _thermal(4, 0.01, version=3, mode="DMRG", anneal_order=8)
-    assert nst > 0
-
-
-@_v3
-def test_default_keeps_taylor_above_the_temperature_bound(monkeypatch):
-    """with any count ratio accepted, T=0.5 > 0.05 J still takes Taylor:
-    the count alone takes the grid at T=0.5 on 100 sites, where it is less
-    accurate and was never timed"""
-    monkeypatch.setattr(thermal, "_AUTO_RATIO", 0.0)
-    e, m, nst, wl = _thermal(4, 0.5, version=3, mode="DMRG")
-    assert nst > 0
-    e, m, nst, wl = _thermal(4, 0.04, version=3, mode="DMRG")
-    assert nst == 0

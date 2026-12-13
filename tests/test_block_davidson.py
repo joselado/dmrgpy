@@ -94,10 +94,18 @@ def eigs_products(hm, k, seed):
     return cnt[0]
 
 
-@pytest.mark.parametrize("make", [pt_chain, nonreciprocal_chain, driven_xxz])
-@pytest.mark.parametrize("seed", [0, 1, 2])
-def test_gate_on_ed_vectors(make, seed):
-    ch, h = make()
+GATE_CASES = [pytest.param(make, seed, None, id="%d-%s" % (seed, make.__name__))
+              for seed in (0, 1, 2)
+              for make in (pt_chain, nonreciprocal_chain, driven_xxz)]
+# the default suite runs the non-reciprocal chain at 8 sites (256 states),
+# the full suite the nine cases above at their own sizes
+GATE_CASES.append(pytest.param(nonreciprocal_chain, 1, 8,
+                               id="1-nonreciprocal_chain-8"))
+
+
+@pytest.mark.parametrize("make,seed,n", GATE_CASES)
+def test_gate_on_ed_vectors(make, seed, n):
+    ch, h = make() if n is None else make(n)
     hm = dense(ch, h)
     w = dlg.eigvals(hm)
     th, vecs, res, info = blockdavidson.block_davidson(ch, h, 4, mode="ED",
@@ -148,20 +156,6 @@ def test_ritz_values_below_the_spectrum_appear_and_go(monkeypatch):
     assert np.min(trace) < exact[0] - 0.5
     assert info["converged"]
     assert matched(th, exact[:4], 1e-3) == 4
-
-
-def test_refuses_mps():
-    """MPS go to block_davidson_mps, which measures what it reports."""
-    ch, h = pt_chain(4)
-    ch.setup_python()
-    with pytest.raises(NotImplementedError, match="block_davidson_mps"):
-        blockdavidson.block_davidson(ch, h, 2, mode="DMRG")
-
-
-def test_basis_too_small_for_a_restart():
-    ch, h = pt_chain(4)
-    with pytest.raises(ValueError, match="mmax"):
-        blockdavidson.block_davidson(ch, h, 4, mode="ED", mmax=12)
 
 
 def test_space_smaller_than_the_block():

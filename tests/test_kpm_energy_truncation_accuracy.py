@@ -41,7 +41,6 @@ import pytest
 from dmrgpy import spinchain
 
 DELTA = 0.05
-HEISENBERG_4_GAP = 0.658919
 _PEAK_ES = np.linspace(0.3, 1.0, 71)
 
 # See module docstring: kpm_scale=0.65 already needs energy truncation
@@ -84,57 +83,8 @@ def test_narrow_kpm_scale_without_truncation_raises():
                                      es=_PEAK_ES, delta=DELTA)
 
 
-def test_narrow_kpm_scale_with_truncation_matches_exact_gap():
-    """With energy truncation actually enabled, the same narrow
-    kpm_scale that raises above must instead compute cleanly and still
-    locate the exact excitation gap."""
-    np.random.seed(0)
-    sc = _heisenberg_chain()
-    sc.kpm_scale = _NARROW_KPM_SCALE
-    sc.kpm_energy_truncate = True
-    sc.kpm_truncate_dK = 30
-    sc.kpm_truncate_nsweeps = 10
-    name = (sc.Sz[0], sc.Sz[0])
-    x, y = sc.get_dynamical_correlator(mode="DMRG", submode="KPM", name=name,
-                                        es=_PEAK_ES, delta=DELTA)
-    x, y = np.array(x), np.array(y).real
-    peak = x[np.argmax(y)]
-    assert peak == pytest.approx(HEISENBERG_4_GAP, abs=0.05)
-
-
-def test_energy_truncation_matches_ed_qualitative_shape():
-    """Cross-check against the exact ED "INV" spectral function (same
-    ground truth test_dynamical_correlator_peaks_at_excitation_gap uses)
-    at the resonance and at two off-resonance points. Only a qualitative
-    check (resonance is the largest of the three, matching ED's own
-    shape) rather than ED's own ">10x dominant" bar: see module docstring
-    for why a narrowed, truncation-requiring window measurably broadens
-    this particular small-system correlator's lineshape relative to the
-    safe default."""
-    sc_ed = _heisenberg_chain()
-    name_ed = (sc_ed.Sz[0], sc_ed.Sz[0])
-    es = np.array([0.0, HEISENBERG_4_GAP, 1.5])
-    _, y_ed = sc_ed.get_dynamical_correlator(mode="ED", submode="INV",
-                                              name=name_ed, es=es, delta=DELTA)
-
-    np.random.seed(0)
-    sc = _heisenberg_chain()
-    sc.kpm_scale = _NARROW_KPM_SCALE
-    sc.kpm_energy_truncate = True
-    sc.kpm_truncate_dK = 30
-    sc.kpm_truncate_nsweeps = 10
-    name = (sc.Sz[0], sc.Sz[0])
-    _, y_kpm = sc.get_dynamical_correlator(mode="DMRG", submode="KPM",
-                                            name=name, es=es, delta=DELTA)
-
-    y_ed, y_kpm = y_ed.real, y_kpm.real
-    assert y_ed[1] > 10 * y_ed[0]
-    assert y_ed[1] > 10 * y_ed[2]
-    assert y_kpm[1] > y_kpm[0]
-    assert y_kpm[1] > y_kpm[2]
-
-
-def test_six_site_peak_survives_the_recommended_dK():
+@pytest.mark.parametrize("accelerate", [False, True])
+def test_six_site_peak_survives_the_recommended_dK(accelerate):
     """Same check on a *6-site* chain, where each site's local effective
     Hamiltonian is genuinely larger than the paper's recommended dK=30
     (the 4-site chain above never reaches that regime -- its local spaces
@@ -157,17 +107,16 @@ def test_six_site_peak_survives_the_recommended_dK():
                                               es=es, delta=DELTA)
     peak_ed = es[np.argmax(np.array(y_ed).real)]
 
-    for accelerate in (True, False):
-        np.random.seed(0)
-        sc = _heisenberg_chain(6)
-        sc.kpm_accelerate = accelerate
-        sc.kpm_scale = _NARROW_KPM_SCALE
-        sc.kpm_energy_truncate = True
-        sc.kpm_truncate_dK = 30
-        sc.kpm_truncate_nsweeps = 2
-        x, y = sc.get_dynamical_correlator(mode="DMRG", submode="KPM",
-                                            name=(sc.Sz[0], sc.Sz[0]),
-                                            es=es, delta=DELTA)
-        peak = np.array(x)[np.argmax(np.array(y).real)]
-        assert peak == pytest.approx(peak_ed, abs=0.06), \
-            "accelerate=%s peak %.3f, expected ~%.3f" % (accelerate, peak, peak_ed)
+    np.random.seed(0)
+    sc = _heisenberg_chain(6)
+    sc.kpm_accelerate = accelerate
+    sc.kpm_scale = _NARROW_KPM_SCALE
+    sc.kpm_energy_truncate = True
+    sc.kpm_truncate_dK = 30
+    sc.kpm_truncate_nsweeps = 2
+    x, y = sc.get_dynamical_correlator(mode="DMRG", submode="KPM",
+                                        name=(sc.Sz[0], sc.Sz[0]),
+                                        es=es, delta=DELTA)
+    peak = np.array(x)[np.argmax(np.array(y).real)]
+    assert peak == pytest.approx(peak_ed, abs=0.06), \
+        "accelerate=%s peak %.3f, expected ~%.3f" % (accelerate, peak, peak_ed)

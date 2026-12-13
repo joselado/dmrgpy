@@ -48,11 +48,11 @@ def _sum(kernel, chains, cutoff, maxdim, monkeypatch, **kw):
     return ma._sum_densitymatrix(chains, cutoff=cutoff, maxdim=maxdim, **kw)
 
 
-@pytest.mark.parametrize("model", ["heisenberg", "long_range"])
-@pytest.mark.parametrize("maxdim", [None, 6])
+@pytest.mark.parametrize("model", ["long_range"])
+@pytest.mark.parametrize("maxdim", [6])
 def test_apply_kernel_equals_the_itensor_kernel(model, maxdim, monkeypatch):
-    """A real Heisenberg MPO and a complex non-Hermitian long-range one on
-    a complex random MPS, with and without a cut: the same state, the same
+    """A complex non-Hermitian long-range MPO on a complex random MPS,
+    with a cut: the same state, the same
     site legs, the gauge of center 1, with sites 2..n right-orthogonal as
     in the reference. The Chebyshev step and _chebyshev_norm2 read this
     gauge, and the exact sum is accurate in a cancellation only when the
@@ -72,10 +72,10 @@ def test_apply_kernel_equals_the_itensor_kernel(model, maxdim, monkeypatch):
         assert _rel(_vec(new, sites), _exact_product(K, x, sites)) < 1e-10
 
 
-@pytest.mark.parametrize("maxdim", [None, 7])
+@pytest.mark.parametrize("maxdim", [7])
 def test_sum_kernel_equals_the_itensor_kernel(maxdim, monkeypatch):
-    """Two and three complex inputs of different bond dimensions, with and
-    without a cut."""
+    """Two and three complex inputs of different bond dimensions, with a
+    cut."""
     sites, _ampo, _K, x = _case("long_range", 9, 16)
     y = ma.randomMPS(sites, 8, rng=np.random.default_rng(11))
     z = ma.randomMPS(sites, 5, rng=np.random.default_rng(12))
@@ -150,7 +150,7 @@ def _moments(old, accelerate, monkeypatch):
     return seen[-1]
 
 
-@pytest.mark.parametrize("accelerate", [True, False])
+@pytest.mark.parametrize("accelerate", [True])
 def test_kpm_moments_equal_the_old_path(accelerate, monkeypatch):
     """The whole recursion of a 6-site Heisenberg chain, the old kernels
     and the plain sum against the new ones, from the same seeded ground
@@ -159,38 +159,3 @@ def test_kpm_moments_equal_the_old_path(accelerate, monkeypatch):
     new = _moments(False, accelerate, monkeypatch)
     assert len(old) == len(new) > 50
     assert np.max(np.abs(new - old)) < 1e-10 * abs(old[0])
-
-
-def test_unknown_kernel_names_raise(monkeypatch):
-    sites, _ampo, K, x = _case("heisenberg", 4, 4)
-    monkeypatch.setattr(ma, "DENSITYMATRIX_KERNEL", "fused")
-    with pytest.raises(ValueError):
-        ma._apply_densitymatrix(K, x, maxdim=4)
-    monkeypatch.setattr(ma, "SUM_DENSITYMATRIX_KERNEL", "fused")
-    with pytest.raises(ValueError):
-        ma._sum_densitymatrix([x, x], maxdim=4)
-
-
-def test_autocorrelator_applies_its_operator_once(monkeypatch):
-    """An equal pair is built and applied once and needs no MPS sum to be
-    recognized as equal; a cross pair still takes the check. The moments
-    are those of the old path (test_kpm_moments_equal_the_old_path)."""
-    calls = []
-    orig = pch.Chain._same_mps
-
-    def spy(self, *args, **kwargs):
-        calls.append(1)
-        return orig(self, *args, **kwargs)
-    monkeypatch.setattr(pch.Chain, "_same_mps", spy)
-    sc = spinchain.Spin_Chain(["S=1/2"] * 5, itensor_version="python")
-    h = 0
-    for i in range(4):
-        h = h + sc.Sx[i] * sc.Sx[i + 1] + sc.Sy[i] * sc.Sy[i + 1] + sc.Sz[i] * sc.Sz[i + 1]
-    sc.set_hamiltonian(h)
-    es = np.linspace(-1, 4, 30)
-    sc.get_dynamical_correlator(mode="DMRG", submode="KPM", name=(sc.Sz[2], sc.Sz[2]),
-                                es=es, delta=0.2)
-    assert calls == []
-    sc.get_dynamical_correlator(mode="DMRG", submode="KPM", name=(sc.Sz[1], sc.Sz[2]),
-                                es=es, delta=0.2)
-    assert calls == [1]

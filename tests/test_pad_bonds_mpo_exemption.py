@@ -30,7 +30,6 @@ import pytest
 
 from dmrgpy import spinchain
 from dmrgpy.pyitensor import backend as bk
-from dmrgpy.pyitensor.tensor import commonIndex
 
 
 PAD = 24
@@ -66,12 +65,6 @@ def _mpo_dims(sc):
             for k in range(1, H.length() + 1)]
 
 
-def _mps_bonds(sc):
-    psi = sc.get_gs().cpp_handle
-    return [commonIndex(psi.A(k), psi.A(k + 1)).dim
-            for k in range(1, psi.length())]
-
-
 def test_padding_does_not_touch_the_hamiltonian_mpo(pad_restored):
     unpadded, _ = _solved_chain(None)
     padded, _ = _solved_chain(PAD)
@@ -79,16 +72,6 @@ def test_padding_does_not_touch_the_hamiltonian_mpo(pad_restored):
     # and the exemption is only interesting because the MPO is smaller than
     # the pad width -- otherwise padding would have been a no-op anyway.
     assert max(_mpo_dims(unpadded)) < PAD
-
-
-def test_padding_still_freezes_every_mps_bond(pad_restored):
-    """The other half of the rule: what padding is *for* still happens."""
-    unpadded, _ = _solved_chain(None)
-    padded, _ = _solved_chain(PAD)
-    assert set(_mps_bonds(padded)) == {PAD}
-    # the unpadded chain is the interesting comparison: its bonds ramp up
-    # from the chain edges, which is exactly the shape churn padding removes
-    assert len(set(_mps_bonds(unpadded))) > 1
 
 
 def test_padding_changes_no_energy(pad_restored):

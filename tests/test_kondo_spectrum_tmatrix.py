@@ -198,12 +198,3 @@ def test_every_occupied_initial_state_matches_the_brute_force_t_matrix():
     ref = _brute_dIdV(ks.e, [ks.Sx, ks.Sy, ks.Sz], ks.p, 0.1, EVS)
     got = _code_dIdV(ks, 0.1, EVS)
     assert np.max(np.abs(got - ref)) < 1e-10*np.max(np.abs(ref))
-
-
-def test_zero_field_spin_half_is_where_the_paper_form_was_already_exact():
-    """A free S=1/2 at B=0: every transition is elastic, so eq. 25's
-    argument and the T-matrix's coincide, and so do the three."""
-    ks = _ks(0*S12[2], S12)
-    ref = _brute_dIdV(ks.e, [ks.Sx, ks.Sy, ks.Sz], ks.p, 0.25, EVS)
-    assert np.allclose(_code_dIdV(ks, 0.25, EVS), ref, rtol=0., atol=1e-12)
-    assert np.allclose(_paper_eq25(ks, 0.25, EVS), ref, rtol=0., atol=1e-12)

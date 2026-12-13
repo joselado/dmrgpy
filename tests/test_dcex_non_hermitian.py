@@ -32,7 +32,7 @@ def _exact(ch, h, A, B, es, delta):
     return 1j * (G(delta) - G(-delta)) / (2 * np.pi)
 
 
-@pytest.mark.parametrize("pair", [(2, 2), (0, 2)])
+@pytest.mark.parametrize("pair", [(0, 2)])
 def test_ex_with_the_whole_space_is_exact(pair):
     """4 sites, nex=16, the dimension of the Fock space; (0,2) is not an
     adjoint pair and not a mirror pair either (reflection maps this H to

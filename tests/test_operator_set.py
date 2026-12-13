@@ -39,11 +39,9 @@ def _fermion(version):
     return fc, h, (fc.Cdag[1], fc.C[2], fc.N[0], fc.Cdag[3]*fc.C[4])
 
 
-MODELS = [("spin", _spin), ("fermion", _fermion)]
-
-
-@pytest.mark.parametrize("version", VERSIONS)
-@pytest.mark.parametrize("name,build", MODELS, ids=[m[0] for m in MODELS])
+@pytest.mark.parametrize("name,build,version", [
+    pytest.param("spin", _spin, 3, id="spin-3"),
+    pytest.param("fermion", _fermion, "python", id="fermion-python")])
 def test_matrix_element_against_ed(name, build, version):
     _needs(version)
     ch, h, (A, B, X, Y) = build(version)

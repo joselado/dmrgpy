@@ -80,7 +80,7 @@ def test_saturated_hermitian_pair_matches_lehmann_and_has_zero_variance(version)
     assert np.max(p["variance"]) < 1e-20
 
 
-@pytest.mark.parametrize("version", VERSIONS)
+@pytest.mark.parametrize("version", ["python"])
 def test_elastic_term_carries_the_ground_state_weight(version):
     """<Sz_0> != 0 in the field, so the n=GS term at w=0 is nonzero and
     the sum rule closes only with it."""
@@ -102,7 +102,7 @@ def test_saturated_complex_off_diagonal_pair_matches_lehmann(version):
     assert np.max(np.abs(y - ref)) < 1e-8
 
 
-@pytest.mark.parametrize("version", VERSIONS)
+@pytest.mark.parametrize("version", ["python"])
 def test_truncated_bond_dimension_shows_up_in_the_variance(version):
     sc = heisenberg(n=8, maxm=4, version=version)
     from dmrgpy import taskdmrg

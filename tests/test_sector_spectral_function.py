@@ -35,7 +35,6 @@ import pytest
 
 from dmrgpy import cppext, fermionchain, sectordc, spinchain
 from dmrgpy.multioperator import MO2matrix
-from dmrgpy.multioperatortk import charge as chargetk
 from dmrgpy.operatornames import name2MO
 
 TOL = 1e-5
@@ -80,20 +79,6 @@ def heisenberg_chain(n=6, backend="python"):
     sc.maxm = 40
     sc.nsweeps = 8
     return sc, h
-
-
-def hubbard_chain(n=4, u=8.0):
-    fc = fermionchain.Spinful_Fermionic_Chain_Native(n)
-    h = 0
-    for i in range(n - 1):
-        for cd, c in ((fc.Cdagup, fc.Cup), (fc.Cdagdn, fc.Cdn)):
-            h = h - cd[i] * c[i + 1] - cd[i + 1] * c[i]
-    for i in range(n):
-        h = h + u * fc.Nup[i] * fc.Ndn[i]
-    fc.set_hamiltonian(h)
-    fc.maxm = 60
-    fc.nsweeps = 10
-    return fc, h
 
 
 # -- ED references -------------------------------------------------------
@@ -187,12 +172,12 @@ def test_ladder_pair_matches_ed():
         compare_poles(info["energies"], info["weights"], ref_e, ref_w)
 
 
-@pytest.mark.parametrize("backend", ["python", 3])
+@pytest.mark.parametrize("backend", [3])
 def test_curve_matches_the_exact_ed_correlator(backend):
     """The broadened curve, in the convention every other submode returns
     -- the real part of what SECTOR gives is what mode="ED",
     submode="ED" gives."""
-    n = 6
+    n = 4
     sc, h = heisenberg_chain(n, backend=backend)
     Sp, Sm = name2MO("Sp", sc), name2MO("Sm", sc)
     es = np.linspace(-0.2, 4.0, 300)
@@ -242,7 +227,7 @@ def test_charge_indefinite_operators_are_decomposed():
     physically right decomposition. Checked against the exact ED
     correlator, since a wrong split would still produce a plausible
     spectrum."""
-    n = 6
+    n = 4
     sc, h = heisenberg_chain(n)
     es = np.linspace(-0.2, 4.0, 300)
     ref = spinchain.Spin_Chain([2] * n)
@@ -258,22 +243,6 @@ def test_charge_indefinite_operators_are_decomposed():
         assert np.max(np.abs(y.real - ye)) < 1e-4
 
 
-def test_charge_components_sum_back_to_the_operator():
-    """The decomposition is exact, not a projection: the pieces add up to
-    the original operator, and each piece's *measured* charge is the one
-    it was filed under."""
-    n = 6
-    sc, _ = heisenberg_chain(n)
-    ed = sc.get_ED_obj()
-    for op in (sc.Sx[0], sc.Sy[1], sc.Sz[0], sc.Sx[0] * sc.Sx[2]):
-        parts = chargetk.charge_components(sc, op, ("Sz",))
-        M = np.array(MO2matrix(op, ed).todense())
-        S = sum(np.array(MO2matrix(v, ed).todense()) for v in parts.values())
-        assert np.max(np.abs(M - S)) < 1e-12
-        for q, piece in parts.items():
-            assert chargetk.multioperator_charge(sc, piece, ("Sz",)) == q
-
-
 def test_the_single_sector_primitive_refuses_a_multi_channel_pair():
     """sector_poles describes ONE sector -- its info dict names it and
     carries that sector's matrix elements -- so a pair spanning two
@@ -282,16 +251,6 @@ def test_the_single_sector_primitive_refuses_a_multi_channel_pair():
     sc, _ = heisenberg_chain(6)
     with pytest.raises(ValueError, match="charge channels"):
         sectordc.sector_poles(sc, name=(sc.Sx[0], sc.Sx[0]), nex=4)
-
-
-def test_charges_that_do_not_cancel_are_rejected():
-    """<0|A|n><n|B|0> is then zero for every n. Returning a zero spectrum
-    for what is almost always a typo'd operator order would be worse."""
-    sc, _ = heisenberg_chain(6)
-    Sp = name2MO("Sp", sc)
-    with pytest.raises(ValueError, match="do not cancel"):
-        sc.get_dynamical_correlator(submode="SECTOR",
-                                    name=(Sp[0], Sp[0]), nex=4)
 
 
 @pytest.mark.skipif(not cppext.available(2), reason="needs the v2 extension")
@@ -401,38 +360,10 @@ def test_spectral_function_gap_and_mu_match_ed():
     assert part.min() > 0 > hole.max()
 
 
-def test_hubbard_mott_gap_on_itensor_v3():
-    """The headline case, on the compiled backend: a half-filled Hubbard
-    chain's spectral function, whose gap must match E_0^{N+1}+E_0^{N-1}
-    -2E_0^N from sector-restricted ED, and whose mu is U/2 by
-    particle-hole symmetry."""
-    n, u = 4, 8.0
-    fc, h = hubbard_chain(n, u=u)
-    assert fc.itensor_version == 3
-    fc.set_conserved_sector(Nf=n, Sz=0)
-    x, A, info = fc.get_spectral_function(
-        i=1, spin="up", nex=4, es=np.linspace(-10, 10, 200), delta=0.3,
-        return_poles=True, quiet=True)
-    assert info["particle"]["sector"] == {"Nf": n + 1, "Sz": 1}
-    assert info["hole"]["sector"] == {"Nf": n - 1, "Sz": -1}
-    assert info["mu"] == pytest.approx(u / 2, abs=1e-4)  # particle-hole symmetric
-    ed = fc.get_ED_obj()
-    H = np.array(MO2matrix(h, ed).todense())
-    dn = np.diag(np.array(MO2matrix(sum(fc.Ntot), ed).todense())).real
-    dz = np.diag(np.array(MO2matrix(2 * sum(fc.Sz), ed).todense())).real
-
-    def e0(nf, sz):
-        sel = (np.abs(dn - nf) < 1e-9) & (np.abs(dz - sz) < 1e-9)
-        return float(np.linalg.eigvalsh(H[np.ix_(sel, sel)])[0])
-
-    gap = e0(n + 1, 1) + e0(n - 1, -1) - 2 * e0(n, 0)
-    assert info["gap"] == pytest.approx(gap, abs=1e-4)
-
-
 def test_spin_spectral_function_channels_match_ed():
     """All three Sz channels against the exact ED correlator, and their
     documented combination S^zz+(S^{+-}+S^{-+})/2."""
-    n = 6
+    n = 4
     sc, h = heisenberg_chain(n)
     es = np.linspace(-0.2, 4.0, 300)
     x, S, info = sc.get_spin_spectral_function(
@@ -462,7 +393,7 @@ def test_longitudinal_channel_elastic_pole_is_optional():
     n = 6
     sc, _ = heisenberg_chain(n)
     es = np.linspace(-0.2, 4.0, 100)
-    common = dict(i=0, nex=20, es=es, delta=0.1, return_poles=True, quiet=True)
+    common = dict(i=0, nex=4, es=es, delta=0.1, return_poles=True, quiet=True)
     raw = sc.get_spin_spectral_function(**common)[2]
     con = sc.get_spin_spectral_function(connected=True, **common)[2]
     assert np.min(np.abs(raw["channels"]["zz"]["energies"])) < 1e-8

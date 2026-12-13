@@ -23,8 +23,7 @@ import pytest
 from dmrgpy import bosonchain, cppext, spinchain
 from dmrgpy.lindblad import Lindblad_Chain
 
-from test_nh_dmrg import (nh_asymmetric_hopping_chain, nh_fermion_chain,
-                          nh_pt_spin_chain)
+from test_nh_dmrg import nh_fermion_chain, nh_pt_spin_chain
 
 pytestmark = pytest.mark.skipif(not cppext.available(3),
                                 reason="the itensor_version=3 extension is not compiled")
@@ -58,10 +57,9 @@ def test_hermitian_levels_against_ed():
     assert abs(obs(O, 0) - obs_ed(O, 0)) < 1e-5
 
 
-@pytest.mark.parametrize("model", [nh_asymmetric_hopping_chain,
-                                   nh_pt_spin_chain, nh_fermion_chain])
+@pytest.mark.parametrize("model", [nh_pt_spin_chain, nh_fermion_chain])
 def test_non_hermitian_lowest_levels_against_ed(model):
-    """The three models of test_krylov_spectrum.py; a non-Hermitian G
+    """Two of the three NH models of test_nh_dmrg.py; a non-Hermitian G
     takes the Arnoldi TDVP step. The tolerance is twice the worst level
     measured on v3 over seeds 0 to 4 (6.4e-4, PT spin chain, seed 0);
     "python" spreads the same way over its own draws (up to 4.1e-4 on the
@@ -170,7 +168,7 @@ def test_seeded_sector_bose_hubbard_against_ed(version):
     assert abs(lam[k] - target) < 1e-4
 
 
-@pytest.mark.parametrize("version", [3, "python"])
+@pytest.mark.parametrize("version", [3])
 def test_hermiticity_probe_puts_the_sweep_parameters_back(version):
     """The witness of is_hermitian() runs at a bond dimension of at most 8
     and used to leave the session there; get_krylov_spectrum on v3 then

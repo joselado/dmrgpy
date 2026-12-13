@@ -37,7 +37,6 @@ import numpy as np
 import pytest
 
 from dmrgpy import cppext, groundstate, spinchain, thermal
-from dmrgpy.manybodychain import Many_Body_Chain
 
 from _helpers import julia_available
 
@@ -52,6 +51,18 @@ def _backend(version):
 
 
 BACKENDS = [_backend("python"), _backend(3)]
+
+
+def _value_first(value, label, version):
+    """The case (value, version) with the id label-backend"""
+    p = _backend(version)
+    return pytest.param(value, version, id="%s-%s" % (label, p.id), marks=p.marks)
+
+
+def _backend_first(version, value):
+    """The case (version, value) with the id backend-value"""
+    p = _backend(version)
+    return pytest.param(version, value, id="%s-%s" % (p.id, value), marks=p.marks)
 
 
 def _require_julia(version):
@@ -115,7 +126,7 @@ NHKPM = dict(submode="KPM", es=np.linspace(0.0, 4.0, 5), delta=0.3,
 
 # ------------------------------------------------------- julia-warm-start
 
-@pytest.mark.parametrize("version", BACKENDS + [_backend("julia_live")])
+@pytest.mark.parametrize("version", [_backend("julia_live")])
 def test_warm_start_setters_reach_the_solver(version):
     """The two exact members of the 3-site ground doublet, built from the
     solved state as (Sz_tot -+ 1/2)|s>: a guess is swept from and stays on
@@ -195,7 +206,7 @@ def test_julia_kpm_measures_a_set_state_from_its_own_energy(version):
 # ------------------------------------------------------ generalized-cache
 
 @pytest.mark.parametrize("version", BACKENDS)
-@pytest.mark.parametrize("solved_first", [False, True], ids=["fresh", "solved"])
+@pytest.mark.parametrize("solved_first", [False], ids=["fresh"])
 def test_correlator_after_gs_energy_generalized_reads_the_generalized_state(
         version, solved_first):
     """On a chain whose send cache was empty (never solved) the correlator
@@ -221,8 +232,9 @@ def test_correlator_after_gs_energy_generalized_reads_the_generalized_state(
     assert abs(np.real(_expect(wg, sc.Sz[0]))) > 0.1
 
 
-@pytest.mark.parametrize("version", BACKENDS)
-@pytest.mark.parametrize("solved_first", [False, True], ids=["fresh", "solved"])
+@pytest.mark.parametrize("solved_first,version", [
+    _value_first(False, "fresh", "python"), _value_first(True, "solved", 3),
+    _value_first(True, "solved", "python")])
 def test_nh_correlator_after_gs_energy_generalized_reads_the_generalized_state(
         version, solved_first):
     """The non-Hermitian route: neither NH solve put H on the session, so
@@ -246,8 +258,9 @@ def test_nh_correlator_after_gs_energy_generalized_reads_the_generalized_state(
     assert abs(np.real(_expect(wg, sc.Sz[0]))) > 0.1
 
 
-@pytest.mark.parametrize("method", ["nhdmrg", "imaginary_time"])
-@pytest.mark.parametrize("version", BACKENDS)
+@pytest.mark.parametrize("version,method", [
+    _backend_first("python", "nhdmrg"),
+    _backend_first(3, "imaginary_time")])
 def test_first_nh_correlator_does_not_resolve_a_solved_chain(version, method,
                                                              monkeypatch):
     """After a plain NH-DMRG solve the first correlator solved NH-DMRG a
@@ -289,7 +302,7 @@ def thermal3():
     return float(np.real(np.sum(p*np.diag(U.conj().T @ ZZ @ U))))
 
 
-@pytest.mark.parametrize("version", BACKENDS + [_backend(2), pytest.param("ED", id="ED")])
+@pytest.mark.parametrize("version", [_backend("python"), _backend(2), pytest.param("ED", id="ED")])
 def test_every_reader_of_the_thermal_chain_measures_the_annealed_state(
         thermal3, version):
     """MBChain.vev() and the KPM sum rule on mode="ED" read the singlet
@@ -329,7 +342,7 @@ def test_every_reader_of_the_thermal_chain_measures_the_annealed_state(
     assert np.real(_quiet(lambda: mb.vev(zz))) == pytest.approx(own, abs=1e-10)
 
 
-@pytest.mark.parametrize("version", BACKENDS)
+@pytest.mark.parametrize("version", [_backend("python")])
 def test_zero_temperature_thermal_chain_is_the_solved_ground_state(version):
     """The T<=1e-5 branch no longer writes a copy back over MBChain's own
     solved state; the state returned is that ground state, normalized."""
@@ -365,7 +378,7 @@ def test_nh_kpm_refuses_a_right_state_with_no_left_partner(version):
                                                       **NHKPM))
 
 
-@pytest.mark.parametrize("version", BACKENDS)
+@pytest.mark.parametrize("version", [_backend(3)])
 def test_nh_kpm_runs_on_the_pair_of_a_solve(version):
     """The pairing check passes on the chain's own NH-DMRG pair, before and
     after a set state is replaced by a fresh solve."""
@@ -379,7 +392,7 @@ def test_nh_kpm_runs_on_the_pair_of_a_solve(version):
     assert np.max(np.abs(y2 - y)) < 1e-3*np.max(np.abs(y))
 
 
-@pytest.mark.parametrize("version", BACKENDS + [_backend(2)])
+@pytest.mark.parametrize("version", [_backend("python"), _backend(2)])
 def test_nh_gs_energy_wf0_is_taken_or_refused(version):
     """gs_energy(wf0=x) on a non-Hermitian chain returned the NH-DMRG energy
     with |<x|wf0>|^2 = 0.02 to 0.11: NH-DMRG takes no start state, so x is
@@ -396,15 +409,7 @@ def test_nh_gs_energy_wf0_is_taken_or_refused(version):
 
 # -------------------------------------------------------- maxde-per-site
 
-def test_maxde_is_documented_per_site():
-    for f in (Many_Body_Chain.gs_energy, groundstate.gs_energy_single):
-        doc = f.__doc__ or ""
-        assert "maxde" in doc and re.search(r"per.site", doc, re.I)
-    assert re.search(r"divided by the number\s+of sites",
-                     Many_Body_Chain.gs_energy_fluctuation.__doc__)
-
-
-@pytest.mark.parametrize("version", BACKENDS)
+@pytest.mark.parametrize("version", [_backend("python")])
 def test_maxde_compares_the_fluctuation_per_site(version):
     """The loop's first reading is gs_energy_fluctuation()/ns of the first
     solve, and it stops once gs_energy_fluctuation()/ns is below maxde."""

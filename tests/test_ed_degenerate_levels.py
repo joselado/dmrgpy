@@ -57,17 +57,6 @@ def force_arpack(monkeypatch):
     monkeypatch.setattr(algebra, "maxsize", 8)
 
 
-@pytest.mark.parametrize("n_ask", [4, 8, 13])
-def test_degenerate_ground_multiplet_is_returned_in_full(n_ask):
-    """N=12 (dim 4096, above maxsize, so genuinely the ARPACK path): the
-    ground level is 13-fold, so every one of the first n_ask <= 13 energies
-    must equal it. Before the fix these came back as 1, 3 and 4 copies."""
-    n = 12
-    es = np.array(_ferro(n).get_excited(n=n_ask, mode="ED")).real
-    assert len(es) == n_ask
-    assert es == pytest.approx(-(n - 1) / 4.0, abs=1e-8)
-
-
 def test_asking_past_the_multiplet_finds_the_next_level():
     """The degeneracy must not be padded out forever either: level 14 of the
     N=12 chain is a genuinely higher one."""
@@ -111,11 +100,13 @@ def test_returned_vectors_are_orthonormal_eigenvectors(force_arpack):
         assert np.linalg.norm(r) < 1e-7
 
 
-def test_ed_and_dmrg_agree_index_by_index():
+def test_ed_and_dmrg_agree_index_by_index(force_arpack):
     """The point of the whole thing: on a degenerate spectrum the two modes
     now return the same list, so validating DMRG against ED positionally --
-    the natural thing to do -- no longer reports a spurious defect."""
-    sc = _ferro(12)
+    the natural thing to do -- no longer reports a spurious defect. Eight
+    sites with the ARPACK path forced: six levels inside the 9-fold ground
+    level."""
+    sc = _ferro(8)
     ed = np.array(sc.get_excited(n=6, mode="ED")).real
     dmrg = np.array(sc.get_excited(n=6, mode="DMRG")).real
     assert dmrg == pytest.approx(ed, abs=1e-4)

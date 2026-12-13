@@ -78,11 +78,14 @@ def test_the_number_basis_alone_is_refused_naming_the_quadrature():
 
 
 T = 0.5
-SEEDS = (1, 2, 3)
 
 
-@pytest.mark.parametrize("v", ["python", V3])
-def test_metts_with_the_quadrature_agrees_with_ed(v):
+# the small run in the default suite, the present size in the full suite
+@pytest.mark.parametrize("seeds,nsamples,nwarmup", [
+    pytest.param((1, 2), 30, 5, id="small"),
+    pytest.param((1, 2, 3), 60, 10, id="full")])
+@pytest.mark.parametrize("v", ["python"])
+def test_metts_with_the_quadrature_agrees_with_ed(v, seeds, nsamples, nwarmup):
     """("N","X") on the pair-term chain: every seed within 4 error bars of
     the exact thermal values, and the parity (-1)^N, +-1 at stderr 0 when
     the samples are frozen in one sector, is sampled"""
@@ -93,11 +96,12 @@ def test_metts_with_the_quadrature_agrees_with_ed(v):
         return [h, bc.N[0], bc.X[1], par]
     bc, h = bose_hubbard(v, 3)
     exact = [np.real(bc.vev(o, mode="ED", T=T)) for o in observables(bc, h)]
-    for seed in SEEDS:
+    for seed in seeds:
         bc, h = bose_hubbard(v, 3)
         with contextlib.redirect_stdout(io.StringIO()):
-            r = bc.metts_vev(observables(bc, h), T, nsamples=60, nwarmup=10,
-                             basis_ops=("N", "X"), seed=seed)
+            r = bc.metts_vev(observables(bc, h), T, nsamples=nsamples,
+                             nwarmup=nwarmup, basis_ops=("N", "X"),
+                             seed=seed)
         r = np.real(np.array(r))
         assert np.all(r[:, 1] > 0), (seed, r)
         assert np.all(np.abs(r[:, 0] - exact) <= 4*r[:, 1]), (seed, r, exact)

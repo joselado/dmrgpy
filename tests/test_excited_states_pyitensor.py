@@ -69,18 +69,18 @@ def _check(chain, nex, tol=1e-6):
     return ref, got
 
 
-@pytest.mark.parametrize("dm", [0.0, 0.25])
+@pytest.mark.parametrize("dm", [0.25])
 def test_spin_chain_excited_energies_match_ed(dm):
     _check(_spin_chain(dm=dm), nex=6)
 
 
 @pytest.mark.parametrize("cls,label", [
     (fermionchain.Spinful_Fermionic_Chain, "interleaved"),
-    (fermionchain.Spinful_Fermionic_Chain_Native, "native"),
 ])
 def test_spinful_fermion_excited_energies_match_ed(cls, label):
-    """Both spinful classes: the bug was found via the native one but hit
-    the interleaved one harder (1.20 vs 0.54 before the fix)."""
+    """The interleaved spinful class: the bug was found via the native
+    one but hit the interleaved one harder (1.20 vs 0.54 before the
+    fix)."""
     _check(_hubbard(cls), nex=8)
 
 

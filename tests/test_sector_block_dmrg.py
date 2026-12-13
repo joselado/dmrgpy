@@ -8,7 +8,7 @@ silent fallback to the dense route cannot pass for it."""
 import numpy as np
 import pytest
 
-from dmrgpy import bosonchain, cppext, fermionchain, spinchain, ysr
+from dmrgpy import bosonchain, cppext, fermionchain, spinchain
 from dmrgpy.multioperator import MO2matrix
 from dmrgpy.pyitensor import qndmrg
 from dmrgpy.pyitensor.mpsalgebra import inner
@@ -95,37 +95,18 @@ def bosons(n):
 
 def _cases():
     nat = fermionchain.Spinful_Fermionic_Chain_Native
-    inter = fermionchain.Spinful_Fermionic_Chain
     def total(c, n):
         return sum(c.Nup[i] + c.Ndn[i] for i in range(n))
     def spin(c, n):
         return sum(c.Nup[i] - c.Ndn[i] for i in range(n))
     return {
-        "heisenberg Sz=0": (lambda: heisenberg(10)[:2], dict(Sz=0),
-                            lambda c: [(sum(c.Sz), 0.0)]),
-        "heisenberg Sz=2": (lambda: heisenberg(10)[:2], dict(Sz=2),
-                            lambda c: [(sum(c.Sz), 1.0)]),
-        "spin one Sz=2": (lambda: heisenberg(6, S=3)[:2], dict(Sz=2),
-                          lambda c: [(sum(c.Sz), 1.0)]),
-        "t-V Nf=3": (lambda: t_v(10)[:2], dict(Nf=3),
-                     lambda c: [(sum(c.N), 3)]),
         "complex t-V Nf=4": (lambda: t_v(9, phase=np.exp(0.7j))[:2], dict(Nf=4),
                              lambda c: [(sum(c.N), 4)]),
-        "t-V empty Nf=0": (lambda: t_v(6)[:2], dict(Nf=0),
-                           lambda c: [(sum(c.N), 0)]),
-        "t-V one hole Nf=5": (lambda: t_v(6)[:2], dict(Nf=5),
-                              lambda c: [(sum(c.N), 5)]),
-        "t-V full Nf=6": (lambda: t_v(6)[:2], dict(Nf=6),
-                          lambda c: [(sum(c.N), 6)]),
         "long-range fermions Nf=4":(lambda: long_range(9), dict(Nf=4),
                                      lambda c: [(sum(c.N), 4)]),
         "native hubbard Nf=4 Sz=0":(lambda: hubbard(5, nat), dict(Nf=4, Sz=0),
                                      lambda c: [(total(c, 5), 4),
                                                 (spin(c, 5), 0)]),
-        "native hubbard Nf=5": (lambda: hubbard(5, nat), dict(Nf=5),
-                                lambda c: [(total(c, 5), 5)]),
-        "interleaved hubbard Nf=5": (lambda: hubbard(5, inter), dict(Nf=5),
-                                     lambda c: [(total(c, 5), 5)]),
         "bosons Nb=4": (lambda: bosons(5), dict(Nb=4),
                         lambda c: [(sum(c.N), 4)]),
     }
@@ -186,37 +167,15 @@ def test_the_block_operator_is_the_hamiltonian(blocks):
         assert value == pytest.approx(inner(psi, s.H, psi), abs=1e-10)
 
 
-def test_the_block_route_agrees_with_the_dense_route_over_several_starts(
-        blocks, monkeypatch):
-    """24 sites, outside the reach of ED: three fresh starts of the block
-    route and the dense route give one energy."""
-    sc, h, sz = heisenberg(24)
-    sc.maxm, sc.nsweeps = 60, 10
-    sc.set_hamiltonian(h)
-    sc.set_conserved_sector(Sz=2)
-    es = []
-    for _ in range(3):
-        sc.restart()
-        es.append(sc.gs_energy())
-    assert len(blocks) == 3
-    monkeypatch.setattr(qndmrg, "ENABLED", False)
-    sc.restart()
-    dense = sc.gs_energy()
-    assert len(blocks) == 3
-    assert max(es) - min(es) < 1e-9
-    assert np.mean(es) == pytest.approx(dense, abs=1e-8)
-    assert sc.vev(sz(sc)).real == pytest.approx(1.0, abs=1e-10)
-
-
 @pytest.mark.skipif(not cppext.available(3),
                     reason="the itensor_version=3 extension is not compiled")
 def test_the_block_route_agrees_with_v3(blocks):
     out = []
     for version in ("python", 3):
-        fc, h, number = t_v(24, version=version)
+        fc, h, number = t_v(16, version=version)
         fc.maxm, fc.nsweeps = 60, 10
         fc.set_hamiltonian(h)
-        fc.set_conserved_sector(Nf=9)
+        fc.set_conserved_sector(Nf=6)
         out.append(fc.gs_energy())
     assert len(blocks) == 1
     assert out[0] == pytest.approx(out[1], abs=1e-8)
@@ -269,31 +228,3 @@ def test_an_operator_cut_by_mpomaxm_is_not_blocked(blocks):
     assert qndmrg.block_mpo(ampo, g, cutoff=1e-14, maxdim=1000).maxdim() > 4
     with pytest.raises(qndmrg.NotBlockable):
         qndmrg.block_mpo(ampo, g, cutoff=1e-14, maxdim=4)
-
-
-@pytest.mark.xfail(strict=False, reason="open: the block route settles in "
-                   "the block of the impurity charge its start favours, "
-                   "1 of 3 draws at (5, 0.6, 0.1, 0); why it is off")
-@pytest.mark.parametrize("n,J,Delta,sz", [(5, 0.6, 0.1, 0), (5, 1.2, 0.0, 1)])
-def test_a_kondo_impurity_reaches_single_occupancy(n, J, Delta, sz, blocks):
-    """No term of H changes the occupation of the impurity, and the sector
-    fixes only Sz, so the occupation is a charge the block route conserves
-    exactly and the sector does not fix. The start has to hold the singly
-    occupied impurity: the permutations of one plan had every site empty or
-    doubly occupied at 2Sz = 0 and stopped at the charge penalty of the
-    impurity (+0.86 against -2.41). Three draws of the start, against ED
-    restricted to the sector. The route stays off by default
-    (qndmrg.ENABLED): with the start of sector.sector_mps it still stops
-    at +0.86 in about 1 of 3 draws of the first case."""
-    ref = ysr.kondo_chain(n, J=J, Delta=Delta, itensor_version="python")
-    ref.set_conserved_sector(Sz=sz)
-    e_ed = ref.gs_energy(mode="ED")
-    fc = ysr.kondo_chain(n, J=J, Delta=Delta, itensor_version="python")
-    fc.maxm, fc.nsweeps = 60, 15
-    fc.set_conserved_sector(Sz=sz)
-    for k in range(3):
-        fc.restart()
-        assert fc.gs_energy() == pytest.approx(e_ed, abs=1e-7)
-        assert fc.vev(fc.Nup[0] + fc.Ndn[0]).real == pytest.approx(1.0,
-                                                                    abs=1e-8)
-    assert len(blocks) == 3

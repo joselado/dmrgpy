@@ -16,7 +16,9 @@ is the sum of the single-particle eigenvalues with negative real part.
 Each test runs one attempt (ntries=1), so the retry loop cannot hide a
 stalled draw, from three seeds of the global numpy stream; v2 and v3 draw
 their start inside ITensor, so the seeds vary only the "python" start and
-the three v2/v3 runs are three independent draws."""
+the v2/v3 runs are independent draws. The default suite runs two
+"python" seeds and one v3 draw; the full suite runs the three seeds on
+"python" and v2 and two v3 draws."""
 
 import numpy as np
 import pytest
@@ -26,15 +28,21 @@ from dmrgpy.pyitensor import nhdmrg as pnh
 
 from _helpers import setup_backend
 
-VERSIONS = [
-    pytest.param(2, marks=pytest.mark.skipif(
-        not cppext.available(2),
-        reason="requires the compiled mpscpp2 (ITensor v2) extension")),
-    pytest.param(3, marks=pytest.mark.skipif(
-        not cppext.available(3),
-        reason="requires the compiled mpscpp3 (ITensor v3) extension")),
-    pytest.param("python", id="python"),
-]
+
+def _case(seed, version):
+    marks = ()
+    if version in (2, 3):
+        marks = pytest.mark.skipif(
+            not cppext.available(version),
+            reason="requires the compiled mpscpp%d (ITensor v%d) extension"
+                   % (version, version))
+    return pytest.param(seed, version, id="%d-%s" % (seed, version),
+                        marks=marks)
+
+
+CASES = [_case(1234, "python"), _case(1, "python"), _case(1234, 3),
+         _case(2, "python"), _case(1, 3),
+         _case(1234, 2), _case(1, 2), _case(2, 2)]
 
 G = 0.3
 
@@ -78,8 +86,7 @@ def test_free_fermion_reference_matches_ed():
     assert np.sum(np.abs(e1.real) < 1e-9) == 2
 
 
-@pytest.mark.parametrize("version", VERSIONS)
-@pytest.mark.parametrize("seed", [1234, 1, 2])
+@pytest.mark.parametrize("seed,version", CASES)
 def test_nhdmrg_reaches_an_eigenpair_on_the_ten_site_pt_chain(version, seed):
     n = 10
     emin, e1 = _free_fermion_levels(n)
@@ -98,7 +105,7 @@ def test_nhdmrg_reaches_an_eigenpair_on_the_ten_site_pt_chain(version, seed):
     assert abs(l.dot(l))**0.5 / abs(psil.dot(psil))**0.5 < 1e-4
 
 
-SELS = [("SR", 0.0), ("closest", 0.3 - 0.2j), ("SRTieBreak", -1.0 + 0.5j)]
+SELS = [("SRTieBreak", -1.0 + 0.5j)]
 
 
 @pytest.mark.parametrize("sel,target", SELS)

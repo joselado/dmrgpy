@@ -6,8 +6,6 @@ hunt (docs/audit_2026_12_06_hole_hunt.md, "Left open, and new leads").
   dimension of the sector, counted from the site charges, and raises
   ValueError as ED does.
 - kpm_extrapolate is applied on the ED KPM route as on DMRG.
-- The reuse of an unconverged NH-DMRG state warns (RuntimeWarning) and
-  prints nothing.
 - The METTS guard refuses a basis name that some sites do not carry.
 - CVM_explicit info counts the cost of a warm solve that is redone cold.
 - get_charge_gap has a row in the capability table, with its gate.
@@ -58,7 +56,7 @@ def _quiet(f, *a, **k):
 
 # ------------------------------------------------------------------ summps
 
-@pytest.mark.parametrize("backend", ["ED", "python"])
+@pytest.mark.parametrize("backend", ["python"])
 def test_summps_refuses_an_unknown_keyword(backend):
     sc = _heisenberg(backend)
     wf = _quiet(sc.get_gs)
@@ -82,16 +80,6 @@ def _spin1(backend, n=4):
     return sc
 
 
-def _spinless(backend, n=6):
-    fc = _on(fermionchain.Fermionic_Chain(n), backend)
-    h = 0
-    for i in range(n - 1):
-        h = h + fc.Cdag[i] * fc.C[i + 1] + 0.6 * fc.N[i] * fc.N[i + 1]
-    h = h + h.get_dagger()
-    fc.set_hamiltonian(h)
-    return fc
-
-
 def _native(backend, n=3):
     fc = _on(fermionchain.Spinful_Fermionic_Chain_Native(n), backend)
     h = 0
@@ -105,11 +93,8 @@ def _native(backend, n=3):
 
 
 @pytest.mark.parametrize("make,sector", [
-    (_heisenberg, dict(Sz=0)), (_heisenberg, dict(Sz=4)),
-    (_spin1, dict(Sz=2)), (_spinless, dict(Nf=2)),
-    (_native, dict(Nf=3, Sz=1)), (_native, dict(Nf=4))],
-    ids=["spin-Sz0", "spin-Sz4", "spin1-Sz2", "spinless-Nf2",
-         "native-Nf3-Sz1", "native-Nf4"])
+    (_spin1, dict(Sz=2)), (_native, dict(Nf=3, Sz=1))],
+    ids=["spin1-Sz2", "native-Nf3-Sz1"])
 def test_the_sector_dimension_on_dmrg_is_that_of_ed(make, sector):
     from dmrgpy import excited
     assert hasattr(excited, "sector_dimension")
@@ -163,15 +148,6 @@ def test_dmrg_request_above_the_sector_raises(backend):
                        atol=1e-6)
 
 
-def test_dmrg_request_above_a_one_state_sector_raises():
-    """4 sites at Sz=4 (2*Sz units) hold one state: n=2 used to return
-    one energy after three "not normalizable" prints"""
-    sc = _heisenberg("python")
-    sc.set_conserved_sector(Sz=4)
-    with pytest.raises(ValueError, match="dimension 1"):
-        _quiet(sc.get_excited, n=2)
-
-
 # --------------------------------------------------- kpm_extrapolate on ED
 
 def _stub(calls):
@@ -222,56 +198,12 @@ def test_kpm_extrapolate_refuses_a_bad_mode_on_ed_before_the_solve():
     assert not sc.computed_gs
 
 
-def test_kpm_extrapolate_without_statsmodels_raises_before_the_solve(
-        monkeypatch):
-    import builtins
-    real = builtins.__import__
-
-    def no_statsmodels(name, *a, **k):
-        if name.startswith("statsmodels"):
-            raise ImportError("no statsmodels here")
-        return real(name, *a, **k)
-    monkeypatch.setattr(builtins, "__import__", no_statsmodels)
-    for backend in ("ED", "python"):
-        sc = _heisenberg(backend)
-        sc.kpm_extrapolate = True
-        sc.kpm_extrapolate_mode = "plain"
-        with pytest.raises(ImportError, match="statsmodels"):
-            sc.get_dynamical_correlator(submode="KPM", delta=0.2,
-                                        name=(sc.Sz[0], sc.Sz[0]))
-        assert not sc.computed_gs
-
-
 def test_kpm_extrapolate_ed_and_dmrg_agree_with_statsmodels():
     pytest.importorskip("statsmodels")
     es = np.linspace(-0.5, 4.0, 60)
     ed = _kpm("ED", es, True)
     dmrg = _kpm("python", es, True)
     assert np.max(np.abs(ed - dmrg)) < 1e-3
-
-
-# ----------------------------------------- reuse of an unconverged NH state
-
-def _pt_chain(backend, n=4, g=0.3):
-    sc = _on(spinchain.Spin_Chain([2] * n), backend)
-    h = sum(sc.Sx[i] * sc.Sx[i + 1] + sc.Sy[i] * sc.Sy[i + 1]
-            for i in range(n - 1))
-    h = h + sum(1j * g * (-1)**i * sc.Sz[i] for i in range(n))
-    sc.set_hamiltonian(h)
-    return sc
-
-
-@pytest.mark.parametrize("backend", ["python", V3])
-def test_the_reuse_of_an_unconverged_nh_state_warns_and_prints_nothing(
-        backend, capsys):
-    sc = _pt_chain(backend)
-    _quiet(sc.gs_energy, tol=1e-30, ntries=1)  # no solve reaches it
-    capsys.readouterr()
-    with pytest.warns(RuntimeWarning, match="did not converge"):
-        sc.vev(sc.Sz[0])
-    with pytest.warns(RuntimeWarning, match="did not converge"):
-        sc.gs_energy()
-    assert "did not converge" not in capsys.readouterr().out
 
 
 # ------------------------------------------------ METTS guard, mixed chain
@@ -286,8 +218,9 @@ def _spin_boson(backend):
     return c
 
 
-@pytest.mark.parametrize("backend", ["python", V3])
-@pytest.mark.parametrize("basis", [("Sz",), ("Sz", "Sx"), ("N",)])
+@pytest.mark.parametrize("basis,backend", [
+    pytest.param(("N",), "python", id="basis2-python"),
+    pytest.param(("Sz",), 3, id="basis0-3", marks=V3.marks)])
 def test_metts_refuses_a_basis_name_some_sites_lack(backend, basis):
     """Sz is not defined on a boson site and N not on a spin site, so the
     collapse cannot draw a product state; every backend's sampler refused
@@ -313,38 +246,6 @@ def _cvm_chain(backend, n=8):
     sc.set_hamiltonian(h)
     _quiet(sc.gs_energy)
     return sc
-
-
-def test_cvm_explicit_info_counts_a_redone_warm_solve(monkeypatch):
-    """Every warm solve is made to fail its certificate, so every
-    frequency after the first is solved twice; info must count both"""
-    from dmrgpy.pyitensor import resolvent
-    real_solve = resolvent.resolvent_solve
-    calls = []
-
-    def solve(H, b, a, z, *args, **kwargs):
-        y, rec = real_solve(H, b, a, z, *args, **kwargs)
-        rec["_warm"] = kwargs.get("y0") is not None
-        calls.append((complex(z), sum(rec["matvecs"]), sum(rec["solves"]),
-                      sum(rec["seconds"]), rec["_warm"]))
-        return y, rec
-    monkeypatch.setattr(resolvent, "resolvent_solve", solve)
-    monkeypatch.setattr(resolvent, "certified",
-                        lambda rec, tol: not rec.get("_warm", False))
-    sc = _cvm_chain("python")
-    sc.cvm_maxm = 8
-    es = np.linspace(0.4, 1.0, 5)  # spacing 0.15, neighbours at delta=0.2
-    _, _, rep = _quiet(sc.get_dynamical_correlator, submode="CVM_explicit",
-                       name=(sc.Sz[3], sc.Sz[3]), es=es, delta=0.2,
-                       info=True)
-    assert sum(w for *_, w in calls) == len(es) - 1  # warm, then redone
-    e0 = sc.gs_energy()
-    for k, e in enumerate(es):
-        mine = [c for c in calls if abs(c[0] - (e0 + e + 0.2j)) < 1e-12]
-        assert len(mine) == (1 if k == 0 else 2)
-        assert rep["matvecs"][k] == sum(c[1] for c in mine)
-        assert rep["solves"][k] == sum(c[2] for c in mine)
-        assert rep["seconds"][k] == pytest.approx(sum(c[3] for c in mine))
 
 
 @pytest.mark.parametrize("backend", ["python", V3])

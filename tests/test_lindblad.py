@@ -11,7 +11,7 @@ import numpy as np
 import pytest
 
 from dmrgpy import bosonchain, fermionchain, spinchain
-from dmrgpy.lindblad import Lindblad_Chain, transpose
+from dmrgpy.lindblad import Lindblad_Chain
 from dmrgpy.pyitensor.mpsalgebra import inner, randomMPS
 from dmrgpy.pyitensor.vectorize import identity_mps
 
@@ -64,13 +64,6 @@ def _spin_case():
     return sc, H, jumps
 
 
-def _spin_one_case():
-    sc = spinchain.Spin_Chain([3, 3], itensor_version="python")
-    H = sc.Sx[0] * sc.Sy[1] + 0.3 * sc.Sz[0] * sc.Sz[0]
-    jumps = [0.5 * _sp(sc, 0), 0.4 * sc.Sy[1] * sc.Sz[1]]
-    return sc, H, jumps
-
-
 def _boson_case():
     bc = bosonchain.Bosonic_Chain(3, maxnb=[3, 3, 3], itensor_version="python")
     H = sum(-1.0 * (bc.Adag[i] * bc.A[i + 1] + bc.Adag[i + 1] * bc.A[i])
@@ -81,7 +74,7 @@ def _boson_case():
     return bc, H, jumps
 
 
-@pytest.mark.parametrize("case", [_spin_case, _spin_one_case, _boson_case])
+@pytest.mark.parametrize("case", [_spin_case, _boson_case])
 def test_vectorized_lindbladian_is_the_superoperator(case):
     """Tr(L^k), k = 1..5, of the doubled-chain operator against the dense
     kron superoperator: exact invariants, unlike eigenvalues, which eig
@@ -128,15 +121,6 @@ def test_driven_xxz_steady_state_against_ed():
     for i in range(n):
         assert abs(obs(sc.Sz[i], 0) - obs_ed(sc.Sz[i], 0)) < 1e-5
     assert abs(lc.steady_state_vev(sc.Sz[0]) - obs_ed(sc.Sz[0], 0)) < 1e-5
-
-
-def test_transpose_of_names():
-    sc = spinchain.Spin_Chain([2] * 2, itensor_version="python")
-    ed = sc.get_ED_obj()
-    for op in (sc.Sy[0] * sc.Sx[1], _sp(sc, 0) * sc.Sz[1], 1j * sc.Sy[1]):
-        a = ed.get_operator(transpose(op)).toarray()
-        b = ed.get_operator(op).toarray().T
-        assert np.max(np.abs(a - b)) < 1e-14
 
 
 def test_refuses_fermions():
@@ -222,26 +206,3 @@ def test_stiff_lindbladian_takes_tdvp_substeps():
         assert abs(n_dmrg[j] - obs_ed(bc.N[j], 0).real) < 1e-3
     assert min(abs(lam - lam_ed[1])) < 2e-2
     assert min(abs(lam - lam_ed[2])) < 2e-2
-
-
-def test_charge_variance_of_ritz_vectors():
-    """_in_sector reads <(Q_ket-q)^2 + (Q_bra-q)^2> off the stored states:
-    0 for |110><110| in the sector of two bosons, 1 for |111><110|."""
-    from types import SimpleNamespace
-    from dmrgpy.pyitensor.metts import product_state
-    bc, lc = _bose_hubbard(3, 2)
-    sites = lc.doubled._session.sites
-
-    def state(ket, bra):
-        vecs = []
-        for i in range(3):
-            for k, occ in ((2 * i + 1, ket[i]), (2 * i + 2, bra[i])):
-                v = np.zeros(sites.dim(k), dtype=complex)
-                v[occ] = 1.0
-                vecs.append(v)
-        return product_state(sites, vecs)
-    ks = SimpleNamespace(states=[state([1, 1, 0], [1, 1, 0]),
-                                 state([1, 1, 1], [1, 1, 0])],
-                         coefficients=np.eye(2, dtype=complex),
-                         M=np.eye(2, dtype=complex))
-    assert np.allclose(lc._in_sector(ks, 2), [0.0, 1.0], atol=1e-12)

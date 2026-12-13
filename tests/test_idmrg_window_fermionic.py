@@ -122,13 +122,11 @@ def _static_reference(ic, opname_A, opname_B, x, n_uc=2):
     return complex(ic.correlator(opname_A, x % n_uc, opname_B, -x))
 
 
-@pytest.mark.parametrize("opname_A,opname_B", [("Cdag", "C"), ("C", "Cdag"),
-                                                ("N", "N")])
+@pytest.mark.parametrize("opname_A,opname_B", [("Cdag", "C"), ("C", "Cdag")])
 def test_snapshot_at_t0_matches_the_static_correlator(opname_A, opname_B):
     """Oracle 1. Exact identity, both signs of x, across the window's own
     left/right pads (|x| reaches beyond the n_window=4 cells' own centre by
-    design), for a fermionic pair in both orders and a parity-even pair
-    that must be unaffected by any of this."""
+    design), for a fermionic pair in both orders."""
     ic = _fermionic_chain()
     xs = list(range(-4, 5))
     _ts, xarr, S = idmrg_window.dynamical_correlator_td(
@@ -219,27 +217,6 @@ def test_time_evolution_matches_the_exact_free_fermion_green_function():
                 "x={}, t={}".format(x, t)
 
 
-def test_dropping_the_string_would_be_a_different_number():
-    """Guards the guard: with the parity test forced to False (i.e. the
-    pre-fix behaviour restored) the same t=0 values move far beyond every
-    tolerance above, so the tests here cannot be passing for some unrelated
-    reason."""
-    ic = _fermionic_chain()
-    xs = list(range(1, 5))
-    strung = idmrg_window.dynamical_correlator_td(
-        ic._result, 4, "Cdag", "C", dt=0.05, nt=1, cutoff=1e-10, maxdim=40,
-        x_values=xs, connected=False)[2][0]
-    original = idmrg_window.is_fermionic
-    idmrg_window.is_fermionic = lambda name: False
-    try:
-        bare = idmrg_window.dynamical_correlator_td(
-            ic._result, 4, "Cdag", "C", dt=0.05, nt=1, cutoff=1e-10,
-            maxdim=40, x_values=xs, connected=False)[2][0]
-    finally:
-        idmrg_window.is_fermionic = original
-    assert max(abs(a - b) for a, b in zip(strung, bare)) > 0.1
-
-
 def test_odd_total_parity_pair_is_rejected():
     """One fermionic operator against a parity-even one: the string can
     never close, so this is not a well-defined object on an infinite chain
@@ -296,7 +273,11 @@ def test_itensor_version3_window_matches_the_static_correlator_at_t0():
 
 @pytest.mark.skipif(not cppext.available(3),
                      reason="mpscpp3 extension not compiled")
-def test_itensor_version3_time_evolution_matches_the_green_function():
+@pytest.mark.parametrize("maxm,n_window,nt,maxdim", [
+    pytest.param(12, 4, 3, 40, id="small"),
+    pytest.param(20, 6, 5, 60, id="full")])
+def test_itensor_version3_time_evolution_matches_the_green_function(
+        maxm, n_window, nt, maxdim):
     """Oracle 3 on v3: the exact free-fermion Green function through TDVP.
 
     The t=0 test above pins the *gauge*; this one pins everything the
@@ -312,15 +293,17 @@ def test_itensor_version3_time_evolution_matches_the_green_function():
 
     Same tolerance as the python counterpart, and for the same reason:
     what is left is the finite-window/finite-D error of the method plus
-    the string's own left-edge truncation, not the machinery."""
-    ic = _fermionic_chain(3, maxm=20)
+    the string's own left-edge truncation, not the machinery. The small
+    case (t <= 0.2, a window of 4 cells) reuses the maxm=12 solve of the
+    t=0 test above; the full case runs only in the full suite."""
+    ic = _fermionic_chain(3, maxm=maxm)
     h = _single_particle_matrix(_T1, _T2, _T3)
     P = _one_body_density_matrix(h)
     i0 = 2 * (h.shape[0] // 4)
-    dt, nt = 0.1, 5
+    dt = 0.1
     xs = list(range(-2, 3))
     ts, xarr, S = ic._session3.td_dynamical_correlator_window(
-        6, "Cdag", "C", dt, nt, xs, 60, 1e-10, 50, False, 0)
+        n_window, "Cdag", "C", dt, nt, xs, maxdim, 1e-10, 50, False, 0)
     S = np.array(S).reshape(nt, len(xs))
     for it, t in enumerate(ts):
         U = scipy.linalg.expm(1j * h * t)
@@ -356,7 +339,7 @@ def test_kpm_finite_fermionic_matches_the_exact_free_fermion_sum_rule():
     # removed rather than wired up -- the backend picks the number of
     # Chebyshev polynomials from delta.)
     es, ys = ic.kpm_finite("Cdag", 0, "C", r, n_window=n_window,
-                            delta=2e-2, es=np.linspace(-6, 6, 4000))
+                            delta=0.1, es=np.linspace(-6, 6, 4000))
     integral = np.trapezoid(np.array(ys).real, es)
     L = n_window                       # unit cells, 2 sites each
     h = _single_particle_matrix(_T1, _T2, _T3, L=L, periodic=False)

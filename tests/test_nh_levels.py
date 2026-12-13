@@ -16,7 +16,7 @@ import pytest
 from dmrgpy import cppext, nhlevels, spinchain
 
 from _helpers import setup_backend
-from test_nh_dmrg import nh_asymmetric_hopping_chain, nh_fermion_chain
+from test_nh_dmrg import nh_asymmetric_hopping_chain
 
 VERSIONS = [
     pytest.param(3, id="v3", marks=pytest.mark.skipif(
@@ -71,8 +71,8 @@ def test_get_nh_levels_returns_every_distinct_level_of_the_tied_real_part(versio
     the three distinct values, and no Ritz value below the spectrum passes
     its residual test."""
     np.random.seed(3)
-    sc, _ = _pt_chain(8, version)
-    exact, e0 = _pt_levels(8)
+    sc, _ = _pt_chain(6, version)
+    exact, e0 = _pt_levels(6)
     es, rs = sc.get_nh_levels()
     low = es[es.real < e0 + 1e-3]
     assert len(low) >= 3
@@ -83,7 +83,7 @@ def test_get_nh_levels_returns_every_distinct_level_of_the_tied_real_part(versio
     assert np.all(np.diff(es.real) >= 0)
 
 
-@pytest.mark.parametrize("version", VERSIONS)
+@pytest.mark.parametrize("version", VERSIONS[1:])
 def test_get_nh_levels_vectors_are_right_eigenvectors(version):
     np.random.seed(5)
     sc, h = _pt_chain(8, version)
@@ -95,14 +95,13 @@ def test_get_nh_levels_vectors_are_right_eigenvectors(version):
 
 
 @pytest.mark.parametrize("version", VERSIONS)
-@pytest.mark.parametrize("model", ["asymmetric", "fermion"])
+@pytest.mark.parametrize("model", ["asymmetric"])
 def test_imaginary_time_ground_pair_matches_ed(version, model, no_fallback):
     """gs_energy() on the new route: the level of smallest real part, a
     right state and a left state that satisfy their own equations, the
     left one H^dagger|psil> = conj(E)|psil> on a non-symmetric H, paired
     with the stored right state."""
-    build = {"asymmetric": nh_asymmetric_hopping_chain,
-             "fermion": nh_fermion_chain}[model]
+    build = {"asymmetric": nh_asymmetric_hopping_chain}[model]
     np.random.seed(11)
     sc, h = build(6, version)
     ev = _ed(sc)
@@ -120,7 +119,7 @@ def test_imaginary_time_ground_pair_matches_ed(version, model, no_fallback):
     assert sc._nh_last_residual[0] < 1e-4
 
 
-@pytest.mark.parametrize("version", VERSIONS)
+@pytest.mark.parametrize("version", VERSIONS[1:])
 def test_imaginary_time_pair_on_the_tied_pt_chain(version, no_fallback):
     """The 10-site PT chain, four levels with one real part, where NH-DMRG
     used to stall: the stored pair is one of the three distinct levels."""
@@ -140,7 +139,7 @@ def test_imaginary_time_route_is_scale_covariant_and_offset_blind(s, c, no_fallb
     the largest coefficient off the identity, so an offset does not shrink
     it and a small unit stretches it."""
     np.random.seed(13)
-    sc, h = nh_asymmetric_hopping_chain(6, "python")
+    sc, h = nh_asymmetric_hopping_chain(4, "python")
     ev = _ed(sc)
     sc.set_hamiltonian(s * h + c)
     sc.nh_gs_method = "imaginary_time"
@@ -171,13 +170,6 @@ def test_nh_gs_method_is_a_setting_and_part_of_the_solver_key(monkeypatch):
     sc.nh_gs_method = "imaginary_time"
     sc.gs_energy()
     assert calls == [1]
-
-
-def test_unknown_nh_gs_method_raises():
-    sc, _ = _pt_chain(4, "python")
-    sc.nh_gs_method = "imaginary"
-    with pytest.raises(ValueError, match="nh_gs_method"):
-        sc.gs_energy()
 
 
 @pytest.mark.skipif(not cppext.available(2), reason="requires the v2 extension")
@@ -211,7 +203,7 @@ def test_the_better_pair_is_kept_when_both_miss(monkeypatch, capsys):
         return e + 0.5, l, r
     monkeypatch.setattr(nhdmrg, "nhdmrg", fake_nhdmrg)
     np.random.seed(29)
-    sc, h = nh_asymmetric_hopping_chain(6, "python")
+    sc, h = nh_asymmetric_hopping_chain(4, "python")
     ev = _ed(sc)
     with pytest.warns(RuntimeWarning, match="kept over NH-DMRG"):
         e = sc.gs_energy(tol=1e-30)  # nothing passes
@@ -252,14 +244,3 @@ def test_a_pair_that_fails_the_certificate_falls_back_to_nhdmrg(monkeypatch):
     e = sc.gs_energy()
     assert calls == [1]
     assert e.real == pytest.approx(ev.real.min(), abs=1e-6)
-
-
-def test_get_nh_levels_on_a_chain_pinned_to_ed():
-    """The route evolves an MPS even when the chain's own random state is
-    an ED vector."""
-    np.random.seed(23)
-    sc, _ = _pt_chain(6, "python")
-    sc.mode = "ED"
-    exact, e0 = _pt_levels(6)
-    es, rs = sc.get_nh_levels()
-    assert np.min(np.abs(es - exact[0])) < 1e-6

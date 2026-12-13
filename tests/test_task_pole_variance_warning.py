@@ -18,9 +18,6 @@ import pytest
 from dmrgpy import cppext, spinchain, taskdmrg, ysr
 from dmrgpy.ysrtk import zaverage
 
-VERSIONS = ["python", pytest.param(3, marks=pytest.mark.skipif(
-    not cppext.available(3), reason="v3 extension not compiled"))]
-
 ED_POLE = 0.291217 # the ED pole near omega=0.3, 8 sites
 ED_WEIGHT = 0.9341471645250949 # ED weight at omega=0.3, eta=0.02
 ETA = 0.02
@@ -64,7 +61,7 @@ def heisenberg(n=6, version="python"):
     return sc
 
 
-@pytest.mark.parametrize("version", VERSIONS)
+@pytest.mark.parametrize("version", ["python"])
 def test_displaced_pole_warns_once_and_curve_is_returned(version):
     fc = two_spins_on_metal(version)
     for es in (np.array([0.0, 0.3]), np.linspace(-1., 1., 201)):
@@ -119,7 +116,7 @@ def test_return_poles_fills_the_variance_the_check_read():
     assert tw == [] and r["variance"] is None and r["loose_poles"] is None
 
 
-@pytest.mark.parametrize("version", VERSIONS)
+@pytest.mark.parametrize("version", ["python"])
 def test_converged_chain_does_not_warn(version):
     sc = heisenberg(version=version)
     es = np.linspace(-0.5, 5., 300)
@@ -156,29 +153,31 @@ def kondo(maxm):
     return fc
 
 
-def test_stm_routes_warn_once():
+@pytest.mark.parametrize("maxm,n", [pytest.param(8, 1, id="maxm8"),
+                                    pytest.param(64, 0, id="maxm64")])
+def test_stm_routes_warn_once(maxm, n):
     """get_stm_spectrum sums four TASK correlators and stm_poles four pole
     sets; each call gives one warning. At maxm=8 the 7-site Kondo chain
     has loose lines in all four; at maxm=64 none."""
     es = np.linspace(-1., 1., 101)
-    for fc, n in ((kondo(8), 1), (kondo(64), 0)):
-        with warnings.catch_warnings(record=True) as rec:
-            warnings.simplefilter("always")
-            ysr.get_stm_spectrum(fc, es, delta=ETA, nkry=100)
-        tw = task_warnings(rec)
-        assert len(tw) == n
-        if n:
-            assert tw[0].filename == __file__
-            assert str(tw[0].message).startswith("get_stm_spectrum")
-            # electron and hole lines, the hole ones at negative bias
-            om = [d["omega"] for d in tw[0].message.poles]
-            assert min(om) < 0. < max(om)
-        with warnings.catch_warnings(record=True) as rec:
-            warnings.simplefilter("always")
-            p = zaverage.stm_poles(fc, nkry=100, parity=False)
-        assert len(task_warnings(rec)) == n
-        assert (len(p["loose_poles"]) >= 1) == bool(n)
-        assert np.isfinite(p["variance"]).sum() >= 1
+    fc = kondo(maxm)
+    with warnings.catch_warnings(record=True) as rec:
+        warnings.simplefilter("always")
+        ysr.get_stm_spectrum(fc, es, delta=ETA, nkry=100)
+    tw = task_warnings(rec)
+    assert len(tw) == n
+    if n:
+        assert tw[0].filename == __file__
+        assert str(tw[0].message).startswith("get_stm_spectrum")
+        # electron and hole lines, the hole ones at negative bias
+        om = [d["omega"] for d in tw[0].message.poles]
+        assert min(om) < 0. < max(om)
+    with warnings.catch_warnings(record=True) as rec:
+        warnings.simplefilter("always")
+        p = zaverage.stm_poles(fc, nkry=100, parity=False)
+    assert len(task_warnings(rec)) == n
+    assert (len(p["loose_poles"]) >= 1) == bool(n)
+    assert np.isfinite(p["variance"]).sum() >= 1
 
 
 def test_zaverage_warns_once_over_the_twists():

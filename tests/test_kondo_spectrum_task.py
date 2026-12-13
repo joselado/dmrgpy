@@ -46,23 +46,6 @@ def test_saturated_task_matches_ed_at_zero_temperature(version):
     assert np.max(np.abs(tk - ed)) < 1e-9 * np.max(np.abs(ed))
 
 
-def test_task_rejects_the_grid_keywords_of_the_other_routes():
-    sc = impurity_chain()
-    with pytest.raises(TypeError, match="es"):
-        sc.get_kondo_spectrum(EV, mode="DMRG", submode="TASK",
-                              es=np.linspace(-1e-2, 1e-2, 10), **KW)
-    with pytest.raises(TypeError, match="delta"):
-        sc.get_kondo_spectrum(EV, mode="DMRG", submode="TASK", delta=1e-5, **KW)
-
-
-@pytest.mark.parametrize("version", WITH_JULIA)
-def test_task_is_the_default(version):
-    sc = impurity_chain(version=version)
-    _, ed = sc.get_kondo_spectrum(EV, mode="ED", **KW)
-    _, tk = sc.get_kondo_spectrum(EV, mode="DMRG", nkry=50, **KW)
-    assert np.max(np.abs(tk - ed)) < 1e-9 * np.max(np.abs(ed))
-
-
 @pytest.mark.parametrize("version", VERSIONS)
 def test_task_on_a_chain_too_short_for_the_session_is_the_ed_spectrum(version):
     """v3 below 3 sites and "python" on 1 site run on ED (mode.py), and so

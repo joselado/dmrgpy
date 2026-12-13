@@ -11,7 +11,7 @@ import pytest
 from dmrgpy import fermionchain, spinchain
 from dmrgpy.kondospectrumtk import conductance, edkondo, krylovkondo, leadinglog
 
-from test_kondo_task_convergence import VERSIONS, _odd_chain
+from test_kondo_task_convergence import _odd_chain
 
 
 def _hubbard(n=3):
@@ -42,7 +42,7 @@ def test_su2_keeps_the_multiplets_of_both_kinds_of_spin():
     assert np.any(np.mod(2*spins, 2) == 0) and np.any(np.mod(2*spins, 2) == 1)
 
 
-@pytest.mark.parametrize("version", VERSIONS)
+@pytest.mark.parametrize("version", ["python"])
 def test_a_truncated_doublet_is_averaged_below_its_split(version):
     """At 1 mK, 1e-3 kT is below the 1e-9 eV at which truncation puts the
     partner of a member, and the call was refused while T=0 and 0.1 K ran;

@@ -11,15 +11,10 @@ import numpy as np
 import pytest
 
 from dmrgpy import cppext, spinchain
-from dmrgpy.vevtk import mettsvev
 from dmrgpy.vevtk.mettsvev import _Lattice, _check_basis
 
-BACKENDS = [
-    "python",
-    pytest.param(3, marks=pytest.mark.skipif(
-        not cppext.available(3),
-        reason="requires the compiled mpscpp3 (ITensor v3) extension")),
-]
+V3 = pytest.mark.skipif(not cppext.available(3),
+    reason="requires the compiled mpscpp3 (ITensor v3) extension")
 KW = dict(maxm=16, nsweeps=4, cutoff=1e-12)
 T = 0.5
 
@@ -77,42 +72,27 @@ def y_impurity_x(v):
 
 
 FROZEN = [
-    (ising_impurity, ("Sz",), "the charge sum_k a_k n_k .* a = \\{0: -?1\\}"),
-    (ising_triples, ("Sz",), "the parity prod_k exp\\(i pi n_k\\)"),
-    (spin1_impurity, ("Sz",), "the charge sum_k a_k\\(n_k\\)"),
-    (y_impurity, ("Sy",), "eigenvalue of Sy on site k and a = \\{0: -?1\\}"),
+    pytest.param("python", ising_impurity, ("Sz",),
+                 "the charge sum_k a_k n_k .* a = \\{0: -?1\\}",
+                 id="python-ising-impurity"),
+    pytest.param(3, ising_triples, ("Sz",),
+                 "the parity prod_k exp\\(i pi n_k\\)",
+                 id="3-ising-triples", marks=V3),
+    pytest.param("python", spin1_impurity, ("Sz",),
+                 "the charge sum_k a_k\\(n_k\\)", id="python-spin1-impurity"),
+    pytest.param("python", y_impurity, ("Sy",),
+                 "eigenvalue of Sy on site k and a = \\{0: -?1\\}",
+                 id="python-y-impurity-Sy"),
 ]
-FROZEN_IDS = ["ising-impurity", "ising-triples", "spin1-impurity",
-              "y-impurity-Sy"]
 
 
-@pytest.mark.parametrize("chain,basis,match", FROZEN, ids=FROZEN_IDS)
-@pytest.mark.parametrize("v", BACKENDS)
+@pytest.mark.parametrize("v,chain,basis,match", FROZEN)
 def test_metts_vev_refuses_a_basis_frozen_in_a_weighted_symmetry(
         v, chain, basis, match):
     sc, h = chain(v)
     with pytest.raises(ValueError, match=match) as err:
         sc.metts_vev(h, T, nsamples=4, nwarmup=1, basis_ops=basis, seed=1)
     assert str(err.value).startswith("metts_vev:")
-
-
-@pytest.mark.parametrize("chain,basis,match", FROZEN, ids=FROZEN_IDS)
-@pytest.mark.parametrize("v", BACKENDS)
-def test_metts_dynamical_correlator_refuses_a_weighted_symmetry(
-        v, chain, basis, match):
-    sc, h = chain(v)
-    with pytest.raises(ValueError, match=match) as err:
-        sc.metts_dynamical_correlator((h, h), T, nt=2, dt=0.1, nsamples=2,
-                                      nwarmup=1, basis_ops=basis, seed=1)
-    assert str(err.value).startswith("metts_dynamical_correlator:")
-
-
-def heis_xfield(v, n=4):
-    sc = spinchain.Spin_Chain(["S=1/2"]*n, itensor_version=v, **KW)
-    h = sum(sc.Sx[i]*sc.Sx[i+1] + sc.Sy[i]*sc.Sy[i+1] + sc.Sz[i]*sc.Sz[i+1]
-            for i in range(n-1)) + sum(0.5*sc.Sx[i] for i in range(n))
-    sc.set_hamiltonian(h)
-    return sc, h
 
 
 def tfim(v, n=4):
@@ -126,32 +106,17 @@ def tfim(v, n=4):
 
 
 # Controls. The names with Sy check the complex eigenbasis of a name.
-MIXING = [(ising_impurity, ("Sz", "Sx")), (ising_triples, ("Sz", "Sx")),
-          (spin1_impurity, ("Sz", "Sx")), (ising_impurity, ("Sz", "Sy")),
-          (ising_triples, ("Sy", "Sz")), (tfim, ("Sz",)),
-          (heis_xfield, ("Sz",)), (y_impurity_x, ("Sy",))]
-MIXING_IDS = ["ising-impurity", "ising-triples", "spin1-impurity",
-              "ising-impurity-Sy", "ising-triples-Sy", "tfim-Sz",
-              "heis-xfield-Sz", "y-impurity-x-Sy"]
+MIXING = [(ising_triples, ("Sy", "Sz")), (tfim, ("Sz",)),
+          (y_impurity_x, ("Sy",))]
+MIXING_IDS = ["ising-triples-Sy", "tfim-Sz", "y-impurity-x-Sy"]
 
 
 @pytest.mark.parametrize("chain,basis", MIXING, ids=MIXING_IDS)
-@pytest.mark.parametrize("v", BACKENDS)
+@pytest.mark.parametrize("v", ["python"])
 def test_a_basis_that_mixes_passes_the_guard(v, chain, basis):
     sc, h = chain(v)
     _check_basis(sc, basis)
     _check_basis(sc, basis, caller="metts_dynamical_correlator")
-
-
-def test_the_default_basis_does_not_read_h(monkeypatch):
-    """On spins the collapse in Sx mixes every level of Sz, so the
-    weighted test ends before it splits H into pieces"""
-    def refuse(*args):
-        raise RuntimeError("the guard read the pieces of H")
-    monkeypatch.setattr(mettsvev, "_local_groups", refuse)
-    for chain in (ising_impurity, ising_triples, spin1_impurity):
-        sc, h = chain("python")
-        _check_basis(sc, ("Sz", "Sx"))
 
 
 def _signs(*vs):

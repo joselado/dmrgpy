@@ -34,7 +34,6 @@ from dmrgpy import cppext, nrgclustermps, nrgspectral, wilsonchain
 pytestmark = pytest.mark.filterwarnings(
     "ignore::dmrgpy.capabilities.ExperimentalWarning")
 
-VERSIONS = ["python"] + ([3] if cppext.available(3) else [])
 SINGLE = "rests on a single solve"
 
 # {(Nf, 2Sz): {maxm: energy}} of a scripted head of 18 sites, the energies
@@ -100,7 +99,7 @@ def test_one_solve_at_maxm_is_an_unknown_spread(monkeypatch, kw):
     assert "head_scan['spread']" in msg
 
 
-@pytest.mark.parametrize("kw", [dict(ne=3), dict(sector=17)])
+@pytest.mark.parametrize("kw", [dict(ne=3)])
 def test_two_solves_at_maxm_that_agree_are_measured(monkeypatch, kw):
     """starts=3: two solves of every sector at maxm 64, which agree, so
     every spread is 0.0, a number, and nothing warns."""
@@ -110,21 +109,6 @@ def test_two_solves_at_maxm_that_agree_are_measured(monkeypatch, kw):
     assert len(calls) == 9 and not msgs
     for key, s in c.head_scan["spread"].items():
         assert isinstance(s, float) and s == 0.0, key
-
-
-def test_a_scan_at_maxm_counts_as_a_solve_there(monkeypatch):
-    """scan_maxm at maxm: the scan is a solve at maxm, so starts=2 gives
-    two there, a measured spread and no warning; starts=1 is the scan
-    alone, and the warning says that starts=2 gives two solves at maxm."""
-    fc, calls = scripted(monkeypatch)
-    c, e0, msgs = scan(fc, ne=3, scan_maxm=64)
-    assert not msgs and all(s == 0.0 for s in c.head_scan["spread"].values())
-    fc, calls = scripted(monkeypatch)
-    c, e0, msgs = scan(fc, ne=3, scan_maxm=64, starts=1)
-    assert len(calls) == 3 and c.head_scan["spread"][(17, 1)] is None
-    (msg,) = msgs
-    assert SINGLE in msg and "starts=1" in msg
-    assert "starts=2 gives two solves at maxm = 64" in msg
 
 
 def test_a_neighbour_below_with_an_unknown_spread(monkeypatch):
@@ -174,9 +158,13 @@ def head(version):
         itensor_version=version, maxm=16, nsweeps=12)
 
 
-@pytest.mark.parametrize("version", VERSIONS)
-@pytest.mark.parametrize("kw", [dict(ne=2), dict(sector=(6, 0))],
-                         ids=["free", "sector"])
+# the sector solve on "python", and the free scan on v3 (full suite)
+REAL_HEADS = [pytest.param(dict(sector=(6, 0)), "python", id="sector-python")]
+if cppext.available(3):
+    REAL_HEADS.append(pytest.param(dict(ne=2), 3, id="free-3"))
+
+
+@pytest.mark.parametrize("kw,version", REAL_HEADS)
 def test_the_spread_on_a_real_head(version, kw):
     """With the default starts every sector has one solve at maxm 8, and
     one or more at maxm 16 (a retry or the recheck can add one): the

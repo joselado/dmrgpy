@@ -36,20 +36,6 @@ def _heisenberg_chain(n=6):
     return sc
 
 
-def test_kpm_energy_truncate_noop_when_window_covers_full_spectrum():
-    """kpm_scale=1.0 in the ground-state-anchored convention covers
-    (E0, E0+W) ~ the whole excitation spectrum, so a generic (random)
-    state should already sit inside the window with essentially nothing
-    to truncate."""
-    sc = _heisenberg_chain(6)
-    session = sc._session
-    scaled_H, emin, emax, scale = session.scaled_hamiltonian_gs_anchored(1.0)
-    psi = session.random_mps()
-    new_psi, avg_w, dchange = session.kpm_energy_truncate(psi, scaled_H, 10, 2, 1.0)
-    assert avg_w < 1e-6
-    assert dchange < 1e-8
-
-
 def test_kpm_energy_truncate_removes_high_energy_weight():
     """A narrow window (kpm_scale=0.1, i.e. Ws=0.1*(emax-emin) above E0)
     covers only a small fraction of the spectrum, so a generic (random)

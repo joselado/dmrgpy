@@ -78,17 +78,6 @@ def test_ground_state_energy_matches_numpy(numpy_backend_restored):
     assert e_jax == pytest.approx(e_np, abs=1e-9)
 
 
-def test_static_correlator_matches_numpy(numpy_backend_restored):
-    """A two-site expectation value, i.e. the measurement path (device ->
-    host for the returned scalar) as well as the sweep."""
-    sc = _heisenberg()
-    v_np = complex(sc.vev(sc.Sz[1] * sc.Sz[2])).real
-    bk.set_backend("jax")
-    sc = _heisenberg()
-    v_jax = complex(sc.vev(sc.Sz[1] * sc.Sz[2])).real
-    assert v_jax == pytest.approx(v_np, abs=1e-9)
-
-
 def test_kpm_correlator_obeys_the_sum_rule_on_jax(numpy_backend_restored):
     """The KPM moment recursion is the heaviest consumer of the engine
     (applyMPO + MPS sum + truncation per moment), so it exercises svd.py's
@@ -121,20 +110,6 @@ def test_pad_bonds_leaves_the_ground_state_energy_alone(numpy_backend_restored):
     bk.set_pad_bonds(20)
     e_padded = float(np.real(_heisenberg().gs_energy(mode="DMRG")))
     assert e_padded == pytest.approx(e_plain, abs=1e-9)
-
-
-def test_setblock_is_functional_for_immutable_arrays(numpy_backend_restored):
-    """backend.setblock exists because JAX arrays cannot be written in
-    place, and mpsalgebra.py's direct-sum construction needs a block write.
-    Callers must use the return value; this pins that contract for both
-    backends."""
-    for name in ("numpy", "jax"):
-        bk.set_backend(name)
-        arr = bk.zeros((4, 4))
-        block = bk.asarray(np.ones((2, 2)))
-        out = bk.setblock(arr, (slice(0, 2), slice(0, 2)), block)
-        assert complex(bk.to_host(out).sum()) == pytest.approx(4.0)
-        assert bk.scalar(out[0, 0]) == pytest.approx(1.0)
 
 
 def test_krylov_energy_projection_matches_across_backends(numpy_backend_restored):
@@ -299,33 +274,6 @@ def test_svd_keeps_its_singular_value_tensor_on_the_device(numpy_backend_restore
     # ...and the split still reconstructs the tensor it came from.
     back = np.asarray(bk.to_host((U * S * V).transpose_to((a, b))))
     assert np.max(np.abs(back - np.asarray(bk.to_host(T.array)))) < 1e-12
-
-
-def test_batched_bras_stay_on_the_device(numpy_backend_restored):
-    """mpsalgebra.BatchedBras exists to give the phi^(n) overlaps of a
-    submode="TDZ" run a batch axis, which is only worth anything if the
-    prepared bras live where the ket does -- a batch that transfers per
-    step would be strictly worse than the loop it replaces.
-
-    Agreement is checked on NumPy in tests/test_tdz_gpu_batching.py; what
-    needs a device is residency, so this asserts on the array type."""
-    from dmrgpy.pyitensor.mpsalgebra import BatchedBras, inner
-
-    bk.set_backend("jax")
-    sc = _heisenberg(n=4, maxm=8, nsweeps=2)
-    sc.get_gs()
-    Hop = sc.toMPO(sc.hamiltonian - sc.e0)
-    bras = [sc.toMPO(sc.Sz[1]) * sc.wf0]
-    for _ in range(2):
-        bras.append(Hop * bras[-1])
-    ket = sc.toMPO(sc.Sx[0]) * sc.wf0
-
-    bundle = BatchedBras([b.cpp_handle for b in bras])
-    assert all(isinstance(arr, jax.Array) for arr in bundle._bras)
-
-    got = bundle.overlaps(ket.cpp_handle)
-    ref = np.array([inner(b.cpp_handle, ket.cpp_handle) for b in bras])
-    assert np.max(np.abs(got - ref)) < 1e-11
 
 
 def test_tdz_correlator_matches_numpy(numpy_backend_restored):

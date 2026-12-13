@@ -41,12 +41,13 @@ def _levels(fc):
     return np.linalg.eigh(h)
 
 
-def _manifold_average(fc, A, dex=DEX):
+def _manifold_average(fc, A, dex=DEX, levels=None):
     """<A> averaged with equal weight over the states below dex, from an
-    independent dense diagonalization."""
+    independent dense diagonalization (levels, the output of _levels, when
+    the caller has it already)."""
     from dmrgpy.edtk.edchain import EDOperator
     ed = fc.get_ED_obj()
-    e, v = _levels(fc)
+    e, v = _levels(fc) if levels is None else levels
     v = v[:, e - e[0] < dex]
     a = EDOperator(A, ed).SO
     a = a.toarray() if hasattr(a, "toarray") else np.asarray(a)
@@ -70,7 +71,7 @@ def atoms():
     return {"B=0": _d5([0., 0., 0.]), "Bz=1e-7": _d5([0., 0., 1e-7])}
 
 
-@pytest.mark.parametrize("label", ["B=0", "Bz=1e-7"])
+@pytest.mark.parametrize("label", ["Bz=1e-7"])
 def test_spinflip_is_the_exact_connected_spectrum(atoms, label):
     fc = atoms[label]
     es = ES[ES > 0]
@@ -103,8 +104,8 @@ def test_spinflip_on_a_partial_manifold_subtracts_its_average():
     about -0.4 while the vev of the lowest member is about -0.5. The
     result must be the connected spectrum of that two-state manifold."""
     fc = _d5([0., 0., 1e-4])
-    e, _ = _levels(fc)
-    e = e - e[0]
+    levels = _levels(fc)
+    e = levels[0] - levels[0][0]
     assert e[2] - e[1] > 1e-6 and e[1] > 1e-6  # the field splits the sextet
     assert e[6] > 10 * e[5]  # the next multiplet is far above
     dex = 0.5 * (e[1] + e[2])  # two states below dex
@@ -115,7 +116,7 @@ def test_spinflip_on_a_partial_manifold_subtracts_its_average():
         yref = 0.
         cs = []
         for S in (fc.Sx[0], fc.Sy[0], fc.Sz[0]):
-            c = _manifold_average(fc, S, dex=dex)
+            c = _manifold_average(fc, S, dex=dex, levels=levels)
             cs.append(c)
             _, yr = _connected(fc, S, S, c, es, dex=dex)
             yref = yref + yr
@@ -171,28 +172,7 @@ def test_orbital_cotunneling_is_the_exact_connected_spectrum(atoms):
     assert np.max(np.abs(y - ypos)) < 1e-8 * np.max(np.abs(ypos)) + 1e-12
 
 
-def _small_python_chain():
-    from dmrgpy import fermionchain
-    fc = fermionchain.Spinful_Fermionic_Chain(2)
-    h = 0
-    for i in range(2):
-        h = h + fc.Cdagup[i] * fc.Cup[1 - i] + fc.Cdagdn[i] * fc.Cdn[1 - i]
-        h = h + 2.0 * fc.Nup[i] * fc.Ndn[i]
-    fc.set_hamiltonian(h)
-    fc.setup_python()
-    return fc
-
-
-@pytest.mark.parametrize("entry", [atom.get_spinflip,
-                                   atom.get_orbital_cotunneling])
-def test_dmrg_without_submode_raises_naming_it(entry):
-    fc = _small_python_chain()
-    with pytest.raises(ValueError, match="submode"):
-        entry(fc, es=np.linspace(0.1, 1.0, 5), mode="DMRG")
-
-
-@pytest.mark.parametrize("entry", [atom.get_spinflip,
-                                   atom.get_orbital_cotunneling])
+@pytest.mark.parametrize("entry", [atom.get_spinflip])
 def test_a_grid_with_no_positive_energy_raises(atoms, entry):
     with pytest.raises(ValueError, match="es"):
         entry(atoms["B=0"])

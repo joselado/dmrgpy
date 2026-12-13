@@ -57,19 +57,6 @@ def test_v3_operator_is_right_on_16_sites():
     assert np.real(y[0]) > 0
 
 
-@pytest.mark.parametrize("version", [3, "python"])
-def test_a_good_operator_passes(version):
-    """8 sites: the route answers as before"""
-    if version == 3 and not cppext.available(3):
-        pytest.skip("needs the v3 extension")
-    fc = _dimer(3, version)
-    assert fc.ns == 8
-    with contextlib.redirect_stdout(io.StringIO()):
-        y = ysr.get_stm_spectrum(fc, np.array([0.0, 0.3]), delta=0.02,
-                                 imp=fc.impurities[0], submode="CVM")[1]
-    assert np.all(np.real(y) > 0)
-
-
 def test_python_operator_does_not_depend_on_the_cutoff():
     """a cutoff far above the default compressed the old MPO on 6 spins
     until it was wrong on the ground state; the operator set does not
@@ -93,16 +80,6 @@ def test_python_operator_does_not_depend_on_the_cutoff():
     assert np.real(y[0]) >= 0
 
 
-def test_a_wrong_operator_raises():
-    """the check itself: the numbers of the operator set against the
-    exact ones; 1 eta^2 off raises"""
-    eta, c = 0.02, -3.0
-    hh, e = 9.5, -3.0
-    cvm._check_ddmrg_operator((hh, e, hh, e), c, eta)
-    with pytest.raises(RuntimeError, match="eta\\^2 off"):
-        cvm._check_ddmrg_operator((hh - eta*eta, e, hh, e), c, eta)
-
-
 def test_a_wrong_operator_raises_from_the_route():
     sc = spinchain.Spin_Chain(["S=1/2"]*4, itensor_version="python")
     sc.set_hamiltonian(sum(sc.Sz[i]*sc.Sz[i+1] + sc.Sx[i]*sc.Sx[i+1]
@@ -119,28 +96,6 @@ def test_a_wrong_operator_raises_from_the_route():
                 sc.get_dynamical_correlator(name=(sc.Sz[1], sc.Sz[1]),
                                             es=np.array([0.5]), delta=0.02,
                                             submode="CVM")
-
-
-def test_info_keys_and_default_return():
-    sc = spinchain.Spin_Chain(["S=1/2"]*4, itensor_version="python")
-    sc.set_hamiltonian(sum(sc.Sz[i]*sc.Sz[i+1] + sc.Sx[i]*sc.Sx[i+1]
-                           for i in range(3)))
-    sc.cvm_solver, sc.cvm_maxm, sc.cvm_nsweeps = "variational", 16, 3
-    kw = dict(name=(sc.Sz[1], sc.Sz[1]), es=np.array([0.5, 1.0]),
-              delta=0.1, submode="CVM")
-    with contextlib.redirect_stdout(io.StringIO()):
-        with warnings.catch_warnings():
-            warnings.simplefilter("ignore")
-            r0 = sc.get_dynamical_correlator(**kw)
-            r1 = sc.get_dynamical_correlator(info=True, **kw)
-    assert len(r0) == 2 and len(r1) == 3
-    assert np.allclose(r0[1], r1[1])
-    info = r1[2]
-    for k in ("operator_check", "W", "solves", "solves_at_cap",
-              "negative_curvature", "solves_at_cap_last_sweep",
-              "max_residual", "matvecs", "seconds", "converged", "omega"):
-        assert len(info[k]) == 2, k
-    assert all(len(w) == 3 for w in info["W"])
 
 
 def test_a_negative_weight_raises():

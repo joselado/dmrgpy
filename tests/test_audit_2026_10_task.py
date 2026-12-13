@@ -83,31 +83,9 @@ def test_one_site_spin_operator_drops_nothing_at_truncated_maxm():
     assert not hits
 
 
-def test_bond_operator_warns():
-    sc = heisenberg()
-    op = sc.Sx[4]*sc.Sx[5]
-    p, hits = poles_and_warnings(sc, op, op)
-    assert abs(p["missing_weight"]) > 1e-3
-    assert len(hits) == 1
-
-
-@pytest.mark.parametrize("nkry", [2.7, True, 0, "x"])
+@pytest.mark.parametrize("nkry", [2.7])
 def test_nkry_must_be_a_positive_integer(nkry):
     sc = heisenberg(n=4, maxm=8)
     with pytest.raises(ValueError):
         sc.get_dynamical_correlator(submode="TASK", name=(sc.Sz[0], sc.Sz[0]),
                                     nkry=nkry)
-
-
-def test_es_none_raises_and_a_scalar_es_is_one_frequency():
-    sc = heisenberg(n=4, maxm=8)
-    name = (sc.Sz[0], sc.Sz[0])
-    with pytest.raises(ValueError):
-        sc.get_dynamical_correlator(submode="TASK", name=name, es=None)
-    with pytest.raises(ValueError):
-        sc.get_dynamical_correlator(submode="TASK", name=name,
-                                    es=np.ones((2, 2)))
-    es, y = sc.get_dynamical_correlator(submode="TASK", name=name, es=0.5)
-    _, y2 = sc.get_dynamical_correlator(submode="TASK", name=name,
-                                        es=np.array([0.5]))
-    assert y.shape == (1,) and y[0] == pytest.approx(y2[0], abs=1e-12)

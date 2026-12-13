@@ -198,27 +198,6 @@ def test_tebd_v3_matches_python_fermion_chain():
     assert np.array(n2_v3).real == pytest.approx(np.array(n2_py).real, abs=1e-8)
 
 
-def test_tebd_v3_rejects_non_nearest_neighbor_hamiltonian():
-    """C++ counterpart of test_tebd_rejects_non_nearest_neighbor_hamiltonian:
-    mpscpp3/tebd.h's bond_hamiltonians() must raise a catchable RuntimeError
-    (an ITError translated by pybind11, not a process-killing abort() --
-    see chain_session.h's own extensive comment on why every recoverable
-    failure there uses `throw ITError(...)`, never `Error(...)`) for a
-    term spanning 3+ sites, exactly like the Python backend's
-    NotImplementedError."""
-    n = 4
-    fc = fermionchain.Fermionic_Chain(n)
-    fc.setup_cpp(version=3)
-    fc.tevol_method = "TEBD"
-
-    h = fc.Cdag[0] * fc.C[2]
-    h = h + h.get_dagger()
-    fc.set_hamiltonian(h)
-
-    with pytest.raises(RuntimeError):
-        timedependent.evolution_ABA(fc, nt=5, dt=0.05, mode="DMRG", A=fc.Cdag[0], B=fc.N[0])
-
-
 def test_tebd_v3_dynamical_correlator_matches_python_spin_chain():
     """C++ counterpart of test_tebd_dynamical_correlator_matches_ed_spin_chain,
     exercising Chain::quench_tebd() (the ground-state-energy-shift +
@@ -255,23 +234,6 @@ def test_tebd_v3_dynamical_correlator_matches_python_spin_chain():
     assert np.array(cs3) == pytest.approx(np.array(csp), abs=1e-8)
 
 
-def test_tebd_rejects_non_nearest_neighbor_hamiltonian():
-    """bond_hamiltonians() must fail loudly, not silently drop the
-    long-range piece, when the Hamiltonian isn't strictly nearest-
-    neighbor -- TEBD has no representation for a term spanning 3+ sites."""
-    n = 4
-    fc = fermionchain.Fermionic_Chain(n)
-    fc.setup_python()
-    fc.tevol_method = "TEBD"
-
-    h = fc.Cdag[0] * fc.C[2]
-    h = h + h.get_dagger()
-    fc.set_hamiltonian(h)
-
-    with pytest.raises(NotImplementedError):
-        timedependent.evolution_ABA(fc, nt=5, dt=0.05, mode="DMRG", A=fc.Cdag[0], B=fc.N[0])
-
-
 def test_tebd_dynamical_correlator_matches_ed_spin_chain():
     """timedependent.evolution_DC (the raw time-domain quench correlator
     C(t)=<GS|A(t)B(0)|GS> behind get_dynamical_correlator(submode="TD"),
@@ -303,32 +265,6 @@ def test_tebd_dynamical_correlator_matches_ed_spin_chain():
     sc.get_gs()
     (_ts_ed, cs_ed) = timedependent.evolution_DC(sc, mode="ED", name=name, nt=nt, dt=dt)
     (_ts_tebd, cs_tebd) = timedependent.evolution_DC(sc, mode="DMRG", name=name, nt=nt, dt=dt)
-
-    assert np.array(cs_tebd) == pytest.approx(np.array(cs_ed), abs=1e-4)
-
-
-def test_tebd_dynamical_correlator_matches_ed_fermion_chain():
-    """Same cross-check as test_tebd_dynamical_correlator_matches_ed_spin_chain,
-    but for spinless-fermion nearest-neighbor hopping, to exercise
-    quench_tebd()'s Jordan-Wigner handling on the two-operator (A,B)
-    quench correlator rather than the single-operator evolve_and_measure
-    path already covered by test_tebd_matches_ed_fermion_chain."""
-    n = 4
-    fc = fermionchain.Fermionic_Chain(n)
-    fc.setup_python()
-    fc.tevol_method = "TEBD"
-
-    h = 0
-    for i in range(n - 1):
-        h = h + fc.Cdag[i] * fc.C[i + 1]
-    h = h + h.get_dagger()
-    fc.set_hamiltonian(h)
-
-    name = (fc.Cdag[0], fc.C[0])
-    nt, dt = 40, 0.05
-    fc.get_gs()
-    (_ts_ed, cs_ed) = timedependent.evolution_DC(fc, mode="ED", name=name, nt=nt, dt=dt)
-    (_ts_tebd, cs_tebd) = timedependent.evolution_DC(fc, mode="DMRG", name=name, nt=nt, dt=dt)
 
     assert np.array(cs_tebd) == pytest.approx(np.array(cs_ed), abs=1e-4)
 

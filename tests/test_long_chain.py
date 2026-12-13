@@ -22,7 +22,7 @@ tests take minutes instead of seconds.
 """
 import pytest
 
-from dmrgpy import spinchain, fermionchain
+from dmrgpy import spinchain
 from dmrgpy import cppext
 
 pytestmark = pytest.mark.skipif(
@@ -33,11 +33,8 @@ pytestmark = pytest.mark.skipif(
 TOL = 1e-3
 
 
-def _available_versions():
-    return [v for v in (2, 3) if cppext.available(v)]
-
-
-def test_long_spin_chain_energy_and_correlator():
+@pytest.mark.parametrize("version", [2, 3])
+def test_long_spin_chain_energy_and_correlator(version):
     """30-site Heisenberg chain with a small uniform field (to avoid
     the exact Sz degeneracies a plain Heisenberg chain would have)."""
     n = 30
@@ -53,109 +50,23 @@ def test_long_spin_chain_energy_and_correlator():
         25: -0.006039454604966251,
     }
 
-    for version in _available_versions():
-        sc = spinchain.Spin_Chain(spins)
-        h = 0
-        for i in range(n - 1):
-            h = h + sc.Sx[i] * sc.Sx[i + 1] + sc.Sy[i] * sc.Sy[i + 1] + sc.Sz[i] * sc.Sz[i + 1]
-        for i in range(n):
-            h = h + 0.05 * sc.Sz[i]
-        sc.set_hamiltonian(h)
-        sc.setup_cpp(version)
-        sc.maxm = 40
-        sc.nsweeps = 6
+    if not cppext.available(version):
+        pytest.skip("needs the compiled itensor_version=%d extension" % version)
+    sc = spinchain.Spin_Chain(spins)
+    h = 0
+    for i in range(n - 1):
+        h = h + sc.Sx[i] * sc.Sx[i + 1] + sc.Sy[i] * sc.Sy[i + 1] + sc.Sz[i] * sc.Sz[i + 1]
+    for i in range(n):
+        h = h + 0.05 * sc.Sz[i]
+    sc.set_hamiltonian(h)
+    sc.setup_cpp(version)
+    sc.maxm = 40
+    sc.nsweeps = 6
 
-        wf = sc.get_gs(mode="DMRG")
-        e = sc.gs_energy(mode="DMRG")
-        assert e == pytest.approx(expected_e, abs=TOL)
+    wf = sc.get_gs(mode="DMRG")
+    e = sc.gs_energy(mode="DMRG")
+    assert e == pytest.approx(expected_e, abs=TOL)
 
-        for j, val in expected_corr.items():
-            c = wf.dot(sc.Sz[0] * sc.Sz[j] * wf).real
-            assert c == pytest.approx(val, abs=TOL)
-
-
-def test_long_spinless_fermion_chain_energy_and_correlator():
-    """30-site spinless fermion chain: hopping, nearest-neighbor
-    repulsion, and a chemical potential."""
-    n = 30
-
-    expected_e = -24.26702413637703
-    expected_corr = {
-        0: 0.5902465297213813,
-        5: -0.1018613192405062,
-        10: -0.0023644321458177898,
-        15: 0.037545877217042875,
-        20: -0.0024941370885131716,
-        25: -0.025144759501689963,
-    }
-
-    for version in _available_versions():
-        fc = fermionchain.Fermionic_Chain(n)
-        h = 0
-        for i in range(n - 1):
-            h = h + fc.Cdag[i] * fc.C[i + 1]
-        h = h + h.get_dagger()
-        V = 0.5
-        for i in range(n - 1):
-            h = h + V * fc.N[i] * fc.N[i + 1]
-        mu = -0.5
-        for i in range(n):
-            h = h + mu * fc.N[i]
-        fc.set_hamiltonian(h)
-        fc.setup_cpp(version)
-        fc.maxm = 60
-        fc.nsweeps = 8
-
-        wf = fc.get_gs(mode="DMRG")
-        e = fc.gs_energy(mode="DMRG")
-        assert e == pytest.approx(expected_e, abs=TOL)
-
-        for j, val in expected_corr.items():
-            c = wf.dot(fc.Cdag[0] * fc.C[j] * wf).real
-            assert c == pytest.approx(val, abs=TOL)
-
-
-def test_long_spinful_fermion_chain_energy_and_correlator():
-    """15-orbital (30 physical site) Hubbard chain: hopping plus a
-    particle-hole symmetric on-site U. Like
-    test_spinful_fermion_chain.py, this includes a small explicit
-    Zeeman-like term to lift the exact up/down degeneracy the plain
-    Hamiltonian would otherwise have -- without it, an unconstrained
-    DMRG search can converge to either degenerate ground state, making
-    <Nup_0>-type correlators ill-defined (see that file's docstring)."""
-    n = 15
-
-    expected_e = -19.680735817134664
-    expected_corr = {
-        0: 0.22180972667943885,
-        3: 0.09886975583018276,
-        6: 0.04248518281217159,
-        9: -0.01588329449500078,
-        12: -0.022249370620915483,
-    }
-
-    for version in _available_versions():
-        fc = fermionchain.Spinful_Fermionic_Chain(n)
-        h = 0
-        for i in range(n - 1):
-            h = h + fc.Cdagup[i] * fc.Cup[i + 1]
-            h = h + fc.Cdagdn[i] * fc.Cdn[i + 1]
-        U = 1.0
-        for i in range(n):
-            h = h + U * (fc.Nup[i] - .5) * (fc.Ndn[i] - .5)
-        h = h + h.get_dagger()
-        eps = 0.3
-        h = h + eps * (fc.Nup[0] - fc.Ndn[0])
-        fc.set_hamiltonian(h)
-        fc.setup_cpp(version)
-        fc.maxm = 70
-        fc.nsweeps = 6
-        fc.noise = 5e-2
-
-        wf = fc.get_gs(mode="DMRG")
-        e = fc.gs_energy(mode="DMRG")
-        assert e == pytest.approx(expected_e, abs=TOL)
-
-        for j, val in expected_corr.items():
-            c = wf.dot(fc.Cdagup[0] * fc.Cup[j] * wf).real
-            assert c == pytest.approx(val, abs=TOL)
+    for j, val in expected_corr.items():
+        c = wf.dot(sc.Sz[0] * sc.Sz[j] * wf).real
+        assert c == pytest.approx(val, abs=TOL)

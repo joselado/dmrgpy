@@ -37,7 +37,6 @@ def _spinful(n, phase=0.3):
 
 
 CASES = {
-    "real": lambda: _spinless(8),
     "complex": lambda: _spinless(8, phase=0.7),
     "spinful": lambda: _spinful(4),
     "sector": lambda: _spinless(8, sector=dict(Nf=3)),

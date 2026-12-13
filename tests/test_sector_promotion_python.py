@@ -68,34 +68,6 @@ def solved_in_sector(n=8, nf=3, v=2.0):
     return fc, h, number, v_ed
 
 
-def test_promotion_keeps_the_sector_state():
-    """The state survives the promotion unchanged: same energy, same
-    sector, same site densities as ED restricted to that sector."""
-    n, nf = 8, 3
-    fc, h, number, v_ed = solved_in_sector(n=n, nf=nf)
-    e_before = fc.gs_energy()
-    fc.promote_to_dense()
-    assert fc.conserved_sector is None
-    assert fc.vev(h).real == pytest.approx(e_before, abs=DMRG_TOL)
-    assert fc.vev(number).real == pytest.approx(nf, abs=1e-8)
-    for i in range(n):
-        assert fc.vev(fc.N[i]).real == pytest.approx(
-            ed_vev(fc, fc.N[i], v_ed).real, abs=DMRG_TOL)
-
-
-def test_annihilation_operator_is_rejected_in_the_sector_and_legal_after():
-    """The actual motivation: c_i applied to a fixed-N ground state."""
-    n, nf, site = 8, 3, 2
-    fc, h, number, v_ed = solved_in_sector(n=n, nf=nf)
-    with pytest.raises(ValueError):  # sector_terms() names the offending term
-        fc.applyoperator(fc.C[site], fc.wf0)
-    fc.promote_to_dense()
-    wf = fc.applyoperator(fc.C[site], fc.wf0)
-    # |c_i|gs>|^2 = <gs|n_i|gs> exactly -- an identity that needs no reference
-    assert wf.norm() ** 2 == pytest.approx(fc.vev(fc.N[site]).real, abs=DMRG_TOL)
-    assert fc.vev(number, wf=wf).real == pytest.approx(nf - 1, abs=1e-6)
-
-
 def test_one_body_density_matrix_from_applied_operators_matches_ed():
     """<c_i gs|c_j gs> = <gs|c^dag_i c_j|gs>, computed by actually applying
     the (sector-violating) operators to the promoted state."""
@@ -161,31 +133,6 @@ def test_an_unpromoted_state_is_refused_rather_than_silently_contracted():
     fc.promote_to_dense()
     with pytest.raises(ValueError, match="different site set"):
         fc.vev(number, wf=held)
-
-
-def test_promotion_without_a_sector_is_a_noop():
-    fc, h, number = tV_chain(6)
-    fc.set_hamiltonian(h)
-    e = fc.gs_energy()
-    fc.promote_to_dense()
-    assert fc.conserved_sector is None
-    assert fc.gs_energy() == pytest.approx(e, abs=DMRG_TOL)
-
-
-def test_a_sector_can_be_set_again_after_promoting():
-    """Promotion clears the sector rather than disabling the machinery."""
-    n = 8
-    fc, h, number = tV_chain(n)
-    fc.set_hamiltonian(h)
-    fc.set_conserved_sector(Nf=3)
-    e3 = fc.gs_energy()
-    fc.promote_to_dense()
-    fc.set_conserved_sector(Nf=5)
-    e5 = fc.gs_energy()
-    assert fc.vev(number).real == pytest.approx(5, abs=1e-8)
-    e_ed, _ = ed_sector_ground_state(fc, h, number, 5)
-    assert e5 == pytest.approx(e_ed, abs=DMRG_TOL)
-    assert e5 != pytest.approx(e3, abs=1e-3)
 
 
 def test_states_promoted_from_different_sectors_are_comparable():

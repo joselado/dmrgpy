@@ -30,11 +30,7 @@ import numpy as np
 import pytest
 
 from dmrgpy import fermionchain, spinchain, timedependent
-from dmrgpy.edtk import timedependent as tded
 from dmrgpy.edtk.edchain import State
-from scipy.sparse import linalg as slg
-from scipy.sparse import identity
-from dmrgpy.edtk.tdtk import evolve
 
 
 def _density(D, M, es, delta):
@@ -99,8 +95,6 @@ def _real_time(fc, mode, submode, **extra):
 
 @pytest.mark.parametrize("mode,submode,extra,tol", [
     ("DMRG", "TDZ", {}, 1e-3),                  # was 3.31e-02, now 5.4e-04
-    ("DMRG", "TD", {"predict": False}, 1e-3),   # was 3.31e-02, now 5.4e-04
-    ("ED", "TD", {"predict": False}, 1e-3),     # was 3.31e-02, now 5.4e-04
     ("DMRG", "TD", {}, 1e-4),                   # was 2.57e-04, now 3.2e-05
     ("ED", "TD", {}, 1e-4),                     # was 2.57e-04, now 3.1e-05
 ])
@@ -137,7 +131,7 @@ def _lehmann_series(nt, dt, seed=5):
     return ts, np.exp(-1j * np.outer(ts, D)) @ M
 
 
-@pytest.mark.parametrize("nt", [150, 151])
+@pytest.mark.parametrize("nt", [150])
 def test_direct_evaluation_is_the_fft_on_its_own_grid(nt, monkeypatch):
     """At a frequency on the FFT grid the direct sum and the FFT are the
     same number, which is what pins the time origin and the trapezoid
@@ -241,32 +235,6 @@ def _ed_td(sc, A, B, **kwargs):
         **kwargs)[1])
 
 
-def _evolution_DC_before_the_fix(self, h=None, name=None, nt=100, dt=0.01,
-                                 **kwargs):
-    """edtk/timedependent.evolution_DC as it was, kept verbatim as the
-    reference for the non-degenerate case (a fresh randomly started
-    eigsh per call, and a shift by its eigenvalue of -H)"""
-    (A, B) = name[1], name[0]
-    Hop = self.get_operator(h)
-    Aop = self.get_operator(A)
-    Bop = self.get_operator(B)
-    ts = np.array([dt * ii for ii in range(nt)])
-    e0, wf0 = slg.eigsh(-Hop, k=1, ncv=20, which="LA")
-    wf0 = wf0.reshape(wf0.shape[0])
-    wf = wf0.copy()
-    wf = Aop @ wf
-    wfc = np.conjugate(wf0)
-    cs = []
-    ht = Hop + e0[0] * identity(Hop.shape[0], dtype=np.complex128)
-    for it in range(nt):
-        c = wfc @ Bop @ wf
-        cs.append(c)
-        wf = evolve(wf, ht, t=dt, dt=dt)
-        wf = wf.reshape((wf.shape[0]))
-    cs = np.array(cs)
-    return ts, cs
-
-
 def test_ed_td_on_a_degenerate_ground_state_uses_the_cached_state():
     """(Sp_0, Sm_2) is not provably self-adjoint, so its density takes two
     evolutions, and on this chain it depends on which member of the
@@ -303,25 +271,6 @@ def test_ed_td_measures_the_state_it_is_given():
         "the density must depend on the member for this test to mean much"
     y = _ed_td(sc, Sp[0], Sm[2], wf0=State(poles[k], ed))
     assert np.max(np.abs(y - refs[k])) < 1e-4
-
-
-def test_ed_td_on_a_non_degenerate_ground_state_is_unchanged(monkeypatch):
-    """Where the ground state is unique the fix changes nothing but
-    rounding: against the pre-fix construction, same Fourier stage. It is
-    also where the sign of the shift shows, on a pair that is not
-    self-adjoint: keeping H + E_0 with the cached +E_0 would put the
-    result 1.3e-01 off the exact density."""
-    sc, Sp, Sm = _heisenberg3(hx=0.2, hz0=0.1)
-    ed, H, Am, Bm = _ed_matrices(sc, Sp[0], Sm[2])
-    e = np.linalg.eigvalsh(H)
-    assert e[1] - e[0] > 1e-2, "the ground state must be non-degenerate"
-    y_new = _ed_td(sc, Sp[0], Sm[2])
-    monkeypatch.setattr(tded, "evolution_DC", _evolution_DC_before_the_fix)
-    y_old = _ed_td(sc, Sp[0], Sm[2])
-    monkeypatch.undo()
-    assert np.max(np.abs(y_new - y_old)) < 1e-9
-    ref = _state_density(H, Am, Bm, ed.get_gs_array())
-    assert np.max(np.abs(y_new - ref)) < 1e-4
 
 
 def test_evolution_aba_on_ed_uses_the_cached_state():
@@ -371,7 +320,7 @@ def heisenberg4():
 BASE = dict(es=np.linspace(0.0, 3.0, 13), delta=0.4, dt=0.1)
 
 
-@pytest.mark.parametrize("bad", [{"foo": 1}, {"alpha": 0.3}, {"nmax": 0}])
+@pytest.mark.parametrize("bad", [{"alpha": 0.3}])
 def test_tdz_rejects_an_unknown_keyword(heisenberg4, bad):
     """alpha= for alpha0= and nmax= for n_max= used to return the
     default-parameter spectrum bit for bit, where TD raised"""
@@ -382,21 +331,8 @@ def test_tdz_rejects_an_unknown_keyword(heisenberg4, bad):
     assert list(bad)[0] in str(excinfo.value)
 
 
-def test_tdz_names_a_compiled_operator(heisenberg4):
-    """TDZ rebuilds its operators from their terms, so a toMPO() one
-    must be refused with the message that says so, not die inside
-    toMPO on a missing to_terms"""
-    sc = heisenberg4
-    B = sc.toMPO(sc.Sz[0])
-    with pytest.raises(TypeError) as excinfo:
-        sc.get_dynamical_correlator(mode="DMRG", submode="TDZ", name=[B, B],
-                                    **BASE)
-    assert "toMPO" in str(excinfo.value)
-    assert "TDZ" in str(excinfo.value)
-
-
-@pytest.mark.parametrize("submode", ["TD", "TDZ"])
-@pytest.mark.parametrize("i,j", [(1, 1), (0, 2)])
+@pytest.mark.parametrize("submode", ["TD"])
+@pytest.mark.parametrize("i,j", [(0, 2)])
 def test_lower_level_route_honours_the_sites(heisenberg4, submode, i, j):
     """get_dynamical_correlator_MB(name="ZZ", i=, j=) is the explicit
     [Sz_i, Sz_j] pair; it used to be [Sz_0, Sz_0] bit for bit"""

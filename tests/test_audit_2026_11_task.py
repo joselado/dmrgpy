@@ -75,12 +75,6 @@ def _true_change(ks, ref):
     return np.max(np.abs(a - b)) / np.max(np.abs(b))
 
 
-@pytest.mark.parametrize("nkry", [20, 60])
-def test_the_zero_temperature_step_is_unchanged(gapped, nkry):
-    ks = _spectrum(gapped, nkry, 0.)
-    assert ks.convergence(EMAX)["step"] == _old_step(ks, EMAX)
-
-
 def test_a_gapped_chain_at_finite_temperature_no_longer_warns(gapped):
     ks = _spectrum(gapped, 60, 0.1)
     ref = _spectrum(gapped, 200, 0.1)
@@ -93,7 +87,7 @@ def test_a_gapped_chain_at_finite_temperature_no_longer_warns(gapped):
         ks.warn_unconverged(EMAX)
 
 
-@pytest.mark.parametrize("nkry", [20, 30, 40, 60])
+@pytest.mark.parametrize("nkry", [20])
 def test_the_size_stays_between_the_true_change_and_the_old_size(gapped,
                                                                    nkry):
     ks = _spectrum(gapped, nkry, 0.1)
@@ -101,19 +95,3 @@ def test_the_size_stays_between_the_true_change_and_the_old_size(gapped,
     step = ks.convergence(EMAX)["step"]
     assert step <= _old_step(ks, EMAX)
     assert step >= _true_change(ks, ref)
-
-
-def test_the_shift_is_quadratic_in_the_residual_and_linear_when_degenerate():
-    ks = object.__new__(TaskKondoSpectrum)
-    ks.e = np.array([0., 1e-3, 1e-3, 2e-3])
-    ks.residual = np.array([0., 1e-5, 1e-5, 1e-5])
-    ks.kB, ks.T = 1., 1e-5
-    f = ks._thermal_shift_factor(np.array([1, 2, 3]))
-    width = THERMAL_WIDTH * 1e-5
-    # rows 1 and 2 are degenerate, so only d <= r is known
-    assert f[0] == pytest.approx(1e-5 / width)
-    assert f[1] == pytest.approx(1e-5 / width)
-    # row 3 is 1e-3 from its neighbour: d = r^2/g
-    assert f[2] == pytest.approx((1e-5) ** 2 / 1e-3 / width)
-    ks.T = 1e-9  # a step far narrower than any shift: the full weight
-    assert np.all(ks._thermal_shift_factor(np.array([1, 2, 3])) == 1.)

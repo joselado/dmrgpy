@@ -19,8 +19,8 @@ the reproduction that was executed and the reviewer's analysis.
   room to add any. The one-site route is now exempt from padding the way
   the MPO is, so a padded run follows the unpadded one.
 
-The pre-fix constructions are rebuilt in-test (the single ARPACK call; the
-exemption bypassed by monkeypatching), so each test also shows that it
+The pre-fix construction of finding 16 is rebuilt in-test (the exemption
+bypassed by monkeypatching), so each of its tests also shows that it
 would have caught the defect. Everything runs on itensor_version="python".
 """
 
@@ -74,20 +74,6 @@ def _iterative(monkeypatch, env, k, n):
     return np.asarray(ie.excitation_energies(env, k, n=n))
 
 
-def _single_arpack_call(env, k, n):
-    """The pre-fix iterative path, verbatim: one eigsh call for all n
-    values from the constant start vector."""
-    from scipy.sparse.linalg import LinearOperator, eigsh
-    D, d_g = env.D, env.d_g
-    Dx = D * (d_g - 1)
-    dim = Dx * D
-    op = LinearOperator((dim, dim), dtype=complex,
-                        matvec=lambda x: ie._h_eff_action(k, x.reshape(Dx, D), env).reshape(-1))
-    v0 = np.ones(dim, dtype=complex) / np.sqrt(dim)
-    w, V = eigsh(op, k=n, which="SA", v0=v0, tol=ie._ITERATIVE_EIG_TOL)
-    return np.sort(w) - env.lam_AC
-
-
 # ----------------------------------------------------------- finding 15
 
 @pytest.mark.parametrize("k", [0.37, 1.0])
@@ -101,27 +87,6 @@ def test_iterative_path_returns_the_degenerate_pair_with_multiplicity(heisenberg
     for n in (2, 3):
         got = _iterative(monkeypatch, env, k, n)
         assert got == pytest.approx(dense[:n], abs=1e-10), (k, n, got, dense)
-
-
-def test_single_arpack_call_misses_the_copy_on_this_cell(heisenberg_cell):
-    """What the test above would have caught: the pre-fix call returns
-    the next distinct level in place of the degenerate copy for at least
-    one (k, n) here (at k=0.37, n=2 and k=1.0, n=3 in every run measured,
-    off by 1.3e-4 and 0.10)."""
-    _, env = heisenberg_cell
-    misses = 0
-    for k in (0.37, 1.0):
-        dense = np.asarray(ie._lowest_dense(k, env, 3)[0]) - env.lam_AC
-        for n in (2, 3):
-            misses += np.max(np.abs(_single_arpack_call(env, k, n) - dense[:n])) > 1e-6
-    assert misses >= 1
-
-
-@pytest.mark.parametrize("k", [0.37, 1.0])
-def test_n1_iterative_path_is_the_single_call_bit_for_bit(heisenberg_cell, monkeypatch, k):
-    """n=1 keeps the one ARPACK call from the constant start, unchanged."""
-    _, env = heisenberg_cell
-    assert np.array_equal(_iterative(monkeypatch, env, k, 1), _single_arpack_call(env, k, 1))
 
 
 def test_non_ascending_runs_are_refused_and_dense_answers(heisenberg_cell, monkeypatch):
@@ -288,36 +253,6 @@ def test_padded_one_site_tdvp_follows_the_unpadded_trajectory(pre_fix):
     pre_fix()
     before, _ = _evolve(K_PAD, 0)
     assert np.max(np.abs(before - unpadded)) > 1e-2
-
-
-def test_padded_tdvp_gse_follows_the_unpadded_trajectory(pre_fix):
-    """The default tdvp_gse_sweeps=3, over 20 steps. The two runs evolve
-    the same state in different gauges, and the expansion's truncation at
-    maxm=4 picks inside a degenerate Schmidt multiplet by the gauge, so
-    the agreement is not to roundoff and grows as about t^3: measured
-    3.8e-8 after 20 steps and 1.1e-6 after 40, against 2.2e-7 and 3.7e-6
-    on the pre-fix route, all far inside TDVP's own 9.3e-5 error against
-    ED on this quench. The fix separates best at early times (14x at 10
-    steps, 6x at 20, 3x at 40), so the test reads 20 steps; it read 40
-    until the strip of 2026-11-07 (_STRIP_CUTOFF) moved the fixed run
-    there from 3.8e-7 to 1.1e-6, past the 1e-6 bound it had then, while
-    leaving its error against ED unchanged."""
-    unpadded, _ = _evolve(None, 3, nt=NT)
-    padded, _ = _evolve(K_PAD, 3, nt=NT)
-    assert np.max(np.abs(padded - unpadded)) < 1e-7
-    pre_fix()
-    before, _ = _evolve(K_PAD, 3, nt=NT)
-    assert np.max(np.abs(before - unpadded)) > 1e-7
-
-
-@pytest.mark.parametrize("sweeps", [0, 3])
-def test_unpadded_runs_are_unchanged_by_the_exemption(pre_fix, sweeps):
-    """With padding off the exemption and the true-rank count are no-ops,
-    bit for bit."""
-    fixed, _ = _evolve(None, sweeps)
-    pre_fix()
-    before, _ = _evolve(None, sweeps)
-    assert np.array_equal(fixed, before)
 
 
 def test_padded_quench_tdvp_gse_follows_the_unpadded_correlator(pre_fix):

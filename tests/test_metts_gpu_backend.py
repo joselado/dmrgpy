@@ -156,15 +156,3 @@ def test_collapsed_prefix_stays_on_the_device(numpy_backend_restored):
                 if len(tags) == 1 and "Link" in tags[0] and arr is not None]
     assert prefixes, "the collapse built no single-Link prefix amplitude"
     assert all(isinstance(arr, jax.Array) for arr in prefixes)
-
-
-def test_njobs_is_refused_on_a_device(numpy_backend_restored):
-    """multiprocessing workers are started with 'spawn', so they re-import
-    pyitensor with the default NumPy backend instead of inheriting this
-    process's device -- njobs>1 on a device would silently run on the host.
-    backend.py's whole contract is that this fails loudly instead."""
-    sc = _chain(n=3)
-    bk.set_backend("jax")
-    with pytest.raises(ValueError, match="njobs>1 is not supported"):
-        sc.metts_vev(sc.Sz[0], T=1.0, nsamples=4, nwarmup=0,
-                     dbeta_half_step=0.5, seed=1, njobs=2)

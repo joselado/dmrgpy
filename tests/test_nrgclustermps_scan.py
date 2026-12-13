@@ -22,8 +22,8 @@ energies, since one M2 solve takes about a minute: sector_state is
 replaced by a function that hands out the energies of a script. The
 energies at maxm 64 of Nf = 16 and 18 are set next to their maxm 32
 values, and the higher state of Nf = 17 at maxm 64 was never seen: it is
-there to script a solve at maxm 64 that misses. One test runs a real
-small head, and one, off by default, the cluster M2 itself."""
+there to script a solve at maxm 64 that misses. One test, off by
+default, runs the cluster M2 itself."""
 
 import os
 import sys
@@ -210,39 +210,6 @@ def test_a_sector_that_never_reaches_its_scan_returns_the_scan(monkeypatch):
     assert c.head_scan["lowest"][(17, 1)] == LOW32
 
 
-def test_starts_that_all_stop_high_are_not_seen(monkeypatch):
-    """The limit of several starts, stated in charge_scan: when both
-    solves of Nf = 17 stop in the higher state, no warning on the spread
-    shows it, and the head is Nf = 16. Nf = 16 is n0 - 1, at the edge of
-    the scan, so the scan goes on to Nf = 15 and finds it higher. With a
-    share p of the starts that stop high this happens with p^starts. The
-    head rests on one solve at maxm 64, so its spread is unknown (None,
-    not the 0 reported before 2026-12-13) and the one warning says so and
-    names starts. A third start that finds the lower state gives Nf = 17,
-    and the two solves at maxm 64 that differ go into the warning."""
-    fc, calls = scripted(monkeypatch, {32: [HIGH32], 64: [HIGH64]})
-    with warnings.catch_warnings(record=True) as wl:
-        warnings.simplefilter("always")
-        c, e0, en = nrgclustermps.charge_scan(fc, ne=3)
-    msgs = scan_warnings(wl)
-    assert c.head_sector == dict(Nf=16, Sz=0)
-    (msg,) = msgs
-    assert "Nf = 16 rests on a single solve at maxm = 64" in msg
-    assert "starts=2" in msg and "starts=3 gives two solves" in msg
-    assert c.head_scan["span"] == (15, 18)
-    assert c.head_scan["spread"][(17, 1)] is None
-    assert c.head_scan["spread"][(16, 0)] is None
-
-    # the gain of Nf = 17 from its scan (7.3e-3) is above its gap to
-    # Nf = 16 (3.4e-3), so both are solved once more (recheck)
-    fc, calls = scripted(monkeypatch, {32: [HIGH32],
-                                       64: [HIGH64, LOW64, LOW64]})
-    with pytest.warns(RuntimeWarning, match="spread of the solves"):
-        c, e0, en = nrgclustermps.charge_scan(fc, ne=3, starts=3)
-    assert c.head_sector == dict(Nf=17, Sz=1) and e0 == LOW64
-    assert len(calls) == 11 and c.head_scan["recheck"] == [(17, 1), (16, 0)]
-
-
 def test_solver_noise_is_not_a_miss(monkeypatch):
     """A solve at maxm 64 that ends above the scan by less than START_TOL
     is the same state: it is kept, nothing is solved again and nothing
@@ -256,68 +223,6 @@ def test_solver_noise_is_not_a_miss(monkeypatch):
     (msg,) = scan_warnings(wl)
     assert len(calls) == 6 and "rests on a single solve" in msg
     assert c.head_scan["spread"][(17, 1)] is None
-
-
-@pytest.mark.parametrize("starts", [0, -1, True, 1.5, "2"])
-def test_starts_is_checked_before_any_solve(monkeypatch, starts):
-    fc, calls = scripted(monkeypatch, {32: [LOW32], 64: [LOW64]})
-    with pytest.raises(ValueError, match="starts must be an integer"):
-        nrgclustermps.charge_scan(fc, ne=3, starts=starts)
-    assert not calls
-
-
-@pytest.mark.parametrize("version", VERSIONS)
-def test_two_starts_on_a_real_head(version, monkeypatch):
-    """A dimer on 4 Wilson sites (the head of test_nrgclustermps.py,
-    which converges to one state whatever the start): every sector has
-    one solve at maxm 32 and one at maxm 64, the head is the solve at
-    maxm 64 of Nf = 5, the spread of every sector is unknown (None, one
-    solve at maxm 64 each), the one warning is that the head rests on a
-    single solve at maxm 64 and names starts, and the tail at T > 0
-    takes the two other states
-    at maxm 64 without a new solve (6 solves in all, where the route
-    before solved 3 + 1 + 2)."""
-    from test_nrgclustermps import TD, hcluster, wilson
-    from test_impurity_cluster_nrg import CLUSTERS
-    eps, t = wilson(4)
-    fc = nrgclustermps.cluster_head_chain(
-        hcluster(CLUSTERS["dimer"]), [0.6, 0.8], TD, eps, t,
-        itensor_version=version, maxm=64)
-    real, calls = nrgclustermps.sector_state, []
-
-    def spy(chain, Nf, Sz=None, maxm=None, nsweeps=None):
-        calls.append((Nf, chain.maxm if maxm is None else maxm))
-        return real(chain, Nf, Sz, maxm=maxm, nsweeps=nsweeps)
-
-    monkeypatch.setattr(nrgclustermps, "sector_state", spy)
-    with warnings.catch_warnings(record=True) as wl:
-        warnings.simplefilter("always")
-        c, e0, en = nrgclustermps.charge_scan(fc)
-    msgs = scan_warnings(wl)
-    # Nf = 5 is n0 - 1, so the scan went on to Nf = 4, which is higher,
-    # and the edge does not warn; the head is one draw at maxm 64
-    (msg,) = msgs
-    assert "Nf = 5 rests on a single solve at maxm = 64" in msg
-    assert "starts=3 gives two solves" in msg
-    assert c.head_sector == dict(Nf=5, Sz=1) and c.maxm == 64
-    scan = c.head_scan
-    assert sorted(scan["solves"]) == [(4, 0), (5, 1), (6, 0), (7, 1)]
-    for key, runs in scan["solves"].items():
-        assert [r["maxm"] for r in runs] == [32, 64]
-        assert runs[0]["energy"] == en[key]
-        assert scan["spread"][key] is None
-        # the bound of the scan energies of test_charge_scan_and_the_sum_
-        # rule_of_the_enriched_basis; it held on both backends (Triton job
-        # 22231938)
-        assert abs(scan["lowest"][key] - runs[1]["energy"]) < 1e-6
-    assert e0 == scan["lowest"][(5, 1)]
-    # the scan states alone (states="auto" adds the spin state of 2Sz + 2,
-    # one more solve, see spin_states)
-    r = nrgclustermps.tail_poles(c, 1, {"o1": 1}, keep=None, T=0.03,
-                                 states=nrgclustermps.scan_states(c))
-    assert r.states == [dict(Nf=4, Sz=0), dict(Nf=6, Sz=0)]
-    assert sorted(calls) == sorted([(nf, m) for nf in (4, 5, 6, 7)
-                                    for m in (32, 64)])
 
 
 @pytest.mark.skipif(not os.environ.get("DMRGPY_SCAN_M2"),

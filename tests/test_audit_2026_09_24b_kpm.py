@@ -94,7 +94,7 @@ class GroundStateSpy:
 
 # ------------------------------------------ #2: the ED moment recursion
 
-@pytest.mark.parametrize("kpm_scale", [0.49, 0.45])
+@pytest.mark.parametrize("kpm_scale", [0.49])
 def test_ed_kpm_below_half_raises_where_it_returned_garbage(kpm_scale):
     """0.49 returned a 0.80 peak where the exact density is zero (sum rule
     0.2467), 0.45 an integral of 102.6 against 0.25."""
@@ -114,16 +114,13 @@ def test_ed_kpm_below_half_still_exact_without_elastic_weight():
     assert np.trapezoid(np.real(y), x) == pytest.approx(0.25, abs=1e-3)
 
 
-def test_ed_kpm_at_the_default_scale_is_unchanged():
-    sc = field_chain()
-    x, y = kpm(sc, "ED")
-    assert np.trapezoid(np.real(y), x) == pytest.approx(0.25, abs=1e-4)
-
-
 # ------------------------------------------------ #3: the DMRG guards
 
-@pytest.mark.parametrize("kpm_scale", [0.495, 0.49, 0.485])
-@pytest.mark.parametrize("itensor_version", DMRG_BACKENDS)
+@pytest.mark.parametrize("itensor_version,kpm_scale", [
+    ("python", 0.49), pytest.param(3, 0.49, marks=needs_v3),
+    pytest.param(2, 0.495, marks=needs_v2),
+    pytest.param(2, 0.49, marks=needs_v2),
+    pytest.param(2, 0.485, marks=needs_v2)])
 def test_dmrg_kpm_raises_in_the_band_the_old_guard_let_through(
         itensor_version, kpm_scale):
     """Silent on every backend before: max|y| 1.93, 5.67 and 29.5 against
@@ -162,8 +159,10 @@ def test_dmrg_guard_is_scale_invariant(itensor_version):
         kpm(sc, "DMRG", name=(A, A))
 
 
-@pytest.mark.parametrize("kpm_scale", [0.7, 0.55])
-@pytest.mark.parametrize("itensor_version", DMRG_BACKENDS)
+@pytest.mark.parametrize("itensor_version,kpm_scale", [
+    ("python", 0.55), pytest.param(3, 0.55, marks=needs_v3),
+    pytest.param(2, 0.7, marks=needs_v2),
+    pytest.param(2, 0.55, marks=needs_v2)])
 def test_dmrg_kpm_correct_runs_do_not_raise(itensor_version, kpm_scale):
     sc = field_chain(itensor_version)
     sc.kpm_scale = kpm_scale
@@ -171,8 +170,10 @@ def test_dmrg_kpm_correct_runs_do_not_raise(itensor_version, kpm_scale):
     assert np.trapezoid(np.real(y), x) == pytest.approx(0.25, abs=1e-3)
 
 
-@pytest.mark.parametrize("accelerate", [True, False])
-@pytest.mark.parametrize("itensor_version", DMRG_BACKENDS)
+@pytest.mark.parametrize("itensor_version,accelerate", [
+    ("python", True), pytest.param(3, False, marks=needs_v3),
+    pytest.param(2, True, marks=needs_v2),
+    pytest.param(2, False, marks=needs_v2)])
 def test_dmrg_kpm_truncated_correct_runs_do_not_raise(itensor_version,
                                                       accelerate):
     """kpmmaxm=8 on 8 sites (full bond dimension 16) truncates every
@@ -206,33 +207,7 @@ def test_ed_kpm_refuses_energy_truncation_before_the_ground_state(
     assert spy.calls == []
 
 
-def test_two_site_v3_fallback_refuses_energy_truncation_by_name():
-    """mode.py sends a 2-site v3 chain to ED even under mode="DMRG", so the
-    message has to say how the call got there."""
-    sc = field_chain(3, n=2)
-    sc.kpm_energy_truncate = True
-    with pytest.raises(NotImplementedError, match="fewer than 3"):
-        kpm(sc, "DMRG")
-
-
-def test_non_hermitian_ed_kpm_ignores_both_flags():
-    """The non-Hermitian KPM reads neither kpm_energy_truncate nor
-    kpm_n_scale (its count is n=), on either mode, so ED accepts both and
-    returns the spectrum it returns without them."""
-    es = np.linspace(0.0, 3.0, 13)
-    kw = dict(mode="ED", submode="KPM", delta=0.2, es=es, E_max=10, n=60)
-    sc = field_chain(nonherm=True)
-    assert not sc.is_hermitian(sc.hamiltonian)
-    _x, y1 = sc.get_dynamical_correlator(name=(sc.Sz[0], sc.Sz[0]), **kw)
-    sc = field_chain(nonherm=True)
-    sc.kpm_n_scale = 1.5
-    sc.kpm_energy_truncate = True
-    _x, y2 = sc.get_dynamical_correlator(name=(sc.Sz[0], sc.Sz[0]), **kw)
-    np.testing.assert_allclose(np.asarray(y2), np.asarray(y1), rtol=0,
-                               atol=1e-12)
-
-
-@pytest.mark.parametrize("value", [1.5, 0])
+@pytest.mark.parametrize("value", [1.5])
 def test_hermitian_ed_kpm_n_scale_raises_before_the_ground_state(
         monkeypatch, value):
     sc = field_chain()
@@ -245,8 +220,7 @@ def test_hermitian_ed_kpm_n_scale_raises_before_the_ground_state(
 
 # ---------------------------------------------- #16: i=/j= with a pair
 
-@pytest.mark.parametrize("sites", [dict(i=1), dict(j=1), dict(i=0, j=0)],
-                         ids=["i=1", "j=1", "i=0,j=0"])
+@pytest.mark.parametrize("sites", [dict(i=1)], ids=["i=1"])
 @pytest.mark.parametrize("mode", ["DMRG", "ED"])
 def test_sites_next_to_an_operator_pair_raise(mode, sites):
     sc = field_chain()

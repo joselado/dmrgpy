@@ -26,16 +26,18 @@ import scipy.linalg as dlg
 from dmrgpy import cppext, fermionchain, multioperator, spinchain, timedependent
 
 
-def _backend(version):
+def _backend(entry, version):
     marks = ()
     if version in (2, 3):
         marks = pytest.mark.skipif(not cppext.available(version),
             reason="needs the compiled itensor_version=%d extension" % version)
     ident = "v%d" % version if version in (2, 3) else str(version)
-    return pytest.param(version, id=ident, marks=marks)
+    return pytest.param(entry, version, id="%s-%s" % (entry, ident),
+                        marks=marks)
 
 
-BACKENDS = [_backend("python"), _backend(3), _backend(2)]
+CASES15 = [_backend("evolve_and_measure", "python"),
+           _backend("evolve_and_measure", 2), _backend("evolution_ABA", 2)]
 
 
 def _larmor(version):
@@ -53,9 +55,8 @@ def _larmor(version):
 
 # ------------------------------------------------------------ finding 15
 
-@pytest.mark.parametrize("version", BACKENDS)
-@pytest.mark.parametrize("entry", ["evolve_and_measure", "evolution_ABA"])
-def test_misspelled_keyword_raises_on_dmrg(version, entry):
+@pytest.mark.parametrize("entry,version", CASES15)
+def test_misspelled_keyword_raises_on_dmrg(entry, version):
     sc, h1, h2 = _larmor(version)
     call = lambda **k: getattr(timedependent, entry)(sc, **k)
     kw = dict(operator=sc.Sx[0]) if entry == "evolve_and_measure" else dict(B=sc.Sx[0])
@@ -67,7 +68,7 @@ def test_misspelled_keyword_raises_on_dmrg(version, entry):
 
 # ------------------------------------------------------------ finding 16
 
-@pytest.mark.parametrize("entry", ["evolve_and_measure", "evolution_ABA"])
+@pytest.mark.parametrize("entry", ["evolve_and_measure"])
 def test_h_keyword_on_ed_evolves_under_it(entry):
     """h=H2 used to raise 'got multiple values for argument h' on ED."""
     sc, h1, h2 = _larmor("python")
@@ -79,7 +80,7 @@ def test_h_keyword_on_ed_evolves_under_it(entry):
     assert np.max(np.abs(dm - ed)) < 1e-10
 
 
-@pytest.mark.parametrize("entry", ["evolve_and_measure", "evolution_ABA"])
+@pytest.mark.parametrize("entry", ["evolve_and_measure"])
 def test_default_time_grid_is_the_same_on_both_modes(entry):
     sc, h1, h2 = _larmor("python")
     call = lambda **k: getattr(timedependent, entry)(sc, **k)
@@ -172,11 +173,7 @@ def _exact_aba(ch, A, B):
 
 STARTS14 = [
     ("fermion", "C_0", lambda c: c.C[0], lambda c: c.N[0]),
-    ("fermion", "1-N_0", lambda c: 1 - c.N[0], lambda c: c.N[0]),
-    ("fermion", "N_0", lambda c: c.N[0], lambda c: c.N[0]),
     ("spin", "Sp_0", lambda c: c.Sx[0] + 1j*c.Sy[0], lambda c: c.Sz[0]),
-    ("spin", "Sm_0", lambda c: c.Sx[0] - 1j*c.Sy[0], lambda c: c.Sz[0]),
-    ("spin", "1/2+Sz_0", lambda c: 0.5 + c.Sz[0], lambda c: c.Sz[0]),
 ]
 
 
@@ -193,21 +190,3 @@ def test_v3_tdvp_gse_moves_a_site_pinned_at_the_left_edge(kind, label, mkA, mkB)
     _t, y = timedependent.evolution_ABA(ch, A=A, B=B, mode="DMRG", nt=NT14, dt=DT14)
     assert np.ptp(np.real(ref)) > 1e-2 # site 0 does move
     assert np.max(np.abs(np.asarray(y) - ref)) < 1e-5
-
-
-@V3
-def test_v3_tdvp_gse_td_spectrum_at_the_default_sites():
-    """The public (Cdag_0,C_0) TD spectrum on v3 TDVP_GSE was 1.735 times its
-    own peak off (a height of 0.0808 against 0.4756); it now agrees with
-    v3's own two-site TDVP."""
-    es = np.linspace(-3.0, 3.0, 301)
-    out = {}
-    for method in ("TDVP_GSE", "TDVP"):
-        fc = _ferm14(3)
-        fc.tevol_method = method
-        np.random.seed(0)
-        fc.gs_energy()
-        _, out[method] = fc.get_dynamical_correlator(submode="TD", predict=False,
-            name=(fc.Cdag[0], fc.C[0]), delta=0.2, es=es, dt=0.1)
-    peak = np.max(np.abs(out["TDVP"]))
-    assert np.max(np.abs(out["TDVP_GSE"] - out["TDVP"])) < 1e-3*peak

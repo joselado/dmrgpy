@@ -32,7 +32,6 @@ from _helpers import julia_live_param, setup_backend
 V3 = pytest.param(3, marks=pytest.mark.skipif(
     not cppext.available(3),
     reason="requires the compiled mpscpp3 (ITensor v3) extension"))
-VERSIONS = ["python", V3]
 VERSIONS_JL = ["python", V3, julia_live_param()]
 
 R = float(2 ** -0.5)
@@ -141,7 +140,7 @@ def test_sector_default_reads_a_rotated_basis_and_a_subset(version):
     assert _mx(own, M0) < 1e-12
 
 
-@pytest.mark.parametrize("version", VERSIONS)
+@pytest.mark.parametrize("version", ["python"])
 def test_sector_default_reads_a_momentum_basis_and_a_reversed_list(version):
     """Nf=3 on 6 interacting sites: a momentum basis (complex
     coefficients) and the reversed site list, against ED in the sector."""
@@ -166,7 +165,7 @@ def test_sector_default_reads_a_momentum_basis_and_a_reversed_list(version):
     assert _mx(rev, M0[::-1, ::-1]) < 1e-10
 
 
-@pytest.mark.parametrize("version", VERSIONS)
+@pytest.mark.parametrize("version", [V3])
 def test_sector_correlation_entropy_of_a_subsystem(version):
     """Free fermions on 6 sites at Nf=3: the ground state is one Slater
     determinant, so the whole chain has zero correlation entropy and the
@@ -218,7 +217,7 @@ def _native_chain(version):
     return fc
 
 
-@pytest.mark.parametrize("version", VERSIONS)
+@pytest.mark.parametrize("version", ["python"])
 def test_native_spinful_chain_in_a_sector_answers_the_default_call(version):
     """Nf=4 on 4 native spinful sites: get_correlation_matrix() and
     get_correlation_entropy() with no keywords answer, as ED in the
@@ -239,7 +238,7 @@ def test_native_spinful_chain_in_a_sector_answers_the_default_call(version):
     assert s == pytest.approx(_peschel(np.linalg.eigvalsh(ref)), abs=1e-6)
 
 
-@pytest.mark.parametrize("version", VERSIONS)
+@pytest.mark.parametrize("version", [V3])
 def test_spin_chain_in_a_sector_answers_with_operators(version):
     """An XXZ chain at Sz=0 with operators=[Sz_i], which conserve Sz:
     the default answers <Sz_i Sz_j>, as ED in the sector."""
@@ -265,8 +264,8 @@ def test_spin_chain_in_a_sector_answers_with_operators(version):
     assert _mx(got, ref) < 1e-6
 
 
-@pytest.mark.parametrize("version", VERSIONS)
-@pytest.mark.parametrize("nf", [None, 2])
+@pytest.mark.parametrize("version", ["python"])
+@pytest.mark.parametrize("nf", [2])
 def test_explicit_full_with_other_operators_raises_before_the_solve(version, nf):
     """dmmode="full" never reads operators=, so for operators that are not
     the chain's own C it raises, in or out of a sector, before any ground
@@ -289,7 +288,7 @@ def test_explicit_full_with_other_operators_raises_before_the_solve(version, nf)
     assert _mx(full, explicit) < 1e-10
 
 
-@pytest.mark.parametrize("version", VERSIONS)
+@pytest.mark.parametrize("version", ["python"])
 def test_no_sector_default_is_unchanged(version):
     """Without a sector the default takes the routes it took before: "full"
     for the chain's own C, "fast" for other operators and for Nambu."""

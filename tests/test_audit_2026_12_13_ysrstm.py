@@ -46,11 +46,7 @@ ZES = np.linspace(-0.5, 0.5, 41)
 
 
 @pytest.mark.parametrize("parity,forced,probes,sectors",
-                         [(False, False, 0, 0),
-                          (False, True, 0, 0),
-                          ("auto", False, 1, 0),
-                          ("auto", True, 1, 1),
-                          (True, False, 0, 1)])
+                         [(False, True, 0, 0)])
 def test_zaverage_takes_the_state_it_chose(parity, forced, probes, sectors,
                                            monkeypatch):
     """One probe or sector solve per mesh at most, as parity= asks: before,
@@ -131,19 +127,7 @@ def _free_spin():
     return sc
 
 
-@pytest.mark.parametrize("extra,name", [(dict(nkry=1), "nkry"),
-                                        (dict(nkry=10**6), "nkry"),
-                                        (dict(nkry=5, mode="DMRG"), "nkry"),
-                                        (dict(nstates=1), "nstates"),
-                                        (dict(nstates=-5), "nstates"),
-                                        (dict(nstates=-5, mode="DMRG"),
-                                         "nstates"),
-                                        (dict(nstates=0, mode="DMRG"),
-                                         "nstates"),
-                                        (dict(nstates=True, mode="DMRG"),
-                                         "nstates"),
-                                        (dict(nstates=2.5, mode="DMRG"),
-                                         "nstates")])
+@pytest.mark.parametrize("extra,name", [(dict(nkry=1), "nkry")])
 def test_esr_refuses_a_keyword_it_does_not_read(extra, name):
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")

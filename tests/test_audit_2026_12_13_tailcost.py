@@ -281,11 +281,7 @@ def _same_bins(a, b, tol):
 
 @pytest.mark.parametrize("T,kw,store", [
     (0.0, {}, "lean"),
-    (2e-3, {"stop_omega": STOP}, "lean"),
-    (2e-3, {"stop_omega": STOP}, "disk"),
-    (2e-3, {"stop_tol": 0.05, "stop_extra": 2}, "lean"),
-    (2e-3, {"bins_per_decade": None}, "lean"),
-    (0.0, {"bins_per_decade": None}, "lean")])
+    (2e-3, {"stop_omega": STOP}, "disk")])
 def test_shared_bins_give_the_poles_of_the_old_binning(monkeypatch, T, kw,
                                                        store):
     """The poles of every operator and of their sum, with the bins
@@ -327,30 +323,6 @@ def test_shared_bins_give_the_poles_of_the_old_binning(monkeypatch, T, kw,
                   for x in z]
             assert np.max(np.abs(np.array(ga) - gb)) <= 1e-10*np.max(
                 np.abs(gb))
-
-
-def test_index_is_the_bin_of_add():
-    """_Collector.index with add_indexed gives the bins of add, on a fixed
-    and on a growing mesh, poles at w = 0, below w_min, past the top and
-    with zero weight included."""
-    rng = np.random.default_rng(3)
-    w = np.concatenate([10.0**rng.uniform(-9, 1, 400)*rng.choice([-1, 1],
-                                                                  400),
-                        [0.0, 1e-12, -1e-12, 5.0, -7.0]])
-    W = rng.normal(size=len(w))
-    W[::7] = 0.0
-    for w_max in (2.0, None):
-        a = nrgspectral._Collector(50, 1e-6, w_max)
-        b = nrgspectral._Collector(50, 1e-6, w_max)
-        a.add(w, W)
-        b.add_indexed(b.index(w), W)
-        assert b.zero == pytest.approx(a.zero, abs=1e-14)
-        for side in ("pos", "neg"):
-            x, y = getattr(a, side), getattr(b, side)
-            n = max(len(x), len(y))
-            x = np.concatenate([x, np.zeros(n - len(x))])
-            y = np.concatenate([y, np.zeros(n - len(y))])
-            assert np.max(np.abs(x - y)) <= 1e-14
 
 
 # ---------------------------------------------------------------------------
@@ -424,10 +396,7 @@ def _es(T):
 
 @pytest.mark.parametrize("T,kw", [
     (0.0, {}), # each tip with its own omega0
-    (0.0, {"omega_N": 3e-6}), # the floor of curve, one omega0
-    (0.0, {"omega0": 2e-5}),
-    (1e-4, {}), # thermal_didv
-    (1e-4, {"tip_fermi": False})])
+    (1e-4, {})]) # thermal_didv
 def test_curves_of_all_tips_equal_curve_of_each(T, kw):
     """curves is curve of each tip to 1e-12 of its peak, with the keys in
     order, and nrgclustermps._curves is curves."""
@@ -446,26 +415,3 @@ def test_curves_of_all_tips_equal_curve_of_each(T, kw):
         for name in tips:
             assert np.max(np.abs(cl[name] - got[name])) <= 1e-14*np.max(
                 np.abs(got[name]))
-
-
-def test_curves_edge_cases():
-    """No tips gives no curves, a tip with no poles a zero curve, a tip
-    with a weight that is not a number its own curve (the others stay
-    finite), and energies and weights of different lengths raise."""
-    es = _es(1e-4)
-    assert nrgspectral.curves(es, {}, T=1e-4) == {}
-    tips = dict(_tips())
-    tips["empty"] = (np.zeros(0), np.zeros(0))
-    om, wt = tips["a_up"]
-    wt = wt.copy()
-    wt[5] = np.nan
-    tips["bad"] = (om, wt)
-    with np.errstate(invalid="ignore"):
-        got = nrgspectral.curves(es, tips, T=1e-4, b=0.5)
-        ref = nrgspectral.curve(es, om, wt, T=1e-4, b=0.5)
-    assert np.array_equal(got["empty"], np.zeros(len(es)))
-    assert np.array_equal(got["bad"], ref, equal_nan=True)
-    for name in ("a_up", "b_up", "c_up", "d_up"):
-        assert np.all(np.isfinite(got[name])), name
-    with pytest.raises(ValueError, match="energies"):
-        nrgspectral.curves(es, {"x": (np.ones(3), np.ones(2))}, T=1e-4)

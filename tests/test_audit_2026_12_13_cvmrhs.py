@@ -18,7 +18,7 @@ BACKENDS = ["python",
             pytest.param(3, marks=pytest.mark.skipif(
                 not cppext.available(3), reason="v3 extension not compiled"))]
 
-L, MAXM, CVM_MAXM, ETA, OMEGA = 10, 4, 32, 0.2, 1.0  # 32 is the full bond
+L, MAXM, CVM_MAXM, ETA, OMEGA = 8, 4, 16, 0.2, 1.0  # 16 is the full bond
 
 
 def chain_and_operator(backend):

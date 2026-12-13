@@ -190,11 +190,6 @@ def test_rate_parameters_sums_a_split_doublet():
         yc.rate_parameters(p, 0.1, E_ysr=1.7e-3)
 
 
-def test_negative_eps_raises():
-    with pytest.raises(ValueError):
-        yc.current([1.0], -0.1, 1.0, 1.0, 1.0, 1e-3, 1e-3)
-
-
 def test_chain_weight_times_A_Lambda_is_the_continuum_residue():
     """Classical spin on the BdG Wilson chain: A_Lambda times the weight of
     the subgap pole at the first site is the residue u^2, v^2 of S32."""
@@ -251,8 +246,3 @@ def test_rate_parameters_from_a_kondo_chain():
     assert yc.rate_parameters(sub, Delta, normalize=False)["We"] == pytest.approx(rx["We"])
     with pytest.raises(ValueError):
         yc.rate_parameters(dict(omega=[0.5], weight=[1.0]), Delta)
-
-
-def test_detailed_balance_degeneracy_factor():
-    assert yc.detailed_balance(1e-3, 0.3, 0.0, g_ratio=2.0) == 0.0
-    assert yc.detailed_balance(1e-3, 0.3, 0.1, g_ratio=2.0) == pytest.approx(2e-3*np.exp(-3.0))

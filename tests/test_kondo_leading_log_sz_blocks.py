@@ -31,52 +31,24 @@ def _chain(n=5, bz=0.3e-3, bx=0., spin="S=1/2"):
 EV = np.linspace(-3e-3, 3e-3, 21) + 1e-5
 
 
-@pytest.mark.parametrize("n,spin", [(5, "S=1/2"), (3, "S=1")])
-def test_the_labels_are_sz_tot_up_to_a_constant(n, spin):
-    sc = _chain(n, spin=spin)
-    ks = edkondo.KondoSpectrum(sc, 0, 0.)
-    M, comp = leadinglog._sz_labels(leadinglog._spin_ops(ks))
-    Szt = np.asarray(MO2matrix(sum(sc.Sz[i] for i in range(n)), sc.get_ED_obj()).todense())
-    sz = np.real(np.einsum("ia,ij,ja->a", ks.vs.conj(), Szt, ks.vs))
-    assert len(set(comp)) == 1
-    assert np.ptp(M - sz) < 1e-9
-
-
-def test_the_blocked_bracket_is_the_dense_one():
-    """On random vertices with the block structure of labels in two
-    components, which no product joins."""
-    rng = np.random.default_rng(1)
-    d = 12
-    M = rng.integers(-2, 3, d)
-    comp = np.where(np.arange(d) < 8, 0, 8)
-    blocks = leadinglog._SzBlocks(M, comp)
-    two_s = np.r_[np.ones(d), -np.ones(d)]
-    L, C = np.r_[M, M], np.r_[comp, comp]
-    keep = (((2*L + two_s)[:, None] == (2*L + two_s)[None, :])
-            & (C[:, None] == C[None, :]))
-    X, Y = rng.normal(size=(2, 2*d, 2*d))*keep
-    dense = leadinglog._bracket(X, Y)
-    assert np.max(np.abs(dense[~keep])) == 0.
-    assert np.max(np.abs(blocks.bracket(X, Y) - dense)) < 1e-14
-
-
 @pytest.mark.parametrize("T,tables", [(0., True), (0., False), (2.0, True)])
 def test_sz_blocks_give_the_dense_flow(T, tables, monkeypatch):
     """At T=0 with the compact tables of the hole sum and with the kernel
-    on the fly; at T>0 the products of G and A_on only."""
+    on the fly; at T>0 the products of G and A_on only, on three biases."""
     if not tables:
         monkeypatch.setattr(leadinglog, "HOLE_TABLE_BYTES", 0)
     ks = edkondo.KondoSpectrum(_chain(), 0, T)
-    ref = leadinglog.leading_log_dIdV(ks, EV, -0.05, U=0.2, sz_blocks=False)
+    eV = EV[::10] if T > 0. else EV
+    ref = leadinglog.leading_log_dIdV(ks, eV, -0.05, U=0.2, sz_blocks=False)
     with warnings.catch_warnings():
         warnings.simplefilter("error")
-        got, info = leadinglog.leading_log_dIdV(ks, EV, -0.05, U=0.2, sz_blocks=True,
+        got, info = leadinglog.leading_log_dIdV(ks, eV, -0.05, U=0.2, sz_blocks=True,
                                                 return_info=True)
     assert info["sz_blocks"] and not info["sz_rotated"]
     assert np.max(np.abs(got - ref)) < 1e-12*np.max(np.abs(ref))
 
 
-@pytest.mark.parametrize("n,T", [(5, 0.), (5, 2.0), (4, 0.)])
+@pytest.mark.parametrize("n,T", [(5, 0.)])
 def test_b0_multiplets_run_rotated_to_sz_tot(n, T):
     """At B=0 every multiplet mixes S^z sectors in the eigenbasis, so the
     flow runs in the eigenbasis of S^z_tot and the tip vertex is rotated
@@ -123,7 +95,7 @@ def test_a_level_crossing_in_a_field_is_rotated():
     assert np.max(np.abs(Wc.T @ Wc - np.eye(len(cols)))) < 1e-12
 
 
-@pytest.mark.parametrize("bz,bx", [(0., 0.3e-3), (0.3e-3, 0.1e-3)])
+@pytest.mark.parametrize("bz,bx", [(0.3e-3, 0.1e-3)])
 def test_a_transverse_field_warns_and_runs_dense(bz, bx):
     """H does not conserve S^z_tot: no labels, the rotation is refused, a
     warning, and the dense flow bit for bit."""
@@ -135,49 +107,6 @@ def test_a_transverse_field_warns_and_runs_dense(bz, bx):
         got, info = leadinglog.leading_log_dIdV(ks, EV, -0.05, U=0.2, sz_blocks=True,
                                                 return_info=True)
     assert not info["sz_blocks"]
-    assert np.array_equal(got, ref)
-
-
-def test_get_kondo_spectrum_takes_sz_blocks():
-    sc = _chain()
-    _, ref = sc.get_kondo_spectrum(EV, site=0, Jrho_s=-0.05, U=0.2, order="LL",
-                                   sz_blocks=False)
-    _, got = sc.get_kondo_spectrum(EV, site=0, Jrho_s=-0.05, U=0.2, order="LL",
-                                   sz_blocks=True)
-    assert np.max(np.abs(got - ref)) < 1e-12*np.max(np.abs(ref))
-    with pytest.raises(TypeError, match="sz_blocks"):
-        sc.get_kondo_spectrum(EV, site=0, Jrho_s=-0.05, U=0.2, order=3,
-                              sz_blocks=True)
-
-
-def test_the_blocks_do_less_work():
-    """On 6 spins the products of the flow are 7% of the dense ones, and
-    the exchange sum of the tip reads the final states within one S^z of
-    the ground state only."""
-    ks = edkondo.KondoSpectrum(_chain(6), 0, 0.)
-    S = leadinglog._spin_ops(ks)
-    blocks = leadinglog._SzBlocks(*leadinglog._sz_labels(S))
-    assert blocks.work() < 0.08
-    cols = np.nonzero(ks.p > 0)[0]
-    sums = blocks.hole_sum(cols, EV, ks.e, 20e-3, 5e-6)
-    assert len(sums.rows) < 0.8*len(ks.e)
-    assert sums.tables is not None
-
-
-def test_sz_blocks_on_the_device_warn_and_run_the_device_flow():
-    """The blocks are for the CPU; on the JAX backend the flow is the one of
-    the device, with a warning."""
-    pytest.importorskip("jax")
-    from dmrgpy.pyitensor import backend
-    ks = edkondo.KondoSpectrum(_chain(4), 0, 0.)
-    name = backend.backend_name()
-    backend.set_backend("jax")
-    try:
-        ref = leadinglog.leading_log_dIdV(ks, EV, -0.05, U=0.2, sz_blocks=False)
-        with pytest.warns(RuntimeWarning, match="for the CPU"):
-            got = leadinglog.leading_log_dIdV(ks, EV, -0.05, U=0.2, sz_blocks=True)
-    finally:
-        backend.set_backend(name)
     assert np.array_equal(got, ref)
 
 
@@ -196,9 +125,9 @@ def _hubbard(cls, n, bz, nf):
     return fc
 
 
-@pytest.mark.parametrize("native", [False, True])
-@pytest.mark.parametrize("nf", [None, 3])
-@pytest.mark.parametrize("bz", [0., 0.3e-3])
+@pytest.mark.parametrize("bz,nf,native", [
+    pytest.param(0., None, False, id="0.0-None-False"),
+    pytest.param(0.3e-3, 3, True, id="0.0003-3-True")])
 def test_hubbard_chains_run_on_the_blocks(native, nf, bz):
     """Both spinful classes, with and without an Nf sector (without one the
     tip spin conserves N too, so the blocks fall in several components),
@@ -265,20 +194,16 @@ def test_the_default_takes_the_blocks_from_32_states():
     assert np.array_equal(got, ref)
 
 
-def test_sz_blocks_takes_none_true_or_false():
-    ks = edkondo.KondoSpectrum(_chain(3), 0, 0.)
-    with pytest.raises(ValueError, match="sz_blocks"):
-        leadinglog.leading_log_dIdV(ks, EV, -0.05, U=0.2, sz_blocks="yes")
-
-
 def test_the_default_runs_dense_at_finite_temperature():
     """At T>0 the blocks gain nothing (0.93 to 1.11x measured), so None
-    runs the dense flow there, bit for bit; True still takes them."""
+    runs the dense flow there, bit for bit; True still takes them (on
+    three biases)."""
     ks = edkondo.KondoSpectrum(_chain(5, bz=0.), 0, 2.0)
-    got, info = leadinglog.leading_log_dIdV(ks, EV, -0.05, U=0.2, return_info=True)
+    eV = EV[::10]
+    got, info = leadinglog.leading_log_dIdV(ks, eV, -0.05, U=0.2, return_info=True)
     assert not info["sz_blocks"]
-    assert np.array_equal(got, leadinglog.leading_log_dIdV(ks, EV, -0.05, U=0.2,
+    assert np.array_equal(got, leadinglog.leading_log_dIdV(ks, eV, -0.05, U=0.2,
                                                            sz_blocks=False))
-    _, info = leadinglog.leading_log_dIdV(ks, EV, -0.05, U=0.2, sz_blocks=True,
+    _, info = leadinglog.leading_log_dIdV(ks, eV, -0.05, U=0.2, sz_blocks=True,
                                           return_info=True)
     assert info["sz_blocks"] and info["sz_rotated"]

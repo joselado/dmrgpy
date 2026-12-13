@@ -46,7 +46,7 @@ def test_a_polarized_state_does_not_survive_a_new_hamiltonian(v):
             "B=%g on a reused chain" % B
 
 
-@pytest.mark.parametrize("v", [b for b in BACKENDS if b != 2])
+@pytest.mark.parametrize("v", [b for b in BACKENDS if b == 3])
 def test_a_field_sweep_on_a_kondo_chain_follows_the_ground_state(v):
     """The repro of the mixed chain: two spins 1/2 between three Hubbard
     sites, every term conserving total Sz, with a level crossing in total

@@ -58,8 +58,15 @@ def _exact_h2(sc, h):
 
 # ------------------------------------------------------------ finding 7
 
-@pytest.mark.parametrize("version", BACKENDS)
-@pytest.mark.parametrize("maxm", [3, 6])
+def _at(maxm, p):
+    """The backend case p at one maxm, with the id maxm-backend"""
+    return pytest.param(maxm, *p.values, id="%d-%s" % (maxm, p.id), marks=p.marks)
+
+
+@pytest.mark.parametrize("maxm,version", [
+    _at(3, _backend("python")), _at(6, _backend(3)),
+    _at(3, _backend(2)), _at(6, _backend(2)),
+    _at(3, julia_live_param()), _at(6, julia_live_param())])
 def test_fluctuation_is_the_variance_of_the_state(version, maxm):
     """Solved and measured at the same maxm, the old route under-reported:
     6.725e-03 against 3.436e-01 on "python" at maxm=3."""
@@ -71,7 +78,7 @@ def test_fluctuation_is_the_variance_of_the_state(version, maxm):
     assert sc.gs_energy_fluctuation() == pytest.approx(true, rel=1e-6)
 
 
-@pytest.mark.parametrize("version", BACKENDS)
+@pytest.mark.parametrize("version", [_backend(3), _backend(2), julia_live_param()])
 def test_fluctuation_of_a_state_wider_than_maxm(version):
     """An essentially exact state (solved at full bond dimension 16)
     measured at maxm=3 reported 0.98 ("python", v2) and 1.64 (v3)."""
@@ -88,12 +95,6 @@ def test_fluctuation_on_ed_is_the_same_quantity():
     floor (1.1e-7 here) sits far above a converged state's fluctuation."""
     sc, h = _chain("python", 16)
     assert sc.gs_energy_fluctuation(mode="ED") < 1e-10
-
-
-def test_fluctuation_rejects_unknown_keywords():
-    sc, h = _chain("python", 8)
-    with pytest.raises(TypeError, match="maxmm"):
-        sc.gs_energy_fluctuation(maxmm=4)
 
 
 # ------------------------------------------------------------ finding 6
@@ -115,18 +116,6 @@ def test_maxde_returns_the_refined_energy_and_keeps_it(version):
     sc.get_dynamical_correlator(name=(sc.Sz[0], sc.Sz[0]), delta=0.2)
     assert abs(wf.dot(sc.get_gs()))**2 == pytest.approx(1.0, abs=1e-10)
     assert sc.gs_energy() == pytest.approx(ret, abs=1e-12)
-
-
-@pytest.mark.parametrize("version", BACKENDS)
-def test_maxde_meets_its_tolerance(version):
-    """maxde is a fluctuation per site; the old loop read the truncated
-    route, stopped early and returned states 2.3 times over it."""
-    sc, h = _chain(version, 3)
-    np.random.seed(0)
-    with warnings.catch_warnings():
-        warnings.simplefilter("ignore")
-        sc.gs_energy(maxde=1e-3)
-    assert _exact_h2(sc, h)/N <= 1e-3
 
 
 def test_fluctuation_runs_on_julia_live():

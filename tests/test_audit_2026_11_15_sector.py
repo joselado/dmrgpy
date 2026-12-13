@@ -13,7 +13,7 @@ from dmrgpy.pyitensor import sector as sectortk
 from dmrgpy.pyitensor.mpsalgebra import inner
 
 
-@pytest.mark.parametrize("n", [80, 120])
+@pytest.mark.parametrize("n", [80])
 def test_penalized_operator_is_h_plus_the_penalty_on_long_chains(n):
     sc = spinchain.Spin_Chain(["1/2"] * n, itensor_version="python")
     h = 0

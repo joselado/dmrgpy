@@ -95,35 +95,6 @@ def _build_chain(itensor_version):
 
 
 @pytest.mark.parametrize("itensor_version", _BACKENDS)
-def test_tdvp_trajectory_matches_ed_time_evolution(itensor_version):
-    """Direct check of the fixed _tdvp_trajectory: <ref|exp(-iHt)Sj|GS>
-    at every checkpoint of a forward+backward trajectory, for an
-    operator combination with a genuinely nonzero overlap (some
-    combinations vanish by a symmetry of this particular Hamiltonian --
-    confirmed directly; Sx-Sx does not)."""
-    from dmrgpy.kondospectrumtk.dmrgtwotime import _tdvp_trajectory
-
-    sc = _build_chain(itensor_version)
-    gs = sc.get_gs()
-    E0 = sc.gs_energy()
-    Hop = sc.toMPO(sc.hamiltonian - E0)
-    ks = KondoSpectrum(sc, site=0, T=0.0)
-
-    psi0 = sc.Sx[0]*gs
-    dt, n_half = 1000.0, 3
-    times, wfs = _tdvp_trajectory(sc, Hop, psi0, dt, n_half)
-    assert np.allclose(times, dt*np.arange(-n_half, n_half+1))
-
-    ref = sc.Sx[0]*gs
-    ref_vec = ks.Sx[:, 0]
-    v0 = ks.Sx[:, 0]
-    for t, wf in zip(times, wfs):
-        got = ref.dot(wf)
-        expected = np.conjugate(ref_vec).dot(v0*np.exp(-1j*ks.e*t))
-        assert got == pytest.approx(expected, abs=1e-6)
-
-
-@pytest.mark.parametrize("itensor_version", _BACKENDS)
 def test_two_time_G_matches_ed_reference_pointwise(itensor_version):
     """The full Levi-Civita-contracted G(t2,tau) construction
     (_levi_civita_coeff_G_batches_dmrg), compared point by point against
@@ -174,8 +145,23 @@ def test_two_time_G_matches_ed_reference_pointwise(itensor_version):
     assert max(np.max(np.abs(r[3] - r[2])) for r in dmrg_rows) > 1e-3
 
 
-@pytest.mark.parametrize("itensor_version", _BACKENDS)
-def test_two_time_kondo_term_dmrg_matches_grid_consistent_ed_reference(itensor_version):
+# the term on a short grid and two biases on v3 in the default suite, and on
+# the full grid on every backend in the full suite; both grids have the same
+# steps
+_V3 = pytest.mark.skipif(not cppext.available(3),
+                         reason="needs a compiled itensor_version=3 backend")
+_JL = julia_live_param()
+_TERM_CASES = [
+    pytest.param(3, "small", marks=_V3, id="v3-small"),
+    pytest.param(3, "full", marks=_V3, id="v3-full"),
+    pytest.param("python", "full", id="pyitensor-full"),
+    pytest.param(_JL.values[0], "full", marks=_JL.marks, id="julia_live-full"),
+]
+
+
+@pytest.mark.parametrize("itensor_version,size", _TERM_CASES)
+def test_two_time_kondo_term_dmrg_matches_grid_consistent_ed_reference(
+        itensor_version, size):
     """End-to-end: the full eV-swept third-order Kondo term via
     two_time_kondo_term_dmrg, against an ED reference built on the
     literal same (t2,tau) grid (not edtwotimeref.py's own width/npts
@@ -189,10 +175,14 @@ def test_two_time_kondo_term_dmrg_matches_grid_consistent_ed_reference(itensor_v
     ks = KondoSpectrum(sc, site=0, T=0.0)
 
     omega0, Gamma0 = 2e-3, 5e-6
-    n_t2_half, n_tau_half = 10, 15
-    dt2 = 25./Gamma0/n_t2_half
-    dtau = (2*np.pi/2e-5)/n_tau_half
-    eVs = np.linspace(-2e-3, 2e-3, 5)
+    dt2 = 25./Gamma0/10
+    dtau = (2*np.pi/2e-5)/15
+    if size == "small":
+        n_t2_half, n_tau_half = 2, 3
+        eVs = np.array([0., 1e-3])
+    else:
+        n_t2_half, n_tau_half = 10, 15
+        eVs = np.linspace(-2e-3, 2e-3, 5)
 
     dmrg_term = two_time_kondo_term_dmrg(
             sc, 0, eVs, omega0=omega0, Gamma0=Gamma0,

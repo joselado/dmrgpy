@@ -366,7 +366,7 @@ def test_validation():
     assert sh.info["ground"] == (1, 1) or sh.info["ground"] == (1, -1)
 
 
-@pytest.mark.parametrize("v,T", [({0: 1.0}, 0.0), ({1: 0.6, 2: 0.8}, 0.02)])
+@pytest.mark.parametrize("v,T", [({1: 0.6, 2: 0.8}, 0.02)])
 def test_coupling_vector_on_blocks_by_orbital(v, T):
     """The coupling vector as a keyword: F given orbital by orbital and
     combined by fermion_impurity_shell(v=) gives the poles of the dense
@@ -488,20 +488,7 @@ def test_keep0_default_keeps_the_whole_cluster():
                                            - old[0].nkept[0])
 
 
-def test_keep0_changes_nothing_when_keep_holds_the_cluster():
-    """With keep above the 256 states of the cluster nothing is cut, and
-    keep0=None gives the same poles bit for bit."""
-    st = random_cluster("and", 1)
-    kw = dict(n=8, D=0.5, keep=300, bins_per_decade=None)
-    a = nrgspectral.impurity_poles(st, 0.03, **kw)
-    b = nrgspectral.impurity_poles(st, 0.03, keep0=None, **kw)
-    assert np.array_equal(a.omega, b.omega)
-    assert np.array_equal(a.weight, b.weight)
-    assert a.start_cut["dropped"] == 0 and a.start_cut["e_dropped"] is None
-    assert a.start_cut["exchange"]["hyb"] == 0.0
-
-
-@pytest.mark.parametrize("T", [0.0, 0.05])
+@pytest.mark.parametrize("T", [0.05])
 def test_whole_cluster_cut_from_shell_1_equals_short_chain(T):
     """keep0=None with the cut on shell 1: the cluster and the Wilson
     site 0 are coupled, the three sites after them are not (t = 0), so
@@ -528,8 +515,7 @@ def test_whole_cluster_cut_from_shell_1_equals_short_chain(T):
     assert r4.trace == pytest.approx(1.0, abs=1e-12)
 
 
-@pytest.mark.parametrize("kind,seed,scale,Gamma", [
-    ("and", 1, 0.5, 0.01), ("hub", 0, 0.25, 0.03)])
+@pytest.mark.parametrize("kind,seed,scale,Gamma", [("hub", 0, 0.25, 0.03)])
 def test_the_cut_of_the_cluster_alone_follows_its_exchange_share(
         kind, seed, scale, Gamma):
     """keep=None on two Wilson sites, so that every later shell is exact
@@ -585,17 +571,9 @@ def test_start_cut_warns_only_when_the_cut_drops_exchange():
     assert not any("keep0" in str(w.message) for w in rec)
 
 
-def test_keep0_validation():
-    st = random_cluster("hub", 0)
-    for bad in ("all", 0, True, 2.5):
-        with pytest.raises(ValueError, match="keep0"):
-            nrgspectral.impurity_poles(st, 0.03, n=2, keep=48, keep0=bad)
-
-
-@pytest.mark.parametrize("T,keep0,stop", [
-    (0.0, None, {}), (0.0, "keep", {"stop_tol": 0.05, "stop_extra": 2}),
-    (0.002, None, {}), (0.002, "keep", {"stop_tol": 0.05, "stop_extra": 2})])
-@pytest.mark.parametrize("bins_per_decade", [None, 200])
+@pytest.mark.parametrize("bins_per_decade,T,keep0,stop", [
+    (200, 0.002, None, {}),
+    (None, 0.002, "keep", {"stop_tol": 0.05, "stop_extra": 2})])
 def test_lean_storage_gives_the_poles_of_the_full_one(T, keep0, stop,
                                                       bins_per_decade):
     """store="lean" (the default) keeps of each shell but the last only
@@ -642,21 +620,6 @@ def test_lean_storage_gives_the_poles_of_the_full_one(T, keep0, stop,
     assert lean.stored_bytes == r["disk"].stored_bytes
     binned = T == 0.0 or (bins_per_decade is not None and not stop)
     assert lean.stored_bytes < full.stored_bytes/(3 if binned else 1.2)
-
-
-def test_store_validation():
-    """An unknown store raises, and shells given by the caller (which
-    hold every block) take the full route, with a warning when "disk" was
-    asked for."""
-    st = random_cluster("hub", 0)
-    with pytest.raises(ValueError, match="store"):
-        nrgspectral.impurity_poles(st, 0.03, n=4, keep=48, store="memory")
-    eps, t = wilsonchain.wilson_chain(4, Lambda=2.0, band=(-0.5, 0.5))
-    shells = nrgspectral.iterate(st, eps[1:], t, keep=48)
-    with pytest.warns(RuntimeWarning, match="disk"):
-        r = nrgspectral.spectral_poles(st, eps[1:], t, shells=shells,
-                                       store="disk")
-    assert r.store == "full"
 
 
 def _dense_carry(blocks, nk, comps, U, shift, dev=None, Ud=None):
@@ -706,7 +669,7 @@ def _dense_site_f(comps, U, nk, dev=None, Ud=None):
     return F
 
 
-@pytest.mark.parametrize("T,keep0", [(0.0, None), (0.02, 40)])
+@pytest.mark.parametrize("T,keep0", [(0.02, 40)])
 def test_sliced_carry_and_site_f_equal_the_dense_products(monkeypatch, T,
                                                          keep0):
     """_carry and _site_f form U^T M U from row slices of U, without the

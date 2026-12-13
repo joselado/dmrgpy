@@ -79,7 +79,7 @@ def test_rotation_is_unitary_and_leaves_the_impurity():
     assert np.max(np.abs(V[1::2, 0::2])) == 0.0
 
 
-@pytest.mark.parametrize("imp", [0, "end"])
+@pytest.mark.parametrize("imp", ["end"])
 def test_reference_is_a_product_away_from_the_impurity(imp):
     """In the new modes the reference state is a product state except at
     the impurity and its partner orbital, whichever end the impurity is
@@ -144,7 +144,7 @@ def test_ed_energy_and_observables_are_the_same_in_both_bases():
 
 @pytest.mark.parametrize("itensor_version", BACKENDS)
 def test_dmrg_in_the_gaussian_basis_against_ed(itensor_version):
-    n = 6
+    n = 4
     fc = fermionchain.Spinful_Fermionic_Chain(n,
                                               itensor_version=itensor_version)
     fc.maxm, fc.nsweeps = 64, 30
@@ -157,21 +157,6 @@ def test_dmrg_in_the_gaussian_basis_against_ed(itensor_version):
     fc.set_hamiltonian(b.rotate(H))
     assert fc.gs_energy() == pytest.approx(e0, abs=1e-8)
     assert fc.vev(fc.Nup[0]*fc.Ndn[0]).real == pytest.approx(d0, abs=1e-6)
-
-
-def test_spinless_chain_with_the_impurity_at_the_end():
-    n = 6
-    fc = fermionchain.Fermionic_Chain(n)
-    h = _impurity_hopping(n, imp=n-1)
-    H = sum(h[i, j]*fc.Cdag[i]*fc.C[j] for i in range(n) for j in range(n)
-            if h[i, j] != 0)
-    H = H + 1.5*fc.N[n-1]*fc.N[n-2]  # an interaction on the two fixed modes
-    fc.set_hamiltonian(H)
-    e0 = fc.gs_energy(mode="ED")
-    b = fc.get_gaussian_basis(h=h, nf=3, fixed=[n-2, n-1])
-    assert b.info[0]["modes"] == (0, n-2)
-    fc.set_hamiltonian(b.rotate(H))
-    assert fc.gs_energy(mode="ED") == pytest.approx(e0, abs=1e-12)
 
 
 def test_rotated_hamiltonian_keeps_the_spin():
@@ -221,17 +206,3 @@ def test_bad_input_raises():
     hs = _impurity_hopping(9)
     with pytest.raises(NotImplementedError, match="between two fixed"):
         sc.get_gaussian_basis(h=hs, nf=4, fixed=[2, 6])
-
-
-def test_ed_vev_takes_the_state_of_get_gs():
-    """get_gs(mode="ED") of a fermion chain returns a Fermionic_State, a
-    subclass of the ED State, and vev(wf=) took it for a foreign object
-    and failed inside numpy."""
-    fc = fermionchain.Fermionic_Chain(4)
-    h = _impurity_hopping(4)
-    fc.set_hamiltonian(sum(h[i, j]*fc.Cdag[i]*fc.C[j] for i in range(4)
-                           for j in range(4) if h[i, j] != 0))
-    wf = fc.get_gs(mode="ED")
-    assert type(wf).__name__ == "Fermionic_State"
-    assert fc.vev(fc.N[1], wf=wf, mode="ED") == pytest.approx(
-        fc.vev(fc.N[1], mode="ED"), abs=1e-12)

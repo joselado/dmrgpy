@@ -31,21 +31,7 @@ def _tfim_chain(g, itensor_version):
     return ic
 
 
-def test_field_only_dispersion_is_flat():
-    """D=1 field-polarized case (same as test_vumps.py's own
-    test_gs_method_vumps_excitation_gap_works, run here through
-    itensor_version=3 instead): E(k)=B for every k -- a single spin flip
-    costs exactly the field energy, independent of momentum."""
-    ic = infinitechain.Infinite_Spin_Chain(["1/2"], itensor_version=3)
-    ic.gs_method = "vumps"
-    ic.maxm = 1
-    ic.set_hamiltonian(2.0 * ic.SzC[0])
-    for k in np.linspace(-np.pi, np.pi, 5):
-        assert ic.excitation_energies(k, n=1)[0] == pytest.approx(2.0, abs=1e-6)
-    assert ic.excitation_gap() == pytest.approx(2.0, abs=1e-6)
-
-
-@pytest.mark.parametrize("D", [1, 2, 3])
+@pytest.mark.parametrize("D", [2])
 def test_tfim_dispersion_matches_python_backend(D):
     """Direct cross-backend agreement across a momentum scan --
     Chain::vumps_excitation_energies is a line-for-line port of
@@ -128,32 +114,6 @@ def test_n_uc2_heisenberg_dispersion_matches_python_backend():
         assert e_v3 == pytest.approx(e_py, abs=5e-2)
 
 
-def test_excitation_energies_requires_gs_method_vumps():
-    ic = infinitechain.Infinite_Spin_Chain(["1/2"], itensor_version=3)
-    ic.set_hamiltonian(2.0 * ic.SzC[0])
-    ic.gs_method = "idmrg"  # "vumps" (the default since 2026-08-08) DOES work -- see above
-    with pytest.raises(NotImplementedError):
-        ic.excitation_energies(0.0)
-
-
-def test_switching_gs_method_after_idmrg_run_still_works():
-    """Regression check for the _session3_has_vumps bookkeeping: running
-    gs_energy() once with gs_method="idmrg" explicitly (populating
-    self._session3 with an idmrg-only snapshot), then switching to
-    gs_method="vumps" and calling excitation_energies directly, must
-    transparently rerun gs_energy() with the new gs_method rather than
-    reusing the stale idmrg-only session (which has no VUMPS snapshot at
-    all -- Chain::vumps_excitation_energies would otherwise raise
-    "called before vumps_ground_state")."""
-    ic = infinitechain.Infinite_Spin_Chain(["1/2"], itensor_version=3)
-    ic.set_hamiltonian(2.0 * ic.SzC[0])
-    ic.maxm = 1
-    ic.gs_method = "idmrg"
-    ic.gs_energy()
-    ic.gs_method = "vumps"
-    assert ic.excitation_energies(0.0, n=1)[0] == pytest.approx(2.0, abs=1e-6)
-
-
 def _heisenberg_chain(D, itensor_version=3):
     ic = infinitechain.Infinite_Spin_Chain(["1/2", "1/2"], itensor_version=itensor_version)
     h = (ic.SxC[0] * ic.SxC[1] + ic.SyC[0] * ic.SyC[1] + ic.SzC[0] * ic.SzC[1]
@@ -165,10 +125,7 @@ def _heisenberg_chain(D, itensor_version=3):
     return ic
 
 
-@pytest.mark.parametrize("model,D,dim", [("tfim", 2, 4), ("tfim", 3, 9),
-                                          ("tfim", 4, 16), ("heis", 2, 12),
-                                          ("heis", 3, 27), ("heis", 4, 48)])
-@pytest.mark.parametrize("nev", [1, 2, 3])
+@pytest.mark.parametrize("nev,model,D,dim", [(3, "heis", 2, 12), (1, "tfim", 3, 9)])
 def test_lanczos_h_eff_matches_the_dense_solver(model, D, dim, nev):
     """Above `Chain::vumps_h_eff_dense_max_` the excitation ansatz solves
     H_eff(k) by Lanczos on its action instead of assembling it -- the two

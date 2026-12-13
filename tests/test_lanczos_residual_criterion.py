@@ -12,8 +12,8 @@ number of outer iterations and `.converged` was effectively always False
 for D>=8.
 
 The tests below pin, in order: that the two criteria really do differ in
-eigenvector accuracy by the square root the theory predicts; that the
-default path is untouched; and that VUMPS now actually converges on a case
+eigenvector accuracy by the square root the theory predicts, and that
+VUMPS now actually converges on a case
 that previously could not -- on `itensor_version="python"`, and, since
 `Chain::vx_lanczos_ground_state` grew the same `residual_tol`, on
 `itensor_version=3` too. That second backend is the reason the last test
@@ -69,38 +69,6 @@ def test_residual_criterion_reaches_an_eigenvector_the_value_criterion_cannot():
     assert lam_b == pytest.approx(exact, abs=1e-12)
 
 
-def test_default_path_is_unchanged_by_the_new_parameter():
-    """`residual_tol=None` must be the pre-existing code path exactly --
-    every finite-DMRG caller relies on that."""
-    n = 48
-    H = _hermitian(n, 11)
-    v0 = np.random.default_rng(5).standard_normal(n) + 0j
-    lam_a, va = _lanczos_ground_state(lambda x: H @ x, v0.copy(), niter=30)
-    lam_b, vb = _lanczos_ground_state(lambda x: H @ x, v0.copy(), niter=30,
-                                      residual_tol=None)
-    assert lam_a == lam_b
-    assert np.array_equal(np.asarray(va), np.asarray(vb))
-
-
-def test_converged_warm_start_returns_after_one_matvec():
-    """The residual check sits before the loop body precisely so an
-    already-converged start costs a single matvec -- which is where a late
-    VUMPS iteration lives."""
-    n = 32
-    H = _hermitian(n, 7)
-    w, V = np.linalg.eigh(H)
-    calls = [0]
-
-    def matvec(x):
-        calls[0] += 1
-        return H @ x
-
-    lam, _v = _lanczos_ground_state(matvec, V[:, 0].astype(complex),
-                                    niter=30, residual_tol=1e-10)
-    assert lam == pytest.approx(float(w[0]), abs=1e-12)
-    assert calls[0] == 1
-
-
 def _tfim(g):
     ic = infinitechain.Infinite_Spin_Chain(["1/2"], itensor_version="python")
     ic.set_hamiltonian(-4.0 * ic.SxC[0] * ic.SxR[0] - 2.0 * g * ic.SzC[0])
@@ -131,7 +99,7 @@ def test_vumps_actually_converges_at_D8(g):
 
 
 @pytest.mark.skipif(not cppext.available(3), reason="mpscpp3 not compiled")
-@pytest.mark.parametrize("g", [1.5, 1.0])
+@pytest.mark.parametrize("g", [1.5])
 def test_itensor_version3_vumps_also_converges_at_D8(g):
     """The same regression on the C++ backend, through the public driver.
 

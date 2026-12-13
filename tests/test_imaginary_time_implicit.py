@@ -38,15 +38,6 @@ def test_pade_factors_are_the_diagonal_approximant():
         imaginarytime.step_factors(1.0, 3)
 
 
-def test_log_grid():
-    steps = imaginarytime.log_grid(100., 0.01, 4)
-    assert steps.sum() == pytest.approx(100.)
-    assert steps[0] <= 0.01/4 + 1e-15
-    assert len(steps) == 4*(int(np.ceil(np.log2(1e4)))+1)
-    assert steps[-1] == pytest.approx(50./4)
-    assert len(imaginarytime.log_grid(0.005, 0.01, 3)) == 3
-
-
 def _neel_chain(backend, n=8, cutoff=0.0, maxm=64):
     sc = spinchain.Spin_Chain(["S=1/2"]*n, itensor_version=backend,
                               maxm=maxm, nsweeps=10, cutoff=cutoff)
@@ -72,8 +63,10 @@ def _rational(sc, h, v, taus, order, shift):
     return np.array(out)
 
 
-@pytest.mark.parametrize("backend", BACKENDS)
-@pytest.mark.parametrize("order", [2, 4])
+@pytest.mark.parametrize("order,backend", [
+    (2, "python"),
+    pytest.param(4, 3, marks=pytest.mark.skipif(not cppext.available(3),
+                 reason="needs the compiled itensor_version=3 extension"))])
 def test_sweeps_solve_the_rational_steps_exactly(backend, order):
     """With no truncation and tight local solves, the MPS steps are the
     exact rational propagator: what is left is the time step alone."""
@@ -85,7 +78,7 @@ def test_sweeps_solve_the_rational_steps_exactly(backend, order):
     assert np.max(np.abs(e.real-er)) < 1e-10
 
 
-@pytest.mark.parametrize("backend", BACKENDS)
+@pytest.mark.parametrize("backend", ["python"])
 def test_trapezoid_is_second_order_and_reaches_the_ground_state(backend):
     sc, h, wf, wfed = _neel_chain(backend, cutoff=1e-12)
     e0 = sc.gs_energy(mode="ED")
@@ -161,7 +154,7 @@ def test_julia_live_takes_implicit_steps_in_metts(backend):
     assert np.max(np.abs(c1-c2)) < 1e-3
 
 
-@pytest.mark.parametrize("backend", BACKENDS)
+@pytest.mark.parametrize("backend", ["python"])
 def test_state_and_running_shift(backend):
     sc, h, wf, wfed = _neel_chain(backend, cutoff=1e-12)
     e0 = sc.gs_energy()
@@ -176,7 +169,7 @@ def test_state_and_running_shift(backend):
     assert out3.aMb(h, out3).real > e0+1e-2
 
 
-@pytest.mark.parametrize("backend", BACKENDS)
+@pytest.mark.parametrize("backend", ["python"])
 def test_refusals(backend):
     sc, h, wf, wfed = _neel_chain(backend, n=6)
     with pytest.raises(ValueError):
@@ -195,12 +188,12 @@ def test_metts_implicit_steps_follow_the_tdvp_ones(backend):
     """The same Markov chain (same seed) evolved by TDVP and by implicit
     steps: the two evolutions differ only by their time steps, so the
     samples, and so the averages, agree to that accuracy."""
-    sc = spinchain.Spin_Chain(["S=1/2"]*6, itensor_version=backend, maxm=30,
+    sc = spinchain.Spin_Chain(["S=1/2"]*4, itensor_version=backend, maxm=30,
                               cutoff=1e-10)
     h = sum(sc.Sx[i]*sc.Sx[i+1]+sc.Sy[i]*sc.Sy[i+1]+sc.Sz[i]*sc.Sz[i+1]
-            for i in range(5))
+            for i in range(3))
     sc.set_hamiltonian(h)
-    kw = dict(nsamples=6, nwarmup=1, seed=4)
+    kw = dict(nsamples=2, nwarmup=1, seed=4)
     m1, _ = sc.metts_vev(h, 0.1, itime="tdvp", **kw)
     m2, _ = sc.metts_vev(h, 0.1, itime="implicit", **kw)
     m3, _ = sc.metts_vev(h, 0.1, **kw)    # the default takes implicit here
@@ -228,7 +221,7 @@ def test_ed_reference_does_not_overflow_on_long_steps():
     assert e[-1].real == pytest.approx(sc.gs_energy(mode="ED"), abs=1e-10)
 
 
-@pytest.mark.parametrize("backend", BACKENDS)
+@pytest.mark.parametrize("backend", ["python"])
 def test_shift_is_the_lower_edge_after_a_set_state(backend):
     """After set_gs() of a state that is not the ground state the chain's
     energy is that state's own, 1.6 above E0 here; the shift must still be
@@ -240,16 +233,3 @@ def test_shift_is_the_lower_edge_after_a_set_state(backend):
     assert imaginarytime.metts_plan(sc, 0.05)["shift"] == pytest.approx(e0, abs=1e-8)
     out = sc.evolve_imaginary_time(wf, 30.)
     assert out.aMb(h, out).real == pytest.approx(e0, abs=1e-6)
-
-
-def test_metts_implicit_steps_in_parallel_chains():
-    """The plan reaches the spawned workers of njobs>1 ("python")."""
-    sc = spinchain.Spin_Chain(["S=1/2"]*5, itensor_version="python", maxm=20,
-                              cutoff=1e-10)
-    h = sum(sc.Sx[i]*sc.Sx[i+1]+sc.Sy[i]*sc.Sy[i+1]+sc.Sz[i]*sc.Sz[i+1]
-            for i in range(4))
-    sc.set_hamiltonian(h)
-    kw = dict(nsamples=4, nwarmup=1, seed=5, njobs=2)
-    m1, _ = sc.metts_vev(h, 0.1, itime="tdvp", **kw)
-    m2, _ = sc.metts_vev(h, 0.1, itime="implicit", **kw)
-    assert abs(m1-m2) < 1e-3

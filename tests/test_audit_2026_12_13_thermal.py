@@ -80,13 +80,12 @@ def test_expansion_order_reads_the_reach_in_pairs():
 
 
 @pytest.mark.parametrize("version", _versions())
-@pytest.mark.parametrize("ring,J2", [(True, 0.0), (False, 0.5)],
-                         ids=["ring", "J2"])
+@pytest.mark.parametrize("ring,J2", [(True, 0.0)], ids=["ring"])
 def test_implicit_purification_sees_a_long_term(version, ring, J2):
-    """The implicit purification of a 4-site ring and of an open J1-J2
-    chain at T=1 against the Boltzmann energy. The route's own floor at
-    cutoff=1e-12 is 4e-6 on the open nearest-neighbour chain; the ring was
-    8.4e-4 off and the J2 chain 4.4e-5 off on v3 before the expansion."""
+    """The implicit purification of a 4-site ring at T=1 against the
+    Boltzmann energy. The route's own floor at cutoff=1e-12 is 4e-6 on the
+    open nearest-neighbour chain; the ring was 8.4e-4 off on v3 before the
+    expansion (an open J1-J2 chain, 4.4e-5 off then, takes the same route)."""
     n, T = 4, 1.0
     bonds = _bonds(n, ring, J2)
     tc, h = _thermal_chain(n, bonds, version)

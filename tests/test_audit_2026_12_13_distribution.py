@@ -66,7 +66,7 @@ def test_ed_distribution_refuses_a_state_of_another_sector():
 
 # ------------------------------------------------- the keyword sinks
 
-@pytest.mark.parametrize("backend", ["python", "ED"])
+@pytest.mark.parametrize("backend", ["python"])
 def test_get_distribution_refuses_wf0_and_typos(backend):
     sc = _heisenberg(6, backend)
     X = sc.Sz[0]*sc.Sz[1]
@@ -82,20 +82,6 @@ def test_get_distribution_refuses_wf0_and_typos(backend):
         assert not sc.computed_gs
         with pytest.raises(TypeError, match=r"unknown keyword\(s\) kernel"):
             sc.get_distribution_moments(X=X, kernel="jackson", delta=0.05)
-
-
-def test_get_distribution_without_x_still_names_x():
-    """The check of X= comes first, so a call with neither X= nor a
-    known keyword names X=."""
-    sc = _heisenberg(4, "python")
-    with pytest.raises(TypeError, match="X="):
-        sc.get_distribution(es=np.linspace(-1, 1, 5))
-
-
-def test_ed_distribution_refuses_an_unknown_method():
-    sc = _heisenberg(4, "ED")
-    with pytest.raises(ValueError, match="unknown method"):
-        sc.get_distribution(mode="ED", X=sc.Sz[0], method="kpm")
 
 
 def test_maxent_refuses_delta_and_kernel_and_reads_n():

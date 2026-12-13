@@ -1,7 +1,7 @@
 """Regression tests for the core-dispatch findings of the 2026-09 audit.
 
 Each test here locks in one finding from `docs/audit_2026_09_hole_hunt.md`
-(findings #6, #14, #15, #16, #21, #23, #26, #27, #28), which records the
+(findings #6, #14, #15, #16, #21, #27, #28), which records the
 original symptom, the reproduction that was executed and the reviewer's
 analysis. They share a shape: a dispatch decision taken without the
 information that should inform it -- a `**kwargs` nobody consumes, a
@@ -36,25 +36,6 @@ needs_v3 = pytest.mark.skipif(not cppext.available(3),
 
 
 # ------------------------------------------------- #6 gs_energy_fluctuation
-
-def test_gs_energy_fluctuation_forwards_mode():
-    """`mode=` used to be swallowed by an unconsumed `**kwargs`.
-
-    The body was `e=self.vev(h); e2=self.vev(h,npow=2)` with nothing
-    forwarded, so `gs_energy_fluctuation(mode="ED")` returned the DMRG
-    number byte for byte, while setting `sc.mode="ED"` on the same chain
-    returned a different one -- proof the kwarg never reached the
-    dispatcher.
-    """
-    sc = heisenberg(n=4)
-    by_kwarg = sc.gs_energy_fluctuation(mode="ED")
-    sc2 = heisenberg(n=4)
-    sc2.mode = "ED"
-    by_attribute = sc2.gs_energy_fluctuation()
-    assert by_kwarg == pytest.approx(by_attribute, abs=1e-10)
-    # and on an exact ED eigenstate the fluctuation is zero
-    assert abs(by_kwarg) < 1e-6
-
 
 @needs_v3
 def test_gs_energy_fluctuation_on_the_automatic_ed_fallback():
@@ -177,19 +158,6 @@ def test_algebra_primitives_follow_the_automatic_ed_fallback():
     assert type(sc.random_state()) is type(gs)
 
 
-@needs_v3
-def test_get_rdm_names_the_ed_routing_instead_of_an_attributeerror():
-    """get_rdm has no ED implementation and consulted neither self.mode
-    nor get_mode(), so every ED route reached session-only code.  It now
-    refuses by name, the way get_distribution_moments does, and accepts
-    mode= rather than rejecting it as an unexpected keyword."""
-    sc = heisenberg(n=2, itensor_version=3)
-    with pytest.raises(NotImplementedError):
-        sc.get_rdm(i=0)
-    with pytest.raises(NotImplementedError):
-        sc.get_rdm(i=0, mode="ED")
-
-
 # -------------------------------------- #16 the stale np.ndarray type test
 
 def test_applyoperator_and_summps_work_on_the_ed_backend():
@@ -215,36 +183,7 @@ def test_applyoperator_and_summps_work_on_the_ed_backend():
         pytest.approx(sc.vev(A), abs=1e-8)
 
 
-def test_algebra_primitives_reject_an_unknown_wavefunction_type():
-    """The bare `raise` reported "No active exception to reraise"."""
-    sc = heisenberg(n=4)
-    with pytest.raises(TypeError):
-        sc.applyoperator(sc.Sz[0], "not a wavefunction")
-
-
 # ------------------------------------------ #21 the documented mode= surface
-
-def test_every_mps_algebra_primitive_accepts_mode():
-    """The user guide's §2 table prefaces these with "Each takes the same
-    mode=/**kwargs as the rest of the API".  Four of them raised TypeError
-    on mode= (applyinverse -- which forwarded it into applyinverse_dmrg,
-    whose only kwargs are delta/maxn -- scale_mps, operator_norm and
-    is_zero_operator on top of it).
-    """
-    sc = heisenberg(n=4)
-    wf = sc.get_gs()
-    A = sc.Sz[0] * sc.Sz[1]
-    assert sc.overlap(wf, wf, mode="DMRG") == pytest.approx(1.0, abs=1e-6)
-    assert sc.aMb(wf, A, wf, mode="DMRG") == pytest.approx(sc.vev(A), abs=1e-6)
-    sc.applyoperator(A, wf, mode="DMRG")
-    sc.summps(wf, wf, mode="DMRG")
-    sc.applyinverse(A + 2.0, wf, mode="DMRG")
-    sc.scale_mps(2.0, wf, mode="DMRG")
-    sc.operator_norm(A, mode="DMRG")
-    assert sc.is_zero_operator(A - A, mode="DMRG")
-    sc.trace(A, mode="DMRG")
-    sc.exponential(0.1 * A, wf, mode="DMRG")
-
 
 def test_mode_disagreeing_with_the_wavefunction_is_refused():
     """These primitives take the backend from the wavefunction's type, so
@@ -256,51 +195,9 @@ def test_mode_disagreeing_with_the_wavefunction_is_refused():
         sc.applyoperator(sc.Sz[0], wf, mode="ED")
 
 
-# --------------------------------------------------- #23 the dead exchange
-
-def test_get_hamiltonian_without_set_hamiltonian_raises_by_name():
-    """Spin_Chain.get_hamiltonian's "conventional way" fallback iterated
-    self.exchange/self.fields, which no surviving builder populates --
-    they are permanently the integer 0 -- so it died with "TypeError:
-    'int' object is not iterable", and so did gs_energy_fluctuation(),
-    which calls get_hamiltonian() unconditionally.
-    """
-    sc = spinchain.Spin_Chain(["S=1/2"] * 4)
-    with pytest.raises(ValueError):
-        sc.get_hamiltonian()
-    with pytest.raises(ValueError):
-        sc.gs_energy_fluctuation()
-
-
-def test_get_hamiltonian_takes_self():
-    """Many_Body_Chain.get_hamiltonian was `def get_hamiltonian():` --
-    no self -- so every chain class that did not override it (all of them
-    but Spin_Chain) raised TypeError on the plain call."""
-    from dmrgpy import fermionchain
-    fc = fermionchain.Fermionic_Chain(4)
-    h = fc.Cdag[0] * fc.C[1] + fc.Cdag[1] * fc.C[0]
-    fc.set_hamiltonian(h)
-    assert fc.get_hamiltonian() is not None
-
-
-# ----------------------------------------------- #26 the list-vs-ndarray n=1
-
-@pytest.mark.parametrize("mode", ["DMRG", "ED"])
-def test_get_excited_states_n1_returns_an_array(mode):
-    """excited.py had two n==1 short circuits: the non-Hermitian one
-    returned np.array([e0]), the Hermitian one a bare Python list.  Every
-    other (n,mode) returns an ndarray, and get_gs_manifold's
-    es[np.abs(es-e0)<tol] raises TypeError on a list.
-    """
-    sc = heisenberg(n=4)
-    es, ws = sc.get_excited_states(n=1, mode=mode)
-    assert isinstance(es, np.ndarray)
-    assert len(sc.get_gs_manifold(n=1, mode=mode)) >= 1
-
-
 # ------------------------------------------------ #27 the off-by-one bond guard
 
-@pytest.mark.parametrize("itensor_version", [3, "python"])
+@pytest.mark.parametrize("itensor_version", [3])
 def test_get_bond_entropy_rejects_an_out_of_range_site(itensor_version):
     """The guard read `b>self.ns` where bonds run 1..ns-1, so
     get_bond_entropy(wf, ns-1, ns) reached ITensor, whose own check calls
@@ -340,12 +237,6 @@ def test_a_mistyped_chain_mode_raises_instead_of_returning_none():
         sc.get_gs()
     with pytest.raises(ValueError):
         sc.gs_energy()
-
-
-def test_a_mistyped_mode_kwarg_names_the_valid_options():
-    sc = heisenberg(n=4)
-    with pytest.raises(ValueError):
-        sc.gs_energy(mode="dmrg")
 
 
 @needs_v3

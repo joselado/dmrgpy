@@ -18,7 +18,12 @@ from dmrgpy import cppext, spinchain, ysr
 BACKENDS = [pytest.param(b, id=str(b), marks=pytest.mark.skipif(
     b == 3 and not cppext.available(3), reason="needs the v3 extension"))
     for b in ("python", 3)]
-SEEDS = (0, 1, 2)
+
+
+def _case(seed, b):
+    """One (seed, backend) case, with the id seed-backend"""
+    return pytest.param(seed, b, id="%d-%s" % (seed, b),
+                        marks=BACKENDS[("python", 3).index(b)].marks)
 
 
 def metal(backend, nsweeps, maxm=32):
@@ -42,8 +47,7 @@ def sweep_warnings(w):
             and "the DMRG ground state did not converge" in str(x.message)]
 
 
-@pytest.mark.parametrize("backend", BACKENDS)
-@pytest.mark.parametrize("seed", SEEDS)
+@pytest.mark.parametrize("seed,backend", [_case(0, "python"), _case(1, 3)])
 def test_an_unconverged_solve_warns_naming_nsweeps(backend, seed):
     np.random.seed(seed)
     fc = metal(backend, nsweeps=3)
@@ -60,8 +64,7 @@ def test_an_unconverged_solve_warns_naming_nsweeps(backend, seed):
     assert e - e_ed > 1e-7 # and it really is above the ground state
 
 
-@pytest.mark.parametrize("backend", BACKENDS)
-@pytest.mark.parametrize("seed", SEEDS)
+@pytest.mark.parametrize("seed,backend", [_case(0, 3), _case(2, "python")])
 def test_a_converged_solve_is_silent(backend, seed):
     np.random.seed(seed)
     fc = metal(backend, nsweeps=20)
@@ -73,7 +76,7 @@ def test_a_converged_solve_is_silent(backend, seed):
     assert e == pytest.approx(fc.gs_energy(mode="ED"), abs=1e-8)
 
 
-@pytest.mark.parametrize("backend", BACKENDS)
+@pytest.mark.parametrize("backend", [BACKENDS[0]])
 def test_the_stored_state_repeats_the_warning_until_replaced(backend):
     """As NH-DMRG's mark does (groundstate.warn_unconverged): every reuse of
     the stored state warns again, and a state set with set_gs() does not"""
@@ -97,7 +100,7 @@ def test_the_stored_state_repeats_the_warning_until_replaced(backend):
     assert fc.gs_certificate is None # a set state, not a solve's
 
 
-@pytest.mark.parametrize("backend", BACKENDS)
+@pytest.mark.parametrize("backend", [BACKENDS[1]])
 def test_a_converged_warm_start_is_silent(backend):
     """set_initial_wf_guess(), wf0= and restart=False sweep from a state
     that is already converged, and none of them warns"""
@@ -131,8 +134,7 @@ def test_the_easy_chain_at_the_defaults_is_silent(backend):
     assert sweep_warnings(w) == []
 
 
-@pytest.mark.parametrize("backend", BACKENDS)
-@pytest.mark.parametrize("seed", SEEDS)
+@pytest.mark.parametrize("seed,backend", [_case(0, "python"), _case(1, 3)])
 def test_a_truncation_limited_solve_names_maxm(backend, seed, monkeypatch):
     """At maxm=4 the energy of the small case wobbles from sweep to sweep,
     after 12 sweeps as after 20, while the local energies of the last

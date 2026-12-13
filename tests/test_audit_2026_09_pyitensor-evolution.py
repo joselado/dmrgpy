@@ -16,7 +16,7 @@ the assertions can be tight rather than tolerance-tuned.
 import numpy as np
 import pytest
 
-from dmrgpy import spinchain, fermionchain, timedependent
+from dmrgpy import spinchain, fermionchain
 
 
 # ---------------------------------------------------------------- helpers
@@ -68,45 +68,10 @@ def _dense_mpo(H):
 
 # ------------------------------------------------- finding 1: TDVP order
 
-def _tdvp_endpoint(itensor_version, dt, T=0.4, n=6):
-    """<Sz0(T)> after evolving Sz[0]|gs> with TDVP at step dt."""
-    sc, h = heisenberg(n, itensor_version, field=0.3, transverse=0.2)
-    sc.maxm, sc.cutoff, sc.tevol_method = 64, 1e-14, "TDVP"
-    wf = sc.applyoperator(sc.Sz[0], sc.get_gs())
-    nt = int(round(T / dt)) + 1
-    _ts, cs = timedependent.evolve_and_measure_dmrg(
-            sc, operator=sc.Sz[0], wf=wf, nt=nt, dt=dt)
-    return complex(cs[-1])
-
-
-def test_python_tdvp_is_dt_independent_at_full_bond_dimension():
-    """Two-site TDVP at a bond dimension large enough that no SVD ever
-    truncates is *exact* (Lubich & Oseledets' projector-splitting
-    exactness), so halving dt must not move the answer at all. On
-    itensor_version="python" it used to move by exactly a factor of two --
-    O(dt), one order worse even than the second-order integrator the
-    module docstring describes -- because _half_sweep_lr was handed a
-    *left*-canonical state (which is what applyMPO returns) where it needs
-    a right-canonical one, making every right environment of the first
-    step a non-orthogonal overlap matrix instead of an isometry. Only the
-    first step of a trajectory was wrong, which is why the symptom at
-    fixed total time looked like a first-order method.
-
-    This pins the *order*, not a value: the three dt must agree with each
-    other, and with v3, to near machine precision. Before the fix the
-    dt=0.2 and dt=0.05 answers differed by 6.3e-03."""
-    vals = {dt: _tdvp_endpoint("python", dt) for dt in (0.2, 0.1, 0.05)}
-    ref = _tdvp_endpoint(3, 0.2)
-    for dt, v in vals.items():
-        assert v.real == pytest.approx(ref.real, abs=1e-8), \
-            "python TDVP at dt=%g: %r vs v3 %r" % (dt, v, ref)
-    spread = max(abs(a - b) for a in vals.values() for b in vals.values())
-    assert spread < 1e-8
-
-
 def test_python_tdvp_single_step_is_exact_at_full_bond_dimension():
-    """The same defect seen at the primitive it lives in: one
-    tdvp.tdvp_step() on a state that arrives *left*-canonical (which is
+    """Finding 1, an O(dt) first step of two-site TDVP, seen at the
+    primitive it lives in: one tdvp.tdvp_step() on a state that arrives
+    *left*-canonical (which is
     what applyMPO returned when the bug was found, and what any
     position(n) leaves behind) must reproduce expm(-i*dt*H) exactly at
     full bond dimension. It used to be off by 2.9e-02/1.5e-02/7.4e-03 at
@@ -134,41 +99,11 @@ def test_python_tdvp_single_step_is_exact_at_full_bond_dimension():
 
 # --------------------------------------- finding 2: stale DMRG start state
 
-def test_set_hamiltonian_does_not_reuse_the_previous_ground_state():
-    """A parameter sweep on one chain object must give the same answers as
-    a fresh chain per point. The session used to keep the previous
-    Hamiltonian's converged MPS as its DMRG start, and pyitensor has no
-    noise term to escape with, so a start that happens to be an exact
-    eigenstate of the new Hamiltonian left the solve stationary: the B=0
-    point came back as the ferromagnetic *maximum* retained from the
-    polarized end of the sweep."""
-    n = 6
-    reused, _ = heisenberg(n, "python")
-    reused.maxm, reused.nsweeps = 40, 20
-    for B in (3.0, 1.0, 0.5, 0.0):
-        fresh, hf = heisenberg(n, "python")
-        fresh.maxm, fresh.nsweeps = 40, 20
-        hf = hf + B * sum(fresh.Sz[i] for i in range(n))
-        fresh.set_hamiltonian(hf)
-        e_ed = fresh.gs_energy(mode="ED")
-
-        _, hr = heisenberg(n, "python")
-        hr = 0
-        for i in range(n - 1):
-            hr = hr + reused.Sx[i] * reused.Sx[i + 1] \
-                    + reused.Sy[i] * reused.Sy[i + 1] \
-                    + reused.Sz[i] * reused.Sz[i + 1]
-        hr = hr + B * sum(reused.Sz[i] for i in range(n))
-        reused.set_hamiltonian(hr)
-        assert reused.gs_energy() == pytest.approx(e_ed, abs=1e-6), \
-            "B=%g on a reused chain" % B
-
-
 def test_bandwidth_on_the_python_backend():
-    """`Many_Body_Chain.bandwidth` is literally the two-set_hamiltonian-on-
-    one-clone pattern of the test above (it solves for h and then for -h on
-    the same clone), so the retained start state made it return 0.0 instead
-    of the operator's actual spectral width."""
+    """`Many_Body_Chain.bandwidth` solves for h and then for -h on one
+    clone, two set_hamiltonian calls on the same session, so the retained
+    start state of the previous Hamiltonian made it return 0.0 instead of
+    the operator's actual spectral width."""
     n = 4
     sc, h = heisenberg(n, "python")
     sc.maxm, sc.nsweeps = 30, 20

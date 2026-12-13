@@ -69,19 +69,6 @@ def test_an_explicit_cpp_version_still_falls_back_to_ed(no_cpp_extension):
     assert mode.get_mode(sc, mode="DMRG") == "ED"
 
 
-def test_explicitly_asking_for_python_is_unchanged(no_cpp_extension):
-    sc = spinchain.Spin_Chain(["S=1/2"] * 6, itensor_version="python")
-    assert sc.itensor_version == "python"
-
-
-def test_mode_ed_is_still_a_deliberate_choice(no_cpp_extension):
-    """ED is not what the fallback demoted -- it stays exactly what it was,
-    the cross-check the rest of tests/ is built on."""
-    from dmrgpy import mode
-    sc = spinchain.Spin_Chain(["S=1/2"] * 6)
-    assert mode.get_mode(sc, mode="ED") == "ED"
-
-
 @pytest.mark.parametrize("n", [1])
 def test_pyitensor_falls_back_to_ed_below_two_sites(n):
     """pyitensor's DMRG is two-site (dmrg.py's `for i in range(1,n)`), so a

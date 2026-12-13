@@ -165,15 +165,6 @@ def test_promote_mps_converts_a_handle_taken_before_promotion():
     assert fc.overlap(again, promoted) == pytest.approx(1.0, abs=DMRG_TOL)
 
 
-def test_promotion_without_a_sector_is_a_noop():
-    fc, h, number = tV_chain(6)
-    fc.set_hamiltonian(h)
-    e = fc.gs_energy()
-    fc.promote_to_dense()
-    assert fc.conserved_sector is None
-    assert fc.gs_energy() == pytest.approx(e, abs=DMRG_TOL)
-
-
 def test_a_sector_can_be_set_again_after_promoting():
     """Promotion clears the sector rather than disabling the machinery."""
     n = 8

@@ -19,13 +19,12 @@ through Julia's own generator.
 
 import contextlib
 import io
-import types
 import warnings
 
 import numpy as np
 import pytest
 
-from dmrgpy import fermionchain, groundstate, spinchain, timedependent
+from dmrgpy import fermionchain, spinchain, timedependent
 
 from _helpers import julia_available
 
@@ -231,17 +230,3 @@ def test_julia_tdvp_cbe_correlator_matches_ed(version):
     err = np.max(np.abs(np.asarray(c) - np.asarray(ced)))
     print("TDVP_CBE correlator error %.3e" % err)
     assert err < 1e-4
-
-
-def test_julia_cbe_checks_accept_julia_live():
-    """Without starting Julia: both checks let julia_live through, and v2
-    is still refused."""
-    stub = types.SimpleNamespace(dmrg_method="CBE", cbe_delta=0.1,
-                                 itensor_version="julia_live")
-    groundstate.check_dmrg_method(stub)
-    stub = types.SimpleNamespace(tevol_method="TDVP_CBE",
-                                 itensor_version="julia_live")
-    timedependent.check_tevol_method(stub)
-    stub = types.SimpleNamespace(tevol_method="TDVP_CBE", itensor_version=2)
-    with pytest.raises(NotImplementedError, match='"python"'):
-        timedependent.check_tevol_method(stub)

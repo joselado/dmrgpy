@@ -49,10 +49,8 @@ def _hubbard(n):
 
 
 @pytest.mark.parametrize("make,real", [
-    (lambda: _heisenberg(10), True),
-    (lambda: _heisenberg(10, "xz"), True),
-    (lambda: _heisenberg(10, "y"), False),
-    (lambda: _hubbard(5), True),
+    pytest.param(lambda: _heisenberg(10, "y"), False, id="<lambda>-False"),
+    pytest.param(lambda: _hubbard(5), True, id="<lambda>-True2"),
 ])
 def test_ground_state_takes_the_real_route_only_for_a_real_h(make, real,
                                                               real_flag_restored):

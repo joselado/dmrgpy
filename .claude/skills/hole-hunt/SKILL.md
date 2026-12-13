@@ -210,6 +210,14 @@ appended to its finding: `FIXED`, `PARTIAL` (say which half landed), or the
 reasoning if the behaviour turns out to be intended after all. Name the tests
 that pin it, or say explicitly that none does.
 
+The regression file holds physics tests only (the author's rule of 2026-12-13,
+the same as for every test, see the Running section of `CLAUDE.md`): a wrong
+number checked against ED, a second backend, an exact limit or a sum rule, and
+one case per refusal that prevents a wrong number. No tests of error wording,
+aliases or return shapes. The default suite stays under 30 minutes on one core,
+so a heavy check gets a small default case and its full size goes into
+`tests/full_suite.txt`, and a new test may replace an old one that it covers.
+
 Pin the property, not a golden number, wherever the property is what was wrong:
 the 2026-09 TDVP fix is pinned by a test that asserts the *order* in `dt` rather
 than a value. Where a fix removes a bug from an existing computation, keeping

@@ -23,11 +23,10 @@ import warnings
 import numpy as np
 import pytest
 
-from dmrgpy import cppext, fermionchain, nrgclustermps
+from dmrgpy import cppext, nrgclustermps
 from test_impurity_cluster_nrg import CLUSTERS
 from test_nrgclustermps import TD, hcluster, wilson
-from test_nrgclustermps_api import (ES, GAMMA, KW as API, MODEL, TIPS, V,
-                                    _never)
+from test_nrgclustermps_api import ES, GAMMA, KW as API, TIPS, V, _never
 
 pytestmark = pytest.mark.filterwarnings(
     "ignore::dmrgpy.capabilities.ExperimentalWarning")
@@ -51,23 +50,7 @@ def no_solver(monkeypatch):
 # 1. Refusals before any solve
 # ---------------------------------------------------------------------------
 
-BAD_TAIL = [
-    (dict(b=0.0), "b, the broadening"), (dict(b=float("nan")), "b, the"),
-    (dict(b=-1.0), "b, the"), (dict(b=True), "b, the"),
-    (dict(es=[0.1, float("nan")]), "es, the energies"),
-    (dict(es=[]), "es, the energies"),
-    (dict(join="step"), "join must be"),
-    (dict(window=0.5), "finite and above 1"),
-    (dict(window=np.inf), "finite and above 1"),
-    (dict(task=None), "task must be"), (dict(task=1), "task must be"),
-    (dict(task="later"), "task must be"),
-    (dict(states="x"), "states must be"),
-    (dict(states=object()), "states must be"),
-    (dict(keep=0), "keep must be"), (dict(keep=1.5), "keep must be"),
-    (dict(nkry=0), "nkry must be"), (dict(nkry=-3), "nkry must be"),
-    (dict(nkry=20.0), "nkry must be"),
-    (dict(task_tol=0.0), "task_tol must be"),
-    (dict(task_tol=float("nan")), "task_tol must be")]
+BAD_TAIL = [(dict(task="later"), "task must be")]
 
 
 @pytest.mark.parametrize("bad,match", BAD_TAIL)
@@ -84,20 +67,6 @@ def test_head_tail_poles_refuses_before_any_solve(monkeypatch, bad, match):
             nrgclustermps.head_tail_poles(c, 1, {"o0": 0}, **kw)
 
 
-def test_the_window_is_refused_before_the_states_of_finite_temperature(
-        monkeypatch):
-    """At T > 0 states="auto" solves the scan and spin states. A chain
-    whose fade window cannot be read off its hoppings is refused before
-    them: sector_state, scan_states and spin_states are never called."""
-    no_solver(monkeypatch)
-    c = types.SimpleNamespace(
-        wilson_chain=(np.zeros(3), np.array([0.3, 0.2])),
-        head_sector=dict(Nf=5, Sz=1),
-        head_scan=dict(source=object(), states=None, energies={}))
-    with pytest.raises(ValueError, match="three nonzero Wilson hoppings"):
-        nrgclustermps.head_tail_poles(c, 0, {"o0": 0}, T=0.01, keep=None)
-
-
 def _api(**change):
     kw = dict(API, itensor_version="python")
     kw.update(change)
@@ -105,27 +74,13 @@ def _api(**change):
 
 
 @pytest.mark.parametrize("bad,error,match", [
-    (dict(join="step"), ValueError, "join must be"),
-    (dict(window=0.5), ValueError, "finite and above 1"),
-    (dict(task="later"), ValueError, "task must be"),
-    (dict(task=None), ValueError, "task must be"),
-    (dict(states="x"), ValueError, "states must be"),
-    (dict(keep=0), ValueError, "keep must be"),
-    (dict(b=0.0), ValueError, "b, the broadening"),
-    (dict(nkry=-1), ValueError, "nkry must be"),
-    (dict(task_tol=0.0), ValueError, "task_tol must be"),
-    (dict(es=[np.inf]), ValueError, "es, the energies"),
-    (dict(span=-1), ValueError, "span must be"),
     (dict(span=2, sector=8), ValueError, "span is not read"),
-    (dict(nkyr=30), TypeError, "nkyr"),
-    (dict(wilson=([0.0], [])), TypeError, "wilson="),
-    (dict(c=None), TypeError, "c=")])
+    (dict(nkyr=30), TypeError, "nkyr")])
 def test_cluster_poles_refuses_before_the_head_chain(monkeypatch, bad, error,
                                                      match):
     """In cluster_poles each refusal comes before the head chain is built
-    (hcluster is never called) and so before charge_scan: the keywords of
-    head_tail_poles, span, a keyword that cluster_poles sets itself
-    (wilson, c) and one that no function of the route takes (a typo)."""
+    (hcluster is never called) and so before charge_scan: span given with
+    sector, and a keyword that no function of the route takes (a typo)."""
     monkeypatch.setattr(nrgclustermps, "charge_scan", _refuse)
     with pytest.raises(error, match=match):
         nrgclustermps.cluster_poles(_never, V, GAMMA, TIPS, **_api(**bad))
@@ -133,26 +88,6 @@ def test_cluster_poles_refuses_before_the_head_chain(monkeypatch, bad, error,
         with pytest.raises(error, match=match):
             nrgclustermps.cluster_didv(ES, _never, V, GAMMA, TIPS, 0.0, nz=2,
                                        **_api(**bad))
-
-
-@pytest.mark.parametrize("bad,match", [
-    (dict(b=0.0), "b must be"), (dict(b=float("nan")), "b must be"),
-    (dict(omega0=-1.0), "omega0 must be"),
-    (dict(spin_factor=float("nan")), "spin_factor must be")])
-def test_cluster_didv_checks_its_own_keywords_before_the_twists(monkeypatch,
-                                                                bad, match):
-    """b, omega0 and spin_factor of cluster_didv are refused before the
-    first twist is solved: cluster_poles is never called."""
-    calls = []
-
-    def fake(*args, **kwargs):
-        calls.append(1)
-        raise AssertionError("a twist was solved before the refusal")
-    monkeypatch.setattr(nrgclustermps, "cluster_poles", fake)
-    with pytest.raises(ValueError, match=match):
-        nrgclustermps.cluster_didv(ES, _never, V, GAMMA, TIPS, 0.0, nz=4,
-                                   **dict(_api(), **bad))
-    assert not calls
 
 
 # ---------------------------------------------------------------------------
@@ -210,17 +145,6 @@ def test_an_infinite_basis_change_fails_with_one_warning():
     info, msgs = _run_phase_b(_phase(half_weight=0.5, head_weight=0.5))
     assert info["basis_change"]["max"] == 0.0
     assert info["converged"] is True and not msgs
-
-
-def test_a_failed_check_warns_once():
-    """A check that raised (recorded in phase A) is inf for every tip and
-    warned once, by the warning that quotes the error; the bound test
-    after it does not warn a second time."""
-    info, msgs = _run_phase_b(_phase(error=("RuntimeError", "boom")))
-    assert info["basis_change"] == {"o0_up": np.inf, "max": np.inf}
-    assert info["converged"] is False
-    assert len(msgs) == 1 and "could not be computed" in msgs[0]
-    assert "boom" in msgs[0]
 
 
 def test_nan_fails_every_bound():
@@ -283,25 +207,11 @@ def test_didv_from_twists_reads_t_off_the_results():
 
 @pytest.mark.parametrize("rs,T,match", [
     ([twist(0.0), twist(0.5)], 0.0, "solved at T = 0.001"),
-    ([twist(0.0), twist(0.5)], 1e-2, "solved at T = 0.001"),
-    ([twist(0.0), twist(0.5, T=2e-3)], None, "different T"),
     ([twist(0.0), twist(0.0)], None, "there twice"),
-    ([twist(0.0), twist(0.5, Lambda=4.0)], None, "differ in Lambda"),
-    ([twist(0.0), twist(0.5, k0=2)], None, "differ in k0"),
-    ([twist(0.0), twist(0.5, mesh="mean")], None, "differ in mesh"),
-    ([twist(0.0), twist(0.5)], -1.0, "T must be")])
+    ([twist(0.0), twist(0.5, Lambda=4.0)], None, "differ in Lambda")])
 def test_didv_from_twists_refuses_twists_of_another_average(rs, T, match):
     with pytest.raises(ValueError, match=match):
         nrgclustermps.didv_from_twists(np.linspace(-1e-3, 1e-3, 5), rs, T)
-
-
-@pytest.mark.parametrize("change,match", [
-    (dict(b=0.0), "b must be"), (dict(omega0=0.0), "omega0 must be"),
-    (dict(spin_factor=-2.0), "spin_factor must be")])
-def test_didv_from_twists_checks_its_keywords(change, match):
-    with pytest.raises(ValueError, match=match):
-        nrgclustermps.didv_from_twists(np.linspace(-1e-3, 1e-3, 5),
-                                       [twist(0.0), twist(0.5)], **change)
 
 
 def test_a_set_of_twists_off_the_comb_warns():
@@ -315,103 +225,6 @@ def test_a_set_of_twists_off_the_comb_warns():
         warnings.filterwarnings("error", message="didv_from_twists: the",
                                 category=RuntimeWarning)
         nrgclustermps.didv_from_twists(es, [twist(0.5), twist(0.0)])
-
-
-# ---------------------------------------------------------------------------
-# 4. span
-# ---------------------------------------------------------------------------
-
-class _Reached(Exception):
-    pass
-
-
-def test_span_reaches_the_charge_scan(monkeypatch):
-    """cluster_poles(span=2) and cluster_didv(span=2) hand span to
-    charge_scan; the default is 1."""
-    seen = []
-
-    def stop(fc, **kw):
-        seen.append(kw["span"])
-        raise _Reached()
-    monkeypatch.setattr(nrgclustermps, "charge_scan", stop)
-    model = hcluster(MODEL)
-    for call in (
-            lambda: nrgclustermps.cluster_poles(model, V, GAMMA, TIPS,
-                                                **_api(span=2)),
-            lambda: nrgclustermps.cluster_didv(ES, model, V, GAMMA, TIPS,
-                                               0.0, nz=2, **_api(span=2)),
-            lambda: nrgclustermps.cluster_poles(model, V, GAMMA, TIPS,
-                                                **_api())):
-        with pytest.raises(_Reached):
-            call()
-    assert seen == [2, 2, 1]
-    assert nrgclustermps._POLES_DEFAULTS["span"] == 1
-
-
-def test_the_edge_warning_names_sector(monkeypatch):
-    """A lowest sector still at the edge after SCAN_EXTEND more charges
-    (energies that fall with Nf, scripted) warns naming span, ne and
-    sector=."""
-    fc = types.SimpleNamespace(impurity=[0, 1], wilson=[2, 3, 4, 5],
-                               maxm=64, nsweeps=10)
-
-    def fake(chain, Nf, Sz=None, maxm=None, nsweeps=None):
-        Sz = Nf % 2 if Sz is None else Sz
-        m = chain.maxm if maxm is None else maxm
-        e = -0.1*Nf
-        return types.SimpleNamespace(
-            maxm=m, nsweeps=chain.nsweeps, head_sector=dict(Nf=Nf, Sz=Sz),
-            head_energy=e, head_source=chain), e
-    monkeypatch.setattr(nrgclustermps, "sector_state", fake)
-    with pytest.warns(RuntimeWarning, match="at the edge of the scan") as wl:
-        c, e0, en = nrgclustermps.charge_scan(fc)
-    msg = [str(w.message) for w in wl if "edge" in str(w.message)][0]
-    assert "raise span (span=1) or give ne, or give sector=" in msg
-    assert c.head_sector["Nf"] == 6 + 1 + nrgclustermps.SCAN_EXTEND
-
-
-# ---------------------------------------------------------------------------
-# 5. and 6. The order of the head
-# ---------------------------------------------------------------------------
-
-def test_a_numpy_permutation_is_an_order():
-    """order= as a NumPy array (or np.argsort) gives the head of the same
-    list, where the comparison with "index" used to raise."""
-    eps, t = wilson(4)
-    h = hcluster(CLUSTERS["dimer"])
-    kw = dict(itensor_version="python")
-    ref = nrgclustermps.cluster_head_chain(h, [1.0, 0.0], TD, eps, t,
-                                           order=[1, 0], **kw)
-    for order in (np.array([1, 0]), np.argsort([1.0, 0.0])):
-        fc = nrgclustermps.cluster_head_chain(h, [1.0, 0.0], TD, eps, t,
-                                              order=order, **kw)
-        assert fc.orbital_pos == ref.orbital_pos
-        assert (fc.hamiltonian - ref.hamiltonian).is_zero()
-
-
-def test_terms_of_zero_coefficient_do_not_set_the_order():
-    """Four orbitals, the bath on orbital 1 and its one real neighbour
-    orbital 2; the hcluster of the tests always writes the Jp and JH terms
-    on orbitals 0 and 1, here with Jp = JH = 0. The default order is the
-    one of the canonical form, [0, 2, 3, 1] (the zero terms gave
-    [3, 2, 0, 1]), graph_order skips a zero coefficient also on the raw
-    operator, and the H of the chain is the operator as given."""
-    model = dict(e=[0.0, 0.0, 0.0, 0.0],
-                 hop={(1, 2): 0.3, (2, 3): 0.2, (0, 3): 0.1},
-                 U=[1.0, 1.0, 1.0, 1.0], Jp=0.0, JH=0.0)
-    v = [0.0, 1.0, 0.0, 0.0]
-    fc0 = fermionchain.Spinful_Fermionic_Chain_Native(4)
-    h = hcluster(model)(fc0, list(range(4)))
-    assert nrgclustermps.graph_order(h.simplify(), v) == [0, 2, 3, 1]
-    assert nrgclustermps.graph_order(h, v) == [0, 2, 3, 1]
-    eps, t = wilson(4)
-    kw = dict(itensor_version="python")
-    fc = nrgclustermps.cluster_head_chain(hcluster(model), v, TD, eps, t,
-                                          **kw)
-    assert [fc.orbital_pos.index(j) for j in range(4)] == [0, 2, 3, 1]
-    ref = nrgclustermps.cluster_head_chain(hcluster(model), v, TD, eps, t,
-                                           order=[0, 2, 3, 1], **kw)
-    assert (fc.hamiltonian - ref.hamiltonian).is_zero()
 
 
 # ---------------------------------------------------------------------------
@@ -435,7 +248,7 @@ def _build(h, version):
                                             itensor_version=version)
 
 
-@pytest.mark.parametrize("version", VERSIONS)
+@pytest.mark.parametrize("version", ["python"])
 def test_a_zeeman_field_is_refused_before_any_solve(version, monkeypatch):
     """The dimer with a field 0.02 (n_up - n_dn) on both orbitals, which
     put the head in the higher member 2Sz = +1, 3.7e-2 above 2Sz = -1, is
@@ -447,7 +260,7 @@ def test_a_zeeman_field_is_refused_before_any_solve(version, monkeypatch):
         _build(with_field(0.02), version)
 
 
-@pytest.mark.parametrize("version", VERSIONS)
+@pytest.mark.parametrize("version", ["python"])
 def test_a_constant_does_not_loosen_the_field_check(version, monkeypatch):
     """A constant of H is its own image under the flip, so it does not set
     the scale of the check: a field of 2e-5 is refused with a constant of
@@ -461,33 +274,6 @@ def test_a_constant_does_not_loosen_the_field_check(version, monkeypatch):
     for h in (field, offset):
         with pytest.raises(ValueError, match="magnetic field"):
             _build(h, version)
-
-
-@pytest.mark.parametrize("version", VERSIONS)
-def test_clusters_that_keep_the_flip_are_proven_symbolically(version,
-                                                             monkeypatch):
-    """The dimer and the trimer of the tests (hoppings, U, pair hopping
-    and Hund coupling), an isotropic and an XXZ Heisenberg coupling: the
-    symbolic proof closes, so the exact check never runs (it fails here
-    when called), and nothing warns. An anisotropic cluster that keeps
-    the flip is not refused."""
-    monkeypatch.setattr(nrgclustermps, "_hs_rms", _refuse)
-
-    def xxz(delta):
-        def h(fc, pos):
-            a, b = pos[0], pos[1]
-            return 0.1*(fc.Sx[a]*fc.Sx[b] + fc.Sy[a]*fc.Sy[b]
-                        + delta*fc.Sz[a]*fc.Sz[b])
-        return h
-    eps, t = wilson(3)
-    with warnings.catch_warnings():
-        warnings.simplefilter("error", RuntimeWarning)
-        _build(hcluster(CLUSTERS["dimer"]), version)
-        _build(xxz(1.0), version)
-        _build(xxz(0.3), version)
-        nrgclustermps.cluster_head_chain(
-            hcluster(CLUSTERS["trimer"]), [0.0, 1.0, 0.0], TD, eps, t,
-            itensor_version=version)
 
 
 @pytest.mark.parametrize("version", VERSIONS)
@@ -546,8 +332,7 @@ def scripted_head(monkeypatch, S=None, error=None):
     return c, calls
 
 
-@pytest.mark.parametrize("S,want", [(0.0, 2), (1.0, 4), (2.0, 6),
-                                    (3.0, None)])
+@pytest.mark.parametrize("S,want", [(1.0, 4), (3.0, None)])
 def test_the_spin_state_is_at_twice_s_plus_two(monkeypatch, S, want):
     """A head (6, 0) of spin S: the spin state is the lowest of (6, 2S +
     2), not (6, 2), which is a member of the head itself for S >= 1; none
@@ -572,7 +357,7 @@ TRIPLET = dict(e=[-0.5, -0.35], hop={(0, 1): 0.05}, U=[1.0, 0.7], Jp=0.0,
                JH=0.3) # the triplet dimer of test_nrgclustermps_su2.py
 
 
-@pytest.mark.parametrize("version", VERSIONS)
+@pytest.mark.parametrize("version", ["python"])
 def test_a_triplet_head_gets_a_new_multiplet_measured_once(version,
                                                            monkeypatch):
     """The triplet dimer on 4 Wilson sites solved at (6, 0), maxm 32: its

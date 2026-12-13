@@ -207,8 +207,7 @@ def test_mixed_ed_matches_dense_oracle(model):
         assert abs(val - ref) < 1e-9, k
 
 
-@pytest.mark.parametrize("model", sorted(MODELS))
-@pytest.mark.parametrize("v", BACKENDS)
+@pytest.mark.parametrize("v,model", [("python", "spin1"), (3, "kondo")])
 def test_mixed_dmrg_matches_ed(model, v):
     labels, ham = MODELS[model]
     mc = _mc(labels, v)
@@ -223,7 +222,7 @@ def test_mixed_dmrg_matches_ed(model, v):
         assert abs(obs_dmrg[k] - obs_ed[k]) < V_TOL, k
 
 
-@pytest.mark.parametrize("v", BACKENDS)
+@pytest.mark.parametrize("v", ["python"])
 def test_mixed_kpm_dynamical_correlator_dmrg_matches_ed(v):
     """S^zz(w) of the spin of the Kondo model, KPM on both solvers"""
     labels, ham = MODELS["kondo"]
@@ -239,7 +238,7 @@ def test_mixed_kpm_dynamical_correlator_dmrg_matches_ed(v):
     assert np.max(np.abs(y1 - y0))/scale < 2e-3
 
 
-@pytest.mark.parametrize("v", BACKENDS)
+@pytest.mark.parametrize("v", [3])
 def test_mixed_quench_dmrg_matches_ed(v):
     """<Sx_1(t)> of the Kondo spin after a quench: the ground state of the
     Kondo model with a transverse field on the spin, evolved without that
@@ -300,8 +299,7 @@ def _sector_reference(H, obs, nf, sz2):
     return np.linalg.eigvalsh(H[np.ix_(sel, sel)])[0]
 
 
-@pytest.mark.parametrize("model,nf,sz2", [("kondo", 2, 1), ("kondo", 1, -2),
-                                           ("spin1", 4, 0), ("spin1", 3, 1)])
+@pytest.mark.parametrize("model,nf,sz2", [("kondo", 2, 1), ("spin1", 3, 1)])
 def test_mixed_sector_ed_matches_restricted_oracle(model, nf, sz2):
     labels, ham = MODELS[model]
     mc = _mc(labels, mode="ED")
@@ -318,7 +316,7 @@ def test_mixed_sector_ed_matches_restricted_oracle(model, nf, sz2):
 
 
 @pytest.mark.parametrize("v", BACKENDS)
-@pytest.mark.parametrize("sector", [dict(Nf=2), dict(Sz=1), dict(Nf=2, Sz=1)])
+@pytest.mark.parametrize("sector", [pytest.param(dict(Nf=2, Sz=1), id="sector2")])
 def test_mixed_sector_refused_on_dmrg(v, sector):
     """The DMRG sites of a mixed chain cannot carry total Sz or Nf. On an
     Ising-only Hamiltonian Nf+Sz used to be accepted by the session with
@@ -334,7 +332,7 @@ def test_mixed_sector_refused_on_dmrg(v, sector):
 
 
 @pytest.mark.filterwarnings("ignore::UserWarning")
-@pytest.mark.parametrize("v", BACKENDS)
+@pytest.mark.parametrize("v", ["python"])
 def test_mixed_sector_correlator_refused(v):
     """submode="SECTOR" sets Nf on an internal copy, which a chain with
     both site kinds cannot carry on DMRG: it is refused, and the message
@@ -346,7 +344,7 @@ def test_mixed_sector_correlator_refused(v):
                                     submode="SECTOR")
 
 
-@pytest.mark.parametrize("v", BACKENDS)
+@pytest.mark.parametrize("v", [3])
 def test_pure_sitesin_sectors_dmrg_match_ed(v):
     """All-spin sitesin conserves Sz on DMRG, all-"F" sitesin Nf; ED with
     the same sector gives the same energy, Sz on all-"F" is ED only"""

@@ -46,10 +46,7 @@ def _spinful(n, phase=0.3):
 
 
 CASES = {
-    "real": lambda: _spinless(8),
-    "complex": lambda: _spinless(8, phase=0.7),
     "spinful": lambda: _spinful(4),
-    "sector": lambda: _spinless(8, sector=dict(Nf=3)),
     "sector_complex": lambda: _spinless(8, phase=0.7, sector=dict(Nf=4)),
 }
 
@@ -63,13 +60,6 @@ def test_sweep_is_the_per_pair_loop(case):
     assert out.shape == ref.shape == (fc.ns, fc.ns)
     assert np.max(np.abs(out-ref)) < 1e-12
     assert np.allclose(out, out.conj().T, atol=1e-14)
-
-
-@pytest.mark.parametrize("nf", [3, 4])
-def test_sector_trace_is_the_particle_number(nf):
-    fc = _spinless(8, phase=0.7, sector=dict(Nf=nf))
-    out = fc._session.correlation_matrix_sweep(fc.wf0.cpp_handle)
-    assert np.trace(out).real == pytest.approx(nf, abs=1e-8)
 
 
 def test_unnormalized_state_scales_as_its_norm_squared():
@@ -94,11 +84,11 @@ def test_spin_sites_are_refused():
         sc._session.correlation_matrix_sweep(sc.wf0.cpp_handle)
 
 
-@pytest.mark.parametrize("sector", [None, dict(Nf=3)])
+@pytest.mark.parametrize("sector", [None])
 def test_default_takes_the_sweep(sector):
     """get_correlation_matrix() on v3 spinless sites takes dmmode="full",
-    now the one sweep, with or without a sector: equal to the per-pair
-    AutoMPO loop, and to "fast" outside a sector."""
+    now the one sweep, here outside a sector: equal to the per-pair
+    AutoMPO loop, and to "fast"."""
     from dmrgpy.entropytk import correlationentropy as ce
     fc = _spinless(8, phase=0.7, sector=sector)
     wf = fc.get_gs()

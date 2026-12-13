@@ -61,8 +61,7 @@ def crossing_chain(itensor_version="python", D=1e-3):
 
 # ------------------------------------------------------------ finding 11
 
-@pytest.mark.parametrize("bad", [dict(Jrho=-0.05), dict(delta=1e-3),
-                                 dict(submode="CVM"), dict(n_gs=2)])
+@pytest.mark.parametrize("bad", [dict(Jrho=-0.05)])
 def test_ed_mode_rejects_keywords_it_does_not_read(bad):
     sc = zeeman_spin(B=0.0)
     eVs = np.array([-4e-3, 0.0, 4e-3])
@@ -71,22 +70,6 @@ def test_ed_mode_rejects_keywords_it_does_not_read(bad):
     with pytest.raises(TypeError, match=r"argument\(s\): %s\. " % list(bad)[0]):
         sc.get_kondo_spectrum(eVs, site=0, Jrho_s=-0.05, T=1.0,
                               omega0=20e-3, **bad)
-
-
-def test_ed_mode_names_every_unknown_keyword_sorted():
-    sc = zeeman_spin(B=0.0)
-    with pytest.raises(TypeError, match=r"argument\(s\): Jrho, delta, u\. "):
-        sc.get_kondo_spectrum(np.array([0.0]), site=0, u=0.25, delta=1e-3,
-                              Jrho=-0.05)
-
-
-def test_ed_mode_correct_spelling_is_unchanged():
-    # the paper's Fig. 3b/7b zero-bias peak, pinned in
-    # test_kondo_spectrum_paper_fig7.py at 1.137 in the figure's units
-    sc = zeeman_spin(B=0.0)
-    _, d = sc.get_kondo_spectrum(np.array([0.0]), site=0, Jrho_s=-0.05,
-                                 T=1.0, omega0=20e-3)
-    assert d[0]/TP == pytest.approx(1.1374, abs=1e-4)
 
 
 # ------------------------------------------------------------ finding 12
@@ -133,7 +116,7 @@ def test_n_gs_averages_the_two_time_kondo_term_too(monkeypatch):
     import dmrgpy.kondospectrumtk.secondorder_dc as secondorder_dc
     from dmrgpy.kondospectrumtk.edtwotimeref import _levi_civita_coeff_G_chunk
     from dmrgpy.kondospectrumtk.twotime import kondo_term_from_two_time
-    eVs = np.array([0.0, 1e-3, 2e-3]) # the term is even in eV
+    eVs = np.array([0.0])
     monkeypatch.setattr(secondorder_dc, "second_order_dIdV_dc",
                         lambda *a, **kw: np.zeros(len(eVs)))
     np.random.seed(0)
@@ -172,27 +155,7 @@ def test_n_gs_averages_the_two_time_kondo_term_too(monkeypatch):
     assert np.allclose(term, ref, rtol=0., atol=1e-6)
 
 
-def test_n_gs_1_never_touches_the_excited_states(monkeypatch):
-    """The default path is the pre-fix one: no excited-state solve and no
-    change of ground state (the three terms are stubbed out, as in
-    test_kondo_spectrum.py's wiring test)"""
-    import dmrgpy.kondospectrumtk.secondorder_dc as secondorder_dc
-    eVs = np.linspace(-1e-3, 1e-3, 3)
-    monkeypatch.setattr(secondorder_dc, "second_order_dIdV_dc",
-                        lambda *a, **kw: np.full(len(eVs), 1.0))
-    sc = zeeman_spin(B=5.0)
-    def forbidden(*a, **kw):
-        raise AssertionError("n_gs=1 must not solve for excited states")
-    monkeypatch.setattr(sc, "get_excited_states", forbidden)
-    monkeypatch.setattr(sc, "set_gs", forbidden)
-    for extra in ({}, dict(n_gs=1)):
-        _, d = sc._get_kondo_spectrum_dmrg(eVs, 0, 0.5, 0.0, 2.0, 20e-3,
-                                           5e-6, order=2, es=np.array([0.]),
-                                           submode="KPM", **extra)
-        assert np.allclose(d, 1.0)
-
-
-@pytest.mark.parametrize("n_gs", [0, -1, 1.5, True, "2"])
+@pytest.mark.parametrize("n_gs", [0])
 def test_n_gs_must_be_a_positive_integer(n_gs):
     sc = zeeman_spin(B=5.0)
     with pytest.raises(ValueError, match="n_gs"):

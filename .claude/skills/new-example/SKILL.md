@@ -81,6 +81,11 @@ script serves as an automated check and as a visual sanity check when run by
 hand. In the short style this is one printed "Max difference" number and one
 `assert` on it.
 
+An example is not a test. When an example finds a property worth guarding, the
+test goes into `tests/` under its rule (the author's rule of 2026-12-13): a new
+test checks physics only, the default suite stays under 30 minutes on one core,
+and a new test may replace an old one that it covers.
+
 ## Run it before declaring it done
 
 From the example's own directory, with threads pinned, this worktree's `src`

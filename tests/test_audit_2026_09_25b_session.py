@@ -59,6 +59,12 @@ SESSION = [_backend("python"), _backend(3)]
 DMRG = SESSION + [_backend(2)]
 
 
+def _backend_first(version, value):
+    """The case (version, value) with the id backend-value"""
+    p = _backend(version)
+    return pytest.param(version, value, id="%s-%s" % (p.id, value), marks=p.marks)
+
+
 def _require_julia():
     """Deferred to the test body so that collecting this file (and
     -k "not julia_live") never boots a Julia session."""
@@ -150,9 +156,11 @@ def _set(sc, route, x):
     else: _quiet(lambda: sc.get_gs(wf0=x, reconverge=False))
 
 
-@pytest.mark.parametrize("route", ["set_gs", "set_initial_wf",
-                                   "gs_energy(wf0=)", "get_gs(wf0=)"])
-@pytest.mark.parametrize("version", DMRG)
+@pytest.mark.parametrize("version,route", [
+    _backend_first("python", "set_gs"), _backend_first(3, "set_gs"),
+    _backend_first(3, "gs_energy(wf0=)"), _backend_first("python", "get_gs(wf0=)"),
+    _backend_first(2, "set_gs"), _backend_first(2, "set_initial_wf"),
+    _backend_first(2, "gs_energy(wf0=)"), _backend_first(2, "get_gs(wf0=)")])
 def test_a_set_state_is_the_ray_it_names(version, route):
     """set_gs(2*s) of the solved ground state s of a 4-site Heisenberg
     chain, and the three other routes that make a state the chain's
@@ -213,7 +221,7 @@ def test_evolve_and_measure_reads_the_ray_but_not_an_explicit_start(version):
     assert np.real(cs[0]) == pytest.approx(4*ref, abs=1e-6)
 
 
-@pytest.mark.parametrize("version", SESSION + ["ED"])
+@pytest.mark.parametrize("version", [_backend("python"), "ED"])
 def test_the_zero_state_is_refused(version):
     """normalize() returns None below its floor, so the fix must refuse a
     state with no direction rather than store None."""
@@ -259,8 +267,9 @@ def _generalized_chain(version, which):
     return sc, lam, sc.wf0.copy()
 
 
-@pytest.mark.parametrize("which", list(METRICS))
-@pytest.mark.parametrize("version", SESSION)
+@pytest.mark.parametrize("version,which", [
+    _backend_first("python", "1+0.8Sz0"), _backend_first(3, "1.5+0.4Sz0"),
+    _backend_first(3, "2Id")])
 def test_generalized_state_is_measured_from_its_own_energy(version, which):
     """After gs_energy_generalized(A) the KPM, which measures from e0, put
     wg's lines lambda - <wg|H|wg> away from where TD and EX put them: on
@@ -316,25 +325,6 @@ def test_scalar_metric_puts_every_submode_on_the_plain_ground_state_lines(versio
     assert _fidelity(sc.wf0, wg) == pytest.approx(1.0, abs=1e-10)
 
 
-@pytest.mark.parametrize("version", SESSION)
-def test_generalized_state_reads_as_the_same_state_set_by_hand(version):
-    """The same wg two ways onto one chain, as gs_energy_generalized()'s
-    result and handed back with set_gs(wg): the KPM curve and gs_energy()
-    were 0.777 apart (lambda against <wg|H|wg>) and are now the same."""
-    np.random.seed(2)
-    sc = _chain(version, B=0.3)
-    _quiet(lambda: sc.gs_energy_generalized(1 + 0.8*sc.Sz[0]))
-    wg = sc.wf0.copy()
-    out = []
-    for step in range(2):
-        if step: sc.set_gs(wg)
-        _, y = _quiet(lambda: sc.get_dynamical_correlator(
-            name=(sc.Sz[0], sc.Sz[0]), submode="KPM", es=ES8, delta=0.05))
-        out.append((np.asarray(y), _quiet(sc.gs_energy)))
-    assert out[1][1] == pytest.approx(out[0][1], abs=1e-10)
-    assert np.max(np.abs(out[1][0] - out[0][0])) < 1e-6*np.max(np.abs(out[0][0]))
-
-
 def _nh_chain(version):
     sc = spinchain.Spin_Chain(["S=1/2"]*4, itensor_version=version)
     sc.set_hamiltonian(_heis(sc) + 0.3j*sc.Sz[0] + 0.2*sc.Sx[1])
@@ -369,13 +359,17 @@ def test_nh_generalized_energy_is_the_pairs_own(version):
 
 # ---------------------------------------------------------------- finding 9
 
-@pytest.mark.parametrize("version", SESSION)
-def test_nh_gs_energy_refuses_another_operator(version):
+@pytest.mark.parametrize("version,spectra", [
+    pytest.param(3, False, id="v3", marks=_backend(3).marks),
+    pytest.param("python", True, id="python")])
+def test_nh_gs_energy_refuses_another_operator(version, spectra):
     """gs_energy(H=H2) on the chain of H1 stored H2's pair, and after one
     solve and set_initial_wf(None) the next NH-KPM of H1 read H2's pair and
     energy (-1.836506+0.072051j against -1.596396), 0.587 of the peak off.
     H= is refused now, as on the Hermitian route; nhdmrg(H=...) still
-    returns the other operator's pair without storing it."""
+    returns the other operator's pair without storing it. The v3 case
+    checks the refusals and the energy; the python case, in the full
+    suite, also compares the NH-KPM of H1 with the one after restart()."""
     def H2(sc): return _heis(sc) + 0.3j*sc.Sz[0] + 1.0*sc.Sz[3]
     KW = dict(submode="KPM", es=np.linspace(0.0, 3.0, 13), delta=0.3,
               E_max=10.0, n=60)
@@ -385,12 +379,14 @@ def test_nh_gs_energy_refuses_another_operator(version):
     sc.set_initial_wf(None)
     with pytest.raises(TypeError, match="nhdmrg"):
         _quiet(lambda: sc.gs_energy(H=H2(sc)))
-    _, y = _quiet(lambda: sc.get_dynamical_correlator(name=(sc.Sz[3], sc.Sz[3]), **KW))
+    if spectra:
+        _, y = _quiet(lambda: sc.get_dynamical_correlator(name=(sc.Sz[3], sc.Sz[3]), **KW))
     e = _quiet(sc.gs_energy)
-    sc.restart()
-    _, yref = _quiet(lambda: sc.get_dynamical_correlator(name=(sc.Sz[3], sc.Sz[3]), **KW))
     assert e == pytest.approx(-1.596396, abs=1e-5)
-    assert np.max(np.abs(np.asarray(y) - yref)) < 1e-6*np.max(np.abs(yref))
+    if spectra:
+        sc.restart()
+        _, yref = _quiet(lambda: sc.get_dynamical_correlator(name=(sc.Sz[3], sc.Sz[3]), **KW))
+        assert np.max(np.abs(np.asarray(y) - yref)) < 1e-6*np.max(np.abs(yref))
     fresh = _nh_chain(version)
     with pytest.raises(TypeError, match="nhdmrg"):
         _quiet(lambda: fresh.gs_energy(H=H2(fresh)))

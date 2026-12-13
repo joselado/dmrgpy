@@ -2,8 +2,7 @@
 sweeps once the sweeps no longer move the state (pyitensor/dmrg.py,
 EXCITED_STOP_TOL). The levels with the stop must be those of the full
 schedule at the same seed, and the stop must save sweeps. A state still
-moving at the end of the schedule sweeps on, and a stop that is not
-reached, or early sweeps with a reduced budget, run the whole schedule."""
+moving at the end of the schedule sweeps on."""
 
 import numpy as np
 import pytest
@@ -35,41 +34,29 @@ def _tv(n=10):
     return c
 
 
-def _levels(build, seed, n=3):
+def _levels(build, seed, n=3, size=10):
     np.random.seed(seed)
-    c = build()
+    c = build(size)
     c.maxm, c.nsweeps = 32, 15
     es = np.real(np.array(c.get_excited(n=n, mode="DMRG")))
     return es, list(c._session.excited_sweeps), c
 
 
-@pytest.mark.parametrize("seed", [1, 2, 3])
-@pytest.mark.parametrize("build", [_xxz, _tv])
-def test_the_stop_keeps_the_levels_and_saves_sweeps(build, seed, monkeypatch):
-    # old and new from the same seed, over several seeds
-    new, sweeps, c = _levels(build, seed)
+@pytest.mark.parametrize("build,seed,size", [
+    pytest.param(_xxz, 1, 10, id="_xxz-1"),
+    pytest.param(_tv, 2, 10, id="_tv-2")])
+def test_the_stop_keeps_the_levels_and_saves_sweeps(build, seed, size,
+                                                    monkeypatch):
+    # old and new from the same seed; the default suite runs the XXZ
+    # chain, the full suite also the t-V chain
+    new, sweeps, c = _levels(build, seed, size=size)
     monkeypatch.setattr(pydmrg, "EXCITED_STOP_TOL", None)
-    old, sweeps_old, _ = _levels(build, seed)
+    old, sweeps_old, _ = _levels(build, seed, size=size)
     assert sweeps_old == [15] * len(sweeps_old)
     assert max(sweeps) < 15
     assert new == pytest.approx(old, abs=1e-9)
     ref = np.real(np.array(c.get_excited(n=3, mode="ED")))
     assert new == pytest.approx(ref, abs=1e-6)
-
-
-def test_a_stop_that_is_not_reached_runs_the_whole_schedule(monkeypatch):
-    # 15 sweeps give 14 pairs, so 15 quiet pairs are never reached
-    monkeypatch.setattr(pydmrg, "EXCITED_STOP_PAIRS", 15)
-    _, sweeps, _ = _levels(_xxz, 1, n=2)
-    assert sweeps == [15] * len(sweeps)
-
-
-def test_reduced_budget_sweeps_do_not_count_toward_the_stop(monkeypatch):
-    # only the last PENALIZED_FULL_SWEEPS sweeps take the full budget, so
-    # the earliest stop is at the end of the schedule
-    monkeypatch.setattr(pydmrg, "DAVIDSON_NITER_PENALIZED_EARLY", 6)
-    _, sweeps, _ = _levels(_xxz, 1, n=2)
-    assert sweeps == [15] * len(sweeps)
 
 
 def test_a_state_still_moving_at_the_end_sweeps_on_until_it_settles(monkeypatch):

@@ -1,7 +1,6 @@
 """Second- and third-order sums of kondospectrumtk/conductance.py: the
 second-order term runs over the occupied initial states, and the third-order
 Kondo coefficient is blocked over them with a byte budget."""
-import tracemalloc
 import numpy as np
 import pytest
 
@@ -60,7 +59,7 @@ def _chain(T, complex_h=False, n=3):
 EV = np.linspace(-6e-3, 6e-3, 23)
 
 
-@pytest.mark.parametrize("T", [0.0, 3.0])
+@pytest.mark.parametrize("T", [3.0])
 def test_second_order_p_cut_zero_is_the_full_sum(T):
     ks = _chain(T)
     ref = _old_second(ks, EV, U=0.2)
@@ -84,50 +83,15 @@ def test_second_order_default_drops_only_empty_states():
     assert np.max(np.abs(got - ref)) < 1e-10*np.max(ref)
 
 
-def test_second_order_onehot_state_memory():
-    """A TASK-shaped spectrum (p on one state) of dim 400 and 61 biases must
-    not form the (n_eV, dim, dim) tensors (about 160 MB each)."""
-    rng = np.random.default_rng(1)
-    dim = 400
-    ks = _chain(0.0)
-    ks.dim = dim
-    ks.e = np.sort(rng.random(dim))*1e-2
-    ks.e -= ks.e[0]
-    ks.p = np.zeros(dim); ks.p[0] = 1.0
-    A = rng.random((dim, dim)) + 1j*rng.random((dim, dim))
-    ks.Sx = ks.Sy = ks.Sz = A
-    eV = np.linspace(-5e-3, 5e-3, 61)
-    tracemalloc.start()
-    cd.second_order_dIdV(ks, eV)
-    peak = tracemalloc.get_traced_memory()[1]
-    tracemalloc.stop()
-    assert peak < 30e6
-
-
-@pytest.mark.parametrize("T,cplx", [(0.0, False), (3.0, False), (12.0, True)])
-@pytest.mark.parametrize("coeff_bytes", [1, 16*64*3])
+# coeff_bytes=1 gives one hub per block, 16*64*3 several hubs per block
+@pytest.mark.parametrize("coeff_bytes,T,cplx", [
+    pytest.param(1, 0.0, False, id="1-0.0-False"),
+    pytest.param(1, 12.0, True, id="1-12.0-True"),
+    pytest.param(16*64*3, 12.0, True, id="3072-12.0-True")])
 def test_third_order_blocked_equals_single_pass(monkeypatch, T, cplx,
                                                  coeff_bytes):
     ks = _chain(T, complex_h=cplx)
     ref = _old_third(ks, EV, -0.05, p_cut=0)
     monkeypatch.setattr(cd, "COEFF_BYTES", coeff_bytes)
     got = cd.third_order_kondo_dIdV(ks, EV, -0.05, p_cut=0)
-    assert np.max(np.abs(got - ref)) < 1e-12*np.max(np.abs(ref))
-
-
-def test_third_order_coefficient_memory_follows_the_budget(monkeypatch):
-    """All 256 states occupied (n=8, high T): the single-pass coefficient
-    tensor is 16*256^3 = 268 MB complex, and the old code peaks above that.
-    With a 20 MB block the peak stays under 100 MB and the numbers agree."""
-    ks = _chain(1000.0, n=8)
-    assert len(cd._occupied_states(ks)) == ks.dim == 256
-    eV = np.linspace(-5e-3, 5e-3, 3)
-    monkeypatch.setattr(cd, "COEFF_BYTES", 20e6)
-    Fb = cd.FBuilder(ks.T, omega0=20e-3, Gamma0=5e-6, kB=ks.kB)
-    tracemalloc.start()
-    got = cd.third_order_kondo_dIdV(ks, eV, -0.05, p_cut=0, Fb=Fb)
-    peak = tracemalloc.get_traced_memory()[1]
-    tracemalloc.stop()
-    assert peak < 100e6
-    ref = _old_third(ks, eV, -0.05, p_cut=0)
     assert np.max(np.abs(got - ref)) < 1e-12*np.max(np.abs(ref))

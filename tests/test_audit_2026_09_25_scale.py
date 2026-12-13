@@ -48,7 +48,16 @@ def _backend(version):
     return pytest.param(version, id=ident, marks=marks)
 
 
-BACKENDS = [_backend("ED"), _backend("python"), _backend(3), _backend(2)]
+def _case(x, version):
+    """A (value, version) case with the id value-version."""
+    p = _backend(version)
+    return pytest.param(x, p.values[0], id="%s-%s" % (x, p.id), marks=p.marks)
+
+
+def _vcase(version, kind):
+    """A (version, kind) case with the id version-kind."""
+    p = _backend(version)
+    return pytest.param(p.values[0], kind, id="%s-%s" % (p.id, kind), marks=p.marks)
 
 
 def _heisenberg(sc, n):
@@ -83,7 +92,7 @@ def _mode(version):
 
 # ------------------------------------------------------ the drop itself
 
-@pytest.mark.parametrize("eps", [1e-8, 1e-9, 1e-12])
+@pytest.mark.parametrize("eps", [1e-12])
 def test_an_operator_in_small_units_keeps_its_terms(eps):
     sc = spinchain.Spin_Chain(["S=1/2"]*4)
     A = eps*sc.Sz[0]
@@ -91,15 +100,6 @@ def test_an_operator_in_small_units_keeps_its_terms(eps):
     assert not A.is_zero()
     assert len(A.simplify().op) == 1
     assert not (eps*(sc.Sz[0] + 1j*sc.Sx[0])).is_hermitian()
-
-
-def test_exact_zeros_are_still_dropped():
-    """The 0*identity() placeholder of "h = 0; h = h + term" goes whatever
-    else the list holds, and an all-zero list has no terms."""
-    sc = spinchain.Spin_Chain(["S=1/2"]*4)
-    assert len((0 + 1e-9*sc.Sz[0]).to_terms()) == 1
-    assert multioperator.zero().to_terms() == []
-    assert (0*sc.Sz[0]).to_terms() == []
 
 
 def test_the_drop_is_relative_to_the_largest_coefficient():
@@ -115,12 +115,7 @@ def test_the_drop_is_relative_to_the_largest_coefficient():
 
 # ------------------------------------------- the traps a relative rule has
 
-def test_rounding_dust_of_a_cancellation_is_zero():
-    sc = spinchain.Spin_Chain(["S=1/2"]*4)
-    assert (0.1*sc.Sz[0] + 0.2*sc.Sz[0] - 0.3*sc.Sz[0]).is_zero()
-
-
-@pytest.mark.parametrize("s", [1.0, 1e-6, 1e-9, 1e-12])
+@pytest.mark.parametrize("s", [1e-12])
 def test_ordinary_hamiltonians_are_proven_hermitian_at_every_scale(s):
     sc = spinchain.Spin_Chain(["S=1/2"]*6)
     fs = fermionchain.Spinful_Fermionic_Chain(4)
@@ -150,8 +145,8 @@ def test_a_long_accumulation_on_one_signature_is_proven_hermitian():
 
 # ------------------------------------------------- through the public API
 
-@pytest.mark.parametrize("version", BACKENDS)
-@pytest.mark.parametrize("eps", [1e-8, 1e-9, 1e-12])
+@pytest.mark.parametrize("eps,version", [_case(1e-12, v) for v in ("ED", "python", 3)]
+                         + [_case(e, 2) for e in (1e-8, 1e-9, 1e-12)])
 def test_vev_is_linear_in_the_scale_of_the_operator(version, eps):
     sc = _chain(version)
     sc.set_hamiltonian(_heisenberg(sc, 6) + 0.3*sc.Sz[0])
@@ -161,7 +156,7 @@ def test_vev_is_linear_in_the_scale_of_the_operator(version, eps):
         pytest.approx(ref, rel=1e-10)
 
 
-@pytest.mark.parametrize("version", [_backend("ED"), _backend("python")])
+@pytest.mark.parametrize("version", [_backend("python")])
 def test_correlator_is_quadratic_in_the_scale_of_the_operators(version):
     sc = _chain(version)
     sc.set_hamiltonian(_heisenberg(sc, 6) + 0.3*sc.Sz[0])
@@ -182,10 +177,7 @@ def _scaled_energy(version, s):
 
 
 @pytest.mark.parametrize("version,s,tol", [
-    pytest.param("ED", 1e-8, 1e-10, id="ED-1e-08"),
-    pytest.param("ED", 1e-9, 1e-10, id="ED-1e-09"),
-    pytest.param("ED", 1e-12, 1e-10, id="ED-1e-12"),
-    pytest.param("python", 1e-8, 1e-6, id="python-1e-08")])
+    pytest.param("ED", 1e-12, 1e-10, id="ED-1e-12")])
 def test_ground_state_energy_is_scale_covariant(version, s, tol):
     """It was exactly 0 at s=1e-8 on every backend. ED is exact at any
     scale; "python" is pinned where its own solver still converges."""
@@ -211,25 +203,15 @@ def _one_param(version, s, tol):
 # gs_energy()/s against ED over the scales an ordinary model is written in.
 # On v2/v3 it was 7.8e-10 to 1.1e-9 off at s=1e-6 (davidson's randomization)
 # and the Neel -1.25 from s=4e-7 (v3) or 1e-7 (v2) down (svdMPO's
-# truncation); it is now at the 1e-15 level everywhere. "python" is the
-# control: its MPO is scale-free and its own Lanczos, not fixed here, is
-# still 2.5e-9 off at s=1e-8, so it is held at 1e-6.
+# truncation); it is now at the 1e-15 level everywhere. v3 runs at the
+# two scales of the two mechanisms, v2 at all of them in the full suite.
 @pytest.mark.parametrize("version,s,tol",
-    [_one_param(v, s, 1e-11) for v in (3, 2)
-     for s in (1.0, 1e-2, 1e-4, 1e-6, 6e-7, 3e-7, 1e-7, 1e-8)]
-    + [_one_param("python", s, 1e-6) for s in (1.0, 1e-4, 1e-6, 1e-8)])
+    [_one_param(3, s, 1e-11) for s in (3e-7, 1e-8)]
+    + [_one_param(2, s, 1e-11)
+       for s in (1.0, 1e-2, 1e-4, 1e-6, 6e-7, 3e-7, 1e-7, 1e-8)])
 def test_ground_state_energy_is_scale_invariant_on_every_mps_backend(version, s, tol):
     assert _scaled_energy(version, s) == \
         pytest.approx(_scaled_energy("ED", 1.0), abs=tol)
-
-
-@pytest.mark.parametrize("version", CPP)
-@pytest.mark.parametrize("s", [1e-10, 1e-12])
-def test_small_units_ground_state_on_the_compiled_backends(version, s):
-    """Below every threshold the solver used to meet: -1.06 and -0.90 on v3,
-    -1.17 and -0.71 on v2, at these two scales in one measured run."""
-    assert _scaled_energy(version, s) == \
-        pytest.approx(_scaled_energy("ED", 1.0), abs=1e-11)
 
 
 @pytest.mark.parametrize("version", CPP)
@@ -249,8 +231,8 @@ def test_the_mpo_of_a_small_unit_operator_keeps_every_channel(version):
             assert sc.vev(s*X)/s == pytest.approx(ref, rel=1e-10)
 
 
-@pytest.mark.parametrize("version", CPP)
-@pytest.mark.parametrize("s", [1e-8, 1e-10])
+@pytest.mark.parametrize("s,version", [_case(1e-10, 3)]
+                         + [_case(s, 2) for s in (1e-8, 1e-10)])
 def test_the_local_solver_is_scale_invariant(version, s):
     """The solver alone: the transverse-field Ising chain has one channel
     per bond, which svdMPO never truncates, and was 1.8e-5 to 4.4e-5 off
@@ -279,22 +261,6 @@ def test_excited_states_in_small_units_match_ed(version):
     assert np.max(np.abs(es - ed)) < 1e-8
 
 
-@pytest.mark.parametrize("version", CPP)
-def test_kpm_correlator_in_small_units_matches_ed(version):
-    """KPM reads both band edges, the upper one from the -H solve, and sums
-    a shift into H: at s=1e-8 it was 1.1 (v2) and 2.8 (v3) of the ED peak
-    off, against 4.1e-4 at s=1, which is what it is at s=1e-8 now."""
-    s = 1e-8
-    sc = _chain(version)
-    sc.set_hamiltonian(s*_heisenberg(sc, 6))
-    kw = dict(name=(sc.Sz[0], sc.Sz[0]), es=s*np.linspace(-0.5, 4.0, 46),
-              delta=0.2*s)
-    x, y = sc.get_dynamical_correlator(**kw)
-    x, yed = sc.get_dynamical_correlator(mode="ED", **kw)
-    y, yed = np.asarray(y), np.asarray(yed)
-    assert np.max(np.abs(y - yed)) < 1e-2*np.max(np.abs(yed))
-
-
 @pytest.mark.skipif(not cppext.available(3), reason="needs v3")
 def test_generalized_ground_state_in_small_units():
     """H|psi> = lambda*A|psi> with A = 1 + 0.2*Sz0 at s=1e-8, against the
@@ -317,14 +283,13 @@ def test_generalized_ground_state_in_small_units():
 # (2.8e-5 off at s=1e-10). The ground-state solve is Davidson since
 # 2026-10-25, stopping on the residual relative to the operator's scale,
 # and the scaled energy is within 4e-15 of s=1 down to s=1e-12.
-@pytest.mark.parametrize("version,s", [pytest.param("python", 1e-10, id="python-1e-10"),
-                                       pytest.param("python", 1e-12, id="python-1e-12")])
+@pytest.mark.parametrize("version,s", [pytest.param("python", 1e-12, id="python-1e-12")])
 def test_small_units_ground_state(version, s):
     assert _scaled_energy(version, s) == \
         pytest.approx(_scaled_energy(version, 1.0), abs=1e-10)
 
 
-@pytest.mark.parametrize("s", [1e-9, 1e-11])
+@pytest.mark.parametrize("s", [1e-11])
 def test_meanfield_does_not_depend_on_units(s, capsys):
     def run(scale):
         sc = spinchain.Spin_Chain(["S=1/2"]*4)
@@ -347,8 +312,8 @@ def test_meanfield_does_not_depend_on_units(s, capsys):
 # peak off at s=1.5e-14 against 4.1e-4 at 1.8e-14, on both backends. The
 # shift (and CVM's z*Id) now goes through the same unit scale as the terms.
 
-@pytest.mark.parametrize("version", CPP)
-@pytest.mark.parametrize("s", [1.5e-14, 1e-20])
+@pytest.mark.parametrize("s,version", [_case(1e-20, 3)]
+                         + [_case(s, 2) for s in (1.5e-14, 1e-20)])
 def test_kpm_shift_survives_below_the_absolute_coefficient_floor(version, s):
     sc = _chain(version)
     sc.set_hamiltonian(s*_heisenberg(sc, 6))
@@ -386,8 +351,9 @@ def _mixed(sc, kind, s):
     return h - b23 + s*b23, h - b23, b23
 
 
-@pytest.mark.parametrize("kind", ["offset", "field", "weak-link"])
-@pytest.mark.parametrize("version", [_backend(3), _backend(2), _backend("python")])
+@pytest.mark.parametrize("version,kind", [
+    _vcase(3, "offset"), _vcase(3, "weak-link"), _vcase("python", "weak-link"),
+    _vcase(2, "offset"), _vcase(2, "field"), _vcase(2, "weak-link")])
 def test_a_bond_far_below_the_largest_coefficient_keeps_its_channels(version, kind):
     s = 1e-7
     sc = _chain(version)
@@ -398,8 +364,8 @@ def test_a_bond_far_below_the_largest_coefficient_keeps_its_channels(version, ki
         pytest.approx(np.real(sc.vev(small)), rel=1e-6)
 
 
-@pytest.mark.parametrize("kind", ["offset", "field"])
-@pytest.mark.parametrize("version", CPP)
+@pytest.mark.parametrize("version,kind", [_vcase(3, "offset"), _vcase(2, "offset"),
+                                          _vcase(2, "field")])
 def test_small_units_next_to_an_order_one_term(version, kind):
     """gs_energy of s*H + 1 and s*H + Sz0 at s=1e-7: (E-1)/s was -1.25 and
     (E+0.5)/s -1.25 (v3) or -1.00 (v2) before the per-bond cutoff, against

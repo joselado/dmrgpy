@@ -42,16 +42,6 @@ def test_es_from_zero_warns_and_cuts_the_elastic_line():
     assert abs(bad[4]) < 0.5*abs(good[4])
 
 
-def test_covered_grid_does_not_warn():
-    _, w = _run(_chain(10.), -1e-3, 1e-2)
-    assert w == []
-
-
-def test_singlet_with_es_from_zero_does_not_warn():
-    _, w = _run(_chain(0.), 0.0, 1e-2)
-    assert w == []
-
-
 def test_es_below_max_eV_warns():
     _, w = _run(_chain(10.), -1e-3, 2e-3)
     assert any("below max|eV|" in str(x.message) for x in w)

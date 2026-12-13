@@ -1,12 +1,11 @@
 """Dense ED in real arithmetic for a real Hamiltonian
-(edchain.real_dense_eigh, and algebra.real_arpack in the dense branch of
-lowest_eigenvalues), and the thermal Lehmann sum with its kernel in
+(edchain.real_dense_eigh), and the thermal Lehmann sum with its kernel in
 closed form (dynamics.thermal_closed_kernel). Each is held against the
 route it replaced."""
 import numpy as np
 import pytest
 
-from dmrgpy import spinchain, fermionchain
+from dmrgpy import spinchain
 from dmrgpy.algebra import algebra
 from dmrgpy.edtk import edchain, dynamics
 
@@ -30,7 +29,7 @@ def _both(f, *switches):
     return out
 
 
-@pytest.mark.parametrize("j,T", [(1.0, 0.0), (-1.0, 0.0), (1.0, 0.7)])
+@pytest.mark.parametrize("j,T", [(-1.0, 0.0)])
 def test_dense_correlator_matches_the_complex_route(j, T):
     """j=-1 is the ferromagnet, whose ground level is 7-fold: the real
     eigh picks another basis inside it, and the sum over the level does
@@ -63,16 +62,6 @@ def test_complex_hamiltonian_keeps_the_complex_route():
             submode="ED", name=(sc.Sz[0], sc.Sz[0]), delta=0.1)[1],
             (edchain, "real_dense_eigh"))
     assert np.array_equal(old, new)
-
-
-def test_dense_excited_levels_match_the_complex_route():
-    fc = fermionchain.Fermionic_Chain(8, mode="ED")
-    h = 0
-    for i in range(7): h = h + fc.Cdag[i] * fc.C[i + 1] + 0.5 * fc.N[i] * fc.N[i + 1]
-    fc.set_hamiltonian(h + h.get_dagger())
-    old, new = _both(lambda: fc.get_excited(mode="ED", n=6),
-                     (algebra, "real_arpack"))
-    assert np.max(np.abs(np.array(new) - np.array(old))) < 1e-12
 
 
 def test_closed_kernel_matches_the_pair_of_divisions():

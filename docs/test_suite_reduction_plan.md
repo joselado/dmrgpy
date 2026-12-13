@@ -4,8 +4,8 @@ The question is which tests we can remove so that the suite still checks that th
 dmrgpy is correct as it is now, and runs in a fraction of its present time. Tests of legacy
 behaviour, aliases, renamed keywords, error wording and return shapes are not needed. This is
 the same cleanup that pyqula did on 5 December 2026 (commits `23fbd71e` and `d7af2b8d`, record
-`future_development/test_suite_reduction.md` there), adapted to what is different here. Nothing
-of this plan has been run yet.
+`future_development/test_suite_reduction.md` there), adapted to what is different here. It was
+carried out on 2026-12-13; the record of what was done is `docs/test_suite_reduction.md`.
 
 ## What pyqula did
 
@@ -170,3 +170,11 @@ You answered these on 2026-12-13, one at a time.
    (your pick of 2026-12-13).
 7. Step 2 runs as a workflow of 8 Opus agents, read and write only, followed by the second
    read of step 4 (your pick of 2026-12-13).
+8. The baseline of step 1 is 195 minutes without `julia_live` on Triton Cascade Lake nodes,
+   and the sort of step 2 left 113 minutes in the default suite, of which about 50 minutes
+   are tests the plan protects (gate tests, conformance probes, the pinning test of each
+   rule, 14 minutes of them JAX tests compiling on the CPU). So the target and the
+   protection conflict. The heavy tests are first shrunk where their property still shows
+   at a smaller size, one JAX test stays in the default suite, and what is still above
+   about 10 seconds is marked to run only with `DMRGPY_FULL_SUITE=1`, like the v2 and
+   `julia_live` cases (your pick of 2026-12-13, "shrink, then slow tier").

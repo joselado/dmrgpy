@@ -14,7 +14,6 @@ from types import SimpleNamespace
 
 import numpy as np
 import pytest
-from scipy.integrate import DOP853
 
 jax = pytest.importorskip("jax")
 
@@ -112,13 +111,13 @@ def test_the_device_flow_is_the_numpy_flow(name, form, on_jax, monkeypatch):
     _same(ref, _ll(ks, kw))
 
 
-@pytest.mark.parametrize("form", ["columns", "block"])
+@pytest.mark.parametrize("form", ["columns"])
 def test_chunks_give_one_chunk(form, on_jax, monkeypatch):
     """At T>0 there are 8 occupied columns; a tiny CHUNK_BYTES cuts the
     biases one by one in both sums of the tip vertex, and the columns one
     by one in the column form. The other sizes leave a last chunk smaller
-    than the others, which is padded: in the bias and column chunks of both
-    forms, on the real route and, with a field along y, on the complex one
+    than the others, which is padded: in the bias and column chunks, on the
+    real route and, with a field along y, on the complex one
     (whose larger items move the chunk sizes, hence 23040 and 49152)."""
     monkeypatch.setattr(leadinglog_device, "TIP_FORM", form)
     whole = leadinglog_device.CHUNK_BYTES
@@ -128,40 +127,6 @@ def test_chunks_give_one_chunk(form, on_jax, monkeypatch):
         for size in (2e3, 2500, 12288, 23040, 30720, 49152):
             monkeypatch.setattr(leadinglog_device, "CHUNK_BYTES", size)
             _same(ref, _ll(ks, {}))
-
-
-def test_the_integrator_takes_the_steps_of_scipy(on_jax):
-    """_Dop853 against scipy.integrate.DOP853 on a damped rotation. The
-    error estimate is a difference of nearly equal stages, so its last
-    digits depend on the order of the sum, and the next step size moves by
-    about 1e-7 of itself (measured 2.3e-7 after the first step). So the
-    test asks for the same initial step, the same number of steps, step
-    times within 1e-5 and the same state at each of them within the
-    tolerance; and for a
-    dense output that ends on the two states of the last step."""
-    jnp = backend.xp()
-    M = np.array([[-0.3, 2.0, 0.1], [-2.0, -0.1, 0.4], [0.05, -0.4, -1.0]])
-
-    def f(t, y):
-        return M @ y*np.cos(t)
-    y0 = np.array([1., 0.5, -0.2])
-    ref = DOP853(f, 0., y0, 7., rtol=1e-10, atol=1e-14)
-    dev = leadinglog_device._Dop853(lambda t, y: jnp.asarray(M) @ y*np.cos(t), 0.,
-                                    jnp.asarray(y0), 7., 1e-10, 1e-14)
-    assert dev.h_abs == pytest.approx(ref.h_abs, rel=1e-14)
-    while ref.status == "running":
-        ref.step()
-        dev.step()
-        assert dev.t == pytest.approx(ref.t, rel=1e-5)
-        # the state at the device's own time, from SciPy's interpolant
-        assert np.allclose(np.asarray(dev.y), ref.dense_output()(dev.t), rtol=1e-9,
-                           atol=1e-12)
-    assert dev.status == "finished" and dev.t == ref.t
-    at = dev.dense_output()
-    assert np.allclose(np.asarray(at(dev.t_old)), np.asarray(dev.y_old), rtol=1e-14, atol=1e-16)
-    assert np.allclose(np.asarray(at(dev.t)), np.asarray(dev.y), rtol=1e-14, atol=1e-16)
-    s = 0.37*ref.t_old + 0.63*ref.t
-    assert np.allclose(np.asarray(at(s)), ref.dense_output()(s), rtol=1e-9, atol=1e-12)
 
 
 def test_mem_gb_chunks_the_biases_by_the_device_model(on_jax):

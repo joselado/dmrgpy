@@ -45,7 +45,7 @@ def test_diverged_solve_raises(iv):
         sc.applyinverse(A, b)
 
 
-@pytest.mark.parametrize("iv", WITH_JULIA)
+@pytest.mark.parametrize("iv", ["python", julia_live_param()])
 def test_converged_solve_is_quiet(iv):
     """Every state held (maxm=30 on 8 sites): the true residual is at the
     tolerance (measured 1.1e-5 at delta = 1e-5), no warning"""
@@ -57,7 +57,7 @@ def test_converged_solve_is_quiet(iv):
     assert np.isfinite(abs(x.dot(x)))
 
 
-@pytest.mark.parametrize("iv", BACKENDS)
+@pytest.mark.parametrize("iv", ["python"])
 def test_floor_of_the_truncation_warns(iv):
     """H - e below the spectrum is positive definite, but at maxm=12 on 10
     sites the recurrence stops on its own truncated residual while the

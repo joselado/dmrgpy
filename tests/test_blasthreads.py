@@ -65,27 +65,3 @@ def test_limit_is_a_no_op_without_threadpoolctl(monkeypatch):
             ran.append(True)
     assert ran == [True, True]
     assert sum(1 for w in caught if issubclass(w.category, RuntimeWarning)) == 1
-
-
-def test_hints_are_strings():
-    assert "MKL_NUM_THREADS=1" in blasthreads.env_hint()
-    assert isinstance(blasthreads.current_hint(), str)
-    assert blasthreads.current_hint()
-
-
-def test_gs_energy_is_unchanged_under_a_thread_limit():
-    """The limiter must not change any result -- same ground-state energy to
-    DMRG's own convergence, inside and outside the context."""
-    from dmrgpy import spinchain
-    def energy():
-        sc = spinchain.Spin_Chain(["1/2"] * 8, itensor_version="python")
-        h = 0
-        for i in range(7):
-            h = h + sc.Sx[i] * sc.Sx[i + 1] + sc.Sy[i] * sc.Sy[i + 1] + sc.Sz[i] * sc.Sz[i + 1]
-        sc.set_hamiltonian(h)
-        sc.maxm = 20
-        return sc.gs_energy()
-    plain = energy()
-    with blasthreads.limit(1):
-        limited = energy()
-    assert limited == pytest.approx(plain, abs=1e-8)

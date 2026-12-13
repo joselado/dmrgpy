@@ -105,26 +105,7 @@ def test_v3_matches_python_where_the_bond_dimension_truncates():
     assert np.allclose(out["python"], out[3], rtol=1e-5, atol=0.0)
 
 
-@pytest.mark.parametrize("version", BACKENDS)
-def test_certificate_warning_and_info_keys(version):
-    """8 sites, omega = 0.3: cvm_maxm=8 is 6% off and warns, cvm_maxm=16
-    is right to 1e-8 and does not"""
-    fc, A, B = _kondo(8, version)
-    w, rep, msgs = _weight(fc, A, B, 0.3, 8)
-    assert any("cvm_maxm" in m for m in msgs)
-    for key in ("weight", "discarded", "estimated_error", "change", "sweeps",
-                "solves", "solves_at_cap", "matvecs", "seconds", "converged",
-                "omega", "solves_per_frequency", "tol", "cvm_maxm"):
-        assert key in rep
-    assert rep["estimated_error"][0] == pytest.approx(
-        100*rep["discarded"][0])
-    assert rep["solves_per_frequency"] == 1  # Hermitian H, adjoint pair
-    assert len(rep["weight"][0]) == rep["sweeps"][0]
-    w, rep, msgs = _weight(fc, A, B, 0.3, 16)
-    assert not msgs
-
-
-@pytest.mark.parametrize("version", BACKENDS)
+@pytest.mark.parametrize("version", [_backend("python")])
 def test_sweep_cap_warning_names_inverse_nsweeps(version):
     """one sweep cannot measure a change, so it warns"""
     fc, A, B = _kondo(8, version)
@@ -145,7 +126,7 @@ def _heisenberg(version, n=6):
     return sc
 
 
-@pytest.mark.parametrize("version", BACKENDS)
+@pytest.mark.parametrize("version", [_backend("python")])
 def test_heisenberg_adjoint_and_general_pair_match_ed(version):
     """an adjoint pair takes one solve, (Sx0, Sy1) one too by complex
     conjugation (a real H, Sy imaginary), a pair with a complex
@@ -164,7 +145,7 @@ def test_heisenberg_adjoint_and_general_pair_match_ed(version):
         assert np.max(np.abs(np.asarray(y) - ref)) < 1e-6*np.max(np.abs(ref))
 
 
-@pytest.mark.parametrize("version", BACKENDS)
+@pytest.mark.parametrize("version", [_backend(3)])
 def test_fermion_chain_matches_ed(version):
     """interacting spinless fermions, an adjoint pair (C2^dagger, C2)"""
     n = 6
@@ -196,7 +177,7 @@ def test_non_hermitian_hamiltonian_matches_ed(version):
     sc = _heisenberg(version)
     sc.set_hamiltonian(sc.hamiltonian + 0.3j*sc.Sz[0] + 0.2*sc.Sx[2])
     sc.cvm_weight_tol = 1e-7
-    es = np.linspace(0.2, 2.6, 4)
+    es = np.linspace(0.2, 2.6, 4)[[0, 2]]  # 0.2 and 1.8
     A = B = sc.Sz[1]
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")
@@ -272,7 +253,7 @@ def _variational(fc, A, B, omega, chi):
     return float(np.real(out[1][0])), out[2], msgs
 
 
-@pytest.mark.parametrize("version", BACKENDS)
+@pytest.mark.parametrize("version", [_backend("python")])
 def test_variational_truncation_loss_warns_naming_cvm_maxm(version):
     """8 sites, omega = 0.3: cvm_maxm=8 gives 0.22 of the ED weight and
     warns, cvm_maxm=16 gives it to 3e-4 and does not; the certificate is
@@ -300,7 +281,7 @@ def test_variational_truncation_loss_is_the_same_on_v3_and_python():
 
 @pytest.mark.skipif(not cppext.available(3),
                     reason="needs the compiled itensor_version=3 extension")
-@pytest.mark.parametrize("model", ["heisenberg", "fermions"])
+@pytest.mark.parametrize("model", ["fermions"])
 def test_variational_in_a_v3_sector_matches_restricted_ed(model):
     """cvm_solver="variational" with set_conserved_sector on v3 (QN
     tensors, b by the density-matrix apply at cutoff 1e-16) against ED
@@ -329,7 +310,7 @@ def test_variational_in_a_v3_sector_matches_restricted_ed(model):
             fc.set_hamiltonian(h)
             fc.set_conserved_sector(Nf=n//2)
             return fc, fc.N[2]
-    es = np.linspace(0.2, 3.0, 5)
+    es = np.linspace(0.2, 3.0, 5)[[1, 3]]  # 0.9 and 2.3
     ref_chain, B = make()
     _, ref = ref_chain.get_dynamical_correlator(mode="ED", submode="INV",
                                                 name=(B, B), es=es, delta=0.2)

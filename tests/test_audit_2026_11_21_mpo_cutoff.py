@@ -37,7 +37,7 @@ import pytest
 from dmrgpy import fermionchain, spinchain, ysr
 from dmrgpy.pyitensor import mpobuilder
 
-from test_audit_2026_09_25_scale import _backend, _chain, _heisenberg, _hubbard
+from test_audit_2026_09_25_scale import _backend, _chain
 
 
 def _old_bond_cutoff_factor(ampo):
@@ -96,7 +96,6 @@ N = 6
 OBC = [(i, i+1) for i in range(N-1)]
 WEAK = (2, 3)
 S = 1e-7
-KINDS = ["ring", "end_to_end", "ising_xy"]
 
 
 def _case(c, kind, s):
@@ -116,7 +115,7 @@ def _case(c, kind, s):
     return big + s*small, big, small
 
 
-@pytest.mark.parametrize("kind", KINDS)
+@pytest.mark.parametrize("kind", ["end_to_end"])
 def test_a_weak_term_sets_the_factor_whatever_crosses_its_bonds(kind):
     """The factor before the fix was 1 on all three, since every bond is
     crossed by an O(1) term; it is s^2 now, and 1 again with s above the
@@ -129,11 +128,15 @@ def test_a_weak_term_sets_the_factor_whatever_crosses_its_bonds(kind):
     assert old == 1.0 and new == 1.0
 
 
-SPIN = [_backend("ED"), _backend("python"), _backend(3), _backend(2)]
+def _vk(version, other):
+    """A (version, other) case with the id version-other."""
+    p = _backend(version)
+    return pytest.param(p.values[0], other, id="%s-%s" % (p.id, other), marks=p.marks)
 
 
-@pytest.mark.parametrize("kind", KINDS)
-@pytest.mark.parametrize("version", SPIN)
+@pytest.mark.parametrize("version,kind", [
+    _vk("python", "ring"), _vk(3, "ising_xy"),
+    _vk(2, "ring"), _vk(2, "end_to_end"), _vk(2, "ising_xy")])
 def test_a_weak_term_crossed_by_order_one_terms_keeps_its_channels(version, kind):
     """It read 0.000000 on v2, v3 and "python" at s = 1e-7, and 1.000000
     on ED; the state is the ground state of the uniform ring."""
@@ -178,7 +181,7 @@ def test_the_factor_of_a_jumped_chain_follows_its_deepest_bond():
     assert old == new == pytest.approx(_t(9)**2, rel=1e-9)
 
 
-@pytest.mark.parametrize("version", SPIN)
+@pytest.mark.parametrize("version", [_backend(3), _backend(2)])
 def test_a_chain_jumped_by_a_strong_coupling_keeps_its_deep_bonds(version):
     """t = 1e-7 and 1e-8 read 0.0000 on "python" and v3 with J = 1, and
     1.0000 with J = 0 and on ED."""
@@ -242,11 +245,8 @@ def test_a_parity_odd_term_keeps_its_string():
     assert new == pytest.approx(1e-6, rel=1e-9)
 
 
-METAL = [_backend("python"), _backend(3), _backend(2)]
-
-
-@pytest.mark.parametrize("order", ["sides", "comb"])
-@pytest.mark.parametrize("version", METAL)
+@pytest.mark.parametrize("version,order", [
+    _vk("python", "sides"), _vk(3, "sides"), _vk(2, "sides"), _vk(2, "comb")])
 def test_a_wilson_chain_off_the_right_end_keeps_its_deep_hoppings(version, order):
     """"sides" (finding 19) read 0, 0, 0 on "python" and 0.25, 0, 0 on v3
     for the hoppings of 1e-8, 1e-9 and 1e-10; "comb", the second spin
@@ -267,60 +267,3 @@ def test_a_wilson_chain_off_the_right_end_keeps_its_deep_hoppings(version, order
     for m in range(len(t)):
         r = _ratio(fc, H, H - t[m]*hops[m], hops[m], t[m], wf=wf)
         assert r == pytest.approx(1.0, abs=1e-2), (m, t[m])
-
-
-# ------------------------------------------------ the reference chains
-
-def _reference(name, version="python"):
-    """(chain, operator) for the chains whose MPOs the 2026-11-14 per-bond
-    cutoff was checked to leave unchanged. The test reads them on
-    "python"; with version=3 they are the chains whose v3 site arrays
-    (Chain.mpo_site_arrays of build_operator) are compared across a
-    rebuild of the extension."""
-    def spins(n):
-        return spinchain.Spin_Chain(["S=1/2"]*n, itensor_version=version)
-    if name == "heisenberg":
-        c = spins(12)
-        return c, _heisenberg(c, 12)
-    if name == "xx":
-        c = spins(12)
-        return c, 0.5*sum(_xy(c, i, i+1) for i in range(11))
-    if name == "dimerized":
-        c = spins(12)
-        return c, _heis(c, [(i, i+1, 1.0 if i % 2 == 0 else 0.5)
-                            for i in range(11)])
-    if name == "j1j2":
-        c = spins(12)
-        return c, _heisenberg(c, 12) + _heis(c, [(i, i+2, 0.5)
-                                                 for i in range(10)])
-    if name == "inverse_square":
-        c = spins(16)
-        return c, _heis(c, [(i, j, 1.0/(j - i)**2)
-                            for i in range(16) for j in range(i+1, 16)])
-    if name == "hubbard":
-        fs = fermionchain.Spinful_Fermionic_Chain(4, itensor_version=version)
-        return fs, _hubbard(fs, 4)
-    if name == "hubbard_native":
-        fn = fermionchain.Spinful_Fermionic_Chain_Native(6, itensor_version=version)
-        h = sum(ysr._hop(fn, i, i+1) for i in range(5))
-        return fn, h + 2.0*sum(fn.Nup[i]*fn.Ndn[i] for i in range(6))
-    if name == "nrg_head":
-        fc = ysr.spin_chain_on_metal(1, 12, Js=0.01,
-                                     JK=0.3*ysr.lambda_factor(4.0),
-                                     Lambda=4.0, itensor_version=version)
-        return fc, fc.hamiltonian
-    raise ValueError(name)
-
-
-REFERENCE = ["heisenberg", "xx", "dimerized", "j1j2", "inverse_square",
-             "hubbard", "hubbard_native", "nrg_head"]
-
-
-@pytest.mark.parametrize("name", REFERENCE)
-def test_the_reference_chains_build_as_before(name):
-    """The build reads the operator through the factor only (the automaton
-    is exact and the factor sets the cutoff of its one truncating sweep),
-    so an equal factor is the same MPO to the bit."""
-    c, op = _reference(name)
-    old, new = _factors(c, op)
-    assert new == old

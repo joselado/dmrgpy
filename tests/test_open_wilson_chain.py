@@ -22,9 +22,7 @@ SUBOHMIC = lambda e: e**S if e > 0.0 else 0.0
 PSEUDOGAP = lambda e: abs(e)**0.5*(1.0 if e > 0.0 else 0.5)
 
 
-@pytest.mark.parametrize("band,dos", [((0.0, 1.0), SUBOHMIC),
-                                      ((-1.0, 1.0), PSEUDOGAP),
-                                      ((-0.5, 1.0), None)])
+@pytest.mark.parametrize("band,dos", [((-1.0, 1.0), PSEUDOGAP)])
 def test_open_chain_is_exact(band, dos):
     # the chain with every fast bath and the last slow bath is an exact
     # rewriting of the star, at any frequency off the real axis
@@ -34,11 +32,6 @@ def test_open_chain_is_exact(band, dos):
     for om in (0.3+0.01j, 1e-3+1e-5j, -0.2+0.1j, 2e-4+1e-6j):
         ref = np.sum(w/(om - x))
         assert abs(owc.bath_green(om)/ref - 1.0) < 1e-11
-
-
-def test_star_keeps_the_static_correlator_of_the_continuum():
-    x, w = wc.bath_star(Lambda=2.0, band=(0.0, 1.0), dos=SUBOHMIC, nint=30)
-    assert np.sum(w/x) == pytest.approx((S+1.0)/S, rel=1e-12)
 
 
 @pytest.mark.parametrize("band,dos,exact", [((0.0, 1.0), SUBOHMIC, -(S+1)/S),
@@ -90,18 +83,6 @@ def test_bath_spectra_carry_the_couplings():
     z, r = owc.slow
     assert np.sum(r) == pytest.approx(1.0, abs=1e-14)
     assert np.all((z > 0.0) & (z <= 2.0**-6))
-
-
-def test_bad_arguments_raise():
-    with pytest.raises(ValueError):
-        wc.open_wilson_chain(5, band=(0.1, 1.0))
-    with pytest.raises(ValueError):
-        wc.open_wilson_chain(5, nint=6)
-    owc = wc.open_wilson_chain(5)
-    with pytest.raises(ValueError):
-        owc.renormalized(kind="C3")
-    with pytest.raises(ValueError):
-        owc.renormalized(n=6)
 
 
 def test_oscillator_dmrg_against_ed_and_exact():

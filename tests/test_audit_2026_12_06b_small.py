@@ -6,9 +6,7 @@ import warnings
 import numpy as np
 import pytest
 
-from dmrgpy import cppext, fermionchain, spinchain
-
-BACKENDS = ["python"] + ([3] if cppext.available(3) else [])
+from dmrgpy import fermionchain, spinchain
 
 
 def _ed_chain():
@@ -20,7 +18,7 @@ def _ed_chain():
     return sc
 
 
-@pytest.mark.parametrize("sector", [False, True])
+@pytest.mark.parametrize("sector", [True])
 def test_thermal_ed_sum_takes_n_above_the_space_as_the_whole_sum(sector):
     """n= of the finite-T ED sums is a cap on the states summed; above the
     space (or the sector) it is the whole sum, as before the ED readers
@@ -34,16 +32,7 @@ def test_thermal_ed_sum_takes_n_above_the_space_as_the_whole_sum(sector):
             full, abs=1e-12)
 
 
-def test_thermal_correlation_matrix_takes_n_above_the_space():
-    fc = fermionchain.Fermionic_Chain(5)
-    h = sum(fc.Cdag[i]*fc.C[i+1] for i in range(4))
-    fc.set_hamiltonian(h + h.get_dagger())
-    a = fc.get_correlation_matrix(T=0.5, mode="ED")
-    b = fc.get_correlation_matrix(T=0.5, mode="ED", n=1000)
-    assert np.max(np.abs(np.array(a) - np.array(b))) < 1e-12
-
-
-@pytest.mark.parametrize("iv", BACKENDS)
+@pytest.mark.parametrize("iv", ["python"])
 def test_a_zero_state_raises_in_the_sweep_readers(iv):
     """get_magnetization/get_correlator with an explicit zero state raise
     ValueError as vev() does; they returned NaN"""

@@ -1,9 +1,7 @@
 """Regressions of the 2026-10 hole hunt (docs/audit_2026_10_hole_hunt.md),
 cluster kondo: the potential term's es coverage warning on fermion chains
 (finding 2), the TASK warning for a state below the ground state (finding
-3, and a state below it that the impurity spin does not reach), order=3
-on a short chain and on v2 (finding 4), and nkry on the short-chain
-fallback (finding 6)."""
+3), order=3 on a short chain and on v2 (finding 4)."""
 import warnings
 import numpy as np
 import pytest
@@ -37,13 +35,13 @@ def heisenberg(n, itensor_version=3, b=0.):
     return sc
 
 
-def coverage_warnings(fc, top):
+def coverage_warnings(fc, top, delta=0.05):
     eV = np.linspace(-1.2, 1.2, 7)
     with warnings.catch_warnings(record=True) as w:
         warnings.simplefilter("always")
         potentialdc.third_order_potential_dIdV_dc(
                 fc, 1, eV, -0.05, 0.3, omega0=4., Gamma0=1e-2,
-                submode="KPM", delta=0.05, es=np.linspace(-0.3, top, 400))
+                submode="KPM", delta=delta, es=np.linspace(-0.3, top, 400))
     return [x for x in w if "es grid" in str(x.message)]
 
 
@@ -55,8 +53,14 @@ def test_sum_rule_on_a_hubbard_site_is_the_measured_spin_weight():
     assert exact < 0.75 - 1e-3 # charge fluctuations, not S(S+1)
 
 
-def test_narrow_es_warns_on_a_hubbard_chain_and_a_wide_one_does_not():
+@pytest.mark.parametrize("size", ["small", "full"])
+def test_narrow_es_warns_on_a_hubbard_chain_and_a_wide_one_does_not(size):
+    # "small" is the narrow call alone at a coarser broadening; "full", the
+    # narrow and the wide call at delta=0.05, runs in the full suite
     fc = hubbard()
+    if size == "small":
+        assert len(coverage_warnings(fc, 0.8, delta=0.2)) == 1
+        return
     assert len(coverage_warnings(fc, 0.8)) == 1 # spectrum reaches 6.8
     assert not coverage_warnings(fc, 12.)
 
@@ -70,15 +74,6 @@ def test_task_warns_when_handed_a_state_above_the_ground_state():
         sc.get_kondo_spectrum(np.linspace(-0.3, 0.3, 5), T=0., mode="DMRG",
                               Jrho_s=-0.05, omega0=4., Gamma0=1e-2, kB=1.)
     assert any("not the ground state" in str(x.message) for x in w)
-
-
-def test_task_on_the_ground_state_does_not_warn():
-    sc = heisenberg(5, itensor_version="python", b=0.1)
-    with warnings.catch_warnings(record=True) as w:
-        warnings.simplefilter("always")
-        sc.get_kondo_spectrum(np.linspace(-0.3, 0.3, 5), T=0., mode="DMRG",
-                              Jrho_s=-0.05, omega0=4., Gamma0=1e-2, kB=1.)
-    assert not any("not the ground state" in str(x.message) for x in w)
 
 
 def _task_warnings(monkeypatch, coupled):
@@ -99,15 +94,6 @@ def _task_warnings(monkeypatch, coupled):
         warnings.simplefilter("always")
         TaskKondoSpectrum(sc, 0, nkry=5)
     return [str(x.message) for x in w]
-
-
-def test_task_state_below_e0_that_the_spin_does_not_reach_is_named_so(
-        monkeypatch):
-    # a promoted sector state: rounding seeds a lower charge sector, which
-    # carries no matrix element to the ground state (Ne=21 next to Ne=20)
-    msgs = _task_warnings(monkeypatch, coupled=False)
-    assert any("do not enter the spectrum" in m for m in msgs)
-    assert not any("not the ground state" in m for m in msgs)
 
 
 def test_task_state_below_e0_reached_through_an_excitation_still_warns(
@@ -137,11 +123,3 @@ def test_order3_with_a_correlator_submode_on_v2_raises():
     with pytest.raises(NotImplementedError):
         sc.get_kondo_spectrum(np.linspace(-1., 1., 5), T=0., mode="DMRG",
                               order=3, delta=0.05, es=np.linspace(-1, 3, 50))
-
-
-@pytest.mark.parametrize("nkry", [-5, "x", 2.5])
-def test_nkry_is_checked_on_a_chain_too_short_for_the_session(nkry):
-    sc = heisenberg(2)
-    with pytest.raises(ValueError):
-        sc.get_kondo_spectrum(np.linspace(-1., 1., 5), T=0., mode="DMRG",
-                              nkry=nkry)

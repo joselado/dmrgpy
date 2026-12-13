@@ -118,16 +118,33 @@ standard way most tests cross-check ED against DMRG on the C++ backends (a
 `versions=` kwarg lets a test opt a specific `itensor_version` out; it
 covers `(2, 3)` only, and the pure-Python backend is tested by the dozens
 of files that parametrize their own `itensor_version` instead).
-`tests/reference_data.py` holds shared golden values pinned to a specific
-historical commit (its own module docstring explains how to regenerate
-them); several test files inline their own golden values as local
-constants instead, which is equally fine for values used in one place. When
-a test's assertion is against exact DMRG/ED agreement (not a golden
-regression value), prefer `pytest.approx(..., abs=1e-6)`-style tolerances
+A test compares against a reference computed in the test (ED, a second
+backend, a dense matrix, free fermions, an exact limit) rather than a
+golden value; `tests/reference_data.py` went on 2026-12-13 for this
+reason. When a test's assertion is against exact DMRG/ED agreement, prefer `pytest.approx(..., abs=1e-6)`-style tolerances
 over exact equality, since DMRG is iterative. The audits' regressions live
 in `tests/test_audit_<date>_<cluster>.py`, one file per fix cluster; each
 `**Status**` line in the matching `docs/audit_*.md` record names the test
-that pins it.
+that pins it (a test removed on 2026-12-13 comes back with `git show`, see
+`docs/test_suite_reduction.md`).
+
+**Two suites: the default and the full** (the author's picks of
+2026-12-13, record in `docs/test_suite_reduction.md`). `pytest tests` is
+the default suite, 2662 tests and about 25 minutes on one core without
+`julia_live`; `DMRGPY_FULL_SUITE=1 pytest tests` is the full suite, 3316
+tests, the sweep before a release. The difference is
+`tests/full_suite.txt`, read by `tests/conftest.py`: the v2 and
+`julia_live` cases beyond one per capability row, the heavy v3 and
+`"python"` tests whose property a smaller default test already checks,
+and the full size of each test that runs shrunk by default. A node id
+named on the command line always runs. **The rule for every new test**,
+pyqula's rule, locked here on 2026-12-13: a new test checks physics only
+(agreement with ED or a second backend, an exact limit, a sum rule, a
+symmetry, a paper; for a refusal, one case per mechanism, and never
+error wording, aliases or return shapes), the default suite stays under
+30 minutes on one core, and a new test may replace an old one that it
+covers. A heavy check gets a small default case and its full size goes
+into `tests/full_suite.txt`.
 
 **`itensor_version="julia_live"` tests only need to run when a change
 touches Julia code** (`mpsjulialive/`, any `*.jl` file, or a shared entry
@@ -151,8 +168,9 @@ that does touch Julia code, or before a release.
 
 **Subagents do not run the full suite; only the main session does** (the
 author's rule of 2026-12-02: "sub-agents do not run full tests. The full
-test can only be run in the main session"). The full suite is about 2.7
-hours on one core, and an agent is one Python process. An agent runs its
+test can only be run in the main session"). The default suite is about
+25 minutes on one core and the full suite about 80 minutes (both
+without `julia_live`), and an agent is one Python process. An agent runs its
 new tests and the tests of the files it touched, and reports; every
 agent brief says so, and no brief asks for a run over the whole suite,
 also not as a measurement. The main session runs the full suite when
@@ -736,8 +754,9 @@ groups when an item does not fit them.
   that range is a bug to fix, checked by a size benchmark on Triton
   before a release; beyond it a documented limit.
 - **Push gate: subset, then full.** Push after the tests of the touched
-  files pass; the full suite without `julia_live` runs right after, and a
-  failure is fixed first thing. `julia_live` runs when Julia code
+  files pass; the default suite without `julia_live` runs right after, and
+  a failure is fixed first thing; `DMRGPY_FULL_SUITE=1` runs before a
+  release. `julia_live` runs when Julia code
   changed. A push still needs the author's go.
 - **A change of a public result goes in at once**, with an entry in
   `docs/numerical_changes.md`; no deprecation period and no keyword to

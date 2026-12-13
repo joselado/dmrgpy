@@ -16,7 +16,7 @@ import warnings
 import numpy as np
 import pytest
 
-from dmrgpy import cppext, nrgclustermps, nrgmps, nrgspectral
+from dmrgpy import cppext, nrgclustermps, nrgmps
 from test_impurity_cluster_nrg import CLUSTERS
 from test_nrgclustermps import TD, hcluster, wilson
 
@@ -103,32 +103,6 @@ def test_the_scan_rechecks_an_order_its_gains_hide(monkeypatch):
                                         maxdim=x["maxm"])]
 
 
-def test_a_gap_above_every_gain_is_not_solved_again(monkeypatch):
-    """When the two lowest sectors at maxm are further apart than any
-    sector gained from its scan, the scan has checked their order and
-    nothing is solved again: the six solves of starts=2, recheck empty,
-    and the gap that was read recorded. The head is then one solve at
-    maxm, so the one warning is that its spread is unknown, naming
-    starts."""
-    script = {16: {32: [-1.862], 256: [-1.863]},
-              17: {32: [-1.870], 256: [-1.871]},
-              18: {32: [-1.850], 256: [-1.851]}}
-    fc, calls = scripted(monkeypatch, script)
-    with warnings.catch_warnings(record=True) as wl:
-        warnings.simplefilter("always")
-        c, e0, en = nrgclustermps.charge_scan(fc, ne=3)
-    (msg,) = [str(w.message) for w in wl
-              if str(w.message).startswith("charge_scan")]
-    assert "Nf = 17 rests on a single solve at maxm = 256" in msg
-    assert "starts=3 gives two solves" in msg
-    assert c.head_scan["spread"] == {(16, 0): None, (17, 1): None,
-                                     (18, 0): None}
-    assert c.head_sector == dict(Nf=17, Sz=1) and e0 == -1.871
-    assert len(calls) == 6 and c.head_scan["recheck"] == []
-    assert c.head_scan["gap"] == pytest.approx(8e-3)
-    assert max(c.head_scan["gains"].values()) == pytest.approx(1e-3)
-
-
 # ---------------------------------------------------------------------------
 # The heads
 # ---------------------------------------------------------------------------
@@ -153,21 +127,7 @@ def head(version, nh=6, maxm=32):
     return _HEADS[key]
 
 
-@pytest.mark.parametrize("version", VERSIONS)
-def test_a_sector_solve_keeps_its_sweep_record(version):
-    """sector_state reads the sweep record of the session before the
-    promotion, one dict per sweep, and its last energy is the energy of
-    the solve to 1e-5 (they differ by 6.5e-7 on "python" here at maxm
-    32)."""
-    c, e0 = head(version)
-    rec = c.head_sweeps
-    assert isinstance(rec, list) and len(rec) >= 1
-    assert set(rec[-1]) >= {"energy", "truncerr", "maxdim"}
-    assert rec[-1]["energy"] == pytest.approx(e0, abs=1e-5)
-    assert all(r["maxdim"] <= 32 for r in rec)
-
-
-@pytest.mark.parametrize("version", VERSIONS)
+@pytest.mark.parametrize("version", ["python"])
 def test_the_symmetric_block_hamiltonian_of_a_union(version):
     """handover_shell builds the block Hamiltonian of a union with
     symmetric=True, the blocks j >= i only: the same matrix as all n^2
@@ -198,27 +158,6 @@ def test_the_symmetric_block_hamiltonian_of_a_union(version):
                   ) < 1e-9*np.max(np.abs(full))
 
 
-@pytest.mark.parametrize("version", VERSIONS)
-def test_handover_shell_asks_the_union_for_the_symmetric_h(version,
-                                                           monkeypatch):
-    """handover_shell itself asks the union basis for the block
-    Hamiltonian with symmetric=True, its first block matrix, and for every
-    other operator (f and the tips, which are not symmetric) without it."""
-    c, _ = head(version)
-    real, asked = nrgclustermps._union_basis, []
-
-    def spy(*a, **kw):
-        bm, labels, n = real(*a, **kw)
-
-        def bm2(op, symmetric=False):
-            asked.append(symmetric)
-            return bm(op, symmetric)
-        return bm2, labels, n
-    monkeypatch.setattr(nrgclustermps, "_union_basis", spy)
-    nrgclustermps.handover_shell(c, 1, {"o0": 0}, basis="enriched")
-    assert asked[0] is True and not any(asked[1:]) and len(asked) == 4
-
-
 # ---------------------------------------------------------------------------
 # The Krylov stop of TASK
 # ---------------------------------------------------------------------------
@@ -229,7 +168,7 @@ def join_of(c, k0=1, window=2.0):
     return dict(w_join=abs(hops[k0]), window=window, join="fade")
 
 
-@pytest.mark.parametrize("version", VERSIONS)
+@pytest.mark.parametrize("version", ["python"])
 def test_the_task_stop_ends_before_the_cap(version):
     """With the stop at TASK_TOL, TASK on the head ends before nkry = 90
     in both spins, and the curve it feeds (the share of the fade above
@@ -261,7 +200,7 @@ def test_the_task_stop_ends_before_the_cap(version):
     assert dist < tol
 
 
-@pytest.mark.parametrize("version", VERSIONS)
+@pytest.mark.parametrize("version", ["python"])
 def test_a_small_cap_warns_naming_nkry(version):
     """nkry = 3 is below what the stop needs: the result is returned,
     one RuntimeWarning names nkry and the change found, and the
@@ -285,29 +224,7 @@ def test_a_small_cap_warns_naming_nkry(version):
                 and "nkry" in str(w.message)]
 
 
-@pytest.mark.parametrize("version", VERSIONS)
-def test_a_tolerance_out_of_reach_warns_at_the_cap(version):
-    """A tolerance that cannot be met (task_tol = 1e-30) with nkry = 20:
-    the stop is asked inside block_krylov after 5, 10 and 15 blocks and
-    never ends the run, the poles of 20 blocks are measured once more,
-    the curve holds the stop back, and the call warns naming nkry."""
-    c, _ = head(version)
-    c.__dict__.pop("_tip_task_cache", None)
-    with warnings.catch_warnings(record=True) as wl:
-        warnings.simplefilter("always")
-        r, info = nrgclustermps.head_tail_poles(
-            c, 1, {"o0": 0}, keep=None, Lambda=2.0, nkry=20, task_tol=1e-30,
-            info=True, check_basis=False)
-    kr = info["task_krylov"]["o0_up"]
-    assert kr["blocks"] == [20, 20] and kr["stopped"] == [False, False]
-    assert kr["checks"] == [4, 4] and kr["held"] == ["change", "change"]
-    assert kr["converged"] is False and info["converged"] is False
-    msgs = [str(w.message) for w in wl if "Krylov space of TASK" in
-            str(w.message)]
-    assert len(msgs) == 1 and "raise nkry (nkry=20)" in msgs[0]
-
-
-@pytest.mark.parametrize("version", VERSIONS)
+@pytest.mark.parametrize("version", ["python"])
 def test_the_task_cache_keys_on_the_stop(version, monkeypatch):
     """The TASK result kept on the head is read again only with the same
     tolerance, cap and join: another tolerance or cap runs TASK again."""
@@ -331,41 +248,3 @@ def test_the_task_cache_keys_on_the_stop(version, monkeypatch):
                                  **dict(jw, join="cut"))
     nrgclustermps.tip_task_poles(c, 0, nkry=40, tol=1e-2, T=1e-3, **jw)
     assert len(calls) == 10
-
-
-def test_cluster_poles_times_the_charge_scan():
-    """cost["scan"] of the info of cluster_poles is the wall time of the
-    charge scan, and total includes it; head_tail_poles alone has None
-    there (test_a_small_cap_warns_naming_nkry). The result carries the
-    record of the scan without its chains, with the sweep record of every
-    solve."""
-    from test_nrgclustermps_api import GAMMA, KW, MODEL, TIPS, V, Z
-    np.random.seed(0)
-    with warnings.catch_warnings():
-        warnings.simplefilter("ignore")
-        r, info = nrgclustermps.cluster_poles(
-            hcluster(MODEL), V, GAMMA, TIPS, z=Z, itensor_version="python",
-            info=True, check_basis=False, **KW)
-    cost = info["cost"]
-    assert cost["scan"] > 0.0 and cost["total"] >= cost["scan"]
-    assert set(info) >= {"task_krylov"}
-    scan = r.head_scan
-    assert "source" not in scan and "solved" not in scan
-    for runs in scan["solves"].values():
-        for x in runs:
-            assert x["sweeps"] and "truncerr" in x["sweeps"][-1]
-
-
-def test_block_krylov_refuses_a_zero_every():
-    """block_krylov with a stop and every = 0 raises ValueError before any
-    work, instead of a ZeroDivisionError inside its loop."""
-    from dmrgpy.pyitensor import task
-    c, _ = head("python")
-    op = c.Cdagup[c.orbital_pos[0]]
-    Ms, Ws, Wo = nrgmps._session_arrays(c, [op])
-    ts = task.TangentSpace(Ms, Ws)
-    starts = [ts.project_operator(task.compress_mpo(Wo[0]))]
-    for every in (0, -5, True):
-        with pytest.raises(ValueError, match="every must be a positive"):
-            task.block_krylov(ts, starts, 10, stop=lambda *a: False,
-                              every=every)

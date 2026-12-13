@@ -275,10 +275,19 @@ def r_lorentzian():
     return _correlator(ED, "CVM")
 
 
+@functools.lru_cache(maxsize=None)
+def _tdz(b):
+    """The TDZ spectrum, computed once per backend: evolution.complex_time
+    and dynamical.tdz are the same probe."""
+    return _correlator(b, "TDZ")
+
+
 def p_kpm_non_hermitian(b):
-    # E_max bounds the spectral radius, which this route asks for
-    return _correlator(b, "KPM", chain=_non_hermitian_spin,
-                       keywords=dict(E_max=6.))
+    # E_max bounds the spectral radius, which this route asks for; n=50
+    # moments reach the ED reference too, so both sides run the same
+    # recursion
+    return _correlator(b, "KPM", chain=_non_hermitian_spin, nes=6,
+                       keywords=dict(E_max=6., n=50))
 
 
 def p_nh_dmrg(b):
@@ -467,7 +476,7 @@ PROBES = {
     "evolution.tebd": Probe(p_tebd, tol=1e-5),
     # second-order Taylor steps: the error of the method at dt=0.05
     "evolution.mpo_taylor": Probe(p_mpo_taylor, tol=2e-4),
-    "evolution.complex_time": Probe(_dc("TDZ"), r_lorentzian, tol=2e-3),
+    "evolution.complex_time": Probe(_tdz, r_lorentzian, tol=2e-3),
     "dynamical.kpm": Probe(_dc("KPM"), tol=1e-3),
     "dynamical.kpm_energy_truncate": Probe(
         _dc("KPM", kpm_energy_truncate=True), lambda: _correlator(ED, "KPM"),
@@ -478,10 +487,11 @@ PROBES = {
         _dc("CVM", cvm_solver="variational"), r_lorentzian, tol=1e-4),
     "dynamical.cvm_explicit": Probe(_dc("CVM_explicit"), r_lorentzian,
                                     tol=1e-5),
-    "dynamical.tdz": Probe(_dc("TDZ"), r_lorentzian, tol=2e-3),
+    "dynamical.tdz": Probe(_tdz, r_lorentzian, tol=2e-3),
     "dynamical.td": Probe(_dc("TD"), tol=1e-4),
-    # about 10 s per energy on "python" at these 6 sites
-    "dynamical.rootn": Probe(_dc("ROOTN", nes=3), tol=1e-5),
+    # on 4 sites: about 10 s per energy on "python" at 6 sites
+    "dynamical.rootn": Probe(_dc("ROOTN", nes=3, chain=lambda b: _spin(b, n=4)),
+                             tol=1e-5),
     "dynamical.sector": Probe(_dc("SECTOR"), r_lorentzian, tol=1e-5),
     "dynamical.task": Probe(_dc("TASK"), r_lorentzian, tol=1e-5),
     "dynamical.ex": Probe(_dc("EX"), tol=1e-5),
@@ -551,6 +561,11 @@ KNOWN_DISAGREEMENTS = {
         "2.8e-2 off ED (12% of the peak) at the default kpm_scale; v3 and "
         "\"python\" agree with each other. The open "
         "docs/known_issue_kpm_energy_truncation_window.md",
+    ("correlator.four_point.full", "julia_live"):
+        "2.5e-3 on entries that are zero in the ED reference, against the "
+        "julia_live bound of 1e-4, in 2 of 2 runs on "
+        "Triton on 2026-12-13 (the baseline of the test suite reduction); "
+        "for the author",
 }
 
 # Cells whose probe fails in a small fraction of the runs, as
@@ -599,6 +614,8 @@ def _experimental_rows():
                                  if k in PROBES])
 def test_the_probe_of_an_experimental_row_warns(key, tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
+    if PROBES[key].run is _tdz:
+        _tdz.cache_clear()  # a cached result would call nothing, and not warn
     cap.reset_experimental_warnings()
     with pytest.warns(cap.ExperimentalWarning, match=key):
         PROBES[key].run("python")

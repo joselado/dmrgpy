@@ -3,8 +3,7 @@ two-site tensor by the thin SVD with no attempt at svd()'s Gram route
 (dmrg._DMRG_SPLIT_GRAM), which on most bulk bonds was thrown away for the
 exact SVD anyway. These tests hold the split against svd() with its Gram
 route: the same kept dimension, discarded weight and truncated tensor, both
-sides orthonormal, a real split that stays real; and check that a sweep
-never calls the Gram route while every other caller still does."""
+sides orthonormal, and a real split that stays real."""
 
 import numpy as np
 import pytest
@@ -41,9 +40,8 @@ def _dense(T, inds):
     return np.asarray(T.transpose_to(list(inds)))
 
 
-@pytest.mark.parametrize("real", [False, True])
-@pytest.mark.parametrize("direction", ["right", "left"])
-@pytest.mark.parametrize("cutoff,maxdim", [(1e-3, 12), (1e-12, None)])
+@pytest.mark.parametrize("cutoff,maxdim,direction,real",
+                         [(1e-3, 12, "right", True), (1e-12, None, "left", False)])
 def test_split_agrees_with_the_gram_route(real, direction, cutoff, maxdim):
     with bk.real_arithmetic(real):
         psi, i, theta = _state(real, 3)
@@ -73,39 +71,3 @@ def test_split_agrees_with_the_gram_route(real, direction, cutoff, maxdim):
     assert np.max(np.abs(m.conj().T @ m - np.eye(keep))) < 1e-12
     want = np.float64 if real else np.complex128
     assert A.array.dtype == want and B.array.dtype == want
-
-
-def test_a_sweep_never_tries_the_gram_route(monkeypatch):
-    """Inside the local splits of a ground-state solve the Gram route is
-    never entered; the same solve still uses it elsewhere (svd() of the
-    random start and of the canonical forms), so the spy does count."""
-    inside = [False]
-    in_split, outside = [], []
-    gram = svdmod._gram_spectrum
-    update = dm._apply_local_update
-
-    def spy_gram(*args):
-        (in_split if inside[0] else outside).append(1)
-        return gram(*args)
-
-    def spy_update(*args, **kwargs):
-        inside[0] = True
-        try:
-            return update(*args, **kwargs)
-        finally:
-            inside[0] = False
-
-    monkeypatch.setattr(svdmod, "_gram_spectrum", spy_gram)
-    monkeypatch.setattr(dm, "_apply_local_update", spy_update)
-    n = 12
-    sc = spinchain.Spin_Chain(["1/2"] * n, itensor_version="python")
-    sc.set_hamiltonian(sum(sc.SS(k, k + 1) for k in range(n - 1)))
-    sc.maxm, sc.nsweeps = 32, 3
-    np.random.seed(1)
-    sc.gs_energy(mode="DMRG")
-    assert not in_split
-    psi, i, theta = _state(False, 4)
-    left_link = _link_at(psi, i, i - 1)
-    s_i = next(ind for ind in psi.A(i).inds if ind.hastags("Site"))
-    svdmod.svd(theta, [left_link, s_i])
-    assert outside

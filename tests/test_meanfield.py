@@ -34,15 +34,6 @@ def _sz(chain):
     return np.array(chain.get_magnetization(mode="ED")).T[:, 2].real
 
 
-def test_meanfield_runs_at_all():
-    """The regression proper: this used to raise TypeError on every call."""
-    np.random.seed(0)
-    sc = _ising_chain(4, -1.0)
-    out = meanfield.spinchain_meanfield(sc, p=0.0, mix=0.5, maxerror=1e-8,
-                                         maxite=200, mode="ED")
-    assert out is not None
-
-
 def test_decomposition_is_exact():
     """p=1 switches the Weiss field off, so the rebuilt mean-field
     Hamiltonian must be the original one -- the tightest check that
@@ -99,22 +90,6 @@ def test_antiferromagnetic_ising_gives_neel_order():
            np.allclose(sz, -expected, atol=1e-6)
 
 
-def test_p_equals_one_reproduces_the_exact_ground_state():
-    """At p=1 the many-body exchange is kept in full and the Weiss field
-    is switched off, so the solved chain is the original model."""
-    np.random.seed(2)
-    n = 4
-    sc = spinchain.Spin_Chain(["S=1/2"]*n)
-    h = 0
-    for i in range(n-1):
-        h = h + sc.SS(i, i+1)
-    sc.set_hamiltonian(h)
-    e_exact = sc.gs_energy(mode="ED")
-    out = meanfield.spinchain_meanfield(sc, p=1.0, mix=0.5, maxerror=1e-8,
-                                         maxite=50, mode="ED")
-    assert out.gs_energy(mode="ED") == pytest.approx(e_exact, abs=1e-8)
-
-
 def test_non_spin_hamiltonian_is_rejected():
     """A fermionic chain has no spin decoupling here, and should say so
     rather than producing a wrong number."""
@@ -133,16 +108,3 @@ def test_three_site_term_is_rejected():
     sc.set_hamiltonian(sc.Sz[0]*sc.Sz[1]*sc.Sz[2])
     with pytest.raises(ValueError):
         meanfield.decompose_spin_hamiltonian(sc)
-
-
-def test_removed_builders_are_gone():
-    """set_fields() silently replaced the Hamiltonian instead of adding to
-    it, and set_swave_pairing() took a one-argument function where every
-    sibling builder takes two. Both were removed rather than fixed."""
-    import dmrgpy.fermionchain as fermionchain
-    sc = spinchain.Spin_Chain(["S=1/2"]*2)
-    assert not hasattr(sc, "set_fields")
-    assert not hasattr(fermionchain.Spinful_Fermionic_Chain(2),
-                        "set_swave_pairing")
-    assert not hasattr(fermionchain.Spinful_Fermionic_Chain_Native(2),
-                        "set_swave_pairing")

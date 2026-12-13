@@ -96,7 +96,7 @@ def test_variance_with_a_hamiltonian_set_as_an_mpo(monkeypatch):
 
 
 @pytest.mark.filterwarnings("ignore")
-@pytest.mark.parametrize("version", [_backend("python"), _backend(3)])
+@pytest.mark.parametrize("version", [_backend(3)])
 def test_variance_in_a_conserved_sector(version, monkeypatch):
     sc, h = _chain(version)
     sc.set_conserved_sector(Sz=0)

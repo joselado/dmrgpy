@@ -25,7 +25,7 @@ import numpy as np
 import pytest
 
 from dmrgpy import nrgclustermps, nrgmps, nrgspectral
-from test_nrgclustermps_task_stop import VERSIONS, head, join_of
+from test_nrgclustermps_task_stop import VERSIONS, head
 
 pytestmark = pytest.mark.filterwarnings(
     "ignore::dmrgpy.capabilities.ExperimentalWarning")
@@ -106,9 +106,14 @@ def recorded(f):
                  if str(w.message).startswith("head_tail_poles:")]
 
 
-@pytest.mark.parametrize("version", VERSIONS)
-@pytest.mark.parametrize("T,info,nkry", [(0.0, False, 30), (0.0, True, 30),
-                                         (2e-4, True, 30), (0.0, True, 3)])
+# T > 0 on "python" in the default suite, T = 0 on v3 in the full suite
+FINISH_CASES = [pytest.param("python", 2e-4, True, 30,
+                             id="0.0002-True-30-python")]
+if 3 in VERSIONS:
+    FINISH_CASES.append(pytest.param(3, 0.0, True, 30, id="0.0-True-30-3"))
+
+
+@pytest.mark.parametrize("version,T,info,nkry", FINISH_CASES)
 def test_the_finish_is_the_inline_route_to_the_bit(version, T, info, nkry,
                                                    same_tails, monkeypatch):
     """On NumPy, finish_task of head_tail_poles(task="defer") returns the
@@ -143,7 +148,7 @@ def test_the_finish_is_the_inline_route_to_the_bit(version, T, info, nkry,
 
 
 @pytest.mark.filterwarnings("ignore::RuntimeWarning")
-@pytest.mark.parametrize("version", VERSIONS)
+@pytest.mark.parametrize("version", ["python"])
 def test_the_pending_object_pickles_and_holds_host_data(version):
     """The PendingTask goes through pickle.dumps and loads, holds host
     NumPy arrays and plain values only, keeps the state and H once per
@@ -189,14 +194,8 @@ def _change_head(which, energy=0.0, maxm=0):
 
 
 @pytest.mark.parametrize("change", [
-    lambda p: p.phase.update(nkry=40), lambda p: p.phase.update(join="cut"),
-    lambda p: p.phase.update(task_tol=1e-2),
-    lambda p: p.phase.update(w_join=1.0), lambda p: p.phase.update(window=3.0),
-    lambda p: p.phase.update(T=1e-3), _change_head("head", maxm=1),
-    _change_head("head", energy=1e-3), _change_head("half", energy=1e-3),
-    _change_head("half", maxm=1)],
-    ids=["nkry", "join", "task_tol", "w_join", "window", "T", "maxm",
-         "energy", "half_energy", "half_maxm"])
+    lambda p: p.phase.update(nkry=40), _change_head("head", energy=1e-3)],
+    ids=["nkry", "energy"])
 def test_a_key_that_does_not_match_is_refused(change):
     """The saved TASK inputs carry the key of the TASK cache, and the
     finish refuses inputs saved for another cap, tolerance, join, window
@@ -234,7 +233,7 @@ def test_swapped_heads_a_version_or_constants_are_refused(monkeypatch):
         nrgclustermps.finish_task(pending_with_half())
 
 
-@pytest.mark.parametrize("version", VERSIONS)
+@pytest.mark.parametrize("version", ["python"])
 def test_tip_task_poles_is_the_average_of_two_task_poles(version):
     """A pin outside the code the two routes share: tip_task_poles with no
     stop is the average of nrgmps.task_poles of a^dag_{u up} and of
@@ -268,66 +267,6 @@ def test_tip_task_poles_is_the_average_of_two_task_poles(version):
         np.max(np.abs(c.wilson_chain[1])))
 
 
-@pytest.mark.parametrize("version", VERSIONS)
-def test_a_stopped_run_is_the_stop_driven_directly(version):
-    """The Krylov certificate of tip_task_poles with the stop is that of a
-    _TaskStop driven through nrgmps.task_poles(stop=) by hand, spin by
-    spin, with hmax read off the chain here: the blocks, whether it
-    stopped, the number of checks (the poles returned measured once more
-    when the run did not end on a check), and the largest change and
-    residual ratio over the spins."""
-    c, _ = head(version)
-    fresh(c)
-    u, tol = 0, nrgclustermps.TASK_TOL
-    s = c.orbital_pos[u]
-    jw = join_of(c)
-    kr = nrgclustermps.tip_task_poles(c, u, nkry=90, tol=tol, **jw)["krylov"]
-    hmax = float(np.max(np.abs(c.wilson_chain[1])))
-    # on this head the grid of the stop reaches past the band edge from
-    # the poles alone, so hmax is pinned where TASK reads it
-    assert nrgclustermps._head_task_inputs(c, [u])["hmax"] == hmax
-    changes, ratios = [], []
-    for i, op in enumerate((c.Cdagup[s], c.Cdagdn[s])):
-        st = nrgclustermps._TaskStop(hmax, tol, T=0.0,
-                                     b=nrgclustermps.CHECK_B, **jw)
-        p = nrgmps.task_poles(c, [op], nkry=90, stop=st,
-                              every=nrgclustermps.TASK_EVERY,
-                              compress_h=True)
-        if st.checks[-1]["blocks"] != p["blocks"]:
-            st(p)
-        assert kr["blocks"][i] == p["blocks"] < 90
-        assert kr["stopped"][i] is p["stopped"] is True
-        assert kr["checks"][i] == len(st.checks)
-        changes.append(st.checks[-1]["change"])
-        ratios.append(st.checks[-1]["residual"])
-    assert kr["change"] == max(changes) and kr["residual"] == max(ratios)
-
-
-def test_a_failed_half_head_gives_the_inline_warning(same_tails,
-                                                     monkeypatch):
-    """When the head at maxm//2 fails in the first stage, the finish gives
-    the warning and the failed certificate of the inline route: the same
-    message, basis_change inf for every tip, converged False."""
-    c, _ = head("python")
-
-    def fail(s):
-        raise RuntimeError("graded_basis: a block charge off an integer")
-    monkeypatch.setattr(nrgclustermps, "_half_state", fail)
-    fresh(c)
-    (r, info), w_inline = recorded(lambda: nrgclustermps.head_tail_poles(
-        c, 1, TIPS, info=True, **KW))
-    pending, w1 = recorded(lambda: nrgclustermps.head_tail_poles(
-        c, 1, TIPS, info=True, task="defer", **KW))
-    assert pending.inputs["half"] is None
-    (r2, info2), w2 = recorded(lambda: nrgclustermps.finish_task(pending))
-    assert w_inline == w1 + w2
-    assert any("basis_change could not be computed" in m
-               and "RuntimeError: graded_basis" in m for m in w2)
-    assert info2["basis_change"]["max"] == np.inf
-    assert info2["converged"] is False
-    assert differences((r, info), (r2, info2)) == []
-
-
 def test_cluster_poles_deferred_is_cluster_poles():
     """cluster_poles(task="defer") then finish_task is cluster_poles, to
     the bit, with info=True: the head is solved twice from one seed on
@@ -358,51 +297,6 @@ def test_cluster_poles_deferred_is_cluster_poles():
     assert info2["cost"]["scan"] > 0.0 and info2["cost"]["task"] > 0.0
 
 
-@pytest.mark.skipif(3 not in VERSIONS, reason="v3 is not compiled")
-def test_cluster_poles_deferred_on_v3_with_every_certificate():
-    """cluster_poles(task="defer", info=True) on v3 with basis_change on
-    (the head solved again at maxm//2 and its TASK deferred too), finished
-    by finish_task: every certificate is there and finite, the TASK runs
-    of both heads count in cost["task"], and the result carries the fields
-    of cluster_poles."""
-    from test_nrgclustermps import hcluster
-    from test_nrgclustermps_api import GAMMA, KW as API, MODEL, TIPS as T1, \
-        V, Z
-    kw = dict(API, z=Z, itensor_version=3, info=True, nkry=20, maxm=32,
-              keep=200)
-    np.random.seed(0)
-    with warnings.catch_warnings():
-        warnings.simplefilter("ignore")
-        pending = nrgclustermps.cluster_poles(hcluster(MODEL), V, GAMMA, T1,
-                                              task="defer", **kw)
-        assert pending.inputs["half"] is not None
-        r, info = nrgclustermps.finish_task(pickle.loads(pickle.dumps(
-            pending)))
-    for name in ("basis_change", "handover_change"):
-        assert np.isfinite(info[name]["max"])
-    assert set(info["task_krylov"]) == {"o0_up"}
-    assert info["task_missing"]["o0_up"] < nrgclustermps.TASK_MISSING_TOL
-    assert isinstance(info["converged"], bool)
-    assert info["cost"]["task"] > 0.0 and info["cost"]["scan"] > 0.0
-    assert r.Gamma == GAMMA and r.nh == API["nh"] and "lowest" in r.head_scan
-    print(info["basis_change"], info["handover_change"], info["converged"])
-
-
-def test_what_cannot_be_deferred_is_refused():
-    """cluster_didv cannot hand its twists to a later stage, so it refuses
-    task="defer" before any solve, and a task that is neither True, False
-    nor "defer" is refused rather than read as true."""
-    from test_nrgclustermps import hcluster
-    from test_nrgclustermps_api import GAMMA, MODEL, TIPS as T1, V
-    with pytest.raises(ValueError, match="finish_task"):
-        nrgclustermps.cluster_didv(np.linspace(-0.1, 0.1, 5), hcluster(MODEL),
-                                   V, GAMMA, T1, 0.0, task="defer",
-                                   itensor_version="python")
-    c, _ = head("python")
-    with pytest.raises(ValueError, match="task must be"):
-        nrgclustermps.head_tail_poles(c, 1, {"o0": 0}, task="later", **KW)
-
-
 # ---------------------------------------------------------------------------
 # The finish on JAX
 # ---------------------------------------------------------------------------
@@ -422,7 +316,7 @@ def jax_backend():
     backend.set_backend("numpy")
 
 
-@pytest.mark.parametrize("version", VERSIONS)
+@pytest.mark.parametrize("version", ["python"])
 def test_the_finish_on_jax_gives_the_numpy_curves(version, jax_backend,
                                                   monkeypatch):
     """The first stage on NumPy, the finish on JAX: TASK runs the kernel of

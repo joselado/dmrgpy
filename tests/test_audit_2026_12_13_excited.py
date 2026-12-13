@@ -46,8 +46,9 @@ def _tv_chain(version):
     return fc
 
 
-@pytest.mark.parametrize("version", [_backend("python"), _backend(3)])
-@pytest.mark.parametrize("n", [5, 6])
+@pytest.mark.parametrize("n,version", [
+    pytest.param(5, "python", id="5-python"),
+    pytest.param(6, 3, id="6-3", marks=_backend(3).marks)])
 def test_purify_does_not_ask_for_more_states_than_the_sector(version, n):
     np.random.seed(1)
     ref = np.sort(np.real(_tv_chain("python").get_excited(n=6, mode="ED")))
@@ -72,7 +73,7 @@ def _heisenberg(version):
     return sc
 
 
-@pytest.mark.parametrize("version", [_backend("python"), _backend(3)])
+@pytest.mark.parametrize("version", [_backend("python")])
 def test_one_state_takes_the_penalty_keywords(version):
     np.random.seed(0)
     e0 = _heisenberg(version).gs_energy(mode="ED")
@@ -82,7 +83,7 @@ def test_one_state_takes_the_penalty_keywords(version):
         assert np.real(es[0]) == pytest.approx(e0, abs=1e-6)
 
 
-@pytest.mark.parametrize("version", [_backend("python"), _backend(3)])
+@pytest.mark.parametrize("version", [_backend("python")])
 def test_one_state_still_refuses_an_unknown_keyword(version):
     with pytest.raises(TypeError):
         _heisenberg(version).get_excited_states(n=1, scael=5.0)
@@ -114,7 +115,6 @@ def screening_reference():
 
 @pytest.mark.parametrize("version,mode", [
     pytest.param("python", "ED", id="python-ED"),
-    pytest.param("python", "DMRG", id="python-DMRG"),
     pytest.param(3, "DMRG", id="3-DMRG", marks=pytest.mark.skipif(
         not cppext.available(3), reason="needs the v3 extension")),
 ])

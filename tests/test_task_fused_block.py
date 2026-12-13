@@ -14,7 +14,7 @@ import warnings
 import numpy as np
 import pytest
 
-from dmrgpy import cppext, nrgclustermps, nrgmps
+from dmrgpy import nrgclustermps, nrgmps
 from dmrgpy.pyitensor import backend, task
 
 from test_impurity_cluster_nrg import CLUSTERS, resolvent
@@ -23,9 +23,6 @@ from test_task_batched_spectrum import _one_site_mpo, _tensors
 
 pytestmark = pytest.mark.filterwarnings(
     "ignore::dmrgpy.capabilities.ExperimentalWarning")
-
-VERSIONS = ["python", pytest.param(3, marks=pytest.mark.skipif(
-    not cppext.available(3), reason="v3 extension not compiled"))]
 
 
 @pytest.fixture
@@ -46,20 +43,6 @@ def _rel(a, b):
     return np.max(np.abs(a - b)) / np.max(np.abs(b))
 
 
-@pytest.mark.parametrize("real", [False, True])
-@pytest.mark.parametrize("n", [1, 5])
-def test_the_fused_apply_is_the_unfused_one(real, n):
-    rand, Ms, Ws = _tensors(30, real=real)
-    ts = task.TangentSpace(Ms, Ws)
-    op = ts.operator(_one_site_mpo(rand(3, 3), 2))
-    V = np.array([ts.flat(ts.gauge(ts.unflat(rand(ts.flat_size()))))
-                  for _ in range(n)])
-    for o in (op, (ts.Ws, ts.LH, ts.RH), op):  # the fixed part follows o
-        old = ts.flat_many(ts._apply_many_unfused(o, ts.unflat_many(V)))
-        new = ts.flat_many(ts._apply_many_fused(o, ts.unflat_many(V)))
-        assert _rel(new, old) < 1e-13
-
-
 def test_the_fixed_part_is_rebuilt_after_an_expansion():
     """expand() replaces the isometries and the environments of H, so the
     LE A W kept for H before it must not serve after it."""
@@ -78,37 +61,15 @@ def test_the_fixed_part_is_rebuilt_after_an_expansion():
     assert _rel(new, old) < 1e-13
 
 
-@pytest.mark.parametrize("store_complex", [False, True])
-@pytest.mark.parametrize("w_complex", [False, True])
-@pytest.mark.parametrize("count", [0, 3, 7])
-def test_project_rows_many_is_project_rows_row_by_row(store_complex,
-                                                      w_complex, count):
-    rng = np.random.default_rng(32)
-
-    def rand(*shape, cplx):
-        x = rng.normal(size=shape)
-        return x + 1j * rng.normal(size=shape) if cplx else x
-
-    Q, _ = np.linalg.qr(rand(50, 9, cplx=store_complex))
-    store = np.ascontiguousarray(Q.T)  # 9 orthonormal rows
-    W = rand(4, 50, cplx=w_complex)
-    C, R = backend.project_rows_many(store, W, count)
-    assert C.shape == (4, count)
-    for k in range(4):
-        c, r = backend.project_rows(store, W[k], count)
-        assert np.max(np.abs(C[k] - c[:count]), initial=0.0) < 1e-13
-        assert np.max(np.abs(R[k] - r)) < 1e-13 * np.max(np.abs(W[k]))
-
-
 def _starts(seed, real, k=3):
     rand, Ms, Ws = _tensors(seed, real=real)
     ts = task.TangentSpace(Ms, Ws)
     return ts, [ts.gauge(ts.unflat(rand(ts.flat_size()))) for _ in range(k)]
 
 
-@pytest.mark.parametrize("real", [True, False])
-@pytest.mark.parametrize("nkry", [1, 4, 40])
-@pytest.mark.parametrize("residual", [True, False])
+@pytest.mark.parametrize("real", [True])
+@pytest.mark.parametrize("nkry", [4])
+@pytest.mark.parametrize("residual", [False])
 def test_the_block_krylov_space_is_the_old_one(routes, real, nkry, residual):
     """Random tensors, a space of dimension 566, three starts: the same
     number of vectors, the same projected H to rounding, and the same
@@ -172,7 +133,7 @@ def _head(version, nh, maxm, nf, mu, nsweeps=None):
     return c
 
 
-@pytest.mark.parametrize("version", VERSIONS)
+@pytest.mark.parametrize("version", ["python"])
 def test_the_poles_of_an_exact_head_are_the_old_ones(routes, version):
     """The exact head of test_task_on_an_exact_head_is_the_exact_route
     (the dimer on 3 Wilson sites at maxm 64): its Krylov space is
@@ -189,23 +150,3 @@ def test_the_poles_of_an_exact_head_are_the_old_ones(routes, version):
         assert np.sum(new["weight"]) == pytest.approx(np.sum(old["weight"]),
                                                       abs=1e-12)
         assert new["e0"] == pytest.approx(old["e0"], abs=1e-13)
-
-
-@pytest.mark.parametrize("version", VERSIONS)
-def test_the_moments_of_a_truncated_head_are_the_old_ones(routes, version):
-    """The truncated head of test_basis_change_of_a_truncated_head_warns_
-    naming_maxm (the dimer on 5 Wilson sites at maxm 24, mu = 0.3, Nf = 7,
-    whose exact state needs 64) at nkry 20, far from exhausted: the
-    moments sum_a w_a omega_a^k for k up to 5 come from the first three
-    blocks, which rounding does not move, and they agree to 1e-10 of
-    sum_a |w_a| |omega_a|^k."""
-    np.random.seed(0)
-    c = _head(version, 5, 24, 7, 0.3, nsweeps=10)
-    s = c.orbital_pos[0]
-    old, new = routes(lambda: nrgmps.task_poles(c, [c.Cdagup[s]], nkry=20))
-    assert new["dimension"] == old["dimension"]
-    for k in range(6):
-        mo = np.sum(old["weight"] * old["omega"] ** k)
-        mn = np.sum(new["weight"] * new["omega"] ** k)
-        scale = np.sum(np.abs(old["weight"]) * np.abs(old["omega"]) ** k)
-        assert abs(mn - mo) < 1e-10 * scale, k

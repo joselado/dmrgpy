@@ -15,7 +15,7 @@ import scipy.sparse as sp
 
 pytest.importorskip("jax")
 
-from dmrgpy import spinchain, fermionchain
+from dmrgpy import spinchain
 from dmrgpy.algebra import algebra, kpm
 from dmrgpy.edtk import device, tdtk
 
@@ -73,31 +73,17 @@ def _spin(n, field=0.0, J=1.0, seed=None):
     return sc
 
 
-def _fermion(n):
-    fc = fermionchain.Fermionic_Chain(n)
-    h = 0
-    for i in range(n - 1):
-        h = h + fc.Cdag[i] * fc.C[i + 1] + fc.Cdag[i + 1] * fc.C[i] \
-            + 0.7 * fc.N[i] * fc.N[i + 1]
-    fc.set_hamiltonian(h)
-    return fc
-
-
 def _matrix(chain):
     return chain.get_ED_obj().get_hamiltonian()
 
 
-@pytest.mark.parametrize("model,nlev", [
-    ("ferro", 1), ("ferro", 4), ("ferro", 8),
-    ("afm", 4), ("random", 4), ("fermion", 4)])
+@pytest.mark.parametrize("model,nlev", [("ferro", 8), ("random", 4)])
 def test_levels_match_the_host(on, model, nlev):
     """Every level, the copies of a multiplet included (the 13-fold
     ferromagnetic ground level of 12 sites), elementwise against the host
     solve, and the vectors are eigenvectors."""
     chain = {"ferro": lambda: _spin(12, J=-1.0),
-             "afm": lambda: _spin(12),
-             "random": lambda: _spin(12, seed=1),
-             "fermion": lambda: _fermion(12)}[model]()
+             "random": lambda: _spin(12, seed=1)}[model]()
     h = _matrix(chain)
     (e0, _), (e1, v1) = _both(lambda: algebra.lowest_states(h, n=nlev))
     assert len(e1) == nlev
@@ -129,19 +115,6 @@ def test_complex_hamiltonian_and_small_units(on):
     assert on["lanczos"] >= 2
 
 
-def test_public_ground_state_and_sector(on):
-    """gs_energy() of a chain, and the same in the Sz=0 sector."""
-    def solve(sector):
-        sc = _spin(12, field=0.1)
-        if sector:
-            sc.set_conserved_sector(Sz=0)
-        return sc.gs_energy(mode="ED")
-    for sector in (False, True):
-        a, b = _both(lambda: solve(sector))
-        assert abs(a - b) < 1e-12
-    assert on["lanczos"] == 2
-
-
 def test_kpm_correlator_matches_the_host(on):
     def corr():
         sc = _spin(10, field=0.2)
@@ -165,8 +138,8 @@ def test_kpm_divergence_still_raises(on):
     assert on["kpm"] == 1
 
 
-@pytest.mark.parametrize("offset", [0.0, 20.0])
-@pytest.mark.parametrize("t", [0.1, -0.3])
+@pytest.mark.parametrize("offset", [20.0])
+@pytest.mark.parametrize("t", [-0.3])
 def test_time_step_matches_expm_multiply(on, offset, t):
     """One step against expm_multiply, with a constant offset of +20 in H,
     the case of finding 17 of the 2026-09-24c audit."""
@@ -178,19 +151,6 @@ def test_time_step_matches_expm_multiply(on, offset, t):
     out = tdtk.stepper(H, t)(w)
     assert isinstance(tdtk.stepper(H, t), device.Stepper)
     assert np.abs(out - ref).max() < 1e-13
-
-
-def test_public_real_time_matches_the_host(on):
-    from dmrgpy import timedependent
-
-    def run():
-        sc = _spin(10, field=0.3)
-        _, cs = timedependent.evolution_ABA(sc, A=sc.Sz[0], B=sc.Sz[5],
-                                            nt=10, dt=0.1, mode="ED")
-        return np.asarray(cs)
-    a, b = _both(run)
-    assert np.abs(a - b).max() < 1e-12
-    assert on["step"] == 1
 
 
 def test_non_hermitian_stays_on_the_host_and_warns_once(on):

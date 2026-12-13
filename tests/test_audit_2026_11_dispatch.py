@@ -1,10 +1,9 @@
 """Regressions of the 2026-11 Kondo hole hunt, cluster dispatch: the mode is
-validated before order="LL" qualifies it, n_gs is validated before anything
-is built, and the implicit-default TypeError names every TASK backend."""
+validated before order="LL" qualifies it, and n_gs is validated before
+anything is built."""
 import numpy as np
 import pytest
 from dmrgpy import spinchain
-from dmrgpy.taskdmrg import BACKENDS
 
 
 def chain(n=3, itensor_version="python"):
@@ -30,7 +29,7 @@ def test_LL_on_DMRG_is_still_not_implemented():
         sc.get_kondo_spectrum(np.linspace(-1, 1, 3), mode="DMRG", order="LL")
 
 
-@pytest.mark.parametrize("n_gs", [0, -1, 1.5, True])
+@pytest.mark.parametrize("n_gs", [0])
 def test_n_gs_is_checked_before_anything_is_built(monkeypatch, n_gs):
     from dmrgpy.kondospectrumtk import stepfunctions, taskkondo, edkondo
     def boom(*a, **k): raise AssertionError("built before n_gs was checked")
@@ -48,13 +47,3 @@ def test_n_gs_is_checked_before_anything_is_built(monkeypatch, n_gs):
                                match="n_gs must be a positive integer"):
                 sc.get_kondo_spectrum(np.linspace(-1, 1, 3), mode="DMRG",
                                       T=T, order=3, n_gs=n_gs, **kw)
-
-
-def test_implicit_default_error_names_every_task_backend():
-    sc = chain()
-    with pytest.raises(TypeError) as e:
-        sc.get_kondo_spectrum(np.linspace(-1, 1, 3), mode="DMRG", T=0., delta=1e-2)
-    msg = str(e.value)
-    for b in BACKENDS:
-        assert repr(b) in msg
-    assert "julia_live" in msg

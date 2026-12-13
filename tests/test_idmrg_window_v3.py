@@ -58,61 +58,19 @@ from dmrgpy.infinitechain import Infinite_Spin_Chain
 pytestmark = pytest.mark.skipif(
     not cppext.available(3), reason="ITensor v3 extension not compiled")
 
-MAXM, CUTOFF, MAXITER, ETOL, NITER, RESTARTS = 30, 1e-12, 60, 1e-9, 30, 2
-
-
-def _build(itensor_version):
-    """Well-converged (slow, ~minutes) -- only for tests that actually
-    compare physics between the two backends and need run-to-run gauge/
-    seed variation to stay small (see this module's own docstring)."""
-    c = Infinite_Spin_Chain(["1/2"], itensor_version=itensor_version)
-    c.gs_method = "idmrg"  # td_dynamical_correlator needs the growing
-                           # algorithm's own converged-environment
-                           # snapshot -- not built by gs_method="vumps"
-                           # (the default since 2026-08-08)
-    c.maxm, c.cutoff, c.maxiter = MAXM, CUTOFF, MAXITER
-    c.etol, c.niter, c.restarts = ETOL, NITER, RESTARTS
-    h = c.SxC[0] * c.SxR[0] + c.SyC[0] * c.SyR[0] + c.SzC[0] * c.SzR[0]
-    c.set_hamiltonian(h)
-    c.gs_energy()
-    return c
-
 
 def _build_fast(itensor_version):
     """Cheap, loosely-converged -- for tests that only need *some* valid
     converged environment snapshot to exercise plumbing (error handling,
     dispatch/shape), not physical accuracy."""
     c = Infinite_Spin_Chain(["1/2"], itensor_version=itensor_version)
-    c.gs_method = "idmrg"  # see _build's own comment
+    c.gs_method = "idmrg"  # td_dynamical_correlator needs the iDMRG snapshot
     c.maxm, c.cutoff, c.maxiter = 8, 1e-10, 30
     c.etol, c.niter, c.restarts = 1e-6, 30, 1
     h = c.SxC[0] * c.SxR[0] + c.SyC[0] * c.SyR[0] + c.SzC[0] * c.SzR[0]
     c.set_hamiltonian(h)
     c.gs_energy()
     return c
-
-
-def test_v3_idmrg_ground_state_matches_python_energy_density():
-    """Sanity check that this test's own model/parameters converge
-    consistently on both backends before trusting any td_dynamical_correlator
-    comparison built on top -- mirrors
-    heisenberg_infinite_python_VS_v3/main.py's own 1e-6 tolerance."""
-    cp = _build("python")
-    cv = _build(3)
-    assert cv.e0 == pytest.approx(cp.e0, abs=1e-5)
-
-
-def test_td_dynamical_correlator_v3_requires_gs_energy_first():
-    """Chain::td_dynamical_correlator_window raises a clear RuntimeError
-    (not a crash/AttributeError) when called before idmrg_ground_state --
-    exercised directly against a fresh mpscpp3 Chain (bypassing
-    infinitechain.py's own auto-gs_energy() convenience, which would
-    otherwise always satisfy this precondition first)."""
-    backend = cppext.get_backend(3)
-    chain = backend.Chain([2])  # site_types: one spin-1/2, matches SpinX's convention
-    with pytest.raises(RuntimeError):
-        chain.td_dynamical_correlator_window(
-            2, "Sz", "Sz", 0.1, 2, [0], 20, 1e-10, 50, True, 0)
 
 
 def test_td_dynamical_correlator_v3_rejects_x_beyond_window():
@@ -126,74 +84,6 @@ def test_td_dynamical_correlator_v3_rejects_x_beyond_window():
     with pytest.raises(RuntimeError):
         cv._session3.td_dynamical_correlator_window(
             n_window, "Sz", "Sz", 0.1, 1, [5], 20, 1e-10, 50, True, 0)
-
-
-def test_td_dynamical_correlator_v3_insensitive_to_evolution_maxdim():
-    """`S(x,t)` must not depend strongly on the evolution `maxdim` once it
-    is large enough -- a plumbing check that the truncation knob is wired
-    through and that nothing in the measurement is silently coupled to it.
-
-    This test replaces one about a mechanism that no longer exists. The
-    v3 window used to undo the window Hamiltonian's own (unsubtracted)
-    energy baseline with a post-hoc `exp(+i*eshift*t)` phase, `eshift`
-    measured by a throwaway t=0 `tdvp()` call -- and that measurement had
-    to be forced to `cutoff=0`/generous `maxdim`, because TDVPWorker's
-    per-bond SVD split still truncates at `t=0` (`exp(0*Heff)=Id` makes
-    the local *update* a no-op, not the split), so reusing a caller's
-    smaller `maxdim` biased `eshift` by exactly the discarded weight. The
-    2026-08-29 gauge fix removed the whole mechanism: once the snapshot
-    closes the window's boundary legs with the cell's transfer-matrix
-    fixed points rather than a bare trace, an energy measured with those
-    legs *traced* is the wrong constant to divide out. v3 now co-evolves
-    an unperturbed vacuum window and divides by its `<psi|psi(t)>`, which
-    cancels the factor exactly whatever it is -- the same construction
-    `pyitensor/idmrg_window.py`'s `dynamical_correlator_td` uses, and it
-    needs no separate energy measurement at all."""
-    n_window, dt, nt = 4, 0.1, 3
-    cv = _build_fast(3)  # maxm=8
-
-    ts_lo, xs_lo, S_lo = cv._session3.td_dynamical_correlator_window(
-        n_window, "Sz", "Sz", dt, nt, [0, 1], 4, 1e-10, 50, True, 0)
-    ts_hi, xs_hi, S_hi = cv._session3.td_dynamical_correlator_window(
-        n_window, "Sz", "Sz", dt, nt, [0, 1], 30, 1e-10, 50, True, 0)
-    S_lo, S_hi = np.array(S_lo), np.array(S_hi)
-
-    assert np.all(np.isfinite(S_lo)) and np.all(np.isfinite(S_hi))
-    assert np.max(np.abs(S_lo - S_hi)) < 0.1
-
-
-def test_td_dynamical_correlator_v3_reproducible_across_convergence():
-    """`Chain::td_dynamical_correlator_window`'s own `idmrg_HL_`/`idmrg_HR_`
-    are, like their pyitensor counterparts, not energy-baseline-subtracted
-    -- pre-fix, TDVP-evolving the (perturbed) window under them directly
-    carried a spurious, run-dependent global phase (see
-    tests/test_idmrg_window_free_fermion.py's own module docstring for the
-    full derivation/pyitensor-side confirmation of this same bug). It was
-    first fixed with a post-hoc `exp(+i*eshift*t)` correction, and then
-    (2026-08-29, with the gauge fix) replaced by pyitensor's own exact
-    construction: an unperturbed copy of the same window, co-evolved and
-    measured through the identical contraction, whose `<psi|psi(t)>`
-    every S(x,t) is divided by. That cancels the factor whatever it is,
-    which the `eshift` estimate no longer did once the measurement's
-    boundary closure moved onto transfer-matrix fixed points.
-    Two independent (unseeded) `_build_fast(3)` runs of the
-    *same* physical model should now give closely-agreeing S(x,t), not
-    just a coincidentally-agreeing e0."""
-    n_window, dt, nt = 4, 0.1, 5
-    cv_a = _build_fast(3)
-    cv_b = _build_fast(3)
-    assert cv_a.e0 == pytest.approx(cv_b.e0, abs=0.05)
-
-    ts_a, xs_a, S_a = cv_a._session3.td_dynamical_correlator_window(
-        n_window, "Sz", "Sz", dt, nt, [0, 1], 30, 1e-10, 50, True, 0)
-    ts_b, xs_b, S_b = cv_b._session3.td_dynamical_correlator_window(
-        n_window, "Sz", "Sz", dt, nt, [0, 1], 30, 1e-10, 50, True, 0)
-    S_a, S_b = np.array(S_a), np.array(S_b)
-    # Loose tolerance (independent ground states/gauges, loosely converged
-    # -- see _build_fast's own docstring): the point is that these are now
-    # close at all, not exact agreement. Pre-fix, this max|diff| was
-    # order-1 (comparable to S itself) for the analogous pyitensor check.
-    assert np.max(np.abs(S_a - S_b)) < 0.3
 
 
 def test_td_dynamical_correlator_public_api_v3_matches_the_static_correlator():

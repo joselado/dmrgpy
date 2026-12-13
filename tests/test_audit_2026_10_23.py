@@ -7,7 +7,8 @@ from dmrgpy import spinchain, fermionchain, cppext
 # a backend whose extension is not compiled falls back to ED, which is
 # not what these tests are about
 BACKENDS = [b for b in (2, 3, "python") if b == "python" or cppext.available(b)]
-METTS_BACKENDS = [3, "python"]
+NO_V3 = [b for b in BACKENDS if b != 3]
+METTS_BACKENDS = ["python"]
 
 
 def heisenberg(n, v, jz=1.0):
@@ -61,7 +62,7 @@ def test_metts_accepts_basis_that_breaks_the_charge(v):
 
 # Finding 2: vev and excited_vev dropping keywords
 
-@pytest.mark.parametrize("v", BACKENDS)
+@pytest.mark.parametrize("v", NO_V3)
 def test_dmrg_vev_refuses_temperature_and_unknown_keywords(v):
     sc = heisenberg(4, v)
     O = sc.Sz[0]*sc.Sz[1]
@@ -88,7 +89,7 @@ def test_excited_vev_is_per_state(v):
 
 # Finding 3: Spin_Chain.get_correlator ignoring name=
 
-@pytest.mark.parametrize("v", BACKENDS)
+@pytest.mark.parametrize("v", NO_V3)
 def test_get_correlator_refuses_name(v):
     sc = heisenberg(4, v)
     with pytest.raises(TypeError):
@@ -112,7 +113,7 @@ def test_bond_entropy_is_scale_invariant(v):
 
 # Found by the guide check of the same day: evolve_and_measure without wf=
 
-@pytest.mark.parametrize("v", BACKENDS)
+@pytest.mark.parametrize("v", NO_V3)
 def test_evolve_and_measure_solves_the_ground_state_when_none_is_given(v):
     from dmrgpy import timedependent
     sc = heisenberg(4, v)

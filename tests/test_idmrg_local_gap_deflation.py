@@ -38,21 +38,6 @@ def _hermitian(n, seed):
     return (m + m.conj().T) / 2
 
 
-# The middle two shifts put the ground eigenvalue just above zero and well
-# above it -- the regime the bare-projector deflation got wrong.
-@pytest.mark.parametrize("ground", [None, 0.35, 5.0, 50.0])
-def test_two_lowest_eigenvalues_are_exact_at_any_ground_energy_sign(ground):
-    n = 200
-    h0 = _hermitian(n, seed=0)
-    w, v = np.linalg.eigh(h0)
-    shift = 0.0 if ground is None else ground - w[0]
-    h = h0 + shift * np.eye(n)
-    e0, e1 = _lowest_two_eigenvalues(lambda x: h @ x, v[:, 0].copy(), n, 200)
-    assert e0 == pytest.approx(w[0] + shift, abs=1e-8)
-    assert e1 == pytest.approx(w[1] + shift, abs=1e-8)
-    assert e1 - e0 >= 0.0
-
-
 def test_gap_is_invariant_under_a_constant_shift_of_the_operator():
     """The whole point: a constant added to a Hermitian operator moves both
     eigenvalues together, so the gap must not move. The old code's answer

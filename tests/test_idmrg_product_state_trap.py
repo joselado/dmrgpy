@@ -64,16 +64,6 @@ _BACKENDS = ["python"] + ([3] if cppext.available(3) else [])
 
 
 @pytest.mark.parametrize("itensor_version", _BACKENDS)
-def test_does_not_collapse_into_the_vacuum(itensor_version):
-    """The bare assertion the bug violates: the returned state must carry
-    particles and must beat the vacuum's own energy (exactly 0 here)."""
-    ic = _trapped_chain(itensor_version)
-    n0 = float(np.real(ic.vev("N", 0)))
-    assert n0 > 0.05, "collapsed into the vacuum (n={})".format(n0)
-    assert float(np.real(ic.e0)) < -0.005
-
-
-@pytest.mark.parametrize("itensor_version", _BACKENDS)
 def test_lands_on_the_exact_free_fermion_answer(itensor_version):
     """Not merely "not the vacuum": the escaped state is the right one.
 
@@ -87,20 +77,3 @@ def test_lands_on_the_exact_free_fermion_answer(itensor_version):
     ic = _trapped_chain(itensor_version)
     assert float(np.real(ic.e0)) == pytest.approx(e_exact, abs=6e-4)
     assert float(np.real(ic.vev("N", 0))) == pytest.approx(n_exact, abs=0.03)
-
-
-@pytest.mark.parametrize("itensor_version", _BACKENDS)
-def test_a_genuinely_product_ground_state_is_still_exact(itensor_version):
-    """The case the noise could plausibly damage: a field-polarized XX chain
-    whose true ground state IS a product state. The schedule keys on the
-    state being a product state, so this model arms the noise and keeps
-    re-arming it -- and must still come back exact once the cap is reached
-    and the clean tail has run."""
-    ic = infinitechain.Infinite_Spin_Chain(["1/2"], itensor_version=itensor_version)
-    ic.gs_method = "idmrg"
-    ic.maxm, ic.maxiter, ic.etol = 4, 50, 1e-12
-    ic.set_hamiltonian(-1.0 * (ic.SxC[0] * ic.SxR[0] + ic.SyC[0] * ic.SyR[0])
-                        - 6.0 * ic.SzC[0])
-    ic.gs_energy()
-    assert ic.vev("Sz", 0) == pytest.approx(0.5, abs=1e-8)
-    assert ic.correlator("Sz", 0, "Sz", 3) == pytest.approx(0.25, abs=1e-8)

@@ -57,9 +57,9 @@ def test_the_python_draws_reach_singly_occupied_sites():
     assert min(sz) < 0 < max(sz)
 
 
-@pytest.mark.parametrize("version", [
-    "python", pytest.param(3, marks=needs_v3)])
-@pytest.mark.parametrize("n", [2, 3])
+@pytest.mark.parametrize("n,version", [
+    pytest.param(3, "python", id="3-python"),
+    pytest.param(2, 3, id="2-3", marks=needs_v3)])
 def test_excited_states_of_a_kondo_chain(n, version):
     """get_excited in the sector (Nf, Sz=0) of ysr.kondo_chain: before, on
     "python", [-1.66255, 1.774427, 2.487214] for the ED [-1.66255,
@@ -77,8 +77,7 @@ def test_excited_states_of_a_kondo_chain(n, version):
 
 
 @needs_v3
-@pytest.mark.parametrize("U,B,nsweeps", [(1.0, 0.5, 30), (2.0, 0.5, 12),
-                                         (4.0, 0.5, 12), (3.0, 0.7, 12)])
+@pytest.mark.parametrize("U,B,nsweeps", [(2.0, 0.5, 12), (3.0, 0.7, 12)])
 def test_v3_hubbard_chain_in_a_field_at_even_filling(U, B, nsweeps):
     """n=4, Nf=4: before, 0.021, 0.211, 0.460 and 0.753 above ED for the
     four cases, at 2Sz=0, with no warning. U=1 reaches 2Sz=-2 at 12 sweeps
@@ -96,29 +95,6 @@ def test_v3_hubbard_chain_in_a_field_at_even_filling(U, B, nsweeps):
         assert sz == pytest.approx(-2.0, abs=1e-6)
 
 
-@needs_v3
-def test_v3_charge_gap_of_a_hubbard_chain_in_a_field():
-    """n=4, U=3, B=0.7 at Nf=4: before, get_charge_gap gave 1.6293925329
-    on v3 for the 2.3825093073 of ED, since the Nf=4 solve stayed at
-    2Sz=0, with no warning."""
-    ref = hubbard_in_a_field(4, 3.0, 0.7, 3)
-    ref.set_conserved_sector(Nf=4)
-    e4 = ref.gs_energy(mode="ED")
-    ref.set_conserved_sector(Nf=5)
-    gap = ref.gs_energy(mode="ED") - e4
-    for _ in range(3):
-        fc = hubbard_in_a_field(4, 3.0, 0.7, 3)
-        fc.maxm, fc.nsweeps = 40, 12
-        fc.set_conserved_sector(Nf=4)
-        assert fc.get_charge_gap() == pytest.approx(gap, abs=1e-8)
-
-
-V3_OPEN = pytest.mark.xfail(strict=False, reason="2Sz=-5 and 2Sz=-3 are "
-    "3.3e-4 apart and the solve converges slowly between them: 8 of 26 "
-    "draws were more than 2e-5 off after 20 sweeps, every one of them "
-    "with a convergence warning, open")
-
-
 def _odd_filling_solve():
     fc = hubbard_in_a_field(6, 2.0, 1.0, 3)
     fc.maxm, fc.nsweeps = 40, 20
@@ -131,31 +107,16 @@ def _odd_filling_solve():
 
 
 @needs_v3
-@V3_OPEN
-def test_v3_hubbard_chain_in_a_field_at_odd_filling():
-    """n=6, Nf=5, U=2, B=1: the lowest 2Sz=-5 and 2Sz=-3 states are 3.3e-4
-    apart, and the solve sat at the 2Sz=-3 one in every draw."""
-    ref = hubbard_in_a_field(6, 2.0, 1.0, 3)
-    ref.set_conserved_sector(Nf=5)
-    e_ed = ref.gs_energy(mode="ED")
-    for _ in range(3):
-        fc, e, _ = _odd_filling_solve()
-        assert e == pytest.approx(e_ed, abs=2e-5)
-        sz = sum(fc.vev(fc.Nup[i] - fc.Ndn[i]).real for i in range(6))
-        assert sz < -4.9
-
-
-@needs_v3
 def test_v3_hubbard_chain_in_a_field_at_odd_filling_warns_when_off():
-    """The same chain: before, every draw stopped at 2Sz=-3, 3.3e-4 above
-    ED, with no warning. A draw more than 2e-5 off now warns that the
-    solve did not converge."""
+    """n=6, Nf=5, U=2, B=1, where the lowest 2Sz=-5 and 2Sz=-3 states are
+    3.3e-4 apart: before, every draw stopped at 2Sz=-3, 3.3e-4 above ED,
+    with no warning, so one draw shows the bug. A draw more than 2e-5 off
+    now warns that the solve did not converge."""
     ref = hubbard_in_a_field(6, 2.0, 1.0, 3)
     ref.set_conserved_sector(Nf=5)
     e_ed = ref.gs_energy(mode="ED")
-    for _ in range(5):
-        _, e, warned = _odd_filling_solve()
-        assert abs(e - e_ed) < 2e-5 or warned
+    _, e, warned = _odd_filling_solve()
+    assert abs(e - e_ed) < 2e-5 or warned
 
 
 @needs_v3

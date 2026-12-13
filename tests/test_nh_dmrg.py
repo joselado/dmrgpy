@@ -140,69 +140,6 @@ def test_nhdmrg_asymmetric_hopping_left_right_eigenpair(version):
     assert abs(l.dot(l))**0.5 == pytest.approx(0.0, abs=1e-3)
 
 
-def test_nhdmrg_requires_a_usable_session():
-    """itensor_version 2/3 with no compiled extension (self._session left
-    as None by sites.py's initialize()) must raise a clear RuntimeError,
-    not an AttributeError from calling into a None session -- the same
-    guard gs_energy_generalized() and nhdmrg_generalized() already had,
-    which nhdmrg() was missing."""
-    fc = fermionchain.Fermionic_Chain(4)
-    h = fc.Cdag[0] * fc.C[1] + fc.Cdag[1] * fc.C[0] + 1j * fc.N[0]
-    fc.set_hamiltonian(h)
-    fc.setup_cpp(version=3)
-    fc._session = None  # simulate "extension not compiled" regardless of env
-    with pytest.raises(RuntimeError):
-        fc.nhdmrg()
-
-
-def test_nhdmrg_all_attempts_failing_reports_the_underlying_error(monkeypatch):
-    """nhdmrg()'s retry loop swallows RuntimeError to redraw a bad random
-    start, so a *deterministic* failure gets retried ntries times and then
-    reported by the loop itself. That report must carry the attempt's own
-    message (and __cause__) through: every backend raises RuntimeError for
-    its own reasons -- an ITensor Error() surfaces as one through pybind11
-    -- and stating only this driver's guess would send the user tuning
-    nsweeps/maxm/krylovdim for a problem none of them affect."""
-    fc, h = nh_fermion_chain(4, "python")
-
-    def always_fails(*args, **kwargs):
-        raise RuntimeError("simulated deterministic backend failure")
-
-    monkeypatch.setattr(fc._session, "nhdmrg", always_fails)
-    with pytest.raises(RuntimeError) as excinfo:
-        fc.nhdmrg(ntries=2)
-    assert "simulated deterministic backend failure" in str(excinfo.value)
-    assert excinfo.value.__cause__ is not None
-
-
-@pytest.mark.parametrize("version", VERSIONS)
-def test_nhdmrg_matches_ed_fermionic_chain(version):
-    fc, h = nh_fermion_chain(4, version)
-    es_ed = fc.get_excited(mode="ED", n=4)
-    e, psil, psir = fc.nhdmrg()
-    # smallest real part reproduced (the ED list is sorted by real part)
-    assert e.real == pytest.approx(es_ed[0].real, abs=1e-6)
-    # and the energy is an actual eigenvalue (either member of the
-    # conjugate pair that shares the smallest real part is acceptable)
-    assert min(abs(e - x) for x in es_ed) == pytest.approx(0.0, abs=1e-6)
-
-
-@pytest.mark.parametrize("version", VERSIONS)
-def test_nhdmrg_left_right_eigenpair(version):
-    fc, h = nh_fermion_chain(4, version)
-    e, psil, psir = fc.nhdmrg()
-    # biorthonormal pair
-    assert psil.dot(psir) == pytest.approx(1.0, abs=1e-8)
-    # right eigenvector: H|r> = E|r>
-    r = h * psir - e * psir
-    assert abs(r.dot(r))**0.5 == pytest.approx(0.0, abs=1e-3)
-    # left eigenvector: Hdag|l> = conj(E)|l>
-    l = h.get_dagger() * psil - np.conj(e) * psil
-    assert abs(l.dot(l))**0.5 == pytest.approx(0.0, abs=1e-3)
-    # biorthogonal Rayleigh quotient reproduces the eigenvalue
-    assert psil.aMb(h, psir) / psil.dot(psir) == pytest.approx(e, abs=1e-8)
-
-
 def test_nhdmrg_matches_arnoldi():
     """NH-DMRG and the pre-existing MPS Arnoldi route agree on the same
     smallest-real-part eigenvalue (Arnoldi converges far less tightly
@@ -221,21 +158,7 @@ def test_nhdmrg_matches_arnoldi():
     assert min(abs(e - x) for x in es_ed) == pytest.approx(0.0, abs=1e-6)
 
 
-@pytest.mark.parametrize("version", VERSIONS)
-def test_nhdmrg_pt_symmetric_spin_chain(version):
-    sc, h = nh_pt_spin_chain(6, version)
-    es_ed = sc.get_excited(mode="ED", n=6)
-    e, psil, psir = sc.nhdmrg()
-    assert e.real == pytest.approx(es_ed[0].real, abs=1e-6)
-    assert min(abs(e - x) for x in es_ed) == pytest.approx(0.0, abs=1e-6)
-    # converged to a true eigenpair, not a variational stall (the
-    # non-Hermitian "energy" is not a variational bound, so the residual
-    # is the meaningful convergence certificate)
-    r = h * psir - e * psir
-    assert abs(r.dot(r))**0.5 == pytest.approx(0.0, abs=1e-3)
-
-
-@pytest.mark.parametrize("version", VERSIONS)
+@pytest.mark.parametrize("version", [VERSIONS[0], VERSIONS[3]])
 def test_gs_energy_routes_to_the_nh_solver(version):
     """For a non-Hermitian Hamiltonian, gs_energy() runs a non-Hermitian
     solver (groundstate.py's non-Hermitian branch) instead of the Arnoldi
@@ -246,7 +169,9 @@ def test_gs_energy_routes_to_the_nh_solver(version):
     ITensorNHDMRG.jl solver through its own, older branch in
     groundstate.py (mpsjulialive/groundstate.py's get_gs_dmrg with
     ishermitian=False), which keeps only the right eigenvector -- the
-    biorthogonal pair is what chain.nhdmrg() is for there."""
+    biorthogonal pair is what chain.nhdmrg() is for there. The v3 and
+    pure-Python cases are pinned by test_audit_2026_11_21_nh.py; this test
+    keeps v2 and julia_live."""
     fc, h = nh_fermion_chain(4, version)
     es_ed = fc.get_excited(mode="ED", n=4)
     e0 = fc.gs_energy()

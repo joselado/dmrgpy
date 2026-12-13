@@ -31,9 +31,17 @@ from dmrgpy.pyitensor import gse
 from dmrgpy.timedependent import evolve_and_measure
 
 
-BACKENDS = ["python",
-            pytest.param(3, marks=pytest.mark.skipif(
-                not cppext.available(3), reason="v3 extension not built"))]
+V3 = pytest.param(3, marks=pytest.mark.skipif(
+    not cppext.available(3), reason="v3 extension not built"))
+BACKENDS = ["python", V3]
+
+
+def _case(*first, backend):
+    """One case of a stacked parametrization, its id the values joined by -
+    as pytest writes them, the backend last"""
+    marks = V3.marks if backend == 3 else ()
+    return pytest.param(*first, backend, marks=marks,
+                        id="-".join(str(v) for v in first + (backend,)))
 
 
 def ham(sc, hx=0.3):
@@ -87,8 +95,8 @@ def expand(s, H, st, order, cutoff):
     return out, len(refused)
 
 
-@pytest.mark.parametrize("backend", BACKENDS)
-@pytest.mark.parametrize("d,n", [(2, 8), (3, 6)])
+@pytest.mark.parametrize("d,n,backend", [
+    _case(3, 6, backend=3), _case(2, 8, backend="python")])
 def test_one_expansion_of_a_ground_state_is_exact(backend, d, n):
     # before: 1-F up to 0.12 (spin 1/2) and 0.1 (spin 1), A A^dagger up to
     # 0.6 off the identity, bonds [24, 24, 20, 14, ...] from [2, 4, 8, 14, ...]
@@ -105,7 +113,7 @@ def test_one_expansion_of_a_ground_state_is_exact(backend, d, n):
                 assert chi <= min(order*d**b, d**(n-b))
 
 
-@pytest.mark.parametrize("backend", BACKENDS)
+@pytest.mark.parametrize("backend", [V3])
 def test_expansion_of_a_truncated_ground_state_is_exact(backend):
     # maxm below the exact rank: before, 1-F = 7e-2 on v3 at 1e-14 with the
     # bonds unchanged, and 4.5e-2 on "python" at 1e-12
@@ -144,7 +152,7 @@ def _tdvp_gse_errors(backend, d, n, nrep, quench=None, cutoff=None):
 
 
 @pytest.mark.parametrize("backend", BACKENDS)
-@pytest.mark.parametrize("d,n", [(2, 8), (3, 6)])
+@pytest.mark.parametrize("d,n", [(3, 6)])
 def test_tdvp_gse_at_the_defaults_agrees_with_ed(backend, d, n):
     # the ground state evolved under its own H, from several random starts;
     # before: spin 1 was 3e-2 to 1e-1 off in 4 of 8 runs on v3 (1.9e-2 in
@@ -154,7 +162,7 @@ def test_tdvp_gse_at_the_defaults_agrees_with_ed(backend, d, n):
     assert max(errs) < 1e-8, errs
 
 
-@pytest.mark.parametrize("backend", BACKENDS)
+@pytest.mark.parametrize("backend", [V3])
 def test_tdvp_gse_weak_quench_at_a_small_cutoff(backend):
     # hx 0.3 -> 0.301 from the ground state, tdvp_gse_cutoff=1e-12: before,
     # 0.03 to 0.27 off ED on both backends
@@ -176,9 +184,8 @@ def _site(o, i, n):
     return out
 
 
-@pytest.mark.parametrize("backend", BACKENDS)
-@pytest.mark.parametrize("spin,n", [(2, 6), (3, 5)])
-@pytest.mark.parametrize("eps", [0.0, 1e-4])
+@pytest.mark.parametrize("eps,spin,n,backend", [
+    _case(1e-4, 3, 5, backend=3), _case(1e-4, 2, 6, backend="python")])
 def test_metts_expansion_on_a_polarized_start(backend, spin, n, eps):
     # A collapse in the Sx basis gives the state polarized along x, an
     # eigenstate of a Heisenberg ring in a field along x, and a near

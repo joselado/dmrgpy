@@ -30,7 +30,7 @@ def test_ed_get_operator_refuses_an_unknown_type():
         ed.get_operator(np.zeros(3))
 
 
-@pytest.mark.parametrize("submode", ["ROOTN", "CVM"])
+@pytest.mark.parametrize("submode", ["ROOTN"])
 def test_lower_level_route_refuses_sites_next_to_a_pair(submode):
     sc = spinchain.Spin_Chain(["S=1/2"]*4, itensor_version="python")
     sc.set_hamiltonian(_heis(sc))
@@ -44,7 +44,7 @@ def test_lower_level_route_keeps_sites_of_a_string_name():
     """a string name with i=/j= is still read, and agrees with the pair"""
     sc = spinchain.Spin_Chain(["S=1/2"]*4, itensor_version="python")
     sc.set_hamiltonian(_heis(sc))
-    kw = dict(submode="ROOTN", es=np.linspace(0, 2, 5), delta=0.2)
+    kw = dict(submode="ROOTN", es=np.linspace(0, 2, 2), delta=0.2)
     y = np.asarray(sc.get_dynamical_correlator_MB(name="ZZ", i=1, j=1,
                                                   **kw)[1])
     y_11 = np.asarray(sc.get_dynamical_correlator_MB(

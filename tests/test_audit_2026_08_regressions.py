@@ -70,17 +70,6 @@ def test_gs_energy_reruns_when_maxm_changes(itensor_version):
     assert wf.dot(sc.hamiltonian * wf).real == pytest.approx(exact, abs=1e-6)
 
 
-@pytest.mark.parametrize("itensor_version", [3, "python"])
-def test_repeated_gs_energy_with_unchanged_parameters_is_cached(itensor_version):
-    """...and the fix must not make an unchanged repeat call re-solve."""
-    sc = heisenberg(n=6, itensor_version=itensor_version)
-    e1 = sc.gs_energy()
-    import time
-    t0 = time.time(); e2 = sc.gs_energy(); dt = time.time() - t0
-    assert e1 == e2
-    assert dt < 0.05, "a repeat call with unchanged parameters re-solved"
-
-
 def test_maxm_must_be_positive():
     """maxm<=0 was validated nowhere: itensor_version=2/3 died with an
     uncatchable SIGABRT inside ITensor, "python" silently returned a
@@ -140,7 +129,7 @@ def test_td_submode_satisfies_the_spectral_sum_rule():
     es = np.linspace(-20., 20., 4001)
     exact = sc.vev(sc.Sz[0] * sc.Sz[0], mode="ED").real  # = 0.25
     integrals = {}
-    for submode in ["KPM", "CVM", "TD"]:
+    for submode in ["KPM", "TD"]:
         x, y = sc.get_dynamical_correlator(name=name, submode=submode,
                                            es=es, delta=0.1)
         integrals[submode] = np.trapezoid(np.asarray(y).real, np.asarray(x).real)
@@ -159,46 +148,6 @@ def test_kpm_rejects_unknown_keywords():
     for bad in [{"deconvolve": "pm"}, {"totally_bogus": 42}, {"nsweeps": 1}]:
         with pytest.raises(TypeError):
             sc.get_dynamical_correlator(name=name, es=es, **bad)
-
-
-def test_unrecognized_submode_raises_valueerror():
-    """The dispatch ended in a bare `raise`, surfacing as the unhelpful
-    "RuntimeError: No active exception to reraise"."""
-    sc = heisenberg(n=4)
-    with pytest.raises(ValueError):
-        sc.get_dynamical_correlator(name=(sc.Sz[0], sc.Sz[0]),
-                                     submode="NOT_A_SUBMODE",
-                                     es=np.linspace(0, 3, 20))
-
-
-@pytest.mark.parametrize("mode", ["DMRG", "ED"])
-def test_string_operator_names_work_on_every_submode(mode):
-    """The documented string form (name="ZZ" with i=/j=) worked only for
-    the TD/CVM/TDZ submodes under mode="DMRG"; the default submode="KPM",
-    submode="EX" and every mode="ED" path died on it several frames deep
-    (KPM with a bare `raise`, i.e. "No active exception to reraise")."""
-    sc = heisenberg(n=4)
-    es = np.linspace(0, 3, 60)
-    x, y = sc.get_dynamical_correlator(mode=mode, name="ZZ", i=0, j=0,
-                                        es=es, delta=0.2)
-    assert np.max(np.abs(np.asarray(y))) > 0.
-
-
-def test_optional_submodes_return_instead_of_exiting():
-    """submode="CVMimag"/"maxent" imported modules that were not part of
-    this package, and the import failure used to print "Not functional
-    yet" and call exit(), terminating the caller's process from inside a
-    library. Both modules exist since 2026-10-23 (dmrgpy.padetk,
-    dmrgpy.maxenttk), so both submodes now return a spectrum, with the
-    total weight <Sz Sz> = 1/4 of the exact one."""
-    sc = heisenberg(n=4)
-    es = np.linspace(-0.5, 4, 200)
-    for submode in ["CVMimag", "maxent"]:
-        kw = dict(delta=0.05) if submode == "CVMimag" else {} # maxent has
-        # no broadening and refuses delta= (audit_2026_12_13)
-        x, y = sc.get_dynamical_correlator(name=(sc.Sz[0], sc.Sz[0]),
-                                           submode=submode, es=es, **kw)
-        assert np.trapezoid(np.real(y), x) == pytest.approx(0.25, rel=5e-2)
 
 
 def test_kpm_energy_truncation_is_not_silently_ignored_on_v2():
@@ -225,26 +174,7 @@ def nh_chain(n=4, itensor_version=3):
     return sc
 
 
-def test_non_hermitian_submode_is_no_longer_discarded():
-    """The Hermiticity check ran before the submode dispatch and returned
-    the explicit CVM resolvent for everything except "KPM", so a
-    non-Hermitian Hamiltonian made submode= a no-op: EX/maxent/ROOTN/TD/
-    CVM all returned the same curve. EX is documented (ROADMAP.md) as
-    non-Hermitian-capable and now actually runs."""
-    es = np.linspace(0.2, 3., 12)
-    sc = nh_chain()
-    _x, y_ex = sc.get_dynamical_correlator(name=[sc.Sz[0], sc.Sz[0]],
-                                            submode="EX", es=es, delta=0.1,
-                                            nex=4)
-    sc2 = nh_chain()
-    _x, y_cvm = sc2.get_dynamical_correlator(name=[sc2.Sz[0], sc2.Sz[0]],
-                                              submode="CVM_explicit",
-                                              es=es, delta=0.1)
-    assert not np.allclose(np.asarray(y_ex), np.asarray(y_cvm), atol=1e-8), \
-        "EX still returns the CVM_explicit result"
-
-
-@pytest.mark.parametrize("submode", ["TD", "ROOTN"])
+@pytest.mark.parametrize("submode", ["TD"])
 def test_hermitian_only_submodes_raise_on_a_non_hermitian_hamiltonian(submode):
     """...and the ones with no non-Hermitian implementation say so rather
     than quietly answering with a different algorithm."""
@@ -264,16 +194,6 @@ def test_ed_lehmann_reference_is_not_substituted():
         sc.get_dynamical_correlator(mode="ED", name=[sc.Sz[0], sc.Sz[0]],
                                      submode="ED",
                                      es=np.linspace(0.2, 3., 12), delta=0.1)
-
-
-def test_excited_states_beyond_the_hilbert_space_raise():
-    """Asking for more states than exist has no answer; the non-Hermitian
-    Krylov route spun for minutes printing "state is not normalizable"
-    instead of saying so (dcex's own default nex=20 on a 16-dimensional
-    chain)."""
-    sc = heisenberg(n=4)
-    with pytest.raises(ValueError):
-        sc.get_excited_states(n=20)  # dimension is 2**4 = 16
 
 
 # -------------------------------------------------- conserved-sector mode
@@ -342,21 +262,6 @@ def test_sector_site_and_pair_entropies_work(itensor_version):
     sec.get_pair_entropy(wf2, 1, 4)  # must not raise
 
 
-def test_sector_correlation_matrix_default_mode_works():
-    """get_correlation_matrix's hardcoded default dmmode="fast" applies
-    single-fermion operators to the state, which changes the particle
-    number and so always raised in sector mode -- while
-    dmmode="explicit"/"full" returned the right answer on the same
-    chain."""
-    fc = hopping_chain(n=4)
-    ref = fc.get_correlation_matrix()
-    fc2 = hopping_chain(n=4)
-    fc2.set_conserved_sector(Nf=2)
-    fc2.gs_energy()
-    got = fc2.get_correlation_matrix()  # default dmmode
-    assert np.allclose(np.asarray(got), np.asarray(ref), atol=1e-5)
-
-
 # ------------------------------------------------------ pyitensor backend
 
 def test_pyitensor_rejects_an_out_of_range_site():
@@ -407,19 +312,3 @@ def test_thermal_chain_rejects_a_negative_temperature():
     both branches into an UnboundLocalError)."""
     with pytest.raises(ValueError):
         thermal.Thermal_Spin_Chain(["S=1/2"] * 2, T=-1.0)
-
-
-def test_get_distribution_dispatches_through_get_mode():
-    """These were the only public entry points that never called
-    get_mode(), so every route into ED handed session-only code an ED
-    State: "'State' object has no attribute 'cpp_handle'"."""
-    sc = heisenberg(n=4)
-    with pytest.raises(NotImplementedError):
-        sc.get_distribution_moments(mode="ED", X=sc.Sz[0])
-
-
-def test_dead_evolution_method_is_gone():
-    """Many_Body_Chain.evolution() called timedependent.evolution(), which
-    does not exist, so it raised AttributeError on every backend."""
-    sc = heisenberg(n=4)
-    assert not hasattr(sc, "evolution")

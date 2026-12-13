@@ -27,10 +27,10 @@ pytestmark = pytest.mark.filterwarnings(
 
 
 @pytest.mark.parametrize("version", VERSIONS)
-@pytest.mark.parametrize("seed", (0, 1, 2))
+@pytest.mark.parametrize("seed", (0,))
 def test_a_truncated_head_is_handed_over(version, seed):
     """The head at maxm 12 of 32 and 10 sweeps is exported and handed
-    over on both backends, for every basis and every start. The export
+    over on both backends, for every basis, from one start. The export
     keeps its certificate: a residual within REAL_TOL, or a removed
     weight within the truncation of the solve. On "python" the energy of
     the real state is that of the solved one to the removed weight times
@@ -128,28 +128,6 @@ def test_real_export_takes_what_the_truncation_explains():
     assert 1.0 - abs(np.vdot(r, v))**2 == pytest.approx(dropped, abs=1e-12)
     with pytest.raises(RuntimeError, match="truncation of its solve"):
         nrgmps.real_export(As, Cs, allowed=0.5*dropped)
-
-
-def test_real_export_refuses_a_complex_mixture():
-    """|a> + i |b> is not real up to a phase: the real gauge would remove
-    a weight of order one, far above the truncation of any solve that
-    is worth handing over."""
-    As, Cs = gauged(mixture(1.0))
-    with pytest.raises(RuntimeError, match="not real up to a phase"):
-        nrgmps.real_export(As, Cs, allowed=1e-2)
-
-
-def test_truncation_weight_reads_the_sweep_record():
-    """The bound is the largest discarded weight of the last sweep times
-    the number of bonds, and zero for a state with no sweep record."""
-    class Chain(object):
-        gs_certificate = None
-    c = Chain()
-    assert nrgmps.truncation_weight(c, 5) == 0.0
-    c.gs_certificate = dict(truncerr=2e-4)
-    assert nrgmps.truncation_weight(c, 5) == pytest.approx(1e-3)
-    c.gs_certificate = dict(truncerr=None)
-    assert nrgmps.truncation_weight(c, 5) == 0.0
 
 
 def test_the_sweep_record_of_a_head_follows_its_state():

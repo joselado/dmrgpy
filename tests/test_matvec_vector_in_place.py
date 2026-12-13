@@ -65,10 +65,9 @@ def _reference(pieces, order_in, order_out, v):
     return t.transpose_to(list(order_out)).reshape(-1)
 
 
-@pytest.mark.parametrize("real", [False, True])
-@pytest.mark.parametrize("nsite,left,right", [
-    (2, True, True), (2, False, True), (2, True, False),
-    (1, True, True), (1, False, True), (1, True, False), (0, True, True)])
+@pytest.mark.parametrize("nsite,left,right,real", [
+    (2, True, True, False), (2, False, True, True), (1, True, False, False),
+    (0, True, True, True)])
 def test_in_place_plan_matches_the_contraction(real, nsite, left, right):
     with bk.real_arithmetic(real):
         pieces, order_in, order_out = _chain(nsite, left, right, real, 5)
@@ -158,11 +157,4 @@ def test_a_hermitian_tdvp_step_takes_the_in_place_plan(monkeypatch,
     seen = _tdvp_plans(monkeypatch, False, num_center)
     assert seen and all(seen)
     seen = _tdvp_plans(monkeypatch, True, num_center)
-    assert seen and not any(seen)
-
-
-def test_the_tdvp_switch_turns_the_in_place_plan_off(monkeypatch):
-    from dmrgpy.pyitensor import tdvp
-    monkeypatch.setattr(tdvp, "IN_PLACE_HERMITIAN", False)
-    seen = _tdvp_plans(monkeypatch, False, 2)
     assert seen and not any(seen)

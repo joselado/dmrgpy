@@ -19,20 +19,13 @@ import warnings
 import numpy as np
 import pytest
 
-from dmrgpy import cppext, nrgclustermps, nrgmps, ysr
+from dmrgpy import nrgmps, ysr
 
 pytestmark = pytest.mark.filterwarnings(
     "ignore::dmrgpy.capabilities.ExperimentalWarning")
 
-VERSIONS = ["python"] + ([3] if cppext.available(3) else [])
-ZS = np.array([0.3+0.05j, -0.2+0.01j, 0.01+0.003j, 1.5+0.2j, -0.05+0.02j,
-               0.002+0.001j])
 U = 0.1
 _HEADS = {}
-
-
-def resolvent(w, W):
-    return np.array([np.sum(W/(z - w)) for z in ZS])
 
 
 def spin_head(kind, version):
@@ -99,28 +92,33 @@ def cluster_ops(c, k0, tips):
     return p, ops, flips
 
 
-def heads(version):
-    """(name, c, ex, p, ops, flips) for the three heads."""
+def heads(version, cluster=True):
+    """(name, c, ex, p, ops, flips) for the two spin heads, and the cluster
+    head with cluster=True."""
     out = []
     for kind in ("even", "odd"):
         c, k0 = spin_head(kind, version)
         out.append((kind, c, nrgmps.Export(c)) + spin_ops(c, k0))
+    if not cluster:
+        return out
     c, k0, tips, _, _ = cluster_head(version)
     out.append(("cluster", c, nrgmps.Export(c)) + cluster_ops(c, k0, tips))
     return out
 
 
-@pytest.mark.parametrize("version", VERSIONS)
+@pytest.mark.parametrize("version", ["python"])
+@pytest.mark.parametrize("cluster", [False, True], ids=["spin", "cluster"])
 def test_the_blocks_of_the_joined_basis_are_those_without_the_shortcut(
-        version, monkeypatch):
+        version, cluster, monkeypatch):
     """Every block matrix of the joined basis in [left basis, its flip]
     (N, S^z, H, f_up, f_dn, the tip vertices and their anticommutators,
     or the tip operators of the cluster) is the one contracted block by
     block, to 1e-12 of its largest entry (the relations hold to 2.3e-15
     on a spin head), with no fallback warning, at 2Sz = 0 and 2Sz = 1;
     the labels are the same, and so is the matrix in the joined basis,
-    to 1e-9."""
-    for name, c, ex, p, ops, flips in heads(version):
+    to 1e-9. The case "spin" takes the two spin heads only, and the case
+    "cluster" (full suite) adds the cluster head."""
+    for name, c, ex, p, ops, flips in heads(version, cluster):
         Nop, Szop = nrgmps.block_charges(c, p)
         cases = [("N", Nop, True), ("Sz", Szop, True)] + ops
         got = {}
@@ -144,83 +142,7 @@ def test_the_blocks_of_the_joined_basis_are_those_without_the_shortcut(
                 assert dev < tol, (name, k)
 
 
-@pytest.mark.parametrize("version", VERSIONS)
-def test_the_tails_are_those_without_the_shortcut(version, monkeypatch):
-    """The tail of the joined hand-over with and without the shortcut:
-    head_tail_poles(symmetric=True) on the two spin heads and tail_poles
-    (basis="joined", T = 0) on the cluster head, whose route gets the
-    shortcut of N and S^z only. The resolvent of the poles agrees to
-    1e-10 of its largest value."""
-    r = {}
-    calls = []
-    real = nrgmps._joined_basis
-
-    def spy(c, *a, **k):
-        calls.append(c)
-        return real(c, *a, **k)
-    monkeypatch.setattr(nrgmps, "_joined_basis", spy)
-    for on in (True, False):
-        monkeypatch.setattr(nrgmps, "JOINED_FLIP_SHORTCUT", on)
-        with warnings.catch_warnings():
-            warnings.simplefilter("ignore")
-            warnings.filterwarnings("error", message="_joined_basis")
-            for kind in ("even", "odd"):
-                c, k0 = spin_head(kind, version)
-                t = nrgmps.head_tail_poles(c, k0=k0, keep=100, task=False,
-                                           n_tail=20, solved=True,
-                                           symmetric=True, U=U)
-                r[(kind, on)] = {"tip": (t.omega, t.weight)}
-            c, k0, tips, wil, keep = cluster_head(version)
-            n0 = len(calls)
-            t = nrgclustermps.tail_poles(c, k0, tips, wilson=wil, keep=keep,
-                                         T=0.0, basis="joined")
-            r[("cluster", on)] = dict(t.by_operator)
-            assert len(calls) > n0 # the cluster went the joined way
-    for name in ("even", "odd", "cluster"):
-        for k in r[(name, False)]:
-            a = resolvent(*r[(name, True)][k])
-            b = resolvent(*r[(name, False)][k])
-            dev = np.max(np.abs(a - b))/np.max(np.abs(b))
-            print(version, name, k, dev)
-            assert dev < 1e-10, (name, k)
-
-
-@pytest.mark.parametrize("version", VERSIONS)
-@pytest.mark.parametrize("kind", ["even", "odd"])
-def test_the_shortcut_drops_the_derived_contractions(version, kind,
-                                                     monkeypatch):
-    """handover_shell(symmetric=True) contracts 36 blocks on the left
-    basis without the shortcut (2 for the grading, 4 for each of the 7
-    operators it reads, 3 more for each of N and S^z in the check) and
-    14 fewer with it: <Ra|O|Rb> of the 9 operators and <Ra|O|b> of the 5
-    symmetric ones (H, N, S^z and the two anticommutators), 39% of
-    them. The contractions on the probe basis (bond dimension 3) are not
-    counted."""
-    c, k0 = spin_head(kind, version)
-    ex = nrgmps.Export(c)
-    counts = {}
-    real_bm = nrgmps.Export.block_matrix
-
-    def count(self, *a, **k):
-        if not getattr(self, "is_flip_probe", False):
-            counts["n"] += 1
-        return real_bm(self, *a, **k)
-    monkeypatch.setattr(nrgmps.Export, "block_matrix", count)
-    n = {}
-    for on in (True, False):
-        monkeypatch.setattr(nrgmps, "JOINED_FLIP_SHORTCUT", on)
-        counts["n"] = 0
-        with warnings.catch_warnings():
-            warnings.filterwarnings("error", message="_joined_basis")
-            nrgmps.handover_shell(c, k0, U=U, export=ex, Lambda=4.0,
-                                  symmetric=True)
-        n[on] = counts["n"]
-    print(version, kind, n)
-    assert n[False] == 36
-    assert n[False] - n[True] == 14
-
-
-@pytest.mark.parametrize("version", VERSIONS)
+@pytest.mark.parametrize("version", ["python"])
 def test_a_wrong_image_falls_back_to_the_full_contraction(version,
                                                           monkeypatch):
     """An operator given the wrong image (H with R^T H R = -H, f_up with

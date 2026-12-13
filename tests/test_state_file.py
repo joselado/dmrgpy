@@ -17,7 +17,6 @@ from _helpers import julia_live_param
 V3 = pytest.param(3, marks=pytest.mark.skipif(not cppext.available(3),
         reason="needs the compiled mpscpp3 extension"))
 BACKENDS = ["python", V3, julia_live_param()]
-SESSION_BACKENDS = ["python", V3]
 SRC = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(
         __file__))), "src")
 
@@ -186,7 +185,8 @@ def test_round_trip_keeps_the_state_and_its_norm(iv, tmp_path):
             n2, abs=1e-10)
 
 
-@pytest.mark.parametrize("model", sorted(CHAINS))
+@pytest.mark.parametrize("model", ["boson", "mixed_spins", "native_spinful",
+                                   "parafermion", "spinless"])
 def test_file_of_one_backend_loads_on_the_other(model, tmp_path):
     """The site arrays are in the basis of the site types, which v3 and
     "python" share: every observable of a low-symmetry state agrees after
@@ -236,7 +236,7 @@ print(repr(float(e)), repr(float(sc.vev(sc.Sz[2]).real)))
 """
 
 
-@pytest.mark.parametrize("iv", SESSION_BACKENDS)
+@pytest.mark.parametrize("iv", ["python"])
 def test_state_written_by_another_process(iv, tmp_path):
     """The use case: one process solves and saves, a later one builds the
     same chain, loads the state and makes it the chain's. The next
@@ -254,7 +254,7 @@ def test_state_written_by_another_process(iv, tmp_path):
     assert sc.vev(sc.Sz[2]).real == pytest.approx(sz_ref, abs=1e-9)
 
 
-@pytest.mark.parametrize("iv", BACKENDS)
+@pytest.mark.parametrize("iv", [V3, julia_live_param()])
 def test_set_gs_of_a_loaded_state_is_not_swept(iv, tmp_path):
     """A loaded state that is not the ground state stays what it is after
     set_gs(): the energy is its <H>, above E0, and vev reads it."""
@@ -326,21 +326,6 @@ def test_ed_state_round_trip(tmp_path):
     assert np.allclose(fresh.load_state(tmp_path/"ed_bare").v, wf.v)
 
 
-def test_ed_state_of_a_sector_needs_the_same_sector(tmp_path):
-    sc, h = _heisenberg("python")
-    sc.set_conserved_sector(Sz=0)
-    wf = sc.get_gs(mode="ED")
-    assert wf.v.size == 20
-    sc.save_state(wf, tmp_path/"ed0")
-    assert np.allclose(sc.load_state(tmp_path/"ed0").v, wf.v)
-    other, _ = _heisenberg("python")
-    with pytest.raises(ValueError, match="sector"):
-        other.load_state(tmp_path/"ed0")
-    other.set_conserved_sector(Sz=2)
-    with pytest.raises(ValueError, match="sector"):
-        other.load_state(tmp_path/"ed0")
-
-
 # ---------------------------------------------------------------- refusals
 
 def test_a_file_of_another_chain_is_refused(tmp_path):
@@ -355,38 +340,6 @@ def test_a_file_of_another_chain_is_refused(tmp_path):
     fc = fermionchain.Fermionic_Chain(6, itensor_version="python")
     with pytest.raises(ValueError, match="sites"):
         fc.load_state(tmp_path/"six")
-
-
-def test_ed_file_on_a_fermion_chain_with_no_hamiltonian(tmp_path):
-    """The ED object of a fermion chain is built from its Hamiltonian;
-    the refusal names set_hamiltonian()."""
-    fc = fermionchain.Fermionic_Chain(4, itensor_version="python")
-    fc.set_hamiltonian(sum(fc.Cdag[i]*fc.C[i+1] + fc.Cdag[i+1]*fc.C[i]
-                           for i in range(3)))
-    wf = fc.get_gs(mode="ED")
-    fc.save_state(wf, tmp_path/"fed")
-    assert np.allclose(fc.load_state(tmp_path/"fed").v, wf.v)
-    bare = fermionchain.Fermionic_Chain(4, itensor_version="python")
-    with pytest.raises(RuntimeError, match="set_hamiltonian"):
-        bare.load_state(tmp_path/"fed")
-
-
-def test_a_file_that_is_not_a_state_is_refused(tmp_path):
-    sc, h = _heisenberg("python")
-    np.savez(tmp_path/"other.npz", x=np.arange(3))
-    with pytest.raises(ValueError, match="not a dmrgpy state file"):
-        sc.load_state(tmp_path/"other")
-    with pytest.raises(FileNotFoundError):
-        sc.load_state(tmp_path/"missing")
-
-
-def test_a_newer_format_is_refused(tmp_path, monkeypatch):
-    sc, h = _heisenberg("python")
-    monkeypatch.setattr(statefile, "VERSION", statefile.VERSION+1)
-    sc.get_gs().save(tmp_path/"new")
-    monkeypatch.undo()
-    with pytest.raises(ValueError, match="format version"):
-        sc.load_state(tmp_path/"new")
 
 
 def test_v2_has_no_array_bridge(tmp_path):

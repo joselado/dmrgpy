@@ -35,8 +35,7 @@ import numpy as np
 import pytest
 import scipy.linalg as dlg
 
-from dmrgpy import fermionchain, infinitechain, mpsalgebra, spinchain, timedependent
-from dmrgpy.mpsalgebratk import disentangle
+from dmrgpy import infinitechain, mpsalgebra, spinchain, timedependent
 from dmrgpy.mpsalgebratk.disentangle import get_representation
 from dmrgpy.pyitensor import backend as bk
 from dmrgpy.pyitensor import chain as chainmod
@@ -59,22 +58,6 @@ def spin_manifold():
         warnings.simplefilter("ignore")
         es, wfs = sc.get_excited_states(n=4)
     return sc, np.real(es), wfs
-
-
-@pytest.fixture(scope="module")
-def fermion_manifold():
-    """The same for a 2-site spinless fermion chain with pairing."""
-    fc = fermionchain.Fermionic_Chain(2, itensor_version="python")
-    h = 0.8*fc.Cdag[0]*fc.C[1] + 0.8*fc.Cdag[1]*fc.C[0] \
-        + 0.5*(fc.C[0]*fc.C[1] + fc.Cdag[1]*fc.Cdag[0]) \
-        + 0.3*fc.N[0] - 0.4*fc.N[1]
-    fc.set_hamiltonian(h)
-    fc.maxm, fc.nsweeps = 8, 20
-    np.random.seed(0)
-    with warnings.catch_warnings():
-        warnings.simplefilter("ignore")
-        es, wfs = fc.get_excited_states(n=4)
-    return fc, np.real(es), wfs
 
 
 @pytest.fixture(scope="module")
@@ -112,12 +95,10 @@ def _coefficients(wfs, out):
 def _unproven(chain, which):
     if which == "spin":
         return 1j*chain.Sx[0]*chain.Sy[0]            # exactly -Sz0/2
-    if which == "parafermion":
-        return chain.Sig[0] + chain.Sigd[0]          # spectrum 2,-1,-1 per site
-    return chain.C[0]*chain.Adag[1] + chain.Cdag[0]*chain.A[1] # a hopping
+    return chain.Sig[0] + chain.Sigd[0]          # spectrum 2,-1,-1 per site
 
 
-@pytest.mark.parametrize("which", ["spin", "fermion", "parafermion"])
+@pytest.mark.parametrize("which", ["spin", "parafermion"])
 def test_unproven_hermitian_operator_gives_an_orthonormal_eigenbasis(request, which):
     chain, es, wfs = _manifold(request, which)
     A = _unproven(chain, which)
@@ -133,63 +114,6 @@ def test_unproven_hermitian_operator_gives_an_orthonormal_eigenbasis(request, wh
     assert np.max(np.abs(ma_out - np.diag(np.diag(ma_out)))) < 1e-12
 
 
-@pytest.mark.parametrize("which", ["spin", "fermion", "parafermion"])
-def test_bare_proof_would_have_taken_eig(request, which, monkeypatch):
-    """The pre-fix decision, rebuilt: the O(1) Gram error comes back."""
-    chain, es, wfs = _manifold(request, which)
-    monkeypatch.setattr(disentangle, "_is_hermitian", lambda w, A: A.is_hermitian())
-    out = mpsalgebra.disentangle_manifold(wfs, _unproven(chain, which))
-    # 0.35, 0.32 and 0.165 measured
-    err = np.max(np.abs(_gram(out) - np.eye(len(out))))
-    if which == "fermion" and err < 1e-12:
-        # the old decision fails only when LAPACK's eig returns a basis of
-        # the degenerate level that is not orthonormal: it does with MKL
-        # and did not with the cluster's LAPACK on 2026-12-06 (4.4e-16),
-        # so there is nothing to rebuild there
-        pytest.skip("this LAPACK's eig gives an orthonormal basis here")
-    assert err > 1e-3
-
-
-def _projectors(evals, V, tol=1e-8):
-    """{eigenvalue: projector onto its eigenspace} from the columns of V"""
-    out = {}
-    for e in np.unique(np.round(np.real(evals)/tol)*tol):
-        cols = V[:, np.abs(np.real(evals) - e) < 10*tol]
-        out[e] = cols @ cols.conj().T
-    return out
-
-
-@pytest.mark.parametrize("which,spelling", [("spin", "non-degenerate"),
-                                            ("spin", "degenerate"),
-                                            ("fermion", "non-degenerate")])
-def test_proven_operator_output_is_unchanged(request, which, spelling):
-    """A proven operator takes eigh as before; only the matrix eigh reads
-    moved, from ma's lower triangle to its Hermitian part, which differ at
-    roundoff on an exact manifold. So the eigenvectors of a non-degenerate
-    operator agree with the old ones up to a phase, and a degenerate
-    operator's eigenspaces agree (the basis inside one is arbitrary, and
-    a 1e-16 perturbation may rotate it)."""
-    chain, es, wfs = _manifold(request, which)
-    if which == "fermion":
-        A = 0.3*chain.N[0] + 0.1*chain.N[1]
-    elif spelling == "non-degenerate":
-        A = 0.3*chain.Sz[0] + 0.1*chain.Sz[1]
-    else:
-        A = -0.5*chain.Sz[0]
-    assert A.is_hermitian()
-    ma = get_representation(wfs, A)
-    old_e, old_V = dlg.eigh(ma) # the pre-fix branch, verbatim
-    new_V = _coefficients(wfs, mpsalgebra.disentangle_manifold(wfs, A))
-    if spelling == "non-degenerate":
-        overlaps = np.abs(np.sum(old_V.conj()*new_V, axis=0))
-        assert np.max(np.abs(overlaps - 1)) < 1e-12
-    else:
-        old_P, new_P = _projectors(old_e, old_V), _projectors(old_e, new_V)
-        assert sorted(old_P) == sorted(new_P)
-        for e in old_P:
-            assert np.max(np.abs(old_P[e] - new_P[e])) < 1e-12
-
-
 def test_non_hermitian_operator_still_takes_eig(spin_manifold):
     chain, es, wfs = spin_manifold
     A = chain.Sx[0] + 1j*chain.Sy[0] + 0.3*chain.Sz[0] + 0.1*chain.Sz[1]
@@ -197,16 +121,6 @@ def test_non_hermitian_operator_still_takes_eig(spin_manifold):
     new_V = _coefficients(wfs, mpsalgebra.disentangle_manifold(wfs, A))
     old_V = dlg.eig(get_representation(wfs, A))[1]
     assert np.max(np.abs(new_V - old_V)) < 1e-12
-
-
-def test_states_without_a_chain_fall_back_to_the_bare_proof(spin_manifold):
-    chain = spin_manifold[0]
-
-    class Stateless:
-        MBO = None
-
-    assert disentangle._is_hermitian([Stateless()], chain.Sz[0])
-    assert not disentangle._is_hermitian([Stateless()], 1j*chain.Sx[0]*chain.Sy[0])
 
 
 # ------------------------------------------------------------ finding 6
@@ -226,29 +140,16 @@ def _kpm_finite(ic, **wk):
     return np.real(np.asarray(y))
 
 
-@pytest.mark.parametrize("typo", ["kpm_nscale", "kpmscale", "max_m", "nsweep"])
+@pytest.mark.parametrize("typo", ["max_m"])
 def test_misspelled_window_key_raises(heisenberg_ic, typo):
     with pytest.raises(TypeError, match=r"unknown window_chain_kwargs key\(s\): %s\." % typo):
         _kpm_finite(heisenberg_ic, **{typo: 3})
 
 
-def test_every_unknown_window_key_is_named_sorted(heisenberg_ic):
-    with pytest.raises(TypeError, match=r"key\(s\): kpm_nscale, max_m\."):
-        _kpm_finite(heisenberg_ic, max_m=2, kpm_nscale=3)
-
-
-@pytest.mark.parametrize("key,value", [("itensor_version", 3), ("mode", "ED")])
+@pytest.mark.parametrize("key,value", [("mode", "ED")])
 def test_backend_keys_are_rejected_by_name(heisenberg_ic, key, value):
     with pytest.raises(TypeError, match=r"cannot set %s: .*this chain's own backend" % key):
         _kpm_finite(heisenberg_ic, **{key: value})
-
-
-@pytest.mark.parametrize("key", ["gs_energy", "_session"])
-def test_method_or_private_window_key_raises(heisenberg_ic, key):
-    # both pass hasattr(), and setting either would overwrite the chain's
-    # own behaviour or state rather than a setting
-    with pytest.raises(TypeError, match=r"unknown window_chain_kwargs key\(s\): %s" % key):
-        _kpm_finite(heisenberg_ic, **{key: None})
 
 
 def test_correct_window_key_still_moves_the_spectrum(heisenberg_ic):
@@ -289,9 +190,11 @@ _FINE = np.linspace(1.0e-3, 1.4e-3, 4000) # refined around the 1.16 meV line
 
 
 @pytest.mark.parametrize("label,grid", [
-    ("coarse then fine", np.concatenate([_COARSE, _FINE])),
-    ("fine then coarse", np.concatenate([_FINE, _COARSE])),
-    ("descending", np.sort(np.concatenate([_COARSE, _FINE]))[::-1].copy()),
+    pytest.param("fine then coarse", np.concatenate([_FINE, _COARSE]),
+                 id="fine then coarse-grid1"),
+    pytest.param("descending",
+                 np.sort(np.concatenate([_COARSE, _FINE]))[::-1].copy(),
+                 id="descending-grid2"),
 ])
 def test_kondo_terms_do_not_depend_on_the_order_of_es(zeeman_spin, label, grid):
     p_ref, s_ref, _ = _both_terms(zeeman_spin, np.sort(grid))
@@ -301,14 +204,6 @@ def test_kondo_terms_do_not_depend_on_the_order_of_es(zeeman_spin, label, grid):
     assert np.max(np.abs(s - s_ref)) < 1e-12*np.max(np.abs(s_ref))
     # the sum-rule check sees the right weight, 0.7495 of 0.75
     assert caught == []
-
-
-def test_kondo_terms_accept_es_as_a_list(zeeman_spin):
-    grid = np.concatenate([_COARSE, _FINE])
-    p_ref, s_ref, _ = _both_terms(zeeman_spin, np.sort(grid))
-    p, s, _ = _both_terms(zeeman_spin, list(grid))
-    assert np.max(np.abs(p - p_ref)) < 1e-12*np.max(np.abs(p_ref))
-    assert np.max(np.abs(s - s_ref)) < 1e-12*np.max(np.abs(s_ref))
 
 
 # ------------------------------------------------------------ finding 18
@@ -379,7 +274,7 @@ def _flag_gated_strip(psi):
     return chainmod._strip_sweep(psi)
 
 
-@pytest.mark.parametrize("flag_off", ["clear", "suspend"])
+@pytest.mark.parametrize("flag_off", ["clear"])
 def test_padded_state_evolved_with_the_flag_off_follows_the_unpadded_run(flag_off, monkeypatch):
     """tdvp_gse_sweeps=0: one-site TDVP from the Neel product state keeps
     bond dimension 1, so <Sz_0> stays at -1/2 unpadded; the padded state
@@ -391,25 +286,3 @@ def test_padded_state_evolved_with_the_flag_off_follows_the_unpadded_run(flag_of
     monkeypatch.setattr(chainmod, "_strip_bond_padding", _flag_gated_strip)
     before, _ = _evolve("neel", K18, 0, flag_off)
     assert np.max(np.abs(before - unpadded)) > 1e-2
-
-
-def test_padded_entangled_state_evolved_with_the_flag_off_follows_the_unpadded_run():
-    """The same on an entangled start (true bonds [2,4,8,5,8,4,2] at K=8),
-    where the effect sat inside the method's own error: 7.0e-8 before."""
-    unpadded, _ = _evolve("dimer", None, 0, K=8)
-    padded, _ = _evolve("dimer", 8, 0, K=8)
-    assert np.max(np.abs(padded - unpadded)) < 1e-12
-
-
-@pytest.mark.parametrize("start,sweeps", [("neel", 0), ("neel", 3),
-                                          ("dimer", 0), ("dimer", 3)])
-def test_unpadded_runs_are_bit_identical(start, sweeps, monkeypatch):
-    """With the flag off and nothing to strip, the state goes into the
-    evolution exactly as it came in, as the flag-gated strip left it; an
-    ungated sweep would re-gauge it (7e-16 to 4e-11, measured by the
-    reviewer)."""
-    K = K18 if start == "neel" else 8
-    fixed, _ = _evolve(start, None, sweeps, K=K)
-    monkeypatch.setattr(chainmod, "_strip_bond_padding", lambda psi: psi)
-    today, _ = _evolve(start, None, sweeps, K=K)
-    assert np.array_equal(fixed, today)

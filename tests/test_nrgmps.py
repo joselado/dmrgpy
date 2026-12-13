@@ -32,7 +32,7 @@ def _head(ns, n, version):
     return nrgmps.head_state(fc)
 
 
-@pytest.mark.parametrize("version", VERSIONS)
+@pytest.mark.parametrize("version", ["python"])
 def test_flow_diagram_is_exact_where_the_left_basis_is_complete(version):
     """One spin and 5 Wilson sites: the left basis of the Wilson sites 0
     and 1 holds the whole physical block (8 and 32 states), so the block
@@ -56,8 +56,13 @@ def test_flow_diagram_is_exact_where_the_left_basis_is_complete(version):
     assert np.max(np.abs(fd[2]["levels"] - ex2[:16])) > 0.1
 
 
-@pytest.mark.parametrize("version", VERSIONS)
-@pytest.mark.parametrize("k0,T", [(0, 0.0), (1, 0.0), (1, 0.05)])
+# T > 0 on "python" in the default suite, T = 0 on v3 in the full suite
+COMPLETE_CASES = [pytest.param("python", 1, 0.05, id="1-0.05-python")]
+if cppext.available(3):
+    COMPLETE_CASES.append(pytest.param(3, 1, 0.0, id="1-0.0-3"))
+
+
+@pytest.mark.parametrize("version,k0,T", COMPLETE_CASES)
 def test_handover_with_a_complete_basis_equals_the_full_nrg(version, k0, T):
     """pad_bonds="full" completes the left basis at the hand-over to the
     whole space of the block, so the DMRG head plus the NRG tail is the
@@ -78,7 +83,7 @@ def test_handover_with_a_complete_basis_equals_the_full_nrg(version, k0, T):
     assert r.total == pytest.approx(r.sum_rule, abs=1e-12)
 
 
-@pytest.mark.parametrize("version", VERSIONS)
+@pytest.mark.parametrize("version", ["python"])
 def test_two_spins_handover_with_a_complete_basis(version):
     """The same with two spins and the bath on the first one, a
     long-range Kondo term: the hand-over at the Wilson site 0."""
@@ -118,13 +123,6 @@ def test_graded_basis_refuses_a_mixed_basis():
     P = R[:, :1] # one vector mixing the two charges
     with pytest.raises(RuntimeError):
         nrgmps.graded_basis(P.T @ N @ P, P.T @ S @ P)
-
-
-def test_block_matrix_refuses_an_operator_outside_the_block():
-    c, e0 = _head(1, 5, "python")
-    ex = nrgmps.Export(c)
-    with pytest.raises(ValueError):
-        ex.block_matrix(c.Nup[4], 2)
 
 
 def test_submode_nrg_exact_head_is_the_exact_start_shell():
@@ -225,12 +223,13 @@ def test_cut_and_fade_joins_of_tail_and_task():
     every pole of both routes times its share, the tail alone below
     w_join/window and TASK alone above w_join*window, and it carries the
     sum rule as the cut does (measured on 3 spins: the cut 0.02 to 0.3%
-    off, the fade 0.2 to 0.4%, README section 6)."""
+    off, the fade 0.2 to 0.4%, README section 6). Here at keep 100 on a
+    tail of 30 sites."""
     J = 0.4*ysr.lambda_factor(4.0)
     fc = ysr.spin_chain_on_metal(1, 7, JK=J, Lambda=4.0,
                                  itensor_version="python")
     fc.maxm, fc.nsweeps = 64, 20
-    kw = dict(m=4, keep=200, nkry=80)
+    kw = dict(m=4, keep=100, nkry=80, n_tail=30)
     rc = nrgmps.head_tail_poles(fc, join="cut", **kw)
     c = rc.chain
     rf = nrgmps.head_tail_poles(c, solved=True, join="fade", **kw)
@@ -275,7 +274,7 @@ def test_real_gauge_with_tiny_schmidt_values():
     assert sh.info["chi"] == 8 # the spin and the Wilson site 0
 
 
-@pytest.mark.parametrize("version", VERSIONS)
+@pytest.mark.parametrize("version", ["python"])
 def test_head_state_takes_the_lower_zeeman_member(version):
     """With B > 0 on the spins and an odd number of electrons the head is
     the 2Sz = -1 member, the ground state, and not the 2Sz = +1 one."""
@@ -286,17 +285,6 @@ def test_head_state_takes_the_lower_zeeman_member(version):
     c, e0 = nrgmps.head_state(fc)
     assert c.head_sector == dict(Nf=7, Sz=-1)
     assert e0 == pytest.approx(fc.gs_energy(mode="ED"), abs=1e-8)
-
-
-def test_tail_chain_stays_above_the_broken_end():
-    """The tail chain ends before its scale falls below 1e-30, where
-    wilson_chain loses its precision (99 sites at Lambda = 4)."""
-    assert nrgmps.max_sites(4.0) == 99
-    fc = ysr.kondo_chain(6, J=0.4, Lambda=4.0, itensor_version="python")
-    eps, t = nrgmps.tail_chain(fc)
-    assert len(eps) == 99
-    assert np.max(np.abs(eps)/np.abs(np.append(t, t[-1]))) < 1.0
-    assert abs(t[-1]) < 1e-28
 
 
 def test_a_small_handover_basis_warns():
@@ -322,7 +310,7 @@ def _doublet_head(version):
     return c, eps, t
 
 
-@pytest.mark.parametrize("version", VERSIONS)
+@pytest.mark.parametrize("version", ["python"])
 def test_the_spin_flip_gives_the_partner_member(version):
     """R = exp(-i pi S^y_tot), site by site (spin_flip_matrix), maps the
     head onto the other member of its doublet: the same energy, the
@@ -340,7 +328,7 @@ def test_the_spin_flip_gives_the_partner_member(version):
     assert abs(ex.overlap(exr, last)[0, 0]) < 1e-12
 
 
-@pytest.mark.parametrize("version", VERSIONS)
+@pytest.mark.parametrize("version", ["python"])
 def test_a_symmetric_handover_is_closed_under_the_flip(version):
     """The left basis of one member of a doublet is not closed under the
     flip (partner blocks of different sizes); the joined basis of both
@@ -367,7 +355,7 @@ def test_a_symmetric_handover_is_closed_under_the_flip(version):
                          - resolvent(rr.omega, rr.weight))) < 1e-11
 
 
-@pytest.mark.parametrize("version", VERSIONS)
+@pytest.mark.parametrize("version", ["python"])
 def test_auto_joins_the_flipped_basis_at_zero_field(version):
     """symmetric="auto" (the default) takes the joined basis at B = 0 for
     every head (audit_2026_12_13): for a head with an odd number of
@@ -450,23 +438,6 @@ def test_a_python_sector_solve_keeps_the_deep_wilson_hoppings():
     psi = s.wf0
     E = lambda m: complex(inner(psi, m, psi)).real
     assert abs(E(s._solve_H()) - E(s.H) - E(s._penalty_mpo())) < 1e-9
-
-
-def test_bond_cutoff_factor_reads_the_weakest_bond():
-    """m^2 of the per-bond rule: 1 for a uniform chain, s^2 for a weak link
-    of strength s (merged over duplicate terms), and a one-site term sets
-    the largest coefficient but crosses no bond."""
-    from dmrgpy import spinchain
-    from dmrgpy.pyitensor import mpobuilder
-    sc = spinchain.Spin_Chain(["S=1/2"]*5, itensor_version="python")
-    S = lambda i: sc.Sz[i]*sc.Sz[i+1]
-    h = sum(S(i) for i in range(4))
-    f = lambda op: mpobuilder._bond_cutoff_factor(
-        sc._session._ampo(op.to_terms()))
-    assert f(h) == 1.0
-    assert f(h + 3.0*sc.Sz[0]) == pytest.approx(1/9.0, rel=1e-12)
-    weak = h - S(2) + 1e-6*S(2)
-    assert f(weak) == pytest.approx(1e-12, rel=1e-6)
 
 
 def test_a_handover_past_a_lost_bond_warns(monkeypatch):

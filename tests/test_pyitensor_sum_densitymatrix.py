@@ -93,8 +93,7 @@ def _assert_center_last(out):
         assert np.max(np.abs(g - np.eye(right.dim))) < 1e-10
 
 
-CASES = {"two-8": (8, (4, 10)), "two-12": (12, (6, 9)),
-         "three-10": (10, (4, 7, 10)), "three-12": (12, (5, 8, 6))}
+CASES = {"three-12": (12, (5, 8, 6))}
 
 
 @pytest.mark.parametrize("case", sorted(CASES))
@@ -125,8 +124,7 @@ TRUNCATIONS = {"maxdim": dict(cutoff=0.0, maxdim=5),
 TRUNC_CASES = {"two": (10, (6, 8)), "three": (10, (4, 6, 5))}
 
 
-@pytest.mark.parametrize("trunc", sorted(TRUNCATIONS))
-@pytest.mark.parametrize("case", sorted(TRUNC_CASES))
+@pytest.mark.parametrize("case,trunc", [("three", "maxdim"), ("two", "cutoff")])
 def test_truncation_error_is_bounded_by_the_discarded_weight(case, trunc):
     """Both methods discard, bond by bond from the left, the smallest
     Schmidt weights of a sum that is already projected on the left, so the
@@ -214,26 +212,6 @@ def test_one_site_chains():
     assert ma.mpo_is_hermitian(H1)
     H3 = mb.to_mpo(AutoMPO.from_terms(sites, [(1.0, [("S+", 1)])]))
     assert not ma.mpo_is_hermitian(H3)
-
-
-def test_default_and_unknown_methods():
-    """The default is the density-matrix route (the author's pick of
-    2026-11-15) and equals the exact one here, and an unknown name is an error
-    rather than a fallback, also for a single chain, which is returned
-    before any work is done."""
-    assert ma.SUM_METHOD == "densitymatrix"  # the default since 2026-11-15
-    sites, states = _inputs(6, (3, 4))
-    a = _vec(ma.sum_many(states, maxdim=4), sites)
-    b = _vec(ma.sum_many(states, maxdim=4, method="exact"), sites)
-    assert _rel(a, b) < 1e-12
-    c = _vec(ma.sum(states[0], states[1], maxdim=4), sites)
-    assert _rel(c, b) < 1e-12
-    with pytest.raises(ValueError):
-        ma.sum_many(states, method="zipup")
-    with pytest.raises(ValueError):
-        ma.sum(states[0], states[1], method="zipup")
-    with pytest.raises(ValueError):
-        ma.sum_many(states[:1], method="zipup")
 
 
 def test_module_default_is_read_at_call_time(monkeypatch):

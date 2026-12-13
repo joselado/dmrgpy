@@ -28,18 +28,6 @@ def test_gesvd_takes_over_when_gesdd_fails(monkeypatch):
     assert np.allclose((U * S) @ Vh, m, atol=1e-12)
 
 
-def test_the_truncated_svd_survives_a_gesdd_failure(monkeypatch):
-    """The exact-SVD branch of _svd_truncated, below the Gram size."""
-    rng = np.random.default_rng(1)
-    m = rng.normal(size=(8, 12))
-    ref = psvd._svd_truncated(m, 0., None, 1)
-    _failing_gesdd(monkeypatch)
-    U, S, S_host, Vh, keep, disc = psvd._svd_truncated(m, 0., None, 1)
-    assert keep == ref[4]
-    assert np.allclose(S, ref[1], atol=1e-12)
-    assert np.allclose((U * S[:keep]) @ Vh, m, atol=1e-12)
-
-
 def test_nan_entries_still_raise(monkeypatch):
     m = np.ones((5, 4))
     m[2, 1] = np.nan

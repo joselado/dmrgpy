@@ -1,17 +1,15 @@
 """Regression tests for the leftovers of the 2026-09 audit fix round.
 
-Five items that the first round of fix agents could not reach because the
-files were outside their lane:
+Items that the first round of fix agents could not reach because the
+files were outside their lane; the ones still pinned here:
 
   1. audit #12 -- `Parafermionic_Chain.get_dynamical_correlator` shadowed
      the base method and branched on the raw `mode=` argument, so an
      enforced `self.mode="ED"` was ignored and the call went to DMRG
      anyway (SIGABRT on itensor_version=3). The override is now deleted.
-  2. `multioperator.obj2MO`'s bare `raise`, reachable from public API.
-  3. `entropytk/correlationentropy.py`'s bare `raise` on a non-fermionic
-     chain (already fixed by the first round; pinned here).
   4. `pychainwrapper.old2ampo`, a dead rebuild of the permanently-zero
-     `self.exchange`/`self.fields`, and its one dead call site.
+     `self.exchange`/`self.fields`, and its one dead call site
+     (`get_full_hamiltonian` still works).
   5. `Many_Body_Chain.setup_cpp`/`setup_python`/`setup_julia` left the
      chain half-switched when `initialize()` raised.
 
@@ -25,11 +23,8 @@ import numpy as np
 import pytest
 
 from dmrgpy import spinchain, bosonchain, parafermionchain, cppext
-from dmrgpy import multioperator, pychainwrapper
 
 
-needs_v2 = pytest.mark.skipif(not cppext.available(2),
-                              reason="the ITensor v2 extension is not compiled")
 needs_v3 = pytest.mark.skipif(not cppext.available(3),
                               reason="the ITensor v3 extension is not compiled")
 
@@ -86,30 +81,6 @@ def test_parafermion_dynamical_correlator_honours_enforced_ed_mode():
     assert y1 == pytest.approx(y0, abs=1e-12)
 
 
-def test_parafermion_dynamical_correlator_resolves_string_names():
-    """audit #12, second facet: the override never resolved `name=`.
-
-    The documented string form is resolved by
-    `Many_Body_Chain.get_dynamical_correlator` through
-    `operatornames.str2MO`; the override bypassed that, so a string went
-    several frames deep and died inside `EDOperator` with "takes a
-    MultiOperator or another EDOperator, got str". A parafermion chain has
-    no Sx/Sy/Sz, so the right answer for name="ZZ" is a ValueError naming
-    the operator -- not the opaque type error, and not a crash.
-    """
-    sc = parafermion()
-    sc.mode = "ED"
-    with pytest.raises(ValueError, match="not available on this chain"):
-        sc.get_dynamical_correlator(name="ZZ", i=1, j=1,
-                                    es=np.linspace(-1.0, 1.0, 4), delta=0.3)
-
-
-def test_parafermion_class_no_longer_shadows_the_base_dispatcher():
-    """The override contained nothing the base method does not do."""
-    assert ("get_dynamical_correlator"
-            not in parafermionchain.Parafermionic_Chain.__dict__)
-
-
 def test_parafermion_commutation_failure_reports_what_failed():
     """`test_commutation`'s three bare `raise`s said "No active exception
     to reraise"; the diagnostic existed only in a `print`."""
@@ -125,64 +96,7 @@ def test_parafermion_commutation_failure_reports_what_failed():
         bad.test(ntries=200)
 
 
-# -------------------------------------------------------- obj2MO bare raise
-
-def test_obj2MO_reports_what_it_was_given():
-    """`else: raise` -> "RuntimeError: No active exception to reraise".
-
-    Reachable from public API: `gs_energy_generalized(A=...)`, `vev()`,
-    `mpsalgebra` and `infinitechain` all funnel a user-supplied operator
-    through `obj2MO`.
-    """
-    for bad in ["Sz", np.zeros((2, 2)), {"Sz": 0}]:
-        with pytest.raises(TypeError, match="obj2MO"):
-            multioperator.obj2MO(bad)
-
-
-def test_obj2MO_still_accepts_its_three_documented_forms():
-    mo = multioperator.obj2MO([["Sz", 0]])
-    assert type(mo) == multioperator.MultiOperator
-    assert multioperator.obj2MO(mo) is mo
-    assert multioperator.obj2MO(2.0).op[0][0] == pytest.approx(2.0)
-
-
-def test_multioperator_scalar_algebra_errors_name_the_operand():
-    """The same bare-`raise` pattern at the other sites in that file."""
-    mo = multioperator.obj2MO([["Sz", 0]])
-    with pytest.raises(TypeError, match="divide"):
-        mo / "a"
-    with pytest.raises(TypeError, match="numpy array"):
-        mo * np.zeros(3)
-    with pytest.raises(TypeError, match="multiply_scalar"):
-        mo.multiply_scalar("a")
-    # the valid forms are untouched
-    assert (2.0 * mo).op[0][0] == pytest.approx(2.0)
-    assert (mo / 2).op[0][0] == pytest.approx(0.5)
-
-
-# ----------------------------------------- correlation matrix on a spin chain
-
-def test_correlation_matrix_without_operators_on_a_spin_chain():
-    """`print("Unrecognized type",...)` + bare `raise` -> RuntimeError.
-
-    A non-fermionic chain has no C/Cdag to build a default single-particle
-    operator set from; say that, and say `operators=` can be passed.
-    """
-    sc = heisenberg()
-    with pytest.raises(ValueError, match="operators="):
-        sc.get_correlation_matrix()
-
-
-# ----------------------------------------------------- pychainwrapper.old2ampo
-
-def test_old2ampo_is_gone():
-    """It rebuilt a Hamiltonian from `self.exchange`/`self.fields`, which
-    `set_exchange()`/`set_fields()` (both removed) were the only things
-    that ever populated -- so `for c in self.exchange` could only die with
-    "TypeError: 'int' object is not iterable", and the field half
-    referenced a bare undefined name `fields` on top of that."""
-    assert not hasattr(pychainwrapper, "old2ampo")
-
+# ------------------------------------------------------- get_full_hamiltonian
 
 def test_get_full_hamiltonian_still_works_and_says_when_there_is_no_H():
     sc = heisenberg()

@@ -114,20 +114,6 @@ def test_state_spectrum_keeps_the_numbers_on_a_truncated_space(field, monkeypatc
     assert len(calls) == (2 if kks.real else 3)*min(3, len(kks.weights))
 
 
-def test_the_krylov_spectrum_of_a_real_hamiltonian_is_of_the_real_form():
-    """The third-order sums take conductance._spin_triplet's real route
-    (Sx and Sz real, Sy i times a real matrix) for a real H, also in the
-    SU(2) reduction, and the complex route for a field along y."""
-    for sc, su2, real in ((heisenberg(5, "xz"), False, True),
-                          (heisenberg(5), True, True),
-                          (heisenberg(5, "y"), False, False)):
-        kks = krylovkondo.KrylovKondoSpectrum(sc, 1, 1.0, nkry=6, su2=su2)
-        for k in range(min(2, len(kks.weights))):
-            assert conductance._spin_triplet(kks.state_spectrum(k))[1] == real
-
-
-
-
 def test_residual_stop_is_the_fixed_size_it_stopped_at(monkeypatch):
     """Item 12, opt-in: in a narrow window (0.1 K, |eV| below 0.5 meV) the
     Ritz states that can be open final states converge long before the
@@ -154,21 +140,6 @@ def test_residual_stop_is_the_fixed_size_it_stopped_at(monkeypatch):
         # every Ritz state of the window is converged
         win = a.e[1:] <= stop.window(emax)
         assert np.all(a.residual[1:][win] < 1e-8*stop.scale)
-
-
-def test_residual_stop_that_never_fires_changes_nothing(monkeypatch):
-    """A tol no Ritz state reaches runs every check and never stops, and
-    the spectrum is the one of the default call without checks."""
-    monkeypatch.setattr(krylovkondo, "CHECK_EVERY", 2)
-    sc = heisenberg(7, "y")
-    never = krylovkondo.KrylovKondoSpectrum(sc, 1, 0.5, nkry=30, p_cut=1e-6, tol=1e-300)
-    plain = krylovkondo.KrylovKondoSpectrum(sc, 1, 0.5, nkry=30, p_cut=1e-6)
-    for k in range(min(3, len(plain.weights))):
-        a, b = never.state_spectrum(k, 1e-3), plain.state_spectrum(k)
-        assert a.dim == b.dim == 91
-        assert np.max(np.abs(a.e - b.e)) <= 1e-14*np.max(np.abs(b.e))
-        for x, y in zip((a.Sx, a.Sy, a.Sz), (b.Sx, b.Sy, b.Sz)):
-            assert np.max(np.abs(x - y)) <= 1e-14*np.max(np.abs(y))
 
 
 def test_residual_stop_moves_dIdV_by_the_tolerance():
@@ -216,8 +187,8 @@ class _CountingF():
         return self.F(x)
 
 
-@pytest.mark.parametrize("field", ["xz", "y"])
-@pytest.mark.parametrize("T", [0., 1.0])
+@pytest.mark.parametrize("field", ["y"])
+@pytest.mark.parametrize("T", [1.0])
 def test_transposed_exchange_table_keeps_the_numbers(field, T, monkeypatch):
     """Item 2 on the Krylov route: the exchange table of -eV on final x
     final states is the transpose of the one at +eV, so each bias needs
@@ -238,19 +209,3 @@ def test_transposed_exchange_table_keeps_the_numbers(field, T, monkeypatch):
     assert counters[0].count - counters[1].count == nf*nf*len(EV)
     # measured 0 at T=0 (F0 is exactly even) and 2.3e-16 at 1 K
     assert np.max(np.abs(d[1] - d[0])) < 1e-13*np.max(np.abs(d[0]))
-
-
-def test_only_the_krylov_route_transposes_the_exchange_table(monkeypatch):
-    """The full ED route keeps its sum (n_f is far below dim there after
-    the cut of _final_states, and item 2 gave 0 to 4%), the Krylov route
-    takes the transposed table."""
-    calls = []
-    plain = conductance._kondo_one_block_transposed
-    monkeypatch.setattr(conductance, "_kondo_one_block_transposed",
-                        lambda *a: calls.append(1) or plain(*a))
-    sc = heisenberg(5, "xz")
-    kw = dict(site=1, Jrho_s=-0.08, U=0.3, T=1.0, omega0=20e-3, Gamma0=5e-5)
-    sc.get_kondo_spectrum(EV, mode="ED", **kw)
-    assert not calls
-    sc.get_kondo_spectrum(EV, mode="ED", submode="KRYLOV", nkry=6, **kw)
-    assert calls

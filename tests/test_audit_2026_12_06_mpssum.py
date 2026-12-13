@@ -16,8 +16,6 @@
    unknown name is a ValueError everywhere and a known name a backend has
    no route for is capabilities.REFUSAL.
 Every DMRG check runs over several random starts."""
-import warnings
-
 import numpy as np
 import pytest
 
@@ -87,19 +85,6 @@ def test_fallback_truncates_nothing(iv, seed):
     assert abs(e - num/ref) < 1e-7
     y = x.contract(method="exact")
     assert _bond(sc, y) <= sc.maxm
-
-
-def test_info_has_the_same_keys_on_every_path():
-    """Finding 1: info carries truncation_error on the pair route, the
-    fallback and the bilinear quantities alike"""
-    sc, h, x, (c1, _) = _truncating_case("python", 1)
-    with warnings.catch_warnings():
-        warnings.simplefilter("ignore")
-        _, i1 = x.norm2(info=True)
-    _, i2 = x.norm2(info=True, tol=1.)
-    _, i3 = x.overlap(c1, info=True)
-    assert set(i1) == set(i2) == set(i3)
-    assert i2["truncation_error"] is None and i3["truncation_error"] is None
 
 
 def _dense(sc, w):

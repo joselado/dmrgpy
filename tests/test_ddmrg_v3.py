@@ -11,13 +11,12 @@ import io
 import numpy as np
 import pytest
 
-from dmrgpy import cppext, cvm, fermionchain, spinchain
+from dmrgpy import cppext, fermionchain, spinchain
 
 pytestmark = pytest.mark.skipif(not cppext.available(3),
                                 reason="needs the compiled itensor_version=3 extension")
 
 ES = np.array([-0.5, 0.3, 1.0, 2.2])
-ETAS = [0.1, 0.3, 0.5]
 
 
 def _spin(version, scale=1.0, L=6):
@@ -57,7 +56,7 @@ def _corr(chain, A, B, eta, mode, submode, es=ES):
     return np.real(np.asarray(y))
 
 
-@pytest.mark.parametrize("eta", ETAS)
+@pytest.mark.parametrize("eta", [0.3])
 @pytest.mark.parametrize("name,build", MODELS, ids=[m[0] for m in MODELS])
 def test_v3_matches_python_and_ed(name, build, eta):
     chain, A, B = build(3)
@@ -71,14 +70,6 @@ def test_v3_matches_python_and_ed(name, build, eta):
     assert np.max(np.abs(y3 - ye)) < TOL_ED*scale
 
 
-def test_v3_gate_takes_the_variational_route():
-    chain, A, B = _spin(3)
-    chain.cvm_solver = "variational"
-    assert cvm._use_ddmrg(chain, A, B)
-    chain.cvm_solver = "cg"
-    assert not cvm._use_ddmrg(chain, A, B)
-
-
 def test_v3_small_scale_hamiltonian():
     """H in units of 1e-3: the solver scale keeps the answer covariant,
     C(eps H; eps omega, eps eta) = C(H; omega, eta)/eps."""
@@ -88,12 +79,3 @@ def test_v3_small_scale_hamiltonian():
     chain, A, B = _spin(3, scale=eps)
     y = _corr(chain, A, B, 0.3*eps, "DMRG", "CVM", es=ES*eps)
     assert np.max(np.abs(y*eps - ref)) < TOL_ED*np.max(np.abs(ref))
-
-
-def test_v3_two_sites_route_to_ed():
-    """v3 with fewer than 3 sites goes to ED (mode.py) before the sweep."""
-    sc = spinchain.Spin_Chain(["S=1/2"]*2, itensor_version=3)
-    sc.set_hamiltonian(sc.Sx[0]*sc.Sx[1] + sc.Sy[0]*sc.Sy[1] + sc.Sz[0]*sc.Sz[1])
-    y = _corr(sc, sc.Sz[0], sc.Sz[0], 0.3, "DMRG", "CVM")
-    ref = _corr(sc, sc.Sz[0], sc.Sz[0], 0.3, "ED", "INV")
-    assert np.max(np.abs(y - ref)) < TOL_ED*np.max(np.abs(ref))

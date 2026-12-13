@@ -109,11 +109,14 @@ def reference(case):
     return np.array(v)
 
 
-@pytest.mark.parametrize("be", BACKENDS)
 # TDVP_CBE stays frozen on the Hubbard case after the expansion (measured
 # 2026-12-13, an open lead of the record), so it is not pinned here
-@pytest.mark.parametrize("method", ["TDVP", "AUTO"])
-@pytest.mark.parametrize("case", ["hubbard", "nnn"])
+@pytest.mark.parametrize("case,method,be", [
+    ("hubbard", "TDVP", "python"),
+    pytest.param("hubbard", "TDVP", *BACKENDS[1].values,
+                 marks=BACKENDS[1].marks),
+    ("nnn", "AUTO", "python"),
+], ids=["hubbard-TDVP-python", "hubbard-TDVP-3", "nnn-AUTO-python"])
 def test_product_start_under_site_skipping_terms_follows_expm(case, method, be):
     """Every hopping of the interleaved Hubbard chain skips a site (it was
     frozen, 0.40 off); the next-nearest hopping of the spinless chain
@@ -129,24 +132,7 @@ def test_product_start_under_site_skipping_terms_follows_expm(case, method, be):
     assert np.abs(v - ref).max() < TOL
 
 
-@pytest.mark.parametrize("be", BACKENDS)
-def test_evolution_ABA_from_a_product_state(be):
-    """evolution_ABA goes through the same route: A = Cdagdn[0] on the
-    Neel product state is a product state, evolved under h1."""
-    _, _, h1f, opf = CASES["hubbard"]
-    ed = hubbard("python")
-    ed.set_hamiltonian(h0_hubbard(ed))
-    _, ref = timedependent.evolution_ABA(ed, A=ed.Cdagdn[0], B=opf(ed),
-                                         mode="ED", h=h1f(ed), nt=NT, dt=DT)
-    fc, _ = dmrg_chain("hubbard", be, "TDVP")
-    _, v = timedependent.evolution_ABA(fc, A=fc.Cdagdn[0], B=opf(fc),
-                                       h=h1f(fc), nt=NT, dt=DT)
-    ref = np.array(ref)
-    assert np.ptp(ref.real) > 0.1
-    assert np.abs(np.array(v) - ref).max() < TOL
-
-
-@pytest.mark.parametrize("be", BACKENDS)
+@pytest.mark.parametrize("be", BACKENDS[:1])
 def test_nearest_neighbour_chain_is_bit_identical(be, monkeypatch):
     """A chain with only one-site and neighbour terms runs the plain loop:
     the public route returns exactly what the session's own loop gives,

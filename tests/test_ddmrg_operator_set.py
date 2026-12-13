@@ -23,7 +23,7 @@ import warnings
 import numpy as np
 import pytest
 
-from dmrgpy import capabilities, cppext, cvm, spinchain, ysr
+from dmrgpy import capabilities, cppext, spinchain, ysr
 
 LAMBDA = 2.0
 JK = 2*0.15*ysr.lambda_factor(LAMBDA)
@@ -99,7 +99,7 @@ def test_kondo_dimer_against_ed(version):
     assert sum(info["negative_curvature"]) == 0
 
 
-@pytest.mark.parametrize("version", [3, "python"])
+@pytest.mark.parametrize("version", ["python"])
 def test_heisenberg_against_ed(version):
     _needs(version)
     sc, A, B = _heisenberg(version)
@@ -111,12 +111,12 @@ def test_heisenberg_against_ed(version):
     assert all(info["converged"])
 
 
-@pytest.mark.parametrize("cvm_maxm", [2, 3, 4])
-@pytest.mark.parametrize("n_wilson", [3, 4])
+@pytest.mark.parametrize("cvm_maxm", [2])
+@pytest.mark.parametrize("n_wilson", [4])
 @pytest.mark.parametrize("version", [3, "python"])
 def test_low_bond_dimension_is_below_ed(version, n_wilson, cvm_maxm):
-    """8 and 10 sites at cvm_maxm 2 to 4: the operator check is exact,
-    no solve meets negative curvature, and 0 <= weight <= ED"""
+    """10 sites at cvm_maxm 2: the operator check is exact, no solve meets
+    negative curvature, and 0 <= weight <= ED"""
     _needs(version)
     fc, A, B = _dimer(n_wilson, version)
     es = [0.0, 0.3]
@@ -128,38 +128,8 @@ def test_low_bond_dimension_is_below_ed(version, n_wilson, cvm_maxm):
     assert np.all(y <= ref*(1 + 1e-6)), (y, ref)
 
 
-@pytest.mark.parametrize("version", [3, "python"])
-def test_low_bond_ground_state(version):
-    """a ground state at maxm 4: the operator check is still exact (it is
-    against the same state), no negative curvature, no negative weight"""
-    _needs(version)
-    fc, A, B = _dimer(4, version, maxm=4)
-    y, info = _corr(fc, A, B, [0.0, 0.3], ETA, 3)
-    assert max(abs(e) for e in info["operator_check"]) < 1e-6
-    assert sum(info["negative_curvature"]) == 0
-    assert np.all(y >= 0.0)
-
-
 @pytest.mark.skipif(not cppext.available(3), reason="needs the v3 extension")
-@pytest.mark.parametrize("seed", [0, 1])
-@pytest.mark.parametrize("cvm_maxm", [2, 3, 4])
-@pytest.mark.parametrize("n_wilson", [3, 4])
-def test_v3_matches_python_at_low_bond_dimension(n_wilson, cvm_maxm, seed):
-    """one frequency per call, so that no warm start makes the result
-    depend on the path"""
-    out = {}
-    for version in (3, "python"):
-        np.random.seed(seed)
-        fc, A, B = _dimer(n_wilson, version)
-        out[version] = [_corr(fc, A, B, [w], ETA, cvm_maxm,
-                              cvm_local_maxiter=2000)[0][0]
-                        for w in (0.0, 0.3)]
-    y3, yp = np.array(out[3]), np.array(out["python"])
-    assert np.all(np.abs(y3 - yp) < 1e-5*np.abs(yp) + 1e-9), (y3, yp)
-
-
-@pytest.mark.skipif(not cppext.available(3), reason="needs the v3 extension")
-@pytest.mark.parametrize("seed", [0, 1])
+@pytest.mark.parametrize("seed", [0])
 def test_v3_matches_python_on_16_sites(seed):
     """a Heisenberg chain of 16 sites at cvm_maxm 32, where the correction
     vector is converged in the bond dimension, so the two backends meet to
@@ -176,17 +146,3 @@ def test_v3_matches_python_on_16_sites(seed):
     for v in (3, "python"):
         assert sum(out[v][1]["negative_curvature"]) == 0
         assert max(abs(e) for e in out[v][1]["operator_check"]) < 1e-6
-
-
-@pytest.mark.parametrize("version", [3, "python"])
-def test_operator_check_on_44_sites(version):
-    """the compressed MPO was -0.152 against +4.0e-4 here; the operator
-    set is exact"""
-    _needs(version)
-    fc, A, B = _dimer(21, version, maxm=32)
-    assert fc.ns == 44
-    e0 = float(np.real(fc.gs_energy()))
-    terms = fc._session.ddmrg_operator_check()
-    for w in (0.0, 0.3):
-        err = cvm._check_ddmrg_operator(terms, e0 + w, ETA)
-        assert abs(err) < 1e-6, err

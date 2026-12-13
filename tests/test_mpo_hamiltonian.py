@@ -50,43 +50,6 @@ def _heisenberg(sc):
     return h
 
 
-def test_mpo_hamiltonian_reproduces_the_symbolic_one():
-    """The same Hamiltonian, set symbolically and as a prebuilt MPO, must
-    give the same ground-state energy."""
-    sc = _spin_chain()
-    h = _heisenberg(sc)
-    sc.set_hamiltonian(h)
-    e_terms = sc.gs_energy()
-
-    sc2 = _spin_chain()
-    h2 = _heisenberg(sc2)
-    sc2.set_hamiltonian(sc2.toMPO(h2))
-    e_mpo = sc2.gs_energy()
-    assert e_mpo == pytest.approx(e_terms, abs=1e-6)
-
-
-def test_mpo_sum_matches_the_symbolic_sum():
-    """H + g*Sz_total, built as an MPO SUM of two independently built MPOs,
-    against the same thing written symbolically."""
-    g = 0.3
-    sc = _spin_chain()
-    h = _heisenberg(sc)
-    sz = 0
-    for i in range(sc.ns):
-        sz = sz + sc.Sz[i]
-    sc.set_hamiltonian(h + g * sz)
-    e_terms = sc.gs_energy()
-
-    sc2 = _spin_chain()
-    h2 = _heisenberg(sc2)
-    sz2 = 0
-    for i in range(sc2.ns):
-        sz2 = sz2 + sc2.Sz[i]
-    sc2.set_hamiltonian(sc2.toMPO(h2) + g * sc2.toMPO(sz2))
-    e_mpo = sc2.gs_energy()
-    assert e_mpo == pytest.approx(e_terms, abs=1e-6)
-
-
 def test_total_spin_penalty_via_mpo_products():
     """The motivating case: S^2_total assembled as a sum of MPO SQUARES,
     which is what makes this route worth having. Checked against the

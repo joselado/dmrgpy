@@ -39,26 +39,11 @@ from dmrgpy import spinchain
 from dmrgpy.kondospectrumtk.edkondo import KondoSpectrum
 from dmrgpy.kondospectrumtk.conductance import third_order_kondo_dIdV
 from dmrgpy.kondospectrumtk.edtwotimeref import two_time_kondo_term_ed
-from dmrgpy.kondospectrumtk.twotime import theta0_filter, K_F
-from dmrgpy.kondospectrumtk.stepfunctions import Theta0, F0
+from dmrgpy.kondospectrumtk.twotime import K_F
+from dmrgpy.kondospectrumtk.stepfunctions import F0
 
 G = 2.0
 MUB = 5.7883818066e-5 # eV/T
-
-
-def test_theta0_filter_reproduces_theta0_on_pure_exponentials():
-    """Unit check of the Hilbert-transform-based Theta0 filter alone:
-    for a pure exponential exp(-i*eps*tau) (a single "eigenstate" term),
-    the filter should reproduce Theta0(eV-eps) essentially exactly (this
-    is the piece that converges to machine precision even on coarse
-    grids -- confirmed during development; the K_F piece is the one that
-    needs a fine/wide grid)."""
-    tau_grid = np.linspace(-2*np.pi/1e-5, 2*np.pi/1e-5, 4000, endpoint=False)
-    eps = 3e-4
-    eV = 5e-4
-    signal = np.exp(-1j*eps*tau_grid)
-    val = theta0_filter(tau_grid, signal, eV)
-    assert val == pytest.approx(Theta0(np.array([eV-eps]))[0], abs=1e-6)
 
 
 def test_K_F_matches_F0_via_direct_integration():
@@ -99,7 +84,8 @@ def test_two_time_kondo_term_matches_eigenstate_sum():
 
     Jrho_s, T0 = -0.05, 1.0
     omega0, Gamma0 = 2e-3, 5e-6
-    eVs = np.linspace(-2e-3, 2e-3, 9)
+    # one bias below and one above the Zeeman step at 1.158 meV
+    eVs = np.array([1e-3, 2e-3])
 
     mine = 4*np.pi*T0**2*Jrho_s*two_time_kondo_term_ed(
         ks, eVs, omega0=omega0, Gamma0=Gamma0,

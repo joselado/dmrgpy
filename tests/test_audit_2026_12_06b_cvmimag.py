@@ -11,7 +11,7 @@ import warnings
 import numpy as np
 import pytest
 
-from dmrgpy import cppext, cvm, fermionchain, spinchain
+from dmrgpy import cppext, cvm, spinchain
 
 
 def _backend(version):
@@ -23,9 +23,6 @@ def _backend(version):
                         marks=marks)
 
 
-BACKENDS = [_backend("python"), _backend(3)]
-
-
 def _heisenberg(version, n):
     sc = spinchain.Spin_Chain(["S=1/2"]*n, itensor_version=version)
     h = 0
@@ -34,17 +31,6 @@ def _heisenberg(version, n):
     sc.set_hamiltonian(h)
     sc.maxm, sc.nsweeps = 64, 12
     return sc
-
-
-def _fermions(version, n):
-    fc = fermionchain.Fermionic_Chain(n, itensor_version=version)
-    h = 0
-    for i in range(n-1):
-        h = h + fc.Cdag[i]*fc.C[i+1] + fc.Cdag[i+1]*fc.C[i] \
-              + 0.5*(fc.N[i]-0.5)*(fc.N[i+1]-0.5)
-    fc.set_hamiltonian(h)
-    fc.maxm, fc.nsweeps = 64, 12
-    return fc
 
 
 def _exact_inputs(c, A, B):
@@ -73,7 +59,7 @@ def _run(c, name, es, delta):
     return np.max(np.abs(y-ref))/np.max(np.abs(ref)), rep, warned
 
 
-@pytest.mark.parametrize("version", BACKENDS)
+@pytest.mark.parametrize("version", [_backend("python")])
 def test_cvmimag_bias_is_seen_with_exact_inputs(version, monkeypatch):
     """no noise at all, so the error is the bias of the grid alone"""
     sc = _heisenberg(version, 8)
@@ -91,7 +77,7 @@ def test_cvmimag_bias_is_seen_with_exact_inputs(version, monkeypatch):
     assert rep["solves"] == 2*cvm.CONTINUATION_POINTS
 
 
-@pytest.mark.parametrize("version", BACKENDS)
+@pytest.mark.parametrize("version", [_backend("python")])
 def test_cvmimag_bias_stays_silent_where_the_curve_is_close(version,
                                                            monkeypatch):
     """6 sites at delta=0.05: exact inputs below the bound, and the bias
@@ -107,18 +93,3 @@ def test_cvmimag_bias_stays_silent_where_the_curve_is_close(version,
         err, rep, warned = _run(sc, name, np.linspace(0, 5, 300), 0.05)
     assert err < cvm.CONTINUATION_SPREAD and not warned
     assert abs(rep["bias"]-err) < 5e-3
-
-
-@pytest.mark.parametrize("version", BACKENDS)
-def test_cvmimag_warns_on_the_curves_far_from_ed(version):
-    """the inputs of the sweeps on 8 sites at the default delta=0.1, where
-    the curves were 0.21 to 0.28 of the peak off ED and mostly silent"""
-    sc = _heisenberg(version, 8)
-    err, rep, warned = _run(sc, (sc.Sz[0], sc.Sz[0]),
-                            np.linspace(0, 5, 300), 0.1)
-    assert err < cvm.CONTINUATION_SPREAD or warned
-    assert rep["route"] == "sweeps" and len(rep["z"]) == rep["solves"]
-    fc = _fermions(version, 8)
-    err, rep, warned = _run(fc, (fc.C[1], fc.Cdag[1]),
-                            np.linspace(-4, 4, 300), 0.1)
-    assert err < cvm.CONTINUATION_SPREAD or warned

@@ -185,17 +185,12 @@ def _boson_ops(c, op):
 
 
 CASES = {
-    "spin-1/2": lambda: (spins("half"), _spin_ops),
     "spins-1/2-to-5/2": lambda: (spins("higher"),
                                  lambda c, op: _spin_ops(c, op, ladder=False)),
     "spin-sector": lambda: (spins("sector"), _sector_spin_ops),
-    "spinless": lambda: (spinless("plain"), _spinless_ops),
     "spinless-parity": lambda: (spinless("parity"),
                                 lambda c, op: _spinless_ops(c, op, parity=True)),
-    "spinless-sector": lambda: (spinless("sector"), _spinless_ops),
     "interleaved": lambda: (spinful("interleaved"), _spinful_ops),
-    "native": lambda: (spinful("native"),
-                       lambda c, op: _spinful_ops(c, op, native=True)),
     "native-sector": lambda: (spinful("native-sector"),
                               lambda c, op: _spinful_ops(c, op, sector=True, native=True)),
     "bosons": lambda: (bosons(), _boson_ops),
@@ -216,7 +211,7 @@ def _case(name, ed=False):
     return chain, build(chain, op)
 
 
-@pytest.mark.parametrize("case", list(CASES))
+@pytest.mark.parametrize("case", ["spinless-parity"])
 def test_sweep_is_the_per_term_v3_vev(case):
     chain, ops = _case(case)
     new = correlator.sweep_vevs(chain, ops)

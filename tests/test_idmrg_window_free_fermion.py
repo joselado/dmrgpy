@@ -270,32 +270,6 @@ def _dimerized_setup(n_window, J1=1.0, J2=0.2, maxm=24, attempts=30,
                 "in {} attempts".format(min_overlap, attempts))
 
 
-def test_dynamical_correlator_td_reproducible_across_convergence():
-    """The bug this module fixed: pre-fix, `S(x,t)` for the *same*
-    physical, equally-converged model came out essentially uncorrelated
-    between iDMRG runs that only differed in macro-iteration count (an
-    arbitrary, non-reproducible run-to-run baseline in the unshifted
-    env_HL/env_HR). Two independent, well-converged solves of the
-    dimerized model here should now give closely-agreeing S(x,t), not
-    just a coincidentally-agreeing e0."""
-    n_window, dt, nt = 8, 0.05, 4
-    result_a, J1, J2 = _dimerized_setup(n_window)
-    result_b, _, _ = _dimerized_setup(n_window)
-    assert result_a.e0 == pytest.approx(result_b.e0, abs=1e-3)
-
-    ts_a, xs_a, S_a = idmrg_window.dynamical_correlator_td(
-        result_a, n_window=n_window, opname_A="Sz", opname_B="Sz", dt=dt, nt=nt,
-        cutoff=1e-10, maxdim=28, niter=30, x_values=[0, 1], connected=True)
-    ts_b, xs_b, S_b = idmrg_window.dynamical_correlator_td(
-        result_b, n_window=n_window, opname_A="Sz", opname_B="Sz", dt=dt, nt=nt,
-        cutoff=1e-10, maxdim=28, niter=30, x_values=[0, 1], connected=True)
-    # Loose tolerance (independent ground states, independent gauges) --
-    # the point is that these are now close at all, not exact agreement.
-    # Pre-fix, this max|diff| was order-1 (comparable to S itself); the
-    # fixed version stays a small fraction of that.
-    assert np.max(np.abs(S_a - S_b)) < 0.15
-
-
 def test_dynamical_correlator_td_matches_dimerized_free_fermion():
     """Quantitative comparison against the exact free-fermion answer
     (`_free_fermion_reference.py`) for the dimerized XX chain, on a

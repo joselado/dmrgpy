@@ -160,7 +160,7 @@ def test_charge_gap_on_the_interleaved_spinful_chain(b, sector, monkeypatch):
     assert calls[0] <= 4
 
 
-@pytest.mark.parametrize("b", BACKENDS)
+@pytest.mark.parametrize("b", [V3])
 def test_charge_gap_refuses_a_filled_chain(b, monkeypatch):
     fc = _spinless(b, n=5, mu=5.0)
     calls = _count_solves(monkeypatch, fermionchain.Fermionic_Chain)
@@ -173,7 +173,7 @@ def test_charge_gap_refuses_a_filled_chain(b, monkeypatch):
         _quiet(fc.get_charge_gap)
 
 
-@pytest.mark.parametrize("b", ["ED", "python"])
+@pytest.mark.parametrize("b", ["python"])
 def test_charge_gap_refuses_a_non_integer_d(b, monkeypatch):
     fc = _spinless(b)
     calls = _count_solves(monkeypatch, fermionchain.Fermionic_Chain)
@@ -202,7 +202,7 @@ def _s2_chain(n=6):
 
 
 @pytest.mark.skipif(not cppext.available(3), reason="needs itensor_version=3")
-@pytest.mark.parametrize("rep", range(2))
+@pytest.mark.parametrize("rep", [0])
 def test_an_mpo_hamiltonian_with_zero_ground_energy_is_judged_by_its_scale(rep):
     sc = _s2_chain()
     Sx, Sy, Sz = sum(sc.Sx), sum(sc.Sy), sum(sc.Sz)
@@ -265,17 +265,9 @@ def test_full_four_point_tensor_on_native_spinful_python():
     assert np.max(np.abs(full - ed)) < 1e-5
 
 
-@pytest.mark.parametrize("b", ["python", V3])
+@pytest.mark.parametrize("b", ["python"])
 def test_sweep_refusal_on_native_spinful_names_fold(b):
     wf = _native_gs(b)
     with pytest.raises(NotImplementedError, match='ctmode="fold"'):
         wf.get_four_correlation_tensor(ctmode="sweep")
     wf.get_four_correlation_tensor(ctmode="fold")  # and that one answers
-
-
-@pytest.mark.skipif(not cppext.available(3), reason="needs itensor_version=3")
-def test_batched_refuses_v3_with_the_refusal_type():
-    from dmrgpy import capabilities
-    wf = _native_gs(3)
-    with pytest.raises(capabilities.REFUSAL):
-        wf.get_four_correlation_tensor(ctmode="batched")

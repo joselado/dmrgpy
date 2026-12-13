@@ -82,15 +82,6 @@ def test_explicit_state_is_read_as_its_ray_on_every_backend():
         assert sc.gs_energy_fluctuation(wf=gs*2.0) < 1e-3, b
 
 
-def test_short_v3_chain_routed_to_ed_reads_the_ray():
-    """A v3 chain of 2 sites runs on ED without being asked (mode.py), and
-    there vev(Sz0, wf=x) was 0.003748 against 0.014993."""
-    nx, sz, hx = _dense_anchor(2)
-    sc = _xxz(3, n=2)
-    x = sc.applyoperator(sc.Sx[1], sc.get_gs())
-    assert sc.vev(sc.Sz[0], wf=x).real == pytest.approx(sz, abs=1e-10)
-
-
 def test_zero_state_raises_value_error_on_every_backend():
     """A zero state names no state: ValueError on ED, v3 and "python",
     where ED returned 0, v3 NaN and "python" raised ZeroDivisionError."""
