@@ -335,6 +335,7 @@ tests/test_imaginary_time_implicit.py::test_julia_live_solves_the_rational_steps
 tests/test_imaginary_time_implicit.py::test_julia_live_takes_implicit_steps_in_metts
 tests/test_imaginary_time_implicit.py::test_state_and_running_shift
 tests/test_impurity_cluster_nrg.py::test_cluster_against_dense_ed[dimer-v0-0.0]
+tests/test_impurity_cluster_nrg.py::test_cluster_against_dense_ed[trimer-v2-0.0]
 tests/test_infinite_chain.py::test_fermionic_correlator_matches_free_fermion_exact[python-vumps-12-1e-05]
 tests/test_infinite_chain.py::test_fermionic_correlator_n_uc_1_crosses_whole_cells
 tests/test_infinite_chain.py::test_itensor_version_other_than_python_or_3_not_implemented

@@ -76,7 +76,7 @@ first. The file loads when `manybodychain.py`, `groundstate.py`, `mode.py`,
   `test_audit_2026_09_25b_construction.py`).
 - **`mode.resolve_mode` lets only a chain pinned to `"ED"` override a call's
   `mode=`**; a `"DMRG"` pin is the same as None, and both names are
-  validated before any fallback can return (`test_audit_2026_09_25b_session.py`).
+  validated before any fallback can return (`test_audit_2026_09_25b_construction.py`).
 - **`julia_live` starts every DMRG solve from a random MPS** of link
   dimension min(maxm,10), with the chain's noise on the first half of the
   sweeps, so its solves vary run to run by solver noise and a warm 16-site

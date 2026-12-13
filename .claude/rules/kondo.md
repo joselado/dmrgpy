@@ -50,6 +50,22 @@ These are the notes CLAUDE.md used to carry as its "STM/Kondo tunneling
 spectra" section; they load when a file under `kondospectrumtk/`, a Kondo
 test or a Kondo example is read or edited.
 
+Since the test reduction of 2026-12-13 (`docs/test_suite_reduction.md`),
+a sentence below that says a speedup is "pinned by a count of what it
+saves" may have lost that test: the memory counts (`tracemalloc`) and most
+counts of a saving were removed, and only a count that a "do NOT" here
+names, or that records a pick of the author, was kept. These pins run in
+the full suite only (`DMRGPY_FULL_SUITE=1`): the STM mark after a new
+Hamiltonian (`test_audit_2026_12_10_kondo.py`), the hand-over of a flipped
+head (`test_audit_2026_12_13_handover.py`), the triplet head of the spin
+route (`test_audit_2026_12_13_spinroute.py`), the SU(2) closure of the
+scan states (`test_nrgclustermps.py`), the partners of the ESR Krylov
+route (`test_esr_stm.py`), the leading-log flow on a device
+(`test_kondo_leading_log_device.py`), the residual of `block_krylov` on
+the backend (`test_task_gpu_backend.py`), the Kondo cloud length
+(`test_kondo_cloud.py`), and the v3 against `"python"` cluster curve
+(`test_nrgclustermps_backends.py`).
+
 `get_kondo_spectrum` (`Spin_Chain` and the spinful fermion chains, see the
 last paragraph) is the third-order perturbation theory of
 Ternes, NJP 17 063016 (2015), arXiv:1505.04430; `mode="ED"` (full

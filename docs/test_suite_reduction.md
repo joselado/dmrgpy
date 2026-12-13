@@ -46,8 +46,10 @@ tests: shrink where the property still shows at a smaller size, then the slow ti
 is still above about 10 seconds. The same pass read every removal again, with the code of
 the removed test and of its cover but not the reasons of the first reader, on Fable for the
 Kondo, NRG, YSR, resolvent, non-Hermitian and METTS groups and on Opus for the rest. It
-disputed 55 of about 1500 removals, and all 55 were taken: each restores a cheap test or
-moves one to the slow tier. Four shrinks failed their bounds at the smaller size on the
+disputed 55 of about 1500 removals, and all 55 were taken without a read by the author,
+since each restores a cheap test or moves one to the slow tier and so keeps more physics.
+After the edits, every deleted function has its cover in the default suite but 21, whose
+cover runs in the slow tier only; almost all of them are device, JAX or refusal tests. Four shrinks failed their bounds at the smaller size on the
 first measured run and went back to their old size: the two Anderson heads of
 `test_ysr_chains_on_metal.py`, the anticommutator sum rule of
 `test_sector_spectral_function.py` and the 8-site case of `test_excited_sweep_stop.py`.
@@ -57,7 +59,9 @@ users now compare against ED, a dense matrix or free fermions computed in the te
 
 ## Before and after
 
-The minutes are on one Cascade Lake core, without `julia_live`. "After" is the default suite.
+The minutes are on one Cascade Lake core, without `julia_live`. "After" is the default
+suite, measured in the run before the four failed shrinks were reverted (22.4 minutes);
+the two runs after the reverts took 26.6 and 25.2 minutes, on other nodes.
 
 | tier | tests before | minutes before | tests after | minutes after |
 |---|---|---|---|---|
@@ -74,10 +78,10 @@ are cases of a function whose other cases are core.
 
 | | before | after |
 |---|---|---|
-| collected tests | 6347 | 3316, of which 2662 in the default suite |
+| collected tests | 6347 | 3316, of which 2661 in the default suite |
 | test files | 349 | 340 |
 | lines under `tests/` | 83491 | 69694 |
-| default suite, one core | 195 min | 23 to 27 min, in two runs |
+| default suite, one core | 195 min | 25 to 27 min, in two runs |
 | slow tier without `julia_live` | | 56 min, in two tasks |
 | every `julia_live` case | 41 min | 26 min |
 
@@ -92,11 +96,17 @@ not in the api tests, which were many but cheap.
   a constant; the counts of a saving where no rule says "do NOT".
 - The non-strict xfails of two open problems (the `qndmrg` block route on the Kondo
   impurity and the v3 Hubbard chain in a field at odd filling), which could never fail.
-- In the default suite, the large-size checks that are now in the slow tier, among them the
+- In the default suite, the cell `dynamical.rootn` on `"python"` of the conformance probe
+  (30 s), and the large-size checks that are now in the slow tier, among them the
   gate test `test_nrgclustermps_api.py::test_cluster_poles_against_the_exact_shell`, the
   v3 against `"python"` cluster curve, the hand-over of a flipped head, the triplet head of
   the spin route, the STM spectrum after a new Hamiltonian, the device flow of the
-  leading-log route and the surrogate dimer near a parity degeneracy.
+  leading-log route and the surrogate dimer near a parity degeneracy. The rule lines of
+  `CLAUDE.md` whose pin is there say "full suite only", and `.claude/rules/kondo.md` lists
+  its own.
+- Whether a shrunk test still fails on the bug it guards. Each shrink was argued from the
+  finding by reading, and each passes at its new size, but none was run against the code
+  from before its fix.
 
 ## Gaps found on the way
 
@@ -106,13 +116,15 @@ These were found by the readers and are not fixed here.
   2.5e-3 on entries that are zero in the ED reference, in 2 of 2 runs; it is in
   `KNOWN_DISAGREEMENTS` for the author. The v3 case `[v3-1]` of
   `test_audit_2026_11_21_nh.py::test_default_nh_gs_energy_is_the_level_of_smallest_real_part`
-  gave -0.9765 against -1 on Triton and passes 3 of 3 runs on the workstation, so it depends
-  on the host. In the last run of the default suite,
+  gave -0.9765 against -1 in the baseline run on Triton, and passed in the two later runs
+  there and in 3 of 3 runs on the workstation. In the last run of the default suite,
   `test_idmrg_product_state_trap.py::test_lands_on_the_exact_free_fermion_answer[python]`
-  missed the exact density by 0.04 against a bound of 0.03, while it passes 20 of 20 seeds
-  on the workstation. It sets no seed, so the random state it sees depends on the tests
-  before it, and the removal of the test before it changed that state; it should check
-  over several seeds, as the package principle says.
+  missed the exact density by 0.04 against a bound of 0.03; it passed in the two runs
+  before, and in 20 of 20 seeds on the workstation. Both are intermittent and older than this
+  work, and the cause is not known. Measured on Triton afterwards: the trap test fails in 7
+  of 100 seeds (39, 60, 62, 63, 65, 72, 91), and the v3 case in 1 of 20 fresh processes,
+  although it sets its own seed. The trap test sets no seed, so it should check over
+  several seeds, as the package principle says.
 - Capability rows with a thin check: `dynamical.kpm_non_hermitian` and `dynamical.maxent`
   have no v3 physics test outside the conformance probe, `dynamical.rootn` on DMRG is
   checked on v3 only, `dynamical.ex` on `"python"` only by a warning, and

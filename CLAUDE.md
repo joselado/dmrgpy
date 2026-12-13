@@ -130,14 +130,15 @@ that pins it (a test removed on 2026-12-13 comes back with `git show`, see
 
 **Two suites: the default and the full** (the author's picks of
 2026-12-13, record in `docs/test_suite_reduction.md`). `pytest tests` is
-the default suite, 2662 tests and about 25 minutes on one core without
+the default suite, 2661 tests and about 25 minutes on one core without
 `julia_live`; `DMRGPY_FULL_SUITE=1 pytest tests` is the full suite, 3316
 tests, the sweep before a release. The difference is
 `tests/full_suite.txt`, read by `tests/conftest.py`: the v2 and
 `julia_live` cases beyond one per capability row, the heavy v3 and
 `"python"` tests whose property a smaller default test already checks,
 and the full size of each test that runs shrunk by default. A node id
-named on the command line always runs. **The rule for every new test**,
+named on the command line always runs. A rule line below that says
+"full suite only" has its pinning test there. **The rule for every new test**,
 pyqula's rule, locked here on 2026-12-13: a new test checks physics only
 (agreement with ED or a second backend, an exact limit, a sum rule, a
 symmetry, a paper; for a refusal, one case per mechanism, and never
@@ -379,7 +380,7 @@ Ground state, session, dispatch and static observables
   (`test_audit_2026_09_25_construction.py`,
   `test_audit_2026_09_25b_construction.py`).
 - `mode.resolve_mode` lets only a chain pinned to `"ED"` override a call's
-  `mode=` (`test_audit_2026_09_25b_session.py`).
+  `mode=` (`test_audit_2026_09_25b_construction.py`).
 - The DMRG `vev` has no `**kwargs`: an unknown keyword raises, and so does
   `T>0` (`test_audit_2026_10_23.py`).
 - `gs_energy_generalized` refuses a metric it cannot use, by a Python
@@ -530,7 +531,8 @@ Non-Hermitian Hamiltonians (`.claude/rules/non-hermitian.md`):
 - `"python"` NH-DMRG holds a sector by grading (masked local solves, a
   block-wise isometry), not by the charge penalty; when both routes miss
   the certificate the pair of smaller backward error is kept, and EX on
-  ED takes its left states by eigenvalue (`test_audit_2026_12_06_nh.py`).
+  ED takes its left states by eigenvalue (`test_audit_2026_12_06_nh.py`;
+  the pair of smaller backward error in the full suite only).
 
 Finite temperature (`.claude/rules/thermal.md`):
 
@@ -634,11 +636,13 @@ Kondo, NRG and ESR-STM (`.claude/rules/kondo.md`):
   a live ED object, `get_kondo_screening` reads a frozen impurity charge
   from H, `get_kondo_cloud` sums the spins of an impurity of several
   sites, and the `e_cut` check of the leading-log flow has a second-order
-  term (`test_audit_2026_12_10_kondo.py`).
+  term (`test_audit_2026_12_10_kondo.py`; the STM mark in the full suite
+  only).
 - The hand-over basis at B = 0 is closed under the spin flip for every
   2Sz, a truncated 2Sz = 0 head included, which is not an eigenstate of
   R and otherwise handed over its up or its down spectrum by chance; do
-  NOT give it the plain basis back (`test_audit_2026_12_13_handover.py`).
+  NOT give it the plain basis back (`test_audit_2026_12_13_handover.py`,
+  full suite only).
 - The cluster route refuses its arguments and keywords before any solve,
   refuses a cluster that breaks the spin flip (`FLIP_TOL` = 1e-6, not
   REAL_TOL), and fails an inf or NaN certificate; `spin_states` steps
@@ -650,7 +654,8 @@ Kondo, NRG and ESR-STM (`.claude/rules/kondo.md`):
   members of a head of S >= 1 (`su2="auto"`), and its TASK warns naming
   nkry on the change of the curve only; the exact route switches its flip
   average off when a field splits the spectra
-  (`test_audit_2026_12_13_spinroute.py`, `test_audit_2026_12_13_tail.py`).
+  (`test_audit_2026_12_13_spinroute.py`, `test_audit_2026_12_13_tail.py`;
+  the triplet head in the full suite only).
 - `charge_scan` reports the spread of a sector with one solve at maxm as
   None and warns naming starts; do NOT report it as 0
   (`test_audit_2026_12_13_scanspread.py`).
