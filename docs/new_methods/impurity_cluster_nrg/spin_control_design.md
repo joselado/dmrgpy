@@ -417,3 +417,9 @@ a spin term does not address the spread of o10 and o13: the lever there
 is the minimization itself (more starts with the lowest kept, or warm
 paths, which gave a spread of 9e-4 at maxm 128 on o1), and the spin term
 stays an option for the singlet-triplet choice of o1 only.
+
+A first try at the minimization, on a smaller head (4 orbitals on 14
+Wilson sites, sector (17, 1), maxm 32, v3, 30 sweeps): ten sweeps with a
+random field that keeps S^z, then twenty without it, reach the lowest
+state in 23 of 30 starts, and the plain solve in 23 of 30, so that field
+is not the lever either.
