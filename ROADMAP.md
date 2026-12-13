@@ -119,7 +119,7 @@ yet.
 
 | submode | v3 | pyitensor | Julia | Notes |
 |---|---|---|---|---|
-| <!-- cap:dynamical.kpm --> `KPM` (Kernel Polynomial Method, Chebyshev) | ✅ | ✅ | ✅ | Julia takes the shared dispatch of `dynamics.py`/`kpmdmrg.py`; only its moments are its own (`mpsjulialive/dynamics.py::kpm_moments` + `kpm.jl`), so `get_dynamical_correlator_moments`, `get_gr` and `get_distribution` work there too. |
+| <!-- cap:dynamical.kpm --> `KPM` (Kernel Polynomial Method, Chebyshev) | ✅ | ✅ | ✅ | Julia takes the shared dispatch of `dynamics.py`/`kpmdmrg.py`; only its moments are its own (`mpsjulialive/dynamics.py::kpm_moments` + `kpm.jl`), so `get_dynamical_correlator_moments` and `get_distribution` work there too. |
 | <!-- cap:dynamical.kpm_energy_truncate --> (experimental) `KPM` energy truncation (Holzner Sec. III-B) | ✅ | ✅ | ❌ | Net *slower* on both backends where it's measured, kept for regimes/paper-fidelity, not a default. Julia raises `NotImplementedError` naming the backends that have it. |
 | <!-- cap:dynamical.kpm_non_hermitian --> Non-Hermitian KPM (NHKPM.jl-ported coupled recursion) | ✅ | ✅ | ✅ | Auto-selected instead of plain KPM whenever the Hamiltonian is non-Hermitian, for backends that support it; ED also has this path. Julia's recursion is `mpsjulialive/nhkpm.jl`, on the left state the NH solve keeps (`nh_left_wf`). |
 | <!-- cap:dynamical.cvm --> `CVM` (correction-vector / conjugate-gradient resolvent) | ✅ | ✅ | ✅ | Julia's CVM needed no new primitive beyond `set_sweep_params`-equivalent bookkeeping — already backend-agnostic MPS/MPO algebra. |

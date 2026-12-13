@@ -5990,7 +5990,7 @@ matrices with no fermion string, so OpSum treats the term as bosonic and
 the explicit `F` factors carry the sign; `Electron` already has
 `Aup`/`Adn`/`Fup`/`Fdn` in ITensors. Parity-even operators keep the raw
 names and let ITensorMPS thread the strings itself. This route is what
-`get_gr`, `dmmode="fast"`, the fermionic `submode="SECTOR"` spectral
+`dmmode="fast"`, the fermionic `submode="SECTOR"` spectral
 function and an `applyoperator(C[i], wf)` after a promotion stand on.
 
 **Clones.** `Many_Body_Chain.__deepcopy__` shares `jlsites` and
@@ -6045,8 +6045,9 @@ decides once, Lanczos for a Hermitian H and Arnoldi otherwise.
 and the non-Hermitian routes reach the same modules as on the session
 backends. Only the KPM moments are its own
 (`mpsjulialive/dynamics.py::kpm_moments` plus `kpm.jl`), reached through
-`kpmdmrg.dynamical_correlator_moments`, so `get_dynamical_correlator_moments`,
-`get_gr` and `get_distribution` work there too. `TASK` reads the site
+`kpmdmrg.dynamical_correlator_moments`, so `get_dynamical_correlator_moments`
+and `get_distribution` work there too (`get_gr`, the retarded Green's
+function through the direct resolvent, is refused on julia_live). `TASK` reads the site
 tensors through `arrays.jl` (see section 4.8). The NH-KPM recursion is
 `nhkpm.jl`, a line-by-line port of the coupled forward/adjoint Chebyshev
 recursion on the Julia MPOs of `(z-H)/E_max` and its dagger, on the
