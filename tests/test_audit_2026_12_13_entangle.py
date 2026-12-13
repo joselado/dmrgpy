@@ -49,3 +49,15 @@ def test_a_boson_dimension_out_of_range_raises(maxnb0):
     from dmrgpy import bosonchain
     with pytest.raises(ValueError, match="maxnb"):
         bosonchain.Bosonic_Chain(3, maxnb=[maxnb0, 4, 4])
+
+
+def test_a_site_code_without_a_site_set_raises_on_v3():
+    """The label "S=3" is site code 7, for which the C++ site set has no
+    site: v3 aborted the process (SIGABRT), also for a chain meant for ED,
+    since the session is built at construction. It raises now, as on
+    "python" and julia_live."""
+    from dmrgpy import cppext, spinchain
+    if not cppext.available(3):
+        pytest.skip("no v3 extension")
+    with pytest.raises(ValueError, match="code 7"):
+        spinchain.Spin_Chain(["S=3"]*3, itensor_version=3)

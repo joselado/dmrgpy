@@ -20,6 +20,20 @@ def initialize(self,**kwargs):
     if self.itensor_version in (2,3,"python"):
         from . import cppext
         backend = cppext.get_backend(self.itensor_version)
+        if backend is not None and self.itensor_version in (2,3):
+            # the site set of the C++ session ends in ITensor's Error(),
+            # which aborts the process, on a code it has no site for (the
+            # label "S=3" is code 7): refused here, as "python" and
+            # julia_live refuse it
+            bad = sorted({int(c) for c in self.sites if not
+                          (int(c) in (0,1,2,3,4,5,6,-1,-2,-3)
+                           or 100 < int(c) < 200)})
+            if bad:
+                raise ValueError("itensor_version=%d cannot build a site of "
+                                 "type code %s (no site set of that kind; "
+                                 "the label \"S=3\" is code 7)"
+                                 % (self.itensor_version,
+                                    ", ".join(str(c) for c in bad)))
         if backend is not None:
             self._session = backend.Chain(self.sites)
             # A conserved sector is a property of the chain, but it lives in
