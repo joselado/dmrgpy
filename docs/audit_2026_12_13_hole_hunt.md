@@ -3328,6 +3328,29 @@ exit 0
 Not confirmed: a cell of two local dimensions and the per-site values of
 non-uniform fermion cells agree with their references on every route.
 
+One more lead from the full suite on `40031751`: the test that the head
+of a fixed sector is the head of the free scan failed on v3 on a
+cluster, and passes here. Over 8 positions of the static seed counter of
+v3, the fixed head on the dimer agreed with the free one to 1.2e-4 of the
+peak in 7, and in 1 it ended 9.2e-8 higher in energy with a curve
+8.5e-2 of the peak away. A difference of the head state that the energy
+barely sees moves the curve by 8%, which is the head question of the
+design notes in a small form; the test now takes the bound of "python".
+
+```
+shift 0: sectors {'Nf': 8, 'Sz': 0} {'Nf': 8, 'Sz': 0}, dE 0.000e+00, curve 1.168e-04 of the peak, energies -2.529639712342 -2.529639712342
+shift 1: sectors {'Nf': 8, 'Sz': 0} {'Nf': 8, 'Sz': 0}, dE 9.207e-08, curve 8.454e-02 of the peak, energies -2.529639712342 -2.529639620274
+shift 2: sectors {'Nf': 8, 'Sz': 0} {'Nf': 8, 'Sz': 0}, dE 1.332e-15, curve 1.168e-04 of the peak, energies -2.529639712342 -2.529639712342
+shift 3: sectors {'Nf': 8, 'Sz': 0} {'Nf': 8, 'Sz': 0}, dE 5.329e-15, curve 1.168e-04 of the peak, energies -2.529639712342 -2.529639712342
+```
+
+```
+shift 4: sectors {'Nf': 8, 'Sz': 0} {'Nf': 8, 'Sz': 0}, dE 8.882e-16, curve 1.168e-04 of the peak, energies -2.529639712342 -2.529639712342
+shift 5: sectors {'Nf': 8, 'Sz': 0} {'Nf': 8, 'Sz': 0}, dE 4.441e-16, curve 1.051e-09 of the peak, energies -2.529639712342 -2.529639712342
+shift 6: sectors {'Nf': 8, 'Sz': 0} {'Nf': 8, 'Sz': 0}, dE 0.000e+00, curve 3.119e-10 of the peak, energies -2.529639712342 -2.529639712342
+shift 7: sectors {'Nf': 8, 'Sz': 0} {'Nf': 8, 'Sz': 0}, dE 1.332e-15, curve 1.168e-04 of the peak, energies -2.529639712342 -2.529639712342
+```
+
 ## Refuted, or not confirmed by their own run
 
 - `scan` cand1, a recheck that leaves a third sector unchecked: the

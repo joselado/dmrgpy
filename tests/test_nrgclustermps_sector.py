@@ -339,8 +339,15 @@ KW = dict(API, z=Z, nkry=20, maxm=32, keep=200)
 # "python" 8.9e-2 at w = -0.077, energies over 4.2e-6, with 39 to 44
 # states in the basis, since the flipped directions it joins follow the
 # truncation of "python". The bounds are about twice the largest value.
+# Those 4 v3 runs sat at one position of the static seed counter of v3;
+# over 8 positions (the counter moved by 0 to 7 solves before the test,
+# 2026-12-13) the fixed head agreed with the free one to 1.2e-4 of the
+# peak in 7 and ended 9.2e-8 higher in energy with a curve 8.5e-2 away in
+# 1, which the full suite on a cluster hit. So a v3 head that the energy
+# barely tells apart moves this curve by 8% (a lead of the record), and
+# v3 takes the bound of "python".
 TOL_ENERGY = 2e-5
-TOL_CURVE = {3: 1e-3, "python": 0.18}
+TOL_CURVE = {3: 0.18, "python": 0.18}
 _FREE = {}
 
 
