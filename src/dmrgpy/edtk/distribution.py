@@ -4,10 +4,26 @@ from ..algebra import algebra
 import numpy as np
 from .edchain import State
 
+_METHOD_KEYWORDS = {"KPM":("scale","delta","xs"),
+                    "INV":("scale","delta","mode")}
+
 def get_distribution(self,X=None,wf=None,method="KPM",**kwargs):
-    """Get a certain distribution"""
+    """Get a certain distribution, of the ground state or of the state wf.
+
+    The norm of wf is kept, as on DMRG: the density integrates to
+    <wf|wf>. A state of another conserved sector is refused by
+    state_vector, as by vev (2026-12-13 hole hunt: a state of 2Sz=+2 read
+    after set_conserved_sector(Sz=-2) gave a first moment of -0.046 for
+    the true 0.356, silently). Keywords no route reads raise TypeError
+    before any solve, in the words of the DMRG route."""
+    from ..distribution import refuse_unknown_keywords
+    if method not in _METHOD_KEYWORDS:
+        raise ValueError("get_distribution: unknown method %r on ED, "
+                "expected one of %s" % (method,", ".join(_METHOD_KEYWORDS)))
+    refuse_unknown_keywords("get_distribution",
+            {k:v for k,v in kwargs.items() if k not in _METHOD_KEYWORDS[method]})
     if wf is None: wf = self.get_gs_array() # ground state
-    elif isinstance(wf,State): wf = wf.v
+    else: wf = self.state_vector(wf,what="get_distribution")
     X = self.get_operator(X)
     if method=="KPM":
       return distribution_kpm(wf,X=X,**kwargs)

@@ -221,7 +221,7 @@ def get_dynamical_correlator(self,submode="KPM",**kwargs):
     if submode=="KPM" and hermitian: kpmdmrg.check_kpm_call(self,**kwargs)
     if submode in ("CVM","CVM_explicit","CVMimag"):
         cvm.check_resolvent_call(self,submode,**kwargs)
-    if not hermitian and submode not in ("KPM","CVM","CVM_explicit","EX","maxent"):
+    if not hermitian and submode not in ("KPM","CVM","CVM_explicit","EX"):
         # Per-submode, not wholesale, and before the solve below, which
         # on a non-Hermitian H is a full NH-DMRG solve. This check used
         # to return the explicit resolvent for *everything* except
@@ -232,11 +232,16 @@ def get_dynamical_correlator(self,submode="KPM",**kwargs):
         # submode="ED" -- i.e. the exact Lehmann reference a user would
         # cross-validate against quietly became the approximate
         # resolvent and agreed with itself. See also edtk/dynamics.py.
+        # "maxent" is refused too since the 2026-12-13 hole hunt: its
+        # moments come from vev.power_vev, <X^i psi|X^i psi> for
+        # <psi|X^2i|psi>, which holds for a Hermitian X only, so they left
+        # the convention at k=2 (0.329 against 0.137 on a Hatano-Nelson
+        # chain) and the curve carried weights of 1e300.
         raise NotImplementedError(
             "get_dynamical_correlator: submode=%r assumes a "
             "Hermitian Hamiltonian and has no non-Hermitian "
-            "implementation (KPM/CVM/CVM_explicit do, and EX/maxent "
-            "are non-Hermitian-capable already). It used to return "
+            "implementation (KPM/CVM/CVM_explicit do, and EX "
+            "is non-Hermitian-capable already). It used to return "
             "the CVM_explicit resolvent instead, silently."%submode)
     if submode!="SECTOR":
         if self.itensor_version=="julia_live": self.get_gs()
@@ -252,8 +257,7 @@ def get_dynamical_correlator(self,submode="KPM",**kwargs):
             # of these compute
             from .nonhermitian.dynamics import dynamical_correlator_non_hermitian
             return dynamical_correlator_non_hermitian(self,**kwargs)
-        # EX and maxent are backend-agnostic, non-Hermitian-capable:
-        # fall through
+        # EX is backend-agnostic and non-Hermitian-capable: fall through
     if submode=="KPM": # KPM method
         return kpmdmrg.get_dynamical_correlator(self,**kwargs)
     elif submode=="TD": # time dependent

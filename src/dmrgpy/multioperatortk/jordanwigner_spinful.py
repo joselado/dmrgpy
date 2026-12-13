@@ -42,13 +42,18 @@ def one_fermion(name,site):
     full on-site parity "F" through every site strictly before `site`,
     plus (for the "down" flavor only) a partial "Fup" for `site` itself,
     since the up mode of that same site precedes the down mode in the
-    fixed per-site ordering used throughout this module."""
-    spin = _SPIN[name]
-    m = 1.0
-    for k in range(site):
-        m = obj2MO(["F",k])*m
-    if spin==1: m = obj2MO(["Fup",site])*m
-    return m*obj2MO([_BARE[name],site])
+    fixed per-site ordering used throughout this module.
+
+    The term is written in one step, as jordanwigner._term does: one
+    product per F copied the growing term each time, O(site^2). The
+    factors, their order and the coefficient 1.0 are those the products
+    gave (tests/test_audit_2026_12_13_moperf.py)."""
+    factors = [["F",k] for k in range(site-1,-1,-1)]
+    if _SPIN[name]==1: factors = [["Fup",site]] + factors
+    out = multioperator.MultiOperator(name="multioperator",term=False)
+    out.op = [[1.0] + factors + [[_BARE[name],site]]]
+    out.i = 0
+    return out
 
 
 def product2jw(names,sites):

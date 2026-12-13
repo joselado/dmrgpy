@@ -194,8 +194,10 @@ def test_optional_submodes_return_instead_of_exiting():
     sc = heisenberg(n=4)
     es = np.linspace(-0.5, 4, 200)
     for submode in ["CVMimag", "maxent"]:
+        kw = dict(delta=0.05) if submode == "CVMimag" else {} # maxent has
+        # no broadening and refuses delta= (audit_2026_12_13)
         x, y = sc.get_dynamical_correlator(name=(sc.Sz[0], sc.Sz[0]),
-                                           submode=submode, es=es, delta=0.05)
+                                           submode=submode, es=es, **kw)
         assert np.trapezoid(np.real(y), x) == pytest.approx(0.25, rel=5e-2)
 
 

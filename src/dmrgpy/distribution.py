@@ -2,6 +2,19 @@ from .algebra.kpm import generate_profile
 import numpy as np
 
 
+def refuse_unknown_keywords(where,kwargs,hint=None):
+    """Raise TypeError naming every keyword in kwargs, the ones no route
+    of `where` reads. A **kwargs sink here used to answer for the ground
+    state when the state was misspelled (wf0= for wf=) on DMRG, while ED
+    raised, and maxent ignored delta=, n= and kernel= (2026-12-13 hole
+    hunt). The same words on every backend."""
+    if not kwargs: return
+    msg = "%s: unknown keyword(s) %s" % (where,", ".join(sorted(kwargs)))
+    if "wf0" in kwargs: msg += "; the state to measure is passed as wf="
+    if hint is not None: msg += "; "+hint
+    raise TypeError(msg)
+
+
 
 def get_distribution(self,**kwargs):
     """
@@ -22,11 +35,11 @@ def get_distribution_moments(self,**kwargs):
 
 
 def get_distribution_maxent(self,X=None,wf=None,
-        n=10,x=None,bnds=[-3.0,3.],**kwargs):
+        n=10,x=None,bnds=[-3.0,3.]):
     """
     Compute a distribuion using a maxentropy method
     """
-    if wf is None: wf = self.get_gs(**kwargs) # get wavefunction
+    if wf is None: wf = self.get_gs() # get wavefunction
     from .maxenttk.pymaxent import reconstruct
     from .vev import power_vev
     mu = power_vev(self,n=n,X=X,wf=wf).real
@@ -39,8 +52,18 @@ def get_distribution_maxent(self,X=None,wf=None,
 
 
 def dynamical_correlator_positive_defined(self,name=None,
-        es=np.linspace(-1.0,5.0,400),**kwargs):
-    """Return a dynamical correlator that is positive defined"""
+        es=np.linspace(-1.0,5.0,400),n=6,**kwargs):
+    """Return a dynamical correlator that is positive defined, the
+    maximum-entropy density with the first n moments of (H-E0) in B|GS>.
+    It has no broadening and no kernel: delta= and kernel= are refused,
+    and so is any other keyword it does not read."""
+    if kwargs:
+        refuse_unknown_keywords("get_dynamical_correlator(submode=\"maxent\")",
+                kwargs,hint="it takes name=, es= and n= (the number of "
+                "moments), and has no broadening and no kernel")
+    if name is None:
+        raise TypeError("get_dynamical_correlator(submode=\"maxent\"): "
+                "name=(A,B) is required")
     A,B = name[0],name[1]
     # canonical.is_dagger_pair rather than (A-B.get_dagger()).is_zero():
     # get_dagger() leaves an operator name it does not recognize exactly
@@ -58,5 +81,5 @@ def dynamical_correlator_positive_defined(self,name=None,
     h0 = self.hamiltonian-e0*(1.+0j) # shift Hamiltonian
     wf = self.get_gs() # get ground state
     return get_distribution_maxent(self,X=h0,wf=B*wf,
-            bnds=[-0.1,5.0],x=es,n=6)
+            bnds=[-0.1,5.0],x=es,n=n)
 

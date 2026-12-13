@@ -22,7 +22,7 @@ sc.nsweeps = 10 # number of DMRG sweeps
 es = np.linspace(-0.5, 4.5, 300) # energies
 name = (sc.Sx[0], sc.Sx[0]) # the two operators of the correlator
 (x1, y1) = sc.get_dynamical_correlator(submode="KPM", name=name, es=es, delta=0.1)
-(x2, y2) = sc.get_dynamical_correlator(submode="maxent", name=name, es=es, delta=0.05)
+(x2, y2) = sc.get_dynamical_correlator(submode="maxent", name=name, es=es)
 
 import matplotlib.pyplot as plt
 plt.plot(x1, np.abs(y1), linewidth=3, label="KPM")

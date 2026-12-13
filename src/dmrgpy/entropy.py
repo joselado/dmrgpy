@@ -61,6 +61,52 @@ def compute_entropy_single(self,psi,b=1):
 
 
 
+# On itensor_version="python" the entropy at every bond is read by one
+# sweep of the orthogonality centre (all_bond_entropies) instead of one
+# norm, one copy and one position(b) from scratch per bond, O(L chi^3)
+# instead of O(L^2 chi^3). Set to False to take the per-bond loop: that is
+# the reference the sweep is checked against
+# (tests/test_audit_2026_12_13_readers.py).
+ONE_SWEEP = True
+
+
+def all_bond_entropies(self,wf):
+    """The entropy at every bond b = 1..ns-1 (the cut between sites b-1
+    and b), in that order, each one compute_entropy_single(self,wf,b) of
+    the normalized state. On "python" one sweep: the state is normalized
+    once, and the centre moves one bond at a time, each bond cut by the
+    same two-site SVD as Chain.bond_entropy. v3, julia_live and ED keep
+    the per-bond route (ED raises there)."""
+    from .mode import resolve_mode
+    if not (ONE_SWEEP and self.itensor_version=="python"
+            and getattr(self,"ns",0)>=2 and resolve_mode(self)!="ED"):
+        return np.array([wf.get_bond_entropy(b-1,b)
+            for b in range(1,self.ns)])
+    from .pyitensor.tensor import commonIndex
+    from .pyitensor.svd import svd
+    n2 = wf.dot(wf).real # as compute_entropy_single
+    if not n2>0.: raise ValueError("bond entropy of a zero state")
+    if abs(n2-1.)>1e-12: wf = wf*(1./np.sqrt(n2))
+    session = self._session
+    psi = wf.cpp_handle.copy() # position() must not move the caller's state
+    check = getattr(session,"_check_wf_sites",None)
+    if check is not None: check(psi,"bond_entropy")
+    sites = session.sites
+    out = []
+    for b in range(1,self.ns):
+        psi.position(b)
+        twosite = psi.A(b)*psi.A(b+1)
+        left_link = commonIndex(psi.A(b),psi.A(b-1)) if b>1 else None
+        left_inds = ([left_link] if left_link else []) + [sites.si(b)]
+        _,_,_,spectrum = svd(twosite,left_inds,cutoff=0.0,maxdim=None)
+        SvN = 0.0
+        for p in spectrum.eigs():
+            if p>1e-12:
+                SvN += -p*np.log(p)
+        out.append(np.abs(SvN))
+    return np.array(out)
+
+
 def bond_entropy(self,wf,i,j):
     """Compute the entropy of a state in bond i"""
     # validate the site indices the caller actually passed, before they
@@ -135,8 +181,7 @@ def entropy_dm(dm,normalize=False):
 def central_charge(wf):
     """Compute the central charge of a wavefunction assuming it is critical"""
     L = len(wf.MBO.sites) # number of sites
-    sr = [wf.get_bond_entropy(i-1,i) for i in range(1,L)] # entropy
-    sr = np.array(sr)
+    sr = all_bond_entropies(wf.MBO,wf) # entropy at bonds 1..L-1
     ls = np.array(range(1,L)) # lengths
     # S = c/6 log(2L/pi sin(pi l/L)) + const, J.Stat.Mech.0406:P06002,2004.
     # Linear in (c, const), so solved as a linear least-squares problem,

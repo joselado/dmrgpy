@@ -53,9 +53,10 @@ defined in [Dynamical correlators](dynamical-correlators.md#the-quantity).
   `itensor_version=3`, `"python"` or `"julia_live"`.
 - `"ED"` and `"INV"` (`mode="ED"` only): the exact Lehmann sum and the
   exact resolvent. These are the references to check the other methods.
-- `"maxent"`: the smoothest spectrum with the first six moments of
-  $H-E_0$ in the state $B|\mathrm{GS}\rangle$. It gives the envelope of
-  the spectrum, not its separate peaks.
+- `"maxent"`: the smoothest spectrum with the first `n` moments of
+  $H-E_0$ in the state $B|\mathrm{GS}\rangle$ (`n=6` by default). It
+  gives the envelope of the spectrum, not its separate peaks, has no
+  broadening `delta`, and needs a Hermitian $H$.
 - `"CVMimag"`: the resolvent at 20 frequencies $40\delta$ above the real
   axis, continued to it with a Pade approximant. The continuation
   amplifies the error of these 20 values by many orders of magnitude, so

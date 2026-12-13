@@ -4054,6 +4054,14 @@ the mode of largest real part does not (it gave inf, or 2.57 - 1.33i for
 <S^z> on DMRG with a degenerate zero set), with a warning when it is not
 unique.
 
+What raises now: `get_distribution` on ED for a state of another sector,
+and on both routes for a keyword it does not read (wf0= among them);
+`submode="maxent"` for a non-Hermitian H, and for delta= or kernel= (it
+takes n=, the number of moments, default 6); a site code the C++ site
+set cannot build (the label "S=3"). The "python" MPO builder, the
+native spinful density profiles and the entropy at every bond on
+"python" are faster with the same numbers.
+
 The hand-over basis of a head with 2Sz = 0 is closed under the flip of
 all spins R = exp(-i pi S^y_tot), as it was already for 2Sz != 0
 (`basis="joined"` of the cluster route, `symmetric="auto"` of

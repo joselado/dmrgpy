@@ -41,15 +41,15 @@ The automaton reaches the same minimal bond dimension without ever
 building the O(L)-dimensional intermediate. The machine itself is O(L):
 one bond at a time, with the compression sweep now running at the
 *final*, O(1), bond dimension. Be precise about the total, though -- it is
-O(L^2), not O(L), because `HTerm.resolve()` spells every term out over
-all L sites and there are O(L) terms. That term is cheap (small dense
-per-site matrices, ~30k of them at L=100) and is nowhere near dominant at
-the sizes measured, but it is the next wall if one ever appears; the
-O(L^4) it replaced is gone either way.
+O(L^2), not O(L), because every term is spelled out over all L sites and
+there are O(L) terms. `_resolve_terms` keeps that cheap: it builds each
+distinct site matrix once and shares it between the terms, where
+`HTerm.resolve()` built one fresh matrix per site and term (14.4 s of a
+22.4 s build at L=100 with 1/r^2 couplings, 1.05 s now).
 
 The machine
 -----------
-Each term, once `HTerm.resolve()` has spelled it out as one matrix per
+Each term, once `_resolve_terms` has spelled it out as one matrix per
 site (Jordan-Wigner F-strings included), occupies sites `[first,last]` --
 the first and last site where that matrix is not the identity. Across a
 bond it is therefore in one of three situations, which are exactly the
@@ -81,11 +81,13 @@ Two rules make the bookkeeping correct rather than merely plausible:
 """
 
 import math
+from bisect import bisect_left
 
 import numpy as np
 
 from . import backend as bk
 from .autompo import AutoMPO, HTerm
+from .sites.base import is_fermionic
 
 from .index import Index
 from .mpscontainer import MPO
@@ -189,6 +191,95 @@ def _term_spans(resolved):
     return spans
 
 
+def _resolve_terms(terms, sites):
+    """What `[term.resolve(sites) for term in terms]` followed by
+    `_term_spans` returns, the same matrices and the same spans, without
+    building one matrix per site for every term.
+
+    A resolved site matrix depends only on the site type, the names the
+    term places on that site, and whether a trailing F closes the string
+    there, so each one is built once per call, with its identity flag
+    (`_is_identity`), and shared between the terms. Only the support of a
+    term is resolved; an untouched site takes the plain Id, or the F of the
+    string while the carried parity is odd, both filled by slices, and a
+    string run enters the span through the sorted list of sites whose F is
+    not the identity. The matrices are the same products of the same
+    factors, so the machine built from them is the same to the bit. They
+    are shared, so a caller must not write into them; `_automaton_mpo`
+    only reads them. Measured on a long-range Heisenberg chain at L = 100
+    (14850 terms), this part of the build went from 14.4 s to 1.05 s."""
+    n = sites.length()
+    types = [sites.site_type(k) for k in range(1, n + 1)]
+    cache = {}
+
+    def site_matrix(site_type, names, need_F):
+        key = (site_type, names, need_F)
+        found = cache.get(key)
+        if found is None:
+            mats = [site_type.matrix(nm).T for nm in names]
+            if need_F:
+                mats.append(site_type.matrix("F").T)
+            combined = mats[0]
+            for m in mats[1:]:
+                combined = combined @ m
+            found = (combined, bool(_is_identity(combined)))
+            cache[key] = found
+        return found
+
+    plain = [site_matrix(t, ("Id",), False)[0] for t in types]
+    string = [site_matrix(t, ("F",), False) for t in types]
+    string_mats = [s[0] for s in string]
+    string_nonid = [k for k in range(n) if not string[k][1]]  # 0-based, sorted
+
+    resolved, spans = [], []
+    for term in terms:
+        by_site = {}
+        for name, site in term.ops:
+            # The same refusal as HTerm.resolve: an out-of-range site would
+            # otherwise silently become the identity.
+            if not (1 <= site <= n):
+                raise IndexError(
+                    "operator %r placed on site %d, outside the chain's "
+                    "sites 1..%d"%(name,site,n))
+            by_site.setdefault(site, []).append(name)
+        out = plain[:]
+        carry = False  # fermion parity carried in from sites < current
+        first = last = None  # 0-based ends of the non-identity support
+        prev = 0  # first 0-based site not yet written
+        for site in sorted(by_site):
+            k = site - 1
+            if carry and k > prev:
+                out[prev:k] = string_mats[prev:k]
+                lo = bisect_left(string_nonid, prev)
+                hi = bisect_left(string_nonid, k)
+                if lo < hi:
+                    if first is None:
+                        first = string_nonid[lo]
+                    last = string_nonid[hi - 1]
+            names = by_site[site]
+            is_site_fermionic = sum(1 for nm in names if is_fermionic(nm)) % 2 == 1
+            mat, mat_is_id = site_matrix(types[k], tuple(names),
+                                         carry != is_site_fermionic)
+            out[k] = mat
+            if not mat_is_id:
+                if first is None:
+                    first = k
+                last = k
+            carry = (carry != is_site_fermionic)
+            prev = k + 1
+        if carry and prev < n:
+            out[prev:n] = string_mats[prev:n]
+            lo = bisect_left(string_nonid, prev)
+            hi = len(string_nonid)
+            if lo < hi:
+                if first is None:
+                    first = string_nonid[lo]
+                last = string_nonid[hi - 1]
+        resolved.append(out)
+        spans.append((first + 1, last + 1) if first is not None else (1, 1))
+    return resolved, spans
+
+
 def _automaton_mpo(ampo):
     """Build the MPO directly as the finite-state machine described in this
     module's docstring. Exact: no truncation happens here at all (the
@@ -196,8 +287,7 @@ def _automaton_mpo(ampo):
     sites = ampo.sites
     n = sites.length()
     terms = ampo.terms
-    resolved = [term.resolve(sites) for term in terms]
-    spans = _term_spans(resolved)
+    resolved, spans = _resolve_terms(terms, sites)
 
     if n == 1:
         # No bonds to run a machine over: the MPO is the one-site sum.

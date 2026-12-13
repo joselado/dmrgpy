@@ -125,7 +125,8 @@ def get_pairing_spinless(self,pairs=[[]],**kwargs):
 def get_density_fluctuation_spinful(self,**kwargs):
     """Return the electronic density"""
     d = self.get_density(**kwargs) # total density
-    d2 = [self.vev(Ni*Ni,**kwargs) for Ni in self.Ntot] # density fluctuation
-    d2 = np.array(d2).real
+    d2 = correlator.profile_vevs(self,[Ni*Ni for Ni in self.Ntot],
+            **kwargs).real # one sweep on "python" and v3
+
     return d2-d**2 # return density fluctuations
 

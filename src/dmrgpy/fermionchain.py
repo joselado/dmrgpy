@@ -476,7 +476,10 @@ class Spinful_Fermionic_Chain_Native(KondoSpectrumMixin,KondoScreeningMixin,ESRS
         """
         Return the density in each site, summing over spin channels
         """
-        return np.array([self.vev(Ni,**kwargs).real for Ni in self.Ntot])
+        # one sweep on "python" and v3, one vev per site otherwise
+        # (correlator.profile_vevs)
+        from . import correlator
+        return correlator.profile_vevs(self,self.Ntot,**kwargs).real
     def get_magnetization(self,**kwargs):
         """Return magnetization"""
         # in a conserved Sz sector <Sx> and <Sy> are exact zeros
@@ -495,8 +498,10 @@ class Spinful_Fermionic_Chain_Native(KondoSpectrumMixin,KondoScreeningMixin,ESRS
         return correlator.sector_vevs(self,self.Delta,**kwargs)
     def get_density_fluctuation(self,**kwargs):
         """Return the electronic density fluctuations"""
+        from . import correlator
         d = self.get_density(**kwargs) # total density
-        d2 = np.array([self.vev(Ni*Ni,**kwargs).real for Ni in self.Ntot])
+        d2 = correlator.profile_vevs(self,[Ni*Ni for Ni in self.Ntot],
+                **kwargs).real # one sweep on "python" and v3
         return d2 - d**2 # return density fluctuations
     def get_ED_obj(self):
         """

@@ -388,7 +388,7 @@ def dynamical_correlator_from_moments(mus,emin,emax,scale,n,es,
 
 def general_kpm_moments(self,X=None,A=None,B=None,
         scale=None,wf=None,a=-0.8,b=0.8,
-        delta=1e-1,kernel="jackson",xs=None,**kwargs):
+        delta=1e-1,**kwargs):
     """
     Compute a dynamical correlator of Bdelta(X)A using the KPM-DMRG method
     """
@@ -404,9 +404,17 @@ def general_kpm_moments(self,X=None,A=None,B=None,
             "the operator whose spectral distribution is being computed "
             "(e.g. X=chain.Sz[0], or any MultiOperator). There is no "
             "default operator anywhere on this path.")
+    # No keyword sink, checked after X= (whose message names it) and
+    # before any solve: this read none of its **kwargs, so wf0=state, a
+    # misspelled wf=, answered for the ground state on DMRG while ED
+    # raised (2026-12-13 hole hunt). kernel= and xs= are read by
+    # general_kpm and never reach here; on get_distribution_moments they
+    # did nothing and are refused too.
+    from .distribution import refuse_unknown_keywords
+    refuse_unknown_keywords("get_distribution",kwargs)
     # extrapolate
     if self.kpm_extrapolate: delta = delta*self.kpm_extrapolate_factor
-    if scale is not None: 
+    if scale is not None:
         X = X/scale # renormalize the operator for KPM
         shift = 0.0 # no additional shift
     else: # no scale provided

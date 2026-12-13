@@ -68,6 +68,37 @@ class HTerm:
         self.ops.insert(idx, (opname, site))
         return self
 
+    @classmethod
+    def from_factors(cls, coef, factors):
+        """HTerm(coef) followed by add(name, site) for every factor in its
+        given order, the same ops and the same coefficient, without the
+        O(f) scan and insert of add() per factor (a term with a
+        Jordan-Wigner string has one factor per site it crosses).
+
+        The order add() builds is the stable sort by site. The sign is the
+        parity of the pairs of fermionic factors that the sort exchanges, a
+        factor ahead of another in the input at a strictly larger site:
+        add() flips the coefficient when it inserts a fermionic factor ahead
+        of an odd number of fermionic factors already placed at larger
+        sites, and those are the factors before it in the input. The
+        coefficient takes the same multiplications in the same order as
+        under add(), so it is the same complex number to the bit, signed
+        zeros included."""
+        term = cls(coef)
+        ops = [(name, site) for name, site in factors]
+        fermionic_sites = []  # sites of the fermionic factors seen so far
+        c = term.coef
+        for name, site in ops:
+            if is_fermionic(name):
+                ahead = sum(1 for s in fermionic_sites if s > site)
+                if ahead % 2 == 1:
+                    c *= -1
+                fermionic_sites.append(site)
+            c *= 1.0
+        term.coef = c
+        term.ops = sorted(ops, key=lambda op: op[1])
+        return term
+
     def resolve(self, sites):
         """The full per-site list of standard-convention (dim_i,dim_i)
         matrices (one per site, 1..sites.length()) that reconstructs this
@@ -154,10 +185,7 @@ class AutoMPO:
         build_ampo()."""
         ampo = cls(sites)
         for coef, factors in terms:
-            term = HTerm(coef)
-            for name, site in factors:
-                term.add(name, site)
-            ampo.terms.append(term)
+            ampo.terms.append(HTerm.from_factors(coef, factors))
         return ampo
 
     def dense_matrix(self):
