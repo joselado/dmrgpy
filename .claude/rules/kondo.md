@@ -33,6 +33,8 @@ paths:
   - "tests/test_audit_2026_12_13_cluster.py"
   - "tests/test_audit_2026_12_13_handover.py"
   - "tests/test_audit_2026_12_13_task.py"
+  - "tests/test_audit_2026_12_13_union.py"
+  - "tests/test_sector_graded_bonds.py"
   - "src/dmrgpy/pyitensor/task.py"
 ---
 
@@ -1139,8 +1141,15 @@ repeated z and results of another model. A cluster that breaks the spin
 flip R (a Zeeman field) is refused in `_check_cluster`: a symbolic proof
 first, then the exact rms of H - R H R^dag at `FLIP_TOL` = 1e-6 of the
 largest coefficient, since the v3 MPO builder rounds an exactly symmetric
-difference to 4.9e-9; do NOT tighten it to REAL_TOL
-(`tests/test_audit_2026_12_13_cluster.py`).
+difference to 4.9e-9; do NOT tighten it to REAL_TOL, and do NOT let
+the constant of H into its scale (a constant of 100 let a field of 4e-5
+through). `didv_from_twists` compares T and the model fields of its
+twists to `TWIST_FIELD_TOL` = 1e-12 relative, never exactly
+(`tests/test_audit_2026_12_13_cluster.py`). `_union_basis` takes the
+blocks between two flip images from the others (`UNION_FLIP_SHORTCUT`)
+and contracts two of them in full as a check at `UNION_FLIP_TOL` =
+1e-7; do NOT tighten that check below the rounding of the v3 MPO
+builder (`tests/test_audit_2026_12_13_union.py`).
 
 **TASK in reals on a "python" head (2026-12-13).** `nrgmps._task_state`
 hands TASK the real gauge of the state of a real H when it drops at most

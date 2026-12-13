@@ -1229,12 +1229,15 @@ def _task_state(c, Ms, Ws):
     """The site arrays Ms of the state of c as TASK takes them: unchanged
     when they are real (v3, to the bit), else, for a real H (Ws), their
     real gauge (task.mixed_gauge, then real_export) when it drops at most
-    TASK_REAL_DROP of the weight, so that the Krylov run is in float64.
-    The bound is that of taskdmrg.real_gauge_state, not the truncation
-    weight Export accepts: the e0 guard of TASK compares the energy of
-    this state with the head energy at 1e-7, and the real part of a
-    truncated head moves the energy by about its dropped weight times the
-    bandwidth (2.4e-7 for 2.75e-7 dropped, real_export). The dense sector solve of "python" returns its state in
+    TASK_REAL_DROP of the weight, or when real_export takes it by its own
+    REAL_TOL branch (a residual of at most 1e-4, a drop of about its
+    square, an energy shift of about 5e-9), so that the Krylov run is in
+    float64. The bound is that of taskdmrg.real_gauge_state, not the
+    truncation weight Export accepts: the e0 guard of TASK compares the
+    energy of this state with the head energy at 1e-7, and the real part
+    of a truncated head moves the energy by about its dropped weight times
+    the bandwidth (2.4e-7 for 2.75e-7 dropped, real_export). The dense
+    sector solve of "python" returns its state in
     a complex gauge (max|Im| 0.82 on a trimer head), and TASK on it ran in
     complex128, 2.68 times slower at nkry 40 for a curve within 3.1e-7 of
     its peak. When real_export refuses (a state that is not real up to a

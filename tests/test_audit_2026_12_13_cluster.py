@@ -256,6 +256,20 @@ def twist(z, T=1e-3, weight=1.0, maxm=64, **change):
         sector=dict(Nf=7, Sz=1), T=T, z=z, maxm=maxm, **fields)
 
 
+def test_twists_of_one_model_agree_to_the_last_bits():
+    """One job per twist may run on another node: a mu, a Gamma or a T that
+    differs in the last bits is the same model, and a 0-d array T (as
+    np.load gives it) is a T."""
+    es = np.linspace(-1e-3, 1e-3, 21)
+    a = twist(0.0)
+    b = twist(0.5, T=1e-3*(1 + 1e-15), mu=0.3*(1 + 1e-15),
+              Gamma=0.05*(1 + 1e-15))
+    nrgclustermps.didv_from_twists(es, [a, b])
+    nrgclustermps.didv_from_twists(es, [a, twist(0.5)], T=np.array(1e-3))
+    with pytest.raises(ValueError, match="differ in mu"):
+        nrgclustermps.didv_from_twists(es, [a, twist(0.5, mu=0.31)])
+
+
 def test_didv_from_twists_reads_t_off_the_results():
     """T defaults to the T of the results, and the curves are those of T
     given; results of mixed maxm are averaged."""
@@ -431,6 +445,22 @@ def test_a_zeeman_field_is_refused_before_any_solve(version, monkeypatch):
     monkeypatch.setattr(nrgclustermps, "sector_state", _refuse)
     with pytest.raises(ValueError, match="magnetic field"):
         _build(with_field(0.02), version)
+
+
+@pytest.mark.parametrize("version", VERSIONS)
+def test_a_constant_does_not_loosen_the_field_check(version, monkeypatch):
+    """A constant of H is its own image under the flip, so it does not set
+    the scale of the check: a field of 2e-5 is refused with a constant of
+    100 added as it is without (the second hunt of 2026-12-13 found it
+    accepted with the constant, which set the bound)."""
+    monkeypatch.setattr(nrgclustermps, "sector_state", _refuse)
+    field = with_field(2e-5)
+
+    def offset(fc, pos):
+        return field(fc, pos) + 100.0
+    for h in (field, offset):
+        with pytest.raises(ValueError, match="magnetic field"):
+            _build(h, version)
 
 
 @pytest.mark.parametrize("version", VERSIONS)

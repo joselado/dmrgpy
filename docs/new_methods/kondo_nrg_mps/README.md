@@ -233,7 +233,10 @@ symmetry, and it is needed: with the metal under the middle spin, an
 effectively ferromagnetic and so marginal flow, the tail is 3.8% off the
 exact route with it (mean -2.3%) and 59% without it; under the end spin
 both are below 0.3% apart. A head with an even number of electrons
-(2Sz = 0) is symmetric to 4e-8.
+(2Sz = 0) is symmetric to 4e-8 when it is exact; a truncated one is not
+(1 - |<GS|R|GS>| = 7.8e-6 on a cluster head at maxm 32), so since
+2026-12-13 `symmetric="auto"` joins the flipped basis for every 2Sz at
+B = 0 (audit_2026_12_13).
 
 The hand-over basis of a head with a moment is now built from both
 members of the doublet (`symmetric="auto"`, the default): the left basis

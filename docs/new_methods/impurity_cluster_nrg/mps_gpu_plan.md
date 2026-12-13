@@ -581,7 +581,9 @@ of it is merged into master or pushed.
 
 **Notes from the implementation.** `order[j]` is the orbital on site j,
 the inverse of the prototype. The enriched Gram cut is tol^2 = 1e-6 of
-the largest eigenvalue. "joined" on a 2Sz = 0 head is the plain basis.
+the largest eigenvalue. "joined" on a 2Sz = 0 head was the plain basis
+until 2026-12-13; it is closed under the flip since then, because a
+truncated 2Sz = 0 head is not an eigenstate of R (audit_2026_12_13).
 At k0 = 2 a head of 5 Wilson sites leaves too short a tail (73% and 40%
 off), so the tests use k0 = 1. The seeds 0 to 7 give the same head on
 these small clusters, so the spread over random starts is not exercised.

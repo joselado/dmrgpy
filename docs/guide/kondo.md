@@ -1559,11 +1559,13 @@ narrower than all eight states.
   spins (`m=4`, `fc.maxm` of at least 160) and 300 to 400 on seven to ten.
   The temperature has to be far below the energy of that site, since TASK
   is a $T=0$ method.
-- `symmetric`: with `head="dmrg"`, a head with an odd number of electrons
-  is one member of a doublet; `"auto"` (the default) hands over the bond
-  basis of both members, which keeps the tail symmetric under the flip of
-  all spins. `False` uses one member only, a few percent off when the
-  metal does not screen the moment.
+- `symmetric`: with `head="dmrg"`, `"auto"` (the default) hands over the
+  bond basis of the state and of its image under the flip of all spins,
+  which keeps the tail symmetric under that flip. A head with an odd
+  number of electrons is one member of a doublet, and a truncated head
+  with an even number is not exactly flip symmetric either. `False` uses
+  the bond basis of the state alone, a few percent off when the metal
+  does not screen the moment.
 - `nkry`: the Krylov blocks of TASK on the head, which gives the
   spectrum above that energy. The default 90 gives it to about 1% on
   three spins; 30 is about three times faster and about 11% off there.

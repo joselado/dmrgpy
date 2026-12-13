@@ -1868,7 +1868,18 @@ exit 0
 
 `performance` &middot; CONFIRMED &middot; lens `perf-head`
 
-**Status**: OPEN. Not done in this pass.
+**Status**: FIXED the same night (`UNION_FLIP_SHORTCUT`): the blocks
+between two flip images come from blocks computed anyway, with two of
+them per operator still contracted in full as a check that falls back
+with a warning above `UNION_FLIP_TOL` = 1e-7 (a wrong image differs at
+order one; the v3 builder leaves an exactly symmetric H asymmetric by
+about 5e-9). Equal to rounding: on the trimer with k0 = 3 at T = 0.03
+the curves with and without it agree to 1e-13 of the peak on both
+backends, with no fallback; the wall time of that small call did not
+move (114 against 112 s on v3), since the union is a small part of it
+there. Pinned by `tests/test_audit_2026_12_13_union.py`. The same symmetry holds in
+`nrgmps._joined_basis`, where it would save 42% of the contractions; that
+one is open (second hunt, below).
 
 ```python
 """cand3 (perf-head): the block contractions of _union_basis.
@@ -2029,6 +2040,297 @@ VERDICT: the (R,R) blocks follow the rule to 1.5e-15 and are 27% of the union co
 exit 0
 ```
 
+## The second hunt, over the fixes of the night
+
+Three more read-only Opus lenses then hunted over the three fix commits
+(`d925e7fa`, `07f3dfdc`, `763cfda5`) and what they make reachable, with
+the same rules. What they found, with the outputs on `763cfda5` (S1, S2)
+or on the tree of its fixes (S3, S4):
+
+### S1. A constant of H loosened the spin-flip check by its own size: a field of 4e-5, refused bare, passed with a constant of 100
+
+`bug` &middot; severity **LOW** &middot; CONFIRMED &middot; lens `refusals`
+
+**Status**: FIXED. The scale of `_check_cluster` leaves out the constant
+terms, as the thresholds rule asks. Pinned by
+`tests/test_audit_2026_12_13_cluster.py::test_a_constant_does_not_loosen_the_field_check`.
+
+```python
+"""cand4: the spin flip check scales its bound by cmax, the largest
+coefficient of the canonical form of H, and that includes a constant
+(an identity term, an energy offset such as a core energy or the U/4 of
+U(n_up - 1/2)(n_dn - 1/2)). The offset is its own flip image and cancels
+in H - R H R^dag, but it loosens the bound FLIP_TOL*cmax: a Zeeman field
+that is refused on the bare cluster passes silently once a constant of
+100 is added, although the physics (and the solved head) is the same.
+On the test dimer (cmax = U = 1) a field h (n_up - n_dn) on both
+orbitals gives rms 2h: h = 2e-5 gives 4e-5, refused at 1e-6 and passed
+at 1e-4."""
+import sys
+import warnings
+sys.path.insert(0, "<11de86a7>2/tests")
+from dmrgpy import nrgclustermps as ncm  # noqa: E402
+from test_impurity_cluster_nrg import CLUSTERS  # noqa: E402
+from test_nrgclustermps import TD, hcluster, wilson  # noqa: E402
+
+H = 2e-5
+base = hcluster(CLUSTERS["dimer"])
+eps, t = wilson(3)
+
+
+def with_field(offset):
+    def h(fc, pos):
+        out = base(fc, pos)
+        for i in range(2):
+            out = out + H*(fc.Nup[pos[i]] - fc.Ndn[pos[i]])
+        return out + offset # a constant: offset times the identity
+    return h
+
+
+res = {}
+for offset in (0.0, 100.0):
+    with warnings.catch_warnings(record=True) as wl:
+        warnings.simplefilter("always")
+        try:
+            ncm.cluster_head_chain(with_field(offset), [1.0, 0.0], TD, eps, t,
+                                   itensor_version="python", maxm=64)
+            res[offset] = "accepted"
+        except ValueError as err:
+            res[offset] = "REFUSED (%s)" % str(err)[100:170]
+    fw = [w for w in wl if "spin flip" in str(w.message)]
+    print("offset %g: %s, flip warnings %d" % (offset, res[offset], len(fw)))
+hole = res[0.0].startswith("REFUSED") and res[100.0] == "accepted"
+print("VERDICT: %s" % ("CONFIRMED: a constant offset lets the same field "
+                       "pass silently" if hole else "REFUTED"))
+```
+
+```
+offset 0: REFUSED (_up): H - R H R^dag has eigenvalues of root mean square 4e-05, 4e-05 o), flip warnings 0
+offset 100: accepted, flip warnings 0
+VERDICT: CONFIRMED: a constant offset lets the same field pass silently
+exit 0
+```
+
+### S2. didv_from_twists compared the model fields of its twists exactly: a mu, a Gamma or a T one ulp apart, as two nodes give, was refused as another model
+
+`bug` &middot; severity **LOW** &middot; CONFIRMED &middot; lens `refusals`
+
+**Status**: FIXED (`TWIST_FIELD_TOL` = 1e-12 relative, and a 0-d array T
+is a T). Pinned by
+`tests/test_audit_2026_12_13_cluster.py::test_twists_of_one_model_agree_to_the_last_bits`.
+
+```python
+"""cand2: didv_from_twists compares the model fields of its twists
+(_TWIST_FIELDS: Gamma, D, Lambda, mesh, n, nh, mu, k0) with exact `!=`,
+while T gets a relative tolerance of 1e-12 and z one of 1e-12. Twists run
+as separate jobs (the documented use) with mu or Gamma computed by
+floating point arithmetic (mu from a dense eigh, as in
+calibrate_certificates.py, on nodes with other BLAS kernels; or simply
+0.1 + 0.2 against 0.3) are refused as "not the twists of one model"."""
+import sys
+import warnings
+import numpy as np
+sys.path.insert(0, "<11de86a7>2/tests")
+from dmrgpy import nrgclustermps as ncm  # noqa: E402
+from test_audit_2026_12_13_cluster import twist  # noqa: E402
+
+warnings.simplefilter("ignore")
+es = np.linspace(-1e-3, 1e-3, 21)
+out = {}
+cases = {
+    "mu 0.3 vs 0.1+0.2": [twist(0.0, mu=0.3), twist(0.5, mu=0.1 + 0.2)],
+    "Gamma 1 ulp": [twist(0.0), twist(0.5, Gamma=np.nextafter(0.05, 1.0))],
+    "T 1 ulp, T=None (default path)": [twist(0.0),
+                                       twist(0.5, T=np.nextafter(1e-3, 1))],
+}
+contrast = [twist(0.0), twist(0.5, T=np.nextafter(1e-3, 1))]
+for name, rs in cases.items():
+    try:
+        c, _ = ncm.didv_from_twists(es, rs)
+        out[name] = "averaged"
+    except ValueError as err:
+        out[name] = "REFUSED: %s" % str(err)[:110]
+    print(name, "->", out[name])
+try:
+    ncm.didv_from_twists(es, contrast, 1e-3)
+    ctr = "averaged"
+except ValueError as err:
+    ctr = "REFUSED: %s" % str(err)[:80]
+print("T 1 ulp with T=1e-3 given (contrast, 1e-12 tolerance) ->", ctr)
+refused = [k for k in cases if out[k].startswith("REFUSED")]
+print("VERDICT: %s (%d of 3 one-ulp differences refused; with T given: %s)"
+      % ("CONFIRMED" if refused else "REFUTED", len(refused),
+         ctr.split(":")[0]))
+```
+
+```
+mu 0.3 vs 0.1+0.2 -> REFUSED: didv_from_twists: the twists differ in mu (0.3, 0.30000000000000004), so they are not the twists of one model 
+Gamma 1 ulp -> REFUSED: didv_from_twists: the twists differ in Gamma (0.05, np.float64(0.05000000000000001)), so they are not the twis
+T 1 ulp, T=None (default path) -> REFUSED: didv_from_twists: the results were solved at different T (0.001, 0.001); one average has one T
+T 1 ulp with T=1e-3 given (contrast, 1e-12 tolerance) -> averaged
+VERDICT: CONFIRMED (3 of 3 one-ulp differences refused; with T given: averaged)
+exit 0
+```
+
+### S3. The closure of finding 1 also reaches the spin-head route of nrgmps, where a test still pinned the plain basis (chi 64) and another passed blind
+
+`bug` &middot; severity **LOW** &middot; CONFIRMED &middot; lens `closure`
+
+**Status**: FIXED. On the spin heads of `test_sector_graded_bonds.py`
+the hand-over joins 0 to 9 directions (64 to 73 states), the curve moves
+by 8e-5 of the peak and the missing weight falls from 2.8e-2 to 1.7e-2 of
+the sum rule; the test now allows 64 to 128 states. The test of
+`symmetric="auto"` in `test_nrgmps.py`, whose head is exact and so adds
+nothing, is renamed and says what it pins. Four texts that still said
+"a 2Sz = 0 head gets the plain basis" are corrected, and the warning on
+an explicit plain basis with TASK now fires for every 2Sz.
+
+```python
+"""cand1 (closure): the hand-over of the 2Sz = 0 "python" head of
+tests/test_sector_graded_bonds.py::test_the_nrg_head_is_graded_and_hands_over.
+
+That test calls nrgmps.head_tail_poles(c, m=4, keep=200, task=False,
+solved=True) on one spin and 7 Wilson sites (Nf = 8, 2Sz = 0, maxm 64) and
+pins r.chi == 64 and a warning that matches "holds 64 states". Since
+763cfda5 symmetric="auto" takes the joined basis for this head, whose
+truncated bond 3 (128 states cut to 64) the "python" truncation can cut
+through a spin multiplet, so the closed basis can hold more than 64 states.
+The commit did not touch this test (the test is unseeded, so the script
+takes three seeds per coupling). For the case that joins the most it
+prints the text of the warning of the default call, how far the default
+curve moved from the plain-basis curve (the spin route has no measurement
+in docs/numerical_changes.md), and the missing weight, which
+tests/test_nrgmps.py::test_head_tail_join_carries_the_sum_rule bounds
+below at 1e-3 of the sum rule on the same model at jf = 0.4 (fresh solve).
+"""
+import copy
+import warnings
+
+import numpy as np
+
+from dmrgpy import nrgmps, nrgspectral, ysr
+
+
+def nrg_head(jf):
+    fc = ysr.spin_chain_on_metal(1, 7, JK=jf*ysr.lambda_factor(4.0),
+                                 Lambda=4.0, itensor_version="python")
+    fc.maxm, fc.nsweeps = 64, 20
+    return fc
+
+
+rows, raised = [], []
+for jf in (0.3, 0.4, 0.5):
+    for seed in (0, 1, 2):
+        np.random.seed(seed)
+        c = copy.deepcopy(nrg_head(jf))
+        c.set_conserved_sector(Nf=8, Sz=0)
+        c.gs_energy()
+        c.promote_to_dense()
+        c.head_sector = dict(Nf=8, Sz=0)
+        ex = nrgmps.Export(c)
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore")
+            shp, _ = nrgmps.handover_shell(c, 2, Lambda=4.0, export=ex)
+            try:
+                shj, _ = nrgmps.handover_shell(c, 2, Lambda=4.0, export=ex,
+                                               symmetric=True)
+                cj = shj.info["chi"]
+            except RuntimeError as e:
+                raised.append((jf, seed, str(e)[:90]))
+                cj = -1
+        print("jf %.1f seed %d: chi plain %d, joined %d"
+              % (jf, seed, shp.info["chi"], cj))
+        rows.append((cj - shp.info["chi"], jf, seed, c))
+
+grow = [r for r in rows if r[0] > 0]
+dev, mw, msg, chi_def = 0.0, None, [], None
+if grow:
+    _, jf, seed, c = max(grow, key=lambda r: r[0])
+    es = np.concatenate([-np.logspace(0, -6, 61), np.logspace(-6, 0, 61)])
+    with warnings.catch_warnings(record=True) as rec:
+        warnings.simplefilter("always")
+        r = nrgmps.head_tail_poles(c, m=4, keep=200, task=False,
+                                   solved=True, n_tail=40)
+    msg = [str(w.message)[:75] for w in rec
+           if "hand-over basis" in str(w.message)]
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        r0 = nrgmps.head_tail_poles(c, m=4, keep=200, task=False,
+                                    solved=True, n_tail=40, symmetric=False)
+    floor = nrgspectral.FLOOR*max(r.omega_N, r0.omega_N)
+    A = nrgspectral.curve(es, r.omega, r.weight, omega_N=r.omega_N, b=0.8,
+                          floor=floor)
+    A0 = nrgspectral.curve(es, r0.omega, r0.weight, omega_N=r0.omega_N,
+                           b=0.8, floor=floor)
+    dev = float(np.max(np.abs(A - A0))/np.max(A0))
+    mw = (r.missing_weight/r.sum_rule, r0.missing_weight/r0.sum_rule)
+    chi_def = r.chi
+    print("largest join: jf %.1f seed %d, default chi %d, warning %r"
+          % (jf, seed, r.chi, msg))
+    print("default curve - plain curve: %.3e of the peak; missing weight "
+          "%.3e default, %.3e plain (of the sum rule)" % (dev, mw[0], mw[1]))
+print("raised:", raised)
+print("VERDICT: %d of %d heads join directions, %d raise; the asserts "
+      "r.chi == 64 and 'holds 64 states' of test_the_nrg_head_is_graded_"
+      "and_hands_over %s; the spin-route curve moved by %.2e of the peak; "
+      "missing weight %s 1e-3 of the sum rule"
+      % (len(grow), len(rows), len(raised),
+         "FAIL on those heads" if grow or raised else "still hold",
+         dev, "n/a" if mw is None else ("above" if mw[0] > 1e-3
+                                         else "BELOW")))
+```
+
+```
+jf 0.3 seed 0: chi plain 64, joined 64
+jf 0.3 seed 1: chi plain 64, joined 64
+jf 0.3 seed 2: chi plain 64, joined 68
+jf 0.4 seed 0: chi plain 64, joined 68
+jf 0.4 seed 1: chi plain 64, joined 67
+jf 0.4 seed 2: chi plain 64, joined 68
+jf 0.5 seed 0: chi plain 64, joined 70
+jf 0.5 seed 1: chi plain 64, joined 73
+jf 0.5 seed 2: chi plain 64, joined 64
+largest join: jf 0.5 seed 1, default chi 73, warning ['head_tail_poles: the hand-over basis at the Wilson site 2 holds 73 states, ']
+default curve - plain curve: 7.967e-05 of the peak; missing weight 1.719e-02 default, 2.779e-02 plain (of the sum rule)
+raised: []
+VERDICT: 6 of 9 heads join directions, 0 raise; the asserts r.chi == 64 and 'holds 64 states' of test_the_nrg_head_is_graded_and_hands_over FAIL on those heads; the spin-route curve moved by 7.97e-05 of the peak; missing weight above 1e-3 of the sum rule
+exit 0
+```
+
+```
+python: head_sector {'Nf': 8, 'Sz': 0}, bond dimensions [2, 4, 6, 24, 52, 16, 4] (maxm 64); chi {'auto': 52, True: 52, False: 52}; _joined_basis calls {'auto': 1, True: 1, False: 0}
+3: head_sector {'Nf': 8, 'Sz': 0}, bond dimensions [2, 4, 6, 24, 52, 16, 4] (maxm 64); chi {'auto': 52, True: 52, False: 52}; _joined_basis calls {'auto': 1, True: 1, False: 0}
+VERDICT: the docstring and name of the test say 'auto' is the plain basis on the 2Sz = 0 head, and its assert chi['auto'] == chi[False] [('python', 'passes blind: auto calls _joined_basis and all three chi are equal'), (3, 'passes blind: auto calls _joined_basis and all three chi are equal')]
+exit 0
+```
+
+### S4. The layouts of the TASK apply keep two more copies of the environments per operator, not counted by batch_size: 0.4 to 0.8 GB at 34 sites and chi 256, 1.5 to 3 GB at chi 512
+
+`cost` &middot; CONFIRMED &middot; lens `taskfix`
+
+**Status**: OPEN, documented in the docstrings of `_fixed_left` and
+`batch_size`. It matters for a card of 12 GB at maxm 512.
+
+```
+L 5, d 4, chi per bond [4, 16, 16, 4], D per bond [11, 6, 6, 5], dtype float64
+bytes: LH 26640 RH 26640, fixed before 98312, fixed now 151576 (extra 2.00 env copies)
+L 34 chi 256 D 11: one env copy 0.19 GB, extra of d925e7fa 0.38 GB, all fixed operands 1.33 GB, BATCH_BYTES 0.27 GB
+L 34 chi 256 D 22: one env copy 0.38 GB, extra of d925e7fa 0.76 GB, all fixed operands 2.66 GB, BATCH_BYTES 0.27 GB
+L 34 chi 512 D 11: one env copy 0.76 GB, extra of d925e7fa 1.52 GB, all fixed operands 5.33 GB, BATCH_BYTES 0.27 GB
+L 34 chi 512 D 22: one env copy 1.52 GB, extra of d925e7fa 3.05 GB, all fixed operands 10.66 GB, BATCH_BYTES 0.27 GB
+VERDICT: CONFIRMED, the fixed operands grew by 2.00 env copies, not counted by batch_size
+exit 0
+```
+
+Not confirmed by their own run: the REAL_TOL branch of `_task_state`
+reaches at most 0.064 of the e0 guard (its docstring now names the
+branch); the matmul apply agrees with the unfused one on every shape
+tried (per-site D, a complex non-Hermitian operator, `pad_bonds`,
+`expand()`, L = 1 and 2) to 7e-16; a spin head gives a float64 TASK run.
+Left open: the values of `device=` and `store=` are still checked after
+the solves; `_joined_basis` could take 42% of its contractions from the
+flip rules (verified to 2.3e-15).
+
 ## Refuted, or not confirmed by their own run
 
 - `scan` cand1, a recheck that leaves a third sector unchecked: the
@@ -2050,13 +2352,207 @@ exit 0
 ## Left open, and new leads
 
 - The start spread of the "python" route with the closed basis (finding
-  1): 8.9e-2 of the peak at maxm 32 on the dimer, 39 to 44 states. Two
-  leads: a cut of the flipped directions by their weight in the
-  symmetrized density matrix (rho + R rho R^dag)/2, closed under R
-  exactly, gated on whether the "python" extras sit a decade below the
-  joined directions of v3; and a truncation of the "python" head solves
-  that keeps whole multiplets, as ITensor v3 does, as a keyword for the
-  head only, measured by the spread of the head energy over starts.
+  1): 8.9e-2 of the peak at maxm 32 on the dimer, 39 to 44 states. A cut
+  of the flipped directions by their weight in the symmetrized density
+  matrix (rho + R rho R^dag)/2 was gated on a decade of weight between
+  the joined directions of v3 and the "python" extras. The gate fails:
+  the joined directions weigh 1e-12 to 1.3e-6 and the largest cut ones
+  up to 3e-10, with no gap, and on the trimer four directions of weight
+  1e-12 to 2.3e-9 move the curve by 3e-2, so weight is not what the
+  tail needs. The diagnostic, run on 763cfda5:
+
+```python
+"""What the cut of nrgmps._joined_basis decides on, direction by direction.
+
+For a solved cluster head, at the bond of the hand-over, every flipped
+direction that _joined_basis looks at is printed with two numbers:
+
+  geo     the number the cut reads today. For a label with 2Sz > 0 it is
+          w, the squared norm of the part of the flipped vector outside
+          the span of the state's own vectors (joined when w > JOIN_TOL^2).
+          For 2Sz = 0 it is g, an eigenvalue of the overlap matrix of
+          [a, R a] on its lower branch, g = 1 - sigma (joined when
+          g > JOIN_TOL^2 max g).
+  weight  the weight of that direction in the flip-symmetric density
+          matrix of the block, rho_sym = (rho + R rho R^dag)/2, rho the
+          reduced density matrix of the head on the block. It is the
+          number a DMRG truncation would read.
+
+Read-only: it calls the public route once per head to get the head, and
+then only Export, graded_basis, overlap and block_matrix.
+
+Usage (one Python process at a time, BLAS on one thread):
+  python join_dump.py <version> <case> <maxm> [nheads]
+    version  3 or python
+    case     dimer (tests/test_nrgclustermps_api.py) or trimer
+             (tests/test_nrgclustermps_backends.py)
+    maxm     32 or 64 for the dimer, 48 for the trimer
+    nheads   heads solved in this process (default 3)
+"""
+import functools
+import sys
+import warnings
+
+REPO = "<repo>"
+sys.path.insert(0, REPO + "/tests")
+sys.path.insert(0, REPO + "/src")
+
+import numpy as np # before dmrgpy
+
+from dmrgpy import nrgclustermps, nrgmps
+from test_nrgclustermps import hcluster
+
+
+def solve_head(case, version, maxm):
+    """The head of cluster_poles (task=False) and its k0."""
+    got = []
+    real = nrgclustermps.head_tail_poles
+
+    @functools.wraps(real) # keeps the signature that cluster_poles checks
+    def grab(c, k0, tips, **k):
+        got.append((c, k0))
+        return real(c, k0, tips, **k)
+
+    if case == "dimer":
+        import test_nrgclustermps_api as api
+        args = (hcluster(api.MODEL), api.V, api.GAMMA, api.TIPS)
+        kw = dict(api.KW, z=api.Z, nkry=20, maxm=maxm, keep=200, task=False)
+    elif case == "trimer":
+        import test_nrgclustermps_backends as tb
+        from test_impurity_cluster_nrg import CLUSTERS
+        args = (hcluster(CLUSTERS["trimer"]), [0.6, 0.0, 0.8], tb.GAMMA,
+                {"o0": 0, "o2": 2})
+        kw = dict(tb.KW, maxm=maxm, task=False)
+    else:
+        raise SystemExit("case must be dimer or trimer")
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        nrgclustermps.head_tail_poles = grab
+        try:
+            r = nrgclustermps.cluster_poles(*args, itensor_version=version,
+                                            **kw)
+        finally:
+            nrgclustermps.head_tail_poles = real
+    c, k0 = got[0]
+    return c, k0, r
+
+
+def block_density(ex, p):
+    """The reduced density matrix of the sites 0..p in the left basis of
+    bond p: the right environment of the left-canonical tensors."""
+    Rm = np.ones((1, 1))
+    for j in range(ex.L - 1, p, -1):
+        A = ex.As[j]
+        X = np.tensordot(A, Rm, axes=(2, 0)) # a, d, b'
+        Rm = np.tensordot(X, A.conj(), axes=([1, 2], [1, 2])) # a, a'
+    Rm = np.real(Rm)
+    return 0.5*(Rm + Rm.T)/np.trace(Rm)
+
+
+def dump(c, k0, tag):
+    tol2 = nrgmps.JOIN_TOL**2
+    ex = nrgmps.Export(c)
+    p = len(c.impurity) + k0
+    Nop, Szop = nrgmps.block_charges(c, p)
+    exr = ex.flipped(nrgmps.spin_flip_matrix(c, ex))
+    O = ex.overlap(exr, p)
+    VA, la = nrgmps.graded_basis(ex.block_matrix(Nop, p),
+                                 ex.block_matrix(Szop, p))
+    lr = [(q, -s) for (q, s) in la]
+    rho = VA.T @ block_density(ex, p) @ VA
+    schmidt = np.linalg.eigvalsh(rho)
+    rows = [] # (label, geo, weight, joined)
+    extra = 0
+    for lab in sorted(set(la) | set(lr)):
+        q, s = lab
+        if s < 0:
+            continue
+        ia = [i for i, x in enumerate(la) if x == lab]
+        ib = [i for i, x in enumerate(lr) if x == lab]
+        if not ib:
+            continue
+        a, b = VA[:, ia], VA[:, ib]
+        S = a.T @ O @ b
+        rb = rho[np.ix_(ib, ib)]
+        if s > 0:
+            w, U = np.linalg.eigh(np.eye(len(ib)) - S.T @ S)
+            wt = 0.5*w*np.einsum("ik,ij,jk->k", U, rb, U)
+            joined = w > tol2
+            for k in range(len(w)):
+                rows.append((lab, w[k], wt[k], bool(joined[k])))
+            extra += int(np.sum(joined))
+        else:
+            n = len(ia)
+            Z = np.zeros((n, n))
+            g, Vg = np.linalg.eigh(np.block([[np.eye(n), S],
+                                             [S.T, np.eye(n)]]))
+            Dm = 0.5*np.block([[rb, Z], [Z, rb]])
+            wt = g*np.einsum("ik,ij,jk->k", Vg, Dm, Vg)
+            joined = g > tol2*np.max(g)
+            for k in range(n): # the lower branch, g = 1 - sigma
+                rows.append((lab, g[k], wt[k], bool(joined[k])))
+            extra += int(np.sum(joined)) - n
+    chi = len(la)
+    print("%s: chi plain %d, joined %d, real residual %.2e, real dropped "
+          "%.2e, truncation %.2e, smallest Schmidt weight %.2e"
+          % (tag, chi, chi + extra, ex.real_residual, ex.real_dropped,
+             nrgmps.truncation_weight(c, ex.L - 1), schmidt[0]))
+    rows = [x for x in rows if x[1] > 1e-12]
+    rows.sort(key=lambda x: -x[2])
+    for lab, geo, wt, joined in rows:
+        print("%s   label %-8s geo %.3e  weight %.3e  %s"
+              % (tag, lab, geo, wt, "joined" if joined else "cut"))
+    jw = [x[2] for x in rows if x[3]]
+    cw = [x[2] for x in rows if not x[3]]
+    print("%s: joined directions %d, their weight %.2e to %.2e (sum %.2e); "
+          "largest weight cut %.2e"
+          % (tag, len(jw), min(jw, default=0.0), max(jw, default=0.0),
+             sum(jw), max(cw, default=0.0)), flush=True)
+
+
+if __name__ == "__main__":
+    version = 3 if sys.argv[1] == "3" else sys.argv[1]
+    case, maxm = sys.argv[2], int(sys.argv[3])
+    nheads = int(sys.argv[4]) if len(sys.argv) > 4 else 3
+    for k in range(nheads):
+        c, k0, r = solve_head(case, version, maxm)
+        tag = "%s %s maxm %d head %d" % (version, case, maxm, k)
+        print("%s: sector %s, E %.12f, chi of the route %s"
+              % (tag, c.head_sector, c.head_energy, getattr(r, "chi", None)))
+        dump(c, k0, tag)
+```
+
+```
+3 trimer maxm 48 head 0: chi plain 46, joined 46, real residual 0.00e+00, real dropped 0.00e+00, truncation 3.53e-06, smallest Schmidt weight 5.43e-09
+3 trimer maxm 48 head 0: joined directions 0, their weight 0.00e+00 to 0.00e+00 (sum 0.00e+00); largest weight cut 0.00e+00
+3 dimer maxm 64 head 0: chi plain 64, joined 64, real residual 0.00e+00, real dropped 0.00e+00, truncation 4.42e-06, smallest Schmidt weight 9.74e-08
+3 dimer maxm 64 head 0: joined directions 0, their weight 0.00e+00 to 0.00e+00 (sum 0.00e+00); largest weight cut 0.00e+00
+python dimer maxm 32 head 0: chi plain 32, joined 37, real residual 2.13e-13, real dropped 0.00e+00, truncation 3.87e-04, smallest Schmidt weight 2.51e-06
+python dimer maxm 32 head 0: joined directions 5, their weight 5.83e-11 to 2.04e-09 (sum 5.10e-09); largest weight cut 3.71e-11
+python dimer maxm 32 head 1: chi plain 32, joined 39, real residual 8.38e-10, real dropped 0.00e+00, truncation 3.87e-04, smallest Schmidt weight 2.63e-06
+python dimer maxm 32 head 1: joined directions 7, their weight 2.74e-11 to 1.32e-06 (sum 1.35e-06); largest weight cut 2.91e-10
+python dimer maxm 32 head 2: chi plain 32, joined 37, real residual 1.54e-12, real dropped 0.00e+00, truncation 3.87e-04, smallest Schmidt weight 2.31e-06
+python dimer maxm 32 head 2: joined directions 5, their weight 9.23e-11 to 1.28e-08 (sum 2.46e-08); largest weight cut 7.65e-11
+python dimer maxm 64 head 0: chi plain 64, joined 71, real residual 1.80e-05, real dropped 2.82e-10, truncation 4.08e-06, smallest Schmidt weight 9.84e-08
+python dimer maxm 64 head 0: joined directions 7, their weight 3.52e-13 to 9.12e-11 (sum 2.15e-10); largest weight cut 8.25e-13
+python dimer maxm 64 head 1: chi plain 64, joined 65, real residual 1.15e-07, real dropped 1.74e-14, truncation 5.97e-06, smallest Schmidt weight 9.71e-08
+python dimer maxm 64 head 1: joined directions 1, their weight 2.35e-12 to 2.35e-12 (sum 2.35e-12); largest weight cut 6.89e-14
+python dimer maxm 64 head 2: chi plain 64, joined 64, real residual 6.94e-06, real dropped 1.18e-10, truncation 5.25e-06, smallest Schmidt weight 1.04e-07
+python dimer maxm 64 head 2: joined directions 0, their weight 0.00e+00 to 0.00e+00 (sum 0.00e+00); largest weight cut 2.96e-13
+python trimer maxm 48 head 0: chi plain 48, joined 52, real residual 3.25e-11, real dropped 0.00e+00, truncation 4.79e-06, smallest Schmidt weight 4.79e-10
+python trimer maxm 48 head 0: joined directions 4, their weight 1.10e-12 to 2.29e-09 (sum 2.30e-09); largest weight cut 1.29e-13
+python trimer maxm 48 head 1: chi plain 48, joined 52, real residual 4.44e-09, real dropped 8.88e-16, truncation 4.79e-06, smallest Schmidt weight 4.91e-10
+python trimer maxm 48 head 1: joined directions 4, their weight 1.09e-12 to 2.29e-09 (sum 2.30e-09); largest weight cut 1.29e-13
+python trimer maxm 48 head 2: chi plain 48, joined 52, real residual 5.07e-10, real dropped 0.00e+00, truncation 4.79e-06, smallest Schmidt weight 4.76e-10
+python trimer maxm 48 head 2: joined directions 4, their weight 1.10e-12 to 2.29e-09 (sum 2.30e-09); largest weight cut 1.29e-13
+3 dimer maxm 32 head 0: chi plain 32, joined 39, real residual 0.00e+00, real dropped 0.00e+00, truncation 1.61e-04, smallest Schmidt weight 2.66e-06
+3 dimer maxm 32 head 0: joined directions 7, their weight 4.72e-11 to 1.33e-06 (sum 1.37e-06); largest weight cut 3.07e-10
+```
+
+  The lead left is a truncation of the "python" head solves that keeps
+  whole multiplets, as ITensor v3 does (v3 joins nothing at maxm 64 and
+  on the trimer), as a keyword for the head only, measured by the spread
+  of the head energy over starts.
 - Finding 12, the symmetry of the union blocks.
 - An anisotropic cluster that keeps the flip and breaks SU(2) passes the
   check; whether to refuse it, or refuse it without sector=, is the

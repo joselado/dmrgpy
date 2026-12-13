@@ -296,8 +296,8 @@ the next morning; all fixed but one, which is the author's choice, and
 the last in part). The night of 2026-12-12 added
 `docs/audit_2026_12_13_hole_hunt.md` (12 findings over the 37 commits of
 the cluster NRG with an MPS head, bugs and speed together, read-only
-hunters with every repro run by the lead; 11 fixed the same night, one
-speed item open). One more record is not a hunt:
+hunters with every repro run by the lead, all fixed the same night, and
+four more from a second hunt over those fixes, three fixed). One more record is not a hunt:
 `docs/audit_2026_11_15_hole_hunt.md` holds four defects found by the
 2026-11-15 backend benchmark, one fixed at the size it was found at, two
 fixed on 2026-12-06 and one open (see "Left open" below). Four things to

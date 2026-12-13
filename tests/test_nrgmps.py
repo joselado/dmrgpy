@@ -361,10 +361,13 @@ def test_a_symmetric_handover_is_closed_under_the_flip(version):
 
 
 @pytest.mark.parametrize("version", VERSIONS)
-def test_auto_joins_the_flipped_basis_only_for_a_head_with_a_moment(version):
-    """symmetric="auto" (the default) takes the joined basis for a head
-    with an odd number of electrons (3 spins and 4 Wilson sites, 2Sz = 1)
-    and the plain one for an even head (5 Wilson sites, 2Sz = 0)."""
+def test_auto_joins_the_flipped_basis_at_zero_field(version):
+    """symmetric="auto" (the default) takes the joined basis at B = 0 for
+    every head (audit_2026_12_13): for a head with an odd number of
+    electrons (3 spins and 4 Wilson sites, 2Sz = 1) it adds the flipped
+    directions, and for the even head here (5 Wilson sites, 2Sz = 0),
+    which is exact at maxm 64 and so an eigenstate of the flip, it adds
+    nothing, so all three choices give the same basis."""
     kw = dict(k0=1, keep=100, task=False, n_tail=20, solved=True)
     for n, moment in ((4, True), (5, False)):
         fc = ysr.spin_chain_on_metal(3, n, site=1, JK=JK, Js=JS, Lambda=4.0,
@@ -374,7 +377,7 @@ def test_auto_joins_the_flipped_basis_only_for_a_head_with_a_moment(version):
         assert (c.head_sector["Sz"] != 0) == moment
         chi = {s: nrgmps.head_tail_poles(c, symmetric=s, **kw).chi
                for s in ("auto", True, False)}
-        assert chi["auto"] == (chi[True] if moment else chi[False])
+        assert chi["auto"] == chi[True]
         if moment:
             assert chi[True] > chi[False]
     with pytest.raises(ValueError, match="symmetric"):

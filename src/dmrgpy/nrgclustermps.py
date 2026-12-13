@@ -247,7 +247,10 @@ def _check_cluster(h, no, fc=None):
                              "number %r" % (h,))
         return None
     hs = h.simplify()
-    cmax = max([abs(term[0]) for term in hs.op], default=0.0)
+    # the scale of the checks leaves out the constant of H, its own flip
+    # image (a core energy or U/4 would otherwise loosen both bounds)
+    cmax = max([abs(term[0]) for term in hs.op
+                if not all(f[0] == "Id" for f in term[1:])], default=0.0)
     for term in hs.op:
         if abs(np.imag(term[0])) > REAL_TOL*max(cmax, 1e-300):
             raise ValueError("the cluster Hamiltonian has a complex "
@@ -1409,36 +1412,156 @@ def _head_multiplet(c, src=None):
     return hit
 
 
-def _union_basis(c, exports, p, tips, flip, enrich, tol):
+UNION_FLIP_SHORTCUT = True # _union_basis takes the blocks between two flip
+# images from blocks it computes anyway, <R g|O|R h> = <g|R^T O R|h>, for
+# the operators whose image R^T O R it is told (finding 12 of
+# docs/audit_2026_12_13_hole_hunt.md: 27% of the union contractions on a
+# trimer at T > 0, every relation measured to 1.5e-15); False contracts
+# every block, for tests
+UNION_FLIP_TOL = 1e-7 # two blocks between flip images are also contracted
+# in full, and the shortcut is dropped for that operator, with a warning,
+# when they differ from it by more than this times the largest block: a
+# wrong image differs at order one, while the MPO builder of v3 leaves an
+# exactly symmetric H asymmetric by up to about 5e-9 (FLIP_TOL)
+
+
+def _union_basis(c, exports, p, tips, flip, enrich, tol, flips=()):
     """The union of the left bases of bond p of exports (and of their
     flipped partners with flip, and of a^dag_{u s}, a_{u s} applied to all
     of them with enrich, u over the tip orbitals), orthonormalized through
     the Gram matrix, cut at tol^2 of its largest eigenvalue and graded.
     Returns (bm, labels, nunion): bm(op) the matrix of a block operator in
-    the graded basis, nunion the number of vectors before the cut."""
-    base = []
+    the graded basis, nunion the number of vectors before the cut;
+    bm.blocks(op, symmetric) is the matrix in the generators, before the
+    Gram matrix, and bm.charges the (N, S^z) of the block used inside.
+
+    With flip, half of the generators are flip images of the others:
+    R|g>, and a R|g> = R (R^T a R)|g> for the enriched ones, R^T a_up R =
+    -a_dn and R^T a_dn R = a_up (spin_flip_matrix: R a_up R^T = a_dn,
+    R a_dn R^T = -a_up), the daggers alike. The block of O between two
+    images is then <g|R^T O R|h>, signs apart, a block between generators
+    computed anyway when R^T O R is O or another operator of the union,
+    up to a sign (UNION_FLIP_SHORTCUT). That image is known for the Gram
+    matrix (R orthogonal) and for N and S^z (N, -S^z), and is given for
+    the others by flips, pairs (op, rule): rule +1 or -1 for R^T op R =
+    rule op (the block H with B = 0 is +1), or (op2, sign) for R^T op R =
+    sign op2 (f_up: (f_dn, -1); f_dn: (f_up, +1)). Any other operator, and
+    every operator when the flip matrices of the exports differ, is
+    contracted block by block. Two blocks between images per operator are
+    contracted in full as a check (UNION_FLIP_TOL)."""
+    base, flips_u = [], []
     for ex in exports:
         base.append(ex)
         if flip:
-            base.append(ex.flipped(nrgmps.spin_flip_matrix(c, ex)))
+            uf = nrgmps.spin_flip_matrix(c, ex)
+            flips_u.append(uf)
+            base.append(ex.flipped(uf))
     gens = list(base)
+    nb = len(base)
+    shortcut = bool(UNION_FLIP_SHORTCUT and flip and flips_u and
+                    all(np.array_equal(uf, flips_u[0]) for uf in flips_u))
+    # src[i] = (k, sign): gens[i] = sign R gens[k], gens[k] not an image
+    src = [(b - 1, 1.0) if shortcut and b % 2 else None for b in range(nb)]
     if enrich:
-        for u in sorted(set(tips.values())):
+        # the partner of a^dag_up, a^dag_dn, a_up, a_dn in this order
+        partner = ((1, -1.0), (0, 1.0), (3, -1.0), (2, 1.0))
+        for ui, u in enumerate(sorted(set(tips.values()))):
             s = c.orbital_pos[u]
-            for op in (c.Cdagup[s], c.Cdagdn[s], c.Cup[s], c.Cdn[s]):
+            first = nb*(1 + 4*ui)
+            for oi, op in enumerate((c.Cdagup[s], c.Cdagdn[s], c.Cup[s],
+                                     c.Cdn[s])):
                 gens += [applied(b, op, p) for b in base]
+                po, sg = partner[oi]
+                src += [(first + po*nb + b - 1, sg) if shortcut and b % 2
+                        else None for b in range(nb)]
+    Nop, Szop = nrgmps.block_charges(c, p)
+
+    def key(op):
+        return "G" if op is None else id(op)
+    held = {"G": None} # the operators of the rules, so that their id stays
+    rules = {} # key: (key of R^T op R up to its sign, the sign)
+    for op, rule in [(None, 1.0), (Nop, 1.0), (Szop, -1.0)] + list(flips):
+        held[key(op)] = op
+        if isinstance(rule, tuple):
+            op2, sign = rule
+            held[key(op2)] = op2
+            rules[key(op)] = (key(op2), float(sign))
+        else:
+            rules[key(op)] = (key(op), float(rule))
+    # the blocks between generators that are not images, kept for the
+    # operators that are the image of another one (f_up and f_dn)
+    kept = {k for k, (k2, _) in rules.items() if k2 != k} if shortcut \
+        else set()
+    kept |= {rules[k][0] for k in kept}
+    pp = {}
+
+    def block(op, i, j):
+        k = key(op)
+        if (k, i, j) in pp:
+            return pp[(k, i, j)]
+        if op is None:
+            out = gens[i].overlap(gens[j], p)
+        else:
+            out = gens[i].block_matrix(op, p, gens[j])
+        if k in kept and src[i] is None and src[j] is None:
+            pp[(k, i, j)] = out
+        return out
 
     def M(op, symmetric=False):
         n = len(gens)
         blk = [[None]*n for _ in range(n)]
-        for i, g in enumerate(gens):
-            for j, h in enumerate(gens):
+        rule = rules.get(key(op)) if shortcut else None
+        for i in range(n):
+            for j in range(n):
                 if symmetric and j < i:
+                    continue
+                if rule is not None and src[i] is not None \
+                        and src[j] is not None:
+                    continue # between two images: below
+                blk[i][j] = block(op, i, j)
+        if rule is not None:
+            k2, sign = rule
+            same = k2 == key(op)
+            def pair(a, b):
+                if not same:
+                    return block(held[k2], a, b)
+                if blk[a][b] is None: # symmetric and a > b
+                    return blk[b][a].T
+                return blk[a][b]
+            images = [i for i in range(n) if src[i] is not None]
+            derived = {}
+            for i in images:
+                for j in images:
+                    if symmetric and j < i:
+                        continue
+                    (a, si), (b, sj) = src[i], src[j]
+                    derived[(i, j)] = (si*sj*sign)*pair(a, b)
+            scale = max(float(np.max(np.abs(x))) if x.size else 0.0
+                        for row in blk for x in row if x is not None)
+            dev, spot = 0.0, {(images[0], images[0]),
+                              (images[0], images[-1])}
+            for i, j in spot:
+                x = block(op, i, j)
+                if x.size:
+                    dev = max(dev, float(np.max(np.abs(x - derived[(i, j)]))))
+                derived[(i, j)] = x
+            if dev > UNION_FLIP_TOL*scale:
+                warnings.warn("_union_basis: the blocks between flip images "
+                              "differ by %.2e from <g|R^T O R|h> (largest "
+                              "block %.2e), so the operator does not have "
+                              "the image it was given under the spin flip "
+                              "R = exp(-i pi S^y_tot) (a magnetic field?); "
+                              "its blocks are contracted in full"
+                              % (dev, scale), RuntimeWarning, stacklevel=3)
+                for i, j in derived:
+                    if (i, j) not in spot:
+                        derived[(i, j)] = block(op, i, j)
+            for (i, j), x in derived.items():
+                blk[i][j] = x
+        if symmetric:
+            for i in range(n):
+                for j in range(i):
                     blk[i][j] = blk[j][i].T
-                elif op is None:
-                    blk[i][j] = g.overlap(h, p)
-                else:
-                    blk[i][j] = g.block_matrix(op, p, h)
         return np.block(blk)
 
     G = M(None, True)
@@ -1446,13 +1569,13 @@ def _union_basis(c, exports, p, tips, flip, enrich, tol):
     w, V = np.linalg.eigh(G)
     keep = w > tol**2*np.max(w)
     C = V[:, keep]/np.sqrt(w[keep])
-    Nop, Szop = nrgmps.block_charges(c, p)
     V2, labels = nrgmps.graded_basis(C.T @ M(Nop, True) @ C,
                                      C.T @ M(Szop, True) @ C,
                                      tol=UNION_GRADE_TOL)
     R = C @ V2
     def bm(op, symmetric=False):
         return R.T @ M(op, symmetric) @ R
+    bm.blocks, bm.charges = M, (Nop, Szop)
     return bm, labels, G.shape[0]
 
 
@@ -1547,6 +1670,7 @@ def handover_shell(c, k0, tips, basis=DEFAULT_BASIS, states=None,
     states = list(states or [])
     nunion = None
     exports, su2_info = None, None
+    hb, fu, fd = nrgmps.block_hamiltonian(c, p), c.Cup[p], c.Cdn[p]
     if su2 is not False and basis != "plain":
         exports, su2_info = _su2_exports(c, ex, export, states,
                                          "handover_shell")
@@ -1556,10 +1680,16 @@ def handover_shell(c, k0, tips, basis=DEFAULT_BASIS, states=None,
             for s in states:
                 exports.append(_with_cached_mpo(
                     s if isinstance(s, nrgmps.Export) else nrgmps.Export(s)))
+        # R^T O R of the operators read below (spin_flip_matrix: R f_up
+        # R^T = f_dn, R f_dn R^T = -f_up), H itself at B = 0; the tips
+        # (a^dag_up -> -a^dag_dn, not in the union) are contracted in full
+        flips = [(fu, (fd, -1.0)), (fd, (fu, 1.0))]
+        if getattr(c, "B_imp", 0.0) == 0.0:
+            flips.append((hb, 1.0))
         bm, labels, nunion = _union_basis(c, exports, p, tips,
                                           flip=(basis != "plain"),
                                           enrich=(basis == "enriched"),
-                                          tol=tol)
+                                          tol=tol, flips=flips)
     else:
         Nop, Szop = nrgmps.block_charges(c, p)
         if basis == "joined":
@@ -1571,9 +1701,9 @@ def handover_shell(c, k0, tips, basis=DEFAULT_BASIS, states=None,
             bm = lambda op, symmetric=False: V.T @ ex.block_matrix(op, p) @ V
     # H is real symmetric, so a union builds the blocks j >= i only; the
     # other bases have one block and ignore the keyword
-    H = bm(nrgmps.block_hamiltonian(c, p), symmetric=True)
+    H = bm(hb, symmetric=True)
     H = 0.5*(H + H.T)
-    cf = {1: bm(c.Cup[p]), -1: bm(c.Cdn[p])}
+    cf = {1: bm(fu), -1: bm(fd)}
     ops, anti, shift = {}, {}, {}
     for name, u in tips.items():
         ops[name + "_up"] = bm(c.Cdagup[c.orbital_pos[u]])
@@ -2539,12 +2669,14 @@ def _phase_a(c, k0, tips, wilson, keep, T, basis, states, tol, export, task,
     states = _auto_states(c, T, states, "head_tail_poles")
     if info and check_basis:
         _check_sources(states)
-    if basis == "plain" and c.head_sector.get("Sz", 0) != 0 and task:
+    if basis == "plain" and task:
         warnings.warn("head_tail_poles: the plain basis of a head with 2Sz = "
-                      "%d is not closed under the flip of all spins, so its "
-                      "tail is not the spin average that TASK gives above "
-                      "w_join; use basis=\"joined\"" % c.head_sector["Sz"],
-                      RuntimeWarning, stacklevel=3)
+                      "%d is not closed under the flip of all spins (a "
+                      "truncated head with 2Sz = 0 is not flip symmetric "
+                      "either), so its tail is not the spin average that "
+                      "TASK gives above w_join; use basis=\"joined\""
+                      % c.head_sector.get("Sz", 0), RuntimeWarning,
+                      stacklevel=3)
     r = tail_poles(c, k0, tips, wilson=wilson, keep=keep, T=T, basis=basis,
                    states=states, tol=tol, export=export, su2=su2,
                    **kwargs)
@@ -3510,6 +3642,18 @@ def _check_didv_args(b, omega0, spin_factor, where):
 # and its discretization. maxm, keep and the others may differ
 _TWIST_FIELDS = ("Gamma", "D", "Lambda", "mesh", "n", "nh", "mu", "k0")
 TWIST_Z_TOL = 1e-12 # two twists are the same z to this
+TWIST_FIELD_TOL = 1e-12 # and the same T and model field to this, relative,
+# since one job per twist may run on nodes with other BLAS kernels
+
+
+def _same_field(x, y):
+    """Two values of a field of the twists (_TWIST_FIELDS) are the same:
+    numbers to TWIST_FIELD_TOL relative, anything else by equality."""
+    try:
+        a, b = float(x), float(y)
+    except (TypeError, ValueError):
+        return x == y
+    return abs(a - b) <= TWIST_FIELD_TOL*max(abs(a), abs(b), 1e-300)
 
 
 def _check_twists(results, T):
@@ -3522,11 +3666,15 @@ def _check_twists(results, T):
         if not Ts:
             raise ValueError("didv_from_twists: T is not given and the "
                              "results carry none; pass T=")
+        if Ts[-1] - Ts[0] <= TWIST_FIELD_TOL*max(abs(Ts[-1]), 1e-300):
+            Ts = [Ts[0]] # one T up to the last bits of another node
         if len(Ts) > 1:
             raise ValueError("didv_from_twists: the results were solved at "
                              "different T (%s); one average has one T"
                              % ", ".join("%g" % x for x in Ts))
         T = Ts[0]
+    if isinstance(T, np.ndarray) and T.ndim == 0:
+        T = T.item() # as np.load gives a scalar back
     if not (_real_above(T, -1.0) and T >= 0.0):
         raise ValueError("didv_from_twists: T must be finite and >= 0, got %r"
                          % (T,))
@@ -3542,7 +3690,7 @@ def _check_twists(results, T):
         vals = [getattr(r, name, None) for r in results]
         if all(x is None for x in vals):
             continue
-        if any(x != vals[0] for x in vals):
+        if any(not _same_field(x, vals[0]) for x in vals):
             raise ValueError("didv_from_twists: the twists differ in %s (%s), "
                              "so they are not the twists of one model and one "
                              "discretization" % (name, ", ".join(

@@ -4057,6 +4057,14 @@ trimer head (2.68 times faster). v3 heads are unchanged to the bit. The
 apply of TASK runs on matmul of laid-out operands: equal to rounding
 (1e-15), 1.15 to 1.23 times faster at chi 256.
 
+The same closure reaches the spin heads of `nrgmps.head_tail_poles`
+(`symmetric="auto"`): on the one-spin heads of
+`tests/test_sector_graded_bonds.py` at maxm 64 the hand-over holds 64 to
+73 states in place of 64, the curve moves by 8e-5 of the peak and the
+missing weight falls from 2.8e-2 to 1.7e-2 of the sum rule. The blocks of
+the union between two flip images are taken from the others
+(`UNION_FLIP_SHORTCUT`), equal to rounding.
+
 What raises or warns now and did not: a cluster with a Zeeman field (a
 term that breaks R, above 1e-6 of the largest coefficient); a bad b, es,
 join, window, task, states, keep, nkry or task_tol, and an unknown
@@ -4064,4 +4072,6 @@ keyword, before the head chain is built instead of after the charge
 scan; a certificate that is inf or NaN (b=nan, a tip of zero peak) fails
 with a warning and converged False, where it passed; `didv_from_twists`
 refuses a T other than that of its results, a repeated z and results of
-another model, and warns on a comb that is not complete.
+another model (to 1e-12 relative), and warns on a comb that is not
+complete. The scale of the field check leaves out the constant of H, so a
+constant no longer lets a field through.
