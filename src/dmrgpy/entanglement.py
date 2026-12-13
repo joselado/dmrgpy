@@ -20,6 +20,9 @@ def get_correlation_entropy_density(self,**kwargs):
     # since both terms already vanish smoothly as n->0 or n->1.
     ce = np.clip(ce.real,1e-12,1.-1e-12)
     ss = -(ce*np.log(ce) + (1.-ce)*np.log(1.-ce)) # entropies
+    if kwargs.get("basis") == "Nambu": # the eigenvalues come in pairs
+        # (nu, 1 - nu), so the two-term formula counted each mode twice
+        ss = 0.5*ss
     out = 0.*ws[0].real # initialize
     for i in range(len(ss)): out = out + ss[i]*np.abs(ws[i])**2
     if type(self)==fermionchain.Fermionic_Chain: pass
@@ -45,7 +48,10 @@ def get_correlation_entropy(self,**kwargs):
     # see get_correlation_entropy_density's comment: use the symmetric
     # -[v*log(v) + (1-v)*log(1-v)] formula, not just -v*log(v)
     vs = np.clip(vs.real,1e-12,1.-1e-12)
-    return -np.sum(vs*np.log(vs) + (1.-vs)*np.log(1.-vs))
+    S = -np.sum(vs*np.log(vs) + (1.-vs)*np.log(1.-vs))
+    # in the Nambu basis the eigenvalues come in pairs (nu, 1 - nu), so the
+    # two-term formula counts each mode twice: -Tr G ln G is half of it
+    return 0.5*S if kwargs.get("basis") == "Nambu" else S
 
 
 

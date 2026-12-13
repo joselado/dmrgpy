@@ -3352,6 +3352,168 @@ shift 6: sectors {'Nf': 8, 'Sz': 0} {'Nf': 8, 'Sz': 0}, dE 0.000e+00, curve 3.11
 shift 7: sectors {'Nf': 8, 'Sz': 0} {'Nf': 8, 'Sz': 0}, dE 1.332e-15, curve 1.168e-04 of the peak, energies -2.529639712342 -2.529639712342
 ```
 
+## The fifth hunt, over the Lindblad chain, the entanglement readers and the boson and Z_n chains
+
+Three short read-only Opus lenses at the end of the night: `lindblad`,
+`entangle` and `bosonzn`. Their repros ran on `40031751`.
+
+### G1. The steady state of a Lindblad chain was the mode of largest real part divided by its own trace: an imaginary mode tied at rounding gave inf, and a degenerate zero set gave 2.57 - 1.33i for <S^z>, both silently
+
+`bug` &middot; severity **MEDIUM** &middot; CONFIRMED &middot; lens `lindblad`
+
+**Status**: FIXED: when the first mode carries no trace (below
+`STEADY_TRACE_TOL`, since every mode with lambda != 0 is traceless), the
+member of the zero set with the largest trace takes its place, and a
+warning says when several modes of the zero set carry a trace (the
+steady state is not unique, give start=) or none does. Pinned by
+`tests/test_audit_2026_12_13_lindblad.py`.
+
+```python
+# cand1: the "steady state" is the eigenvalue of largest real part, normalized
+# by its own trace with no check. With a decoherence-free subspace (purely
+# imaginary eigenvalues) or a degenerate steady-state set, lam[0] can be a
+# traceless mode, and Tr(O R)/Tr(R) is then arbitrary. No warning.
+import os
+os.environ["MKL_NUM_THREADS"] = "1"; os.environ["OMP_NUM_THREADS"] = "1"
+os.environ["OPENBLAS_NUM_THREADS"] = "1"
+import sys
+sys.path.insert(0, "<11de86a7>5/src")
+import warnings
+import numpy as np
+from dmrgpy import spinchain
+from dmrgpy.lindblad import Lindblad_Chain
+
+bad = []
+# A: 2 spins, Heisenberg H, collective dephasing Sz0+Sz1 (strong symmetry);
+#    T0-S coherence has lambda = +-iJ exactly, plus several lambda = 0.
+# B: same H, collective decay sqrt(g)(Sm0+Sm1): singlet is dark, the
+#    S-|dd> coherence has a purely imaginary eigenvalue.
+for case in ("A", "B"):
+    sc = spinchain.Spin_Chain([2, 2], itensor_version="python")
+    sc.maxm = 16
+    H = (sc.Sx[0]*sc.Sx[1] + sc.Sy[0]*sc.Sy[1] + sc.Sz[0]*sc.Sz[1]
+         + 0.3*(sc.Sz[0] + sc.Sz[1]))
+    if case == "A":
+        jumps = [0.7*(sc.Sz[0] + sc.Sz[1])]
+    else:
+        sm = lambda i: sc.Sx[i] - 1j*sc.Sy[i]
+        jumps = [0.7*(sm(0) + sm(1))]
+    lc = Lindblad_Chain(sc, jumps, H=H)
+    for mode in ("ED", "DMRG"):
+        try:
+            with warnings.catch_warnings(record=True) as w:
+                warnings.simplefilter("always")
+                if mode == "ED":
+                    val = lc.steady_state_vev(sc.Sz[0], mode="ED")
+                else:
+                    val = lc.steady_state_vev(sc.Sz[0], mode="DMRG", nk=20, dt=2.0)
+                lam = lc._spectrum[0]
+            print(case, mode, "lam[:6] =", np.round(lam[:6], 8))
+            print(case, mode, "steady_state_vev(Sz0) =", val,
+                  " warnings:", [str(x.message)[:60] for x in w])
+        except Exception as e:
+            print(case, mode, "RAISED", type(e).__name__, str(e)[:200])
+            continue
+        # a physical steady state has |<Sz0>| <= 1/2
+        if not np.isfinite(val) or abs(val) > 0.5 + 1e-6 or abs(lam[0].imag) > 1e-6:
+            bad.append((case, mode, lam[0], val))
+# PREDICTION: in at least one of the four runs lam[0] is a purely imaginary
+# mode (|Im| ~ 0.3 to 1) or a traceless member of the lambda=0 set, and
+# |<Sz0>| comes out above 1/2 (often 1e3 to 1e16), with no warning.
+print("VERDICT:", "BUG (steady state not certified)" if bad else "no bug", bad)
+```
+
+```
+A ED lam[:6] = [ 0.-0.j  0.+1.j  0.+0.j  0.+0.j -0.+0.j -0.-1.j]
+A ED steady_state_vev(Sz0) = (inf-infj)  warnings: ['divide by zero encountered in scalar divide']
+A DMRG lam[:6] = [ 0.   -0.j   0.   -1.j   0.   +0.j   0.   +1.j  -0.245+0.7j -0.245-0.3j]
+A DMRG steady_state_vev(Sz0) = (2.568980388474156-1.332022284574418j)  warnings: []
+B ED lam[:6] = [ 0.  +0.7j  0.  -0.j   0.  +0.j  -0.  -0.7j -0.49+1.j  -0.49+1.3j]
+B ED steady_state_vev(Sz0) = (0.9027926404905242+0.593671747660848j)  warnings: []
+B DMRG lam[:6] = [ 0.  -0.j   0.  +0.7j -0.  -0.7j -0.  +0.j  -0.49+1.3j -0.49+1.j ]
+B DMRG steady_state_vev(Sz0) = (-3.4396062008904487-3.571622121568083j)  warnings: []
+VERDICT: BUG (steady state not certified) [('A', 'ED', np.complex128(1.8262950269763203e-18-3.7195788374530983e-17j), np.complex128(inf-infj)), ('A', 'DMRG', np.complex128(1.975168059699372e-15-1.0895819844332731e-15j), np.complex128(2.568980388474156-1.332022284574418j)), ('B', 'ED', np.complex128(6.499338557264359e-17+0.7000000000000001j), np.complex128(0.9027926404905242+0.593671747660848j)), ('B', 'DMRG', np.complex128(2.516967847786775e-16-5.944818299848175e-16j), np.complex128(-3.4396062008904487-3.571622121568083j))]
+exit 0
+```
+
+### G2. get_spectrum(mode="ED") ignored start=: a seeded DMRG run gave S^z_tot = 0.5 and ED -0.5 for one call
+
+`bug` &middot; severity **LOW** &middot; CONFIRMED &middot; lens `lindblad`
+
+**Status**: FIXED: refused on ED; the numerics of the Krylov route (nk,
+dt and the rest) stay accepted, so one call runs on both modes. Pinned by
+`tests/test_audit_2026_12_13_lindblad.py`.
+
+```
+DMRG seeded: lam0 (4.2434006812840955e-16+3.5544334652241624e-17j)  Sz_tot (0.5000000000000004-3.2864797162875454e-15j)
+ED (start ignored): lam0 (2.1106598992897595e-18+4.534740668253392e-16j)  Sz_tot (-0.5-3.8474961226845016e-17j)
+VERDICT: BUG (ED ignores start=) DMRG=(0.5000000000000004-3.2864797162875454e-15j) ED=(-0.5-3.8474961226845016e-17j)
+exit 0
+```
+
+### G3. The correlation entropy in the Nambu basis counted each mode twice: exactly 2 S_electron on a state that conserves N
+
+`bug` &middot; severity **MEDIUM** &middot; CONFIRMED &middot; lens `entangle`
+
+**Status**: FIXED: -Tr G ln G, half of the two-term sum, in the entropy
+and its density. NUMBERS CHANGE: every `basis="Nambu"` correlation
+entropy is half of what it was. Pinned by
+`tests/test_audit_2026_12_13_entangle.py`.
+
+```
+ED U=0.5 S_electron 0.2231133079  S_Nambu 0.4462266158  ratio 2.0000000000  -TrGlnG 0.2231133079  n*log2 4.1589
+ED U=1.5 S_electron 1.1485534520  S_Nambu 2.2971069040  ratio 2.0000000000  -TrGlnG 1.1485534520  n*log2 4.1589
+python U=0.5 S_electron 0.2231133079  S_Nambu 0.4462266158  ratio 2.0000000000  -TrGlnG 0.2231133079  n*log2 4.1589
+python U=1.5 S_electron 1.1485534520  S_Nambu 2.2971069040  ratio 2.0000000000  -TrGlnG 1.1485534520  n*log2 4.1589
+PREDICTION: S_Nambu/(-TrGlnG) = 2.0000000000 on every line (any state, Nambu eigenvalues pair as nu,1-nu); S_Nambu/S_electron = 2.0000000000 (number-conserving ground states)
+ratios to S_electron [np.float64(1.9999999999999964), np.float64(2.0000000000000004), np.float64(2.0000000000000564), np.float64(1.9999999999999953)]
+VERDICT: CONFIRMED Nambu correlation entropy is twice the electron one
+exit 0
+```
+
+### G4. With wf=, get_correlation_matrix swallowed every unknown keyword: a typo of operators= returned the matrix of the whole chain
+
+`bug` &middot; severity **LOW** &middot; CONFIRMED &middot; lens `entangle`
+
+**Status**: FIXED: a TypeError names them. Pinned by
+`tests/test_audit_2026_12_13_entangle.py`.
+
+```
+wf=,operator= (typo) -> returned shape (6, 6)
+wf.get_correlation_matrix(operator=) -> returned shape (6, 6)
+wf.get_correlation_entropy(dmmod=explicit) -> returned shape ()
+no wf, operator= (typo) -> raised TypeError gs_energy_single() got an unexpected keyword argument 'operator'
+PREDICTION: the three wf= calls return silently (shape (6, 6) for the matrices, a float for the entropy); the no-wf call raises TypeError
+VERDICT: CONFIRMED 3 of 3 wf= calls swallow an unknown keyword
+exit 0
+```
+
+### G5. An unchecked entry of maxnb aborted the process on v3 (SIGABRT), where "python" raises
+
+`bug` &middot; severity **LOW** &middot; CONFIRMED &middot; lens `bosonzn`
+
+**Status**: FIXED: `Bosonic_Chain` refuses an entry outside 1..99 before
+any session is built. Pinned by `tests/test_audit_2026_12_13_entangle.py`.
+
+```
+maxnb0=0 v=3 returncode=-6 ::  | SpinX cannot read index of size
+maxnb0=0 v=python returncode=1 ::     raise ValueError("SiteX cannot build a site of type code {}".format(e.args[0])) | ValueError: SiteX cannot build a site of type code 100
+maxnb0=100 v=3 returncode=-6 ::  | SpinX cannot read index of size
+maxnb0=100 v=python returncode=1 ::     raise ValueError("SiteX cannot build a site of type code {}".format(e.args[0])) | ValueError: SiteX cannot build a site of type code 200
+VERDICT process abort on an unchecked maxnb
+```
+
+Left as picks or leads: the two-particle correlation matrix scales with
+the norm of wf= (v3's four-point tensor is deliberately not renormalized,
+so this is a convention to decide); `Psi` of the Z_n chains has
+Psi^Z = -1 for Z = 2 and 4, without the phase of the usual definition,
+which is a convention of the code and agrees on every backend; a conserved
+sector on a Lindblad chain is not refused; `maxm` of a Lindblad chain is
+copied once. Not confirmed: the Z_2, Z_3 and Z_4 chains with string
+hoppings and a Bose-Hubbard chain with non-uniform maxnb, a drive and a
+sector agree with ED to 1e-12 on both backends, and the pair entropy of
+distant fermion sites agrees with the Gaussian value to 6e-15.
+
 ## Refuted, or not confirmed by their own run
 
 - `scan` cand1, a recheck that leaves a third sector unchecked: the

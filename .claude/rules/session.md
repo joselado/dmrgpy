@@ -21,6 +21,9 @@ paths:
   - "tests/test_audit_2026_10_23*.py"
   - "tests/test_audit_2026_11_21_corrmat.py"
   - "tests/test_restart_drops_session_state.py"
+  - "src/dmrgpy/entanglement.py"
+  - "src/dmrgpy/bosonchain.py"
+  - "tests/test_audit_2026_12_13_entangle.py"
 ---
 
 # Ground state, session, dispatch and static observables
@@ -145,3 +148,14 @@ first. The file loads when `manybodychain.py`, `groundstate.py`, `mode.py`,
   than 2e-5 off say the solve did not converge
   (`test_sector_start.py`). The rest is in `cpp-backend.md` and
   `pyitensor.md`.
+
+## Correlation entropy and boson sites (audit_2026_12_13, fifth hunt)
+
+In the Nambu basis the eigenvalues of the correlation matrix come in pairs
+(nu, 1 - nu), so the correlation entropy is half the two-term sum, -Tr G
+ln G; do NOT drop the factor, which gave exactly 2 S_electron. With wf=,
+`get_correlation_matrix` raises on a keyword it does not read (mode= of
+the solve excepted), since a typo of operators= returned the matrix of the
+whole chain. `Bosonic_Chain` refuses a maxnb entry outside 1..99 before
+any session is built, since the site code is 100 + dim and v3 aborts the
+process on another code (`tests/test_audit_2026_12_13_entangle.py`).

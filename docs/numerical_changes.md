@@ -4045,6 +4045,15 @@ maxm = 2 value 0.0955 after `maxm = 16`, against 0.1012), and the grouped
 VUMPS correlator of "python" gives the same numbers without its rank-4
 tensors.
 
+Every correlation entropy in the Nambu basis (`get_correlation_entropy`
+and its density with `basis="Nambu"`) is half of what it was: the two-term
+sum counted each pair (nu, 1 - nu) twice, so it was exactly twice the
+electron-basis entropy on a state that conserves N. The steady state of a
+`Lindblad_Chain` is the member of the zero set that carries a trace when
+the mode of largest real part does not (it gave inf, or 2.57 - 1.33i for
+<S^z> on DMRG with a degenerate zero set), with a warning when it is not
+unique.
+
 The hand-over basis of a head with 2Sz = 0 is closed under the flip of
 all spins R = exp(-i pi S^y_tot), as it was already for 2Sz != 0
 (`basis="joined"` of the cluster route, `symmetric="auto"` of

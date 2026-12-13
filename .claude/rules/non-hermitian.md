@@ -9,6 +9,8 @@ paths:
   - "src/dmrgpy/algebra/algebra.py"
   - "tests/test_audit_*nh*.py"
   - "tests/test_nh_*.py"
+  - "src/dmrgpy/lindblad.py"
+  - "tests/test_audit_2026_12_13_lindblad.py"
 ---
 
 # Non-Hermitian Hamiltonians
@@ -77,3 +79,14 @@ or a file under `nonhermitian/` is read or edited. The Ritz tie window is in
   the largest |E| and orders by Im only inside a group;
   `biorthogonal_ground_state` takes its left state by its eigenvalue, never
   by a sort of `dagger(h)` (`test_audit_2026_11_21_nh.py`).
+
+## The steady state of a Lindblad chain (audit_2026_12_13, fifth hunt)
+
+Every mode with lambda != 0 is traceless (<<1|L = 0), so the steady state
+is normalized by its trace only when it carries one: `_steady_first` keeps
+the mode of largest real part unless its trace is below STEADY_TRACE_TOL,
+then takes the member of the zero set with the largest trace, and warns
+when several members carry a trace (not unique, give start=) or none
+does; do NOT go back to dividing the first mode by its trace unchecked,
+which gave inf from an imaginary mode tied at rounding. mode="ED" refuses
+start= (`tests/test_audit_2026_12_13_lindblad.py`).

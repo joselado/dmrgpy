@@ -300,7 +300,9 @@ hunters with every repro run by the lead, all fixed the same night, and
 four more from a second hunt over those fixes, three fixed, and seven
 from a third hunt over the NRG tail and the spin route, all fixed, two in
 part, and eight from a fourth over the sector solve, the superconducting
-substrate and the infinite chains, six fixed and two left as picks). One more record is not a hunt:
+substrate and the infinite chains, six fixed and two left as picks, and
+five from a fifth over the Lindblad chain, the entanglement readers and
+the boson chains, all fixed). One more record is not a hunt:
 `docs/audit_2026_11_15_hole_hunt.md` holds four defects found by the
 2026-11-15 backend benchmark, one fixed at the size it was found at, two
 fixed on 2026-12-06 and one open (see "Left open" below). Four things to
@@ -391,6 +393,9 @@ Ground state, session, dispatch and static observables
   on the ramp (`test_sector_start.py`,
   `test_sector_conservation.py::test_a_sector_that_fixes_only_nf_reaches_every_sz`,
   `test_audit_2026_12_10_dense_miss.py`).
+- The Nambu correlation entropy is -Tr G ln G (half the two-term sum),
+  `get_correlation_matrix` with wf= refuses a keyword it does not read,
+  and a boson maxnb outside 1..99 raises (`test_audit_2026_12_13_entangle.py`).
 - An excited-state variance is the exact <(H-<H>)^2>, never read off a
   truncated H|psi> (`test_excited_state_variance.py`). The window of
   `get_gs_degeneracy` is relative to the energy scale per site and to the
@@ -500,6 +505,8 @@ Non-Hermitian Hamiltonians (`.claude/rules/non-hermitian.md`):
 - ED orders a non-Hermitian spectrum by real part first
   (`algebra.eigen_order`), and takes the left state by its eigenvalue
   (`test_audit_2026_11_21_nh.py`).
+- The steady state of a Lindblad chain is the member of the zero set that
+  carries a trace, warned when not unique (`test_audit_2026_12_13_lindblad.py`).
 - `"python"` NH-DMRG holds a sector by grading (masked local solves, a
   block-wise isometry), not by the charge penalty; when both routes miss
   the certificate the pair of smaller backward error is kept, and EX on

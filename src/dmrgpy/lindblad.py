@@ -130,6 +130,56 @@ def _doubled_chain(chain):
                               "Spin_Chain or a Bosonic_Chain")
 
 
+STEADY_ZERO_TOL = 1e-6 # a mode is in the zero set of L when |lambda| is at
+# most this times the largest |lambda| of the spectrum returned
+STEADY_TRACE_TOL = 1e-8 # and the steady state is the member of that set
+# with the largest trace |Tr r|/sqrt(Tr 1) (r normalized), which must be
+# at least this: every mode with lambda != 0 is traceless, since
+# <<1|L = 0, so an imaginary mode (lambda = +-i w, Re = 0) tied with the
+# zero set at rounding gave Tr r ~ 1e-16 and a steady state of inf
+# (audit_2026_12_13)
+
+
+def _steady_first(lam, rel_trace):
+    """The order of the modes with the steady state first: the mode of
+    largest real part, unless it carries no trace (below STEADY_TRACE_TOL),
+    and then the member of the zero set (STEADY_ZERO_TOL) of largest
+    relative trace; the others follow by decreasing real part. Warns when
+    no mode of the zero set carries a trace, and when several do: the
+    steady state is then not unique (a conserved quantity of L), and the
+    one returned is one combination of them."""
+    import warnings
+    lam = np.asarray(lam)
+    rel_trace = np.asarray(rel_trace, dtype=float)
+    order = list(np.argsort(-lam.real, kind="stable"))
+    if len(lam) == 0:
+        return np.array(order, dtype=int)
+    scale = float(np.max(np.abs(lam)))
+    zero = [k for k in order if abs(lam[k]) <= STEADY_ZERO_TOL*scale]
+    if not zero:
+        zero = [int(np.argmin(np.abs(lam)))]
+    k0 = order[0]
+    if not rel_trace[k0] >= STEADY_TRACE_TOL:
+        k0 = max(zero, key=lambda k: rel_trace[k])
+    carriers = [k for k in zero if rel_trace[k] >= STEADY_TRACE_TOL]
+    if len(carriers) > 1:
+        warnings.warn("Lindblad_Chain: %d modes with lambda ~ 0 carry a "
+                      "trace, so the steady state is not unique (a "
+                      "conserved quantity of L) and the one returned is one "
+                      "combination of them; give start= in the sector of "
+                      "the steady state you want" % len(carriers),
+                      RuntimeWarning, stacklevel=3)
+    if not rel_trace[k0] >= STEADY_TRACE_TOL:
+        warnings.warn("Lindblad_Chain: no mode with lambda ~ 0 carries a "
+                      "trace (largest |Tr r|/sqrt(Tr 1) %.3g, bound %g), so "
+                      "there is no steady state in this spectrum to "
+                      "normalize; raise nk, or give start= in the sector of "
+                      "the steady state" % (rel_trace[k0], STEADY_TRACE_TOL),
+                      RuntimeWarning, stacklevel=3)
+    order.remove(k0)
+    return np.array([k0] + order, dtype=int)
+
+
 class Lindblad_Chain():
     """An open chain: H and the jump operators of a chain, its Lindbladian
     on the doubled chain, and the spectrum and steady state of it."""
@@ -193,6 +243,12 @@ class Lindblad_Chain():
         long TDVP steps unstable (the seeded 5-site Bose-Hubbard check at
         dt=0.5 needs more than one)."""
         if mode == "ED":
+            if start is not None: # the other keywords are numerics of the
+                # Krylov route; start= picks which steady state is meant
+                raise ValueError("Lindblad_Chain.get_spectrum: mode=\"ED\" "
+                                 "diagonalizes L in full, so start= (the "
+                                 "sector of the steady state on DMRG) is "
+                                 "not read")
             out = self._spectrum_ed()
         elif mode == "DMRG":
             out = self._spectrum_dmrg(nk, dt, alpha, gram_tol, seed, start,
@@ -229,6 +285,11 @@ class Lindblad_Chain():
         inner, sandwich, mpo = self._algebra()
         one = self._identity()
         traces = np.array([inner(one, rho) for rho in ks.states])
+        norms = np.sqrt(np.abs(np.einsum("ik,ij,jk->k", C.conj(), ks.M, C)))
+        rel = np.abs(C.T @ traces)/np.maximum(norms, 1e-300)
+        rel = rel/np.sqrt(abs(inner(one, one)))
+        order = _steady_first(lam, rel)
+        lam, res, C = lam[order], res[order], C[:, order]
 
         def obs(O, k):
             Om = mpo(on_sublattice(O, 0))
@@ -334,9 +395,10 @@ class Lindblad_Chain():
             Ld += (np.kron(Jd, Jd.conj()) - 0.5 * np.kron(JdJ, I)
                    - 0.5 * np.kron(I, JdJ.T))
         lam, V = np.linalg.eig(Ld)
-        order = np.argsort(-lam.real, kind="stable")
-        lam, V = lam[order], V[:, order]
         V = V / np.linalg.norm(V, axis=0)
+        rel = np.abs(np.trace(V.reshape(D, D, -1)))/np.sqrt(D)
+        order = _steady_first(lam, rel)
+        lam, V = lam[order], V[:, order]
         res = np.linalg.norm(Ld @ V - V * lam, axis=0)
 
         def obs(O, k):

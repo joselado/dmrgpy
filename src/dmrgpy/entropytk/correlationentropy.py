@@ -90,6 +90,12 @@ def get_correlation_matrix_zeroT(self,operators=None,
                 "or leave dmmode unset")
 #    print(dmmode)
     if wf is None: wf = self.get_gs(**kwargs) # compute ground state
+    elif set(kwargs) - {"mode"}: # the keywords go to get_gs only, which
+        # wf= skips (mode= of the solve is moot there): a typo of
+        # operators= returned the matrix of the whole chain
+        raise TypeError("get_correlation_matrix: with wf= the keywords %s "
+                        "are not read" % ", ".join(sorted(set(kwargs)
+                                                          - {"mode"})))
     wf = wf.normalize() # normalize wavefunction
     # the default is resolved *after* the wavefunction exists, because it
     # is resolved against what that wavefunction can actually do (see

@@ -44,6 +44,13 @@ class Bosonic_Chain(Many_Body_Chain):
         if maxnb is None: maxnb = [4 for i in range(n)] # maximum # of bosons
         elif len(maxnb)!=n:
             raise ValueError("maxnb has length %d, but n=%d sites were requested"%(len(maxnb),n))
+        bad = [m for m in maxnb if isinstance(m, bool) or
+               int(m) != m or not 1 <= m <= 99]
+        if bad: # the site code is 100 + dim, so a dimension outside
+            # 1..99 is another site type, and v3 aborts the process on it
+            raise ValueError("maxnb holds the local dimension of each site, "
+                             "an integer from 1 to 99, got %s" % (bad,))
+        maxnb = [int(m) for m in maxnb]
         self.maxnb = maxnb # local Hilbert space dimension of each site
         # Boson type codes are 100+dim (see mpscpp3/get_sites.h), so the
         # DMRG session actually gets a site of the requested dimension
