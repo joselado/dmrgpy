@@ -130,8 +130,8 @@ that pins it (a test removed on 2026-12-13 comes back with `git show`, see
 
 **Two suites: the default and the full** (the author's picks of
 2026-12-13, record in `docs/test_suite_reduction.md`). `pytest tests` is
-the default suite, 2661 tests and about 25 minutes on one core without
-`julia_live`; `DMRGPY_FULL_SUITE=1 pytest tests` is the full suite, 3316
+the default suite, 2660 tests and about 25 minutes on one core without
+`julia_live`; `DMRGPY_FULL_SUITE=1 pytest tests` is the full suite, 3314
 tests, the sweep before a release. The difference is
 `tests/full_suite.txt`, read by `tests/conftest.py`: the v2 and
 `julia_live` cases beyond one per capability row, the heavy v3 and

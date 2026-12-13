@@ -78,7 +78,7 @@ are cases of a function whose other cases are core.
 
 | | before | after |
 |---|---|---|
-| collected tests | 6347 | 3316, of which 2661 in the default suite |
+| collected tests | 6347 | 3314, of which 2660 in the default suite |
 | test files | 349 | 340 |
 | lines under `tests/` | 83491 | 69694 |
 | default suite, one core | 195 min | 25 to 27 min, in two runs |
@@ -123,8 +123,10 @@ These were found by the readers and are not fixed here.
   before, and in 20 of 20 seeds on the workstation. Both are intermittent and older than this
   work, and the cause is not known. Measured on Triton afterwards: the trap test fails in 7
   of 100 seeds (39, 60, 62, 63, 65, 72, 91), and the v3 case in 1 of 20 fresh processes,
-  although it sets its own seed. The trap test sets no seed, so it should check over
-  several seeds, as the package principle says.
+  although it sets its own seed. On the author's pick both failing cases were removed the
+  same day: the `"python"` case of the trap test, so it runs on v3 only, and the `[v3-1]`
+  case of the NH test, which keeps its three other cases. The trap fix on `"python"` and
+  the NH level choice on v3 at that seed are therefore not checked any more.
 - Capability rows with a thin check: `dynamical.kpm_non_hermitian` and `dynamical.maxent`
   have no v3 physics test outside the conformance probe, `dynamical.rootn` on DMRG is
   checked on v3 only, `dynamical.ex` on `"python"` only by a warning, and

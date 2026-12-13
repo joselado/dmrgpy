@@ -118,7 +118,8 @@ Both knobs are exposed as `Infinite_Many_Body_Chain.noise` / `.noise_iters`;
 
 ## Verification
 
-`tests/test_idmrg_product_state_trap.py`, on both backends. The model there is the
+`tests/test_idmrg_product_state_trap.py`, on v3 (the `"python"` case was removed on
+2026-12-13, since it missed the density bound in 7 of 100 runs). The model there is the
 cheapest one that reproduces the trap deterministically *and* has a closed-form answer:
 a dimerized spinless-fermion chain (`t1=1.0`, `t2=0.4`) at a uniform `mu=+1.25`, where
 the band integral gives `e/site = -0.01648450` at `n/site = 0.166092`.

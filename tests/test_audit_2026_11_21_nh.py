@@ -200,8 +200,7 @@ def test_tie_window_is_shift_invariant_and_scale_covariant():
 
 @pytest.mark.parametrize("version,seed", [
     pytest.param(*v.values, s, id="%s-%d" % (v.id, s), marks=v.marks)
-    for v, s in ((VERSIONS[1], 0), (VERSIONS[0], 0), (VERSIONS[0], 1),
-                 (VERSIONS[1], 1))])
+    for v, s in ((VERSIONS[1], 0), (VERSIONS[0], 0), (VERSIONS[0], 1))])
 def test_default_nh_gs_energy_is_the_level_of_smallest_real_part(version, seed,
                                                                  no_fallback):
     """The 6-site PT chain in a field 5e-5: E and <Sz_total> = -1 of the
