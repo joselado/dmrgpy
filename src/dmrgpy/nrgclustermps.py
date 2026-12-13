@@ -1671,6 +1671,12 @@ def handover_shell(c, k0, tips, basis=DEFAULT_BASIS, states=None,
     nunion = None
     exports, su2_info = None, None
     hb, fu, fd = nrgmps.block_hamiltonian(c, p), c.Cup[p], c.Cdn[p]
+    # R^T O R of the operators read below (spin_flip_matrix: R f_up R^T =
+    # f_dn, R f_dn R^T = -f_up), H itself at B = 0; the tips (a^dag_up ->
+    # -a^dag_dn) are contracted in full
+    flips = [(fu, (fd, -1.0)), (fd, (fu, 1.0))]
+    if getattr(c, "B_imp", 0.0) == 0.0:
+        flips.append((hb, 1.0))
     if su2 is not False and basis != "plain":
         exports, su2_info = _su2_exports(c, ex, export, states,
                                          "handover_shell")
@@ -1680,12 +1686,6 @@ def handover_shell(c, k0, tips, basis=DEFAULT_BASIS, states=None,
             for s in states:
                 exports.append(_with_cached_mpo(
                     s if isinstance(s, nrgmps.Export) else nrgmps.Export(s)))
-        # R^T O R of the operators read below (spin_flip_matrix: R f_up
-        # R^T = f_dn, R f_dn R^T = -f_up), H itself at B = 0; the tips
-        # (a^dag_up -> -a^dag_dn, not in the union) are contracted in full
-        flips = [(fu, (fd, -1.0)), (fd, (fu, 1.0))]
-        if getattr(c, "B_imp", 0.0) == 0.0:
-            flips.append((hb, 1.0))
         bm, labels, nunion = _union_basis(c, exports, p, tips,
                                           flip=(basis != "plain"),
                                           enrich=(basis == "enriched"),
@@ -1693,8 +1693,9 @@ def handover_shell(c, k0, tips, basis=DEFAULT_BASIS, states=None,
     else:
         Nop, Szop = nrgmps.block_charges(c, p)
         if basis == "joined":
-            bj, labels = nrgmps._joined_basis(c, ex, p, Nop, Szop)
-            bm = lambda op, symmetric=False: bj(op)
+            bj, labels = nrgmps._joined_basis(c, ex, p, Nop, Szop,
+                                              flips=flips)
+            bm = bj
         else:
             V, labels = nrgmps.graded_basis(ex.block_matrix(Nop, p),
                                             ex.block_matrix(Szop, p))

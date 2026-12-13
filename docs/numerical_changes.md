@@ -4063,7 +4063,8 @@ The same closure reaches the spin heads of `nrgmps.head_tail_poles`
 73 states in place of 64, the curve moves by 8e-5 of the peak and the
 missing weight falls from 2.8e-2 to 1.7e-2 of the sum rule. The blocks of
 the union between two flip images are taken from the others
-(`UNION_FLIP_SHORTCUT`), equal to rounding.
+(`UNION_FLIP_SHORTCUT`), and so are those of the joined basis of
+`nrgmps` (`JOINED_FLIP_SHORTCUT`), both equal to rounding.
 
 What raises or warns now and did not: a cluster with a Zeeman field (a
 term that breaks R, above 1e-6 of the largest coefficient); a bad b, es,

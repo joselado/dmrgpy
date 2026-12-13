@@ -554,9 +554,62 @@ def flow_diagram(fc, bonds=None, nlev=40, Lambda=None, pad_bonds=None,
 
 
 JOIN_TOL = 1e-3 # a flipped direction joins the hand-over basis when at least this far outside it
+JOINED_FLIP_SHORTCUT = True # _joined_basis takes two of the four blocks of
+# an operator from the others: R = (x)u is real orthogonal, so
+# <Ra|O|Rb> = <a|R^T O R|b>, the block of the image R^T O R (N and H at
+# B = 0 unchanged, -S^z, f_up -> -f_dn, f_dn -> f_up, the tip vertices and
+# their anticommutators alike), and for a real symmetric O
+# <Ra|O|b> = <a|O|Rb>^T (the second hunt of
+# docs/audit_2026_12_13_hole_hunt.md: 14 of the 38 contractions of a
+# hand-over, every relation measured to 2.3e-15); False contracts every
+# block, for tests
+JOINED_FLIP_TOL = 1e-7 # the image and the symmetry of each operator are
+# checked first on a random probe basis of the block, both blocks
+# contracted in full there, and the operator falls back to the full
+# contraction, with a warning, when they differ by more than this times
+# the largest probe block: a wrong image differs at order one, while the
+# MPO builder of v3 leaves an exactly symmetric H asymmetric by up to about
+# 5e-9 (UNION_FLIP_TOL of nrgclustermps, FLIP_TOL)
+JOINED_PROBE_BOND = 3 # the bond dimension of the probe basis (cheap: its
+# contractions cost (3/chi)^2 of one on the left basis)
 
 
-def _joined_basis(fc, ex, p, Nop, Szop):
+def _cached_mpo(ex):
+    """ex with its mpo() kept per operator, shared by its copies (flipped
+    and the probe): the joined basis builds the MPO of each operator once
+    instead of once per block (nrgclustermps._with_cached_mpo)."""
+    cache, mpo = {}, ex.mpo
+    def cached(op):
+        key = id(op)
+        if key not in cache:
+            cache[key] = (op, mpo(op)) # op is held, so its id stays unique
+        return cache[key][1]
+    out = copy.copy(ex)
+    out.mpo = cached
+    return out
+
+
+def _flip_probe(ex, p, m=JOINED_PROBE_BOND, seed=0):
+    """A copy of ex whose left tensors on sites 0..p are random real
+    isometries of bond dimension at most m: m orthonormal vectors of the
+    block with a component in every charge, on which an operator identity
+    such as R^T O R = s O' shows at order one when it is wrong. The
+    generator is local, so the global random state is untouched."""
+    rng = np.random.default_rng(seed)
+    As, bl = [], 1
+    for j in range(p + 1):
+        d = ex.As[j].shape[1]
+        br = min(m, bl*d)
+        Q, _ = np.linalg.qr(rng.standard_normal((bl*d, br)))
+        As.append(np.ascontiguousarray(Q.reshape(bl, d, br)))
+        bl = br
+    out = copy.copy(ex)
+    out.As = As
+    out.is_flip_probe = True
+    return out
+
+
+def _joined_basis(fc, ex, p, Nop, Szop, flips=()):
     """The hand-over basis of handover_shell(symmetric=True): the graded
     left basis of bond p of the state, and, label by label (Q, 2Sz), the
     graded left basis of its flipped partner R|GS> orthogonalized against
@@ -570,18 +623,107 @@ def _joined_basis(fc, ex, p, Nop, Szop):
     splitting of the partner spectra acts on a free moment as a field,
     which the flow makes relevant (with the cut alone, 60% of A off the
     exact route on 3 spins with the metal under the middle spin, without
-    the flip average). Returns (bm, labels): bm(op) the matrix of a block
-    operator in the joined basis, which is graded by construction."""
-    exr = ex.flipped(spin_flip_matrix(fc, ex))
+    the flip average). Returns (bm, labels): bm(op, symmetric=False) the
+    matrix of a block operator in the joined basis, which is graded by
+    construction.
+
+    The matrix of O is built from the four blocks <a|O|b>, <a|O|Rb>,
+    <Ra|O|b> and <Ra|O|Rb>. With JOINED_FLIP_SHORTCUT, <Ra|O|Rb> is
+    s <a|O'|b> when R^T O R = s O' is known, which it is for N (N, +1) and
+    S^z (S^z, -1) and is given for the others by flips, pairs (op, rule):
+    rule +1 or -1 for R^T op R = rule op (the block H at B = 0 is +1), or
+    (op2, sign) for R^T op R = sign op2 (spin_flip_matrix: f_up:
+    (f_dn, -1), f_dn: (f_up, +1), the tip vertices X^dag_up, X^dag_dn
+    alike, their anticommutators (the other one, +1)); and <Ra|O|b> is
+    <a|O|Rb>^T for symmetric=True (a real symmetric O; N and S^z always).
+    Both are checked per operator on a random probe basis
+    (_flip_probe, JOINED_FLIP_TOL) before they are used; an operator that
+    fails the check warns and is contracted in full."""
+    import warnings
+    ex = _cached_mpo(ex)
+    u = spin_flip_matrix(fc, ex)
+    exr = ex.flipped(u)
+    shortcut = bool(JOINED_FLIP_SHORTCUT)
+    held = {} # the operators keyed by id, held so that their id stays unique
+    rules = {} # id(op): (op2, sign), R^T op R = sign op2
+    for op, rule in [(Nop, 1.0), (Szop, -1.0)] + list(flips):
+        op2, sign = rule if isinstance(rule, tuple) else (op, rule)
+        held[id(op)], held[id(op2)] = op, op2
+        rules[id(op)] = (op2, float(sign))
+    always_symmetric = {id(Nop), id(Szop)}
+    pairs = ((ex, None), (ex, exr), (exr, ex), (exr, None))
+    direct = {} # <a|O|b>, which the grading, the check of N and S^z and
+    # the images of other operators read again
+    def block(op, k):
+        """k = 0..3: <a|O|b>, <a|O|Rb>, <Ra|O|b>, <Ra|O|Rb>; k = 0 is
+        contracted once per operator."""
+        if k == 0 and id(op) in direct:
+            return direct[id(op)]
+        bra, ket = pairs[k]
+        out = bra.block_matrix(op, p, ket)
+        if k == 0:
+            held[id(op)] = op
+            direct[id(op)] = out
+        return out
+    probe = {}
+    def probe_ok(op, rule, symmetric):
+        """The image and the symmetry of op on the probe basis."""
+        key = (id(op), rule is not None, bool(symmetric))
+        if key in probe:
+            return probe[key]
+        if "P" not in probe:
+            probe["P"] = _flip_probe(ex, p)
+            probe["Pr"] = probe["P"].flipped(u)
+            probe["direct"] = {}
+        P, Pr, direct = probe["P"], probe["Pr"], probe["direct"]
+        def pd(o):
+            if id(o) not in direct:
+                direct[id(o)] = P.block_matrix(o, p)
+            return direct[id(o)]
+        try:
+            d = pd(op)
+            scale = float(np.max(np.abs(d), initial=0.0))
+            dev = 0.0
+            if rule is not None:
+                img, ref = Pr.block_matrix(op, p), rule[1]*pd(rule[0])
+                scale = max(scale, float(np.max(np.abs(img), initial=0.0)),
+                            float(np.max(np.abs(ref), initial=0.0)))
+                dev = float(np.max(np.abs(img - ref), initial=0.0))
+            if symmetric:
+                dev = max(dev, float(np.max(np.abs(d - d.T), initial=0.0)))
+        except ValueError: # a complex block on the probe
+            dev, scale = np.inf, 0.0
+        ok = bool(dev <= JOINED_FLIP_TOL*scale) # NaN fails
+        if not ok:
+            warnings.warn("_joined_basis: on a probe basis the operator "
+                          "differs by %.2e from the image under the spin "
+                          "flip R = exp(-i pi S^y_tot) it was given, or from "
+                          "its transpose (largest probe block %.2e), so it "
+                          "does not have that image (a magnetic field?) or "
+                          "is not symmetric; its blocks are contracted in "
+                          "full" % (dev, scale), RuntimeWarning, stacklevel=3)
+        probe[key] = ok
+        return ok
+    def M(op, symmetric=False):
+        b00, b01 = block(op, 0), block(op, 1)
+        rule = rules.get(id(op)) if shortcut else None
+        sym = shortcut and (symmetric or id(op) in always_symmetric)
+        if (rule is not None or sym) and probe_ok(op, rule, sym):
+            b10 = b01.T if sym else block(op, 2)
+            b11 = rule[1]*block(rule[0], 0) if rule is not None \
+                else block(op, 3)
+        else:
+            b10, b11 = block(op, 2), block(op, 3)
+        return np.block([[b00, b01], [b10, b11]])
     O = ex.overlap(exr, p) # <a|R b>
-    VA, la = graded_basis(ex.block_matrix(Nop, p), ex.block_matrix(Szop, p))
+    VA, la = graded_basis(block(Nop, 0), block(Szop, 0))
     # R|a> has the charge of |a> and the opposite 2Sz, so the graded basis
     # of the flipped partner is VA itself with the labels (Q, -2Sz)
     lr = [(q, -s) for (q, s) in la]
     n = VA.shape[0]
     def cols(labs, lab):
         return VA[:, [i for i, x in enumerate(labs) if x == lab]]
-    blocks = {}
+    jblocks = {}
     for lab in sorted(set(la) | set(lr)):
         q, s = lab
         if s < 0:
@@ -596,10 +738,10 @@ def _joined_basis(fc, ex, p, Nop, Szop):
             Cc = U[:, keep]/np.sqrt(w[keep])
             top = np.hstack([a, -a @ S @ Cc])
             bot = np.hstack([np.zeros((n, a.shape[1])), b @ Cc])
-            blocks[lab] = (top, bot)
+            jblocks[lab] = (top, bot)
             # the partner label is the image under R, exactly: R(A x + R A y)
             # = (-1)^Q A y + R A x, since R^2 = (-1)^N
-            blocks[(q, -s)] = ((-1.0)**q*bot, top)
+            jblocks[(q, -s)] = ((-1.0)**q*bot, top)
         else:
             # 2Sz = 0: R maps the label onto itself, and the overlap matrix of
             # [a, R a] commutes with R, so cutting it by its eigenvalues keeps
@@ -609,18 +751,17 @@ def _joined_basis(fc, ex, p, Nop, Szop):
                                              [S.T, np.eye(b.shape[1])]]))
             keep = g > JOIN_TOL**2*np.max(g)
             C = Vg[:, keep]/np.sqrt(g[keep])
-            blocks[lab] = (a @ C[:a.shape[1]], b @ C[a.shape[1]:])
+            jblocks[lab] = (a @ C[:a.shape[1]], b @ C[a.shape[1]:])
     labels, top, bot = [], [], []
-    for lab in sorted(blocks):
-        t, b = blocks[lab]
+    for lab in sorted(jblocks):
+        t, b = jblocks[lab]
         top.append(t)
         bot.append(b)
         labels += [lab]*t.shape[1]
     Cj = np.vstack([np.hstack(top), np.hstack(bot)])
-    def bm(op):
-        M = np.block([[ex.block_matrix(op, p), ex.block_matrix(op, p, exr)],
-                      [exr.block_matrix(op, p, ex), exr.block_matrix(op, p)]])
-        return Cj.T @ M @ Cj
+    def bm(op, symmetric=False):
+        return Cj.T @ M(op, symmetric) @ Cj
+    bm.blocks = M # the matrix in [left basis, its flip], for tests
     # the joined basis is orthonormal and graded, to the accuracy of the solve
     G = Cj.T @ np.block([[np.eye(n), O], [O.T, np.eye(n)]]) @ Cj
     Q = np.array([x[0] for x in labels], dtype=float)
@@ -704,26 +845,35 @@ def handover_shell(fc, k0, U=0.0, imp=None, export=None, pad_bonds=None,
         Lambda = (abs(t[0]/t[2]) if len(t) > 2 else 4.0)
     ex = export if export is not None else Export(fc, pad_bonds=pad_bonds)
     Nop, Szop = block_charges(fc, p)
+    hb, fu, fd = block_hamiltonian(fc, p), fc.Cup[p], fc.Cdn[p]
+    where = {} if imp is None else {"imp": imp}
+    Xs = tunneling_operators(fc, U=U, q=q, site=ns, **where)
+    antis = []
+    for X in Xs:
+        Xd = X.get_dagger()
+        antis.append(X*Xd + Xd*X)
     if symmetric:
         if getattr(fc, "B_imp", 0.0) != 0.0:
             raise ValueError("handover_shell: symmetric=True needs B = 0, "
                              "where H commutes with the flip of all spins")
-        bm, labels = _joined_basis(fc, ex, p, Nop, Szop)
+        # R^T O R of the operators read below (spin_flip_matrix: R c_up
+        # R^dag = c_dn, R c_dn R^dag = -c_up), H itself at B = 0; X^dag_s
+        # is a spinor like c^dag_s, and {X, X^dag} of one spin goes to that
+        # of the other
+        flips = [(hb, 1.0), (fu, (fd, -1.0)), (fd, (fu, 1.0)),
+                 (Xs[0], (Xs[1], -1.0)), (Xs[1], (Xs[0], 1.0)),
+                 (antis[0], (antis[1], 1.0)), (antis[1], (antis[0], 1.0))]
+        bm, labels = _joined_basis(fc, ex, p, Nop, Szop, flips=flips)
         V = np.eye(len(labels))
     else:
-        bm = lambda op: ex.block_matrix(op, p)
+        bm = lambda op, symmetric=False: ex.block_matrix(op, p)
         V, labels = graded_basis(bm(Nop), bm(Szop))
     chi = len(labels)
-    rot = lambda op: V.T @ bm(op) @ V
-    H = rot(block_hamiltonian(fc, p))
-    c = {1: rot(fc.Cup[p]), -1: rot(fc.Cdn[p])}
-    where = {} if imp is None else {"imp": imp}
-    Xs = tunneling_operators(fc, U=U, q=q, site=ns, **where)
+    rot = lambda op, symmetric=False: V.T @ bm(op, symmetric) @ V
+    H = rot(hb, True)
+    c = {1: rot(fu), -1: rot(fd)}
     ops = {"up": rot(Xs[0]), "dn": rot(Xs[1])}
-    anti = {}
-    for name, X in zip(("up", "dn"), Xs):
-        Xd = X.get_dagger()
-        anti[name] = rot(X*Xd + Xd*X)
+    anti = {name: rot(A, True) for name, A in zip(("up", "dn"), antis)}
     shift = {"up": (1, 1), "dn": (1, -1)}
     om = _scale(eps, t, k0, Lambda)
     sh = nrgspectral._shell_from_dense(H, labels, c, ops, shift, om,

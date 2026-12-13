@@ -2328,8 +2328,51 @@ branch); the matmul apply agrees with the unfused one on every shape
 tried (per-site D, a complex non-Hermitian operator, `pad_bonds`,
 `expand()`, L = 1 and 2) to 7e-16; a spin head gives a float64 TASK run.
 Left open: the values of `device=` and `store=` are still checked after
-the solves; `_joined_basis` could take 42% of its contractions from the
-flip rules (verified to 2.3e-15).
+the solves.
+
+The cost of the joined basis of `nrgmps` (closure, candidate 5, measured:
+the four rules hold to 2.3e-15, and 42% of the block contractions of a
+joined hand-over follow from the others) was then taken the same night
+(`JOINED_FLIP_SHORTCUT`): <Ra|O|Rb> is the block of the image of O under
+the flip and <Ra|O|b> the transpose of <a|O|Rb> for a symmetric O, each
+operator checked first on a random probe basis of bond dimension 3 at
+`JOINED_FLIP_TOL` = 1e-7, and the MPO of each operator is built once.
+A hand-over contracts 22 blocks in place of 38, the cluster route at
+T = 0 takes the same rules, and on a spin head at bond 12 the resolvent
+agrees with the full contraction to 3e-12 of the peak on both backends,
+with no fallback. Pinned by `tests/test_audit_2026_12_13_joined.py`.
+
+```python
+import sys, time, warnings
+import numpy as np
+from dmrgpy import nrgmps, ysr
+warnings.simplefilter("error", RuntimeWarning)
+for version in (3, "python"):
+    fc = ysr.spin_chain_on_metal(1, 15, site=0, JK=0.3, Js=0.0, Lambda=3.0, itensor_version=version)
+    fc.maxm, fc.nsweeps = 64, 20
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        c, e0 = nrgmps.head_state(fc)
+    out = {}
+    for flag in (True, False):
+        nrgmps.JOINED_FLIP_SHORTCUT = flag
+        t0 = time.time()
+        with warnings.catch_warnings(record=True) as wl:
+            warnings.simplefilter("always")
+            r = nrgmps.head_tail_poles(c, k0=11, keep=150, task=False, n_tail=20, solved=True, symmetric=True)
+        out[flag] = (r, time.time() - t0, [str(w.message)[:90] for w in wl if "_joined_basis" in str(w.message)])
+    a, b = out[True][0], out[False][0]
+    z = np.linspace(-1, 1, 401)*1e-3 + 1e-5j
+    ga = np.sum(a.weight[None, :]/(z[:, None] - a.omega[None, :]), axis=1)
+    gb = np.sum(b.weight[None, :]/(z[:, None] - b.omega[None, :]), axis=1)
+    print(version, "sector", c.head_sector, "chi", a.chi, b.chi, "resolvent diff %.2e of peak" % (np.max(np.abs(ga - gb))/np.max(np.abs(gb))),
+          "warnings", out[True][2], "time %.1f s vs %.1f s" % (out[True][1], out[False][1]), flush=True)
+```
+
+```
+3 sector {'Nf': 16, 'Sz': 0} chi 64 64 resolvent diff 1.79e-12 of peak warnings [] time 0.4 s vs 0.5 s
+python sector {'Nf': 16, 'Sz': 0} chi 92 92 resolvent diff 3.30e-12 of peak warnings [] time 0.7 s vs 0.7 s
+```
 
 ## Refuted, or not confirmed by their own run
 

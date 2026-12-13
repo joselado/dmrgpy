@@ -34,6 +34,7 @@ paths:
   - "tests/test_audit_2026_12_13_handover.py"
   - "tests/test_audit_2026_12_13_task.py"
   - "tests/test_audit_2026_12_13_union.py"
+  - "tests/test_audit_2026_12_13_joined.py"
   - "tests/test_sector_graded_bonds.py"
   - "src/dmrgpy/pyitensor/task.py"
 ---
@@ -1149,7 +1150,12 @@ twists to `TWIST_FIELD_TOL` = 1e-12 relative, never exactly
 blocks between two flip images from the others (`UNION_FLIP_SHORTCUT`)
 and contracts two of them in full as a check at `UNION_FLIP_TOL` =
 1e-7; do NOT tighten that check below the rounding of the v3 MPO
-builder (`tests/test_audit_2026_12_13_union.py`).
+builder (`tests/test_audit_2026_12_13_union.py`). `nrgmps._joined_basis`
+takes the same rules (`JOINED_FLIP_SHORTCUT`), with each operator's image
+and symmetry checked on a random probe basis of bond dimension 3 at
+`JOINED_FLIP_TOL` = 1e-7 before use, and builds each MPO once; do NOT
+drop the probe check, since a wrong image would silently change the
+tail (`tests/test_audit_2026_12_13_joined.py`).
 
 **TASK in reals on a "python" head (2026-12-13).** `nrgmps._task_state`
 hands TASK the real gauge of the state of a real H when it drops at most
