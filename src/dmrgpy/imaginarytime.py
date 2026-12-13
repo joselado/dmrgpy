@@ -189,11 +189,21 @@ def _ed(self, wf, steps, operators):
 
 def evolve(self, wf, tau, operators=None, nsteps=4, tau0=None, order=2,
            shift="ground", nsweeps=1, tol=1e-10, krylov=10, maxiter=100,
-           mode="DMRG"):
+           mode="DMRG", gse_order=0):
     """Return (taus, values, state): the grid times, the operators measured
     on the normalized state at each of them (shape (len(taus), number of
     operators), empty without operators), and the normalized
-    e^{-tau H} wf. Keywords as in Many_Body_Chain.evolve_imaginary_time."""
+    e^{-tau H} wf. Keywords as in Many_Body_Chain.evolve_imaginary_time.
+
+    gse_order > 1 enlarges the bonds of the state by a global subspace
+    expansion of that Krylov order before each of the first GSE_STEPS
+    steps, at GSE_CUTOFF, as a METTS sample does (pyitensor/metts.py's
+    imaginary_time_evolve): the two-site sweep of a step sees a term of H
+    only through the two sites it updates, so on a state whose bonds are
+    closed (a product state, or the singlets of a purification) a term
+    reaching across them acts as a mean field and never opens them
+    (thermal.anneal_implicit, 2026-12-13 audit). mode="ED" is exact and
+    ignores it."""
     from .mpsalgebra import wavefunction_mode
     from . import mps
     operators = list(operators) if operators is not None else []
@@ -209,9 +219,14 @@ def evolve(self, wf, tau, operators=None, nsteps=4, tau0=None, order=2,
         raise ValueError("mode must be 'DMRG' or 'ED' (got %r)" % (mode,))
     _check_dmrg(self)
     value, from_energy = _shift(self, shift)
+    nexpand = 0
+    if int(gse_order) > 1: # off the import path of a plain evolution
+        from .pyitensor.metts import GSE_STEPS, GSE_CUTOFF
+        nexpand = GSE_STEPS
     if self.itensor_version == "julia_live":
         return _evolve_julia(self, wf, steps, taus, order, value, from_energy,
-                             operators, nsweeps, tol, krylov, maxiter)
+                             operators, nsweeps, tol, krylov, maxiter,
+                             gse_order=int(gse_order), nexpand=nexpand)
     from .groundstate import send_hamiltonian
     session = self._session
     session.set_sweep_params(self.maxm, self.nsweeps, self.cutoff, self.noise)
@@ -225,22 +240,35 @@ def evolve(self, wf, tau, operators=None, nsteps=4, tau0=None, order=2,
         state = mps.MPS(self, cpp_handle=handle)
         return [state.aMb(op, state) for op in operators]
     vals = [measure(psi)]
-    for dt in steps:
+    # the MPO of H for the expansion, built only when there is one; the
+    # Krylov space of H is that of H minus the shift
+    Hop = self.toMPO(self.hamiltonian) if nexpand else None
+    for k, dt in enumerate(steps):
+        if k < nexpand:
+            psi = session.global_subspace_expand(Hop.cpp_handle, psi,
+                                                 int(gse_order),
+                                                 float(GSE_CUTOFF), 0)
         psi = session.implicit_step(psi, step_factors(dt, order), value,
                                     from_energy, int(nsweeps), float(tol),
                                     int(krylov), int(maxiter))
         if operators: vals.append(measure(psi))
+    if nexpand: # v3 counts the expansions its certificate refused
+        from .pyitensor.gse import warn_session_rejections
+        warn_session_rejections(session, "evolve_imaginary_time")
     state = mps.MPS(self, cpp_handle=psi).copy()
     vals = np.array(vals) if operators else np.zeros((len(taus), 0))
     return taus, vals, state
 
 
 def _evolve_julia(self, wf, steps, taus, order, shift, from_energy, operators,
-                  nsweeps, tol, krylov, maxiter):
+                  nsweeps, tol, krylov, maxiter, gse_order=0, nexpand=0):
     """evolve() on julia_live, which has no session: each step is
     mpsjulialive/implicit.jl's implicit_step, the port of
     pyitensor/implicit.py, on the MPO of the chain's Hamiltonian (built
-    once) at the chain's maxm and cutoff."""
+    once) at the chain's maxm and cutoff. The first nexpand steps are
+    preceded by the expansion of gse_order, gse_expand of
+    mpsjulialive (the one TDVP_GSE takes there)."""
+    if nexpand: from .pyitensor.metts import GSE_CUTOFF
     from .mpsjulialive.juliasession import Main, jlconvert
     from .mpsjulialive.mpo import get_MPO
     from .mpsalgebra import _julia_mps
@@ -253,7 +281,10 @@ def _evolve_julia(self, wf, steps, taus, order, shift, from_energy, operators,
         state = _julia_mps(self, jlmps)
         return [state.aMb(op, state) for op in operators]
     vals = [measure(psi)]
-    for dt in steps:
+    for k, dt in enumerate(steps):
+        if k < nexpand:
+            psi = Main.gse_expand(H, psi, int(gse_order), float(GSE_CUTOFF),
+                                  int(self.maxm))
         betas = jlconvert(Main.Vector[Main.ComplexF64],
                           [complex(b) for b in step_factors(dt, order)])
         psi = Main.implicit_step(psi, H, betas, float(shift),

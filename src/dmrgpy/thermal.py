@@ -417,5 +417,33 @@ def anneal_implicit(sc,h,wf,T,erange=None,options=None):
     emin, emax = float(erange[0]), float(erange[1])
     if not emax-emin>0.: return wf # h is a multiple of the identity
     sc.set_hamiltonian(h)
-    wf = imaginarytime.evolve(sc,wf,beta_half,shift=emin,**opts)[2]
+    wf = imaginarytime.evolve(sc,wf,beta_half,shift=emin,
+                              gse_order=implicit_expansion_order(h),**opts)[2]
     return wf.normalize()
+
+
+def implicit_expansion_order(h):
+    """The Krylov order of the global subspace expansion anneal_implicit()
+    takes before its first steps: GSE_ORDER when a term of h acts on two
+    pairs of the doubled chain that are not neighbours, 0 otherwise.
+
+    The start is the product of physical-ancilla singlets, pair k on
+    sites 2k and 2k+1, so every bond between two pairs has dimension 1
+    and <S_i> = 0. The two-site sweep of an implicit step sees a term only
+    through the sites it updates and the bonds next to them: a term on
+    two neighbouring pairs is seen whole through the open bond inside
+    each pair, while a term reaching further (the closing bond of a ring,
+    a J2 term) acts as a mean field that is exactly zero and never opens
+    the bonds it crosses. On the 4-site Heisenberg ring at T=1 the energy
+    was 8.4e-4 off, against 4e-6 on the open chain, on "python" and v3
+    (2026-12-13 audit). Read off the supports of the terms, as
+    mettsvev.expansion_order does on a physical chain; an h with no terms
+    to read takes the expansion, and a chain of neighbouring pairs keeps
+    the numbers of the plain steps bit for bit."""
+    from .vevtk.mettsvev import GSE_ORDER
+    try: terms = h.to_terms()
+    except AttributeError: return GSE_ORDER
+    for _, factors in terms:
+        pairs = [i//2 for name, i in factors if name!="Id"]
+        if pairs and max(pairs)-min(pairs)>1: return GSE_ORDER
+    return 0

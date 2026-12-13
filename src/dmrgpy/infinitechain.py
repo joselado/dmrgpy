@@ -1713,14 +1713,17 @@ class Infinite_Many_Body_Chain:
         Tiled to the thermodynamic limit this sum keeps only the branch of
         larger per-site norm: two states whose per-site norms differ reduce
         to the larger one, while two normalized states tie exactly and
-        raise RuntimeError, since the resulting cat state of two
-        macroscopic branches has no single-fixed-point representation.
-        Every state this class produces is normalized (a solved ground
-        state, and the state apply_operator returns, by construction), so
-        through the public API this method raises for any pair of chains;
-        the well-posed case needs a state rescaled by hand, as the imps_sum
-        examples do. The error is left to propagate with the underlying
-        function's message. itensor_version="python" (both gs_method) and
+        raise capabilities.REFUSAL (NotImplementedError, the capability
+        row infinite.cat_state is "no" on every backend), since the
+        resulting cat state of two macroscopic branches has no
+        single-fixed-point representation; the RuntimeError of the
+        degenerate transfer matrix is attached as its cause. Every state
+        this class produces is normalized (a solved ground state, and the
+        state apply_operator returns, by construction), so through the
+        public API this method raises for any pair of chains; the
+        well-posed case needs a state rescaled by hand, as the imps_sum
+        examples do. Any other failure of the underlying function
+        propagates with its own message. itensor_version="python" (both gs_method) and
         itensor_version=3 (gs_method="vumps"), same gs_method
         and unit cell on both chains (ValueError otherwise); `cutoff`/
         `maxdim` default to this chain's own `cutoff`/`maxm`."""
@@ -1737,9 +1740,13 @@ class Infinite_Many_Body_Chain:
                     "Infinite_Many_Body_Chain.summps: grouped physical "
                     "dimension mismatch ({} and {})".format(
                         state_a.AL.shape[1], state_b.AL.shape[1]))
-            out = self._session3.vumps_imps_sum(
-                int(state_b.D), state_b.AL.flatten().tolist(),
-                float(cutoff), int(maxdim or 0))
+            try:
+                out = self._session3.vumps_imps_sum(
+                    int(state_b.D), state_b.AL.flatten().tolist(),
+                    float(cutoff), int(maxdim or 0))
+            except RuntimeError as exc:
+                self._refuse_cat_state(state_a, state_b, exc)
+                raise
             new = self._v3_derived_state(out)
             return self._derived_chain(new, "summps")
         if self.gs_method == "idmrg":
@@ -1748,8 +1755,51 @@ class Infinite_Many_Body_Chain:
         else:
             from .pyitensor import vumps
             fn = vumps.imps_sum
-        new = self._canonicalized("summps", fn, (state_a, state_b), cutoff, maxdim)
+        try:
+            new = self._canonicalized("summps", fn, (state_a, state_b),
+                                      cutoff, maxdim)
+        except RuntimeError as exc:
+            self._refuse_cat_state(state_a, state_b, exc)
+            raise
         return self._derived_chain(new, "summps")
+
+    # Two per-cell norms closer than this, relative to the larger, are one
+    # norm: the smaller branch would be suppressed only as
+    # (1 - 1e-6)^N, past a million cells. The degeneracy check of the
+    # fixed-point solvers that raises here is tighter (1e-9), so a pair it
+    # refuses always passes this test.
+    _CAT_TIE_RTOL = 1e-6
+
+    def _refuse_cat_state(self, state_a, state_b, exc):
+        """Raise capabilities.REFUSAL from `exc`, the RuntimeError of the
+        sum of `state_a` and `state_b`, when the two branches have the
+        same norm per cell: their sum is a cat state of two macroscopic
+        branches (or the same state twice), which no single-fixed-point
+        infinite MPS holds, and the capability row infinite.cat_state is
+        "no" on every backend. Returns otherwise, so that the caller
+        re-raises `exc` unchanged."""
+        from . import capabilities
+        from .pyitensor import idmrg
+        norms = []
+        for state in (state_a, state_b):
+            if self.gs_method == "idmrg":
+                cell, n_cell = idmrg._correlator_cell(state)
+            else:
+                # the grouped one-site cell of VUMPS, on "python" and v3
+                cell, n_cell = [state.AL], 1
+            norms.append(_transfer_spectral_radius(
+                idmrg._transfer_chain(cell, n_cell)))
+        if abs(norms[0] - norms[1]) > self._CAT_TIE_RTOL * max(norms):
+            return
+        raise capabilities.REFUSAL(
+            "Infinite_Many_Body_Chain.summps: the two states have the same "
+            "norm per unit cell ({:.12g} and {:.12g}), so their sum is a cat "
+            "state, a superposition of two macroscopic branches with equal "
+            "weight, which has no single-fixed-point infinite MPS; this is "
+            "not implemented on any backend (capability infinite.cat_state). "
+            "Every state this class stores is normalized, so only a state "
+            "rescaled by hand gives a sum that keeps the larger "
+            "branch".format(norms[0], norms[1])) from exc
 
     def _get_excitation_environment(self):
         """Lazily build (or reuse) the pyitensor.idmrg_excitations.
@@ -1871,11 +1921,58 @@ class Infinite_Many_Body_Chain:
         `get_excited(n=2)[1]-get_excited(n=2)[0]`; here there is no
         discrete second state, only a momentum-resolved band, so the gap
         is defined as the band's own minimum. See excitation_energies'
-        own docstring for the gs_method="vumps" requirement."""
+        own docstring for the gs_method="vumps" requirement.
+
+        `ks` is the scan only: the minimum is then refined by a bounded
+        scalar minimization (scipy.optimize.minimize_scalar,
+        method="bounded") over the two grid cells around every grid local
+        minimum that can hold the band's minimum, the grid's lowest point
+        and any other within its own rise to its neighbours (a flat
+        stretch, a rise below 1e-10 of the band, is not refined). Without the
+        refinement a minimum between two grid points came back too high by
+        the grid (6.2e-3, 6.6% of the gap, on the field-polarized XX chain
+        with a Dzyaloshinskii-Moriya term whose minimum sits half way
+        between two points of the default grid). A well narrower than one
+        grid cell can still be missed: pass a finer `ks` there. A single
+        momentum is returned as it is."""
         self._refuse_julia_live("excitation_gap")
         if ks is None:
             ks = np.linspace(-np.pi, np.pi, 41)
-        return min(self.excitation_energies(k, n=1)[0] for k in ks)
+        ks = np.unique(np.asarray(ks, dtype=float).ravel())
+
+        def band(k):
+            return float(np.real(self.excitation_energies(k, n=1)[0]))
+
+        vals = np.array([band(k) for k in ks])
+        grid_min = float(np.min(vals))
+        best = grid_min
+        if len(ks) < 2:
+            return best
+        from scipy.optimize import minimize_scalar
+        n = len(ks)
+        # the excitation energies are accurate to about 1e-10 of the band
+        # (measured against exact bands); a rise below this floor is a flat
+        # stretch of the band, where a refinement gains nothing
+        floor = 1e-10 * float(np.max(np.abs(vals)))
+        for i in range(n):
+            nb = [vals[j] for j in (i - 1, i + 1) if 0 <= j < n]
+            if vals[i] > min(nb):
+                continue   # not a local minimum of the grid
+            # the band can dip below a grid local minimum by less than its
+            # rise to its neighbours (by an eighth of it for a parabola
+            # with its minimum half way between two points), so only such
+            # a point can hold the true minimum
+            rise = max(nb) - vals[i]
+            if rise <= floor or vals[i] - rise > grid_min:
+                continue
+            # the momentum is periodic, so a cell past either end of the
+            # grid is as valid as one inside it
+            lo = ks[i - 1] if i > 0 else ks[0] - (ks[1] - ks[0])
+            hi = ks[i + 1] if i < n - 1 else ks[-1] + (ks[-1] - ks[-2])
+            res = minimize_scalar(band, bounds=(lo, hi), method="bounded",
+                                  options={"xatol": 1e-8 * (hi - lo)})
+            best = min(best, float(res.fun))
+        return best
 
     def _spectral_operator_matrix(self, opname, p):
         """The grouped-supersite d_g x d_g matrix for `opname` on sub-site

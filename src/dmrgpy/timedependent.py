@@ -251,6 +251,86 @@ def evolve_and_measure(self,mode="DMRG",nt=1000,dt=1e-2,h=None,**kwargs):
 
 
 
+START_GSE_STEPS = 2 # leading steps preceded by an expansion, as METTS does
+START_GSE_CUTOFF = 1e-8 # its cutoff, the tdvp_gse_cutoff default
+
+
+def _skips_a_site(h):
+    """Whether a term of h acts on sites further apart than two
+    neighbours: the predicate of the METTS expansion
+    (vevtk/mettsvev.expansion_order), read off h rather than off the
+    chain's own Hamiltonian, since evolve_and_measure takes h=."""
+    import types
+    from .vevtk.mettsvev import expansion_order
+    return expansion_order(types.SimpleNamespace(hamiltonian=h)) > 0
+
+
+def _below_full_bonds(self,wf):
+    """Whether some bond of the MPS wf is below its full dimension,
+    min(maxm, product of the local dimensions on either side)."""
+    arrays = self._session.mps_site_arrays(wf)
+    dims = [int(np.shape(a)[1]) for a in arrays]
+    for b in range(1,len(arrays)):
+        full = self.maxm
+        for side in (dims[:b],dims[b:]):
+            prod = 1
+            for d in side:
+                prod *= d
+                if prod >= full: break
+            full = min(full,prod)
+        if int(np.shape(arrays[b-1])[2]) < full: return True
+    return False
+
+
+def _evolve_with_start_expansion(self,h,wf,nt,run,route):
+    """run(wf,n) -> (correlator,final wf): n steps of a two-site (or CBE)
+    TDVP evolution on the session, measuring before each step. When a
+    term of h skips a site and some bond of the start is below full,
+    each of the first START_GSE_STEPS steps is preceded by a global
+    subspace expansion of Krylov order GSE_ORDER, which leaves the state
+    unchanged, as a METTS sample does (.claude/rules/thermal.md). The
+    update of TDVP sees a term only through the sites it updates, so on
+    a product start a term that skips a site acts as a mean field and
+    never opens the bonds it crosses: on an interleaved spinful Hubbard
+    chain of 3 orbitals from a Neel start <O(t)> stayed frozen, 0.40 off
+    expm, with no warning, while a nearest-neighbour chain was 4e-6
+    off. A chain with only one-site and neighbour terms runs the plain
+    loop, bit for bit. The expanded steps are run one at a time by the
+    same session method, so their measurement, step and norm restoration
+    are those of the plain loop."""
+    nt = int(nt)
+    if nt < 1 or not _skips_a_site(h) or not _below_full_bonds(self,wf):
+        return run(wf,nt)
+    from .vevtk.mettsvev import GSE_ORDER
+    from .pyitensor.gse import warn_session_rejections
+    s = self._session
+    H = s.build_operator(h.to_terms())
+    nexpand = min(START_GSE_STEPS,nt)
+    # "python" names the route in its own ExpansionWarning; v3 counts
+    kw = {"route":route} if self.itensor_version=="python" else {}
+    correlator = []
+    for k in range(nexpand):
+        try:
+            wf = s.global_subspace_expand(H,wf,GSE_ORDER,START_GSE_CUTOFF,
+                    self.maxm,**kw)
+        except (RuntimeError,ValueError,NotImplementedError) as exc:
+            import warnings
+            warnings.warn("tevol_method="+repr(self.tevol_method)+": a term "
+                    "of H skips a site and the start could not be expanded ("
+                    +str(exc)+"), so the evolution may stay close to the "
+                    "start; use tevol_method='TDVP_GSE'",RuntimeWarning,
+                    stacklevel=4)
+            c,wf = run(wf,nt-k)
+            return correlator+list(c),wf
+        warn_session_rejections(s,route,stacklevel=4)
+        c,wf = run(wf,1)
+        correlator += list(c)
+    if nt > nexpand:
+        c,wf = run(wf,nt-nexpand)
+        correlator += list(c)
+    return correlator,wf
+
+
 def evolve_and_measure_dmrg(self,operator=None,nt=1000,h=None,
         dt=1e-2,wf=None,return_wf=False):
     """
@@ -317,10 +397,17 @@ def evolve_and_measure_dmrg(self,operator=None,nt=1000,h=None,
     self._session.set_sweep_params(self.maxm,self.nsweeps,self.cutoff,self.noise)
     self._session.set_verbose(self.verbose)
     self._session.set_mpomaxm(max(self.maxm,self.mpomaxm))
+    # two-site TDVP, and CBE, take an expansion of the start when a term
+    # of h skips a site, see _evolve_with_start_expansion
+    def tdvp_run(start,n):
+        return self._session.evolve_and_measure_tdvp(
+                h.to_terms(),operator.to_terms(),start,int(n),dt)
+    def cbe_run(start,n):
+        return self._session.evolve_and_measure_tdvp_cbe(
+                h.to_terms(),operator.to_terms(),start,int(n),dt)
     if self.itensor_version in (3,"python") and self.tevol_method=="TDVP":
-        correlator,_wf = self._session.evolve_and_measure_tdvp(
-                h.to_terms(),operator.to_terms(),wf.cpp_handle,
-                int(nt),dt)
+        correlator,_wf = _evolve_with_start_expansion(self,h,wf.cpp_handle,
+                nt,tdvp_run,"TDVP")
     elif self.itensor_version in (3,"python") and self.tevol_method=="TEBD":
         correlator,_wf = self._session.evolve_and_measure_tebd(
                 h.to_terms(),operator.to_terms(),wf.cpp_handle,
@@ -330,13 +417,11 @@ def evolve_and_measure_dmrg(self,operator=None,nt=1000,h=None,
                 lambda: self._session.evolve_and_measure_tebd(
                     h.to_terms(),operator.to_terms(),wf.cpp_handle,
                     int(nt),dt),
-                lambda: self._session.evolve_and_measure_tdvp(
-                    h.to_terms(),operator.to_terms(),wf.cpp_handle,
-                    int(nt),dt))
+                lambda: _evolve_with_start_expansion(self,h,wf.cpp_handle,
+                    nt,tdvp_run,"TDVP"))
     elif self.itensor_version in (3,"python") and self.tevol_method=="TDVP_CBE":
-        correlator,_wf = self._session.evolve_and_measure_tdvp_cbe(
-                h.to_terms(),operator.to_terms(),wf.cpp_handle,
-                int(nt),dt)
+        correlator,_wf = _evolve_with_start_expansion(self,h,wf.cpp_handle,
+                nt,cbe_run,"TDVP_CBE")
     elif self.itensor_version in (3,"python") and self.tevol_method=="TDVP_GSE":
         correlator,_wf = self._session.evolve_and_measure_tdvp_gse(
                 h.to_terms(),operator.to_terms(),wf.cpp_handle,

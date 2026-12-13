@@ -71,11 +71,14 @@ import numpy as np
 from . import operatornames
 from .multioperatortk import charge as chargetk
 
-# How many (reference sector, target sector, nex, ...) solves to keep
-# alive at once. Three covers the spin structure factor's three channels
-# and the spectral function's two, which are the sweeps that matter;
-# beyond that the oldest entry goes, since each pins a clone chain.
+# How many reference-sector entries (a clone, its reference state and the
+# target sectors solved against it) to keep alive at once; beyond that the
+# oldest entry goes, since each pins a clone chain.
 _STATE_CACHE_SIZE = 4
+# How many target sectors to keep per reference entry: the four of a
+# spin-resolved spectral function (both spins, particle and hole) and the
+# three of the spin structure factor fit.
+_TARGET_CACHE_SIZE = 8
 
 
 def _resolve_operators(self, name, i, j):
@@ -261,53 +264,99 @@ def _sector_states(self, clone, reference, target, nex, **kwargs):
     expensive half of this calculation depends on *which* operators are
     being correlated: one set of sector solves serves the entire matrix of
     (i,j) pairs, and a spectral function over every site of a chain would
-    otherwise redo the same two DMRG solves once per site. It is keyed on
-    everything that changes the states -- the two sectors, nex, the
-    Hamiltonian's identity, the DMRG accuracy settings and the backend --
-    and dropped by restart()/set_hamiltonian(), same as dcex.py's
-    excited-state cache.
+    otherwise redo the same two DMRG solves once per site. It has two
+    levels: the reference entry, keyed on the reference sector, the
+    Hamiltonian's identity, the DMRG accuracy settings and the backend
+    (`_reference_key`), and inside it the target solves, keyed on the
+    target sector, nex and the solver keywords. All of it is dropped by
+    restart()/set_hamiltonian(), same as dcex.py's excited-state cache.
 
     The cached clone is kept alive with the states, deliberately: an MPS
     handle only means anything inside the session that minted it (Index
     identity is per session), so caching wavefunctions without their chain
     would cache something unusable.
     """
-    key = (tuple(sorted(reference.items())), tuple(sorted(target.items())),
-           int(nex), id(self.hamiltonian), self.itensor_version,
-           self.maxm, self.nsweeps, self.cutoff, self.noise,
-           tuple(sorted(kwargs.items(), key=lambda kv: kv[0])))
-    # A dict, not a single slot: a spectral function alternates between
-    # two target sectors (N+1 and N-1) as it sweeps sites, and a one-entry
-    # cache would be evicted by every single call -- measured, that turned
-    # a 6-site sweep into 6 full pairs of sector solves.
+    # One entry per reference sector, holding the clone, the ONE reference
+    # state and every target sector solved against it. The particle and
+    # hole halves of a spectral function (and the three channels of the
+    # spin structure factor) must read the same reference state: when the
+    # reference is degenerate (odd N with only Nf fixed, a Kramers
+    # doublet), two separate solves land on different members, and
+    # <c c^dag> + <c^dag c> was 0.67 to 1.16 instead of 1 (2026-12-13 hole
+    # hunt). A dict, not a single slot: a spectral function alternates
+    # between two target sectors as it sweeps sites, and a one-entry cache
+    # would be evicted by every single call.
     cache = getattr(self, "_sector_states_cache", None)
     if not isinstance(cache, dict):
         cache = {}
         self._sector_states_cache = cache
-    if key in cache:
-        return cache[key]
+    rkey = _reference_key(self, reference)
+    entry = cache.get(rkey)
+    if entry is None:
+        # -- the reference sector: ground state, promoted to dense indices
+        clone.set_conserved_sector(**reference)
+        e0 = float(np.real(clone.gs_energy()))
+        wf0 = clone.promote_mps(clone.get_gs())
+        # out of sector mode: a charge-changing operator can only be built
+        # there (sector_terms rejects one inside a sector), and the
+        # promoted handle still matches the session's dense sites
+        clone.set_conserved_sector()
+        entry = {"clone": clone, "wf0": wf0, "e0": e0, "targets": {},
+                 "ground_energies": {}}
+        if len(cache) >= _STATE_CACHE_SIZE:  # bounded: each entry pins a
+            cache.pop(next(iter(cache)))     # whole clone chain
+        cache[rkey] = entry
+    clone = entry["clone"]
+    tkey = (tuple(sorted(target.items())), int(nex),
+            tuple(sorted(kwargs.items(), key=lambda kv: kv[0])))
+    targets = entry["targets"]
+    if tkey not in targets:
+        # -- the target sector: the nex lowest states, promoted likewise,
+        # on the clone that holds the reference state
+        clone.set_conserved_sector(**target)
+        try: # the cached clone must leave the sector even when the solve
+            # raises, or the next call reads a charge-changing operator on
+            # a clone still in a sector
+            energies, wfs = clone.get_excited_states(n=nex, purify=False,
+                                                     **kwargs)
+            wfs = [clone.promote_mps(w) for w in wfs]
+        finally:
+            clone.set_conserved_sector()
+        if len(targets) >= _TARGET_CACHE_SIZE:
+            targets.pop(next(iter(targets)))
+        targets[tkey] = (wfs, [float(np.real(e)) for e in energies])
+    wfs, energies = targets[tkey]
+    return clone, entry["wf0"], wfs, energies, entry["e0"]
 
-    # -- the reference sector: ground state, promoted to dense indices
-    clone.set_conserved_sector(**reference)
-    e0 = clone.gs_energy()
-    wf0 = clone.promote_mps(clone.get_gs())
 
-    # -- the target sector: the nex lowest states, promoted likewise
-    clone.set_conserved_sector(**target)
-    energies, wfs = clone.get_excited_states(n=nex, purify=False, **kwargs)
-    wfs = [clone.promote_mps(w) for w in wfs]
+def _reference_key(self, reference):
+    """The cache key of a reference sector: everything that changes its
+    ground state (the sector, the Hamiltonian's identity, the DMRG
+    accuracy settings and the backend)."""
+    return (tuple(sorted(reference.items())), id(self.hamiltonian),
+            self.itensor_version, self.maxm, self.nsweeps, self.cutoff,
+            self.noise)
 
-    # -- out of sector mode: only now can a charge-changing operator be
-    # built at all (sector_terms rejects one inside a sector), and every
-    # handle promoted above still matches the session's dense sites.
-    clone.set_conserved_sector()
 
-    out = (clone, wf0, wfs, [float(np.real(e)) for e in energies],
-           float(np.real(e0)))
-    if len(cache) >= _STATE_CACHE_SIZE:  # bounded: each entry pins a whole
-        cache.pop(next(iter(cache)))     # clone chain (and its session)
-    cache[key] = out
-    return out
+def _charge_ground_energy(self, reference, sector):
+    """The ground-state energy of `sector`, minimized over every charge
+    the sector leaves free, solved on the clone of the cached reference
+    entry when there is one and cached there."""
+    cache = getattr(self, "_sector_states_cache", None)
+    entry = (cache.get(_reference_key(self, reference))
+             if isinstance(cache, dict) else None)
+    key = tuple(sorted(sector.items()))
+    if entry is not None and key in entry["ground_energies"]:
+        return entry["ground_energies"][key]
+    clone = entry["clone"] if entry is not None else self.copy()
+    clone.set_conserved_sector(**sector)
+    try:
+        e = float(np.real(clone.gs_energy()))
+    finally:
+        clone.set_conserved_sector()
+    if entry is not None:
+        entry["ground_energies"][key] = e
+    return e
 
 
 def _supplied_state_energy(self):
@@ -666,9 +715,43 @@ def _fermion_operators(self, spin):
                      "\"dn\", got %s" % repr(spin))
 
 
+def _warn_truncation(method, captured, nex, weight_tol):
+    """The truncation warning of the dispatcher's submode="SECTOR", for
+    the layer-2 methods: warn when a channel's poles capture less than
+    `weight_tol` of the spectral weight of its B|gs>."""
+    low = {k: v for k, v in captured.items() if v < weight_tol}
+    if not low:
+        return
+    warnings.warn(
+        "%s: the lowest nex=%d states of each target sector account for "
+        "%s of the spectral weight (below weight_tol=%g) -- the rest sits "
+        "at higher energies this truncated Lehmann sum does not describe. "
+        "Increase nex, or use get_dynamical_correlator(submode=\"KPM\") if "
+        "the response is a broad continuum."
+        % (method, nex, ", ".join("%.1f%% (%s)" % (100 * v, k)
+                                  for k, v in captured.items()),
+           weight_tol))
+
+
+def _charge_sector_energy(self, info):
+    """E_0 of the particle-number sector of a target sector, over every
+    value of the other charges. The target sector of a spin-resolved
+    call also fixes Sz (N+1 with 2Sz+1 for spin="up"), whose lowest state
+    is not E_0^{N+1} once a field splits the spins; mu read off it moved
+    by B/2 in opposite directions for the two spins (2026-12-13 hole
+    hunt)."""
+    lowest = min(info["energies_absolute"])
+    target = info["target_sector"]
+    if "Nf" not in target or len(target) == 1:
+        return lowest  # the target sector is already the whole N+/-1
+    e = _charge_ground_energy(self, info["reference_sector"],
+                              {"Nf": target["Nf"]})
+    return min(e, lowest)  # both are variational upper bounds
+
+
 def spectral_function(self, i=0, j=None, spin=None, nex=20, delta=2e-2,
                       es=np.linspace(-4.0, 4.0, 800), shift="mu",
-                      return_poles=False, **kwargs):
+                      return_poles=False, weight_tol=0.9, **kwargs):
     """The single-particle spectral function of a fermionic chain,
 
         A_ij(w) = sum_n <0|c_i|n^{N+1}><n^{N+1}|c_j^dag|0> L(w - w_n^+)
@@ -691,6 +774,11 @@ def spectral_function(self, i=0, j=None, spin=None, nex=20, delta=2e-2,
 
     Returns `(es, A)`, or `(es, A, info)` with `return_poles=True`.
     """
+    from . import cvm
+    cvm.check_delta(delta)  # the dispatcher's check, before any solve
+    if shift not in ("mu", None):
+        raise ValueError("get_spectral_function: shift must be \"mu\" or "
+                         "None, got %s" % repr(shift))
     if j is None:
         j = i
     C, Cdag = _fermion_operators(self, spin)
@@ -698,17 +786,18 @@ def spectral_function(self, i=0, j=None, spin=None, nex=20, delta=2e-2,
         self, name=(C[i], Cdag[j]), nex=nex, **kwargs)
     hole_e, hole_w, hole_info = sector_poles(
         self, name=(Cdag[j], C[i]), nex=nex, **kwargs)
-    # mu from the two sectors' own ground-state energies, not from the
-    # lowest *weighted* pole: the lowest state of a sector can perfectly
-    # well have zero matrix element with c|0>, and mu is a property of the
-    # spectrum, not of the operator being probed.
-    e_plus = min(part_info["energies_absolute"])
-    e_minus = min(hole_info["energies_absolute"])
+    if not kwargs.get("quiet", False):
+        _warn_truncation("get_spectral_function",
+                         {"particle": part_info["captured"],
+                          "hole": hole_info["captured"]}, nex, weight_tol)
+    # mu from the ground-state energies of the N+1 and N-1 sectors, not
+    # from the lowest *weighted* pole: the lowest state of a sector can
+    # perfectly well have zero matrix element with c|0>, and mu is a
+    # property of the spectrum, not of the operator being probed.
+    e_plus = _charge_sector_energy(self, part_info)
+    e_minus = _charge_sector_energy(self, hole_info)
     mu = 0.5 * (e_plus - e_minus)
     off = mu if shift == "mu" else 0.0
-    if shift not in ("mu", None):
-        raise ValueError("get_spectral_function: shift must be \"mu\" or "
-                         "None, got %s" % repr(shift))
     es = np.array(es)
     poles = np.concatenate([part_e - off, -hole_e - off])
     weights = np.concatenate([part_w, hole_w])
@@ -730,7 +819,7 @@ def spectral_function(self, i=0, j=None, spin=None, nex=20, delta=2e-2,
 
 def spin_spectral_function(self, i=0, j=None, nex=20, delta=2e-2,
                            es=np.linspace(-0.5, 6.0, 800),
-                           return_poles=False, **kwargs):
+                           return_poles=False, weight_tol=0.9, **kwargs):
     """The dynamical spin structure factor of one site pair, resolved by
     Sz channel:
 
@@ -750,6 +839,8 @@ def spin_spectral_function(self, i=0, j=None, nex=20, delta=2e-2,
     exact ED reference contains it too) rather than the connected
     structure factor; `connected=True` subtracts it.
     """
+    from . import cvm
+    cvm.check_delta(delta)  # the dispatcher's check, before any solve
     if j is None:
         j = i
     connected = kwargs.pop("connected", False)
@@ -768,6 +859,10 @@ def spin_spectral_function(self, i=0, j=None, nex=20, delta=2e-2,
                            "captured": ch["captured"],
                            "sector": ch["target_sector"]}
         info.setdefault("reference_sector", ch["reference_sector"])
+    if not kwargs.get("quiet", False):
+        _warn_truncation("get_spin_spectral_function",
+                         {k: v["captured"] for k, v in channels.items()},
+                         nex, weight_tol)
     es = np.array(es)
     curves = {k: _lorentzian_sum(es, v["energies"], v["weights"], delta)
               for k, v in channels.items()}

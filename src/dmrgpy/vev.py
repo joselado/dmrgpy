@@ -5,17 +5,20 @@ from . import multioperator
 import numpy as np
 
 def power_vev(self,wf=None,n=4,X=None,**kwargs):
-    """Compute the moments of an operator"""
+    """The first n moments <wf|X^k|wf>, k = 0..n-1, of a Hermitian X:
+    <X^i wf|X^i wf> for k = 2i and <X^i wf|X^(i+1) wf> for k = 2i+1, so
+    n//2 applications of X. An odd n used to return n-1 of them, and the
+    maximum-entropy density of n=5 was that of n=4 (2026-12-13 audit)."""
     if wf is None: wf = self.get_gs(**kwargs) # ground state
-    wfs = [wf.copy()] # wavefunctions
+    wfs = [wf.copy()] # X^i |wf>, i = 0..n//2
     wfi = wf.copy()
-    for i in range(n): # get X**n |WF>
+    for i in range(n//2): # the highest power read below is n//2
         wfi = X*wfi
         wfs.append(wfi.copy()) # apply the operator
-    out = [0.0j for i in range(2*(n//2))] # output
-    for i in range(n//2): # loop over powers wanted
-        out[2*i] = wfs[i].dot(wfs[i])
-        out[2*i+1] = wfs[i].dot(wfs[i+1])
+    out = [0.0j for i in range(n)] # output
+    for k in range(n):
+        i = k//2
+        out[k] = wfs[i].dot(wfs[i+k%2])
     return np.array(out)
 
 

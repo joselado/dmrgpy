@@ -36,9 +36,9 @@ def dynamical_correlator(self,es=np.linspace(0.,10.0,100),
                                           info=info)
     if solver=="variational": _warn_variational_fallback(self,A,B)
     wf0 = self.get_gs() # computes or returns the cached GS; also sets self.e0
-    # sweep parameters used both by B*wf0 below and by every CG solve
+    # sweep parameters used both by b below and by every CG solve
     with _cvm_sweep_params(self):
-        b = (-delta)*(B*wf0) # -eta*B|GS>, identical for every frequency
+        b = _cvm_rhs(self,B,wf0,delta) # identical for every frequency
         out = [] # empty list
         nits,ress = [],[]
         for e in es: # loop over energies
@@ -465,6 +465,22 @@ def _cvm_sweep_params(self):
 
 
 
+def _cvm_rhs(self,B,wf0,eta):
+    """b = -eta*B|GS>, the right-hand side of the CG route, formed at
+    cvm_maxm. Called inside _cvm_sweep_params, where StaticOperator*MPS
+    truncates at the override it sets (on julia_live the MPO product
+    reads self.maxm, which is cvm_maxm there). B*wf0 went through
+    applyoperator, which keeps the chain's maxm by design, so b was cut
+    at maxm and not at cvm_maxm: 4.2e-2 of ||B|GS>||^2 lost at maxm=4,
+    cvm_maxm=32 on 10 sites, and the CVM value 3.7e-2 off, on v3 and
+    "python" alike (2026-12-13 hole hunt). Unchanged with the default
+    cvm_maxm=None, which follows maxm. An operator toMPO() already built
+    (str2MO passes it through) is applied as it is, and its product
+    sends the truncation at the point of use too."""
+    if isinstance(B,multioperator.MultiOperator): B = self.toMPO(B)
+    return (-eta)*(B*wf0)
+
+
 def cvm_correction_vector(self,A,B,omega,eta,tol=1e-5,max_it=1000,
         b=None):
     """
@@ -564,7 +580,7 @@ def cvm_correction_vector(self,A,B,omega,eta,tol=1e-5,max_it=1000,
         # this line by hoisting it out of the frequency loop.
         Hshift = self.toMPO(self.hamiltonian-(self.e0+omega))
         def applyA(v): return Hshift*(Hshift*v) + (eta*eta)*v # (H-omega-E0)^2+eta^2
-        if b is None: b = (-eta)*(B*wf0) # -eta*B|GS>
+        if b is None: b = _cvm_rhs(self,B,wf0,eta) # -eta*B|GS>
         bnorm = np.sqrt(abs(b.dot(b).real)) # ||b||, the scale of every residual
         target = tol*bnorm # relative stop; b = 0 stops at once on xc = 0
         xc = None # xc = 0, so r = b (covariant under a change of units)
