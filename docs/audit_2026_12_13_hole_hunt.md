@@ -3176,8 +3176,8 @@ exit 0
 
 A measurement of the same lens, not a finding: on a smaller head (4
 orbitals on 14 Wilson sites, maxm 32), a solve that first sweeps 10 times
-with a random field that keeps S^z, then 20 times without it, also
-reaches it in 23 of 30 against 23 of 30 for the plain solve (three
+with a random field that keeps S^z, then 20 times without it, reaches
+the lowest state in 23 of 30 against 23 of 30 for the plain solve (three
 positions of the v3 counter, ten starts each), so that field does not
 help. Whether that carries to the 34-site head is open. The v3
 start does not follow numpy's seed (a static counter of the process), so
