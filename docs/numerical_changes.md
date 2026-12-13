@@ -4062,6 +4062,17 @@ set cannot build (the label "S=3"). The "python" MPO builder, the
 native spinful density profiles and the entropy at every bond on
 "python" are faster with the same numbers.
 
+The spin-resolved spectral functions of submode SECTOR take mu and the
+gap from the lowest N + 1 and N - 1 energies over every spin sector (a
+field had been cancelled), and both halves read one reference state (a
+degenerate reference had broken the sum rule). Two-site TDVP from a
+product start under terms that skip a site takes a subspace expansion
+first (it had frozen, 0.40 off on an interleaved Hubbard chain). The
+right-hand side of the CVM conjugate gradient is cut at cvm_maxm.
+Implicit purification expands first when a term skips a site (8.4e-4 at
+T = 1 on a ring). maxent with odd n uses n moments. excitation_gap() is
+refined between grid points.
+
 The hand-over basis of a head with 2Sz = 0 is closed under the flip of
 all spins R = exp(-i pi S^y_tot), as it was already for 2Sz != 0
 (`basis="joined"` of the cluster route, `symmetric="auto"` of

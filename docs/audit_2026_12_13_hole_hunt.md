@@ -3514,6 +3514,267 @@ hoppings and a Bose-Hubbard chain with non-uniform maxnb, a drive and a
 sector agree with ED to 1e-12 on both backends, and the pair entropy of
 distant fermion sites agrees with the Gaussian value to 6e-15.
 
+## The sixth hunt, over small modules, mixed chains, SECTOR spectra and the cost of operators and readers
+
+Six more read-only Opus lenses: `small` (distribution, degeneracy,
+reconstruct, statefile), `mixed` (chains of mixed site types),
+`sector_dc` (submode SECTOR and the spectral functions), `moperf` (the
+cost of building operators), `readers` (the cost of static readers) and
+`examples` (tonight's refusals against the examples and guide snippets:
+none raises; two cluster snippets now warn on one solve at maxm, and the
+Nambu example plots half its old entropy). Their repros ran on
+`c6808ec6`.
+
+### H1. The spin-resolved spectral function took mu from its own target sectors, which cancelled a Zeeman field: A_up equal to A_dn to 6e-6, both 0.84 off the exact curves
+
+`bug` &middot; severity **HIGH** &middot; CONFIRMED &middot; lens `sector_dc`
+
+**Status**: FIXED: mu and the gap come from the lowest N + 1 and N - 1
+energies over every spin sector. NUMBERS CHANGE for spin-resolved calls
+on a reference with S^z != 0 or a field. Pinned by
+`tests/test_audit_2026_12_13_sectordc.py`.
+
+```
+exact: E0=-3.57536562  mu=(E0^{N+1}-E0^{N-1})/2=0.50000000
+exact: max|A_up - A_dn| = 0.9798 (peak 1.0595)
+v=python mu_up=0.300000 mu_dn=0.700000 (exact mu 0.500000); mu_up-mu_true=-0.200000 mu_dn-mu_true=0.200000
+v=python max|A_up-A_dn| = 1.69e-08 ; max|A_up - exact| = 0.8416 ; max|A_dn - exact| = 0.8416
+v=python gap up=1.330923 dn=1.330923 exact=0.930923 (PREDICTION: both exact+B = exact+0.4)
+VERDICT v=python: CONFIRMED, spin-resolved mu shifts out the Zeeman field
+v=3      mu_up=0.300000 mu_dn=0.700000 (exact mu 0.500000); mu_up-mu_true=-0.200000 mu_dn-mu_true=0.200000
+v=3      max|A_up-A_dn| = 6.10e-06 ; max|A_up - exact| = 0.8416 ; max|A_dn - exact| = 0.8416
+v=3      gap up=1.330923 dn=1.330923 exact=0.930923 (PREDICTION: both exact+B = exact+0.4)
+VERDICT v=3: CONFIRMED, spin-resolved mu shifts out the Zeeman field
+exit 0
+```
+
+### H2. The particle and hole halves solved separate references, so a degenerate reference broke the sum rule (0.67 to 1.16)
+
+`bug` &middot; severity **HIGH** &middot; CONFIRMED &middot; lens `sector_dc`
+
+**Status**: FIXED: one reference state per reference sector, shared by
+both halves and the spin channels, on one clone. Pinned by
+`tests/test_audit_2026_12_13_sectordc.py`.
+
+```
+v=3      seed=0 <c c+>=0.8116 <c+ c>=0.3658 sum=1.177456
+v=3      seed=1 <c c+>=0.6850 <c+ c>=0.1668 sum=0.851769
+v=3      seed=2 <c c+>=0.6854 <c+ c>=0.2077 sum=0.893166
+v=3      seed=3 <c c+>=0.4329 <c+ c>=0.3043 sum=0.737226
+v=python seed=0 <c c+>=0.6603 <c+ c>=0.2332 sum=0.893567
+v=python seed=1 <c c+>=0.7474 <c+ c>=0.4113 sum=1.158652
+v=python seed=2 <c c+>=0.4392 <c+ c>=0.2325 sum=0.671692
+v=python seed=3 <c c+>=0.6432 <c+ c>=0.3107 sum=0.953913
+VERDICT: CONFIRMED, halves use different reference states (worst |sum-1|: {3: 0.2627744779159047, 'python': 0.32830823418837274})
+exit 0
+```
+
+### H3. get_spectral_function truncated silently (0.40 to 0.46 of the weight captured, no warning), and its layer-2 methods took delta <= 0
+
+`bug` &middot; severity **MEDIUM** &middot; CONFIRMED &middot; lens `sector_dc`
+
+**Status**: FIXED: a warning on a captured weight below 0.9 naming nex,
+and delta checked before any solve. Pinned by
+`tests/test_audit_2026_12_13_sectordc.py`.
+
+```
+v=python spin_spectral_function captured={'pm': 0.39718498590902335, 'mp': 0.39718497790153057, 'zz': 0.29609106744378977}, weight warnings=0; dynamical_correlator(SECTOR) weight warnings=1
+VERDICT v=python: CONFIRMED, silent truncation
+v=3      spin_spectral_function captured={'pm': 0.39718497981428574, 'mp': 0.3971849798148872, 'zz': 0.2960910723975369}, weight warnings=0; dynamical_correlator(SECTOR) weight warnings=1
+VERDICT v=3: CONFIRMED, silent truncation
+python spectral_function captured particle=0.463 hole=0.456, weight warnings=0; integral of A = 0.458 (sum rule 1)
+VERDICT spectral_function: CONFIRMED, silent truncation
+exit 0
+```
+
+```
+v=python delta=0.1 peak 1.0429 | delta=0 -> max|S|=0 | delta=-0.1 -> max|S+S(0.1)|=0, min S=-1.0429 | dispatcher delta=0 -> ValueError: delta must be positive, got 0.0
+VERDICT v=python: CONFIRMED, delta<=0 accepted silently
+v=3      delta=0.1 peak 1.0429 | delta=0 -> max|S|=0 | delta=-0.1 -> max|S+S(0.1)|=0, min S=-1.0429 | dispatcher delta=0 -> ValueError: delta must be positive, got 0.0
+VERDICT v=3: CONFIRMED, delta<=0 accepted silently
+exit 0
+```
+
+### H4. ED get_distribution(wf=) read a state of another sector in the wrong basis (-0.046 for 0.356), DMRG swallowed wf0= and typos, maxent ignored delta, n and kernel, and non-Hermitian maxent ran with wrong moments
+
+`bug` &middot; severity **MEDIUM** &middot; CONFIRMED &middot; lens `small`
+
+**Status**: FIXED: the ED route goes through `state_vector`, unknown
+keywords raise on both routes (wf0= with one message), maxent reads n=
+and refuses delta and kernel, and maxent is refused for a non-Hermitian
+H as the guide says. Pinned by
+`tests/test_audit_2026_12_13_distribution.py`.
+
+```
+own sector Sz=+2: <Sz0> = 0.355710   distribution weight 1.000000 first moment 0.355700
+vev(wf=) refuses: vev: the state was computed in the conserved sector {'Sz': 2} and this chain is in {'Sz': 
+chain moved to Sz=-2: distribution weight 1.000000 first moment -0.046194 (true 0.355710)
+VERDICT: HOLE: other-sector state read silently in the wrong basis (first moment -0.0462 vs 0.3557)
+note: own sector, wf=wf*2: weight 4.000000 first moment 1.422798
+exit 0
+```
+
+```
+E0 -2.493577  E1 -2.001995
+<Sz0 Sz1>: ground -0.22249   first excited -0.10221
+DMRG mean of X: no state -0.22221   wf=other -0.10208   wf0=other -0.22221
+DMRG wf0=other equals the ground-state curve: True
+DMRG accepts typo_keyword=3: True
+ED with wf0=: TypeError: distribution_kpm() got multiple values for argument 'wf0'
+VERDICT (get_distribution): HOLE: DMRG swallows wf0= and typos (ED raises: TypeError: distribution_kpm() got multiple values for argument 'wf0')
+maxent: max|y(delta=0.05) - y(delta=0.5,n=20,kernel=lorentz)| = 0.000e+00
+VERDICT (maxent): HOLE: delta/n/kernel accepted and unused
+exit 0
+```
+
+```
+E0 = (-1.7469796037174767-3.732135709554682e-18j)
+house moments  w 0.796877  m1 0.298747  m2 0.136807
+power_vev form w 0.796877  m1 0.298747  m2 0.328634
+DMRG e0 (-1.7469796037174685+1.3141981998719248e-16j); power_vev mu0 0.796877 m1 0.298747 m2 0.328634
+VERDICT: HOLE: the moments of non-Hermitian maxent leave the house convention at k=2 (0.3286 vs 0.1368)
+maxent returned a curve: weight 121435093842826379993372782264310548088905376537836195506119149579971435617083944602759237052581980222472056779493696544615897830768863667666883157691105994911771905657868751139488581629057049065977926694909927419226864618609887529643475883603065689650418124133376034348200803650196927525809369361940480.00000 m1 2.39750 m2 8.91548 (house m2 0.13681)
+exit 0
+```
+
+### H5. The label "S=3" (site code 7) aborted the process on v3, also for a chain meant for ED
+
+`bug` &middot; severity **LOW** &middot; CONFIRMED &middot; lens `mixed`
+
+**Status**: FIXED (`c2b597eb`): the code is checked before the session is
+built. Pinned by `tests/test_audit_2026_12_13_entangle.py`.
+
+```
+RESULT ED no output returncode -6 SpinX cannot read index of size
+RESULT 3 no output returncode -6 SpinX cannot read index of size
+VERDICT: HOLE (v3 aborts the process on a label label2site accepts)
+```
+
+### H6. The "python" MPO builder resolved every term on every site: 14.4 s of a 22.4 s build at L = 100
+
+`cost` &middot; CONFIRMED &middot; lens `moperf`
+
+**Status**: FIXED: a cache of resolved site matrices and the support of
+each term only (x13.8 on that part, the same MPO to the bit), and the
+spinful Jordan-Wigner string and the HTerm build written in one step.
+Pinned by `tests/test_audit_2026_12_13_moperf.py`.
+
+```
+L=25 T=900 machine old 0.205s new 0.022s x9.3 identical=True
+   to_mpo total 0.429s, sweeps share 52%; machine bond 74, final bond 20
+L=50 T=3675 machine old 1.901s new 0.144s x13.2 identical=True
+   to_mpo total 2.438s, sweeps share 22%; machine bond 149, final bond 23
+L=100 T=14850 machine old 14.436s new 1.047s x13.8 identical=True
+   to_mpo total 22.385s, sweeps share 36%; machine bond 299, final bond 26
+exponent in L: old 3.07 new 2.79
+spinless L=40 T=1560 machine old 0.499s new 0.051s x9.8 identical=True
+cluster no=20 L=34 T=2432: to_terms 0.166s from_terms 0.064s machine old 0.918s new 0.092s x10.0 identical=True
+   to_mpo 2.825s (sweeps about 1.907s), machine bond 192, final bond 92
+VERDICT cand1: machine speedup x13.8 at L=100 (identical MPO: see above)
+```
+
+```
+no=10 L=17 terms=564 product2jw old 0.042s new 0.009s x4.7 identical=True
+   HTerm build old 0.018s new 0.009s x2.1 identical=True
+no=20 L=34 terms=3132 product2jw old 0.377s new 0.066s x5.7 identical=True
+   HTerm build old 0.208s new 0.080s x2.6 identical=True
+no=20 L=100 terms=3396 product2jw old 0.542s new 0.201s x2.7 identical=True
+   HTerm build old 0.281s new 0.097s x2.9 identical=True
+one_fermion site 50 old 1.34e-04 s new 7.11e-06 s identical=True
+one_fermion site 100 old 2.37e-04 s new 1.05e-05 s identical=True
+one_fermion site 200 old 5.48e-04 s new 1.80e-05 s identical=True
+one_fermion site 400 old 1.31e-03 s new 3.71e-05 s identical=True
+exponent in the site: old 1.11 new 0.79
+VERDICT cand3: product2jw speedup x5.7 at the 20-orbital cluster on 34 sites
+```
+
+### H7. The native spinful density profiles took one vev per site (31x at L = 100), and the entropy at every bond paid a full contraction per bond on "python" (15x)
+
+`cost` &middot; CONFIRMED &middot; lens `readers`
+
+**Status**: FIXED: the profiles go through one sweep, and the entropies
+of every bond come from one sweep on "python", the same numbers to
+1e-12. Pinned by `tests/test_audit_2026_12_13_readers.py`.
+
+```
+L= 20  per-term vev 3.23 s  one sweep 0.371 s  speedup 8.7x  max|diff| 7.33e-15
+L= 40  per-term vev 16.35 s  one sweep 0.873 s  speedup 18.7x  max|diff| 1.44e-14
+L= 60  per-term vev 30.79 s  one sweep 1.389 s  speedup 22.2x  max|diff| 2.13e-14
+L=100  per-term vev 81.93 s  one sweep 2.651 s  speedup 30.9x  max|diff| 3.31e-14
+exponent in L: per-term 1.99, one sweep 1.22
+peak RSS 0.16 GB
+VERDICT cand4 native spinful density profiles: speedup 30.9x at L=100 (measured), 30.9x at L=100 (measured), agreement OK
+exit 0
+```
+
+```
+L= 20  reference 1.283 s  one sweep 0.376 s  speedup 3.4x  max|diff| 3.11e-15
+L= 40  reference 4.825 s  one sweep 0.564 s  speedup 8.6x  max|diff| 4.00e-15
+L= 60  reference 8.609 s  one sweep 1.085 s  speedup 7.9x  max|diff| 3.55e-15
+L=100  reference 24.294 s  one sweep 1.592 s  speedup 15.3x  max|diff| 4.88e-15
+exponent in L: reference 1.80, one sweep 0.94
+peak RSS 0.12 GB
+VERDICT cand2 all-bond entropy: speedup 15.3x at L=100 (measured), 15.3x at L=100 (measured), agreement OK
+exit 0
+```
+
+Left open or not confirmed: the Nambu correlation matrix by one sweep
+(the prototype did not agree); `MO2matrix` by one COO matrix (x1.5 only);
+the two-sided automaton of the MPO builder (a design question); the
+mixed Kondo chain across an S = 3/2 site agrees with a dense reference on
+every backend to 3.5e-9.
+
+## The seventh hunt, a workflow of twenty lenses
+
+At the end of the night twenty read-only Opus lenses ran as one workflow,
+one per area (DMRG, TDVP, KPM and ED cost; excited states, vev, time
+evolution, Gaussian states, the Kondo cloud, YSR and ESR spectra, the
+Ternes spectrum, infinite-chain excitations, the capability table, the
+guide's claims, flaky tests, stored results, the cluster overhead, finite
+temperature, MPS algebra). They returned 41 candidates; the lead ran the
+19 that claim a wrong number or a crash, on `c6808ec6`. 15 confirmed, 3
+not (two probes of Gaussian states, which agree with the exact states to
+2e-12, and the TEBD route of TDZ), 1 inconclusive. The cost and test
+items are in the folder of the workflow and listed under the leads.
+
+What they found and what was fixed, each with its script and output in
+the workflow's folder:
+
+- **FIXED** Two-site TDVP from a product start froze under terms that
+  skip a site: 0.40 off expm on an interleaved Hubbard chain, silently.
+  The start takes a global subspace expansion before its first two
+  steps there, as METTS does. TDVP_CBE stays frozen (open).
+  `tests/test_audit_2026_12_13_tdvpstart.py`.
+- **FIXED** The right-hand side of the CVM conjugate gradient was cut at
+  maxm, not cvm_maxm: 4.2e-2 of ||B gs||^2 lost, 3.7e-2 on the value.
+  `tests/test_audit_2026_12_13_cvmrhs.py`.
+- **FIXED** Implicit purification missed a term that skips a site (8.4e-4
+  at T = 1 on a ring), and maxent with an odd n used n - 1 moments.
+  `tests/test_audit_2026_12_13_thermal.py`.
+- **FIXED** get_excited_states(n) with n + 2 above the sector dimension
+  raised, n = 1 refused scale=, and get_kondo_screening raised in an S^z
+  sector. `tests/test_audit_2026_12_13_excited.py`.
+- **FIXED** excitation_gap() read the minimum of a 41-point grid; the
+  cat state raised RuntimeError where the table promises its refusal.
+  `tests/test_audit_2026_12_13_infgap.py`.
+- **FIXED, not committed by 09:00** (tests running): zaverage_stm_spectrum
+  ignored parity=, get_stm_spectrum on ED read a one-member level through
+  an absolute window (0.33 of the peak off its T = 0 level on the singlet
+  side), and get_esr_spectrum accepted nkry= and nstates= where it reads
+  neither. `tests/test_audit_2026_12_13_ysrstm.py`.
+- **OPEN** A v3 sum of states of other site sets aborts the process
+  (`Chain::sum_mps` has no site check; a C++ edit); the SECTOR cache key
+  leaves out excited_gram_schmidt (3e-5); the CVM readout is cut at maxm.
+
+Cost items measured or predicted, not done: the fused two-site MPO pair
+of the "python" matvec, the einsum path search of `_heff_diagonal`, the
+environments of CBE-TDVP and TDZ, the ED KPM autocorrelator, the ED vev
+through a full sparse matrix, the Kondo screening reads, the eight MPOs
+per step of `anneal`, the cluster overhead outside the sweeps. Test items:
+two bounds measured at one start (the hand-over joined-basis test and
+the triplet test), two probes of the capability table that cannot fail,
+and no TASK-against-ED test of the Ternes spectrum with a field off z.
+
 ## Refuted, or not confirmed by their own run
 
 - `scan` cand1, a recheck that leaves a third sector unchecked: the

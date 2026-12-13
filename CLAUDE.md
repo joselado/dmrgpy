@@ -302,7 +302,9 @@ from a third hunt over the NRG tail and the spin route, all fixed, two in
 part, and eight from a fourth over the sector solve, the superconducting
 substrate and the infinite chains, six fixed and two left as picks, and
 five from a fifth over the Lindblad chain, the entanglement readers and
-the boson chains, all fixed). One more record is not a hunt:
+the boson chains, all fixed, then a sixth of six lenses and a seventh,
+a workflow of twenty, whose confirmed wrong numbers are fixed but for
+three left open, and the YSR ones uncommitted at the end of the night). One more record is not a hunt:
 `docs/audit_2026_11_15_hole_hunt.md` holds four defects found by the
 2026-11-15 backend benchmark, one fixed at the size it was found at, two
 fixed on 2026-12-06 and one open (see "Left open" below). Four things to
