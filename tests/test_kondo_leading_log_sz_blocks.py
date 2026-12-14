@@ -15,6 +15,7 @@ import pytest
 from dmrgpy import spinchain
 from dmrgpy.multioperator import MO2matrix
 from dmrgpy.kondospectrumtk import edkondo, leadinglog
+from dmrgpy.edtk import eigenblocks
 
 
 def _chain(n=5, bz=0.3e-3, bx=0., spin="S=1/2"):
@@ -49,11 +50,14 @@ def test_sz_blocks_give_the_dense_flow(T, tables, monkeypatch):
 
 
 @pytest.mark.parametrize("n,T", [(5, 0.)])
-def test_b0_multiplets_run_rotated_to_sz_tot(n, T):
+def test_b0_multiplets_run_rotated_to_sz_tot(n, T, monkeypatch):
     """At B=0 every multiplet mixes S^z sectors in the eigenbasis, so the
     flow runs in the eigenbasis of S^z_tot and the tip vertex is rotated
     back: the dense flow to its rtol (measured 2.6e-12 to 4.1e-11 of the
     peak), as for any change of basis inside the degenerate levels."""
+    # the dense eigh mixes S^z sectors inside a level, which is the basis
+    # this pins; the block eigh gives pure S^z states and needs no rotation
+    monkeypatch.setattr(eigenblocks, "use_blocks", False)
     ks = edkondo.KondoSpectrum(_chain(n, bz=0.), 0, T)
     assert leadinglog._sz_labels(leadinglog._spin_ops(ks)) is None
     ref = leadinglog.leading_log_dIdV(ks, EV, -0.05, U=0.2, sz_blocks=False)
@@ -128,10 +132,13 @@ def _hubbard(cls, n, bz, nf):
 @pytest.mark.parametrize("bz,nf,native", [
     pytest.param(0., None, False, id="0.0-None-False"),
     pytest.param(0.3e-3, 3, True, id="0.0003-3-True")])
-def test_hubbard_chains_run_on_the_blocks(native, nf, bz):
+def test_hubbard_chains_run_on_the_blocks(native, nf, bz, monkeypatch):
     """Both spinful classes, with and without an Nf sector (without one the
     tip spin conserves N too, so the blocks fall in several components),
     at B=0 (rotated) and in a field along z."""
+    # the dense eigh mixes S^z sectors inside a level, which is the basis
+    # this pins; the block eigh gives pure S^z states and needs no rotation
+    monkeypatch.setattr(eigenblocks, "use_blocks", False)
     from dmrgpy import fermionchain
     cls = (fermionchain.Spinful_Fermionic_Chain_Native if native
            else fermionchain.Spinful_Fermionic_Chain)
@@ -146,9 +153,12 @@ def test_hubbard_chains_run_on_the_blocks(native, nf, bz):
     assert np.max(np.abs(got - ref)) < tol*np.max(np.abs(ref))
 
 
-def test_a_stopped_flow_at_b0_runs_rotated():
+def test_a_stopped_flow_at_b0_runs_rotated(monkeypatch):
     """Rotation, stop and rotation back: D_stop is read in the rotated basis
     (a maximum over entries) and moved by 6e-10 relative when measured."""
+    # the dense eigh mixes S^z sectors inside a level, which is the basis
+    # this pins; the block eigh gives pure S^z states and needs no rotation
+    monkeypatch.setattr(eigenblocks, "use_blocks", False)
     ks = edkondo.KondoSpectrum(_chain(bz=0.), 0, 0.)
     cols = np.nonzero(ks.p > 0)[0]
     kw = dict(pole_threshold=0.06, cols=cols)
@@ -194,10 +204,13 @@ def test_the_default_takes_the_blocks_from_32_states():
     assert np.array_equal(got, ref)
 
 
-def test_the_default_runs_dense_at_finite_temperature():
+def test_the_default_runs_dense_at_finite_temperature(monkeypatch):
     """At T>0 the blocks gain nothing (0.93 to 1.11x measured), so None
     runs the dense flow there, bit for bit; True still takes them (on
     three biases)."""
+    # the dense eigh mixes S^z sectors inside a level, which is the basis
+    # this pins; the block eigh gives pure S^z states and needs no rotation
+    monkeypatch.setattr(eigenblocks, "use_blocks", False)
     ks = edkondo.KondoSpectrum(_chain(5, bz=0.), 0, 2.0)
     eV = EV[::10]
     got, info = leadinglog.leading_log_dIdV(ks, eV, -0.05, U=0.2, return_info=True)

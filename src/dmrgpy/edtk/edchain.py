@@ -83,6 +83,12 @@ def _check_excited_keywords(name,method,solver):
 # against it.
 real_dense_eigh = True
 
+# In a conserved sector, the matrix of a MultiOperator is built on the
+# sector's basis states directly (edtk/sectorbuild.py) rather than on the
+# full Hilbert space and then sliced. A switch only so that the slicing
+# route can be measured against it.
+direct_sector_build = True
+
 
 class EDchain():
     """Generic class for an ED chain"""
@@ -122,9 +128,10 @@ class EDchain():
         expectation values, the correlators and the dynamics all run
         inside the sector and nowhere else.
 
-        Unlike the DMRG backends, the *full* Hilbert space is still built
-        on the way there (the restriction happens after assembly), so this
-        buys a smaller eigenproblem rather than a smaller construction.
+        The matrices are built on the sector's basis states directly
+        (operator_matrix, edtk/sectorbuild.py), so an operator costs the
+        size of the sector; the single-site operators and the mask are
+        still over the full basis.
         """
         # any cached matrix/spectrum was built for the previous sector
         self.EDHamiltonian = None
@@ -136,6 +143,7 @@ class EDchain():
         self.conserved_sector = None # cleared first: the charge operators
         self._sector_mask = None     # below must be assembled unrestricted
         self._sector_charge = None
+        self._sector_pos = None
         if not qns: return # sector targeting off, nothing else to do
         charges = charges or dict()
         if not charges:
@@ -149,9 +157,20 @@ class EDchain():
                 "it offers "+str(sorted(charges)))
         sel = None # boolean mask over the full basis
         cs = dict() # charge of every basis state, per quantity
+        n = self.get_identity().shape[0]
         for k in sorted(qns):
-            Q = multioperator.MO2matrix(charges[k],self) # full space
-            q = _diagonal_of(Q,k) # values on the basis states
+            q = None
+            if direct_sector_build: # from the single-site diagonals
+                from . import sectorbuild
+                q = sectorbuild.charge_diagonal(self,charges[k],n)
+                if q is not None:
+                    if np.max(np.abs(q.imag),initial=0.)>1e-8:
+                        raise ValueError("the conserved quantity "+str(k)
+                                +" is not real")
+                    q = q.real
+            if q is None: # a factor that is not diagonal, or not sparse
+                Q = multioperator.MO2matrix(charges[k],self) # full space
+                q = _diagonal_of(Q,k) # values on the basis states
             cs[k] = q
             si = np.abs(q-float(qns[k]))<1e-6
             sel = si if sel is None else (sel & si)
@@ -198,15 +217,35 @@ class EDchain():
         correlator of C/S+ inside a fixed-charge sector would come back as
         a clean, wrong zero instead of an error."""
         if self._sector_mask is None: return A # no sector, nothing to do
-        bad = self.sector_nonconserving(A)
+        self._refuse_nonconserving(self.sector_nonconserving(A),name)
+        sel = np.where(self._sector_mask)[0]
+        return A[sel,:][:,sel] # the sector's submatrix
+    def _refuse_nonconserving(self,bad,name):
         if len(bad)>0:
             raise ValueError(
                 "this operator ("+_operator_label(name)+") does not conserve "
                 +str(bad)+", which the conserved sector "
                 +str(self.conserved_sector)+" fixes. Measure it after "
                 "clearing the sector with set_conserved_sector().")
-        sel = np.where(self._sector_mask)[0]
-        return A[sel,:][:,sel] # the sector's submatrix
+    def operator_matrix(self,MO,name=None):
+        """The matrix of the MultiOperator MO in this chain's basis: the
+        full space, or the conserved sector when one is set, where an
+        operator that changes a fixed charge is refused (sector_restrict).
+
+        In a sector the matrix is built on the sector's basis states
+        directly (edtk/sectorbuild.py). The refusal is decided on the
+        entries that connect the sector to the rest, summed over all terms,
+        in both directions; an operator that changes a charge only between
+        states outside the sector is zero in it, and is not refused."""
+        if name is None: name = MO
+        if self._sector_mask is not None and direct_sector_build:
+            from . import sectorbuild
+            got = sectorbuild.sector_matrix(self,MO)
+            if got is not None:
+                A,bad = got
+                self._refuse_nonconserving(bad,name)
+                return A
+        return self.sector_restrict(multioperator.MO2matrix(MO,self),name)
     def sector_embed(self,v):
         """Scatter a vector living in the conserved sector back into the
         full Hilbert space, padding with the zeros the sector forbids"""
@@ -217,7 +256,7 @@ class EDchain():
     def get_operator(self,name,i=0):
         """Return an operator"""
         if type(name)==multioperator.MultiOperator: # input is a MO
-            return self.sector_restrict(multioperator.MO2matrix(name,self),name)
+            return self.operator_matrix(name)
         elif type(name)==str: # string
             return self.operators[(name,i)] # return the operator
         elif type(name)==EDOperator:
@@ -243,6 +282,13 @@ class EDchain():
         (the Lehmann sums of edtk/dynamics.py at T=0 and T>0) sums over
         whole levels, so it does not depend on it."""
         if self.Diagonalized_Hamiltonian is None:
+            from . import eigenblocks
+            h = self.get_hamiltonian()
+            if h.shape[0]<=algebra.maxsize: # the cap of the dense view
+                be = eigenblocks.of_ed(self) # None when H is one block
+                if be is not None:
+                    self.Diagonalized_Hamiltonian = (be.e,be.dense())
+                    return self.Diagonalized_Hamiltonian
             h = self.get_hamiltonian() # get the Hamiltonian
             hr = algebra._real_matrix(h) if real_dense_eigh else None
             if hr is not None: # real symmetric: real eigenvectors
@@ -453,7 +499,7 @@ class EDchain():
     def get_ED_obj(self): return self
     def MO2matrix(self,m): 
         if type(m)==EDOperator: return m.SO # static operator
-        else: return self.sector_restrict(multioperator.MO2matrix(m,self),m)
+        else: return self.operator_matrix(m)
     def overlap(self,wf1,wf2):
         # State() rather than a bare wf1.dot(wf2): an mps.MPS reaching
         # here (a caller that resolved the backend from self.mode rather

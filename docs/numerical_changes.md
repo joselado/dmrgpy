@@ -4157,3 +4157,64 @@ refuses a T other than that of its results, a repeated z and results of
 another model (to 1e-12 relative), and warns on a comb that is not
 complete. The scale of the field check leaves out the constant of H, so a
 constant no longer lets a field through.
+
+## The 2026-12-14 full diagonalization by symmetry blocks
+
+The ED routes that need every eigenstate diagonalize $H$ block by block
+when it splits into connected components in the product basis, which a
+conserved $S_z$, electron number or parity gives (`edtk/eigenblocks.py`).
+The T>0 dynamical correlator with `submode="ED"`, `get_diagonalized_hamiltonian`,
+and the ED Kondo spectrum of orders 2 and 3 agree with the dense route
+to roundoff: below 1e-10 of the peak on the test models, 5.2e-14 on a
+10-spin Kondo chain. Inside a level degenerate across two blocks the
+eigenvectors are now pure block states; every one of these routes sums
+over whole levels. The leading-log flow (`order="LL"`) is not a sum over
+levels, and at B=0 it moves at its rtol, 3.3e-11 of the peak on 5 spins
+and 1.4e-11 on a Hubbard trimer.
+
+What raised and runs now: the T>0 correlator and the ED Kondo spectrum
+above 2000 states, when the largest block holds at most 2000. A 12-spin
+chain in a field along z takes about 4 s for the correlator and 530 s for
+the Kondo spectrum. `get_diagonalized_hamiltonian` keeps its limit of 2000
+on the whole space.
+
+`ysrtk.bcsperturbative.substrate_relaxation_rates` is zero inside a
+degenerate level (levels closer than 1e-9 of the spectral width), where it
+used to zero only the diagonal. A transition inside a level changes no
+energy and depended on the basis eigh chose there: on 5 spins at B=0 a
+rate summed over a pair of levels moved by 5.3e-3 of the largest one
+between two eigensolvers. The rates between different levels are
+unchanged. The author's pick of 2026-12-14.
+
+
+## The 2026-12-14 direct build of ED operators in a conserved sector
+
+With a conserved sector, the ED backend builds the matrix of a
+MultiOperator on the sector's basis states directly
+(`edtk/sectorbuild.py`), instead of building it on the full Hilbert space
+and slicing it. The entries are the same numbers summed in another order,
+so matrices agree to rounding: exactly on the fermion, boson and mixed
+chains of `tests/test_ed_sector_direct_build.py`, and to 3e-16 of the
+largest entry on the spin chains. The sector basis and its order are unchanged. The ED
+Hamiltonian in a sector comes out as csr on every class; on the fermion
+chains it was csc. `MBFermion` keeps `Cdag` and `N` as csc, where they
+were csr, and its identity is csc, so a full-space H on the fermion
+chains comes out csc and moves by rounding only.
+
+At the largest sizes the ED caps allow, on one core: a 10-site Hubbard
+chain at Nf = 10, Sz = 0 (dimension 63504 of 2^20) builds H in 0.31 s
+in place of 4.6 s, with a peak memory of 1.58 GB in place of 2.29 GB; an
+18-site Heisenberg chain at Sz = 0 builds H in 0.54 s in place of 1.28 s.
+
+What raises changed in one case. The refusal of an operator that changes
+a fixed charge now reads only the entries that connect the sector to the
+rest, in both directions, summed over all terms. An operator that changes
+a charge only between two states outside the sector is zero in it, and is
+no longer refused. Everything that leaves the sector or enters it is
+refused as before, `C` in Nf = 0 and S+ in the fully polarized sector
+included. The threshold of that refusal, 1e-10, is relative to the
+largest entry of a single term before the sum over terms, the size the
+rounding of a cancellation is relative to, with no floor: an operator
+with coefficients of 1e8 that is zero in the polarized sector is no longer
+refused for its dust, and a charge-changing operator of size 1e-11 is
+refused, where both routes accepted it before.

@@ -481,8 +481,10 @@ no Nf sector holds both kinds of S, and that sector dropped every
 half-integer multiplet, 0.338 of the peak off ED on a 3-site Hubbard
 chain (2026-11-13 re-read, `tests/test_audit_2026_11_13_reread.py`). mode="ED" accepts no other submode (it stays an unknown
 keyword, TypeError), and order="LL" with it raises. Full ED refuses
-above 2000 states (`algebra.maxsize`), so above 10 spins 1/2 this is the
-only ED route. README: `docs/new_methods/kondo_krylov_thermal/`.
+a block above 2000 states (`algebra.maxsize`, on the largest block of
+`edtk/eigenblocks.py` since 2026-12-14), so above 12 spins 1/2 with Sz
+conserved and above 10 without, this is the only ED route. README:
+`docs/new_methods/kondo_krylov_thermal/`.
 
 **The 2026-11-14 work on the Krylov route** (`docs/kondo_speedup_plan.md`
 items 11 and 12 and the `su2` choice; `tests/test_kondo_speedups_krylov.py`
@@ -1420,6 +1422,22 @@ at 20 spins with `maxm=32`, where sigma needs 141 000 overlaps at bond
 160, and G2 from two MPO layers was measured not to help (1.2 times
 slower per pair, sigma 3 to 12 times less accurate).
 `tests/test_esr_stm.py`.
+
+**The ED route on symmetry blocks (2026-12-14).** `KondoSpectrum` takes
+its levels from `eigenblocks.of_ed` when H splits into connected
+components (Sz, Nf, a parity), forms Sx, Sy, Sz block pair by block pair,
+and keeps `level_block`; `conductance._has_blocks` gates the restricted
+sums (`_kondo_level_blocks`, `_hub_terms`: per group of hubs only the
+levels the spin operators reach, read off their exact zeros), and every
+other spectrum (TASK, Krylov, `_CutSpectrum`) keeps the old path bit for
+bit. Orders 2 and 3 agree with the dense route to 1e-15 on the test
+models and 5.2e-14 on 10 spins, 47.5 s to 16.7 s there, and 12 spins run
+(530 s, 2.1 GB). The leading-log flow is not a sum over levels: at B=0
+the block eigenvectors are pure Sz states, so it moves at its rtol (3.3e-11
+of the peak on 5 spins) and finds its Sz blocks without `_sz_rotation`.
+The tests that pin the rotation set `eigenblocks.use_blocks=False`, since
+the mixed basis they need comes only from the dense eigh
+(`tests/test_kondo_ed_blocks.py`).
 
 ## The durable rules of the 2026-11-21 hunt, as CLAUDE.md stated them
 

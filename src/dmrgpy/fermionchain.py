@@ -143,8 +143,8 @@ class Fermionic_Chain(Many_Body_Chain):
             # (groundstate.ed_ground_state); this branch used to drop them,
             # the third entry point of 2026-09-25b hole hunt finding 2. Its
             # energy is the same number: MBFermion.gs_energy() is the lowest
-            # eigenvalue of MBF.get_hamiltonian(), the conserved sector's
-            # restriction of the full-space accumulator MBF.h
+            # eigenvalue of MBF.get_hamiltonian(), H in the conserved
+            # sector when one is set
             return Many_Body_Chain.gs_energy(self,mode="ED",**kwargs)
         else: raise ValueError("Unknown mode %s" % (mode,)) # unrecognised
     def get_sector_charge_operators(self):

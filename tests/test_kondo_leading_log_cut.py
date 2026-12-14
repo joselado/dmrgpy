@@ -16,6 +16,7 @@ import numpy as np
 import pytest
 
 from dmrgpy.kondospectrumtk import leadinglog
+from dmrgpy.edtk import eigenblocks
 from test_kondo_spectrum_tmatrix import _spin
 
 KB = 8.617333262e-5
@@ -161,11 +162,14 @@ def test_get_kondo_spectrum_passes_e_cut():
         sc.get_kondo_spectrum(EVS, site=0, order=3, e_cut=1.5e-3, **kw)
 
 
-def test_the_sz_blocks_run_on_the_cut_spectrum():
+def test_the_sz_blocks_run_on_the_cut_spectrum(monkeypatch):
     """Six spins 1/2 at zero field: every multiplet mixes S^z sectors, so
     the blocks need the eigenbasis of S^z_tot, read through the restricted
     eigenbasis_operator. On a cut that keeps whole levels they run rotated,
     without a fallback warning, and give the dense flow on the same cut."""
+    # the dense eigh mixes S^z sectors inside a level, which is the basis
+    # this pins; the block eigh gives pure S^z states and needs no rotation
+    monkeypatch.setattr(eigenblocks, "use_blocks", False)
     from dmrgpy import spinchain
     from dmrgpy.kondospectrumtk.edkondo import KondoSpectrum
     sc = spinchain.Spin_Chain(["1/2"]*6)

@@ -32,7 +32,7 @@ class MBFermion(edchain.EDchain):
         self._basis = None
         self._basis_dict = None
         self.nMB = 1<<self.n # dimension of many body hamiltonian
-        self.h =csc_matrix(([],([],[])),shape=(self.nMB,self.nMB)) # Hamil
+        self._h_reset() # the Hamiltonian, zero
         self.C = [self.get_c(i) for i in range(n)]
         self.N = [self.get_density(i) for i in range(n)]
         Id = self.get_identity() # identity
@@ -71,11 +71,32 @@ class MBFermion(edchain.EDchain):
     @basis_dict.setter
     def basis_dict(self,d):
         self._basis_dict = d
+    def _h_reset(self):
+        self._h_full = None # full-space accumulator, None for zero
+        self._h_pending = [] # MultiOperators not yet added to it
+        self._h_mos = [] # every MultiOperator added
+        self._h_other = False # whether a term came from something else
+    @property
+    def h(self):
+        """The Hamiltonian on the full Hilbert space. The terms of
+        add_multioperator are added to it only when it is read, since in a
+        conserved sector get_hamiltonian builds H from the MultiOperators
+        directly and never needs it."""
+        if self._h_full is None: self._h_full = self.get_zero()
+        for m in self._h_pending:
+            self._h_full = self._h_full + multioperator.MO2matrix(m,self)
+        self._h_pending = []
+        return self._h_full
+    @h.setter
+    def h(self,m):
+        self._h_full = m
+        self._h_pending = []
+        self._h_other = True # no longer a sum of MultiOperators only
     def clean(self):
         """
         Initialize the Hamiltonian
         """
-        self.h = self.get_zero()
+        self._h_reset()
     def get_zero(self):
         """
         Return the zero matrix
@@ -85,7 +106,7 @@ class MBFermion(edchain.EDchain):
         """
         Return the identity
         """
-        return identity(self.h.shape[0],dtype=np.complex128)
+        return identity(self.nMB,dtype=np.complex128,format="csc")
     def add_hopping(self,m):
         """
         Add a single particle term to the Hamiltonian
@@ -95,10 +116,12 @@ class MBFermion(edchain.EDchain):
         """
         Add a multioperator Hamiltonian
         """
-        # assembled on the full Hilbert space on purpose: self.h is the
-        # raw accumulator every other term is added to, and the conserved
-        # sector's restriction is applied once, in get_hamiltonian()
-        self.h = self.h + multioperator.MO2matrix(m,self) # add the operator
+        # kept as a MultiOperator: get_hamiltonian() builds it in the
+        # conserved sector directly, and self.h adds it on the full space
+        # only when read
+        m.op # not a MultiOperator (no Hamiltonian set) fails here, not later
+        self._h_pending.append(m)
+        self._h_mos.append(m)
         self.hamiltonian = m
     def get_hopping(self,m):
         """
@@ -116,12 +139,18 @@ class MBFermion(edchain.EDchain):
         self.h = self.h + self.hubbard(hubbard) # add Hubbard term
     def get_hamiltonian(self):
         """Return the Hamiltonian, restricted to the conserved sector if
-        one is set. self.h is accumulated on the full Hilbert space (see
-        add_multioperator/add_hopping/add_pairing, which is why it cannot
-        simply be rebuilt from self.hamiltonian), so this is the single
-        point where the restriction is applied."""
+        one is set. When every term came from add_multioperator, H is built
+        in the sector directly from those MultiOperators; a term of
+        add_hopping/add_pairing/add_hubbard exists only on the full space,
+        and then the full-space self.h is restricted."""
         if self.EDHamiltonian is None:
-            self.EDHamiltonian = self.sector_restrict(self.h,"the Hamiltonian")
+            if self._sector_mask is not None and edchain.direct_sector_build \
+                    and not self._h_other and self._h_mos:
+                m = self._h_mos[0]
+                for mi in self._h_mos[1:]: m = m + mi
+                H = self.operator_matrix(m,"the Hamiltonian")
+            else: H = self.sector_restrict(self.h,"the Hamiltonian")
+            self.EDHamiltonian = H
         return self.EDHamiltonian
     def get_cd(self,i):
         """
@@ -130,14 +159,16 @@ class MBFermion(edchain.EDchain):
         # kept per site like get_c: every term of a MultiOperator asks for
         # it again, and it used to be formed again each time
         d = self.__dict__.setdefault("_cd_dict",dict())
-        if i not in d: d[i] = np.conjugate(self.get_c(i)).T # the dagger
+        # stored by columns like C: the sector build reads the columns of
+        # every factor, and a csr transpose would be copied for it
+        if i not in d: d[i] = np.conjugate(self.get_c(i)).T.tocsc()
         return d[i]
     def get_density(self,i):
         """
         Return the density operator
         """
         d = self.__dict__.setdefault("_n_dict",dict()) # kept, as get_cd
-        if i not in d: d[i] = self.get_cd(i)@self.get_c(i)
+        if i not in d: d[i] = (self.get_cd(i)@self.get_c(i)).tocsc()
         return d[i]
     def one2many(self,m0):
         """
@@ -207,9 +238,8 @@ class MBFermion(edchain.EDchain):
         if name is None: return self.get_zero() # return zero operator
         from .. import multioperator
         if type(name)==multioperator.MultiOperator:
-            # restricted to the conserved sector when one is set (a no-op
-            # otherwise), see EDchain.sector_restrict
-            return self.sector_restrict(multioperator.MO2matrix(name,self),name)
+            # in the conserved sector when one is set, see EDchain.operator_matrix
+            return self.operator_matrix(name)
         elif type(name)==edchain.EDOperator:
             # an already-built ED operator (toMPO(mode="ED")) -- see the
             # same branch in the base class and in pychain/build.py

@@ -245,7 +245,12 @@ def second_order_dIdV(ks, eVs, T0=1.0, U=0.0, p_cut=P_CUT):
     M2 = _spin_matrix_elements_squared(ks, fin, occ) # [f,i], f over fin, i over occ
     eps = ks.e[fin][:, None] - ks.e[occ][None, :] # eps[f,i] = e_f - e_i
     weight = ks.p[occ][None, :]*M2 # weight[f,i] = p_i*|M_if|^2
-    chunk = max(1, int(CHUNK_ENTRIES)//weight.size)
+    if _has_blocks(ks):
+        # only the pairs the spin operators connect: every other weight is an
+        # exact zero, and its Theta is the costly part of the sum
+        nz = np.nonzero(weight)
+        weight, eps = weight[nz][None, :], eps[nz][None, :]
+    chunk = max(1, int(CHUNK_ENTRIES)//max(1, weight.size))
     spin_term = np.empty(len(eVs))
     for s0 in range(0, len(eVs), chunk):
         v = eVs[s0:s0+chunk]
@@ -449,7 +454,12 @@ def third_order_kondo_dIdV(ks, eVs, Jrho_s, T0=1.0, omega0=20e-3, Gamma0=5e-6,
     (krylovkondo.krylov_kondo_dIdV) sets it, while on the full ED route,
     after the cut of _final_states, n_f is far below dim and it gave 0 to 4%.
     At T=0 the arguments are exact negatives and F0 is exactly even, so
-    nothing moves; at T>0 the table moves by the odd part of the FBuilder."""
+    nothing moves; at T>0 the table moves by the odd part of the FBuilder.
+
+    A spectrum whose levels carry the block of H they belong to
+    (edkondo.KondoSpectrum on a Hamiltonian with Sz, Nf or parity blocks)
+    takes _kondo_level_blocks, the same terms restricted to the states the
+    spin operators connect; transpose_exchange does not apply there."""
     _require_full_matrices(ks, "third_order_kondo_dIdV")
     eVs = np.asarray(eVs, dtype=float)
     occ = _occupied_states(ks, p_cut) # initial states i that carry weight
@@ -462,6 +472,10 @@ def third_order_kondo_dIdV(ks, eVs, Jrho_s, T0=1.0, omega0=20e-3, Gamma0=5e-6,
     e_fm = ks.e[fin, None] - ks.e[None, :]
     Fcall = _get_F(ks, omega0, Gamma0, Fb)
     S, real = _spin_triplet(ks) # real arithmetic for a real H
+    if _has_blocks(ks):
+        out = _kondo_level_blocks(ks, eVs, occ, fin, S, real, Fcall,
+                                  _F_is_even(ks, Fcall))
+        return 4*np.pi*T0**2*Jrho_s*out
     dim, nocc, nf = ks.dim, len(occ), len(fin)
     chunk = max(1, int(CHUNK_ENTRIES)//(nf*dim)) # biases per Fx array
     out = np.zeros(len(eVs))
@@ -557,15 +571,28 @@ def _kondo_hub_blocks(ks, eVs, occ, fin, S, real, Fcall, even):
     2 (n_occ + n_f) dim. The exchange Theta of an occupied hub is 1 minus the
     direct Theta of the other direction, Theta(x) + Theta(-x) = 1: exact at
     T=0 (Theta0) and to roundoff at T>0."""
-    e, p, dim = ks.e, ks.p, ks.dim
     nocc, nf = len(occ), len(fin)
     fo = np.concatenate([occ, np.setdiff1d(fin, occ)]) # final states, occupied first
     # one kind of build for every block, by the whole size (NUMBA_ENTRIES)
-    numba = (nocc*nf + (nf - nocc)*nocc)*dim >= NUMBA_ENTRIES
-    nb = int(max(1, COEFF_BYTES//(16*nf*dim)))
-    blocks = [(occ[b:b+nb], True) for b in range(0, nocc, nb)]
-    nb = int(max(1, COEFF_BYTES//(16*nocc*dim)))
-    blocks += [(fo[b:b+nb], False) for b in range(nocc, nf, nb)]
+    numba = (nocc*nf + (nf - nocc)*nocc)*ks.dim >= NUMBA_ENTRIES
+    return _hub_terms(ks, ks.e, ks.p, eVs, occ, fo, occ, fo[nocc:], S, real,
+                      Fcall, even, numba)
+
+
+def _hub_terms(ks, e, p, eVs, occ, fo, hub_occ, hub_fin, S, real, Fcall, even,
+               numba):
+    """The body of _kondo_hub_blocks on the states of e (the index space of
+    S, e and p, the whole spectrum or a part of it): occ the occupied
+    partners, fo the final partners with the occupied ones first, hub_occ
+    the occupied hubs (both diagrams) and hub_fin the final hubs that are
+    not occupied (the exchange diagram). The hubs are cut into blocks of at
+    most COEFF_BYTES of coefficients. ks gives T and kB only."""
+    dim = len(e)
+    nocc, nf = len(occ), len(fo)
+    nb = int(max(1, COEFF_BYTES//(16*max(nf, 1)*dim)))
+    blocks = [(hub_occ[b:b+nb], True) for b in range(0, len(hub_occ), nb)]
+    nb = int(max(1, COEFF_BYTES//(16*max(nocc, 1)*dim)))
+    blocks += [(hub_fin[b:b+nb], False) for b in range(0, len(hub_fin), nb)]
     out = np.zeros(len(eVs))
     for H, occupied in blocks:
         R = _levi_civita(S, real, H, fo if occupied else occ, numba=numba)
@@ -601,6 +628,69 @@ def _kondo_hub_blocks(ks, eVs, occ, fin, S, real, Fcall, even):
                     Fd = Fcall((s*vc[:, None, None] - e_mh[None, :, :]).ravel()
                                ).reshape(nv, len(H), dim)
                 out[s0:s0+nv] += _hub_sum(R, Thd[s]*p[H][None, :, None], Fd)
+    return out
+
+
+def _has_blocks(ks):
+    """Whether ks carries the block of every level (edkondo.KondoSpectrum
+    on a Hamiltonian that splits into blocks); every other spectrum keeps
+    the dense sums"""
+    lb = getattr(ks, "level_block", None)
+    return lb is not None and len(lb) == len(ks.e)
+
+
+def _reach(S, hubs):
+    """The states that some spin matrix connects to one of the hubs, by the
+    exact zeros of their rows and columns"""
+    r = np.zeros(S[0].shape[0], dtype=bool)
+    for s in S:
+        r |= np.any(s[hubs] != 0, axis=0)
+        r |= np.any(s[:, hubs] != 0, axis=1)
+    return r
+
+
+def _kondo_level_blocks(ks, eVs, occ, fin, S, real, Fcall, even):
+    """The third-order Kondo sum of _kondo_hub_blocks on a spectrum whose
+    levels carry the block of H they belong to (ks.level_block).
+
+    R[h,f,m] holds S_hf and S_mh, so it is nonzero only for f and m both in
+    the reach of h, the states a spin matrix connects to h. The hubs (every
+    final state) are grouped by their block, and each group runs the hub
+    sums on its reach only: the coefficients, the F and Theta tables and
+    the matrix products are over the reach and not over the whole spectrum,
+    and the rest is exact zeros. The reach is read off the zeros of the
+    spin matrices themselves, so the labels only choose the groups: any
+    grouping gives the same terms. Each (i,f,m) is still counted once, at
+    its occupied i for the direct diagram and at its final f for the
+    exchange one, as in _kondo_hub_blocks; nothing depends on the basis
+    inside a level."""
+    label = np.asarray(ks.level_block)
+    isocc = np.zeros(ks.dim, dtype=bool)
+    isocc[occ] = True
+    isfin = np.zeros(ks.dim, dtype=bool)
+    isfin[fin] = True
+    out = np.zeros(len(eVs))
+    for b in np.unique(label[fin]):
+        hubs = np.nonzero(isfin & (label == b))[0]
+        reach = _reach(S, hubs)
+        # every term holds one occupied state, a hub (direct diagram) or a
+        # partner (exchange diagram); without either the group adds nothing
+        if not np.any(reach) or not (np.any(isocc[hubs]) or np.any(reach & isocc)):
+            continue
+        keep = reach.copy()
+        keep[hubs] = True # the hubs index the rows of the local matrices
+        L = np.nonzero(keep)[0]
+        pos = np.full(ks.dim, -1, dtype=np.int64)
+        pos[L] = np.arange(len(L))
+        o = pos[np.nonzero(reach & isocc)[0]] # occupied partners
+        fo = np.concatenate([o, pos[np.nonzero(reach & isfin & ~isocc)[0]]])
+        hub_occ = pos[hubs[isocc[hubs]]]
+        hub_fin = pos[hubs[~isocc[hubs]]]
+        SL = [np.ascontiguousarray(s[np.ix_(L, L)]) for s in S]
+        numba = ((len(hub_occ)*len(fo) + len(hub_fin)*len(o))*len(L)
+                 >= NUMBA_ENTRIES)
+        out += _hub_terms(ks, ks.e[L], ks.p[L], eVs, o, fo, hub_occ, hub_fin,
+                          SL, real, Fcall, even, numba)
     return out
 
 
@@ -665,14 +755,29 @@ def third_order_potential_dIdV(ks, eVs, Jrho_s, U, T0=1.0, omega0=20e-3,
     eVs = np.asarray(eVs, dtype=float)
     occ = _occupied_states(ks, p_cut) # initial states i that carry weight
     p = ks.p[occ]
-    Xi = np.stack([ks.Sx, ks.Sy, ks.Sz], axis=-1) # Xi[a,b,alpha]=<a|S_alpha|b>
     # loop[i,m] = sum_k |<i|Sk|m>|^2, first axis over occ
-    loop = np.real(np.einsum('imk,mik->im', Xi[occ, :, :], Xi[:, occ, :]))
+    if _has_blocks(ks):
+        # the same sum one component at a time: the stacked (dim, dim, 3)
+        # complex copies cost 2.4 GB at 4096 states, which only the block
+        # route reaches
+        loop = sum(np.real(np.asarray(s)[occ, :]*np.asarray(s)[:, occ].T)
+                   for s in (ks.Sx, ks.Sy, ks.Sz))
+    else:
+        Xi = np.stack([ks.Sx, ks.Sy, ks.Sz], axis=-1) # Xi[a,b,alpha]=<a|S_alpha|b>
+        loop = np.real(np.einsum('imk,mik->im', Xi[occ, :, :], Xi[:, occ, :]))
     eps_im = ks.e[None, :] - ks.e[occ, None] # eps_im[i,m] = e_m - e_i
     Fcall = _get_F(ks, omega0, Gamma0, Fb)
     even = _F_is_even(ks, Fcall) # see EVEN_TOL
     dim, nocc = ks.dim, len(occ)
-    chunk = max(1, int(CHUNK_ENTRIES)//(2*nocc*dim)) # biases per pair of F arrays
+    if _has_blocks(ks):
+        # only the pairs (i,m) the spin operators connect, as one row: every
+        # other loop is an exact zero, and its two F values the costly part
+        nz = np.nonzero(loop)
+        loop, eps_im = loop[nz][None, :], eps_im[nz][None, :]
+        p, nocc, dim = np.ones(1), 1, len(nz[0])
+        p_pairs = ks.p[occ][nz[0]]
+        loop = loop*p_pairs[None, :]
+    chunk = max(1, int(CHUNK_ENTRIES)//max(1, 2*nocc*dim)) # biases per pair of F arrays
 
     def weighted(v):
         Fim = Fcall((v[:, None, None] - eps_im[None, :, :]).ravel()).reshape(len(v), nocc, dim)

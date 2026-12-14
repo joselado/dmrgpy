@@ -364,6 +364,11 @@ def get_spin_excitation_spectrum(chain, eVs, site=0, T=1.0, Delta_s=0.0,
                                       T0=T0, U=U, de=de)
 
 
+# Two levels closer than LEVEL_TOL times the spectral width are one level,
+# as degeneracy_tol of edkondo.KondoSpectrum reads them.
+LEVEL_TOL = 1e-9
+
+
 def substrate_relaxation_rates(ks, Jrho_s, Delta_s=0.0, gamma_s=0.0,
                                rho_s=None, pair_s=None, de=None):
     """Golden-rule rates R[f,i] of the transition i -> f of the spin by
@@ -392,7 +397,8 @@ def substrate_relaxation_rates(ks, Jrho_s, Delta_s=0.0, gamma_s=0.0,
     rho_s: a callable density of states (1 in the normal state) in place of
     the Dynes form; with Delta_s != 0 it needs its pair_s, the anomalous
     density of states, as well (with Delta_s = 0 there is no pairing and
-    pair_s defaults to zero)."""
+    pair_s defaults to zero). R is zero inside a degenerate level
+    (LEVEL_TOL), so it does not depend on the basis of the level."""
     from ..kondospectrumtk import conductance
     kT = ks.kB*ks.T
     if rho_s is None:
@@ -421,5 +427,9 @@ def substrate_relaxation_rates(ks, Jrho_s, Delta_s=0.0, gamma_s=0.0,
                        subtract_normal=False)
         C = C + KF.current_ts(-eps)
     rate = 2*np.pi*Jrho_s**2*0.5*M2*C
-    np.fill_diagonal(rate, 0.0)
+    # no rate inside a degenerate level: a transition there changes no
+    # energy and depends on the basis eigh chose in the level, so only the
+    # pairs of different levels are relaxation (the diagonal included)
+    width = max(float(np.max(ks.e) - np.min(ks.e)), 1e-300)
+    rate[np.abs(eps) <= LEVEL_TOL*width] = 0.0
     return rate

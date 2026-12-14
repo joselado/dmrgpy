@@ -245,6 +245,9 @@ The default `vev` on a DMRG chain raises at `T>0`, so `mode="ED"` is
 needed. The sum uses the full spectrum when the Hilbert space has at most about
 2000 states. Above that, only the `n=` lowest states are used, and an
 error is raised if the last one still has a large Boltzmann weight. The
+dynamical correlator diagonalizes $H$ block by block when it conserves
+$S_z$ or the electron number, so there the limit is 2000 states per block:
+12 spins 1/2 take a few seconds. The
 ED dynamical correlator is the exact reference for
 `metts_dynamical_correlator` (see
 `examples/finite_temperature/dynamical_metts_VS_ED`).

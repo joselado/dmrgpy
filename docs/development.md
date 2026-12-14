@@ -2871,26 +2871,47 @@ Three pieces:
   chain's own operators rather than from a per-ED-class hook is what keeps
   the two spinful chains — with quite different mode layouts — from each
   needing a special case.
-- **`EDchain.set_conserved_sector(qns, charges)`** assembles each charge
-  operator on the *full* Hilbert space (its own sector is still off at
-  that point, so no recursion), checks it is diagonal and real
-  (`_diagonal_of`), and intersects the per-quantity masks into
-  `self._sector_mask`. An empty intersection raises rather than producing
-  a chain every later call would fail in.
-- **`EDchain.sector_restrict(A)`** is applied to every *assembled*
-  many-body operator on its way out — `get_operator(MultiOperator)`,
-  `MO2matrix`, `MBFermion.get_hamiltonian` — and to nothing else. The
-  single-site matrices in `self.operators` stay full-space on purpose:
-  they are the building blocks `multioperator.MO2matrix` multiplies
-  together, and restricting a factor is not the same as restricting the
-  product.
+- **`EDchain.set_conserved_sector(qns, charges)`** reads the diagonal of
+  each charge from the diagonals of its single-site factors
+  (`sectorbuild.charge_diagonal`), without assembling it; a charge with a
+  factor that is not diagonal is assembled on the full space and refused
+  by `_diagonal_of`. The per-quantity masks are intersected into
+  `self._sector_mask`, an array of bools over the full basis. An empty
+  intersection raises rather than producing a chain every later call
+  would fail in.
+- **`EDchain.operator_matrix(MO)`** is the one route by which a
+  `MultiOperator` becomes a matrix: `get_operator(MultiOperator)`,
+  `MO2matrix`, the overrides of the spin, fermion and mixed ED classes,
+  and `MBFermion.get_hamiltonian` when every term of H came from
+  `add_multioperator`. In a sector it calls `edtk/sectorbuild.py`, which
+  applies every term to the sector's basis vectors as index arithmetic on
+  the stored single-site matrices (by columns, right to left), so a term
+  costs the sector dimension times d^k and no matrix of the full space
+  is formed. The sector basis keeps the order of `np.where(mask)`, which
+  `sector_embed`, `state_vector` and saved states rely on. The
+  single-site matrices stay full-space: they are the building blocks, and
+  restricting a factor is not the same as restricting the product.
+  `MBFermion.h`, the full-space accumulator of `add_hopping`/`add_pairing`/
+  `add_hubbard`, adds the `add_multioperator` terms only when it is read.
+  The module switch `edchain.direct_sector_build` sends everything back to
+  the old route, assembly on the full space and `sector_restrict(A)`, for
+  a test to compare.
 
-`sector_restrict` *refuses* an operator that does not commute with the
-charge (checked on the operator's own nonzero entries — the charge is
-diagonal, so this is just "does A connect two basis states of different
-charge", with a relative tolerance so that an exactly-cancelling
-$S^+S^+$/$S^-S^-$ pair reads as the cancellation it is). Refusing rather
-than projecting matters: $PAP$ is exact for a static expectation value but
+The direct build *refuses* an operator that does not commute with the
+charge. The check is not term by term: `Sx[i]*Sx[j]` alone changes Sz and
+only its sum with `Sy[i]*Sy[j]` conserves it, so the entries that leave the
+sector are summed over all terms first, and refused above the relative
+threshold of `sector_nonconserving` (an exactly cancelling $S^+S^+$/$S^-S^-$
+pair leaves rounding dust). It is checked in two directions: A on the
+sector's columns must stay in the sector, and A^dagger on them too, which
+is A not entering the sector's rows from outside; `C` in `Nf=0` and `S+`
+in the fully polarized sector are caught only by the second. The second
+pass is skipped when `MultiOperator.is_hermitian()` proves A Hermitian,
+since its leaks are then the conjugates of the first. The old
+`sector_restrict` checks the whole full space instead, so an operator that
+changes a charge only between states outside the sector is refused there
+and is zero, and accepted, in the direct build. Refusing rather than
+projecting matters: $PAP$ is exact for a static expectation value but
 identically *zero* for a charge-changing operator, so a dynamical
 correlator of `C` or `S+` inside a fixed-charge sector would come back as
 a clean, wrong zero. That also matches what the DMRG backends do with a
@@ -2918,7 +2939,9 @@ Regression coverage: `tests/test_sector_conservation_ed.py` (sector
 energies against an independent full-space-then-restrict reference, ED
 against `itensor_version=3` sector by sector, both spinful chains,
 bosons, the enforcement errors, and the DMRG refusal on an ED-only
-sector).
+sector) and `tests/test_ed_sector_direct_build.py` (the direct build against
+the sliced full-space matrices on every ED class, and the refusals in both
+directions).
 
 Above `algebra.maxsize` (2000) that diagonalization is iterative, and
 `algebra.lowest_states` does **not** hand the Hermitian case to a single
@@ -2991,6 +3014,38 @@ step) stay on the host and warn once each. Building H, imaginary time
 (`imaginarytime._ed`) and the dense paths below `algebra.maxsize` stay on
 the host. `tests/test_ed_device.py` runs every route under jax on the CPU
 against the host.
+
+#### 4.3c Full diagonalization by symmetry blocks (`edtk/eigenblocks.py`)
+
+The routes that need every eigenstate of an ED Hamiltonian (the T>0
+Lehmann sum, `submode="ED"`, the ED Kondo spectrum, IETS, `get_gr`) take
+it block by block when H splits. The blocks are the connected components
+of the graph of H (`find_blocks`), so no charge has to be named: Sz and Nf
+give their sectors, an anisotropy E(Sx^2-Sy^2) leaves the two parity
+blocks of Sz, and a transverse field leaves one block, where the dense
+route runs unchanged. An entry at or below 4 eps times the largest entry
+of H is rounding dust and joins nothing. The scale is the largest entry
+and not a norm of H: a weak coupling inside a degenerate level splits it,
+and the dense eigh resolves that split whatever the size of the rest of
+H, so a threshold of 64 eps times the infinity norm dropped a coupling of
+1e-12 next to S=5/2 spins with an Sz^4 term (norm 117) and changed a
+thermal average at kT = 2e-13 from -0.5 to 0
+(`tests/test_ed_eigen_blocks.py` pins that case and a field of 1e-6).
+
+`eigenblocks.of_ed(edobj)` returns a `BlockEigen`, kept on the ED object
+and keyed by the H matrix, with the levels ascending over the whole
+space, the eigenvectors of each block, and `operator_blocks(a)`, the
+matrix of an operator in the eigenbasis between the pairs of blocks it
+connects, every other pair an exact zero. The cap is on the largest block
+(`algebra.maxsize`), not on the dimension. `get_diagonalized_hamiltonian()`
+builds its dense `(emu, vs)` from the blocks and keeps the cap of the
+dense view on the dimension, so its callers keep their memory bound; the
+T>0 correlator and the Kondo spectrum read the blocks and never form the
+dense vectors. Inside a level that is degenerate across two blocks the
+vectors are pure block states, where the dense eigh gave a mixture;
+every consumer sums over whole levels, so nothing depends on it.
+`eigenblocks.use_blocks = False` gives the dense route back, for a
+measurement against it.
 
 ### 4.4 The in-process C++ backend (ITensor v2 and v3)
 

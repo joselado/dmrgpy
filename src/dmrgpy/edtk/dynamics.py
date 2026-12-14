@@ -48,6 +48,10 @@ def get_dynamical_correlator(self,name=None,submode="KPM",
             raise NotImplementedError(
                 "get_dynamical_correlator: T>0 is not implemented for "
                 "non-Hermitian Hamiltonians")
+        from . import eigenblocks
+        be = eigenblocks.of_ed(self) # None when H is one block
+        if be is not None: # block by block, no dense view of the vectors
+            return dynamical_correlator_finite_T(h,A,B,T,blocks=be,**kwargs)
         emu,vs = self.get_diagonalized_hamiltonian()
         return dynamical_correlator_finite_T(h,A,B,T,emu=emu,vs=vs,**kwargs)
 
@@ -498,7 +502,7 @@ def dynamical_sum(es,ws,delta,A,B,nex=1):
 
 def dynamical_correlator_finite_T(h,a0,b0,T,delta=2e-2,
         emu=None,vs=None,
-        es=np.linspace(-1.0,10.0,600)):
+        es=np.linspace(-1.0,10.0,600),blocks=None):
     """Finite-temperature dynamical correlator via the exact Lehmann sum
     (arXiv:2405.18484, Eq. before Sec. II.D):
 
@@ -517,7 +521,14 @@ def dynamical_correlator_finite_T(h,a0,b0,T,delta=2e-2,
     algebra.eigh), so the Boltzmann weight is exact and no truncation
     safety check is needed -- the only limit is algebra.maxsize's
     existing hard cap on how large a Hilbert space can be fully
-    diagonalized at all."""
+    diagonalized at all.
+
+    With blocks, an eigenblocks.BlockEigen of h, the sum runs over the
+    pairs of symmetry blocks that both operators connect, each pair with
+    the same kernel: the same terms, every other one an exact zero, and
+    the dense eigenvectors are never formed."""
+    if blocks is not None:
+        return _finite_T_blocks(blocks,a0,b0,T,delta,es)
     if emu is None or vs is None: # if not provided
         emu,vs = algebra.eigh(h) # compute them
     ex = emu-np.min(emu) # excitations, ascending
@@ -559,6 +570,27 @@ def dynamical_correlator_finite_T(h,a0,b0,T,delta=2e-2,
     # dynamics.py's house convention; -out.imag/(2*pi) dropped Im of the
     # matrix element. Unchanged whenever that element is real.
     return (es,1j*out/(2*np.pi)) # return correlator
+
+
+def _finite_T_blocks(be,a0,b0,T,delta,es):
+    """dynamical_correlator_finite_T over the block pairs (b,c) with
+    <b|a0|c> and <c|b0|b> both nonzero, see there"""
+    es = np.asarray(es,dtype=float)
+    ex = be.e-np.min(be.e) # excitations from the global ground state
+    weights = np.exp(-ex/T)
+    weights = weights/weights.sum() # exact Boltzmann weight, full spectrum
+    Ab = be.operator_blocks(a0) # <i|A|j>, i in b and j in c
+    Bb = be.operator_blocks(b0) # <j|B|i>
+    out = np.zeros(len(es),dtype=np.complex128)
+    kernel = (dynamical_sum_thermal_closed if thermal_closed_kernel
+              else dynamical_sum_thermal)
+    for (b,c),Am in Ab.items():
+        Bm = Bb.get((c,b))
+        if Bm is None: continue # no path b -> c -> b
+        li,lj = be.levels[b],be.levels[c]
+        out += kernel(ex[li],ex[lj],es,delta,np.ascontiguousarray(Am),
+                      np.ascontiguousarray(Bm),weights[li])
+    return (es,1j*out/(2*np.pi))
 
 
 @jit(nopython=True)

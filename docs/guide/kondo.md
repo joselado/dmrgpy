@@ -161,9 +161,9 @@ and changes $dI/dV$ by $2\times10^{-5}$ of its peak.
     double precision: 13 spins 1/2 take about 110 GB. JAX gives a process
     only 75% of the card by default, so for such a run set
     `XLA_PYTHON_CLIENT_MEM_FRACTION=0.95` in the environment before
-    Python starts. Above 2000 states
-    the full diagonalization is refused unless
-    `dmrgpy.algebra.algebra.maxsize` is raised first.
+    Python starts. When $H$ conserves $S_z$ or the electron number it is
+    diagonalized block by block, and a block of more than 2000 states is
+    refused unless `dmrgpy.algebra.algebra.maxsize` is raised first.
 
 ## ED and DMRG
 
@@ -267,8 +267,9 @@ site only; several sites with independent couplings are not implemented.
 
 ## Larger clusters at finite temperature
 
-`mode="ED"` diagonalizes the whole Hamiltonian, so it stops at about 10
-spins 1/2. At a temperature $T$ only the states within a few $k_BT$ of the
+`mode="ED"` diagonalizes the whole Hamiltonian, block by block when it
+conserves $S_z$, so it stops at about 12 spins 1/2 with $S_z$ conserved
+and at about 10 without. At a temperature $T$ only the states within a few $k_BT$ of the
 ground state are occupied. An occupied state $i$ reaches, through the spin
 of the tip site, only the states in the span of $S_a|i\rangle$ and of $H$
 applied to them. `submode="KRYLOV"` uses both facts. It finds the occupied

@@ -7,10 +7,8 @@ backend -- same call, same quantum-number names, same units (Sz in
 integer 2*Sz units). What differs is the mechanism, and it is the
 simplest of the three: a conserved charge is diagonal in the ED product
 basis, so a sector is a *set of basis states* and confining a calculation
-to it is taking the corresponding submatrix of every assembled operator
-(edtk/edchain.py). The full Hilbert space is still built on the way
-there, so a sector buys a smaller eigenproblem, not a smaller
-construction.
+to it is taking the corresponding submatrix of every operator, which
+edtk/sectorbuild.py builds on the sector's basis states directly.
 
 The reference here is deliberately *not* that same restriction called
 twice. `ed_sector_energy` below assembles the Hamiltonian on the full

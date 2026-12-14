@@ -1,0 +1,157 @@
+"""Full diagonalization of an ED Hamiltonian block by block.
+
+A Hamiltonian that conserves a charge diagonal in the product basis (Sz,
+Nf, a parity) is block diagonal in that basis. The blocks are read off the
+graph of H, its connected components, so nothing needs to be told which
+charge is conserved: a field along x merges the Sz blocks, an anisotropy
+E(Sx^2-Sy^2) leaves the two parity blocks of Sz.
+
+The dense eigh costs the sum of d_b^3 instead of D^3, and an operator in
+the eigenbasis is formed only between the pairs of blocks it connects,
+with exact zeros elsewhere. Inside a level degenerate across two blocks
+the eigenvectors are pure block states instead of an arbitrary mixture;
+every consumer of the full spectrum sums over whole levels, so it does not
+depend on that choice.
+"""
+import numpy as np
+from scipy import sparse
+from scipy.sparse.csgraph import connected_components
+
+
+# A switch only, so that the dense route can be measured against this one.
+use_blocks = True
+
+# An entry of H at or below ROUND_TOL times its largest entry is rounding
+# dust (the cancelled S+S+ pair of Sx.Sx+Sy.Sy, a sum of entries of that
+# size) and does not join two blocks. The scale is the largest entry and
+# not a norm of H: a weak coupling inside a degenerate level splits it,
+# and the dense eigh resolves that split however large the rest of H is,
+# so only what the entries themselves cannot resolve may be dropped.
+ROUND_TOL = 4*np.finfo(float).eps
+
+
+def find_blocks(h):
+    """The index arrays of the connected components of the graph of h,
+    each ascending, ordered by their smallest index; None when h is one
+    block."""
+    m = sparse.coo_matrix(h)
+    if m.shape[0]<2: return None
+    a = np.abs(m.data)
+    keep = a>ROUND_TOL*(float(np.max(a)) if len(a) else 0.)
+    n = m.shape[0]
+    g = sparse.coo_matrix((np.ones(int(np.sum(keep))),
+                           (m.row[keep],m.col[keep])),shape=(n,n))
+    nc,labels = connected_components(g,directed=False)
+    if nc==1: return None
+    order = np.argsort(labels,kind="stable") # ascending inside a block
+    counts = np.bincount(labels,minlength=nc)
+    blocks = np.split(order,np.cumsum(counts)[:-1])
+    blocks.sort(key=lambda b: b[0])
+    return blocks
+
+
+def _dense_block(h,idx):
+    """The submatrix h[idx,idx] as a dense array"""
+    if sparse.issparse(h):
+        hc = h.tocsr()
+        return np.asarray(hc[idx][:,idx].toarray())
+    return np.asarray(h)[np.ix_(idx,idx)]
+
+
+class BlockEigen():
+    """All eigenpairs of a block-diagonal Hermitian matrix, kept by block.
+
+    e: the eigenvalues, ascending over the whole matrix (stable across
+    blocks). blocks[b]: the basis indices of block b. U[b]: its
+    eigenvectors, d_b x d_b, column k at the global level levels[b][k].
+    label[i]: the block of basis index i."""
+    def __init__(self,h,blocks,real=False):
+        self.dim = h.shape[0]
+        self.blocks = blocks
+        self.label = np.empty(self.dim,dtype=np.int_)
+        es,self.U = [],[]
+        for b,idx in enumerate(blocks):
+            self.label[idx] = b
+            hb = _dense_block(h,idx)
+            if real: hb = np.ascontiguousarray(np.real(hb))
+            e,u = np.linalg.eigh(hb)
+            es.append(e)
+            self.U.append(u)
+        e = np.concatenate(es)
+        order = np.argsort(e,kind="stable")
+        self.e = e[order]
+        pos = np.empty(len(e),dtype=np.int_)
+        pos[order] = np.arange(len(e)) # global level of each block level
+        self.levels,i0 = [],0
+        for u in self.U:
+            self.levels.append(pos[i0:i0+u.shape[1]])
+            i0 += u.shape[1]
+    def largest_block(self):
+        return max(len(b) for b in self.blocks)
+    def dense(self):
+        """The eigenvectors as one dense (dim,dim) complex array, columns
+        in level order, the vs of a dense eigh"""
+        v = np.zeros((self.dim,self.dim),dtype=np.complex128)
+        for idx,lev,u in zip(self.blocks,self.levels,self.U):
+            v[np.ix_(idx,lev)] = u
+        return v
+    def connected_pairs(self,a):
+        """The pairs (b,c) of blocks with a nonzero entry of a between
+        block b (rows) and block c (columns), sorted"""
+        m = sparse.coo_matrix(a)
+        nz = m.data!=0
+        p = self.label[m.row[nz]]*len(self.blocks) + self.label[m.col[nz]]
+        p = np.unique(p)
+        return [(int(x)//len(self.blocks),int(x)%len(self.blocks)) for x in p]
+    def operator_blocks(self,a):
+        """{(b,c): <levels of b|a|levels of c>} over the pairs of blocks a
+        connects; every other pair is an exact zero"""
+        ac = sparse.csr_matrix(a)
+        out = dict()
+        for b,c in self.connected_pairs(ac):
+            sub = np.asarray(ac[self.blocks[b]][:,self.blocks[c]].toarray())
+            out[(b,c)] = np.conjugate(self.U[b]).T@sub@self.U[c]
+        return out
+    def transform(self,a):
+        """<i|a|j> as a dense (dim,dim) array in level order, formed block
+        pair by block pair"""
+        out = np.zeros((self.dim,self.dim),dtype=np.complex128)
+        for (b,c),m in self.operator_blocks(a).items():
+            out[np.ix_(self.levels[b],self.levels[c])] = m
+        return out
+
+
+def block_eigen(h,real=False,maxblock=None):
+    """BlockEigen of h when it splits into more than one block and the
+    switch is on, otherwise None (the caller then takes its dense route).
+    A block larger than maxblock raises ValueError before any eigh."""
+    if not use_blocks: return None
+    blocks = find_blocks(h)
+    if blocks is None: return None
+    big = max(len(b) for b in blocks)
+    if maxblock is not None and big>maxblock:
+        raise ValueError("the largest symmetry block of this Hamiltonian "
+                "has dimension %d, above the maximum %d for a dense "
+                "diagonalization" % (big,maxblock))
+    return BlockEigen(h,blocks,real=real)
+
+
+_CACHE_ATTR = "_eigen_blocks_cache"
+
+
+def of_ed(edobj):
+    """The BlockEigen of an ED object's Hamiltonian, or None when it is one
+    block. Kept on the object and keyed by the H matrix itself, so a new
+    Hamiltonian or a new sector (both a new matrix) diagonalizes again.
+    Real arithmetic when every entry of H is real, as the dense route."""
+    from ..algebra import algebra
+    from . import edchain
+    h = edobj.get_hamiltonian()
+    cached = getattr(edobj,_CACHE_ATTR,None)
+    if cached is not None and cached[0] is h and cached[2]==use_blocks:
+        return cached[1]
+    hr = algebra._real_matrix(h) if edchain.real_dense_eigh else None
+    be = block_eigen(hr if hr is not None else h,real=hr is not None,
+                     maxblock=algebra.maxsize)
+    setattr(edobj,_CACHE_ATTR,(h,be,use_blocks))
+    return be

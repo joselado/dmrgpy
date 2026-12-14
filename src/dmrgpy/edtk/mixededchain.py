@@ -145,7 +145,8 @@ class MixedSpinFermionED(EDchain):
         physical site i as a full-space matrix"""
         from .edchain import EDOperator
         if type(name)==multioperator.MultiOperator:
-            return self.sector_restrict(multioperator.MO2matrix(name,self),name)
+            # in the conserved sector when one is set, see EDchain.operator_matrix
+            return self.operator_matrix(name)
         elif type(name)==EDOperator: return name.SO
         elif isinstance(name,str):
             key = (name,i)

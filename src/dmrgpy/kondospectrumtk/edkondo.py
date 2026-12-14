@@ -2,6 +2,7 @@ import weakref
 import numpy as np
 from scipy.sparse import issparse, csr_matrix
 from ..algebra import algebra
+from ..edtk import eigenblocks
 
 # Full-spectrum ED building blocks for the third-order Kondo/STM
 # perturbation theory (Ternes, arXiv:1505.04430). Unlike the ground-state
@@ -20,6 +21,17 @@ from ..algebra import algebra
 # real eigenpairs are kept per ED object (_REAL_EIGH), since the complex ones
 # are kept by the ED object itself and a scan at fixed H must not diagonalize
 # again; the ED object's own get_diagonalized_hamiltonian is left untouched.
+#
+# A Hamiltonian whose graph splits into blocks (Sz, Nf, a parity) is
+# diagonalized block by block (edtk/eigenblocks.py), and the spin operators
+# are formed in the eigenbasis block pair by block pair, with exact zeros
+# between the blocks they do not connect. The dense diagonalization costs
+# D^3 and is capped at algebra.maxsize; this one costs the sum of d_b^3 and
+# only the largest block is capped. Inside a level degenerate across blocks
+# the eigenvectors are pure block states, which no sum of conductance.py
+# sees, for the reason above. level_block says the block of every level,
+# which conductance.py reads to restrict its sums to the levels the spin
+# operators connect.
 _REAL_EIGH = weakref.WeakKeyDictionary()
 
 
@@ -85,13 +97,24 @@ class KondoSpectrum():
         self.T = T
         self.kB = kB
         edobj = chain.get_ED_obj() # full-spectrum ED backend (pychain)
-        emu, vs = eigenpairs(edobj) # all eigenpairs, real for a real H
-        emu = np.array(emu, dtype=float)
-        order = np.argsort(emu) # eigh output should already be sorted
-        emu = emu[order]
-        vs = np.array(vs)[:, order]
-        self.e = emu - emu[0] # ground state energy set to 0
-        self.vs = vs
+        be = eigenblocks.of_ed(edobj) # None when H is one block
+        if be is not None:
+            # be.e is sorted already and be.levels points into it, so it is
+            # not sorted again: an argsort could permute exact ties
+            self._blocks = be
+            self._vs = None
+            self.e = np.array(be.e, dtype=float) - be.e[0]
+            self.level_block = np.empty(len(self.e), dtype=np.int_)
+            for b, lev in enumerate(be.levels): self.level_block[lev] = b
+        else:
+            emu, vs = eigenpairs(edobj) # all eigenpairs, real for a real H
+            emu = np.array(emu, dtype=float)
+            order = np.argsort(emu) # eigh output should already be sorted
+            emu = emu[order]
+            self._blocks = None
+            self._vs = np.array(vs)[:, order]
+            self.e = emu - emu[0] # ground state energy set to 0
+            self.level_block = None
         self.dim = len(self.e)
         if T == 0.:
             # Equal weights over the (numerically) degenerate ground-state
@@ -115,6 +138,26 @@ class KondoSpectrum():
         self.Sx = self._eigenbasis_spin_operator("Sx")
         self.Sy = self._eigenbasis_spin_operator("Sy")
         self.Sz = self._eigenbasis_spin_operator("Sz")
+    @property
+    def vs(self):
+        """The eigenvectors as one dense (dim, dim) array, columns in level
+        order, real for a real H. On the block route they are formed here,
+        on the first read, and from then on every operator is transformed
+        with this array: a caller that holds it may change it (a rotation
+        inside a degenerate level), and the operators must follow."""
+        if self._vs is None:
+            be = self._blocks
+            real = not any(np.iscomplexobj(u) for u in be.U)
+            v = np.zeros((self.dim, self.dim), dtype=float if real else complex)
+            for idx, lev, u in zip(be.blocks, be.levels, be.U):
+                v[np.ix_(idx, lev)] = u
+            self._vs = v
+            self._blocks = None
+        return self._vs
+    @vs.setter
+    def vs(self, v):
+        self._vs = v
+        self._blocks = None
     def _eigenbasis_spin_operator(self, name):
         # MultiOperator, this site
         return self.eigenbasis_operator(getattr(self.chain, name)[self.site])
@@ -128,6 +171,7 @@ class KondoSpectrum():
         # exact at T=0, since S_i conserves the electron number, while an
         # Sz sector raises here rather than return a zero S+ column
         mat = edobj.get_operator(op)
+        if self._blocks is not None: return self._block_transform(mat)
         if not np.iscomplexobj(self.vs):
             # real eigenvectors: a real operator (Sx, Sz) stays real and an
             # imaginary one (Sy) is i times a real transform
@@ -147,3 +191,31 @@ class KondoSpectrum():
             return self.vs.T@(m@self.vs)
         m = np.array(part(np.asarray(algebra.todense(mat))), dtype=float)
         return self.vs.T@m@self.vs
+    def _block_transform(self, mat):
+        """<a|mat|b> in the eigenbasis of the blocks, formed block pair by
+        block pair (exact zeros between the pairs mat does not connect), as
+        a dense (dim, dim) array in level order. Real eigenvectors keep the
+        real form of _transform: a real mat stays real and an imaginary one
+        (Sy) is i times a real transform."""
+        be = self._blocks
+        if not any(np.iscomplexobj(u) for u in be.U):
+            if _imag_is_zero(mat): return self._assemble(_real_part(mat, np.real), float)
+            if _real_part_is_zero(mat):
+                return 1j*self._assemble(_real_part(mat, np.imag), float)
+        return self._assemble(csr_matrix(mat, dtype=complex), complex)
+    def _assemble(self, mat, dtype):
+        be = self._blocks
+        out = np.zeros((self.dim, self.dim), dtype=dtype)
+        for (b, c), m in be.operator_blocks(mat).items():
+            out[np.ix_(be.levels[b], be.levels[c])] = m
+        return out
+
+
+def _real_part(mat, part):
+    """part (np.real or np.imag) of a dense or sparse matrix, as a float
+    CSR matrix built from new arrays, so mat is not touched (see _values)"""
+    if issparse(mat):
+        c = mat.tocoo()
+        return csr_matrix((np.array(part(c.data), dtype=float), (c.row, c.col)),
+                          shape=c.shape)
+    return csr_matrix(np.array(part(np.asarray(algebra.todense(mat))), dtype=float))
