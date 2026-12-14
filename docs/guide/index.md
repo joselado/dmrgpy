@@ -92,17 +92,22 @@ warnings.simplefilter("ignore", capabilities.ExperimentalWarning)
 - [Getting started](models.md): the chain classes, their local operators,
   and how to write a Hamiltonian.
 - [Ground state](ground-state.md): energies, expectation values,
-  correlators and conserved sectors; the solver settings and warm starts;
-  excited states and degeneracies; entanglement; four-point correlators
-  and distributions; mean-field decoupling.
-- [Phases](topology.md): Berry phases, fermion parity and the fidelity
-  susceptibility.
+  static correlators and conserved sectors; the solver settings; starting
+  states and free-fermion states; excited states, degeneracies and gaps;
+  mean-field decoupling.
+- [Ground-state properties](correlators.md): four-point correlators and
+  distributions, entanglement, Berry phases and fermion parity, and the
+  fidelity susceptibility.
 - [Dynamics](dynamical-correlators.md): dynamical correlators, spectral
-  functions and the local density of states, real-time evolution and STM
-  spectra.
-- [Finite temperature](finite-temperature.md): purification, METTS and
-  ED.
+  functions and the local density of states, and real-time evolution.
+- [Finite temperature](thermal-averages.md): thermal averages by
+  purification, METTS and ED, and imaginary-time evolution.
+- [Impurities and STM](kondo.md): STM and ESR-STM spectra of spins on a
+  surface, Kondo screening on Wilson chains and NRG, spins on a
+  superconductor, and spin chains on a metal.
 - [Infinite chains](infinite-chains.md): iDMRG and VUMPS directly in the
   thermodynamic limit.
+- [Open and non-Hermitian systems](open-systems.md): the Lindblad steady
+  state, and the levels, dynamics and correlators of a non-Hermitian $H$.
 - [More](cookbook.md): the common models written out, post-processing
   tools and performance.

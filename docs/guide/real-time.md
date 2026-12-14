@@ -86,40 +86,8 @@ example the return amplitude $\langle\psi(0)|\psi(t)\rangle$.
 
 ## Non-Hermitian quench
 
-For a non-Hermitian $H_1$, `evolve_and_measure` gives the normalized
-$\langle\psi(t)|O|\psi(t)\rangle/\langle\psi(t)|\psi(t)\rangle$, the
-no-jump trajectory of an open system. The biorthogonal formulation uses a
-second observable. We evolve a right state under $H$ and a left state under
-$H^\dagger$, both from $|\psi(0)\rangle$:
-
-$$O_{LR}(t)=\frac{\langle L(t)|O|R(t)\rangle}{\langle L(t)|R(t)\rangle},\qquad
-|R(t)\rangle=e^{-iHt}|\psi(0)\rangle,\quad |L(t)\rangle=e^{-iH^\dagger t}|\psi(0)\rangle.$$
-
-This is $\langle\psi(0)|e^{iHt}Oe^{-iHt}|\psi(0)\rangle$, the Heisenberg
-picture of a non-Hermitian generator. It enters the dynamical quantum phase
-transitions of non-Hermitian chains. For a Hermitian $H$ the two
-observables are the same.
-
-```python
-sc.set_hamiltonian(h0)
-wf0 = sc.get_gs()
-sc.set_hamiltonian(h1 + 0.3j*sc.Sz[0])     # non-Hermitian H1
-(ts, sz, info) = sc.evolve_and_measure_biorthogonal(sc.Sz[2], wf0,
-                                                   nt=100, dt=0.05, info=True)
-```
-
-The overlap $\langle L(t)|R(t)\rangle$ is conserved by the exact evolution,
-so its drift `info["eps"]` is a check of the truncation, not a bound on
-the error of $O_{LR}$. The
-method warns when it exceeds $10^{-3}$; then raise `sc.maxm` or lower
-`sc.cutoff`. The drift does not see the error of the time step, since a
-step error conserves the overlap too, so check `dt` by halving it. `info["beta"]` is $|\langle L|R\rangle|$ for unit
-states: it decays when gain and loss pull the two states apart, and then
-the ratio is more sensitive to truncation. Once it falls below about
-$10^{-5}$, the error of $O_{LR}$ can be 100 times the drift. It uses two-site TDVP, on
-`itensor_version=3` and `"python"`; `mode="ED"` states are evolved exactly.
-The method follows arXiv:2609.15099 (Javanmard and Kazemian), with each
-state truncated on its own.
+The evolution under a non-Hermitian $H$, with its biorthogonal
+observable, is on [Non-Hermitian Hamiltonians](non-hermitian.md#real-time-evolution).
 
 ## Choosing the propagator
 

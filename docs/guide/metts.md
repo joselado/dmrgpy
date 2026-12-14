@@ -1,88 +1,9 @@
-# Finite temperature
+# METTS and imaginary time
 
-On this page we compute thermal averages,
-
-$$\langle O\rangle_T=\frac{\mathrm{Tr}\,[e^{-\beta H}O]}{\mathrm{Tr}\,e^{-\beta H}},
-\qquad\beta=1/T.$$
-
-There are three methods: purification, METTS and exact diagonalization.
-METTS is built on imaginary-time evolution, which has its own section.
-
-## Purification
-
-Each physical site gets an ancilla site. The product of
-singlets between each site and its ancilla is a pure state whose reduced
-density matrix on the physical chain is $\rho\propto\mathbb 1$, the
-$T=\infty$ state. Evolving it in imaginary time with the physical $H$,
-
-$$|\Psi(\beta)\rangle=e^{-\beta H/2}|\Psi(0)\rangle,$$
-
-and tracing out the ancillas gives $\rho(T)\propto e^{-\beta H}$.
-
-```python
-from dmrgpy import thermal
-n = 6
-tc = thermal.Thermal_Spin_Chain(["S=1/2"]*n, T=0.5)
-h = sum(tc.Sx[i]*tc.Sx[i+1] + tc.Sy[i]*tc.Sy[i+1] + tc.Sz[i]*tc.Sz[i+1]
-        for i in range(n-1))
-tc.set_hamiltonian(h)
-tc.get_gs()                                   # builds |Psi(beta)>
-E = tc.MBChain.vev(h).real                    # thermal energy
-czz = tc.MBChain.vev(tc.Sz[0]*tc.Sz[1]).real  # thermal <Sz_0 Sz_1>
-```
-
-`tc.Sx`, `tc.Sy`, `tc.Sz` are the operators of the physical sites, and
-`tc.MBChain` is the doubled chain that holds the purified state. Static
-expectation values on `tc.MBChain` are thermal averages. A dynamical
-correlator on `tc.MBChain` is not the thermal one, so use METTS or ED for
-those. `T=0` gives the ordinary ground state. After a change of `tc.T` or
-of a keyword below, call `tc.get_gs()` again before reading `tc.MBChain`,
-which then holds the new state. The imaginary-time evolution
-is accurate to about $10^{-6}$ relative at the defaults. The keywords are:
-
-- `tc.anneal_step`: the size of each imaginary-time step, in units of the
-  spectral width (default 2). Smaller is more accurate and slower.
-- `tc.anneal_order`: the order of the expansion of each step (default 8).
-- `tc.anneal_method`: how $e^{-\beta H/2}$ is applied. `"taylor"` is the
-  expansion above, `"implicit"` the implicit steps of
-  [Imaginary-time evolution](#imaginary-time-evolution), whose number grows
-  as $\log\beta$ and not as $\beta W$, with $W$ the spectral width. The
-  default, `None`, takes the implicit steps on `itensor_version=3` at
-  $T\le0.05$ (in units of the largest coupling) when they need far fewer
-  solves than the expansion needs steps, that is on long chains, and the
-  expansion otherwise. Setting `anneal_step` or
-  `anneal_order` keeps the expansion. The implicit steps run on
-  `itensor_version=3`, `"python"` and `"julia_live"`.
-- `tc.anneal_options`: the keywords of `evolve_imaginary_time` for
-  `"implicit"`, except `shift`. The default is `order=8` with `nsteps=2`:
-  the $T=\infty$ state holds every energy of the spectrum, and the
-  trapezoid rule is not accurate enough for it.
-- `tc.MBChain.maxm`: the bond dimension of the purified state. It needs
-  to be larger at intermediate temperatures.
-
-See `examples/finite_temperature/thermal_purification_VS_exact`.
-
-![Thermal energy and specific heat of the Heisenberg chain](img/finite-temperature_specific_heat.png#only-light)
-![Thermal energy and specific heat of the Heisenberg chain](img/finite-temperature_specific_heat-dark.png#only-dark)
-
-The figure shows the thermal energy and the specific heat per site of a
-spin-1/2 Heisenberg chain with $n=10$. The specific heat is the energy
-variance, $C(T)=(\langle H^2\rangle_T-\langle H\rangle_T^2)/T^2$, measured
-in the purified state, so no numerical derivative is needed. The reference
-is the full spectrum of the chain (dashed lines). Purification agrees with
-it to $10^{-5}$ at every temperature. $C(T)$ has a broad maximum near
-$T\approx0.46J$, the scale of the antiferromagnetic correlations. The
-METTS points are discussed in [METTS](#metts).
-
-??? example "Code of this figure (docs/figures/finite-temperature_specific_heat/)"
-
-    ```python title="compute.py"
-    --8<-- "finite-temperature_specific_heat/compute.py"
-    ```
-
-    ```python title="plot.py"
-    --8<-- "finite-temperature_specific_heat/plot.py"
-    ```
+On this page we compute thermal averages by sampling typical states,
+which are reached by an evolution in imaginary time. We first see the
+evolution, which is also a way to the ground state, and then the
+sampling.
 
 ## Imaginary-time evolution
 
@@ -151,7 +72,7 @@ res = sc.metts_vev([sc.Sz[0], sc.Sz[1], h], T)   # list of (mean, err)
 ```
 
 Being a Monte Carlo method, it returns a mean and a statistical error.
-The METTS energies in the figure of [Purification](#purification), with
+The METTS energies in the figure of [Purification](purification.md), with
 300 samples per temperature, agree with the exact energy within two error
 bars.
 The error assumes independent samples, so it is too small when samples
@@ -227,27 +148,3 @@ ts, c, err = sc.metts_dynamical_correlator((sc.Sz[0], sc.Sz[0]), T,
 
 The result is in the time domain, on $t=0,\Delta t,\dots,(n_t-1)\Delta t$.
 For a spectrum, apply a window and a Fourier transform yourself.
-
-## Exact diagonalization
-
-For small chains we sum over the eigenstates,
-$\langle O\rangle_T=\sum_n p_n\langle n|O|n\rangle$ with
-$p_n=e^{-E_n/T}/Z$. Here `sc` is a short chain, `n` of about 10 sites:
-
-```python
-sc.vev(sc.Sz[0]*sc.Sz[1], mode="ED", T=0.5)
-sc.get_correlation_matrix(T=0.5, operators=[sc.Sz[i] for i in range(n)])
-sc.get_dynamical_correlator(mode="ED", submode="ED", T=0.5,
-                            name=(sc.Sz[0], sc.Sz[0]))
-```
-
-The default `vev` on a DMRG chain raises at `T>0`, so `mode="ED"` is
-needed. The sum uses the full spectrum when the Hilbert space has at most about
-2000 states. Above that, only the `n=` lowest states are used, and an
-error is raised if the last one still has a large Boltzmann weight. The
-dynamical correlator diagonalizes $H$ block by block when it conserves
-$S_z$ or the electron number, so there the limit is 2000 states per block:
-12 spins 1/2 take a few seconds. The
-ED dynamical correlator is the exact reference for
-`metts_dynamical_correlator` (see
-`examples/finite_temperature/dynamical_metts_VS_ED`).

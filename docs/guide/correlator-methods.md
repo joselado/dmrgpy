@@ -244,17 +244,10 @@ averaging the correlator over all the states with excitation energy below
 a scan where a level splitting crosses `dex` (a Zeeman field, for example)
 the result jumps. A warning appears when a level is close to `dex`. For a
 scan, use a small temperature instead, `T=0.01`, which weights the states
-with Boltzmann factors and changes smoothly ([Finite temperature](finite-temperature.md)). See
+with Boltzmann factors and changes smoothly ([Finite temperature](thermal-averages.md)). See
 `examples/kondo/atom_iets_orbital_resolved`.
 
 ## Non-Hermitian Hamiltonians
 
-For a non-Hermitian $H$ ([Excited states](excited-states.md#non-hermitian-hamiltonians)) the ground state is a pair of left and
-right eigenstates, and the correlator is
-$\langle\psi_L|A(z)B|\psi_R\rangle$. `submode="KPM"` then uses the
-non-Hermitian KPM of [PRL 130, 100401](https://doi.org/10.1103/PhysRevLett.130.100401),
-and needs `E_max`, an upper bound on the spectral radius of $H$. It
-recomputes the moments at every frequency, so it is much slower. `"CVM"`,
-`"CVM_explicit"` and `"EX"` also work; the other submodes raise an error.
-Non-Hermitian KPM works with `mode="ED"`, `itensor_version=3`,
-`"python"` and `"julia_live"`. See `examples/non_hermitian/nhkpm_v3_VS_ED`.
+The correlators of a non-Hermitian $H$, and the submodes that support
+them, are on [Non-Hermitian Hamiltonians](non-hermitian.md#dynamical-correlators).

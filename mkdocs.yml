@@ -62,22 +62,32 @@ nav:
   - Ground state:
       - Ground state: ground-state.md
       - Controlling the solver: solver.md
+      - Starting states: starting-states.md
       - Excited states and gaps: excited-states.md
-      - Entanglement: entanglement.md
-      - Correlators and distributions: correlators.md
       - Mean-field decoupling: mean-field.md
-  - Phases:
+  - Ground-state properties:
+      - Correlators and distributions: correlators.md
+      - Entanglement: entanglement.md
       - Topological invariants: topology.md
       - Fidelity susceptibility: fidelity.md
   - Dynamics:
       - Dynamical correlators: dynamical-correlators.md
       - Choosing a correlator method: correlator-methods.md
       - Real-time evolution: real-time.md
-      - STM and Kondo spectra: kondo.md
+  - Finite temperature:
+      - Thermal averages: thermal-averages.md
+      - Purification: purification.md
+      - METTS and imaginary time: metts.md
+  - Impurities and STM:
+      - STM spectra: kondo.md
       - ESR-STM spectra: esr-stm.md
-  - Finite temperature: finite-temperature.md
-  - Open systems: open-systems.md
+      - Kondo screening and Wilson chains: kondo-screening.md
+      - Superconducting substrates: superconductors.md
+      - Spin chains on a metal: spin-chains-metal.md
   - Infinite chains: infinite-chains.md
+  - Open and non-Hermitian systems:
+      - Open systems: open-systems.md
+      - Non-Hermitian Hamiltonians: non-hermitian.md
   - More:
       - Cookbook: cookbook.md
       - Post-processing tools: post-processing.md

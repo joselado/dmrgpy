@@ -243,8 +243,8 @@ get no figure of their own: the profiles appear in figures 5 and 13.
 
 #### 5. `excited-states_nonhermitian`
 
-1. File `excited-states_nonhermitian.png`, page `excited-states.md`, in
-   "Non-Hermitian Hamiltonians".
+1. File `excited-states_nonhermitian.png`, page `non-hermitian.md`, in
+   "Excited states".
 2. The many-body skin effect of the interacting Hatano-Nelson chain: with
    asymmetric hopping $t\pm\gamma$ the right eigenstate with the smallest
    real part piles its particles against one edge. The density profile
@@ -691,13 +691,13 @@ same propagator.
 "Orbital-resolved IETS of a magnetic atom" gets no figure: it is the
 same step spectrum on a specific atom model, and the example covers it.
 
-### Finite temperature (`finite-temperature.md`)
+### Finite temperature (`purification.md`, `metts.md`)
 
 #### 19. `finite-temperature_specific_heat`
 
 1. File `finite-temperature_specific_heat.png`, page
-   `finite-temperature.md`, after "Purification", with the METTS points
-   referenced from "METTS".
+   `purification.md`, with the METTS points referenced from "METTS" on
+   `metts.md`.
 2. The thermal energy and the specific heat of a Heisenberg chain against
    temperature, from purification and from METTS, on top of the exact
    result from the full spectrum. $C(T)=(\langle H^2\rangle_T-\langle H\rangle_T^2)/T^2$
