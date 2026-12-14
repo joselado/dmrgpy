@@ -340,6 +340,12 @@ model-specific rows:
      Hamiltonian is slow to build there. The TEBD route splits H into
      bonds and cannot take it.
 
+   - **A Gaussian bath with a few correlated orbitals** (2026-12-14):
+     the bath rotated to natural orbitals, a small interacting problem
+     solved by ED or DMRG, the rest a Slater determinant, and the
+     spectral function by a projection or an NRG tail. Plan, phases and
+     references in `docs/gaussian_nrg_plan.md`, not started.
+
 10. **Ideas not started, carried over from the first to-do list.**
    - **Multipartite entanglement.** No backend has a measure beyond the
      bipartite entropies of section 2.
