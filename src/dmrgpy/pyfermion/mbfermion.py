@@ -5,7 +5,6 @@ import scipy.sparse.linalg as slg
 from ..algebra import algebra
 from .. import operatornames
 from .. import multioperator
-from .. import funtk
 from ..edtk import edchain
 
 nmax = 20 # maximum number of levels
@@ -18,13 +17,17 @@ class MBFermion(edchain.EDchain):
     """
     def __init__(self,n,nf=None):
         """
-        Initialize the object
+        Initialize the object. Nothing of the size of the full space is
+        built here: the full-space operators are built on first read, and
+        in a conserved sector they are never needed.
         """
         super().__init__()
         if nf is not None: raise NotImplementedError("A fixed particle number nf is not implemented, got nf=%s" % (nf,))
-        fconf = lambda x: True
         self.n = n # number of different levels
-        if n>nmax: raise ValueError("Number of levels %d exceeds the maximum %d" % (n,nmax)) # too big system
+        if n>62: raise ValueError("Number of levels %d exceeds 62, the "
+                "most a 64-bit basis index holds" % (n,))
+        self.localdim = [2]*n # one occupation digit per level
+        self._maxdim = 1<<nmax # the cap of a full-space build
         self.c_dict = dict() # dictionary with the annhilation operators
         # the basis is every occupation of the n levels, the first level
         # running fastest; its list and dictionary are built only when
@@ -32,12 +35,48 @@ class MBFermion(edchain.EDchain):
         self._basis = None
         self._basis_dict = None
         self.nMB = 1<<self.n # dimension of many body hamiltonian
-        self._h_reset() # the Hamiltonian, zero
-        self.C = [self.get_c(i) for i in range(n)]
-        self.N = [self.get_density(i) for i in range(n)]
-        Id = self.get_identity() # identity
-        self.F = [Id - 2.*Ni for Ni in self.N] # Fermi string
-        self.Cdag = [self.get_cd(i) for i in range(n)]
+        self._h_mos = [] # the MultiOperators of the Hamiltonian
+    def digit_strides(self):
+        """Level k is bit k of the basis index"""
+        return np.int64(1)<<np.arange(self.n,dtype=np.int64)
+    def local_operator(self,name,i):
+        """C_i = F_0...F_{i-1} a_i on the occupation digits, with
+        F = 1-2n, the sign of states.destroy_bits"""
+        a = np.array([[0.,1.],[0.,0.]],dtype=np.complex128) # a|1> = |0>
+        nloc = np.diag([0.,1.]).astype(np.complex128)
+        F = np.diag([1.,-1.]).astype(np.complex128)
+        def string(k): return [(j,F) for j in range(k)]
+        def level(k):
+            if not isinstance(k,(int,np.integer)) or not 0<=k<self.n:
+                raise ValueError("no level %r" % (k,))
+            return int(k)
+        if name=="Id": return [[]]
+        if name in ("C","Cup","Cdn"):
+            k = level(i if name=="C" else 2*i+(name=="Cdn"))
+            return [string(k)+[(k,a)]]
+        if name in ("Cdag","Cdagup","Cdagdn"):
+            k = level(i if name=="Cdag" else 2*i+(name=="Cdagdn"))
+            return [string(k)+[(k,a.T.copy())]]
+        if name in ("N","density","Nup","Ndn"):
+            k = level(i if name in ("N","density") else 2*i+(name=="Ndn"))
+            return [[(k,nloc)]]
+        if name=="Ntot":
+            return [[(level(2*i),nloc)],[(level(2*i+1),nloc)]]
+        return None
+    @property
+    def C(self):
+        return [self.get_c(i) for i in range(self.n)]
+    @property
+    def Cdag(self):
+        return [self.get_cd(i) for i in range(self.n)]
+    @property
+    def N(self):
+        return [self.get_density(i) for i in range(self.n)]
+    @property
+    def F(self):
+        """Fermi strings 1-2N on the full space"""
+        Id = self.get_identity()
+        return [Id - 2.*Ni for Ni in self.N]
     def get_c(self,i):
         """
         Return the annhilation operator for site i in the many body basis
@@ -45,6 +84,7 @@ class MBFermion(edchain.EDchain):
         if i in self.c_dict: # if already computed
             return self.c_dict[i] # return matrix
         else: # not computed yet
+            self.check_full_space()
             # the same matrix as states.destroy(self.basis,...), array
             # for array, without a loop over the basis states
             m = states.destroy_bits(self.n,i)
@@ -55,6 +95,7 @@ class MBFermion(edchain.EDchain):
         """List of the occupation vectors of the basis, built on first
         read"""
         if self._basis is None:
+            self.check_full_space()
             self._basis = states.generate_basis(self.n)
         return self._basis
     @basis.setter
@@ -71,85 +112,44 @@ class MBFermion(edchain.EDchain):
     @basis_dict.setter
     def basis_dict(self,d):
         self._basis_dict = d
-    def _h_reset(self):
-        self._h_full = None # full-space accumulator, None for zero
-        self._h_pending = [] # MultiOperators not yet added to it
-        self._h_mos = [] # every MultiOperator added
-        self._h_other = False # whether a term came from something else
-    @property
-    def h(self):
-        """The Hamiltonian on the full Hilbert space. The terms of
-        add_multioperator are added to it only when it is read, since in a
-        conserved sector get_hamiltonian builds H from the MultiOperators
-        directly and never needs it."""
-        if self._h_full is None: self._h_full = self.get_zero()
-        for m in self._h_pending:
-            self._h_full = self._h_full + multioperator.MO2matrix(m,self)
-        self._h_pending = []
-        return self._h_full
-    @h.setter
-    def h(self,m):
-        self._h_full = m
-        self._h_pending = []
-        self._h_other = True # no longer a sum of MultiOperators only
     def clean(self):
         """
         Initialize the Hamiltonian
         """
-        self._h_reset()
+        self._h_mos = []
+        self.EDHamiltonian = None
     def get_zero(self):
         """
         Return the zero matrix
         """
-        return csc_matrix(([],([],[])),shape=(self.nMB,self.nMB))
+        n = self.sector_dimension()
+        return csc_matrix(([],([],[])),shape=(n,n),dtype=np.complex128)
     def get_identity(self):
         """
-        Return the identity
+        Return the identity on the full space
         """
+        self.check_full_space()
         return identity(self.nMB,dtype=np.complex128,format="csc")
-    def add_hopping(self,m):
-        """
-        Add a single particle term to the Hamiltonian
-        """
-        self.h = self.h + self.one2many(m) # add contribution
     def add_multioperator(self,m):
         """
         Add a multioperator Hamiltonian
         """
-        # kept as a MultiOperator: get_hamiltonian() builds it in the
-        # conserved sector directly, and self.h adds it on the full space
-        # only when read
         m.op # not a MultiOperator (no Hamiltonian set) fails here, not later
-        self._h_pending.append(m)
         self._h_mos.append(m)
         self.hamiltonian = m
-    def get_hopping(self,m):
-        """
-        Return Hopping matrix
-        """
-        return self.one2many(m) # return the matrix
+        self.EDHamiltonian = None
     def get_dagger(self,m):
         """Return the dagger of an operator, assuming it is a matrix"""
         return np.conjugate(m).T
-    def add_hubbard(self,hubbard):
-        """
-        Add a Hubbard term to the hamiltonian
-        """
-        if hubbard is None: return
-        self.h = self.h + self.hubbard(hubbard) # add Hubbard term
     def get_hamiltonian(self):
-        """Return the Hamiltonian, restricted to the conserved sector if
-        one is set. When every term came from add_multioperator, H is built
-        in the sector directly from those MultiOperators; a term of
-        add_hopping/add_pairing/add_hubbard exists only on the full space,
-        and then the full-space self.h is restricted."""
+        """Return the Hamiltonian, in the conserved sector when one is set,
+        built from the MultiOperators that were added"""
         if self.EDHamiltonian is None:
-            if self._sector_mask is not None and edchain.direct_sector_build \
-                    and not self._h_other and self._h_mos:
+            if not self._h_mos: H = self.get_zero().tocsr()
+            else:
                 m = self._h_mos[0]
                 for mi in self._h_mos[1:]: m = m + mi
                 H = self.operator_matrix(m,"the Hamiltonian")
-            else: H = self.sector_restrict(self.h,"the Hamiltonian")
             self.EDHamiltonian = H
         return self.EDHamiltonian
     def get_cd(self,i):
@@ -159,8 +159,7 @@ class MBFermion(edchain.EDchain):
         # kept per site like get_c: every term of a MultiOperator asks for
         # it again, and it used to be formed again each time
         d = self.__dict__.setdefault("_cd_dict",dict())
-        # stored by columns like C: the sector build reads the columns of
-        # every factor, and a csr transpose would be copied for it
+        # stored by columns like C
         if i not in d: d[i] = np.conjugate(self.get_c(i)).T.tocsc()
         return d[i]
     def get_density(self,i):
@@ -170,43 +169,6 @@ class MBFermion(edchain.EDchain):
         d = self.__dict__.setdefault("_n_dict",dict()) # kept, as get_cd
         if i not in d: d[i] = (self.get_cd(i)@self.get_c(i)).tocsc()
         return d[i]
-    def one2many(self,m0):
-        """
-        Convert a single body Hamiltonian into a many body one
-        """
-        m = csc_matrix(([],([],[])),shape=(self.nMB,self.nMB)) # initialize
-        for i in range(len(m0)):
-          for j in range(len(m0)):
-              if abs(m0[i,j])>1e-7:
-                m = m + self.get_cd(i)@self.get_c(j)*m0[i,j] # add contribution
-        return m # return many body hamiltonian
-    def get_pairing(self,fun):
-        """
-        Return a pairing term
-        """
-        m = self.get_zero() # get zero matrix
-        out = funtk.fun2list(fun,self.n) # get list of pairings
-        for o in out:
-            i,j,delta = o[0],o[1],o[2] # get the parameters
-            mt = self.get_c(i)@self.get_c(j)*delta
-            m = m + mt + mt.H # add contributions
-        return m # return matrix
-    def add_pairing(self,fun):
-        self.h = self.h + self.get_pairing(fun) # add contribution
-    def hubbard(self,m0):
-        """
-        Return the many body matrix for certain hubbard couplings
-        """
-        m = csc_matrix(([],([],[])),shape=(self.nMB,self.nMB)) # initialize
-        for i in range(len(m0)):
-          for j in range(len(m0)):
-              if abs(m0[i,j])>1e-7:
-                ci = self.get_c(i)
-                ni = ci.H*ci
-                cj = self.get_c(j)
-                nj = cj.H*cj
-                m = m + ni*nj*m0[i,j] # add contribution
-        return m # return many body hamiltonian
     def get_correlator(self,name="",pairs=[]):
         """
         Compute a set of correlators for a wavefunction
@@ -215,12 +177,12 @@ class MBFermion(edchain.EDchain):
         out = [] # empty list
         self.get_gs() # get ground state
         for p in pairs: # loop over pairs
-            A = self.get_operator(namei,p[0]) # get matrix
-            A = A@self.get_operator(namej,p[1]) # get matrix
-            # the single-site factors above are full-Hilbert-space
-            # building blocks; their product is the operator being
-            # measured, so that is what the sector restricts
-            out.append(algebra.braket_wAw(self.wf0,self.sector_restrict(A,name)))
+            m = multioperator.MultiOperator(c=1.0)
+            m.add_operator(namei,p[0])
+            m.add_operator(namej,p[1])
+            # in the conserved sector when one is set
+            A = self.operator_matrix(m,name)
+            out.append(algebra.braket_wAw(self.wf0,A))
         return np.array(out) # return array
     def excited_vev(self,A,**kwargs):
         m = self.get_operator(A) # return the operator

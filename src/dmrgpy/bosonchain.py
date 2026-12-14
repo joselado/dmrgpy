@@ -112,11 +112,8 @@ class Bosonic_Chain(Many_Body_Chain):
         if self.has_ED_obj: # if the ED object has been computed
             return self.ED_obj # return the stored object
         else:
-            dim = np.exp(np.sum(np.log(self.maxnb))) # kept in floating
-                # point: the product overflows int64 on a long chain
-            if dim>10000:
-                raise ValueError("this bosonic chain has Hilbert space "
-                        "dimension %g, too large for the ED backend"%dim)
+            # the cap of 10000 states is on what the ED object builds:
+            # the full space without a sector, the sector with one
             out = boson.bosonchain(self.maxnb)
             out.hamiltonian = self.hamiltonian
             self._apply_sector_to_ed(out) # conserved sector, if any

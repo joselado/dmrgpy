@@ -6,58 +6,58 @@ from ..edtk.edchain import EDchain
 
 class BosonChain(EDchain):
     def __init__(self,maxnb):
-        """Initialize"""
+        """Initialize. The full-space operators are built on first read
+        (get_operator), so a conserved sector never builds them."""
         self.nsites = len(maxnb) # number of sites
         self.maxnb = maxnb # list with the maximum number of bosons in each site
         EDchain.__init__(self) # parent initialization
-        self.create_operators() # initialize operators
-    def create_operators(self):
-        """Create the different operators"""
-        dop = dict() # dictionary
-        # create operators in each site
-        ids = [np.identity(n,dtype=np.complex128) for n in self.maxnb] # identities
-        ds = [] # empty list
-        for n in self.maxnb:
-            d = np.zeros((n,n),dtype=np.complex128)
-            for i in range(n-1): d[i,i+1] = np.sqrt(i+1) # one more boson
-            ds.append(d) # store
-        # now create the many body basis
-        for i in range(self.nsites): 
-            op = one2many(ids,ds[i],i)
-            dop[("A",i)] = op # annihilation (d[i,i+1]=sqrt(i+1) lowers n)
-            dop[("Adag",i)] = np.transpose(np.conjugate(op)) # creation
-            dop[("density",i)] = np.transpose(np.conjugate(op))@op
-            dop[("N",i)] = np.transpose(np.conjugate(op))@op
-            # the quadratures X = A + Adag and P = i(Adag - A), the same
-            # operators the DMRG backends build under these names
-            dop[("X",i)] = op + np.transpose(np.conjugate(op))
-            dop[("P",i)] = 1j*(np.transpose(np.conjugate(op)) - op)
-        for i in range(self.nsites):
-            op = one2many(ids,ids[i],i)
-            dop[("Id",i)] = op
-        # now create the occupation operators: "N<k>" is the projector
-        # |k><k| onto the state with exactly k bosons on this site, the
-        # same operator the DMRG backends build under that name
-        # (pyitensor/sites/boson.py's build_matrix(dim,[(k+1,k+1,1.0)]),
-        # ITensor's own BosonFourSite). Note op[n,n], not op[n]: op is a
-        # (d,d) array, so op[n] would assign the whole ROW n and give
-        # sum_m |n><m| -- non-Hermitian, not idempotent, and boson-number
-        # changing. That is invisible on a number-conserving Hamiltonian
-        # (every off-diagonal piece has exactly zero expectation value in
-        # a state of definite total N) and gives negative "probabilities"
-        # as soon as the Hamiltonian breaks boson-number conservation.
-        for i in range(self.nsites): # loop over sites
-            ops = ids[i]*0.0 # initialize
-            for n in range(ops.shape[0]): # loop over occupations
-                name = "N"+str(n) # name
-                op = ops*0.0 # initialize
-                op[n,n] = 1.0 # the projector |n><n| on this site
-                op = one2many(ids,op,i) # to many-body
-                dop[(name,i)] = op
-        # create density operators
-        self.operators = dop # store dictionary
+        self.localdim = [int(n) for n in maxnb] # occupation digits
+        self._maxdim = 10000 # the cap of what is built, full space or sector
+    def _local(self,name,i):
+        """The local d x d matrix of a single-site name, None if unknown"""
+        n = self.localdim[i]
+        a = np.zeros((n,n),dtype=np.complex128)
+        for k in range(n-1): a[k,k+1] = np.sqrt(k+1) # A lowers n by one
+        ad = np.conjugate(a).T
+        if name=="A": return a
+        if name=="Adag": return ad
+        if name in ("N","density"): return ad@a
+        # the quadratures X = A + Adag and P = i(Adag - A), the same
+        # operators the DMRG backends build under these names
+        if name=="X": return a + ad
+        if name=="P": return 1j*(ad - a)
+        if name=="Id": return np.identity(n,dtype=np.complex128)
+        # "N<k>" is the projector |k><k| onto the state with exactly k
+        # bosons on this site, as on the DMRG backends
+        if name.startswith("N") and name[1:].isdigit():
+            k = int(name[1:])
+            if k>=n: return None
+            p = np.zeros((n,n),dtype=np.complex128)
+            p[k,k] = 1.0
+            return p
+        return None
+    def local_operator(self,name,i):
+        if not isinstance(i,(int,np.integer)) or not 0<=i<self.nsites:
+            raise ValueError("no boson site %r" % (i,))
+        M = self._local(name,int(i))
+        if M is None: return None
+        return [[(int(i),M)]]
+    def get_operator(self,name,i=0):
+        """A MultiOperator or an EDOperator as a (sector) matrix, or a
+        single-site name at site i on the full space, built on first read"""
+        if isinstance(name,str):
+            key = (name,i)
+            if key not in self.operators:
+                lo = self.local_operator(name,i)
+                if lo is None: raise KeyError(key)
+                self.check_full_space()
+                ids = [np.identity(n,dtype=np.complex128) for n in self.maxnb]
+                self.operators[key] = one2many(ids,lo[0][0][1],int(i))
+            return self.operators[key]
+        return EDchain.get_operator(self,name,i)
     def get_identity(self):
         """Identity operator"""
+        self.check_full_space()
         ids = [np.identity(n,dtype=np.complex128) for n in self.maxnb] # identities
         return one2many(ids)
 

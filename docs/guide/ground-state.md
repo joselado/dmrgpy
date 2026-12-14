@@ -190,8 +190,10 @@ native Hubbard chain, and `Nb` for bosons. Parafermion chains have none.
 With sectors we compute the addition spectrum $E_0(N)$, the charge gap
 $E_0(N+1)+E_0(N-1)-2E_0(N)$, and the magnetization curve, each point being
 a true ground state of its own sector. The same calls work with
-`mode="ED"`. On large chains a sector is also faster, by about 4 times at
-$n=60$.
+`mode="ED"`, where the size limit is on the dimension of the sector and
+not on the whole Hilbert space: two fermions on 30 sites are solved
+exactly. On large chains a sector is also faster with DMRG, by about 4
+times at $n=60$.
 
 ![Magnetization curves from sector energies](img/ground-state_sectors.png#only-light)
 ![Magnetization curves from sector energies](img/ground-state_sectors-dark.png#only-dark)

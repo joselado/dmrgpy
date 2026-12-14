@@ -1,14 +1,18 @@
-"""The ED backend builds every operator directly inside a conserved
-sector (edtk/sectorbuild.py), applying each term to the sector's basis
-states instead of building the full-space matrix and slicing it.
+"""The ED backend works inside a conserved sector without the full
+Hilbert space (edtk/sectorbuild.py): the sector's states are enumerated
+site by site from the local charges, and each term is applied to them by
+arithmetic on the local digits of the product basis.
 
-The checks are physics: on every ED class with a sector (spins 1/2 and 1,
-spinless fermions, the interleaved and the native spinful chains, bosons,
-the mixed spin-fermion chain) the sector matrices of H and of conserving
-operators equal the full-space matrices sliced by hand, the sector ground
-energy equals that of the full-space H restricted by hand, and an operator
-that changes a fixed charge is refused, in both directions: leaving the
-sector from its columns, and entering its rows from outside.
+The checks are physics: on every ED class with a sector (spins 1/2, 1 and
+mixed, spinless fermions, the interleaved and the native spinful chains,
+bosons with equal and unequal cutoffs, the mixed spin-fermion chain with a
+spin 1/2 and a spin 1 between fermion modes) the sector matrices of H and
+of conserving operators equal the full-space matrices sliced by hand, the
+sector ground energy equals that of the full-space H restricted by hand,
+and an operator that changes a fixed charge is refused, in both
+directions: leaving the sector from its columns, and entering its rows
+from outside. Beyond the old caps of the full space, a 30-site sector
+gives the exact one-particle answers of free fermions and of one magnon.
 """
 import numpy as np
 import pytest
@@ -119,6 +123,50 @@ def kondo_mixed():
     return mc, h, charges, ops
 
 
+def mixed_spins(n=4):
+    """Spins 1/2, 3/2, 1 and 1/2 on one chain"""
+    sc = spinchain.Spin_Chain([2, 4, 3, 2])
+    sc.mode = "ED"
+    h = 0
+    for i in range(n - 1):
+        h = h + sc.Sx[i] * sc.Sx[i + 1] + sc.Sy[i] * sc.Sy[i + 1] \
+              + 0.5 * sc.Sz[i] * sc.Sz[i + 1]
+    h = h + 0.3 * sc.Sz[1] * sc.Sz[1] + 0.2 * sc.Sz[0]
+    sc.set_hamiltonian(h)
+    ops = [sc.Sx[0] * sc.Sx[3] + sc.Sy[0] * sc.Sy[3], sc.Sz[1] * sc.Sz[2]]
+    return sc, h, {"Sz": 2 * sum(sc.Sz)}, ops
+
+
+def bosons_unequal():
+    """Cutoffs 2, 4 and 3 bosons: digits of different sizes"""
+    bc = bosonchain.Bosonic_Chain(3, maxnb=[2, 4, 3])
+    bc.mode = "ED"
+    h = 0
+    for i in range(2):
+        h = h + bc.Adag[i] * bc.A[i + 1] + bc.Adag[i + 1] * bc.A[i]
+    h = h + 0.4 * bc.N[1] * bc.N[1] + 0.3 * bc.Adag[0] * bc.A[2] \
+          + 0.3 * bc.Adag[2] * bc.A[0]
+    bc.set_hamiltonian(h)
+    ops = [bc.Adag[0] * bc.A[1], bc.N[2]]
+    return bc, h, {"Nb": sum(bc.N)}, ops
+
+
+def spin_one_mixed():
+    """A spin 1 between two fermion locations, with a hopping across it,
+    so the Jordan-Wigner string skips a spin site"""
+    mc = mixedchain.Mixed_Spin_Fermion_Chain(["F", "1", "F", "F"],
+                                            mode="ED")
+    hop = 0.6 * (mc.Cdagup[0] * mc.Cup[2] + mc.Cdagdn[0] * mc.Cdn[3]) \
+        + 0.4 * (mc.Cdagup[2] * mc.Cup[3] + mc.Cdagdn[2] * mc.Cdn[3])
+    h = 0.9 * mc.SS(0, 1) + 0.5 * mc.SS(1, 2) + hop + hop.get_dagger() \
+        + 0.7 * mc.Nup[3] * mc.Ndn[3] + 0.1 * mc.Sz[1]
+    mc.set_hamiltonian(h)
+    charges = mc.get_sector_charge_operators()
+    ops = [mc.Cdagup[0] * mc.Cdagdn[2] * mc.Cdn[3] * mc.Cup[0],
+           mc.SS(1, 3)]
+    return mc, h, charges, ops
+
+
 CASES = [
     pytest.param(heisenberg, dict(Sz=0), id="spin-half"),
     pytest.param(heisenberg, dict(Sz=2), id="spin-half-Sz2"),
@@ -128,6 +176,9 @@ CASES = [
     pytest.param(hubbard_native, dict(Nf=3, Sz=1), id="hubbard-native"),
     pytest.param(bosons, dict(Nb=3), id="bosons"),
     pytest.param(kondo_mixed, dict(Nf=2, Sz=1), id="mixed"),
+    pytest.param(mixed_spins, dict(Sz=1), id="mixed-spins"),
+    pytest.param(bosons_unequal, dict(Nb=3), id="bosons-unequal"),
+    pytest.param(spin_one_mixed, dict(Nf=3, Sz=1), id="mixed-spin-one"),
 ]
 
 
@@ -232,3 +283,74 @@ def test_a_hamiltonian_that_changes_the_charge_is_refused(monkeypatch):
     fc.set_conserved_sector(Nf=2)
     with pytest.raises(ValueError):
         fc.gs_energy(mode="ED")
+
+
+def test_a_sector_beyond_the_full_space_cap_is_exact():
+    """30 sites, a full space of 2^30 states, far above the caps of a
+    full-space build: two free fermions give the sum of the two lowest
+    single-particle levels, and one magnon of the Heisenberg ferromagnet
+    the lowest level of its hopping problem"""
+    n = 30
+    rng = np.random.default_rng(1)
+    eps = rng.uniform(-1, 1, n)
+    fc = fermionchain.Fermionic_Chain(n)
+    fc.mode = "ED"
+    h = 0
+    for i in range(n - 1):
+        h = h + fc.Cdag[i] * fc.C[i + 1] + fc.Cdag[i + 1] * fc.C[i]
+    for i in range(n):
+        h = h + eps[i] * fc.N[i]
+    fc.set_hamiltonian(h)
+    fc.set_conserved_sector(Nf=2)
+    T = np.diag(eps) + np.diag(np.ones(n - 1), 1) + np.diag(np.ones(n - 1), -1)
+    w, U = np.linalg.eigh(T)
+    assert fc.gs_energy(mode="ED") == pytest.approx(w[0] + w[1], abs=1e-10)
+    rho = U[:, :2] @ U[:, :2].T
+    assert fc.vev(fc.Cdag[0] * fc.C[5], mode="ED").real \
+        == pytest.approx(rho[5, 0], abs=1e-10)
+    sc = spinchain.Spin_Chain([2] * n)
+    sc.mode = "ED"
+    h = 0
+    for i in range(n - 1):
+        h = h + sc.Sx[i] * sc.Sx[i + 1] + sc.Sy[i] * sc.Sy[i + 1] \
+              + sc.Sz[i] * sc.Sz[i + 1]
+    sc.set_hamiltonian(h)
+    sc.set_conserved_sector(Sz=n - 2) # one spin flipped
+    M = np.zeros((n, n)) # the magnon hops with J/2 and pays J/2 per bond
+    for i in range(n - 1):
+        M[i, i + 1] = M[i + 1, i] = 0.5
+        M[i, i] -= 0.5
+        M[i + 1, i + 1] -= 0.5
+    e_ref = (n - 1) / 4 + np.linalg.eigvalsh(M)[0]
+    assert sc.gs_energy(mode="ED") == pytest.approx(e_ref, abs=1e-10)
+
+
+def test_a_boson_sector_beyond_the_full_space_cap_is_exact():
+    """One boson on 12 sites with three states each: a full space of 3^12
+    states, above the cap, and a sector of 12 states whose ground energy
+    is the lowest level of the hopping matrix"""
+    n = 12
+    bc = bosonchain.Bosonic_Chain(n, maxnb=[3] * n)
+    bc.mode = "ED"
+    eps = np.linspace(-0.5, 0.5, n)
+    h = 0
+    for i in range(n - 1):
+        h = h + bc.Adag[i] * bc.A[i + 1] + bc.Adag[i + 1] * bc.A[i]
+    for i in range(n):
+        h = h + eps[i] * bc.N[i] + 0.7 * bc.N[i] * bc.N[i]
+    bc.set_hamiltonian(h)
+    bc.set_conserved_sector(Nb=1)
+    T = np.diag(eps + 0.7) + np.diag(np.ones(n - 1), 1) \
+        + np.diag(np.ones(n - 1), -1)
+    assert bc.gs_energy(mode="ED") == pytest.approx(
+        np.linalg.eigvalsh(T)[0], abs=1e-10)
+
+
+def test_a_chain_beyond_a_64_bit_basis_index_is_refused():
+    """64 spins 1/2 have 2^64 basis states, which no 64-bit index lists"""
+    sc = spinchain.Spin_Chain([2] * 64)
+    sc.mode = "ED"
+    sc.set_hamiltonian(sum(sc.Sz[i] * sc.Sz[i + 1] for i in range(63)))
+    sc.set_conserved_sector(Sz=62)
+    with pytest.raises(ValueError):
+        sc.gs_energy(mode="ED")

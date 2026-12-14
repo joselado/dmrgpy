@@ -77,7 +77,7 @@ def test_ed_boson_occupation_operators_are_projectors():
     dim = 9
     total = np.zeros((dim, dim), dtype=np.complex128)
     for k in range(3):
-        M = dense(b.operators[("N" + str(k), 0)])
+        M = dense(b.get_operator("N" + str(k), 0))
         assert np.allclose(M, M.conj().T), "N%d is not Hermitian" % k
         assert np.allclose(M @ M, M), "N%d is not a projector" % k
         total = total + M

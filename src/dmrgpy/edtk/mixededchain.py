@@ -65,16 +65,6 @@ def _local_dimension(code):
             % (code,))
 
 
-def _kron(mats):
-    """Sparse Kronecker product of a list of local matrices"""
-    out = sparse.csc_matrix(np.array([[1.0]],dtype=np.complex128))
-    for m in mats:
-        out = sparse.kron(out,sparse.csc_matrix(m,dtype=np.complex128),
-                format="csc")
-    out.eliminate_zeros()
-    return out
-
-
 class MixedSpinFermionED(EDchain):
     """ED object for a list of physical site type codes, 0 for a spinless
     fermion mode and 2S+1 for a spin S (the same list the DMRG session of
@@ -85,15 +75,13 @@ class MixedSpinFermionED(EDchain):
         self.ns = len(self.site_types)
         self.localdim = [_local_dimension(c) for c in self.site_types]
         self.fermionic = [c==0 for c in self.site_types]
-        dim = int(np.prod(self.localdim))
-        if dim>maxdim:
-            raise ValueError("Hilbert space dimension %d exceeds the maximum "
-                    "allowed for ED (%d); use DMRG instead" % (dim,maxdim))
-        self.size = dim
+        # the cap is on what is built: the full space when an operator is
+        # asked for there, the sector when one is set
+        self._maxdim = maxdim
+        self.size = self.full_dimension()
         self.hamiltonian = None # MultiOperator, set by the chain
         self.wf0 = None # ground state
         self.e0 = None # ground state energy
-        self._ids = [np.identity(d,dtype=np.complex128) for d in self.localdim]
         # local matrices of each site type
         a = np.array([[0.,1.],[0.,0.]],dtype=np.complex128) # a|1> = |0>
         self._fermion_local = {"A":a, "Adag":a.T.copy(),
@@ -112,33 +100,38 @@ class MixedSpinFermionED(EDchain):
             ops["S+"],ops["S-"] = sp,sm
             self._spin_local[dim] = ops
         return self._spin_local[dim]
-    def _build(self,name,i):
-        """Many-body matrix of the single-site name at physical site i"""
-        if name=="Id": return self.get_identity()
+    def local_operator(self,name,i):
+        """The single-site name at physical site i on the digits: a
+        fermion operator carries F on the fermion modes to its left"""
+        if name=="Id": return [[]]
         if not isinstance(i,(int,np.integer)) or not 0<=i<self.ns:
             raise ValueError("the mixed-chain ED backend has no physical "
                     "site %r (it has %d)" % (i,self.ns))
-        mats = list(self._ids)
+        i = int(i)
         if self.fermionic[i]:
             loc = self._fermion_local
-            if name in ("N","density","n"): mats[i] = loc["N"]
-            elif name in ("A","Adag","F"): mats[i] = loc[name]
-            elif name in ("C","Cdag"):
-                mats[i] = loc["A"] if name=="C" else loc["Adag"]
-                for k in range(i): # Jordan-Wigner string, fermion modes only
-                    if self.fermionic[k]: mats[k] = loc["F"]
-            else:
+            if name in ("N","density","n"): return [[(i,loc["N"])]]
+            if name in ("A","Adag","F"): return [[(i,loc[name])]]
+            if name in ("C","Cdag"):
+                string = [(k,loc["F"]) for k in range(i) if self.fermionic[k]]
+                return [string+[(i,loc["A"] if name=="C" else loc["Adag"])]]
+            return None
+        ops = self._spin_ops(self.localdim[i])
+        if name in ops: return [[(i,ops[name])]]
+        return None
+    def _build(self,name,i):
+        """Many-body matrix of the single-site name at physical site i"""
+        if name=="Id": return self.get_identity()
+        lo = self.local_operator(name,i)
+        if lo is None:
+            if self.fermionic[i]:
                 raise ValueError("the mixed-chain ED backend has no operator "
                         "%r on the fermion mode %d (it builds C, Cdag, N, A, "
                         "Adag, F and Id there)" % (name,i))
-        else:
-            ops = self._spin_ops(self.localdim[i])
-            if name in ops: mats[i] = ops[name]
-            else:
-                raise ValueError("the mixed-chain ED backend has no operator "
-                        "%r on the spin site %d (it builds Sx, Sy, Sz, Sp, "
-                        "Sm, S2, Sx2, Sy2, Sz2, F and Id there)" % (name,i))
-        return _kron(mats)
+            raise ValueError("the mixed-chain ED backend has no operator "
+                    "%r on the spin site %d (it builds Sx, Sy, Sz, Sp, "
+                    "Sm, S2, Sx2, Sy2, Sz2, F and Id there)" % (name,i))
+        return self.full_from_local(lo)
     def get_operator(self,name,i=0):
         """Return an operator: a MultiOperator or an EDOperator as a
         (sector-restricted) many-body matrix, or a single-site name at

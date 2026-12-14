@@ -1,48 +1,72 @@
-
-from __future__ import print_function
+"""ED object of a spin chain: the spins of every site, in a product basis
+whose first spin runs fastest. A single-site operator is a small matrix
+on one digit of the basis index (local_operator), so in a conserved
+sector the operators are built on the sector's states only
+(edtk/sectorbuild.py). The full-space single-site matrices are built on
+first read, under the cap maxsize."""
 import scipy.sparse as sparse
 import numpy as np
 from .. import multioperator
 from ..edtk import edchain
+from .chain import local_spin_matrices
 
-maxsize = 300000 # maximum matrix size
+maxsize = 300000 # maximum dimension of a full-space build
 
 
 def get_dimension(spins):
   size = 1
   for s in spins:
-    size *= 2*s+1
-  return int(size)
+    size *= int(round(2*s+1))
+  return size
+
+
+_NAMES = {"X":0,"Sx":0,"Y":1,"Sy":1,"Z":2,"Sz":2}
 
 
 class Spin_chain(edchain.EDchain):
-  size = 0 # size of the Hamiltonian
   def build(self,spins):
     """Creates a spin chain, using as input the spins list"""
-    if get_dimension(spins)>maxsize:
-      raise ValueError("Hilbert space dimension %d exceeds the maximum "
-                       "allowed for ED (%d); use DMRG instead"
-                       % (get_dimension(spins),maxsize))
-    from . import chain
-    ###############################
-    # now build the spin operators #
-    ###############################
-    sobj = chain.get_chain(spins) # return a list of classes with the spins
     self.nspins = len(spins)
     self.spins = spins
-    self.basis = sobj.basis # store the basis
-    self.sxi = sobj.sxi  # store different sx
-    self.syi = sobj.syi  # store different sy
-    self.szi = sobj.szi  # store different sz
-    self.sx = sobj.sx  # store sx
-    self.sy = sobj.sy  # store sy
-    self.sz = sobj.sz  # store sz
+    self.localdim = [int(round(2*s+1)) for s in spins]
+    self._maxdim = maxsize
+    self.size = get_dimension(spins) # dimension of the full space
+    self._local = dict() # spin -> (sx,sy,sz)
+    self._full = dict() # (component, site) -> full-space matrix
     self.wf0 = None # ground state
     self.e0 = None # ground state energy
     self.hamiltonian = None # Hamiltonian, as a multioperator
-    self.size = self.sxi[0].shape[0] # store size of the Hamiltonian
+  def digit_strides(self):
+    """The first spin runs fastest"""
+    self.check_index_range()
+    st = np.ones(len(self.localdim),dtype=np.int64)
+    for s in range(1,len(st)): st[s] = st[s-1]*self.localdim[s-1]
+    return st
+  def _spin_matrices(self,i):
+    s = self.spins[i]
+    if s not in self._local: self._local[s] = local_spin_matrices(s)
+    return self._local[s]
+  def local_operator(self,name,i):
+    if name=="Id": return [[]]
+    if name not in _NAMES: return None
+    if not isinstance(i,(int,np.integer)) or not 0<=i<self.nspins:
+      raise ValueError("the ED spin chain has no site %r" % (i,))
+    return [[(int(i),self._spin_matrices(i)[_NAMES[name]])]]
+  def _component(self,c,i):
+    key = (c,i)
+    if key not in self._full:
+      self._full[key] = self.full_from_local(
+              [[(int(i),self._spin_matrices(i)[c])]])
+    return self._full[key]
+  @property
+  def sxi(self): return [self._component(0,i) for i in range(self.nspins)]
+  @property
+  def syi(self): return [self._component(1,i) for i in range(self.nspins)]
+  @property
+  def szi(self): return [self._component(2,i) for i in range(self.nspins)]
   def get_identity(self):
-      return sparse.identity(self.sx.shape[0],dtype=np.complex128)
+      self.check_full_space()
+      return sparse.identity(self.size,dtype=np.complex128)
   def get_operator(self,name,i=0):
       """Return an operator"""
       if type(name)==multioperator.MultiOperator:
@@ -50,27 +74,18 @@ class Spin_chain(edchain.EDchain):
           return self.operator_matrix(name)
       elif type(name)==edchain.EDOperator:
           # an already-built ED operator (toMPO(mode="ED")); the base
-          # class understands one, and this override has to as well, or
-          # the documented build-once fast path dies here with a bare
-          # `raise` on every submode that goes through get_operator
+          # class understands one, and this override has to as well
           # (submode="TD", via edtk/timedependent.py::evolution_DC)
           return name.SO
+      elif name in _NAMES: return self._component(_NAMES[name],i)
+      elif name=="Id": return self.get_identity()
+      # a name this builder does not know, or a chain with no Hamiltonian
+      # whose None reached this line, is refused by name
+      elif isinstance(name,str):
+          raise ValueError("the ED spin chain has no single-site "
+                  "operator named %r (it builds Sx, Sy, Sz and Id, also "
+                  "spelled X, Y and Z)" % (name,))
       else:
-        if name=="X" or name=="Sx": return self.sxi[i]
-        elif name=="Y" or name=="Sy": return self.syi[i]
-        elif name=="Z" or name=="Sz": return self.szi[i]
-        elif name=="Id": return self.get_identity()
-        # This used to be `print(name); raise`, a bare raise with no
-        # active exception, so mode="ED" died with "No active exception to
-        # reraise" on a single-site name this builder does not know (ISy,
-        # Adag, 2026-09-24 record's leads) and on a chain with no
-        # Hamiltonian, whose None reached this line (2026-09-25b hole hunt,
-        # finding 6, now refused by name before it gets here)
-        elif isinstance(name,str):
-            raise ValueError("the ED spin chain has no single-site "
-                    "operator named %r (it builds Sx, Sy, Sz and Id, also "
-                    "spelled X, Y and Z)" % (name,))
-        else:
-            raise TypeError("the ED spin chain cannot build an operator "
-                    "from %r (%s): expected a MultiOperator, an EDOperator "
-                    "or a single-site name" % (name,type(name).__name__))
+          raise TypeError("the ED spin chain cannot build an operator "
+                  "from %r (%s): expected a MultiOperator, an EDOperator "
+                  "or a single-site name" % (name,type(name).__name__))

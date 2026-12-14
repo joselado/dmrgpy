@@ -105,8 +105,70 @@ class EDchain():
         # see set_conserved_sector() below and Many_Body_Chain.
         # set_conserved_sector(), which is the public entry point.
         self.conserved_sector = None # dict {name: target}, or None
-        self._sector_mask = None # boolean array over the full ED basis
-        self._sector_charge = None # dict {name: charge per basis state}
+        self._sector_cols = None # sorted full-space indices of the sector
+        self._sector_charge = None # dict {name: (kind, charge table)}
+    ##########################################
+    # the product basis, digit by digit      #
+    ##########################################
+    # An ED basis state is a list of local digits, one per site, at the
+    # full-space index sum_s digit_s*stride_s. The default is the order of
+    # a Kronecker product, the last site running fastest; a class with
+    # another order overrides digit_strides. A class that can describe a
+    # single-site name by small matrices on the digits implements
+    # local_operator, and then its operators are built inside a conserved
+    # sector without the full space (edtk/sectorbuild.py).
+    _maxdim = None # largest space this class builds, None for no cap
+    def check_index_range(self):
+        """Refuse a full space whose basis index does not fit in int64"""
+        if self.full_dimension()>=2**62:
+            raise ValueError("this chain has %d basis states, more than a "
+                    "64-bit basis index holds, so ED cannot list a sector "
+                    "of it; use DMRG instead" % self.full_dimension())
+    def digit_strides(self):
+        """Stride of every digit in the full-space index, as int64"""
+        self.check_index_range()
+        d = [int(x) for x in self.localdim]
+        st = np.ones(len(d),dtype=np.int64)
+        for s in range(len(d)-2,-1,-1): st[s] = st[s+1]*d[s+1]
+        return st
+    def full_dimension(self):
+        """Dimension of the full Hilbert space, with no matrix built"""
+        out = 1
+        for x in self.localdim: out *= int(x)
+        return out
+    def local_operator(self,name,i):
+        """The single-site name at site i as a sum of tensor products of
+        local matrices: a list of products, each a list of (digit, d x d
+        array). None when this class has no local description"""
+        return None
+    def check_full_space(self):
+        """Refuse to build on a full space above this class's cap"""
+        if self._maxdim is None: return
+        dim = self.full_dimension()
+        if dim>self._maxdim:
+            raise ValueError("Hilbert space dimension %d exceeds the maximum "
+                    "allowed for ED (%d); set a conserved sector or use DMRG "
+                    "instead" % (dim,self._maxdim))
+    def full_from_local(self,products):
+        """The full-space matrix of a sum of local tensor products"""
+        self.check_full_space()
+        st = self.digit_strides()
+        order = np.argsort(-st,kind="stable") # most significant first
+        out = None
+        for prod in products:
+            mats = dict()
+            for (k,M) in prod:
+                mats[k] = mats[k]@M if k in mats else np.asarray(M)
+            tmp = sparse.csc_matrix(np.array([[1.0]],dtype=np.complex128))
+            for k in order:
+                M = mats.get(k)
+                if M is None: M = sparse.identity(int(self.localdim[k]),
+                        dtype=np.complex128,format="csc")
+                tmp = sparse.kron(tmp,sparse.csc_matrix(M,
+                        dtype=np.complex128),format="csc")
+            out = tmp if out is None else out + tmp
+        out.eliminate_zeros()
+        return out
     ##########################################
     # conserved-sector (quantum number) mode #
     ##########################################
@@ -119,20 +181,21 @@ class EDchain():
         supplied by the Many_Body_Chain this object was built for (see
         Many_Body_Chain.get_sector_charge_operators).
 
-        The mechanism is the one the sector tests already use as their
-        reference: a conserved charge is diagonal in the ED product
-        basis, so a sector is a *set of basis states* and confining the
-        calculation to it is taking a submatrix. Every many-body operator
-        this object assembles from a MultiOperator is restricted to those
-        basis states before it is handed out, so the eigensolver, the
-        expectation values, the correlators and the dynamics all run
-        inside the sector and nowhere else.
+        A conserved charge is diagonal in the ED product basis, so a
+        sector is a set of basis states, kept as their sorted full-space
+        indices (_sector_cols). Every many-body operator this object
+        assembles from a MultiOperator is built on those states, so the
+        eigensolver, the expectation values, the correlators and the
+        dynamics all run inside the sector and nowhere else.
 
-        The matrices are built on the sector's basis states directly
-        (operator_matrix, edtk/sectorbuild.py), so an operator costs the
-        size of the sector; the single-site operators and the mask are
-        still over the full basis.
+        When the charges are sums of single-site terms and the class has
+        a local description of its operators, the states are enumerated
+        site by site and the operators built by digit arithmetic
+        (edtk/sectorbuild.py): nothing of the size of the full space is
+        formed, and the cap of the class applies to the sector dimension.
+        Otherwise the charges are read on the full space.
         """
+        from . import sectorbuild
         # any cached matrix/spectrum was built for the previous sector
         self.EDHamiltonian = None
         self.Diagonalized_Hamiltonian = None
@@ -141,9 +204,8 @@ class EDchain():
         self.e0 = None # the stored energy was that of the previous sector
         self._lowest_energy = None
         self.conserved_sector = None # cleared first: the charge operators
-        self._sector_mask = None     # below must be assembled unrestricted
+        self._sector_cols = None     # below must be assembled unrestricted
         self._sector_charge = None
-        self._sector_pos = None
         if not qns: return # sector targeting off, nothing else to do
         charges = charges or dict()
         if not charges:
@@ -155,43 +217,54 @@ class EDchain():
             raise ValueError(
                 "unknown conserved quantity "+str(unknown)+" for this chain; "
                 "it offers "+str(sorted(charges)))
-        sel = None # boolean mask over the full basis
-        cs = dict() # charge of every basis state, per quantity
-        n = self.get_identity().shape[0]
-        for k in sorted(qns):
-            q = None
-            if direct_sector_build: # from the single-site diagonals
-                from . import sectorbuild
-                q = sectorbuild.charge_diagonal(self,charges[k],n)
-                if q is not None:
-                    if np.max(np.abs(q.imag),initial=0.)>1e-8:
-                        raise ValueError("the conserved quantity "+str(k)
-                                +" is not real")
-                    q = q.real
-            if q is None: # a factor that is not diagonal, or not sparse
+        tables = None
+        if direct_sector_build:
+            tables = dict()
+            for k in sorted(qns):
+                t = sectorbuild.local_charge(self,charges[k])
+                if t is None: tables = None ; break
+                tables[k] = ("local",t)
+        if tables is not None: # site by site, nothing on the full space
+            cols = sectorbuild.sector_states(self,qns,
+                    {k:tables[k][1] for k in tables},maxdim=self._maxdim)
+        else: # the charges read on the full space
+            self.check_full_space()
+            sel = None
+            tables = dict()
+            for k in sorted(qns):
                 Q = multioperator.MO2matrix(charges[k],self) # full space
                 q = _diagonal_of(Q,k) # values on the basis states
-            cs[k] = q
-            si = np.abs(q-float(qns[k]))<1e-6
-            sel = si if sel is None else (sel & si)
-        if not sel.any():
+                tables[k] = ("full",q)
+                si = np.abs(q-float(qns[k]))<1e-6
+                sel = si if sel is None else (sel & si)
+            cols = np.flatnonzero(sel).astype(np.int64)
+        if len(cols)==0:
             raise ValueError(
                 "empty sector "+str(dict(qns))+": no basis state of this "
                 "chain carries those quantum numbers")
-        self._sector_charge = cs
-        self._sector_mask = sel
+        self._sector_charge = tables
+        self._sector_cols = cols
         self.conserved_sector = {k:qns[k] for k in qns}
+    def sector_charge_of(self,k,idx):
+        """The conserved quantity k on the full-space basis states idx"""
+        from . import sectorbuild
+        kind,t = self._sector_charge[k]
+        idx = np.asarray(idx,dtype=np.int64)
+        if kind=="full": return t[idx]
+        return sectorbuild.charge_values(t,self.digit_strides(),idx)
     def sector_dimension(self):
         """Dimension of the space this chain actually works in -- the size
         of the conserved sector if one is set, the full Hilbert space
         otherwise"""
-        if self._sector_mask is None: return self.get_identity().shape[0]
-        return int(np.sum(self._sector_mask))
+        if self._sector_cols is None:
+            self.check_full_space() # every caller builds on this space
+            return self.full_dimension()
+        return len(self._sector_cols)
     def sector_nonconserving(self,A,tol=1e-10):
-        """Names of the conserved quantities the many-body matrix A does
-        not commute with (empty when no sector is set). The charges are
-        diagonal, so this is just "does A connect two basis states of
-        different charge", checked on A's own nonzero entries."""
+        """Names of the conserved quantities the full-space many-body
+        matrix A does not commute with (empty when no sector is set). The
+        charges are diagonal, so this is just "does A connect two basis
+        states of different charge", checked on A's own nonzero entries."""
         if self._sector_charge is None: return []
         M = A.tocoo() if sparse.issparse(A) else sparse.coo_matrix(np.asarray(A))
         if M.nnz==0: return []
@@ -203,22 +276,23 @@ class EDchain():
         rows,cols = np.asarray(M.row)[big],np.asarray(M.col)[big]
         out = []
         for k in sorted(self._sector_charge):
-            q = self._sector_charge[k]
-            if np.any(np.abs(q[rows]-q[cols])>1e-9): out.append(k)
+            if np.any(np.abs(self.sector_charge_of(k,rows)
+                             -self.sector_charge_of(k,cols))>1e-9):
+                out.append(k)
         return out
     def sector_restrict(self,A,name=None):
-        """Restrict an assembled many-body operator to the conserved
-        sector, refusing the ones that do not conserve it.
+        """Restrict an assembled full-space many-body operator to the
+        conserved sector, refusing the ones that do not conserve it.
 
         Refusing rather than silently projecting matches what the DMRG
         backends do with a flux-violating operator, and it is not merely
         cosmetic: P.A.P is exact for a static expectation value but
-        identically *zero* for a charge-changing operator, so a dynamical
+        wrong for anything that applies A and then propagates (the KPM
         correlator of C/S+ inside a fixed-charge sector would come back as
         a clean, wrong zero instead of an error."""
-        if self._sector_mask is None: return A # no sector, nothing to do
+        if self._sector_cols is None: return A # no sector, nothing to do
         self._refuse_nonconserving(self.sector_nonconserving(A),name)
-        sel = np.where(self._sector_mask)[0]
+        sel = self._sector_cols
         return A[sel,:][:,sel] # the sector's submatrix
     def _refuse_nonconserving(self,bad,name):
         if len(bad)>0:
@@ -230,28 +304,41 @@ class EDchain():
     def operator_matrix(self,MO,name=None):
         """The matrix of the MultiOperator MO in this chain's basis: the
         full space, or the conserved sector when one is set, where an
-        operator that changes a fixed charge is refused (sector_restrict).
+        operator that changes a fixed charge is refused.
 
         In a sector the matrix is built on the sector's basis states
         directly (edtk/sectorbuild.py). The refusal is decided on the
         entries that connect the sector to the rest, summed over all terms,
         in both directions; an operator that changes a charge only between
-        states outside the sector is zero in it, and is not refused."""
+        states outside the sector is zero in it, and is not refused. An
+        operator with a factor that has no local description is built on
+        the full space and sliced."""
         if name is None: name = MO
-        if self._sector_mask is not None and direct_sector_build:
+        if self._sector_cols is not None and direct_sector_build:
             from . import sectorbuild
             got = sectorbuild.sector_matrix(self,MO)
             if got is not None:
                 A,bad = got
                 self._refuse_nonconserving(bad,name)
                 return A
+            if self._maxdim is not None \
+                    and self.full_dimension()>self._maxdim:
+                miss = sectorbuild.first_without_local(self,MO)
+                raise ValueError("the ED backend cannot build %s in the "
+                        "conserved sector %s: its factor %r on site %r is "
+                        "known only on the full Hilbert space, whose "
+                        "dimension %d is above the cap of %d"
+                        % (_operator_label(name),self.conserved_sector,
+                           miss[0],miss[1],self.full_dimension(),
+                           self._maxdim))
         return self.sector_restrict(multioperator.MO2matrix(MO,self),name)
     def sector_embed(self,v):
         """Scatter a vector living in the conserved sector back into the
         full Hilbert space, padding with the zeros the sector forbids"""
-        if self._sector_mask is None: return v
-        out = np.zeros(self._sector_mask.shape[0],dtype=np.complex128)
-        out[self._sector_mask] = v
+        if self._sector_cols is None: return v
+        self.check_full_space()
+        out = np.zeros(self.full_dimension(),dtype=np.complex128)
+        out[self._sector_cols] = v
         return out
     def get_operator(self,name,i=0):
         """Return an operator"""
@@ -478,6 +565,7 @@ class EDchain():
         self.operators[(name,i)] = op # store in the dictionary
     def get_identity(self):
         if self.Identity is None:
+            self.check_full_space()
             ids = [np.identity(n,dtype=np.complex128) for n in self.localdim] 
             op = one2many(ids,ids[0],0) # one to many body
             self.Identity = op
@@ -575,7 +663,7 @@ class State():
             # no conserved sector is set (sector_restrict, which refuses an
             # operator that changes the charge, works on the matrix)
             if multioperator.matrix_free_apply \
-                    and getattr(self.MBO,"_sector_mask",None) is None:
+                    and getattr(self.MBO,"_sector_cols",None) is None:
                 w = multioperator.apply_to_vector(a,self.MBO,self.v)
             if w is None:
                 A = self.MBO.MO2matrix(a)  # get the matrix

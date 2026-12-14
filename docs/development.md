@@ -2871,31 +2871,53 @@ Three pieces:
   chain's own operators rather than from a per-ED-class hook is what keeps
   the two spinful chains — with quite different mode layouts — from each
   needing a special case.
-- **`EDchain.set_conserved_sector(qns, charges)`** reads the diagonal of
-  each charge from the diagonals of its single-site factors
-  (`sectorbuild.charge_diagonal`), without assembling it; a charge with a
-  factor that is not diagonal is assembled on the full space and refused
-  by `_diagonal_of`. The per-quantity masks are intersected into
-  `self._sector_mask`, an array of bools over the full basis. An empty
-  intersection raises rather than producing a chain every later call
-  would fail in.
+- **The product basis, digit by digit.** An ED basis state is a list of
+  local digits, one per site, at the full-space index
+  sum_s digit_s*stride_s (`EDchain.digit_strides`: the Kronecker order
+  by default, the first site running fastest on the spin chain and on
+  `MBFermion`, where level k is bit k). Every ED class with a sector
+  (`pychain/build.py`'s `Spin_chain`, `MBFermion`, `BosonChain`,
+  `MixedSpinFermionED`) describes each single-site name by
+  `local_operator(name, i)`: a sum of tensor products of small matrices
+  on the digits. A fermion operator carries its Jordan-Wigner string as
+  `diag(1,-1)` on the digits it runs over, so `C_i` on `MBFermion` is
+  `F_0...F_{i-1} a_i` and on the mixed chain the string skips the spin
+  sites. A product of names is then one d x d matrix per digit, the
+  product in operator order of what each factor puts there, so the
+  strings of `C^dag_i C_j` cancel below min(i,j) by themselves.
+- **`EDchain.set_conserved_sector(qns, charges)`** reads each charge as a
+  sum of single-site diagonal terms (`sectorbuild.local_charge`) and
+  enumerates the states of the sector site by site
+  (`sectorbuild.sector_states`): the partial codes each suffix of sites
+  reaches are counted first, which gives the dimension before any state
+  is listed (and refuses a sector above the class's cap `_maxdim`), and
+  a partial state is kept only when the charge left can still be placed
+  by the sites that remain, so the work and the memory are the sector
+  dimension times the number of sites. The sector is
+  `self._sector_cols`, the sorted full-space indices of its states, and
+  the position of a state is a binary search. A charge that is not of
+  that form, or `direct_sector_build=False`, takes the full-space route:
+  the charge assembled and read by `_diagonal_of`. An empty sector
+  raises rather than producing a chain every later call would fail in.
 - **`EDchain.operator_matrix(MO)`** is the one route by which a
   `MultiOperator` becomes a matrix: `get_operator(MultiOperator)`,
   `MO2matrix`, the overrides of the spin, fermion and mixed ED classes,
-  and `MBFermion.get_hamiltonian` when every term of H came from
-  `add_multioperator`. In a sector it calls `edtk/sectorbuild.py`, which
-  applies every term to the sector's basis vectors as index arithmetic on
-  the stored single-site matrices (by columns, right to left), so a term
-  costs the sector dimension times d^k and no matrix of the full space
-  is formed. The sector basis keeps the order of `np.where(mask)`, which
-  `sector_embed`, `state_vector` and saved states rely on. The
-  single-site matrices stay full-space: they are the building blocks, and
-  restricting a factor is not the same as restricting the product.
-  `MBFermion.h`, the full-space accumulator of `add_hopping`/`add_pairing`/
-  `add_hubbard`, adds the `add_multioperator` terms only when it is read.
-  The module switch `edchain.direct_sector_build` sends everything back to
-  the old route, assembly on the full space and `sector_restrict(A)`, for
-  a test to compare.
+  `MBFermion.get_hamiltonian` and `MBFermion.get_correlator`. In a
+  sector it calls `sectorbuild.sector_matrix`, which applies every term
+  to the sector's states by digit arithmetic, so a term costs the sector
+  dimension times the entries of its local matrices and nothing of the
+  size of the full space is formed. A name with no local description (an
+  `EDOperator`, a name only the full space knows) sends the operator to
+  the full space and `sector_restrict(A)`. The full-space single-site
+  matrices are built on first read only, under the cap of the class
+  (300000 states for spins, 2^20 for `MBFermion` and the mixed chain,
+  10000 for bosons), so a chain in a sector never builds them and its cap
+  is on the sector, with the one limit that the full space must have
+  fewer than 2^62 states for a 64-bit index (`check_index_range`):
+  a 30-site chain with a full space of 2^30 states solves its two-fermion
+  or one-magnon sector exactly. The module switch
+  `edchain.direct_sector_build` sends everything back to the full-space
+  route for a test to compare.
 
 The direct build *refuses* an operator that does not commute with the
 charge. The check is not term by term: `Sx[i]*Sx[j]` alone changes Sz and
@@ -2940,8 +2962,8 @@ energies against an independent full-space-then-restrict reference, ED
 against `itensor_version=3` sector by sector, both spinful chains,
 bosons, the enforcement errors, and the DMRG refusal on an ED-only
 sector) and `tests/test_ed_sector_direct_build.py` (the direct build against
-the sliced full-space matrices on every ED class, and the refusals in both
-directions).
+the sliced full-space matrices on every ED class, the refusals in both
+directions, and a 30-site sector against free fermions and one magnon).
 
 Above `algebra.maxsize` (2000) that diagonalization is iterative, and
 `algebra.lowest_states` does **not** hand the Hermitian case to a single

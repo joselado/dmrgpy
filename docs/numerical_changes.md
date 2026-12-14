@@ -4218,3 +4218,35 @@ rounding of a cancellation is relative to, with no floor: an operator
 with coefficients of 1e8 that is zero in the polarized sector is no longer
 refused for its dust, and a charge-changing operator of size 1e-11 is
 refused, where both routes accepted it before.
+
+
+## The 2026-12-14 ED sectors without the full Hilbert space
+
+With a conserved sector, the ED backend no longer builds anything of the
+size of the full Hilbert space. The states of the sector are listed site
+by site from the local charges, and every operator is applied to them by
+arithmetic on the local digits of the product basis
+(`edtk/sectorbuild.py`). The single-site matrices on the full space are
+built only when they are read, which a chain in a sector never does.
+
+The numbers are the same up to rounding. The single-site operators of
+every ED class are identical, bit for bit, to the old ones, and the sector
+matrices agree with the full-space matrices sliced by the charges to
+1e-12 of their largest entry on every model of
+`tests/test_ed_sector_direct_build.py`. The sector basis and its order are
+unchanged.
+
+What raised and runs now: the caps of the ED classes are on what is built,
+the sector when one is set and the full space otherwise (300000 states for
+spins, 2^20 for the fermion chains and the mixed chain, 10000 for bosons).
+A chain of 30 sites in a sector of two fermions or of one magnon solves in
+0.2 s with a peak memory of 10 MB, and agrees with the free-fermion and
+one-magnon energies to 1e-15. A chain above the cap and without a sector
+raises when it first builds on the full space, not when it is created. A
+chain of 2^62 basis states or more raises even in a sector, since a 64-bit
+index cannot list its states.
+
+What went: `MBFermion.add_hopping`, `add_pairing` and `add_hubbard`, and
+the full-space Hamiltonian they fed; an ED fermion Hamiltonian is a
+MultiOperator. `pychain/` keeps only the ED spin chain and the local spin
+matrices, and `pychainwrapper.py` its three live functions.

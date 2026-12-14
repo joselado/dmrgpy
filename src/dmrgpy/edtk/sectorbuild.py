@@ -1,111 +1,160 @@
-"""The matrix of a MultiOperator inside a conserved sector, built on the
-sector's basis states directly.
+"""A conserved sector of an ED chain, and the matrix of a MultiOperator in
+it, built without any array of the size of the full Hilbert space.
 
-A conserved sector of an ED chain is a set of product basis states (the
-charges are diagonal), so the matrix of an operator in the sector is the
-block A[sel][:,sel] of its full-space matrix. Here that block is built
-without the full-space matrix: every term c*F1@...@Fk is applied to the
-sector's basis vectors as index arithmetic on the stored single-site
-operators. A product-basis single-site operator has at most d stored
-entries per column, so a term costs O(sector dimension x d^k) and no
-intermediate of the size of the full space is formed.
+The ED basis is a product basis: a basis state is a list of local
+digits, one per site, and its index in the full space is
+sum_s digit_s*stride_s (EDchain.digit_strides). Every single-site
+operator of an ED class is a sum of tensor products of small matrices
+on those digits (EDchain.local_operator); a fermion operator carries its
+Jordan-Wigner string as diagonal matrices on the digits it runs over. A
+product of such operators is again a tensor product, one d x d matrix
+per digit, the product in operator order of the matrices each factor
+puts there, so the strings of C^dag_i C_j cancel below min(i,j) by
+themselves and no sign is read off a state by hand.
 
-The charge check cannot be done term by term: Sx[i]*Sx[j] alone changes
-Sz, and only its sum with Sy[i]*Sy[j] conserves it. The entries that leave
-the sector are accumulated over all terms, summed, and refused only when
-what remains is above the relative threshold of
-EDchain.sector_nonconserving. Two directions are checked: A on the
-sector's columns must not leave the sector (B|gs> of a correlator), and
-A^dagger on them must not leave it either, which is A not reaching the
-sector's rows from outside (the A of <A G B>).
+A conserved sector is the set of basis states whose charges take the
+fixed values. A charge of the library (Sz, Nf, Nb) is a sum of
+single-site diagonal terms, so the states of the sector are enumerated
+site by site, keeping a partial state only when the charge left to place
+can still be reached by the sites that remain. The work and the memory
+are of the order of the sector dimension times the number of sites. The
+sector is stored as the sorted full-space indices of its states, so the
+position of a state is a binary search.
+
+The matrix of an operator in the sector applies every term to the
+sector's basis states by digit arithmetic. The charge check cannot be
+done term by term: Sx[i]*Sx[j] alone changes Sz, and only its sum with
+Sy[i]*Sy[j] conserves it. The entries that leave the sector are
+accumulated over all terms, summed, and refused only when what remains
+is above the relative threshold of EDchain.sector_nonconserving. Two
+directions are checked: A on the sector's columns must not leave the
+sector (B|gs> of a correlator), and A^dagger on them must not leave it
+either, which is A not reaching the sector's rows from outside (the A of
+<A G B>).
+
+An operator with a factor that has no local description (an EDOperator,
+a name only the full space knows) returns None here, and the caller
+builds it on the full space and slices it.
 """
-import weakref
+import math
 import numpy as np
 import scipy.sparse as sparse
 from .. import multioperator
 
-_IDENTITY = object() # an identity factor, skipped
-_factor_cache = dict() # id(matrix) -> (weakref, factor)
-
-# Entries are reduced into sparse matrices every this many, so that the
-# leaks of a large operator, about half of every Sx.Sx term before they
-# cancel against Sy.Sy, never sit in memory all at once.
+# Entries are reduced every this many, so that the leaks of a large
+# operator, about half of every Sx.Sx term before they cancel against
+# Sy.Sy, never sit in memory all at once.
 CHUNK = 2000000
 
-
-class _Factor():
-    """The stored entries of a square sparse matrix by columns, to apply
-    it. A csc matrix is read in place; any other format is copied once and
-    the copy lives as long as the matrix. Spins, MBFermion and the mixed
-    chain store their single-site operators by columns; the boson chain
-    stores Adag and N by rows, so a sector run keeps one copy of each."""
-    def __init__(self,F):
-        C = F.tocsc()
-        self.cols = (C.indptr,C.indices,C.data)
-    def rows(self):
-        """The entries by rows with conjugated values, to apply the
-        adjoint. Built for one call and not kept: a copy per factor for
-        the life of the chain is what the column storage avoids."""
-        ip,ix,dt = self.cols
-        n = len(ip)-1
-        R = sparse.csc_matrix((dt,ix,ip),shape=(n,n)).tocsr()
-        return (R.indptr,R.indices,np.conjugate(R.data))
+# Charges are compared on a grid of 2^-20, exact for the integer and
+# half-integer charges of the library, and finer than the 1e-6 window
+# the full-space route uses.
+_QGRID = 2.0**20
 
 
-def _is_identity(F,n):
-    """Whether the sparse matrix F is the identity, by its stored entries"""
-    if F.format=="dia":
-        return len(F.offsets)==1 and F.offsets[0]==0 \
-            and F.data.shape[1]>=n and np.all(F.data[0,:n]==1)
-    if F.format not in ("csc","csr") or F.nnz!=n: return False
-    return np.array_equal(np.diff(F.indptr),np.ones(n,dtype=F.indptr.dtype)) \
-        and np.array_equal(F.indices,np.arange(n)) and np.all(F.data==1)
+class _Local():
+    """A d x d matrix acting on one digit, stored by columns"""
+    def __init__(self,M,stride,d,k):
+        C = sparse.csc_matrix(np.asarray(M,dtype=np.complex128))
+        C.eliminate_zeros()
+        self.M = np.asarray(M,dtype=np.complex128)
+        self.stride = np.int64(stride)
+        self.d = np.int64(d)
+        self.cols = (C.indptr.astype(np.int64),C.indices.astype(np.int64),
+                     C.data.astype(np.complex128))
+        self.nnz = C.nnz
+        self.k = k # the digit
+        self._adj = None
+    def adjoint(self):
+        if self._adj is None:
+            self._adj = _Local(np.conjugate(self.M).T,self.stride,self.d,
+                               self.k)
+        return self._adj
 
 
-def _factor(F,n):
-    """The _Factor of F, _IDENTITY for an identity, None for anything that
-    is not a sparse n x n matrix. Kept per matrix object, since a chain's
-    single-site operators come back in every term."""
-    if not sparse.issparse(F) or F.shape!=(n,n): return None
-    key = id(F)
-    got = _factor_cache.get(key)
-    if got is not None and got[0]() is F: return got[1]
-    f = _IDENTITY if _is_identity(F,n) else _Factor(F)
-    try:
-        ref = weakref.ref(F,lambda r,k=key: _factor_cache.pop(k,None))
-    except TypeError: return f # cannot be kept, still usable
-    _factor_cache[key] = (ref,f)
-    return f
+def _is_eye(M):
+    return M.shape[0]==M.shape[1] and np.array_equal(M,np.eye(M.shape[0]))
 
 
-def _terms(MO,obj,n):
-    """(coefficient, factors without identities) per term of MO, or None
-    when a factor is not a sparse n x n matrix"""
+def _local_products(obj,name,i):
+    """The local description of a single-site name, cached on obj: a list
+    of products, each a list of (digit, d x d array); None when there is
+    none"""
+    cache = obj.__dict__.setdefault("_local_cache",dict())
+    key = (name,i)
+    if key not in cache:
+        try: cache[key] = obj.local_operator(name,i)
+        except (ValueError,KeyError,IndexError,TypeError): cache[key] = None
+    return cache[key]
+
+
+def _terms(MO,obj):
+    """(coefficient, list of _Local) per tensor-product term of MO, the
+    identity digits left out, or None when a factor has no local
+    description"""
+    if not hasattr(obj,"local_operator"): return None
+    strides = obj.digit_strides()
+    dims = obj.localdim
+    made = dict() # (digit, bytes of the matrix) -> _Local, for this call
     out = []
     for iop in multioperator._filter_small(MO.op):
-        fs = []
+        prods = [(complex(iop[0]),dict())]
         for t in iop[1:]:
-            f = _factor(obj.get_operator(t[0],t[1]),n)
-            if f is None: return None
-            if f is not _IDENTITY: fs.append(f)
-        out.append((complex(iop[0]),fs))
+            lo = _local_products(obj,t[0],t[1])
+            if lo is None: return None
+            new = []
+            for c,dct in prods:
+                for prod in lo:
+                    d2 = dict(dct)
+                    # the factors already in the product stand to the left
+                    for (k,M) in prod: d2[k] = d2[k]@M if k in d2 else M
+                    new.append((c,d2))
+            prods = new
+        for c,dct in prods:
+            fs = []
+            zero = False
+            for k in sorted(dct):
+                M = dct[k]
+                if _is_eye(M): continue
+                if not np.any(M): zero = True ; break
+                key = (k,M.tobytes())
+                if key not in made: made[key] = _Local(M,strides[k],dims[k],k)
+                fs.append(made[key])
+            if not zero: out.append((c,fs))
     return out
 
 
-def _step(cur,src,val,arrays):
-    """Apply one factor, given by its compressed arrays (indptr, indices,
-    data) along the direction applied, to the entries (current basis
-    state, source position, value)"""
-    ip,ix,dt = arrays
-    a = ip[cur]
-    cnt = ip[cur+1]-a
+def first_without_local(obj,MO):
+    """(name, site) of the first factor of MO with no local description"""
+    for iop in multioperator._filter_small(MO.op):
+        for t in iop[1:]:
+            if _local_products(obj,t[0],t[1]) is None: return (t[0],t[1])
+    return (None,None)
+
+
+def _step(cur,src,val,f):
+    """Apply the local matrix f to the entries (basis state, source
+    position, value)"""
+    ip,ix,dt = f.cols
+    a = (cur//f.stride)%f.d # the digit f acts on
+    base = cur - a*f.stride
+    start = ip[a]
+    cnt = ip[a+1]-start
     tot = int(cnt.sum())
-    # the concatenated ranges a[k]..a[k]+cnt[k]-1, without a Python loop
-    off = np.repeat(a-(np.cumsum(cnt)-cnt),cnt)
-    k = np.arange(tot,dtype=off.dtype)+off
+    # the concatenated ranges start[k]..start[k]+cnt[k]-1, without a loop
+    off = np.repeat(start-(np.cumsum(cnt)-cnt),cnt)
+    k = np.arange(tot,dtype=np.int64)+off
     val = np.repeat(val,cnt)*dt[k]
-    keep = val!=0 # explicit zeros (the end of a spin ladder) add nothing
-    return ix[k][keep],np.repeat(src,cnt)[keep],val[keep]
+    cur = np.repeat(base,cnt)+ix[k]*f.stride
+    return cur,np.repeat(src,cnt),val
+
+
+def positions(cols,cur):
+    """Position in the sector (sorted full-space indices cols) of every
+    state in cur, -1 outside"""
+    p = np.searchsorted(cols,cur)
+    p[p>=len(cols)] = 0
+    return np.where(cols[p]==cur,p,-1)
 
 
 class _Sum():
@@ -136,37 +185,66 @@ class _Sum():
         return self.total
 
 
-def _apply_terms(terms,cols,pos,adjoint,inside):
+class _Leaks():
+    """(source position, full-space state reached, value) triples summed
+    over equal pairs, with no array of the size of the full space"""
+    def __init__(self):
+        self.parts = []
+        self.size = 0
+    def add(self,s,t,v):
+        if len(v)==0: return
+        self.parts.append((s,t,v))
+        self.size += len(v)
+        if self.size>CHUNK: self._reduce()
+    def _reduce(self):
+        if not self.parts: return
+        s = np.concatenate([p[0] for p in self.parts])
+        t = np.concatenate([p[1] for p in self.parts])
+        v = np.concatenate([p[2] for p in self.parts])
+        o = np.lexsort((t,s))
+        s,t,v = s[o],t[o],v[o]
+        new = np.ones(len(s),dtype=bool)
+        new[1:] = (s[1:]!=s[:-1]) | (t[1:]!=t[:-1])
+        at = np.flatnonzero(new)
+        v = np.add.reduceat(v,at)
+        # the leaks that cancel exactly (the S+S+ pairs of Sx.Sx+Sy.Sy)
+        # leave nothing to check, and kept they would be sorted again at
+        # every later reduction
+        nz = v!=0
+        self.parts = [(s[at][nz],t[at][nz],v[nz])]
+        self.size = int(np.count_nonzero(nz))
+    def result(self):
+        self._reduce()
+        if not self.parts:
+            z = np.zeros(0,dtype=np.int64)
+            return z,z,np.zeros(0,dtype=np.complex128)
+        return self.parts[0]
+
+
+def _apply_terms(terms,cols,adjoint,inside):
     """Apply every term (its adjoint with adjoint=True) to the sector's
-    basis vectors cols. Entries that stay in the sector go to `inside`
+    basis states cols. Entries that stay in the sector go to `inside`
     (row = sector position reached, column = source), when it is given;
-    the ones that leave it are returned as a matrix with row = source
-    position and column = the full-space basis state reached, so that no
-    array of the size of the full space is allocated for them. Also
-    returns the largest entry of a single term, before any sum over
-    terms: the size that the rounding of those sums is relative to."""
+    the ones that leave it are returned as summed (source position,
+    full-space state reached, value) triples. Also returns the largest
+    entry of a single term, before any sum over terms: the size that the
+    rounding of those sums is relative to."""
     nsec = len(cols)
-    D = len(pos)
-    leak = _Sum((nsec,D))
+    leak = _Leaks()
     amax = 0.0
-    rows = dict() # id(factor) -> adjoint arrays, for this call only
     for c,fs in terms:
-        src = np.arange(nsec)
+        src = np.arange(nsec,dtype=np.int64)
         cur = cols
         val = np.full(nsec,np.conjugate(c) if adjoint else c,
                       dtype=np.complex128)
-        # A = c F1...Fk acts with Fk first; A^dagger = c* Fk^+...F1^+
-        # acts with F1^+ first, and the columns of F^+ are the
-        # conjugated rows of F
-        seq = fs if adjoint else fs[::-1]
-        for f in seq:
-            if adjoint:
-                if id(f) not in rows: rows[id(f)] = f.rows()
-                arrays = rows[id(f)]
-            else: arrays = f.cols
-            cur,src,val = _step(cur,src,val,arrays)
+        # the local matrices of a term sit on distinct digits and commute;
+        # the adjoint of a tensor product is the product of the adjoints
+        for f in fs:
+            cur,src,val = _step(cur,src,val,f.adjoint() if adjoint else f)
+            keep = val!=0 # explicit zeros (the end of a spin ladder)
+            cur,src,val = cur[keep],src[keep],val[keep]
         if len(val): amax = max(amax,float(np.max(np.abs(val))))
-        p = pos[cur]
+        p = positions(cols,cur)
         ok = p>=0
         if inside is not None: inside.add(p[ok],src[ok],val[ok])
         out = ~ok
@@ -174,33 +252,18 @@ def _apply_terms(terms,cols,pos,adjoint,inside):
     return leak.result(),amax
 
 
-def sector_positions(obj):
-    """Position in the sector of every full-space basis state, -1 outside;
-    kept on obj until its sector changes"""
-    pos = getattr(obj,"_sector_pos",None)
-    if pos is None:
-        mask = obj._sector_mask
-        dt = np.int32 if mask.shape[0]<2**31 else np.int64
-        pos = np.full(mask.shape[0],-1,dtype=dt)
-        sel = np.flatnonzero(mask)
-        pos[sel] = np.arange(len(sel),dtype=dt)
-        obj._sector_pos = pos
-    return pos
-
-
 def _leaking_charges(obj,leaks,cols,tol):
     """Names of the charges that the summed leaks change, above the
     absolute tol"""
     out = set()
-    for L in leaks:
-        M = L.tocoo()
-        keep = np.abs(M.data)>tol
+    for (s,t,v) in leaks:
+        keep = np.abs(v)>tol
         if not np.any(keep): continue
-        a = cols[np.asarray(M.row)[keep]] # the sector state
-        b = np.asarray(M.col)[keep] # the state outside it
+        a = cols[s[keep]] # the sector state
+        b = t[keep] # the state outside it
         for k in sorted(obj._sector_charge):
-            q = obj._sector_charge[k]
-            if np.any(np.abs(q[a]-q[b])>1e-9): out.add(k)
+            if np.any(np.abs(obj.sector_charge_of(k,a)
+                             -obj.sector_charge_of(k,b))>1e-9): out.add(k)
     return sorted(out)
 
 
@@ -208,14 +271,12 @@ def sector_matrix(obj,MO,tol=1e-10):
     """(matrix of MO in obj's sector as csr complex128, names of the charges
     it does not conserve), or None when MO has a factor this builder
     cannot read; the caller then builds it on the full space"""
-    pos = sector_positions(obj)
-    D = pos.shape[0]
-    terms = _terms(MO,obj,D)
+    terms = _terms(MO,obj)
     if terms is None: return None
-    cols = np.flatnonzero(obj._sector_mask)
+    cols = obj._sector_cols
     nsec = len(cols)
     inside = _Sum((nsec,nsec))
-    lcol,amax = _apply_terms(terms,cols,pos,False,inside)
+    lcol,amax = _apply_terms(terms,cols,False,inside)
     A = inside.result()
     # for a Hermitian MO the entries reaching the sector's rows from
     # outside are the conjugates of the ones leaving its columns, so the
@@ -224,7 +285,7 @@ def sector_matrix(obj,MO,tol=1e-10):
     try: hermitian = MO.is_hermitian()
     except Exception: hermitian = False
     if hermitian: leaks = (lcol,)
-    else: leaks = (lcol,_apply_terms(terms,cols,pos,True,None)[0])
+    else: leaks = (lcol,_apply_terms(terms,cols,True,None)[0])
     # tol is relative to the largest entry of a single term, before the
     # sum over terms: the dust a cancellation leaves (the S+S+ pair of
     # Sx.Sx+Sy.Sy) is rounding of that size. The largest entry of the sum
@@ -237,27 +298,108 @@ def sector_matrix(obj,MO,tol=1e-10):
     return A,bad
 
 
-def charge_diagonal(obj,MO,n):
-    """The diagonal of a charge MO over the full basis, from the diagonals
-    of its single-site factors, as complex; None when a factor is not
-    diagonal (the caller then builds the matrix and says why it cannot
-    define a sector)"""
-    d = np.zeros(n,dtype=np.complex128)
-    for iop in multioperator._filter_small(MO.op):
-        v = None # None for the identity
-        for t in iop[1:]:
-            F = obj.get_operator(t[0],t[1])
-            if not sparse.issparse(F) or F.shape!=(n,n): return None
-            if _is_identity(F,n): continue
-            g = np.asarray(F.diagonal())
-            # every stored nonzero entry is on the diagonal exactly when
-            # there are as many of them as nonzero diagonal entries; read
-            # in the factor's own format, without a converted copy
-            data = F.data if F.format!="dia" else F.data[F.offsets!=0]
-            nz = np.count_nonzero(data)
-            if F.format=="dia": nz += np.count_nonzero(g)
-            if nz!=np.count_nonzero(g): return None # not diagonal
-            v = g if v is None else v*g
-        if v is None: d += complex(iop[0])
-        else: d += complex(iop[0])*v
-    return d
+#########################################
+# the states of a sector, site by site  #
+#########################################
+
+def local_charge(obj,MO):
+    """(constant, list of per-digit arrays of real charge values) of a
+    charge that is a sum of single-site diagonal terms; None when it is
+    not, or when a factor has no local description"""
+    terms = _terms(MO,obj)
+    if terms is None: return None
+    const = 0.0
+    tables = [np.zeros(d) for d in obj.localdim]
+    for c,fs in terms:
+        if len(fs)>1: return None # a product over several sites
+        if abs(c.imag)>1e-12*max(abs(c),1.0): return None
+        if len(fs)==0: const += c.real ; continue
+        f = fs[0]
+        if np.count_nonzero(f.M - np.diag(np.diag(f.M))): return None
+        g = np.diag(f.M)
+        if np.max(np.abs(g.imag),initial=0.)>1e-12: return None
+        tables[f.k] = tables[f.k] + c.real*g.real
+    return const,tables
+
+
+def charge_values(table,strides,idx):
+    """Charge of the full-space states idx from (constant, tables)"""
+    const,tabs = table
+    q = np.full(len(idx),const,dtype=float)
+    for s,t in enumerate(tabs):
+        if np.any(t): q += t[(idx//strides[s])%len(t)]
+    return q
+
+
+def _reduced_keys(tables,target):
+    """Integer keys of the local values and of the target on a common
+    grid, divided by their gcd; None for a target off that lattice"""
+    keys = [np.rint(t*_QGRID).astype(np.int64) for t in tables]
+    tk = int(np.rint(target*_QGRID))
+    g = 0
+    for k in keys:
+        for x in k: g = math.gcd(g,int(abs(x)))
+    if g==0: return keys,tk,1 # every local value is zero
+    if tk%g!=0: return None
+    return [k//g for k in keys],tk//g,g
+
+
+def sector_states(obj,qns,tables,maxdim=None):
+    """Sorted full-space indices of the states whose charges equal qns,
+    from the local tables of each charge; raises ValueError when the
+    sector holds more than maxdim states, before they are listed"""
+    names = sorted(qns)
+    strides = obj.digit_strides()
+    dims = list(obj.localdim)
+    ns = len(dims)
+    lin = [np.zeros(d,dtype=np.int64) for d in dims] # code per digit
+    target = 0
+    mult = 1
+    for k in names:
+        const,tabs = tables[k]
+        red = _reduced_keys(tabs,float(qns[k])-const)
+        if red is None: return np.zeros(0,dtype=np.int64)
+        keys,tk,g = red
+        bound = sum(int(np.max(np.abs(x),initial=0)) for x in keys)+abs(tk)
+        for s in range(ns): lin[s] = lin[s] + keys[s]*mult
+        target += tk*mult
+        mult *= 2*bound+1
+        if mult>2**60: raise ValueError("the conserved quantities span "
+                "too many values to enumerate the sector")
+    # suffix sets: the partial codes the sites s..ns-1 reach, with the
+    # number of ways each is reached
+    suff = [None]*(ns+1)
+    suff[ns] = (np.zeros(1,dtype=np.int64),np.ones(1,dtype=np.int64))
+    for s in range(ns-1,-1,-1):
+        v,c = suff[s+1]
+        allv = (v[:,None]+lin[s][None,:]).ravel()
+        allc = np.repeat(c,dims[s])
+        u,inv = np.unique(allv,return_inverse=True)
+        cnt = np.zeros(len(u),dtype=np.int64)
+        np.add.at(cnt,inv.ravel(),allc)
+        suff[s] = (u,cnt)
+    u,cnt = suff[0]
+    j = np.searchsorted(u,target)
+    dim = int(cnt[j]) if j<len(u) and u[j]==target else 0
+    if maxdim is not None and dim>maxdim:
+        raise ValueError("the conserved sector %s has dimension %d, above "
+                "the maximum allowed for ED (%d); use DMRG instead"
+                % (dict(qns),dim,maxdim))
+    if dim==0: return np.zeros(0,dtype=np.int64)
+    # forward: keep a partial state when the rest can still be reached
+    idx = np.zeros(1,dtype=np.int64)
+    part = np.zeros(1,dtype=np.int64)
+    for s in range(ns):
+        reach = suff[s+1][0]
+        ni,npart = [],[]
+        for a in range(dims[s]):
+            p = part+lin[s][a]
+            r = target-p
+            j = np.searchsorted(reach,r)
+            j[j>=len(reach)] = 0
+            ok = reach[j]==r
+            ni.append(idx[ok]+a*strides[s])
+            npart.append(p[ok])
+        idx = np.concatenate(ni)
+        part = np.concatenate(npart)
+    return np.sort(idx)
