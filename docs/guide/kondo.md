@@ -1,4 +1,4 @@
-# STM spectra
+# STM spectra of spins
 
 On this page we compute the differential conductance $dI/dV$ measured
 by an STM tip above a magnetic atom or a spin chain on a surface. The
@@ -151,19 +151,6 @@ coupling. The call warns, naming
 `e_cut`, when this estimate is above $10^{-2}$ of the peak. For a Hubbard
 chain of 6 spinful orbitals in a sector of 924 states, with $\omega_0=0.5$ eV, `e_cut=1.0` keeps 363 states
 and changes $dI/dV$ by $2\times10^{-5}$ of its peak.
-
-!!! note "Backends"
-    `order="LL"` works with `mode="ED"` only, at any temperature. It runs
-    on a GPU, with the same numbers, when the array backend is JAX:
-    `from dmrgpy.pyitensor import backend` and `backend.set_backend("jax")`
-    before the call. The memory grows as the square of the number of
-    states, so a large impurity needs a card with much memory and full
-    double precision: 13 spins 1/2 take about 110 GB. JAX gives a process
-    only 75% of the card by default, so for such a run set
-    `XLA_PYTHON_CLIENT_MEM_FRACTION=0.95` in the environment before
-    Python starts. When $H$ conserves $S_z$ or the electron number it is
-    diagonalized block by block, and a block of more than 2000 states is
-    refused unless `dmrgpy.algebra.algebra.maxsize` is raised first.
 
 ## ED and DMRG
 

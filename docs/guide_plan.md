@@ -1115,11 +1115,7 @@ section 4, and not the writer's report. It checks that every quantity is
 defined before it is used, that every statement of physics is right, that
 each KEPT item is still on the page, and that the page fits its budget.
 
-- Fable, `effort: "high"`, for the pages where the physics is hard: the
-  seven pages of Impurities and STM, `wilson-chains.md`,
-  `non-hermitian.md`, `open-systems.md`, `dynamical-correlators.md`,
-  `excited-states.md`.
-- Opus for the other pages.
+- Opus for every page. The author, 2026-12-15: "no fable as readers".
 - Sonnet, `effort: "low"`, for one mechanical pass over the whole guide:
   links and anchors, lost code spans, table shapes, line counts against
   the budgets, the greps of the rule file.

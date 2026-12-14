@@ -57,13 +57,11 @@ extra_javascript:
 nav:
   - Home: index.md
   - Getting started:
-      - Models and Hilbert spaces: models.md
-      - Hamiltonians and operators: operators.md
+      - Models and Hamiltonians: models.md
   - Ground state:
       - Ground state: ground-state.md
-      - Controlling the solver: solver.md
-      - Starting states: starting-states.md
       - Excited states and gaps: excited-states.md
+      - Trial and free-fermion states: starting-states.md
       - Mean-field decoupling: mean-field.md
   - Ground-state properties:
       - Correlators and distributions: correlators.md
@@ -72,23 +70,29 @@ nav:
       - Fidelity susceptibility: fidelity.md
   - Dynamics:
       - Dynamical correlators: dynamical-correlators.md
-      - Choosing a correlator method: correlator-methods.md
       - Real-time evolution: real-time.md
   - Finite temperature:
       - Thermal averages: thermal-averages.md
       - Purification: purification.md
       - METTS and imaginary time: metts.md
-  - Impurities and STM:
-      - STM spectra: kondo.md
-      - ESR-STM spectra: esr-stm.md
-      - Kondo screening and Wilson chains: kondo-screening.md
-      - Superconducting substrates: superconductors.md
-      - Spin chains on a metal: spin-chains-metal.md
   - Infinite chains: infinite-chains.md
   - Open and non-Hermitian systems:
       - Open systems: open-systems.md
       - Non-Hermitian Hamiltonians: non-hermitian.md
-  - More:
-      - Cookbook: cookbook.md
-      - Post-processing tools: post-processing.md
+  - Impurities and STM:
+      - STM spectra of spins: kondo.md
+      - ESR-STM spectra: esr-stm.md
+      - Kondo screening: kondo-screening.md
+      - Spins on a metal: spin-chains-metal.md
+      - The Kondo resonance by NRG: nrg.md
+      - A magnetic atom on a superconductor: superconductors.md
+      - Chains and islands on a superconductor: ysr-chains.md
+  - Methods and accuracy:
+      - Converging the ground state: solver.md
+      - Choosing a correlator method: correlator-methods.md
+      - Wilson chains and impurity solvers: wilson-chains.md
       - Performance: performance.md
+  - Reference:
+      - Model cookbook: cookbook.md
+      - States and operators: operators.md
+      - Post-processing tools: post-processing.md

@@ -1,4 +1,4 @@
-# Superconducting substrates
+# A magnetic atom on a superconductor
 
 On this page the spins sit on a superconductor. We first take a spin
 weakly coupled to it, where the gap only changes the density of
@@ -81,7 +81,7 @@ state and no Kondo effect. The spin occupations are thermal, so the spin
 pumping by the current is not there, and the excited states have no
 lifetime width. It is valid when $\rho J$ is small, which is the case of
 a spin separated from the surface by a ligand. The many-body route of
-[A magnetic atom on a superconductor](#a-magnetic-atom-on-a-superconductor)
+[A magnetic atom on a superconductor](#a-magnetic-atom-on-a-superconductor_1)
 contains the YSR state and the Kondo effect.
 
 - `Delta_s`, `Delta_t`: the gaps of sample and tip; 0 gives back the
@@ -147,22 +147,6 @@ above the value of the numerical renormalization group on the default mesh,
 and 0.7% below it on the mesh of "The mesh of the band" below. The ratio is
 the same on both meshes, so we compare ratios.
 
-The STM spectrum comes from the composite tunneling operator of the
-Kondo section, now exact in $J$. The tip electron enters the substrate
-under the spin directly or with a spin flip,
-$X^\dagger_\sigma = \sum_{\sigma'} f^\dagger_{0\sigma'}\left[U\delta_{\sigma'\sigma} + (\boldsymbol\sigma\cdot\mathbf S)_{\sigma'\sigma}\right]/2$,
-and with a normal tip at $T=0$
-
-$$
-\frac{dI}{dV}(V) \propto \sum_\sigma \sum_n
-\left|\langle n|X^\dagger_\sigma|GS\rangle\right|^2 \delta(eV - E_n + E_0)
-+ (\text{hole part at } -eV),
-$$
-
-meaning that $dI/dV$ is the spectral function of $X$. It shows the YSR
-peaks at $\pm|E_{\text{odd}} - E_{\text{even}}|$ with different heights at
-the two signs of the bias, and the coherence peaks above the gap.
-
 ```python
 es = np.linspace(-0.6, 0.6, 241)
 fc = ysr.kondo_chain(4, J=0.6, Delta=0.1)
@@ -179,14 +163,6 @@ tip of gap $\Delta_{\text{tip}}$, where the YSR peaks move to
 $\pm(\Delta_{\text{tip}} + |E_{\text{odd}} - E_{\text{even}}|)$, here
 $\pm 0.195$.
 
-- `J`: the exchange on the chain. On the default mesh the chain acts on
-  the spin as a continuum with $\rho J$ smaller by $A_\Lambda$, so pass
-  `J*ysr.lambda_factor(Lambda)` to stand for $J$ in the continuum. With
-  `mesh="zp"` pass $J$ itself; `fc.dos_factor` is the factor that applies.
-  Here $\rho = 1/(2D)$, so $\rho J = J/2$ for $D = 1$.
-- `mesh`: where each interval of the band keeps its level, `"mean"`
-  (default) or `"zp"` (the representative energy of Zitko and Pruschke,
-  flat band only). See "The mesh of the band" below.
 - `Delta`: the gap. The chain must reach below it, the last hopping below
   $\Delta/10$ (`fc.reaches_gap`), or the continuum starts above $\Delta$.
 - `Lambda`, `n`: as for the Wilson chain. $\Lambda = 4$ resolves small
@@ -210,78 +186,6 @@ discrete level, and the width measured in experiment comes from the
 relaxation of quasiparticles, which this model does not contain. See
 `examples/kondo/ysr_state_on_superconductor` and
 `examples/kondo/ysr_stm_spectrum`.
-
-### The mesh of the band
-
-The Wilson chain keeps one level for each interval of the band. Where in the interval should the level sit? The usual choice is the mean energy. Then the impurity sees a density of states $\rho/A_\Lambda$ at low energy, with
-
-$$
-A_\Lambda = \frac{1+\Lambda^{-1}}{2(1-\Lambda^{-1})}\ln\Lambda ,
-$$
-
-which is 1.155 at $\Lambda = 4$. The levels of the top interval also pile up below the band edge. Zitko and Pruschke choose the energy $E(z)$ of each level so that the average over the twist $z$ gives back $\rho$ exactly, $\int_{I}\rho\,d\epsilon / |dE/dz| = \rho(E)$. For a flat band every interval below the top then sits at its logarithmic mean. The top interval $[D\Lambda^{-z}, D]$ sits at $E_1 = D[(1-\Lambda^{-z})/\ln\Lambda + 1 - z]$, with $z=1$ in this formula for the untwisted mesh. No $A_\Lambda$ is needed, and the band edge is right.
-
-```python
-import numpy as np
-from dmrgpy import wilsonchain, ysr
-from dmrgpy.ysrtk import zaverage
-xi = np.array([0.01, 0.5, 0.7, 0.9])
-w = np.sqrt(xi**2 + 1e-3**2)
-for mesh in ["mean", "zp"]:
-    A = 0*xi
-    for z in zaverage.twists(16):
-        eps, t = wilsonchain.wilson_chain(20, Lambda=4.0, z=z, mesh=mesh)
-        e, wt = zaverage.bdg_poles(eps, t, 1e-3)
-        A = A + zaverage.broaden_poles(w, e, wt, b=0.15, omega0=abs(t[-1]), gap=1e-3)[0]/16
-    print(mesh, A*xi/w*(ysr.lambda_factor(4.0) if mesh == "mean" else 1.0))
-```
-
-This prints the density of states per spin on the first chain site of a superconductor with $\Delta = 10^{-3}$, as a function of the normal-state energy $\xi = \sqrt{\omega^2-\Delta^2}$. Both meshes give 0.5 in the bulk. At $0.7D$ the mean mesh gives 1.08 and the zp mesh 0.4998. At $0.9D$ the zp curve is 0.41, because the width $b$ smears the step at $D$. The weight per side is 0.578 on the mean mesh after the factor, and 0.500 on the zp mesh.
-
-On the zp mesh the continuum $J$ goes on the chain as it is:
-
-```python
-fc = ysr.kondo_chain(14, J=0.4, Delta=0.003, Lambda=4.0, mesh="zp")
-fc.maxm = 64
-fc.nsweeps = 20
-r = ysr.subgap_energies(fc)
-print(r["E_ysr"]/0.003, r["ground_state"])
-```
-
-This gives $0.51\,\Delta$ and a singlet. At $\Delta = 0.03$ it gives $-0.27\,\Delta$ and a doublet. At $\Lambda = 4$ the absolute scales depend on the mesh: on the zp mesh $\Delta_c = 4.26\times 10^{-5}$ and Wilson's $T_K = 1.08\times 10^{-5}$ at $\rho J = 0.1$, averaged over four twists, both about 23% below the mean mesh. The ratio $\Delta_c/T_K$ does not depend on the mesh: with Wilson's $T_K$ it is 3.94 on the zp mesh and 3.95 on the mean mesh, and with the local one 4.40 and 4.41. So at $\Lambda = 4$ we compare ratios on either mesh. See `examples/kondo/wilson_mesh_band_edge`.
-
-- `mesh`: `"mean"` (default) or `"zp"`, in `kondo_chain` as in `wilsonchain.wilson_chain`. With `"zp"` the continuum $J$ goes on the chain bare, and the density of states is right up to the band edge.
-- `z`: the twist of the mesh. On the zp mesh one twist moves $\Delta_c$ and $T_K$ by up to 13%, so average over several.
-
-### Two Kondo temperatures
-
-Let us now see how $T_K$ is read, since at finite $\rho J$ two susceptibilities give two different numbers. The local susceptibility is the response of the impurity spin to a field on the impurity alone, $\chi_{\text{loc}} = -d\langle S^z_{\text{imp}}\rangle/dB$. Wilson's impurity susceptibility is the response of the total moment to a uniform field, with the impurity minus without it,
-
-$$
-T\chi_{\text{imp}}(T) = \left[\langle (S^z_{\text{tot}})^2\rangle - \langle S^z_{\text{tot}}\rangle^2\right]_T - (\text{the same for the chain without the impurity}) .
-$$
-
-It goes from $1/4$ for a free moment to $wT/(4T_K)$ for a screened one, with $w = 0.4128$, and both definitions use $T_K = w/(4\chi(0))$. Note that $\chi_{\text{imp}}$ cannot be read from a ground state: $S^z_{\text{tot}}$ commutes with $H$, so a uniform field moves every level linearly. It lives in the spectrum at temperatures of order the level spacing. So we compute it with a numerical renormalization group on the same Wilson chain. The chain is diagonalized site by site in blocks of charge and $S^z$, keeping the lowest states, and site $N$ gives the temperature $T_N = \omega_N/\bar\beta$, with $\omega_N$ the last hopping.
-
-```python
-from dmrgpy import nrgthermo, ysr
-A = ysr.lambda_factor(4.0)
-r = nrgthermo.kondo_nrg(40, J=0.2*A, Lambda=4.0, keep=400)
-print(nrgthermo.kondo_temperature(r)["T_K"])
-print(nrgthermo.kondo_temperature(r, definition="crossing")["T_K"])
-rb = nrgthermo.kondo_nrg(40, J=0.2*A, Lambda=4.0, keep=400, B=1.2e-6)
-print(nrgthermo.kondo_temperature(rb, definition="local")["T_K"])
-```
-
-At $\rho J = 0.1$ this gives $T_K = 1.339\times10^{-5}$ from the slope of $T\chi_{\text{imp}}$, $1.494\times10^{-5}$ from the crossing $T\chi_{\text{imp}} = 0.0701$, and $1.199\times10^{-5}$ from the local susceptibility, which is the value the DMRG energy in a field gives. The ratio of Wilson's $T_K$ to the local one is 1.12 at $\rho J = 0.1$ and 1.27 at $\rho J = 0.2$. It goes to 1 linearly as $\rho J \to 0$, and it is the same for every twist and on both meshes. The slope does not depend on $\Lambda$, while the crossing does: it sits at $1.03\,T_K$ at $\Lambda = 2$ and at $1.11\,T_K$ at $\Lambda = 4$. The numerical renormalization group values compared with on this page read $T_K$ from the crossing at $\Lambda = 2$, so compare with them at that $\Lambda$. `examples/kondo/kondo_temperature_wilson` prints the three values for two couplings.
-
-- `n`, `Lambda`, `z`, `mesh`, `D`: the Wilson chain, as in `kondo_chain`. The chain must reach about $10^{-3}T_K$, so that several sites of each parity sit on the linear part. A longer chain does not change $T_K$.
-- `J`: the coupling on the chain, as in `kondo_chain`. Use `J*ysr.lambda_factor(Lambda)` for a continuum $J$ on the default mesh, and $J$ bare with `mesh="zp"`.
-- `B`: a field on the impurity only, needed for `definition="local"`. Take it well below $T_K$: $B = 0.1\,T_K$ moves $\chi_{\text{loc}}$ by $4\times10^{-4}$. Use `B=0` for the other two definitions.
-- `keep`: the number of states kept per site. 400 is enough at $\Lambda = 4$, and 800 at $\Lambda = 2$ with `beta_bar=1.5`. `kondo_temperature` warns when the run is truncated.
-- `beta_bar`: sets $T_N = \omega_N/\bar\beta$. At $\Lambda = 4$, values from 0.5 to 1 give the same $T_K$ to $1.5\times10^{-3}$. At $\Lambda = 2$, take 1.5.
-- `definition`: in `kondo_temperature`. `"wilson"` (default) is the slope of $T\chi_{\text{imp}}$ at low $T$, the same at every $\Lambda$. `"crossing"` is where $T\chi_{\text{imp}} = 0.0701$, which depends on $\Lambda$. `"local"` is $w/(4\chi_{\text{loc}})$.
-- `window`: in `kondo_temperature`, the range of $T_N$ that is fitted. By default it is everything below 0.03 times the crossing.
 
 ### Higher spin and magnetic anisotropy
 
@@ -320,69 +224,11 @@ The bath also renormalizes the anisotropy. Near the transition, on the free side
 
 For $S > 1/2$ the sector energies need a converged `maxm`. At $D_z = 0$ the members of one multiplet have equal energies, and their difference measures the error. On 26 sites at `maxm=128` and $z = 0$ it is about $10^{-4}\,\Delta$ for $S = 1$, and $2$ to $4\times10^{-4}\,\Delta$ for $S = 3/2$ and 2. At $z = 1/2$ the spin 3/2 needs `maxm=192` to reach $2\times10^{-4}\,\Delta$; at `maxm=128` the difference is $10^{-2}\,\Delta$.
 
-### Scans over the gap and the anisotropy
-
-A scan over $\Delta$, or a bisection of $\Delta_c$, solves the same chain many times. The states at two neighbouring gaps are close, so each point can start from the states of the point before. The Hamiltonian is linear in both parameters,
-
-$$
-H(\Delta, D_z) = H_0 + \Delta \sum_n \left(f^\dagger_{n\uparrow} f^\dagger_{n\downarrow} + \text{h.c.}\right) + D_z \left(S^z_{\text{imp}}\right)^2 ,
-$$
-
-so a scan changes one coefficient and keeps everything else. In a scan over $D_z$ the charge penalty and the Hund coupling stay fixed. They shift the absolute energies by a constant and do not change any energy difference.
-
-```python
-import numpy as np
-from dmrgpy import ysr
-from dmrgpy.ysrtk import subgapscan
-J, Lambda, n = 0.4, 4.0, 14
-Jchain = J*ysr.lambda_factor(Lambda)
-Deltas = np.logspace(-3, -1, 9)
-r = subgapscan.subgap_scan(n, Deltas=Deltas, J=Jchain, Lambda=Lambda,
-                           maxm=64, nsweeps=20, nsweeps_warm=6)
-t = subgapscan.find_transition(n, Jchain, Deltas[4], Deltas[5],
-                               Lambda=Lambda, maxm=64, nsweeps=20,
-                               nsweeps_warm=6)
-print(r["E_ysr"]/Deltas, t["Delta_c"])
-```
-
-This gives the same $E_{\text{odd}} - E_{\text{even}}$ as `ysr.subgap_energies` at every point, for instance $0.54\,\Delta$ at $\Delta = 0.0032$ (singlet) and $-0.085\,\Delta$ at $\Delta = 0.018$ (doublet). The bisection puts the transition at $\Delta_c = 0.0137$ on this 14-site chain. The snippet uses 6 warm sweeps, fewer than the default, and on this chain they give the energies of the cold solves. `r` holds the keys of `subgap_energies` as arrays, one entry per gap. `t` holds every point visited, in `t["Delta"]` and in `t["x"]` $= E_{\text{ysr}}/\Delta$. `examples/kondo/ysr_transition_scan` plots both.
-
-- `Deltas`, `Dzs`: the scanned parameter, exactly one of the two. A scan over `Dzs` needs `Delta`, and a scan over `Deltas` takes `Dz`.
-- `nsweeps_warm`: the sweeps of every point after the first. Each point starts from the one before, in the order given, so the points should be monotonic and closely spaced. The default is the larger of 8 and a third of `nsweeps`, at most `nsweeps`. Only `cold_every` checks a smaller value. With `"auto"` each sector is swept in blocks of two sweeps until its energy moves by less than `warm_tol` between two blocks, and `r["nsweeps_warm"]` lists the sweeps used at every point.
-- `warm_tol`: the stop of `nsweeps_warm="auto"`, relative to $\lvert\Delta\rvert$, $10^{-6}$ by default. The stop is a change between two blocks, not an error bound, so `cold_every` is still the check.
-- `cold_every`: solve every k-th point once more from a fresh start with `subgap_energies`. `r["warm_cold"]` is the largest difference in the sector energies, and a warning names a point where the warm start stayed in a metastable or unconverged state.
-- `mesh`: the Wilson mesh, `"mean"` (default) or `"zp"`, as in `kondo_chain`.
-- `ratio`: `find_transition` halves the bracket in $\ln\Delta$ until $\Delta_{\text{hi}}/\Delta_{\text{lo}}$ is below `ratio` (default 1.04). It then interpolates $E_{\text{ysr}}/\Delta$ linearly in $\ln\Delta$. `check_cold=True` also solves the two final ends cold.
-
 ### The continuum above the gap
-
-One Wilson chain has a few discrete levels for each factor $\Lambda$ in energy. So above the gap the coherence peaks are a comb of poles, not a curve. We fix this as the numerical renormalization group does. We take several meshes, twisted by $z = k/n_z$, and solve one chain for each. Each pole is broadened with a log-Gaussian of width $b$, and the $n_z$ spectra are averaged.
-
-A pole at $|\omega| > |\Delta|$ is broadened in the normal-state energy $\xi = \sqrt{\omega^2 - \Delta^2}$ and mapped back with the factor $|\omega|/\xi$. This keeps all the weight outside the gap. It also gives the BCS shape $|\omega|/\sqrt{\omega^2-\Delta^2}$ exactly from a smooth density in $\xi$. The poles inside the gap, the YSR states, are kept apart and get a small Lorentzian width.
-
-```python
-import numpy as np
-from dmrgpy import ysr
-from dmrgpy.ysrtk import zaverage
-J, Lambda, Delta = 0.4, 4.0, 0.01
-es = Delta*np.linspace(-4, 4, 801)
-es, dIdV, info = zaverage.zaverage_stm_spectrum(10, es,
-        J=J*ysr.lambda_factor(Lambda), Delta=Delta, Lambda=Lambda,
-        nz=4, b=0.4, U=0.3, delta_sub=0.03*Delta, maxm=48, nsweeps=30)
-print([np.unique(np.round(s["omega"]/Delta, 4)) for s in info["subgap"]])
-```
 
 A chain of 10 sites is enough for the YSR energy. For the continuum near the gap edge the chain must reach below $\Delta$, and `info["reaches_gap"]` says whether it does; here 12 sites are needed. On a shorter chain the lowest levels are strongly coupled to the spin, and the YSR state can sit above $\Delta$.
 
 Without the spin ($J = 0$) the average of 4 meshes at $b = 0.4$ gives the BCS density of states to $10^{-5}$. With the spin, the YSR state takes weight from the gap edge. There the density goes to zero as $\sqrt{\omega - \Delta}$, and the coherence peak becomes a broad maximum at about $2\Delta$. The energy of the YSR state changes by about 10% from one mesh to the other on a chain of 20 sites, so average it over $z$ as well.
-
-- `nz`: number of twisted meshes. Each one is a full DMRG solve.
-- `b`: width of the log-Gaussian. Use $b = 0.4$ with `nz=4` for the continuum. Within a few percent of $\Delta$ above a bound state, use $b = 0.15$ with `nz=16`, because there the broadened curve is high by $e^{3b^2/2}$.
-- `nkry`: size of the Krylov space of each spectrum. It sets how close to the gap edge the levels are resolved. With `nkry=300` the continuum is converged from about $1.3\,\Delta$ up.
-- `delta_sub`: width given to the subgap peaks. They are discrete levels at $T=0$.
-- `info["subgap"]`: the subgap poles of each mesh, with their electron and hole weights.
-
-The spectrum is multiplied by `fc.dos_factor`, $A_\Lambda$ on the default mesh and 1 on `mesh="zp"`, so it stands for the continuum density of states $\rho$, the same convention as for `J`. On the default mesh the spectrum within a factor $\Lambda$ of the band edge $D$ is not the continuum one.
 
 ### The width and height of a YSR peak
 
@@ -447,26 +293,6 @@ gs, info = paritystate.parity_ground_state(fc)
 es, dIdV = ysr.get_stm_spectrum(gs, es, delta=1e-4, U=0.3)
 ```
 
-TASK works in the tangent space of the state, and a state solved inside one sector can have smaller bonds than the mixture a plain solve gives. On a chain of a few sites this space is then too small, and part of the spectrum is missed. The same happens for the product state at $J = 0$. With `pad_bonds="full"` every bond is padded with empty directions to its largest size before the recursion. The state does not change, the tangent space becomes the whole Hilbert space, and the spectrum is the exact one. For a spin 1 with $D_z < 0$, whose free state is a pair $\pm S_z$:
-
-```python
-fs = ysr.kondo_chain(4, J=0.6, Delta=0.1, S="1", Dz=-0.05)
-fs.maxm, fs.nsweeps = 64, 15
-gs, info = paritystate.parity_ground_state(fs)
-es = np.linspace(-1.2, 1.2, 241)
-es, A = ysr.get_stm_spectrum(gs, es, delta=0.08, U=0.3, pad_bonds="full")
-```
-
-Against exact diagonalization this spectrum is off by $1.1\times10^{-3}$ of the peak without the padding, and by $10^{-8}$ with it. `examples/kondo/ysr_task_tangent_space` plots both.
-
-The padding adds directions that are not chosen from the state, and the whole Hilbert space is reachable only on a short chain. `expand_bonds=k` enlarges the space only where it is needed. On every bond it takes the two-site part of $X|\text{GS}\rangle$ and of $HX|\text{GS}\rangle$ that the tangent space drops, and adds its leading singular vectors, at most $k$ of them, as new kept directions. The state does not change.
-
-```python
-es, A = ysr.get_stm_spectrum(gs, es, delta=0.08, U=0.3, expand_bonds=4)
-```
-
-On the same pair this spectrum is the exact one to $1.5\times10^{-11}$ of the peak, in a tangent space much smaller than the padded one. At $J = 0$ add `expand_rounds=2`: the second round starts from the expanded state and reaches the directions where the flipped impurity spin has moved into the bath. The expansion does not make the Krylov recursion converge faster. On a long chain a pole that is not converged needs a larger `nkry`, not `expand_bonds`. `examples/kondo/ysr_task_expansion` plots the spectrum with and without it.
-
 `rate_parameters` warns when the poles show a mixture, and `E_ysr=` compares $\epsilon$ with `ysr.subgap_energies`.
 
 - `gamma_tip`: the tip coupling $g = 2\pi t^2\nu_t$. `gamma_tip_from_GN(GN)` gives it from the normal-state conductance in units of $2e^2/h$. `exact=False` uses the weak-coupling form $G_N = 2\pi\nu_s g$, the default uses the paper's form, and `exact="landauer"` uses the one-channel form. They agree for $G_N \ll 1$, where the model holds.
@@ -481,196 +307,3 @@ On the same pair this spectrum is the exact one to $1.5\times10^{-11}$ of the pe
 - `pad_bonds`: in `zaverage.stm_poles`, `zaverage_stm_spectrum` and `ysr.get_stm_spectrum`, pads every bond of the state before the TASK recursion. `"full"` gives the whole Hilbert space, for a short chain with `parity=True` or at $J = 0$. An integer below the largest bond adds arbitrary directions: on a long chain it does not make the spectrum better, and the pole variances stop being an error bar, so leave it at None (default) there. A padded space above $4\times 10^6$ raises an error.
 - `expand_bonds`: in the same three functions, None (default) or an integer $k$, the largest number of new directions per bond, chosen from the part of $X|\text{GS}\rangle$ and $HX|\text{GS}\rangle$ that the tangent space drops. Use it for a sector state of a degenerate pair, and with `expand_rounds=2` at $J = 0$. It cannot be combined with `pad_bonds`.
 - `expand_rounds`: repeats the expansion from the expanded state, 1 by default. A round that adds nothing ends it.
-
-## Several magnetic atoms: the surrogate bath
-
-We now put two or more spins on the superconductor. A Wilson chain per spin
-is too long for a chain of atoms, so each spin gets a small bath instead,
-the surrogate model of Baran, Frost and Paaske (arXiv:2307.11646). Seen from
-the atom, a flat BCS band of half-width $D$ enters only through the function
-
-$$
-g(\omega) = \frac{1}{\pi}\int_{-D}^{D} \frac{d\xi}{\xi^2 + \Delta^2 + \omega^2},
-$$
-
-on the Matsubara axis. A few BCS levels with the same gap reproduce it,
-
-$$
-\tilde g(\omega) = \sum_{l=1}^{L} \frac{\gamma_l}{\xi_l^2 + \Delta^2 + \omega^2},
-$$
-
-with levels in pairs $\pm\xi_l$ and one level at $\xi = 0$ when $L$ is odd.
-$\gamma_l$ and $\xi_l$ are fitted on $\omega$ from $10^{-3}\Delta$ to $D$.
-The levels share one $\Delta$, so they form a short chain of $L$ sites with
-the pairing $\Delta$ on every site, and the spin couples to its first site.
-The spin sees the same low-energy Green function as in the continuum, so
-the classical YSR energy is right to a few percent of $\Delta$ for any
-$D/\Delta$.
-
-The atoms talk to each other in two ways: a hopping $t_b$ between the
-first sites of neighbouring baths, which stands for the substrate between
-them, and a direct exchange $J_{12}\,\mathbf S_i\cdot\mathbf S_{i+1}$. In a
-real metal the first decays as $\sin(k_F r)/(k_F r)\,e^{-r/\xi_0}$; here it
-is a parameter.
-
-```python
-import numpy as np
-from dmrgpy.ysrtk import surrogate
-Delta = 0.1
-fc = surrogate.surrogate_kondo_chain(2, J=0.9, Delta=Delta, L=3, J12=0.2)
-r = surrogate.sector_energies(fc, mode="ED", sectors=(0, 1, 2), nstates=4)
-print({s: (e - r["E0"])/Delta for s, e in r["sectors"].items()})
-```
-
-Each spin carries one electron, so the sectors of total $S_z$ are sectors
-of the bath parity: with $N$ spins, $2S_z = N + N_{\text{bath}}$ mod 2. For
-the dimer, $2S_z = 0$ holds the singlets (and one member of each triplet),
-$2S_z = 1$ the odd states, the YSR excitations, and $2S_z = 2$ the
-triplets. Here both spins are screened, the two odd states sit at
-$0.37\,\Delta$, and a second singlet, the singlet of the two atomic spins,
-is at $0.11\,\Delta$. As $J_{12}$ grows this singlet becomes the ground
-state, between $J_{12} = 2\,\Delta$ and $3\,\Delta$, and the odd states move
-to the gap edge: two spins bound in a singlet leave no state inside the
-gap, which is what STM sees on close antiferromagnetic dimers.
-
-The hopping $t_b$ splits the two odd states into a bonding and an
-antibonding YSR state, and the subgap peak of $dI/dV$ splits in two. The
-splitting is linear in $t_b$ and vanishes at particle-hole symmetry,
-$V = 0$ (in the zero-bandwidth model it is $t_b\,\lvert u^2 - v^2\rvert$, with
-$u$ and $v$ the electron and hole amplitudes of the YSR state on the
-coupled site). So it needs a potential scattering `V` at the atom.
-
-```python
-fc = surrogate.surrogate_kondo_chain(2, J=2.0, V=1.0, Delta=Delta, L=2,
-                                     t_b=0.1)
-fc.maxm = 64
-fc.nsweeps = 20
-es = np.linspace(-1.2*Delta, 1.2*Delta, 241)
-es, dIdV = surrogate.get_stm_spectrum(fc, es, spin=0, delta=0.01*Delta, U=0.3)
-```
-
-This gives the YSR peaks at $\pm 0.57\,\Delta$ and $\pm 0.75\,\Delta$, against
-$\pm 0.67\,\Delta$ at $t_b = 0$. On a chain of $N$ atoms the $N$ YSR states
-form a band, like the modes of an open chain of $N$ sites. Every state
-shows at every atom, with the weight of that mode on the atom: on four
-atoms the lowest state is about 2.6 times weaker over an end atom than
-over a middle one, and the second state is 2.6 times stronger.
-
-Near a crossing of the two parities a plain solve can mix them, as for one atom. Then pass `parity=True`:
-
-```python
-fc = surrogate.surrogate_kondo_chain(2, J=0.671, Delta=Delta, L=3)
-fc.maxm = 64
-fc.nsweeps = 20
-es = np.linspace(-0.2, 0.2, 41)
-es, dIdV = surrogate.get_stm_spectrum(fc, es, spin=0, delta=0.005, U=0.3,
-                                      parity=True)
-```
-
-Here the lowest odd state is $0.017\,\Delta$ above the ground state, and the spectrum is the exact one.
-
-- `N`: the number of spins, each $1/2$.
-- `J`, `V`: the exchange and the potential scattering in the continuum,
-  with $\rho = 1/(2D)$. The bath gets $J W$ and $V W$, where $W$ is the
-  weight of the fitted levels.
-- `L`: levels per bath (2 by default). Odd $L$ has a level at zero energy
-  and the gap edge exactly at $\Delta$; even $L$ puts the gap edge above
-  $\Delta$.
-- `D`: the half-width of the band.
-- `t_b`, `J12`: the coupling of neighbouring atoms through the substrate
-  and directly.
-- `B`: a field on the spins. With a field, `sector_energies` solves every
-  $2S_z$ from $-(N+1)$ to $N+1$.
-- `spin`: in `get_stm_spectrum`, the atom under the tip.
-- `parity`: in `get_stm_spectrum`, start from the ground state solved inside its parity sector (the sectors of `sector_energies`). Use it when a state of the other parity is close to the ground state.
-- `nkry`: in `get_stm_spectrum`, the size of the Krylov space. More atoms
-  need more: 100 is enough for four atoms, eight atoms need 300. A peak
-  at a different $|eV|$ on the two bias sides means it is too small.
-- `nstates`: in `sector_energies`, the number of states per sector.
-
-A few levels have no room for the Kondo logarithm between $\Delta$ and
-$D$. With $D \gg \Delta$ the surrogate misses the screening: at
-$\rho J = 0.15$ it gives a free spin at every $\Delta$, where the Wilson
-chain of the section above has the transition at $\Delta_c = 2\times
-10^{-3} D$. With $\Delta \geq 0.1\,D$ the YSR energy at $L = 4$ agrees with
-the Wilson chain to $0.06\,\Delta$, and to $0.01\,\Delta$ when $\Delta$ is
-above $D/2$. So use the surrogate for $\Delta$ not much smaller than $D$,
-or when the exchange is a parameter to be fitted to the measured YSR
-energy rather than derived from the band. Excited states inside a sector
-need `itensor_version=3` or `mode="ED"`.
-
-The example is `examples/kondo/ysr_dimer_surrogate`.
-
-## A spin chain on a superconducting island
-
-We now take a chain of spins 1/2 whose last spin sits on a small
-superconducting island, and the island leaks into a normal metal.
-Everything is one linear chain: first the spins, then the island, then the
-Wilson chain of the metal. The Hamiltonian is
-
-$$
-\begin{aligned}
-H ={}& J_s \sum_{i} \mathbf{S}_i\cdot\mathbf{S}_{i+1} + J_K\, \mathbf{S}_{N_s-1}\cdot\mathbf{s}_{a_0} + B \sum_i S^z_i \\
-&+ \sum_{k\in I} \left[\epsilon_I n_k + \Delta\left(c^\dagger_{k\uparrow}c^\dagger_{k\downarrow} + \mathrm{h.c.}\right)\right] + t_I \sum_{k\in I} \left(c^\dagger_{k} c_{k+1} + \mathrm{h.c.}\right) \\
-&+ t_c \left(c^\dagger_{a_1} f_0 + \mathrm{h.c.}\right) + \sum_m \epsilon_m f^\dagger_m f_m + \sum_m t_m \left(f^\dagger_m f_{m+1} + \mathrm{h.c.}\right),
-\end{aligned}
-$$
-
-with $\mathbf{s}_{a_0}$ the spin of the electrons on the first island site
-$a_0$, $a_1$ the last island site, and $f_m$ the Wilson chain of a flat
-band of half-width $D$. The pairing $\Delta$ is put by hand on the island
-and is not self-consistent. The metal has no gap, so there is no true
-subgap state: a peak inside the island gap is a resonance, and its width
-is the leak into the metal.
-
-Each spin is one electron on its own site, so the total $S^z$ fixes the
-fermion parity. The two parities differ by the energy of one
-quasiparticle, the lowest Bogoliubov level of island plus metal, and not by
-$\Delta$. This level goes to zero with the length of the Wilson chain. At
-$\epsilon=0$ it alternates with the parity of the number of island and
-Wilson sites, and it is much smaller when that number is odd.
-`ysr.island_energies(fc)` gives the sector energies, the splitting `E_parity`, and
-its value at $J_K=0$ (`qp_gap`) as a reference. The STM spectrum on a spin
-uses the composite tunneling vertex of
-[A magnetic atom on a superconductor](#a-magnetic-atom-on-a-superconductor),
-and the electron enters at the first island site.
-
-```python
-import numpy as np
-from dmrgpy import ysr
-from dmrgpy.ysrtk import paritystate
-fc = ysr.island_chain(4, 2, 8, Js=0.3, JK=0.6, Delta=0.25, t_island=0.5,
-                      t_c=0.1, itensor_version=3) # 4 spins, 2 island sites, 8 Wilson sites
-fc.maxm, fc.nsweeps = 60, 12
-gs, info = paritystate.parity_ground_state(fc) # ground state of definite parity
-es = np.linspace(-1.0, 1.0, 201)
-(e, didv) = ysr.get_stm_spectrum(gs, es, delta=0.03) # tip on the end spin
-print(fc.island_gap, info["E_parity"]) # 0.559 and about 0.06
-```
-
-The spectrum has peaks from the island levels above `fc.island_gap`, and
-resonances of the end spin inside it. The resonances move to lower bias as
-$t_c$ grows: from $\pm 0.38$ at $t_c=0.1$ to $\pm 0.25$ at $t_c=0.4$.
-`ysr.island_spin_correlations(fc)` gives
-$\langle \mathbf{S}_a\cdot\mathbf{S}_b\rangle$ over the spins and the first
-island site, which says how much of the end spin the island screens.
-
-At small $\Delta$ the pairing is the only term that changes the number of
-electrons, and a sector solve can stop at the wrong parity. Compare with
-`mode="ED"` on a short chain, and raise `nsweeps`.
-
-- `ns`, `ni`, `n`: the number of spins, island sites and Wilson sites.
-- `Js`, `JK`: the Heisenberg and the Kondo exchange, antiferromagnetic when
-  positive.
-- `Delta`, `t_island`, `eps_island`: the pairing, hopping and onsite energy
-  of the island.
-- `t_c`: the hopping from the island into the metal. On the default mesh,
-  `t_c*np.sqrt(ysr.lambda_factor(Lambda))` stands for the continuum $t_c$,
-  with $\Gamma = \pi\rho t_c^2$.
-- `B`: a field on the spins only.
-- `Lambda`, `D`, `mesh`, `z`: the Wilson chain, as in `kondo_chain`.
-- `nkry` (in `get_stm_spectrum`): raise it for sharp lines on a long chain.
-  On 16 sites the default 100 leaves the lines about 1.5% of the peak away
-  from 300.
-
-The example is `examples/kondo/spin_chain_on_superconducting_island`.

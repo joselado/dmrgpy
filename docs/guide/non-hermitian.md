@@ -71,6 +71,14 @@ $\lVert H^\dagger|\psi_L\rangle-E^*|\psi_L\rangle\rVert$. The keywords are:
 See `examples/non_hermitian/nh_levels_imaginary_time`, where the four
 levels of smallest real part of a PT-symmetric XX chain come out together.
 
+For a non-Hermitian $H$ the count is over the real
+parts, so a complex-conjugate pair counts twice; `dmode="complex"` counts
+the levels at the complex value of $E_0$ instead.
+
+A non-Hermitian $H$ is
+also accepted, and then $\lambda$ is the complex eigenvalue with the
+smallest real part.
+
 ## Excited states
 
 Excited states of a non-Hermitian $H$ come from `get_excited_states(n)` and

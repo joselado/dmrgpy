@@ -187,7 +187,7 @@ the ground state itself, so `maxm` and `nsweeps` ([Ground state](ground-state.md
   sweeps, at least 1. The sweeps stop earlier when the weight stops changing, and the
   call warns naming this keyword when it still changes at the end. On
   `"julia_live"` and in a conserved sector the resolvent is solved by
-  `applyinverse` (see [Operators](operators.md#states-and-operators)).
+  `applyinverse` (see [Operators](operators.md#states-and-operators_1)).
 - `N` and `nkry` (ROOTN, defaults 8 and 20): the number of steps and the
   Krylov dimension. Larger `N` helps at high frequency when `nkry` is
   small.
@@ -222,19 +222,25 @@ the ground state itself, so `maxm` and `nsweeps` ([Ground state](ground-state.md
   Majorana ground states. The variance does not see this loss. A warning
   appears when it is above $10^{-6}$ of the weight; increase `maxm` then.
 
-## Reusing the KPM moments
-
-The Chebyshev moments are the expensive part
-of KPM. We can compute them once and build the spectrum with several
-kernels:
+TASK works in the tangent space of the state, and a state solved inside one sector can have smaller bonds than the mixture a plain solve gives. On a chain of a few sites this space is then too small, and part of the spectrum is missed. The same happens for the product state at $J = 0$. With `pad_bonds="full"` every bond is padded with empty directions to its largest size before the recursion. The state does not change, the tangent space becomes the whole Hilbert space, and the spectrum is the exact one. For a spin 1 with $D_z < 0$, whose free state is a pair $\pm S_z$:
 
 ```python
-from dmrgpy import kpmdmrg
-mus, emin, emax, scale, npol, delta = sc.get_dynamical_correlator_moments(
-        name=(sc.Sz[0], sc.Sz[0]), delta=0.1)
-(x, y) = kpmdmrg.dynamical_correlator_from_moments(mus, emin, emax, scale,
-        npol, es, kernel="hodc", delta=delta)
+fs = ysr.kondo_chain(4, J=0.6, Delta=0.1, S="1", Dz=-0.05)
+fs.maxm, fs.nsweeps = 64, 15
+gs, info = paritystate.parity_ground_state(fs)
+es = np.linspace(-1.2, 1.2, 241)
+es, A = ysr.get_stm_spectrum(gs, es, delta=0.08, U=0.3, pad_bonds="full")
 ```
+
+Against exact diagonalization this spectrum is off by $1.1\times10^{-3}$ of the peak without the padding, and by $10^{-8}$ with it. `examples/kondo/ysr_task_tangent_space` plots both.
+
+The padding adds directions that are not chosen from the state, and the whole Hilbert space is reachable only on a short chain. `expand_bonds=k` enlarges the space only where it is needed. On every bond it takes the two-site part of $X|\text{GS}\rangle$ and of $HX|\text{GS}\rangle$ that the tangent space drops, and adds its leading singular vectors, at most $k$ of them, as new kept directions. The state does not change.
+
+```python
+es, A = ysr.get_stm_spectrum(gs, es, delta=0.08, U=0.3, expand_bonds=4)
+```
+
+On the same pair this spectrum is the exact one to $1.5\times10^{-11}$ of the peak, in a tangent space much smaller than the padded one. At $J = 0$ add `expand_rounds=2`: the second round starts from the expanded state and reaches the directions where the flipped impurity spin has moved into the bath. The expansion does not make the Krylov recursion converge faster. On a long chain a pole that is not converged needs a larger `nkry`, not `expand_bonds`. `examples/kondo/ysr_task_expansion` plots the spectrum with and without it.
 
 ## Degenerate ground states
 

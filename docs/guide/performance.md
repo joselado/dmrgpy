@@ -95,3 +95,16 @@ faster on the CPU. A non-Hermitian matrix stays on
 the CPU and warns once. Building the Hamiltonian, imaginary-time
 evolution and the full diagonalization below dimension 2000 stay on the
 CPU.
+
+!!! note "Backends"
+    `order="LL"` works with `mode="ED"` only, at any temperature. It runs
+    on a GPU, with the same numbers, when the array backend is JAX:
+    `from dmrgpy.pyitensor import backend` and `backend.set_backend("jax")`
+    before the call. The memory grows as the square of the number of
+    states, so a large impurity needs a card with much memory and full
+    double precision: 13 spins 1/2 take about 110 GB. JAX gives a process
+    only 75% of the card by default, so for such a run set
+    `XLA_PYTHON_CLIENT_MEM_FRACTION=0.95` in the environment before
+    Python starts. When $H$ conserves $S_z$ or the electron number it is
+    diagonalized block by block, and a block of more than 2000 states is
+    refused unless `dmrgpy.algebra.algebra.maxsize` is raised first.

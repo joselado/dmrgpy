@@ -1,4 +1,4 @@
-# Cookbook
+# Model cookbook
 
 The first part writes out the Hamiltonian of the common models, ready for
 `set_hamiltonian`. The second part gives short recipes for calculations
@@ -188,6 +188,17 @@ h = h + JK*(mc.SS(0, 1) + mc.SS(1, 2) + mc.SS(2, 3) + mc.SS(3, 4))
 `mc.SS(i, j)` is $\mathbf S_i\cdot\mathbf S_j$ with the fermion spin on a
 fermion site and the local moment on a spin site. See
 `examples/fermion_models/mixed_spin_fermion_chain`.
+
+`Mixed_Spin_Fermion_Chain` also runs with `mode="ED"`. The Hilbert space is
+the product of the sites: a spin $S$ has $2S+1$ states, and a fermion site
+has the four states $0,\uparrow,\downarrow,\uparrow\downarrow$. The fermion
+operators carry the Jordan-Wigner string over the fermion sites only,
+
+$$c_{j\sigma}=\Big(\prod_{\text{fermion modes } k<j\sigma}(1-2n_k)\Big)\,a_{j\sigma},$$
+
+meaning that a spin site between two fermion sites gives no sign, and the
+spins commute with the electrons. DMRG uses the same convention, so the two
+solvers can be compared directly:
 
 ## Recipes
 

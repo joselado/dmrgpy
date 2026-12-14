@@ -36,3 +36,17 @@ inset zooms on $1/L=0$.
 - `reconstruct.reconstruct_distribution`: maximum-entropy reconstruction of a positive spectral
   function from its moments, used by `submode="maxent"` and
   `get_distribution_maxent`.
+
+## Reusing the KPM moments
+
+The Chebyshev moments are the expensive part
+of KPM. We can compute them once and build the spectrum with several
+kernels:
+
+```python
+from dmrgpy import kpmdmrg
+mus, emin, emax, scale, npol, delta = sc.get_dynamical_correlator_moments(
+        name=(sc.Sz[0], sc.Sz[0]), delta=0.1)
+(x, y) = kpmdmrg.dynamical_correlator_from_moments(mus, emin, emax, scale,
+        npol, es, kernel="hodc", delta=delta)
+```

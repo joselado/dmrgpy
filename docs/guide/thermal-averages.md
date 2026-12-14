@@ -40,3 +40,6 @@ $S_z$ or the electron number, so there the limit is 2000 states per block:
 ED dynamical correlator is the exact reference for
 `metts_dynamical_correlator` (see
 `examples/finite_temperature/dynamical_metts_VS_ED`).
+
+- `T`: temperature of `get_correlation_matrix` (default 0). Finite $T$ is
+  computed with exact eigenstates, for small chains.

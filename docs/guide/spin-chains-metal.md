@@ -1,4 +1,31 @@
-# Spin chains on a metal
+# Spins on a metal
+
+## One spin on a metal
+
+The STM spectrum comes from the composite tunneling operator of the
+Kondo section, now exact in $J$. The tip electron enters the substrate
+under the spin directly or with a spin flip,
+$X^\dagger_\sigma = \sum_{\sigma'} f^\dagger_{0\sigma'}\left[U\delta_{\sigma'\sigma} + (\boldsymbol\sigma\cdot\mathbf S)_{\sigma'\sigma}\right]/2$,
+and with a normal tip at $T=0$
+
+$$
+\frac{dI}{dV}(V) \propto \sum_\sigma \sum_n
+\left|\langle n|X^\dagger_\sigma|GS\rangle\right|^2 \delta(eV - E_n + E_0)
++ (\text{hole part at } -eV),
+$$
+
+meaning that $dI/dV$ is the spectral function of $X$. It shows the YSR
+peaks at $\pm|E_{\text{odd}} - E_{\text{even}}|$ with different heights at
+the two signs of the bias, and the coherence peaks above the gap.
+
+- `J`: the exchange on the chain. On the default mesh the chain acts on
+  the spin as a continuum with $\rho J$ smaller by $A_\Lambda$, so pass
+  `J*ysr.lambda_factor(Lambda)` to stand for $J$ in the continuum. With
+  `mesh="zp"` pass $J$ itself; `fc.dos_factor` is the factor that applies.
+  Here $\rho = 1/(2D)$, so $\rho J = J/2$ for $D = 1$.
+- `mesh`: where each interval of the band keeps its level, `"mean"`
+  (default) or `"zp"` (the representative energy of Zitko and Pruschke,
+  flat band only). See "The mesh of the band" below.
 
 We now take a chain of spins 1/2 on a normal metal, and we put the tip on
 one of its spins. The spin under the tip is Kondo coupled to the metal, a
@@ -13,7 +40,7 @@ with $j$ the spin under the tip, $\mathbf{s}_0$ the spin of the electrons
 on the first Wilson site, and $f_m$ the Wilson chain of a flat band of
 half-width $D$. The spin $j$ can be any spin of the chain, at the end or
 in the middle. The STM spectrum uses the composite tunneling vertex of
-[A magnetic atom on a superconductor](superconductors.md#a-magnetic-atom-on-a-superconductor),
+[A magnetic atom on a superconductor](#one-spin-on-a-metal),
 with the tip on the spin $j$ and the electron entering at the first Wilson
 site.
 
@@ -100,58 +127,6 @@ print(didv[100]) # 0.135 at zero bias, and 0.579 with Js=0
 The `submode="NRG"` route takes one metal only.
 The example is `examples/kondo/spin_dimer_two_metals`.
 
-## A spin chain between two leads
-
-With the metal under the two end spins, `site=[0, ns-1]`, the chain sits
-between two semi-infinite leads, the geometry of a junction. Each lead
-can be a different metal, and each one can be a superconductor with the
-onsite pairing of `kondo_chain`,
-
-$$
-H_{\text{lead}}^{(j)} = \sum_m \epsilon_m N_m + \sum_m t_m \left(f^\dagger_m f_{m+1} + \text{h.c.}\right) + \Delta_j \sum_m \left(f^\dagger_{m\uparrow} f^\dagger_{m\downarrow} + \text{h.c.}\right).
-$$
-
-The leads couple to the spins by exchange only, which moves no charge
-in or out of a lead. As a result the phase of one pairing can be gauged
-away: the energy does not depend on the phase difference of the two
-leads, and there is no Josephson coupling through the spins. What the model gives is how
-each end spin is screened by its own lead, how a gap suppresses that
-screening, and the spin correlations across the junction.
-
-```python
-fc = ysr.spin_chain_on_metal(4, 8, site=[0, 3], Js=0.3, JK=0.5,
-                             Delta=[0.0, 0.5], Lambda=4.0) # normal | chain | superconductor
-fc.maxm, fc.nsweeps = 64, 16
-p, w = fc.impurities[1], fc.bath_sites[1][0] # the right spin and its lead
-print(fc.vev(fc.Sx[p]*fc.Sx[w] + fc.Sy[p]*fc.Sy[w] + fc.Sz[p]*fc.Sz[w]).real)
-```
-
-The binding $\langle \mathbf{S}_{\text{end}}\cdot\mathbf{s}_0\rangle$ of the
-right spin to its lead is -0.123 at $\Delta=0$ and -0.034 at
-$\Delta=0.5$, while that of the left spin stays at -0.122: the gap
-removes the states that screen the spin on one end only.
-
-- `Delta`, `D`, `Lambda`: a number, or one value per spin of `site`, so
-  each lead has its own gap, bandwidth and Wilson mesh. They need `site`
-  as a list.
-- `JK`: as above. On the mean mesh pass `JK*ysr.lambda_factor(Lambda)` of
-  each lead to stand for the continuum coupling.
-- The Wilson chain resolves energies down to about
-  $D\Lambda^{-n/2}$, so it must reach well below the gap and below
-  the Kondo scale of each end.
-- `subgap_energies` takes one impurity and raises on this chain.
-- With a superconducting lead, the STM spectrum runs with
-  `mode="ED", submode="CVM"` only, on short chains. The DMRG routes
-  raise there, since they do not agree with ED yet. One spin on one
-  lead, `spin_chain_on_metal(1, n, site=[0])`, is not concerned: it is
-  the chain of `kondo_chain`.
-- `ground_level` (in `get_stm_spectrum`, ED only): by default a
-  degenerate ground level is averaged with equal weights, the limit
-  $T\to 0$. On a symmetric junction the two members of a level can give
-  different spectra under one tip.
-
-The example is `examples/kondo/spin_chain_between_metal_and_superconductor`.
-
 ## An Anderson level in the chain
 
 The spin under the tip can also be an orbital with a charge, an Anderson
@@ -178,19 +153,6 @@ fc.maxm, fc.nsweeps = 64, 16
 es = np.linspace(-1.5, 1.5, 151)
 (e, didv) = ysr.get_stm_spectrum(fc, es, delta=0.04)
 print(es[:75][np.argmax(didv[:75])], es[75:][np.argmax(didv[75:])]) # -0.56 and 0.10
-```
-
-The NRG route resolves the Kondo resonance of the level, at any
-temperature. For one level at $\epsilon_d=-U/2$ the Friedel sum rule
-fixes its height, $\pi\Gamma\rho_d(0)=1$ per spin:
-
-```python
-Gamma = 0.05 # the hybridization, in units of the half-bandwidth
-tD = np.sqrt(2*Gamma/np.pi)*np.sqrt(ysr.lambda_factor(4.0)) # tD on the mesh
-fc = ysr.anderson_spin_chain(1, 12, U=0.5, tD=tD, Lambda=4.0, itensor_version=3)
-fc.maxm, fc.nsweeps, fc.cutoff = 160, 30, 1e-12
-(e, didv) = ysr.get_stm_spectrum(fc, np.array([0.0]), submode="NRG", nz=2)
-print(np.pi*Gamma*didv/2) # 1.000
 ```
 
 - `ed`, `U`, `tD`: the level; `ed` defaults to `-U/2`. On the default

@@ -1,9 +1,9 @@
-# Models and Hilbert spaces
+# Models and Hamiltonians
 
 Every model is a chain of $n$ local Hilbert spaces,
 $\mathcal H=\bigotimes_{i=1}^n\mathcal H_i$. The chain class fixes the local
 space and gives lists of local operators, indexed by site. The Hamiltonian
-and the observables are then built from these operators ([Hamiltonians and operators](operators.md)).
+and the observables are then built from these operators ([Hamiltonians and operators](#writing-a-hamiltonian)).
 
 | Chain class | Local Hilbert space | Operators |
 |------------|----|-----|
@@ -31,17 +31,6 @@ so `Spinful_Fermionic_Chain` is the default choice.
 `Mixed_Spin_Fermion_Chain` is for models with a true local moment next to
 conduction electrons, such as the Kondo lattice
 (`examples/fermion_models/mixed_spin_fermion_chain`).
-
-`Mixed_Spin_Fermion_Chain` also runs with `mode="ED"`. The Hilbert space is
-the product of the sites: a spin $S$ has $2S+1$ states, and a fermion site
-has the four states $0,\uparrow,\downarrow,\uparrow\downarrow$. The fermion
-operators carry the Jordan-Wigner string over the fermion sites only,
-
-$$c_{j\sigma}=\Big(\prod_{\text{fermion modes } k<j\sigma}(1-2n_k)\Big)\,a_{j\sigma},$$
-
-meaning that a spin site between two fermion sites gives no sign, and the
-spins commute with the electrons. DMRG uses the same convention, so the two
-solvers can be compared directly:
 
 ```python
 from dmrgpy import mixedchain
@@ -99,3 +88,55 @@ sc = spinchain.Spin_Chain(["S=1/2"]*20, maxm=60, nsweeps=20)
 is the same as setting `sc.maxm = 60` and `sc.nsweeps = 20` afterwards. A
 keyword that is not a setting (for example `hubbard=` or `hamiltonian=`)
 raises an error.
+
+## Writing a Hamiltonian
+
+A Hamiltonian or an observable is written as its operator expression, with
+the operator lists of [Models](models.md). For the spin-1/2 Heisenberg chain,
+
+$$H=J\sum_{i=1}^{n-1}\mathbf S_i\cdot\mathbf S_{i+1}
+=J\sum_{i=1}^{n-1}\left(S_i^xS_{i+1}^x+S_i^yS_{i+1}^y+S_i^zS_{i+1}^z\right),$$
+
+```python
+from dmrgpy import spinchain
+n = 30
+sc = spinchain.Spin_Chain(["S=1/2" for i in range(n)])
+h = 0
+for i in range(n-1):
+    h = h + sc.Sx[i]*sc.Sx[i+1] + sc.Sy[i]*sc.Sy[i+1] + sc.Sz[i]*sc.Sz[i+1]
+sc.set_hamiltonian(h)
+```
+
+Any sum of products of local operators is allowed, with any range and
+complex coefficients. This covers single-ion anisotropy $D(S^z_i)^2$,
+Dzyaloshinskii-Moriya terms $\mathbf D\cdot(\mathbf S_i\times\mathbf S_{i+1})$,
+biquadratic exchange $(\mathbf S_i\cdot\mathbf S_{i+1})^2$, hopping
+$t\sum_i(c_i^\dagger c_{i+1}+\mathrm{h.c.})$, the Hubbard term
+$U\sum_in_{i\uparrow}n_{i\downarrow}$, and so on. The
+[Cookbook](cookbook.md) gives the complete Hamiltonian of the common
+models. `h.get_dagger()` returns $h^\dagger$, so `h + h.get_dagger()` adds
+the Hermitian conjugate. It is best to write $H$ in units where its largest
+coefficient is of order 1: a few routes, such as real-time evolution, use
+absolute thresholds.
+
+## Shortcuts
+
+On a spin chain, `sc.SS(i, j)` is the Heisenberg bond
+$\mathbf S_i\cdot\mathbf S_j$, so the chain above is
+`h = sum(sc.SS(i, i+1) for i in range(n-1))`. On every chain,
+`sc.generate_bilinear(f, A, B)` returns the Hermitian part of
+$\sum_{ij}f(i,j)\,A_iB_j$ for two operator lists, for example
+`sc.generate_bilinear(f, sc.Sz, sc.Sz)` for an Ising coupling with any
+range. A fermionic Hamiltonian is written the same way, as a sum of
+operators. The Hubbard-like chain with hopping $t=1$ and
+nearest-neighbor repulsion $V=2$ is:
+
+```python
+from dmrgpy import fermionchain
+fc = fermionchain.Fermionic_Chain(4)
+h = 0
+for i in range(3):
+    h = h + fc.Cdag[i]*fc.C[i+1] + fc.Cdag[i+1]*fc.C[i]  # hopping
+    h = h + 2.0*fc.N[i]*fc.N[i+1]                        # repulsion
+fc.set_hamiltonian(h)
+```
