@@ -337,7 +337,17 @@ code `104`, so a non-default `maxnb` should be run under
 `itensor_version=3` (the default), `"python"` or `"julia_live"` for
 cross-backend agreement. ED
 (`pyboson/boson.py::BosonChain`) always builds the exact requested
-per-site dimension regardless of backend.
+per-site dimension regardless of backend. On `itensor_version=2`,
+`Bosonic_Chain` and `SpinBoson_Chain` with a boson site that does not
+have 4 levels raise a `ValueError` before the session is built
+(`bosonchain._check_backend_supports_maxnb`), since ITensor v2 would
+abort the process.
+
+`bosonchain.SpinBoson_Chain` has no ED backend (`mode="ED"`):
+`pyboson/boson.py::SpinBosonChain` raises `NotImplementedError`. Use
+`Bosonic_Chain` for a purely bosonic model. A spin can still be written
+as a two-level boson site of a `Bosonic_Chain`, as `spin_boson_chain()`
+does (section 4.8e).
 
 ### 4.1b Infinite chains (`infinitechain.py`, `pyitensor/idmrg.py`)
 
@@ -347,13 +357,17 @@ a deliberately **independent** object, not a `Many_Body_Chain` subclass:
 `self.ns`-length site list, KPM/dynamics/entanglement/excited-states
 machinery) assumes a *finite* chain throughout, and none of that has any
 meaning for a translationally-invariant, infinite unit-cell chain.
-`itensor_version="python"` (default) or `3` are supported (constructing
-anything else raises `NotImplementedError`) — `2` and `"julia_live"` have
-no iDMRG port. The public surface is deliberately narrow: `set_hamiltonian`,
+`itensor_version="python"` (default) and `3` are supported, and
+`"julia_live"` since 2026-11-08 for the VUMPS ground state and its static
+observables only (`n_uc<=2` with nearest-cell couplings,
+`mpsjulialive/vumps.jl`; `gs_method="idmrg"` raises there). Constructing
+it on `2` raises `NotImplementedError`. The public surface is deliberately narrow: `set_hamiltonian`,
 `gs_energy` (energy *per site*, the physically meaningful quantity for an
 infinite system), static `vev`/`correlator`, and (via a finite-window
 reduction to the existing finite-chain KPM stack, see below)
 `kpm_finite` — no excited states, no entanglement/entropy in v1.
+Conserved sectors are not available for infinite chains: the class has
+no `set_conserved_sector`.
 
 **Backend dispatch, unlike the finite-chain `mode.py`, is explicit rather
 than automatic**: `gs_energy` branches directly on `self.itensor_version`
@@ -1139,6 +1153,27 @@ finite-range Hamiltonian MPO derivation uses), verified both by a
 by-hand matrix-product induction argument and numerically (the same
 field tests above now reproduce the exact closed-form field-only result
 and a finite, converging energy density with a bond term present).
+
+**The public call, `Infinite_Many_Body_Chain.apply_operator(op)`**, runs
+on `pyitensor.idmrg.apply_mpo`, `pyitensor.vumps.apply_mpo` and
+`Chain::vumps_apply_mpo`, for grouped cells only (`n_uc<=2` with
+nearest-cell couplings). `op` is an operator on the central cell, built
+from `ic.SxC`, `ic.SzC[0]*ic.SzC[1]` and so on, and it is applied in
+every cell at once. It must stay inside the cell: a factor on another
+cell (`SxR`, `SxL`) raises `ValueError`, since the operator is repeated
+cell by cell. The returned chain holds the state normalized, and its
+`eta` is <psi|W^dag W|psi>/<psi|psi> per unit cell, the factor by which
+the operator changed the squared norm. A gate that entangles
+neighbouring sites grows the bond dimension. Truncating it back to
+`maxdim` (default `ic.maxm`) raises `RuntimeError` when it discards more
+than about 1e-4 of the weight, so pass a `maxdim` larger than `ic.maxm`.
+The gauge fixing behind this holds only for a state solved at a modest
+`maxm`: on a free-fermion cell `maxm=4` worked and 8 did not (a
+measurement of the old user guide; the docstring says that the isometry
+check can fail at every `maxdim` from `maxm=8` on). So apply such a
+gate to a small state. Backends: `"python"` under both `gs_method`
+values and v3 under `gs_method="vumps"`; v3 with `"idmrg"` raises
+`NotImplementedError`, and `julia_live` is refused.
 
 **Direct sum of two converged iMPS**: `idmrg.py` also implements
 `imps_sum(result_a, result_b, cutoff, maxdim)` — the periodic-chain
@@ -3086,6 +3121,10 @@ session — one instance per `Many_Body_Chain` (held as `self._session`) —
 with a method per DMRG task: `gs_energy`, `vev`, `apply_operator`,
 KPM/CVM dynamical correlators, `correlation_matrix`, `reduced_dm`,
 `excited_states`, time evolution, and more.
+The chain setting `verbose` (default False) reaches the solver through
+the session's `set_verbose()` before a solve (`groundstate.py`), so it
+prints the sweep output on `itensor_version=2`, `3` and `"python"`.
+`julia_live` has no session, and its finite-chain solves do not read it.
 
 The session caches its ground-state energy and (for KPM) both band
 edges, but `Chain::set_hamiltonian` unconditionally invalidates those
@@ -4810,7 +4849,9 @@ does not measure such a floor.
 environments dropped.
 
 **Elementwise products by recursive sketched interpolation**
-(arXiv:2602.17974). The kernel is one array function,
+(arXiv:2602.17974). It builds the compressed product directly, one core
+at a time, at a cost O(n d^2 chi^3), against at least O(chi^4) for the
+exact product followed by a compression. The kernel is one array function,
 `rsi.hadamard_arrays`, on the backend namespace like `task.py`. The states
 go out through the sessions' `mps_site_arrays` and come back through
 `mps_from_site_arrays`, new on v3 (`Chain::mps_from_site_arrays`, fresh
@@ -4824,6 +4865,52 @@ back at the end, since amplitudes of order $2^{-n/2}$ underflow in a
 product past a thousand sites. `method="direct"` (the Kronecker product,
 then a sum with the zero state, which every session truncates to its
 cutoff and `maxm`) is the reference.
+
+### METTS: the backends and the collapse bases that are refused (`vevtk/mettsvev.py`)
+
+The guards are `metts_vev`'s backend checks and `_check_basis`, run
+before any sample; the rules behind them are in `.claude/rules/thermal.md`.
+What they refuse:
+
+METTS works with `itensor_version=3` (at least 3 sites), `"python"` and
+`"julia_live"`. It
+is not available on `itensor_version=2`, where it raises an error. It
+also raises if the samples cannot leave one sector of a charge or a parity
+that $H$ conserves. This is the case when every basis operator commutes
+with a conserved particle number or $S^z_{\rm tot}$. It is also
+the case for a single $S^x$ when $H$ conserves $\sum_i S^x_i$. A charge
+that $H$ breaks can still leave a discrete symmetry, and a basis that
+commutes with it is refused too. Examples are $\prod_i 2S^x_i$ on spin
+1/2, $e^{i\pi S^z_{\rm tot}}$ on spin 1 with an anisotropy
+$E(S_x^2-S_y^2)$, and $e^{2\pi i S^z_{\rm tot}/3}$ with a term
+$S_+^3+S_-^3$. The symmetry can also act on part of the chain, with a
+weight of its own on each site. Examples are $S^z_0$ of a spin coupled
+to the rest only by $S^z_0S^z_1$, and $4S^z_1S^z_2$ on an Ising chain
+with a term $S^x_iS^x_{i+1}S^x_{i+2}$. With `basis_ops=("Sz",)` both are
+refused. A projector such as `Proj0` of a clock site collapses on the
+number states, so it is refused where $H$ keeps $\sum_iN_i$ mod $Z$.
+A kinetic constraint can also trap the samples, with no symmetry at all.
+In the PXP chain, $P^\downarrow_{i-1}S^x_iP^\downarrow_{i+1}$ flips a
+spin only when both neighbours are down, so the product states split
+into fragments. A basis whose operators do not mix the states of a
+site, as `("Sz",)` here, is accepted only if every site can flip for
+every state of its neighbours, directly or with the help of sites that
+can, with no condition on them. A site that flips only under a
+condition on its neighbours is refused too. An example is the East
+chain, where $(\tfrac12+S^z_{i-1})S^x_i$ flips spin $i$ only when spin
+$i-1$ is up: the product states are connected, but the samples mix
+slowly, with an error bar that does not show it. This test is
+sufficient and not necessary, so it can refuse a basis that would work.
+The error message names a basis that mixes every site, such as
+`("Sz","Sx")`. On a fermion chain METTS raises for every basis, since $H$
+conserves the fermion parity and no Hermitian operator of one fermion site
+changes it. So METTS is for spin chains, and a fermion model is sampled as
+a spin chain through the Jordan-Wigner transformation. A boson chain with
+a pair term $AA+A^\dagger A^\dagger$ keeps the parity $(-1)^N$, and `N`
+keeps it on each site, so `basis_ops=("N",)` is refused there. The
+quadrature `X`, $X=A+A^\dagger$, changes the boson number, so
+`basis_ops=("N","X")` mixes the number states on any boson chain. The
+default `basis_ops` avoids all of this on a spin chain.
 
 ### 4.6 The Julia backend (`mpsjulialive/`)
 
@@ -6349,6 +6436,39 @@ is the advanced resolvent of a *different* operator pair, and collapses
 to the one wanted only for `A = B^dag`, which is precisely the case in
 which the two conventions already agree.
 
+**The truncation check of the Chebyshev vectors**
+(`kpmdmrg.check_kpm_truncation`). For an autocorrelator, a pair
+(A, A^dagger), the accelerated recursion gives two estimates of each
+moment: the overlap <v_i|a_k> and the moment mu_k of the doubling
+formula. They agree when the vectors are not truncated. The session
+reports their largest difference relative to mu_0 as
+`kpm_doubling_gap`, and the call warns naming `kpmmaxm` when it is above
+`KPM_DOUBLING_TOL` = 1e-3 of the total weight. A cross correlator has no
+such second estimate at no cost, so it is not judged this way, and the
+`kpm_energy_truncate` route skips the check. The rule and its
+measurements are in `.claude/rules/dynamics.md`.
+
+**Moment extrapolation** (`kpm_extrapolate`, `algebra/kpmextrapolate.py`).
+With `kpm_extrapolate = True` (default False) the moments are computed
+for the broadening `kpm_extrapolate_factor` times `delta` (default 2.0,
+so half as many moments). The sequence is then extended to the full
+count by an autoregressive fit (statsmodels `AutoReg`, the extra
+`dmrgpy[stats]`). `kpm_extrapolate_mode` (default `"plain"`) sets how
+the moments are rescaled before the fit: `"plain"` takes them as they
+are, `"1/n"` multiplies the moment n by n+1, and `"power"` fits their
+decay to a power law first. Another name raises `ValueError`, and a
+missing statsmodels raises `ImportError`, both before any moment is
+computed (`check_extrapolation_mode`, `require_statsmodels`). Complex
+moments raise `NotImplementedError`. On a Heisenberg chain of 10 sites
+the line agreed with the full calculation within 2 per cent of its
+peak, at half the cost (a measurement of the old user guide).
+
+**The moments of a distribution.** `get_distribution_moments()` returns
+the raw Chebyshev moments of the expansion of `get_distribution()`
+(`kpmdmrg.general_kpm_moments`), as `(mus, shift, scale)`. It has no ED
+version: with `mode="ED"` it raises `NotImplementedError`
+(`Many_Body_Chain.get_distribution_moments`).
+
 #### 4.8a-sector Sector-resolved correlators (`sectordc.py`, `submode="SECTOR"`)
 
 `submode="SECTOR"` is architecturally unlike every other submode: it does
@@ -6735,6 +6855,33 @@ rounding; with `nkry` past convergence the unconverged Ritz values are
 sensitive to rounding at that level, and a 1e-14 perturbation of the
 start vectors moves them more than the rewrite does.
 
+A tangent space that is too small is cured by `pad_bonds` and
+`expand_bonds`/`expand_rounds` (`pyitensor/task.py`). The mechanism and
+the measurements are in section 4.8f, "A ground state of definite
+parity". The old user guide showed the cure on a spin 1 with $D_z<0$,
+whose free state is the pair $\pm S_z$:
+
+```python
+import numpy as np
+from dmrgpy import ysr
+from dmrgpy.ysrtk import paritystate
+fs = ysr.kondo_chain(4, J=0.6, Delta=0.1, S="1", Dz=-0.05)
+fs.maxm, fs.nsweeps = 64, 15
+gs, info = paritystate.parity_ground_state(fs)
+es = np.linspace(-1.2, 1.2, 241)
+es, A = ysr.get_stm_spectrum(gs, es, delta=0.08, U=0.3, pad_bonds="full")
+es, A = ysr.get_stm_spectrum(gs, es, delta=0.08, U=0.3, expand_bonds=4)
+```
+
+Against ED this spectrum was off by 1.1e-3 of the peak without padding,
+by 1e-8 with `pad_bonds="full"` and by 1.5e-11 with `expand_bonds=4`, in
+a tangent space much smaller than the padded one. At $J=0$ it needs
+`expand_rounds=2`: the second round starts from the expanded state and
+reaches the directions where the flipped impurity spin has moved into
+the bath. These numbers are from a different run than those of section
+4.8f. `examples/kondo/ysr_task_tangent_space` plots the padding and
+`examples/kondo/ysr_task_expansion` the expansion.
+
 #### 4.8a Cost of the dynamical-correlator submodes, and what makes them fast
 
 Both `submode="KPM"` and `submode="TD"` are dominated by one inner loop
@@ -6999,8 +7146,12 @@ printed; `kondospectrumtk/stepfunctions.py` implements the evident
 intent of each (the step re-derived from the paper's current formula,
 the Kondo function as its closed-form symmetric log convolved with the
 paper's own thermal kernel), each verified against values digitized
-from the paper's figures. See that module's docstring and
-`docs/guide/kondo.md` for the derivation notes, the two
+from the paper's figures. The derivation notes are in the header
+comments of that module and of `kondospectrumtk/conductance.py`, in the
+docstring of `conductance.third_order_potential_dIdV` and in
+`.claude/rules/kondo.md`; the user guide page `docs/guide/kondo.md`
+("STM spectra of spins") holds only the physics of the spectrum. See
+them for the two
 2026-09-12 behaviour changes (the potential-interference term's
 exchange-diagram sign, and the switch from the electron-like defining
 integral to the symmetric closed form for F), and the feature's other
@@ -7075,8 +7226,11 @@ requires:
   rides along, built from checkpoints of the same `t2` trajectories plus
   one short `tau` trajectory per `l` per row: it carries the exchange
   diagram, whose log sits at `eV-(e_f-e_m)`, a frequency `G`'s `t2` axis
-  does not have (user guide page `docs/guide/kondo.md`, "Third order", for why
-  that departs from the paper's eq. 25). `twotime.py`'s functions
+  does not have. The user guide page `docs/guide/kondo.md`, "Third
+  order", states that this departs from the paper's eq. 25; the reason
+  is in the header comment of `kondospectrumtk/conductance.py` ("Where
+  the exchange diagram's log sits") and in `.claude/rules/kondo.md`.
+  `twotime.py`'s functions
   are backend-agnostic (they only ever consume discretely-sampled
   `G(t2,tau)` and `Gx(s,tau)` arrays or batches thereof) -- `edtwotimeref.py` supplies
   the same interface via exact ED eigenbasis time evolution, used both
@@ -7088,6 +7242,36 @@ requires:
   trajectories of `Gx` instead of nine. Below saturation this moves the
   term by the TDVP truncation error, not more
   (`docs/audit_2026_11_hole_hunt.md`, finding 11).
+
+The grids of these two routes have no default that fits every problem,
+and the caller chooses them. The old user guide called them as
+
+```python
+eV, dIdV = sc.get_kondo_spectrum(eV, Jrho_s=-0.05, U=0.0, T=0.0, order=3,
+               omega0=2e-3, Gamma0=2e-3, mode="DMRG", submode="KPM",
+               delta=2e-5, es=es,
+               dt2=150.0, n_t2_half=20, dtau=150.0, n_tau_half=20)
+```
+
+- `es`: the frequency grid of the dynamical correlator, which may be
+  non-uniform. `None` raises `ValueError` (`secondorder_dc.py`). For
+  `order=2` it covers the transitions below max|eV|; with `U` not zero
+  it covers the whole spin excitation spectrum of the site, plus a few
+  `delta` (`potentialdc.py` warns when more than 1e-2 of the sum rule is
+  missing). It starts several `delta` below 0, or the elastic line at
+  zero energy is cut, and it passes max|eV|; `second_order_dIdV_dc`
+  warns on both.
+- `delta`, `submode`: the broadening and the method of the dynamical
+  correlator; `delta` is 2e-6 when it is not given.
+- `dt2`, `n_t2_half`, `dtau`, `n_tau_half`: the two time grids of the
+  Kondo term. Any of them `None` raises `ValueError`
+  (`dmrgtwotime.two_time_kondo_term_dmrg`). They must resolve the time
+  scales 1/omega0 and 1/Gamma0, so the default omega0 and Gamma0 need
+  very long grids. Too coarse a grid gives a wrong result with no
+  error, so compare with `mode="ED"` on a small chain first.
+
+With `submode="TASK"`, the default on v3, `"python"` and `"julia_live"`,
+there is no grid, and any of these keywords raises `TypeError`.
 
 `dmrgtwotime.py` was written against this codebase's existing, verified
 DMRG API and validated once a compiled ITensor v3 backend became
@@ -7218,6 +7402,33 @@ with RESOURCE_EXHAUSTED. The tip part takes the block form when the column
 form needs `BLOCK_FROM` (3) or more chunks of at most `BLOCK_COLUMNS` (8)
 occupied columns each.
 Measurements are in the method's README, section 7.
+The memory of the device route grows as the square of the number of
+states: 13 spins 1/2 at T=0 took about 110 GB on an H200 (109.6 GB in
+the model, 108.9 GB at the peak, `leadinglog_device.py`). JAX gives a
+process `XLA_PYTHON_CLIENT_MEM_FRACTION` of the card, 0.75 by default,
+so such a run sets `XLA_PYTHON_CLIENT_MEM_FRACTION=0.95` in the
+environment before Python starts. That variable is the share of the card
+JAX allows, while the 0.95 of `allocator_budget()` above
+(`ALLOCATOR_SHARE`) is the share of that limit one flow plans for.
+
+Two keywords of `leading_log_dIdV` set the memory and the cost on the
+CPU route:
+
+- `mem_gb` (default None): None solves every bias in one flow and warns
+  when `leadinglog.memory_model` puts that flow above `usable_memory()`.
+  A number cuts the biases in chunks so that one flow stays below about
+  `mem_gb` GB, at the cost of solving the couplings again in each chunk,
+  and raises when not even 8 biases fit. At T>0 the memory grows with
+  the number of occupied states, those within ln(1/p_cut) kT of the
+  ground state.
+- `sz_blocks` (default None): None runs the flow on the blocks of total
+  S^z at T=0 from `SZ_BLOCKS_FROM` = 32 states on, when H conserves S^z
+  (no field, or a field along z), with the same result, and the dense
+  flow otherwise, with no warning. True asks for the blocks at any size
+  and temperature and warns when they cannot run; False is the dense
+  flow. The blocks run on the CPU and the real route only. Below 32
+  states they cost more than they save, and at T>0 they gain nothing
+  (the comment at `SZ_BLOCKS_FROM`).
 
 `e_cut` (2026-12-09) restricts the spectrum before anything else reads
 it: `leading_log_dIdV` replaces `ks` by a `_CutSpectrum`, the energies,
@@ -8186,6 +8397,70 @@ store stay on the host. The design and
 the measurements are in `docs/new_methods/impurity_cluster_nrg/`
 (`README.md` and `mps_gpu_plan.md`).
 
+The exact first shell takes the cluster as matrices in a Fock basis. The
+old user guide gave this example, a half-filled Hubbard dimer:
+
+```python
+import numpy as np
+from dmrgpy import nrgspectral
+U, t12 = 1.0, 0.1 # a half-filled Hubbard dimer
+Z, a = np.diag([1.0, -1.0]), np.array([[0.0, 1.0], [0.0, 0.0]])
+c = [] # c[2i] is orbital i with spin up, c[2i+1] with spin down
+for j in range(4):
+    m = np.ones((1, 1))
+    for o in [Z]*j + [a] + [np.eye(2)]*(3 - j):
+        m = np.kron(m, o)
+    c.append(m)
+cup, cdn = c[0::2], c[1::2]
+H = sum(U*(cu.T @ cu) @ (cd.T @ cd) - 0.5*U*(cu.T @ cu + cd.T @ cd)
+        for cu, cd in zip(cup, cdn))
+H = H + t12*sum(x[0].T @ x[1] + x[1].T @ x[0] for x in (cup, cdn))
+E, F, ops = nrgspectral.dense_cluster_blocks(H, cup, cdn, v=0,
+                                             tips={"end": 0, "far": 1})
+start = nrgspectral.fermion_impurity_shell(E, F, ops, mu=0.0)
+es = np.linspace(-0.3, 0.3, 121)
+es, didv, info = nrgspectral.impurity_didv(es, start, 0.05, 1e-3, nz=2,
+                                           b=0.6, keep=400)
+# didv["end_up"] and didv["far_up"]: dI/dV above each orbital
+```
+
+The cluster has to fit in memory with all its eigenstates, and the first
+cut by `keep` is where the NRG is least accurate, since the cluster
+scales and the first Wilson hoppings are not yet separated. The MPS head
+avoids both. The keywords of the two routes that the guide no longer
+lists:
+
+- `keep0`: the states kept on the start shell. In `impurity_poles` and
+  `impurity_didv` the default is None, the whole cluster, and a number
+  cuts it there, which is cheaper for a large cluster but drops its high
+  states (a `RuntimeWarning` names `keep0` when the dropped states carry
+  more than `START_CUT_TOL` of the exchange weight). In
+  `nrgspectral.spectral_poles` itself the default is `"keep"`
+  (`KEEP0_SAME`), the cut by `keep`.
+- `starts` (MPS head): see above. Raise it when a warning says that the
+  solves of a sector differ.
+- `sector` (MPS head, default None): fixes the sector of the head, an
+  int Nf or a pair (Nf, 2Sz) with 2Sz >= 0, counted over the cluster and
+  its `nh` Wilson sites. Only its charge neighbours are then scanned. By
+  default each twist takes its own lowest sector; give it when two
+  twists land in different sectors.
+- `k0`, `nh` (MPS head, defaults 2 and 14): the Wilson site where the
+  NRG takes over and the Wilson sites in the DMRG head. A later `k0`
+  needs a larger `maxm`.
+- `info=True` (`cluster_didv`): also returns the checks, the info of
+  each twist, `"twist_scatter"`, `"sectors"` and `"converged"`. The
+  zero-bias values of the twists should agree; above
+  `TWIST_SCATTER_TOL` = 0.05 a warning says whether to raise `keep` and
+  `maxm`, or `nz` (or `Lambda`, or give `sector=`).
+- `device="torch"` (both routes): needs PyTorch with CUDA (the extra
+  `dmrgpy[gpu]`); without them it runs on the host with a
+  `RuntimeWarning`.
+- `nrgclustermps.didv_from_twists(es, results, T=None, b=0.6)`: the
+  second half of `cluster_didv`, the average over the twists of a list
+  of `cluster_poles` results, one per twist z = k/nz, in any order. For
+  a large cluster each twist takes hours, so the twists can run as
+  separate jobs and be averaged afterwards.
+
 ### 4.8k Several spins on the metal, and an Anderson level (`ysr._chain_on_metal`)
 
 `spin_chain_on_metal(ns, n, site=[...])` with a list of spins and
@@ -8321,6 +8596,15 @@ against `kondo_chain`, the decoupled limit
 against the Heisenberg chain plus two BdG chains with different Delta, D
 and Lambda, a reordered `site` list in every order, the sign of one
 pairing, and DMRG against ED on v3 and `"python"`.
+
+How to check TASK on several Kondo baths. `ysr.bath_task_guard` refuses
+plain TASK unless the tip spin is the first of `site=` in
+`order="linear"`, and its refusal and its warnings name the other route,
+`expand_bonds=8, expand_rounds=3`. That result is checked against a
+stronger expansion or against `submode="CVM"` with
+`fc.cvm_solver="variational"`, the check the warnings name. After the
+solve `ysr.check_missing_weight` raises when the TASK space still misses
+more than `MISSING_RAISE` = 0.1 of the sum rule of the tip vertices.
 
 ### 4.8l ESR-STM spectra (`esrstm.py`, `esrtk/`)
 
@@ -9943,9 +10227,9 @@ flow) and the tables of the thermal kernel stay on the host.
 | `src/dmrgpy/pyitensor/` | pure-Python ITensor-v3-subset reimplementation |
 | `src/dmrgpy/mpsjulialive/`, `mpsjulia/` | Julia/ITensors.jl backend modules |
 | `src/dmrgpy/edtk/`, `pyfermion/`, `pyspin/`, `pyboson/`, `pyzn/` | exact-diagonalization backend |
-| `src/dmrgpy/gaussianbasis.py`, `gaussianmpstk/basis.py` | The Gaussian basis of an impurity model (`get_gaussian_basis`, arXiv:2212.09798): the unitary V of the Fishman-White circuit of a reference correlation matrix, run per run of rotated modes from its far end toward the fixed modes (a run between two fixed modes raises), with the gates on the fixed modes dropped, so V is the identity there; each spin on its own when the reference does not mix them. `GaussianBasis.rotate` rewrites a MultiOperator term by term, collecting the terms that share their other factors into a vector or matrix rotated in one product, and refuses a term with more than two C/Cdag on rotated modes or another name there. Backend-agnostic: the result is an ordinary MultiOperator. `Fermionic_Chain.set_gaussian_basis(basis, H)` sets the rotated H and keeps `fc.gaussian_basis` and `fc.site_hamiltonian`; `Many_Body_Chain.set_hamiltonian` sets both to None, so a basis never outlives its Hamiltonian, and `get_kondo_screening` rotates the bath `Sz` only when the chain keeps one. `GaussianBasis.natural_basis` measures `<f_r^dag f_s>` on the chain, takes it back to the original modes (V^dagger Lambda' V) and builds a new basis of the original modes, with the spin-mixing block of the measured matrix dropped when the parent keeps the spins apart (a DMRG state carries 1e-8 to 2e-4 of it, above the 1e-12 at which `_rotation` would mix the spins). `wilsonchain.anderson_chain(basis="gaussian")` builds its reference from the levels below the Fermi level (occupation 1/2 at zero), per spin |
+| `src/dmrgpy/gaussianbasis.py`, `gaussianmpstk/basis.py` | The Gaussian basis of an impurity model (`get_gaussian_basis`, arXiv:2212.09798): the unitary V of the Fishman-White circuit of a reference correlation matrix, run per run of rotated modes from its far end toward the fixed modes (a run between two fixed modes raises), with the gates on the fixed modes dropped, so V is the identity there; each spin on its own when the reference does not mix them. `GaussianBasis.rotate` rewrites a MultiOperator term by term, collecting the terms that share their other factors into a vector or matrix rotated in one product, and refuses a term with more than two C/Cdag on rotated modes or another name there. Backend-agnostic: the result is an ordinary MultiOperator. `Fermionic_Chain.set_gaussian_basis(basis, H)` sets the rotated H and keeps `fc.gaussian_basis` and `fc.site_hamiltonian`; `Many_Body_Chain.set_hamiltonian` sets both to None, so a basis never outlives its Hamiltonian, and `get_kondo_screening` rotates the bath `Sz` only when the chain keeps one. `GaussianBasis.natural_basis` measures `<f_r^dag f_s>` on the chain, takes it back to the original modes (V^dagger Lambda' V) and builds a new basis of the original modes, with the spin-mixing block of the measured matrix dropped when the parent keeps the spins apart (a DMRG state carries 1e-8 to 2e-4 of it, above the 1e-12 at which `_rotation` would mix the spins). `wilsonchain.anderson_chain(basis="gaussian")` builds its reference from the levels below the Fermi level (occupation 1/2 at zero), per spin. The measured gains against the site basis are in `docs/gaussian_basis_comparison/README.md` |
 | `src/dmrgpy/gaussianmps.py`, `gaussianmpstk/` | Gaussian states as MPS (`get_gaussian_state`, Slater determinants and BdG ground states): the Fishman-White circuit of Givens and Bogoliubov rotations from the (generalized) correlation matrix (arXiv:1504.07701, after ITensorGaussianMPS.jl), applied as two-site gates on the site arrays, which go in and out of v3, `"python"` and `julia_live` through the bridge of `mpsalgebratk/hadamard.py`; ED builds a Slater determinant directly and a BdG state as the ground state of its parent Hamiltonian |
-| `src/dmrgpy/statefile.py` | States on disk (`wf.save`, `Many_Body_Chain.save_state`/`load_state`): one `.npz` file per state, with a JSON header (format version, kind, site list, sector, writing backend) and either the site arrays of the MPS, as `mps_site_arrays` exports them with no change of gauge or norm, or the ED vector. It goes in and out through the array bridge of `mpsalgebratk/hadamard.py`, so a file written on v3, `"python"` or `julia_live` loads on any of the three; the three importers build dense links only, so an MPS loads on a chain with no sector, and a sector state is stored as its dense form. v2 has no array bridge and raises. Written through a temporary file and `os.replace`, read with `allow_pickle=False` |
+| `src/dmrgpy/statefile.py` | States on disk (`wf.save`, `Many_Body_Chain.save_state`/`load_state`): one `.npz` file per state, with a JSON header (format version, kind, site list, sector, writing backend) and either the site arrays of the MPS, as `mps_site_arrays` exports them with no change of gauge or norm, or the ED vector. It goes in and out through the array bridge of `mpsalgebratk/hadamard.py`, so a file written on v3, `"python"` or `julia_live` loads on any of the three; the three importers build dense links only, so an MPS loads on a chain with no sector, and a sector state is stored as its dense form. v2 has no array bridge and raises. An ED state keeps the conserved sector it was solved in: it loads, and is measured, only on a chain in that sector, and on another chain `load_state` raises `ValueError`. Written through a temporary file and `os.replace`, read with `allow_pickle=False` |
 | `src/dmrgpy/v3sweep.py` | static profiles and two-point values on `itensor_version=3` by one NumPy sweep over the site arrays of the state (4.4) |
 | `src/dmrgpy/kpmdmrg.py` | Kernel Polynomial Method dynamical correlators |
 | `src/dmrgpy/nonhermitian/kpm.py` | non-Hermitian KPM dynamical correlator (NHKPM.jl port, ED + itensor_version=3) |

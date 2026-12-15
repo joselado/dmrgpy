@@ -2,7 +2,18 @@
 
 On this page we make a calculation faster without changing its result:
 one BLAS thread per process, several points of a scan in parallel, and a
-GPU for the pure-Python backend.
+GPU for the pure-Python backend. The examples use a spin-1/2 Heisenberg
+chain:
+
+```python
+import numpy as np
+from dmrgpy import spinchain
+n = 20
+sc = spinchain.Spin_Chain(["S=1/2"]*n)
+h = sum(sc.Sx[i]*sc.Sx[i+1] + sc.Sy[i]*sc.Sy[i+1] + sc.Sz[i]*sc.Sz[i+1]
+        for i in range(n-1))
+sc.set_hamiltonian(h)
+```
 
 ## BLAS threads
 
@@ -32,7 +43,8 @@ dmrgpy never changes the number of threads by itself.
 
 The points of a parameter scan are independent, so they can run in
 parallel processes. `parallel.pcall(f, args)` applies `f` to every entry
-of `args` and returns the list of results, in order:
+of `args` and returns the list of results, in order. Here the scan is the
+ground-state energy of the chain in a field $b$ along $z$:
 
 ```python
 from dmrgpy import parallel
@@ -40,9 +52,12 @@ parallel.cores = 4                 # processes; 1 runs in serial
 
 def energy(b):
     sc = spinchain.Spin_Chain(["S=1/2"]*n)
-    sc.set_hamiltonian(h0 + b*h1)
+    h = sum(sc.Sx[i]*sc.Sx[i+1] + sc.Sy[i]*sc.Sy[i+1] + sc.Sz[i]*sc.Sz[i+1]
+            for i in range(n-1)) + b*sum(sc.Sz)
+    sc.set_hamiltonian(h)
     return sc.gs_energy()
 
+bs = np.linspace(0., 1., 8)        # the fields of the scan
 es = parallel.pcall(energy, bs)    # one process per point
 ```
 
@@ -55,26 +70,26 @@ default, and the processes need the package `multiprocess`; without it
 ## GPU
 
 The `itensor_version="python"` backend can keep its tensors on a GPU. It
-needs `jax` with CUDA support and a GPU with fast double precision, as in data-centre cards. A consumer card with slow double precision does not give a speedup. The switch is global and is set before
-building a chain:
+needs `jax` with CUDA support and a GPU with fast double precision, as
+in data-centre cards. A consumer card with slow double precision does not
+give a speedup. The switch is global and is set before building a chain:
 
 ```python
 from dmrgpy.pyitensor import backend
 backend.set_backend("jax")       # "numpy", the default, goes back to the CPU
 print(backend.device_info())     # for example "jax: cuda:0"
+sc = spinchain.Spin_Chain(["S=1/2"]*n, itensor_version="python")
+sc.set_hamiltonian(h)
 ```
 
-The rest of the script does not change, and the results agree with the
-CPU ones to about $10^{-11}$. A GPU helps only when the bond dimension is
-large: below about 120 it is slower than the CPU, and at 240 it is about
-5 times faster. So it pays for real-time evolution, where the bond
-dimension grows, and rarely for a 1D ground state. Infinite chains and
-non-Hermitian DMRG run but do not get faster. For a script that does one
-calculation and exits, `backend.set_pad_bonds(maxm)` fixes all tensor
-shapes so that each kernel is compiled only once. With padding on, the
-default `backend.set_jit("auto")` also fuses the kernels. For a KPM
-correlator, keep `kpmmaxm` equal to `maxm`, which the default does. See `docs/gpu_cpu_performance.md`
-for the measurements.
+The chain is then built as before, on this backend. The rest of the
+script does not change, and the results agree with the CPU ones to about
+$10^{-11}$. A GPU is slower than the CPU below a bond dimension of about
+120. At 240 it is about 5 to 11 times faster, with the tensor shapes
+fixed by `backend.set_pad_bonds(sc.maxm)`, which compiles each kernel
+only once. So it pays for real-time evolution, where the bond dimension
+grows, and rarely for a 1D ground state. The measurements are in
+`docs/gpu_cpu_performance.md`.
 
 Exact diagonalization has its own switch. It moves the sparse ED routes
 to the GPU: the Krylov solve of the ground and excited states, the KPM
@@ -89,22 +104,12 @@ from dmrgpy.edtk import device
 device.set_backend("jax")        # "numpy", the default, goes back to the CPU
 ```
 
-The results agree with the CPU ones to rounding. Only a Hermitian matrix
-of dimension at least `device.MIN_DIM` goes to the GPU. A smaller one is
-faster on the CPU. A non-Hermitian matrix stays on
-the CPU and warns once. Building the Hamiltonian, imaginary-time
-evolution and the full diagonalization below dimension 2000 stay on the
-CPU.
+The results agree with the CPU ones to rounding. Small matrices, the
+full diagonalization, imaginary-time evolution and building the
+Hamiltonian stay on the CPU.
 
-!!! note "Backends"
-    `order="LL"` works with `mode="ED"` only, at any temperature. It runs
-    on a GPU, with the same numbers, when the array backend is JAX:
-    `from dmrgpy.pyitensor import backend` and `backend.set_backend("jax")`
-    before the call. The memory grows as the square of the number of
-    states, so a large impurity needs a card with much memory and full
-    double precision: 13 spins 1/2 take about 110 GB. JAX gives a process
-    only 75% of the card by default, so for such a run set
-    `XLA_PYTHON_CLIENT_MEM_FRACTION=0.95` in the environment before
-    Python starts. When $H$ conserves $S_z$ or the electron number it is
-    diagonalized block by block, and a block of more than 2000 states is
-    refused unless `dmrgpy.algebra.algebra.maxsize` is raised first.
+The leading-log flow of the STM spectrum
+([Leading logs](kondo.md#leading-logs)) runs on the GPU, with the same
+numbers, under the first switch, `backend.set_backend("jax")`. Its memory
+grows as the square of the number of states of the impurity, so a large
+impurity needs a card with much memory and full double precision.

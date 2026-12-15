@@ -1,14 +1,21 @@
 # Model cookbook
 
-The first part writes out the Hamiltonian of the common models, ready for
-`set_hamiltonian`. The second part gives short recipes for calculations
-that combine several pages of the guide. Every chain is built as in
-[Models](models.md), `n` is its number of sites, and the operators are
-those of its class. On a fermionic chain, `h + h.get_dagger()` adds the
-Hermitian conjugate of every hopping and pairing term, so we write each
-such term once.
+This page writes out the Hamiltonian of the common models, ready for
+`set_hamiltonian`. Each entry builds its chain as in
+[Models and Hamiltonians](models.md), with the imports and the number of
+sites `n` of this block:
 
-## Models
+```python
+import numpy as np
+from dmrgpy import spinchain, fermionchain, bosonchain, parafermionchain, mixedchain
+n = 12
+```
+
+Each entry is independent: it builds its own chain and sets its own
+parameters. On every chain, `h + h.get_dagger()` adds the Hermitian
+conjugate, so we write each hopping, pairing or clock term once.
+
+## Spin chains
 
 ### XXZ chain
 
@@ -26,7 +33,7 @@ chain, which maps to free fermions; $|\Delta|>1$ is gapped.
 
 ### Transverse-field Ising chain
 
-$$H=-J\sum_iS^z_iS^z_{i+1}-h\sum_iS^x_i$$
+$$H=-J\sum_iS^z_iS^z_{i+1}-h_x\sum_iS^x_i$$
 
 ```python
 sc = spinchain.Spin_Chain(["S=1/2"]*n)
@@ -34,8 +41,8 @@ J, hx = 1.0, 0.5
 h = -J*sum(sc.Sz[i]*sc.Sz[i+1] for i in range(n-1)) - hx*sum(sc.Sx)
 ```
 
-With spin-1/2 operators the critical point is at $h=J/2$; with Pauli
-matrices ($4S^zS^z$, $2S^x$) it is at $h=J$.
+With spin-1/2 operators the critical point is at $h_x=J/2$; with Pauli
+matrices ($4S^zS^z$, $2S^x$) it is at $h_x=J$.
 
 ### J1-J2 chain
 
@@ -70,8 +77,10 @@ h = sum(s1.SS(i, i+1) + beta*s1.SS(i, i+1)*s1.SS(i, i+1) for i in range(n-1))
 h = h + D*sum(s1.Sz[i]*s1.Sz[i] for i in range(n))
 ```
 
-$\beta=D=0$ is the Haldane chain, $\beta=-1/3$ the AKLT point, and a
+$\beta=D=0$ is the Haldane chain, $\beta=1/3$ the AKLT point, and a
 large $D>0$ gives the trivial large-$D$ phase.
+
+## Fermion chains
 
 ### Hubbard chain
 
@@ -79,11 +88,11 @@ $$H=-t\sum_{i\sigma}\left(c^\dagger_{i\sigma}c_{i+1\sigma}+\mathrm{h.c.}\right)
 +U\sum_i\left(n_{i\uparrow}-\tfrac12\right)\left(n_{i\downarrow}-\tfrac12\right)$$
 
 ```python
-fc = fermionchain.Spinful_Fermionic_Chain(n)
+hc = fermionchain.Spinful_Fermionic_Chain(n)
 t, U = 1.0, 4.0
-h = -t*sum(fc.Cdagup[i]*fc.Cup[i+1] + fc.Cdagdn[i]*fc.Cdn[i+1] for i in range(n-1))
+h = -t*sum(hc.Cdagup[i]*hc.Cup[i+1] + hc.Cdagdn[i]*hc.Cdn[i+1] for i in range(n-1))
 h = h + h.get_dagger()
-h = h + U*sum((fc.Nup[i]-0.5)*(fc.Ndn[i]-0.5) for i in range(n))
+h = h + U*sum((hc.Nup[i]-0.5)*(hc.Ndn[i]-0.5) for i in range(n))
 ```
 
 The shifted interaction puts the chemical potential at zero, so the
@@ -120,10 +129,11 @@ h = h - mu*sum(fc.N)
 For $|\mu|<2t$ the open chain has Majorana end modes and its two lowest
 states, of opposite fermion parity, are split only by $e^{-n/\xi}$. DMRG
 then returns a superposition of the two, and the
-[parity](topology.md#fermion-parity) of the state is not $\pm1$ (-0.06
-on 8 sites in our run). Take the two lowest states from
-`get_excited_states(n=2)` and measure the parity of each, or use
-`mode="ED"` on a short chain.
+[parity](topology.md#fermion-parity) of the state is not $\pm1$. Take
+the two lowest states from `get_excited_states(n=2)`, form the $2\times2$
+matrix of the parity between them and diagonalize it. Its eigenvectors are
+the two states of definite parity. On a short chain, `mode="ED"` resolves
+the splitting directly.
 
 ### SSH chain
 
@@ -138,6 +148,29 @@ h = h + h.get_dagger()
 
 The chain is topological, with a zero mode at each end, when the weak
 bond is at the edge; see the Zak phase in [Topological invariants](topology.md).
+
+### A magnetic atom with $d$ orbitals
+
+One atom whose sites are its five $d$ orbitals, a
+`Spinful_Fermionic_Chain` with a crystal field `tij`, spin-orbit coupling
+`soc`, the Hubbard interaction `U` and the Hund's coupling `J` of the atom,
+and `Ne` electrons (a field `B` acts as $2\mathbf S+\mathbf L$). Its
+inelastic tunneling spectra come from ED: the spin flips on the orbital
+`iorb` under the tip, and the orbital cotunneling from it:
+
+```python
+from dmrgpy import atom
+orbs = ["dxy", "dyz", "dz2", "dxz", "dx2y2"]
+tij = np.diag([0.0, 0.05, 0.6, 0.05, 0.6])           # crystal field, eV
+hc_atom = atom.generate_atom(orbs=orbs, tij=tij, Ne=2, soc=0.03, U=4., J=0.5)
+es = np.linspace(0., 0.1, 301)
+x, y = atom.get_spinflip(hc_atom, es=es, iorb=2, delta=1e-3)
+x, y = atom.get_orbital_cotunneling(hc_atom, es=es, iorb=2, delta=1e-3)
+```
+
+See `examples/kondo/atom_iets_orbital_resolved`.
+
+## Bosons, clocks and mixed chains
 
 ### Bose-Hubbard chain
 
@@ -173,109 +206,23 @@ adjoints. The model is self-dual at $f=J$, where it is critical.
 $$H=-t\sum_{i\sigma}\left(c^\dagger_{i\sigma}c_{i+1\sigma}+\mathrm{h.c.}\right)
 +J_K\sum_i\mathbf S_i\cdot\mathbf s_i$$
 
-The local moments are spin sites between the fermion sites of a mixed
-chain, each coupled to the two conduction sites next to it:
+Each local moment is a spin site next to its conduction site, and the
+hopping skips over it:
 
 ```python
-mc = mixedchain.Mixed_Spin_Fermion_Chain(["F", "1/2", "F", "1/2", "F"])   # c S c S c
+nc = 3                                                   # conduction sites
+mc = mixedchain.Mixed_Spin_Fermion_Chain(["F", "1/2"]*nc)   # c S c S c S
 t, JK = 1.0, 0.8
-h = -t*(mc.Cdagup[0]*mc.Cup[2] + mc.Cdagdn[0]*mc.Cdn[2]
-       + mc.Cdagup[2]*mc.Cup[4] + mc.Cdagdn[2]*mc.Cdn[4])
+h = -t*sum(mc.Cdagup[2*i]*mc.Cup[2*i+2] + mc.Cdagdn[2*i]*mc.Cdn[2*i+2]
+           for i in range(nc-1))
 h = h + h.get_dagger()
-h = h + JK*(mc.SS(0, 1) + mc.SS(1, 2) + mc.SS(2, 3) + mc.SS(3, 4))
+h = h + JK*sum(mc.SS(2*i, 2*i+1) for i in range(nc))
 ```
 
 `mc.SS(i, j)` is $\mathbf S_i\cdot\mathbf S_j$ with the fermion spin on a
-fermion site and the local moment on a spin site. See
-`examples/fermion_models/mixed_spin_fermion_chain`.
-
-`Mixed_Spin_Fermion_Chain` also runs with `mode="ED"`. The Hilbert space is
-the product of the sites: a spin $S$ has $2S+1$ states, and a fermion site
-has the four states $0,\uparrow,\downarrow,\uparrow\downarrow$. The fermion
-operators carry the Jordan-Wigner string over the fermion sites only,
-
-$$c_{j\sigma}=\Big(\prod_{\text{fermion modes } k<j\sigma}(1-2n_k)\Big)\,a_{j\sigma},$$
-
-meaning that a spin site between two fermion sites gives no sign, and the
-spins commute with the electrons. DMRG uses the same convention, so the two
-solvers can be compared directly:
-
-## Recipes
-
-### Central charge of the critical Ising chain
-
-For
-$H=\sum_iS_i^zS_{i+1}^z+\tfrac12\sum_iS_i^x$, at the critical field, the
-entanglement entropy of the open chain follows the Calabrese-Cardy formula
-with $c=1/2$ ([Entanglement](entanglement.md)):
-
-```python
-sc.maxm = 200          # critical chains need a large bond dimension
-wf = sc.get_gs()
-c = wf.get_CFT_central_charge()
-```
-
-### Haldane gap of the spin-1 chain
-
-The open chain has four low states
-from the two spin-1/2 edge states. The bulk gap is the fifth state
-([Excited states](excited-states.md)):
-
-```python
-s1 = spinchain.Spin_Chain(["S=1"]*n)
-s1.set_hamiltonian(sum(s1.SS(i, i+1) for i in range(n-1)))
-es = s1.get_excited(n=6)
-gap = es[4] - es[0]
-```
-
-### Gaps of a Hubbard chain
-
-Here `fc` is the Hubbard chain above. `get_gap()` is the gap to the first
-excited state, and `get_charge_gap(d=...)` is $E_0(N+d)-E_0(N)$
-([Excited states](excited-states.md)):
-
-```python
-fc.get_gap()
-fc.get_charge_gap(d=1)
-fc.get_charge_gap(d=2)
-```
-
-### Fidelity susceptibility across the Ising transition
-
-See [Fidelity susceptibility](fidelity.md).
-
-```python
-import numpy as np
-from dmrgpy import fidelity
-h0 = 4*sum(sc.Sz[i]*sc.Sz[i+1] for i in range(n-1))   # Ising coupling
-h1 = 2*sum(sc.Sx[i] for i in range(n))                # transverse field
-lambdas = np.linspace(0.5, 1.5, 11)
-chis = [fidelity.get_fidelity(sc, h0, h1, lam) for lam in lambdas]
-```
-
-### Dynamical structure factor $S(q,\omega)$
-
-See [Dynamical correlators](dynamical-correlators.md). We compute it from the
-site-resolved correlators and a Fourier transform,
-$S(q,\omega)=\frac1n\sum_{ij}e^{iq(i-j)}S_{ij}(\omega)$:
-
-```python
-es = np.linspace(-0.5, 3, 200)
-q = np.pi
-Sqw = 0
-for i in range(n):
-    for j in range(n):
-        x, y = sc.get_dynamical_correlator(submode="KPM", es=es, delta=0.1,
-                                           name=(sc.Sz[i], sc.Sz[j]))
-        Sqw = Sqw + np.exp(1j*q*(i-j))*y/n
-```
-
-### Extrapolation to the thermodynamic limit
-
-See [Post-processing tools](post-processing.md). Here we extrapolate the
-energy per site computed on several lengths `Ls`:
-
-```python
-from dmrgpy import extrapolate
-e_inf = extrapolate.size_extrapolation(Ls, e_per_site, n=1)
-```
+fermion site and the local moment on a spin site.
+`Mixed_Spin_Fermion_Chain` also runs with `mode="ED"`, on the product of
+the site spaces. Its fermion operators carry the Jordan-Wigner string over
+the fermion sites only, so a spin site between two fermion sites gives no
+sign and the spins commute with the electrons, in DMRG and in ED alike.
+See `examples/fermion_models/mixed_spin_fermion_chain`.

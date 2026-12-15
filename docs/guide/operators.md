@@ -1,28 +1,41 @@
 # States and operators
 
+This page lists the operations on operators and on states. The examples
+use a Heisenberg chain of 10 spins and its ground state `wf`:
+
+```python
+from dmrgpy import spinchain
+n = 10
+sc = spinchain.Spin_Chain(["S=1/2"]*n)
+h = sum(sc.SS(i, i+1) for i in range(n-1))
+sc.set_hamiltonian(h)
+wf = sc.get_gs()
+```
+
 ## Operators
 
-On an operator `A`, `A.simplify()` collects equal terms,
-and `A.is_hermitian()`, `A.is_antihermitian()` and `A.is_zero()` answer by
-reading the terms. A `True` answer is exact. A `False` answer can be wrong
-when the property depends on an identity of the local space, such as
-$S^xS^x=1/4$ for spin 1/2. `sc.is_hermitian(A)` does not have this
-limitation, since it also checks numerically on the chain.
+Here `A` and `B` are operator expressions, written as `h` is.
 
-`sc.toMPO(A)` builds the matrix product operator of `A` once. Two such
-operators can be added, subtracted, multiplied by numbers and multiplied
-with each other (`A + 2*B - A`, `A*B`), and `A.trace()` is their trace,
-so `(Sz[0]*Hmpo*Hmpo).trace()` is a moment of the spectrum. To combine
-Hamiltonians, it is simpler to sum the
-operator expressions before calling `set_hamiltonian`. On a small chain,
-`sc.get_full_matrix(A)` returns the dense matrix of any operator, to
-check a model against another code.
+- `A.simplify()`: the same operator with equal terms collected.
+- `A.is_hermitian()`, `A.is_antihermitian()`, `A.is_zero()`: an answer
+  read from the terms. A `True` is exact. A `False` can be wrong when the
+  property needs an identity of the local space, such as $S^xS^x=1/4$ for
+  spin 1/2.
+- `sc.is_hermitian(A)`: the same question, also checked numerically on the
+  chain, so it does not have this limitation.
+- `sc.toMPO(A)`: the matrix product operator of `A`, built once, for an
+  operator used many times. Two of them can be added, subtracted,
+  multiplied by numbers and multiplied with each other, and `.trace()` is
+  their trace, so with `hm = sc.toMPO(h)` the moment
+  $\mathrm{Tr}\,H^2$ is `(hm*hm).trace()`. To combine Hamiltonians, it is
+  simpler to sum the operator expressions before `set_hamiltonian`.
+- `sc.get_full_matrix(A)`: the matrix of `A` on a small chain, sparse
+  (`.toarray()` gives the dense one) and restricted to the conserved
+  sector when one is set, to check a model against another code.
 
-## States and operators
+## Operations on states
 
-The chain also gives the basic operations on
-states. Here `wf` is a state, for example `wf = sc.get_gs()`, and `A` an
-operator:
+Here `wf`, `a` and `b` are states and `A` an operator.
 
 | Call | Returns |
 |---|---|
@@ -34,90 +47,70 @@ operator:
 | `sc.summps(a, b)` | $\vert a\rangle+\vert b\rangle$ |
 | `sc.mps_sum(states, coefs)` | $\sum_a c_a\vert a\rangle$ kept as a list, see [below](#sums-of-states-kept-as-a-list) |
 | `sc.scale_mps(x, wf)`, or `wf*x` | $x\vert \psi\rangle$ |
-| `sc.trace(A)`, `sc.inverse_trace(A)` | $\mathrm{Tr}\,A$, $\mathrm{Tr}\,A^{-1}$ |
-| `sc.operator_norm(A)` | an estimate of $\lVert A\rVert$ |
+| `sc.trace(A)` | $\mathrm{Tr}\,A$ |
+| `sc.inverse_trace(A)` | $\mathrm{Tr}\,A^{-1}/D$, $D$ the dimension of the Hilbert space; exact on a small chain, an estimate from random states with `mode="DMRG"` |
+| `sc.operator_norm(A)` | the mean of $\lVert A\vert\psi\rangle\rVert^2$ over a few random states, zero only for $A=0$ |
 | `sc.is_zero_operator(A)` | whether $A=0$ |
-| `wf.dot(wf2)`, `wf.norm()` | $\langle\psi\vert \psi_2\rangle$, $\lVert\psi\rVert$ |
+| `wf.dot(a)`, `wf.norm()` | $\langle\psi\vert a\rangle$, $\lVert\psi\rVert$ |
 | `wf.normalize()` | $\vert \psi\rangle/\lVert\psi\rVert$ |
 | `wf.get_conjugate()` | the complex conjugate state |
 | `sc.hadamard_product(a, b, conj=(True, False))` | the state with amplitudes $a(s)^*b(s)$ |
 | `sc.elementwise_map(wf, f)` | the state with amplitudes $f(\psi(s))$ |
 
-A state remembers the backend that made it (an MPS for DMRG, a vector for
-`mode="ED"`), and these operations run on that backend. Give `mode="ED"`
-to `overlap` and `aMb` when the states come from ED. On DMRG,
-`exponential` needs a Hermitian or an anti-Hermitian `A`, so
-`sc.exponential(-1j*t*h, wf)` is a real-time step. For a general `A` use
-`mode="ED"` on a small chain. On DMRG, `applyinverse` solves $A x=\psi$
-by two-site sweeps on `itensor_version="python"` when $A$ is not
-Hermitian, such as the resolvent $z-H$ off the real axis, as DMRG solves
-the ground state. A Hermitian $A$, the other backends and a conserved
-sector take BiCGSTAB. `sc.inverse_solver="bicgstab"` or `"sweep"` forces one (`"sweep"`
-on `itensor_version=3`, `"python"` and `"julia_live"`). The sweeps warn if the residual stays above the
-tolerance, as it can for an $A$ with eigenvalues of both signs.
-`sc.inverse_nsweeps` is the largest number of sweeps (default 10).
+What to know before using them:
 
-The elementwise products are taken in the computational basis $s$ of the
-sites. On `itensor_version=3`, `"python"` and `"julia_live"` they use recursive sketched
-interpolation (arXiv:2602.17974), with `maxm=` the bond dimension of the
-result; `method="direct"` is the exact product compressed by SVD, more
-accurate and more expensive. `elementwise_map` is the extension of the
-same method to a nonlinear `f`, exact once the bond dimension holds the
-result. For fermions a product of two amplitudes depends on the sign
-convention of the basis states, while $|\psi(s)|^2$ does not. The
-[Participation entropy](entanglement.md#participation-entropy) is built on
-them.
+- A state remembers the backend that made it, an MPS for DMRG or a vector
+  for `mode="ED"`, and these operations run on that backend. The type of
+  the state decides, so `mode=` is not needed.
+- `exponential` needs a Hermitian or an anti-Hermitian `A` on DMRG, so
+  `sc.exponential(-1j*dt*h, wf)` is a real-time step of length `dt`
+  ([Evolved states](real-time.md#evolved-states)). For a general `A` use
+  `mode="ED"` on a small chain.
+- `applyinverse` is solved iteratively, and it warns when the residual
+  stays above the tolerance.
+- `hadamard_product` and `elementwise_map` work in the computational basis
+  $s$ of the sites, with `maxm=` the bond dimension of the result. For
+  fermions a product of two amplitudes depends on the sign convention of
+  the basis states, while $|\psi(s)|^2$ does not. The
+  [Participation entropy](entanglement.md#participation-entropy) is built
+  on them.
 
 ## Sums of states kept as a list
 
-We will now see how to work with a superposition without forming it. On
-DMRG the sum of two MPS has the sum of their bond dimensions, so
-`sc.summps` truncates it back to `maxm` and loses part of the state. For
-a superposition $\vert s\rangle=\sum_a c_a\vert a\rangle$ of $K$ states,
-an overlap or a matrix element needs only the pairs,
+On DMRG the sum of two MPS has the sum of their bond dimensions, so
+`sc.summps` truncates it back to `maxm` and loses part of the state. For a
+superposition $\vert s\rangle=\sum_a c_a\vert a\rangle$ of $K$ states, an
+overlap or a matrix element needs only the pairs,
 
 $$\langle s\vert A\vert s\rangle=\sum_{ab}c_a^*c_b\,\langle a\vert A\vert b\rangle ,$$
 
 and `sc.mps_sum` computes it this way, with nothing truncated. This is
 useful for the eigenstates of a Hamiltonian in a small basis of MPS, as in
-a Krylov method: many superpositions of the same states share the same
-pairs. The cost is $K^2$ matrix elements instead of one.
+a Krylov method. The cost is $K^2$ matrix elements instead of one.
 
 ```python
 sc.maxm = 8                              # a bond dimension that truncates
-es, wfs = sc.get_excited_states(n=3)
+es, wfs = sc.get_excited_states(n=3)     # three states
 s = sc.mps_sum(wfs, [1.0, 0.5, -0.5])    # the sum, kept as a list
+s2 = wfs[1]                              # another state, or another sum
 s.norm()                                 # from the pairs of states
 s.expectation(h)                         # <s|H|s>/<s|s>
-s.overlap(wfs[0])                        # <s|a>
-s.matrix_element(sc.Sz[0], s2)           # <s|A|s2>, s2 another sum or a state
+s.overlap(wfs[0])                        # <s|wfs[0]>
+s.matrix_element(sc.Sz[0], s2)           # <s|A|s2>
 w = s.contract()                         # one MPS, truncated to maxm
 ```
 
 Sums can be added, subtracted and multiplied by numbers, and `A*s`
-applies an operator to every state of the sum. On 10 spins with `maxm=8`
-the contracted state has lost about $10^{-5}$ of the norm of the sum,
-which is what the truncation removed.
-
-The result is exact against truncation, but not against cancellation. If
-the coefficients nearly cancel, the pairs lose digits, twice for a norm
-or an expectation value. These calls estimate that loss, and above the
-tolerance they switch to the exact sum of the states and warn. This sum
-is formed with nothing truncated, so its bond dimension can reach the sum
-of those of the states.
+applies an operator to every state of the sum. If the coefficients nearly
+cancel, the pairs lose digits. Then `s.norm()`, `s.expectation(A)` and
+`s.matrix_element(A)` without a second state warn and switch to the exact
+sum of the states. `overlap` and `matrix_element` with another state lose
+the digits only once, as the exact sum does, and keep the pair value.
 
 - `coefs`: the coefficients $c_a$, all ones by default.
-- `tol` (default $10^{-8}$): the largest relative loss to cancellation
-  accepted for a norm or an expectation value.
-- `info=True` (in `norm`, `expectation`, `overlap`, `matrix_element`):
-  also return the estimate of the loss.
-- `s.contract(method="exact")`: the sum as one MPS from the direct sum,
-  truncated once, more accurate than the default when the terms cancel.
-  The other names are `"pairwise"` (v3 and the pairwise sum of v2 and
-  `julia_live`) and `"densitymatrix"` (`"python"`). A name a backend does
-  not have raises `NotImplementedError`, and an unknown name `ValueError`.
+- `s.contract()`: the sum as one MPS, truncated to `maxm`.
 
-## Several chains
+## Copies and auxiliary problems
 
 `sc.copy()` returns an independent chain with the same Hamiltonian and
 settings, to compare two values of `maxm` on the same model, or to keep a

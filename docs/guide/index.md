@@ -52,16 +52,6 @@ $S(q,\omega)$, the quantity measured by inelastic neutron scattering. The
 weight fills the two-spinon continuum between its exact edges (dashed). See
 [Dynamical correlators](dynamical-correlators.md).
 
-??? example "Code of this figure (docs/figures/dynamical-correlators_sqw/)"
-
-    ```python title="compute.py"
-    --8<-- "dynamical-correlators_sqw/compute.py"
-    ```
-
-    ```python title="plot.py"
-    --8<-- "dynamical-correlators_sqw/plot.py"
-    ```
-
 ## Backends
 
 The keyword `itensor_version=` of a chain chooses the DMRG code. The
@@ -75,39 +65,25 @@ results are the same; only the speed and a few features differ.
   `pip install "dmrgpy[julia]"`.
 
 `mode="ED"` uses exact diagonalization instead of DMRG, for small chains.
+What each backend supports is in the capability table of
+[ROADMAP.md](https://github.com/joselado/dmrgpy/blob/master/ROADMAP.md).
 
 A few methods are experimental: their validation against ED and against a
 second backend is not complete. Such a method warns once with
 `ExperimentalWarning` when it is called. Check its result with a second
-method. To silence the warning:
+method.
 
-```python
-import warnings
-from dmrgpy import capabilities
-warnings.simplefilter("ignore", capabilities.ExperimentalWarning)
-```
+## How to read the guide
 
-## Contents of the guide
+The guide is a path. We first write a model and its Hamiltonian
+([Models and Hamiltonians](models.md)), then compute its ground state, its
+low spectrum and the properties of the ground state. Then come the
+dynamics, the thermal averages, and the settings that change the problem
+itself: infinite chains, open and non-Hermitian systems, and impurities
+under an STM tip. Each page uses only what the pages before it teach.
 
-- [Getting started](models.md): the chain classes, their local operators,
-  and how to write a Hamiltonian.
-- [Ground state](ground-state.md): energies, expectation values,
-  static correlators and conserved sectors; the solver settings; starting
-  states and free-fermion states; excited states, degeneracies and gaps;
-  mean-field decoupling.
-- [Ground-state properties](correlators.md): four-point correlators and
-  distributions, entanglement, Berry phases and fermion parity, and the
-  fidelity susceptibility.
-- [Dynamics](dynamical-correlators.md): dynamical correlators, spectral
-  functions and the local density of states, and real-time evolution.
-- [Finite temperature](thermal-averages.md): thermal averages by
-  purification, METTS and ED, and imaginary-time evolution.
-- [Impurities and STM](kondo.md): STM and ESR-STM spectra of spins on a
-  surface, Kondo screening on Wilson chains and NRG, spins on a
-  superconductor, and spin chains on a metal.
-- [Infinite chains](infinite-chains.md): iDMRG and VUMPS directly in the
-  thermodynamic limit.
-- [Open and non-Hermitian systems](open-systems.md): the Lindblad steady
-  state, and the levels, dynamics and correlators of a non-Hermitian $H$.
-- [More](cookbook.md): the common models written out, post-processing
-  tools and performance.
+- [Methods and accuracy](solver.md): what to change when a result does not
+  converge, which method to choose for a spectrum, and how to make a run
+  faster.
+- [Reference](cookbook.md): the common models written out, the operations
+  on states and operators, and the post-processing tools.

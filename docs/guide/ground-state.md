@@ -5,7 +5,7 @@ the examples use a spin-1/2 Heisenberg chain:
 
 ```python
 from dmrgpy import spinchain
-n = 20
+n = 16
 sc = spinchain.Spin_Chain(["S=1/2" for i in range(n)])
 h = sum(sc.Sx[i]*sc.Sx[i+1] + sc.Sy[i]*sc.Sy[i+1] + sc.Sz[i]*sc.Sz[i+1]
         for i in range(n-1))
@@ -34,20 +34,16 @@ bound on $E_0$ otherwise. The keywords that control accuracy are:
 - `sc.nsweeps`: the number of DMRG sweeps. After the solve, DMRG checks
   how much the energy changed in the last sweep. If it is still moving,
   you get a warning that names `nsweeps`, or `maxm` when the truncation
-  is the limit, and `sc.gs_certificate` holds the numbers. This checks
-  the sweeps only. To check that `maxm` is large enough, use the
+  is the limit. This checks the sweeps only. To check that `maxm` is large enough, use the
   [Energy fluctuation](#energy-fluctuation).
-- `sc.dmrg_method = "CBE"`: one-site updates with bond expansion, cheaper
-  for a large local dimension
-  ([One-site updates with bond expansion](solver.md#one-site-updates-with-bond-expansion)).
 - `gs_energy(maxde=1e-4)`: doubles `maxm` until the energy fluctuation per
   site ([Energy fluctuation](#energy-fluctuation)) is smaller than `maxde`.
 - `mode="ED"`: exact diagonalization, for small chains and for checking
   DMRG.
 
 The chain stores the ground state. A second call to `gs_energy()` returns
-it without solving again. The sweep schedule and warm starts are on
-[Controlling the solver](solver.md).
+it without solving again. The sweep schedule, warm starts and bond
+expansion are on [Converging the ground state](solver.md).
 
 ![Energy convergence with the bond dimension](img/ground-state_convergence.png#only-light)
 ![Energy convergence with the bond dimension](img/ground-state_convergence-dark.png#only-dark)
@@ -82,7 +78,7 @@ e2 = sc.vev(h, npow=2)                           # <H^2>
 
 With `wf=` we measure in another state $|\psi\rangle$. The result is
 $\langle\psi|O|\psi\rangle/\langle\psi|\psi\rangle$, so the state does not
-have to be normalized, and a zero state raises `ValueError`. The state can
+have to be normalized. The state can
 also be an exact ED vector, for example to check DMRG against ED on the
 same small chain:
 
@@ -103,9 +99,7 @@ Common profiles have their own methods, each returning one value per site:
   Spinful fermionic chains.
 - `get_magnetization()`: $\langle S^x_i\rangle$, $\langle S^y_i\rangle$,
   $\langle S^z_i\rangle$. A $3\times n$ array on spin chains, and an
-  $n\times 3$ array on spinful fermionic chains. In a conserved $S^z$
-  sector $\langle S^x_i\rangle$ and $\langle S^y_i\rangle$ are exactly
-  zero by symmetry, and they are returned as zeros.
+  $n\times 3$ array on spinful fermionic chains.
 
 ## Static correlators
 
@@ -114,7 +108,12 @@ a product of two operators:
 
 ```python
 czz = [sc.vev(sc.Sz[0]*sc.Sz[i]).real for i in range(n)]       # <Sz_0 Sz_i>
-cdc = fc.vev(fc.Cdag[0]*fc.C[5])   # <c^dag_0 c_5> on a fermionic chain fc
+
+from dmrgpy import fermionchain
+fc = fermionchain.Fermionic_Chain(n)          # spinless fermions, hopping t=1
+fc.set_hamiltonian(-sum(fc.Cdag[i]*fc.C[i+1] + fc.Cdag[i+1]*fc.C[i]
+                        for i in range(n-1)))
+cdc = fc.vev(fc.Cdag[0]*fc.C[5])              # <c^dag_0 c_5>
 ```
 
 The equal-time structure factor is its Fourier transform,
@@ -174,9 +173,14 @@ ground state of one sector,
 $$E_0(q)=\min_{\hat Q|\psi\rangle=q|\psi\rangle}
 \frac{\langle\psi|H|\psi\rangle}{\langle\psi|\psi\rangle}.$$
 
-Here `fc` is a `Fermionic_Chain` and `hc` a `Spinful_Fermionic_Chain_Native`.
+Here `fc` is the fermionic chain of [Static correlators](#static-correlators),
+and `hc` is a Hubbard chain on native spinful sites:
 
 ```python
+hc = fermionchain.Spinful_Fermionic_Chain_Native(n)
+hop = sum(hc.Cdagup[i]*hc.Cup[i+1] + hc.Cdagdn[i]*hc.Cdn[i+1] for i in range(n-1))
+hc.set_hamiltonian(-(hop + hop.get_dagger())
+                   + 4.0*sum(hc.Nup[i]*hc.Ndn[i] for i in range(n)))   # U=4
 fc.set_conserved_sector(Nf=6)          # exactly 6 fermions
 sc.set_conserved_sector(Sz=0)          # total Sz = 0
 hc.set_conserved_sector(Nf=8, Sz=0)    # Hubbard chain: both
@@ -187,13 +191,13 @@ fc.set_conserved_sector()              # back to the full Hilbert space
 The available charges are `Nf` for fermions, `Sz` for spins, both for the
 native Hubbard chain, and `Nb` for bosons. Parafermion chains have none.
 
-With sectors we compute the addition spectrum $E_0(N)$, the charge gap
-$E_0(N+1)+E_0(N-1)-2E_0(N)$, and the magnetization curve, each point being
-a true ground state of its own sector. The same calls work with
-`mode="ED"`, where the size limit is on the dimension of the sector and
-not on the whole Hilbert space: two fermions on 30 sites are solved
-exactly. On large chains a sector is also faster with DMRG, by about 4
-times at $n=60$.
+With sectors we compute the addition spectrum $E_0(N)$, the
+[charge gap](excited-states.md#gap-to-another-particle-number), and the
+magnetization curve, each point being a true ground state of its own
+sector. The same calls work with `mode="ED"`, where the size limit is on
+the dimension of the sector and not on the whole Hilbert space: two
+fermions on 30 sites are solved exactly. On large chains a sector is also
+faster with DMRG.
 
 ![Magnetization curves from sector energies](img/ground-state_sectors.png#only-light)
 ![Magnetization curves from sector energies](img/ground-state_sectors-dark.png#only-dark)
@@ -220,22 +224,17 @@ $J(1+\cos(\pi/n))=1.995\,J$.
 
 Inside a sector, every operator must conserve the charge. An operator that
 changes it, for example $c_i$ at fixed $N_f$ or $S^x_i$ at fixed $S^z$,
-raises an error. To apply such an operator to the sector ground state,
+is refused. To apply such an operator to the sector ground state,
 first convert the state to an ordinary MPS:
 
 ```python
 fc.set_conserved_sector(Nf=6)
 fc.gs_energy()
 fc.promote_to_dense()                    # same state, no sector
-wf = fc.applyoperator(fc.C[3], fc.wf0)   # c_3 |GS_N>, now with 5 fermions
+wf = fc.applyoperator(fc.C[3], fc.get_gs())   # c_3 |GS_N>, now with 5 fermions
 ```
 
 Two ground states with $N$ and $N-1$ fermions, both converted this way, can
 be compared directly. This gives for example the photoemission weight
 $Z_i=|\langle\mathrm{GS}_{N-1}|c_i|\mathrm{GS}_N\rangle|^2$
 (see `examples/groundstate/sector_promotion_to_dense`).
-
-!!! note "Backends"
-    Sectors work on `itensor_version=3`, `"python"`, `"julia_live"` and
-    `mode="ED"`. They are not available on `itensor_version=2`, with METTS
-    and for infinite chains; these raise an error.

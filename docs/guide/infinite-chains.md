@@ -11,9 +11,11 @@ distance.
 Each operator exists in three copies per
 site `i` of the unit cell: `SzC[i]` in the central cell, `SzR[i]` in the
 next cell and `SzL[i]` in the previous cell. A term is written once, and
-it is repeated in every cell:
+it is repeated in every cell. Our main example is the spin-1/2 Heisenberg
+chain on a one-site cell:
 
 ```python
+import numpy as np
 from dmrgpy import infinitechain
 ic = infinitechain.Infinite_Spin_Chain(["1/2"])          # n_uc = 1
 h = ic.SxC[0]*ic.SxR[0] + ic.SyC[0]*ic.SyR[0] + ic.SzC[0]*ic.SzR[0]
@@ -21,25 +23,22 @@ ic.set_hamiltonian(h)
 e = ic.gs_energy()      # energy per site
 ```
 
-A two-site cell describes for example a dimerized chain:
-
-```python
-ic = infinitechain.Infinite_Spin_Chain(["1/2", "1/2"])
-h = (1.0*(ic.SxC[0]*ic.SxC[1] + ic.SyC[0]*ic.SyC[1] + ic.SzC[0]*ic.SzC[1])
-     + 0.4*(ic.SxC[1]*ic.SxR[0] + ic.SyC[1]*ic.SyR[0] + ic.SzC[1]*ic.SzR[0]))
-ic.set_hamiltonian(h)
-```
+A two-site cell, `Infinite_Spin_Chain(["1/2", "1/2"])`, describes for
+example a dimerized chain, with one bond inside the cell
+(`SzC[0]*SzC[1]`) and one between cells (`SzC[1]*SzR[0]`).
 
 For longer couplings, `ic.get_operator(name, i, group=c)` gives site `i`
 of the cell at distance `c`, so `c=-1,0,1` are `L`, `C`, `R`. For example
 a J1-J2 chain on a one-site cell:
 
 ```python
-h = 0
+icj = infinitechain.Infinite_Spin_Chain(["1/2"])
+h1 = 0
 for op in ("Sx", "Sy", "Sz"):
-    o0 = ic.get_operator(op, 0)
-    h = h + o0*ic.get_operator(op, 0, group=1)        # J1
-    h = h + 0.4*o0*ic.get_operator(op, 0, group=2)    # J2
+    o0 = icj.get_operator(op, 0)
+    h1 = h1 + o0*icj.get_operator(op, 0, group=1)        # J1
+    h1 = h1 + 0.4*o0*icj.get_operator(op, 0, group=2)    # J2
+icj.set_hamiltonian(h1)
 ```
 
 At $J_2=0.4$ this chain is dimerized, so its ground state has a period of
@@ -49,47 +48,44 @@ converge. Use the same couplings on a two-site cell for this phase.
 Fermionic chains use `Infinite_Many_Body_Chain` with a list of site
 codes: `0` for a spinless fermion (`C`, `Cdag`, `N`) and `1` for a
 spinful site (`Cup`, `Cdagup`, `Cdn`, `Cdagdn`, `Nup`, `Ndn`). The
-Jordan-Wigner string is added automatically, also for hoppings that skip
-sites. A term with an odd number of fermion operators raises an error.
+Jordan-Wigner string is added automatically, in the Hamiltonian and in
+the correlators.
 
 ## Two solvers
 
 `ic.gs_method` selects the algorithm:
 
-- `"vumps"` (the default): variational uniform MPS (arXiv:1701.07035).
-  It finds the best state of bond dimension `maxm` directly in the
-  thermodynamic limit. It works for any unit cell and any range of
-  coupling.
+- `"vumps"` (the default): variational uniform MPS (Zauner-Stauber,
+  Vanderstraeten, Fishman, Verstraete and Haegeman,
+  [arXiv:1701.07035](https://arxiv.org/abs/1701.07035)), the best state of
+  bond dimension `maxm` directly in the thermodynamic limit, for any unit
+  cell and any range of coupling.
 - `"idmrg"`: infinite DMRG, which grows a finite chain from the center
   until the energy per site converges. Only `n_uc` of 1 or 2.
 
-Both run on `itensor_version="python"` and `3`. On `"julia_live"`,
-`"vumps"` runs for `n_uc` of 1 or 2 with couplings between neighboring
-cells, for the energy, `vev` and `correlator`; everything else raises an
-error there, and so does `itensor_version=2`. The keywords are:
+The keywords are:
 
 - `ic.maxm`, `ic.cutoff`: the bond dimension (default 30) and the
-  truncation cutoff; in the ground-state solve only iDMRG reads the
-  cutoff. Increase `maxm` until the results stop changing.
+  truncation cutoff. Increase `maxm` until the results stop changing.
 - `ic.maxiter`, `ic.etol`: the maximal number of iterations and the
   energy tolerance.
 - `ic.vumps_nrestarts`: the number of random starts of VUMPS (default 4).
-- `ic.noise`, `ic.noise_iters`: for iDMRG. A particle-conserving model has
-  the empty and the full state as exact eigenstates, and iDMRG can get
-  stuck in them. The noise (default $10^{-4}$) breaks this, and is applied
-  only while the state is a product state.
+- `ic.noise`, `ic.noise_iters`: for iDMRG, a noise (default $10^{-4}$)
+  that keeps a particle-conserving model out of the empty or full state.
 
 After the solve, `ic.converged` says whether the tolerance was reached.
-If it was not, `gs_energy()` also gives a `RuntimeWarning` with the
-reason. VUMPS starts from a random state, so on a hard model
-call `gs_energy()` a few times and keep the lowest energy. A simple
-product state, such as the Neel state, gives an upper bound to compare
-with. For a gapless
-model on a one-site cell, iDMRG can end in a dimerized state (see
-[Static correlators](#static-correlators)). Then the energy per site
-alternates between iterations, so `converged` stays `False` while the
-energy is already accurate to several digits. Entanglement
-entropies are not available for infinite chains.
+If it was not, `gs_energy()` also warns with the reason, and so do `vev`,
+`correlator` and the excitations of an unconverged VUMPS state, whose
+correlators can be wrong by 10 per cent while its energy is accurate.
+VUMPS starts from a random state, so on a hard model
+call `gs_energy()` a few times and keep the lowest energy. Entanglement entropies are not available for infinite chains.
+
+With iDMRG at finite `maxm`, a gapless chain can end in a dimerized
+state, with bonds that alternate in strength and an alternation that
+shrinks when `maxm` grows. A one-site cell cannot hold this state, so
+`converged` stays `False` while the energy is already accurate, and
+`gs_energy`, `vev` and `correlator` warn. On a two-site cell both bonds
+are measured, and their mean is the energy per site.
 
 ![Energy and spin correlator of the infinite Heisenberg chain](img/infinite-chains_energy.png#only-light)
 ![Energy and spin correlator of the infinite Heisenberg chain](img/infinite-chains_energy-dark.png#only-dark)
@@ -98,10 +94,9 @@ The left panel shows the error of the iDMRG energy per site of the
 spin-1/2 Heisenberg chain, against the Bethe-ansatz value
 $e_\infty=1/4-\ln 2$, as a function of `maxm`. The chain is gapless, so
 the error falls as a power of `maxm`, from $3\times10^{-4}$ at `maxm=8`
-to $1.6\times10^{-6}$ at `maxm=64`. On the one-site cell it stops there.
-A two-site cell gives $5\times10^{-7}$ at `maxm=96` (square). Here
-`converged` stays `False` up to `maxm=64`, because the one-site state is
-dimerized, while the energy is already accurate. The right panel is described in
+to $1.6\times10^{-6}$ at `maxm=64`. On the one-site cell the error does
+not fall further. A two-site cell gives $5\times10^{-7}$ at `maxm=96`
+(square). The right panel is described in
 [Static correlators](#static-correlators).
 
 ??? example "Code of this figure (docs/figures/infinite-chains_energy/)"
@@ -116,31 +111,20 @@ dimerized, while the energy is already accurate. The right panel is described in
 
 ## Static correlators
 
+In the thermodynamic limit an expectation value is the same in every
+cell, and a correlator depends only on the distance $r$ in sites:
 
 ```python
-ic.vev("Sz", 0)                    # <Sz> on site 0 of the cell
-ic.correlator("Sz", 0, "Sz", r)    # <Sz_0 Sz_r>, r in sites, r >= 0
-ic.correlator("Cdag", 0, "C", r)   # fermionic chain, with the string
+r = 5
+mz = ic.vev("Sz", 0)                    # <Sz> on site 0 of the cell
+czz = ic.correlator("Sz", 0, "Sz", r)   # <Sz_0 Sz_r>, r >= 0
 ```
 
-They work with both solvers and both backends. A pair with an odd number
-of fermion operators raises an error. A good check of `maxm` needs no
-reference value: the sum of the bond correlators of one unit cell must be
-equal to `n_uc` times the energy per site.
-
-With iDMRG at finite `maxm`, a gapless chain can end in a dimerized
-state: the bonds alternate in strength. This comes from the finite
-`maxm`, and the alternation becomes smaller when `maxm` grows. A one-site
-cell cannot hold this state. The energy per site then alternates between
-iterations, so `converged` stays `False`, and
-`ic.correlator("Sz", 0, "Sz", 1)` gives only one of the two bonds. In
-this case `gs_energy`, `vev` and `correlator` give a `RuntimeWarning`
-with the entanglement entropies of the two bonds. On a two-site cell both
-bonds are measured, and their mean is the energy per site.
-
-When VUMPS did not converge, `vev`, `correlator` and the excitations also
-give a `RuntimeWarning`. Such a state is not a consistent uniform MPS, and
-its correlators can be wrong by 10 per cent while its energy is accurate.
+They work with both solvers. A good check of `maxm` needs no reference
+value: the sum of the bond correlators of one unit cell must be equal to
+`n_uc` times the energy per site. On a dimerized one-site cell of iDMRG
+(see [Two solvers](#two-solvers)), `ic.correlator("Sz", 0, "Sz", 1)`
+gives only one of the two bonds.
 
 The right panel of the figure in [Two solvers](#two-solvers) shows
 $|\langle S^z_0S^z_r\rangle|$ of the Heisenberg chain on a two-site
@@ -156,15 +140,25 @@ largest $r$ the data fall a little below the power law, because a finite
 In an infinite chain the excitations form bands $E(k)$.
 We use the quasiparticle ansatz: one tensor $B$ inserted on top of the
 ground state, in a plane wave of momentum $k$. This gives the dispersion
-of the lowest modes, as measured by inelastic neutron scattering:
+of the lowest modes, as measured by inelastic neutron scattering. From
+here on we use a gapped chain, the transverse-field Ising chain
+$H=-\sum\sigma^x\sigma^x-g\sum\sigma^z$ at $g=2.5$, in its
+paramagnetic phase ($\sigma=2S$):
 
 ```python
-ic.excitation_energies(k, n=1)   # n lowest energies at momentum k
-ic.excitation_gap()              # minimum over k
+g = 2.5
+ict = infinitechain.Infinite_Spin_Chain(["1/2"])
+ict.set_hamiltonian(-4.0*ict.SxC[0]*ict.SxR[0] - 2.0*g*ict.SzC[0])
+ict.maxm = 4
+k = np.pi
+ek = ict.excitation_energies(k, n=1)   # n lowest energies at momentum k
+gap = ict.excitation_gap()             # minimum over k
 ```
 
 $k$ is in radians per unit cell. It needs `gs_method="vumps"`, `n_uc` of
-1 or 2, and couplings to the neighboring cell only.
+1 or 2, and couplings to the neighboring cell only. A cheaper and rougher
+estimate, `local_excitation_gap()` with `gs_method="idmrg"`, comes
+out about 10 per cent too high.
 
 ## Dynamical structure factor
 
@@ -175,9 +169,8 @@ $w_a=|\langle k,a|O_k|\mathrm{GS}\rangle|^2$:
 $$S(k,\omega)=\sum_aw_a\,\delta(\omega-E_a(k)).$$
 
 ```python
-e, w = ic.spectral_weights("Sz", k, n=2)
-e, w, total = ic.spectral_weights("Sz", k, n=2, return_total=True)
-ks, es, S = ic.dynamical_structure_factor("Sz", delta=0.05)  # map in (k, w)
+ek2, w, total = ict.spectral_weights("Sx", k, n=2, return_total=True)
+ks, omegas, S = ict.dynamical_structure_factor("Sx", delta=0.05)  # map in (k, omega)
 ```
 
 The peaks are exact in momentum and energy. They do not contain the
@@ -186,21 +179,19 @@ factor $\sum_re^{ikr}(\langle O_0O_r\rangle-\langle O\rangle^2)$, so
 `w.sum()/total` is the fraction of the weight in the computed branches.
 When it is close to 1, a single-mode picture is valid at that $k$. In
 `dynamical_structure_factor`, `delta` is a Lorentzian broadening for
-plotting. These two methods need `gs_method="vumps"` and a parity-even
-operator, on `itensor_version="python"` or `3`. See
-`examples/idmrg/dynamical_structure_factor_tfim`.
+plotting. Both need `gs_method="vumps"` and an operator that does not
+change the fermion parity.
 
 ![Excitation bands and structure factors of infinite chains](img/infinite-chains_excitations.png#only-light)
 ![Excitation bands and structure factors of infinite chains](img/infinite-chains_excitations-dark.png#only-dark)
 
-The left panel is the transverse-field Ising chain
-$H=-\sum\sigma^x\sigma^x-g\sum\sigma^z$ at $g=2.5$, in the paramagnetic
-phase, with `maxm=4`. The map is $S^{xx}(k,\omega)$. The VUMPS band
-(dashed) lies on the exact free-fermion band
-$2\sqrt{1+g^2-2g\cos k}$ (dotted) within $10^{-8}$. The right panel is
+The left panel is the Ising chain above, with `maxm=4`, and the map is
+$S^{xx}(k,\omega)$. The VUMPS band (dashed) lies on the exact free-fermion
+band $2\sqrt{1+g^2-2g\cos k}$ (dotted) within $10^{-8}$. The right panel is
 the spin-1 Heisenberg chain with `maxm=16`, and the map is
 $S^{zz}(k,\omega)$ on a log color scale. The magnon branch has its
-minimum at $k=\pi$. There it gives the Haldane gap $0.4098$, against the
+minimum at $k=\pi$. There it gives the
+[Haldane gap](excited-states.md) $0.4098$, against the
 reference $0.4105$ (dotted line). Near $k=0$ the weight goes to zero,
 because $\sum_jS^z_j$ is conserved. The weak features above the branch
 come from higher states of the ansatz. The ansatz does not describe the
@@ -216,16 +207,7 @@ two-magnon continuum, which starts at $2\Delta$.
     --8<-- "infinite-chains_excitations/plot.py"
     ```
 
-## Local gap estimate
-
-`ic.local_excitation_gap()` takes the converged
-two-site block of iDMRG and returns the gap between its two lowest
-states. It is cheap, but less accurate than `excitation_gap()` (10 per
-cent too high on the XX chain). On fermionic models it can be a charge
-excitation and shifts with a uniform chemical potential. Use it only as a
-rough check. It needs `gs_method="idmrg"`. `window=w`, with
-`itensor_version="python"` and `n_uc=1`, adds `w` sites on each side of
-the block and improves the estimate.
+See `examples/idmrg/dynamical_structure_factor_tfim`.
 
 ## Dynamical correlators
 
@@ -233,73 +215,50 @@ Two methods compute
 $\langle O_i(t)O_j\rangle$ and its spectrum in an infinite chain:
 
 ```python
-es, ys = ic.kpm_finite("Sz", 0, "Sz", 0, n_window=16,
+es, ys = ict.kpm_finite("Sx", 0, "Sx", 0, n_window=16,
              window_chain_kwargs=dict(maxm=30, nsweeps=15),
-             delta=0.3, es=np.linspace(-1, 5, 200))
-ic.gs_method = "idmrg"
-ks, es, Skw = ic.td_dynamical_correlator("Sz", 0, "Sz", n_window=14,
+             delta=0.3, es=np.linspace(0, 10, 200))
+ici = infinitechain.Infinite_Spin_Chain(["1/2"])        # the same chain,
+ici.gs_method = "idmrg"                                  # solved by iDMRG
+ici.set_hamiltonian(-4.0*ici.SxC[0]*ici.SxR[0] - 2.0*g*ici.SzC[0])
+ks, omegas, Skw = ici.td_dynamical_correlator("Sx", 0, "Sx", n_window=14,
              dt=0.05, nt=200, maxdim=60, x_values=range(-6, 7),
              ks=np.linspace(-np.pi, np.pi, 41), delta=0.1)
 ```
 
-- `kpm_finite`: the KPM [dynamical correlator](dynamical-correlators.md) on a finite open window of
-  `n_window` unit cells. It has finite-size and edge effects, so converge
-  it in `n_window`. A small `delta` needs many moments, and then the
-  edges matter even for a long window. The window runs on the same
-  backend as the infinite chain.
-- `td_dynamical_correlator`: real-time evolution of a window whose two
-  ends are attached to the converged infinite environment
-  (arXiv:1804.09163), so it has no edges. One evolution gives every
-  distance `x` and every momentum `k`. `n_window` and `x_values` must be
-  converged separately. It needs `gs_method="idmrg"`. `connected=True`
-  (default) subtracts $\langle O_i\rangle\langle O_j\rangle$. It returns
-  the one-sided Fourier transform, so take the real part of `Skw` for the
-  spectral function.
+- `kpm_finite`: the KPM [dynamical correlator](dynamical-correlators.md)
+  on an open window of `n_window` cells. Converge it in `n_window`; a small
+  `delta` makes the edges matter even for a long window.
+- `td_dynamical_correlator`: real-time evolution of a window attached at
+  both ends to the infinite environment (Binder and Barthel,
+  [arXiv:1804.09163](https://arxiv.org/abs/1804.09163)), with no edges,
+  every distance `x` and every momentum `k` from one run. Converge
+  `n_window` and `x_values` separately. It needs `gs_method="idmrg"`, and
+  `connected=True` (default) subtracts $\langle O_i\rangle\langle O_j\rangle$.
+  It returns the one-sided Fourier transform, unlike a finite chain, so
+  take the real part of `Skw` for the spectral function.
 
 See `examples/idmrg/td_dynamical_correlator` for both.
 
 ## Operators on the state, overlaps and sums
 
 Three methods act on the converged state itself and return the result as
-a new chain, so that `vev` and `correlator` measure it. Here `ic` and
-`ic2` are two converged chains on the same unit cell. They run on
-`itensor_version="python"` with both solvers, and on `itensor_version=3`
-with `gs_method="vumps"`:
+a new chain, so that `vev` and `correlator` measure it:
 
 ```python
-flipped = ic.apply_operator(2*ic.SxC[0])   # Pauli X on every site
-flipped.vev("Sz", 0)                       # -<Sz> of ic
-flipped.eta                                # 1 for a unitary operator
-f = ic.overlap(flipped)                    # fidelity per site, 0 to 1
-f2 = ic.overlap(ic2)                       # between two solved chains
-try:
-    cat = ic.summps(ic2)                   # |ic> + |ic2>
-except RuntimeError:
-    pass                                   # two normalized states, see below
+flipped = ict.apply_operator(2*ict.SxC[0])   # Pauli X on every site
+mzf = flipped.vev("Sz", 0)                   # -<Sz> of ict
+f = ict.overlap(flipped)                     # fidelity per site, 0 to 1
 ```
 
-- `apply_operator(op)`: `op` is an operator on the central cell, built
-  from `ic.SxC`, `ic.SzC[0]*ic.SzC[1]` and so on, applied in every cell at
-  once. It must stay inside the cell (an `SxR` factor raises an error),
-  since it is repeated cell by cell. The state is normalized afterwards,
-  and `eta` is the factor by which the operator changed its norm per
-  cell. A gate that entangles neighboring sites grows the bond
-  dimension, and the result is refused when truncating it back loses
-  weight; pass `maxdim=` larger than `ic.maxm`. The gauge fixing behind
-  this holds only for a state solved at a modest `maxm` (4 worked, 8 did
-  not, on a free-fermion cell), so apply such a gate to a small state.
-- `overlap(other)`: the fidelity per site of two states on the same unit
-  cell, $|\langle\phi|\psi\rangle|^{1/N}$ in the limit of $N$ sites. It is 1 for the
-  same physical state in any gauge, and below 1 otherwise. Two ground
-  states on the two sides of a phase transition have a fidelity that
-  drops at the transition, the infinite-chain version of
-  [Fidelity susceptibility](fidelity.md).
-- `summps(other)`: the direct sum of two states. Tiled to infinity, the
-  sum keeps only the branch of larger norm per site, so two normalized
-  ground states tie and raise an error: a cat state of two ordered
-  states has no uniform MPS representation.
+- `apply_operator(op)`: `op` on the central cell, applied in every cell,
+  with `flipped.eta` the change of the norm per cell; give `maxdim=` for
+  a gate that entangles neighboring sites.
+- `overlap(other)`: the fidelity per site, 1 for the same state, the
+  infinite-chain version of [Fidelity susceptibility](fidelity.md).
+- `summps(other)`: the direct sum, refused for two normalized states,
+  since a cat state has no uniform MPS.
 
-The returned chain is not a ground state, so `gs_energy()` and the
-excitations raise on it; `set_hamiltonian()` makes it an ordinary chain
-again. See `examples/idmrg/apply_mpo_to_infinite_chain` and
-`examples/idmrg/imps_overlap`.
+The returned chain is not a ground state; `set_hamiltonian()` makes it an
+ordinary chain again. See `examples/idmrg/apply_mpo_to_infinite_chain`
+and `examples/idmrg/imps_overlap`.

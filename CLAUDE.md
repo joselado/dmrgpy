@@ -17,6 +17,10 @@ edited:
   audits, by the part of the code each one guards.
 - `install.md`, `packaging.md`, `benchmarks.md`: `install.py` and
   `installtk/`, the PyPI wheel, and `benchmarks/`.
+- `guide.md`: the user guide: its structure and the reader's path, what a
+  page contains, what stays out and where it goes, and the checks before a
+  guide change is committed. It loads with `docs/guide/`, `mkdocs.yml` and
+  `docs/figures/`.
 
 A rule file loads when the Read, Write or Edit tool touches a matching
 file, not when a shell command prints it, so a session that reads with
@@ -1071,11 +1075,11 @@ rules, with the reasoning and the measurements in
 ## Documentation
 
 There are three documents. `docs/development.md` is the development
-document: the architecture (backends, dispatch, directory layout). The
-user guide covers the physics-facing API (what calculation each method
-performs, with the formula behind it), kept brief and physics-first, with
-no history in it. `docs/numerical_changes.md` is the ledger of what raises
-and what changed numbers.
+document: the architecture (backends, dispatch, directory layout) and the
+internals of each method. The user guide covers the physics-facing API
+(what calculation each method performs, with the formula behind it), kept
+brief and physics-first, with no history in it. `docs/numerical_changes.md`
+is the ledger of what raises and what changed numbers.
 
 **The user guide is a website.** Its only source is `docs/guide/*.md`, one
 page per topic, built with MkDocs Material from `mkdocs.yml` (repo root,
@@ -1108,19 +1112,24 @@ post-processing tool) update the matching page under `docs/guide/`, and
 backend dispatch rather than just physics; the
 `docs-sync` skill (`.claude/skills/docs-sync/SKILL.md`) is the procedure.
 
-**The user guide's style is fixed.** Its readers are condensed matter
-physicists who want to compute things, not to learn how the code works. Each
-capability gets a short physics explanation (the quantity, its formula, what
-it is used for, what measures it), then the code, then the few keywords that
-control the physics or the accuracy as a one-line-per-item list. Short plain
-sentences, one idea each. No audit history, no "used to", no old numbers, no
-timings, no implementation internals (caches, penalties, block sparsity,
-stopping rules), and a backend caveat only when a number would otherwise be
-wrong, in one sentence. Every snippet in it has been run. The
-"Ground state" page (`docs/guide/ground-state.md`, formerly section 3,
-"Ground-state properties") is the reference: a new or edited page matches
-it in length per topic and in tone. History and changed numbers go to
-`docs/numerical_changes.md`, never into the guide.
+**The structure and the style of the user guide are fixed**, in
+`.claude/rules/guide.md` (the author's picks of 2026-12-15, plan in
+`docs/guide_plan.md`). The rule file loads when a guide page, `mkdocs.yml`
+or a figure is read or edited; open it by hand before a guide edit made
+with shell commands. In short: the readers are condensed matter physicists
+who want to compute things, not to learn how the code works. The guide is
+a path from a model to its ground state, its spectrum, its dynamics and
+its thermal averages, then the special settings. A physics page gives the
+quantity, its formula and what measures it, then the code, then the few
+keywords that control the physics or the accuracy. Method choice
+and convergence are on the pages of "Methods and accuracy", and catalogues
+on the pages of "Reference". Internals, thresholds, timings, old numbers
+and the table of what each backend supports are not in the guide. A new
+section goes into the existing structure; a new page or a new group is a
+question for the author. Every snippet has been run. The "Ground state"
+page (`docs/guide/ground-state.md`) is the model of length and tone.
+History and changed numbers go to `docs/numerical_changes.md`, never into
+the guide.
 
 ## Git workflow
 

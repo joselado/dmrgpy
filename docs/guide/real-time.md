@@ -4,12 +4,25 @@ On this page we evolve a state in real time,
 $|\psi(t)\rangle=e^{-iHt}|\psi(0)\rangle$, and measure an observable along
 the way. The typical case is a quantum quench: we prepare the ground state
 of a Hamiltonian $H_0$, change the Hamiltonian to $H_1$ at $t=0$, and follow
-how observables oscillate, relax or thermalize. Here `h0` and `h1` are two
-Hamiltonians of the chain `sc`, for example a staggered field and the
-Heisenberg chain of [Ground state](ground-state.md).
+how observables oscillate, relax or thermalize. Here $H_0$ is a staggered
+field and $H_1$ the Heisenberg chain:
 
 ```python
-from dmrgpy import timedependent
+from dmrgpy import spinchain, timedependent
+n = 20
+sc = spinchain.Spin_Chain(["S=1/2" for i in range(n)])
+h0 = sum((-1)**i*sc.Sz[i] for i in range(n))              # staggered field
+h1 = sum(sc.Sx[i]*sc.Sx[i+1] + sc.Sy[i]*sc.Sy[i+1] + sc.Sz[i]*sc.Sz[i+1]
+         for i in range(n-1))                             # Heisenberg chain
+```
+
+## Global quench
+
+The ground state of $H_0$ is the Neel state. We evolve it with $H_1$ and
+measure $\langle\psi(t)|S^z_0|\psi(t)\rangle$ at the times
+$t=0,\,dt,\,2dt,\dots$:
+
+```python
 sc.set_hamiltonian(h0)
 wf0 = sc.get_gs()                          # ground state of H0
 sc.set_hamiltonian(h1)                     # quench to H1
@@ -17,9 +30,9 @@ sc.set_hamiltonian(h1)                     # quench to H1
                                             nt=200, dt=0.02, wf=wf0)
 ```
 
-This gives $\langle\psi(t)|S^z_0|\psi(t)\rangle$ at the times
-$t=0,\,dt,\,2dt,\dots$. The keywords are:
+The keywords are:
 
+- `operator`: the observable measured at each time.
 - `nt`, `dt`: the number of time steps (default 1000) and the time step
   (default 0.01). A smaller `dt` is more accurate.
 - `wf`: the initial state. Without it, the ground state of the chain is
@@ -37,14 +50,15 @@ simulation has reached its maximum time.
 ![Light cone of a domain wall in the XX chain](img/real-time_light_cone-dark.png#only-dark)
 
 The figure shows a quench in the XX chain,
-$H=\sum_i(S^x_iS^x_{i+1}+S^y_iS^y_{i+1})$, with $n=40$. The initial state
-is a domain wall, all spins up on the left half and all down on the right
-half. Left: $\langle S^z_x(t)\rangle$ from TDVP. The magnetization moves
+$H=J\sum_i(S^x_iS^x_{i+1}+S^y_iS^y_{i+1})$ with exchange $J=1$, and
+$n=40$. The initial state is a domain wall, all spins up on the left half
+and all down on the right half, and $x$ is the distance from the wall.
+Left: $\langle S^z_x(t)\rangle$ from TDVP. The magnetization moves
 only inside a cone of slope one (dashed lines), since the fastest
 excitations have velocity $v=J$. Right: the profile at three times. The
 model maps to free fermions, so the exact profile is known (dashed lines).
 TDVP agrees with it to $10^{-4}$. At long times the profile approaches
-$-\frac1\pi\arcsin(x/t)$ (dotted line).
+$-\frac1\pi\arcsin(x/Jt)$ (dotted line).
 
 ??? example "Code of this figure (docs/figures/real-time_light_cone/)"
 
@@ -73,61 +87,60 @@ Sp0 = sc.Sx[0] + 1j*sc.Sy[0]               # S^+ on site 0
 
 It takes the same keywords as `evolve_and_measure`, and starts from the
 ground state of the chain unless `wf` is given. Note that $A$ is applied as
-it is, so the state $A|\psi\rangle$ is not normalized.
+it is, so the state $A|\psi\rangle$ is not normalized. To get the
+expectation value in the normalized state, divide by
+$\langle\psi|A^\dagger A|\psi\rangle$. Here it is $\frac12$, since
+$S^-_0S^+_0=\frac12-S^z_0$ and $\langle S^z_0\rangle=0$ in the singlet
+ground state.
 
 ## Evolved states
 
-To get the states themselves, `sc.exponential(-1j*t*h,
-wf)` returns $e^{-iHt}|\psi\rangle$ for one time ([Hamiltonians and operators](operators.md)), and
-`timeevolution.evolve_WF(h, wf, ts=ts)` returns a list of states, one for
-each time in `ts`. Note that `evolve_WF` applies $e^{+iht}$, so pass `-h`
-for the physical evolution. With the states, we compute any overlap, for
-example the return amplitude $\langle\psi(0)|\psi(t)\rangle$.
+To get the states themselves, `sc.exponential` returns
+$e^{-iH_1t}|\psi(0)\rangle$ for one time $t$, and `evolve_WF` returns a
+list of states, one for each time in `ts`. With the states, we compute any
+overlap, for example the return amplitude $\langle\psi(0)|\psi(t)\rangle$:
 
-## Non-Hermitian quench
+```python
+from dmrgpy import timeevolution
+t = 0.2
+wf1 = sc.exponential(-1j*t*h1, wf0)                     # e^{-iH1 t}|psi(0)>
+wfs = timeevolution.evolve_WF(-h1, wf0, ts=[0.1, 0.2])  # one state per time
+print(wf0.dot(wf1), wf0.dot(wfs[-1]))                   # the same amplitude
+```
 
-The evolution under a non-Hermitian $H$, with its biorthogonal
-observable, is on [Non-Hermitian Hamiltonians](non-hermitian.md#real-time-evolution).
+Note that `evolve_WF` applies $e^{+iHt}$ for the operator it is given, so
+we pass `-h1` for the physical evolution. Both calls take many small steps
+of a Taylor expansion, so they are for short times; for long times we use
+`evolve_and_measure`.
 
 ## Choosing the propagator
 
-`sc.tevol_method` selects the algorithm:
+`sc.tevol_method` selects the algorithm, for example
+`sc.tevol_method = "TEBD"`:
 
 - `"TDVP"` (default): two-site TDVP. It works for any Hamiltonian and
   grows the bond dimension as needed. On `itensor_version=2` it is
-  replaced by `"MPO"`.
-- `"TDVP_GSE"`: one-site TDVP with global subspace expansion (Yang and
-  White, [PRB 102, 094315 (2020)](https://arxiv.org/abs/2005.06104)). Use
-  it when the initial state has a small bond dimension, for example a
-  product state. The bond dimension grows only during the first
-  `sc.tdvp_gse_sweeps` steps (default 3); the other settings are
-  `sc.tdvp_gse_krylov_order` (default 3) and `sc.tdvp_gse_cutoff`
-  (default $10^{-8}$).
+  replaced by `"MPO"`, below.
+- `"TDVP_GSE"`: one-site TDVP with global subspace expansion in the first
+  steps only (Yang and White,
+  [PRB 102, 094315 (2020)](https://arxiv.org/abs/2005.06104)). Use it when
+  two-site TDVP grows the bond too slowly from a state with small bonds,
+  for example a product state under longer-range terms. For a
+  nearest-neighbor $H$, as in the quench above, two-site TDVP starts well.
 - `"TDVP_CBE"`: one-site TDVP with controlled bond expansion (Li, Gleis
-  and von Delft, [arXiv:2208.10972](https://arxiv.org/abs/2208.10972)).
-  Before each local step, the bond gets the few new states on which
-  $H|\psi\rangle$ has weight outside the current bond space, and after it
-  the bond is cut back to `sc.maxm`. Like `"TDVP_GSE"` it starts well from
-  a product state, but the bond keeps growing at every step, so it follows
-  a quench whose entanglement grows for a long time. Its accuracy is the
-  one of `"TDVP"`. `sc.cbe_delta` (default 0.1) sets how far a bond is
-  expanded, to $(1+\delta)$`maxm` states. Only on
-  `itensor_version="python"`, 3 and `"julia_live"`; the other backends
-  raise an error. See
-  `examples/time_evolution/tdvp_cbe_VS_ED_time_evolution`.
+  and von Delft, [arXiv:2208.10972](https://arxiv.org/abs/2208.10972)), as in
+  [One-site updates with bond expansion](solver.md#one-site-updates-with-bond-expansion).
+  It also starts well from small bonds, and the bond keeps growing at
+  every step, so it follows a quench whose entanglement grows for long.
 - `"TEBD"`: second-order Trotter evolution with two-site gates. Faster
-  than TDVP, but only for nearest-neighbor Hamiltonians; otherwise it
-  raises an error. A `Spinful_Fermionic_Chain_Native` Hubbard chain is
-  nearest-neighbor, the interleaved `Spinful_Fermionic_Chain` is not.
-- `"AUTO"`: `"TEBD"` when the Hamiltonian is nearest-neighbor, `"TDVP"`
-  otherwise.
+  than TDVP, but only for nearest-neighbor Hamiltonians. A
+  `Spinful_Fermionic_Chain_Native` Hubbard chain is nearest-neighbor, the
+  interleaved `Spinful_Fermionic_Chain` is not. `"AUTO"` takes `"TEBD"`
+  when the Hamiltonian is nearest-neighbor, and `"TDVP"` otherwise.
 - `"MPO"`: a second-order Taylor expansion of $e^{-iH\,dt}$ applied as an
-  MPO. The only option on `itensor_version=2`, and less accurate than TDVP
-  at the same bond dimension.
-
-```python
-sc.tevol_method = "TEBD"
-```
+  MPO. It is less accurate than TDVP at the same bond dimension.
 
 The same propagator is used by the `"TD"` and `"TDZ"` dynamical
-correlators ([Choosing a correlator method](correlator-methods.md)). See `examples/time_evolution/time_evolution_quench`.
+correlators ([Choosing a correlator method](correlator-methods.md)), except
+that `"TDZ"` takes the `"MPO"` step when `"TEBD"` is set. See
+`examples/time_evolution/time_evolution_quench`.

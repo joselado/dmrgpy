@@ -45,7 +45,7 @@ author picks, and it changes only by a pick of the author.
 | Finite temperature | `thermal-averages.md`, `purification.md`, `metts.md` | physics |
 | Infinite chains | `infinite-chains.md` | physics |
 | Open and non-Hermitian systems | `open-systems.md`, `non-hermitian.md` | physics |
-| Impurities and STM | `kondo.md`, `esr-stm.md`, `kondo-screening.md`, `spin-chains-metal.md`, `nrg.md`, `superconductors.md`, `ysr-chains.md` | physics |
+| Impurities and STM | `kondo.md`, `esr-stm.md`, `kondo-screening.md`, `spin-chains-metal.md`, `nrg.md`, `spin-excitations-sc.md`, `superconductors.md`, `ysr-width.md`, `ysr-chains.md` | physics |
 | Methods and accuracy | `solver.md`, `correlator-methods.md`, `wilson-chains.md`, `performance.md` | numerical control |
 | Reference | `cookbook.md`, `operators.md`, `post-processing.md` | reference |
 
@@ -63,6 +63,7 @@ Homes of the concepts that several pages use:
 - Kondo spin on a Wilson chain, its tunneling vertex, `lambda_factor`: `spin-chains-metal.md`
 - Kondo temperature, height of the Kondo resonance: `nrg.md`
 - a ground state of definite parity: `superconductors.md`
+- width and height of a YSR peak, the rate model of the tip: `ysr-width.md`
 - mesh of a Wilson chain, z-averaging, impurity basis: `wilson-chains.md`
 - settings of the solver, warm starts, bond expansion: `solver.md`
 

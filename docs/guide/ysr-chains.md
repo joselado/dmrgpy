@@ -1,11 +1,28 @@
 # Chains and islands on a superconductor
 
+On this page several magnetic atoms sit on a superconductor with gap
+$\Delta$, and a spin chain ends on a small superconducting island or
+between two leads. Each atom binds a Yu-Shiba-Rusinov (YSR) state, as on
+[A magnetic atom on a superconductor](superconductors.md). We ask how
+these states hybridize and how the end of a chain is screened. The first
+section uses two atoms:
+
+```python
+import numpy as np
+from dmrgpy import ysr
+from dmrgpy.ysrtk import surrogate, paritystate
+Delta = 0.1
+hc = surrogate.surrogate_kondo_chain(2, J=0.9, Delta=Delta, L=3,
+                                     J12=0.2) # two atoms
+```
+
 ## Several magnetic atoms: the surrogate bath
 
-We now put two or more spins on the superconductor. A Wilson chain per spin
-is too long for a chain of atoms, so each spin gets a small bath instead,
-the surrogate model of Baran, Frost and Paaske (arXiv:2307.11646). Seen from
-the atom, a flat BCS band of half-width $D$ enters only through the function
+We now put two or more spins on the superconductor. A Wilson chain per
+spin is too long for a chain of atoms, so each spin gets a small bath
+instead, the surrogate model of Baran, Frost and Paaske
+(arXiv:2307.11646). Seen from the atom, a flat BCS band of half-width $D$
+enters only through the function
 
 $$
 g(\omega) = \frac{1}{\pi}\int_{-D}^{D} \frac{d\xi}{\xi^2 + \Delta^2 + \omega^2},
@@ -17,80 +34,76 @@ $$
 \tilde g(\omega) = \sum_{l=1}^{L} \frac{\gamma_l}{\xi_l^2 + \Delta^2 + \omega^2},
 $$
 
-with levels in pairs $\pm\xi_l$ and one level at $\xi = 0$ when $L$ is odd.
-$\gamma_l$ and $\xi_l$ are fitted on $\omega$ from $10^{-3}\Delta$ to $D$.
-The levels share one $\Delta$, so they form a short chain of $L$ sites with
-the pairing $\Delta$ on every site, and the spin couples to its first site.
-The spin sees the same low-energy Green function as in the continuum, so
-the classical YSR energy is right to a few percent of $\Delta$ for any
-$D/\Delta$.
+with levels in pairs $\pm\xi_l$ and one level at $\xi = 0$ when $L$ is
+odd. $\gamma_l$ and $\xi_l$ are fitted on $\omega$ from $10^{-3}\Delta$
+to $D$. The levels share one $\Delta$, so they form a short chain of $L$
+sites with the pairing $\Delta$ on every site, and the spin couples to
+its first site. The spin sees the same low-energy Green function as in
+the continuum, so the classical YSR energy is right to a few percent of
+$\Delta$ for any $D/\Delta$.
 
 The atoms talk to each other in two ways: a hopping $t_b$ between the
-first sites of neighbouring baths, which stands for the substrate between
-them, and a direct exchange $J_{12}\,\mathbf S_i\cdot\mathbf S_{i+1}$. In a
-real metal the first decays as $\sin(k_F r)/(k_F r)\,e^{-r/\xi_0}$; here it
-is a parameter.
+first sites of neighbouring baths, which stands for the substrate
+between them, and a direct exchange $J_{12}\,\mathbf S_i\cdot\mathbf
+S_{i+1}$. In a real metal the first decays as
+$\sin(k_F r)/(k_F r)\,e^{-r/\xi_{\text{coh}}}$, with $r$ the distance
+between the atoms, $k_F$ the Fermi wave vector and $\xi_{\text{coh}}$ the
+coherence length of the superconductor; here it is a parameter.
 
 ```python
-import numpy as np
-from dmrgpy.ysrtk import surrogate
-Delta = 0.1
-fc = surrogate.surrogate_kondo_chain(2, J=0.9, Delta=Delta, L=3, J12=0.2)
-r = surrogate.sector_energies(fc, mode="ED", sectors=(0, 1, 2), nstates=4)
+# the four lowest states of each sector of 2S^z
+r = surrogate.sector_energies(hc, mode="ED", sectors=(0, 1, 2), nstates=4)
 print({s: (e - r["E0"])/Delta for s, e in r["sectors"].items()})
 ```
 
-Each spin carries one electron, so the sectors of total $S_z$ are sectors
-of the bath parity: with $N$ spins, $2S_z = N + N_{\text{bath}}$ mod 2. For
-the dimer, $2S_z = 0$ holds the singlets (and one member of each triplet),
-$2S_z = 1$ the odd states, the YSR excitations, and $2S_z = 2$ the
-triplets. Here both spins are screened, the two odd states sit at
-$0.37\,\Delta$, and a second singlet, the singlet of the two atomic spins,
-is at $0.11\,\Delta$. As $J_{12}$ grows this singlet becomes the ground
-state, between $J_{12} = 2\,\Delta$ and $3\,\Delta$, and the odd states move
-to the gap edge: two spins bound in a singlet leave no state inside the
-gap, which is what STM sees on close antiferromagnetic dimers.
+Each spin carries one electron, so the sectors of total $S^z$ are sectors
+of the bath parity: with $N$ spins, $2S^z = N + N_{\text{bath}}$ mod 2.
+For the dimer, $2S^z = 0$ holds the singlets (and one member of each
+triplet), $2S^z = 1$ the odd states, the YSR excitations, and
+$2S^z = 2$ the triplets. Here both spins are screened, the two odd states
+sit at $0.37\,\Delta$, and a second singlet, the singlet of the two
+atomic spins, is at $0.11\,\Delta$. As $J_{12}$ grows this singlet
+becomes the ground state, between $J_{12} = 2\,\Delta$ and $3\,\Delta$,
+and the odd states move to the gap edge: two spins bound in a singlet
+leave no state inside the gap, which is what STM sees on close
+antiferromagnetic dimers.
+
+### Hybridized YSR states
 
 The hopping $t_b$ splits the two odd states into a bonding and an
 antibonding YSR state, and the subgap peak of $dI/dV$ splits in two. The
-splitting is linear in $t_b$ and vanishes at particle-hole symmetry,
-$V = 0$ (in the zero-bandwidth model it is $t_b\,\lvert u^2 - v^2\rvert$, with
+splitting is linear in $t_b$. It vanishes at particle-hole symmetry, that is
+without a potential scattering $V$ at the atom (in the
+zero-bandwidth model the splitting is $t_b\,\lvert u^2 - v^2\rvert$, with
 $u$ and $v$ the electron and hole amplitudes of the YSR state on the
-coupled site). So it needs a potential scattering `V` at the atom.
+coupled site). So it needs `V`.
 
 ```python
-fc = surrogate.surrogate_kondo_chain(2, J=2.0, V=1.0, Delta=Delta, L=2,
-                                     t_b=0.1)
-fc.maxm = 64
-fc.nsweeps = 20
+hc1 = surrogate.surrogate_kondo_chain(2, J=2.0, V=1.0, Delta=Delta, L=2,
+                                      t_b=0.1)
+hc1.maxm, hc1.nsweeps = 64, 20
 es = np.linspace(-1.2*Delta, 1.2*Delta, 241)
-es, dIdV = surrogate.get_stm_spectrum(fc, es, spin=0, delta=0.01*Delta, U=0.3)
+es, dIdV = surrogate.get_stm_spectrum(hc1, es, spin=0, delta=0.01*Delta,
+                                      U=0.3)
 ```
 
-This gives the YSR peaks at $\pm 0.57\,\Delta$ and $\pm 0.75\,\Delta$, against
-$\pm 0.67\,\Delta$ at $t_b = 0$. On a chain of $N$ atoms the $N$ YSR states
-form a band, like the modes of an open chain of $N$ sites. Every state
-shows at every atom, with the weight of that mode on the atom: on four
-atoms the lowest state is about 2.6 times weaker over an end atom than
-over a middle one, and the second state is 2.6 times stronger.
+This gives the YSR peaks at $\pm 0.57\,\Delta$ and $\pm 0.75\,\Delta$,
+against $\pm 0.67\,\Delta$ at $t_b = 0$. On a chain of $N$ atoms the $N$
+YSR states form a band, like the modes of an open chain of $N$ sites.
+Every state shows at every atom, with the weight of that mode on the
+atom: on four atoms the lowest state is about 2.6 times weaker over an
+end atom than over a middle one, and the second state is 2.6 times
+stronger.
 
-Near a crossing of the two parities a plain solve can mix them, as for one atom. Then pass `parity=True`:
-
-```python
-fc = surrogate.surrogate_kondo_chain(2, J=0.671, Delta=Delta, L=3)
-fc.maxm = 64
-fc.nsweeps = 20
-es = np.linspace(-0.2, 0.2, 41)
-es, dIdV = surrogate.get_stm_spectrum(fc, es, spin=0, delta=0.005, U=0.3,
-                                      parity=True)
-```
-
-Here the lowest odd state is $0.017\,\Delta$ above the ground state, and the spectrum is the exact one.
+Near a crossing of the two parities a plain solve can mix them, as for
+one atom. Then pass `parity=True` to `surrogate.get_stm_spectrum`
+([A ground state of definite parity](superconductors.md#a-ground-state-of-definite-parity)).
 
 - `N`: the number of spins, each $1/2$.
 - `J`, `V`: the exchange and the potential scattering in the continuum,
   with $\rho = 1/(2D)$. The bath gets $J W$ and $V W$, where $W$ is the
   weight of the fitted levels.
+- `Delta`: the gap of the superconductor.
 - `L`: levels per bath (2 by default). Odd $L$ has a level at zero energy
   and the gap edge exactly at $\Delta$; even $L$ puts the gap edge above
   $\Delta$.
@@ -98,33 +111,32 @@ Here the lowest odd state is $0.017\,\Delta$ above the ground state, and the spe
 - `t_b`, `J12`: the coupling of neighbouring atoms through the substrate
   and directly.
 - `B`: a field on the spins. With a field, `sector_energies` solves every
-  $2S_z$ from $-(N+1)$ to $N+1$.
+  $2S^z$ from $-(N+1)$ to $N+1$.
 - `spin`: in `get_stm_spectrum`, the atom under the tip.
-- `parity`: in `get_stm_spectrum`, start from the ground state solved inside its parity sector (the sectors of `sector_energies`). Use it when a state of the other parity is close to the ground state.
 - `nkry`: in `get_stm_spectrum`, the size of the Krylov space. More atoms
   need more: 100 is enough for four atoms, eight atoms need 300. A peak
   at a different $|eV|$ on the two bias sides means it is too small.
-- `nstates`: in `sector_energies`, the number of states per sector.
 
 A few levels have no room for the Kondo logarithm between $\Delta$ and
 $D$. With $D \gg \Delta$ the surrogate misses the screening: at
 $\rho J = 0.15$ it gives a free spin at every $\Delta$, where the Wilson
-chain of the section above has the transition at $\Delta_c = 2\times
-10^{-3} D$. With $\Delta \geq 0.1\,D$ the YSR energy at $L = 4$ agrees with
-the Wilson chain to $0.06\,\Delta$, and to $0.01\,\Delta$ when $\Delta$ is
-above $D/2$. So use the surrogate for $\Delta$ not much smaller than $D$,
-or when the exchange is a parameter to be fitted to the measured YSR
-energy rather than derived from the band. Excited states inside a sector
-need `itensor_version=3` or `mode="ED"`.
+chain of
+[The Yu-Shiba-Rusinov state](superconductors.md#the-yu-shiba-rusinov-state)
+has the transition at $\Delta_c = 2\times 10^{-3} D$. With
+$\Delta \geq 0.1\,D$ the YSR energy at $L = 4$ agrees with the Wilson
+chain to $0.06\,\Delta$, and to $0.01\,\Delta$ when $\Delta$ is above
+$D/2$. So use the surrogate for $\Delta$ not much smaller than $D$, or
+when the exchange is a parameter to be fitted to the measured YSR energy
+rather than derived from the band.
 
 The example is `examples/kondo/ysr_dimer_surrogate`.
 
 ## A spin chain on a superconducting island
 
-We now take a chain of spins 1/2 whose last spin sits on a small
+We now take a chain of $N_s$ spins 1/2 whose last spin sits on a small
 superconducting island, and the island leaks into a normal metal.
-Everything is one linear chain: first the spins, then the island, then the
-Wilson chain of the metal. The Hamiltonian is
+Everything is one linear chain: first the spins, then the island, then
+the Wilson chain of the metal. The Hamiltonian is
 
 $$
 \begin{aligned}
@@ -134,68 +146,69 @@ H ={}& J_s \sum_{i} \mathbf{S}_i\cdot\mathbf{S}_{i+1} + J_K\, \mathbf{S}_{N_s-1}
 \end{aligned}
 $$
 
-with $\mathbf{s}_{a_0}$ the spin of the electrons on the first island site
-$a_0$, $a_1$ the last island site, and $f_m$ the Wilson chain of a flat
-band of half-width $D$. The pairing $\Delta$ is put by hand on the island
-and is not self-consistent. The metal has no gap, so there is no true
-subgap state: a peak inside the island gap is a resonance, and its width
-is the leak into the metal.
+with $\mathbf{s}_{a_0}$ the spin of the electrons on the first island
+site $a_0$, $a_1$ the last island site, and $f_m$ the Wilson chain of a
+flat band of half-width $D$. The pairing $\Delta$ is put by hand on the
+island and is not self-consistent. The metal has no gap, so there is no
+true subgap state: a peak inside the island gap is a resonance, and its
+width is the leak into the metal.
 
 Each spin is one electron on its own site, so the total $S^z$ fixes the
 fermion parity. The two parities differ by the energy of one
-quasiparticle, the lowest Bogoliubov level of island plus metal, and not by
-$\Delta$. This level goes to zero with the length of the Wilson chain. At
-$\epsilon=0$ it alternates with the parity of the number of island and
-Wilson sites, and it is much smaller when that number is odd.
-`ysr.island_energies(fc)` gives the sector energies, the splitting `E_parity`, and
-its value at $J_K=0$ (`qp_gap`) as a reference. The STM spectrum on a spin
-uses the composite tunneling vertex of
-[A magnetic atom on a superconductor](spin-chains-metal.md#one-spin-on-a-metal),
-and the electron enters at the first island site.
+quasiparticle, the lowest Bogoliubov level of island plus metal, and not
+by $\Delta$. This level goes to zero with the length of the Wilson
+chain. At $\epsilon_I=0$ it alternates with the parity of the number of
+island and Wilson sites, and it is much smaller when that number is odd.
+On an island chain `ysr.island_energies` gives the sector energies, the
+splitting `E_parity`, and its value at $J_K=0$ (`qp_gap`) as a
+reference. The STM spectrum on a spin uses the composite tunneling
+vertex of
+[One spin on a metal](spin-chains-metal.md#one-spin-on-a-metal), and the
+electron enters at the first island site.
 
 ```python
-import numpy as np
-from dmrgpy import ysr
-from dmrgpy.ysrtk import paritystate
-fc = ysr.island_chain(4, 2, 8, Js=0.3, JK=0.6, Delta=0.25, t_island=0.5,
-                      t_c=0.1, itensor_version=3) # 4 spins, 2 island sites, 8 Wilson sites
-fc.maxm, fc.nsweeps = 60, 12
-gs, info = paritystate.parity_ground_state(fc) # ground state of definite parity
+hc2 = ysr.island_chain(4, 2, 8, Js=0.3, JK=0.6, Delta=0.25, t_island=0.5,
+                       t_c=0.1) # 4 spins, 2 island sites, 8 Wilson sites
+hc2.maxm, hc2.nsweeps = 60, 12
+# hcp: a copy of hc2 in its ground state of definite parity
+hcp, info = paritystate.parity_ground_state(hc2)
 es = np.linspace(-1.0, 1.0, 201)
-(e, didv) = ysr.get_stm_spectrum(gs, es, delta=0.03) # tip on the end spin
-print(fc.island_gap, info["E_parity"]) # 0.559 and about 0.06
+(e, didv) = ysr.get_stm_spectrum(hcp, es, delta=0.03) # tip on the end spin
+print(hc2.island_gap, info["E_parity"]) # 0.559 and about 0.06
 ```
 
-The spectrum has peaks from the island levels above `fc.island_gap`, and
-resonances of the end spin inside it. The resonances move to lower bias as
-$t_c$ grows: from $\pm 0.38$ at $t_c=0.1$ to $\pm 0.25$ at $t_c=0.4$.
-`ysr.island_spin_correlations(fc)` gives
-$\langle \mathbf{S}_a\cdot\mathbf{S}_b\rangle$ over the spins and the first
-island site, which says how much of the end spin the island screens.
+The spectrum has peaks from the island levels above `hc2.island_gap`,
+and resonances of the end spin inside it. The resonances move to lower
+bias as $t_c$ grows: from $\pm 0.38$ at $t_c=0.1$ to $\pm 0.25$ at
+$t_c=0.4$. `ysr.island_spin_correlations(hc2)` gives
+$\langle \mathbf{S}_a\cdot\mathbf{S}_b\rangle$ over the spins and the
+first island site, which says how much of the end spin the island
+screens.
 
-At small $\Delta$ the pairing is the only term that changes the number of
-electrons, and a sector solve can stop at the wrong parity. Compare with
-`mode="ED"` on a short chain, and raise `nsweeps`.
+At small $\Delta$ the pairing is the only term that changes the number
+of electrons, and a sector solve can stop at the wrong parity. Compare
+with `mode="ED"` on a short chain, and raise `nsweeps`.
 
 - `ns`, `ni`, `n`: the number of spins, island sites and Wilson sites.
-- `Js`, `JK`: the Heisenberg and the Kondo exchange, antiferromagnetic when
-  positive.
-- `Delta`, `t_island`, `eps_island`: the pairing, hopping and onsite energy
-  of the island.
-- `t_c`: the hopping from the island into the metal. On the default mesh,
-  `t_c*np.sqrt(ysr.lambda_factor(Lambda))` stands for the continuum $t_c$,
-  with $\Gamma = \pi\rho t_c^2$.
+- `Js`, `JK`: the Heisenberg and the Kondo exchange, antiferromagnetic
+  when positive.
+- `Delta`, `t_island`, `eps_island`: the pairing, hopping and onsite
+  energy of the island.
+- `t_c`: the hopping from the island into the metal. On the default
+  mesh, `t_c*np.sqrt(ysr.lambda_factor(Lambda))` stands for the
+  continuum $t_c$, with $\Gamma = \pi\rho t_c^2$.
 - `B`: a field on the spins only.
 - `Lambda`, `D`, `mesh`, `z`: the Wilson chain, as in `kondo_chain`.
-- `nkry` (in `get_stm_spectrum`): raise it for sharp lines on a long chain.
-  On 16 sites the default 100 leaves the lines about 1.5% of the peak away
-  from 300.
+- `nkry` (in `get_stm_spectrum`): raise it for sharp lines on a long
+  chain.
 
 The example is `examples/kondo/spin_chain_on_superconducting_island`.
 
 ## A spin chain between two leads
 
-With the metal under the two end spins, `site=[0, ns-1]`, the chain sits
+We now take the chain of `ysr.spin_chain_on_metal` of
+[Several spins on the metal](spin-chains-metal.md#several-spins-on-the-metal)
+with the metal under the two end spins, `site=[0, ns-1]`. The chain sits
 between two semi-infinite leads, the geometry of a junction. Each lead
 can be a different metal, and each one can be a superconductor with the
 onsite pairing of `kondo_chain`,
@@ -204,43 +217,47 @@ $$
 H_{\text{lead}}^{(j)} = \sum_m \epsilon_m N_m + \sum_m t_m \left(f^\dagger_m f_{m+1} + \text{h.c.}\right) + \Delta_j \sum_m \left(f^\dagger_{m\uparrow} f^\dagger_{m\downarrow} + \text{h.c.}\right).
 $$
 
-The leads couple to the spins by exchange only, which moves no charge
-in or out of a lead. As a result the phase of one pairing can be gauged
+The leads couple to the spins by exchange only, which moves no charge in
+or out of a lead. As a result the phase of one pairing can be gauged
 away: the energy does not depend on the phase difference of the two
-leads, and there is no Josephson coupling through the spins. What the model gives is how
-each end spin is screened by its own lead, how a gap suppresses that
-screening, and the spin correlations across the junction.
+leads, and there is no Josephson coupling through the spins. What the
+model gives is how each end spin is screened by its own lead, how a gap
+suppresses that screening, and the spin correlations across the
+junction.
 
 ```python
-fc = ysr.spin_chain_on_metal(4, 8, site=[0, 3], Js=0.3, JK=0.5,
-                             Delta=[0.0, 0.5], Lambda=4.0) # normal | chain | superconductor
-fc.maxm, fc.nsweeps = 64, 16
-p, w = fc.impurities[1], fc.bath_sites[1][0] # the right spin and its lead
-print(fc.vev(fc.Sx[p]*fc.Sx[w] + fc.Sy[p]*fc.Sy[w] + fc.Sz[p]*fc.Sz[w]).real)
+hc3 = ysr.spin_chain_on_metal(4, 8, site=[0, 3], Js=0.3, JK=0.5,
+                              Delta=[0.0, 0.5], Lambda=4.0)
+# normal lead | chain | superconducting lead
+hc3.maxm, hc3.nsweeps = 64, 16
+p, w = hc3.impurities[1], hc3.bath_sites[1][0] # the right spin and its lead
+print(hc3.vev(hc3.Sx[p]*hc3.Sx[w] + hc3.Sy[p]*hc3.Sy[w]
+              + hc3.Sz[p]*hc3.Sz[w]).real)
 ```
 
-The binding $\langle \mathbf{S}_{\text{end}}\cdot\mathbf{s}_0\rangle$ of the
-right spin to its lead is -0.123 at $\Delta=0$ and -0.034 at
-$\Delta=0.5$, while that of the left spin stays at -0.122: the gap
-removes the states that screen the spin on one end only.
+The binding $\langle \mathbf{S}_{\text{end}}\cdot\mathbf{s}_0\rangle$ of
+the right spin to its lead, with $\mathbf{s}_0$ the spin of the first
+site of that lead, is -0.123 at $\Delta=0$ and -0.034 at $\Delta=0.5$,
+while that of the left spin stays at -0.122: the gap removes the states
+that screen the spin on one end only.
 
+- `ns`, `n`: the number of spins and of Wilson sites per lead. The
+  Wilson chain resolves energies down to about $D\Lambda^{-n/2}$, so it
+  must reach well below the gap and below the Kondo scale of each end.
+- `site`: the spins that carry a lead, `[0, ns-1]` for a junction.
+- `Js`: the Heisenberg exchange between the spins.
 - `Delta`, `D`, `Lambda`: a number, or one value per spin of `site`, so
   each lead has its own gap, bandwidth and Wilson mesh. They need `site`
   as a list.
-- `JK`: as above. On the mean mesh pass `JK*ysr.lambda_factor(Lambda)` of
-  each lead to stand for the continuum coupling.
-- The Wilson chain resolves energies down to about
-  $D\Lambda^{-n/2}$, so it must reach well below the gap and below
-  the Kondo scale of each end.
-- `subgap_energies` takes one impurity and raises on this chain.
-- With a superconducting lead, the STM spectrum runs with
-  `mode="ED", submode="CVM"` only, on short chains. The DMRG routes
-  raise there, since they do not agree with ED yet. One spin on one
-  lead, `spin_chain_on_metal(1, n, site=[0])`, is not concerned: it is
-  the chain of `kondo_chain`.
-- `ground_level` (in `get_stm_spectrum`, ED only): by default a
-  degenerate ground level is averaged with equal weights, the limit
-  $T\to 0$. On a symmetric junction the two members of a level can give
-  different spectra under one tip.
+- `JK`: as above. On the default mesh pass `JK*ysr.lambda_factor(Lambda)`
+  of each lead to stand for the continuum coupling.
+- `ground_level` (in `get_stm_spectrum` on ED): a degenerate ground level
+  is averaged with equal weights, the limit $T\to 0$
+  ([Degenerate ground states](correlator-methods.md#degenerate-ground-states)).
+
+With a superconducting lead the STM spectrum is computed with
+`mode="ED", submode="CVM"`, the correction vector of
+[The methods](correlator-methods.md#the-methods), so only on short
+chains.
 
 The example is `examples/kondo/spin_chain_between_metal_and_superconductor`.

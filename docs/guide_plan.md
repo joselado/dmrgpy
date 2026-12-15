@@ -945,7 +945,7 @@ a link or nothing.
 
 ## 5. The decisions that are the author's
 
-**Answered on 2026-12-15: option 1 of every question below.** Numerical
+**Answered on 2026-12-15: option 1 of every question below.** Later the same day the author split `superconductors.md` (414 lines once wrapped) into three pages: `spin-excitations-sc.md` (Spin excitations on a superconductor), `superconductors.md` (A magnetic atom on a superconductor, the YSR state) and `ysr-width.md` (The width and height of a YSR peak). Numerical
 control and reference are two groups at the end; a backend is named only
 where a number would be wrong; a general page does not mention a special
 case; Getting started is one page; Impurities and STM is seven pages in
@@ -1308,3 +1308,21 @@ To be written by the main session once the author has answered: the groups
 and pages as picked, the three kinds of content and their places, the rule
 that a special case points to the general case, and that
 `.claude/rules/guide.md` is the locked source.
+
+## 8. Picks of the author during the execution, 2026-12-15
+
+- The superconductor page, 414 lines once wrapped, is three pages:
+  `spin-excitations-sc.md`, `superconductors.md` and `ysr-width.md`.
+- `Spinful_Fermionic_Chain_Native.get_onsite_pairing()` returns
+  $\langle c_\uparrow c_\downarrow\rangle$ like the other spinful class
+  (it returned half of it); the change is in `docs/numerical_changes.md`.
+- The caveat on a 40-site Anderson chain with `half_filling` on
+  `"python"` stays out of the guide, in `docs/development.md` 4.8d.
+- The orbital-resolved IETS of a magnetic atom moved from `kondo.md` to
+  the cookbook, as the entry "A magnetic atom with $d$ orbitals".
+- The two-particle density matrix is a chain method,
+  `fc.get_two_particle_density_matrix()`, with a capability row.
+- Every keyword that left the guide is described in the docstring of its
+  public method.
+- The pages from 253 to 266 lines stay as they are.
+- Readers of step 4 ran on Opus ("no fable as readers").
