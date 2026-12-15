@@ -217,3 +217,32 @@ def test_mpo_product_is_cut_at_mpomaxm_not_maxm(itensor_version):
     sc.maxm = 2  # mpomaxm stays at its default
     M = sc.toMPO(h)
     assert (M*M).aMb(gs, gs) == pytest.approx(ref, abs=1e-8)
+
+
+def test_julia_sum_truncates_relative_to_the_sum():
+    """The sum of two states on julia_live is the direct sum compressed by
+    SVD, so its cutoff is relative to the norm of the sum. With s = a +
+    eps*b formed exactly, s + (-a) is eps*b, and at eps = 1e-7 its weight
+    is 1e-14 of that of the two terms, below the cutoff of 1e-12. The SVD
+    of the direct sum keeps it (recovered to 1e-8 here, the rounding of the
+    cancellation); ITensorMPS's density-matrix add, the sum before
+    2026-12-15, truncates relative to the weight of the two terms and
+    returned a state orthogonal to b. The KPM recursion of julia_live was 5
+    times less accurate than v3 at equal maxm with that sum
+    (docs/numerical_changes.md, 2026-12-15)."""
+    pytest.importorskip("juliacall")
+    sc = spinchain.Spin_Chain(["1/2"]*10)
+    sc.set_hamiltonian(sum(sc.Sz[i]*sc.Sz[i+1] for i in range(9)))
+    setup_backend(sc, "julia_live")
+    for seed in range(3):
+        np.random.seed(seed)
+        sc.maxm = 4
+        a, b = sc.random_state(), 1e-7*sc.random_state()
+        sc.maxm, sc.cutoff = 16, 0.0  # s formed with nothing truncated
+        s = a + b
+        sc.maxm, sc.cutoff = 4, 1e-12  # the sum under test
+        r = s - a
+        sc.maxm, sc.cutoff = 16, 0.0
+        d = r - b
+        err = np.sqrt(abs(d.dot(d).real) / abs(b.dot(b).real))
+        assert err < 1e-6

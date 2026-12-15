@@ -56,6 +56,11 @@ function kpm_moments_full(jlmpo,vi,vj,n,kpmmaxm,kpmcutoff)
 end
 
 
+# Returns (moments, direct): direct holds <vi|a_k>, read off the same
+# vectors, which the moments of the doubling formula equal exactly when
+# nothing is truncated. Their largest difference relative to mu_0 is the
+# truncation check of the session backends (kpmdmrg.check_kpm_truncation,
+# computed in Python by pyitensor.chain.kpm_doubling_gap).
 function kpm_moments_accelerated(jlmpo,vi,n,kpmmaxm,kpmcutoff)
 	a = apply_op(jlmpo,vi,kpmmaxm,kpmcutoff)
 	am = 1.0*vi
@@ -63,6 +68,7 @@ function kpm_moments_accelerated(jlmpo,vi,n,kpmmaxm,kpmcutoff)
 	mu1 = inner(vi,a)
 	bound = abs(mu0) # here vi==vj, so the moment bound ||vi||*||vj|| is just mu0
 	out = ComplexF64[mu0,mu1]
+	direct = ComplexF64[mu0,mu1]
 	for k=1:div(n,2)
 		ap = apply_op(jlmpo,a,kpmmaxm,kpmcutoff)
 		ap = summps(2.0*ap,(-1.0)*am,kpmmaxm,kpmcutoff)
@@ -70,13 +76,28 @@ function kpm_moments_accelerated(jlmpo,vi,n,kpmmaxm,kpmcutoff)
 		bk1 = 2.0*inner(a,ap)-mu1
 		push!(out,bk)
 		push!(out,bk1)
+		push!(direct,inner(vi,ap))
 		# both moments of the step, since the pair is appended together
 		check_kpm_moment(bk,bound)
 		check_kpm_moment(bk1,bound)
 		am = 1.0*a
 		a = 1.0*ap
 	end
-	return out
+	return out, direct
+end
+
+
+# mu_0 = <vj|vi> and mu_1 = <vj|M|vi> with vi = A|psi> and vj = B|psi>
+# applied with nothing truncated, and ||vi|| ||vj||: the exact first two
+# moments that kpmdmrg.check_kpm_first_moments compares the recursion
+# with. M is the scaled operator of the recursion.
+function kpm_first_moments_exact(Ampo,Bmpo,M,psi)
+	vi = apply_exact(Ampo,psi)
+	vj = apply_exact(Bmpo,psi)
+	mu0 = inner(vj,vi)
+	mu1 = aMb(vj,M,vi)
+	bound = sqrt(abs(real(inner(vi,vi))*real(inner(vj,vj))))
+	return ComplexF64(mu0), ComplexF64(mu1), Float64(bound)
 end
 
 

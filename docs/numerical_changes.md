@@ -4264,3 +4264,32 @@ result of the native class from before this date doubles. The operator
 `Delta` itself is unchanged. The check against ED of
 $c_{i\uparrow}c_{i\downarrow}$ on both classes is
 `tests/test_pairing_and_two_particle_dm.py`.
+
+## The 2026-12-15 sum of two MPS on `julia_live`
+
+Every sum of two MPS on `itensor_version="julia_live"` (`summps` in
+`mpsjulialive/mpsalgebra.jl`: the KPM and non-Hermitian KPM recursions,
+`MPS.__add__`, CLIK) used ITensorMPS's density-matrix `add`. That routine
+builds its density matrix from the two terms and truncates relative to
+their weight, not to the weight of the sum: $s+(-a)$ for $s=a+10^{-7}b$,
+formed exactly, came back orthogonal to $b$ at the cutoff $10^{-12}$. The
+sum is now the direct sum compressed by SVD at `maxm` and the cutoff, as
+on v3 and `"python"` and as `bicgstab.jl` already did, and the same case
+returns $b$ to $10^{-8}$.
+
+For $\langle S^z_c S^z_c\rangle$ on a Heisenberg chain at $S_z=0$,
+`maxm=64` and $\delta=0.1$, against v3 at `maxm=160`: at 24 sites the
+`julia_live` curve was $1.1\times10^{-2}$ of the peak off and is now
+$2.7\times10^{-3}$ (v3: $2.1\times10^{-3}$); at 40 sites it was
+$9.0\times10^{-2}$ off and is now $2.4\times10^{-2}$ (v3:
+$2.4\times10^{-2}$). The 24-site correlator also went from 196 s to 57 s.
+Every `julia_live` result built on an MPS sum at a truncated bond dimension
+moves at the truncation level.
+
+The KPM routes of `julia_live` now carry the two truncation checks of v3
+and `"python"`: the doubling gap of the accelerated recursion, and the
+first two moments against those of the vectors applied with nothing
+truncated. They warn naming `kpmmaxm`; the 40-site case above warns, as it
+does on v3. `get_distribution` on `julia_live` now truncates its Chebyshev
+vectors at `kpmmaxm` (default `maxm`) and the chain's cutoff, as the other
+backends do.

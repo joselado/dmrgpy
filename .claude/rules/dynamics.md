@@ -73,9 +73,18 @@ edited. The convention every submode returns is in the module docstring of
   sites and 2.5 to 18% at 24 to 40 sites, always warned; at the default
   `maxm=64` since 2026-12-06 it is 0.2 to 2.2% from 24 to 40 sites,
   warned above 0.5%. Do NOT put a floor back, and
-  do NOT loosen the tolerance to quiet a test. Open: julia_live, v2, the
-  non-Hermitian KPM, a cross correlator and `kpm_energy_truncate` have no
-  such check (`test_audit_2026_12_06_size.py`). `get_distribution` and
+  do NOT loosen the tolerance to quiet a test. `julia_live` has the same
+  check since 2026-12-15 (`kpm.jl` returns the direct overlaps, Python
+  computes the gap). Open: v2, the non-Hermitian KPM, a cross correlator
+  and `kpm_energy_truncate` have no such check
+  (`test_audit_2026_12_06_size.py`). The sum of two MPS on `julia_live` is
+  the direct sum compressed by SVD (`summps`), never ITensorMPS's
+  density-matrix `add`, which truncates relative to the weight of the two
+  terms and not of the sum (a cancellation below the cutoff came back
+  orthogonal to the answer, `test_julia_live_mpo_algebra.py::
+  test_julia_sum_truncates_relative_to_the_sum`): with it the KPM curve of a 24-site Heisenberg chain
+  at maxm=64 was 1.1e-2 of the peak off against 2.1e-3 on v3, and 2.7e-3
+  with the SVD sum (`docs/numerical_changes.md`, 2026-12-15). `get_distribution` and
   `get_distribution_moments` take `kpm_bond_dimension` too and read the
   gap (`general_kpm_moments_cpp_ext`). Before, they read `maxm` and never
   the gap, and were silent at 0.57% of the peak on 64 sites of the
@@ -93,7 +102,8 @@ edited. The convention every submode returns is in the module docstring of
   warns naming `kpmmaxm` above `KPM_DOUBLING_TOL` of ||vi|| ||vj||. It also
   covers the cross correlators and `kpm_accelerate=False`, which have no
   doubling gap, but only for an error that reaches the first two
-  moments. Do NOT put a floor on `kpmmaxm` instead
+  moments. `julia_live` has it too since 2026-12-15
+  (`kpm.jl::kpm_first_moments_exact`). Do NOT put a floor on `kpmmaxm` instead
   (`test_audit_2026_12_10_kpm_session.py`).
 - **`submode="TD"`/`"TDZ"` return the two-sided transform** written in
   terms of forward runs only, `(F[(A,B)] + conj(F[(B^dagger,A^dagger)]))/2`

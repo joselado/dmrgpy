@@ -63,10 +63,25 @@ def _kpm_moments_accelerated(jlmpo,vi,n,kpmmaxm,kpmcutoff):
     diagonal correlator): the even/odd moment pair at each step is read
     off two consecutive Chebyshev vectors instead of two separate
     recursions, roughly halving the MPO applications. Native Julia loop,
-    see _kpm_moments_full's note."""
+    see _kpm_moments_full's note. Returns (moments, gap), gap the
+    truncation check of the session backends (kpm_doubling_gap)."""
     from .juliasession import Main as Mainjl
-    out = Mainjl.kpm_moments_accelerated(jlmpo,vi,n,kpmmaxm,kpmcutoff)
-    return list(out)
+    from ..pyitensor.chain import kpm_doubling_gap
+    out,direct = Mainjl.kpm_moments_accelerated(jlmpo,vi,n,kpmmaxm,kpmcutoff)
+    out = [complex(x) for x in out]
+    direct = [complex(x) for x in direct]
+    return out,kpm_doubling_gap(out,direct)
+
+
+def _check_first_moments(self,moments,Aop,Bop,M,wf):
+    """kpmdmrg.check_kpm_first_moments on julia_live: the first two
+    moments of the recursion against those of A|wf> and B|wf> applied with
+    nothing truncated (kpm.jl's kpm_first_moments_exact)."""
+    from .juliasession import Main as Mainjl
+    from ..kpmdmrg import check_kpm_first_moments
+    mu0,mu1,bound = Mainjl.kpm_first_moments_exact(Aop,Bop,M,wf)
+    check_kpm_first_moments(self,moments,(complex(mu0),complex(mu1)),
+                            float(bound))
 
 
 def kpm_moments(self,mi,mj,delta,n_scale):
@@ -107,30 +122,47 @@ def kpm_moments(self,mi,mj,delta,n_scale):
     kpmmaxm = kpm_bond_dimension(self)
     psi1 = Mainjl.apply_op(Aop.jlmpo,wf0.jlmps,kpmmaxm,self.kpmcutoff)
     psi2 = Mainjl.apply_op(Bop.jlmpo,wf0.jlmps,kpmmaxm,self.kpmcutoff)
+    from ..kpmdmrg import check_kpm_truncation
     if self.kpm_accelerate and _same_mps(psi1,psi2,kpmmaxm,self.kpmcutoff):
-        moments = _kpm_moments_accelerated(Hscaled.jlmpo,psi1,
+        moments,gap = _kpm_moments_accelerated(Hscaled.jlmpo,psi1,
                 n,kpmmaxm,self.kpmcutoff)
+        check_kpm_truncation(self,gap)
     else:
         moments = _kpm_moments_full(Hscaled.jlmpo,psi1,psi2,
                 n,kpmmaxm,self.kpmcutoff)
+    # the first two moments against the exact ones, as on v3 and "python"
+    _check_first_moments(self,moments,Aop.jlmpo,Bop.jlmpo,Hscaled.jlmpo,
+                         wf0.jlmps)
     return np.array(moments),emin,emax,scale,n
 
 
 def general_kpm_moments(self,X,wfa,wfb,num_p,accelerate):
     """Chebyshev moments <wfb|T_k(X)|wfa> of an already rescaled operator
     X, the julia_live counterpart of the sessions' general_kpm: the same
-    kpm.jl recursions, at the chain's maxm and cutoff, the accelerated
-    one when accelerate is on and the two states are the same vector."""
+    kpm.jl recursions, the vectors at kpm_bond_dimension and the chain's
+    cutoff as on v3 and "python", the accelerated one when accelerate is
+    on and the two states are the same vector, with the same two checks
+    of the truncation (the doubling gap, and the first two moments against
+    <wfb|wfa> and <wfb|X|wfa>)."""
     from .mpo import MPO
     from .juliasession import Main as Mainjl
+    from ..kpmdmrg import (kpm_bond_dimension,check_kpm_truncation,
+                           check_kpm_first_moments)
     Xop = MPO(X,MBO=self)
     vi,vj = wfa.jlmps,wfb.jlmps
+    m = kpm_bond_dimension(self)
     if accelerate and _same_mps(vi,vj,self.maxm,self.cutoff):
-        out = _kpm_moments_accelerated(Xop.jlmpo,vi,int(num_p),
-                self.maxm,self.cutoff)
+        out,gap = _kpm_moments_accelerated(Xop.jlmpo,vi,int(num_p),
+                m,self.cutoff)
+        check_kpm_truncation(self,gap)
     else:
         out = _kpm_moments_full(Xop.jlmpo,vi,vj,int(num_p),
-                self.maxm,self.cutoff)
+                m,self.cutoff)
+    mu0 = complex(Mainjl.overlap(vj,vi))
+    mu1 = complex(Mainjl.aMb(vj,Xop.jlmpo,vi))
+    bound = float(np.sqrt(abs(complex(Mainjl.overlap(vi,vi)).real
+                              *complex(Mainjl.overlap(vj,vj)).real)))
+    check_kpm_first_moments(self,out,(mu0,mu1),bound)
     return np.array(out)
 
 
