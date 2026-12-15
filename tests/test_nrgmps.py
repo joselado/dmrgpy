@@ -243,8 +243,15 @@ def test_cut_and_fade_joins_of_tail_and_task():
     # the two TASK runs on one state agree to about 1e-10 (of a sum rule of
     # 0.6), not to the bit: the order of the block contractions of the
     # hand-over before them moves the small weights at that level
-    # (audit_2026_12_13, a reordered list of flips; mechanism not found)
-    np.testing.assert_allclose(rf.task["weight"], p["weight"], rtol=0,
+    # (audit_2026_12_13, a reordered list of flips; mechanism not found).
+    # The poles of a degenerate level come out at one energy to 1e-15, and
+    # their weight is split among them differently from run to run (by up
+    # to 1e-8 in one run of three, 2026-12-15), so the weight is compared
+    # summed over each level, which is what a spectrum sees.
+    assert np.allclose(rf.task["omega"], p["omega"], rtol=0, atol=1e-10)
+    levels = np.unique(np.round(p["omega"], 9), return_inverse=True)[1]
+    np.testing.assert_allclose(np.bincount(levels, rf.task["weight"]),
+                               np.bincount(levels, p["weight"]), rtol=0,
                                atol=1e-9)
     f = nrgmps.join_share(rf.tail.omega, w, 4.0, "fade")
     g = 1.0 - nrgmps.join_share(rf.task["omega"], w, 4.0, "fade")
