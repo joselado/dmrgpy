@@ -212,6 +212,13 @@ _ROWS_BEFORE_GATE = (
 # The rows added after 2026-12-01. Each one is experimental=True, or it
 # names the tests of its validation gate in gate=.
 _ROWS_SINCE_GATE = (
+    # 2. The two-particle density matrix of a fermion chain, a thin chain
+    # method over entropytk.correlationentropy (2026-12-15). julia_live has
+    # the code path (vev of four operators), no run.
+    Capability("correlator.two_particle_dm", 2, (_Y, _Y, _U),
+               ("get_two_particle_density_matrix",),
+               gate=("tests/test_pairing_and_two_particle_dm.py::"
+                     "test_two_particle_density_matrix_holds_n_i_n_j",)),
     # 2. A sum of states kept as its list of pairs (mpssum.py). julia_live
     # has the code path (the pair elements through Main.aMb) but no run.
     Capability("algebra.mps_sum", 2, (_Y, _Y, _U), ("mps_sum",),

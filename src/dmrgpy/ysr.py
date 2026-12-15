@@ -1324,7 +1324,9 @@ def get_stm_spectrum(fc, es, delta=None, imp=None, site=None, U=0.0, q=0.0,
     site (head="exact", up to nrgspectral.MAX_START_SPINS spins), with
     the poles broadened on a logarithmic mesh rather than by delta; T > 0
     is allowed there. The tip is on fc.tip_spin and the first Wilson
-    site, so imp and site must be None. See nrgmps.get_stm_spectrum.
+    site, so imp and site must be None. See nrgmps.get_stm_spectrum,
+    which also describes the keywords symmetric, su2 and join of the
+    DMRG head that this submode passes on.
 
     ground_level: on ED (None, the default, or True) a degenerate lowest
     level is averaged over with equal weights, the T = 0 limit, which does
@@ -1338,7 +1340,20 @@ def get_stm_spectrum(fc, es, delta=None, imp=None, site=None, U=0.0, q=0.0,
     above a singlet near a YSR transition) is not averaged in. False
     takes the ground state of the chain as it is, and so does ED after
     set_gs. On DMRG, True raises (use get_kondo_spectrum's n_gs for a
-    manifold there)."""
+    manifold there).
+
+    Three keywords of submode="TASK" enlarge its tangent space, which
+    misses part of the spectrum for a state with small bonds: a product
+    state (J = 0 on the chain), or several spins each on its own metal.
+    They do not change the state, and only one of the first two is taken:
+    pad_bonds: None (default), an int or "full"; pads every bond with
+        zero directions up to that size, "full" up to its structural
+        bound, which gives the exact spectrum of a short chain.
+    expand_bonds: None (default) or an int k; adds at most k directions
+        per bond, taken from the two-site part of B|GS> and of the first
+        Krylov step that the tangent space misses.
+    expand_rounds: how many times expand_bonds is repeated from the
+        expanded state (default 1); a product state needs 2."""
     es = np.asarray(es, dtype=float)
     if submode == "NRG":
         # experimental while its row of the capability table says so

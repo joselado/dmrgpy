@@ -4250,3 +4250,17 @@ What went: `MBFermion.add_hopping`, `add_pairing` and `add_hubbard`, and
 the full-space Hamiltonian they fed; an ED fermion Hamiltonian is a
 MultiOperator. `pychain/` keeps only the ED spin chain and the local spin
 matrices, and `pychainwrapper.py` its three live functions.
+
+## The 2026-12-15 onsite pairing of the native spinful chain
+
+`Spinful_Fermionic_Chain_Native.get_onsite_pairing()` returned half of
+$\langle c_{i\uparrow}c_{i\downarrow}\rangle$, because it measured the
+operator `Delta`, which the class defines as
+$\tfrac12c_{i\uparrow}c_{i\downarrow}$.
+`Spinful_Fermionic_Chain.get_onsite_pairing()` returned
+$\langle c_{i\uparrow}c_{i\downarrow}\rangle$, as the user guide states.
+Both classes now return $\langle c_{i\uparrow}c_{i\downarrow}\rangle$, so a
+result of the native class from before this date doubles. The operator
+`Delta` itself is unchanged. The check against ED of
+$c_{i\uparrow}c_{i\downarrow}$ on both classes is
+`tests/test_pairing_and_two_particle_dm.py`.

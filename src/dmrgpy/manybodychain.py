@@ -174,9 +174,9 @@ class Many_Body_Chain():
       self.dmrg_method = "TWO_SITE" # ground-state solver: "TWO_SITE"
           # (two-site DMRG, every backend) or "CBE" (one-site DMRG with
           # controlled bond expansion, Gleis, Li, von Delft, PRL 130,
-          # 246402 (2023); itensor_version in ("python",3), pyitensor/cbe.py
-          # and mpscpp3/cbe.h, the latter not in a conserved sector; any
-          # other backend raises). Only the ground-state solve reads
+          # 246402 (2023); itensor_version in ("python",3,"julia_live"),
+          # pyitensor/cbe.py, mpscpp3/cbe.h and mpsjulialive/cbe.jl, the
+          # last two not in a conserved sector; v2 raises). Only the ground-state solve reads
           # it; the excited-state, generalized and non-Hermitian solves
           # raise under "CBE" (groundstate.require_two_site).
       self.nh_gs_method = "imaginary_time" # how gs_energy()/get_gs()
@@ -199,9 +199,9 @@ class Many_Body_Chain():
           # Krylov global subspace expansion, arXiv:2005.06104 -- same
           # itensor_version support as "TDVP"; see tdvp_gse_* below),
           # "TDVP_CBE" (one-site TDVP with controlled bond expansion
-          # before every local step, arXiv:2208.10972, pyitensor/cbe.py and
-          # mpscpp3/cbe.h -- itensor_version in ("python",3), every other
-          # backend raises; the
+          # before every local step, arXiv:2208.10972, pyitensor/cbe.py,
+          # mpscpp3/cbe.h and mpsjulialive/cbe.jl, so itensor_version in
+          # ("python",3,"julia_live"), v2 raises; the
           # bond grows up to maxm at every step, see cbe_delta),
           # "TEBD" (2nd-order-Trotter TEBD, pyitensor/tebd.py or
           # mpscpp3/tebd.h -- itensor_version in (3,"python"), and only
@@ -263,7 +263,8 @@ class Many_Body_Chain():
           # pyitensor/implicit.py's linear_solve, itensor_version="python",
           # 3 (Chain::apply_inverse_sweep, since 2026-12-02) and
           # "julia_live", without a conserved sector);
-          # None takes "sweep" on "python" without a conserved sector for
+          # None takes "sweep" on "python" and "julia_live" without a
+          # conserved sector for
           # an operator not proven Hermitian (a resolvent z-H off the real
           # axis) and "bicgstab" otherwise (mpsalgebra.resolve_inverse_solver)
       self.inverse_nsweeps = 10 # largest number of sweeps for "sweep",
@@ -310,6 +311,11 @@ class Many_Body_Chain():
               if itensor_version is None else itensor_version)
       self.has_ED_obj = False # ED object has been computed
       self.ED_obj = None # no ED object
+      # KPM moment extrapolation (algebra/kpmextrapolate.py): compute the
+      # moments for kpm_extrapolate_factor*delta and continue the series to
+      # the count of delta with an autoregressive fit (statsmodels); the
+      # mode rescales the moments before the fit, "plain" (as they are),
+      # "1/n" (times n+1) or "power" (a fitted power law divided out)
       self.kpm_extrapolate = False # use extrapolation
       self.kpm_extrapolate_factor = 2.0 # factor for the extrapolation
       self.kpm_extrapolate_mode = "plain" # mode of the extrapolation
@@ -1012,7 +1018,20 @@ class Many_Body_Chain():
       """
       return vev.vev(self,MO,**kwargs)
   def get_gs_degeneracy(self,**kwargs):
-      """Return the degeneracy of the ground state"""
+      """Return the degeneracy of the ground state, the number of levels
+      within a window of E0, read from the lowest levels of get_excited()
+      (degeneracy.gs_degeneracy_simple). It is a float, close to an
+      integer when the levels are well separated.
+
+      tol: the window, relative to the energy scale per site of H
+          (default 1e-3); on DMRG it is widened to the accuracy of the
+          levels.
+      nmax: the most levels the search asks for (default 32); the search
+          doubles its request while every level found is in the window,
+          and warns naming nmax when it reaches it.
+      dmode: "real" (default) compares the real parts of the levels,
+          "complex" their distance in the complex plane (non-Hermitian H).
+      mode: "DMRG" or "ED"."""
       from . import degeneracy
       return degeneracy.gs_degeneracy(self,**kwargs)
   def vev(self,MO,mode="DMRG",**kwargs):
@@ -1046,7 +1065,22 @@ class Many_Body_Chain():
       also be a list/tuple of MultiOperators, measured together on one
       shared METTS sample chain (returns a list of (mean,stderr) pairs
       instead of a single pair) -- much cheaper than one metts_vev call
-      per operator."""
+      per operator.
+
+      nsamples, nwarmup: the samples measured and the ones discarded
+          before (default 200 and 20).
+      basis_ops: the collapse bases, alternated between samples (default
+          ("Sz", "Sx")).
+      itime: how each sample is evolved to beta/2, "tdvp" (steps of
+          dbeta_half_step, default 0.05), "implicit" (implicit steps on a
+          logarithmic grid) or None (default), whichever needs fewer
+          steps.
+      itime_options: a dict of the keywords of evolve_imaginary_time()
+          for the implicit steps (nsteps, default 8 here, tau0, order,
+          shift, nsweeps, tol, krylov, maxiter).
+      njobs: the number of independent Markov chains run in parallel
+          worker processes and pooled (default 1); itensor_version=
+          "python" only, and each chain repeats the warmup."""
       from .vevtk.mettsvev import metts_vev as _metts_vev
       return _metts_vev(self,MO,T,**kwargs)
   def metts_dynamical_correlator(self,name,T,**kwargs):
@@ -1136,7 +1170,25 @@ class Many_Body_Chain():
       """Apply an operator"""
       return mpsalgebra.applyoperator(self,A,wf,mode=mode)
   def applyinverse(self,A,wf,**kwargs):
-      """Apply an operator"""
+      """A^-1|wf>, the solution x of A x = wf (mpsalgebra.applyinverse).
+
+      delta: the relative residual ||A x - wf||/||wf|| at which the solve
+          stops (default cvm_tol).
+      maxn: the largest number of BiCGSTAB iterations (default cvm_nit);
+          the sweeps do not use it.
+      mode: "DMRG" or "ED", by default the backend wf lives on.
+
+      Two chain settings choose the solver on DMRG:
+      inverse_solver: None (the default) takes two-site sweeps on
+          itensor_version="python" and "julia_live" without a conserved
+          sector when A is not proven Hermitian, such as the resolvent z-H
+          off the real axis, and BiCGSTAB otherwise; "bicgstab" or "sweep"
+          forces one ("sweep" on itensor_version=3, "python" and
+          "julia_live", without a conserved sector). The sweeps warn when
+          the residual stays above delta, as it can for an A with
+          eigenvalues of both signs.
+      inverse_nsweeps: the largest number of sweeps of "sweep" (default
+          10); the sweeps stop earlier once the residual is below delta."""
       return mpsalgebra.applyinverse(self,A,wf,**kwargs)
   def summps(self,wf1,wf2,mode=None):
       """|wf1> + |wf2>, truncated at the chain's maxm and cutoff"""
@@ -1146,7 +1198,11 @@ class Many_Body_Chain():
       never contracted (mpssum.MPSSum): overlaps and matrix elements come
       from the pairs of states, so nothing is truncated to maxm, and
       contract() gives the one MPS. coefs defaults to all ones; tol is the
-      relative tolerance of its norm and expectation values (mpssum.TOL)."""
+      relative tolerance of its norm and expectation values (default
+      mpssum.TOL = 1e-8): above it they switch to the exact sum of the
+      states and warn. norm(), expectation(), overlap() and
+      matrix_element() of the sum take info=True to also return a dict
+      with the error estimate and the fallback taken."""
       from . import mpssum
       states = list(states)
       if coefs is None: coefs = np.ones(len(states))
@@ -1236,7 +1292,20 @@ class Many_Body_Chain():
       rest of the system"""
       return entropy.pair_entropy(self,wf,i,j)
   def get_correlation_matrix(self,**kwargs):
-      """Return the correlation matrix"""
+      """Return the correlation matrix C_ij = <X_i^dagger X_j>, X the
+      chain's C by default.
+
+      operators: the list X_i (default the chain's C).
+      basis: "electron" (default) or "Nambu", which adds the Cdag.
+      wf: the state (default the ground state).
+      T: the temperature (default 0); T>0 is ED only.
+      dmmode: how C_ij is computed, "fast", "full", "explicit" or
+          "simple". The default (None) chooses the fastest one for the
+          state and the operators. "full" computes the matrix of the
+          chain's own C only, in one sweep; "explicit" builds each
+          product X_i^dagger X_j and works on every backend and in a
+          conserved sector; "fast" and "simple" apply each operator to
+          the state, which a conserved sector refuses."""
       return entanglement.get_correlation_matrix(self,**kwargs)
   def get_correlation_eigenvalues(self,**kwargs):
       """Return the eigenvalues of the correlation matrix"""
@@ -1269,7 +1338,26 @@ class Many_Body_Chain():
       name is either a string ("ZZ", "cdc", ...), for which i and j are
       the two sites (both 0 when not given), or an explicit operator pair
       (A,B), which already names its sites; i= or j= next to a pair
-      raises TypeError."""
+      raises TypeError. The strings are two letters of X, Y, Z, + and -
+      for the spin operators ("XX", "YY", "ZZ", "+-" for S+_i and S-_j,
+      ...), and "cdc", "ccd", "cc" and "densitydensity" for the fermion
+      operators C, Cdag and N of the chain. The pair may also be
+      operators already built with toMPO(A), so that a scan does not
+      build them again: the DMRG submodes "EX", "CVM" and "ROOTN" take
+      them, and mode="ED" takes toMPO(A, mode="ED"); the other submodes
+      raise and need the MultiOperator itself.
+
+      Three chain settings extrapolate the KPM moments (submode="KPM" on
+      DMRG and ED, and get_distribution() on DMRG; real moments only):
+      kpm_extrapolate: True computes the moments for a broadening
+          kpm_extrapolate_factor*delta, so that fewer moments are
+          computed, and continues the series to the moment count of delta with an autoregressive
+          fit (needs statsmodels). Default False.
+      kpm_extrapolate_factor: the ratio of moments predicted to moments
+          computed (default 2).
+      kpm_extrapolate_mode: how the moments are rescaled before the fit:
+          "plain" (as they are, the default), "1/n" (times n+1) or
+          "power" (divided by a power law fitted to them)."""
       mode = self.get_mode(mode=mode) # overwrite mode
       # Resolve name= here, once, for every submode and both solvers. The
       # documented string form ("ZZ", "cdc", ... together with i=/j=) used
@@ -1339,7 +1427,16 @@ class Many_Body_Chain():
       from . import kpmdmrg
       return kpmdmrg.dynamical_correlator_moments(self,**kwargs)
   def get_distribution(self,mode="DMRG",**kwargs):
-      """Return the distribution of an operator's spectrum"""
+      """Return the distribution of an operator's spectrum, (x, p(x)) by
+      the kernel polynomial method on DMRG.
+
+      X: the operator (required).
+      wf: the state (default the ground state).
+      delta: the resolution, through the number of Chebyshev moments
+          (default 0.1); it is not calibrated as a broadening, so compare
+          distributions computed with the same delta.
+      kernel: the KPM kernel (default "jackson").
+      xs: the points at which p is returned (default the KPM grid)."""
       # get_mode(), like every neighbouring entry point: without it the
       # DMRG branch ran even when mode.py had routed everything else to ED
       # (mode="ED", or itensor_version=3 on a <3-site chain), handing
@@ -1355,7 +1452,12 @@ class Many_Body_Chain():
           return self._ed_reader().get_distribution(**kwargs)
       else: raise ValueError("get_distribution: unknown mode %r" % mode)
   def get_distribution_moments(self,mode="DMRG",**kwargs):
-      """Return the moments of the distribution of an operator's spectrum"""
+      """Return the moments of the distribution of an operator's spectrum,
+      the raw Chebyshev moments of the rescaled operator, as the tuple
+      (mus, shift, scale): a point x' of the rescaled axis is the value
+      (x'+shift)*scale of X. It takes the keywords of get_distribution()
+      but kernel= and xs= (X required, wf, delta, scale), and has no ED
+      version (mode="ED" raises)."""
       mode = self.get_mode(mode=mode) # overwrite mode, see get_distribution
       if mode=="DMRG":
           from . import distribution
@@ -1388,7 +1490,9 @@ class Many_Body_Chain():
       To tell apart states whose energies are too close to separate,
       identify them by a quantum number rather than by position: on a
       spin-rotation invariant model evaluate <S^2> per state (2 for a
-      triplet member, 0 for a singlet)."""
+      triplet member, 0 for a singlet).
+
+      The keywords are those of get_excited_states()."""
       mode = self.get_mode(mode=mode) # overwrite mode
       if mode=="DMRG":
           return excited.get_excited(self,**kwargs) # return excitation energies
@@ -1402,7 +1506,26 @@ class Many_Body_Chain():
 
       Like `get_excited`, both modes return one entry per eigenstate, so a
       degenerate level appears once per member -- see its docstring and
-      docs/ed_vs_dmrg_degenerate_multiplets.md."""
+      docs/ed_vs_dmrg_degenerate_multiplets.md.
+
+      n: the number of states (default 2).
+      purify: solve two more states and rediagonalize H in their span
+          (default True).
+      method: "penalty" (default), one DMRG per state with a penalty on
+          the overlap with the states below, or "state_averaged" on
+          itensor_version="python", which takes nguard= and no other
+          keyword.
+      scale: the weight of the overlap penalty, in units of the bandwidth
+          of H (default 10).
+      For a non-Hermitian H the states come from the restarted Arnoldi
+      method (excited.excited_states_non_hermitian), with two more
+      keywords:
+      recursive: False (default) is one search for n+6 levels;
+          True is one search per state, each deflated against the ones
+          before.
+      ncv: the dimension of the Krylov space (default max(40, 2*(n+6)+1),
+          and 10 with recursive=True), capped by the dimension of the
+          space."""
       mode = self.get_mode(mode=mode) # overwrite mode
       if mode=="DMRG":
           return excited.get_excited_states(self,**kwargs) # return es and waves
@@ -1437,7 +1560,21 @@ class Many_Body_Chain():
           gram_tol=1e-12,seed=0,exact_residuals=False,mode="DMRG"):
       """Slowest eigenvalues of a generator G (default -H, so the energies
       are -ev) from a Krylov space of time-evolved states; returns
-      (ev,res,obs). See krylovspectrum.py"""
+      (ev,res,obs). See krylovspectrum.py
+
+      nk: the snapshots per branch (default 20).
+      dt: the imaginary-time step between snapshots (default 0.5).
+      alpha: the angle of the complex contour z = dt exp(-i alpha) of the
+          second branch, which resolves modes with a large imaginary part
+          (default None: pi/8 for a Hermitian G, otherwise a quarter of
+          the largest useful angle, estimated by a short probe).
+      gram_tol: the relative cutoff of the overlap matrix of the
+          snapshots; directions below it are dropped, and it also bounds
+          how accurate the eigenvalues can be (default 1e-12).
+      seed: the seed of the random starts (default 0).
+      exact_residuals: True gives ||G r - lambda r|| as res instead of
+          the change of each eigenvalue when the last snapshot is dropped
+          (default False)."""
       from .krylovspectrum import get_krylov_spectrum
       return get_krylov_spectrum(self,G=G,nk=nk,dt=dt,alpha=alpha,
               gram_tol=gram_tol,seed=seed,exact_residuals=exact_residuals,
@@ -1601,7 +1738,15 @@ class Many_Body_Chain():
       the chain's state through set_gs(); a start state, maxde= and
       maxdepth= are met by the exact solve; any other keyword raises
       TypeError. The energy returned there is the lowest eigenvalue, also
-      after wf0=x with reconverge=False, as after set_gs(x)."""
+      after wf0=x with reconverge=False, as after set_gs(x).
+
+      Two chain settings choose the DMRG solver:
+      dmrg_method: "TWO_SITE" (default, every backend) or "CBE", one-site
+          DMRG with controlled bond expansion (itensor_version="python",
+          3 and "julia_live").
+      cbe_delta: for "CBE", each bond is expanded to (1+cbe_delta)*maxm
+          states before a one-site update and trimmed back to maxm after
+          it (default 0.1)."""
       if mode=="DMRG" and self.mode!="ED":
           # before the mode is resolved, so that a missing extension's ED
           # fallback cannot answer a "CBE" request either

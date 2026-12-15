@@ -160,6 +160,19 @@ def spinchain_meanfield(sc,p=0.0,mix=0.9,m0=None,maxerror=1e-06,
     mean-field energy, <H> of the original Hamiltonian in that state at
     p=0 (the double-counting constant is part of the mean-field
     Hamiltonian).
+
+    p: the weight of the original exchange kept in the Hamiltonian, so
+        that p=0 is the pure mean-field decoupling (default 0).
+    m0: the starting magnetization, one 3-vector per site (default
+        random).
+    mix: the weight of the new magnetization in each step (default 0.9).
+    maxerror: the convergence tolerance, on the sum over sites and
+        components of |m_new - m_old| (default 1e-6).
+    maxite: the largest number of iterations (default 1000); after it the
+        loop stops and prints a warning with the last error.
+    mixmode: "default" (linear mixing with mix) or "broyden" (Broyden
+        root finding, at most 20 steps, which falls back to linear mixing
+        when it fails).
     """
     sc0 = sc.copy() # copy the spin chain object
     b,J,const = decompose_spin_hamiltonian(sc0) # read the Hamiltonian once

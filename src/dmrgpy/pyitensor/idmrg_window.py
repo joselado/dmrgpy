@@ -1,5 +1,5 @@
 """Heterogeneous, infinite-boundary-condition (IBC) window construction for
-iDMRG (pyitensor backend), following Milsted/Vanderstraeten et al.,
+iDMRG (pyitensor backend), following Binder and Barthel,
 "Infinite boundary conditions for response functions and limit cycles in
 iDMRG" (arXiv:1804.09163), Sec. V.1.
 

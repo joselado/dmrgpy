@@ -84,7 +84,14 @@ class Fermionic_Chain(Many_Body_Chain):
     def get_charge_gap(self,**kwargs):
         """E0(N+d) - E0(N), the energy to add d particles (d=1 by
         default) to the ground state, see gap.charge_gap: by a penalty on
-        N, or in the shifted sector when the chain holds one"""
+        N, or in the shifted sector when the chain holds one.
+
+        d: the integer number of particles added (default 1).
+        lagrange: the starting weight of the penalty lagrange*(N-N0-d)^2
+            (default 1). It is doubled while the lowest state misses N0+d,
+            up to 4 times the energy scale of H, where an error is raised.
+        info: print each doubling of the penalty (default False).
+        mode: "DMRG" or "ED"."""
         return gap.charge_gap(self,sum(self.N),len(self.N),**kwargs)
     def get_logdimension(self):
         """Return the logarithm of the Hilbert space dimension"""
@@ -109,6 +116,17 @@ class Fermionic_Chain(Many_Body_Chain):
         Return the superfluid density
         """
         return staticcorrelator.get_pairing_spinless(self,**kwargs)
+    def get_two_particle_density_matrix(self,operators=None,wf=None,
+            **kwargs):
+        """The two-particle density matrix <c_i^dag c_j^dag c_l c_k> of the
+        ground state, or of the state wf, with the pairs i<j as rows and
+        k<l as columns. operators: the single-fermion operators c_i, by
+        default the chain's own C. Each entry is one expectation value, so
+        the cost grows as the fourth power of the number of operators."""
+        from .entropytk.correlationentropy import \
+                get_highorder_correlation_matrix
+        return get_highorder_correlation_matrix(self,operators=operators,
+                wf=wf,**kwargs)
     def vev_spinless(self,MO,**kwargs):
         """ Return a vacuum expectation value"""
         return self.vev(MO,**kwargs)
@@ -582,7 +600,14 @@ class Spinful_Fermionic_Chain_Native(KondoSpectrumMixin,KondoScreeningMixin,ESRS
     def get_charge_gap(self,**kwargs):
         """E0(N+d) - E0(N), the energy to add d electrons (d=1 by
         default) to the ground state, see gap.charge_gap: by a penalty on
-        N, or in the shifted sector when the chain holds one"""
+        N, or in the shifted sector when the chain holds one.
+
+        d: the integer number of particles added (default 1).
+        lagrange: the starting weight of the penalty lagrange*(N-N0-d)^2
+            (default 1). It is doubled while the lowest state misses N0+d,
+            up to 4 times the energy scale of H, where an error is raised.
+        info: print each doubling of the penalty (default False).
+        mode: "DMRG" or "ED"."""
         return gap.charge_gap(self,sum(self.Ntot),2*len(self.Ntot),**kwargs)
     def get_density(self,**kwargs):
         """
@@ -603,11 +628,14 @@ class Spinful_Fermionic_Chain_Native(KondoSpectrumMixin,KondoScreeningMixin,ESRS
         return np.array([m[:n],m[n:2*n],m[2*n:]]).T # return magnetization
     def get_onsite_pairing(self,**kwargs):
         """
-        Return the expectation value of the onsite pairing
+        Return the onsite pairing <c_{i up} c_{i dn}> of every site, the
+        same quantity as Spinful_Fermionic_Chain.get_onsite_pairing.
+        self.Delta is half of this operator, so it is not what is measured.
         """
         # an exact zero in a conserved Nf sector (correlator.sector_part)
         from . import correlator
-        return correlator.sector_vevs(self,self.Delta,**kwargs)
+        return correlator.sector_vevs(self,[self.Cup[i]*self.Cdn[i]
+                for i in range(len(self.Cup))],**kwargs)
     def get_density_fluctuation(self,**kwargs):
         """Return the electronic density fluctuations"""
         from . import correlator

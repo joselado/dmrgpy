@@ -1453,7 +1453,20 @@ def get_stm_spectrum(fc, es, U=0.0, head="dmrg", nz=1, b=None, omega0=None,
     with tip_fermi (the default) the result is dI/dV with the Fermi
     function of a normal tip at T (nrgspectral.thermal_didv), else A(w).
     With return_poles the result also holds the list of the
-    HeadTailSpectrum or NRGSpectrum of every twist, as (es, A, results)."""
+    HeadTailSpectrum or NRGSpectrum of every twist, as (es, A, results).
+
+    Three keywords of the DMRG head go to head_tail_poles, which has the
+    details; head="exact" refuses them:
+    symmetric: the hand-over basis closed under the flip of all spins,
+        "auto" (default) for every head and every field, True asks for
+        it, False takes the plain left basis of the head.
+    su2: "auto" (default) and True also join the left bases of the other
+        members of the multiplet of a head of S >= 1; False leaves them
+        out, and True with symmetric=False raises.
+    join: how the TASK poles of the head (above the scale of the
+        hand-over) and the NRG tail (below it) are joined, "fade"
+        (default, a cosine in log|w| from w_join/Lambda to w_join*Lambda,
+        w_join the scale of the hand-over) or "cut" (a step at w_join)."""
     from .ysrtk.zaverage import twists
     if head not in ("dmrg", "exact"):
         raise ValueError("head must be \"dmrg\" or \"exact\", got %r"

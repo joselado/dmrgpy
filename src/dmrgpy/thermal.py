@@ -58,7 +58,20 @@ class Thermal_Spin_Chain():
         or backend, or a new solver setting of MBChain (maxm, nsweeps,
         ...), purifies again; set_hamiltonian() drops the stored state.
         T and the anneal_* settings are checked first, so an invalid
-        setting raises on a solved object as on a fresh one."""
+        setting raises on a solved object as on a fresh one.
+
+        The settings of the imaginary-time evolution, attributes of the
+        object:
+        anneal_method: None (default) picks one of the two below,
+            "taylor" takes Taylor steps (anneal()), "implicit" implicit
+            steps on a logarithmic time grid (anneal_implicit()).
+        anneal_step: for "taylor", the largest step dtau*W, W the spectral
+            width of H (default 2).
+        anneal_order: for "taylor", the Taylor order of each step
+            (default 8).
+        anneal_options: for "implicit", a dict of the keywords of
+            evolve_imaginary_time() but the shift (nsteps, tau0, order,
+            nsweeps, tol, krylov, maxiter); default order=8, nsteps=2."""
         # float() so that a numpy scalar T (an np.linspace element)
         # takes exactly the path a Python float does
         T = float(self.T)
@@ -151,7 +164,8 @@ class Thermal_Spin_Chain():
     # grid instead (anneal_implicit(), arXiv:2606.02930), on
     # itensor_version=3, "python" and "julia_live", and on mode="ED" as
     # the exact e^{-tau H} on the same grid; anneal_options takes the keywords of
-    # evolve_imaginary_time but the shift, which is the lower band edge.
+    # evolve_imaginary_time but the shift, which is the lower band edge,
+    # with the defaults order=8 and nsteps=2 (_IMPLICIT_DEFAULTS).
     # anneal_step and anneal_order belong to the Taylor stepper only.
     # None, the default, picks one of the two (auto_anneal_method()).
     anneal_method = None

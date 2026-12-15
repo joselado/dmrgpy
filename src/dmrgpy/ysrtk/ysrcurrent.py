@@ -287,7 +287,10 @@ def didv(Vs, eps, u2, v2, Delta_t, gamma_tip, Gamma1, Gamma2=None, T=0.0,
     central difference of current() with step h (default 0.02 of the
     width of the peak, the largest of Gamma, the Dynes gamma and the
     tunneling scale (gamma_tip u2 sqrt(Delta_t))^(2/3)/2). Returns
-    (dIs, dIa); the total is their sum."""
+    (dIs, dIa); the total is their sum.
+
+    dynes: the Dynes broadening gamma of the tip density of states,
+    ysr.bcs_dos(w, Delta_t, dynes) (default 0, a sharp BCS edge)."""
     if Gamma2 is None:
         Gamma2 = detailed_balance(Gamma1, eps, T)
     Vs = np.atleast_1d(np.asarray(Vs, dtype=float))
@@ -322,7 +325,10 @@ def peak_heights(eps, u2, v2, Delta_t, gamma_tip, Gamma1, Gamma2=None, T=0.0,
 
     Returns a dict name -> dict(V, total, s, a, threshold), with s and a
     the single-particle and Andreev parts at the maximum and threshold the
-    total at the threshold bias itself."""
+    total at the threshold bias itself.
+
+    dynes: the Dynes broadening of the tip density of states, as in
+    didv() (default 0, a sharp BCS edge)."""
     if Gamma2 is None:
         Gamma2 = detailed_balance(Gamma1, eps, T)
     _, wid = _scales(eps, u2, v2, Delta_t, gamma_tip, Gamma1, Gamma2, dynes)

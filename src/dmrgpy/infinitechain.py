@@ -2454,7 +2454,7 @@ class Infinite_Many_Body_Chain:
                                  connected=True, **kwargs):
         """Real-time dynamical correlator `S(k,omega)` of the infinite
         chain, via infinite-boundary-condition (IBC) window time evolution
-        (Milsted/Vanderstraeten et al., "Infinite boundary conditions for
+        (Binder and Barthel, "Infinite boundary conditions for
         response functions and limit cycles in iDMRG", arXiv:1804.09163,
         Sec. V.1) -- computed for *every* k and every distance x from a
         *single* window TDVP evolution (`pyitensor.idmrg_window`'s own

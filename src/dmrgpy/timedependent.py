@@ -242,7 +242,20 @@ def evolve_and_measure(self,mode="DMRG",nt=1000,dt=1e-2,h=None,**kwargs):
     gives the same time grid and the same Hamiltonian on DMRG and on ED:
     the ED route used to default to nt=100 against DMRG's 1000, and to
     raise "got multiple values for argument 'h'" on an h= that DMRG
-    honours (2026-09-24c audit, finding 16)."""
+    honours (2026-09-24c audit, finding 16).
+
+    On DMRG the chain setting tevol_method picks the integrator ("TDVP",
+    the default, "TDVP_GSE", "TDVP_CBE", "TEBD", "AUTO" or "MPO", see
+    evolve_and_measure_dmrg), and these settings tune two of them:
+    tdvp_gse_sweeps: "TDVP_GSE" expands the bond basis by a global
+        subspace expansion before each of its first tdvp_gse_sweeps steps
+        (default 3), and runs plain one-site TDVP after.
+    tdvp_gse_krylov_order: the dimension of the Krylov space
+        {psi, H psi, ...} of each expansion (default 3).
+    tdvp_gse_cutoff: the truncation cutoff of the Krylov vectors and of
+        the expanded basis (default 1e-8).
+    cbe_delta: "TDVP_CBE" expands each bond to (1+cbe_delta)*maxm states
+        before a local step and trims it back to maxm (default 0.1)."""
     if mode=="DMRG": return evolve_and_measure_dmrg(self,nt=nt,dt=dt,h=h,**kwargs)
     elif mode=="ED": 
         edobj = self.get_ED_obj() # get the ED object

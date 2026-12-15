@@ -178,6 +178,10 @@ def p_correlation_matrix(b):
     return np.array(_fermion(b).get_correlation_matrix())
 
 
+def p_two_particle_dm(b):
+    return np.array(_fermion(b, n=5).get_two_particle_density_matrix())
+
+
 def p_state_on_disk(b):
     sc = _spin(b)
     wf = sc.get_gs()
@@ -466,6 +470,7 @@ PROBES = {
     "algebra.mps_sum": Probe(p_mps_sum),
     "algebra.mpo": Probe(p_mpo_algebra, r_mpo_algebra),
     "correlator.matrix": Probe(p_correlation_matrix),
+    "correlator.two_particle_dm": Probe(p_two_particle_dm, tol=1e-5),
     "state.disk": Probe(p_state_on_disk),
     "entropy.bond": Probe(p_bond_entropy, r_bond_entropy),
     "algebra.elementwise": Probe(p_elementwise),

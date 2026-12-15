@@ -301,7 +301,12 @@ def kondo_nrg(n, J=0.2, Lambda=4.0, D=1.0, z=0.0, mesh="mean", B=0.0,
     Lambda, D, z and mesh, at Delta = 0), keeping keep states per shell
     (None keeps all). J is the coupling on the chain and B the field on the
     impurity, B S^z_imp. Thermodynamics at T_N = omega_N/beta_bar, omega_N =
-    |t_{N-1}| (omega_0 = sqrt(Lambda)|t_0|). Returns an NRGResult."""
+    |t_{N-1}| (omega_0 = sqrt(Lambda)|t_0|). Returns an NRGResult.
+
+    beta_bar (default 0.75) sets the temperature of each shell; at
+    Lambda = 4, 0.5, 0.75 and 1 give T_K within 1.4e-3 of each other. At Lambda = 2 take beta_bar = 1.5 with keep = 800: with
+    0.75 the even-odd offset of T chi_imp makes kondo_temperature warn
+    and T_K comes out 5.6% high."""
     if n < 1:
         raise ValueError("the Wilson chain needs at least one site")
     if beta_bar <= 0.0:

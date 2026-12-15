@@ -780,33 +780,40 @@ class MPSSum():
 
     def norm2(self, info=False, tol=None):
         """<self|self> (see the module docstring for the estimate and the
-        fallback)"""
+        fallback). tol overrides the tolerance of the sum for this call;
+        info=True also returns a dict with the estimate (error,
+        relative_error, tol, fallback, truncation_error, terms)."""
         num, _, inf = self._quadratic(None, "norm2", tol)
         val = float(np.real(num))
         return (val, inf) if info else val
 
     def norm(self, info=False, tol=None):
-        """sqrt(<self|self>)"""
+        """sqrt(<self|self>). tol and info=True as in norm2()."""
         num, _, inf = self._quadratic(None, "norm", tol)
         val = float(np.sqrt(max(np.real(num), 0.)))
         return (val, inf) if info else val
 
     def expectation(self, op, info=False, tol=None):
-        """<self|op|self>/<self|self>"""
+        """<self|op|self>/<self|self>. tol and info=True as in norm2()."""
         num, den, inf = self._quadratic(op, "expectation", tol)
         val = num/den
         return (val, inf) if info else val
 
     def matrix_element(self, op, ket=None, info=False, tol=None):
         """<self|op|ket>, ket an MPSSum or a state; with ket None (or self)
-        a quadratic quantity, with the fallback of norm()"""
+        a quadratic quantity, with the fallback of norm(). info=True also
+        returns the dict of norm2(); between two different sums, or a sum
+        and a state, it only reports the estimate (no fallback, and tol is
+        not used)."""
         if ket is None or ket is self:
             num, _, inf = self._quadratic(op, "matrix_element", tol)
             return (num, inf) if info else num
         return self._linear(ket, op, info)
 
     def overlap(self, ket, info=False):
-        """<self|ket>, ket an MPSSum or a state; ket self is norm2()"""
+        """<self|ket>, ket an MPSSum or a state; ket self is norm2().
+        info=True also returns the dict of norm2(), with the error estimate
+        only (a bilinear quantity has no fallback)."""
         if ket is self:
             return self.norm2(info=info)
         return self._linear(ket, None, info)

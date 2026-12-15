@@ -353,7 +353,11 @@ def get_spin_excitation_spectrum(chain, eVs, site=0, T=1.0, Delta_s=0.0,
     on a superconductor of gap Delta_s with a tip of gap Delta_t, from the
     full ED spectrum of the chain (edkondo.KondoSpectrum), as
     second_order_dIdV_bcs. gamma is the Dynes broadening of both sides
-    (default a hundredth of the larger gap)."""
+    (default a hundredth of the larger gap).
+
+    de: the step of the energy integral, by default a twentieth of the
+    smallest of gamma, k_B T and Delta/20; it is not used when neither
+    side has a gap."""
     from ..kondospectrumtk.edkondo import KondoSpectrum
     if gamma is None:
         gamma = 1e-2*max(abs(Delta_s), abs(Delta_t))

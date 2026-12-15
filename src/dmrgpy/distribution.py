@@ -27,7 +27,9 @@ def get_distribution(self,**kwargs):
 
 def get_distribution_moments(self,**kwargs):
     """
-    Compute a dynamical correlator using the KPM-DMRG method
+    The raw Chebyshev moments of the rescaled operator X, as the tuple
+    (mus, shift, scale): a point x' of the rescaled axis is the value
+    (x'+shift)*scale of X. DMRG only, there is no ED version.
     """
     from .kpmdmrg import general_kpm_moments
     return general_kpm_moments(self,**kwargs)
@@ -37,7 +39,15 @@ def get_distribution_moments(self,**kwargs):
 def get_distribution_maxent(self,X=None,wf=None,
         n=10,x=None,bnds=[-3.0,3.]):
     """
-    Compute a distribuion using a maxentropy method
+    Compute a distribution using a maximum-entropy method: the smoothest
+    distribution with the first n moments <wf|X^k|wf>, k = 0..n-1. With
+    few moments it shows the envelope of the distribution, not its
+    separate peaks. Returns (x, p(x)), normalized to <wf|wf>.
+
+    X: a Hermitian operator. wf: the state (default the ground state).
+    n: the number of moments (default 10).
+    bnds: the interval [a,b] that holds the distribution (default [-3,3]).
+    x: the points at which p is returned (default 300 points on [-1,1]).
     """
     if wf is None: wf = self.get_gs() # get wavefunction
     from .maxenttk.pymaxent import reconstruct
