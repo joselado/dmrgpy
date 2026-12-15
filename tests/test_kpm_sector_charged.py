@@ -274,3 +274,42 @@ def test_target_sector_of_one_state(version):
     line = full.gs_energy(mode="ED") - e0
     assert np.trapezoid(y, es) == pytest.approx(1.0 - n1, abs=1e-3)
     assert es[np.argmax(y)] == pytest.approx(line, abs=2e-2)
+
+
+def test_backends_agree_where_the_vectors_are_truncated():
+    """At 20 sites, Nf=7 and maxm=48 the Chebyshev vectors are truncated
+    (each backend is about 1e-3 of the peak off maxm=96), so the
+    projection of "python", the truncated sum of flux terms of v3 and the
+    SVD sum of julia_live all act. (C_5, Cdag_12): the three backends
+    agree to the truncation level, and on each the chemical potential
+    shifts the curve rigidly. Full suite only."""
+    import importlib.util
+    n, nf, mu = 20, 7, 2.0
+    es = np.linspace(-3.0, 8.0, 441)
+    def make(version, m):
+        fc = fermionchain.Fermionic_Chain(n)
+        h = sum(-(fc.Cdag[i]*fc.C[i+1] + fc.Cdag[i+1]*fc.C[i])
+                for i in range(n-1))
+        h = h + sum(0.7*fc.N[i]*fc.N[i+1] for i in range(n-1))
+        h = h + 0.13*fc.N[0] + sum(m*fc.N[i] for i in range(n))
+        fc.set_hamiltonian(h)
+        setup_backend(fc, version)
+        fc.maxm, fc.nsweeps = 48, 10
+        fc.set_conserved_sector(Nf=nf)
+        _, y = fc.get_dynamical_correlator(name=(fc.C[5], fc.Cdag[12]),
+                                           es=es, delta=0.15)
+        return np.asarray(y)
+    versions = [v for v in (3, "python", "julia_live")
+                if (v != 3 or available(3))
+                and (v != "julia_live"
+                     or importlib.util.find_spec("juliacall") is not None)]
+    k = int(round(mu/(es[1] - es[0])))
+    curves = {}
+    for v in versions:
+        y0, y1 = make(v, 0.0), make(v, mu)
+        peak = np.max(np.abs(y0))
+        assert np.max(np.abs(y1[k:] - y0[:-k])) < 1e-6*peak
+        curves[v] = y0
+    ref = curves[versions[0]]
+    for v in versions[1:]:
+        assert np.max(np.abs(curves[v] - ref)) < 1e-3*np.max(np.abs(ref))

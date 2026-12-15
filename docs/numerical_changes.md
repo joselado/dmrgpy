@@ -4282,7 +4282,8 @@ For $\langle S^z_c S^z_c\rangle$ on a Heisenberg chain at $S_z=0$,
 `julia_live` curve was $1.1\times10^{-2}$ of the peak off and is now
 $2.7\times10^{-3}$ (v3: $2.1\times10^{-3}$); at 40 sites it was
 $9.0\times10^{-2}$ off and is now $2.4\times10^{-2}$ (v3:
-$2.4\times10^{-2}$). The 24-site correlator also went from 196 s to 57 s.
+$2.4\times10^{-2}$), at the same cost (50 s against 52 s at 24 sites, with
+Julia compiled).
 Every `julia_live` result built on an MPS sum at a truncated bond dimension
 moves at the truncation level.
 

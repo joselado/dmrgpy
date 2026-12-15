@@ -79,7 +79,7 @@ function summps(psi1,psi2,maxdim,cutoff)
 	# a + 1e-7 b) came back orthogonal to the answer. With it the KPM
 	# correlator of <Sz_c Sz_c> on a 24-site Heisenberg chain at maxm=64
 	# was 1.1e-2 of the peak off a maxm=160 reference, against 2.1e-3 for
-	# v3; with this sum it is 2.7e-3, and 3.4 times faster. bicg_sum
+	# v3; with this sum it is 2.7e-3, at the same cost. bicg_sum
 	# (bicgstab.jl) is the same sum, for the same reason.
 	return truncate(add(psi1,psi2;alg="directsum");maxdim=maxdim,cutoff=cutoff)
 end
