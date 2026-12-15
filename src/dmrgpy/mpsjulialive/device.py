@@ -18,7 +18,7 @@ the exact first moments and the sector windows stay on the CPU.
 
 A recursion of a conserved sector stays on the CPU, with a
 DeviceFallbackWarning: its block-sparse QN tensors run on the card and
-give the same moments, but about 10 times slower than on one CPU core (a
+give the same moments, but 7 to 11 times slower than on one CPU core (a
 30-site Heisenberg chain at Sz=0 and kpmmaxm 128 took 1148 s on a V100,
 warm, against 101 s, and the CPU sector run is also faster than the dense
 run on the card, 179 s; docs/gpu_cpu_performance.md). The non-Hermitian
@@ -242,7 +242,7 @@ def kpm_operands(H, *vectors):
     if bool(Main.dmrgpy_hasqns(H)):
         warnings.warn(
             "julia_live: the KPM recursion of a conserved sector stays on "
-            "the CPU, where block-sparse QN tensors are about 10 times "
+            "the CPU, where block-sparse QN tensors are 7 to 11 times "
             "faster than on the GPU; device.set_backend(\"cuda\") moves "
             "only dense recursions", DeviceFallbackWarning, stacklevel=3)
         return (H,) + vectors

@@ -817,11 +817,24 @@ time only (the band-edge solves and the ground state stay on the CPU):
 | 64 | 164 s | 171 s / 129 s | 1.3x |
 | 128 | 615 s | 217 s / 179 s | 3.4x |
 | 256 | 2820 s | 304 s / 299 s | **9.4x** |
+| 512 | not run | 659 s / 629 s | |
 
 The shape is the one of the `"python"` port above: the GPU time grows by
 2.3x from 64 to 256 while the CPU time grows by 17x, so the device is
 still mostly paying fixed costs at 256 and the speedup is a lower bound
-there. Two warm GPU runs differ by 2e-4, 2e-5 and 6e-6 of the peak at the
+there. At 512 the card is at about 4.9x its time at 64.
+
+**Read these against the `"python"` backend on the CPU, not only against
+`julia_live` on the CPU.** The same correlator (same chain, ground state
+at maxm 64, delta=0.1) on `itensor_version="python"` with NumPy on one
+core of the same type took 118 s at kpmmaxm 128 and 500 s at 256, for the
+whole call (band edges included). That is 5 to 6 times faster than the
+`julia_live` recursion on the CPU, and the V100 beats it only at 256, by
+1.7x (299 s against 500 s). So the card makes `julia_live` competitive for
+KPM at large kpmmaxm; it does not make it the fastest route at small
+kpmmaxm. The `"python"` run under JAX on the same V100 had not reached its
+KPM after an hour: its ground state ran padded to the KPM bond dimension
+(`set_pad_bonds`) on the card. Two warm GPU runs differ by 2e-4, 2e-5 and 6e-6 of the peak at the
 three sizes, the run-to-run spread of the band-edge solve of `julia_live`
 (two CPU calls differ by 1.5e-5 to 3e-5 at 12 sites), and GPU against CPU
 is 1.3e-13 when the windows are the same (the cross-sector route, whose
@@ -838,10 +851,15 @@ own small kernel:
 | 12 sites, Sz=0, kpmmaxm 64, <Sz Sz> | 5.3 s | 158 s / 109 s |
 | 12 sites, Sz=0, kpmmaxm 64, <Sx Sx> (two channels) | 4.4 s per channel | 102 s per channel |
 | 30 sites, Sz=0, kpmmaxm 128, <Sz Sz> | 101 s | 1186 s / 1148 s |
+| 30 sites, Sz=0, kpmmaxm 256, <Sz Sz> | 199 s | 1328 s (cold) |
+| 30 sites, Sz=0, kpmmaxm 512, <Sz Sz> | 572 s | not run |
 
-At 30 sites the CPU sector run (101 s) also beats the dense run on the
-card (179 s). So a sector recursion stays on the CPU and warns
-(`DeviceFallbackWarning`).
+At 30 sites the CPU sector run also beats the dense run on the card at
+every size measured: 101 s against 179 s at kpmmaxm 128, 199 s against
+299 s at 256, 572 s against 629 s at 512. So a sector recursion stays on
+the CPU and warns (`DeviceFallbackWarning`). The ratio narrows with
+kpmmaxm (QN on the card is 11x slower at 128 and 6.7x at 256), so the rule
+should be measured again at larger sizes or on a newer ITensors.jl.
 
 Two traps of the setup, both of which cost a run:
 
