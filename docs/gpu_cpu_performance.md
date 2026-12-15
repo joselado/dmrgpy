@@ -1,4 +1,4 @@
-# CPU vs GPU in `pyitensor`: what is measured, and when the device wins
+# CPU vs GPU in `pyitensor` and `julia_live`: what is measured, and when the device wins
 
 Reference numbers for the pure-Python engine's array backend
 (`pyitensor/backend.py`, `itensor_version="python"`). Everything here was
@@ -799,6 +799,61 @@ JAX caps its allocator at 75% of the card by default, also without
 preallocation, so a 13-spin run sets `XLA_PYTHON_CLIENT_MEM_FRACTION=0.95`.
 
 
+## `julia_live`: the KPM recursion on CUDA.jl
+
+Since 2026-12-16 the KPM recursion of `itensor_version="julia_live"` runs
+on a GPU under `mpsjulialive.device.set_backend("cuda")`: `kpm.jl` runs
+unchanged on device copies of the scaled MPO and the first vectors, and
+only the moments come back (design and the three things that are
+load-bearing in `docs/development.md`, the section on `julia_live` under
+the GPU section). Measured on Triton, one V100 (16 GB, FP64 7.8 TFLOPS)
+against one Xeon Gold 6248 core, CUDA.jl 5.11.3, CUDA 12.6 runtime, Julia
+1.10.3, BLAS on one thread. The case is the <Sz_15 Sz_15> correlator of a
+30-site Heisenberg chain at delta=0.1, ground state at maxm 64, recursion
+time only (the band-edge solves and the ground state stay on the CPU):
+
+| kpmmaxm | CPU, dense | GPU, dense, cold / warm | speedup (warm) |
+|---|---|---|---|
+| 64 | 164 s | 171 s / 129 s | 1.3x |
+| 128 | 615 s | 217 s / 179 s | 3.4x |
+| 256 | 2820 s | 304 s / 299 s | **9.4x** |
+
+The shape is the one of the `"python"` port above: the GPU time grows by
+2.3x from 64 to 256 while the CPU time grows by 17x, so the device is
+still mostly paying fixed costs at 256 and the speedup is a lower bound
+there. Two warm GPU runs differ by 2e-4, 2e-5 and 6e-6 of the peak at the
+three sizes, the run-to-run spread of the band-edge solve of `julia_live`
+(two CPU calls differ by 1.5e-5 to 3e-5 at 12 sites), and GPU against CPU
+is 1.3e-13 when the windows are the same (the cross-sector route, whose
+windows are fixed). A pure-Julia run of the same recursion, 120 moments
+at kpmmaxm 64, was 28 s warm on the card against 60 s on a core of the
+GPU node.
+
+A conserved sector is the exception. Its block-sparse QN tensors run on
+the card and give the same moments, but slowly, since every block is its
+own small kernel:
+
+| case | CPU, QN | GPU, QN, cold / warm |
+|---|---|---|
+| 12 sites, Sz=0, kpmmaxm 64, <Sz Sz> | 5.3 s | 158 s / 109 s |
+| 12 sites, Sz=0, kpmmaxm 64, <Sx Sx> (two channels) | 4.4 s per channel | 102 s per channel |
+| 30 sites, Sz=0, kpmmaxm 128, <Sz Sz> | 101 s | 1186 s / 1148 s |
+
+At 30 sites the CPU sector run (101 s) also beats the dense run on the
+card (179 s). So a sector recursion stays on the CPU and warns
+(`DeviceFallbackWarning`).
+
+Two traps of the setup, both of which cost a run:
+
+* **CUDA.jl 6.x does not precompile on Julia 1.10.3** (a segmentation
+  fault in the code generator, inside CUDACore), and **CUDA 13 dropped the
+  V100**: CUDA.jl took the CUDA 13 runtime and refused the card. Pin
+  CUDA.jl 5.x and `CUDA.set_runtime_version!(v"12.6")` on such a setup.
+* **Without Julia's signal handlers the process dies** at a GC safepoint
+  once CUDA.jl is loaded: twice "Segmentation fault (core dumped)" partway
+  through a 30-site run under juliacall, never in pure Julia, never with
+  `PYTHON_JULIACALL_HANDLE_SIGNALS=yes`. `set_backend("cuda")` sets it.
+
 ## Device compatibility, calculation by calculation
 
 Everything above is about *speed*. This section is about whether a
@@ -825,6 +880,19 @@ static/KPM/TDZ correlators and TDVP; this sweep covers the rest.
 | **iDMRG** (energy, `vev`, `correlator`, `local_excitation_gap`) | **no -> fixed** | <1e-12 energy, <4e-10 observables | **per growth step** |
 | VUMPS (energy, `vev`, `correlator`) | yes | 2.5e-16 | **per iteration** |
 | non-Hermitian DMRG (`nhdmrg`) | yes | 3.2e-14 | **per Arnoldi matvec** |
+| KPM in a conserved sector (`Grading.project` on every Chebyshev vector), t-V chain with a chemical potential | yes | 1.2e-11 of the peak | resident |
+| KPM for a pair that changes the charge (`kpmsector.py`, (C, Cdag) at Nf=6 of 12) | yes | as on NumPy against ED | resident |
+| `get_dos`, purified trace (spin chain) / random MPS (fermions) | yes | 1.1e-3 / 1.7e-13 of the peak (see below) | resident |
+
+The last three rows were measured on 2026-12-15 on a Triton V100 with
+jax 0.7.1, under `jax.transfer_guard_device_to_host("disallow")` with the
+designed synchronizations allowed and a deliberate transfer as the control
+(it raised); the rows above them are from the GTX 1060 sweep. The sector
+rows took 400 to 630 s on the card against 8 to 14 s for NumPy, at
+`kpmmaxm` 40, far below the crossover. The 1.1e-3 of the purified
+`get_dos` is the truncation, not the device: the run warns of a
+truncation error of 3e-2 at `kpmmaxm` 32, and JAX on the CPU differs from
+NumPy by the same 8.7e-4 there and by 1.2e-5 at `kpmmaxm` 64.
 
 "vs NumPy" is meaningful because NumPy is bit-for-bit deterministic from a
 fixed seed (re-running it gives a difference of exactly 0), so any nonzero

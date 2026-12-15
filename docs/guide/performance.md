@@ -91,6 +91,26 @@ only once. So it pays for real-time evolution, where the bond dimension
 grows, and rarely for a 1D ground state. The measurements are in
 `docs/gpu_cpu_performance.md`.
 
+The `itensor_version="julia_live"` backend has its own switch, for the
+KPM recursion of a dynamical correlator. It needs the Julia package
+CUDA.jl in the Julia environment of `juliacall`, and it is set before the
+first chain is built:
+
+```python
+from dmrgpy.mpsjulialive import device
+device.set_backend("cuda")       # "cpu", the default, goes back to the CPU
+print(device.device_info())      # for example "julia_live: cuda, Tesla V100-SXM2-16GB"
+```
+
+Only the Chebyshev recursion moves to the GPU, and the ground state stays
+on the CPU. As above, the gain grows with the bond dimension: on a V100
+the recursion of a 30-site chain is about 1.3 times faster than one CPU
+core at `kpmmaxm=64` and about 9 times faster at `kpmmaxm=256`. In a
+conserved sector the recursion stays on the CPU, with a warning, since
+there the CPU is about ten times faster. The switch turns on the signal
+handling of Julia, which the GPU needs, so Ctrl-C does not stop the script
+any more.
+
 Exact diagonalization has its own switch. It moves the sparse ED routes
 to the GPU: the Krylov solve of the ground and excited states, the KPM
 moments of a dynamical correlator, and real-time evolution. These are

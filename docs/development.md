@@ -10368,6 +10368,56 @@ state of the flow is up to 20 copies of 8 d^2 numbers and must not cross
 the bus per step. Its scalars (the step control of DOP853, the stop of the
 flow) and the tables of the thermal kernel stay on the host.
 
+### The `julia_live` KPM recursion on CUDA.jl
+
+`itensor_version="julia_live"` has its own device switch,
+`mpsjulialive/device.py`, with the verb of the other two
+(`device.set_backend("cuda")`, `"cpu"` the default). It moves one thing:
+the Chebyshev recursion of `kpm.jl`, reached through the two wrappers
+`_kpm_moments_full`/`_kpm_moments_accelerated` of `mpsjulialive/dynamics.py`,
+which both the dynamical correlator and `general_kpm_moments` (the
+cross-sector channels of `kpmsector.py`, `get_distribution`) call.
+`device.kpm_operands` copies the scaled MPO and the first vectors to the
+card with `Adapt.adapt(CuArray, x)`, which keeps Float64 or ComplexF64
+(`CUDA.cu` would make them single precision), and `kpm.jl` runs unchanged
+on them: ITensors.jl dispatches its contractions, SVDs and sums on the
+storage type. Only the moments come back. The ground state, the band
+edges, the exact first moments and the sector windows stay on the CPU.
+`CUDA.allowscalar(false)` is set, so a CPU-only path would raise; none
+did.
+
+Three things are load-bearing.
+
+- **CUDA.jl is not in `juliapkg.json`.** It is large and useless without
+  a card. `set_backend("cuda")` loads it from the environment of juliacall
+  and raises ImportError with the `juliapkg.add` line when it is missing,
+  and RuntimeError when `CUDA.functional()` is false. On Julia 1.10.3
+  CUDA.jl 6.x crashes while precompiling CUDACore, and CUDA 13 dropped the
+  V100, so the Triton environment pins CUDA.jl 5.11 and the 12.6 runtime
+  (`CUDA.set_runtime_version!(v"12.6")`).
+- **Julia must handle its own signals.** Julia raises segmentation faults
+  on purpose for its GC safepoints; juliacall leaves Julia's handlers off
+  by default, and with CUDA.jl loaded a 30-site recursion died with
+  "Segmentation fault (core dumped)" twice. The same run in pure Julia,
+  and under juliacall with `PYTHON_JULIACALL_HANDLE_SIGNALS=yes`, ran
+  through. The variable is read when juliacall is first imported, so
+  `set_backend("cuda")` sets it when juliacall is not in `sys.modules` yet
+  and raises RuntimeError when Julia already runs without it or when the
+  caller set it to anything but yes. The cost is that Ctrl-C no longer
+  raises KeyboardInterrupt in that process. CPU sessions never set it.
+- **A sector stays on the CPU.** QN block-sparse tensors run on the card
+  and give the same moments (1.3e-13 of the peak with fixed windows), but
+  a 30-site Sz=0 recursion at `kpmmaxm` 128 took 1186 s on a V100 against
+  101 s on one core, and the CPU sector run also beats the dense run on
+  the card. `kpm_operands` keys on `ITensors.hasqns` of the MPO and keeps
+  such a recursion on the CPU with a `DeviceFallbackWarning`. This was
+  picked on the night of 2026-12-16 by an agent standing in for the
+  author, on the principle that an input out of reach falls back and says
+  so; the author has not seen it yet. If a block-sparse path on the card later beats the CPU, the
+  rule moves then.
+
+The timings are in `docs/gpu_cpu_performance.md`, section on `julia_live`.
+
 ## 6. Directory reference
 
 | Path | Contents |

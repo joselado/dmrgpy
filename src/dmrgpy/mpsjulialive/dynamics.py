@@ -54,6 +54,11 @@ def _kpm_moments_full(jlmpo,vi,vj,n,kpmmaxm,kpmcutoff):
     the cost again on top of that, since this recursion is O(n moments)
     calls and dominates KPM's total runtime."""
     from .juliasession import Main as Mainjl
+    from .device import kpm_operands
+    # on the GPU (device.set_backend("cuda")) a dense recursion runs on
+    # copies of the MPO and the two vectors there, and only the moments
+    # come back; a sector stays on the CPU, with a warning
+    jlmpo,vi,vj = kpm_operands(jlmpo,vi,vj)
     out = Mainjl.kpm_moments_full(jlmpo,vi,vj,n,kpmmaxm,kpmcutoff)
     return list(out)
 
@@ -67,6 +72,8 @@ def _kpm_moments_accelerated(jlmpo,vi,n,kpmmaxm,kpmcutoff):
     truncation check of the session backends (kpm_doubling_gap)."""
     from .juliasession import Main as Mainjl
     from ..pyitensor.chain import kpm_doubling_gap
+    from .device import kpm_operands
+    jlmpo,vi = kpm_operands(jlmpo,vi)
     out,direct = Mainjl.kpm_moments_accelerated(jlmpo,vi,n,kpmmaxm,kpmcutoff)
     out = [complex(x) for x in out]
     direct = [complex(x) for x in direct]
