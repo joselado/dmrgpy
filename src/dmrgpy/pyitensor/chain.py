@@ -94,6 +94,18 @@ SECTOR_FULL_MAXM = True
 # its first input, the output of the density-matrix apply, is
 # right-orthogonal (_chebyshev_step). False sends it through mps_sum.
 KPM_FAST = True
+# In a conserved sector, every Chebyshev vector of the KPM recursion is
+# projected on its sector by the charge grading (Grading.project, after
+# the sum of each step, and the seeds too). The recursion runs on dense
+# storage, and each truncation of the density-matrix apply and sum puts
+# weight into other sectors; with a chemical potential or a field those
+# sectors lie outside the Chebyshev window, and the weight grows there as
+# T_k does outside [-1,1]. Measured on a 10-site t-V chain at Nf=5 with
+# H + mu*N: at mu=3 <(Q-q)^2> of the vectors went from 6e-15 at step 11
+# to 12 at step 31, and at mu=12 the moment bound raised at kpmmaxm 30
+# and 6, where v3 and mode="ED" give the mu=0 curve (2026-12-15 review of
+# the cross-sector KPM plan). False turns the projection off.
+KPM_SECTOR_PROJECT = True
 # Rank tolerance of the real gauge of an MPO (_real_mpo): a bond whose real
 # span is smaller than its dimension at this tolerance is not taken, and the
 # solve stays complex, so no weak channel is ever cut to get a real MPO.
@@ -437,6 +449,8 @@ class Chain:
         self._penalty_strength = None  # the strength _penalty was built at
         self._probe = None  # cached penalty MPO at strength 1, for checks
         self._grading_cache = None  # charge labels of the sector, grading.py
+        self._grading_for_cache = {}  # ...and of other sectors, for KPM
+        self.kpm_sector_loss = None  # largest weight a KPM projection removed
         self._solve_H_cache = None
         self._h_terms = []
         self._sector_draws = 0
@@ -707,6 +721,7 @@ class Chain:
         self._penalty = None
         self._probe = None
         self._grading_cache = None
+        self._grading_for_cache = {}
         self._solve_H_cache = None
         self._promoted_gs = None
 
@@ -718,6 +733,32 @@ class Chain:
         if self._grading_cache is None:
             self._grading_cache = Grading(self.sites, self.sector)
         return self._grading_cache
+
+    def _grading_for(self, sector):
+        """The Grading of a sector of the quantities the chain conserves,
+        the chain's own sector or another one (sector q+dq, where a
+        charged operator maps the ground state). sector is a list of
+        (name, target) pairs with the names of the chain's sector, since
+        the site set is graded by those names only."""
+        sector = sorted((str(k), int(v)) for k, v in sector)
+        if not self.sector:
+            raise ValueError("a sector %s needs a chain in a conserved sector "
+                             "(set_conserved_sector)"
+                             % sectortk._sector_string(sector))
+        if [k for k, _ in sector] != [k for k, _ in self.sector]:
+            raise ValueError(
+                "the sector %s does not fix the quantities of the chain's "
+                "sector (%s)" % (sectortk._sector_string(sector),
+                                 sectortk._sector_string(self.sector)))
+        if sector == self.sector:
+            return self._grading()
+        cache = getattr(self, "_grading_for_cache", None)
+        if cache is None:
+            cache = self._grading_for_cache = {}
+        key = tuple(sector)
+        if key not in cache:
+            cache[key] = Grading(self.sites, sector)
+        return cache[key]
 
     def _grade(self, wf, where):
         """Bring a solved sector state to graded form (Grading.grade), in
@@ -2863,9 +2904,63 @@ class Chain:
                                         kpm_cutoff, kpm_accelerate)
         return moments, emin, emax, scale, n
 
-    def general_kpm(self, terms_x, wfa, wfb, kpmmaxm, kpm_accelerate, num_polynomials, kpm_cutoff):
+    def general_kpm(self, terms_x, wfa, wfb, kpmmaxm, kpm_accelerate, num_polynomials, kpm_cutoff,
+                    sector=None):
+        """Chebyshev moments <wfb|T_k(X)|wfa> of the operator X of terms_x.
+        sector: the sector the recursion runs in, a list of (name, target)
+        pairs; None takes the chain's own (none outside a sector). Every
+        Chebyshev vector is projected on it (_kpm_moments). A pair of
+        states of sector q+dq, from apply_charged_terms, passes that
+        sector, with X a scaled H that conserves the charge."""
         m = self._mpo(terms_x)
-        return self._kpm_moments(m, wfa, wfb, num_polynomials, kpmmaxm, kpm_cutoff, kpm_accelerate)
+        return self._kpm_moments(m, wfa, wfb, num_polynomials, kpmmaxm, kpm_cutoff, kpm_accelerate,
+                                 sector=sector)
+
+    def apply_charged_terms(self, terms, wf, maxm, cutoff, sector):
+        """terms|wf> for an operator that changes the conserved charge by
+        dq, projected on the target sector q+dq: the "python" primitive of
+        KPM in a sector for a charged pair (docs/kpm_cross_sector_plan.md).
+
+        terms is a to_terms() list that the caller normalized with
+        sector.combine_terms(sector.expand_xy_terms(...)); every term must
+        carry the charge target - q, which is checked here, term by term,
+        since a term of another charge would be projected away silently.
+        sector is the target as a list of (name, target) pairs. The MPO
+        is built without the sector check of _ampo, which every other
+        operator of the chain keeps (vev and the Hamiltonian still refuse
+        a charged operator), applied at maxm and cutoff by the
+        density-matrix apply, and the result is projected on the target
+        sector by its grading (Grading.project: no rescale of the norm,
+        so <out|out> = <wf|B^dag B|wf> up to the truncation). A result
+        with no weight in the target, B|wf> = 0, comes back as a state of
+        zero norm."""
+        grading = self._grading_for(sector)
+        self._check_wf_sites(wf, "apply_charged_terms")
+        names = grading.names
+        dq = tuple(int(t) - int(q) for t, (_, q) in
+                   zip(grading.target[0], self.sector))
+        for coef, factors in terms:
+            total = [0]*len(names)
+            for name, site in factors:
+                q = sectortk.op_charge(self.sites, name, site, names)
+                if q is None:
+                    raise ValueError(
+                        "apply_charged_terms: operator \"%s\" at site %d "
+                        "carries no definite charge; split it into parts of "
+                        "definite charge first" % (name, site))
+                total = [a + b for a, b in zip(total, q)]
+            if tuple(total) != dq:
+                raise ValueError(
+                    "apply_charged_terms: the term %s changes the charge by "
+                    "%s, and the target %s needs %s"
+                    % (sectortk._term_string(factors),
+                       sectortk._charge_string(names, total) or "0",
+                       sectortk._sector_string(sector),
+                       sectortk._charge_string(names, dq)))
+        K = to_mpo(AutoMPO.from_terms(self.sites, terms), cutoff=_BUILD_CUTOFF,
+                   maxdim=self.mpomaxm)
+        out = self._apply_mpo_with(K, wf, cutoff, maxm)
+        return grading.project(out)
 
     def metts_vev(self, terms_ops, T, nsamples=200, nwarmup=20,
                   dbeta_half_step=0.05, basis_ops=("Sz", "Sx"), seed=None, niter=30,
@@ -3386,9 +3481,10 @@ class Chain:
                 "meaningless. Raise kpm_scale, or set "
                 "kpm_energy_truncate=False." % (100.*change/nrm_before))
 
-    def _chebyshev_step(self, m, a, am, kpmcutoff, kpmmaxm):
+    def _chebyshev_step(self, m, a, am, kpmcutoff, kpmmaxm, grading=None):
         """2 m|a> - |am>, as the apply of m truncated to kpmmaxm and then
-        the sum truncated to kpmmaxm. The density-matrix apply returns a
+        the sum truncated to kpmmaxm, projected on the sector of grading
+        when one is given (_kpm_project). The density-matrix apply returns a
         state with center 1 and right-orthogonal tensors on sites 2..n, so
         the density-matrix sum is told that its first input has the
         identity as its self-environment (mpsalgebra._sum_densitymatrix);
@@ -3399,9 +3495,28 @@ class Chain:
         if (KPM_FAST and _ma.APPLY_METHOD == "densitymatrix"
                 and _ma.SUM_METHOD == "densitymatrix" and ap.center == 1
                 and isinstance(am, MPS)):
-            return _ma._sum_densitymatrix([ap * 2.0, am * (-1.0)], cutoff=kpmcutoff,
-                                          maxdim=kpmmaxm, right_orthogonal=(True, False))
-        return mps_sum(ap * 2.0, am * (-1.0), cutoff=kpmcutoff, maxdim=kpmmaxm)
+            out = _ma._sum_densitymatrix([ap * 2.0, am * (-1.0)], cutoff=kpmcutoff,
+                                         maxdim=kpmmaxm, right_orthogonal=(True, False))
+        else:
+            out = mps_sum(ap * 2.0, am * (-1.0), cutoff=kpmcutoff, maxdim=kpmmaxm)
+        if grading is not None:
+            self._kpm_project(out, grading)
+        return out
+
+    def _kpm_project(self, a, grading):
+        """a projected, in place, on the sector of grading
+        (Grading.project), for a vector of the KPM recursion. The
+        projection keeps the orthogonality centre, so a sum output stays
+        centre n and left-orthogonal and an apply output centre 1 and
+        right-orthogonal, which _chebyshev_norm2 and the right_orthogonal=
+        of the next sum rely on, and it keeps the norm of the part inside
+        the sector, since the norm of a Chebyshev vector is a moment.
+        kpm_sector_loss keeps the largest weight one projection removed,
+        relative to the vector, over the last recursion."""
+        grading.project(a)
+        self.kpm_sector_loss = max(self.kpm_sector_loss or 0.0,
+                                   grading.last_loss)
+        return a
 
     def _chebyshev_norm2(self, a):
         """<a|a> for a vector of the recursion. Every one of them is an
@@ -3416,11 +3531,13 @@ class Chain:
             return _bk.scalar(_bk.xp().vdot(arr, arr))
         return inner(a, a)
 
-    def _kpm_moments_full(self, m, vi, vj, n, kpmmaxm, kpmcutoff):
+    def _kpm_moments_full(self, m, vi, vj, n, kpmmaxm, kpmcutoff, grading=None):
         out = []
         v = vi * 1.0
         am = vi * 1.0
         a = self._apply_mpo_with(m, v, kpmcutoff, kpmmaxm)
+        if grading is not None:
+            self._kpm_project(a, grading)
         # legitimate moments <vj|T_k|vi> are bounded by ||vi||*||vj||
         # (NOT by the zeroth moment <vj|vi>, which can be ~0 for a
         # near-orthogonal cross-correlator pair)
@@ -3428,17 +3545,21 @@ class Chain:
         out.append(inner(vj, v))
         out.append(inner(vj, a))
         for _ in range(n):
-            ap = self._chebyshev_step(m, a, am, kpmcutoff, kpmmaxm)
+            ap = self._chebyshev_step(m, a, am, kpmcutoff, kpmmaxm, grading)
             self._maybe_energy_truncate(ap, m)
+            if grading is not None and self.kpm_energy_truncate:
+                self._kpm_project(ap, grading)  # the truncation leaks too
             out.append(inner(vj, ap))
             self._check_kpm_moment(out[-1], bound)
             am = a * 1.0
             a = ap * 1.0
         return out
 
-    def _kpm_moments_accelerated(self, m, vi, n, kpmmaxm, kpmcutoff):
+    def _kpm_moments_accelerated(self, m, vi, n, kpmmaxm, kpmcutoff, grading=None):
         out = []
         a = self._apply_mpo_with(m, vi, kpmcutoff, kpmmaxm)
+        if grading is not None:
+            self._kpm_project(a, grading)
         am = vi * 1.0
         mu0 = inner(vi, vi)
         mu1 = inner(vi, a)
@@ -3451,8 +3572,10 @@ class Chain:
         # is truncated (kpm_doubling_gap)
         direct = [mu0, mu1]
         for _ in range(n // 2):
-            ap = self._chebyshev_step(m, a, am, kpmcutoff, kpmmaxm)
+            ap = self._chebyshev_step(m, a, am, kpmcutoff, kpmmaxm, grading)
             self._maybe_energy_truncate(ap, m)
+            if grading is not None and self.kpm_energy_truncate:
+                self._kpm_project(ap, grading)  # the truncation leaks too
             bk = 2.0 * self._chebyshev_norm2(a) - mu0
             bk1 = 2.0 * inner(a, ap) - mu1
             out.append(bk)
@@ -3489,11 +3612,30 @@ class Chain:
         from ..algebra.kpm import check_kpm_moment
         check_kpm_moment(mu, bound)
 
-    def _kpm_moments(self, m, vi, vj, n, kpmmaxm, kpmcutoff, accelerate):
+    def _kpm_moments(self, m, vi, vj, n, kpmmaxm, kpmcutoff, accelerate,
+                     sector=None):
+        """The Chebyshev moments <vj|T_k(m)|vi>. sector: the sector the
+        recursion runs in, a list of (name, target) pairs; None (or [])
+        takes the chain's own, and outside a sector the recursion runs as
+        before, bit for bit. In a sector, copies of vi and vj and every Chebyshev
+        vector are projected on it (KPM_SECTOR_PROJECT), since every
+        truncation of the dense recursion puts weight into other sectors,
+        which grows there when they lie outside the window."""
         self.kpm_doubling_gap = None  # measured on the accelerated route
-        if accelerate and (vi is vj or self._same_mps(vi, vj, self.maxm, self.cutoff)):
-            return self._kpm_moments_accelerated(m, vi, n, kpmmaxm, kpmcutoff)
-        return self._kpm_moments_full(m, vi, vj, n, kpmmaxm, kpmcutoff)
+        if not sector:
+            sector = self.sector
+        grading = (self._grading_for(sector)
+                   if sector and KPM_SECTOR_PROJECT else None)
+        self.kpm_sector_loss = None if grading is None else 0.0
+        same = vi is vj
+        accelerated = accelerate and (same or self._same_mps(vi, vj, self.maxm, self.cutoff))
+        if grading is not None:
+            vi = self._kpm_project(vi.copy(), grading)
+            if not accelerated:
+                vj = vi if same else self._kpm_project(vj.copy(), grading)
+        if accelerated:
+            return self._kpm_moments_accelerated(m, vi, n, kpmmaxm, kpmcutoff, grading)
+        return self._kpm_moments_full(m, vi, vj, n, kpmmaxm, kpmcutoff, grading)
 
 
 def _same_terms(terms_i, terms_j):

@@ -1,0 +1,384 @@
+"""KPM dynamical correlator in a conserved sector for a pair of operators
+that changes the conserved charge (docs/kpm_cross_sector_plan.md).
+
+Let the measured state |0> sit in sector q and let B carry the charge dq.
+Then B|0> lies in sector q+dq, and since H conserves the charge, every
+Chebyshev vector T_k(H~) B|0> stays there. The correlator
+
+    S(w) = sum_n <0|A|n><n|B|0> delta(w - (E_n - E_0))
+
+is then the ordinary KPM recursion with three changes: the vectors live
+in sector q+dq, the Chebyshev window is the band of H in that sector, and
+the frequency origin stays E_0 of sector q. A pair with no definite charge
+(Sx = (S+ + S-)/2) is split into channels of definite charge
+(multioperatortk/charge.py::homogeneous_pairs); each channel has its own
+window, so the channels are summed as curves on es, never as moments.
+
+A pair that keeps the charge never comes here (channels() returns None),
+so the in-sector route of kpmdmrg and of ED is unchanged for it.
+
+Each backend contributes one primitive, the application of an operator of
+charge dq to a state of the sector (apply_charged): a flux MPO on the QN
+sites of julia_live, a term-by-term application of single-site operators
+on the QN sites of v3 (its AutoMPO aborts on a flux term), the dense MPO
+projected into the target sector by its grading on "python". The moments
+are the session's general_kpm of the scaled H, with the truncation checks
+of kpmdmrg. ED, the reference, builds the block of B from sector q to
+sector q+dq and runs the same recursion on H of that sector.
+"""
+
+import warnings
+
+import numpy as np
+
+from .multioperatortk import charge as chargetk
+
+CALLER = "submode=\"KPM\""
+
+
+def channels(self, name):
+    """(names, [(A_part, B_part, dq), ...]) for a pair in a sector that
+    needs this module, or None: no sector, or a pair that keeps the charge
+    as it is written (the existing in-sector route)."""
+    sector = getattr(self, "conserved_sector", None)
+    if not sector:
+        return None
+    names = tuple(sorted(sector))
+    A, B = name
+    from .multioperator import MultiOperator
+    if not (isinstance(A, MultiOperator) and isinstance(B, MultiOperator)):
+        # a prebuilt operator (toMPO, an ED operator) carries no terms to
+        # read a charge from; it keeps the in-sector route, which builds
+        # it or refuses it as before
+        return None
+    pairs = chargetk.homogeneous_pairs(self, A, B, names, CALLER)
+    if (len(pairs) == 1 and pairs[0][0] is A and pairs[0][1] is B
+            and not any(pairs[0][2])):
+        return None
+    return names, pairs
+
+
+def _target(self, names, dq):
+    sector = dict(self.conserved_sector)
+    return {k: int(sector[k]) + int(d) for k, d in zip(names, dq)}
+
+
+def _window_key(self, target, mode):
+    return (tuple(sorted(target.items())), mode, self.itensor_version,
+            self.maxm, self.nsweeps, self.cutoff, self.noise)
+
+
+def target_window(self, target, mode):
+    """(emin, emax) of H in the sector `target`, for the Chebyshev window
+    of a channel. On DMRG two reduced-effort solves on a clone in that
+    sector (min(maxm,20), min(nsweeps,5)), on H and on -H, the bound the
+    backends take for their own upper edge: the window needs bounds, and
+    kpm_scale leaves (1/kpm_scale - 1)/2 of the bandwidth of margin on
+    each side for a variational estimate. On ED the exact extreme levels
+    of the sector. Cached on the chain per Hamiltonian, sector and
+    accuracy settings, for the current Hamiltonian object only, and
+    dropped by set_hamiltonian() and restart()."""
+    H = self.hamiltonian
+    cache = getattr(self, "_kpm_window_cache", None)
+    # the cache holds the Hamiltonian it was computed for and is valid
+    # for that object only: keyed by id(H) it took the window of a freed
+    # H whose id a new one reused (a curve 1e85 off, silent)
+    if not (isinstance(cache, tuple) and cache[0] is H):
+        cache = (H, {})
+        self._kpm_window_cache = cache
+    cache = cache[1]
+    key = _window_key(self, target, mode)
+    if key in cache:
+        return cache[key]
+    if mode == "ED":
+        from .algebra import algebra
+        obj = _ed_target(self, target)
+        h = obj.get_hamiltonian()
+        emin = float(np.real(algebra.lowest_eigenvalues(h, n=1)[0]))
+        emax = -float(np.real(algebra.lowest_eigenvalues(-h, n=1)[0]))
+    else:
+        out = []
+        for sign in (1.0, -1.0):
+            c = self.clone()
+            c.set_conserved_sector(**target)
+            c.maxm = min(self.maxm, 20)
+            c.nsweeps = min(self.nsweeps, 5)
+            c.set_hamiltonian(sign*H)
+            with warnings.catch_warnings():
+                # a bound, not a result: the convergence warnings of the
+                # reduced-effort solves say nothing about the correlator
+                warnings.simplefilter("ignore")
+                out.append(sign*float(np.real(c.gs_energy())))
+        emin, emax = out
+    cache[key] = (emin, emax)
+    return emin, emax
+
+
+def _ed_target(self, target):
+    """The ED object of a clone of the chain in the sector `target`"""
+    c = self.clone()
+    c.set_conserved_sector(**target)
+    return c._ed_reader()
+
+
+def check_call(self, mode, delta, kwargs):
+    """The argument checks, before any solve: the keywords the KPM route
+    refuses, and the two settings this route does not take"""
+    from . import kpmdmrg
+    n_scale = kpmdmrg.check_kpm_arguments(self, delta=delta, **kwargs)
+    if self.kpm_energy_truncate:
+        raise NotImplementedError(
+            "kpm_energy_truncate is not implemented for a pair that "
+            "changes the conserved charge in a sector")
+    return n_scale
+
+
+def dynamical_correlator(self, mode, name, chans, delta=1e-1,
+                         es=np.linspace(-1., 10, 500), kernel="jackson",
+                         hodc_order=6, hodc_eta=None, **kwargs):
+    """submode="KPM" in a sector for a pair that needs channels: the sum
+    over channels of the KPM curve of each, measured from the energy of
+    the state of the chain's own sector."""
+    from .multioperator import MultiOperator
+    if not isinstance(self.hamiltonian, MultiOperator):
+        raise NotImplementedError(
+            "get_dynamical_correlator(submode=\"KPM\"): a pair that "
+            "changes the conserved charge in a sector needs the "
+            "Hamiltonian as a MultiOperator, to solve the band of the "
+            "sector it reaches; this one was set as an MPO")
+    if not self.is_hermitian(self.hamiltonian):
+        raise NotImplementedError(
+            "get_dynamical_correlator(submode=\"KPM\"): a pair that changes "
+            "the conserved charge in a sector needs a Hermitian "
+            "Hamiltonian")
+    n_scale = check_call(self, mode, delta, kwargs)
+    names, pairs = chans
+    es = np.asarray(es, dtype=float)
+    e0, state = _reference_state(self, mode)
+    total = np.zeros(len(es), dtype=np.complex128)
+    for A, B, dq in pairs:
+        if not any(dq):
+            _, y = _neutral_channel(self, mode, A, B, delta, es, kernel,
+                                    hodc_order, hodc_eta)
+        else:
+            y = _charged_channel(self, mode, names, A, B, dq, e0, state,
+                                 delta, n_scale, es, kernel, hodc_order,
+                                 hodc_eta)
+        if y is not None:
+            total = total + np.asarray(y)
+    return es, total
+
+
+def charged_moments(self, mode, names, A, B, dq, e0, state, delta,
+                    n_scale):
+    """(mus, emin, emax, scale, n, delta) of one channel of charge dq, as
+    kpmdmrg.dynamical_correlator_moments returns them, or None for a
+    channel that is zero (a target sector with no states, or B|0> = 0)."""
+    from .algebra import kpm
+    from .algebra.kpm import polynomials_for_broadening
+    target = _target(self, names, dq)
+    if chargetk.sector_dimension(self, target) == 0:
+        return None
+    if self.kpm_extrapolate:
+        delta = delta*self.kpm_extrapolate_factor
+    emin, emax = target_window(self, target, mode)
+    if emax - emin < 10.0*delta:
+        # a target sector of one level, or a band narrower than the
+        # broadening: the window is widened about its centre, which still
+        # holds the spectrum, so that the line has the width delta
+        c = 0.5*(emin + emax)
+        emin, emax = c - 5.0*delta, c + 5.0*delta
+    scale = 1.0/((emax - emin)*self.kpm_scale)
+    n = polynomials_for_broadening(1.0/scale, delta, n_scale=n_scale)
+    if mode == "ED":
+        mus = _ed_moments(self, target, A, B, state, emin, emax, scale, n)
+    else:
+        mus = _mps_moments(self, names, target, A, B, dq, state, emin,
+                           emax, scale, n)
+    if mus is None:
+        return None
+    mus = np.array(mus)[:n]
+    if self.kpm_extrapolate:
+        mus = kpm.extrapolate_moments(mus, fac=self.kpm_extrapolate_factor,
+                                      extrapolation_mode=self.kpm_extrapolate_mode)
+    return mus, emin, emax, scale, n, delta
+
+
+def _charged_channel(self, mode, names, A, B, dq, e0, state, delta,
+                     n_scale, es, kernel, hodc_order, hodc_eta):
+    from .kpmdmrg import dynamical_correlator_from_moments
+    out = charged_moments(self, mode, names, A, B, dq, e0, state, delta,
+                          n_scale)
+    if out is None:
+        return None
+    mus, emin, emax, scale, n, delta = out
+    _, y = dynamical_correlator_from_moments(
+        mus, emin, emax, scale, n, es, kernel=kernel, delta=delta,
+        hodc_order=hodc_order, hodc_eta=hodc_eta, origin=e0)
+    return y
+
+
+def _neutral_channel(self, mode, A, B, delta, es, kernel, hodc_order,
+                     hodc_eta):
+    """A channel of charge 0 of a split pair: the existing in-sector
+    route on its two parts"""
+    if mode == "ED":
+        if kernel != "jackson":
+            raise NotImplementedError(
+                "a pair split into channels with a neutral part takes "
+                "kernel=\"jackson\" on ED, the kernel of the ED route")
+        return self.get_dynamical_correlator(
+            mode="ED", submode="KPM", name=(A, B), delta=delta, es=es)
+    from . import kpmdmrg
+    return kpmdmrg.get_dynamical_correlator(
+        self, name=(A, B), delta=delta, kernel=kernel, es=es,
+        hodc_order=hodc_order, hodc_eta=hodc_eta)
+
+
+def _reference_state(self, mode):
+    """(E_0, state) of the chain's own sector: the ED object's ground
+    state on ED, the chain's current state (solved if needed, or the one
+    a caller set) on DMRG, handed to the session as every correlator
+    does"""
+    if mode == "ED":
+        obj = self._ed_reader()
+        v0 = np.asarray(obj.get_gs_array()).reshape(-1)
+        # <psi|H|psi>, which is E_0 for the solved ground state and the
+        # energy of a state set with set_gs(), as on the other routes
+        h = obj.get_hamiltonian()
+        e0 = float(np.real(np.vdot(v0, h @ v0)/np.vdot(v0, v0)))
+        return e0, (obj, v0)
+    if self.itensor_version == "julia_live":
+        wf = self.get_gs()
+    else:
+        from .groundstate import ground_state_on_session
+        ground_state_on_session(self)
+        wf = self.get_gs()
+    return float(np.real(self.e0)), wf
+
+
+# -- the MPS backends ---------------------------------------------------
+
+# The applied states B|0> and A^dag|0> are formed at a bond dimension
+# this many times kpmmaxm and a cutoff of 1e-14: B is usually a sum of a
+# few local terms, so this is exact, and the recursion truncates at
+# kpmmaxm from its first step on anyway. The first-moment check compares
+# the recursion against these vectors.
+APPLY_BOND_FACTOR = 4
+APPLY_CUTOFF = 1e-14
+
+
+def apply_charged(self, names, MO, dq, wf, maxm, cutoff):
+    """The state MO|wf> on the chain's backend, MO of charge dq on the
+    quantum numbers names, wf a state of the chain's sector: an MPS of the
+    sector shifted by dq."""
+    target = _target(self, names, dq)
+    if self.itensor_version == "julia_live":
+        from .mpsjulialive.mpo import MPO
+        from .mpsjulialive.mps import MPS
+        from .mpsjulialive.juliasession import Main
+        op = MPO(MO, MBO=self, allow_charge=tuple(dq))
+        jl = Main.apply_op(op.jlmpo, wf.jlmps, int(maxm), float(cutoff))
+        return MPS(jl, MBO=self)
+    from . import mps
+    sites = chargetk.chain_sites(self)
+    terms = chargetk.charged_terms(sites, names, MO.to_terms(), dq)
+    if self.itensor_version == "python":
+        h = self._session.apply_charged_terms(
+            terms, wf.cpp_handle, int(maxm), float(cutoff),
+            sorted(target.items()))
+    else:
+        h = self._session.apply_charged_terms(
+            terms, wf.cpp_handle, int(maxm), float(cutoff))
+    return mps.MPS(self, cpp_handle=h)
+
+
+def _mps_moments(self, names, target, A, B, dq, wf, emin, emax, scale, n):
+    """The moments <A^dag 0|T_k(H~)|B 0> of one channel on an MPS backend,
+    with the truncation checks of kpmdmrg"""
+    from . import multioperator
+    from .kpmdmrg import (kpm_bond_dimension, check_kpm_truncation,
+                          check_kpm_first_moments, _bound)
+    m = kpm_bond_dimension(self)
+    big = APPLY_BOND_FACTOR*m
+    vi = apply_charged(self, names, B, dq, wf, big, APPLY_CUTOFF)
+    vj = apply_charged(self, names, A.get_dagger(), dq, wf, big,
+                       APPLY_CUTOFF)
+    norm = abs(complex(vi.dot(vi)).real)*abs(complex(vj.dot(vj)).real)
+    if not norm > 0.0:
+        return None  # B|0> or A^dag|0> is zero: the channel is zero
+    H = self.hamiltonian
+    X = (H - 0.5*(emin + emax)*multioperator.identity())*scale
+    if self.itensor_version == "julia_live":
+        from .mpsjulialive import dynamics as dynamicsjl
+        return dynamicsjl.general_kpm_moments(self, X, vi, vj, int(n),
+                                              self.kpm_accelerate)
+    s = self._session
+    from .mpsalgebra import push_sweep_params
+    push_sweep_params(self)
+    if self.itensor_version == "python":
+        mus = s.general_kpm(X.to_terms(), vi.cpp_handle, vj.cpp_handle, m,
+                            self.kpm_accelerate, int(n), self.kpmcutoff,
+                            sector=sorted(target.items()))
+    else:
+        mus = s.general_kpm(X.to_terms(), vi.cpp_handle, vj.cpp_handle, m,
+                            self.kpm_accelerate, int(n), self.kpmcutoff)
+    gap = getattr(s, "kpm_doubling_gap", None)
+    check_kpm_truncation(self, gap() if callable(gap) else gap)
+    mu0 = complex(vj.dot(vi))
+    mu1 = complex(s.overlap_aMb(vj.cpp_handle, X.to_terms(), vi.cpp_handle))
+    check_kpm_first_moments(self, mus, (mu0, mu1), _bound(vi, vj))
+    return mus
+
+
+# -- ED -------------------------------------------------------------------
+
+def _ed_block(obj, objT, MO):
+    """The matrix of MO from the sector of obj to the sector of objT, as
+    a sparse (dim T, dim q) array, without the full space: the entries of
+    MO that leave the basis states of obj's sector
+    (sectorbuild._apply_terms), placed on the basis states of objT's"""
+    from scipy import sparse
+    from .edtk import sectorbuild
+    terms = sectorbuild._terms(MO, obj)
+    if terms is None:
+        name, site = sectorbuild.first_without_local(obj, MO)
+        raise NotImplementedError(
+            "KPM in a sector on ED: the factor %s on site %s has no local "
+            "description, so the operator cannot be built between two "
+            "sectors" % (name, site))
+    cols, colsT = obj._sector_cols, objT._sector_cols
+    (src, cur, val), _ = sectorbuild._apply_terms(terms, cols, False, None)
+    p = sectorbuild.positions(colsT, cur)
+    if np.any(p < 0):
+        raise ValueError(
+            "KPM in a sector on ED: the operator reaches basis states "
+            "outside the target sector, so it does not carry one charge")
+    M = sparse.coo_matrix((val, (p, src)), shape=(len(colsT), len(cols)))
+    return M.tocsr()
+
+
+def _ed_moments(self, target, A, B, state, emin, emax, scale, n):
+    """The Chebyshev moments <A^dag 0|T_k(H~)|B 0> of one channel on ED,
+    on H of the target sector, n + 2 of them as the MPS loops return"""
+    from scipy import sparse
+    obj, v0 = state
+    objT = _ed_target(self, target)
+    vi = _ed_block(obj, objT, B) @ v0
+    vj = _ed_block(obj, objT, A.get_dagger()) @ v0
+    if not (np.linalg.norm(vi) > 0.0 and np.linalg.norm(vj) > 0.0):
+        return None
+    h = sparse.csr_matrix(objT.get_hamiltonian())
+    c = 0.5*(emin + emax)
+    hs = lambda x: scale*(h @ x - c*x)
+    from .algebra.kpm import check_kpm_moment
+    bound = float(np.linalg.norm(vi)*np.linalg.norm(vj))
+    out = [np.vdot(vj, vi)]
+    a0, a1 = vi, hs(vi)
+    out.append(np.vdot(vj, a1))
+    for _ in range(n):
+        a2 = 2.0*hs(a1) - a0
+        out.append(np.vdot(vj, a2))
+        check_kpm_moment(out[-1], bound)
+        a0, a1 = a1, a2
+    return out

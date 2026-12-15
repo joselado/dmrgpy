@@ -1727,6 +1727,129 @@ class Chain
         return apply_mpo(A,wf,args);
         }
 
+    // terms|wf> for an operator that changes the conserved charge, built
+    // without AutoMPO, which aborts the process on a term of nonzero QN
+    // flux. The caller normalizes `terms` (Sx/Sy written as S+/S-, equal
+    // strings combined), and every term must change the charge by the same
+    // dq; both are checked here again and refused with
+    // std::invalid_argument. Each term is applied to a copy of the state as
+    // single-site operators: the factors on one site act rightmost first,
+    // as they are written, and a term whose same-site product vanishes is
+    // skipped. Each applied term is brought to the orthogonality centre on
+    // site 1, which also gathers its flux there (svd leaves U and V without
+    // flux), because ITensor's sum adds the site tensors of its operands
+    // as they are and would mix two fluxes on one tensor without a check.
+    // The terms are then summed at `maxm` and `cutoff`. Without a sector
+    // the same route runs on the dense sites, where it is apply_operator()
+    // up to truncation. A state of zero norm comes back when every term
+    // annihilates wf.
+    MPS
+    apply_charged_terms(std::vector<MOTerm> const& terms, MPS const& wf,
+                        int maxm, double cutoff)
+        {
+        require_sites(wf,"apply_charged_terms");
+        if (maxm<1)
+            throw std::invalid_argument("Chain::apply_charged_terms: maxm must be at least 1");
+        int N = length(wf);
+        // the reference form: right-orthogonal, centre and flux on site 1
+        auto base = wf;
+        base.leftLim(0);
+        base.rightLim(N+1);
+        base.position(1,{"Cutoff",0.0});
+        Real wnorm2 = sqr(norm(base(1)));
+        std::vector<MPS> applied;
+        QN total0;
+        bool have_total = false;
+        MPS zero_state;
+        bool have_zero_state = false;
+        for (auto const& t : terms)
+            {
+            if (t.coef==Cplx(0.,0.)) continue;
+            // the factors of each site, in the order they are written
+            std::map<int,std::vector<std::string>> by_site;
+            QN tq;
+            for (auto const& f : t.factors)
+                {
+                if (f.site<1 || f.site>N)
+                    throw std::invalid_argument(tinyformat::format(
+                        "Chain::apply_charged_terms: the term %s has a factor "
+                        "on site %d, outside 1..%d",term_string(t),f.site,N));
+                if (has_sector_)
+                    {
+                    QN q;
+                    if (!op_charge(f.name,f.site,q))
+                        throw std::invalid_argument(tinyformat::format(
+                            "Conserved-sector mode (%s): operator \"%s\" at "
+                            "site %d carries no definite charge, so it cannot "
+                            "be applied while a sector is set. Write it with "
+                            "S+/S- (or Cdag/C) instead.",
+                            sector_string(),f.name,f.site));
+                    tq = tq + q;
+                    }
+                by_site[f.site].push_back(f.name);
+                }
+            bool vanishes = false;
+            for (auto const& kv : by_site)
+                if (kv.second.size()>1 && same_site_product_vanishes(kv.first,kv.second))
+                    { vanishes = true; break; }
+            if (vanishes) continue;
+            if (has_sector_)
+                {
+                if (!have_total) { total0 = tq; have_total = true; }
+                else if (!qn_is_zero(tq-total0))
+                    throw std::invalid_argument(tinyformat::format(
+                        "Conserved-sector mode (%s): the term %s changes the "
+                        "charge by %s, and an earlier term by %s; "
+                        "apply_charged_terms takes terms of one charge only",
+                        sector_string(),term_string(t),qn_string(tq),
+                        qn_string(total0)));
+                }
+            auto psi = base;
+            bool zero_tensor = false;
+            for (auto const& kv : by_site)
+                {
+                int j = kv.first;
+                auto T = psi(j);
+                for (auto it=kv.second.rbegin();it!=kv.second.rend();++it)
+                    {
+                    T *= sites_.op(*it,j);
+                    T.noPrime("Site");
+                    }
+                if (norm(T)==0.0) zero_tensor = true;
+                psi.ref(j) = T;
+                }
+            psi.ref(1) *= t.coef;
+            Real n2 = zero_tensor ? 0.0 : innerC(psi,psi).real();
+            if (!(n2 > 1e-28*std::norm(t.coef)*wnorm2))
+                {
+                // this term annihilates wf: an SVD of it would meet an
+                // empty block structure, so it is left out of the sum
+                if (!have_zero_state) { zero_state = psi; have_zero_state = true; }
+                continue;
+                }
+            // ref() widened the limits over the sites it changed, and the
+            // sites to their right are still those of base, without flux
+            psi.position(1,{"Cutoff",0.0});
+            if (has_sector_ && !applied.empty() &&
+                !qn_is_zero(div(psi(1))-div(applied.front()(1))))
+                throw std::runtime_error(tinyformat::format(
+                    "Conserved-sector mode (%s): the applied term %s does not "
+                    "carry the flux of the first applied term",
+                    sector_string(),term_string(t)));
+            applied.push_back(psi);
+            }
+        if (applied.empty())
+            {
+            // every term vanishes on wf: a state of zero norm, with the
+            // flux of the operator when one term was applied at all
+            auto out = have_zero_state ? zero_state : base;
+            out.ref(1) *= 0.0;
+            return out;
+            }
+        if (applied.size()==1) return applied.front();
+        return sum(applied,{"MaxDim",maxm,"Cutoff",cutoff});
+        }
+
     std::complex<double>
     overlap_mps(MPS const& wf1, MPS const& wf2) const
         {
@@ -6961,6 +7084,34 @@ class Chain
         for (int b=1;b<=d;b++)
             m[(a-1)*d+(b-1)] = eltC(O,sd(a),prime(sd)(b));
         return m;
+        }
+
+    // True when the product of the named operators on one site, written
+    // left to right and so acting rightmost first, is the zero matrix
+    // (Cdag*Cdag on a fermion site). The same composition sector_terms()
+    // makes inline, for apply_charged_terms().
+    bool
+    same_site_product_vanishes(int site, std::vector<std::string> const& names) const
+        {
+        int d = dim(dense_sites_(site));
+        std::vector<Cplx> comp(d*d,Cplx(0.,0.));
+        for (int a=0;a<d;a++) comp[a*d+a] = Cplx(1.,0.);
+        for (auto it=names.rbegin();it!=names.rend();++it)
+            {
+            auto m = site_matrix(*it,site);
+            std::vector<Cplx> prod(d*d,Cplx(0.,0.));
+            for (int a=0;a<d;a++)
+            for (int c=0;c<d;c++)
+                {
+                Cplx acc(0.,0.);
+                for (int b=0;b<d;b++) acc += comp[a*d+b]*m[b*d+c];
+                prod[a*d+c] = acc;
+                }
+            comp = prod;
+            }
+        double nrm = 0.;
+        for (auto const& z : comp) nrm += std::norm(z);
+        return nrm < 1e-24;
         }
 
     // Can a single site of this SiteSet carry a charge change of `delta`

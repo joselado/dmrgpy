@@ -784,6 +784,13 @@ PYBIND11_MODULE(_dmrgcpp, m)
             }, py::arg("terms_x"),py::arg("wfa"),py::arg("wfb"),
                py::arg("kpmmaxm"),py::arg("kpm_accelerate"),
                py::arg("num_polynomials"),py::arg("kpm_cutoff"))
+        .def("apply_charged_terms",[](Chain& self, std::vector<PyTerm> const& terms,
+                                       MPS const& wf, int maxm, double cutoff) {
+                return self.apply_charged_terms(terms_from_python(terms),wf,maxm,cutoff);
+            }, py::arg("terms"),py::arg("wf"),py::arg("maxm"),py::arg("cutoff"),
+               "terms|wf> term by term as single-site operators, for an "
+               "operator that changes the conserved charge by one dq on "
+               "every term (no AutoMPO); summed at maxm and cutoff")
         .def("nhkpm_moments",[](Chain& self, std::vector<PyTerm> const& terms_hs,
                                std::vector<PyTerm> const& terms_hs_dag,
                                MPS const& wfa, MPS const& wfb, int n,

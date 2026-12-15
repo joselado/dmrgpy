@@ -50,10 +50,12 @@ def operator_text(MO):
     return text_mpo(MO)
 
 
-def get_MPO(MO,MBO):
-    """Transform a multioperator into a matrix product operator"""
+def get_MPO(MO,MBO,allow_charge=None):
+    """Transform a multioperator into a matrix product operator; in a
+    sector, allow_charge asks for an operator of that charge
+    (sector.prepare_operator)"""
     from . import sector
-    MO = sector.prepare_operator(MO,MBO)
+    MO = sector.prepare_operator(MO,MBO,allow_charge=allow_charge)
     ls = operator_text(MO)
     from .juliasession import Main, to_julia_strvec
     MPO = Main.toMPO(to_julia_strvec(ls),MBO.jlsites)
@@ -64,10 +66,11 @@ import numpy as np
 
 class MPO():
     """Class for a Julia matrix product operator"""
-    def __init__(self,MO,MBO=None):
+    def __init__(self,MO,MBO=None,allow_charge=None):
         """Initialize, transforming a multioperator into a matrix
-        product operator"""
-        self.jlmpo = get_MPO(MO,MBO) # store
+        product operator (of charge allow_charge in a sector, see
+        sector.prepare_operator)"""
+        self.jlmpo = get_MPO(MO,MBO,allow_charge=allow_charge) # store
         self.MBO = MBO # store
         self.jlsites = MBO.jlsites # store the sites
     @classmethod

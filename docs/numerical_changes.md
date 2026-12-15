@@ -4293,3 +4293,27 @@ truncated. They warn naming `kpmmaxm`; the 40-site case above warns, as it
 does on v3. `get_distribution` on `julia_live` now truncates its Chebyshev
 vectors at `kpmmaxm` (default `maxm`) and the chain's cutoff, as the other
 backends do.
+
+## The 2026-12-15 KPM in a conserved sector
+
+`submode="KPM"` in a conserved sector now takes a pair that changes the
+charge, $(c_i,c_j^\dagger)$ at fixed $N_f$, $(S^-_i,S^+_j)$ or
+$(S^x_i,S^x_j)$ at fixed $S_z$, on v3, `"python"`, `julia_live` and
+`mode="ED"`. It raised a `ValueError` on every route before, so no number
+moved for it. Each channel runs in the sector it reaches, with the
+Chebyshev window of that sector, measured from the energy of the state of
+the chain's sector. On 8 sites the four routes agree to $10^{-11}$ of the
+peak, and the ED moments equal those of a dense diagonalization to
+$10^{-14}$ (`tests/test_kpm_sector_charged.py`).
+
+On `"python"` every Chebyshev vector of a KPM recursion in a sector is now
+projected into its sector. Truncation put weight into other sectors, and
+when $H$ has a chemical potential or a field that weight lies outside the
+Chebyshev window and grows: on a 10-site t-V chain at $N_f=5$ with
+$\mu N$ added, the weight outside the sector went from $10^{-12}$ to 16
+within 30 steps and the run raised "KPM moments diverging", where v3 and
+ED give the curve of $\mu=0$ shifted. Every `"python"` KPM curve in a
+sector moves at the truncation level: $6\times10^{-5}$ of the peak for
+$\langle S^z_{20}S^z_{20}\rangle$ on a 40-site Heisenberg chain at
+$S_z=0$ and `maxm=64`, which costs 1.19 times more
+(`tests/test_python_sector_kpm_leak.py`).

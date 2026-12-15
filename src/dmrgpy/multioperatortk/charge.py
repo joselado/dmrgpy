@@ -267,3 +267,99 @@ def charge_components(chain, MO, names):
         piece.op = terms
         out[charge] = piece
     return out
+
+
+def _charge_str(names, charge):
+    parts = ["%s=%+d" % (n, c) for n, c in zip(names, charge) if c != 0]
+    return ", ".join(parts) or "(no charge)"
+
+
+def _indefinite_charge_error(which, names, caller):
+    return ValueError(
+        "get_dynamical_correlator(%s): the %s operator "
+        "carries no definite %s charge, and cannot be split into parts "
+        "that do, so B|gs> is not confined to any set of sectors and this "
+        "method does not apply. Write the correlator in operators of "
+        "definite charge (ladder operators for spin, Cdag/C for "
+        "fermions), or run submode=\"KPM\"/\"TD\" on a chain without "
+        "a conserved sector, where no such split is needed."
+        % (caller, which, "/".join(names)))
+
+
+def homogeneous_pairs(self, A, B, names, caller):
+    """The correlator <A ... B> as a sum of contributions with definite charge:
+    `[(A_part, B_part, charge_of_B_part), ...]`.
+
+    One pair when both operators already carry a definite charge, which is
+    the common case and behaves exactly as if this function did not exist.
+    Otherwise each operator is split into its charge components
+    (`charge_components`) and the components are paired up: only
+    charge(A_part) = -charge(B_part) survives, since every other product
+    has <0|A_part|n><n|B_part|0> = 0 term by term. That is what makes
+    name=(Sx,Sx) work -- Sx = (S+ + S-)/2, so it becomes the sum of an
+    Sz+2 and an Sz-2 contribution, which is also the physically right
+    decomposition.
+    """
+    dqA = multioperator_charge(self, A, names)
+    dqB = multioperator_charge(self, B, names)
+    if dqA is not None and dqB is not None:
+        if any(a + b != 0 for a, b in zip(dqA, dqB)):
+            raise ValueError(
+                "get_dynamical_correlator(%s): the two "
+                "operators change the conserved quantum numbers by %s and "
+                "%s, which do not cancel -- <0|A|n><n|B|0> is then zero "
+                "for every state and the correlator vanishes identically "
+                "by symmetry. Check the operator order (the first operator "
+                "is applied to the bra, the second to the ket)."
+                % (caller, _charge_str(names, dqA), _charge_str(names, dqB)))
+        return [(A, B, dqB)]
+    parts_A = charge_components(self, A, names)
+    parts_B = charge_components(self, B, names)
+    if parts_A is None:
+        raise _indefinite_charge_error("first", names, caller)
+    if parts_B is None:
+        raise _indefinite_charge_error("second", names, caller)
+    pairs = []
+    for q in sorted(parts_B):
+        opposite = tuple(-x for x in q)
+        if opposite in parts_A:
+            pairs.append((parts_A[opposite], parts_B[q], q))
+    if not pairs:
+        raise ValueError(
+            "get_dynamical_correlator(%s): no charge "
+            "component of the first operator (%s) cancels one of the "
+            "second (%s), so <0|A|n><n|B|0> vanishes for every state and "
+            "the correlator is identically zero by symmetry."
+            % (caller, ", ".join(_charge_str(names, q) for q in sorted(parts_A)),
+               ", ".join(_charge_str(names, q) for q in sorted(parts_B))))
+    return pairs
+
+
+def charged_terms(sites, names, terms, dq):
+    """A term list of one definite charge, for the operators that move a
+    state from one conserved sector to another (KPM in a sector,
+    kpmsector.py): `terms` ([(coef, [(name, 1-based site), ...]), ...],
+    the to_terms() or MO2list shape) normalized as the sector check
+    normalizes it (Sx/Sy written as S+/S-, equal strings combined, the
+    ones that cancel dropped), then every surviving term must carry the
+    charge `dq` on the quantum numbers `names`. Raises ValueError naming
+    the first term that does not, or a factor with no definite charge."""
+    from ..pyitensor.sector import expand_xy_terms, combine_terms, op_charge
+    dq = tuple(int(x) for x in dq)
+    out = combine_terms(expand_xy_terms(sites, terms))
+    for coef, factors in out:
+        total = tuple(0 for _ in names)
+        for name, site in factors:
+            q = op_charge(sites, name, site, names)
+            if q is None:
+                raise ValueError(
+                    "operator \"%s\" at site %d carries no definite %s "
+                    "charge" % (name, site, "/".join(names)))
+            total = tuple(a + b for a, b in zip(total, q))
+        if total != dq:
+            raise ValueError(
+                "the term %s changes %s by %s, and the operator it belongs "
+                "to was expected to change it by %s"
+                % (" ".join("%s(%d)" % f for f in factors), "/".join(names),
+                   _charge_str(names, total), _charge_str(names, dq)))
+    return out

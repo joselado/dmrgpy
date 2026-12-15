@@ -7027,6 +7027,59 @@ cross-check in `tests/` and `examples/` still compares like with like.
 `submode="TD"` results from before this change are not comparable with
 results from after it.
 
+### 4.8a KPM in a sector for a pair that changes the charge (`kpmsector.py`)
+
+Since 2026-12-15 `submode="KPM"` takes a pair that changes the conserved
+charge while the chain holds a sector: (C_i, Cdag_j) at fixed Nf, (S-, S+)
+or (Sx, Sx) at fixed Sz, on v3, `"python"`, `julia_live` and ED. The plan,
+with the review that shaped it, is `docs/kpm_cross_sector_plan.md`.
+
+`Many_Body_Chain.get_dynamical_correlator` asks `kpmsector.channels`
+first. It returns None outside a sector and for a pair that keeps the
+charge as written, so those take the routes of 4.8 unchanged. Otherwise
+`multioperatortk/charge.py::homogeneous_pairs` (moved there from
+`sectordc.py`, which SECTOR still uses) splits the pair into channels of
+definite charge dq, and each channel is one KPM recursion:
+
+- B|0> and A^dag|0> are formed by the backend primitive at four times
+  `kpmmaxm` and cutoff 1e-14 (`kpmsector.apply_charged`): a flux MPO of
+  OpSum on the QN sites of `julia_live` (`sector.prepare_operator(...,
+  allow_charge=dq)`), `Chain::apply_charged_terms` on v3 (single-site
+  operators of definite flux applied term by term, each term moved to
+  one centre before the sum, since AutoMPO aborts on a flux term), and
+  `Chain.apply_charged_terms` on `"python"`, the dense MPO projected into
+  the target sector by its grading. The terms go through
+  `charge.charged_terms` first, which normalizes them as the sector check
+  does and requires the charge dq on every term.
+- The window is the band of H in the target sector, from two
+  reduced-effort solves on a clone in that sector
+  (`kpmsector.target_window`); on ED the exact extreme levels of that
+  sector. The cache, `_kpm_window_cache`, holds the H object it was
+  computed for and is valid for that object only, and `set_hamiltonian`
+  and `restart` drop it: keyed by `id(H)`, a new H that reused the id of a
+  freed one took its window, and the curve came out 1e85 off, silent. A
+  band narrower than 10 delta (a target of one level) is widened about
+  its centre to 10 delta.
+- The moments are the session's `general_kpm` of the scaled H, with the
+  doubling and first-moment checks of 4.8; on `"python"` with
+  `sector=` the target, so every Chebyshev vector is projected into it.
+- The curve is `dynamical_correlator_from_moments(..., origin=E_0)` with
+  E_0 the energy of the state of the chain's sector, and the channels
+  are summed as curves, since each has its own window. A channel whose
+  target sector is empty, or whose B|0> is zero, adds nothing.
+
+ED builds the block of B from sector q to sector q+dq without the full
+space: `sectorbuild._apply_terms` gives the entries that leave sector q,
+and `sectorbuild.positions` places them on the basis of the target.
+`get_dynamical_correlator_moments` raises for a charged pair: its six
+numbers have no place for the origin E_0, and
+`dynamical_correlator_from_moments` without it measures from the bottom
+of the target band. `kpm_energy_truncate`, a non-Hermitian H and an H set
+as an MPO raise on this route. E_0 is <psi|H|psi> on ED too, so a state
+set with `set_gs()` is measured from its own energy. A pair of prebuilt
+operators (`toMPO`, an ED operator) has no terms to read a charge from
+and keeps the in-sector route.
+
 ### 4.8b Non-Hermitian KPM (NH-KPM)
 
 For a non-Hermitian Hamiltonian, `dynamics.py`/`edtk/dynamics.py`'s

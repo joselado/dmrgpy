@@ -326,9 +326,6 @@ def test_dynamical_correlator_of_a_charge_changing_operator_after_promotion():
     sector = hopping_chain()
     sector.set_conserved_sector(Nf=nf)
     e_sector = sector.gs_energy()
-    with pytest.raises(Exception):  # the vertex leaves the sector
-        sector.get_dynamical_correlator(name=(sector.C[0], sector.Cdag[0]),
-                                        mode="DMRG", delta=0.2)
     sector.promote_to_dense()
 
     dense = hopping_chain()

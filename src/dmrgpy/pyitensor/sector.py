@@ -60,7 +60,15 @@ outside the sector.
 
 Nothing outside the variational solves needs the penalty: time evolution,
 KPM and correlators are linear maps of an in-sector state under
-charge-conserving operators, with no minimization to amplify dust.
+charge-conserving operators, with no minimization to amplify dust. The
+KPM recursion is the exception that needs a projection instead: with a
+chemical potential or a field the other sectors lie outside its
+Chebyshev window, where the dust of every truncation grows as T_k does
+outside [-1,1], so every Chebyshev vector of a sector is projected on it
+by its grading (chain.py's _kpm_project, grading.py's Grading.project).
+The same projection ends Chain.apply_charged_terms, the apply of an
+operator of charge dq that maps a state of sector q to q+dq, the one
+place where an operator that changes the charge is built in a sector.
 
 The non-Hermitian sweep (nhdmrg.py) is an eigen-solve that amplifies the
 dust as much as a variational one, and it holds the sector by the grading

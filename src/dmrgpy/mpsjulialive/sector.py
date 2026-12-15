@@ -114,12 +114,19 @@ def start_plan(MBO):
     return jlconvert(Main.Vector[Main.Int], list(MBO._jl_sector_plan))
 
 
-def prepare_operator(MO, MBO):
+def prepare_operator(MO, MBO, allow_charge=None):
     """The operator to build on the chain's site set: MO itself outside
     sector mode; inside one, MO rewritten with Sx/Sy expanded into S+/S-
     and exactly cancelling strings dropped, after checking that every
     remaining term conserves the sector (ValueError naming it otherwise,
-    rather than a JuliaError from inside OpSum)."""
+    rather than a JuliaError from inside OpSum).
+
+    allow_charge, a tuple over the sector's quantum numbers in sorted
+    order, asks instead for an operator whose every term changes them by
+    exactly that much (multioperatortk/charge.py::charged_terms): OpSum
+    builds it as an MPO of that QN flux, which moves a state of the
+    sector to the sector shifted by it (KPM in a sector, kpmsector.py).
+    Every other caller keeps the conserving check."""
     if MBO is None or not active(MBO):
         return MO
     from ..multioperator import MultiOperator, MO2list
@@ -130,7 +137,12 @@ def prepare_operator(MO, MBO):
         factors = [(o[2 + 2 * k], int(o[3 + 2 * k]))
                    for k in range((len(o) - 2) // 2)]
         terms.append((complex(o[0], o[1]), factors))
-    terms = pysector.sector_terms(sites, qns, terms)
+    if allow_charge is None:
+        terms = pysector.sector_terms(sites, qns, terms)
+    else:
+        from ..multioperatortk.charge import charged_terms
+        terms = charged_terms(sites, tuple(k for k, _ in qns), terms,
+                              allow_charge)
     out = MultiOperator(term=False)
     for c, factors in terms:
         out.new_term(c=c)

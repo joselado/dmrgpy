@@ -180,19 +180,20 @@ of states is the sum of the two.
 For a broad continuum, we build the two halves with
 `get_dynamical_correlator`. The second operator acts first on the ground
 state, so $(c_i,c_i^\dagger)$ is the addition part and
-$(c_i^\dagger,c_i)$ the removal part:
+$(c_i^\dagger,c_i)$ the removal part. In a sector, each half runs in the
+sector it reaches, $N+1$ or $N-1$, and an operator without a definite
+charge, such as $S^x$, is split into its $S^+$ and $S^-$ parts:
 
 ```python
-fc.set_conserved_sector()                         # c_i changes N: no sector
-es = np.linspace(0, 4, 200)
+es = np.linspace(0, 4, 200)                       # fc is still at Nf=n//2
 (x, yp) = fc.get_dynamical_correlator(name=(fc.C[0], fc.Cdag[0]), es=es, delta=0.1)
 (x, yh) = fc.get_dynamical_correlator(name=(fc.Cdag[0], fc.C[0]), es=es, delta=0.1)
 w = np.concatenate([-es[::-1], es])               # removal at w<0, addition at w>0
 A00 = np.concatenate([yh.real[::-1], yp.real])
 ```
 
-Outside a sector the frequency is measured from the energy of the global
-ground state, without the $\mu$ shift. See
+The frequency is measured from the energy of the $N$-particle ground
+state, without the $\mu$ shift. See
 `examples/dynamical_correlator/sector_spectral_function_hubbard`, where the
 Mott gap opens with $U$.
 

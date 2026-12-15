@@ -345,3 +345,22 @@ bit for bit. CBE, the block-sparse sector route and the band edges pass
 no shift and keep the old stop. Do NOT read the scale off theta or the
 diagonal with the constant in it (2026-12-10 audit,
 `test_audit_2026_12_10_low.py::test_python_excited_levels_do_not_move_with_a_constant`).
+
+## A KPM vector of a sector is projected into it
+
+Since 2026-12-15 every Chebyshev vector of a `"python"` KPM recursion in
+a sector is projected into its sector after each sum
+(`Chain._kpm_project`, `chain.KPM_SECTOR_PROJECT`), and so are the first
+vectors; `general_kpm(..., sector=)` names the sector of a recursion that
+runs in another sector than the chain's (`kpmsector.py`). The dense
+truncation leaks weight into other sectors, and when H has a chemical
+potential or a field those sectors lie outside the Chebyshev window, so
+the leaked weight grows like a Chebyshev polynomial outside [-1,1]: on a
+10-site t-V chain at Nf=5 with mu=3, <(Q-q)^2> was 1.6e-12, 0.59 and 16
+at steps 11, 21 and 31 and the norm reached 1e47 by step 61; with the
+projection at most 7e-15. `Grading.project` is `grade` without the norm
+restoration and without the refusal above `LOSS_TOL`, and it keeps the
+orthogonality centre that `_chebyshev_norm2` and `right_orthogonal=`
+read. It costs 1.19x on a 40-site Heisenberg correlator at maxm=64, most
+of it the dense `position(1)` sweep inside each projection. Do NOT drop
+it, and do NOT restore the norm in it (`test_python_sector_kpm_leak.py`).

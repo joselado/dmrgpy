@@ -618,6 +618,15 @@ Pure-Python backend (`.claude/rules/pyitensor.md`):
   truncation explains, with a warning above it, and raises only above
   half of the weight; the leak enters at a truncated split, so another
   dense sweep brings it back (`test_audit_2026_12_10_sector_leak.py`).
+- A `"python"` KPM recursion in a sector projects every Chebyshev vector
+  into its sector (`chain.KPM_SECTOR_PROJECT`, `Grading.project`, which
+  neither restores the norm nor refuses); do NOT drop it, since the leak
+  sits outside the window and grows (`test_python_sector_kpm_leak.py`).
+- KPM in a sector for a pair that changes the charge runs each channel
+  in the sector it reaches, with that sector's window, on every backend
+  (`kpmsector.py`, `docs/development.md` 4.8a); the default sector check
+  of an operator stays for every other caller
+  (`test_kpm_sector_charged.py`).
 
 Kondo, NRG and ESR-STM (`.claude/rules/kondo.md`):
 

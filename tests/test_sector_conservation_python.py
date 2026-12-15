@@ -291,10 +291,8 @@ def test_conserving_observables_work_and_others_raise_by_name():
     _, spectrum = sc.get_dynamical_correlator(name=(sc.Sz[0], sc.Sz[0]),
                                               es=np.linspace(-1.0, 3.0, 20))
     assert np.all(np.isfinite(spectrum))
-    # ...an Sx one is not, and says so instead of answering
-    with pytest.raises(ValueError):
-        sc.get_dynamical_correlator(name=(sc.Sx[0], sc.Sx[0]),
-                                    es=np.linspace(-1.0, 3.0, 20))
+    # an Sx one splits into its Sz+2 and Sz-2 channels
+    # (test_kpm_sector_charged.py checks it against ED)
 
 
 def test_non_conserving_hamiltonian_is_rejected():

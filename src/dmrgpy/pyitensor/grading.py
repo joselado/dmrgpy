@@ -40,6 +40,13 @@ the end of every variational solve of a sector (chain.py's _grade), so
 the sweeps themselves are unchanged: they keep the dense split and the
 penalty.
 
+Grading.project is the same pass without the rescale of the norm and
+without the refusal: the projector on the sector, for a vector that is
+not a normalized state. The KPM recursion of a sector applies it to every
+Chebyshev vector (chain.py's _kpm_project), and a Grading may be built
+for any sector of the same quantities on the site set, not only for the
+chain's own (a charged operator maps the ground state to sector q+dq).
+
 The storage stays dense, so there is no speedup from the blocks here; the
 block-sparse ground state of a sector is qndmrg.py.
 
@@ -255,6 +262,25 @@ class Grading:
         and the result is False. Returns True once psi is graded,
         without touching a state that already is. last_loss keeps the
         weight removed, or the weight that made it refuse."""
+        return self._reshape(psi, tol, renormalize=True)
+
+    def project(self, psi):
+        """Project psi, in place, on the sector, and bring it to the
+        graded form of grade(): the same three steps, keeping the
+        orthogonality centre and the bond dimensions, but the norm is the
+        norm of the part of psi inside the sector (no rescale), and no
+        weight is too large to remove. This is the projector P_q, for a
+        vector that is not a normalized state: a Chebyshev vector of the
+        KPM recursion, whose norm is a moment, or an operator applied to a
+        state. A state with nothing in the sector comes back as a zero
+        state; a zero state stays as it is. last_loss keeps the weight
+        removed, relative to the norm of psi. Returns psi."""
+        if not self._reshape(psi, np.inf, renormalize=False):
+            self.last_loss = 0.0  # a zero state: nothing to remove
+        return psi
+
+    def _reshape(self, psi, tol, renormalize):
+        """grade() (renormalize=True) and project() (False): see there."""
         if psi.length() != self.n:
             raise ValueError("grade: a state of %d sites on a sector of %d"
                              % (psi.length(), self.n))
@@ -297,7 +323,8 @@ class Grading:
         self.last_loss = max(0.0, 1.0 - left/total)
         if not left >= (1.0 - tol)*total:
             return False
-        X = X*np.sqrt(total/left)
+        if renormalize:
+            X = X*np.sqrt(total/left)
         for j in range(n - 1, centre - 1, -1): # the centre from j+1 to j
             a, d, b = X.shape
             qr = labels[j] if j < n - 1 else self.target

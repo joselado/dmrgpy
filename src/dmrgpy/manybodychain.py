@@ -457,6 +457,7 @@ class Many_Body_Chain():
       self._gs_supplied = False
       self._dcex_excited_cache = None
       self._sector_states_cache = None
+      self._kpm_window_cache = None
       self._n_gs_manifold = None
   def set_conserved_sector(self,**qns):
       """Confine every calculation on this chain to one quantum-number sector.
@@ -921,6 +922,7 @@ class Many_Body_Chain():
           self._gs_supplied = False
           self._dcex_excited_cache = None
           self._sector_states_cache = None
+          self._kpm_window_cache = None
           self._n_gs_manifold = None
       self.hamiltonian = MO
       self.use_ampo_hamiltonian = True # use ampo Hamiltonian
@@ -965,6 +967,7 @@ class Many_Body_Chain():
       self._gs_supplied = False # the chain's state is no longer the caller's
       self._dcex_excited_cache = None # invalidate cached excited states
           # (dcex.py), tied to the ground state being replaced above
+      self._kpm_window_cache = None # kpmsector.py's target windows
       self._sector_states_cache = None # same, for sectordc.py's cached
           # per-sector solves (which hold a whole clone chain alive, so
           # dropping them here also releases that session)
@@ -1373,6 +1376,17 @@ class Many_Body_Chain():
           name = operatornames.str2MO(self,name,i=0 if i is None else i,
                                       j=0 if j is None else j)
           kwargs["name"] = name
+      # KPM in a conserved sector for a pair that changes the charge
+      # (C/Cdag at fixed Nf, S+/S- or Sx at fixed Sz): one route for DMRG
+      # and ED, kpmsector.py. A pair that keeps the charge goes on below.
+      if name is not None and kwargs.get("submode","KPM")=="KPM":
+          from . import kpmsector
+          chans = kpmsector.channels(self,name)
+          if chans is not None:
+              kw = {k:v for k,v in kwargs.items()
+                    if k not in ("name","submode")}
+              return kpmsector.dynamical_correlator(self,mode,name,chans,
+                                                    **kw)
       if mode=="DMRG":
           return dynamics.get_dynamical_correlator(self,**kwargs)
       elif mode=="ED":
@@ -1426,6 +1440,25 @@ class Many_Body_Chain():
       DMRG/KPM only -- there is no ED counterpart, since the ED path
       builds spectra by explicit summation rather than from moments."""
       from . import kpmdmrg
+      name = kwargs.get("name")
+      if name is not None:
+          name = operatornames.str2MO(self,name,i=kwargs.get("i",0),
+                                      j=kwargs.get("j",0))
+          from . import kpmsector
+          chans = kpmsector.channels(self,name)
+          if chans is not None:
+              # a channel of charge dq is measured from E_0 of the chain's
+              # sector, which lies outside its window; the six numbers
+              # returned here have no place for that origin, and
+              # dynamical_correlator_from_moments without it measures
+              # from the bottom of the target band
+              raise NotImplementedError(
+                  "get_dynamical_correlator_moments: in a conserved "
+                  "sector this pair changes the charge, and its spectrum "
+                  "is measured from the energy of the chain's sector, "
+                  "which the returned moments cannot carry. Use "
+                  "get_dynamical_correlator(name=...), which runs the same "
+                  "moments (kpmsector.charged_moments).")
       return kpmdmrg.dynamical_correlator_moments(self,**kwargs)
   def get_distribution(self,mode="DMRG",**kwargs):
       """Return the distribution of an operator's spectrum, (x, p(x)) by
