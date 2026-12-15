@@ -1,0 +1,456 @@
+"""The many-body density of states rho(E) = (1/D) sum_n delta(E-E_n).
+
+rho is the normalized trace (1/D) Tr delta(E-H), expanded by the kernel
+polynomial method in the Chebyshev moments mu_k = (1/D) Tr T_k(H~). Two
+routes compute the trace on DMRG.
+
+- The purified trace (method="purification", the default on a spin
+  chain). Each site gets an ancilla of the same spin, and the state
+  |I> = prod_i sum_s |s>_i |s>_a / sqrt(d_i) is a product of pairs, bond
+  dimension d inside a pair and 1 between pairs. Its reduced state on the
+  physical sites is I/D, so <I| T_k(H~) x 1 |I> = mu_k exactly: one
+  deterministic recursion on the doubled chain, with H moved onto the
+  even sites, and no sampling error. A spin site needs no Jordan-Wigner
+  string, which is why this route is for spin chains only: on a fermion
+  chain the string of a hopping crosses the ancillas, and the pairs no
+  longer give the plain trace.
+- The random states (method="random", the route of every other chain):
+  mu_k is the average of <r|T_k(H~)|r> over random normalized MPS r,
+  exact on average when the average of |r><r| is I/D.
+
+The errors, and how each is reported:
+
+- The sampling. A random MPS is drawn with complex Gaussian tensors on
+  "python" and with Haar real orthogonal isometries on v3, a law that is
+  the same after a unitary (on v3 a real orthogonal) rotation of any one
+  site; summing two draws as wfr + 1j*wfi, truncating and normalizing keep
+  it. The defining representation of O(d) is irreducible, so the only
+  operator that commutes with every product of one-site rotations is the
+  identity, and the average of |r><r| is I/D at any bond dimension and
+  the estimate is unbiased. One draw is far from uniform, more so at a
+  small bond dimension and in the band tails, so the spread over draws is
+  returned and warned about.
+- The truncation of the Chebyshev vectors at kpmmaxm. T_k(H~)|r> gains
+  entanglement with k, roughly as a state evolved to a time k/W, so a
+  fine broadening needs a large bond dimension, and the truncation biases
+  the moments in a way more draws do not remove. The doubling check of
+  the accelerated recursion (kpmdmrg.check_kpm_truncation) is the
+  certificate, with the check of the first two moments
+  (kpmdmrg.check_kpm_first_moments) for a recursion the truncation closes
+  on a single delta function; both are collected over the draws and
+  warned once.
+- On the purified route there is no sampling error; the truncation of
+  T_k(H~) x 1 |I> is the operator entanglement of T_k(H~), certified the
+  same way.
+- The broadening, calibrated as on every other KPM route
+  (algebra/kpm.py::polynomials_for_broadening): FWHM = 2 delta at the
+  centre of the band, narrower by sqrt(1-x^2) towards its edges.
+
+A conserved sector is refused on DMRG: the random start in a sector is a
+sum of product states of the sector, whose average is not the identity
+of the sector. On ED the sector is the space the operators are restricted
+to, so rho is the density of states of that sector.
+"""
+
+import warnings
+
+import numpy as np
+
+from . import capabilities
+
+
+# Relative standard error of rho at its peak above which the result is
+# warned, naming nsamples.
+STAT_TOL = 0.05
+# The band [emin, emax] is mapped onto [-BAND_FRACTION, BAND_FRACTION] of
+# the Chebyshev interval, a margin for the DMRG estimates of the edges.
+BAND_FRACTION = 0.9
+# ED takes the full spectrum up to this dimension, and a stochastic trace
+# with dense random vectors above it.
+ED_FULL_DIM = 4096
+# A warning of this module points at the caller of chain.get_dos: _assemble
+# and _moments_dmrg, get_dos here, the chain method, its experimental
+# decorator, the caller.
+STACK = 5
+
+
+class DOSWarning(UserWarning):
+    """The many-body density of states is not certified."""
+
+
+def get_dos(self, es=None, delta=0.5, nsamples=None, state_maxm=None,
+            kernel="jackson", mode="DMRG", method=None, info=False):
+    """The many-body density of states, (es, rho), with
+    rho(E) = (1/D) sum_n delta(E-E_n) broadened by the kernel polynomial
+    method, so that rho integrates to 1. See the module docstring.
+
+    es: the energies (default 400 points over the band).
+    delta: the broadening, FWHM = 2 delta at the centre of the band
+        (default 0.5, in the units of H).
+    nsamples: the number of random states (default 20), on the random
+        route and on ED above ED_FULL_DIM.
+    state_maxm: the bond dimension of each random MPS (default 8); it is
+        kept below kpmmaxm, since a draw at kpmmaxm is truncated by the
+        first Chebyshev step already.
+    kernel: the KPM kernel (default "jackson").
+    method: on DMRG, "purification" (the exact trace on a doubled chain,
+        the default on a spin chain) or "random" (random MPS, the default
+        on every other chain); nsamples and state_maxm are read by
+        "random" only.
+    info: also return a dict: "stderr" (the standard error of rho per
+        energy, None on the exact ED route), "residuals" (the doubling gap
+        of each draw), "certificate" (the largest of them and of the
+        first-moment gaps), "converged", "nmoments",
+        "band" (emin, emax), "moments" (the averaged Chebyshev moments)
+        and "cost"."""
+    from .multioperator import MultiOperator
+    mode = self.get_mode(mode=mode)
+    if mode not in ("ED", "DMRG"):
+        raise ValueError("get_dos: unknown mode %r" % mode)
+    h = self.hamiltonian
+    if h is None:
+        from . import groundstate
+        groundstate.require_hamiltonian(self)
+    if kernel not in ("jackson", "lorentz", "plain"):
+        raise ValueError("get_dos: kernel must be \"jackson\", \"lorentz\" "
+                         "or \"plain\", got %r" % (kernel,))
+    delta = float(delta)
+    if not delta > 0.0:
+        raise ValueError("get_dos: delta must be positive, got %r" % delta)
+    given = [k for k, v in (("nsamples", nsamples),
+                            ("state_maxm", state_maxm)) if v is not None]
+    nsamples = 20 if nsamples is None else int(nsamples)
+    if nsamples < 1:
+        raise ValueError("get_dos: nsamples must be at least 1")
+    state_maxm = 8 if state_maxm is None else int(state_maxm)
+    if state_maxm < 1:
+        raise ValueError("get_dos: state_maxm must be at least 1")
+    if mode == "DMRG":
+        _refuse_dmrg(self, h, MultiOperator)
+        method = _resolve_method(self, method)
+        if method == "purification" and given:
+            raise TypeError(
+                "get_dos: %s is read by method=\"random\" only, and this "
+                "call takes the purified trace, which has no random states"
+                % " and ".join(given))
+    if not self.is_hermitian(h):
+        raise ValueError("get_dos: the density of states of a "
+                         "non-Hermitian H has complex energies, which this "
+                         "method does not represent")
+    if mode == "ED":
+        mus, stds, band, cost, gaps = _moments_ed(self, h, delta, nsamples)
+    elif method == "purification":
+        mus, stds, band, cost, gaps = _moments_purified(self, h, delta)
+    else:
+        mus, stds, band, cost, gaps = _moments_dmrg(self, h, delta,
+                                                    nsamples, state_maxm)
+    return _assemble(self, mus, stds, band, cost, gaps, es, kernel, info)
+
+
+def _refuse_dmrg(self, h, MultiOperator):
+    """The inputs the DMRG route cannot take, refused before any solve."""
+    if self.itensor_version not in (3, "python"):
+        raise capabilities.REFUSAL(
+            "get_dos runs on itensor_version=3 and \"python\" (and on "
+            "mode=\"ED\"); itensor_version=%r is not supported"
+            % (self.itensor_version,))
+    if self.conserved_sector:
+        raise capabilities.REFUSAL(
+            "get_dos: the random start of a conserved sector is a sum of "
+            "product states of the sector, whose average is not the "
+            "identity of the sector, so the trace would be biased; clear "
+            "the sector, or use mode=\"ED\", which restricts to it exactly")
+    if not isinstance(h, MultiOperator):
+        raise capabilities.REFUSAL(
+            "get_dos: the Hamiltonian is set as an MPO, and the Chebyshev "
+            "axis is built from its terms; set it as a MultiOperator, or "
+            "use mode=\"ED\"")
+
+
+def _is_spin_chain(self):
+    from .spinchain import Spin_Chain
+    return isinstance(self, Spin_Chain)
+
+
+def _resolve_method(self, method):
+    """The DMRG route: the purified trace on a spin chain, random states
+    elsewhere; "purification" on another chain is refused, since the
+    Jordan-Wigner string of a fermion crosses the ancillas."""
+    if method is None:
+        return "purification" if _is_spin_chain(self) else "random"
+    if method not in ("purification", "random"):
+        raise ValueError("get_dos: method must be \"purification\" or "
+                         "\"random\", got %r" % (method,))
+    if method == "purification" and not _is_spin_chain(self):
+        raise capabilities.REFUSAL(
+            "get_dos: method=\"purification\" is for spin chains, where "
+            "a site needs no Jordan-Wigner string; on this chain the string "
+            "of a hopping would cross the ancillas. Use method=\"random\"")
+    return method
+
+
+def _band_and_axis(self, h, delta):
+    emin = self.lowest_eigenvalue(h)
+    emax = -self.lowest_eigenvalue(-h)
+    centre, scale = _axis(emin, emax)
+    return emin, emax, centre, scale, _npol(self, scale, delta)
+
+
+def _moments_purified(self, h, delta):
+    """The exact moments from one recursion on the doubled chain, from
+    the product of site-ancilla pairs."""
+    from . import kpmdmrg, multioperator
+    from .manybodychain import Many_Body_Chain
+    from .mps import MPS
+    emin, emax, centre, scale, npol = _band_and_axis(self, h, delta)
+    dims = [int(d) for d in self.sites]
+    doubled = Many_Body_Chain([d for d in dims for _ in (0, 1)],
+                              itensor_version=self.itensor_version)
+    for name in ("maxm", "kpmmaxm", "cutoff", "kpm_accelerate",
+                 "kpm_n_scale", "mpomaxm", "verbose"):
+        if hasattr(self, name):
+            setattr(doubled, name, getattr(self, name))
+    arrays = []
+    for d in dims:
+        a = np.zeros((1, d, d), dtype=complex)
+        b = np.zeros((d, d, 1), dtype=complex)
+        for s in range(d):
+            a[0, s, s] = 1.0/np.sqrt(d)
+            b[s, s, 0] = 1.0
+        arrays += [a, b]
+    I = MPS(doubled, cpp_handle=doubled._session.mps_from_site_arrays(
+        arrays)).copy()
+    hx = multioperator.MultiOperator()
+    hx.op = [[term[0]] + [[name, 2*i] for (name, i) in term[1:]]
+             for term in h.op]
+    X = ((hx - centre)/scale).simplify()
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
+        mus = kpmdmrg.general_kpm_moments_cpp_ext(
+            doubled, X, I, I, npol, doubled.kpm_accelerate)
+    for w in caught:
+        if issubclass(w.category, RuntimeWarning) and \
+                str(w.message).startswith("KPM:"):
+            continue
+        warnings.warn_explicit(w.message, w.category, w.filename, w.lineno)
+    mus = np.asarray(mus)
+    gap = getattr(doubled._session, "kpm_doubling_gap", None)
+    gap = gap() if callable(gap) else gap
+    gap = None if gap is None or gap < 0.0 or not np.isfinite(gap) \
+        else float(gap)
+    mu1 = complex(doubled._session.overlap_aMb(
+        I.cpp_handle, X.to_terms(), I.cpp_handle))
+    miss = max(abs(complex(mus[0]) - 1.0), abs(complex(mus[1]) - mu1))
+    first = [float(miss)] if miss > kpmdmrg.KPM_DOUBLING_TOL else []
+    if first:
+        warnings.warn(
+            "get_dos: the first two Chebyshev moments differ from their "
+            "exact values by %.2e of the total weight, so the Chebyshev "
+            "vectors are cut from the start; raise kpmmaxm (now %d)"
+            % (first[0], kpmdmrg.kpm_bond_dimension(doubled)), DOSWarning,
+            stacklevel=STACK)
+    cost = {"nmoments": npol, "kpmmaxm": kpmdmrg.kpm_bond_dimension(doubled),
+            "route": "purification", "first_moment_gaps": first,
+            "sites": 2*len(dims)}
+    return (np.real(mus)[:npol], None, (emin, emax, centre, scale), cost,
+            [gap])
+
+
+def _axis(emin, emax):
+    """Centre and scale of the Chebyshev axis: x = (E - centre)/scale."""
+    width = max(emax - emin, 1e-12)
+    centre = 0.5*(emin + emax)
+    scale = 0.5*width/BAND_FRACTION
+    return centre, scale
+
+
+def _npol(self, scale, delta):
+    from .algebra import kpm
+    return kpm.polynomials_for_broadening(scale, delta,
+                                          n_scale=self.kpm_n_scale)
+
+
+def _moments_ed(self, h, delta, nsamples):
+    """The exact moments from the full spectrum up to ED_FULL_DIM, and a
+    stochastic trace with complex Gaussian vectors above it."""
+    import scipy.sparse as sp
+    M = self.toMPO(h, mode="ED").SO
+    M = sp.csr_matrix(M)
+    D = M.shape[0]
+    if D <= ED_FULL_DIM:
+        es = np.linalg.eigvalsh(M.toarray())
+        centre, scale = _axis(es[0], es[-1])
+        npol = _npol(self, scale, delta)
+        x = (es - centre)/scale
+        mus = _cheb_mean(x, npol)
+        return (mus, None, (es[0], es[-1], centre, scale),
+                {"dimension": D, "route": "full spectrum",
+                 "nmoments": npol}, None)
+    from scipy.sparse.linalg import eigsh
+    emin = eigsh(M, k=1, which="SA", return_eigenvectors=False)[0]
+    emax = eigsh(M, k=1, which="LA", return_eigenvectors=False)[0]
+    centre, scale = _axis(emin, emax)
+    npol = _npol(self, scale, delta)
+    Hn = (M - centre*sp.identity(D, format="csr"))/scale
+    rng = np.random.default_rng()
+    draws = []
+    for _ in range(nsamples):
+        v = rng.normal(size=D) + 1j*rng.normal(size=D)
+        v /= np.linalg.norm(v)
+        draws.append(_sparse_moments(Hn, v, npol))
+    draws = np.array(draws)
+    return (draws.mean(0), draws, (emin, emax, centre, scale),
+            {"dimension": D, "route": "random vectors",
+             "samples": nsamples, "nmoments": npol}, None)
+
+
+def _cheb_mean(x, npol):
+    t0 = np.ones_like(x)
+    t1 = x.copy()
+    out = [1.0, float(np.mean(t1))]
+    for _ in range(2, npol):
+        t0, t1 = t1, 2.0*x*t1 - t0
+        out.append(float(np.mean(t1)))
+    return np.array(out[:npol])
+
+
+def _sparse_moments(Hn, v, npol):
+    t0 = v.copy()
+    t1 = Hn @ v
+    out = [np.vdot(v, t0).real, np.vdot(v, t1).real]
+    for _ in range(2, npol):
+        t0, t1 = t1, 2.0*(Hn @ t1) - t0
+        out.append(np.vdot(v, t1).real)
+    return np.array(out[:npol])
+
+
+def _moments_dmrg(self, h, delta, nsamples, state_maxm):
+    """Moments averaged over random MPS, on one Chebyshev axis fixed from
+    the DMRG band edges."""
+    from . import kpmdmrg
+    from .mpsalgebra import truncation_override
+    kpm_m = kpmdmrg.kpm_bond_dimension(self)
+    if state_maxm >= kpm_m:
+        new = max(1, kpm_m//8)
+        warnings.warn(
+            "get_dos: state_maxm=%d is not below the bond dimension of the "
+            "Chebyshev vectors (kpmmaxm, now %d), and the first Chebyshev "
+            "step multiplies the bond dimension by that of H, so every "
+            "draw would be cut from the start; drawing at state_maxm=%d "
+            "instead" % (state_maxm, kpm_m, new), DOSWarning,
+            stacklevel=STACK)
+        state_maxm = new
+    emin, emax, centre, scale, npol = _band_and_axis(self, h, delta)
+    X = ((h - centre)/scale).simplify()
+    draws, gaps, first = [], [], []
+    for _ in range(nsamples):
+        with truncation_override(self, state_maxm):
+            wf = self.random_mps()
+        with warnings.catch_warnings(record=True) as caught:
+            warnings.simplefilter("always")
+            mus = kpmdmrg.general_kpm_moments_cpp_ext(
+                self, X, wf, wf, npol, self.kpm_accelerate)
+        for w in caught:
+            text = str(w.message)
+            if issubclass(w.category, RuntimeWarning) and \
+                    text.startswith("KPM:"):
+                continue
+            warnings.warn_explicit(w.message, w.category, w.filename,
+                                   w.lineno)
+        gap = getattr(self._session, "kpm_doubling_gap", None)
+        gap = gap() if callable(gap) else gap
+        gaps.append(None if gap is None or gap < 0.0 or
+                    not np.isfinite(gap) else float(gap))
+        mus = np.asarray(mus)
+        # the first two moments against the exact ones, <r|r> and the MPO
+        # bracket <r|X|r>, which a recursion cut down to a single delta
+        # function misses while its doubling gap is 1e-14
+        norm = complex(wf.dot(wf))
+        mu1 = complex(self._session.overlap_aMb(
+            wf.cpp_handle, X.to_terms(), wf.cpp_handle))
+        miss = max(abs(complex(mus[0]) - norm),
+                   abs(complex(mus[1]) - mu1))/abs(norm)
+        if miss > kpmdmrg.KPM_DOUBLING_TOL:
+            first.append(float(miss))
+        draws.append(np.real(mus)[:npol])
+    draws = np.array(draws)
+    if first:
+        warnings.warn(
+            "get_dos: in %d of %d draws the first two Chebyshev moments "
+            "differ from their exact values by up to %.2e of the total "
+            "weight, so the Chebyshev vectors are cut from the start; raise "
+            "kpmmaxm (now %d)" % (len(first), nsamples, max(first), kpm_m),
+            DOSWarning, stacklevel=STACK)
+    cost = {"samples": nsamples, "nmoments": npol, "kpmmaxm": kpm_m,
+            "state_maxm": state_maxm, "route": "random MPS",
+            "first_moment_gaps": first}
+    return draws.mean(0), draws, (emin, emax, centre, scale), cost, gaps
+
+
+def _assemble(self, mus, draws, band, cost, gaps, es, kernel, info):
+    from .algebra.kpm import generate_profile
+    from .kpmdmrg import KPM_DOUBLING_TOL, kpm_bond_dimension
+    emin, emax, centre, scale = band
+    if es is None:
+        pad = 0.05*(emax - emin)
+        es = np.linspace(emin - pad, emax + pad, 400)
+    es = np.asarray(es, dtype=float)
+    x = (es - centre)/scale
+    inside = np.abs(x) < 1.0
+    xi = x[inside]
+
+    def profile(m):
+        out = np.zeros(len(es))
+        if len(xi):
+            out[inside] = np.real(generate_profile(
+                np.asarray(m, dtype=complex), xi, use_fortran=False,
+                kernel=kernel))/scale
+        return out
+
+    rho = profile(mus)
+    stderr = None
+    if draws is not None and len(draws) > 1:
+        per = np.array([profile(m) for m in draws])
+        stderr = per.std(0, ddof=1)/np.sqrt(len(draws))
+        peak = int(np.argmax(rho))
+        if rho[peak] > 0.0 and stderr[peak] > STAT_TOL*rho[peak]:
+            warnings.warn(
+                "get_dos: the standard error of rho at its peak is %.1f%% "
+                "of it over %d random states (warned above %.0f%%); raise "
+                "nsamples"
+                % (100*stderr[peak]/rho[peak], len(draws), 100*STAT_TOL),
+                DOSWarning, stacklevel=STACK)
+    certificate, converged = None, True
+    first = (cost or {}).get("first_moment_gaps") or []
+    if first:
+        converged = False
+        certificate = max(first)
+    if gaps is not None:
+        known = [g for g in gaps if g is not None]
+        if known:
+            certificate = max([certificate or 0.0] + known)
+            if max(known) > KPM_DOUBLING_TOL:
+                converged = False
+                warnings.warn(
+                    "get_dos: the Chebyshev vectors are truncated at "
+                    "kpmmaxm=%d, and the moments carry an error up to %.2e "
+                    "of the total weight (largest over %d draws, warned "
+                    "above %.0e); this is a bias that more draws do not "
+                    "remove: raise kpmmaxm, or a coarser delta needs fewer "
+                    "moments" % (kpm_bond_dimension(self), max(known),
+                                 len(gaps), KPM_DOUBLING_TOL),
+                    DOSWarning, stacklevel=STACK)
+        else:
+            converged = False
+            warnings.warn(
+                "get_dos: no truncation certificate, since the doubling "
+                "check needs the accelerated recursion (kpm_accelerate is "
+                "off); the truncation at kpmmaxm=%d is not checked"
+                % kpm_bond_dimension(self), DOSWarning, stacklevel=STACK)
+    if not info:
+        return es, rho
+    rep = {"stderr": stderr, "residuals": gaps,
+           "certificate": certificate, "converged": converged,
+           "nmoments": len(mus), "band": (float(emin), float(emax)),
+           "moments": np.asarray(mus), "cost": cost}
+    return es, rho, rep

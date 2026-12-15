@@ -182,6 +182,15 @@ def p_two_particle_dm(b):
     return np.array(_fermion(b, n=5).get_two_particle_density_matrix())
 
 
+def p_many_body_dos(b):
+    """The band edges and the zeroth moment, the normalization of rho,
+    which every random state gives exactly; the stochastic curve itself is
+    checked against ED in tests/test_many_body_dos.py."""
+    sc = _spin(b)
+    es, rho, rep = sc.get_dos(info=True)
+    return np.array([rep["moments"][0], rep["band"][0], rep["band"][1]])
+
+
 def p_state_on_disk(b):
     sc = _spin(b)
     wf = sc.get_gs()
@@ -471,6 +480,7 @@ PROBES = {
     "algebra.mpo": Probe(p_mpo_algebra, r_mpo_algebra),
     "correlator.matrix": Probe(p_correlation_matrix),
     "correlator.two_particle_dm": Probe(p_two_particle_dm, tol=1e-5),
+    "spectrum.many_body_dos": Probe(p_many_body_dos, tol=1e-6),
     "state.disk": Probe(p_state_on_disk),
     "entropy.bond": Probe(p_bond_entropy, r_bond_entropy),
     "algebra.elementwise": Probe(p_elementwise),

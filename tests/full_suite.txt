@@ -433,6 +433,8 @@ tests/test_krylov_spectrum.py::test_same_spectrum_on_the_jax_backend
 tests/test_lanczos_residual_criterion.py::test_vumps_actually_converges_at_D8[1.0]
 tests/test_lindblad.py::test_stiff_lindbladian_takes_tdvp_substeps
 tests/test_long_chain.py::test_long_spin_chain_energy_and_correlator[2]
+tests/test_many_body_dos.py::test_free_fermion_dos[random-14]
+tests/test_many_body_dos.py::test_free_fermion_dos[random-20]
 tests/test_metts_dynamical_correlator.py::test_metts_dynamical_correlator_matches_ed_lehmann_sum[julia_live]
 tests/test_metts_dynamical_correlator.py::test_metts_dynamical_correlator_matches_ed_lehmann_sum[python-njobs2]
 tests/test_metts_dynamical_correlator.py::test_metts_dynamical_correlator_njobs_rejects_julia_live

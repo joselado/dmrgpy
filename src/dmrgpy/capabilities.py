@@ -212,6 +212,19 @@ _ROWS_BEFORE_GATE = (
 # The rows added after 2026-12-01. Each one is experimental=True, or it
 # names the tests of its validation gate in gate=.
 _ROWS_SINCE_GATE = (
+    # 4. The many-body density of states (manybodydos.py): KPM on one
+    # fixed Chebyshev axis, the exact trace by purification on a doubled
+    # chain for a spin chain and random MPS elsewhere, with the doubling
+    # certificate and the spread over the draws (2026-12-15). Experimental by the author's pick of that day. A
+    # conserved sector is refused on DMRG; julia_live is refused.
+    Capability("spectrum.many_body_dos", 4, _NO_JULIA, ("get_dos",),
+               experimental=True,
+               gate=("tests/test_many_body_dos.py::"
+                     "test_mps_dos_matches_ed",
+                     "tests/test_many_body_dos.py::"
+                     "test_python_matches_v3_at_larger_size",
+                     "tests/test_many_body_dos.py::"
+                     "test_free_fermion_dos")),
     # 2. The two-particle density matrix of a fermion chain, a thin chain
     # method over entropytk.correlationentropy (2026-12-15). julia_live has
     # the code path (vev of four operators), no run.

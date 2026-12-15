@@ -9896,6 +9896,107 @@ with its own truncation. The coupled cross-Gram scheme is not built.
 
 The measured checks are in `docs/biorthogonal_tdvp_plan.md`.
 
+### 4.16 The many-body density of states (`manybodydos.py`)
+
+We will now see how `get_dos` is built. It returns
+rho(E) = (1/D) sum_n delta(E-E_n), the normalized trace of delta(E-H),
+by KPM averaged over random states. Its row `spectrum.many_body_dos` is
+experimental by the author's pick of 2026-12-15, with its gate tests in
+`tests/test_many_body_dos.py`.
+
+Two routes give the trace on DMRG. On a spin chain the default is the
+purified trace (`method="purification"`, `_moments_purified`): a chain of
+2N sites with the physical spins on the even sites and an ancilla of the
+same spin after each, the state |I> = prod_i sum_s |s>|s>/sqrt(d_i) built
+exactly from site arrays (`mps_from_site_arrays`, bond dimension d inside
+a pair and 1 between pairs), and H moved onto the even sites by a remap
+of the indices of its terms. The reduced state of the physical sites is
+I/D, so <I|T_k(H~)|I> is the exact moment, and one recursion replaces
+the draws. It is refused on any other chain: the Jordan-Wigner string of
+a fermion hopping crosses the ancillas, and the pairs no longer give the
+plain trace. Every other chain takes the random states
+(`method="random"`, `_moments_dmrg`).
+
+Measured against ED at 12 sites and against the free-fermion moments of
+the XX chain at 20, on v3 at delta=1.0 (`docs/many_body_dos_improvements.md`
+has the options this came from): the purified trace at `kpmmaxm=64` is
+6e-5 off ED on the Heisenberg chain at 12 sites in 1 s, 2e-5 off the
+free-fermion moments at 20 sites in 3 s, where 10 random draws are 1e-2
+off in 37 s; on the J1-J2 chain (J2=0.5) at 12 sites 2.4e-3 in the
+moments and 1e-4 of the peak in rho. At 20 sites the purified trace at 64
+takes 4 to 8 s, ten random draws 48 to 113 s. The doubling gap
+understates the moment error on J1-J2 by about 6 at 12 sites, and at 20
+sites the moments moved by 1.5e-2 from 64 to 128 with a gap of 9e-4, but
+rho by 5e-4 of its peak only.
+
+At delta=0.5 the purified trace needs more: rho off by 0.11% of its peak
+at `kpmmaxm=64` on the Heisenberg chain at 10 sites (ED), 0.2% between 64
+and 128 at 16 and 20 sites, and 0.9% at 64 on J1-J2 at 12 sites (ED),
+1.5% between 64 and 128 at 16; `kpmmaxm=128` brings all of them to
+0.07% to 0.2%, at 28 to 62 s. The doubling check fires at every 64 there.
+The default `kpmmaxm` stays `maxm` on this route as on every KPM route,
+by the author's pick of 2026-12-15, so the default call warns there and
+the guide says to set `kpmmaxm=128` at 16 to 20 sites. `nsamples` and
+`state_maxm` given to a call that takes the purified trace raise
+TypeError, since nothing reads them there.
+
+The Chebyshev axis is fixed once per call, from the band edges that
+`lowest_eigenvalue` gives for H and -H, mapped onto [-0.9, 0.9]
+(`BAND_FRACTION`). Every draw then shares one axis, so the moments can be
+averaged; `get_distribution` rescales per call and cannot be averaged this
+way. The number of moments is `polynomials_for_broadening`, so `delta` is
+the calibrated broadening of every other KPM route, and the moments are cut
+to that number.
+
+Each draw is `random_mps()` inside `truncation_override(self, state_maxm)`,
+and its moments come from `general_kpm_moments_cpp_ext` with the chain's
+`kpm_accelerate`. The average of |r><r| over these draws is I/D at any
+bond dimension: the site tensors are complex Gaussian on `"python"` and
+Haar real orthogonal isometries on v3 (`randomCircuitMPS`), a law
+invariant under a unitary, or on v3 a real orthogonal, rotation of any one
+site; the sum `wfr + 1j*wfi`, the truncation and the normalization keep
+that, and since the defining representation of O(d) is irreducible, only
+the identity commutes with every product of one-site rotations. This
+was checked on the dense eigenbasis at 8 to 12 sites, chi2 about 1 over 59
+moments at bond dimension 1 to 64 on both backends. The spread of one draw
+is larger than for a dense random vector, 2 to 6 times at m=1 from 8 to 12
+sites at the band centre, more in the tails, so the standard error over
+the draws is returned (`info=True`) and warned above `STAT_TOL` = 5% at
+the peak, naming `nsamples`.
+
+The truncation of the Chebyshev vectors at `kpmmaxm` is the error that
+draws do not remove. T_k(H)|r> gains entanglement as a state evolved to a
+time of about k/W; on the XX chain of 24 sites the moments follow the exact
+free-fermion ones up to an order of about 6, 18 and 30 at `kpmmaxm` 32, 64
+and 128. The KPM warnings of each draw are caught and summarized into one
+`DOSWarning` (on the purified route the gap of its one recursion): the
+largest doubling gap above `KPM_DOUBLING_TOL`, and the
+draws whose first two moments miss <r|r> and the MPO bracket <r|X|r>,
+computed here per draw as `check_kpm_first_moments` does. Both set `converged=False` and enter the
+certificate, since a recursion cut down to a single delta function passes
+the doubling check with a gap of 1e-14. A `state_maxm` at or above
+`kpmmaxm` would be cut by the first Chebyshev step, so it falls back to
+`kpmmaxm//8` and warns. With `kpm_accelerate` off there is no doubling gap,
+and the result is warned as uncertified.
+
+Where the defaults certify, measured on the Heisenberg chain on v3 with 3
+draws (the doubling check below 1e-3): `kpmmaxm=64` at both `delta` 0.5
+and 1.0 up to 12 sites only, and from 16 sites it fails (2e-3 to 1.3e-2);
+`kpmmaxm=128` passes at 16 sites for both and at 20 sites for `delta=1.0`
+(cost 77 s for 3 draws), and misses at 1.2e-3 to 1.3e-3 at 20 sites with
+`delta=0.5` and at 24 sites for both. The default `delta=0.5` therefore
+asks for more than the default `kpmmaxm` gives beyond about 12 sites, and
+the result is warned there.
+
+A conserved sector is refused on DMRG: its random start (`sector_mps`) is
+a sum of product states of the sector, not rotation-invariant, so its
+average is not the identity of the sector. On ED the operators are already
+restricted to the sector. ED takes the full spectrum up to `ED_FULL_DIM` =
+4096 and complex Gaussian vectors with the sparse recursion above it.
+v2, `julia_live` and an H set as an MPO are refused before any solve, as
+are an unknown `kernel`, `delta`, `nsamples` and `state_maxm`; the
+Hermiticity probe comes after them.
+
 ## 5. Backend performance: v3 vs the pure-Python backend
 
 The pure-Python backend (`itensor_version="python"`) trades raw speed for

@@ -11,6 +11,7 @@ from . import dynamics
 from . import funtk
 from . import vev
 from . import mpsalgebra
+from . import capabilities
 from . import entanglement
 from . import entropy
 from . import excited
@@ -1470,6 +1471,18 @@ class Many_Body_Chain():
               "requested C++ extension is unavailable, or for "
               "itensor_version=3 on a chain with fewer than 3 sites.")
       else: raise ValueError("Unrecognized mode "+repr(mode))
+  @capabilities.experimental("spectrum.many_body_dos")
+  def get_dos(self,**kwargs):
+      """The many-body density of states (es, rho),
+      rho(E) = (1/D) sum_n delta(E-E_n), by the kernel polynomial method
+      averaged over random states, normalized so that rho integrates to
+      1. Experimental. Keywords: es, delta (the broadening, default 0.5),
+      nsamples (default 20), state_maxm (default 8), kernel, mode, info.
+      Warns when the spread over the random states or the truncation of
+      the Chebyshev vectors at kpmmaxm is too large. See
+      manybodydos.py"""
+      from .manybodydos import get_dos
+      return get_dos(self,**kwargs)
   def get_excited(self,mode="DMRG",**kwargs):
       """Return excitation energies.
 

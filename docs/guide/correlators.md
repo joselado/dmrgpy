@@ -1,7 +1,8 @@
 # Correlators and distributions
 
 On this page we measure the ground state beyond a two-point correlator:
-four-point correlators and the full distribution of an operator. For the
+four-point correlators and the full distribution of an operator,
+and then the density of states of the whole spectrum. For the
 fermions we use a spinless chain with a nearest-neighbor repulsion $V$, at
 half filling:
 
@@ -96,9 +97,60 @@ right, with $n=24$, these values are closer than the resolution set by
     --8<-- "correlators_distribution/plot.py"
     ```
 
-The many-body density of states $\rho(E)=\sum_n\delta(E-E_n)$ is a trace
-over all the states, not a ground-state distribution, so
-`get_distribution` does not give it. For a small chain the ED spectrum of
-[Excited states](excited-states.md) gives it directly. A distribution can
-also be reconstructed from its first moments $\langle X^k\rangle$ by
-maximum entropy, see [Post-processing tools](post-processing.md).
+A distribution can also be reconstructed from its first moments
+$\langle X^k\rangle$ by maximum entropy, see
+[Post-processing tools](post-processing.md).
+
+## The many-body density of states
+
+The many-body density of states counts the eigenstates of $H$ per unit
+energy,
+
+$$\rho(E)=\frac{1}{D}\sum_n\delta(E-E_n),$$
+
+with $D$ the dimension of the Hilbert space, so that $\rho$ integrates to
+1. It is the quantity behind the thermodynamics of the chain: the entropy
+at energy $E$ is $S(E)=\ln[D\rho(E)]$ up to a constant, with $\rho$
+broadened over many levels. It is a
+trace over all the states, not a property of the ground state, so
+`get_distribution` does not give it. We rescale $H$ so that its spectrum
+fits in $[-1,1]$ and expand $\delta(E-H)$ in Chebyshev polynomials
+$T_k(H)$, so we need the traces $\frac1D\mathrm{Tr}\,T_k(H)$. On a spin chain each spin gets a partner
+spin, an ancilla, and the two are put in the maximally entangled state
+$\sum_s|s\rangle|s\rangle/\sqrt{d}$, with $d$ the dimension of the spin.
+For $|\Phi\rangle$, the product of these pairs, the physical spins are in
+the maximally mixed state, each of the $D$ states with weight $1/D$, so
+$\frac1D\mathrm{Tr}\,T_k(H)=\langle\Phi|T_k(H)|\Phi\rangle$ exactly. This
+is the purification of the state at infinite temperature, and one
+recursion of the vectors $T_k(H)|\Phi\rangle$, the Chebyshev
+vectors, on the doubled chain gives the trace. On a fermion chain the
+Jordan-Wigner string of a hopping crosses the ancillas, so there we
+average $\langle r|T_k(H)|r\rangle$ over random states $r$ instead. A
+random MPS gives the exact trace on average at any bond dimension,
+because its distribution does not change under a rotation of one site,
+and the error is the spread between the random states.
+
+```python
+es, rho = fc.get_dos(delta=0.3)                        # random states
+es, rho_ed = fc.get_dos(es=es, delta=0.3, mode="ED")   # full spectrum
+es, rho_ising = sc.get_dos(delta=0.3)                  # purified trace
+```
+
+- `delta`: the broadening, the half width of a level at the center of the
+  band (default 0.5).
+- `method`: `"purification"` (the default on a spin chain) or `"random"`
+  (the default on other chains).
+- `nsamples`: the number of random states (default 20). With `info=True`
+  the method also returns the standard error of $\rho$ at each energy.
+- `state_maxm`: the bond dimension of each random state (default 8).
+- `kpmmaxm`: a setting of the chain, the bond dimension of the Chebyshev
+  vectors (default `maxm`).
+
+For the fermion chain the two curves differ by up to about ten percent
+of the peak, the spread of 20 random states, which falls as one over the
+square root of `nsamples`. A small
+`delta` needs a large `kpmmaxm`. The Chebyshev vectors become as
+entangled as a state evolved to a time of about $1/\delta$, and cutting
+them shifts $\rho$ in a way that more random states do not fix. The
+method warns when this happens, and when the spread between the random
+states is large. On a spin chain of 16 to 20 sites, set `kpmmaxm=128`.
