@@ -108,8 +108,8 @@ the recursion of a 30-site chain is about 1.3 times faster than one CPU
 core at `kpmmaxm=64` and about 9 times faster at `kpmmaxm=256`. In a
 conserved sector the recursion stays on the CPU, with a warning, since
 there the CPU is about ten times faster. The switch turns on the signal
-handling of Julia, which the GPU needs, so Ctrl-C does not stop the script
-any more.
+handling of Julia, which the GPU needs, so in that script Ctrl-C no longer
+raises `KeyboardInterrupt`.
 
 Exact diagonalization has its own switch. It moves the sparse ED routes
 to the GPU: the Krylov solve of the ground and excited states, the KPM

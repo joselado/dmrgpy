@@ -10400,11 +10400,15 @@ Three things are load-bearing.
   by default, and with CUDA.jl loaded a 30-site recursion died with
   "Segmentation fault (core dumped)" twice. The same run in pure Julia,
   and under juliacall with `PYTHON_JULIACALL_HANDLE_SIGNALS=yes`, ran
-  through. The variable is read when juliacall is first imported, so
-  `set_backend("cuda")` sets it when juliacall is not in `sys.modules` yet
-  and raises RuntimeError when Julia already runs without it or when the
-  caller set it to anything but yes. The cost is that Ctrl-C no longer
-  raises KeyboardInterrupt in that process. CPU sessions never set it.
+  through. juliacall reads the option once, at its first import, from
+  `-X juliacall-handle-signals` first and the variable otherwise, and
+  accepts only the exact strings yes and no. So `set_backend("cuda")`
+  sets the variable when juliacall is not in `sys.modules` and neither is
+  given, accepts an exact yes, raises RuntimeError for anything else, and
+  once juliacall runs reads `juliacall.CONFIG["opt_handle_signals"]`, the
+  value Julia started with. When it fails before Julia starts, it removes
+  the variable again. The cost is that Ctrl-C no longer raises
+  KeyboardInterrupt in that process. CPU sessions never set it.
 - **A sector stays on the CPU.** QN block-sparse tensors run on the card
   and give the same moments (1.3e-13 of the peak with fixed windows), but
   a 30-site Sz=0 recursion at `kpmmaxm` 128 took 1186 s on a V100 against
@@ -10415,6 +10419,14 @@ Three things are load-bearing.
   author, on the principle that an input out of reach falls back and says
   so; the author has not seen it yet. If a block-sparse path on the card later beats the CPU, the
   rule moves then.
+
+The non-Hermitian KPM (`nonhermitian/kpm.py`, `nhkpm.jl`) has no GPU route
+and warns with the same `DeviceFallbackWarning` while the switch is on.
+`set_backend("cuda")` copies one small tensor to the card before it
+returns, so a broken copy fails there and not inside a correlator. Any
+Julia error of the recursion, the moment bound of `kpm.jl` included,
+reaches the caller as RuntimeError, on the CPU too, since 2026-12-16
+(`device.julia_error_as_runtime`); it was a `juliacall.JuliaError` before.
 
 The timings are in `docs/gpu_cpu_performance.md`, section on `julia_live`.
 

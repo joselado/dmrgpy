@@ -58,8 +58,17 @@ def _kpm_moments_full(jlmpo,vi,vj,n,kpmmaxm,kpmcutoff):
     # on the GPU (device.set_backend("cuda")) a dense recursion runs on
     # copies of the MPO and the two vectors there, and only the moments
     # come back; a sector stays on the CPU, with a warning
+    from .device import julia_error_as_runtime
     jlmpo,vi,vj = kpm_operands(jlmpo,vi,vj)
-    out = Mainjl.kpm_moments_full(jlmpo,vi,vj,n,kpmmaxm,kpmcutoff)
+    try:
+        out = Mainjl.kpm_moments_full(jlmpo,vi,vj,n,kpmmaxm,kpmcutoff)
+    except Exception as ex:
+        # kpm.jl's error() (the moment bound) and a device failure reach
+        # the caller as the RuntimeError the other backends raise
+        err = julia_error_as_runtime(ex)
+        if err is ex:
+            raise
+        raise err from None
     return list(out)
 
 
@@ -73,8 +82,16 @@ def _kpm_moments_accelerated(jlmpo,vi,n,kpmmaxm,kpmcutoff):
     from .juliasession import Main as Mainjl
     from ..pyitensor.chain import kpm_doubling_gap
     from .device import kpm_operands
+    from .device import julia_error_as_runtime
     jlmpo,vi = kpm_operands(jlmpo,vi)
-    out,direct = Mainjl.kpm_moments_accelerated(jlmpo,vi,n,kpmmaxm,kpmcutoff)
+    try:
+        out,direct = Mainjl.kpm_moments_accelerated(jlmpo,vi,n,kpmmaxm,
+                                                    kpmcutoff)
+    except Exception as ex:
+        err = julia_error_as_runtime(ex)
+        if err is ex:
+            raise
+        raise err from None
     out = [complex(x) for x in out]
     direct = [complex(x) for x in direct]
     return out,kpm_doubling_gap(out,direct)

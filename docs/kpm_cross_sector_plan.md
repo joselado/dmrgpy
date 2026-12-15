@@ -150,3 +150,15 @@ Later, as the author said. ITensors.jl runs dense tensors on CUDA well and
 block-sparse ones experimentally and usually slower, so the GPU route of a
 sector will be on dense sites, and `kpm.jl` keeps no CPU-only array
 assumption.
+
+Done on 2026-12-16 (`mpsjulialive/device.py`, `docs/development.md`, the
+section on `julia_live` under the GPU section). `kpm.jl` runs unchanged on
+the card, and dense recursions gain 1.3x to 9.4x on a V100 from kpmmaxm
+64 to 256. The block-sparse tensors of a sector also run on the card, with
+the same moments, but about ten times slower than on one CPU core, and the
+CPU sector run beats the dense run on the card, so a sector recursion
+stays on the CPU with a `DeviceFallbackWarning`. A dense route of a sector
+on the card, with a projection of each Chebyshev vector as `"python"`
+does, was not built. Open for the author: whether to build it, and whether
+the fallback stays the rule (it was picked overnight by an agent in place
+of the author, from measurements at kpmmaxm 64 to 256).

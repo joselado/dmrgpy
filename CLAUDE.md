@@ -705,8 +705,7 @@ small-unit real-time evolution; v3's Krylov exponentiator's absolute error
 goal (`applyExp`) and v3's run-to-run `emax` noise, which is the whole of
 the ED-against-v3 KPM residual; `kpm_finite`'s `window_chain_kwargs` check;
 the reason for
-`julia_live`'s slowdown and its KPM guard raising `juliacall.JuliaError`
-rather than `RuntimeError`; `ShiftInv`'s `applyinverse(delta=)`; and the
+`julia_live`'s slowdown; `ShiftInv`'s `applyinverse(delta=)`; and the
 short `nt` defaults of `td_dynamical_correlator`. The variational
 correction vector (`cvm_solver="variational"`) keeps its operator
 (H-E0-omega)^2+eta^2 as an uncompressed operator set on v3 and

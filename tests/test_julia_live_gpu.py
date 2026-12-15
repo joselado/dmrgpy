@@ -3,16 +3,19 @@
 are all there.
 
 On dense sites the scaled MPO and the vectors are copied to the card and
-the recursion runs there: at 8 sites with maxm=40 nothing is truncated, so
-the curve is the one of the CPU recursion in the same process to
-rounding. A recursion of a conserved sector, on block-sparse QN tensors,
-stays on the CPU, where it is faster, warns, and gives the curve of ED.
+the recursion runs there: at 8 sites with kpmmaxm=40 no bond is cut by
+kpmmaxm, so its moments are those of the CPU recursion to rounding, on
+the accelerated and on the full route. A recursion of a conserved sector,
+on block-sparse QN tensors, stays on the CPU, where it is faster, warns,
+and gives the curve of ED.
 
 The switch turns on Julia's signal handlers, which can only happen before
 Julia starts, so in a session where an earlier test started it these
 tests skip; run them alone, or the whole suite with
 PYTHON_JULIACALL_HANDLE_SIGNALS=yes, on a node with a GPU."""
 import importlib.util
+import shutil
+import warnings
 
 import numpy as np
 import pytest
@@ -27,6 +30,10 @@ DELTA = 0.15
 def cuda_device():
     if importlib.util.find_spec("juliacall") is None:
         pytest.skip("requires juliacall")
+    # before the switch, which sets Julia's signal option when Julia has
+    # not started yet: on a machine with no NVIDIA driver nothing is set
+    if shutil.which("nvidia-smi") is None:
+        pytest.skip("no NVIDIA driver on this machine")
     from dmrgpy.mpsjulialive import device
     try:
         device.set_backend("cuda")
@@ -52,24 +59,46 @@ def _julia(sc):
     return sc
 
 
-def test_dense_recursion_on_the_card_is_the_cpu_one(cuda_device):
-    """<Sz_2 Sz_2> at zero field, where the ground state is a singlet well
-    separated from the rest. The windows of the two calls come from the
-    same converged solves, so the curves agree to rounding; against ED
-    they agree to the window of the short band-edge solve, which sets the
-    number of moments (6e-4 of the peak on the CPU too)."""
+@pytest.mark.parametrize("accelerate", [True, False],
+                         ids=["accelerated", "full"])
+def test_dense_moments_on_the_card_are_the_cpu_ones(cuda_device, accelerate):
+    """The Chebyshev moments <a|T_k(X)|a> of a = Sz_2|GS> at zero field,
+    X = H/5, from the same operator and the same state on both devices.
+    The copy is checked to be on the card, and a fallback to the CPU
+    fails the test."""
+    from dmrgpy.mpsjulialive import dynamics as jd
+    from dmrgpy.mpsjulialive.device import DeviceFallbackWarning
+    from dmrgpy.mpsjulialive.juliasession import Main
     sc = _julia(_xxz_chain(0.0))
-    pair = (sc.Sz[2], sc.Sz[2])
-    _, yg = sc.get_dynamical_correlator(name=pair, es=ES, delta=DELTA)
+    sc.kpmmaxm = 40
+    a = sc.applyoperator(sc.Sz[2], sc.get_gs())
+    on_card = Main.seval("x -> ITensors.NDTensors.data(ITensors.storage("
+                         "x[1])) isa CUDA.CuArray")
+    assert bool(on_card(cuda_device.to_device(a.jlmps)))
+    X = sc.hamiltonian*0.2
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", DeviceFallbackWarning)
+        mg = jd.general_kpm_moments(sc, X, a, a, 60, accelerate)
     cuda_device.set_backend("cpu")
-    _, yc = sc.get_dynamical_correlator(name=pair, es=ES, delta=DELTA)
+    mc = jd.general_kpm_moments(sc, X, a, a, 60, accelerate)
+    assert np.max(np.abs(mg - mc)) < 1e-10*abs(mc[0])
+
+
+def test_dense_curve_on_the_card_matches_ed(cuda_device):
+    """<Sz_2 Sz_2> at zero field against ED, to the window of the short
+    band-edge solve of DMRG, which sets the number of moments (6e-4 of the
+    peak on the CPU too)."""
+    from dmrgpy.mpsjulialive.device import DeviceFallbackWarning
+    sc = _julia(_xxz_chain(0.0))
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", DeviceFallbackWarning)
+        _, y = sc.get_dynamical_correlator(name=(sc.Sz[2], sc.Sz[2]),
+                                           es=ES, delta=DELTA)
     ref = _xxz_chain(0.0)
     _, ye = ref.get_dynamical_correlator(name=(ref.Sz[2], ref.Sz[2]),
                                          es=ES, delta=DELTA, mode="ED")
-    yg, yc, ye = np.asarray(yg), np.asarray(yc), np.asarray(ye)
-    peak = np.max(np.abs(ye))
-    assert np.max(np.abs(yg - yc)) < 1e-8*peak
-    assert np.max(np.abs(yg - ye)) < 2e-3*peak
+    y, ye = np.asarray(y), np.asarray(ye)
+    assert np.max(np.abs(y - ye)) < 2e-3*np.max(np.abs(ye))
 
 
 def test_sector_recursion_stays_on_the_cpu(cuda_device):

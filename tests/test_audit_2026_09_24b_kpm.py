@@ -136,14 +136,11 @@ def test_dmrg_kpm_raises_in_the_band_the_old_guard_let_through(
 def test_dmrg_kpm_full_recursion_raises_too(itensor_version):
     """The two-vector loop at 0.49 (the accelerated one is the default for
     an auto pair). julia_live's guard is kpm.jl's `error()`, which reaches
-    Python as juliacall.JuliaError rather than RuntimeError."""
+    Python as the RuntimeError of the other backends since 2026-12-16."""
     sc = field_chain(itensor_version)
     sc.kpm_scale = 0.49
     sc.kpm_accelerate = False
-    expected = RuntimeError
-    if itensor_version == "julia_live":
-        from juliacall import JuliaError as expected
-    with pytest.raises(expected, match=DIVERGING):
+    with pytest.raises(RuntimeError, match=DIVERGING):
         kpm(sc, "DMRG")
 
 

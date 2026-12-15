@@ -4318,3 +4318,17 @@ sector moves at the truncation level: $6\times10^{-5}$ of the peak for
 $\langle S^z_{20}S^z_{20}\rangle$ on a 40-site Heisenberg chain at
 $S_z=0$ and `maxm=64`, which costs 1.19 times more
 (`tests/test_python_sector_kpm_leak.py`).
+
+## The 2026-12-16 KPM of `julia_live` on a GPU
+
+`mpsjulialive.device.set_backend("cuda")` runs the KPM recursion of
+`julia_live` on an NVIDIA card. No number moves: on 8 sites the moments on
+the card equal those of the CPU to rounding, and a recursion in a
+conserved sector stays on the CPU with a `DeviceFallbackWarning`
+(`tests/test_julia_live_gpu.py`).
+
+One exception type changes, on the CPU too. When a Chebyshev moment of a
+`julia_live` recursion exceeds its bound ("KPM moments diverging"), or the
+recursion fails in Julia in any other way, the call now raises
+`RuntimeError`, as v3, `"python"` and ED do. It raised
+`juliacall.JuliaError` before (`tests/test_audit_2026_09_24b_kpm.py`).

@@ -82,6 +82,8 @@ def dynamical_correlator_nhkpm(self,name=None,delta=1e-1,
             # of hs and of its dagger, built at the MultiOperator level
             from ..mpsjulialive.mpo import get_MPO
             from ..mpsjulialive.juliasession import Main
+            from ..mpsjulialive.device import warn_not_ported
+            warn_not_ported("the non-Hermitian KPM recursion")
             mu_n = Main.nhkpm_moments(get_MPO(hs,self),get_MPO(hs_dag,self),
                     wfa.jlmps,wfb.jlmps,int(n),
                     kpm_bond_dimension(self),float(self.kpmcutoff))
