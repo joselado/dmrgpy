@@ -4333,3 +4333,15 @@ recursion of `kpm.jl` or its copy to the card fails in Julia in any other
 way, the call now raises
 `RuntimeError`, as v3, `"python"` and ED do. It raised
 `juliacall.JuliaError` before (`tests/test_audit_2026_09_24b_kpm.py`).
+
+## The 2026-12-16 band edges of `julia_live`
+
+The KPM window of `julia_live` keeps its band edges on the chain, solved
+once per Hamiltonian and sector, as `"python"` does. Before, each call
+solved them again from a random start, so two calls on the same state
+differed: on a 30-site Heisenberg chain at $S_z=0$ the upper edge came
+out 7.2249, 7.2184 and 7.2265 on three calls, and the curve of
+$\langle S^z_{15}S^z_{15}\rangle$ moved by up to $1.6\times10^{-3}$ of the
+peak. A second call now returns the curve of the first. The penalty
+weight of the `julia_live` excited states takes the same cached edge
+(`tests/test_julia_live_band_edge.py`).

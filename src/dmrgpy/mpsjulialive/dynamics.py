@@ -35,6 +35,36 @@ def _min_energy(self,H):
     return mbc.gs_energy()
 
 
+def band_edge(self,H,which):
+    """The upper ("max") or lower ("min") band edge of H for the Chebyshev
+    window, solved once and kept on the chain, as the "python" session
+    keeps its _bandwidth_max and _bandwidth_min. Each edge is a cold solve
+    from a random start (_max_energy_bound, _min_energy), so before
+    2026-12-16 every KPM call solved it again and two calls on the same
+    state differed: on a 30-site Heisenberg chain at Sz=0 the upper edge
+    came out 7.2249, 7.2184 and 7.2265 on three calls, and the curve moved
+    by up to 1.6e-3 of the peak. The cache holds the Hamiltonian object it
+    was solved for and the conserved sector, so set_hamiltonian(), a new
+    sector and restart() (which drops it) solve again; a change of maxm
+    or nsweeps keeps it, as on "python"."""
+    sector = tuple(sorted((getattr(self,"conserved_sector",None)
+                           or {}).items()))
+    cache = getattr(self,"_julia_band_edges",None)
+    if cache is None or cache[0] is not H or cache[1] != sector:
+        cache = (H,sector,{})
+        self._julia_band_edges = cache
+    edges = cache[2]
+    if which not in edges:
+        if which == "max":
+            edges[which] = _max_energy_bound(self,H)
+        elif which == "min":
+            edges[which] = _min_energy(self,H)
+        else:
+            raise ValueError("band_edge: which is 'max' or 'min', not %r"
+                             % (which,))
+    return edges[which]
+
+
 def _same_mps(vi,vj,maxm,cutoff):
     from .juliasession import Main as Mainjl
     return bool(Mainjl.same_mps(vi,vj,maxm,cutoff))
@@ -129,8 +159,8 @@ def kpm_moments(self,mi,mj,delta,n_scale):
     # edge (groundstate.mark_lower_edge), and from a solve of its own
     # otherwise, as the session backends do (2026-09-24c audit, finding 1).
     from ..groundstate import e0_is_lower_edge
-    emin = e0 if e0_is_lower_edge(self) else _min_energy(self,H)
-    emax = _max_energy_bound(self,H)
+    emin = e0 if e0_is_lower_edge(self) else band_edge(self,H,"min")
+    emax = band_edge(self,H,"max")
     shift = -(emin+emax)/2.0
     scale = 1.0/((emax-emin)*self.kpm_scale)
     # the shared calibrated moment count, see

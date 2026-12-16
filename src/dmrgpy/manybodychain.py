@@ -968,6 +968,7 @@ class Many_Body_Chain():
       self._dcex_excited_cache = None # invalidate cached excited states
           # (dcex.py), tied to the ground state being replaced above
       self._kpm_window_cache = None # kpmsector.py's target windows
+      self._julia_band_edges = None # mpsjulialive band_edge's cache
       self._sector_states_cache = None # same, for sectordc.py's cached
           # per-sector solves (which hold a whole clone chain alive, so
           # dropping them here also releases that session)

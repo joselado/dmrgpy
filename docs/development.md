@@ -10368,6 +10368,19 @@ state of the flow is up to 20 copies of 8 d^2 numbers and must not cross
 the bus per step. Its scalars (the step control of DOP853, the stop of the
 flow) and the tables of the thermal kernel stay on the host.
 
+### The band edges of the `julia_live` KPM window
+
+`mpsjulialive.dynamics.band_edge` solves the upper edge (a cold solve of
+-H at min(maxm, 20) and min(nsweeps, 5)) and, for a state not marked as
+the lower edge, the lower one, once per Hamiltonian, and keeps them on the
+chain in `_julia_band_edges`, keyed on the Hamiltonian object and the
+conserved sector; `restart()` drops it. This is what the `"python"`
+session does with `_bandwidth_max` and `_bandwidth_min`. Before
+2026-12-16 every KPM call solved the edges again from a random start, and
+repeated calls on one state differed by up to 1.6e-3 of the peak on 30
+sites at Sz=0. The excited states take the same cached upper edge for
+their penalty weight.
+
 ### The `julia_live` KPM recursion on CUDA.jl
 
 `itensor_version="julia_live"` has its own device switch,

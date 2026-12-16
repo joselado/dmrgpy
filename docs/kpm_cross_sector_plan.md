@@ -174,5 +174,7 @@ and the curves of <Sz_15 Sz_15> moved by up to 1.6e-3 of the peak, above
 the 1e-3 tolerance of the truncation check (the run also warned of a
 truncation error of 3e-3 there). An edge below the top is the documented
 design, covered by the margin of `kpm_scale`; the spread between calls is
-not. A cache needs an invalidation rule tied to H and the sweep settings,
-so it is left for the author.
+not. The author picked the cache on 2026-12-16:
+`mpsjulialive.dynamics.band_edge` keeps both edges on the chain, keyed on
+the Hamiltonian object and the sector, dropped by `restart()`, as
+`"python"` keeps its own (`tests/test_julia_live_band_edge.py`).
