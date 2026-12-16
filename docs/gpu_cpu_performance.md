@@ -822,7 +822,14 @@ time only (the band-edge solves and the ground state stay on the CPU):
 The shape is the one of the `"python"` port above: the GPU time grows by
 2.3x from 64 to 256 while the CPU time grows by 17x, so the device is
 still mostly paying fixed costs at 256 and the speedup is a lower bound
-there. At 512 the card is at about 4.9x its time at 64.
+there. At 512 the card is at about 4.9x its time at 64. Two warm GPU runs
+differ by 2e-4, 2e-5 and 6e-6 of the peak at kpmmaxm 64, 128 and 256,
+the run-to-run spread of the band-edge solve of `julia_live` (two CPU
+calls differ by 1.5e-5 to 3e-5 at 12 sites), and GPU against CPU is
+1.3e-13 when the windows are the same (the cross-sector route, whose
+windows are fixed). A pure-Julia run of the same recursion, 120 moments
+at kpmmaxm 64, was 28 s warm on the card against 60 s on a core of the
+GPU node.
 
 **Read these against the `"python"` backend on the CPU, not only against
 `julia_live` on the CPU.** The same correlator (same chain, ground state
@@ -832,15 +839,11 @@ whole call (band edges included). That is 5 to 6 times faster than the
 `julia_live` recursion on the CPU, and the V100 beats it only at 256, by
 1.7x (299 s against 500 s). So the card makes `julia_live` competitive for
 KPM at large kpmmaxm; it does not make it the fastest route at small
-kpmmaxm. The `"python"` run under JAX on the same V100 had not reached its
-KPM after an hour: its ground state ran padded to the KPM bond dimension
-(`set_pad_bonds`) on the card. Two warm GPU runs differ by 2e-4, 2e-5 and 6e-6 of the peak at the
-three sizes, the run-to-run spread of the band-edge solve of `julia_live`
-(two CPU calls differ by 1.5e-5 to 3e-5 at 12 sites), and GPU against CPU
-is 1.3e-13 when the windows are the same (the cross-sector route, whose
-windows are fixed). A pure-Julia run of the same recursion, 120 moments
-at kpmmaxm 64, was 28 s warm on the card against 60 s on a core of the
-GPU node.
+kpmmaxm. The same call under JAX on the V100 was not measured: twice the
+ground state on the card did not finish in an hour, once padded to the
+KPM bond dimension and once unpadded, where every new bond shape compiles
+again (see "Cold versus warm" above). The `"python"` KPM on the card is
+the H200 table at the top of this file.
 
 A conserved sector is the exception. Its block-sparse QN tensors run on
 the card and give the same moments, but slowly, since every block is its
@@ -852,6 +855,7 @@ own small kernel:
 | 12 sites, Sz=0, kpmmaxm 64, <Sx Sx> (two channels) | 4.4 s per channel | 102 s per channel |
 | 30 sites, Sz=0, kpmmaxm 128, <Sz Sz> | 101 s | 1186 s / 1148 s |
 | 30 sites, Sz=0, kpmmaxm 256, <Sz Sz> | 199 s | 1328 s (cold) |
+| 30 sites, Sz=0, kpmmaxm 256, <Sx Sx> (two channels) | 186 s, 208 s | 1282 s, 1288 s (cold) |
 | 30 sites, Sz=0, kpmmaxm 512, <Sz Sz> | 572 s | not run |
 
 At 30 sites the CPU sector run also beats the dense run on the card at
