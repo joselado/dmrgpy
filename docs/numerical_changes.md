@@ -4329,6 +4329,7 @@ conserved sector stays on the CPU with a `DeviceFallbackWarning`
 
 One exception type changes, on the CPU too. When a Chebyshev moment of a
 `julia_live` recursion exceeds its bound ("KPM moments diverging"), or the
-recursion fails in Julia in any other way, the call now raises
+recursion of `kpm.jl` or its copy to the card fails in Julia in any other
+way, the call now raises
 `RuntimeError`, as v3, `"python"` and ED do. It raised
 `juliacall.JuliaError` before (`tests/test_audit_2026_09_24b_kpm.py`).

@@ -10423,10 +10423,16 @@ Three things are load-bearing.
 The non-Hermitian KPM (`nonhermitian/kpm.py`, `nhkpm.jl`) has no GPU route
 and warns with the same `DeviceFallbackWarning` while the switch is on.
 `set_backend("cuda")` copies one small tensor to the card before it
-returns, so a broken copy fails there and not inside a correlator. Any
-Julia error of the recursion, the moment bound of `kpm.jl` included,
+returns, so a broken copy fails there and not inside a correlator; a
+card it cannot use (no working GPU, or a Julia already running without
+its signal handlers) raises `DeviceUnavailableError`, a RuntimeError, and
+a failed switch leaves the CPU selected. A Julia error of the two `kpm.jl`
+recursions or of the copy to the card, the moment bound included,
 reaches the caller as RuntimeError, on the CPU too, since 2026-12-16
-(`device.julia_error_as_runtime`); it was a `juliacall.JuliaError` before.
+(`device.julia_error_as_runtime`, with the whole Julia message and the
+JuliaError as its cause); it was a `juliacall.JuliaError` before. The
+other Julia calls of a KPM call (the exact first moments, the overlaps of
+`general_kpm_moments`, `nhkpm.jl`) still let a JuliaError through.
 
 The timings are in `docs/gpu_cpu_performance.md`, section on `julia_live`.
 

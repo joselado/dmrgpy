@@ -120,7 +120,9 @@ def test_ed_kpm_below_half_still_exact_without_elastic_weight():
     ("python", 0.49), pytest.param(3, 0.49, marks=needs_v3),
     pytest.param(2, 0.495, marks=needs_v2),
     pytest.param(2, 0.49, marks=needs_v2),
-    pytest.param(2, 0.485, marks=needs_v2)])
+    pytest.param(2, 0.485, marks=needs_v2),
+    pytest.param("julia_live", 0.49, marks=julia_live_param().marks,
+                 id="julia_live")])
 def test_dmrg_kpm_raises_in_the_band_the_old_guard_let_through(
         itensor_version, kpm_scale):
     """Silent on every backend before: max|y| 1.93, 5.67 and 29.5 against

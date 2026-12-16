@@ -53,8 +53,8 @@ Once juliacall runs it reads the value Julia was started with
 (juliacall.CONFIG["opt_handle_signals"]) and raises RuntimeError unless it
 is yes. The cost is Python's own signal handling: from then on Ctrl-C does
 not raise KeyboardInterrupt for the rest of the process, and
-set_backend("cpu") does not undo it. When the switch fails before Julia
-starts (no juliacall), the variable it set is removed again. CPU sessions
+set_backend("cpu") does not undo it. When the switch fails or is
+interrupted before Julia starts, the variable it set is removed again. CPU sessions
 that never ask for the GPU never set it.
 
 A V100 (compute capability 7.0) needs a CUDA 12 runtime: CUDA 13 dropped
@@ -74,9 +74,15 @@ SIGNALS = "PYTHON_JULIACALL_HANDLE_SIGNALS"
 
 
 class DeviceFallbackWarning(UserWarning):
-    """A recursion asked for the GPU runs on the CPU, where it is faster;
-    a filter turns it into an error for a benchmark that must not fall
-    back."""
+    """A recursion asked for the GPU runs on the CPU: a sector, where the
+    CPU is faster, or a recursion with no GPU route. A filter turns it
+    into an error for a benchmark that must not fall back."""
+
+
+class DeviceUnavailableError(RuntimeError):
+    """set_backend("cuda") finds no GPU it can use: no working card, or a
+    Julia that already runs without its signal handlers. A failure of the
+    copy to a working card is a plain RuntimeError."""
 
 
 def set_backend(name):
@@ -93,10 +99,12 @@ def set_backend(name):
     if name != "cuda":
         raise ValueError("unknown julia_live device backend %r (have: cpu, "
                          "cuda)" % (name,))
+    _NAME = "cpu" # until every step below has passed
     we_set = _julia_handles_signals()
     try:
         from .juliasession import Main
-    except Exception:
+    except BaseException:
+        # Ctrl-C during the first start of Julia included
         if we_set and "juliacall" not in sys.modules:
             os.environ.pop(SIGNALS, None)
         raise
@@ -104,7 +112,8 @@ def set_backend(name):
         Main.seval("using CUDA")
     except Exception as ex:
         msg = _first_line(ex)
-        if "not found" in msg or "not installed" in msg:
+        if ("not found" in msg or "not installed" in msg
+                or "not seem to be installed" in msg):
             raise ImportError(
                 "set_backend(\"cuda\") needs the Julia package CUDA.jl in "
                 "the Julia environment of juliacall (%s). Add it with: "
@@ -114,7 +123,7 @@ def set_backend(name):
             "set_backend(\"cuda\"): CUDA.jl is installed but could not be "
             "loaded: %s" % msg) from None
     if not bool(Main.seval("CUDA.functional()")):
-        raise RuntimeError(
+        raise DeviceUnavailableError(
             "set_backend(\"cuda\"): CUDA.jl loads but finds no usable GPU "
             "(CUDA.functional() is false). Run on a node with a GPU; on an "
             "older card such as a V100 pin a CUDA 12 runtime with "
@@ -125,9 +134,10 @@ def set_backend(name):
                    "ITensors.NDTensors.Adapt.adapt(CUDA.CuArray, x)")
         Main.seval("dmrgpy_hasqns(x) = any(ITensors.hasqns, x)")
         # one small copy now, so that a broken copy fails here and not
-        # inside a correlator: it must land on the card, in Float64
+        # inside a correlator: it must land on the card, in Float64 (a
+        # fixed tensor, so Julia's random stream is not touched)
         ok = bool(Main.seval(
-            "let t = dmrgpy_to_cuda(ITensors.random_itensor(Float64, "
+            "let t = dmrgpy_to_cuda(ITensors.ITensor([1.0, 2.0], "
             "ITensors.Index(2))); "
             "eltype(t) == Float64 && "
             "ITensors.NDTensors.data(ITensors.storage(t)) isa CUDA.CuArray end"))
@@ -170,15 +180,19 @@ def _julia_handles_signals():
             return True
         if value == "yes":
             return False
-        raise RuntimeError(
+        raise DeviceUnavailableError(
             "set_backend(\"cuda\") needs Julia's signal handlers, and %s "
             "asks for %r (juliacall accepts exactly yes or no). Remove it or "
             "make it yes: without the handlers a GC safepoint of Julia ends "
             "the process with a segmentation fault once CUDA.jl is loaded."
             % (where, value))
-    used = getattr(jc, "CONFIG", {}).get("opt_handle_signals")
+    config = getattr(jc, "CONFIG", {})
+    if config.get("init") is False:
+        # Python hosted by Julia: Julia runs as itself, with its handlers
+        return False
+    used = config.get("opt_handle_signals")
     if used != "yes":
-        raise RuntimeError(
+        raise DeviceUnavailableError(
             "set_backend(\"cuda\") needs Julia's signal handlers, and Julia "
             "already runs without them (juliacall started with "
             "handle-signals=%s). Call set_backend(\"cuda\") before the first "
@@ -224,11 +238,11 @@ def warn_not_ported(what):
 
 def julia_error_as_runtime(ex):
     """A Julia error of a recursion as the RuntimeError the other backends
-    raise (juliacall.JuliaError must not reach the caller), keeping the
-    message of Julia's error()."""
+    raise (juliacall.JuliaError must not reach the caller), with the whole
+    message of Julia; the caller chains the JuliaError as its cause."""
     if type(ex).__name__ != "JuliaError":
         return ex
-    return RuntimeError("julia_live: %s" % _first_line(ex))
+    return RuntimeError("julia_live: %s" % str(ex).strip())
 
 
 def kpm_operands(H, *vectors):

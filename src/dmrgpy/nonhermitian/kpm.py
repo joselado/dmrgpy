@@ -73,6 +73,10 @@ def dynamical_correlator_nhkpm(self,name=None,delta=1e-1,
     ident = multioperator.identity()
     out = np.zeros(len(es),dtype=np.complex128)
     from ..kpmdmrg import kpm_bond_dimension
+    if self.itensor_version=="julia_live":
+        # once per call: nhkpm.jl has no GPU route
+        from ..mpsjulialive.device import warn_not_ported
+        warn_not_ported("the non-Hermitian KPM recursion")
     for i in range(len(es)):
         z = e0+es[i]+1j*delta
         hs = (z*ident-self.hamiltonian)*(1./E_max)
@@ -82,8 +86,6 @@ def dynamical_correlator_nhkpm(self,name=None,delta=1e-1,
             # of hs and of its dagger, built at the MultiOperator level
             from ..mpsjulialive.mpo import get_MPO
             from ..mpsjulialive.juliasession import Main
-            from ..mpsjulialive.device import warn_not_ported
-            warn_not_ported("the non-Hermitian KPM recursion")
             mu_n = Main.nhkpm_moments(get_MPO(hs,self),get_MPO(hs_dag,self),
                     wfa.jlmps,wfb.jlmps,int(n),
                     kpm_bond_dimension(self),float(self.kpmcutoff))

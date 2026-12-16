@@ -37,7 +37,8 @@ def cuda_device():
     from dmrgpy.mpsjulialive import device
     try:
         device.set_backend("cuda")
-    except (ImportError, RuntimeError) as ex:
+    except (ImportError, device.DeviceUnavailableError) as ex:
+        # a broken copy to a working card is a RuntimeError, and fails
         pytest.skip("no usable GPU for julia_live: %s" % ex)
     yield device
     device.set_backend("cpu")
@@ -64,18 +65,22 @@ def _julia(sc):
 def test_dense_moments_on_the_card_are_the_cpu_ones(cuda_device, accelerate):
     """The Chebyshev moments <a|T_k(X)|a> of a = Sz_2|GS> at zero field,
     X = H/5, from the same operator and the same state on both devices.
-    The copy is checked to be on the card, and a fallback to the CPU
-    fails the test."""
+    The operands the recursion receives are checked to be on the card, and
+    a fallback to the CPU fails the test."""
     from dmrgpy.mpsjulialive import dynamics as jd
     from dmrgpy.mpsjulialive.device import DeviceFallbackWarning
     from dmrgpy.mpsjulialive.juliasession import Main
+    from dmrgpy.mpsjulialive.mpo import MPO
     sc = _julia(_xxz_chain(0.0))
     sc.kpmmaxm = 40
     a = sc.applyoperator(sc.Sz[2], sc.get_gs())
-    on_card = Main.seval("x -> ITensors.NDTensors.data(ITensors.storage("
-                         "x[1])) isa CUDA.CuArray")
-    assert bool(on_card(cuda_device.to_device(a.jlmps)))
     X = sc.hamiltonian*0.2
+    on_card = Main.seval("x -> all(t -> ITensors.NDTensors.data("
+                         "ITensors.storage(t)) isa CUDA.CuArray, x)")
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", DeviceFallbackWarning)
+        operands = cuda_device.kpm_operands(MPO(X, MBO=sc).jlmpo, a.jlmps)
+    assert all(bool(on_card(x)) for x in operands)
     with warnings.catch_warnings():
         warnings.simplefilter("error", DeviceFallbackWarning)
         mg = jd.general_kpm_moments(sc, X, a, a, 60, accelerate)
