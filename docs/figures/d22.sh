@@ -13,12 +13,13 @@
 # built there, and never sends results (data.npz, logs, DONE, PNGs) or the
 # slot locks, so a push cannot overwrite a remote result. Results only
 # flow back with pull. Several `run` jobs queue on the three slots of
-# run.sh, so it is safe to start more than three at once.
+# run.sh, or in D22_QUEUE, so it is safe to start more than three at once.
 #
 # The remote machine is set by three environment variables, D22_HOST
 # (user@host for ssh), D22_DIR (the remote checkout) and D22_PYTHON (the
 # remote python). They can also be put in docs/figures/d22.local.sh,
-# which is not tracked by git and is sourced when it exists.
+# which is not tracked by git and is sourced when it exists. D22_QUEUE, also
+# there, is the queue command of the remote machine (FIGURE_QUEUE of run.sh).
 set -eu
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 [ -f "$here/d22.local.sh" ] && . "$here/d22.local.sh"
@@ -57,7 +58,8 @@ run)
         "${SSH[@]}" -f "$HOST" "cd $RDIR && test -f docs/figures/$id/compute.py && \
             rm -f docs/figures/$id/DONE docs/figures/$id/FAILED && \
             echo queued > docs/figures/$id/RUNNING && \
-            PYTHON=$RPY FIGURE_CPUS=\"$RCPUS\" nohup bash docs/figures/run.sh $id \
+            PYTHON=$RPY FIGURE_CPUS=\"$RCPUS\" FIGURE_QUEUE=\"${D22_QUEUE:-}\" \
+            FIGURE_MEM=\"${FIGURE_MEM:-8G}\" nohup bash docs/figures/run.sh $id \
             > docs/figures/$id/run.out 2>&1 &" < /dev/null
         echo "started $id"
     done
