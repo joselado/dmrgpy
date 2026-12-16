@@ -882,6 +882,29 @@ in an hour, once padded to the KPM bond dimension and once unpadded, where
 every new bond shape compiles again (see "Cold versus warm" above). The
 `"python"` KPM on the card is the H200 table at the top of this file.
 
+**`julia_live` and `"python"` on one V100, same input.** One ground
+state of the 30-site Heisenberg chain (H real, maxm 64), solved once and
+loaded on both backends from the same file (`save_state`/`load_state`),
+a = Sz_15|GS>, X = H/20, 500 moments on the accelerated route, through
+`kpmdmrg.general_kpm_moments_cpp_ext`, so the recursion and nothing else
+is timed (no band-edge solves). `"python"` under JAX pads its bonds to
+kpmmaxm, with the padding fix of 2026-12-16; warm times, one Xeon E5-2698
+or Gold 6248 core for the CPU columns:
+
+| kpmmaxm | `julia_live`, V100 | `"python"`, V100 | `julia_live`, CPU | `"python"`, CPU |
+|---|---|---|---|---|
+| 128 | 157 s | 170 s | 550 s | 313 s |
+| 256 | 251 s | 229 s | 2744 s | 1447 s |
+| 512 | 472 s | 621 s | not run | 6007 s |
+
+The two GPU routes are within 30% of each other at every size, and both
+beat one `"python"` core by about 2x at 128, 6x at 256 and 10x to 13x at
+512. Cold, the first call costs 220 s (`julia_live`) and 252 s
+(`"python"`, compiling included) at 128. The moments agree to the
+truncation: the last moment is -5.935e-3, -5.930e-3, -5.938e-3 and
+-5.934e-3 on the four columns at 128, and -5.95097e-3, -5.95102e-3 and
+-5.95101e-3 on the three at 512.
+
 A conserved sector is the exception. Its block-sparse QN tensors run on
 the card and give the same moments, but slowly, since every block is its
 own small kernel:
