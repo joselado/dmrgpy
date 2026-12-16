@@ -734,9 +734,10 @@ where it needs no GPU to check.
 
 ### The operating rule for a consumer card
 
-Use the CPU. Concretely: on a 6 GB Pascal laptop the pure-Python engine is
+Use the CPU, except for the KPM recursion, which has its own route since
+2026-12-16 ("KPM with one truncation per step"). Concretely: on a 6 GB Pascal laptop the pure-Python engine is
 faster on the host for every ground state up to at least maxm=360 and for
-every KPM correlator, and the device's one-core crossover at maxm ~ 180
+every KPM correlator on the old recursion, and the device's one-core crossover at maxm ~ 180
 does not survive contact with the other three cores. A card with real
 FP64 (V100/A100/H100/H200 class, 1/2-rate) is a different machine and the
 rest of this file applies to it.
@@ -936,6 +937,69 @@ Two traps of the setup, both of which cost a run:
   once CUDA.jl is loaded: twice "Segmentation fault (core dumped)" partway
   through a 30-site run under juliacall, never in pure Julia, never with
   `PYTHON_JULIACALL_HANDLE_SIGNALS=yes`. `set_backend("cuda")` sets it.
+
+### KPM with one truncation per step (2026-12-16)
+
+The recursion on a device is now `pyitensor/kpmdevice.py` for `"python"`
+and `mpsjulialive/kpm_device.jl` for `"julia_live"`: one density-matrix
+pass per Chebyshev step, with one eigh per site
+(`docs/development.md`, "The KPM recursion on a device"). The tables above
+this section are of the old recursion. The case is the same: 30-site
+Heisenberg chain with a real H, ground state at maxm 64, a = Sz_15|GS>,
+X = H/20, 500 moments on the accelerated route, the recursion only.
+
+**RTX A2000 12 GB (consumer class, slow float64) against one core of its
+host**, jax 0.11.0, CUDA.jl 6, Julia 1.11.9, BLAS on one thread. Cold is
+the first call in a process and warm the second one.
+
+| kpmmaxm | `"python"`, CPU | `"python"`, old card route | new, double, cold / warm | new, single, cold / warm |
+|---|---|---|---|---|
+| 64 | 26.5 s | not run | 37 s / 18 s | not run |
+| 128 | 106 s | about 275 s (warm) | 121 s / 72 s | 78 s / 31 s |
+| 256 | 473 s | not run | about 290 s (warm) | 243 s / 159 s |
+
+| kpmmaxm | `"julia_live"`, CPU | old card route | new, double, cold / warm | new, single, cold / warm |
+|---|---|---|---|---|
+| 64 | 80 s | not run | 74 s / 55 s | not run |
+| 128 | 252 s | 399 s (cold) | 115 s / 97 s | 65 s / 43 s |
+| 256 | not run | not run | 340 s (cold) | 129 s (cold) |
+
+Two entries are scaled to 500 moments: 275 s from 60 moments at 1.10 s per
+step, and 290 s from 120 moments at 1.16 s per step. The warm single time
+of `"python"` at 256 was measured before the last two products were moved
+to full float32 precision; the cold time did not change with it (242.5 s
+on both). With H written with Sy, `julia_live` had complex tensors and
+took 630 s on the CPU and 687 s on the old card route at 128. The new
+route finds the real gauge by itself.
+
+The error of the curve against the CPU curve at `kpmmaxm` 256, as a
+fraction of the peak:
+
+| kpmmaxm | CPU, both backends | card, double | card, single, python / julia |
+|---|---|---|---|
+| 64 | 3.9e-3 | 4.2e-3 | not run |
+| 128 | 1.4e-4 | 1.4e-4 | 1.5e-4 / 4.1e-4 |
+| 256 | reference | 1.3e-6 (`julia_live`) | 7.0e-4 / 3.7e-4 |
+
+So single precision is good to a few 1e-4 of the peak, and a larger
+`kpmmaxm` does not improve it.
+
+Two things about the kernels were measured on this card:
+
+- **TF32.** XLA multiplies float32 matrices with a 10-bit mantissa on an
+  Ampere or newer card unless the full precision is asked for. The error
+  of one 256 x 256 product is 3.4e-4 by default and 6.6e-7 at
+  `jax.default_matmul_precision("highest")`. With the default the
+  single-precision spectrum at `kpmmaxm` 128 was wrong by 90% of its peak,
+  with no NaN. All kernels of the recursion ask for the full precision,
+  and nothing outside a kernel multiplies on the device. Double precision
+  never had this problem.
+- **The autotuner of XLA** took 20 to 39 s per kernel at 256 and 512 in
+  both precisions, against 1.2 to 1.9 s without it, for the same run time
+  within 4%. The float32 speed of this card, about 8 TFLOPS, is the
+  float64 speed of a V100, so the comparison covers both kinds of card.
+
+The times on a V100 are not measured yet with this recursion.
 
 ## Device compatibility, calculation by calculation
 

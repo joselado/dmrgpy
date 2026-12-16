@@ -9,12 +9,16 @@ of ED (edtk/device.py), which have the same verb:
     device.set_backend("cuda")    # "cpu", the default, goes back
     print(device.device_info())
 
-Only the Chebyshev recursion moves (kpm.jl's kpm_moments_full and
-kpm_moments_accelerated, reached from mpsjulialive/dynamics.py's two
-wrappers): the scaled MPO and the first vectors are copied to the card
-once, every apply, sum and overlap of the recursion then runs there, and
-only the moments, scalars, come back. The ground state, the band edges,
-the exact first moments and the sector windows stay on the CPU.
+Only the Chebyshev recursion moves (kpm_device.jl, reached from
+mpsjulialive/dynamics.py's two wrappers through kpm_moments below): the
+scaled MPO and the first vectors are copied to the card once, the products
+of the recursion run there, and only the moments come back. Each step is
+one density-matrix pass over 2 H T_k - T_{k-1}, with one eigh per site,
+on the host or on the card, whichever a short timing finds faster
+(set_eigh); kpm.jl's recursion, an apply and then a sum, stays the one of
+the CPU. The ground state, the band edges, the exact first moments and the
+sector windows stay on the CPU. set_precision("single") runs the products
+in single precision, for a card with slow double precision.
 
 A recursion of a conserved sector stays on the CPU, with a
 DeviceFallbackWarning: its block-sparse QN tensors run on the card and
@@ -66,6 +70,8 @@ import sys
 import warnings
 
 _NAME = "cpu"
+_PRECISION = "double"
+_EIGH = "auto"
 
 # the UUID of CUDA.jl in the General registry, for the install hint
 CUDA_UUID = "052768ef-5323-5732-b1bb-66c8b64840ba"
@@ -202,6 +208,29 @@ def _julia_handles_signals():
     return False
 
 
+def set_precision(name="double"):
+    """The precision of the products of the KPM recursion on the GPU:
+    "double" (default) or "single", for a card with slow float64. The same
+    switch as pyitensor.backend.set_kpm_precision, which says what single
+    costs in accuracy. The CPU recursion does not read it."""
+    global _PRECISION
+    if name not in ("double", "single"):
+        raise ValueError("set_precision: %r is not double or single" % (name,))
+    _PRECISION = name
+    return _PRECISION
+
+
+def set_eigh(place="auto"):
+    """Where the recursion on the GPU diagonalizes its density matrices:
+    "host", "device", or "auto" (default), which times both once per
+    matrix size and keeps the faster."""
+    global _EIGH
+    if place not in ("auto", "host", "device"):
+        raise ValueError("set_eigh: %r is not auto, host or device" % (place,))
+    _EIGH = place
+    return _EIGH
+
+
 def get_backend():
     return _NAME
 
@@ -261,6 +290,22 @@ def kpm_operands(H, *vectors):
             "only dense recursions", DeviceFallbackWarning, stacklevel=3)
         return (H,) + vectors
     return tuple(to_device(x) for x in (H,) + vectors)
+
+
+def kpm_moments(H, vi, vj, n, kpmmaxm, kpmcutoff):
+    """(moments, direct) of the recursion on the GPU (kpm_device.jl), from
+    CPU operands; vj None for an autocorrelator, whose moments come in
+    pairs. None when the recursion runs on the CPU: the switch is off, or
+    a sector, with a DeviceFallbackWarning."""
+    if _NAME == "cpu":
+        return None
+    ops = kpm_operands(H, vi) if vj is None else kpm_operands(H, vi, vj)
+    if ops[0] is H:
+        return None
+    from .juliasession import Main
+    return Main.kpm_moments_device(ops[0], ops[1],
+                                   None if vj is None else ops[2], n, kpmmaxm,
+                                   kpmcutoff, _PRECISION == "single", _EIGH)
 
 
 def _first_line(ex):

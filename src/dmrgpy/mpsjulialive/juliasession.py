@@ -40,6 +40,8 @@ def initialize():
     files += ["mpsalgebra.jl"]
     files += ["kpm.jl"] # KPM moment recursion; calls mpsalgebra.jl's own
                          # apply_op/summps, so must load after it
+    files += ["kpm_device.jl"] # the same recursion on plain arrays, for a
+                                # GPU; uses kpm.jl's check_kpm_moment
     files += ["tdvp.jl"] # real-time TDVP evolution; also calls
                           # mpsalgebra.jl's apply_op, must load after it
     files += ["metts.jl"] # METTS finite-temperature sampling; reuses

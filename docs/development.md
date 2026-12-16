@@ -10381,21 +10381,70 @@ repeated calls on one state differed by up to 1.6e-3 of the peak on 30
 sites at Sz=0. The excited states take the same cached upper edge for
 their penalty weight.
 
+### The KPM recursion on a device: one truncation per step
+
+The host recursion makes T_{k+1} = 2 H T_k - T_{k-1} in two truncations, an
+apply and a sum, each with one eigh per site. On a card this has the wrong
+shape. An eigh of a small matrix costs 8 to 13 ms there (128 and 256, RTX
+A2000), more than on one CPU core, and the products between two eighs are
+too small to pay for their dispatch. `pyitensor/kpmdevice.py` and
+`mpsjulialive/kpm_device.jl` do the same recursion in another way:
+
+- **One density-matrix pass per step.** The left environments of the
+  direct sum are its three blocks, <Hx|Hx>, <y|Hx> and <y|y>, and one
+  backward sweep truncates the sum itself, with one eigh per site. The
+  truncation is the same in kind (`kpmmaxm`, and `kpmcutoff` relative to
+  the weight of the result), so the moments agree with the host ones to
+  the truncation and not to rounding.
+- **The eigh where it is faster.** Both places are timed once per matrix
+  size and the faster is kept, so the choice follows the card and the CPU
+  in use. Do NOT replace this by a fixed rule taken from one card. The
+  eigh is in double precision always, also when the products are not.
+- **Padded, jitted kernels (`"python"`).** Every product of a site is one
+  `jax.jit` kernel, and the bonds are padded with zeros to a power of two,
+  at most `kpmmaxm`. `set_pad_bonds` is not read. The autotuner of XLA is
+  off for these kernels (`_COMPILER_OPTIONS`), since it compiled for
+  minutes.
+
+`backend.set_kpm_backend("jax")` moves only this recursion and keeps the
+chain under NumPy. It is the way to use a card for a correlator:
+`set_backend("jax")` also runs the ground state and the band edges there,
+as small eager kernels that compile for minutes. Both take the same
+recursion. `backend.set_kpm_precision("single")` and
+`device.set_precision("single")` put the products in single precision, for
+a card with slow double precision; the default is double on every card.
+`kpm_energy_truncate` and the non-Hermitian KPM have no kernels here, and
+a chain that asks for them under `set_kpm_backend("jax")` runs under NumPy
+with a warning. Tests: `tests/test_kpm_device_recursion.py`, on the CPU,
+and `tests/test_julia_live_gpu.py` on a card.
+
 ### The `julia_live` KPM recursion on CUDA.jl
 
 `itensor_version="julia_live"` has its own device switch,
 `mpsjulialive/device.py`, with the verb of the other two
 (`device.set_backend("cuda")`, `"cpu"` the default). It moves one thing:
-the Chebyshev recursion of `kpm.jl`, reached through the two wrappers
+the Chebyshev recursion, reached through the two wrappers
 `_kpm_moments_full`/`_kpm_moments_accelerated` of `mpsjulialive/dynamics.py`,
 which both the dynamical correlator and `general_kpm_moments` (the
 cross-sector channels of `kpmsector.py`, `get_distribution`) call.
 `device.kpm_operands` copies the scaled MPO and the first vectors to the
 card with `Adapt.adapt(CuArray, x)`, which keeps Float64 or ComplexF64
-(`CUDA.cu` would make them single precision), and `kpm.jl` runs unchanged
-on them: ITensors.jl dispatches its contractions, SVDs and sums on the
-storage type. Only the moments come back. The ground state, the band
-edges, the exact first moments and the sector windows stay on the CPU.
+(`CUDA.cu` would make them single precision), and `kpm_device.jl` takes
+their site tensors as plain arrays and runs the recursion of the next
+section on them. It names no CUDA type, so the same code runs on `Array`,
+which is how it is tested without a card. Only the moments come back. The
+ground state, the band edges, the exact first moments and the sector
+windows stay on the CPU, and the CPU recursion is still the one of
+`kpm.jl`.
+
+H written with Sy has ComplexF64 tensors although H is real. `real_mpo`
+and `real_vector` bring such an MPO and a state that is real up to a phase
+to real tensors, which costs four times less in the products. `real_mpo`
+refuses a bond whose real span is smaller than its dimension, as
+`chain._real_mpo` does, and the state is taken as real only when
+1-|sum_i psi_i^2|/<psi|psi> is below 1e-13; otherwise the recursion is
+complex.
+
 `CUDA.allowscalar(false)` is set, so a CPU-only path would raise; none
 did.
 

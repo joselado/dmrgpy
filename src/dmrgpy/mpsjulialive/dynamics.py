@@ -84,14 +84,17 @@ def _kpm_moments_full(jlmpo,vi,vj,n,kpmmaxm,kpmcutoff):
     the cost again on top of that, since this recursion is O(n moments)
     calls and dominates KPM's total runtime."""
     from .juliasession import Main as Mainjl
-    from .device import kpm_operands
     # on the GPU (device.set_backend("cuda")) a dense recursion runs on
-    # copies of the MPO and the two vectors there, and only the moments
-    # come back; a sector stays on the CPU, with a warning
+    # copies of the MPO and the two vectors there (kpm_device.jl), and only
+    # the moments come back; a sector stays on the CPU, with a warning
+    from . import device
     from .device import julia_error_as_runtime
     try:
-        jlmpo,vi,vj = kpm_operands(jlmpo,vi,vj)
-        out = Mainjl.kpm_moments_full(jlmpo,vi,vj,n,kpmmaxm,kpmcutoff)
+        out = device.kpm_moments(jlmpo,vi,vj,n,kpmmaxm,kpmcutoff)
+        if out is not None:
+            out = out[0]
+        else:
+            out = Mainjl.kpm_moments_full(jlmpo,vi,vj,n,kpmmaxm,kpmcutoff)
     except Exception as ex:
         # kpm.jl's error() (the moment bound) and a failure of the copy to
         # the card or of the recursion on it reach the caller as the
@@ -112,12 +115,14 @@ def _kpm_moments_accelerated(jlmpo,vi,n,kpmmaxm,kpmcutoff):
     truncation check of the session backends (kpm_doubling_gap)."""
     from .juliasession import Main as Mainjl
     from ..pyitensor.chain import kpm_doubling_gap
-    from .device import kpm_operands
+    from . import device
     from .device import julia_error_as_runtime
     try:
-        jlmpo,vi = kpm_operands(jlmpo,vi)
-        out,direct = Mainjl.kpm_moments_accelerated(jlmpo,vi,n,kpmmaxm,
-                                                    kpmcutoff)
+        out = device.kpm_moments(jlmpo,vi,None,n,kpmmaxm,kpmcutoff)
+        if out is None:
+            out = Mainjl.kpm_moments_accelerated(jlmpo,vi,n,kpmmaxm,
+                                                 kpmcutoff)
+        out,direct = out
     except Exception as ex:
         err = julia_error_as_runtime(ex)
         if err is ex:

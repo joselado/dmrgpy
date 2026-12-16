@@ -94,6 +94,10 @@ SECTOR_FULL_MAXM = True
 # its first input, the output of the density-matrix apply, is
 # right-orthogonal (_chebyshev_step). False sends it through mps_sum.
 KPM_FAST = True
+# Under JAX (backend.set_backend or set_kpm_backend) the recursion runs in
+# kpmdevice.py, with one density-matrix pass per Chebyshev step. False
+# takes the recursion below.
+KPM_DEVICE = True
 # In a conserved sector, every Chebyshev vector of the KPM recursion is
 # projected on its sector by the charge grading (Grading.project, after
 # the sum of each step, and the seeds too). The recursion runs on dense
@@ -110,6 +114,16 @@ KPM_SECTOR_PROJECT = True
 # span is smaller than its dimension at this tolerance is not taken, and the
 # solve stays complex, so no weak channel is ever cut to get a real MPO.
 _REAL_MPO_TOL = 1e-13
+
+
+def _warn_kpm_on_host(what):
+    """A KPM recursion with no device kernels runs under NumPy although
+    backend.set_kpm_backend("jax") is on: say so"""
+    if _bk.kpm_backend() == "jax" and not _bk.is_device():
+        import warnings
+        warnings.warn("KPM: backend.set_kpm_backend(\"jax\") is on, but %s has "
+                      "no kernels there, so this recursion runs under NumPy"
+                      % what, stacklevel=3)
 
 
 def _real_mpo(H):
@@ -3063,6 +3077,7 @@ class Chain:
         Python -- one call per requested frequency z). Returns mu_n,
         length n, with mu_n[k] = <wfb|vn_{2k-1}> in the 1-based notation
         of the reference."""
+        _warn_kpm_on_host("the non-Hermitian KPM")
         if n < 1:
             raise ValueError("Chain.nhkpm_moments: n must be >= 1")
         hs = self._mpo(terms_hs)
@@ -3633,6 +3648,20 @@ class Chain:
             vi = self._kpm_project(vi.copy(), grading)
             if not accelerated:
                 vj = vi if same else self._kpm_project(vj.copy(), grading)
+        if KPM_DEVICE and _bk.kpm_backend() == "jax":
+            from . import kpmdevice
+            vectors = (vi,) if accelerated else (vi, vj)
+            if not self.kpm_energy_truncate and kpmdevice.supported(m, vectors):
+                project = (None if grading is None
+                           else lambda a: self._kpm_project(a, grading))
+                out, direct = kpmdevice.moments(
+                    m, vi, None if accelerated else vj, n, kpmmaxm, kpmcutoff,
+                    self._check_kpm_moment, project)
+                if direct is not None:
+                    self.kpm_doubling_gap = kpm_doubling_gap(out, direct)
+                return out
+            _warn_kpm_on_host("kpm_energy_truncate" if self.kpm_energy_truncate
+                              else "this MPO or vector")
         if accelerated:
             return self._kpm_moments_accelerated(m, vi, n, kpmmaxm, kpmcutoff, grading)
         return self._kpm_moments_full(m, vi, vj, n, kpmmaxm, kpmcutoff, grading)

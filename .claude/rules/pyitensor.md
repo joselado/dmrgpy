@@ -29,6 +29,30 @@ then checked under `backend.set_backend("jax")` against its NumPy
 result. `pyitensor/task.py` is a worked example. When a step cannot run
 on the device, say so in the method's docstring.
 
+## The KPM recursion on a device
+
+Under JAX the Chebyshev recursion is `pyitensor/kpmdevice.py`, not the one
+of `chain.py`: one density-matrix pass per step over 2 H T_k - T_{k-1}.
+Its Julia twin is `mpsjulialive/kpm_device.jl`, so a change of one is a
+change of both. Three rules, each from a wrong number or a run that did
+not end (2026-12-16, `docs/gpu_cpu_performance.md`, "KPM with one
+truncation per step"):
+
+- The place of the eigh, host or device, is timed on the machine in use.
+  Do NOT fix it from the timing of one card: the A2000 takes the host, and
+  a card with fast double precision may not. Test both
+  (`backend.set_kpm_eigh`).
+- Every product on the device is inside a kernel of `_jit`, which asks for
+  `jax.default_matmul_precision("highest")`. An eager float32 product
+  takes TF32 on an Ampere or newer card, with an error of 3e-4 and no
+  warning. JAX on the CPU does not show it, so the single-precision tests
+  must also run on a card.
+- The default precision is double on every card, and the eigh is in double
+  also when the products are single.
+
+Pinned by `tests/test_kpm_device_recursion.py` and, on a card,
+`tests/test_julia_live_gpu.py`.
+
 ## A state of another site set raises ValueError
 
 `Chain._check_wf_sites` refuses a state whose site indices are not those

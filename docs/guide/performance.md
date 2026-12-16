@@ -72,7 +72,8 @@ default, and the processes need the package `multiprocess`; without it
 The `itensor_version="python"` backend can keep its tensors on a GPU. It
 needs `jax` with CUDA support and a GPU with fast double precision, as
 in data-centre cards. A consumer card with slow double precision does not
-give a speedup. The switch is global and is set before building a chain:
+give a speedup here, but it does for a KPM correlator, see below. The
+switch is global and is set before building a chain:
 
 ```python
 from dmrgpy.pyitensor import backend
@@ -91,10 +92,28 @@ only once. So it pays for real-time evolution, where the bond dimension
 grows, and rarely for a 1D ground state. The measurements are in
 `docs/gpu_cpu_performance.md`.
 
-The `itensor_version="julia_live"` backend has its own switch, for the
-KPM recursion of a dynamical correlator. It needs the Julia package
-CUDA.jl in the Julia environment of `juliacall`, and it is set before the
-first chain is built:
+For a dynamical correlator with KPM it is better to move only the
+Chebyshev recursion to the GPU and to keep the ground state on the CPU:
+
+```python
+from dmrgpy.pyitensor import backend
+backend.set_kpm_backend("jax")          # None, the default, goes back to the CPU
+backend.set_kpm_precision("single")     # only for a card with slow double precision
+```
+
+The calls of the script do not change. The recursion runs in double
+precision by default, which is the right choice on a data-centre card, and
+then the curve is as accurate as the CPU one. In single precision the
+curve has an error of a few $10^{-4}$ of its peak, which a larger
+`kpmmaxm` does not reduce. On a consumer card (RTX A2000) and a 30-site
+chain the recursion is about 1.5 times faster than one CPU core in double
+precision, and about 3 times faster in single precision. The first
+correlator of a script also compiles the kernels, which takes about one
+minute, so at `kpmmaxm=128` the gain starts with the second one.
+
+The `itensor_version="julia_live"` backend has its own switch for the same
+recursion. It needs the Julia package CUDA.jl in the Julia environment of
+`juliacall`, and it is set before the first chain is built:
 
 ```python
 from dmrgpy.mpsjulialive import device
@@ -102,13 +121,12 @@ device.set_backend("cuda")       # "cpu", the default, goes back to the CPU
 print(device.device_info())      # for example "julia_live: cuda, Tesla V100-SXM2-16GB"
 ```
 
-Only the Chebyshev recursion moves to the GPU, and the ground state stays
-on the CPU. As above, the gain grows with the bond dimension: on a V100
-the recursion of a 30-site Heisenberg chain is about 2 times faster than
-one CPU core at `kpmmaxm=128` and about 5 times faster at `kpmmaxm=256`.
-On the CPU the `"python"` backend runs the same KPM about 2.5 times faster
-than `julia_live`, so the GPU pays for `julia_live` only at large
-`kpmmaxm`.
+The ground state stays on the CPU here too, and
+`device.set_precision("single")` is the switch for single precision.
+On the same consumer card the recursion is about 2.5 times faster than
+`julia_live` on one CPU core in double precision, and about 6 times faster
+in single precision, at `kpmmaxm=128`. On the CPU the `"python"` backend
+runs the same KPM about 2.5 times faster than `julia_live`.
 In a conserved sector the recursion stays on the CPU, with a warning,
 since there the CPU is 7 to 11 times faster. The switch turns on the
 signal handling of Julia, which the GPU needs, so in that script Ctrl-C

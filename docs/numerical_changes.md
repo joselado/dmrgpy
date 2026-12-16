@@ -4323,8 +4323,8 @@ $S_z=0$ and `maxm=64`, which costs 1.19 times more
 
 `mpsjulialive.device.set_backend("cuda")` runs the KPM recursion of
 `julia_live` on an NVIDIA card. No number moves: on 8 sites the moments on
-the card equal those of the CPU to rounding, and a recursion in a
-conserved sector stays on the CPU with a `DeviceFallbackWarning`
+the card equal those of the CPU to rounding (to the cutoff since the last
+section of this page), and a recursion in a conserved sector stays on the CPU with a `DeviceFallbackWarning`
 (`tests/test_julia_live_gpu.py`).
 
 One exception type changes, on the CPU too. When a Chebyshev moment of a
@@ -4345,3 +4345,19 @@ $\langle S^z_{15}S^z_{15}\rangle$ moved by up to $1.6\times10^{-3}$ of the
 peak. A second call now returns the curve of the first. The penalty
 weight of the `julia_live` excited states takes the same cached edge
 (`tests/test_julia_live_band_edge.py`).
+
+## The 2026-12-16 KPM recursion on a device, one truncation per step
+
+With the KPM recursion on a GPU, or under JAX (`set_backend("jax")` on
+`"python"`, the new switch `backend.set_kpm_backend("jax")`, which moves
+only this recursion, or `mpsjulialive.device.set_backend("cuda")` on
+`"julia_live"`),
+each Chebyshev step now truncates $2HT_k-T_{k-1}$ once, where it truncated
+the product and then the sum. The moments on a device move at the level of
+the truncation: on a 30-site Heisenberg chain the curve of
+$\langle S^z_{15}S^z_{15}\rangle$ is as far from the converged one as
+before, $1.4\times10^{-4}$ of the peak at `kpmmaxm=128` on both routes.
+Where `kpmmaxm` cuts no bond the moments agree with the CPU ones to the
+cutoff, $3\times10^{-10}$ in the worst case we ran, and no longer to
+rounding. The recursions on the CPU under NumPy and in `kpm.jl` do not
+change (`tests/test_kpm_device_recursion.py`).

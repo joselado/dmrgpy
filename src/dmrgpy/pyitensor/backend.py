@@ -558,6 +558,68 @@ def compilations():
     return total
 
 
+_KPM_PRECISION = "double"
+_KPM_EIGH = "auto"
+_KPM_BACKEND = None
+
+
+def set_kpm_backend(name=None):
+    """Run only the KPM recursion under another array library: "jax" keeps
+    the chain on NumPy and moves the scaled MPO and the first vectors to
+    the device for the recursion (kpmdevice.py), from which only the
+    moments come back. None (default) runs it where the engine is
+    (set_backend). Raises when JAX is not installed."""
+    global _KPM_BACKEND
+    if name not in (None, "numpy", "jax"):
+        raise ValueError("set_kpm_backend: %r is not None, numpy or jax" % (name,))
+    if name == "jax":
+        import jax
+        jax.config.update("jax_enable_x64", True)
+    _KPM_BACKEND = None if name == "numpy" else name
+    return _KPM_BACKEND
+
+
+def kpm_backend():
+    """Where the KPM recursion runs: "numpy" or "jax"."""
+    return _KPM_BACKEND or _NAME
+
+
+def set_kpm_precision(name="double"):
+    """The precision of the products of the KPM recursion on a device
+    (kpmdevice.py): "double" (default) or "single". Single is for a card
+    with slow float64: an RTX A2000 multiplies two 1024 x 1024 matrices 73
+    times faster in float32. The eigh of the density matrices stays in
+    double, on the host and on the device. A density matrix formed in single
+    precision resolves a weight of about 1e-7 of the vector and not 1e-12,
+    so the moments carry an error of that origin next to the one of
+    kpmmaxm (docs/gpu_cpu_performance.md has both). Only the recursion on
+    a device reads it, and the NumPy backend does not."""
+    global _KPM_PRECISION
+    if name not in ("double", "single"):
+        raise ValueError("set_kpm_precision: %r is not double or single" % (name,))
+    _KPM_PRECISION = name
+    return _KPM_PRECISION
+
+
+def kpm_precision():
+    return _KPM_PRECISION
+
+
+def set_kpm_eigh(place="auto"):
+    """Where the KPM recursion on a device diagonalizes its density
+    matrices: "host", "device", or "auto" (default), which times both once
+    per matrix size and keeps the faster."""
+    global _KPM_EIGH
+    if place not in ("auto", "host", "device"):
+        raise ValueError("set_kpm_eigh: %r is not auto, host or device" % (place,))
+    _KPM_EIGH = place
+    return _KPM_EIGH
+
+
+def kpm_eigh():
+    return _KPM_EIGH
+
+
 def sync(a):
     """Block until `a` is actually computed. JAX dispatch is asynchronous,
     so any timing that does not call this measures enqueue, not compute."""

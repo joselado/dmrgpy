@@ -5,7 +5,8 @@ there.
 
 On dense sites the scaled MPO and the vectors are copied to the card and
 the recursion runs there: at 8 sites with kpmmaxm=40 no bond is cut by
-kpmmaxm, so its moments are those of the CPU recursion to rounding, on the
+kpmmaxm, so its moments are those of the CPU recursion to the cutoff, which
+the card applies once per step and the CPU twice, on the
 accelerated route (an autocorrelator) and on the full one (two vectors,
 for a pair on two sites, where a fermion pair carries its Jordan-Wigner
 string between them). A recursion of a conserved sector, on block-sparse
@@ -49,6 +50,7 @@ def cuda_device():
         pytest.skip("no usable GPU for julia_live: %s" % ex)
     yield device
     device.set_backend("cpu")
+    device.set_eigh("auto")
 
 
 def _xxz_chain(field=0.0, n=8):
@@ -98,8 +100,10 @@ def test_dense_moments_on_the_card_are_the_cpu_ones(cuda_device, make, pair,
     """The Chebyshev moments <A^dag GS|T_k(X)|B GS> with X = H/10, from the
     same operator and the same two vectors on both devices. An onsite pair
     takes the accelerated route, a pair on two sites (two vectors) the full
-    one. The operands the recursion receives are checked to be on the
-    card, and a fallback to the CPU fails the test."""
+    one. The bound is the cutoff of the truncation (1e-12 of the weight per
+    bond), not rounding. The operands the recursion receives are checked to
+    be on the card, and a fallback to the CPU fails the test. Both places of
+    the eigh: which one "auto" takes depends on the card."""
     from dmrgpy.mpsjulialive import dynamics as jd
     from dmrgpy.mpsjulialive.device import DeviceFallbackWarning
     from dmrgpy.mpsjulialive.juliasession import Main
@@ -118,13 +122,17 @@ def test_dense_moments_on_the_card_are_the_cpu_ones(cuda_device, make, pair,
         operands = cuda_device.kpm_operands(MPO(X, MBO=c).jlmpo, b.jlmps,
                                             ad.jlmps)
         assert all(bool(on_card(x)) for x in operands)
-        mg = jd.general_kpm_moments(c, X, b, ad, 60, accelerate)
+        mg = []
+        for place in ("host", "device"):
+            cuda_device.set_eigh(place)
+            mg.append(jd.general_kpm_moments(c, X, b, ad, 60, accelerate))
     cuda_device.set_backend("cpu")
     mc = jd.general_kpm_moments(c, X, b, ad, 60, accelerate)
     # ||B GS|| ||A^dag GS||, the bound of every moment
     scale = np.sqrt(abs(complex(Main.overlap(b.jlmps, b.jlmps)))
                     * abs(complex(Main.overlap(ad.jlmps, ad.jlmps))))
-    assert np.max(np.abs(mg - mc)) < 1e-10*scale
+    for m in mg:
+        assert np.max(np.abs(m - mc)) < 1e-8*scale
 
 
 @pytest.mark.parametrize("make,pair", [

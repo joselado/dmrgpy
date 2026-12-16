@@ -622,6 +622,11 @@ Pure-Python backend (`.claude/rules/pyitensor.md`):
   into its sector (`chain.KPM_SECTOR_PROJECT`, `Grading.project`, which
   neither restores the norm nor refuses); do NOT drop it, since the leak
   sits outside the window and grows (`test_python_sector_kpm_leak.py`).
+- The KPM recursion on a device (`kpmdevice.py`, `kpm_device.jl`) makes
+  one truncation per step, times the eigh on the host and on the card, and
+  asks for full float32 products; do NOT fix the place of the eigh from
+  one card, and do NOT multiply outside a kernel (TF32)
+  (`test_kpm_device_recursion.py`).
 - KPM in a sector for a pair that changes the charge runs each channel
   in the sector it reaches, with that sector's window, on every backend
   (`kpmsector.py`, `docs/development.md` 4.8a); the default sector check
