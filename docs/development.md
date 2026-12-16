@@ -10388,37 +10388,37 @@ did.
 
 Three things are load-bearing.
 
-- **CUDA.jl is not in `juliapkg.json`.** It is large and useless without
-  a card. `set_backend("cuda")` loads it from the environment of juliacall
+- **CUDA.jl is not in `juliapkg.json`.** It is large and useless without a
+  card. `set_backend("cuda")` loads it from the environment of juliacall
   and raises ImportError with the `juliapkg.add` line when it is missing,
   and RuntimeError when `CUDA.functional()` is false. On Julia 1.10.3
   CUDA.jl 6.x crashes while precompiling CUDACore, and CUDA 13 dropped the
   V100, so the Triton environment pins CUDA.jl 5.11 and the 12.6 runtime
-  (`CUDA.set_runtime_version!(v"12.6")`).
-- **Julia must handle its own signals.** Julia raises segmentation faults
-  on purpose for its GC safepoints; juliacall leaves Julia's handlers off
-  by default, and with CUDA.jl loaded a 30-site recursion died with
-  "Segmentation fault (core dumped)" twice. The same run in pure Julia,
-  and under juliacall with `PYTHON_JULIACALL_HANDLE_SIGNALS=yes`, ran
-  through. juliacall reads the option once, at its first import, from
-  `-X juliacall-handle-signals` first and the variable otherwise, and
-  accepts only the exact strings yes and no. So `set_backend("cuda")`
-  sets the variable when juliacall is not in `sys.modules` and neither is
-  given, accepts an exact yes, raises RuntimeError for anything else, and
-  once juliacall runs reads `juliacall.CONFIG["opt_handle_signals"]`, the
-  value Julia started with. When it fails before Julia starts, it removes
-  the variable again. The cost is that Ctrl-C no longer raises
-  KeyboardInterrupt in that process. CPU sessions never set it.
-- **A sector stays on the CPU.** QN block-sparse tensors run on the card
-  and give the same moments (1.3e-13 of the peak with fixed windows), but
-  a 30-site Sz=0 recursion at `kpmmaxm` 128 took 1186 s on a V100 against
-  101 s on one core, and the CPU sector run also beats the dense run on
-  the card. `kpm_operands` keys on `ITensors.hasqns` of the MPO and keeps
-  such a recursion on the CPU with a `DeviceFallbackWarning`. This was
-  picked on the night of 2026-12-16 by an agent standing in for the
-  author, on the principle that an input out of reach falls back and says
-  so; the author has not seen it yet. If a block-sparse path on the card later beats the CPU, the
-  rule moves then.
+  (`CUDA.set_runtime_version!(v"12.6")`). - **Julia must handle its own
+  signals.** Julia raises segmentation faults on purpose for its GC
+  safepoints; juliacall leaves Julia's handlers off by default, and with
+  CUDA.jl loaded a 30-site recursion died with "Segmentation fault (core
+  dumped)" twice. The same run in pure Julia, and under juliacall with
+  `PYTHON_JULIACALL_HANDLE_SIGNALS=yes`, ran through. juliacall reads the
+  option once, at its first import, from `-X juliacall-handle-signals`
+  first and the variable otherwise, and accepts only the exact strings yes
+  and no. So `set_backend("cuda")` sets the variable when juliacall is not
+  in `sys.modules` and neither is given, accepts an exact yes, raises
+  RuntimeError for anything else, and once juliacall runs reads
+  `juliacall.CONFIG["opt_handle_signals"]`, the value Julia started with.
+  When it fails before Julia starts, it removes the variable again. The
+  cost is that Ctrl-C no longer raises KeyboardInterrupt in that process.
+  CPU sessions never set it. - **A sector stays on the CPU.** QN block-
+  sparse tensors run on the card and give the same moments (1.3e-13 of the
+  peak with fixed windows), but a 30-site Sz=0 recursion at `kpmmaxm` 128
+  took 1186 s on a V100 against 101 s on one core, and the CPU sector run
+  also beats the dense run on the card (144 s with real tensors).
+  `kpm_operands` keys on `ITensors.hasqns` of the MPO and keeps such a
+  recursion on the CPU with a `DeviceFallbackWarning`. This was picked on
+  the night of 2026-12-16 by an agent standing in for the author, on the
+  principle that an input out of reach falls back and says so; the author
+  has not seen it yet. If a block-sparse path on the card later beats the
+  CPU, the rule moves then.
 
 The non-Hermitian KPM (`nonhermitian/kpm.py`, `nhkpm.jl`) has no GPU route
 and warns with the same `DeviceFallbackWarning` while the switch is on.

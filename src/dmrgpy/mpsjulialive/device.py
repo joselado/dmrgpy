@@ -21,12 +21,12 @@ DeviceFallbackWarning: its block-sparse QN tensors run on the card and
 give the same moments, but 7 to 11 times slower than on one CPU core (a
 30-site Heisenberg chain at Sz=0 and kpmmaxm 128 took 1148 s on a V100,
 warm, against 101 s, and the CPU sector run is also faster than the dense
-run on the card, 179 s; docs/gpu_cpu_performance.md). The non-Hermitian
-KPM (nonhermitian/kpm.py, nhkpm.jl) is not ported either and warns the
-same way. The decision keys on
-whether the MPO carries quantum numbers, so the in-sector route and the
-cross-sector route of kpmsector.py take it alike. If a block-sparse path
-on the card later beats the CPU, the rule moves then.
+run on the card, 144 s with real tensors; docs/gpu_cpu_performance.md).
+The non-Hermitian KPM (nonhermitian/kpm.py, nhkpm.jl) is not ported either
+and warns the same way. The decision keys on whether the MPO carries
+quantum numbers, so the in-sector route and the cross-sector route of
+kpmsector.py take it alike. If a block-sparse path on the card later beats
+the CPU, the rule moves then.
 
 CUDA.jl is not a dependency of dmrgpy, since it is large and useless
 without a card. set_backend("cuda") loads it from the Julia environment of

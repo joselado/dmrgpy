@@ -104,10 +104,11 @@ print(device.device_info())      # for example "julia_live: cuda, Tesla V100-SXM
 
 Only the Chebyshev recursion moves to the GPU, and the ground state stays
 on the CPU. As above, the gain grows with the bond dimension: on a V100
-the recursion of a 30-site chain is about 1.3 times faster than one CPU
-core at `kpmmaxm=64` and about 9 times faster at `kpmmaxm=256`. On the
-CPU the `"python"` backend runs the same KPM about five times faster than
-`julia_live`, so the GPU pays for `julia_live` mainly at large `kpmmaxm`.
+the recursion of a 30-site Heisenberg chain is about 2 times faster than
+one CPU core at `kpmmaxm=128` and about 5 times faster at `kpmmaxm=256`.
+On the CPU the `"python"` backend runs the same KPM about 2.5 times faster
+than `julia_live`, so the GPU pays for `julia_live` only at large
+`kpmmaxm`.
 In a conserved sector the recursion stays on the CPU, with a warning,
 since there the CPU is 7 to 11 times faster. The switch turns on the
 signal handling of Julia, which the GPU needs, so in that script Ctrl-C

@@ -153,12 +153,26 @@ assumption.
 
 Done on 2026-12-16 (`mpsjulialive/device.py`, `docs/development.md`, the
 section on `julia_live` under the GPU section). `kpm.jl` runs unchanged on
-the card, and dense recursions gain 1.3x to 9.4x on a V100 from kpmmaxm
-64 to 256. The block-sparse tensors of a sector also run on the card, with
+the card, and dense recursions gain 2.2x and 5.5x on a V100 at kpmmaxm
+128 and 256 with real tensors (1.3x to 9.4x from 64 to 256 with complex
+ones). The block-sparse tensors of a sector also run on the card, with
 the same moments, but about ten times slower than on one CPU core, and the
 CPU sector run beats the dense run on the card, so a sector recursion
 stays on the CPU with a `DeviceFallbackWarning`. A dense route of a sector
 on the card, with a projection of each Chebyshev vector as `"python"`
 does, was not built. Open for the author: whether to build it, and whether
 the fallback stays the rule (it was picked overnight by an agent in place
-of the author, from measurements at kpmmaxm 64 to 256).
+of the author, from measurements at kpmmaxm 64 to 512).
+
+A lead found on the way, not fixed. `julia_live` solves the upper band
+edge again on every KPM call (`mpsjulialive/dynamics.py`,
+`_max_energy_bound`, a cold solve of -H at maxm 20 and 5 sweeps from a
+random start), while `"python"` keeps it per session (`_bandwidth_max`).
+On a 30-site Heisenberg chain at Sz=0 and kpmmaxm 64 three calls on the
+same state gave 7.2249, 7.2184 and 7.2265 for a true top of 29/4 = 7.25,
+and the curves of <Sz_15 Sz_15> moved by up to 1.6e-3 of the peak, above
+the 1e-3 tolerance of the truncation check (the run also warned of a
+truncation error of 3e-3 there). An edge below the top is the documented
+design, covered by the margin of `kpm_scale`; the spread between calls is
+not. A cache needs an invalidation rule tied to H and the sweep settings,
+so it is left for the author.

@@ -810,7 +810,22 @@ the GPU section). Measured on Triton, one V100 (16 GB, FP64 7.8 TFLOPS)
 against one Xeon Gold 6248 core, CUDA.jl 5.11.3, CUDA 12.6 runtime, Julia
 1.10.3, BLAS on one thread. The case is the <Sz_15 Sz_15> correlator of a
 30-site Heisenberg chain at delta=0.1, ground state at maxm 64, recursion
-time only (the band-edge solves and the ground state stay on the CPU):
+time only (the band-edge solves and the ground state stay on the CPU).
+
+The element type matters, and the first table below is the complex one.
+`julia_live` builds H in the terms it is written in, so `Sx Sx + Sy Sy +
+Sz Sz` gives ComplexF64 tensors (Sy is imaginary), while the same H written
+`(S+ S- + S- S+)/2 + Sz Sz` gives Float64 tensors and the same energy to 10
+digits. `"python"` sweeps a real H in float64 either way
+(`backend.real_arithmetic`), and the QN tensors of a sector came out real.
+With a real H:
+
+| kpmmaxm | CPU, dense, real | GPU, dense, real, cold / warm | speedup (warm) |
+|---|---|---|---|
+| 128 | 321 s | 177 s / 144 s | 2.2x |
+| 256 | 1241 s | 226 s / 226 s | **5.5x** |
+
+With H written with Sy, complex tensors:
 
 | kpmmaxm | CPU, dense | GPU, dense, cold / warm | speedup (warm) |
 |---|---|---|---|
@@ -835,15 +850,16 @@ GPU node.
 `julia_live` on the CPU.** The same correlator (same chain, ground state
 at maxm 64, delta=0.1) on `itensor_version="python"` with NumPy on one
 core of the same type took 118 s at kpmmaxm 128 and 500 s at 256, for the
-whole call (band edges included). That is 5 to 6 times faster than the
-`julia_live` recursion on the CPU, and the V100 beats it only at 256, by
-1.7x (299 s against 500 s). So the card makes `julia_live` competitive for
-KPM at large kpmmaxm; it does not make it the fastest route at small
-kpmmaxm. The same call under JAX on the V100 was not measured: twice the
-ground state on the card did not finish in an hour, once padded to the
-KPM bond dimension and once unpadded, where every new bond shape compiles
-again (see "Cold versus warm" above). The `"python"` KPM on the card is
-the H200 table at the top of this file.
+whole call (band edges included), in real arithmetic. That is 2.7 and 2.5
+times faster than the real `julia_live` recursion on the CPU (321 s and
+1241 s). The V100 beats it only at 256, by 2.2x (226 s against 500 s); at
+128 one `"python"` core is faster than `julia_live` on the card. So the
+card makes `julia_live` competitive for KPM at large kpmmaxm; it does not
+make it the fastest route at small kpmmaxm. The same call under JAX on the
+V100 was not measured: twice the ground state on the card did not finish
+in an hour, once padded to the KPM bond dimension and once unpadded, where
+every new bond shape compiles again (see "Cold versus warm" above). The
+`"python"` KPM on the card is the H200 table at the top of this file.
 
 A conserved sector is the exception. Its block-sparse QN tensors run on
 the card and give the same moments, but slowly, since every block is its
@@ -859,8 +875,9 @@ own small kernel:
 | 30 sites, Sz=0, kpmmaxm 512, <Sz Sz> | 572 s | not run |
 
 At 30 sites the CPU sector run also beats the dense run on the card at
-every size measured: 101 s against 179 s at kpmmaxm 128, 199 s against
-299 s at 256, 572 s against 629 s at 512. So a sector recursion stays on
+every size measured, also with real dense tensors: 101 s against 144 s
+(real) and 179 s (complex) at kpmmaxm 128, 199 s against 226 s (real) and
+299 s (complex) at 256, 572 s against 629 s (complex) at 512. So a sector recursion stays on
 the CPU and warns (`DeviceFallbackWarning`). The ratio narrows with
 kpmmaxm (QN on the card is 11x slower at 128 and 6.7x at 256), so the rule
 should be measured again at larger sizes or on a newer ITensors.jl.
