@@ -984,6 +984,13 @@ fraction of the peak:
 So single precision is good to a few 1e-4 of the peak, and a larger
 `kpmmaxm` does not improve it.
 
+**`"julia_live"` on the CPU takes the new recursion too**, outside a
+conserved sector. The same 500 moments at `kpmmaxm` 128 took 161 s against
+236 s with the recursion of `kpm.jl`, measured in one process on a shared
+host, and 32 s against 60 s at 64. With H written with Sy it took 149 s,
+where the old one took 630 s. The curve error is the one of the card
+column above. The `"julia_live"`, CPU column is the old recursion.
+
 Two things about the kernels were measured on this card:
 
 - **TF32.** XLA multiplies float32 matrices with a 10-bit mantissa on an

@@ -1,5 +1,5 @@
-# The Chebyshev recursion of KPM on plain dense arrays, for a GPU
-# (device.py): the counterpart of pyitensor/kpmdevice.py, whose docstring
+# The Chebyshev recursion of KPM on plain dense arrays, on the CPU and on a
+# GPU (device.py): the counterpart of pyitensor/kpmdevice.py, whose docstring
 # has the reasons. Each step 2 H T_k - T_{k-1} is one density-matrix pass
 # over the direct sum of the two terms, with one eigh per site, where the
 # recursion of kpm.jl makes an apply with one eigh per site and then a QR
@@ -59,6 +59,21 @@ end
 
 const REAL_MPO_TOL = 1e-13   # chain.py's _REAL_MPO_TOL
 const REAL_STATE_TOL = 1e-13
+
+# Whether the recursion fits: dense tensors, one site leg each and a link
+# on every bond. A sector (QN tensors) does not, and takes kpm.jl.
+function supported(H, vs...)
+	any(hasqns, H) && return false
+	for v in vs
+		length(v) == length(H) || return false
+		for j in eachindex(v)
+			count(i -> hastags(i, "Site"), inds(v[j])) == 1 || return false
+			hasind(v[j], site_index(H, j)) || return false
+			j < length(v) && isnothing(linkind(v, j)) && return false
+		end
+	end
+	return all(j -> !isnothing(linkind(H, j)), 1:length(H)-1)
+end
 
 isreal_array(a) = eltype(a) <: Real || all(iszero, imag(a))
 
@@ -363,3 +378,5 @@ function kpm_moments_device(H, vi, vj, n, maxdim, cutoff, single, mode)
 	return DmrgpyKPMDevice.moments(H, vi, vj, Int(n), Int(maxdim),
 		Float64(cutoff), Bool(single), String(mode), check_kpm_moment)
 end
+
+kpm_moments_supported(H, vs...) = DmrgpyKPMDevice.supported(H, vs...)

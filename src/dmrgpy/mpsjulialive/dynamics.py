@@ -72,21 +72,11 @@ def _same_mps(vi,vj,maxm,cutoff):
 
 def _kpm_moments_full(jlmpo,vi,vj,n,kpmmaxm,kpmcutoff):
     """Chebyshev moments <vj|T_k(scaledH)|vi>, via the standard three-term
-    recursion T_{k+1} = 2*scaledH*T_k - T_{k-1}. The whole loop runs
-    natively in Julia (kpm.jl's kpm_moments_full, driven through
-    mpsalgebra.jl's own apply_op()/summps) rather than one
-    Python<->Julia round trip per Chebyshev step -- confirmed directly
-    that the per-step-round-trip version this replaced was ~1.7x slower
-    than the compiled ITensor v3 backend even with a warm Julia session
-    (30-site Heisenberg chain), which this closes. apply_op() (rather
-    than mpsalgebra.jl's applyoperator(), which does an extra, redundant
-    MPO contraction per call -- see its own docstring) roughly halves
-    the cost again on top of that, since this recursion is O(n moments)
-    calls and dominates KPM's total runtime."""
+    recursion T_{k+1} = 2*scaledH*T_k - T_{k-1}. The whole loop runs in
+    Julia: on plain arrays with one truncation per step (kpm_device.jl), on
+    the CPU or on the GPU, and for a conserved sector on ITensors with an
+    apply and a sum per step (kpm.jl), always on the CPU."""
     from .juliasession import Main as Mainjl
-    # on the GPU (device.set_backend("cuda")) a dense recursion runs on
-    # copies of the MPO and the two vectors there (kpm_device.jl), and only
-    # the moments come back; a sector stays on the CPU, with a warning
     from . import device
     from .device import julia_error_as_runtime
     try:

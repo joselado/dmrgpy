@@ -10437,8 +10437,10 @@ their site tensors as plain arrays and runs the recursion of the next
 section on them. It names no CUDA type, so the same code runs on `Array`,
 which is how it is tested without a card. Only the moments come back. The
 ground state, the band edges, the exact first moments and the sector
-windows stay on the CPU, and the CPU recursion is still the one of
-`kpm.jl`.
+windows stay on the CPU. With the switch off the same code runs on the
+CPU, and the recursion of `kpm.jl`, an apply and a sum per step, is taken
+only where `kpm_moments_supported` refuses the operands, a conserved
+sector above all.
 
 H written with Sy has ComplexF64 tensors although H is real. `real_mpo`
 and `real_vector` bring such an MPO and a state that is real up to a phase

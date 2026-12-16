@@ -1,6 +1,7 @@
 """The KPM recursion written for a device (pyitensor/kpmdevice.py under JAX,
 mpsjulialive/kpm_device.jl on arrays): one density-matrix pass per
-Chebyshev step instead of an apply and a sum.
+Chebyshev step instead of an apply and a sum. julia_live takes it on the
+CPU too, for dense tensors.
 
 The kernels do not name a card, so they are tested here on the CPU, where
 JAX and plain Julia arrays run the same code. The references are the host
@@ -71,7 +72,7 @@ def _setup(chain, backend, pair, m=40):
 
 
 def _device_moments(chain, b, a, n, precision="double", place="auto"):
-    """Moments of X = H/10 through the device recursion, where it runs"""
+    """Moments of X = H/10 through the one-truncation recursion"""
     X = chain.hamiltonian*0.1
     if chain.itensor_version == "julia_live":
         from dmrgpy.mpsjulialive.juliasession import Main
@@ -91,6 +92,17 @@ def _device_moments(chain, b, a, n, precision="double", place="auto"):
 
 
 def _host_moments(chain, b, a, n):
+    """The recursion with an apply and a sum per step: NumPy, or kpm.jl,
+    which julia_live takes by itself only in a conserved sector"""
+    if chain.itensor_version == "julia_live":
+        from dmrgpy.mpsjulialive.juliasession import Main
+        from dmrgpy.mpsjulialive.mpo import MPO
+        H = MPO(chain.hamiltonian*0.1, MBO=chain).jlmpo
+        m, cut = chain.kpmmaxm, chain.kpmcutoff
+        out = (Main.kpm_moments_accelerated(H, b.jlmps, n, m, cut)[0]
+               if a is None else
+               Main.kpm_moments_full(H, b.jlmps, a.jlmps, n, m, cut))
+        return np.array([complex(z) for z in out])
     return np.array(kpmdmrg.general_kpm_moments_cpp_ext(
         chain, chain.hamiltonian*0.1, b, b if a is None else a, n, a is None))
 

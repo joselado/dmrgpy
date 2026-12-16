@@ -4359,5 +4359,9 @@ $\langle S^z_{15}S^z_{15}\rangle$ is as far from the converged one as
 before, $1.4\times10^{-4}$ of the peak at `kpmmaxm=128` on both routes.
 Where `kpmmaxm` cuts no bond the moments agree with the CPU ones to the
 cutoff, $3\times10^{-10}$ in the worst case we ran, and no longer to
-rounding. The recursions on the CPU under NumPy and in `kpm.jl` do not
-change (`tests/test_kpm_device_recursion.py`).
+rounding.
+
+`"julia_live"` takes the same recursion on the CPU too, when the chain has
+no conserved sector, so its KPM curves on the CPU move at the same level.
+The `"python"` recursion under NumPy and the `"julia_live"` one in a
+conserved sector do not change (`tests/test_kpm_device_recursion.py`).

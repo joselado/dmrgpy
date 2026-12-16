@@ -15,8 +15,9 @@ scaled MPO and the first vectors are copied to the card once, the products
 of the recursion run there, and only the moments come back. Each step is
 one density-matrix pass over 2 H T_k - T_{k-1}, with one eigh per site,
 on the host or on the card, whichever a short timing finds faster
-(set_eigh); kpm.jl's recursion, an apply and then a sum, stays the one of
-the CPU. The ground state, the band edges, the exact first moments and the
+(set_eigh). The same code runs on the CPU when the switch is off, and
+kpm.jl's recursion, an apply and then a sum, is the one of a conserved
+sector. The ground state, the band edges, the exact first moments and the
 sector windows stay on the CPU. set_precision("single") runs the products
 in single precision, for a card with slow double precision.
 
@@ -293,19 +294,21 @@ def kpm_operands(H, *vectors):
 
 
 def kpm_moments(H, vi, vj, n, kpmmaxm, kpmcutoff):
-    """(moments, direct) of the recursion on the GPU (kpm_device.jl), from
-    CPU operands; vj None for an autocorrelator, whose moments come in
-    pairs. None when the recursion runs on the CPU: the switch is off, or
-    a sector, with a DeviceFallbackWarning."""
-    if _NAME == "cpu":
-        return None
-    ops = kpm_operands(H, vi) if vj is None else kpm_operands(H, vi, vj)
-    if ops[0] is H:
-        return None
+    """(moments, direct) of the recursion on plain arrays (kpm_device.jl),
+    on the device selected, from CPU operands; vj None for an
+    autocorrelator, whose moments come in pairs. None when the operands
+    do not fit it, a sector above all, and kpm.jl's recursion is the one
+    to take; with the GPU on, a sector warns (DeviceFallbackWarning)."""
     from .juliasession import Main
+    vectors = (vi,) if vj is None else (vi, vj)
+    ops = kpm_operands(H, *vectors)
+    if not bool(Main.kpm_moments_supported(H, *vectors)):
+        return None
+    gpu = _NAME != "cpu"
     return Main.kpm_moments_device(ops[0], ops[1],
                                    None if vj is None else ops[2], n, kpmmaxm,
-                                   kpmcutoff, _PRECISION == "single", _EIGH)
+                                   kpmcutoff, gpu and _PRECISION == "single",
+                                   _EIGH if gpu else "host")
 
 
 def _first_line(ex):

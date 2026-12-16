@@ -125,10 +125,10 @@ print(device.device_info())      # for example "julia_live: cuda, Tesla V100-SXM
 
 The ground state stays on the CPU here too, and
 `device.set_precision("single")` is the switch for single precision.
-On the same consumer card the recursion is about 2.5 times faster than
-`julia_live` on one CPU core in double precision, and about 6 times faster
-in single precision, at `kpmmaxm=128`. On the CPU the `"python"` backend
-runs the same KPM about 2.5 times faster than `julia_live`.
+A V100 gives about the same times as for `"python"` above. On the
+consumer card the recursion is about 1.6 times faster than `julia_live` on
+one CPU core in double precision at `kpmmaxm=128`, and about 4 times
+faster in single precision.
 In a conserved sector the recursion stays on the CPU, with a warning,
 since there the CPU is 7 to 11 times faster. The switch turns on the
 signal handling of Julia, which the GPU needs, so in that script Ctrl-C
