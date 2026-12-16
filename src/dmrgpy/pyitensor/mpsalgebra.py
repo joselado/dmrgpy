@@ -401,6 +401,30 @@ _SUM_METHODS = ("exact", "densitymatrix")
 # Which implementation _sum_densitymatrix runs, read at call time: "arrays"
 # (_sum_densitymatrix_arrays, the default since 2026-12-06) or "itensor"
 # (_sum_densitymatrix_itensor, the reference it is tested against).
+
+def _pad_kept(U, keep):
+    """The kept eigenvectors U of a density-matrix truncation, with zero
+    columns appended up to the dimension of backend.set_pad_bonds when it
+    is on, as svd() pads its bonds; (U, keep) as they are otherwise.
+
+    The density-matrix apply and sum choose every bond by eigh_truncate,
+    never by svd(), so before 2026-12-16 they ignored the padding, and
+    since they became the KPM default (2026-12-06) every Chebyshev step
+    minted new bond shapes. Under JAX each new shape compiles its kernels
+    again: on 30 sites at kpmmaxm=128, 40 moments compiled about 15000
+    kernels cold and 14000 more warm, padded or not. Exact for the state:
+    a zero column contributes nothing to it, the carries along it are
+    zero, and an output stays right-orthogonal on its kept directions
+    (what right_orthogonal= of the sum relies on), as for svd()'s
+    padding."""
+    pad_to = bk.pad_bonds()
+    if not pad_to or keep >= pad_to:
+        return U, keep
+    xp = bk.xp()
+    U = xp.concatenate([U, xp.zeros((U.shape[0], pad_to - keep),
+                                    dtype=U.dtype)], axis=1)
+    return U, pad_to
+
 SUM_DENSITYMATRIX_KERNEL = "arrays"
 
 
@@ -525,7 +549,7 @@ def _sum_densitymatrix_arrays(chains, cutoff=0.0, maxdim=None, right_orthogonal=
             cap += X[a][j].shape[2]
         if maxdim:
             cap = min(cap, int(maxdim))
-        U, keep = eigh_truncate(mat, cutoff, cap)
+        U, keep = _pad_kept(*eigh_truncate(mat, cutoff, cap))
         bnew = Index(keep, tags="Link,l={}".format(j + 1))
         if left is None:
             tensors[j] = ITensor((phys[j], bnew), U.reshape(d, keep))
@@ -606,8 +630,8 @@ def _sum_densitymatrix_itensor(chains, cutoff=0.0, maxdim=None):
     The inputs are not modified and need no canonical form, since the
     environments are exact in any gauge. Every step is an ITensor
     contraction or an eigh, so this runs on the JAX backend as it is; only
-    the spectrum of rho, O(chi), comes to the host. set_pad_bonds is not
-    honoured: the bonds come out at the kept dimension."""
+    the spectrum of rho, O(chi), comes to the host. set_pad_bonds pads
+    every bond with zero columns (_pad_kept)."""
     chains = list(chains)
     nchain = len(chains)
     n = chains[0].length()
@@ -685,7 +709,7 @@ def _sum_densitymatrix_itensor(chains, cutoff=0.0, maxdim=None):
             cap += xl[a][j].dim
         if maxdim:
             cap = min(cap, int(maxdim))
-        U, keep = eigh_truncate(mat, cutoff, cap)
+        U, keep = _pad_kept(*eigh_truncate(mat, cutoff, cap))
         # rho = Phi Phi^dag with Phi the projected sum as a (rows, rest)
         # matrix, so the sum is approximated by U U^dag Phi: the site
         # tensor is U as it is, on (rows, new bond), and each carry takes
@@ -1154,7 +1178,7 @@ def _apply_densitymatrix_arrays(K, x, cutoff=0.0, maxdim=None):
         cap = a * k
         if maxdim:
             cap = min(cap, int(maxdim))
-        U, keep = eigh_truncate(mat, cutoff, cap)
+        U, keep = _pad_kept(*eigh_truncate(mat, cutoff, cap))
         bnew = Index(keep, tags="Link,l={}".format(j))
         if b_ind is None:
             tensors[j] = ITensor((bnew, s_out[j]), U.T.reshape(keep, o))
@@ -1219,8 +1243,8 @@ def _apply_densitymatrix_itensor(K, x, cutoff=0.0, maxdim=None):
     modified and need no canonical form, since the environments are exact
     in any gauge. Every step is an ITensor contraction or an eigh, so this
     runs on the JAX backend as it is; only rho's spectrum, O(chi), comes to
-    the host. set_pad_bonds is not honoured: the bonds come out at the kept
-    dimension, so under jit the shapes follow it."""
+    the host. set_pad_bonds pads every bond with zero columns
+    (_pad_kept), so under jit the shapes stay fixed."""
     n = K.length()
     if x.length() != n:
         raise ValueError("_apply_densitymatrix: MPO has %d sites, MPS has %d"
@@ -1286,7 +1310,7 @@ def _apply_densitymatrix_itensor(K, x, cutoff=0.0, maxdim=None):
         cap = xl[j - 1].dim * kl[j - 1].dim
         if maxdim:
             cap = min(cap, int(maxdim))
-        U, keep = eigh_truncate(mat, cutoff, cap)
+        U, keep = _pad_kept(*eigh_truncate(mat, cutoff, cap))
         # rho = Phi Phi^dag with Phi = R as a (rows, rest) matrix, so the
         # product is approximated by U U^dag Phi: the site tensor is U as
         # it is, on (new left bond, s'_j, b), and the carry is U^dag Phi.

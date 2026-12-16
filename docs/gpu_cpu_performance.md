@@ -155,6 +155,21 @@ manifold of bond dimension K instead of its Krylov expansion. That route is
 exempt from padding now, see "`set_pad_bonds` used to change one-site TDVP
 (fixed)" below.
 
+**The density-matrix apply and sum ignored the padding until
+2026-12-16.** Since 2026-12-06 they are the default apply and sum of the
+KPM recursion, and they choose every bond by an eigh of the density
+matrix, never by `svd()`, so `set_pad_bonds` did not reach them. Where
+`maxdim` cuts every bond (30 sites at kpmmaxm 32) the shapes stayed fixed
+anyway, but where the cutoff decides the bond (30 sites at kpmmaxm 128),
+every Chebyshev step minted new shapes. Measured with JAX on a CPU node:
+40 moments compiled 15189 kernels cold and 14122 again warm, padded or
+not, about 600 s of compiling per call, and on a V100 a first call at
+kpmmaxm 128 had not finished after 72 minutes. `mpsalgebra._pad_kept` now
+pads their bonds with zero columns as `svd()` does: 20 moments compile
+1528 kernels cold and none warm. Padded and unpadded moments agree to
+3.5e-9 of mu_0 on 16 sites at kpmmaxm 24 with NumPy, a change of which
+vectors a truncated recursion keeps.
+
 Related: run KPM with `kpmmaxm == maxm`. Otherwise the ground-state solve
 and the moment recursion have two separate shape families and every kernel
 is compiled twice.
