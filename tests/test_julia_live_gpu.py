@@ -1,13 +1,16 @@
 """The KPM recursion of itensor_version="julia_live" on a GPU
-(mpsjulialive/device.py). Skipped unless Julia, CUDA.jl and a working GPU
-are all there.
+(mpsjulialive/device.py), for spins and for fermions, on one site and
+between two sites. Skipped unless Julia, CUDA.jl and a working GPU are all
+there.
 
 On dense sites the scaled MPO and the vectors are copied to the card and
 the recursion runs there: at 8 sites with kpmmaxm=40 no bond is cut by
-kpmmaxm, so its moments are those of the CPU recursion to rounding, on
-the accelerated and on the full route. A recursion of a conserved sector,
-on block-sparse QN tensors, stays on the CPU, where it is faster, warns,
-and gives the curve of ED.
+kpmmaxm, so its moments are those of the CPU recursion to rounding, on the
+accelerated route (an autocorrelator) and on the full one (two vectors,
+for a pair on two sites, where a fermion pair carries its Jordan-Wigner
+string between them). A recursion of a conserved sector, on block-sparse
+QN tensors, stays on the CPU, where it is faster, warns, and gives the
+curve of ED.
 
 The switch turns on Julia's signal handlers, which can only happen before
 Julia starts, so in a session where an earlier test started it these
@@ -20,10 +23,14 @@ import warnings
 import numpy as np
 import pytest
 
-from dmrgpy import spinchain
+from dmrgpy import fermionchain, spinchain
 
-ES = np.linspace(-2.0, 8.0, 401)
+ES = np.linspace(-4.0, 6.0, 401)
 DELTA = 0.15
+# a dense curve against ED: the DMRG window comes from a short band-edge
+# solve and sets the number of moments, so on the CPU these curves are
+# 5e-4 to 9e-4 of the peak off ED, spins and fermions, onsite and nonlocal
+BOUND_DENSE = 2e-3
 
 
 @pytest.fixture
@@ -44,8 +51,11 @@ def cuda_device():
     device.set_backend("cpu")
 
 
-def _xxz_chain(field, n=8):
-    """XXZ chain in a uniform field, which conserves Sz only"""
+def _xxz_chain(field=0.0, n=8):
+    """XXZ chain in a uniform field, which conserves Sz only. At zero field
+    the ground state is a singlet well separated from the rest; at 0.3 the
+    Sz=-1 level lies 1.3e-3 above it, so the field is used in a sector
+    only."""
     sc = spinchain.Spin_Chain([2]*n)
     h = sum(sc.Sx[i]*sc.Sx[i+1] + sc.Sy[i]*sc.Sy[i+1]
             + 0.6*sc.Sz[i]*sc.Sz[i+1] for i in range(n-1))
@@ -54,71 +64,113 @@ def _xxz_chain(field, n=8):
     return sc
 
 
-def _julia(sc):
-    sc.setup_julia()
-    sc.maxm, sc.nsweeps = 40, 10
-    return sc
+def _tv_chain(n=8):
+    """Spinless t-V chain with a weak onsite energy at one edge, which
+    breaks the reflection symmetry"""
+    fc = fermionchain.Fermionic_Chain(n)
+    h = sum(-(fc.Cdag[i]*fc.C[i+1] + fc.Cdag[i+1]*fc.C[i])
+            for i in range(n-1))
+    h = h + sum(0.7*fc.N[i]*fc.N[i+1] for i in range(n-1)) + 0.13*fc.N[0]
+    fc.set_hamiltonian(h)
+    return fc
 
 
-@pytest.mark.parametrize("accelerate", [True, False],
-                         ids=["accelerated", "full"])
-def test_dense_moments_on_the_card_are_the_cpu_ones(cuda_device, accelerate):
-    """The Chebyshev moments <a|T_k(X)|a> of a = Sz_2|GS> at zero field,
-    X = H/5, from the same operator and the same state on both devices.
-    The operands the recursion receives are checked to be on the card, and
-    a fallback to the CPU fails the test."""
+def _julia(chain):
+    chain.setup_julia()
+    chain.maxm, chain.nsweeps = 40, 10
+    return chain
+
+
+# (id, chain builder, pair (A, B) of S_AB(w)), on dense sites
+DENSE = [
+    ("spin-onsite", _xxz_chain, lambda c: (c.Sz[2], c.Sz[2])),
+    ("spin-nonlocal", _xxz_chain, lambda c: (c.Sz[2], c.Sz[5])),
+    ("fermion-onsite", _tv_chain, lambda c: (c.C[3], c.Cdag[3])),
+    ("fermion-nonlocal", _tv_chain, lambda c: (c.C[2], c.Cdag[5])),
+]
+
+
+@pytest.mark.parametrize("make,pair,accelerate", [
+    pytest.param(make, pair, True, id=name) for name, make, pair in DENSE]
+    + [pytest.param(_xxz_chain, DENSE[0][2], False, id="spin-onsite-full")])
+def test_dense_moments_on_the_card_are_the_cpu_ones(cuda_device, make, pair,
+                                                    accelerate):
+    """The Chebyshev moments <A^dag GS|T_k(X)|B GS> with X = H/10, from the
+    same operator and the same two vectors on both devices. An onsite pair
+    takes the accelerated route, a pair on two sites (two vectors) the full
+    one. The operands the recursion receives are checked to be on the
+    card, and a fallback to the CPU fails the test."""
     from dmrgpy.mpsjulialive import dynamics as jd
     from dmrgpy.mpsjulialive.device import DeviceFallbackWarning
     from dmrgpy.mpsjulialive.juliasession import Main
     from dmrgpy.mpsjulialive.mpo import MPO
-    sc = _julia(_xxz_chain(0.0))
-    sc.kpmmaxm = 40
-    a = sc.applyoperator(sc.Sz[2], sc.get_gs())
-    X = sc.hamiltonian*0.2
+    c = _julia(make())
+    c.kpmmaxm = 40
+    A, B = pair(c)
+    gs = c.get_gs()
+    b = c.applyoperator(B, gs)
+    ad = c.applyoperator(A.get_dagger(), gs)
+    X = c.hamiltonian*0.1
     on_card = Main.seval("x -> all(t -> ITensors.NDTensors.data("
                          "ITensors.storage(t)) isa CUDA.CuArray, x)")
     with warnings.catch_warnings():
         warnings.simplefilter("error", DeviceFallbackWarning)
-        operands = cuda_device.kpm_operands(MPO(X, MBO=sc).jlmpo, a.jlmps)
-    assert all(bool(on_card(x)) for x in operands)
-    with warnings.catch_warnings():
-        warnings.simplefilter("error", DeviceFallbackWarning)
-        mg = jd.general_kpm_moments(sc, X, a, a, 60, accelerate)
+        operands = cuda_device.kpm_operands(MPO(X, MBO=c).jlmpo, b.jlmps,
+                                            ad.jlmps)
+        assert all(bool(on_card(x)) for x in operands)
+        mg = jd.general_kpm_moments(c, X, b, ad, 60, accelerate)
     cuda_device.set_backend("cpu")
-    mc = jd.general_kpm_moments(sc, X, a, a, 60, accelerate)
-    assert np.max(np.abs(mg - mc)) < 1e-10*abs(mc[0])
+    mc = jd.general_kpm_moments(c, X, b, ad, 60, accelerate)
+    # ||B GS|| ||A^dag GS||, the bound of every moment
+    scale = np.sqrt(abs(complex(Main.overlap(b.jlmps, b.jlmps)))
+                    * abs(complex(Main.overlap(ad.jlmps, ad.jlmps))))
+    assert np.max(np.abs(mg - mc)) < 1e-10*scale
 
 
-def test_dense_curve_on_the_card_matches_ed(cuda_device):
-    """<Sz_2 Sz_2> at zero field against ED, to the window of the short
-    band-edge solve of DMRG, which sets the number of moments (6e-4 of the
-    peak on the CPU too)."""
+@pytest.mark.parametrize("make,pair", [
+    pytest.param(make, pair, id=name) for name, make, pair in DENSE])
+def test_dense_curve_on_the_card_matches_ed(cuda_device, make, pair):
+    """S_AB(w) on the card against ED, to the window of the short
+    band-edge solve of DMRG, which sets the number of moments (see
+    BOUND_DENSE)."""
     from dmrgpy.mpsjulialive.device import DeviceFallbackWarning
-    sc = _julia(_xxz_chain(0.0))
+    c = _julia(make())
     with warnings.catch_warnings():
         warnings.simplefilter("error", DeviceFallbackWarning)
-        _, y = sc.get_dynamical_correlator(name=(sc.Sz[2], sc.Sz[2]),
-                                           es=ES, delta=DELTA)
-    ref = _xxz_chain(0.0)
-    _, ye = ref.get_dynamical_correlator(name=(ref.Sz[2], ref.Sz[2]),
-                                         es=ES, delta=DELTA, mode="ED")
+        _, y = c.get_dynamical_correlator(name=pair(c), es=ES, delta=DELTA)
+    ref = make()
+    _, ye = ref.get_dynamical_correlator(name=pair(ref), es=ES, delta=DELTA,
+                                         mode="ED")
     y, ye = np.asarray(y), np.asarray(ye)
-    assert np.max(np.abs(y - ye)) < 2e-3*np.max(np.abs(ye))
+    assert np.max(np.abs(y - ye)) < BOUND_DENSE*np.max(np.abs(ye))
 
 
-def test_sector_recursion_stays_on_the_cpu(cuda_device):
-    """(Sx_2, Sx_5) at Sz=0 in a field of 0.3: two channels, at Sz=+2 and
-    Sz=-2, on QN tensors. They stay on the CPU with a warning, and the
-    curve is the one of ED, whose windows are exact here."""
+# (id, chain builder, pair, sector), pairs that change the charge
+SECTOR = [
+    ("spin-nonlocal-Sz", lambda: _xxz_chain(0.3), lambda c: (c.Sx[2], c.Sx[5]),
+     dict(Sz=0)),
+    ("fermion-onsite-Nf", _tv_chain, lambda c: (c.C[3], c.Cdag[3]),
+     dict(Nf=4)),
+    ("fermion-nonlocal-Nf", _tv_chain, lambda c: (c.C[2], c.Cdag[5]),
+     dict(Nf=4)),
+]
+
+
+@pytest.mark.parametrize("make,pair,sector", [
+    pytest.param(make, pair, sector, id=name)
+    for name, make, pair, sector in SECTOR])
+def test_sector_recursion_stays_on_the_cpu(cuda_device, make, pair, sector):
+    """A pair that changes the charge in a sector: its channels run on QN
+    tensors, stay on the CPU with a warning, and the curve is the one of
+    ED, whose windows are exact here."""
     from dmrgpy.mpsjulialive.device import DeviceFallbackWarning
-    ref = _xxz_chain(0.3)
-    ref.set_conserved_sector(Sz=0)
-    _, ye = ref.get_dynamical_correlator(name=(ref.Sx[2], ref.Sx[5]), es=ES,
-                                         delta=DELTA, mode="ED")
-    sc = _julia(_xxz_chain(0.3))
-    sc.set_conserved_sector(Sz=0)
+    ref = make()
+    ref.set_conserved_sector(**sector)
+    _, ye = ref.get_dynamical_correlator(name=pair(ref), es=ES, delta=DELTA,
+                                         mode="ED")
+    c = _julia(make())
+    c.set_conserved_sector(**sector)
     with pytest.warns(DeviceFallbackWarning):
-        _, y = sc.get_dynamical_correlator(name=(sc.Sx[2], sc.Sx[5]),
-                                           es=ES, delta=DELTA)
+        _, y = c.get_dynamical_correlator(name=pair(c), es=ES, delta=DELTA)
     y, ye = np.asarray(y), np.asarray(ye)
     assert np.max(np.abs(y - ye)) < 1e-6*np.max(np.abs(ye))
