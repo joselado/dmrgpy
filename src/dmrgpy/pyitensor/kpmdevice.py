@@ -274,6 +274,11 @@ def _eigh_place(rho):
     return _EIGH_CHOICE[key]
 
 
+class _Vector(list):
+    """The site arrays of a vector made by a step: on every bond the
+    columns beyond min(rank bound, size) are zero"""
+
+
 class _Recursion:
     """The scaled MPO as arrays, and the step of the recursion on lists of
     site arrays x[a,s,b]."""
@@ -323,7 +328,7 @@ class _Recursion:
              for t in _mps_arrays_lpr_device(psi)]
         self.size = max(self.size, _size_for(max(t.shape[2] for t in x),
                                              self.kpmmaxm))
-        return self._pad(x)
+        return x
 
     def mps(self, x):
         """The vector as an MPS with center 1, for the sector projection"""
@@ -345,7 +350,8 @@ class _Recursion:
     def _bond(self, j):
         """The padded dimension of the bond on the right of site j: one of
         _EDGE, size/4 and size, the smallest that holds every vector, so
-        that the ends of the chain add few shapes"""
+        that the ends of the chain add few shapes. Without size/4 a step
+        at 128 is 17% slower on 30 sites (RTX A2000)"""
         need = min(self.cap[j], self.size)
         for s in (min(_EDGE, self.size), self.size // 4):
             if need <= s:
@@ -353,10 +359,19 @@ class _Recursion:
         return self.size
 
     def _pad(self, x):
-        """x with its bonds padded with zeros, never cut"""
+        """x with its bonds at their padded dimensions. A vector made by a
+        step loses the zero columns that a smaller size gave it; any other
+        is never cut."""
         xp = _xp()
+        n = self.n
+        if isinstance(x, _Vector):
+            x = [t[:self._bond(j - 1) if j > 0 else 1, :,
+                   :self._bond(j) if j < n - 1 else 1]
+                 if (j > 0 and t.shape[0] > self._bond(j - 1))
+                 or (j < n - 1 and t.shape[2] > self._bond(j)) else t
+                 for j, t in enumerate(x)]
         dims = ([1] + [max(x[j].shape[2], self._bond(j))
-                       for j in range(self.n - 1)] + [1])
+                       for j in range(n - 1)] + [1])
         out = []
         for j, t in enumerate(x):
             da, db = dims[j] - t.shape[0], dims[j + 1] - t.shape[2]
@@ -388,7 +403,7 @@ class _Recursion:
             u = self._truncated_basis(rho, j)
             out[j], px, py = cut_site(hx, yy, u, x[j].shape[0], *w[j].shape[:2])
         out[0] = _jit(_first_site)(x[0], w[0], y[0], px, py)
-        return out
+        return _Vector(out)
 
     def _truncated_basis(self, rho, j):
         """The kept eigenvectors of rho as columns, padded with zero
@@ -416,6 +431,7 @@ class _Recursion:
 
     def overlap(self, bra, ket):
         """<bra|ket> as a device scalar"""
+        bra, ket = self._pad(bra), self._pad(ket)
         env = _xp().ones((1, 1), dtype=self.dtype)
         site = _jit(_overlap_site)
         for p, a in zip(bra, ket):
@@ -456,6 +472,9 @@ def moments(m, vi, vj, n, kpmmaxm, cutoff, check, project=None):
 
     v0 = rec.arrays(vi)
     w0 = v0 if vj is None else rec.arrays(vj)
+    # H|v> outgrows |v>, so the recursion starts one size above it and the
+    # kernels of the smaller size are never compiled
+    rec.size = _size_for(rec.size + 1, rec.kpmmaxm)
     am, a = v0, projected(rec.step(v0, v0, 1.0, 0.0))
     norm = bk.scalar(rec.overlap(v0, v0)).real
     if vj is not None:

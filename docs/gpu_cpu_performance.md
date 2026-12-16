@@ -999,7 +999,32 @@ Two things about the kernels were measured on this card:
   within 4%. The float32 speed of this card, about 8 TFLOPS, is the
   float64 speed of a V100, so the comparison covers both kinds of card.
 
-The times on a V100 are not measured yet with this recursion.
+**One V100 (16 GB), same case and same input as the tables of the old
+recursion above**, double precision, jax 0.7.1, CUDA.jl 5.11, host Xeon
+E5-2698, cold / warm:
+
+| kpmmaxm | `"python"`, old (warm) | `"python"`, new | `"julia_live"`, old (warm) | `"julia_live"`, new |
+|---|---|---|---|---|
+| 128 | 170 s | 35 s / 26 s | 157 s | 76 s / 31 s |
+| 256 | 229 s | 46 s / 41 s | 251 s | 39 s / 38.5 s |
+
+The old `"python"` column is in complex arithmetic and the new one in real
+arithmetic, since the recursion now finds a real problem by itself, so
+part of that gain is not the algorithm. The curves are within 1.4e-4 (128)
+and 2.4e-6 (256) of the peak of the CPU curve at `kpmmaxm` 512, as the CPU
+ones are. The V100 takes the eigh on the card from a matrix of 256 for
+`"python"`, where the A2000 takes the host. `kpmmaxm` 512 is not measured
+with the new recursion.
+
+**The first call of `"python"`** compiles 6 to 9 shapes per kernel when
+the first vector is one size below `kpmmaxm`, 36 kernels in all, since the
+recursion starts one size above its first vector and pads every vector in
+one pattern. This came after the A2000 table above, where it was 68. On
+that card at `kpmmaxm` 128 a first call of 20 moments went from 64 s to
+30 s, and the first call of 500 moments from 121 s to 104 s.
+`backend.set_compile_cache(folder)` keeps the kernels on disk: in the next
+process the same 20 moments took 4.6 s. The V100 table is from before this
+change too.
 
 ## Device compatibility, calculation by calculation
 

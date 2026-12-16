@@ -105,11 +105,13 @@ The calls of the script do not change. The recursion runs in double
 precision by default, which is the right choice on a data-centre card, and
 then the curve is as accurate as the CPU one. In single precision the
 curve has an error of a few $10^{-4}$ of its peak, which a larger
-`kpmmaxm` does not reduce. On a consumer card (RTX A2000) and a 30-site
-chain the recursion is about 1.5 times faster than one CPU core in double
-precision, and about 3 times faster in single precision. The first
-correlator of a script also compiles the kernels, which takes about one
-minute, so at `kpmmaxm=128` the gain starts with the second one.
+`kpmmaxm` does not reduce. For a 30-site chain, a V100 runs the
+recursion in about 30 s at `kpmmaxm=128` and 40 s at 256, where one CPU
+core takes about 2 and 8 minutes. On a consumer card (RTX A2000) it is
+about 1.5 times faster than one CPU core in double precision at 128, and
+about 3 times faster in single precision. The first correlator of a script
+also compiles the kernels. `backend.set_compile_cache(folder)` keeps them
+on disk, so that the next script does not compile them again.
 
 The `itensor_version="julia_live"` backend has its own switch for the same
 recursion. It needs the Julia package CUDA.jl in the Julia environment of

@@ -584,6 +584,20 @@ def kpm_backend():
     return _KPM_BACKEND or _NAME
 
 
+def set_compile_cache(folder):
+    """Keep the kernels that JAX compiles in this folder, so that the next
+    process that runs the same shapes on the same card loads them instead
+    of compiling. None turns it off. It is JAX's own persistent cache, with
+    the lower bound on the compile time of a stored kernel removed, since
+    these kernels take about a second each. Call it before the first
+    calculation."""
+    import jax
+    jax.config.update("jax_compilation_cache_dir",
+                      None if folder is None else str(folder))
+    jax.config.update("jax_persistent_cache_min_compile_time_secs",
+                      1.0 if folder is None else 0.0)
+
+
 def set_kpm_precision(name="double"):
     """The precision of the products of the KPM recursion on a device
     (kpmdevice.py): "double" (default) or "single". Single is for a card

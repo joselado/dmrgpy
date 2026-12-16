@@ -10402,7 +10402,10 @@ too small to pay for their dispatch. `pyitensor/kpmdevice.py` and
   eigh is in double precision always, also when the products are not.
 - **Padded, jitted kernels (`"python"`).** Every product of a site is one
   `jax.jit` kernel, and the bonds are padded with zeros to a power of two,
-  at most `kpmmaxm`. `set_pad_bonds` is not read. The autotuner of XLA is
+  at most `kpmmaxm`. `set_pad_bonds` is not read. The recursion starts one
+  size above its first vector, since H|v> outgrows |v>, and the ends of the
+  chain take two smaller sizes; both keep the number of compiled shapes
+  low. `backend.set_compile_cache(folder)` is JAX's persistent cache. The autotuner of XLA is
   off for these kernels (`_COMPILER_OPTIONS`), since it compiled for
   minutes.
 
