@@ -124,7 +124,13 @@ shape, so:
 | KPM (same chain) | 64.2 s | 4.93 s |
 
 A script that does one calculation and exits pays the cold price; a sweep
-inside one process pays it once. At kpmmaxm=160 on the device that is the
+inside one process pays it once. The cold price grows with the chain, and it
+is much higher on a card than on a CPU, since XLA compiles each new shape
+for the device more slowly. Measured on 2026-12-16 with JAX on a CPU, a
+Heisenberg ground state at nsweeps 4 took 25 s cold and 0.6 s warm at
+n=8, maxm=30, 114 s and 1.9 s at n=16, maxm=64, and 199 s and 5.0 s at
+n=30, maxm=64. On a V100 the same 30-site ground state at 8 sweeps had not
+finished after an hour, cold and unpadded, nor padded to 128. At kpmmaxm=160 on the device that is the
 difference between 2.8x and 5.0x against the CPU.
 
 **`backend.set_pad_bonds(K)`** attacks exactly this: freezing every bond
