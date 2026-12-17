@@ -8514,6 +8514,22 @@ lists:
   a large cluster each twist takes hours, so the twists can run as
   separate jobs and be averaged afterwards.
 
+`nrgsu2.py` runs the exact-shell route on spin multiplets when the start
+shell has the spin symmetry (zero field). Its builders are those of
+`nrgspectral` plus the total S^+ between the eigenstates;
+`nrgsu2.multiplets` checks the symmetry, raises `SU2Error` (a
+`ValueError`) without it, and keeps one highest-weight state per
+multiplet with the reduced elements of every operator. `iterate`,
+`spectral_poles` and `impurity_poles` are those of `nrgspectral` on the
+blocks (Q, 2S), with keep counted in states and the result in the same
+`NRGSpectrum`, so the poles of the two routes are equal to roundoff.
+`nrgspectral.py` is not changed by it, and its private helpers
+(`_truncate`, `_Collector`, `_last_omega`, `_logsumexp`) are shared, so
+a change of the truncation or of the mesh rule there goes into
+`nrgsu2` too. Not offered: the device, `stop_tol`, the storage modes
+and the twist average of `impurity_didv`. The derivation, the checks
+and the timings are in `docs/new_methods/su2_nrg/README.md`.
+
 ### 4.8k Several spins on the metal, and an Anderson level (`ysr._chain_on_metal`)
 
 `spin_chain_on_metal(ns, n, site=[...])` with a list of spins and
