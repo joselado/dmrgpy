@@ -647,6 +647,111 @@ property of the discretized model, and then Lambda or nz is the
 keyword, or `sector` to solve every twist in one sector. It warns
 above 0.05. None of these bounds is calibrated yet.
 
+How is the head at maxm/2 of `basis_change` built? Since 2026-12-17 it
+starts from the full head, the author's pick. Before, it was a second
+cold solve of the sector at maxm/2, from a random start. The noise of
+that start is 3 to 6 times the truncation that `basis_change` measures
+(`reproducible_head_design.md`), so `basis_change` moved between
+repeats of one twist. Now `sector_state` keeps the
+solved state as it is in its sector, before the promotion to dense
+indices (`head_sector_wf`). `_half_state` makes a new copy of the head
+chain, sets the same sector, and puts that state on the new session.
+It cuts the state to maxm/2 by an SVD sweep: from the last site to the
+first, each bond keeps its maxm/2 largest Schmidt values over all
+charge blocks. Then it sweeps the state at maxm/2 in its sector,
+min(nsweeps, max(8, nsweeps/3)) times, the rule of the warm scans of
+`subgapscan`. The full head, the charge scan and its starts do not
+change, and the spread of the starts is still the one of the charge
+scan (`_start_spread`). The states joined into the basis at T > 0 get
+their half state the same way.
+
+Why this route? A state of a sector cannot go from one session to
+another as it is, since each session makes its own site indices with
+charges, also for the same sector of the same chain. So the session has
+one new method, `rebase_sector_mps(wf, maxdim)`, on v3 and on "python".
+It relabels the site indices of the state onto those of the session
+(they have the same charge blocks) and cuts it. On v3 this is
+`replaceSiteInds` and two `position` sweeps. On "python" it is the
+relabeling of `promote_mps` and the cut by the grading of the sector
+(`Grading.cut`), so the state stays graded. The warm state then goes in
+by `set_initial_wf_guess`, and the rest is the solve of `sector_state`.
+So the half head keeps its own sweep record, energy and maxm, and
+`real_export`, the key of a deferred TASK and the SU(2) members read it
+as before. A route that solves the half head on the way up, before the
+full head (the nested path of `reproducible_head_design.md`), would
+change the full solve, which we did not want. A promotion and back does
+not work, since a dense state has no charge labels on its links.
+
+Why 8 sweeps and no stop on the energy? We measured one warm half of
+the 10-orbital head (Nf = 24, maxm 128 to 64, v3). The energy moves
+only while the noise of the sweeps is on. With 8 sweeps it settles at
+sweep 6, and 30 sweeps give the same energy to 3e-14. With 30 sweeps
+the energy is flat to 1e-14 from sweep 4 to 15, 2.2e-9 above its final
+value, and drops when the noise stops. So a stop on the energy would end
+on that plateau, with the wrong state. The floor of 8 is also the one
+`subgapscan` measured for "python", where 6 warm sweeps missed ED by
+7e-9 on 4 sites.
+
+What did we check? On d22 (2026-12-17) we used the small heads of the
+tests (the dimer on 5 Wilson sites at maxm 24 and 16, and the trimer on
+4 Wilson sites at maxm 24; 6 seeds each, 3 cold halves per seed, v3 and
+"python") and the 10-orbital head:
+
+- The warm half stays in its sector: |<(N - Nf)^2>| is at most 5e-14 on
+  both backends, and 2<S^z> is the sector to 7e-16. On v3 the noise of
+  the warm sweeps does not move it out, since it acts inside the charge
+  blocks.
+- Its energy lies between that of the full state and that of its start,
+  the full state cut to maxm/2. For the dimer at maxm 24 the cut is
+  9.7e-4 (v3) and 1.1e-3 ("python") above the warm half, which is 4.8e-3
+  and 4.7e-3 above the full state.
+- Two warm halves from one full state are the same to the bit, every
+  time.
+- Against the cold halves: on the dimer at maxm 24 the warm half is
+  within 4e-15 of the best cold half on v3, and 4e-13 to 4.5e-8 below it
+  on "python". At maxm 16 it is up to 3e-10 above the best cold half,
+  inside the 4e-11 to 4e-10 spread of the cold halves. On the trimer on
+  v3 it is not the lowest state: 2 of 10 cold solves find a state of the
+  same sector 1.04e-4 lower, 7% of the distance of the warm half to the
+  full state. The lower state is also a little closer to the full state
+  (1 - F = 1.520e-3 against 1.529e-3), and `basis_change` with it as the
+  half head is 0.0230 against 0.0235 with the warm half. "python" finds
+  the lower state warm. A likely cause, which we did not test, is that
+  the Schmidt values of the full state at the cut are only 2 to 3% apart
+  on the middle bonds there, so the cut picks between near-equal
+  directions and the warm sweeps stay in that basin.
+- On the 10-orbital Hubbard head of `ladder.py` (U = 0.6, t = 0.3,
+  v on orbital 0, z = 0, T = 4e-4, maxm 128, v3, TASK inline) we solved
+  one twist and then called `head_tail_poles(info=True)` five more times
+  on the same full head, with the half heads of the head and of its
+  three joined states solved warm and cold in turn. Warm, `basis_change`
+  was 0.0820 three times, equal to 4e-11. Cold, it was 0.0822, 0.0759
+  and 0.0714. The half stage took 62 to 63 s warm and 151 to 160 s cold
+  (four half states), and the whole `basis_change` 97 to 100 s against
+  187 to 197 s. With the TASK deferred, as in the twist ladder, one
+  twist took 392 s against 477 s before, the half stage 62 s against
+  151 s, and the peak memory stayed at 0.45 GB, although every head
+  state now keeps its state in the sector too. In this twist the warm
+  half of the head was 1.4e-7 below
+  all three cold ones (6.39e-6 above the full head, against 6.53e-6).
+  In a separate solve of the same sector (Nf = 24, one `sector_state`
+  call, not the charge scan) the warm half was 6.54e-6 above its full
+  state, and two of three cold halves were lower, by 3.6e-8 and 1.6e-7.
+  So the warm half is not always the lowest state at maxm/2, also here,
+  but it lies inside the spread of the cold halves.
+- On the exact head, whose state the half head holds whole,
+  `basis_change` is 6.1e-15 ("python") and 1.6e-11 (v3), the noise of
+  the tail. On the truncated dimer `basis_change` is 0.763 ("python")
+  in four calls, the same to the bit; with the cold half head the four
+  calls spread by 5.9e-5.
+
+What is open? The warm half reads one basin of the half head. A lower
+state at maxm/2 can exist, as on the trimer on v3, and `basis_change`
+then compares with a half head that is not the lowest one; there it
+was 2% too large. Taking the
+lower of the warm half and one cold solve would find it more often, but
+it brings back the noise of the start and the cost of a cold solve.
+
 How do we put TASK on a GPU while the rest stays on one core? On a
 cluster of many orbitals TASK is about half of a twist, and it is the
 one part that a card speeds up. So the route can run in two stages.

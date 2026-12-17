@@ -742,6 +742,53 @@ class Chain:
             return wf
         return sectortk.promote_chain(wf, self.dense_sites)
 
+    def rebase_sector_mps(self, wf, maxdim):
+        """A state of this chain's conserved sector solved on another
+        session (a copy of the chain, whose graded site set is its own),
+        put on this session's sector sites and cut to at most maxdim
+        states per bond (maxdim <= 0 cuts nothing), with its norm. The
+        two site sets come from the same site types and quantum numbers,
+        so the relabeling of promote_chain is exact; the state is then
+        graded and cut by Grading.cut, which keeps the largest Schmidt
+        values of every bond, merged over the charge blocks. Raises
+        ValueError for a state whose sites carry no charges or other
+        ones, and for a state with more than grading.LOSS_TOL of its
+        weight outside the sector. The counterpart of chain_session.h's
+        Chain::rebase_sector_mps; the warm start of the half head of
+        nrgclustermps (_half_state). It runs on the array namespace of
+        backend.py, and on JAX it gives the NumPy state to rounding
+        (test_nrgclustermps_warm_half.py, full suite)."""
+        if not self.sector:
+            raise ValueError("Chain.rebase_sector_mps: no conserved sector is "
+                             "set on this chain")
+        n = self.sites.length()
+        if wf.length() != n:
+            raise ValueError("Chain.rebase_sector_mps: a state of %d sites on "
+                             "a chain of %d" % (wf.length(), n))
+        for i in range(1, n + 1):
+            s = next((ind for ind in wf.A(i).inds
+                      if ind.hastags("Site") and ind.plev == 0), None)
+            t = self.sites.si(i)
+            if (s is None or not s.hasqns() or s.dim != t.dim
+                    or s.qnnames != t.qnnames or list(s.qn) != list(t.qn)):
+                raise ValueError(
+                    "Chain.rebase_sector_mps: the site %d of the state does "
+                    "not carry the quantum numbers of the sector sites of "
+                    "this chain (a dense state, or a state of other site "
+                    "types or quantum numbers)" % i)
+        out = sectortk.promote_chain(wf, self.sites)
+        grading = Grading(self.sites, self.sector)
+        maxdim = int(maxdim)
+        if maxdim > 0:
+            ok = grading.cut(out, maxdim)
+        else:
+            ok = grading.grade(out)
+        if not ok:
+            raise ValueError("Chain.rebase_sector_mps: %.3g of the weight of "
+                             "the state is outside the sector %s"
+                             % (grading.last_loss, self.sector))
+        return out
+
     def _reject_sector(self, where):
         """Refuse a calculation that a sector cannot mean anything for.
         METTS is the case: it averages over a thermal ensemble sampled from

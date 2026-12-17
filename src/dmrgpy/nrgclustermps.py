@@ -622,17 +622,31 @@ def sector_state(fc, Nf, Sz=None, maxm=None, nsweeps=None):
     graded. Returns (chain, E0); the chain records head_sector,
     head_energy, head_sweeps (the sweep record of the solve, one dict per
     sweep with energy, emin, emax, truncerr and maxdim, read from the
-    session before the promotion; None when the session keeps none) and
-    head_source, a copy of fc before the solve, from which the
-    certificate basis_change of head_tail_poles solves the same sector
-    again at maxm//2 (_half_state)."""
+    session before the promotion; None when the session keeps none),
+    head_source, a copy of fc before the solve, and head_sector_wf, the
+    solved state as it was in the sector, before the promotion (an MPS on
+    the charge-carrying site indices of the session of the solve). From
+    the last two the certificate basis_change of head_tail_poles solves
+    the same sector again at maxm//2, warm from this state
+    (_half_state)."""
     _check_version(fc.itensor_version)
     if Sz is None:
         Sz = Nf % 2
     if (Nf - Sz) % 2:
         raise ValueError("Nf and 2Sz must have the same parity, got %r and %r"
                          % (Nf, Sz))
-    src = _source_copy(fc)
+    return _solve_sector(_source_copy(fc), Nf, Sz, maxm=maxm, nsweeps=nsweeps)
+
+
+def _solve_sector(src, Nf, Sz, maxm=None, nsweeps=None, start=None):
+    """The solve of sector_state on a copy of the source chain src (a
+    chain without head states, _source_copy), which the result keeps as
+    head_source. start: None for a solve from a random start, or a head
+    state of the same sector and source (a chain of sector_state) whose
+    head_sector_wf is the start, put on the sector sites of the new
+    session and cut to the new maxm by an SVD sweep (the session's
+    rebase_sector_mps), then swept nsweeps times from there
+    (set_initial_wf_guess). Returns (chain, E0) as sector_state."""
     c = copy.deepcopy(src)
     c.head_source = src
     if maxm is not None:
@@ -640,11 +654,17 @@ def sector_state(fc, Nf, Sz=None, maxm=None, nsweeps=None):
     if nsweeps is not None:
         c.nsweeps = nsweeps
     c.set_conserved_sector(Nf=int(Nf), Sz=int(Sz))
+    if start is not None:
+        from . import mps
+        kept = start.head_sector_wf
+        handle = c._session.rebase_sector_mps(kept.cpp_handle, int(c.maxm))
+        c.set_initial_wf_guess(mps.MPS(c, cpp_handle=handle))
     e0 = float(np.real(c.gs_energy()))
     # the truncation of the solve, for the real gauge of the hand-over:
     # the promotion and the first read after it drop gs_certificate
     nrgmps.keep_sweep_record(c, e0)
     c.head_sweeps = _session_sweeps(c)
+    c.head_sector_wf = c.wf0.copy() # still on the charge-carrying sites
     c.promote_to_dense()
     c.head_sector = dict(Nf=int(Nf), Sz=int(Sz))
     c.head_energy = e0
@@ -1912,6 +1932,9 @@ def tail_poles(c, k0, tips, wilson=None, keep=2000, T=0.0,
 # run that calibrates them on the clusters M2 and M3 of section 5.
 BASIS_CHANGE_TOL = 0.05 # the curve of a tip moves by at most this, in units
 # of its peak, between the head at maxm//2 and the head at maxm
+HALF_SWEEPS_MIN = 8 # the half head of basis_change is swept warm from the
+HALF_SWEEPS_DIV = 3 # full state min(nsweeps, max(HALF_SWEEPS_MIN, nsweeps
+# // HALF_SWEEPS_DIV)) times (_half_sweeps; provisional)
 HANDOVER_CHANGE_TOL = 0.05 # the tail curve of a tip moves by at most this,
 # in units of the peak of the curve, below w_join/2 between k0 and k0 + 1
 ECUT_NEXT_MIN = 3.0 # every cut of the tail keeps states up to at least this
@@ -1948,14 +1971,14 @@ CHECK_B = 0.5 # the broadening b of nrgspectral.curve on which the changes are
 CHECK_LOW = 1e-3 # the grid of the curves starts at this times the scale of
 # the last shell of the tail
 CHECK_POINTS = 200 # and has this many points per sign, evenly in log|w|
-_NOT_SOURCE = ("head_source", "head_scan", "head_half",
+_NOT_SOURCE = ("head_source", "head_scan", "head_half", "head_sector_wf",
                "_head_multiplet") # what a source drops
 
 
 def _source_copy(fc):
     """A deep copy of the chain fc without the head states it may hold
-    (head_source, head_scan, head_half, and the multiplet measured by
-    _head_multiplet): the chain a check solves again."""
+    (head_source, head_scan, head_half, head_sector_wf, and the multiplet
+    measured by _head_multiplet): the chain a check solves again."""
     held = {k: fc.__dict__.pop(k) for k in _NOT_SOURCE if k in fc.__dict__}
     try:
         return copy.deepcopy(fc)
@@ -1978,37 +2001,59 @@ def _source_of(s):
 
 def _check_sources(states):
     """Raise unless every head state of the list can be solved again at
-    half its maxm (basis_change), before anything is solved."""
+    half its maxm (basis_change), before anything is solved: it needs the
+    chain it was solved from and its state in the sector (sector_state
+    keeps both)."""
     for s in states:
-        if _source_of(s) is None:
+        if (_source_of(s) is None
+                or getattr(s, "head_sector_wf", None) is None):
             raise ValueError(
                 "head_tail_poles(info=True): basis_change solves every head "
-                "state again at maxm//2, but %s has no chain to solve it from "
-                "(use the states of sector_state or charge_scan, not an "
-                "Export), or pass check_basis=False to go without this "
-                "certificate" % ("an Export" if isinstance(s, nrgmps.Export)
-                                 else "a state"))
+                "state again at maxm//2, warm from the state, but %s has no "
+                "chain to solve it from or no state in its sector (use the "
+                "states of sector_state or charge_scan, not an Export), or "
+                "pass check_basis=False to go without this certificate"
+                % ("an Export" if isinstance(s, nrgmps.Export)
+                   else "a state"))
         if s.maxm < 2:
             raise ValueError("head_tail_poles(info=True): basis_change needs "
                              "maxm >= 2, got %r; pass check_basis=False"
                              % (s.maxm,))
 
 
+def _half_sweeps(nsweeps):
+    """The sweeps of the warm solve of a half head (_half_state) for a
+    head solved with nsweeps: min(nsweeps, max(HALF_SWEEPS_MIN, nsweeps
+    // HALF_SWEEPS_DIV))."""
+    return int(min(nsweeps, max(HALF_SWEEPS_MIN, nsweeps//HALF_SWEEPS_DIV)))
+
+
 def _half_state(s):
-    """The head state s solved again in its sector at s.maxm//2 and
-    s.nsweeps, from its source (_source_of), cached on s in head_half. Its
-    warnings are not shown: that the solve at half the bond dimension is
-    worse is what basis_change measures."""
+    """The head state s at half its bond dimension, the half head of
+    basis_change (the author's pick of 2026-12-17): its own state in the
+    sector (head_sector_wf), cut to s.maxm//2 by an SVD sweep and swept
+    _half_sweeps(s.nsweeps) times at s.maxm//2 in its sector, on a new copy
+    of its source (_source_of, _solve_sector). The full state is not
+    touched. Since the start is the full state, the half state carries no
+    start noise of its own, so basis_change does not read the start of a
+    second solve; the spread of the starts is that of the charge scan
+    (_start_spread). It is not always the lowest state at maxm//2 (a
+    trimer head on v3 has one 1.04e-4 lower, which a cold start finds
+    in 2 of 10 solves). The half head keeps its own sweep record, energy and
+    maxm, as every state of sector_state does. Cached on s in head_half.
+    Its warnings are not shown: that the state at half the bond dimension
+    is worse is what basis_change measures."""
     import warnings
     m = s.maxm//2
     cache = s.__dict__.setdefault("head_half", {})
-    key = (m, s.nsweeps)
+    sweeps = _half_sweeps(s.nsweeps)
+    key = (m, sweeps)
     if key not in cache:
         sec = s.head_sector
         with warnings.catch_warnings():
             warnings.simplefilter("ignore")
-            cache[key] = sector_state(_source_of(s), sec["Nf"], sec["Sz"],
-                                      maxm=m, nsweeps=s.nsweeps)[0]
+            cache[key] = _solve_sector(_source_of(s), sec["Nf"], sec["Sz"],
+                                       maxm=m, nsweeps=sweeps, start=s)[0]
     return cache[key]
 
 
@@ -2646,14 +2691,18 @@ def head_tail_poles(c, k0, tips, wilson=None, keep=2000, T=0.0,
 
     - basis_change: the largest change of the curve of each tip, the
       curve the caller gets (tail and TASK joined as above, TASK done
-      again), between this result and the same route on the head solved
-      again in its sector at maxm//2 and the same nsweeps (_half_state,
-      from the chain c was solved from, kept by sector_state and
-      charge_scan, and cached on c). The states joined into the basis are
-      solved again at half their maxm too, and with su2 the members of
-      the half head and of the half states are built from them. Above BASIS_CHANGE_TOL it
-      warns naming maxm. check_basis=False leaves it out (None, no
-      solve); otherwise a head without a source, an Export among the
+      again), between this result and the same route on the head at
+      maxm//2 (_half_state: the state of the head in its sector, cut to
+      maxm//2 by an SVD sweep and swept at maxm//2 in its sector, on a
+      copy of the chain c was solved from; sector_state and charge_scan
+      keep both, and the half head is cached on c). Since the half head
+      starts from the full one, the change does not read the start of a
+      second solve. The states joined into the
+      basis are taken to half their maxm the same way, and with su2 the
+      members of the half head and of the half states are built from
+      them. Above BASIS_CHANGE_TOL it warns naming maxm.
+      check_basis=False leaves it out (None, no solve); otherwise a head
+      without a source or its state in the sector, an Export among the
       states, or export= raise before anything is solved.
     - handover_change: the largest change of the tail curve of each tip
       (the poles of the tail alone, no TASK, no share) between the

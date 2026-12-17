@@ -4439,3 +4439,37 @@ there: the smallest residual was 7% to 12% low at 10 spins, 40% high at
 more at 16 spins. `compress_method="deterministic"`, a conserved sector,
 v2 and `julia_live` keep the old route, with its error, and the default
 `exact_residuals=False` does not change.
+
+## The 2026-12-17 half head of `basis_change` from the full head
+
+`basis_change` of the cluster NRG with an MPS head (`cluster_poles`,
+`head_tail_poles` with `info=True`) compares the curve of each tip with
+the same route on the head at maxm/2. That half head was a second cold
+solve of the sector, from a random start. It now starts from the full
+head: the state of the full head in its sector, cut to maxm/2 by an SVD
+sweep and swept 8 times at maxm/2 in its sector
+(min(nsweeps, max(8, nsweeps/3))). Every `basis_change` moves, and so
+can `converged`. The result itself, the other certificates and the full
+head do not change.
+
+The noise of the cold start was 3 to 6 times the truncation that
+`basis_change` measures, so `basis_change` moved between repeats of one
+twist. On the 10-orbital Hubbard head at maxm 128 (z = 0, T = 4e-4, v3),
+three calls on one full head gave 0.0822, 0.0759 and 0.0714 with cold
+half heads, and 0.0820 three times, equal to 4e-11, with warm ones. The
+half stage of that twist went from 151 to 160 s to 62 s on one core,
+and a twist with the TASK deferred from 477 s to 392 s.
+On the truncated dimer of the tests it was 0.763 in four calls, the
+same to the bit, against a spread of 5.9e-5 with cold halves
+("python").
+
+The warm half is not always the lowest state at maxm/2. On the trimer
+of the tests on v3 a cold solve finds a state 1.04e-4 lower in 2 of 10
+starts, 7% of the distance of the warm half to the full state. On the
+10-orbital head the warm half was below the three cold ones in the twist
+above, and in another solve of the same sector two of three cold halves
+were lower, by 3.6e-8 and 1.6e-7, 2.5% of that distance. So
+`basis_change` is now reproducible on one full head, but it reads one
+basin of the half head; on the trimer it was 0.0235 with the warm half
+and 0.0230 with the lower state (`tests/test_nrgclustermps_warm_half.py`).
+A new twist still solves a new full head, with its own start.

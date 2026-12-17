@@ -960,6 +960,54 @@ class Chain
     MPS
     promote_mps(MPS const& wf) const { return to_dense_mps(wf); }
 
+    // A state of this chain's conserved sector solved on another session
+    // (a copy of the chain, whose QN site indices are its own), put on
+    // this session's sector sites and cut to at most maxdim states per
+    // bond; maxdim <= 0 cuts nothing. Both site sets come from the same
+    // site types and quantum numbers, so their indices have the same
+    // blocks and differ only by their ids: replaceSiteInds() relabels
+    // them exactly, and the links keep their QN blocks. The cut is an SVD
+    // sweep: the state is brought to its last site with nothing cut, then
+    // back to site 1 keeping the largest maxdim singular values of every
+    // bond (the QN svd merges the blocks), and normalized. The warm start
+    // of the half head of nrgclustermps (_half_state); pyitensor/chain.py's
+    // Chain.rebase_sector_mps is the same on "python".
+    MPS
+    rebase_sector_mps(MPS const& wf, int maxdim) const
+        {
+        if (!has_sector_)
+            throw std::invalid_argument("Chain::rebase_sector_mps: no conserved "
+                  "sector is set on this chain");
+        int N = sites_.length();
+        if (length(wf)!=N)
+            throw std::invalid_argument(tinyformat::format("Chain::rebase_sector_mps: "
+                  "a state of %d sites on a chain of %d",length(wf),N));
+        std::vector<Index> v;
+        v.reserve(N);
+        for (int j=1;j<=N;++j)
+            {
+            auto s = siteIndex(wf,j);
+            auto t = sites_(j);
+            bool same = hasQNs(s) && dim(s)==dim(t) && dir(s)==dir(t)
+                        && nblock(s)==nblock(t);
+            for (long b=1; same && b<=nblock(s); ++b)
+                same = (qn(s,b)==qn(t,b)) && blocksize(s,b)==blocksize(t,b);
+            if (!same)
+                throw std::invalid_argument(tinyformat::format("Chain::rebase_sector_mps: "
+                      "the site %d of the state does not carry the quantum numbers "
+                      "of the sector sites of this chain (a dense state, or a state "
+                      "of other site types or quantum numbers)",j));
+            v.push_back(t);
+            }
+        auto out = replaceSiteInds(wf,IndexSet(std::move(v)));
+        check_sector(out,"rebase_sector_mps");
+        out.position(N,{"Cutoff",0.0});
+        if (maxdim>0) out.position(1,{"Cutoff",0.0,"MaxDim",maxdim});
+        else out.position(1,{"Cutoff",0.0});
+        out.normalize();
+        return out;
+        }
+
     // The solver's scale is the one the MPO was built at, reported by
     // to_mpo_unit() from the merged AutoMPO, so the two readings cannot
     // part: taken from the raw term list, a list whose duplicate strings
