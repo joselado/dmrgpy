@@ -52,19 +52,32 @@ def numpy_backend_restored(jax_device):
     bk.set_backend("numpy")
 
 
-@pytest.mark.parametrize("route", ["padded", "kernels", "eager"])
+@pytest.mark.parametrize("route", ["padded", "kernels", "eager", "single"])
 def test_saturated_task_kondo_spectrum_on_jax_matches_ed(numpy_backend_restored,
                                                          monkeypatch, route):
     """The device routes against ED: the jitted kernels with every bond
     above 3 padded with zeros (task.KERNEL_BOND_STEP), the kernels at the
-    real shapes, and the eager route they replace."""
+    real shapes, the eager route they replace, and the padded kernels with
+    their products in single precision (TangentSpace(precision="single")),
+    whose dI/dV is held to the bound of the curves of TASK on a device,
+    TASK_TOL/10 of the peak, and not to the 1e-9 of double precision."""
+    from dmrgpy import nrgclustermps
     monkeypatch.setattr(task, "DEVICE_KERNELS", route != "eager")
-    monkeypatch.setattr(task, "KERNEL_BOND_STEP", 3 if route == "padded" else 0)
+    monkeypatch.setattr(task, "KERNEL_BOND_STEP",
+                        3 if route in ("padded", "single") else 0)
+    built, init = [], task.TangentSpace.__init__
+    if route == "single":
+        def single(self, *a, **kw):
+            init(self, *a, **dict(kw, precision="single"))
+            built.append(self.single)
+        monkeypatch.setattr(task.TangentSpace, "__init__", single)
     bk.set_backend("jax")
     sc = impurity_chain(nb=3)
     _, ed = sc.get_kondo_spectrum(EV, mode="ED", **KW)
     _, tk = sc.get_kondo_spectrum(EV, mode="DMRG", submode="TASK", nkry=40, **KW)
-    assert np.max(np.abs(tk - ed)) < 1e-9 * np.max(np.abs(ed))
+    tol = nrgclustermps.TASK_TOL/10 if route == "single" else 1e-9
+    assert np.max(np.abs(tk - ed)) < tol * np.max(np.abs(ed))
+    assert all(built) and bool(built) == (route == "single")
 
 
 def _tangent_space(arrays):

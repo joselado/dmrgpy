@@ -613,6 +613,103 @@ def _device_kernel(fn):
             jax.jit(full_precision, compiler_options=options) if options
             else jax.jit(full_precision))
     return kernel
+
+
+# ---------------------------------------------------------------- single precision
+#
+# TangentSpace(precision="single") runs the stacked applications on a
+# device in single precision: the products of apply_many_flat and
+# apply_h_many_flat, which are the whole cost of a Krylov run on a card
+# with slow float64 (an RTX A2000 runs float64 at 1/64 of float32). The
+# gauge, the environments and the operands laid out per operator are
+# built in double and cast once (_fixed_left); built in single, the curve
+# of a cluster head was 1.2e-5 of its peak off NumPy, cast 9e-7. The
+# vectors are cast inside the kernel and the image comes back in double,
+# where E0 is subtracted. Everything else stays in double: the starts,
+# e0, the Krylov store and its two Gram-Schmidt passes, the gauge of a
+# stack, the projected matrix and its eigh. So the basis stays orthonormal
+# to double rounding (3e-15), and what single precision changes is the
+# projected matrix, by an error of about eps32 times the energies inside
+# the contraction (|E0| and the block energies), whatever the energy of
+# the vector: far_band_rms measures it. NumPy, the eager route and
+# precision="double" (the default) never take it.
+PRECISIONS = ("double", "single")
+
+
+def check_precision(precision):
+    """precision as given if it is "double" or "single"; a ValueError
+    otherwise."""
+    if precision not in PRECISIONS:
+        raise ValueError("precision must be \"double\" or \"single\", got %r"
+                         % (precision,))
+    return precision
+
+
+def _single_type(dtype):
+    """float32 for a real type, complex64 for a complex one."""
+    if np.issubdtype(np.dtype(dtype), np.complexfloating):
+        return np.complex64
+    return np.float32
+
+
+def _to_single(X):
+    """Every array of the nested lists and tuples X in single precision,
+    None left as it is (one kernel on a device, _fixed_left)."""
+    if X is None:
+        return None
+    if isinstance(X, (list, tuple)):
+        return type(X)(_to_single(x) for x in X)
+    return X.astype(_single_type(X.dtype))
+
+
+def _fused_apply_rows_single(As, Bs, Ws, fixed, V):
+    """_fused_apply_rows with the products in single precision: As, Bs,
+    Ws and the stack V come in double and are cast here, fixed is already
+    single (_fixed_left), and the image goes back to the double type of
+    the inputs."""
+    xp = backend.xp()
+    wide = xp.result_type(V.dtype, As[0].dtype, *[W.dtype for W in Ws])
+    As, Bs, Ws, V = _to_single(list(As)), _to_single(list(Bs)), \
+        _to_single(list(Ws)), _to_single(V)
+    return _fused_apply_rows(As, Bs, Ws, fixed, V).astype(wide)
+
+
+def _fused_apply_h_rows_single(As, Bs, Ws, fixed, V, e0):
+    """P (H - E0) P on a stack V in double, with P H P from the single
+    products of _fused_apply_rows_single and E0 subtracted in double."""
+    return _fused_apply_rows_single(As, Bs, Ws, fixed, V) - e0 * V
+
+
+def far_band_rms(Hq, bounds):
+    """The rms entry of the far band of a projected matrix Hq of
+    block_krylov, with bounds the basis count at the end of every block
+    (its bounds= list): the entries Hq[i, j] with q_i at least two blocks
+    before q_j; None with fewer than three blocks.
+
+    For an exact Hermitian application they are zero up to the breakdown
+    cut, since P(H-E0)P|q_i> lies in the span of the blocks up to the one
+    after q_i. With an image P(H-E0)P|q_j> + e_j that carries an error e_j,
+    the entry is <q_i|e_j> - conj(<q_j|e_i>): the antisymmetric part of the
+    error matrix F[i, j] = <q_i|e_j> of the projected matrix, which the
+    symmetrization of Hq keeps. So the far band measures the size of the
+    entries of F on the run's own basis, at no cost: 9e-17 with double
+    products and 2.1e-8 with single ones on a 4-orbital cluster head at
+    maxm 48 (|E0| = 3.5), where the rms entry of F is 1.8e-8. A first-order
+    shift of a pole is u^dag F u, of the size of that entry for an F
+    without structure."""
+    Hq = np.asarray(Hq)
+    n = Hq.shape[0]
+    blk = np.full(n, len(bounds), dtype=int)
+    prev = 0
+    for k, end in enumerate(bounds):
+        blk[prev:min(int(end), n)] = k
+        prev = int(end)
+    far = blk[:, None] <= blk[None, :] - 2
+    if not far.any():
+        return None
+    return float(np.sqrt(np.mean(np.abs(Hq[far]) ** 2)))
+
+
 # block_krylov projects a whole block against the basis it already holds
 # with one matrix product per pass (backend.project_rows_many), then the
 # candidates of the block against each other. False is the old route,
@@ -1082,12 +1179,18 @@ class TangentSpace:
     padding the bonds of the MPS first (mixed_gauge, pad_mps_bonds);
     expand_bonds by at most that many directions per bond taken from the
     two-site discarded space of the operators expand_ops (MPO arrays), see
-    expand(). The two cannot be combined."""
+    expand(). The two cannot be combined. precision="single" runs the
+    stacked applications of a device kernel in single precision (see
+    "single precision" above); on NumPy and with the eager route it is
+    read as "double"."""
 
     def __init__(self, Ms, Ws, pad_bonds=None, expand_bonds=None,
-                 expand_ops=(), expand_rounds=1):
+                 expand_ops=(), expand_rounds=1, precision="double"):
         pad_bonds, expand_bonds = check_expansion_keywords(
             pad_bonds, expand_bonds, expand_rounds)
+        self.precision = check_precision(precision)
+        self.single = bool(precision == "single" and FUSED_APPLY
+                           and DEVICE_KERNELS and backend.is_device())
         self._pad, self._penvs = None, []  # the padded kernels, _Padded
         if _padded_kernels(pad_bonds, expand_bonds):
             # the gauge sweeps on the host: QRs of (chi d, chi) matrices,
@@ -1310,7 +1413,8 @@ class TangentSpace:
         five copies of the size of a stacked two-site tensor per site.
         They are kept for the last operator they were built for, held by
         reference (never by id(), which a freed list can pass on) together
-        with the isometries; expand() drops them."""
+        with the isometries; expand() drops them. On a single tangent
+        space they are built in double and kept cast to single only."""
         Ws, LE, RE = op
         c = self._fixed
         if (c is not None and c[0] is LE and c[1] is Ws and c[2] is self.As
@@ -1323,6 +1427,8 @@ class TangentSpace:
             LEp, REp = self._padded_op(op)
             fixed = _device_kernel(_fixed_operands)(
                 list(LEp[:self.L]), list(REp[1:]), self._pad.As, list(Ws))
+        if self.single:
+            fixed = _device_kernel(_to_single)(fixed)
         self._fixed = (LE, Ws, self.As, RE, fixed)
         return self._fixed[4]
 
@@ -1350,7 +1456,7 @@ class TangentSpace:
         Measured against the tensordot form it replaces: equal to 1e-15,
         and 1.15x to 1.23x faster at chi 256, D 12 and 24, stacks of one
         and two vectors (BLAS on one thread)."""
-        if self._pad is not None:  # the operands are padded
+        if self._pad is not None or self.single:  # padded or single operands
             return self.unflat_many(
                 self.apply_many_flat(op, self.flat_many(T)))
         return _device_kernel(_fused_apply)(
@@ -1358,30 +1464,35 @@ class TangentSpace:
 
     def apply_many_flat(self, op, V):
         """flat_many(apply_many(op, unflat_many(V))) on an (n, N) stack of
-        flat tangent vectors, one kernel on a device."""
+        flat tangent vectors, one kernel on a device, with its products in
+        single precision on a single tangent space."""
         if not (FUSED_APPLY and DEVICE_KERNELS and backend.is_device()):
             return self.flat_many(self.apply_many(op, self.unflat_many(V)))
+        kernel = _device_kernel(_fused_apply_rows_single if self.single
+                                else _fused_apply_rows)
         P = self._pad
         if P is None:
-            return _device_kernel(_fused_apply_rows)(
-                self.As, self.Bs, list(op[0]), self._fixed_left(op), V)
-        return P.rows_out(_device_kernel(_fused_apply_rows)(
-            P.As, P.Bs, list(op[0]), self._fixed_left(op), P.rows_in(V)))
+            return kernel(self.As, self.Bs, list(op[0]),
+                          self._fixed_left(op), V)
+        return P.rows_out(kernel(P.As, P.Bs, list(op[0]),
+                                 self._fixed_left(op), P.rows_in(V)))
 
     def apply_h_many_flat(self, V):
         """flat_many(apply_h_many(unflat_many(V))), one kernel on a
-        device."""
+        device, with the products of P H P in single precision on a single
+        tangent space and E0 subtracted in double."""
         if not (FUSED_APPLY and DEVICE_KERNELS and backend.is_device()):
             return self.flat_many(self.apply_h_many(self.unflat_many(V)))
         op = (self.Ws, self.LH, self.RH)
+        kernel = _device_kernel(_fused_apply_h_rows_single if self.single
+                                else _fused_apply_h_rows)
         P = self._pad
         if P is None:
-            return _device_kernel(_fused_apply_h_rows)(
-                self.As, self.Bs, list(self.Ws), self._fixed_left(op), V,
-                self.e0)
-        return P.rows_out(_device_kernel(_fused_apply_h_rows)(
-            P.As, P.Bs, list(self.Ws), self._fixed_left(op), P.rows_in(V),
-            self.e0))
+            return kernel(self.As, self.Bs, list(self.Ws),
+                          self._fixed_left(op), V, self.e0)
+        return P.rows_out(kernel(P.As, P.Bs, list(self.Ws),
+                                 self._fixed_left(op), P.rows_in(V),
+                                 self.e0))
 
     def _apply_many_unfused(self, op, T):
         """apply_many as one contraction chain per term (the route before

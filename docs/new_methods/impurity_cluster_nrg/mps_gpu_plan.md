@@ -800,7 +800,61 @@ apply costs 3% more than unpadded. The curve of the padded rows is
 now builds the environments in float32 rather than casting the float64
 ones; a float32 switch in the library should cast.
 
-Single precision is not in the library. The float32 numbers come from a
-driver that runs the apply on float32 copies (`finish2.py` on d22). In
-float64 the A2000 runs at 1/64 of float32, so on this card the library
-route in float64 stays slower than one core.
+The float32 rows above come from a driver that runs the apply on float32
+copies (`finish2.py` on d22), before single precision was in the
+library.
+
+**Single precision in the library.** `backend.set_task_precision("single")`
+runs the two stacked applications of P(H-E0)P in float32 on the device
+and nothing else: the operands that do not change are built in double
+and cast once, the image comes back in double, and E0 is subtracted
+there. The gauge sweeps, the environments, the starts, the Krylov store
+with its two Gram-Schmidt passes, the projected matrix and its eigh stay
+in double. Default is double, and NumPy ignores the setting.
+
+What single precision spoils is the projected matrix, not the basis. On
+the 4-orbital head at maxm 48 (18 sites, |E0| = 3.5) the basis stays
+orthonormal to 3.3e-15 in both precisions, while each application of H
+is off by 5.9e-7 of the vector and the entries of the projected matrix
+by 1.8e-8 rms; the curve moves by 1.4e-6 of its peak, and the poles by
+at most 2e-7. The entries two blocks or more above the diagonal are zero
+for an exact Hermitian application, so their rms is a free measure of
+that error: 9e-17 in double, 2.1e-8 in single. Divided by the width
+b lo of the narrowest line of the curve of the Krylov stop, it estimates
+the change of the curve. With a constant C added to H, which moves E0
+and not the spectrum, the error grows as eps32 |E0 + C|, and on the
+4-orbital head and the dimer head of the tests the estimate was 1.2 to
+7.5 times the true change of the curve, from C = 0 (2.8e-7 to 1.4e-6 of
+the peak) to C = -10^4 (5.6e-4). Every single TASK run checks itself
+that way (`nrgmps._single_precision_check`, the dict `p["precision"]`)
+and warns, naming `set_task_precision("double")`, above a tenth of the
+tolerance of the stop, 3e-4 of the peak. On the dimer head the estimate
+crosses the bound near C = -10^3 and the true change between C = -3000
+and -10^4, so the warning comes first. At C = 0 the 10-orbital head reads
+2.4e-6 against its bound of 3e-4.
+
+On the A2000, the finish of one twist of the 10-orbital head at maxm 128
+(both heads, info=True, a fresh kernel cache per precision, BLAS on one
+thread):
+
+| route | cold | other twist (z = 0.5) | warm | kernels, compile (cold) | curve off NumPy |
+|---|---|---|---|---|---|
+| NumPy, one core | 180 s | | | | 0 |
+| JAX float64 | 117 s | 48 s | 36 s | 172, 82 s | 2.3e-14 (z = 0.5: 1.9e-14) |
+| JAX float32 | 94 s | 30 s | 21 s | 174, 74 s | 3.7e-7 (z = 0.5: 5.7e-7) |
+
+The other twist loads 167 to 169 kernels and compiles them in 7 s. Warm,
+float32 is 1.7 times faster than float64 and 8.5 times faster than
+NumPy; both stop at the same blocks (45 and 45; 55 and 55 at z = 0.5) and
+warn the same way. The library route in float64 is faster than one
+core here too. In the warm float32 run, with a synchronization after
+each call, the applications of H take 6.3 s of 21 s, the
+projections of rows 4.9 s and the gauge of the stacks 3.2 s, all in
+double but the first. So on this card the rest of TASK in double, not
+the apply, is what is left.
+
+The same timing on one V100 (fast float64, so the gain of float32 there
+is the question) is prepared with the driver `task_precision_timing.py`,
+at maxm 128 and 256, in a job script that stays machine-local like the
+other job scripts of this folder (`task_precision_v100.sbatch`). It has
+not run yet.

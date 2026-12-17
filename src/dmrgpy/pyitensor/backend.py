@@ -635,6 +635,32 @@ def kpm_precision():
     return _KPM_PRECISION
 
 
+_TASK_PRECISION = "double"
+
+
+def set_task_precision(name="double"):
+    """The precision of the products of the TASK runs of a cluster head on
+    a device (nrgmps.task_poles_from_inputs, so nrgclustermps.finish_task
+    and the inline route): "double" (default) or "single". Single runs
+    the applications of P(H-E0)P in float32 (task.TangentSpace,
+    precision="single"), for a card with slow float64; the gauge, the
+    environments, the starts, E0, the Krylov store and the projected
+    matrix stay in double. Each run then estimates what single precision
+    does to the curve it feeds, and warns, naming this setting, when that
+    is above a tenth of the tolerance of its Krylov stop. Only a device
+    reads it: on NumPy the run is the double one to the bit."""
+    global _TASK_PRECISION
+    if name not in ("double", "single"):
+        raise ValueError("set_task_precision: %r is not double or single"
+                         % (name,))
+    _TASK_PRECISION = name
+    return _TASK_PRECISION
+
+
+def task_precision():
+    return _TASK_PRECISION
+
+
 def set_kpm_eigh(place="auto"):
     """Where the KPM recursion on a device diagonalizes its density
     matrices: "host", "device", or "auto" (default), which times both once
