@@ -655,8 +655,8 @@ def test_t0_carry_gives_the_poles_of_the_full_carry(monkeypatch, T, stop,
     operator off a shell but the last, so the carry does not form it.
     Every raw pole is that of the carry of every block, at the same
     energy and with its weight to rounding (measured below 2.2e-16 of
-    the largest weight on the models of this file, of
-    test_nrgspectral.py and test_nrgsu2.py), with the chain cut at the
+    the largest weight on the models of this file and of
+    test_nrgspectral.py), with the chain cut at the
     fixed point (the last shell is then carried again in full) and with
     a ground manifold (deg_tol) wide enough to reach discarded states of
     the last shell. At T > 0 the carry is the old one, bit for bit."""

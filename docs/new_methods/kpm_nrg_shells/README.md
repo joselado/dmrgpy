@@ -361,6 +361,8 @@ the operators, never the discarded-discarded one. The restricted carry
 takes 0.105 s of the 0.17 s of the full one, and agrees with it to
 2e-16. This is about 2.6 s of the 35 s of a keep-3000 run (7%). At
 $T>0$ it applies to the shells with $\omega_n$ above about $2.5\,T$.
+Since 2026-12-17 it is in `nrgspectral` and `nrgsu2` at $T=0$
+(`kept_next` of `_carry`), see `.claude/rules/kondo.md`.
 
 The second is the tridiagonal route, `tridiagonal_route` in
 `blocks.py`. It forms $H=QTQ^T$ by the blocked `dsytrd`, every

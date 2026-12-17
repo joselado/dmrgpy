@@ -1079,6 +1079,31 @@ stored block without a copy: a view keeps the whole parent alive, and
 the start shell's blocks belong to the caller (`impurity_didv` passes
 one StartShell to every twist).
 
+**The carry at T = 0 (2026-12-17).** At T = 0 the lean and disk
+storages read no discarded-discarded block of an operator off a shell
+but the last, so `iterate` passes the kept states of the next shell to
+`_carry` (`kept_next`), which then forms the rows of the kept states and
+the discarded-kept block only, and leaves the rest zero
+(`nrgspectral._without_discarded_pairs`, also used by `nrgsu2._carry`).
+This is the restricted carry of `docs/new_methods/kpm_nrg_shells`. The
+last shell is read whole: `nrgsu2.iterate` knows it before the carry
+(stop_omega only), while `nrgspectral.iterate` decides the stop of the
+fixed point after it and carries a shell that turns out to be the last
+again in full. T > 0, "full", `shells=` and the device route keep the
+old carry bit for bit. The poles move by rounding, below 4.4e-16 of the
+largest weight on the models of the three test files, with 20 to 90% of
+the weights the same to the bit. On the six-orbital hub cluster at T = 0
+(`bench_hub6.py`, one core), the carry goes from 7.1 to 4.9 s and the run
+from 36.4 to 34.3 s at keep 3000 (abelian), and from 43.9 to 28.9 s and
+209.9 to 196.3 s at 6000, with the same peak memory; on multiplets from
+2.0 to 1.45 s and 7.3 to 6.8 s at 3000, and 11.3 to 7.7 s and 35.1 to
+31.0 s at 6000. The curves of old and new differ by 1.4e-15 of their
+peak at most there. Do NOT pass `kept_next` for the last shell, and do
+NOT read the discarded-discarded block of a trimmed shell at T = 0,
+which is zero now (`test_t0_carry_gives_the_poles_of_the_full_carry` in
+`tests/test_impurity_cluster_nrg.py` and `tests/test_nrgsu2.py`; its
+case with deg_tol = 4 fails without the full carry of the last shell).
+
 **The SU(2) closure of the cluster hand-over (2026-12-11).** A head of
 `nrgclustermps` is solved as one member of its multiplet (a triplet as
 |1, 0>), and under truncation the tail splits the multiplet like an

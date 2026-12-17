@@ -278,6 +278,14 @@ What is left at keep 3000, from a profile of the 7.6 s: eigh 3.4 s,
 curve 0.7 s (the same on both routes), the lean storage 0.6 s and the
 Lehmann sum 0.4 s.
 
+At T = 0 the carry of a shell but the last does not form the
+discarded-discarded blocks, which no pole reads there (2026-12-17,
+`kept_next` of `_carry`). On this cluster at T = 0 it takes the carry
+from 2.0 to 1.45 s and the run from 7.3 to 6.8 s at keep 3000, and from
+11.3 to 7.7 s and 35.1 to 31.0 s at keep 6000 (3.6 s of the 4.1 s is the
+carry, the rest is the spread of the eigh between runs), with the poles
+moved by rounding. At T > 0, as in the table above, nothing changes.
+
 ## 7. What is not in it
 
 - A field, or any term that breaks the spin symmetry: refused, the
