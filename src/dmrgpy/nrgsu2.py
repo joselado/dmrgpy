@@ -1,0 +1,1166 @@
+"""The exact-shell NRG of nrgspectral on spin multiplets (SU(2)).
+
+nrgspectral labels the states of a shell by (Q, 2Sz) and diagonalizes
+every block, so each member of a multiplet is found again in a block of
+its own. When the Hamiltonian commutes with the total spin, the states
+of a shell are multiplets |Q S M; i> with one energy, and the block
+(Q, S) of the highest-weight states holds all of them. This module runs
+the iteration of nrgspectral (the same truncation, the same complete
+basis of Anders and Schiller, the same full density matrix of
+Weichselbaum and von Delft) on these blocks, with reduced matrix
+elements in place of matrices (Toth, Moca, Legeza and Zarand, PRB 78,
+245109; Weichselbaum, Ann. Phys. 327, 2972). The derivation and the
+checks are in docs/new_methods/su2_nrg/README.md.
+
+Conventions. A label is (Q, 2S), integers. A spin-1/2 tensor operator
+T has the reduced matrix elements
+
+    <Q' S' M'|T_q|Q S M> = <S M; 1/2 q|S' M'> <Q' S'||T||Q S>,
+
+Clebsch-Gordan coefficients of Condon and Shortley (cg). f^dag_s of a
+site is such an operator with q = s/2. A shell n+1 is shell n times one
+spinful site, coupled as |(l a) S M> = sum <S_l m_l; s_a m_a|S M>
+|l m_l>|a m_a>, the old shell first, with the site multiplets a = 0
+(empty), 1 (the doublet) and 2 (double occupancy). An operator of the
+site carries the parity (-1)^Q of the old state, as in nrgspectral.
+
+The start shell is any StartShell of nrgspectral that also holds the
+total S^+ between its eigenstates (start.Sp, the builders of this
+module add it). multiplets checks that H, S^+ and the operators have
+the symmetry, and refuses a shell that has not (a Zeeman field).
+
+What is returned is directly that of nrgspectral.spectral_poles: the
+poles of the component of each operator that the start shell holds,
+with keep counted in states (sum of 2S+1), so the two routes keep the
+same states and give the same poles. At zero field the abelian spectra
+of a component q = +1/2 and q = -1/2 are equal, and a pole of the pair
+of multiplets (a, b) carries (2S_a+1)/2 times the reduced weight.
+
+Not offered here: the device route, the stop rule of the fixed point
+(stop_tol), and the storage modes of nrgspectral (one lean storage).
+"""
+
+import functools
+import math
+import warnings
+from fractions import Fraction
+
+import numpy as np
+
+from . import capabilities, nrgspectral, wilsonchain
+from .nrgthermo import _CLOC
+from .nrgspectral import (DEG_TOL, KEEP0_SAME, LOG4, NRGSpectrum, StartShell,
+                          _Collector, _check_keep, _last_omega, _logsumexp,
+                          _nbytes, _start_keep)
+
+SU2_TOL = 1e-8 # the symmetry checks of multiplets, relative (multiplets)
+HW_CUT = 0.5 # S^- S^+ below this: highest weight (it is 0 or at least 2)
+
+
+class SU2Error(ValueError):
+    """The start shell does not have the spin symmetry the route needs."""
+
+
+# ---------------------------------------------------------------------------
+# Clebsch-Gordan coefficients and the coefficients of one step
+# ---------------------------------------------------------------------------
+
+@functools.lru_cache(maxsize=None)
+def cg(j1, m1, j2, m2, J, M):
+    """<j1 m1; j2 m2|J M>, Condon-Shortley, every argument doubled (an
+    integer): cg(1, 1, 1, -1, 0, 0) is <1/2 1/2; 1/2 -1/2|0 0>. Racah's
+    formula in exact fractions, then one square root."""
+    if m1 + m2 != M or abs(m1) > j1 or abs(m2) > j2 or abs(M) > J:
+        return 0.0
+    if (j1 + m1) % 2 or (j2 + m2) % 2 or (J + M) % 2:
+        return 0.0
+    if J < abs(j1 - j2) or J > j1 + j2 or (j1 + j2 + J) % 2:
+        return 0.0
+    f = math.factorial
+    a, b, c = (J + j1 - j2)//2, (J - j1 + j2)//2, (j1 + j2 - J)//2
+    pre = Fraction((J + 1)*f(a)*f(b)*f(c), f((j1 + j2 + J)//2 + 1))
+    pre *= (f((J + M)//2)*f((J - M)//2)*f((j1 - m1)//2)*f((j1 + m1)//2)
+            *f((j2 - m2)//2)*f((j2 + m2)//2))
+    s = Fraction(0)
+    for k in range(c + 1):
+        args = (k, c - k, (j1 - m1)//2 - k, (j2 + m2)//2 - k,
+                (J - j2 + m1)//2 + k, (J - j1 - m2)//2 + k)
+        if min(args) < 0:
+            continue
+        p = 1
+        for x in args:
+            p *= f(x)
+        s += Fraction(-1 if k % 2 else 1, p)
+    if s == 0:
+        return 0.0
+    return math.copysign(math.sqrt(float(pre*s*s)), float(s))
+
+
+def _members(s2):
+    """The doubled M of a multiplet of doubled spin s2, highest first."""
+    return range(s2, -s2 - 1, -2)
+
+
+# the multiplets of one spinful site: a = 0 (|0>), 1 (|up>, |dn>), 2
+# (|up dn>), their charge and doubled spin, and their members in the
+# basis of nrgthermo (|0>, |up>, |dn>, |up dn>)
+_LOC_N = (0, 1, 2)
+_LOC_S2 = (0, 1, 0)
+_LOC_IDX = {(0, 0): 0, (1, 1): 1, (1, -1): 2, (2, 0): 3}
+
+
+def _local_c():
+    c = {}
+    for s in (1, -1):
+        m = np.zeros((4, 4))
+        for (a1, a2), v in _CLOC[s].items():
+            m[a1, a2] = v
+        c[s] = m
+    return c
+
+
+_C = _local_c() # c_q of the site, q = +1 (up) and -1 (dn)
+
+
+@functools.lru_cache(maxsize=None)
+def hop_coef(sl, a, slp, ap, s):
+    """The hopping sum_q f^dag_{q} (old shell) c_{q} (site) between the
+    coupled states |(l' a') S S> and |(l a) S S> per unit of the reduced
+    element <l'||f^dag||l>, without the parity (-1)^{Q_l}: sl, slp the
+    doubled spins of l and l', a and ap = a - 1 the site multiplets, s the
+    doubled spin of the block. It is a scalar, so M = S is enough."""
+    sa, sap = _LOC_S2[a], _LOC_S2[ap]
+    tot = 0.0
+    for q in (1, -1):
+        for ml in _members(sl):
+            ma = s - ml
+            c1 = cg(sl, ml, sa, ma, s, s)
+            if c1 == 0.0:
+                continue
+            mlp, map_ = ml + q, ma - q # f^dag raises m_l, c lowers m_a
+            if abs(mlp) > slp or abs(map_) > sap:
+                continue
+            c2 = cg(slp, mlp, sap, map_, s, s)
+            we = cg(sl, ml, 1, q, slp, mlp)
+            loc = _C[q][_LOC_IDX[(ap, map_)], _LOC_IDX[(a, ma)]]
+            tot += c1*c2*we*loc
+    return tot
+
+
+@functools.lru_cache(maxsize=None)
+def new_coef(sl, a, ap, s, sp):
+    """<(l ap) S'||c^dag (site)||(l a) S>, the reduced element of f^dag of
+    the added site, ap = a + 1, without the parity (-1)^{Q_l}; read at
+    M' = S', q = +1/2."""
+    sa, sap = _LOC_S2[a], _LOC_S2[ap]
+    Mp, q = sp, 1
+    M = Mp - q
+    tot = 0.0
+    for ml in _members(sl):
+        ma = M - ml
+        c1 = cg(sl, ml, sa, ma, s, M)
+        if c1 == 0.0:
+            continue
+        map_ = ma + q
+        if abs(map_) > sap:
+            continue
+        c2 = cg(sl, ml, sap, map_, sp, Mp)
+        loc = _C[q][_LOC_IDX[(a, ma)], _LOC_IDX[(ap, map_)]] # <a'|c^dag|a>
+        tot += c1*c2*loc
+    return tot/cg(s, M, 1, q, sp, Mp)
+
+
+@functools.lru_cache(maxsize=None)
+def old_coef(sl, slp, a, s, sp):
+    """<(l' a) S'||O||(l a) S> per unit of <l'||O||l>, for a spin-1/2
+    tensor operator O of the old shell (carried as O x 1, no sign); read
+    at M' = S', q = +1/2."""
+    sa = _LOC_S2[a]
+    Mp, q = sp, 1
+    M = Mp - q
+    tot = 0.0
+    for ml in _members(sl):
+        ma = M - ml
+        c1 = cg(sl, ml, sa, ma, s, M)
+        if c1 == 0.0:
+            continue
+        mlp = ml + q
+        if abs(mlp) > slp:
+            continue
+        tot += c1*cg(slp, mlp, sa, ma, sp, Mp)*cg(sl, ml, 1, q, slp, mlp)
+    return tot/cg(s, M, 1, q, sp, Mp)
+
+
+# ---------------------------------------------------------------------------
+# start shells with S^+, and their multiplets
+# ---------------------------------------------------------------------------
+
+def _shell_with_spin(start, Sp):
+    """start (a StartShell) with Sp attached: {(lab, up): <up|S^+|lab>}."""
+    out = StartShell(start.E, start.F, start.ops, start.shift,
+                     anti=start.anti, omega=start.omega, info=start.info)
+    out.Sp = Sp
+    return out
+
+
+def _dense_spin_shell(H, labels, c, ops, shift, Splus, omega, info):
+    """nrgspectral._shell_from_dense with the total S^+ (dense, Splus) in
+    the eigenbasis as well: it goes in as one more operator of shift
+    (0, 2) and comes out as start.Sp."""
+    key = "__S+"
+    st = nrgspectral._shell_from_dense(H, labels, c, dict(ops, **{key: Splus}),
+                                       dict(shift, **{key: (0, 2)}), omega,
+                                       info=info)
+    Sp = {(li, lo): M for (lo, li), M in st.ops.pop(key).items()}
+    st.shift.pop(key)
+    st.anti.pop(key)
+    return _shell_with_spin(st, Sp)
+
+
+@capabilities.experimental("stm.nrg_cluster")
+def cluster_shell(Hc, s2, Sz, Sp, spin, JK=0.2, U=0.0, eps0=0.0, omega=1.0,
+                  operators="tip", info=None):
+    """nrgspectral.cluster_shell with the total S^+ of the shell: spin is
+    the total S^+ of the cluster in the basis of Hc (Sz, Sp are those of
+    the spin under the tip, as there). The StartShell is that of
+    nrgspectral.cluster_shell, term for term, with Sp attached."""
+    if operators not in ("tip", "ldos"):
+        raise ValueError("operators must be \"tip\" or \"ldos\", got %r"
+                         % (operators,))
+    m = Hc.shape[0]
+    I4 = np.eye(4)
+    cl = nrgspectral._local_site()
+    c = {s: np.kron(np.eye(m), cl[s]) for s in (1, -1)}
+    nloc = c[1].T @ c[1] + c[-1].T @ c[-1]
+    szl = 0.5*(c[1].T @ c[1] - c[-1].T @ c[-1])
+    spl = c[1].T @ c[-1] # s^+ = f^dag_up f_dn
+    S_z, S_p = np.kron(Sz, I4), np.kron(Sp, I4)
+    S_m = S_p.T
+    H = np.kron(Hc, I4) + eps0*nloc
+    H = H + JK*(S_z @ szl + 0.5*(S_p @ spl.T + S_m @ spl))
+    one = np.eye(4*m)
+    cd = {s: c[s].T for s in (1, -1)}
+    if operators == "tip":
+        ops = {"up": 0.5*(cd[1] @ (U*one + S_z) + cd[-1] @ S_p),
+               "dn": 0.5*(cd[1] @ S_m + cd[-1] @ (U*one - S_z))}
+    else:
+        ops = {"up": cd[1], "dn": cd[-1]}
+    shift = {"up": (1, 1), "dn": (1, -1)}
+    labels = [(nrgspectral._NLOC[a], int(s2[k]) + nrgspectral._S2LOC[a])
+              for k in range(m) for a in range(4)]
+    Splus = np.kron(np.asarray(spin, dtype=float), I4) + spl
+    return _dense_spin_shell(H, labels, c, ops, shift, Splus, omega, info)
+
+
+@capabilities.experimental("stm.nrg_cluster")
+def spin_cluster_shell(ns=1, site=None, Js=0.5, JK=0.2, B=0.0, U=0.0,
+                       eps0=0.0, omega=1.0, operators="tip"):
+    """nrgspectral.spin_cluster_shell (without project) with the total
+    S^+ attached. B != 0 gives a shell that multiplets refuses."""
+    ns = int(ns)
+    if not 1 <= ns <= nrgspectral.MAX_START_SPINS:
+        raise ValueError("spin_cluster_shell: 1 <= ns <= %d, got %r"
+                         % (nrgspectral.MAX_START_SPINS, ns))
+    if site is None:
+        site = ns - 1
+    if site != int(site) or not 0 <= site < ns:
+        raise ValueError("site must be one of the spins 0..%d, got %r"
+                         % (ns - 1, site))
+    site = int(site)
+    Hc, Sz, Sp, s2 = nrgspectral._heisenberg_cluster(ns, Js, B)
+    return cluster_shell(Hc, s2, Sz[site], Sp[site], sum(Sp), JK=JK, U=U,
+                         eps0=eps0, omega=omega, operators=operators,
+                         info=dict(ns=ns, site=site, Js=Js, JK=JK, B=B, U=U,
+                                   eps0=eps0, operators=operators,
+                                   project=None))
+
+
+@capabilities.experimental("stm.nrg_cluster")
+def dense_cluster_blocks(H, cup, cdn, v=None, tips=None, tol=1e-10):
+    """nrgspectral.dense_cluster_blocks, with the total S^+ of the cluster
+    between its eigenstates as well: returns (E, F, ops, Sp), Sp
+    {(lab, up): <up|S^+|lab>} with up = (Ne, 2Sz + 2), the input of
+    fermion_impurity_shell here."""
+    def dense(M):
+        M = M.toarray() if hasattr(M, "toarray") else np.asarray(M)
+        if np.max(np.abs(np.imag(M)), initial=0.0) > tol:
+            raise ValueError("dense_cluster_blocks needs real matrices (a "
+                             "real gauge)")
+        return np.real(M).astype(float)
+
+    H = dense(H)
+    cu = [dense(c) for c in cup]
+    cd = [dense(c) for c in cdn]
+    no = len(cu)
+    if len(cd) != no or no == 0:
+        raise ValueError("cup and cdn need one matrix per orbital")
+    nu = sum(c.T @ c for c in cu)
+    nd = sum(c.T @ c for c in cd)
+    for M in (nu, nd):
+        if np.max(np.abs(M - np.diag(np.diag(M)))) > tol:
+            raise ValueError("the electron number and S^z must be diagonal "
+                             "in the basis of H")
+    Ne = np.rint(np.diag(nu) + np.diag(nd)).astype(int)
+    s2 = np.rint(np.diag(nu) - np.diag(nd)).astype(int)
+    labs = sorted(set(zip(Ne.tolist(), s2.tolist())))
+    idx = {lab: np.where((Ne == lab[0]) & (s2 == lab[1]))[0] for lab in labs}
+    E, V = {}, {}
+    for lab, ix in idx.items():
+        off = np.abs(H[ix][:, np.setdiff1d(np.arange(len(Ne)), ix)])
+        if off.size and np.max(off) > tol*max(1.0, np.max(np.abs(H))):
+            raise ValueError("H does not conserve the electron number and "
+                             "S^z")
+        E[lab], V[lab] = np.linalg.eigh(H[np.ix_(ix, ix)])
+
+    def weights(u):
+        if np.ndim(u) == 0:
+            if u != int(u) or not 0 <= u < no:
+                raise ValueError("an orbital index must be one of 0..%d, "
+                                 "got %r" % (no - 1, u))
+            w = np.zeros(no)
+            w[int(u)] = 1.0
+            return w
+        w = np.asarray(u, dtype=float)
+        if w.shape != (no,):
+            raise ValueError("a combination needs one weight per orbital")
+        return w
+
+    def blocks(A, shift):
+        out = {}
+        for lab in labs:
+            other = (lab[0] + shift[0], lab[1] + shift[1])
+            if other not in idx:
+                continue
+            M = V[other].T @ A[np.ix_(idx[other], idx[lab])] @ V[lab]
+            if np.any(M):
+                out[(lab, other)] = M
+        return out
+
+    def lowering(w, s):
+        A = sum(wi*(cu[i] if s == 1 else cd[i]) for i, wi in enumerate(w)
+                if wi != 0.0)
+        # {(lower, upper): <lower|A|upper>}
+        return {(lo, up): M for (up, lo), M in blocks(A, (-1, -s)).items()}
+
+    vd = weights(no - 1 if v is None else v)
+    F = {s: lowering(vd, s) for s in (1, -1)}
+    if tips is None:
+        ops = {"d_up": (1, F[1], float(vd @ vd))}
+    else:
+        ops = {}
+        for name, u in tips.items():
+            w = weights(u)
+            ops[str(name) + "_up"] = (1, lowering(w, 1), float(w @ w))
+    Sp = blocks(sum(cu[i].T @ cd[i] for i in range(no)), (0, 2))
+    return E, F, ops, Sp
+
+
+@capabilities.experimental("stm.nrg_cluster")
+def fermion_impurity_shell(E, F, ops=None, Sp=None, **kwargs):
+    """nrgspectral.fermion_impurity_shell(E, F, ops, **kwargs) with the
+    total S^+ of the cluster attached: Sp {(lab, up): <up|S^+|lab>}
+    between the eigenstates of E, up = (Ne, 2Sz + 2), as
+    dense_cluster_blocks gives it. It is relabeled and cut as the shell
+    (the window keeps whole multiplets, which multiplets checks)."""
+    if Sp is None:
+        raise ValueError("fermion_impurity_shell of nrgsu2 needs Sp, the "
+                         "total S^+ between the eigenstates of the cluster")
+    st = nrgspectral.fermion_impurity_shell(E, F, ops, **kwargs)
+    qref = st.info["qref"]
+    out = {}
+    for (lo, up), M in Sp.items():
+        lo = (int(lo[0]) - qref, int(lo[1]))
+        up = (int(up[0]) - qref, int(up[1]))
+        if up != (lo[0], lo[1] + 2):
+            raise ValueError("Sp block %r does not raise 2Sz by 2"
+                             % ((lo, up),))
+        if lo in st.E and up in st.E:
+            M = np.asarray(M, dtype=float)
+            out[(lo, up)] = np.array(M[:len(st.E[up]), :len(st.E[lo])])
+    return _shell_with_spin(st, out)
+
+
+class SU2Start(object):
+    """The start shell in multiplets (multiplets).
+
+    E: {(Q, 2S): energies of the highest-weight states, ascending}.
+    F: {(out, in): <out||f^dag||in>} of the last site of the shell, out =
+    in + (1, +-1), between all multiplets. ops: {name: {(out, in):
+    reduced matrix}}, q: {name: +1 or -1}, the component of each operator
+    that the abelian shell holds, and shift {name: dQ}. start is the
+    abelian StartShell it came from (for the sum rule), members
+    {(Q, 2S): {2M: vectors}} the members of every multiplet in the
+    abelian blocks (Q, 2M), and checks the largest relative residual of
+    each symmetry check."""
+
+    def __init__(self, **kw):
+        self.__dict__.update(kw)
+
+    def with_omega(self, omega):
+        out = SU2Start(**self.__dict__)
+        out.omega = float(omega)
+        return out
+
+
+def _spread(E):
+    allE = np.concatenate([np.asarray(e, dtype=float) for e in E.values()])
+    s = float(np.max(allE) - np.min(allE)) if allE.size else 0.0
+    return s if s > 0.0 else max(1.0, float(np.max(np.abs(allE), initial=0.0)))
+
+
+def _reduced(T, q, dQ, mem, E):
+    """The reduced matrix elements of the spin-1/2 tensor operator whose
+    q component (+1 or -1) has the abelian blocks T {(out, in): matrix},
+    between the multiplet blocks of mem (members). Read at one member
+    pair per block pair."""
+    red = {}
+    for b in mem:
+        for sa in (b[1] + 1, b[1] - 1):
+            a = (b[0] + dQ, sa)
+            if sa < 0 or a not in mem:
+                continue
+            for ma in _members(sa):
+                mb = ma - q
+                if abs(mb) <= b[1] and cg(b[1], mb, 1, q, sa, ma) != 0.0:
+                    break
+            else: # cannot happen for |S_a - S_b| = 1/2
+                raise RuntimeError("no member pair of %r and %r" % (a, b))
+            key = ((a[0], ma), (b[0], mb))
+            M = T.get(key)
+            Xa, Xb = mem[a][ma], mem[b][mb]
+            if M is None:
+                r = np.zeros((Xa.shape[1], Xb.shape[1]))
+            else:
+                r = (Xa.T @ M @ Xb)/cg(b[1], mb, 1, q, sa, ma)
+            red[(a, b)] = r
+    return red
+
+
+def _rebuild_error(T, q, red, mem):
+    """max|T - the blocks rebuilt from red by Wigner-Eckart|, over every
+    abelian block of T and every block that red reaches."""
+    rebuilt = {}
+    for (a, b), r in red.items():
+        for mb in _members(b[1]):
+            ma = mb + q
+            c = cg(b[1], mb, 1, q, a[1], ma)
+            if c == 0.0:
+                continue
+            key = ((a[0], ma), (b[0], mb))
+            X = c*(mem[a][ma] @ r @ mem[b][mb].T)
+            rebuilt[key] = rebuilt[key] + X if key in rebuilt else X
+    err = 0.0
+    for key in set(T) | set(rebuilt):
+        A = T.get(key)
+        Bm = rebuilt.get(key)
+        if A is None:
+            err = max(err, float(np.max(np.abs(Bm), initial=0.0)))
+        elif Bm is None:
+            err = max(err, float(np.max(np.abs(A), initial=0.0)))
+        else:
+            err = max(err, float(np.max(np.abs(A - Bm), initial=0.0)))
+    return err
+
+
+@capabilities.experimental("stm.nrg_cluster")
+def multiplets(start, tol=SU2_TOL):
+    """The multiplets of a StartShell that holds the total S^+ (start.Sp,
+    from the builders of this module): an SU2Start.
+
+    Checks, each relative, raising SU2Error above tol: S^+ is a spin
+    raising operator ([S^+, S^-] = 2 S^z on every block); H commutes with
+    it (|E_a - E_b| <S^+>_ab against the spread of the energies), which a
+    Zeeman field breaks; the number of highest-weight states is
+    d(Q, 2S) - d(Q, 2S + 2) in every block; and f^dag of the last site
+    and every operator are spin-1/2 tensor operators (their abelian blocks
+    rebuilt from the reduced elements by Wigner-Eckart)."""
+    if getattr(start, "F2", None) is not None:
+        raise ValueError("nrgsu2 runs one bath channel; a start shell of two "
+                         "channels (start.F2) goes to nrgspectral")
+    Sp = getattr(start, "Sp", None)
+    if Sp is None:
+        raise ValueError("the start shell holds no total S^+ (start.Sp): "
+                         "build it with the shell builders of nrgsu2")
+    E = {lab: np.asarray(e, dtype=float) for lab, e in start.E.items()}
+    dim = {lab: len(e) for lab, e in E.items()}
+    for (lo, up), M in Sp.items():
+        if up != (lo[0], lo[1] + 2) or lo not in E or up not in E:
+            raise ValueError("Sp block %r is not between two blocks of the "
+                             "shell that differ by 2Sz = 2" % ((lo, up),))
+        if np.shape(M) != (dim[up], dim[lo]):
+            raise ValueError("Sp block %r has shape %r, the blocks hold %d "
+                             "and %d states" % ((lo, up), np.shape(M),
+                                                dim[up], dim[lo]))
+
+    def sp(lab):
+        up = (lab[0], lab[1] + 2)
+        if up not in E:
+            return np.zeros((0, dim[lab]))
+        M = Sp.get((lab, up))
+        return np.zeros((dim[up], dim[lab])) if M is None else M
+
+    checks = {}
+    # S^+ raises the spin: [S^+, S^-] = 2 S^z
+    smax = max(abs(lab[1]) for lab in E)
+    err = 0.0
+    for lab in E:
+        dn = (lab[0], lab[1] - 2)
+        A = -sp(lab).T @ sp(lab) - lab[1]*np.eye(dim[lab])
+        if dn in E:
+            A = A + sp(dn) @ sp(dn).T
+        err = max(err, float(np.max(np.abs(A), initial=0.0)))
+    checks["raising"] = err/max(1.0, smax**2)
+    if checks["raising"] > tol:
+        raise SU2Error("start.Sp is not the total S^+: [S^+, S^-] - 2S^z "
+                       "is %.3g" % err)
+    # H commutes with S^+
+    spread = _spread(E)
+    err = 0.0
+    for lab in E:
+        up = (lab[0], lab[1] + 2)
+        if up in E:
+            M = sp(lab)
+            err = max(err, float(np.max(np.abs(
+                (E[up][:, None] - E[lab][None, :])*M), initial=0.0)))
+    checks["commutator"] = err/spread
+    if checks["commutator"] > tol:
+        raise SU2Error("the start shell is not spin symmetric: [H, S^+] is "
+                       "%.3g of the spread of its energies (a magnetic "
+                       "field?); use nrgspectral" % checks["commutator"])
+    # highest-weight states and their members
+    hw = {}
+    for lab in sorted(E):
+        if lab[1] < 0:
+            continue
+        nup = dim.get((lab[0], lab[1] + 2), 0)
+        if nup > dim[lab]:
+            raise SU2Error("block %r has %d states and %r has %d: not "
+                           "multiplets" % (lab, dim[lab],
+                                           (lab[0], lab[1] + 2), nup))
+        M = sp(lab)
+        if M.shape[0]:
+            w, X = np.linalg.eigh(M.T @ M)
+            null = X[:, w < HW_CUT]
+        else:
+            null = np.eye(dim[lab])
+        if null.shape[1] != dim[lab] - nup:
+            raise SU2Error("block %r: %d highest-weight states for %d "
+                           "multiplets" % (lab, null.shape[1], dim[lab] - nup))
+        if null.shape[1] == 0:
+            continue
+        e, W = np.linalg.eigh((null*E[lab][:, None]).T @ null)
+        hw[lab] = (e, null @ W)
+    mem = {}
+    for lab, (e, V) in hw.items():
+        q0, s2 = lab
+        out = {s2: V}
+        cur = V
+        for m2 in list(_members(s2))[:-1]:
+            dn = (q0, m2 - 2)
+            if dn not in E:
+                raise SU2Error("the member 2M = %d of %r is missing" % (m2 - 2,
+                                                                       lab))
+            norm = 0.5*math.sqrt(s2*(s2 + 2) - m2*(m2 - 2))
+            cur = (sp(dn).T @ cur)/norm
+            out[m2 - 2] = cur
+        mem[lab] = out
+    # f^dag of the last site and the operators: reduced elements, checked
+    scale_f = 0.0
+    Td = {1: {}, -1: {}}
+    for s in (1, -1):
+        for (lo, up), M in start.F[s].items():
+            Td[s][(up, lo)] = np.asarray(M, dtype=float).T
+            scale_f = max(scale_f, float(np.max(np.abs(M), initial=0.0)))
+    Fred = _reduced(Td[1], 1, 1, mem, E)
+    err = max(_rebuild_error(Td[s], s, Fred, mem) for s in (1, -1))
+    checks["f"] = err/max(scale_f, 1e-300)
+    if checks["f"] > tol:
+        raise SU2Error("f^dag of the last site of the start shell is not a "
+                       "spin-1/2 tensor operator (%.3g)" % checks["f"])
+    ops, q, shift = {}, {}, {}
+    for name, blocks in start.ops.items():
+        dQ, s = start.shift[name]
+        if s not in (1, -1):
+            raise SU2Error("operator %r changes 2Sz by %r, not by +-1"
+                           % (name, s))
+        T = {key: np.asarray(M, dtype=float) for key, M in blocks.items()}
+        red = _reduced(T, s, dQ, mem, E)
+        scale = max([float(np.max(np.abs(M), initial=0.0))
+                     for M in T.values()] + [1e-300])
+        err = _rebuild_error(T, s, red, mem)/scale
+        checks["op " + name] = err
+        if err > tol:
+            raise SU2Error("operator %r is not a component of a spin-1/2 "
+                           "tensor operator (%.3g)" % (name, err))
+        ops[name], q[name], shift[name] = red, s, dQ
+    return SU2Start(E={lab: e for lab, (e, V) in hw.items()}, F=Fred, ops=ops,
+                    q=q, shift=shift, omega=start.omega, info=dict(start.info),
+                    start=start, members=mem, checks=checks)
+
+
+# ---------------------------------------------------------------------------
+# the forward pass
+# ---------------------------------------------------------------------------
+
+class _Shell(object):
+    """One shell: e {(Q, 2S): multiplet energies relative to the shell
+    ground state}, e0, de, nk (kept multiplets per label), U, comps, ops
+    {name: {(out, in): reduced}}, omega; after _Lean.trim, store."""
+
+    def __init__(self, **kw):
+        self.__dict__.update(kw)
+
+
+def _truncate(e, keep, omega):
+    """Kept multiplets per label: nrgspectral._truncate on the states, each
+    multiplet repeated 2S+1 times, so keep counts states and the cut is
+    the same as on the abelian route."""
+    rep = {lab: np.repeat(v, lab[1] + 1) for lab, v in e.items()}
+    nk = nrgspectral._truncate(rep, keep, omega)
+    return {lab: n//(lab[1] + 1) for lab, n in nk.items()}
+
+
+def _components(E):
+    """For every label of the next shell, the list of (old label, site
+    multiplet a, offset, size) of its product basis, and its dimension."""
+    comps = {}
+    for lab in sorted(E):
+        q0, s2 = lab
+        for a, news in ((0, (s2,)), (1, (s2 + 1, s2 - 1)), (2, (s2,))):
+            for ns2 in news:
+                if ns2 >= 0:
+                    comps.setdefault((q0 + _LOC_N[a], ns2), []).append([lab, a])
+    out = {}
+    for new, cl in comps.items():
+        d = 0
+        for c in cl:
+            k = len(E[c[0]])
+            c += [d, k]
+            d += k
+        out[new] = (cl, d)
+    return out
+
+
+def _block_hamiltonian(E, F, cl, d, s2, eps, t):
+    """H of the block (Q, 2S = s2) of the next shell in its product basis:
+    the old energies, eps n_site and t sum_q (f^dag_{old q} c_q + h.c.),
+    F the reduced f^dag of the old last site between kept multiplets."""
+    H = np.zeros((d, d))
+    where = {}
+    for lab, a, o, k in cl:
+        H[np.arange(o, o + k), np.arange(o, o + k)] = E[lab] + eps*_LOC_N[a]
+        where[(lab, a)] = (o, k)
+    for lab2, a2, o2, k2 in cl:
+        if a2 == 0:
+            continue
+        for ds in (1, -1):
+            lab1 = (lab2[0] + 1, lab2[1] + ds)
+            if (lab1, a2 - 1) not in where or (lab1, lab2) not in F:
+                continue
+            c = hop_coef(lab2[1], a2, lab1[1], a2 - 1, s2)
+            if c == 0.0:
+                continue
+            o1, k1 = where[(lab1, a2 - 1)]
+            sign = -1.0 if lab2[0] % 2 else 1.0
+            blk = (t*c*sign)*F[(lab1, lab2)]
+            H[o1:o1+k1, o2:o2+k2] += blk
+            H[o2:o2+k2, o1:o1+k1] += blk.T
+    return H
+
+
+def _site_f(comps, U, nk):
+    """<out||f^dag||in> of the site just added, between kept multiplets,
+    with the parity (-1)^Q of the old state; stacked row slices of the
+    eigenvectors, as nrgspectral._site_f."""
+    F = {}
+    for lab, k in nk.items():
+        if k == 0:
+            continue
+        cl, d = comps[lab]
+        for ds in (1, -1):
+            lab2 = (lab[0] + 1, lab[1] + ds)
+            k2 = nk.get(lab2, 0)
+            if k2 == 0:
+                continue
+            pos2 = {(l, a): o for l, a, o, kk in comps[lab2][0]}
+            left, right = [], []
+            for l, a, o, kk in cl:
+                if a == 2 or (l, a + 1) not in pos2:
+                    continue
+                c = new_coef(l[1], a, a + 1, lab[1], lab2[1])
+                if c == 0.0:
+                    continue
+                if l[0] % 2:
+                    c = -c
+                o1 = pos2[(l, a + 1)]
+                left.append(c*U[lab2][o1:o1+kk, :k2])
+                right.append(U[lab][o:o+kk, :k])
+            if left:
+                F[(lab2, lab)] = (np.concatenate(left, axis=0).T
+                                  @ np.concatenate(right, axis=0))
+    return F
+
+
+def _carry(blocks, comps, U, dQ):
+    """A spin-1/2 tensor operator of the first sites, O x 1, between all
+    multiplets of the next shell, from its reduced blocks between the kept
+    multiplets of the previous one (old_coef per piece), as
+    nrgspectral._carry."""
+    out = {}
+    pos = {lab: {(l, a): (o, k) for l, a, o, k in cl}
+           for lab, (cl, d) in comps.items()}
+    for li, (cl, d) in comps.items():
+        for ds in (1, -1):
+            lo = (li[0] + dQ, li[1] + ds)
+            if lo not in comps:
+                continue
+            left, right = [], []
+            for l, a, o, k in cl:
+                for dsl in (1, -1):
+                    lp = (l[0] + dQ, l[1] + dsl)
+                    if (lp, a) not in pos[lo] or (lp, l) not in blocks:
+                        continue
+                    c = old_coef(l[1], lp[1], a, li[1], lo[1])
+                    if c == 0.0:
+                        continue
+                    o2, k2 = pos[lo][(lp, a)]
+                    left.append(U[lo][o2:o2+k2])
+                    right.append(c*(blocks[(lp, l)][:k2, :k] @ U[li][o:o+k]))
+            if left:
+                out[(lo, li)] = (np.concatenate(left, axis=0).T
+                                 @ np.concatenate(right, axis=0))
+    return out
+
+
+def iterate(start, eps, t, keep=400, keep0=KEEP0_SAME, stop_omega=None,
+            _lean=None):
+    """The forward pass of nrgspectral.iterate on multiplets: start an
+    SU2Start (multiplets), one site per (eps[k], t[k]), keep and keep0
+    counted in states. Returns the list of _Shell, start first; the last
+    records why it stopped ("omega" or "chain")."""
+    if len(eps) != len(t):
+        raise ValueError("iterate needs one hopping per added site")
+    _check_keep(keep)
+    k0 = _start_keep(keep, keep0)
+    e0 = min(v[0] for v in start.E.values() if len(v))
+    erel = {lab: np.asarray(v) - e0 for lab, v in start.E.items()}
+    sh = _Shell(e=erel, e0=e0, de=0.0, nk=_truncate(erel, k0, start.omega),
+                U=None, comps=None, ops=start.ops, omega=start.omega)
+    if _lean is not None and len(eps):
+        sh = _lean.trim(sh, 0)
+    shells = [sh]
+    F = start.F
+    why = "chain"
+    for j, (ek, tk) in enumerate(zip(eps, t)):
+        nk = sh.nk
+        kE = {lab: sh.e[lab][:k] for lab, k in nk.items() if k > 0}
+        kF = {key: M[:nk[key[0]], :nk[key[1]]] for key, M in F.items()
+              if key[0] in kE and key[1] in kE}
+        comps = _components(kE)
+        eig = {}
+        for new, (cl, d) in comps.items():
+            H = _block_hamiltonian(kE, kF, cl, d, new[1], ek, tk)
+            eig[new] = np.linalg.eigh(H)
+        e0 = min(e[0] for e, _ in eig.values())
+        erel = {lab: e - e0 for lab, (e, _) in eig.items()}
+        omega = abs(tk) if tk != 0.0 else sh.omega # a decoupled site
+        nk_new = _truncate(erel, keep, omega)
+        U = {lab: V for lab, (_, V) in eig.items()}
+        ops = {}
+        for name, blocks in sh.ops.items():
+            kept = {key: M for key, M in blocks.items()
+                    if nk.get(key[0], 0) > 0 and nk.get(key[1], 0) > 0}
+            ops[name] = _carry(kept, comps, U, start.shift[name])
+        if _lean is not None:
+            sh.ops = None # its kept-kept blocks, read by _carry just above
+        F = _site_f(comps, U, nk_new)
+        sh = _Shell(e=erel, e0=sh.e0 + e0, de=e0, nk=nk_new, U=U, comps=comps,
+                    ops=ops, omega=omega)
+        shells.append(sh)
+        done = stop_omega is not None and omega <= stop_omega
+        if done:
+            why = "omega"
+        if _lean is not None and not done and j < len(eps) - 1:
+            sh = shells[-1] = _lean.trim(sh, len(shells) - 1)
+        if done:
+            break
+    shells[-1].stop = why
+    return shells
+
+
+# ---------------------------------------------------------------------------
+# the storage, the backward pass and the Lehmann sum
+# ---------------------------------------------------------------------------
+
+def _factor(new, old):
+    """(2S+1)/(2S_l+1): the weight of a component of the block new in the
+    partial trace over the added site, on the old label."""
+    return (new[1] + 1)/(old[1] + 1)
+
+
+def _pole_factor(out):
+    """The abelian weight of one component q of a pair of multiplets per
+    unit of its reduced weight: sum over the members = (2S_out+1)/2."""
+    return 0.5*(out[1] + 1)
+
+
+class _Lean(object):
+    """The storage of nrgspectral._Lean on multiplets: a shell but the last
+    keeps UK (the kept columns of its eigenvectors), at T > 0 Z {l: the
+    discarded part of the backward step, with the factors of _factor},
+    and per operator block the kept-discarded and discarded-kept blocks;
+    the discarded-discarded ones are binned here at T > 0 when the mesh
+    is known (unscaled, with the factor of _pole_factor), else kept."""
+
+    def __init__(self, T, mesh=None):
+        self.T, self.mesh = float(T), mesh
+        self.bins = {}
+        self.bytes = 0
+
+    def trim(self, sh, n):
+        T, nk, e = self.T, sh.nk, sh.e
+        x, emin = None, None
+        if T > 0.0:
+            ed = [v[nk[lab]:] for lab, v in e.items() if len(v) > nk[lab]]
+            if ed:
+                emin = min(float(np.min(v)) for v in ed)
+                x = {lab: np.exp(-(v[nk[lab]:] - emin)/T)
+                     for lab, v in e.items()}
+        UK, Z = None, None
+        if sh.U is not None:
+            UK = {lab: np.array(U[:, :nk[lab]]) for lab, U in sh.U.items()}
+            if x is not None:
+                Z = {}
+                for lab, (cl, d) in sh.comps.items():
+                    UD = sh.U[lab][:, nk[lab]:]
+                    if UD.shape[1] == 0:
+                        continue
+                    A = UD*x[lab][None, :]
+                    for l, a, o, k in cl:
+                        if k == 0:
+                            continue
+                        blk = _factor(lab, l)*(A[o:o+k] @ UD[o:o+k].T)
+                        Z[l] = Z[l] + blk if l in Z else blk
+        kk, lean = {}, {}
+        idx = {}
+        for name, blocks in sh.ops.items():
+            kk[name], lean[name] = {}, {}
+            for (lo, li), M in blocks.items():
+                ko, ki = nk[lo], nk[li]
+                if ko and ki:
+                    kk[name][(lo, li)] = np.array(M[:ko, :ki])
+                DD = None
+                if x is not None and M.shape[0] > ko and M.shape[1] > ki:
+                    D = M[ko:, ki:]
+                    if self.mesh is None:
+                        DD = np.array(D)
+                    else:
+                        W = _pole_factor(lo)*D*(D*x[li][None, :]
+                                                + x[lo][:, None]*D)
+                        col = self.bins.get((n, name))
+                        if col is None:
+                            col = self.bins[(n, name)] = _Collector(
+                                self.mesh[0], self.mesh[1], None)
+                        if (lo, li) not in idx or len(idx[(lo, li)]) != W.size:
+                            w = e[lo][ko:, None] - e[li][None, ki:]
+                            idx[(lo, li)] = col.index(w.ravel())
+                        col.add_indexed(idx[(lo, li)], W.ravel())
+                lean[name][(lo, li)] = (np.array(M[:ko, ki:]),
+                                        np.array(M[ko:, :ki]), DD)
+        store = dict(UK=UK, Z=Z, ops=lean)
+        self.bytes += _nbytes(store)
+        return _Shell(e=e, e0=sh.e0, de=sh.de, nk=nk, comps=sh.comps,
+                      omega=sh.omega, ops=kk, U=None, emin=emin, store=store)
+
+
+def _discarded_weights(shells, T, deg_tol):
+    """nrgspectral._discarded_weights on multiplets: RD[n] = {lab: the
+    weight of each member of a discarded multiplet of shell n} (all of the
+    last shell), and logC, with Z and the ground manifold counted in
+    states (2S+1 per multiplet)."""
+    N = len(shells) - 1
+    RD, logC = [], None
+    if T > 0.0:
+        de = np.array([getattr(sh, "de", 0.0) for sh in shells])
+        rel = -np.concatenate([np.cumsum(de[::-1])[::-1][1:], [0.0]])
+        logs = []
+        for n, sh in enumerate(shells):
+            d = {}
+            for lab, e in sh.e.items():
+                k = sh.nk[lab] if n < N else 0
+                d[lab] = (N - n)*LOG4 - (e[k:] + rel[n])/T
+                if len(d[lab]):
+                    logs.append(d[lab] + np.log(lab[1] + 1.0))
+            RD.append(d)
+        logZ = _logsumexp(np.concatenate(logs))
+        RD = [{lab: np.exp(v - logZ) for lab, v in d.items()} for d in RD]
+        logC = [(N - n)*LOG4 - rel[n]/T - logZ for n in range(N + 1)]
+    else:
+        last = shells[N]
+        tol = deg_tol*last.omega
+        g = sum(int(np.sum(e <= tol))*(lab[1] + 1)
+                for lab, e in last.e.items())
+        for n, sh in enumerate(shells):
+            if n < N:
+                RD.append({lab: np.zeros(len(e) - sh.nk[lab])
+                           for lab, e in sh.e.items()})
+            else:
+                RD.append({lab: (e <= tol)/float(g)
+                           for lab, e in sh.e.items()})
+    return RD, logC
+
+
+def _density(shells, T, deg_tol):
+    """The backward pass: RK[n] {lab: reduced R^n on the kept multiplets},
+    RD, RN (the last shell) and logC. R^n = sum over the components (l, a)
+    of the blocks of shell n+1 of (2S+1)/(2S_l+1) times their slice."""
+    N = len(shells) - 1
+    RD, logC = _discarded_weights(shells, T, deg_tol)
+    RN = {lab: np.diag(v) for lab, v in RD[N].items()}
+    RK = [None]*(N + 1)
+    for n in range(N - 1, -1, -1):
+        sh, nxt = shells[n], shells[n + 1]
+        acc = {lab: np.zeros((k, k)) for lab, k in sh.nk.items()}
+        if n + 1 == N:
+            for lab, (cl, d) in nxt.comps.items():
+                U = nxt.U[lab]
+                Y = (U*RD[N][lab][None, :]) @ U.T
+                for l, a, o, k in cl:
+                    acc[l] += _factor(lab, l)*Y[o:o+k, o:o+k]
+        else:
+            st = nxt.store
+            for lab, (cl, d) in nxt.comps.items():
+                U = st["UK"][lab]
+                if U.shape[1] == 0:
+                    continue
+                A = U @ RK[n + 1][lab]
+                for l, a, o, k in cl:
+                    if k:
+                        acc[l] += _factor(lab, l)*(A[o:o+k] @ U[o:o+k].T)
+            if st["Z"]:
+                c = np.exp(logC[n + 1] - nxt.emin/T)
+                for l, Zl in st["Z"].items():
+                    acc[l] += c*Zl
+            st["UK"] = st["Z"] = None
+        RK[n] = {lab: 0.5*(M + M.T) for lab, M in acc.items()}
+    return RK, RD, RN, logC
+
+
+def _poles(shells, start, lean, T, deg_tol, bins_per_decade, w_min, w_max):
+    """The Lehmann sum on the trimmed shells, as nrgspectral._lean_poles,
+    each weight times _pole_factor of its out label. Returns (by_op, allc,
+    R0, RD)."""
+    N = len(shells) - 1
+    RK, RD, RN, logC = _density(shells, T, deg_tol)
+    binned = bins_per_decade is not None
+    by_op = {name: _Collector(bins_per_decade, w_min, w_max)
+             for name in start.ops}
+    for n, sh in enumerate(shells):
+        idx = {}
+        if n == N:
+            for name, col in by_op.items():
+                for (lo, li), M in sh.ops[name].items():
+                    W = _pole_factor(lo)*M*(M @ RN[li] + RN[lo] @ M)
+                    w = sh.e[lo][:, None] - sh.e[li][None, :]
+                    if not binned:
+                        col.add(w.ravel(), W.ravel())
+                        continue
+                    if (lo, li) not in idx or len(idx[(lo, li)]) != W.size:
+                        idx[(lo, li)] = col.index(w.ravel())
+                    col.add_indexed(idx[(lo, li)], W.ravel())
+            continue
+        st = sh.store
+        for name, col in by_op.items():
+            for (lo, li), (KD, DK, DD) in st["ops"][name].items():
+                ko, ki = sh.nk[lo], sh.nk[li]
+                elo, eli = sh.e[lo], sh.e[li]
+                rlo, rli = RD[n][lo], RD[n][li]
+                f = _pole_factor(lo)
+                W1 = f*KD*(KD*rli[None, :] + RK[n][lo] @ KD)
+                W2 = f*DK*(DK @ RK[n][li] + rlo[:, None]*DK)
+                if DD is not None:
+                    W2 = np.hstack([W2, f*DD*(DD*rli[None, :]
+                                              + rlo[:, None]*DD)])
+                W = np.concatenate([W1.ravel(), W2.ravel()])
+                key = (lo, li, DD is not None)
+                if binned and key in idx and len(idx[key]) == W.size:
+                    col.add_indexed(idx[key], W)
+                    continue
+                w1 = elo[:ko, None] - eli[None, ki:]
+                if DD is not None:
+                    w2 = elo[ko:, None] - eli[None, :]
+                else:
+                    w2 = elo[ko:, None] - eli[None, :ki]
+                w = np.concatenate([w1.ravel(), w2.ravel()])
+                if binned:
+                    idx[key] = col.index(w)
+                    col.add_indexed(idx[key], W)
+                else:
+                    col.add(w, W)
+        st["ops"] = None
+        for name, col in by_op.items():
+            dd = lean.bins.get((n, name))
+            if dd is not None:
+                col.absorb(dd, np.exp(logC[n] - sh.emin/T))
+    allc = _Collector(bins_per_decade, w_min, w_max)
+    for col in by_op.values():
+        if binned:
+            allc.absorb(col, 1.0)
+        else:
+            allc.w += col.w
+            allc.W += col.W
+    if N == 0:
+        R0 = RN
+    else:
+        R0 = {}
+        for lab, e in shells[0].e.items():
+            k = shells[0].nk[lab]
+            M = np.zeros((len(e), len(e)))
+            M[:k, :k] = RK[0][lab]
+            M[k:, k:] = np.diag(RD[0][lab])
+            R0[lab] = M
+    return by_op, allc, R0, RD
+
+
+def _abelian_density(su2, R0):
+    """R0 of the start shell in its abelian blocks (Q, 2Sz): the members
+    of every multiplet carry its reduced R."""
+    out = {}
+    for lab, R in R0.items():
+        for m2, X in su2.members[lab].items():
+            key = (lab[0], m2)
+            Y = X @ R @ X.T
+            out[key] = out[key] + Y if key in out else Y
+    return out
+
+
+@capabilities.experimental("stm.nrg_cluster")
+def spectral_poles(start, eps, t, keep=400, T=0.0, bins_per_decade=200,
+                   w_min=None, deg_tol=DEG_TOL, stop_omega=None,
+                   keep0=KEEP0_SAME, stop_tol=None, device=None,
+                   tol=SU2_TOL):
+    """nrgspectral.spectral_poles on multiplets. start: an SU2Start, or a
+    StartShell with start.Sp (converted by multiplets with tol). eps, t,
+    keep (states), T, bins_per_decade, w_min, deg_tol, stop_omega and
+    keep0 mean what they mean there, and the result is the NRGSpectrum of
+    nrgspectral with the same fields: poles and weights of each operator
+    as the abelian route gives them, nkept in states, and spectrum and
+    labels per state with labels (Q, 2S). stop_tol and device are not
+    offered here and raise. The storage is nrgspectral's "lean";
+    stored_bytes is what the shells held at the end of the forward
+    pass."""
+    if device is not None:
+        raise ValueError("nrgsu2 has no device route; use device=None, or "
+                         "nrgspectral.spectral_poles for the device")
+    if stop_tol is not None:
+        raise ValueError("nrgsu2 has no stop rule of the fixed point "
+                         "(stop_tol); use stop_omega, or nrgspectral")
+    eps, t = np.asarray(eps, dtype=float), np.asarray(t, dtype=float)
+    if T < 0.0:
+        raise ValueError("T must be >= 0, got %r" % (T,))
+    su2 = start if isinstance(start, SU2Start) else multiplets(start, tol=tol)
+    mesh = None
+    if T > 0.0 and bins_per_decade is not None:
+        wm = w_min
+        if wm is None:
+            wm = 1e-4*min(_last_omega(su2.omega, t, stop_omega), T)
+        mesh = (bins_per_decade, wm)
+    lean = _Lean(T, mesh=mesh)
+    shells = iterate(su2, eps, t, keep=keep, keep0=keep0,
+                     stop_omega=stop_omega, _lean=lean)
+    last = shells[-1]
+    stored = lean.bytes + _nbytes(last.U) + _nbytes(last.ops)
+    spread = max(float(max(np.max(e) for e in sh.e.values()))
+                 for sh in shells)
+    if w_min is None:
+        w_min = 1e-4*(min(last.omega, T) if T > 0 else last.omega)
+    if mesh is not None and mesh[1] != w_min:
+        raise RuntimeError("nrgsu2.spectral_poles: the mesh of the forward "
+                           "pass (w_min %r) is not that of the shells (%r)"
+                           % (mesh[1], w_min))
+    cols, allc, R0, RD = _poles(shells, su2, lean, T, deg_tol,
+                                bins_per_decade, w_min, 2.0*spread + w_min)
+    wD = np.array([sum(float(np.sum(v))*(lab[1] + 1) for lab, v in d.items())
+                   for d in RD])
+    return _result(su2, shells, T, R0, wD, cols, allc, keep, keep0, stored)
+
+
+def _result(su2, shells, T, R0, wD, cols, allc, keep, keep0, stored):
+    trace = sum(float(np.trace(M))*(lab[1] + 1) for lab, M in R0.items())
+    by_op, total = {}, 0.0
+    for name, col in cols.items():
+        om, wt = col.poles()
+        by_op[name] = (om, wt)
+        total += float(np.sum(wt))
+    om, wt = allc.poles()
+    sum_rule = None
+    anti = su2.start.anti
+    if anti is not None:
+        R0a = _abelian_density(su2, R0)
+        sum_rule = 0.0
+        for name, blocks in anti.items():
+            for lab, M in blocks.items():
+                if lab in R0a:
+                    sum_rule += float(np.sum(R0a[lab]*M))
+    last = shells[-1]
+    labs = sorted(last.e)
+    return NRGSpectrum(
+        omega=om, weight=wt, by_operator=by_op, store="lean",
+        stored_bytes=int(stored), sum_rule=sum_rule, total=total, T=T,
+        trace=trace, omega_n=np.array([sh.omega for sh in shells]),
+        E0=np.array([sh.e0 for sh in shells]),
+        nkept=np.array([sum(k*(lab[1] + 1) for lab, k in sh.nk.items())
+                        for sh in shells]),
+        nkept_multiplets=np.array([sum(sh.nk.values()) for sh in shells]),
+        emax_kept=np.array([nrgspectral._emax_kept(sh) for sh in shells]),
+        discarded_weight=wD,
+        spectrum=np.concatenate([np.repeat(last.e[l], l[1] + 1)
+                                 for l in labs]),
+        labels=[l for l in labs for _ in range(len(last.e[l])*(l[1] + 1))],
+        keep=keep, keep0=keep0, flip=None, su2=True,
+        checks=su2.checks, stop=getattr(last, "stop", "chain"),
+        nshells=len(shells))
+
+
+@capabilities.experimental("stm.nrg_cluster")
+def impurity_poles(start, Gamma, n=40, Lambda=2.0, D=0.5, z=0.0, mesh="zp",
+                   keep=2000, T=0.0, wilson=None, **kwargs):
+    """nrgspectral.impurity_poles on multiplets: start a shell of
+    fermion_impurity_shell of this module (or its SU2Start), the same
+    chain, tD, start_cut and keep0 default (None, the whole cluster);
+    extra keywords go to spectral_poles of this module."""
+    if wilson is None:
+        eps, t = wilsonchain.wilson_chain(n, Lambda=Lambda, band=(-D, D),
+                                          z=z, mesh=mesh)
+    else:
+        eps, t = (np.asarray(x, dtype=float) for x in wilson)
+        if len(eps) != n or len(t) != n - 1:
+            raise ValueError("wilson=(eps, t) needs %d energies and %d "
+                             "hoppings" % (n, n - 1))
+    tD = nrgspectral.bath_hopping(Gamma, D=D, Lambda=Lambda, mesh=mesh)
+    if T > 0.0:
+        kwargs.setdefault("stop_omega", T/100.0)
+    if isinstance(start, SU2Start):
+        su2 = start.with_omega(D)
+    else:
+        su2 = multiplets(start, tol=kwargs.pop("tol", SU2_TOL)).with_omega(D)
+    keep0 = kwargs.setdefault("keep0", None)
+    ab = su2.start
+    st = StartShell(ab.E, ab.F, ab.ops, ab.shift, anti=ab.anti, omega=D,
+                    info=ab.info)
+    cut = nrgspectral.start_cut(st, keep, keep0, D=D, Gamma=Gamma)
+    nrgspectral._warn_start_cut(cut, keep, keep0, nrgspectral.START_CUT_TOL)
+    hops = np.concatenate([[tD], t])
+    r = spectral_poles(su2, eps, hops, keep=keep, T=T, **kwargs)
+    r.start_cut = cut
+    r.tD, r.eps, r.t = tD, eps, t
+    r.Gamma, r.D, r.Lambda, r.z, r.mesh = Gamma, D, Lambda, z, mesh
+    r.share = (r.total/r.sum_rule if r.sum_rule else None)
+    emax = np.array(r.emax_kept)
+    nxt = np.full(len(emax), np.nan)
+    m = min(len(hops), len(emax))
+    nxt[:m] = np.abs(hops[:m])
+    with np.errstate(divide="ignore", invalid="ignore"):
+        r.ecut_next = emax/nxt
+        r.ecut_omega = emax/r.omega_n
+    return r

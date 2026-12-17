@@ -268,7 +268,15 @@ _ROWS_SINCE_GATE = (
                functions=("nrgspectral:fermion_impurity_shell",
                           "nrgspectral:dense_cluster_blocks",
                           "nrgspectral:impurity_poles",
-                          "nrgspectral:impurity_didv"),
+                          "nrgspectral:impurity_didv",
+                          # the same route on spin multiplets (SU(2))
+                          "nrgsu2:spin_cluster_shell",
+                          "nrgsu2:cluster_shell",
+                          "nrgsu2:dense_cluster_blocks",
+                          "nrgsu2:fermion_impurity_shell",
+                          "nrgsu2:multiplets",
+                          "nrgsu2:spectral_poles",
+                          "nrgsu2:impurity_poles"),
                experimental=True,
                gate=("tests/test_impurity_cluster_nrg.py::"
                      "test_spin_cluster_as_a_fermion_cluster",
@@ -279,7 +287,15 @@ _ROWS_SINCE_GATE = (
                      "tests/test_impurity_cluster_nrg.py::"
                      "test_peak_on_a_doublet_and_dip_on_a_singlet",
                      "tests/test_impurity_cluster_nrg.py::"
-                     "test_friedel_sum_rule_of_the_anderson_level")),
+                     "test_friedel_sum_rule_of_the_anderson_level",
+                     "tests/test_nrgsu2.py::"
+                     "test_anderson_level_equals_the_abelian_route",
+                     "tests/test_nrgsu2.py::"
+                     "test_hubbard_cluster_equals_the_abelian_route",
+                     "tests/test_nrgsu2.py::"
+                     "test_kondo_spins_equal_the_abelian_route",
+                     "tests/test_nrgsu2.py::"
+                     "test_untruncated_poles_equal_dense_ed")),
     # 4. The same cluster with an MPS head in place of the exact first
     # shell (nrgclustermps.py): DMRG in (Nf, 2Sz) sectors on the cluster
     # and the first Wilson sites, handed over to the NRG tail. Needs
