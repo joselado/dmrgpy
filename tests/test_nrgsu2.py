@@ -7,6 +7,8 @@ level, Hubbard clusters of two and three orbitals with a pair hopping and
 a Hund exchange, and two spins Kondo coupled to the chain with the tip
 vertices of ysr."""
 
+import warnings
+
 import numpy as np
 import pytest
 
@@ -146,7 +148,7 @@ def test_anderson_level_equals_the_abelian_route(T, keep):
                                       mesh="zp")
     kw = dict(n=n, D=1.0, keep=keep, T=T, wilson=(eps, t),
               bins_per_decade=None)
-    ra = nrgspectral.impurity_poles(start, 0.04, **kw)
+    ra = nrgspectral.impurity_poles(start, 0.04, su2=False, **kw)
     rs = nrgsu2.impurity_poles(start, 0.04, **kw)
     hops = np.concatenate([[ra.tD], t])
     st = nrgspectral.StartShell(start.E, start.F, start.ops, start.shift,
@@ -177,7 +179,7 @@ def test_hubbard_cluster_equals_the_abelian_route(name, v, T, keep):
                                       mesh="zp")
     kw = dict(n=n, D=1.0, keep=keep, T=T, wilson=(eps, t),
               bins_per_decade=None)
-    ra = nrgspectral.impurity_poles(start, 0.05, **kw)
+    ra = nrgspectral.impurity_poles(start, 0.05, su2=False, **kw)
     rs = nrgsu2.impurity_poles(start, 0.05, **kw)
     st = nrgspectral.StartShell(start.E, start.F, start.ops, start.shift,
                                 anti=start.anti, omega=1.0, info=start.info)
@@ -227,7 +229,7 @@ def test_binned_poles_equal_the_abelian_route(T):
     start = hubbard_shell(CLUSTERS["dimer"], [0.0, 1.0], {"o0": 0, "o1": 1},
                           mu=0.05)
     kw = dict(n=10, D=1.0, keep=150, T=T, z=0.2, mesh="zp", Lambda=2.0)
-    ra = nrgspectral.impurity_poles(start, 0.05, **kw)
+    ra = nrgspectral.impurity_poles(start, 0.05, su2=False, **kw)
     rs = nrgsu2.impurity_poles(start, 0.05, **kw)
     st = nrgspectral.StartShell(start.E, start.F, start.ops, start.shift,
                                 anti=start.anti, omega=1.0, info=start.info)
@@ -244,6 +246,87 @@ def test_binned_poles_equal_the_abelian_route(T):
         assert np.max(np.abs(ca - cs)) < 1e-10*np.max(np.abs(ca))
     assert rs.total == pytest.approx(rs.sum_rule, abs=1e-11)
     np.testing.assert_array_equal(rs.nkept, ra.nkept)
+
+
+def public_shell(model, v, tips, mu=0.0, B=0.0, v2=None):
+    """A Hubbard cluster through the builders of nrgspectral, the public
+    route: the E of dense_cluster_blocks carries the total S^+, and
+    fermion_impurity_shell takes it."""
+    no = len(model["e"])
+    c = modes(2*no)
+    H = cluster_h(c[0::2], c[1::2], B=B, **model)
+    E, F, ops = nrgspectral.dense_cluster_blocks(H, c[0::2], c[1::2], v=v,
+                                                 tips=tips, v2=v2)
+    with warnings.catch_warnings(): # in a field the flip average is off
+        warnings.simplefilter("ignore", RuntimeWarning)
+        return nrgspectral.fermion_impurity_shell(E, F, ops, mu=mu)
+
+
+@pytest.mark.parametrize("name,v,T,keep", [
+    ("dimer", [0.6, 0.8], 0.0, 120), ("trimer", [0.0, 0.6, 0.8], 0.03, 150)])
+def test_auto_route_gives_the_curves_of_the_abelian_route(name, v, T, keep):
+    """impurity_didv on a shell of the public builders: su2="auto" runs
+    on multiplets, and its dI/dV is that of the abelian route (su2=False)
+    with the same checks (comb, share, start_cut) and the same states
+    kept on every twist, on a truncated chain. The curves are compared,
+    not the poles, and they agree to rounding: the abelian cut keeps
+    whole multiplets."""
+    model = CLUSTERS[name]
+    tips = {"o%d" % i: i for i in range(len(model["e"]))}
+    start = public_shell(model, v, tips, mu=0.12)
+    es = np.concatenate([-np.logspace(0, -3, 25), [0.0],
+                         np.logspace(-3, 0, 25)])
+    kw = dict(nz=2, b=0.3, n=10, D=1.0, keep=keep)
+    _, A, info = nrgspectral.impurity_didv(es, start, 0.05, T, **kw)
+    _, B, ref = nrgspectral.impurity_didv(es, start, 0.05, T, su2=False,
+                                          **kw)
+    assert info["su2"] and not ref["su2"]
+    for key in B:
+        top = np.max(np.abs(B[key]))
+        assert np.max(np.abs(A[key] - B[key])) < 1e-10*top
+        assert info["comb"][key] == pytest.approx(ref["comb"][key], abs=1e-8)
+    assert info["share"] == pytest.approx(ref["share"], abs=1e-12)
+    assert info["start_cut"] == ref["start_cut"]
+    for rs, ra in zip(info["results"], ref["results"]):
+        assert rs.su2 and not ra.su2
+        np.testing.assert_array_equal(rs.nkept, ra.nkept)
+    assert truncated(list(ref["results"][0].nkept))
+
+
+@pytest.mark.parametrize("case", ["field", "no Sp", "two baths", "store"])
+def test_the_auto_route_falls_back_where_multiplets_cannot_serve(case):
+    """su2="auto" takes the abelian route, with its poles bit for bit,
+    for a cluster in a field and for a shell without the total S^+, with
+    no warning, since that is the route for them; for a shell with the
+    symmetry and two baths, or a keyword the route on multiplets does not
+    take (store="full"), it warns once. su2=True refuses all four, one
+    case per mechanism."""
+    model = CLUSTERS["dimer"]
+    kw = dict(n=6, D=1.0, keep=120, bins_per_decade=None)
+    Gamma = 0.05
+    if case == "two baths":
+        start = public_shell(model, 0, {"o0": 0}, mu=0.12, v2=1)
+        Gamma = (0.05, 0.03)
+    else:
+        start = public_shell(model, [0.6, 0.8], {"o0": 0}, mu=0.12,
+                             B=0.02 if case == "field" else 0.0)
+    if case == "no Sp":
+        start.Sp = None
+    if case == "store":
+        kw["store"] = "full"
+    with warnings.catch_warnings(record=True) as rec:
+        warnings.simplefilter("always")
+        r = nrgspectral.impurity_poles(start, Gamma, **kw)
+    ref = nrgspectral.impurity_poles(start, Gamma, su2=False, **kw)
+    assert not r.su2
+    for name in ref.by_operator:
+        for a, b in zip(r.by_operator[name], ref.by_operator[name]):
+            np.testing.assert_array_equal(a, b)
+    warned = sum(issubclass(w.category, RuntimeWarning)
+                 and "su2" in str(w.message) for w in rec)
+    assert warned == (1 if case in ("two baths", "store") else 0)
+    with pytest.raises(ValueError):
+        nrgspectral.impurity_poles(start, Gamma, su2=True, **kw)
 
 
 def pole_difference(a, b):

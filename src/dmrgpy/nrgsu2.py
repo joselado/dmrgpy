@@ -197,10 +197,9 @@ def old_coef(sl, slp, a, s, sp):
 
 def _shell_with_spin(start, Sp):
     """start (a StartShell) with Sp attached: {(lab, up): <up|S^+|lab>}."""
-    out = StartShell(start.E, start.F, start.ops, start.shift,
-                     anti=start.anti, omega=start.omega, info=start.info)
-    out.Sp = Sp
-    return out
+    return StartShell(start.E, start.F, start.ops, start.shift,
+                      anti=start.anti, omega=start.omega, info=start.info,
+                      F2=getattr(start, "F2", None), Sp=Sp)
 
 
 def _dense_spin_shell(H, labels, c, ops, shift, Splus, omega, info):
@@ -280,104 +279,25 @@ def dense_cluster_blocks(H, cup, cdn, v=None, tips=None, tol=1e-10):
     """nrgspectral.dense_cluster_blocks, with the total S^+ of the cluster
     between its eigenstates as well: returns (E, F, ops, Sp), Sp
     {(lab, up): <up|S^+|lab>} with up = (Ne, 2Sz + 2), the input of
-    fermion_impurity_shell here."""
-    def dense(M):
-        M = M.toarray() if hasattr(M, "toarray") else np.asarray(M)
-        if np.max(np.abs(np.imag(M)), initial=0.0) > tol:
-            raise ValueError("dense_cluster_blocks needs real matrices (a "
-                             "real gauge)")
-        return np.real(M).astype(float)
-
-    H = dense(H)
-    cu = [dense(c) for c in cup]
-    cd = [dense(c) for c in cdn]
-    no = len(cu)
-    if len(cd) != no or no == 0:
-        raise ValueError("cup and cdn need one matrix per orbital")
-    nu = sum(c.T @ c for c in cu)
-    nd = sum(c.T @ c for c in cd)
-    for M in (nu, nd):
-        if np.max(np.abs(M - np.diag(np.diag(M)))) > tol:
-            raise ValueError("the electron number and S^z must be diagonal "
-                             "in the basis of H")
-    Ne = np.rint(np.diag(nu) + np.diag(nd)).astype(int)
-    s2 = np.rint(np.diag(nu) - np.diag(nd)).astype(int)
-    labs = sorted(set(zip(Ne.tolist(), s2.tolist())))
-    idx = {lab: np.where((Ne == lab[0]) & (s2 == lab[1]))[0] for lab in labs}
-    E, V = {}, {}
-    for lab, ix in idx.items():
-        off = np.abs(H[ix][:, np.setdiff1d(np.arange(len(Ne)), ix)])
-        if off.size and np.max(off) > tol*max(1.0, np.max(np.abs(H))):
-            raise ValueError("H does not conserve the electron number and "
-                             "S^z")
-        E[lab], V[lab] = np.linalg.eigh(H[np.ix_(ix, ix)])
-
-    def weights(u):
-        if np.ndim(u) == 0:
-            if u != int(u) or not 0 <= u < no:
-                raise ValueError("an orbital index must be one of 0..%d, "
-                                 "got %r" % (no - 1, u))
-            w = np.zeros(no)
-            w[int(u)] = 1.0
-            return w
-        w = np.asarray(u, dtype=float)
-        if w.shape != (no,):
-            raise ValueError("a combination needs one weight per orbital")
-        return w
-
-    def blocks(A, shift):
-        out = {}
-        for lab in labs:
-            other = (lab[0] + shift[0], lab[1] + shift[1])
-            if other not in idx:
-                continue
-            M = V[other].T @ A[np.ix_(idx[other], idx[lab])] @ V[lab]
-            if np.any(M):
-                out[(lab, other)] = M
-        return out
-
-    def lowering(w, s):
-        A = sum(wi*(cu[i] if s == 1 else cd[i]) for i, wi in enumerate(w)
-                if wi != 0.0)
-        # {(lower, upper): <lower|A|upper>}
-        return {(lo, up): M for (up, lo), M in blocks(A, (-1, -s)).items()}
-
-    vd = weights(no - 1 if v is None else v)
-    F = {s: lowering(vd, s) for s in (1, -1)}
-    if tips is None:
-        ops = {"d_up": (1, F[1], float(vd @ vd))}
-    else:
-        ops = {}
-        for name, u in tips.items():
-            w = weights(u)
-            ops[str(name) + "_up"] = (1, lowering(w, 1), float(w @ w))
-    Sp = blocks(sum(cu[i].T @ cd[i] for i in range(no)), (0, 2))
-    return E, F, ops, Sp
+    fermion_impurity_shell here. Sp is the E.Sp of nrgspectral."""
+    E, F, ops = nrgspectral.dense_cluster_blocks(H, cup, cdn, v=v, tips=tips,
+                                                 tol=tol)
+    return E, F, ops, E.Sp
 
 
 @capabilities.experimental("stm.nrg_cluster")
 def fermion_impurity_shell(E, F, ops=None, Sp=None, **kwargs):
-    """nrgspectral.fermion_impurity_shell(E, F, ops, **kwargs) with the
-    total S^+ of the cluster attached: Sp {(lab, up): <up|S^+|lab>}
-    between the eigenstates of E, up = (Ne, 2Sz + 2), as
-    dense_cluster_blocks gives it. It is relabeled and cut as the shell
-    (the window keeps whole multiplets, which multiplets checks)."""
+    """nrgspectral.fermion_impurity_shell(E, F, ops, Sp=Sp, **kwargs),
+    which needs Sp here: the total S^+ between the eigenstates of E, as
+    dense_cluster_blocks gives it, or E.Sp. It is relabeled and cut as
+    the shell (the window keeps whole multiplets, which multiplets
+    checks)."""
+    if Sp is None:
+        Sp = getattr(E, "Sp", None)
     if Sp is None:
         raise ValueError("fermion_impurity_shell of nrgsu2 needs Sp, the "
                          "total S^+ between the eigenstates of the cluster")
-    st = nrgspectral.fermion_impurity_shell(E, F, ops, **kwargs)
-    qref = st.info["qref"]
-    out = {}
-    for (lo, up), M in Sp.items():
-        lo = (int(lo[0]) - qref, int(lo[1]))
-        up = (int(up[0]) - qref, int(up[1]))
-        if up != (lo[0], lo[1] + 2):
-            raise ValueError("Sp block %r does not raise 2Sz by 2"
-                             % ((lo, up),))
-        if lo in st.E and up in st.E:
-            M = np.asarray(M, dtype=float)
-            out[(lo, up)] = np.array(M[:len(st.E[up]), :len(st.E[lo])])
-    return _shell_with_spin(st, out)
+    return nrgspectral.fermion_impurity_shell(E, F, ops, Sp=Sp, **kwargs)
 
 
 class SU2Start(object):
