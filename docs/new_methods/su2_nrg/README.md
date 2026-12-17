@@ -377,7 +377,11 @@ T = 4e-4, with 2.8 times less memory. The two curves differ by 5.7e-14
 of the peak at T = 0 and by 3.7e-14 at T = 4e-4, the twist z = 0 alone
 by 4.8e-14 and 6.2e-14. The comb and the share agree to 2e-15. On the
 clusters of the tests (a dimer, a trimer, a hub and an Anderson cluster
-of four orbitals) the difference is 4.9e-15 to 2.4e-14.
+of four orbitals) the difference is 4.9e-15 to 2.4e-14. With the cluster
+shell cut, the hub of four orbitals (256 states) at keep0 = 60, both
+routes keep the same 61 states of shell 0, give the same `start_cut`,
+warn about the cut once each, and their curves differ by 3.6e-14 of the
+peak at T = 0 and 3.3e-14 at T = 1e-3.
 
 How large is the keep error that this has to be compared with? At the
 last shells the route keeps 2.5 to 2.6 states per multiplet, so keep
@@ -396,10 +400,11 @@ the keep error, and "auto" changes no curve within it. What changes is
 the cost. On multiplets one `impurity_didv` at T = 0 takes 255 s and
 1.55 GB at keep 6000, 473 s and 2.42 GB at 7700, and 1383 s and 5.28 GB
 at 12000. So in the time of the abelian route at keep 3000 (274 s) the
-route on multiplets runs keep 6000 and halves the keep error of the
-average, 0.018 against 0.036. Keep 7700 is not closer to the reference
-than 6000, and the two differ from each other by 0.021: at this level
-the keep error is not monotone in keep, so these numbers give its size,
+route on multiplets runs keep 6000, and the distance of the average to
+the reference goes from 0.036 to 0.018. Keep 7700 is not closer to the
+reference than 6000, and the two differ from each other by 0.021. So
+keep 12000 is a reference, not a converged curve: at this level the
+keep error is not monotone in keep, and these numbers give its size,
 not its rate.
 
 Two tests pin the route (`tests/test_nrgsu2.py`):

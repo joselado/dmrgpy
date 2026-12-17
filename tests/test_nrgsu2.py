@@ -281,21 +281,24 @@ def public_shell(model, v, tips, mu=0.0, B=0.0, v2=None):
         return nrgspectral.fermion_impurity_shell(E, F, ops, mu=mu)
 
 
-@pytest.mark.parametrize("name,v,T,keep", [
-    ("dimer", [0.6, 0.8], 0.0, 120), ("trimer", [0.0, 0.6, 0.8], 0.03, 150)])
-def test_auto_route_gives_the_curves_of_the_abelian_route(name, v, T, keep):
+@pytest.mark.parametrize("name,v,T,keep,keep0", [
+    ("dimer", [0.6, 0.8], 0.0, 120, None),
+    ("trimer", [0.0, 0.6, 0.8], 0.03, 150, None),
+    ("trimer", [0.0, 0.6, 0.8], 0.0, 150, 24)])
+def test_auto_route_gives_the_curves_of_the_abelian_route(name, v, T, keep,
+                                                          keep0):
     """impurity_didv on a shell of the public builders: su2="auto" runs
     on multiplets, and its dI/dV is that of the abelian route (su2=False)
     with the same checks (comb, share, start_cut) and the same states
-    kept on every twist, on a truncated chain. The curves are compared,
-    not the poles, and they agree to rounding: the abelian cut keeps
-    whole multiplets."""
+    kept on every twist, on a truncated chain, also with the cluster
+    shell cut by keep0. The curves are compared, not the poles, and they
+    agree to rounding: the abelian cut keeps whole multiplets."""
     model = CLUSTERS[name]
     tips = {"o%d" % i: i for i in range(len(model["e"]))}
     start = public_shell(model, v, tips, mu=0.12)
     es = np.concatenate([-np.logspace(0, -3, 25), [0.0],
                          np.logspace(-3, 0, 25)])
-    kw = dict(nz=2, b=0.3, n=10, D=1.0, keep=keep)
+    kw = dict(nz=2, b=0.3, n=10, D=1.0, keep=keep, keep0=keep0)
     _, A, info = nrgspectral.impurity_didv(es, start, 0.05, T, **kw)
     _, B, ref = nrgspectral.impurity_didv(es, start, 0.05, T, su2=False,
                                           **kw)
@@ -306,6 +309,7 @@ def test_auto_route_gives_the_curves_of_the_abelian_route(name, v, T, keep):
         assert info["comb"][key] == pytest.approx(ref["comb"][key], abs=1e-8)
     assert info["share"] == pytest.approx(ref["share"], abs=1e-12)
     assert info["start_cut"] == ref["start_cut"]
+    assert (info["start_cut"]["dropped"] > 0) == (keep0 is not None)
     for rs, ra in zip(info["results"], ref["results"]):
         assert rs.su2 and not ra.su2
         np.testing.assert_array_equal(rs.nkept, ra.nkept)
