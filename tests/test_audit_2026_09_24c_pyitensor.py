@@ -116,9 +116,10 @@ def _ed_top(sc):
 
 def test_upper_edge_is_capped_and_ground_state_floor_is_kept(monkeypatch):
     """The bound solve asks for 20 Lanczos steps at most; the ground-state
-    solve is the Davidson one, with dmrg.DAVIDSON_NITER steps and no
-    Lanczos call. On the 12-site Heisenberg chain Emax is the ferromagnetic
-    top 0.25*(n-1) = 2.75."""
+    solve is the Davidson one, with dmrg.DAVIDSON_NITER steps, apart from
+    the Lanczos solves of dmrg.FRESH_SWEEP_LANCZOS steps of the first
+    sweep of a fresh start (2026-12-17). On the 12-site Heisenberg chain
+    Emax is the ferromagnetic top 0.25*(n-1) = 2.75."""
     n = 12
     sc = spinchain.Spin_Chain(["S=1/2"]*n, itensor_version="python")
     h = 0
@@ -129,9 +130,11 @@ def test_upper_edge_is_capped_and_ground_state_floor_is_kept(monkeypatch):
     np.random.seed(1)
     asked, davidson = _niter_record(monkeypatch)
     sc.gs_energy()
-    assert not asked and davidson and min(davidson) == dmrgmod.DAVIDSON_NITER
+    assert set(asked) <= {dmrgmod.FRESH_SWEEP_LANCZOS}
+    assert davidson and min(davidson) == dmrgmod.DAVIDSON_NITER
+    n0 = len(asked)
     emax = _upper_edge(sc)
-    assert asked and max(asked) == 20
+    assert asked[n0:] and max(asked[n0:]) == 20
     assert emax == pytest.approx(0.25*(n - 1), abs=1e-8)
 
 
