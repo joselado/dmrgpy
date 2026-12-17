@@ -338,6 +338,12 @@ PYBIND11_MODULE(_dmrgcpp, m)
              "promote_to_dense). Needed for any MPS Python already holds, "
              "which promote_to_dense() cannot reach. A no-op on an MPS that "
              "is already dense on those indices.")
+        .def("rebase_sector_mps",&Chain::rebase_sector_mps,py::arg("wf"),
+             py::arg("maxdim"),
+             "A state of this chain's sector solved on another session (a "
+             "copy of the chain), on this session's sector sites and cut by "
+             "an SVD sweep to at most maxdim states per bond (maxdim <= 0: "
+             "no cut), normalized.")
         .def("set_verbose",&Chain::set_verbose,py::arg("verbose"),
              "Enable/disable ITensor's per-sweep DMRG progress output "
              "(disabled by default)")

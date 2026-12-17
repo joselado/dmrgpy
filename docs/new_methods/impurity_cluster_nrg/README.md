@@ -647,6 +647,49 @@ property of the discretized model, and then Lambda or nz is the
 keyword, or `sector` to solve every twist in one sector. It warns
 above 0.05. None of these bounds is calibrated yet.
 
+How is the head at maxm/2 of `basis_change` built? Since 2026-12-17 it
+starts from the full head, the author's pick. Before, it was a second
+cold solve of the sector at maxm/2, from a random start. On the
+10-orbital head at maxm 128 the noise of that start was 3 to 6 times
+the truncation that `basis_change` measures, so `basis_change` moved by
+0.3 to 3.5 between repeats of one twist. Now `sector_state` keeps the
+solved state as it is in its sector, before the promotion to dense
+indices (`head_sector_wf`). `_half_state` makes a new copy of the head
+chain, sets the same sector, and puts that state on the new session.
+It cuts the state to maxm/2 by an SVD sweep: from the last site to the
+first, each bond keeps its maxm/2 largest Schmidt values over all
+charge blocks. Then it sweeps the state at maxm/2 in its sector,
+min(nsweeps, max(8, nsweeps/3)) times, the rule of the warm scans of
+`subgapscan`. The full head, the charge scan and its starts do not
+change, and the spread of the starts is still the one of the charge
+scan (`_start_spread`). The states joined into the basis at T > 0 get
+their half state the same way.
+
+Why this route? A state of a sector cannot go from one session to
+another as it is, since each session makes its own site indices with
+charges, also for the same sector of the same chain. So the session has
+one new method, `rebase_sector_mps(wf, maxdim)`, on v3 and on "python".
+It relabels the site indices of the state onto those of the session
+(they have the same charge blocks) and cuts it. On v3 this is
+`replaceSiteInds` and two `position` sweeps. On "python" it is the
+relabeling of `promote_mps` and the cut by the grading of the sector
+(`Grading.cut`), so the state stays graded. The warm state then goes in
+by `set_initial_wf_guess`, and the rest is the solve of `sector_state`.
+So the half head keeps its own sweep record, energy and maxm, and
+`real_export`, the key of a deferred TASK and the SU(2) members read it
+as before. A route that solves the half head on the way up, before the
+full head (the nested path of `reproducible_head_design.md`), would
+change the full solve, which we did not want. A promotion and back does
+not work, since a dense state has no charge labels on its links.
+
+Why 8 sweeps? We measured one warm half of the 10-orbital head (Nf =
+24, maxm 128 to 64, v3). The energy stops moving once the noise of the
+sweeps is off: at 8 sweeps it settles at sweep 6, and 30 sweeps give
+the same energy to 3e-14. A stop on the energy would not save sweeps,
+since the noise schedule sets where the energy settles. The floor of 8
+is also the one `subgapscan` measured for "python", where 6 warm sweeps
+missed ED by 7e-9 on 4 sites.
+
 How do we put TASK on a GPU while the rest stays on one core? On a
 cluster of many orbitals TASK is about half of a twist, and it is the
 one part that a card speeds up. So the route can run in two stages.

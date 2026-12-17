@@ -279,13 +279,30 @@ class Grading:
             self.last_loss = 0.0  # a zero state: nothing to remove
         return psi
 
-    def _reshape(self, psi, tol, renormalize):
-        """grade() (renormalize=True) and project() (False): see there."""
+    def cut(self, psi, maxdim, tol=LOSS_TOL):
+        """Grade psi (grade(), refused above tol) and cut it, in place, to
+        at most maxdim states per bond, keeping its norm and its
+        orthogonality centre. The cut is the sweep of grade() with
+        maxdim: from site 1, with the sites to the right
+        right-orthonormal, every centre tensor is split by block_svd, so
+        each bond keeps the largest maxdim of its Schmidt values, merged
+        over the charge blocks, and every kept vector lies in one block.
+        The state stays graded. Returns False, psi untouched, when the
+        grading refuses; last_loss is then the weight outside the sector,
+        and after a cut the weight the cut removed. The SVD truncation of
+        the warm start of a half head (chain.py's rebase_sector_mps)."""
+        if not self.grade(psi, tol=tol):
+            return False
+        return self._reshape(psi, np.inf, renormalize=True, maxdim=maxdim)
+
+    def _reshape(self, psi, tol, renormalize, maxdim=None):
+        """grade() (renormalize=True) and project() (False), and with
+        maxdim the cut of cut(): see there."""
         if psi.length() != self.n:
             raise ValueError("grade: a state of %d sites on a sector of %d"
                              % (psi.length(), self.n))
         self.last_loss = 0.0
-        if self.is_graded(psi):
+        if maxdim is None and self.is_graded(psi):
             return True
         xp = bk.xp()
         n = self.n
@@ -310,9 +327,10 @@ class Grading:
         for j in range(n - 1):
             a, d, r = X.shape
             rlab = (ql[:, None, :] + self.site_q[j][None, :, :]).reshape(-1, nq)
-            U, Vh, s, keep, _, rep = block_svd(X.reshape(a*d, r),
-                                               self._key(rlab), None,
-                                               maxdim=r, floor=_ZERO)
+            U, Vh, s, keep, _, rep = block_svd(
+                X.reshape(a*d, r), self._key(rlab), None,
+                maxdim=(r if maxdim is None else max(1, min(r, int(maxdim)))),
+                floor=_ZERO)
             tensors[j] = U.reshape(a, d, keep)
             ql = labels[j] = rlab[rep]
             G = xp.asarray(s[:keep], dtype=complex)[:, None]*Vh
