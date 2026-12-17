@@ -4425,3 +4425,17 @@ before. `compress_method="deterministic"` and a conserved sector keep the
 old route; v2 and
 `julia_live` do not change, except that the first root step is shared,
 which leaves their numbers as they were.
+
+## The 2026-12-17 exact residuals of CLIK-MPS by one sketched sum
+
+`get_krylov_spectrum(exact_residuals=True)` on `"python"` and v3 now reads
+the residual of each Ritz vector off one sketched sum of its terms, capped
+at 4 times `maxm`, where it read it off the matrix of G^dag G in the
+Krylov basis. The new values are a lower bound, 0.05% low at 16 spins on
+an all-to-all XXZ chain, and they have no floor near 1e-8 of the scale of
+G. On v3 the old values were off, since the product G^dag G is truncated
+there: the smallest residual was 7% to 12% low at 10 spins, 40% high at
+12 and 6% low at 16 (`maxm=32`). On v3 the new route costs about 4 times
+more at 16 spins. `compress_method="deterministic"`, a conserved sector,
+v2 and `julia_live` keep the old route, with its error, and the default
+`exact_residuals=False` does not change.

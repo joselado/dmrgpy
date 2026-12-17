@@ -76,11 +76,13 @@ def _true_residual(ks, G, k):
     return np.sqrt(abs(inner(r, r)))
 
 
-def test_coefficient_residual_is_the_true_residual():
+@pytest.mark.parametrize("sketch", [False, True])
+def test_coefficient_residual_is_the_true_residual(sketch):
+    """from the matrix of G^dag G, and from one sketched sum per level"""
     sc, h = nh_asymmetric_hopping_chain(6, "python")
     S = sc._session
     G = S._mpo((-1 * h).to_terms())
-    ks = clik.krylov_spectrum(G, S.sites, exact_residuals=True)
+    ks = clik.krylov_spectrum(G, S.sites, exact_residuals=True, sketch=sketch)
     for k in range(2):
         true = _true_residual(ks, G, k)
         assert abs(ks.residuals[k] - true) < 1e-3 * true + 1e-8

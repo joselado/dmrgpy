@@ -78,6 +78,30 @@ class Session:
         warn_session_rejections(self.s, "CLIK-MPS")
         return out
 
+    def ritz_residuals(self, G, states, lam, C, M):
+        """||G r - lambda r|| for each normalized r = sum_i C[i,k] rho_i,
+        each the norm of one sum by the sketch (Chain::combination_norm),
+        at bond dimension at most clik.RESIDUAL_RANK times maxm, as
+        pyitensor/clik.py's sketched_residuals; None where the session
+        does not take the sketch, or the extension predates it."""
+        if not hasattr(self.s, "combination_norm"):
+            return None
+        cap = int(_clik.RESIDUAL_RANK * self.maxm)
+        out = []
+        for k in range(len(lam)):
+            c = [complex(z) for z in C[:, k]]
+            try:
+                nr = self.s.combination_norm(G, states, c,
+                                             [-lam[k] * z for z in c], cap)
+            except TypeError:        # an extension without maxdim
+                return None
+            if nr < 0:
+                return None
+            out.append(nr / np.sqrt(max(np.real(np.vdot(C[:, k],
+                                                         M @ C[:, k])),
+                                        1e-300)))
+        return np.array(out)
+
     def dagger(self, G):
         return self.s.hermitian_operator(G)
 
@@ -352,8 +376,11 @@ def krylov_spectrum(chain, Gop, hermitian, nk=20, dt=0.5, alpha=None,
                if keep else np.full(len(lam), np.inf))
     res = None
     if exact_residuals:
-        W = matrix_elements(ops, km.states, ops.product(G, ops.dagger(G)))
-        res = _clik.residuals(lam, C, km.M, km.Gm, W)
+        res = (ops.ritz_residuals(G, km.states, lam, C, km.M)
+               if hasattr(ops, "ritz_residuals") else None)
+        if res is None:
+            W = matrix_elements(ops, km.states, ops.product(G, ops.dagger(G)))
+            res = _clik.residuals(lam, C, km.M, km.Gm, W)
     out = KrylovSpectrum(ops, lam, C, res, km.states, km.M, ndim,
                          float(alpha), changes)
     out.substeps = substeps

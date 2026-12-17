@@ -3792,6 +3792,37 @@ class Chain
         x.rightLim(2);
         }
 
+    // ||sum_i (a_i A + b_i)|x_i>||, the residual of a Ritz vector
+    // sum_i c_i|x_i> of A when a_i = c_i and b_i = -lambda c_i
+    // (cliksession.py). By the sketch, compressed to a weight of 1e-3
+    // shared by the bonds, as residual_with, at bond dimension at most
+    // maxdim, which the caller sets above that of the x_i, since the
+    // residual is the part of A r outside their span: the norm is then a
+    // lower bound, low by the weight the cap drops. The MPO of A^dag A is
+    // never formed. Returns -1 where the session does not take the
+    // sketch, and the caller then forms the matrix elements of A^dag A.
+    double
+    combination_norm(MPO const& A, std::vector<MPS> const& xs,
+                     std::vector<Cplx> const& a,
+                     std::vector<Cplx> const& b, int maxdim) const
+        {
+        if (xs.empty() || xs.size()!=a.size() || xs.size()!=b.size())
+            throw std::invalid_argument("Chain::combination_norm: need as many coefficients of each kind as states, at least one");
+        for (auto const& x : xs) require_sites(A,x,"combination_norm");
+        if (maxdim<1)
+            throw std::invalid_argument("Chain::combination_norm: maxdim must be at least 1");
+        if (!takes_sketch()) return -1.0;
+        std::vector<sketch::Term> terms;
+        for (size_t i=0; i<xs.size(); ++i)
+            {
+            terms.push_back({a[i],&A,&xs[i]});
+            terms.push_back({b[i],nullptr,&xs[i]});
+            }
+        std::mt19937_64 rng(0);
+        auto r = sketch::compress_sum(terms,maxdim,1E-3/(length(xs[0])-1),rng);
+        return norm(r(length(r)));
+        }
+
     // residual_norm on a built MPO.
     double
     residual_with(MPO const& A, MPS const& x, MPS const& b) const

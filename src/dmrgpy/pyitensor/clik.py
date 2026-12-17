@@ -57,7 +57,11 @@ every pair, through the MPO of G^dag G, whose bond dimension is the square
 of G's; that makes it the costliest part of a run, which is why the paper
 uses <<rho|L^dag L|rho>> only for the steady-state error bound. It is also
 a difference of numbers of order ||G||^2, so it resolves the residual only
-down to about 1e-8 of the operator scale.
+down to about 1e-8 of the operator scale, and on v3, where the product
+G^dag G is truncated, it was off by 6% to 40% on 10 to 16 spins. Where the
+chain takes the random sketch (sketch=True) each residual is instead the
+norm of one sketched sum of the terms c_i G|rho_i> and -lambda c_i|rho_i>
+(sketched_residuals), capped at RESIDUAL_RANK times maxdim.
 
 Device: the overlaps go through mpsalgebra.inner, on the active array
 backend; the 2nk x 2nk algebra is host work, as in task.py.
@@ -512,6 +516,46 @@ def eigenvalue_changes(lam, M, Gm, keep, gram_tol):
     return np.array([np.min(np.abs(sub - l)) for l in lam])
 
 
+RESIDUAL_RANK = 4  # the sketched residual keeps at most this many times
+# the bond dimension of the Krylov states: the residual of a Ritz vector is
+# the part of G r outside their span and needs more. On 16 spins with
+# all-to-all couplings at maxdim 32 ("python", 37 levels) a cap of 4
+# maxdim left the residuals 0.05% low in 343 s, 2 maxdim 2% low in 149 s
+# and maxdim alone 16% low; with no cap the sketch took the whole rank of
+# the Hilbert space, 8 times the time of the matrix of G^dag G on v3. On
+# v3 the cap of 4 maxdim gave the uncapped values to 2e-4 in 651 s and
+# 1.0 GB, against 152 s for the matrix of G^dag G, whose truncated product
+# left the smallest residual 6% low
+
+
+def sketched_residuals(lam, C, M, G, states, maxdim=None):
+    """||G r - lambda r|| for each normalized eigenvector r = sum c_i rho_i,
+    each as the norm of one sum of the terms c_i G|rho_i> and
+    -lambda c_i |rho_i> by the random sketch (sketch.py), compressed to the
+    weight implicit.RESIDUAL_WEIGHT shared by the bonds, as the residual of
+    a linear solve, at bond dimension at most maxdim (None: no cap). The
+    MPO of G^dag G is never formed, and the norm has no floor near 1e-8 of
+    ||G||^2, since nothing cancels. It is a lower bound, low by the weight
+    the cap drops (see RESIDUAL_RANK). None when the sketch does not take
+    these states."""
+    from .mpsalgebra import sketchable, sketched_sum
+    from .implicit import RESIDUAL_WEIGHT
+    n = states[0].length()
+    out = []
+    for k in range(len(lam)):
+        c = C[:, k]
+        terms = []
+        for ci, x in zip(c, states):
+            terms += [(complex(ci), G, x), (complex(-lam[k] * ci), None, x)]
+        if not sketchable(terms):
+            return None
+        r = sketched_sum(terms, cutoff=RESIDUAL_WEIGHT / (n - 1),
+                         maxdim=maxdim)
+        nr = float(bk.to_host(bk.xp().linalg.norm(r.A(r.length()).array)))
+        out.append(nr / np.sqrt(max(np.real(np.vdot(c, M @ c)), 1e-300)))
+    return np.array(out)
+
+
 def residuals(lam, C, M, Gm, W):
     """||G r - lambda r|| for each normalized eigenvector r = sum c_i rho_i;
     see the module docstring for its floor."""
@@ -551,7 +595,7 @@ class KrylovSpectrum:
 def krylov_spectrum(G, sites, nk=20, dt=0.5, alpha=None, maxdim=64,
                     cutoff=1e-10, gram_tol=1e-12, seed=0, start_maxdim=10,
                     niter=50, starts=None, exact_residuals=False,
-                    one_site=False, deflate=None, substeps=1):
+                    one_site=False, deflate=None, substeps=1, sketch=False):
     """The slowest eigenvalues of the MPO G (largest real part first) from
     the two-branch Krylov space described in the module docstring.
 
@@ -563,7 +607,10 @@ def krylov_spectrum(G, sites, nk=20, dt=0.5, alpha=None, maxdim=64,
     a pair of MPS, replaces the two random starts (real branch first): the
     way to keep the space inside one sector of a conserved quantity of G.
     exact_residuals=True adds ||G r - lambda r|| for every eigenvector (see
-    the module docstring for its cost). `deflate`, an MPS d, takes the
+    the module docstring for its cost); sketch=True reads each one off a
+    random sketch instead (sketched_residuals), at bond dimension at most
+    RESIDUAL_RANK times maxdim, with no MPO of G^dag G. `deflate`, an MPS
+    d, takes the
     component along d out of the second start, psi_u - (<d|psi_u>/<d|d>) d,
     at the cost of dim(d) more bond on that start, and again after every
     step of that branch. For a Lindbladian d is a left steady state, the
@@ -657,8 +704,12 @@ def krylov_spectrum(G, sites, nk=20, dt=0.5, alpha=None, maxdim=64,
                if keep else np.full(len(lam), np.inf))
     res = None
     if exact_residuals:
-        W = matrix_elements(km.states, mpo_product(mpo_dagger(G), G))
-        res = residuals(lam, C, km.M, km.Gm, W)
+        res = (sketched_residuals(lam, C, km.M, G, km.states,
+                                  maxdim=RESIDUAL_RANK * maxdim)
+               if sketch else None)
+        if res is None:
+            W = matrix_elements(km.states, mpo_product(mpo_dagger(G), G))
+            res = residuals(lam, C, km.M, km.Gm, W)
     out = KrylovSpectrum(lam, C, res, km.states, km.M, ndim, float(alpha),
                          changes)
     out.substeps = substeps

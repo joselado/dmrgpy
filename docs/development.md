@@ -10167,6 +10167,32 @@ at `nkry=8`. Most of the gain is the sketched apply, and the one sum is
 the more accurate: at `nkry=20` the three are 1.4%, 1.2% and 0.3% from
 ED.
 
+**The residuals of CLIK-MPS.** With `exact_residuals=True` the residual
+of a Ritz vector, ||sum_i c_i (G - lambda)|rho_i>||, is the norm of one
+sketched sum of all the terms (`clik.sketched_residuals`,
+`Chain::combination_norm`), compressed to `RESIDUAL_WEIGHT` as the residual
+of a linear solve. Before, it was read off the matrix of G^dag G in the
+Krylov basis, a difference of numbers of order ||G||^2 with a floor near
+1e-8 of it. On v3 that matrix comes from a truncated MPO product, and it
+was wrong: on all-to-all XXZ chains (`maxm=32`) the smallest residual was
+7% to 12% low at 10 spins, 40% high at 12 and 6% low at 16. The residual
+is the part of G r outside the span of the Krylov states, so it needs more
+bond dimension than they have, and with no limit the sketch grows to the
+whole rank of the Hilbert space (61 of 64 on the middle bond at 12 spins).
+The sum is therefore capped at `RESIDUAL_RANK` = 4 times `maxm`, and the
+norm is a lower bound, low by the weight the cap drops. At 16 spins on
+`"python"` the cap of 4 `maxm` is 0.05% low against the residual formed
+without truncation, 2 `maxm` is 2% low and `maxm` alone 14% to 18% low.
+Putting the dropped weight back recovers only part of this (2% becomes
+1.2%), since most of the loss is in the range of the sample, so it is not
+done. The cost depends on the backend. On `"python"` the sketch is the
+fast route: 36 s against 434 s for G^dag G at 12 spins, and 343 s at 16
+spins. On v3 it is the slow one: at 16 spins 651 s and 1.0 GB against
+152 s, and at 20 spins more than 2300 s. We keep the sketch on v3 anyway,
+since the fast route gives a wrong certificate. `"deterministic"`, a sector and
+`julia_live` keep the matrix of G^dag G, with its error
+(`tests/test_krylov_spectrum.py`).
+
 **Where it does not help.** `CVM_explicit`, `inverse_solver="sweep"`, DMRG
 and TDVP form no MPO-MPS product. The other applies with no truncation at all (the right-hand sides of the
 resolvent, the variances) stay exact. The subspace expansion of METTS takes the

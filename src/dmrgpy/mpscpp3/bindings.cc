@@ -1189,6 +1189,13 @@ PYBIND11_MODULE(_dmrgcpp, m)
              "||A x - b|| with A x and the difference formed exactly and "
              "the norm read off the orthogonality centre "
              "(Chain::residual_norm; mpsalgebra.check_bicgstab)")
+        .def("combination_norm",&Chain::combination_norm,
+             py::arg("A"),py::arg("wfs"),py::arg("a"),py::arg("b"),
+             py::arg("maxdim"),
+             "||sum_i (a_i A + b_i)|wf_i>|| by the sketch at bond dimension "
+             "at most maxdim, the residual of a Ritz vector; -1 where the "
+             "session does not take the sketch "
+             "(Chain::combination_norm)")
         .def("scale_mps",&Chain::scale_mps,py::arg("wf"),py::arg("z"),
              "Rescale an MPS by a complex number (single-tensor, no truncation)")
         .def("conjugate",&Chain::conjugate,py::arg("wf"))
