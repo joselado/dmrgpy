@@ -4518,13 +4518,16 @@ T = 4e-4, keep 1200) differs from v3 by 0.008 to 0.018 of its peak
 at most, where two v3 runs differ by 0.010 and two `"python"` runs by
 0.012. The height of the peak does not move with the draw in the same
 way: it is 1.3562 and 1.3571 on `"python"` and 1.3452 and 1.3450 on v3,
-an offset of 0.8% that is systematic and not attributed, well inside the
-`basis_change` of 0.08 of both backends. The joined basis of the hand-over
-has 775 to 779 states on `"python"` and 741 to 748 on v3, also with the
-plain cut. A TASK at `cutoff=0` on a state of the block route misses the
+a systematic offset of 0.8%, well inside the `basis_change` of 0.08 of
+both backends. It belongs to the backend and not to the block route: the
+dense route of `"python"` gave 1.3641 on one draw, so the block route
+moves the curve toward v3 (0.005 of the peak from the dense curve). The
+joined basis of the hand-over has 775 to 779 states on the block route,
+783 on the dense one and 741 to 748 on v3, also with the plain cut. A TASK at `cutoff=0` on a state of the block route misses the
 zero-weight bond directions of a dense solve (1.4e-5 off ED against 2e-8
 on the promoted spin-1 parity state, which now takes the dense route). The twist took 214 to 218 s against 575 to
-578 s on v3 (one core), the 11 sector solves 72 s against 350 s. Four
+578 s on v3 and 2818 s on the dense route (one core), the 11 sector
+solves 72 s against 350 s and 2674 s. Four
 tests whose subject is the dense route or its state now pin it
 (`ENABLED = False`): the leak and the penalty of the sector solve
 (`tests/test_audit_2026_12_10_sector_leak.py`), the complex gauge that
