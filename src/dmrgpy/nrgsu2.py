@@ -1017,10 +1017,11 @@ def spectral_poles(start, eps, t, keep=400, T=0.0, bins_per_decade=200,
     stop_tol, stop_nlev, stop_extra and keep0 mean what they mean there,
     and the result is the NRGSpectrum of nrgspectral with the same
     fields: poles and weights of each operator as the abelian route gives
-    them, nkept in states, and spectrum and labels per state with labels
-    (Q, 2S). device is not offered here and raises. The storage is
-    nrgspectral's "lean"; stored_bytes is what the shells held at the end
-    of the forward pass."""
+    them, nkept in states, and spectrum and labels per state in the
+    layout of the abelian route, labels (Q, 2Sz) (member_spectrum).
+    device is not offered here and raises. The storage is nrgspectral's
+    "lean"; stored_bytes is what the shells held at the end of the
+    forward pass."""
     if device is not None:
         raise ValueError("nrgsu2 has no device route; use device=None, or "
                          "nrgspectral.spectral_poles for the device")
@@ -1059,6 +1060,25 @@ def spectral_poles(start, eps, t, keep=400, T=0.0, bins_per_decade=200,
     return _result(su2, shells, T, R0, wD, cols, allc, keep, keep0, stored)
 
 
+def member_spectrum(e):
+    """The spectrum of a shell of multiplets, e {(Q, 2S): energies}, in
+    the layout of the abelian route (the spectrum and labels of
+    nrgspectral.spectral_poles): one state per member, the labels
+    (Q, 2Sz) in sorted order, and in each label its energies in
+    ascending order. A multiplet (Q, 2S) has one member in each
+    (Q, 2Sz), 2Sz = -2S, -2S+2, ..., 2S, at its energy. Returns
+    (spectrum, labels), one entry per state."""
+    blocks = {}
+    for (q, s2), v in e.items():
+        for m2 in range(-int(s2), int(s2) + 1, 2):
+            blocks.setdefault((int(q), m2), []).append(np.asarray(v))
+    labs = sorted(blocks)
+    es = [np.sort(np.concatenate(blocks[lab])) for lab in labs]
+    spectrum = np.concatenate(es) if es else np.zeros(0)
+    labels = [lab for lab, x in zip(labs, es) for _ in range(len(x))]
+    return spectrum, labels
+
+
 def _result(su2, shells, T, R0, wD, cols, allc, keep, keep0, stored):
     trace = sum(float(np.trace(M))*(lab[1] + 1) for lab, M in R0.items())
     by_op, total = {}, 0.0
@@ -1077,7 +1097,7 @@ def _result(su2, shells, T, R0, wD, cols, allc, keep, keep0, stored):
                 if lab in R0a:
                     sum_rule += float(np.sum(R0a[lab]*M))
     last = shells[-1]
-    labs = sorted(last.e)
+    spectrum, labels = member_spectrum(last.e)
     return NRGSpectrum(
         omega=om, weight=wt, by_operator=by_op, store="lean",
         stored_bytes=int(stored), sum_rule=sum_rule, total=total, T=T,
@@ -1088,9 +1108,7 @@ def _result(su2, shells, T, R0, wD, cols, allc, keep, keep0, stored):
         nkept_multiplets=np.array([sum(sh.nk.values()) for sh in shells]),
         emax_kept=np.array([nrgspectral._emax_kept(sh) for sh in shells]),
         discarded_weight=wD,
-        spectrum=np.concatenate([np.repeat(last.e[l], l[1] + 1)
-                                 for l in labs]),
-        labels=[l for l in labs for _ in range(len(last.e[l])*(l[1] + 1))],
+        spectrum=spectrum, labels=labels,
         keep=keep, keep0=keep0, flip=None, su2=True,
         checks=su2.checks, stop=getattr(last, "stop", "chain"),
         nshells=len(shells))

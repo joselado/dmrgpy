@@ -316,6 +316,30 @@ def test_auto_route_gives_the_curves_of_the_abelian_route(name, v, T, keep,
     assert truncated(list(ref["results"][0].nkept))
 
 
+@pytest.mark.parametrize("name,v,T,keep", [
+    ("dimer", [0.6, 0.8], 0.0, 120), ("trimer", [0.0, 0.6, 0.8], 0.03, 150)])
+def test_the_spectrum_of_the_last_shell_has_the_abelian_layout(name, v, T,
+                                                               keep):
+    """impurity_poles on multiplets gives the spectrum of the last shell
+    as the abelian route does: one state per member of a multiplet, with
+    the same labels (Q, 2Sz) in the same order and the same energies to
+    rounding, on a truncated chain, so a caller reads both the same way."""
+    model = CLUSTERS[name]
+    tips = {"o%d" % i: i for i in range(len(model["e"]))}
+    start = public_shell(model, v, tips, mu=0.12)
+    kw = dict(n=10, D=1.0, keep=keep, T=T, z=0.4)
+    rs = nrgspectral.impurity_poles(start, 0.05, **kw)
+    ra = nrgspectral.impurity_poles(start, 0.05, su2=False, **kw)
+    assert rs.su2 and not ra.su2
+    assert truncated(list(ra.nkept))
+    assert any(lab[1] < 0 for lab in ra.labels)
+    assert len(rs.labels) == len(rs.spectrum)
+    assert [tuple(map(int, x)) for x in rs.labels] == [
+        tuple(map(int, x)) for x in ra.labels]
+    top = np.max(np.abs(ra.spectrum))
+    assert np.max(np.abs(rs.spectrum - ra.spectrum)) < 1e-10*top
+
+
 @pytest.mark.parametrize("case", ["field", "no Sp", "two baths", "store"])
 def test_the_auto_route_falls_back_where_multiplets_cannot_serve(case):
     """su2="auto" takes the abelian route, with its poles bit for bit,

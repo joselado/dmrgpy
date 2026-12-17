@@ -345,9 +345,15 @@ and the keywords:
 
 `su2=True` raises a `ValueError` where "auto" falls back, and
 `su2=False` is the abelian code path as it was. `keep` counts states on
-both routes. The result carries `su2`, the route taken. On the route on
-multiplets `labels` are (Q, 2S) per state, `flip` is None and `store` is
-"lean"; `nkept_multiplets` and `checks` are there too. The checks of the
+both routes. The result carries `su2`, the route taken. Its `spectrum`
+and `labels`, the last shell per state, have the layout of the abelian
+route: each multiplet (Q, 2S) is expanded into its members, one state in
+each (Q, 2Sz), 2Sz = -2S to 2S in steps of 2, and the labels (Q, 2Sz)
+come in sorted order with the energies of each label in ascending
+order, as the abelian route gives them (`nrgsu2.member_spectrum`). So a
+caller reads both results the same way. On the route on multiplets
+`flip` is None and `store` is "lean"; `nkept_multiplets` and `checks`
+are there too. The checks of the
 abelian route are all kept: `start_cut` with its warning, and the comb
 and share of `impurity_didv`, which are read off the curves and the
 poles, so the same on both routes. `stop_tol`, the stop at the fixed

@@ -1120,7 +1120,13 @@ that fails a check of `multiplets` (a field), takes the abelian route
 with no warning, since it is the right route there; a shell with the
 symmetry and two baths, or with such a keyword, warns once.
 `impurity_didv` decides once and converts once for all twists. `su2=True`
-raises where "auto" falls back, `su2=False` is the old code path.
+raises where "auto" falls back, `su2=False` is the old code path. The
+`spectrum` and `labels` of the result keep the abelian layout on the
+route on multiplets (`nrgsu2.member_spectrum`: one state per member,
+labels (Q, 2Sz) sorted, energies ascending in each), so a caller reads
+both routes the same way; do NOT hand out the multiplet labels (Q, 2S)
+under that name, a caller that looks for (Q, 2Sz) would read wrong
+states without an error.
 `stop_tol` is served: `nrgsu2.iterate` reads the stop rule off the
 energies of the new shell, before its carry, with each multiplet counted
 2S+1 times, and stops at the shell of the abelian route. The two routes

@@ -4560,12 +4560,15 @@ T = 0 and by 3.7e-14 at T = 4e-4, against a keep error of 0.036 of the
 peak there (keep 3000 against 12000, average of the twists), and the
 comb and the share agree to 2e-15. On a dimer, a trimer, a hub and an
 Anderson cluster of four orbitals it moves by 5e-15 to 2.4e-14 of the
-peak. The raw poles are
-not the same list: a pole of the route on multiplets carries the weight
-of the 2S+1 members of a pair of multiplets. Fields of the result move
-too: `labels` are (Q, 2S) per state instead of (Q, 2Sz), `flip` is
-None, `store` is "lean", and `su2`, `nkept_multiplets` and `checks` are
-new (`su2` is also on the abelian result, False). `info["su2"]` of
+peak. The raw poles are not the same list: a pole of the route on
+multiplets carries the weight of the 2S+1 members of a pair of
+multiplets. The spectrum of the last shell and its labels keep the
+layout of the abelian route: one state per member, the labels (Q, 2Sz)
+in the same order, and the energies of each label in ascending order,
+equal to rounding (`nrgsu2.member_spectrum`). Other fields of the
+result move: `flip` is None, `store` is "lean", and `su2`,
+`nkept_multiplets` and `checks` are new (`su2` is also on the abelian
+result, False). `info["su2"]` of
 `impurity_didv` says which route ran. The call is 4.7 to 5.0 times
 faster there, with 2.8 times less memory. `nrgsu2.spectral_poles`
 also takes `stop_tol` now, with the stop of the abelian route

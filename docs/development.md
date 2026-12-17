@@ -8553,8 +8553,11 @@ else converts once and runs `nrgsu2.impurity_poles`, which computes
 `start_cut` itself, so the abelian copy of it never runs on that route.
 `su2=True` raises where "auto" falls back, and `su2=False` is the old
 code path. `impurity_didv` decides once and hands the `SU2Start` to
-every twist. The result has `su2` (the route), and on the route on
-multiplets `labels` are (Q, 2S) per state, `flip` is None, `store` is
+every twist. The result has `su2` (the route). Its `spectrum` and
+`labels` are those of the abelian route on every route:
+`nrgsu2.member_spectrum` expands each multiplet of the last shell into
+its members, (Q, 2Sz) in sorted order, the energies of each label in
+ascending order. On the route on multiplets `flip` is None, `store` is
 "lean", and `nkept_multiplets` and `checks` are there too. A test of
 the abelian internals (the carry, the sliced products, the device) has
 to pass `su2=False`, or it compares the multiplets with themselves.
