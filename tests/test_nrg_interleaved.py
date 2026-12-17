@@ -13,7 +13,7 @@ model."""
 import numpy as np
 import pytest
 
-from dmrgpy import nrgspectral, nrgthermo, wilsonchain
+from dmrgpy import nrgspectral, wilsonchain
 from test_impurity_cluster_nrg import CLUSTERS, anderson_level, resolvent
 from test_impurity_cluster_nrg_two_bath import (two_bath_reference,
                                                 two_bath_shell, weights)
@@ -146,3 +146,111 @@ def free_ratio(step, keep, n, Lambda, nz, es, b=0.8):
             X.append(nrgspectral.curve(es, e, U[0]**2, **kw))
         out.append(np.mean(A, axis=0)/np.mean(X, axis=0))
     return np.array(out)
+
+
+@pytest.mark.parametrize("n,keep,es", [
+    (16, 2000, (1e-3, 1e-5)),
+    (22, 3000, (1e-3, 1e-5, 1e-7))])
+def test_free_chains_interleaved(n, keep, es):
+    """Two free chains (a decoupled spin) at Lambda = 8, two twists: the
+    density of states of the first site of each chain is its exact value
+    to 1e-2, read above the floor of the curve (measured 0.8% at 16
+    pairs and keep 2000; 0.4% at 22 pairs and keep 3000, against 19% at
+    keep 1000)."""
+    ratio = free_ratio("interleaved", keep, n, 8.0, 2, np.array(es))
+    assert np.max(np.abs(ratio - 1.0)) < 1e-2
+
+
+def channel_entropy(J, keep, spins=None, Hc=None, labels=(1, -1), n=24):
+    th = nrgspectral.channel_thermo(
+        np.zeros((2, 2)) if Hc is None else Hc, list(labels),
+        [(SZ, SP)]*2 if spins is None else spins, J, n=n, keep=keep,
+        Lambda=8.0, beta_bar=1.5, step="interleaved")
+    return nrgspectral.shell_average(th["T"], th["S_imp"], 4)
+
+
+def test_two_channel_kondo_thermodynamics_interleaved():
+    """A spin 1/2 on two channels with the interleaved step, Lambda = 8,
+    beta_bar = 1.5, keep 300, read with the average over the four shells
+    of a period. At the coupling J1c tuned on a longer chain the entropy
+    ends at ln sqrt 2; at equal bare couplings it ends at 0, the Fermi
+    liquid of one channel, since the meshes of the two channels differ;
+    J1 = 0.995 J1c follows the curve of J1c and then goes to 0; a
+    decoupled spin keeps ln 2 below T = 1e-3 (measured 0.690, while the
+    shells near the band edge, cut at keep 300, give 0.59 to 0.68); and
+    a spin 1 on two equal channels is screened. Measured: 0.3485 for
+    ln sqrt 2 = 0.3466, 0.3754 against 0.3769 at T = 3e-5."""
+    J1c, info = nrgspectral.channel_critical_coupling(
+        np.zeros((2, 2)), [1, -1], [(SZ, SP)]*2, [0.4, 0.4], n=40,
+        Lambda=8.0, keep=300, rtol=1e-7)
+    assert abs(J1c/0.4 - 1.0) > 5e-3 # the meshes break the symmetry
+    T, ck = channel_entropy([0.4, J1c], 300)
+    assert ck[-1] == pytest.approx(0.5*np.log(2.0), abs=0.01)
+    _, eq = channel_entropy([0.4, 0.4], 300)
+    assert abs(eq[-1]) < 0.01
+    _, asym = channel_entropy([0.4, 0.995*J1c], 300)
+    i = np.argmin(np.abs(np.log(T/3e-5)))
+    assert abs(asym[i] - ck[i]) < 0.01 and abs(asym[-1]) < 0.01
+    _, free = channel_entropy([0.0, 0.0], 300)
+    assert np.max(np.abs(free[T < 1e-3] - np.log(2.0))) < 0.01
+    _, s1 = channel_entropy([0.4, 0.4], 300, [(SZ1, SP1)]*2,
+                            np.zeros((3, 3)), (2, 0, -2))
+    assert abs(s1[-1]) < 0.01
+
+
+def test_friedel_sum_rule_interleaved():
+    """The symmetric Anderson level on two baths with the interleaved
+    step, T = 0: pi (Gamma1 + Gamma2) A(0) = 1, also with the two baths
+    swapped, whose meshes then differ (measured 0.988 and 0.995 at keep
+    1200, 1.111 and 1.065 at keep 600)."""
+    E, F = anderson_level(-0.25, 0.5)
+    two = nrgspectral.fermion_impurity_shell(E, (F, F))
+    kw = dict(T=0.0, nz=2, b=0.6, n=30, Lambda=4.0, D=1.0, keep=1200,
+              spin_factor=1.0, step="interleaved")
+    for G in ((0.03, 0.02), (0.02, 0.03)):
+        _, A, _ = nrgspectral.impurity_didv(np.array([0.0]), two, G, **kw)
+        assert np.pi*0.05*A["d_up"][0] == pytest.approx(1.0, abs=0.02)
+
+
+def test_two_channel_kondo_value_interleaved():
+    """The density of states of the first site of each channel at T = 0,
+    over its exact free value (both averaged over two twists, then
+    divided), for a spin 1/2 on two channels, keep 1000, read at 1e-7
+    and 1e-9 on 30 pairs. At J1c, tuned for each twist on 34 pairs, each
+    channel is near 1/2, the two-channel Kondo value (measured 0.53 to
+    0.56; 0.502 to 0.506 at keep 3000). At equal bare couplings the mesh
+    of one twist favours one channel, and the two channels go apart, to
+    the Fermi liquid of one channel. Averaged over the two twists they
+    would give 1/2 each, since each twist favours the other channel, so
+    that case is read on one twist (measured 1.03 to 1.08 and below
+    1e-4 at z = 0)."""
+    es = np.array([1e-7, 1e-9])
+    H0, sp = np.zeros((2, 2)), [(SZ, SP)]*2
+
+    def curves(J1, z):
+        r = nrgspectral.channel_poles(H0, [1, -1], sp, [0.4, J1], n=30,
+                                      Lambda=8.0, keep=1000, z=z,
+                                      step="interleaved")
+        c = dict(T=0.0, omega_N=r.omega_n[-1], b=0.8)
+        A, X = [], []
+        for a in (0, 1):
+            eps, t = r.chains[a]
+            e, U = np.linalg.eigh(np.diag(eps) + np.diag(t, 1)
+                                  + np.diag(t, -1))
+            A.append(nrgspectral.curve(es, *r.by_operator["f%d_up" % a],
+                                       **c))
+            X.append(nrgspectral.curve(es, e, U[0]**2, **c))
+        return np.array(A), np.array(X)
+    A, X = [], []
+    for z in (0.0, 0.5):
+        J1c, _ = nrgspectral.channel_critical_coupling(
+            H0, [1, -1], sp, [0.4, 0.4], n=34, Lambda=8.0, keep=1000, z=z,
+            rtol=1e-6)
+        a, x = curves(J1c, z)
+        A.append(a)
+        X.append(x)
+    ck = np.mean(A, axis=0)/np.mean(X, axis=0)
+    a, x = curves(0.4, 0.0)
+    eq = a/x
+    assert np.max(np.abs(ck - 0.5)) < 0.08
+    assert abs(eq[0, -1] - eq[1, -1]) > 0.5
