@@ -13,7 +13,9 @@ a plan kept outside the repository; the section "Where the plan
 was wrong or incomplete" below says where we departed from it. The
 section "An MPS head in place of the exact shell" is the same model with
 the cluster and the first Wilson sites solved by DMRG
-(`nrgclustermps.py`), for clusters that do not diagonalize whole.
+(`nrgclustermps.py`), for clusters that do not diagonalize whole. The
+section "Two baths" couples a second metal to a second orbital of the
+cluster, on the exact shell only.
 
 ## How to call it
 
@@ -480,9 +482,9 @@ changed when we ran it.
 
 ## 9. What the method does not contain
 
-- One channel. The cluster couples to one Wilson chain through one
-  orbital or one real combination. Two independent baths need two
-  interleaved chains and a new iteration.
+- More than two baths. The cluster couples to one Wilson chain, or to
+  two (the section "Two baths"), each through one orbital or one real
+  combination. Two baths run on the exact shell only, on the host.
 - A complex H. The iteration transposes and never conjugates.
 - The virtual states above the window. Their second-order exchange with
   the metal is lost, and `share` does not see it.
@@ -826,6 +828,658 @@ What to keep in mind:
 - Backends: v3 and "python", which have sectors. v2 and julia_live are
   refused.
 
+## 9b. Two baths
+
+What changes when two metals couple to the cluster at two different
+places, for instance one lead at each end of a chain of orbitals? Each
+metal is its own flat band of half width D, and each couples to one
+orbital of the cluster, or to one real combination of its orbitals: d
+with Gamma1 and d2 with Gamma2. The two metals do not exchange
+electrons with each other, so each one becomes its own Wilson chain, A
+and B. This is the two-channel NRG with a cluster as the impurity. The
+tests are `tests/test_impurity_cluster_nrg_two_bath.py`.
+
+The way we do this is by adding the sites of the two chains in turn,
+A0, B0, A1, B1, and so on. A pair of sites is one NRG step. The shell
+after the site of A is kept whole, and the cut by keep comes after the
+site of B. So the shell after a pair is the exact one with both sites
+added at once, of local dimension 16, and the energy scale goes down by
+one Wilson site per pair. The interleaved NRG of Mitchell, Galpin,
+Wilson-Fletcher, Logan and Bulla (PRB 89, 121105(R)) is the other way
+to treat several channels, with a cut after every site; section 9d adds
+it as a second step.
+
+The fermion signs. The Jordan-Wigner order is the order of addition.
+The NRG carries the annihilator of the last site of each chain on the
+states of the shell. When a site is added, its own annihilator carries
+the sign (-1)^Q of the old shell, as for one chain, and this sign holds
+the parity of the site of the other chain added just before. The
+annihilator of the last site of the other chain goes to the new shell
+as O x 1, with no sign, like any operator of the old shell. With these
+two rules the hopping from A1 to A0 crosses B0 with the right sign, and
+the one from B1 to B0 crosses A1. No sign was set by hand: the block
+diagonalization below, with its own operators in the order cluster, all
+of A, all of B, agrees with the NRG to 1e-12.
+
+### How to call it
+
+```python
+from dmrgpy import nrgspectral
+# H, cup, cdn: the cluster in a Fock basis, real gauge
+E, F, ops = nrgspectral.dense_cluster_blocks(H, cup, cdn, v=0, v2=2,
+                                             tips={"left": 0, "right": 2})
+start = nrgspectral.fermion_impurity_shell(E, F, ops, mu=mu)
+es, didv, info = nrgspectral.impurity_didv(es, start, (Gamma1, Gamma2), T,
+                                           nz=8, b=0.15, keep=3000)
+```
+
+- `v2`: the orbital of the second metal, in the forms of `v`: an index
+  or weights per orbital for `dense_cluster_blocks`, {key: weight} with
+  F by orbital for `fermion_impurity_shell`. `dense_cluster_blocks` then
+  returns F as the pair (F, F2), and `fermion_impurity_shell` takes such
+  a pair directly too. With no tips, the tip operators are "d_up" and
+  "d2_up".
+- `Gamma`: the pair (Gamma1, Gamma2), the half width of a free level on
+  d and on d2. A shell of two baths refuses a single Gamma, and a shell
+  of one bath refuses a pair.
+- The Wilson chain is the same for both metals (`n`, `Lambda`, `D`,
+  `z`, `mesh` or `wilson=`), and `n` counts pairs. Two different chains
+  go to `spectral_poles` directly, interleaved: eps = (A0, B0, A1, ...)
+  and t = (tD1, tD2, tA0, tB0, tA1, ...). The tests use this with two
+  different twists z.
+- `stop_omega` is read after a pair only. `stop_tol`, the stop at the
+  fixed point, and `device` are refused before any work: the period of
+  the fixed point of two chains was not measured, and the device route
+  was not extended to the second annihilator.
+
+One bath is the same as before to the bit. We compared 381 arrays
+(poles, weights, the per-shell records) over the three stores, the two
+cuts of shell 0, binned and raw poles, T = 0 and T > 0, `stop_tol`, the
+orbital form of F and the spin route, before and after the change.
+
+### Checks
+
+- Block ED. The Hubbard dimer and trimer of section 7, with pair hopping
+  and Hund exchange, mu = 0.12, two Wilson sites per chain with
+  different twists (z = 0.2 and 0.7) and different Gamma (0.05 and
+  0.03), keep = None. The metals sit on orbitals 0 and 1 of the dimer,
+  on 0.6 c0 + 0.8 c1 and c1, and on the two ends of the trimer. The
+  reference diagonalizes the cluster with both chains in blocks of
+  (N_up, N_dn). The resolvent differs from it by 1.2e-12 to 3.6e-12 on
+  the dimer at T = 0, 0.03 and 0.05, and by 4.5e-13 to 2.9e-12 on the
+  trimer at T = 0.02. Every operator holds its weight 1 to 1e-12. As a
+  control, the reference with the two chains exchanged is 8e-2 away
+  from the NRG, on resolvents of 11 to 14, so the test sees a swap of
+  the channels.
+- The public route. `dense_cluster_blocks(v2=)` and `impurity_poles`
+  with a Gamma pair, one site per chain on the ends of the trimer,
+  against the same reference: below 1e-10 at T = 0 and 0.04.
+- One orbital on both metals. With d on two identical chains, the
+  combination (tD1 f_A + tD2 f_B)/tD couples with
+  tD^2 = tD1^2 + tD2^2, and the other combination is free. So A(w) is
+  the one of a single metal with Gamma1 + Gamma2. On an Anderson level,
+  untruncated, two sites per chain: 4.5e-13 on a resolvent of 40, at
+  T = 0 and 0.05. With Gamma2 = 0 the second chain is free and A(w) is
+  that of one metal with Gamma1: 1.8e-12 on 19.
+- Truncation. The dimer with two coupled pairs and two more pairs at
+  t = 0, cut at keep 300, gives the untruncated short chains to 1e-11 at
+  T = 0 and T = 0.5, where the discarded states carry 4^(N-n) per site.
+  On 8 pairs at keep 80 the weights add up to the sum rule to 1e-11.
+- The Friedel sum rule. The symmetric level with U = 0.5,
+  Gamma1 = 0.03 and Gamma2 = 0.02 on both metals, Lambda = 4, 30 pairs,
+  two twists, T = 0. pi (Gamma1 + Gamma2) A(0) is 1.39, 0.81 and 1.006
+  at keep 150, 300 and 600, against 0.991, 0.9993 and 0.9999 for one
+  metal with Gamma1 + Gamma2 at the same keep. At keep 600 the two
+  curves differ by 6.4e-3 of the peak. The free combination of the two
+  chains takes kept states that one metal would give to the coupled
+  chain, so here two baths need about four times the keep of one.
+
+### Keep and cost
+
+How much keep do two baths need, and what do they cost? We took the
+half-filled Hubbard chains of section 7 (U = 1, t = 0.2), a metal on
+orbital 0 with Gamma = 0.12, and for two baths a second metal on the
+last orbital. T = 0.002, Lambda = 4, nz = 4, b = 0.3, 17 pairs (or 17
+sites for one bath), the tip on orbital 0. The comb of the twist
+average (`info["comb"]`) is 4 to 12% at these nz and b, so only changes
+of the curve with keep at fixed nz and b are read here. The table gives
+the peak of dI/dV, in the units of `impurity_didv`.
+
+| model | keep 200 | 400 | 800 | 1200 | 1600 |
+|---|---|---|---|---|---|
+| dimer, one bath | 1.435 | 1.455 | 1.480 | | 1.479 |
+| dimer, two baths | 1.182 | 1.219 | 1.393 | 1.475 | 1.500 |
+| trimer, one bath | 3.025 | 3.262 | 3.284 | | 3.291 |
+| trimer, two baths, Gamma2 = 0.12 | 1.912 | 2.058 | 2.231 | 2.286 | 2.348 |
+| trimer, two baths, Gamma2 = 0.06 | 2.448 | 2.921 | 3.011 | 3.001 | |
+
+With one bath the peak moves by 0.2% from keep 800 to 1600 on both
+models. With two baths it moves by 6% from 800 to 1200 on the dimer and
+by 2.5% on the symmetric trimer, and by 0.3% on the trimer with
+Gamma2 = 0.06. From 1200 to 1600 it still moves by 1.7% on the dimer
+and by 2.7% on the symmetric trimer. So two baths need more than keep
+1600 for 1% of the peak on these two models, where one bath needs
+about 800. We could not rebuild this model to the digit later; section
+9d has a new scan of both steps on one model.
+
+The dimer with a metal at each end is a two-impurity problem: one bath
+gives a singlet with a gap, G(0) = 2e-4 of the peak, and two baths give
+G(0)/peak = 0.39 at keep 1200. The trimer is a doublet. With two equal
+couplings it is a candidate for two-channel Kondo physics, whose fixed
+point is not a Fermi liquid; we did not check this here. With
+Gamma2 = 0.06 the peak is closer to the value of one bath, as expected
+when one channel is stronger.
+
+The cost at equal keep, four twists on one core:
+
+| model | keep 200 | 400 | 800 | 1200 | 1600 |
+|---|---|---|---|---|---|
+| dimer, one bath | 13 s | 17 s | 22 s | | 44 s |
+| dimer, two baths | 45 s | 99 s | 218 s | 747 s | 1498 s |
+| trimer, one bath | 9 s | 11 s | 17 s | | 47 s |
+| trimer, two baths | 26 s | 60 s | 254 s | 706 s | 1856 s |
+
+At keep 800 two baths take 10 to 15 times the time of one bath and 4
+times the memory (806 against 206 MB of peak RSS), with twice the
+shells (35 against 18). At keep 1600 the factors are 34 to 40 in time
+and 6.5 in memory (2.7 GB against 0.4 GB). On the Anderson level of the Friedel check the
+factor was 10, 16 and 27 at keep 150, 300 and 600 (one twist of 14
+pairs). In a profile of one twist at keep 600 the eigensolver took 50%
+of the call and the carry of operators 36%, about half of it for
+the annihilator of the other chain. The carry is a lead for speed.
+
+### What is not done
+
+- The MPS head (`nrgclustermps`) with two chains. The design follows.
+- The device route and the stop at the fixed point. The interleaved
+  NRG is section 9d.
+- Two orbitals on one common metal. That metal reaches both orbitals,
+  so its two Wilson chains are coupled through the distance between
+  them. The two metals here are independent.
+
+### Design of the MPS head with two baths
+
+The head is one fermionic MPS in the order cluster, A0, B0, A1, B1, up
+to the last pair of the head. The hand-over is at the bond after B_k0.
+The left basis there spans the cluster and the first k0 + 1 sites of
+each chain. F and F2 of the start shell are the annihilators of A_k0
+and of B_k0 on that basis, each with its Jordan-Wigner string over the
+sites before it. The string of A_k0 does not cross B_k0, which comes
+after it. This is the convention of the iteration above, so `iterate`
+takes the shell as it is, with the tail (A_{k0+1}, B_{k0+1}, ...) and
+the hoppings tA_k0, tB_k0 first. What changes in `nrgclustermps`:
+
+- The head builder: the second hybridization, from the orbital of v2
+  to B0, and the order of the cluster. `graph_order` puts the bath
+  orbital last; with two baths the natural order puts the orbitals
+  between the two bath orbitals in between, which leaves one bath
+  orbital far from its first Wilson site.
+- `nrgmps.handover_shell`: a second F, the same contraction as the
+  first one for a site one bond earlier, and `_check_prefix` for both
+  chains.
+- The join of TASK: w_join = t_k0 is the same for both chains when they
+  share their Wilson chain.
+- The flip and SU(2) closures act on the whole block, so they need no
+  change.
+
+The validation is M1 of `mps_gpu_plan.md`: a dimer with one metal on
+each orbital, a head of a few pairs at full bond dimension, and the
+tail from the whole block against the exact route of this section, to
+rounding at saturation. Then at finite bond dimension. The cost of a
+head of two chains, which holds twice the Wilson sites for the same
+energy scale, was not measured.
+
+## 9c. A spin impurity with two channels
+
+What if the impurity is a set of spins, and two of them couple to two
+different metals by exchange? This is the case of a magnetic molecule
+or a chain of adatoms with one lead at each end. The impurity is a
+dense matrix of a few to some tens of states, labelled (Q, 2Sz). It
+carries K = 1 or 2 vector operators S_a, and each one is Kondo coupled,
+J_a S_a.s_{a,0}, to the first site of its own Wilson chain a. The tip
+can sit on a spin with no metal of its own. Its vertex is any operator
+sum_a f^dag_{a,0,s} M_a, with M_a a matrix of the impurity, and
+`tunneling_tips` gives the cotunneling vertex
+
+X^dag_sigma = sum_a sum_s' f^dag_{a,0,s'} [u_a delta + b_a sigma.S_tip]_{s' sigma}/2,
+
+with u_a and b_a given by the user. The NRG step is the one of the
+section "Two baths": one site of each chain per step, 16 states per
+added pair. The tests are `tests/test_nrg_spin_channels.py`.
+
+```python
+from dmrgpy import nrgspectral
+# Hc (m x m) and s2 (2Sz of each state): the impurity; Sz, Sp: its spins
+spins = [(Sz[0], Sp[0]), (Sz[2], Sp[2])] # spin 0 on metal A, 2 on B
+tips = nrgspectral.tunneling_tips([u1, u2], [b1, b2], Sz[1], Sp[1])
+r = nrgspectral.channel_poles(Hc, s2, spins, [J1, J2], tips=tips, n=30,
+                              Lambda=8.0, keep=600, T=T)
+th = nrgspectral.channel_thermo(Hc, s2, spins, [J1, J2], n=30,
+                                Lambda=8.0, keep=300, beta_bar=1.5)
+```
+
+- `channel_spin_shell(Hc, labels, spins, J, tips, eps0, omega)`: the
+  start shell, the impurity with the site 0 of each chain. `labels` is
+  (Q, 2Sz) or 2Sz per state, and Q enters the fermion signs as (-1)^Q.
+  A tip whose terms change (Q, 2Sz) differently, or an M that changes
+  the impurity charge, is refused.
+- `channel_poles`: the poles, as `chain_poles`, with the same Wilson
+  chain for all channels or `wilson=` one (eps, t) per channel.
+- `channel_thermo`: S_imp and T chi_imp per step at
+  T_N = omega_N/beta_bar, as `nrgthermo.kondo_nrg`, the free part being
+  that of the K chains alone. The levels of the last step over omega_N
+  are in `levels`.
+
+The checks.
+
+- One channel. `channel_spin_shell` with K = 1 and
+  `tunneling_tips(U, 1)` is `cluster_shell` bit for bit, and
+  `channel_poles` is `chain_poles` bit for bit, on one and on three
+  spins. `channel_thermo` with K = 1 gives S_imp and T chi_imp of
+  `kondo_nrg` to 1.5e-14 and 3e-15.
+- Block ED. Three spins 1/2 with exchange 0.4 and a field 0.02, the end
+  spins on two chains of two sites (z = 0.2 and 0.7, J = 0.35 and
+  0.25), and the tip on the middle spin with u = (0.3, -0.2) and
+  b = (1, 0.7), plus an operator with a general M on both channels.
+  Untruncated, against a block diagonalization with the modes of chain
+  A before those of chain B: 3e-15 at T = 0 and T = 0.03. The reference
+  with the two chains exchanged is 1e-4 to 9e-4 away.
+- The entropy of the two-channel Kondo fixed point. The thermodynamics
+  needs a larger Lambda and a lower T_N than one channel: at Lambda = 4,
+  beta_bar = 0.75 and keep 300 a decoupled spin gave S_imp = 0.45 and
+  0.53 on even and odd steps, for ln 2. At Lambda = 8 and
+  beta_bar = 1.5 it gives ln 2 to 3 digits, and S_imp alternates
+  between even and odd steps, so we read the even-odd average of
+  `nrgthermo`. A spin 1/2 with J = 0.4 on both channels gives 0.350 at
+  keep 300 and at keep 600, for ln sqrt 2 = 0.3466. A spin 1 with two
+  equal channels goes from ln 3 to 0.000, the screened Fermi liquid.
+  With J2 = 0.37 the spin 1/2 goes to 0.000 as well. With J2 = 0.398
+  it follows the symmetric curve down to T = 3e-5 (0.375 against
+  0.377), and then goes to 0 below T = 1e-8: the flow from the
+  two-channel to the one-channel fixed point.
+- The spectrum. At T = 0 the density of states of the site 0 of a
+  channel is rho (1 - pi rho T(0)). For the screened spin 1 it is below
+  2e-6 of the free value, the unitary limit. For the spin 1/2 on two
+  equal channels it should be 1/2 of the free value, the non-Fermi
+  liquid. We read it with 30 pairs, Lambda = 8, two twists and b = 0.8,
+  against the exact free value of each chain broadened the same way, at
+  1e-5, 1e-7, 1e-9 and 1e-10 (the last shell is near 1e-13). It is
+  0.554, 0.547, 0.560 and 0.569 at keep 600, 0.531, 0.513, 0.514 and
+  0.518 at keep 1000, and 0.522, 0.502, 0.501 and 0.504 at keep 1600
+  (43 s, 133 s and 477 s for both twists, 0.7, 1.5 and 3.5 GB). So the
+  step of 16 states reaches 1/2 to 0.4% from 1e-7 down at keep 1600.
+  An earlier reading at 3e-9 on 22 pairs sat at the floor of the curve
+  (30 omega_N) and is not used. Section 9d has the free chains.
+- The levels. The lowest levels of the last step over omega_N are
+  those of one fixed point for J = 0.4 and J = 0.3 on both channels,
+  1.6e-5 apart at keep 300, Lambda = 8 and 29 or 30 steps, and the same
+  on both: a doublet, then 0.2109 four times, then 0.8898. With
+  J2 = 0.37 the end point is another one, a fourfold ground level and
+  then 0.9345, the one-channel Fermi liquid. So the equal couplings end
+  in a fixed point other than the one-channel Fermi liquid. We did not
+  compare these levels with the conformal field theory of the
+  two-channel model.
+
+## 9d. The interleaved NRG of two channels
+
+What does a step of two channels cost, and can it be cheaper? The step
+of the sections "Two baths" and "A spin impurity with two channels"
+adds one site of each chain and cuts after the pair. So it
+diagonalizes blocks of 16 times the kept states. The interleaved NRG
+(iNRG) of Mitchell, Galpin, Wilson-Fletcher, Logan and Bulla
+(arXiv:1308.1903) cuts after every site, so its blocks are 4 times the
+kept states. Stadler, Mitchell, von Delft and Weichselbaum
+(arXiv:1602.02182) compared the two with a cut by energy, at equal
+truncation energy, and found equal accuracy at an equal number of kept
+states on average. We added it as `step="interleaved"` and measured it
+against the step of 16 states, which stays the default. The tests are
+`tests/test_nrg_interleaved.py`.
+
+### The construction
+
+A cut after every site is safe only when every site lowers the energy
+scale. With the same mesh on both chains, A_n and B_n have the same
+hopping, and the cut after A_n drops states that B_n mixes at the same
+scale. So the two chains get different meshes. With the cut points
+D Lambda^-(m+z) of `wilsonchain`, channel 1 takes the twist z + 1/4,
+mod 1 (`channel_twists(z, 2)`). Its hoppings then fall between those
+of channel 0, and the merged chain falls by Lambda^(1/4) per site. At
+Lambda = 4 the ratio of two hoppings in a row is 0.7038 to 0.7075 from
+the tenth site on, for 4^(-1/4) = 0.7071.
+
+A twist past 1 wraps to z + 1/4 - 1. That chain has the same mesh at
+low energy, with two more sites at the top of the band, so it is ahead
+by two sites, and the merge cannot alternate A and B by their index.
+`merge_chains` takes the sites in the order of their scale: each chain
+keeps its own order, and the next site is the one with the larger
+incoming hopping. At z = 0.2 the first four sites are A0, B0, B1, A1;
+at z = 0.8 four of the six sites after A0 and B0 are of channel 1.
+
+The fermion signs need nothing new. The Jordan-Wigner order is the
+order of addition. The new site's annihilator carries the sign (-1)^Q
+of the old shell, and the last annihilator of the other chain goes to
+the new shell as O x 1. These two rules hold for any order of the
+channels, so `iterate` takes the channel of each site as a list. The
+density matrix needs nothing new either: the weight 4^(N-n) of a
+discarded state counts sites, so it holds for a cut after every site.
+
+### The channel symmetry
+
+Two meshes break the symmetry between the channels. For a Fermi liquid
+this is an error of the discretization, like the comb of one twist,
+and the average over twists reduces it: with nz twists z = k/nz and nz
+a multiple of 4, both channels see the same set of meshes, only paired
+differently. We take the run with the two baths swapped as its error
+bar.
+
+For the two-channel Kondo model the asymmetry is relevant. Equal bare
+couplings leave the two-channel fixed point at a scale T_FL and end at
+the Fermi liquid of the channel that couples more strongly through its
+mesh. Both papers tune one coupling instead. `channel_critical_coupling`
+does this by bisection on J1, with J0 fixed. Each trial runs the
+forward pass, and the lowest levels of its last shell are compared with
+those of the two ends of the bracket, the two Fermi liquids. The answer
+J1c puts T_FL at about the scale of the last shell. So we tune on a
+longer chain (n = 40) than the one we read (n = 30). J1c depends on z,
+on Lambda and on keep (J0 = 0.4, Lambda = 8, tuned on 40 pairs):
+
+| keep | J1c/J0 at z = 0 | J1c/J0 at z = 1/2 |
+|---|---|---|
+| 300 | 0.97621 | |
+| 1000 | 0.97992 | 1.00667 |
+| 2000 | 0.97958 | 1.00705 |
+| 3000 | 0.97954 | 1.00703 |
+
+So J1c is 1 to 2% from J0, as in Stadler et al. It moves by 4e-3
+between keep 300 and 1000 and by 4e-5 between 2000 and 3000. A J1c
+tuned at one keep does not hold at another: an error dJ in J1 gives
+T_FL of about T_K (dJ/J)^2, and a curve read at w moves by about
+sqrt(T_FL/w). Each tuning is 16 to 20 forward passes of the long
+chain, which costs more than the run it tunes (see the tables below).
+
+The average over twists does not replace the tuning, and it can hide
+its absence. At equal bare couplings z = 0 favours channel 1 and
+z = 1/2 favours channel 0. On one twist (z = 0, keep 1000) the density
+of states of the first site goes to 1.03 to 1.08 of the free value on
+channel 0 and below 1e-4 on channel 1, the Fermi liquid of channel 1.
+Averaged over the two twists, each channel is then near 1/2, the value
+of the two-channel Kondo point, for the wrong reason. So we tune each
+twist, and we read each channel on its own.
+
+### How to call it
+
+```python
+from dmrgpy import nrgspectral
+# a cluster with two baths (section "Two baths")
+es, didv, info = nrgspectral.impurity_didv(es, start, (Gamma1, Gamma2), T,
+                                           nz=4, b=0.3, keep=3000,
+                                           step="interleaved")
+# a spin on two channels (section "A spin impurity with two channels")
+J1c, tune = nrgspectral.channel_critical_coupling(Hc, s2, spins, [J, J],
+                                                  n=40, Lambda=8.0,
+                                                  keep=2000, z=z)
+r = nrgspectral.channel_poles(Hc, s2, spins, [J, J1c], n=30, Lambda=8.0,
+                              keep=2000, z=z, step="interleaved")
+th = nrgspectral.channel_thermo(Hc, s2, spins, [J, J1c], n=30,
+                                Lambda=8.0, keep=300, z=z,
+                                step="interleaved")
+T, S = nrgspectral.shell_average(th["T"], th["S_imp"], 4)
+```
+
+- `step`: "pair", the step of 16 states and the default, or
+  "interleaved". One channel takes either and is unchanged.
+- `n`: the same as for the pair step, so the merged chain has 2n sites.
+- `r.chains`, `r.site_channels`: the two chains, and the channel of
+  each site that the NRG adds, in order.
+- `channels=` of `iterate` and `spectral_poles`: the channel of each
+  site, for chains merged by the caller with `merge_chains`.
+- `channel_critical_coupling(..., detune=0.05, rtol=1e-9)`: J1c and a
+  dict with the final bracket, the trials and the distance of the two
+  end spectra. It raises when the two ends of the bracket end at the
+  same fixed point (`CRITICAL_GAP`).
+- `shell_average(T, O, 4)`: the average of a curve of
+  `channel_thermo` over the four shells of one period, the even-odd
+  average of one channel for the interleaved step.
+- `stop_tol` and `device` are refused, as for the pair step.
+
+The step of 16 states and one channel are unchanged to the bit: we
+compared 374 arrays before and after the change.
+
+### Checks against exact results
+
+- Block ED. The Hubbard dimer and trimer of the section "Two baths",
+  untruncated, two Wilson sites per chain, mu = 0.12, at z = 0.2
+  (merged order A0, B0, B1, A1, so two sites of B in a row), z = 0.8
+  (the wrapped twist) and z = 0.55 on the trimer. The resolvent differs
+  from the block diagonalization of the same two chains by 1.1e-12 to
+  1.6e-12 at z = 0.2 (T = 0 and 0.03) and by 2.5e-13 to 3.9e-13 at
+  z = 0.8. The spin route, three spins 1/2 with the end spins on two
+  chains of different twists, is below 1e-10 at T = 0 and 0.03.
+- Truncation. The dimer on two coupled sites of each of two different
+  chains, and two more sites of each at t = 0, cut from the last
+  coupled site on, gives the untruncated short chains to 1e-11 at T = 0
+  and T = 0.5, with the weight of the sum rule.
+- Two free chains (a decoupled spin), the density of states of the
+  first site of each chain over its exact value, broadened the same
+  way, at Lambda = 8 with 22 pairs and at Lambda = 4 with 30 pairs, two
+  twists, b = 0.8. The table gives the largest deviation over both
+  chains and the energies 1e-3, 1e-5 and 1e-7 at Lambda = 8 (1e-3 and
+  1e-5 at Lambda = 4, where 1e-7 is at the floor of the curve), with the
+  time and the peak memory of both twists.
+
+| Lambda | step | keep | largest deviation | time | memory |
+|---|---|---|---|---|---|
+| 8 | 16 states | 300 | 0.19 | 30 s | 0.6 GB |
+| 8 | 16 states | 400 | 0.17 | 34 s | 0.7 GB |
+| 8 | 16 states | 500 | 0.29 | 33 s | 0.7 GB |
+| 8 | 16 states | 600 | 0.007 | 72 s | 1.1 GB |
+| 8 | 16 states | 800 | 0.006 | 75 s | 1.0 GB |
+| 8 | iNRG | 300 | 0.23 | 1 s | 0.1 GB |
+| 8 | iNRG | 1000 | 0.19 | 7 s | 0.4 GB |
+| 8 | iNRG | 2000 | 0.011 | 29 s | 1.0 GB |
+| 8 | iNRG | 3000 | 0.004 | 78 s | 2.0 GB |
+| 8 | iNRG | 5000 | 0.005 | 295 s | 5.4 GB |
+| 4 | 16 states | 300 | 0.68 | 42 s | 0.7 GB |
+| 4 | 16 states | 600 | 0.011 | 97 s | 1.3 GB |
+| 4 | 16 states | 1000 | 0.056 | 132 s | 1.6 GB |
+| 4 | iNRG | 1000 | 0.028 | 9 s | 0.4 GB |
+| 4 | iNRG | 2000 | 0.033 | 41 s | 1.3 GB |
+| 4 | iNRG | 3000 | 0.010 | 106 s | 2.7 GB |
+| 4 | iNRG | 5000 | 0.011 | 405 s | 7.1 GB |
+
+  So iNRG reaches 1% at keep 3000 on both meshes. The step of 16
+  states reaches it at keep 600, but not in a smooth way: keep 500 is
+  29% off at Lambda = 8 and keep 1000 is 6% off at Lambda = 4. Both
+  steps sit on a plateau near 1.19 before they converge. At equal keep
+  the step of 16 states is more accurate. At equal accuracy the two
+  cost about the same time, and iNRG takes about twice the memory. At
+  equal time (about 30 s at Lambda = 8) iNRG is at 1.1% and the step of
+  16 states at 17 to 29%. The gate we were asked for, iNRG within 1e-2
+  at a keep where the step of 16 states is not, does not hold at equal
+  keep. Note that keep is not the same number for the two steps. The
+  step of 16 states cuts to keep (654 to 1184 states at keep 600, with
+  whole degenerate levels) and then holds 4 times that after the next
+  site of A, uncut, so per added site it holds about 2 keep on average.
+  Counted per cut, iNRG needs 3 to 5 times the keep here; counted per
+  added site, about the same number of states, which is close to the
+  statement of Stadler et al. Stadler et al. cut by energy, and this code cuts by a number of
+  states, completed to whole degenerate levels. We did not check
+  whether a cut by energy changes the comparison. The free chains have
+  large exact degeneracies, and the Friedel check below has none.
+
+- The two-channel Kondo point. A spin 1/2 with J0 = 0.4 and J1c,
+  Lambda = 8, 30 pairs, two twists (each with its own J1c), b = 0.8.
+  At T = 0 the density of states of the first site of each channel
+  over its exact free value should be 1/2 (section 9c). We read each
+  channel on its own, never their mean: in the crossover to a Fermi
+  liquid the two channels move to 0 and 1 together, so a mean of 1/2
+  checks nothing. Times are for both twists, with the tuning apart.
+
+| step | keep | channel | 1e-5 | 1e-7 | 1e-9 | 1e-10 | time | memory |
+|---|---|---|---|---|---|---|---|---|
+| iNRG | 1000 | 0 | 0.547 | 0.531 | 0.539 | 0.546 | 10 s + 190 s | 0.4 GB |
+| | | 1 | 0.564 | 0.553 | 0.559 | 0.556 | | |
+| iNRG | 2000 | 0 | 0.541 | 0.521 | 0.525 | 0.531 | 48 s + 698 s | 1.4 GB |
+| | | 1 | 0.536 | 0.522 | 0.523 | 0.519 | | |
+| iNRG | 3000 | 0 | 0.524 | 0.502 | 0.504 | 0.508 | 131 s + 1854 s | 2.9 GB |
+| | | 1 | 0.521 | 0.506 | 0.506 | 0.502 | | |
+| 16 states | 600 | both | 0.554 | 0.547 | 0.560 | 0.569 | 43 s | 0.7 GB |
+| 16 states | 1000 | both | 0.531 | 0.513 | 0.514 | 0.518 | 133 s | 1.5 GB |
+| 16 states | 1600 | both | 0.522 | 0.502 | 0.501 | 0.504 | 477 s | 3.5 GB |
+
+  So iNRG at keep 3000 is within 1.5% of 1/2 from 1e-7 down, and the
+  step of 16 states at keep 1600 within 0.8%. We did not run iNRG above
+  keep 3000, so we do not know that it is converged there: it moved by
+  2 to 3% from keep 2000 to 3000. The run itself is 3.6 times cheaper
+  than the step of 16 states at a similar accuracy, but the tuning makes
+  iNRG 4 times more expensive in all. The value at 1e-5 is above 1/2 for
+  both steps and moves with keep, so part of it is truncation and part
+  the approach to the fixed point, which goes as sqrt(w/T_K).
+- Thermodynamics of the two-channel Kondo model. Lambda = 8,
+  beta_bar = 1.5, 24 pairs, z = 0, J1c tuned on 40 pairs, read with
+  `shell_average(T, S_imp, 4)`. At keep 300 and 1000: a decoupled spin
+  stays at ln 2 (0.6899 to 0.6902 at keep 300, 0.6931 at keep 1000);
+  the spin 1/2 at J1c ends at 0.3485 and 0.3497 for ln sqrt 2 = 0.3466;
+  at equal bare couplings it ends at 0.0000 below T = 3e-9, the Fermi
+  liquid of one channel; with J1 = 0.995 J1c it follows the curve of
+  J1c to T = 3e-5 (0.3754 against 0.3769) and goes to 0.0005; and a spin
+  1 with equal couplings goes to 0.0000, the screened Fermi liquid. The
+  tuning took 14 s at keep 300 and 95 s at keep 1000.
+- The Friedel sum rule. The symmetric Anderson level on both baths, U =
+  0.5, Gamma = (0.03, 0.02), Lambda = 4, 30 pairs, b = 0.6, T = 0:
+  pi (Gamma1 + Gamma2) A(0) should be 1. The second number is the run
+  with the two baths swapped.
+
+| step | nz | keep 300 | 600 | 1200 | 2400 |
+|---|---|---|---|---|---|
+| 16 states | 2 | 0.809 | 1.006 | | |
+| iNRG | 2 | 0.991, 1.063 | 1.111, 1.065 | 0.988, 0.995 | 0.979, 0.986 |
+| 16 states | 4 | | 1.029 | 0.945 | |
+| iNRG | 4 | | 1.101, 1.057 | 0.965, 0.959 | 0.977, 0.983 |
+
+  Neither step converges to 1% in keep here. iNRG stays within 2.3%
+  from keep 1200 on, with 2 and 4 twists and in both orders, except
+  4% at 4 twists and keep 1200. At keep 4800 and 2 twists it gives
+  0.986 and 0.988 (15 minutes for both orders, 6.9 GB), so it moves
+  slowly towards 1. The step of 16 states is 0.6% off at
+  keep 600 with 2 twists, but 2.9% and 5.5% off at keep 600 and 1200
+  with 4 twists. The time for both orders at 4 twists is 314 s for
+  iNRG at keep 2400 and 809 s for the step of 16 states at keep 1200.
+  The test of the old section "Two baths" (16 states, 2 twists, keep
+  600) passes at 1.006, which is one point of a sequence that is not
+  converged.
+
+### Comparison at equal accuracy
+
+The Hubbard dimer and trimer with a metal at each end, the setting of
+the section "Two baths": U = 1, t = 0.2, half filled (e = 0, mu = 0.5),
+Gamma = 0.12 on orbital 0 and on the last orbital, T = 0.002,
+Lambda = 4, nz = 4, b = 0.3, 17 pairs, the tip on orbital 0. The peak
+of dI/dV is in the units of `impurity_didv`, and the time is for the
+four twists on one core of d22. For iNRG the second peak is the run
+with the two baths swapped. We could not rebuild the model of the old
+table to the digit: the step of 16 states gives 1.366 at keep 800
+here, against 1.393 there, so we compare only runs made here.
+
+| model | step | keep | peak | time | memory |
+|---|---|---|---|---|---|
+| dimer | 16 states | 800 | 1.366 | 75 s | 0.6 GB |
+| dimer | 16 states | 1200 | 1.401 | 204 s | 1.2 GB |
+| dimer | 16 states | 1600 | 1.430 | 438 s | 2.1 GB |
+| dimer | 16 states | 2400 | 1.407 | 1334 s | 4.3 GB |
+| dimer | iNRG | 800 | 1.336 | 9 s | 0.2 GB |
+| dimer | iNRG | 1600 | 1.393, 1.372 | 30 s | 0.5 GB |
+| dimer | iNRG | 3000 | 1.414, 1.404 | 123 s | 1.3 GB |
+| dimer | iNRG | 5000 | 1.417, 1.414 | 437 s | 3.3 GB |
+| dimer | iNRG | 8000 | 1.420 | 1539 s | 7.8 GB |
+| trimer | 16 states | 800 | 2.310 | 88 s | 0.6 GB |
+| trimer | 16 states | 1600 | 2.398 | 480 s | 2.1 GB |
+| trimer | 16 states | 2400 | 2.389 | 1400 s | 4.3 GB |
+| trimer | iNRG | 1600 | 2.369 | 32 s | 0.5 GB |
+| trimer | iNRG | 3000 | 2.410, 2.397 | 130 s | 1.3 GB |
+| trimer | iNRG | 5000 | 2.409, 2.408 | 462 s | 3.4 GB |
+
+We judge each step by its own keep sequence, since the two meshes
+differ and their converged values differ too (0.8% on the trimer).
+On both models iNRG converges smoothly. From keep 3000 to 5000 the
+peak moves by 0.2% on the dimer and by 0.01% on the trimer, the swap
+of the two baths by 0.7% and 0.5% at keep 3000 and by 0.2% and 0.06%
+at keep 5000, and keep 8000 moves the dimer by 0.2% more. So iNRG
+gives the peak to 1% at keep 3000, in about 2 minutes and 1.3 GB for
+four twists. The step of 16 states does not converge smoothly on the
+dimer: 1.401, 1.430 and 1.407 at keep 1200, 1600 and 2400, so by its
+own keep it is not within 1% up to keep 2400, where we stopped (22
+minutes and 4.3 GB), against 2 minutes for iNRG at keep 3000, so iNRG
+is more than 11 times faster there. On the trimer the step of 16
+states moves by 0.4% from keep 1600 to 2400, so it is converged to 1%
+at keep 1600, in 8 minutes and 2.1 GB, and iNRG is 3.7 times faster.
+The converged values of the two steps differ by 0.8% on the trimer:
+the meshes differ, and the comb of the average over four twists is
+2.5 to 5.5% at b = 0.3 (`info["comb"]`). The verdict depends on the
+observable. The dimer has two nearly equal steps at +-0.14, and the
+peak is the larger of the two, so it changes side between runs. G(0)
+of the dimer is within 1% from keep 1200 on for the step of 16 states
+(0.517, 0.513 and 0.515 at keep 1200, 1600 and 2400) and from 3000 on
+for iNRG (0.514, 0.515 and 0.517 at 3000, 5000 and 8000).
+On these two cluster models iNRG has a smooth keep sequence that can
+be checked, and the swap of the two baths is a cheap error bar.
+
+The two-channel Kondo value and the free chains go the other way (see
+"Checks against exact results"): there the step of 16 states needs a
+smaller keep, and at the Kondo point iNRG pays the tuning of J1c on top.
+### The eigensolver on d22
+
+On d22 `np.linalg.eigh` (NumPy 2.4.6 with its OpenBLAS) failed with
+"Eigenvalues did not converge" on a 79 x 79 block of two free chains in
+the interleaved step at keep 1500. The block is finite and symmetric,
+with entries from 1e-25 to 8.6e-6, and the same call diagonalizes it on
+another machine. On d22 the divide and conquer driver fails also after
+scaling the block, while the MRRR driver (`scipy.linalg.eigh(driver=
+"evr")`) and the QR driver work. So `iterate` retries a block with the
+MRRR driver when the first call fails (`_eigh`). Every block the first
+call diagonalizes is unchanged.
+
+### What is open
+
+- A cut by energy. Stadler et al. compare the two steps at equal
+  truncation energy, and we compare them at equal keep, a number of
+  states completed to whole degenerate levels. At equal keep iNRG is
+  less accurate on the free chains and at the two-channel Kondo point,
+  where it needs 2 to 5 times the keep of the step of 16 states
+  (counted per cut; about the same counted per added site), and
+  it converges faster on the clusters with a metal at each end. We did
+  not check whether a cut by energy changes either result.
+- The Friedel sum rule with two baths at Lambda = 4 converges in keep
+  for neither step (iNRG is about 2% low at keep 2400). It is
+  truncation shared between the two chains: with the level on one bath
+  and the other chain free, iNRG gives 0.992 and 0.966 at keep 1200
+  (the bath on channel 0 or on channel 1) and 0.995 and 0.991 at keep
+  2400, while one bath alone gives 1.0000 at both keeps.
+- iNRG above keep 3000 at the two-channel Kondo point, to show that
+  1/2 is converged there. The tuning at keep 3000 alone took 31
+  minutes, and it grows as keep^3.
+- A cheaper tuning of J1c. Each trial is a whole forward pass of the
+  long chain. A first pass at a small keep, and then a narrow bracket,
+  saves only a few trials, since J1c moves by 4e-3 between keep 300
+  and 1000.
+- A convergence check that warns. Neither step warns when two channels
+  are not converged in keep (the dimer of the step of 16 states moves
+  by 2% from keep 1600 to 2400 without a warning). Two cheap
+  certificates are the entropy of a decoupled spin, ln 2 to 3 digits
+  when the thermodynamics is converged, and the Friedel sum rule of a
+  model with particle-hole symmetry. Neither is a check of a general
+  cluster. The swap of the two baths is a check of iNRG on any model,
+  at twice the cost.
+- The stop at the fixed point (`stop_tol`) and the device route, refused
+  for both steps.
+- The MPS head with two chains (section "Two baths", design of the MPS
+  head) would hand over to iNRG at any site, not only after a pair.
+- The comb of iNRG. At four twists and b = 0.3 `info["comb"]` of iNRG
+  is about 9% on the dimer, twice that of the step of 16 states, so
+  `impurity_didv` warns on every iNRG run there. We did not find why.
+  One candidate is the split into even and odd twists, which pairs
+  different meshes of the two channels.
+
 ## 10. Papers
 
 - Anders and Schiller, the complete basis of discarded states,
@@ -835,3 +1489,8 @@ What to keep in mind:
   cond-mat/0607494.
 - Bulla, Costi and Pruschke, the review of the NRG, cond-mat/0611651.
 - Zitko and Pruschke, the z-averaged mesh ("zp"), arXiv:0810.4002.
+- Mitchell, Galpin, Wilson-Fletcher, Logan and Bulla, the generalized
+  Wilson chain of several channels (the interleaved NRG),
+  arXiv:1308.1903, PRB 89, 121105(R).
+- Stadler, Mitchell, von Delft and Weichselbaum, the interleaved NRG
+  against the standard one at equal truncation energy, arXiv:1602.02182.

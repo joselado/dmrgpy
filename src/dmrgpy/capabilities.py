@@ -263,7 +263,14 @@ _ROWS_SINCE_GATE = (
                      "test_paper_long_range_ising_matches_exact")),
     # 4. A fermionic many-body cluster as the impurity of the NRG
     # (nrgspectral.py). Pure NumPy, no MPS backend; checked against dense
-    # ED of the cluster with a short Wilson chain on three models.
+    # ED of the cluster with a short Wilson chain on three models. Two
+    # baths (v2 or F as a pair, Gamma as a pair) are keywords of the same
+    # functions: checked against block ED of the cluster with two chains
+    # on the dimer and the trimer, and against one bath in its exact
+    # limits. A spin impurity with one or two Kondo channels
+    # (channel_spin_shell, channel_poles, channel_thermo): one channel is
+    # the spin route of chain_poles bit for bit, two are checked against
+    # block ED and the fixed points of the two-channel Kondo model.
     Capability("stm.nrg_cluster", 4, (_A, _A, _A),
                functions=("nrgspectral:fermion_impurity_shell",
                           "nrgspectral:dense_cluster_blocks",
@@ -276,7 +283,11 @@ _ROWS_SINCE_GATE = (
                           "nrgsu2:fermion_impurity_shell",
                           "nrgsu2:multiplets",
                           "nrgsu2:spectral_poles",
-                          "nrgsu2:impurity_poles"),
+                          "nrgsu2:impurity_poles",
+                          "nrgspectral:channel_spin_shell",
+                          "nrgspectral:channel_poles",
+                          "nrgspectral:channel_thermo",
+                          "nrgspectral:channel_critical_coupling"),
                experimental=True,
                gate=("tests/test_impurity_cluster_nrg.py::"
                      "test_spin_cluster_as_a_fermion_cluster",
@@ -295,7 +306,21 @@ _ROWS_SINCE_GATE = (
                      "tests/test_nrgsu2.py::"
                      "test_kondo_spins_equal_the_abelian_route",
                      "tests/test_nrgsu2.py::"
-                     "test_untruncated_poles_equal_dense_ed")),
+                     "test_untruncated_poles_equal_dense_ed",
+                     "tests/test_impurity_cluster_nrg_two_bath.py::"
+                     "test_two_baths_against_block_ed",
+                     "tests/test_impurity_cluster_nrg_two_bath.py::"
+                     "test_one_orbital_on_both_baths_is_one_bath",
+                     "tests/test_impurity_cluster_nrg_two_bath.py::"
+                     "test_friedel_sum_rule_with_two_baths",
+                     "tests/test_nrg_spin_channels.py::"
+                     "test_two_channels_against_block_ed",
+                     "tests/test_nrg_spin_channels.py::"
+                     "test_two_channel_kondo_entropy",
+                     "tests/test_nrg_interleaved.py::"
+                     "test_interleaved_against_block_ed",
+                     "tests/test_nrg_interleaved.py::"
+                     "test_interleaved_spin_route_against_block_ed")),
     # 4. The same cluster with an MPS head in place of the exact first
     # shell (nrgclustermps.py): DMRG in (Nf, 2Sz) sectors on the cluster
     # and the first Wilson sites, handed over to the NRG tail. Needs
