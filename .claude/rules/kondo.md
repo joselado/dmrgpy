@@ -1252,8 +1252,12 @@ cuts it to maxm//2 by an SVD sweep (`position` on v3, `Grading.cut` on
 min(nsweeps, max(8, nsweeps//3)) times at maxm//2 in its sector, through
 `set_initial_wf_guess`. The full solve, the charge scan and its starts
 do not change. The cold solve it replaces had a start noise 3 to 6 times
-the truncation basis_change measures on the 10-orbital head, and
-basis_change moved by 0.3 to 3.5 between repeats of one twist. Three
+the truncation basis_change measures (`reproducible_head_design.md`).
+On the 10-orbital Hubbard head at maxm 128 (z = 0, T = 4e-4, v3) six
+calls on one full head gave basis_change 0.0822, 0.0759 and 0.0714
+cold, and 0.0820 three times warm, equal to 3e-12, with the half stage
+at 62 s against 151 to 160 s (README of
+`docs/new_methods/impurity_cluster_nrg/`). Three
 rules. (1) The half head goes through `_solve_sector`, the tail of
 `sector_state`, so it keeps its own sweep record (`keep_sweep_record`;
 without it `real_export` refuses the truncated half head), energy and
@@ -1272,9 +1276,10 @@ sector 1.04e-4 below the warm half, 7% of its distance to the full
 state, which 2 of 10 cold solves find; the Schmidt values of the full
 state at the cut are 2 to 3% apart on the middle bonds there, so the cut
 picks between near-equal directions. "python" finds the lower state warm.
-On the 10-orbital head two of three cold halves were 3.6e-8 and 1.6e-7
-below the warm one, 2.5% of its 6.5e-6 above the full state
-(`tests/test_nrgclustermps_warm_half.py`).
+On the 10-orbital head the warm half was below three cold ones in the
+twist above, and in a separate solve of the same sector two of three
+cold halves were 3.6e-8 and 1.6e-7 below it, 2.5% of its 6.5e-6 above
+the full state (`tests/test_nrgclustermps_warm_half.py`).
 
 On v3 a sector solve keeps the impurity charges of its start, since no term
 of H moves charge on or off an impurity site: S > 1/2 (`ysr.py`,

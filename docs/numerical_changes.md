@@ -4452,10 +4452,12 @@ sweep and swept 8 times at maxm/2 in its sector
 can `converged`. The result itself, the other certificates and the full
 head do not change.
 
-On the 10-orbital Hubbard head at maxm 128 the noise of the cold start
-was 3 to 6 times the truncation that `basis_change` measures, and
-`basis_change` moved by 0.3 to 3.5 between repeats of one twist.
-WARMSPREAD
+The noise of the cold start was 3 to 6 times the truncation that
+`basis_change` measures, so `basis_change` moved between repeats of one
+twist. On the 10-orbital Hubbard head at maxm 128 (z = 0, T = 4e-4, v3),
+three calls on one full head gave 0.0822, 0.0759 and 0.0714 with cold
+half heads, and 0.0820 three times, equal to 3e-12, with warm ones. The
+half stage of that twist went from 151 to 160 s to 62 s on one core.
 On the truncated dimer of the tests it was 0.763 in four calls, the
 same to the bit, against a spread of 5.9e-5 with cold halves
 ("python").
@@ -4463,7 +4465,8 @@ same to the bit, against a spread of 5.9e-5 with cold halves
 The warm half is not always the lowest state at maxm/2. On the trimer
 of the tests on v3 a cold solve finds a state 1.04e-4 lower in 2 of 10
 starts, 7% of the distance of the warm half to the full state. On the
-10-orbital head two of three cold halves were 3.6e-8 and 1.6e-7 lower,
-2.5% of that distance. So `basis_change` is now reproducible, but it
-reads one basin of the half head
-(`tests/test_nrgclustermps_warm_half.py`).
+10-orbital head the warm half was below the three cold ones in the twist
+above, and in another solve of the same sector two of three cold halves
+were lower, by 3.6e-8 and 1.6e-7, 2.5% of that distance. So
+`basis_change` is now reproducible, but it reads one basin of the half
+head (`tests/test_nrgclustermps_warm_half.py`).
