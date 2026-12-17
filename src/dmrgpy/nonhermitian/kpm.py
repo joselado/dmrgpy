@@ -77,6 +77,9 @@ def dynamical_correlator_nhkpm(self,name=None,delta=1e-1,
         # once per call: nhkpm.jl has no GPU route
         from ..mpsjulialive.device import warn_not_ported
         warn_not_ported("the non-Hermitian KPM recursion")
+    else:
+        from ..mpsalgebra import push_compress_method
+        push_compress_method(self)
     for i in range(len(es)):
         z = e0+es[i]+1j*delta
         hs = (z*ident-self.hamiltonian)*(1./E_max)

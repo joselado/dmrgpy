@@ -360,6 +360,36 @@ def applyoperator_dmrg(self,A,wf):
     return mps.MPS(self,cpp_handle=handle).copy()
 
 
+def check_compress_method(method):
+    if method not in ("auto","deterministic","sketch"):
+        raise ValueError("compress_method must be 'auto', 'deterministic' or "
+                         "'sketch', got "+repr(method))
+    return method
+
+
+def push_compress_method(self):
+    """Send compress_method to the session: how KPM, NH-KPM, the BiCGSTAB
+    inverse, an MPO applied to a state, a product of MPOs and a sum of
+    states are truncated. "auto", "deterministic" or "sketch"
+    (arXiv:2504.06475), the last on itensor_version="python" and 3 only;
+    the other backends have the deterministic truncation alone. In a
+    conserved sector the sessions take the deterministic one, since a
+    sketch has no charge blocks, but for the KPM recursion of "python",
+    which projects every vector into its sector."""
+    method = check_compress_method(self.compress_method)
+    if self.itensor_version in ("python",3):
+        self._session.set_compress_method(method)
+    elif method=="sketch":
+        raise NotImplementedError("compress_method='sketch' is implemented "
+                "for itensor_version='python' and 3 only (got "
+                "itensor_version=%r)"%(self.itensor_version,))
+    if method=="sketch" and getattr(self,"conserved_sector",None):
+        import warnings
+        warnings.warn("compress_method='sketch' works on dense sites only: "
+                "the deterministic truncation is used in the sector %s"
+                %(self.conserved_sector,),RuntimeWarning,stacklevel=3)
+
+
 def resolve_inverse_solver(self,A=None):
     """The solver applyinverse() takes on DMRG for the operator A:
     inverse_solver as set ("sweep" exists on itensor_version="python", 3
@@ -466,6 +496,7 @@ def applyinverse_dmrg(self,A,wf,delta=None,maxn=None):
                 wf.cpp_handle,delta*norm,_checked_nsweeps(self))
         warn_sweep_residual(history,norm,delta)
         return mps.MPS(self,cpp_handle=handle).copy()
+    push_compress_method(self)
     handle = self._session.apply_inverse(A.to_terms(),wf.cpp_handle,
             delta*norm,int(maxn))
     x = mps.MPS(self,cpp_handle=handle).copy()

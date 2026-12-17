@@ -352,8 +352,10 @@ of the target are the same set of files, so add a new header folder to both
   any other operator (see `mult_mpo()`'s comment, and ITensor v3's own
   `unittest/mpo_test.cc` "nmultMPO" section, which documents exactly this
   usage).
-- **`Chain::bicstab` applies and sums exactly** without a conserved
-  sector (2026-11-21, the author's pick): `exact_apply_truncated` and
+- **`Chain::bicstab` takes the sketch by default** (`bicstab_sketch`,
+  2026-12-17, the author's pick; `docs/development.md` 4.17). Under
+  `compress_method="deterministic"` it **applies and sums exactly** without
+  a conserved sector (2026-11-21, the author's pick): `exact_apply_truncated` and
   `exact_sum_truncated` form the product or the direct sum with nothing
   truncated (`exact_apply_mpo`, `exact_sum_right_canonical`) and truncate
   once by `position(N,args)`, as `"python"`'s `_bicstab` does. The

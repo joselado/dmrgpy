@@ -229,6 +229,10 @@ def test_a_recursion_closed_on_one_delta_warns(version, kpmmaxm):
     naming kpmmaxm, through the first two moments where the doubling gap
     is at rounding (v3 at kpmmaxm=2, 1e-14), and kpmmaxm=64 does not."""
     sc = _xx(version)
+    if version == 3:
+        # the recursion that closes is the one of the density matrices; with
+        # the sketch the doubling gap is 0.8 here, and that check warns
+        sc.compress_method = "deterministic"
     A = sc.Sz[5]
     for m, expect in ((64, False), (kpmmaxm, True)):
         sc.kpmmaxm = m

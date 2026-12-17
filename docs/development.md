@@ -10050,6 +10050,78 @@ v2, `julia_live` and an H set as an MPO are refused before any solve, as
 are an unknown `kernel`, `delta`, `nsamples` and `state_maxm`; the
 Hermiticity probe comes after them.
 
+### 4.17 Sums by a random sketch (`pyitensor/sketch.py`, `mpscpp3/sketch.h`)
+
+The successive randomized compression of Camano, Epperly and Tropp
+(arXiv:2504.06475) truncates a sum of terms c_i K_i|x_i>, each K_i an MPO or
+the identity, without forming any of them:
+
+1. Left to right, the sum is contracted with random product states, 1.5
+   chi of them and at least chi+10. Each term costs one line of the sweep.
+2. Right to left, a QR of the samples gives an isometry per site, and the
+   sum is projected on it. This is a state of bond dimension 1.5 chi.
+3. Left to right again, an SVD cuts it to chi with the usual rule of
+   `maxm` and `cutoff`.
+
+The cost is linear in the bond dimension of the MPO and in the number of
+terms, where the density matrix is quadratic in both. No small weight is
+squared, so a sum that cancels is found to the rounding of its terms. Step
+3 is in the method for recursions: without it each KPM step would carry the
+error of the sketch itself.
+
+The random vectors are uniform on a sphere and not Gaussian, since the norm
+of a product of Gaussian vectors spreads over orders of magnitude on a long
+chain. The seed is fixed, so a call repeats.
+
+**Where it runs.** `compress_method="auto"` (the default) takes it where it
+is faster: always in KPM, NH-KPM and BiCGSTAB, and from the sizes
+`SKETCH_APPLY_BOND`, `SKETCH_SUM_STATES` and `SKETCH_PRODUCT_BOND`
+(`pyitensor/mpsalgebra.py`, `chain_session.h`) for one apply, one sum and
+one MPO product. `"sketch"` takes it at every size and `"deterministic"`
+never. The setter sends the value to the session, and
+`sites.initialize` and `__deepcopy__` send it to a new one, since most of
+these operations have no entry of their own that would.
+
+30 sites, bond dimension 128, one core, density matrix against sketch:
+
+| operation | `"python"` | v3 |
+|---|---|---|
+| apply, MPO bond 5 | 2.6 s, 1.2 s | 0.97 s, 0.38 s |
+| apply, MPO bond 11 | 14.2 s, 2.3 s | 3.7 s, 0.78 s |
+| sum of 2 states | 0.70 s, 0.74 s | 0.38 s, 0.25 s |
+| sum of 4 states | 1.44 s, 1.05 s | 1.17 s, 0.34 s |
+
+On a Heisenberg chain of 100 sites (v3, `kpmmaxm=48`, delta=0.4) a KPM
+curve took 49 s against 116 s, and differed from the one at `kpmmaxm=96` by
+4.7e-4 of the peak against 6.6e-4.
+
+Whole calculations: a KPM curve on v3 (24 sites, `kpmmaxm=64`) goes from
+10.3 to 4.7 s with first neighbors and from 87.5 to 14.2 s with all-to-all
+couplings, and a thermal state of 14 sites from 15.5 to 8.9 s. Real-time
+evolution with the subspace expansion gains 3 to 7%, since TDVP itself
+dominates.
+
+**Conserved sectors.** A sketch mixes the charges of the directions it
+drops, up to 1e-3 of the weight in one step where `kpmmaxm` cuts, so it is
+off in a sector. The exception is the KPM recursion of `"python"`, whose
+vectors are projected into the sector at every step (`_kpm_project`). With
+the projection the curves on 12 sites have the error of the density matrix,
+also with mu=12, where a leak would grow. v3 holds a sector by QN blocks,
+and the sketch has none.
+
+**On a device** `kpmdevice.py` has its own kernels (`_sketched_step`), one
+per site. The last sweep carries the metric of the left part, so nothing is
+divided by a small Schmidt value, which single precision needs.
+
+**Where it does not help.** `CVM_explicit`, `inverse_solver="sweep"`, DMRG
+and TDVP form no MPO-MPS product. The applies with no truncation at all (the
+residual checks) stay exact. The subspace expansion of METTS takes the
+sketch on v3 and keeps the exact apply on `"python"`, where it is at most 9%
+of a sample. KPM with `kpm_energy_truncate` keeps the density matrices on
+both. At |x| near 1, the edge
+of the Chebyshev window, the error of the sketch is larger, where a
+correlator has no weight. Tests: `tests/test_sketched_sum.py`.
+
 ## 5. Backend performance: v3 vs the pure-Python backend
 
 The pure-Python backend (`itensor_version="python"`) trades raw speed for
@@ -10416,8 +10488,11 @@ as small eager kernels that compile for minutes. Both take the same
 recursion. `backend.set_kpm_precision("single")` and
 `device.set_precision("single")` put the products in single precision, for
 a card with slow double precision; the default is double on every card.
-`kpm_energy_truncate` and the non-Hermitian KPM have no kernels here, and
-a chain that asks for them under `set_kpm_backend("jax")` runs under NumPy
+The step is the sketch of section 4.17 by default, with these same
+padding and eigh rules, and the density-matrix pass above under
+`compress_method="deterministic"`. The non-Hermitian KPM of `"python"` runs
+here too (`nh_moments`). `kpm_energy_truncate` has no kernels, and
+a chain that asks for it under `set_kpm_backend("jax")` runs under NumPy
 with a warning. Tests: `tests/test_kpm_device_recursion.py`, on the CPU,
 and `tests/test_julia_live_gpu.py` on a card.
 

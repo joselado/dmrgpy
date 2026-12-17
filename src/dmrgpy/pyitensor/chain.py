@@ -516,6 +516,11 @@ class Chain:
         self.kpm_truncate_nsweeps = 3
         self.kpm_truncate_threshold = 1.0
 
+        # How the sums with MPO-MPS products of KPM, NH-KPM and BiCGSTAB
+        # are truncated, see set_compress_method.
+        self.compress_method = "auto"
+        self._sketch_rng = None  # set by _kpm_moments for its recursion
+
     def num_sites(self):
         return self.sites.length()
 
@@ -575,6 +580,36 @@ class Chain:
 
     def set_verbose(self, verbose):
         self.verbose = verbose
+
+    def set_compress_method(self, method):
+        """How the recursions that add MPO-MPS products truncate them:
+        "deterministic", by density matrices (KPM, NH-KPM) or by the exact
+        product and an SVD sweep (BiCGSTAB); "sketch", by the random sketch
+        of sketch.py in one truncation per sum; "auto" (the default), the
+        sketch in those three. The method also holds for one MPO applied to
+        a state, a product of two MPOs and a sum of several states, where
+        "auto" takes the sketch from the size at which it is faster
+        (mpsalgebra.SKETCH_APPLY_BOND and the next two) and "sketch"
+        always. With the KPM energy truncation it is always deterministic,
+        and in a conserved sector too, but for the KPM recursion, whose
+        vectors are projected into the sector at every step."""
+        from .mpsalgebra import COMPRESS_METHODS
+        if method not in COMPRESS_METHODS:
+            raise ValueError("set_compress_method: unknown method %r (have: %s)"
+                             % (method, ", ".join(COMPRESS_METHODS)))
+        self.compress_method = method
+
+    def _takes_sketch(self, sector=None):
+        return (self.compress_method != "deterministic"
+                and not (self.sector if sector is None else sector)
+                and not self.kpm_energy_truncate)
+
+    def _sketch_from(self, size, start):
+        """Whether an operation of this size takes the sketch: from `start`,
+        where it is the faster one, under "auto", and always under
+        "sketch" """
+        return self._takes_sketch() and (self.compress_method == "sketch"
+                                         or size >= start)
 
     def set_kpm_energy_truncation(self, enabled, dK, n_sweeps, threshold):
         """Python-only KPM control knob (no C++ v2/v3 counterpart -- see
@@ -1334,11 +1369,24 @@ class Chain:
         b = a + eps c is 0.4 to 1 off c at eps = 1e-8 by the default,
         1.7e-6 by "exact" (8 sites). The exact sum places every operand in
         one block per site, (sum of bond dimensions)^2 numbers per site,
-        so a caller with hundreds of states keeps the default."""
+        so a caller with hundreds of states keeps the default.
+
+        Outside a sector a sum of SKETCH_SUM_STATES states or more, and any
+        "exact" one, goes through the sketch (mpsalgebra.sketched_sum), which
+        forms neither: it is linear in the number of states, and a sum that
+        cancels is found to the rounding of its terms, as by "exact"."""
+        from . import mpsalgebra as _ma
         wfs, coefs = list(wfs), list(coefs)
         if not wfs or len(wfs) != len(coefs):
             raise ValueError("sum_mps_weighted: need as many coefficients "
                              "as states, at least one")
+        if (len(wfs) > 1 and self._sketch_from(
+                len(wfs), 0 if method == "exact" else _ma.SKETCH_SUM_STATES)
+                and method in (None, "exact")):
+            terms = [(complex(c), None, w) for w, c in zip(wfs, coefs)]
+            if _ma.sketchable(terms):
+                return _ma.sketched_sum(terms, cutoff=self.cutoff,
+                                        maxdim=self.maxm)
         terms = [w * complex(c) for w, c in zip(wfs, coefs)]
         if len(terms) == 1:
             return terms[0]
@@ -1621,7 +1669,9 @@ class Chain:
         with _bk.pad_bonds_suspended():
             return _global_subspace_expand_fn(H, phi, krylov_order, cutoff,
                     maxdim=(maxdim if maxdim > 0 else None),
-                    bond_maxdim=self.maxm, route=route)
+                    bond_maxdim=self.maxm, route=route,
+                    method=("sketch" if self._takes_sketch()
+                            else "exact"))
 
     def _tdvp_onesite_step(self, psi, H, dt, hermitian=None, env_cache=None):
         """One one-site TDVP step (mutating psi, as _tdvp_step_fn does)
@@ -3077,11 +3127,39 @@ class Chain:
         Python -- one call per requested frequency z). Returns mu_n,
         length n, with mu_n[k] = <wfb|vn_{2k-1}> in the 1-based notation
         of the reference."""
-        _warn_kpm_on_host("the non-Hermitian KPM")
         if n < 1:
             raise ValueError("Chain.nhkpm_moments: n must be >= 1")
         hs = self._mpo(terms_hs)
         hsd = self._mpo(terms_hs_dag)
+        if KPM_DEVICE and _bk.kpm_backend() == "jax":
+            from . import kpmdevice
+            if (kpmdevice.supported(hs, (wfa, wfb))
+                    and kpmdevice.supported(hsd, (wfa,))):
+                return kpmdevice.nh_moments(hs, hsd, wfa, wfb, n, kpmmaxm,
+                                            kpmcutoff,
+                                            sketch=self._takes_sketch())
+            _warn_kpm_on_host("this MPO or vector")
+
+        from .mpsalgebra import sketchable, sketched_sum
+        if (self._takes_sketch()
+                and sketchable([(1.0, hs, wfa), (1.0, hsd, wfa)])):
+            rng = np.random.default_rng(0)
+
+            def add(*terms):
+                return sketched_sum(terms, cutoff=kpmcutoff, maxdim=kpmmaxm,
+                                    rng=rng)
+            alpha0 = add((1.0, hsd, wfa))
+            alpha1 = add((2.0, hs, alpha0), (-1.0, None, wfa))
+            vn0, vn1 = wfa, add((2.0, hs, wfa))
+            mu = [inner(wfb, vn0)]
+            for _ in range(1, n):
+                vn0 = add((2.0, None, alpha1), (2.0, hsd, vn1),
+                          (-1.0, None, vn0))
+                alpha0 = add((2.0, hsd, alpha1), (-1.0, None, alpha0))
+                alpha1 = add((2.0, hs, alpha0), (-1.0, None, alpha1))
+                vn1 = add((2.0, hs, vn0), (-1.0, None, vn1))
+                mu.append(inner(wfb, vn0))
+            return mu
 
         v = wfa * 1.0
         alpha_prev2 = self._apply_mpo_with(hsd, v, kpmcutoff, kpmmaxm)  # alpha[1]
@@ -3152,14 +3230,27 @@ class Chain:
     def _apply_mpo(self, K, x, x0=None, method=None):
         # method=None takes mpsalgebra.APPLY_METHOD (the density-matrix
         # route); the callers whose result is small by cancellation ask for
-        # "exact" (docs/development.md, the density-matrix route)
+        # "exact" (docs/development.md, the density-matrix route). The
+        # sketch squares no small weight either, so it serves both.
+        method = self._apply_method(K, x, method)
         out = applyMPO(K, x, x0=x0, cutoff=self.cutoff, maxdim=self.maxm,
                        method=method)
         out.noPrime("Site")
         return out
 
+    def _apply_method(self, K, x, method=None):
+        """The method of applyMPO for K|x>: the sketch from an MPO bond
+        dimension of SKETCH_APPLY_BOND, outside a sector, and `method`
+        (None, the density matrices, or "exact") otherwise"""
+        from . import mpsalgebra as _ma
+        if (self._sketch_from(_ma.mpo_bond(K), _ma.SKETCH_APPLY_BOND)
+                and _ma.sketchable([(1.0, K, x)])):
+            return "sketch"
+        return method
+
     def _apply_mpo_with(self, K, x, cutoff, maxdim, x0=None):
-        out = applyMPO(K, x, x0=x0, cutoff=cutoff, maxdim=maxdim)
+        out = applyMPO(K, x, x0=x0, cutoff=cutoff, maxdim=maxdim,
+                       method=self._apply_method(K, x))
         out.noPrime("Site")
         return out
 
@@ -3397,12 +3488,54 @@ class Chain:
 
     def _mult_mpo(self, A1, A2):
         """The MPO of A2*A1: A1 acts on the ket first. Only H*H-type
-        products call it directly; multiply_operators swaps."""
+        products call it directly; multiply_operators swaps. Two large MPOs
+        are multiplied by the sketch (mpsalgebra.sketched_product)."""
+        from . import mpsalgebra as _ma
+        if self._sketch_from(_ma.mpo_bond(A1) * _ma.mpo_bond(A2),
+                             _ma.SKETCH_PRODUCT_BOND):
+            out = _ma.sketched_product(A2, A1, cutoff=self.cutoff,
+                                       maxdim=self.mpomaxm)
+            if out is not None:
+                return out
         out = nmultMPO(A1, A2.copy().prime(), cutoff=self.cutoff, maxdim=self.mpomaxm)
         out.mapPrime(2, 1)
         return out
 
+    def _bicstab_sketch(self, A, b, tol, max_it):
+        """BiCGSTAB as in _bicstab, but with the Hermitian product in its
+        coefficients (_bicstab takes the bilinear one, so the iterates
+        differ for complex states), and with every update one sketched sum of
+        products (mpsalgebra.sketched_sum), truncated once. The sketch
+        forms no density matrix of the terms of a sum, so a residual that
+        cancels is found to the rounding of its terms, as on the exact
+        route, at a cost linear in the bond dimension of A."""
+        from .mpsalgebra import sketched_sum
+        rng = np.random.default_rng(0)
+
+        def add(*terms):
+            return sketched_sum(terms, cutoff=self.cutoff, maxdim=self.maxm,
+                                rng=rng)
+        x = b
+        r = add((1.0, None, b), (-1.0, A, x))
+        r0, p = r, r
+        for k in range(max_it):
+            Ap = add((1.0, A, p))
+            rho = inner(r0, r)
+            alpha = rho / inner(r0, Ap)
+            s = add((1.0, None, r), (-alpha, None, Ap))
+            As = add((1.0, A, s))
+            w = inner(As, s) / inner(As, As)
+            x = add((1.0, None, x), (alpha, None, p), (w, None, s))
+            r = add((1.0, None, s), (-w, None, As))
+            if np.sqrt(abs(inner(r, r).real)) <= tol:
+                break
+            beta = (alpha / w) * inner(r0, r) / rho
+            p = add((1.0, None, r), (beta, None, p), (-beta * w, None, Ap))
+        return x
+
     def _bicstab(self, A, b, tol, max_it):
+        if self.compress_method != "deterministic" and not self.sector:
+            return self._bicstab_sketch(A, b, tol, max_it)
         # every sum and product by the exact route: the residuals r, s and
         # r_new are differences that cancel, below the density-matrix floor
         x = b.copy()
@@ -3504,8 +3637,17 @@ class Chain:
         the density-matrix sum is told that its first input has the
         identity as its self-environment (mpsalgebra._sum_densitymatrix);
         the state is the same as through mps_sum to rounding. Any other
-        apply or sum method, or KPM_FAST = False, takes mps_sum."""
+        apply or sum method, or KPM_FAST = False, takes mps_sum. With the
+        sketch (set_compress_method) it is one truncation of the sum
+        itself, of center n, with new random states at every step."""
         from . import mpsalgebra as _ma
+        if self._sketch_rng is not None:
+            out = _ma.sketched_sum([(2.0, m, a), (-1.0, None, am)],
+                                   cutoff=kpmcutoff, maxdim=kpmmaxm,
+                                   rng=self._sketch_rng)
+            if grading is not None:
+                self._kpm_project(out, grading)
+            return out
         ap = self._apply_mpo_with(m, a, kpmcutoff, kpmmaxm)
         if (KPM_FAST and _ma.APPLY_METHOD == "densitymatrix"
                 and _ma.SUM_METHOD == "densitymatrix" and ap.center == 1
@@ -3644,6 +3786,16 @@ class Chain:
         self.kpm_sector_loss = None if grading is None else 0.0
         same = vi is vj
         accelerated = accelerate and (same or self._same_mps(vi, vj, self.maxm, self.cutoff))
+        from .mpsalgebra import sketchable
+        # in a sector only with the projection: the sketch mixes the charges
+        # of the directions it drops, and the leak of one step, up to 1e-3
+        # of the weight where kpmmaxm cuts, would grow. With it the curve
+        # has the error of the density matrices (12 sites against ED,
+        # 2026-12-17)
+        self._sketch_rng = (np.random.default_rng(0)
+                            if self._takes_sketch(sector and grading is None)
+                            and sketchable([(1.0, m, vi), (1.0, m, vj)])
+                            else None)
         if grading is not None:
             vi = self._kpm_project(vi.copy(), grading)
             if not accelerated:
@@ -3656,7 +3808,8 @@ class Chain:
                            else lambda a: self._kpm_project(a, grading))
                 out, direct = kpmdevice.moments(
                     m, vi, None if accelerated else vj, n, kpmmaxm, kpmcutoff,
-                    self._check_kpm_moment, project)
+                    self._check_kpm_moment, project,
+                    sketch=self._sketch_rng is not None)
                 if direct is not None:
                     self.kpm_doubling_gap = kpm_doubling_gap(out, direct)
                 return out

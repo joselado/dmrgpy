@@ -100,6 +100,10 @@ The accuracy of every method also depends on the ground state itself, so
   default `None` takes `maxm`. The vectors carry more entanglement than
   the ground state, so a long gapless chain can need a larger value; a
   warning names `kpmmaxm` when the truncation spoils the moments.
+- `sc.compress_method` (KPM and CVM): how the vectors are truncated to
+  their bond dimension. The default `"auto"` is the fast one, which samples
+  the vector with random states. Set `"deterministic"` to check that a
+  curve does not depend on it.
 - `sc.kpm_scale` (KPM, default 0.7): how much of $[-1,1]$ the spectrum of
   $H$ fills after rescaling. Do not go below 0.5, where the expansion
   becomes unstable.

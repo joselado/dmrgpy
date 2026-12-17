@@ -289,7 +289,8 @@ def _gse_bond_step(B_phi, left_link, B_companions, right_inds, cutoff, bond_maxd
 
 
 def global_subspace_expand(H, phi, krylov_order, cutoff, maxdim=None, bond_maxdim=None,
-                           route="the global subspace expansion"):
+                           route="the global subspace expansion",
+                           method="exact"):
     """Grow phi's bond dimension using a krylov_order-dimensional Krylov
     subspace {phi, H*phi, ..., H^(krylov_order-1)*phi} built from the MPO
     H, discarding directions below `cutoff` (maxdim caps each individual
@@ -306,7 +307,8 @@ def global_subspace_expand(H, phi, krylov_order, cutoff, maxdim=None, bond_maxdi
     (tdvp_step(...,num_center=1)), which alone cannot grow bond
     dimension. `route` names the caller in the ExpansionWarning that the
     certificate raises when it returns phi unexpanded (module docstring,
-    "Which directions are kept")."""
+    "Which directions are kept"). `method` is applyMPO's for the Krylov
+    vectors, "exact" or "sketch"; not "densitymatrix", see below."""
     if krylov_order <= 1:
         return phi.copy()
 
@@ -317,7 +319,7 @@ def global_subspace_expand(H, phi, krylov_order, cutoff, maxdim=None, bond_maxdi
         # which the density-matrix floor (about 1e-8 of ||H|| ||phi||)
         # drops; on a stiff Lindbladian (tests/test_lindblad.py) the
         # occupations went from 3e-4 to 2.4e-3 off ED with it
-        cur = applyMPO(H, cur, cutoff=cutoff, maxdim=maxdim, method="exact")
+        cur = applyMPO(H, cur, cutoff=cutoff, maxdim=maxdim, method=method)
         cur.noPrime("Site")  # applyMPO leaves the physical leg primed
         # Each Krylov vector enters the density matrix at unit weight, as
         # it does on v3, where Chain::global_subspace_expand passes

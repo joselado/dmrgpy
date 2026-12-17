@@ -32,6 +32,7 @@ one dispatch each. This module does the same recursion with
 Every vector it makes has orthogonality center 1 and is right-orthogonal
 on its kept directions, as an output of the density-matrix apply is."""
 
+import copy
 import functools
 import time
 
@@ -189,6 +190,67 @@ def _keep_columns(vectors, keep, dim, dtype):
     return xp.where(xp.arange(dim)[None, :] < keep, u, xp.zeros_like(u))
 
 
+# -- kernels of the sketched step (sketch.py's three sweeps). Nothing in
+# the first two sweeps depends on a value, so they never wait for the host.
+
+def _sketch_site(s, t, x, w, y, omega):
+    """The sketches of H x, s[l,a,k], and of y, t[l,p], moved over one site
+    and divided by one common norm"""
+    xp = _xp()
+    l = omega.shape[0]
+    a, d, b = x.shape
+    k, o, _, r = w.shape
+    p, _, c = y.shape
+    u = (s.transpose(0, 2, 1).reshape(l * k, a)
+         @ x.reshape(a, d * b)).reshape(l, k * d, b)
+    ow = (omega @ w.transpose(1, 0, 2, 3).reshape(o, k * d * r)
+          ).reshape(l, k * d, r)
+    s = xp.matmul(u.transpose(0, 2, 1), ow)
+    v = (t @ y.reshape(p, d * c)).reshape(l, d, c)
+    t = xp.sum(omega[:, :, None] * v, axis=1)
+    f = xp.sum(xp.abs(s) ** 2) + xp.sum(xp.abs(t) ** 2)
+    f = 1.0 / xp.sqrt(xp.where(f > 0, f, 1.0))
+    return s * f, t * f
+
+
+def _range_site(x, w, y, px, py, s, t, m):
+    """The right-orthogonal tensor of one site of the sum, from m samples,
+    and the carries to the next site"""
+    xp = _xp()
+    hx, yy = _carry_products(x, w, y, px, py)
+    rows = s[:m].reshape(m, -1) @ hx + t[:m] @ yy
+    q = xp.linalg.qr(rows.T, mode="reduced")[0]
+    return _cut_site(hx, yy, q, x.shape[0], w.shape[0], w.shape[1])
+
+
+def _metric_site(env, u, q):
+    """The site tensor with its left bond in the kept basis u, and the
+    metric of its right bond. env is the metric of the left part in that
+    basis: the right part is orthonormal, so the eigenvectors of the metric
+    truncate the state, and nothing is divided by a small weight."""
+    xp = _xp()
+    a, d, b = q.shape
+    t = (u.T @ q.reshape(a, d * b)).reshape(-1, d, b)
+    k = t.shape[0]
+    et = (env.T @ t.reshape(k, d * b)).reshape(k * d, b)
+    g = et.T @ xp.conj(t).reshape(k * d, b)
+    return t, 0.5 * (g + xp.conj(g).T)
+
+
+def _truncate_site(t, g, u):
+    """The site tensor with its right bond in the kept basis u, and the
+    metric there"""
+    xp = _xp()
+    a, d, b = t.shape
+    uc = xp.conj(u)
+    return (t.reshape(a * d, b) @ uc).reshape(a, d, -1), uc.T @ (g @ u)
+
+
+def _last_site(u, q):
+    a, d, b = q.shape
+    return (u.T @ q.reshape(a, d * b)).reshape(-1, d, b)
+
+
 _KERNELS = {}
 # XLA's autotuner compiles and times many variants of every product of a
 # kernel: up to 25 s for one kernel on an RTX A2000, for the same run time
@@ -283,7 +345,12 @@ class _Recursion:
     """The scaled MPO as arrays, and the step of the recursion on lists of
     site arrays x[a,s,b]."""
 
-    def __init__(self, m, template, kpmmaxm, cutoff):
+    def __init__(self, m, template, kpmmaxm, cutoff, complex_=False,
+                 sketch=False):
+        """complex_=True keeps complex arrays when the MPO and the template
+        are real, for vectors shared with another recursion. sketch=True
+        truncates every step by a random sketch (_sketched_step)."""
+        self._rng = np.random.default_rng(0) if sketch else None
         from .mpsalgebra import _apply_densitymatrix_legs
         xp = _xp()
         self.n = n = m.length()
@@ -297,21 +364,14 @@ class _Recursion:
             w.append(Ks[j].transpose_to(legs).reshape(
                 kl[j - 1].dim if j > 0 else 1, s_out[j].dim, s_in[j].dim,
                 kl[j].dim if j < n - 1 else 1))
-        complex_ = any(xp.iscomplexobj(t) for t in w) or any(
+        complex_ = complex_ or any(xp.iscomplexobj(t) for t in w) or any(
             xp.iscomplexobj(t.array) for t in xs)
         single = bk.kpm_precision() == "single"
         self.dtype = np.dtype({(False, False): np.float64,
                                (False, True): np.complex128,
                                (True, False): np.float32,
                                (True, True): np.complex64}[single, complex_])
-        # the MPO and its square are formed in double and then converted
-        self.w, self.q = [], []
-        for t in w:
-            k, o, d, r = t.shape
-            q = np.einsum("kosr,lotq->sklrqt", bk.to_host(t),
-                          np.conj(bk.to_host(t))).reshape(d * k * k, r * r * d)
-            self.w.append(xp.asarray(t).astype(self.dtype))
-            self.q.append(xp.asarray(q).astype(self.dtype))
+        self._set_mpo(w)
         # the largest rank a bond can have, from the sites on either side
         dims = [s.dim for s in s_in]
         left, right = [1], [1]
@@ -319,7 +379,42 @@ class _Recursion:
             left.append(min(left[-1] * dims[j], 1 << 40))
             right.append(min(right[-1] * dims[n - 1 - j], 1 << 40))
         self.cap = [min(left[j], right[n - j]) for j in range(1, n)]
-        self.size = _size_for(1, self.kpmmaxm)
+        self._size = [_size_for(1, self.kpmmaxm)]
+
+    def _set_mpo(self, w):
+        """The MPO arrays w[k,o,s,r] and the square of each, formed in
+        double and then converted"""
+        xp = _xp()
+        self.w, self.q = [], []
+        for t in w:
+            k, o, d, r = t.shape
+            q = np.einsum("kosr,lotq->sklrqt", bk.to_host(t),
+                          np.conj(bk.to_host(t))).reshape(d * k * k, r * r * d)
+            self.w.append(xp.asarray(t).astype(self.dtype))
+            self.q.append(xp.asarray(q).astype(self.dtype))
+
+    @property
+    def size(self):
+        """The padded bond dimension, one for every recursion that shares
+        its vectors (share, identity): a vector is padded, and cut back to
+        its padding, at the size of the recursion that reads it"""
+        return self._size[0]
+
+    @size.setter
+    def size(self, value):
+        self._size[0] = value
+
+    def share(self, other):
+        """Take the padded size of another recursion of the same chain"""
+        self._size = other._size
+        return self
+
+    def identity(self):
+        """The recursion of the identity, whose step is the sum of two
+        vectors, at the same size"""
+        out = copy.copy(self)
+        out._set_mpo([np.eye(t.shape[2])[None, :, :, None] for t in self.w])
+        return out
 
     def arrays(self, psi):
         from .mpsalgebra import _mps_arrays_lpr_device
@@ -386,7 +481,48 @@ class _Recursion:
             except _Grow as ex:
                 self.size = _size_for(ex.args[0], self.kpmmaxm)
 
+    def _sketched_step(self, x, y, alpha, beta):
+        """The step by the sketch of sketch.py, at 1.5 times the padded
+        bond dimension, and the truncation from there. One eigh per site of
+        that size, against one of d times the bond dimension for the
+        density matrix, and no environment that grows with the square of
+        the MPO bond dimension."""
+        from .sketch import sketch_dim, random_states
+        n, w = self.n, self.w
+        xp = _xp()
+        size = sketch_dim(self.size)
+        real = np.float32 if self.dtype in (np.float32, np.complex64) else np.float64
+        omega = [xp.asarray(random_states(self._rng, size, t.shape[1])
+                            .astype(real)) for t in w[:-1]]
+        # the samples of each bond: no more than its rank, and than the rows
+        # of the QR that makes them a basis
+        number = [min(size, c) for c in self.cap]
+        for j in range(n - 1, 0, -1):
+            right = number[j] if j < n - 1 else 1
+            number[j - 1] = min(number[j - 1], w[j].shape[1] * right)
+        one = xp.ones((1, 1), dtype=self.dtype)
+        sk = [(xp.ones((size, 1, 1), self.dtype), xp.ones((size, 1), self.dtype))]
+        sketch_site, range_site = _jit(_sketch_site), _jit(_range_site, (7,))
+        for j in range(n - 1):
+            sk.append(sketch_site(*sk[-1], x[j], w[j], y[j], omega[j]))
+        px, py = (alpha * one).reshape(1, 1, 1), beta * one
+        out = [None] * n
+        for j in range(n - 1, 0, -1):
+            out[j], px, py = range_site(x[j], w[j], y[j], px, py, *sk.pop(),
+                                        number[j - 1])
+        out[0] = _jit(_first_site)(x[0], w[0], y[0], px, py)
+        u = env = xp.ones((1, 1), dtype=self.dtype)
+        metric, cut = _jit(_metric_site), _jit(_truncate_site)
+        for j in range(n - 1):
+            t, g = metric(env, u, out[j])
+            u = self._truncated_basis(g, j + 1)
+            out[j], env = cut(t, g, u)
+        out[-1] = _jit(_last_site)(u, out[-1])
+        return _Vector(out)
+
     def _step(self, x, y, alpha, beta):
+        if self._rng is not None:
+            return self._sketched_step(x, y, alpha, beta)
         n, w = self.n, self.w
         xp = _xp()
         one = xp.ones((1, 1), dtype=self.dtype)
@@ -453,15 +589,16 @@ def _real_operands(m, vi, vj):
     return (m, vi, vj) if real is None else (real, *vectors)
 
 
-def moments(m, vi, vj, n, kpmmaxm, cutoff, check, project=None):
+def moments(m, vi, vj, n, kpmmaxm, cutoff, check, project=None, sketch=False):
     """The Chebyshev moments <vj|T_k(m)|vi>, what chain.py's host
     recursions return: (moments, direct). With vj None the two vectors are
     the same one and two moments are read per step, and direct holds
     <vi|T_k|vi> read directly (the doubling check); otherwise direct is
     None. check(moment, bound) raises on a diverging recursion, and
-    project, when given, projects an MPS in place (a conserved sector)."""
+    project, when given, projects an MPS in place (a conserved sector).
+    sketch=True truncates by a random sketch."""
     m, vi, vj = _real_operands(m, vi, vj)
-    rec = _Recursion(m, vi, kpmmaxm, cutoff)
+    rec = _Recursion(m, vi, kpmmaxm, cutoff, sketch=sketch)
 
     def projected(x):
         if project is None:
@@ -497,3 +634,36 @@ def moments(m, vi, vj, n, kpmmaxm, cutoff, check, project=None):
             check(mu, bound)
         am, a = a, ap
     return out, (direct if vj is None else None)
+
+
+def nh_moments(hs, hsd, wfa, wfb, n, kpmmaxm, cutoff, sketch=False):
+    """The moments of the non-Hermitian KPM, those of chain.py's
+    Chain.nhkpm_moments, with one density-matrix pass per sum: four
+    H x - y steps and one sum of two vectors per moment, against four
+    applies and five sums on the host. hs and hsd are the MPOs of the
+    scaled operator and of its adjoint.
+
+    The scaled operator (z - H)/E_max is complex, so the kernels are too.
+    This recursion has no doubling identity to check its moments with, so
+    nothing flags an error of backend.set_kpm_precision("single") here; on
+    30 sites at kpmmaxm=128 and 60 moments they moved by 2.6e-5 of the
+    largest one, and by 1e-4 with the sketch
+    (docs/gpu_cpu_performance.md)."""
+    op = _Recursion(hs, wfa, kpmmaxm, cutoff, complex_=True, sketch=sketch)
+    adj = _Recursion(hsd, wfa, kpmmaxm, cutoff, complex_=True,
+                     sketch=sketch).share(op)
+    add = op.identity()
+    v, w = op.arrays(wfa), op.arrays(wfb)
+    op.size = _size_for(op.size + 1, op.kpmmaxm)
+    alpha0 = adj.step(v, v, 1.0, 0.0)
+    alpha1 = op.step(alpha0, v, 2.0, -1.0)
+    vn0, vn1 = v, op.step(v, v, 2.0, 0.0)
+    mu = [bk.scalar(op.overlap(w, vn0))]
+    for _ in range(1, n):
+        alpha0 = adj.step(alpha1, alpha0, 2.0, -1.0)
+        t = adj.step(vn1, vn0, 2.0, -1.0)
+        vn0 = add.step(alpha1, t, 2.0, 1.0)
+        alpha1 = op.step(alpha0, alpha1, 2.0, -1.0)
+        vn1 = op.step(vn0, vn1, 2.0, -1.0)
+        mu.append(bk.scalar(op.overlap(w, vn0)))
+    return mu

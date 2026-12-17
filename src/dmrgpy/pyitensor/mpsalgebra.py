@@ -29,6 +29,8 @@ exposed under both names purely so a later phase's transcription of
 `innerC(...)` call sites needs no renaming.
 """
 
+import builtins
+
 import numpy as np
 
 from . import backend as bk
@@ -1340,7 +1342,9 @@ def applyMPO(K, x, x0=None, cutoff=0.0, maxdim=None, method=None):
     `method` picks the algorithm: "exact" is _apply_chain, the product
     formed exactly and then truncated by one SVD sweep; "densitymatrix"
     is _apply_densitymatrix, the same truncation at a cost lower by about
-    the MPO bond dimension. None takes the module default APPLY_METHOD,
+    the MPO bond dimension; "sketch" is sketched_sum of the one term, at a
+    cost linear in it, as accurate as "exact" where nothing is cut and
+    about 1.2 times further from the optimum where maxdim cuts. None takes the module default APPLY_METHOD,
     "densitymatrix" since 2026-11-15; any other name raises.
 
     `x0` (an initial guess, used by real ITensor to seed an iterative
@@ -1355,8 +1359,147 @@ def applyMPO(K, x, x0=None, cutoff=0.0, maxdim=None, method=None):
         return _apply_chain(K, x, MPS, cutoff=cutoff, maxdim=maxdim)
     if method == "densitymatrix":
         return _apply_densitymatrix(K, x, cutoff=cutoff, maxdim=maxdim)
-    raise ValueError("applyMPO: unknown method %r (have: exact, densitymatrix)"
+    if method == "sketch":
+        out = sketched_sum([(1.0, K, x)], cutoff=cutoff, maxdim=maxdim)
+        return out.prime("Site")    # the out legs of K
+    raise ValueError("applyMPO: unknown method %r (have: exact, densitymatrix, "
+                     "sketch)"
                      % (method,))
+
+
+# How the sums with MPO-MPS products of KPM, NH-KPM and BiCGSTAB are
+# truncated (Chain.set_compress_method)
+COMPRESS_METHODS = ("auto", "deterministic", "sketch")
+# From where one apply (the bond dimension of the MPO), one sum (the number
+# of states) and one MPO product (the product of the two bond dimensions)
+# take the sketch. The cost of the density matrices grows as the square of
+# these numbers and the one of the sketch as the first power. 30 sites at
+# bond dimension 128, one core (2026-12-17): an apply took 1.19 against
+# 0.91 s at an MPO bond of 3, 2.6 against 1.2 at 5 and 14.2 against 2.3 at
+# 11; a sum of 2, 3 and 4 states 0.70, 1.02 and 1.44 s against 0.74, 0.90
+# and 1.05. On v3 the sum of 2 is faster too (chain_session.h).
+SKETCH_APPLY_BOND = 3
+SKETCH_SUM_STATES = 3
+SKETCH_PRODUCT_BOND = 100
+
+
+def sketchable(terms):
+    """Whether sketched_sum takes these terms: two sites or more, one site
+    leg per MPS tensor and a link on every bond"""
+    for _, K, x in terms:
+        n = x.length()
+        if n < 2 or not isinstance(x, MPS):
+            return False
+        for c in (x,) if K is None else (x, K):
+            if any(_link_at(c, j, j + 1) is None for j in range(1, n)):
+                return False
+        if any(builtins.sum(i.hastags("Site") for i in x.A(j).inds) != 1
+               for j in range(1, n + 1)):
+            return False
+    return True
+
+
+def _mpo_arrays(K, x):
+    """K in the layout w[k,o,s,r], s the leg shared with x"""
+    Ks, _, kl, _, s_in, s_out = _apply_densitymatrix_legs(K, x)
+    n, out = len(Ks), []
+    for j in range(n):
+        legs = (([kl[j - 1]] if j > 0 else []) + [s_out[j], s_in[j]]
+                + ([kl[j]] if j < n - 1 else []))
+        t = Ks[j].transpose_to(legs)
+        out.append((t if bk.is_device() else np.ascontiguousarray(t))
+                   .reshape(kl[j - 1].dim if j > 0 else 1, s_out[j].dim,
+                            s_in[j].dim, kl[j].dim if j < n - 1 else 1))
+    return out
+
+
+def mpo_bond(K):
+    """The largest bond dimension of an MPO"""
+    return max(_bond_dims(K).values(), default=1)
+
+
+def _mpo_layout(K):
+    """(w, sites): the site arrays w[k,o,s,r] of an MPO with the legs
+    (s, s') on each site, and the legs s; None when a site has others"""
+    n, out, sites = K.length(), [], []
+    for j in range(1, n + 1):
+        t = K.A(j)
+        legs = [i for i in t.inds if i.hastags("Site")]
+        s = [i for i in legs if i.plev == 0]
+        if len(legs) != 2 or len(s) != 1 or s[0].prime() not in legs:
+            return None
+        left = [_link_at(K, j - 1, j)] if j > 1 else []
+        right = [_link_at(K, j, j + 1)] if j < n else []
+        if None in left + right:
+            return None
+        a = t.transpose_to(left + [s[0].prime(), s[0]] + right)
+        a = a if bk.is_device() else np.ascontiguousarray(a)
+        out.append(a.reshape(left[0].dim if left else 1, s[0].dim, s[0].dim,
+                             right[0].dim if right else 1))
+        sites.append(s[0])
+    return out, sites
+
+
+def sketched_product(A, B, cutoff=0.0, maxdim=None):
+    """The MPO of A B, B acting first, by the sketch of sketch.py, at the
+    cutoff and bond dimension of nmultMPO; None when A or B is not an MPO
+    with one pair of legs (s, s') per site, the same for both."""
+    from . import sketch
+    n = A.length()
+    a, b = _mpo_layout(A), _mpo_layout(B)
+    if n < 2 or a is None or b is None or a[1] != b[1]:
+        return None
+    out = sketch.compress_product(a[0], b[0], maxdim, cutoff,
+                                  np.random.default_rng(0), xp=bk.xp())
+    links = [Index(out[j].shape[3], tags="Link,l={}".format(j + 1))
+             for j in range(n - 1)]
+    tensors = []
+    for j, s in enumerate(a[1]):
+        legs = (([links[j - 1]] if j > 0 else []) + [s.prime(), s]
+                + ([links[j]] if j < n - 1 else []))
+        tensors.append(ITensor(tuple(legs), bk.asarray(
+            out[j].reshape([i.dim for i in legs]))))
+    res = MPO(tensors)
+    res.center = n
+    return res
+
+
+def sketched_sum(terms, cutoff=0.0, maxdim=None, rng=None):
+    """sum_i c_i K_i|x_i> by a random sketch (sketch.py), in one
+    truncation. terms: a list of (c, K, x), K an MPO or None for the
+    identity. The physical legs of the result are those of x, unprimed, and
+    its center is the last site. rng: a numpy Generator; None draws the
+    same states in every call, so that the result is reproducible.
+
+    It runs on the array backend in use."""
+    from . import sketch
+    rng = np.random.default_rng(0) if rng is None else rng
+    arrays, done = [], {}
+    for c, K, x in terms:
+        if id(x) not in done:
+            done[id(x)] = [t if bk.is_device() else np.ascontiguousarray(t)
+                           for t in _mps_arrays_lpr_device(x)]
+        if K is not None and id(K) not in done:
+            done[id(K)] = _mpo_arrays(K, x)
+        arrays.append((c, None if K is None else done[id(K)], done[id(x)]))
+    guess = max(t.shape[2] for _, _, X in arrays for t in X)
+    out = sketch.compress_sum(arrays, maxdim, cutoff, rng,
+                              guess=int(np.ceil(1.2 * guess)), xp=bk.xp())
+    x = terms[0][2]
+    n = x.length()
+    sites = [next(i for i in x.A(j).inds if i.hastags("Site"))
+             for j in range(1, n + 1)]
+    links = [Index(out[j].shape[2], tags="Link,l={}".format(j + 1))
+             for j in range(n - 1)]
+    tensors = []
+    for j in range(n):
+        legs = (([links[j - 1]] if j > 0 else []) + [sites[j]]
+                + ([links[j]] if j < n - 1 else []))
+        tensors.append(ITensor(tuple(legs), bk.asarray(
+            out[j].reshape([i.dim for i in legs]))))
+    res = MPS(tensors)
+    res.center = n
+    return res
 
 
 def nmultMPO(A, B, cutoff=0.0, maxdim=None):

@@ -29,6 +29,7 @@
 #include "TDVP/tdvp.h"
 #include "TDVP/basisextension.h"
 #include "cbe.h" // controlled bond expansion, a port of pyitensor/cbe.py
+#include "sketch.h" // compressed sums of MPO-MPS products, pyitensor/sketch.py
 #include "operator_set.h" // a sum of MPO terms kept as a set, pyitensor/mposet.py
 #include <chrono> // the seconds of a variational correction-vector sweep
 
@@ -540,16 +541,24 @@ gse_bond_step(std::vector<MPS> const& psis, MPS& res, std::vector<ITensor>& Bs,
 // right-to-left sweep of gse_bond_step. Returns the largest isometry error.
 static inline double
 gse_add_basis(MPS& phi, MPO const& H, int krylov_order, double cutoff,
-              int maxdim, bool quiet)
+              int maxdim, bool quiet, bool use_sketch=false)
     {
     auto psis = std::vector<MPS>(krylov_order-1);
+    std::mt19937_64 rng(0);
     for (int i=0; i<krylov_order-1; ++i)
         {
         auto args1 = maxdim>0
             ? Args("Method=","DensityMatrix","MaxDim=",maxdim,"Nsweep=",2)
             : Args("Method=","DensityMatrix","Cutoff=",cutoff,"Nsweep=",2);
-        psis.at(i) = applyMPO(H,i==0 ? phi : psis.at(i-1),args1);
-        psis.at(i).noPrime();
+        MPS const& last = i==0 ? phi : psis.at(i-1);
+        if (use_sketch) // the same truncation, linear in the bond dimension of H
+            psis.at(i) = sketch::compress_sum({{1.0,&H,&last}},
+                    maxdim>0 ? maxdim : 1000000, maxdim>0 ? 0.0 : cutoff, rng);
+        else
+            {
+            psis.at(i) = applyMPO(H,last,args1);
+            psis.at(i).noPrime();
+            }
         // unit weight in the density matrix, as addBasis's DoNormalize;
         // a zero companion (phi an eigenvector at eigenvalue 0) is left
         // as it is, where MPS::normalize() would abort
@@ -746,6 +755,20 @@ class Chain
 
     void
     set_mpomaxm(int mpomaxm) { mpomaxm_ = mpomaxm; }
+
+    // How the recursions that add MPO-MPS products truncate them, the
+    // counterpart of pyitensor/chain.py's Chain.set_compress_method():
+    // "deterministic" (density matrices in KPM and NH-KPM, exact products
+    // in BiCGSTAB), "sketch" (sketch.h) or "auto" (the sketch).
+    // Always deterministic in a conserved sector.
+    void
+    set_compress_method(std::string const& method)
+        {
+        if (method!="auto" && method!="deterministic" && method!="sketch")
+            throw std::invalid_argument("Chain::set_compress_method: unknown method '"
+                    +method+"' (have: auto, deterministic, sketch)");
+        compress_method_ = method;
+        }
 
     // Ground-state bond-dimension ramp (see make_sweeps_ramped()). Kept
     // as its own setter rather than widening set_sweep_params(), which
@@ -1868,6 +1891,8 @@ class Chain
     sum_mps(MPS const& wf1, MPS const& wf2) const
         {
         require_same_sites(wf1,wf2,"sum_mps");
+        if (sketch_from(2,SKETCH_SUM_STATES))
+            return sum_mps_weighted({wf1,wf2},{1.0,1.0});
         return sum(wf1,wf2,{"MaxDim",maxm_,"Cutoff",cutoff_});
         }
 
@@ -1892,10 +1917,20 @@ class Chain
             throw std::invalid_argument("Chain::sum_mps_weighted: need as many coefficients as states, at least one");
         if (method!="pairwise" && method!="exact")
             throw std::invalid_argument("Chain::sum_mps_weighted: unknown method '"+method+"' (have: pairwise, exact)");
+        for (auto const& w : wfs) require_same_sites(wfs[0],w,"sum_mps_weighted");
+        // the sketch is linear in the number of states, and finds a sum that
+        // cancels to the rounding of its terms, as the exact sum does
+        if (wfs.size()>1 && sketch_from((int)wfs.size(),
+                                        method=="exact" ? 0 : SKETCH_SUM_STATES))
+            {
+            std::vector<sketch::Term> t;
+            for (size_t k=0;k<wfs.size();++k) t.push_back({coefs[k],nullptr,&wfs[k]});
+            std::mt19937_64 rng(0);
+            return sketch::compress_sum(t,maxm_,cutoff_,rng);
+            }
         std::vector<MPS> terms;
         for (size_t k=0;k<wfs.size();++k)
             {
-            require_same_sites(wfs[0],wfs[k],"sum_mps_weighted");
             MPS t = wfs[k];
             t *= coefs[k];
             terms.push_back(t);
@@ -3105,7 +3140,8 @@ class Chain
         // throws std::length_error instead of doing nothing.
         if (krylov_order<=1) return phi;
         MPS const input = phi;
-        double iso_err = gse_add_basis(phi,H,krylov_order,cutoff,maxdim,!verbose_);
+        double iso_err = gse_add_basis(phi,H,krylov_order,cutoff,maxdim,!verbose_,
+                sketch_from(maxLinkDim(H),SKETCH_APPLY_BOND));
         // gse_add_basis(), like addBasis() before it, only bounds each bond's *new*
         // directions by cutoff -- there's no per-call cap on the
         // resulting *total* bond dimension, so for a large-enough system
@@ -4722,6 +4758,27 @@ class Chain
         if (n<1) Error("Chain::nhkpm_moments: n must be >= 1");
         auto hs = mpo_from_terms(terms_hs);
         auto hsd = mpo_from_terms(terms_hs_dag);
+
+        if (takes_sketch())
+            {
+            std::mt19937_64 rng(0);
+            auto add = [&](std::vector<sketch::Term> const& t)
+                { return sketch::compress_sum(t,kpmmaxm,kpmcutoff,rng); };
+            MPS a0 = add({{1.0,&hsd,&wfa}});
+            MPS a1 = add({{2.0,&hs,&a0},{-1.0,nullptr,&wfa}});
+            MPS v0 = wfa;
+            MPS v1 = add({{2.0,&hs,&wfa}});
+            std::vector<std::complex<double>> mu{innerC(wfb,v0)};
+            for (int k=1;k<n;k++)
+                {
+                v0 = add({{2.0,nullptr,&a1},{2.0,&hsd,&v1},{-1.0,nullptr,&v0}});
+                a0 = add({{2.0,&hsd,&a1},{-1.0,nullptr,&a0}});
+                a1 = add({{2.0,&hs,&a0},{-1.0,nullptr,&a1}});
+                v1 = add({{2.0,&hs,&v0},{-1.0,nullptr,&v1}});
+                mu.push_back(innerC(wfb,v0));
+                }
+            return mu;
+            }
 
         auto v = 1.0*wfa;
         auto alpha_prev2 = apply_mpo(hsd,v,{"MaxDim",kpmmaxm,"Cutoff",kpmcutoff}); // alpha[1]
@@ -7957,6 +8014,20 @@ class Chain
     // covered.
     MPS
     apply_mpo(MPO const& K, MPS const& x, Args const& args) const
+        {
+        if (sketch_from(maxLinkDim(K),SKETCH_APPLY_BOND))
+            {
+            std::mt19937_64 rng(0);
+            return sketch::compress_sum({{1.0,&K,&x}},args.getInt("MaxDim",maxm_),
+                                        args.getReal("Cutoff",cutoff_),rng);
+            }
+        return density_apply_mpo(K,x,args);
+        }
+
+    // apply_mpo without the sketch: the KPM recursion with the energy
+    // truncation keeps the density matrices, as "python" does
+    MPS
+    density_apply_mpo(MPO const& K, MPS const& x, Args const& args) const
         {
         static const TagSet site_tag("Site");
         auto out = applyMPO(K,x,args);
@@ -14890,6 +14961,11 @@ class Chain
     MPO
     mult_mpo(MPO const& A1, MPO const& A2) const
         {
+        if (sketch_from(maxLinkDim(A1)*maxLinkDim(A2),SKETCH_PRODUCT_BOND))
+            {
+            std::mt19937_64 rng(0);
+            return sketch::product(A2,A1,mpomaxm_,cutoff_,rng);
+            }
         auto ampo = AutoMPO(sites_);
         auto out = toMPO(ampo);
         nmultMPO(A1,prime(A2),out,{"MaxDim",mpomaxm_,"Cutoff",cutoff_});
@@ -14935,6 +15011,8 @@ class Chain
     bicstab(MPO const& A, MPS const& b, double tol, int max_it, Args const& args) const
         {
         if (has_sector_) return bicstab_truncating(A,b,tol,max_it,args);
+        if (takes_sketch())
+            return bicstab_sketch(A,b,tol,max_it,args);
         MPS x = b;
         MPS r_old = exact_sum_truncated(b,(-1.0)*exact_apply_truncated(A,x,args),args);
         MPS r_ = r_old;
@@ -14957,6 +15035,36 @@ class Chain
             p = exact_sum_truncated(r_new,beta*exact_sum_truncated(p,(-w)*Ap,args),args);
             r_old = r_new;
             k++;
+            }
+        return x;
+        }
+
+    // The same solve with every update one sketched sum of products
+    // (sketch.h), truncated once: the port of pyitensor's _bicstab_sketch
+    MPS
+    bicstab_sketch(MPO const& A, MPS const& b, double tol, int max_it, Args const& args) const
+        {
+        std::mt19937_64 rng(0);
+        int maxdim = args.getInt("MaxDim",maxm_);
+        double cut = args.getReal("Cutoff",cutoff_);
+        auto add = [&](std::vector<sketch::Term> const& t)
+            { return sketch::compress_sum(t,maxdim,cut,rng); };
+        MPS x = b;
+        MPS r = add({{1.0,nullptr,&b},{-1.0,&A,&x}});
+        MPS r0 = r, p = r;
+        for (int k=0;k<max_it;++k)
+            {
+            MPS Ap = add({{1.0,&A,&p}});
+            Cplx rho = innerC(r0,r);
+            Cplx alpha = rho/innerC(r0,Ap);
+            MPS s = add({{1.0,nullptr,&r},{-alpha,nullptr,&Ap}});
+            MPS As = add({{1.0,&A,&s}});
+            Cplx w = innerC(As,s)/innerC(As,As);
+            x = add({{1.0,nullptr,&x},{alpha,nullptr,&p},{w,nullptr,&s}});
+            r = add({{1.0,nullptr,&s},{-w,nullptr,&As}});
+            if (std::sqrt(std::abs(innerC(r,r).real()))<=tol) break;
+            Cplx beta = (alpha/w)*innerC(r0,r)/rho;
+            p = add({{1.0,nullptr,&r},{beta,nullptr,&p},{-beta*w,nullptr,&Ap}});
             }
         return x;
         }
@@ -15030,6 +15138,8 @@ class Chain
         {
         std::vector<std::complex<double>> out;
         out.reserve(n+2);
+        bool use_sketch = takes_sketch();
+        std::mt19937_64 rng(0);
         auto v = 1.0*vi;
         auto am = 1.0*vi;
         auto a = apply_mpo(m,v,{"MaxDim",kpmmaxm,"Cutoff",kpmcutoff});
@@ -15042,8 +15152,7 @@ class Chain
         out.push_back(innerC(vj,a));
         for (int i=0;i<n;i++)
             {
-            ap = apply_mpo(m,a,{"MaxDim",kpmmaxm,"Cutoff",kpmcutoff});
-            ap = sum(2.0*ap,-1.0*am,{"MaxDim",kpmmaxm,"Cutoff",kpmcutoff});
+            ap = chebyshev_step(m,a,am,kpmmaxm,kpmcutoff,use_sketch,rng);
             out.push_back(innerC(vj,ap));
             check_kpm_moment(out.back(),bound);
             am = 1.0*a;
@@ -15052,12 +15161,53 @@ class Chain
         return out;
         }
 
+    // From where one apply, one product of two MPOs and one sum of states
+    // take the sketch, as in pyitensor/mpsalgebra.py. 30 sites at bond
+    // dimension 128, one core (2026-12-17): an apply took 0.46 against
+    // 0.30 s at an MPO bond of 3, 0.97 against 0.38 at 5 and 3.7 against
+    // 0.78 at 11; a sum of 2, 3 and 4 states 0.38, 0.76 and 1.17 s against
+    // 0.25, 0.30 and 0.34.
+    static constexpr int SKETCH_APPLY_BOND = 3;
+    static constexpr int SKETCH_PRODUCT_BOND = 100;
+    static constexpr int SKETCH_SUM_STATES = 2;
+
+    // Whether the sums go through the sketch of sketch.h
+    bool
+    takes_sketch() const
+        {
+        return !has_sector_ && compress_method_!="deterministic"
+               && sites_.length()>1;
+        }
+
+    // Whether an operation of this size takes it: from `start`, where it
+    // is the faster one, under "auto", and always under "sketch"
+    bool
+    sketch_from(int size, int start) const
+        {
+        return takes_sketch() && (compress_method_=="sketch" || size>=start);
+        }
+
+    // 2 m|a> - |am>, as the apply and the sum truncated one after the
+    // other, or as one sketched sum
+    MPS
+    chebyshev_step(MPO const& m, MPS const& a, MPS const& am, int kpmmaxm,
+                   double kpmcutoff, bool use_sketch, std::mt19937_64& rng) const
+        {
+        if (use_sketch)
+            return sketch::compress_sum({{2.0,&m,&a},{-1.0,nullptr,&am}},
+                                        kpmmaxm,kpmcutoff,rng);
+        auto ap = apply_mpo(m,a,{"MaxDim",kpmmaxm,"Cutoff",kpmcutoff});
+        return sum(2.0*ap,-1.0*am,{"MaxDim",kpmmaxm,"Cutoff",kpmcutoff});
+        }
+
     std::vector<std::complex<double>>
     kpm_moments_accelerated(MPO const& m, MPS const& vi, int n,
                             int kpmmaxm, double kpmcutoff) const
         {
         std::vector<std::complex<double>> out;
         out.reserve(n+2);
+        bool use_sketch = takes_sketch();
+        std::mt19937_64 rng(0);
         auto a = apply_mpo(m,vi,{"MaxDim",kpmmaxm,"Cutoff",kpmcutoff});
         auto am = 1.0*vi;
         auto ap = 1.0*a;
@@ -15074,8 +15224,7 @@ class Chain
         std::vector<Cplx> direct{mu0,mu1};
         for (int i=0;i<n/2;i++)
             {
-            ap = apply_mpo(m,a,{"MaxDim",kpmmaxm,"Cutoff",kpmcutoff});
-            ap = sum(2.0*ap,-1.0*am,{"MaxDim",kpmmaxm,"Cutoff",kpmcutoff});
+            ap = chebyshev_step(m,a,am,kpmmaxm,kpmcutoff,use_sketch,rng);
             Cplx bk = 2.0*innerC(a,a) - mu0;
             Cplx bk1 = 2.0*innerC(a,ap) - mu1;
             out.push_back(bk);
@@ -15414,14 +15563,14 @@ class Chain
         out.reserve(n+2);
         auto v = 1.0*vi;
         auto am = 1.0*vi;
-        auto a = apply_mpo(m,v,{"MaxDim",kpmmaxm,"Cutoff",kpmcutoff});
+        auto a = density_apply_mpo(m,v,{"MaxDim",kpmmaxm,"Cutoff",kpmcutoff});
         auto ap = 1.0*a;
         double bound = std::sqrt(innerC(vi,vi).real()*innerC(vj,vj).real());
         out.push_back(innerC(vj,v));
         out.push_back(innerC(vj,a));
         for (int i=0;i<n;i++)
             {
-            ap = apply_mpo(m,a,{"MaxDim",kpmmaxm,"Cutoff",kpmcutoff});
+            ap = density_apply_mpo(m,a,{"MaxDim",kpmmaxm,"Cutoff",kpmcutoff});
             ap = sum(2.0*ap,-1.0*am,{"MaxDim",kpmmaxm,"Cutoff",kpmcutoff});
             {
             double nrm_before = innerC(ap,ap).real();
@@ -15473,7 +15622,7 @@ class Chain
         {
         std::vector<std::complex<double>> out;
         out.reserve(n+2);
-        auto a = apply_mpo(m,vi,{"MaxDim",kpmmaxm,"Cutoff",kpmcutoff});
+        auto a = density_apply_mpo(m,vi,{"MaxDim",kpmmaxm,"Cutoff",kpmcutoff});
         auto am = 1.0*vi;
         auto ap = 1.0*a;
         Cplx mu0 = innerC(vi,vi);
@@ -15483,7 +15632,7 @@ class Chain
         out.push_back(mu1);
         for (int i=0;i<n/2;i++)
             {
-            ap = apply_mpo(m,a,{"MaxDim",kpmmaxm,"Cutoff",kpmcutoff});
+            ap = density_apply_mpo(m,a,{"MaxDim",kpmmaxm,"Cutoff",kpmcutoff});
             ap = sum(2.0*ap,-1.0*am,{"MaxDim",kpmmaxm,"Cutoff",kpmcutoff});
             {
             double nrm_before = innerC(ap,ap).real();
@@ -15575,6 +15724,7 @@ class Chain
     int ramp_start_ = 10;
     double ramp_fraction_ = 0.5;
     double ramp_noise_decay_ = 0.1;
+    std::string compress_method_ = "auto"; // see set_compress_method()
     // Ground-state solver, see set_dmrg_method(): "TWO_SITE" is ITensor's
     // dmrg(), "CBE" one-site DMRG with controlled bond expansion (cbe.h).
     // cbe_delta_ is also what the CBE-TDVP methods read.

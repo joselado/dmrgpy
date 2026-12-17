@@ -385,6 +385,8 @@ at steps 11, 21 and 31 and the norm reached 1e47 by step 61; with the
 projection at most 7e-15. `Grading.project` is `grade` without the norm
 restoration and without the refusal above `LOSS_TOL`, and it keeps the
 orthogonality centre that `_chebyshev_norm2` and `right_orthogonal=`
-read. It costs 1.19x on a 40-site Heisenberg correlator at maxm=64, most
+read. The sketched step (`compress_method`) needs it more: it leaks up to
+1e-3 of the weight where `kpmmaxm` cuts, against 1e-14 for the density
+matrices, and with the projection its curve has the same error. It costs 1.19x on a 40-site Heisenberg correlator at maxm=64, most
 of it the dense `position(1)` sweep inside each projection. Do NOT drop
 it, and do NOT restore the norm in it (`test_python_sector_kpm_leak.py`).

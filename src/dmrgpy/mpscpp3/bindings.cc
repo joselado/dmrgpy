@@ -297,6 +297,9 @@ PYBIND11_MODULE(_dmrgcpp, m)
         .def("set_sweep_params",&Chain::set_sweep_params,
              py::arg("maxm"),py::arg("nsweeps"),py::arg("cutoff"),py::arg("noise"))
         .def("set_mpomaxm",&Chain::set_mpomaxm,py::arg("mpomaxm"))
+        .def("set_compress_method",&Chain::set_compress_method,py::arg("method"),
+             "How KPM, NH-KPM and BiCGSTAB truncate their sums of MPO-MPS "
+             "products: \"auto\", \"deterministic\" or \"sketch\".")
         .def("set_bond_ramp",&Chain::set_bond_ramp,
              py::arg("enabled"),py::arg("start"),py::arg("fraction"),
              py::arg("noise_decay"),

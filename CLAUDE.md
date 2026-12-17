@@ -584,6 +584,11 @@ MPS algebra (`.claude/rules/mps-algebra.md`):
   (`mpsalgebra.push_sweep_params`), and a route with its own bond
   dimension sets `truncation_override`; v3's session default is 64
   (`test_audit_2026_12_10_kpm_session.py`).
+- Sums of MPO-MPS products on `"python"` and v3 are truncated by a random
+  sketch where it is faster (`compress_method="auto"`), sent to the session
+  by the setter; in a sector only the `"python"` KPM recursion takes it,
+  since it projects every vector; do NOT drop its last sweep
+  (`test_sketched_sum.py`).
 
 Pure-Python backend (`.claude/rules/pyitensor.md`):
 

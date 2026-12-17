@@ -107,9 +107,9 @@ then the curve is as accurate as the CPU one. In single precision the
 curve has an error of a few $10^{-4}$ of its peak, which a larger
 `kpmmaxm` does not reduce. For a 30-site chain, a V100 runs the
 recursion in about 30 s at `kpmmaxm=128` and 40 s at 256, where one CPU
-core takes about 2 and 8 minutes. On a consumer card (RTX A2000) it is
-about 1.5 times faster than one CPU core in double precision at 128, and
-about 3 times faster in single precision. The first correlator of a script
+core takes about 2 and 8 minutes. A consumer card (RTX A2000) takes about
+65 s in double precision at 128 and 27 s in single precision, and 76 s in
+single precision at 256. The first correlator of a script
 also compiles the kernels. `backend.set_compile_cache(folder)` keeps them
 on disk, so that the next script does not compile them again.
 

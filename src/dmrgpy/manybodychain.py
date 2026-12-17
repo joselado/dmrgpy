@@ -59,6 +59,28 @@ class Many_Body_Chain():
           raise ValueError("maxm must be >= 1, got "+repr(m))
       self._maxm = mi
 
+  @property
+  def compress_method(self):
+      """How sums of MPO-MPS products are truncated, see
+      mpsalgebra.push_compress_method."""
+      return self._compress_method
+
+  @compress_method.setter
+  def compress_method(self,method):
+      """Sent to the session when it is set: every operation that
+      truncates reads it there, and most of them have no entry of their
+      own that would send it."""
+      from .mpsalgebra import check_compress_method
+      self._compress_method = check_compress_method(method)
+      self._send_compress_method()
+
+  def _send_compress_method(self):
+      """Also called for every new session (sites.initialize, a copy)."""
+      if (getattr(self,"_session",None) is not None
+              and self.itensor_version in (3,"python")):
+          self._session.set_compress_method(
+                  getattr(self,"_compress_method","auto"))
+
   def __init__(self,sites,itensor_version=None,**kwargs):
       """Create a many-body chain over the given list of sites, and
       initialize its DMRG/ED backend (itensor_version selects which one).
@@ -258,6 +280,11 @@ class Many_Body_Chain():
       self.cvm_local_maxiter = 200 # conjugate-gradient iterations of
           # each two-site solve of cvm_solver="variational"; the route
           # warns when solves of its last sweep end here unconverged
+      self.compress_method = "auto" # truncation of the sums of MPO-MPS
+          # products in KPM, NH-KPM and the BiCGSTAB inverse:
+          # "deterministic", "sketch" (a random sketch, arXiv:2504.06475,
+          # itensor_version="python" and 3) or "auto", see
+          # mpsalgebra.push_compress_method
       self.inverse_solver = None # applyinverse() on DMRG:
           # "bicgstab" (global BiCGSTAB over whole-MPS primitives, every
           # backend) or "sweep" (two-site sweeps with local GMRES,
@@ -416,6 +443,7 @@ class Many_Body_Chain():
       if self._session is not None:
           from . import cppext
           out._session = cppext.get_backend(self.itensor_version).Chain(out.sites)
+          out._send_compress_method()
           # a fresh session starts sector-less; re-apply the clone's own
           # sector so it searches the same Hilbert space the original did
           if out.conserved_sector: out._apply_conserved_sector()

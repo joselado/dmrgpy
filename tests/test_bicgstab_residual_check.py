@@ -40,6 +40,9 @@ def test_diverged_solve_raises(iv):
     the path differ; after 20 it was 0.94 to 23, across the threshold)"""
     sc, h, e0, b = heisenberg(10, iv, 12)
     sc.cvm_nit = 100
+    # the recurrence with the sketch stalls near 0.6 on v3 and does not
+    # diverge, and this test needs a solve that does
+    sc.compress_method = "deterministic"
     A = (e0 + 1. + 0.1j)*multioperator.identity() - h
     with pytest.raises(RuntimeError, match="worse than x = 0"):
         sc.applyinverse(A, b)

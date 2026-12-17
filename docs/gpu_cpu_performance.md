@@ -1033,6 +1033,55 @@ that card at `kpmmaxm` 128 a first call of 20 moments went from 64 s to
 process the same 20 moments took 4.6 s. The V100 table is from before this
 change too.
 
+### The sketched step (2026-12-17)
+
+The default step of `"python"` is now a random sketch
+(`docs/development.md`, section 4.17). Same case and same card (RTX A2000),
+warm, 500 moments:
+
+| kpmmaxm | density matrix, double | sketch, double | density matrix, single | sketch, single |
+|---|---|---|---|---|
+| 128 | 72 s | 65 s | 31 s | 26.5 s |
+| 256 | about 290 s | 216 s | 159 s | 76 s |
+
+The error of the curve below |x| = 0.95 is 1.1e-4 (128, double), 1.4e-4
+(128, single) and 6.6e-5 (256, single) of the peak. At the very edge of the
+window it is 2e-3 to 3e-3 in single precision.
+
+The gain grows with the bond dimension of the MPO. With long-range
+couplings (MPO bond 21), seconds per step, warm:
+
+| kpmmaxm | density matrix, double | sketch, double | density matrix, single | sketch, single |
+|---|---|---|---|---|
+| 128 | 4.74 | 0.43 | 1.28 | 0.15 |
+| 256 | not run | not run | not run | 0.48 |
+
+**The non-Hermitian KPM** runs on the card too, 30 sites, seconds per
+moment, warm:
+
+| kpmmaxm | CPU core | CPU, sketch | card, double | card, double, sketch | card, single | card, single, sketch |
+|---|---|---|---|---|---|---|
+| 128 | 3.8 | 2.1 | 5.25 | 2.98 | 1.26 | 0.69 |
+| 256 | not run | not run | not run | 4.27 | 4.54 | 1.07 |
+
+In double precision this card is slower than one CPU core here. Against the
+CPU the moments at 128 move by 2.6e-9 of the largest one in double, 8e-8
+with the sketch, and 2.6e-5 and 1e-4 in single. A faster card in double
+precision was not measured.
+
+**One apply and one sum under `set_backend("jax")`** take the sketch on the
+card, with its eigh on the host. RTX A2000, double precision, 30 sites,
+warm, old kernels against sketch:
+
+| bond dimension | apply, MPO bond 5 | apply, MPO bond 11 | sum of 5 states |
+|---|---|---|---|
+| 64 | 0.41 s, 0.21 s | 0.91 s, 0.24 s | 0.50 s, 0.28 s |
+| 128 | 1.03 s, 0.54 s | 2.41 s, 0.72 s | 0.95 s, 0.57 s |
+| 256 | 2.87 s, 2.15 s | 11.7 s, 3.40 s | 2.88 s, 2.48 s |
+
+The first call is faster too, 2.2 s against 9.9 s for the apply at 256. A
+V100 was not measured.
+
 ## Device compatibility, calculation by calculation
 
 Everything above is about *speed*. This section is about whether a

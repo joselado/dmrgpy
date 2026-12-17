@@ -36,6 +36,7 @@ def initialize(self,**kwargs):
                                     ", ".join(str(c) for c in bad)))
         if backend is not None:
             self._session = backend.Chain(self.sites)
+            self._send_compress_method()
             # A conserved sector is a property of the chain, but it lives in
             # the session's site set (chain_session.h rebuilds sites_ with
             # QN-carrying indices), so a session built or rebuilt here --
@@ -65,6 +66,7 @@ def initialize(self,**kwargs):
 # itensor_version is not here: it is the constructor's own named argument.
 SETTINGS = frozenset((
     "maxm","nsweeps","noise","cutoff","mpomaxm","verbose","mode",
+    "compress_method",
     "bond_ramp","bond_ramp_start","bond_ramp_fraction",
     "bond_ramp_noise_decay",
     "kpmmaxm","kpmcutoff","kpm_scale","kpm_accelerate","kpm_n_scale",

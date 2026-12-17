@@ -4365,3 +4365,30 @@ rounding.
 no conserved sector, so its KPM curves on the CPU move at the same level.
 The `"python"` recursion under NumPy and the `"julia_live"` one in a
 conserved sector do not change (`tests/test_kpm_device_recursion.py`).
+
+## The 2026-12-17 sums by a random sketch
+
+On `"python"` and v3 the truncation of a sum of MPO-MPS products is now a
+random sketch ([arXiv:2504.06475](https://arxiv.org/abs/2504.06475)), where
+it was a density matrix. The results move at the level of the truncation,
+and where no bond is cut they agree to rounding. It holds for the KPM and
+the non-Hermitian KPM recursions, the BiCGSTAB inverse, an MPO applied to a
+state from an MPO bond dimension of 3, a product of two MPOs when the
+product of their bond dimensions is at least 100, and a sum of states, from
+two on v3 and from three on `"python"`. So KPM curves, `submode="CVM"`,
+`applyinverse`, `H*wf`, `sum_mps_weighted`, the thermal states and the
+subspace expansion all move. The error against ED or against a converged
+curve is the one of before, up to a factor of 1.0 to 2 in the KPM curves we
+measured.
+
+`chain.compress_method = "deterministic"` takes the old truncation, for a
+comparison. In a conserved sector v3 always does, and `"python"` does
+except in the KPM recursion. KPM with `kpm_energy_truncate` does too. v2 and `"julia_live"` do not change, and
+`compress_method="sketch"` raises `NotImplementedError` there.
+
+The inverse changes its failure too. Where BiCGSTAB does not converge, the
+sketch usually stalls, so a solve that raised ("worse than x=0") can now
+return with the warning of the residual. On a 14-site chain with the
+frequency inside the band and `eta=0.2` neither route converges, and
+`inverse_solver="sweep"` is the one that does
+(`tests/test_sketched_sum.py`, `tests/test_bicgstab_residual_check.py`).

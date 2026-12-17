@@ -207,7 +207,7 @@ def _moments_purified(self, h, delta):
     doubled = Many_Body_Chain([d for d in dims for _ in (0, 1)],
                               itensor_version=self.itensor_version)
     for name in ("maxm", "kpmmaxm", "cutoff", "kpm_accelerate",
-                 "kpm_n_scale", "mpomaxm", "verbose"):
+                 "kpm_n_scale", "mpomaxm", "verbose", "compress_method"):
         if hasattr(self, name):
             setattr(doubled, name, getattr(self, name))
     arrays = []

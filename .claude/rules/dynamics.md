@@ -90,6 +90,11 @@ edited. The convention every submode returns is in the module docstring of
   the gap, and were silent at 0.57% of the peak on 64 sites of the
   critical Ising chain with a gap 13 times the tolerance. Their delta stays off the
   calibration, as above (`test_audit_2026_12_10_kpm_session.py`).
+  With the sketched step (2026-12-17) the recursion on v3 at `kpmmaxm=2`
+  no longer closes on one delta, and its gap is 0.8 in place of 1e-14, so
+  the doubling check itself warns there. The test of the first-moment check
+  therefore pins `compress_method="deterministic"` on v3; no tolerance was
+  changed.
 - **The first two moments are checked against the exact ones.** A
   truncation can close the recursion on the moments of one delta,
   mu_k = mu_0 T_k(mu_1/mu_0), where the doubling identity holds exactly:

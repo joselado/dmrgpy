@@ -163,3 +163,19 @@ def test_fermion_curve_matches_ed(switches, sector):
     _, y = c.get_dynamical_correlator(name=pair, es=es, delta=0.15,
                                       submode="KPM")
     assert np.max(np.abs(y - ref)) < 2e-3*np.max(np.abs(ref))
+
+
+@pytest.mark.skipif(importlib.util.find_spec("jax") is None,
+                    reason="requires jax")
+@pytest.mark.parametrize("precision,tol", [("double", 1e-6), ("single", 1e-3)])
+def test_nonhermitian_curve_matches_ed(switches, precision, tol):
+    """The biorthogonal recursion of the non-Hermitian KPM under JAX, for a
+    pair of hoppings across an asymmetric-hopping chain, against ED."""
+    from test_julia_live_nhkpm import KW, chain, ed_reference, pairs
+    from dmrgpy.nonhermitian import kpm as nhkpm
+    ref = ed_reference(1)
+    c = chain("python")
+    switches.set_kpm_backend("jax")
+    switches.set_kpm_precision(precision)
+    _, y = nhkpm.dynamical_correlator_nhkpm(c, name=pairs(c)[1], **KW)
+    assert np.max(np.abs(np.asarray(y) - ref)) < tol*np.max(np.abs(ref))
