@@ -4398,3 +4398,17 @@ The residual that `applyinverse` reports and checks is measured with the
 sketch too, and is low by less than 1% of itself. Where `maxm` limits the
 solve, the residual of the BiCGSTAB answer can be up to 2 times larger than
 before (2.4e-2 against 1.1e-2 at 100 sites and `maxm=32`).
+
+## The 2026-12-17 linear solves of ED above 8192 states
+
+`applyinverse` with `mode="ED"` solved every sparse system by an LU
+factorization. With long-range terms the LU fills in, and on 16 spinless
+fermions with all-to-all hopping (65536 states) one solve took about 40
+minutes. Above `algebra.DIRECT_MAX_DIM` = 8192 states it is now restarted
+GMRES to a relative residual of 1e-13, which takes 4 to 15 s there. The
+answers agree with the LU to 1e-12. Next to a level GMRES is the slower
+one: at a shift of 1e-6 and 16384 states it ran its 200 restarts in 160 s,
+against 35 s for the LU, and still ended at a residual of 2e-12. When
+GMRES ends above 1e-10 the answer is returned with a `RuntimeWarning` that
+gives the residual. Below 8192 states nothing changes
+(`tests/test_ed_inverse_iterative.py`).

@@ -643,10 +643,45 @@ def is_zero_matrix(h,scale,rtol=1e-10):
 
 
 
+# Above this dimension a sparse linear solve is iterative. The LU of a
+# Hamiltonian with long-range terms fills in: on spinless fermions with
+# all-to-all hopping it took 0.9 s at 4096 states, 36 s at 16384 and about
+# 40 minutes at 65536, where restarted GMRES took 4 to 15 s. Below it the LU
+# stays, since GMRES stalls next to a level (40 s at 4096 states for a
+# shift of 1e-6, against 0.5 s).
+DIRECT_MAX_DIM = 8192
+# The relative residual ||A x - b||/||b|| GMRES aims at, and the one above
+# which its answer is returned with a warning
+ITERATIVE_RTOL = 1e-13
+ITERATIVE_WARN = 1e-10
+# The bytes the GMRES basis may hold; the restart length follows from it
+GMRES_BASIS_BYTES = 1 << 30
+
+
 def applyinverse(A,b):
-    """Apply A^-1 to b"""
+    """A^-1 b. A dense or small A is solved directly (an LU factorization),
+    a sparse A above DIRECT_MAX_DIM by restarted GMRES to the relative
+    residual ITERATIVE_RTOL. A GMRES answer above ITERATIVE_WARN is
+    returned with a warning that gives its residual."""
     if A.shape[0]<30: return inv(A)@b
-    else: return slg.spsolve(A,b)
+    if not issparse(A) or A.shape[0]<=DIRECT_MAX_DIM:
+        return slg.spsolve(A,b)
+    import warnings
+    b = np.asarray(b)
+    bn = np.linalg.norm(b)
+    dt = np.result_type(A.dtype,b.dtype)
+    if bn==0.: return np.zeros(A.shape[0],dtype=dt)
+    A = A.tocsr()
+    restart = int(max(20,min(100,GMRES_BASIS_BYTES//(np.dtype(dt).itemsize*A.shape[0]))))
+    x,_ = slg.gmres(A,b,rtol=ITERATIVE_RTOL,atol=0.,restart=restart,
+                    maxiter=200)
+    res = np.linalg.norm(A@x - b)/bn
+    if res>ITERATIVE_WARN:
+        warnings.warn("applyinverse (ED): GMRES stopped at a relative "
+            "residual of %.1e on %d states; the sparse LU, exact but slow "
+            "at this size, is taken below algebra.DIRECT_MAX_DIM = %d"
+            % (res,A.shape[0],DIRECT_MAX_DIM),RuntimeWarning,stacklevel=2)
+    return x
 
 
 
