@@ -828,6 +828,233 @@ What to keep in mind:
 - Backends: v3 and "python", which have sectors. v2 and julia_live are
   refused.
 
+### What basis_change misses on the 10-orbital head
+
+Is `basis_change` an honest error bar of the bond dimension of the head?
+We measured it on 2026-12-17 against heads of larger bond dimension and
+against the exact route. On a head of 6 orbitals it is honest. On a head
+of 10 orbitals it reads about half of the error. The scripts and the
+results are on d22 in `/l/ladovj1/agents/bchange/run/` (`bclib.py`,
+`jobA.py` to `jobE.py`, `ana*.py`, and the `*.log`, `*.pkl` and
+`ana*.out` files they wrote).
+
+The model is the one of the twist ladder (`twist3.py`): a Hubbard chain
+of 10 orbitals with U = 0.6, t = 0.3 and the -U/2 n term, the bath on
+orbital 0 with Gamma = 0.02, the tip on orbital 0, keep 1200, T = 4e-4,
+z = 0 and v3. The head is in the sector (Nf, 2Sz) = (24, 0). Here
+w_join = 0.208 and the window is Lambda = 2, so the fade runs from
+0.104 to 0.416. Every number below is the largest change of the curve at
+b = 0.5, in units of a peak, and we say which peak: the peak falls from
+1.345 at maxm 128 to 1.133 at maxm 256.
+
+First, the hand-over basis is not the cause. At maxm 128 (job A), in
+units of the peak at 128:
+
+| hand-over basis | states, full / half head | closed under S^2 | basis_change |
+|---|---|---|---|
+| plain, head state only | 128 / 64 | yes, exactly | 0.236 |
+| joined, head state only | 209 / 106 | no | 0.244 |
+| joined, cut by the R-averaged density matrix | 131 / 76 | almost | 0.235 |
+| joined, `JOIN_TOL` = 0.1 | 128 / 64 | yes | 0.235 |
+| joined with the states of T > 0 (default) | 748 / 362 | no | 0.082 |
+| the same, cut by the R-averaged density matrix | 999 / 525 | no | 0.058 |
+
+So the closure of the basis under the spin rotations does not move the
+number, and the join of the flip images moves the whole curve by 6e-4
+to 0.021. What lowers it is a larger basis: the three states of T > 0
+(Nf = 23 and 25, and 2Sz = 2 at Nf = 24) take it from 0.24 to 0.08.
+
+Second, the number comes from the NRG tail at the peak. With the tail of
+the half head put into the full route the curve moves by 0.0816, and
+with the TASK of the half head by 5e-4. The change is largest at |w|
+0.09 to 0.18, where the peak sits, just below the start of the fade at
+w_join/2. TASK on the heads at 64 and 128 gives the same curve to three
+decimals.
+
+Third, the head at 256 (job C) shows the size of the error. In units of
+the peak at 256:
+
+| | maxm 64 | maxm 128 | maxm 256 |
+|---|---|---|---|
+| distance to the curve at 256 | 0.194 | 0.187 | 0 |
+| basis_change, this head against its half | | 0.097 | 0.189 |
+| tail against TASK, w_join/2 < \|w\| < w_join | 0.173 | 0.198 | 0.010 |
+
+The heads at 64 and 128 share one error that only 256 removes, so
+`basis_change` at 128 sees half of it (0.097 here is the 0.082 above, in
+the other unit). At 256 `basis_change` is 0.189, which is the error of
+its half head at 128 and not its own. The tail at 256 agrees with TASK
+to 0.010 to 0.013 from w_join/4 to w_join, where the tail at 128 is 0.15
+to 0.20 off TASK. So 256 is self-consistent, but not proven converged.
+The head energy moves by only 1.9e-7 from 128 to 256, so the energy does
+not see this error.
+
+Fourth, on a head of 6 orbitals (job E) the certificate is honest. The
+reference is the exact route (the cluster diagonalized whole), whose
+curves at keep 1200 and 2400 differ by 0.009. In units of the exact
+peak:
+
+| maxm | basis_change | error to the exact route, keep 1200 | keep 2400 |
+|---|---|---|---|
+| 64, the half head of 128 | | 0.073 | 0.070 |
+| 128 | 0.052 | 0.025 | 0.021 |
+| 256 | 0.019 | 0.021 | 0.012 |
+
+Two leads came out of it. Both were measured by joining the stored
+poles again, so TASK kept the Krylov space its stop found at the
+default join.
+
+- A lower join, w_join = f omega_k0 with f below 1, so that TASK takes
+  the peak. On 10 orbitals at f = 0.5 the curve at 128 is 0.045 from
+  the one at 256 and `basis_change` at 128 is 0.060; at f = 0.35 they
+  are 0.001 and 0.016, and the curve at 128 is 0.012 from the one at
+  256 with the default join. On 6 orbitals the error to the exact route
+  stays 0.021 for every f with the TASK of the default join (0.013 with
+  a TASK stopped at its own join, see the next section), while
+  `basis_change` at 128 falls from 0.052
+  to 0.0044 at f = 0.5 and 1e-4 at f = 0.35. There both heads share one
+  TASK, which does not depend on maxm, and the fade removes the tail
+  where they differ. So a lower join makes the certificate blind to the
+  part of the error that TASK carries.
+- A certificate of the tail against TASK: the largest distance between
+  the curve of the tail and the curve of TASK, each without its share,
+  in the band w_join/2 to w_join, where both are valid. It followed the
+  true error on both heads (the table above, and 0.013 against 0.021 to
+  0.025 on 6 orbitals at 128, 0.105 against 0.070 at 64). Its band was
+  chosen after seeing the data.
+
+### A lower join, and the tail against TASK
+
+What happens to the error of the curve, and to the certificates, when
+TASK takes the curve from a scale below omega_k0? We measured it on
+2026-12-17 and 18 on four heads, each against a reference. The join is
+w_join = f omega_k0, set by the opt-in keyword `join_factor=f` of
+`head_tail_poles`, `cluster_poles` and `cluster_didv`. The default,
+None, is f = 1, the route of before bit for bit. With info=True the info
+dict also carries `tail_against_task`: the largest distance between the
+curve of the tail and the curve of TASK, each without its share, for
+w_join/2 <= |w| <= w_join (`TAIL_TASK_BAND`), in units of the peak of
+the joined curve. It is a number only, with no bound and no warning. The
+scripts and the results are on d22 in `/l/ladovj1/agents/wjoin/run/`
+(`wjlib.py`, `anchor512.py`, `factors.py`, `small.py`, `keeptail.py`,
+`ana_small.py`, `ana_big.py`, and the `*.log` and `*.pkl` files they
+wrote).
+
+First, the anchor of the 10-orbital head of the previous section. We
+solved it at maxm 512: the hand-over basis has 1608 states and the head
+energy is -6.8127284278, 1.1e-9 below the one at 256 and 1.9e-7 below
+the one at 128 (the scan took 519 s, the run 810 s and 2.0 GB, on two
+cores). TASK at 512 would not fit in memory (an estimate, not run: about
+16 GB for its Krylov store), so the anchor joins the tail of 512 with
+the TASK of the head at 256. TASK does not move with maxm on this head:
+the TASK curves of 128 and 256 differ by 1e-4 of the peak on the whole
+grid, and those of 64 and 256 by 9e-4. In units of the peak of the
+anchor (1.134):
+
+| | maxm 64 | 128 | 256 | 512 |
+|---|---|---|---|---|
+| curve against the anchor, default join | 0.193 | 0.187 | 0.006 | 0 |
+| weight of the tail | | 0.760 | 0.922 | 0.980 |
+| tail against TASK, 0.125 to 0.25 omega_k0 | | 0.005 | 0.002 | 0.003 |
+| tail against TASK, 0.25 to 0.5 omega_k0 | | 0.147 | 0.013 | 0.013 |
+| tail against TASK, 0.5 to 1 omega_k0 | | 0.198 | 0.011 | 0.030 |
+| tail against TASK, 1 to 2 omega_k0 | | 0.504 | 0.052 | 0.056 |
+
+So the curve at 256 is the anchor to 0.006, at |w| = 0.34 in the fade,
+and the one at 128 is 0.187 off. Below omega_k0/2 the tails of 256 and
+512 agree to 5e-4, and both stay 0.013 from TASK. Above omega_k0/2 the
+tail still moves with maxm, by 0.03 to 0.05 from 256 to 512, while TASK
+does not. Part of that is the keep of the tail: at 512 the hand-over
+basis has 1608 states, more than keep 1200, so the first shell of the
+tail cuts it hard. The tail of the same head at keep 2400
+(`keeptail.py`) moves by 0.019 at 0.5 to 1 omega_k0 and by 0.047 at 1 to
+2 omega_k0, toward TASK: it is 0.001, 0.011, 0.011 and 0.015 from TASK
+in the four bands of the table. The anchor joined with this tail moves
+by 0.005 at the default join, and the curve at 256 is 0.003 from it. The
+numbers below use the anchor at keep 1200, the keep of the route;
+against the anchor at keep 2400 the errors of the 10-orbital head change
+by 2e-3 at most.
+
+Second, the join factor on the four heads. The dimer and the trimer are
+those of `tests/test_nrgclustermps.py` (maxm 24, keep None, T = 0, b =
+0.5), against the exact route, on v3; "python" gives the same errors and
+the same `tail_against_task` to three digits, and `basis_change` within
+20%. The head of 6 orbitals is at maxm 128, against the exact route at
+keep 2400 (job E of the previous section). The head of 10 orbitals is at
+maxm 128, against the anchor with the default join. The error,
+`basis_change` and `tail_against_task` are in units of the peak of the
+reference. TASK runs with its stop and the default nkry = 90; a cap of
+180, run wherever 90 did not converge, gave the same blocks and the same
+numbers. "Held" means that the stop on the curve fired but the poles
+failed the residual gate, so the result is not converged and warns.
+
+| head | f | error | sum rule - 1 | TASK blocks, stop | TASK time | basis_change | tail against TASK |
+|---|---|---|---|---|---|---|---|
+| dimer | 1 | 0.083 | -3.3e-2 | 25, passed | 0.17 s | 0.775 | 0.103 |
+| dimer | 0.5 | 0.073 | -3.4e-3 | 30, passed | 0.18 s | 0.650 | 0.048 |
+| dimer | 0.35 | 0.063 | -4.8e-3 | 30, passed | 0.18 s | 0.375 | 0.055 |
+| trimer | 1 | 0.329 | -0.28 | 25, passed | 0.16 s | 0.017 | 0.886 |
+| trimer | 0.5 | 0.108 | -3.3e-2 | 25, passed | 0.16 s | 0.027 | 0.303 |
+| trimer | 0.35 | 0.025 | -7.7e-3 | 25, passed | 0.17 s | 0.026 | 0.144 |
+| 6 orbitals | 1 | 0.021 | +5.5e-3 | 30, held | 47 s | 0.052 | 0.014 |
+| 6 orbitals | 0.5 | 0.013 | +5.5e-6 | 40, passed | 61 s | 0.0045 | 0.0024 |
+| 6 orbitals | 0.35 | 0.013 | +7.0e-6 | 40, passed | 61 s | 1e-4 | 2e-4 |
+| 10 orbitals | 1 | 0.187 | +5.9e-3 | 45, held | 181 s | 0.097 | 0.198 |
+| 10 orbitals | 0.5 | 0.046 | +1.1e-2 | 45, held | 182 s | 0.060 | 0.147 |
+| 10 orbitals | 0.35 | 0.012 | -2.2e-4 | 45, held | 178 s | 0.016 | 0.035 |
+
+The lower join lowers the error on all four heads, and most where the
+tail is far from TASK just below omega_k0: the trimer at maxm 24 (the
+tail is 0.89 off the exact route at omega_k0/2 to omega_k0, TASK 0.007)
+and the 10 orbitals at 128. At f = 0.35 the curve of the 10-orbital head
+at 128 is the anchor at the same join to 0.001, so the bond dimension is
+no longer its error. The sum rule improves too: the anchor itself has a
+weight of 0.9947 at f = 1, 0.9986 at 0.5 and 0.9995 at 0.35, since TASK
+has the whole weight (1 to 1e-15) and the tail at 512 has 0.980.
+
+What is left is the distance between TASK and the NRG tail near
+omega_k0, which neither maxm nor nkry moves, and keep only slowly. On 10
+orbitals the anchor moves by 0.012 from f = 1 to f = 0.35 (0.011 at keep
+2400), and the tail at 512 and keep 2400 is still 0.011 to 0.015 from
+TASK between 0.25 and 2 omega_k0. On 6 orbitals TASK at 128 and 256 are
+equal to 1e-5, and they are 0.006, 0.013 and 0.012 from the exact route
+at 0.25 to 0.5, 0.5 to 1 and 1 to 2 omega_k0, while the tail at 256 is
+0.001 and 0.002 from it in the first two bands (the exact route moves by
+0.002 there from keep 1200 to 2400). So on 6 orbitals the lower join
+trades the error of the tail at 128, 0.026, for this offset of TASK,
+0.013. Which of the two is closer to the continuum we did not check: the
+reference of the route is the NRG of the same Lambda and z.
+
+The Krylov stop is not the problem the lower join could have brought. On
+10 orbitals the stop holds at 45 blocks for every f and both caps, with
+the residual gate failed (ratio 1.20), so `converged` is False at every
+join. But TASK alone with no stop moves by less than 5e-5 of the peak in
+every band from 45 to 90 and to 180 blocks (146, 314 and 755 s), so here
+the gate is a false alarm, and the lower join hands the peak to a TASK
+that is converged in nkry and in maxm. On 6 orbitals the stop of the
+default join holds at 30 blocks (ratio 1.16), the lower joins pass at
+40, and TASK alone does not move from 45 to 180 blocks. The stop of a
+lower join asks TASK to converge at a lower |w|, and it takes more
+blocks for that: with the 30 blocks of the default join, f = 0.5 on 6
+orbitals was 0.021 off instead of 0.013 (the lead of the previous
+section). The cost is at most these 30% of TASK.
+
+`basis_change` under a lower join reads only the part of the error that
+the tail carries, so it falls with it. It stays honest on 10 orbitals
+(0.016 for 0.012) and on the trimer (0.026 for 0.025), conservative on
+the dimer, and it is blind on 6 orbitals (1e-4 for 0.013), where the
+error left is the offset of TASK, the same at every maxm. At the default
+join it reads the error 20 times low on the trimer and 2 times low on 10
+orbitals.
+
+`tail_against_task` at the default join follows the error within a
+factor 0.66 to 2.7 on the four heads (0.103 for 0.083, 0.886 for 0.329,
+0.014 for 0.021, 0.198 for 0.187), and the larger of it and
+`basis_change` is above the error on all four. Under a lower join its
+band moves down with w_join, where the tail is better: it reads 3 to 6
+times high on the trimer and on 10 orbitals, and it is blind on 6
+orbitals, like `basis_change`.
+
 ## 9b. Two baths
 
 What changes when two metals couple to the cluster at two different

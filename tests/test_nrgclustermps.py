@@ -525,7 +525,8 @@ def test_refusals():
 # The certificates of head_tail_poles(info=True) (step 4 of the plan,
 # section 7). The bounds are provisional; the calibration on M2 and M3 is
 # docs/new_methods/impurity_cluster_nrg/calibrate_certificates.py.
-INFO_KEYS = {"basis_change", "handover_change", "ecut_next", "ecut_next_min",
+INFO_KEYS = {"basis_change", "handover_change", "tail_against_task",
+             "ecut_next", "ecut_next_min",
              "tail_weight", "task_missing", "task_krylov", "converged",
              "cost", "bounds"}
 
@@ -647,6 +648,46 @@ def test_handover_change_is_zero_on_whole_blocks(version):
     assert info["task_missing"] is None
     assert info["converged"] is True
     assert "head_half" not in c.__dict__
+
+
+@pytest.mark.parametrize("version", ["python"])
+def test_every_join_factor_gives_the_exact_route_on_an_exact_head(version):
+    """The join moved down (join_factor, w_join = join_factor omega_k0)
+    on a head where both routes are exact: the exact head of exact_head,
+    whose one-site tangent space holds the whole space orthogonal to the
+    state (TASK is the exact route, test_task_on_an_exact_head_is_the_
+    exact_route), and the whole block as the hand-over basis (the tail is
+    the exact route, M1). Then the joined poles are the exact ones at
+    every factor, since the shares of the two routes sum to 1, and
+    tail_against_task, the tail against TASK each without its share, is
+    zero to rounding. TASK builds all nkry blocks (task_tol=None): with
+    the stop it ends before the Krylov space is exhausted, and the
+    resolvent was 1.6e-4 off. Measured on 2026-12-17 ("python"): the
+    resolvent within 8e-12 of its largest value and tail_against_task
+    below 3.4e-12, at the default and at the factors 1, 0.5 and 0.35.
+    The default (no factor) joins at omega_k0 itself."""
+    c = exact_head(version)
+    eps, t = wilson(3)
+    tips = {"o0": 0, "o1": 1}
+    rr = exact_route(CLUSTERS["dimer"], [1.0, 0.0], tips, eps, t, 0.12, 0.0,
+                     bins_per_decade=None)
+    kw = dict(keep=None, basis="plain", export=whole_block(c, 1),
+              states=None, Lambda=2.0, nkry=60, task_tol=None, info=True,
+              check_basis=False, es=ES, b=0.6, bins_per_decade=None)
+    for f in (None, 1.0, 0.5, 0.35):
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore", RuntimeWarning) # handover
+            r, info = nrgclustermps.head_tail_poles(c, 1, tips,
+                                                    join_factor=f, **kw)
+        if f is None:
+            assert r.w_join == r.omega_k0
+        else:
+            assert r.w_join == pytest.approx(f*r.omega_k0, rel=1e-14)
+        for k, (o, w) in rr.by_operator.items():
+            ref = resolvent(o, w)
+            dev = np.max(np.abs(resolvent(*r.by_operator[k]) - ref))
+            assert dev < 1e-9*np.max(np.abs(ref)), (f, k)
+        assert info["tail_against_task"]["max"] < 1e-9, f
 
 
 @pytest.mark.parametrize("version", ["python"])
