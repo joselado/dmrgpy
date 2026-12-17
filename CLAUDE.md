@@ -595,6 +595,13 @@ Pure-Python backend (`.claude/rules/pyitensor.md`):
 - `"python"` DMRG mixes noise into its Lanczos starts (`_noisy_start`), on
   the first sweep of a fresh start only; do NOT remove it and do NOT widen
   it (`test_audit_2026_10_23_leads.py`).
+- The first sweep of a fresh plain `"python"` solve takes Lanczos local
+  solves (`dmrg.FRESH_SWEEP_LANCZOS`) from a start centered on site 1,
+  since four preconditioned Davidson steps from a random start steered
+  some starts into the penalized block of a frozen spin; a plain solve
+  that leaves a site of `fc.penalized` empty or doubly occupied is solved
+  again with a `FrozenChargeWarning` (`groundstate.check_frozen_charge`).
+  Do NOT go back to Davidson there (`test_frozen_spin_charge.py`).
 - A real H from a real state is swept in float64 on `"python"`
   (`backend.real_arithmetic`, `chain._real_mpo` refuses rather than cuts),
   and the state leaves the solve complex128; a store that may receive the

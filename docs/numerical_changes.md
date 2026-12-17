@@ -4490,3 +4490,39 @@ the largest weight, or the other way round, so a list of raw poles can
 gain or lose such a pole. T > 0, `store="full"`, `shells=` and the device
 route do not change (`tests/test_impurity_cluster_nrg.py`,
 `tests/test_nrgsu2.py`).
+
+## The 2026-12-17 first sweep of a fresh `"python"` solve
+
+On `"python"` the local solves of the first sweep of a fresh plain ground
+state are Lanczos of 10 steps (`dmrg.FRESH_SWEEP_LANCZOS`), not the
+preconditioned Davidson solve, and `dmrg()`, `dmrg_excited()` and
+`dmrg_generalized()` bring the start to its center on site 1 before the
+first sweep. Before, some fresh starts of a chain with frozen spins (the
+chains of `ysr` with a charge penalty on the spin sites) ended with a spin
+site empty or doubly occupied, Upen or more above the ground state, with
+converged sweeps and no warning: 1 in 1500 starts of
+`ysr.anderson_spin_chain(3, 3, site=1)` at the default bond ramp, 8 in
+300 with the ramp started at maxdim 2, 4.89 above ED. None of 1500 and
+600 does so now. Every fresh plain `"python"` ground state moves within
+its solver accuracy (by 9e-13 on a 100-site Heisenberg chain at maxm 128,
+6e-10 on a 40-site Hubbard chain at maxm 64), and solves of few sweeps
+end closer to the ground state (three sweeps of an 8-site spin chain on
+a metal at maxm 32: 8e-8 to 2e-7 above ED, against 2e-6 to 2e-5). The
+excited states, `gs_energy_generalized` outside a sector, the upper band
+edge of the KPM window (`_maximum_energy`, in a sector too, since it
+passes no penalty) and a warm start that the caller built with its center
+elsewhere than site 1 (a state from `applyoperator` given to
+`set_initial_wf_guess` or `wf0=`) move through the start gauge, at their
+solver accuracy. A warm start from a solved state, which has its center
+on site 1 already, and the ground-state and excited-state solves of a
+conserved sector do not change.
+
+After a plain DMRG solve, on every session backend, a state with weight
+above 1e-6 outside one electron per frozen spin site
+(sum_p <(N_p - 1)^2> over `fc.penalized`, where no term of H moves
+charge) is now solved again from a fresh start with a
+`groundstate.FrozenChargeWarning`; a state that misses again is returned
+with the warning, and `gs_certificate["frozen_charge"]` holds the weight.
+The `ysr` builders `kondo_chain`, `island_chain` and
+`spin_chain_on_metal` now set `fc.penalized`, which `anderson_spin_chain`
+already had (`tests/test_frozen_spin_charge.py`).

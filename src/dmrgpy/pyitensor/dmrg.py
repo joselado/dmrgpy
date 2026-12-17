@@ -434,6 +434,31 @@ _NOISE_RNG = np.random.default_rng(0)
 # of chain_session.h's dmrg_niter_ (see the comment there for why ITensor's
 # own default of 2 is too few). The sweep schedule's niter can raise it.
 DAVIDSON_NITER = 4
+# The local solves of the first sweep of a fresh plain solve (dmrg() with
+# noisy_start, no charge penalty, no Lanczos floor of its own) are Lanczos
+# with this many steps, not the Davidson solve. The first sweep starts from
+# a random state whose energy is far above the ground state, and the Jacobi
+# correction (D - theta)^-1 r of a few Davidson steps grows the components
+# whose diagonal is near that energy. When H conserves a local charge, those
+# are the blocks a penalty puts high. On ysr.anderson_spin_chain(3, 3,
+# site=1) (np.random.seed(739)) the first local solve, with the frozen spin
+# of site 0 inside it and a gap of 5 between its one-electron block and the
+# others, ended at a Ritz value of +4.88 and took the weight of one electron
+# there from 0.32 to 0.03. The sweep left 2e-9 of it, no later solve brings
+# a block of a conserved charge back from there, and the state ended 4.89
+# above the ground state with converged sweeps and no warning. Lanczos has
+# no preconditioner to steer it. Fresh starts of that chain at 30 sweeps,
+# maxm 64, with the frozen spins below one half of their one-electron weight
+# after the first sweep / ending above the ground state: 12 / 1 of 1500 with
+# 4 Davidson steps and no start gauge (_start_at_site_one), 0 / 0 of 1500
+# with this and the gauge, and on the ramp started at maxdim 2, 8 of 300
+# ending above against 0 of 600. More Davidson steps help only by
+# overpowering the steering (at 40 sweeps with the gauge, 10 steps: 12 of
+# 1500 ending above, 20: 1, 40: 0) and cost 1.70x on a 40-site Heisenberg
+# chain at maxm 128 without the ramp, where this costs 1.09x; on the ramp
+# (100 sites at maxm 128, 40-site Hubbard at maxm 64) the cost is within the
+# noise of the timing (test_frozen_spin_charge.py).
+FRESH_SWEEP_LANCZOS = 10
 # The excited-state (overlap-penalized) solve needs more on its last sweeps:
 # with 4 or 8 steps the excited-state tests missed ED by up to 3e-4 and lost
 # orthogonality at 2.6e-5, while 20 steps with a 1e-8 residual stop reach ED.
@@ -688,12 +713,14 @@ def _local_ground_state(L, Lbra, R, Rbra, H, ket, i, niter, niter_floor=None,
     The solve is _davidson_ground_state with max(niter, DAVIDSON_NITER)
     steps, which leaves the converging to the sweeps, as ITensor's dmrg()
     does. niter_floor, when given, selects the Lanczos solve with that
-    minimum Krylov dimension instead (see the comment below); only the
+    minimum Krylov dimension instead (see the comment below); the
     spectral-bound solve passes it, whose answer is a window edge rather
-    than a state. noise, when positive, mixes a random vector into the
-    start (_noisy_start). penalty, when given, is (P, PL, PLbra, PR, PRbra):
-    an MPO that H already contains and its environments, whose diagonal is
-    taken out of the one that sets the Davidson stop (see dmrg()). shift
+    than a state, and so does the first sweep of a fresh plain solve
+    (FRESH_SWEEP_LANCZOS). noise, when positive, mixes a random vector
+    into the start (_noisy_start). penalty, when given, is (P, PL,
+    PLbra, PR, PRbra): an MPO that H already contains and its
+    environments, whose diagonal is taken out of the one that sets the
+    Davidson stop (see dmrg()). shift
     is the constant of H, taken out of that scale too
     (_davidson_ground_state)."""
     matvec, order_in, shape, x0 = two_site_heff(L, Lbra, H, ket, i, R, Rbra,
@@ -875,6 +902,44 @@ def _dmrg_one_sweep(psi, H, maxdim, cutoff, niter, niter_floor=None,
     return energy
 
 
+def _start_at_site_one(psi, penalty=None):
+    """Bring psi to mixed-canonical form with its center on site 1, by a
+    lossless QR sweep (tdvp._gauge_center), before the first sweep of
+    dmrg(), dmrg_excited() and dmrg_generalized() outside a sector. The
+    first half-sweep runs left to right, and its local problem at bond
+    (i, i+1) is the projection of H only when the tensors right of i+1 are
+    right-orthogonal. randomMPS returns the center on the last site, so
+    every right environment of that half-sweep was the overlap matrix of a
+    left-canonical block, not an isometry, and the local solve was a
+    generalized eigenproblem solved as a plain one. On
+    ysr.anderson_spin_chain(3, 3, site=1) (bond-ramp start at maxdim 10,
+    np.random.seed(453)) the gap of about 5 between one electron and none
+    on a frozen spin came out as 0.02 at the first bond, and the first
+    sweep left 2e-5 of the weight of one electron there, 4.89 above the
+    ground state at the end. That start is right with the gauge, but the
+    gauge alone does not lower the rate of such misses (4 of 1500 starts
+    against 1 of 1500 without it); the Lanczos first sweep
+    (FRESH_SWEEP_LANCZOS) does. On the 8-site spin chain on a metal of
+    test_gs_convergence_check.py at maxm 32, three sweeps ended 3e-7 to
+    2e-6 above ED with the gauge and 2e-6 to 2e-5 without it, over six
+    starts. ITensor's dmrg() calls psi.position(1), as tdvp_step and the
+    CBE sweep do here.
+
+    A sector solve (penalty given) keeps its start as it is: its start,
+    sector.sector_mps, also has its center on the last site, and the gauge
+    there moves the leak of the truncated splits that
+    test_audit_2026_12_10_sector_leak.py exercises (an 80-site chain at
+    maxm 4, one sweep: largest <(Q-q)^2> before the projection 1.1e-7 with
+    it, above 1e-6 without), so it was left to the work on the sector
+    route. A no-op on a state already centered on site 1, which every
+    solve leaves behind."""
+    if penalty is not None:
+        return
+    from .tdvp import _gauge_center
+    if psi.center != 1:
+        _gauge_center(psi, 1)
+
+
 def dmrg(psi, H, sweeps, quiet=True, niter_floor=None, noisy_start=True,
          penalty=None, record=None, shift=0.0):
     """Two-site ground-state DMRG. Mutates psi in place and returns the
@@ -883,7 +948,10 @@ def dmrg(psi, H, sweeps, quiet=True, niter_floor=None, noisy_start=True,
     throughout, and minus the excited-state penalty overload -- see
     dmrg_excited() for that). niter_floor switches _local_ground_state to
     its Lanczos solve with that minimum Krylov dimension; leave it alone
-    except for a spectral-bound solve.
+    except for a spectral-bound solve. Without it and without penalty, a
+    fresh start (noisy_start) takes that Lanczos solve on its first sweep,
+    with FRESH_SWEEP_LANCZOS steps, and psi is first brought to its center
+    on site 1 (_start_at_site_one).
     noisy_start=False keeps psi's own sector (_noisy_start), for a warm
     start the caller chose, such as one member of a degenerate level.
 
@@ -914,14 +982,20 @@ def dmrg(psi, H, sweeps, quiet=True, niter_floor=None, noisy_start=True,
     solves leaves out of its scale (_davidson_ground_state)."""
     global _NOISE_RNG
     _NOISE_RNG = np.random.default_rng(0) # the same solve twice, bit for bit
+    _start_at_site_one(psi, penalty)
     energy = None
     # the right environments one sweep leaves for the next (see
     # _dmrg_one_sweep): H, the penalty and psi are fixed between sweeps here
     envs = {}
     for sweep_i in range(sweeps.nsweep):
         maxdim, cutoff, noise, niter = sweeps.at(sweep_i)
+        floor = niter_floor
+        if (noisy_start and sweep_i == 0 and penalty is None
+                and niter_floor is None):
+            # a fresh plain solve, first sweep (0 or None: Davidson)
+            floor = FRESH_SWEEP_LANCZOS or None
         bonds = [] if record is not None else None
-        energy = _dmrg_one_sweep(psi, H, maxdim, cutoff, niter, niter_floor,
+        energy = _dmrg_one_sweep(psi, H, maxdim, cutoff, niter, floor,
                                  noise if noisy_start and sweep_i == 0 else 0.0,
                                  penalty, record=bonds, envs=envs,
                                  shift=shift)
@@ -1029,6 +1103,7 @@ def dmrg_generalized(psi, H, A, sweeps, quiet=True, lam0=None, penalty=None):
     and passing it takes its diagonal out of the Davidson stop scale of the
     local solves. None (outside a sector) leaves the sweeps as they were.
     """
+    _start_at_site_one(psi, penalty)
     lam = lam0
     if lam0_is_unset(lam):
         a0 = inner(psi, A, psi).real
@@ -1300,6 +1375,7 @@ def dmrg_excited(psi, H, penalty_states, weight, sweeps, quiet=True,
     sweep run: the largest change of a local eigenvalue against the
     previous sweep (None for the first one). shift is the constant of H,
     as in dmrg()."""
+    _start_at_site_one(psi, penalty)
     n = psi.length()
     k_states = len(penalty_states)
     charge_penalty = penalty
