@@ -701,11 +701,12 @@ def _site_f(comps, U, nk):
     return F
 
 
-def _carry(blocks, comps, U, dQ):
+def _carry(blocks, comps, U, dQ, kept_next=None):
     """A spin-1/2 tensor operator of the first sites, O x 1, between all
     multiplets of the next shell, from its reduced blocks between the kept
     multiplets of the previous one (old_coef per piece), as
-    nrgspectral._carry."""
+    nrgspectral._carry, kept_next (the kept multiplets per label of the
+    next shell, for a shell that _Lean.trim cuts at T = 0) included."""
     out = {}
     pos = {lab: {(l, a): (o, k) for l, a, o, k in cl}
            for lab, (cl, d) in comps.items()}
@@ -726,6 +727,12 @@ def _carry(blocks, comps, U, dQ):
                     o2, k2 = pos[lo][(lp, a)]
                     left.append(U[lo][o2:o2+k2])
                     right.append(c*(blocks[(lp, l)][:k2, :k] @ U[li][o:o+k]))
+            if left and kept_next is not None: # T = 0, to be trimmed
+                out[(lo, li)] = nrgspectral._without_discarded_pairs(
+                    np.concatenate(left, axis=0),
+                    np.concatenate(right, axis=0),
+                    kept_next.get(lo, 0), kept_next.get(li, 0))
+                continue
             if left:
                 out[(lo, li)] = (np.concatenate(left, axis=0).T
                                  @ np.concatenate(right, axis=0))
@@ -766,10 +773,22 @@ def iterate(start, eps, t, keep=400, keep0=KEEP0_SAME, stop_omega=None,
         omega = abs(tk) if tk != 0.0 else sh.omega # a decoupled site
         nk_new = _truncate(erel, keep, omega)
         U = {lab: V for lab, (_, V) in eig.items()}
+        done = stop_omega is not None and omega <= stop_omega
+        # at T = 0 a shell that _Lean.trim cuts (every one but the last)
+        # is read without its discarded-discarded blocks, so _carry does
+        # not form them; the last shell is read whole
+        kept_next = None
+        if (_lean is not None and _lean.T == 0.0 and not done
+                and j < len(eps) - 1):
+            kept_next = nk_new
         ops = {}
         for name, blocks in sh.ops.items():
             kept = {key: M for key, M in blocks.items()
                     if nk.get(key[0], 0) > 0 and nk.get(key[1], 0) > 0}
+            if kept_next is not None:
+                ops[name] = _carry(kept, comps, U, start.shift[name],
+                                   kept_next=kept_next)
+                continue
             ops[name] = _carry(kept, comps, U, start.shift[name])
         if _lean is not None:
             sh.ops = None # its kept-kept blocks, read by _carry just above
@@ -777,7 +796,6 @@ def iterate(start, eps, t, keep=400, keep0=KEEP0_SAME, stop_omega=None,
         sh = _Shell(e=erel, e0=sh.e0 + e0, de=e0, nk=nk_new, U=U, comps=comps,
                     ops=ops, omega=omega)
         shells.append(sh)
-        done = stop_omega is not None and omega <= stop_omega
         if done:
             why = "omega"
         if _lean is not None and not done and j < len(eps) - 1:

@@ -4439,3 +4439,20 @@ there: the smallest residual was 7% to 12% low at 10 spins, 40% high at
 more at 16 spins. `compress_method="deterministic"`, a conserved sector,
 v2 and `julia_live` keep the old route, with its error, and the default
 `exact_residuals=False` does not change.
+
+## The 2026-12-17 carry of the NRG shells at T = 0
+
+At T = 0 the exact-shell NRG of `nrgspectral.spectral_poles` (storage
+"lean", the default, and "disk") and of `nrgsu2.spectral_poles` no longer
+forms the discarded-discarded block of an operator it carries to a shell
+that is cut, since no pole reads it there. The other blocks come from
+products of other shapes, so the poles move by rounding: by at most
+4.4e-16 of the largest weight on the models of the tests, with 20 to 90%
+of the weights the same to the bit. Every T = 0 result on these routes
+moves in the same way: `impurity_poles`, `impurity_didv`, `chain_poles`
+and the NRG tails of `nrgmps` and `nrgclustermps`. A raw pole whose
+weight was exactly zero can now be a rounding remnant of about 1e-19 of
+the largest weight, or the other way round, so a list of raw poles can
+gain or lose such a pole. T > 0, `store="full"`, `shells=` and the device
+route do not change (`tests/test_impurity_cluster_nrg.py`,
+`tests/test_nrgsu2.py`).

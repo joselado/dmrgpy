@@ -573,7 +573,9 @@ def test_start_cut_warns_only_when_the_cut_drops_exchange():
 
 @pytest.mark.parametrize("bins_per_decade,T,keep0,stop", [
     (200, 0.002, None, {}),
-    (None, 0.002, "keep", {"stop_tol": 0.05, "stop_extra": 2})])
+    (None, 0.002, "keep", {"stop_tol": 0.05, "stop_extra": 2}),
+    (200, 0.0, None, {}),
+    (200, 0.0, "keep", {"stop_tol": 0.05, "stop_extra": 0})])
 def test_lean_storage_gives_the_poles_of_the_full_one(T, keep0, stop,
                                                       bins_per_decade):
     """store="lean" (the default) keeps of each shell but the last only
@@ -581,13 +583,15 @@ def test_lean_storage_gives_the_poles_of_the_full_one(T, keep0, stop,
     the operators and, at T > 0, the part of the backward step that its
     discarded states give, and bins the discarded pairs in the forward
     pass when the mesh is known before it (T > 0 and no stop_tol here).
-    The poles are those of store="full", which keeps every block, to
-    roundoff (measured below 6e-17, with weights up to 0.2), and so
-    does "disk" (not bit for bit: the arrays it reads back through a
-    memory map can sit at another alignment, which BLAS may round
-    differently). Two tip
+    At T = 0 the carry of a shell but the last does not form its
+    discarded-discarded blocks. The poles are those of store="full",
+    which keeps and forms every block, to roundoff (measured below
+    6e-17, with weights up to 0.2), and so does "disk" (not bit for bit:
+    the arrays it reads back through a memory map can sit at another
+    alignment, which BLAS may round differently). Two tip
     operators, keep below the cluster and the chain cut at several
-    shells."""
+    shells. At T = 0 the poles are binned, since the raw ones of "full"
+    also hold the discarded pairs, at weight zero."""
     st = random_cluster("hub", 0)
     ops = dict(st.ops)
     ops["e_up"] = ops["d_up"] # a second operator, a copy of the first
@@ -620,6 +624,59 @@ def test_lean_storage_gives_the_poles_of_the_full_one(T, keep0, stop,
     assert lean.stored_bytes == r["disk"].stored_bytes
     binned = T == 0.0 or (bins_per_decade is not None and not stop)
     assert lean.stored_bytes < full.stored_bytes/(3 if binned else 1.2)
+
+
+def full_carry(carry):
+    """carry without its kept_next: every block formed, as before the
+    T = 0 carry."""
+    def full(*args, **kw):
+        kw.pop("kept_next", None)
+        return carry(*args, **kw)
+    return full
+
+
+def pole_difference(a, b):
+    """The largest difference of two lists of raw poles (w, W) on the
+    same shells, with the weights at one energy summed. A pole in one
+    list only counts in full: the raw route drops a weight that is
+    exactly zero, which a rounding of the other route need not be."""
+    u, inv = np.unique(np.concatenate([a[0], b[0]]), return_inverse=True)
+    return np.max(np.abs(np.bincount(inv, weights=np.concatenate(
+        [a[1], -b[1]]))))
+
+
+@pytest.mark.parametrize("T,stop,deg_tol", [
+    (0.0, {"stop_tol": 0.05, "stop_extra": 0}, nrgspectral.DEG_TOL),
+    (0.0, {}, 4.0),
+    (0.002, {}, nrgspectral.DEG_TOL)])
+def test_t0_carry_gives_the_poles_of_the_full_carry(monkeypatch, T, stop,
+                                                    deg_tol):
+    """At T = 0 the lean storage reads no discarded-discarded block of an
+    operator off a shell but the last, so the carry does not form it.
+    Every raw pole is that of the carry of every block, at the same
+    energy and with its weight to rounding (measured below 2.2e-16 of
+    the largest weight on the models of this file, of
+    test_nrgspectral.py and test_nrgsu2.py), with the chain cut at the
+    fixed point (the last shell is then carried again in full) and with
+    a ground manifold (deg_tol) wide enough to reach discarded states of
+    the last shell. At T > 0 the carry is the old one, bit for bit."""
+    st = random_cluster("hub", 0)
+    kw = dict(n=16, D=0.5, keep=60, keep0="keep", T=T, deg_tol=deg_tol,
+              bins_per_decade=None, **stop)
+    new = nrgspectral.impurity_poles(st, 0.03, **kw)
+    monkeypatch.setattr(nrgspectral, "_carry", full_carry(nrgspectral._carry))
+    old = nrgspectral.impurity_poles(st, 0.03, **kw)
+    assert new.nshells == old.nshells
+    if stop:
+        assert new.stop == "fixed point" and new.nshells < 17
+    top = np.max(np.abs(old.weight))
+    for name in st.ops:
+        p0, p1 = old.by_operator[name], new.by_operator[name]
+        if T > 0.0:
+            assert np.array_equal(p0[0], p1[0])
+            assert np.array_equal(p0[1], p1[1])
+        else:
+            assert pole_difference(p0, p1) < 1e-14*top
 
 
 def _dense_carry(blocks, nk, comps, U, shift, dev=None, Ud=None):

@@ -246,6 +246,53 @@ def test_binned_poles_equal_the_abelian_route(T):
     np.testing.assert_array_equal(rs.nkept, ra.nkept)
 
 
+def pole_difference(a, b):
+    """The largest difference of two lists of raw poles (w, W) on the
+    same shells, with the weights at one energy summed. A pole in one
+    list only counts in full: the raw route drops a weight that is
+    exactly zero, which a rounding of the other route need not be."""
+    u, inv = np.unique(np.concatenate([a[0], b[0]]), return_inverse=True)
+    return np.max(np.abs(np.bincount(inv, weights=np.concatenate(
+        [a[1], -b[1]]))))
+
+
+@pytest.mark.parametrize("T,stop_omega,deg_tol", [
+    (0.0, None, 4.0), (0.0, 0.1, nrgspectral.DEG_TOL),
+    (0.03, None, nrgspectral.DEG_TOL)])
+def test_t0_carry_gives_the_poles_of_the_full_carry(monkeypatch, T,
+                                                    stop_omega, deg_tol):
+    """At T = 0 the carry of a shell but the last does not form its
+    discarded-discarded blocks, which nothing reads there. Every raw pole
+    is that of the carry of every block, at the same energy and with its
+    weight to rounding (measured below 5e-16 of the largest weight on
+    the models of this file), on a truncated chain that ends at its last
+    site with a ground manifold (deg_tol) wide enough to reach discarded
+    states of the last shell, and on one cut by stop_omega. At T > 0 the
+    carry is the old one, bit for bit."""
+    start = hubbard_shell(CLUSTERS["dimer"], [0.6, 0.8], {"o0": 0, "o1": 1},
+                          mu=0.12)
+    kw = dict(n=10, D=1.0, keep=120, T=T, z=0.4, mesh="zp", Lambda=2.0,
+              bins_per_decade=None, deg_tol=deg_tol)
+    if stop_omega is not None:
+        kw["stop_omega"] = stop_omega
+    new = nrgsu2.impurity_poles(start, 0.05, **kw)
+    real = nrgsu2._carry
+    monkeypatch.setattr(nrgsu2, "_carry", lambda *a, **k: real(*a))
+    old = nrgsu2.impurity_poles(start, 0.05, **kw)
+    assert new.nshells == old.nshells
+    if stop_omega is not None:
+        assert new.stop == "omega" and new.nshells < 11
+    assert truncated(list(new.nkept))
+    top = np.max(np.abs(old.weight))
+    for name in ("o0_up", "o1_up"):
+        p0, p1 = old.by_operator[name], new.by_operator[name]
+        if T > 0.0:
+            assert np.array_equal(p0[0], p1[0])
+            assert np.array_equal(p0[1], p1[1])
+        else:
+            assert pole_difference(p0, p1) < 1e-14*top
+
+
 def dense_reference(model, v, tips, eps, tD, t, mu, T, tol):
     """Poles of a^dag_{u up} of every tip orbital, on the cluster with
     d = sum_i v_i c_i hopping tD onto the chain (eps, t), all of it
