@@ -396,9 +396,22 @@ ED in the sector, ramp against full maxm, on the same draws:
 `kondo_chain(5, J=0.6, Delta=0.1)` at Sz=0 went from 8 of 400 draws at
 +3.27 to 0 of 400, the Kondo scan of 2026-12-06 (n 2 to 6, three J, two
 Delta, 2Sz 0/1/2, maxm 60, ten draws a point) from 11 of 900 to 0 of 900,
-and the surrogate dimer of `test_ysr_parity.py` from 16 of 400 to 3 of
-400 (a wrong S^z split, 3.4e-3 above ED). Every miss had converged=True
-and no warning, and the three dimer misses still have. It costs 1.7x to
+and the surrogate dimer of `test_ysr_parity.py` (J = 0.671) from 16 of
+400 to 3 of 400 (a wrong S^z split, 3.4e-3 above ED). The dimer was
+measured through the warm route of the surrogate tools
+(`paritystate._solve_sector`, sectors 2Sz = 0 and 1 per draw), and the
+same 3 of 400 came back on 2026-12-18 at 9acab9ef and at 517c38d2, on the
+same draws. A cold solve of that dimer in the sector (`gs_energy` after
+`set_conserved_sector(Sz=0)`) misses far more often: 34 of 200 draws
+at 9acab9ef and at 517c38d2, the same draws bit for bit, and 22 of 60 on
+v3, all converged and silent. So the full maxm does not cure a charge of
+this kind; what decides it is the first sweep, whose local solves on the
+environments of a random start keep the block they represent best (a
+block whose weight falls below about 5e-7 in the first two sweeps never
+came back, one above it grew by 2.5 to 3.3 times per sweep). The
+surrogate tools choose the split before the solve since 2026-12-18 (0 of
+400 at J = 0.671, `kondo.md`); the cold route is open. Every miss had
+converged=True and no warning. It costs 1.7x to
 1.9x on a fresh Heisenberg or Hubbard solve of 20 to 100 sites at maxm 64
 (Kondo scan 1.4x, dimer 2.3x), and on a Hubbard chain of 60 sites,
 where maxm 64 and 15 sweeps are not converged, the energy came out 1.6e-6

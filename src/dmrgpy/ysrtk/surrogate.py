@@ -72,9 +72,12 @@ L = 4 for any D/Delta (tests/test_ysr_surrogate.py).
 Sector solves need care. H conserves the charge of each spin site, so
 a DMRG solve keeps the impurity charges of its start; sector_energies
 starts from a state with one electron on each (_warm_sector_solve) and
-checks it. On itensor_version=3 the odd bath sector of a chain converges
-slowly, since one quasiparticle has to spread over all the baths: four
-spins at L = 1 needed 80 sweeps for 1e-12. Near a degeneracy of the
+checks it. With no hopping between the baths (t_b = 0) each block [spin,
+bath] also keeps its fermion parity, and with J12 = 0 its 2Sz, so the
+solve chooses them first (_sector_solve). On itensor_version=3 the odd
+bath sector of a chain converges slowly, since one quasiparticle has to
+spread over all the baths: four spins at L = 1 needed 80 sweeps for
+1e-12. Near a degeneracy of the
 ground state the plain solve that get_stm_spectrum uses can mix in a
 state of the other parity, which shows up in dI/dV (1e-2 of the peak
 height at a gap of 1.7e-3 on a dimer); get_stm_spectrum(parity=True)
@@ -319,7 +322,7 @@ def _impurity_charge_error(fc, mode):
     return float(np.real(fc.vev(q, mode=mode)))
 
 
-def _warm_sector_solve(c):
+def _warm_sector_solve(c, pin=None):
     """Ground state of a sector by DMRG, started where every spin site
     holds one electron.
 
@@ -333,11 +336,17 @@ def _warm_sector_solve(c):
     and then sweep the true H from that state, where the wrong-charge part
     is Upen higher and drops out of the local solves. The first solve gets
     the full nsweeps: with a quarter of them the odd sector of four spins
-    on v3 ended 1.2e-3 above ED instead of 4.7e-4."""
+    on v3 ended 1.2e-3 above ED instead of 4.7e-4.
+
+    pin, when given, is an operator that is zero on the states wanted and
+    at least 1 on the others, and the first solve also gets Upen pin
+    (_sector_solve)."""
     h = c.hamiltonian
     w = 0
     for s, f in zip(c.impurities, c.bath_sites):
         w = w + _hop(c, s, f[0], 0.1*c.Upen)
+    if pin is not None:
+        w = w + c.Upen*pin
     c.set_hamiltonian(h + w)
     from ..groundstate import seed_solve
     with seed_solve(c): # a start, checked by the solve that follows
@@ -346,6 +355,215 @@ def _warm_sector_solve(c):
     c.set_hamiltonian(h)
     c.set_initial_wf_guess(wf)
     return c.gs_energy()
+
+
+# The sector solve of several spins whose baths no hopping joins (t_b = 0).
+# Each block [spin i, bath i] then keeps its own fermion parity, the
+# parity of its 2Sz_i, and with no term between blocks at all (J12 = 0
+# too) it keeps 2Sz_i itself. A DMRG solve keeps the block charges of its
+# first sweeps, and the first stage of _warm_sector_solve, whose hopping
+# binds each spin into a singlet with its bath, put every block at
+# 2Sz_i = 0 in most draws: on the uncoupled dimer of test_ysr_parity.py at
+# J = 0.6, on the free-spin side of the crossing, sector 2Sz = 0 came out
+# 2.6e-2 above ED in 18 of 20 draws on "python" and 10 of 10 on v3
+# (5.3e-3 at J = 0.65, 19 of 20 and 10 of 10), and parity_ground_state
+# returned the odd state for the even one, with no warning; with
+# J12 = 1e-3 the same (10 of 10 on "python"). Near the crossing, at
+# J = 0.671, the first stage picked a split 3.4e-3 too high in 3 of 400
+# solves (2026-12-18). So the block charges are chosen before the solve:
+# - with no term between blocks, the split (2Sz_i) of least sum of the
+#   2Sz sector energies of each block alone (_best_split), pinned in the
+#   first stage, and the solve is checked to end in it;
+# - with terms between blocks that keep the block parities (J12), every
+#   assignment of block parities the sector allows is pinned in turn, up
+#   to PARITY_SCAN_MAX spins, and the lowest solve is kept. Only the
+#   parity is pinned, since J12 mixes the splits of one parity, (1, -1)
+#   with (-1, 1); pinned to one split, v3 ended 6.5e-5 above ED after 20
+#   sweeps.
+# A cold sector solve (set_conserved_sector, gs_energy) has the same
+# problem and is not covered here: on the dimer at J = 0.671 it stopped in
+# a wrong split in 34 of 200 draws on "python" and 22 of 60 on v3.
+# Largest 4^(sites of a block) for which the block energies are taken by
+# ED also on a DMRG call (L = 5); larger blocks are solved by DMRG.
+BLOCK_ED_DIM = 4096
+# A solve of a pinned split counts as in it when sum_i <(2Sz_i - q_i)^2>
+# is below SPLIT_TOL; SPLIT_TRIES fresh solves are made before raising.
+SPLIT_TOL = 1e-6
+SPLIT_TRIES = 3
+# The largest number of spins whose 2^(N-1) parity assignments of a
+# sector are all solved; above it the parities of the first stage are
+# kept, with a warning.
+PARITY_SCAN_MAX = 4
+# the first letter of the operators that move one electron
+_ODD_NAMES = ("C", "A")
+
+
+def _block_sites(fc):
+    """The sites of each block [spin i, bath i] of a surrogate chain."""
+    return [[s] + list(f) for s, f in zip(fc.impurities, fc.bath_sites)]
+
+
+def _block_coupling(fc):
+    """How fc.hamiltonian joins the blocks [spin i, bath i]: "none" when
+    no term acts on two blocks (each block keeps its 2Sz), "parity" when
+    terms join blocks but none moves an odd number of electrons in or out
+    of a block (each block keeps its fermion parity), "charge" when one
+    does, for a single spin and for an H that is not a MultiOperator."""
+    blocks = _block_sites(fc)
+    terms = getattr(fc.hamiltonian, "op", None)
+    if len(blocks) < 2 or terms is None:
+        return "charge"
+    where = {k: i for i, b in enumerate(blocks) for k in b}
+    kind = "none"
+    for term in terms:
+        if term[0] == 0:
+            continue
+        seen, odd = set(), {}
+        for name, k in term[1:]:
+            if name == "Id":
+                continue
+            b = where.get(k, -1)
+            seen.add(b)
+            if str(name)[:1] in _ODD_NAMES:
+                odd[b] = odd.get(b, 0) + 1
+        if any(v % 2 for v in odd.values()):
+            return "charge"
+        if len(seen) > 1:
+            kind = "parity"
+    return kind
+
+
+def _split_penalty(fc, split):
+    """sum_i (2Sz_i - q_i)^2 over the blocks of fc, split = (q_i)."""
+    out = 0
+    for sites, q in zip(_block_sites(fc), split):
+        s = -int(q)
+        for k in sites:
+            s = s + fc.Nup[k] - fc.Ndn[k]
+        out = out + s*s
+    return out
+
+
+def _parity_penalty(fc, odd):
+    """sum_i (1 - p_i P_i)/2 over the blocks but the last, with P_i the
+    fermion parity of block i and p_i = -1 where odd[i], +1 elsewhere:
+    zero on the states of those parities, 1 per block off them. The last
+    block follows from the sector."""
+    out = 0
+    for sites, o in list(zip(_block_sites(fc), odd))[:-1]:
+        P = 1
+        for k in sites:
+            P = P*(1 - 2*fc.Nup[k])*(1 - 2*fc.Ndn[k])
+        out = out + 0.5*(1 + P) if o else out + 0.5*(1 - P)
+    return out
+
+
+def _block_chain(fc, i):
+    """Block i of a chain whose blocks no term joins, as a chain of its
+    own: the terms of H on its sites, moved to sites 0, 1, ..."""
+    sites = _block_sites(fc)[i]
+    pos = {k: j for j, k in enumerate(sites)}
+    bc = fermionchain.Spinful_Fermionic_Chain_Native(
+        len(sites), itensor_version=fc.itensor_version)
+    h = 0
+    for term in fc.hamiltonian.op:
+        factors = [(name, k) for name, k in term[1:] if name != "Id"]
+        if not factors or any(k not in pos for _, k in factors):
+            continue # a constant, or a term of another block
+        t = term[0]
+        for name, k in factors:
+            t = t*getattr(bc, name)[pos[k]]
+        h = h + t
+    bc.set_hamiltonian(h)
+    bc.maxm, bc.nsweeps, bc.cutoff = fc.maxm, fc.nsweeps, fc.cutoff
+    bc.impurities, bc.bath_sites = [0], [list(range(1, len(sites)))]
+    bc.Upen = fc.Upen
+    return bc
+
+
+def _block_energies(fc):
+    """For each block, 2Sz -> its lowest energy alone (H without the
+    constant), by ED up to BLOCK_ED_DIM states and by DMRG above."""
+    import copy
+    out, done = [], {}
+    for i in range(len(fc.impurities)):
+        bc = _block_chain(fc, i)
+        key = repr(bc.hamiltonian.op)
+        if key not in done:
+            n = bc.ns
+            ed = 4**n <= BLOCK_ED_DIM
+            e = {}
+            for q in range(-n, n + 1):
+                c = copy.deepcopy(bc)
+                c.set_conserved_sector(Sz=q)
+                if ed:
+                    e[q] = float(np.real(c.gs_energy(mode="ED")))
+                else:
+                    e[q] = float(np.real(_warm_sector_solve(c)))
+            done[key] = e
+        out.append(done[key])
+    return out
+
+
+def _best_split(energies, sz):
+    """The split (q_i) with sum q_i = sz of least sum_i energies[i][q_i],
+    and that sum; of equal sums, the first one found."""
+    best = {0: (0.0, ())}
+    for e in energies:
+        nxt = {}
+        for t, (v, split) in best.items():
+            for q in sorted(e):
+                k, w = t + q, v + e[q]
+                if k not in nxt or w < nxt[k][0] - 1e-10*max(1.0, abs(w)):
+                    nxt[k] = (w, split + (q,))
+        best = nxt
+    return best[sz][1], best[sz][0]
+
+
+def _sector_solve(c, sz):
+    """(chain, energy): the ground state of the sector 2Sz = sz of the
+    surrogate chain c (a copy in that sector, not solved yet) by DMRG.
+    The chain returned holds the state; it is c or a copy of it. See the
+    comment above BLOCK_ED_DIM for the block charges."""
+    import copy
+    import itertools
+    import warnings
+    kind = _block_coupling(c)
+    if kind == "charge":
+        return c, _warm_sector_solve(c)
+    fresh = copy.deepcopy(c)
+    n = len(c.impurities)
+    if kind == "none":
+        split, _ = _best_split(_block_energies(c), sz)
+        pin = _split_penalty(c, split)
+        err = None
+        for t in range(SPLIT_TRIES):
+            cc = c if t == 0 else copy.deepcopy(fresh)
+            e0 = _warm_sector_solve(cc, pin)
+            err = float(np.real(cc.vev(_split_penalty(cc, split))))
+            if err <= SPLIT_TOL:
+                return cc, e0
+        raise RuntimeError("sector 2Sz=%d: the blocks of the chain are "
+            "not coupled, so each keeps its 2Sz, and %d DMRG solves of the "
+            "split %s ended with sum_i <(2Sz_i - q_i)^2> = %.2e; raise "
+            "nsweeps or maxm" % (sz, SPLIT_TRIES, split, err))
+    if n > PARITY_SCAN_MAX:
+        warnings.warn("sector 2Sz=%d: no hopping joins the baths, so each "
+            "block keeps its fermion parity, and the %d parity assignments "
+            "of %d spins are more than PARITY_SCAN_MAX = %d; the parities "
+            "of the first stage are kept, unchecked"
+            % (sz, 2**(n - 1), n, PARITY_SCAN_MAX),
+            RuntimeWarning, stacklevel=3)
+        return c, _warm_sector_solve(c)
+    best = None
+    odds = [b for b in itertools.product((0, 1), repeat=n)
+            if (sum(b) - sz) % 2 == 0]
+    for k, odd in enumerate(odds):
+        cc = c if k == 0 else copy.deepcopy(fresh)
+        e0 = float(np.real(_warm_sector_solve(cc, _parity_penalty(cc, odd))))
+        if best is None or e0 < best[1]:
+            best = (cc, e0)
+    return best
 
 
 def sector_energies(fc, mode="DMRG", sectors=None, nstates=1,
@@ -370,7 +588,11 @@ def sector_energies(fc, mode="DMRG", sectors=None, nstates=1,
 
     On DMRG every sector ground state is solved from a start with one
     electron on each spin site (_warm_sector_solve), and a state that ends
-    with another charge there raises RuntimeError. Excited states
+    with another charge there raises RuntimeError. With t_b = 0 the charges
+    each block [spin, bath] keeps are chosen before the solve
+    (_sector_solve): with J12 = 0 the split of 2Sz of least energy, from
+    the blocks alone, and with J12 every parity of the blocks, the lowest
+    solve kept. Excited states
     (nstates > 1) start from random states, and an energy more than Upen/2
     above the lowest one of its sector, the signature of a wrong impurity
     charge, raises too; on itensor_version="python" they are refused."""
@@ -402,7 +624,7 @@ def sector_energies(fc, mode="DMRG", sectors=None, nstates=1,
                 "exactly, and stops at Upen above the true state; use "
                 "itensor_version=3 or mode='ED'")
         if dmrg:
-            e0 = _warm_sector_solve(c)
+            c, e0 = _sector_solve(c, sz)
             q = _impurity_charge_error(c, mode)
             if q > 1e-6:
                 raise RuntimeError("sector 2Sz=%d: the DMRG state has "

@@ -682,6 +682,12 @@ Kondo, NRG and ESR-STM (`.claude/rules/kondo.md`):
 - `charge_scan` reports the spread of a sector with one solve at maxm as
   None and warns naming starts; do NOT report it as 0
   (`test_audit_2026_12_13_scanspread.py`).
+- A surrogate chain of several spins with t_b = 0 has its block charges
+  chosen before a sector solve (`surrogate._sector_solve`): the split of
+  least block energy with J12 = 0, each block parity in turn with J12; do
+  NOT go back to the single warm solve, which put every half in its
+  singlet on the free-spin side, and do NOT pin a split when J12 couples
+  the blocks (`test_ysr_parity.py::test_dimer_on_the_free_spin_side`).
 
 **Out of scope by construction** for every hunt: the vendored ITensor and
 TDVP folders, the three legacy quirks `.claude/rules/cpp-backend.md` lists

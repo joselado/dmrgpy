@@ -1316,7 +1316,54 @@ of H moves charge on or off an impurity site: S > 1/2 (`ysr.py`,
 `_seed_impurity_charge`) and several surrogate spins
 (`surrogate._warm_sector_solve`) first solve with a weak hopping onto the
 impurity, and both raise when a solved state is not singly occupied there.
-Do not remove the warm stage. The z-averaged continuum
+Do not remove the warm stage.
+
+**The block charges of a surrogate chain with t_b = 0 (2026-12-18).**
+With no hopping between the baths each block [spin i, bath i] keeps its
+fermion parity, and with J12 = 0 also its 2Sz_i. A DMRG solve keeps the
+block charges of its first sweeps, and the hopping stage of
+`_warm_sector_solve` binds each spin into a singlet with its bath, so it
+put every block at 2Sz_i = 0. On the uncoupled dimer of
+`test_ysr_parity.py` at J = 0.6 and 0.65 (L = 3, Delta = 0.1), on the
+free-spin side, where the even ground state has halves 2Sz_i = +-1,
+sector 2Sz = 0 came out 2.6e-2 and 5.3e-3 above ED in 18 and 19 of 20
+draws on "python" and 10 of 10 each on v3, and `parity_ground_state`
+returned the odd state for the even one, with no warning; with
+J12 = 1e-3 the same (10 of 10 on "python").
+At J = 0.671, on the screened side, it missed 3 of 400 solves by
+3.4e-3. Since 2026-12-18 `surrogate._sector_solve` chooses the block
+charges before the solve, for `sector_energies` and
+`paritystate._solve_sector` alike, from the terms of H
+(`_block_coupling`; a term that moves one electron between blocks, a
+hopping, keeps the single warm solve). With J12 = 0 it takes the split
+of least sum of the 2Sz sector energies of each block alone (ED up to
+`BLOCK_ED_DIM` states), pins it by Upen sum_i (2Sz_i - q_i)^2 in the
+hopping stage and checks it after the solve (`SPLIT_TOL`, `SPLIT_TRIES`
+fresh solves, then a RuntimeError). With J12 it solves every assignment
+of block parities the sector allows, each pinned by the parity of the
+blocks in the hopping stage, and keeps the lowest, up to
+`PARITY_SCAN_MAX` = 4 spins (2^(N-1) solves), and warns above. Do NOT
+pin a split when J12 couples the blocks: J12 mixes (1, -1) with
+(-1, 1), and pinned to one of them v3 ended 6.5e-5 above ED after 20
+sweeps, against 2e-6 to 5e-6 with the parity pinned in 2 of 3 draws,
+warned as unconverged ("python" 1e-11). Measured on d22 on the same draws
+(maxm 64, 20 sweeps, both sectors per draw, a miss above 1e-6 of the
+energy scale): 0 of 100 solves on "python" at J = 0.6, 0.65 and 0.7, 0
+of 400 at 0.671 (worst 4.9e-15), 0 of 40 with J12 = 1e-3 at 0.6 and at
+0.671 (worst 1e-10), and on v3 0 of 30 at each of the four J and 0 of 16
+with J12 (worst 4.9e-6). With J12 = 0 it costs what the single warm
+solve did (1.7 s per sector on "python", 2.2 s against 2.3 s on v3); with
+J12 it is 2^(N-1) warm solves (5.9 s against 2.8 s on "python"). A cold
+sector solve
+(`set_conserved_sector`, `gs_energy`) of such a chain is not covered: on
+the dimer at J = 0.671 it stopped in a wrong split in 34 of 200 draws
+on "python" (the same draws at 9acab9ef and 517c38d2) and 22 of 60 on
+v3, converged and silent. A cure on the solver side costs a second solve
+on every chain the guard of `qndmrg` flags and is open, and so are the
+excited states of such a chain on v3 (`nstates > 1`), which start from
+random states (`tests/test_ysr_parity.py::test_dimer_on_the_free_spin_side`).
+
+The z-averaged continuum
 (`ysrtk/zaverage.py`) broadens in xi = sqrt(w^2 - Delta^2), not in
 w - Delta (2e4 times worse), and is resolved near the gap edge by `nkry`,
 not by `maxm`. The surrogate bath has no Kondo logarithm: it is
