@@ -257,7 +257,7 @@ def pole_difference(a, b):
 
 
 @pytest.mark.parametrize("T,stop_omega,deg_tol", [
-    (0.0, None, 4.0), (0.0, 0.1, nrgspectral.DEG_TOL),
+    (0.0, None, 4.0), (0.0, 0.1, 4.0),
     (0.03, None, nrgspectral.DEG_TOL)])
 def test_t0_carry_gives_the_poles_of_the_full_carry(monkeypatch, T,
                                                     stop_omega, deg_tol):
@@ -266,9 +266,10 @@ def test_t0_carry_gives_the_poles_of_the_full_carry(monkeypatch, T,
     is that of the carry of every block, at the same energy and with its
     weight to rounding (measured below 5e-16 of the largest weight on
     the models of this file), on a truncated chain that ends at its last
-    site with a ground manifold (deg_tol) wide enough to reach discarded
-    states of the last shell, and on one cut by stop_omega. At T > 0 the
-    carry is the old one, bit for bit."""
+    site and on one cut by stop_omega. The ground manifold (deg_tol) is
+    wide enough to reach discarded states of the last shell, which is how
+    its full carry shows in the poles. At T > 0 the carry is the old one,
+    bit for bit."""
     start = hubbard_shell(CLUSTERS["dimer"], [0.6, 0.8], {"o0": 0, "o1": 1},
                           mu=0.12)
     kw = dict(n=10, D=1.0, keep=120, T=T, z=0.4, mesh="zp", Lambda=2.0,

@@ -646,7 +646,7 @@ def pole_difference(a, b):
 
 
 @pytest.mark.parametrize("T,stop,deg_tol", [
-    (0.0, {"stop_tol": 0.05, "stop_extra": 0}, nrgspectral.DEG_TOL),
+    (0.0, {"stop_tol": 0.05, "stop_extra": 0}, 4.0),
     (0.0, {}, 4.0),
     (0.002, {}, nrgspectral.DEG_TOL)])
 def test_t0_carry_gives_the_poles_of_the_full_carry(monkeypatch, T, stop,
@@ -656,10 +656,11 @@ def test_t0_carry_gives_the_poles_of_the_full_carry(monkeypatch, T, stop,
     Every raw pole is that of the carry of every block, at the same
     energy and with its weight to rounding (measured below 2.2e-16 of
     the largest weight on the models of this file and of
-    test_nrgspectral.py), with the chain cut at the
-    fixed point (the last shell is then carried again in full) and with
-    a ground manifold (deg_tol) wide enough to reach discarded states of
-    the last shell. At T > 0 the carry is the old one, bit for bit."""
+    test_nrgspectral.py), with the chain cut at the fixed point (the
+    last shell is then carried again in full) and at its end. The ground
+    manifold (deg_tol) is wide enough to reach discarded states of the
+    last shell, which is how its full carry shows in the poles. At T > 0
+    the carry is the old one, bit for bit."""
     st = random_cluster("hub", 0)
     kw = dict(n=16, D=0.5, keep=60, keep0="keep", T=T, deg_tol=deg_tol,
               bins_per_decade=None, **stop)

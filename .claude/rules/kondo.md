@@ -1101,8 +1101,11 @@ from 36.4 to 34.3 s at keep 3000 (abelian), and from 43.9 to 28.9 s and
 peak at most there. Do NOT pass `kept_next` for the last shell, and do
 NOT read the discarded-discarded block of a trimmed shell at T = 0,
 which is zero now (`test_t0_carry_gives_the_poles_of_the_full_carry` in
-`tests/test_impurity_cluster_nrg.py` and `tests/test_nrgsu2.py`; its
-case with deg_tol = 4 fails without the full carry of the last shell).
+`tests/test_impurity_cluster_nrg.py` and `tests/test_nrgsu2.py`: its two
+cases with deg_tol = 4, a chain that ends at its last site and one cut
+by the stop rule, fail when that last shell gets the T = 0 carry; at the
+default deg_tol the ground manifold sits in the kept states and cannot
+show it).
 
 **The SU(2) closure of the cluster hand-over (2026-12-11).** A head of
 `nrgclustermps` is solved as one member of its multiplet (a triplet as
