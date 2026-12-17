@@ -400,8 +400,8 @@ and the surrogate dimer of `test_ysr_parity.py` (J = 0.671) from 16 of
 400 to 3 of 400 (a wrong S^z split, 3.4e-3 above ED). The dimer was
 measured through the warm route of the surrogate tools
 (`paritystate._solve_sector`, sectors 2Sz = 0 and 1 per draw), and the
-same 3 of 400 came back on 2026-12-18 at 9acab9ef and at 517c38d2, on the
-same draws. A cold solve of that dimer in the sector (`gs_energy` after
+same 3 of 400 came back on 2026-12-18 at 9acab9ef, f7e2aa12 and
+517c38d2, on the same draws. A cold solve of that dimer in the sector (`gs_energy` after
 `set_conserved_sector(Sz=0)`) misses far more often: 34 of 200 draws
 at 9acab9ef and at 517c38d2, the same draws bit for bit, and 22 of 60 on
 v3, all converged and silent. So the full maxm does not cure a charge of
@@ -410,7 +410,12 @@ environments of a random start keep the block they represent best (a
 block whose weight falls below about 5e-7 in the first two sweeps never
 came back, one above it grew by 2.5 to 3.3 times per sweep). The
 surrogate tools choose the split before the solve since 2026-12-18 (0 of
-400 at J = 0.671, `kondo.md`); the cold route is open. Every miss had
+400 at J = 0.671, `kondo.md`); the cold route is open, and silent. A
+lead, measured by a patch outside the tree on the same 200 draws: with
+the local solves of the first sweep of a fresh sector solve on Lanczos
+(10 steps, as e4cc7a75 does for a fresh plain solve) the cold route
+missed in 2 of 200, and in 3 of 200 with the start also centered on site
+1, at 1.35x the time (403 s against 299 s for the 200 solves). Every miss had
 converged=True and no warning. It costs 1.7x to
 1.9x on a fresh Heisenberg or Hubbard solve of 20 to 100 sites at maxm 64
 (Kondo scan 1.4x, dimer 2.3x), and on a Hubbard chain of 60 sites,

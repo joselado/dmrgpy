@@ -190,7 +190,7 @@ def test_coupled_dimer_parity_state(itensor_version):
 @pytest.mark.parametrize("itensor_version,J12,draws", [
     pytest.param("python", 0.0, 3, id="uncoupled-python"),
     pytest.param(3, 0.0, 2, id="uncoupled-3"),
-    pytest.param("python", 1e-3, 2, id="exchange-python")])
+    pytest.param("python", 1e-3, 1, id="exchange-python")])
 def test_dimer_on_the_free_spin_side(itensor_version, J12, draws):
     """No hopping between the baths (t_b = 0), so each half [spin, bath]
     keeps its fermion parity, and with J12 = 0 its 2Sz. At J = 0.6 both

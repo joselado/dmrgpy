@@ -1353,7 +1353,14 @@ of 400 at 0.671 (worst 4.9e-15), 0 of 40 with J12 = 1e-3 at 0.6 and at
 0.671 (worst 1e-10), and on v3 0 of 30 at each of the four J and 0 of 16
 with J12 (worst 4.9e-6). With J12 = 0 it costs what the single warm
 solve did (1.7 s per sector on "python", 2.2 s against 2.3 s on v3); with
-J12 it is 2^(N-1) warm solves (5.9 s against 2.8 s on "python"). A cold
+J12 it is 2^(N-1) warm solves (5.9 s against 2.8 s on "python"), and
+the parity pin has 4^(L+1) terms per block (1026 at L = 4, 4096 at
+L = 5), which the MPO build feels: one draw of the dimer with J12 =
+1e-3 took 36.8 s against 15.1 s at L = 4 and 118.5 s against 26.8 s at
+L = 5 ("python"; with J12 = 0, 7.4 against 6.4 s and 15.5 against
+10.8 s). A one-site parity operator would make the pin one term per
+block; it was not tried, since ED of native sites was not checked for
+it. A cold
 sector solve
 (`set_conserved_sector`, `gs_energy`) of such a chain is not covered: on
 the dimer at J = 0.671 it stopped in a wrong split in 34 of 200 draws
