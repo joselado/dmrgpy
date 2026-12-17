@@ -17,6 +17,7 @@ import pytest
 
 from dmrgpy import fermionchain, spinchain
 from dmrgpy.pyitensor import chain as pchain
+from dmrgpy.pyitensor import qndmrg
 from dmrgpy.pyitensor import sector as sectortk
 from dmrgpy.pyitensor.mpsalgebra import inner, sum as mps_sum
 
@@ -36,7 +37,9 @@ def test_a_truncated_solve_ends_exactly_in_its_sector(monkeypatch):
     """80 sites at maxm 4 and one sweep, several draws: the deviation
     before the projection is above 1e-6 for at least one draw (the path the
     old check raised on), and every returned state is graded, in the
-    sector to rounding, with the energy <H> of that state."""
+    sector to rounding, with the energy <H> of that state. The leak is
+    that of the dense route; the block route (qndmrg) has none."""
+    monkeypatch.setattr(qndmrg, "ENABLED", False)
     before = []
     settle = pchain.Chain._settle_in_sector
 
@@ -94,7 +97,10 @@ def test_a_leak_the_truncation_does_not_explain_is_projected_and_warned():
     assert s._sector_deviation(wf) <= 1e-12
 
 
-def test_a_state_in_another_sector_still_raises():
+def test_a_state_in_another_sector_still_raises(monkeypatch):
+    # the penalty is that of the dense route; the block route (qndmrg)
+    # holds the sector without one
+    monkeypatch.setattr(qndmrg, "ENABLED", False)
     s = _solved_state()
     wf = _with_out_of_sector_part(s, 0.9)
     with pytest.raises(RuntimeError, match="not in the requested sector"):

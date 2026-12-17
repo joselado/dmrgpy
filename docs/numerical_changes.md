@@ -4490,3 +4490,42 @@ the largest weight, or the other way round, so a list of raw poles can
 gain or lose such a pole. T > 0, `store="full"`, `shells=` and the device
 route do not change (`tests/test_impurity_cluster_nrg.py`,
 `tests/test_nrgsu2.py`).
+
+## The 2026-12-17 block-sparse ground state of a sector on `"python"`
+
+The ground state of a conserved sector on `"python"` now runs on charge
+blocks (`pyitensor/qndmrg.py`) by default, wherever the Hamiltonian
+conserves no charge beyond those the sector fixes
+(`qndmrg.ENABLED = "auto"`). Before, every sector ground state took the
+dense route with the charge penalty. A chain whose H keeps such a charge
+stays on the dense route, bit for bit: the impurity occupation of every
+Kondo chain of `ysr` and of every surrogate chain, and the S^z of a
+Hubbard chain whose sector fixes Nf only. On the surrogate dimer of
+`test_ysr_parity.py` the energies were the same to the bit as with the
+old default on 44 of 44 starts.
+
+Where the block route runs, every sector ground state moves, and with it
+everything built on it: `submode="SECTOR"`, KPM in a sector, the sector
+solves of `nrgmps` and of the cluster NRG with an MPS head. A converged
+energy moves by solver noise and truncation. The start is another state
+(bond dimension min(maxm, 64) of `sector.sector_mps`, real for a real H),
+there is no penalty and no leak to project away, and the split keeps a
+group of degenerate Schmidt weights whole, as v3 does. On the 10-orbital
+Hubbard head of the cluster NRG (24 sites, U = 0.6, t = 0.3, maxm 128,
+sector (24, 0)) two draws gave -6.8127282413, 3e-11 apart, and v3
+-6.8127282400 and -6.8127282388. The curve of one twist (z = 0,
+T = 4e-4, keep 1200) differs from v3 by 0.008 to 0.018 of its peak
+at most, where two v3 runs differ by 0.010 and two `"python"` runs by
+0.012. The height of the peak does not move with the draw in the same
+way: it is 1.3562 and 1.3571 on `"python"` and 1.3452 and 1.3450 on v3,
+an offset of 0.8% that is systematic and not attributed, well inside the
+`basis_change` of 0.08 of both backends. The joined basis of the hand-over
+has 775 to 779 states on `"python"` and 741 to 748 on v3, also with the
+plain cut. A TASK at `cutoff=0` on a state of the block route misses the
+zero-weight bond directions of a dense solve (1.4e-5 off ED against 2e-8
+on the promoted spin-1 parity state, which now takes the dense route). The twist took 214 to 218 s against 575 to
+578 s on v3 (one core), the 11 sector solves 72 s against 350 s. Two
+tests of the dense route now pin it (`ENABLED = False`), since the leak
+and the penalty they check are not on the block route
+(`tests/test_audit_2026_12_10_sector_leak.py`). Pinned by
+`tests/test_sector_block_guard.py` against ED in the sector.
