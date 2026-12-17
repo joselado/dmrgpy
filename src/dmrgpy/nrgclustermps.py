@@ -2035,9 +2035,11 @@ def _half_state(s):
     _half_sweeps(s.nsweeps) times at s.maxm//2 in its sector, on a new copy
     of its source (_source_of, _solve_sector). The full state is not
     touched. Since the start is the full state, the half state carries no
-    start noise of its own, and basis_change measures the bond dimension
-    only; the spread of the starts is that of the charge scan
-    (_start_spread). The half head keeps its own sweep record, energy and
+    start noise of its own, so basis_change does not read the start of a
+    second solve; the spread of the starts is that of the charge scan
+    (_start_spread). It is not always the lowest state at maxm//2 (a
+    trimer head on v3 has one 1.04e-4 lower, which a cold start finds
+    in 2 of 10 solves). The half head keeps its own sweep record, energy and
     maxm, as every state of sector_state does. Cached on s in head_half.
     Its warnings are not shown: that the state at half the bond dimension
     is worse is what basis_change measures."""
@@ -2694,8 +2696,8 @@ def head_tail_poles(c, k0, tips, wilson=None, keep=2000, T=0.0,
       maxm//2 by an SVD sweep and swept at maxm//2 in its sector, on a
       copy of the chain c was solved from; sector_state and charge_scan
       keep both, and the half head is cached on c). Since the half head
-      starts from the full one, the change measures the bond dimension
-      and not the start of a second solve. The states joined into the
+      starts from the full one, the change does not read the start of a
+      second solve. The states joined into the
       basis are taken to half their maxm the same way, and with su2 the
       members of the half head and of the half states are built from
       them. Above BASIS_CHANGE_TOL it warns naming maxm.

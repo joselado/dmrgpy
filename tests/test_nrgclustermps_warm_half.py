@@ -76,9 +76,11 @@ def test_warm_half_lies_between_the_full_state_and_its_cut(version):
     It does not hold on every head: on the trimer of the same tests
     (maxm 24, 4 Wilson sites) on v3 two of ten cold halves find a state
     of the same sector 1.04e-4 below the warm half, 7% of its distance
-    to the full state, since the Schmidt values of the full state at the
-    cut are 2 to 3% apart on the middle bonds; "python" finds the lower
-    state warm."""
+    to the full state, and slightly closer to it (1 - F = 1.520e-3
+    against 1.529e-3), with basis_change 0.0230 against 0.0235; "python"
+    finds the lower state warm. A likely cause, not tested, is that the
+    Schmidt values of the full state at the cut are 2 to 3% apart on
+    the middle bonds."""
     np.random.seed(0)
     c, e0 = truncated_head(version)
     h = nrgclustermps._half_state(c)
@@ -140,3 +142,44 @@ def test_basis_change_of_a_truncated_head_is_reproducible(version):
         out.append(info["basis_change"]["max"])
     assert out[0] > nrgclustermps.BASIS_CHANGE_TOL
     assert out[1] == pytest.approx(out[0], abs=1e-8)
+
+
+@pytest.mark.parametrize("version", ["python"])
+def test_the_warm_start_on_jax_is_the_numpy_one(version):
+    """The start of the warm half on "python" (rebase_sector_mps, the cut
+    of Grading.cut) on the JAX backend gives the state it gives on NumPy:
+    the same bonds and a fidelity of 1 to rounding.
+
+    Measured on d22 (2026-12-17), JAX on the CPU: 1 - F = 1.1e-16."""
+    jax = pytest.importorskip("jax", reason="the JAX backend needs jax")
+    from dmrgpy.pyitensor import backend
+    from dmrgpy.pyitensor.chain import _mps_arrays_lpr
+    try:
+        (jax.numpy.zeros(16).reshape(4, 4) + 1.0).block_until_ready()
+    except Exception as err: # a device held by another process
+        pytest.skip("JAX could not use its device: %s" % str(err)[:200])
+    np.random.seed(0)
+    c, _ = truncated_head(version)
+    sec = c.head_sector
+    x = copy.deepcopy(nrgclustermps._source_of(c))
+    x.set_conserved_sector(Nf=sec["Nf"], Sz=sec["Sz"])
+    out = {}
+    try:
+        for name in ("numpy", "jax"):
+            backend.set_backend(name)
+            wf = x._session.rebase_sector_mps(c.head_sector_wf.cpp_handle, 12)
+            out[name] = [np.asarray(backend.to_host(M))
+                         for M in _mps_arrays_lpr(wf)]
+    finally:
+        backend.set_backend("numpy")
+    A, B = out["numpy"], out["jax"]
+    assert [M.shape for M in A] == [M.shape for M in B]
+
+    def ovl(X, Y):
+        E = np.ones((1, 1), dtype=complex)
+        for a, b in zip(X, Y):
+            E = np.einsum("xy,xpz->ypz", E, np.conj(a))
+            E = np.einsum("ypz,ypw->zw", E, b)
+        return E[0, 0]
+    f = abs(ovl(A, B))**2/(ovl(A, A).real*ovl(B, B).real)
+    assert abs(1.0 - f) < 1e-12

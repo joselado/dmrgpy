@@ -1255,7 +1255,7 @@ do not change. The cold solve it replaces had a start noise 3 to 6 times
 the truncation basis_change measures (`reproducible_head_design.md`).
 On the 10-orbital Hubbard head at maxm 128 (z = 0, T = 4e-4, v3) six
 calls on one full head gave basis_change 0.0822, 0.0759 and 0.0714
-cold, and 0.0820 three times warm, equal to 3e-12, with the half stage
+cold, and 0.0820 three times warm, equal to 4e-11, with the half stage
 at 62 s against 151 to 160 s (README of
 `docs/new_methods/impurity_cluster_nrg/`). Three
 rules. (1) The half head goes through `_solve_sector`, the tail of
@@ -1273,9 +1273,11 @@ that plateau; 8 sweeps give the energy of 30 to 3e-14. Open: the warm
 half is reproducible, but it is not always the lowest state at maxm//2.
 On v3 the trimer of the tests (maxm 24 to 12) has a state of the same
 sector 1.04e-4 below the warm half, 7% of its distance to the full
-state, which 2 of 10 cold solves find; the Schmidt values of the full
-state at the cut are 2 to 3% apart on the middle bonds there, so the cut
-picks between near-equal directions. "python" finds the lower state warm.
+state, which 2 of 10 cold solves find; it is a little closer to the
+full state (1 - F = 1.520e-3 against 1.529e-3), and basis_change with it
+is 0.0230 against 0.0235 warm. "python" finds the lower state warm. A
+likely cause, not tested: the Schmidt values of the full state at the
+cut are 2 to 3% apart on the middle bonds there.
 On the 10-orbital head the warm half was below three cold ones in the
 twist above, and in a separate solve of the same sector two of three
 cold halves were 3.6e-8 and 1.6e-7 below it, 2.5% of its 6.5e-6 above

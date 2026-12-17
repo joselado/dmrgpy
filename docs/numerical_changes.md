@@ -4456,7 +4456,7 @@ The noise of the cold start was 3 to 6 times the truncation that
 `basis_change` measures, so `basis_change` moved between repeats of one
 twist. On the 10-orbital Hubbard head at maxm 128 (z = 0, T = 4e-4, v3),
 three calls on one full head gave 0.0822, 0.0759 and 0.0714 with cold
-half heads, and 0.0820 three times, equal to 3e-12, with warm ones. The
+half heads, and 0.0820 three times, equal to 4e-11, with warm ones. The
 half stage of that twist went from 151 to 160 s to 62 s on one core,
 and a twist with the TASK deferred from 477 s to 392 s.
 On the truncated dimer of the tests it was 0.763 in four calls, the
@@ -4469,5 +4469,7 @@ starts, 7% of the distance of the warm half to the full state. On the
 10-orbital head the warm half was below the three cold ones in the twist
 above, and in another solve of the same sector two of three cold halves
 were lower, by 3.6e-8 and 1.6e-7, 2.5% of that distance. So
-`basis_change` is now reproducible, but it reads one basin of the half
-head (`tests/test_nrgclustermps_warm_half.py`).
+`basis_change` is now reproducible on one full head, but it reads one
+basin of the half head; on the trimer it was 0.0235 with the warm half
+and 0.0230 with the lower state (`tests/test_nrgclustermps_warm_half.py`).
+A new twist still solves a new full head, with its own start.

@@ -713,16 +713,19 @@ tests (the dimer on 5 Wilson sites at maxm 24 and 16, and the trimer on
   inside the 4e-11 to 4e-10 spread of the cold halves. On the trimer on
   v3 it is not the lowest state: 2 of 10 cold solves find a state of the
   same sector 1.04e-4 lower, 7% of the distance of the warm half to the
-  full state. The Schmidt values of the full state at the cut are only
-  2 to 3% apart on the middle bonds there, so the cut picks between
-  near-equal directions and the warm sweeps stay in that basin.
-  "python" finds the lower state warm.
+  full state. The lower state is also a little closer to the full state
+  (1 - F = 1.520e-3 against 1.529e-3), and `basis_change` with it as the
+  half head is 0.0230 against 0.0235 with the warm half. "python" finds
+  the lower state warm. A likely cause, which we did not test, is that
+  the Schmidt values of the full state at the cut are only 2 to 3% apart
+  on the middle bonds there, so the cut picks between near-equal
+  directions and the warm sweeps stay in that basin.
 - On the 10-orbital Hubbard head of `ladder.py` (U = 0.6, t = 0.3,
   v on orbital 0, z = 0, T = 4e-4, maxm 128, v3, TASK inline) we solved
   one twist and then called `head_tail_poles(info=True)` five more times
   on the same full head, with the half heads of the head and of its
   three joined states solved warm and cold in turn. Warm, `basis_change`
-  was 0.0820 three times, equal to 3e-12. Cold, it was 0.0822, 0.0759
+  was 0.0820 three times, equal to 4e-11. Cold, it was 0.0822, 0.0759
   and 0.0714. The half stage took 62 to 63 s warm and 151 to 160 s cold
   (four half states), and the whole `basis_change` 97 to 100 s against
   187 to 197 s. With the TASK deferred, as in the twist ladder, one
@@ -742,10 +745,10 @@ tests (the dimer on 5 Wilson sites at maxm 24 and 16, and the trimer on
   in four calls, the same to the bit; with the cold half head the four
   calls spread by 5.9e-5.
 
-What is open? The warm half reads one basin of the half head. Where the
-Schmidt values of the full state are nearly equal at the cut, a lower
+What is open? The warm half reads one basin of the half head. A lower
 state at maxm/2 can exist, as on the trimer on v3, and `basis_change`
-then compares with a half head that is not the lowest one. Taking the
+then compares with a half head that is not the lowest one; there it
+was 2% too large. Taking the
 lower of the warm half and one cold solve would find it more often, but
 it brings back the noise of the start and the cost of a cold solve.
 

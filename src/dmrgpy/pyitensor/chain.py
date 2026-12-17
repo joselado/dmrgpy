@@ -755,7 +755,9 @@ class Chain:
         ones, and for a state with more than grading.LOSS_TOL of its
         weight outside the sector. The counterpart of chain_session.h's
         Chain::rebase_sector_mps; the warm start of the half head of
-        nrgclustermps (_half_state)."""
+        nrgclustermps (_half_state). It runs on the array namespace of
+        backend.py, and on JAX it gives the NumPy state to rounding
+        (test_nrgclustermps_warm_half.py, full suite)."""
         if not self.sector:
             raise ValueError("Chain.rebase_sector_mps: no conserved sector is "
                              "set on this chain")
