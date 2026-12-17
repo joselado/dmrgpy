@@ -1953,6 +1953,9 @@ class Chain
     // times (0.54 against 2.4e-7 on 8 sites at ||x||/||b|| = 9e7), and
     // <r|r> by innerC is a difference of numbers of order ||b||^2. The MPO
     // is built at mpomaxm_, which the check lifts. Dense indices only.
+    // With the sketch A x - b is compressed to a weight of 1e-3 per bond
+    // instead, as "python"'s residual_norm does: low by less than 1%, with
+    // no floor either, at a cost linear in the bond dimension of A.
     double
     residual_norm(std::vector<MOTerm> const& terms, MPS const& x,
                   MPS const& b) const
@@ -1960,11 +1963,7 @@ class Chain
         reject_sector("residual_norm");
         require_sites(x,"residual_norm");
         auto A = mpo_from_terms(terms);
-        auto Ax = exact_apply_mpo(A,x);
-        MPS mb = b;
-        mb *= Cplx(-1.0,0.0);
-        auto r = exact_sum_right_canonical({Ax,mb});
-        return norm(r(1));
+        return residual_with(A,x,b);
         }
 
     // Rescale an MPS by a complex number. ITensor's own operator*=(MPS,Cplx)
@@ -3793,10 +3792,17 @@ class Chain
         x.rightLim(2);
         }
 
-    // ||A x - b|| formed exactly, residual_norm on a built MPO.
+    // residual_norm on a built MPO.
     double
     residual_with(MPO const& A, MPS const& x, MPS const& b) const
         {
+        if (takes_sketch())
+            {
+            std::mt19937_64 rng(0);
+            auto r = sketch::compress_sum({{1.0,&A,&x},{-1.0,nullptr,&b}},
+                                          1000000,1E-3,rng);
+            return norm(r(length(r)));
+            }
         auto Ax = exact_apply_mpo(A,x);
         MPS mb = b;
         mb *= Cplx(-1.0,0.0);

@@ -1401,11 +1401,15 @@ class Chain:
         and sum_mps take the density-matrix routes, and next to a level
         (||x|| >> ||b||) their floor reads 1.0 for a true residual of
         1.4e-7 (8 sites, ||x||/||b|| = 9e7). The MPO is built at the
-        session's mpomaxm, which the check lifts."""
+        session's mpomaxm, which the check lifts.
+
+        With the sketch (set_compress_method) the difference is compressed
+        to a weight of 1e-3 instead, see _residual."""
         from .implicit import _residual
         self._check_wf_sites(x, "residual_norm")
         self._check_wf_sites(b, "residual_norm")
-        return _residual(self._mpo(terms), x, b)
+        return _residual(self._mpo(terms), x, b,
+                         sketch=self._takes_sketch())
 
     def scale_mps(self, wf, z):
         """Rescale an MPS by a complex number, mirroring
@@ -2174,7 +2178,8 @@ class Chain:
         self._reject_sector("apply_inverse_sweep")
         A = self._mpo(terms)
         x, history = linear_solve(wf, A, self.cutoff, self.maxm, float(tol),
-                                  nsweeps=int(nsweeps))
+                                  nsweeps=int(nsweeps),
+                                  sketch=self._takes_sketch())
         return x, history
 
     def resolvent_correlator(self, terms_h, terms_b, terms_a, wf, zs, maxdim,

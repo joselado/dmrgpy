@@ -91,4 +91,7 @@ is read or edited.
   thermal steps and the subspace expansion. And in a sector it is allowed
   only where every vector is projected afterwards, the `"python"` KPM
   recursion, since it leaks up to 1e-3 of the weight per step
-  (`test_sketched_sum.py`).
+  (`test_sketched_sum.py`). The residual of a solve
+  (`residual_norm`, the sweeps of `inverse_solver="sweep"`) is the norm of a
+  sketch at `implicit.RESIDUAL_WEIGHT` = 1e-3; do NOT raise it to 1e-1,
+  where the norm came out 29 to 54% low.

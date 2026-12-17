@@ -367,7 +367,7 @@ def check_compress_method(method):
     return method
 
 
-def push_compress_method(self):
+def push_compress_method(self,projected=False):
     """Send compress_method to the session: how KPM, NH-KPM, the BiCGSTAB
     inverse, an MPO applied to a state, a product of MPOs and a sum of
     states are truncated. "auto", "deterministic" or "sketch"
@@ -375,7 +375,8 @@ def push_compress_method(self):
     the other backends have the deterministic truncation alone. In a
     conserved sector the sessions take the deterministic one, since a
     sketch has no charge blocks, but for the KPM recursion of "python",
-    which projects every vector into its sector."""
+    which projects every vector into its sector (projected=True: the caller
+    is that recursion, so there is nothing to warn about)."""
     method = check_compress_method(self.compress_method)
     if self.itensor_version in ("python",3):
         self._session.set_compress_method(method)
@@ -383,6 +384,7 @@ def push_compress_method(self):
         raise NotImplementedError("compress_method='sketch' is implemented "
                 "for itensor_version='python' and 3 only (got "
                 "itensor_version=%r)"%(self.itensor_version,))
+    if projected and self.itensor_version=="python": return
     if method=="sketch" and getattr(self,"conserved_sector",None):
         import warnings
         warnings.warn("compress_method='sketch' works on dense sites only: "
@@ -588,7 +590,8 @@ def check_bicgstab(self,A,x,wf,norm,delta):
     """The true relative residual ||A x - wf||/||wf|| of a BiCGSTAB solve.
     On "python" and v3 it is the session's residual_norm, and on
     julia_live mpsjulialive's mps_residual_norm: A x formed with nothing
-    truncated, the direct sum with -wf, and the norm read off the
+    truncated (or, with compress_method's sketch, only a weight of 1e-3),
+    the direct sum with -wf, and the norm read off the
     orthogonality centre. The density-matrix apply and sum the sessions
     take by default have a floor set by ||A|| ||x||, and next to a level
     (||x|| >> ||wf||) it reads 1.0 on "python" and 0.54 on v3 for a true

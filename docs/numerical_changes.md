@@ -4383,8 +4383,9 @@ measured.
 
 `chain.compress_method = "deterministic"` takes the old truncation, for a
 comparison. In a conserved sector v3 always does, and `"python"` does
-except in the KPM recursion. KPM with `kpm_energy_truncate` does too. v2 and `"julia_live"` do not change, and
-`compress_method="sketch"` raises `NotImplementedError` there.
+except in the KPM recursion. KPM with `kpm_energy_truncate` does too. v2 and
+`"julia_live"` do not change, and `compress_method="sketch"` raises
+`NotImplementedError` there.
 
 The inverse changes its failure too. Where BiCGSTAB does not converge, the
 sketch usually stalls, so a solve that raised ("worse than x=0") can now
@@ -4392,3 +4393,6 @@ return with the warning of the residual. On a 14-site chain with the
 frequency inside the band and `eta=0.2` neither route converges, and
 `inverse_solver="sweep"` is the one that does
 (`tests/test_sketched_sum.py`, `tests/test_bicgstab_residual_check.py`).
+
+The residual that `applyinverse` reports and checks is measured with the
+sketch too, and is low by less than 1% of itself.

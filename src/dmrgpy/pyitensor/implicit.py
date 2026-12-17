@@ -353,13 +353,30 @@ def implicit_factor(psi, H, beta, shift, cutoff, maxdim, nsweeps=1,
     return x
 
 
-def _residual(A, x, psi):
+# The weight that a sketched residual may drop per bond
+RESIDUAL_WEIGHT = 1e-3
+
+
+def _residual(A, x, psi, sketch=False):
     """||A x - psi||, with A x and the difference formed exactly (no
     truncation). The norm is read off the orthogonality centre of the
     difference: <r|r> from the full contraction, like
     <Ax|Ax> - 2Re<psi|Ax> + <psi|psi>, is a cancellation between terms of
     order ||psi||^2 and floors near 1e-8 ||psi|| (8.5e-9 against 3.9e-14
-    from the centre, on a converged 6-site solve)."""
+    from the centre, on a converged 6-site solve).
+
+    sketch=True compresses the difference to the weight RESIDUAL_WEIGHT by
+    the random sketch of sketch.py, at a cost linear in the bond dimension
+    of A. The norm comes out low by less than 1%, and it has no floor
+    either. The exact form was 70 to 90% of a solve with long-range
+    couplings (20 sites, maxm 60, 2026-12-17)."""
+    if sketch:
+        from .mpsalgebra import sketchable, sketched_sum
+        parts = [(1.0, A, x), (-1.0, None, psi)]
+        if sketchable(parts):
+            r = sketched_sum(parts, cutoff=RESIDUAL_WEIGHT)
+            return float(bk.to_host(bk.xp().linalg.norm(
+                r.A(r.length()).array)))
     Ax = applyMPO(A, x, cutoff=0.0, maxdim=None, method="exact")
     Ax.noPrime("Site")
     r = mps_sum(Ax, psi * (-1.0), cutoff=0.0, maxdim=None, method="exact")
@@ -370,7 +387,7 @@ def _residual(A, x, psi):
 
 
 def linear_solve(psi, A, cutoff, maxdim, tol, nsweeps=10, local_tol=1e-10,
-                 krylov=30, maxiter=300, x0=None):
+                 krylov=30, maxiter=300, x0=None, sketch=False):
     """x solving A x = psi for an MPO A, by two-site sweeps: at each bond
     the two-site tensor of x solves the projected problem
     A_eff theta = P[psi] by restarted GMRES, A_eff the two-site effective
@@ -390,14 +407,14 @@ def linear_solve(psi, A, cutoff, maxdim, tol, nsweeps=10, local_tol=1e-10,
     start."""
     x = _fresh_copy(x0 if x0 is not None else psi)
     x.position(1)
-    history = [_residual(A, x, psi)]
+    history = [_residual(A, x, psi, sketch)]
     if history[0] <= tol:
         return x, history
     best, best_res = None, np.inf
     for _ in range(int(nsweeps)):
         _galerkin_sweep(x, psi, A, 0.0, 1.0, 1.0, 0.0, cutoff, maxdim,
                         local_tol, krylov, maxiter)
-        res = _residual(A, x, psi)
+        res = _residual(A, x, psi, sketch)
         history.append(res)
         improved = res < 0.9 * best_res
         if res < best_res:

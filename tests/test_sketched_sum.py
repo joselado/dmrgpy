@@ -297,3 +297,20 @@ def test_session_operations_agree_between_array_backends():
         bk.set_backend("numpy")
     for a, b in zip(*out):
         assert np.linalg.norm(a - b) < 1e-6*np.linalg.norm(a)
+
+
+@pytest.mark.parametrize("version", ["python", 3])
+def test_the_residual_of_a_solve_is_the_exact_one(version):
+    """||A x - b|| at a shift of 1e-6 from a level, with ||x|| 1e5 times
+    ||b||, where a density matrix stops at its floor"""
+    sc = _long_range(version=_backend(version))
+    e = sc.gs_energy()
+    A = sc.hamiltonian - e + 1e-6
+    b = (sc.Sz[3] + 0.3)*sc.get_gs()
+    x = b + 1e5*sc.get_gs()
+    out = []
+    for method in ("deterministic", "auto"):
+        sc.compress_method = method
+        out.append(sc._session.residual_norm(A.to_terms(), x.cpp_handle,
+                                             b.cpp_handle))
+    assert out[1] == pytest.approx(out[0], rel=2e-2)

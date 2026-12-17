@@ -10113,9 +10113,24 @@ and the sketch has none.
 per site. The last sweep carries the metric of the left part, so nothing is
 divided by a small Schmidt value, which single precision needs.
 
+**The residual of a linear solve.** `check_bicgstab` and the two-site solver
+(`inverse_solver="sweep"`) measure ||A x - b||. Formed exactly it costs the
+cube of the bond dimensions of A and x together, and with long-range
+couplings this was 70 to 90% of the whole solve. The sketch compresses
+A x - b to a weight of 1e-3 per bond and reads its norm
+(`implicit._residual`, `Chain::residual_with`). The norm is low by less than
+1%, and it has no floor next to a level, as the exact one. Whole solves on
+20 sites at `maxm=60` with a shift of 1 below the band:
+
+| solver, couplings | `"python"`, before and now | v3, before and now |
+|---|---|---|
+| BiCGSTAB, range 4 | 15.5 s, 6.1 s | 8.5 s, 2.1 s |
+| BiCGSTAB, all-to-all | 23.7 s, 6.7 s | 21.6 s, 2.3 s |
+| sweeps, range 4 | 24.7 s, 7.0 s | 13.8 s, 2.3 s |
+
 **Where it does not help.** `CVM_explicit`, `inverse_solver="sweep"`, DMRG
-and TDVP form no MPO-MPS product. The applies with no truncation at all (the
-residual checks) stay exact. The subspace expansion of METTS takes the
+and TDVP form no MPO-MPS product. The other applies with no truncation at all (the right-hand sides of the
+resolvent, the variances) stay exact. The subspace expansion of METTS takes the
 sketch on v3 and keeps the exact apply on `"python"`, where it is at most 9%
 of a sample. KPM with `kpm_energy_truncate` keeps the density matrices on
 both. At |x| near 1, the edge
