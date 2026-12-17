@@ -10145,6 +10145,28 @@ and time:
 
 The sweeps are the better solver here, in time and in residual.
 
+**Krylov spaces of global MPS.** The local Krylov loops (the Lanczos of
+DMRG, the exponentiator of TDVP, `lanczos_fom`, the GMRES of the sweeps,
+TASK, the Krylov-Schur of NH-DMRG) act on tensors of fixed bond dimension
+and truncate nothing, so the sketch has nothing to replace there.
+`submode="ROOTN"` builds a Krylov space of whole MPS
+(`rootndmrg._lanczos_basis_mps`). A Lanczos step reads
+c_i = <q_i|H q_k> as overlaps and forms H q_k - sum_i c_i q_i as one call
+of the session's `sum_mps_weighted`, twice (classical Gram-Schmidt with a
+second pass), where the pairwise route truncated once per term, about 13
+times per step at `nkry=20`. One pass left the basis non-orthogonal by
+4e-2; two give 2.0e-3, against 3.7e-3 for the pairwise density matrices.
+The final combination is one sum too, and the first of the N root steps,
+which starts from B|GS> at every frequency and for both signs of eta,
+builds its basis once per correlator. `"deterministic"` and a sector keep
+the pairwise route. On 14 sites with couplings of range 4 (v3, `maxm=40`,
+N=8, one frequency, the three routes timed in one series) one frequency
+took 178.5 s with the density matrices, 58.6 s with the sketched apply
+and pairwise sums, and 56.2 s now at `nkry=20`, and 58.8, 12.9 and 9.0 s
+at `nkry=8`. Most of the gain is the sketched apply, and the one sum is
+the more accurate: at `nkry=20` the three are 1.4%, 1.2% and 0.3% from
+ED.
+
 **Where it does not help.** `CVM_explicit`, `inverse_solver="sweep"`, DMRG
 and TDVP form no MPO-MPS product. The other applies with no truncation at all (the right-hand sides of the
 resolvent, the variances) stay exact. The subspace expansion of METTS takes the

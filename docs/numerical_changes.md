@@ -4412,3 +4412,16 @@ against 35 s for the LU, and still ended at a residual of 2e-12. When
 GMRES ends above 1e-10 the answer is returned with a `RuntimeWarning` that
 gives the residual. Below 8192 states nothing changes
 (`tests/test_ed_inverse_iterative.py`).
+
+## The 2026-12-17 Lanczos basis of ROOTN by one sketched sum
+
+`submode="ROOTN"` on `"python"` and v3 now sums the reorthogonalization of
+each Lanczos step as one sketched sum, twice, where it truncated pairwise
+once per term, and builds the Lanczos basis of its first root step once
+per correlator. Its curves move at the level of the truncation: on 14
+sites with couplings of range 4 at `maxm=40` they differ from those of
+the density matrices by up to 0.9% and stay within 1.2% of ED, as
+before. `compress_method="deterministic"` and a conserved sector keep the
+old route; v2 and
+`julia_live` do not change, except that the first root step is shared,
+which leaves their numbers as they were.

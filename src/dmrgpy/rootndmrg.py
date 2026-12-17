@@ -61,15 +61,25 @@ def dynamical_correlator(self,es=np.linspace(-1.,10,100),
     A,B = operatornames.str2MO(self,name,i=i,j=j)
     wf0 = self.get_gs() # ground state (also sets self.e0)
     Hmpo = self.toMPO(self.hamiltonian) # built once, shared across frequencies/steps
+    # the first of the N steps starts from B|GS> at every frequency and for
+    # both signs of eta, so its Lanczos basis is built once
+    seed = _seed_basis(self,Hmpo,B*wf0,nkry)
     out = []
     for e in es:
         o = rootn_correction_vector(self,A,B,e,delta,wf0=wf0,Hmpo=Hmpo,
-                N=N,nkry=nkry)
+                N=N,nkry=nkry,seed=seed)
         out.append(o)
     return es,np.array(out)
 
 
-def rootn_resolvent(self,A,B,omega,eta,N=8,nkry=20,wf0=None,Hmpo=None):
+def _seed_basis(self,Hmpo,v,nkry):
+    """(v, its norm and its Lanczos basis), the first step of every root-N
+    recursion that starts from v"""
+    return (v,np.sqrt(v.dot(v).real))+tuple(_lanczos_basis_mps(self,Hmpo,v,nkry))
+
+
+def rootn_resolvent(self,A,B,omega,eta,N=8,nkry=20,wf0=None,Hmpo=None,
+        seed=None):
     """Raw resolvent matrix element <GS|A(omega-H+E0+i*eta)^{-1}B|GS>,
     built as N sequential fractional-power Lanczos steps (see module
     docstring). The MPS analogue of algebra/rootn.py's rootn_resolvent.
@@ -77,18 +87,21 @@ def rootn_resolvent(self,A,B,omega,eta,N=8,nkry=20,wf0=None,Hmpo=None):
     `eta` may be of either sign: the retarded and advanced resolvents
     differ only by that sign, and the recursion is valid on both sides of
     the real axis (see _apply_fractional_resolvent_mps' own note on the
-    principal branch)."""
+    principal branch). `seed` is _seed_basis of B|GS>, shared by every
+    frequency."""
     if wf0 is None: wf0 = self.get_gs()
     if Hmpo is None: Hmpo = self.toMPO(self.hamiltonian)
     e0 = self.e0
-    v = B*wf0 # phi = O_j|GS>, the p=0 seed
+    if seed is None: seed = _seed_basis(self,Hmpo,B*wf0,nkry)
+    v = seed[0] # phi = O_j|GS>, the p=0 seed
     for p in range(N):
-        v = _apply_fractional_resolvent_mps(self,Hmpo,v,omega,e0,eta,N,nkry)
+        v = _apply_fractional_resolvent_mps(self,Hmpo,v,omega,e0,eta,N,nkry,
+                basis=seed[1:] if p==0 else None)
     return wf0.dot(A*v) # <GS|A|x>
 
 
 def rootn_correction_vector(self,A,B,omega,eta,N=8,nkry=20,
-        wf0=None,Hmpo=None):
+        wf0=None,Hmpo=None,seed=None):
     """
     Dynamical correlator of the pair (A,B) at frequency `omega`, in
     dmrgpy's house convention (see src/dmrgpy/dynamics.py's module
@@ -127,11 +140,41 @@ def rootn_correction_vector(self,A,B,omega,eta,N=8,nkry=20,
     """
     if wf0 is None: wf0 = self.get_gs()
     if Hmpo is None: Hmpo = self.toMPO(self.hamiltonian)
+    if seed is None: seed = _seed_basis(self,Hmpo,B*wf0,nkry)
     gp = rootn_resolvent(self,A,B,omega,eta,N=N,nkry=nkry,
-            wf0=wf0,Hmpo=Hmpo) # retarded
+            wf0=wf0,Hmpo=Hmpo,seed=seed) # retarded
     gm = rootn_resolvent(self,A,B,omega,-eta,N=N,nkry=nkry,
-            wf0=wf0,Hmpo=Hmpo) # advanced
+            wf0=wf0,Hmpo=Hmpo,seed=seed) # advanced
     return 1j*(gp-gm)/(2.*np.pi)
+
+
+# The passes of classical Gram-Schmidt in each Lanczos step of the one-sum
+# route (_one_sum_applies): the second takes out what the truncation of the
+# first left along the basis
+REORTH_PASSES = 2
+
+
+def _one_sum_applies(self):
+    """Whether a Lanczos step sums its reorthogonalization as one truncated
+    sum of all the terms (the session's sum_mps_weighted, which takes the
+    random sketch of compress_method), instead of one truncated pairwise
+    sum per term. On itensor_version="python" and 3 outside a conserved
+    sector, unless compress_method="deterministic", which keeps the old
+    pairwise route."""
+    return (self.itensor_version in ("python",3)
+            and getattr(self,"compress_method","auto")!="deterministic"
+            and not getattr(self,"conserved_sector",None))
+
+
+def _weighted_sum(self,wfs,coefs):
+    """sum_k coefs[k]*wfs[k] truncated once, at the chain's maxm and
+    cutoff, by the session's sum_mps_weighted"""
+    from .mpsalgebra import push_sweep_params
+    from . import mps
+    push_sweep_params(self)
+    h = self._session.sum_mps_weighted([w.cpp_handle for w in wfs],
+                                       [complex(c) for c in coefs])
+    return mps.MPS(self,cpp_handle=h).copy()
 
 
 def _lanczos_basis_mps(self,Hmpo,v,nkry):
@@ -147,7 +190,12 @@ def _lanczos_basis_mps(self,Hmpo,v,nkry):
     the same algebra/rootn.py is_breakdown rule the ED builder uses (with
     its looser MPS factor): it was an absolute beta<1e-10, so on s*H the
     basis collapsed to the seed from s of about 2e-10 on v3, a hundred
-    times earlier than the ED twin (2026-09-25b audit, finding 21)."""
+    times earlier than the ED twin (2026-09-25b audit, finding 21).
+
+    Where _one_sum_applies, a step forms w = H q_k - sum_i c_i q_i, with
+    c_i = <q_i|H q_k>, as one truncated sum of all the terms, REORTH_PASSES
+    times, where the pairwise route truncates once per term: about 13
+    truncated sums per step at nkry=20."""
     from .algebra.rootn import is_breakdown, BREAKDOWN_RTOL_MPS
     nrm = np.sqrt(v.dot(v).real)
     q = (1./nrm)*v
@@ -157,14 +205,25 @@ def _lanczos_basis_mps(self,Hmpo,v,nkry):
     qprev = None
     beta = 0.0
     href = None # ||H q_0||, the scale beta is compared against
+    one_sum = _one_sum_applies(self)
     for it in range(nkry):
         w = Hmpo*Q[-1]
         if href is None: href = np.sqrt(abs(w.dot(w).real)) # H q_0
-        if qprev is not None: w = w - beta*qprev
-        alpha = Q[-1].dot(w).real # real for Hermitian H
-        alphas.append(alpha)
-        w = w - alpha*Q[-1]
-        for qi in Q: w = w - qi.dot(w)*qi # full reorthogonalization
+        if one_sum:
+            if it==nkry-1: # only alpha is read off the last step
+                alphas.append(Q[-1].dot(w).real)
+                break
+            for p in range(REORTH_PASSES):
+                c = [qi.dot(w) for qi in Q]
+                if p==0: alpha = c[-1].real # real for Hermitian H
+                w = _weighted_sum(self,[w]+Q,[1.0]+[-x for x in c])
+            alphas.append(alpha)
+        else:
+            if qprev is not None: w = w - beta*qprev
+            alpha = Q[-1].dot(w).real # real for Hermitian H
+            alphas.append(alpha)
+            w = w - alpha*Q[-1]
+            for qi in Q: w = w - qi.dot(w)*qi # full reorthogonalization
         if it==nkry-1: break
         beta = np.sqrt(abs(w.dot(w).real))
         if is_breakdown(beta,href,BREAKDOWN_RTOL_MPS): break # invariant subspace
@@ -174,7 +233,8 @@ def _lanczos_basis_mps(self,Hmpo,v,nkry):
     return Q,np.array(alphas),np.array(betas)
 
 
-def _apply_fractional_resolvent_mps(self,Hmpo,v,omega,e0,eta,N,nkry):
+def _apply_fractional_resolvent_mps(self,Hmpo,v,omega,e0,eta,N,nkry,
+        basis=None):
     """Apply (omega-H+e0+i*eta)^{1/N} to the MPS v, approximated within a
     Lanczos subspace of dimension nkry seeded by v itself -- same
     recipe/derivation as algebra/rootn.py's apply_fractional_resolvent,
@@ -191,9 +251,14 @@ def _apply_fractional_resolvent_mps(self,Hmpo,v,omega,e0,eta,N,nkry):
     algebra/rootn.py's exact ED answer to 8.2e-07 at N=6/nkry=16, the
     ordinary MPS/Lanczos error of this route (see
     rootn_correction_vector's docstring), not the ~0.5 a wrong sheet
-    would give."""
-    nrm = np.sqrt(v.dot(v).real)
-    Q,alphas,betas = _lanczos_basis_mps(self,Hmpo,v,nkry)
+    would give.
+
+    `basis` is (norm of v, Q, alphas, betas) when the Lanczos basis of v is
+    already built (_seed_basis)."""
+    if basis is None:
+        nrm = np.sqrt(v.dot(v).real)
+        Q,alphas,betas = _lanczos_basis_mps(self,Hmpo,v,nkry)
+    else: nrm,Q,alphas,betas = basis
     m = len(alphas)
     T = np.diag(alphas)
     for i in range(m-1):
@@ -206,6 +271,8 @@ def _apply_fractional_resolvent_mps(self,Hmpo,v,omega,e0,eta,N,nkry):
     f = 1./((omega-es+e0+1j*eta)**(1./N))
     gamma = f*gamma
     coords = V@gamma
+    if _one_sum_applies(self) and m>1:
+        return _weighted_sum(self,Q,coords)
     vnew = coords[0]*Q[0]
     for i in range(1,m): vnew = vnew + coords[i]*Q[i]
     return vnew
