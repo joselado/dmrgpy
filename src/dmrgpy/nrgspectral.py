@@ -642,6 +642,20 @@ def _start_keep(keep, keep0):
 STEPS = ("pair", "interleaved") # the NRG step of two channels (iterate)
 
 
+def _eigh(H):
+    """np.linalg.eigh, and the MRRR driver of LAPACK when its divide and
+    conquer driver fails. The OpenBLAS of one workstation (NumPy 2.4.6)
+    failed on a 79 x 79 block of a free chain in the interleaved step,
+    a finite real symmetric matrix that the same call diagonalizes on
+    another machine; dsyevr diagonalized it there. A block that the
+    first call diagonalizes is unchanged."""
+    try:
+        return np.linalg.eigh(H)
+    except np.linalg.LinAlgError:
+        import scipy.linalg
+        return scipy.linalg.eigh(H, driver="evr")
+
+
 def _channel_plan(start, n, stop_tol=None, device=None, step="pair",
                   channels=None):
     """For each of the n added sites, its channel and whether the shell it
@@ -790,7 +804,7 @@ def iterate(start, eps, t, keep=400, flip=False, stop_tol=None, stop_nlev=16,
         if dev is None:
             for new, (cl, d) in comps.items():
                 H = _block_hamiltonian(old, cl, d, ek, "hop", tk)
-                eig[new] = np.linalg.eigh(H)
+                eig[new] = _eigh(H)
         else:
             Ud = {}
             for new, (cl, d) in comps.items():
