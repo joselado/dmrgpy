@@ -283,15 +283,171 @@ def cluster_shell(Hc, s2, Sz, Sp, JK=0.2, U=0.0, eps0=0.0, omega=1.0,
     return _shell_from_dense(H, labels, c, ops, shift, omega, info=info)
 
 
+def tunneling_tips(u, b, Sz, Sp):
+    """The tip vertices of a tip on an impurity spin S_tip (Sz, Sp its S^z
+    and S^+ on the impurity) that tunnels into the first site of the
+    channels a with the amplitudes u_a (potential) and b_a (exchange),
+
+        X^dag_sigma = sum_a sum_s' f^dag_{a,0,s'} [u_a delta + b_a sigma.S_tip]_{s' sigma}/2,
+
+    as the terms of channel_spin_shell: {"up": [(a, s', M)], "dn": [...]}.
+    With one channel, u = U and b = 1 this is X^dag of cluster_shell."""
+    u, b = np.atleast_1d(u).astype(float), np.atleast_1d(b).astype(float)
+    if u.shape != b.shape or u.ndim != 1:
+        raise ValueError("u and b need one value per channel, got %r and %r"
+                         % (u, b))
+    one = np.eye(Sz.shape[0])
+    up, dn = [], []
+    for a in range(len(u)):
+        up += [(a, 1, 0.5*(u[a]*one + b[a]*Sz)), (a, -1, 0.5*(b[a]*Sp))]
+        dn += [(a, 1, 0.5*(b[a]*Sp.T)), (a, -1, 0.5*(u[a]*one - b[a]*Sz))]
+    return {"up": up, "dn": dn}
+
+
+def _impurity_labels(labels, m):
+    """(Q, 2Sz) of each basis state of an impurity, from (Q, 2Sz) pairs
+    or from 2Sz alone (Q = 0)."""
+    if len(labels) != m:
+        raise ValueError("labels needs one entry per impurity state, %d, "
+                         "got %d" % (m, len(labels)))
+    out = []
+    for x in labels:
+        q, s2 = (0, x) if np.ndim(x) == 0 else x
+        if q != int(q) or s2 != int(s2):
+            raise ValueError("labels are integers (Q, 2Sz) or 2Sz, got %r"
+                             % (x,))
+        out.append((int(q), int(s2)))
+    return out
+
+
+def _matrix_shift(M, lab):
+    """The (dQ, d2Sz) of an impurity matrix M on the labels lab, None for a
+    zero M; raises if M has entries of several shifts."""
+    rows, cols = np.nonzero(M)
+    d = {(lab[i][0] - lab[j][0], lab[i][1] - lab[j][1])
+         for i, j in zip(rows, cols)}
+    if len(d) > 1:
+        raise ValueError("an impurity matrix mixes the shifts %s of "
+                         "(Q, 2Sz)" % sorted(d))
+    return d.pop() if d else None
+
+
+@capabilities.experimental("stm.nrg_cluster")
+def channel_spin_shell(Hc, labels, spins, J, tips=None, eps0=0.0,
+                       omega=1.0, info=None):
+    """The exact start shell of an impurity with K = 1 or 2 bath channels:
+    the impurity, the first Wilson site a0 of each channel a, and
+
+        H = Hc + sum_a [J_a S_a.s_{a,0} + eps0_a N_{a,0}],
+
+    with the sites in the order impurity, 0_0, 1_0 (the Jordan-Wigner
+    order). Hc is the impurity Hamiltonian (m x m, real) in a basis of
+    definite labels (Q, 2Sz), or 2Sz alone for Q = 0 (the fermion parity
+    (-1)^Q of the impurity enters the sign of f_{a,0}); spins is the list
+    of the K vector operators S_a as pairs (S^z_a, S^+_a), m x m; J the
+    K couplings; eps0 one onsite energy, or one per channel.
+
+    tips: {name: [(a, s, M), ...]}, the operators sum f^dag_{a,0,s} M
+    whose spectra are computed, M an impurity matrix that conserves Q
+    (tunneling_tips gives the vertices of a tip on an impurity spin); by
+    default the local density of states of each site a0, "f<a>_up". The
+    terms of one operator must change (Q, 2Sz) by the same amount.
+
+    With K = 2 the shell starts two channels (StartShell.F2) and the
+    sites of the chains go to spectral_poles interleaved (channel_poles).
+    With K = 1, a spin of S = 1/2 and the tips of tunneling_tips(U, 1)
+    this is cluster_shell."""
+    Hc = np.asarray(Hc, dtype=float)
+    m = Hc.shape[0]
+    if Hc.shape != (m, m):
+        raise ValueError("Hc must be a square matrix, got shape %r"
+                         % (Hc.shape,))
+    lab = _impurity_labels(labels, m)
+    K = len(spins)
+    if K not in (1, 2):
+        raise ValueError("spins holds one vector operator per channel, 1 or "
+                         "2 of them, got %d" % K)
+    Szs, Sps = [], []
+    for x in spins:
+        if len(x) != 2:
+            raise ValueError("each entry of spins is the pair (Sz, Sp)")
+        Szs.append(np.asarray(x[0], dtype=float))
+        Sps.append(np.asarray(x[1], dtype=float))
+        if Szs[-1].shape != (m, m) or Sps[-1].shape != (m, m):
+            raise ValueError("the spin matrices must be %d x %d" % (m, m))
+    J = np.broadcast_to(np.asarray(J, dtype=float), (K,))
+    eps0 = np.broadcast_to(np.asarray(eps0, dtype=float), (K,))
+    if tips is None:
+        tips = {"f%d_up" % a: [(a, 1, np.eye(m))] for a in range(K)}
+    shift = {}
+    for name, terms in tips.items():
+        if not terms:
+            raise ValueError("the tip %r has no terms" % (name,))
+        sh = set()
+        for a, s_, M in terms:
+            if a not in range(K) or s_ not in (1, -1):
+                raise ValueError("a term of %r is (channel 0..%d, spin +1 or "
+                                 "-1, M), got (%r, %r)" % (name, K - 1, a, s_))
+            M = np.asarray(M, dtype=float)
+            if M.shape != (m, m):
+                raise ValueError("M of %r must be %d x %d" % (name, m, m))
+            d = _matrix_shift(M, lab)
+            if d is not None and d[0] != 0:
+                raise ValueError("M of %r changes the impurity charge; only "
+                                 "a charge-conserving M is taken" % (name,))
+            if d is not None:
+                sh.add((1, s_ + d[1]))
+        if len(sh) != 1:
+            raise ValueError("the terms of %r change (Q, 2Sz) by %s; one "
+                             "operator needs one shift" % (name, sorted(sh)))
+        shift[name] = sh.pop()
+    cl = _local_site()
+    P4 = np.diag([1.0, -1.0, -1.0, 1.0])
+    I4 = np.eye(4)
+    Pimp = np.diag([(-1.0)**q for q, _ in lab])
+    nloc = 4**K
+    c = []
+    for a in range(K): # f_{a,0}: the parity of the impurity and of the
+        # sites before it, then the site, then the identity on those after
+        left = Pimp if a == 0 else np.kron(Pimp, P4)
+        c.append({s: np.kron(left, cl[s] if a == K - 1
+                             else np.kron(cl[s], I4)) for s in (1, -1)})
+    one = np.eye(m*nloc)
+    H = np.kron(Hc, np.eye(nloc))
+    for a in range(K):
+        S_z, S_p = np.kron(Szs[a], np.eye(nloc)), np.kron(Sps[a], np.eye(nloc))
+        S_m = S_p.T
+        n_a = c[a][1].T @ c[a][1] + c[a][-1].T @ c[a][-1]
+        sz_a = 0.5*(c[a][1].T @ c[a][1] - c[a][-1].T @ c[a][-1])
+        sp_a = c[a][1].T @ c[a][-1] # s^+ = f^dag_up f_dn
+        H = H + eps0[a]*n_a
+        H = H + J[a]*(S_z @ sz_a + 0.5*(S_p @ sp_a.T + S_m @ sp_a))
+    ops = {}
+    for name, terms in tips.items():
+        O = 0.0*one
+        for a, s_, M in terms:
+            O = O + c[a][s_].T @ np.kron(np.asarray(M, dtype=float),
+                                         np.eye(nloc))
+        ops[name] = O
+    locs = [(x,) for x in range(4)] if K == 1 else \
+        [(x, y) for x in range(4) for y in range(4)]
+    labels = [(q + sum(_NLOC[x] for x in loc), s2 + sum(_S2LOC[x] for x in loc))
+              for q, s2 in lab for loc in locs]
+    out = dict(info or {}, channels=K)
+    return _shell_from_dense(H, labels, c[0], ops, shift, omega, info=out,
+                             c2=c[1] if K == 2 else None)
+
+
 def _shell_from_dense(H, labels, c, ops, shift, omega, info=None, anti=None,
-                      block_tol=1e-12):
+                      block_tol=1e-12, c2=None):
     """Block-diagonalize a dense shell Hamiltonian H by the labels of its
     basis and write f (c[s], the last site) and the operators in the
     eigenbasis. anti ({name: dense matrix}) is the anticommutator of each
     operator in the same basis; by default it is computed from the
     matrices, which is exact when the basis is the whole space of the
     shell. H may couple two labels by at most block_tol relative to its
-    largest element, and that part is dropped (info["off_block"])."""
+    largest element, and that part is dropped (info["off_block"]). c2:
+    f of the last site of a second channel (StartShell.F2), or None."""
     idx = {}
     for k, lab in enumerate(labels):
         idx.setdefault(lab, []).append(k)
@@ -322,12 +478,14 @@ def _shell_from_dense(H, labels, c, ops, shift, omega, info=None, anti=None,
                 out[(lo, li)] = V[lo].T @ M @ V[li]
         return out
 
-    F = {}
-    for s in (1, -1): # <lower|f_s|upper>, upper = lower + (1, s)
-        Fs = {}
-        for (lo, li), M in blocks(c[s], (-1, -s)).items():
-            Fs[(lo, li)] = M
-        F[s] = Fs
+    def annihilator(cc):
+        out = {}
+        for s in (1, -1): # <lower|f_s|upper>, upper = lower + (1, s)
+            out[s] = dict(blocks(cc[s], (-1, -s)).items())
+        return out
+
+    F = annihilator(c)
+    F2 = None if c2 is None else annihilator(c2)
     opsb = {name: blocks(O, shift[name]) for name, O in ops.items()}
     antib = {}
     for name, O in ops.items():
@@ -335,7 +493,7 @@ def _shell_from_dense(H, labels, c, ops, shift, omega, info=None, anti=None,
         antib[name] = {lab: V[lab].T @ A[np.ix_(ix, ix)] @ V[lab]
                        for lab, ix in idx.items()}
     return StartShell(E, F, opsb, dict(shift), anti=antib, omega=omega,
-                      info=info)
+                      info=info, F2=F2)
 
 
 class _Shell(object):
@@ -1554,6 +1712,116 @@ def chain_poles(ns=1, n=20, site=None, Js=0.5, JK=0.2, Lambda=4.0, D=1.0,
     r = spectral_poles(start, eps[1:], t, keep=keep, T=T, **kwargs)
     r.eps, r.t = eps, t
     return r
+
+
+def _channel_chains(K, n, Lambda, D, z, mesh, wilson):
+    """The Wilson chain (eps, t) of each of the K channels: one chain for
+    all (wilson_chain, or wilson=(eps, t)), or wilson as a list of K
+    pairs, each n energies and n - 1 hoppings."""
+    if wilson is None:
+        ch = wilsonchain.wilson_chain(n, Lambda=Lambda, band=(-D, D), z=z,
+                                      mesh=mesh)
+        return [ch]*K
+    if np.ndim(wilson[0][0]) == 0: # one pair (eps, t) for every channel
+        wilson = [wilson]*K
+    if len(wilson) != K:
+        raise ValueError("wilson is one (eps, t) or one per channel, %d" % K)
+    out = []
+    for w in wilson:
+        eps, t = (np.asarray(x, dtype=float) for x in w)
+        if len(eps) != n or len(t) != n - 1:
+            raise ValueError("wilson=(eps, t) needs %d energies and %d "
+                             "hoppings per channel" % (n, n - 1))
+        out.append((eps, t))
+    return out
+
+
+def _interleave(chains):
+    """The sites after the start shell of K = 1 or 2 chains, as iterate
+    takes them: (eps, t) of one chain, or (A1, B1, A2, ...) with the
+    hoppings (tA0, tB0, tA1, ...) of two."""
+    if len(chains) == 1:
+        eps, t = chains[0]
+        return eps[1:], t
+    (ea, ta), (eb, tb) = chains
+    return (np.ravel(np.column_stack([ea[1:], eb[1:]])),
+            np.ravel(np.column_stack([ta, tb])))
+
+
+@capabilities.experimental("stm.nrg_cluster")
+def channel_poles(Hc, labels, spins, J, tips=None, n=20, Lambda=4.0, D=1.0,
+                  z=0.0, mesh="mean", wilson=None, keep=400, T=0.0,
+                  **kwargs):
+    """Poles of the operators of channel_spin_shell (the impurity Hc with
+    the K vector operators spins, each Kondo coupled by J_a to its own
+    Wilson chain) by spectral_poles. Each channel has the Wilson chain of
+    n sites (n, Lambda, D, z, mesh as in chain_poles, the same for all),
+    or wilson=(eps, t), or a list of K such pairs. With two channels the
+    chains go to spectral_poles interleaved, one site of each per NRG
+    step. The scale of the start shell is sqrt(Lambda)|t_0| of channel 0.
+    Extra keywords go to spectral_poles. Returns an NRGSpectrum, with
+    chains, the list of (eps, t)."""
+    chains = _channel_chains(len(spins), n, Lambda, D, z, mesh, wilson)
+    t0 = chains[0][1]
+    omega = np.sqrt(Lambda)*abs(t0[0]) if n > 1 and t0[0] != 0 else D
+    start = channel_spin_shell(Hc, labels, spins, J, tips=tips,
+                               eps0=[e[0] for e, _ in chains], omega=omega)
+    eps, t = _interleave(chains)
+    r = spectral_poles(start, eps, t, keep=keep, T=T, **kwargs)
+    r.chains = chains
+    return r
+
+
+@capabilities.experimental("stm.nrg_cluster")
+def channel_thermo(Hc, labels, spins, J, n=40, Lambda=4.0, D=1.0, z=0.0,
+                   mesh="mean", wilson=None, keep=800, beta_bar=0.75,
+                   flip=False):
+    """Thermodynamics of the impurity of channel_spin_shell on K = 1 or 2
+    Wilson chains, as nrgthermo.kondo_nrg does it for one spin: at each
+    NRG step N (one site of every chain) the temperature
+    T_N = omega_N/beta_bar, the entropy and T chi of the whole shell from
+    all its states, grand canonical at mu = 0, and the impurity parts
+    S_imp = S - S_free and T chi_imp = T chi - T chi_free, the free part
+    being that of the K chains alone (nrgthermo._free_chain_levels). The
+    spins of the impurity count in T chi through the 2Sz of the labels.
+    Returns a dict of arrays N, T, omega, S_imp, Tchi_imp, and levels, the
+    energies of the last step over its omega, by label."""
+    from .nrgthermo import _free_chain_levels, _free_thermo
+    if beta_bar <= 0.0:
+        raise ValueError("beta_bar must be positive")
+    K = len(spins)
+    chains = _channel_chains(K, n, Lambda, D, z, mesh, wilson)
+    t0 = chains[0][1]
+    omega = np.sqrt(Lambda)*abs(t0[0]) if n > 1 and t0[0] != 0 else D
+    start = channel_spin_shell(Hc, labels, spins, J, tips={},
+                               eps0=[e[0] for e, _ in chains], omega=omega)
+    eps, t = _interleave(chains)
+    shells = iterate(start, eps, t, keep=keep, flip=flip, _lean=_Lean(0.0))
+    free = [_free_chain_levels(e, tt) for e, tt in chains]
+    rows = {k: [] for k in ("N", "T", "omega", "S_imp", "Tchi_imp")}
+    for N in range(n):
+        sh = shells[K*N]
+        beta = beta_bar/sh.omega
+        Z = m1 = m2 = eav = 0.0
+        for lab, e in sh.e.items():
+            w = np.exp(-beta*e)
+            sz = 0.5*lab[1]
+            Z += np.sum(w)
+            m1 += sz*np.sum(w)
+            m2 += sz*sz*np.sum(w)
+            eav += np.sum(w*e)
+        m1, m2, eav = m1/Z, m2/Z, eav/Z
+        th = [_free_thermo(lev[N], beta) for lev in free]
+        rows["N"].append(N)
+        rows["T"].append(sh.omega/beta_bar)
+        rows["omega"].append(sh.omega)
+        rows["S_imp"].append(beta*eav + np.log(Z) - sum(x[1] for x in th))
+        rows["Tchi_imp"].append(m2 - m1*m1 - sum(x[0] for x in th))
+    out = {k: np.array(v) for k, v in rows.items()}
+    last = shells[-1]
+    out["levels"] = {lab: e/last.omega for lab, e in last.e.items()}
+    out["nkept"] = np.array([sum(sh.nk.values()) for sh in shells[::K]])
+    return out
 
 
 TINY = 1e-150 # w = 0 is the mean of the limits from both sides (TINY^2 > 0)

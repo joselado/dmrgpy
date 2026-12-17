@@ -842,16 +842,18 @@ the peak of dI/dV, in the units of `impurity_didv`.
 | model | keep 200 | 400 | 800 | 1200 | 1600 |
 |---|---|---|---|---|---|
 | dimer, one bath | 1.435 | 1.455 | 1.480 | | 1.479 |
-| dimer, two baths | 1.182 | 1.219 | 1.393 | 1.475 | |
+| dimer, two baths | 1.182 | 1.219 | 1.393 | 1.475 | 1.500 |
 | trimer, one bath | 3.025 | 3.262 | 3.284 | | 3.291 |
-| trimer, two baths, Gamma2 = 0.12 | 1.912 | 2.058 | 2.231 | 2.286 | |
+| trimer, two baths, Gamma2 = 0.12 | 1.912 | 2.058 | 2.231 | 2.286 | 2.348 |
 | trimer, two baths, Gamma2 = 0.06 | 2.448 | 2.921 | 3.011 | 3.001 | |
 
 With one bath the peak moves by 0.2% from keep 800 to 1600 on both
 models. With two baths it moves by 6% from 800 to 1200 on the dimer and
 by 2.5% on the symmetric trimer, and by 0.3% on the trimer with
-Gamma2 = 0.06. So 1200 is not enough for 1% of the peak on the first
-two models.
+Gamma2 = 0.06. From 1200 to 1600 it still moves by 1.7% on the dimer
+and by 2.7% on the symmetric trimer. So two baths need more than keep
+1600 for 1% of the peak on these two models, where one bath needs
+about 800.
 
 The dimer with a metal at each end is a two-impurity problem: one bath
 gives a singlet with a gap, G(0) = 2e-4 of the peak, and two baths give
@@ -866,13 +868,14 @@ The cost at equal keep, four twists on one core:
 | model | keep 200 | 400 | 800 | 1200 | 1600 |
 |---|---|---|---|---|---|
 | dimer, one bath | 13 s | 17 s | 22 s | | 44 s |
-| dimer, two baths | 45 s | 99 s | 218 s | 747 s | |
+| dimer, two baths | 45 s | 99 s | 218 s | 747 s | 1498 s |
 | trimer, one bath | 9 s | 11 s | 17 s | | 47 s |
-| trimer, two baths | 26 s | 60 s | 254 s | 706 s | |
+| trimer, two baths | 26 s | 60 s | 254 s | 706 s | 1856 s |
 
 At keep 800 two baths take 10 to 15 times the time of one bath and 4
 times the memory (806 against 206 MB of peak RSS), with twice the
-shells (35 against 18). On the Anderson level of the Friedel check the
+shells (35 against 18). At keep 1600 the factors are 34 to 40 in time
+and 6.5 in memory (2.7 GB against 0.4 GB). On the Anderson level of the Friedel check the
 factor was 10, 16 and 27 at keep 150, 300 and 600 (one twist of 14
 pairs). In a profile of one twist at keep 600 the eigensolver took 50%
 of the call and the carry of operators 36%, about half of it for
@@ -918,6 +921,111 @@ tail from the whole block against the exact route of this section, to
 rounding at saturation. Then at finite bond dimension. The cost of a
 head of two chains, which holds twice the Wilson sites for the same
 energy scale, was not measured.
+
+## 9c. A spin impurity with two channels
+
+What if the impurity is a set of spins, and two of them couple to two
+different metals by exchange? This is the case of a magnetic molecule
+or a chain of adatoms with one lead at each end. The impurity is a
+dense matrix of a few to some tens of states, labelled (Q, 2Sz). It
+carries K = 1 or 2 vector operators S_a, and each one is Kondo coupled,
+J_a S_a.s_{a,0}, to the first site of its own Wilson chain a. The tip
+can sit on a spin with no metal of its own. Its vertex is any operator
+sum_a f^dag_{a,0,s} M_a, with M_a a matrix of the impurity, and
+`tunneling_tips` gives the cotunneling vertex
+
+X^dag_sigma = sum_a sum_s' f^dag_{a,0,s'} [u_a delta + b_a sigma.S_tip]_{s' sigma}/2,
+
+with u_a and b_a given by the user. The NRG step is the one of the
+section "Two baths": one site of each chain per step, 16 states per
+added pair. The tests are `tests/test_nrg_spin_channels.py`.
+
+```python
+from dmrgpy import nrgspectral
+# Hc (m x m) and s2 (2Sz of each state): the impurity; Sz, Sp: its spins
+spins = [(Sz[0], Sp[0]), (Sz[2], Sp[2])] # spin 0 on metal A, 2 on B
+tips = nrgspectral.tunneling_tips([u1, u2], [b1, b2], Sz[1], Sp[1])
+r = nrgspectral.channel_poles(Hc, s2, spins, [J1, J2], tips=tips, n=30,
+                              Lambda=8.0, keep=600, T=T)
+th = nrgspectral.channel_thermo(Hc, s2, spins, [J1, J2], n=30,
+                                Lambda=8.0, keep=300, beta_bar=1.5)
+```
+
+- `channel_spin_shell(Hc, labels, spins, J, tips, eps0, omega)`: the
+  start shell, the impurity with the site 0 of each chain. `labels` is
+  (Q, 2Sz) or 2Sz per state, and Q enters the fermion signs as (-1)^Q.
+  A tip whose terms change (Q, 2Sz) differently, or an M that changes
+  the impurity charge, is refused.
+- `channel_poles`: the poles, as `chain_poles`, with the same Wilson
+  chain for all channels or `wilson=` one (eps, t) per channel.
+- `channel_thermo`: S_imp and T chi_imp per step at
+  T_N = omega_N/beta_bar, as `nrgthermo.kondo_nrg`, the free part being
+  that of the K chains alone. The levels of the last step over omega_N
+  are in `levels`.
+
+The checks.
+
+- One channel. `channel_spin_shell` with K = 1 and
+  `tunneling_tips(U, 1)` is `cluster_shell` bit for bit, and
+  `channel_poles` is `chain_poles` bit for bit, on one and on three
+  spins. `channel_thermo` with K = 1 gives S_imp and T chi_imp of
+  `kondo_nrg` to 1.5e-14 and 3e-15.
+- Block ED. Three spins 1/2 with exchange 0.4 and a field 0.02, the end
+  spins on two chains of two sites (z = 0.2 and 0.7, J = 0.35 and
+  0.25), and the tip on the middle spin with u = (0.3, -0.2) and
+  b = (1, 0.7), plus an operator with a general M on both channels.
+  Untruncated, against a block diagonalization with the modes of chain
+  A before those of chain B: 3e-15 at T = 0 and T = 0.03. The reference
+  with the two chains exchanged is 1e-4 to 9e-4 away.
+- The entropy of the two-channel Kondo fixed point. The thermodynamics
+  needs a larger Lambda and a lower T_N than one channel: at Lambda = 4,
+  beta_bar = 0.75 and keep 300 a decoupled spin gave S_imp = 0.45 and
+  0.53 on even and odd steps, for ln 2. At Lambda = 8 and
+  beta_bar = 1.5 it gives ln 2 to 3 digits, and S_imp alternates
+  between even and odd steps, so we read the even-odd average of
+  `nrgthermo`. A spin 1/2 with J = 0.4 on both channels gives 0.350 at
+  keep 300 and at keep 600, for ln sqrt 2 = 0.3466. A spin 1 with two
+  equal channels goes from ln 3 to 0.000, the screened Fermi liquid.
+  With J2 = 0.37 the spin 1/2 goes to 0.000 as well. With J2 = 0.398
+  it follows the symmetric curve down to T = 3e-5 (0.375 against
+  0.377), and then goes to 0 below T = 1e-8: the flow from the
+  two-channel to the one-channel fixed point.
+- The spectrum. At T = 0 the density of states of the site 0 of a
+  channel is rho (1 - pi rho T(0)). For the screened spin 1 it is below
+  2e-6 of the free value, the unitary limit. For the spin 1/2 on two
+  equal channels it should be 1/2 of the free value, the non-Fermi
+  liquid. We read it at 3e-9, with 22 pairs, Lambda = 8, two twists and
+  b = 0.8. Against the exact free value of one chain it is 0.754, 0.643
+  and 0.584 at keep 200, 300 and 600, so it is not converged at keep
+  600. The free chains of the same two-channel NRG are themselves 1.19,
+  1.20 and 1.001 times the exact value at these keeps. A ratio to the
+  free chains at the same keep gave 0.499 at 30 pairs and keep 300.
+  That number comes from a cancellation of errors, and we do not use
+  it as a check.
+
+### Notes for the interleaved NRG
+
+The interleaved NRG cuts after every site and shifts the Wilson chains
+of the two channels against each other (Mitchell et al.,
+arXiv:1308.1903; Stadler et al., arXiv:1602.02182). We did not read
+these papers here. In the code it touches:
+
+- `_channel_plan`: the cut after every site, while the channel of each
+  site stays the alternation it is now. `_last_omega` must keep
+  mirroring the stop of `iterate`, which
+  `test_two_baths_stop_after_a_pair` checks.
+- The chains: each channel needs its own offset of the mesh. With
+  `channel_poles(wilson=[(eps, t), ...])` and `spectral_poles` on
+  interleaved lists the chains can already differ.
+- The density matrix: the weight 4^(N-n) of a discarded state is
+  counted per site, so it holds for a cut after every site. The
+  thermodynamics of `channel_thermo` reads one step per pair (`shells[K*N]`)
+  and would read every site, with its own free reference.
+- The gates to keep: the ED tests of both test files at keep = None
+  must be unchanged by construction, and the comparison at equal
+  accuracy is the peak of the dimer and the trimer with a metal at
+  each end (section "Two baths", keep and cost), and the density of
+  states of the site 0 at the two-channel Kondo point above.
 
 ## 10. Papers
 

@@ -267,12 +267,18 @@ _ROWS_SINCE_GATE = (
     # baths (v2 or F as a pair, Gamma as a pair) are keywords of the same
     # functions: checked against block ED of the cluster with two chains
     # on the dimer and the trimer, and against one bath in its exact
-    # limits.
+    # limits. A spin impurity with one or two Kondo channels
+    # (channel_spin_shell, channel_poles, channel_thermo): one channel is
+    # the spin route of chain_poles bit for bit, two are checked against
+    # block ED and the fixed points of the two-channel Kondo model.
     Capability("stm.nrg_cluster", 4, (_A, _A, _A),
                functions=("nrgspectral:fermion_impurity_shell",
                           "nrgspectral:dense_cluster_blocks",
                           "nrgspectral:impurity_poles",
-                          "nrgspectral:impurity_didv"),
+                          "nrgspectral:impurity_didv",
+                          "nrgspectral:channel_spin_shell",
+                          "nrgspectral:channel_poles",
+                          "nrgspectral:channel_thermo"),
                experimental=True,
                gate=("tests/test_impurity_cluster_nrg.py::"
                      "test_spin_cluster_as_a_fermion_cluster",
@@ -289,7 +295,11 @@ _ROWS_SINCE_GATE = (
                      "tests/test_impurity_cluster_nrg_two_bath.py::"
                      "test_one_orbital_on_both_baths_is_one_bath",
                      "tests/test_impurity_cluster_nrg_two_bath.py::"
-                     "test_friedel_sum_rule_with_two_baths")),
+                     "test_friedel_sum_rule_with_two_baths",
+                     "tests/test_nrg_spin_channels.py::"
+                     "test_two_channels_against_block_ed",
+                     "tests/test_nrg_spin_channels.py::"
+                     "test_two_channel_kondo_entropy")),
     # 4. The same cluster with an MPS head in place of the exact first
     # shell (nrgclustermps.py): DMRG in (Nf, 2Sz) sectors on the cluster
     # and the first Wilson sites, handed over to the NRG tail. Needs
