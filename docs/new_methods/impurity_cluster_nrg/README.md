@@ -725,7 +725,11 @@ tests (the dimer on 5 Wilson sites at maxm 24 and 16, and the trimer on
   was 0.0820 three times, equal to 3e-12. Cold, it was 0.0822, 0.0759
   and 0.0714. The half stage took 62 to 63 s warm and 151 to 160 s cold
   (four half states), and the whole `basis_change` 97 to 100 s against
-  187 to 197 s. In this twist the warm half of the head was 1.4e-7 below
+  187 to 197 s. With the TASK deferred, as in the twist ladder, one
+  twist took 392 s against 477 s before, the half stage 62 s against
+  151 s, and the peak memory stayed at 0.45 GB, although every head
+  state now keeps its state in the sector too. In this twist the warm
+  half of the head was 1.4e-7 below
   all three cold ones (6.39e-6 above the full head, against 6.53e-6).
   In a separate solve of the same sector (Nf = 24, one `sector_state`
   call, not the charge scan) the warm half was 6.54e-6 above its full

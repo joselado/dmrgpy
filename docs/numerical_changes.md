@@ -4457,7 +4457,8 @@ The noise of the cold start was 3 to 6 times the truncation that
 twist. On the 10-orbital Hubbard head at maxm 128 (z = 0, T = 4e-4, v3),
 three calls on one full head gave 0.0822, 0.0759 and 0.0714 with cold
 half heads, and 0.0820 three times, equal to 3e-12, with warm ones. The
-half stage of that twist went from 151 to 160 s to 62 s on one core.
+half stage of that twist went from 151 to 160 s to 62 s on one core,
+and a twist with the TASK deferred from 477 s to 392 s.
 On the truncated dimer of the tests it was 0.763 in four calls, the
 same to the bit, against a spread of 5.9e-5 with cold halves
 ("python").
