@@ -1971,6 +1971,12 @@ CHECK_B = 0.5 # the broadening b of nrgspectral.curve on which the changes are
 CHECK_LOW = 1e-3 # the grid of the curves starts at this times the scale of
 # the last shell of the tail
 CHECK_POINTS = 200 # and has this many points per sign, evenly in log|w|
+TAIL_TASK_BAND = (0.5, 1.0) # the band of |w|, in units of w_join, where
+# info["tail_against_task"] compares the tail and TASK, each without its
+# share of the join: below w_join the tail is kept, and with Lambda = 2 the
+# fade gives TASK a share from w_join/2 on. Chosen after the measurement of
+# 2026-12-17 on the 10-orbital head (README, "What basis_change misses on
+# the 10-orbital head"); no bound reads it, it is not calibrated
 _NOT_SOURCE = ("head_source", "head_scan", "head_half", "head_sector_wf",
                "_head_multiplet") # what a source drops
 
@@ -2202,7 +2208,7 @@ def _is_int(x):
 
 def _check_tail_args(b=CHECK_B, es=None, join="fade", window=None, task=True,
                      states="auto", keep=None, nkry=90, task_tol=TASK_TOL,
-                     where="head_tail_poles"):
+                     w_join=None, join_factor=None, where="head_tail_poles"):
     """The keywords of head_tail_poles that only a late step reads (the
     certificates, the join, TASK), checked before anything is solved:
     by head_tail_poles before any tail, sector state or TASK, and by
@@ -2214,7 +2220,8 @@ def _check_tail_args(b=CHECK_B, es=None, join="fade", window=None, task=True,
     or "later" are refused, not read as true or false); states not
     "auto", None or a list (or tuple) of states; keep not None nor an
     integer >= 1; nkry not an integer >= 1; task_tol given and not finite
-    and > 0."""
+    and > 0; join_factor given and not finite and > 0, or given together
+    with w_join."""
     if not _real_above(b, 0.0):
         raise ValueError("%s: b, the broadening of the certificates, must be "
                          "finite and > 0, got %r" % (where, b))
@@ -2251,6 +2258,14 @@ def _check_tail_args(b=CHECK_B, es=None, join="fade", window=None, task=True,
     if task_tol is not None and not _real_above(task_tol, 0.0):
         raise ValueError("%s: task_tol must be None or finite and > 0, got %r"
                          % (where, task_tol))
+    if join_factor is not None:
+        if not _real_above(join_factor, 0.0):
+            raise ValueError("%s: join_factor must be None or finite and > 0, "
+                             "got %r" % (where, join_factor))
+        if w_join is not None:
+            raise ValueError("%s: w_join= fixes the join, so join_factor is "
+                             "not read; give w_join or join_factor, got "
+                             "join_factor=%r" % (where, join_factor))
 
 
 class ClusterHeadTailSpectrum(object):
@@ -2611,20 +2626,25 @@ def head_tail_poles(c, k0, tips, wilson=None, keep=2000, T=0.0,
                     export=None, task=True, nkry=90, w_join=None,
                     window=None, join="fade", Lambda=None, info=False,
                     check_basis=True, es=None, b=CHECK_B, su2="auto",
-                    task_tol=TASK_TOL, **kwargs):
+                    task_tol=TASK_TOL, join_factor=None, **kwargs):
     """Poles of the spectra of a^dag_{u up} of the tip orbitals (tips:
     {name: orbital}) from the head state c: the NRG tail of tail_poles
     below w_join, and the TASK poles of the head (tip_task_poles, at most
     nkry blocks, with the Krylov stop at task_tol) above it, joined per tip by nrgmps.join_share, the route of
     nrgmps.head_tail_poles for spin heads and the author's pick of
     2026-12-11 (mps_gpu_plan.md section 11, pick 2). w_join defaults to
-    omega_k0, the scale of the hand-over shell; join="fade" (default) is
-    a cosine in log|w| from w_join/window to w_join*window, "cut" a step
-    at w_join. window defaults to Lambda, the discretization of the Wilson
-    chain; without Lambda= it is estimated from the slope of log|t| of
-    the Wilson hoppings from k0 on, t_n ~ Lambda^(-n/2), which is only
-    rough on a short chain (1.15 for Lambda = 2 on 5 sites), so pass
-    Lambda= there. task=False keeps the tail below w_join only.
+    omega_k0, the scale of the hand-over shell, and join_factor (None by
+    default, an opt-in of 2026-12-17 for the calibration of the join)
+    moves it to join_factor times omega_k0, so that TASK takes the
+    energies from that scale on (README of
+    docs/new_methods/impurity_cluster_nrg, "What basis_change misses on
+    the 10-orbital head"); it is refused with w_join=. join="fade"
+    (default) is a cosine in log|w| from w_join/window to w_join*window,
+    "cut" a step at w_join. window defaults to Lambda, the discretization
+    of the Wilson chain; without Lambda= it is estimated from the slope
+    of log|t| of the Wilson hoppings from k0 on, t_n ~ Lambda^(-n/2),
+    which is only rough on a short chain (1.15 for Lambda = 2 on 5
+    sites), so pass Lambda= there. task=False keeps the tail below w_join only.
     task="defer" does everything but the TASK runs and returns a
     PendingTask, host data that pickles, with the TASK inputs of the head
     (and of the half head of basis_change with info=True);
@@ -2668,7 +2688,8 @@ def head_tail_poles(c, k0, tips, wilson=None, keep=2000, T=0.0,
     finite and above 1, task other than True, False or "defer" (None is
     refused, not read as False), states other than "auto", None or a
     list, keep other than None or an integer >= 1, nkry other than an
-    integer >= 1, task_tol other than None or finite and > 0; an su2 that
+    integer >= 1, task_tol other than None or finite and > 0, join_factor
+    other than None or finite and > 0, or given with w_join; an su2 that
     is not "auto", True or False, or True with the plain basis; and with
     info=True and check_basis, export= or a head without a source. The
     window of the fade join is found before states="auto" solves the
@@ -2733,13 +2754,20 @@ def head_tail_poles(c, k0, tips, wilson=None, keep=2000, T=0.0,
 
     info is a dict with exactly these keys: basis_change and
     handover_change ({tip operator: change, "max": over the tips}, or
-    None as above); ecut_next (the array of the tail, per shell) and
-    ecut_next_min (over the cut shells, None without a cut); tail_weight
-    (per tip operator); task_missing (per tip operator, None with
-    task=False); task_krylov (per tip operator the certificate of the
-    Krylov space of TASK, the krylov dict of tip_task_poles: tol, nkry,
-    blocks, stopped, exhausted and held per spin, change and residual of
-    the poles returned, and converged; None with task=False); converged
+    None as above); tail_against_task (the same form: the largest
+    distance between the curve of the tail and the curve of TASK, each
+    without its share of the join, over the energies of es with
+    TAIL_TASK_BAND[0] w_join <= |w| <= TAIL_TASK_BAND[1] w_join, in
+    units of the peak of the curve of the tip; None with task=False or
+    when no energy of es is in that band. No bound reads it and it does
+    not warn: it is not calibrated); ecut_next (the array of the tail,
+    per shell) and ecut_next_min (over the cut shells, None without a
+    cut); tail_weight (per tip operator); task_missing (per tip
+    operator, None with task=False); task_krylov (per tip operator the
+    certificate of the Krylov space of TASK, the krylov dict of
+    tip_task_poles: tol, nkry, blocks, stopped, exhausted and held per
+    spin, change and residual of the poles returned, and converged; None
+    with task=False); converged
     (True when every certificate computed is under its bound; a
     certificate left out by check_basis=False does not count, a
     handover_change that cannot be computed makes it False, and so does
@@ -2758,8 +2786,8 @@ def head_tail_poles(c, k0, tips, wilson=None, keep=2000, T=0.0,
                  states=states, tol=tol, export=export, task=task,
                  nkry=nkry, w_join=w_join, window=window, join=join,
                  Lambda=Lambda, info=info, check_basis=check_basis, es=es,
-                 b=b, su2=su2, task_tol=task_tol, kwargs=kwargs,
-                 t_start=t_start)
+                 b=b, su2=su2, task_tol=task_tol, join_factor=join_factor,
+                 kwargs=kwargs, t_start=t_start)
     if defer:
         return _defer(P, c, t_start)
     _inline_task(P, c)
@@ -2768,7 +2796,7 @@ def head_tail_poles(c, k0, tips, wilson=None, keep=2000, T=0.0,
 
 def _phase_a(c, k0, tips, wilson, keep, T, basis, states, tol, export, task,
              nkry, w_join, window, join, Lambda, info, check_basis, es, b,
-             su2, task_tol, kwargs, t_start):
+             su2, task_tol, join_factor, kwargs, t_start):
     """Phase A of head_tail_poles: everything but TASK and what reads it.
     The refusals, the tail r, the default w_join and, with info=True, the
     grid es, the tail of the head at maxm//2 (half) and the tail at k0 + 1
@@ -2780,7 +2808,8 @@ def _phase_a(c, k0, tips, wilson, keep, T, basis, states, tol, export, task,
     import warnings
     # before any tail, sector state or TASK is solved
     _check_tail_args(b=b, es=es, join=join, window=window, task=task,
-                     states=states, keep=keep, nkry=nkry, task_tol=task_tol)
+                     states=states, keep=keep, nkry=nkry, task_tol=task_tol,
+                     w_join=w_join, join_factor=join_factor)
     task = isinstance(task, str) or bool(task) # "defer" runs TASK later
     _check_su2(su2, basis)
     if info and check_basis:
@@ -2810,6 +2839,8 @@ def _phase_a(c, k0, tips, wilson, keep, T, basis, states, tol, export, task,
                    **kwargs)
     if w_join is None:
         w_join = r.omega_k0
+        if join_factor is not None: # the default join is not multiplied
+            w_join = join_factor*w_join
     w_task = w_join/window if join == "fade" else w_join
     if task and T > 0.1*w_task:
         warnings.warn("head_tail_poles: T = %.3g is not far below %.3g, where "
@@ -3002,6 +3033,15 @@ def _phase_b(P, t_base, t_start):
     es = P["es"]
     A = _curves(by_op, es, T, b)
     peak = {k: float(np.max(np.abs(a))) for k, a in A.items()}
+    tail_against_task = None
+    band = ((np.abs(es) >= TAIL_TASK_BAND[0]*w_join)
+            & (np.abs(es) <= TAIL_TASK_BAND[1]*w_join))
+    if tk is not None and np.any(band):
+        # the tail and TASK each without its share of the join
+        At = _curves({k: r.by_operator[k] for k in A}, es, T, b)
+        Ak = _curves({k: (tk[k]["omega"], tk[k]["weight"]) for k in A}, es,
+                     T, b)
+        tail_against_task = _change(At, Ak, peak, sel=band)
     unknown = dict.fromkeys(list(A) + ["max"], np.inf) # a check that raised
     basis_change, t_basis = None, None
     if P["check_basis"]:
@@ -3106,6 +3146,7 @@ def _phase_b(P, t_base, t_start):
                       % (k0 + 1, nh), RuntimeWarning, stacklevel=3)
     inf = dict(
         basis_change=basis_change, handover_change=handover_change,
+        tail_against_task=tail_against_task,
         ecut_next=np.array(r.ecut_next), ecut_next_min=r.ecut_next_min,
         tail_weight=dict(tail_weight), task_missing=task_missing,
         task_krylov=task_krylov, converged=bool(ok),
@@ -3423,7 +3464,9 @@ def _check_extra(extra, keep, where, own=()):
     a.update(extra)
     _check_tail_args(b=a["b"], es=a["es"], join=a["join"], window=a["window"],
                      task=a["task"], states=a["states"], keep=keep,
-                     nkry=a["nkry"], task_tol=a["task_tol"], where=where)
+                     nkry=a["nkry"], task_tol=a["task_tol"],
+                     w_join=a["w_join"], join_factor=a["join_factor"],
+                     where=where)
 
 
 def _check_public(v, Gamma, tips, nh, k0, n, T, itensor_version, D, Lambda,
@@ -3524,7 +3567,8 @@ def cluster_poles(hcluster, v, Gamma, tips, nh=14, k0=2, n=40, Lambda=2.0,
     joins the members of the multiplet of a head of S >= 1 to the
     hand-over basis (module docstring, "The multiplet of a head"), False
     leaves them out. Extra keywords go to head_tail_poles (basis, states,
-    task, nkry, task_tol, join, window, ...) and from there to spectral_poles.
+    task, nkry, task_tol, join, window, join_factor, ...) and from there
+    to spectral_poles.
     task="defer" returns the PendingTask of head_tail_poles with the
     fields below saved in it, and finish_task(pending) returns what this
     call returns inline (the route of a GPU job over many twists,
@@ -3542,7 +3586,8 @@ def cluster_poles(hcluster, v, Gamma, tips, nh=14, k0=2, n=40, Lambda=2.0,
     min(Nf, 2(no + nh) - Nf)), or a sector given with ne or with a span
     other than 1; keep other than None or an integer >= 1, and the
     keywords of head_tail_poles that _check_tail_args refuses (b, es,
-    join, window, task, states, nkry, task_tol). Refused with a TypeError
+    join, window, task, states, nkry, task_tol, join_factor). Refused with
+    a TypeError
     before the head chain is built: wilson= and the other arguments that
     cluster_poles sets itself, and a keyword that neither head_tail_poles,
     tail_poles nor nrgspectral.spectral_poles takes. A cluster that does
