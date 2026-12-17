@@ -73,8 +73,11 @@ namespace from backend.xp() but has not been run under JAX), fewer than two
 sites, an empty Hamiltonian, a Hamiltonian whose machine has a channel of
 no definite charge, and a start state that cannot be graded. Excited
 states, the generalized eigenproblem, the band edges and the
-non-Hermitian solves of a sector stay on the dense route. ENABLED = False
-sends the ground state back to the dense route too.
+non-Hermitian solves of a sector stay on the dense route. Under
+ENABLED = "auto" (the default) a Hamiltonian that conserves a charge the
+sector does not fix (extra_charge) goes to the dense route too, ENABLED =
+True skips that guard, and ENABLED = False sends every sector ground
+state to the dense route.
 
 The sweep is the dense one of dmrg.py in what matters: the same schedule,
 the Davidson solve of dmrg.py (called through the module, so that a test
@@ -84,7 +87,10 @@ blocks merged), the noise of a fresh start on its first sweep only, mixed
 into the Davidson start from a generator of this module reseeded per call,
 and the same sweep record. Unlike the dense route, the start is brought to
 a right-orthonormal gauge first, so the first right sweep solves the right
-local problem.
+local problem. The start has bond dimension min(maxm, START_MAXM), since
+sector.sector_mps costs about maxm^3 to build it, and the split keeps or
+drops a group of degenerate Schmidt weights as a whole, as v3 does
+(_respect_degenerate).
 """
 
 import numpy as np
@@ -100,27 +106,40 @@ from .mpscontainer import MPS, _link_at
 from .svd import _truncate, thin_svd
 from .tensor import ITensor
 
-# The ground state of a sector takes the block route when this is True and
-# the route serves the case (see the module docstring); False sends every
-# sector ground state to the dense route with the charge penalty. Off by
-# default since 2026-12-06. The route conserves exactly every charge of H,
-# also one the sector does not fix (the occupation of a Kondo impurity,
-# the S^z of each half of a surrogate dimer with no coupling between its
-# halves), and it settles in whichever block of such a charge its start
-# and first sweep favour. No start measured on 2026-12-06 was right on
-# every case: the permutations of one plan never reach a singly occupied
-# impurity at 2Sz=0 (ysr.kondo_chain(4, J=0.6, Delta=0.1) at Sz=0 gave
-# +1.1492010594 for -2.0054710722); a random state by blocks with 40
-# Davidson steps on the first sweep fixed every Kondo case and stopped in
-# a wrong S^z split of the surrogate dimer of test_ysr_parity.py in 7 to 9
-# of 20 solves; the start of sector.sector_mps (half permutations, half
+# The ground state of a sector takes the block route when this is "auto"
+# and extra_charge finds no charge of H beyond those the sector fixes, and
+# always when it is True; False sends every sector ground state to the
+# dense route with the charge penalty. The route conserves exactly every
+# charge of H, also one the sector does not fix (the occupation of a Kondo
+# impurity, the S^z of each half of a surrogate dimer with no coupling
+# between its halves), and it settles in whichever block of such a charge
+# its start and first sweep favour. No start measured on 2026-12-06 was
+# right on every case: the permutations of one plan never reach a singly
+# occupied impurity at 2Sz=0 (ysr.kondo_chain(4, J=0.6, Delta=0.1) at Sz=0
+# gave +1.1492010594 for -2.0054710722); a random state by blocks with 40
+# Davidson steps on the first sweep fixed every Kondo case and stopped in a
+# wrong S^z split of the surrogate dimer of test_ysr_parity.py in 7 to 9 of
+# 20 solves; the start of sector.sector_mps (half permutations, half
 # uniform draws) passed the dimer and missed Kondo solves, 1 of 270 in one
 # scan and 1 of 3 draws of kondo_chain(5, J=0.6, Delta=0.1) at Sz=0 in
-# another (+0.86 for -2.41). The dense route does not escape such a block
-# through rounding either: under the bond-dimension ramp it missed
-# kondo_chain(5, J=0.6, Delta=0.1) at Sz=0 in 8 of 400 draws, and it now
-# runs a fresh sector solve at the full maxm (chain.SECTOR_FULL_MAXM).
-ENABLED = False
+# another (+0.86 for -2.41). So the route was off from 2026-12-06 to
+# 2026-12-17, and "auto" sends those chains to the dense route: in every
+# one of them the guard finds the hidden charge. Where the sector fixes
+# every charge of this form, the start has weight in the one block of the
+# sector, and the route is the counterpart of v3's QN-blocked dmrg().
+ENABLED = "auto"
+
+# The bond dimension of a fresh start of the block route is at most this
+# (start_maxm). sector.sector_mps sums 4m+8 product states and cuts them
+# to m, which costs about m^3 before the first sweep, and a two-site sweep
+# at maxm grows a bond by the local dimension at each step anyway.
+START_MAXM = 64
+
+# The split of the block route keeps or drops a group of Schmidt weights
+# that agree to this, relative, as a whole (RespectDegenerate of ITensor
+# v3, whose tolerance is the same on the squared singular values): a cut
+# at maxm inside the group drops it, a cut by the cutoff keeps it.
+DEGENERATE_TOL = 1e-3
 
 
 class NotBlockable(Exception):
@@ -387,10 +406,41 @@ class _BlockState:
         self.A[i] = A
 
 
-def _block_split(mats, cutoff, maxdim):
+def _respect_degenerate(s_sorted, keep, maxdim):
+    """The number of states to keep, moved off a group of degenerate
+    Schmidt weights that the cut at keep splits, as ITensor v3's truncate
+    does with RespectDegenerate: the weights p = s^2 within DEGENERATE_TOL
+    p_n of the last kept one p_n form the group; when maxdim cannot hold
+    the whole group it is dropped, otherwise it is kept. A cut that would
+    drop every state is left as it is. Returns (keep, discarded weight)."""
+    n = len(s_sorted)
+    p = s_sorted.astype(float)**2
+    total = float(p.sum())
+    if total <= 0 or keep < 1 or keep >= n:
+        return keep, (float(p[keep:].sum())/total if total > 0 else 0.0)
+    pn = p[keep - 1]
+    tol = DEGENERATE_TOL*pn if pn > 0 else np.finfo(float).eps*p[0]
+    above = 0
+    while keep + above < n and abs(p[keep + above] - pn) < tol:
+        above += 1
+    if above:
+        below = 1
+        while keep - 1 - below >= 0 and abs(p[keep - 1 - below] - pn) < tol:
+            below += 1
+        if maxdim is not None and maxdim < keep + above:
+            if keep - below >= 1:
+                keep -= below
+        else:
+            keep += above
+    return keep, float(p[keep:].sum())/total
+
+
+def _block_split(mats, cutoff, maxdim, degenerate=False):
     """SVD of every block of {Q: matrix}, the singular values merged and
-    cut by svd._truncate as the dense split does. Returns (U, s, Vh, keep,
-    truncerr) as dicts over the charges that keep a vector."""
+    cut by svd._truncate as the dense split does, and with degenerate=True
+    moved off a group of degenerate weights (_respect_degenerate). Returns
+    (U, s, Vh, keep, truncerr) as dicts over the charges that keep a
+    vector."""
     blocks = []
     for Q in sorted(mats):
         U, S, Vh = thin_svd(mats[Q])
@@ -407,6 +457,9 @@ def _block_split(mats, cutoff, maxdim):
     keep_n, truncerr = _truncate(s_sorted, cutoff,
                                  maxdim if maxdim else None, 1)
     keep_n = min(keep_n, len(svals))
+    if degenerate:
+        keep_n, truncerr = _respect_degenerate(s_sorted, keep_n,
+                                               maxdim if maxdim else None)
     counts = np.bincount(np.asarray(owner)[order[:keep_n]],
                          minlength=len(blocks)) if blocks else []
     Us, Ss, Vhs, keep = {}, {}, {}, {}
@@ -638,7 +691,8 @@ class _Sweeper:
         the centre in `direction` and extend the environment behind it.
         Returns the truncation error."""
         st = self.st
-        U, S, Vh, keep, truncerr = _block_split(mats, cutoff, maxdim)
+        U, S, Vh, keep, truncerr = _block_split(mats, cutoff, maxdim,
+                                                degenerate=True)
         st.bonds[i] = keep
         if direction == "right":
             st.set_left_fused(i, U, layL)
@@ -814,6 +868,12 @@ def _served(chain):
             and chain.sites.length() >= 2)
 
 
+def start_maxm(maxm):
+    """The bond dimension of the fresh start of the block route,
+    min(maxm, START_MAXM); the sweeps run at maxm from the first one."""
+    return max(1, min(int(maxm), START_MAXM))
+
+
 def block_operator(chain):
     """The BlockMPO of the Hamiltonian the chain holds, compressed with the
     cutoff and maxdim of Chain.set_hamiltonian, cached on the identity of
@@ -829,6 +889,197 @@ def block_operator(chain):
         bm = None
     chain._block_mpo_cache = (chain.H, bm)
     return bm
+
+
+# -- the guard: a charge H conserves and the sector does not fix ------------
+
+# A move whose terms cancel to this share of their summed squares, or less,
+# is read as no move (rounding of terms that are one operator written
+# twice). A move read as absent can only add a charge, which sends the solve
+# to the dense route.
+MOVE_CANCEL = 1e-20
+# Above this many candidate moves of one term, or this many in all, the
+# guard gives up and the dense route runs.
+MAX_TERM_MOVES = 4096
+MAX_MOVES = 1 << 20
+
+
+def _term_moves(mats, first, last, coef, out):
+    """Add the moves of one resolved term to out ({move: [(alpha, diag)]}).
+    mats are the matrices of the term on every site (standard (out, in)
+    convention, Jordan-Wigner strings in), first..last its span (1-based).
+    A move is the tuple of (site, a, b) where the term takes the basis
+    state b of the site to a != b; alpha is the coefficient times those
+    elements, diag {site: diagonal} on the other sites of the span, whose
+    state the move keeps. Returns False when the term has more candidate
+    moves than MAX_TERM_MOVES."""
+    from itertools import product
+    opts, sites = [], []
+    for k in range(first - 1, last):
+        M = mats[k]
+        if np.array_equal(M, np.eye(M.shape[0])):
+            continue
+        tol = 1e-14*np.linalg.norm(M)
+        a, b = np.nonzero(np.abs(M) > tol)
+        o = [(int(x), int(y), M[x, y]) for x, y in zip(a, b) if x != y]
+        d = np.diag(M)
+        if np.any(np.abs(d) > tol):
+            o.append(None)
+        opts.append(o)
+        sites.append(k)
+    count = 1
+    for o in opts:
+        count *= len(o)
+    if count > MAX_TERM_MOVES:
+        return False
+    for choice in product(*opts):
+        key, alpha, diag = [], coef, {}
+        for k, c in zip(sites, choice):
+            if c is None:
+                diag[k] = np.diag(mats[k])
+            else:
+                key.append((k, c[0], c[1]))
+                alpha = alpha*c[2]
+        if key:
+            out.setdefault(tuple(key), []).append((alpha, diag))
+    return True
+
+
+def _is_move(parts, dims):
+    """True when the elements of a move do not cancel between the terms
+    that make it: the sum over terms of alpha_t times the product of their
+    diagonals is a function of the states of the sites the move keeps,
+    and its norm is read from the Gram matrix of the products."""
+    if len(parts) == 1:
+        return True
+    where = sorted(set(k for _, d in parts for k in d))
+    vecs = [[d.get(k, np.ones(dims[k])) for k in where] for _, d in parts]
+    alpha = np.array([a for a, _ in parts], dtype=complex)
+    n = len(parts)
+    G = np.ones((n, n), dtype=complex)
+    for j in range(len(where)):
+        V = np.array([v[j] for v in vecs], dtype=complex)
+        G = G*(V @ V.conj().T)
+    G = G*np.outer(alpha, alpha.conj())
+    total = float(np.real(np.sum(G)))
+    return total > MOVE_CANCEL*float(np.real(np.trace(G)))
+
+
+def _image_preimages(gens):
+    """A Z-basis of the lattice the integer vectors of gens span, as the
+    preimages of its vectors: gens is [(vector, preimage)] with preimage a
+    sparse integer vector (a dict), and the vectors of the returned
+    preimages are linearly independent and span what gens span. Integer
+    row reduction with the moves of _Lattice.add."""
+    from ..vevtk.mettsvev import _comb, _egcd
+    rows = {}
+    for vec, pre in gens:
+        v, p = [int(c) for c in vec], dict(pre)
+        while any(v):
+            piv = next(i for i, c in enumerate(v) if c)
+            r = rows.get(piv)
+            if r is None:
+                if v[piv] < 0:
+                    v, p = [-c for c in v], {i: -c for i, c in p.items()}
+                rows[piv] = (v, p)
+                break
+            rv, rp = r
+            a, b = rv[piv], v[piv]
+            if b % a == 0:
+                q = b//a
+                v = [x - q*y for x, y in zip(v, rv)]
+                p = _comb(1, p, -q, rp)
+                continue
+            g, x, y = _egcd(a, b) # a > 0, the pivot of a row
+            rows[piv] = ([x*s + y*t for s, t in zip(rv, v)],
+                         _comb(x, rp, y, p))
+            v = [(b//g)*s - (a//g)*t for s, t in zip(rv, v)]
+            p = _comb(b//g, rp, -(a//g), p)
+    return [p for _, p in rows.values()]
+
+
+def extra_charge(sites, sector, ampo):
+    """A charge that the operator of ampo conserves and the sector does not
+    fix, read in the basis states of the sites. Returns None when there is
+    none, (m, a) when there is one, and False when the guard cannot tell.
+
+    The way we do this is by the lattice of the moves of H. Every site
+    state c > 0 of site k gets an integer coordinate (state 0 is the
+    reference), and every pair of product states that H connects, <a|H|b>
+    != 0, changes the coordinates by an integer vector, the move. A
+    symmetry prod_k u_k(n_k), diagonal in the basis states, is a character
+    of Z^dim that vanishes on the lattice L of the moves, so the
+    symmetries H has of this form are the characters of Z^dim/L. The
+    charges of the sector are among them, and they are all of them exactly
+    when L is the kernel of the charge map Q: Z^dim -> Z^s. That holds
+    exactly when L together with a set V of preimages of a basis of the
+    image of Q is all of Z^dim, which mettsvev._Lattice decides by its
+    Hermite form. Then (m, a) is a character of what is left, a U(1)
+    (m = 0) or a Z_m with weights a on the coordinates, up to the sector.
+
+    The moves are read exactly: each term gives its candidate moves from
+    its resolved matrices (the Jordan-Wigner strings are diagonal and move
+    nothing), and a move made by several terms counts only when their
+    elements do not cancel (_is_move). A symmetry that mixes basis states
+    of equal sector charge on a site is not of this form and is not seen;
+    such a symmetry is not diagonal in the product states the start sums,
+    so each of them has weight in every one of its sectors."""
+    from ..vevtk.mettsvev import _Lattice
+    from .mpobuilder import _resolve_terms
+    names = tuple(k for k, _ in sector)
+    n = sites.length()
+    dims = [sites.dim(k) for k in range(1, n + 1)]
+    index, dim = [], 0
+    for d in dims:
+        index.append([None] + list(range(dim, dim + d - 1)))
+        dim += d - 1
+    if dim == 0:
+        return None
+    terms = [t for t in ampo.terms if t.coef != 0]
+    resolved, spans = _resolve_terms(terms, sites)
+    moves = {}
+    for t, mats, (first, last) in zip(terms, resolved, spans):
+        if not _term_moves(mats, first, last, t.coef, moves):
+            return False
+        if len(moves) > MAX_MOVES:
+            return False
+    L = _Lattice(dim)
+    for key, parts in moves.items():
+        if not _is_move(parts, dims):
+            continue
+        v = {}
+        for k, a, b in key:
+            if index[k][a] is not None:
+                v[index[k][a]] = v.get(index[k][a], 0) + 1
+            if index[k][b] is not None:
+                v[index[k][b]] = v.get(index[k][b], 0) - 1
+        L.add(v)
+        if L.full():
+            return None
+    gens = []
+    for k in range(n):
+        q0 = sites.state_charge(k + 1, 1, names)
+        for c in range(1, dims[k]):
+            q = sites.state_charge(k + 1, c + 1, names)
+            gens.append((tuple(x - y for x, y in zip(q, q0)),
+                         {index[k][c]: 1}))
+    for u in _image_preimages(gens):
+        L.add(u)
+    return L.character()
+
+
+def _no_extra_charge(chain):
+    """True when the guard shows that H conserves no charge beyond the
+    sector's, cached with the block operator on the identity of chain.H
+    and on the sector."""
+    key = (chain.H, tuple(chain.sector))
+    c = getattr(chain, "_block_guard_cache", None)
+    if c is not None and c[0] is key[0] and c[1] == key[1]:
+        return c[2]
+    ok = extra_charge(chain.sites, chain.sector,
+                      chain._ampo(chain._h_terms)) is None
+    chain._block_guard_cache = (key[0], key[1], ok)
+    return ok
 
 
 def _real_blocks(st):
@@ -862,6 +1113,8 @@ def sector_gs(chain, sweeps, fresh, record):
     from .mpsalgebra import real_copy
     if not _served(chain) or sweeps.nsweep < 1:
         return None
+    if ENABLED == "auto" and not _no_extra_charge(chain):
+        return None
     H = block_operator(chain)
     if H is None:
         return None
@@ -872,7 +1125,7 @@ def sector_gs(chain, sweeps, fresh, record):
         # Chain._default_mps, with the coefficients real for a real H
         chain._sector_draws += 1
         wf = _sectortk.sector_mps(chain.sites, chain.sector,
-                                  max(1, int(sweeps.at(0)[0])),
+                                  start_maxm(sweeps.at(0)[0]),
                                   seed=chain._sector_seed(), real=real)
     else:
         wf = chain.wf0

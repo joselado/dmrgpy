@@ -293,14 +293,16 @@ truncation level, since it is another truncation.
 ## The ground state of a sector is block-sparse
 
 Since 2026-12-06 `Chain.gs_energy` in a conserved sector can run the
-two-site sweep of `pyitensor/qndmrg.py` on charge blocks (off by default,
-`qndmrg.ENABLED`, since the same night: a start with no amplitude in a
+two-site sweep of `pyitensor/qndmrg.py` on charge blocks, as v3 does with
+QN indices, and hands back the graded dense MPS of `grading.py`. It was
+off from the same night to 2026-12-17 (a start with no amplitude in a
 charge H conserves exactly, the singly occupied impurity of
-`ysr.kondo_chain` at Sz=0, gave +1.149 for -2.005), as v3 does with QN
-indices, and hands back the graded dense MPS of `grading.py`. It is about
+`ysr.kondo_chain` at Sz=0, gave +1.149 for -2.005), and since 2026-12-17
+it is on wherever H conserves no charge beyond those the sector fixes
+(`qndmrg.ENABLED = "auto"`, the guard below). It is about
 13 times faster than the dense route at 60 sites and faster than v3, and it
 needs no charge penalty, since a block tensor has nowhere to store an
-amplitude outside the sector. Three things in it are load-bearing:
+amplitude outside the sector. Five things in it are load-bearing:
 
 - The MPO is built from the machine of `mpobuilder._automaton_mpo`, whose
   channels carry definite charges, and compressed block by block
@@ -315,21 +317,43 @@ amplitude outside the sector. Three things in it are load-bearing:
   ones the sector does not fix (S^z on a Hubbard chain at fixed Nf, the
   occupation of a Kondo impurity, the S^z of each half of an uncoupled
   surrogate dimer), and it settles in whichever block of such a charge
-  its start and first sweep favour. The dense route does NOT escape
-  through rounding, as was written here before 2026-12-11: a miss of it
-  stays at the energy of the wrong block (+3.27 on every Kondo miss),
-  and under the bond-dimension ramp it missed as often (see "A fresh
-  sector solve runs at the full maxm"). The block route is OFF by
-  default (`qndmrg.ENABLED = False`, 2026-12-06). No start measured was
-  right everywhere: the permutations of one plan never reach a singly occupied impurity at 2Sz=0, a random
-  state by blocks with a converged first sweep stopped in a wrong S^z
-  split of the dimer of `test_ysr_parity.py` in 7 to 9 of 20 solves, and
-  the start of `sector.sector_mps` missed 1 of 270 Kondo solves of
-  one scan and 1 of 3 draws of `kondo_chain(5, J=0.6, Delta=0.1)` at
-  Sz=0 in another. Do NOT
-  turn it on before a start (or a fallback on a charge it cannot reach)
-  passes those three over many draws; `tests/test_sector_block_dmrg.py`
-  turns it on for its own tests.
+  its start and first sweep favour. No start measured was right
+  everywhere: the permutations of one plan never reach a singly occupied
+  impurity at 2Sz=0, a random state by blocks with a converged first
+  sweep stopped in a wrong S^z split of the dimer of `test_ysr_parity.py`
+  in 7 to 9 of 20 solves, and the start of `sector.sector_mps` missed 1
+  of 270 Kondo solves of one scan and 1 of 3 draws of
+  `kondo_chain(5, J=0.6, Delta=0.1)` at Sz=0 in another. So under
+  `ENABLED = "auto"` the route runs only when `qndmrg.extra_charge` finds
+  no such charge, and the dense route runs otherwise. The guard reads the
+  moves of H, the label changes of every <a|H|b> != 0 between product
+  states, exactly (a move made by several terms counts only when their
+  elements do not cancel), puts them in the lattice of
+  `mettsvev._Lattice` with preimages of the charges of the sector, and
+  sees a charge of the form prod_k u_k(n_k) beyond the sector's exactly
+  when the Hermite form is not the identity. It finds the impurity
+  occupation of every Kondo and surrogate chain, the S^z of a Hubbard
+  chain at Nf only, and nothing on Hubbard at (Nf, Sz), Heisenberg at Sz,
+  all-pairs t-V at Nf and the 10-orbital cluster head (0.03 s, cached
+  on H). A charge that mixes basis states of one sector charge on a site
+  is not of this form and is not seen; the product states of the start
+  have weight in each of its blocks. With `"auto"` the three cases above
+  took the dense route in 60 of 60 draws each, bit for bit as with
+  `ENABLED = False`. Do NOT drop the guard, do NOT make it a list of
+  models, and do NOT set `ENABLED = True` by default: True skips the
+  guard, for the tests of the route itself
+  (`tests/test_sector_block_guard.py`, `tests/test_sector_block_dmrg.py`).
+- The fresh start of the block route has bond dimension
+  min(maxm, `START_MAXM` = 64) (`qndmrg.start_maxm`), and the sweeps run
+  at maxm from the first one (`SECTOR_FULL_MAXM`). `sector.sector_mps`
+  sums 4m+8 product states and cuts them to m, which costs about m^3:
+  on sector (24, 0) of the 10-orbital head it was 17.4 s of 26.7 s at
+  maxm 128 and 127 s of 152 s at maxm 256, and with the cap the whole
+  solve was 11.2 s and 26.2 s, at the energy of v3. Its split keeps or
+  drops a group of Schmidt weights equal to `DEGENERATE_TOL` = 1e-3 as a
+  whole, as v3's RespectDegenerate does (`_respect_degenerate`); the
+  right-canonical sweep of the start does not, and neither does the dense
+  route.
 - The dense start, `sector.sector_mps`, sums product states of which
   half permute the one plan of `sector_state_plan` and half are drawn
   uniformly from the sector (`sector_state_arrangements`). Do NOT drop
@@ -348,7 +372,9 @@ amplitude outside the sector. Three things in it are load-bearing:
 The route falls back to the dense route, with no warning, for CBE, padded
 bonds, a device backend (the code takes `backend.xp()` but was not run
 under JAX), an operator with a channel of no definite charge and a start
-that cannot be graded; `qndmrg.ENABLED` (False by default) switches it.
+that cannot be graded, and for a Hamiltonian with a charge the sector does
+not fix; `qndmrg.ENABLED` ("auto" by default, True without the guard,
+False for the dense route) switches it.
 Excited
 states, the generalized solve, the band edges and the non-Hermitian solves
 of a sector stay dense with the penalty (`tests/test_sector_block_dmrg.py`).

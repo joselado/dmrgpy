@@ -66,7 +66,9 @@ def _kondo():
 def test_kondo_chain_reaches_ed_over_several_draws():
     """Four of the draws that missed under the ramp on Triton (two of them also
     miss on a workstation), against ED in the sector."""
-    assert not qndmrg.ENABLED
+    # the dense route: "auto" sends this chain there, since H keeps the
+    # impurity occupation (qndmrg.extra_charge)
+    assert qndmrg.ENABLED in (False, "auto")
     ref = _kondo().gs_energy(mode="ED")
     for seed in (19, 26, 49, 144):
         np.random.seed(seed) # the base of the sector starts of the chain

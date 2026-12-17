@@ -4363,12 +4363,21 @@ The consequences of the dense choice:
   `Chain._default_mps` means excited states and band edges inherit the
   in-sector start for free.
 
-**A block-sparse ground state of a sector, off by default
+**A block-sparse ground state of a sector, behind a guard
 (`pyitensor/qndmrg.py`).** Since 2026-12-06 `Chain.gs_energy` in a sector
 can run the two-site sweep on charge blocks, the counterpart of v3's
-QN-blocked `dmrg()`. The route is off (`qndmrg.ENABLED = False`), so every
-sector ground state still takes the dense route with the penalty above.
-The reason is the start: a solve that keeps every charge of H exactly
+QN-blocked `dmrg()`. It was off until 2026-12-17; since then it runs by
+default (`qndmrg.ENABLED = "auto"`) wherever H conserves no charge beyond
+those the sector fixes, and the dense route with the penalty above runs
+otherwise. The guard, `qndmrg.extra_charge`, reads the moves of H between
+product states exactly and decides by the Hermite form of their lattice
+together with preimages of the sector charges (`mettsvev._Lattice`)
+whether a diagonal charge prod_k u_k(n_k) is left beyond the sector's: the
+impurity occupation of a Kondo chain, the S^z of a Hubbard chain at
+fixed Nf only. The fresh start of the route has bond dimension
+min(maxm, 64), since `sector.sector_mps` costs about maxm^3, and its
+split keeps a group of degenerate Schmidt weights whole, as v3's
+RespectDegenerate does. The reason it was off is the start: a solve that keeps every charge of H exactly
 cannot leave a start with no amplitude in a charge that H conserves, and
 on the 4-site Kondo chain of `ysr.kondo_chain` at $S^z=0$ it returned
 +1.1492010594 for the sector ground state -2.0054710722, since the start
@@ -4383,9 +4392,8 @@ the impurity empty, no warning), so since 2026-12-11 a fresh sector solve
 on `"python"` runs at the full `maxm` from its first sweep, as on v3
 (`pyitensor.chain.SECTOR_FULL_MAXM`; 0 of 400 there, and the surrogate
 dimer of `test_ysr_parity.py` from 16 of 400 wrong S^z splits to 3 of
-400). Turning the block route on needs a start that spans every charge H
-conserves. What follows describes the route as it
-runs with `ENABLED = True`. A site tensor
+400). The guard keeps such a chain off the block route, and what follows
+describes the route where it runs. A site tensor
 is stored per local basis state, `A[(qa, s)]`, a matrix between the block
 of charge `qa` on its left bond and the block of `qa + q_s` on its right
 bond. The two-site tensor is one matrix per charge of the middle bond, so
@@ -4408,7 +4416,8 @@ $\langle H\rangle$ with its own dense MPO. A real H from a real start runs
 in float64. The route is taken for the two-site method on the NumPy
 backend; CBE, padded bonds, a device backend, an operator with a channel of
 no definite charge and a start that cannot be graded fall back to the dense
-route without a warning, and `qndmrg.ENABLED = False` (the default)
+route without a warning, so does a Hamiltonian with a charge the sector
+does not fix under `"auto"` (the default), and `qndmrg.ENABLED = False`
 sends every sector ground state there. Excited states, the generalized solve, the band edges
 and the non-Hermitian solves of a sector are still dense with the penalty.
 On one core with 10 sweeps, Heisenberg at $S^z=0$: 1.6 s at 40 sites and

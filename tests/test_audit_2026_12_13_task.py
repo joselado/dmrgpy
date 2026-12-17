@@ -163,12 +163,17 @@ def _curve(p, b=0.05):
                            / (z - p["omega"][None, :]), axis=1))
 
 
-def test_a_python_head_runs_task_in_reals_with_the_same_curve():
-    """The state of the "python" sector solve is complex (its gauge), the
-    inputs of TASK are real, the tangent space is float64, and the curve
-    is that of the complex-gauge state to 1e-5 of its peak. The Krylov
-    space is exhausted, so both curves are exact for their state."""
+def test_a_python_head_runs_task_in_reals_with_the_same_curve(monkeypatch):
+    """The state of the dense "python" sector solve is complex (its
+    gauge), the inputs of TASK are real, the tangent space is float64, and
+    the curve is that of the complex-gauge state to 1e-5 of its peak. The
+    Krylov space is exhausted, so both curves are exact for their state.
+    The block route of the sector solve (qndmrg) solves a real H in reals
+    and hands over no complex gauge to take away, so the dense route is
+    pinned here."""
+    from dmrgpy.pyitensor import qndmrg
     from dmrgpy.pyitensor.chain import _mps_arrays_lpr
+    monkeypatch.setattr(qndmrg, "ENABLED", False)
     c = _head("python")
     ops = [c.Cdagup[c.orbital_pos[0]]]
     x = nrgmps.task_inputs(c, ops, compress_h=True)
