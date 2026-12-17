@@ -1823,10 +1823,14 @@ def chain_poles(ns=1, n=20, site=None, Js=0.5, JK=0.2, Lambda=4.0, D=1.0,
     return r
 
 
-def _channel_chains(K, n, Lambda, D, z, mesh, wilson):
+def _channel_chains(K, n, Lambda, D, z, mesh, wilson, dos=None):
     """The Wilson chain (eps, t) of each of the K channels: one chain for
     all (wilson_chain, or wilson=(eps, t)), or wilson as a list of K
-    pairs, each n energies and n - 1 hoppings."""
+    pairs, each n energies and n - 1 hoppings; or with dos, a list of K
+    densities of states (None flat), one wilson_chain per channel."""
+    if dos is not None:
+        return [wilsonchain.wilson_chain(n, Lambda=Lambda, band=(-D, D),
+                                         dos=d, z=z, mesh=mesh) for d in dos]
     if wilson is None:
         ch = wilsonchain.wilson_chain(n, Lambda=Lambda, band=(-D, D), z=z,
                                       mesh=mesh)
@@ -1909,17 +1913,20 @@ def _used(chains, chan):
     return out
 
 
-def _interleaved_chains(n, Lambda, D, z, mesh, wilson):
+def _interleaved_chains(n, Lambda, D, z, mesh, wilson, dos=None):
     """The two chains of the interleaved NRG and their merged sites after
     the first ones: chains of n + 3 sites at the twists channel_twists(z,
     2), merged to 2(n - 1) sites, the number of sites of the pair step of
-    n sites per chain; or wilson, one (eps, t) for both or a pair of them,
-    every site merged. Returns the used chains, eps, t and the channel of
-    each merged site."""
+    n sites per chain, each chain of the density of states dos[a] when
+    dos is given (None flat); or wilson, one (eps, t) for both or a pair
+    of them, every site merged. Returns the used chains, eps, t and the
+    channel of each merged site."""
     if wilson is None:
         chains = [wilsonchain.wilson_chain(n + 3, Lambda=Lambda,
-                                           band=(-D, D), z=za, mesh=mesh)
-                  for za in channel_twists(z, 2)]
+                                           band=(-D, D), dos=d, z=za,
+                                           mesh=mesh)
+                  for za, d in zip(channel_twists(z, 2),
+                                   (None, None) if dos is None else dos)]
         eps, t, chan = merge_chains(chains, 2*(n - 1))
     else:
         if np.ndim(wilson[0][0]) == 0:
@@ -3042,6 +3049,13 @@ def impurity_poles(start, Gamma, n=40, Lambda=2.0, D=0.5, z=0.0, mesh="zp",
     falls back; False is the abelian route. keep counts states on both
     routes.
 
+    dos=(dos1, dos2) (two baths, a keyword) gives each bath its own
+    density of states on [-D, D] (a function of energy, normalized by
+    wilson_chain; None is flat), so its own chain, built for every z
+    (mesh="mean" only for a function, wilsonchain.star_levels); Gamma is
+    then pi tD^2/(2D) of each bath, tD^2 the integral of its coupling over
+    the band (sharedbath.shared_bath_poles). Not with wilson.
+
     Returns the NRGSpectrum with start_cut (the dict of start_cut), tD,
     eps, t (the n-1 hoppings of the chain), channels (1 or 2), su2 (the
     route taken), share (total over sum_rule, the share of the weight
@@ -3050,6 +3064,12 @@ def impurity_poles(start, Gamma, n=40, Lambda=2.0, D=0.5, z=0.0, mesh="zp",
     the separation of scales that the truncation needs, small is safe)
     and ecut_omega (that over omega_n)."""
     F2 = getattr(start, "F2", None)
+    dos = kwargs.pop("dos", None) # two baths: a density of states each
+    if dos is not None and (F2 is None or wilson is not None
+                            or len(dos) != 2):
+        raise ValueError("dos=(dos1, dos2) is one density of states per "
+                         "bath, for a start shell of two baths and without "
+                         "wilson")
     if F2 is not None:
         if np.ndim(Gamma) != 1 or len(Gamma) != 2:
             raise ValueError("a start shell of two baths needs Gamma as a "
@@ -3071,10 +3091,14 @@ def impurity_poles(start, Gamma, n=40, Lambda=2.0, D=0.5, z=0.0, mesh="zp",
         return _su2_impurity_poles(conv, Gamma, n, Lambda, D, z, mesh, keep,
                                    T, wilson, step, kwargs)
     inter = F2 is not None and step == "interleaved"
+    pair = None # the chains of the pair step when they differ (dos)
     if inter:
         chains, meps, mt, chan = _interleaved_chains(n, Lambda, D, z, mesh,
-                                                     wilson)
+                                                     wilson, dos)
         eps, t = chains[0]
+    elif dos is not None:
+        pair = _channel_chains(2, n, Lambda, D, z, mesh, None, dos)
+        eps, t = pair[0]
     elif wilson is None:
         eps, t = wilsonchain.wilson_chain(n, Lambda=Lambda, band=(-D, D),
                                           z=z, mesh=mesh)
@@ -3109,10 +3133,17 @@ def impurity_poles(start, Gamma, n=40, Lambda=2.0, D=0.5, z=0.0, mesh="zp",
                            hops, keep=keep, T=T, step=step, channels=chan,
                            **kwargs)
         r.chains, r.site_channels = chains, chan
-    else: # the two chains interleaved, A0, B0, A1, B1, ...
+    elif pair is None: # the two chains interleaved, A0, B0, A1, B1, ...
         hops = np.concatenate([tD, np.repeat(t, 2)])
         r = spectral_poles(st, np.repeat(eps, 2), hops, keep=keep, T=T,
                            **kwargs)
+    else: # the same with a chain per bath
+        e2, t2 = _interleave(pair)
+        hops = np.concatenate([tD, t2])
+        r = spectral_poles(st, np.concatenate([[pair[0][0][0],
+                                                pair[1][0][0]], e2]),
+                           hops, keep=keep, T=T, **kwargs)
+        r.chains = pair
     r.step = step
     r.start_cut = cut
     r.tD, r.eps, r.t = tD, eps, t
