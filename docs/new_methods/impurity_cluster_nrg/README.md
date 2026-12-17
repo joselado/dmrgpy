@@ -944,11 +944,12 @@ First, the anchor of the 10-orbital head of the previous section. We
 solved it at maxm 512: the hand-over basis has 1608 states and the head
 energy is -6.8127284278, 1.1e-9 below the one at 256 and 1.9e-7 below
 the one at 128 (the scan took 519 s, the run 810 s and 2.0 GB, on two
-cores). TASK at 512 would not fit in memory (an estimate, not run:
-about 16 GB for its Krylov store), so the anchor joins the tail of 512 with the TASK of the head at
-256. TASK does not move with maxm on this head: the TASK curves of 128
-and 256 differ by 1e-4 of the peak on the whole grid, and those of 64
-and 256 by 9e-4. In units of the peak of the anchor (1.134):
+cores). TASK at 512 would not fit in memory (an estimate, not run: about
+16 GB for its Krylov store), so the anchor joins the tail of 512 with
+the TASK of the head at 256. TASK does not move with maxm on this head:
+the TASK curves of 128 and 256 differ by 1e-4 of the peak on the whole
+grid, and those of 64 and 256 by 9e-4. In units of the peak of the
+anchor (1.134):
 
 | | maxm 64 | 128 | 256 | 512 |
 |---|---|---|---|---|
