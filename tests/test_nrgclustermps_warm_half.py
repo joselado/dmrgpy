@@ -66,12 +66,19 @@ def test_warm_half_lies_between_the_full_state_and_its_cut(version):
     start, and a second warm half from the same full state is the same
     state.
 
-    Measured on d22 (2026-12-17), seed 0: the full state at -2.29997,
-    the warm half 4.8e-3 above it on both backends, the cut 3e-4 above
-    the warm half (v3 and "python"), the warm half 4e-16 (v3) and
-    1.7e-11 ("python") below the best of four cold halves, whose spread
-    is 2e-15 (v3) and 3e-7 ("python"); <(N - Nf)^2> 2e-14, two warm
-    halves equal to the bit."""
+    Measured on d22 (2026-12-17), seeds 0 to 5, three cold halves each:
+    the warm half 4.8e-3 (v3) and 4.7e-3 ("python") above the full
+    state, the cut 9.7e-4 and 1.1e-3 above the warm half, the warm half
+    within 4e-15 of the best cold half on v3 and 4e-13 to 4.5e-8 below
+    it on "python" (cold spread up to 3e-14 and 5.9e-6),
+    |<(N - Nf)^2>| at most 5e-14, two warm halves equal to the bit.
+    The bound on the cold halves, 1e-9, is a margin over rounding only.
+    It does not hold on every head: on the trimer of the same tests
+    (maxm 24, 4 Wilson sites) on v3 two of ten cold halves find a state
+    of the same sector 1.04e-4 below the warm half, 7% of its distance
+    to the full state, since the Schmidt values of the full state at the
+    cut are 2 to 3% apart on the middle bonds; "python" finds the lower
+    state warm."""
     np.random.seed(0)
     c, e0 = truncated_head(version)
     h = nrgclustermps._half_state(c)
@@ -96,7 +103,8 @@ def test_basis_change_of_an_exact_head_is_at_rounding(version):
     half is the full state and basis_change is the change of the tail
     between two calls on one state, at rounding.
 
-    Measured on d22 (2026-12-17): ..."""
+    Measured on d22 (2026-12-17): the half energy equal to the full one
+    to 1.3e-15, basis_change 6.1e-15 ("python") and 1.6e-11 (v3)."""
     np.random.seed(0)
     c = exact_head(version)
     with warnings.catch_warnings():
@@ -115,7 +123,10 @@ def test_basis_change_of_a_truncated_head_is_reproducible(version):
     with the half head solved again in between, give the same
     basis_change: the half head carries no start of its own.
 
-    Measured on d22 (2026-12-17): ..."""
+    Measured on d22 (2026-12-17): basis_change 0.763 in four calls, the
+    same to the bit; with the half head solved cold, as before, the
+    four calls spread by 5.9e-5 ("python"; 8e-12 on v3, where the cold
+    halves of this head land on one state)."""
     np.random.seed(0)
     c, _ = truncated_head(version)
     kw = dict(keep=None, Lambda=2.0, nkry=30)

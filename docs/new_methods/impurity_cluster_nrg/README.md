@@ -682,13 +682,45 @@ full head (the nested path of `reproducible_head_design.md`), would
 change the full solve, which we did not want. A promotion and back does
 not work, since a dense state has no charge labels on its links.
 
-Why 8 sweeps? We measured one warm half of the 10-orbital head (Nf =
-24, maxm 128 to 64, v3). The energy stops moving once the noise of the
-sweeps is off: at 8 sweeps it settles at sweep 6, and 30 sweeps give
-the same energy to 3e-14. A stop on the energy would not save sweeps,
-since the noise schedule sets where the energy settles. The floor of 8
-is also the one `subgapscan` measured for "python", where 6 warm sweeps
-missed ED by 7e-9 on 4 sites.
+Why 8 sweeps and no stop on the energy? We measured one warm half of
+the 10-orbital head (Nf = 24, maxm 128 to 64, v3). The energy moves
+only while the noise of the sweeps is on. With 8 sweeps it settles at
+sweep 6, and 30 sweeps give the same energy to 3e-14. With 30 sweeps
+the energy is flat to 1e-14 from sweep 4 to 15, 2.2e-9 above its final
+value, and drops when the noise stops. So a stop on the energy would end
+on that plateau, with the wrong state. The floor of 8 is also the one
+`subgapscan` measured for "python", where 6 warm sweeps missed ED by
+7e-9 on 4 sites.
+
+What we checked on small heads (d22, 2026-12-17; the dimer of the tests
+on 5 Wilson sites at maxm 24 and 16, and the trimer on 4 Wilson sites at
+maxm 24; 6 seeds each, 3 cold halves per seed, v3 and "python"):
+
+- The warm half stays in its sector: |<(N - Nf)^2>| is at most 5e-14 on
+  both backends, and 2<S^z> is the sector to 7e-16. On v3 the noise of
+  the warm sweeps does not move it out, since it acts inside the charge
+  blocks.
+- Its energy lies between that of the full state and that of its start,
+  the full state cut to maxm/2. For the dimer at maxm 24 the cut is
+  9.7e-4 (v3) and 1.1e-3 ("python") above the warm half, which is 4.8e-3
+  and 4.7e-3 above the full state.
+- Two warm halves from one full state are the same to the bit, every
+  time.
+- Against the cold halves: on the dimer at maxm 24 the warm half is
+  within 4e-15 of the best cold half on v3, and 4e-13 to 4.5e-8 below it
+  on "python". At maxm 16 it is up to 3e-10 above the best cold half,
+  inside the 4e-11 to 4e-10 spread of the cold halves. On the trimer on
+  v3 it is not the lowest state: 2 of 10 cold solves find a state of the
+  same sector 1.04e-4 lower, 7% of the distance of the warm half to the
+  full state. The Schmidt values of the full state at the cut are only
+  2 to 3% apart on the middle bonds there, so the cut picks between
+  near-equal directions and the warm sweeps stay in that basin.
+  "python" finds the lower state warm.
+- On the exact head, whose state the half head holds whole,
+  `basis_change` is 6.1e-15 ("python") and 1.6e-11 (v3), the noise of
+  the tail. On the truncated dimer `basis_change` is 0.763 ("python")
+  in four calls, the same to the bit; with the cold half head the four
+  calls spread by 5.9e-5.
 
 How do we put TASK on a GPU while the rest stays on one core? On a
 cluster of many orbitals TASK is about half of a twist, and it is the
