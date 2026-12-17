@@ -1002,6 +1002,15 @@ The checks.
   free chains at the same keep gave 0.499 at 30 pairs and keep 300.
   That number comes from a cancellation of errors, and we do not use
   it as a check.
+- The levels. The lowest levels of the last step over omega_N are
+  those of one fixed point for J = 0.4 and J = 0.3 on both channels,
+  1.6e-5 apart at keep 300, Lambda = 8 and 29 or 30 steps, and the same
+  on both: a doublet, then 0.2109 four times, then 0.8898. With
+  J2 = 0.37 the end point is another one, a fourfold ground level and
+  then 0.9345, the one-channel Fermi liquid. So the equal couplings end
+  in a fixed point other than the one-channel Fermi liquid. We did not
+  compare these levels with the conformal field theory of the
+  two-channel model.
 
 ### Notes for the interleaved NRG
 
@@ -1021,6 +1030,16 @@ these papers here. In the code it touches:
   counted per site, so it holds for a cut after every site. The
   thermodynamics of `channel_thermo` reads one step per pair (`shells[K*N]`)
   and would read every site, with its own free reference.
+- The cleanest measure of the truncation of a step needs no model:
+  the density of states of the site 0 of two free chains against its
+  exact value (one chain). The step of two sites gave 1.19, 1.20 and
+  1.001 of it at keep 200, 300 and 600 (22 pairs, Lambda = 8, two
+  twists, b = 0.8).
+- The defaults of `channel_thermo` (Lambda = 4, beta_bar = 0.75) give
+  wrong numbers for two channels at keep 300 with no warning, and the
+  scans of the section "Two baths" are not converged at keep 1600.
+  The next step needs a convergence check that warns and names keep
+  or beta_bar.
 - The gates to keep: the ED tests of both test files at keep = None
   must be unchanged by construction, and the comparison at equal
   accuracy is the peak of the dimer and the trimer with a metal at

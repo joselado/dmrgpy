@@ -229,3 +229,19 @@ def test_spin_channel_refusals():
                                        tips={"x": [(0, 1, SP.T @ SZ)]})
     with pytest.raises(ValueError):
         nrgspectral.channel_spin_shell(Hc, s2, spins*2, 0.3)
+
+
+def test_two_channel_fixed_point_levels():
+    """The lowest levels of the last step, over omega_N, are those of one
+    fixed point for a spin 1/2 on two equal channels at J = 0.4 and at
+    J = 0.3 (measured 1.6e-5 apart, a doublet, then 0.2109 four times and
+    0.8898), and differ from the end point of J2 = 0.37 J1/0.4, the
+    one-channel Fermi liquid (a fourfold ground level, then 0.9345)."""
+    def levels(J):
+        th = nrgspectral.channel_thermo(np.zeros((2, 2)), [1, -1],
+                                        [(SZ, SP)]*2, J, n=26, keep=300,
+                                        Lambda=8.0, beta_bar=1.5)
+        return np.sort(np.concatenate(list(th["levels"].values())))[:16]
+    a, b, c = levels([0.4, 0.4]), levels([0.3, 0.3]), levels([0.4, 0.37])
+    assert np.max(np.abs(a - b)) < 1e-3
+    assert np.max(np.abs(a - c)) > 0.1
