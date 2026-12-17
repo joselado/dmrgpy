@@ -187,6 +187,33 @@ def test_coupled_dimer_parity_state(itensor_version):
     assert np.max(np.abs(A - ed)) < 1e-5*np.max(ed)
 
 
+@pytest.mark.parametrize("itensor_version,J12,draws", [
+    pytest.param("python", 0.0, 3, id="uncoupled-python"),
+    pytest.param(3, 0.0, 2, id="uncoupled-3"),
+    pytest.param("python", 1e-3, 1, id="exchange-python")])
+def test_dimer_on_the_free_spin_side(itensor_version, J12, draws):
+    """No hopping between the baths (t_b = 0), so each half [spin, bath]
+    keeps its fermion parity, and with J12 = 0 its 2Sz. At J = 0.6 both
+    spins are on the free side, and the even ground state has halves
+    2Sz = +-1. The warm sector solve put both halves in their singlet:
+    sector 2Sz = 0 came out 2.6e-2 above ED in 18 of 20 draws on
+    "python", 10 of 10 on v3, and the parity odd for even, with no
+    warning; the same with J12 = 1e-3 (d22, 2026-12-18). No seed is
+    pinned."""
+    D = dict(J=0.6, J12=J12, Delta=0.1, L=3)
+    _, ed = paritystate.parity_ground_state(
+        surrogate.surrogate_kondo_chain(2, **D), mode="ED")
+    assert ed["parity"] == "even"
+    for _ in range(draws):
+        fc = surrogate.surrogate_kondo_chain(
+            2, itensor_version=itensor_version, **D)
+        fc.maxm, fc.nsweeps = 64, 20
+        _, info = paritystate.parity_ground_state(fc)
+        assert info["parity"] == ed["parity"]
+        for sz, e in ed["sectors"].items():
+            assert info["sectors"][sz] == pytest.approx(e, abs=1e-7)
+
+
 def _mixed_parity_chain(itensor_version):
     """The 4-site chain of test_ysr.py handed the state (|even> + |odd>)
     /sqrt(2), the two sector ground states solved and promoted one after

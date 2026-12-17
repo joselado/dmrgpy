@@ -4609,3 +4609,41 @@ result, False). `info["su2"]` of
 faster there, with 2.8 times less memory. `nrgsu2.spectral_poles`
 also takes `stop_tol` now, with the stop of the abelian route
 (`tests/test_nrgsu2.py`).
+
+## The 2026-12-18 block charges of a surrogate sector solve
+
+`surrogate.sector_energies` and `paritystate.parity_ground_state` (and so
+`get_stm_spectrum(parity=True)` and `parity="auto"` on a surrogate chain)
+now choose the conserved charges of each block [spin i, bath i] of a
+surrogate chain of several spins with no hopping between the baths
+(t_b = 0) before the DMRG sector solve. With J12 = 0 each block keeps its
+2Sz_i, and the solve is pinned to the split of least energy of the blocks
+alone; with J12 each block keeps its fermion parity, and every parity
+assignment is solved, the lowest kept. A chain with a hopping between the
+baths, a single spin, ED and the Kondo chains of `ysr` do not move.
+
+Before, the hopping stage of the warm solve put every block at
+2Sz_i = 0, which is the ground state on the screened side only. On the
+uncoupled dimer of `test_ysr_parity.py` (L = 3, Delta = 0.1, maxm 64,
+20 sweeps, d22, the same draws before and after):
+
+- J = 0.6 and 0.65, the free-spin side: sector 2Sz = 0 was 2.6e-2 and
+  5.3e-3 above ED in 18 and 19 of 20 draws on `"python"` and 10 of 10
+  each on v3, with no warning, and the parity of the ground state came
+  out odd for even. Now 0 of 100 solves miss at each J on `"python"`
+  (worst 4.9e-15) and 0 of 30 on v3.
+- J = 0.671, the screened side: 3 of 400 solves on `"python"` were
+  3.4e-3 above ED, silently. Now 0 of 400 (worst 2e-15), and 0 of 30 on
+  v3. J = 0.7: 0 of 100 on `"python"`, 0 of 30 on v3.
+- J = 0.6 with J12 = 1e-3: sector 2Sz = 0 was 2.7e-2 above ED in 10 of
+  10 draws on `"python"`, silently. Now 0 of 40 solves at J = 0.6 and at
+  0.671 (worst 1e-10), and 0 of 16 on v3, which ends up to 4.9e-6 above
+  ED (in 2 of the 3 draws read one by one, with a warning that the
+  sweeps did not converge).
+
+Solves that were right before move by rounding. With J12 = 0 the cost is
+that of the single warm solve plus an ED of each block (1.7 s per sector
+on `"python"`, 2.2 s against 2.3 s on v3). With J12 a sector costs
+2^(N-1) warm solves (two on a dimer, 5.9 s against 2.8 s on
+`"python"`).
+Pinned by `tests/test_ysr_parity.py::test_dimer_on_the_free_spin_side`.

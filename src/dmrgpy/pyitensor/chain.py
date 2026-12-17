@@ -79,7 +79,11 @@ REAL_ARITHMETIC = True
 # Sz=0, 8 of 400 draws at +3.27 to 0 of 400; the Kondo scan of
 # 2026-12-06 (n 2 to 6, J 0.3/0.6/1.2, Delta 0/0.1, 2Sz 0/1/2, maxm 60,
 # 15 sweeps, ten draws a point) 11 of 900 to 0 of 900; the surrogate dimer
-# of test_ysr_parity.py, 16 of 400 to 3 of 400. Every one of those misses
+# of test_ysr_parity.py through the warm route of the surrogate tools
+# (paritystate._solve_sector), 16 of 400 to 3 of 400, and 0 of 400 since
+# they choose its S^z split before the solve (ysrtk/surrogate.py,
+# 2026-12-18). A cold solve of that dimer here still stops in a wrong split
+# in 34 of 200 draws, which is open. Every one of those misses
 # had converged=True and no warning. It costs 1.7x to 1.9x on a fresh
 # Heisenberg or Hubbard solve of 20 to 100 sites at maxm 64 and 15 sweeps,
 # where nothing missed, and on a 60-site Hubbard chain at that maxm the

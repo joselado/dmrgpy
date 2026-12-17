@@ -141,7 +141,12 @@ first. The file loads when `manybodychain.py`, `groundstate.py`, `mode.py`,
   fresh sector solve in `gs_energy` also runs at the full `maxm` from its
   first sweep: under the bond-dimension ramp the uncoupled surrogate
   dimer of `test_ysr_parity.py` stopped in a wrong S^z split, 3.4e-3 or
-  0.235 above ED with no warning, in 5 of 8 starts. The permutations
+  0.235 above ED with no warning, in 5 of 8 starts. The full maxm does
+  not cure that dimer: a cold solve at 2Sz = 0 still stopped in a wrong
+  split in 22 of 60 draws on v3 and 34 of 200 on `"python"` (2026-12-18),
+  converged and silent, so the surrogate tools choose the split before
+  the solve (`surrogate._sector_solve`, `kondo.md`) and the cold route is
+  open. The permutations
   alone left a native Hubbard chain at even Nf in a field 0.02 to 0.75
   above sector ED, silently. A slow case stays open and warns: at n=6,
   Nf=5, U=2, B=1, 2Sz=-5 and 2Sz=-3 are 3.3e-4 apart, and draws more

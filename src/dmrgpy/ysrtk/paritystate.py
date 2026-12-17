@@ -225,7 +225,7 @@ def _solve_sector(fc, sz, mode):
     if _is_surrogate(fc):
         from . import surrogate
         if dmrg:
-            e0 = surrogate._warm_sector_solve(c)
+            c, e0 = surrogate._sector_solve(c, sz)
             q = surrogate._impurity_charge_error(c, mode)
             if q > 1e-6:
                 raise RuntimeError("parity_ground_state: sector 2Sz=%d, the "
