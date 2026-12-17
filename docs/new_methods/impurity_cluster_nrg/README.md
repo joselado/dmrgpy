@@ -1091,6 +1091,15 @@ T_FL of about T_K (dJ/J)^2, and a curve read at w moves by about
 sqrt(T_FL/w). Each tuning is 16 to 20 forward passes of the long
 chain, which costs more than the run it tunes (see the tables below).
 
+The average over twists does not replace the tuning, and it can hide
+its absence. At equal bare couplings z = 0 favours channel 1 and
+z = 1/2 favours channel 0. On one twist (z = 0, keep 1000) the density
+of states of the first site goes to 1.03 to 1.08 of the free value on
+channel 0 and below 1e-4 on channel 1, the Fermi liquid of channel 1.
+Averaged over the two twists, each channel is then near 1/2, the value
+of the two-channel Kondo point, for the wrong reason. So we tune each
+twist, and we read each channel on its own.
+
 ### How to call it
 
 ```python
@@ -1233,7 +1242,19 @@ compared 374 arrays before and after the change.
 |---|---|---|---|---|---|
 | 16 states | 2 | 0.809 | 1.006 | | |
 | iNRG | 2 | 0.991, 1.063 | 1.111, 1.065 | 0.988, 0.995 | 0.979, 0.986 |
-@@FR4@@
+| 16 states | 4 | | 1.029 | 0.945 | |
+| iNRG | 4 | | 1.101, 1.057 | 0.965, 0.959 | 0.977, 0.983 |
+@@FR48@@
+
+  Neither step converges to 1% in keep here. iNRG stays within 2.3%
+  from keep 1200 on, with 2 and 4 twists and in both orders, except
+  4% at 4 twists and keep 1200. The step of 16 states is 0.6% off at
+  keep 600 with 2 twists, but 2.9% and 5.5% off at keep 600 and 1200
+  with 4 twists. The time for both orders at 4 twists is 314 s for
+  iNRG at keep 2400 and 809 s for the step of 16 states at keep 1200.
+  The test of the old section "Two baths" (16 states, 2 twists, keep
+  600) passes at 1.006, which is one point of a sequence that is not
+  converged.
 
 ### Comparison at equal accuracy
 
@@ -1257,8 +1278,80 @@ here, against 1.393 there, so we compare only runs made here.
 | dimer | iNRG | 1600 | 1.393, 1.372 | 30 s | 0.5 GB |
 | dimer | iNRG | 3000 | 1.414, 1.404 | 123 s | 1.3 GB |
 | dimer | iNRG | 5000 | 1.417, 1.414 | 437 s | 3.3 GB |
-@@DIMER8000@@
-@@TRIMER@@
+| dimer | iNRG | 8000 | 1.420 | 1539 s | 7.8 GB |
+| trimer | 16 states | 800 | 2.310 | 88 s | 0.6 GB |
+| trimer | 16 states | 1600 | 2.398 | 480 s | 2.1 GB |
+| trimer | 16 states | 2400 | 2.389 | 1400 s | 4.3 GB |
+| trimer | iNRG | 1600 | 2.369 | 32 s | 0.5 GB |
+| trimer | iNRG | 3000 | 2.410, 2.397 | 130 s | 1.3 GB |
+| trimer | iNRG | 5000 | 2.409, 2.408 | 462 s | 3.4 GB |
+
+On both models iNRG converges smoothly. From keep 3000 to 5000 the
+peak moves by 0.2% on the dimer and by 0.01% on the trimer, the swap
+of the two baths by 0.7% and 0.5% at keep 3000 and by 0.2% and 0.06%
+at keep 5000, and keep 8000 moves the dimer by 0.2% more. So iNRG
+gives the peak to 1% at keep 3000, in about 2 minutes and 1.3 GB for
+four twists. The step of 16 states does not converge smoothly on the
+dimer: 1.401, 1.430 and 1.407 at keep 1200, 1600 and 2400, so by its
+own keep it is not within 1% at keep 2400, where it takes 22 minutes
+and 4.3 GB. Against the iNRG value at keep 8000 (1.420) its keep 1600
+and 2400 are within 1% (0.7% above and 0.9% below). On the trimer it
+moves by 0.4% from keep 1600 to 2400, so there it is converged to 1%
+at keep 1600, in 8 minutes and 2.1 GB, at 0.8% below the iNRG value.
+That difference of the two converged values is the discretization:
+the two steps use different meshes, and the comb of the average over
+four twists is 3 to 5% at b = 0.3 (`info["comb"]`).
+So on these two cluster models iNRG reaches 1% about 4 to 11 times
+faster, with less memory, and it has a smooth keep sequence that can
+be checked. The swap of the two baths is a cheap error bar there.
+
+The two-channel Kondo value and the free chains go the other way (see
+"Checks against exact results"): there the step of 16 states needs a
+smaller keep, and at the Kondo point iNRG pays the tuning of J1c on top.
+### The eigensolver on d22
+
+On d22 `np.linalg.eigh` (NumPy 2.4.6 with its OpenBLAS) failed with
+"Eigenvalues did not converge" on a 79 x 79 block of two free chains in
+the interleaved step at keep 1500. The block is finite and symmetric,
+with entries from 1e-25 to 8.6e-6, and the same call diagonalizes it on
+another machine. On d22 the divide and conquer driver fails also after
+scaling the block, while the MRRR driver (`scipy.linalg.eigh(driver=
+"evr")`) and the QR driver work. So `iterate` retries a block with the
+MRRR driver when the first call fails (`_eigh`). Every block the first
+call diagonalizes is unchanged.
+
+### What is open
+
+- A cut by energy. Stadler et al. compare the two steps at equal
+  truncation energy, and we compare them at equal keep, a number of
+  states completed to whole degenerate levels. At equal keep iNRG is
+  less accurate on the free chains and at the two-channel Kondo point,
+  where it needs 2 to 5 times the keep of the step of 16 states, and
+  it converges faster on the clusters with a metal at each end. We did
+  not check whether a cut by energy changes either result.
+- The Friedel sum rule with two baths at Lambda = 4 converges in keep
+  for neither step (within 2.3% for iNRG from keep 1200 on). The
+  reading of A(0) at the floor of the curve, with b = 0.6, may be part
+  of it; we did not separate it from the truncation.
+- iNRG above keep 3000 at the two-channel Kondo point, to show that
+  1/2 is converged there. The tuning at keep 3000 alone took 31
+  minutes, and it grows as keep^3.
+- A cheaper tuning of J1c. Each trial is a whole forward pass of the
+  long chain. A first pass at a small keep, and then a narrow bracket,
+  saves only a few trials, since J1c moves by 4e-3 between keep 300
+  and 1000.
+- A convergence check that warns. Neither step warns when two channels
+  are not converged in keep (the dimer of the step of 16 states moves
+  by 2% from keep 1600 to 2400 without a warning). Two cheap
+  certificates are the entropy of a decoupled spin, ln 2 to 3 digits
+  when the thermodynamics is converged, and the Friedel sum rule of a
+  model with particle-hole symmetry. Neither is a check of a general
+  cluster. The swap of the two baths is a check of iNRG on any model,
+  at twice the cost.
+- The stop at the fixed point (`stop_tol`) and the device route, refused
+  for both steps.
+- The MPS head with two chains (section "Two baths", design of the MPS
+  head) would hand over to iNRG at any site, not only after a pair.
 
 ## 10. Papers
 
