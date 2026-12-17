@@ -278,7 +278,8 @@ _ROWS_SINCE_GATE = (
                           "nrgspectral:impurity_didv",
                           "nrgspectral:channel_spin_shell",
                           "nrgspectral:channel_poles",
-                          "nrgspectral:channel_thermo"),
+                          "nrgspectral:channel_thermo",
+                          "nrgspectral:channel_critical_coupling"),
                experimental=True,
                gate=("tests/test_impurity_cluster_nrg.py::"
                      "test_spin_cluster_as_a_fermion_cluster",
@@ -299,7 +300,11 @@ _ROWS_SINCE_GATE = (
                      "tests/test_nrg_spin_channels.py::"
                      "test_two_channels_against_block_ed",
                      "tests/test_nrg_spin_channels.py::"
-                     "test_two_channel_kondo_entropy")),
+                     "test_two_channel_kondo_entropy",
+                     "tests/test_nrg_interleaved.py::"
+                     "test_interleaved_against_block_ed",
+                     "tests/test_nrg_interleaved.py::"
+                     "test_interleaved_spin_route_against_block_ed")),
     # 4. The same cluster with an MPS head in place of the exact first
     # shell (nrgclustermps.py): DMRG in (Nf, 2Sz) sectors on the cluster
     # and the first Wilson sites, handed over to the NRG tail. Needs
