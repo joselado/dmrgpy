@@ -36,8 +36,10 @@ same states and give the same poles. At zero field the abelian spectra
 of a component q = +1/2 and q = -1/2 are equal, and a pole of the pair
 of multiplets (a, b) carries (2S_a+1)/2 times the reduced weight.
 
-Not offered here: the device route, the stop rule of the fixed point
-(stop_tol), and the storage modes of nrgspectral (one lean storage).
+Not offered here: the device route and the storage modes of
+nrgspectral (one lean storage). nrgspectral.impurity_poles and
+impurity_didv take this route by default (su2="auto") when the shell
+allows it.
 """
 
 import functools
@@ -659,12 +661,23 @@ def _carry(blocks, comps, U, dQ, kept_next=None):
     return out
 
 
+def _levels(e, omega, nlev):
+    """nrgspectral._levels on multiplets: the lowest nlev states, each
+    multiplet repeated 2S+1 times, in units of omega."""
+    allE = np.sort(np.concatenate([np.repeat(v, lab[1] + 1)
+                                   for lab, v in e.items()]))
+    return allE[:nlev]/omega
+
+
 def iterate(start, eps, t, keep=400, keep0=KEEP0_SAME, stop_omega=None,
-            _lean=None):
+            stop_tol=None, stop_nlev=16, stop_extra=4, _lean=None):
     """The forward pass of nrgspectral.iterate on multiplets: start an
     SU2Start (multiplets), one site per (eps[k], t[k]), keep and keep0
-    counted in states. Returns the list of _Shell, start first; the last
-    records why it stopped ("omega" or "chain")."""
+    counted in states. stop_omega, stop_tol, stop_nlev and stop_extra
+    are the stop rules of nrgspectral.iterate, with the levels counted in
+    states, so the two routes stop at the same shell. Returns the list of
+    _Shell, start first; the last records why it stopped ("omega",
+    "fixed point" or "chain")."""
     if len(eps) != len(t):
         raise ValueError("iterate needs one hopping per added site")
     _check_keep(keep)
@@ -678,6 +691,7 @@ def iterate(start, eps, t, keep=400, keep0=KEEP0_SAME, stop_omega=None,
     shells = [sh]
     F = start.F
     why = "chain"
+    conv, countdown = [], None
     for j, (ek, tk) in enumerate(zip(eps, t)):
         nk = sh.nk
         kE = {lab: sh.e[lab][:k] for lab, k in nk.items() if k > 0}
@@ -693,7 +707,27 @@ def iterate(start, eps, t, keep=400, keep0=KEEP0_SAME, stop_omega=None,
         omega = abs(tk) if tk != 0.0 else sh.omega # a decoupled site
         nk_new = _truncate(erel, keep, omega)
         U = {lab: V for lab, (_, V) in eig.items()}
-        done = stop_omega is not None and omega <= stop_omega
+        # the stop rules of nrgspectral.iterate, read off the energies of
+        # the new shell, so known before its carry
+        stop = None
+        if stop_omega is not None and omega <= stop_omega:
+            stop = "omega"
+        else:
+            if (stop_tol is not None and countdown is None
+                    and len(shells) >= 2):
+                a = _levels(erel, omega, stop_nlev)
+                b = _levels(shells[-2].e, shells[-2].omega, stop_nlev)
+                m = min(len(a), len(b))
+                conv.append(m > 0 and float(np.max(np.abs(a[:m] - b[:m])))
+                            < stop_tol)
+                if len(conv) >= 2 and conv[-1] and conv[-2]:
+                    countdown = int(stop_extra)
+            if countdown is not None:
+                if countdown <= 0:
+                    stop = "fixed point"
+                else:
+                    countdown -= 1
+        done = stop is not None
         # at T = 0 a shell that _Lean.trim cuts (every one but the last)
         # is read without its discarded-discarded blocks, so _carry does
         # not form them; the last shell is read whole
@@ -717,7 +751,7 @@ def iterate(start, eps, t, keep=400, keep0=KEEP0_SAME, stop_omega=None,
                     ops=ops, omega=omega)
         shells.append(sh)
         if done:
-            why = "omega"
+            why = stop
         if _lean is not None and not done and j < len(eps) - 1:
             sh = shells[-1] = _lean.trim(sh, len(shells) - 1)
         if done:
@@ -975,37 +1009,39 @@ def _abelian_density(su2, R0):
 @capabilities.experimental("stm.nrg_cluster")
 def spectral_poles(start, eps, t, keep=400, T=0.0, bins_per_decade=200,
                    w_min=None, deg_tol=DEG_TOL, stop_omega=None,
-                   keep0=KEEP0_SAME, stop_tol=None, device=None,
-                   tol=SU2_TOL):
+                   keep0=KEEP0_SAME, stop_tol=None, stop_nlev=16,
+                   stop_extra=4, device=None, tol=SU2_TOL):
     """nrgspectral.spectral_poles on multiplets. start: an SU2Start, or a
     StartShell with start.Sp (converted by multiplets with tol). eps, t,
-    keep (states), T, bins_per_decade, w_min, deg_tol, stop_omega and
-    keep0 mean what they mean there, and the result is the NRGSpectrum of
-    nrgspectral with the same fields: poles and weights of each operator
-    as the abelian route gives them, nkept in states, and spectrum and
-    labels per state with labels (Q, 2S). stop_tol and device are not
-    offered here and raise. The storage is nrgspectral's "lean";
-    stored_bytes is what the shells held at the end of the forward
-    pass."""
+    keep (states), T, bins_per_decade, w_min, deg_tol, stop_omega,
+    stop_tol, stop_nlev, stop_extra and keep0 mean what they mean there,
+    and the result is the NRGSpectrum of nrgspectral with the same
+    fields: poles and weights of each operator as the abelian route gives
+    them, nkept in states, and spectrum and labels per state with labels
+    (Q, 2S). device is not offered here and raises. The storage is
+    nrgspectral's "lean"; stored_bytes is what the shells held at the end
+    of the forward pass."""
     if device is not None:
         raise ValueError("nrgsu2 has no device route; use device=None, or "
                          "nrgspectral.spectral_poles for the device")
-    if stop_tol is not None:
-        raise ValueError("nrgsu2 has no stop rule of the fixed point "
-                         "(stop_tol); use stop_omega, or nrgspectral")
     eps, t = np.asarray(eps, dtype=float), np.asarray(t, dtype=float)
     if T < 0.0:
         raise ValueError("T must be >= 0, got %r" % (T,))
     su2 = start if isinstance(start, SU2Start) else multiplets(start, tol=tol)
     mesh = None
-    if T > 0.0 and bins_per_decade is not None:
+    # the discarded pairs are binned in the forward pass at T > 0 when the
+    # mesh is known before it, which the stop rule of the fixed point is
+    # not (nrgspectral.spectral_poles)
+    if T > 0.0 and bins_per_decade is not None and (
+            w_min is not None or stop_tol is None):
         wm = w_min
         if wm is None:
             wm = 1e-4*min(_last_omega(su2.omega, t, stop_omega), T)
         mesh = (bins_per_decade, wm)
     lean = _Lean(T, mesh=mesh)
     shells = iterate(su2, eps, t, keep=keep, keep0=keep0,
-                     stop_omega=stop_omega, _lean=lean)
+                     stop_omega=stop_omega, stop_tol=stop_tol,
+                     stop_nlev=stop_nlev, stop_extra=stop_extra, _lean=lean)
     last = shells[-1]
     stored = lean.bytes + _nbytes(last.U) + _nbytes(last.ops)
     spread = max(float(max(np.max(e) for e in sh.e.values()))

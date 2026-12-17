@@ -248,6 +248,25 @@ def test_binned_poles_equal_the_abelian_route(T):
     np.testing.assert_array_equal(rs.nkept, ra.nkept)
 
 
+@pytest.mark.parametrize("T,bins", [(0.0, None), (0.03, 200)])
+def test_stop_rule_of_the_fixed_point_equals_the_abelian_route(T, bins):
+    """stop_tol, the stop at the fixed point, compares the lowest levels
+    of a shell with those two shells before, counted in states: the route
+    on multiplets stops at the shell of the abelian route, with its poles
+    and curves, at T = 0 and at T > 0 with binned poles, where the
+    discarded pairs wait for the backward pass."""
+    start = hubbard_shell(CLUSTERS["dimer"], [0.6, 0.8], {"o0": 0, "o1": 1},
+                          mu=0.12)
+    kw = dict(n=30, D=1.0, keep=120, T=T, z=0.4, mesh="zp", Lambda=2.0,
+              bins_per_decade=bins, stop_tol=0.05, stop_extra=2)
+    ra = nrgspectral.impurity_poles(start, 0.05, su2=False, **kw)
+    rs = nrgspectral.impurity_poles(start, 0.05, **kw)
+    assert rs.su2 and not ra.su2
+    assert ra.stop == rs.stop == "fixed point"
+    assert rs.nshells == ra.nshells < 31
+    assert_same(ra, rs, ["o0_up", "o1_up"])
+
+
 def public_shell(model, v, tips, mu=0.0, B=0.0, v2=None):
     """A Hubbard cluster through the builders of nrgspectral, the public
     route: the E of dense_cluster_blocks carries the total S^+, and

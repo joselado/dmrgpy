@@ -2895,9 +2895,9 @@ def bath_hopping(Gamma, D=0.5, Lambda=2.0, mesh="zp"):
 # keywords of spectral_poles that the route on spin multiplets
 # (nrgsu2.spectral_poles) serves at these values only, and the ones it
 # does not read because they act only with one of those
-_SU2_SERVED = {"device": (None,), "stop_tol": (None,), "store": ("lean",),
-               "shells": (None,), "flip": (None, True), "channels": (None,)}
-_SU2_UNREAD = ("step", "spill_dir", "stop_nlev", "stop_extra")
+_SU2_SERVED = {"device": (None,), "store": ("lean",), "shells": (None,),
+               "flip": (None, True), "channels": (None,)}
+_SU2_UNREAD = ("step", "spill_dir")
 
 
 def _su2_route(start, su2, kwargs):
@@ -3032,19 +3032,20 @@ def impurity_poles(start, Gamma, n=40, Lambda=2.0, D=0.5, z=0.0, mesh="zp",
     su2 picks the route (README of docs/new_methods/su2_nrg): "auto" (the
     default) runs the NRG on spin multiplets (nrgsu2.impurity_poles, the
     same poles to roundoff, faster since it diagonalizes one block per
-    multiplet instead of 2S+1) when the shell carries the total S^+ (start.Sp, from
-    dense_cluster_blocks), has one bath, has the spin symmetry to
-    nrgsu2.SU2_TOL and no keyword asks for what that route does not take
-    (device, stop_tol, store other than "lean", shells, flip=False);
+    multiplet instead of 2S+1) when the shell carries the total S^+
+    (start.Sp, from dense_cluster_blocks), has one bath, has the spin
+    symmetry to nrgsu2.SU2_TOL and no keyword asks for what that route
+    does not take (device, store other than "lean", shells, flip=False);
     otherwise the abelian route of spectral_poles. A shell with the
-    symmetry that falls back for two baths or a keyword warns once, naming
-    it. True takes the route on multiplets and raises where "auto" falls
-    back; False is the abelian route. keep counts states on both routes.
+    symmetry that falls back for two baths or a keyword warns once,
+    naming it. True takes the route on multiplets and raises where "auto"
+    falls back; False is the abelian route. keep counts states on both
+    routes.
 
     Returns the NRGSpectrum with start_cut (the dict of start_cut), tD,
-    eps, t (the n-1 hoppings of the
-    chain), channels (1 or 2), su2 (the route taken), share (total over sum_rule, the share of the weight that the
-    states of the shell hold) and, per shell n, emax_kept (the highest
+    eps, t (the n-1 hoppings of the chain), channels (1 or 2), su2 (the
+    route taken), share (total over sum_rule, the share of the weight
+    that the states of the shell hold) and, per shell n, emax_kept (the highest
     kept energy), ecut_next (that over the hopping of the next site:
     the separation of scales that the truncation needs, small is safe)
     and ecut_omega (that over omega_n)."""

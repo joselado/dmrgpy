@@ -14,9 +14,10 @@ the binned poles and omega_N of every twist, comb, share, the kept states
 and multiplets per shell, the time and the peak resident memory. poles
 writes poles_<route>_k<KEEP>_T<T>_z<Z>.npz with the binned poles of one
 twist. compare reads two such files (didv or poles) and prints, for the
-twist they share (z = 0 unless both are didv runs, then the average), the
-largest difference of their curves in units of the peak; with REF it
-prints the difference of each to the reference, the keep error. Every
+twist they share (z = 0 unless all files are didv runs, then the
+average), the largest difference of their curves in units of the peak;
+with REF it prints the difference of each to the reference, the keep
+error. Every
 curve is recomputed from the poles with one floor, that of the
 didv run, as impurity_didv reads it. Run with BLAS on one thread."""
 
@@ -141,7 +142,7 @@ def compare(fa, fb, fref=None):
     if not oms:
         oms = [float(files[0]["omegaN_0"])]
     floor = nrgspectral.FLOOR*max(oms)
-    both_didv = len(didv) == 2 and fref is None
+    both_didv = len(didv) == len(files) # every file a twist average
     curves = []
     for f, m in zip(files, metas):
         c = twist_curves(f, floor)
