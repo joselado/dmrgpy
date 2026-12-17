@@ -491,6 +491,101 @@ FUSED_APPLY = True
 # NumPy never takes a kernel.
 DEVICE_KERNELS = True
 _KERNELS = {}
+# On a device the kernels of a tangent space run on copies of A, B and C
+# whose bonds above KERNEL_BOND_STEP are padded with zeros to a multiple
+# of it, and the tangent vectors are scattered into that layout and
+# gathered back (_Padded). A kernel compiles once per shape, and two
+# twists of one cluster head have bonds that differ by a state at a few
+# sites (127 against 128 at maxm 128): unpadded, every twist compiled its
+# kernels again, 125 s of a 140 s TASK on the RTX A2000. Zero padding is
+# exact, see _Padded. Without padded bonds or an expansion only; 0 turns
+# it off.
+KERNEL_BOND_STEP = 16
+# The padded environments kept per tangent space: those of H and of the
+# last operators of operator().
+PADDED_ENV_CACHE = 8
+
+
+def _bucket(b):
+    """The bond dimension b padded for the device kernels: b itself up to
+    KERNEL_BOND_STEP, the next multiple of it above."""
+    step = int(KERNEL_BOND_STEP)
+    b = int(b)
+    return b if b <= step else -(-b // step) * step
+
+
+def _padded_kernels(pad_bonds, expand_bonds):
+    """Whether a tangent space takes the padded kernels (_Padded)."""
+    return bool(DEVICE_KERNELS and KERNEL_BOND_STEP and backend.is_device()
+                and pad_bonds is None and expand_bonds is None)
+
+
+class _Padded:
+    """The isometries A, B and the centres C of a tangent space with every
+    bond padded by zeros to _bucket of its dimension, for the device
+    kernels, and the place of every entry of a flat tangent vector in the
+    padded layout.
+
+    Zero padding is exact. A padded entry of A, B or C is zero, so a
+    padded entry of an environment, of P O P T, of P O|GS> or of the gauge
+    of T is zero whenever the padded entries of T are, and a real entry
+    only ever meets a padded one in a product with a zero. Only the order
+    of some sums can change, and the real entries are read back.
+    The inputs are host arrays."""
+
+    def __init__(self, As, Bs, Cs):
+        xp = backend.xp()
+        self.shapes = [tuple(a.shape) for a in As]
+        self.bonds = [self.shapes[0][0]] + [s[2] for s in self.shapes]
+        p = [_bucket(b) for b in self.bonds]
+        self.padded = [(p[l], s[1], p[l + 1])
+                       for l, s in enumerate(self.shapes)]
+        self.trivial = p == self.bonds
+
+        def pad(X):
+            return [xp.asarray(np.pad(np.asarray(x),
+                                      [(0, q - n) for n, q in zip(x.shape, ps)]))
+                    for x, ps in zip(X, self.padded)]
+        self.As, self.Bs, self.Cs = pad(As), pad(Bs), pad(Cs)
+        idx, k = [], 0
+        for s, ps in zip(self.shapes, self.padded):
+            n = ps[0] * ps[1] * ps[2]
+            idx.append(k + np.arange(n).reshape(ps)[:s[0], :, :s[2]].ravel())
+            k += n
+        self.size = k
+        self.idx = xp.asarray(np.concatenate(idx))
+
+    def rows_in(self, V):
+        """An (n, N) stack of flat tangent vectors in the padded layout."""
+        if self.trivial:
+            return V
+        Z = backend.xp().zeros((V.shape[0], self.size), dtype=V.dtype)
+        return backend.setblock(Z, (slice(None), self.idx), V)
+
+    def rows_out(self, Y):
+        """The real entries of an (n, N_padded) stack."""
+        return Y if self.trivial else Y[:, self.idx]
+
+    def pad(self, X):
+        """A tangent vector (a list of T_l) in the padded shapes."""
+        if self.trivial:
+            return list(X)
+        xp = backend.xp()
+        return [xp.pad(x, ((0, ps[0] - x.shape[0]), (0, 0),
+                           (0, ps[2] - x.shape[2])))
+                for x, ps in zip(X, self.padded)]
+
+    def cut(self, X):
+        """The real entries of a padded tangent vector."""
+        if self.trivial:
+            return list(X)
+        return [x[:s[0], :, :s[2]] for x, s in zip(X, self.shapes)]
+
+    def cut_envs(self, E):
+        """The real entries of padded environments E[l], l = 0..L."""
+        if self.trivial:
+            return list(E)
+        return [e[:b, :, :b] for e, b in zip(E, self.bonds)]
 
 
 def _device_kernel(fn):
@@ -822,9 +917,17 @@ def _pair(T1, T2):
     return backend.xp().tensordot(T1, T2, axes=(2, 0))
 
 
+def _ones_for(As, Ws):
+    """The (1, 1, 1) start of an environment chain, in the type of the
+    arrays: a float64 start promotes a chain in single precision to double,
+    which a consumer card runs at 1/64 of the speed."""
+    xp = backend.xp()
+    return xp.ones((1, 1, 1), dtype=xp.result_type(As[0], Ws[0]))
+
+
 def _left_envs_chain(As, Ws):
     L = len(As)
-    out = [backend.xp().ones((1, 1, 1))]
+    out = [_ones_for(As, Ws)]
     for l in range(L):
         out.append(_ext_left(out[-1], As[l], Ws[l], As[l]))
     return out  # out[l] holds sites 0..l-1
@@ -833,7 +936,7 @@ def _left_envs_chain(As, Ws):
 def _right_envs_chain(Bs, Ws):
     L = len(Bs)
     out = [None] * (L + 1)
-    out[L] = backend.xp().ones((1, 1, 1))
+    out[L] = _ones_for(Bs, Ws)
     for l in range(L - 1, -1, -1):
         out[l] = _ext_right(out[l + 1], Bs[l], Ws[l], Bs[l])
     return out  # out[l] holds sites l..L-1
@@ -985,12 +1088,22 @@ class TangentSpace:
                  expand_ops=(), expand_rounds=1):
         pad_bonds, expand_bonds = check_expansion_keywords(
             pad_bonds, expand_bonds, expand_rounds)
-        self.As, self.Bs, self.Cs = mixed_gauge(Ms, pad_bonds=pad_bonds)
+        self._pad, self._penvs = None, []  # the padded kernels, _Padded
+        if _padded_kernels(pad_bonds, expand_bonds):
+            # the gauge sweeps on the host: QRs of (chi d, chi) matrices,
+            # which on the card compile again for every new shape
+            with backend.host():
+                As, Bs, Cs = mixed_gauge([backend.to_host(M) for M in Ms])
+            self._pad = _Padded(As, Bs, Cs)
+            xp = backend.xp()
+            self.As, self.Bs, self.Cs = ([xp.asarray(x) for x in X]
+                                         for X in (As, Bs, Cs))
+        else:
+            self.As, self.Bs, self.Cs = mixed_gauge(Ms, pad_bonds=pad_bonds)
         self.Ws = Ws = real_if_exact(Ws)
         self.L = len(Ms)
         self._fixed = None  # the laid-out operands of one operator, apply_many
-        self.LH = _left_envs(self.As, Ws)
-        self.RH = _right_envs(self.Bs, Ws)
+        self.LH, self.RH = self._envs(Ws)
         self.e0 = float(backend.xp().vdot(
             self.Cs[0], _open1(self.LH[0], Ws[0], self.Cs[0], self.RH[1])).real)
         self.added = [0] * (self.L - 1)
@@ -1027,7 +1140,10 @@ class TangentSpace:
         return out
 
     def gauge(self, X):
-        return _device_kernel(_gauge_list)(self.As, list(X))
+        P = self._pad
+        if P is None:
+            return _device_kernel(_gauge_list)(self.As, list(X))
+        return P.cut(_device_kernel(_gauge_list)(P.As, P.pad(X)))
 
     def dimension(self):
         return int(sum((a.shape[0] * a.shape[1] - a.shape[2]) * a.shape[2]
@@ -1042,13 +1158,50 @@ class TangentSpace:
     def project_operator(self, Wo):
         """P O|GS> for the MPO arrays Wo, as a tangent vector. Exact for a
         sum of one-site operators, the projection otherwise."""
-        return _device_kernel(_project_operator)(
-            self.As, self.Bs, self.Cs, list(real_if_exact(Wo)))
+        Wo = list(real_if_exact(Wo))
+        P = self._pad
+        if P is None:
+            return _device_kernel(_project_operator)(
+                self.As, self.Bs, self.Cs, Wo)
+        return P.cut(_device_kernel(_project_operator)(P.As, P.Bs, P.Cs, Wo))
 
     def operator(self, Wo):
         """An MPO with its A-A and B-B environments, ready for apply()."""
         Wo = real_if_exact(Wo)
-        return (Wo, _left_envs(self.As, Wo), _right_envs(self.Bs, Wo))
+        return (Wo,) + self._envs(Wo)
+
+    def _envs(self, Ws):
+        """The left and right environments of the MPO arrays Ws between A
+        and B. On the padded route they are built padded, kept for the
+        kernels (_padded_op) and returned cut to the real shapes."""
+        if self._pad is None:
+            return _left_envs(self.As, Ws), _right_envs(self.Bs, Ws)
+        LEp, REp = self._padded_envs_of(Ws)
+        LE, RE = self._pad.cut_envs(LEp), self._pad.cut_envs(REp)
+        self._remember((LE, RE, LEp, REp))
+        return LE, RE
+
+    def _padded_envs_of(self, Ws):
+        P = self._pad
+        return (_device_kernel(_left_envs_chain)(P.As, list(Ws)),
+                _device_kernel(_right_envs_chain)(P.Bs, list(Ws)))
+
+    def _remember(self, entry):
+        """Keep padded environments, those of H (the first) always and
+        the last PADDED_ENV_CACHE - 1 others."""
+        rest = self._penvs[1:][-(PADDED_ENV_CACHE - 2):] if self._penvs else []
+        self._penvs = self._penvs[:1] + rest + [entry]
+
+    def _padded_op(self, op):
+        """The padded environments of the operator op of operator(), found
+        by the identity of its lists or built again from its MPO."""
+        Ws, LE, RE = op
+        for c in self._penvs:
+            if c[0] is LE and c[1] is RE:
+                return c[2], c[3]
+        LEp, REp = self._padded_envs_of(Ws)
+        self._remember((LE, RE, LEp, REp))
+        return LEp, REp
 
     def _mixed_envs(self, T, op=None):
         """The environments of the operator `op` (default H) whose ket
@@ -1119,7 +1272,10 @@ class TangentSpace:
         """gauge() on every row of an (n, N) stack of flat tangent vectors,
         one contraction per site for the whole stack; returns the flat
         stack."""
-        return _device_kernel(_gauge_rows)(self.As, V)
+        P = self._pad
+        if P is None:
+            return _device_kernel(_gauge_rows)(self.As, V)
+        return P.rows_out(_device_kernel(_gauge_rows)(P.As, P.rows_in(V)))
 
     def apply_many(self, op, T):
         """apply() on a stack of tangent vectors, every T_l with a leading
@@ -1160,8 +1316,13 @@ class TangentSpace:
         if (c is not None and c[0] is LE and c[1] is Ws and c[2] is self.As
                 and c[3] is RE):
             return c[4]
-        fixed = _device_kernel(_fixed_operands)(
-            list(LE[:self.L]), list(RE[1:]), self.As, list(Ws))
+        if self._pad is None:
+            fixed = _device_kernel(_fixed_operands)(
+                list(LE[:self.L]), list(RE[1:]), self.As, list(Ws))
+        else:
+            LEp, REp = self._padded_op(op)
+            fixed = _device_kernel(_fixed_operands)(
+                list(LEp[:self.L]), list(REp[1:]), self._pad.As, list(Ws))
         self._fixed = (LE, Ws, self.As, RE, fixed)
         return self._fixed[4]
 
@@ -1189,6 +1350,9 @@ class TangentSpace:
         Measured against the tensordot form it replaces: equal to 1e-15,
         and 1.15x to 1.23x faster at chi 256, D 12 and 24, stacks of one
         and two vectors (BLAS on one thread)."""
+        if self._pad is not None:  # the operands are padded
+            return self.unflat_many(
+                self.apply_many_flat(op, self.flat_many(T)))
         return _device_kernel(_fused_apply)(
             self.As, self.Bs, list(op[0]), self._fixed_left(op), list(T))
 
@@ -1197,8 +1361,12 @@ class TangentSpace:
         flat tangent vectors, one kernel on a device."""
         if not (FUSED_APPLY and DEVICE_KERNELS and backend.is_device()):
             return self.flat_many(self.apply_many(op, self.unflat_many(V)))
-        return _device_kernel(_fused_apply_rows)(
-            self.As, self.Bs, list(op[0]), self._fixed_left(op), V)
+        P = self._pad
+        if P is None:
+            return _device_kernel(_fused_apply_rows)(
+                self.As, self.Bs, list(op[0]), self._fixed_left(op), V)
+        return P.rows_out(_device_kernel(_fused_apply_rows)(
+            P.As, P.Bs, list(op[0]), self._fixed_left(op), P.rows_in(V)))
 
     def apply_h_many_flat(self, V):
         """flat_many(apply_h_many(unflat_many(V))), one kernel on a
@@ -1206,9 +1374,14 @@ class TangentSpace:
         if not (FUSED_APPLY and DEVICE_KERNELS and backend.is_device()):
             return self.flat_many(self.apply_h_many(self.unflat_many(V)))
         op = (self.Ws, self.LH, self.RH)
-        return _device_kernel(_fused_apply_h_rows)(
-            self.As, self.Bs, list(self.Ws), self._fixed_left(op), V,
-            self.e0)
+        P = self._pad
+        if P is None:
+            return _device_kernel(_fused_apply_h_rows)(
+                self.As, self.Bs, list(self.Ws), self._fixed_left(op), V,
+                self.e0)
+        return P.rows_out(_device_kernel(_fused_apply_h_rows)(
+            P.As, P.Bs, list(self.Ws), self._fixed_left(op), P.rows_in(V),
+            self.e0))
 
     def _apply_many_unfused(self, op, T):
         """apply_many as one contraction chain per term (the route before
@@ -1426,6 +1599,7 @@ class TangentSpace:
                 sp["LE"] = _ext_left(Le, A[l], W[l], Ao[l])
         self.As, self.Bs, self.Cs = A, B, C
         self._fixed = None
+        self._pad, self._penvs = None, []  # the unpadded kernels from here
         self.LH = _left_envs(self.As, self.Ws)
         self.RH = _right_envs(self.Bs, self.Ws)
         self.e0 = float(xp.vdot(

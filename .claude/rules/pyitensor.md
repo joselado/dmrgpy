@@ -44,9 +44,22 @@ old one to the bit. Eager, the 10-orbital cluster head at maxm 128 compiled
 TASK of 20 s once compiled (`docs/new_methods/impurity_cluster_nrg/
 mps_gpu_plan.md`). Do NOT go back to eager products there, and keep a
 new step of the device route inside a kernel. A kernel compiles once
-per shape of its inputs, so two twists whose bonds differ by one state
-compile again. `test_task_gpu_backend.py` runs both routes against ED
-(full suite only).
+per shape of its inputs, and two twists of one head have bonds that
+differ by a state at a few sites, so the kernels run on copies of A, B
+and C whose bonds above `KERNEL_BOND_STEP` = 16 are padded with zeros to
+a multiple of it (`task._Padded`); the tangent vectors are scattered
+into that layout and gathered back, and the code outside sees the real
+shapes. Zero padding is exact. The gauge sweeps then run on the host
+(`backend.host()`). The second twist went from 140 s to 32 s, the apply
+costs 3% more (0.047 s against 0.046 s at two vectors), and an
+environment chain starts in the type of its arrays (`_ones_for`): a
+float64 start made a float32 apply run in double, 4 times slower. Do NOT
+pad before `mixed_gauge`, whose QR completes zero directions into the
+tangent space (`pad_bonds` does that on purpose). A float32 TASK should
+build its environments in float64 and cast them: built in float32 the
+curve was 1.2e-5 of the peak off NumPy, cast 9e-7.
+`test_task_gpu_backend.py` runs the padded, unpadded and eager routes
+against ED (full suite only).
 
 ## The KPM recursion on a device
 

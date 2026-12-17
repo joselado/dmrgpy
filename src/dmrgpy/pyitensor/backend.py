@@ -114,6 +114,22 @@ def is_device():
     return _NAME != "numpy"
 
 
+@contextlib.contextmanager
+def host():
+    """Run a block on NumPy whatever the backend: for a small step of a
+    device method that costs less on the host than a kernel compiled for
+    every new shape on the card (the gauge sweeps of TASK). Arrays made
+    inside are NumPy arrays; the caller moves what it keeps to the device
+    after the block."""
+    global _NAME, _XP
+    saved = (_NAME, _XP)
+    _NAME, _XP = "numpy", np
+    try:
+        yield
+    finally:
+        _NAME, _XP = saved
+
+
 def device_info():
     if _NAME == "numpy":
         return "numpy (host)"

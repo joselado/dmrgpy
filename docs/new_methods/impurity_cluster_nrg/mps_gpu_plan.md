@@ -779,6 +779,9 @@ The finish of the pending TASK (`finish_task`) gives these times.
 | JAX float32, kernels, cold | 143 s | 9.0e-7 |
 | JAX float32, kernels, warm, same twist | 20 s | 9.0e-7 |
 | JAX float32, kernels, other twist (z=0.5) | 140 s | 1.0e-6 |
+| JAX float32, padded kernels, cold | 109 s | 1.2e-5 |
+| JAX float32, padded kernels, other twist (z=0.5) | 32 s | 3.7e-6 |
+| JAX float32, padded kernels, warm, same twist | 22 s | 1.2e-5 |
 
 The eager route compiled 1267 small kernels (reshape, dot_general,
 transpose) for 1632 s. The kernels of `_device_kernel` compile 162 for
@@ -787,8 +790,15 @@ projection of an operator (24 s). XLA's autotuner is off, as for KPM:
 with it the first fused apply sat for more than 18 minutes at 0% use of
 the card. The cache does not carry from one twist to the next. The bonds
 of the two twists differ by one state at a few sites (127 against 128),
-and a kernel compiles once per shape. Fixed shapes, the bonds padded with
-zeros inside the kernels, are the next step.
+and a kernel compiles once per shape. So the kernels now run on copies
+of the gauge tensors whose bonds above 16 are padded with zeros to a
+multiple of 16, with the tangent vectors scattered in and gathered out
+(`KERNEL_BOND_STEP`). The rows "padded kernels" in the table are this
+route. The second twist then compiles for 7.5 s and takes 32 s, and an
+apply costs 3% more than unpadded. The curve of the padded rows is
+1.2e-5 of the peak off NumPy and not 9e-7, because the float32 driver
+now builds the environments in float32 rather than casting the float64
+ones; a float32 switch in the library should cast.
 
 Single precision is not in the library. The float32 numbers come from a
 driver that runs the apply on float32 copies (`finish2.py` on d22). In
