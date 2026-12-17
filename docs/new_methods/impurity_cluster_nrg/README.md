@@ -854,7 +854,8 @@ by 2.5% on the symmetric trimer, and by 0.3% on the trimer with
 Gamma2 = 0.06. From 1200 to 1600 it still moves by 1.7% on the dimer
 and by 2.7% on the symmetric trimer. So two baths need more than keep
 1600 for 1% of the peak on these two models, where one bath needs
-about 800.
+about 800. We could not rebuild this model to the digit later; section
+9d has a new scan of both steps on one model.
 
 The dimer with a metal at each end is a two-impurity problem: one bath
 gives a singlet with a gap, G(0) = 2e-4 of the peak, and two baths give
@@ -1190,7 +1191,13 @@ compared 374 arrays before and after the change.
   equal time (about 30 s at Lambda = 8) iNRG is at 1.1% and the step of
   16 states at 17 to 29%. The gate we were asked for, iNRG within 1e-2
   at a keep where the step of 16 states is not, does not hold at equal
-  keep. Stadler et al. cut by energy, and this code cuts by a number of
+  keep. Note that keep is not the same number for the two steps. The
+  step of 16 states cuts to keep (654 to 1184 states at keep 600, with
+  whole degenerate levels) and then holds 4 times that after the next
+  site of A, uncut, so per added site it holds about 2 keep on average.
+  Counted per cut, iNRG needs 3 to 5 times the keep here; counted per
+  added site, about the same number of states, which is close to the
+  statement of Stadler et al. Stadler et al. cut by energy, and this code cuts by a number of
   states, completed to whole degenerate levels. We did not check
   whether a cut by energy changes the comparison. The free chains have
   large exact degeneracies, and the Friedel check below has none.
@@ -1244,11 +1251,12 @@ compared 374 arrays before and after the change.
 | iNRG | 2 | 0.991, 1.063 | 1.111, 1.065 | 0.988, 0.995 | 0.979, 0.986 |
 | 16 states | 4 | | 1.029 | 0.945 | |
 | iNRG | 4 | | 1.101, 1.057 | 0.965, 0.959 | 0.977, 0.983 |
-@@FR48@@
 
   Neither step converges to 1% in keep here. iNRG stays within 2.3%
   from keep 1200 on, with 2 and 4 twists and in both orders, except
-  4% at 4 twists and keep 1200. The step of 16 states is 0.6% off at
+  4% at 4 twists and keep 1200. At keep 4800 and 2 twists it gives
+  0.986 and 0.988 (15 minutes for both orders, 6.9 GB), so it moves
+  slowly towards 1. The step of 16 states is 0.6% off at
   keep 600 with 2 twists, but 2.9% and 5.5% off at keep 600 and 1200
   with 4 twists. The time for both orders at 4 twists is 314 s for
   iNRG at keep 2400 and 809 s for the step of 16 states at keep 1200.
@@ -1286,6 +1294,8 @@ here, against 1.393 there, so we compare only runs made here.
 | trimer | iNRG | 3000 | 2.410, 2.397 | 130 s | 1.3 GB |
 | trimer | iNRG | 5000 | 2.409, 2.408 | 462 s | 3.4 GB |
 
+We judge each step by its own keep sequence, since the two meshes
+differ and their converged values differ too (0.8% on the trimer).
 On both models iNRG converges smoothly. From keep 3000 to 5000 the
 peak moves by 0.2% on the dimer and by 0.01% on the trimer, the swap
 of the two baths by 0.7% and 0.5% at keep 3000 and by 0.2% and 0.06%
@@ -1293,17 +1303,21 @@ at keep 5000, and keep 8000 moves the dimer by 0.2% more. So iNRG
 gives the peak to 1% at keep 3000, in about 2 minutes and 1.3 GB for
 four twists. The step of 16 states does not converge smoothly on the
 dimer: 1.401, 1.430 and 1.407 at keep 1200, 1600 and 2400, so by its
-own keep it is not within 1% at keep 2400, where it takes 22 minutes
-and 4.3 GB. Against the iNRG value at keep 8000 (1.420) its keep 1600
-and 2400 are within 1% (0.7% above and 0.9% below). On the trimer it
-moves by 0.4% from keep 1600 to 2400, so there it is converged to 1%
-at keep 1600, in 8 minutes and 2.1 GB, at 0.8% below the iNRG value.
-That difference of the two converged values is the discretization:
-the two steps use different meshes, and the comb of the average over
-four twists is 3 to 5% at b = 0.3 (`info["comb"]`).
-So on these two cluster models iNRG reaches 1% about 4 to 11 times
-faster, with less memory, and it has a smooth keep sequence that can
-be checked. The swap of the two baths is a cheap error bar there.
+own keep it is not within 1% up to keep 2400, where we stopped (22
+minutes and 4.3 GB), against 2 minutes for iNRG at keep 3000, so iNRG
+is more than 11 times faster there. On the trimer the step of 16
+states moves by 0.4% from keep 1600 to 2400, so it is converged to 1%
+at keep 1600, in 8 minutes and 2.1 GB, and iNRG is 3.7 times faster.
+The converged values of the two steps differ by 0.8% on the trimer:
+the meshes differ, and the comb of the average over four twists is
+2.5 to 5.5% at b = 0.3 (`info["comb"]`). The verdict depends on the
+observable. The dimer has two nearly equal steps at +-0.14, and the
+peak is the larger of the two, so it changes side between runs. G(0)
+of the dimer is within 1% from keep 1200 on for the step of 16 states
+(0.517, 0.513 and 0.515 at keep 1200, 1600 and 2400) and from 3000 on
+for iNRG (0.514, 0.515 and 0.517 at 3000, 5000 and 8000).
+On these two cluster models iNRG has a smooth keep sequence that can
+be checked, and the swap of the two baths is a cheap error bar.
 
 The two-channel Kondo value and the free chains go the other way (see
 "Checks against exact results"): there the step of 16 states needs a
@@ -1326,13 +1340,16 @@ call diagonalizes is unchanged.
   truncation energy, and we compare them at equal keep, a number of
   states completed to whole degenerate levels. At equal keep iNRG is
   less accurate on the free chains and at the two-channel Kondo point,
-  where it needs 2 to 5 times the keep of the step of 16 states, and
+  where it needs 2 to 5 times the keep of the step of 16 states
+  (counted per cut; about the same counted per added site), and
   it converges faster on the clusters with a metal at each end. We did
   not check whether a cut by energy changes either result.
 - The Friedel sum rule with two baths at Lambda = 4 converges in keep
-  for neither step (within 2.3% for iNRG from keep 1200 on). The
-  reading of A(0) at the floor of the curve, with b = 0.6, may be part
-  of it; we did not separate it from the truncation.
+  for neither step (iNRG is about 2% low at keep 2400). It is
+  truncation shared between the two chains: with the level on one bath
+  and the other chain free, iNRG gives 0.992 and 0.966 at keep 1200
+  (the bath on channel 0 or on channel 1) and 0.995 and 0.991 at keep
+  2400, while one bath alone gives 1.0000 at both keeps.
 - iNRG above keep 3000 at the two-channel Kondo point, to show that
   1/2 is converged there. The tuning at keep 3000 alone took 31
   minutes, and it grows as keep^3.
@@ -1352,6 +1369,11 @@ call diagonalizes is unchanged.
   for both steps.
 - The MPS head with two chains (section "Two baths", design of the MPS
   head) would hand over to iNRG at any site, not only after a pair.
+- The comb of iNRG. At four twists and b = 0.3 `info["comb"]` of iNRG
+  is about 9% on the dimer, twice that of the step of 16 states, so
+  `impurity_didv` warns on every iNRG run there. We did not find why.
+  One candidate is the split into even and odd twists, which pairs
+  different meshes of the two channels.
 
 ## 10. Papers
 
