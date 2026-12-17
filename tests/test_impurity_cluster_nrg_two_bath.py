@@ -234,6 +234,40 @@ def test_two_baths_sum_rule_on_a_long_chain():
     assert r.trace == pytest.approx(1.0, abs=1e-12)
 
 
+def test_two_baths_stop_after_a_pair():
+    """stop_omega with two chains of different twists, where the scale of
+    an A site falls below stop_omega before that of the B site after it.
+    The stop is read after a pair only, so the run ends after a later B
+    site, and the mesh of the binned lean store (_last_omega, the rule of
+    iterate replayed on t) follows it: the poles are those of the full
+    store and of the two chains cut at that pair with no stop."""
+    start = two_bath_shell(CLUSTERS["dimer"], [1.0, 0.0], [0.0, 1.0],
+                           {"o0": 0, "o1": 1}, mu=0.05)
+    chA, chB = (wilsonchain.wilson_chain(8, Lambda=4.0, band=(-1.0, 1.0),
+                                         z=z, mesh="zp") for z in (0.7, 0.2))
+    k = 5
+    assert abs(chA[1][k]) < abs(chB[1][k]) # A falls first at the pair k
+    eps = np.ravel(np.column_stack([chA[0], chB[0]]))
+    hops = np.concatenate([[0.3, 0.2], np.ravel(np.column_stack(
+        [chA[1], chB[1]]))])
+    stop = np.sqrt(abs(chA[1][k]*chB[1][k]))
+    kw = dict(keep=80, T=0.1, stop_omega=stop) # T above omega_N: the mesh
+    # is set by the last omega
+    r = {s: nrgspectral.spectral_poles(start, eps, hops, store=s, **kw)
+         for s in ("full", "lean")}
+    m = r["lean"].nshells - 1 # the sites added
+    assert m % 2 == 0 and m == 2*k + 6 # after B of the pair k + 1
+    short = nrgspectral.spectral_poles(start, eps[:m], hops[:m], keep=80,
+                                       T=0.1)
+    for name in ("o0_up", "o1_up"):
+        om0, w0 = r["full"].by_operator[name]
+        top = np.max(np.abs(w0))
+        for x in (r["lean"], short):
+            om1, w1 = x.by_operator[name]
+            assert np.array_equal(om0, om1)
+            assert np.max(np.abs(w1 - w0)) < 1e-12*top
+
+
 def test_friedel_sum_rule_with_two_baths():
     """The symmetric Anderson level on both baths at T = 0, truncated: the
     unitary limit pi (Gamma1 + Gamma2) A(0) = 1, and the curve of one bath

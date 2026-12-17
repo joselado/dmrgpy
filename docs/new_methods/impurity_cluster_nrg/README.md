@@ -13,7 +13,9 @@ a plan kept outside the repository; the section "Where the plan
 was wrong or incomplete" below says where we departed from it. The
 section "An MPS head in place of the exact shell" is the same model with
 the cluster and the first Wilson sites solved by DMRG
-(`nrgclustermps.py`), for clusters that do not diagonalize whole.
+(`nrgclustermps.py`), for clusters that do not diagonalize whole. The
+section "Two baths" couples a second metal to a second orbital of the
+cluster, on the exact shell only.
 
 ## How to call it
 
@@ -480,9 +482,9 @@ changed when we ran it.
 
 ## 9. What the method does not contain
 
-- One channel. The cluster couples to one Wilson chain through one
-  orbital or one real combination. Two independent baths need two
-  interleaved chains and a new iteration.
+- More than two baths. The cluster couples to one Wilson chain, or to
+  two (the section "Two baths"), each through one orbital or one real
+  combination. Two baths run on the exact shell only, on the host.
 - A complex H. The iteration transposes and never conjugates.
 - The virtual states above the window. Their second-order exchange with
   the metal is lost, and `share` does not see it.
@@ -720,6 +722,202 @@ What to keep in mind:
   apart (one per job of an array), exactly as `cluster_didv` does.
 - Backends: v3 and "python", which have sectors. v2 and julia_live are
   refused.
+
+## 9b. Two baths
+
+What changes when two metals couple to the cluster at two different
+places, for instance one lead at each end of a chain of orbitals? Each
+metal is its own flat band of half width D, and each couples to one
+orbital of the cluster, or to one real combination of its orbitals: d
+with Gamma1 and d2 with Gamma2. The two metals do not exchange
+electrons with each other, so each one becomes its own Wilson chain, A
+and B. This is the two-channel NRG with a cluster as the impurity. The
+tests are `tests/test_impurity_cluster_nrg_two_bath.py`.
+
+The way we do this is by adding the sites of the two chains in turn,
+A0, B0, A1, B1, and so on. A pair of sites is one NRG step. The shell
+after the site of A is kept whole, and the cut by keep comes after the
+site of B. So the shell after a pair is the exact one with both sites
+added at once, of local dimension 16, and the energy scale goes down by
+one Wilson site per pair. The interleaved NRG of Mitchell, Galpin,
+Wilson-Fortson and Logan (PRB 89, 121105(R)) is another way to treat
+several channels. We did not read it for this work and did not try it.
+
+The fermion signs. The Jordan-Wigner order is the order of addition.
+The NRG carries the annihilator of the last site of each chain on the
+states of the shell. When a site is added, its own annihilator carries
+the sign (-1)^Q of the old shell, as for one chain, and this sign holds
+the parity of the site of the other chain added just before. The
+annihilator of the last site of the other chain goes to the new shell
+as O x 1, with no sign, like any operator of the old shell. With these
+two rules the hopping from A1 to A0 crosses B0 with the right sign, and
+the one from B1 to B0 crosses A1. No sign was set by hand: the block
+diagonalization below, with its own operators in the order cluster, all
+of A, all of B, agrees with the NRG to 1e-12.
+
+### How to call it
+
+```python
+from dmrgpy import nrgspectral
+# H, cup, cdn: the cluster in a Fock basis, real gauge
+E, F, ops = nrgspectral.dense_cluster_blocks(H, cup, cdn, v=0, v2=2,
+                                             tips={"left": 0, "right": 2})
+start = nrgspectral.fermion_impurity_shell(E, F, ops, mu=mu)
+es, didv, info = nrgspectral.impurity_didv(es, start, (Gamma1, Gamma2), T,
+                                           nz=8, b=0.15, keep=3000)
+```
+
+- `v2`: the orbital of the second metal, in the forms of `v`: an index
+  or weights per orbital for `dense_cluster_blocks`, {key: weight} with
+  F by orbital for `fermion_impurity_shell`. `dense_cluster_blocks` then
+  returns F as the pair (F, F2), and `fermion_impurity_shell` takes such
+  a pair directly too. With no tips, the tip operators are "d_up" and
+  "d2_up".
+- `Gamma`: the pair (Gamma1, Gamma2), the half width of a free level on
+  d and on d2. A shell of two baths refuses a single Gamma, and a shell
+  of one bath refuses a pair.
+- The Wilson chain is the same for both metals (`n`, `Lambda`, `D`,
+  `z`, `mesh` or `wilson=`), and `n` counts pairs. Two different chains
+  go to `spectral_poles` directly, interleaved: eps = (A0, B0, A1, ...)
+  and t = (tD1, tD2, tA0, tB0, tA1, ...). The tests use this with two
+  different twists z.
+- `stop_omega` is read after a pair only. `stop_tol`, the stop at the
+  fixed point, and `device` are refused before any work: the period of
+  the fixed point of two chains was not measured, and the device route
+  was not extended to the second annihilator.
+
+One bath is the same as before to the bit. We compared 381 arrays
+(poles, weights, the per-shell records) over the three stores, the two
+cuts of shell 0, binned and raw poles, T = 0 and T > 0, `stop_tol`, the
+orbital form of F and the spin route, before and after the change.
+
+### Checks
+
+- Block ED. The Hubbard dimer and trimer of section 7, with pair hopping
+  and Hund exchange, mu = 0.12, two Wilson sites per chain with
+  different twists (z = 0.2 and 0.7) and different Gamma (0.05 and
+  0.03), keep = None. The metals sit on orbitals 0 and 1 of the dimer,
+  on 0.6 c0 + 0.8 c1 and c1, and on the two ends of the trimer. The
+  reference diagonalizes the cluster with both chains in blocks of
+  (N_up, N_dn). The resolvent differs from it by 1.2e-12 to 3.6e-12 on
+  the dimer at T = 0, 0.03 and 0.05, and by 4.5e-13 to 2.9e-12 on the
+  trimer at T = 0.02. Every operator holds its weight 1 to 1e-12. As a
+  control, the reference with the two chains exchanged is 8e-2 away
+  from the NRG, on resolvents of 11 to 14, so the test sees a swap of
+  the channels.
+- The public route. `dense_cluster_blocks(v2=)` and `impurity_poles`
+  with a Gamma pair, one site per chain on the ends of the trimer,
+  against the same reference: below 1e-10 at T = 0 and 0.04.
+- One orbital on both metals. With d on two identical chains, the
+  combination (tD1 f_A + tD2 f_B)/tD couples with
+  tD^2 = tD1^2 + tD2^2, and the other combination is free. So A(w) is
+  the one of a single metal with Gamma1 + Gamma2. On an Anderson level,
+  untruncated, two sites per chain: 4.5e-13 on a resolvent of 40, at
+  T = 0 and 0.05. With Gamma2 = 0 the second chain is free and A(w) is
+  that of one metal with Gamma1: 1.8e-12 on 19.
+- Truncation. The dimer with two coupled pairs and two more pairs at
+  t = 0, cut at keep 300, gives the untruncated short chains to 1e-11 at
+  T = 0 and T = 0.5, where the discarded states carry 4^(N-n) per site.
+  On 8 pairs at keep 80 the weights add up to the sum rule to 1e-11.
+- The Friedel sum rule. The symmetric level with U = 0.5,
+  Gamma1 = 0.03 and Gamma2 = 0.02 on both metals, Lambda = 4, 30 pairs,
+  two twists, T = 0. pi (Gamma1 + Gamma2) A(0) is 1.39, 0.81 and 1.006
+  at keep 150, 300 and 600, against 0.991, 0.9993 and 0.9999 for one
+  metal with Gamma1 + Gamma2 at the same keep. At keep 600 the two
+  curves differ by 6.4e-3 of the peak. The free combination of the two
+  chains takes kept states that one metal would give to the coupled
+  chain, so here two baths need about four times the keep of one.
+
+### Keep and cost
+
+How much keep do two baths need, and what do they cost? We took the
+half-filled Hubbard chains of section 7 (U = 1, t = 0.2), a metal on
+orbital 0 with Gamma = 0.12, and for two baths a second metal on the
+last orbital. T = 0.002, Lambda = 4, nz = 4, b = 0.3, 17 pairs (or 17
+sites for one bath), the tip on orbital 0. The comb of the twist
+average (`info["comb"]`) is 4 to 12% at these nz and b, so only changes
+of the curve with keep at fixed nz and b are read here. The table gives
+the peak of dI/dV, in the units of `impurity_didv`.
+
+| model | keep 200 | 400 | 800 | 1200 | 1600 |
+|---|---|---|---|---|---|
+| dimer, one bath | 1.435 | 1.455 | 1.480 | | 1.479 |
+| dimer, two baths | 1.182 | 1.219 | 1.393 | 1.475 | |
+| trimer, one bath | 3.025 | 3.262 | 3.284 | | 3.291 |
+| trimer, two baths, Gamma2 = 0.12 | 1.912 | 2.058 | 2.231 | 2.286 | |
+| trimer, two baths, Gamma2 = 0.06 | 2.448 | 2.921 | 3.011 | 3.001 | |
+
+With one bath the peak moves by 0.2% from keep 800 to 1600 on both
+models. With two baths it moves by 6% from 800 to 1200 on the dimer and
+by 2.5% on the symmetric trimer, and by 0.3% on the trimer with
+Gamma2 = 0.06. So 1200 is not enough for 1% of the peak on the first
+two models.
+
+The dimer with a metal at each end is a two-impurity problem: one bath
+gives a singlet with a gap, G(0) = 2e-4 of the peak, and two baths give
+G(0)/peak = 0.39 at keep 1200. The trimer is a doublet. With two equal
+couplings it is a candidate for two-channel Kondo physics, whose fixed
+point is not a Fermi liquid; we did not check this here. With
+Gamma2 = 0.06 the peak is closer to the value of one bath, as expected
+when one channel is stronger.
+
+The cost at equal keep, four twists on one core:
+
+| model | keep 200 | 400 | 800 | 1200 | 1600 |
+|---|---|---|---|---|---|
+| dimer, one bath | 13 s | 17 s | 22 s | | 44 s |
+| dimer, two baths | 45 s | 99 s | 218 s | 747 s | |
+| trimer, one bath | 9 s | 11 s | 17 s | | 47 s |
+| trimer, two baths | 26 s | 60 s | 254 s | 706 s | |
+
+At keep 800 two baths take 10 to 15 times the time of one bath and 4
+times the memory (806 against 206 MB of peak RSS), with twice the
+shells (35 against 18). On the Anderson level of the Friedel check the
+factor was 10, 16 and 27 at keep 150, 300 and 600 (one twist of 14
+pairs). In a profile of one twist at keep 600 the eigensolver took 50%
+of the call and the carry of operators 36%, about half of it for
+the annihilator of the other chain. The carry is a lead for speed.
+
+### What is not done
+
+- The MPS head (`nrgclustermps`) with two chains. The design follows.
+- The device route, the stop at the fixed point and the interleaved
+  NRG of Mitchell et al.
+- Two orbitals on one common metal. That metal reaches both orbitals,
+  so its two Wilson chains are coupled through the distance between
+  them. The two metals here are independent.
+
+### Design of the MPS head with two baths
+
+The head is one fermionic MPS in the order cluster, A0, B0, A1, B1, up
+to the last pair of the head. The hand-over is at the bond after B_k0.
+The left basis there spans the cluster and the first k0 + 1 sites of
+each chain. F and F2 of the start shell are the annihilators of A_k0
+and of B_k0 on that basis, each with its Jordan-Wigner string over the
+sites before it. The string of A_k0 does not cross B_k0, which comes
+after it. This is the convention of the iteration above, so `iterate`
+takes the shell as it is, with the tail (A_{k0+1}, B_{k0+1}, ...) and
+the hoppings tA_k0, tB_k0 first. What changes in `nrgclustermps`:
+
+- The head builder: the second hybridization, from the orbital of v2
+  to B0, and the order of the cluster. `graph_order` puts the bath
+  orbital last; with two baths the natural order puts the orbitals
+  between the two bath orbitals in between, which leaves one bath
+  orbital far from its first Wilson site.
+- `nrgmps.handover_shell`: a second F, the same contraction as the
+  first one for a site one bond earlier, and `_check_prefix` for both
+  chains.
+- The join of TASK: w_join = t_k0 is the same for both chains when they
+  share their Wilson chain.
+- The flip and SU(2) closures act on the whole block, so they need no
+  change.
+
+The validation is M1 of `mps_gpu_plan.md`: a dimer with one metal on
+each orbital, a head of a few pairs at full bond dimension, and the
+tail from the whole block against the exact route of this section, to
+rounding at saturation. Then at finite bond dimension. The cost of a
+head of two chains, which holds twice the Wilson sites for the same
+energy scale, was not measured.
 
 ## 10. Papers
 
