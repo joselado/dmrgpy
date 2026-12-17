@@ -348,7 +348,7 @@ def _truncate(e, keep, omega):
     return {lab: int(np.sum(v <= ecut)) for lab, v in e.items()}
 
 
-def _carry(blocks, nk, comps, U, shift, dev=None, Ud=None):
+def _carry(blocks, nk, comps, U, shift, dev=None, Ud=None, kept_next=None):
     """An operator on the first sites, O x 1 in the product basis of the
     next shell, between all its eigenstates. blocks are the matrices of
     the previous shell (all states), of which the kept ones are used.
@@ -357,7 +357,13 @@ def _carry(blocks, nk, comps, U, shift, dev=None, Ud=None):
     U[lo]^T M U[li] is formed from the row slices of U that meet a block,
     stacked into one product, never from the dense M. With dev (a
     nrgdevice.TorchDevice) and Ud (the eigenvectors on it), a product of
-    at least nrgdevice.FLOP_MIN multiply-adds runs on the device."""
+    at least nrgdevice.FLOP_MIN multiply-adds runs on the device.
+
+    kept_next (the kept states per label of the next shell, on the host
+    only) leaves the discarded-discarded block of every product zero and
+    never forms it (_without_discarded_pairs): iterate passes it at
+    T = 0 on the lean storage, where _Lean.trim reads the other three
+    blocks only, and carries the last shell again without it."""
     out = {}
     pos = {lab: {(l, a): (o, k) for l, a, o, k in cl}
            for lab, (cl, d) in comps.items()}
@@ -385,9 +391,27 @@ def _carry(blocks, nk, comps, U, shift, dev=None, Ud=None):
         left = [U[lo][o2:o2+k2] for key, o2, k2, o, k in pieces]
         right = [blocks[key][:k2, :k] @ U[li][o:o+k]
                  for key, o2, k2, o, k in pieces]
+        if kept_next is not None: # T = 0, a shell that will be trimmed
+            out[(lo, li)] = _without_discarded_pairs(
+                np.concatenate(left, axis=0), np.concatenate(right, axis=0),
+                kept_next.get(lo, 0), kept_next.get(li, 0))
+            continue
         out[(lo, li)] = (np.concatenate(left, axis=0).T
                          @ np.concatenate(right, axis=0))
     return out
+
+
+def _without_discarded_pairs(L, R, ko, ki):
+    """L^T R without its discarded-discarded block: the rows of the ko
+    kept states of the out label (kept-kept and kept-discarded) and the
+    discarded-kept block of the ki kept states of the in label, each
+    written by one product into the full array, whose block [ko:, ki:]
+    stays zero. The entries it forms are those of L^T R to rounding
+    (the products have other shapes)."""
+    M = np.zeros((L.shape[1], R.shape[1]))
+    np.matmul(L[:, :ko].T, R, out=M[:ko])
+    np.matmul(L[:, ko:].T, R[:, :ki], out=M[ko:, :ki])
+    return M
 
 
 def _site_f(comps, U, nk, dev=None, Ud=None):
@@ -515,6 +539,11 @@ def iterate(start, eps, t, keep=400, flip=False, stop_tol=None, stop_nlev=16,
     shells = [sh]
     F = start.F
     conv, countdown, why = [], None, "chain"
+    # at T = 0 the lean storage reads no discarded-discarded block of an
+    # operator off a shell but the last (_Lean.trim), so _carry leaves it
+    # out (kept_next); a shell that turns out to be the last is carried
+    # again in full, since the stop rule decides after its carry
+    t0 = _lean is not None and _lean.T == 0.0 and dev is None
     for j, (ek, tk) in enumerate(zip(eps, t)):
         nk = sh.nk
         kE = {lab: sh.e[lab][:k] for lab, k in nk.items() if k > 0}
@@ -542,10 +571,15 @@ def iterate(start, eps, t, keep=400, flip=False, stop_tol=None, stop_nlev=16,
         omega = abs(tk) if tk != 0.0 else sh.omega # a decoupled site
         nk_new = _truncate(erel, keep, omega)
         U = {lab: V for lab, (_, V) in eig.items()}
-        ops = {}
+        ops, carried = {}, {}
         for name, blocks in sh.ops.items():
             kept = {key: M for key, M in blocks.items()
                     if nk.get(key[0], 0) > 0 and nk.get(key[1], 0) > 0}
+            if t0:
+                ops[name] = _carry(kept, nk, comps, U, start.shift[name],
+                                   kept_next=nk_new)
+                carried[name] = kept
+                continue
             ops[name] = _carry(kept, nk, comps, U, start.shift[name],
                                dev=dev, Ud=Ud)
         if _lean is not None:
@@ -571,6 +605,10 @@ def iterate(start, eps, t, keep=400, flip=False, stop_tol=None, stop_nlev=16,
                     why, done = "fixed point", True
                 else:
                     countdown -= 1
+        if carried and (done or j == len(eps) - 1):
+            # the last shell is read whole (_lean_poles): the full carry
+            sh.ops = {name: _carry(kept, nk, comps, U, start.shift[name])
+                      for name, kept in carried.items()}
         if _lean is not None and not done and j < len(eps) - 1:
             sh = shells[-1] = _lean.trim(sh, len(shells) - 1, Ud=Ud)
         if done:
@@ -901,7 +939,8 @@ class _Lean(object):
       kept-kept block carries no pole off the last shell, and is kept
       only until the next shell has been built from it. The
       discarded-discarded block has the weight M^2 (x_a + x_b) times the
-      same scale: zero at T = 0, so it is dropped, and at T > 0 binned
+      same scale: zero at T = 0, so it is dropped (on the host iterate
+      does not even form it, _carry's kept_next), and at T > 0 binned
       here, unscaled, per shell and operator (bins, when the mesh is
       known before the pass), or kept (raw poles, or a mesh that waits
       for the stop rule of the fixed point).
