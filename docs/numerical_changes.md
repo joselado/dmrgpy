@@ -4524,8 +4524,13 @@ has 775 to 779 states on `"python"` and 741 to 748 on v3, also with the
 plain cut. A TASK at `cutoff=0` on a state of the block route misses the
 zero-weight bond directions of a dense solve (1.4e-5 off ED against 2e-8
 on the promoted spin-1 parity state, which now takes the dense route). The twist took 214 to 218 s against 575 to
-578 s on v3 (one core), the 11 sector solves 72 s against 350 s. Two
-tests of the dense route now pin it (`ENABLED = False`), since the leak
-and the penalty they check are not on the block route
-(`tests/test_audit_2026_12_10_sector_leak.py`). Pinned by
+578 s on v3 (one core), the 11 sector solves 72 s against 350 s. Four
+tests whose subject is the dense route or its state now pin it
+(`ENABLED = False`): the leak and the penalty of the sector solve
+(`tests/test_audit_2026_12_10_sector_leak.py`), the complex gauge that
+TASK takes real (`tests/test_audit_2026_12_13_task.py`; the block route
+hands over a real state), and the agreement of the fused and unfused
+TASK routes on an exhausted head (`tests/test_task_fused_block.py`),
+which on the block head was 1.1e-10 to 5.7e-10 of the peak in about 1 of
+40 draws, against at most 6e-12 on the dense head. Pinned by
 `tests/test_sector_block_guard.py` against ED in the sector.
