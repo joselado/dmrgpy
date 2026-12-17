@@ -6,8 +6,11 @@ energy and state are returned either way.
 The small case is the 8-site version of the two spins on a metal of
 ysr.spin_chain_on_metal, whose 16-site version came out with a 10-sweep
 state of overlap 0.970 with the ground state and no warning. At maxm=32 its
-energy changes by 1e-4 to 2e-2 over the third sweep and by less than 1e-13
-over the twentieth, on "python" and on v3, every seed."""
+energy changes by 1e-4 to 2e-2 over the third sweep on v3, and by less than
+1e-13 over the twentieth, on "python" and on v3, every seed. On "python" the
+Lanczos first sweep (dmrg.FRESH_SWEEP_LANCZOS) leaves three sweeps within
+2e-7 of ED since 2026-12-17, so its unconverged case runs two sweeps (1e-3
+to 7e-3 over the second, 2e-6 to 9e-6 above ED)."""
 import warnings
 
 import numpy as np
@@ -50,7 +53,7 @@ def sweep_warnings(w):
 @pytest.mark.parametrize("seed,backend", [_case(0, "python"), _case(1, 3)])
 def test_an_unconverged_solve_warns_naming_nsweeps(backend, seed):
     np.random.seed(seed)
-    fc = metal(backend, nsweeps=3)
+    fc = metal(backend, nsweeps=2 if backend == "python" else 3)
     with warnings.catch_warnings(record=True) as w:
         warnings.simplefilter("always")
         e = fc.gs_energy()

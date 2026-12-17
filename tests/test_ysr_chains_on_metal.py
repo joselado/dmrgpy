@@ -340,9 +340,11 @@ def test_anderson_task_against_ed(version):
     made the old bound of 1e-8 fail one run in three; at 40 sweeps it is
     below 4e-10 of the peak over 420 starts. The bond ramp is off: its
     sweeps at small maxm drift the state to a polarized member (81 of 300
-    starts at 40 sweeps), and from 30 sweeps on 1 start in 150 to 300
-    ended 4.89 above the ground state with a frozen spin empty or doubly
-    occupied and no warning (0 of 900 without the ramp)."""
+    starts at 40 sweeps). On the ramp some "python" starts also ended
+    4.89 above the ground state with a frozen spin empty or doubly
+    occupied and no warning; since 2026-12-17 the first sweep of a fresh
+    solve prevents that, and groundstate.check_frozen_charge solves such a
+    state again (test_frozen_spin_charge.py)."""
     kw = dict(Js=0.4, ed=-0.3, U=1.0, tD=0.35)
     ref = ysr.anderson_spin_chain(3, 3, site=1, **kw)
     e = ysr.get_stm_spectrum(ref, _ES, q=0.2, **_ED)[1]

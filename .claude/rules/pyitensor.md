@@ -490,3 +490,68 @@ read. The sketched step (`compress_method`) needs it more: it leaks up to
 matrices, and with the projection its curve has the same error. It costs 1.19x on a 40-site Heisenberg correlator at maxm=64, most
 of it the dense `position(1)` sweep inside each projection. Do NOT drop
 it, and do NOT restore the norm in it (`test_python_sector_kpm_leak.py`).
+
+## The first sweep of a fresh plain solve is Lanczos
+
+Since 2026-12-17 the local solves of the first sweep of a fresh plain
+`dmrg()` (noisy start, no charge penalty, no `niter_floor` of the caller)
+are Lanczos of `FRESH_SWEEP_LANCZOS` = 10 steps, and every later sweep
+keeps the Davidson solve. The first sweep starts from a random state far
+above the ground state, and the Jacobi correction (D - theta)^-1 r of four
+Davidson steps grows the components whose diagonal is near that energy.
+When H conserves a local charge, the blocks a penalty puts high are such
+components. On the frozen spins of `ysr.anderson_spin_chain(3, 3,
+site=1)` (Upen 4.8) the first local solve of a bad start ended at a Ritz
+value of +4.88 with a gap of 5 between the blocks, took the weight of one
+electron on site 0 from 0.32 to 0.03, and the sweep left 2e-9 of it. No
+later solve enters a block of a conserved charge from there, so the state
+ended 4.89 above the ground state, with converged sweeps and no warning.
+Measured on d22, 30 sweeps at maxm 64 on the bond ramp, counting the
+starts with less than half of the one-electron weight after the first
+sweep and those that ended above ED: 12 and 1 of 1500 with Davidson, 0
+and 0 with Lanczos; with the ramp started at maxdim 2, 8 of 300 ended
+above with Davidson and 0 of 600 with Lanczos; `kondo_chain` with S = 1
+and S = 3/2 at 40 sweeps gave 0 of 600 either way (2 of 600 below one
+half after the first sweep at S = 3/2 with Davidson). More Davidson steps
+only overpower the steering (at 40 sweeps, 10 steps: 12 of 1500 ended
+above, 20: 1, 40: 0) and cost
+1.70x on a 40-site Heisenberg chain at maxm 128 without the ramp, where
+Lanczos costs 1.09x; on the ramp the cost is in the noise of the timing.
+On five spins, the middle one an Anderson level (`anderson_spin_chain(5,
+4, site=2)`, 9 sites, 40 sweeps), 5 of 200 starts were below one half
+after the first sweep with Davidson and none ended above the lowest
+energy of the run; 0 with Lanczos. v3 had
+0 of 600 on the Anderson chain, and its warm solve from a state with the
+frozen spin emptied reaches the ground state by itself, also without
+noise, where `"python"` stays 3.19 above. Do NOT go back to the Davidson
+solve on the first sweep, do NOT key the switch on the noise (it is the
+first sweep of a fresh start, `noisy_start` and `sweep_i == 0`), and do
+NOT trade it for a larger Davidson budget.
+
+`dmrg()`, `dmrg_excited()` and `dmrg_generalized()` also bring a start to
+its center on site 1 (`_start_at_site_one`, the QR sweep of
+`tdvp._gauge_center`), as ITensor's `psi.position(1)` does, outside a
+sector. `randomMPS` returns the center on the last site, so the right
+environments of the first half-sweep were overlap matrices, not
+isometries: at the first bond of one start the gap of 5 above came out
+as 0.02. The gauge alone does not lower the rate of misses (4 of 1500
+against 1 at 40 sweeps), but it speeds up the first sweeps (three sweeps
+of an 8-site spin chain on a metal ended 3e-7 to 2e-6 above ED with it,
+2e-6 to 2e-5 without). A sector solve (`penalty` given) skips the gauge
+and the Lanczos sweep and is unchanged: its start, `sector.sector_mps`,
+has the same center on the last site, and the gauge there moves the leak
+that `test_audit_2026_12_10_sector_leak.py` reads (1.1e-7 against above
+1e-6 at 80 sites, maxm 4, one sweep). That is left to the work on the
+sector route.
+
+After a plain solve, `groundstate.check_frozen_charge` reads
+sum_p <(N_p - 1)^2> over the sites of `fc.penalized` on which no term of
+H moves charge (`frozen_sites`, the charge tables of `pyitensor/sector.py`
+read factor by factor, as `kondoscreening._impurity_charge_frozen` does).
+Above `FROZEN_CHARGE_TOL` = 1e-6 it solves again from a fresh start with
+a `FrozenChargeWarning`, keeps that state, and warns again on each reuse
+of a state that still misses; `gs_certificate["frozen_charge"]` holds the
+weight. It runs on every session backend, not in a sector and not on
+`julia_live`. The ysr builders set `fc.penalized`; do NOT read
+`fc.impurity` there, which lists levels of free charge on `wilsonchain`,
+`kondocloud` and `nrgclustermps` (`tests/test_frozen_spin_charge.py`).

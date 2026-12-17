@@ -179,7 +179,8 @@ def kondo_chain(n, J=0.2, Delta=0.0, Lambda=2.0, D=1.0, B=0.0, z=0.0,
     multiplet of the 2S sites lowest, since JH S is its gap to S-1 and no
     physical term mixes the two. Extra keywords go to the chain. The chain
     stores fc.impurity = [0..2S-1], fc.spin = S (a Fraction), fc.channels =
-    [[2S..2S+n-1]] and fc.Delta_sc."""
+    [[2S..2S+n-1]], fc.Delta_sc and fc.penalized = fc.impurity, the
+    sites that hold one electron (groundstate.check_frozen_charge)."""
     if n < 1:
         raise ValueError("the Wilson chain needs at least one site")
     ni = two_spin(S)
@@ -215,6 +216,7 @@ def kondo_chain(n, J=0.2, Delta=0.0, Lambda=2.0, D=1.0, B=0.0, z=0.0,
                       + fc.Cdagup[b]*fc.Cup[a] + fc.Cdagdn[b]*fc.Cdn[a])
     fc.set_hamiltonian(h)
     fc.impurity = list(range(ni))
+    fc.penalized = list(range(ni)) # one electron each, read by the solves
     fc.spin = fractions.Fraction(ni, 2)
     fc.channels = [list(range(ni, n+ni))]
     fc.Delta_sc = Delta
@@ -446,7 +448,8 @@ def island_chain(ns, ni, n, Js=0.5, JK=0.5, Delta=0.1, t_island=0.5,
     from nkry=300 there, on both backends, so pass a larger nkry for
     sharp lines on a long chain.
 
-    Stored on the chain: fc.impurity = [0..ns-1] (the penalized sites),
+    Stored on the chain: fc.impurity = fc.penalized = [0..ns-1] (the
+    penalized sites, which hold one electron),
     fc.spin = ns/2, which is the kondo_chain convention "2*fc.spin
     penalized sites" read by the sector solvers, NOT the total spin of the
     chain; fc.tip_spin = ns-1, the default spin of the tunneling vertex;
@@ -502,6 +505,7 @@ def island_chain(ns, ni, n, Js=0.5, JK=0.5, Delta=0.1, t_island=0.5,
             h = h + t[m]*_hop(fc, w0 + m, w0 + m + 1)
     fc.set_hamiltonian(h)
     fc.impurity = list(range(ns))
+    fc.penalized = list(range(ns)) # one electron each, read by the solves
     fc.spin = fractions.Fraction(ns, 2)
     fc.tip_spin = ns - 1
     fc.island = list(range(a0, a1 + 1))
@@ -688,7 +692,8 @@ def spin_chain_on_metal(ns, n, site=None, Js=0.5, JK=0.5, Lambda=2.0, D=1.0,
     plain solve gives the ground state. get_stm_spectrum puts the tip on
     the spin site and takes the electron at the first Wilson site.
 
-    Stored on the chain: fc.impurity = [0..ns-1] (the penalized sites),
+    Stored on the chain: fc.impurity = fc.penalized = [0..ns-1] (the
+    penalized sites, which hold one electron),
     fc.spin = ns/2 (the convention of island_chain, not the total spin),
     fc.tip_spin = site, fc.wilson and fc.channels = [wilson], fc.J_chain
     = JK, fc.Js, fc.B_imp, fc.Dz = 0, fc.Delta_sc = 0, fc.Upen, fc.mesh,
@@ -811,6 +816,7 @@ def spin_chain_on_metal(ns, n, site=None, Js=0.5, JK=0.5, Lambda=2.0, D=1.0,
             h = h + t[m]*_hop(fc, w0 + m, w0 + m + 1)
     fc.set_hamiltonian(h)
     fc.impurity = list(range(ns))
+    fc.penalized = list(range(ns)) # one electron each, read by the solves
     fc.spin = fractions.Fraction(ns, 2)
     fc.tip_spin = site
     fc.wilson = list(range(w0, w0 + n))

@@ -233,6 +233,12 @@ def warn_unconverged(self):
     if v is not None and v[0] is self.wf0: # the Hermitian sweep check
         warnings.warn("reusing the stored ground state: "+
                       _sweep_message(v[1]),RuntimeWarning,stacklevel=3)
+    f = getattr(self,"_gs_frozen_wrong",None) # check_frozen_charge
+    if f is not None and f[0]==getattr(self,"e0",None):
+        warnings.warn("reusing the stored ground state, which leaves a "
+                "frozen spin site empty or doubly occupied (weight %.3e "
+                "outside one electron per site)" % f[1],
+                FrozenChargeWarning,stacklevel=3)
     u = getattr(self,"_gs_unconverged",None)
     if u is None or u[0] is not self.wf0: return
     warnings.warn("reusing the stored ground state, the best attempt of "
@@ -365,6 +371,133 @@ def check_gs_convergence(self):
     self._gs_sweeps_unconverged = (self.wf0,cert) if bad else None
     # stacklevel 5: the caller of Many_Body_Chain.gs_energy()
     if bad: warnings.warn(_sweep_message(cert),RuntimeWarning,stacklevel=5)
+
+
+# The check of the frozen spins of a solved state (check_frozen_charge):
+# the weight outside one electron per frozen site, sum_p <(N_p-1)^2>, above
+# which the state is not the ground state.
+FROZEN_CHARGE_TOL = 1e-6
+
+
+class FrozenChargeWarning(RuntimeWarning):
+    """A DMRG ground state left a frozen spin site empty or doubly
+    occupied (check_frozen_charge)."""
+
+
+def frozen_sites(self):
+    """The sites of self.penalized whose number of electrons no term of H
+    changes. A chain lists in penalized the sites that a penalty
+    Upen (N-1)^2 holds at one electron: the spins of the chains of ysr
+    (kondo_chain, spin_chain_on_metal, island_chain, and
+    anderson_spin_chain without its Anderson levels). The charge of such
+    a site is a conserved local charge, and the ground state holds one
+    electron there, since an empty or doubly occupied site is Upen
+    higher. Read term by term with the charge tables of the site types,
+    as kondoscreening._impurity_charge_frozen reads it; a term whose
+    charge is not defined there counts as moving the charge. An empty list
+    for a chain with no such list or no fermion number. fc.impurity is
+    not read: on wilsonchain, kondocloud or nrgclustermps it lists levels
+    whose ground charge need not be one."""
+    from .multioperator import MultiOperator
+    imps = getattr(self,"penalized",None)
+    H = getattr(self,"hamiltonian",None)
+    if (not imps or not isinstance(H,MultiOperator)
+            or not hasattr(self,"Nup") or not hasattr(self,"Ndn")):
+        return []
+    from .multioperatortk import charge
+    if "Nf" not in charge.offered_qn_names(self): return []
+    terms = H.to_terms()
+    cache = getattr(self,"_frozen_sites_cache",None)
+    imps = tuple(sorted(set(int(p) for p in imps)))
+    if cache is not None and cache[0]==imps and cache[1]==terms:
+        return list(cache[2])
+    from .pyitensor.sector import combine_terms, expand_xy_terms, op_charge
+    sites = charge.chain_sites(self)
+    moved = set() # the sites on which some term changes the charge
+    for _,factors in combine_terms(expand_xy_terms(sites,terms)):
+        q = {}
+        for name,site in factors:
+            c = op_charge(sites,name,site,("Nf",))
+            q[site] = None if (c is None or q.get(site,0) is None) \
+                    else q.get(site,0)+c[0]
+        moved.update(s for s,v in q.items() if v!=0)
+    out = []
+    for p in imps:
+        on = {s for _,f in (self.Nup[p]+self.Ndn[p]).to_terms() for _,s in f}
+        if not on & moved: out.append(p)
+    self._frozen_sites_cache = (imps,terms,tuple(out))
+    return out
+
+
+def frozen_charge_weight(self,sites):
+    """sum_p <(N_p-1)^2> over the frozen sites of the state the chain
+    holds: zero when every one holds one electron, and one for each site
+    that is empty or doubly occupied, since the state is an eigenstate of
+    each N_p."""
+    q = 0
+    for p in sites:
+        n = self.Nup[p]+self.Ndn[p]-1
+        q = q+n*n
+    return float(np.real(self.vev(q,wf=self.wf0)))
+
+
+def _frozen_message(self,sites,w):
+    return ("the DMRG ground state has weight %.3e outside one electron "
+            "per frozen spin site %s (sum of <(N-1)^2>): a spin site is "
+            "empty or doubly occupied. No term of H moves charge on those "
+            "sites, so the sweeps cannot leave the block their start fell "
+            "into" % (w,list(sites)))
+
+
+def check_frozen_charge(self,out):
+    """Check the frozen spins of the state a DMRG solve just left
+    (frozen_sites()): one electron on each, to FROZEN_CHARGE_TOL. A state
+    that has another number on one of them is in a block of a conserved
+    local charge that the sweeps cannot leave, Upen or more above the
+    ground state, and its sweep check says converged. It is solved again
+    from a fresh start with a FrozenChargeWarning; if that solve misses
+    too, its state is returned with the warning, and the weight is kept as
+    gs_certificate["frozen_charge"] by gs_energy_single. Returns the
+    energy, and keeps (energy, weight) of a state that missed in
+    _gs_frozen_wrong, so that a later call that gets the same stored
+    answer warns again without solving again (warn_unconverged). Skipped
+    in a conserved sector, whose solves have their own guards
+    (ysr._seed_impurity_charge)."""
+    self._gs_frozen_weight = None
+    if getattr(self,"conserved_sector",None): return out
+    sites = frozen_sites(self)
+    if not sites: return out
+    w = frozen_charge_weight(self,sites)
+    self._gs_frozen_weight = w
+    if not w>FROZEN_CHARGE_TOL:
+        self._gs_frozen_wrong = None
+        return out
+    mark = getattr(self,"_gs_frozen_wrong",None)
+    if mark is not None and mark[0]==out: # the stored answer of a miss
+        warnings.warn(_frozen_message(self,sites,w)+"; the state is "
+                "returned as it is",FrozenChargeWarning,stacklevel=5)
+        return out
+    head = _frozen_message(self,sites,w)
+    self._session.clear_wavefunction() # a fresh start
+    out = self._session.gs_energy(skip_dmrg=False)
+    self.e0 = out
+    self.wf0 = mps.MPS(MBO=self,cpp_handle=self._session.gs_wavefunction()).copy()
+    w = frozen_charge_weight(self,sites)
+    self._gs_frozen_weight = w
+    if w>FROZEN_CHARGE_TOL:
+        self._gs_frozen_wrong = (out,w)
+        warnings.warn(head+"; solved again from a fresh start, which "
+                "misses too (weight %.3e), and that state is returned as it "
+                "is: raise nsweeps or maxm, start from a state with one "
+                "electron on every frozen site, or raise Upen, which has to "
+                "exceed the energy scale of the rest of H" % w,
+                FrozenChargeWarning,stacklevel=5)
+    else:
+        self._gs_frozen_wrong = None
+        warnings.warn(head+"; solved again from a fresh start, which holds "
+                "one electron on every frozen site, and that state is "
+                "returned",FrozenChargeWarning,stacklevel=5)
+    return out
 
 
 def stored_answer_holds(self,kwargs):
@@ -940,9 +1073,15 @@ def gs_energy_single(self,wf0=None,reconverge=None,maxde=None,maxdepth=5):
         # With maxde= the fluctuation below judges the state, so the sweep
         # check keeps its certificate and does not warn
         if not getattr(self,"_gs_refining",False):
+            # the frozen spins first: a miss is solved again, and the sweep
+            # check below then reads the solve whose state is kept
+            out = check_frozen_charge(self,out)
             if maxde is None: check_gs_convergence(self)
             else:
                 with seed_solve(self): check_gs_convergence(self)
+            if self.gs_certificate is not None:
+                self.gs_certificate["frozen_charge"] = getattr(self,
+                        "_gs_frozen_weight",None)
     self.computed_gs = True # ground state has been computed
     self._gs_solver_key = solver_key(self) # ...under these parameters
     if maxde is not None: # enforce a maximum fluctuation in the energy
