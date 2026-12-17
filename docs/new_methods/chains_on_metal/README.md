@@ -218,23 +218,27 @@ faster. The references of section 5 are variational
   8.5e-3 and 4.5e-3 off, every error falling as 1/U.
 - TASK against ED, the level in the middle of three spins, off
   particle-hole symmetry and with q = 0.2 (test). The ground level is a
-  triplet, and maxm 64 is not saturation for every member of it. A
-  member polarized along an axis (a rotated |1,+-1>) has 8 Schmidt
-  states on the middle bond, against 12 for |1,0> or a generic mixture,
-  and its one-site tangent space misses part of the Krylov space. Plain
-  TASK is then 4.87e-4 of the peak off ED, and nothing warns, since the
-  loose lines carry less than 1e-2 of the top. With `pad_bonds="full"`
-  TASK is exact on any member, and the error is that of the state, linear
-  in its part outside the ground level: up to 9e-9 of the peak at 20
-  sweeps, with the energy converged to 1e-13 per sweep, and below 4e-10
-  at 40 (2026-12-17, d22). The bond ramp drives the solve to a polarized
-  member as it converges (81 of 300 starts at 40 sweeps, 2 of 900
-  without the ramp), so the test runs without it. Open: with the ramp,
-  from 30 sweeps on, 1 start in 150 to 300 ends 4.89 above the ground
-  state, about Upen, with the charge of one frozen spin away from one
-  (0.135 on site 0, 0.34 on site 2), a converged sweep certificate, no
-  warning and a curve 1.0 of the peak off (`np.random.seed(453)`, 40
-  sweeps, the default ramp); none of 900 starts did without the ramp.
+  triplet. maxm 64 truncates nothing (a discarded weight of 2e-17), but
+  the members of the level differ in their exact Schmidt rank. A member
+  polarized along an axis (a rotated |1,+-1>) has 8 Schmidt states on
+  the middle bond, against 12 for |1,0> or a generic mixture, so its
+  one-site tangent space is smaller and misses part of the Krylov space,
+  whatever maxm is. Plain TASK is then 4.87e-4 of the peak off ED, and
+  nothing warns, since the loose lines carry less than 1e-2 of the top.
+  With `pad_bonds="full"` TASK is exact on any member, and the error is
+  that of the state, linear in its part outside the ground level: up to
+  9e-9 of the peak at 20 sweeps, with the energy converged to 1e-13 per
+  sweep, and below 4e-10 at 40 (2026-12-17, d22). The bond ramp drives
+  the solve to a polarized member as it converges (81 of 300 starts at
+  40 sweeps, 2 of 900 without the ramp), so the test runs without it.
+  Open: with the ramp, from 30 sweeps on, 1 start in 150 to 300 ends
+  4.89 above the ground state, with a converged sweep certificate, no
+  warning and a curve 1.0 of the peak off. No term of H moves charge on
+  or off a frozen spin, and such a solve has fallen into the sector
+  where one of them is empty or doubly occupied: with
+  `np.random.seed(453)` before the chain, 40 sweeps and the default
+  ramp, <(N_0 - 1)^2> = 1 exactly on site 0, and the energy is Upen =
+  4.8 plus 0.0925. None of 900 starts did this without the ramp.
 - The NRG route (head and tail of `nrgmps`) with a complete hand-over
   basis and no truncation in the tail is the ED spectrum of the chain,
   for one level and for a level next to a spin, off particle-hole
