@@ -4537,3 +4537,36 @@ TASK routes on an exhausted head (`tests/test_task_fused_block.py`),
 which on the block head was 1.1e-10 to 5.7e-10 of the peak in about 1 of
 40 draws, against at most 6e-12 on the dense head. Pinned by
 `tests/test_sector_block_guard.py` against ED in the sector.
+
+## The 2026-12-18 route on spin multiplets of the cluster NRG
+
+`nrgspectral.impurity_poles` and `nrgspectral.impurity_didv` now run the
+NRG on spin multiplets (`nrgsu2`) by default, `su2="auto"`, when the
+start shell carries the total S^+, has one bath, has the spin symmetry
+and no keyword asks for what that route does not serve. The shell of
+`nrgspectral.dense_cluster_blocks` and `fermion_impurity_shell` carries
+the total S^+ since this change, so every one-bath call at zero field
+built by them takes the new route. A shell without S^+ (energies built
+elsewhere and given without `Sp=`), a cluster in a field, two baths, and
+the keywords `device`, `store="full"` or `"disk"`, `shells` and
+`flip=False` keep the abelian route bit for bit; `su2=False` gives it
+back everywhere.
+
+Where the route changes, the curves move by rounding. The abelian cut
+keeps whole multiplets, so both routes keep the same states on every
+shell. On the six-orbital hub cluster (4096 states, keep 3000, nz = 8,
+40 Wilson sites at Lambda = 2) the dI/dV moves by 5.7e-14 of its peak at
+T = 0 and by 3.7e-14 at T = 4e-4, against a keep error of 0.036 of the
+peak there (keep 3000 against 12000, average of the twists), and the
+comb and the share agree to 2e-15. On a dimer, a trimer, a hub and an
+Anderson cluster of four orbitals it moves by 5e-15 to 2.4e-14 of the
+peak. The raw poles are
+not the same list: a pole of the route on multiplets carries the weight
+of the 2S+1 members of a pair of multiplets. Fields of the result move
+too: `labels` are (Q, 2S) per state instead of (Q, 2Sz), `flip` is
+None, `store` is "lean", and `su2`, `nkept_multiplets` and `checks` are
+new (`su2` is also on the abelian result, False). `info["su2"]` of
+`impurity_didv` says which route ran. The call is 4.7 to 5.0 times
+faster there, with 2.8 times less memory. `nrgsu2.spectral_poles`
+also takes `stop_tol` now, with the stop of the abelian route
+(`tests/test_nrgsu2.py`).
