@@ -759,3 +759,38 @@ twist is about a minute on the card with the compiles, and 76 twists
 about one to two hours of one GPU. The dense Krylov store at maxm 512
 fit the H200; its peak card memory is read from the job, and the store
 of allowed entries waits until a card of 80 GB has to hold maxm 512.
+
+## 17. TASK as kernels on the A2000, 2026-12-17
+
+We measured one twist of the 10-orbital Hubbard head at maxm 128 on the
+d22 workstation (RTX A2000, i5-12600K, BLAS on one thread). The twist
+costs 648 s on one core: the 11 v3 sector solves take 435 s, the
+half-head solves 150 s and TASK 181 s. So the card can only take the
+TASK part, and the v3 solves stay on the processor.
+
+The finish of the pending TASK (`finish_task`) gives these times.
+
+| route | time | curve off NumPy |
+|---|---|---|
+| NumPy, one core | 177 s | 0 (to the bit) |
+| NumPy, six threads | 71 s | rounding |
+| JAX float32, eager, cold | 1632 s | 8.7e-7 of the peak |
+| JAX float32, eager, warm cache | 35 s | 8.7e-7 |
+| JAX float32, kernels, cold | 143 s | 9.0e-7 |
+| JAX float32, kernels, warm, same twist | 20 s | 9.0e-7 |
+| JAX float32, kernels, other twist (z=0.5) | 140 s | 1.0e-6 |
+
+The eager route compiled 1267 small kernels (reshape, dot_general,
+transpose) for 1632 s. The kernels of `_device_kernel` compile 162 for
+125 s, and most of that is the fused apply of H (39 s) and the
+projection of an operator (24 s). XLA's autotuner is off, as for KPM:
+with it the first fused apply sat for more than 18 minutes at 0% use of
+the card. The cache does not carry from one twist to the next. The bonds
+of the two twists differ by one state at a few sites (127 against 128),
+and a kernel compiles once per shape. Fixed shapes, the bonds padded with
+zeros inside the kernels, are the next step.
+
+Single precision is not in the library. The float32 numbers come from a
+driver that runs the apply on float32 copies (`finish2.py` on d22). In
+float64 the A2000 runs at 1/64 of float32, so on this card the library
+route in float64 stays slower than one core.

@@ -203,6 +203,8 @@ vector), is ever alive: H Q, the Ritz vectors U^T Q and O Q are never
 formed, their overlaps with Q are accumulated column by column instead.
 """
 
+import functools
+
 import numpy as np
 
 from . import backend
@@ -477,6 +479,45 @@ BATCH_BYTES = 1 << 28
 # contraction chain per term (_apply_many_unfused), kept as the reference
 # of the tests.
 FUSED_APPLY = True
+# On a device backend the stacked apply with its flattening, the gauge of
+# a stack, the operands laid out per operator and the environments of an
+# operator each run as one jitted kernel (_device_kernel), with full
+# float32 products. The shapes of one tangent space never change, so a
+# kernel compiles once per tangent space, operator and stack size: run
+# eagerly, TASK compiled one small kernel per contraction, site and stack
+# size, 1267 of them and 1632 s of a 1634 s run on a 10-orbital head at
+# maxm 128 (RTX A2000, float32), against 35 s once JAX's cache held them
+# all. False is the eager route, kept as the reference of the tests.
+# NumPy never takes a kernel.
+DEVICE_KERNELS = True
+_KERNELS = {}
+
+
+def _device_kernel(fn):
+    """fn under jax.jit on a device backend when DEVICE_KERNELS is on,
+    with every product at full precision (an eager float32 product takes
+    TF32 on an Ampere or newer card, with an error of 3e-4); fn itself
+    otherwise. fn takes and returns arrays and lists of arrays only. The
+    kernels compile without XLA's autotuner, as the KPM kernels do
+    (kpmdevice._COMPILER_OPTIONS): it times many variants of every
+    product, and a kernel of TASK holds tens of products of distinct
+    shapes."""
+    if not (DEVICE_KERNELS and backend.is_device()):
+        return fn
+    kernel = _KERNELS.get(fn)
+    if kernel is None:
+        import jax
+        from .kpmdevice import _compiler_options
+        options = _compiler_options()
+
+        @functools.wraps(fn)
+        def full_precision(*args):
+            with jax.default_matmul_precision("highest"):
+                return fn(*args)
+        kernel = _KERNELS[fn] = (
+            jax.jit(full_precision, compiler_options=options) if options
+            else jax.jit(full_precision))
+    return kernel
 # block_krylov projects a whole block against the basis it already holds
 # with one matrix product per pass (backend.project_rows_many), then the
 # candidates of the block against each other. False is the old route,
@@ -576,14 +617,32 @@ def mixed_gauge(Ms, pad_bonds=None):
     Ms = list(real_if_exact(Ms))
     if pad_bonds is not None:
         Ms = pad_mps_bonds(Ms, pad_bonds)
+    # the two sweeps run as kernels on a device, with the norm checked on
+    # the host between them
+    rest, X = _device_kernel(_gauge_right_sweeps)(Ms)
+    nrm = float(xp.linalg.norm(X))
+    if nrm == 0.0:
+        raise ValueError("TaSK: the ground state has zero norm")
+    # the first site carries the norm; a (1,d,D1) unit vector
+    Bs = [X / nrm] + list(rest)
+    As, Cs = _device_kernel(_gauge_left_sweep)(Bs)
+    Bs[0] = Bs[0] / xp.linalg.norm(Bs[0])
+    return As, Bs, Cs
+
+
+def _gauge_right_sweeps(Ms):
+    """The first two sweeps of mixed_gauge: a left QR sweep that only
+    shrinks structurally oversized bonds, then a right LQ sweep. Returns
+    the right isometries B_2..B_L and the first-site tensor, which still
+    carries the norm."""
+    xp = backend.xp()
+    Ms = list(Ms)
     L = len(Ms)
-    # left QR sweep (only to shrink structurally oversized bonds)
     for l in range(L - 1):
         a, d, b = Ms[l].shape
         Q, R = xp.linalg.qr(Ms[l].reshape(a * d, b))
         Ms[l] = Q.reshape(a, d, Q.shape[1])
         Ms[l + 1] = xp.tensordot(R, Ms[l + 1], axes=(1, 0))
-    # right LQ sweep -> right isometries B
     Bs = [None] * L
     X = Ms[L - 1]
     for l in range(L - 1, 0, -1):
@@ -591,11 +650,15 @@ def mixed_gauge(Ms, pad_bonds=None):
         Q, R = xp.linalg.qr(X.reshape(a, d * b).T)  # X = R^T Q^T
         Bs[l] = Q.T.reshape(Q.shape[1], d, b)
         X = xp.tensordot(Ms[l - 1], R.T, axes=(2, 0))
-    nrm = float(xp.linalg.norm(X))
-    if nrm == 0.0:
-        raise ValueError("TaSK: the ground state has zero norm")
-    Bs[0] = X / nrm  # the first site carries the norm; a (1,d,D1) unit vector
-    # left QR sweep from the right-canonical form -> A, C
+    return Bs[1:], X
+
+
+def _gauge_left_sweep(Bs):
+    """The last sweep of mixed_gauge: a left QR sweep from the
+    right-canonical form Bs, giving the left isometries A and the
+    site-centre tensors C."""
+    xp = backend.xp()
+    L = len(Bs)
     As, Cs = [None] * L, [None] * L
     X = Bs[0]
     for l in range(L):
@@ -607,8 +670,7 @@ def mixed_gauge(Ms, pad_bonds=None):
         Q, R = xp.linalg.qr(X.reshape(a * d, b))
         As[l] = Q.reshape(a, d, b)
         X = xp.tensordot(R, Bs[l + 1], axes=(1, 0))
-    Bs[0] = Bs[0] / xp.linalg.norm(Bs[0])
-    return As, Bs, Cs
+    return As, Cs
 
 
 # ---------------------------------------------------------------- contractions
@@ -760,7 +822,7 @@ def _pair(T1, T2):
     return backend.xp().tensordot(T1, T2, axes=(2, 0))
 
 
-def _left_envs(As, Ws):
+def _left_envs_chain(As, Ws):
     L = len(As)
     out = [backend.xp().ones((1, 1, 1))]
     for l in range(L):
@@ -768,13 +830,145 @@ def _left_envs(As, Ws):
     return out  # out[l] holds sites 0..l-1
 
 
-def _right_envs(Bs, Ws):
+def _right_envs_chain(Bs, Ws):
     L = len(Bs)
     out = [None] * (L + 1)
     out[L] = backend.xp().ones((1, 1, 1))
     for l in range(L - 1, -1, -1):
         out[l] = _ext_right(out[l + 1], Bs[l], Ws[l], Bs[l])
     return out  # out[l] holds sites l..L-1
+
+
+def _left_envs(As, Ws):
+    """The left environments of the MPO arrays Ws between the left
+    isometries As, out[l] holding sites 0..l-1 (one kernel on a device)."""
+    return _device_kernel(_left_envs_chain)(list(As), list(Ws))
+
+
+def _right_envs(Bs, Ws):
+    """The right environments of Ws between the right isometries Bs,
+    out[l] holding sites l..L-1 (one kernel on a device)."""
+    return _device_kernel(_right_envs_chain)(list(Bs), list(Ws))
+
+
+def _flat_rows(X):
+    """A stack of tangent vectors as an (n, N) array, one row each."""
+    n = X[0].shape[0]
+    return backend.xp().concatenate([x.reshape(n, -1) for x in X], axis=1)
+
+
+def _unflat_rows(As, V):
+    """The rows of an (n, N) array as a stack of tangent vectors shaped
+    like the isometries As, each T_l with a leading batch axis."""
+    out, k = [], 0
+    for a in As:
+        out.append(V[:, k:k + a.size].reshape((V.shape[0],) + a.shape))
+        k += a.size
+    return out
+
+
+def _gauge_list(As, X):
+    """TangentSpace.gauge on the tangent vector X (a list of T_l)."""
+    return [_proj_left(x, a) for x, a in zip(X, As)]
+
+
+def _project_operator(As, Bs, Cs, Wo):
+    """TangentSpace.project_operator for the MPO arrays Wo."""
+    LO = _left_envs_chain(As, Wo)
+    RO = _right_envs_chain(Bs, Wo)
+    return _gauge_list(As, [_open1(LO[l], Wo[l], Cs[l], RO[l + 1])
+                            for l in range(len(As))])
+
+
+def _gauge_rows(As, V):
+    """TangentSpace.gauge_many on the flat stack V."""
+    return _flat_rows([_proj_left_many(x, a)
+                       for x, a in zip(_unflat_rows(As, V), As)])
+
+
+def _fixed_operands(LE, RE1, As, Ws):
+    """The operands of _fused_apply that do not depend on the vectors
+    (TangentSpace._fixed_left), from the left environments LE[l] of sites
+    0..l-1, l < L, and the right ones RE1[l] = RE[l+1]."""
+    xp = backend.xp()
+    layout = getattr(xp, "ascontiguousarray", xp.asarray)  # JAX has none
+    L = len(As)
+    RE = [None] + list(RE1)
+    LEc = [layout(E).reshape(E.shape[0] * E.shape[1], E.shape[2])
+           for E in LE[:L]]  # (bra mpo, ket)
+    REo = [None] + [layout(R.transpose(1, 2, 0)).reshape(
+        R.shape[1] * R.shape[2], R.shape[0]) for R in RE[1:]]  # (mpo ket, bra)
+    REk = [None, None] + [layout(R.transpose(2, 1, 0)).reshape(
+        R.shape[2], R.shape[1] * R.shape[0]) for R in RE[2:]]  # (ket, mpo bra)
+    FX = []
+    for l in range(L - 1):
+        X = xp.tensordot(LE[l], As[l], axes=(2, 0))  # a w s z
+        X = xp.tensordot(X, Ws[l], axes=([1, 2], [0, 2]))  # a z t y
+        a, z, t, y = X.shape
+        FX.append(layout(X.transpose(0, 2, 1, 3)).reshape(a * t, z * y))
+    WL = [layout(W.transpose(1, 3, 0, 2)).reshape(
+        W.shape[1] * W.shape[3], W.shape[0] * W.shape[2]) for W in Ws]  # (t wr, wl s)
+    WR = [layout(W).reshape(W.shape[0] * W.shape[1],
+                            W.shape[2] * W.shape[3]) for W in Ws]  # (wl t, s wr)
+    return (LEc, REo, REk, FX, WL, WR)
+
+
+def _fused_apply(As, Bs, Ws, fixed, T):
+    """The body of TangentSpace._apply_many_fused, for the isometries As,
+    Bs, the MPO arrays Ws, the operands of _fixed_operands and a stack T;
+    a pure function of its arrays, so that a device runs it as one
+    kernel."""
+    L = len(As)
+    xp = backend.xp()
+    LEc, REo, REk, FX, WL, WR = fixed
+    n = T[0].shape[0]
+    Rc = [None] * (L + 1)
+    for l in range(L - 1, 0, -1):
+        a, s, b = As[l].shape
+        wl, t, _, wr = Ws[l].shape
+        X = xp.matmul(T[l].reshape(n, a * s, b), REk[l + 1])  # n, a s, wr b'
+        if l < L - 1:
+            X = _add_into(X, xp.matmul(As[l].reshape(a * s, b),
+                                       Rc[l + 1].reshape(n, b, wr * b)))
+        X = xp.matmul(WR[l], X.reshape(n * a, s * wr, b))  # n a, wl t, b'
+        Rc[l] = xp.matmul(X.reshape(n * a * wl, t * b),
+                          Bs[l].conj().reshape(a, s * b).T
+                          ).reshape(n, a, wl, a)  # n, ket, mpo, bra
+    out, Lc = [], None
+    for l in range(L):
+        a, s, b = As[l].shape
+        wl, t, _, wr = Ws[l].shape
+        X = xp.matmul(LEc[l], T[l].reshape(n, a, s * b))  # n, a wl, s b
+        if l > 0:
+            X = _add_into(X, xp.matmul(Lc.reshape(n, a * wl, a),
+                                       Bs[l].reshape(a, s * b)))
+        Z = xp.matmul(WL[l], X.reshape(n * a, wl * s, b))  # n a, t wr, b
+        del X
+        Z = Z.reshape(n, a * t, wr * b)
+        y = xp.matmul(Z, REo[l + 1])  # n, a t, b
+        if l < L - 1:
+            y = _add_into(y, xp.matmul(FX[l],
+                                       Rc[l + 1].reshape(n, b * wr, b)))
+            Lc = xp.matmul(As[l].conj().reshape(a * s, b).T, Z)  # n, b, wr b
+        del Z
+        Rc[l + 1] = None
+        A2 = As[l].reshape(a * s, b)
+        y = y - xp.matmul(A2, xp.matmul(A2.conj().T, y))  # the gauge
+        out.append(y.reshape(n, a, s, b))
+    return out
+
+
+def _fused_apply_rows(As, Bs, Ws, fixed, V):
+    """_fused_apply on an (n, N) stack of flat vectors, flat out."""
+    return _flat_rows(_fused_apply(As, Bs, Ws, fixed, _unflat_rows(As, V)))
+
+
+def _fused_apply_h_rows(As, Bs, Ws, fixed, V, e0):
+    """P (H - E0) P on an (n, N) stack of flat vectors, flat out, with the
+    arithmetic of apply_h_many."""
+    T = _unflat_rows(As, V)
+    y = _fused_apply(As, Bs, Ws, fixed, T)
+    return _flat_rows([a - e0 * t for a, t in zip(y, T)])
 
 
 # ---------------------------------------------------------------- tangent space
@@ -833,7 +1027,7 @@ class TangentSpace:
         return out
 
     def gauge(self, X):
-        return [_proj_left(x, a) for x, a in zip(X, self.As)]
+        return _device_kernel(_gauge_list)(self.As, list(X))
 
     def dimension(self):
         return int(sum((a.shape[0] * a.shape[1] - a.shape[2]) * a.shape[2]
@@ -848,11 +1042,8 @@ class TangentSpace:
     def project_operator(self, Wo):
         """P O|GS> for the MPO arrays Wo, as a tangent vector. Exact for a
         sum of one-site operators, the projection otherwise."""
-        Wo = real_if_exact(Wo)
-        LO = _left_envs(self.As, Wo)
-        RO = _right_envs(self.Bs, Wo)
-        return self.gauge([_open1(LO[l], Wo[l], self.Cs[l], RO[l + 1])
-                           for l in range(self.L)])
+        return _device_kernel(_project_operator)(
+            self.As, self.Bs, self.Cs, list(real_if_exact(Wo)))
 
     def operator(self, Wo):
         """An MPO with its A-A and B-B environments, ready for apply()."""
@@ -898,17 +1089,12 @@ class TangentSpace:
 
     def flat_many(self, X):
         """A stack of tangent vectors as an (n, N) array, one row each."""
-        n = X[0].shape[0]
-        return backend.xp().concatenate([x.reshape(n, -1) for x in X], axis=1)
+        return _flat_rows(X)
 
     def unflat_many(self, V):
         """The rows of an (n, N) array as a stack of tangent vectors, each
         T_l with a leading batch axis."""
-        out, k = [], 0
-        for a in self.As:
-            out.append(V[:, k:k + a.size].reshape((V.shape[0],) + a.shape))
-            k += a.size
-        return out
+        return _unflat_rows(self.As, V)
 
     def batch_size(self, op=None, dtype=None):
         """How many tangent vectors apply_many takes at once for the
@@ -933,8 +1119,7 @@ class TangentSpace:
         """gauge() on every row of an (n, N) stack of flat tangent vectors,
         one contraction per site for the whole stack; returns the flat
         stack."""
-        return self.flat_many([_proj_left_many(x, a)
-                               for x, a in zip(self.unflat_many(V), self.As)])
+        return _device_kernel(_gauge_rows)(self.As, V)
 
     def apply_many(self, op, T):
         """apply() on a stack of tangent vectors, every T_l with a leading
@@ -975,26 +1160,9 @@ class TangentSpace:
         if (c is not None and c[0] is LE and c[1] is Ws and c[2] is self.As
                 and c[3] is RE):
             return c[4]
-        xp = backend.xp()
-        layout = getattr(xp, "ascontiguousarray", xp.asarray)  # JAX has none
-        L = self.L
-        LEc = [layout(E).reshape(E.shape[0] * E.shape[1], E.shape[2])
-               for E in LE[:L]]  # (bra mpo, ket)
-        REo = [None] + [layout(R.transpose(1, 2, 0)).reshape(
-            R.shape[1] * R.shape[2], R.shape[0]) for R in RE[1:]]  # (mpo ket, bra)
-        REk = [None, None] + [layout(R.transpose(2, 1, 0)).reshape(
-            R.shape[2], R.shape[1] * R.shape[0]) for R in RE[2:]]  # (ket, mpo bra)
-        FX = []
-        for l in range(L - 1):
-            X = xp.tensordot(LE[l], self.As[l], axes=(2, 0))  # a w s z
-            X = xp.tensordot(X, Ws[l], axes=([1, 2], [0, 2]))  # a z t y
-            a, z, t, y = X.shape
-            FX.append(layout(X.transpose(0, 2, 1, 3)).reshape(a * t, z * y))
-        WL = [layout(W.transpose(1, 3, 0, 2)).reshape(
-            W.shape[1] * W.shape[3], W.shape[0] * W.shape[2]) for W in Ws]  # (t wr, wl s)
-        WR = [layout(W).reshape(W.shape[0] * W.shape[1],
-                                W.shape[2] * W.shape[3]) for W in Ws]  # (wl t, s wr)
-        self._fixed = (LE, Ws, self.As, RE, (LEc, REo, REk, FX, WL, WR))
+        fixed = _device_kernel(_fixed_operands)(
+            list(LE[:self.L]), list(RE[1:]), self.As, list(Ws))
+        self._fixed = (LE, Ws, self.As, RE, fixed)
         return self._fixed[4]
 
     def _apply_many_fused(self, op, T):
@@ -1021,45 +1189,26 @@ class TangentSpace:
         Measured against the tensordot form it replaces: equal to 1e-15,
         and 1.15x to 1.23x faster at chi 256, D 12 and 24, stacks of one
         and two vectors (BLAS on one thread)."""
-        Ws = op[0]
-        L, As, Bs = self.L, self.As, self.Bs
-        xp = backend.xp()
-        LEc, REo, REk, FX, WL, WR = self._fixed_left(op)
-        n = T[0].shape[0]
-        Rc = [None] * (L + 1)
-        for l in range(L - 1, 0, -1):
-            a, s, b = As[l].shape
-            wl, t, _, wr = Ws[l].shape
-            X = xp.matmul(T[l].reshape(n, a * s, b), REk[l + 1])  # n, a s, wr b'
-            if l < L - 1:
-                X = _add_into(X, xp.matmul(As[l].reshape(a * s, b),
-                                           Rc[l + 1].reshape(n, b, wr * b)))
-            X = xp.matmul(WR[l], X.reshape(n * a, s * wr, b))  # n a, wl t, b'
-            Rc[l] = xp.matmul(X.reshape(n * a * wl, t * b),
-                              Bs[l].conj().reshape(a, s * b).T
-                              ).reshape(n, a, wl, a)  # n, ket, mpo, bra
-        out, Lc = [], None
-        for l in range(L):
-            a, s, b = As[l].shape
-            wl, t, _, wr = Ws[l].shape
-            X = xp.matmul(LEc[l], T[l].reshape(n, a, s * b))  # n, a wl, s b
-            if l > 0:
-                X = _add_into(X, xp.matmul(Lc.reshape(n, a * wl, a),
-                                           Bs[l].reshape(a, s * b)))
-            Z = xp.matmul(WL[l], X.reshape(n * a, wl * s, b))  # n a, t wr, b
-            del X
-            Z = Z.reshape(n, a * t, wr * b)
-            y = xp.matmul(Z, REo[l + 1])  # n, a t, b
-            if l < L - 1:
-                y = _add_into(y, xp.matmul(FX[l],
-                                           Rc[l + 1].reshape(n, b * wr, b)))
-                Lc = xp.matmul(As[l].conj().reshape(a * s, b).T, Z)  # n, b, wr b
-            del Z
-            Rc[l + 1] = None
-            A2 = As[l].reshape(a * s, b)
-            y = y - xp.matmul(A2, xp.matmul(A2.conj().T, y))  # the gauge
-            out.append(y.reshape(n, a, s, b))
-        return out
+        return _device_kernel(_fused_apply)(
+            self.As, self.Bs, list(op[0]), self._fixed_left(op), list(T))
+
+    def apply_many_flat(self, op, V):
+        """flat_many(apply_many(op, unflat_many(V))) on an (n, N) stack of
+        flat tangent vectors, one kernel on a device."""
+        if not (FUSED_APPLY and DEVICE_KERNELS and backend.is_device()):
+            return self.flat_many(self.apply_many(op, self.unflat_many(V)))
+        return _device_kernel(_fused_apply_rows)(
+            self.As, self.Bs, list(op[0]), self._fixed_left(op), V)
+
+    def apply_h_many_flat(self, V):
+        """flat_many(apply_h_many(unflat_many(V))), one kernel on a
+        device."""
+        if not (FUSED_APPLY and DEVICE_KERNELS and backend.is_device()):
+            return self.flat_many(self.apply_h_many(self.unflat_many(V)))
+        op = (self.Ws, self.LH, self.RH)
+        return _device_kernel(_fused_apply_h_rows)(
+            self.As, self.Bs, list(self.Ws), self._fixed_left(op), V,
+            self.e0)
 
     def _apply_many_unfused(self, op, T):
         """apply_many as one contraction chain per term (the route before
@@ -1612,7 +1761,7 @@ def block_krylov(ts, starts, nkry, breakdown=1e-10, residual=False,
         nb = ts.batch_size(dtype=dtype)
         for j0 in range(done, n, nb):  # the whole block at once
             j1 = min(n, j0 + nb)
-            hs = ts.flat_many(ts.apply_h_many(ts.unflat_many(store[j0:j1])))
+            hs = ts.apply_h_many_flat(store[j0:j1])
             # no projection pass to read them from on the last step (the
             # residual passes write them when there is one)
             if (last and not residual) or check:
@@ -1733,7 +1882,7 @@ def projected_spectrum(ts, ops, nkry, residual=False, column=False):
             nb = ts.batch_size(op, dtype=store.dtype)
             for j0 in range(0, n, nb):  # the basis in stacks, not vector by vector
                 j1 = min(n, j0 + nb)
-                ys = ts.flat_many(ts.apply_many(op, ts.unflat_many(store[j0:j1])))
+                ys = ts.apply_many_flat(op, store[j0:j1])
                 G[:, j0:j1] = _overlap_columns(store, ys, n)
                 del ys
             M[1:, 1:] = phase * (Uh @ G @ U)

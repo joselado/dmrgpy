@@ -29,6 +29,25 @@ then checked under `backend.set_backend("jax")` against its NumPy
 result. `pyitensor/task.py` is a worked example. When a step cannot run
 on the device, say so in the method's docstring.
 
+## TASK runs as kernels on a device
+
+Since 2026-12-17 the hot steps of `task.py` run on a device as `jax.jit`
+kernels through `_device_kernel` (`DEVICE_KERNELS`, on by default): the
+environments, the gauge sweeps of `mixed_gauge`, `project_operator`, the
+gauge of a tangent vector and of a stack, and the fused apply, with
+`apply_many_flat` and `apply_h_many_flat` called by `block_krylov` and
+`projected_spectrum`. Each kernel asks for "highest" matmul precision
+and turns XLA's autotuner off (`kpmdevice._compiler_options`). On NumPy
+`_device_kernel` returns the plain function, so the NumPy route is the
+old one to the bit. Eager, the 10-orbital cluster head at maxm 128 compiled
+1267 kernels in 1632 s on the A2000; jitted, 162 kernels in 125 s, with a
+TASK of 20 s once compiled (`docs/new_methods/impurity_cluster_nrg/
+mps_gpu_plan.md`). Do NOT go back to eager products there, and keep a
+new step of the device route inside a kernel. A kernel compiles once
+per shape of its inputs, so two twists whose bonds differ by one state
+compile again. `test_task_gpu_backend.py` runs both routes against ED
+(full suite only).
+
 ## The KPM recursion on a device
 
 Under JAX the Chebyshev recursion is `pyitensor/kpmdevice.py`, not the one

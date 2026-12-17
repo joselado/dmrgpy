@@ -52,7 +52,12 @@ def numpy_backend_restored(jax_device):
     bk.set_backend("numpy")
 
 
-def test_saturated_task_kondo_spectrum_on_jax_matches_ed(numpy_backend_restored):
+@pytest.mark.parametrize("kernels", [True, False])
+def test_saturated_task_kondo_spectrum_on_jax_matches_ed(numpy_backend_restored,
+                                                         monkeypatch, kernels):
+    """Both device routes, the jitted kernels (task.DEVICE_KERNELS) and the
+    eager one they replace, against ED."""
+    monkeypatch.setattr(task, "DEVICE_KERNELS", kernels)
     bk.set_backend("jax")
     sc = impurity_chain(nb=3)
     _, ed = sc.get_kondo_spectrum(EV, mode="ED", **KW)
