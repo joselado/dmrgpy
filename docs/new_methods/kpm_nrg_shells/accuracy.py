@@ -25,7 +25,8 @@ from common import nrg
 
 opt = dict(n="40", shells="3,10,20,30,38", Ms="16,32,64,128,256,512",
            rcuts="0,1e-10,1e-8,1e-6,1e-4", guards="0,8", head="64,128,256",
-           kernels="none,jackson", bins="200", headkernel="jackson")
+           kernels="none,jackson", bins="200", headkernel="jackson",
+           hrcuts="0,1e-8,1e-6", hguards="0,8", tag="")
 model, keep = sys.argv[1], int(sys.argv[2])
 for a in sys.argv[3:]:
     k, v = a.split("=")
@@ -159,8 +160,8 @@ for m in sel:
 # the headline: every shell but the last from moments
 head = []
 for M in heads:
-    for rcut in (0.0, 1e-8, 1e-6):
-        for guard in (0, 8):
+    for rcut in [float(x) for x in opt["hrcuts"].split(",")]:
+        for guard in [int(x) for x in opt["hguards"].split(",")]:
             col = collector()
             ranks = []
             for m in range(N):
@@ -176,13 +177,14 @@ for M in heads:
                        err_total=float(err[i]/peak_tot),
                        at_w=float(common.ES[i]),
                        rms_total=float(np.sqrt(np.mean(err**2))/peak_tot),
-                       mean_rank=float(np.mean(ranks[1:])),
+                       bins=bins, mean_rank=float(np.mean(ranks[1:])),
                        max_rank=int(max(ranks)))
             head.append(row)
             emit(row)
 
 out.update(diag=diag, rows=rows, head=head, time=time.time() - t0)
-f = os.path.join(common.HERE, "data", "accuracy_%s_k%d.json" % (model, keep))
+f = os.path.join(common.HERE, "data", "accuracy_%s_k%d%s.json"
+                 % (model, keep, opt["tag"]))
 os.makedirs(os.path.dirname(f), exist_ok=True)
 with open(f, "w") as fh:
     json.dump(out, fh)

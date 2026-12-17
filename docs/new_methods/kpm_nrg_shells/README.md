@@ -7,8 +7,8 @@ kernel polynomial method (KPM), density-matrix purification (SP2) and
 Chebyshev-filtered subspace iteration (ChFSI). The answer is no, at the
 sizes we measured, on one core and on the RTX A2000 of D22. The KPM of
 the discarded poles is accurate, and the low rank of the density matrix
-makes it cheap in vectors. Still, it costs more than the exact work it
-would replace, and the `eigh` it would leave alone is the larger cost.
+makes it cheap in vectors. Still, at best it ties in cost with the
+exact work it would replace, and it adds an error.
 Two exact savings came out on the way (see "Exact savings"). The
 larger one is a tridiagonal route that never forms the discarded
 eigenvectors. It saves 22 to 28% of the `eigh` of the two-channel step,
@@ -113,9 +113,10 @@ the exact shell curves equals `spectral_poles` to 2e-16.
 Note that the binning of `nrgspectral` at 200 bins per decade has its
 own error, 1e-3 to 5e-3 of the peak of a shell, measured against ten
 times more bins. At 2000 bins per decade it is 1e-4 to 5e-4. We compare
-at 2000 per decade, so that we see the KPM and not the bins. At 200 per
-decade the total error of the KPM sits at 2e-3 to 3e-3 for any $M$,
-which is the binning.
+at 2000 per decade, so that we see the KPM and not the bins. At the
+default 200 per decade the total error stops at 2e-3 to 2.4e-3 from
+$M=128$ or 256 on, which is the binning, and $M=64$ adds to it: 3.0e-3
+on the Anderson level and 5.3e-3 on the hub at keep 3000.
 
 Shell $n$, Jackson kernel, `rcut` = 1e-6 (error in units of the peak of
 the shell):
@@ -139,9 +140,10 @@ Every shell by KPM, in units of the total peak:
 |---|---|---|---|---|
 | Anderson, 800 | 1.4e-3 | 6.7e-4 | 2.9e-4 | 47 on average |
 | hub, 1200 | 3.5e-3 | 8.3e-4 | 3.0e-4 | 62 on average, 108 at most |
-| hub, 3000 | | 8.0e-4 | | 62 on average, 108 at most |
+| hub, 3000 | 2.9e-3 | 8.0e-4 | 1.4e-4 | 62 on average, 108 at most |
 
-So $M=128$ gives 1e-3 of the total peak, and $M=256$ gives 3e-4. The
+So $M=128$ gives 1e-3 of the total peak, and $M=256$ gives 1.4e-4 to
+3e-4. The
 cut of $R^n$ costs nothing that we can see. At keep 3000 and $M=128$,
 `rcut` = 0, 1e-8 and 1e-6 give 8.1e-4, 8.1e-4 and 8.0e-4, with 2755, 122
 and 62 vectors per shell. Treating the eight lowest discarded states of
@@ -187,35 +189,43 @@ divide-and-conquer `eigh`.
 
 ## (b) The discarded poles by KPM
 
-The KPM of (b) needs the kept eigenvectors, so it cannot remove the
-`eigh` by itself: with (a) out, the `eigh` stays. What (b) can replace
-is the part of the carry that forms the overlaps of the discarded
-states. We timed three exact variants of `_carry` per shell at keep
-3000: the full carry, 0.17 to 0.18 s; the carry of the kept-kept
-blocks only, 0.022 s; and the exact $T=0$ carry, the kept-kept,
-kept-discarded and discarded-kept blocks but never discarded-discarded,
-0.104 to 0.110 s. The last one agrees with the slices of the full one
-to 2e-16. So the discarded overlaps cost 0.08 to 0.09 s per shell.
+What does the KPM replace? It needs the kept eigenvectors and nothing
+else of the `eigh`. So we pair it with the cheapest exact route to the
+kept states, the kept-only part of the tridiagonal route of "Exact
+savings": the blocked reduction, every eigenpair of $T$, and the back
+transformation of the kept vectors. This takes 0.43 to 0.44 s per
+shell, against 0.58 to 0.59 s for the `eigh` (shells 15 and 30). The
+exact rival of the KPM is then the rest of that route, the overlaps
+$Z_D^T(Q^TV)$, 0.18 s per shell. After a full `eigh` the rival would
+be the discarded part of the carry instead. We timed three exact
+variants of `_carry` at keep 3000: the full carry, 0.17 to 0.18 s; the
+kept-kept blocks only, 0.022 s; and the exact $T=0$ carry, the
+kept-kept, kept-discarded and discarded-kept blocks but never
+discarded-discarded, 0.104 to 0.110 s. The last one agrees with the
+slices of the full one to 2e-16, so this rival is 0.084 to 0.086 s.
 
-The KPM costs, per Chebyshev step, one structured apply per vector and
-the overlaps with the kept states of the other block. `cost.py` builds
-it from the measured time of the apply per vector (in batches of 32),
-the measured rate of a product in each block, and the ranks of $R^n$
-per block at `rcut` = 1e-6 (both electron and hole vectors):
+The KPM costs, per Chebyshev step and per block, one structured apply
+to the vectors of that block (electron and hole together), and the
+overlaps with $X|k\rangle$ of the neighbouring block, which we cost as
+an apply of a $k\times d$ matrix. `cost.py` builds this from the
+measured apply time of each block to 1 and to 32 vectors, and from the
+ranks of $R^n$ per block at `rcut` = 1e-6. The low end of each range
+below charges every vector the cost per vector of a batch of 32. The
+high end takes the apply time linear in the number of vectors between
+1 and 32, which is closer to blocks with 2 to 10 vectors.
 
-| shell (keep 3000) | vectors | `eigh` | carry: full, $T=0$, kept | KPM $M=64$ | $M=128$ | $M=256$ |
+| shell (keep 3000) | vectors | rival after `eigh` | rival after the kept-only route | KPM $M=64$ | $M=128$ | $M=256$ |
 |---|---|---|---|---|---|---|
-| 3 | 184 | 0.57 s | 0.178, 0.110, 0.024 s | 0.16 s | 0.32 s | 0.63 s |
-| 15 | 138 | 0.56 s | 0.170, 0.104, 0.022 s | 0.12 s | 0.24 s | 0.47 s |
-| 30 | 108 | 0.57 s | 0.174, 0.105, 0.022 s | 0.10 s | 0.19 s | 0.39 s |
+| 3 | 184 | 0.086 s | not measured | 0.18 to 0.24 s | 0.36 to 0.47 s | 0.72 to 0.94 s |
+| 15 | 138 | 0.084 s | 0.18 s | 0.14 to 0.20 s | 0.28 to 0.40 s | 0.56 to 0.81 s |
+| 30 | 108 | 0.084 s | 0.18 s | 0.11 to 0.16 s | 0.22 to 0.33 s | 0.45 to 0.66 s |
 
-At $M=128$, the accuracy of 1e-3 of the total peak, the KPM costs 2.3
-to 3.7 times the exact overlaps it replaces. The applies alone are 0.14
-to 0.23 s. The model is on the optimistic side, since a block with 2 to
-10 vectors pays more per vector than a batch of 32. Even at $M=64$,
-with an error of 1.4e-3 to 3.5e-3 of the total peak, it costs 0.10 to
-0.16 s. So (b) is a no-go on one core. To break even at $M=128$ the
-rank of $R^n$ would have to be 2.3 to 3.7 times lower.
+Against the fair rival, 0.18 s, the KPM at $M=128$, the accuracy of
+1e-3 of the total peak, costs 1.2 to 2.2 times more. At $M=64$ it costs
+0.6 to 1.1 times the rival, so it ties at best, and its error is 1.4e-3
+to 3.5e-3 of the total peak at fine bins, and 5.3e-3 on the hub at the
+default bins. A tie in cost with an added error of the size of the
+binning is not a gain. So (b) is a no-go on one core.
 
 ## The two-channel step
 
@@ -237,8 +247,23 @@ ChFSI is much closer to the `eigh` here than for one channel, as
 expected, but it is still slower, 1.5 to 1.7 times. The ratio does not
 fall with $K$, because at a fixed kept fraction both scale as $d^3$.
 The dense apply is 2 to 2.6 times slower than the structured one, so
-without the structure ChFSI is 3.4 to 4.3 times the `eigh`. So the
-two-channel step is also a no-go on one core, by a smaller margin.
+without the structure ChFSI is 3.4 to 4.3 times the `eigh`. So (a) on
+the two-channel step is also a no-go on one core, by a smaller margin.
+
+For (b) on the step we have no density matrix, since the step is
+synthetic. We borrow the total rank of a one-channel shell at keep
+3000, 54 or 92, and spread it over the labels of the step in proportion
+to their kept states. The fair rival is again the overlaps of the
+tridiagonal route, which are cheap when few states are kept: 0.067 s
+at $K=750$ and 0.38 s at $K=1500$. The KPM at $M=64$ costs 0.08 to 0.32
+s and 0.19 to 0.58 s, and at $M=128$ twice that. The window is also
+wider than for one channel: the top of the spectrum of the step sits
+at 2.8 to 3.0 times the cut energy, against 1.6 for one channel, so as
+an estimate the
+same error needs about 1.8 times more moments. Only the most optimistic
+case, $K=1500$ at $M=64$ with rank 54, comes out below the rival, at a
+number of moments that is likely too small there. So (b) is a no-go on
+the step too.
 
 ## What a card changes
 
@@ -266,9 +291,9 @@ card gains less, and in float64 it gains roughly nothing.
   0.29 s for the float64 `eigh` of the card and 0.51 s for the `eigh`
   on one core. With the structured apply it might reach the `eigh` of
   the card, not beat it.
-- (b) on the card gains at most the 2.3 of the apply at these sizes
-  (0.08 to 0.14 s at $M=128$), and the exact overlaps, which are
-  products, gain 1.9 (0.045 s). It still costs more.
+- (b) on the card gains at most the 2.3 of the apply to few vectors at
+  these sizes, and its exact rival, which is made of products, gains
+  1.9. The ratio of the two stays about where it is on one core.
 
 The better use of a card is the exact float64 `eigh` on a card with
 float64 units. A V100 takes 0.06 s for $d=2000$ (a number measured
@@ -300,14 +325,25 @@ $T=0$ route is already a no-go.
 - (b), KPM for the discarded poles: no-go on cost, go on accuracy.
   $M=128$ with the Jackson kernel and $R^n$ cut at 1e-6 gives 1e-3 of
   the total peak, below the error of the default binning, with 54 to 92
-  directions of $R^n$ per shell. It replaces only the discarded
-  overlaps (0.08 s per shell) at 0.19 to 0.32 s, and the `eigh` stays.
+  directions of $R^n$ per shell. Paired with the kept-only tridiagonal
+  route, it replaces the exact overlaps, 0.18 s per shell, at 0.22 to
+  0.40 s for $M=128$ and 0.11 to 0.20 s for $M=64$. At best a tie, with
+  an added error.
 - The two-channel step: no-go, by a smaller margin. On one core
   ChFSI with the structured apply is 1.5 to 1.7 times the `eigh`, at
   $K$ = 750 and 1500 alike. On the A2000 in float64 it only matches
-  the `eigh` of one core, and the card's own `eigh` is faster. The
-  exact tridiagonal route of "Exact savings" saves 22 to 28% of the
-  step instead.
+  the `eigh` of one core, and the card's own `eigh` is faster. (b)
+  with borrowed ranks costs 0.5 to 5 times its exact rival at $M=64$,
+  and more at the moments the wider window needs. The exact
+  tridiagonal route of "Exact savings" saves 22 to 28% of the step
+  instead.
+
+What we did not measure: a KPM at $T>0$; a real two-channel NRG, with
+its own density matrix (the step is synthetic and its ranks are
+borrowed); a timed KPM code with the structured apply over a whole
+shell (the cost of (b) is a model built from measured parts); SP2 and
+ChFSI run on the card (their card times are the measured products
+times the counts of one core); and the V100 number.
 
 If speed of the shells is the aim, we suggest the two exact routes
 below first: the restricted carry at $T=0$, and the tridiagonal route
@@ -372,7 +408,9 @@ the shells below about $2.5\,T$ need the discarded vectors and keep the
 - `thermal.py`: the discarded weight of each shell at $T>0$.
 - `data/`: the measured numbers. `accuracy_*.json` holds the KPM
   errors (Anderson at 2000 bins per decade, its 200-bin run in
-  `accuracy_anderson_k800_bins200.jsonl`), `solvers_*.json` and
+  `accuracy_anderson_k800_bins200.jsonl`, and the headlines of the hub
+  at keep 3000 in `accuracy_hub_k3000_head2000.json` and
+  `accuracy_hub_k3000_head200.json`), `solvers_*.json` and
   `step16_solvers_*.json` the SP2 and ChFSI timings, `timing_*.json`
   and `step16_hub_*.json` the block timings with the carry variants and
   the tridiagonal route, `cost_hub_k3000.json` the model of (b),
