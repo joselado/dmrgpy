@@ -1087,7 +1087,8 @@ the discarded-kept block only, and leaves the rest zero
 (`nrgspectral._without_discarded_pairs`, also used by `nrgsu2._carry`).
 This is the restricted carry of `docs/new_methods/kpm_nrg_shells`. The
 last shell is read whole: `nrgsu2.iterate` knows it before the carry
-(stop_omega only), while `nrgspectral.iterate` decides the stop of the
+(both stop rules read the energies of the new shell, since 2026-12-18
+stop_tol too), while `nrgspectral.iterate` decides the stop of the
 fixed point after it and carries a shell that turns out to be the last
 again in full. T > 0, "full", `shells=` and the device route keep the
 old carry bit for bit. The poles move by rounding, below 4.4e-16 of the
@@ -1106,6 +1107,41 @@ cases with deg_tol = 4, a chain that ends at its last site and one cut
 by the stop rule, fail when that last shell gets the T = 0 carry; at the
 default deg_tol the ground manifold sits in the kept states and cannot
 show it).
+
+**The route on multiplets in impurity_poles and impurity_didv
+(2026-12-18).** `su2="auto"`, the default of `nrgspectral.impurity_poles`
+and `impurity_didv`, runs `nrgsu2` when the shell carries the total S^+
+(`StartShell.Sp`; `dense_cluster_blocks` returns its E as a
+`ClusterEnergies` that carries it, and `fermion_impurity_shell` takes it
+from there or as `Sp=`), has one bath, passes `nrgsu2.multiplets` and no
+keyword asks for what `nrgsu2` does not serve (`_SU2_SERVED`: device,
+store other than "lean", shells, flip=False). A shell without Sp, or one
+that fails a check of `multiplets` (a field), takes the abelian route
+with no warning, since it is the right route there; a shell with the
+symmetry and two baths, or with such a keyword, warns once.
+`impurity_didv` decides once and converts once for all twists. `su2=True`
+raises where "auto" falls back, `su2=False` is the old code path. The
+`spectrum` and `labels` of the result keep the abelian layout on the
+route on multiplets (`nrgsu2.member_spectrum`: one state per member,
+labels (Q, 2Sz) sorted, energies ascending in each), so a caller reads
+both routes the same way; do NOT hand out the multiplet labels (Q, 2S)
+under that name, a caller that looks for (Q, 2Sz) would read wrong
+states without an error.
+`stop_tol` is served: `nrgsu2.iterate` reads the stop rule off the
+energies of the new shell, before its carry, with each multiplet counted
+2S+1 times, and stops at the shell of the abelian route. The two routes
+agree to rounding because the abelian cut keeps whole multiplets: on the
+six-orbital hub cluster at keep 3000 and nz = 8 the dI/dV differs by
+5.7e-14 of the peak at T = 0 and 3.7e-14 at T = 4e-4, while the keep
+error there is 0.036 (against keep 12000, average of the twists); 54.5 s
+against 273.8 s and 67.2 s against 313.0 s, 0.53 against 1.52 GB (README section 8 of
+`docs/new_methods/su2_nrg/`). Do NOT compare the two routes pole by
+pole, only by curves or resolvents. A test of the abelian internals (the
+T = 0 carry, the sliced products, the device) passes `su2=False`, or it
+compares the route on multiplets with itself (`tests/test_nrgsu2.py`,
+`test_auto_route_gives_the_curves_of_the_abelian_route`,
+`test_the_auto_route_falls_back_where_multiplets_cannot_serve`,
+`test_stop_rule_of_the_fixed_point_equals_the_abelian_route`).
 
 **The SU(2) closure of the cluster hand-over (2026-12-11).** A head of
 `nrgclustermps` is solved as one member of its multiplet (a triplet as

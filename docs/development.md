@@ -8532,12 +8532,37 @@ multiplet with the reduced elements of every operator. `iterate`,
 `spectral_poles` and `impurity_poles` are those of `nrgspectral` on the
 blocks (Q, 2S), with keep counted in states and the result in the same
 `NRGSpectrum`, so the poles of the two routes are equal to roundoff.
-`nrgspectral.py` is not changed by it, and its private helpers
-(`_truncate`, `_Collector`, `_last_omega`, `_logsumexp`) are shared, so
-a change of the truncation or of the mesh rule there goes into
-`nrgsu2` too. Not offered: the device, `stop_tol`, the storage modes
-and the twist average of `impurity_didv`. The derivation, the checks
-and the timings are in `docs/new_methods/su2_nrg/README.md`.
+Its private helpers in `nrgspectral` (`_truncate`, `_Collector`,
+`_last_omega`, `_logsumexp`, `_without_discarded_pairs`) are shared, so
+a change of the truncation, of the mesh rule or of the stop rule there
+goes into `nrgsu2` too. Not offered: the device and the storage modes
+"full" and "disk".
+
+Since 2026-12-18 `nrgspectral.impurity_poles` and `impurity_didv` take
+it by default, `su2="auto"`. The shell carries the total S^+ as
+`StartShell.Sp`: `dense_cluster_blocks` returns its E as a
+`ClusterEnergies`, a dict with the attribute `Sp`, and
+`fermion_impurity_shell` takes it from there or as `Sp=`, so the calls
+of the public builders need no change. `_su2_route` decides: no `Sp`,
+or a shell that fails a check of `nrgsu2.multiplets` (a field), is the
+abelian route with no warning; a shell with the symmetry and two baths,
+or a keyword of `spectral_poles` that `nrgsu2` does not serve
+(`_SU2_SERVED`: `device`, `store` other than "lean", `shells`,
+`flip=False`), is the abelian route with one `RuntimeWarning`; anything
+else converts once and runs `nrgsu2.impurity_poles`, which computes
+`start_cut` itself, so the abelian copy of it never runs on that route.
+`su2=True` raises where "auto" falls back, and `su2=False` is the old
+code path. `impurity_didv` decides once and hands the `SU2Start` to
+every twist. The result has `su2` (the route). Its `spectrum` and
+`labels` are those of the abelian route on every route:
+`nrgsu2.member_spectrum` expands each multiplet of the last shell into
+its members, (Q, 2Sz) in sorted order, the energies of each label in
+ascending order. On the route on multiplets `flip` is None, `store` is
+"lean", and `nkept_multiplets` and `checks` are there too. A test of
+the abelian internals (the carry, the sliced products, the device) has
+to pass `su2=False`, or it compares the multiplets with themselves.
+The derivation, the checks and the timings are in
+`docs/new_methods/su2_nrg/README.md`.
 
 ### 4.8k Several spins on the metal, and an Anderson level (`ysr._chain_on_metal`)
 

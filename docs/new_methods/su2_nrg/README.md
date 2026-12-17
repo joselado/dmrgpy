@@ -28,15 +28,32 @@ abelian route.
 
 ## How to call it
 
-The start shell is any start shell of `nrgspectral` that also holds the
-total S^+ between its eigenstates. The builders of `nrgsu2` add it: they
-are `dense_cluster_blocks`, `fermion_impurity_shell`, `cluster_shell` and
-`spin_cluster_shell`, with the arguments of their `nrgspectral`
+The public calls take this route by themselves. Since 2026-12-18
+`nrgspectral.impurity_poles` and `impurity_didv` run on multiplets by
+default (`su2="auto"`) when the shell allows it, and on the abelian route
+otherwise (section 8). The shell needs the total S^+ between its
+eigenstates. `nrgspectral.dense_cluster_blocks` computes it and returns
+it on its E (a `ClusterEnergies`, a dict with the attribute `Sp`), and
+`nrgspectral.fermion_impurity_shell` takes it from there, or as `Sp=`
+for energies built elsewhere.
+
+```python
+from dmrgpy import nrgspectral
+# H, cup, cdn: the cluster in a Fock basis, real gauge, zero field
+E, F, ops = nrgspectral.dense_cluster_blocks(H, cup, cdn, v=0,
+                                             tips={"end": 0})
+start = nrgspectral.fermion_impurity_shell(E, F, ops, mu=mu)
+es, didv, info = nrgspectral.impurity_didv(es, start, Gamma, T, keep=3000)
+# info["su2"] is True: every twist ran on multiplets
+```
+
+The functions of `nrgsu2` can also be called directly. Its builders
+`dense_cluster_blocks`, `fermion_impurity_shell`, `cluster_shell` and
+`spin_cluster_shell` take the arguments of their `nrgspectral`
 namesakes, and `dense_cluster_blocks` returns S^+ as a fourth output.
 
 ```python
 from dmrgpy import nrgspectral, nrgsu2
-# H, cup, cdn: the cluster in a Fock basis, real gauge, zero field
 E, F, ops, Sp = nrgsu2.dense_cluster_blocks(H, cup, cdn, v=0,
                                             tips={"end": 0})
 start = nrgsu2.fermion_impurity_shell(E, F, ops, Sp=Sp, mu=mu)
@@ -290,19 +307,9 @@ moved by rounding. At T > 0, as in the table above, nothing changes.
 
 - A field, or any term that breaks the spin symmetry: refused, the
   abelian route is the one for it.
-- The device route (`device=`) and the stop at the fixed point
-  (`stop_tol=`) raise. The stop compares the lowest levels of shell N
-  with those of shell N-2. On multiplets the same rule holds with each
-  level repeated 2S+1 times, and the lean storage already keeps the
-  discarded pairs for the backward pass when the mesh is not known in
-  advance. It was not written, since no gate needed it.
+- The device route (`device=`) raises.
 - The storage modes "full" and "disk" of `nrgspectral`: only the lean
   storage is here.
-- The twist average of `nrgspectral.impurity_didv`, with its checks of
-  the comb and of the share. Each twist is one call of
-  `nrgsu2.impurity_poles`, and the curves are averaged by hand. A hook
-  in `impurity_didv` to take the poles of either route is a small change
-  of `nrgspectral` that was left out.
 - Two Wilson channels. The step is written for one site with the
   multiplet tables `_LOC_N`, `_LOC_S2` and the local operators `_C`.
   The three coefficients are general in the site multiplets, so a second
@@ -314,3 +321,104 @@ moved by rounding. At T > 0, as in the table above, nothing changes.
   truncation. `head_multiplets.md` measures how many states per
   multiplet the cluster head holds (about 2.2 at the cut) and how far
   its plain and joined hand-over bases are from closed.
+
+## 8. The public route: su2 in impurity_poles and impurity_didv
+
+Since 2026-12-18 the public calls of `nrgspectral` take this route
+themselves. What decides it? `impurity_poles` and `impurity_didv` take
+`su2="auto"` by default, and `nrgspectral._su2_route` reads the shell
+and the keywords:
+
+- The shell carries no total S^+ (`start.Sp` is None): the abelian route,
+  with no warning. This is the case of energies built by hand and given
+  to `fermion_impurity_shell` without `Sp=`.
+- The shell fails a check of `multiplets` (`SU2Error`): the abelian route,
+  with no warning, since it is the right route there. A Zeeman field, an
+  anisotropy, or an operator that is not a spin-1/2 tensor operator.
+- The shell has the symmetry, but there are two baths, or a keyword asks
+  for what this route does not take (`device`, `store` other than
+  "lean", `shells`, `flip=False`): the abelian route, with one
+  `RuntimeWarning` that names the reason and says that `su2=False`
+  takes it without the warning.
+- Otherwise the start shell is converted once, and `nrgsu2.impurity_poles`
+  runs. `impurity_didv` decides once for all its twists.
+
+`su2=True` raises a `ValueError` where "auto" falls back, and
+`su2=False` is the abelian code path as it was. `keep` counts states on
+both routes. The result carries `su2`, the route taken. Its `spectrum`
+and `labels`, the last shell per state, have the layout of the abelian
+route: each multiplet (Q, 2S) is expanded into its members, one state in
+each (Q, 2Sz), 2Sz = -2S to 2S in steps of 2, and the labels (Q, 2Sz)
+come in sorted order with the energies of each label in ascending
+order, as the abelian route gives them (`nrgsu2.member_spectrum`). So a
+caller reads both results the same way. On the route on multiplets
+`flip` is None and `store` is "lean"; `nkept_multiplets` and `checks`
+are there too. The checks of the
+abelian route are all kept: `start_cut` with its warning, and the comb
+and share of `impurity_didv`, which are read off the curves and the
+poles, so the same on both routes. `stop_tol`, the stop at the fixed
+point, is now also in `nrgsu2.iterate`. It compares the lowest levels of
+shell N with those of shell N-2, with each multiplet counted 2S+1 times,
+and it is read off the energies of the new shell, before its carry. So
+the route on multiplets stops at the shell of the abelian route.
+
+We now measure the two routes against each other and against the keep
+error, on the hub cluster of section 6 (keep0=None, Gamma = 0.02,
+40 Wilson sites at Lambda = 2, D = 0.5, mesh "zp", b = 0.15). The script
+is `bench_didv.py` here: `didv ROUTE KEEP T` runs one `impurity_didv`
+at nz = 8, `poles ROUTE KEEP T` one twist, and `compare` gives the
+largest difference of two curves in units of the peak, above the floor
+of the curve (30 omega_N at T = 0). It ran on D22, one core, BLAS on one
+thread.
+
+| T | route | keep | time | peak memory |
+|---|---|---|---|---|
+| 0 | abelian | 3000 | 273.8 s | 1.52 GB |
+| 0 | multiplets | 3000 | 54.5 s | 0.53 GB |
+| 4e-4 | abelian | 3000 | 313.0 s | 1.54 GB |
+| 4e-4 | multiplets | 3000 | 67.2 s | 0.56 GB |
+
+So one `impurity_didv` is 5.0 times faster at T = 0 and 4.7 times at
+T = 4e-4, with 2.8 times less memory. The two curves differ by 5.7e-14
+of the peak at T = 0 and by 3.7e-14 at T = 4e-4, the twist z = 0 alone
+by 4.8e-14 and 6.2e-14. The comb and the share agree to 2e-15. On the
+clusters of the tests (a dimer, a trimer, a hub and an Anderson cluster
+of four orbitals) the difference is 4.9e-15 to 2.4e-14. With the cluster
+shell cut, the hub of four orbitals (256 states) at keep0 = 60, both
+routes keep the same 61 states of shell 0, give the same `start_cut`,
+warn about the cut once each, and their curves differ by 3.6e-14 of the
+peak at T = 0 and 3.3e-14 at T = 1e-3.
+
+How large is the keep error that this has to be compared with? At the
+last shells the route keeps 2.5 to 2.6 states per multiplet, so keep
+3000 is about 1170 multiplets, and keep 7700 is the same number of
+multiplets as 3000 states of the abelian route. The reference is the
+route on multiplets at keep 12000 (4524 multiplets).
+
+| T | what | keep 3000 | keep 6000 | keep 7700 |
+|---|---|---|---|---|
+| 0 | z = 0 | 0.041 | 0.048 | 0.028 |
+| 4e-4 | z = 0 | 0.029 | | 0.027 |
+| 0 | average of 8 twists | 0.036 | 0.018 | 0.019 |
+
+So the difference between the routes is 12 orders of magnitude below
+the keep error, and "auto" changes no curve within it. What changes is
+the cost. On multiplets one `impurity_didv` at T = 0 takes 255 s and
+1.55 GB at keep 6000, 473 s and 2.42 GB at 7700, and 1383 s and 5.28 GB
+at 12000. So in the time of the abelian route at keep 3000 (274 s) the
+route on multiplets runs keep 6000, and the distance of the average to
+the reference goes from 0.036 to 0.018. Keep 7700 is not closer to the
+reference than 6000, and the two differ from each other by 0.021. So
+keep 12000 is a reference, not a converged curve: at this level the
+keep error is not monotone in keep, and these numbers give its size,
+not its rate.
+
+Two tests pin the route (`tests/test_nrgsu2.py`):
+`test_auto_route_gives_the_curves_of_the_abelian_route` compares the
+curves of `impurity_didv` of the two routes on a dimer at T = 0 and a
+trimer at T > 0, with a truncated chain, and
+`test_the_auto_route_falls_back_where_multiplets_cannot_serve` checks
+that a field, a shell without S^+, two baths and `store="full"` give the
+abelian poles bit for bit, with a warning only for the last two.
+`test_stop_rule_of_the_fixed_point_equals_the_abelian_route` checks the
+stop at the fixed point.

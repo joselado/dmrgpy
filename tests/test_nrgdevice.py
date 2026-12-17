@@ -18,8 +18,11 @@ pytestmark = pytest.mark.filterwarnings(
 
 
 def poles(st, device, T, **kw):
+    """The abelian route (su2=False): the device runs on it, and so does
+    the host reference."""
     return nrgspectral.impurity_poles(st, 0.03, n=16, D=0.5, keep=kw.pop(
-        "keep", 60), T=T, bins_per_decade=None, device=device, **kw)
+        "keep", 60), T=T, bins_per_decade=None, device=device, su2=False,
+        **kw)
 
 
 def agree(r, rr, tol):
@@ -79,7 +82,7 @@ def test_the_binned_route_on_the_device_gives_the_host_bins(T, stop, store,
     monkeypatch.setattr(nrgdevice, "FLOP_MIN", 0)
     st = random_cluster("hub", 0)
     kw = dict(n=16, D=0.5, keep=60, T=T, bins_per_decade=200, store=store,
-              **stop)
+              su2=False, **stop)
     rr = nrgspectral.impurity_poles(st, 0.03, **kw)
     r = nrgspectral.impurity_poles(st, 0.03, device="torch:cpu", **kw)
     for name in rr.by_operator:
@@ -111,7 +114,7 @@ def test_the_card_gives_the_host_bins(T):
     """Phase 2 on a CUDA card, binned poles at keep 400, default
     thresholds: the bins of the host to rounding."""
     st = random_cluster("hub", 0)
-    kw = dict(n=16, D=0.5, keep=400, T=T, bins_per_decade=200)
+    kw = dict(n=16, D=0.5, keep=400, T=T, bins_per_decade=200, su2=False)
     rr = nrgspectral.impurity_poles(st, 0.03, **kw)
     r = nrgspectral.impurity_poles(st, 0.03, device="torch", **kw)
     for name in rr.by_operator:

@@ -664,9 +664,9 @@ def test_t0_carry_gives_the_poles_of_the_full_carry(monkeypatch, T, stop,
     st = random_cluster("hub", 0)
     kw = dict(n=16, D=0.5, keep=60, keep0="keep", T=T, deg_tol=deg_tol,
               bins_per_decade=None, **stop)
-    new = nrgspectral.impurity_poles(st, 0.03, **kw)
+    new = nrgspectral.impurity_poles(st, 0.03, su2=False, **kw)
     monkeypatch.setattr(nrgspectral, "_carry", full_carry(nrgspectral._carry))
-    old = nrgspectral.impurity_poles(st, 0.03, **kw)
+    old = nrgspectral.impurity_poles(st, 0.03, su2=False, **kw)
     assert new.nshells == old.nshells
     if stop:
         assert new.stop == "fixed point" and new.nshells < 17
@@ -736,7 +736,7 @@ def test_sliced_carry_and_site_f_equal_the_dense_products(monkeypatch, T,
     with the cluster whole."""
     st = random_cluster("hub", 1)
     kw = dict(n=12, D=0.5, keep=80, keep0=keep0, T=T, store="full",
-              bins_per_decade=None)
+              bins_per_decade=None, su2=False)
     eps, t = wilsonchain.wilson_chain(6, Lambda=2.0, band=(-0.5, 0.5),
                                       z=0.0, mesh="zp")
     t = np.concatenate([[0.1], t])

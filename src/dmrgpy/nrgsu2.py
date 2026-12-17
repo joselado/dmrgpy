@@ -36,8 +36,10 @@ same states and give the same poles. At zero field the abelian spectra
 of a component q = +1/2 and q = -1/2 are equal, and a pole of the pair
 of multiplets (a, b) carries (2S_a+1)/2 times the reduced weight.
 
-Not offered here: the device route, the stop rule of the fixed point
-(stop_tol), and the storage modes of nrgspectral (one lean storage).
+Not offered here: the device route and the storage modes of
+nrgspectral (one lean storage). nrgspectral.impurity_poles and
+impurity_didv take this route by default (su2="auto") when the shell
+allows it.
 """
 
 import functools
@@ -197,10 +199,9 @@ def old_coef(sl, slp, a, s, sp):
 
 def _shell_with_spin(start, Sp):
     """start (a StartShell) with Sp attached: {(lab, up): <up|S^+|lab>}."""
-    out = StartShell(start.E, start.F, start.ops, start.shift,
-                     anti=start.anti, omega=start.omega, info=start.info)
-    out.Sp = Sp
-    return out
+    return StartShell(start.E, start.F, start.ops, start.shift,
+                      anti=start.anti, omega=start.omega, info=start.info,
+                      F2=getattr(start, "F2", None), Sp=Sp)
 
 
 def _dense_spin_shell(H, labels, c, ops, shift, Splus, omega, info):
@@ -280,104 +281,25 @@ def dense_cluster_blocks(H, cup, cdn, v=None, tips=None, tol=1e-10):
     """nrgspectral.dense_cluster_blocks, with the total S^+ of the cluster
     between its eigenstates as well: returns (E, F, ops, Sp), Sp
     {(lab, up): <up|S^+|lab>} with up = (Ne, 2Sz + 2), the input of
-    fermion_impurity_shell here."""
-    def dense(M):
-        M = M.toarray() if hasattr(M, "toarray") else np.asarray(M)
-        if np.max(np.abs(np.imag(M)), initial=0.0) > tol:
-            raise ValueError("dense_cluster_blocks needs real matrices (a "
-                             "real gauge)")
-        return np.real(M).astype(float)
-
-    H = dense(H)
-    cu = [dense(c) for c in cup]
-    cd = [dense(c) for c in cdn]
-    no = len(cu)
-    if len(cd) != no or no == 0:
-        raise ValueError("cup and cdn need one matrix per orbital")
-    nu = sum(c.T @ c for c in cu)
-    nd = sum(c.T @ c for c in cd)
-    for M in (nu, nd):
-        if np.max(np.abs(M - np.diag(np.diag(M)))) > tol:
-            raise ValueError("the electron number and S^z must be diagonal "
-                             "in the basis of H")
-    Ne = np.rint(np.diag(nu) + np.diag(nd)).astype(int)
-    s2 = np.rint(np.diag(nu) - np.diag(nd)).astype(int)
-    labs = sorted(set(zip(Ne.tolist(), s2.tolist())))
-    idx = {lab: np.where((Ne == lab[0]) & (s2 == lab[1]))[0] for lab in labs}
-    E, V = {}, {}
-    for lab, ix in idx.items():
-        off = np.abs(H[ix][:, np.setdiff1d(np.arange(len(Ne)), ix)])
-        if off.size and np.max(off) > tol*max(1.0, np.max(np.abs(H))):
-            raise ValueError("H does not conserve the electron number and "
-                             "S^z")
-        E[lab], V[lab] = np.linalg.eigh(H[np.ix_(ix, ix)])
-
-    def weights(u):
-        if np.ndim(u) == 0:
-            if u != int(u) or not 0 <= u < no:
-                raise ValueError("an orbital index must be one of 0..%d, "
-                                 "got %r" % (no - 1, u))
-            w = np.zeros(no)
-            w[int(u)] = 1.0
-            return w
-        w = np.asarray(u, dtype=float)
-        if w.shape != (no,):
-            raise ValueError("a combination needs one weight per orbital")
-        return w
-
-    def blocks(A, shift):
-        out = {}
-        for lab in labs:
-            other = (lab[0] + shift[0], lab[1] + shift[1])
-            if other not in idx:
-                continue
-            M = V[other].T @ A[np.ix_(idx[other], idx[lab])] @ V[lab]
-            if np.any(M):
-                out[(lab, other)] = M
-        return out
-
-    def lowering(w, s):
-        A = sum(wi*(cu[i] if s == 1 else cd[i]) for i, wi in enumerate(w)
-                if wi != 0.0)
-        # {(lower, upper): <lower|A|upper>}
-        return {(lo, up): M for (up, lo), M in blocks(A, (-1, -s)).items()}
-
-    vd = weights(no - 1 if v is None else v)
-    F = {s: lowering(vd, s) for s in (1, -1)}
-    if tips is None:
-        ops = {"d_up": (1, F[1], float(vd @ vd))}
-    else:
-        ops = {}
-        for name, u in tips.items():
-            w = weights(u)
-            ops[str(name) + "_up"] = (1, lowering(w, 1), float(w @ w))
-    Sp = blocks(sum(cu[i].T @ cd[i] for i in range(no)), (0, 2))
-    return E, F, ops, Sp
+    fermion_impurity_shell here. Sp is the E.Sp of nrgspectral."""
+    E, F, ops = nrgspectral.dense_cluster_blocks(H, cup, cdn, v=v, tips=tips,
+                                                 tol=tol)
+    return E, F, ops, E.Sp
 
 
 @capabilities.experimental("stm.nrg_cluster")
 def fermion_impurity_shell(E, F, ops=None, Sp=None, **kwargs):
-    """nrgspectral.fermion_impurity_shell(E, F, ops, **kwargs) with the
-    total S^+ of the cluster attached: Sp {(lab, up): <up|S^+|lab>}
-    between the eigenstates of E, up = (Ne, 2Sz + 2), as
-    dense_cluster_blocks gives it. It is relabeled and cut as the shell
-    (the window keeps whole multiplets, which multiplets checks)."""
+    """nrgspectral.fermion_impurity_shell(E, F, ops, Sp=Sp, **kwargs),
+    which needs Sp here: the total S^+ between the eigenstates of E, as
+    dense_cluster_blocks gives it, or E.Sp. It is relabeled and cut as
+    the shell (the window keeps whole multiplets, which multiplets
+    checks)."""
+    if Sp is None:
+        Sp = getattr(E, "Sp", None)
     if Sp is None:
         raise ValueError("fermion_impurity_shell of nrgsu2 needs Sp, the "
                          "total S^+ between the eigenstates of the cluster")
-    st = nrgspectral.fermion_impurity_shell(E, F, ops, **kwargs)
-    qref = st.info["qref"]
-    out = {}
-    for (lo, up), M in Sp.items():
-        lo = (int(lo[0]) - qref, int(lo[1]))
-        up = (int(up[0]) - qref, int(up[1]))
-        if up != (lo[0], lo[1] + 2):
-            raise ValueError("Sp block %r does not raise 2Sz by 2"
-                             % ((lo, up),))
-        if lo in st.E and up in st.E:
-            M = np.asarray(M, dtype=float)
-            out[(lo, up)] = np.array(M[:len(st.E[up]), :len(st.E[lo])])
-    return _shell_with_spin(st, out)
+    return nrgspectral.fermion_impurity_shell(E, F, ops, Sp=Sp, **kwargs)
 
 
 class SU2Start(object):
@@ -739,12 +661,23 @@ def _carry(blocks, comps, U, dQ, kept_next=None):
     return out
 
 
+def _levels(e, omega, nlev):
+    """nrgspectral._levels on multiplets: the lowest nlev states, each
+    multiplet repeated 2S+1 times, in units of omega."""
+    allE = np.sort(np.concatenate([np.repeat(v, lab[1] + 1)
+                                   for lab, v in e.items()]))
+    return allE[:nlev]/omega
+
+
 def iterate(start, eps, t, keep=400, keep0=KEEP0_SAME, stop_omega=None,
-            _lean=None):
+            stop_tol=None, stop_nlev=16, stop_extra=4, _lean=None):
     """The forward pass of nrgspectral.iterate on multiplets: start an
     SU2Start (multiplets), one site per (eps[k], t[k]), keep and keep0
-    counted in states. Returns the list of _Shell, start first; the last
-    records why it stopped ("omega" or "chain")."""
+    counted in states. stop_omega, stop_tol, stop_nlev and stop_extra
+    are the stop rules of nrgspectral.iterate, with the levels counted in
+    states, so the two routes stop at the same shell. Returns the list of
+    _Shell, start first; the last records why it stopped ("omega",
+    "fixed point" or "chain")."""
     if len(eps) != len(t):
         raise ValueError("iterate needs one hopping per added site")
     _check_keep(keep)
@@ -758,6 +691,7 @@ def iterate(start, eps, t, keep=400, keep0=KEEP0_SAME, stop_omega=None,
     shells = [sh]
     F = start.F
     why = "chain"
+    conv, countdown = [], None
     for j, (ek, tk) in enumerate(zip(eps, t)):
         nk = sh.nk
         kE = {lab: sh.e[lab][:k] for lab, k in nk.items() if k > 0}
@@ -773,7 +707,27 @@ def iterate(start, eps, t, keep=400, keep0=KEEP0_SAME, stop_omega=None,
         omega = abs(tk) if tk != 0.0 else sh.omega # a decoupled site
         nk_new = _truncate(erel, keep, omega)
         U = {lab: V for lab, (_, V) in eig.items()}
-        done = stop_omega is not None and omega <= stop_omega
+        # the stop rules of nrgspectral.iterate, read off the energies of
+        # the new shell, so known before its carry
+        stop = None
+        if stop_omega is not None and omega <= stop_omega:
+            stop = "omega"
+        else:
+            if (stop_tol is not None and countdown is None
+                    and len(shells) >= 2):
+                a = _levels(erel, omega, stop_nlev)
+                b = _levels(shells[-2].e, shells[-2].omega, stop_nlev)
+                m = min(len(a), len(b))
+                conv.append(m > 0 and float(np.max(np.abs(a[:m] - b[:m])))
+                            < stop_tol)
+                if len(conv) >= 2 and conv[-1] and conv[-2]:
+                    countdown = int(stop_extra)
+            if countdown is not None:
+                if countdown <= 0:
+                    stop = "fixed point"
+                else:
+                    countdown -= 1
+        done = stop is not None
         # at T = 0 a shell that _Lean.trim cuts (every one but the last)
         # is read without its discarded-discarded blocks, so _carry does
         # not form them; the last shell is read whole
@@ -797,7 +751,7 @@ def iterate(start, eps, t, keep=400, keep0=KEEP0_SAME, stop_omega=None,
                     ops=ops, omega=omega)
         shells.append(sh)
         if done:
-            why = "omega"
+            why = stop
         if _lean is not None and not done and j < len(eps) - 1:
             sh = shells[-1] = _lean.trim(sh, len(shells) - 1)
         if done:
@@ -1055,37 +1009,40 @@ def _abelian_density(su2, R0):
 @capabilities.experimental("stm.nrg_cluster")
 def spectral_poles(start, eps, t, keep=400, T=0.0, bins_per_decade=200,
                    w_min=None, deg_tol=DEG_TOL, stop_omega=None,
-                   keep0=KEEP0_SAME, stop_tol=None, device=None,
-                   tol=SU2_TOL):
+                   keep0=KEEP0_SAME, stop_tol=None, stop_nlev=16,
+                   stop_extra=4, device=None, tol=SU2_TOL):
     """nrgspectral.spectral_poles on multiplets. start: an SU2Start, or a
     StartShell with start.Sp (converted by multiplets with tol). eps, t,
-    keep (states), T, bins_per_decade, w_min, deg_tol, stop_omega and
-    keep0 mean what they mean there, and the result is the NRGSpectrum of
-    nrgspectral with the same fields: poles and weights of each operator
-    as the abelian route gives them, nkept in states, and spectrum and
-    labels per state with labels (Q, 2S). stop_tol and device are not
-    offered here and raise. The storage is nrgspectral's "lean";
-    stored_bytes is what the shells held at the end of the forward
-    pass."""
+    keep (states), T, bins_per_decade, w_min, deg_tol, stop_omega,
+    stop_tol, stop_nlev, stop_extra and keep0 mean what they mean there,
+    and the result is the NRGSpectrum of nrgspectral with the same
+    fields: poles and weights of each operator as the abelian route gives
+    them, nkept in states, and spectrum and labels per state in the
+    layout of the abelian route, labels (Q, 2Sz) (member_spectrum).
+    device is not offered here and raises. The storage is nrgspectral's
+    "lean"; stored_bytes is what the shells held at the end of the
+    forward pass."""
     if device is not None:
         raise ValueError("nrgsu2 has no device route; use device=None, or "
                          "nrgspectral.spectral_poles for the device")
-    if stop_tol is not None:
-        raise ValueError("nrgsu2 has no stop rule of the fixed point "
-                         "(stop_tol); use stop_omega, or nrgspectral")
     eps, t = np.asarray(eps, dtype=float), np.asarray(t, dtype=float)
     if T < 0.0:
         raise ValueError("T must be >= 0, got %r" % (T,))
     su2 = start if isinstance(start, SU2Start) else multiplets(start, tol=tol)
     mesh = None
-    if T > 0.0 and bins_per_decade is not None:
+    # the discarded pairs are binned in the forward pass at T > 0 when the
+    # mesh is known before it, which the stop rule of the fixed point is
+    # not (nrgspectral.spectral_poles)
+    if T > 0.0 and bins_per_decade is not None and (
+            w_min is not None or stop_tol is None):
         wm = w_min
         if wm is None:
             wm = 1e-4*min(_last_omega(su2.omega, t, stop_omega), T)
         mesh = (bins_per_decade, wm)
     lean = _Lean(T, mesh=mesh)
     shells = iterate(su2, eps, t, keep=keep, keep0=keep0,
-                     stop_omega=stop_omega, _lean=lean)
+                     stop_omega=stop_omega, stop_tol=stop_tol,
+                     stop_nlev=stop_nlev, stop_extra=stop_extra, _lean=lean)
     last = shells[-1]
     stored = lean.bytes + _nbytes(last.U) + _nbytes(last.ops)
     spread = max(float(max(np.max(e) for e in sh.e.values()))
@@ -1101,6 +1058,25 @@ def spectral_poles(start, eps, t, keep=400, T=0.0, bins_per_decade=200,
     wD = np.array([sum(float(np.sum(v))*(lab[1] + 1) for lab, v in d.items())
                    for d in RD])
     return _result(su2, shells, T, R0, wD, cols, allc, keep, keep0, stored)
+
+
+def member_spectrum(e):
+    """The spectrum of a shell of multiplets, e {(Q, 2S): energies}, in
+    the layout of the abelian route (the spectrum and labels of
+    nrgspectral.spectral_poles): one state per member, the labels
+    (Q, 2Sz) in sorted order, and in each label its energies in
+    ascending order. A multiplet (Q, 2S) has one member in each
+    (Q, 2Sz), 2Sz = -2S, -2S+2, ..., 2S, at its energy. Returns
+    (spectrum, labels), one entry per state."""
+    blocks = {}
+    for (q, s2), v in e.items():
+        for m2 in range(-int(s2), int(s2) + 1, 2):
+            blocks.setdefault((int(q), m2), []).append(np.asarray(v))
+    labs = sorted(blocks)
+    es = [np.sort(np.concatenate(blocks[lab])) for lab in labs]
+    spectrum = np.concatenate(es) if es else np.zeros(0)
+    labels = [lab for lab, x in zip(labs, es) for _ in range(len(x))]
+    return spectrum, labels
 
 
 def _result(su2, shells, T, R0, wD, cols, allc, keep, keep0, stored):
@@ -1121,7 +1097,7 @@ def _result(su2, shells, T, R0, wD, cols, allc, keep, keep0, stored):
                 if lab in R0a:
                     sum_rule += float(np.sum(R0a[lab]*M))
     last = shells[-1]
-    labs = sorted(last.e)
+    spectrum, labels = member_spectrum(last.e)
     return NRGSpectrum(
         omega=om, weight=wt, by_operator=by_op, store="lean",
         stored_bytes=int(stored), sum_rule=sum_rule, total=total, T=T,
@@ -1132,9 +1108,7 @@ def _result(su2, shells, T, R0, wD, cols, allc, keep, keep0, stored):
         nkept_multiplets=np.array([sum(sh.nk.values()) for sh in shells]),
         emax_kept=np.array([nrgspectral._emax_kept(sh) for sh in shells]),
         discarded_weight=wD,
-        spectrum=np.concatenate([np.repeat(last.e[l], l[1] + 1)
-                                 for l in labs]),
-        labels=[l for l in labs for _ in range(len(last.e[l])*(l[1] + 1))],
+        spectrum=spectrum, labels=labels,
         keep=keep, keep0=keep0, flip=None, su2=True,
         checks=su2.checks, stop=getattr(last, "stop", "chain"),
         nshells=len(shells))

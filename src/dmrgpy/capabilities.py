@@ -271,6 +271,9 @@ _ROWS_SINCE_GATE = (
     # (channel_spin_shell, channel_poles, channel_thermo): one channel is
     # the spin route of chain_poles bit for bit, two are checked against
     # block ED and the fixed points of the two-channel Kondo model.
+    # impurity_poles and impurity_didv run on spin multiplets (nrgsu2) by
+    # default when the shell allows it (su2="auto"), checked against the
+    # abelian route on the same shell.
     Capability("stm.nrg_cluster", 4, (_A, _A, _A),
                functions=("nrgspectral:fermion_impurity_shell",
                           "nrgspectral:dense_cluster_blocks",
@@ -307,6 +310,11 @@ _ROWS_SINCE_GATE = (
                      "test_kondo_spins_equal_the_abelian_route",
                      "tests/test_nrgsu2.py::"
                      "test_untruncated_poles_equal_dense_ed",
+                     "tests/test_nrgsu2.py::"
+                     "test_auto_route_gives_the_curves_of_the_abelian_route",
+                     "tests/test_nrgsu2.py::"
+                     "test_stop_rule_of_the_fixed_point_equals_the_abelian_"
+                     "route",
                      "tests/test_impurity_cluster_nrg_two_bath.py::"
                      "test_two_baths_against_block_ed",
                      "tests/test_impurity_cluster_nrg_two_bath.py::"

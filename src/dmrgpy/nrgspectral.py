@@ -135,14 +135,20 @@ class StartShell(object):
     F2 (None for one bath) is F of a second bath channel, the orbital
     that couples to a second Wilson chain: the shell then starts two
     channels, and iterate takes the sites of the two chains interleaved
-    (iterate, "Two channels")."""
+    (iterate, "Two channels").
+
+    Sp (None when it is not known) is the total S^+ between the
+    eigenstates, {(lab, up): <up|S^+|lab>} with up = lab + (0, 2). The
+    route on spin multiplets (nrgsu2, impurity_poles with su2) needs it,
+    and the abelian route does not read it."""
 
     def __init__(self, E, F, ops, shift, anti=None, omega=1.0, info=None,
-                 F2=None):
+                 F2=None, Sp=None):
         self.E, self.F, self.ops, self.shift = E, F, ops, shift
         self.anti, self.omega = anti, float(omega)
         self.info = {} if info is None else info
         self.F2 = F2
+        self.Sp = Sp
 
     @property
     def channels(self):
@@ -2391,6 +2397,18 @@ def _as_blocks(blocks):
             np.asarray(M, dtype=float) for (lo, up), M in blocks.items()}
 
 
+class ClusterEnergies(dict):
+    """The energies of a cluster by (Ne, 2Sz), a dict, that also carry
+    the total S^+ between its eigenstates: Sp {(lab, up): <up|S^+|lab>},
+    up = (Ne, 2Sz + 2). dense_cluster_blocks returns them, and
+    fermion_impurity_shell reads Sp off them when it is not given, so
+    that the shell can take the route on spin multiplets (nrgsu2)."""
+
+    def __init__(self, E, Sp=None):
+        dict.__init__(self, E)
+        self.Sp = Sp
+
+
 @capabilities.experimental("stm.nrg_cluster")
 def dense_cluster_blocks(H, cup, cdn, v=None, tips=None, tol=1e-10, v2=None):
     """The input of fermion_impurity_shell from a small cluster given in
@@ -2407,7 +2425,11 @@ def dense_cluster_blocks(H, cup, cdn, v=None, tips=None, tol=1e-10, v2=None):
 
     Returns (E, F, ops): E {(Ne, 2Sz): energies, ascending}, F {s:
     {(lower, upper): <lower|d_s|upper>}} and ops {name + "_up": (1,
-    blocks)}, as fermion_impurity_shell takes them."""
+    blocks)}, as fermion_impurity_shell takes them. E is a
+    ClusterEnergies, which also carries E.Sp, the total S^+ sum_i
+    c^dag_{i up} c_{i dn} between the eigenstates; fermion_impurity_shell
+    takes it from there, for the route on spin multiplets of
+    impurity_poles (su2)."""
     def dense(M):
         M = M.toarray() if hasattr(M, "toarray") else np.asarray(M)
         if np.max(np.abs(np.imag(M)), initial=0.0) > tol:
@@ -2480,7 +2502,19 @@ def dense_cluster_blocks(H, cup, cdn, v=None, tips=None, tol=1e-10, v2=None):
         for name, u in tips.items():
             w = weights(u)
             ops[str(name) + "_up"] = (1, blocks(w, 1), float(w @ w))
-    return E, (F if v2 is None else (F, F2)), ops
+    # the total S^+ between the eigenstates, block by block: the columns
+    # of a block only, not the matrix of the whole Fock space
+    Sp = {}
+    for lab in labs:
+        up = (lab[0], lab[1] + 2)
+        if up not in idx:
+            continue
+        iu, il = idx[up], idx[lab]
+        M = sum(cu[i][:, iu].T @ cd[i][:, il] for i in range(no))
+        M = V[up].T @ M @ V[lab]
+        if np.any(M):
+            Sp[(lab, up)] = M
+    return (ClusterEnergies(E, Sp), (F if v2 is None else (F, F2)), ops)
 
 
 def _orbital_sum(orb, v, name="v"):
@@ -2527,7 +2561,8 @@ def _combine_orbitals(F, v, tips, ops, v2=None):
 @capabilities.experimental("stm.nrg_cluster")
 def fermion_impurity_shell(E, F, ops=None, mu=0.0, window=None, qref=0,
                            ceiling=None, floor=None, omega=1.0, snap=SNAP,
-                           flip=True, info=None, v=None, tips=None, v2=None):
+                           flip=True, info=None, v=None, tips=None, v2=None,
+                           Sp=None):
     """The StartShell of a fermionic cluster alone, the impurity of the
     NRG; iterate then adds the Wilson site 0 with the hopping tD of
     d_s = the hybridizing orbital (impurity_poles).
@@ -2585,9 +2620,18 @@ def fermion_impurity_shell(E, F, ops=None, mu=0.0, window=None, qref=0,
     a cluster built in a complex gauge has to be brought to a real one
     first, and v of a combination is then in that gauge.
 
+    Sp: the total S^+ between the eigenstates of E, {(lab, up): <up|S^+|
+    lab>} with up = (Ne, 2Sz + 2), as dense_cluster_blocks gives it on
+    its E (ClusterEnergies.Sp, read from there when Sp is None). It is
+    relabeled and cut as the shell, and it lets impurity_poles and
+    impurity_didv take the route on spin multiplets (su2); a shell without
+    it takes the abelian route.
+
     Returns a StartShell, with info: mu, window, K0, the cut, the ground
     label, nstates, nstates_all (before the window) and channels (1 or
     2)."""
+    if Sp is None:
+        Sp = getattr(E, "Sp", None)
     if qref != int(qref) or int(qref) % 2:
         raise ValueError("qref must be even, so that (-1)^Q is the fermion "
                          "parity, got %r" % (qref,))
@@ -2738,8 +2782,20 @@ def fermion_impurity_shell(E, F, ops=None, mu=0.0, window=None, qref=0,
                nstates=int(sum(nk.values())),
                nstates_all=int(sum(len(e) for e in E.values())),
                channels=1 if F2 is None else 2)
+    Sps = None
+    if Sp is not None: # relabeled and cut as the shell
+        Sps = {}
+        for (lo, up), M in Sp.items():
+            lo, up = (int(lo[0]), int(lo[1])), (int(up[0]), int(up[1]))
+            if up != (lo[0], lo[1] + 2):
+                raise ValueError("Sp block %r does not raise 2Sz by 2"
+                                 % ((lo, up),))
+            lo, up = lab_of(lo), lab_of(up)
+            if lo in Es and up in Es:
+                M = np.asarray(M, dtype=float)
+                Sps[(lo, up)] = np.array(M[:len(Es[up]), :len(Es[lo])])
     return StartShell(Es, Fs, opsb, shift, anti=anti, omega=omega, info=out,
-                      F2=Fs2)
+                      F2=Fs2, Sp=Sps)
 
 
 START_CUT_TOL = 5e-3 # start_cut: warn above this share of the exchange weight (README 4)
@@ -2836,9 +2892,105 @@ def bath_hopping(Gamma, D=0.5, Lambda=2.0, mesh="zp"):
     return tD*np.sqrt(lambda_factor(Lambda)) if mesh == "mean" else tD
 
 
+# keywords of spectral_poles that the route on spin multiplets
+# (nrgsu2.spectral_poles) serves at these values only, and the ones it
+# does not read because they act only with one of those
+_SU2_SERVED = {"device": (None,), "store": ("lean",), "shells": (None,),
+               "flip": (None, True), "channels": (None,)}
+_SU2_UNREAD = ("step", "spill_dir")
+
+
+def _su2_route(start, su2, kwargs):
+    """The route of impurity_poles: (multiplets, reason). multiplets is
+    the nrgsu2.SU2Start of start for the route on spin multiplets, or
+    None for the abelian route; reason is None, or what keeps a shell
+    with the spin symmetry from that route, for the warning of "auto".
+
+    su2=False is the abelian route, with no check. su2="auto" takes the
+    route on multiplets when the shell carries the total S^+ (start.Sp),
+    has one bath, passes every check of nrgsu2.multiplets (to its SU2_TOL)
+    and kwargs asks for nothing that route does not serve (_SU2_SERVED);
+    a shell without Sp, or one that breaks the symmetry (a field), takes
+    the abelian route, which is the right one for it. su2=True takes the
+    route on multiplets and raises where "auto" would fall back. su2 may
+    also be the SU2Start of start, converted once by the caller."""
+    from . import nrgsu2
+    if isinstance(su2, nrgsu2.SU2Start):
+        su2, conv = True, su2
+    else:
+        conv = None
+        if not (su2 is True or su2 is False
+                or (isinstance(su2, str) and su2 == "auto")):
+            raise ValueError("su2 must be \"auto\", True or False, got %r"
+                             % (su2,))
+        if su2 is False:
+            return None, None
+    unserved = [] # what the route on multiplets does not serve
+    if getattr(start, "F2", None) is not None:
+        unserved.append("two baths")
+    for key, ok in _SU2_SERVED.items():
+        x = kwargs.get(key)
+        if key in kwargs and not any(x is y if not isinstance(y, str) else
+                                     isinstance(x, str) and x == y
+                                     for y in ok):
+            unserved.append("%s=%r" % (key, x) if key != "shells"
+                            else "shells")
+    if conv is None:
+        if getattr(start, "Sp", None) is None:
+            if su2 is True:
+                raise ValueError("su2=True needs the total S^+ between the "
+                                 "eigenstates of the shell (start.Sp): build "
+                                 "it with dense_cluster_blocks, or pass Sp to "
+                                 "fermion_impurity_shell")
+            return None, None
+        one = start
+        if getattr(start, "F2", None) is not None: # the symmetry of bath 1
+            one = StartShell(start.E, start.F, start.ops, start.shift,
+                             anti=start.anti, omega=start.omega,
+                             info=start.info, Sp=start.Sp)
+        try:
+            conv = nrgsu2.multiplets(one)
+        except nrgsu2.SU2Error:
+            if su2 is True:
+                raise
+            return None, None
+    if unserved:
+        why = ", ".join(unserved)
+        if su2 is True:
+            raise ValueError("su2=True: the route on spin multiplets does not "
+                             "take %s" % why)
+        return None, why
+    return conv, None
+
+
+def _warn_su2(why, caller):
+    warnings.warn("%s: the cluster has the spin symmetry, but the route on "
+                  "spin multiplets (nrgsu2, su2) does not take %s; the "
+                  "abelian route runs, which su2=False takes without this "
+                  "warning" % (caller, why), RuntimeWarning, stacklevel=4)
+
+
+def _su2_impurity_poles(conv, Gamma, n, Lambda, D, z, mesh, keep, T, wilson,
+                        step, kwargs):
+    """impurity_poles on the route on spin multiplets: nrgsu2.impurity_poles
+    on conv (an SU2Start), the same chain, tD, start_cut and checks, with
+    the fields of the abelian result that it lacks."""
+    from . import nrgsu2
+    if "tol" in kwargs:
+        raise TypeError("impurity_poles() got an unexpected keyword argument "
+                        "'tol'")
+    kw = {k: x for k, x in kwargs.items()
+          if k not in _SU2_SERVED and k not in _SU2_UNREAD}
+    r = nrgsu2.impurity_poles(conv, Gamma, n=n, Lambda=Lambda, D=D, z=z,
+                              mesh=mesh, keep=keep, T=T, wilson=wilson, **kw)
+    r.step, r.channels = step, 1
+    return r
+
+
 @capabilities.experimental("stm.nrg_cluster")
 def impurity_poles(start, Gamma, n=40, Lambda=2.0, D=0.5, z=0.0, mesh="zp",
-                   keep=2000, T=0.0, wilson=None, step="pair", **kwargs):
+                   keep=2000, T=0.0, wilson=None, step="pair", su2="auto",
+                   **kwargs):
     """Poles of the spectra of the operators of start, a cluster shell of
     fermion_impurity_shell, with the hybridizing orbital coupled to a
     flat band of half width D, Fermi level at mu of the shell,
@@ -2877,10 +3029,23 @@ def impurity_poles(start, Gamma, n=40, Lambda=2.0, D=0.5, z=0.0, mesh="zp",
     a pair, every site of it merged. chains holds the (eps, t) of the
     two chains as used, and site_channels the chain of each added site.
 
+    su2 picks the route (README of docs/new_methods/su2_nrg): "auto" (the
+    default) runs the NRG on spin multiplets (nrgsu2.impurity_poles, the
+    same poles to roundoff, faster since it diagonalizes one block per
+    multiplet instead of 2S+1) when the shell carries the total S^+
+    (start.Sp, from dense_cluster_blocks), has one bath, has the spin
+    symmetry to nrgsu2.SU2_TOL and no keyword asks for what that route
+    does not take (device, store other than "lean", shells, flip=False);
+    otherwise the abelian route of spectral_poles. A shell with the
+    symmetry that falls back for two baths or a keyword warns once,
+    naming it. True takes the route on multiplets and raises where "auto"
+    falls back; False is the abelian route. keep counts states on both
+    routes.
+
     Returns the NRGSpectrum with start_cut (the dict of start_cut), tD,
-    eps, t (the n-1 hoppings of the
-    chain), channels (1 or 2), share (total over sum_rule, the share of the weight that the
-    states of the shell hold) and, per shell n, emax_kept (the highest
+    eps, t (the n-1 hoppings of the chain), channels (1 or 2), su2 (the
+    route taken), share (total over sum_rule, the share of the weight
+    that the states of the shell hold) and, per shell n, emax_kept (the highest
     kept energy), ecut_next (that over the hopping of the next site:
     the separation of scales that the truncation needs, small is safe)
     and ecut_omega (that over omega_n)."""
@@ -2899,6 +3064,12 @@ def impurity_poles(start, Gamma, n=40, Lambda=2.0, D=0.5, z=0.0, mesh="zp",
                          "baths (fermion_impurity_shell with v2, or F as a "
                          "pair); this one has one bath, got Gamma=%r"
                          % (Gamma,))
+    conv, why = _su2_route(start, su2, kwargs)
+    if why is not None:
+        _warn_su2(why, "impurity_poles")
+    if conv is not None:
+        return _su2_impurity_poles(conv, Gamma, n, Lambda, D, z, mesh, keep,
+                                   T, wilson, step, kwargs)
     inter = F2 is not None and step == "interleaved"
     if inter:
         chains, meps, mt, chan = _interleaved_chains(n, Lambda, D, z, mesh,
@@ -2921,7 +3092,8 @@ def impurity_poles(start, Gamma, n=40, Lambda=2.0, D=0.5, z=0.0, mesh="zp",
     if T > 0.0:
         kwargs.setdefault("stop_omega", T/100.0)
     st = StartShell(start.E, start.F, start.ops, start.shift,
-                    anti=start.anti, omega=D, info=start.info, F2=F2)
+                    anti=start.anti, omega=D, info=start.info, F2=F2,
+                    Sp=getattr(start, "Sp", None))
     keep0 = kwargs.setdefault("keep0", None)
     cut = start_cut(st, keep, keep0, D=D,
                     Gamma=Gamma if F2 is None else sum(Gamma))
@@ -2945,6 +3117,7 @@ def impurity_poles(start, Gamma, n=40, Lambda=2.0, D=0.5, z=0.0, mesh="zp",
     r.start_cut = cut
     r.tD, r.eps, r.t = tD, eps, t
     r.channels = 1 if F2 is None else 2
+    r.su2 = False
     r.Gamma, r.D, r.Lambda, r.z, r.mesh = Gamma, D, Lambda, z, mesh
     r.share = (r.total/r.sum_rule if r.sum_rule else None)
     emax = np.array(r.emax_kept)
@@ -2963,7 +3136,7 @@ SHARE_TOL = 0.99 # and below this share of the sum rule in the window
 
 @capabilities.experimental("stm.nrg_cluster")
 def impurity_didv(es, start, Gamma, T, nz=8, b=0.15, omega0=None,
-                  spin_factor=2.0, **kwargs):
+                  spin_factor=2.0, su2="auto", **kwargs):
     """dI/dV of a tip on each orbital of start (fermion_impurity_shell)
     at the biases es (in the energy unit of the cluster, Fermi level of
     the metal at 0; Gamma a pair for a start of two baths, as in
@@ -2973,7 +3146,10 @@ def impurity_didv(es, start, Gamma, T, nz=8, b=0.15, omega0=None,
     (curve, thermal_didv, omega0 default T/4; at T = 0 the floor of
     curve, one for all twists). spin_factor multiplies the spin-up
     spectrum: 2 is the sum over spin, which SU(2) allows. Extra keywords
-    go to impurity_poles (n, Lambda, D, mesh, keep, ...).
+    go to impurity_poles (n, Lambda, D, mesh, keep, ...). su2 is the
+    route of impurity_poles, decided once for all twists (one conversion
+    to multiplets, one warning of a fall-back); info["su2"] is the route
+    taken.
 
     The comb of the twist average is checked: info["comb"][name] is half
     the largest difference between the averages over the even and the
@@ -3000,15 +3176,21 @@ def impurity_didv(es, start, Gamma, T, nz=8, b=0.15, omega0=None,
 
     Returns (es, {name: dI/dV}, info) with info["results"] (the
     NRGSpectrum of each twist), info["z"], info["A_z"] ({name: curve
-    per twist}), info["comb"], info["share"] and info["start_cut"]."""
+    per twist}), info["comb"], info["share"], info["start_cut"] and
+    info["su2"]."""
     from .ysrtk.zaverage import twists
     es = np.asarray(es, dtype=float)
     if T < 0.0:
         raise ValueError("T must be >= 0, got %r" % (T,))
     zs = twists(nz)
+    conv, why = _su2_route(start, su2, kwargs)
+    if why is not None:
+        _warn_su2(why, "impurity_didv")
+    route = False if conv is None else conv
     with warnings.catch_warnings(): # the cut of shell 0 warns once, below
         warnings.filterwarnings("ignore", message="the start shell is cut")
-        res = [impurity_poles(start, Gamma, z=z, T=T, **kwargs) for z in zs]
+        res = [impurity_poles(start, Gamma, z=z, T=T, su2=route, **kwargs)
+               for z in zs]
     cut = res[0].start_cut
     _warn_start_cut(cut, res[0].keep, res[0].keep0, START_CUT_TOL)
     floor = FLOOR*max(r.omega_n[-1] for r in res)
@@ -3048,4 +3230,4 @@ def impurity_didv(es, start, Gamma, T, nz=8, b=0.15, omega0=None,
                       "curve against a larger window (more stored states, "
                       "dn)" % share, RuntimeWarning, stacklevel=2)
     return es, out, dict(results=res, z=zs, A_z=Az, comb=comb, share=share,
-                         start_cut=cut)
+                         start_cut=cut, su2=conv is not None)
