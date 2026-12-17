@@ -48,6 +48,19 @@ that we do not recommend building it now.
   to need 1000 states or more after those steps, or if the mixing of
   spins on long clusters is shown to move the curve.
 
+## Correction of the same night
+
+This plan took two premises from the count of multiplets: that the
+bond of the head is not what limits it, and that the wall is the
+certificate or the join. A measurement made after it (d22,
+`/l/ladovj1/agents/bchange/run/`) refutes both. On the 10-orbital head
+the curve moves by 0.19 of the peak from maxm 128 to 256, the join
+moves it by 0.02 at most, and `basis_change` at 128 under-reads that
+error by about a factor of two. A larger bond does move the result, so
+the gain of a cheaper bond, from the block sweep or from multiplets, is
+worth more than this plan assumes. Its verdict on stage 1 should be
+read again with that in mind.
+
 ## Where the head stands today
 
 The head is the cluster plus the first `nh` = 14 Wilson sites, a

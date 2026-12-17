@@ -5,6 +5,20 @@ dimension of the cluster NRG with an MPS head (`nrgclustermps.py`). This
 is a measurement only, the author's pick of 2026-12-17, and nothing in
 `src/` changed. The script is `head_multiplets.py` in this folder.
 
+## Correction of the same night
+
+A second measurement of 2026-12-17 on the same head (d22,
+`/l/ladovj1/agents/bchange/run/`) refutes the guess at the end of this
+note, that the joined directions carry `basis_change`. The certificate
+comes from the NRG tail at |w| 0.09 to 0.18, where the peak sits just
+below the fade. With the head alone the plain basis is exactly SU(2)
+closed and still gives 0.236, and the joined, R-averaged and JOIN_TOL
+variants all give 0.22 to 0.24. The bond is the wall after all: the
+curve moves by 0.19 of the peak from maxm 128 to 256, while the energy
+at 128 is within 2e-7 of 512. So `basis_change` at 128 under-reads the
+error, since the heads at 64 and 128 share one error that only 256
+removes. The record is in `../impurity_cluster_nrg/README.md`.
+
 ## The question
 
 The cluster NRG with an MPS head solves the cluster and the first 14
