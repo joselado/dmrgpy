@@ -34,3 +34,8 @@ public API.
   against exact evolution, for the basis-update and Galerkin integrator
   in place of two-site TDVP under a dissipative generator (CLIK-MPS and
   `Lindblad_Chain`). Not in `src/` yet.
+- `kpm_nrg_shells/`: a feasibility study, with prototypes and measured
+  costs, of the kernel polynomial method, purification and
+  Chebyshev-filtered subspace iteration in place of the block `eigh`
+  of the exact-shell NRG. The answer is no-go; two exact savings came
+  out of it. Not in `src/`.
