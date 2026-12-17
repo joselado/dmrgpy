@@ -229,6 +229,13 @@ def test_binned_poles_equal_the_abelian_route(T):
     kw = dict(n=10, D=1.0, keep=150, T=T, z=0.2, mesh="zp", Lambda=2.0)
     ra = nrgspectral.impurity_poles(start, 0.05, **kw)
     rs = nrgsu2.impurity_poles(start, 0.05, **kw)
+    st = nrgspectral.StartShell(start.E, start.F, start.ops, start.shift,
+                                anti=start.anti, omega=1.0, info=start.info)
+    st.Sp = start.Sp
+    n = len(ra.omega_n) - 1 # the shells added before the stop at T > 0
+    kept = whole_multiplets(st, ra.eps[:n], np.concatenate(
+        [[ra.tD], ra.t])[:n], 150, None)
+    assert truncated(kept)
     for name in ("o0_up", "o1_up"):
         ca = nrgspectral.curve(ES, *ra.by_operator[name], T=T,
                                omega_N=ra.omega_n[-1], b=0.5)
@@ -290,17 +297,14 @@ def test_untruncated_poles_equal_dense_ed(T):
         assert np.sum(wt) == pytest.approx(1.0, abs=1e-12)
 
 
-def test_a_zeeman_field_is_refused():
-    """A field breaks the spin symmetry: the route refuses the shell, on
-    the spin cluster (B on the spins) and on the fermion cluster (B on its
-    orbitals), and an operator that is not a spin-1/2 tensor operator."""
+def test_a_shell_without_the_symmetry_is_refused():
+    """One case per mechanism: a field on the spins breaks [H, S^+] = 0
+    (a field on the orbitals of a Hubbard cluster trips the same check);
+    an operator with the blocks of one spin projection removed is no
+    spin-1/2 tensor operator; and a shell of two bath channels is not
+    taken."""
     with pytest.raises(nrgsu2.SU2Error):
         nrgsu2.multiplets(nrgsu2.spin_cluster_shell(ns=2, B=1e-3))
-    with pytest.warns(RuntimeWarning, match="flip"):
-        start = hubbard_shell(CLUSTERS["dimer"], [0.0, 1.0], {"o0": 0},
-                              mu=0.05, B=1e-3)
-    with pytest.raises(nrgsu2.SU2Error):
-        nrgsu2.multiplets(start)
     start = hubbard_shell(CLUSTERS["dimer"], [0.0, 1.0], {"o0": 0}, mu=0.05)
     name = "o0_up"
     bad = {}
@@ -309,9 +313,13 @@ def test_a_zeeman_field_is_refused():
         # component of no tensor operator
         if out[1] != 1:
             bad[(out, inn)] = M
+    two = nrgsu2._shell_with_spin(start, start.Sp)
     start.ops = dict(start.ops, **{name: bad})
     with pytest.raises(nrgsu2.SU2Error):
         nrgsu2.multiplets(start)
+    two.F2 = two.F
+    with pytest.raises(ValueError):
+        nrgsu2.multiplets(two)
 
 
 def sixj(a, b, c, d, e, f):

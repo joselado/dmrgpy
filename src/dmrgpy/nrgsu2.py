@@ -474,6 +474,9 @@ def multiplets(start, tol=SU2_TOL):
     d(Q, 2S) - d(Q, 2S + 2) in every block; and f^dag of the last site
     and every operator are spin-1/2 tensor operators (their abelian blocks
     rebuilt from the reduced elements by Wigner-Eckart)."""
+    if getattr(start, "F2", None) is not None:
+        raise ValueError("nrgsu2 runs one bath channel; a start shell of two "
+                         "channels (start.F2) goes to nrgspectral")
     Sp = getattr(start, "Sp", None)
     if Sp is None:
         raise ValueError("the start shell holds no total S^+ (start.Sp): "

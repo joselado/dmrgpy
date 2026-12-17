@@ -22,8 +22,9 @@ public API.
   `nrgspectral.py` and `nrgmps.py`
   (`ysr.get_stm_spectrum(submode="NRG")`).
 - `su2_nrg/`: the exact-shell NRG of `nrgspectral.py` on spin
-  multiplets at zero field, with reduced matrix elements, the same poles
-  and about ten times less diagonalization, in `nrgsu2.py`.
+  multiplets at zero field, with reduced matrix elements: the same
+  poles, 5 to 6 times faster on a cluster of 4096 states, in
+  `nrgsu2.py`.
 - `chains_on_metal/`: several spins of a chain on a metal, each with its
   own Wilson chain (`ysr.spin_chain_on_metal(site=[...])`), and a chain
   whose spin on the metal is an Anderson level

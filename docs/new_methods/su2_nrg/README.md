@@ -209,18 +209,19 @@ the tips. "Resolvent" is sum W/(z - w) of the raw poles at eight complex
 z with Im z from 0.001 to 0.2, in units of its largest value.
 "Curve" is `nrgspectral.curve` with b = 0.5 on a logarithmic grid of
 |w| from 1e-5 to 1, in units of its peak, the broadened A(w) also at
-T > 0. The tests assert 1e-10. The measured values are below.
+T > 0. The tests assert 1e-10. The measured values are below, and
+`checks.py` here prints them again.
 
 | Case (test) | T | keep | resolvent | curve | total - sum rule |
 |---|---|---|---|---|---|
-| Anderson level, 5 sites, untruncated | 0 | all | 4.7e-14 | 2.1e-13 | 2.2e-16 |
+| Anderson level, 5 sites, untruncated | 0 | all | 4.7e-14 | 2.0e-13 | 2.2e-16 |
 | Anderson level, 12 sites | 0 | 40 | 2.1e-14 | 1.1e-14 | 1.3e-15 |
 | Anderson level, 12 sites | 0.02 | 40 | 1.5e-14 | 8.0e-15 | 1.4e-15 |
 | Hubbard dimer, v = (0.6, 0.8) | 0 | 120 | 1.4e-13 | 1.4e-14 | 1.8e-15 |
 | Hubbard dimer, v = (0, 1) | 0.03 | 120 | 2.2e-13 | 9.6e-14 | 2.2e-15 |
 | Hubbard trimer, v = (0, 0.6, 0.8) | 0 | 150 | 2.7e-14 | 7.9e-14 | 8.9e-16 |
 | Two Kondo spins, tip vertex | 0 | 60 | 9.9e-15 | 3.2e-15 | 5.6e-17 |
-| Two Kondo spins, tip vertex | 0.05 | 60 | 2.3e-14 | 6.0e-15 | 5.6e-17 |
+| Two Kondo spins, tip vertex | 0.05 | 60 | 2.2e-14 | 6.0e-15 | 5.6e-17 |
 | Two Kondo spins, local density | 0 | 60 | 8.8e-15 | 3.6e-15 | 4.4e-16 |
 | Hubbard dimer, binned, 10 sites | 0 | 150 | | 1.4e-15 | 1.8e-15 |
 | Hubbard dimer, binned, 10 sites | 0.03 | 150 | | 1.9e-14 | 2.2e-15 |
@@ -240,12 +241,12 @@ resolvent differs by 2.5e-14 of its peak at T = 0 and 3.7e-14 at
 T = 0.04, and the sum rule holds to 1.8e-15. This is the check that
 does not rest on the abelian route.
 
-`test_a_zeeman_field_is_refused` checks one refusal per mechanism: a
-field on the spins of a Kondo shell, a field on the orbitals of a
-Hubbard cluster (where `fermion_impurity_shell` also switches its flip
-average off), and an operator with the blocks of one spin projection
-removed, which is no tensor operator. The fifteen tests take 2 s on one
-core.
+`test_a_shell_without_the_symmetry_is_refused` checks one refusal per
+mechanism: a field on the spins of a Kondo shell, which breaks
+[H, S^+] = 0 (a field on the orbitals of a Hubbard cluster trips the
+same check), an operator with the blocks of one spin projection
+removed, which is no tensor operator, and a shell of two bath channels.
+The fifteen tests take about 2 s on one core.
 
 ## 6. Timings on the hub cluster of six orbitals
 
