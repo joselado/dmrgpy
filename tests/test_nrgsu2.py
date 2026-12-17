@@ -312,3 +312,94 @@ def test_a_zeeman_field_is_refused():
     start.ops = dict(start.ops, **{name: bad})
     with pytest.raises(nrgsu2.SU2Error):
         nrgsu2.multiplets(start)
+
+
+def sixj(a, b, c, d, e, f):
+    """{a b c; d e f}, every argument doubled, by Racah's formula: the
+    second derivation of the coefficients (README section 2)."""
+    from fractions import Fraction
+    from math import factorial as fa, sqrt
+
+    def tri(x, y, z):
+        if (x + y + z) % 2 or z > x + y or z < abs(x - y):
+            return None
+        return Fraction(fa((x + y - z)//2)*fa((x - y + z)//2)
+                        *fa((-x + y + z)//2), fa((x + y + z)//2 + 1))
+
+    ts = [tri(a, b, c), tri(a, e, f), tri(d, b, f), tri(d, e, c)]
+    if any(x is None for x in ts):
+        return 0.0
+    pre = ts[0]*ts[1]*ts[2]*ts[3]
+    lo = max(a + b + c, a + e + f, d + b + f, d + e + c)//2
+    hi = min(a + b + d + e, b + c + e + f, c + a + f + d)//2
+    s = Fraction(0)
+    for t in range(lo, hi + 1):
+        den = (fa(t - (a + b + c)//2)*fa(t - (a + e + f)//2)
+               *fa(t - (d + b + f)//2)*fa(t - (d + e + c)//2)
+               *fa((a + b + d + e)//2 - t)*fa((b + c + e + f)//2 - t)
+               *fa((c + a + f + d)//2 - t))
+        s += Fraction((-1)**t*fa(t + 1), den)
+    return float(s)*sqrt(float(pre))
+
+
+def phase(x2):
+    """(-1)^(x2/2) for an even x2."""
+    assert x2 % 2 == 0
+    return -1.0 if (x2//2) % 2 else 1.0
+
+
+S2 = (0, 1, 0) # doubled spin of the site multiplets a = 0, 1, 2
+C_DAG = {(1, 0): 1.0, (2, 1): -np.sqrt(2.0)} # <a'||c^dag||a>
+C_TILDE = {(0, 1): np.sqrt(2.0), (1, 2): 1.0} # <a'||c~||a>, c~_q = -2q c_-q
+
+
+def test_recoupling_coefficients_have_their_closed_forms():
+    """The coefficients of one step, computed in nrgsu2 by sums over
+    Clebsch-Gordan coefficients at one member, against their closed forms
+    with 6j symbols from the formulas of Edmonds 7.1.6 to 7.1.8 in the
+    convention of the module (README section 2), on every spin up to 6."""
+    n = 0
+    for sl in range(0, 13):
+        for a in range(3):
+            for s in (sl + S2[a], sl - S2[a]):
+                if s < 0:
+                    continue
+                # an operator of the old shell, l -> l'
+                for slp in (sl + 1, sl - 1):
+                    for sp in (s + 1, s - 1):
+                        if slp < 0 or sp < 0 or abs(sp - slp) > S2[a] or \
+                                sp > slp + S2[a]:
+                            continue
+                        ref = (phase(slp + S2[a] + s + 1)
+                               *np.sqrt((s + 1)*(slp + 1))
+                               *sixj(slp, sp, S2[a], s, sl, 1))
+                        assert nrgsu2.old_coef(sl, slp, a, s, sp) == \
+                            pytest.approx(ref, abs=1e-13)
+                        n += 1
+                # c^dag of the site, a -> a + 1
+                if a < 2:
+                    ap = a + 1
+                    for sp in (s + 1, s - 1):
+                        if sp < 0 or sp not in (sl + S2[ap], sl - S2[ap]):
+                            continue
+                        ref = (phase(sl + S2[a] + sp + 1)
+                               *np.sqrt((s + 1)*(S2[ap] + 1))
+                               *sixj(S2[ap], sp, sl, s, S2[a], 1)
+                               *C_DAG[(ap, a)])
+                        assert nrgsu2.new_coef(sl, a, ap, s, sp) == \
+                            pytest.approx(ref, abs=1e-13)
+                        n += 1
+                # the hopping f^dag_q c_q, (l a) -> (l' a - 1)
+                if a > 0:
+                    ap = a - 1
+                    for slp in (sl + 1, sl - 1):
+                        if slp < 0 or s not in (slp + S2[ap], slp - S2[ap]):
+                            continue
+                        ref = (phase(sl + S2[ap] + s + 1)
+                               *sixj(slp, sl, 1, S2[a], S2[ap], s)
+                               *np.sqrt((slp + 1)*(S2[ap] + 1))
+                               *C_TILDE[(ap, a)])
+                        assert nrgsu2.hop_coef(sl, a, slp, ap, s) == \
+                            pytest.approx(ref, abs=1e-13)
+                        n += 1
+    assert n > 100
