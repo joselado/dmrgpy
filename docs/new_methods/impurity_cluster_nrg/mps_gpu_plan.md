@@ -853,8 +853,26 @@ projections of rows 4.9 s and the gauge of the stacks 3.2 s, all in
 double but the first. So on this card the rest of TASK in double, not
 the apply, is what is left.
 
-The same timing on one V100 (fast float64, so the gain of float32 there
-is the question) is prepared with the driver `task_precision_timing.py`,
-at maxm 128 and 256, in a job script that stays machine-local like the
-other job scripts of this folder (`task_precision_v100.sbatch`). It has
-not run yet.
+The same timing ran on one V100 of Triton (16 GB, `gpu-v100-16g`, job
+22371413, 27 min) with the driver `task_precision_timing.py`, in a job
+script that stays machine-local like the other job scripts of this
+folder (`task_precision_v100.sbatch`). NumPy ran on one core of the
+same node (Xeon E5-2698 v4). The head at maxm 256 is another solve of
+the same model (s10m256), so its NumPy run is the reference there:
+
+| route | maxm 128 cold | maxm 128, z = 0.5 | maxm 128 warm | maxm 256 cold | maxm 256 warm | curve off NumPy |
+|---|---|---|---|---|---|---|
+| NumPy, one core | 163 s | | | 1093 s | | 0 |
+| JAX float64 | 30 s | 22 s | 17 s | 45 s | 32 s | 3.4e-14 (256: 2.5e-14) |
+| JAX float32 | 29 s | 21 s | 16 s | 41 s | 27 s | 7.2e-7 at z = 0.5 (256: 5.0e-6) |
+
+Each cold run compiles 136 to 192 kernels in 14 to 15 s, 5 s on the
+other twist. On this card float64 runs at half the float32 rate, so
+float32 gains only 3 to 15%, against 1.7 times on the A2000. What
+matters here is the card itself: warm, TASK in float64 is 10 times
+faster than one core at maxm 128 and 34 times at 256, where it was 1089
+s of a twist of 1866 s. Every single-precision run read its estimate at
+1.5e-6 to 2.1e-6 of the peak, under its bound of 3e-4, and none warned.
+So float32 is for cards with slow float64 (the A2000 and other
+workstation cards), and on a V100 or a data-centre card float64 is the
+choice.
