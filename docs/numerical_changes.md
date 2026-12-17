@@ -4395,4 +4395,6 @@ frequency inside the band and `eta=0.2` neither route converges, and
 (`tests/test_sketched_sum.py`, `tests/test_bicgstab_residual_check.py`).
 
 The residual that `applyinverse` reports and checks is measured with the
-sketch too, and is low by less than 1% of itself.
+sketch too, and is low by less than 1% of itself. Where `maxm` limits the
+solve, the residual of the BiCGSTAB answer can be up to 2 times larger than
+before (2.4e-2 against 1.1e-2 at 100 sites and `maxm=32`).

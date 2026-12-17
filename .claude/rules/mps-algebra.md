@@ -93,5 +93,8 @@ is read or edited.
   recursion, since it leaks up to 1e-3 of the weight per step
   (`test_sketched_sum.py`). The residual of a solve
   (`residual_norm`, the sweeps of `inverse_solver="sweep"`) is the norm of a
-  sketch at `implicit.RESIDUAL_WEIGHT` = 1e-3; do NOT raise it to 1e-1,
-  where the norm came out 29 to 54% low.
+  sketch at `implicit.RESIDUAL_WEIGHT` = 1e-3 shared by the bonds; do NOT
+  raise it to 1e-1 (29 to 54% low), and do NOT give it to every bond (4% low
+  at 100 sites). In the sketched BiCGSTAB the solution x is summed exactly:
+  sketched too, the residual at 100 sites was 6 times the old one, since the
+  error of a sketch is in random directions, which A amplifies.

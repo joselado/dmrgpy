@@ -10117,16 +10117,33 @@ divided by a small Schmidt value, which single precision needs.
 (`inverse_solver="sweep"`) measure ||A x - b||. Formed exactly it costs the
 cube of the bond dimensions of A and x together, and with long-range
 couplings this was 70 to 90% of the whole solve. The sketch compresses
-A x - b to a weight of 1e-3 per bond and reads its norm
+A x - b to a weight of 1e-3, shared by the bonds, and reads its norm
 (`implicit._residual`, `Chain::residual_with`). The norm is low by less than
-1%, and it has no floor next to a level, as the exact one. Whole solves on
+1% (0.04% at 20 and at 100 sites; at 1e-3 per bond it was 4% low at 100),
+and it has no floor next to a level, as the exact one. Whole solves on
 20 sites at `maxm=60` with a shift of 1 below the band:
 
 | solver, couplings | `"python"`, before and now | v3, before and now |
 |---|---|---|
-| BiCGSTAB, range 4 | 15.5 s, 6.1 s | 8.5 s, 2.1 s |
-| BiCGSTAB, all-to-all | 23.7 s, 6.7 s | 21.6 s, 2.3 s |
+| BiCGSTAB, range 4 | 15.5 s, 12.0 s | 8.5 s, 3.8 s |
+| BiCGSTAB, all-to-all | 23.7 s, 11.6 s | 21.6 s, 3.9 s |
 | sweeps, range 4 | 24.7 s, 7.0 s | 13.8 s, 2.3 s |
+
+**BiCGSTAB where `maxm` limits the solve.** A sketch drops its weight in
+random directions, and A amplifies these by the bandwidth, where an SVD
+drops mostly weight at low energy. So the solution x is summed exactly and
+truncated by SVDs, and only the other vectors are sketched. The recurrence
+also starts again from b - A x as long as the true residual halves.
+Heisenberg chain on v3, `maxm=32`, shift 1 below the band, relative residual
+and time:
+
+| sites | `"deterministic"` | all sketched | x exact, with the restart (now) | `inverse_solver="sweep"` |
+|---|---|---|---|---|
+| 30 | 2.2e-3, 6.4 s | 3.8e-3, 0.7 s | 1.8e-3, 2.3 s | 5.6e-4, 1.1 s |
+| 50 | 4.8e-3, 16.6 s | 1.4e-2, 2.4 s | 5.9e-3, 5.2 s | 2.0e-3, 2.2 s |
+| 100 | 1.1e-2, 46.5 s | 6.9e-2, 3.6 s | 2.4e-2, 18 s | 7.0e-3, 4.9 s |
+
+The sweeps are the better solver here, in time and in residual.
 
 **Where it does not help.** `CVM_explicit`, `inverse_solver="sweep"`, DMRG
 and TDVP form no MPO-MPS product. The other applies with no truncation at all (the right-hand sides of the

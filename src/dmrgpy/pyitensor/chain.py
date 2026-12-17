@@ -3520,23 +3520,43 @@ class Chain:
         def add(*terms):
             return sketched_sum(terms, cutoff=self.cutoff, maxdim=self.maxm,
                                 rng=rng)
-        x = b
-        r = add((1.0, None, b), (-1.0, A, x))
-        r0, p = r, r
-        for k in range(max_it):
-            Ap = add((1.0, A, p))
-            rho = inner(r0, r)
-            alpha = rho / inner(r0, Ap)
-            s = add((1.0, None, r), (-alpha, None, Ap))
-            As = add((1.0, A, s))
-            w = inner(As, s) / inner(As, As)
-            x = add((1.0, None, x), (alpha, None, p), (w, None, s))
-            r = add((1.0, None, s), (-w, None, As))
-            if np.sqrt(abs(inner(r, r).real)) <= tol:
+        # The residual r of the recurrence leaves the true one as the
+        # truncations of x add up (v3, 100 sites at maxm 32: a true 6.9e-2
+        # of ||b|| when r had converged), so a recurrence that ends starts
+        # again from b - A x, as long as the true residual halves
+        #
+        # x is summed exactly and truncated once by SVDs. A sketch drops its
+        # weight in random directions, which A amplifies by the bandwidth,
+        # and an SVD mostly at low energy: in the same case on v3 the
+        # residual was 5.7e-2 with x sketched too, against 2.0e-2
+        from .implicit import _residual
+        x = best = b
+        lowest, k = np.inf, 0
+        while k < max_it:
+            r = add((1.0, None, b), (-1.0, A, x))
+            r0, p = r, r
+            while k < max_it:
+                k += 1
+                Ap = add((1.0, A, p))
+                rho = inner(r0, r)
+                alpha = rho / inner(r0, Ap)
+                s = add((1.0, None, r), (-alpha, None, Ap))
+                As = add((1.0, A, s))
+                w = inner(As, s) / inner(As, As)
+                x = sum_many([x, p * alpha, s * w], cutoff=self.cutoff,
+                             maxdim=self.maxm, method="exact")
+                r = add((1.0, None, s), (-w, None, As))
+                if np.sqrt(abs(inner(r, r).real)) <= tol:
+                    break
+                beta = (alpha / w) * inner(r0, r) / rho
+                p = add((1.0, None, r), (beta, None, p), (-beta * w, None, Ap))
+            res = _residual(A, x, b, sketch=True)
+            halved = res < 0.5 * lowest
+            if res < lowest:
+                best, lowest = x, res
+            if res <= tol or not halved:
                 break
-            beta = (alpha / w) * inner(r0, r) / rho
-            p = add((1.0, None, r), (beta, None, p), (-beta * w, None, Ap))
-        return x
+        return best
 
     def _bicstab(self, A, b, tol, max_it):
         if self.compress_method != "deterministic" and not self.sector:

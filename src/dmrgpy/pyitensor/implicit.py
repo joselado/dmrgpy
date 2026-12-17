@@ -353,7 +353,7 @@ def implicit_factor(psi, H, beta, shift, cutoff, maxdim, nsweeps=1,
     return x
 
 
-# The weight that a sketched residual may drop per bond
+# The weight that a sketched residual may drop, over all the bonds
 RESIDUAL_WEIGHT = 1e-3
 
 
@@ -368,13 +368,14 @@ def _residual(A, x, psi, sketch=False):
     sketch=True compresses the difference to the weight RESIDUAL_WEIGHT by
     the random sketch of sketch.py, at a cost linear in the bond dimension
     of A. The norm comes out low by less than 1%, and it has no floor
-    either. The exact form was 70 to 90% of a solve with long-range
+    either. The weight is shared by the bonds: at 1e-3 per bond the norm
+    was 4% low on 100 sites. The exact form was 70 to 90% of a solve with long-range
     couplings (20 sites, maxm 60, 2026-12-17)."""
     if sketch:
         from .mpsalgebra import sketchable, sketched_sum
         parts = [(1.0, A, x), (-1.0, None, psi)]
         if sketchable(parts):
-            r = sketched_sum(parts, cutoff=RESIDUAL_WEIGHT)
+            r = sketched_sum(parts, cutoff=RESIDUAL_WEIGHT/(x.length() - 1))
             return float(bk.to_host(bk.xp().linalg.norm(
                 r.A(r.length()).array)))
     Ax = applyMPO(A, x, cutoff=0.0, maxdim=None, method="exact")

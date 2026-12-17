@@ -1953,8 +1953,8 @@ class Chain
     // times (0.54 against 2.4e-7 on 8 sites at ||x||/||b|| = 9e7), and
     // <r|r> by innerC is a difference of numbers of order ||b||^2. The MPO
     // is built at mpomaxm_, which the check lifts. Dense indices only.
-    // With the sketch A x - b is compressed to a weight of 1e-3 per bond
-    // instead, as "python"'s residual_norm does: low by less than 1%, with
+    // With the sketch A x - b is compressed to a weight of 1e-3, shared by
+    // the bonds, as "python"'s residual_norm does: low by less than 1%, with
     // no floor either, at a cost linear in the bond dimension of A.
     double
     residual_norm(std::vector<MOTerm> const& terms, MPS const& x,
@@ -3800,7 +3800,7 @@ class Chain
             {
             std::mt19937_64 rng(0);
             auto r = sketch::compress_sum({{1.0,&A,&x},{-1.0,nullptr,&b}},
-                                          1000000,1E-3,rng);
+                                          1000000,1E-3/(length(x)-1),rng);
             return norm(r(length(r)));
             }
         auto Ax = exact_apply_mpo(A,x);
@@ -15055,24 +15055,50 @@ class Chain
         double cut = args.getReal("Cutoff",cutoff_);
         auto add = [&](std::vector<sketch::Term> const& t)
             { return sketch::compress_sum(t,maxdim,cut,rng); };
-        MPS x = b;
-        MPS r = add({{1.0,nullptr,&b},{-1.0,&A,&x}});
-        MPS r0 = r, p = r;
-        for (int k=0;k<max_it;++k)
+        // The residual r of the recurrence leaves the true one as the
+        // truncations of x add up (100 sites at maxm 32: a true 6.9e-2 of
+        // ||b|| when r had converged), so a recurrence that ends starts
+        // again from b - A x, as long as the true residual halves
+        //
+        // x is summed exactly and truncated once by SVDs. A sketch drops its
+        // weight in random directions, which A amplifies by the bandwidth,
+        // and an SVD mostly at low energy: at 100 sites and maxm 32 the
+        // residual was 5.7e-2 with x sketched too, against 2.0e-2
+        auto exact_x = [&](Cplx a, MPS const& p, Cplx w, MPS const& s, MPS x)
             {
-            MPS Ap = add({{1.0,&A,&p}});
-            Cplx rho = innerC(r0,r);
-            Cplx alpha = rho/innerC(r0,Ap);
-            MPS s = add({{1.0,nullptr,&r},{-alpha,nullptr,&Ap}});
-            MPS As = add({{1.0,&A,&s}});
-            Cplx w = innerC(As,s)/innerC(As,As);
-            x = add({{1.0,nullptr,&x},{alpha,nullptr,&p},{w,nullptr,&s}});
-            r = add({{1.0,nullptr,&s},{-w,nullptr,&As}});
-            if (std::sqrt(std::abs(innerC(r,r).real()))<=tol) break;
-            Cplx beta = (alpha/w)*innerC(r0,r)/rho;
-            p = add({{1.0,nullptr,&r},{beta,nullptr,&p},{-beta*w,nullptr,&Ap}});
+            MPS ap = p, ws = s;
+            ap *= a;
+            ws *= w;
+            x = exact_sum_right_canonical({x,ap,ws});
+            x.position(length(x),args);
+            return x;
+            };
+        MPS x = b, best = b;
+        double lowest = std::numeric_limits<double>::infinity();
+        for (int k=0;k<max_it;)
+            {
+            MPS r = add({{1.0,nullptr,&b},{-1.0,&A,&x}});
+            MPS r0 = r, p = r;
+            for (;k<max_it;++k)
+                {
+                MPS Ap = add({{1.0,&A,&p}});
+                Cplx rho = innerC(r0,r);
+                Cplx alpha = rho/innerC(r0,Ap);
+                MPS s = add({{1.0,nullptr,&r},{-alpha,nullptr,&Ap}});
+                MPS As = add({{1.0,&A,&s}});
+                Cplx w = innerC(As,s)/innerC(As,As);
+                x = exact_x(alpha,p,w,s,x);
+                r = add({{1.0,nullptr,&s},{-w,nullptr,&As}});
+                if (std::sqrt(std::abs(innerC(r,r).real()))<=tol) { ++k; break; }
+                Cplx beta = (alpha/w)*innerC(r0,r)/rho;
+                p = add({{1.0,nullptr,&r},{beta,nullptr,&p},{-beta*w,nullptr,&Ap}});
+                }
+            double res = residual_with(A,x,b);
+            bool halved = res<0.5*lowest;
+            if (res<lowest) { best = x; lowest = res; }
+            if (res<=tol || !halved) break;
             }
-        return x;
+        return best;
         }
 
     // the recurrence before 2026-11-21, kept for a conserved sector
