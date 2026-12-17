@@ -311,4 +311,6 @@ moved by rounding. At T > 0, as in the table above, nothing changes.
   elements, with an index for the repeated ones.
 - The hand-over of a DMRG head (`nrgmps`, `nrgclustermps`): it gives a
   basis in (Q, 2Sz) whose members are not exact multiplets under
-  truncation.
+  truncation. `head_multiplets.md` measures how many states per
+  multiplet the cluster head holds (about 2.2 at the cut) and how far
+  its plain and joined hand-over bases are from closed.
