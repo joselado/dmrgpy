@@ -99,7 +99,9 @@ and 21 s warm on the RTX A2000, against 117, 48 and 36 s in double and
 180 s for NumPy on one core
 (`docs/new_methods/impurity_cluster_nrg/mps_gpu_plan.md`, section 17).
 `test_task_gpu_backend.py` runs it against ED and
-`test_nrgclustermps_deferred_task.py` against NumPy (full suite only).
+`test_the_finish_on_jax_gives_the_numpy_curves` against NumPy, both in
+the full suite only; the test of the check above runs in the default
+suite, with JAX on the CPU when there is no card.
 
 ## The KPM recursion on a device
 
