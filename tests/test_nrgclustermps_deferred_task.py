@@ -316,9 +316,10 @@ def jax_backend():
     backend.set_backend("numpy")
 
 
+@pytest.mark.parametrize("precision", ["double", "single"])
 @pytest.mark.parametrize("version", ["python"])
-def test_the_finish_on_jax_gives_the_numpy_curves(version, jax_backend,
-                                                  monkeypatch):
+def test_the_finish_on_jax_gives_the_numpy_curves(version, precision,
+                                                  jax_backend, monkeypatch):
     """The first stage on NumPy, the finish on JAX: TASK runs the kernel of
     task_poles with stop= and the compressed H (compress_h=True) with its
     Krylov basis on the device, and the curve of every tip, broadened at
@@ -327,8 +328,18 @@ def test_the_finish_on_jax_gives_the_numpy_curves(version, jax_backend,
     basis_change runs on JAX too, and basis_change agrees within
     TASK_TOL/10 as well. The Krylov entries of the two backends
     differ far above rounding once Ritz pairs converge, so a run may stop
-    at another check: the curves are compared, not the poles."""
+    at another check: the curves are compared, not the poles. With
+    set_task_precision("single") the applications of H run in float32,
+    and every run checks itself (nrgmps._single_precision_check) below its
+    bound."""
     from dmrgpy.pyitensor import backend, task
+    monkeypatch.setattr(backend, "_TASK_PRECISION", precision)
+    real_check, checks = nrgmps._single_precision_check, []
+
+    def check(*a, **kw):
+        checks.append(real_check(*a, **kw))
+        return checks[-1]
+    monkeypatch.setattr(nrgmps, "_single_precision_check", check)
     c, _ = head(version)
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")
@@ -351,6 +362,8 @@ def test_the_finish_on_jax_gives_the_numpy_curves(version, jax_backend,
     assert len(stores) == 8 # two spins, two tips, two heads
     assert all(issubclass(s, jax_backend.Array) for s in stores)
     tol = nrgclustermps.TASK_TOL/10
+    assert len(checks) == (8 if precision == "single" else 0)
+    assert all(x["error"] <= x["bound"] for x in checks)
     for k in ref.by_operator:
         assert abs(info["basis_change"][k] - iref["basis_change"][k]) < tol
     assert all(p["krylov"]["converged"] for p in r.task.values())
@@ -363,3 +376,62 @@ def test_the_finish_on_jax_gives_the_numpy_curves(version, jax_backend,
         print(version, k, r.task[k]["krylov"]["blocks"],
               ref.task[k]["krylov"]["blocks"], err)
         assert err < nrgclustermps.TASK_TOL/10
+
+
+def _with_constant(Ws, C):
+    """The MPO arrays of H + C from those of H: one more channel on every
+    bond, which carries the identity, with C on the first site."""
+    out, L = [], len(Ws)
+    for l, W in enumerate(Ws):
+        W = np.asarray(W)
+        wl, d, _, wr = W.shape
+        X = np.zeros((1 if l == 0 else wl + 1, d, d,
+                      1 if l == L - 1 else wr + 1), dtype=W.dtype)
+        X[:wl, :, :, :wr] = W
+        X[-1, :, :, -1] += (C if l == 0 else 1.0)*np.eye(d)
+        out.append(X)
+    return out
+
+
+def test_the_single_precision_check_follows_the_curve(jax_backend):
+    """A constant C added to H moves E0 and not the spectrum, while single
+    products lose about eps32 |E0| to rounding in every application. On
+    the dimer head (tip o0, spin up), the TASK run with single products on
+    JAX against the double run on NumPy: at C = 0 the curve moves by about
+    1e-6 of its peak and the check of the run is silent, at C = -3e4 it
+    moves by more than TASK_TOL/10 and the check warns, naming
+    set_task_precision. In both the estimate of the check is not below
+    the change it estimates."""
+    from dmrgpy.pyitensor import backend
+    c, _ = head("python")
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        pending = nrgclustermps.head_tail_poles(c, 1, TIPS, keep=None,
+                                                Lambda=2.0, task="defer")
+    inp, a = pending.inputs["head"], nrgclustermps._task_args(pending.phase)
+
+    def stop():
+        return nrgclustermps._TaskStop(inp["hmax"], nrgclustermps.TASK_TOL,
+                                       a["w_join"], a["window"], a["join"],
+                                       a["T"], a["b"])
+    kw = dict(nkry=90, every=nrgclustermps.TASK_EVERY)
+    for C, warns in [(0.0, False), (-3e4, True)]:
+        x = dict(inp["spins"][0][0], Ms=inp["Ms"],
+                 Ws=_with_constant(inp["Ws"], C))
+        backend.set_backend("numpy")
+        ref = nrgmps.task_poles_from_inputs(x, stop=stop(), **kw)
+        backend.set_backend("jax")
+        with warnings.catch_warnings(record=True) as wl:
+            warnings.simplefilter("always")
+            p = nrgmps.task_poles_from_inputs(x, stop=stop(),
+                                              precision="single", **kw)
+        backend.set_backend("numpy")
+        st = stop()
+        st.measure(ref)
+        change = st.measure(p)[0]
+        check = p["precision"]
+        warned = [w for w in wl if "set_task_precision" in str(w.message)]
+        assert abs(p["e0"] - ref["e0"]) < 1e-12*abs(ref["e0"])
+        assert (change > check["bound"]) == warns
+        assert bool(warned) == warns
+        assert check["error"] >= change

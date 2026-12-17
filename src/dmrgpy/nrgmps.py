@@ -1702,19 +1702,94 @@ def task_inputs(c, creators, compress_h=False):
                 sums=sums, nx=len(Xd))
 
 
-def task_poles_from_inputs(inputs, nkry=90, stop=None, every=5):
+SINGLE_SHARE = 0.1 # a TASK run with single-precision products (pyitensor.
+# backend.set_task_precision("single")) warns when its estimate of what
+# they do to the curve it feeds is above this share of the tolerance of its
+# Krylov stop: the bound to which the tests hold the curves of JAX and NumPy
+
+
+def _single_precision_check(Hq, ends, p, scale):
+    """What the single-precision products did to the curve of one TASK
+    run, as a dict: far_band, the rms entry of the far band of Hq
+    (task.far_band_rms, the size of the error matrix of the projected
+    matrix), resolution, the width b*lo of the narrowest line of the curve,
+    error = far_band/resolution, the share of its height by which a pole
+    moved by far_band moves that line, and bound = SINGLE_SHARE times the
+    tolerance of the stop. It warns, naming set_task_precision, when error
+    is above bound; error is None when it cannot be measured (fewer than
+    three Krylov blocks, or no line to read).
+
+    scale is the nrgclustermps._TaskStop of the run, whose curve is read
+    at b from lo, the lowest energy of its grid (from its first check, or
+    from its grid rule when the run ended before one). Without it b and
+    the tolerance are CHECK_B and TASK_TOL, and lo the lowest |w| of a
+    pole that carries more than TASK_POLE_SHARE of the weight.
+
+    Measured on a 4-orbital cluster head at maxm 48 (host float32 products
+    against float64 ones, one spin, 30 blocks), with a constant C added to
+    H, which moves E0 and not the spectrum: error and the change of the
+    curve against the double run were 1.8e-6 and 1.4e-6 at C = 0, 1.2e-5
+    and 4.6e-6 at -30, 1.2e-4 and 4.0e-5 at -300, 1.2e-3 and 7.7e-4 at
+    -3000, so the estimate is 1.2 to 3 times the change, and the bound
+    falls between the last two."""
+    from . import nrgclustermps as ncm
+    from .pyitensor import task
+    import warnings
+    rms = task.far_band_rms(Hq, ends)
+    om = np.abs(np.asarray(p["omega"], dtype=float))
+    wt = np.asarray(p["weight"], dtype=float)
+    if scale is not None:
+        b, tol, lo = scale.b, scale.tol, scale.lo
+        if lo is None:
+            sel = scale.share(np.asarray(p["omega"], dtype=float)) > 0.0
+            top = float(np.max(om[sel])) if np.any(sel) else 0.0
+            lo = scale._grid(top)[1]
+    else:
+        b, tol = ncm.CHECK_B, ncm.TASK_TOL
+        heavy = (wt > ncm.TASK_POLE_SHARE*float(np.sum(wt))) & (om > 0.0)
+        lo = float(np.min(om[heavy])) if np.any(heavy) else None
+    resolution = None if lo is None else float(b*lo)
+    error = (None if rms is None or not resolution
+             else float(rms/resolution))
+    out = dict(precision="single", far_band=rms, resolution=resolution,
+               error=error, bound=float(SINGLE_SHARE*tol))
+    if error is not None and not error <= out["bound"]:
+        warnings.warn(
+            "task_poles: the single-precision products of TASK on the "
+            "device move the curve by about %.2g of its peak (the error "
+            "%.2g of the projected matrix over the width %.2g of its "
+            "narrowest line), above %.2g, a tenth of the tolerance of the "
+            "Krylov stop; run it in double, pyitensor.backend."
+            "set_task_precision(\"double\")"
+            % (error, rms, resolution, out["bound"]), RuntimeWarning)
+    return out
+
+
+def task_poles_from_inputs(inputs, nkry=90, stop=None, every=5,
+                           precision=None, scale=None):
     """The Krylov run of task_poles on the arrays of task_inputs, on the
     pyitensor backend that is set (backend.set_backend): the inputs are
     moved to it once, here, and only the Krylov-space matrices and the
     overlaps come back. Returns the dict of task_poles; nkry, stop and
-    every as there."""
+    every as there.
+
+    precision ("double" or "single", None for the one of
+    pyitensor.backend.set_task_precision, "double" by default) is that of
+    the applications of P(H-E0)P on a device (task.TangentSpace); NumPy
+    always runs in double. A single run adds "precision" to the dict,
+    the check of _single_precision_check, which warns when the single
+    products may have moved the curve by more than SINGLE_SHARE of the
+    tolerance of the stop; scale is the nrgclustermps._TaskStop whose
+    curve it reads, by default stop itself when it is one."""
     from .pyitensor import task, backend
     xp = backend.xp()
+    if precision is None:
+        precision = backend.task_precision()
     Ms = [xp.asarray(a) for a in inputs["Ms"]]
     Ws = [xp.asarray(a) for a in inputs["Ws"]]
     Wo = [[xp.asarray(a) for a in W] for W in inputs["Wo"]]
     sums, nx = list(inputs["sums"]), int(inputs["nx"])
-    ts = task.TangentSpace(Ms, Ws)
+    ts = task.TangentSpace(Ms, Ws, precision=precision)
     starts = [ts.project_operator(W) for W in Wo]
     e0 = float(ts.e0)
     flats = [ts.flat(b) for b in starts]
@@ -1751,6 +1826,11 @@ def task_poles_from_inputs(inputs, nkry=90, stop=None, every=5):
         return np.sqrt(np.abs(np.einsum("jf,jk,kf->f", Vl.conj(), R, Vl)))
     p = _task_dict(Hq, C, nx, sums, e0, residual, len(ends) - 1)
     p["stopped"] = bool(stopped)
+    if ts.single:
+        if scale is None:
+            from . import nrgclustermps as ncm
+            scale = stop if isinstance(stop, ncm._TaskStop) else None
+        p["precision"] = _single_precision_check(Hq, ends, p, scale)
     return p
 
 
@@ -1774,7 +1854,7 @@ def _task_certificate(inputs, hmax, nkry, tol, w_join, window, join, T):
         st(p)
         return False # record only: the poles of nkry blocks, unchanged
     p = task_poles_from_inputs(inputs, nkry=nkry, stop=watch,
-                               every=ncm.TASK_EVERY)
+                               every=ncm.TASK_EVERY, scale=st)
     res = p.get("residual")
     exhausted = res is not None and not np.any(np.asarray(res) != 0.0)
     blocks = int(p.get("blocks", nkry))

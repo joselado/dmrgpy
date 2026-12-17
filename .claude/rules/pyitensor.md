@@ -61,6 +61,46 @@ curve was 1.2e-5 of the peak off NumPy, cast 9e-7.
 `test_task_gpu_backend.py` runs the padded, unpadded and eager routes
 against ED (full suite only).
 
+## TASK in single precision on a device
+
+Since 2026-12-17 `pyitensor.backend.set_task_precision("single")` runs the
+applications of P(H-E0)P of a cluster-head TASK in float32 on a device.
+`nrgmps.task_poles_from_inputs` reads it and builds
+`task.TangentSpace(precision="single")`, so `finish_task` and the inline
+route both take it; no other TASK route reads the setting, and NumPy and
+the eager route (`DEVICE_KERNELS = False`) take "single" as "double". Only
+the two stacked applications run in single (`apply_many_flat`,
+`apply_h_many_flat`). The operands that do not depend on the vectors are
+built in double and cast once (`_fixed_left`), the vectors are cast
+inside the kernel, and the image comes back in double, where E0 is
+subtracted. The gauge sweeps, the environments, the starts, e0 (the e0
+guard reads it at 1e-7), the Krylov store with its two Gram-Schmidt
+passes, `gauge_many`, the projected matrix and its eigh stay in double.
+So the basis stays orthonormal to 3e-15, and what single precision
+changes is the projected matrix, by about eps32 times the energies inside
+the contraction (|E0| and the block energies), whatever the energy of
+the vector. The far band of the projected matrix measures that error at
+no cost (`task.far_band_rms`: the entries two blocks or more above the
+diagonal, zero for an exact Hermitian application, the antisymmetric
+part of the error matrix otherwise). `nrgmps._single_precision_check`
+divides it by the width b lo of the narrowest line of the curve of the
+Krylov stop and warns, naming `set_task_precision`, above
+`SINGLE_SHARE` = 0.1 of the tolerance of the stop. With a constant added
+to H, which moves E0 and not the spectrum, the estimate was 1.2 to 7.5
+times the change of the curve against double on two cluster heads, and it
+crosses the bound before the change does
+(`test_nrgclustermps_deferred_task.py::test_the_single_precision_check_follows_the_curve`).
+Do NOT put the store or its Gram-Schmidt passes in single, do NOT read the
+check off ||Q^T Q - I||, which stays at double rounding whatever the
+products, and do NOT loosen `TASK_TOL` for it. On the 10-orbital head at
+maxm 128 the curve of the finish is 3.7e-7 of its peak off NumPy (5.7e-7
+on another twist), and the finish takes 94 s cold, 30 s on another twist
+and 21 s warm on the RTX A2000, against 117, 48 and 36 s in double and
+180 s for NumPy on one core
+(`docs/new_methods/impurity_cluster_nrg/mps_gpu_plan.md`, section 17).
+`test_task_gpu_backend.py` runs it against ED and
+`test_nrgclustermps_deferred_task.py` against NumPy (full suite only).
+
 ## The KPM recursion on a device
 
 Under JAX the Chebyshev recursion is `pyitensor/kpmdevice.py`, not the one
