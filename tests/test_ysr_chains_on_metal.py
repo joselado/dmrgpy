@@ -325,14 +325,38 @@ def test_anderson_head_with_a_complete_basis_is_exact(version, ns, ed, q):
 @pytest.mark.parametrize("version", ["python"])
 def test_anderson_task_against_ed(version):
     """An Anderson level in the middle of three spins, off particle-hole
-    symmetry, with the direct path q: TASK against ED at saturation."""
+    symmetry, with the direct path q: TASK against ED, on two starts.
+
+    The ground level is a triplet. A member polarized along an axis (a
+    rotated |1,+-1>) has 8 Schmidt states on the middle bond, against 12
+    for |1,0> or a generic mixture, and its one-site tangent space misses
+    part of the Krylov space: plain TASK is 4.87e-4 of the peak off ED on
+    every such member, with no warning, since the loose lines carry less
+    than POLE_SHARE of the top. pad_bonds="full" makes the tangent space
+    the whole space, and the curve then depends on the state only,
+    linearly in its part outside the ground level (up to 2.2e-3 of the peak
+    times that amplitude). At 20 sweeps, with the energy converged to
+    1e-13 per sweep, this put up to 9e-9 of the peak on the curve, which
+    made the old bound of 1e-8 fail one run in three; at 40 sweeps it is
+    below 4e-10 of the peak over 420 starts. The bond ramp is off: its
+    sweeps at small maxm drift the state to a polarized member (81 of 300
+    starts at 40 sweeps), and from 30 sweeps on 1 start in 150 to 300
+    ended 4.89 above the ground state with a frozen spin empty or doubly
+    occupied and no warning (0 of 900 without the ramp)."""
     kw = dict(Js=0.4, ed=-0.3, U=1.0, tD=0.35)
     ref = ysr.anderson_spin_chain(3, 3, site=1, **kw)
-    fc = ysr.anderson_spin_chain(3, 3, site=1, itensor_version=version, **kw)
-    fc.maxm, fc.nsweeps = 64, 20
     e = ysr.get_stm_spectrum(ref, _ES, q=0.2, **_ED)[1]
-    d = ysr.get_stm_spectrum(fc, _ES, q=0.2, delta=_DELTA)[1]
-    assert np.max(np.abs(d - e)) < 1e-8
+    for start in range(2):
+        fc = ysr.anderson_spin_chain(3, 3, site=1, itensor_version=version,
+                                     **kw)
+        fc.maxm, fc.nsweeps, fc.bond_ramp = 64, 40, False
+        d = ysr.get_stm_spectrum(fc, _ES, q=0.2, delta=_DELTA,
+                                 pad_bonds="full")[1]
+        assert np.max(np.abs(d - e)) < 1e-8*np.max(e)
+        # plain TASK on the same state, within the projection error of a
+        # polarized member
+        d = ysr.get_stm_spectrum(fc, _ES, q=0.2, delta=_DELTA)[1]
+        assert np.max(np.abs(d - e)) < 1e-3*np.max(e)
 
 
 def test_the_tip_takes_its_own_bath_on_a_surrogate_chain():
