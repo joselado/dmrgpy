@@ -1267,8 +1267,12 @@ floor there would fire on the large heads `sector=` exists for. Do NOT
 take a tolerance from the discarded weight (dE over it was 1.8 to 8.5)
 or from the warm half head (it missed 8 of the 14 wrong heads), and do
 NOT read `tail_against_task` as a sector check (0.137 on the lowest
-head of n = 12, 0.128 on the other)
-(`test_nrgclustermps_sector.py::test_task_finds_a_lower_charge_below_a_head_chosen_by_hand`).
+head of n = 12, 0.128 on the other). The test pins the warning on a
+head chosen by hand and the silence on its lowest sector
+(`test_nrgclustermps_sector.py::test_task_finds_a_lower_charge_below_a_head_chosen_by_hand`);
+no test pins the silence on a head of `charge_scan`, and `lowest_ritz`
+reaches only a direct caller of `tip_task_poles`, not the info dict of
+`head_tail_poles` (open).
 
 **Refusals and certificates of the cluster route (2026-12-13).** Every
 argument of the tail (b, es, join, window, task, states, keep, nkry,
