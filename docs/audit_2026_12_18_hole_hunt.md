@@ -1,4 +1,4 @@
-# Audit, 2026-12-18: three-lens hole hunt over the work of the night
+# Audit, 2026-12-18: four-lens hole hunt over the work of the night
 
 This hunt ran in the night of 2026-12-17 to 2026-12-18 on commit
 `865c8081`, a clean tree, over the merges of that night: the
@@ -10,19 +10,26 @@ spin multiplets of `impurity_poles` and `impurity_didv`. Three Opus
 hunters, one per lens, wrote and ran their repro scripts on a frozen
 copy of `865c8081` with its compiled extensions on the workstation d22,
 through its job queue, and every candidate was handed to a reviewer
-briefed to refute it. Refuted candidates are not reproduced here.
+briefed to refute it. A fourth lens, `post-frame`, ran later on a
+frozen copy of `0a91f79c` over the commits after the frame (the
+surrogate block charges, the shared bath, the fixes of the first
+findings). Refuted candidates are not reproduced here. Finding 5 was
+confirmed by its reviewer and withdrawn after the record, when an exact
+diagonalization showed that its probe had forced the head into a sector
+above the ground state; it stays here with that status.
 
 This file is the evidence, not a task list. Each finding keeps its repro
 and gains a **Status** line. The outputs below are the outputs that ran,
 with the job lines of the queue left out.
 
-## The three lenses
+## The four lenses
 
 | Lens | Brief |
 |---|---|
 | `python-solve` | the block-sparse sector solve and its guard, `START_MAXM`, the degenerate cut, the Lanczos first sweep, `check_frozen_charge` |
 | `nrg-exact` | `nrgsu2`, the T = 0 carry, the interleaved NRG and the two-bath route, the SU(2) dispatch of `impurity_poles` and `impurity_didv` |
 | `nrg-mps` | the warm half head, the TASK kernels and their padding, float32 TASK and its check, `join_factor`, `task="defer"` |
+| `post-frame` | the commits `865c8081..0a91f79c`: the block charges of a surrogate chain, the shared bath of two contacts, the field record of the start shell, the bracket check of the critical coupling |
 
 ## Scope
 
@@ -39,7 +46,8 @@ Every repro ran as
 d22run --mem 3G --cpus 1 -- env MKL_NUM_THREADS=1 OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 NUMEXPR_NUM_THREADS=1 PYTHONPATH=<frozen 865c8081>/src python <script>
 ```
 
-with at most three such processes at once across the agents.
+with at most three such processes at once across the agents. The fourth
+lens and its reviewer used a frozen copy of `0a91f79c` the same way.
 
 ## Findings
 
@@ -3526,6 +3534,733 @@ join_factor 8.0  w_join/omega_k0 8: handover_change 0.0159, basis_change 0.0549,
 the band of the warning text reads above 0.05 (f = 4 and 8 at maxm 96),
 `converged` was already False through `basis_change`.
 
+### 11. A weak hopping between the baths keeps the single warm sector solve: at t_b = 1e-7 the free-spin dimer ends 2.62e-2 above ED with the parity wrong in 16 of 16 draws on `"python"` and 10 of 11 on v3, with every certificate passing
+
+`bug` &middot; severity **MEDIUM** (LOW defensible) &middot; CONFIRMED, NARROWED &middot; lens `post-frame`
+
+**Status**: FIXED in 2e987123. `_block_coupling` returns "hopping" for a
+term that moves an electron between two blocks, and
+`_hopping_sector_solve` runs the single warm solve, reads <P_i> of every
+block, and when one is definite to `PARITY_GATE` = 1e-8 solves the other
+parity assignments of the sector pinned in the first stage, keeps the
+lowest of all, the single solve included, and passes on only the
+warnings of the kept start (the reviewer's gated option). NUMBERS
+CHANGE: on the dimer below at t_b = 1e-7, sector 2Sz = 0 moves from
+2.62e-2 above ED to ED, E_even - E_odd from +1.3092e-2 to -1.3092e-2.
+Pinned by
+`tests/test_ysr_parity.py::test_dimer_on_the_free_spin_side[weak-hopping-python]`;
+the check of the fix on the cases of the review is at the end of this
+finding.
+
+**Where**: `src/dmrgpy/ysrtk/surrogate.py` (`_block_coupling`, which
+skipped only an exactly zero coefficient and returned "charge" for any
+term that moves one electron between blocks; `_sector_solve`, which
+sent "charge" to the bare `_warm_sector_solve`), and every caller:
+`sector_energies`, `paritystate._solve_sector`, so
+`parity_ground_state`, `get_stm_spectrum(parity=True)` and
+`zaverage.stm_poles(parity=True)` (the last by its code path, not run).
+
+The fix `a46a6e38` chose the block charges before the solve for t_b = 0
+and stated in `kondo.md` that "a hopping keeps the single warm solve",
+which was measured at t_b = 0.01 and above only. A hopping t_b gives the
+blocks an admixture of order (t_b/dE)^2. While it stays below the
+truncation of the solve, the block parities are frozen as at t_b = 0,
+and the single warm solve keeps the parities of its hopping stage,
+which binds every spin into a singlet with its bath. On the free-spin
+side near the crossing the ground state of sector 2Sz = 0 has odd
+blocks, so that sector comes out wrong by the whole cost of the split.
+The trapped state passes every check of the route: the sweep record
+says converged (dE 3.5e-14 on `"python"`, 1.6e-15 on v3), the energy
+variance is 1.00e-14 = t_b^2, the impurity charges are right, and every
+block parity is +1 to rounding. The edge is set by the truncation, not
+by t_b alone: at cutoff 1e-16 nothing misses at t_b = 1e-7 and 1e-6, at
+cutoff 1e-8 the miss reaches t_b = 1e-5 on both backends and 1e-4 on
+`"python"`. It stays near the crossing (no miss at J = 0.4 or 0.5). The
+tests run at t_b = 0 and 0.01, on the two sides of the window, and the
+docs, the guide and the example use t_b = 0 and 0.01 to 0.1; nothing
+documents a lower bound, and a distance or log scan of t_b reaches it.
+The default `parity="auto"` STM route was right where measured (the
+plain solve is right, 1.8e-9 of the peak). On the tree of `865c8081`
+t_b = 0 and 1e-8 both miss, so the defect is the edge of `a46a6e38`,
+not of the commits of the night.
+
+**Expected** (ED of the same chain, J = 0.6, L = 3, Delta = 0.1):
+sector 2Sz = 0 at -1.4401063254, parity even, E_even - E_odd =
+-1.3092e-2, Sz_ground 0.
+
+Repro (the hunter's scan of t_b, on the frozen `0a91f79c` and on
+`865c8081`):
+
+```bash
+d22run --mem 4G --cpus 1 -- bash -c "PYTHONPATH=<frozen 0a91f79c>/src python p8_tb_scan.py; echo ==== the tree of 865c8081; PYTHONPATH=<frozen 865c8081>/src python p8_tb_scan.py old"
+```
+
+```python
+"""Probe D2: where the weak hopping t_b between the baths stops being
+enough for the single warm solve that _block_coupling == "charge" keeps.
+The dimer of tests/test_ysr_parity.py::test_dimer_on_the_free_spin_side
+(J = 0.6, L = 3, Delta = 0.1, maxm 64, nsweeps 20), parity_ground_state
+against its ED. A miss is a sector energy more than 1e-6 above ED."""
+import sys, time, warnings
+import numpy as np
+from dmrgpy.ysrtk import surrogate, paritystate
+import dmrgpy
+print("dmrgpy from", dmrgpy.__file__)
+cases = [(0.0, 0.0), (1e-7, 0.0), (1e-6, 0.0), (1e-5, 0.0), (1e-8, 1e-3)]
+if len(sys.argv) > 1: # the old tree: t_b = 1e-8 and t_b = 0 only
+    cases = [(0.0, 0.0), (1e-8, 0.0)]
+for t_b, J12 in cases:
+    D = dict(J=0.6, J12=J12, t_b=t_b, Delta=0.1, L=3)
+    _, ed = paritystate.parity_ground_state(
+        surrogate.surrogate_kondo_chain(2, **D), mode="ED")
+    print("t_b %g J12 %g: ED parity %s, sectors %s" % (t_b, J12, ed["parity"],
+          {s: "%.10f" % e for s, e in ed["sectors"].items()}), flush=True)
+    for v, draws in (("python", 5), (3, 4)):
+        miss, wrong, dmax, warned = 0, 0, 0.0, 0
+        for d in range(draws):
+            fc = surrogate.surrogate_kondo_chain(2, itensor_version=v, **D)
+            fc.maxm, fc.nsweeps = 64, 20
+            with warnings.catch_warnings(record=True) as w:
+                warnings.simplefilter("always")
+                _, info = paritystate.parity_ground_state(fc)
+            de = max(info["sectors"][s] - ed["sectors"][s]
+                     for s in ed["sectors"])
+            miss += de > 1e-6
+            wrong += info["parity"] != ed["parity"]
+            dmax = max(dmax, de)
+            warned += len(w) > 0
+        print("  %-6s: %d of %d draws miss (largest %.2e above ED), parity "
+              "wrong in %d, warned in %d" % (v, miss, draws, dmax, wrong,
+                                             warned), flush=True)
+```
+
+Observed:
+
+```
+dmrgpy from /l/ladovj1/night/hunt2/src/dmrgpy/__init__.py
+t_b 0 J12 0: ED parity even, sectors {0: '-1.4401063254', 1: '-1.4270142336'}
+  python: 0 of 5 draws miss (largest 4.22e-15 above ED), parity wrong in 0, warned in 0
+  3     : 0 of 4 draws miss (largest 1.11e-15 above ED), parity wrong in 0, warned in 0
+t_b 1e-07 J12 0: ED parity even, sectors {0: '-1.4401063254', 1: '-1.4270142336'}
+  python: 5 of 5 draws miss (largest 2.62e-02 above ED), parity wrong in 5, warned in 0
+  3     : 4 of 4 draws miss (largest 2.62e-02 above ED), parity wrong in 4, warned in 0
+t_b 1e-06 J12 0: ED parity even, sectors {0: '-1.4401063254', 1: '-1.4270142336'}
+  python: 3 of 5 draws miss (largest 2.62e-02 above ED), parity wrong in 3, warned in 0
+  3     : 0 of 4 draws miss (largest 2.48e-12 above ED), parity wrong in 0, warned in 0
+t_b 1e-05 J12 0: ED parity even, sectors {0: '-1.4401063257', 1: '-1.4270142338'}
+  python: 0 of 5 draws miss (largest 9.13e-11 above ED), parity wrong in 0, warned in 0
+  3     : 0 of 4 draws miss (largest 1.40e-12 above ED), parity wrong in 0, warned in 0
+t_b 1e-08 J12 0.001: ED parity even, sectors {0: '-1.4406876493', 1: '-1.4270151488'}
+  python: 5 of 5 draws miss (largest 2.68e-02 above ED), parity wrong in 5, warned in 0
+  3     : 4 of 4 draws miss (largest 2.68e-02 above ED), parity wrong in 4, warned in 0
+==== the tree of 865c8081
+dmrgpy from /l/ladovj1/night/hunt/src/dmrgpy/__init__.py
+t_b 0 J12 0: ED parity even, sectors {0: '-1.4401063254', 1: '-1.4270142336'}
+  python: 5 of 5 draws miss (largest 2.62e-02 above ED), parity wrong in 5, warned in 0
+  3     : 3 of 4 draws miss (largest 2.62e-02 above ED), parity wrong in 3, warned in 0
+t_b 1e-08 J12 0: ED parity even, sectors {0: '-1.4401063254', 1: '-1.4270142336'}
+  python: 5 of 5 draws miss (largest 2.62e-02 above ED), parity wrong in 5, warned in 0
+  3     : 4 of 4 draws miss (largest 2.62e-02 above ED), parity wrong in 4, warned in 0
+```
+
+Which public results it reaches (`p9_reach.py`):
+
+```python
+"""Probe D3: which public results the weak-t_b miss reaches, on the dimer
+of p8 at t_b = 1e-7 (J = 0.6, L = 3, Delta = 0.1, maxm 64, nsweeps 20).
+sector_energies (E_even, E_odd) on DMRG against ED, and the plain solve
+that surrogate.get_stm_spectrum(parity="auto") starts from."""
+import warnings
+import numpy as np
+from dmrgpy.ysrtk import surrogate
+import dmrgpy
+print("dmrgpy from", dmrgpy.__file__)
+D = dict(J=0.6, J12=0.0, t_b=1e-7, Delta=0.1, L=3)
+ed = surrogate.sector_energies(surrogate.surrogate_kondo_chain(2, **D),
+                               mode="ED")
+print("ED: E_even %.10f E_odd %.10f E_even - E_odd %+.4e Sz_ground %d"
+      % (ed["E_even"], ed["E_odd"], ed["E_even"] - ed["E_odd"],
+         ed["Sz_ground"]))
+for v in ("python", 3):
+    for d in range(3):
+        fc = surrogate.surrogate_kondo_chain(2, itensor_version=v, **D)
+        fc.maxm, fc.nsweeps = 64, 20
+        with warnings.catch_warnings(record=True) as w:
+            warnings.simplefilter("always")
+            r = surrogate.sector_energies(fc)
+            fc2 = surrogate.surrogate_kondo_chain(2, itensor_version=v, **D)
+            fc2.maxm, fc2.nsweeps = 64, 20
+            e_plain = float(np.real(fc2.gs_energy()))
+        print("%-6s draw %d: E_even - E_odd %+.4e, Sz_ground %d | plain "
+              "solve E - E0(ED) %.2e | warnings %d" % (v, d,
+              r["E_even"] - r["E_odd"], r["Sz_ground"], e_plain - ed["E0"],
+              len(w)), flush=True)
+```
+
+```
+dmrgpy from /l/ladovj1/night/hunt2/src/dmrgpy/__init__.py
+ED: E_even -1.4401063254 E_odd -1.4270142336 E_even - E_odd -1.3092e-02 Sz_ground 0
+python draw 0: E_even - E_odd +1.3092e-02, Sz_ground 1 | plain solve E - E0(ED) 7.13e-14 | warnings 0
+python draw 1: E_even - E_odd +1.3092e-02, Sz_ground 1 | plain solve E - E0(ED) 6.97e-14 | warnings 0
+python draw 2: E_even - E_odd +1.3092e-02, Sz_ground 1 | plain solve E - E0(ED) 7.04e-14 | warnings 0
+3      draw 0: E_even - E_odd +1.3092e-02, Sz_ground 1 | plain solve E - E0(ED) 4.46e-14 | warnings 0
+3      draw 1: E_even - E_odd -1.3092e-02, Sz_ground 0 | plain solve E - E0(ED) 3.18e-14 | warnings 0
+3      draw 2: E_even - E_odd -1.3092e-02, Sz_ground 0 | plain solve E - E0(ED) 4.71e-14 | warnings 0
+```
+
+**Reviewer (CONFIRMED, NARROWED)**: reproduced on both backends; not
+noise (every miss is the same level, the cost of the (0, 0) split), not
+the probe (cutoff 1e-16 gives ED to 1e-14 with the same script), not
+documented. Struck: "whatever its size" (it needs the admixture below
+the cutoff and J near the crossing), "parity='auto' when its probe
+trips" (not shown; auto was right), and the hunter's fix option 1, a
+parity scan without the single solve: 3.2e-8 and 3.0e-7 above ED on
+`"python"` at t_b = 1e-3, where the single solve gives 2e-12, and 28.3 s
+against 4.2 s on the four-spin chain at t_b = 0.05. A threshold on
+|t_b| was rejected, since the edge moves with the cutoff and the
+backend, and pinning the t_b = 0 split in the first stage was 1.1e-5 to
+2.6e-5 above ED at t_b = 1e-2. The reviewer's repro:
+
+```python
+"""Review r1. (a) The miss at t_b = 1e-7 on the dimer of
+test_dimer_on_the_free_spin_side (J = 0.6, L = 3, Delta = 0.1, maxm 64,
+nsweeps 20): parity_ground_state against ED, 5 "python" and 4 v3 draws.
+(b) What a certificate can see of the trapped state of sector 2Sz = 0:
+its energy variance, the parity of block 0, gs_certificate.
+(c) The public dI/dV with parity=True at t_b = 1e-7, against parity=True
+at t_b = 0 (pinned against ED by the test) and the default parity="auto"."""
+import copy, time, warnings
+import numpy as np
+from dmrgpy.ysrtk import surrogate, paritystate
+from dmrgpy import vev
+import dmrgpy
+print("dmrgpy from", dmrgpy.__file__, flush=True)
+
+D = dict(J=0.6, J12=0.0, t_b=1e-7, Delta=0.1, L=3)
+_, ed = paritystate.parity_ground_state(
+    surrogate.surrogate_kondo_chain(2, **D), mode="ED")
+print("(a) ED parity %s sectors %s" % (ed["parity"],
+      {s: "%.10f" % e for s, e in ed["sectors"].items()}), flush=True)
+for v, draws in (("python", 5), (3, 4)):
+    for d in range(draws):
+        fc = surrogate.surrogate_kondo_chain(2, itensor_version=v, **D)
+        fc.maxm, fc.nsweeps = 64, 20
+        t0 = time.time()
+        with warnings.catch_warnings(record=True) as w:
+            warnings.simplefilter("always")
+            _, info = paritystate.parity_ground_state(fc)
+        print("  %-6s draw %d: parity %s, dE %s, %.1f s, %d warnings"
+              % (v, d, info["parity"], {s: "%.2e" % (info["sectors"][s]
+                 - ed["sectors"][s]) for s in ed["sectors"]},
+                 time.time() - t0, len(w)), flush=True)
+
+def block_parity(c, i):
+    P = 1
+    for k in surrogate._block_sites(c)[i]:
+        P = P*(1 - 2*c.Nup[k])*(1 - 2*c.Ndn[k])
+    return P
+
+print("(b) the trapped state of sector 0", flush=True)
+for v in ("python", 3):
+    fc = surrogate.surrogate_kondo_chain(2, itensor_version=v, **D)
+    fc.maxm, fc.nsweeps = 64, 20
+    c = copy.deepcopy(fc)
+    c.set_conserved_sector(Sz=0)
+    with warnings.catch_warnings(record=True) as w:
+        warnings.simplefilter("always")
+        c, e0 = surrogate._sector_solve(c, 0)
+        var = float(np.real(vev.energy_variance(c, c.hamiltonian)))
+    p0 = float(np.real(c.vev(block_parity(c, 0))))
+    cert = c.gs_certificate
+    print("  %-6s E - E_ED %.3e, variance %.2e (sqrt %.2e), <P_block0> "
+          "%+.6f, certificate %s, %d warnings" % (v, e0 - ed["sectors"][0],
+          var, np.sqrt(abs(var)), p0,
+          None if cert is None else {k: cert[k] for k in cert
+                                     if k in ("converged", "dE", "tol")},
+          len(w)), flush=True)
+
+print("(c) dI/dV, \"python\"", flush=True)
+es = np.array([-0.05, -0.0131, -0.005, 0.0, 0.005, 0.0131, 0.05])
+out = {}
+for name, tb, par in (("t_b=0 parity=True", 0.0, True),
+                      ("t_b=1e-7 parity=True", 1e-7, True),
+                      ("t_b=1e-7 parity=auto", 1e-7, "auto")):
+    fc = surrogate.surrogate_kondo_chain(2, itensor_version="python",
+                                         **dict(D, t_b=tb))
+    fc.maxm, fc.nsweeps = 64, 20
+    with warnings.catch_warnings(record=True) as w:
+        warnings.simplefilter("always")
+        _, A = surrogate.get_stm_spectrum(fc, es, spin=0, delta=0.005,
+                                          U=0.3, parity=par)
+    out[name] = np.real(A)
+    print("  %-22s %s (%d warnings)" % (name, " ".join("%.4f" % a for a in
+          out[name]), len(w)), flush=True)
+ref = out["t_b=0 parity=True"]
+for name in out:
+    print("  %-22s max|A - A(t_b=0)| / max A = %.3e" % (name,
+          np.max(np.abs(out[name] - ref))/np.max(ref)))
+```
+
+```
+dmrgpy from /l/ladovj1/night/hunt2/src/dmrgpy/__init__.py
+(a) ED parity even sectors {0: '-1.4401063254', 1: '-1.4270142336'}
+  python draw 0: parity odd, dE {0: '2.62e-02', 1: '1.29e-14'}, 1.8 s, 0 warnings
+  python draw 1: parity odd, dE {0: '2.62e-02', 1: '1.24e-14'}, 1.8 s, 0 warnings
+  python draw 2: parity odd, dE {0: '2.62e-02', 1: '1.20e-14'}, 1.8 s, 0 warnings
+  python draw 3: parity odd, dE {0: '2.62e-02', 1: '1.20e-14'}, 1.8 s, 0 warnings
+  python draw 4: parity odd, dE {0: '2.62e-02', 1: '1.20e-14'}, 1.8 s, 0 warnings
+  3      draw 0: parity odd, dE {0: '2.62e-02', 1: '1.35e-14'}, 5.7 s, 0 warnings
+  3      draw 1: parity even, dE {0: '3.18e-14', 1: '9.77e-15'}, 5.7 s, 0 warnings
+  3      draw 2: parity odd, dE {0: '2.62e-02', 1: '1.11e-14'}, 6.4 s, 0 warnings
+  3      draw 3: parity odd, dE {0: '2.62e-02', 1: '1.20e-14'}, 6.2 s, 0 warnings
+(b) the trapped state of sector 0
+  python E - E_ED 2.618e-02, variance 1.00e-14 (sqrt 1.00e-07), <P_block0> +1.000000, certificate {'tol': 1e-09, 'dE': 3.4861002973229915e-14, 'converged': True}, 0 warnings
+  3      E - E_ED 2.618e-02, variance 1.00e-14 (sqrt 1.00e-07), <P_block0> +1.000000, certificate {'tol': 1e-09, 'dE': 1.5543122344752192e-15, 'converged': True}, 0 warnings
+(c) dI/dV, "python"
+  t_b=0 parity=True      0.1371 5.8889 1.8273 1.1444 1.2863 3.3464 0.1088 (0 warnings)
+  t_b=1e-7 parity=True   0.2633 11.7672 3.6439 2.2780 2.5616 6.6816 0.2021 (0 warnings)
+  t_b=1e-7 parity=auto   0.1371 5.8889 1.8273 1.1444 1.2863 3.3464 0.1088 (0 warnings)
+  t_b=0 parity=True      max|A - A(t_b=0)| / max A = 0.000e+00
+  t_b=1e-7 parity=True   max|A - A(t_b=0)| / max A = 9.982e-01
+  t_b=1e-7 parity=auto   max|A - A(t_b=0)| / max A = 1.761e-09
+```
+
+The edge against the cutoff and J (`r2_edge.py`):
+
+```python
+"""Review r2. Where the edge in t_b sits, and what moves it. The dimer of
+test_dimer_on_the_free_spin_side (L = 3, Delta = 0.1, maxm 64, nsweeps
+20), parity_ground_state against ED, a miss above 1e-6.
+A: J = 0.6 with the cutoff of the chain changed (default printed).
+B: J = 0.4, deeper on the free-spin side, at the default cutoff."""
+import time, warnings
+import numpy as np
+from dmrgpy.ysrtk import surrogate, paritystate
+import dmrgpy
+print("dmrgpy from", dmrgpy.__file__, flush=True)
+for v in ("python", 3):
+    print("default cutoff", v, surrogate.surrogate_kondo_chain(
+        2, itensor_version=v, J=0.6, Delta=0.1, L=3).cutoff, flush=True)
+
+cases = [("A", 0.6, 1e-7, 1e-16), ("A", 0.6, 1e-6, 1e-16),
+         ("A", 0.6, 1e-5, 1e-8), ("A", 0.6, 1e-4, 1e-8),
+         ("A", 0.6, 1e-3, 1e-8),
+         ("B", 0.4, 1e-6, None), ("B", 0.4, 1e-5, None),
+         ("B", 0.4, 1e-4, None), ("B", 0.4, 1e-3, None)]
+for part, J, t_b, cut in cases:
+    D = dict(J=J, J12=0.0, t_b=t_b, Delta=0.1, L=3)
+    _, ed = paritystate.parity_ground_state(
+        surrogate.surrogate_kondo_chain(2, **D), mode="ED")
+    head = "%s J %g t_b %g cutoff %s: ED parity %s, sectors %s" % (part, J,
+           t_b, cut, ed["parity"], {s: "%.10f" % e for s, e in
+                                    ed["sectors"].items()})
+    print(head, flush=True)
+    for v, draws in (("python", 3), (3, 2)):
+        res = []
+        t0 = time.time()
+        for d in range(draws):
+            fc = surrogate.surrogate_kondo_chain(2, itensor_version=v, **D)
+            fc.maxm, fc.nsweeps = 64, 20
+            if cut is not None:
+                fc.cutoff = cut
+            with warnings.catch_warnings(record=True) as w:
+                warnings.simplefilter("always")
+                _, info = paritystate.parity_ground_state(fc)
+            de = max(info["sectors"][s] - ed["sectors"][s]
+                     for s in ed["sectors"])
+            res.append("%.2e %s w%d" % (de, info["parity"], len(w)))
+        print("  %-6s %s (%.1f s per draw)" % (v, "; ".join(res),
+              (time.time() - t0)/draws), flush=True)
+```
+
+```
+dmrgpy from /l/ladovj1/night/hunt2/src/dmrgpy/__init__.py
+default cutoff python 1e-12
+default cutoff 3 1e-12
+A J 0.6 t_b 1e-07 cutoff 1e-16: ED parity even, sectors {0: '-1.4401063254', 1: '-1.4270142336'}
+  python 1.35e-14 even w0; -4.44e-16 even w0; 2.22e-16 even w0 (2.5 s per draw)
+  3      -2.22e-15 even w0; 1.09e-14 even w0 (9.7 s per draw)
+A J 0.6 t_b 1e-06 cutoff 1e-16: ED parity even, sectors {0: '-1.4401063254', 1: '-1.4270142336'}
+  python 2.91e-13 even w0; 6.77e-13 even w0; 7.22e-13 even w0 (2.9 s per draw)
+  3      1.13e-13 even w0; 1.44e-14 even w0 (9.1 s per draw)
+A J 0.6 t_b 1e-05 cutoff 1e-08: ED parity even, sectors {0: '-1.4401063257', 1: '-1.4270142338'}
+  python 2.62e-02 odd w0; 2.62e-02 odd w0; 2.62e-02 odd w0 (1.8 s per draw)
+  3      2.62e-02 odd w0; 2.62e-02 odd w0 (5.1 s per draw)
+A J 0.6 t_b 0.0001 cutoff 1e-08: ED parity even, sectors {0: '-1.4401063582', 1: '-1.4270142493'}
+  python 2.62e-02 odd w0; 2.62e-02 odd w0; 2.62e-02 odd w0 (1.8 s per draw)
+  3      1.56e-08 even w0; 2.65e-08 even w0 (5.9 s per draw)
+A J 0.6 t_b 0.001 cutoff 1e-08: ED parity even, sectors {0: '-1.4401096052', 1: '-1.4270157983'}
+  python 2.82e-08 even w0; 3.85e-07 even w0; 2.82e-08 even w0 (2.5 s per draw)
+  3      1.14e-08 even w0; 1.80e-08 even w0 (8.3 s per draw)
+B J 0.4 t_b 1e-06 cutoff None: ED parity even, sectors {0: '-1.3982569307', 1: '-1.3449020490'}
+  python 1.90e-12 even w0; 1.90e-12 even w0; 1.90e-12 even w0 (2.0 s per draw)
+  3      1.91e-12 even w0; 1.57e-12 even w0 (7.5 s per draw)
+B J 0.4 t_b 1e-05 cutoff None: ED parity even, sectors {0: '-1.3982569310', 1: '-1.3449020492'}
+  python 1.24e-11 even w0; 1.36e-11 even w0; 1.30e-11 even w0 (2.3 s per draw)
+  3      4.89e-12 even w0; 1.26e-11 even w0 (8.5 s per draw)
+B J 0.4 t_b 0.0001 cutoff None: ED parity even, sectors {0: '-1.3982569548', 1: '-1.3449020680'}
+  python 1.09e-09 even w0; 1.08e-09 even w0; 1.08e-09 even w0 (2.8 s per draw)
+  3      1.40e-09 even w0; 1.08e-09 even w0 (9.5 s per draw)
+B J 0.4 t_b 0.001 cutoff None: ED parity even, sectors {0: '-1.3982593370', 1: '-1.3449039475'}
+  python 1.08e-07 even w0; 9.90e-08 even w0; 5.48e-08 even w0 (3.8 s per draw)
+  3      1.08e-07 even w0; 1.08e-07 even w0 (10.6 s per draw)
+```
+
+The fix options (`r3_fix.py`):
+
+```python
+"""Review r3. The two fixes of the hunter, patched OUTSIDE the tree, on
+parity_ground_state against ED, both sectors:
+- "current": the code of the tree (a hopping keeps the single warm solve);
+- "opt1": the parity scan also for a hopping between the blocks, with the
+  warnings of each start caught and only those of the kept start passed on;
+- "opt2": the single warm solve and the scan, the lowest kept, the same way.
+Each start is logged (pin, energy, warnings), so the warnings the hunter's
+plain patch would pass on are the sum over starts."""
+import copy, itertools, sys, time, warnings
+import numpy as np
+from dmrgpy.ysrtk import surrogate, paritystate
+import dmrgpy
+print("dmrgpy from", dmrgpy.__file__, flush=True)
+orig_solve, orig_kind = surrogate._sector_solve, surrogate._block_coupling
+LOG = []
+
+def scan(c, sz, single):
+    n = len(c.impurities)
+    fresh = copy.deepcopy(c)
+    starts = ([None] if single else []) + [b for b in itertools.product(
+        (0, 1), repeat=n) if (sum(b) - sz) % 2 == 0]
+    best = None
+    for k, odd in enumerate(starts):
+        cc = c if k == 0 else copy.deepcopy(fresh)
+        with warnings.catch_warnings(record=True) as w:
+            warnings.simplefilter("always")
+            pin = None if odd is None else surrogate._parity_penalty(cc, odd)
+            e0 = float(np.real(surrogate._warm_sector_solve(cc, pin)))
+        LOG.append("%s:%.6f:w%d" % ("single" if odd is None else
+                   "".join(map(str, odd)), e0, len(w)))
+        if best is None or e0 < best[1]:
+            best = (cc, e0, list(w))
+    for x in best[2]:
+        warnings.warn(x.message, x.category)
+    return best[0], best[1]
+
+def patched(single):
+    def solve(c, sz):
+        if orig_kind(c) == "charge" and len(c.impurities) > 1 and \
+           getattr(c.hamiltonian, "op", None) is not None:
+            return scan(c, sz, single)
+        return orig_solve(c, sz)
+    return solve
+
+VARIANTS = {"current": orig_solve, "opt1": patched(False),
+            "opt2": patched(True)}
+CASES = [("free side, t_b 1e-7", dict(J=0.6, t_b=1e-7, Delta=0.1, L=3),
+          (("python", 2), (3, 1))),
+         ("free side, t_b 1e-2", dict(J=0.6, t_b=1e-2, Delta=0.1, L=3),
+          (("python", 2), (3, 1))),
+         ("test coupled dimer", dict(J=0.671, J12=0.01, t_b=0.01,
+          Delta=0.1, L=3), (("python", 1), (3, 1))),
+         ("example, t_b 0.1", dict(J=2.0, V=1.0, t_b=0.1, Delta=0.1, L=2),
+          (("python", 1), (3, 1))),
+         ("near crossing, t_b 1e-6", dict(J=0.671, t_b=1e-6, Delta=0.1,
+          L=3), (("python", 1), (3, 1)))]
+for name, D, runs in CASES:
+    _, ed = paritystate.parity_ground_state(
+        surrogate.surrogate_kondo_chain(2, **D), mode="ED")
+    print("%s %s: ED parity %s sectors %s" % (name, D, ed["parity"],
+          {s: "%.10f" % e for s, e in ed["sectors"].items()}), flush=True)
+    for v, draws in runs:
+        for d in range(draws):
+            for var, fn in VARIANTS.items():
+                surrogate._sector_solve = fn
+                del LOG[:]
+                fc = surrogate.surrogate_kondo_chain(2, itensor_version=v,
+                                                     **D)
+                fc.maxm, fc.nsweeps = 64, 20
+                t0 = time.time()
+                with warnings.catch_warnings(record=True) as w:
+                    warnings.simplefilter("always")
+                    _, info = paritystate.parity_ground_state(fc)
+                dt = time.time() - t0
+                surrogate._sector_solve = orig_solve
+                de = max(info["sectors"][s] - ed["sectors"][s]
+                         for s in ed["sectors"])
+                print("  %-6s d%d %-7s miss %.2e parity %s %5.1f s, %d "
+                      "warnings passed | starts %s" % (v, d, var, de,
+                      info["parity"], dt, len(w), " ".join(LOG)),
+                      flush=True)
+```
+
+```
+dmrgpy from /l/ladovj1/night/hunt2/src/dmrgpy/__init__.py
+free side, t_b 1e-7 {'J': 0.6, 't_b': 1e-07, 'Delta': 0.1, 'L': 3}: ED parity even sectors {0: '-1.4401063254', 1: '-1.4270142336'}
+  python d0 current miss 2.62e-02 parity odd   1.9 s, 0 warnings passed | starts 
+  python d0 opt1    miss 3.20e-14 parity even   3.8 s, 0 warnings passed | starts 00:-1.413922:w0 11:-1.440106:w0 01:-1.427014:w0 10:-1.427014:w0
+  python d0 opt2    miss 3.20e-14 parity even   5.6 s, 0 warnings passed | starts single:-1.413922:w0 00:-1.413922:w0 11:-1.440106:w0 single:-1.427014:w0 01:-1.427014:w0 10:-1.427014:w0
+  python d1 current miss 2.62e-02 parity odd   1.9 s, 0 warnings passed | starts 
+  python d1 opt1    miss 3.29e-14 parity even   3.8 s, 0 warnings passed | starts 00:-1.413922:w0 11:-1.440106:w0 01:-1.427014:w0 10:-1.427014:w0
+  python d1 opt2    miss 3.29e-14 parity even   5.6 s, 0 warnings passed | starts single:-1.413922:w0 00:-1.413922:w0 11:-1.440106:w0 single:-1.427014:w0 01:-1.427014:w0 10:-1.427014:w0
+  3      d0 current miss 2.62e-02 parity odd   5.8 s, 0 warnings passed | starts 
+  3      d0 opt1    miss 3.15e-14 parity even  10.2 s, 0 warnings passed | starts 00:-1.413922:w0 11:-1.440106:w0 01:-1.427014:w0 10:-1.427014:w0
+  3      d0 opt2    miss 3.06e-14 parity even  16.7 s, 0 warnings passed | starts single:-1.413922:w0 00:-1.413922:w0 11:-1.440106:w0 single:-1.427014:w0 01:-1.427014:w0 10:-1.427014:w0
+free side, t_b 1e-2 {'J': 0.6, 't_b': 0.01, 'Delta': 0.1, 'L': 3}: ED parity even sectors {0: '-1.4404333401', 1: '-1.4271707050'}
+  python d0 current miss 8.59e-12 parity even   6.5 s, 0 warnings passed | starts 
+  python d0 opt1    miss 4.90e-09 parity even  12.9 s, 0 warnings passed | starts 00:-1.440433:w0 11:-1.440419:w1 01:-1.427171:w0 10:-1.427171:w0
+  python d0 opt2    miss 2.14e-11 parity even  19.5 s, 0 warnings passed | starts single:-1.440433:w0 00:-1.440433:w0 11:-1.440422:w1 single:-1.427171:w0 01:-1.427171:w0 10:-1.427171:w0
+  python d1 current miss 2.85e-11 parity even   6.4 s, 0 warnings passed | starts 
+  python d1 opt1    miss 1.02e-11 parity even  11.6 s, 0 warnings passed | starts 00:-1.440433:w0 11:-1.440426:w1 01:-1.427171:w0 10:-1.427171:w0
+  python d1 opt2    miss 8.23e-11 parity even  19.1 s, 0 warnings passed | starts single:-1.440433:w0 00:-1.440433:w0 11:-1.440336:w1 single:-1.427171:w0 01:-1.427171:w0 10:-1.427171:w0
+  3      d0 current miss 2.23e-12 parity even  12.4 s, 0 warnings passed | starts 
+  3      d0 opt1    miss 4.91e-12 parity even  23.0 s, 0 warnings passed | starts 00:-1.440433:w0 11:-1.440391:w1 01:-1.427171:w0 10:-1.427171:w0
+  3      d0 opt2    miss 2.35e-12 parity even  36.5 s, 0 warnings passed | starts single:-1.440433:w0 00:-1.440433:w0 11:-1.440385:w1 single:-1.427171:w0 01:-1.427171:w0 10:-1.427171:w0
+test coupled dimer {'J': 0.671, 'J12': 0.01, 't_b': 0.01, 'Delta': 0.1, 'L': 3}: ED parity even sectors {0: '-1.4682181685', 1: '-1.4634320052'}
+  python d0 current miss 6.33e-12 parity even  10.3 s, 0 warnings passed | starts 
+  python d0 opt1    miss 5.77e-12 parity even  17.2 s, 0 warnings passed | starts 00:-1.468218:w0 11:-1.468218:w0 01:-1.463432:w0 10:-1.463432:w0
+  python d0 opt2    miss 5.86e-12 parity even  26.6 s, 0 warnings passed | starts single:-1.468218:w0 00:-1.468218:w0 11:-1.468218:w0 single:-1.463432:w0 01:-1.463432:w0 10:-1.463432:w0
+  3      d0 current miss 6.22e-12 parity even  17.0 s, 0 warnings passed | starts 
+  3      d0 opt1    miss 6.22e-12 parity even  32.9 s, 0 warnings passed | starts 00:-1.468218:w0 11:-1.468218:w0 01:-1.463432:w0 10:-1.463432:w0
+  3      d0 opt2    miss 6.22e-12 parity even  49.9 s, 0 warnings passed | starts single:-1.468218:w0 00:-1.468218:w0 11:-1.468218:w0 single:-1.463432:w0 01:-1.463432:w0 10:-1.463432:w0
+example, t_b 0.1 {'J': 2.0, 'V': 1.0, 't_b': 0.1, 'Delta': 0.1, 'L': 2}: ED parity even sectors {0: '-0.6699768804', 1: '-0.6130646596'}
+  python d0 current miss 1.67e-14 parity even   1.3 s, 0 warnings passed | starts 
+  python d0 opt1    miss 1.53e-14 parity even   2.6 s, 0 warnings passed | starts 00:-0.669977:w0 11:-0.669977:w0 01:-0.613065:w0 10:-0.613065:w0
+  python d0 opt2    miss 1.53e-14 parity even   3.9 s, 0 warnings passed | starts single:-0.669977:w0 00:-0.669977:w0 11:-0.669977:w0 single:-0.613065:w0 01:-0.613065:w0 10:-0.613065:w0
+  3      d0 current miss 1.44e-14 parity even   5.5 s, 0 warnings passed | starts 
+  3      d0 opt1    miss 1.23e-14 parity even  10.7 s, 0 warnings passed | starts 00:-0.669977:w0 11:-0.669977:w0 01:-0.613065:w0 10:-0.613065:w0
+  3      d0 opt2    miss 1.13e-14 parity even  16.3 s, 0 warnings passed | starts single:-0.669977:w0 00:-0.669977:w0 11:-0.669977:w0 single:-0.613065:w0 01:-0.613065:w0 10:-0.613065:w0
+near crossing, t_b 1e-6 {'J': 0.671, 't_b': 1e-06, 'Delta': 0.1, 'L': 3}: ED parity even sectors {0: '-1.4649238752', 1: '-1.4632150954'}
+  python d0 current miss 1.15e-11 parity even   1.9 s, 0 warnings passed | starts 
+  python d0 opt1    miss 1.15e-11 parity even   3.9 s, 0 warnings passed | starts 00:-1.464924:w0 11:-1.461506:w0 01:-1.463215:w0 10:-1.463215:w0
+  python d0 opt2    miss 1.15e-11 parity even   5.6 s, 0 warnings passed | starts single:-1.464924:w0 00:-1.464924:w0 11:-1.461506:w0 single:-1.463215:w0 01:-1.463215:w0 10:-1.463215:w0
+  3      d0 current miss 1.22e-12 parity even   7.3 s, 0 warnings passed | starts 
+  3      d0 opt1    miss 1.46e-12 parity even  13.2 s, 0 warnings passed | starts 00:-1.464924:w0 11:-1.464924:w0 01:-1.463215:w0 10:-1.463215:w0
+  3      d0 opt2    miss 1.22e-12 parity even  19.0 s, 0 warnings passed | starts single:-1.464924:w0 00:-1.464924:w0 11:-1.461506:w0 single:-1.463215:w0 01:-1.463215:w0 10:-1.463215:w0
+```
+
+The gated fix, patched outside the tree (`r8_gated.py`), with GATE =
+1e-10; the reviewer suggested 1e-8, since a right state at t_b = 1e-6
+read 3e-11 and the trapped states 3e-15 to 8e-12:
+
+```python
+"""Review r8. The gated fix, patched OUTSIDE the tree: for a hopping
+between the blocks, the single warm solve of the tree first; if every
+block parity of its state is definite to GATE (1 - |<P_i>| < GATE, the
+hopping not felt), the other block-parity assignments of the sector are
+solved too (pinned in the first stage, as the tree's parity scan does),
+and the lowest of all is kept, with only the warnings of the kept start
+passed on. Against ED (or the tree's t_b = 0 split route at L = 4).
+Last: sector_energies of the tree at t_b = 1e-7 against ED."""
+import copy, itertools, time, warnings
+import numpy as np
+from dmrgpy.ysrtk import surrogate, paritystate
+import dmrgpy
+print("dmrgpy from", dmrgpy.__file__, flush=True)
+GATE = 1e-10
+orig_solve, orig_kind = surrogate._sector_solve, surrogate._block_coupling
+LOG = []
+
+def P(c, i):
+    out = 1
+    for k in surrogate._block_sites(c)[i]:
+        out = out*(1 - 2*c.Nup[k])*(1 - 2*c.Ndn[k])
+    return out
+
+def logged(cc, pin, tag):
+    with warnings.catch_warnings(record=True) as w:
+        warnings.simplefilter("always")
+        e0 = float(np.real(surrogate._warm_sector_solve(cc, pin)))
+    LOG.append("%s:%.9f:w%d" % (tag, e0, len(w)))
+    return e0, list(w)
+
+def gated(c, sz):
+    if not (orig_kind(c) == "charge" and len(c.impurities) > 1 and
+            getattr(c.hamiltonian, "op", None) is not None):
+        return orig_solve(c, sz)
+    n = len(c.impurities)
+    fresh = copy.deepcopy(c)
+    e0, w = logged(c, None, "single")
+    p = [float(np.real(c.vev(P(c, i)))) for i in range(n)]
+    gate = max(1 - abs(x) for x in p)
+    LOG.append("gate=%.1e" % gate)
+    best = (c, e0, w)
+    if gate < GATE:
+        mine = tuple(int(x < 0) for x in p)
+        for odd in itertools.product((0, 1), repeat=n):
+            if (sum(odd) - sz) % 2 or odd == mine:
+                continue
+            cc = copy.deepcopy(fresh)
+            e, w = logged(cc, surrogate._parity_penalty(cc, odd),
+                          "".join(map(str, odd)))
+            if e < best[1]:
+                best = (cc, e, w)
+    for x in best[2]:
+        warnings.warn(x.message, x.category)
+    return best[0], best[1]
+
+def run(fn, make, call):
+    surrogate._sector_solve = fn
+    del LOG[:]
+    fc = make()
+    t0 = time.time()
+    with warnings.catch_warnings(record=True) as w:
+        warnings.simplefilter("always")
+        info = call(fc)
+    surrogate._sector_solve = orig_solve
+    return info, time.time() - t0, len(w), " ".join(LOG)
+
+def maker(N, v, D):
+    def make():
+        fc = surrogate.surrogate_kondo_chain(N, itensor_version=v, **D)
+        fc.maxm, fc.nsweeps = 64, 20
+        return fc
+    return make
+
+pgs = lambda fc: paritystate.parity_ground_state(fc)[1]
+cases = [(dict(J=0.6, t_b=t_b, Delta=0.1, L=3), (("python", 2), (3, 1)))
+         for t_b in (1e-7, 1e-6, 1e-3, 1e-2)]
+cases += [(dict(J=0.65, t_b=1e-6, Delta=0.1, L=3), (("python", 2), (3, 1))),
+          (dict(J=0.6, t_b=1e-6, Delta=0.1, L=4), (("python", 1), (3, 1)))]
+for D, runs in cases:
+    if D["L"] == 4:
+        _, ref = paritystate.parity_ground_state(maker(2, "python",
+                                                       dict(D, t_b=0.0))())
+        what = "split route at t_b = 0"
+    else:
+        _, ref = paritystate.parity_ground_state(
+            surrogate.surrogate_kondo_chain(2, **D), mode="ED")
+        what = "ED"
+    print("%s: %s parity %s sectors %s" % (D, what, ref["parity"],
+          {s: "%.10f" % e for s, e in ref["sectors"].items()}), flush=True)
+    for v, draws in runs:
+        for d in range(draws):
+            info, dt, nw, log = run(gated, maker(2, v, D), pgs)
+            de = {s: "%.2e" % (info["sectors"][s] - ref["sectors"][s])
+                  for s in ref["sectors"]}
+            print("  %-6s d%d gated dE %s parity %s %5.1f s, %d warnings "
+                  "passed | %s" % (v, d, de, info["parity"], dt, nw, log),
+                  flush=True)
+
+F = dict(J=1.5, V=1.0, Delta=0.1, L=1, t_b=0.05)
+ed = surrogate.sector_energies(surrogate.surrogate_kondo_chain(4, **F),
+                               mode="ED")
+print("four spins %s: ED sectors %s" % (F, {s: "%.10f" % e[0] for s, e in
+      ed["sectors"].items()}), flush=True)
+for name, fn in (("current", orig_solve), ("gated", gated)):
+    info, dt, nw, log = run(fn, maker(4, "python", F),
+                            surrogate.sector_energies)
+    de = {s: "%.2e" % (info["sectors"][s][0] - ed["sectors"][s][0])
+          for s in ed["sectors"]}
+    print("  python %-7s dE %s %5.1f s, %d warnings passed | %s" % (name, de,
+          dt, nw, log), flush=True)
+
+D = dict(J=0.6, t_b=1e-7, Delta=0.1, L=3)
+ed = surrogate.sector_energies(surrogate.surrogate_kondo_chain(2, **D),
+                               mode="ED")
+print("sector_energies %s, tree: ED E_even - E_odd %+.4e Sz_ground %d" % (D,
+      ed["E_even"] - ed["E_odd"], ed["Sz_ground"]), flush=True)
+for v in ("python", 3):
+    with warnings.catch_warnings(record=True) as w:
+        warnings.simplefilter("always")
+        r = surrogate.sector_energies(maker(2, v, D)())
+    print("  %-6s E_even - E_odd %+.4e Sz_ground %d, %d warnings" % (v,
+          r["E_even"] - r["E_odd"], r["Sz_ground"], len(w)), flush=True)
+```
+
+```
+dmrgpy from /l/ladovj1/night/hunt2/src/dmrgpy/__init__.py
+{'J': 0.6, 't_b': 1e-07, 'Delta': 0.1, 'L': 3}: ED parity even sectors {0: '-1.4401063254', 1: '-1.4270142336'}
+  python d0 gated dE {0: '3.13e-14', 1: '1.18e-14'} parity even   2.8 s, 0 warnings passed | single:-1.413922142:w0 gate=-3.1e-15 11:-1.440106325:w0 single:-1.427014234:w0 gate=5.5e-07
+  python d1 gated dE {0: '3.13e-14', 1: '1.11e-14'} parity even   2.8 s, 0 warnings passed | single:-1.413922142:w0 gate=-3.1e-15 11:-1.440106325:w0 single:-1.427014234:w0 gate=1.2e-02
+  3      d0 gated dE {0: '3.00e-14', 1: '1.20e-14'} parity even   8.3 s, 0 warnings passed | single:-1.413922142:w0 gate=2.3e-13 11:-1.440106325:w0 single:-1.427014234:w0 gate=1.7e-08
+{'J': 0.6, 't_b': 1e-06, 'Delta': 0.1, 'L': 3}: ED parity even sectors {0: '-1.4401063254', 1: '-1.4270142336'}
+  python d0 gated dE {0: '3.28e-12', 1: '1.56e-12'} parity even   3.8 s, 0 warnings passed | single:-1.413922142:w0 gate=-3.1e-15 11:-1.440106325:w0 single:-1.427014234:w0 gate=-2.4e-15 10:-1.427014234:w0
+  python d1 gated dE {0: '3.28e-12', 1: '1.29e-12'} parity even   2.9 s, 0 warnings passed | single:-1.413922142:w0 gate=-3.1e-15 11:-1.440106325:w0 single:-1.427014234:w0 gate=2.6e-01
+  3      d0 gated dE {0: '8.14e-13', 1: '1.30e-12'} parity even  11.8 s, 0 warnings passed | single:-1.440106325:w0 gate=3.0e-11 00:-1.440106325:w0 single:-1.427014234:w0 gate=1.0e-06
+{'J': 0.6, 't_b': 0.001, 'Delta': 0.1, 'L': 3}: ED parity even sectors {0: '-1.4401096052', 1: '-1.4270157983'}
+  python d0 gated dE {0: '2.06e-12', 1: '2.85e-12'} parity even   3.6 s, 0 warnings passed | single:-1.440109605:w0 gate=1.2e-04 single:-1.427015798:w0 gate=6.2e-06
+  python d1 gated dE {0: '2.25e-12', 1: '3.35e-12'} parity even   4.1 s, 0 warnings passed | single:-1.440109605:w0 gate=1.2e-04 single:-1.427015798:w0 gate=3.0e-01
+  3      d0 gated dE {0: '1.29e-11', 1: '2.68e-12'} parity even  11.1 s, 0 warnings passed | single:-1.440109605:w0 gate=1.2e-04 single:-1.427015798:w0 gate=1.0e-01
+{'J': 0.6, 't_b': 0.01, 'Delta': 0.1, 'L': 3}: ED parity even sectors {0: '-1.4404333401', 1: '-1.4271707050'}
+  python d0 gated dE {0: '5.44e-11', 1: '2.59e-12'} parity even   6.8 s, 0 warnings passed | single:-1.440433340:w0 gate=1.2e-02 single:-1.427170705:w0 gate=5.8e-04
+  python d1 gated dE {0: '1.47e-11', 1: '2.34e-12'} parity even   6.4 s, 0 warnings passed | single:-1.440433340:w0 gate=1.2e-02 single:-1.427170705:w0 gate=5.9e-02
+  3      d0 gated dE {0: '6.31e-12', 1: '2.30e-12'} parity even  12.2 s, 0 warnings passed | single:-1.440433340:w0 gate=1.2e-02 single:-1.427170705:w0 gate=5.6e-04
+{'J': 0.65, 't_b': 1e-06, 'Delta': 0.1, 'L': 3}: ED parity even sectors {0: '-1.4547842604', 1: '-1.4521514387'}
+  python d0 gated dE {0: '8.52e-12', 1: '1.23e-12'} parity even   2.8 s, 0 warnings passed | single:-1.449518617:w0 gate=-3.1e-15 11:-1.454784260:w0 single:-1.452151439:w0 gate=2.4e-05
+  python d1 gated dE {0: '8.52e-12', 1: '1.23e-12'} parity even   2.9 s, 0 warnings passed | single:-1.449518617:w0 gate=3.6e-12 11:-1.454784260:w0 single:-1.452151439:w0 gate=6.5e-03
+  3      d0 gated dE {0: '8.30e-13', 1: '1.24e-12'} parity even   7.6 s, 0 warnings passed | single:-1.454784260:w0 gate=2.6e-09 single:-1.452151439:w0 gate=2.1e-07
+{'J': 0.6, 't_b': 1e-06, 'Delta': 0.1, 'L': 4}: split route at t_b = 0 parity even sectors {0: '-2.2744929122', 1: '-2.2657718476'}
+  python d0 gated dE {0: '1.28e-12', 1: '6.91e-13'} parity even   5.9 s, 0 warnings passed | single:-2.257050783:w0 gate=8.0e-12 11:-2.274492912:w0 single:-2.265771848:w0 gate=3.8e-08
+  3      d0 gated dE {0: '1.02e-14', 1: '6.66e-15'} parity even  22.5 s, 0 warnings passed | single:-2.257050783:w0 gate=-7.0e-13 11:-2.274492912:w0 single:-2.265771848:w0 gate=1.7e-12 10:-2.265771848:w0
+four spins {'J': 1.5, 'V': 1.0, 'Delta': 0.1, 'L': 1, 't_b': 0.05}: ED sectors {0: '-0.1685752458', 1: '-0.1664019953'}
+  python current dE {0: '2.65e-13', 1: '6.28e-13'}   4.2 s, 0 warnings passed | 
+  python gated   dE {0: '2.64e-13', 1: '6.28e-13'}   4.3 s, 0 warnings passed | single:-0.168575246:w0 gate=9.2e-01 single:-0.166401995:w0 gate=8.9e-01
+sector_energies {'J': 0.6, 't_b': 1e-07, 'Delta': 0.1, 'L': 3}, tree: ED E_even - E_odd -1.3092e-02 Sz_ground 0
+  python E_even - E_odd +1.3092e-02 Sz_ground 1, 0 warnings
+  3      E_even - E_odd +1.3092e-02 Sz_ground 1, 0 warnings
+```
+
+**Suggested fix**: the gated scan, as applied.
+
+The fix, checked on the cases of the review against ED (`check.py`, on
+the fixed tree):
+
+```python
+"""The gated parity scan of surrogate._hopping_sector_solve (hole hunt of
+2026-12-18, lens post-frame) on the cases of the review: the free-spin
+dimer (Delta 0.1, maxm 64, nsweeps 20) at J = 0.6, t_b = 1e-7, 1e-6, 1e-3
+and 1e-2 and at J = 0.65, t_b = 1e-6, on both backends, against ED; the
+time of each call and the warnings passed on. Last, the four-spin chain
+of test_ysr_surrogate.py at t_b = 0.05 (the common path)."""
+import time, warnings
+from dmrgpy.ysrtk import surrogate, paritystate
+import dmrgpy
+print("dmrgpy from", dmrgpy.__file__, flush=True)
+cases = [dict(J=0.6, t_b=t, Delta=0.1, L=3) for t in (1e-7, 1e-6, 1e-3, 1e-2)]
+cases.append(dict(J=0.65, t_b=1e-6, Delta=0.1, L=3))
+for D in cases:
+    _, ed = paritystate.parity_ground_state(
+        surrogate.surrogate_kondo_chain(2, **D), mode="ED")
+    for v in ("python", 3):
+        fc = surrogate.surrogate_kondo_chain(2, itensor_version=v, **D)
+        fc.maxm, fc.nsweeps = 64, 20
+        t0 = time.time()
+        with warnings.catch_warnings(record=True) as w:
+            warnings.simplefilter("always")
+            _, info = paritystate.parity_ground_state(fc)
+        de = max(info["sectors"][s] - ed["sectors"][s] for s in ed["sectors"])
+        msg = [str(x.message)[:70] for x in w
+               if "experimental" not in str(x.message)]
+        print("J %.2f t_b %g %-6s: largest dE %.2e, parity %s (ED %s), "
+              "%.1f s, warnings %s" % (D["J"], D["t_b"], v, de, info["parity"],
+                                       ed["parity"], time.time() - t0, msg),
+              flush=True)
+F = dict(J=1.5, V=1.0, Delta=0.1, L=1, t_b=0.05)
+ed = surrogate.sector_energies(surrogate.surrogate_kondo_chain(4, **F),
+                               mode="ED")
+fc = surrogate.surrogate_kondo_chain(4, itensor_version="python", **F)
+fc.maxm, fc.nsweeps = 64, 20
+t0 = time.time()
+r = surrogate.sector_energies(fc)
+print("four spins t_b 0.05 python: dE %s, %.1f s" % (
+    {s: "%.1e" % (r["sectors"][s][0] - ed["sectors"][s][0])
+     for s in ed["sectors"]}, time.time() - t0), flush=True)
+```
+
+```
+dmrgpy from /l/ladovj1/night/gate2/src/dmrgpy/__init__.py
+J 0.60 t_b 1e-07 python: largest dE 3.13e-14, parity even (ED even), 2.9 s, warnings []
+J 0.60 t_b 1e-07 3     : largest dE 3.09e-14, parity even (ED even), 8.4 s, warnings []
+J 0.60 t_b 1e-06 python: largest dE 2.61e-12, parity even (ED even), 2.9 s, warnings []
+J 0.60 t_b 1e-06 3     : largest dE 1.30e-12, parity even (ED even), 11.9 s, warnings []
+J 0.60 t_b 0.001 python: largest dE 3.68e-10, parity even (ED even), 4.3 s, warnings []
+J 0.60 t_b 0.001 3     : largest dE 2.84e-11, parity even (ED even), 11.2 s, warnings []
+J 0.60 t_b 0.01 python: largest dE 9.88e-12, parity even (ED even), 7.0 s, warnings []
+J 0.60 t_b 0.01 3     : largest dE 6.21e-12, parity even (ED even), 12.3 s, warnings []
+J 0.65 t_b 1e-06 python: largest dE 8.52e-12, parity even (ED even), 2.9 s, warnings []
+J 0.65 t_b 1e-06 3     : largest dE 1.24e-12, parity even (ED even), 11.6 s, warnings []
+four spins t_b 0.05 python: dE {0: '2.7e-13', 1: '6.3e-13'}, 4.3 s
+```
+
 ## New leads
 
 - **The abelian cut splits Zeeman pairs at T > 0** (lens `nrg-exact`,
@@ -3598,6 +4333,14 @@ Gamma 0.01, B 2e-09, T 5.0e-10, Lambda 2: n_up keep 2000 0.026201, keep 3000 0.0
   off the exact diagonalization below omega_k0 on 6 to 9 Wilson sites**
   at 200 bins per decade; on 7 sites this is the mesh (4e-4 to 9e-4 at
   2000 bins), on the other sizes mesh and keep were not separated.
+- **At n = 16 `channel_critical_coupling` still accepts a bracket with
+  an end within 1e-3 of J1c(16)** (lens `post-frame`): [0.9599, 0.9999]
+  J1c(16) passes and returns 0.9956 J1c(16), and an upper end 1e-4 to
+  3e-3 above J1c(16) returns 0.9958 to 0.9987 J1c(16). At n = 40 every
+  such bracket returns J1c(40) to 1e-6 or is refused. On n = 40 at
+  T = 4e-6 the impurity entropy is 0.3492 at J1c(16) and 0.3263 and
+  0.3213 at the two returned couplings, 0.020 and 0.025 below ln sqrt2,
+  under the bar of 0.05 the hunter set before the run.
 - **On the short heads of the tests (5 and 6 Wilson sites)
   `handover_change` reads 0.77 to 0.86 while the curve is 0.002 to 0.005
   off the exact route**: a false alarm that warns and names maxm, from
@@ -3640,3 +4383,16 @@ Gamma 0.01, B 2e-09, T 5.0e-10, Lambda 2: n_up keep 2000 0.026201, keep 3000 0.0
   `join_factor` (NaN, inf, 0, negative, bool and together with
   `w_join=` refused; the T warning, the TASK window, the cache key and
   the band of `tail_against_task` read the factored join).
+
+- `post-frame`: three spins with J12 != 0 against sector ED (within
+  1.2e-12, but v3 5.1e-6 at J12 = 1e-3 with the unconverged warning,
+  documented); the `PARITY_SCAN_MAX` edge at four spins (worst 3.1e-8,
+  no warnings); the split route in a field B = 0.02 on two and three
+  spins over every 2Sz (7.3e-15); the plain solve of the free-spin dimer
+  that `parity="auto"` starts from (0 of 18 draws off); the
+  `SPLIT_TRIES` RuntimeError, never reached; the readers of
+  `fc.penalized` (12f23e2a); the other sector routes on a surrogate
+  chain; the field record of `0a91f79c` against every shell builder
+  (a hand-made shell records nothing and falls back, by design); the
+  shared bath, read only (the interleaved step with a w-dependent F was
+  not run).
