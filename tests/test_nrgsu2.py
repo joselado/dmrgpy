@@ -376,6 +376,37 @@ def test_the_auto_route_falls_back_where_multiplets_cannot_serve(case):
         nrgspectral.impurity_poles(start, Gamma, su2=True, **kw)
 
 
+def test_a_field_the_shell_records_keeps_the_abelian_route():
+    """A field far below SU2_TOL of the spread of the cluster still
+    polarizes a free moment at T = 0 (B/omega_N is about 1000 here), so a
+    shell that records a field (info["B"] nonzero, or None from flip=False
+    or a detected flip gap) takes the abelian route under su2="auto". One
+    Anderson orbital, U = 1, B = 2e-9: decoupled (Gamma = 0) its ground
+    state is |dn> exactly, so d_up has no weight below 0; the route on
+    multiplets gave 0.5, the zero-field answer, at Gamma = 0 and 0.01
+    (hole hunt of 2026-12-18)."""
+    cu, cd = modes(2)
+    nu, nd = cu.T @ cu, cd.T @ cd
+    H = -0.5*(nu + nd) + nu @ nd + 0.5*2e-9*(nu - nd)
+    E, F, ops = nrgspectral.dense_cluster_blocks(H, [cu], [cd])
+    start = nrgspectral.fermion_impurity_shell(E, F, ops, flip=False)
+    kw = dict(n=40, Lambda=4.0, D=1.0, keep=200, T=0.0, bins_per_decade=None)
+    for Gamma in (0.0, 0.01):
+        r = nrgspectral.impurity_poles(start, Gamma, **kw)
+        ref = nrgspectral.impurity_poles(start, Gamma, su2=False, **kw)
+        om, wt = r.by_operator["d_up"]
+        below = float(np.sum(wt[om < 0]))
+        if Gamma == 0.0:
+            assert below == pytest.approx(0.0, abs=1e-12)
+        else: # polarized: of order Gamma/U, far from the 0.5 of B = 0
+            assert below < 0.05
+        for name in ref.by_operator:
+            for a, b in zip(r.by_operator[name], ref.by_operator[name]):
+                np.testing.assert_array_equal(a, b)
+    with pytest.raises(nrgsu2.SU2Error): # a field the spin builder records
+        nrgsu2.multiplets(nrgsu2.spin_cluster_shell(ns=1, JK=-0.2, B=1e-9))
+
+
 def pole_difference(a, b):
     """The largest difference of two lists of raw poles (w, W) on the
     same shells, with the weights at one energy summed. A pole in one
@@ -481,8 +512,10 @@ def test_a_shell_without_the_symmetry_is_refused():
     an operator with the blocks of one spin projection removed is no
     spin-1/2 tensor operator; and a shell of two bath channels is not
     taken."""
+    field = nrgsu2.spin_cluster_shell(ns=2, B=1e-3)
+    del field.info["B"] # read off the spectrum, not off the record
     with pytest.raises(nrgsu2.SU2Error):
-        nrgsu2.multiplets(nrgsu2.spin_cluster_shell(ns=2, B=1e-3))
+        nrgsu2.multiplets(field)
     start = hubbard_shell(CLUSTERS["dimer"], [0.0, 1.0], {"o0": 0}, mu=0.05)
     name = "o0_up"
     bad = {}

@@ -4665,3 +4665,31 @@ not move: the same energies to the bit on "python" over 40 draws, within
 1.9e-15 on v3. The sector tools of the surrogate chain skip the check and
 do not move (hole hunt of 2026-12-18, lens `python-solve`; pinned by
 `tests/test_frozen_spin_charge.py::test_a_frozen_spin_left_empty_is_solved_again[surrogate]`).
+
+## The 2026-12-18 hole hunt over the cluster NRG
+
+`nrgsu2.multiplets` refuses a start shell that records a field
+(`info["B"]` other than exactly 0, None included), so under the default
+`su2="auto"` of `nrgspectral.impurity_poles` and `impurity_didv` such a
+shell takes the abelian route. Before (only between 865c8081 and this
+fix, the same night), a field below 1e-8 of the spread of the cluster
+passed the spectral check, and the route on multiplets ran the
+zero-field problem. One Anderson orbital, U = 1, B = 2e-9 with
+`flip=False`, T = 0, Lambda 4, n 40, keep 200: n_up = 0.500 before, now
+0 at Gamma = 0 (exact) and 0.010003 at Gamma = 0.01 (0.010022 at keep
+800 and 1600). A ferromagnetic dimer whose field the builder detected
+(B = 6.5e-9): 0.500 before, now 0.003291 at Gamma = 0.02. A shell
+built with `flip=False` at zero field also goes back to the abelian
+route, where it gives what it gave before 865c8081 (0.016870 at Gamma =
+0.01, wrong by symmetry: build a zero-field shell with flip=True).
+Shells at zero field built with flip=True do not move (pinned by
+`tests/test_nrgsu2.py::test_a_field_the_shell_records_keeps_the_abelian_route`).
+
+`channel_critical_coupling` now also refuses a bracket whose ends are not
+each nearer the Fermi liquid of their own channel. On a short chain (a
+spin 1/2 on two channels, interleaved, Lambda 8, keep 300, n = 16) the
+bracket [1.008, 1.092] J1c(16) returned 1.0126 J1c(16), a coupling whose
+entropy on n = 40 is 0.097 at T = 3e-7 where J1c(16) gives 0.292; it
+raises now. A bracket that holds the critical point gives the same
+coupling as before (pinned by
+`tests/test_nrg_interleaved.py::test_a_bracket_without_the_critical_point_is_refused_on_a_short_chain`).

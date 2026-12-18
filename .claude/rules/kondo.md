@@ -1117,7 +1117,17 @@ from there or as `Sp=`), has one bath, passes `nrgsu2.multiplets` and no
 keyword asks for what `nrgsu2` does not serve (`_SU2_SERVED`: device,
 store other than "lean", shells, flip=False). A shell without Sp, or one
 that fails a check of `multiplets` (a field), takes the abelian route
-with no warning, since it is the right route there; a shell with the
+with no warning, since it is the right route there. `multiplets` refuses
+a shell that records a field (`info["B"]` other than exactly 0, None
+included, which `fermion_impurity_shell` writes for flip=False and for a
+detected flip gap) before its spectral checks: a field of 2e-9 on one
+Anderson orbital passed the commutator check (SU2_TOL is relative to the
+spread of the cluster) and the route on multiplets gave the zero-field
+n_up = 0.5 for the exact 0 at B/omega_N = 1000 (hole hunt of
+2026-12-18). Do NOT replace the record by a tolerance relative to
+omega_N or T: DEG_TOL omega_N is below the rounding of the commutator of
+a symmetric shell on a deep chain (2e-16 at Lambda 4, n 40), so it would
+refuse every symmetric cluster there; a shell with the
 symmetry and two baths, or with such a keyword, warns once.
 `impurity_didv` decides once and converts once for all twists. `su2=True`
 raises where "auto" falls back, `su2=False` is the old code path. The

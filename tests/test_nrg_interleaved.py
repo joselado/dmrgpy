@@ -198,6 +198,25 @@ def test_two_channel_kondo_thermodynamics_interleaved():
     assert abs(s1[-1]) < 0.01
 
 
+def test_a_bracket_without_the_critical_point_is_refused_on_a_short_chain():
+    """On a short chain (n = 16) an end of the bracket can still be in its
+    crossover, so its levels differ from those of the other end although
+    the bracket holds no critical point. Each end must be nearer the
+    Fermi liquid of its own channel: the bracket [1.008, 1.092] J1c(16)
+    is refused (the bisection returned 1.013 J1c there, whose entropy
+    leaves ln sqrt 2 at T = 1e-5 on n = 40), while the bracket around J1c
+    at the same n still gives J1c (hole hunt of 2026-12-18)."""
+    args = (np.zeros((2, 2)), [1, -1], [(SZ, SP)]*2)
+    kw = dict(n=16, Lambda=8.0, keep=300, rtol=1e-7)
+    J1c, info = nrgspectral.channel_critical_coupling(*args, [0.4, 0.4],
+                                                      detune=0.05, **kw)
+    lower, upper = info["ends"]
+    assert lower[0] < lower[1] and upper[1] < upper[0]
+    with pytest.raises(ValueError):
+        nrgspectral.channel_critical_coupling(*args, [0.4, 1.05*J1c],
+                                              detune=0.04, **kw)
+
+
 def test_friedel_sum_rule_interleaved():
     """The symmetric Anderson level on two baths with the interleaved
     step, T = 0, keep 2400: pi (Gamma1 + Gamma2) A(0) = 1 to 3e-2, also

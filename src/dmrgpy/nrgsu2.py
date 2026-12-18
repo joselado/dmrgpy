@@ -395,7 +395,19 @@ def multiplets(start, tol=SU2_TOL):
     Zeeman field breaks; the number of highest-weight states is
     d(Q, 2S) - d(Q, 2S + 2) in every block; and f^dag of the last site
     and every operator are spin-1/2 tensor operators (their abelian blocks
-    rebuilt from the reduced elements by Wigner-Eckart)."""
+    rebuilt from the reduced elements by Wigner-Eckart).
+
+    A shell that records its field (info["B"], set by the shell builders)
+    is refused unless that field is exactly 0: a field the builder kept
+    (B != 0, or None for flip=False or a detected flip gap) is far below
+    tol relative to the spread of a cluster and still polarizes a free
+    moment at T = 0, so no spectral tolerance decides it (hole hunt of
+    2026-12-18)."""
+    info = getattr(start, "info", None) or {}
+    if "B" in info and info["B"] != 0.0:
+        raise SU2Error("the start shell records a field (info['B'] = %r), "
+                       "which the route on spin multiplets drops; it takes "
+                       "the abelian route" % (info["B"],))
     if getattr(start, "F2", None) is not None:
         raise ValueError("nrgsu2 runs one bath channel; a start shell of two "
                          "channels (start.F2) goes to nrgspectral")

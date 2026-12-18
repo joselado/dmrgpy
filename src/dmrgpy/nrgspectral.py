@@ -2111,9 +2111,14 @@ def channel_critical_coupling(Hc, labels, spins, J, n=40, Lambda=8.0,
     levels of the last shell (in units of its scale) with those of the
     two ends of the bracket, the two Fermi liquids: a trial on the side
     of the lower end is below J2c. The end spectra must differ by more
-    than CRITICAL_GAP, or the bracket holds no critical point and this
-    raises. The bisection stops after rounds trials or when the bracket
-    is below rtol |J[1]|.
+    than CRITICAL_GAP, and each end must be nearer the Fermi liquid of
+    its own channel (the levels at J = (J0, 0) for the lower end, at
+    (0, J[1]) for the upper one) than that of the other, or the bracket
+    holds no critical point and this raises: on a short chain an end
+    still in its crossover passed the first check alone, and the
+    bisection returned a coupling outside the bracket's critical point
+    (1.013 J2c at n = 16, hole hunt of 2026-12-18). The bisection stops
+    after rounds trials or when the bracket is below rtol |J[1]|.
 
     What it fixes is a coupling whose last shell is half way between
     the two Fermi liquids, so T_FL is about the scale of the last shell
@@ -2132,9 +2137,12 @@ def channel_critical_coupling(Hc, labels, spins, J, n=40, Lambda=8.0,
     kw = dict(n=n, Lambda=Lambda, D=D, z=z, mesh=mesh, wilson=wilson,
               keep=keep, step=step, beta_bar=beta_bar)
 
-    def levels(j1):
-        th = channel_thermo(Hc, labels, spins, [J[0], j1], **kw)
+    def _levels_at(JJ):
+        th = channel_thermo(Hc, labels, spins, list(JJ), **kw)
         return np.sort(np.concatenate(list(th["levels"].values())))[:nlev]
+
+    def levels(j1):
+        return _levels_at([J[0], j1])
 
     lo, hi = J[1]*(1.0 - detune), J[1]*(1.0 + detune)
     Llo, Lhi = levels(lo), levels(hi)
@@ -2147,6 +2155,18 @@ def channel_critical_coupling(Hc, labels, spins, J, n=40, Lambda=8.0,
                          "no critical coupling between them (raise detune, "
                          "or n so that the chain reaches the Fermi liquids)"
                          % (lo, hi, gap))
+    # each end at the Fermi liquid of its own channel
+    fl = [_levels_at([J[0], 0.0])[:m], _levels_at([0.0, J[1]])[:m]]
+    ends = [[float(np.max(np.abs(L - f[:len(L)]))) for f in fl]
+            for L in (Llo, Lhi)]
+    if not (ends[0][0] < ends[0][1] and ends[1][1] < ends[1][0]):
+        raise ValueError("an end of the bracket J1 = %g .. %g is not at the "
+                         "Fermi liquid of its channel (distances of the lower "
+                         "end to the two Fermi liquids %.3g, %.3g, of the "
+                         "upper end %.3g, %.3g); the bracket holds no "
+                         "critical coupling at this n (raise n, or move the "
+                         "bracket)" % (lo, hi, ends[0][0], ends[0][1],
+                                       ends[1][0], ends[1][1]))
     trials = []
     for _ in range(int(rounds)):
         mid = 0.5*(lo + hi)
@@ -2159,7 +2179,8 @@ def channel_critical_coupling(Hc, labels, spins, J, n=40, Lambda=8.0,
             hi = mid
         if hi - lo < rtol*abs(J[1]):
             break
-    return 0.5*(lo + hi), dict(bracket=(lo, hi), trials=trials, gap=gap)
+    return 0.5*(lo + hi), dict(bracket=(lo, hi), trials=trials, gap=gap,
+                               ends=ends)
 
 
 TINY = 1e-150 # w = 0 is the mean of the limits from both sides (TINY^2 > 0)
