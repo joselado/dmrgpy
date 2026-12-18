@@ -4761,3 +4761,21 @@ the peak, and the call takes 21.9 s and 0.87 GB against 112.1 s and
 None, `store` is "lean", `su2` is True, and `nkept_multiplets` and
 `checks` are there (`checks["f2"]` is new). The raw poles are not the
 same list (a pole carries the weight of 2S+1 members).
+
+## The 2026-12-18 warning of a cold sector solve of a surrogate chain
+
+A DMRG ground-state solve in a sector made by `set_conserved_sector` and
+`gs_energy` on a surrogate chain of several spins with no term between
+its blocks [spin i, bath i] (t_b = 0, J12 = 0) now warns when its energy
+is above the exact lowest energy of the sector by more than 1e-6 of the
+energy scale of H. That energy is the least sum of the block energies by
+ED plus the constant of H. No number moves: the energy and the state are
+returned as before. On the dimer of `test_ysr_parity.py` at J = 0.671
+(maxm 64, 20 sweeps, d22) the right solves sat at most 7.7e-6 above ED
+and the misses at least 2.3e-4, against a threshold of 5.3e-5. The
+warning fired on the 34 misses of 200 draws on `"python"` and on the 26
+of 60 new draws on v3, and on none of the right solves.
+Chains with J12 or a hopping between the baths, blocks above
+`BLOCK_ED_DIM` states and the routes of `surrogate` and `paritystate` are
+not checked and do not move. Pinned by
+`tests/test_ysr_parity.py::test_a_cold_sector_solve_in_a_wrong_split_warns`.

@@ -419,7 +419,9 @@ environments of a random start keep the block they represent best (a
 block whose weight falls below about 5e-7 in the first two sweeps never
 came back, one above it grew by 2.5 to 3.3 times per sweep). The
 surrogate tools choose the split before the solve since 2026-12-18 (0 of
-400 at J = 0.671, `kondo.md`); the cold route is open, and silent. A
+400 at J = 0.671, `kondo.md`); the cold route still misses, and since
+the same day it warns where no term joins the blocks, against the exact
+energy of the sector (`surrogate.check_cold_split`, `kondo.md`). A
 lead, measured by a patch outside the tree on the same 200 draws: with
 the local solves of the first sweep of a fresh sector solve on Lanczos
 (10 steps, as e4cc7a75 does for a fresh plain solve) the cold route

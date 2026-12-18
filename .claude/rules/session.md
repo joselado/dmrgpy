@@ -145,8 +145,10 @@ first. The file loads when `manybodychain.py`, `groundstate.py`, `mode.py`,
   not cure that dimer: a cold solve at 2Sz = 0 still stopped in a wrong
   split in 22 of 60 draws on v3 and 34 of 200 on `"python"` (2026-12-18),
   converged and silent, so the surrogate tools choose the split before
-  the solve (`surrogate._sector_solve`, `kondo.md`) and the cold route is
-  open. The permutations
+  the solve (`surrogate._sector_solve`, `kondo.md`). The cold route
+  warns where no term joins the blocks, through the hook
+  `fc.sector_check` that `groundstate.check_sector_solve` calls after a
+  DMRG solve in a sector, and its cure is open. The permutations
   alone left a native Hubbard chain at even Nf in a field 0.02 to 0.75
   above sector ED, silently. A slow case stays open and warns: at n=6,
   Nf=5, U=2, B=1, 2Sz=-5 and 2Sz=-3 are 3.3e-4 apart, and draws more

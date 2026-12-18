@@ -239,6 +239,10 @@ def warn_unconverged(self):
                 "frozen spin site empty or doubly occupied (weight %.3e "
                 "outside one electron per site)" % f[1],
                 FrozenChargeWarning,stacklevel=3)
+    s = getattr(self,"_gs_sector_wrong",None) # check_sector_solve
+    if s is not None and s[0] is self.wf0:
+        warnings.warn("reusing the stored ground state: "+s[1],
+                      RuntimeWarning,stacklevel=3)
     u = getattr(self,"_gs_unconverged",None)
     if u is None or u[0] is not self.wf0: return
     warnings.warn("reusing the stored ground state, the best attempt of "
@@ -448,6 +452,26 @@ def _frozen_message(self,sites,w):
             "empty or doubly occupied. No term of H moves charge on those "
             "sites, so the sweeps cannot leave the block their start fell "
             "into" % (w,list(sites)))
+
+
+def check_sector_solve(self,out):
+    """The check a builder hands its chain for a DMRG solve in a conserved
+    sector: self.sector_check(self, energy), when the chain has one and the
+    solve is not a seed (seed_solve). It returns None, or the text of a
+    RuntimeWarning, which is warned here; the energy is returned as it is.
+    surrogate_kondo_chain sets it to surrogate.check_cold_split, which
+    compares the solve with the exact lowest energy of the sector when no
+    term joins the blocks of the chain. A reuse of a state that warned
+    warns again (warn_unconverged)."""
+    self._gs_sector_wrong = None
+    hook = getattr(self,"sector_check",None)
+    if hook is None or not getattr(self,"conserved_sector",None): return
+    if getattr(self,"_gs_seed",False): return
+    msg = hook(self,out)
+    if msg is None: return
+    self._gs_sector_wrong = (self.wf0,msg)
+    # stacklevel 5: the caller of Many_Body_Chain.gs_energy()
+    warnings.warn(msg,RuntimeWarning,stacklevel=5)
 
 
 def check_frozen_charge(self,out):
@@ -1077,6 +1101,7 @@ def gs_energy_single(self,wf0=None,reconverge=None,maxde=None,maxdepth=5):
             # the frozen spins first: a miss is solved again, and the sweep
             # check below then reads the solve whose state is kept
             out = check_frozen_charge(self,out)
+            check_sector_solve(self,out)
             if maxde is None: check_gs_convergence(self)
             else:
                 with seed_solve(self): check_gs_convergence(self)

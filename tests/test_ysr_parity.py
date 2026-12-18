@@ -217,6 +217,44 @@ def test_dimer_on_the_free_spin_side(itensor_version, J12, t_b, draws):
             assert info["sectors"][sz] == pytest.approx(e, abs=1e-7)
 
 
+@pytest.mark.parametrize("itensor_version", ["python", 3])
+def test_a_cold_sector_solve_in_a_wrong_split_warns(itensor_version):
+    """A solve of a sector made by set_conserved_sector and gs_energy
+    keeps the split (2Sz_1, 2Sz_2) of the halves [spin, bath] that its
+    first sweeps choose, since no term joins them. At J = 0.6 the lowest
+    split of 2Sz = 0 is (1, -1) or (-1, 1), and (0, 0) is 2.6e-2 above
+    ED. The state of each split, taken by a pin and swept again on H in
+    the sector, warns in (0, 0), with the energy of that split, and is
+    silent in (1, -1), with the energy of ED. The reference of the check
+    is exact (the block energies plus the constant of H agree with ED of
+    the whole chain to 8e-15)."""
+    D = dict(J=0.6, Delta=0.1, L=3)
+    fe = surrogate.surrogate_kondo_chain(2, **D)
+    fe.set_conserved_sector(Sz=0)
+    ed = float(np.real(fe.gs_energy(mode="ED")))
+    for split, wrong in (((0, 0), True), ((1, -1), False)):
+        for _ in range(surrogate.SPLIT_TRIES):
+            fc = surrogate.surrogate_kondo_chain(
+                2, itensor_version=itensor_version, **D)
+            fc.maxm, fc.nsweeps = 64, 20
+            fc.set_conserved_sector(Sz=0)
+            pin = surrogate._split_penalty(fc, split)
+            surrogate._warm_sector_solve(fc, pin)
+            if np.real(fc.vev(pin)) < surrogate.SPLIT_TOL:
+                break
+        fc.set_initial_wf_guess(fc.get_gs())
+        with warnings.catch_warnings(record=True) as w:
+            warnings.simplefilter("always")
+            e = float(np.real(fc.gs_energy()))
+        hit = [x for x in w if "lowest split" in str(x.message)]
+        if wrong:
+            assert e - ed > 2e-2
+            assert len(hit) == 1
+        else:
+            assert e == pytest.approx(ed, abs=1e-7)
+            assert not hit
+
+
 def _mixed_parity_chain(itensor_version):
     """The 4-site chain of test_ysr.py handed the state (|even> + |odd>)
     /sqrt(2), the two sector ground states solved and promoted one after

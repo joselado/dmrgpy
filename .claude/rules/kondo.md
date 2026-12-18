@@ -1459,13 +1459,36 @@ L = 5 ("python"; with J12 = 0, 7.4 against 6.4 s and 15.5 against
 block; it was not tried, since ED of native sites was not checked for
 it. A cold
 sector solve
-(`set_conserved_sector`, `gs_energy`) of such a chain is not covered: on
-the dimer at J = 0.671 it stopped in a wrong split in 34 of 200 draws
-on "python" (the same draws at 9acab9ef and 517c38d2) and 22 of 60 on
-v3, converged and silent. A cure on the solver side costs a second solve
-on every chain the guard of `qndmrg` flags and is open, and so are the
-excited states of such a chain on v3 (`nstates > 1`), which start from
-random states (`tests/test_ysr_parity.py::test_dimer_on_the_free_spin_side`).
+(`set_conserved_sector`, `gs_energy`) of such a chain still stops in a
+wrong split: on the dimer at J = 0.671 in 34 of 200 draws on "python"
+(the same draws at 9acab9ef and 517c38d2) and 22 of 60 on v3, converged.
+Since 2026-12-18 it warns (the author's pick, "Warn"). With J12 = 0 the
+lowest energy of a 2Sz sector is known exactly: the least sum of the
+block energies by ED plus the constant of H, which `_block_chain` leaves
+out (8e-15 from ED of the whole dimer in 12 sectors, with and without a
+field). `surrogate_kondo_chain` hands the chain
+`surrogate.check_cold_split` as `fc.sector_check`, and
+`groundstate.check_sector_solve` calls it after every DMRG solve in a
+sector that is not a seed. It warns above `COLD_SPLIT_TOL` = 1e-6 of the
+energy scale, gives <2Sz_i> and <(2Sz_i)^2> of the state (a mixture of
+(1, -1) and (-1, 1) has the mean of (0, 0)), names `sector_energies` and
+`parity_ground_state`, and warns again on a reuse of the state. What
+makes the threshold safe is the gap: the right solves sat at most 7.7e-6
+above ED and the misses at least 2.3e-4, against a threshold of 5.3e-5.
+On the same 200 draws on "python" it warned on the 34 misses and on none
+of the 166 right solves, and on 60 new draws on v3, whose start numpy
+does not seed, on the 26 that missed and on none of the 34 others. It
+costs an ED of each block, once per H (0.05 s
+at L = 3, 1.5 s at L = 5), and blocks above `BLOCK_ED_DIM` are not
+checked. `_warm_sector_solve` turns it off, since its callers check the
+split. Do NOT key the warning on `qndmrg.extra_charge`, which flags
+every Kondo and surrogate chain, right or wrong. With J12 or a hopping
+there is no cheap reference, and the cold solve stays silent. A cure on
+the solver side costs a second solve on every chain the guard of
+`qndmrg` flags and is open, and so are the excited states of such a
+chain on v3 (`nstates > 1`), which start from random states
+(`tests/test_ysr_parity.py::test_dimer_on_the_free_spin_side`,
+`test_a_cold_sector_solve_in_a_wrong_split_warns`).
 
 **A weak hopping between the baths (2026-12-18).** A hopping t_b gives
 the blocks an admixture of order (t_b/dE)^2, and while that stays below

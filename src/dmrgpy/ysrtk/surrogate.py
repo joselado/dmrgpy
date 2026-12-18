@@ -298,6 +298,7 @@ def surrogate_kondo_chain(N=1, J=0.2, Delta=0.1, L=None, D=1.0, t_b=0.0,
     fc.set_hamiltonian(h)
     fc.impurities, fc.bath_sites = imps, baths
     fc.penalized = list(imps)
+    fc.sector_check = check_cold_split
     fc.impurity, fc.channels = [imps[0]], [baths[0]]
     fc.spin = fractions.Fraction(1, 2)
     fc.Delta_sc, fc.Dz, fc.B_imp = Delta, 0.0, B
@@ -357,7 +358,12 @@ def _warm_sector_solve(c, pin=None):
         wf = c.get_gs()
     c.set_hamiltonian(h)
     c.set_initial_wf_guess(wf)
-    return c.gs_energy()
+    off = getattr(c, "_split_check_off", False)
+    c._split_check_off = True # the callers check the split themselves
+    try:
+        return c.gs_energy()
+    finally:
+        c._split_check_off = off
 
 
 # The sector solve of several spins whose baths no hopping joins (t_b = 0).
@@ -399,8 +405,16 @@ def _warm_sector_solve(c, pin=None):
 #   3.2e-8 above ED at t_b = 1e-3, where the single solve is right, and
 #   6.7 times the cost on four spins at t_b = 0.05.
 # A cold sector solve (set_conserved_sector, gs_energy) has the same
-# problem and is not covered here: on the dimer at J = 0.671 it stopped in
-# a wrong split in 34 of 200 draws on "python" and 22 of 60 on v3.
+# problem: on the dimer at J = 0.671 it stopped in a wrong split in 34 of
+# 200 draws on "python" and 22 of 60 on v3, converged and silent. With no
+# term between blocks the lowest energy of a 2Sz sector is known exactly,
+# the least sum of the block energies by ED plus the constant of H, so
+# check_cold_split, which surrogate_kondo_chain hands the chain as
+# fc.sector_check, compares the solve with it and warns above
+# COLD_SPLIT_TOL of the energy scale, naming the routes of this module.
+# With J12 or a hopping there is no such reference and the cold solve is
+# not checked.
+COLD_SPLIT_TOL = 1e-6
 # Largest 4^(sites of a block) for which the block energies are taken by
 # ED also on a DMRG call (L = 5); larger blocks are solved by DMRG.
 BLOCK_ED_DIM = 4096
@@ -643,6 +657,80 @@ def _hopping_sector_solve(c, sz):
         warnings.warn_explicit(x.message, x.category, x.filename, x.lineno,
                                source=x.source)
     return best
+
+
+def _sector_reference(fc):
+    """(energy, split): the lowest energy of the sector of fc and a split
+    (2Sz_i) that has it, exactly, when the sector fixes 2Sz only, no term
+    of H joins two blocks (_block_coupling "none") and every block has at
+    most BLOCK_ED_DIM states. Then H is a sum of block terms plus a
+    constant, and the energy is the least sum of the block energies of a
+    split with sum_i 2Sz_i = 2Sz (ED of each block alone) plus the
+    constant of H. None otherwise. The block energies are kept on the
+    chain under the identity of H."""
+    from ..groundstate import coefficient_scale
+    sector = getattr(fc, "conserved_sector", None)
+    if not sector or set(sector) != {"Sz"}:
+        return None
+    if _block_coupling(fc) != "none":
+        return None
+    if any(4**len(b) > BLOCK_ED_DIM for b in _block_sites(fc)):
+        return None
+    h = fc.hamiltonian
+    cache = getattr(fc, "_block_energy_cache", None)
+    if cache is None or cache[0] is not h:
+        cache = (h, _block_energies(fc))
+        fc._block_energy_cache = cache
+    try:
+        split, e = _best_split(cache[1], int(sector["Sz"]))
+    except KeyError: # a 2Sz the blocks cannot reach
+        return None
+    return e + float(np.real(coefficient_scale(h)[1])), split
+
+
+def check_cold_split(fc, e0):
+    """The check of a DMRG ground-state solve of a surrogate chain in a
+    sector made outside the routes of this module (set_conserved_sector
+    and gs_energy), called by groundstate.check_sector_solve through
+    fc.sector_check. Each block [spin i, bath i] that no term joins keeps
+    its 2Sz_i, and a solve keeps the split of its first sweeps, so it can
+    stop in a wrong one, converged and silent. When _sector_reference
+    knows the lowest energy of the sector, a solve above it by more than
+    COLD_SPLIT_TOL of the energy scale warns, with the split it holds and
+    a lowest one. The routes of this module choose the split before the
+    solve and check it themselves, so _warm_sector_solve turns this off.
+    Returns the text of the warning, which check_sector_solve warns, or
+    None."""
+    from ..groundstate import energy_scale
+    if getattr(fc, "_split_check_off", False):
+        return None
+    ref = _sector_reference(fc)
+    if ref is None:
+        return None
+    eref, split = ref
+    excess = float(np.real(e0)) - eref
+    if not excess > COLD_SPLIT_TOL*energy_scale(fc):
+        return None
+    # <2Sz_i> and <(2Sz_i)^2>: a mixture of (1, -1) and (-1, 1) has the
+    # mean of (0, 0), and only the square tells them apart
+    held, sq = [], []
+    for sites in _block_sites(fc):
+        s = 0
+        for k in sites:
+            s = s + fc.Nup[k] - fc.Ndn[k]
+        held.append(float(np.real(fc.vev(s, wf=fc.wf0))))
+        sq.append(float(np.real(fc.vev(s*s, wf=fc.wf0))))
+    f = lambda v, fmt: ", ".join(fmt % x for x in v)
+    return ("gs_energy: sector 2Sz=%d of a surrogate chain whose "
+        "blocks [spin i, bath i] no term joins, so each keeps its 2Sz_i; "
+        "the solve is %.3g above the lowest energy of the sector (the "
+        "block energies by ED): it stopped in a wrong split, <2Sz_i> = "
+        "(%s) and <(2Sz_i)^2> = (%s) against a lowest split (%s), or it "
+        "is not converged. surrogate.sector_energies and "
+        "paritystate.parity_ground_state choose the split before the "
+        "solve; or raise nsweeps and maxm (maxm=%d)"
+        % (int(fc.conserved_sector["Sz"]), excess, f(held, "%.3f"),
+           f(sq, "%.3f"), f(split, "%d"), fc.maxm))
 
 
 def sector_energies(fc, mode="DMRG", sectors=None, nstates=1,
