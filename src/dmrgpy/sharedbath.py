@@ -214,8 +214,9 @@ def even_odd_shell(start):
     two contacts (nrgspectral.fermion_impurity_shell with v2, or F as a
     pair (F1, F2), F1 and F2 the annihilators of d1 and d2): F of
     d_+ = (d1 + d2)/sqrt2 and F2 of d_- = (d1 - d2)/sqrt2, with the
-    energies and the tip operators (ops) of start unchanged, so a tip on d1
-    or d2 stays a tip on that orbital. info["basis"] is "even_odd"."""
+    energies, the tip operators (ops) and the total S^+ (Sp) of start
+    unchanged, so a tip on d1 or d2 stays a tip on that orbital.
+    info["basis"] is "even_odd"."""
     F2 = getattr(start, "F2", None)
     if F2 is None:
         raise ValueError("even_odd_shell needs a start shell of two contacts "
@@ -230,7 +231,8 @@ def even_odd_shell(start):
     info["basis"] = "even_odd"
     return nrgspectral.StartShell(start.E, Fp, start.ops, start.shift,
                                   anti=start.anti, omega=start.omega,
-                                  info=info, F2=Fm)
+                                  info=info, F2=Fm,
+                                  Sp=getattr(start, "Sp", None))
 
 
 def _channels(start, Gamma, F, D, mesh):
@@ -257,7 +259,7 @@ def _channels(start, Gamma, F, D, mesh):
         Fk = eo.F if keep == 0 else eo.F2
         one = nrgspectral.StartShell(eo.E, Fk, eo.ops, eo.shift,
                                      anti=eo.anti, omega=eo.omega,
-                                     info=eo.info)
+                                     info=eo.info, Sp=eo.Sp)
         g = Gamma*(Np, Nm)[keep]
         rec.update(channels=("even", "odd")[keep:keep + 1], Gamma=(g,))
         return one, g, {}, rec
