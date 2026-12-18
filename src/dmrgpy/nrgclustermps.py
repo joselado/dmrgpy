@@ -2793,7 +2793,12 @@ def head_tail_poles(c, k0, tips, wilson=None, keep=2000, T=0.0,
       two omega_k0: one more tail on the same head and states, with the
       same export (so an export given for tests has to span the blocks of
       both). Above HANDOVER_CHANGE_TOL it warns naming maxm, since a later
-      hand-over needs a larger basis. None, with a warning, when k0 + 1 is
+      hand-over needs a larger basis, and nh: on a short head the cut at
+      k0 + 1 sits close to the end, where the sites after it cap the
+      Schmidt rank (on the dimer of the tests on 7 Wilson sites at maxm
+      256, an exact head, 202 states at k0 + 1 = 2 against 1024 in the
+      block, 0.185 of the peak off the tail at k0 = 1, itself 0.008 off
+      the exact-shell route). None, with a warning, when k0 + 1 is
       not a Wilson site of the head before its last one.
 
     A check that raises (the head at maxm//2 can fail a tolerance of the
@@ -3205,9 +3210,12 @@ def _phase_b(P, t_base, t_start):
                               "hand-over at k0=%d and at k0=%d "
                               "(handover_change, provisional bound %g); "
                               "raise maxm (maxm=%r), since a later hand-over "
-                              "needs a larger basis"
+                              "needs a larger basis, or add Wilson sites to "
+                              "the head (nh=%d) when the cut at k0=%d sits "
+                              "close to its end, where the few sites after "
+                              "it cap the hand-over basis below maxm"
                               % (k, handover_change[k], k0, k0 + 1,
-                                 HANDOVER_CHANGE_TOL, maxm),
+                                 HANDOVER_CHANGE_TOL, maxm, nh, k0 + 1),
                               RuntimeWarning, stacklevel=3)
             else:
                 warnings.warn("head_tail_poles: handover_change of %s is %r, "
