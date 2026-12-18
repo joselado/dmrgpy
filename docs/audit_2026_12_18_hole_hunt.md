@@ -16,7 +16,8 @@ surrogate block charges, the shared bath, the fixes of the first
 findings). Refuted candidates are not reproduced here. Finding 5 was
 confirmed by its reviewer and withdrawn after the record, when an exact
 diagonalization showed that its probe had forced the head into a sector
-above the ground state; it stays here with that status.
+above the ground state; it stays here with that status. Finding 10
+came out of that diagnosis and had its own reviewer.
 
 This file is the evidence, not a task list. Each finding keeps its repro
 and gains a **Status** line. The outputs below are the outputs that ran,
@@ -3533,6 +3534,618 @@ join_factor 8.0  w_join/omega_k0 8: handover_change 0.0159, basis_change 0.0549,
 **Reviewer (CONFIRMED, NARROWED)**: struck, any wrong verdict: where
 the band of the warning text reads above 0.05 (f = 4 and 8 at maxm 96),
 `converged` was already False through `basis_change`.
+
+### 10. A head of `sector_state` in a charge that is not the lowest goes through `head_tail_poles` silently with `converged` True, while TASK reads a state 1.16e-3 below it and nothing looks
+
+`bug` &middot; severity **LOW** &middot; CONFIRMED, NARROWED &middot; lens `nrg-mps`, found by the diagnosis of finding 5
+
+**Status**: FIXED in 306da13f. `_tip_task_run`, which the inline route,
+the deferred route and `finish_task` share, keeps the lowest Ritz
+energy of P(H - E0)P over both spins as `lowest_ritz` and warns when it
+is below -E0_TOL of the head energy, for a head with no record of
+`charge_scan` (`scanned`, saved with the TASK inputs, so the deferred
+route reads it too); a head of the scan is judged by the scan's own
+warning, as the reviewer advised. The text names both causes, the
+sector and a truncation error above the gap, and `converged` is left as
+it is. `tests/test_nrgclustermps_sector.py::test_task_finds_a_lower_charge_below_a_head_chosen_by_hand`
+(trimer on 6 Wilson sites at maxm 24, "python" and v3). No number moves.
+
+**Where**: `src/dmrgpy/nrgclustermps.py` (`head_tail_poles`,
+`tip_task_poles`, `finish_task`, all through `_tip_task_run`, which
+read the head as given).
+
+The docstring of `head_tail_poles` says that TASK is a T = 0 method on
+the lowest sector, and nothing checks it. On the dimer of the tests on
+7 Wilson sites (v3, maxm 256) the head of `sector_state(fc, 9)` lies
+1.16e-3 above that of Nf = 8. Through `head_tail_poles` it gives no
+warning and `converged` True. TASK sees the lower charge itself: the
+lowest Ritz energy of the a^dag_up run is -1.1607e-3, E(8) - E(9), at
+the Krylov stop of the route and at 90 blocks, a Rayleigh quotient of a
+state of charge Nf - 1, so it proves a state below the head. With the
+tail on the head's own chain the joined curve of the wrong head is
+0.0077, 0.0065 and 0.0058 of the peak off the exact-shell route in
+[1/2, 1], [1, 2] and [2, 8] omega_k0, against 0.0037, 0.0018 and 0.0024
+for the head in Nf = 8; at `join_factor` 0.5, 0.138 against 0.007.
+
+**Expected**: a warning when TASK finds a state below the head.
+
+The public route, `cluster_poles(sector=(9, 1))`, and the direct route,
+`sector_state(fc, 9)` with `head_tail_poles`, with the Ritz energies of
+both TASK runs:
+
+```python
+"""Review of the sector candidate (hole hunt 2026-12-18, lead of finding 5).
+The public route cluster_poles on the dimer of the tests (the chain of
+wilson(n) and TD = 0.17: D 0.5, z 0.3, Lambda 2, mesh zp, Gamma = pi TD^2/
+(2D)), nh 7, k0 1, n 12, mu 0.3, v3, maxm 256, keep 2000, T = 0, with
+sector=None (free charge scan) and sector=(9, 1), the sector that is not the
+lowest on 7 Wilson sites. Then the same wrong head through sector_state and
+head_tail_poles directly. Prints every warning that is not Experimental,
+converged, tail_against_task, the scan record, the lowest Ritz energy of the
+TASK runs (both spins, nkry 90, no stop), and the joined curve against the
+exact-shell route on the 12-site chain at keep 4000, per band of
+|w|/omega_k0, in units of the peak of the exact route."""
+import sys, time, warnings
+sys.path.insert(0, "/l/ladovj1/night/lead/tests")
+import numpy as np
+from dmrgpy import nrgclustermps as ncm, nrgspectral, nrgmps
+from test_impurity_cluster_nrg import CLUSTERS, cluster_shell
+from test_nrgclustermps import TD, hcluster, wilson
+
+NH, N, K0, MU, MAXM, KEEP = 7, 12, 1, 0.3, 256, 2000
+D = 0.5
+GAMMA = np.pi*TD**2/(2.0*D)
+TIPS, k = {"o0": 0}, "o0_up"
+model = CLUSTERS["dimer"]
+eps, t = wilson(N)
+e7, t7 = wilson(NH)
+print("Gamma %.12f -> tD %.12f; eps[:7] - wilson(7) %.1e, t[:6] - wilson(7) "
+      "%.1e" % (GAMMA, nrgspectral.bath_hopping(GAMMA, D=D, Lambda=2.0,
+                                                mesh="zp"),
+                np.max(np.abs(eps[:NH] - e7)), np.max(np.abs(t[:NH - 1] - t7))))
+
+def show(msgs):
+    for m in msgs:
+        print("   warning [%s]: %s" % (m[0], m[1]))
+
+def record(f):
+    with warnings.catch_warnings(record=True) as wl:
+        warnings.simplefilter("always")
+        out = f()
+    msgs = [(type(w.message).__name__, str(w.message)) for w in wl
+            if "Experimental" not in type(w.message).__name__]
+    return out, msgs
+
+def ritz(c):
+    """The lowest Ritz energy of P(H-E0)P of each spin run of TASK on the
+    head c, as _tip_task_run would read it (the inputs of
+    _head_task_inputs, nkry 90, no stop): (value, residual, electron
+    weight, hole weight)."""
+    inp = ncm._head_task_inputs(c, [0])
+    out = []
+    for spin in inp["spins"][0]:
+        x = dict(spin, Ms=inp["Ms"], Ws=inp["Ws"])
+        p = nrgmps.task_poles_from_inputs(x, nkry=90)
+        n = p["dimension"]
+        ws = p["omega"][:n]
+        j = int(np.argmin(ws))
+        out.append((float(ws[j]), float(p["residual"][j]),
+                    float(p["weight"][j]), float(p["weight"][n + j]),
+                    int(np.sum(ws < 0.0))))
+    return out
+
+# the exact-shell route on the 12-site chain
+st = cluster_shell(model, [1.0, 0.0], TIPS, mu=MU)
+st = nrgspectral.StartShell(st.E, st.F, st.ops, st.shift, anti=st.anti,
+                            omega=0.5, info=st.info)
+t0 = time.time()
+rr = nrgspectral.spectral_poles(st, eps, np.concatenate([[TD], t]),
+                                keep=4000, T=0.0, bins_per_decade=2000)
+o = np.argsort(rr.spectrum)
+print("anchor keep 4000, 2000 bins/decade (%.0f s), sum rule %.6f; lowest "
+      "levels of its last shell: %s" % (
+          time.time() - t0, rr.sum_rule,
+          ", ".join("%.3e %s" % (rr.spectrum[i], rr.labels[i])
+                    for i in o[:4])))
+bands = ((0.125, 0.25), (0.25, 0.5), (0.5, 1.0), (1.0, 2.0), (2.0, 8.0))
+
+def errors(r):
+    om0 = r.omega_k0
+    x = np.logspace(np.log10(0.125), np.log10(8.0), 300)*om0
+    es = np.concatenate([-x[::-1], x])
+    X = nrgspectral.curve(es, *rr.by_operator[k], b=ncm.CHECK_B)
+    A = nrgspectral.curve(es, *r.by_operator[k], b=ncm.CHECK_B)
+    pk = np.max(np.abs(X))
+    xa = np.abs(es)/om0
+    d = np.abs(A - X)/pk
+    return " ".join("%.4f" % np.max(d[(xa >= lo) & (xa <= hi)])
+                    for lo, hi in bands)
+
+print("\njoined curve against the exact-shell route, bands of |w|/omega_k0 "
+      "%s" % (bands,))
+for sector in (None, (9, 1)):
+    np.random.seed(0)
+    t0 = time.time()
+    (r, info), msgs = record(lambda: ncm.cluster_poles(
+        hcluster(model), [1.0, 0.0], GAMMA, TIPS, nh=NH, k0=K0, n=N,
+        Lambda=2.0, D=D, z=0.3, mesh="zp", mu=MU, maxm=MAXM, keep=KEEP,
+        T=0.0, itensor_version=3, info=True, sector=sector))
+    tat = info["tail_against_task"]
+    print("\ncluster_poles sector=%s (%.0f s): head sector %s, head energy "
+          "%.10f" % (sector, time.time() - t0, r.sector, r.head_energy))
+    print("   head_scan fixed %s, lowest %s" % (
+        r.head_scan["fixed"], {kk: round(v, 10) for kk, v in
+                               sorted(r.head_scan["lowest"].items())}))
+    print("   converged %s | basis_change %s | handover_change %s | "
+          "tail_against_task %s | TASK krylov converged %s"
+          % (info["converged"],
+             None if info["basis_change"] is None else
+             "%.4f" % info["basis_change"]["max"],
+             None if info["handover_change"] is None else
+             "%.4f" % info["handover_change"]["max"],
+             None if tat is None else "%.4f" % tat["max"],
+             info["task_krylov"][k]["converged"]))
+    print("   joined vs exact: %s" % errors(r))
+    show(msgs)
+
+# the same wrong head through sector_state and head_tail_poles
+fc = ncm.cluster_head_chain(hcluster(model), [1.0, 0.0], TD, eps[:NH],
+                            t[:NH - 1], mu=MU, itensor_version=3, maxm=MAXM,
+                            nsweeps=20)
+for nf in (9, 8):
+    np.random.seed(0)
+    (c, e0), msgs0 = record(lambda: ncm.sector_state(fc, nf))
+    t0 = time.time()
+    (r, info), msgs = record(lambda: ncm.head_tail_poles(
+        c, K0, TIPS, wilson=(eps, t), keep=KEEP, Lambda=2.0, info=True))
+    tat = info["tail_against_task"]
+    print("\nsector_state(fc, %d) + head_tail_poles (%.0f s): head energy "
+          "%.10f" % (nf, time.time() - t0, e0))
+    print("   converged %s | basis_change %.4f | handover_change %.4f | "
+          "tail_against_task %s" % (info["converged"],
+                                    info["basis_change"]["max"],
+                                    info["handover_change"]["max"],
+                                    None if tat is None else
+                                    "%.4f" % tat["max"]))
+    print("   joined vs exact: %s" % errors(r))
+    print("   warnings of sector_state: %d, of head_tail_poles: %d"
+          % (len(msgs0), len(msgs)))
+    show(msgs0 + msgs)
+    for s, (w, res, we, wh, nneg) in zip(("up", "dn"), ritz(c)):
+        print("   TASK run a^dag_0%s: lowest Ritz energy %.6e (residual "
+              "%.1e, electron weight %.2e, hole weight %.2e), %d below 0"
+              % (s, w, res, we, wh, nneg))
+```
+
+```
+Gamma 0.090792027689 -> tD 0.170000000000; eps[:7] - wilson(7) 8.0e-17, t[:6] - wilson(7) 8.3e-17
+anchor keep 4000, 2000 bins/decade (15 s), sum rule 1.000000; lowest levels of its last shell: 0.000e+00 (14, 0), 1.086e-02 (13, -1), 1.086e-02 (13, 1), 1.261e-02 (15, -1)
+
+joined curve against the exact-shell route, bands of |w|/omega_k0 ((0.125, 0.25), (0.25, 0.5), (0.5, 1.0), (1.0, 2.0), (2.0, 8.0))
+
+cluster_poles sector=None (92 s): head sector {'Nf': 8, 'Sz': 0}, head energy -2.6219892521
+   head_scan fixed None, lowest {(7, 1): -2.5176275404, (8, 0): -2.6219892521, (9, 1): -2.6208285831, (10, 0): -2.613152252}
+   converged False | basis_change 0.0040 | handover_change 0.1631 | tail_against_task 0.1373 | TASK krylov converged True
+   joined vs exact: 0.0034 0.0048 0.0229 0.0302 0.0192
+   warning [RuntimeWarning]: charge_scan: the state of the lowest sector Nf = 8 rests on a single solve at maxm = 256, so its spread over random starts is unknown (None in head_scan['spread']), and on a head of 34 sites at maxm 128 one start in four found the lowest state of a sector, the others up to 1e-2 above it; raise starts (starts=2; starts counts the scan solve at maxm = 32, so starts=3 gives two solves at maxm = 256)
+   warning [RuntimeWarning]: head_tail_poles: below omega_k0/2 the tail curve of o0_up changes by 0.163 of the peak between the hand-over at k0=1 and at k0=2 (handover_change, provisional bound 0.05); raise maxm (maxm=256), since a later hand-over needs a larger basis
+
+cluster_poles sector=(9, 1) (79 s): head sector {'Nf': 9, 'Sz': 1}, head energy -2.6208285831
+   head_scan fixed (9, 1), lowest {(8, 0): -2.6219892521, (9, 1): -2.6208285831, (10, 0): -2.613152252}
+   converged True | basis_change 0.0000 | handover_change 0.0011 | tail_against_task 0.1276 | TASK krylov converged True
+   joined vs exact: 0.0034 0.0077 0.0177 0.0245 0.0163
+   warning [RuntimeWarning]: charge_scan: the state of the sector (Nf, 2Sz) = (9, 1) of sector= rests on a single solve at maxm = 256, so its spread over random starts is unknown (None in head_scan['spread']), and on a head of 34 sites at maxm 128 one start in four found the lowest state of a sector, the others up to 1e-2 above it; raise starts (starts=2; starts counts the scan solve at maxm = 32, so starts=3 gives two solves at maxm = 256)
+   warning [RuntimeWarning]: charge_scan: the sector (Nf, 2Sz) = (9, 1) of sector= is not the lowest of the sectors scanned: (8, 0) is 0.00116 below it, more than twice START_TOL (2.62e-07); the spread of the solves of one sector over their random starts was not measured, since no sector has two solves at one bond dimension, so the head solve may also have stopped high (raise starts); the head is solved in (9, 1), as asked
+
+sector_state(fc, 9) + head_tail_poles (36 s): head energy -2.6208285831
+   converged True | basis_change 0.0000 | handover_change 0.0011 | tail_against_task 0.1276
+   joined vs exact: 0.0034 0.0077 0.0177 0.0245 0.0163
+   warnings of sector_state: 0, of head_tail_poles: 0
+   TASK run a^dag_0up: lowest Ritz energy -1.160669e-03 (residual 1.1e-15, electron weight 3.55e-33, hole weight 3.03e-04), 1 below 0
+   TASK run a^dag_0dn: lowest Ritz energy -7.923764e-04 (residual 1.6e-03, electron weight 1.01e-32, hole weight 5.55e-32), 1 below 0
+
+sector_state(fc, 8) + head_tail_poles (36 s): head energy -2.6219892521
+   converged False | basis_change 0.0040 | handover_change 0.1631 | tail_against_task 0.1373
+   joined vs exact: 0.0034 0.0048 0.0229 0.0302 0.0192
+   warnings of sector_state: 0, of head_tail_poles: 1
+   warning [RuntimeWarning]: head_tail_poles: below omega_k0/2 the tail curve of o0_up changes by 0.163 of the peak between the hand-over at k0=1 and at k0=2 (handover_change, provisional bound 0.05); raise maxm (maxm=256), since a later hand-over needs a larger basis
+   TASK run a^dag_0up: lowest Ritz energy 1.160669e-03 (residual 1.3e-16, electron weight 3.03e-04, hole weight 6.77e-32), 0 below 0
+   TASK run a^dag_0dn: lowest Ritz energy 1.160669e-03 (residual 1.8e-16, electron weight 3.03e-04, hole weight 2.47e-32), 0 below 0
+```
+
+**Reviewer (CONFIRMED, NARROWED, LOW)**: struck, that `cluster_poles`
+and `cluster_didv` with `sector=` are not protected: `charge_scan`
+solves both charge neighbours and warns that (8, 0) is 0.00116 below
+the fixed sector, as its docstring and the rule file state, with
+`head_scan["lowest"]` as the evidence. What is left is the low-level
+route, a head of `sector_state` with a charge picked by hand. At the
+default join the extra error is 0.004 to 0.006 of the peak, inside
+every bound the route states; the 0.14 needs `join_factor` 0.5, whose
+warning 09cbb292 removed. Not shown, and recorded as such: which head
+is better once the tail is longer than the head (on n = 12 both heads
+are about 0.02 off, from another cause, and the lowest head is itself
+uncertified, `handover_change` 0.163). On the same run
+`tail_against_task` reads 0.137 for the lowest head and 0.128 for the
+other, so a bound on it is no sector check.
+
+The size on the probe of finding 5, and a right head of 11 sites whose
+truncation error is far above its gap:
+
+```python
+"""Review of the sector candidate, the size on the probe of finding 5: the
+dimer of the tests on 7 Wilson sites, the tail on the head's own chain
+(wilson=None), v3, maxm 256, k0 1, keep 2000, head in Nf 9 (not the lowest)
+and in Nf 8 (the lowest), default join and join_factor 0.5, against the
+exact-shell route at keep 4000 with 2000 bins per decade (0.0004 to 0.0009
+of the peak off ED in the diagnosis). Bands of |w|/omega_k0, units of the
+peak of the exact-shell route."""
+import sys, time, warnings
+sys.path.insert(0, "/l/ladovj1/night/lead/tests")
+import numpy as np
+from dmrgpy import nrgclustermps as ncm, nrgspectral
+from test_impurity_cluster_nrg import CLUSTERS, cluster_shell
+from test_nrgclustermps import TD, hcluster, wilson
+
+NH, MU, TIPS, k = 7, 0.3, {"o0": 0}, "o0_up"
+model = CLUSTERS["dimer"]
+eps, t = wilson(NH)
+st = cluster_shell(model, [1.0, 0.0], TIPS, mu=MU)
+st = nrgspectral.StartShell(st.E, st.F, st.ops, st.shift, anti=st.anti,
+                            omega=0.5, info=st.info)
+rr = nrgspectral.spectral_poles(st, eps, np.concatenate([[TD], t]),
+                                keep=4000, T=0.0, bins_per_decade=2000)
+bands = ((0.125, 0.25), (0.25, 0.5), (0.5, 1.0), (1.0, 2.0), (2.0, 8.0))
+fc = ncm.cluster_head_chain(hcluster(model), [1.0, 0.0], TD, eps, t, mu=MU,
+                            itensor_version=3, maxm=256, nsweeps=10)
+print("bands %s" % (bands,))
+for nf in (9, 8):
+    np.random.seed(0)
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        c, e0 = ncm.sector_state(fc, nf)
+    for jf in (None, 0.5):
+        t0 = time.time()
+        with warnings.catch_warnings(record=True) as wl:
+            warnings.simplefilter("always")
+            r, info = ncm.head_tail_poles(c, 1, TIPS, keep=2000, Lambda=2.0,
+                                          info=True, join_factor=jf)
+        msgs = [str(w.message)[:120] for w in wl
+                if "Experimental" not in type(w.message).__name__]
+        om0 = r.omega_k0
+        x = np.logspace(np.log10(0.125), np.log10(8.0), 300)*om0
+        es = np.concatenate([-x[::-1], x])
+        X = nrgspectral.curve(es, *rr.by_operator[k], b=ncm.CHECK_B)
+        A = nrgspectral.curve(es, *r.by_operator[k], b=ncm.CHECK_B)
+        d = np.abs(A - X)/np.max(np.abs(X))
+        xa = np.abs(es)/om0
+        tat = info["tail_against_task"]
+        print("Nf %d (E %.10f) join_factor %s (%.0f s): joined vs exact %s | "
+              "converged %s, tail_against_task %s, handover_change %.4f"
+              % (nf, e0, jf, time.time() - t0,
+                 " ".join("%.4f" % np.max(d[(xa >= lo) & (xa <= hi)])
+                          for lo, hi in bands), info["converged"],
+                 None if tat is None else "%.4f" % tat["max"],
+                 info["handover_change"]["max"]), flush=True)
+        for m in msgs:
+            print("   warning:", m)
+
+# the sign test on a right head whose truncation error is far above its
+# gap to the neighbour charge: dimer nh 11 in Nf 12 (the lowest, gap 9.68e-4
+# to Nf 13 at maxm 256) at maxm 8 and 12, two seeds
+from dmrgpy import nrgmps
+E12 = -2.8569356835 # maxm 256, ritz_tol.log
+eps, t = wilson(11)
+fc = ncm.cluster_head_chain(hcluster(model), [1.0, 0.0], TD, eps, t, mu=MU,
+                            itensor_version=3, maxm=256, nsweeps=10)
+print("\ndimer nh 11, head in Nf 12 (right sector, gap 9.68e-4)")
+for maxm in (8, 12):
+    for seed in (0, 1):
+        np.random.seed(seed)
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore")
+            c, e = ncm.sector_state(fc, 12, maxm=maxm)
+        dh = ncm._half_state(c).head_energy - e
+        inp = ncm._head_task_inputs(c, [0])
+        Rs = []
+        for spin in inp["spins"][0]:
+            p = nrgmps.task_poles_from_inputs(dict(spin, Ms=inp["Ms"],
+                                                   Ws=inp["Ws"]), nkry=90)
+            n = p["dimension"]
+            j = int(np.argmin(p["omega"][:n]))
+            Rs.append((p["omega"][j], p["residual"][j], p["weight"][j],
+                       p["weight"][n + j]))
+        print("   maxm %2d seed %d: dE %.3e, truncerr %.3e, dE_half %.3e, "
+              "R up %+.4e (res %.1e, w_e %.1e, w_h %.1e), R dn %+.4e"
+              % (maxm, seed, e - E12, c.head_sweep["truncerr"], dh,
+                 Rs[0][0], Rs[0][1], Rs[0][2], Rs[0][3], Rs[1][0]),
+              flush=True)
+```
+
+```
+bands ((0.125, 0.25), (0.25, 0.5), (0.5, 1.0), (1.0, 2.0), (2.0, 8.0))
+Nf 9 (E -2.6208285831) join_factor None (31 s): joined vs exact 0.0062 0.0082 0.0077 0.0065 0.0058 | converged True, tail_against_task 0.2634, handover_change 0.0010
+Nf 9 (E -2.6208285831) join_factor 0.5 (28 s): joined vs exact 0.0503 0.1378 0.1227 0.0070 0.0062 | converged True, tail_against_task 0.6056, handover_change 0.0011
+   warning: head_tail_poles: join_factor=0.5 hands TASK the energies from 0.5 omega_k0 up, where no certificate compares it with the
+Nf 8 (E -2.6219892521) join_factor None (31 s): joined vs exact 0.0064 0.0079 0.0037 0.0018 0.0024 | converged False, tail_against_task 0.0028, handover_change 0.2160
+   warning: head_tail_poles: below omega_k0/2 the tail curve of o0_up changes by 0.216 of the peak between the hand-over at k0=1 and
+Nf 8 (E -2.6219892521) join_factor 0.5 (27 s): joined vs exact 0.0059 0.0069 0.0036 0.0009 0.0023 | converged False, tail_against_task 0.0073, handover_change 0.2163
+   warning: head_tail_poles: join_factor=0.5 hands TASK the energies from 0.5 omega_k0 up, where no certificate compares it with the
+   warning: head_tail_poles: below omega_k0/2 the tail curve of o0_up changes by 0.216 of the peak between the hand-over at k0=1 and
+
+dimer nh 11, head in Nf 12 (right sector, gap 9.68e-4)
+   maxm  8 seed 0: dE 3.688e-02, truncerr 6.851e-03, dE_half 8.381e-02, R up -5.2057e-03 (res 5.0e-05, w_e 7.1e-32, w_h 2.0e-31), R dn -5.2057e-03
+   maxm  8 seed 1: dE 3.688e-02, truncerr 6.850e-03, dE_half 8.381e-02, R up -5.2019e-03 (res 6.4e-05, w_e 1.1e-32, w_h 9.4e-34), R dn -5.2020e-03
+   maxm 12 seed 0: dE 1.240e-02, truncerr 1.566e-03, dE_half 4.868e-02, R up -5.5483e-04 (res 1.5e-13, w_e 3.6e-05, w_h 4.4e-32), R dn -4.6651e-04
+   maxm 12 seed 1: dE 1.240e-02, truncerr 1.566e-03, dE_half 4.868e-02, R up -5.5483e-04 (res 1.5e-13, w_e 3.6e-05, w_h 2.7e-32), R dn -4.6651e-04
+```
+
+The tolerance of a guard. On 26 truncated right heads and 14 truncated
+wrong ones (the dimer on 9 and 11 Wilson sites, the trimer on 6), the
+lowest Ritz energy R was negative on every wrong head, a head whose
+truncation error was above its gap included (nh 9, maxm 16, dE 4.75e-3,
+R = -2.19e-3), and positive on 22 right heads, two with dE 3.5 and 6.0
+times their gap. It was negative on 4 right heads, nh 11 at maxm 12 and
+8, whose dE is 12.8 and 38 times their gap: R is about the gap plus the
+error of the neighbour in the tangent space minus dE, and the neighbour
+error was 0.8 to 0.9 of dE. So R < 0 always proves a state below the
+head energy, but not always a wrong sector, and the text of the warning
+names both causes. Neither estimate of dE the route has without a
+reference makes a safe tolerance: the discarded weight is not a bound
+(dE/truncerr 1.8 to 8.5), and the warm half head is 2.3 to 69 times dE
+and misses 8 of the 14 wrong heads.
+
+```python
+"""Review of the sector candidate, the tolerance of the proposed guard. On
+truncated heads, in the right sector and in the wrong one, the lowest Ritz
+energy R of P(H-E0)P of the TASK runs (both spins, nkry 90, no stop, the
+inputs _tip_task_run reads) against the energy error dE of the head (its
+energy minus the exact energy of its sector) and against what the route
+knows of dE without a reference: the discarded weight of the last sweep
+(head_sweep), and E(maxm//2) - E(maxm), the warm half head of basis_change
+(_half_state). R is a Rayleigh quotient of a vector of charge Nf +- 1, so a
+neighbour lies at or below E_true(Nf) + dE + R; a neighbour below the true
+E(Nf) is proven when R < -dE. Heads: the dimer of the tests (wilson(nh), TD,
+mu 0.3, v = (1, 0)) on 9 and 11 Wilson sites, and the trimer of
+test_nrgclustermps_backends (v = (0.6, 0, 0.8), mu 0.1, 6 Wilson sites of
+the chain of n 30). References: ED for nh 9 (ed_sector.py), maxm 256 for
+the others (exact on the 9 sites of the trimer)."""
+import sys, time, warnings
+sys.path.insert(0, "/l/ladovj1/night/lead/tests")
+import numpy as np
+from dmrgpy import nrgclustermps as ncm, nrgmps, wilsonchain
+from test_impurity_cluster_nrg import CLUSTERS
+from test_nrgclustermps import TD, hcluster, wilson
+
+def quiet(f):
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        return f()
+
+def ritz(c):
+    inp = ncm._head_task_inputs(c, [0])
+    out = []
+    for spin in inp["spins"][0]:
+        x = dict(spin, Ms=inp["Ms"], Ws=inp["Ws"])
+        p = nrgmps.task_poles_from_inputs(x, nkry=90)
+        n = p["dimension"]
+        ws = p["omega"][:n]
+        j = int(np.argmin(ws))
+        out.append((float(ws[j]), float(p["residual"][j]),
+                    float(p["weight"][j]), float(p["weight"][n + j])))
+    return out
+
+def head(fc, nf, maxm, seed):
+    np.random.seed(seed)
+    return quiet(lambda: ncm.sector_state(fc, nf, maxm=maxm))
+
+def study(name, fc, ref, nf, maxms, seeds=(0,)):
+    """ref: {Nf: exact (or maxm 256) energy of its 2Sz = Nf mod 2 sector}."""
+    g = min(ref[x] for x in ref if abs(x - nf) == 1) - ref[nf]
+    print("\n%s, head in Nf %d: E_ref %.10f, gap to the lower neighbour "
+          "%+.4e (%s)" % (name, nf, ref[nf], g,
+                          "right sector" if g > 0 else "WRONG sector"),
+          flush=True)
+    print("   maxm seed |  dE         | truncerr   dE_half    | R up        "
+          "res      w_e      w_h      | R dn        | R+dE       verdict")
+    for maxm in maxms:
+        for seed in seeds:
+            t0 = time.time()
+            c, e = head(fc, nf, maxm, seed)
+            dE = e - ref[nf]
+            tr = (c.head_sweep or {}).get("truncerr")
+            h = ncm._half_state(c)
+            dh = h.head_energy - e
+            rs = ritz(c)
+            R = min(r[0] for r in rs)
+            verdict = ("R < -dE: a neighbour below E_true(Nf), proven"
+                       if R < -dE else "R >= -dE")
+            print("   %4d %4d | %.3e | %.3e  %.3e | %+.4e %.1e %.1e %.1e | "
+                  "%+.4e | %+.3e  %s (%.0f s)"
+                  % (maxm, seed, dE, tr if tr is not None else np.nan, dh,
+                     rs[0][0], rs[0][1], rs[0][2], rs[0][3], rs[1][0], R + dE,
+                     verdict, time.time() - t0), flush=True)
+            if seed == seeds[0] and maxm == maxms[0]:
+                last = c.head_sweeps[-1] if c.head_sweeps else None
+                print("      last sweep record: %s" % last, flush=True)
+
+dimer = CLUSTERS["dimer"]
+# nh 9: exact energies from ed_sector.py (ed_sector_9.log)
+eps, t = wilson(9)
+fc = ncm.cluster_head_chain(hcluster(dimer), [1.0, 0.0], TD, eps, t, mu=0.3,
+                            itensor_version=3, maxm=256, nsweeps=10)
+ref9 = {9: -2.7185422813, 10: -2.7787043529, 11: -2.7772719135,
+        12: -2.7739712213}
+study("dimer nh 9", fc, ref9, 10, (16, 24, 32, 64), seeds=(0, 1))
+study("dimer nh 9", fc, ref9, 11, (16, 24, 32, 64), seeds=(0, 1))
+
+# the trimer of test_nrgclustermps_backends
+eps, t = wilsonchain.wilson_chain(30, Lambda=2.0, band=(-0.5, 0.5), z=0.0,
+                                  mesh="zp")
+fc = ncm.cluster_head_chain(hcluster(CLUSTERS["trimer"]), [0.6, 0.0, 0.8],
+                            TD, eps[:6], t[:5], mu=0.1, itensor_version=3,
+                            maxm=256, nsweeps=20)
+t0 = time.time()
+reft = {nf: head(fc, nf, 256, 0)[1] for nf in (8, 9, 10, 11)}
+print("\ntrimer references at maxm 256 (%.0f s): %s"
+      % (time.time() - t0, {k: "%.10f" % v for k, v in reft.items()}),
+      flush=True)
+nt = min(reft, key=lambda x: reft[x])
+study("trimer nh 6", fc, reft, nt, (12, 24, 48), seeds=(0, 1))
+wrong = min((x for x in reft if abs(x - nt) == 1), key=lambda x: reft[x])
+if 1 <= wrong - min(reft) and wrong < max(reft):
+    study("trimer nh 6", fc, reft, wrong, (12, 24, 48), seeds=(0,))
+
+# nh 11: references at maxm 256
+eps, t = wilson(11)
+fc = ncm.cluster_head_chain(hcluster(dimer), [1.0, 0.0], TD, eps, t, mu=0.3,
+                            itensor_version=3, maxm=256, nsweeps=10)
+t0 = time.time()
+ref11 = {nf: head(fc, nf, 256, 0)[1] for nf in (11, 12, 13, 14)}
+print("\ndimer nh 11 references at maxm 256 (%.0f s): %s"
+      % (time.time() - t0, {k: "%.10f" % v for k, v in ref11.items()}),
+      flush=True)
+n11 = min(ref11, key=lambda x: ref11[x])
+study("dimer nh 11", fc, ref11, n11, (16, 24, 32, 64), seeds=(0, 1))
+w11 = min((x for x in (n11 - 1, n11 + 1) if x in ref11 and x - 1 in ref11
+           and x + 1 in ref11), key=lambda x: ref11[x])
+study("dimer nh 11", fc, ref11, w11, (16, 32, 64), seeds=(0,))
+```
+
+```
+
+dimer nh 9, head in Nf 10: E_ref -2.7787043529, gap to the lower neighbour +1.4324e-03 (right sector)
+   maxm seed |  dE         | truncerr   dE_half    | R up        res      w_e      w_h      | R dn        | R+dE       verdict
+     16    0 | 5.050e-03 | 6.890e-04  2.976e-02 | +4.2312e-04 2.8e-04 1.0e-33 2.0e-31 | +4.2066e-04 | +5.470e-03  R >= -dE (5 s)
+      last sweep record: {'energy': -2.7736546788063627, 'emin': -2.775239176131763, 'emax': -2.7736544884343566, 'truncerr': 0.0006889789573250975, 'maxdim': 16.0}
+     16    1 | 5.050e-03 | 6.890e-04  2.976e-02 | +4.2112e-04 1.3e-04 2.4e-32 4.4e-32 | +4.2066e-04 | +5.470e-03  R >= -dE (5 s)
+     24    0 | 1.137e-03 | 1.409e-04  9.552e-03 | +1.2903e-03 9.6e-17 4.9e-04 3.6e-31 | +1.2777e-03 | +2.415e-03  R >= -dE (7 s)
+     24    1 | 1.137e-03 | 1.409e-04  9.552e-03 | +1.2777e-03 8.0e-06 1.5e-35 4.8e-32 | +1.2777e-03 | +2.415e-03  R >= -dE (7 s)
+     32    0 | 5.609e-04 | 8.133e-05  4.489e-03 | +1.3662e-03 7.6e-15 6.6e-04 2.1e-31 | +1.3337e-03 | +1.895e-03  R >= -dE (8 s)
+     32    1 | 5.609e-04 | 8.133e-05  4.489e-03 | +1.3337e-03 1.6e-15 6.0e-04 5.2e-33 | +1.3635e-03 | +1.895e-03  R >= -dE (8 s)
+     64    0 | 2.611e-05 | 3.731e-06  5.348e-04 | +1.4291e-03 6.0e-13 9.5e-04 1.0e-30 | +1.4289e-03 | +1.455e-03  R >= -dE (19 s)
+     64    1 | 2.607e-05 | 3.720e-06  5.353e-04 | +1.4295e-03 7.1e-13 9.6e-04 4.9e-32 | +1.4286e-03 | +1.455e-03  R >= -dE (18 s)
+
+dimer nh 9, head in Nf 11: E_ref -2.7772719135, gap to the lower neighbour -1.4324e-03 (WRONG sector)
+   maxm seed |  dE         | truncerr   dE_half    | R up        res      w_e      w_h      | R dn        | R+dE       verdict
+     16    0 | 4.752e-03 | 8.260e-04  2.905e-02 | -2.1907e-03 1.7e-17 2.1e-33 2.0e-03 | -2.1907e-03 | +2.561e-03  R >= -dE (5 s)
+      last sweep record: {'energy': -2.772520356227417, 'emin': -2.7743447145472615, 'emax': -2.772520183937421, 'truncerr': 0.0008260221175968562, 'maxdim': 16.0}
+     16    1 | 4.752e-03 | 8.260e-04  2.905e-02 | -2.1907e-03 1.9e-16 1.1e-33 2.0e-03 | -2.1907e-03 | +2.561e-03  R >= -dE (5 s)
+     24    0 | 9.796e-04 | 1.450e-04  1.018e-02 | -1.6162e-03 7.1e-16 2.3e-34 1.4e-03 | -1.2965e-03 | -6.365e-04  R < -dE: a neighbour below E_true(Nf), proven (7 s)
+     24    1 | 9.796e-04 | 1.450e-04  1.018e-02 | -1.6162e-03 8.8e-16 1.8e-33 1.4e-03 | -1.6071e-03 | -6.365e-04  R < -dE: a neighbour below E_true(Nf), proven (7 s)
+     32    0 | 4.521e-04 | 6.971e-05  4.299e-03 | -1.5318e-03 1.3e-15 7.2e-34 1.3e-03 | -1.5084e-03 | -1.080e-03  R < -dE: a neighbour below E_true(Nf), proven (8 s)
+     32    1 | 4.521e-04 | 6.971e-05  4.299e-03 | -1.5318e-03 1.3e-15 1.4e-35 1.3e-03 | -1.5284e-03 | -1.080e-03  R < -dE: a neighbour below E_true(Nf), proven (8 s)
+     64    0 | 2.515e-05 | 4.266e-06  4.269e-04 | -1.4367e-03 6.3e-13 2.2e-33 1.0e-03 | +3.2932e-03 | -1.412e-03  R < -dE: a neighbour below E_true(Nf), proven (18 s)
+     64    1 | 2.515e-05 | 4.266e-06  4.269e-04 | -1.4367e-03 6.3e-13 2.1e-35 1.0e-03 | +3.2932e-03 | -1.412e-03  R < -dE: a neighbour below E_true(Nf), proven (18 s)
+
+trimer references at maxm 256 (32 s): {8: '-2.1286682129', 9: '-2.0884481813', 10: '-2.0457857474', 11: '-1.9039485379'}
+
+trimer nh 6, head in Nf 8: E_ref -2.1286682129, gap to the lower neighbour +4.0220e-02 (right sector)
+   maxm seed |  dE         | truncerr   dE_half    | R up        res      w_e      w_h      | R dn        | R+dE       verdict
+     12    0 | 2.844e-03 | 7.934e-04  3.978e-02 | +3.9106e-02 2.5e-08 5.5e-28 8.0e-31 | +3.9106e-02 | +4.195e-02  R >= -dE (5 s)
+      last sweep record: {'energy': -2.125823988274552, 'emin': -2.1267462112272737, 'emax': -2.125823988274552, 'truncerr': 0.0007934254984335158, 'maxdim': 12.0}
+     12    1 | 2.844e-03 | 7.934e-04  3.978e-02 | +3.9106e-02 3.4e-17 5.6e-02 4.1e-32 | +3.9106e-02 | +4.195e-02  R >= -dE (5 s)
+     24    0 | 5.079e-05 | 2.040e-05  2.793e-03 | +4.0207e-02 2.0e-17 6.0e-02 2.7e-31 | +4.0207e-02 | +4.026e-02  R >= -dE (7 s)
+     24    1 | 5.650e-05 | 2.041e-05  2.788e-03 | +4.0206e-02 2.4e-17 6.0e-02 1.3e-33 | +4.0206e-02 | +4.026e-02  R >= -dE (7 s)
+     48    0 | 8.073e-07 | 4.415e-07  5.570e-05 | +4.0220e-02 9.9e-17 6.0e-02 5.6e-31 | +4.0220e-02 | +4.022e-02  R >= -dE (11 s)
+     48    1 | 8.073e-07 | 4.415e-07  5.570e-05 | +4.0220e-02 6.8e-16 6.0e-02 3.3e-30 | +4.0220e-02 | +4.022e-02  R >= -dE (12 s)
+
+trimer nh 6, head in Nf 9: E_ref -2.0884481813, gap to the lower neighbour -4.0220e-02 (WRONG sector)
+   maxm seed |  dE         | truncerr   dE_half    | R up        res      w_e      w_h      | R dn        | R+dE       verdict
+     12    0 | 2.947e-03 | 8.629e-04  3.902e-02 | -4.0894e-02 3.2e-17 8.5e-33 5.2e-02 | -4.0894e-02 | -3.795e-02  R < -dE: a neighbour below E_true(Nf), proven (5 s)
+      last sweep record: {'energy': -2.08550126307546, 'emin': -2.0866832157996913, 'emax': -2.08550126307546, 'truncerr': 0.0008628728764536609, 'maxdim': 12.0}
+     24    0 | 9.852e-05 | 3.637e-05  2.848e-03 | -4.0248e-02 4.0e-17 4.2e-32 5.9e-02 | -4.0248e-02 | -4.015e-02  R < -dE: a neighbour below E_true(Nf), proven (7 s)
+     48    0 | 7.774e-07 | 2.135e-07  9.775e-05 | -4.0220e-02 3.0e-17 1.0e-33 6.0e-02 | -4.0220e-02 | -4.022e-02  R < -dE: a neighbour below E_true(Nf), proven (12 s)
+
+dimer nh 11 references at maxm 256 (54 s): {11: '-2.8255227101', 12: '-2.8569356835', 13: '-2.8559673047', 14: '-2.8544963723'}
+
+dimer nh 11, head in Nf 12: E_ref -2.8569356835, gap to the lower neighbour +9.6838e-04 (right sector)
+   maxm seed |  dE         | truncerr   dE_half    | R up        res      w_e      w_h      | R dn        | R+dE       verdict
+     16    0 | 5.851e-03 | 8.180e-04  3.119e-02 | +2.1952e-04 1.0e-12 2.1e-04 3.1e-31 | +2.0050e-04 | +6.052e-03  R >= -dE (6 s)
+      last sweep record: {'energy': -2.8510843454783275, 'emin': -2.8530915206703686, 'emax': -2.8510841745428674, 'truncerr': 0.0008180419541149075, 'maxdim': 16.0}
+     16    1 | 5.851e-03 | 8.180e-04  3.119e-02 | +2.0050e-04 4.9e-12 4.4e-05 3.3e-32 | +2.1952e-04 | +6.052e-03  R >= -dE (6 s)
+     24    0 | 1.228e-03 | 1.508e-04  1.117e-02 | +7.8596e-04 3.7e-12 3.1e-04 7.8e-32 | +7.8596e-04 | +2.014e-03  R >= -dE (9 s)
+     24    1 | 1.228e-03 | 1.508e-04  1.117e-02 | +7.8596e-04 3.8e-12 3.1e-04 5.7e-32 | +7.8596e-04 | +2.014e-03  R >= -dE (9 s)
+     32    0 | 6.292e-04 | 7.387e-05  5.222e-03 | +8.3395e-04 2.3e-11 4.6e-04 1.9e-31 | +8.7010e-04 | +1.463e-03  R >= -dE (11 s)
+     32    1 | 6.292e-04 | 7.387e-05  5.222e-03 | +8.7010e-04 2.1e-11 5.1e-04 1.0e-32 | +8.3395e-04 | +1.463e-03  R >= -dE (11 s)
+     64    0 | 3.481e-05 | 6.063e-06  5.965e-04 | +9.6160e-04 1.9e-09 8.6e-04 4.6e-31 | +9.6206e-04 | +9.964e-04  R >= -dE (25 s)
+     64    1 | 3.481e-05 | 6.063e-06  5.965e-04 | +9.6206e-04 1.7e-09 8.7e-04 6.8e-31 | +9.6160e-04 | +9.964e-04  R >= -dE (25 s)
+
+dimer nh 11, head in Nf 13: E_ref -2.8559673047, gap to the lower neighbour -9.6838e-04 (WRONG sector)
+   maxm seed |  dE         | truncerr   dE_half    | R up        res      w_e      w_h      | R dn        | R+dE       verdict
+     16    0 | 5.234e-03 | 8.873e-04  3.065e-02 | -1.3008e-03 1.1e-12 4.3e-34 1.4e-03 | +8.2175e-04 | +3.933e-03  R >= -dE (6 s)
+      last sweep record: {'energy': -2.850733250621385, 'emin': -2.8526046317907907, 'emax': -2.8507330815710654, 'truncerr': 0.0008873139385795892, 'maxdim': 16.0}
+     32    0 | 5.526e-04 | 7.443e-05  4.681e-03 | -1.0612e-03 1.7e-11 1.8e-38 1.2e-03 | +1.3637e-03 | -5.086e-04  R < -dE: a neighbour below E_true(Nf), proven (11 s)
+     64    0 | 3.313e-05 | 6.263e-06  5.195e-04 | -9.7573e-04 1.4e-09 1.2e-33 9.6e-04 | +1.4618e-03 | -9.426e-04  R < -dE: a neighbour below E_true(Nf), proven (24 s)
+```
+
+The Krylov stop does not hide the signal: at the stop of the route the
+run of a^dag_up gives the Ritz energy of 90 blocks. The leaked value of
+the a^dag_dn run appears only at 90 blocks.
+
+```python
+"""Review of the sector candidate: the lowest Ritz energy of the TASK runs as
+the proposed guard would read it inside _tip_task_run on the route, with the
+Krylov stop at TASK_TOL and the default join of head_tail_poles at k0 1
+(w_join = omega_k0 = 0.29 on these chains, window Lambda = 2, "fade"),
+against the run of nkry 90 with no stop. Heads: the dimer of the tests, nh 7
+in Nf 9 (not the lowest) and Nf 8 (the lowest) at maxm 256, nh 9 in Nf 11
+(not the lowest) at maxm 16, nh 11 in Nf 12 (the lowest) at maxm 12."""
+import sys, warnings
+sys.path.insert(0, "/l/ladovj1/night/lead/tests")
+import numpy as np
+from dmrgpy import nrgclustermps as ncm
+from test_impurity_cluster_nrg import CLUSTERS
+from test_nrgclustermps import TD, hcluster, wilson
+
+model = CLUSTERS["dimer"]
+for nh, nf, maxm in ((7, 9, 256), (7, 8, 256), (9, 11, 16), (11, 12, 12)):
+    eps, t = wilson(nh)
+    fc = ncm.cluster_head_chain(hcluster(model), [1.0, 0.0], TD, eps, t,
+                                mu=0.3, itensor_version=3, maxm=256,
+                                nsweeps=10)
+    np.random.seed(0)
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        c, e0 = ncm.sector_state(fc, nf, maxm=maxm)
+    for tol, nkry in ((ncm.TASK_TOL, 90), (None, 90)):
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore")
+            p = ncm.tip_task_poles(c, 0, nkry=nkry, tol=tol, w_join=0.29,
+                                   window=2.0, join="fade")
+        dims, om = p["dimension"], p["omega"]
+        lows = [float(np.min(om[:dims[0]])),
+                float(np.min(om[2*dims[0]:2*dims[0] + dims[1]]))]
+        print("nh %2d Nf %2d maxm %3d, task_tol %s: blocks %s, lowest Ritz "
+              "energy up %+.4e, dn %+.4e" % (nh, nf, maxm, tol,
+                                             p["krylov"]["blocks"], lows[0],
+                                             lows[1]), flush=True)
+```
+
+```
+nh  7 Nf  9 maxm 256, task_tol 0.003: blocks [35, 30], lowest Ritz energy up -1.1607e-03, dn +7.6763e-03
+nh  7 Nf  9 maxm 256, task_tol None: blocks [90, 90], lowest Ritz energy up -1.1607e-03, dn -1.1607e-03
+nh  7 Nf  8 maxm 256, task_tol 0.003: blocks [35, 35], lowest Ritz energy up +1.1607e-03, dn +1.1607e-03
+nh  7 Nf  8 maxm 256, task_tol None: blocks [90, 90], lowest Ritz energy up +1.1607e-03, dn +1.1607e-03
+nh  9 Nf 11 maxm  16, task_tol 0.003: blocks [35, 35], lowest Ritz energy up -2.1907e-03, dn +2.2665e-03
+nh  9 Nf 11 maxm  16, task_tol None: blocks [90, 90], lowest Ritz energy up -2.1907e-03, dn -2.1907e-03
+nh 11 Nf 12 maxm  12, task_tol 0.003: blocks [35, 30], lowest Ritz energy up -5.5462e-04, dn -4.5643e-04
+nh 11 Nf 12 maxm  12, task_tol None: blocks [90, 90], lowest Ritz energy up -5.5483e-04, dn -4.6651e-04
+```
+
+A lower state two charges away needs an E(N) that is not convex, which
+these clusters do not have (the smallest second difference on the ED
+tables of the diagnosis is 1.87e-3); the Ritz energy is also blind to a
+lower state of the head's own charge with another spin, and to a
+neighbour that a^dag_u|GS> cannot reach by symmetry. `charge_scan`
+covers the spin case and scans Nf -+ 1 only, so it is blind two charges
+away as well. No second guard was added.
+
+**Suggested fix**: the reviewer's: read R in `_tip_task_run`, warn
+below -E0_TOL of the head energy when the head carries no scan record,
+with a text that names both causes, and leave `converged` and the verdict
+of `charge_scan` alone. The hunter's tolerance, the discarded weight
+times the bandwidth, is not a bound of dE and buys nothing over that
+floor.
 
 ### 11. A weak hopping between the baths keeps the single warm sector solve: at t_b = 1e-7 the free-spin dimer ends 2.62e-2 above ED with the parity wrong in 16 of 16 draws on `"python"` and 10 of 11 on v3, with every certificate passing
 
