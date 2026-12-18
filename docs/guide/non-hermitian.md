@@ -54,7 +54,7 @@ fails, the pair is returned with a warning. The keywords are:
 
 - `nhdmrg(tol=)`: the largest relative residual accepted (default `1e-4`).
   The cutoff alone leaves a residual of about $\sqrt{\text{cutoff}}$, so
-  with `fc.cutoff` above $10^{-11}$ the default is $30\sqrt{\text{cutoff}}$.
+  with `fc.cutoff` above $4\times10^{-10}$ the default is $5\sqrt{\text{cutoff}}$.
   `get_nh_levels(tol=)` is its own acceptance of a level (default `1e-3`).
 - `nhdmrg(ntries=)`: how many times NH-DMRG restarts from a random state
   when the residual is too large (default 5).

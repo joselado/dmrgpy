@@ -96,26 +96,31 @@ def _certificate(Hc,Hcd,up,rscale,e_id,energy,psil,psir):
 
 # The default tolerance of the certificate, relative to c + |E - e_id|
 # (nhdmrg()'s docstring). certificate_tol() raises it to
-# excited.NH_EXCITED_CUTOFF_FACTOR*sqrt(cutoff) for a large cutoff.
+# NH_CERT_CUTOFF_FACTOR*sqrt(cutoff) for a large cutoff.
 CERTIFICATE_TOL = 1e-4
+# A pair that maxm does not limit keeps an exact residual of 0.7 to 1.6
+# sqrt(cutoff) from the truncations of the sweep, growing slowly with the
+# length (10 to 30 sites, cutoff 1e-11 to 1e-8, the Heisenberg chain with
+# 0.3i Sz_0 and the interacting Hatano-Nelson chain; 1.3e-4 to 1.5e-4 at
+# cutoff 1e-8 from 20 sites). The factor is the largest of these, 1.6,
+# with a margin of three, as excited.NH_EXCITED_CUTOFF_FACTOR is for the
+# Arnoldi route. That factor, 30, is ten times the floor here: it passed
+# a pair that maxm limits, at 8.6 times tol on 8 sites at maxm=8, with no
+# warning from a cutoff of 1e-9 (2026-12-18b hole hunt, finding 4).
+NH_CERT_CUTOFF_FACTOR = 5.
 
 
 def certificate_tol(self,tol=None):
     """The tolerance of the certificate: tol when the caller gives one,
     and otherwise CERTIFICATE_TOL, raised to
-    excited.NH_EXCITED_CUTOFF_FACTOR*sqrt(cutoff) when that is larger
-    (a cutoff above 1.1e-11). A pair that maxm does not limit keeps an
-    exact residual of 0.7 to 1.6 sqrt(cutoff) from the truncations of the
-    sweep, growing slowly with the length (10 to 30 sites, cutoff 1e-11
-    to 1e-8, the Heisenberg chain with 0.3i Sz_0 and the interacting
-    Hatano-Nelson chain, v3 and "python" at 10 sites, v3 above; 1.3e-4
-    to 1.5e-4 at cutoff 1e-8 from 20 sites, above 1e-4). So a cutoff of
-    the caller sets how good a pair can be; this is the floor of the
-    excited-state check, with the same factor."""
+    NH_CERT_CUTOFF_FACTOR*sqrt(cutoff) when that is larger (a cutoff
+    above 4e-10). A cutoff of the caller sets how good a pair that maxm
+    does not limit can be, about sqrt(cutoff) (NH_CERT_CUTOFF_FACTOR's
+    comment); a tol of the caller is kept as it is, so that a tol no
+    pair can reach (tol=1e-30) still fails every pair."""
     if tol is not None: return float(tol)
-    from .excited import NH_EXCITED_CUTOFF_FACTOR
     cut = getattr(self,"cutoff",0.0)
-    floor = NH_EXCITED_CUTOFF_FACTOR*math.sqrt(cut) if cut>0.0 else 0.0
+    floor = NH_CERT_CUTOFF_FACTOR*math.sqrt(cut) if cut>0.0 else 0.0
     return max(CERTIFICATE_TOL,floor)
 
 
@@ -205,8 +210,9 @@ def uncertified_message(self,who,resid,tol,truncated,ntries=None):
     tol, the truncation at maxm hid the residual, so the bond dimension is
     named as the cause; otherwise the solve did not converge. Both texts
     name maxm with its value. The cutoff is named too when the residual
-    is below 30 sqrt(cutoff), the floor of certificate_tol(), which
-    happens only with a tol the caller gave below that floor."""
+    is below NH_CERT_CUTOFF_FACTOR sqrt(cutoff), the floor of
+    certificate_tol(), which happens only with a tol the caller gave
+    below that floor."""
     knobs = "maxm (now %d), nsweeps (now %d) or krylovdim"%(self.maxm,
             self.nsweeps)
     if truncated<tol:
@@ -221,8 +227,7 @@ def uncertified_message(self,who,resid,tol,truncated,ntries=None):
                "relative residual %.3g, tol %g); consider raising %s"
                %(resid,tol,knobs))
     cut = getattr(self,"cutoff",0.0)
-    from .excited import NH_EXCITED_CUTOFF_FACTOR
-    if cut>0.0 and resid<NH_EXCITED_CUTOFF_FACTOR*math.sqrt(cut):
+    if cut>0.0 and resid<NH_CERT_CUTOFF_FACTOR*math.sqrt(cut):
         msg += ("; the cutoff (now %g) alone leaves a residual of about "
                 "sqrt(cutoff), so lower it too"%cut)
     return msg
@@ -292,7 +297,7 @@ def nhdmrg(self,H=None,krylovdim=20,restarts=2,tol=None,ntries=5):
       self._nh_last_truncated, and it decides the warning. Where maxm
       limits the pair the truncated residual reads low, and the warning
       then names maxm as the cause (2026-12-18b hole hunt, finding 4).
-      tol=None is CERTIFICATE_TOL (1e-4), or 30*sqrt(cutoff) when that is
+      tol=None is CERTIFICATE_TOL (1e-4), or 5*sqrt(cutoff) when that is
       larger (certificate_tol); a tol given is used as it is.
 
     On itensor_version 2, 3 and "python" the session solves 2^k*H, the

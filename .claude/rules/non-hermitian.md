@@ -130,14 +130,19 @@ below.
   against 53 s at 24 sites). The extra cost is one exact residual pair
   per solve, 0.05% of a public `gs_energy()` at 12 sites and 0.3% at 24
   (v3, maxm 12 to 64). `tol=None` is 1e-4, raised to
-  `excited.NH_EXCITED_CUTOFF_FACTOR` sqrt(cutoff) when that is larger
-  (`nhdmrg.certificate_tol`): a pair that maxm does not limit keeps an
-  exact residual of 0.7 to 1.6 sqrt(cutoff), growing slowly with the
-  length (10 to 30 sites, cutoff 1e-11 to 1e-8, two models), which at
-  cutoff 1e-8 is above 1e-4 from 20 sites. So a cutoff above 1.1e-11
-  sets the floor, with a margin of about 20 at 30 sites; a tol the
+  `nhdmrg.NH_CERT_CUTOFF_FACTOR` sqrt(cutoff) = 5 sqrt(cutoff) when that
+  is larger (`nhdmrg.certificate_tol`, a cutoff above 4e-10): a pair that
+  maxm does not limit keeps an exact residual of 0.7 to 1.6
+  sqrt(cutoff), growing slowly with the length (10 to 30 sites, cutoff
+  1e-11 to 1e-8, two models), which at cutoff 1e-8 is above 1e-4 from 20
+  sites. Do NOT take the factor 30 of the excited-state check: it is ten
+  times this floor, and passed a pair that maxm limits (8 sites,
+  maxm=8, 8.6 times tol) with no warning from a cutoff of 1e-9. A tol the
   caller gives is used as it is, so that `tol=1e-30` still means that
-  nothing passes (2026-12-18b hole hunt, finding 4,
+  nothing passes. The floor moves the whole tolerance: the retry break,
+  the route test and the Ritz choice of `ground_pair` (`cert_tol`) move
+  with it, and nothing moves at the default cutoff (2026-12-18b hole
+  hunt, finding 4,
   `test_audit_2026_12_18b_nhcert.py`).
 - **ED orders a non-Hermitian spectrum by real part first**:
   `algebra.eigen_order`, behind `sorteigen`, groups real parts at 1e-10 of

@@ -191,7 +191,23 @@ def test_a_large_cutoff_sets_the_floor_of_the_certificate(version):
     sc, h = _chain(8, 16, version, cutoff=1e-7)
     E, msgs = _runtime_warnings(sc.gs_energy)
     dense = _dense_certificate(sc, h, E, *_stored_pair(sc))
-    assert TOL < dense < 30 * np.sqrt(1e-7)
+    assert TOL < dense < 5 * np.sqrt(1e-7)
     assert msgs == []
     assert sc._gs_unconverged is None
     assert sc._nh_last_residual[0] == pytest.approx(dense, rel=0.02)
+
+
+@pytest.mark.parametrize("version", [VERSIONS[1]])
+def test_the_floor_of_a_large_cutoff_does_not_hide_maxm(version):
+    """At cutoff=1e-8 a pair that maxm limits (8 sites, maxm=8, a true
+    residual of 8.6e-4) still warns naming maxm: the floor is 5
+    sqrt(cutoff), 5e-4, from a measured 0.7 to 1.6 sqrt(cutoff). The 30
+    sqrt(cutoff) of the excited-state check passed it with no warning
+    from a cutoff of 1e-9."""
+    np.random.seed(0)
+    sc, h = _chain(8, 8, version, cutoff=1e-8)
+    E, msgs = _runtime_warnings(sc.gs_energy)
+    dense = _dense_certificate(sc, h, E, *_stored_pair(sc))
+    assert dense > 5 * np.sqrt(1e-8)
+    assert any("maxm" in m for m in msgs)
+    assert sc._gs_unconverged is not None

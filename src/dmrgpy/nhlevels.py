@@ -41,9 +41,11 @@ conjugate, which already is the left eigenvector of a complex-symmetric H,
 reads the left Ritz vector closest to conj(E) and maximally overlapping
 with the right one, and biorthonormalizes the pair; gs_energy_imaginary_time
 stores it as nhdmrg.gs_energy_nhdmrg stores NH-DMRG's, behind the same
-two-sided certificate; when the certificate fails it runs NH-DMRG and keeps
-its pair if it passes, and otherwise the pair of smaller backward error
-(nhdmrg.backward_error), with a warning. The Ritz vector is compressed to the chain's
+two-sided certificate. The route reads that certificate formed with
+truncated MPS arithmetic: when it fails, NH-DMRG runs and its pair is kept
+if it passes the same test, and otherwise the pair of smaller exact
+backward error. The certificate stored and warned on is the exact one
+(nhdmrg.measure_exact). The Ritz vector is compressed to the chain's
 maxm, which has to hold every tied level at once: on the 16-site PT chain
 (16 tied levels) the levels come out at maxm=30, the stored pair passes the
 certificate at maxm=64 only.
@@ -313,14 +315,19 @@ def ground_pair(self, H=None, nsnap=NSNAP, tau=None, nsteps=NSTEPS,
 def gs_energy_imaginary_time(self, **kwargs):
     """gs_energy() for a non-Hermitian Hamiltonian by the imaginary-time
     route (nh_gs_method="imaginary_time"): ground_pair(), nhdmrg()'s
-    two-sided certificate at its tol= (1e-4 by default), and the pair
-    stored as NH-DMRG's is (nhdmrg.store_nh_pair). When the route raises
-    it hands the solve to NH-DMRG with the same keywords; when the
-    certificate fails it runs NH-DMRG and keeps its pair if that one
-    passes, and otherwise the pair of smaller backward error, the
-    residual per unit norm (nhdmrg.backward_error, kept with kappa in
-    self._nh_last_backward), so no chain NH-DMRG solves is worse off. H=
-    is refused as on the NH-DMRG route, through it."""
+    two-sided certificate at its tol= (nhdmrg.certificate_tol: 1e-4, or
+    5 sqrt(cutoff) when that is larger), and the pair stored as NH-DMRG's
+    is (nhdmrg.store_nh_pair). When the route raises it hands the solve to
+    NH-DMRG with the same keywords. The route is decided by the
+    certificate formed with truncated MPS arithmetic: when it fails,
+    NH-DMRG runs and its pair is kept if it passes that test, and
+    otherwise the pair of smaller exact backward error, the residual per
+    unit norm (nhdmrg.measure_exact, kept with kappa in
+    self._nh_last_backward), so no chain NH-DMRG solves is worse off. The
+    certificate stored in self._nh_last_residual and warned on is the
+    exact one of the pair kept; a pair that passes the truncated test and
+    fails the exact one warns that maxm limits it. H= is refused as on
+    the NH-DMRG route, through it."""
     from . import nhdmrg as fnh
     if "H" in kwargs or not available(self):
         return fnh.gs_energy_nhdmrg(self, **kwargs)
