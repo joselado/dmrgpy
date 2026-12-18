@@ -520,12 +520,11 @@ RESIDUAL_RANK = 4  # the sketched residual keeps at most this many times
 # the bond dimension of the Krylov states: the residual of a Ritz vector is
 # the part of G r outside their span and needs more. On 16 spins with
 # all-to-all couplings at maxdim 32 ("python", 37 levels) a cap of 4
-# maxdim left the residuals 0.05% low in 343 s, 2 maxdim 2% low in 149 s
-# and maxdim alone 16% low; with no cap the sketch took the whole rank of
-# the Hilbert space, 8 times the time of the matrix of G^dag G on v3. On
-# v3 the cap of 4 maxdim gave the uncapped values to 2e-4 in 651 s and
-# 1.0 GB, against 152 s for the matrix of G^dag G, whose truncated product
-# left the smallest residual 6% low
+# maxdim left the residuals 0.05% low, 2 maxdim 2% low in less than half
+# the time and maxdim alone 16% low; with no cap the sketch took the whole
+# rank of the Hilbert space. On v3 the cap of 4 maxdim gave the uncapped
+# values to 2e-4, where the truncated product G^dag G left the smallest
+# residual 6% low. The times are in docs/development.md 4.17
 
 
 def sketched_residuals(lam, C, M, G, states, maxdim=None):
@@ -537,23 +536,27 @@ def sketched_residuals(lam, C, M, G, states, maxdim=None):
     MPO of G^dag G is never formed, and the norm has no floor near 1e-8 of
     ||G||^2, since nothing cancels. It is a lower bound, low by the weight
     the cap drops (see RESIDUAL_RANK). None when the sketch does not take
-    these states."""
-    from .mpsalgebra import sketchable, sketched_sum
+    these states. The states and G are converted to arrays once, and the
+    first sweep of the sketch, which reads no coefficient, runs once for
+    all the eigenvectors (mpsalgebra.sketched_sum_norms)."""
+    from .mpsalgebra import sketchable, sketched_sum_norms
     from .implicit import RESIDUAL_WEIGHT
     n = states[0].length()
-    out = []
+    terms = []
+    for x in states:
+        terms += [(1.0, G, x), (1.0, None, x)]
+    if not sketchable(terms):
+        return None
+    lists = []
     for k in range(len(lam)):
-        c = C[:, k]
-        terms = []
-        for ci, x in zip(c, states):
-            terms += [(complex(ci), G, x), (complex(-lam[k] * ci), None, x)]
-        if not sketchable(terms):
-            return None
-        r = sketched_sum(terms, cutoff=RESIDUAL_WEIGHT / (n - 1),
-                         maxdim=maxdim)
-        nr = float(bk.to_host(bk.xp().linalg.norm(r.A(r.length()).array)))
-        out.append(nr / np.sqrt(max(np.real(np.vdot(c, M @ c)), 1e-300)))
-    return np.array(out)
+        lists.append([])
+        for ci in C[:, k]:
+            lists[-1] += [complex(ci), complex(-lam[k] * ci)]
+    norms = sketched_sum_norms(terms, lists, cutoff=RESIDUAL_WEIGHT / (n - 1),
+                               maxdim=maxdim)
+    return np.array([nr / np.sqrt(max(np.real(np.vdot(C[:, k], M @ C[:, k])),
+                                      1e-300))
+                     for k, nr in enumerate(norms)])
 
 
 def residuals(lam, C, M, Gm, W):

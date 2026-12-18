@@ -3871,6 +3871,42 @@ class Chain
         return norm(r(length(r)));
         }
 
+    // combination_norm for several Ritz vectors of one Krylov basis: the
+    // norm of sum_i (a[k][i] A + b[k][i])|x_i> for each k, equal to
+    // combination_norm(A,xs,a[k],b[k],maxdim) one by one, but with the
+    // states and A converted to arrays once and the first sweep of the
+    // sketch, which draws the random states and reads no coefficient, run
+    // once per size of the sketch for all k (sketch::compress_sum_norms).
+    // Every entry is -1 where the session does not take the sketch.
+    std::vector<double>
+    combination_norms(MPO const& A, std::vector<MPS> const& xs,
+                      std::vector<std::vector<Cplx>> const& a,
+                      std::vector<std::vector<Cplx>> const& b, int maxdim) const
+        {
+        if (xs.empty() || a.size()!=b.size())
+            throw std::invalid_argument("Chain::combination_norms: need at least one state and as many lists of each kind of coefficient");
+        for (size_t k=0;k<a.size();++k)
+            if (a[k].size()!=xs.size() || b[k].size()!=xs.size())
+                throw std::invalid_argument("Chain::combination_norms: need one coefficient of each kind per state in every list");
+        for (auto const& x : xs) require_sites(A,x,"combination_norms");
+        if (maxdim<1)
+            throw std::invalid_argument("Chain::combination_norms: maxdim must be at least 1");
+        if (!takes_sketch() || a.empty()) return std::vector<double>(a.size(),-1.0);
+        std::vector<sketch::Term> terms;
+        std::vector<std::vector<Cplx>> coefs(a.size());
+        for (size_t i=0;i<xs.size();++i)
+            {
+            terms.push_back({a[0][i],&A,&xs[i]});
+            terms.push_back({b[0][i],nullptr,&xs[i]});
+            for (size_t k=0;k<a.size();++k)
+                {
+                coefs[k].push_back(a[k][i]);
+                coefs[k].push_back(b[k][i]);
+                }
+            }
+        return sketch::compress_sum_norms(terms,coefs,maxdim,1E-3/(length(xs[0])-1),0);
+        }
+
     // residual_norm on a built MPO.
     double
     residual_with(MPO const& A, MPS const& x, MPS const& b) const

@@ -192,21 +192,10 @@ def compress_sum(terms, maxdim, cutoff, rng, guess=None, xp=np):
         drawn again at twice the size.
 
     Returns the site arrays, left-orthogonal on sites 1..n-1."""
-    n = len(terms[0][2])
     rank = rank_bounds(terms)
-    top = max(rank + [1])
-    full = min(top, sketch_dim(min(top, int(maxdim)))) if maxdim else top
-    size = full if guess is None else min(full, sketch_dim(int(guess)))
-    coefs = [c for c, _, _ in terms]
-    ws = [tuple(None if w is None else w[j] for _, w, _ in terms)
-          for j in range(n)]
-    xs = [tuple(x[j] for _, _, x in terms) for j in range(n)]
-    dtype = np.result_type(*[x[0].dtype for _, _, x in terms],
-                           *[w[0].dtype for _, w, _ in terms if w is not None])
-    if any(np.iscomplexobj(c) and np.imag(c) != 0 for c in coefs):
-        dtype = np.result_type(dtype, np.complex64)
-    else:
-        coefs = [np.real(c) for c in coefs]
+    full, size = _sizes(rank, maxdim, guess)
+    ws, xs = _site_tuples(terms)
+    dtype, coefs = _arithmetic(terms, [c for c, _, _ in terms])
     single = dtype in (np.float32, np.complex64)
     real = np.float32 if single else np.float64
     while True:
@@ -215,6 +204,77 @@ def compress_sum(terms, maxdim, cutoff, rng, guess=None, xp=np):
         if not short or size >= full:
             return out
         size = min(full, 2 * size)
+
+
+def compress_sum_norms(terms, coef_lists, maxdim, cutoff, seed=0,
+                       guess=None, xp=np):
+    """The norm of sum_i c_i K_i|x_i> for each list c of coef_lists, each
+    equal to the norm of what compress_sum returns for the terms with that
+    list and np.random.default_rng(seed). terms: as in compress_sum, whose
+    own coefficients are not read. The first sweep of a size of the sketch
+    draws the random states and reads no coefficient, so it runs once for
+    every list, and only the two sweeps after it run once per list. Every
+    list goes through the same sizes in the same order as compress_sum, so
+    the norms are those of the calls one by one. Returns a host array."""
+    rank = rank_bounds(terms)
+    full, first = _sizes(rank, maxdim, guess)
+    ws, xs = _site_tuples(terms)
+    groups = {}
+    for k, cs in enumerate(coef_lists):
+        if len(cs) != len(terms):
+            raise ValueError("compress_sum_norms: one coefficient per term "
+                             "is needed")
+        dtype, coefs = _arithmetic(terms, cs)
+        groups.setdefault(np.dtype(dtype), []).append((k, coefs))
+    res = np.full(len(coef_lists), -1.0)
+    for dtype, todo in groups.items():
+        single = dtype in (np.float32, np.complex64)
+        real = np.float32 if single else np.float64
+        rng = np.random.default_rng(seed)
+        size = first
+        while todo:
+            sk = _left_sketches(len(terms), ws, xs, size, rng, dtype, real,
+                                xp)
+            wait = []
+            for k, coefs in todo:
+                out, short = _finish(coefs, ws, xs, rank, size, maxdim,
+                                     cutoff, sk, dtype, xp)
+                if not short or size >= full:
+                    res[k] = float(np.asarray(xp.linalg.norm(out[-1])))
+                else:
+                    wait.append((k, coefs))
+            todo = wait
+            size = min(full, 2 * size)
+    return res
+
+
+def _sizes(rank, maxdim, guess):
+    """The largest size of the sketch of a sum, and the first one"""
+    top = max(rank + [1])
+    full = min(top, sketch_dim(min(top, int(maxdim)))) if maxdim else top
+    size = full if guess is None else min(full, sketch_dim(int(guess)))
+    return full, size
+
+
+def _site_tuples(terms):
+    """The MPO and the MPS arrays of every term, site by site"""
+    n = len(terms[0][2])
+    ws = [tuple(None if w is None else w[j] for _, w, _ in terms)
+          for j in range(n)]
+    xs = [tuple(x[j] for _, _, x in terms) for j in range(n)]
+    return ws, xs
+
+
+def _arithmetic(terms, coefs):
+    """The dtype of the sum of the terms with coefficients coefs, and the
+    coefficients as the sweeps take them: real unless one is complex"""
+    dtype = np.result_type(*[x[0].dtype for _, _, x in terms],
+                           *[w[0].dtype for _, w, _ in terms if w is not None])
+    if any(np.iscomplexobj(c) and np.imag(c) != 0 for c in coefs):
+        dtype = np.result_type(dtype, np.complex64)
+    else:
+        coefs = [np.real(c) for c in coefs]
+    return dtype, coefs
 
 
 def compress_product(w2, w1, maxdim, cutoff, rng, xp=np):
@@ -233,13 +293,28 @@ def _once(coefs, ws, xs, rank, size, maxdim, cutoff, rng, dtype, real,
           xp=np):
     """One pass with `size` product states: (site arrays, whether a bond
     kept so much that the sketch was too small for it)"""
+    sk = _left_sketches(len(coefs), ws, xs, size, rng, dtype, real, xp)
+    return _finish(coefs, ws, xs, rank, size, maxdim, cutoff, sk, dtype, xp)
+
+
+def _left_sketches(nterms, ws, xs, size, rng, dtype, real, xp=np):
+    """The first sweep of a pass: the sketches of every term on each bond.
+    It draws the random states and reads no coefficient."""
     n = len(xs)
-    number = [min(size, r) for r in rank]     # samples of each bond
-    sk = [tuple(xp.ones((size, 1, 1), dtype) for _ in coefs)]
+    sk = [tuple(xp.ones((size, 1, 1), dtype) for _ in range(nterms))]
     for j in range(n - 1):
         d = out_dim(ws[j][0], xs[j][0])
         omega = xp.asarray(random_states(rng, size, d).astype(real))
         sk.append(left_site(xp, sk[-1], ws[j], xs[j], omega))
+    return sk
+
+
+def _finish(coefs, ws, xs, rank, size, maxdim, cutoff, sk, dtype, xp=np):
+    """The second and the third sweep of a pass on the sketches sk of
+    _left_sketches: (site arrays, whether a bond kept so much that the
+    sketch was too small for it)"""
+    n = len(xs)
+    number = [min(size, r) for r in rank]     # samples of each bond
     carries = tuple(xp.full((1, 1, 1), c, dtype=dtype) for c in coefs)
     out = [None] * n
     for j in range(n - 1, -1, -1):

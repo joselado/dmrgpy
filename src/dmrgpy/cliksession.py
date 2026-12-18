@@ -80,27 +80,33 @@ class Session:
 
     def ritz_residuals(self, G, states, lam, C, M):
         """||G r - lambda r|| for each normalized r = sum_i C[i,k] rho_i,
-        each the norm of one sum by the sketch (Chain::combination_norm),
-        at bond dimension at most clik.RESIDUAL_RANK times maxm, as
-        pyitensor/clik.py's sketched_residuals; None where the session
-        does not take the sketch, or the extension predates it."""
+        each the norm of one sum by the sketch, at bond dimension at most
+        clik.RESIDUAL_RANK times maxm, as pyitensor/clik.py's
+        sketched_residuals; None where the session does not take the
+        sketch, or the extension predates it. All of them come from one
+        call of Chain::combination_norms, which runs the first sweep of
+        the sketch once for every vector; an older extension takes
+        Chain::combination_norm once per vector, with the same numbers."""
         if not hasattr(self.s, "combination_norm"):
             return None
         cap = int(_clik.RESIDUAL_RANK * self.maxm)
-        out = []
-        for k in range(len(lam)):
-            c = [complex(z) for z in C[:, k]]
-            try:
-                nr = self.s.combination_norm(G, states, c,
-                                             [-lam[k] * z for z in c], cap)
-            except TypeError:        # an extension without maxdim
-                return None
-            if nr < 0:
-                return None
-            out.append(nr / np.sqrt(max(np.real(np.vdot(C[:, k],
-                                                         M @ C[:, k])),
-                                        1e-300)))
-        return np.array(out)
+        a = [[complex(z) for z in C[:, k]] for k in range(len(lam))]
+        b = [[-lam[k] * z for z in c] for k, c in enumerate(a)]
+        if hasattr(self.s, "combination_norms"):
+            norms = list(self.s.combination_norms(G, states, a, b, cap))
+        else:
+            norms = []
+            for c, d in zip(a, b):
+                try:
+                    norms.append(self.s.combination_norm(G, states, c, d, cap))
+                except TypeError:        # an extension without maxdim
+                    return None
+        if len(norms) != len(lam) or min(norms, default=0.0) < 0:
+            return None
+        return np.array([nr / np.sqrt(max(np.real(np.vdot(C[:, k],
+                                                          M @ C[:, k])),
+                                          1e-300))
+                         for k, nr in enumerate(norms)])
 
     def dagger(self, G):
         return self.s.hermitian_operator(G)

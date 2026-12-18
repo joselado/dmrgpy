@@ -10239,13 +10239,30 @@ norm is a lower bound, low by the weight the cap drops. At 16 spins on
 without truncation, 2 `maxm` is 2% low and `maxm` alone 14% to 18% low.
 Putting the dropped weight back recovers only part of this (2% becomes
 1.2%), since most of the loss is in the range of the sample, so it is not
-done. The cost depends on the backend. On `"python"` the sketch is the
-fast route: 36 s against 434 s for G^dag G at 12 spins, and 343 s at 16
-spins. On v3 it is the slow one: at 16 spins 651 s and 1.0 GB against
-152 s, and at 20 spins more than 2300 s. We keep the sketch on v3 anyway,
-since the fast route gives a wrong certificate. `"deterministic"`, a sector and
-`julia_live` keep the matrix of G^dag G, with its error
-(`tests/test_krylov_spectrum.py`).
+done. The residuals of all the Ritz vectors of one basis come from one
+call (`Chain::combination_norms`, `mpsalgebra.sketched_sum_norms`). The
+states and G are converted to arrays once, and the first sweep of the
+sketch, which draws the random states and reads no coefficient, runs once
+per size of the sketch for all the vectors. Each vector then meets the
+same random states as in a call of its own, so the residuals are the same
+to the bit. We timed it on d22, one core, on all-to-all XXZ chains at
+`maxm=32`. On v3 the residuals of 12, 16 and 20 spins took 30 s, about
+310 s and about 600 s before, and 9.7 s, 125 s and 295 s now. At 16 spins
+the peak memory went from 0.91 GB to 0.65 GB. On `"python"` they took
+19 s, about 180 s and about 420 s before, and 10 s, 113 s and 298 s now.
+The times before at 16 and 20 spins are the time of one vector, measured
+on two or three, times the number of vectors. As a
+reference, the matrix of G^dag G took 78 s at 16 spins on v3 on the same
+machine. We keep the sketch on v3 anyway, since that route gives a wrong
+certificate. On `"python"` the matrix of G^dag G is the slow route, 434 s
+at 12 spins in an earlier measurement. What is left is
+the second sweep, the matrix products of each term with the sample, once
+per vector. About half of it at 16 spins on v3 goes into the sketches of
+59 and 118 states, which are too small for a sum capped at 128 and are
+drawn again at twice the size. Starting at the full size would save that
+half, but the random states would change, and so the residuals, by the
+error of the sketch. `"deterministic"`, a sector and `julia_live` keep the
+matrix of G^dag G, with its error (`tests/test_krylov_spectrum.py`).
 
 **Where it does not help.** `CVM_explicit`, `inverse_solver="sweep"`, DMRG
 and TDVP form no MPO-MPS product. The other applies with no truncation at all (the right-hand sides of the

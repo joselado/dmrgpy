@@ -248,6 +248,39 @@ class Sum
     MPS
     run() { solve(); return result(); }
 
+    // The norm of the sum for each list of coefficients (one per term), as
+    // norm(run()) gives it with that list from a generator where rng
+    // stands now. Every list goes through the same sizes of the sketch,
+    // in the same order, and the first sweep of a size reads no
+    // coefficient, so it runs once for all lists, which wait for it.
+    std::vector<double>
+    norms(std::vector<std::vector<T>> const& coefs)
+        {
+        int full = 0, size = sizes(full);
+        std::vector<double> res(coefs.size(),-1.0);
+        std::vector<size_t> todo(coefs.size());
+        for (size_t k=0;k<todo.size();++k) todo[k] = k;
+        while (!todo.empty())
+            {
+            auto Sn = sketch_left(size);
+            std::vector<size_t> next;
+            for (auto k : todo)
+                {
+                c = coefs.at(k);
+                if ((int)c.size()!=nt)
+                    throw std::invalid_argument("sketch: one coefficient per term is needed");
+                if (!finish(Sn,size,full)) { next.push_back(k); continue; }
+                auto const& v = out[n-1].v;
+                // ITensor's norm of the last site, which carries all of it
+                res[k] = dnrm2_wrapper((LAPACK_INT)(v.size()*sizeof(T)/sizeof(double)),
+                                       reinterpret_cast<double const*>(v.data()));
+                }
+            todo.swap(next);
+            size = std::min(full,2*size);
+            }
+        return res;
+        }
+
     private:
     int nt, n, maxdim;
     double cutoff;
@@ -258,6 +291,10 @@ class Sum
     std::vector<int> rank, od; // rank of each bond, dimension of each out leg
     int top = 1;
     std::vector<Site<T>> out;
+    // buffers of the second sweep, kept from one site, pass and list of
+    // coefficients to the next
+    std::vector<T> tbuf, ubuf;
+    std::vector<std::vector<T>> mbuf, pbuf;
 
     void
     set_ranks()
@@ -280,13 +317,20 @@ class Sum
             }
         }
 
-    void
-    solve()
+    // The first size of the sketch, and the largest (full)
+    int
+    sizes(int& full) const
         {
         int widest = 1;
         for (auto const& x : X) for (auto const& t : x) widest = std::max(widest,t.b);
-        int full = std::min(top,sketch_dim(std::min(top,maxdim)));
-        int size = std::min(full,sketch_dim((int)std::ceil(1.2*widest)));
+        full = std::min(top,sketch_dim(std::min(top,maxdim)));
+        return std::min(full,sketch_dim((int)std::ceil(1.2*widest)));
+        }
+
+    void
+    solve()
+        {
+        int full = 0, size = sizes(full);
         while (!pass(size,full)) size = std::min(full,2*size);
         }
 
@@ -387,82 +431,121 @@ class Sum
         return S2;
         }
 
-    // A term of one site with the kept basis on its right, [(a k),(o c)]
-    std::vector<T>
-    carried(Site<T> const& x, Site<T> const* w, std::vector<T> const& P, int cdim) const
+    // A term of one site with the kept basis on its right, [(a k),(o c)],
+    // written to m. The intermediate goes to a buffer kept from one call
+    // to the next: a fresh vector is zeroed first, and the zeroing of this
+    // and of m was a fifth of this step in the residuals of CLIK-MPS.
+    void
+    carried(Site<T> const& x, Site<T> const* w, T const* P, int cdim, T* m)
         {
         int r = w ? w->b : 1;
-        std::vector<T> t((size_t)x.a*x.s*r*cdim);
-        gemm(false,false,x.a*x.s,r*cdim,x.b,x.v.data(),P.data(),t.data());
-        if (!w) return t;
+        size_t size = (size_t)x.a*x.s*r*cdim;
+        if (!w) { gemm(false,false,x.a*x.s,r*cdim,x.b,x.v.data(),P,m); return; }
+        grow(tbuf,size);
+        T* t = tbuf.data();
+        gemm(false,false,x.a*x.s,r*cdim,x.b,x.v.data(),P,t);
         int k = w->a, o = w->o, ws = w->s, e = x.s/ws;
         if (e>1) // (a,s,t,r,c) -> (a,s,r,t,c)
             {
-            std::vector<T> u(t.size());
+            grow(ubuf,size);
+            T* u = ubuf.data();
             size_t as = (size_t)x.a*ws;
             for (int q=0;q<cdim;++q) for (int rr=0;rr<r;++rr) for (int tt=0;tt<e;++tt)
-                std::copy_n(t.data()+as*(tt+(size_t)e*(rr+(size_t)r*q)),as,
-                            u.data()+as*(rr+(size_t)r*(tt+(size_t)e*q)));
-            t.swap(u);
+                std::copy_n(t+as*(tt+(size_t)e*(rr+(size_t)r*q)),as,
+                            u+as*(rr+(size_t)r*(tt+(size_t)e*q)));
+            t = u;
             }
-        std::vector<T> m((size_t)x.a*k*o*e*cdim), wt((size_t)k*o*ws*r);
+        std::vector<T> wt((size_t)k*o*ws*r);
         for (size_t i=0;i<(size_t)k*o;++i) for (size_t j=0;j<(size_t)ws*r;++j)
             wt[j+(size_t)ws*r*i] = w->v[i+(size_t)k*o*j];
         for (int q=0;q<e*cdim;++q)
-            gemm(false,false,x.a,k*o,ws*r,t.data()+(size_t)x.a*ws*r*q,wt.data(),
-                 m.data()+(size_t)x.a*k*o*q);
-        return m;
+            gemm(false,false,x.a,k*o,ws*r,t+(size_t)x.a*ws*r*q,wt.data(),
+                 m+(size_t)x.a*k*o*q);
         }
+
+    static void
+    grow(std::vector<T>& v, size_t size) { if (v.size()<size) v.resize(size); }
+
+    // the left bond of term t at site j, MPO included
+    int
+    left_dim(int t, int j) const { return X[t][j].a*(mpo(t,j) ? mpo(t,j)->a : 1); }
 
     Site<T> const*
     mpo(int t, int j) const { return W[t].empty() ? nullptr : &W[t][j]; }
 
-    // One pass with L product states; false when a bond kept so much that
-    // the sketch was too small for it
-    bool
-    pass(int L, int full)
+    // The left sketches of every term on each bond j|j+1, j >= 1, cut to
+    // the rows the second sweep samples: the first sweep. It draws the
+    // random states, and it reads no coefficient.
+    std::vector<std::vector<std::vector<T>>>
+    sketch_left(int L)
         {
-        std::vector<std::vector<std::vector<T>>> S(n);
-        S[0].assign(nt,std::vector<T>(L,T(1)));
+        std::vector<std::vector<std::vector<T>>> cut(n);
+        std::vector<std::vector<T>> S(nt,std::vector<T>(L,T(1))), S2(nt);
         for (int j=0;j+1<n;++j)
             {
             auto om = random_states(L,od[j]);
             double total = 0;
-            S[j+1].resize(nt);
             for (int t=0;t<nt;++t)
                 {
-                S[j+1][t] = move_sketch(S[j][t],L,X[t][j],mpo(t,j),om);
-                for (T z : S[j+1][t]) total += abs2(z);
+                S2[t] = move_sketch(S[t],L,X[t][j],mpo(t,j),om);
+                for (T z : S2[t]) total += abs2(z);
                 }
-            if (total>0) for (auto& s : S[j+1]) for (T& z : s) z *= 1.0/std::sqrt(total);
+            if (total>0) for (auto& s : S2) for (T& z : s) z *= 1.0/std::sqrt(total);
+            S.swap(S2);
+            int num = std::min(L,rank[j+1]);
+            cut[j+1].resize(nt);
+            for (int t=0;t<nt;++t)
+                {
+                int ak = X[t][j+1].a*(mpo(t,j+1) ? mpo(t,j+1)->a : 1);
+                auto& sn = cut[j+1][t];
+                sn.resize((size_t)num*ak);
+                for (int i=0;i<ak;++i)
+                    std::copy_n(S[t].data()+(size_t)L*i,num,sn.data()+(size_t)num*i);
+                }
             }
+        return cut;
+        }
+
+    // One pass with L product states; false when a bond kept so much that
+    // the sketch was too small for it
+    bool
+    pass(int L, int full) { return finish(sketch_left(L),L,full); }
+
+    // The second and the third sweep of a pass, on the left sketches of
+    // sketch_left(L), with the coefficients c
+    bool
+    finish(std::vector<std::vector<std::vector<T>>> const& Sn, int L, int full)
+        {
         out.assign(n,Site<T>());
-        std::vector<std::vector<T>> P(nt);
-        for (int t=0;t<nt;++t) P[t].assign(1,c[t]);
+        // M: each term with the kept basis on its right, P: the carries
+        auto& M = mbuf;
+        auto& P = pbuf;
+        M.resize(nt);
+        P.resize(nt);
+        for (int t=0;t<nt;++t) { grow(P[t],1); P[t][0] = c[t]; }
         int cdim = 1;
         for (int j=n-1;j>=0;--j)
             {
             int d = od[j], rows = d*cdim;
-            std::vector<std::vector<T>> M(nt);
-            for (int t=0;t<nt;++t) M[t] = carried(X[t][j],mpo(t,j),P[t],cdim);
+            for (int t=0;t<nt;++t)
+                {
+                grow(M[t],(size_t)left_dim(t,j)*rows);
+                carried(X[t][j],mpo(t,j),P[t].data(),cdim,M[t].data());
+                }
             auto& q = out[j];
             q.s = d; q.b = cdim;
             if (j==0)
                 {
-                q.v = M[0];
-                for (int t=1;t<nt;++t) for (size_t i=0;i<q.v.size();++i) q.v[i] += M[t][i];
+                size_t size = (size_t)left_dim(0,0)*rows;
+                q.v.assign(M[0].begin(),M[0].begin()+size);
+                for (int t=1;t<nt;++t) for (size_t i=0;i<size;++i) q.v[i] += M[t][i];
                 break;
                 }
             int num = std::min(L,rank[j]);
-            std::vector<T> Y((size_t)rows*num), Yt((size_t)num*rows,T(0)), Sn;
+            std::vector<T> Y((size_t)rows*num), Yt((size_t)num*rows,T(0));
             for (int t=0;t<nt;++t)
-                {
-                int ak = X[t][j].a*(mpo(t,j) ? mpo(t,j)->a : 1);
-                Sn.resize((size_t)num*ak);
-                for (int i=0;i<ak;++i)
-                    std::copy_n(S[j][t].data()+(size_t)L*i,num,Sn.data()+(size_t)num*i);
-                gemm(false,false,num,rows,ak,Sn.data(),M[t].data(),Yt.data(),T(1));
-                }
+                gemm(false,false,num,rows,left_dim(t,j),Sn[j][t].data(),M[t].data(),
+                     Yt.data(),T(1));
             for (int i=0;i<rows;++i) for (int l=0;l<num;++l)
                 Y[i+(size_t)rows*l] = Yt[l+(size_t)num*i];
             qr_q(rows,num,Y);
@@ -474,8 +557,8 @@ class Sum
             for (T& z : Y) z = conj_(z);
             for (int t=0;t<nt;++t)
                 {
-                int ak = (int)(M[t].size()/rows);
-                P[t].resize((size_t)ak*kk);
+                int ak = left_dim(t,j);
+                grow(P[t],(size_t)ak*kk);
                 gemm(false,false,ak,kk,rows,M[t].data(),Y.data(),P[t].data());
                 }
             cdim = kk;
@@ -568,6 +651,60 @@ compress_sum(std::vector<Term> const& terms, int maxdim, double cutoff,
         }
     if (complex_) return Sum<Cplx>(terms,maxdim,cutoff,rng).run();
     return Sum<double>(terms,maxdim,cutoff,rng).run();
+    }
+
+// The norm of sum_t coefs[k][t] K_t|x_t> for each list k, each equal to
+// the norm of compress_sum of that list with a generator seeded with
+// `seed`, but with the first sweep of each size of the sketch run once for
+// all lists (Sum::norms). A list with a complex coefficient takes complex
+// arithmetic, as compress_sum does.
+inline std::vector<double>
+compress_sum_norms(std::vector<Term> const& terms,
+                   std::vector<std::vector<Cplx>> const& coefs, int maxdim,
+                   double cutoff, unsigned long seed)
+    {
+    if (terms.empty()) throw std::invalid_argument("sketch: no terms");
+    int n = length(*terms[0].x);
+    if (n<2) throw std::invalid_argument("sketch: two sites or more are needed");
+    bool complex_ = false;
+    for (auto const& t : terms)
+        {
+        if (length(*t.x)!=n || (t.K && length(*t.K)!=n))
+            throw std::invalid_argument("sketch: terms of different lengths");
+        for (int j=1;j<=n;++j)
+            if (isComplex((*t.x)(j)) || (t.K && isComplex((*t.K)(j)))) complex_ = true;
+        }
+    std::vector<size_t> real_k, cplx_k;
+    for (size_t k=0;k<coefs.size();++k)
+        {
+        if (coefs[k].size()!=terms.size())
+            throw std::invalid_argument("sketch: one coefficient per term is needed");
+        bool cc = complex_;
+        for (auto z : coefs[k]) if (z.imag()!=0) cc = true;
+        (cc ? cplx_k : real_k).push_back(k);
+        }
+    std::vector<double> res(coefs.size(),-1.0);
+    if (!real_k.empty())
+        {
+        std::vector<std::vector<double>> cs;
+        for (auto k : real_k)
+            {
+            cs.emplace_back();
+            for (auto z : coefs[k]) cs.back().push_back(z.real());
+            }
+        std::mt19937_64 rng(seed);
+        auto r = Sum<double>(terms,maxdim,cutoff,rng).norms(cs);
+        for (size_t i=0;i<real_k.size();++i) res[real_k[i]] = r[i];
+        }
+    if (!cplx_k.empty())
+        {
+        std::vector<std::vector<Cplx>> cs;
+        for (auto k : cplx_k) cs.push_back(coefs[k]);
+        std::mt19937_64 rng(seed);
+        auto r = Sum<Cplx>(terms,maxdim,cutoff,rng).norms(cs);
+        for (size_t i=0;i<cplx_k.size();++i) res[cplx_k[i]] = r[i];
+        }
+    return res;
     }
 
 // The MPO of A B, B acting first, with the legs (s, s') of an MPO. The

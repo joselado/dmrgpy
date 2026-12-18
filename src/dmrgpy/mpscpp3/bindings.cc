@@ -1202,6 +1202,14 @@ PYBIND11_MODULE(_dmrgcpp, m)
              "at most maxdim, the residual of a Ritz vector; -1 where the "
              "session does not take the sketch "
              "(Chain::combination_norm)")
+        .def("combination_norms",&Chain::combination_norms,
+             py::arg("A"),py::arg("wfs"),py::arg("a"),py::arg("b"),
+             py::arg("maxdim"),
+             "[||sum_i (a[k][i] A + b[k][i])|wf_i>|| for each k], the "
+             "residuals of the Ritz vectors of one Krylov basis, each equal "
+             "to combination_norm with a[k] and b[k], with the first sweep of "
+             "the sketch run once for all; -1 where the session does not take "
+             "the sketch (Chain::combination_norms)")
         .def("scale_mps",&Chain::scale_mps,py::arg("wf"),py::arg("z"),
              "Rescale an MPS by a complex number (single-tensor, no truncation)")
         .def("conjugate",&Chain::conjugate,py::arg("wf"))

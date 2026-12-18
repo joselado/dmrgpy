@@ -1464,6 +1464,21 @@ def sketched_product(A, B, cutoff=0.0, maxdim=None):
     return res
 
 
+def _sketch_arrays(terms):
+    """The terms of a sketched sum as site arrays, each state and MPO
+    converted once, and the first guess of the bond dimension"""
+    arrays, done = [], {}
+    for c, K, x in terms:
+        if id(x) not in done:
+            done[id(x)] = [t if bk.is_device() else np.ascontiguousarray(t)
+                           for t in _mps_arrays_lpr_device(x)]
+        if K is not None and id(K) not in done:
+            done[id(K)] = _mpo_arrays(K, x)
+        arrays.append((c, None if K is None else done[id(K)], done[id(x)]))
+    guess = max(t.shape[2] for _, _, X in arrays for t in X)
+    return arrays, int(np.ceil(1.2 * guess))
+
+
 def sketched_sum(terms, cutoff=0.0, maxdim=None, rng=None):
     """sum_i c_i K_i|x_i> by a random sketch (sketch.py), in one
     truncation. terms: a list of (c, K, x), K an MPO or None for the
@@ -1474,17 +1489,9 @@ def sketched_sum(terms, cutoff=0.0, maxdim=None, rng=None):
     It runs on the array backend in use."""
     from . import sketch
     rng = np.random.default_rng(0) if rng is None else rng
-    arrays, done = [], {}
-    for c, K, x in terms:
-        if id(x) not in done:
-            done[id(x)] = [t if bk.is_device() else np.ascontiguousarray(t)
-                           for t in _mps_arrays_lpr_device(x)]
-        if K is not None and id(K) not in done:
-            done[id(K)] = _mpo_arrays(K, x)
-        arrays.append((c, None if K is None else done[id(K)], done[id(x)]))
-    guess = max(t.shape[2] for _, _, X in arrays for t in X)
-    out = sketch.compress_sum(arrays, maxdim, cutoff, rng,
-                              guess=int(np.ceil(1.2 * guess)), xp=bk.xp())
+    arrays, guess = _sketch_arrays(terms)
+    out = sketch.compress_sum(arrays, maxdim, cutoff, rng, guess=guess,
+                              xp=bk.xp())
     x = terms[0][2]
     n = x.length()
     sites = [next(i for i in x.A(j).inds if i.hastags("Site"))
@@ -1500,6 +1507,19 @@ def sketched_sum(terms, cutoff=0.0, maxdim=None, rng=None):
     res = MPS(tensors)
     res.center = n
     return res
+
+
+def sketched_sum_norms(terms, coef_lists, cutoff=0.0, maxdim=None):
+    """The norm of sketched_sum(terms) with rng=None for each list of
+    coefficients in coef_lists (one per term; the coefficients of the
+    terms are not read), with the states and the MPOs converted once and
+    the first sweep of the sketch run once for all lists
+    (sketch.compress_sum_norms). A host array; it runs on the array
+    backend in use."""
+    from . import sketch
+    arrays, guess = _sketch_arrays(terms)
+    return sketch.compress_sum_norms(arrays, coef_lists, maxdim, cutoff,
+                                     seed=0, guess=guess, xp=bk.xp())
 
 
 def nmultMPO(A, B, cutoff=0.0, maxdim=None):
