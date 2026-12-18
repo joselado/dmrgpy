@@ -105,9 +105,12 @@ def certificate_tol(self,tol=None):
     and otherwise CERTIFICATE_TOL, raised to
     excited.NH_EXCITED_CUTOFF_FACTOR*sqrt(cutoff) when that is larger
     (a cutoff above 1.1e-11). A pair that maxm does not limit keeps an
-    exact residual of 0.7 to 1.0 sqrt(cutoff) from the truncations of the
-    sweep (10 sites, cutoff 1e-11 to 1e-8, v3 and "python"), so a cutoff
-    of the caller sets how good a pair can be; it is the floor of the
+    exact residual of 0.7 to 1.6 sqrt(cutoff) from the truncations of the
+    sweep, growing slowly with the length (10 to 30 sites, cutoff 1e-11
+    to 1e-8, the Heisenberg chain with 0.3i Sz_0 and the interacting
+    Hatano-Nelson chain, v3 and "python" at 10 sites, v3 above; 1.3e-4
+    to 1.5e-4 at cutoff 1e-8 from 20 sites, above 1e-4). So a cutoff of
+    the caller sets how good a pair can be; this is the floor of the
     excited-state check, with the same factor."""
     if tol is not None: return float(tol)
     from .excited import NH_EXCITED_CUTOFF_FACTOR

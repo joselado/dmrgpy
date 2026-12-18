@@ -132,9 +132,12 @@ below.
   (v3, maxm 12 to 64). `tol=None` is 1e-4, raised to
   `excited.NH_EXCITED_CUTOFF_FACTOR` sqrt(cutoff) when that is larger
   (`nhdmrg.certificate_tol`): a pair that maxm does not limit keeps an
-  exact residual of 0.7 to 1.0 sqrt(cutoff) (10 sites, cutoff 1e-11 to
-  1e-8), so a cutoff above 1.1e-11 sets the floor; a tol the caller gives
-  is used as it is (2026-12-18b hole hunt, finding 4,
+  exact residual of 0.7 to 1.6 sqrt(cutoff), growing slowly with the
+  length (10 to 30 sites, cutoff 1e-11 to 1e-8, two models), which at
+  cutoff 1e-8 is above 1e-4 from 20 sites. So a cutoff above 1.1e-11
+  sets the floor, with a margin of about 20 at 30 sites; a tol the
+  caller gives is used as it is, so that `tol=1e-30` still means that
+  nothing passes (2026-12-18b hole hunt, finding 4,
   `test_audit_2026_12_18b_nhcert.py`).
 - **ED orders a non-Hermitian spectrum by real part first**:
   `algebra.eigen_order`, behind `sorteigen`, groups real parts at 1e-10 of
