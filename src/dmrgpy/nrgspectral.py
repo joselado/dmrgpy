@@ -2936,8 +2936,8 @@ def _su2_route(start, su2, kwargs):
 
     su2=False is the abelian route, with no check. su2="auto" takes the
     route on multiplets when the shell carries the total S^+ (start.Sp),
-    has one bath, passes every check of nrgsu2.multiplets (to its SU2_TOL)
-    and kwargs asks for nothing that route does not serve (_SU2_SERVED);
+    passes every check of nrgsu2.multiplets (to its SU2_TOL; with two
+    baths f^dag of the last site of both) and kwargs asks for nothing that route does not serve (_SU2_SERVED);
     a shell without Sp, or one that breaks the symmetry (a field), takes
     the abelian route, which is the right one for it. su2=True takes the
     route on multiplets and raises where "auto" would fall back. su2 may
@@ -2954,8 +2954,6 @@ def _su2_route(start, su2, kwargs):
         if su2 is False:
             return None, None
     unserved = [] # what the route on multiplets does not serve
-    if getattr(start, "F2", None) is not None:
-        unserved.append("two baths")
     for key, ok in _SU2_SERVED.items():
         x = kwargs.get(key)
         if key in kwargs and not any(x is y if not isinstance(y, str) else
@@ -2971,13 +2969,8 @@ def _su2_route(start, su2, kwargs):
                                  "it with dense_cluster_blocks, or pass Sp to "
                                  "fermion_impurity_shell")
             return None, None
-        one = start
-        if getattr(start, "F2", None) is not None: # the symmetry of bath 1
-            one = StartShell(start.E, start.F, start.ops, start.shift,
-                             anti=start.anti, omega=start.omega,
-                             info=start.info, Sp=start.Sp)
         try:
-            conv = nrgsu2.multiplets(one)
+            conv = nrgsu2.multiplets(start) # with start.F2 of two baths
         except nrgsu2.SU2Error:
             if su2 is True:
                 raise
@@ -2998,17 +2991,24 @@ def _warn_su2(why, caller):
                   "warning" % (caller, why), RuntimeWarning, stacklevel=4)
 
 
+def _su2_keywords(kwargs):
+    """The keywords of spectral_poles that nrgsu2.spectral_poles reads:
+    those of _SU2_SERVED (at the values it serves) and _SU2_UNREAD are
+    dropped, and tol, which impurity_poles does not take, raises."""
+    if "tol" in kwargs:
+        raise TypeError("impurity_poles() got an unexpected keyword argument "
+                        "'tol'")
+    return {k: x for k, x in kwargs.items()
+            if k not in _SU2_SERVED and k not in _SU2_UNREAD}
+
+
 def _su2_impurity_poles(conv, Gamma, n, Lambda, D, z, mesh, keep, T, wilson,
                         step, kwargs):
     """impurity_poles on the route on spin multiplets: nrgsu2.impurity_poles
     on conv (an SU2Start), the same chain, tD, start_cut and checks, with
     the fields of the abelian result that it lacks."""
     from . import nrgsu2
-    if "tol" in kwargs:
-        raise TypeError("impurity_poles() got an unexpected keyword argument "
-                        "'tol'")
-    kw = {k: x for k, x in kwargs.items()
-          if k not in _SU2_SERVED and k not in _SU2_UNREAD}
+    kw = _su2_keywords(kwargs)
     r = nrgsu2.impurity_poles(conv, Gamma, n=n, Lambda=Lambda, D=D, z=z,
                               mesh=mesh, keep=keep, T=T, wilson=wilson, **kw)
     r.step, r.channels = step, 1
@@ -3058,17 +3058,18 @@ def impurity_poles(start, Gamma, n=40, Lambda=2.0, D=0.5, z=0.0, mesh="zp",
     two chains as used, and site_channels the chain of each added site.
 
     su2 picks the route (README of docs/new_methods/su2_nrg): "auto" (the
-    default) runs the NRG on spin multiplets (nrgsu2.impurity_poles, the
-    same poles to roundoff, faster since it diagonalizes one block per
-    multiplet instead of 2S+1) when the shell carries the total S^+
-    (start.Sp, from dense_cluster_blocks), has one bath, has the spin
-    symmetry to nrgsu2.SU2_TOL and no keyword asks for what that route
-    does not take (device, store other than "lean", shells, flip=False);
-    otherwise the abelian route of spectral_poles. A shell with the
-    symmetry that falls back for two baths or a keyword warns once,
-    naming it. True takes the route on multiplets and raises where "auto"
-    falls back; False is the abelian route. keep counts states on both
-    routes.
+    default) runs the NRG on spin multiplets (nrgsu2.impurity_poles, or
+    nrgsu2.spectral_poles on the chains built here for two baths, both
+    steps; the same poles to roundoff, faster since it diagonalizes one
+    block per multiplet instead of 2S+1) when the shell carries the total
+    S^+ (start.Sp, from dense_cluster_blocks), has the spin symmetry to
+    nrgsu2.SU2_TOL (with two baths, f^dag of the last site of both) and
+    no keyword asks for what that route does not take (device, store
+    other than "lean", shells, flip=False); otherwise the abelian route
+    of spectral_poles. A shell with the symmetry that falls back for a
+    keyword warns once, naming it. True takes the route on multiplets and
+    raises where "auto" falls back; False is the abelian route. keep
+    counts states on both routes.
 
     dos=(dos1, dos2) (two baths, a keyword) gives each bath its own
     density of states on [-D, D] (a function of energy, normalized by
@@ -3108,7 +3109,7 @@ def impurity_poles(start, Gamma, n=40, Lambda=2.0, D=0.5, z=0.0, mesh="zp",
     conv, why = _su2_route(start, su2, kwargs)
     if why is not None:
         _warn_su2(why, "impurity_poles")
-    if conv is not None:
+    if conv is not None and F2 is None:
         return _su2_impurity_poles(conv, Gamma, n, Lambda, D, z, mesh, keep,
                                    T, wilson, step, kwargs)
     inter = F2 is not None and step == "interleaved"
@@ -3143,33 +3144,39 @@ def impurity_poles(start, Gamma, n=40, Lambda=2.0, D=0.5, z=0.0, mesh="zp",
     cut = start_cut(st, keep, keep0, D=D,
                     Gamma=Gamma if F2 is None else sum(Gamma))
     _warn_start_cut(cut, keep, keep0, START_CUT_TOL)
+    if conv is None:
+        def poles(eps, hops, **extra):
+            return spectral_poles(st, eps, hops, keep=keep, T=T, **extra,
+                                  **kwargs)
+    else: # two baths on spin multiplets, on the chains built here
+        from . import nrgsu2
+        kw, su2st = _su2_keywords(kwargs), conv.with_omega(D)
+
+        def poles(eps, hops, **extra):
+            return nrgsu2.spectral_poles(su2st, eps, hops, keep=keep, T=T,
+                                         **extra, **kw)
     if F2 is None:
         hops = np.concatenate([[tD], t])
-        r = spectral_poles(st, eps, hops, keep=keep, T=T, **kwargs)
+        r = poles(eps, hops)
     elif inter: # A0, B0, then the sites merged by scale
         hops = np.concatenate([tD, mt])
         chan = [0, 1] + list(chan)
-        r = spectral_poles(st, np.concatenate([[chains[0][0][0],
-                                                chains[1][0][0]], meps]),
-                           hops, keep=keep, T=T, step=step, channels=chan,
-                           **kwargs)
+        r = poles(np.concatenate([[chains[0][0][0], chains[1][0][0]], meps]),
+                  hops, step=step, channels=chan)
         r.chains, r.site_channels = chains, chan
     elif pair is None: # the two chains interleaved, A0, B0, A1, B1, ...
         hops = np.concatenate([tD, np.repeat(t, 2)])
-        r = spectral_poles(st, np.repeat(eps, 2), hops, keep=keep, T=T,
-                           **kwargs)
+        r = poles(np.repeat(eps, 2), hops)
     else: # the same with a chain per bath
         e2, t2 = _interleave(pair)
         hops = np.concatenate([tD, t2])
-        r = spectral_poles(st, np.concatenate([[pair[0][0][0],
-                                                pair[1][0][0]], e2]),
-                           hops, keep=keep, T=T, **kwargs)
+        r = poles(np.concatenate([[pair[0][0][0], pair[1][0][0]], e2]), hops)
         r.chains = pair
     r.step = step
     r.start_cut = cut
     r.tD, r.eps, r.t = tD, eps, t
     r.channels = 1 if F2 is None else 2
-    r.su2 = False
+    r.su2 = conv is not None
     r.Gamma, r.D, r.Lambda, r.z, r.mesh = Gamma, D, Lambda, z, mesh
     r.share = (r.total/r.sum_rule if r.sum_rule else None)
     emax = np.array(r.emax_kept)

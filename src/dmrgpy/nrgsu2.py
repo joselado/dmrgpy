@@ -36,10 +36,17 @@ same states and give the same poles. At zero field the abelian spectra
 of a component q = +1/2 and q = -1/2 are equal, and a pole of the pair
 of multiplets (a, b) carries (2S_a+1)/2 times the reduced weight.
 
+Two baths (a start shell with start.F2, the annihilator of the last
+site of a second channel) run as on the abelian route, step="pair" or
+"interleaved": one site per step, the hopping of a site to the reduced
+f^dag of the last site of its own chain, and that of the other chain
+carried as an operator of the old shell (iterate). The three
+coefficients of one site serve both channels.
+
 Not offered here: the device route and the storage modes of
 nrgspectral (one lean storage). nrgspectral.impurity_poles and
 impurity_didv take this route by default (su2="auto") when the shell
-allows it.
+allows it, with one bath or two.
 """
 
 import functools
@@ -307,7 +314,8 @@ class SU2Start(object):
 
     E: {(Q, 2S): energies of the highest-weight states, ascending}.
     F: {(out, in): <out||f^dag||in>} of the last site of the shell, out =
-    in + (1, +-1), between all multiplets. ops: {name: {(out, in):
+    in + (1, +-1), between all multiplets, and F2 the same for the last
+    site of a second bath (None for one bath). ops: {name: {(out, in):
     reduced matrix}}, q: {name: +1 or -1}, the component of each operator
     that the abelian shell holds, and shift {name: dQ}. start is the
     abelian StartShell it came from (for the sum rule), members
@@ -394,8 +402,9 @@ def multiplets(start, tol=SU2_TOL):
     it (|E_a - E_b| <S^+>_ab against the spread of the energies), which a
     Zeeman field breaks; the number of highest-weight states is
     d(Q, 2S) - d(Q, 2S + 2) in every block; and f^dag of the last site
-    and every operator are spin-1/2 tensor operators (their abelian blocks
-    rebuilt from the reduced elements by Wigner-Eckart).
+    (of each bath, start.F2 for a second one) and every operator are
+    spin-1/2 tensor operators (their abelian blocks rebuilt from the
+    reduced elements by Wigner-Eckart).
 
     A shell that records its field (info["B"], set by the shell builders)
     is refused unless that field is exactly 0: a field the builder kept
@@ -408,9 +417,6 @@ def multiplets(start, tol=SU2_TOL):
         raise SU2Error("the start shell records a field (info['B'] = %r), "
                        "which the route on spin multiplets drops; it takes "
                        "the abelian route" % (info["B"],))
-    if getattr(start, "F2", None) is not None:
-        raise ValueError("nrgsu2 runs one bath channel; a start shell of two "
-                         "channels (start.F2) goes to nrgspectral")
     Sp = getattr(start, "Sp", None)
     if Sp is None:
         raise ValueError("the start shell holds no total S^+ (start.Sp): "
@@ -498,19 +504,27 @@ def multiplets(start, tol=SU2_TOL):
             cur = (sp(dn).T @ cur)/norm
             out[m2 - 2] = cur
         mem[lab] = out
-    # f^dag of the last site and the operators: reduced elements, checked
-    scale_f = 0.0
-    Td = {1: {}, -1: {}}
-    for s in (1, -1):
-        for (lo, up), M in start.F[s].items():
-            Td[s][(up, lo)] = np.asarray(M, dtype=float).T
-            scale_f = max(scale_f, float(np.max(np.abs(M), initial=0.0)))
-    Fred = _reduced(Td[1], 1, 1, mem, E)
-    err = max(_rebuild_error(Td[s], s, Fred, mem) for s in (1, -1))
-    checks["f"] = err/max(scale_f, 1e-300)
-    if checks["f"] > tol:
-        raise SU2Error("f^dag of the last site of the start shell is not a "
-                       "spin-1/2 tensor operator (%.3g)" % checks["f"])
+    # f^dag of the last site (of each channel) and the operators: reduced
+    # elements, checked
+    def last_site(F, key, what):
+        scale_f = 0.0
+        Td = {1: {}, -1: {}}
+        for s in (1, -1):
+            for (lo, up), M in F[s].items():
+                Td[s][(up, lo)] = np.asarray(M, dtype=float).T
+                scale_f = max(scale_f, float(np.max(np.abs(M), initial=0.0)))
+        red = _reduced(Td[1], 1, 1, mem, E)
+        err = max(_rebuild_error(Td[s], s, red, mem) for s in (1, -1))
+        checks[key] = err/max(scale_f, 1e-300)
+        if checks[key] > tol:
+            raise SU2Error("f^dag of the last site %sof the start shell is "
+                           "not a spin-1/2 tensor operator (%.3g)"
+                           % (what, checks[key]))
+        return red
+
+    Fred = last_site(start.F, "f", "")
+    F2 = getattr(start, "F2", None)
+    F2red = None if F2 is None else last_site(F2, "f2", "of channel 2 ")
     ops, q, shift = {}, {}, {}
     for name, blocks in start.ops.items():
         dQ, s = start.shift[name]
@@ -527,9 +541,10 @@ def multiplets(start, tol=SU2_TOL):
             raise SU2Error("operator %r is not a component of a spin-1/2 "
                            "tensor operator (%.3g)" % (name, err))
         ops[name], q[name], shift[name] = red, s, dQ
-    return SU2Start(E={lab: e for lab, (e, V) in hw.items()}, F=Fred, ops=ops,
-                    q=q, shift=shift, omega=start.omega, info=dict(start.info),
-                    start=start, members=mem, checks=checks)
+    return SU2Start(E={lab: e for lab, (e, V) in hw.items()}, F=Fred,
+                    F2=F2red, ops=ops, q=q, shift=shift, omega=start.omega,
+                    info=dict(start.info), start=start, members=mem,
+                    checks=checks)
 
 
 # ---------------------------------------------------------------------------
@@ -682,18 +697,32 @@ def _levels(e, omega, nlev):
 
 
 def iterate(start, eps, t, keep=400, keep0=KEEP0_SAME, stop_omega=None,
-            stop_tol=None, stop_nlev=16, stop_extra=4, _lean=None):
+            stop_tol=None, stop_nlev=16, stop_extra=4, step="pair",
+            channels=None, _lean=None):
     """The forward pass of nrgspectral.iterate on multiplets: start an
     SU2Start (multiplets), one site per (eps[k], t[k]), keep and keep0
     counted in states. stop_omega, stop_tol, stop_nlev and stop_extra
     are the stop rules of nrgspectral.iterate, with the levels counted in
     states, so the two routes stop at the same shell. Returns the list of
     _Shell, start first; the last records why it stopped ("omega",
-    "fixed point" or "chain")."""
+    "fixed point" or "chain").
+
+    Two channels (start.F2, the reduced f^dag of the last site of a
+    second bath): step and channels are those of nrgspectral.iterate,
+    with its refusals (nrgspectral._channel_plan). Each site is one step
+    of the one-channel code: the hopping of a site of channel c goes to
+    the reduced f^dag of the last site of chain c, the f^dag of the new
+    site becomes that of its chain (_site_f, with the parity of the old
+    state), and that of the other chain is carried as an operator of the
+    old shell, O x 1 with no sign (_carry, between kept multiplets). On
+    step="pair" the shell after a site of channel 0 is not cut and reads
+    no stop rule."""
     if len(eps) != len(t):
         raise ValueError("iterate needs one hopping per added site")
     _check_keep(keep)
     k0 = _start_keep(keep, keep0)
+    chan, cut = nrgspectral._channel_plan(start, len(eps), stop_tol, None,
+                                          step, channels)
     e0 = min(v[0] for v in start.E.values() if len(v))
     erel = {lab: np.asarray(v) - e0 for lab, v in start.E.items()}
     sh = _Shell(e=erel, e0=e0, de=0.0, nk=_truncate(erel, k0, start.omega),
@@ -702,9 +731,13 @@ def iterate(start, eps, t, keep=400, keep0=KEEP0_SAME, stop_omega=None,
         sh = _lean.trim(sh, 0)
     shells = [sh]
     F = start.F
+    F2 = getattr(start, "F2", None)
+    Fc = None if F2 is None else [start.F, F2] # two channels
     why = "chain"
     conv, countdown = [], None
     for j, (ek, tk) in enumerate(zip(eps, t)):
+        if Fc is not None:
+            F = Fc[chan[j]] # the last site of the chain of this site
         nk = sh.nk
         kE = {lab: sh.e[lab][:k] for lab, k in nk.items() if k > 0}
         kF = {key: M[:nk[key[0]], :nk[key[1]]] for key, M in F.items()
@@ -717,12 +750,14 @@ def iterate(start, eps, t, keep=400, keep0=KEEP0_SAME, stop_omega=None,
         e0 = min(e[0] for e, _ in eig.values())
         erel = {lab: e - e0 for lab, (e, _) in eig.items()}
         omega = abs(tk) if tk != 0.0 else sh.omega # a decoupled site
-        nk_new = _truncate(erel, keep, omega)
+        nk_new = _truncate(erel, keep if cut[j] else None, omega)
         U = {lab: V for lab, (_, V) in eig.items()}
         # the stop rules of nrgspectral.iterate, read off the energies of
         # the new shell, so known before its carry
         stop = None
-        if stop_omega is not None and omega <= stop_omega:
+        if not cut[j]:
+            pass # the first site of a pair: no stop inside a step
+        elif stop_omega is not None and omega <= stop_omega:
             stop = "omega"
         else:
             if (stop_tol is not None and countdown is None
@@ -759,6 +794,13 @@ def iterate(start, eps, t, keep=400, keep0=KEEP0_SAME, stop_omega=None,
         if _lean is not None:
             sh.ops = None # its kept-kept blocks, read by _carry just above
         F = _site_f(comps, U, nk_new)
+        if Fc is not None:
+            o = 1 - chan[j] # the other chain: its last site, carried
+            Uk = {lab: V[:, :nk_new[lab]] for lab, V in U.items()}
+            Fc[o] = _carry({key: M for key, M in Fc[o].items()
+                            if nk.get(key[0], 0) > 0
+                            and nk.get(key[1], 0) > 0}, comps, Uk, 1)
+            Fc[chan[j]] = F
         sh = _Shell(e=erel, e0=sh.e0 + e0, de=e0, nk=nk_new, U=U, comps=comps,
                     ops=ops, omega=omega)
         shells.append(sh)
@@ -1022,12 +1064,14 @@ def _abelian_density(su2, R0):
 def spectral_poles(start, eps, t, keep=400, T=0.0, bins_per_decade=200,
                    w_min=None, deg_tol=DEG_TOL, stop_omega=None,
                    keep0=KEEP0_SAME, stop_tol=None, stop_nlev=16,
-                   stop_extra=4, device=None, tol=SU2_TOL):
+                   stop_extra=4, device=None, tol=SU2_TOL, step="pair",
+                   channels=None):
     """nrgspectral.spectral_poles on multiplets. start: an SU2Start, or a
     StartShell with start.Sp (converted by multiplets with tol). eps, t,
     keep (states), T, bins_per_decade, w_min, deg_tol, stop_omega,
-    stop_tol, stop_nlev, stop_extra and keep0 mean what they mean there,
-    and the result is the NRGSpectrum of nrgspectral with the same
+    stop_tol, stop_nlev, stop_extra, keep0, and for a start of two
+    channels step and channels, mean what they mean there, and the result
+    is the NRGSpectrum of nrgspectral with the same
     fields: poles and weights of each operator as the abelian route gives
     them, nkept in states, and spectrum and labels per state in the
     layout of the abelian route, labels (Q, 2Sz) (member_spectrum).
@@ -1041,6 +1085,9 @@ def spectral_poles(start, eps, t, keep=400, T=0.0, bins_per_decade=200,
     if T < 0.0:
         raise ValueError("T must be >= 0, got %r" % (T,))
     su2 = start if isinstance(start, SU2Start) else multiplets(start, tol=tol)
+    # the refusals of two channels first, and the shells the stop reads
+    cut = nrgspectral._channel_plan(su2, len(t), stop_tol, None, step,
+                                    channels)[1]
     mesh = None
     # the discarded pairs are binned in the forward pass at T > 0 when the
     # mesh is known before it, which the stop rule of the fixed point is
@@ -1049,12 +1096,13 @@ def spectral_poles(start, eps, t, keep=400, T=0.0, bins_per_decade=200,
             w_min is not None or stop_tol is None):
         wm = w_min
         if wm is None:
-            wm = 1e-4*min(_last_omega(su2.omega, t, stop_omega), T)
+            wm = 1e-4*min(_last_omega(su2.omega, t, stop_omega, cut), T)
         mesh = (bins_per_decade, wm)
     lean = _Lean(T, mesh=mesh)
     shells = iterate(su2, eps, t, keep=keep, keep0=keep0,
                      stop_omega=stop_omega, stop_tol=stop_tol,
-                     stop_nlev=stop_nlev, stop_extra=stop_extra, _lean=lean)
+                     stop_nlev=stop_nlev, stop_extra=stop_extra, step=step,
+                     channels=channels, _lean=lean)
     last = shells[-1]
     stored = lean.bytes + _nbytes(last.U) + _nbytes(last.ops)
     spread = max(float(max(np.max(e) for e in sh.e.values()))
@@ -1132,7 +1180,18 @@ def impurity_poles(start, Gamma, n=40, Lambda=2.0, D=0.5, z=0.0, mesh="zp",
     """nrgspectral.impurity_poles on multiplets: start a shell of
     fermion_impurity_shell of this module (or its SU2Start), the same
     chain, tD, start_cut and keep0 default (None, the whole cluster);
-    extra keywords go to spectral_poles of this module."""
+    extra keywords go to spectral_poles of this module. A start of two
+    baths (start.F2) is nrgspectral.impurity_poles on this route (su2 the
+    multiplets of start), which builds the two chains (Gamma a pair, step,
+    dos as there)."""
+    if getattr(start, "F2", None) is not None:
+        if not isinstance(start, SU2Start):
+            start = multiplets(start, tol=kwargs.pop("tol", SU2_TOL))
+        kwargs.pop("tol", None)
+        return nrgspectral.impurity_poles(start.start, Gamma, n=n,
+                                          Lambda=Lambda, D=D, z=z, mesh=mesh,
+                                          keep=keep, T=T, wilson=wilson,
+                                          su2=start, **kwargs)
     if wilson is None:
         eps, t = wilsonchain.wilson_chain(n, Lambda=Lambda, band=(-D, D),
                                           z=z, mesh=mesh)
