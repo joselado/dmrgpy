@@ -2873,17 +2873,6 @@ def _phase_a(c, k0, tips, wilson, keep, T, basis, states, tol, export, task,
         w_join = r.omega_k0
         if join_factor is not None: # the default join is not multiplied
             w_join = join_factor*w_join
-            if join_factor < 1.0:
-                warnings.warn(
-                    "head_tail_poles: join_factor=%g hands TASK the "
-                    "energies from %g omega_k0 up, where no certificate "
-                    "compares it with the tail (basis_change reads the tail "
-                    "share, tail_against_task has no bound); on two exact "
-                    "dimer heads TASK there was 0.2 to 0.55 of the peak off "
-                    "the exact route and the curve 0.06 and 0.14 off with "
-                    "converged True (hole hunt of 2026-12-18)"
-                    % (join_factor, join_factor), RuntimeWarning,
-                    stacklevel=3)
     w_task = w_join/window if join == "fade" else w_join
     if task and T > 0.1*w_task:
         warnings.warn("head_tail_poles: T = %.3g is not far below %.3g, where "

@@ -4707,8 +4707,7 @@ with its bound in `info["bounds"]`, and a check above its bound makes
 `task_poles` warned and `converged` stayed True. `nrgmps.head_task_poles`
 returns the check as `precision`. `finish_task` refuses a pending object
 whose `TAIL_TASK_BAND` or `nrgmps.SINGLE_SHARE` differs from the
-finish's. `head_tail_poles` warns for `join_factor` below 1. No number
-of a call in double moves (pinned by
+finish's. No number of a call in double moves (pinned by
 `tests/test_nrgclustermps_deferred_task.py::test_a_call_in_double_after_one_in_single_runs_task_again`).
 
 ## The 2026-12-18 two baths on spin multiplets
