@@ -411,13 +411,16 @@ below.
   0.08 to 0.10, with its own ill-conditioning warning. A refused
   expansion warns (`"python"` inside the expansion, v3 through
   `take_gse_rejections()` read by `gse.warn_session_rejections` after
-  each route). Open: on v3, where the expanded bonds pass the session's
-  `maxm`, `Chain::global_subspace_expand` truncates by two `position()`
-  sweeps, whose SVD replaces the zero-weight Krylov directions by an
-  arbitrary completion. On 8 sites at `maxm` 64 the v3 TD of the end
-  orbital kept its old value (y = 0.1806 where `"python"` and v3
-  `CVM_explicit` give 0.1734), with no warning; the resolvent sweeps
-  still recover there. Do NOT move the expansion before the
+  each route). On v3 the expansion used to be cut back to `maxm` by two
+  `position()` sweeps, whose SVD replaces the zero-weight Krylov
+  directions by an arbitrary completion.
+  On 8 sites at `maxm` 64 the v3 TD of the end orbital kept its old
+  value (y = 0.1806 where `"python"` and v3 `CVM_explicit` give 0.1734).
+  Now `gse_add_basis` caps each bond at `maxm` inside the sweep: v3 TD 0.173454, TDZ 0.173333, TD with
+  TDVP_CBE 0.173472 there, and on 6 orbitals at `maxm` 32 TD 2.2e-2 to
+  2.2e-4 and TDZ 1.8e-2 to 2.4e-2 (once 0.84) to 2.7e-3 off ED, the
+  `"python"` values. Do NOT truncate the expanded state by a sweep. Do
+  NOT move the expansion before the
   canonicalization or the strip, do NOT expand on a nearest-neighbour
   chain, and do NOT fall back to the chain's cutoff
   (`test_audit_2026_12_18b_start.py`).

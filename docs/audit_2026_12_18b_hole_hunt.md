@@ -1155,7 +1155,21 @@ and `maxm=64` v3 TD of the end orbital keeps its old value (0.1806
 against 0.1734), with no warning; v3 TDZ, the CBE start and the v3 fix
 of 2026-12-13 likely share that limit (not measured). TD costs 1.25
 times at 8 sites on "python"
-(`tests/test_audit_2026_12_18b_start.py`).
+(`tests/test_audit_2026_12_18b_start.py`). v3 FIXED later on 2026-12-18:
+`gse_add_basis` caps each enlarged bond at `maxm` inside the sweep, as
+`pyitensor/gse.py` does, and the two truncating `position()` sweeps are
+gone. NUMBERS CHANGE, v3, end orbital: 8 sites at
+`maxm=64`, y[5] of TD 0.1806 to 0.173454, TDZ 0.173333, TD with
+`"TDVP_CBE"` 0.173472, against 0.173367 (`CVM_explicit`) and 0.173453
+("python" TD); 6 sites at `maxm=32`, TD 2.2e-2 to 2.2e-4 and TDZ 1.8e-2
+to 2.4e-2 (0.84 in one start) to 2.7e-3 of the peak off ED, the
+"python" values; the v3 start fix of 2026-12-13 had the same limit:
+`evolve_and_measure` of <n_0(t)> from Cdag_0|GS> on 8 sites with
+`"TDVP"` and `"TDVP_CBE"` stayed at its start (0.201 off ED) and is
+3.7e-6 and 3.4e-6 off now. A `TDVP_GSE` quench of a 10-site XXZ chain
+at `maxm` 8, 16 and 64 does not move at the printed digits
+(`test_v3_tdz_end_orbital_with_the_expansion_at_maxm`,
+and the TD case in the full suite; both fail on the code before).
 
 **Where**: `src/dmrgpy/timedependent.py::evolution_dmrg_DC`, which calls
 the session's `quench_tdvp` directly (the default `tevol_method="TDVP"`,
@@ -3767,8 +3781,7 @@ Found during the fixes, not reviewed:
   bond passes the session's `maxm`, two `position()` sweeps truncate it,
   and their SVD replaces the zero-weight Krylov directions by an
   arbitrary completion. This is what leaves finding 2 partial on
-  v3 at 8 sites, and it may also limit the v3 TDZ and CBE starts and the
-  v3 start fix of 2026-12-13 at that size (not measured).
+  v3 at 8 sites. Closed the same day, see the Status of finding 2.
 - **`mpsalgebra.applyinverse_dmrg`** does not call
   `warn_session_rejections` after `apply_inverse_sweep`, so a v3
   expansion that its certificate rejects is reported only by the next

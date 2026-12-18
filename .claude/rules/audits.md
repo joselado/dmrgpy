@@ -130,10 +130,8 @@ Krylov routes keep the free-spin band and neither grow nor warn; the
 the exact check and of the ESR closing stage at real size was not measured;
 and v3's exact `bicstab` recurrence costs 2 to 4 times more where `maxm`
 limits the solve, with the divergence under truncation still open. The fixes of
-`docs/audit_2026_12_18b_hole_hunt.md` left open: v3's
-`global_subspace_expand` truncates an expanded bond above `maxm` with an
-SVD that drops the zero-weight Krylov directions, so v3 TD of an end
-orbital of a spinful chain is still trapped at 8 sites and `maxm=64`;
+`docs/audit_2026_12_18b_hole_hunt.md` left open (v3's
+`global_subspace_expand` above `maxm` was closed the same day):
 `julia_live` was not checked for the trap of a start that skips a site;
 the floor of the exact NH certificate, 5 sqrt(cutoff), was measured to
 30 sites only; and the "python" `TDVP_GSE` expansion, TDZ on the MPO

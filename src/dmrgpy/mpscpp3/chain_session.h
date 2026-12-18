@@ -430,10 +430,10 @@ gse_new_direction_count(std::vector<double> lam, double norm_rho2,
 
 // One bond of the right-to-left sweep: denmatSumDecomp(...,Fromright)
 // with the three changes above. Bs.front() is the state's frontier
-// tensor, Bs[1..] the companions'.
+// tensor, Bs[1..] the companions'. bond_maxdim>0 caps the enlarged bond.
 static inline void
 gse_bond_step(std::vector<MPS> const& psis, MPS& res, std::vector<ITensor>& Bs,
-              int b, double cutoff, bool quiet, double& iso_err)
+              int b, double cutoff, int bond_maxdim, bool quiet, double& iso_err)
     {
     auto [V1,S1,U1] = svd(Bs.front(),leftLinkIndex(res,b));
     auto& newoc = res(b-1);
@@ -479,6 +479,13 @@ gse_bond_step(std::vector<MPS> const& psis, MPS& res, std::vector<ITensor>& Bs,
             std::vector<double> lam;
             for (auto j : range(ev)) lam.push_back(ev(j));
             long keep = gse_new_direction_count(lam,normrho2,cutoff);
+            // the enlarged bond, the state's own rank plus the new
+            // directions, is capped at bond_maxdim (pyitensor/gse.py's
+            // `room`); the bond is never truncated afterwards, so the
+            // directions kept are the Krylov ones
+            if (bond_maxdim > 0)
+                keep = std::min(keep, std::max(0L,
+                        long(bond_maxdim) - long(dim(commonIndex(U1,S1)))));
             if (keep>0 && keep<long(lam.size()))
                 {
                 U2 = ITensor(); D2 = ITensor();
@@ -538,12 +545,13 @@ gse_bond_step(std::vector<MPS> const& psis, MPS& res, std::vector<ITensor>& Bs,
 
 // addBasis(): the krylov_order-1 normalized companions H^k phi, each
 // applied with the cutoff (maxdim<=0) or at bond dimension maxdim, then the
-// right-to-left sweep of gse_bond_step. Returns the largest isometry error.
+// right-to-left sweep of gse_bond_step, every enlarged bond capped at
+// bond_maxdim (<=0: no cap). Returns the largest isometry error.
 // The sketched companions draw from `stream` when the caller has one
 // (Chain::begin_sketch_stream), else from one generator of seed 0 per call.
 static inline double
 gse_add_basis(MPS& phi, MPO const& H, int krylov_order, double cutoff,
-              int maxdim, bool quiet, bool use_sketch=false,
+              int maxdim, int bond_maxdim, bool quiet, bool use_sketch=false,
               std::mt19937_64* stream=nullptr)
     {
     auto psis = std::vector<MPS>(krylov_order-1);
@@ -578,7 +586,7 @@ gse_add_basis(MPS& phi, MPO const& H, int krylov_order, double cutoff,
     for (size_t k=0; k<psis.size(); ++k) Bs[k+1] = psis[k].A(N);
     double iso_err = 0.0;
     for (int b=N; b>1; --b)
-        gse_bond_step(psis,phi,Bs,b,cutoff,quiet,iso_err);
+        gse_bond_step(psis,phi,Bs,b,cutoff,bond_maxdim,quiet,iso_err);
     phi.Aref(1) = Bs.front();
     return iso_err;
     }
@@ -3327,54 +3335,24 @@ class Chain
         // throws std::length_error instead of doing nothing.
         if (krylov_order<=1) return phi;
         MPS const input = phi;
-        double iso_err = gse_add_basis(phi,H,krylov_order,cutoff,maxdim,!verbose_,
+        // The enlarged bonds are capped at maxm_ inside the sweep, as
+        // pyitensor/gse.py's bond_maxdim: each bond keeps the state's own
+        // rank and at most maxm_ minus it new directions. Without a cap
+        // the bonds grew with no ceiling (n=20, default settings: 370,
+        // 9x maxm). The cap used to be two position() sweeps at
+        // MaxDim=maxm_ after the expansion, and that is the wrong shape:
+        // the directions the expansion adds carry zero weight in phi, so
+        // an SVD of the bond tensor keeps its nonzero part and completes
+        // it by arbitrary vectors, not by the Krylov ones. At 8 sites and
+        // maxm=64 v3 TD of an end orbital of a spinful Hubbard chain then
+        // stayed trapped (0.1806 against 0.1734, 2026-12-18b audit,
+        // finding 2), and a Cutoff>=0 sweep dropped them altogether
+        // (2026-09-24c audit, finding 14). Do NOT truncate the result by
+        // a sweep.
+        double iso_err = gse_add_basis(phi,H,krylov_order,cutoff,maxdim,
+                maxm_,!verbose_,
                 sketch_from(maxLinkDim(H),SKETCH_APPLY_BOND),
                 sketch_depth_>0 ? &sketch_stream_ : nullptr);
-        // gse_add_basis(), like addBasis() before it, only bounds each bond's *new*
-        // directions by cutoff -- there's no per-call cap on the
-        // resulting *total* bond dimension, so for a large-enough system
-        // with genuinely entangled Krylov vectors, every one of the
-        // requested gse_sweeps calls can keep adding more, with no
-        // ceiling (confirmed directly: n=20, default settings, bond
-        // dimension ran to 370 -- 9x this chain's own maxm=40 -- before
-        // being killed). Passing "MaxDim",maxm_ into addBasis()'s own
-        // Args doesn't fix this either: it caps the *new* directions
-        // alone (denmatSumDecomp's diag_hermitian call) at maxm_, not
-        // "new+existing" -- so growth is merely slower (+40 per call
-        // instead of unbounded) rather than actually capped.
-        //
-        // A separate, explicit truncating sweep afterward fixes the
-        // *count*, but critically must use "Cutoff",0.0 here, NOT
-        // `cutoff` -- GSE's whole point is that the directions it just
-        // added carry ~zero weight in phi's own state (that's what makes
-        // it state-preserving), *before* any subsequent one-site TDVP
-        // evolution has a chance to rotate/populate them. A Cutoff-based
-        // truncation right after GSE therefore always discards exactly
-        // those directions again, which was confirmed directly to
-        // silently turn every later one-site TDVP step into a pure
-        // global-phase no-op (bond dimension right back to phi's
-        // original rank, and a rank-1 local tensor under one-site TDVP
-        // literally cannot do anything but rotate its own phase).
-        //
-        // So the cap is applied only when some bond actually exceeds
-        // maxm_, and then with a negative Cutoff, ITensor's own "no
-        // cutoff" (mpoalgs.cc's default). Cutoff=0 is NOT that:
-        // truncate()'s `while(truncerr+P(n) <= cutoff*scale && n >=
-        // mindim)` discards every exactly-zero weight at Cutoff=0, and when
-        // a site of the state is exactly one local basis vector (any ladder
-        // operator or projector on it) the directions GSE added there carry
-        // exactly zero weight, so these sweeps removed all of them at the
-        // left edge and one-site TDVP could never move site 0 (2026-09-24c
-        // audit, finding 14). Skipping the sweeps when nothing exceeds
-        // maxm_ also leaves addBasis()'s own Krylov directions as they are,
-        // rather than replacing the zero-weight ones by whatever completion
-        // an SVD picks; addBasis() returns the orthogonality centre at site
-        // 1, which is where one-site TDVP starts.
-        if (maxLinkDim(phi) > maxm_)
-            {
-            phi.position(length(phi),{"Cutoff",-1.0,"MaxDim",maxm_});
-            phi.position(1,{"Cutoff",-1.0,"MaxDim",maxm_});
-            }
         // the certificate, on the state that is returned: one overlap and
         // two norms (a zero phi has no state to keep)
         double nin = std::abs(innerC(input,input));

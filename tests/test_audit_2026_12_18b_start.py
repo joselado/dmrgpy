@@ -135,3 +135,47 @@ def test_cbe_evolve_and_measure_leaves_the_start():
                                         nt=nt, dt=dt, mode="ED")
     assert np.ptp(np.real(ve)) > 0.1    # the occupation moves
     assert np.max(np.abs(np.array(v) - np.array(ve))) < 1e-4
+
+
+def _v3_end_orbital_off_ed(submode, n=6, maxm=32):
+    """v3 quench of the end orbital on n orbitals at a maxm below the full
+    bonds, so the expansion of the start meets the cap, against mode="ED"
+    of the same call"""
+    def chain(version):
+        fc = fermionchain.Spinful_Fermionic_Chain(n, itensor_version=version)
+        h = 0
+        for i in range(n - 1):
+            h = h - (fc.Cdagup[i]*fc.Cup[i+1] + fc.Cdagup[i+1]*fc.Cup[i])
+            h = h - (fc.Cdagdn[i]*fc.Cdn[i+1] + fc.Cdagdn[i+1]*fc.Cdn[i])
+        for i in range(n):
+            h = h + 2.0*(fc.Nup[i] - 0.5)*(fc.Ndn[i] - 0.5)
+        fc.set_hamiltonian(h)
+        fc.maxm, fc.nsweeps = maxm, 20
+        return fc
+    ed = chain("python")
+    _, ref = ed.get_dynamical_correlator(mode="ED", submode="TD",
+            name=(ed.C[K], ed.Cdag[K]), es=ES, delta=DELTA)
+    fc = chain(3)
+    _, y = fc.get_dynamical_correlator(submode=submode,
+            name=(fc.C[K], fc.Cdag[K]), es=ES, delta=DELTA)
+    return off(np.real(np.asarray(y)), np.real(np.asarray(ref)))
+
+
+@pytest.mark.skipif(not cppext.available(3),
+                    reason="needs the compiled itensor_version=3 extension")
+def test_v3_tdz_end_orbital_with_the_expansion_at_maxm():
+    """v3 TDZ on 6 orbitals at maxm=32: the expansion of the start passes
+    maxm. Its bonds were cut back by two SVD sweeps, which replace the
+    zero-weight Krylov directions by an arbitrary completion (1.8e-2
+    to 2.4e-2 of the peak off before in four starts, and 0.84 in a fifth;
+    2.7e-3 after in every start, the truncation at maxm=32, as on
+    "python")"""
+    assert _v3_end_orbital_off_ed("TDZ") < 8e-3
+
+
+@pytest.mark.skipif(not cppext.available(3),
+                    reason="needs the compiled itensor_version=3 extension")
+def test_v3_td_end_orbital_with_the_expansion_at_maxm():
+    """the same for two-site TDVP of the quench (2.2e-2 off before, 2.2e-4
+    after, as on "python")"""
+    assert _v3_end_orbital_off_ed("TD") < 2e-3

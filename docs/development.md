@@ -6029,8 +6029,14 @@ vector, and is fixed (2026-09-24 third pass, finding 14):
 `Chain::global_subspace_expand` truncated after `addBasis` with two
 `Cutoff=0` sweeps, and ITensor v3's `truncate()` discards exactly-zero
 weights at `Cutoff=0`, which is what the directions added next to such a
-site carry. It now truncates only when a bond exceeds `maxm`, with
-`Cutoff=-1`, and a Néel start is exact in 8 of 8 runs.
+site carry. It then truncated only when a bond exceeded `maxm`, with
+`Cutoff=-1`, and a Néel start is exact in 8 of 8 runs. Since the follow-up
+of the 2026-12-18b audit it does not truncate after the sweep at all:
+each enlarged bond is capped at `maxm` inside the sweep (the state's own
+rank plus at most `maxm` minus it new directions, `pyitensor/gse.py`'s
+`bond_maxdim`). An SVD sweep over the expanded state keeps the nonzero
+part of each bond and completes it by arbitrary vectors, not by the
+Krylov ones.
 
 #### TEBD on `julia_live`
 

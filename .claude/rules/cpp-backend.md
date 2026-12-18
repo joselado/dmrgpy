@@ -445,12 +445,16 @@ of the target are the same set of files, so add a new header folder to both
   step**, as every `quench_*` loop always did; v3's copy scales by
   `norm0/nrm` rather than calling `MPS::normalize()`, which aborts below an
   absolute 1e-20 (2026-09-26 review).
-- **In `Chain::global_subspace_expand` a `Cutoff=0` sweep is not "no
-  cutoff"**: ITensor v3's `truncate()` discards exactly-zero weights at
-  `Cutoff=0`, which is what the expansion adds next to a site pinned to one
-  basis vector, so the sweeps run only when a bond exceeds `maxm`, with
-  `Cutoff=-1` (2026-09-24 third pass, finding 14; this was also the
-  product-state failure the TDVP_GSE example had recorded as isolated).
+- **`Chain::global_subspace_expand` never truncates the expanded state
+  by a sweep.** The directions it adds carry zero weight in the state, so
+  any SVD of it keeps the nonzero part of a bond and completes it by
+  arbitrary vectors, not by the Krylov ones. A `Cutoff=0` sweep dropped
+  them altogether next to a site pinned to one basis vector (2026-09-24
+  third pass, finding 14); a sweep at `MaxDim=maxm`, `Cutoff=-1`,
+  replaced them (2026-12-18b follow-up: v3 TD of an end orbital trapped
+  at 8 sites). So `gse_add_basis` caps each enlarged bond at `maxm`
+  inside the sweep, as `pyitensor/gse.py`'s `bond_maxdim`
+  (`test_audit_2026_12_18b_start.py`, the two `maxm` tests).
 - **The two-site `dmrg()` aborts the process below 3 sites** (`SIGABRT`,
   "LocalOp is default constructed", an internal check in
   `itensor/mps/localop.h`), for any chain with fewer than 3 physical sites

@@ -4819,9 +4819,24 @@ with `"TDVP_CBE"` now 1.1e-6 and 4.2e-6; TDZ 0.790, now 2.6e-5;
 `evolve_and_measure` with `"TDVP_CBE"` on "python" 0.198, now 5.2e-8.
 On a chain whose H skips a site the middle orbitals move too, toward
 ED, at 1e-7 and below. First-neighbour chains do not move on "python",
-and on v3 by less than its own run-to-run spread. v3 TD at 8 sites and
-`maxm=64` still keeps the old value of the end orbital (left open in the
-record). Pinned by `tests/test_audit_2026_12_18b_start.py`.
+and on v3 by less than its own run-to-run spread. Pinned by
+`tests/test_audit_2026_12_18b_start.py`.
+
+The v3 global subspace expansion keeps its Krylov directions where a
+bond is below the whole local space (the follow-up of finding 2). It
+used to cut the expanded bonds back to `maxm` by two SVD sweeps, which
+replaced the new directions by arbitrary ones. Now each bond
+is capped at `maxm` inside the expansion, as on "python". On the
+Hubbard chain of finding 2, end orbital, v3: 8 sites at `maxm=64`, y[5]
+of TD 0.1806, now 0.173454 ("python" 0.173453, `CVM_explicit`
+0.173367); TDZ 0.173333 and TD with `"TDVP_CBE"` 0.173472; 6 sites at
+`maxm=32`, TD 2.2e-2, now 2.2e-4 of the peak off ED, and TDZ 1.8e-2 to
+2.4e-2 (0.84 in one start), now 2.7e-3, the values of "python";
+`evolve_and_measure` of <n_0(t)> from Cdag_0|GS> at 8 sites, with
+`"TDVP"` and `"TDVP_CBE"`, was frozen at its start (0.201 off ED), now
+3.7e-6 and 3.4e-6. A `TDVP_GSE` quench of a 10-site XXZ chain at
+`maxm` 8, 16 and 64 does not move at the printed digits. Pinned by
+`tests/test_audit_2026_12_18b_start.py`, the two tests at `maxm`.
 
 The NH-DMRG certificate that is stored and warned on is the exact
 residual of the pair, on v3 and "python" (finding 4). It read 2.5 to 21
