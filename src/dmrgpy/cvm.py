@@ -928,6 +928,8 @@ def _continuation_inputs(self,X,Y,wf,zs,rep):
                 wf.cpp_handle,[complex(z) for z in zs],
                 correction_vector_maxm(self),inverse_nsweeps(self),
                 CONTINUATION_TOL,hermitian,"complex")
+        from .pyitensor.gse import warn_session_rejections
+        warn_session_rejections(self._session,"CVMimag") # see cvmexplicit
         recs = [dict(r) for r in recs]
         rep["route"] = "sweeps"
         for z,r in zip(zs,recs):

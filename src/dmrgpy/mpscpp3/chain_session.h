@@ -2270,13 +2270,105 @@ class Chain
         return apply_mpo(expH,wf,args);
         }
 
+    // The start rule of the two-site loops that build their own start
+    // (2026-12-18b audit), the port of pyitensor/chain.py's
+    // _start_takes_expansion and _expand_start. A two-site update sees a
+    // term only through the two sites it updates, so when the start is an
+    // eigenstate of the occupation of an end orbital and every term that
+    // changes it skips a site (Cdag_0|GS> on Spinful_Fermionic_Chain), no
+    // sweep and no step ever opens the bond: <n_0> stayed 1, and the
+    // spectral function of the end orbital was 0.54 to 0.78 of its peak
+    // off by the quench, the resolvent sweeps and apply_inverse_sweep.
+    // The start then takes a global subspace expansion of Krylov order
+    // START_GSE_ORDER (mettsvev.GSE_ORDER) at START_GSE_CUTOFF
+    // (timedependent.START_GSE_CUTOFF, the TDVP_GSE default, never
+    // cutoff_), each Krylov vector at maxm_, as
+    // timedependent._evolve_with_start_expansion takes it.
+    static constexpr int START_GSE_ORDER = 3;
+    static constexpr double START_GSE_CUTOFF = 1E-8;
+    static constexpr int START_GSE_STEPS = 2;
+
+    // Whether a term acts on sites further apart than two neighbours,
+    // the predicate of vevtk/mettsvev.expansion_order (timedependent.
+    // terms_skip_a_site), "Id" factors left out.
+    static bool
+    terms_skip_a_site(std::vector<MOTerm> const& terms)
+        {
+        for (auto const& t : terms)
+            {
+            bool any = false;
+            int lo = 0, hi = 0;
+            for (auto const& f : t.factors)
+                {
+                if (f.name=="Id") continue;
+                if (!any) { lo = hi = f.site; any = true; }
+                lo = std::min(lo,f.site);
+                hi = std::max(hi,f.site);
+                }
+            if (any && hi-lo>1) return true;
+            }
+        return false;
+        }
+
+    // Whether some bond of psi is below min(cap, the local space on
+    // either side) (timedependent.bonds_below_full).
+    static bool
+    bonds_below_full(MPS const& psi, int cap)
+        {
+        int n = length(psi);
+        for (int b=1; b<n; ++b)
+            {
+            long full = cap;
+            long left = 1, right = 1;
+            for (int i=1; i<=b && left<full; ++i) left *= dim(siteIndex(psi,i));
+            for (int i=b+1; i<=n && right<full; ++i) right *= dim(siteIndex(psi,i));
+            full = std::min(full,std::min(left,right));
+            if ((long)dim(linkIndex(psi,b)) < full) return true;
+            }
+        return false;
+        }
+
+    // Whether the start psi of a loop whose terms are `terms` takes the
+    // expansion: a term skips a site, and some bond of psi is below full
+    // at the cap. A nearest-neighbour chain never does, and keeps its
+    // numbers bit for bit.
+    static bool
+    start_takes_expansion(std::vector<MOTerm> const& terms, MPS const& psi,
+                          int cap)
+        {
+        return length(psi)>=2 && terms_skip_a_site(terms) &&
+               bonds_below_full(psi,cap);
+        }
+
+    // psi after one such expansion, the same state. An expansion that
+    // throws is skipped and counted with the certificate's rejections,
+    // which the Python caller warns on (gse.warn_session_rejections).
+    MPS
+    expand_start(MPO const& H, MPS const& psi) const
+        {
+        try
+            {
+            return global_subspace_expand(H,psi,START_GSE_ORDER,
+                                          START_GSE_CUTOFF,maxm_);
+            }
+        catch (std::exception const&)
+            {
+            ++gse_rejections_;
+            return psi;
+            }
+        }
+
     // TDVP counterparts of quench()/evolve_and_measure() above: same
     // physics (real-time evolution under H_, same EGS-shift convention in
     // quench_tdvp() so results are directly comparable to the MPO-Taylor
     // backup), but each per-step evolution is done with two-site TDVP
     // (tdvp_step(), see its comment below) instead of applying the
     // Taylor-expanded evoloperator() MPO. No fit_td flag: TDVP has no
-    // MPO-fit variant.
+    // MPO-fit variant. quench_tdvp() and quench_tdvp_cbe() expand their
+    // start A|GS> before each of the first START_GSE_STEPS steps when it
+    // takes the expansion (start_takes_expansion);
+    // evolve_and_measure_tdvp() leaves that to its Python caller
+    // (timedependent._evolve_with_start_expansion).
     TimeEvolutionResult
     quench_tdvp(std::vector<MOTerm> const& terms_h,
                 std::vector<MOTerm> const& terms_i,
@@ -2295,6 +2387,8 @@ class Chain
         auto psi1 = apply_mpo(A1,wf0_,args);
         auto psi2 = apply_mpo(A2,wf0_,args);
         Cplx norm0 = std::sqrt(innerC(psi1,psi1));
+        int nexpand = start_takes_expansion(terms_h,psi1,maxm_)
+                    ? START_GSE_STEPS : 0;
         TimeEvolutionResult out;
         for (int it=0;it<nt;it++)
             {
@@ -2304,6 +2398,7 @@ class Chain
             // on evolution_dmrg_DC() there for why the old
             // evolve-then-measure order was a real (not cosmetic) bug.
             out.correlator.push_back(innerC(psi2,psi1));
+            if (it<nexpand) psi1 = expand_start(Hshift,psi1);
             psi1 = tdvp_step(Hshift,psi1,dt);
             psi1.normalize();
             psi1 *= norm0;
@@ -2478,11 +2573,15 @@ class Chain
         // once, not per step: Lanczos local steps for a Hermitian H,
         // Arnoldi otherwise, as pyitensor's quench_tdvp_cbe()
         bool herm = cbe::mpo_is_hermitian(Hshift);
+        // the start rule of quench_tdvp() (start_takes_expansion)
+        int nexpand = start_takes_expansion(terms_h,psi1,maxm_)
+                    ? START_GSE_STEPS : 0;
         TimeEvolutionResult out;
         for (int it=0;it<nt;it++)
             {
             // measure before evolving, see quench_tdvp()
             out.correlator.push_back(innerC(psi2,psi1));
+            if (it<nexpand) psi1 = expand_start(Hshift,psi1);
             cbe::tdvp_cbe_step(psi1,Hshift,dt,cutoff_,maxm_,cbe_delta_,50,true,
                                herm);
             psi1.normalize();
@@ -2506,10 +2605,15 @@ class Chain
         // is put back after every step (see evolve_and_measure_tdvp())
         auto norm0 = std::sqrt(std::real(innerC(psi,psi)));
         bool herm = cbe::mpo_is_hermitian(H); // once, not per step
+        // the start rule of quench_tdvp(), here as in pyitensor's copy,
+        // which has to take it after the strip of its padding
+        int nexpand = start_takes_expansion(terms_h,psi,maxm_)
+                    ? START_GSE_STEPS : 0;
         TimeEvolutionResult out;
         for (int it=0;it<nt;it++)
             {
             out.correlator.push_back(innerC(psi,A,psi));
+            if (it<nexpand) psi = expand_start(H,psi);
             cbe::tdvp_cbe_step(psi,H,dt,cutoff_,maxm_,cbe_delta_,50,true,
                                herm);
             psi.normalize();
@@ -3933,7 +4037,11 @@ class Chain
     // or once a sweep does not lower the smallest residual of the sweeps
     // before it by a tenth, and the swept iterate of smallest residual is
     // returned. Returns (x, residual history), the history starting with
-    // the residual of the start.
+    // the residual of the start. A start that does not meet tol takes one
+    // expansion before the sweeps when a term of A skips a site and a
+    // bond of wf is below full (start_takes_expansion): from Cdag_0|GS>
+    // of a Hubbard chain the sweeps never opened its first bond, and
+    // <b|x> of z - H was 0.76 off on 4 sites (2026-12-18b audit).
     std::pair<MPS,std::vector<double>>
     apply_inverse_sweep(std::vector<MOTerm> const& terms, MPS const& wf,
                         double tol, int nsweeps) const
@@ -3945,6 +4053,7 @@ class Chain
         x.position(1,{"Cutoff",-1.0,"MaxDim",std::max(1000000,maxLinkDim(x))});
         std::vector<double> history{residual_with(A,x,wf)};
         if (history[0]<=tol) return {x,history};
+        if (start_takes_expansion(terms,x,maxm_)) x = expand_start(A,x);
         MPS best = x;
         bool have = false;
         double best_res = std::numeric_limits<double>::infinity();
@@ -3998,12 +4107,17 @@ class Chain
     // or of G is at most a tenth of tol, relative to |q| with a floor of
     // 1e-10 |a||b|/|Im z|, or after nsweeps. y0, when given, replaces b as
     // the start (the solution at a neighbouring z), and y_out, when
-    // given, receives the solution.
+    // given, receives the solution. skips says that a term of H skips a
+    // site; then a cold start whose bonds are below full at maxdim takes
+    // one expansion after its canonicalization (expand_start), which
+    // would remove one made before it (2026-12-18b audit, the start rule
+    // of quench_tdvp()).
     ResolventRecord
     resolvent_solve(MPO const& H, MPS const& b, MPS const& a, bool same,
                     Cplx z, int maxdim, int nsweeps, double tol,
                     bool hermitian, bool monitor_imag,
-                    MPS const* y0 = nullptr, MPS* y_out = nullptr) const
+                    MPS const* y0 = nullptr, MPS* y_out = nullptr,
+                    bool skips = false) const
         {
         ResolventRecord rec;
         rec.bnorm = std::sqrt(std::abs(innerC(b,b)));
@@ -4017,6 +4131,7 @@ class Chain
         int n = length(y);
         y.position(n,{"Cutoff",-1.0,"MaxDim",std::max(1000000,maxLinkDim(y))});
         y.position(1,{"Cutoff",cutoff_,"MaxDim",maxdim});
+        if (skips && !y0 && bonds_below_full(y,maxdim)) y = expand_start(H,y);
         bool have_prev = false;
         Cplx prev = 0.0;
         for (int k=0;k<nsweeps;++k)
@@ -4057,8 +4172,12 @@ class Chain
     // |z - z_prev| <= |Im z| (pyitensor/resolvent.py's warm_neighbour)
     // and that solution passed its certificate (resolvent_certified), and
     // from b otherwise; a warm solve that ends uncertified is done again
-    // from b, and its cost goes into the redo_* fields of the record.
-    // Dense indices only.
+    // from b, and its cost goes into the redo_* fields of the record. A
+    // cold start takes the expansion of resolvent_solve when a term of H
+    // skips a site: the sweeps from Cdag_0|GS> of a Hubbard chain never
+    // opened its first bond, and the spectral function of the end orbital
+    // was 0.54 of its peak off on 4 sites and 0.78 on 6. Dense indices
+    // only.
     std::vector<ResolventRecord>
     resolvent_correlator(std::vector<MOTerm> const& terms_h,
                          std::vector<MOTerm> const& terms_b,
@@ -4073,6 +4192,7 @@ class Chain
         auto H = mpo_from_terms(terms_h);
         MPS b = exact_apply_mpo(mpo_from_terms(terms_b),wf);
         MPS a = terms_a ? exact_apply_mpo(mpo_from_terms(*terms_a),wf) : b;
+        bool skips = terms_skip_a_site(terms_h);
         std::vector<ResolventRecord> out;
         MPS y;
         bool have_y = false;
@@ -4086,14 +4206,14 @@ class Chain
             MPS ynew;
             auto rec = resolvent_solve(H,b,a,terms_a==nullptr,z,maxdim,
                                        nsweeps,tol,hermitian,monitor_imag,
-                                       warm ? &y : nullptr,&ynew);
+                                       warm ? &y : nullptr,&ynew,skips);
             if (warm && !resolvent_certified(rec,tol))
                 {
                 auto dropped = rec;
                 ynew = MPS();
                 rec = resolvent_solve(H,b,a,terms_a==nullptr,z,maxdim,
                                       nsweeps,tol,hermitian,monitor_imag,
-                                      nullptr,&ynew);
+                                      nullptr,&ynew,skips);
                 // the warm solve was paid for: its cost stays in the record
                 for (auto v : dropped.solves) rec.redo_solves += v;
                 for (auto v : dropped.at_cap) rec.redo_at_cap += v;

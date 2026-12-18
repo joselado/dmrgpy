@@ -15,6 +15,7 @@ paths:
   - "src/dmrgpy/pyitensor/tdvp.py"
   - "src/dmrgpy/pyitensor/gse.py"
   - "src/dmrgpy/pyitensor/task.py"
+  - "src/dmrgpy/pyitensor/resolvent.py"
   - "src/dmrgpy/mpsjulialive/dynamics.py"
   - "src/dmrgpy/mpsjulialive/timedependent.py"
   - "tests/test_audit_*kpm*.py"
@@ -25,6 +26,7 @@ paths:
   - "tests/test_time_evolution.py"
   - "tests/test_kpm*.py"
   - "tests/test_task*.py"
+  - "tests/test_audit_2026_12_18b_start.py"
 ---
 
 # Dynamical correlators and real-time evolution
@@ -108,6 +110,13 @@ below.
   (`test_audit_2026_12_10_gse.py`).
 - The drift of the biorthogonal evolution is a consistency check, not an
   error bound; do NOT warn on eps/min(beta) (`test_biorthogonal_evolution.py`).
+- A two-site start built inside a route (the resolvent and linear-solve
+  sweeps, the TD quench, TDZ, the CBE loops) takes a global subspace
+  expansion of order 3 at cutoff 1e-8 when a term of H skips a site and a
+  bond of the start is below full: after the truncating canonicalization
+  or the strip of the padding, once before a cold solve and before each
+  of the first two steps; do NOT move it before the canonicalization, and
+  do NOT expand a nearest-neighbour chain (`test_audit_2026_12_18b_start.py`).
 
 ## The rules in full
 
@@ -342,3 +351,59 @@ below.
   max|O_LR| while silent. The warning stays on eps alone (`EPS_WARN`):
   do NOT warn on eps/min(beta), which fires on runs that agree with the
   exact evolution (2026-12-10 audit, `docs/biorthogonal_tdvp_plan.md`).
+- **A two-site start built inside a route takes a global subspace
+  expansion when a term of H skips a site** (2026-12-18b audit). A
+  two-site update sees a term only through the two sites it updates. On
+  `Spinful_Fermionic_Chain` the up and down orbitals sit on interleaved
+  spinless sites, so every hopping skips a site, b = Cdag_0|GS> is an
+  eigenstate of n_0 of an end orbital, and no sweep and no two-site TDVP
+  step ever opens its first bond: <n_0> stayed 1. The spectral function
+  of the end orbital was 0.54 of its peak off on a 4-site Hubbard chain
+  and 0.78 on 6 sites, silently, on v3 and `"python"`, through
+  `CVM_explicit`, `CVMimag`, `get_gr`, TD (TDVP, AUTO and TDVP_CBE) and
+  TDZ; `applyinverse` by the sweep returned <b|x> 0.76 and 1.24 off with
+  a residual warning; `evolve_and_measure` with TDVP_CBE on `"python"`
+  stayed at its start, 0.17 and 0.20 off. The rule is the METTS one of
+  `.claude/rules/thermal.md` and the `evolve_and_measure` TDVP fix of
+  2026-12-13 (`timedependent._evolve_with_start_expansion`), extended to
+  every route that builds its own start: one expansion of Krylov order
+  `mettsvev.GSE_ORDER` = 3 at `START_GSE_CUTOFF` = 1e-8, never the
+  chain's cutoff, once before the sweeps of a cold resolvent or linear
+  solve, and before each of the first `START_GSE_STEPS` = 2 steps of an
+  evolution (the "python" two-site loop drops its cached environments
+  after each). Where it sits matters. It comes after the truncating
+  canonicalization of the start (`y.position(1, cutoff, maxdim)` in
+  `resolvent_solve` on both backends) and after `_strip_bond_padding`
+  (the `"python"` CBE loops), since both remove the zero-weight
+  directions the expansion adds; an expansion made by a wrapper before
+  the call was removed that way, which is why the CBE loops of both
+  sessions and TDZ expand inside. The gate is two tests, read off the
+  terms and the bond dimensions, the same on both backends
+  (`pyitensor/chain.py`'s `_start_takes_expansion`, v3's
+  `start_takes_expansion` and `bonds_below_full`, `tdz._start_expansion_steps`):
+  max(site) - min(site) > 1 in a term ("Id" left out), and a bond of the
+  start below min(cap, the local space on either side). A
+  nearest-neighbour chain never takes it: on an 8-site t-V chain and an
+  8-site XXZ chain, `"python"` with the expansion patched to raise gives
+  every route bit for bit; v3 moved at its own run-to-run spread (1e-13
+  on TD, 1e-11 on `CVM_explicit`). The bond test is True for the middle
+  orbital too (k=4 of 12 orbitals at `maxm` 64, since Cdag_k fixes n_k
+  and halves the bond next to it), so the middle orbitals move, at 1e-7
+  of the peak and below and toward ED. It depends on the size, on `maxm`
+  and on whether b was compressed. After the fix the end orbital is 1e-10
+  (`CVM_explicit`), 3e-7 (TD), 1e-6 to 4e-6 (TD with TDVP_CBE, the
+  one-site integrator's own error at dt=0.1) and 2.6e-5 (TDZ, the
+  contour) off on 6 sites, `get_gr` 1e-11 off on 4 sites, and CVMimag
+  0.08 to 0.10, with its own ill-conditioning warning. A refused
+  expansion warns (`"python"` inside the expansion, v3 through
+  `take_gse_rejections()` read by `gse.warn_session_rejections` after
+  each route). Open: on v3, where the expanded bonds pass the session's
+  `maxm`, `Chain::global_subspace_expand` truncates by two `position()`
+  sweeps, whose SVD replaces the zero-weight Krylov directions by an
+  arbitrary completion. On 8 sites at `maxm` 64 the v3 TD of the end
+  orbital kept its old value (y = 0.1806 where `"python"` and v3
+  `CVM_explicit` give 0.1734), with no warning; the resolvent sweeps
+  still recover there. Do NOT move the expansion before the
+  canonicalization or the strip, do NOT expand on a nearest-neighbour
+  chain, and do NOT fall back to the chain's cutoff
+  (`test_audit_2026_12_18b_start.py`).

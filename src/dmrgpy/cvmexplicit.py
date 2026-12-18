@@ -124,6 +124,11 @@ def dynamical_correlator(self, A, B, es, delta, info=False):
         self.hamiltonian.to_terms(), B.to_terms(), terms_a, wf.cpp_handle,
         [complex(z) for z in zs], maxm, nsweeps, tol, hermitian,
         "imag" if one else "complex")
+    # a cold start takes a global subspace expansion when a term of H
+    # skips a site (2026-12-18b audit); v3 counts one its certificate
+    # refused, "python" warns itself
+    from .pyitensor.gse import warn_session_rejections
+    warn_session_rejections(self._session, "CVM_explicit")
     recs = [dict(r) for r in recs]
     nw = len(es)
     out = []
