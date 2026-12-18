@@ -1407,8 +1407,8 @@ At J = 0.671, on the screened side, it missed 3 of 400 solves by
 3.4e-3. Since 2026-12-18 `surrogate._sector_solve` chooses the block
 charges before the solve, for `sector_energies` and
 `paritystate._solve_sector` alike, from the terms of H
-(`_block_coupling`; a term that moves one electron between blocks, a
-hopping, keeps the single warm solve). With J12 = 0 it takes the split
+(`_block_coupling`; for a hopping between the baths see the next
+paragraph). With J12 = 0 it takes the split
 of least sum of the 2Sz sector energies of each block alone (ED up to
 `BLOCK_ED_DIM` states), pins it by Upen sum_i (2Sz_i - q_i)^2 in the
 hopping stage and checks it after the solve (`SPLIT_TOL`, `SPLIT_TRIES`
@@ -1442,6 +1442,31 @@ v3, converged and silent. A cure on the solver side costs a second solve
 on every chain the guard of `qndmrg` flags and is open, and so are the
 excited states of such a chain on v3 (`nstates > 1`), which start from
 random states (`tests/test_ysr_parity.py::test_dimer_on_the_free_spin_side`).
+
+**A weak hopping between the baths (2026-12-18).** A hopping t_b gives
+the blocks an admixture of order (t_b/dE)^2, and while that stays below
+the truncation of the solve the block parities are frozen as at t_b = 0.
+The single warm solve then kept the screened parities of its first
+stage: on the free-spin dimer at J = 0.6, t_b = 1e-7, sector 2Sz = 0
+was 2.62e-2 above ED in 16 of 16 draws on "python" and 10 of 11 on v3,
+the parity odd for even, with converged sweeps, the energy variance
+t_b^2 and the right impurity charges; at cutoff 1e-8 the same up to
+t_b = 1e-4 (hole hunt of 2026-12-18, lens post-frame). So
+`_block_coupling` returns "hopping" for a term that moves an electron
+between two blocks, and `_hopping_sector_solve` runs the single warm
+solve, reads <P_i> of every block, and when one is definite to
+`PARITY_GATE` = 1e-8 solves the other parity assignments of the sector
+pinned in the first stage (as with J12), keeps the lowest of all, the
+single solve included, and passes on only the warnings of the kept
+start. Do NOT drop the single solve from the competition: pinned parities
+alone were 3.2e-8 above ED at t_b = 1e-3 where the single solve is right,
+and 6.7 times the cost on four spins at t_b = 0.05. Do NOT replace the
+gate by a threshold on |t_b|: the edge moves with the cutoff and the
+backend. The gate only adds cost: it fired at 3e-11 on a right state at
+t_b = 1e-6, the trapped states sat at 3e-15 to 8e-12. Its vevs have
+4^(L+1) terms per block like the pin (11.8 s against a 27.1 s solve at
+L = 5); a one-site parity operator would make both cheap and is not
+tried (`test_dimer_on_the_free_spin_side[weak-hopping-python]`).
 
 The z-averaged continuum
 (`ysrtk/zaverage.py`) broadens in xi = sqrt(w^2 - Delta^2), not in

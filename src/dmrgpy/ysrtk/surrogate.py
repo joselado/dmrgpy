@@ -382,7 +382,22 @@ def _warm_sector_solve(c, pin=None):
 #   to PARITY_SCAN_MAX spins, and the lowest solve is kept. Only the
 #   parity is pinned, since J12 mixes the splits of one parity, (1, -1)
 #   with (-1, 1); pinned to one split, v3 ended 6.5e-5 above ED after 20
-#   sweeps.
+#   sweeps;
+# - with a hopping between the baths (t_b != 0), the single warm solve
+#   first, and when every block parity of its state is definite to
+#   PARITY_GATE the other assignments of the sector, pinned as above, the
+#   lowest of all kept with only its own warnings. A weak hopping gives
+#   the blocks an admixture of order (t_b/dE)^2, and below the truncation
+#   of the solve the parities stay frozen as at t_b = 0: on the dimer at
+#   J = 0.6, t_b = 1e-7, the single solve was 2.62e-2 above ED in 16 of
+#   16 draws on "python" and 10 of 11 on v3, the parity odd for even,
+#   with every certificate passing (energy variance t_b^2); at cutoff
+#   1e-8 the same up to t_b = 1e-4 (hole hunt of 2026-12-18). The single
+#   solve stays in the competition, so the gate only adds cost: it fired
+#   at 3e-11 on a right state at t_b = 1e-6, and the trapped states sat
+#   at 3e-15 to 8e-12. Pinning the parities without the single solve was
+#   3.2e-8 above ED at t_b = 1e-3, where the single solve is right, and
+#   6.7 times the cost on four spins at t_b = 0.05.
 # A cold sector solve (set_conserved_sector, gs_energy) has the same
 # problem and is not covered here: on the dimer at J = 0.671 it stopped in
 # a wrong split in 34 of 200 draws on "python" and 22 of 60 on v3.
@@ -397,6 +412,9 @@ SPLIT_TRIES = 3
 # sector are all solved; above it the parities of the first stage are
 # kept, with a warning.
 PARITY_SCAN_MAX = 4
+# A block parity of a solved state counts as definite, and the hopping
+# between the blocks as not felt, when 1 - |<P_i>| is below PARITY_GATE.
+PARITY_GATE = 1e-8
 # the first letter of the operators that move one electron
 _ODD_NAMES = ("C", "A")
 
@@ -410,8 +428,10 @@ def _block_coupling(fc):
     """How fc.hamiltonian joins the blocks [spin i, bath i]: "none" when
     no term acts on two blocks (each block keeps its 2Sz), "parity" when
     terms join blocks but none moves an odd number of electrons in or out
-    of a block (each block keeps its fermion parity), "charge" when one
-    does, for a single spin and for an H that is not a MultiOperator."""
+    of a block (each block keeps its fermion parity), "hopping" when one
+    moves an electron between two blocks (a hopping between the baths),
+    and "charge" for a term that moves one to a site of no block, for a
+    single spin and for an H that is not a MultiOperator."""
     blocks = _block_sites(fc)
     terms = getattr(fc.hamiltonian, "op", None)
     if len(blocks) < 2 or terms is None:
@@ -429,9 +449,12 @@ def _block_coupling(fc):
             seen.add(b)
             if str(name)[:1] in _ODD_NAMES:
                 odd[b] = odd.get(b, 0) + 1
-        if any(v % 2 for v in odd.values()):
+        moved = [b for b, v in odd.items() if v % 2]
+        if any(b < 0 for b in moved) or len(moved) % 2:
             return "charge"
-        if len(seen) > 1:
+        if moved:
+            kind = "hopping"
+        elif len(seen) > 1 and kind == "none":
             kind = "parity"
     return kind
 
@@ -447,16 +470,23 @@ def _split_penalty(fc, split):
     return out
 
 
+def _block_parity(fc, i):
+    """The fermion parity of block i, prod_k (1 - 2 n_k up)(1 - 2 n_k dn)
+    over its sites (4^(sites) terms)."""
+    P = 1
+    for k in _block_sites(fc)[i]:
+        P = P*(1 - 2*fc.Nup[k])*(1 - 2*fc.Ndn[k])
+    return P
+
+
 def _parity_penalty(fc, odd):
     """sum_i (1 - p_i P_i)/2 over the blocks but the last, with P_i the
     fermion parity of block i and p_i = -1 where odd[i], +1 elsewhere:
     zero on the states of those parities, 1 per block off them. The last
     block follows from the sector."""
     out = 0
-    for sites, o in list(zip(_block_sites(fc), odd))[:-1]:
-        P = 1
-        for k in sites:
-            P = P*(1 - 2*fc.Nup[k])*(1 - 2*fc.Ndn[k])
+    for i, o in list(enumerate(odd))[:-1]:
+        P = _block_parity(fc, i)
         out = out + 0.5*(1 + P) if o else out + 0.5*(1 - P)
     return out
 
@@ -534,6 +564,8 @@ def _sector_solve(c, sz):
     kind = _block_coupling(c)
     if kind == "charge":
         return c, _warm_sector_solve(c)
+    if kind == "hopping":
+        return _hopping_sector_solve(c, sz)
     fresh = copy.deepcopy(c)
     n = len(c.impurities)
     if kind == "none":
@@ -569,6 +601,50 @@ def _sector_solve(c, sz):
     return best
 
 
+def _hopping_sector_solve(c, sz):
+    """_sector_solve for blocks a hopping joins: the single warm solve,
+    and when every block parity of its state is definite to PARITY_GATE
+    (the hopping not felt at the truncation of the solve), each other
+    assignment of block parities of the sector too, pinned in the first
+    stage; the lowest solve is kept and only its warnings are passed on.
+    See the comment above BLOCK_ED_DIM."""
+    import copy
+    import itertools
+    import warnings
+    fresh = copy.deepcopy(c)
+    with warnings.catch_warnings(record=True) as w:
+        warnings.simplefilter("always")
+        e0 = float(np.real(_warm_sector_solve(c)))
+    best, kept = (c, e0), w
+    n = len(c.impurities)
+    p = [float(np.real(c.vev(_block_parity(c, i)))) for i in range(n)]
+    if min(1.0 - abs(x) for x in p) < PARITY_GATE:
+        if n > PARITY_SCAN_MAX:
+            warnings.warn("sector 2Sz=%d: the hopping between the baths "
+                "is below the truncation of the solve, so the blocks kept "
+                "the fermion parities of the first stage, and the %d "
+                "parity assignments of %d spins are more than "
+                "PARITY_SCAN_MAX = %d; those parities are kept, unchecked"
+                % (sz, 2**(n - 1), n, PARITY_SCAN_MAX),
+                RuntimeWarning, stacklevel=4)
+        else:
+            mine = tuple(int(x < 0) for x in p)
+            for odd in itertools.product((0, 1), repeat=n):
+                if (sum(odd) - sz) % 2 or odd == mine:
+                    continue
+                cc = copy.deepcopy(fresh)
+                with warnings.catch_warnings(record=True) as w:
+                    warnings.simplefilter("always")
+                    e = float(np.real(_warm_sector_solve(
+                        cc, _parity_penalty(cc, odd))))
+                if e < best[1]:
+                    best, kept = (cc, e), w
+    for x in kept:
+        warnings.warn_explicit(x.message, x.category, x.filename, x.lineno,
+                               source=x.source)
+    return best
+
+
 def sector_energies(fc, mode="DMRG", sectors=None, nstates=1,
                     observables=None):
     """Lowest nstates energies in each Sz sector (2*Sz units) of a
@@ -595,7 +671,9 @@ def sector_energies(fc, mode="DMRG", sectors=None, nstates=1,
     each block [spin, bath] keeps are chosen before the solve
     (_sector_solve): with J12 = 0 the split of 2Sz of least energy, from
     the blocks alone, and with J12 every parity of the blocks, the lowest
-    solve kept. Excited states
+    solve kept. With t_b != 0 every parity of the blocks is solved too
+    when the single solve ends with the parities of the blocks definite,
+    a hopping below the truncation of the solve. Excited states
     (nstates > 1) start from random states, and an energy more than Upen/2
     above the lowest one of its sector, the signature of a wrong impurity
     charge, raises too; on itensor_version="python" they are refused."""

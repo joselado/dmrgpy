@@ -4710,6 +4710,21 @@ whose `TAIL_TASK_BAND` or `nrgmps.SINGLE_SHARE` differs from the
 finish's. No number of a call in double moves (pinned by
 `tests/test_nrgclustermps_deferred_task.py::test_a_call_in_double_after_one_in_single_runs_task_again`).
 
+The same hunt, lens post-frame. `surrogate.sector_energies`,
+`paritystate.parity_ground_state` and every route through them
+(`get_stm_spectrum(parity=True)`, `zaverage.stm_poles(parity=True)`) on
+a surrogate chain of several spins with a hopping t_b between the baths
+now solve every assignment of block parities of a sector when the single
+warm solve ends with a block parity definite to 1e-8, and keep the
+lowest. On the free-spin dimer (J = 0.6, L = 3, Delta = 0.1, maxm 64,
+20 sweeps) at t_b = 1e-7, sector 2Sz = 0 moves from 2.62e-2 above ED to
+ED, E_even - E_odd from +1.3092e-2 to the exact -1.3092e-2 and
+Sz_ground from 1 to 0; at J = 0.65 the sector moves by 5.27e-3. Where
+the single solve feels the hopping (t_b = 1e-3 and above at the default
+cutoff on that dimer) nothing moves, and where the gate fires on a
+right state the energy moves at the accuracy of the solve. Pinned by
+`tests/test_ysr_parity.py::test_dimer_on_the_free_spin_side[weak-hopping-python]`.
+
 ## The 2026-12-18 two baths on spin multiplets
 
 `nrgspectral.impurity_poles` and `nrgspectral.impurity_didv` with two
