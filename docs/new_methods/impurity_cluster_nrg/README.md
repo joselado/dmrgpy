@@ -1867,8 +1867,9 @@ every even n3: this is the width they get from C through the middle
 orbital, (t/ec)^2 Gamma3, 2.8% of their own Gamma, which a finite chain
 does not give below its end. An odd n3 is much worse at low energy (0.2
 on the end orbitals, 0.36 to 0.62 on the middle one): the level of the
-chain near zero energy. At Lambda = 8 the same holds with half the
-sites (n3 = 8 gives 4e-10, 3.6e-4 and 2.9e-2 on the middle orbital).
+chain near zero energy. At Lambda = 8 the same rule holds at the same
+end scale: n3 = 9 gives 5e-14, 2.2e-6 and 1.2e-2 on the middle
+orbital, close to n3 = 12 at Lambda = 4.
 
 With interactions the end orbitals carry a Kondo resonance. The trimer
 with U = 0.5 on every orbital, the ends at -U/2 and the middle orbital
@@ -1878,8 +1879,11 @@ against n3 = 20 differs by 1.2e-2, 1.4e-2 and 9.4e-3 at n3 = 8 (keep
 1000, 2000 and 4000), by 1.5e-4 at n3 = 12 (keep 2000), and by 0.4 to
 0.7 at n3 = 4, so the n3 dependence above the end of the chain is the
 same as at U = 0 and does not depend on keep. The end orbitals are read
-on the imaginary axis, -Gamma Im G(i eta) at eta = 1e-5, which is 1 for
-a Fermi liquid with particle-hole symmetry:
+on the imaginary axis, -Gamma Im G(i eta) at eta = 1e-5. It would be 1
+for an end orbital alone with particle-hole symmetry; the middle orbital
+at 0.3 breaks that symmetry, and the third bath adds (t/ec)^2 Gamma3,
+2.8% of Gamma, to the width of the ends, so a converged run of three
+baths need not equal two baths to better than a few percent:
 
 | run | keep 1000 | 2000 | 4000 |
 |---|---|---|---|
@@ -1922,15 +1926,19 @@ factor sqrt 2 per site, so they have the same density of
 single-particle levels per decade, and at keep 2000 the kept window
 reaches about the same energy, 8 and 10 times the scale of the shell
 from about the 18th shell on. Yet three baths are 2.4 to 9 times
-further off. The error sits at the scale of the cluster, so we think it
-comes from the first shells, where the window is only 2 to 5 times the
-scale of the shell in both cases, and where three chains and the
-cluster mix; we did not test this directly. That it is the cut and not
-the code rests on three facts: the untruncated runs are exact (see
-"Checks"), the truncated runs of the two routes and of the two stores
-agree, and the error falls with keep at Lambda = 4 and 8. Lambda = 16
-is not monotonic in keep (0.26 at 4000, 0.37 at 8000), which we did not
-explain.
+further off. What costs is the states of the third chain, not its
+coupling. With Gamma3 = 0 (Lambda = 8, the same run) the third chain is
+free and the exact spectra are those of two baths, yet the run of three
+chains is 0.62, 0.53 and 0.25 off at keep 2000, 4000 and 8000, as far
+as with Gamma3 > 0, while two baths on the same chains A and B are
+0.22, 0.016 and 0.0075 off. So a live chain that the cluster does not
+even see takes its share of the kept states: the cut keeps products of
+the low states of every live chain. This also says that the slow
+convergence is the cut and not the code, together with three more
+facts: the untruncated runs are exact (see "Checks"), the truncated
+runs of the two routes and of the two stores agree, and the error falls
+with keep at Lambda = 4 and 8. Lambda = 16 is not monotonic in keep
+(0.26 at 4000, 0.37 at 8000), which we did not explain.
 
 The cost on a cluster of a few thousand states. We take the generic
 synthetic cluster of six Hubbard orbitals of section 6a ("hub" of
@@ -1985,8 +1993,14 @@ we could not say how many more.
 - No warning names the cut of three baths: neither `start_cut` nor the
   comb of the twist average sees it. The swap of two baths is the check
   of section 9d, at twice the cost.
-- The stop at the fixed point, the device route and the MPS head with
-  three baths are refused, as for two baths in iNRG.
+- Gate 2 under a cut. Three uncoupled Anderson levels are exact
+  untruncated; under a cut they are a product of three Kondo problems,
+  the hardest case of the paragraph above, and we did not measure
+  their Kondo scale reliably (a reading of one twist at the floor of
+  the curve failed on the reference of one bath itself).
+- The stop at the fixed point and the device route are refused, as for
+  two baths in iNRG. The MPS head does not offer a second or a third
+  bath.
 
 ## 10. Papers
 

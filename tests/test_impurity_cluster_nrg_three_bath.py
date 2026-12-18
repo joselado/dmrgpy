@@ -160,8 +160,8 @@ def test_uncoupled_levels_are_one_bath_each_untruncated(T):
     """Three Anderson levels that do not talk to each other, each on its
     own chain: the spectrum of each is that of one level on its chain,
     exactly when nothing is cut (measured 5e-15 to 2.8e-14). With a cut
-    this is the hardest case for the NRG, a product of three Kondo
-    problems (README, section "Three baths")."""
+    it is a product of three Kondo problems, which this test does not
+    reach."""
     three, one = uncoupled_levels(0.4, -0.15)
     r = nrgspectral.impurity_poles(three, (0.05, 0.03, 0.04), n=(1, 1, 2),
                                    D=1.0, Lambda=2.0, z=0.4, keep=None, T=T,
@@ -301,3 +301,32 @@ def test_three_baths_on_multiplets_equal_the_abelian_route(T):
              for su2, r in rs.items()}
         top = np.max(np.abs(A[False]))
         assert np.max(np.abs(A["auto"] - A[False])) < 1e-12*top
+
+
+def test_a_gapped_orbital_converges_with_the_length_of_its_chain():
+    """Two Anderson end orbitals (U = 0.5 at -U/2) with a bath each and
+    an empty middle orbital at 0.3 with the third bath, all hoppings 0.05
+    and every Gamma 0.05: the spectrum of the middle orbital above
+    |w| = 0.05 converges with the length n3 of its chain once the end of
+    the chain, D Lambda^(-(n3-1)/2), is far below 0.05, as at U = 0
+    (README, section "Three baths"): n3 = 12 is within 1e-3 of the peak
+    of n3 = 20 (measured 6e-5, and 1.6e-4 at keep 2000), n3 = 8 is not
+    (1.2e-2 and 1.4e-2). The short chain is
+    the first n3 sites of the full one, so the runs share their first
+    shells."""
+    U = 0.5
+    model = dict(e=[-U/2, 0.3, -U/2], hop={(0, 1): 0.05, (1, 2): 0.05},
+                 U=[U, U, U])
+    start = three_bath_shell(model, (0, 2, 1), {"o0": 0, "o1": 1, "o2": 2})
+    es = np.concatenate([-np.geomspace(1.0, 0.05, 14),
+                         np.geomspace(0.05, 1.0, 14)])
+    A = {}
+    for n3 in (8, 12, 20):
+        r = nrgspectral.impurity_poles(start, (0.05, 0.05, 0.05),
+                                       n=(20, 20, n3), D=1.0, Lambda=4.0,
+                                       z=0.0, keep=1000, T=0.0)
+        A[n3] = nrgspectral.curve(es, *r.by_operator["o1_up"], T=0.0,
+                                  omega_N=r.omega_n[-1], b=0.4)
+    top = np.max(A[20])
+    assert np.max(np.abs(A[12] - A[20])) < 1e-3*top
+    assert np.max(np.abs(A[8] - A[20])) > 3e-3*top

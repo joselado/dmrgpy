@@ -360,7 +360,10 @@ _ROWS_SINCE_GATE = (
                      "test_free_cluster_is_its_single_particle_problem",
                      "tests/test_impurity_cluster_nrg_three_bath.py::"
                      "test_three_baths_on_multiplets_equal_the_abelian_"
-                     "route")),
+                     "route",
+                     "tests/test_impurity_cluster_nrg_three_bath.py::"
+                     "test_a_gapped_orbital_converges_with_the_length_of_"
+                     "its_chain")),
     # 4. The same cluster with an MPS head in place of the exact first
     # shell (nrgclustermps.py): DMRG in (Nf, 2Sz) sectors on the cluster
     # and the first Wilson sites, handed over to the NRG tail. Needs
