@@ -903,17 +903,1273 @@ one). The distance to the two Fermi liquids (C4) separates them: the
 lower end of the bad bracket is 1.088 from FL0 and 0.451 from FL1, the
 good one 0.060 and 0.635, and the brackets of the tests 0.000 and 0.637.
 
-### Lens `nrg-mps`: six candidates under review
+### 4. The inline TASK cache of a cluster head ignores `set_task_precision` and the backend: after a single-precision run warns "run it in double", a call in double on the same head returns the single poles with no warning
 
-The hunter of this lens returned six candidates, which are with their
-reviewer while this record is written: the inline TASK cache of a
-cluster head keyed without the precision of `set_task_precision`, the
-verdict of the single-precision check missing from `info` and
-`converged`, `join_factor=0.5` 0.143 of the peak off the exact-shell
-route on a 7-site head with every certificate passing, `TAIL_TASK_BAND`
-missing from `_FINISH_CONSTANTS`, `set_task_precision` reaching the spin
-route, and `handover_change` not following `join_factor`. They enter
-this record with their repros once reviewed.
+`bug` &middot; severity **MEDIUM** &middot; CONFIRMED, NARROWED &middot; lens `nrg-mps`
+
+**Status**: FIXED in cb4fa940. `tip_task_poles` keys its cache on the head
+with `_tip_task_key` plus `_run_setting()`, the backend and the
+precision the run takes ("double" on NumPy). `_tip_task_key` itself is
+unchanged, since it is also the key of the saved inputs of the deferred
+route. NUMBERS CHANGE only for a call in double after one in single on
+the same head (`docs/numerical_changes.md`). Pinned by
+`tests/test_nrgclustermps_deferred_task.py::test_a_call_in_double_after_one_in_single_runs_task_again`.
+
+**Where**: `src/dmrgpy/nrgclustermps.py` (`tip_task_poles` and
+`_tip_task_key`: the key is u, nkry, tol, the join, T, b, the head
+energy and maxm), `src/dmrgpy/nrgmps.py` (`task_poles_from_inputs`
+reads the precision at run time).
+
+`tip_task_poles` keeps the TASK result on the head so that a scan over
+keep on one head runs TASK once. The precision of the products, set by
+`pyitensor.backend.set_task_precision`, and the backend are read when
+the run starts and are not in the key. So after a run in single on a
+device whose check warns, naming `set_task_precision("double")`, the
+next `head_tail_poles` on the same head runs no TASK at all, on JAX in
+double and on NumPy alike, and returns the single poles of the head and
+of the half head, with no warning. The single-precision tests go
+through `finish_task`, which has no cache, or call
+`task_poles_from_inputs` with `precision=` given.
+
+**Expected**: a call after `set_task_precision("double")` runs TASK in
+double.
+
+Repro (the hunter's probe, a constant C added to the cluster
+Hamiltonian, which moves E0 and not the spectrum and makes the error of
+single products visible; JAX on the CPU; steps 5 and 6 are the review):
+
+```python
+"""Review of F1 and F2 (lens nrg-mps). The probe of the hunter (r11): the
+dimer of the tests on NH Wilson sites, a core energy C added to H, JAX on
+the CPU. Steps:
+ 1. single, inline, on the head (fills the TASK cache of the head)
+ 2. double, inline, same head (the hunter's claim: served from the cache)
+ 3. double, deferred route on the same head (head_tail_poles(task="defer")
+    then finish_task): does it avoid the cache?
+ 4. the reference: double, inline, cache dropped
+ 5. the hunter's fix as worded: (backend, precision) appended to
+    _tip_task_key; stage 1 on NumPy in double, the finish on JAX in single
+    (the GPU job of mps_gpu_plan.md): does the finish still run?
+ 6. a narrower fix: the key of the inline cache only (tip_task_poles),
+    _tip_task_key unchanged: single inline then double inline on a new head.
+F2: what info carries of the single check, and whether another certificate
+fails in the same run."""
+import os, sys, warnings, copy
+sys.path.insert(0, "/l/ladovj1/night/hunt/tests")
+import numpy as np
+import dmrgpy
+print("dmrgpy from", dmrgpy.__file__)
+from dmrgpy import nrgclustermps as ncm, nrgmps, nrgspectral
+from dmrgpy.pyitensor import backend
+from test_impurity_cluster_nrg import CLUSTERS
+from test_nrgclustermps import TD, hcluster, wilson
+
+C, NH, MAXM, K0 = -3e4, 7, 96, 1
+base = hcluster(CLUSTERS["dimer"])
+
+def hc(fc, pos):
+    return base(fc, pos) + C
+
+def head(seed=0):
+    np.random.seed(seed)
+    eps, t = wilson(NH)
+    fc = ncm.cluster_head_chain(hc, [1.0, 0.0], TD, eps, t, mu=0.3,
+                                itensor_version=3, maxm=MAXM, nsweeps=10)
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        c, e0 = ncm.sector_state(fc, NH + 2)
+    print("head energy %.10f" % e0)
+    return c
+
+TIPS = {"o0": 0}
+KW = dict(keep=300, Lambda=2.0, info=True, check_basis=True)
+runs, checks = [], []
+real_run = nrgmps.task_poles_from_inputs
+
+def counted(*a, **kw):
+    runs.append(backend.task_precision() + "/" + backend.backend_name())
+    return real_run(*a, **kw)
+
+nrgmps.task_poles_from_inputs = counted
+real_check = nrgmps._single_precision_check
+
+def spy(*a, **kw):
+    out = real_check(*a, **kw)
+    checks.append(out)
+    return out
+
+nrgmps._single_precision_check = spy
+
+def find(d, words, path="info"):
+    """paths in a nested dict/list whose key contains one of words"""
+    out = []
+    if isinstance(d, dict):
+        for k, v in d.items():
+            if any(w in str(k) for w in words):
+                out.append(path + "[%r]" % (k,))
+            out += find(v, words, path + "[%r]" % (k,))
+    elif isinstance(d, (list, tuple)):
+        for i, v in enumerate(d):
+            out += find(v, words, path + "[%d]" % i)
+    return out
+
+def report(label, info, wl):
+    msgs = [str(w.message) for w in wl
+            if "ExperimentalWarning" not in type(w.message).__name__]
+    single = [m for m in msgs if "set_task_precision" in m]
+    print("%-40s TASK runs %s | warnings naming set_task_precision %d | "
+          "converged %s | basis_change %.6f | handover_change %.6f"
+          % (label, runs, len(single), info["converged"],
+             info["basis_change"]["max"], info["handover_change"]["max"]))
+    print("   paths in info naming precision/far_band/single:",
+          find(info, ("precision", "far_band", "single")))
+    print("   task_krylov o0_up converged %s, keys %s"
+          % (info["task_krylov"]["o0_up"]["converged"],
+             sorted(info["task_krylov"]["o0_up"])))
+    for x in checks:
+        print("   check: error %.4g bound %.1g" % (x["error"], x["bound"]))
+    for m in msgs:
+        if m.startswith("head_tail_poles") or m.startswith("task_poles"):
+            print("   warning:", m[:150])
+
+def inline(c, label, name, prec):
+    runs.clear()
+    checks.clear()
+    backend.set_backend(name)
+    backend.set_task_precision(prec)
+    try:
+        with warnings.catch_warnings(record=True) as wl:
+            warnings.simplefilter("always")
+            r, info = ncm.head_tail_poles(c, K0, TIPS, **KW)
+    finally:
+        backend.set_backend("numpy")
+        backend.set_task_precision("double")
+    report(label, info, wl)
+    return r, info
+
+def deferred(c, label, name1, prec1, name2, prec2):
+    runs.clear()
+    checks.clear()
+    backend.set_backend(name1)
+    backend.set_task_precision(prec1)
+    try:
+        with warnings.catch_warnings(record=True) as wl:
+            warnings.simplefilter("always")
+            pending = ncm.head_tail_poles(c, K0, TIPS, task="defer", **KW)
+        backend.set_backend(name2)
+        backend.set_task_precision(prec2)
+        with warnings.catch_warnings(record=True) as wl2:
+            warnings.simplefilter("always")
+            r, info = ncm.finish_task(pending)
+    finally:
+        backend.set_backend("numpy")
+        backend.set_task_precision("double")
+    report(label, info, list(wl) + list(wl2))
+    return r, info
+
+def drop(c):
+    c.__dict__.pop("_tip_task_cache", None)
+    for ch in c.__dict__.get("head_half", {}).values():
+        ch.__dict__.pop("_tip_task_cache", None)
+
+k = "o0_up"
+c = head()
+r1, i1 = inline(c, "1. single, JAX, inline", "jax", "single")
+r2, i2 = inline(c, "2. double, JAX, inline, same head", "jax", "double")
+r3, i3 = deferred(c, "3. double, JAX, deferred, same head", "jax", "double",
+                  "jax", "double")
+drop(c)
+r4, i4 = inline(c, "4. double, JAX, inline, cache dropped", "jax", "double")
+es = ncm._check_grid(c, r1.tail)
+A = {n: nrgspectral.curve(es, *r.by_operator[k], b=ncm.CHECK_B)
+     for n, r in (("1", r1), ("2", r2), ("3", r3), ("4", r4))}
+pk = np.max(np.abs(A["4"]))
+for n in ("1", "2", "3"):
+    print("max|A%s - A4|/peak = %.3e" % (n, np.max(np.abs(A[n] - A["4"]))/pk))
+print("poles of 2 equal to those of 1 to the bit:",
+      np.array_equal(r1.by_operator[k][0], r2.by_operator[k][0])
+      and np.array_equal(r1.by_operator[k][1], r2.by_operator[k][1]))
+print("TASK_TOL %.1e, TASK_TOL/10 %.1e, SINGLE_SHARE*TASK_TOL %.1e"
+      % (ncm.TASK_TOL, ncm.TASK_TOL/10, nrgmps.SINGLE_SHARE*ncm.TASK_TOL))
+
+print("\n--- 5. the hunter's fix as worded: (backend, precision) in "
+      "_tip_task_key")
+real_key = ncm._tip_task_key
+
+def key_with_precision(*a):
+    return real_key(*a) + (backend.backend_name(), backend.task_precision())
+
+ncm._tip_task_key = key_with_precision
+drop(c)
+try:
+    deferred(c, "5. stage 1 NumPy double, finish JAX single", "numpy",
+             "double", "jax", "single")
+except Exception as err:
+    print("5. finish refused: %s: %s" % (type(err).__name__, str(err)[:300]))
+ncm._tip_task_key = real_key
+
+print("\n--- 6. a narrower fix: the key of the inline cache only")
+real_tip = ncm.tip_task_poles
+
+def tip_task_poles(c, u, nkry=90, tol=None, w_join=None, window=None,
+                   join="fade", T=0.0, b=ncm.CHECK_B):
+    key = real_key(u, nkry, tol, w_join, window, join, T, b,
+                   getattr(c, "head_energy", None), c.maxm) + (
+        backend.backend_name(), backend.task_precision())
+    cache = c.__dict__.setdefault("_tip_task_cache", {})
+    if key in cache:
+        return copy.deepcopy(cache[key])
+    out = ncm._tip_task_run(ncm._head_task_inputs(c, [u]), u, nkry, tol,
+                            w_join, window, join, T, b)
+    cache[key] = copy.deepcopy(out)
+    return out
+
+ncm.tip_task_poles = tip_task_poles
+drop(c)
+r6a, _ = inline(c, "6a. single, JAX, inline (narrow fix)", "jax", "single")
+r6b, _ = inline(c, "6b. double, JAX, inline, same head (narrow fix)", "jax",
+                "double")
+r6c, _ = inline(c, "6c. double, JAX, inline again (cache hit expected)",
+                "jax", "double")
+r6d, _ = deferred(c, "6d. stage 1 NumPy double, finish JAX single", "numpy",
+                  "double", "jax", "single")
+for n, r in (("6a", r6a), ("6b", r6b), ("6c", r6c), ("6d", r6d)):
+    a = nrgspectral.curve(es, *r.by_operator[k], b=ncm.CHECK_B)
+    print("max|A%s - A4|/peak = %.3e" % (n, np.max(np.abs(a - A["4"]))/pk))
+ncm.tip_task_poles = real_tip
+```
+
+Observed at `865c8081`, C = -3e4:
+
+```
+dmrgpy from /l/ladovj1/night/hunt/src/dmrgpy/__init__.py
+head energy -30002.6208282390
+1. single, JAX, inline                   TASK runs ['single/jax', 'single/jax', 'single/jax', 'single/jax'] | warnings naming set_task_precision 2 | converged True | basis_change 0.013863 | handover_change 0.015888
+   paths in info naming precision/far_band/single: []
+   task_krylov o0_up converged True, keys ['blocks', 'change', 'checks', 'converged', 'exhausted', 'held', 'nkry', 'residual', 'stopped', 'tol']
+   check: error 0.01135 bound 0.0003
+   check: error 0.01197 bound 0.0003
+   check: error 0.01437 bound 0.0003
+   check: error 0.01269 bound 0.0003
+   warning: task_poles: the single-precision products of TASK on the device move the curve by about 0.011 of its peak (the error 0.00018 of the projected matrix o
+   warning: task_poles: the single-precision products of TASK on the device move the curve by about 0.012 of its peak (the error 0.00019 of the projected matrix o
+2. double, JAX, inline, same head        TASK runs [] | warnings naming set_task_precision 0 | converged True | basis_change 0.013863 | handover_change 0.015888
+   paths in info naming precision/far_band/single: []
+   task_krylov o0_up converged True, keys ['blocks', 'change', 'checks', 'converged', 'exhausted', 'held', 'nkry', 'residual', 'stopped', 'tol']
+3. double, JAX, deferred, same head      TASK runs ['double/jax', 'double/jax', 'double/jax', 'double/jax'] | warnings naming set_task_precision 0 | converged True | basis_change 0.013865 | handover_change 0.015890
+   paths in info naming precision/far_band/single: []
+   task_krylov o0_up converged True, keys ['blocks', 'change', 'checks', 'converged', 'exhausted', 'held', 'nkry', 'residual', 'stopped', 'tol']
+4. double, JAX, inline, cache dropped    TASK runs ['double/jax', 'double/jax', 'double/jax', 'double/jax'] | warnings naming set_task_precision 0 | converged True | basis_change 0.013865 | handover_change 0.015890
+   paths in info naming precision/far_band/single: []
+   task_krylov o0_up converged True, keys ['blocks', 'change', 'checks', 'converged', 'exhausted', 'held', 'nkry', 'residual', 'stopped', 'tol']
+max|A1 - A4|/peak = 8.403e-04
+max|A2 - A4|/peak = 8.403e-04
+max|A3 - A4|/peak = 0.000e+00
+poles of 2 equal to those of 1 to the bit: True
+TASK_TOL 3.0e-03, TASK_TOL/10 3.0e-04, SINGLE_SHARE*TASK_TOL 3.0e-04
+
+--- 5. the hunter's fix as worded: (backend, precision) in _tip_task_key
+5. finish refused: ValueError: finish_task: the TASK inputs of orbital 0 were saved for (0, 90, 0.003, 0.28995936745995293, 2.0, 'fade', 0.0, 0.5, -30002.620828239003, 96, 'numpy', 'double'), and the finish asks for (0, 90, 0.003, 0.28995936745995293, 2.0, 'fade', 0.0, 0.5, -30002.620828239003, 96, 'jax', 'single') (u, nkry, task
+
+--- 6. a narrower fix: the key of the inline cache only
+6a. single, JAX, inline (narrow fix)     TASK runs ['single/jax', 'single/jax', 'single/jax', 'single/jax'] | warnings naming set_task_precision 2 | converged True | basis_change 0.013863 | handover_change 0.015888
+   paths in info naming precision/far_band/single: []
+   task_krylov o0_up converged True, keys ['blocks', 'change', 'checks', 'converged', 'exhausted', 'held', 'nkry', 'residual', 'stopped', 'tol']
+   check: error 0.01135 bound 0.0003
+   check: error 0.01197 bound 0.0003
+   check: error 0.01437 bound 0.0003
+   check: error 0.01269 bound 0.0003
+   warning: task_poles: the single-precision products of TASK on the device move the curve by about 0.011 of its peak (the error 0.00018 of the projected matrix o
+   warning: task_poles: the single-precision products of TASK on the device move the curve by about 0.012 of its peak (the error 0.00019 of the projected matrix o
+6b. double, JAX, inline, same head (narrow fix) TASK runs ['double/jax', 'double/jax', 'double/jax', 'double/jax'] | warnings naming set_task_precision 0 | converged True | basis_change 0.013865 | handover_change 0.015890
+   paths in info naming precision/far_band/single: []
+   task_krylov o0_up converged True, keys ['blocks', 'change', 'checks', 'converged', 'exhausted', 'held', 'nkry', 'residual', 'stopped', 'tol']
+6c. double, JAX, inline again (cache hit expected) TASK runs [] | warnings naming set_task_precision 0 | converged True | basis_change 0.013865 | handover_change 0.015890
+   paths in info naming precision/far_band/single: []
+   task_krylov o0_up converged True, keys ['blocks', 'change', 'checks', 'converged', 'exhausted', 'held', 'nkry', 'residual', 'stopped', 'tol']
+6d. stage 1 NumPy double, finish JAX single TASK runs ['single/jax', 'single/jax', 'single/jax', 'single/jax'] | warnings naming set_task_precision 2 | converged True | basis_change 0.013863 | handover_change 0.015888
+   paths in info naming precision/far_band/single: []
+   task_krylov o0_up converged True, keys ['blocks', 'change', 'checks', 'converged', 'exhausted', 'held', 'nkry', 'residual', 'stopped', 'tol']
+   check: error 0.01135 bound 0.0003
+   check: error 0.01197 bound 0.0003
+   check: error 0.01437 bound 0.0003
+   check: error 0.01269 bound 0.0003
+   warning: task_poles: the single-precision products of TASK on the device move the curve by about 0.011 of its peak (the error 0.00018 of the projected matrix o
+   warning: task_poles: the single-precision products of TASK on the device move the curve by about 0.012 of its peak (the error 0.00019 of the projected matrix o
+max|A6a - A4|/peak = 8.403e-04
+max|A6b - A4|/peak = 0.000e+00
+max|A6c - A4|/peak = 0.000e+00
+max|A6d - A4|/peak = 8.403e-04
+```
+
+At C = 0 (`v1b_cache_review_C.py` is the script above with C read from
+the command line), where the single run passes its own check:
+
+```
+dmrgpy from /l/ladovj1/night/hunt/src/dmrgpy/__init__.py
+C = 0.0
+head energy -2.6208282390
+1. single, JAX, inline                   TASK runs ['single/jax', 'single/jax', 'single/jax', 'single/jax'] | warnings naming set_task_precision 0 | converged True | basis_change 0.013865 | handover_change 0.015890
+   paths in info naming precision/far_band/single: []
+   task_krylov o0_up converged True, keys ['blocks', 'change', 'checks', 'converged', 'exhausted', 'held', 'nkry', 'residual', 'stopped', 'tol']
+   check: error 6.654e-07 bound 0.0003
+   check: error 6.562e-07 bound 0.0003
+   check: error 7.233e-07 bound 0.0003
+   check: error 7.192e-07 bound 0.0003
+2. double, JAX, inline, same head        TASK runs [] | warnings naming set_task_precision 0 | converged True | basis_change 0.013865 | handover_change 0.015890
+   paths in info naming precision/far_band/single: []
+   task_krylov o0_up converged True, keys ['blocks', 'change', 'checks', 'converged', 'exhausted', 'held', 'nkry', 'residual', 'stopped', 'tol']
+3. double, JAX, deferred, same head      TASK runs ['double/jax', 'double/jax', 'double/jax', 'double/jax'] | warnings naming set_task_precision 0 | converged True | basis_change 0.013865 | handover_change 0.015890
+   paths in info naming precision/far_band/single: []
+   task_krylov o0_up converged True, keys ['blocks', 'change', 'checks', 'converged', 'exhausted', 'held', 'nkry', 'residual', 'stopped', 'tol']
+4. double, JAX, inline, cache dropped    TASK runs ['double/jax', 'double/jax', 'double/jax', 'double/jax'] | warnings naming set_task_precision 0 | converged True | basis_change 0.013865 | handover_change 0.015890
+   paths in info naming precision/far_band/single: []
+   task_krylov o0_up converged True, keys ['blocks', 'change', 'checks', 'converged', 'exhausted', 'held', 'nkry', 'residual', 'stopped', 'tol']
+max|A1 - A4|/peak = 6.322e-08
+max|A2 - A4|/peak = 6.322e-08
+max|A3 - A4|/peak = 0.000e+00
+poles of 2 equal to those of 1 to the bit: True
+TASK_TOL 3.0e-03, TASK_TOL/10 3.0e-04, SINGLE_SHARE*TASK_TOL 3.0e-04
+
+--- 5. the hunter's fix as worded: (backend, precision) in _tip_task_key
+5. finish refused: ValueError: finish_task: the TASK inputs of orbital 0 were saved for (0, 90, 0.003, 0.28995936745995293, 2.0, 'fade', 0.0, 0.5, -2.620828238991184, 96, 'numpy', 'double'), and the finish asks for (0, 90, 0.003, 0.28995936745995293, 2.0, 'fade', 0.0, 0.5, -2.620828238991184, 96, 'jax', 'single') (u, nkry, task_t
+
+--- 6. a narrower fix: the key of the inline cache only
+6a. single, JAX, inline (narrow fix)     TASK runs ['single/jax', 'single/jax', 'single/jax', 'single/jax'] | warnings naming set_task_precision 0 | converged True | basis_change 0.013865 | handover_change 0.015890
+   paths in info naming precision/far_band/single: []
+   task_krylov o0_up converged True, keys ['blocks', 'change', 'checks', 'converged', 'exhausted', 'held', 'nkry', 'residual', 'stopped', 'tol']
+   check: error 6.654e-07 bound 0.0003
+   check: error 6.562e-07 bound 0.0003
+   check: error 7.233e-07 bound 0.0003
+   check: error 7.192e-07 bound 0.0003
+6b. double, JAX, inline, same head (narrow fix) TASK runs ['double/jax', 'double/jax', 'double/jax', 'double/jax'] | warnings naming set_task_precision 0 | converged True | basis_change 0.013865 | handover_change 0.015890
+   paths in info naming precision/far_band/single: []
+   task_krylov o0_up converged True, keys ['blocks', 'change', 'checks', 'converged', 'exhausted', 'held', 'nkry', 'residual', 'stopped', 'tol']
+6c. double, JAX, inline again (cache hit expected) TASK runs [] | warnings naming set_task_precision 0 | converged True | basis_change 0.013865 | handover_change 0.015890
+   paths in info naming precision/far_band/single: []
+   task_krylov o0_up converged True, keys ['blocks', 'change', 'checks', 'converged', 'exhausted', 'held', 'nkry', 'residual', 'stopped', 'tol']
+6d. stage 1 NumPy double, finish JAX single TASK runs ['single/jax', 'single/jax', 'single/jax', 'single/jax'] | warnings naming set_task_precision 0 | converged True | basis_change 0.013865 | handover_change 0.015890
+   paths in info naming precision/far_band/single: []
+   task_krylov o0_up converged True, keys ['blocks', 'change', 'checks', 'converged', 'exhausted', 'held', 'nkry', 'residual', 'stopped', 'tol']
+   check: error 6.654e-07 bound 0.0003
+   check: error 6.562e-07 bound 0.0003
+   check: error 7.233e-07 bound 0.0003
+   check: error 7.192e-07 bound 0.0003
+max|A6a - A4|/peak = 6.322e-08
+max|A6b - A4|/peak = 0.000e+00
+max|A6c - A4|/peak = 0.000e+00
+max|A6d - A4|/peak = 6.322e-08
+```
+
+On the RTX A2000 (`--gpu 4G`, the hunter's script without step 2a and
+without the spy on the check):
+
+```python
+"""Lead 1 and 2: the inline TASK cache of a cluster head is keyed without the
+precision of set_task_precision, and the verdict of the single-precision check
+does not reach info["converged"].
+
+Dimer head of test_nrgclustermps_task_stop.head (6 Wilson sites, maxm 32,
+Nf = 8), with a core energy C added to the cluster Hamiltonian (a constant,
+which moves E0 and not the spectrum). JAX on the CPU (no card), which
+TangentSpace counts as a device."""
+import os, sys, warnings, copy
+sys.path.insert(0, "/l/ladovj1/night/hunt/tests")
+import numpy as np
+import dmrgpy
+print("dmrgpy from", dmrgpy.__file__)
+from dmrgpy import nrgclustermps as ncm, nrgmps, nrgspectral
+from dmrgpy.pyitensor import backend
+from test_impurity_cluster_nrg import CLUSTERS
+from test_nrgclustermps import TD, hcluster, wilson
+
+C = float(sys.argv[1]) if len(sys.argv) > 1 else -3e4
+VERSION = 3 if (len(sys.argv) < 3 or sys.argv[2] == "3") else "python"
+NH, MAXM, K0 = (int(x) for x in (sys.argv[3:6] if len(sys.argv) > 5 else (6, 32, 1)))
+CHECK = len(sys.argv) > 6 and sys.argv[6] == "check"
+print("nh", NH, "maxm", MAXM, "k0", K0, "check_basis", CHECK)
+print("C =", C, "version", VERSION)
+base = hcluster(CLUSTERS["dimer"])
+
+def hc(fc, pos):
+    return base(fc, pos) + C   # a core energy: C times the identity
+
+np.random.seed(0)
+eps, t = wilson(NH)
+fc = ncm.cluster_head_chain(hc, [1.0, 0.0], TD, eps, t, mu=0.3,
+                            itensor_version=VERSION, maxm=MAXM, nsweeps=10)
+with warnings.catch_warnings():
+    warnings.simplefilter("ignore")
+    c, e0 = ncm.sector_state(fc, NH + 2)
+print("head energy", e0)
+TIPS = {"o0": 0}
+KW = dict(keep=300, Lambda=2.0, info=True, check_basis=CHECK)
+runs = []
+real = nrgmps.task_poles_from_inputs
+
+def counted(*a, **kw):
+    runs.append(backend.task_precision())
+    return real(*a, **kw)
+
+nrgmps.task_poles_from_inputs = counted
+
+def call(label):
+    runs.clear()
+    backend.set_backend("jax")
+    try:
+        with warnings.catch_warnings(record=True) as wl:
+            warnings.simplefilter("always")
+            r, info = ncm.head_tail_poles(c, K0, TIPS, **KW)
+    finally:
+        backend.set_backend("numpy")
+    msgs = [str(w.message) for w in wl if "ExperimentalWarning" not in
+            type(w.message).__name__]
+    single = [m for m in msgs if "set_task_precision" in m]
+    print("%-34s TASK runs %s, warnings naming set_task_precision: %d, "
+          "converged %s, task_krylov converged %s, basis_change %s, "
+          "handover_change %.3g"
+          % (label, runs, len(single), info["converged"],
+             info["task_krylov"]["o0_up"]["converged"],
+             None if info["basis_change"] is None else
+             "%.3g" % info["basis_change"]["max"],
+             info["handover_change"]["max"]))
+    print("   info keys:", sorted(info))
+    for m in single[:1]:
+        print("   warning:", m[:200])
+    for m in msgs:
+        if m.startswith("head_tail_poles"):
+            print("   other warning:", m[:160])
+    return r, info
+
+es = None
+backend.set_task_precision("single")
+r1, i1 = call("1. single, inline")
+backend.set_task_precision("double")
+r2, i2 = call("2. double, same head")
+c.__dict__.pop("_tip_task_cache", None)
+for ch in c.__dict__.get("head_half", {}).values():
+    ch.__dict__.pop("_tip_task_cache", None)
+r3, i3 = call("3. double, cache dropped")
+
+es = ncm._check_grid(c, r1.tail)
+k = "o0_up"
+A1, A2, A3 = (nrgspectral.curve(es, *r.by_operator[k], b=ncm.CHECK_B)
+              for r in (r1, r2, r3))
+peak = np.max(np.abs(A3))
+print("poles of 2 equal to those of 1, to the bit:",
+      np.array_equal(r1.by_operator[k][0], r2.by_operator[k][0])
+      and np.array_equal(r1.by_operator[k][1], r2.by_operator[k][1]))
+print("max|A1 - A3|/peak = %.3e (single against double)"
+      % (np.max(np.abs(A1 - A3))/peak))
+print("max|A2 - A3|/peak = %.3e (the double call on the cached head "
+      "against double)" % (np.max(np.abs(A2 - A3))/peak))
+print("TASK_TOL/10 = %.1e, SINGLE_SHARE*TASK_TOL = %.1e"
+      % (ncm.TASK_TOL/10, nrgmps.SINGLE_SHARE*ncm.TASK_TOL))
+print("keys of a TASK dict of the result:", sorted(r1.task[k]))
+```
+
+```
+dmrgpy from /l/ladovj1/night/hunt/src/dmrgpy/__init__.py
+nh 7 maxm 96 k0 1 check_basis True
+C = -30000.0 version 3
+head energy -30002.620828239003
+1. single, inline                  TASK runs ['single', 'single', 'single', 'single'], warnings naming set_task_precision: 2, converged True, task_krylov converged True, basis_change 0.0139, handover_change 0.0159
+   info keys: ['basis_change', 'bounds', 'converged', 'cost', 'ecut_next', 'ecut_next_min', 'handover_change', 'tail_against_task', 'tail_weight', 'task_krylov', 'task_missing']
+   warning: task_poles: the single-precision products of TASK on the device move the curve by about 0.01 of its peak (the error 0.00016 of the projected matrix over the width 0.016 of its narrowest line), above 0
+2. double, same head               TASK runs [], warnings naming set_task_precision: 0, converged True, task_krylov converged True, basis_change 0.0139, handover_change 0.0159
+   info keys: ['basis_change', 'bounds', 'converged', 'cost', 'ecut_next', 'ecut_next_min', 'handover_change', 'tail_against_task', 'tail_weight', 'task_krylov', 'task_missing']
+3. double, cache dropped           TASK runs ['double', 'double', 'double', 'double'], warnings naming set_task_precision: 0, converged True, task_krylov converged True, basis_change 0.0139, handover_change 0.0159
+   info keys: ['basis_change', 'bounds', 'converged', 'cost', 'ecut_next', 'ecut_next_min', 'handover_change', 'tail_against_task', 'tail_weight', 'task_krylov', 'task_missing']
+poles of 2 equal to those of 1, to the bit: True
+max|A1 - A3|/peak = 1.347e-03 (single against double)
+max|A2 - A3|/peak = 1.347e-03 (the double call on the cached head against double)
+TASK_TOL/10 = 3.0e-04, SINGLE_SHARE*TASK_TOL = 3.0e-04
+keys of a TASK dict of the result: ['dimension', 'e0', 'krylov', 'missing_weight', 'omega', 'residual', 'sum_rule', 'weight']
+```
+
+**Reviewer (CONFIRMED, NARROWED)**: struck, 8.4e-4 of the peak as the
+size of the defect, which is the error of single products on a probe
+whose constant was chosen to make the check fire; the size is that of
+the single run, 6.3e-8 without the constant. So the stale result
+matters only after a first call whose check warned, whose own remedy is
+then ignored on that head. Struck, a contradiction of the docstring of
+`set_task_precision` ("on NumPy the run is the double one to the bit"):
+in step 2a no TASK ran, so it is the same defect. Reach: the deferred
+route does not read the cache (step 3, 0 from the reference), and
+`cluster_poles` and `cluster_didv` build and solve a new head on every
+call, so the path is `head_tail_poles` called again on one solved head:
+the scan over keep the cache exists for, or a caller who follows the
+warning. The hunter's fix, the setting in `_tip_task_key`, is refuted:
+the finish then refuses stage 1 on NumPy in double with a finish on JAX
+in single (step 5) or in double (`v3_small_review.py`, below), which is
+the GPU job of the route. The fix in the key of the inline cache only
+(step 6) runs TASK again after the switch (6b, 0 from the reference),
+hits the cache on a repeat (6c), and leaves the deferred route as it is
+(6d).
+
+### 5. `join_factor=0.5` on the exact dimer heads of 7 and 9 Wilson sites is 0.143 and 0.062 of the peak off the exact route with `converged` True, against 0.007 and 0.010 at the default join
+
+`calibration` &middot; severity **MEDIUM** (LOW defensible) &middot; CONFIRMED, NARROWED &middot; lens `nrg-mps`
+
+**Status**: WARNED in cb4fa940. `head_tail_poles` warns for `join_factor`
+below 1 that TASK takes the energies from that scale up where no
+certificate compares it with the tail. The README of
+`docs/new_methods/impurity_cluster_nrg/` gives the five dimer heads
+next to its own four. Whether a lowered join should count
+`tail_against_task` in `converged`, and the default join itself, are
+picks for the author (a bound on `tail_against_task` would fail the
+default join: it reads 0.26 for an error of 0.007 on 7 sites). No
+number moves. Not pinned by a test.
+
+**Where**: `src/dmrgpy/nrgclustermps.py` (`_phase_a`, the factor;
+`_phase_b`, `tail_against_task` with no bound, and `converged`).
+
+The opt-in `join_factor` of 2026-12-17 moves the join to f omega_k0, so
+that TASK takes the energies from there up. The README measured it on
+four heads where the tail was the error (a truncated trimer, the
+10-orbital head) and wrote that the lower join lowers the error on all
+four. On exact heads where TASK is off below omega_k0 the lower join
+gives that error more share, and nothing reads it: `basis_change` reads
+the tail share, `handover_change` the tail below omega_k0/2, and
+`tail_against_task`, which does see it (0.61), has no bound.
+
+**Expected**: a curve no worse than the default join, or a certificate
+that says it is worse.
+
+Repro (the hunter's, the dimer of the tests at maxm 256 against the
+exact-shell route at keep 4000, whose keep 2000 differs by 0.0023):
+
+```python
+"""The 7-site head of r3 (dimer, mu 0.3, Nf 9, maxm 256, k0 1, keep 300)
+against the exact-shell route (the cluster diagonalized whole, then the same
+7 Wilson sites by the NRG) at keep 2000 and 4000, T = 0. Curves at b =
+CHECK_B on the grid of the certificates, in units of the anchor's peak."""
+import sys, warnings, time
+sys.path.insert(0, "/l/ladovj1/night/hunt/tests")
+import numpy as np
+from dmrgpy import nrgclustermps as ncm, nrgspectral
+from test_impurity_cluster_nrg import CLUSTERS, cluster_shell
+from test_nrgclustermps import TD, hcluster, wilson
+
+NH, MAXM, K0, MU = 7, 256, 1, 0.3
+KEEP = int(sys.argv[1])
+print("tail keep", KEEP)
+TIPS = {"o0": 0}
+eps, t = wilson(NH)
+np.random.seed(0)
+fc = ncm.cluster_head_chain(hcluster(CLUSTERS["dimer"]), [1.0, 0.0], TD,
+                            eps, t, mu=MU, itensor_version=3, maxm=MAXM,
+                            nsweeps=10)
+with warnings.catch_warnings():
+    warnings.simplefilter("ignore")
+    c, e0 = ncm.sector_state(fc, NH + 2)
+k = "o0_up"
+routes = {}
+for jf in (None, 0.5, 2.0, 4.0):
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        r, info = ncm.head_tail_poles(c, K0, TIPS, keep=KEEP, Lambda=2.0,
+                                      info=True, join_factor=jf)
+    routes[jf] = (r, info)
+es = ncm._check_grid(c, routes[None][0].tail)
+om0 = routes[None][0].omega_k0
+st = cluster_shell(CLUSTERS["dimer"], [1.0, 0.0], TIPS, mu=MU)
+st = nrgspectral.StartShell(st.E, st.F, st.ops, st.shift, anti=st.anti,
+                            omega=0.5, info=st.info)
+anchors = {}
+for keep in (4000,):
+    t0 = time.time()
+    rr = nrgspectral.spectral_poles(st, eps, np.concatenate([[TD], t]),
+                                    keep=keep, T=0.0)
+    anchors[keep] = nrgspectral.curve(es, *rr.by_operator[k], b=ncm.CHECK_B)
+    print("anchor keep %d: %.0f s, sum rule %.6f" % (keep, time.time() - t0,
+                                                     rr.sum_rule), flush=True)
+X = anchors[4000]
+pk = np.max(np.abs(X))
+for jf, (r, info) in routes.items():
+    A = nrgspectral.curve(es, *r.by_operator[k], b=ncm.CHECK_B)
+    err = np.abs(A - X)/pk
+    i = int(np.argmax(err))
+    print("join_factor %-4s error to the anchor %.4f at w = %.3g omega_k0 | "
+          "basis_change %.4f handover_change %.4f tail_against_task %s "
+          "converged %s"
+          % (jf, err[i], es[i]/om0, info["basis_change"]["max"],
+             info["handover_change"]["max"],
+             None if info["tail_against_task"] is None else
+             "%.4f" % info["tail_against_task"]["max"], info["converged"]))
+```
+
+```
+tail keep 2000
+anchor keep 4000: 7 s, sum rule 1.000000
+join_factor None error to the anchor 0.0071 at w = -0.709 omega_k0 | basis_change 0.0001 handover_change 0.0010 tail_against_task 0.2634 converged True
+join_factor 0.5  error to the anchor 0.1428 at w = -0.422 omega_k0 | basis_change 0.0000 handover_change 0.0011 tail_against_task 0.6056 converged True
+join_factor 2.0  error to the anchor 0.0031 at w = -2 omega_k0 | basis_change 0.0009 handover_change 0.0010 tail_against_task 0.0078 converged True
+join_factor 4.0  error to the anchor 0.0023 at w = 1 omega_k0 | basis_change 0.0013 handover_change 0.0010 tail_against_task 0.0078 converged True
+```
+
+The same with TASK at 180 blocks per spin and no stop (`r12`, the
+script above with `nkry=` and `task_tol=` from the command line, for
+f = 1 and 0.5 only):
+
+```
+tail keep 2000 nkry 180 task_tol None
+anchor keep 4000: 6 s, sum rule 1.000000
+join_factor None error to the anchor 0.0072 at w = -0.709 omega_k0 | basis_change 0.0001 handover_change 0.0010 tail_against_task 0.2634 converged True, TASK blocks [180, 180]
+join_factor 0.5  error to the anchor 0.1428 at w = -0.422 omega_k0 | basis_change 0.0000 handover_change 0.0011 tail_against_task 0.6056 converged True, TASK blocks [180, 180]
+```
+
+**Reviewer (CONFIRMED, NARROWED)**: the error is TASK's own offset
+below omega_k0, which the lower join hands more share: on 7 sites the
+tail alone is 0.0000 to 0.0023 off the anchor in every band, TASK alone
+0.55, 0.52 and 0.26 in [1/8, 1/4], [1/4, 1/2] and [1/2, 1] omega_k0,
+with its Krylov stop passed and no missing weight. On no head of this
+dimer at maxm 256 does f = 0.5 help; on two of five it is 6 and 20
+times worse. Struck: that the README is contradicted (its sentence
+holds on its four heads, whose dimer was a truncated head at maxm 24),
+that `converged` True is the defect (the README records that a lower
+join blinds `basis_change`), and the hunter's fix, a bound on
+`tail_against_task`.
+
+```python
+"""Review of F3 (lens nrg-mps): join_factor=0.5 on the dimer head of the
+tests, against the exact-shell route at keep KEEP_ANCHOR. Arguments: NH,
+MAXM, K0, KEEP (tail), KEEP_ANCHOR. For each join the error of the joined
+curve, and per band of |w|/omega_k0 the distance to the anchor of the
+TASK curve alone and of the tail curve alone (each without its share), to
+say whether the error is the join or an offset of TASK."""
+import sys, warnings, time
+sys.path.insert(0, "/l/ladovj1/night/hunt/tests")
+import numpy as np
+from dmrgpy import nrgclustermps as ncm, nrgspectral, nrgmps
+from test_impurity_cluster_nrg import CLUSTERS, cluster_shell
+from test_nrgclustermps import TD, hcluster, wilson
+
+NH, MAXM, K0, KEEP, KA = (int(x) for x in sys.argv[1:6])
+MU = 0.3
+print("nh %d maxm %d k0 %d tail keep %d anchor keep %d, Nf %d"
+      % (NH, MAXM, K0, KEEP, KA, NH + 2))
+TIPS = {"o0": 0}
+eps, t = wilson(NH)
+np.random.seed(0)
+t0 = time.time()
+fc = ncm.cluster_head_chain(hcluster(CLUSTERS["dimer"]), [1.0, 0.0], TD,
+                            eps, t, mu=MU, itensor_version=3, maxm=MAXM,
+                            nsweeps=10)
+with warnings.catch_warnings():
+    warnings.simplefilter("ignore")
+    c, e0 = ncm.sector_state(fc, NH + 2)
+print("head energy %.10f, solve %.0f s" % (e0, time.time() - t0))
+k = "o0_up"
+routes = {}
+for jf in (None, 0.5):
+    t0 = time.time()
+    with warnings.catch_warnings(record=True) as wl:
+        warnings.simplefilter("always")
+        r, info = ncm.head_tail_poles(c, K0, TIPS, keep=KEEP, Lambda=2.0,
+                                      info=True, join_factor=jf)
+    msgs = [str(w.message)[:110] for w in wl
+            if "Experimental" not in type(w.message).__name__]
+    routes[jf] = (r, info, msgs, time.time() - t0)
+es = ncm._check_grid(c, routes[None][0].tail)
+om0 = routes[None][0].omega_k0
+st = cluster_shell(CLUSTERS["dimer"], [1.0, 0.0], TIPS, mu=MU)
+st = nrgspectral.StartShell(st.E, st.F, st.ops, st.shift, anti=st.anti,
+                            omega=0.5, info=st.info)
+t0 = time.time()
+rr = nrgspectral.spectral_poles(st, eps, np.concatenate([[TD], t]), keep=KA,
+                                T=0.0)
+X = nrgspectral.curve(es, *rr.by_operator[k], b=ncm.CHECK_B)
+pk = np.max(np.abs(X))
+print("anchor keep %d: %.0f s, sum rule %.6f, omega_k0 %.4g"
+      % (KA, time.time() - t0, rr.sum_rule, om0))
+bands = ((0.125, 0.25), (0.25, 0.5), (0.5, 1.0), (1.0, 2.0))
+x = np.abs(es)/om0
+for jf, (r, info, msgs, dt) in routes.items():
+    A = nrgspectral.curve(es, *r.by_operator[k], b=ncm.CHECK_B)
+    At = nrgspectral.curve(es, *r.tail.by_operator[k], b=ncm.CHECK_B)
+    Ak = nrgspectral.curve(es, r.task[k]["omega"], r.task[k]["weight"],
+                           b=ncm.CHECK_B)
+    err = np.abs(A - X)/pk
+    i = int(np.argmax(err))
+    share = nrgmps.join_share(np.array([es[i]]), r.w_join, r.window, r.join)
+    print("join_factor %-4s (%.0f s) error %.4f at w = %.3g omega_k0 (tail "
+          "share there %.2f) | basis_change %.4f handover_change %.4f "
+          "tail_against_task %s | converged %s | task blocks %s, krylov "
+          "converged %s, task_missing %s"
+          % (jf, dt, err[i], es[i]/om0, share[0], info["basis_change"]["max"],
+             info["handover_change"]["max"],
+             None if info["tail_against_task"] is None else
+             "%.4f" % info["tail_against_task"]["max"], info["converged"],
+             info["task_krylov"][k]["blocks"],
+             info["task_krylov"][k]["converged"], info["task_missing"]))
+    for lo, hi in bands:
+        s = (x >= lo) & (x <= hi)
+        print("   |w|/omega_k0 in [%.3g, %.3g]: joined %.4f, TASK alone "
+              "%.4f, tail alone %.4f"
+              % (lo, hi, np.max(np.abs(A - X)[s])/pk,
+                 np.max(np.abs(Ak - X)[s])/pk, np.max(np.abs(At - X)[s])/pk))
+    for m in msgs:
+        print("   warning:", m)
+```
+
+```
+nh 7 maxm 256 k0 1 tail keep 2000 anchor keep 4000, Nf 9
+head energy -2.6208285831, solve 5 s
+anchor keep 4000: 6 s, sum rule 1.000000, omega_k0 0.29
+join_factor None (32 s) error 0.0071 at w = -0.709 omega_k0 (tail share there 0.85) | basis_change 0.0001 handover_change 0.0010 tail_against_task 0.2634 | converged True | task blocks [35, 30], krylov converged True, task_missing {'o0_up': -5.551115123125783e-16}
+   |w|/omega_k0 in [0.125, 0.25]: joined 0.0002, TASK alone 0.5516, tail alone 0.0000
+   |w|/omega_k0 in [0.25, 0.5]: joined 0.0041, TASK alone 0.5191, tail alone 0.0002
+   |w|/omega_k0 in [0.5, 1]: joined 0.0071, TASK alone 0.2640, tail alone 0.0023
+   |w|/omega_k0 in [1, 2]: joined 0.0057, TASK alone 0.0072, tail alone 0.0023
+join_factor 0.5  (28 s) error 0.1428 at w = -0.422 omega_k0 (tail share there 0.69) | basis_change 0.0000 handover_change 0.0011 tail_against_task 0.6056 | converged True | task blocks [35, 30], krylov converged True, task_missing {'o0_up': -5.551115123125783e-16}
+   |w|/omega_k0 in [0.125, 0.25]: joined 0.0508, TASK alone 0.5516, tail alone 0.0000
+   |w|/omega_k0 in [0.25, 0.5]: joined 0.1428, TASK alone 0.5191, tail alone 0.0002
+   |w|/omega_k0 in [0.5, 1]: joined 0.1252, TASK alone 0.2640, tail alone 0.0023
+   |w|/omega_k0 in [1, 2]: joined 0.0078, TASK alone 0.0072, tail alone 0.0023
+nh 7 maxm 256 k0 2 tail keep 2000 anchor keep 4000, Nf 9
+head energy -2.6208285831, solve 5 s
+anchor keep 4000: 6 s, sum rule 1.000000, omega_k0 0.2769
+join_factor None (31 s) error 0.0084 at w = -0.776 omega_k0 (tail share there 0.77) | basis_change 0.0032 handover_change 0.4170 tail_against_task 0.2647 | converged False | task blocks [35, 30], krylov converged True, task_missing {'o0_up': -1.7763568394002505e-15}
+   |w|/omega_k0 in [0.125, 0.25]: joined 0.0003, TASK alone 0.5516, tail alone 0.0004
+   |w|/omega_k0 in [0.25, 0.5]: joined 0.0039, TASK alone 0.5419, tail alone 0.0010
+   |w|/omega_k0 in [0.5, 1]: joined 0.0084, TASK alone 0.2640, tail alone 0.0021
+   |w|/omega_k0 in [1, 2]: joined 0.0073, TASK alone 0.0134, tail alone 0.0124
+   warning: head_tail_poles: below w_join/2 the tail curve of o0_up changes by 0.417 of the peak between the hand-over at 
+join_factor 0.5  (28 s) error 0.1616 at w = -0.442 omega_k0 (tail share there 0.64) | basis_change 0.0015 handover_change 0.4981 tail_against_task 0.6462 | converged False | task blocks [35, 30], krylov converged True, task_missing {'o0_up': -1.7763568394002505e-15}
+   |w|/omega_k0 in [0.125, 0.25]: joined 0.0412, TASK alone 0.5516, tail alone 0.0004
+   |w|/omega_k0 in [0.25, 0.5]: joined 0.1616, TASK alone 0.5419, tail alone 0.0010
+   |w|/omega_k0 in [0.5, 1]: joined 0.1499, TASK alone 0.2640, tail alone 0.0021
+   |w|/omega_k0 in [1, 2]: joined 0.0077, TASK alone 0.0134, tail alone 0.0124
+   warning: head_tail_poles: below w_join/2 the tail curve of o0_up changes by 0.498 of the peak between the hand-over at 
+nh 8 maxm 256 k0 1 tail keep 2000 anchor keep 4000, Nf 10
+head energy -2.7338127870, solve 7 s
+anchor keep 4000: 8 s, sum rule 1.000000, omega_k0 0.29
+join_factor None (57 s) error 0.0013 at w = 1.07 omega_k0 (tail share there 0.43) | basis_change 0.0013 handover_change 0.0024 tail_against_task 0.0046 | converged True | task blocks [30, 30], krylov converged True, task_missing {'o0_up': -1.2212453270876722e-15}
+   |w|/omega_k0 in [0.125, 0.25]: joined 0.0000, TASK alone 0.0098, tail alone 0.0000
+   |w|/omega_k0 in [0.25, 0.5]: joined 0.0006, TASK alone 0.0094, tail alone 0.0000
+   |w|/omega_k0 in [0.5, 1]: joined 0.0012, TASK alone 0.0046, tail alone 0.0003
+   |w|/omega_k0 in [1, 2]: joined 0.0013, TASK alone 0.0017, tail alone 0.0003
+join_factor 0.5  (52 s) error 0.0031 at w = -0.378 omega_k0 (tail share there 0.80) | basis_change 0.0009 handover_change 0.0025 tail_against_task 0.0094 | converged True | task blocks [30, 30], krylov converged True, task_missing {'o0_up': -1.2212453270876722e-15}
+   |w|/omega_k0 in [0.125, 0.25]: joined 0.0009, TASK alone 0.0098, tail alone 0.0000
+   |w|/omega_k0 in [0.25, 0.5]: joined 0.0031, TASK alone 0.0094, tail alone 0.0000
+   |w|/omega_k0 in [0.5, 1]: joined 0.0016, TASK alone 0.0046, tail alone 0.0003
+   |w|/omega_k0 in [1, 2]: joined 0.0018, TASK alone 0.0017, tail alone 0.0003
+nh 9 maxm 256 k0 1 tail keep 2000 anchor keep 4000, Nf 11
+head energy -2.7772719112, solve 10 s
+anchor keep 4000: 10 s, sum rule 1.000000, omega_k0 0.29
+join_factor None (105 s) error 0.0100 at w = 1.2 omega_k0 (tail share there 0.30) | basis_change 0.0002 handover_change 0.0004 tail_against_task 0.1117 | converged True | task blocks [45, 35], krylov converged True, task_missing {'o0_up': -9.992007221626409e-16}
+   |w|/omega_k0 in [0.125, 0.25]: joined 0.0000, TASK alone 0.2450, tail alone 0.0000
+   |w|/omega_k0 in [0.25, 0.5]: joined 0.0009, TASK alone 0.1841, tail alone 0.0002
+   |w|/omega_k0 in [0.5, 1]: joined 0.0086, TASK alone 0.1117, tail alone 0.0034
+   |w|/omega_k0 in [1, 2]: joined 0.0100, TASK alone 0.0134, tail alone 0.0040
+join_factor 0.5  (97 s) error 0.0618 at w = -0.407 omega_k0 (tail share there 0.72) | basis_change 0.0001 handover_change 0.0004 tail_against_task 0.1960 | converged True | task blocks [45, 35], krylov converged True, task_missing {'o0_up': -9.992007221626409e-16}
+   |w|/omega_k0 in [0.125, 0.25]: joined 0.0165, TASK alone 0.2450, tail alone 0.0000
+   |w|/omega_k0 in [0.25, 0.5]: joined 0.0618, TASK alone 0.1841, tail alone 0.0002
+   |w|/omega_k0 in [0.5, 1]: joined 0.0497, TASK alone 0.1117, tail alone 0.0034
+   |w|/omega_k0 in [1, 2]: joined 0.0137, TASK alone 0.0134, tail alone 0.0040
+```
+
+On 5 and 6 sites the hunter measured 0.0052 at both joins (maxm 128)
+and 0.0021 against 0.0029 (maxm 256, exact anchor at keep None).
+
+### 6. The check of single-precision products never reaches the result: `converged` stays True and `info` holds no certificate while the check reads 0.011 to 0.014 against its bound of 3e-4
+
+`bug` &middot; severity **LOW** &middot; CONFIRMED, NARROWED &middot; lens `nrg-mps`
+
+**Status**: FIXED in cb4fa940. `_tip_task_run` keeps the worst check of
+its two spins as `precision`, `head_tail_poles` returns it per tip
+operator as `info["task_precision"]` with its bound in `info["bounds"]`,
+and a check above its bound makes `converged` False with a warning, as
+every other bound of phase B does. The half head stays out of
+`converged`, since its effect is inside `basis_change`.
+`nrgmps.head_task_poles` returns the check as `precision`. Pinned by
+the test of finding 4, which reads `info["task_precision"]`.
+
+**Where**: `src/dmrgpy/nrgmps.py` (`task_poles_from_inputs` sets
+`p["precision"]`), `src/dmrgpy/nrgclustermps.py` (`_tip_task_run` built
+its output without it, `_phase_b` never read it).
+
+**Expected**: the check in `info`, counted in `converged`, as the
+docstring of `converged` says ("True when every certificate computed is
+under its bound").
+
+Repro: the run of finding 4, step 1 (`converged True` while two
+warnings say 0.011 and 0.012 against 3e-4); the review searched `info`
+for "precision", "far_band" and "single" in all 16 calls and found
+nothing. The spin route drops the key too (`v3_small_review.py`,
+finding 7, the line of `head_task_poles`).
+
+**Reviewer (CONFIRMED, NARROWED)**: struck, the silence of the half head,
+which `_half_task` mutes by design (its single error moved
+`basis_change` by 2e-6). No other certificate failed in the run. On
+size: the check read 0.011 to 0.014 where the joined curve moved by
+8.4e-4 of its peak; these are not the same quantity (the check reads
+the curve TASK feeds, in units of its own peak), so the check is not
+shown to be off its calibration, and 8.4e-4 is itself above the bound
+of 3e-4.
+
+### 7. `finish_task` accepts another `TAIL_TASK_BAND` (tail_against_task 0.2175 against 0.1531) and another `nrgmps.SINGLE_SHARE`
+
+`bug` &middot; severity **LOW** &middot; CONFIRMED &middot; lens `nrg-mps`
+
+**Status**: FIXED in cb4fa940. `_FINISH_CONSTANTS` holds `TAIL_TASK_BAND`
+and `nrgmps.SINGLE_SHARE`, a dotted name read from its module. No number
+moves. Not pinned by a test: the existing test checks that the saved
+constants are the list.
+
+**Where**: `src/dmrgpy/nrgclustermps.py` (`_FINISH_CONSTANTS`,
+`_finish_constants`).
+
+The finish refuses a pending object whose module constants differ from
+its own, so that a first stage and a finish in two checkouts cannot
+mix. The list missed the band of `tail_against_task`, added on
+2026-12-17, and could not hold the bound of the single check, which
+lives in `nrgmps`.
+
+```python
+"""(c) of r5_misc.py with a band that moves the number. Three small probes on the dimer head (6 Wilson sites, maxm 40, v3):
+(a) padded against unpadded device kernels against NumPy, tip_task_poles
+    with no stop at nkry = 8 (before Ritz pairs converge);
+(b) nrgmps.task_poles, the TASK of the spin route, reads
+    set_task_precision;
+(c) finish_task accepts a pending object whose TAIL_TASK_BAND differs from
+    the one of the finish."""
+import sys, warnings, copy
+sys.path.insert(0, "/l/ladovj1/night/hunt/tests")
+import numpy as np
+from dmrgpy import nrgclustermps as ncm, nrgmps, nrgspectral
+from dmrgpy.pyitensor import backend, task
+from test_impurity_cluster_nrg import CLUSTERS
+from test_nrgclustermps import TD, hcluster, wilson
+
+np.random.seed(0)
+eps, t = wilson(6)
+fc = ncm.cluster_head_chain(hcluster(CLUSTERS["dimer"]), [1.0, 0.0], TD,
+                            eps, t, mu=0.3, itensor_version=3, maxm=40,
+                            nsweeps=10)
+with warnings.catch_warnings():
+    warnings.simplefilter("ignore")
+    c, e0 = ncm.sector_state(fc, 8)
+inp = ncm._head_task_inputs(c, [0])
+print("bonds of the state:", [a.shape[2] for a in inp["Ms"]][:-1])
+print("padded to:", [task._bucket(a.shape[2]) for a in inp["Ms"]][:-1])
+
+# (c)
+with warnings.catch_warnings():
+    warnings.simplefilter("ignore")
+    pending = ncm.head_tail_poles(c, 1, {"o0": 0}, keep=None, Lambda=2.0,
+                                  info=True, check_basis=False, task="defer")
+    r1, i1 = ncm.finish_task(pending)
+    saved = ncm.TAIL_TASK_BAND
+    ncm.TAIL_TASK_BAND = (0.5, 0.6)
+    try:
+        r2, i2 = ncm.finish_task(pending)
+        refused = False
+    except ValueError as err:
+        refused = str(err)
+    finally:
+        ncm.TAIL_TASK_BAND = saved
+print("(c) TAIL_TASK_BAND in _FINISH_CONSTANTS:",
+      "TAIL_TASK_BAND" in ncm._FINISH_CONSTANTS,
+      "| SINGLE_SHARE in it:", "SINGLE_SHARE" in ncm._FINISH_CONSTANTS)
+print("(c) finish with another TAIL_TASK_BAND refused:", refused)
+if not refused:
+    print("(c) tail_against_task of the first stage's band %.4f, of the "
+          "finish's band %.4f" % (i1["tail_against_task"]["max"],
+                                  i2["tail_against_task"]["max"]))
+```
+
+```
+bonds of the state: [4, 16, 40, 39, 40, 16, 4]
+padded to: [4, 16, 48, 48, 48, 16, 4]
+(c) TAIL_TASK_BAND in _FINISH_CONSTANTS: False | SINGLE_SHARE in it: False
+(c) finish with another TAIL_TASK_BAND refused: False
+(c) tail_against_task of the first stage's band 0.2175, of the finish's band 0.1531
+```
+
+**Reviewer (CONFIRMED)**: it matters only for two checkouts, and the
+band feeds a number with no bound; `kondo.md` says the pending object
+carries the constants the finish reads, and the finish reads both. The
+review script, which also holds the refusal of the hunter's fix of
+finding 4 and the drop of finding 6 on the spin route:
+
+```python
+"""Review of F4 and F5 (lens nrg-mps), and one more case of the hunter's
+fix of F1. The dimer head of the tests, 6 Wilson sites, maxm 40, v3.
+(F4) finish_task with another TAIL_TASK_BAND or nrgmps.SINGLE_SHARE than
+     the first stage: refused or not, and what changes.
+(F5) nrgmps.task_poles and nrgmps.head_tail_poles (the spin route) under
+     set_task_precision("single") on JAX: does the run take single, does
+     the check run, with which scale.
+(F1b) the hunter's fix (backend and precision in _tip_task_key), stage 1
+     on NumPy and the finish on JAX, both in double."""
+import sys, warnings, copy
+sys.path.insert(0, "/l/ladovj1/night/hunt/tests")
+import numpy as np
+from dmrgpy import nrgclustermps as ncm, nrgmps, nrgspectral
+from dmrgpy.pyitensor import backend
+from test_impurity_cluster_nrg import CLUSTERS
+from test_nrgclustermps import TD, hcluster, wilson
+
+np.random.seed(0)
+eps, t = wilson(6)
+fc = ncm.cluster_head_chain(hcluster(CLUSTERS["dimer"]), [1.0, 0.0], TD,
+                            eps, t, mu=0.3, itensor_version=3, maxm=40,
+                            nsweeps=10)
+with warnings.catch_warnings():
+    warnings.simplefilter("ignore")
+    c, e0 = ncm.sector_state(fc, 8)
+
+# (F4)
+with warnings.catch_warnings():
+    warnings.simplefilter("ignore")
+    pending = ncm.head_tail_poles(c, 1, {"o0": 0}, keep=None, Lambda=2.0,
+                                  info=True, check_basis=False, task="defer")
+    r1, i1 = ncm.finish_task(pending)
+print("(F4) _FINISH_CONSTANTS:", ncm._FINISH_CONSTANTS)
+for name, mod, val in (("TAIL_TASK_BAND", ncm, (0.5, 0.6)),
+                       ("SINGLE_SHARE", nrgmps, 1e-6)):
+    saved = getattr(mod, name)
+    setattr(mod, name, val)
+    try:
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore")
+            r2, i2 = ncm.finish_task(pending)
+        refused = False
+    except ValueError as err:
+        refused = str(err)[:120]
+    finally:
+        setattr(mod, name, saved)
+    print("(F4) finish with %s = %r refused: %s" % (name, val, refused))
+    if not refused:
+        print("     tail_against_task %.4f -> %.4f, converged %s -> %s, "
+              "curves equal to the bit: %s"
+              % (i1["tail_against_task"]["max"], i2["tail_against_task"]["max"],
+                 i1["converged"], i2["converged"],
+                 np.array_equal(r1.by_operator["o0_up"][1],
+                                r2.by_operator["o0_up"][1])))
+
+# (F5)
+seen = []
+real_check = nrgmps._single_precision_check
+
+def spy(Hq, ends, p, scale):
+    out = real_check(Hq, ends, p, scale)
+    seen.append((type(scale).__name__, out["error"], out["bound"]))
+    return out
+
+nrgmps._single_precision_check = spy
+s = c.orbital_pos[0]
+for label, f in (("nrgmps.task_poles", lambda: nrgmps.task_poles(
+                     c, [c.Cdagup[s]], nkry=10)),
+                 ("nrgmps.head_task_poles(tol=TASK_TOL)",
+                  lambda: nrgmps.head_task_poles(c, nkry=20,
+                                                 tol=ncm.TASK_TOL,
+                                                 w_join=0.2, window=2.0)),
+                 ("nrgmps._task_certificate (head_task_poles with tol)",
+                  lambda: nrgmps._task_certificate(
+                      nrgmps.task_inputs(c, [c.Cdagup[s]]),
+                      ncm._wilson_hmax(c), 20, ncm.TASK_TOL, 0.2, 2.0,
+                      "fade", 0.0)[0])):
+    seen.clear()
+    backend.set_backend("jax")
+    backend.set_task_precision("single")
+    try:
+        with warnings.catch_warnings(record=True) as wl:
+            warnings.simplefilter("always")
+            try:
+                p = f()
+                err = None
+            except Exception as e:
+                p, err = {}, "%s: %s" % (type(e).__name__, str(e)[:150])
+    finally:
+        backend.set_backend("numpy")
+        backend.set_task_precision("double")
+    print("(F5) %s under single on JAX: error %s, precision key %s, checks "
+          "(scale type, error, bound) %s"
+          % (label, err, p.get("precision", {}).get("precision"), seen))
+nrgmps._single_precision_check = real_check
+
+# (F1b)
+real_key = ncm._tip_task_key
+ncm._tip_task_key = lambda *a: real_key(*a) + (backend.backend_name(),
+                                                backend.task_precision())
+try:
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        pending = ncm.head_tail_poles(c, 1, {"o0": 0}, keep=None, Lambda=2.0,
+                                      info=True, check_basis=False,
+                                      task="defer")
+        backend.set_backend("jax")
+        try:
+            ncm.finish_task(pending)
+            print("(F1b) stage 1 NumPy double, finish JAX double: accepted")
+        except ValueError as err:
+            print("(F1b) stage 1 NumPy double, finish JAX double: refused, %s"
+                  % str(err)[:90])
+finally:
+    backend.set_backend("numpy")
+    ncm._tip_task_key = real_key
+```
+
+```
+(F4) _FINISH_CONSTANTS: ('TASK_RESIDUAL', 'TASK_POLE_SHARE', 'TASK_GRID_REACH', 'TASK_EVERY', 'E0_TOL', 'CHECK_B', 'CHECK_POINTS', 'CHECK_LOW', 'BASIS_CHANGE_TOL', 'HANDOVER_CHANGE_TOL', 'ECUT_NEXT_MIN', 'TAIL_WEIGHT_TOL', 'TASK_MISSING_TOL')
+(F4) finish with TAIL_TASK_BAND = (0.5, 0.6) refused: False
+     tail_against_task 0.2175 -> 0.1531, converged False -> False, curves equal to the bit: True
+(F4) finish with SINGLE_SHARE = 1e-06 refused: False
+     tail_against_task 0.2175 -> 0.2175, converged False -> False, curves equal to the bit: True
+(F5) nrgmps.task_poles under single on JAX: error None, precision key single, checks (scale type, error, bound) [('NoneType', 3.748359060606402e-07, 0.00030000000000000003)]
+(F5) nrgmps.head_task_poles(tol=TASK_TOL) under single on JAX: error None, precision key None, checks (scale type, error, bound) [('_TaskStop', 6.844595244880205e-07, 0.00030000000000000003)]
+(F5) nrgmps._task_certificate (head_task_poles with tol) under single on JAX: error None, precision key single, checks (scale type, error, bound) [('_TaskStop', 9.604440644754884e-07, 0.00030000000000000003)]
+(F1b) stage 1 NumPy double, finish JAX double: refused, finish_task: the TASK inputs of orbital 0 were saved for (0, 90, 0.003, 0.2899593674599529
+```
+
+### 8. `set_task_precision` also reaches `nrgmps.task_poles` and the TASK of the spin route, while the rule file says no other TASK route reads it
+
+`docs` &middot; severity **LOW** &middot; CONFIRMED, NARROWED &middot; lens `nrg-mps`
+
+**Status**: FIXED in cb4fa940. `.claude/rules/pyitensor.md` and the
+docstring of `set_task_precision` name every route through
+`task_poles_from_inputs`. No number moves.
+
+**Where**: `src/dmrgpy/nrgmps.py` (`task_poles`, `head_task_poles`),
+`src/dmrgpy/pyitensor/backend.py` (`set_task_precision`).
+
+Each of those routes runs the check (the lines of finding 7's review:
+3.7e-7, 6.8e-7 and 9.6e-7 against 3e-4), so no number is wrong; the
+statement was. The hunter's probe, part (b):
+
+```python
+"""Three small probes on the dimer head (6 Wilson sites, maxm 40, v3):
+(a) padded against unpadded device kernels against NumPy, tip_task_poles
+    with no stop at nkry = 8 (before Ritz pairs converge);
+(b) nrgmps.task_poles, the TASK of the spin route, reads
+    set_task_precision;
+(c) finish_task accepts a pending object whose TAIL_TASK_BAND differs from
+    the one of the finish."""
+import sys, warnings, copy
+sys.path.insert(0, "/l/ladovj1/night/hunt/tests")
+import numpy as np
+from dmrgpy import nrgclustermps as ncm, nrgmps, nrgspectral
+from dmrgpy.pyitensor import backend, task
+from test_impurity_cluster_nrg import CLUSTERS
+from test_nrgclustermps import TD, hcluster, wilson
+
+np.random.seed(0)
+eps, t = wilson(6)
+fc = ncm.cluster_head_chain(hcluster(CLUSTERS["dimer"]), [1.0, 0.0], TD,
+                            eps, t, mu=0.3, itensor_version=3, maxm=40,
+                            nsweeps=10)
+with warnings.catch_warnings():
+    warnings.simplefilter("ignore")
+    c, e0 = ncm.sector_state(fc, 8)
+inp = ncm._head_task_inputs(c, [0])
+print("bonds of the state:", [a.shape[2] for a in inp["Ms"]][:-1])
+print("padded to:", [task._bucket(a.shape[2]) for a in inp["Ms"]][:-1])
+
+# (a)
+def run(label, name, step):
+    backend.set_backend(name)
+    task.KERNEL_BOND_STEP = step
+    try:
+        p = ncm._tip_task_run(inp, 0, nkry=8, tol=None)
+    finally:
+        backend.set_backend("numpy")
+        task.KERNEL_BOND_STEP = 16
+    return p
+
+pn = run("numpy", "numpy", 16)
+pp = run("jax padded", "jax", 16)
+pu = run("jax unpadded", "jax", 0)
+es = np.concatenate([-np.logspace(-3, 0, 200)[::-1], np.logspace(-3, 0, 200)])
+An = nrgspectral.curve(es, pn["omega"], pn["weight"], b=0.5)
+for label, p in (("jax padded", pp), ("jax unpadded", pu)):
+    A = nrgspectral.curve(es, p["omega"], p["weight"], b=0.5)
+    print("(a) %-13s against NumPy: max|d omega| = %.2e, max|d weight| = "
+          "%.2e, curve %.2e of the peak, e0 %.2e"
+          % (label, np.max(np.abs(np.sort(p["omega"]) - np.sort(pn["omega"]))),
+             np.max(np.abs(np.sort(p["weight"]) - np.sort(pn["weight"]))),
+             np.max(np.abs(A - An))/np.max(np.abs(An)), abs(p["e0"] - pn["e0"])))
+
+# (b)
+s = c.orbital_pos[0]
+backend.set_backend("jax")
+backend.set_task_precision("single")
+try:
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        p = nrgmps.task_poles(c, [c.Cdagup[s]], nkry=10)
+finally:
+    backend.set_backend("numpy")
+    backend.set_task_precision("double")
+print("(b) nrgmps.task_poles under set_task_precision('single') on JAX: "
+      "precision key", p.get("precision"))
+
+# (c)
+with warnings.catch_warnings():
+    warnings.simplefilter("ignore")
+    pending = ncm.head_tail_poles(c, 1, {"o0": 0}, keep=None, Lambda=2.0,
+                                  info=True, check_basis=False, task="defer")
+    r1, i1 = ncm.finish_task(pending)
+    saved = ncm.TAIL_TASK_BAND
+    ncm.TAIL_TASK_BAND = (0.25, 1.0)
+    try:
+        r2, i2 = ncm.finish_task(pending)
+        refused = False
+    except ValueError as err:
+        refused = str(err)
+    finally:
+        ncm.TAIL_TASK_BAND = saved
+print("(c) TAIL_TASK_BAND in _FINISH_CONSTANTS:",
+      "TAIL_TASK_BAND" in ncm._FINISH_CONSTANTS,
+      "| SINGLE_SHARE in it:", "SINGLE_SHARE" in ncm._FINISH_CONSTANTS)
+print("(c) finish with another TAIL_TASK_BAND refused:", refused)
+if not refused:
+    print("(c) tail_against_task of the first stage's band %.4f, of the "
+          "finish's band %.4f" % (i1["tail_against_task"]["max"],
+                                  i2["tail_against_task"]["max"]))
+```
+
+```
+bonds of the state: [4, 16, 40, 39, 40, 16, 4]
+padded to: [4, 16, 48, 48, 48, 16, 4]
+(a) jax padded    against NumPy: max|d omega| = 2.89e-14, max|d weight| = 1.44e-15, curve 2.21e-14 of the peak, e0 0.00e+00
+(a) jax unpadded  against NumPy: max|d omega| = 3.82e-14, max|d weight| = 1.96e-15, curve 3.28e-14 of the peak, e0 4.44e-16
+(b) nrgmps.task_poles under set_task_precision('single') on JAX: precision key {'precision': 'single', 'far_band': 1.2673816564571483e-08, 'resolution': 0.033811639599225424, 'error': 3.748359060606402e-07, 'bound': 0.00030000000000000003}
+(c) TAIL_TASK_BAND in _FINISH_CONSTANTS: False | SINGLE_SHARE in it: False
+(c) finish with another TAIL_TASK_BAND refused: False
+(c) tail_against_task of the first stage's band 0.2175, of the finish's band 0.2175
+```
+
+### 9. `handover_change` reads the tail below omega_k0/2 whatever `join_factor`, and its warning names w_join/2
+
+`docs` &middot; severity **LOW** &middot; CONFIRMED, NARROWED &middot; lens `nrg-mps`
+
+**Status**: FIXED in part in cb4fa940: the warning names the band it reads,
+omega_k0/2. `join_factor` above 1 is still accepted: on the 7-site head
+with the tail at keep 2000, f = 2 and 4 were 0.0031 and 0.0023 off the
+exact route, below the default join (finding 5, the hunter's
+`r10`). No number moves.
+
+**Where**: `src/dmrgpy/nrgclustermps.py` (`_phase_b`, the band
+|w| < 0.5 min(omega_k0, omega_k0') and the warning).
+
+```python
+"""Lead 3: handover_change reads the tail below half of omega_k0 whatever
+join_factor, while join_factor moves the energies where the tail is used.
+join_factor accepts any finite value > 0, so 2 and 4 are taken.
+
+Head: the dimer on nh Wilson sites (mu = 0.3, Nf = nh + 2), v3, NumPy.
+Reference: the same route on the same Wilson chain at a larger maxm, default
+join (w_join = omega_k0)."""
+import sys, warnings
+sys.path.insert(0, "/l/ladovj1/night/hunt/tests")
+import numpy as np
+from dmrgpy import nrgclustermps as ncm, nrgmps, nrgspectral
+from test_impurity_cluster_nrg import CLUSTERS
+from test_nrgclustermps import TD, hcluster, wilson
+
+NH, MAXM, MREF, K0 = (int(x) for x in sys.argv[1:5])
+TIPS = {"o0": 0}
+KW = dict(keep=300, Lambda=2.0)
+eps, t = wilson(NH)
+
+def head(maxm):
+    np.random.seed(0)
+    fc = ncm.cluster_head_chain(hcluster(CLUSTERS["dimer"]), [1.0, 0.0], TD,
+                                eps, t, mu=0.3, itensor_version=3, maxm=maxm,
+                                nsweeps=10)
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        return ncm.sector_state(fc, NH + 2)[0]
+
+c = head(MAXM)
+cref = c if MREF == MAXM else head(MREF)
+with warnings.catch_warnings():
+    warnings.simplefilter("ignore")
+    rref, iref = ncm.head_tail_poles(cref, K0, TIPS, info=True, **KW)
+print("reference maxm %d: converged %s, basis_change %.3g, handover_change "
+      "%.3g" % (MREF, iref["converged"], iref["basis_change"]["max"],
+                iref["handover_change"]["max"]))
+k = "o0_up"
+with warnings.catch_warnings():
+    warnings.simplefilter("ignore")
+    t0 = ncm.tail_poles(c, K0, TIPS, keep=300)
+    t1 = ncm.tail_poles(c, K0 + 1, TIPS, keep=300)
+om0 = t0.omega_k0
+for jf in (None, 0.5, 2.0, 4.0, 8.0):
+    with warnings.catch_warnings(record=True) as wl:
+        warnings.simplefilter("always")
+        r, info = ncm.head_tail_poles(c, K0, TIPS, info=True, join_factor=jf,
+                                      **KW)
+    es = ncm._check_grid(c, r.tail)
+    A = nrgspectral.curve(es, *r.by_operator[k], b=ncm.CHECK_B)
+    Aref = nrgspectral.curve(es, *rref.by_operator[k], b=ncm.CHECK_B)
+    peak = np.max(np.abs(A))
+    dev = np.max(np.abs(A - Aref))/np.max(np.abs(Aref))
+    # the measure of handover_change (tail alone, k0 against k0 + 1, in
+    # units of the peak of the joined curve), over three bands of |w|
+    T0 = nrgspectral.curve(es, *t0.by_operator[k], b=ncm.CHECK_B)
+    T1 = nrgspectral.curve(es, *t1.by_operator[k], b=ncm.CHECK_B)
+    d = np.abs(T0 - T1)/peak
+    wj = r.w_join
+    bands = {"|w|<omega_k0/2 (read)": np.abs(es) < 0.5*min(om0, t1.omega_k0),
+             "|w|<w_join/2 (warning text)": np.abs(es) < 0.5*wj,
+             "|w|<w_join/window (tail share 1)": np.abs(es) < wj/r.window,
+             "|w|<w_join*window (tail share >0)": np.abs(es) < wj*r.window}
+    msg = [str(w.message)[:60] for w in wl
+           if str(w.message).startswith("head_tail_poles")]
+    print("join_factor %-4s w_join/omega_k0 %.3g: handover_change %.4f, "
+          "basis_change %.4f, tail_against_task %s, converged %s, "
+          "curve against the reference %.4f"
+          % (jf, wj/om0, info["handover_change"]["max"],
+             info["basis_change"]["max"],
+             None if info["tail_against_task"] is None else
+             "%.4f" % info["tail_against_task"]["max"], info["converged"],
+             dev))
+    for name, sel in bands.items():
+        print("     tail k0 against k0+1 over %-36s %.4f"
+              % (name, float(np.max(d[sel])) if np.any(sel) else 0.0))
+    for m in msg:
+        print("     warning:", m)
+```
+
+```
+reference maxm 256: converged True, basis_change 0.00123, handover_change 0.0089
+join_factor None w_join/omega_k0 1: handover_change 0.0159, basis_change 0.0139, tail_against_task 0.2542, converged True, curve against the reference 0.0010
+     tail k0 against k0+1 over |w|<omega_k0/2 (read)                0.0159
+     tail k0 against k0+1 over |w|<w_join/2 (warning text)          0.0159
+     tail k0 against k0+1 over |w|<w_join/window (tail share 1)     0.0159
+     tail k0 against k0+1 over |w|<w_join*window (tail share >0)    0.0788
+join_factor 0.5  w_join/omega_k0 0.5: handover_change 0.0186, basis_change 0.0162, tail_against_task 0.6651, converged True, curve against the reference 0.1446
+     tail k0 against k0+1 over |w|<omega_k0/2 (read)                0.0186
+     tail k0 against k0+1 over |w|<w_join/2 (warning text)          0.0186
+     tail k0 against k0+1 over |w|<w_join/window (tail share 1)     0.0186
+     tail k0 against k0+1 over |w|<w_join*window (tail share >0)    0.0406
+join_factor 2.0  w_join/omega_k0 2: handover_change 0.0159, basis_change 0.0517, tail_against_task 0.0859, converged False, curve against the reference 0.0712
+     tail k0 against k0+1 over |w|<omega_k0/2 (read)                0.0159
+     tail k0 against k0+1 over |w|<w_join/2 (warning text)          0.0348
+     tail k0 against k0+1 over |w|<w_join/window (tail share 1)     0.0348
+     tail k0 against k0+1 over |w|<w_join*window (tail share >0)    0.0790
+     warning: head_tail_poles: the curve of o0_up changes by 0.0517 of its
+join_factor 4.0  w_join/omega_k0 4: handover_change 0.0159, basis_change 0.0553, tail_against_task 0.0246, converged False, curve against the reference 0.0707
+     tail k0 against k0+1 over |w|<omega_k0/2 (read)                0.0159
+     tail k0 against k0+1 over |w|<w_join/2 (warning text)          0.0790
+     tail k0 against k0+1 over |w|<w_join/window (tail share 1)     0.0790
+     tail k0 against k0+1 over |w|<w_join*window (tail share >0)    0.0790
+     warning: head_tail_poles: the curve of o0_up changes by 0.0553 of its
+join_factor 8.0  w_join/omega_k0 8: handover_change 0.0159, basis_change 0.0549, tail_against_task None, converged False, curve against the reference 0.0707
+     tail k0 against k0+1 over |w|<omega_k0/2 (read)                0.0159
+     tail k0 against k0+1 over |w|<w_join/2 (warning text)          0.0790
+     tail k0 against k0+1 over |w|<w_join/window (tail share 1)     0.0790
+     tail k0 against k0+1 over |w|<w_join*window (tail share >0)    0.0790
+     warning: head_tail_poles: the curve of o0_up changes by 0.0549 of its
+```
+
+**Reviewer (CONFIRMED, NARROWED)**: struck, any wrong verdict: where
+the band of the warning text reads above 0.05 (f = 4 and 8 at maxm 96),
+`converged` was already False through `basis_change`.
 
 ## New leads
 
@@ -979,6 +2235,18 @@ Gamma 0.01, B 2e-09, T 5.0e-10, Lambda 2: n_up keep 2000 0.026201, keep 3000 0.0
 - **The cold sector solve of a chain with a hidden charge** (known, see
   Scope) is still silent; the three options are in the morning report
   of the night.
+- **TASK on the exact 7-site dimer head is about half the peak off the
+  exact route below omega_k0/2** (lens `nrg-mps`, finding 5), with its
+  Krylov stop passed and no missing weight; on 9 sites 0.11 to 0.25, on
+  8 sites 0.005 to 0.010. The default join hides it, since the tail
+  carries those energies. The cause was not looked for.
+- **The tail at keep 300 on the 7-site head is 0.04 to 0.08 of the peak
+  off the exact route with `converged` True** (lens `nrg-mps`, the
+  hunter's `r8`), the keep of the tail, outside the lens.
+- **On the short heads of the tests (5 and 6 Wilson sites)
+  `handover_change` reads 0.77 to 0.86 while the curve is 0.002 to 0.005
+  off the exact route**: a false alarm that warns and names maxm, from
+  the Schmidt rank at k0 + 1 that the right part of a short head limits.
 
 ## Ruled out
 
@@ -1002,3 +2270,18 @@ Gamma 0.01, B 2e-09, T 5.0e-10, Lambda 2: n_up keep 2000 0.026201, keep 3000 0.0
   tolerance falls back; the two-bath refusals of `impurity_didv`; the
   T = 0 carry on two baths (3.3e-16 of the largest weight); a bad
   bracket on a long chain raises.
+
+- `nrg-mps`: the padded TASK kernels against the unpadded ones and
+  NumPy (bonds 40 and 39 padded to 48, no stop at nkry 8), 2.2e-14 and
+  3.3e-14 of the peak (`r5_misc.py`, part (a), above); an error of the
+  float32 cast of H that the far band cannot see (a constant exact in
+  float32 and one 0.49 ulp off, at -500 and -5000: the estimate stayed
+  2.4 to 3.1 times the change); a zero width in the check (guarded, and
+  above 0 on the cluster route by construction); a leak of the setting
+  into the TASK of a chain or of the Kondo route (their tangent spaces
+  take the default, read); `finish_task` with other settings (it takes
+  none, read); the warm half head starts from its own head in its own
+  sector on both backends (read); the refusals and the readers of
+  `join_factor` (NaN, inf, 0, negative, bool and together with
+  `w_join=` refused; the T warning, the TASK window, the cache key and
+  the band of `tail_against_task` read the factored join).
