@@ -4890,6 +4890,21 @@ move. Pinned by
 `tests/test_multioperator_canonical.py::test_complex_symmetry_proof_agrees_with_the_dense_transpose`
 and `tests/test_nh_levels.py`.
 
+The v3 implicit step (`Chain::implicit_factor`, behind `implicit_step`,
+`implicit_step_with`, `evolve_imaginary_time` and the imaginary-time
+route of a non-Hermitian `gs_energy()`) solves its local systems with
+`gmres_local`, the port of `pyitensor/implicit.py`'s GMRES, in place of
+ITensor's `gmres()`. That one takes the Arnoldi coefficient as <w|v_k>
+where Gram-Schmidt needs <v_k|w> (`iterativesolvers.h`), so on a complex
+local problem its Krylov basis was not orthogonal. It needed 15 to 17%
+more products, and its worst local residual at the cap was 4e-6 to 1e-5
+against 3e-7 to 5e-6. The states move inside the local tolerance:
+one imaginary-time evolution of 136 steps at 12 sites gives the same Ritz
+level as "python" to 1e-8 (Heisenberg + 0.3i Sz_0: -5.10410757; the
+non-reciprocal fermions: -7.80905876), and it takes 19.5 s in place of
+22.5 s on the PT chain and 14.2 s in place of 17.2 s on the non-reciprocal
+fermions. Pinned by `tests/test_imaginary_time_implicit.py`.
+
 The imaginary-time route of a non-Hermitian `gs_energy()` and
 `get_nh_levels()` solve the local systems of each implicit step to a
 relative 1e-6 (`nhlevels.LOCAL_TOL`), in place of 1e-10. One evolution is

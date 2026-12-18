@@ -2847,16 +2847,6 @@ class Chain
         return psi;
         }
 
-    // The local operator of an implicit factor, in the shape ITensor's
-    // gmres() (iterativesolvers.h) wants: product() and size().
-    struct ImplicitLocalOp
-        {
-        std::function<ITensor(ITensor const&)> mv;
-        long n;
-        void product(ITensor const& v, ITensor& w) const { w = mv(v); }
-        long size() const { return n; }
-        };
-
     // One factor of an implicit imaginary-time step, the port of
     // pyitensor/implicit.py's implicit_factor (arXiv:2606.02930, the
     // implicit trapezoid rule and the factors of the Gauss-Legendre
@@ -2873,10 +2863,16 @@ class Chain
     // and P[H psi] from the mixed environments <x|H|psi> (LX/RX), so
     // neither an MPO for 1 + beta(H - shift) nor the right-hand side as an
     // MPS is ever built and compressed. The local system is not Hermitian
-    // for a complex beta, so it is solved by ITensor's restarted GMRES
-    // (RestartIter krylov, MaxIter maxiter, relative ErrGoal tol); the
-    // split back into two sites is the only truncation, at the chain's
-    // cutoff_/maxm_. Returns x with its centre on site 1, not normalized.
+    // for a complex beta, so it is solved by gmres_local (restart every
+    // krylov products, at most maxiter, relative tolerance tol), as
+    // pyitensor/implicit.py solves it. ITensor's own gmres() takes the
+    // Arnoldi coefficient as <w|v_k> where Gram-Schmidt needs <v_k|w>
+    // (iterativesolvers.h, gmres_details::dot), so on a complex local
+    // problem its Krylov basis is not orthogonal: on the 12-site PT chain
+    // it took 15 to 17% more products than gmres_local, and the worst
+    // local residual at the cap was 4e-6 to 1e-5 against 3e-7 to 5e-6.
+    // The split back into two sites is the only truncation, at the
+    // chain's cutoff_/maxm_. Returns x with its centre on site 1, not normalized.
     // H is the session's H_ for implicit_step and any MPO on this chain's
     // sites for implicit_step_with (the non-Hermitian levels' H^dagger).
     MPS
@@ -2888,7 +2884,6 @@ class Chain
         int n = length(x);
         x.position(1,{"Cutoff",-1.0,"MaxDim",std::max(maxm_,maxLinkDim(x))});
         auto sargs = Args("Cutoff",cutoff_,"MaxDim",maxm_);
-        auto gargs = Args("MaxIter",maxiter,"RestartIter",krylov,"ErrGoal",tol);
         std::vector<ITensor> LM(n+2), RM(n+2), LX(n+2), RX(n+2), Lo(n+2), Ro(n+2);
         auto envM = [&](std::vector<ITensor>& E, int i, int prev)
             {
@@ -2937,9 +2932,9 @@ class Chain
             if (Ro[i+2]) ov *= Ro[i+2];
             ov.mapPrime(1,0);
             ITensor rhs = b0*ov - beta*hpsi;
-            ImplicitLocalOp A{mv,(long)dim(inds(theta))};
             if (norm(rhs)==0.0) theta = 0.0*theta;
-            else gmres(A,rhs,theta,gargs);
+            else theta = std::get<0>(gmres_local(mv,rhs,theta,tol,krylov,
+                                                 maxiter));
             if (right)
                 {
                 auto li = commonInds(theta,x.A(i));
