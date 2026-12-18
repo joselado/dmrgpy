@@ -14,9 +14,48 @@ paths:
 # Finite temperature: purification and METTS
 
 These are durable rules the hole hunts left, with the mechanism and the
-numbers; CLAUDE.md keeps one line per rule. Each rule names the test that
-pins it. Do not undo one without reading its finding in `docs/audit_*.md`
-first. The file loads when `thermal.py` or a METTS file is read or edited.
+numbers, each first in one line and then in full. Each rule names the test
+that pins it. Do not undo one without reading its finding in
+`docs/audit_*.md` first. The file loads when `thermal.py` or a METTS file is
+read or edited.
+
+## The rules in one line
+
+Each durable rule of the hole hunts in one line, with the test that
+pins it. The rules in full, with the mechanism and the numbers, are
+below.
+
+- `Thermal_Spin_Chain.anneal()` is order-8 Taylor steps at `dtau*W <= 2`
+  (`test_audit_2026_09_25b_thermal.py`).
+- `Thermal_Spin_Chain.get_gs()` returns its stored state only under
+  `thermal.purification_key`; do NOT go back to a short circuit on
+  `computed_gs` alone (`test_audit_2026_11_21_thermal.py`).
+- A collapse basis METTS cannot sample with is refused
+  (`mettsvev._check_basis`), which refuses every fermion chain (the
+  author's pick); do NOT go back to a list of diagonal names
+  (`test_audit_2026_10_23*.py`, `test_audit_2026_11_21_metts.py`).
+- The METTS guard finds every Z_m that H keeps of a charge it breaks, on
+  any local dimension, by the gcd of the label changes read on pieces of
+  H summed over supports (`mettsvev._shift_gcd`); do NOT go back to a
+  term-by-term count or to prod_i 2O_i (`test_audit_2026_12_06_metts.py`).
+- The METTS guard also finds a symmetry with a weight per site
+  (`mettsvev._check_weighted`, `_Lattice`): the label changes of the
+  pieces of H and of the collapse generate a lattice, and a Hermite form
+  that is not the identity is a conserved U(1) or Z_m that freezes the
+  basis; a basis name some sites lack is refused
+  (`test_audit_2026_12_06b_metts.py`, `test_audit_2026_12_06_leads2.py`).
+- The METTS guard labels the states the collapse samples, one class per
+  eigenvector (`mettsvev._collapse_classes`), and accepts a basis that does
+  not mix them only when a closure over free sites shows every product
+  state connected (`_check_connected`), and refuses it when that needs
+  conditional moves; do NOT label classes by distinct eigenvalues only,
+  and do NOT read a move piece by piece (`test_audit_2026_12_06c_metts.py`).
+- A METTS sample takes a global subspace expansion before each of its
+  first two steps when a term of H skips a site, on `"python"` and v3,
+  and the guard sums a large piece sparsely; do NOT expand a
+  nearest-neighbour chain (`test_audit_2026_12_10_metts.py`).
+
+## The rules in full
 
 - **`Thermal_Spin_Chain.anneal()` is order-8 Taylor steps** of
   `exp(-dtau(H-E_mid))` at `dtau*W <= 2`, about `2*beta*W` factor

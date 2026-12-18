@@ -21,10 +21,36 @@ paths:
 # MPS algebra: the linear solves
 
 These are durable rules the hole hunts left, with the mechanism and the
-numbers; CLAUDE.md keeps one line per rule. Each rule names the test that
-pins it. Do not undo one without reading its finding in `docs/audit_*.md`
-first. The file loads when `mpsalgebra.py` or a file under `mpsalgebratk/`
-is read or edited.
+numbers, each first in one line and then in full. Each rule names the test
+that pins it. Do not undo one without reading its finding in
+`docs/audit_*.md` first. The file loads when `mpsalgebra.py` or a file under
+`mpsalgebratk/` is read or edited.
+
+## The rules in one line
+
+Each durable rule of the hole hunts in one line, with the test that
+pins it. The rules in full, with the mechanism and the numbers, are
+below.
+
+- A BiCGSTAB solve checks its answer (`mpsalgebra.check_bicgstab`): it
+  warns above 10 delta and raises above 1. Do NOT loosen it to quiet a
+  test, and do NOT make `sum_mps_weighted(method="exact")` the default
+  (`test_bicgstab_residual_check.py`, `test_audit_2026_11_21_exact-arith.py`).
+- The fallback of MPSSum forms the exact sum with maxm lifted to the sum
+  of the bond dimensions and cutoff 0, its rounding estimate is 8 eps
+  sqrt(L), and `contract(method=)` has one vocabulary on every backend
+  (`test_audit_2026_12_06_mpssum.py`).
+- MPS arithmetic sends the chain's truncation at the point of use
+  (`mpsalgebra.push_sweep_params`), and a route with its own bond
+  dimension sets `truncation_override`; v3's session default is 64
+  (`test_audit_2026_12_10_kpm_session.py`).
+- Sums of MPO-MPS products on `"python"` and v3 are truncated by a random
+  sketch where it is faster (`compress_method="auto"`), sent to the session
+  by the setter; in a sector only the `"python"` KPM recursion takes it,
+  since it projects every vector; do NOT drop its last sweep
+  (`test_sketched_sum.py`).
+
+## The rules in full
 
 - **A BiCGSTAB solve checks its answer.** After BiCGSTAB, `applyinverse`
   on DMRG measures ||Ax-b||/||b|| once with the maxm cap lifted

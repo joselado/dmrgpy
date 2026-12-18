@@ -106,9 +106,10 @@ the page rather than in someone's head: vendored ITensor (`mpscpp2/ITensor/`,
 deliberately reproduced (`evoloperator`'s z^3/6 term on `H2`, the `"moise"` key, the
 unreachable `"tevol_fit_td"` branch); the open `docs/known_issue_*.md` items;
 anything already in an earlier audit record; and gaps `ROADMAP.md` already marks as
-absent. The durable rules of the earlier hunts are one line each in `CLAUDE.md`
-and in full in the rule files under `.claude/rules/`, which load only when the
-Read tool opens a file they cover: name the rule file of each lens in the
+absent. The durable rules of the earlier hunts are one line each at the top of
+the rule files under `.claude/rules/` and in full below, and the list of the
+records with what they leave open is `.claude/rules/audits.md`; a rule file
+loads only when the Read tool opens a file it covers: name the rule file of each lens in the
 brief of its hunter and of its reviewers, and read it yourself before ranking
 a finding. Decide explicitly whether `itensor_version="julia_live"` is in scope,
 since its juliacall JIT cost dominates any lens that touches it, and say so.
@@ -262,15 +263,16 @@ bookkeeping.
 
 Close the loop in three places. The record itself gets its scope section, its
 lens table and a `**Status**` line per finding. `docs/numerical_changes.md` gets the ledger of numbers that changed (section 6).
-`CLAUDE.md`'s "The audits, and what to know before touching the code" gets
-the hunt added to its list of records and, for each durable rule the fixes
-left (a threshold made relative, a dispatch moved, an invariant a later
-change must respect), one line naming the test that pins it, under the
-rule file of its group. The body of the rule, with the mechanism and the
-numbers, goes into that rule file under `.claude/rules/`, whose `paths:`
-must list the source files and the test of the rule. CLAUDE.md does not
-get the ledger, the measurements or the story of the hunt, which live in the
-record. An open item stays in the record with what is
+`.claude/rules/audits.md` gets the hunt added to its list of records and its
+open items under "Left open". For each durable rule the fixes left (a
+threshold made relative, a dispatch moved, an invariant a later change must
+respect), the rule file of its part of the code under `.claude/rules/` gets
+one line naming the test that pins it, under "The rules in one line" at its
+top, and the body of the rule, with the mechanism and the numbers, below; its
+`paths:` must list the source files and the test of the rule. CLAUDE.md gets
+none of it, since every session loads it: not the rule lines, the list of
+records, the ledger, the measurements or the story of the hunt (the author's
+pick of 2026-12-18). An open item stays in the record with what is
 known about it, the way the `kpm_energy_truncate` window problem and the
 `submode="TD"`/`"TDZ"` convention items did, rather than being dropped because
 it did not get fixed.

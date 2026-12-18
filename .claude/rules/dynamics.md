@@ -30,13 +30,86 @@ paths:
 # Dynamical correlators and real-time evolution
 
 These are durable rules the hole hunts left, with the mechanism and the
-numbers; CLAUDE.md keeps one line per rule. Each rule names the test that
-pins it. Do not undo one without reading its finding in `docs/audit_*.md`
-first. The file loads when `dynamics.py`, `kpmdmrg.py`, `timedependent.py`,
-`taskdmrg.py`, `pyitensor/tdvp.py` or a file under `dynamicstk/` is read or
-edited. The convention every submode returns is in the module docstring of
-`src/dmrgpy/dynamics.py`, and the rule that every correlator starts from
-`ground_state_on_session` is in `.claude/rules/session.md`.
+numbers, each first in one line and then in full. Each rule names the test
+that pins it. Do not undo one without reading its finding in
+`docs/audit_*.md` first. The file loads when `dynamics.py`, `kpmdmrg.py`,
+`timedependent.py`, `taskdmrg.py`, `pyitensor/tdvp.py` or a file under
+`dynamicstk/` is read or edited. The convention every submode returns is in
+the module docstring of `src/dmrgpy/dynamics.py`, and the rule that every
+correlator starts from `ground_state_on_session` is in
+`.claude/rules/session.md`.
+
+## The rules in one line
+
+Each durable rule of the hole hunts in one line, with the test that
+pins it. The rules in full, with the mechanism and the numbers, are
+below.
+
+- `kpmmaxm` follows maxm exactly (`kpmdmrg.kpm_bond_dimension`), and
+  the accelerated recursion warns naming `kpmmaxm` when the doubling
+  identity of its moments fails above 1e-3; do NOT loosen it to quiet a
+  test, and do NOT put a floor back (`test_audit_2026_12_06_size.py`).
+- KPM broadening is calibrated: every KPM route goes through
+  `algebra/kpm.py::polynomials_for_broadening`, so `delta` is the
+  broadening it is everywhere else; `get_distribution()` is deliberately
+  not on it (`test_audit_2026_09_24_kpm.py`, `test_audit_2026_09_24b_kpm.py`).
+- `submode="TD"`/`"TDZ"` return the two-sided transform from forward runs
+  only (`timedependent.lehmann_density_from_one_sided`); do not take
+  `np.real` instead (`test_audit_2026_09_24_realtime.py`).
+- Real-time evolution on `"python"` has one stopping test,
+  `_krylov_verdict`, shared by the host loop and the device path; every
+  `evolve_and_measure_*` loop restores the input norm; a non-Hermitian MPO
+  takes the Arnoldi route, chosen by `mpsalgebra.mpo_is_hermitian(H)` and
+  never by `dt` (`test_pyitensor_time_evolution_review.py`,
+  `test_nh_time_evolution.py`).
+- `evolve_and_measure_biorthogonal` evolves R under H and the ket L under
+  H^dagger with v3's `tdvp_step(normalize=0)`, keeping the norms, since
+  its certificate is the conserved <L|R>; do NOT let it take the default
+  normalization of a real dt (`test_biorthogonal_evolution.py`).
+- `mode="ED"` real-time routes are `expm_multiply` and start from the
+  cached ground state when called without `wf=`
+  (`test_audit_2026_09_24c_realtime.py`).
+- TASK's error bar is two numbers: the two-site variance of a pole and
+  `missing_weight`, the part of `B|GS>` outside the one-site tangent space
+  (`test_audit_2026_10_task.py`).
+- TASK checks its poles against the broadening: it warns once per call
+  (`TaskPoleWarning`) when a line that carries the curve has
+  sqrt(variance) above `delta`; do NOT compute every variance by default
+  (`test_task_pole_variance_warning.py`).
+- `submode="CVM_explicit"` on v3 and `"python"` is the direct solve of
+  the resolvent with its own bond dimension `cvm_maxm` and a certificate
+  from the discarded weight; do NOT go back to a stop on the residual of
+  the vector, which returned the right-hand side and a weight of 0
+  (`test_direct_correction_vector.py`).
+- `CVMimag` continues 20 inputs solved to 1e-10 by the `CVM_explicit`
+  sweeps, for any pair, and warns when either certificate is above 0.1 of
+  the peak: the leave-one-out spread, or the bias, the distance to the
+  continuation through a second grid at 20 delta; do NOT feed it BiCGSTAB
+  at `cvm_tol`, and do NOT drop the bias for the spread alone
+  (`test_audit_2026_12_06b_cvmimag.py`).
+  `CVM_explicit` takes one solve where conjugation proves the second one,
+  with the stop kept on the complex G (`test_audit_2026_12_06_resolvent.py`).
+- `CVM_explicit` warm-starts only from a certified neighbour and redoes
+  cold a warm solve that ends uncertified; its local residual follows
+  `cvm_weight_tol` (`test_resolvent_krylov_basis.py`). delta is checked
+  once in each dispatcher, DMRG and ED, before any solve
+  (`test_audit_2026_12_06_leads.py`).
+- `summps`, like `applyoperator`, has no `**kwargs`; on DMRG in a sector
+  n of `get_excited_states` is checked against `excited.sector_dimension`
+  (`test_audit_2026_12_06_leads2.py`).
+- KPM checks mu_0 and mu_1 of its recursion against the exact brackets
+  on every route but `kpm_energy_truncate`, and the distribution follows
+  `kpmmaxm` with the truncation check
+  (`test_audit_2026_12_10_kpm_session.py`).
+- The global subspace expansion keeps the state: a floor against the
+  unprojected norm, a second projection, and a certificate that returns
+  the input with a warning; v3 runs dmrgpy's own copy, not the vendored
+  `addBasis()`; do NOT move the cutoff to the unprojected trace
+  (`test_audit_2026_12_10_gse.py`).
+- The drift of the biorthogonal evolution is a consistency check, not an
+  error bound; do NOT warn on eps/min(beta) (`test_biorthogonal_evolution.py`).
+
+## The rules in full
 
 - **KPM broadening is calibrated.** Every KPM route goes through
   `algebra/kpm.py::polynomials_for_broadening`, which solves the Jackson

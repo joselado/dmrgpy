@@ -2,7 +2,7 @@
 
 This file provides guidance to Claude Code (claude.ai/code) when working with
 code in this repository. It holds what every session needs: how to build, how
-to test, the architecture, and the rules the audits taught. The detail that
+to test, the architecture, and where the rules the audits taught are. The detail that
 only matters for one part of the codebase is in a rule file under
 `.claude/rules/`, loaded only when a file it covers is read, written or
 edited:
@@ -13,8 +13,11 @@ edited:
 - `kondo.md`: `kondospectrumtk/`, YSR, the NRG routes and ESR-STM.
 - `multioperator.md`: the canonical form and the Hermiticity proof.
 - `session.md`, `thresholds.md`, `dynamics.md`, `non-hermitian.md`,
-  `thermal.md`, `mps-algebra.md`: the bodies of the durable rules of the
-  audits, by the part of the code each one guards.
+  `thermal.md`, `mps-algebra.md`: the durable rules of the audits, one
+  line each and then in full, by the part of the code each one guards;
+  `pyitensor.md` and `kondo.md` start with theirs too.
+- `audits.md`: the list of the hunt records, what a hunt leaves out by
+  construction, and what is left open.
 - `install.md`, `packaging.md`, `benchmarks.md`: `install.py` and
   `installtk/`, the PyPI wheel, and `benchmarks/`.
 - `guide.md`: the user guide: its structure and the reader's path, what a
@@ -141,8 +144,8 @@ tests, the sweep before a release. The difference is
 `julia_live` cases beyond one per capability row, the heavy v3 and
 `"python"` tests whose property a smaller default test already checks,
 and the full size of each test that runs shrunk by default. A node id
-named on the command line always runs. A rule line below that says
-"full suite only" has its pinning test there. **The rule for every new test**,
+named on the command line always runs. A rule line of a rule file that
+says "full suite only" has its pinning test there. **The rule for every new test**,
 pyqula's rule, locked here on 2026-12-13: a new test checks physics only
 (agreement with ED or a second backend, an exact limit, a sum rule, a
 symmetry, a paper; for a refusal, one case per mechanism, and never
@@ -278,60 +281,12 @@ which loads with `benchmarks/` and `src/dmrgpy/blasthreads.py`.
 
 ## The audits, and what to know before touching the code
 
-Ten hole hunts, a fix pass and one review ran between 2026-08 and
-2026-11-21, each hunt a multi-lens search for numbers that are plausible and
-wrong, with every finding reproduced, handed to a reviewer briefed to refute
-it, and fixed:
-`docs/audit_2026_08_hole_hunt.md` (21 findings), `docs/audit_2026_09_hole_hunt.md`
-(36), `docs/audit_2026_09_24_hole_hunt.md` (16), `docs/audit_2026_09_24b_hole_hunt.md`
-(18), `docs/audit_2026_09_24c_hole_hunt.md` (18), `docs/audit_2026_09_25_open_items.md`
-(ten open items, a fix pass rather than a hunt) and
-`docs/audit_2026_09_25b_hole_hunt.md` (29, all fixed on 2026-09-26 together
-with its leads), followed by the 2026-09-26 review of `"python"` real-time
-evolution (regressions in `tests/test_pyitensor_time_evolution_review.py`,
-measurements in `docs/numerical_changes.md`, leads ranked in
-`docs/time_evolution_improvement_plan.md`), and by
-`docs/audit_2026_10_hole_hunt.md` (7, over the TASK correlator and the
-Kondo spectrum on fermion chains, all fixed on 2026-10-23), and by
-`docs/audit_2026_10_23_hole_hunt.md` (four bugs and one performance item,
-over the least-covered areas rather than a commit; the bugs fixed the same
-day, and its nine leads reviewed the same day into six more findings, all
-fixed), and by `docs/audit_2026_11_hole_hunt.md` (17 findings over the
-Kondo machinery, bugs and measured hot spots together, 16 fixed on
-2026-11-12; its rules are in `.claude/rules/kondo.md`), and by
-`docs/audit_2026_11_21_hole_hunt.md` (22 findings over the 158 commits
-since that one, hunted by read-only agents with every repro run by the
-lead, all fixed on 2026-11-21; three only in part: finding 1 on DMRG is a
-guard rather than a closing stage, finding 3's DMRG half warns, and
-finding 4 warns on DMRG and keeps the free-spin band on the Krylov
-routes). The night of 2026-12-06 added
-`docs/audit_2026_12_06_hole_hunt.md` (23 findings over the 68 commits
-since, hunted with repros run on a second workstation and every finding
-reviewed, all fixed the same night). Two more hunts over the night's own work followed before the
-morning: `docs/audit_2026_12_06b_hole_hunt.md` (7 findings, the v3 half
-of the sector start left open) and `docs/audit_2026_12_06c_hole_hunt.md`
-(5 findings, all fixed). The night of 2026-12-10 added
-`docs/audit_2026_12_10_hole_hunt.md` (17 findings: 15 from an
-eight-lens hunt over the 28 commits since, one, the global subspace
-expansion, found during its fix pass, and one, a silent wrong block of a
-`"python"` sector solve, found by the measurement of the `qndmrg` gate
-the next morning; all fixed but one, which is the author's choice, and
-the last in part). The night of 2026-12-12 added
-`docs/audit_2026_12_13_hole_hunt.md` (12 findings over the 37 commits of
-the cluster NRG with an MPS head, bugs and speed together, read-only
-hunters with every repro run by the lead, all fixed the same night, and
-four more from a second hunt over those fixes, three fixed, and seven
-from a third hunt over the NRG tail and the spin route, all fixed, two in
-part, and eight from a fourth over the sector solve, the superconducting
-substrate and the infinite chains, six fixed and two left as picks, and
-five from a fifth over the Lindblad chain, the entanglement readers and
-the boson chains, all fixed, then a sixth of six lenses and a seventh,
-a workflow of twenty, whose confirmed wrong numbers are fixed but for
-three left open, and the YSR ones uncommitted at the end of the night). One more record is not a hunt:
-`docs/audit_2026_11_15_hole_hunt.md` holds four defects found by the
-2026-11-15 backend benchmark, one fixed at the size it was found at, two
-fixed on 2026-12-06 and one open (see "Left open" below). Four things to
-read before changing the kind of code they cover:
+Since 2026-08 a series of hole hunts searched the code for numbers that
+are plausible and wrong. Every finding was reproduced, handed to a
+reviewer briefed to refute it, and fixed or recorded as open. The list of
+the records (`docs/audit_*.md`), what a hunt leaves out by construction
+and what the records leave open are in `.claude/rules/audits.md`. Four
+things to read before changing the kind of code they cover:
 
 - **`docs/numerical_changes.md`** before comparing any number against
   a result from before 2026-09-26. It is the ledger of every fix that moved
@@ -356,387 +311,14 @@ read before changing the kind of code they cover:
   running or extending an audit; the record shape and the evidence standard
   are fixed there.
 
-The durable rules the hunts left, one line each with the test that pins it.
-The body of a rule, with the mechanism and the numbers, is in the rule file
-named above its group. Open that file and the finding before undoing one,
-by hand if the session reads with `cat` or `sed`.
-
-Ground state, session, dispatch and static observables
-(`.claude/rules/session.md`):
-
-- `restart()` is a cold start on every backend; only `restart=False` or an
-  explicit start keeps a warm state (`test_restart_drops_session_state.py`).
-- A state becomes the chain's normalized (`groundstate.unit_copy`), and a
-  zero state raises (`test_audit_2026_09_25b_session.py`).
-- Every correlator starts from `ground_state_on_session`, so it measures a
-  state the caller set (`groundstate.mark_injected`) and not the session's
-  own (`test_audit_2026_09_24b_groundstate.py`,
-  `test_audit_2026_09_24c_session.py`).
-- `groundstate.stored_answer_holds` is the one condition under which
-  `gs_energy`/`get_gs` return a stored answer
-  (`test_audit_2026_09_25b_session.py`).
-- `minimum_energy()` never sweeps a state the session holds without its
-  energy (`test_audit_2026_09_24c_session.py`).
-- An energy variance is `vev.energy_variance`, never `<H^2>-<H>^2` through
-  `vev(npow=2)` (`test_audit_2026_09_24c_fluctuation.py`).
-- A chain constructor keyword is a setting of the allowlist
-  `sites.SETTINGS`, assigned after `initialize()`; anything else raises
-  (`test_audit_2026_09_25_construction.py`,
-  `test_audit_2026_09_25b_construction.py`).
-- `mode.resolve_mode` lets only a chain pinned to `"ED"` override a call's
-  `mode=` (`test_audit_2026_09_25b_construction.py`).
-- The DMRG `vev` has no `**kwargs`: an unknown keyword raises, and so does
-  `T>0` (`test_audit_2026_10_23.py`).
-- `gs_energy_generalized` refuses a metric it cannot use, by a Python
-  exception on every backend, and the entropy of a site or a pair is that
-  of the normalized state (`test_audit_2026_10_23_leads.py`).
-- `julia_live` starts every DMRG solve from a random MPS, so its solves
-  vary run to run by solver noise (`test_audit_2026_09_25b_julia.py`).
-- A Hermitian ground-state solve on v3 and `"python"` checks the energy
-  change of its last sweep against `GS_SWEEP_TOL` = 1e-9 of the scale of
-  H, warns naming `nsweeps` (or `maxm`) and keeps `chain.gs_certificate`;
-  do NOT loosen it to quiet a test (`test_gs_convergence_check.py`).
-- One predicate, `correlationentropy._full_applies`, picks the default
-  `dmmode` in a sector and outside; do NOT add a condition to one branch
-  only (`test_audit_2026_11_21_corrmat.py`).
-- An explicit state is read as its ray and in its own sector on every
-  backend: `vev.multi_vev` and `EDchain.vev` take `unit_copy(wf)`,
-  `EDchain.state_vector` refuses an ED state of another sector, and the
-  ED readers keep no `**kwargs` sink (`test_audit_2026_12_06_edstate.py`).
-- An H set as an MPO is judged by the coefficient scale its
-  `StaticOperator` carries, never by |e0| unless the origin is unknown;
-  `get_charge_gap` refuses an unreachable target, solves the shifted
-  sector in a sector and bounds its penalty at 4 times the scale of H
-  (`test_audit_2026_12_06_misc.py`).
-- The start of a sector solve mixes permutations of one plan with
-  product states drawn from the sector, on `"python"` and on v3, so it
-  reaches every charge H conserves that the sector does not fix; a fresh
-  sector solve runs at full `maxm` from its first sweep, on v3 and on
-  `"python"` (`chain.SECTOR_FULL_MAXM`, `pyitensor.md`), since the ramp's
-  first sweeps chose such a charge too early, or cut it silently; do NOT
-  go back to permutations alone, and do NOT put a fresh sector solve back
-  on the ramp (`test_sector_start.py`,
-  `test_sector_conservation.py::test_a_sector_that_fixes_only_nf_reaches_every_sz`,
-  `test_audit_2026_12_10_dense_miss.py`).
-- The Nambu correlation entropy is -Tr G ln G (half the two-term sum),
-  `get_correlation_matrix` with wf= refuses a keyword it does not read,
-  and a boson maxnb outside 1..99 raises (`test_audit_2026_12_13_entangle.py`).
-- An excited-state variance is the exact <(H-<H>)^2>, never read off a
-  truncated H|psi> (`test_excited_state_variance.py`). The window of
-  `get_gs_degeneracy` is relative to the energy scale per site and to the
-  accuracy of the levels, with its level loop bounded by `nmax`; profile
-  readers in a sector read a component that changes a conserved charge as
-  an exact zero (`test_audit_2026_12_06_size.py`).
-- A state of another site set raises ValueError on v3 and `"python"`,
-  never aborts; v3 `dot` across two chains still works
-  (`test_audit_2026_12_10_low.py`).
-
-Thresholds (`.claude/rules/thresholds.md`):
-
-- Every threshold is relative to a scale of the problem it acts on. An
-  operator whose largest coefficient is below 1 is brought into [1,2) by a
-  power of two and is left byte-identical at 1 or more; do NOT also scale
-  inside `Chain::nhdmrg` (`test_audit_2026_09_25_scale.py`,
-  `test_audit_2026_09_25b_{cvm,nh,cpp,ednum,mpobuilder}.py`).
-- The excited-state check floors its reference variance at 1e-12 S^2, S
-  from `groundstate.energy_scale`, factor 100, and every state, the ground
-  state included, also warns above 1e-10 S^2 naming maxm and nsweeps; do
-  NOT go back to an absolute floor, and do NOT raise the bound to quiet the
-  default maxm=30 (`test_excited_state_variance.py`,
-  `test_excited_variance_bound.py`).
-- A weak term is covered by a cutoff of the MPO build that is one per
-  bond; do NOT edit the vendored svdMPO for this
-  (`test_audit_2026_11_21_mpo_cutoff.py`).
-- The ED device Lanczos stops at eps times the spectral extent of its
-  tridiagonal matrix, and the v3 excited-state variance and the
-  `"python"` Davidson stop leave out the constant of H; do NOT read a
-  scale that carries the constant (`test_audit_2026_12_10_low.py`).
-
-Dynamical correlators and real-time evolution
-(`.claude/rules/dynamics.md`):
-
-- `kpmmaxm` follows maxm exactly (`kpmdmrg.kpm_bond_dimension`), and
-  the accelerated recursion warns naming `kpmmaxm` when the doubling
-  identity of its moments fails above 1e-3; do NOT loosen it to quiet a
-  test, and do NOT put a floor back (`test_audit_2026_12_06_size.py`).
-- KPM broadening is calibrated: every KPM route goes through
-  `algebra/kpm.py::polynomials_for_broadening`, so `delta` is the
-  broadening it is everywhere else; `get_distribution()` is deliberately
-  not on it (`test_audit_2026_09_24_kpm.py`, `test_audit_2026_09_24b_kpm.py`).
-- `submode="TD"`/`"TDZ"` return the two-sided transform from forward runs
-  only (`timedependent.lehmann_density_from_one_sided`); do not take
-  `np.real` instead (`test_audit_2026_09_24_realtime.py`).
-- Real-time evolution on `"python"` has one stopping test,
-  `_krylov_verdict`, shared by the host loop and the device path; every
-  `evolve_and_measure_*` loop restores the input norm; a non-Hermitian MPO
-  takes the Arnoldi route, chosen by `mpsalgebra.mpo_is_hermitian(H)` and
-  never by `dt` (`test_pyitensor_time_evolution_review.py`,
-  `test_nh_time_evolution.py`).
-- `evolve_and_measure_biorthogonal` evolves R under H and the ket L under
-  H^dagger with v3's `tdvp_step(normalize=0)`, keeping the norms, since
-  its certificate is the conserved <L|R>; do NOT let it take the default
-  normalization of a real dt (`test_biorthogonal_evolution.py`).
-- `mode="ED"` real-time routes are `expm_multiply` and start from the
-  cached ground state when called without `wf=`
-  (`test_audit_2026_09_24c_realtime.py`).
-- TASK's error bar is two numbers: the two-site variance of a pole and
-  `missing_weight`, the part of `B|GS>` outside the one-site tangent space
-  (`test_audit_2026_10_task.py`).
-- TASK checks its poles against the broadening: it warns once per call
-  (`TaskPoleWarning`) when a line that carries the curve has
-  sqrt(variance) above `delta`; do NOT compute every variance by default
-  (`test_task_pole_variance_warning.py`).
-- `submode="CVM_explicit"` on v3 and `"python"` is the direct solve of
-  the resolvent with its own bond dimension `cvm_maxm` and a certificate
-  from the discarded weight; do NOT go back to a stop on the residual of
-  the vector, which returned the right-hand side and a weight of 0
-  (`test_direct_correction_vector.py`).
-- `CVMimag` continues 20 inputs solved to 1e-10 by the `CVM_explicit`
-  sweeps, for any pair, and warns when either certificate is above 0.1 of
-  the peak: the leave-one-out spread, or the bias, the distance to the
-  continuation through a second grid at 20 delta; do NOT feed it BiCGSTAB
-  at `cvm_tol`, and do NOT drop the bias for the spread alone
-  (`test_audit_2026_12_06b_cvmimag.py`).
-  `CVM_explicit` takes one solve where conjugation proves the second one,
-  with the stop kept on the complex G (`test_audit_2026_12_06_resolvent.py`).
-- `CVM_explicit` warm-starts only from a certified neighbour and redoes
-  cold a warm solve that ends uncertified; its local residual follows
-  `cvm_weight_tol` (`test_resolvent_krylov_basis.py`). delta is checked
-  once in each dispatcher, DMRG and ED, before any solve
-  (`test_audit_2026_12_06_leads.py`).
-- `summps`, like `applyoperator`, has no `**kwargs`; on DMRG in a sector
-  n of `get_excited_states` is checked against `excited.sector_dimension`
-  (`test_audit_2026_12_06_leads2.py`).
-- KPM checks mu_0 and mu_1 of its recursion against the exact brackets
-  on every route but `kpm_energy_truncate`, and the distribution follows
-  `kpmmaxm` with the truncation check
-  (`test_audit_2026_12_10_kpm_session.py`).
-- The global subspace expansion keeps the state: a floor against the
-  unprojected norm, a second projection, and a certificate that returns
-  the input with a warning; v3 runs dmrgpy's own copy, not the vendored
-  `addBasis()`; do NOT move the cutoff to the unprojected trace
-  (`test_audit_2026_12_10_gse.py`).
-- The drift of the biorthogonal evolution is a consistency check, not an
-  error bound; do NOT warn on eps/min(beta) (`test_biorthogonal_evolution.py`).
-
-Non-Hermitian Hamiltonians (`.claude/rules/non-hermitian.md`):
-
-- NH-DMRG sweeps the transposed left state, H^T|wl> = E|wl>, on v2, v3 and
-  `"python"`; do not go back to the adjoint left state
-  (`test_audit_2026_11_15_nh.py`).
-- A non-Hermitian `gs_energy()` on DMRG is imaginary time first
-  (`nh_gs_method`, `nhlevels.py`), with its pair checked by the certificate
-  of `nhdmrg()` (`test_audit_2026_11_21_nh.py`, `test_nh_levels.py`).
-- ED orders a non-Hermitian spectrum by real part first
-  (`algebra.eigen_order`), and takes the left state by its eigenvalue
-  (`test_audit_2026_11_21_nh.py`).
-- The steady state of a Lindblad chain is the member of the zero set that
-  carries a trace, warned when not unique (`test_audit_2026_12_13_lindblad.py`).
-- `"python"` NH-DMRG holds a sector by grading (masked local solves, a
-  block-wise isometry), not by the charge penalty; when both routes miss
-  the certificate the pair of smaller backward error is kept, and EX on
-  ED takes its left states by eigenvalue (`test_audit_2026_12_06_nh.py`;
-  the pair of smaller backward error in the full suite only).
-
-Finite temperature (`.claude/rules/thermal.md`):
-
-- `Thermal_Spin_Chain.anneal()` is order-8 Taylor steps at `dtau*W <= 2`
-  (`test_audit_2026_09_25b_thermal.py`).
-- `Thermal_Spin_Chain.get_gs()` returns its stored state only under
-  `thermal.purification_key`; do NOT go back to a short circuit on
-  `computed_gs` alone (`test_audit_2026_11_21_thermal.py`).
-- A collapse basis METTS cannot sample with is refused
-  (`mettsvev._check_basis`), which refuses every fermion chain (the
-  author's pick); do NOT go back to a list of diagonal names
-  (`test_audit_2026_10_23*.py`, `test_audit_2026_11_21_metts.py`).
-- The METTS guard finds every Z_m that H keeps of a charge it breaks, on
-  any local dimension, by the gcd of the label changes read on pieces of
-  H summed over supports (`mettsvev._shift_gcd`); do NOT go back to a
-  term-by-term count or to prod_i 2O_i (`test_audit_2026_12_06_metts.py`).
-- The METTS guard also finds a symmetry with a weight per site
-  (`mettsvev._check_weighted`, `_Lattice`): the label changes of the
-  pieces of H and of the collapse generate a lattice, and a Hermite form
-  that is not the identity is a conserved U(1) or Z_m that freezes the
-  basis; a basis name some sites lack is refused
-  (`test_audit_2026_12_06b_metts.py`, `test_audit_2026_12_06_leads2.py`).
-- The METTS guard labels the states the collapse samples, one class per
-  eigenvector (`mettsvev._collapse_classes`), and accepts a basis that does
-  not mix them only when a closure over free sites shows every product
-  state connected (`_check_connected`), and refuses it when that needs
-  conditional moves; do NOT label classes by distinct eigenvalues only,
-  and do NOT read a move piece by piece (`test_audit_2026_12_06c_metts.py`).
-- A METTS sample takes a global subspace expansion before each of its
-  first two steps when a term of H skips a site, on `"python"` and v3,
-  and the guard sums a large piece sparsely; do NOT expand a
-  nearest-neighbour chain (`test_audit_2026_12_10_metts.py`).
-
-MPS algebra (`.claude/rules/mps-algebra.md`):
-
-- A BiCGSTAB solve checks its answer (`mpsalgebra.check_bicgstab`): it
-  warns above 10 delta and raises above 1. Do NOT loosen it to quiet a
-  test, and do NOT make `sum_mps_weighted(method="exact")` the default
-  (`test_bicgstab_residual_check.py`, `test_audit_2026_11_21_exact-arith.py`).
-- The fallback of MPSSum forms the exact sum with maxm lifted to the sum
-  of the bond dimensions and cutoff 0, its rounding estimate is 8 eps
-  sqrt(L), and `contract(method=)` has one vocabulary on every backend
-  (`test_audit_2026_12_06_mpssum.py`).
-- MPS arithmetic sends the chain's truncation at the point of use
-  (`mpsalgebra.push_sweep_params`), and a route with its own bond
-  dimension sets `truncation_override`; v3's session default is 64
-  (`test_audit_2026_12_10_kpm_session.py`).
-- Sums of MPO-MPS products on `"python"` and v3 are truncated by a random
-  sketch where it is faster (`compress_method="auto"`), sent to the session
-  by the setter; in a sector only the `"python"` KPM recursion takes it,
-  since it projects every vector; do NOT drop its last sweep
-  (`test_sketched_sum.py`).
-
-Pure-Python backend (`.claude/rules/pyitensor.md`):
-
-- `"python"` DMRG mixes noise into its Lanczos starts (`_noisy_start`), on
-  the first sweep of a fresh start only; do NOT remove it and do NOT widen
-  it (`test_audit_2026_10_23_leads.py`).
-- A real H from a real state is swept in float64 on `"python"`
-  (`backend.real_arithmetic`, `chain._real_mpo` refuses rather than cuts),
-  and the state leaves the solve complex128; a store that may receive the
-  values of several arrays is `backend.zeros_for`, never a dtype taken from
-  one of them (`test_python_real_arithmetic.py`).
-- The sum of H and the charge penalty of a `"python"` sector solve is the
-  direct sum, never compressed (`test_audit_2026_11_15_sector.py`).
-- The block-sparse ground state of a `"python"` sector (`qndmrg.py`, off
-  by default while a start that misses a charge H conserves is open) takes
-  its MPO from the automaton compressed by charge blocks, never from
-  `Chain.H` (`test_sector_block_dmrg.py`).
-- The density-matrix apply and sum of `"python"` run on arrays with K and
-  K^dag folded into one Q per site; do NOT go back to contracting them one
-  at a time, and pass `right_orthogonal=` to the sum only for an input
-  you built (`test_pyitensor_densitymatrix_kernels.py`).
-- The `"python"` DMRG local solves and the Hermitian steps of `tdvp.py`
-  take the in-place matvec, and the two-site splits of both the thin SVD;
-  the non-Hermitian TDVP steps (the Lindbladian) keep the transposing plan
-  and the Gram split, CBE-TDVP and the iDMRG window keep the transposing
-  plan, and the default of `svd()` is unchanged. Do NOT extend either to
-  non-Hermitian TDVP or to `svd()` without `test_lindblad.py` and
-  `test_nrgmps.py` (`test_matvec_vector_in_place.py`,
-  `test_tdvp_reuse.py`).
-- A `"python"` sector ground state is projected into its sector by its
-  grading before its energy is read, silently up to the loss its
-  truncation explains, with a warning above it, and raises only above
-  half of the weight; the leak enters at a truncated split, so another
-  dense sweep brings it back (`test_audit_2026_12_10_sector_leak.py`).
-- A `"python"` KPM recursion in a sector projects every Chebyshev vector
-  into its sector (`chain.KPM_SECTOR_PROJECT`, `Grading.project`, which
-  neither restores the norm nor refuses); do NOT drop it, since the leak
-  sits outside the window and grows (`test_python_sector_kpm_leak.py`).
-- The KPM recursion on a device (`kpmdevice.py`, `kpm_device.jl`) makes
-  one truncation per step, times the eigh on the host and on the card, and
-  asks for full float32 products; do NOT fix the place of the eigh from
-  one card, and do NOT multiply outside a kernel (TF32)
-  (`test_kpm_device_recursion.py`).
-- KPM in a sector for a pair that changes the charge runs each channel
-  in the sector it reaches, with that sector's window, on every backend
-  (`kpmsector.py`, `docs/development.md` 4.8a); the default sector check
-  of an operator stays for every other caller
-  (`test_kpm_sector_charged.py`).
-
-Kondo, NRG and ESR-STM (`.claude/rules/kondo.md`):
-
-- The NRG tail of `nrgmps` has the same number of sites at every band D,
-  and its hand-over check is relative to the largest hopping of the head
-  (`test_audit_2026_11_21_nrg.py`).
-- The ESR Krylov basis is closed under the Korringa operators on ED, and
-  both Krylov routes end with a guard that raises naming `submode=None`
-  (`test_audit_2026_11_21_esr_krylov.py`).
-- The ESR band follows the drive on ED (`esrstm._ed_band`); DMRG warns
-  instead, and the Krylov routes keep the free-spin band
-  (`test_audit_2026_11_21_esr_window.py`).
-- The Krylov Kondo stop reads residual intervals: a Ritz state is in the
-  window when theta - r <= top (`test_audit_2026_11_21_kondo_krylov.py`).
-- On a chain in a Gaussian basis, `get_kondo_cloud` and
-  `get_kondo_screening` measure `fc.channels` and `lead=`/`bath=` as
-  original orbitals through `kondoscreening.original_orbitals`
-  (`test_audit_2026_12_06_gaussian.py`).
-- `ysr.get_stm_spectrum` reads the mark of a `set_gs()` state only from
-  a live ED object, `get_kondo_screening` reads a frozen impurity charge
-  from H, `get_kondo_cloud` sums the spins of an impurity of several
-  sites, and the `e_cut` check of the leading-log flow has a second-order
-  term (`test_audit_2026_12_10_kondo.py`; the STM mark in the full suite
-  only).
-- The hand-over basis at B = 0 is closed under the spin flip for every
-  2Sz, a truncated 2Sz = 0 head included, which is not an eigenstate of
-  R and otherwise handed over its up or its down spectrum by chance; do
-  NOT give it the plain basis back (`test_audit_2026_12_13_handover.py`,
-  full suite only).
-- The cluster route refuses its arguments and keywords before any solve,
-  refuses a cluster that breaks the spin flip (`FLIP_TOL` = 1e-6, not
-  REAL_TOL), and fails an inf or NaN certificate; `spin_states` steps
-  from the measured S (`test_audit_2026_12_13_cluster.py`).
-- TASK on a `"python"` head takes the real gauge only for a real H and a
-  drop of at most 1e-12, and its apply is matmul on laid-out operands
-  (`test_audit_2026_12_13_task.py`).
-- The spin route takes the joined basis at any field and joins the other
-  members of a head of S >= 1 (`su2="auto"`), and its TASK warns naming
-  nkry on the change of the curve only; the exact route switches its flip
-  average off when a field splits the spectra
-  (`test_audit_2026_12_13_spinroute.py`, `test_audit_2026_12_13_tail.py`;
-  the triplet head in the full suite only).
-- `charge_scan` reports the spread of a sector with one solve at maxm as
-  None and warns naming starts; do NOT report it as 0
-  (`test_audit_2026_12_13_scanspread.py`).
-
-**Out of scope by construction** for every hunt: the vendored ITensor and
-TDVP folders, the three legacy quirks `.claude/rules/cpp-backend.md` lists
-as deliberately reproduced (`evoloperator()`'s z^3/6 term on `H2`, the
-`"moise"` key, the unreachable `"tevol_fit_td"` branch), the open
-`docs/known_issue_*.md` items, and what `ROADMAP.md` marks as absent by
-design.
-
-Left open and recorded as such, in the records' "Left open" and "New leads"
-sections: one of the four findings of
-`docs/audit_2026_11_15_hole_hunt.md`, from the 2026-11-15 backend
-benchmark: the `"julia_live"` Sz=0 sector solve going wrong from 56
-sites at `maxm=128` is still open (the `"python"` one and the `"python"`
-`randomMPS` overflow near 300 sites were fixed on 2026-12-06), and the
-lead of its finding 3, fixed at 10 sites: on the
-PT-symmetric XX chain, several eigenvalues with one real part, one
-NH-DMRG attempt in three still stalls at 12 sites and the attempts stall
-at 14 (ITensorNHDMRG.jl does worse), while the imaginary-time route,
-now `get_nh_levels()` and the default of `gs_energy()`, finds the
-distinct levels of smallest real part up to 16 sites (9 of 9 there on
-`"python"`, 8 of 9 on v3 at maxm=30; its stored pair passes the
-certificate at maxm=64, at maxm=30 neither route does and the better
-pair is kept with a warning);
-the `kpm_energy_truncate` window problem outside its worst regime
-(`docs/known_issue_kpm_energy_truncation_window.md`); the sliver just below
-`kpm_scale=1/2` where the elastic line is distorted while the moments are
-still under the bound; the truncated CVM regime (warned, about 2x the cost,
-still unconverged); `Thermal_Spin_Chain`'s cost and its variational band
-width; the MPO-set Hamiltonian and
-small-unit real-time evolution; v3's Krylov exponentiator's absolute error
-goal (`applyExp`) and v3's run-to-run `emax` noise, which is the whole of
-the ED-against-v3 KPM residual; `kpm_finite`'s `window_chain_kwargs` check;
-the reason for
-`julia_live`'s slowdown; `ShiftInv`'s `applyinverse(delta=)`; and the
-short `nt` defaults of `td_dynamical_correlator`. The variational
-correction vector (`cvm_solver="variational"`) keeps its operator
-(H-E0-omega)^2+eta^2 as an uncompressed operator set on v3 and
-`"python"` since 2026-12-01, so it no longer raises from 16 sites, but
-its weight is a lower bound that converges slowly in `cvm_maxm` near a
-pole (31% low at 14 sites with `cvm_maxm=32`) and it costs 9 times more
-per sweep on v3; it warns with its truncation loss and stays
-experimental, as a check of `submode="CVM_explicit"`, the direct solve
-of the resolvent that is the working route since 2026-12-02
-(`docs/known_issue_ddmrg_compressed_operator.md`, `docs/development.md`
-4.13 and 4.14). `julia_live` still squares a compressed MPO there, and
-its `CVM_explicit` still goes through `applyinverse`, which can return
-its start.
-The fixes of `docs/audit_2026_11_21_hole_hunt.md` left open: the ESR
-DMRG guard runs only when H conserves a charge that S^+_k changes; the
-ESR Krylov routes keep the free-spin band and neither grow nor warn; the
-`julia_live` side of the exact BiCGSTAB check was not measured; the cost
-of the exact check and of the ESR closing stage at real size was not
-measured; and v3's exact `bicstab` recurrence costs 2 to 4 times more
-where `maxm` limits the solve, with the divergence under truncation still
-open.
+The durable rules the hunts left are one line each, with the test that
+pins it, at the top of the rule file of their part of the code, and in
+full below those lines: `session.md` (ground state, session, dispatch and
+static observables), `thresholds.md`, `dynamics.md` (dynamical
+correlators and real-time evolution), `non-hermitian.md`, `thermal.md`
+(finite temperature), `mps-algebra.md`, `pyitensor.md` and `kondo.md`
+(Kondo, NRG and ESR-STM). Open that file and the finding before undoing a
+rule, by hand if the session reads with `cat` or `sed`.
 
 ## Hard problems go to Fable
 

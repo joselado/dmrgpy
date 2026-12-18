@@ -29,10 +29,86 @@ paths:
 # Ground state, session, dispatch and static observables
 
 These are durable rules the hole hunts left, with the mechanism and the
-numbers; CLAUDE.md keeps one line per rule. Each rule names the test that
-pins it. Do not undo one without reading its finding in `docs/audit_*.md`
-first. The file loads when `manybodychain.py`, `groundstate.py`, `mode.py`,
-`sites.py`, `vev.py` or a file under `entropytk/` is read or edited.
+numbers, each first in one line and then in full. Each rule names the test
+that pins it. Do not undo one without reading its finding in
+`docs/audit_*.md` first. The file loads when `manybodychain.py`,
+`groundstate.py`, `mode.py`, `sites.py`, `vev.py` or a file under
+`entropytk/` is read or edited.
+
+## The rules in one line
+
+Each durable rule of the hole hunts in one line, with the test that
+pins it. The rules in full, with the mechanism and the numbers, are
+below.
+
+- `restart()` is a cold start on every backend; only `restart=False` or an
+  explicit start keeps a warm state (`test_restart_drops_session_state.py`).
+- A state becomes the chain's normalized (`groundstate.unit_copy`), and a
+  zero state raises (`test_audit_2026_09_25b_session.py`).
+- Every correlator starts from `ground_state_on_session`, so it measures a
+  state the caller set (`groundstate.mark_injected`) and not the session's
+  own (`test_audit_2026_09_24b_groundstate.py`,
+  `test_audit_2026_09_24c_session.py`).
+- `groundstate.stored_answer_holds` is the one condition under which
+  `gs_energy`/`get_gs` return a stored answer
+  (`test_audit_2026_09_25b_session.py`).
+- `minimum_energy()` never sweeps a state the session holds without its
+  energy (`test_audit_2026_09_24c_session.py`).
+- An energy variance is `vev.energy_variance`, never `<H^2>-<H>^2` through
+  `vev(npow=2)` (`test_audit_2026_09_24c_fluctuation.py`).
+- A chain constructor keyword is a setting of the allowlist
+  `sites.SETTINGS`, assigned after `initialize()`; anything else raises
+  (`test_audit_2026_09_25_construction.py`,
+  `test_audit_2026_09_25b_construction.py`).
+- `mode.resolve_mode` lets only a chain pinned to `"ED"` override a call's
+  `mode=` (`test_audit_2026_09_25b_construction.py`).
+- The DMRG `vev` has no `**kwargs`: an unknown keyword raises, and so does
+  `T>0` (`test_audit_2026_10_23.py`).
+- `gs_energy_generalized` refuses a metric it cannot use, by a Python
+  exception on every backend, and the entropy of a site or a pair is that
+  of the normalized state (`test_audit_2026_10_23_leads.py`).
+- `julia_live` starts every DMRG solve from a random MPS, so its solves
+  vary run to run by solver noise (`test_audit_2026_09_25b_julia.py`).
+- A Hermitian ground-state solve on v3 and `"python"` checks the energy
+  change of its last sweep against `GS_SWEEP_TOL` = 1e-9 of the scale of
+  H, warns naming `nsweeps` (or `maxm`) and keeps `chain.gs_certificate`;
+  do NOT loosen it to quiet a test (`test_gs_convergence_check.py`).
+- One predicate, `correlationentropy._full_applies`, picks the default
+  `dmmode` in a sector and outside; do NOT add a condition to one branch
+  only (`test_audit_2026_11_21_corrmat.py`).
+- An explicit state is read as its ray and in its own sector on every
+  backend: `vev.multi_vev` and `EDchain.vev` take `unit_copy(wf)`,
+  `EDchain.state_vector` refuses an ED state of another sector, and the
+  ED readers keep no `**kwargs` sink (`test_audit_2026_12_06_edstate.py`).
+- An H set as an MPO is judged by the coefficient scale its
+  `StaticOperator` carries, never by |e0| unless the origin is unknown;
+  `get_charge_gap` refuses an unreachable target, solves the shifted
+  sector in a sector and bounds its penalty at 4 times the scale of H
+  (`test_audit_2026_12_06_misc.py`).
+- The start of a sector solve mixes permutations of one plan with
+  product states drawn from the sector, on `"python"` and on v3, so it
+  reaches every charge H conserves that the sector does not fix; a fresh
+  sector solve runs at full `maxm` from its first sweep, on v3 and on
+  `"python"` (`chain.SECTOR_FULL_MAXM`, `pyitensor.md`), since the ramp's
+  first sweeps chose such a charge too early, or cut it silently; do NOT
+  go back to permutations alone, and do NOT put a fresh sector solve back
+  on the ramp (`test_sector_start.py`,
+  `test_sector_conservation.py::test_a_sector_that_fixes_only_nf_reaches_every_sz`,
+  `test_audit_2026_12_10_dense_miss.py`).
+- The Nambu correlation entropy is -Tr G ln G (half the two-term sum),
+  `get_correlation_matrix` with wf= refuses a keyword it does not read,
+  and a boson maxnb outside 1..99 raises (`test_audit_2026_12_13_entangle.py`).
+- An excited-state variance is the exact <(H-<H>)^2>, never read off a
+  truncated H|psi> (`test_excited_state_variance.py`). The window of
+  `get_gs_degeneracy` is relative to the energy scale per site and to the
+  accuracy of the levels, with its level loop bounded by `nmax`; profile
+  readers in a sector read a component that changes a conserved charge as
+  an exact zero (`test_audit_2026_12_06_size.py`).
+- A state of another site set raises ValueError on v3 and `"python"`,
+  never aborts; v3 `dot` across two chains still works
+  (`test_audit_2026_12_10_low.py`).
+
+## The rules in full
 
 - **`restart()` is a cold start on every backend.** It calls the session's
   `clear_wavefunction()` (v2, v3, `"python"`), so `set_hamiltonian(H)`

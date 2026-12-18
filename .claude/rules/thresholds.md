@@ -31,10 +31,37 @@ paths:
 # Thresholds are relative to a scale of the problem
 
 These are durable rules the hole hunts left, with the mechanism and the
-numbers; CLAUDE.md keeps one line per rule. Each rule names the test that
-pins it. Do not undo one without reading its finding in `docs/audit_*.md`
-first. The file loads when a file that holds one of these thresholds is read
-or edited.
+numbers, each first in one line and then in full. Each rule names the test
+that pins it. Do not undo one without reading its finding in
+`docs/audit_*.md` first. The file loads when a file that holds one of these
+thresholds is read or edited.
+
+## The rules in one line
+
+Each durable rule of the hole hunts in one line, with the test that
+pins it. The rules in full, with the mechanism and the numbers, are
+below.
+
+- Every threshold is relative to a scale of the problem it acts on. An
+  operator whose largest coefficient is below 1 is brought into [1,2) by a
+  power of two and is left byte-identical at 1 or more; do NOT also scale
+  inside `Chain::nhdmrg` (`test_audit_2026_09_25_scale.py`,
+  `test_audit_2026_09_25b_{cvm,nh,cpp,ednum,mpobuilder}.py`).
+- The excited-state check floors its reference variance at 1e-12 S^2, S
+  from `groundstate.energy_scale`, factor 100, and every state, the ground
+  state included, also warns above 1e-10 S^2 naming maxm and nsweeps; do
+  NOT go back to an absolute floor, and do NOT raise the bound to quiet the
+  default maxm=30 (`test_excited_state_variance.py`,
+  `test_excited_variance_bound.py`).
+- A weak term is covered by a cutoff of the MPO build that is one per
+  bond; do NOT edit the vendored svdMPO for this
+  (`test_audit_2026_11_21_mpo_cutoff.py`).
+- The ED device Lanczos stops at eps times the spectral extent of its
+  tridiagonal matrix, and the v3 excited-state variance and the
+  `"python"` Davidson stop leave out the constant of H; do NOT read a
+  scale that carries the constant (`test_audit_2026_12_10_low.py`).
+
+## The rules in full
 
 - **Every threshold is relative to a scale of the problem it acts on.**
   Where a rule exists it is: multiply by the power of two that brings a

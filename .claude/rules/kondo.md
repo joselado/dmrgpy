@@ -50,6 +50,76 @@ These are the notes CLAUDE.md used to carry as its "STM/Kondo tunneling
 spectra" section; they load when a file under `kondospectrumtk/`, a Kondo
 test or a Kondo example is read or edited.
 
+## The rules in one line
+
+Each durable rule of the hole hunts in one line, with the test that
+pins it. The rules in full, with the mechanism and the numbers, are
+below.
+
+- The NRG tail of `nrgmps` has the same number of sites at every band D,
+  and its hand-over check is relative to the largest hopping of the head
+  (`test_audit_2026_11_21_nrg.py`).
+- The ESR Krylov basis is closed under the Korringa operators on ED, and
+  both Krylov routes end with a guard that raises naming `submode=None`
+  (`test_audit_2026_11_21_esr_krylov.py`).
+- The ESR band follows the drive on ED (`esrstm._ed_band`); DMRG warns
+  instead, and the Krylov routes keep the free-spin band
+  (`test_audit_2026_11_21_esr_window.py`).
+- The Krylov Kondo stop reads residual intervals: a Ritz state is in the
+  window when theta - r <= top (`test_audit_2026_11_21_kondo_krylov.py`).
+- On a chain in a Gaussian basis, `get_kondo_cloud` and
+  `get_kondo_screening` measure `fc.channels` and `lead=`/`bath=` as
+  original orbitals through `kondoscreening.original_orbitals`
+  (`test_audit_2026_12_06_gaussian.py`).
+- `ysr.get_stm_spectrum` reads the mark of a `set_gs()` state only from
+  a live ED object, `get_kondo_screening` reads a frozen impurity charge
+  from H, `get_kondo_cloud` sums the spins of an impurity of several
+  sites, and the `e_cut` check of the leading-log flow has a second-order
+  term (`test_audit_2026_12_10_kondo.py`; the STM mark in the full suite
+  only).
+- The hand-over basis at B = 0 is closed under the spin flip for every
+  2Sz, a truncated 2Sz = 0 head included, which is not an eigenstate of
+  R and otherwise handed over its up or its down spectrum by chance; do
+  NOT give it the plain basis back (`test_audit_2026_12_13_handover.py`,
+  full suite only).
+- The cluster route refuses its arguments and keywords before any solve,
+  refuses a cluster that breaks the spin flip (`FLIP_TOL` = 1e-6, not
+  REAL_TOL), and fails an inf or NaN certificate; `spin_states` steps
+  from the measured S (`test_audit_2026_12_13_cluster.py`).
+- TASK on a `"python"` head takes the real gauge only for a real H and a
+  drop of at most 1e-12, and its apply is matmul on laid-out operands
+  (`test_audit_2026_12_13_task.py`).
+- The spin route takes the joined basis at any field and joins the other
+  members of a head of S >= 1 (`su2="auto"`), and its TASK warns naming
+  nkry on the change of the curve only; the exact route switches its flip
+  average off when a field splits the spectra
+  (`test_audit_2026_12_13_spinroute.py`, `test_audit_2026_12_13_tail.py`;
+  the triplet head in the full suite only).
+- `charge_scan` reports the spread of a sector with one solve at maxm as
+  None and warns naming starts; do NOT report it as 0
+  (`test_audit_2026_12_13_scanspread.py`).
+- `su2="auto"` refuses a shell that records a field, and the critical
+  coupling of two channels refuses a bracket without the critical point
+  (`test_nrgsu2.py`, `test_nrg_interleaved.py`).
+- The inline TASK cache of a cluster head keys the backend and precision
+  of the run; do NOT put them into `_tip_task_key`
+  (`test_nrgclustermps_deferred_task.py`).
+- TASK on a head with no `head_scan` warns when its lowest Ritz energy is
+  below -E0_TOL of the head energy; do NOT key it on a `charge_scan` head
+  (`test_nrgclustermps_sector.py`).
+- A surrogate chain of several spins has its block charges chosen before
+  a sector solve: the split of least block energy with J12 = 0, each
+  parity in turn with J12; with a hopping, the single solve competes with
+  every parity once a block parity is definite to `PARITY_GATE`; do NOT
+  pin a split under J12, and do NOT gate on |t_b|
+  (`test_ysr_parity.py::test_dimer_on_the_free_spin_side`).
+- A cold sector solve of a surrogate chain whose blocks no term joins
+  warns above `COLD_SPLIT_TOL` of the exact sector energy, the block
+  energies by ED plus the constant of H; its cure is open
+  (`test_ysr_parity.py::test_a_cold_sector_solve_in_a_wrong_split_warns`).
+
+## The notes in full
+
 Since the test reduction of 2026-12-13 (`docs/test_suite_reduction.md`),
 a sentence below that says a speedup is "pinned by a count of what it
 saves" may have lost that test: the memory counts (`tracemalloc`) and most
@@ -1710,8 +1780,8 @@ the mixed basis they need comes only from the dense eigh
 
 ## The durable rules of the 2026-11-21 hunt, as CLAUDE.md stated them
 
-CLAUDE.md keeps one line for each of these three rules. This is the full
-statement it used to carry; the sections above have the measurements.
+The one line of each of these three rules is at the top of this file.
+This is the full statement CLAUDE.md used to carry; the sections above have the measurements.
 
 - **The ESR Krylov basis is closed under the Korringa operators on ED**:
   every eigenstate below the window and a closing block Krylov stage from

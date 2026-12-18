@@ -14,6 +14,63 @@ bullet; they load when a file under `pyitensor/` is read, written or
 edited. What `pyitensor/` is, and where it sits in the dispatch, is still
 in CLAUDE.md.
 
+## The rules in one line
+
+Each durable rule of the hole hunts in one line, with the test that
+pins it. The rules in full, with the mechanism and the numbers, are
+below.
+
+- `"python"` DMRG mixes noise into its Lanczos starts (`_noisy_start`), on
+  the first sweep of a fresh start only; do NOT remove it and do NOT widen
+  it (`test_audit_2026_10_23_leads.py`).
+- The first sweep of a fresh plain `"python"` solve is Lanczos
+  (`dmrg.FRESH_SWEEP_LANCZOS`); do NOT go back to Davidson there. On every
+  session backend a plain solve that leaves a site of `fc.penalized` empty
+  or doubly occupied is solved again with a `FrozenChargeWarning`
+  (`test_frozen_spin_charge.py`).
+- A real H from a real state is swept in float64 on `"python"`
+  (`backend.real_arithmetic`, `chain._real_mpo` refuses rather than cuts),
+  and the state leaves the solve complex128; a store that may receive the
+  values of several arrays is `backend.zeros_for`, never a dtype taken from
+  one of them (`test_python_real_arithmetic.py`).
+- The sum of H and the charge penalty of a `"python"` sector solve is the
+  direct sum, never compressed (`test_audit_2026_11_15_sector.py`).
+- The block-sparse ground state of a `"python"` sector (`qndmrg.py`, on
+  only where `qndmrg.extra_charge` finds no charge beyond the sector's)
+  takes its MPO from the automaton compressed by charge blocks, never from
+  `Chain.H` (`test_sector_block_guard.py`, `test_sector_block_dmrg.py`).
+- The density-matrix apply and sum of `"python"` run on arrays with K and
+  K^dag folded into one Q per site; do NOT go back to contracting them one
+  at a time, and pass `right_orthogonal=` to the sum only for an input
+  you built (`test_pyitensor_densitymatrix_kernels.py`).
+- The `"python"` DMRG local solves and the Hermitian steps of `tdvp.py`
+  take the in-place matvec, and the two-site splits of both the thin SVD;
+  the non-Hermitian TDVP steps (the Lindbladian) keep the transposing plan
+  and the Gram split, CBE-TDVP and the iDMRG window keep the transposing
+  plan, and the default of `svd()` is unchanged. Do NOT extend either to
+  non-Hermitian TDVP or to `svd()` without `test_lindblad.py` and
+  `test_nrgmps.py` (`test_matvec_vector_in_place.py`,
+  `test_tdvp_reuse.py`).
+- A `"python"` sector ground state is projected into its sector by its
+  grading before its energy is read, silently up to the loss its
+  truncation explains, with a warning above it, and raises only above
+  half of the weight; the leak enters at a truncated split, so another
+  dense sweep brings it back (`test_audit_2026_12_10_sector_leak.py`).
+- A `"python"` KPM recursion in a sector projects every Chebyshev vector
+  into its sector (`chain.KPM_SECTOR_PROJECT`, `Grading.project`, which
+  neither restores the norm nor refuses); do NOT drop it, since the leak
+  sits outside the window and grows (`test_python_sector_kpm_leak.py`).
+- The KPM recursion on a device (`kpmdevice.py`, `kpm_device.jl`) makes
+  one truncation per step, times the eigh on the host and on the card, and
+  asks for full float32 products; do NOT fix the place of the eigh from
+  one card, and do NOT multiply outside a kernel (TF32)
+  (`test_kpm_device_recursion.py`).
+- KPM in a sector for a pair that changes the charge runs each channel
+  in the sector it reaches, with that sector's window, on every backend
+  (`kpmsector.py`, `docs/development.md` 4.8a); the default sector check
+  of an operator stays for every other caller
+  (`test_kpm_sector_charged.py`).
+
 ## A new method also runs on the GPU
 
 New `pyitensor` methods are written to run on the GPU as well, whenever
@@ -186,7 +243,8 @@ reference the machine is tested against in
 
 ## DMRG mixes noise into its Lanczos starts
 
-This is a durable rule of the hole hunts; CLAUDE.md keeps one line of it.
+This is a durable rule of the hole hunts; its one line is at the top of
+this file.
 `pyitensor/dmrg.py`'s `_noisy_start` adds a random vector of relative
 weight `noise`, from its own generator reseeded per `dmrg()` call, on the
 first sweep of a fresh start only; without it a state that falls into one sector of an exact

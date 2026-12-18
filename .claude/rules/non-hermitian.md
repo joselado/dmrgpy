@@ -16,11 +16,36 @@ paths:
 # Non-Hermitian Hamiltonians
 
 These are durable rules the hole hunts left, with the mechanism and the
-numbers; CLAUDE.md keeps one line per rule. Each rule names the test that
-pins it. Do not undo one without reading its finding in `docs/audit_*.md`
-first. The file loads when `nhdmrg.py`, `nhlevels.py`, `pyitensor/nhdmrg.py`
-or a file under `nonhermitian/` is read or edited. The Ritz tie window is in
-`.claude/rules/thresholds.md`.
+numbers, each first in one line and then in full. Each rule names the test
+that pins it. Do not undo one without reading its finding in
+`docs/audit_*.md` first. The file loads when `nhdmrg.py`, `nhlevels.py`,
+`pyitensor/nhdmrg.py` or a file under `nonhermitian/` is read or edited. The
+Ritz tie window is in `.claude/rules/thresholds.md`.
+
+## The rules in one line
+
+Each durable rule of the hole hunts in one line, with the test that
+pins it. The rules in full, with the mechanism and the numbers, are
+below.
+
+- NH-DMRG sweeps the transposed left state, H^T|wl> = E|wl>, on v2, v3 and
+  `"python"`; do not go back to the adjoint left state
+  (`test_audit_2026_11_15_nh.py`).
+- A non-Hermitian `gs_energy()` on DMRG is imaginary time first
+  (`nh_gs_method`, `nhlevels.py`), with its pair checked by the certificate
+  of `nhdmrg()` (`test_audit_2026_11_21_nh.py`, `test_nh_levels.py`).
+- ED orders a non-Hermitian spectrum by real part first
+  (`algebra.eigen_order`), and takes the left state by its eigenvalue
+  (`test_audit_2026_11_21_nh.py`).
+- The steady state of a Lindblad chain is the member of the zero set that
+  carries a trace, warned when not unique (`test_audit_2026_12_13_lindblad.py`).
+- `"python"` NH-DMRG holds a sector by grading (masked local solves, a
+  block-wise isometry), not by the charge penalty; when both routes miss
+  the certificate the pair of smaller backward error is kept, and EX on
+  ED takes its left states by eigenvalue (`test_audit_2026_12_06_nh.py`;
+  the pair of smaller backward error in the full suite only).
+
+## The rules in full
 
 - **NH-DMRG sweeps the transposed left state.** Inside every v2, v3 and
   `"python"` sweep the left state is ITensorNHDMRG.jl's own,

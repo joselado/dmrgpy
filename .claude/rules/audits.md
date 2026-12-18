@@ -1,0 +1,129 @@
+---
+paths:
+  - "docs/audit_*.md"
+  - "docs/numerical_changes.md"
+  - "docs/test_suite_reduction.md"
+  - "tests/test_audit_*.py"
+  - ".claude/skills/hole-hunt/**"
+---
+
+# The audits: the records, their scope and what is left open
+
+This is the part of CLAUDE.md's section on the audits that matters only
+when a hunt runs or a record is read: the list of the records, what every
+hunt leaves out by construction, and what the records leave open. It
+loads when a record, the ledger, a regression file of a hunt or the
+`hole-hunt` skill is read or edited. The durable rules the hunts left are
+in the rule file of their part of the code, one line each at the top and
+in full below.
+
+## The records
+
+Ten hole hunts, a fix pass and one review ran between 2026-08 and
+2026-11-21, each hunt a multi-lens search for numbers that are plausible and
+wrong, with every finding reproduced, handed to a reviewer briefed to refute
+it, and fixed: `docs/audit_2026_08_hole_hunt.md` (21 findings),
+`docs/audit_2026_09_hole_hunt.md` (36), `docs/audit_2026_09_24_hole_hunt.md`
+(16), `docs/audit_2026_09_24b_hole_hunt.md` (18),
+`docs/audit_2026_09_24c_hole_hunt.md` (18),
+`docs/audit_2026_09_25_open_items.md` (ten open items, a fix pass rather
+than a hunt) and `docs/audit_2026_09_25b_hole_hunt.md` (29, all fixed on
+2026-09-26 together with its leads), followed by the 2026-09-26 review of
+`"python"` real-time evolution (regressions in
+`tests/test_pyitensor_time_evolution_review.py`, measurements in
+`docs/numerical_changes.md`, leads ranked in
+`docs/time_evolution_improvement_plan.md`), and by
+`docs/audit_2026_10_hole_hunt.md` (7, over the TASK correlator and the Kondo
+spectrum on fermion chains, all fixed on 2026-10-23), and by
+`docs/audit_2026_10_23_hole_hunt.md` (four bugs and one performance item,
+over the least-covered areas rather than a commit; the bugs fixed the same
+day, and its nine leads reviewed the same day into six more findings, all
+fixed), and by `docs/audit_2026_11_hole_hunt.md` (17 findings over the Kondo
+machinery, bugs and measured hot spots together, 16 fixed on 2026-11-12; its
+rules are in `.claude/rules/kondo.md`), and by
+`docs/audit_2026_11_21_hole_hunt.md` (22 findings over the 158 commits since
+that one, hunted by read-only agents with every repro run by the lead, all
+fixed on 2026-11-21; three only in part: finding 1 on DMRG is a guard rather
+than a closing stage, finding 3's DMRG half warns, and finding 4 warns on
+DMRG and keeps the free-spin band on the Krylov routes). The night of
+2026-12-06 added `docs/audit_2026_12_06_hole_hunt.md` (23 findings over the
+68 commits since, hunted with repros run on a second workstation and every
+finding reviewed, all fixed the same night). Two more hunts over the night's
+own work followed before the morning: `docs/audit_2026_12_06b_hole_hunt.md`
+(7 findings, the v3 half of the sector start left open) and
+`docs/audit_2026_12_06c_hole_hunt.md` (5 findings, all fixed). The night of
+2026-12-10 added `docs/audit_2026_12_10_hole_hunt.md` (17 findings: 15 from
+an eight-lens hunt over the 28 commits since, one, the global subspace
+expansion, found during its fix pass, and one, a silent wrong block of a
+`"python"` sector solve, found by the measurement of the `qndmrg` gate the
+next morning; all fixed but one, which is the author's choice, and the last
+in part). The night of 2026-12-12 added `docs/audit_2026_12_13_hole_hunt.md`
+(12 findings over the 37 commits of the cluster NRG with an MPS head, bugs
+and speed together, read-only hunters with every repro run by the lead, all
+fixed the same night, and four more from a second hunt over those fixes,
+three fixed, and seven from a third hunt over the NRG tail and the spin
+route, all fixed, two in part, and eight from a fourth over the sector
+solve, the superconducting substrate and the infinite chains, six fixed and
+two left as picks, and five from a fifth over the Lindblad chain, the
+entanglement readers and the boson chains, all fixed, then a sixth of six
+lenses and a seventh, a workflow of twenty, whose confirmed wrong numbers
+are fixed but for three left open, and the YSR ones uncommitted at the end
+of the night). The night of 2026-12-17 added
+`docs/audit_2026_12_18_hole_hunt.md` (11 findings over the merges of that
+night, 10 fixed, one in part, and one withdrawn). One more record is not a
+hunt: `docs/audit_2026_11_15_hole_hunt.md` holds four defects found by the
+2026-11-15 backend benchmark, one fixed at the size it was found at, two
+fixed on 2026-12-06 and one open (see "Left open" below).
+
+## Out of scope by construction
+
+**Out of scope by construction** for every hunt: the vendored ITensor and
+TDVP folders, the three legacy quirks `.claude/rules/cpp-backend.md` lists
+as deliberately reproduced (`evoloperator()`'s z^3/6 term on `H2`, the
+`"moise"` key, the unreachable `"tevol_fit_td"` branch), the open
+`docs/known_issue_*.md` items, and what `ROADMAP.md` marks as absent by
+design.
+
+## Left open
+
+Left open and recorded as such, in the records' "Left open" and "New leads"
+sections: one of the four findings of `docs/audit_2026_11_15_hole_hunt.md`,
+from the 2026-11-15 backend benchmark: the `"julia_live"` Sz=0 sector solve
+going wrong from 56 sites at `maxm=128` is still open (the `"python"` one
+and the `"python"` `randomMPS` overflow near 300 sites were fixed on
+2026-12-06), and the lead of its finding 3, fixed at 10 sites: on the
+PT-symmetric XX chain, several eigenvalues with one real part, one NH-DMRG
+attempt in three still stalls at 12 sites and the attempts stall at 14
+(ITensorNHDMRG.jl does worse), while the imaginary-time route, now
+`get_nh_levels()` and the default of `gs_energy()`, finds the distinct
+levels of smallest real part up to 16 sites (9 of 9 there on `"python"`, 8
+of 9 on v3 at maxm=30; its stored pair passes the certificate at maxm=64, at
+maxm=30 neither route does and the better pair is kept with a warning); the
+`kpm_energy_truncate` window problem outside its worst regime
+(`docs/known_issue_kpm_energy_truncation_window.md`); the sliver just below
+`kpm_scale=1/2` where the elastic line is distorted while the moments are
+still under the bound; the truncated CVM regime (warned, about 2x the cost,
+still unconverged); `Thermal_Spin_Chain`'s cost and its variational band
+width; the MPO-set Hamiltonian and small-unit real-time evolution; v3's
+Krylov exponentiator's absolute error goal (`applyExp`) and v3's run-to-run
+`emax` noise, which is the whole of the ED-against-v3 KPM residual;
+`kpm_finite`'s `window_chain_kwargs` check; the reason for `julia_live`'s
+slowdown; `ShiftInv`'s `applyinverse(delta=)`; and the short `nt` defaults
+of `td_dynamical_correlator`. The variational correction vector
+(`cvm_solver="variational"`) keeps its operator (H-E0-omega)^2+eta^2 as an
+uncompressed operator set on v3 and `"python"` since 2026-12-01, so it no
+longer raises from 16 sites, but its weight is a lower bound that converges
+slowly in `cvm_maxm` near a pole (31% low at 14 sites with `cvm_maxm=32`)
+and it costs 9 times more per sweep on v3; it warns with its truncation loss
+and stays experimental, as a check of `submode="CVM_explicit"`, the direct
+solve of the resolvent that is the working route since 2026-12-02
+(`docs/known_issue_ddmrg_compressed_operator.md`, `docs/development.md` 4.13
+and 4.14). `julia_live` still squares a compressed MPO there, and its
+`CVM_explicit` still goes through `applyinverse`, which can return its
+start. The fixes of `docs/audit_2026_11_21_hole_hunt.md` left open: the ESR
+DMRG guard runs only when H conserves a charge that S^+_k changes; the ESR
+Krylov routes keep the free-spin band and neither grow nor warn; the
+`julia_live` side of the exact BiCGSTAB check was not measured; the cost of
+the exact check and of the ESR closing stage at real size was not measured;
+and v3's exact `bicstab` recurrence costs 2 to 4 times more where `maxm`
+limits the solve, with the divergence under truncation still open.
