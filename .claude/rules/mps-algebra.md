@@ -108,8 +108,8 @@ below.
 - **Sums of MPO-MPS products are truncated by a random sketch.** Since
   2026-12-17 `compress_method="auto"` takes it on `"python"` and v3 in KPM,
   NH-KPM, BiCGSTAB, and from the sizes `SKETCH_APPLY_BOND`,
-  `SKETCH_SUM_STATES` and `SKETCH_PRODUCT_BOND` in one apply, one sum and
-  one MPO product (`docs/development.md` 4.17). Three things not to undo.
+  `SKETCH_SUM_STATES` and `SKETCH_PRODUCT_BOND` (100 on `"python"`, 1 on
+  v3 since 2026-12-18b) in one apply, one sum and one MPO product (`docs/development.md` 4.17). Three things not to undo.
   The last sweep, from 1.5 chi to chi, stays: without it a recursion keeps
   the error of the sketch at every step. The value goes to the session in
   the setter and wherever a session is built: pushed only at the entries of

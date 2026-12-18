@@ -12,7 +12,7 @@ missing routes, then speed, then new methods.
 Under `compress_method="auto"` the sketch takes a truncated sum that
 contains an MPO-MPS product from the sizes `SKETCH_APPLY_BOND` (3 on both
 backends), `SKETCH_SUM_STATES` (3 on `"python"`, 2 on v3) and
-`SKETCH_PRODUCT_BOND` (100). On `"python"` and v3 this covers KPM, NH-KPM,
+`SKETCH_PRODUCT_BOND` (100; on v3 1 since the 2026-12-18b hunt). On `"python"` and v3 this covers KPM, NH-KPM,
 BiCGSTAB, the residual of a linear solve, ROOTN's Lanczos basis, the CLIK
 residuals, every `apply_operator` (so `A*wf`, `exponential()` and each
 factor of the Taylor anneal of the purification), and on v3 also the
@@ -75,7 +75,9 @@ itself needs a decision, since pairs at working bond dimension will warn
 and retry more often. `excited._measure_nh_residuals` already takes
 `max(tol, NH_EXCITED_CUTOFF_FACTOR*sqrt(cutoff))` on MPS.
 
-**The same random states at every call.** Each apply, sum and product
+**The same random states at every call.** (Superseded: since the
+2026-12-18b hunt, finding 5, a public call carries one generator over its
+operations; see `docs/development.md` section 4.17.) Each apply, sum and product
 draws its random product states from seed 0 (`sketched_sum` with no
 generator, and `std::mt19937_64 rng(0)` in v3's `apply_mpo`,
 `sum_mps_weighted`, `combination_norm` and `gse_add_basis`). Inside one

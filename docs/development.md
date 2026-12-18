@@ -3718,11 +3718,13 @@ Notable, deliberate implementation details (not bugs to "fix"):
   (`Chain.sum_mps_weighted(method="exact")`, the direct sum truncated
   once), and the left state from the same steps under `H^\dagger`
   started at the conjugate of the right one. The pair goes through
-  `nhdmrg()`'s own
-  certificate (`nhdmrg._certificate`) and is stored by
-  `nhdmrg.store_nh_pair`, the storage NH-DMRG uses; a failed certificate
-  runs `nhdmrg()` and keeps the pair of smaller residual (marked
-  unconverged if it is still above the tolerance), and a raised route
+  `nhdmrg()`'s certificate and is stored by `nhdmrg.store_nh_pair`, the
+  storage NH-DMRG uses. The certificate of truncated MPS arithmetic
+  (`nhdmrg._certificate`) decides the route: a failed one runs `nhdmrg()`
+  and keeps the pair of smaller exact backward error (marked unconverged
+  if it is still above the tolerance). The certificate that is stored and
+  warned on is the exact residual (`nhdmrg.measure_exact`, 2026-12-18b
+  hunt, finding 4). A raised route
   goes to `gs_energy_nhdmrg` with the same keywords. v2, `julia_live` (its own branch, ITensorNHDMRG.jl), a
   conserved sector and v3 below 3 sites stay on NH-DMRG. The grid is in
   units of the largest coefficient off the identity, so an offset does not
