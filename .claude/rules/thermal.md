@@ -9,6 +9,7 @@ paths:
   - "tests/test_audit_*metts*.py"
   - "tests/test_metts*.py"
   - "tests/test_thermal*.py"
+  - "tests/test_audit_2026_12_18b_session.py"
 ---
 
 # Finite temperature: purification and METTS
@@ -28,8 +29,9 @@ below.
 - `Thermal_Spin_Chain.anneal()` is order-8 Taylor steps at `dtau*W <= 2`
   (`test_audit_2026_09_25b_thermal.py`).
 - `Thermal_Spin_Chain.get_gs()` returns its stored state only under
-  `thermal.purification_key`; do NOT go back to a short circuit on
-  `computed_gs` alone (`test_audit_2026_11_21_thermal.py`).
+  `thermal.purification_key`, which holds `compress_method`; do NOT go
+  back to a short circuit on `computed_gs` alone
+  (`test_audit_2026_11_21_thermal.py`, `test_audit_2026_12_18b_session.py`).
 - A collapse basis METTS cannot sample with is refused
   (`mettsvev._check_basis`), which refuses every fermion chain (the
   author's pick); do NOT go back to a list of diagonal names
@@ -62,8 +64,9 @@ below.
   applications (`test_audit_2026_09_25b_thermal.py`).
 - **`Thermal_Spin_Chain.get_gs()` returns its stored state only under the
   key it was purified under** (`thermal.purification_key`: T, the
-  `anneal_*` settings, `mode`, the backend and `groundstate.solver_key`),
-  read before any solve. Do NOT go back to a short circuit on `computed_gs`
+  `anneal_*` settings, `mode`, the backend, `groundstate.solver_key` and,
+  since the 2026-12-18b hunt, `compress_method`, which every factor of the
+  Taylor anneal reads), read before any solve. Do NOT go back to a short circuit on `computed_gs`
   alone, or to a setter on T alone (`test_audit_2026_11_21_thermal.py`).
 - **A collapse basis METTS cannot sample with is refused** by both calls on
   every backend (`mettsvev._check_basis`): a non-Hermitian name, or names

@@ -27,6 +27,7 @@ paths:
   - "tests/test_kpm*.py"
   - "tests/test_task*.py"
   - "tests/test_audit_2026_12_18b_start.py"
+  - "tests/test_audit_2026_12_18b_session.py"
 ---
 
 # Dynamical correlators and real-time evolution
@@ -103,6 +104,9 @@ below.
   on every route but `kpm_energy_truncate`, and the distribution follows
   `kpmmaxm` with the truncation check
   (`test_audit_2026_12_10_kpm_session.py`).
+- The `kpm_energy_truncate` flag reaches the session for its own KPM
+  call only and is pushed off in a `finally`; do NOT leave it on the
+  session (`test_audit_2026_12_18b_session.py`).
 - The global subspace expansion keeps the state: a floor against the
   unprojected norm, a second projection, and a certificate that returns
   the input with a warning; v3 runs dmrgpy's own copy, not the vendored
@@ -192,6 +196,16 @@ below.
   moments. `julia_live` has it too since 2026-12-15
   (`kpm.jl::kpm_first_moments_exact`). Do NOT put a floor on `kpmmaxm` instead
   (`test_audit_2026_12_10_kpm_session.py`).
+- **The `kpm_energy_truncate` flag holds for its own KPM call.**
+  `kpmdmrg` pushes it to the session before the call and pushes False in
+  a `finally`. The "python" session reads the flag in `_takes_sketch` for
+  every later operation, and `kpmsector`'s `general_kpm` does not push
+  it, so a flag left on sent every later sketched operation to the
+  deterministic route, ten times slower, and ran a later KPM of a charged
+  pair in a sector energy-truncated and without its doubling check:
+  0.56, 2.7e-2 and 2.1e-3 of the peak off ED at `kpmmaxm` 5, 8 and 12,
+  silent, where a fresh chain warns (10-site t-V chain at Nf = 5,
+  2026-12-18b hunt, `test_audit_2026_12_18b_session.py`).
 - **`submode="TD"`/`"TDZ"` return the two-sided transform** written in
   terms of forward runs only, `(F[(A,B)] + conj(F[(B^dagger,A^dagger)]))/2`
   (`timedependent.lehmann_density_from_one_sided`), collapsing to `Re F`

@@ -4779,3 +4779,79 @@ Chains with J12 or a hopping between the baths, blocks above
 `BLOCK_ED_DIM` states and the routes of `surrogate` and `paritystate` are
 not checked and do not move. Pinned by
 `tests/test_ysr_parity.py::test_a_cold_sector_solve_in_a_wrong_split_warns`.
+
+## The 2026-12-18b hole hunt of the random sketch
+
+The record is `docs/audit_2026_12_18b_hole_hunt.md`.
+
+After a KPM with `kpm_energy_truncate=True`, a "python" session no
+longer keeps the flag (finding 3). Every later operation of that
+session takes the `"auto"` route again: `<gs|H H|gs>` on the chain of
+the record, 22.862041711132 before, now 22.862041683432, ten times
+faster. A later KPM of a charged pair in a sector is now the KPM of a
+fresh chain, with its doubling check and its warning: a 10-site t-V
+chain at Nf = 5, (C4, Cdag4), `kpmmaxm` 5, 8 and 12, was 0.56, 2.7e-2 and
+2.1e-3 of the peak off ED and silent; it is now 0.46, 2.6e-2 and 1.8e-3,
+warned where a fresh chain warns (pinned by
+`tests/test_audit_2026_12_18b_session.py::test_a_sector_kpm_after_an_energy_truncated_one_is_the_fresh_one`).
+A session that never ran an energy-truncated KPM does not move.
+
+`Thermal_Spin_Chain.get_gs()` purifies again after `compress_method`
+changes on the same object (finding 6). Before, the stored state came
+back: 8-site J1-J2 chain at T = 0.5, `maxm=12`, v3, `"auto"` then
+`"deterministic"`, -2.04916344 before, now -2.05109855, the energy of a
+fresh `"deterministic"` purification (pinned by
+`tests/test_audit_2026_12_18b_session.py::test_a_new_compress_method_purifies_again`).
+
+A two-site start from B|GS> takes a global subspace expansion (Krylov
+order 3, cutoff 1e-8) when a term of H reaches beyond its neighbour and
+a bond of the start is below the full one, on "python" and v3 (findings
+1 and 2). It reaches `CVM_explicit`, `CVMimag`, `get_gr()`,
+`applyinverse` by the sweep, TD and TDZ with `"TDVP"`, `"AUTO"` and
+`"TDVP_CBE"`, and `evolve_and_measure` with `"TDVP_CBE"`. On
+`Spinful_Fermionic_Chain` the end orbitals were trapped with the
+particle in place, silently. Hubbard chain at U = 2, `maxm=64`, k = 0,
+error relative to the ED peak: `CVM_explicit` 0.54 (4 sites) and 0.785
+(6 sites), now 1e-11 and 5e-10; `get_gr` 0.59, now 1e-11; the sweep
+`applyinverse` 0.76 and 1.24, now 4e-11; `CVMimag` 0.78, now 0.10 with
+its own warning; TD 0.785, now 1.7e-7 ("python") and 3.1e-7 (v3); TD
+with `"TDVP_CBE"` now 1.1e-6 and 4.2e-6; TDZ 0.790, now 2.6e-5;
+`evolve_and_measure` with `"TDVP_CBE"` on "python" 0.198, now 5.2e-8.
+On a chain whose H skips a site the middle orbitals move too, toward
+ED, at 1e-7 and below. First-neighbour chains do not move on "python",
+and on v3 by less than its own run-to-run spread. v3 TD at 8 sites and
+`maxm=64` still keeps the old value of the end orbital (left open in the
+record). Pinned by `tests/test_audit_2026_12_18b_start.py`.
+
+The NH-DMRG certificate that is stored and warned on is the exact
+residual of the pair, on v3 and "python" (finding 4). It read 2.5 to 21
+times low where `maxm` limits the pair: 12-site Heisenberg chain with
+0.3i Sz_0, `maxm=12`, 7.5e-5 and silent before, 1.10e-3 now, with a
+warning naming `maxm`. When both routes of the imaginary-time
+`gs_energy()` miss, the pair of smaller exact backward error is kept:
+on 10 sites at `maxm=12` the energy was -4.2214240 and is now
+-4.2214217, both warned. `tol=None` is now max(1e-4, 5 sqrt(cutoff)),
+which moves nothing below a cutoff of 4e-10. Pinned by
+`tests/test_audit_2026_12_18b_nhcert.py`.
+
+A public call that runs a sequence of sketched operations carries one
+generator, seeded with 0 at its start, on "python" and v3 (finding 5).
+A single operation and a whole script still repeat bit for bit. The
+Taylor anneal of `Thermal_Spin_Chain` on 10 spins (J1-J2-J3 Heisenberg
+1, 0.5, 0.25, T = 0.05), energy minus ED at `maxm=24`: 7.69e-4 before,
+5.10e-4 now on "python" (1.60 to 1.06 times the deterministic route),
+7.67e-4 to 5.18e-4 on v3 (1.45 to 0.98 times). ROOTN moves by about
+1e-3 of the peak (10 spins, `maxm=16`, w = 1.0: 0.210196 to 0.210002 on
+"python"), and the MPO real-time route of "python" inside its
+truncation error (`maxm=8`, TD, w = 0.4: 0.095436 to 0.093101). Pinned
+by `tests/test_audit_2026_12_18b_sketch.py`.
+
+On v3 every MPO product takes the sketch (`SKETCH_PRODUCT_BOND` 100 to
+1, finding 7). Results move at rounding: TDZ with `tevol_method="MPO"` on
+20 sites by 6e-11 to 9e-11 of the peak, `exponential()` by 2e-11.
+
+The residuals of CLIK-MPS (`exact_residuals=True`) start their sketch at
+the cap on both backends, the author's pick. At 16 spins on v3
+(all-to-all XXZ, `maxm=32`) they move by at most 7e-5 of their value
+(the smallest 2.451028e-3 to 2.451015e-3), with the Krylov eigenvalues
+unchanged; at 12 spins by 4e-11.

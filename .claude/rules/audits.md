@@ -70,7 +70,10 @@ lenses and a seventh, a workflow of twenty, whose confirmed wrong numbers
 are fixed but for three left open, and the YSR ones uncommitted at the end
 of the night). The night of 2026-12-17 added
 `docs/audit_2026_12_18_hole_hunt.md` (11 findings over the merges of that
-night, 10 fixed, one in part, and one withdrawn). One more record is not a
+night, 10 fixed, one in part, and one withdrawn). The same day added
+`docs/audit_2026_12_18b_hole_hunt.md` (7 findings of a three-lens hunt
+over the random sketch, from the plan `docs/sketch_plan.md`: all fixed,
+one in part on v3). One more record is not a
 hunt: `docs/audit_2026_11_15_hole_hunt.md` holds four defects found by the
 2026-11-15 backend benchmark, one fixed at the size it was found at, two
 fixed on 2026-12-06 and one open (see "Left open" below).
@@ -126,4 +129,13 @@ Krylov routes keep the free-spin band and neither grow nor warn; the
 `julia_live` side of the exact BiCGSTAB check was not measured; the cost of
 the exact check and of the ESR closing stage at real size was not measured;
 and v3's exact `bicstab` recurrence costs 2 to 4 times more where `maxm`
-limits the solve, with the divergence under truncation still open.
+limits the solve, with the divergence under truncation still open. The fixes of
+`docs/audit_2026_12_18b_hole_hunt.md` left open: v3's
+`global_subspace_expand` truncates an expanded bond above `maxm` with an
+SVD that drops the zero-weight Krylov directions, so v3 TD of an end
+orbital of a spinful chain is still trapped at 8 sites and `maxm=64`;
+`julia_live` was not checked for the trap of a start that skips a site;
+the floor of the exact NH certificate, 5 sqrt(cutoff), was measured to
+30 sites only; and the "python" `TDVP_GSE` expansion, TDZ on the MPO
+route, CLIK-MPS and a loop of `A*wf` written by the user still draw seed
+0 at each operation.
