@@ -2515,6 +2515,15 @@ def tip_task_poles(c, u, nkry=90, tol=None, w_join=None, window=None,
     sector state (a re-solve without the sector) every pole would belong
     to another state, so a mismatch above E0_TOL raises.
 
+    The lowest Ritz energy of P(H - E0)P over both spins is kept as
+    lowest_ritz. It is a Rayleigh quotient of a state of charge Nf -+ 1,
+    so a negative one proves a state below the head: the head is not the
+    lowest state over the charges, or its truncation error exceeds its
+    gap to that charge (hole hunt of 2026-12-18, finding 10). Below
+    -E0_TOL of the head energy it warns, unless the head carries the
+    record of charge_scan, whose own warning judges the sector of a
+    sector= head (head_scan, saved with the inputs as scanned).
+
     The result is kept on c under u, nkry, tol, the join (w_join, window,
     join), T, b, the head energy and maxm, and the backend and precision
     of the run (_run_setting), since TASK does not depend on the tail: a scan over keep of one head reads it once (the size ladder
@@ -2567,9 +2576,12 @@ def _head_task_inputs(c, orbitals):
     state and H compressed, once per head), per orbital u in spins[u] the
     starts and sum rule of a^dag_{u up} and of a^dag_{u dn} (Wo, sums, nx),
     and the values the run reads of the chain: head_energy and tD (the e0
-    guard), maxm (the key) and hmax (the stop)."""
+    guard), maxm (the key), hmax (the stop) and scanned (the head carries
+    the record of charge_scan, whose warning judges its sector, so the
+    sector guard of _tip_task_run stays silent)."""
     out = dict(head_energy=getattr(c, "head_energy", None),
                tD=getattr(c, "tD", 0.0), maxm=c.maxm, hmax=_wilson_hmax(c),
+               scanned=getattr(c, "head_scan", None) is not None,
                Ms=None, Ws=None, spins={}, keys={})
     for u in orbitals:
         if int(u) in out["spins"]:
@@ -2608,6 +2620,7 @@ def _tip_task_run(inputs, u, nkry=90, tol=None, w_join=None, window=None,
     output dict. It reads no chain, and runs on the pyitensor backend
     that is set."""
     om, wt, res, dims, sums, runs, checks = [], [], [], [], 0.0, [], []
+    lows = [] # the lowest Ritz energy of each run, its electron poles
     e0 = None
     for spin in inputs["spins"][int(u)]:
         x = dict(spin, Ms=inputs["Ms"], Ws=inputs["Ws"])
@@ -2626,16 +2639,33 @@ def _tip_task_run(inputs, u, nkry=90, tol=None, w_join=None, window=None,
                         "%.12g, not the head state (%.12g): TASK would read "
                         "another state" % (e0, ref))
         om.append(p["omega"])
+        if p["dimension"] > 0:
+            lows.append(float(np.min(p["omega"][:p["dimension"]])))
         wt.append(0.5*p["weight"])
         res.append(np.full(len(p["omega"]), np.nan) if p.get("residual")
                    is None else np.asarray(p["residual"], dtype=float))
         dims.append(p["dimension"])
         sums += 0.5*p["sum_rule"][0]
     om, wt = np.concatenate(om), np.concatenate(wt)
+    # the lowest Ritz energy of P(H - E0)P over the runs: a Rayleigh
+    # quotient of a state of charge Nf -+ 1, so a negative one proves a
+    # state below the head (hole hunt of 2026-12-18, finding 10)
+    ritz = min(lows) if lows else np.inf
+    ref = inputs["head_energy"]
+    scale = max(abs(e0 if ref is None else ref), abs(inputs["tD"]), 1e-300)
+    if not inputs.get("scanned", False) and ritz < -E0_TOL*scale:
+        warnings.warn(
+            "tip_task_poles: TASK finds a state of charge Nf -+ 1 %.3g below "
+            "the head state (the lowest Ritz energy of P(H - E0)P): the head "
+            "is not in the lowest sector of the head chain, or its "
+            "truncation error exceeds its gap to that charge; take the "
+            "sector from charge_scan, or raise maxm (maxm=%d)"
+            % (-ritz, inputs["maxm"]), RuntimeWarning, stacklevel=2)
     return dict(omega=om, weight=wt, residual=np.concatenate(res),
                 sum_rule=sums, missing_weight=sums - float(np.sum(wt)),
                 dimension=dims, e0=e0, krylov=_merge_krylov(runs, tol, nkry),
-                precision=_worst_check(checks))
+                precision=_worst_check(checks), lowest_ritz=ritz)
+
 
 
 def _worst_check(checks):
@@ -2707,7 +2737,11 @@ def head_tail_poles(c, k0, tips, wilson=None, keep=2000, T=0.0,
     join the basis) and the extra keywords go to tail_poles. TASK is a T = 0 method on the lowest
     sector, so T has to be far below the lowest energy where it enters:
     a RuntimeWarning above a tenth of w_join/window ("fade") or of w_join
-    ("cut"). Returns a ClusterHeadTailSpectrum, and with info=True the
+    ("cut"). The head must be the lowest state of the head chain over
+    the charges: a head of sector_state in a charge chosen by hand is
+    checked by TASK only (tip_task_poles warns when it finds a state of
+    charge Nf -+ 1 below the head), and a head of charge_scan by the
+    scan. Returns a ClusterHeadTailSpectrum, and with info=True the
     pair (ClusterHeadTailSpectrum, info).
 
     Refused with a ValueError before any tail, sector state or TASK is

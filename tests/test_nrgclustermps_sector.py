@@ -199,3 +199,39 @@ def test_cluster_didv_solves_every_twist_in_the_sector():
     assert info["sectors"] == [(9, 1), (9, 1)]
     assert [r.head_scan["fixed"] for r in info["results"]] == [(9, 1)]*2
     assert np.all(np.isfinite(A["o0_up"]))
+
+
+@pytest.mark.parametrize("version", ["python", 3])
+def test_task_finds_a_lower_charge_below_a_head_chosen_by_hand(version):
+    """A head of sector_state in a charge that is not the lowest of the
+    head chain went through TASK and the route with converged True (hole
+    hunt of 2026-12-18, finding 10). TASK sees it: the lowest Ritz energy
+    of P(H - E0)P is a Rayleigh quotient of a state of charge Nf -+ 1, so
+    on such a head it sits at minus the gap to the lower charge. The
+    trimer of test_nrgclustermps_backends on 6 Wilson sites at maxm 24,
+    where Nf = 8 is the lowest sector and Nf = 9 lies 4.0e-2 above it:
+    on the Nf = 9 head the Ritz energy is E(8) - E(9) and TASK warns, on
+    the Nf = 8 head it is positive and TASK is silent."""
+    from dmrgpy import wilsonchain
+    from test_impurity_cluster_nrg import CLUSTERS
+    from test_nrgclustermps import TD
+    eps, t = wilsonchain.wilson_chain(30, Lambda=2.0, band=(-0.5, 0.5),
+                                      z=0.0, mesh="zp")
+    fc = nrgclustermps.cluster_head_chain(
+        hcluster(CLUSTERS["trimer"]), [0.6, 0.0, 0.8], TD, eps[:6], t[:5],
+        mu=0.1, itensor_version=version, maxm=24, nsweeps=20)
+    out = {}
+    for nf in (8, 9):
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore")
+            c, e = nrgclustermps.sector_state(fc, nf)
+        with warnings.catch_warnings(record=True) as wl:
+            warnings.simplefilter("always")
+            p = nrgclustermps.tip_task_poles(c, 0, nkry=40)
+        found = [w for w in wl if "TASK finds a state of charge" in
+                 str(w.message)]
+        out[nf] = (e, p["lowest_ritz"], len(found))
+    (e8, r8, n8), (e9, r9, n9) = out[8], out[9]
+    assert e8 < e9 - 3e-2
+    assert r9 == pytest.approx(e8 - e9, abs=2e-3) and n9 == 1
+    assert r8 > 3e-2 and n8 == 0

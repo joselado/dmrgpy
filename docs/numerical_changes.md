@@ -4725,6 +4725,15 @@ cutoff on that dimer) nothing moves, and where the gate fires on a
 right state the energy moves at the accuracy of the solve. Pinned by
 `tests/test_ysr_parity.py::test_dimer_on_the_free_spin_side[weak-hopping-python]`.
 
+The same hunt, finding 10. `tip_task_poles`, `head_tail_poles` and
+`finish_task` on a head with no record of `charge_scan` (a head of
+`sector_state`) now warn when the lowest Ritz energy of TASK is below
+-1e-7 of the head energy, a state of charge Nf -+ 1 below the head;
+the TASK dict carries it as `lowest_ritz`. A head of `sector_state(fc,
+9)` on the 7-site dimer of the tests, 1.16e-3 above Nf = 8, passed
+silently. No number moves (pinned by
+`tests/test_nrgclustermps_sector.py::test_task_finds_a_lower_charge_below_a_head_chosen_by_hand`).
+
 ## The 2026-12-18 two baths on spin multiplets
 
 `nrgspectral.impurity_poles` and `nrgspectral.impurity_didv` with two

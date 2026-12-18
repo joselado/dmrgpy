@@ -1250,6 +1250,26 @@ reads: a scanned sector below the head by more than twice the start
 spread warns. A negative 2Sz is refused, since `spin_states` steps up
 from the head (`test_nrgclustermps_sector.py`).
 
+**The sector of a head chosen by hand (2026-12-18).** A head of
+`sector_state` in a charge that is not the lowest of the head chain
+went through `head_tail_poles` with `converged` True (hole hunt of
+2026-12-18, finding 10). `_tip_task_run` keeps the lowest Ritz energy
+R of P(H - E0)P (`lowest_ritz`), a Rayleigh quotient of a state of
+charge Nf -+ 1, and warns below -E0_TOL of the head energy when the
+head carries no `head_scan` (`scanned` in the saved inputs, so the
+deferred route reads it too). R < 0 proves a state below the head
+energy, not a wrong sector: on 40 truncated heads it was negative on
+all 14 wrong ones and on 4 right ones whose truncation error was 13
+and 38 times their gap, so the text names both causes and `converged`
+stays. Do NOT key the warning on a head of `charge_scan`, whose own
+warning judges a `sector=` head with the spread of its starts; a bare
+floor there would fire on the large heads `sector=` exists for. Do NOT
+take a tolerance from the discarded weight (dE over it was 1.8 to 8.5)
+or from the warm half head (it missed 8 of the 14 wrong heads), and do
+NOT read `tail_against_task` as a sector check (0.137 on the lowest
+head of n = 12, 0.128 on the other)
+(`test_nrgclustermps_sector.py::test_task_finds_a_lower_charge_below_a_head_chosen_by_hand`).
+
 **Refusals and certificates of the cluster route (2026-12-13).** Every
 argument of the tail (b, es, join, window, task, states, keep, nkry,
 task_tol) and every keyword is checked before the head chain is built
