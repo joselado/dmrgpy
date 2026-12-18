@@ -290,7 +290,11 @@ _ROWS_SINCE_GATE = (
                           "nrgspectral:channel_spin_shell",
                           "nrgspectral:channel_poles",
                           "nrgspectral:channel_thermo",
-                          "nrgspectral:channel_critical_coupling"),
+                          "nrgspectral:channel_critical_coupling",
+                          # two contacts on one metal, even and odd channels
+                          "sharedbath:even_odd_shell",
+                          "sharedbath:shared_bath_poles",
+                          "sharedbath:shared_bath_didv"),
                experimental=True,
                gate=("tests/test_impurity_cluster_nrg.py::"
                      "test_spin_cluster_as_a_fermion_cluster",
@@ -328,7 +332,18 @@ _ROWS_SINCE_GATE = (
                      "tests/test_nrg_interleaved.py::"
                      "test_interleaved_against_block_ed",
                      "tests/test_nrg_interleaved.py::"
-                     "test_interleaved_spin_route_against_block_ed")),
+                     "test_interleaved_spin_route_against_block_ed",
+                     "tests/test_shared_bath_nrg.py::"
+                     "test_uncorrelated_contacts_are_two_independent_baths",
+                     "tests/test_shared_bath_nrg.py::"
+                     "test_contacts_at_one_point_couple_one_combination",
+                     "tests/test_shared_bath_nrg.py::"
+                     "test_far_contacts_approach_two_baths_as_the_square_"
+                     "of_f",
+                     "tests/test_shared_bath_nrg.py::"
+                     "test_free_cluster_is_its_single_particle_problem",
+                     "tests/test_shared_bath_nrg.py::"
+                     "test_chains_give_the_continuum_of_the_shared_metal")),
     # 4. The same cluster with an MPS head in place of the exact first
     # shell (nrgclustermps.py): DMRG in (Nf, 2Sz) sectors on the cluster
     # and the first Wilson sites, handed over to the NRG tail. Needs
