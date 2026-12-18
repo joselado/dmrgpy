@@ -218,3 +218,39 @@ def test_an_unknown_name_is_never_its_own_adjoint():
     fc = fermionchain.Fermionic_Chain(4)
     assert canonical.is_dagger_pair(fc.Cdag[1]*fc.C[2],fc.Cdag[2]*fc.C[1])
     assert not canonical.is_dagger_pair(fc.Cdag[1]*fc.C[2],fc.Cdag[1]*fc.C[2])
+
+
+def _dense(chain, h):
+    chain.set_hamiltonian(h)
+    m = chain.get_ED_obj().MO2matrix(h)
+    return np.array(m.todense()) if hasattr(m, "todense") else np.array(m)
+
+
+def test_complex_symmetry_proof_agrees_with_the_dense_transpose():
+    """is_complex_symmetric() proves H^T = H in the site basis, the
+    property that makes conj(psir) the exact left eigenvector of a
+    non-Hermitian H (nhlevels._left_state). A True must be a dense
+    H^T = H, on spins (Sy imaginary) and on fermions (the reordering
+    signs of the transpose); every case here is decided, so a False is
+    also a dense H^T != H."""
+    sc = spinchain.Spin_Chain(["1/2"]*5)
+    xx = sum(sc.Sx[i]*sc.Sx[i+1] + sc.Sy[i]*sc.Sy[i+1] for i in range(4))
+    fc = fermionchain.Fermionic_Chain(5)
+    hop = sum(fc.Cdag[i]*fc.C[i+1] + fc.Cdag[i+1]*fc.C[i] for i in range(4))
+    cases = [
+        (sc, xx + sum(0.3j*(-1)**i*sc.Sz[i] for i in range(5)), True),
+        (sc, xx + 0.3j*sc.Sx[0], True),
+        (sc, xx + 0.3j*sc.Sy[0], False),
+        (sc, xx + 0.4j*(sc.Sx[0]*sc.Sy[1] - sc.Sy[0]*sc.Sx[1]), False),
+        (fc, hop + 0.3j*(fc.C[0]*fc.C[1] + fc.Cdag[1]*fc.Cdag[0])
+             + 0.2j*fc.N[0]*fc.N[1], True),
+        (fc, sum(1.2*fc.Cdag[i]*fc.C[i+1] + 0.8*fc.Cdag[i+1]*fc.C[i]
+                 for i in range(4)), False),
+        (fc, sum(np.exp(0.3j)*fc.Cdag[i]*fc.C[i+1]
+                 + np.exp(-0.3j)*fc.Cdag[i+1]*fc.C[i] for i in range(4)), False),
+        (fc, hop + 0.3*fc.C[0]*fc.C[1], False),
+    ]
+    for chain, h, expected in cases:
+        m = _dense(chain, h)
+        assert canonical.is_complex_symmetric(h) == expected
+        assert (np.abs(m.T - m).max() < 1e-12) == expected

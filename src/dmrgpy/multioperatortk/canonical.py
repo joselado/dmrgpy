@@ -333,12 +333,10 @@ def _name_conjugation_sign(name):
     return None
 
 
-def conjugation_sign(MO):
-    """+1 if K MO K = MO is proven, -1 if K MO K = -MO is proven, None
-    otherwise, with K the complex conjugation in the site basis. A term
-    c*O1*O2*... maps to conj(c)*s1*s2*...*O1*O2*..., so the proof is the
-    canonical form of MO -/+ its image being empty. One-sided like the
-    rest of this module: None means not proven."""
+def _conjugated(MO):
+    """K MO K, with K the complex conjugation in the site basis: a term
+    c*O1*O2*... maps to conj(c)*s1*s2*...*O1*O2*... None when a name is
+    not in _CONJUGATION_SIGN or MO has no term."""
     image = multioperator.MultiOperator(term=False)
     image.op = []
     for term in MO.op:
@@ -350,9 +348,34 @@ def conjugation_sign(MO):
         image.op.append([complex(term[0]).conjugate()*s] + [list(o) for o in term[1:]])
     image.i = len(image.op)-1
     if len(image.op) == 0: return None
+    return image
+
+
+def conjugation_sign(MO):
+    """+1 if K MO K = MO is proven, -1 if K MO K = -MO is proven, None
+    otherwise, with K the complex conjugation in the site basis. A term
+    c*O1*O2*... maps to conj(c)*s1*s2*...*O1*O2*..., so the proof is the
+    canonical form of MO -/+ its image being empty. One-sided like the
+    rest of this module: None means not proven."""
+    image = _conjugated(MO)
+    if image is None: return None
     if is_zero(MO - image): return 1
     if is_zero(MO + image): return -1
     return None
+
+
+def is_complex_symmetric(MO):
+    """True if MO^T = MO is proven, with the transpose in the site basis
+    of the MPS backends, MO^T = K MO^dagger K. Then H r = E r gives
+    H^dagger conj(r) = conj(E) conj(r), so the left eigenvector of every
+    level is the conjugate of its right one (an imaginary potential on a
+    real hopping or exchange). One-sided like the rest of this module:
+    False means not proven. It refuses when a name has no known adjoint
+    (all_names_known) or no known sign under K (_CONJUGATION_SIGN)."""
+    if not all_names_known(MO): return False
+    image = _conjugated(MO.get_dagger())
+    if image is None: return False
+    return is_zero(MO - image)
 
 
 def is_dagger_pair(A, B):

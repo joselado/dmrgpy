@@ -4870,3 +4870,34 @@ the cap on both backends, the author's pick. At 16 spins on v3
 (all-to-all XXZ, `maxm=32`) they move by at most 7e-5 of their value
 (the smallest 2.451028e-3 to 2.451015e-3), with the Krylov eigenvalues
 unchanged; at 12 spins by 4e-11.
+
+## The 2026-12-18 left state of a complex-symmetric H, and the local GMRES of the v3 implicit step
+
+When H^T = H is proven (`canonical.is_complex_symmetric`), the
+imaginary-time route of a non-Hermitian `gs_energy()` takes conj(psir)
+as the left state, which is then exactly the left eigenvector, and does
+not evolve one under H^dagger (`nhlevels._left_state`). Where the pair
+converges nothing moves beyond rounding: on the PT chain
+(XX + 0.3i (-1)^i Sz_i) and on Heisenberg + 0.3i Sz_0, 12 and 20 sites,
+v3 and "python", `maxm=32`, the energy moves by 1e-9 or less and the exact
+certificate is the same. The solve is 1.7 to 1.9 times faster (v3,
+Heisenberg + 0.3i Sz_0, 20 sites: 144.6 s, now 81.4 s). Where `maxm` limits
+the pair the left state is now the better one: PT chain, 20 sites,
+`maxm=32`, the exact certificate was 1.22e-3 (v3) and 2.55e-3 ("python"),
+now 9.8e-4 and 1.64e-3. Both still miss the tolerance and go on to NH-DMRG
+as before. A chain with H^T != H (the non-reciprocal fermions) does not
+move. Pinned by
+`tests/test_multioperator_canonical.py::test_complex_symmetry_proof_agrees_with_the_dense_transpose`
+and `tests/test_nh_levels.py`.
+
+The imaginary-time route of a non-Hermitian `gs_energy()` and
+`get_nh_levels()` solve the local systems of each implicit step to a
+relative 1e-6 (`nhlevels.LOCAL_TOL`), in place of 1e-10. One evolution is
+1.3 to 2.2 times faster (30 runs: PT chain, Heisenberg + 0.3i Sz_0 and the
+non-reciprocal fermions, 12 and 24 sites, v3 and "python", `maxm=32`). The
+level moves by 6e-7 or less, and the exact residual of the Ritz pair stays
+the same to 1% in 29 runs. On the PT chain at 24 sites, where `maxm=32`
+does not converge the pair (relative residual 1.1e-3), the level moves by up
+to 1.6e-6. A tied member of the 12-site PT chain that had not converged went
+from a residual of 8e-5 to 1.0e-4. `evolve_imaginary_time` keeps its own
+tolerance.

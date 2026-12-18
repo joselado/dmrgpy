@@ -36,10 +36,12 @@ ones whose relative residual is below the certificate's tolerance, the one
 of smallest real part, and breaks only a tie at the accuracy of the Ritz
 values (NH-DMRG's Ritz tie window) by residual (_select_ground); it builds
 its Ritz vector as one weighted sum of the last
-states (sum_mps_weighted), evolves a left state under H^dagger from its
-conjugate, which already is the left eigenvector of a complex-symmetric H,
-reads the left Ritz vector closest to conj(E) and maximally overlapping
-with the right one, and biorthonormalizes the pair; gs_energy_imaginary_time
+states (sum_mps_weighted), takes its conjugate as the left state when
+H^T = H is proven (canonical.is_complex_symmetric), since that is then
+exactly the left eigenvector, and otherwise evolves a left state under
+H^dagger from the conjugate and reads the left Ritz vector closest to
+conj(E) and maximally overlapping with the right one, and biorthonormalizes
+the pair; gs_energy_imaginary_time
 stores it as nhdmrg.gs_energy_nhdmrg stores NH-DMRG's, behind the same
 two-sided certificate. The route reads that certificate formed with
 truncated MPS arithmetic: when it fails, NH-DMRG runs and its pair is kept
@@ -62,6 +64,14 @@ NSTEPS = 8       # steps per panel of the logarithmic grid
 NSNAP = 24       # states of the end of the grid the Rayleigh-Ritz uses
 GRAM_FLOOR = 1e-10  # Gram eigenvalues kept, relative to the largest
 RITZ_TOL = 1e-3     # accepted Ritz pair: residual below this times c + |theta - e_id|
+# relative tolerance of the local GMRES solves of each implicit step. 1e-6
+# in place of 1e-10 made one evolution 1.3 to 2.2 times faster on 30 runs
+# (PT chain, Heisenberg + 0.3i Sz_0, non-reciprocal fermions; 12 and 24
+# sites; v3 and "python"; maxm=32), with the exact residual of the Ritz
+# pair the same to 1% in 29 and the level moved by 6e-7 or less, 1.6e-6 on
+# a pair maxm did not converge; the 30th, a tied member that had not
+# converged, went from 8e-5 to 1.0e-4
+LOCAL_TOL = 1e-6
 
 
 def available(self):
@@ -123,7 +133,7 @@ def _evolve(self, handle, Hop, steps, nsnap):
     snaps = []
     for k, dt in enumerate(steps):
         handle = s.implicit_step_with(Hop, handle, it.step_factors(dt, 2),
-                                      0.0, True, 1, 1e-10, 10, 100)
+                                      0.0, True, 1, LOCAL_TOL, 10, 100)
         if k >= len(steps) - nsnap:
             snaps.append(mps.MPS(self, cpp_handle=handle).copy())
     return snaps
@@ -251,6 +261,42 @@ def levels(self, H=None, nsnap=NSNAP, tau=None, nsteps=NSTEPS, tol=RITZ_TOL,
     return es, rs, [_combine(self, snaps, p[2]) for p in acc]
 
 
+def _left_state(self, H, psir, theta, rscale, e_id, tau, nsteps, nsnap):
+    """The left state of the level theta, whose right state is psir.
+
+    When H^T = H is proven (canonical.is_complex_symmetric) it is
+    conj(psir) itself, exactly: H r = E r gives H^dagger conj(r) =
+    conj(E) conj(r). Its residual is then exactly the right one, so a
+    psir that misses the certificate gives a left state that misses it
+    by the same amount, and evolving one under H^dagger costs 70 to 95%
+    of the right evolution and returned a pair no better (the PT chain,
+    20 sites, maxm=32). The pairing <conj(psir)|psir> = psir^T psir is
+    tested as for an evolved state: a level shared by two sectors can
+    make it small (0.08 to 0.13 at 20 sites, 0.3 at 12).
+
+    Otherwise it is evolved under H^dagger from conj(psir), and the left
+    Ritz vector closest to conj(theta) is taken, within a level shared by
+    two sectors the one that pairs best with psir."""
+    from .multioperatortk import canonical
+    s = self._session
+    if canonical.is_complex_symmetric(H):
+        psil = mps.MPS(self, cpp_handle=s.conjugate(psir.cpp_handle))
+        if abs(psil.dot(psir)) > 1e-10 * np.sqrt(psil.dot(psil).real):
+            return psil
+    Hd = H.get_dagger()
+    Hdop = s.build_operator(Hd.to_terms())
+    lsnaps = _evolve(self, s.conjugate(psir.cpp_handle), Hdop,
+                     _grid(H, tau, nsteps), int(nsnap))
+    lpairs = _rayleigh_ritz(lsnaps, Hd)
+    window = 1e-4 * (rscale + abs(theta - e_id))
+    near = [p for p in lpairs if abs(p[0] - np.conj(theta)) <= window]
+    if near:
+        cands = [_combine(self, lsnaps, p[2]) for p in near]
+        return max(cands, key=lambda l: abs(l.dot(psir)) / np.sqrt(l.dot(l).real))
+    p = min(lpairs, key=lambda p: abs(p[0] - np.conj(theta)))
+    return _combine(self, lsnaps, p[2])
+
+
 def ground_pair(self, H=None, nsnap=NSNAP, tau=None, nsteps=NSTEPS,
                 tol=RITZ_TOL, cert_tol=1e-4):
     """(E, psil, psir): the level of smallest real part of H with its right
@@ -282,24 +328,7 @@ def ground_pair(self, H=None, nsnap=NSNAP, tau=None, nsteps=NSTEPS,
               + "; it may be a lower level that did not converge")
     psir = _combine(self, snaps, c)
     psir = psir * (1.0 / np.sqrt(psir.dot(psir).real))
-    # the left state: evolved under H^dagger from conj(psir), the left
-    # eigenvector itself when H^T = H
-    Hd = H.get_dagger()
-    s = self._session
-    Hdop = s.build_operator(Hd.to_terms())
-    lsnaps = _evolve(self, s.conjugate(psir.cpp_handle), Hdop,
-                     _grid(H, tau, nsteps), int(nsnap))
-    lpairs = _rayleigh_ritz(lsnaps, Hd)
-    window = 1e-4 * (rscale + abs(theta - e_id))
-    near = [p for p in lpairs if abs(p[0] - np.conj(theta)) <= window]
-    if near:
-        # within a level shared by two sectors, the left Ritz vector that
-        # pairs best with psir
-        cands = [_combine(self, lsnaps, p[2]) for p in near]
-        psil = max(cands, key=lambda l: abs(l.dot(psir)) / np.sqrt(l.dot(l).real))
-    else:
-        p = min(lpairs, key=lambda p: abs(p[0] - np.conj(theta)))
-        psil = _combine(self, lsnaps, p[2])
+    psil = _left_state(self, H, psir, theta, rscale, e_id, tau, nsteps, nsnap)
     ov = psil.dot(psir)
     if not (abs(ov) > 1e-10 * np.sqrt(psil.dot(psil).real)):
         raise RuntimeError("nhlevels: the left and right Ritz vectors do "

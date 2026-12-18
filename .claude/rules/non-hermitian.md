@@ -44,6 +44,10 @@ below.
   the certificate the pair of smaller backward error is kept, and EX on
   ED takes its left states by eigenvalue (`test_audit_2026_12_06_nh.py`;
   the pair of smaller backward error in the full suite only).
+- When H^T = H is proven (`canonical.is_complex_symmetric`) the left state
+  of the imaginary-time route is conj(psir), never an evolution under
+  H^dagger; the proof is one-sided, so not proven evolves
+  (`test_multioperator_canonical.py`, `test_nh_levels.py`).
 - The certificate of a non-Hermitian pair that is stored and warned on is
   its exact residual (`nhdmrg.measure_exact`); the residual of truncated
   MPS arithmetic decides only the retries and the route. Do NOT store or
@@ -144,6 +148,20 @@ below.
   with it, and nothing moves at the default cutoff (2026-12-18b hole
   hunt, finding 4,
   `test_audit_2026_12_18b_nhcert.py`).
+- **The left state of a complex-symmetric H is conj(psir).** When
+  `canonical.is_complex_symmetric(H)` proves H^T = H (K H^dagger K = H,
+  with K the conjugation in the site basis and the signs of
+  `_CONJUGATION_SIGN`), `nhlevels._left_state` takes conj(psir), which is
+  then exactly the left eigenvector, and only a vanishing pairing
+  <conj(psir)|psir> sends it to the evolution. Its residual is exactly the
+  right one, so do NOT gate it on the left residual passing the
+  certificate: on the PT chain at 20 sites and `maxm=32` that gate sent it
+  to an evolution under H^dagger of 65 to 94 s that returned a worse pair
+  (exact certificate 1.22e-3 against 9.8e-4 on v3). The proof is
+  one-sided: a name with no known sign under K, or a same-site identity,
+  leaves it not proven, and the route evolves as before
+  (`test_multioperator_canonical.py::test_complex_symmetry_proof_agrees_with_the_dense_transpose`,
+  `test_nh_levels.py`).
 - **ED orders a non-Hermitian spectrum by real part first**:
   `algebra.eigen_order`, behind `sorteigen`, groups real parts at 1e-10 of
   the largest |E| and orders by Im only inside a group;
