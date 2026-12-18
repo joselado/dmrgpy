@@ -10150,13 +10150,33 @@ error of the sketch itself.
 
 The random vectors are uniform on a sphere and not Gaussian, since the norm
 of a product of Gaussian vectors spreads over orders of magnitude on a long
-chain. The seed is fixed, so a call repeats.
+chain.
+
+One public call carries one generator over all the sketches it makes,
+seeded with 0 at its start (`Chain.begin_sketch_stream`,
+`sketchstream.py`). So the same call repeats to the bit, and the steps of
+a recursion draw different random states. With seed 0 at every step the
+draw is the same at every step, and where `maxm` cuts the error of the
+sketch is correlated from step to step. The Taylor anneal of a thermal
+state on 10 spins (J1-J2-J3 Heisenberg, `maxm=24`, T=0.05) then ended 1.60
+times (`"python"`) and 1.45 times (v3) further from ED than the density
+matrices, and with one generator per call it ends 1.06 and 0.98 times. The
+calls that open the stream are the anneal, the root steps of ROOTN and its
+Krylov basis, and the MPO routes of real-time evolution and of
+`exponential()`, on v3 also `TDVP_GSE`. KPM, NH-KPM and BiCGSTAB carry a
+generator of their own per recursion. A single apply, sum or product
+outside such a call keeps seed 0, and so do the norms that certify a
+result (the residual of a linear solve, the residuals of CLIK-MPS).
 
 **Where it runs.** `compress_method="auto"` (the default) takes it where it
 is faster: always in KPM, NH-KPM and BiCGSTAB, and from the sizes
 `SKETCH_APPLY_BOND`, `SKETCH_SUM_STATES` and `SKETCH_PRODUCT_BOND`
 (`pyitensor/mpsalgebra.py`, `chain_session.h`) for one apply, one sum and
-one MPO product. `"sketch"` takes it at every size and `"deterministic"`
+one MPO product. On v3 that last size is 1, so every MPO product takes the
+sketch: `nmultMPO` was 3 to 15 times slower for the bond dimensions of 4 to
+80 that a threshold of 100 sent to it, with the same answer to 1e-13, and
+TDZ with `tevol_method="MPO"` on 20 sites, `nt=40`, went from 5.1 s to
+3.5 s. `"sketch"` takes it at every size and `"deterministic"`
 never. The setter sends the value to the session, and
 `sites.initialize` and `__deepcopy__` send it to a new one, since most of
 these operations have no entry of their own that would.
@@ -10242,9 +10262,12 @@ the pairwise route. On 14 sites with couplings of range 4 (v3, `maxm=40`,
 N=8, one frequency, the three routes timed in one series) one frequency
 took 178.5 s with the density matrices, 58.6 s with the sketched apply
 and pairwise sums, and 56.2 s now at `nkry=20`, and 58.8, 12.9 and 9.0 s
-at `nkry=8`. Most of the gain is the sketched apply, and the one sum is
-the more accurate: at `nkry=20` the three are 1.4%, 1.2% and 0.3% from
-ED.
+at `nkry=8`. Most of the gain is the sketched apply. Which route is
+closer to ED depends on the frequency. At the one frequency timed above,
+at `nkry=20`, the three are 1.4%, 1.2% and 0.3% from ED. On 12 spins at
+`maxm=24`, on both backends, the one sum is about 2 times further from ED
+than the pairwise sums at the peak and 3 to 5 times closer in the tail;
+the sketch itself moves neither.
 
 **The residuals of CLIK-MPS.** With `exact_residuals=True` the residual
 of a Ritz vector, ||sum_i c_i (G - lambda)|rho_i>||, is the norm of one
@@ -10270,31 +10293,43 @@ states and G are converted to arrays once, and the first sweep of the
 sketch, which draws the random states and reads no coefficient, runs once
 per size of the sketch for all the vectors. Each vector then meets the
 same random states as in a call of its own, so the residuals are the same
-to the bit. We timed it on d22, one core, on all-to-all XXZ chains at
-`maxm=32`. On v3 the residuals of 12, 16 and 20 spins took 30 s, about
-310 s and about 600 s before, and 9.7 s, 125 s and 295 s now. At 16 spins
-the peak memory went from 0.91 GB to 0.65 GB. On `"python"` they took
-19 s, about 180 s and about 420 s before, and 10 s, 113 s and 298 s now.
-The times before at 16 and 20 spins are the time of one vector, measured
-on two or three, times the number of vectors. As a
+to the bit. The sketch of a residual starts at the cap, on both backends
+(`start_full` in `sketch.h`, `guess=None` in `sketch.py`), and so does the
+residual of a single vector (`combination_norm`), which keeps the two
+equal. Starting at a guess and doubling spent about half of the time in
+sketches of 59 and 118 states, too small for a sum capped at 128 and
+drawn again at twice the size. We timed it on d22, one core, on
+all-to-all XXZ chains at `maxm=32`. On v3 the residuals of 12, 16 and 20
+spins took 30 s, about 310 s and about 600 s with one call per vector,
+9.7 s, 125 s and 295 s with one call for all the vectors, and 11.4 s and
+69 s at 12 and 16 spins with the start at the cap (22.7 s and 131 s
+before it, in the same series). At 16 spins the peak memory went from
+0.91 GB to 0.65 GB. On `"python"` they took 19 s, about 180 s and about
+420 s with one call per vector, 10 s, 113 s and 298 s with one call, and
+12.4 s at 12 spins with the start at the cap (23.8 s before it, in the
+same series). The times with one call per vector at 16 and 20 spins are
+the time of one vector, measured on two or three, times the number of
+vectors. The start at the cap draws other random states, so the
+residuals moved by the error of the sketch: at most 7e-5 of their value
+at 16 spins on v3 (the smallest, 2.45e-3, by 5e-6), in both directions,
+and by 4e-11 at 12 spins, where the cap is above the rank. As a
 reference, the matrix of G^dag G took 78 s at 16 spins on v3 on the same
 machine. We keep the sketch on v3 anyway, since that route gives a wrong
 certificate. On `"python"` the matrix of G^dag G is the slow route, 434 s
-at 12 spins in an earlier measurement. What is left is
-the second sweep, the matrix products of each term with the sample, once
-per vector. About half of it at 16 spins on v3 goes into the sketches of
-59 and 118 states, which are too small for a sum capped at 128 and are
-drawn again at twice the size. Starting at the full size would save that
-half, but the random states would change, and so the residuals, by the
-error of the sketch. `"deterministic"`, a sector and `julia_live` keep the
-matrix of G^dag G, with its error (`tests/test_krylov_spectrum.py`).
+at 12 spins in an earlier measurement. What is left is the second sweep,
+the matrix products of each term with the sample, once per vector.
+`"deterministic"`, a sector and `julia_live` keep the matrix of G^dag G,
+with its error (`tests/test_krylov_spectrum.py`).
 
 **Where it does not help.** `CVM_explicit`, `inverse_solver="sweep"`, DMRG
 and TDVP form no MPO-MPS product. The other applies with no truncation at all (the right-hand sides of the
 resolvent, the variances) stay exact. The subspace expansion of METTS takes the
 sketch on v3 and keeps the exact apply on `"python"`, where it is at most 9%
 of a sample. KPM with `kpm_energy_truncate` keeps the density matrices on
-both. At |x| near 1, the edge
+both in its recursion, but on v3 its two start vectors go through
+`apply_mpo` and so take the sketch and its truncation. This changes a
+number only where `kpmmaxm` already leaves the curve far from ED (2.3 to
+2.6 peaks off). At |x| near 1, the edge
 of the Chebyshev window, the error of the sketch is larger, where a
 correlator has no weight. Tests: `tests/test_sketched_sum.py`.
 

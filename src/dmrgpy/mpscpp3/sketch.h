@@ -248,6 +248,13 @@ class Sum
     MPS
     run() { solve(); return result(); }
 
+    // Whether the first size of the sketch is the largest one, that of
+    // maxdim, instead of 1.2 times the widest bond of the terms. The
+    // residuals of CLIK-MPS need more than the Krylov states hold, and at
+    // 16 spins the two smaller sizes were drawn and thrown away for every
+    // Ritz vector, about half of the time of the residuals.
+    bool start_full = false;
+
     // The norm of the sum for each list of coefficients (one per term), as
     // norm(run()) gives it with that list from a generator where rng
     // stands now. Every list goes through the same sizes of the sketch,
@@ -324,6 +331,7 @@ class Sum
         int widest = 1;
         for (auto const& x : X) for (auto const& t : x) widest = std::max(widest,t.b);
         full = std::min(top,sketch_dim(std::min(top,maxdim)));
+        if (start_full) return full;
         return std::min(full,sketch_dim((int)std::ceil(1.2*widest)));
         }
 
@@ -632,10 +640,11 @@ class Sum
     };
 
 // sum_i c_i K_i|x_i> at bond dimension at most maxdim, discarding at most
-// cutoff of the weight at each bond, with centre n and unprimed site legs
+// cutoff of the weight at each bond, with centre n and unprimed site legs.
+// start_full: the sketch starts at its largest size (Sum::start_full).
 inline MPS
 compress_sum(std::vector<Term> const& terms, int maxdim, double cutoff,
-             std::mt19937_64& rng)
+             std::mt19937_64& rng, bool start_full=false)
     {
     if (terms.empty()) throw std::invalid_argument("sketch: no terms");
     int n = length(*terms[0].x);
@@ -649,19 +658,26 @@ compress_sum(std::vector<Term> const& terms, int maxdim, double cutoff,
         for (int j=1;j<=n;++j)
             if (isComplex((*t.x)(j)) || (t.K && isComplex((*t.K)(j)))) complex_ = true;
         }
-    if (complex_) return Sum<Cplx>(terms,maxdim,cutoff,rng).run();
-    return Sum<double>(terms,maxdim,cutoff,rng).run();
+    if (complex_)
+        {
+        Sum<Cplx> s(terms,maxdim,cutoff,rng);
+        s.start_full = start_full;
+        return s.run();
+        }
+    Sum<double> s(terms,maxdim,cutoff,rng);
+    s.start_full = start_full;
+    return s.run();
     }
 
 // The norm of sum_t coefs[k][t] K_t|x_t> for each list k, each equal to
 // the norm of compress_sum of that list with a generator seeded with
-// `seed`, but with the first sweep of each size of the sketch run once for
-// all lists (Sum::norms). A list with a complex coefficient takes complex
-// arithmetic, as compress_sum does.
+// `seed` and the same start_full, but with the first sweep of each size of
+// the sketch run once for all lists (Sum::norms). A list with a complex
+// coefficient takes complex arithmetic, as compress_sum does.
 inline std::vector<double>
 compress_sum_norms(std::vector<Term> const& terms,
                    std::vector<std::vector<Cplx>> const& coefs, int maxdim,
-                   double cutoff, unsigned long seed)
+                   double cutoff, unsigned long seed, bool start_full=false)
     {
     if (terms.empty()) throw std::invalid_argument("sketch: no terms");
     int n = length(*terms[0].x);
@@ -693,7 +709,9 @@ compress_sum_norms(std::vector<Term> const& terms,
             for (auto z : coefs[k]) cs.back().push_back(z.real());
             }
         std::mt19937_64 rng(seed);
-        auto r = Sum<double>(terms,maxdim,cutoff,rng).norms(cs);
+        Sum<double> s(terms,maxdim,cutoff,rng);
+        s.start_full = start_full;
+        auto r = s.norms(cs);
         for (size_t i=0;i<real_k.size();++i) res[real_k[i]] = r[i];
         }
     if (!cplx_k.empty())
@@ -701,7 +719,9 @@ compress_sum_norms(std::vector<Term> const& terms,
         std::vector<std::vector<Cplx>> cs;
         for (auto k : cplx_k) cs.push_back(coefs[k]);
         std::mt19937_64 rng(seed);
-        auto r = Sum<Cplx>(terms,maxdim,cutoff,rng).norms(cs);
+        Sum<Cplx> s(terms,maxdim,cutoff,rng);
+        s.start_full = start_full;
+        auto r = s.norms(cs);
         for (size_t i=0;i<cplx_k.size();++i) res[cplx_k[i]] = r[i];
         }
     return res;

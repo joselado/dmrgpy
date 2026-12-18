@@ -70,6 +70,51 @@ below.
   (`kpmsector.py`, `docs/development.md` 4.8a); the default sector check
   of an operator stays for every other caller
   (`test_kpm_sector_charged.py`).
+- A public call that runs a recursion of sketched applies, sums or MPO
+  products carries one generator over them, seeded with 0 at its start
+  (`sketchstream.py`, `Chain.begin_sketch_stream`, the same on v3); one
+  operation outside such a call keeps its own generator of seed 0. Do NOT
+  go back to seed 0 at every step, and do NOT make it one generator per
+  session (`test_audit_2026_12_18b_sketch.py`).
+
+## A recursion of sketched operations carries one generator
+
+A sketched apply, sum or MPO product (`compress_method`,
+`docs/development.md` 4.17) draws its random product states from a
+generator of seed 0 of its own, so that one call repeats. A recursion of
+separate calls then reuses one draw at every step, and where `maxm` cuts
+the error of the sketch is correlated from step to step. The Taylor
+anneal of `Thermal_Spin_Chain` on 10 spins (J1-J2-J3 Heisenberg, 1, 0.5
+and 0.25, `maxm=24`, T=0.05) ended 1.60 times (`"python"`) and 1.45 times
+(v3) further from ED than the density matrices, silently; a generator
+carried over the steps gave 1.05 on `"python"` and any draw that differs
+from call to call 1.02 to 1.07 (2026-12-18b hole hunt). The author's pick
+is one generator per public call. `Chain.begin_sketch_stream()` seeds
+`_stream` with 0 and `end_sketch_stream()` drops it, with a depth count so
+that a stream inside another keeps the outer one, and
+`sketchstream.sketch_stream(chain)` is the context manager of the Python
+layer, a no-op on a session without the methods. Inside a stream
+`_apply_mpo`, `_apply_mpo_with`, `sum_mps_weighted` and `_mult_mpo` pass
+`rng=self._stream` to `applyMPO`, `sketched_sum` and `sketched_product`;
+outside it they pass None, which is seed 0. So a call still repeats bit
+for bit, and so does a single `A*wf`. The calls that open a stream:
+`thermal.anneal`, `rootndmrg._seed_basis` and each `rootn_resolvent`
+(one per frequency and sign of eta, so that a value does not depend on
+the grid and the -eta pass stays the conjugate of the +eta one), and the
+session methods `exponential_apply`, `quench` and `evolve_and_measure`.
+v3 opens the same in C++ (`Chain::SketchStream`), there also in the two
+`TDVP_GSE` evolutions, whose expansion draws from it. Not on the stream,
+on purpose: KPM, NH-KPM and the sketched BiCGSTAB carry a generator of
+their own per recursion already (`_sketch_rng`, a separate attribute that
+is also KPM's route flag), and the norms that certify an answer
+(`implicit._residual`, the CLIK residuals) keep seed 0. Not on it, and
+open: the `"python"` subspace expansion (`gse.py` takes no generator, so
+`TDVP_GSE` there draws seed 0 per Krylov vector), TDZ with
+`tevol_method="MPO"` (`tdz.py` calls `evolve_taylor_step` once per step),
+CLIK-MPS, and a loop the user writes. Do NOT go back to seed 0 at every
+step, and do NOT make the stream one generator per session that is never
+seeded again: a public call would then not repeat
+(`test_audit_2026_12_18b_sketch.py`).
 
 ## A new method also runs on the GPU
 

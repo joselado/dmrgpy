@@ -369,6 +369,15 @@ of the target are the same set of files, so add a new header folder to both
   back to the old routes only brings the floor back.
   `cvm_dynamical_correlator` (v3 `submode="CVM"`) takes the same
   recurrence.
+- **A recursion of sketched operations carries one generator.**
+  `apply_mpo`, `sum_mps_weighted`, `mult_mpo` and the companions of
+  `global_subspace_expand` draw from `sketch_stream_` between
+  `begin_sketch_stream()` and `end_sketch_stream()` (`sketch_rng`), and
+  from a generator of seed 0 of their own outside; `exponential_apply`,
+  `quench`, `evolve_and_measure` and the two `TDVP_GSE` evolutions open
+  it with `SketchStream`. Every MPO product takes the sketch
+  (`SKETCH_PRODUCT_BOND` = 1). The rule and the numbers are in
+  `.claude/rules/pyitensor.md` (`test_audit_2026_12_18b_sketch.py`).
 - **A state of another site set raises ValueError, never aborts.** A state
   whose site indices are not those of the operator it meets (another
   chain, a deepcopy, another sector, the same sector set again) aborted

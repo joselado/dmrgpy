@@ -74,8 +74,12 @@ def dynamical_correlator(self,es=np.linspace(-1.,10,100),
 
 def _seed_basis(self,Hmpo,v,nkry):
     """(v, its norm and its Lanczos basis), the first step of every root-N
-    recursion that starts from v"""
-    return (v,np.sqrt(v.dot(v).real))+tuple(_lanczos_basis_mps(self,Hmpo,v,nkry))
+    recursion that starts from v, with one generator for its sketched
+    operations (sketchstream.py)"""
+    from .sketchstream import sketch_stream
+    with sketch_stream(self):
+        basis = tuple(_lanczos_basis_mps(self,Hmpo,v,nkry))
+    return (v,np.sqrt(v.dot(v).real))+basis
 
 
 def rootn_resolvent(self,A,B,omega,eta,N=8,nkry=20,wf0=None,Hmpo=None,
@@ -94,9 +98,16 @@ def rootn_resolvent(self,A,B,omega,eta,N=8,nkry=20,wf0=None,Hmpo=None,
     e0 = self.e0
     if seed is None: seed = _seed_basis(self,Hmpo,B*wf0,nkry)
     v = seed[0] # phi = O_j|GS>, the p=0 seed
-    for p in range(N):
-        v = _apply_fractional_resolvent_mps(self,Hmpo,v,omega,e0,eta,N,nkry,
-                basis=seed[1:] if p==0 else None)
+    # One generator for the sketched applies and sums of the N steps
+    # (sketchstream.py), seeded again for every resolvent: a stream over
+    # the frequencies would make the value at one frequency depend on the
+    # grid, and the -eta pass would no longer be the conjugate of the +eta
+    # one bit for bit
+    from .sketchstream import sketch_stream
+    with sketch_stream(self):
+        for p in range(N):
+            v = _apply_fractional_resolvent_mps(self,Hmpo,v,omega,e0,eta,N,
+                    nkry,basis=seed[1:] if p==0 else None)
     return wf0.dot(A*v) # <GS|A|x>
 
 

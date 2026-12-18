@@ -300,6 +300,13 @@ PYBIND11_MODULE(_dmrgcpp, m)
         .def("set_compress_method",&Chain::set_compress_method,py::arg("method"),
              "How KPM, NH-KPM and BiCGSTAB truncate their sums of MPO-MPS "
              "products: \"auto\", \"deterministic\" or \"sketch\".")
+        .def("begin_sketch_stream",&Chain::begin_sketch_stream,
+             "Until the matching end_sketch_stream(), the sketched apply, "
+             "sum and MPO product draw from one generator seeded with 0 "
+             "here, instead of one of seed 0 each (Chain::begin_sketch_stream, "
+             "sketchstream.py). A stream inside another keeps the outer one.")
+        .def("end_sketch_stream",&Chain::end_sketch_stream,
+             "Close the stream of begin_sketch_stream().")
         .def("set_bond_ramp",&Chain::set_bond_ramp,
              py::arg("enabled"),py::arg("start"),py::arg("fraction"),
              py::arg("noise_decay"),

@@ -1333,7 +1333,7 @@ def _apply_densitymatrix_itensor(K, x, cutoff=0.0, maxdim=None):
 APPLY_METHOD = "densitymatrix"  # the author's pick of 2026-11-15
 
 
-def applyMPO(K, x, x0=None, cutoff=0.0, maxdim=None, method=None):
+def applyMPO(K, x, x0=None, cutoff=0.0, maxdim=None, method=None, rng=None):
     """K (MPO) applied to x (MPS). The physical leg of the result is left
     *primed* (matching K's own "out" leg) -- callers noPrime() it back to a
     plain ket afterward, exactly like every apply_mpo() call site in
@@ -1345,7 +1345,8 @@ def applyMPO(K, x, x0=None, cutoff=0.0, maxdim=None, method=None):
     the MPO bond dimension; "sketch" is sketched_sum of the one term, at a
     cost linear in it, as accurate as "exact" where nothing is cut and
     about 1.2 times further from the optimum where maxdim cuts. None takes the module default APPLY_METHOD,
-    "densitymatrix" since 2026-11-15; any other name raises.
+    "densitymatrix" since 2026-11-15; any other name raises. `rng` is the
+    generator of the sketch (sketched_sum); the other methods draw nothing.
 
     `x0` (an initial guess, used by real ITensor to seed an iterative
     variational "Fit" solve) is accepted for call-signature compatibility
@@ -1360,7 +1361,8 @@ def applyMPO(K, x, x0=None, cutoff=0.0, maxdim=None, method=None):
     if method == "densitymatrix":
         return _apply_densitymatrix(K, x, cutoff=cutoff, maxdim=maxdim)
     if method == "sketch":
-        out = sketched_sum([(1.0, K, x)], cutoff=cutoff, maxdim=maxdim)
+        out = sketched_sum([(1.0, K, x)], cutoff=cutoff, maxdim=maxdim,
+                           rng=rng)
         return out.prime("Site")    # the out legs of K
     raise ValueError("applyMPO: unknown method %r (have: exact, densitymatrix, "
                      "sketch)"
@@ -1440,17 +1442,18 @@ def _mpo_layout(K):
     return out, sites
 
 
-def sketched_product(A, B, cutoff=0.0, maxdim=None):
+def sketched_product(A, B, cutoff=0.0, maxdim=None, rng=None):
     """The MPO of A B, B acting first, by the sketch of sketch.py, at the
     cutoff and bond dimension of nmultMPO; None when A or B is not an MPO
-    with one pair of legs (s, s') per site, the same for both."""
+    with one pair of legs (s, s') per site, the same for both. rng: a numpy
+    Generator; None draws the same states in every call, as sketched_sum."""
     from . import sketch
     n = A.length()
     a, b = _mpo_layout(A), _mpo_layout(B)
     if n < 2 or a is None or b is None or a[1] != b[1]:
         return None
-    out = sketch.compress_product(a[0], b[0], maxdim, cutoff,
-                                  np.random.default_rng(0), xp=bk.xp())
+    rng = np.random.default_rng(0) if rng is None else rng
+    out = sketch.compress_product(a[0], b[0], maxdim, cutoff, rng, xp=bk.xp())
     links = [Index(out[j].shape[3], tags="Link,l={}".format(j + 1))
              for j in range(n - 1)]
     tensors = []
@@ -1484,7 +1487,11 @@ def sketched_sum(terms, cutoff=0.0, maxdim=None, rng=None):
     truncation. terms: a list of (c, K, x), K an MPO or None for the
     identity. The physical legs of the result are those of x, unprimed, and
     its center is the last site. rng: a numpy Generator; None draws the
-    same states in every call, so that the result is reproducible.
+    same states in every call, so that the result is reproducible. A
+    recursion of separate calls passes one generator over all of them
+    (Chain.begin_sketch_stream): with None every step reuses one draw, and
+    where maxdim cuts the error of the sketch is then correlated from step
+    to step.
 
     It runs on the array backend in use."""
     from . import sketch
@@ -1510,16 +1517,19 @@ def sketched_sum(terms, cutoff=0.0, maxdim=None, rng=None):
 
 
 def sketched_sum_norms(terms, coef_lists, cutoff=0.0, maxdim=None):
-    """The norm of sketched_sum(terms) with rng=None for each list of
+    """The norm of a sum by the sketch of sketched_sum for each list of
     coefficients in coef_lists (one per term; the coefficients of the
     terms are not read), with the states and the MPOs converted once and
     the first sweep of the sketch run once for all lists
-    (sketch.compress_sum_norms). A host array; it runs on the array
-    backend in use."""
+    (sketch.compress_sum_norms). The sketch starts at its largest size,
+    that of maxdim, where sketched_sum starts at the bond dimension of the
+    terms and doubles: the residuals of CLIK-MPS, the one caller, need
+    more than the Krylov states hold, and the smaller sizes were drawn
+    and thrown away. A host array; it runs on the array backend in use."""
     from . import sketch
-    arrays, guess = _sketch_arrays(terms)
+    arrays, _ = _sketch_arrays(terms)
     return sketch.compress_sum_norms(arrays, coef_lists, maxdim, cutoff,
-                                     seed=0, guess=guess, xp=bk.xp())
+                                     seed=0, guess=None, xp=bk.xp())
 
 
 def nmultMPO(A, B, cutoff=0.0, maxdim=None):
