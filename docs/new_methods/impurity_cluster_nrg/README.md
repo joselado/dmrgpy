@@ -15,7 +15,8 @@ section "An MPS head in place of the exact shell" is the same model with
 the cluster and the first Wilson sites solved by DMRG
 (`nrgclustermps.py`), for clusters that do not diagonalize whole. The
 section "Two baths" couples a second metal to a second orbital of the
-cluster, on the exact shell only.
+cluster, on the exact shell only, and the section "Three baths" a third
+metal to a third orbital, with a length per chain.
 
 ## How to call it
 
@@ -1727,6 +1728,265 @@ call diagonalizes is unchanged.
   `impurity_didv` warns on every iNRG run there. We did not find why.
   One candidate is the split into even and odd twists, which pairs
   different meshes of the two channels.
+
+## 9e. Three baths
+
+What changes when a third metal couples to a third orbital of the
+cluster? Each metal is again its own flat band and its own Wilson chain,
+A, B and C, on the orbitals (or real combinations) d, d2 and d3, with
+Gamma1, Gamma2 and Gamma3. A step of 16 states would become a step of
+64 states, so three chains go only through the interleaved NRG of the
+section "The interleaved NRG of two channels", with a cut after every
+site. The tests are `tests/test_impurity_cluster_nrg_three_bath.py`.
+
+The construction is that of two chains with one more twist. Chain a
+takes the twist z + a/6, mod 1 (`channel_twists(z, 3)`), so the merged
+chain falls by Lambda^(1/6) per site (0.794 at Lambda = 4, within 0.01
+from the 16th site on). `merge_chains` takes any number of chains: the
+next site is the one of the live chain with the largest incoming
+hopping. The signs need nothing new. The new site's annihilator carries
+(-1)^Q of the old shell, and the annihilators of the last sites of the
+two other chains go to the new shell as O x 1. The route on spin
+multiplets does the same with the reduced f^dag of the three chains,
+so `su2="auto"` takes three baths too. One and two baths give the same
+650 arrays as before, bit for bit (both steps, T = 0 and T > 0, both
+routes, the twist average with its checks, `sharedbath`).
+
+### A chain length per bath
+
+A third bath often matters only at high energy: a gapped orbital, empty
+or full, that the other orbitals see only through virtual processes.
+Its chain then does not need to reach the scales of the Kondo physics
+of the other orbitals. So `n` may be one length per chain on the
+interleaved step, `n=(n, n, n3)`. The short chain is the first n3 sites
+of the full chain at its twist, so every shell before its last site is
+the one of the full run, and after it the run goes on as two baths,
+with the n3 sites inside the kept states.
+
+What does the end of the chain mean? The third orbital then couples to
+a finite chain, with discrete levels below about its last hopping,
+D Lambda^(-(n3 - 1)/2). Below that scale its spectrum is a set of poles
+and not a continuum, and no Fermi liquid or Kondo screening of that
+bath forms there. The other orbitals miss, below that scale, the width
+they get from the third bath through the cluster. An odd n3 on a
+symmetric band also leaves a level of the chain near zero energy, a
+nearly free orbital at its end, which shows in every spectrum near
+w = 0. So we take n3 even, and we measure the shortcut against a longer
+n3.
+
+### How to call it
+
+```python
+from dmrgpy import nrgspectral
+# H, cup, cdn: the cluster in a Fock basis, real gauge
+E, F, ops = nrgspectral.dense_cluster_blocks(H, cup, cdn, v=0, v2=4, v3=2,
+                                             tips={"left": 0, "mid": 2})
+start = nrgspectral.fermion_impurity_shell(E, F, ops, mu=mu)
+es, didv, info = nrgspectral.impurity_didv(es, start, (G1, G2, G3), T,
+                                           nz=6, b=0.3, keep=4000,
+                                           Lambda=8.0, n=(12, 12, 6))
+```
+
+- `v3`: the orbital of the third metal, in the forms of `v` and `v2`.
+  `dense_cluster_blocks` then returns F as the triple (F, F2, F3), and
+  `fermion_impurity_shell` takes a triple directly too. With no tips the
+  tip operators are "d_up", "d2_up" and "d3_up".
+- `Gamma`: the triple (Gamma1, Gamma2, Gamma3). A shell of three baths
+  refuses a pair, and the other way around.
+- `step`: None, the default, is "pair" for two baths and "interleaved"
+  for three; "pair" is refused with three baths.
+- `n`: one number, the length of every chain, or one per chain. Lengths
+  that differ need the interleaved step, for two baths too.
+- `nz`: a multiple of 6, so that every chain sees the same set of
+  meshes in the twist average.
+- `wilson=`: three chains (eps, t), merged by scale. A run of two baths
+  on the same chains A and B takes them as wilson; with its own twists
+  two baths sit at z and z + 1/4, while the chains A and B of a run of
+  three baths sit at z and z + 1/6.
+
+### Checks against exact results
+
+- Block ED. The Hubbard dimer and trimer with three chains of one or
+  two Wilson sites each, untruncated, against the block diagonalization
+  with the modes in the order cluster, A, B, C: 4.9e-13 on the dimer
+  (two orbitals and a combination, merged order A0, B0, C0, B1, A1, so
+  a site of B before A1) and 4.3e-12 on the trimer at z = 0.8 and
+  T = 0.02, on multiplets and on the abelian route; 1.9e-13 to 6.1e-12
+  on three more cases. The same reference with the chains swapped is
+  0.2 to 58 away.
+- Gamma3 = 0. The third chain does not couple to the cluster, and every
+  spectrum is that of two baths on the same two chains, to 1.8e-14 at
+  T = 0 and 2.1e-14 at T = 0.04.
+- Three Anderson levels with no hopping between them, each on its own
+  chain: each spectrum is that of one level on its chain, to 5e-15 to
+  2.8e-14, at T = 0 and T = 0.03.
+- U = 0. The many-body NRG of a free three-orbital cluster, untruncated,
+  is the single-particle problem of the same chains, to 1.2e-15 to
+  2.4e-14. On the chains of six twists (Lambda = 2, 36 sites per chain,
+  b = 0.3), the single-particle spectrum of each orbital equals the
+  continuum Green function G = (w - h - sum_b Delta_b(w) P_b)^-1 of
+  three flat metals, Delta_b = (Gamma_b/pi)(ln|(w + D)/(w - D)| - i pi),
+  broadened the same way, to 2e-5 to 9e-5 of the peak (5e-5 at 12
+  twists, 5e-5 at Lambda = 1.5). The same without the third metal is
+  0.10 to 0.55 of the peak away.
+- Truncation. The dimer on the coupled sites (1, 1, 2) and two more
+  sites of each chain at t = 0, cut from the last coupled site on, gives
+  the untruncated short chains to 4e-15 at T = 0 and T = 0.5, on
+  multiplets and with the lean and the full store.
+- The routes. Truncated, the route on multiplets and the abelian route
+  give the same curves to 2e-15 to 7.5e-15 of the peak (dimer, keep
+  200), and the lean and the full store the same resolvent to 1.2e-15
+  (free trimer, keep 2000).
+
+### The third chain against n3
+
+We first measure the shortcut where it is exact, at U = 0. The trimer
+h has the end orbitals at 0, the middle one at ec = 0.3, hoppings
+t = 0.05, and Gamma = 0.05 on each of the three orbitals; A and B on
+the ends have 20 sites, C on the middle orbital n3. The single-particle
+spectra on the chains of six twists (Lambda = 4, b = 0.4) are compared
+with those of n3 = 20, as the largest difference over |w| >= w_c in
+units of the peak.
+
+| n3 | D Lambda^(-(n3-1)/2) | middle, w_c = 0.1 | 0.01 | 0.001 | end, all w | end, 0.01 |
+|---|---|---|---|---|---|---|
+| 2 | 0.5 | 0.43 | 0.43 | 0.43 | 0.024 | 0.024 |
+| 3 | 0.25 | 0.24 | 0.62 | 0.62 | 0.24 | 0.24 |
+| 4 | 0.12 | 0.14 | 0.14 | 0.14 | 0.024 | 0.024 |
+| 6 | 0.031 | 0.013 | 0.064 | 0.064 | 0.026 | 0.025 |
+| 7 | 0.016 | 7.3e-4 | 0.071 | 0.44 | 0.21 | 0.024 |
+| 8 | 0.0078 | 3.9e-5 | 0.043 | 0.059 | 0.032 | 0.013 |
+| 9 | 0.0039 | 3.6e-7 | 0.014 | 0.36 | 0.20 | 3.3e-3 |
+| 10 | 0.0020 | 7.6e-10 | 1.6e-3 | 0.058 | 0.033 | 1.1e-3 |
+| 12 | 4.9e-4 | 7e-16 | 2.2e-6 | 0.015 | 0.034 | 9.8e-7 |
+
+So the spectrum of the middle orbital is converged above w_c once the
+end of its chain is about 10 to 30 times below w_c, and it is wrong
+below the end. The end orbitals keep an error of 3% at low energy for
+every even n3: this is the width they get from C through the middle
+orbital, (t/ec)^2 Gamma3, 2.8% of their own Gamma, which a finite chain
+does not give below its end. An odd n3 is much worse at low energy (0.2
+on the end orbitals, 0.36 to 0.62 on the middle one): the level of the
+chain near zero energy. At Lambda = 8 the same holds with half the
+sites (n3 = 8 gives 4e-10, 3.6e-4 and 2.9e-2 on the middle orbital).
+
+With interactions the end orbitals carry a Kondo resonance. The trimer
+with U = 0.5 on every orbital, the ends at -U/2 and the middle orbital
+empty at 0.3, the same hoppings and Gamma, Lambda = 4, 20 sites on A and
+B, T = 0, one twist, on multiplets. The middle orbital above |w| = 0.05
+against n3 = 20 differs by 1.2e-2, 1.4e-2 and 9.4e-3 at n3 = 8 (keep
+1000, 2000 and 4000), by 1.5e-4 at n3 = 12 (keep 2000), and by 0.4 to
+0.7 at n3 = 4, so the n3 dependence above the end of the chain is the
+same as at U = 0 and does not depend on keep. The end orbitals are read
+on the imaginary axis, -Gamma Im G(i eta) at eta = 1e-5, which is 1 for
+a Fermi liquid with particle-hole symmetry:
+
+| run | keep 1000 | 2000 | 4000 |
+|---|---|---|---|
+| two baths, A and B | 0.83 | 0.90 | 0.92 |
+| three, n3 = 2 | 0.44 | 0.75 | 0.94 |
+| three, n3 = 4 | 0.20 | 0.47 | 0.72 |
+| three, n3 = 8 | 0.19 | 0.48 | 0.69 |
+| three, n3 = 20 | 0.20 | 0.56 | 0.71 |
+
+At keep 4000 the run with n3 = 2 is within 1.7% of two baths on one
+end and 3.2% on the other, over the whole imaginary axis, while every
+run with n3 >= 4 is 20 to 29% away and still moves with keep. So we cannot yet say that the end
+resonances do not change with the third bath: at the keep we can
+afford, the difference between two and three baths is the cut, not the
+physics. What the short chain buys is the cost of the scales below its
+end; it does not help at the scale of the cluster, where the chain is
+still live.
+
+### Keep and cost
+
+Why do three baths need so many states? We take the free trimer of the
+U = 0 checks (FREE3 of the tests), one twist, b = 0.6, and give the
+largest difference between the many-body NRG and the single-particle
+problem of the same chains, over the three orbitals and the energies
+above the floor, in units of the peak. It sits at the scale of the
+cluster, 1e-2 to 1e-1. Each run is on multiplets, n = 16 sites per
+chain at Lambda = 4 and 11 at Lambda = 8.
+
+| baths | Lambda | keep 1000 | 2000 | 4000 | 8000 | time, memory at 8000 |
+|---|---|---|---|---|---|---|
+| two | 4 | 0.50 | 0.28 | 0.11 | 0.031 | 93 s, 4.7 GB |
+| two | 8 | | 0.24 | 0.030 | 0.023 | 66 s, 3.2 GB |
+| three | 4 | 0.86 | 0.72 | 0.56 | 0.49 | 146 s, 7.1 GB |
+| three, n3 = 4 | 4 | 0.85 | 0.70 | 0.47 | 0.33 | 110 s, 5.3 GB |
+| three | 8 | | 0.66 | 0.47 | 0.28 | 104 s, 4.9 GB |
+| three | 16 | | 0.55 | 0.26 | 0.37 | 71 s, 3.5 GB |
+
+Three chains at Lambda = 8 and two at Lambda = 4 fall by the same
+factor sqrt 2 per site, so they have the same density of
+single-particle levels per decade, and at keep 2000 the kept window
+reaches about the same energy, 8 and 10 times the scale of the shell
+from about the 18th shell on. Yet three baths are 2.4 to 9 times
+further off. The error sits at the scale of the cluster, so we think it
+comes from the first shells, where the window is only 2 to 5 times the
+scale of the shell in both cases, and where three chains and the
+cluster mix; we did not test this directly. That it is the cut and not
+the code rests on three facts: the untruncated runs are exact (see
+"Checks"), the truncated runs of the two routes and of the two stores
+agree, and the error falls with keep at Lambda = 4 and 8. Lambda = 16
+is not monotonic in keep (0.26 at 4000, 0.37 at 8000), which we did not
+explain.
+
+The cost on a cluster of a few thousand states. We take the generic
+synthetic cluster of six Hubbard orbitals of section 6a ("hub" of
+`ladder.py`, 4096 states, the whole cluster as the start shell), with a
+metal of Gamma = 0.02 on orbitals 0 and 5 and, for three baths, on
+orbital 2. Lambda = 4, 16 sites per chain (or n3 = 4 on the third,
+whose end is near D Lambda^(-3/2) = D/8), T = 4e-4, one twist, on
+multiplets, one run per process on one core of d22. The value is the
+zero-bias dI/dV of a tip on orbital 0 and on orbital 5, in the units of
+`curve`.
+
+| baths | keep | time | peak memory | orbital 0 | orbital 5 |
+|---|---|---|---|---|---|
+| two, 16 states | 2000 | 88 s | 2.6 GB | 5.18 | 7.74 |
+| two, 16 states | 4000 | 381 s | 5.6 GB | 5.19 | 7.76 |
+| two, iNRG | 2000 | 6 s | 0.6 GB | 4.96 | 7.54 |
+| two, iNRG | 4000 | 23 s | 1.6 GB | 5.07 | 7.63 |
+| two, iNRG | 8000 | 123 s | 5.1 GB | 5.11 | 7.65 |
+| three, n3 = 4 | 2000 | 7 s | 0.7 GB | 3.06 | 5.21 |
+| three, n3 = 4 | 4000 | 27 s | 1.7 GB | 4.07 | 6.31 |
+| three, n3 = 4 | 8000 | 140 s | 5.7 GB | 4.19 | 6.87 |
+| three | 2000 | 9 s | 0.8 GB | 2.66 | 4.58 |
+| three | 4000 | 41 s | 2.2 GB | 3.66 | 5.79 |
+| three | 8000 | 191 s | 7.4 GB | 4.09 | 6.81 |
+
+Two baths in iNRG move by 0.8% from keep 4000 to 8000. Three baths
+move by 12 and 18% with the full third chain and by 3 and 9% with
+n3 = 4, so neither is converged at keep 8000, and keep 16000 would need
+about 25 GB per twist, beyond the budget of a job on d22. Per kept state
+three baths cost about what two cost: 191 s and 7.4 GB against 123 s
+and 5.1 GB at keep 8000, from the longer merged chain. The short third
+chain saves its 12 shells, 27% of the time and 23% of the memory here,
+and converges faster in keep, since the run after its end is one of two
+chains. So the converged spectrum of a cluster with three inequivalent
+baths needs more than 8000 kept states per twist with this code, and
+we could not say how many more.
+
+### What is open
+
+- A converged three-bath spectrum on an interacting cluster. The
+  error sits in the first shells, where the kept window is 2 to 5
+  times the scale of the shell. A keep that is larger in the first
+  shells, or a cut by energy as in Stadler et al., might help; we did
+  not try either. The symmetries between equivalent channels are not
+  used.
+- So the gate "the end Kondo peaks do not change with the third bath"
+  is open beyond n3 = 2, see the table of the section "The third chain
+  against n3".
+- The three-channel Anderson-Hund model of Stadler et al.
+  (arXiv:1602.02182), as a benchmark at the scale of their Fig. 2.
+- Lambda = 16 is not monotonic in keep on the free trimer.
+- No warning names the cut of three baths: neither `start_cut` nor the
+  comb of the twist average sees it. The swap of two baths is the check
+  of section 9d, at twice the cost.
+- The stop at the fixed point, the device route and the MPS head with
+  three baths are refused, as for two baths in iNRG.
 
 ## 10. Papers
 

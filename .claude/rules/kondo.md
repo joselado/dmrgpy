@@ -1248,6 +1248,22 @@ steps; the shared-bath free dimer at keep 1600 (pair, T = 0, one twist)
 One bath is bit for bit the old code (README section 9 of
 `docs/new_methods/su2_nrg/`, `tests/test_nrgsu2_two_bath.py`).
 
+**Three baths (2026-12-18).** `v3=` and Gamma as a triple give a
+third Wilson chain, on the interleaved step only (a step of 64 states
+is refused), with the twists `channel_twists(z, 3)` and `merge_chains`
+of any number of chains; both routes, multiplets and abelian, carry
+the last annihilator of every other live chain as O x 1. `n` may be one
+length per chain: a short chain is the PREFIX of the full chain at its
+twist, so the shells before its end are those of the full run; do NOT
+build it as `wilson_chain(n3)`, which is not the same chain to the bit.
+`iterate` drops a chain after its last site. Gamma3 = 0 keeps the third
+chain in the run (no special case), so it equals two baths only on the
+same chains, through `wilson=`. One and two baths are bit for bit the
+old code (650 arrays). Truncated, three baths converge far more slowly
+in keep than two (README section 9e of
+`docs/new_methods/impurity_cluster_nrg/`,
+`tests/test_impurity_cluster_nrg_three_bath.py`).
+
 **The SU(2) closure of the cluster hand-over (2026-12-11).** A head of
 `nrgclustermps` is solved as one member of its multiplet (a triplet as
 |1, 0>), and under truncation the tail splits the multiplet like an

@@ -3213,13 +3213,16 @@ def impurity_poles(start, Gamma, n=40, Lambda=2.0, D=0.5, z=0.0, mesh="zp",
     Lambda^(-(n_c - 1)/2). Its spectrum below that scale is a set of
     poles of the finite chain and not a continuum, and no low-energy
     physics of that bath (a Kondo screening, a Fermi liquid) forms
-    there; an odd n_c on a symmetric band also leaves a zero mode, a
-    free spin at the end of the chain. The shortcut is controlled when
-    the orbital of the short bath has no weight and no free moment
-    below that scale, a gapped orbital that the other baths see only
-    through virtual processes above it; it is a shortcut to measure
-    against a longer n_c (README of docs/new_methods/
-    impurity_cluster_nrg, section "Three baths"). The twists stay those
+    there. The other orbitals then miss, below that scale, the width
+    they get from that bath through the cluster. An odd n_c on a
+    symmetric band also leaves a level of the chain near zero energy,
+    a nearly free orbital at its end, which shows in every spectrum
+    near w = 0, so take n_c even. The shortcut is controlled when the
+    orbital of the short bath has no weight and no free moment below
+    that scale, a gapped orbital that the other baths see only through
+    virtual processes above it; it is a shortcut to measure against a
+    longer n_c (README of docs/new_methods/impurity_cluster_nrg,
+    section "Three baths"). The twists stay those
     of three chains, so after the end of the third chain the other two
     sit at z and z + 1/6, not at the z and z + 1/4 of a run with two
     baths; a run of two baths on the same chains takes them as wilson.
