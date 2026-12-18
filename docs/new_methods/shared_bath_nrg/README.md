@@ -39,10 +39,10 @@ es, didv, info = sharedbath.shared_bath_didv(es, start, Gamma, F, T,
   A function needs `mesh="mean"`.
 - The rest is `impurity_didv` and `impurity_poles` as for two baths:
   `n` counts pairs of sites, `step="pair"` or `"interleaved"`.
-  `shared_bath_poles` gives the poles of one twist. With two channels
-  `su2` is False unless given, since the route on spin multiplets of
-  `impurity_poles` takes one bath only; with one channel left
-  (F = +-1) it is the `"auto"` of `impurity_poles`.
+  `shared_bath_poles` gives the poles of one twist. `su2` is the
+  `"auto"` of `impurity_poles`: with the spin symmetry both channels
+  run on spin multiplets, on both steps (section 9 of
+  `docs/new_methods/su2_nrg/`).
 - `info["shared"]` (and `.shared` of a pole result) holds F, the weights
   (N_+, N_-) of the two channels, the channels kept and their Gamma.
 - `even_odd_shell(start)` is the start shell in the even and odd basis,

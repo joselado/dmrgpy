@@ -1113,8 +1113,8 @@ show it).
 and `impurity_didv`, runs `nrgsu2` when the shell carries the total S^+
 (`StartShell.Sp`; `dense_cluster_blocks` returns its E as a
 `ClusterEnergies` that carries it, and `fermion_impurity_shell` takes it
-from there or as `Sp=`), has one bath, passes `nrgsu2.multiplets` and no
-keyword asks for what `nrgsu2` does not serve (`_SU2_SERVED`: device,
+from there or as `Sp=`), passes `nrgsu2.multiplets` (with two baths,
+f^dag of the last site of both) and no keyword asks for what `nrgsu2` does not serve (`_SU2_SERVED`: device,
 store other than "lean", shells, flip=False). A shell without Sp, or one
 that fails a check of `multiplets` (a field), takes the abelian route
 with no warning, since it is the right route there. `multiplets` refuses
@@ -1128,7 +1128,7 @@ n_up = 0.5 for the exact 0 at B/omega_N = 1000 (hole hunt of
 omega_N or T: DEG_TOL omega_N is below the rounding of the commutator of
 a symmetric shell on a deep chain (2e-16 at Lambda 4, n 40), so it would
 refuse every symmetric cluster there; a shell with the
-symmetry and two baths, or with such a keyword, warns once.
+symmetry and such a keyword warns once.
 `impurity_didv` decides once and converts once for all twists. `su2=True`
 raises where "auto" falls back, `su2=False` is the old code path. The
 `spectrum` and `labels` of the result keep the abelian layout on the
@@ -1152,6 +1152,31 @@ compares the route on multiplets with itself (`tests/test_nrgsu2.py`,
 `test_auto_route_gives_the_curves_of_the_abelian_route`,
 `test_the_auto_route_falls_back_where_multiplets_cannot_serve`,
 `test_stop_rule_of_the_fixed_point_equals_the_abelian_route`).
+
+**Two baths on multiplets (2026-12-18).** Since the same night two baths
+(`start.F2`) take the route on multiplets under "auto", on both steps,
+and `sharedbath` takes "auto" too (it passed `su2=False` for two
+channels). Each site is one step of the one-bath code, as on the
+abelian route: the hopping of a site of chain c reads the reduced f^dag
+of the last site of c, the new site gives that of c (`_site_f`, parity
+of the old state), and that of the other chain is carried as O x 1 with
+no sign (`_carry`, dQ = 1, kept multiplets only). No new coefficient,
+and no site of two orbitals (repeated site multiplets): the uncut shell
+after the A site makes the shell after the pair the exact one of both
+sites added at once.
+`multiplets` reduces and checks `start.F2` (`checks["f2"]`); a second
+annihilator that is no spin-1/2 tensor operator raises `SU2Error`, and
+"auto" falls back silently. `impurity_poles` builds the two chains (both
+steps, `dos=`, `wilson=`) and hands them to `nrgsu2.spectral_poles`; do
+NOT build them again in `nrgsu2`, which is how a `dos` chain would be
+lost. `nrgsu2.spectral_poles` passes the cut of each shell to
+`_last_omega`, or the mesh of the binned T > 0 poles misses a stop after
+a pair. Agreement with the abelian route: curves 4e-15 to 2.2e-14 of the
+peak on the dimer and trimer of the tests at T = 0 and T > 0, on both
+steps; the shared-bath free dimer at keep 1600 (pair, T = 0, one twist)
+21.9 s and 0.87 GB against 112.1 s and 2.57 GB, curves 4.9e-14 apart.
+One bath is bit for bit the old code (README section 9 of
+`docs/new_methods/su2_nrg/`, `tests/test_nrgsu2_two_bath.py`).
 
 **The SU(2) closure of the cluster hand-over (2026-12-11).** A head of
 `nrgclustermps` is solved as one member of its multiplet (a triplet as
