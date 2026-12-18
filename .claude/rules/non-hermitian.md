@@ -128,7 +128,8 @@ below.
   ntries where maxm limits the pair (31 s against 14 s at 12 sites) and
   sent the imaginary-time route to NH-DMRG for nothing (113 to 156 s
   against 53 s at 24 sites). The extra cost is one exact residual pair
-  per solve. `tol=None` is 1e-4, raised to
+  per solve, 0.05% of a public `gs_energy()` at 12 sites and 0.3% at 24
+  (v3, maxm 12 to 64). `tol=None` is 1e-4, raised to
   `excited.NH_EXCITED_CUTOFF_FACTOR` sqrt(cutoff) when that is larger
   (`nhdmrg.certificate_tol`): a pair that maxm does not limit keeps an
   exact residual of 0.7 to 1.0 sqrt(cutoff) (10 sites, cutoff 1e-11 to
