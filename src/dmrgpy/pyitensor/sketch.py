@@ -210,7 +210,8 @@ def compress_sum_norms(terms, coef_lists, maxdim, cutoff, seed=0,
                        guess=None, xp=np):
     """The norm of sum_i c_i K_i|x_i> for each list c of coef_lists, each
     equal to the norm of what compress_sum returns for the terms with that
-    list and np.random.default_rng(seed). terms: as in compress_sum, whose
+    list, the same guess and np.random.default_rng(seed); guess=None starts
+    at the largest size of the sketch. terms: as in compress_sum, whose
     own coefficients are not read. The first sweep of a size of the sketch
     draws the random states and reads no coefficient, so it runs once for
     every list, and only the two sweeps after it run once per list. Every

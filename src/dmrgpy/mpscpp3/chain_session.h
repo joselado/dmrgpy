@@ -539,12 +539,16 @@ gse_bond_step(std::vector<MPS> const& psis, MPS& res, std::vector<ITensor>& Bs,
 // addBasis(): the krylov_order-1 normalized companions H^k phi, each
 // applied with the cutoff (maxdim<=0) or at bond dimension maxdim, then the
 // right-to-left sweep of gse_bond_step. Returns the largest isometry error.
+// The sketched companions draw from `stream` when the caller has one
+// (Chain::begin_sketch_stream), else from one generator of seed 0 per call.
 static inline double
 gse_add_basis(MPS& phi, MPO const& H, int krylov_order, double cutoff,
-              int maxdim, bool quiet, bool use_sketch=false)
+              int maxdim, bool quiet, bool use_sketch=false,
+              std::mt19937_64* stream=nullptr)
     {
     auto psis = std::vector<MPS>(krylov_order-1);
-    std::mt19937_64 rng(0);
+    std::mt19937_64 own(0);
+    std::mt19937_64& rng = stream ? *stream : own;
     for (int i=0; i<krylov_order-1; ++i)
         {
         auto args1 = maxdim>0
@@ -768,6 +772,33 @@ class Chain
             throw std::invalid_argument("Chain::set_compress_method: unknown method '"
                     +method+"' (have: auto, deterministic, sketch)");
         compress_method_ = method;
+        }
+
+    // One stream of random draws for the sketched operations of one public
+    // call, the counterpart of pyitensor/chain.py's begin_sketch_stream
+    // (sketchstream.py). Until the matching end_sketch_stream(), apply_mpo,
+    // sum_mps_weighted, mult_mpo and the companions of
+    // global_subspace_expand draw from sketch_stream_, seeded with 0 here;
+    // outside a stream each draws from a generator of seed 0 of its own,
+    // so that one call repeats. A stream inside another keeps the outer
+    // one, and an end with no open stream does nothing. The norms that
+    // certify an answer (combination_norm(s), residual_with) and the
+    // recursions with a generator of their own (KPM, NH-KPM,
+    // bicstab_sketch) do not read it. One draw reused at every step of a
+    // recursion correlates the error of the sketch where maxm cuts: the
+    // Taylor anneal of Thermal_Spin_Chain on 10 spins (maxm 24, T=0.05)
+    // ended 1.45 times further from ED than the density matrices (2026-12-18b
+    // hole hunt). The loops in C++ open it with SketchStream.
+    void
+    begin_sketch_stream() const
+        {
+        if (sketch_depth_++==0) sketch_stream_.seed(0);
+        }
+
+    void
+    end_sketch_stream() const
+        {
+        if (sketch_depth_>0) --sketch_depth_;
         }
 
     // Ground-state bond-dimension ramp (see make_sweeps_ramped()). Kept
@@ -1973,8 +2004,8 @@ class Chain
             {
             std::vector<sketch::Term> t;
             for (size_t k=0;k<wfs.size();++k) t.push_back({coefs[k],nullptr,&wfs[k]});
-            std::mt19937_64 rng(0);
-            return sketch::compress_sum(t,maxm_,cutoff_,rng);
+            std::mt19937_64 own(0);
+            return sketch::compress_sum(t,maxm_,cutoff_,sketch_rng(own));
             }
         std::vector<MPS> terms;
         for (size_t k=0;k<wfs.size();++k)
@@ -2084,6 +2115,7 @@ class Chain
                        std::complex<double> tau, int nsteps) const
         {
         require_sites(wf,"exponential_apply");
+        SketchStream stream(*this); // one generator over the steps
         auto H = mpo_from_terms(terms);
         auto taui = tau/double(nsteps);
         auto expH = custom_exp(H,taui);
@@ -2195,6 +2227,7 @@ class Chain
            int nt, double dt, bool fit_td=true)
         {
         if (!have_wf0_) gs_energy();
+        SketchStream stream(*this); // one generator over the steps
         auto H = mpo_from_terms(terms_h);
         auto args = Args("Cutoff",cutoff_,"MaxDim",maxm_);
         double EGS = innerC(wf0_,H,wf0_).real()/innerC(wf0_,wf0_).real();
@@ -2230,6 +2263,7 @@ class Chain
                         MPS const& wf, int nt, double dt, bool fit_td=true)
         {
         require_sites(wf,"evolve_and_measure");
+        SketchStream stream(*this); // one generator over the steps
         auto args = Args("Cutoff",cutoff_,"MaxDim",maxm_);
         auto ampo = ampo_from_terms(terms_h);
         auto expH = evoloperator(to_mpo_unit(ampo),dt);
@@ -2369,6 +2403,7 @@ class Chain
                      double gse_cutoff)
         {
         if (!have_wf0_) gs_energy();
+        SketchStream stream(*this); // one generator over the expansions
         auto H = mpo_from_terms(terms_h);
         auto args = Args("Cutoff",cutoff_,"MaxDim",maxm_);
         double EGS = innerC(wf0_,H,wf0_).real()/innerC(wf0_,wf0_).real();
@@ -2404,6 +2439,7 @@ class Chain
                                  double gse_cutoff)
         {
         require_sites(wf,"evolve_and_measure_tdvp_gse");
+        SketchStream stream(*this); // one generator over the expansions
         auto H = mpo_from_terms(terms_h);
         auto A = mpo_from_terms(terms_op);
         auto psi = wf;
@@ -3188,7 +3224,8 @@ class Chain
         if (krylov_order<=1) return phi;
         MPS const input = phi;
         double iso_err = gse_add_basis(phi,H,krylov_order,cutoff,maxdim,!verbose_,
-                sketch_from(maxLinkDim(H),SKETCH_APPLY_BOND));
+                sketch_from(maxLinkDim(H),SKETCH_APPLY_BOND),
+                sketch_depth_>0 ? &sketch_stream_ : nullptr);
         // gse_add_basis(), like addBasis() before it, only bounds each bond's *new*
         // directions by cutoff -- there's no per-call cap on the
         // resulting *total* bond dimension, so for a large-enough system
@@ -3867,7 +3904,7 @@ class Chain
             terms.push_back({b[i],nullptr,&xs[i]});
             }
         std::mt19937_64 rng(0);
-        auto r = sketch::compress_sum(terms,maxdim,1E-3/(length(xs[0])-1),rng);
+        auto r = sketch::compress_sum(terms,maxdim,1E-3/(length(xs[0])-1),rng,true);
         return norm(r(length(r)));
         }
 
@@ -3904,7 +3941,7 @@ class Chain
                 coefs[k].push_back(b[k][i]);
                 }
             }
-        return sketch::compress_sum_norms(terms,coefs,maxdim,1E-3/(length(xs[0])-1),0);
+        return sketch::compress_sum_norms(terms,coefs,maxdim,1E-3/(length(xs[0])-1),0,true);
         }
 
     // residual_norm on a built MPO.
@@ -8138,9 +8175,9 @@ class Chain
         {
         if (sketch_from(maxLinkDim(K),SKETCH_APPLY_BOND))
             {
-            std::mt19937_64 rng(0);
+            std::mt19937_64 own(0);
             return sketch::compress_sum({{1.0,&K,&x}},args.getInt("MaxDim",maxm_),
-                                        args.getReal("Cutoff",cutoff_),rng);
+                                        args.getReal("Cutoff",cutoff_),sketch_rng(own));
             }
         return density_apply_mpo(K,x,args);
         }
@@ -15084,8 +15121,8 @@ class Chain
         {
         if (sketch_from(maxLinkDim(A1)*maxLinkDim(A2),SKETCH_PRODUCT_BOND))
             {
-            std::mt19937_64 rng(0);
-            return sketch::product(A2,A1,mpomaxm_,cutoff_,rng);
+            std::mt19937_64 own(0);
+            return sketch::product(A2,A1,mpomaxm_,cutoff_,sketch_rng(own));
             }
         auto ampo = AutoMPO(sites_);
         auto out = toMPO(ampo);
@@ -15313,10 +15350,33 @@ class Chain
     // dimension 128, one core (2026-12-17): an apply took 0.46 against
     // 0.30 s at an MPO bond of 3, 0.97 against 0.38 at 5 and 3.7 against
     // 0.78 at 11; a sum of 2, 3 and 4 states 0.38, 0.76 and 1.17 s against
-    // 0.25, 0.30 and 0.34.
+    // 0.25, 0.30 and 0.34. A product is faster by the sketch at every size
+    // measured: at 12 and 20 sites, bond products 4 to 25, nmultMPO took 3
+    // to 15 times longer for the same operator to 1e-13 (2026-12-18b hole
+    // hunt), so v3 takes it from 1, where "python" keeps 100.
     static constexpr int SKETCH_APPLY_BOND = 3;
-    static constexpr int SKETCH_PRODUCT_BOND = 100;
+    static constexpr int SKETCH_PRODUCT_BOND = 1;
     static constexpr int SKETCH_SUM_STATES = 2;
+
+    // begin_sketch_stream() and end_sketch_stream() around a scope, also
+    // when it throws: the loops of exponential_apply, quench,
+    // evolve_and_measure and the TDVP_GSE evolutions
+    struct SketchStream
+        {
+        Chain const& c;
+        explicit SketchStream(Chain const& c) : c(c) { c.begin_sketch_stream(); }
+        ~SketchStream() { c.end_sketch_stream(); }
+        SketchStream(SketchStream const&) = delete;
+        SketchStream& operator=(SketchStream const&) = delete;
+        };
+
+    // The generator of one sketched operation: the stream inside one,
+    // `own`, which the caller seeds with 0, outside
+    std::mt19937_64&
+    sketch_rng(std::mt19937_64& own) const
+        {
+        return sketch_depth_>0 ? sketch_stream_ : own;
+        }
 
     // Whether the sums go through the sketch of sketch.h
     bool
@@ -15872,6 +15932,9 @@ class Chain
     double ramp_fraction_ = 0.5;
     double ramp_noise_decay_ = 0.1;
     std::string compress_method_ = "auto"; // see set_compress_method()
+    // the stream of begin_sketch_stream(), and how many are open
+    mutable std::mt19937_64 sketch_stream_{0};
+    mutable int sketch_depth_ = 0;
     // Ground-state solver, see set_dmrg_method(): "TWO_SITE" is ITensor's
     // dmrg(), "CBE" one-site DMRG with controlled bond expansion (cbe.h).
     // cbe_delta_ is also what the CBE-TDVP methods read.

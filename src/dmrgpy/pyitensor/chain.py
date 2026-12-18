@@ -13,6 +13,7 @@ that file's already-debugged behavior rather than re-deriving it.
 """
 
 import itertools
+from contextlib import contextmanager
 from functools import lru_cache
 
 import numpy as np
@@ -524,6 +525,10 @@ class Chain:
         # are truncated, see set_compress_method.
         self.compress_method = "auto"
         self._sketch_rng = None  # set by _kpm_moments for its recursion
+        # The generator of the sketched operations of one public call,
+        # None outside one, see begin_sketch_stream
+        self._stream = None
+        self._stream_depth = 0
 
     def num_sites(self):
         return self.sites.length()
@@ -602,6 +607,49 @@ class Chain:
             raise ValueError("set_compress_method: unknown method %r (have: %s)"
                              % (method, ", ".join(COMPRESS_METHODS)))
         self.compress_method = method
+
+    def begin_sketch_stream(self):
+        """Open a stream of random draws for the sketched operations that
+        follow, until the matching end_sketch_stream(): the apply of an MPO
+        (_apply_mpo, _apply_mpo_with), the sum of several states
+        (sum_mps_weighted) and the product of two MPOs (_mult_mpo) all draw
+        from one generator, seeded with 0 here, so that a public call that
+        runs a recursion of them (the Taylor anneal of Thermal_Spin_Chain,
+        a root-N resolvent, an MPO time evolution) draws differently at
+        every step and still repeats bit for bit. Outside a stream each
+        draws from its own generator of seed 0, so that one call repeats.
+        A stream opened inside another keeps the outer one. The certificates
+        (residual_norm, the CLIK residuals) and the recursions that carry
+        their own generator (KPM, NH-KPM, the sketched BiCGSTAB) do not read
+        it. Mirrors Chain::begin_sketch_stream of mpscpp3/chain_session.h.
+
+        Reusing one draw at every step correlates the error of the sketch
+        from step to step where maxm cuts: the Taylor anneal of 10 spins
+        (J1-J2-J3 Heisenberg, maxm=24, T=0.05) ended 1.6 times further
+        from ED than the density matrices, against 1.05 times with one
+        generator carried over the steps (2026-12-18b hole hunt)."""
+        if self._stream_depth == 0:
+            self._stream = np.random.default_rng(0)
+        self._stream_depth += 1
+
+    def end_sketch_stream(self):
+        """Close the stream of begin_sketch_stream; the outermost end goes
+        back to the generator of seed 0 per operation. An end with no open
+        stream does nothing."""
+        if self._stream_depth > 0:
+            self._stream_depth -= 1
+        if self._stream_depth == 0:
+            self._stream = None
+
+    @contextmanager
+    def _sketch_stream(self):
+        """begin_sketch_stream and end_sketch_stream around a block, also
+        when it raises"""
+        self.begin_sketch_stream()
+        try:
+            yield
+        finally:
+            self.end_sketch_stream()
 
     def _takes_sketch(self, sector=None):
         return (self.compress_method != "deterministic"
@@ -1437,7 +1485,7 @@ class Chain:
             terms = [(complex(c), None, w) for w, c in zip(wfs, coefs)]
             if _ma.sketchable(terms):
                 return _ma.sketched_sum(terms, cutoff=self.cutoff,
-                                        maxdim=self.maxm)
+                                        maxdim=self.maxm, rng=self._stream)
         terms = [w * complex(c) for w, c in zip(wfs, coefs)]
         if len(terms) == 1:
             return terms[0]
@@ -1561,10 +1609,11 @@ class Chain:
         self._check_wf_sites(wf, "exponential_apply")
         H = self._mpo(terms)
         taui = tau / float(nsteps)
-        expH = self._custom_exp(H, taui)
-        psi1 = wf
-        for _ in range(nsteps):
-            psi1 = self._apply_mpo(expH, psi1)
+        with self._sketch_stream():   # one generator over the steps
+            expH = self._custom_exp(H, taui)
+            psi1 = wf
+            for _ in range(nsteps):
+                psi1 = self._apply_mpo(expH, psi1)
         return psi1
 
     def build_operator(self, terms):
@@ -1825,6 +1874,10 @@ class Chain:
     def quench(self, terms_h, terms_i, terms_j, nt, dt, fit_td=True):
         if self.wf0 is None:
             self.gs_energy()
+        with self._sketch_stream():   # one generator over the steps
+            return self._quench(terms_h, terms_i, terms_j, nt, dt, fit_td)
+
+    def _quench(self, terms_h, terms_i, terms_j, nt, dt, fit_td):
         ampo_h = self._ampo(terms_h)
         H = to_mpo(ampo_h, cutoff=_BUILD_CUTOFF, maxdim=self.mpomaxm)
         EGS = inner(self.wf0, H, self.wf0).real / inner(self.wf0, self.wf0).real
@@ -1848,6 +1901,11 @@ class Chain:
 
     def evolve_and_measure(self, terms_h, terms_op, wf, nt, dt, fit_td=True):
         self._check_wf_sites(wf, "evolve_and_measure")
+        with self._sketch_stream():   # one generator over the steps
+            return self._evolve_and_measure(terms_h, terms_op, wf, nt, dt,
+                                            fit_td)
+
+    def _evolve_and_measure(self, terms_h, terms_op, wf, nt, dt, fit_td):
         ampo_h = self._ampo(terms_h)
         expH = self._evoloperator(to_mpo(ampo_h, cutoff=_BUILD_CUTOFF, maxdim=self.mpomaxm), dt)
         A = self._mpo(terms_op)
@@ -3291,7 +3349,7 @@ class Chain:
         # sketch squares no small weight either, so it serves both.
         method = self._apply_method(K, x, method)
         out = applyMPO(K, x, x0=x0, cutoff=self.cutoff, maxdim=self.maxm,
-                       method=method)
+                       method=method, rng=self._stream)
         out.noPrime("Site")
         return out
 
@@ -3307,7 +3365,7 @@ class Chain:
 
     def _apply_mpo_with(self, K, x, cutoff, maxdim, x0=None):
         out = applyMPO(K, x, x0=x0, cutoff=cutoff, maxdim=maxdim,
-                       method=self._apply_method(K, x))
+                       method=self._apply_method(K, x), rng=self._stream)
         out.noPrime("Site")
         return out
 
@@ -3551,7 +3609,7 @@ class Chain:
         if self._sketch_from(_ma.mpo_bond(A1) * _ma.mpo_bond(A2),
                              _ma.SKETCH_PRODUCT_BOND):
             out = _ma.sketched_product(A2, A1, cutoff=self.cutoff,
-                                       maxdim=self.mpomaxm)
+                                       maxdim=self.mpomaxm, rng=self._stream)
             if out is not None:
                 return out
         out = nmultMPO(A1, A2.copy().prime(), cutoff=self.cutoff, maxdim=self.mpomaxm)

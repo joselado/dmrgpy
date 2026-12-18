@@ -302,14 +302,21 @@ def anneal(sc,h,wf,T,dbeta=None,step=2.0,order=8,erange=None):
         one = sp.identity(hm.shape[0],dtype=complex,format="csr")
         factors = [(1.+a*eref)*one - a*hm for a in coefs]
     else: factors = [(1.+a*eref) - a*h for a in coefs]
-    for i in range(nst): # do as many steps
-        wf1 = factors[0]*wf # first factor of this step
-        # <wf|1-a(H-eref)|wf> = 1-a(<H>-eref), so the energy printed at
-        # every step costs no extra application
-        e = eref + (1.-wf.dot(wf1))/coefs[0]
-        print("Annealing, energy",np.real(e))
-        for f in factors[1:]: wf1 = f*wf1 # the rest of the polynomial
-        wf = wf1.normalize() # normalize
+    # One generator for the sketched applies of all the steps
+    # (sketchstream.py): with a draw of seed 0 at every factor the error of
+    # the sketch was correlated from step to step, and on 10 spins
+    # (J1-J2-J3, maxm=24, T=0.05) the energy ended 1.6 times further from
+    # ED than with the density matrices, against 1.05 times now
+    from .sketchstream import sketch_stream
+    with sketch_stream(sc):
+        for i in range(nst): # do as many steps
+            wf1 = factors[0]*wf # first factor of this step
+            # <wf|1-a(H-eref)|wf> = 1-a(<H>-eref), so the energy printed at
+            # every step costs no extra application
+            e = eref + (1.-wf.dot(wf1))/coefs[0]
+            print("Annealing, energy",np.real(e))
+            for f in factors[1:]: wf1 = f*wf1 # the rest of the polynomial
+            wf = wf1.normalize() # normalize
     return wf
 
 
