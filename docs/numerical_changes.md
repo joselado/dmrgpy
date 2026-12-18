@@ -4693,3 +4693,20 @@ entropy on n = 40 is 0.097 at T = 3e-7 where J1c(16) gives 0.292; it
 raises now. A bracket that holds the critical point gives the same
 coupling as before (pinned by
 `tests/test_nrg_interleaved.py::test_a_bracket_without_the_critical_point_is_refused_on_a_short_chain`).
+
+The same hunt, lens of the MPS head. The inline TASK cache of a cluster
+head (`nrgclustermps.tip_task_poles`) keys the backend and the
+precision of the run: a `head_tail_poles` call in double after one with
+`set_task_precision("single")` on the same head now runs TASK again and
+returns the double poles, where it returned the single ones (8.4e-4 of
+the peak off on a 7-site dimer head at maxm 96 with a constant of -3e4
+in H, 6.3e-8 without). The check of single-precision products is now
+`info["task_precision"]` (per tip operator, None for a run in double)
+with its bound in `info["bounds"]`, and a check above its bound makes
+`converged` False with a warning of `head_tail_poles`; before, only
+`task_poles` warned and `converged` stayed True. `nrgmps.head_task_poles`
+returns the check as `precision`. `finish_task` refuses a pending object
+whose `TAIL_TASK_BAND` or `nrgmps.SINGLE_SHARE` differs from the
+finish's. `head_tail_poles` warns for `join_factor` below 1. No number
+of a call in double moves (pinned by
+`tests/test_nrgclustermps_deferred_task.py::test_a_call_in_double_after_one_in_single_runs_task_again`).

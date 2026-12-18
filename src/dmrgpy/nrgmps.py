@@ -1901,4 +1901,5 @@ def head_task_poles(c, U=0.0, nkry=90, q=0.0, tol=None, w_join=None,
     return dict(omega=p["omega"], weight=p["weight"],
                 missing_weight=p["missing_weight"], dimension=p["dimension"],
                 residual=p["residual"],
-                sum_rule=float(np.sum(p["sum_rule"])), krylov=krylov)
+                sum_rule=float(np.sum(p["sum_rule"])), krylov=krylov,
+                precision=p.get("precision"))

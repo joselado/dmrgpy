@@ -2516,8 +2516,8 @@ def tip_task_poles(c, u, nkry=90, tol=None, w_join=None, window=None,
     to another state, so a mismatch above E0_TOL raises.
 
     The result is kept on c under u, nkry, tol, the join (w_join, window,
-    join), T, b, the head energy and maxm, since TASK does not depend on
-    the tail: a scan over keep of one head reads it once (the size ladder
+    join), T, b, the head energy and maxm, and the backend and precision
+    of the run (_run_setting), since TASK does not depend on the tail: a scan over keep of one head reads it once (the size ladder
     of mps_gpu_plan.md ran TASK again at every keep, most of its time).
     A change of k0 or of the join moves the window, and so the stop, and
     runs TASK again. Copies are returned.
@@ -2525,8 +2525,11 @@ def tip_task_poles(c, u, nkry=90, tol=None, w_join=None, window=None,
     The call is the export of the head (_head_task_inputs, host arrays)
     and the run on it (_tip_task_run), the two halves that the deferred
     route of head_tail_poles runs in two processes."""
+    # the setting of the run is in the key of this cache only: the saved
+    # inputs of the deferred route are finished on any backend
     key = _tip_task_key(u, nkry, tol, w_join, window, join, T, b,
-                        getattr(c, "head_energy", None), c.maxm)
+                        getattr(c, "head_energy", None),
+                        c.maxm) + _run_setting()
     cache = c.__dict__.setdefault("_tip_task_cache", {})
     if key in cache:
         return copy.deepcopy(cache[key])
@@ -2534,6 +2537,18 @@ def tip_task_poles(c, u, nkry=90, tol=None, w_join=None, window=None,
                         window, join, T, b)
     cache[key] = copy.deepcopy(out)
     return out
+
+
+def _run_setting():
+    """The backend and the precision a TASK run takes now, (name,
+    precision), with "double" on NumPy, which reads no other: the part of
+    the key of the inline cache of tip_task_poles that _tip_task_key
+    leaves out. Without it a call in double after one in single on the
+    same head got the single poles, with no warning (hole hunt of
+    2026-12-18)."""
+    from .pyitensor import backend
+    return (backend.backend_name(),
+            backend.task_precision() if backend.is_device() else "double")
 
 
 def _tip_task_key(u, nkry, tol, w_join, window, join, T, b, head_energy,
@@ -2592,13 +2607,14 @@ def _tip_task_run(inputs, u, nkry=90, tol=None, w_join=None, window=None,
     _head_task_inputs: one _task_run per spin, the e0 guard, and the
     output dict. It reads no chain, and runs on the pyitensor backend
     that is set."""
-    om, wt, res, dims, sums, runs = [], [], [], [], 0.0, []
+    om, wt, res, dims, sums, runs, checks = [], [], [], [], 0.0, [], []
     e0 = None
     for spin in inputs["spins"][int(u)]:
         x = dict(spin, Ms=inputs["Ms"], Ws=inputs["Ws"])
         p, kr = _task_run(x, inputs["hmax"], nkry, tol, w_join, window, join,
                           T, b)
         runs.append(kr)
+        checks.append(p.get("precision"))
         if e0 is None:
             e0 = p["e0"]
             ref = inputs["head_energy"]
@@ -2618,7 +2634,19 @@ def _tip_task_run(inputs, u, nkry=90, tol=None, w_join=None, window=None,
     om, wt = np.concatenate(om), np.concatenate(wt)
     return dict(omega=om, weight=wt, residual=np.concatenate(res),
                 sum_rule=sums, missing_weight=sums - float(np.sum(wt)),
-                dimension=dims, e0=e0, krylov=_merge_krylov(runs, tol, nkry))
+                dimension=dims, e0=e0, krylov=_merge_krylov(runs, tol, nkry),
+                precision=_worst_check(checks))
+
+
+def _worst_check(checks):
+    """The check of nrgmps._single_precision_check of largest error among
+    the runs of one tip (None for a run in double), None when every run
+    was in double."""
+    have = [x for x in checks if x is not None]
+    if not have:
+        return None
+    return max(have, key=lambda x: -1.0 if x["error"] is None
+               else x["error"])
 
 
 def head_tail_poles(c, k0, tips, wilson=None, keep=2000, T=0.0,
@@ -2767,11 +2795,15 @@ def head_tail_poles(c, k0, tips, wilson=None, keep=2000, T=0.0,
     certificate of the Krylov space of TASK, the krylov dict of
     tip_task_poles: tol, nkry, blocks, stopped, exhausted and held per
     spin, change and residual of the poles returned, and converged; None
-    with task=False); converged
+    with task=False); task_precision (per tip operator the check of a
+    TASK run with single-precision products on a device,
+    nrgmps._single_precision_check, the worst of the two spins; None for
+    a run in double and with task=False); converged
     (True when every certificate computed is under its bound; a
     certificate left out by check_basis=False does not count, a
     handover_change that cannot be computed makes it False, and so does
-    a TASK run whose poles do not pass its stop); cost (wall seconds: scan, the charge scan, which
+    a TASK run whose poles do not pass its stop or whose single-precision
+    check is above its bound); cost (wall seconds: scan, the charge scan, which
     cluster_poles fills and is None here, result, basis_change,
     handover_change, None for what was not computed, task, the TASK
     runs of both heads, which result and basis_change include, and
@@ -2841,6 +2873,17 @@ def _phase_a(c, k0, tips, wilson, keep, T, basis, states, tol, export, task,
         w_join = r.omega_k0
         if join_factor is not None: # the default join is not multiplied
             w_join = join_factor*w_join
+            if join_factor < 1.0:
+                warnings.warn(
+                    "head_tail_poles: join_factor=%g hands TASK the "
+                    "energies from %g omega_k0 up, where no certificate "
+                    "compares it with the tail (basis_change reads the tail "
+                    "share, tail_against_task has no bound); on two exact "
+                    "dimer heads TASK there was 0.2 to 0.55 of the peak off "
+                    "the exact route and the curve 0.06 and 0.14 off with "
+                    "converged True (hole hunt of 2026-12-18)"
+                    % (join_factor, join_factor), RuntimeWarning,
+                    stacklevel=3)
     w_task = w_join/window if join == "fade" else w_join
     if task and T > 0.1*w_task:
         warnings.warn("head_tail_poles: T = %.3g is not far below %.3g, where "
@@ -2996,7 +3039,7 @@ def _phase_b(P, t_base, t_start):
                           "raise maxm (maxm=%r)"
                           % (k, tail_weight[k], TAIL_WEIGHT_TOL, maxm),
                           RuntimeWarning, stacklevel=3)
-    task_missing, task_krylov = None, None
+    task_missing, task_krylov, task_precision = None, None, None
     if tk is not None:
         task_missing = {k: float(p["missing_weight"]) for k, p in tk.items()}
         task_krylov = {k: copy.deepcopy(p["krylov"]) for k, p in tk.items()}
@@ -3026,6 +3069,24 @@ def _phase_b(P, t_base, t_start):
                           % (k, "/".join(str(n) for n in x["blocks"]),
                              int(nkry), x["change"], task_tol, x["residual"],
                              TASK_RESIDUAL, nkry),
+                          RuntimeWarning, stacklevel=3)
+        # the check of single-precision products on a device, which
+        # task_poles warns about and which counts like every bound here
+        # (hole hunt of 2026-12-18); the half head's stays out, its effect
+        # is inside basis_change
+        task_precision = {k: copy.deepcopy(p.get("precision"))
+                          for k, p in tk.items()}
+        bad = [k for k, x in task_precision.items() if x is not None
+               and x["error"] is not None and _over(x["error"], x["bound"])]
+        if bad:
+            ok = False
+            k = max(bad, key=lambda x: task_precision[x]["error"])
+            x = task_precision[k]
+            warnings.warn("head_tail_poles: the single-precision products "
+                          "of TASK move the curve of %s by about %.2g of "
+                          "its peak (task_precision, bound %.2g); run it in "
+                          "double, set_task_precision(\"double\")"
+                          % (k, x["error"], x["bound"]),
                           RuntimeWarning, stacklevel=3)
     if not P["info"]:
         return out
@@ -3116,7 +3177,7 @@ def _phase_b(P, t_base, t_start):
             ok = False
             k = _worst(handover_change)
             if np.isfinite(handover_change[k]):
-                warnings.warn("head_tail_poles: below w_join/2 the tail curve "
+                warnings.warn("head_tail_poles: below omega_k0/2 the tail curve "
                               "of %s changes by %.3g of the peak between the "
                               "hand-over at k0=%d and at k0=%d "
                               "(handover_change, provisional bound %g); "
@@ -3149,7 +3210,8 @@ def _phase_b(P, t_base, t_start):
         tail_against_task=tail_against_task,
         ecut_next=np.array(r.ecut_next), ecut_next_min=r.ecut_next_min,
         tail_weight=dict(tail_weight), task_missing=task_missing,
-        task_krylov=task_krylov, converged=bool(ok),
+        task_krylov=task_krylov, task_precision=task_precision,
+        converged=bool(ok),
         cost=dict(scan=None, result=t_result, basis_change=t_basis,
                   handover_change=t_handover, task=P["cost"]["task"],
                   total=t_base + time.perf_counter() - t_start),
@@ -3161,7 +3223,9 @@ def _phase_b(P, t_base, t_start):
                     task_missing=TASK_MISSING_TOL,
                     task_krylov=(None if task_tol is None else
                                  dict(change=float(task_tol),
-                                      residual=TASK_RESIDUAL))))
+                                      residual=TASK_RESIDUAL)),
+                    task_precision=float(nrgmps.SINGLE_SHARE*(
+                        TASK_TOL if task_tol is None else task_tol))))
     return out, inf
 
 
@@ -3217,12 +3281,18 @@ _HOST_TYPES = (type(None), bool, int, float, complex, str, np.generic)
 _FINISH_CONSTANTS = ("TASK_RESIDUAL", "TASK_POLE_SHARE", "TASK_GRID_REACH",
                      "TASK_EVERY", "E0_TOL", "CHECK_B", "CHECK_POINTS",
                      "CHECK_LOW", "BASIS_CHANGE_TOL", "HANDOVER_CHANGE_TOL",
-                     "ECUT_NEXT_MIN", "TAIL_WEIGHT_TOL", "TASK_MISSING_TOL")
+                     "ECUT_NEXT_MIN", "TAIL_WEIGHT_TOL", "TASK_MISSING_TOL",
+                     "TAIL_TASK_BAND", "nrgmps.SINGLE_SHARE")
 
 
 def _finish_constants():
-    g = globals()
-    return {name: g[name] for name in _FINISH_CONSTANTS}
+    """{name: value} of _FINISH_CONSTANTS; a dotted name is a constant of
+    another module of this package, which the finish also reads."""
+    g, out = globals(), {}
+    for name in _FINISH_CONSTANTS:
+        mod, _, attr = name.rpartition(".")
+        out[name] = getattr(g[mod], attr) if mod else g[name]
+    return out
 
 
 def _check_host(x, where="pending"):
@@ -3603,7 +3673,8 @@ def cluster_poles(hcluster, v, Gamma, tips, nh=14, k0=2, n=40, Lambda=2.0,
     span, extended, fixed, starts, scan_maxm and maxm). With info=True it
     returns (result, info), info the dict of the certificates of
     head_tail_poles (basis_change, handover_change, ecut_next, ecut_next_min,
-    tail_weight, task_missing, task_krylov, converged, cost and bounds;
+    tail_weight, task_missing, task_krylov, task_precision, converged,
+    cost and bounds;
     section 7 of docs/new_methods/impurity_cluster_nrg/mps_gpu_plan.md),
     with cost["scan"] the wall seconds of charge_scan, which cost["total"]
     includes here."""

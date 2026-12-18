@@ -1306,7 +1306,9 @@ stop or the certificates in a driver script or a GPU job: call
 (u, nkry, tol, the join, T, b, head energy, maxm), checked against
 the head energy and maxm phase A recorded for each head, and the pending
 object carries the module constants the finish reads
-(`_FINISH_CONSTANTS`); the finish refuses a mismatch of either; do NOT
+(`_FINISH_CONSTANTS`, `TAIL_TASK_BAND` and `nrgmps.SINGLE_SHARE`
+included since the hole hunt of 2026-12-18; a dotted name is read from
+its module); the finish refuses a mismatch of either; do NOT
 drop those checks. On NumPy the finish is the
 inline route to the bit on one solved head, and on JAX the curves agree
 within TASK_TOL/10 (the Krylov entries do not, so never compare poles).

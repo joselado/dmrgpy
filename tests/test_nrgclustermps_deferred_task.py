@@ -316,6 +316,56 @@ def jax_backend():
     backend.set_backend("numpy")
 
 
+def test_a_call_in_double_after_one_in_single_runs_task_again(
+        jax_backend, same_tails, monkeypatch):
+    """The inline TASK of a head is kept on the head under the backend and
+    the precision of its run too (_run_setting). With a constant C = -3e4
+    added to H in the TASK inputs, which moves E0 and not the spectrum,
+    the run with single products on JAX moves the curve above the bound
+    of its check, and info carries that check. A call in double on the
+    same head after it gives the poles of a call in double on a head with
+    no cache, to the bit. Before the hole hunt of 2026-12-18 it returned
+    the single poles (8.4e-4 of the peak off on a 7-site head) with no
+    warning, also after the warning of the single run had named
+    set_task_precision("double")."""
+    from dmrgpy.pyitensor import backend
+    c, _ = head("python")
+    real, C = nrgclustermps._head_task_inputs, -3e4
+
+    def shifted(ch, orbitals):
+        out = real(ch, orbitals)
+        out["Ws"] = _with_constant(out["Ws"], C)
+        out["head_energy"] = out["head_energy"] + C # the e0 guard
+        return out
+    monkeypatch.setattr(nrgclustermps, "_head_task_inputs", shifted)
+    kw = dict(KW, info=True, check_basis=False)
+    tip, k = {"o0": 0}, "o0_up"
+
+    def call():
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore")
+            return nrgclustermps.head_tail_poles(c, 1, tip, **kw)
+    c.__dict__.pop("_tip_task_cache", None)
+    try:
+        backend.set_backend("jax")
+        backend.set_task_precision("single")
+        r1, i1 = call()
+        backend.set_task_precision("double")
+        r2, i2 = call()
+        c.__dict__.pop("_tip_task_cache", None)
+        r3, i3 = call()
+    finally:
+        backend.set_task_precision("double")
+        backend.set_backend("numpy")
+        c.__dict__.pop("_tip_task_cache", None)
+    check = i1["task_precision"][k]
+    assert check["error"] > check["bound"]
+    assert i2["task_precision"][k] is None
+    for x in ("omega", "weight"):
+        assert np.array_equal(r2.task[k][x], r3.task[k][x])
+    assert not np.array_equal(r1.task[k]["weight"], r3.task[k]["weight"])
+
+
 @pytest.mark.parametrize("precision", ["double", "single"])
 @pytest.mark.parametrize("version", ["python"])
 def test_the_finish_on_jax_gives_the_numpy_curves(version, precision,

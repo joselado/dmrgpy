@@ -527,7 +527,8 @@ def test_refusals():
 # docs/new_methods/impurity_cluster_nrg/calibrate_certificates.py.
 INFO_KEYS = {"basis_change", "handover_change", "tail_against_task",
              "ecut_next", "ecut_next_min",
-             "tail_weight", "task_missing", "task_krylov", "converged",
+             "tail_weight", "task_missing", "task_krylov", "task_precision",
+             "converged",
              "cost", "bounds"}
 
 

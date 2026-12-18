@@ -66,9 +66,18 @@ against ED (full suite only).
 Since 2026-12-17 `pyitensor.backend.set_task_precision("single")` runs the
 applications of P(H-E0)P of a cluster-head TASK in float32 on a device.
 `nrgmps.task_poles_from_inputs` reads it and builds
-`task.TangentSpace(precision="single")`, so `finish_task` and the inline
-route both take it; no other TASK route reads the setting, and NumPy and
-the eager route (`DEVICE_KERNELS = False`) take "single" as "double". Only
+`task.TangentSpace(precision="single")`, so every route through it takes
+it on a device: the cluster head inline and in `finish_task`,
+`nrgmps.task_poles` and the TASK of the spin route (`head_task_poles`),
+each with its check (the line "no other TASK route reads the setting"
+was wrong, hole hunt of 2026-12-18). NumPy and the eager route
+(`DEVICE_KERNELS = False`) take "single" as "double". The inline cache
+of `tip_task_poles` keys the backend and the precision of the run
+(`_run_setting`), and the check of the head is `info["task_precision"]`
+and counts in `converged`; do NOT put the setting into `_tip_task_key`
+instead, which is also the key of the saved inputs of the deferred
+route, finished on another backend (stage 1 on NumPy in double, the
+finish on JAX in single, was refused that way). Only
 the two stacked applications run in single (`apply_many_flat`,
 `apply_h_many_flat`). The operands that do not depend on the vectors are
 built in double and cast once (`_fixed_left`), the vectors are cast

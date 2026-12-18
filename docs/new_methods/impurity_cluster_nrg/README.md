@@ -1012,6 +1012,23 @@ no longer its error. The sum rule improves too: the anchor itself has a
 weight of 0.9947 at f = 1, 0.9986 at 0.5 and 0.9995 at 0.35, since TASK
 has the whole weight (1 to 1e-15) and the tail at 512 has 0.980.
 
+The lower join does not always help. On the dimer of the tests at
+maxm 256 (mu 0.3, Nf = nh + 2, v3, tail at keep 2000, the exact route at
+keep 4000 as the anchor, which moves by 0.0023 from keep 2000), the
+error of the curve at f = 1 and at f = 0.5 is 0.0052 and 0.0052 on 5
+Wilson sites, 0.0021 and 0.0029 on 6, 0.0071 and 0.1428 on 7, 0.0013
+and 0.0031 on 8, and 0.0100 and 0.0618 on 9, with `converged` True on 7
+and 9 (hole hunt of 2026-12-18, `docs/audit_2026_12_18_hole_hunt.md`).
+There the tail is the right answer below omega_k0 (0.0000 to 0.0034 off
+the anchor in every band) and TASK is not: 0.55, 0.52 and 0.26 of the
+peak off in [1/8, 1/4], [1/4, 1/2] and [1/2, 1] omega_k0 on 7 sites,
+with its Krylov stop passed and no missing weight, so the lower join
+gives the error of TASK more share. A lower join helps where the tail is
+the error (a truncated head), and hurts where TASK is off below
+omega_k0, which no certificate reads: `head_tail_poles` warns for
+join_factor below 1 since then. Why TASK is that far off on the exact
+7-site head we did not look into.
+
 What is left is the distance between TASK and the NRG tail near
 omega_k0, which neither maxm nor nkry moves, and keep only slowly. On 10
 orbitals the anchor moves by 0.012 from f = 1 to f = 0.35 (0.011 at keep

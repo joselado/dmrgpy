@@ -639,9 +639,10 @@ _TASK_PRECISION = "double"
 
 
 def set_task_precision(name="double"):
-    """The precision of the products of the TASK runs of a cluster head on
-    a device (nrgmps.task_poles_from_inputs, so nrgclustermps.finish_task
-    and the inline route): "double" (default) or "single". Single runs
+    """The precision of the products of every TASK run through
+    nrgmps.task_poles_from_inputs on a device (a cluster head, inline and
+    in nrgclustermps.finish_task, nrgmps.task_poles and the TASK of the
+    spin route): "double" (default) or "single". Single runs
     the applications of P(H-E0)P in float32 (task.TangentSpace,
     precision="single"), for a card with slow float64; the gauge, the
     environments, the starts, E0, the Krylov store and the projected
