@@ -73,12 +73,14 @@ def _thermal_energy(version, method, n, maxm, T):
 
 
 @pytest.mark.parametrize("version", VERSIONS)
-def test_the_sketched_anneal_is_as_close_to_ed_as_the_density_matrices(version):
-    """10 spins at maxm=24 and T=0.05, where maxm cuts: with one draw at
-    every factor the sketched anneal was 1.6 ("python") and 1.45 (v3) times
-    further from ED than the density matrices; with one generator over the
-    anneal it is about 1.05 times"""
-    n, maxm, T = 10, 24, 0.05
+@pytest.mark.parametrize("maxm", [20, 24])  # 24 in the full suite
+def test_the_sketched_anneal_is_as_close_to_ed_as_the_density_matrices(maxm, version):
+    """10 spins at T=0.05, where maxm cuts: with one draw at every factor
+    the sketched anneal was 2.30 and 1.60 times ("python", maxm 20 and 24)
+    and 1.45 times (v3, both) further from ED than the density matrices;
+    with one generator over the anneal it is 1.09 and 1.06 ("python") and
+    0.85 and 0.98 (v3)"""
+    n, T = 10, 0.05
     e_ed = _thermal_energy_ed(n, T)
     det = _thermal_energy(version, "deterministic", n, maxm, T) - e_ed
     auto = _thermal_energy(version, "auto", n, maxm, T) - e_ed
