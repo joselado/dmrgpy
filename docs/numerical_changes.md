@@ -4647,3 +4647,21 @@ on `"python"`, 2.2 s against 2.3 s on v3). With J12 a sector costs
 2^(N-1) warm solves (two on a dimer, 5.9 s against 2.8 s on
 `"python"`).
 Pinned by `tests/test_ysr_parity.py::test_dimer_on_the_free_spin_side`.
+
+## The 2026-12-18 frozen spins of a surrogate chain
+
+`ysrtk.surrogate.surrogate_kondo_chain` now lists its spins in
+`fc.penalized`, as the chains of `ysr` do, so the frozen-charge check of
+a plain solve (`groundstate.check_frozen_charge`) reads them. A plain
+solve that ends with a spin empty or doubly occupied now warns
+(`FrozenChargeWarning`) and is solved again from a fresh start. Before,
+it was returned silently: a "python" solve of
+`surrogate_kondo_chain(1, J=0.5, Delta=0.1, L=3)` from a start with the
+spin emptied stayed 2.68 above ED, and a fresh solve of three spins with
+the old Davidson first sweep ended 3.62 above ED in 1 of 200 draws. At
+the default settings no fresh solve missed (0 of 200 on three spins, 0 of
+400 on the dimer), and a solve that holds one electron on each spin does
+not move: the same energies to the bit on "python" over 40 draws, within
+1.9e-15 on v3. The sector tools of the surrogate chain skip the check and
+do not move (hole hunt of 2026-12-18, lens `python-solve`; pinned by
+`tests/test_frozen_spin_charge.py::test_a_frozen_spin_left_empty_is_solved_again[surrogate]`).

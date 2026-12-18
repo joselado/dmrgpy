@@ -389,7 +389,8 @@ def frozen_sites(self):
     changes. A chain lists in penalized the sites that a penalty
     Upen (N-1)^2 holds at one electron: the spins of the chains of ysr
     (kondo_chain, spin_chain_on_metal, island_chain, and
-    anderson_spin_chain without its Anderson levels). The charge of such
+    anderson_spin_chain without its Anderson levels) and of
+    ysrtk.surrogate.surrogate_kondo_chain. The charge of such
     a site is a conserved local charge, and the ground state holds one
     electron there, since an empty or doubly occupied site is Upen
     higher. Read term by term with the charge tables of the site types,

@@ -15,16 +15,23 @@ import numpy as np
 import pytest
 
 from dmrgpy import groundstate, ysr
+from dmrgpy.ysrtk import surrogate
 
 
-def test_a_frozen_spin_left_empty_is_solved_again():
+@pytest.mark.parametrize("build", [
+    lambda: ysr.kondo_chain(3, J=0.5, itensor_version="python"),
+    lambda: surrogate.surrogate_kondo_chain(1, J=0.5, Delta=0.1, L=3,
+                                            itensor_version="python")],
+    ids=["kondo_chain", "surrogate"])
+def test_a_frozen_spin_left_empty_is_solved_again(build):
     """A warm start with the impurity spin of a Kondo chain emptied stays
     empty in its own "python" solve, since H conserves that charge; the
     check solves again from a fresh start and reaches ED. v3 has no such
     case to catch: its warm solve from the same state reaches the ground
     state by itself, also without noise (how it leaves the empty block
-    was not traced)."""
-    fc = ysr.kondo_chain(3, J=0.5, itensor_version="python")
+    was not traced). The surrogate chain set no fc.penalized before the
+    2026-12-18 hunt, and stayed 2.68 above ED with no warning."""
+    fc = build()
     e0 = fc.gs_energy(mode="ED")
     fc.maxm, fc.nsweeps = 32, 10
     fc.gs_energy()

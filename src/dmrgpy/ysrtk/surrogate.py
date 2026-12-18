@@ -243,8 +243,10 @@ def surrogate_kondo_chain(N=1, J=0.2, Delta=0.1, L=None, D=1.0, t_b=0.0,
     passed to reuse a fit; it must have been made at this Delta, D, L (if
     given) and wc (if given), or ValueError is raised. Spin i
     is on site i(L+1) and its bath on the L sites after it. The chain
-    stores fc.impurities, fc.bath_sites, fc.surrogate (the fit) and the
-    attributes ysr.py reads (impurity, spin, channels, Delta_sc, qp_gap),
+    stores fc.impurities, fc.bath_sites, fc.surrogate (the fit), the
+    spins held at one electron by the penalty as fc.penalized (read by
+    groundstate.check_frozen_charge) and the attributes ysr.py reads
+    (impurity, spin, channels, Delta_sc, qp_gap),
     so for N = 1 ysr.subgap_energies works unchanged, and
     ysr.get_stm_spectrum works at any spin given imp and site (or through
     get_stm_spectrum below)."""
@@ -295,6 +297,7 @@ def surrogate_kondo_chain(N=1, J=0.2, Delta=0.1, L=None, D=1.0, t_b=0.0,
                 h = h + J12*dot(s, imps[i+1])
     fc.set_hamiltonian(h)
     fc.impurities, fc.bath_sites = imps, baths
+    fc.penalized = list(imps)
     fc.impurity, fc.channels = [imps[0]], [baths[0]]
     fc.spin = fractions.Fraction(1, 2)
     fc.Delta_sc, fc.Dz, fc.B_imp = Delta, 0.0, B

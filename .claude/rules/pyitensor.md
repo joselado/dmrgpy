@@ -570,6 +570,9 @@ Above `FROZEN_CHARGE_TOL` = 1e-6 it solves again from a fresh start with
 a `FrozenChargeWarning`, keeps that state, and warns again on each reuse
 of a state that still misses; `gs_certificate["frozen_charge"]` holds the
 weight. It runs on every session backend, not in a sector and not on
-`julia_live`. The ysr builders set `fc.penalized`; do NOT read
+`julia_live`. The ysr builders and `surrogate_kondo_chain` set
+`fc.penalized` (the surrogate one since the 2026-12-18 hunt: without it
+a "python" solve from a start with an empty spin stayed 2.68 above ED,
+silent); do NOT read
 `fc.impurity` there, which lists levels of free charge on `wilsonchain`,
 `kondocloud` and `nrgclustermps` (`tests/test_frozen_spin_charge.py`).
