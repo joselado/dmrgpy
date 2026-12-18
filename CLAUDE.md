@@ -181,8 +181,8 @@ test can only be run in the main session"). The default suite is about
 without `julia_live`), and an agent is one Python process. An agent runs its
 new tests and the tests of the files it touched, and reports; every
 agent brief says so, and no brief asks for a run over the whole suite,
-also not as a measurement. The main session runs the full suite when
-the push gate below asks for it.
+also not as a measurement. The main session runs the whole suite only
+when the author asks to push and approves the run (the push gate below).
 
 The `examples/` directory (100+ self-contained scripts, one per physical
 model or feature, organized into thematic subfolders) is a second,
@@ -362,11 +362,21 @@ groups when an item does not fit them.
 - **Sizes up to about 100 sites at `maxm=128` must work.** A failure in
   that range is a bug to fix, checked by a size benchmark on Triton
   before a release; beyond it a documented limit.
-- **Push gate: subset, then full.** Push after the tests of the touched
-  files pass; the default suite without `julia_live` runs right after, and
-  a failure is fixed first thing; `DMRGPY_FULL_SUITE=1` runs before a
-  release. `julia_live` runs when Julia code
-  changed. A push still needs the author's go.
+- **Push gate: subset, then the suite only when the author asks to push.**
+  A commit needs the tests of the touched files to pass. A run over the
+  whole suite (the default one, or `DMRGPY_FULL_SUITE=1` before a release)
+  happens only when the author asks to push, and only after the author
+  approves that run then; it is never started on its own as a gate, also not
+  in the background. This was locked by the author on 2026-12-18 ("cancel,
+  and lock that the full suite runs just before i ask pushing, if i approve
+  it does"), after a suite started on D22 as a push gate held 8 GB of its
+  queue and blocked the calculations. In practice: when the author asks to
+  push, say which commits are untested by the suite and ask whether to run
+  it, then push after it passes. The approved run goes to the cluster when
+  it is reachable (the author, 2026-12-18: "if triton accesible, suite can
+  run in triton"; how is in `CLAUDE.local.md`), otherwise to the GPU
+  workstation's queue. A failure is fixed first thing. `julia_live`
+  runs when Julia code changed. A push still needs the author's go.
 - **A change of a public result goes in at once**, with an entry in
   `docs/numerical_changes.md`; no deprecation period and no keyword to
   get the old numbers back.
