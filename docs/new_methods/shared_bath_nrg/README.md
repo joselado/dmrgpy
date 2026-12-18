@@ -39,7 +39,10 @@ es, didv, info = sharedbath.shared_bath_didv(es, start, Gamma, F, T,
   A function needs `mesh="mean"`.
 - The rest is `impurity_didv` and `impurity_poles` as for two baths:
   `n` counts pairs of sites, `step="pair"` or `"interleaved"`.
-  `shared_bath_poles` gives the poles of one twist.
+  `shared_bath_poles` gives the poles of one twist. With two channels
+  `su2` is False unless given, since the route on spin multiplets of
+  `impurity_poles` takes one bath only; with one channel left
+  (F = +-1) it is the `"auto"` of `impurity_poles`.
 - `info["shared"]` (and `.shared` of a pole result) holds F, the weights
   (N_+, N_-) of the two channels, the channels kept and their Gamma.
 - `even_odd_shell(start)` is the start shell in the even and odd basis,
@@ -196,31 +199,45 @@ the largest one.
   800, against 2% and 0.6% with one bath; an Anderson level at U = 0 on
   two baths is 33%, 4% and 5% off at keep 300, 600 and 1200, against
   1.3% on one bath. So this is the keep of two channels, not the split.
-- Two Kondo levels. Two Anderson levels with U = 0.5, Gamma = 0.05 and
-  ed = -U/2, one on each contact and no hopping between them, with a
-  constant F. With particle-hole symmetry Re Delta(0) = 0, and once both
-  channels are screened the Fermi liquid has G(0) = -Delta(0)^-1, which
-  gives pi Gamma (1 - F^2) A_11(0) = 1. The peak on d1 then grows as
-  1/(1 - F^2) when the contacts come closer. At keep 600 on the pair
-  step, 30 pairs, nz = 2 and b = 0.6, the product is 0.905, 0.873,
-  0.866, 0.853, 0.851, 0.850 and 0.866 at F = 0, 0.05, 0.1, 0.2, 0.3,
-  0.5 and 0.7, while A_11(0) grows by 1.33 and 1.96 at F = 0.5 and 0.7.
-  The curve is 2e-14 from the two-bath curve at F = 0, and 3.4%, 3.4%,
-  1.8% and 3.3% of the peak away at F = 0.05 to 0.3. This is the keep
-  error of two channels, since the change is of order F^2 and 3% is
-  what any F != 0 gives by splitting the degeneracy of the two channels.
-  At F = 0.5 and 0.7 the curve is 25% and 88% of the peak away. On the
-  interleaved step at keep 1200 the product is 0.953 and 0.985 at
-  F = 0 and 0.5; on the pair step at keep 300 and 400 the ratio of the
-  two products is 1.13 and 0.88. So at large R the curve tends to the
-  two-bath route within the keep error, and at small R the Kondo peak on
-  each contact grows as the Friedel rule of both channels says. The
-  curves of d1 and d2 agree to 7e-14 at every F, as the mirror symmetry
-  says.
+- The approach to two baths. Take two Anderson levels in the Kondo
+  regime, U = 0.5, Gamma = 0.05 and ed = -U/2, one on each contact and
+  no term between them, with a constant F. The gauge d2 -> -d2 swaps
+  the even and odd channels, so A_11 is even in F, and its distance to
+  two independent baths grows as F^2. Untruncated (2 pairs) at
+  T = 0.03 the distance over F^2 is 1.79, 1.79, 1.81 and 1.88 at
+  F = 0.025, 0.05, 0.1 and 0.2, the same at T = 0.01, and F = -0.1
+  gives the distance of F = 0.1. On the dimer of the tests, which has a
+  hopping between d1 and d2, the distance is linear in F instead (0.92 F
+  and 0.88 F at F = 0.05 and 0.1, 1.09 F at F = -0.1).
+- The same on a long chain, truncated: 30 pairs, nz = 2, b = 0.6, T = 0.
+  On the pair step at keep 600 the curve at F = 0.05, 0.1, 0.2 and 0.3
+  is 3.4%, 3.4%, 1.8% and 3.3% of the peak away from the two-bath
+  curve, a flat offset with no F^2 in it. It is truncation: at F = 0
+  the two channels are identical and their degenerate levels are cut
+  whole, and any F splits them. On the interleaved step the distance at
+  F = 0.05 is 0.60%, 0.39% and 0.26% at keep 600, 1200 and 2400 (7 s,
+  28 s and 134 s for both curves), while pi Gamma A_11(0) of the
+  two-bath route goes 0.909, 0.953 and 0.980 towards its Friedel value
+  of 1. So at large R the curve tends to the two-bath route, and on a
+  truncated chain only down to the keep error of two channels.
+- Two Kondo levels at small R. With particle-hole symmetry
+  Re Delta(0) = 0, and once both channels are screened the Fermi liquid
+  has G(0) = -Delta(0)^-1, which gives pi Gamma (1 - F^2) A_11(0) = 1.
+  The peak on d1 then grows as 1/(1 - F^2) when the contacts come
+  closer. At keep 600 on the pair step, 30 pairs, nz = 2 and b = 0.6,
+  the product is 0.905, 0.873, 0.866, 0.853, 0.851, 0.850 and 0.866 at
+  F = 0, 0.05, 0.1, 0.2, 0.3, 0.5 and 0.7, while A_11(0) grows by 1.33
+  and 1.96 at F = 0.5 and 0.7, and the curve is 25% and 88% of the peak
+  away from the two-bath curve. On the interleaved step at keep 1200 the
+  product is 0.953 and 0.985 at F = 0 and 0.5; on the pair step at
+  keep 300 and 400 the ratio of the two products is 1.13 and 0.88. So
+  the Kondo peak on each contact grows as the Friedel rule of both
+  channels says, to the keep error of two channels. The curves of d1
+  and d2 agree to 7e-14 at every F, as the mirror symmetry says.
 
 The cost is that of two baths at the same keep: 30 s for two twists at
 keep 600 on the pair step, and 29 s for the two values of F at keep
-1200 on the interleaved step. The tests run in 7 s, and the check of the
+1200 on the interleaved step. The tests run in 8 s, and the check of the
 two Kondo levels in 30 s, in the full suite only.
 
 ## The change in nrgspectral
