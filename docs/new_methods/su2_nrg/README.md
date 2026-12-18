@@ -261,9 +261,10 @@ does not rest on the abelian route.
 `test_a_shell_without_the_symmetry_is_refused` checks one refusal per
 mechanism: a field on the spins of a Kondo shell, which breaks
 [H, S^+] = 0 (a field on the orbitals of a Hubbard cluster trips the
-same check), an operator with the blocks of one spin projection
-removed, which is no tensor operator, and a shell of two bath channels.
-The fifteen tests take about 2 s on one core.
+same check), and an operator with the blocks of one spin projection
+removed, which is no tensor operator. The annihilator of a second bath
+is checked the same way (section 9). The fifteen tests take about 2 s
+on one core.
 
 ## 6. Timings on the hub cluster of six orbitals
 
@@ -310,12 +311,10 @@ moved by rounding. At T > 0, as in the table above, nothing changes.
 - The device route (`device=`) raises.
 - The storage modes "full" and "disk" of `nrgspectral`: only the lean
   storage is here.
-- Two Wilson channels. The step is written for one site with the
-  multiplet tables `_LOC_N`, `_LOC_S2` and the local operators `_C`.
-  The three coefficients are general in the site multiplets, so a second
-  channel means a site of two orbitals: its multiplets, some of them
-  repeated (two doublets, a triplet and singlets), and their reduced
-  elements, with an index for the repeated ones.
+- A step of two sites at once, one of each channel, with one cut and
+  one diagonalization of the 16 states of the pair. Two channels run as
+  the abelian route runs them, one site per step (section 9), so that
+  step is not needed for the same poles.
 - The hand-over of a DMRG head (`nrgmps`, `nrgclustermps`): it gives a
   basis in (Q, 2Sz) whose members are not exact multiplets under
   truncation. `head_multiplets.md` measures how many states per
@@ -335,8 +334,8 @@ and the keywords:
 - The shell fails a check of `multiplets` (`SU2Error`): the abelian route,
   with no warning, since it is the right route there. A Zeeman field, an
   anisotropy, or an operator that is not a spin-1/2 tensor operator.
-- The shell has the symmetry, but there are two baths, or a keyword asks
-  for what this route does not take (`device`, `store` other than
+- The shell has the symmetry, but a keyword asks for what this route
+  does not take (`device`, `store` other than
   "lean", `shells`, `flip=False`): the abelian route, with one
   `RuntimeWarning` that names the reason and says that `su2=False`
   takes it without the warning.
@@ -418,7 +417,120 @@ Two tests pin the route (`tests/test_nrgsu2.py`):
 curves of `impurity_didv` of the two routes on a dimer at T = 0 and a
 trimer at T > 0, with a truncated chain, and
 `test_the_auto_route_falls_back_where_multiplets_cannot_serve` checks
-that a field, a shell without S^+, two baths and `store="full"` give the
-abelian poles bit for bit, with a warning only for the last two.
+that a field, a shell without S^+ and `store="full"` give the abelian
+poles bit for bit, with a warning only for the last. Two baths take
+this route too since the same day (section 9).
 `test_stop_rule_of_the_fixed_point_equals_the_abelian_route` checks the
 stop at the fixed point.
+
+## 9. Two channels
+
+Since 2026-12-18 two baths run on multiplets too. A start shell of two
+baths holds the annihilator of the last site of each channel, `start.F`
+and `start.F2`, and the abelian route adds the sites of the two Wilson
+chains one at a time: (A0, B0, A1, B1, ...) on `step="pair"`, with the
+cut by keep after each B site only, or merged by scale on
+`step="interleaved"`, with a cut after every site. So one step adds one
+site of 4 states in both cases, and the route on multiplets does the
+same. What do we need beyond section 2? No new coefficient. The three
+coefficients hold for any site, whatever its chain. What changes is the
+reduced element that each one acts on.
+
+Let us take a site of chain c. Its hopping is
+t sum_q (f^dag_{c q} c_q + h.c.), with f^dag_c the creation operator of
+the last site of chain c, an operator of the old shell. This is a scalar
+of the old shell times the site, as in section 2. So its block is
+t (-1)^{Q_l} h <l'||f^dag_c||l>, with the same h. The sign (-1)^{Q_l}
+counts the electrons of the whole old shell, also those of the site of
+the other chain added after the last site of c. This is the
+Jordan-Wigner order of the abelian route, the order of addition. Then:
+
+- The new site gives the f^dag of chain c for the next site of c, by
+  `new_coef` with the parity (-1)^{Q_l} (`_site_f`), as with one bath.
+- The f^dag of the other chain c' is an operator of the old shell. It
+  goes to the new shell as O x 1 with no sign, by `old_coef` (`_carry`
+  with dQ = 1, between kept multiplets), like a tip operator. It is a
+  spin-1/2 tensor operator like any f^dag, so its reduced element is all
+  we carry.
+- `multiplets` reduces `start.F2` as `start.F`, and checks it by
+  Wigner-Eckart (`checks["f2"]`). A shell whose second annihilator fails
+  the check raises `SU2Error`, and under `su2="auto"` it takes the
+  abelian route. Without that check a second bath that is no tensor
+  operator would be read off one member pair and give the poles of
+  another model.
+
+Everything else is section 4 unchanged: the truncation (no cut after
+the A site on "pair"), the density matrix, the backward pass with
+(2S+1)/(2S_l+1) per site, the weights 4^(N-n) per site at T > 0, and the
+pole weights. The stop by `stop_omega` is read after a pair only on
+"pair", and the mesh of the binned poles at T > 0 follows it
+(`_last_omega` with the cut of each shell). `stop_tol` and the device
+stay refused with two channels, as on the abelian route.
+
+`impurity_poles` builds the chains of the two baths as before (both
+steps, `dos=` and `wilson=`) and hands them to `nrgsu2.spectral_poles`
+with `step` and `channels` when the route on multiplets is taken.
+`impurity_didv` decides once for all twists, and `sharedbath` takes
+`"auto"` as well, where it took `su2=False` for two channels before.
+`nrgsu2.impurity_poles` with a start of two baths goes to
+`nrgspectral.impurity_poles` on this route. With one bath the code path
+is the old one: on the dimer and the trimer at T = 0 and 0.03, raw and
+binned, on both routes, and on an Anderson level with the stop at the
+fixed point, 100 arrays of poles are the same bit for bit before and
+after the change.
+
+The checks. Untruncated, two sites per chain at Lambda = 2 with twists
+0.2 and 0.7, Gamma = (0.05, 0.03), mu = 0.12, against the block
+diagonalization of the cluster with both chains
+(`test_two_baths_on_multiplets_against_block_ed`), in units of the
+resolvent (the abelian route in brackets):
+
+| Cluster | baths on | T | multiplets | abelian |
+|---|---|---|---|---|
+| dimer | o0, o1 | 0 | 2.6e-12 | 3.4e-12 |
+| dimer | (0.6, 0.8), o1 | 0.03 | 1.8e-13 | 1.8e-13 |
+| trimer | o0, o2 | 0.02 | 1.0e-13 | 6.7e-14 |
+
+Truncated, 6 pairs at Lambda = 2, z = 0.3, against the abelian route at
+the same keep (`test_two_baths_on_multiplets_equal_the_abelian_route`).
+The abelian cut keeps whole multiplets on every shell, and the kept
+states are the same. "Resolvent" and "curve" are those of section 5,
+the largest over the tips.
+
+| Cluster | step | T | keep | resolvent | curve |
+|---|---|---|---|---|---|
+| dimer | pair | 0 | 300 | 7.2e-13 | 4.1e-15 |
+| dimer | pair | 0.03 | 300 | 1.2e-13 | 2.0e-13 |
+| trimer | pair | 0 | 400 | 2.5e-14 | 1.4e-14 |
+| trimer | pair | 0.02 | 300, binned | 2.5e-14 | 2.2e-14 |
+| dimer | interleaved | 0 | 300 | 6.2e-14 | 7.6e-15 |
+| dimer | interleaved | 0.03 | 300 | 5.0e-14 | 4.6e-14 |
+| trimer | interleaved | 0 | 400 | 1.7e-14 | 1.3e-14 |
+| trimer | interleaved | 0.02 | 300 | 1.8e-14 | 1.6e-14 |
+
+The total equals the sum rule to 4e-15 in every case. The resolvent of
+the pair step on the dimer at T = 0 is the largest, since it reads poles
+within 1e-3 of the points z, where the rounding of a pole energy counts
+most; the curve there agrees to 4e-15.
+
+The script `two_channels.py` prints every number of the two tables.
+
+What does it buy on a larger case? The shared-bath free dimer of
+`bench_shared.py`: two orbitals at e = 0.02 and -0.03 with hopping 0.1
+and U = 0, each on one contact of one metal, the contacts at k_F R = 1.5
+in 3D (F = sin(k_F R)/(k_F R), constant), so the even and odd channels
+carry Gamma (1 + F) and Gamma (1 - F) with Gamma = 0.05. 20 pairs at
+Lambda = 4, D = 1, z = 0, step "pair", T = 0, keep 1600, one twist,
+41 shells. On D22 on one core with BLAS on one thread:
+
+| route | time | peak | stored |
+|---|---|---|---|
+| abelian | 112.1 s | 2.57 GB | 1.93 GB |
+| multiplets | 21.9 s | 0.87 GB | 0.67 GB |
+
+So the multiplets are 5.1 times faster with 3 times less memory. The
+kept states are the same on every shell, the curves (b = 0.3, above the
+floor) differ by 4.9e-14 of the peak for o0 and 1.2e-14 for o1, and the
+totals equal the sum rule to 3e-15 on both routes. This is about the
+gain of one bath on the hub cluster of section 6 (5.0 times at keep
+3000), as expected, since each step is a step of one site.

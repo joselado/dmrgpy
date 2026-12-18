@@ -4710,3 +4710,31 @@ whose `TAIL_TASK_BAND` or `nrgmps.SINGLE_SHARE` differs from the
 finish's. `head_tail_poles` warns for `join_factor` below 1. No number
 of a call in double moves (pinned by
 `tests/test_nrgclustermps_deferred_task.py::test_a_call_in_double_after_one_in_single_runs_task_again`).
+
+## The 2026-12-18 two baths on spin multiplets
+
+`nrgspectral.impurity_poles` and `nrgspectral.impurity_didv` with two
+baths (Gamma a pair, `start.F2`) now take the route on spin multiplets
+under the default `su2="auto"`, on `step="pair"` and on
+`step="interleaved"`, where they took the abelian route with a warning.
+`sharedbath.shared_bath_poles` and `shared_bath_didv` take "auto" too,
+where they passed `su2=False` for two channels. A shell whose second
+annihilator is no spin-1/2 tensor operator keeps the abelian route,
+bit for bit and without a warning; `su2=False` gives the old route
+everywhere. One bath does not move: 100 arrays of poles (dimer and
+trimer, T = 0 and 0.03, raw and binned, both routes, an Anderson level
+with the stop at the fixed point) are the same bit for bit before and
+after.
+
+The curves move by rounding, since the abelian cut keeps whole
+multiplets and both routes keep the same states on every shell. On the
+dimer and trimer clusters of `tests/test_nrgsu2_two_bath.py` (6 pairs at
+Lambda = 2, keep 300 and 400) they move by 4e-15 to 2.2e-14 of the peak
+at T = 0 and T > 0 on both steps, and the totals by 4e-15. On the
+shared-bath free dimer (20 pairs at Lambda = 4, constant F of 3D at
+k_F R = 1.5, keep 1600, pair, T = 0, one twist) they move by 4.9e-14 of
+the peak, and the call takes 21.9 s and 0.87 GB against 112.1 s and
+2.57 GB. The fields of the result change as for one bath: `flip` is
+None, `store` is "lean", `su2` is True, and `nkept_multiplets` and
+`checks` are there (`checks["f2"]` is new). The raw poles are not the
+same list (a pole carries the weight of 2S+1 members).

@@ -340,23 +340,20 @@ def test_the_spectrum_of_the_last_shell_has_the_abelian_layout(name, v, T,
     assert np.max(np.abs(rs.spectrum - ra.spectrum)) < 1e-10*top
 
 
-@pytest.mark.parametrize("case", ["field", "no Sp", "two baths", "store"])
+@pytest.mark.parametrize("case", ["field", "no Sp", "store"])
 def test_the_auto_route_falls_back_where_multiplets_cannot_serve(case):
     """su2="auto" takes the abelian route, with its poles bit for bit,
     for a cluster in a field and for a shell without the total S^+, with
     no warning, since that is the route for them; for a shell with the
-    symmetry and two baths, or a keyword the route on multiplets does not
-    take (store="full"), it warns once. su2=True refuses all four, one
-    case per mechanism."""
+    symmetry and a keyword the route on multiplets does not take
+    (store="full"), it warns once. su2=True refuses all three, one case
+    per mechanism. Two baths take the route on multiplets
+    (test_nrgsu2_two_bath.py)."""
     model = CLUSTERS["dimer"]
     kw = dict(n=6, D=1.0, keep=120, bins_per_decade=None)
     Gamma = 0.05
-    if case == "two baths":
-        start = public_shell(model, 0, {"o0": 0}, mu=0.12, v2=1)
-        Gamma = (0.05, 0.03)
-    else:
-        start = public_shell(model, [0.6, 0.8], {"o0": 0}, mu=0.12,
-                             B=0.02 if case == "field" else 0.0)
+    start = public_shell(model, [0.6, 0.8], {"o0": 0}, mu=0.12,
+                         B=0.02 if case == "field" else 0.0)
     if case == "no Sp":
         start.Sp = None
     if case == "store":
@@ -371,7 +368,7 @@ def test_the_auto_route_falls_back_where_multiplets_cannot_serve(case):
             np.testing.assert_array_equal(a, b)
     warned = sum(issubclass(w.category, RuntimeWarning)
                  and "su2" in str(w.message) for w in rec)
-    assert warned == (1 if case in ("two baths", "store") else 0)
+    assert warned == (1 if case == "store" else 0)
     with pytest.raises(ValueError):
         nrgspectral.impurity_poles(start, Gamma, su2=True, **kw)
 
@@ -509,9 +506,9 @@ def test_untruncated_poles_equal_dense_ed(T):
 def test_a_shell_without_the_symmetry_is_refused():
     """One case per mechanism: a field on the spins breaks [H, S^+] = 0
     (a field on the orbitals of a Hubbard cluster trips the same check);
-    an operator with the blocks of one spin projection removed is no
-    spin-1/2 tensor operator; and a shell of two bath channels is not
-    taken."""
+    and an operator with the blocks of one spin projection removed is no
+    spin-1/2 tensor operator (the annihilator of a second bath is checked
+    the same way, test_nrgsu2_two_bath.py)."""
     field = nrgsu2.spin_cluster_shell(ns=2, B=1e-3)
     del field.info["B"] # read off the spectrum, not off the record
     with pytest.raises(nrgsu2.SU2Error):
@@ -524,13 +521,9 @@ def test_a_shell_without_the_symmetry_is_refused():
         # component of no tensor operator
         if out[1] != 1:
             bad[(out, inn)] = M
-    two = nrgsu2._shell_with_spin(start, start.Sp)
     start.ops = dict(start.ops, **{name: bad})
     with pytest.raises(nrgsu2.SU2Error):
         nrgsu2.multiplets(start)
-    two.F2 = two.F
-    with pytest.raises(ValueError):
-        nrgsu2.multiplets(two)
 
 
 def sixj(a, b, c, d, e, f):
