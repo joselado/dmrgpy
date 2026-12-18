@@ -41,12 +41,14 @@ site of a second channel) run as on the abelian route, step="pair" or
 "interleaved": one site per step, the hopping of a site to the reduced
 f^dag of the last site of its own chain, and that of the other chain
 carried as an operator of the old shell (iterate). The three
-coefficients of one site serve both channels.
+coefficients of one site serve both channels. Three baths (start.F3)
+run the same way on step="interleaved", with the f^dag of both other
+chains carried.
 
 Not offered here: the device route and the storage modes of
 nrgspectral (one lean storage). nrgspectral.impurity_poles and
 impurity_didv take this route by default (su2="auto") when the shell
-allows it, with one bath or two.
+allows it, with one, two or three baths.
 """
 
 import functools
@@ -208,7 +210,8 @@ def _shell_with_spin(start, Sp):
     """start (a StartShell) with Sp attached: {(lab, up): <up|S^+|lab>}."""
     return StartShell(start.E, start.F, start.ops, start.shift,
                       anti=start.anti, omega=start.omega, info=start.info,
-                      F2=getattr(start, "F2", None), Sp=Sp)
+                      F2=getattr(start, "F2", None), Sp=Sp,
+                      F3=getattr(start, "F3", None))
 
 
 def _dense_spin_shell(H, labels, c, ops, shift, Splus, omega, info):
@@ -314,8 +317,8 @@ class SU2Start(object):
 
     E: {(Q, 2S): energies of the highest-weight states, ascending}.
     F: {(out, in): <out||f^dag||in>} of the last site of the shell, out =
-    in + (1, +-1), between all multiplets, and F2 the same for the last
-    site of a second bath (None for one bath). ops: {name: {(out, in):
+    in + (1, +-1), between all multiplets, and F2 and F3 the same for
+    the last site of a second and a third bath (None without them). ops: {name: {(out, in):
     reduced matrix}}, q: {name: +1 or -1}, the component of each operator
     that the abelian shell holds, and shift {name: dQ}. start is the
     abelian StartShell it came from (for the sum rule), members
@@ -402,7 +405,8 @@ def multiplets(start, tol=SU2_TOL):
     it (|E_a - E_b| <S^+>_ab against the spread of the energies), which a
     Zeeman field breaks; the number of highest-weight states is
     d(Q, 2S) - d(Q, 2S + 2) in every block; and f^dag of the last site
-    (of each bath, start.F2 for a second one) and every operator are
+    (of each bath, start.F2 and start.F3 for a second and a third one)
+    and every operator are
     spin-1/2 tensor operators (their abelian blocks rebuilt from the
     reduced elements by Wigner-Eckart).
 
@@ -525,6 +529,8 @@ def multiplets(start, tol=SU2_TOL):
     Fred = last_site(start.F, "f", "")
     F2 = getattr(start, "F2", None)
     F2red = None if F2 is None else last_site(F2, "f2", "of channel 2 ")
+    F3 = getattr(start, "F3", None)
+    F3red = None if F3 is None else last_site(F3, "f3", "of channel 3 ")
     ops, q, shift = {}, {}, {}
     for name, blocks in start.ops.items():
         dQ, s = start.shift[name]
@@ -542,7 +548,7 @@ def multiplets(start, tol=SU2_TOL):
                            "tensor operator (%.3g)" % (name, err))
         ops[name], q[name], shift[name] = red, s, dQ
     return SU2Start(E={lab: e for lab, (e, V) in hw.items()}, F=Fred,
-                    F2=F2red, ops=ops, q=q, shift=shift, omega=start.omega,
+                    F2=F2red, F3=F3red, ops=ops, q=q, shift=shift, omega=start.omega,
                     info=dict(start.info), start=start, members=mem,
                     checks=checks)
 
@@ -716,7 +722,10 @@ def iterate(start, eps, t, keep=400, keep0=KEEP0_SAME, stop_omega=None,
     state), and that of the other chain is carried as an operator of the
     old shell, O x 1 with no sign (_carry, between kept multiplets). On
     step="pair" the shell after a site of channel 0 is not cut and reads
-    no stop rule."""
+    no stop rule. Three channels (start.F3) run the same way on
+    step="interleaved", with the f^dag of both other chains carried, and
+    a chain whose last site has been added is no longer carried
+    (nrgspectral.iterate)."""
     if len(eps) != len(t):
         raise ValueError("iterate needs one hopping per added site")
     _check_keep(keep)
@@ -731,8 +740,11 @@ def iterate(start, eps, t, keep=400, keep0=KEEP0_SAME, stop_omega=None,
         sh = _lean.trim(sh, 0)
     shells = [sh]
     F = start.F
-    F2 = getattr(start, "F2", None)
-    Fc = None if F2 is None else [start.F, F2] # two channels
+    Fc = nrgspectral._baths(start)
+    if len(Fc) == 1:
+        Fc = None
+    else: # several channels: the site after which each chain has ended
+        ends = {c: j for j, c in enumerate(chan)}
     why = "chain"
     conv, countdown = [], None
     for j, (ek, tk) in enumerate(zip(eps, t)):
@@ -795,12 +807,21 @@ def iterate(start, eps, t, keep=400, keep0=KEEP0_SAME, stop_omega=None,
             sh.ops = None # its kept-kept blocks, read by _carry just above
         F = _site_f(comps, U, nk_new)
         if Fc is not None:
-            o = 1 - chan[j] # the other chain: its last site, carried
-            Uk = {lab: V[:, :nk_new[lab]] for lab, V in U.items()}
-            Fc[o] = _carry({key: M for key, M in Fc[o].items()
-                            if nk.get(key[0], 0) > 0
-                            and nk.get(key[1], 0) > 0}, comps, Uk, 1)
-            Fc[chan[j]] = F
+            # the other chains: their last sites, carried, as long as a
+            # later site hops to them
+            Uk = None
+            for o in range(len(Fc)):
+                if o == chan[j] or Fc[o] is None:
+                    continue
+                if ends.get(o, -1) < j:
+                    Fc[o] = None # the chain has ended
+                    continue
+                if Uk is None:
+                    Uk = {lab: V[:, :nk_new[lab]] for lab, V in U.items()}
+                Fc[o] = _carry({key: M for key, M in Fc[o].items()
+                                if nk.get(key[0], 0) > 0
+                                and nk.get(key[1], 0) > 0}, comps, Uk, 1)
+            Fc[chan[j]] = F if ends.get(chan[j], -1) > j else None
         sh = _Shell(e=erel, e0=sh.e0 + e0, de=e0, nk=nk_new, U=U, comps=comps,
                     ops=ops, omega=omega)
         shells.append(sh)

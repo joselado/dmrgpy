@@ -135,7 +135,9 @@ class StartShell(object):
     F2 (None for one bath) is F of a second bath channel, the orbital
     that couples to a second Wilson chain: the shell then starts two
     channels, and iterate takes the sites of the two chains interleaved
-    (iterate, "Two channels").
+    (iterate, "Two channels"). F3 (None for one or two baths, and only
+    with F2) is F of a third bath channel, with a third Wilson chain
+    (iterate, "Three channels").
 
     Sp (None when it is not known) is the total S^+ between the
     eigenstates, {(lab, up): <up|S^+|lab>} with up = lab + (0, 2). The
@@ -143,17 +145,33 @@ class StartShell(object):
     and the abelian route does not read it."""
 
     def __init__(self, E, F, ops, shift, anti=None, omega=1.0, info=None,
-                 F2=None, Sp=None):
+                 F2=None, Sp=None, F3=None):
+        if F3 is not None and F2 is None:
+            raise ValueError("a third bath (F3) needs a second one (F2)")
         self.E, self.F, self.ops, self.shift = E, F, ops, shift
         self.anti, self.omega = anti, float(omega)
         self.info = {} if info is None else info
         self.F2 = F2
+        self.F3 = F3
         self.Sp = Sp
 
     @property
     def channels(self):
-        """The number of bath channels the shell starts, 1 or 2."""
-        return 1 if self.F2 is None else 2
+        """The number of bath channels the shell starts, 1, 2 or 3."""
+        return len(_baths(self))
+
+
+def _baths(start):
+    """The annihilators of the last site of each bath channel of a start
+    shell (StartShell, or nrgsu2.SU2Start): [F], [F, F2] or
+    [F, F2, F3]."""
+    out = [start.F]
+    for key in ("F2", "F3"):
+        x = getattr(start, key, None)
+        if x is None:
+            break
+        out.append(x)
+    return out
 
 
 def _local_site():
@@ -686,6 +704,13 @@ def _eigh(H):
         return scipy.linalg.eigh(H, driver="evr")
 
 
+def _default_step(K):
+    """The step of iterate for K channels when none is given (step=None):
+    "pair" for one or two, "interleaved" for three, the only step that
+    three channels take."""
+    return "pair" if K <= 2 else "interleaved"
+
+
 def _channel_plan(start, n, stop_tol=None, device=None, step="pair",
                   channels=None):
     """For each of the n added sites, its channel and whether the shell it
@@ -695,33 +720,45 @@ def _channel_plan(start, n, stop_tol=None, device=None, step="pair",
     chains, channel 0 first, and only the shell after a site of channel 1,
     which closes a pair, is cut. step="interleaved": the channel of each
     site is channels (by default the alternation), and every shell is cut.
+    Three channels (start.F3) take step="interleaved" only (None picks
+    it), with channels 0, 1 or 2 (by default 0, 1, 2, 0, 1, 2, ...).
     Refuses, before any work, an odd number of sites for "pair", a
-    channel sequence that is not the alternation for "pair", the stop
-    rule of the fixed point (its period is a pair of pairs, or four
-    sites interleaved, not measured) and a device (the device route
-    carries one annihilator only)."""
+    channel sequence that is not the alternation for "pair", "pair" with
+    three channels, the stop rule of the fixed point (its period is a
+    pair of pairs, or four sites interleaved, not measured) and a device
+    (the device route carries one annihilator only)."""
+    K = len(_baths(start))
+    if step is None:
+        step = _default_step(K)
     if step not in STEPS:
         raise ValueError("step must be one of %s, got %r"
                          % (", ".join('"%s"' % s for s in STEPS), step))
-    if getattr(start, "F2", None) is None:
+    if K == 1:
         if channels is not None and (len(channels) != n
                                      or any(c != 0 for c in channels)):
             raise ValueError("a start shell of one channel takes channels "
                              "of channel 0 only, one per site")
         return [0]*n, [True]*n
+    if K > 2 and step != "interleaved":
+        raise ValueError("a start shell of %d channels takes "
+                         "step=\"interleaved\" (a step of one site of each "
+                         "chain would diagonalize blocks of %d times keep), "
+                         "got step=%r" % (K, 4**K, step))
     if step == "interleaved":
-        chan = ([j % 2 for j in range(n)] if channels is None
+        chan = ([j % K for j in range(n)] if channels is None
                 else [int(c) for c in channels])
-        if len(chan) != n or any(c not in (0, 1) for c in chan):
-            raise ValueError("channels needs the channel, 0 or 1, of each "
-                             "of the %d sites" % n)
+        if len(chan) != n or any(c not in range(K) for c in chan):
+            raise ValueError("channels needs the channel, %s, of each "
+                             "of the %d sites"
+                             % (" or ".join(str(c) for c in range(K)), n))
         if stop_tol is not None:
-            raise ValueError("stop_tol is not available with two channels; "
-                             "stop the chain by its length or by stop_omega")
+            raise ValueError("stop_tol is not available with %d channels; "
+                             "stop the chain by its length or by stop_omega"
+                             % K)
         if device is not None:
-            raise ValueError("device=%r is not available with two channels: "
-                             "the forward pass of two channels runs on the "
-                             "host (device=None)" % (device,))
+            raise ValueError("device=%r is not available with %d channels: "
+                             "the forward pass of several channels runs on "
+                             "the host (device=None)" % (device, K))
         return chan, [True]*n
     if channels is not None and [int(c) for c in channels] != [
             j % 2 for j in range(n)]:
@@ -800,7 +837,17 @@ def iterate(start, eps, t, keep=400, flip=False, stop_tol=None, stop_nlev=16,
     hold for any order. The chains must then have their scales offset,
     so that the hoppings fall from site to site (merge_chains); with two
     equal chains a cut after the first site of a pair has no separation
-    of scales."""
+    of scales.
+
+    Three channels (start.F3, the orbital of a third bath) take
+    step="interleaved" only, with channels 0, 1 or 2 for each site. The
+    rules are those of two channels: the new site's annihilator becomes
+    that of its chain, and the annihilators of the last sites of both
+    other chains are carried as O x 1. A chain whose last site has been
+    added is no longer carried, since no later site hops to it: once a
+    short chain has ended, the pass is the one of the other chains, with
+    the states of the ended chain inside the kept states (impurity_poles,
+    "A chain length per bath")."""
     if len(eps) != len(t):
         raise ValueError("iterate needs one hopping per added site")
     _check_keep(keep)
@@ -816,8 +863,11 @@ def iterate(start, eps, t, keep=400, flip=False, stop_tol=None, stop_nlev=16,
         sh = _lean.trim(sh, 0)
     shells = [sh]
     F = start.F
-    F2 = getattr(start, "F2", None)
-    Fc = None if F2 is None else [start.F, F2] # two channels
+    Fc = _baths(start)
+    if len(Fc) == 1:
+        Fc = None
+    else: # several channels: the site after which each chain has ended
+        ends = {c: j for j, c in enumerate(chan)}
     conv, countdown, why = [], None, "chain"
     # at T = 0 the lean storage reads no discarded-discarded block of an
     # operator off a shell but the last (_Lean.trim), so _carry leaves it
@@ -868,13 +918,22 @@ def iterate(start, eps, t, keep=400, flip=False, stop_tol=None, stop_nlev=16,
             sh.ops = None # its kept-kept blocks, read by _carry just above
         F = _site_f(comps, U, nk_new, dev=dev, Ud=Ud)
         if Fc is not None:
-            o = 1 - chan[j] # the other chain: its last site, carried
-            Uk = {lab: V[:, :nk_new[lab]] for lab, V in U.items()}
-            Fc[o] = {s: _carry({key: M for key, M in Fc[o][s].items()
-                                if nk.get(key[0], 0) > 0
-                                and nk.get(key[1], 0) > 0},
-                               nk, comps, Uk, (-1, -s)) for s in (1, -1)}
-            Fc[chan[j]] = F
+            # the other chains: their last sites, carried, as long as a
+            # later site hops to them
+            Uk = None
+            for o in range(len(Fc)):
+                if o == chan[j] or Fc[o] is None:
+                    continue
+                if ends.get(o, -1) < j:
+                    Fc[o] = None # the chain has ended
+                    continue
+                if Uk is None:
+                    Uk = {lab: V[:, :nk_new[lab]] for lab, V in U.items()}
+                Fc[o] = {s: _carry({key: M for key, M in Fc[o][s].items()
+                                    if nk.get(key[0], 0) > 0
+                                    and nk.get(key[1], 0) > 0},
+                                   nk, comps, Uk, (-1, -s)) for s in (1, -1)}
+            Fc[chan[j]] = F if ends.get(chan[j], -1) > j else None
         sh = _Shell(e=erel, e0=sh.e0 + e0, de=e0, nk=nk_new, U=U, comps=comps,
                     ops=ops, omega=omega)
         shells.append(sh)
@@ -1625,7 +1684,9 @@ def spectral_poles(start, eps, t, keep=400, T=0.0, flip=None,
     interleaved, (A0, B0, A1, B1, ...), cut after each pair (iterate);
     stop_tol and device are refused with it. step="interleaved" cuts
     after every site, with channels the chain of each site (iterate,
-    merge_chains).
+    merge_chains). A start shell of three channels (start.F3) takes
+    step="interleaved" only (step=None picks it), with channels 0, 1 or
+    2 for each site.
 
     store sets what the forward pass keeps for the backward pass (README
     section 6a of docs/new_methods/impurity_cluster_nrg): "lean" (the
@@ -1875,31 +1936,34 @@ def channel_twists(z, K):
 
 
 def merge_chains(chains, m=None):
-    """The sites after the first one of each of two chains (eps, t),
-    merged by scale as the interleaved NRG adds them: each chain keeps its
-    own order, and the next site is the one whose hopping from the last
-    site of its chain is the larger (channel 0 on a tie). m is the number
-    of merged sites (None: all of them), so both chains reach about the
-    same last scale. Returns eps, t and the channel of each site, as
-    iterate takes them after a start shell that holds the first site of
-    each chain."""
-    (ea, ta), (eb, tb) = ((np.asarray(e, dtype=float),
-                           np.asarray(t, dtype=float)) for e, t in chains)
-    nA, nB = len(ea) - 1, len(eb) - 1
+    """The sites after the first one of each of two or three chains
+    (eps, t), merged by scale as the interleaved NRG adds them: each
+    chain keeps its own order, and the next site is the one whose hopping
+    from the last site of its chain is the largest (the lowest channel on
+    a tie). A chain that has no site left is skipped, so a short chain
+    ends and the others go on. m is the number of merged sites (None: all
+    of them), so the chains reach about the same last scale. Returns eps,
+    t and the channel of each site, as iterate takes them after a start
+    shell that holds the first site of each chain."""
+    ch = [(np.asarray(e, dtype=float), np.asarray(t, dtype=float))
+          for e, t in chains]
+    ns = [len(e) - 1 for e, t in ch]
     if m is None:
-        m = nA + nB
+        m = sum(ns)
     eps, hop, chan = [], [], []
-    i = j = 0 # the next site of each chain is i + 1, j + 1
+    pos = [0]*len(ch) # the next site of chain a is pos[a] + 1
     while len(chan) < m:
-        if i >= nA and j >= nB:
+        live = [a for a in range(len(ch)) if pos[a] < ns[a]]
+        if not live:
             raise ValueError("the chains hold %d sites after their first "
-                             "ones, %d asked" % (nA + nB, m))
-        if j >= nB or (i < nA and abs(ta[i]) >= abs(tb[j])):
-            eps.append(ea[i + 1]), hop.append(ta[i]), chan.append(0)
-            i += 1
-        else:
-            eps.append(eb[j + 1]), hop.append(tb[j]), chan.append(1)
-            j += 1
+                             "ones, %d asked" % (sum(ns), m))
+        a = live[0]
+        for b in live[1:]:
+            if abs(ch[b][1][pos[b]]) > abs(ch[a][1][pos[a]]):
+                a = b
+        eps.append(ch[a][0][pos[a] + 1]), hop.append(ch[a][1][pos[a]])
+        chan.append(a)
+        pos[a] += 1
     return np.array(eps), np.array(hop), chan
 
 
@@ -1913,26 +1977,56 @@ def _used(chains, chan):
     return out
 
 
-def _interleaved_chains(n, Lambda, D, z, mesh, wilson, dos=None):
-    """The two chains of the interleaved NRG and their merged sites after
-    the first ones: chains of n + 3 sites at the twists channel_twists(z,
-    2), merged to 2(n - 1) sites, the number of sites of the pair step of
-    n sites per chain, each chain of the density of states dos[a] when
-    dos is given (None flat); or wilson, one (eps, t) for both or a pair
-    of them, every site merged. Returns the used chains, eps, t and the
-    channel of each merged site."""
+def _chain_lengths(n, K):
+    """The number of sites of each of K chains: n for all, or n a
+    sequence of K positive integers."""
+    if np.ndim(n) == 0:
+        ns = [n]*K
+    else:
+        ns = list(n)
+        if len(ns) != K:
+            raise ValueError("n is one number of sites, or one per bath "
+                             "(%d), got %r" % (K, n))
+    for x in ns:
+        if isinstance(x, bool) or int(x) != x or x < 1:
+            raise ValueError("a chain needs at least one site, got n=%r"
+                             % (n,))
+    return [int(x) for x in ns]
+
+
+def _interleaved_chains(n, Lambda, D, z, mesh, wilson, dos=None, K=2):
+    """The K chains of the interleaved NRG and their merged sites after
+    the first ones: chains at the twists channel_twists(z, K), each of
+    the density of states dos[a] when dos is given (None flat), merged by
+    scale (merge_chains). n is the number of sites of every chain, or one
+    per chain. A chain of the largest n is built with n + 3 sites and the
+    merge takes sum(n_a - 1) sites, which for equal n is 2(n - 1) for two
+    chains, the number of sites of the pair step of n sites per chain;
+    the leading chain of a wrapped twist can then give n + 1 sites. A
+    shorter chain of n_a sites is the n_a first sites of the long chain
+    at its twist, so it ends there, and every shell before its last site
+    is that of the same run with the chain at full length. Or wilson, one
+    (eps, t) for every chain or one per chain, every site merged. Returns
+    the used chains, eps, t and the channel of each merged site."""
     if wilson is None:
-        chains = [wilsonchain.wilson_chain(n + 3, Lambda=Lambda,
-                                           band=(-D, D), dos=d, z=za,
-                                           mesh=mesh)
-                  for za, d in zip(channel_twists(z, 2),
-                                   (None, None) if dos is None else dos)]
-        eps, t, chan = merge_chains(chains, 2*(n - 1))
+        ns = _chain_lengths(n, K)
+        top = max(ns)
+        dos = (None,)*K if dos is None else dos
+        chains = []
+        for za, d, na in zip(channel_twists(z, K), dos, ns):
+            eps, t = wilsonchain.wilson_chain(top + 3, Lambda=Lambda,
+                                              band=(-D, D), dos=d, z=za,
+                                              mesh=mesh)
+            if na < top: # a short chain: the prefix of the long one
+                eps, t = eps[:na], t[:na - 1]
+            chains.append((eps, t))
+        eps, t, chan = merge_chains(chains, sum(na - 1 for na in ns))
     else:
         if np.ndim(wilson[0][0]) == 0:
-            wilson = [wilson]*2
-        if len(wilson) != 2:
-            raise ValueError("wilson is one (eps, t) or one per channel, 2")
+            wilson = [wilson]*K
+        if len(wilson) != K:
+            raise ValueError("wilson is one (eps, t) or one per channel, %d"
+                             % K)
         chains = [tuple(np.asarray(x, dtype=float) for x in w)
                   for w in wilson]
         for eps_, t_ in chains:
@@ -2438,7 +2532,8 @@ class ClusterEnergies(dict):
 
 
 @capabilities.experimental("stm.nrg_cluster")
-def dense_cluster_blocks(H, cup, cdn, v=None, tips=None, tol=1e-10, v2=None):
+def dense_cluster_blocks(H, cup, cdn, v=None, tips=None, tol=1e-10, v2=None,
+                         v3=None):
     """The input of fermion_impurity_shell from a small cluster given in
     full: H its Hamiltonian in a Fock basis (dense or sparse, real), cup
     and cdn the annihilation operators c_{i up}, c_{i dn} of its orbitals
@@ -2449,7 +2544,9 @@ def dense_cluster_blocks(H, cup, cdn, v=None, tips=None, tol=1e-10, v2=None):
     {name: orbital index} (default {"d": v}), the tip orbitals, whose
     spin-up spectra are computed. v2 (None for one bath) is the orbital
     of a second bath, in the same forms as v: F is then the pair (F of
-    v, F of v2), and the default tips are {"d": v, "d2": v2}.
+    v, F of v2), and the default tips are {"d": v, "d2": v2}. v3 (with
+    v2) is the orbital of a third bath: F is then the triple (F, F2, F3)
+    and the default tips add {"d3": v3}.
 
     Returns (E, F, ops): E {(Ne, 2Sz): energies, ascending}, F {s:
     {(lower, upper): <lower|d_s|upper>}} and ops {name + "_up": (1,
@@ -2516,15 +2613,22 @@ def dense_cluster_blocks(H, cup, cdn, v=None, tips=None, tol=1e-10, v2=None):
                 out[(lo, up)] = M
         return out
 
+    if v3 is not None and v2 is None:
+        raise ValueError("v3, the orbital of a third bath, needs v2")
     vd = weights(no - 1 if v is None else v)
     F = {s: blocks(vd, s) for s in (1, -1)}
     if v2 is not None:
         vd2 = weights(v2)
         F2 = {s: blocks(vd2, s) for s in (1, -1)}
+    if v3 is not None:
+        vd3 = weights(v3)
+        F3 = {s: blocks(vd3, s) for s in (1, -1)}
     if tips is None:
         ops = {"d_up": (1, F[1], float(vd @ vd))}
         if v2 is not None:
             ops["d2_up"] = (1, F2[1], float(vd2 @ vd2))
+        if v3 is not None:
+            ops["d3_up"] = (1, F3[1], float(vd3 @ vd3))
     else:
         ops = {}
         for name, u in tips.items():
@@ -2542,7 +2646,8 @@ def dense_cluster_blocks(H, cup, cdn, v=None, tips=None, tol=1e-10, v2=None):
         M = V[up].T @ M @ V[lab]
         if np.any(M):
             Sp[(lab, up)] = M
-    return (ClusterEnergies(E, Sp), (F if v2 is None else (F, F2)), ops)
+    Fs = F if v2 is None else (F, F2) if v3 is None else (F, F2, F3)
+    return ClusterEnergies(E, Sp), Fs, ops
 
 
 def _orbital_sum(orb, v, name="v"):
@@ -2565,32 +2670,39 @@ def _orbital_sum(orb, v, name="v"):
     return Fd, sum(x*x for x in w.values())
 
 
-def _combine_orbitals(F, v, tips, ops, v2=None):
+def _combine_orbitals(F, v, tips, ops, v2=None, v3=None):
     """F by orbital and the coupling vector v to the F of d = sum v a and
     the tip operators (fermion_impurity_shell); with v2, also the F of
-    the orbital of the second bath, returned as the pair (F, F2)."""
+    the orbital of the second bath, returned as the pair (F, F2), and with
+    v3 that of a third bath, the triple (F, F2, F3)."""
     orb = {k: {s: _as_blocks(F[k][s]) for s in (1, -1)} for k in F}
     Fd, norm = _orbital_sum(orb, v)
     if v2 is not None:
         Fd2, norm2 = _orbital_sum(orb, v2, "v2")
+    if v3 is not None:
+        Fd3, norm3 = _orbital_sum(orb, v3, "v3")
     ops = {} if ops is None else dict(ops)
     if tips is None:
         ops.setdefault("d_up", (1, Fd[1], norm))
         if v2 is not None:
             ops.setdefault("d2_up", (1, Fd2[1], norm2))
+        if v3 is not None:
+            ops.setdefault("d3_up", (1, Fd3[1], norm3))
     else:
         for k in tips:
             if k not in orb:
                 raise ValueError("tip %r is not an orbital of F" % (k,))
             ops["%s_up" % (k,)] = (1, orb[k][1], 1.0)
-    return (Fd if v2 is None else (Fd, Fd2)), ops
+    if v2 is None:
+        return Fd, ops
+    return ((Fd, Fd2) if v3 is None else (Fd, Fd2, Fd3)), ops
 
 
 @capabilities.experimental("stm.nrg_cluster")
 def fermion_impurity_shell(E, F, ops=None, mu=0.0, window=None, qref=0,
                            ceiling=None, floor=None, omega=1.0, snap=SNAP,
                            flip=True, info=None, v=None, tips=None, v2=None,
-                           Sp=None):
+                           Sp=None, v3=None):
     """The StartShell of a fermionic cluster alone, the impurity of the
     NRG; iterate then adds the Wilson site 0 with the hopping tD of
     d_s = the hybridizing orbital (impurity_poles).
@@ -2619,6 +2731,12 @@ def fermion_impurity_shell(E, F, ops=None, mu=0.0, window=None, qref=0,
     shell of two channels (StartShell.F2): d couples to one Wilson chain
     and d2 to another (impurity_poles with Gamma a pair). With ops None,
     or tips None, ops gets "d_up" and "d2_up".
+
+    Three baths. F as a triple (F, F2, F3) (dense_cluster_blocks with v2
+    and v3), or F by orbital with v, v2 and v3, give a shell of three
+    channels (StartShell.F3): d3 couples to a third Wilson chain
+    (impurity_poles with Gamma a triple). With ops None, or tips None,
+    ops gets "d_up", "d2_up" and "d3_up".
 
     mu: the energies are K = E - mu Ne, the grand-canonical ones of a
     metal with its Fermi level at mu. window: keep the states with
@@ -2656,8 +2774,8 @@ def fermion_impurity_shell(E, F, ops=None, mu=0.0, window=None, qref=0,
     it takes the abelian route.
 
     Returns a StartShell, with info: mu, window, K0, the cut, the ground
-    label, nstates, nstates_all (before the window) and channels (1 or
-    2)."""
+    label, nstates, nstates_all (before the window) and channels (1, 2
+    or 3)."""
     if Sp is None:
         Sp = getattr(E, "Sp", None)
     if qref != int(qref) or int(qref) % 2:
@@ -2672,27 +2790,37 @@ def fermion_impurity_shell(E, F, ops=None, mu=0.0, window=None, qref=0,
     E = {lab: e for lab, e in E.items() if len(e)}
     if not E:
         raise ValueError("fermion_impurity_shell needs at least one state")
-    F2 = None
+    F2 = F3 = None
+    if v3 is not None and v2 is None:
+        raise ValueError("v3, the coupling vector of a third bath, needs v2")
     if v is None:
         if tips is not None:
             raise ValueError("tips needs F by orbital and a coupling vector v")
-        if v2 is not None:
-            raise ValueError("v2 needs F by orbital and a coupling vector v; "
-                             "blocks of two baths come as the pair (F, F2)")
+        if v2 is not None or v3 is not None:
+            raise ValueError("v2 and v3 need F by orbital and a coupling "
+                             "vector v; blocks of several baths come as the "
+                             "pair (F, F2) or the triple (F, F2, F3)")
         if isinstance(F, (tuple, list)):
-            if len(F) != 2:
-                raise ValueError("F of several baths is the pair (F, F2), got "
-                                 "%d entries" % len(F))
-            F, F2 = ({s: _as_blocks(f[s]) for s in (1, -1)} for f in F)
+            if len(F) not in (2, 3):
+                raise ValueError("F of several baths is the pair (F, F2) or "
+                                 "the triple (F, F2, F3), got %d entries"
+                                 % len(F))
+            Fs = [{s: _as_blocks(f[s]) for s in (1, -1)} for f in F]
+            F, F2 = Fs[0], Fs[1]
+            F3 = Fs[2] if len(Fs) == 3 else None
         else:
             F = {s: _as_blocks(F[s]) for s in (1, -1)}
         if ops is None:
             ops = {"d_up": (1, F[1], 1.0)}
             if F2 is not None:
                 ops["d2_up"] = (1, F2[1], 1.0)
+            if F3 is not None:
+                ops["d3_up"] = (1, F3[1], 1.0)
     else:
-        F, ops = _combine_orbitals(F, v, tips, ops, v2=v2)
-        if v2 is not None:
+        F, ops = _combine_orbitals(F, v, tips, ops, v2=v2, v3=v3)
+        if v3 is not None:
+            F, F2, F3 = F
+        elif v2 is not None:
             F, F2 = F
     ceiling = {} if ceiling is None else {
         (int(k[0]), int(k[1])): float(c) for k, c in ceiling.items()}
@@ -2787,9 +2915,10 @@ def fermion_impurity_shell(E, F, ops=None, mu=0.0, window=None, qref=0,
     Es = {lab_of(lab): K[lab][:n] for lab, n in nk.items()}
     Fs = {s: {(lab_of(lo), lab_of(up)): M
               for (lo, up), M in cutb(F[s], s).items()} for s in (1, -1)}
-    Fs2 = None if F2 is None else {
-        s: {(lab_of(lo), lab_of(up)): M
-            for (lo, up), M in cutb(F2[s], s).items()} for s in (1, -1)}
+    Fs2, Fs3 = ({s: {(lab_of(lo), lab_of(up)): M
+                     for (lo, up), M in cutb(Fx[s], s).items()}
+                 for s in (1, -1)} if Fx is not None else None
+                for Fx in (F2, F3))
     opsb, shift, anti = {}, {}, {}
     for name, spec in ops.items():
         s, blocks = int(spec[0]), _as_blocks(spec[1])
@@ -2809,7 +2938,7 @@ def fermion_impurity_shell(E, F, ops=None, mu=0.0, window=None, qref=0,
                K0=K0, cut=float(cut), ground=lab_of(ground), qref=qref,
                nstates=int(sum(nk.values())),
                nstates_all=int(sum(len(e) for e in E.values())),
-               channels=1 if F2 is None else 2)
+               channels=1 if F2 is None else 2 if F3 is None else 3)
     Sps = None
     if Sp is not None: # relabeled and cut as the shell
         Sps = {}
@@ -2823,7 +2952,7 @@ def fermion_impurity_shell(E, F, ops=None, mu=0.0, window=None, qref=0,
                 M = np.asarray(M, dtype=float)
                 Sps[(lo, up)] = np.array(M[:len(Es[up]), :len(Es[lo])])
     return StartShell(Es, Fs, opsb, shift, anti=anti, omega=omega, info=out,
-                      F2=Fs2, Sp=Sps)
+                      F2=Fs2, Sp=Sps, F3=Fs3)
 
 
 START_CUT_TOL = 5e-3 # start_cut: warn above this share of the exchange weight (README 4)
@@ -2837,8 +2966,8 @@ def start_cut(start, keep, keep0=KEEP0_SAME, D=None, Gamma=0.0,
     set the exchange with the metal and so the low-energy scale, are lost.
 
     For every operator O (hyb, the hybridizing orbital d_s of both spins,
-    hyb2 that of the second bath when start has two channels, and each
-    operator of start.ops) the transitions out of the ground
+    hyb2 and hyb3 those of the second and third bath when start has them,
+    and each operator of start.ops) the transitions out of the ground
     manifold g of the start shell (within deg_tol*omega), O|g> and
     O^dag|g>, are summed over the states x of the shell: weight is the
     share of sum |<x|O|g>|^2 that goes to dropped states, and exchange
@@ -2881,9 +3010,9 @@ def start_cut(start, keep, keep0=KEEP0_SAME, D=None, Gamma=0.0,
         return float(r[0]), float(r[1])
 
     weight, exchange = {}, {}
-    groups = {"hyb": [start.F[1], start.F[-1]]}
-    if getattr(start, "F2", None) is not None:
-        groups["hyb2"] = [start.F2[1], start.F2[-1]]
+    groups = {}
+    for k, Fk in enumerate(_baths(start)):
+        groups["hyb" if k == 0 else "hyb%d" % (k + 1)] = [Fk[1], Fk[-1]]
     groups.update({name: [blocks] for name, blocks in start.ops.items()})
     for name, g in groups.items():
         weight[name], exchange[name] = shares(g)
@@ -2894,7 +3023,7 @@ def start_cut(start, keep, keep0=KEEP0_SAME, D=None, Gamma=0.0,
 
 
 def _warn_start_cut(cut, keep, keep0, tol):
-    x = max(cut["exchange"][k] for k in ("hyb", "hyb2")
+    x = max(cut["exchange"][k] for k in ("hyb", "hyb2", "hyb3")
             if k in cut["exchange"])
     if cut["dropped"] and x > tol:
         warnings.warn("the start shell is cut by keep=%r (keep0=%r): %d of "
@@ -2936,8 +3065,8 @@ def _su2_route(start, su2, kwargs):
 
     su2=False is the abelian route, with no check. su2="auto" takes the
     route on multiplets when the shell carries the total S^+ (start.Sp),
-    passes every check of nrgsu2.multiplets (to its SU2_TOL; with two
-    baths f^dag of the last site of both) and kwargs asks for nothing
+    passes every check of nrgsu2.multiplets (to its SU2_TOL; with two or
+    three baths f^dag of the last site of each) and kwargs asks for nothing
     that route does not serve (_SU2_SERVED);
     a shell without Sp, or one that breaks the symmetry (a field), takes
     the abelian route, which is the right one for it. su2=True takes the
@@ -3018,7 +3147,7 @@ def _su2_impurity_poles(conv, Gamma, n, Lambda, D, z, mesh, keep, T, wilson,
 
 @capabilities.experimental("stm.nrg_cluster")
 def impurity_poles(start, Gamma, n=40, Lambda=2.0, D=0.5, z=0.0, mesh="zp",
-                   keep=2000, T=0.0, wilson=None, step="pair", su2="auto",
+                   keep=2000, T=0.0, wilson=None, step=None, su2="auto",
                    **kwargs):
     """Poles of the spectra of the operators of start, a cluster shell of
     fermion_impurity_shell, with the hybridizing orbital coupled to a
@@ -3057,6 +3186,43 @@ def impurity_poles(start, Gamma, n=40, Lambda=2.0, D=0.5, z=0.0, mesh="zp",
     cut after every site. wilson is then one (eps, t) for both chains or
     a pair, every site of it merged. chains holds the (eps, t) of the
     two chains as used, and site_channels the chain of each added site.
+    step=None (the default) is "pair" for one or two baths and
+    "interleaved" for three.
+
+    Three baths: a start of three channels (fermion_impurity_shell with
+    v2 and v3, or F as a triple) takes Gamma as a triple and runs the
+    interleaved NRG of three chains only (step="pair" is refused): chain
+    a has the twist channel_twists(z, 3)[a] = (z + a/6) mod 1, A0, B0
+    and C0 come first (hoppings tD1, tD2, tD3), and the sites after
+    them are merged by scale, so the merged chain falls by Lambda^(1/6)
+    per site. wilson is one (eps, t) for every chain or a triple, dos a
+    triple. A twist average needs nz a multiple of 6 for every chain to
+    see the same set of meshes (impurity_didv).
+
+    A chain length per bath (interleaved step, two or three baths): n
+    may be one number of sites per chain, n=(n1, n2, n3). A chain of the
+    largest n runs to the end, and a shorter chain of n_c sites is the
+    first n_c sites of the same chain at full length, so the shells
+    before its last site are those of the full run. Its sites have the
+    largest hoppings, so they enter only in the first shells of the
+    merged order, and after its last site the pass is that of the other
+    chains (iterate no longer carries the ended chain), with the states
+    of the short chain inside the kept states. What the end means: the
+    orbital of that bath then couples to a finite chain, whose levels are
+    discrete below about the last hopping, t_{n_c - 2} ~ D
+    Lambda^(-(n_c - 1)/2). Its spectrum below that scale is a set of
+    poles of the finite chain and not a continuum, and no low-energy
+    physics of that bath (a Kondo screening, a Fermi liquid) forms
+    there; an odd n_c on a symmetric band also leaves a zero mode, a
+    free spin at the end of the chain. The shortcut is controlled when
+    the orbital of the short bath has no weight and no free moment
+    below that scale, a gapped orbital that the other baths see only
+    through virtual processes above it; it is a shortcut to measure
+    against a longer n_c (README of docs/new_methods/
+    impurity_cluster_nrg, section "Three baths"). The twists stay those
+    of three chains, so after the end of the third chain the other two
+    sit at z and z + 1/6, not at the z and z + 1/4 of a run with two
+    baths; a run of two baths on the same chains takes them as wilson.
 
     su2 picks the route (README of docs/new_methods/su2_nrg): "auto" (the
     default) runs the NRG on spin multiplets (nrgsu2.impurity_poles, or
@@ -3072,32 +3238,46 @@ def impurity_poles(start, Gamma, n=40, Lambda=2.0, D=0.5, z=0.0, mesh="zp",
     raises where "auto" falls back; False is the abelian route. keep
     counts states on both routes.
 
-    dos=(dos1, dos2) (two baths, a keyword) gives each bath its own
-    density of states on [-D, D] (a function of energy, normalized by
-    wilson_chain; None is flat), so its own chain, built for every z
-    (mesh="mean" only for a function, wilsonchain.star_levels); Gamma is
-    then pi tD^2/(2D) of each bath, tD^2 the integral of its coupling over
-    the band (sharedbath.shared_bath_poles). Not with wilson.
+    dos=(dos1, dos2) (two baths, a keyword; a triple for three) gives
+    each bath its own density of states on [-D, D] (a function of
+    energy, normalized by wilson_chain; None is flat), so its own chain,
+    built for every z (mesh="mean" only for a function,
+    wilsonchain.star_levels); Gamma is then pi tD^2/(2D) of each bath,
+    tD^2 the integral of its coupling over the band
+    (sharedbath.shared_bath_poles). Not with wilson.
 
     Returns the NRGSpectrum with start_cut (the dict of start_cut), tD,
-    eps, t (the n-1 hoppings of the chain), channels (1 or 2), su2 (the
-    route taken), share (total over sum_rule, the share of the weight
+    eps, t (the n-1 hoppings of the chain), channels (1, 2 or 3), su2
+    (the route taken), share (total over sum_rule, the share of the weight
     that the states of the shell hold) and, per shell n, emax_kept (the highest
     kept energy), ecut_next (that over the hopping of the next site:
     the separation of scales that the truncation needs, small is safe)
     and ecut_omega (that over omega_n)."""
     F2 = getattr(start, "F2", None)
-    dos = kwargs.pop("dos", None) # two baths: a density of states each
+    F3 = getattr(start, "F3", None)
+    K = len(_baths(start))
+    if step is None:
+        step = _default_step(K)
+    dos = kwargs.pop("dos", None) # several baths: a density of states each
     if dos is not None and (F2 is None or wilson is not None
-                            or len(dos) != 2):
+                            or len(dos) != K):
         raise ValueError("dos=(dos1, dos2) is one density of states per "
-                         "bath, for a start shell of two baths and without "
-                         "wilson")
+                         "bath, for a start shell of two or three baths and "
+                         "without wilson")
     if F2 is not None:
-        if np.ndim(Gamma) != 1 or len(Gamma) != 2:
-            raise ValueError("a start shell of two baths needs Gamma as a "
-                             "pair (Gamma1, Gamma2), got %r" % (Gamma,))
-        _channel_plan(start, 2*n, kwargs.get("stop_tol"),
+        if np.ndim(Gamma) != 1 or len(Gamma) != K:
+            raise ValueError("a start shell of %d baths needs Gamma as %s, "
+                             "got %r" % (K, "a pair (Gamma1, Gamma2)"
+                                         if K == 2 else
+                                         "a triple (Gamma1, Gamma2, Gamma3)",
+                                         Gamma))
+        ns = _chain_lengths(n, K)
+        if len(set(ns)) > 1 and step != "interleaved":
+            raise ValueError("a length per chain, n=%r, needs "
+                             "step=\"interleaved\"" % (n,))
+        if len(set(ns)) == 1:
+            n = ns[0]
+        _channel_plan(start, sum(ns), kwargs.get("stop_tol"),
                       kwargs.get("device"), step)
     elif step not in STEPS:
         raise ValueError("step must be one of %s, got %r"
@@ -3117,7 +3297,7 @@ def impurity_poles(start, Gamma, n=40, Lambda=2.0, D=0.5, z=0.0, mesh="zp",
     pair = None # the chains of the pair step when they differ (dos)
     if inter:
         chains, meps, mt, chan = _interleaved_chains(n, Lambda, D, z, mesh,
-                                                     wilson, dos)
+                                                     wilson, dos, K=K)
         eps, t = chains[0]
     elif dos is not None:
         pair = _channel_chains(2, n, Lambda, D, z, mesh, None, dos)
@@ -3140,7 +3320,7 @@ def impurity_poles(start, Gamma, n=40, Lambda=2.0, D=0.5, z=0.0, mesh="zp",
         kwargs.setdefault("stop_omega", T/100.0)
     st = StartShell(start.E, start.F, start.ops, start.shift,
                     anti=start.anti, omega=D, info=start.info, F2=F2,
-                    Sp=getattr(start, "Sp", None))
+                    Sp=getattr(start, "Sp", None), F3=F3)
     keep0 = kwargs.setdefault("keep0", None)
     cut = start_cut(st, keep, keep0, D=D,
                     Gamma=Gamma if F2 is None else sum(Gamma))
@@ -3159,10 +3339,10 @@ def impurity_poles(start, Gamma, n=40, Lambda=2.0, D=0.5, z=0.0, mesh="zp",
     if F2 is None:
         hops = np.concatenate([[tD], t])
         r = poles(eps, hops)
-    elif inter: # A0, B0, then the sites merged by scale
+    elif inter: # A0, B0 (and C0), then the sites merged by scale
         hops = np.concatenate([tD, mt])
-        chan = [0, 1] + list(chan)
-        r = poles(np.concatenate([[chains[0][0][0], chains[1][0][0]], meps]),
+        chan = list(range(K)) + list(chan)
+        r = poles(np.concatenate([[c[0][0] for c in chains], meps]),
                   hops, step=step, channels=chan)
         r.chains, r.site_channels = chains, chan
     elif pair is None: # the two chains interleaved, A0, B0, A1, B1, ...
@@ -3176,7 +3356,7 @@ def impurity_poles(start, Gamma, n=40, Lambda=2.0, D=0.5, z=0.0, mesh="zp",
     r.step = step
     r.start_cut = cut
     r.tD, r.eps, r.t = tD, eps, t
-    r.channels = 1 if F2 is None else 2
+    r.channels = K
     r.su2 = conv is not None
     r.Gamma, r.D, r.Lambda, r.z, r.mesh = Gamma, D, Lambda, z, mesh
     r.share = (r.total/r.sum_rule if r.sum_rule else None)
@@ -3199,9 +3379,9 @@ def impurity_didv(es, start, Gamma, T, nz=8, b=0.15, omega0=None,
                   spin_factor=2.0, su2="auto", **kwargs):
     """dI/dV of a tip on each orbital of start (fermion_impurity_shell)
     at the biases es (in the energy unit of the cluster, Fermi level of
-    the metal at 0; Gamma a pair for a start of two baths, as in
-    impurity_poles), from the poles of impurity_poles averaged over nz
-    twists z = k/nz, each broadened by the log-Gaussian kernel of width
+    the metal at 0; Gamma a pair or a triple for a start of two or three
+    baths, as in impurity_poles), from the poles of impurity_poles
+    averaged over nz twists z = k/nz, each broadened by the log-Gaussian kernel of width
     b and, at T > 0, convolved with the Fermi function of the tip
     (curve, thermal_didv, omega0 default T/4; at T = 0 the floor of
     curve, one for all twists). spin_factor multiplies the spin-up
@@ -3209,7 +3389,10 @@ def impurity_didv(es, start, Gamma, T, nz=8, b=0.15, omega0=None,
     go to impurity_poles (n, Lambda, D, mesh, keep, ...). su2 is the
     route of impurity_poles, decided once for all twists (one conversion
     to multiplets, one warning of a fall-back); info["su2"] is the route
-    taken.
+    taken. With several baths the chains have the twists
+    channel_twists(z, K) on the interleaved step, so every chain sees the
+    same set of meshes when nz is a multiple of 2K (4 for two baths, 6
+    for three).
 
     The comb of the twist average is checked: info["comb"][name] is half
     the largest difference between the averages over the even and the

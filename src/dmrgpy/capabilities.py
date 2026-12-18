@@ -348,7 +348,19 @@ _ROWS_SINCE_GATE = (
                      "tests/test_shared_bath_nrg.py::"
                      "test_free_cluster_is_its_single_particle_problem",
                      "tests/test_shared_bath_nrg.py::"
-                     "test_chains_give_the_continuum_of_the_shared_metal")),
+                     "test_chains_give_the_continuum_of_the_shared_metal",
+                     # three baths, interleaved, with a length per chain
+                     "tests/test_impurity_cluster_nrg_three_bath.py::"
+                     "test_three_baths_against_block_ed",
+                     "tests/test_impurity_cluster_nrg_three_bath.py::"
+                     "test_a_third_bath_with_gamma3_zero_is_two_baths",
+                     "tests/test_impurity_cluster_nrg_three_bath.py::"
+                     "test_uncoupled_levels_are_one_bath_each_untruncated",
+                     "tests/test_impurity_cluster_nrg_three_bath.py::"
+                     "test_free_cluster_is_its_single_particle_problem",
+                     "tests/test_impurity_cluster_nrg_three_bath.py::"
+                     "test_three_baths_on_multiplets_equal_the_abelian_"
+                     "route")),
     # 4. The same cluster with an MPS head in place of the exact first
     # shell (nrgclustermps.py): DMRG in (Nf, 2Sz) sectors on the cluster
     # and the first Wilson sites, handed over to the NRG tail. Needs

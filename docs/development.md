@@ -8549,10 +8549,10 @@ it by default, `su2="auto"`. The shell carries the total S^+ as
 `fermion_impurity_shell` takes it from there or as `Sp=`, so the calls
 of the public builders need no change. `_su2_route` decides: no `Sp`,
 or a shell that fails a check of `nrgsu2.multiplets` (a field), is the
-abelian route with no warning; a shell with the symmetry and two baths,
-or a keyword of `spectral_poles` that `nrgsu2` does not serve
-(`_SU2_SERVED`: `device`, `store` other than "lean", `shells`,
-`flip=False`), is the abelian route with one `RuntimeWarning`; anything
+abelian route with no warning; a shell with the symmetry and a keyword
+of `spectral_poles` that `nrgsu2` does not serve (`_SU2_SERVED`:
+`device`, `store` other than "lean", `shells`, `flip=False`) is the
+abelian route with one `RuntimeWarning`; anything
 else converts once and runs `nrgsu2.impurity_poles`, which computes
 `start_cut` itself, so the abelian copy of it never runs on that route.
 `su2=True` raises where "auto" falls back, and `su2=False` is the old
@@ -8566,7 +8566,32 @@ ascending order. On the route on multiplets `flip` is None, `store` is
 the abelian internals (the carry, the sliced products, the device) has
 to pass `su2=False`, or it compares the multiplets with themselves.
 The derivation, the checks and the timings are in
-`docs/new_methods/su2_nrg/README.md`.
+`docs/new_methods/su2_nrg/README.md`. One, two and three baths take
+the route on multiplets alike.
+
+Several baths. A `StartShell` holds the annihilator of each bath
+orbital, `F`, `F2` and `F3` (`nrgspectral._baths` lists them, and
+`channels` counts them). `dense_cluster_blocks(v2=, v3=)` and
+`fermion_impurity_shell` build them, and `impurity_poles` takes Gamma
+as a pair or a triple. Each bath is its own Wilson chain. Two chains
+take either step, the step of 16 states ("pair", the default) or the
+interleaved NRG with a cut after every site; three chains take only the
+interleaved step, which is also the default there (`_default_step`).
+The interleaved chains have the twists `channel_twists(z, K)` and
+`merge_chains` merges any number of them by scale: the next site is the
+one of the live chain with the largest incoming hopping, the lowest
+channel on a tie. `iterate` reads the channel of each site from a list.
+The new site's annihilator carries the sign (-1)^Q of the old shell,
+the annihilator of the last site of each other live chain is carried as
+O x 1, and a chain whose last site is behind is dropped, so its
+annihilator is no longer carried (`nrgsu2.iterate` does the same on
+multiplets). `n` may be one length per chain on the interleaved step,
+for instance `n=(n, n, n3)`: the short chain is the first n3 sites of
+the long chain at its twist, so every shell before its last site is the
+one of the full run, and after it the run goes on with the other
+chains. The bath of that orbital is then a finite chain, with discrete
+levels below about D Lambda^(-n3/2). The measurements are in the
+section "Three baths" of `docs/new_methods/impurity_cluster_nrg/`.
 
 ### 4.8k Several spins on the metal, and an Anderson level (`ysr._chain_on_metal`)
 
