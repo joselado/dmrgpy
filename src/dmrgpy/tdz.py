@@ -189,6 +189,56 @@ def _advance_complex_time_step(self, Hop, wf, dz, do_gse=False):
     return mpsmod.MPS(self, cpp_handle=handle).copy()
 
 
+def _start_expansion_steps(self, wf):
+    """How many of the first steps of the complex-time evolution of wf are
+    preceded by a global subspace expansion: START_GSE_STEPS when a term of
+    the chain's H skips a site and a bond of wf is below full, on the
+    two-site and CBE steps of itensor_version 3 and "python"
+    (timedependent._skips_a_site, _below_full_bonds), else 0. A two-site
+    step sees a term only through its two sites, so from A|GS> = C_0|GS>
+    of a Hubbard chain, an eigenstate of n_0 whose every move skips a
+    site, no step opened the first bond, and the spectral function of
+    the end orbital was 0.78 of its peak off on 6 sites (2026-12-18b
+    audit). Its own count, not do_gse, which follows tdvp_gse_sweeps;
+    TDVP_GSE expands by its own rule, and MPO-Taylor and julia_live are
+    left as they are."""
+    if self.itensor_version not in (3, "python"):
+        return 0
+    if self.tevol_method not in ("TDVP", "AUTO", "TDVP_CBE"):
+        return 0
+    from .timedependent import (_skips_a_site, _below_full_bonds,
+                                START_GSE_STEPS)
+    if not _skips_a_site(self.hamiltonian):
+        return 0
+    if not _below_full_bonds(self, wf.cpp_handle):
+        return 0
+    return START_GSE_STEPS
+
+
+def _expand_start(self, Hop, wf):
+    """wf after one global subspace expansion of Krylov order GSE_ORDER
+    at START_GSE_CUTOFF, the same state with the directions Hop opens next
+    (timedependent._evolve_with_start_expansion takes the same one). An
+    expansion that raises is warned and skipped."""
+    from .timedependent import START_GSE_CUTOFF
+    from .vevtk.mettsvev import GSE_ORDER
+    from .pyitensor.gse import warn_session_rejections
+    from . import mps as mpsmod
+    kw = {"route": "TDZ"} if self.itensor_version == "python" else {}
+    try:
+        handle = self._session.global_subspace_expand(Hop.cpp_handle,
+                wf.cpp_handle, GSE_ORDER, START_GSE_CUTOFF, self.maxm, **kw)
+    except (RuntimeError, ValueError, NotImplementedError) as exc:
+        import warnings
+        warnings.warn("TDZ: a term of H skips a site and the start could "
+                "not be expanded (" + str(exc) + "), so the evolution may "
+                "stay close to the start; use tevol_method='TDVP_GSE'",
+                RuntimeWarning, stacklevel=4)
+        return wf
+    warn_session_rejections(self._session, "TDZ", stacklevel=4)
+    return mpsmod.MPS(self, cpp_handle=handle).copy()
+
+
 def _complex_time_correlator(self, A, B, alpha0, n_max, dt, nt, omega0):
     """
     Single-direction complex-time-evolution correlator
@@ -239,6 +289,7 @@ def _complex_time_correlator(self, A, B, alpha0, n_max, dt, nt, omega0):
         bundle = session.batched_bras([b.cpp_handle for b in bras])
 
     phi = {n: np.zeros(nt+1, dtype=complex) for n in range(n_max+1)}
+    nexpand = _start_expansion_steps(self, wf_fwd)  # once, on the start
     for k in range(nt+1):
         if bundle is not None:
             row = bundle.overlaps(wf_fwd.cpp_handle)
@@ -248,6 +299,8 @@ def _complex_time_correlator(self, A, B, alpha0, n_max, dt, nt, omega0):
             for n in range(n_max+1):
                 phi[n][k] = bras[n].dot(wf_fwd)
         if k < nt:
+            if k < nexpand:
+                wf_fwd = _expand_start(self, Hop, wf_fwd)
             wf_fwd = _advance_complex_time_step(self, Hop, wf_fwd, dz[k],
                     do_gse=(k < self.tdvp_gse_sweeps))
 

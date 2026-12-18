@@ -195,10 +195,16 @@ def evolution_dmrg_DC(self,name="XX",nt=10000,dt=0.1,restart=True,**kwargs):
     self._session.set_sweep_params(self.maxm,self.nsweeps,self.cutoff,self.noise)
     self._session.set_verbose(self.verbose)
     self._session.set_mpomaxm(max(self.maxm,self.mpomaxm))
+    # quench_tdvp and quench_tdvp_cbe expand their start A|GS> before
+    # each of the first two steps when a term of H skips a site and a
+    # bond of the start is below full (the rule of _skips_a_site); v3
+    # counts an expansion its certificate refused, "python" warns itself
+    from .pyitensor.gse import warn_session_rejections
     if self.itensor_version in (3,"python") and self.tevol_method=="TDVP":
         correlator,_wf = self._session.quench_tdvp(
                 self.hamiltonian.to_terms(),A.to_terms(),B.to_terms(),
                 int(nt),dt)
+        warn_session_rejections(self._session,"TDVP")
     elif self.itensor_version in (3,"python") and self.tevol_method=="TEBD":
         correlator,_wf = self._session.quench_tebd(
                 self.hamiltonian.to_terms(),A.to_terms(),B.to_terms(),
@@ -211,10 +217,12 @@ def evolution_dmrg_DC(self,name="XX",nt=10000,dt=0.1,restart=True,**kwargs):
                 lambda: self._session.quench_tdvp(
                     self.hamiltonian.to_terms(),A.to_terms(),B.to_terms(),
                     int(nt),dt))
+        warn_session_rejections(self._session,"TDVP")
     elif self.itensor_version in (3,"python") and self.tevol_method=="TDVP_CBE":
         correlator,_wf = self._session.quench_tdvp_cbe(
                 self.hamiltonian.to_terms(),A.to_terms(),B.to_terms(),
                 int(nt),dt)
+        warn_session_rejections(self._session,"TDVP_CBE")
     elif self.itensor_version in (3,"python") and self.tevol_method=="TDVP_GSE":
         correlator,_wf = self._session.quench_tdvp_gse(
                 self.hamiltonian.to_terms(),A.to_terms(),B.to_terms(),
@@ -222,7 +230,6 @@ def evolution_dmrg_DC(self,name="XX",nt=10000,dt=0.1,restart=True,**kwargs):
                 self.tdvp_gse_cutoff)
         # v3 counts the expansions its certificate refused; "python" warns
         # inside the expansion (pyitensor/gse.py)
-        from .pyitensor.gse import warn_session_rejections
         warn_session_rejections(self._session,"TDVP_GSE")
     else:
         correlator,_wf = self._session.quench(
@@ -272,32 +279,62 @@ def _skips_a_site(h):
     """Whether a term of h acts on sites further apart than two
     neighbours: the predicate of the METTS expansion
     (vevtk/mettsvev.expansion_order), read off h rather than off the
-    chain's own Hamiltonian, since evolve_and_measure takes h=."""
+    chain's own Hamiltonian, since evolve_and_measure takes h=.
+
+    The same start rule holds wherever a two-site update starts from a
+    state it builds itself (2026-12-18b audit): the quench of
+    submode="TD" (the sessions' quench_tdvp and quench_tdvp_cbe), the
+    "python" loop of evolve_and_measure_tdvp_cbe after its strip, TDZ
+    (tdz.py), and the resolvent and linear-solve sweeps of
+    CVM_explicit, CVMimag, get_gr and applyinverse. b = Cdag_0|GS> on an
+    interleaved Hubbard chain is an eigenstate of n_0, every term that
+    changes n_0 skips a site, and no two-site sweep or step ever opens
+    its first bond: <n_0> stayed 1."""
     import types
     from .vevtk.mettsvev import expansion_order
     return expansion_order(types.SimpleNamespace(hamiltonian=h)) > 0
+
+
+def terms_skip_a_site(terms):
+    """_skips_a_site on a list of terms, as MultiOperator.to_terms() gives
+    them and a session receives them: the same predicate,
+    mettsvev.expansion_order. The sessions' own loops read it
+    (pyitensor/chain.py's _start_takes_expansion, and its port
+    Chain::terms_skip_a_site in mpscpp3/chain_session.h)."""
+    import types
+    return _skips_a_site(types.SimpleNamespace(to_terms=lambda: terms))
+
+
+def bonds_below_full(site_dims,link_dims,cap):
+    """Whether some bond is below its full dimension, min(cap, product of
+    the local dimensions on either side). link_dims[b-1] is the bond
+    between sites b and b+1."""
+    for b in range(1,len(site_dims)):
+        full = cap
+        for side in (site_dims[:b],site_dims[b:]):
+            prod = 1
+            for d in side:
+                prod *= d
+                if prod >= full: break
+            full = min(full,prod)
+        if int(link_dims[b-1]) < full: return True
+    return False
 
 
 def _below_full_bonds(self,wf):
     """Whether some bond of the MPS wf is below its full dimension,
     min(maxm, product of the local dimensions on either side)."""
     arrays = self._session.mps_site_arrays(wf)
-    dims = [int(np.shape(a)[1]) for a in arrays]
-    for b in range(1,len(arrays)):
-        full = self.maxm
-        for side in (dims[:b],dims[b:]):
-            prod = 1
-            for d in side:
-                prod *= d
-                if prod >= full: break
-            full = min(full,prod)
-        if int(np.shape(arrays[b-1])[2]) < full: return True
-    return False
+    return bonds_below_full([int(np.shape(a)[1]) for a in arrays],
+                            [int(np.shape(a)[2]) for a in arrays[:-1]],
+                            self.maxm)
 
 
 def _evolve_with_start_expansion(self,h,wf,nt,run,route):
-    """run(wf,n) -> (correlator,final wf): n steps of a two-site (or CBE)
-    TDVP evolution on the session, measuring before each step. When a
+    """run(wf,n) -> (correlator,final wf): n steps of a two-site TDVP
+    evolution on the session, measuring before each step. (The CBE loops
+    expand their start inside the session, since the "python" one strips
+    its start at entry, which removed an expansion made here.) When a
     term of h skips a site and some bond of the start is below full,
     each of the first START_GSE_STEPS steps is preceded by a global
     subspace expansion of Krylov order GSE_ORDER, which leaves the state
@@ -410,8 +447,11 @@ def evolve_and_measure_dmrg(self,operator=None,nt=1000,h=None,
     self._session.set_sweep_params(self.maxm,self.nsweeps,self.cutoff,self.noise)
     self._session.set_verbose(self.verbose)
     self._session.set_mpomaxm(max(self.maxm,self.mpomaxm))
-    # two-site TDVP, and CBE, take an expansion of the start when a term
-    # of h skips a site, see _evolve_with_start_expansion
+    # two-site TDVP takes an expansion of the start when a term of h skips
+    # a site, see _evolve_with_start_expansion; the CBE loops of both
+    # sessions expand their own start by the same rule, since the "python"
+    # one strips its start at entry, and with it the zero-weight
+    # directions of an expansion made before the call (2026-12-18b audit)
     def tdvp_run(start,n):
         return self._session.evolve_and_measure_tdvp(
                 h.to_terms(),operator.to_terms(),start,int(n),dt)
@@ -433,8 +473,9 @@ def evolve_and_measure_dmrg(self,operator=None,nt=1000,h=None,
                 lambda: _evolve_with_start_expansion(self,h,wf.cpp_handle,
                     nt,tdvp_run,"TDVP"))
     elif self.itensor_version in (3,"python") and self.tevol_method=="TDVP_CBE":
-        correlator,_wf = _evolve_with_start_expansion(self,h,wf.cpp_handle,
-                nt,cbe_run,"TDVP_CBE")
+        correlator,_wf = cbe_run(wf.cpp_handle,nt)
+        from .pyitensor.gse import warn_session_rejections
+        warn_session_rejections(self._session,"TDVP_CBE")
     elif self.itensor_version in (3,"python") and self.tevol_method=="TDVP_GSE":
         correlator,_wf = self._session.evolve_and_measure_tdvp_gse(
                 h.to_terms(),operator.to_terms(),wf.cpp_handle,

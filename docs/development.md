@@ -3573,6 +3573,14 @@ Notable, deliberate implementation details (not bugs to "fix"):
   in the MPO-Taylor `else`, which v2 would otherwise reach with this
   name. The session methods are `quench_tdvp_cbe`,
   `evolve_and_measure_tdvp_cbe` and the one-step `tdvp_cbe_step` (TDZ).
+  When a term of H skips a site and a bond of the start is below full,
+  the start takes a global subspace expansion before each of the first
+  two steps, in the two-site loops (`quench_tdvp`) and in the CBE loops
+  of both sessions, after the strip of the padding, which removed an
+  expansion made before the call; TDZ does the same in
+  `tdz._complex_time_correlator`. Without it Cdag_0|GS> of a
+  `Spinful_Fermionic_Chain` never left its start (the 2026-12-18b audit;
+  the rule is in `.claude/rules/dynamics.md`).
 - `tevol_method="TEBD"` (`itensor_version="python"` via
   `pyitensor/tebd.py`'s `TEBDEvolver`, `itensor_version=3` via
   `mpscpp3/tebd.h` -- a from-scratch C++ port, not a shared code path --
@@ -9070,6 +9078,14 @@ a real `dt` and restore the input norm themselves, so they are unaffected
 too — their restore now also absorbs the small truncation drift that
 forced normalization used to mask.
 
+The forward state takes a global subspace expansion before each of the
+first two complex-time steps when a term of H skips a site and a bond of
+B|GS> is below full (`tdz._start_expansion_steps`, TDVP, AUTO and
+TDVP_CBE on v3 and `"python"`), with its own counter rather than
+`tdvp_gse_sweeps`: from Cdag_0|GS> of a `Spinful_Fermionic_Chain` the
+two-site steps never opened the first bond, and TDZ was 0.79 of the peak
+off on 6 sites, 2.6e-5 after (2026-12-18b audit).
+
 Current scope: only the "greater" branch of the correlator is simulated
 along the contour (the same simplification `submode="TD"` already
 makes), fed into the same windowing and frequency stage as `"TD"`
@@ -9789,7 +9805,13 @@ bond dimension of $y$ is `cvm_maxm`. The start is $b$ made canonical and
 truncated to `cvm_maxm`, or the solution at the frequency before when the
 two are neighbours, $|z-z'|\leq\eta$ with $\mathrm{Im}\,z$ of the same
 sign, and that solution passed its certificate (`resolvent.warm_neighbour`
-and `resolvent.certified`). A warm solve that ends without its
+and `resolvent.certified`). When a term of $H$ skips a site and a bond of
+the cold start is below full, the start takes one global subspace
+expansion after the truncation, which would remove it, since a two-site
+sweep never opens the first bond of $C^\dagger_0|GS\rangle$ on a
+`Spinful_Fermionic_Chain` (0.78 of the peak off on 6 sites before,
+2026-12-18b audit); `applyinverse`'s sweep takes the same one before its
+first sweep. A warm solve that ends without its
 certificate is done again from $b$, so a number that is not certified is
 always the one of a cold start: where `cvm_maxm` is short the warm start
 moved the weight by up to 3% (20 sites, `cvm_maxm=30`, $\omega\approx2.5$)

@@ -388,7 +388,7 @@ def _residual(A, x, psi, sketch=False):
 
 
 def linear_solve(psi, A, cutoff, maxdim, tol, nsweeps=10, local_tol=1e-10,
-                 krylov=30, maxiter=300, x0=None, sketch=False):
+                 krylov=30, maxiter=300, x0=None, sketch=False, expand=None):
     """x solving A x = psi for an MPO A, by two-site sweeps: at each bond
     the two-site tensor of x solves the projected problem
     A_eff theta = P[psi] by restarted GMRES, A_eff the two-site effective
@@ -405,12 +405,17 @@ def linear_solve(psi, A, cutoff, maxdim, tol, nsweeps=10, local_tol=1e-10,
     are then indefinite too. Returns (x, residual history), the history
     starting with the residual of the start, x not normalized, with its
     orthogonality centre on site 1. x0 optionally replaces psi as the
-    start."""
+    start. expand, when given, is a function applied to a start that does
+    not meet tol, before the sweeps (the start rule of a site-skipping A,
+    Chain.apply_inverse_sweep); it returns the same state with its
+    centre on site 1."""
     x = _fresh_copy(x0 if x0 is not None else psi)
     x.position(1)
     history = [_residual(A, x, psi, sketch)]
     if history[0] <= tol:
         return x, history
+    if expand is not None:
+        x = expand(x)
     best, best_res = None, np.inf
     for _ in range(int(nsweeps)):
         _galerkin_sweep(x, psi, A, 0.0, 1.0, 1.0, 0.0, cutoff, maxdim,

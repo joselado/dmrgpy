@@ -1919,7 +1919,55 @@ class Chain:
             psi = self._apply_mpo(expH, psi, x0=psi) if fit_td else self._apply_mpo(expH, psi)
         return correlator, psi
 
+    def _start_takes_expansion(self, terms, psi, cap):
+        """Whether a two-site loop that builds or strips its own start psi
+        expands it first: a term of `terms` skips a site
+        (timedependent.terms_skip_a_site) and some bond of psi is below
+        min(cap, the local space on either side). A two-site update sees a
+        term only through the two sites it updates, so when psi is an
+        eigenstate of the occupation of an end orbital and every term that
+        changes it skips a site (Cdag_0|GS> on Spinful_Fermionic_Chain), no
+        sweep and no step ever opens the bond: <n_0> stayed 1 and the
+        spectral function of the end orbital was 0.54 to 0.78 of its peak
+        off on 4 to 6 sites (2026-12-18b audit). Read off the terms and
+        the bond dimensions, so a nearest-neighbour chain keeps its numbers
+        bit for bit. mpscpp3/chain_session.h's start_takes_expansion is the
+        same rule."""
+        from ..timedependent import terms_skip_a_site, bonds_below_full
+        n = psi.length()
+        if n < 2 or not terms_skip_a_site(terms):
+            return False
+        return bonds_below_full([self.site_dim(i) for i in range(1, n + 1)],
+                                _bond_dims(psi), int(cap))
+
+    def _expand_start(self, H, psi, route):
+        """psi after one global subspace expansion of Krylov order
+        mettsvev.GSE_ORDER at the cutoff timedependent.START_GSE_CUTOFF
+        (1e-8, never the chain's), each Krylov vector at maxm, as
+        timedependent._evolve_with_start_expansion takes it. The state is
+        the same; its bonds hold the directions H opens next. An expansion
+        that raises is warned and skipped, as there."""
+        from ..timedependent import START_GSE_CUTOFF
+        from ..vevtk.mettsvev import GSE_ORDER
+        try:
+            return self.global_subspace_expand(H, psi, GSE_ORDER,
+                                               START_GSE_CUTOFF, self.maxm,
+                                               route=route)
+        except (RuntimeError, ValueError, NotImplementedError) as exc:
+            import warnings
+            warnings.warn(route + ": a term of H skips a site and the start "
+                          "could not be expanded (" + str(exc) + "), so the "
+                          "result may stay close to the start",
+                          RuntimeWarning, stacklevel=3)
+            return psi
+
     def quench_tdvp(self, terms_h, terms_i, terms_j, nt, dt):
+        """Two-site TDVP of A|GS> under H - E0, measuring <B GS|psi(t)>
+        before each step. When a term of H skips a site and a bond of the
+        start is below full, each of the first START_GSE_STEPS steps is
+        preceded by an expansion of the start (_start_takes_expansion),
+        and the environments handed between steps are dropped after it."""
+        from ..timedependent import START_GSE_STEPS
         if self.wf0 is None:
             self.gs_energy()
         ampo_h = self._ampo(terms_h)
@@ -1933,13 +1981,18 @@ class Chain:
         psi2 = self._apply_mpo(A2, self.wf0)
         norm0 = np.sqrt(inner(psi1, psi1))
         herm = mpo_is_hermitian(Hshift)  # once, not per step; see tdvp_step
+        nexpand = (START_GSE_STEPS if
+                   self._start_takes_expansion(terms_h, psi1, self.maxm) else 0)
         envs = {}  # the environments one step hands the next, see tdvp_step
         correlator = []
-        for _ in range(nt):
+        for it in range(nt):
             # Measure before evolving, so correlator[k] is C(k*dt),
             # matching the ts=[0,dt,...,(nt-1)*dt] grid timedependent.py
             # pairs it with -- see evolution_dmrg_DC()'s own comment there.
             correlator.append(inner(psi2, psi1))
+            if it < nexpand:
+                psi1 = self._expand_start(Hshift, psi1, "TDVP")
+                envs = {}
             psi1 = _tdvp_step_fn(psi1, Hshift, dt, cutoff=self.cutoff, maxdim=self.maxm, niter=50,
                                  hermitian=herm, env_cache=envs)
             psi1.normalize()
@@ -2082,7 +2135,10 @@ class Chain:
         with each step one-site TDVP with controlled bond expansion
         (cbe.tdvp_cbe_step). The bond grows at every step, up to maxm,
         unlike TDVP_GSE, which expands only during its first
-        tdvp_gse_sweeps steps."""
+        tdvp_gse_sweeps steps. The start takes the expansion of
+        quench_tdvp() before each of the first START_GSE_STEPS steps, after
+        the strip of its padding, which would remove it."""
+        from ..timedependent import START_GSE_STEPS
         if self.wf0 is None:
             self.gs_energy()
         ampo_h = self._ampo(terms_h)
@@ -2097,10 +2153,14 @@ class Chain:
         psi1 = _strip_bond_padding(psi1)
         norm0 = np.sqrt(inner(psi1, psi1))
         herm = mpo_is_hermitian(Hshift)  # once, not per step; see tdvp_step
+        nexpand = (START_GSE_STEPS if
+                   self._start_takes_expansion(terms_h, psi1, self.maxm) else 0)
         correlator = []
-        for _ in range(nt):
+        for it in range(nt):
             # measure before evolving, see quench_tdvp()
             correlator.append(inner(psi2, psi1))
+            if it < nexpand:
+                psi1 = self._expand_start(Hshift, psi1, "TDVP_CBE")
             psi1 = self._cbe_step(psi1, Hshift, dt, hermitian=herm)
             psi1.normalize()
             psi1 = psi1 * norm0
@@ -2109,16 +2169,29 @@ class Chain:
     def evolve_and_measure_tdvp_cbe(self, terms_h, terms_op, wf, nt, dt):
         """CBE counterpart of evolve_and_measure_tdvp(): `wf` is copied
         (the step mutates its input) and the norm is put back after every
-        step, since the SVD that trims each bond discards weight."""
+        step, since the SVD that trims each bond discards weight.
+
+        The start takes the expansion of quench_tdvp() before each of the
+        first START_GSE_STEPS steps, here, after the strip of its padding:
+        the strip drops exactly-zero singular values, so an expansion made
+        before the call was removed, and evolve_and_measure from
+        Cdag_0|GS> of a Hubbard chain stayed at its start, 0.17 off on 4
+        sites and 0.20 on 6 (2026-12-18b audit, the open lead of
+        2026-12-13)."""
+        from ..timedependent import START_GSE_STEPS
         self._check_wf_sites(wf, "evolve_and_measure_tdvp_cbe")
         H = self._mpo(terms_h)
         A = self._mpo(terms_op)
         psi = _strip_bond_padding(wf.copy())
         norm0 = np.sqrt(abs(inner(psi, psi)))
         herm = mpo_is_hermitian(H)  # once, not per step; see tdvp_step
+        nexpand = (START_GSE_STEPS if
+                   self._start_takes_expansion(terms_h, psi, self.maxm) else 0)
         correlator = []
-        for _ in range(nt):
+        for it in range(nt):
             correlator.append(inner(psi, A, psi))
+            if it < nexpand:
+                psi = self._expand_start(H, psi, "TDVP_CBE")
             psi = self._cbe_step(psi, H, dt, hermitian=herm)
             psi = _renormalized(psi, norm0)
         return correlator, psi
@@ -2283,13 +2356,22 @@ class Chain:
         """A^-1 wf by two-site sweeps with local GMRES (implicit.py's
         linear_solve), truncated to this chain's cutoff/maxm, stopping once
         ||A x - wf|| <= tol or after nsweeps sweeps. Returns
-        (x, residual history)."""
+        (x, residual history). The start wf takes one expansion before the
+        sweeps when a term of A skips a site and a bond of wf is below
+        full (_start_takes_expansion): from Cdag_0|GS> of a Hubbard chain
+        the sweeps never opened its first bond, and <b|x> of z - H was
+        0.76 off on 4 sites (2026-12-18b audit)."""
         from .implicit import linear_solve
         self._reject_sector("apply_inverse_sweep")
         A = self._mpo(terms)
+
+        def expand(x):
+            if not self._start_takes_expansion(terms, x, self.maxm):
+                return x
+            return self._expand_start(A, x, "applyinverse")
         x, history = linear_solve(wf, A, self.cutoff, self.maxm, float(tol),
                                   nsweeps=int(nsweeps),
-                                  sketch=self._takes_sketch())
+                                  sketch=self._takes_sketch(), expand=expand)
         return x, history
 
     def resolvent_correlator(self, terms_h, terms_b, terms_a, wf, zs, maxdim,
@@ -2309,10 +2391,22 @@ class Chain:
         that is not certified is the one of a cold start. Returns one
         record per z (resolvent.resolvent_solve), whose "redo_solves",
         "redo_at_cap", "redo_matvecs" and "redo_seconds" are the cost of
-        the warm solve that was dropped, 0 where there was none."""
+        the warm solve that was dropped, 0 where there was none.
+
+        A cold start takes one expansion after its canonicalization when a
+        term of H skips a site and a bond of the start is below maxdim or
+        the local space (_start_takes_expansion): the sweeps from
+        Cdag_0|GS> of a Hubbard chain never opened its first bond, and the
+        spectral function of the end orbital was 0.54 of its peak off on 4
+        sites and 0.78 on 6 (2026-12-18b audit)."""
         from .resolvent import certified, resolvent_solve, warm_neighbour
         self._reject_sector("resolvent_correlator")
         H = self._mpo(terms_h)
+
+        def expand(y):
+            if not self._start_takes_expansion(terms_h, y, maxdim):
+                return y
+            return self._expand_start(H, y, "the resolvent sweeps")
 
         def exact(terms):
             out = applyMPO(self._mpo(terms), wf, cutoff=0.0, maxdim=10**9,
@@ -2324,7 +2418,8 @@ class Chain:
         def solve(z, y0):
             return resolvent_solve(H, b, a, complex(z), int(maxdim),
                                    self.cutoff, int(nsweeps), float(tol),
-                                   bool(hermitian), monitor=monitor, y0=y0)
+                                   bool(hermitian), monitor=monitor, y0=y0,
+                                   expand=expand)
         out = []
         y, z_prev = None, None
         for z in zs:

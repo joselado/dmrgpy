@@ -107,12 +107,16 @@ def _norm(mps):
 
 def resolvent_solve(H, b, a, z, maxdim, cutoff, nsweeps, tol, hermitian,
                     monitor="imag", local_tol=None, maxiter=None,
-                    krylov=30, min_sweeps=2, y0=None):
+                    krylov=30, min_sweeps=2, y0=None, expand=None):
     """y solving (z - H) y = b by two-site sweeps, and the record of the
     solve. b and a are MPS on the sites of the MPO H; a may be b itself.
 
     The start is b made canonical and truncated to maxdim, or y0 when it
-    is given (the solution at a neighbouring z). A sweep is a
+    is given (the solution at a neighbouring z). expand, when given, is a
+    function applied to the cold start after that canonicalization (the
+    start rule of a site-skipping H, Chain.resolvent_correlator): a
+    global subspace expansion before it was removed again by the
+    truncation, and the sweeps stayed where b left them. A sweep is a
     right and a left half sweep. After each sweep G = <a|y> is formed; the
     sweeps stop after at least `min_sweeps` once the relative change of
     the monitored quantity, Im G for monitor="imag" and G for "complex",
@@ -147,6 +151,8 @@ def resolvent_solve(H, b, a, z, maxdim, cutoff, nsweeps, tol, hermitian,
     n = y.length()
     y.position(n)
     y.position(1, cutoff=cutoff, maxdim=maxdim)
+    if expand is not None and y0 is None:
+        y = expand(y)
     prev = None
     for k in range(int(nsweeps)):
         t0 = time.time()

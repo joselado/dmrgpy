@@ -299,6 +299,8 @@ def _gr_dmrg(self,es,delta,i,j):
         recs = self._session.resolvent_correlator(terms_h,B.to_terms(),
                 terms_a,wf.cpp_handle,[complex(z) for z in zs],maxm,
                 nsweeps,tol,True,"complex")
+        from .pyitensor.gse import warn_session_rejections
+        warn_session_rejections(self._session,"get_gr") # see cvmexplicit
         return [dict(r) for r in recs]
     rp = resolvent(self.C[i],self.Cdag[j],[e0+w+1j*delta for w in es])
     rh = resolvent(self.Cdag[j],self.C[i],[e0-w-1j*delta for w in es])
