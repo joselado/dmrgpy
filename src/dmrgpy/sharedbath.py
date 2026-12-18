@@ -298,12 +298,17 @@ def shared_bath_poles(start, Gamma, F, n=40, Lambda=2.0, D=0.5, z=0.0,
     contact, the same for both (a pair is refused). F is the nonlocal
     ratio of the contacts (nonlocal_ratio): a number for a constant k, or
     a function of w, which needs mesh="mean". The rest is impurity_poles
-    (n, Lambda, D, z, mesh, keep, T, step, and its keywords).
+    (n, Lambda, D, z, mesh, keep, T, step, and its keywords). With two
+    channels su2 is False unless given, since the route on spin
+    multiplets takes one bath only; with one channel left (F = +-1) it is
+    the "auto" of impurity_poles.
 
     Returns the NRGSpectrum of impurity_poles, with shared: F, weights
     (N_+, N_-), the channels kept ("even", "odd", or one of them when the
     other has no weight), Gamma of each channel and mesh."""
     st, gam, kw, rec = _channels(start, Gamma, F, D, mesh)
+    if len(rec["channels"]) == 2:
+        kwargs.setdefault("su2", False) # nrgsu2 takes one bath only
     r = nrgspectral.impurity_poles(st, gam, n=n, Lambda=Lambda, D=D, z=z,
                                    mesh=mesh, keep=keep, T=T, step=step,
                                    **kw, **kwargs)
@@ -317,10 +322,13 @@ def shared_bath_didv(es, start, Gamma, F, T, nz=8, b=0.15, omega0=None,
     """dI/dV of the tips of start (shared_bath_poles) at the biases es,
     averaged over nz twists by nrgspectral.impurity_didv, with its checks
     (the comb, the window share, the cut of the cluster). D and mesh as in
-    impurity_poles; extra keywords go to impurity_poles. Returns (es,
+    impurity_poles; extra keywords go to impurity_poles, and su2 is set
+    as in shared_bath_poles. Returns (es,
     {name: dI/dV}, info), info of impurity_didv with shared (as in
     shared_bath_poles)."""
     st, gam, kw, rec = _channels(start, Gamma, F, D, mesh)
+    if len(rec["channels"]) == 2:
+        kwargs.setdefault("su2", False) # nrgsu2 takes one bath only
     es, out, info = nrgspectral.impurity_didv(
         es, st, gam, T, nz=nz, b=b, omega0=omega0, spin_factor=spin_factor,
         D=D, mesh=mesh, **kw, **kwargs)

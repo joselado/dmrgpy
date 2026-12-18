@@ -338,6 +338,9 @@ _ROWS_SINCE_GATE = (
                      "tests/test_shared_bath_nrg.py::"
                      "test_contacts_at_one_point_couple_one_combination",
                      "tests/test_shared_bath_nrg.py::"
+                     "test_far_contacts_approach_two_baths_as_the_square_"
+                     "of_f",
+                     "tests/test_shared_bath_nrg.py::"
                      "test_free_cluster_is_its_single_particle_problem",
                      "tests/test_shared_bath_nrg.py::"
                      "test_chains_give_the_continuum_of_the_shared_metal")),

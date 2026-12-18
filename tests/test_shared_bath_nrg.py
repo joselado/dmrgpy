@@ -55,7 +55,7 @@ def test_uncorrelated_contacts_are_two_independent_baths(keep, n, T):
     st = cluster(CLUSTERS["dimer"], mu=MU)
     kw = dict(n=n, D=D, Lambda=LAMBDA, keep=keep, T=T, bins_per_decade=None)
     r = sharedbath.shared_bath_poles(st, GAMMA, 0.0, **kw)
-    ref = nrgspectral.impurity_poles(st, (GAMMA, GAMMA), **kw)
+    ref = nrgspectral.impurity_poles(st, (GAMMA, GAMMA), su2=False, **kw)
     assert largest_gap(r, ref) < 1e-10
 
 
@@ -85,6 +85,25 @@ def test_nearly_full_correlation_approaches_one_bath():
     ref = nrgspectral.impurity_poles(one, 2*GAMMA, **kw)
     gap = largest_gap(r, ref)
     assert 0.1*eps < gap < 10*eps
+
+
+def test_far_contacts_approach_two_baths_as_the_square_of_f():
+    """Two Anderson levels in the Kondo regime, one on each contact, with
+    no term between them: the gauge d2 -> -d2 swaps the even and odd
+    channels, so A_11 is even in F, and the distance to two independent
+    baths (F = 0) grows as F^2 when the contacts come closer. Untruncated,
+    at T > 0, since at T = 0 the ground manifold of two identical
+    channels is degenerate and any F splits it."""
+    U = 0.5
+    st = cluster(dict(e=[-U/2, -U/2], hop={}, U=[U, U]),
+                 tips={"d1": 0, "d2": 1})
+    kw = dict(n=2, D=D, Lambda=LAMBDA, keep=None, T=0.03,
+              bins_per_decade=None)
+    ref = nrgspectral.impurity_poles(st, (GAMMA, GAMMA), su2=False, **kw)
+    gap = {F: largest_gap(sharedbath.shared_bath_poles(st, GAMMA, F, **kw),
+                          ref, keys=("d1_up",)) for F in (0.05, 0.1, -0.1)}
+    assert abs(gap[0.1]/gap[0.05] - 4) < 0.2
+    assert abs(gap[-0.1] - gap[0.1]) < 1e-9*gap[0.1]
 
 
 def single_particle(r, u, orb, h=FREE_H):
