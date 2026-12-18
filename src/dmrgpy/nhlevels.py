@@ -324,7 +324,7 @@ def gs_energy_imaginary_time(self, **kwargs):
     from . import nhdmrg as fnh
     if "H" in kwargs or not available(self):
         return fnh.gs_energy_nhdmrg(self, **kwargs)
-    tol = float(kwargs.get("tol", 1e-4))
+    tol = fnh.certificate_tol(self, kwargs.get("tol"))
     H = self.hamiltonian
     try:
         E, psil, psir = ground_pair(self, H, cert_tol=tol)
@@ -333,11 +333,17 @@ def gs_energy_imaginary_time(self, **kwargs):
             print("nhlevels: imaginary-time route failed (%r), using NH-DMRG" % (e,))
         return fnh.gs_energy_nhdmrg(self, **kwargs)
     Hc, Hcd, up, rscale, e_id = fnh.certificate_scales(H)
-    resid, b, kappa = fnh._measure(Hc, Hcd, up, rscale, e_id, E, psil, psir)
-    if not (resid < tol):
+    # The route is decided by the certificate formed with truncated MPS
+    # arithmetic, which still tells a stall (~1e-1) from a converged pair;
+    # every verdict (the stored certificate, the backward errors, the
+    # warnings) reads the exact one, fnh.measure_exact. Exact everywhere
+    # sent a pair that maxm limits to NH-DMRG for nothing, 113 to 156 s
+    # against 53 s at 24 sites (2026-12-18b hole hunt, finding 4).
+    truncated = fnh._certificate(Hc, Hcd, up, rscale, e_id, E, psil, psir)
+    if not (truncated < tol):
         if self.verbose > 0:
             print("nhlevels: imaginary-time pair at relative residual",
-                  resid, "above", tol, "- trying NH-DMRG")
+                  truncated, "above", tol, "- trying NH-DMRG")
         # NH-DMRG's best attempt, and the better of the two pairs is kept:
         # on the 16-site PT chain at maxm=30 the imaginary-time pair
         # missed the tolerance and NH-DMRG stalled further off, 3.3e-2. A
@@ -345,10 +351,13 @@ def gs_energy_imaginary_time(self, **kwargs):
         # (store_nh_pair), as NH-DMRG's own is.
         known = ("krylovdim", "restarts", "tol", "ntries")
         self._nh_last_backward = None  # nhdmrg() sets it for its pair
+        self._nh_last_truncated = None  # and this
         E2, psil2, psir2 = fnh.nhdmrg(self, **{k: v for k, v in kwargs.items()
                                                if k in known})
-        resid2, tol2 = self._nh_last_residual
-        if resid2 < tol:  # NH-DMRG's pair passes the certificate
+        resid2, tol2 = self._nh_last_residual  # exact, nhdmrg()'s verdict
+        truncated2 = self._nh_last_truncated
+        if truncated2 is None: truncated2 = resid2
+        if truncated2 < tol:  # NH-DMRG's pair passes, the route's test
             return fnh.store_nh_pair(self, E2, psil2, psir2)
         # Both miss: the pair of smaller backward error is kept, the
         # residual per unit norm of each state (fnh.backward_error). The
@@ -356,19 +365,33 @@ def gs_energy_imaginary_time(self, **kwargs):
         # level it kept a stalled NH-DMRG pair 0.43 to 0.71 below the
         # spectrum over an imaginary-time pair 0.01 to 0.03 from the level
         # (the open Hatano-Nelson chain at t_r/t_l = 0.05, 10 sites, kappa
-        # 1.2e6; 2026-12-06 hole hunt, finding nh-3).
-        b1 = (b, kappa)
+        # 1.2e6; 2026-12-06 hole hunt, finding nh-3). Both exact.
+        resid, b, kappa = fnh.measure_exact(self, Hc, Hcd, up, rscale, e_id,
+                                            E, psil, psir)
         b2 = self._nh_last_backward  # nhdmrg()'s, of the pair it returned
         if b2 is None:
-            b2 = fnh.backward_error(Hc, Hcd, up, rscale, e_id, E2, psil2, psir2)
-        if b2[0] <= b1[0]:
+            b2 = fnh.measure_exact(self, Hc, Hcd, up, rscale, e_id, E2, psil2,
+                                   psir2)[1:]
+        if b2[0] <= b:
             return fnh.store_nh_pair(self, E2, psil2, psir2)
-        import warnings
-        warnings.warn("the imaginary-time pair, at relative residual %.3g "
-                      "(backward error %.3g, kappa %.3g), is kept over "
-                      "NH-DMRG's (%.3g, backward error %.3g); both are above "
-                      "tol %g" % (resid, b1[0], b1[1], resid2, b2[0], tol),
-                      RuntimeWarning, stacklevel=2)
+        if not (resid < tol):
+            import warnings
+            warnings.warn("the imaginary-time pair, at relative residual "
+                          "%.3g (backward error %.3g, kappa %.3g), is kept "
+                          "over NH-DMRG's (%.3g, backward error %.3g); both "
+                          "are above tol %g; consider raising maxm (now %d) "
+                          "or nsweeps (now %d)" % (resid, b, kappa, resid2,
+                          b2[0], tol, self.maxm, self.nsweeps),
+                          RuntimeWarning, stacklevel=2)
+    else:
+        resid, b, kappa = fnh.measure_exact(self, Hc, Hcd, up, rscale, e_id,
+                                            E, psil, psir)
+        if not (resid < tol):
+            import warnings
+            warnings.warn(fnh.uncertified_message(
+                self, "gs_energy (imaginary-time route)", resid, tol, truncated),
+                RuntimeWarning, stacklevel=2)
     self._nh_last_backward = (b, kappa)
     self._nh_last_residual = (resid, tol)
+    self._nh_last_truncated = truncated
     return fnh.store_nh_pair(self, E, psil, psir)

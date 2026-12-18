@@ -44,6 +44,11 @@ below.
   the certificate the pair of smaller backward error is kept, and EX on
   ED takes its left states by eigenvalue (`test_audit_2026_12_06_nh.py`;
   the pair of smaller backward error in the full suite only).
+- The certificate of a non-Hermitian pair that is stored and warned on is
+  its exact residual (`nhdmrg.measure_exact`); the residual of truncated
+  MPS arithmetic decides only the retries and the route. Do NOT store or
+  warn on the truncated one, and do NOT route by the exact one
+  (`test_audit_2026_12_18b_nhcert.py`).
 
 ## The rules in full
 
@@ -99,6 +104,37 @@ below.
   `_biorthogonal_coefficients` tests the singular values of G^(+1/2) M
   against 1/KAPPA_MAX, never the formed product M^dag G^+ M, whose rounding
   let a rank-deficient group through (`test_audit_2026_12_06_nh.py`).
+- **The certificate is the exact residual; the truncated one routes.**
+  max(||H r - E r||, ||H^dag l - E* l||)/(c + |E - e_id|) formed with
+  MPS products and sums truncated at maxm and cutoff reads low where
+  maxm limits the pair, 2.5 to 21 times on the Heisenberg chain with
+  0.3i Sz_0, and pairs passed with no warning at a true residual of 1.6
+  to 14 times tol (12 to 24 sites; 8.6 times at 8 sites and maxm=8,
+  where it read 7.8e-5 against 8.6e-4). So `nhdmrg()`,
+  `nhdmrg_generalized()` and `nhlevels.gs_energy_imaginary_time` measure
+  the pair they return once more with nothing truncated
+  (`nhdmrg.measure_exact`, `mpsalgebra.residual_norm_untruncated` with
+  the chain passed explicitly; the generalized one applies H - lambda A
+  once, against b = 0). That number is `_nh_last_residual`, the backward
+  errors of the choice between two failing pairs, `_gs_unconverged` and
+  the warning, which names maxm with its value, and says the bond
+  dimension is the cause when the truncated one passed. On v3 and
+  `"python"` the session may form it as the norm of a random sketch, low
+  by less than 1%, so a test compares it with the dense residual at 2%.
+  The truncated number keeps the retry break of `nhdmrg()` and the route
+  choice of the imaginary-time route, including whether NH-DMRG's pair is
+  taken after a failed imaginary-time pair: it still tells a stall
+  (~1e-1) from a converged pair, and the exact one there burned all
+  ntries where maxm limits the pair (31 s against 14 s at 12 sites) and
+  sent the imaginary-time route to NH-DMRG for nothing (113 to 156 s
+  against 53 s at 24 sites). The extra cost is one exact residual pair
+  per solve. `tol=None` is 1e-4, raised to
+  `excited.NH_EXCITED_CUTOFF_FACTOR` sqrt(cutoff) when that is larger
+  (`nhdmrg.certificate_tol`): a pair that maxm does not limit keeps an
+  exact residual of 0.7 to 1.0 sqrt(cutoff) (10 sites, cutoff 1e-11 to
+  1e-8), so a cutoff above 1.1e-11 sets the floor; a tol the caller gives
+  is used as it is (2026-12-18b hole hunt, finding 4,
+  `test_audit_2026_12_18b_nhcert.py`).
 - **ED orders a non-Hermitian spectrum by real part first**:
   `algebra.eigen_order`, behind `sorteigen`, groups real parts at 1e-10 of
   the largest |E| and orders by Im only inside a group;

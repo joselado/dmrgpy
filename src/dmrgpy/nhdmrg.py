@@ -88,18 +88,80 @@ def _certificate(Hc,Hcd,up,rscale,e_id,energy,psil,psir):
     """nhdmrg()'s eigen-residual certificate of a pair (see its
     docstring): max(||H psir - E psir||, ||H^dagger psil - E* psil||) over
     c + |E - e_id|, formed at the unit scale up (Hc = up*H, Hcd its
-    adjoint). Shared with nhlevels.py's imaginary-time route."""
+    adjoint). Shared with nhlevels.py's imaginary-time route. On MPS this
+    is the truncated number that decides the retries and the route;
+    measure_exact() is the certificate that is stored and warned on."""
     return _measure(Hc,Hcd,up,rscale,e_id,energy,psil,psir)[0]
 
 
-def _measure(Hc,Hcd,up,rscale,e_id,energy,psil,psir):
+# The default tolerance of the certificate, relative to c + |E - e_id|
+# (nhdmrg()'s docstring). certificate_tol() raises it to
+# excited.NH_EXCITED_CUTOFF_FACTOR*sqrt(cutoff) for a large cutoff.
+CERTIFICATE_TOL = 1e-4
+
+
+def certificate_tol(self,tol=None):
+    """The tolerance of the certificate: tol when the caller gives one,
+    and otherwise CERTIFICATE_TOL, raised to
+    excited.NH_EXCITED_CUTOFF_FACTOR*sqrt(cutoff) when that is larger
+    (a cutoff above 1.1e-11). A pair that maxm does not limit keeps an
+    exact residual of 0.7 to 1.0 sqrt(cutoff) from the truncations of the
+    sweep (10 sites, cutoff 1e-11 to 1e-8, v3 and "python"), so a cutoff
+    of the caller sets how good a pair can be; it is the floor of the
+    excited-state check, with the same factor."""
+    if tol is not None: return float(tol)
+    from .excited import NH_EXCITED_CUTOFF_FACTOR
+    cut = getattr(self,"cutoff",0.0)
+    floor = NH_EXCITED_CUTOFF_FACTOR*math.sqrt(cut) if cut>0.0 else 0.0
+    return max(CERTIFICATE_TOL,floor)
+
+
+def _residual_norms(Hc,Hcd,eu,psil,psir,chain=None):
+    """(||Hc psir - eu psir||, ||Hcd psil - eu* psil||). With chain=None
+    by the MPS algebra of the states, truncated at maxm and cutoff on MPS
+    (exact on ED states); with the chain, by
+    mpsalgebra.residual_norm_untruncated, nothing truncated."""
+    if chain is None:
+        r = Hc*psir - eu*psir
+        l = Hcd*psil - eu.conjugate()*psil
+        return abs(r.dot(r))**0.5,abs(l.dot(l))**0.5
+    from .mpsalgebra import residual_norm_untruncated
+    return (residual_norm_untruncated(chain,Hc,psir,eu*psir),
+            residual_norm_untruncated(chain,Hcd,psil,eu.conjugate()*psil))
+
+
+def _is_mps(x):
+    """Whether x is an MPS of a session or of julia_live, the states whose
+    products and sums are truncated"""
+    return hasattr(x,"cpp_handle") or hasattr(x,"jlmps")
+
+
+def measure_exact(self,Hc,Hcd,up,rscale,e_id,energy,psil,psir):
+    """(certificate, backward error, kappa) of a pair, as _measure, with
+    the residual vectors formed with nothing truncated
+    (mpsalgebra.residual_norm_untruncated on the chain self, passed
+    explicitly since a julia_live MPS carries a light copy of it). This
+    is the number every verdict reads: the stored certificate
+    (_nh_last_residual), the backward error and the warnings. Formed with
+    MPS products and sums truncated at maxm, the residual read 2.5 to 21
+    times low where maxm limits the pair, and pairs passed with no warning
+    at a true residual of 1.6 to 14 times the tolerance (Heisenberg chain
+    with 0.3i Sz_0, 8 to 24 sites; 2026-12-18b hole hunt, finding 4). On
+    v3 and "python" the session forms it as the norm of a random sketch
+    when compress_method takes one, low by less than 1%. States that are
+    not MPS (ED) take _measure, which is exact there."""
+    if not (_is_mps(psil) and _is_mps(psir)):
+        return _measure(Hc,Hcd,up,rscale,e_id,energy,psil,psir)
+    return _measure(Hc,Hcd,up,rscale,e_id,energy,psil,psir,chain=self)
+
+
+def _measure(Hc,Hcd,up,rscale,e_id,energy,psil,psir,chain=None):
     """(certificate, backward error, kappa) of a pair from one pair of
-    residual vectors (_certificate, backward_error)."""
+    residual norms (_certificate, backward_error), truncated on MPS
+    unless the chain is given (_residual_norms, measure_exact)."""
     # at unit scale: up*(H psir - E psir), divided by up*(c + |E-e_id|)
     eu = energy*up
-    r = Hc*psir - eu*psir
-    l = Hcd*psil - eu.conjugate()*psil
-    rr,rl = abs(r.dot(r))**0.5,abs(l.dot(l))**0.5
+    rr,rl = _residual_norms(Hc,Hcd,eu,psil,psir,chain=chain)
     den = up*(rscale+abs(energy-e_id))
     cert = max(rr,rl)/den
     nr = abs(psir.dot(psir))**0.5
@@ -114,7 +176,9 @@ def backward_error(Hc,Hcd,up,rscale,e_id,energy,psil,psir):
     """(b, kappa) of a pair: b the residual per unit norm of each state,
     max(||H r - E r||/||r||, ||H^dag l - E* l||/||l||) over the same
     c + |E - e_id| as _certificate, which is the backward error of the
-    pair, and kappa = ||l|| ||r|| / |<l|r>|, its condition number.
+    pair, and kappa = ||l|| ||r|| / |<l|r>|, its condition number. On MPS
+    it is formed with truncated products and sums here; the routes read
+    it from measure_exact(), with nothing truncated.
 
     The certificate is formed on states with <l|r> = 1 and ||l|| = ||r||,
     so it is b times sqrt(kappa). That factor does not matter on a
@@ -131,6 +195,36 @@ def backward_error(Hc,Hcd,up,rscale,e_id,energy,psil,psir):
     return _measure(Hc,Hcd,up,rscale,e_id,energy,psil,psir)[1:]
 
 
+def uncertified_message(self,who,resid,tol,truncated,ntries=None):
+    """The text of the RuntimeWarning of a pair whose exact certificate
+    resid is not below tol. truncated is the certificate of the same pair
+    formed with truncated MPS arithmetic, which decided the retries: below
+    tol, the truncation at maxm hid the residual, so the bond dimension is
+    named as the cause; otherwise the solve did not converge. Both texts
+    name maxm with its value. The cutoff is named too when the residual
+    is below 30 sqrt(cutoff), the floor of certificate_tol(), which
+    happens only with a tol the caller gave below that floor."""
+    knobs = "maxm (now %d), nsweeps (now %d) or krylovdim"%(self.maxm,
+            self.nsweeps)
+    if truncated<tol:
+        msg = (who+": the pair passes the residual check with MPS "
+               "arithmetic truncated at maxm (relative residual %.3g), but "
+               "its exact relative residual is %.3g, above tol %g: the bond "
+               "dimension limits the pair; raise maxm (now %d)"
+               %(truncated,resid,tol,self.maxm))
+    else:
+        tries = "" if ntries is None else " after %d tries"%int(ntries)
+        msg = (who+" did not reach the residual tolerance"+tries+" (best "
+               "relative residual %.3g, tol %g); consider raising %s"
+               %(resid,tol,knobs))
+    cut = getattr(self,"cutoff",0.0)
+    from .excited import NH_EXCITED_CUTOFF_FACTOR
+    if cut>0.0 and resid<NH_EXCITED_CUTOFF_FACTOR*math.sqrt(cut):
+        msg += ("; the cutoff (now %g) alone leaves a residual of about "
+                "sqrt(cutoff), so lower it too"%cut)
+    return msg
+
+
 def certificate_scales(H):
     """(Hc, Hcd, up, rscale, e_id) for _certificate, as nhdmrg() forms
     them from H (see its docstring)."""
@@ -142,7 +236,7 @@ def certificate_scales(H):
     return Hc,Hcd,up,rscale,e_id
 
 
-def nhdmrg(self,H=None,krylovdim=20,restarts=2,tol=1e-4,ntries=5):
+def nhdmrg(self,H=None,krylovdim=20,restarts=2,tol=None,ntries=5):
     """Run non-Hermitian DMRG on a session-backend chain. Returns
     (energy,psil,psir) with energy the (complex) eigenvalue of smallest
     real part and psil/psir the biorthogonal left/right eigenvector MPS,
@@ -185,6 +279,18 @@ def nhdmrg(self,H=None,krylovdim=20,restarts=2,tol=1e-4,ntries=5):
       s = tol/(2||h||) (2e-5 on a 6-site Heisenberg chain) and every
       unconverged run next to an offset of ~1e4 (2026-09-25b audit,
       finding 26). The warning prints this relative number.
+      The residuals that decide the retries are formed with the MPS
+      products and sums of the chain, truncated at maxm and cutoff, which
+      is cheap and still tells a stall (~1e-1) from a converged run. The
+      certificate of the pair returned is formed once more with nothing
+      truncated (measure_exact): that one is stored as
+      self._nh_last_residual = (residual, tol), with the backward error in
+      self._nh_last_backward and the truncated number in
+      self._nh_last_truncated, and it decides the warning. Where maxm
+      limits the pair the truncated residual reads low, and the warning
+      then names maxm as the cause (2026-12-18b hole hunt, finding 4).
+      tol=None is CERTIFICATE_TOL (1e-4), or 30*sqrt(cutoff) when that is
+      larger (certificate_tol); a tol given is used as it is.
 
     On itensor_version 2, 3 and "python" the session solves 2^k*H, the
     power of two mo_terms.h's unit_scale_up() takes from the largest
@@ -221,6 +327,7 @@ def nhdmrg(self,H=None,krylovdim=20,restarts=2,tol=1e-4,ntries=5):
             "--itensor-version=3`, or call chain.setup_python() / "
             "chain.setup_julia() to use a backend that needs no compiler")
     if H is None: H = self.hamiltonian
+    tol = certificate_tol(self,tol)
     Hd = H.get_dagger()
     terms = H.to_terms()
     rscale,e_id = _residual_scale(terms) # the certificate's, see docstring
@@ -276,9 +383,10 @@ def nhdmrg(self,H=None,krylovdim=20,restarts=2,tol=1e-4,ntries=5):
                 print("nhdmrg attempt",i,"raised",repr(e),
                       "-- retrying with a fresh random start")
             continue
-        resid,b,kappa = _measure(Hc,Hcd,up,rscale,e_id,energy,psil,psir)
+        # truncated, see the docstring: it decides the retries only
+        resid = _certificate(Hc,Hcd,up,rscale,e_id,energy,psil,psir)
         if best is None or resid<best[0]:
-            best = (resid,energy,psil,psir,(b,kappa))
+            best = (resid,energy,psil,psir)
         if resid<tol: break
         if self.verbose>0:
             print("nhdmrg attempt",i,"did not converge, relative residual",
@@ -298,24 +406,26 @@ def nhdmrg(self,H=None,krylovdim=20,restarts=2,tol=1e-4,ntries=5):
             "biorthogonalizable, raising nsweeps, maxm or krylovdim may "
             "help; otherwise it is not a convergence problem. Last "
             "attempt's error: "+repr(last_error)) from last_error
-    resid,energy,psil,psir,backward = best
+    truncated,energy,psil,psir = best
+    # the verdict: the certificate with nothing truncated, see the docstring
+    resid,b,kappa = measure_exact(self,Hc,Hcd,up,rscale,e_id,energy,psil,psir)
     self._nh_last_residual = (resid,tol) # read by gs_energy_nhdmrg
     # (backward error, kappa) of the same pair, backward_error(); read by
     # nhlevels.gs_energy_imaginary_time to choose between two failing pairs
-    self._nh_last_backward = backward
-    if resid>=tol:
+    self._nh_last_backward = (b,kappa)
+    # the number that decided the retries, which routes nhlevels
+    self._nh_last_truncated = truncated
+    if not (resid<tol):
         # a RuntimeWarning that names the certificate, the author's pick of
         # 2026-12-01 for every uncertified result (it was a print, which a
         # caller that filters or escalates warnings did not see)
         import warnings
-        warnings.warn("nhdmrg did not reach the residual tolerance after "
-                      +str(ntries)+" tries (best relative residual "
-                      +str(resid)+", tol "+str(tol)+"); consider raising "
-                      "nsweeps, maxm or krylovdim",RuntimeWarning,stacklevel=2)
+        warnings.warn(uncertified_message(self,"nhdmrg",resid,tol,truncated,
+                      ntries),RuntimeWarning,stacklevel=2)
     return energy,psil,psir
 
 
-def nhdmrg_generalized(self,A,H=None,krylovdim=20,restarts=2,tol=1e-4,
+def nhdmrg_generalized(self,A,H=None,krylovdim=20,restarts=2,tol=None,
         ntries=5,lam0=None):
     """Non-Hermitian generalized-eigenvalue NH-DMRG: solves
     H|psi_R>=lambda*A|psi_R> for a possibly non-Hermitian H (defaults to
@@ -364,6 +474,11 @@ def nhdmrg_generalized(self,A,H=None,krylovdim=20,restarts=2,tol=1e-4,
       s_A is not capped at 1 the way c_H is: lambda*A has to come out in
       H's units whatever A's own. An A with no identity part cannot
       absorb H's constant, which then just counts towards c_H.
+      As in nhdmrg(), the truncated residuals decide the retries, and the
+      pair returned is measured once more with nothing truncated
+      (_generalized_exact), which decides the warning and is kept as
+      self._nh_last_generalized = (residual, tol); tol=None is
+      certificate_tol()'s default.
     - lam0: starting lambda estimate passed through unchanged to every
       attempt (defaults to a data-driven guess seeded from each attempt's
       own fresh random state -- see pyitensor/nhdmrg.py's own default).
@@ -392,6 +507,7 @@ def nhdmrg_generalized(self,A,H=None,krylovdim=20,restarts=2,tol=1e-4,
     if H is None: H = self.hamiltonian
     if H is None:
         raise RuntimeError("nhdmrg_generalized called before set_hamiltonian")
+    tol = certificate_tol(self,tol)
     from . import multioperator
     A = multioperator.obj2MO(A)
     Hd = H.get_dagger()
@@ -448,6 +564,7 @@ def nhdmrg_generalized(self,A,H=None,krylovdim=20,restarts=2,tol=1e-4,
                       "-- retrying with a fresh random start")
             continue
         lu = lam*up # the certificate at unit scale, as in nhdmrg()
+        # truncated, as in nhdmrg(): it decides the retries only
         r = Hc*psir - lu*(A*psir)
         l = Hcd*psil - lu.conjugate()*(A*psil)
         resid = max(abs(r.dot(r))**0.5,abs(l.dot(l))**0.5)/(
@@ -473,15 +590,34 @@ def nhdmrg_generalized(self,A,H=None,krylovdim=20,restarts=2,tol=1e-4,
             "a left/right pair that never became biorthogonalizable, the "
             "metric is not the issue. Last attempt's error: "
             +repr(last_error)) from last_error
-    resid,lam,psil,psir = best
-    if resid>=tol:
+    truncated,lam,psil,psir = best
+    resid = _generalized_exact(self,Hc,Hcd,A,lam*up,psil,psir)/(
+            up*(rscale+abs(lam-shift)*a_scale))
+    self._nh_last_generalized = (resid,tol)
+    if not (resid<tol):
         import warnings # a RuntimeWarning, as nhdmrg()'s
-        warnings.warn("nhdmrg_generalized did not reach the residual "
-                      "tolerance after "+str(ntries)+" tries (best relative "
-                      "residual "+str(resid)+", tol "+str(tol)+"); consider "
-                      "raising nsweeps, maxm or krylovdim",RuntimeWarning,
-                      stacklevel=2)
+        warnings.warn(uncertified_message(self,"nhdmrg_generalized",resid,
+                      tol,truncated,ntries),RuntimeWarning,stacklevel=2)
     return lam,psil,psir
+
+
+def _generalized_exact(self,Hc,Hcd,A,lu,psil,psir):
+    """max(||(Hc - lu A) psir||, ||(Hcd - lu* A) psil||) with nothing
+    truncated: the operator applied once, against b = 0, by
+    mpsalgebra.residual_norm_untruncated (a zero b measured equal to the
+    dense ||M x|| on v2, v3 and "python", the sketch of "python" 3e-5
+    low). The three truncated operations of the retries read 6.6 to 12
+    times low where maxm limits the pair (12 sites, A = 1 + 0.2 Sz_0,
+    2026-12-18b hole hunt, finding 4). States that are not MPS take the
+    MPS algebra, exact there."""
+    if not (_is_mps(psil) and _is_mps(psir)):
+        r = Hc*psir - lu*(A*psir)
+        l = Hcd*psil - lu.conjugate()*(A*psil)
+        return max(abs(r.dot(r))**0.5,abs(l.dot(l))**0.5)
+    from .mpsalgebra import residual_norm_untruncated
+    return max(residual_norm_untruncated(self,Hc - lu*A,psir,psir*0.0),
+               residual_norm_untruncated(self,Hcd - lu.conjugate()*A,psil,
+                                         psil*0.0))
 
 
 def gs_energy_generalized_nhdmrg(self,A,**kwargs):
@@ -581,7 +717,8 @@ def store_nh_pair(self,e0,psil,psir):
     way every non-Hermitian gs_energy() route does (gs_energy_nhdmrg above,
     nhlevels.gs_energy_imaginary_time): e0, the unit-norm right state as
     wf0, the left one as nh_left_wf paired with it, and the residual of
-    self._nh_last_residual as the unconverged mark. Returns e0."""
+    self._nh_last_residual, the exact certificate (measure_exact), as the
+    unconverged mark. Returns e0."""
     self.computed_gs = True
     from .groundstate import solver_key
     self._gs_solver_key = solver_key(self) # see groundstate.gs_is_current

@@ -192,6 +192,7 @@ tests/test_audit_2026_12_13_spinroute.py::test_a_triplet_head_joins_its_members
 tests/test_audit_2026_12_13_spinroute.py::test_the_task_certificate_stops_nothing[10-3]
 tests/test_audit_2026_12_13_task.py::test_the_matmul_apply_on_jax_is_the_unfused_one
 tests/test_audit_2026_12_13_union.py::test_the_blocks_of_the_union_are_those_without_the_shortcut[True-3]
+tests/test_audit_2026_12_18b_nhcert.py::test_nhdmrg_warns_when_maxm_limits_the_pair[v3]
 tests/test_backend_status.py::test_selftest_passes_on_a_compiled_backend[2]
 tests/test_bicgstab_residual_check.py::test_converged_solve_is_quiet[julia_live]
 tests/test_bicgstab_residual_check.py::test_diverged_solve_raises[julia_live]
