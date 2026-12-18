@@ -1407,19 +1407,34 @@ the GPU job of the route. The fix in the key of the inline cache only
 hits the cache on a repeat (6c), and leaves the deferred route as it is
 (6d).
 
-### 5. `join_factor=0.5` on the exact dimer heads of 7 and 9 Wilson sites is 0.143 and 0.062 of the peak off the exact route with `converged` True, against 0.007 and 0.010 at the default join
+### 5. WITHDRAWN: `join_factor=0.5` on the exact dimer heads of 7 and 9 Wilson sites is 0.143 and 0.062 of the peak off the exact route with `converged` True, against 0.007 and 0.010 at the default join
 
-`calibration` &middot; severity **MEDIUM** (LOW defensible) &middot; CONFIRMED, NARROWED &middot; lens `nrg-mps`
+`calibration` &middot; no defect &middot; WITHDRAWN after the record (was CONFIRMED, NARROWED, MEDIUM) &middot; lens `nrg-mps`
 
-**Status**: WARNED in cb4fa940. `head_tail_poles` warns for `join_factor`
-below 1 that TASK takes the energies from that scale up where no
-certificate compares it with the tail. The README of
-`docs/new_methods/impurity_cluster_nrg/` gives the five dimer heads
-next to its own four. Whether a lowered join should count
-`tail_against_task` in `converged`, and the default join itself, are
-picks for the author (a bound on `tail_against_task` would fail the
-default join: it reads 0.26 for an error of 0.007 on 7 sites). No
-number moves. Not pinned by a test.
+**Status**: WITHDRAWN on 2026-12-18 after an exact diagonalization of the
+same chains, built twice and independently of the routes (Fock space by
+Jordan-Wigner products and sector by sector, equal to 2.4e-12 of the
+peak). The hunter and the reviewer forced the head into Nf = nh + 2
+(`sector_state(fc, NH + 2)`). On 7 and 9 Wilson sites that is a doublet
+1.161e-3 and 1.432e-3 above the ground state, the singlet of Nf = nh + 1,
+which `charge_scan` finds by itself on the 7-site head chain. TASK is
+exact for the state it is given (0.0000 of the peak against the exact
+spectrum of that state, in every band), and the 0.55, 0.52 and 0.26 of
+"TASK alone" below omega_k0 are the distance between the spectra of the
+two states. With the head in the ground sector, join_factor 0.5 is closer
+to exact than the default join: 0.0055, 0.0065, 0.0032, 0.0002, 0.0000
+against 0.0060, 0.0075, 0.0033, 0.0016, 0.0002 on 7 sites and 0.0067,
+0.0071, 0.0007, 0.0002, 0.0000 against 0.0068, 0.0070, 0.0028, 0.0012,
+0.0005 on 9, in [1/8, 1/4] to [2, 8] omega_k0, and what is left below
+omega_k0/2 is the mesh of 200 bins per decade (within 6e-4 of exact with
+2000 bins). The bound on `tail_against_task` struck below was judged on
+the forced head: it reads 0.26 and 0.11 on the two forced heads and
+0.0028 to 0.0046 on the five heads of 5 to 9 sites in their ground
+sector. The warning of cb4fa940 for `join_factor` below 1 is removed in
+09cbb292 and the README paragraph corrected. What the probe found instead
+is that a head out of the ground sector passes with `converged` True,
+finding 10. The diagnosis, its scripts and its verbatim logs are below,
+after the review.
 
 **Where**: `src/dmrgpy/nrgclustermps.py` (`_phase_a`, the factor;
 `_phase_b`, `tail_against_task` with no bound, and `converged`).
@@ -1672,6 +1687,1345 @@ join_factor 0.5  (97 s) error 0.0618 at w = -0.407 omega_k0 (tail share there 0.
 
 On 5 and 6 sites the hunter measured 0.0052 at both joins (maxm 128)
 and 0.0021 against 0.0029 (maxm 256, exact anchor at keep None).
+
+**Diagnosis (WITHDRAWN)**: an Opus agent built the exact
+diagonalization of the dimer plus nh Wilson sites twice, independently
+of the routes: `ed_dimer.py` on the full Fock space from Jordan-Wigner
+Kronecker products, `ed_sector.py` sector by sector from bit strings.
+Both reproduce the head energy (-2.6208285831 in Nf 9, 2Sz 1) and agree
+to 2.4e-12 of the peak. It found the ground sector of every chain (5 to
+9 Wilson sites), the exact spectrum of each state against each route,
+and that P(H-E0)P of the forced head has a Ritz energy at -1.160669e-3
+(residual 1e-15), exactly E(Nf 8) - E(Nf 9), while every head in its
+ground sector has its lowest Ritz energy positive. Before it, padding
+the tangent space of the forced head to the whole space
+(`pad_bonds="full"`, `pad_full.py`) changed nothing to the last digit.
+The scripts are those of the agent; the outputs are verbatim but for
+the ExperimentalWarning lines, which it removed.
+
+```bash
+d22run --mem 6G --cpus 1 -- env MKL_NUM_THREADS=1 OMP_NUM_THREADS=1 \
+  OPENBLAS_NUM_THREADS=1 PYTHONPATH=<frozen tree>/src python pad_full.py 7 90
+d22run ... python ed_dimer.py 7 800
+d22run ... python right_sector.py
+d22run ... python ed_sector.py 7 600 1   # and 9 300 1, and 5, 6, 8 300 1
+d22run ... python extra.py
+```
+
+`pad_full.py`:
+
+```python
+"""Lead of finding 5 (audit 2026-12-18): TASK on the exact dimer head of
+nh Wilson sites (maxm 256, v3) against the exact-shell route of the same
+nh sites (keep 4000), per band of |w|/omega_k0, with the one-site tangent
+space as it is and padded to the whole space (pad_bonds="full"). If the
+padded TASK agrees, the error is the tangent space, not the Krylov space."""
+import sys, warnings, time
+sys.path.insert(0, "/l/ladovj1/night/gate2/tests")
+import numpy as np
+from dmrgpy import nrgclustermps as ncm, nrgspectral
+from dmrgpy.pyitensor import task
+from test_impurity_cluster_nrg import CLUSTERS, cluster_shell
+from test_nrgclustermps import TD, hcluster, wilson
+
+NH, NKRY = int(sys.argv[1]), int(sys.argv[2])
+MU, k, TIPS = 0.3, "o0_up", {"o0": 0}
+eps, t = wilson(NH)
+np.random.seed(0)
+fc = ncm.cluster_head_chain(hcluster(CLUSTERS["dimer"]), [1.0, 0.0], TD,
+                            eps, t, mu=MU, itensor_version=3, maxm=256,
+                            nsweeps=10)
+with warnings.catch_warnings():
+    warnings.simplefilter("ignore")
+    c, e0 = ncm.sector_state(fc, NH + 2)
+st = cluster_shell(CLUSTERS["dimer"], [1.0, 0.0], TIPS, mu=MU)
+st = nrgspectral.StartShell(st.E, st.F, st.ops, st.shift, anti=st.anti,
+                            omega=0.5, info=st.info)
+rr = nrgspectral.spectral_poles(st, eps, np.concatenate([[TD], t]),
+                                keep=4000, T=0.0)
+Real = task.TangentSpace
+
+class Padded(Real):
+    def __init__(self, Ms, Ws, **kw):
+        kw.setdefault("pad_bonds", "full")
+        super().__init__(Ms, Ws, **kw)
+
+print("nh %d nkry %d, head energy %.10f" % (NH, NKRY, e0))
+for pad in (False, True):
+    task.TangentSpace = Padded if pad else Real
+    c.__dict__.pop("_tip_task_cache", None)
+    t0 = time.time()
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        r, info = ncm.head_tail_poles(c, 1, TIPS, keep=2000, Lambda=2.0,
+                                      info=True, check_basis=False,
+                                      nkry=NKRY, task_tol=None)
+    task.TangentSpace = Real
+    es = ncm._check_grid(c, r.tail)
+    om0 = r.omega_k0
+    X = nrgspectral.curve(es, *rr.by_operator[k], b=ncm.CHECK_B)
+    pk = np.max(np.abs(X))
+    Ak = nrgspectral.curve(es, r.task[k]["omega"], r.task[k]["weight"],
+                           b=ncm.CHECK_B)
+    A = nrgspectral.curve(es, *r.by_operator[k], b=ncm.CHECK_B)
+    x = np.abs(es)/om0
+    print("pad_bonds %-6s (%.0f s): dimension %s, task_missing %.2e, joined "
+          "curve %.4f off" % ("full" if pad else "None", time.time() - t0,
+                              r.task[k]["dimension"], info["task_missing"][k],
+                              np.max(np.abs(A - X))/pk))
+    for lo, hi in ((0.125, 0.25), (0.25, 0.5), (0.5, 1.0), (1.0, 2.0),
+                   (2.0, 8.0)):
+        s = (x >= lo) & (x <= hi)
+        if np.any(s):
+            print("   |w|/omega_k0 in [%.3g, %.3g]: TASK alone %.4f"
+                  % (lo, hi, np.max(np.abs(Ak - X)[s])/pk))
+```
+
+Output:
+
+```
+nh 7 nkry 90, head energy -2.6208285831
+pad_bonds None   (59 s): dimension [182, 182], task_missing -2.22e-15, joined curve 0.0072 off
+   |w|/omega_k0 in [0.125, 0.25]: TASK alone 0.5516
+   |w|/omega_k0 in [0.25, 0.5]: TASK alone 0.5191
+   |w|/omega_k0 in [0.5, 1]: TASK alone 0.2640
+   |w|/omega_k0 in [1, 2]: TASK alone 0.0072
+   |w|/omega_k0 in [2, 8]: TASK alone 0.0062
+pad_bonds full   (90 s): dimension [182, 182], task_missing -3.33e-15, joined curve 0.0072 off
+   |w|/omega_k0 in [0.125, 0.25]: TASK alone 0.5516
+   |w|/omega_k0 in [0.25, 0.5]: TASK alone 0.5191
+   |w|/omega_k0 in [0.5, 1]: TASK alone 0.2640
+   |w|/omega_k0 in [1, 2]: TASK alone 0.0072
+   |w|/omega_k0 in [2, 8]: TASK alone 0.0062
+```
+
+`ed_dimer.py`:
+
+```python
+"""Lead of finding 5 (audit 2026-12-18): exact diagonalization of the dimer
+of the tests (coupled through orbital 0, mu 0.3) on nh Wilson sites, built
+here with its own Jordan-Wigner operators, against TASK on the exact head
+(Nf = nh + 2, maxm 256, v3), the NRG tail of the hand-over at k0 = 1 and
+the exact-shell route at keep 4000. Arguments: NH, MLAN (Lanczos steps).
+
+What it prints: the lowest energy of every (N_up, N_dn) sector around half
+filling, against the head energy; the ground manifold of the anchor's last
+shell; the exact T = 0 spectra of a^dag_{0 up} from (a) the M = +1/2
+member of Nf = nh + 2, up and dn averaged as TASK does, (b) the doublet
+average of a^dag_up, (c) the global ground manifold of the chain (all
+states within DEG_TOL omega_N of the lowest one); and the distance of
+every route to each of them, per band of |w|/omega_k0, in units of the
+anchor's peak, with each curve's own omega0 (as the scripts of the finding)
+and with one common omega0; and kernel-free weights per band."""
+import sys, time, warnings
+from functools import reduce
+sys.path.insert(0, "/l/ladovj1/night/lead/tests")
+import numpy as np
+import scipy.sparse as sp
+import scipy.sparse.linalg as sla
+from dmrgpy import nrgclustermps as ncm, nrgspectral
+from test_impurity_cluster_nrg import CLUSTERS, cluster_shell
+from test_nrgclustermps import TD, hcluster, wilson
+
+NH, MLAN = int(sys.argv[1]), int(sys.argv[2])
+MU, k, TIPS = 0.3, "o0_up", {"o0": 0}
+model = CLUSTERS["dimer"]
+eps, t = wilson(NH)
+L = 2 + NH          # sites: cluster orbitals 0, 1, then Wilson sites
+NM = 2*L            # modes: 2*site + spin (0 up, 1 dn)
+DIM = 2**NM
+print("nh %d, %d sites, %d modes, Fock dimension %d, Lanczos steps %d"
+      % (NH, L, NM, DIM, MLAN), flush=True)
+
+# --- the Hamiltonian, built here -------------------------------------------
+t0 = time.time()
+Z = sp.csr_matrix(np.diag([1.0, -1.0]))
+A = sp.csr_matrix(np.array([[0.0, 1.0], [0.0, 0.0]]))  # |1> -> |0>
+I2 = sp.identity(2, format="csr")
+
+def mode_op(m):
+    return reduce(lambda x, y: sp.kron(x, y, format="csr"),
+                  [Z]*m + [A] + [I2]*(NM - m - 1))
+
+a = [mode_op(m) for m in range(NM)]
+cu = [a[2*i] for i in range(L)]
+cd = [a[2*i + 1] for i in range(L)]
+n_u = [c.T @ c for c in cu]
+n_d = [c.T @ c for c in cd]
+
+def hop(i, j):
+    """sum_s c^dag_is c_js + h.c."""
+    h = cu[i].T @ cu[j] + cd[i].T @ cd[j]
+    return h + h.T
+
+H = sp.csr_matrix((DIM, DIM))
+e, U = model["e"], model["U"]
+for i in range(2):
+    H = H + (e[i] - MU)*(n_u[i] + n_d[i]) + U[i]*(n_u[i] @ n_d[i])
+for (i, j), tt in model["hop"].items():
+    H = H + tt*hop(i, j)
+p = cu[0].T @ cu[1] @ cd[0].T @ cd[1]
+H = H + model["Jp"]*(p + p.T)
+sz = [0.5*(n_u[i] - n_d[i]) for i in range(2)]
+spl = [cu[i].T @ cd[i] for i in range(2)]  # S^+
+H = H - 2*model["JH"]*(sz[0] @ sz[1] + 0.5*(spl[0] @ spl[1].T
+                                            + spl[0].T @ spl[1]))
+H = H + TD*hop(0, 2)                       # d = c_0 (v = [1, 0])
+for m in range(NH):
+    H = H + eps[m]*(n_u[2 + m] + n_d[2 + m])
+    if m < NH - 1:
+        H = H + t[m]*hop(2 + m, 3 + m)
+H = sp.csr_matrix(H)
+H.eliminate_zeros()
+print("H built in %.0f s, nnz %d, symmetric to %.1e"
+      % (time.time() - t0, H.nnz, abs(H - H.T).max()), flush=True)
+
+idx = np.arange(DIM)
+bits = [(idx >> (NM - 1 - m)) & 1 for m in range(NM)]
+NU = sum(bits[2*i] for i in range(L))
+ND = sum(bits[2*i + 1] for i in range(L))
+
+def sector(nu, nd):
+    s = np.nonzero((NU == nu) & (ND == nd))[0]
+    return s, H[s][:, s].tocsr()
+
+def lowest(nu, nd, kk=4):
+    s, Hs = sector(nu, nd)
+    kk = min(kk, len(s) - 2)
+    w, v = sla.eigsh(Hs, k=kk, which="SA", tol=1e-13)
+    o = np.argsort(w)
+    return w[o], v[:, o], s, Hs
+
+NF = NH + 2
+print("\nlowest energies by sector (N_up, N_dn):", flush=True)
+E = {}
+for nf in range(NF - 2, NF + 3):
+    for nu in range(nf//2 - 1, nf - nf//2 + 2):
+        nd = nf - nu
+        if 0 <= nu <= L and 0 <= nd <= L and nu >= nd:
+            w = lowest(nu, nd)[0]
+            E[(nu, nd)] = w
+            print("  Nf %2d 2Sz %+d (%d,%d): %s" % (nf, nu - nd, nu, nd,
+                  " ".join("%.10f" % x for x in w[:3])), flush=True)
+emin = min(float(w[0]) for w in E.values())
+print("global lowest %.10f; Nf %d 2Sz %d lowest %.10f (head energy "
+      "-2.6208285831 for nh 7)" % (emin, NF, NF % 2,
+                                   E[((NF + NF % 2)//2, (NF - NF % 2)//2)][0]))
+print("each sector's lowest minus the global lowest:")
+for key in sorted(E, key=lambda q: E[q][0]):
+    print("  (%d,%d) Nf %d: %.3e" % (key[0], key[1], sum(key),
+                                      E[key][0] - emin))
+
+# --- exact poles ------------------------------------------------------------
+def lanczos(Hs, v0, m):
+    nrm = np.linalg.norm(v0)
+    V = np.zeros((m, len(v0)))
+    q = v0/nrm
+    al, be = [], []
+    for j in range(m):
+        V[j] = q
+        w = Hs @ q
+        al.append(float(q @ w))
+        for _ in range(2):
+            w = w - V[:j + 1].T @ (V[:j + 1] @ w)
+        b = np.linalg.norm(w)
+        if b < 1e-12*max(1.0, abs(al[-1])) or j == m - 1:
+            break
+        be.append(b)
+        q = w/b
+    T = np.diag(al) + np.diag(be[:len(al) - 1], 1) + np.diag(
+        be[:len(al) - 1], -1)
+    th, Ut = np.linalg.eigh(T)
+    return th, nrm**2*Ut[0]**2, len(al)
+
+def poles_of(state, s_from, e0, ops, m=MLAN):
+    """Electron and hole poles of the creation operators ops (list of
+    (op, weight)) from the state (vector on sector s_from), electron at
+    +w, hole at -w, each times its weight."""
+    full = np.zeros(DIM)
+    full[s_from] = state
+    om, wt, steps = [], [], []
+    for op, f in ops:
+        for O, sign in ((op, 1.0), (op.T, -1.0)):
+            y = O @ full
+            nz = np.nonzero(np.abs(y) > 0)[0]
+            if not len(nz):
+                continue
+            nu, nd = NU[nz[0]], ND[nz[0]]
+            s, Hs = sector(nu, nd)
+            th, wv, n = lanczos(Hs, y[s], m)
+            om.append(sign*(th - e0))
+            wt.append(f*wv)
+            steps.append(n)
+    return np.concatenate(om), np.concatenate(wt), steps
+
+nu0, nd0 = (NF + NF % 2)//2, (NF - NF % 2)//2
+wP, vP, sP, _ = lowest(nu0, nd0)
+wM, vM, sM, _ = lowest(nd0, nu0)
+print("\nNf %d: M=+1/2 lowest %.12f (next %.3e above), M=-1/2 lowest %.12f"
+      % (NF, wP[0], wP[1] - wP[0], wM[0]))
+t0 = time.time()
+ED = {}
+ED["member"] = poles_of(vP[:, 0], sP, wP[0], [(cu[0].T, 0.5),
+                                               (cd[0].T, 0.5)])
+ED["doublet"] = tuple(np.concatenate(x) for x in zip(
+    poles_of(vP[:, 0], sP, wP[0], [(cu[0].T, 0.5)])[:2],
+    poles_of(vM[:, 0], sM, wM[0], [(cu[0].T, 0.5)])[:2]))
+print("member and doublet poles in %.0f s, Lanczos steps %s, sum rules "
+      "%.12f %.12f" % (time.time() - t0, ED["member"][2],
+                       np.sum(ED["member"][1]), np.sum(ED["doublet"][1])),
+      flush=True)
+# a shorter Lanczos, for its convergence
+ED["member_half"] = poles_of(vP[:, 0], sP, wP[0], [(cu[0].T, 0.5),
+                                                    (cd[0].T, 0.5)],
+                             m=MLAN//2)
+
+# --- the routes -------------------------------------------------------------
+np.random.seed(0)
+t0 = time.time()
+fc = ncm.cluster_head_chain(hcluster(model), [1.0, 0.0], TD, eps, t, mu=MU,
+                            itensor_version=3, maxm=256, nsweeps=10)
+with warnings.catch_warnings():
+    warnings.simplefilter("ignore")
+    c, e0 = ncm.sector_state(fc, NF)
+    r, info = ncm.head_tail_poles(c, 1, TIPS, keep=2000, Lambda=2.0,
+                                  info=True, check_basis=False)
+print("\nhead energy %.10f (ED %.10f, diff %.2e), TASK e0 %.10f, head+tail "
+      "%.0f s" % (e0, wP[0], e0 - wP[0], r.task[k]["e0"], time.time() - t0))
+st = cluster_shell(model, [1.0, 0.0], TIPS, mu=MU)
+st = nrgspectral.StartShell(st.E, st.F, st.ops, st.shift, anti=st.anti,
+                            omega=0.5, info=st.info)
+t0 = time.time()
+rr = nrgspectral.spectral_poles(st, eps, np.concatenate([[TD], t]),
+                                keep=4000, T=0.0)
+omN = float(rr.omega_n[-1])
+print("anchor keep 4000 in %.0f s, sum rule %.6f, omega_N %.4g, E0 of the "
+      "last shell %.10f" % (time.time() - t0, rr.sum_rule, omN, rr.E0[-1]))
+o = np.argsort(rr.spectrum)
+tol = nrgspectral.DEG_TOL*omN
+print("anchor last shell, lowest levels (E - E0, label), DEG_TOL*omega_N = "
+      "%.3g:" % tol)
+for i in o[:10]:
+    print("   %.6e  %s%s" % (rr.spectrum[i], rr.labels[i],
+                             "  <- ground manifold" if rr.spectrum[i] <= tol
+                             else ""))
+g = int(np.sum(rr.spectrum <= tol))
+print("anchor ground manifold: %d states" % g)
+
+# the global ground manifold of ED, by the anchor's rule
+gm = [(key, j) for key, w in E.items() for j in range(len(w))
+      if w[j] - emin <= tol]
+print("ED ground manifold within DEG_TOL*omega_N of %.10f: %s (and their "
+      "spin partners)" % (emin, gm))
+om_g, wt_g = [], []
+members = []
+for nf in range(NF - 2, NF + 3):
+    for nu in range(0, L + 1):
+        nd = nf - nu
+        if not 0 <= nd <= L:
+            continue
+        w, v, s, _ = lowest(nu, nd) if abs(nu - nd) <= 3 else (None,)*4
+        if w is None:
+            continue
+        for j in range(len(w)):
+            if w[j] - emin <= tol:
+                members.append((nu, nd, j, w[j], v[:, j], s))
+print("ED ground manifold members: %s" % [(m[0], m[1], m[2], "%.10f" % m[3])
+                                          for m in members])
+for (nu, nd, j, ej, vj, sj) in members:
+    oo, ww, _ = poles_of(vj, sj, ej, [(cu[0].T, 1.0/len(members))])
+    om_g.append(oo)
+    wt_g.append(ww)
+ED["global"] = (np.concatenate(om_g), np.concatenate(wt_g), None)
+
+# --- curves -----------------------------------------------------------------
+es = ncm._check_grid(c, r.tail)
+om0 = r.omega_k0
+B = ncm.CHECK_B
+sets = {"anchor": rr.by_operator[k], "tail": r.tail.by_operator[k],
+        "TASK": (r.task[k]["omega"], r.task[k]["weight"]),
+        "joined": r.by_operator[k],
+        "ED member": ED["member"][:2], "ED member half": ED["member_half"][:2],
+        "ED doublet": ED["doublet"][:2], "ED global": ED["global"][:2]}
+
+def own_omega0(om):
+    x = np.abs(om)
+    return float(np.min(x[x > 0])) if np.any(x > 0) else 1e-12
+
+w0c = own_omega0(rr.by_operator[k][0])
+print("\nomega_k0 %.4g; own omega0 of each set: %s; common omega0 (the "
+      "anchor's) %.3g" % (om0, ", ".join("%s %.3g" % (n, own_omega0(v[0]))
+                                         for n, v in sets.items()), w0c))
+curv = {n: nrgspectral.curve(es, *v, b=B) for n, v in sets.items()}
+curc = {n: nrgspectral.curve(es, *v, b=B, omega0=w0c)
+        for n, v in sets.items()}
+pk = np.max(np.abs(curv["anchor"]))
+x = np.abs(es)/om0
+bands = ((0.125, 0.25), (0.25, 0.5), (0.5, 1.0), (1.0, 2.0), (2.0, 8.0))
+pairs = (("TASK", "ED member"), ("TASK", "ED global"),
+         ("anchor", "ED global"), ("anchor", "ED member"),
+         ("tail", "ED global"), ("joined", "ED global"),
+         ("ED member", "ED doublet"), ("ED member", "ED global"),
+         ("ED member", "ED member half"), ("TASK", "anchor"))
+for label, cv in (("own omega0", curv), ("common omega0", curc)):
+    print("\ndistance in units of the anchor's peak, %s:" % label)
+    print("   %-28s" % "pair" + "".join("  [%.3g,%.3g]" % bd for bd in bands)
+          + "   all")
+    for a_, b_ in pairs:
+        d = np.abs(cv[a_] - cv[b_])/pk
+        print("   %-28s" % (a_ + " vs " + b_) + "".join(
+            "  %11.4f" % np.max(d[(x >= lo) & (x <= hi)]) for lo, hi in bands)
+            + "  %7.4f" % np.max(d))
+
+print("\nkernel-free: weight of the poles per band of |w|/omega_k0, "
+      "electron (w > 0) / hole (w < 0):")
+print("   %-16s" % "set" + "".join("  [%.3g,%.3g]      " % bd
+                                   for bd in bands) + "  total")
+for n, (om, wt) in sets.items():
+    row = ""
+    for lo, hi in bands:
+        sel = (np.abs(om)/om0 >= lo) & (np.abs(om)/om0 < hi)
+        row += "  %.4f/%.4f" % (np.sum(wt[sel & (om > 0)]),
+                                np.sum(wt[sel & (om < 0)]))
+    print("   %-16s%s  %.6f" % (n, row, np.sum(wt)))
+
+print("\nlowest poles with weight > 1e-4 (w/omega_k0: weight):")
+for n in ("ED member", "ED global", "TASK"):
+    om, wt = sets[n]
+    sel = wt > 1e-4
+    oo, ww = om[sel], wt[sel]
+    j = np.argsort(np.abs(oo))[:10]
+    print("   %-10s " % n + " ".join("%+.4f:%.4f" % (oo[i]/om0, ww[i])
+                                     for i in j))
+np.savez("/l/ladovj1/night/lead/lead_task/ed_dimer_nh%d.npz" % NH, es=es,
+         om0=om0, **{n.replace(" ", "_") + "_om": v[0]
+                     for n, v in sets.items()},
+         **{n.replace(" ", "_") + "_wt": v[1] for n, v in sets.items()})
+print("saved")
+```
+
+```
+nh 7, 9 sites, 18 modes, Fock dimension 262144, Lanczos steps 800
+H built in 0 s, nnz 2424520, symmetric to 0.0e+00
+
+lowest energies by sector (N_up, N_dn):
+  Nf  7 2Sz +1 (4,3): -2.5176275404 -2.4543694616 -2.3985954412
+  Nf  7 2Sz +3 (5,2): -2.3825653226 -2.3004181787 -2.2299054243
+  Nf  8 2Sz +0 (4,4): -2.6219892521 -2.5387834461 -2.5048388479
+  Nf  8 2Sz +2 (5,3): -2.5387834461 -2.4761164874 -2.4350932017
+  Nf  9 2Sz +1 (5,4): -2.6208285831 -2.5411263373 -2.4955615144
+  Nf  9 2Sz +3 (6,3): -2.4803207231 -2.3886742207 -2.3543307496
+  Nf 10 2Sz +0 (5,5): -2.6131522520 -2.5062387948 -2.4854607160
+  Nf 10 2Sz +2 (6,4): -2.5062387948 -2.4664056961 -2.3910609395
+  Nf 11 2Sz +1 (6,5): -2.4823594497 -2.3829029192 -2.3476863020
+  Nf 11 2Sz +3 (7,4): -2.3336934719 -2.2230922358 -2.1894491882
+global lowest -2.6219892521; Nf 9 2Sz 1 lowest -2.6208285831 (head energy -2.6208285831 for nh 7)
+each sector's lowest minus the global lowest:
+  (4,4) Nf 8: 0.000e+00
+  (5,4) Nf 9: 1.161e-03
+  (5,5) Nf 10: 8.837e-03
+  (5,3) Nf 8: 8.321e-02
+  (4,3) Nf 7: 1.044e-01
+  (6,4) Nf 10: 1.158e-01
+  (6,5) Nf 11: 1.396e-01
+  (6,3) Nf 9: 1.417e-01
+  (5,2) Nf 7: 2.394e-01
+  (7,4) Nf 11: 2.883e-01
+
+Nf 9: M=+1/2 lowest -2.620828583118 (next 7.970e-02 above), M=-1/2 lowest -2.620828583118
+member and doublet poles in 35 s, Lanczos steps [800, 800, 800, 800], sum rules 1.000000000000 1.000000000000
+
+head energy -2.6208285831 (ED -2.6208285831, diff 4.57e-12), TASK e0 -2.6208285831, head+tail 25 s
+anchor keep 4000 in 7 s, sum rule 1.000000, omega_N 0.1059, E0 of the last shell -2.6219892488
+anchor last shell, lowest levels (E - E0, label), DEG_TOL*omega_N = 1.06e-05:
+   0.000000e+00  (8, 0)  <- ground manifold
+   1.160669e-03  (9, 1)
+   1.160669e-03  (9, -1)
+   8.837000e-03  (10, 0)
+   8.086292e-02  (9, 1)
+   8.086292e-02  (9, -1)
+   8.320581e-02  (8, 2)
+   8.320581e-02  (8, -2)
+   8.320581e-02  (8, 0)
+   1.043617e-01  (7, -1)
+anchor ground manifold: 1 states
+ED ground manifold within DEG_TOL*omega_N of -2.6219892521: [((4, 4), 0)] (and their spin partners)
+ED ground manifold members: [(4, 4, 0, '-2.6219892521')]
+
+omega_k0 0.29; own omega0 of each set: anchor 0.000599, tail 0.00114, TASK 0.00116, joined 0.00114, ED member 0.00116, ED member half 0.00116, ED doublet 0.00116, ED global 0.00116; common omega0 (the anchor's) 0.000599
+
+distance in units of the anchor's peak, own omega0:
+   pair                          [0.125,0.25]  [0.25,0.5]  [0.5,1]  [1,2]  [2,8]   all
+   TASK vs ED member                  0.0000       0.0000       0.0000       0.0000       0.0000   0.0000
+   TASK vs ED global                  0.5571       0.5255       0.2613       0.0096       0.0059   0.5571
+   anchor vs ED global                0.0059       0.0073       0.0028       0.0024       0.0016   0.0073
+   anchor vs ED member                0.5516       0.5191       0.2640       0.0072       0.0062   0.5516
+   tail vs ED global                  0.0059       0.0073       0.0028       0.0024       0.0020   0.0073
+   joined vs ED global                0.0058       0.0076       0.0073       0.0064       0.0054   0.0076
+   ED member vs ED doublet            0.0000       0.0000       0.0000       0.0000       0.0000   0.0000
+   ED member vs ED global             0.5571       0.5255       0.2613       0.0096       0.0059   0.5571
+   ED member vs ED member half        0.0000       0.0000       0.0000       0.0000       0.0000   0.0000
+   TASK vs anchor                     0.5516       0.5191       0.2640       0.0072       0.0062   0.5516
+
+distance in units of the anchor's peak, common omega0:
+   pair                          [0.125,0.25]  [0.25,0.5]  [0.5,1]  [1,2]  [2,8]   all
+   TASK vs ED member                  0.0000       0.0000       0.0000       0.0000       0.0000   0.0000
+   TASK vs ED global                  0.5571       0.5255       0.2613       0.0096       0.0059   0.5571
+   anchor vs ED global                0.0059       0.0073       0.0028       0.0024       0.0016   0.0073
+   anchor vs ED member                0.5516       0.5191       0.2640       0.0072       0.0062   0.5516
+   tail vs ED global                  0.0059       0.0073       0.0028       0.0024       0.0020   0.0073
+   joined vs ED global                0.0058       0.0076       0.0073       0.0064       0.0054   0.0076
+   ED member vs ED doublet            0.0000       0.0000       0.0000       0.0000       0.0000   0.0000
+   ED member vs ED global             0.5571       0.5255       0.2613       0.0096       0.0059   0.5571
+   ED member vs ED member half        0.0000       0.0000       0.0000       0.0000       0.0000   0.0000
+   TASK vs anchor                     0.5516       0.5191       0.2640       0.0072       0.0062   0.5516
+
+kernel-free: weight of the poles per band of |w|/omega_k0, electron (w > 0) / hole (w < 0):
+   set               [0.125,0.25]        [0.25,0.5]        [0.5,1]        [1,2]        [2,8]        total
+   anchor            -0.0000/-0.0000  0.0541/0.1101  0.1039/0.1634  0.3442/0.0778  0.1014/0.0448  1.000000
+   tail              0.0000/-0.0000  0.0541/0.1101  0.1038/0.1634  0.3443/0.0777  0.1014/0.0448  1.000000
+   TASK              0.0000/0.0000  0.0419/0.1477  0.0969/0.1240  0.3441/0.0804  0.1087/0.0497  1.000000
+   joined            0.0000/-0.0000  0.0541/0.1101  0.1042/0.1647  0.3445/0.0795  0.1087/0.0497  1.015989
+   ED member         0.0000/0.0000  0.0420/0.1514  0.0967/0.1211  0.3463/0.0802  0.1066/0.0491  1.000000
+   ED member half    0.0000/0.0000  0.0420/0.1514  0.0967/0.1211  0.3463/0.0802  0.1066/0.0491  1.000000
+   ED doublet        0.0000/0.0000  0.0420/0.1514  0.0967/0.1211  0.3463/0.0802  0.1066/0.0491  1.000000
+   ED global         0.0000/0.0000  0.0541/0.1101  0.1039/0.1634  0.3438/0.0778  0.1019/0.0448  1.000000
+
+lowest poles with weight > 1e-4 (w/omega_k0: weight):
+   ED member  +0.0040:0.0002 +0.0265:0.0064 -0.2830:0.0854 -0.2830:0.0427 +0.3952:0.0279 +0.3952:0.0140 -0.4000:0.0110 -0.4991:0.0082 -0.4991:0.0041 +0.5326:0.0204
+   ED global  +0.0040:0.0003 +0.2789:0.0441 -0.3599:0.1101 +0.4360:0.0100 +0.5323:0.0212 -0.5781:0.1430 +0.6655:0.0394 -0.7704:0.0187 +0.7766:0.0007 +0.8639:0.0102
+   TASK       +0.0040:0.0002 +0.0265:0.0064 -0.2830:0.0854 -0.2830:0.0427 +0.3952:0.0279 +0.3953:0.0140 -0.4012:0.0114 -0.4991:0.0082 +0.5326:0.0204 +0.5331:0.0104
+saved
+```
+
+`right_sector.py`:
+
+```python
+"""Lead of finding 5, second step: the same dimer on 7 Wilson sites with the
+head in the ground sector of the chain (Nf 8, 2Sz 0, found by ed_dimer.py),
+against the exact poles of ed_dimer.py (the global ground state, Nf 8
+singlet, and the Nf 9 member). TASK alone, the tail alone and the joined
+curve at the default join and at join_factor 0.5, for the heads in Nf 8 and
+Nf 9; then the sector that charge_scan picks on this chain at maxm 256."""
+import sys, time, warnings
+sys.path.insert(0, "/l/ladovj1/night/lead/tests")
+import numpy as np
+from dmrgpy import nrgclustermps as ncm, nrgspectral
+from test_impurity_cluster_nrg import CLUSTERS
+from test_nrgclustermps import TD, hcluster, wilson
+
+NH = 7
+MU, k, TIPS = 0.3, "o0_up", {"o0": 0}
+model = CLUSTERS["dimer"]
+eps, t = wilson(NH)
+d = np.load("/l/ladovj1/night/lead/lead_task/ed_dimer_nh%d.npz" % NH)
+es, om0 = d["es"], float(d["om0"])
+EXACT = {"ED global (Nf 8)": (d["ED_global_om"], d["ED_global_wt"]),
+         "ED member (Nf 9)": (d["ED_member_om"], d["ED_member_wt"])}
+B = ncm.CHECK_B
+X = {n: nrgspectral.curve(es, *v, b=B) for n, v in EXACT.items()}
+pk = np.max(np.abs(X["ED global (Nf 8)"]))
+x = np.abs(es)/om0
+bands = ((0.125, 0.25), (0.25, 0.5), (0.5, 1.0), (1.0, 2.0), (2.0, 8.0))
+print("grid of ed_dimer.py, omega_k0 %.4g; units: the peak of the exact "
+      "curve of the global ground state" % om0)
+print("   %-44s" % "curve vs exact" + "".join("  [%.3g,%.3g]" % bd
+                                              for bd in bands) + "     all")
+
+def row(name, A, ref):
+    dd = np.abs(A - X[ref])/pk
+    print("   %-44s" % (name + " vs " + ref) + "".join(
+        "  %11.4f" % np.max(dd[(x >= lo) & (x <= hi)]) for lo, hi in bands)
+        + "  %7.4f" % np.max(dd), flush=True)
+
+fc = ncm.cluster_head_chain(hcluster(model), [1.0, 0.0], TD, eps, t, mu=MU,
+                            itensor_version=3, maxm=256, nsweeps=10)
+for nf in (8, 9):
+    np.random.seed(0)
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        c, e0 = ncm.sector_state(fc, nf)
+    print("\nhead in Nf %d, 2Sz %d: energy %.10f" % (nf, nf % 2, e0))
+    for jf in (None, 0.5):
+        t0 = time.time()
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore")
+            r, info = ncm.head_tail_poles(c, 1, TIPS, keep=2000, Lambda=2.0,
+                                          info=True, check_basis=False,
+                                          join_factor=jf)
+        A = nrgspectral.curve(es, *r.by_operator[k], b=B)
+        At = nrgspectral.curve(es, *r.tail.by_operator[k], b=B)
+        Ak = nrgspectral.curve(es, r.task[k]["omega"], r.task[k]["weight"],
+                               b=B)
+        tat = info["tail_against_task"]
+        print("  join_factor %s (%.0f s): TASK e0 %.10f, tail_against_task "
+              "%s, handover_change %.4f, converged %s"
+              % (jf, time.time() - t0, r.task[k]["e0"],
+                 None if tat is None else "%.4f" % tat["max"],
+                 info["handover_change"]["max"], info["converged"]))
+        for ref in EXACT:
+            if jf is None:
+                row("TASK alone", Ak, ref)
+                row("tail alone", At, ref)
+            row("joined, join_factor %s" % jf, A, ref)
+
+print("\ncharge_scan of the head chain (maxm 256, default span and starts):")
+t0 = time.time()
+np.random.seed(0)
+with warnings.catch_warnings(record=True) as wl:
+    warnings.simplefilter("always")
+    c, e0, energies = ncm.charge_scan(fc)
+print("  head sector %s, energy %.10f (%.0f s)" % (c.head_sector, e0,
+                                                  time.time() - t0))
+for key in sorted(energies):
+    print("  sector %s: %.10f" % (key, energies[key]))
+for w in wl:
+    if "Experimental" not in type(w.message).__name__:
+        print("  warning:", str(w.message)[:160])
+```
+
+```
+grid of ed_dimer.py, omega_k0 0.29; units: the peak of the exact curve of the global ground state
+   curve vs exact                                [0.125,0.25]  [0.25,0.5]  [0.5,1]  [1,2]  [2,8]     all
+
+head in Nf 8, 2Sz 0: energy -2.6219892521
+  join_factor None (20 s): TASK e0 -2.6219892521, tail_against_task 0.0028, handover_change 0.2160, converged False
+   TASK alone vs ED global (Nf 8)                     0.0000       0.0000       0.0000       0.0000       0.0000   0.0000
+   tail alone vs ED global (Nf 8)                     0.0060       0.0074       0.0028       0.0071       0.0027   0.0074
+   joined, join_factor None vs ED global (Nf 8)       0.0060       0.0075       0.0033       0.0016       0.0002   0.0075
+   TASK alone vs ED member (Nf 9)                     0.5600       0.5282       0.2627       0.0097       0.0059   0.5600
+   tail alone vs ED member (Nf 9)                     0.5545       0.5218       0.2654       0.0079       0.0079   0.5545
+   joined, join_factor None vs ED member (Nf 9)       0.5545       0.5218       0.2661       0.0080       0.0060   0.5545
+  join_factor 0.5 (20 s): TASK e0 -2.6219892521, tail_against_task 0.0073, handover_change 0.2163, converged False
+   joined, join_factor 0.5 vs ED global (Nf 8)        0.0055       0.0065       0.0032       0.0002       0.0000   0.0065
+   joined, join_factor 0.5 vs ED member (Nf 9)        0.5549       0.5223       0.2659       0.0095       0.0059   0.5549
+
+head in Nf 9, 2Sz 1: energy -2.6208285831
+  join_factor None (21 s): TASK e0 -2.6208285831, tail_against_task 0.2634, handover_change 0.0010, converged True
+   TASK alone vs ED global (Nf 8)                     0.5600       0.5282       0.2627       0.0097       0.0059   0.5600
+   tail alone vs ED global (Nf 8)                     0.0060       0.0074       0.0028       0.0024       0.0020   0.0074
+   joined, join_factor None vs ED global (Nf 8)       0.0058       0.0076       0.0073       0.0064       0.0054   0.0076
+   TASK alone vs ED member (Nf 9)                     0.0000       0.0000       0.0000       0.0000       0.0000   0.0000
+   tail alone vs ED member (Nf 9)                     0.5545       0.5218       0.2654       0.0079       0.0079   0.5545
+   joined, join_factor None vs ED member (Nf 9)       0.5546       0.5220       0.2701       0.0129       0.0007   0.5546
+  join_factor 0.5 (21 s): TASK e0 -2.6208285831, tail_against_task 0.6056, handover_change 0.0011, converged True
+   joined, join_factor 0.5 vs ED global (Nf 8)        0.0451       0.1383       0.1232       0.0068       0.0059   0.1383
+   joined, join_factor 0.5 vs ED member (Nf 9)        0.5972       0.5819       0.1422       0.0120       0.0000   0.5972
+
+charge_scan of the head chain (maxm 256, default span and starts):
+  head sector {'Nf': 8, 'Sz': 0}, energy -2.6219892521 (28 s)
+  sector (7, 1): -2.5173786155
+  sector (8, 0): -2.6216462668
+  sector (9, 1): -2.6205735872
+  sector (10, 0): -2.6129915473
+  warning: charge_scan: the state of the lowest sector Nf = 8 rests on a single solve at maxm = 256, so its spread over random starts is unknown (None in head_scan['spread
+```
+
+`ed_sector.py`:
+
+```python
+"""Lead of finding 5, third step: the exact diagonalization of ed_dimer.py
+built sector by sector on occupation bit strings (so that 9 Wilson sites
+fit), with its own Jordan-Wigner signs. Arguments: NH, MLAN (Lanczos
+steps), ROUTES (1: also the dmrgpy routes, TASK on heads in Nf = nh + 2
+and in the ground sector of the chain, the tail and the anchor at keep
+4000; 0: the exact part only).
+
+Prints the lowest energy of every sector around Nf = nh + 2, the exact T = 0
+spectra of a^dag_{0 up} from the M >= 0 member of the lowest state of a
+sector (up and dn averaged, which is the multiplet average), and with
+ROUTES the distances of the routes to them per band of |w|/omega_k0."""
+import sys, time, warnings
+from itertools import combinations
+sys.path.insert(0, "/l/ladovj1/night/lead/tests")
+import numpy as np
+import scipy.sparse as sp
+import scipy.sparse.linalg as sla
+from dmrgpy import nrgclustermps as ncm, nrgspectral, nrgmps
+from test_impurity_cluster_nrg import CLUSTERS, cluster_shell
+from test_nrgclustermps import TD, hcluster, wilson
+
+NH, MLAN, ROUTES = int(sys.argv[1]), int(sys.argv[2]), int(sys.argv[3])
+MU, k, TIPS = 0.3, "o0_up", {"o0": 0}
+model = CLUSTERS["dimer"]
+eps, t = wilson(NH)
+L = 2 + NH
+NF = NH + 2
+PC = np.array([bin(i).count("1") for i in range(1 << 12)], dtype=np.int64)
+
+def popcount(x):
+    return PC[x & 4095] + PC[(x >> 12) & 4095]
+
+def UP(i):
+    return 2*i
+
+def DN(i):
+    return 2*i + 1
+
+# the terms: (coefficient, [(mode, dagger), ...] left to right)
+terms = []
+
+def add(cf, *ops):
+    terms.append((float(cf), list(ops)))
+
+def add_hc(cf, *ops):
+    add(cf, *ops)
+    add(cf, *[(m, not dg) for m, dg in reversed(ops)])
+
+e, U = model["e"], model["U"]
+for i in range(2):
+    for m in (UP(i), DN(i)):
+        add(e[i] - MU, (m, True), (m, False))
+    add(U[i], (UP(i), True), (UP(i), False), (DN(i), True), (DN(i), False))
+for (i, j), tt in model["hop"].items():
+    for f in (UP, DN):
+        add_hc(tt, (f(i), True), (f(j), False))
+add_hc(model["Jp"], (UP(0), True), (UP(1), False), (DN(0), True),
+       (DN(1), False))
+JH = model["JH"]
+for s0, f0 in ((1, UP), (-1, DN)):
+    for s1, f1 in ((1, UP), (-1, DN)):
+        add(-2*JH*0.25*s0*s1, (f0(0), True), (f0(0), False), (f1(1), True),
+            (f1(1), False))
+# -JH (S+_0 S-_1 + S-_0 S+_1), S+ = c^dag_up c_dn
+add_hc(-JH, (UP(0), True), (DN(0), False), (DN(1), True), (UP(1), False))
+for f in (UP, DN):
+    add_hc(TD, (f(0), True), (f(2), False))
+for m in range(NH):
+    for f in (UP, DN):
+        if eps[m] != 0.0:
+            add(eps[m], (f(2 + m), True), (f(2 + m), False))
+        if m < NH - 1:
+            add_hc(t[m], (f(2 + m), True), (f(3 + m), False))
+
+def basis(nu, nd):
+    ups = [sum(1 << UP(i) for i in c) for c in combinations(range(L), nu)]
+    dns = [sum(1 << DN(i) for i in c) for c in combinations(range(L), nd)]
+    return np.sort((np.array(ups, dtype=np.int64)[:, None]
+                    + np.array(dns, dtype=np.int64)[None, :]).ravel())
+
+def apply(states, ops):
+    """the product ops (left to right) on the basis states: (target states,
+    amplitudes, source positions)."""
+    s = states.copy()
+    amp = np.ones(len(s))
+    ok = np.ones(len(s), dtype=bool)
+    for m, dg in reversed(ops):
+        occ = (s >> m) & 1
+        ok &= (occ == 0) if dg else (occ == 1)
+        amp *= 1.0 - 2.0*(popcount(s & ((1 << m) - 1)) & 1)
+        s = s ^ (1 << m)
+    src = np.nonzero(ok)[0]
+    return s[src], amp[src], src
+
+def locate(target, states):
+    pos = np.searchsorted(target, states)
+    pos = np.minimum(pos, len(target) - 1)
+    if not np.all(target[pos] == states):
+        raise RuntimeError("a term leaves the sector")
+    return pos
+
+_H = {}
+
+def hsec(nu, nd):
+    if (nu, nd) not in _H:
+        b = basis(nu, nd)
+        rows, cols, data = [], [], []
+        for cf, ops in terms:
+            s2, amp, src = apply(b, ops)
+            rows.append(locate(b, s2))
+            cols.append(src)
+            data.append(cf*amp)
+        Hs = sp.csr_matrix((np.concatenate(data), (np.concatenate(rows),
+                                                   np.concatenate(cols))),
+                           shape=(len(b), len(b)))
+        _H[(nu, nd)] = (b, Hs)
+    return _H[(nu, nd)]
+
+def lowest(nu, nd, kk=3):
+    b, Hs = hsec(nu, nd)
+    w, v = sla.eigsh(Hs, k=kk, which="SA", tol=1e-13)
+    o = np.argsort(w)
+    return w[o], v[:, o]
+
+t0 = time.time()
+print("nh %d, %d sites, Nf = nh + 2 = %d, Lanczos steps %d" % (NH, L, NF,
+                                                               MLAN))
+E = {}
+for nf in range(NF - 2, NF + 3):
+    for two_sz in (nf % 2, nf % 2 + 2):
+        nu, nd = (nf + two_sz)//2, (nf - two_sz)//2
+        if 0 <= nd <= nu <= L:
+            E[(nu, nd)] = lowest(nu, nd)
+            print("  Nf %2d 2Sz %+d (%d,%d) dim %6d: %s" % (
+                nf, two_sz, nu, nd, len(hsec(nu, nd)[0]),
+                " ".join("%.10f" % x for x in E[(nu, nd)][0])), flush=True)
+emin_key = min(E, key=lambda q: E[q][0][0])
+emin = E[emin_key][0][0]
+print("sectors in %.0f s; each lowest minus the global lowest (%.10f in "
+      "(%d,%d)):" % ((time.time() - t0, emin) + emin_key))
+for key in sorted(E, key=lambda q: E[q][0][0]):
+    print("  (%d,%d) Nf %d 2Sz %d: %.4e" % (key[0], key[1], sum(key),
+                                           key[0] - key[1], E[key][0][0] - emin))
+_H.clear()
+
+def lanczos(Hs, v0, m):
+    nrm = np.linalg.norm(v0)
+    V = np.zeros((m, len(v0)))
+    q = v0/nrm
+    al, be = [], []
+    for j in range(m):
+        V[j] = q
+        w = Hs @ q
+        al.append(float(q @ w))
+        for _ in range(2):
+            w = w - V[:j + 1].T @ (V[:j + 1] @ w)
+        bb = np.linalg.norm(w)
+        if bb < 1e-12*max(1.0, abs(al[-1])) or j == m - 1:
+            break
+        be.append(bb)
+        q = w/bb
+    T = np.diag(al) + np.diag(be[:len(al) - 1], 1) + np.diag(
+        be[:len(al) - 1], -1)
+    th, Ut = np.linalg.eigh(T)
+    return th, nrm**2*Ut[0]**2
+
+def spectrum(key, m):
+    """(up + dn)/2 of a^dag_0 from the lowest state of the sector key."""
+    nu, nd = key
+    b, Hs = hsec(nu, nd)
+    w, v = sla.eigsh(Hs, k=3, which="SA", tol=1e-13)
+    o = np.argsort(w)
+    e0, g = w[o[0]], v[:, o[0]]
+    om, wt = [], []
+    for f in (UP, DN):
+        for dg, sign in ((True, 1.0), (False, -1.0)):
+            s2, amp, src = apply(b, [(f(0), dg)])
+            dnu = (1 if dg else -1) if f is UP else 0
+            dnd = (1 if dg else -1) if f is DN else 0
+            tkey = (nu + dnu, nd + dnd)
+            if not (0 <= tkey[0] <= L and 0 <= tkey[1] <= L):
+                continue
+            bt, Ht = hsec(*tkey)
+            y = np.zeros(len(bt))
+            np.add.at(y, locate(bt, s2), amp*g[src])
+            th, ww = lanczos(Ht, y, m)
+            om.append(sign*(th - e0))
+            wt.append(0.5*ww)
+            _H.pop(tkey, None)
+    return np.concatenate(om), np.concatenate(wt), e0
+
+member_key = ((NF + NF % 2)//2, (NF - NF % 2)//2)
+EX = {}
+for name, key in (("member", member_key), ("global", emin_key)):
+    if name == "global" and key == member_key:
+        EX[name] = EX["member"]
+        continue
+    t0 = time.time()
+    om, wt, e0 = spectrum(key, MLAN)
+    om2, wt2, _ = spectrum(key, MLAN//2)
+    EX[name] = (om, wt)
+    EX[name + " half"] = (om2, wt2)
+    print("exact poles from the lowest state of (%d,%d), E0 %.10f: sum rule "
+          "%.12f (%.0f s)" % (key + (e0, np.sum(wt), time.time() - t0)),
+          flush=True)
+    _H.clear()
+np.savez("/l/ladovj1/night/lead/lead_task/ed_sector_nh%d.npz" % NH,
+         **{n.replace(" ", "_") + "_om": v[0] for n, v in EX.items()},
+         **{n.replace(" ", "_") + "_wt": v[1] for n, v in EX.items()})
+if NH == 7:
+    d = np.load("/l/ladovj1/night/lead/lead_task/ed_dimer_nh7.npz")
+    es = d["es"]
+    for n, m in (("member", "ED_member"), ("global", "ED_global")):
+        A = nrgspectral.curve(es, *EX[n], b=ncm.CHECK_B)
+        R = nrgspectral.curve(es, d[m + "_om"], d[m + "_wt"], b=ncm.CHECK_B)
+        print("nh 7 check against ed_dimer.py, %s: max difference %.2e of "
+              "the peak" % (n, np.max(np.abs(A - R))/np.max(np.abs(R))))
+if not ROUTES:
+    sys.exit(0)
+
+# --- the routes -------------------------------------------------------------
+st = cluster_shell(model, [1.0, 0.0], TIPS, mu=MU)
+st = nrgspectral.StartShell(st.E, st.F, st.ops, st.shift, anti=st.anti,
+                            omega=0.5, info=st.info)
+t0 = time.time()
+rr = nrgspectral.spectral_poles(st, eps, np.concatenate([[TD], t]),
+                                keep=4000, T=0.0)
+omN = float(rr.omega_n[-1])
+o = np.argsort(rr.spectrum)
+print("\nanchor keep 4000 (%.0f s), omega_N %.4g, DEG_TOL*omega_N %.3g; "
+      "lowest levels of its last shell:" % (time.time() - t0, omN,
+                                            nrgspectral.DEG_TOL*omN))
+for i in o[:6]:
+    print("   %.6e  %s" % (rr.spectrum[i], rr.labels[i]))
+print("anchor ground manifold: %d states"
+      % int(np.sum(rr.spectrum <= nrgspectral.DEG_TOL*omN)))
+fc = ncm.cluster_head_chain(hcluster(model), [1.0, 0.0], TD, eps, t, mu=MU,
+                            itensor_version=3, maxm=256, nsweeps=10)
+bands = ((0.125, 0.25), (0.25, 0.5), (0.5, 1.0), (1.0, 2.0), (2.0, 8.0))
+heads = [NF] + ([sum(emin_key)] if sum(emin_key) != NF else [])
+for nf in heads:
+    np.random.seed(0)
+    t0 = time.time()
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        c, e0 = ncm.sector_state(fc, nf)
+        r, info = ncm.head_tail_poles(c, 1, TIPS, keep=2000, Lambda=2.0,
+                                      info=True, check_basis=False)
+    es = ncm._check_grid(c, r.tail)
+    om0 = r.omega_k0
+    x = np.abs(es)/om0
+    B = ncm.CHECK_B
+    X = {n: nrgspectral.curve(es, *EX[n], b=B) for n in EX}
+    pk = np.max(np.abs(X["global"]))
+    C = {"TASK": nrgspectral.curve(es, r.task[k]["omega"],
+                                   r.task[k]["weight"], b=B),
+         "tail": nrgspectral.curve(es, *r.tail.by_operator[k], b=B),
+         "joined": nrgspectral.curve(es, *r.by_operator[k], b=B),
+         "anchor": nrgspectral.curve(es, *rr.by_operator[k], b=B),
+         "exact member": X["member"], "exact member half": X["member half"]}
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        p = nrgmps.task_poles(c, [c.Cdagup[c.orbital_pos[0]]], nkry=90,
+                              compress_h=True)
+    n = p["dimension"]
+    ws, wh = p["omega"][:n], p["weight"][n:]
+    j = int(np.argmin(ws))
+    tat = info["tail_against_task"]
+    print("\nTASK of a^dag_0up alone (nrgmps.task_poles, nkry 90): lowest "
+          "Ritz energy of P(H-E0)P %.6e (its hole weight %.2e, residual "
+          "%.1e), %d Ritz energies below 0" % (ws[j], wh[j],
+                                              p["residual"][j],
+                                              int(np.sum(ws < 0))))
+    print("head in Nf %d, 2Sz %d: energy %.10f (exact %.10f), TASK e0 "
+          "%.10f, omega_k0 %.4g, tail_against_task %s, converged %s (%.0f s)"
+          % (nf, nf % 2, e0, E[((nf + nf % 2)//2, (nf - nf % 2)//2)][0][0],
+             r.task[k]["e0"], om0, None if tat is None else "%.4f"
+             % tat["max"], info["converged"], time.time() - t0))
+    print("   %-34s" % "units: peak of exact global" + "".join(
+        "  [%.3g,%.3g]" % bd for bd in bands) + "     all")
+    for a_, b_ in (("TASK", "member"), ("TASK", "global"),
+                   ("anchor", "global"), ("anchor", "member"),
+                   ("tail", "global"), ("joined", "global"),
+                   ("exact member", "global"),
+                   ("exact member half", "member")):
+        dd = np.abs(C[a_] - X[b_])/pk
+        print("   %-34s" % (a_ + " vs exact " + b_) + "".join(
+            "  %11.4f" % np.max(dd[(x >= lo) & (x <= hi)])
+            for lo, hi in bands) + "  %7.4f" % np.max(dd), flush=True)
+```
+
+```
+nh 7, 9 sites, Nf = nh + 2 = 9, Lanczos steps 600
+  Nf  7 2Sz +1 (4,3) dim  10584: -2.5176275404 -2.4543694616 -2.3985954412
+  Nf  7 2Sz +3 (5,2) dim   4536: -2.3825653226 -2.3004181787 -2.2299054243
+  Nf  8 2Sz +0 (4,4) dim  15876: -2.6219892521 -2.5387834461 -2.5048388479
+  Nf  8 2Sz +2 (5,3) dim  10584: -2.5387834461 -2.4761164874 -2.4350932017
+  Nf  9 2Sz +1 (5,4) dim  15876: -2.6208285831 -2.5411263373 -2.4955615144
+  Nf  9 2Sz +3 (6,3) dim   7056: -2.4803207231 -2.3886742207 -2.3543307496
+  Nf 10 2Sz +0 (5,5) dim  15876: -2.6131522520 -2.5062387948 -2.4854607160
+  Nf 10 2Sz +2 (6,4) dim  10584: -2.5062387948 -2.4664056961 -2.3910609395
+  Nf 11 2Sz +1 (6,5) dim  10584: -2.4823594497 -2.3829029192 -2.3476863020
+  Nf 11 2Sz +3 (7,4) dim   4536: -2.3336934719 -2.2230922358 -2.1894491882
+sectors in 1 s; each lowest minus the global lowest (-2.6219892521 in (4,4)):
+  (4,4) Nf 8 2Sz 0: 0.0000e+00
+  (5,4) Nf 9 2Sz 1: 1.1607e-03
+  (5,5) Nf 10 2Sz 0: 8.8370e-03
+  (5,3) Nf 8 2Sz 2: 8.3206e-02
+  (4,3) Nf 7 2Sz 1: 1.0436e-01
+  (6,4) Nf 10 2Sz 2: 1.1575e-01
+  (6,5) Nf 11 2Sz 1: 1.3963e-01
+  (6,3) Nf 9 2Sz 3: 1.4167e-01
+  (5,2) Nf 7 2Sz 3: 2.3942e-01
+  (7,4) Nf 11 2Sz 3: 2.8830e-01
+exact poles from the lowest state of (5,4), E0 -2.6208285831: sum rule 1.000000000000 (13 s)
+exact poles from the lowest state of (4,4), E0 -2.6219892521: sum rule 1.000000000000 (14 s)
+nh 7 check against ed_dimer.py, member: max difference 7.52e-13 of the peak
+nh 7 check against ed_dimer.py, global: max difference 2.42e-12 of the peak
+
+anchor keep 4000 (7 s), omega_N 0.1059, DEG_TOL*omega_N 1.06e-05; lowest levels of its last shell:
+   0.000000e+00  (8, 0)
+   1.160669e-03  (9, 1)
+   1.160669e-03  (9, -1)
+   8.837000e-03  (10, 0)
+   8.086292e-02  (9, 1)
+   8.086292e-02  (9, -1)
+anchor ground manifold: 1 states
+
+TASK of a^dag_0up alone (nrgmps.task_poles, nkry 90): lowest Ritz energy of P(H-E0)P -1.160669e-03 (its hole weight 3.03e-04, residual 9.7e-16), 1 Ritz energies below 0
+head in Nf 9, 2Sz 1: energy -2.6208285831 (exact -2.6208285831), TASK e0 -2.6208285831, omega_k0 0.29, tail_against_task 0.2634, converged True (55 s)
+   units: peak of exact global         [0.125,0.25]  [0.25,0.5]  [0.5,1]  [1,2]  [2,8]     all
+   TASK vs exact member                     0.0000       0.0000       0.0000       0.0000       0.0000   0.0000
+   TASK vs exact global                     0.5600       0.5282       0.2627       0.0097       0.0059   0.5600
+   anchor vs exact global                   0.0060       0.0073       0.0028       0.0024       0.0016   0.0073
+   anchor vs exact member                   0.5545       0.5219       0.2654       0.0073       0.0062   0.5545
+   tail vs exact global                     0.0060       0.0074       0.0028       0.0024       0.0020   0.0074
+   joined vs exact global                   0.0058       0.0076       0.0073       0.0064       0.0054   0.0076
+   exact member vs exact global             0.5600       0.5282       0.2627       0.0097       0.0059   0.5600
+   exact member half vs exact member        0.0000       0.0000       0.0000       0.0000       0.0000   0.0000
+
+TASK of a^dag_0up alone (nrgmps.task_poles, nkry 90): lowest Ritz energy of P(H-E0)P 1.160669e-03 (its hole weight 8.28e-34, residual 8.0e-17), 0 Ritz energies below 0
+head in Nf 8, 2Sz 0: energy -2.6219892521 (exact -2.6219892521), TASK e0 -2.6219892521, omega_k0 0.29, tail_against_task 0.0028, converged False (50 s)
+   units: peak of exact global         [0.125,0.25]  [0.25,0.5]  [0.5,1]  [1,2]  [2,8]     all
+   TASK vs exact member                     0.5600       0.5282       0.2627       0.0097       0.0059   0.5600
+   TASK vs exact global                     0.0000       0.0000       0.0000       0.0000       0.0000   0.0000
+   anchor vs exact global                   0.0060       0.0073       0.0028       0.0024       0.0016   0.0073
+   anchor vs exact member                   0.5545       0.5219       0.2654       0.0073       0.0062   0.5545
+   tail vs exact global                     0.0060       0.0074       0.0028       0.0071       0.0027   0.0074
+   joined vs exact global                   0.0060       0.0075       0.0033       0.0016       0.0002   0.0075
+   exact member vs exact global             0.5600       0.5282       0.2627       0.0097       0.0059   0.5600
+   exact member half vs exact member        0.0000       0.0000       0.0000       0.0000       0.0000   0.0000
+```
+
+```
+nh 9, 11 sites, Nf = nh + 2 = 11, Lanczos steps 300
+  Nf  9 2Sz +1 (5,4) dim 152460: -2.7185422813 -2.6691554991 -2.6539185840
+  Nf  9 2Sz +3 (6,3) dim  76230: -2.6194295392 -2.5736848495 -2.5493865156
+  Nf 10 2Sz +0 (5,5) dim 213444: -2.7787043529 -2.7209539160 -2.7144439384
+  Nf 10 2Sz +2 (6,4) dim 152460: -2.7209539160 -2.6795424126 -2.6564410374
+  Nf 11 2Sz +1 (6,5) dim 213444: -2.7772719135 -2.7200023915 -2.7121929280
+  Nf 11 2Sz +3 (7,4) dim 108900: -2.6661588805 -2.6368068341 -2.6038299215
+  Nf 12 2Sz +0 (6,6) dim 213444: -2.7739712213 -2.7122210090 -2.7086971357
+  Nf 12 2Sz +2 (7,5) dim 152460: -2.7122210090 -2.6644866557 -2.6425568830
+  Nf 13 2Sz +1 (7,6) dim 152460: -2.7068394651 -2.6447882167 -2.6324713888
+  Nf 13 2Sz +3 (8,5) dim  76230: -2.5842312596 -2.5567338757 -2.5102003070
+sectors in 13 s; each lowest minus the global lowest (-2.7787043529 in (5,5)):
+  (5,5) Nf 10 2Sz 0: 0.0000e+00
+  (6,5) Nf 11 2Sz 1: 1.4324e-03
+  (6,6) Nf 12 2Sz 0: 4.7331e-03
+  (6,4) Nf 10 2Sz 2: 5.7750e-02
+  (5,4) Nf 9 2Sz 1: 6.0162e-02
+  (7,5) Nf 12 2Sz 2: 6.6483e-02
+  (7,6) Nf 13 2Sz 1: 7.1865e-02
+  (7,4) Nf 11 2Sz 3: 1.1255e-01
+  (6,3) Nf 9 2Sz 3: 1.5927e-01
+  (8,5) Nf 13 2Sz 3: 1.9447e-01
+exact poles from the lowest state of (6,5), E0 -2.7772719135: sum rule 1.000000000000 (61 s)
+exact poles from the lowest state of (5,5), E0 -2.7787043529: sum rule 1.000000000000 (61 s)
+
+anchor keep 4000 (10 s), omega_N 0.05189, DEG_TOL*omega_N 5.19e-06; lowest levels of its last shell:
+   0.000000e+00  (10, 0)
+   1.432439e-03  (11, 1)
+   1.432439e-03  (11, -1)
+   4.733132e-03  (12, 0)
+   5.775044e-02  (10, 2)
+   5.775044e-02  (10, -2)
+anchor ground manifold: 1 states
+
+TASK of a^dag_0up alone (nrgmps.task_poles, nkry 90): lowest Ritz energy of P(H-E0)P -1.432439e-03 (its hole weight 9.76e-04, residual 7.9e-12), 1 Ritz energies below 0
+head in Nf 11, 2Sz 1: energy -2.7772719112 (exact -2.7772719135), TASK e0 -2.7772719112, omega_k0 0.29, tail_against_task 0.1117, converged True (181 s)
+   units: peak of exact global         [0.125,0.25]  [0.25,0.5]  [0.5,1]  [1,2]  [2,8]     all
+   TASK vs exact member                     0.0000       0.0000       0.0000       0.0000       0.0000   0.0000
+   TASK vs exact global                     0.2505       0.1912       0.1141       0.0125       0.0053   0.4810
+   anchor vs exact global                   0.0067       0.0069       0.0032       0.0013       0.0008   0.0069
+   anchor vs exact member                   0.2454       0.1843       0.1119       0.0134       0.0060   0.4806
+   tail vs exact global                     0.0067       0.0069       0.0044       0.0050       0.0011   0.0069
+   joined vs exact global                   0.0067       0.0069       0.0077       0.0090       0.0037   0.0090
+   exact member vs exact global             0.2505       0.1912       0.1141       0.0125       0.0053   0.4810
+   exact member half vs exact member        0.0000       0.0000       0.0000       0.0000       0.0000   0.0000
+
+TASK of a^dag_0up alone (nrgmps.task_poles, nkry 90): lowest Ritz energy of P(H-E0)P 1.432440e-03 (its hole weight 1.50e-31, residual 3.4e-12), 0 Ritz energies below 0
+head in Nf 10, 2Sz 0: energy -2.7787043502 (exact -2.7787043529), TASK e0 -2.7787043502, omega_k0 0.29, tail_against_task 0.0043, converged True (170 s)
+   units: peak of exact global         [0.125,0.25]  [0.25,0.5]  [0.5,1]  [1,2]  [2,8]     all
+   TASK vs exact member                     0.2505       0.1912       0.1141       0.0125       0.0053   0.4810
+   TASK vs exact global                     0.0000       0.0000       0.0000       0.0000       0.0000   0.0001
+   anchor vs exact global                   0.0067       0.0069       0.0032       0.0013       0.0008   0.0069
+   anchor vs exact member                   0.2454       0.1843       0.1119       0.0134       0.0060   0.4806
+   tail vs exact global                     0.0067       0.0069       0.0043       0.0050       0.0011   0.0069
+   joined vs exact global                   0.0068       0.0070       0.0028       0.0012       0.0005   0.0070
+   exact member vs exact global             0.2505       0.1912       0.1141       0.0125       0.0053   0.4810
+   exact member half vs exact member        0.0000       0.0000       0.0000       0.0000       0.0000   0.0000
+```
+
+```
+nh 5, 7 sites, Nf = nh + 2 = 7, Lanczos steps 300
+  Nf  5 2Sz +1 (3,2) dim    735: -2.1485552724 -2.0066469487 -1.9330464805
+  Nf  5 2Sz +3 (4,1) dim    245: -1.9194215878 -1.7898147752 -1.7170501186
+  Nf  6 2Sz +0 (3,3) dim   1225: -2.2976966618 -2.2039125375 -2.1227853708
+  Nf  6 2Sz +2 (4,2) dim    735: -2.2039125375 -2.0804845455 -2.0036047141
+  Nf  7 2Sz +1 (4,3) dim   1225: -2.3001009823 -2.2043299679 -2.1323474555
+  Nf  7 2Sz +3 (5,2) dim    441: -2.1323474555 -1.9181447186 -1.8744241726
+  Nf  8 2Sz +0 (4,4) dim   1225: -2.2823461448 -2.1505619859 -2.0408565592
+  Nf  8 2Sz +2 (5,3) dim    735: -2.1505619859 -2.0354509092 -1.9298522635
+  Nf  9 2Sz +1 (5,4) dim    735: -2.0374901546 -1.9157496617 -1.8577203586
+  Nf  9 2Sz +3 (6,3) dim    245: -1.8577203586 -1.6638638876 -1.6317952265
+sectors in 0 s; each lowest minus the global lowest (-2.3001009823 in (4,3)):
+  (4,3) Nf 7 2Sz 1: 0.0000e+00
+  (3,3) Nf 6 2Sz 0: 2.4043e-03
+  (4,4) Nf 8 2Sz 0: 1.7755e-02
+  (4,2) Nf 6 2Sz 2: 9.6188e-02
+  (5,3) Nf 8 2Sz 2: 1.4954e-01
+  (3,2) Nf 5 2Sz 1: 1.5155e-01
+  (5,2) Nf 7 2Sz 3: 1.6775e-01
+  (5,4) Nf 9 2Sz 1: 2.6261e-01
+  (4,1) Nf 5 2Sz 3: 3.8068e-01
+  (6,3) Nf 9 2Sz 3: 4.4238e-01
+exact poles from the lowest state of (4,3), E0 -2.3001009823: sum rule 1.000000000000 (0 s)
+
+anchor keep 4000 (4 s), omega_N 0.2402, DEG_TOL*omega_N 2.4e-05; lowest levels of its last shell:
+   0.000000e+00  (7, -1)
+   0.000000e+00  (7, 1)
+   2.404320e-03  (6, 0)
+   1.775484e-02  (8, 0)
+   9.577101e-02  (7, -1)
+   9.577101e-02  (7, 1)
+anchor ground manifold: 2 states
+
+TASK of a^dag_0up alone (nrgmps.task_poles, nkry 90): lowest Ritz energy of P(H-E0)P 8.172244e-14 (its hole weight 6.84e-30, residual 3.1e-07), 0 Ritz energies below 0
+head in Nf 7, 2Sz 1: energy -2.3001009823 (exact -2.3001009823), TASK e0 -2.3001009823, omega_k0 0.29, tail_against_task 0.0028, converged False (4 s)
+   units: peak of exact global         [0.125,0.25]  [0.25,0.5]  [0.5,1]  [1,2]  [2,8]     all
+   TASK vs exact member                     0.0000       0.0000       0.0000       0.0000       0.0000   0.0000
+   TASK vs exact global                     0.0000       0.0000       0.0000       0.0000       0.0000   0.0000
+   anchor vs exact global                   0.0019       0.0048       0.0025       0.0012       0.0001   0.0048
+   anchor vs exact member                   0.0019       0.0048       0.0025       0.0012       0.0001   0.0048
+   tail vs exact global                     0.0019       0.0046       0.0028       0.0200       0.0223   0.0223
+   joined vs exact global                   0.0019       0.0047       0.0027       0.0015       0.0003   0.0051
+   exact member vs exact global             0.0000       0.0000       0.0000       0.0000       0.0000   0.0000
+   exact member half vs exact member        0.0000       0.0000       0.0000       0.0000       0.0000   0.0000
+nh 6, 8 sites, Nf = nh + 2 = 8, Lanczos steps 300
+  Nf  6 2Sz +0 (3,3) dim   3136: -2.3703434609 -2.3095373557 -2.2513030080
+  Nf  6 2Sz +2 (4,2) dim   1960: -2.3095373557 -2.1896768699 -2.1492514223
+  Nf  7 2Sz +1 (4,3) dim   3920: -2.4627574651 -2.3859522527 -2.3050571832
+  Nf  7 2Sz +3 (5,2) dim   1568: -2.3050571832 -2.1844940870 -2.1175925553
+  Nf  8 2Sz +0 (4,4) dim   4900: -2.5297586648 -2.4189255474 -2.3585187053
+  Nf  8 2Sz +2 (5,3) dim   3136: -2.4189255474 -2.3438507496 -2.2754579512
+  Nf  9 2Sz +1 (5,4) dim   3920: -2.4379099852 -2.3369328604 -2.2833351704
+  Nf  9 2Sz +3 (6,3) dim   1568: -2.2833351704 -2.1187017515 -2.0979320578
+  Nf 10 2Sz +0 (5,5) dim   3136: -2.3392003403 -2.2094477698 -2.1611016829
+  Nf 10 2Sz +2 (6,4) dim   1960: -2.2094477698 -2.1508161288 -2.0398705328
+sectors in 0 s; each lowest minus the global lowest (-2.5297586648 in (4,4)):
+  (4,4) Nf 8 2Sz 0: 0.0000e+00
+  (4,3) Nf 7 2Sz 1: 6.7001e-02
+  (5,4) Nf 9 2Sz 1: 9.1849e-02
+  (5,3) Nf 8 2Sz 2: 1.1083e-01
+  (3,3) Nf 6 2Sz 0: 1.5942e-01
+  (5,5) Nf 10 2Sz 0: 1.9056e-01
+  (4,2) Nf 6 2Sz 2: 2.2022e-01
+  (5,2) Nf 7 2Sz 3: 2.2470e-01
+  (6,3) Nf 9 2Sz 3: 2.4642e-01
+  (6,4) Nf 10 2Sz 2: 3.2031e-01
+exact poles from the lowest state of (4,4), E0 -2.5297586648: sum rule 1.000000000000 (1 s)
+
+anchor keep 4000 (5 s), omega_N 0.1591, DEG_TOL*omega_N 1.59e-05; lowest levels of its last shell:
+   0.000000e+00  (8, 0)
+   6.700120e-02  (7, -1)
+   6.700120e-02  (7, 1)
+   9.184868e-02  (9, -1)
+   9.184868e-02  (9, 1)
+   1.108331e-01  (8, -2)
+anchor ground manifold: 1 states
+
+TASK of a^dag_0up alone (nrgmps.task_poles, nkry 90): lowest Ritz energy of P(H-E0)P 6.700120e-02 (its hole weight 8.55e-02, residual 6.9e-13), 0 Ritz energies below 0
+head in Nf 8, 2Sz 0: energy -2.5297586648 (exact -2.5297586648), TASK e0 -2.5297586648, omega_k0 0.29, tail_against_task 0.0038, converged False (15 s)
+   units: peak of exact global         [0.125,0.25]  [0.25,0.5]  [0.5,1]  [1,2]  [2,8]     all
+   TASK vs exact member                     0.0000       0.0000       0.0000       0.0000       0.0000   0.0000
+   TASK vs exact global                     0.0000       0.0000       0.0000       0.0000       0.0000   0.0000
+   anchor vs exact global                   0.0084       0.0110       0.0028       0.0028       0.0010   0.0110
+   anchor vs exact member                   0.0084       0.0110       0.0028       0.0028       0.0010   0.0110
+   tail vs exact global                     0.0088       0.0101       0.0038       0.0068       0.0065   0.0101
+   joined vs exact global                   0.0088       0.0101       0.0037       0.0012       0.0002   0.0101
+   exact member vs exact global             0.0000       0.0000       0.0000       0.0000       0.0000   0.0000
+   exact member half vs exact member        0.0000       0.0000       0.0000       0.0000       0.0000   0.0000
+nh 8, 10 sites, Nf = nh + 2 = 10, Lanczos steps 300
+  Nf  8 2Sz +0 (4,4) dim  44100: -2.6492394940 -2.5884406232 -2.5659929032
+  Nf  8 2Sz +2 (5,3) dim  30240: -2.5884406232 -2.5313593251 -2.5043679945
+  Nf  9 2Sz +1 (5,4) dim  52920: -2.6942753033 -2.6331633702 -2.6039716064
+  Nf  9 2Sz +3 (6,3) dim  25200: -2.5727768936 -2.5169851921 -2.4849013874
+  Nf 10 2Sz +0 (5,5) dim  63504: -2.7338127877 -2.6534885390 -2.6425004425
+  Nf 10 2Sz +2 (6,4) dim  44100: -2.6534885390 -2.6118921653 -2.5688592598
+  Nf 11 2Sz +1 (6,5) dim  52920: -2.6856682519 -2.6084008926 -2.5930493054
+  Nf 11 2Sz +3 (7,4) dim  25200: -2.5530354356 -2.5013050806 -2.4612320617
+  Nf 12 2Sz +0 (6,6) dim  44100: -2.6351205340 -2.5481967045 -2.5414781526
+  Nf 12 2Sz +2 (7,5) dim  30240: -2.5481967045 -2.5038898510 -2.4523145752
+sectors in 2 s; each lowest minus the global lowest (-2.7338127877 in (5,5)):
+  (5,5) Nf 10 2Sz 0: 0.0000e+00
+  (5,4) Nf 9 2Sz 1: 3.9537e-02
+  (6,5) Nf 11 2Sz 1: 4.8145e-02
+  (6,4) Nf 10 2Sz 2: 8.0324e-02
+  (4,4) Nf 8 2Sz 0: 8.4573e-02
+  (6,6) Nf 12 2Sz 0: 9.8692e-02
+  (5,3) Nf 8 2Sz 2: 1.4537e-01
+  (6,3) Nf 9 2Sz 3: 1.6104e-01
+  (7,4) Nf 11 2Sz 3: 1.8078e-01
+  (7,5) Nf 12 2Sz 2: 1.8562e-01
+exact poles from the lowest state of (5,5), E0 -2.7338127877: sum rule 1.000000000000 (17 s)
+
+anchor keep 4000 (8 s), omega_N 0.07365, DEG_TOL*omega_N 7.36e-06; lowest levels of its last shell:
+   0.000000e+00  (10, 0)
+   3.953749e-02  (9, 1)
+   3.953749e-02  (9, -1)
+   4.814454e-02  (11, 1)
+   4.814454e-02  (11, -1)
+   8.032425e-02  (10, 0)
+anchor ground manifold: 1 states
+
+TASK of a^dag_0up alone (nrgmps.task_poles, nkry 90): lowest Ritz energy of P(H-E0)P 3.953749e-02 (its hole weight 2.16e-02, residual 3.6e-15), 0 Ritz energies below 0
+head in Nf 10, 2Sz 0: energy -2.7338127870 (exact -2.7338127877), TASK e0 -2.7338127870, omega_k0 0.29, tail_against_task 0.0046, converged True (112 s)
+   units: peak of exact global         [0.125,0.25]  [0.25,0.5]  [0.5,1]  [1,2]  [2,8]     all
+   TASK vs exact member                     0.0000       0.0000       0.0000       0.0000       0.0000   0.0000
+   TASK vs exact global                     0.0000       0.0000       0.0000       0.0000       0.0000   0.0000
+   anchor vs exact global                   0.0098       0.0094       0.0046       0.0017       0.0009   0.0098
+   anchor vs exact member                   0.0098       0.0094       0.0046       0.0017       0.0009   0.0098
+   tail vs exact global                     0.0098       0.0094       0.0046       0.0020       0.0009   0.0098
+   joined vs exact global                   0.0098       0.0094       0.0052       0.0007       0.0002   0.0098
+   exact member vs exact global             0.0000       0.0000       0.0000       0.0000       0.0000   0.0000
+   exact member half vs exact member        0.0000       0.0000       0.0000       0.0000       0.0000   0.0000
+```
+
+`extra.py`:
+
+```python
+"""Lead of finding 5, last step. (A) nh 7: the anchor at keep 4000 and 2000
+with 200 and 2000 bins per decade, and the tail of the head in its ground
+sector (Nf 8) with 2000 bins, against the exact ground-state curve of
+ed_sector.py: is their common 0.006 the mesh or the keep? (B) The heads in
+their ground sector at nh 5, 6, 7: which certificate sets converged False.
+(C) nh 9: the head in its ground sector (Nf 10) at join_factor 0.5 and at
+the default join, against the exact ground-state curve."""
+import sys, time, warnings
+sys.path.insert(0, "/l/ladovj1/night/lead/tests")
+import numpy as np
+from dmrgpy import nrgclustermps as ncm, nrgspectral
+from test_impurity_cluster_nrg import CLUSTERS, cluster_shell
+from test_nrgclustermps import TD, hcluster, wilson
+
+MU, k, TIPS = 0.3, "o0_up", {"o0": 0}
+model = CLUSTERS["dimer"]
+B = ncm.CHECK_B
+bands = ((0.125, 0.25), (0.25, 0.5), (0.5, 1.0), (1.0, 2.0), (2.0, 8.0))
+GROUND = {5: 7, 6: 8, 7: 8, 9: 10}
+
+def exact(nh):
+    d = np.load("/l/ladovj1/night/lead/lead_task/ed_sector_nh%d.npz" % nh)
+    return d["global_om"], d["global_wt"]
+
+def head(nh, nf):
+    eps, t = wilson(nh)
+    fc = ncm.cluster_head_chain(hcluster(model), [1.0, 0.0], TD, eps, t,
+                                mu=MU, itensor_version=3, maxm=256,
+                                nsweeps=10)
+    np.random.seed(0)
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        return ncm.sector_state(fc, nf)
+
+def run(c, jf=None, **kw):
+    t0 = time.time()
+    with warnings.catch_warnings(record=True) as wl:
+        warnings.simplefilter("always")
+        r, info = ncm.head_tail_poles(c, 1, TIPS, keep=2000, Lambda=2.0,
+                                      info=True, check_basis=False,
+                                      join_factor=jf, **kw)
+    msgs = [str(w.message)[:150] for w in wl
+            if "Experimental" not in type(w.message).__name__]
+    return r, info, msgs, time.time() - t0
+
+def certificates(info, msgs):
+    tat = info["tail_against_task"]
+    kr = info["task_krylov"][k]
+    hc = info["handover_change"]
+    print("   converged %s | handover_change %s | tail_against_task %s | "
+          "task_missing %.1e | TASK krylov converged %s, blocks %s"
+          % (info["converged"], None if hc is None else "%.4f" % hc["max"],
+             None if tat is None else "%.4f" % tat["max"],
+             info["task_missing"][k], kr["converged"], kr["blocks"]))
+    for m in msgs:
+        print("   warning:", m)
+
+def row(name, A, X, x, pk):
+    d = np.abs(A - X)/pk
+    print("   %-44s" % name + "".join(
+        "  %7.4f" % np.max(d[(x >= lo) & (x <= hi)]) for lo, hi in bands)
+        + "  %7.4f" % np.max(d), flush=True)
+
+hdr = "   %-44s" % "vs exact ground state, units of its peak" + "".join(
+    "  [%.3g,%.3g]" % bd for bd in bands) + "  all"
+
+# (A) nh 7: mesh or keep
+nh = 7
+d7 = np.load("/l/ladovj1/night/lead/lead_task/ed_dimer_nh7.npz")
+es, om0 = d7["es"], float(d7["om0"])
+x = np.abs(es)/om0
+X = nrgspectral.curve(es, *exact(nh), b=B)
+pk = np.max(np.abs(X))
+eps, t = wilson(nh)
+st = cluster_shell(model, [1.0, 0.0], TIPS, mu=MU)
+st = nrgspectral.StartShell(st.E, st.F, st.ops, st.shift, anti=st.anti,
+                            omega=0.5, info=st.info)
+print("(A) nh 7, grid of ed_dimer.py, omega_k0 %.4g" % om0)
+print(hdr)
+for keep in (4000, 2000):
+    for bpd in (200, 2000):
+        t0 = time.time()
+        rr = nrgspectral.spectral_poles(st, eps, np.concatenate([[TD], t]),
+                                        keep=keep, T=0.0,
+                                        bins_per_decade=bpd)
+        row("anchor keep %d, %d bins/decade (%.0f s)"
+            % (keep, bpd, time.time() - t0),
+            nrgspectral.curve(es, *rr.by_operator[k], b=B), X, x, pk)
+c, e0 = head(nh, GROUND[nh])
+for bpd in (200, 2000):
+    r, info, msgs, dt = run(c, bins_per_decade=bpd)
+    row("tail of the Nf 8 head, keep 2000, %d bins" % bpd,
+        nrgspectral.curve(es, *r.tail.by_operator[k], b=B), X, x, pk)
+    row("joined, same", nrgspectral.curve(es, *r.by_operator[k], b=B), X,
+        x, pk)
+
+# (B) the certificates of the heads in their ground sector
+print("\n(B) certificates of the heads in their ground sector, default join")
+for nh in (5, 6, 7):
+    c, e0 = head(nh, GROUND[nh])
+    r, info, msgs, dt = run(c)
+    print(" nh %d, head Nf %d (%.0f s):" % (nh, GROUND[nh], dt))
+    certificates(info, msgs)
+
+# (C) nh 9, the head in Nf 10 at join_factor 0.5 and the default
+nh = 9
+c, e0 = head(nh, GROUND[nh])
+print("\n(C) nh 9, head Nf 10, energy %.10f" % e0)
+print(hdr)
+for jf in (None, 0.5):
+    r, info, msgs, dt = run(c, jf=jf)
+    es = ncm._check_grid(c, r.tail)
+    x = np.abs(es)/r.omega_k0
+    X = nrgspectral.curve(es, *exact(nh), b=B)
+    pk = np.max(np.abs(X))
+    row("joined, join_factor %s (%.0f s)" % (jf, dt),
+        nrgspectral.curve(es, *r.by_operator[k], b=B), X, x, pk)
+    certificates(info, msgs)
+```
+
+```
+(A) nh 7, grid of ed_dimer.py, omega_k0 0.29
+   vs exact ground state, units of its peak      [0.125,0.25]  [0.25,0.5]  [0.5,1]  [1,2]  [2,8]  all
+   anchor keep 4000, 200 bins/decade (6 s)        0.0060   0.0073   0.0028   0.0024   0.0016   0.0073
+   anchor keep 4000, 2000 bins/decade (6 s)       0.0004   0.0006   0.0004   0.0007   0.0009   0.0009
+   anchor keep 2000, 200 bins/decade (1 s)        0.0060   0.0074   0.0028   0.0024   0.0020   0.0074
+   anchor keep 2000, 2000 bins/decade (1 s)       0.0004   0.0006   0.0006   0.0016   0.0017   0.0017
+   tail of the Nf 8 head, keep 2000, 200 bins     0.0060   0.0074   0.0028   0.0071   0.0027   0.0074
+   joined, same                                   0.0060   0.0075   0.0033   0.0016   0.0002   0.0075
+   tail of the Nf 8 head, keep 2000, 2000 bins    0.0005   0.0006   0.0025   0.0068   0.0026   0.0068
+   joined, same                                   0.0005   0.0006   0.0005   0.0002   0.0002   0.0006
+
+(B) certificates of the heads in their ground sector, default join
+ nh 5, head Nf 7 (1 s):
+   converged False | handover_change 0.7734 | tail_against_task 0.0028 | task_missing 0.0e+00 | TASK krylov converged True, blocks [30, 25]
+   warning: head_tail_poles: below omega_k0/2 the tail curve of o0_up changes by 0.773 of the peak between the hand-over at k0=1 and at k0=2 (handover_change, pro
+ nh 6, head Nf 8 (4 s):
+   converged False | handover_change 0.8278 | tail_against_task 0.0038 | task_missing -1.1e-16 | TASK krylov converged True, blocks [25, 25]
+   warning: head_tail_poles: below omega_k0/2 the tail curve of o0_up changes by 0.828 of the peak between the hand-over at k0=1 and at k0=2 (handover_change, pro
+ nh 7, head Nf 8 (20 s):
+   converged False | handover_change 0.2160 | tail_against_task 0.0028 | task_missing 8.9e-16 | TASK krylov converged True, blocks [35, 35]
+   warning: head_tail_poles: below omega_k0/2 the tail curve of o0_up changes by 0.216 of the peak between the hand-over at k0=1 and at k0=2 (handover_change, pro
+
+(C) nh 9, head Nf 10, energy -2.7787043503
+   vs exact ground state, units of its peak      [0.125,0.25]  [0.25,0.5]  [0.5,1]  [1,2]  [2,8]  all
+   joined, join_factor None (69 s)                0.0068   0.0070   0.0028   0.0012   0.0005   0.0070
+   converged True | handover_change 0.0045 | tail_against_task 0.0043 | task_missing -1.7e-15 | TASK krylov converged True, blocks [35, 35]
+   joined, join_factor 0.5 (69 s)                 0.0067   0.0071   0.0007   0.0002   0.0000   0.0071
+   converged True | handover_change 0.0045 | tail_against_task 0.0069 | task_missing -1.7e-15 | TASK krylov converged True, blocks [35, 35]
+   warning: head_tail_poles: join_factor=0.5 hands TASK the energies from 0.5 omega_k0 up, where no certificate compares it with the tail (basis_change reads the 
+```
 
 ### 6. The check of single-precision products never reaches the result: `converged` stays True and `info` holds no certificate while the check reads 0.011 to 0.014 against its bound of 3e-4
 
@@ -2049,8 +3403,9 @@ padded to: [4, 16, 48, 48, 48, 16, 4]
 **Status**: FIXED in part in cb4fa940: the warning names the band it reads,
 omega_k0/2. `join_factor` above 1 is still accepted: on the 7-site head
 with the tail at keep 2000, f = 2 and 4 were 0.0031 and 0.0023 off the
-exact route, below the default join (finding 5, the hunter's
-`r10`). No number moves.
+exact route, below the default join (the hunter's `r10`, on the head
+forced into Nf = nh + 2 of finding 5, where a larger join gives the
+wrong state's TASK less share). No number moves.
 
 **Where**: `src/dmrgpy/nrgclustermps.py` (`_phase_b`, the band
 |w| < 0.5 min(omega_k0, omega_k0') and the warning).
@@ -2235,14 +3590,14 @@ Gamma 0.01, B 2e-09, T 5.0e-10, Lambda 2: n_up keep 2000 0.026201, keep 3000 0.0
 - **The cold sector solve of a chain with a hidden charge** (known, see
   Scope) is still silent; the three options are in the morning report
   of the night.
-- **TASK on the exact 7-site dimer head is about half the peak off the
-  exact route below omega_k0/2** (lens `nrg-mps`, finding 5), with its
-  Krylov stop passed and no missing weight; on 9 sites 0.11 to 0.25, on
-  8 sites 0.005 to 0.010. The default join hides it, since the tail
-  carries those energies. The cause was not looked for.
 - **The tail at keep 300 on the 7-site head is 0.04 to 0.08 of the peak
   off the exact route with `converged` True** (lens `nrg-mps`, the
-  hunter's `r8`), the keep of the tail, outside the lens.
+  hunter's `r8`, on the head forced into Nf = nh + 2 of finding 5), the
+  keep of the tail, outside the lens.
+- **The exact-shell anchor of finding 5 is 0.003 to 0.010 of the peak
+  off the exact diagonalization below omega_k0 on 6 to 9 Wilson sites**
+  at 200 bins per decade; on 7 sites this is the mesh (4e-4 to 9e-4 at
+  2000 bins), on the other sizes mesh and keep were not separated.
 - **On the short heads of the tests (5 and 6 Wilson sites)
   `handover_change` reads 0.77 to 0.86 while the curve is 0.002 to 0.005
   off the exact route**: a false alarm that warns and names maxm, from
