@@ -4958,6 +4958,126 @@ Gamma 0.01, B 2e-09, T 5.0e-10, Lambda 2: n_up keep 2000 0.026201, keep 3000 0.0
   `handover_change` reads 0.77 to 0.86 while the curve is 0.002 to 0.005
   off the exact route**: a false alarm that warns and names maxm, from
   the Schmidt rank at k0 + 1 that the right part of a short head limits.
+  Measured after the record on the 7-site head in its ground sector
+  (Nf = 8 at maxm 256, an exact head): the hand-over basis holds 203
+  states at k0 = 1 and 202 at k0 = 2, of 1024 in that block, both below
+  maxm. Below omega_k0/2 the tail at k0 = 1 is 0.0078 of the peak off the
+  exact-shell route (the mesh) and the one at k0 = 2 is 0.186 off, so
+  `handover_change` (0.185) reads the poor later hand-over and raising
+  maxm changes nothing. The doublet head (Nf = 9) joins its flip image
+  and holds 444 states at k0 = 2, 0.0082 off. At nh 8 and 9 the right
+  heads pass (0.0045 at nh 9, the diagnosis of finding 5). Since abff9adf
+  the warning names nh as well as maxm; `converged` stays False, since
+  without a reference the route cannot tell which hand-over is the poor
+  one.
+
+```python
+"""Lead of finding 5: on the dimer of the tests on 7 Wilson sites (9 sites,
+maxm 256 is exact: 4^4 at the middle bond) the head in the lowest sector
+Nf = 8 has handover_change 0.16 to 0.22 while its joined curve is within
+0.008 of the exact-shell route. Hypothesis: the block at k0 = 1 (2 cluster
+orbitals + Wilson sites 0, 1: 4^4 = 256 states) is whole, so the hand-over
+at k0 is exact, and the one at k0 + 1 = 2 (4^5 = 1024 states) is cut to
+the Schmidt space of the state (at most 256 states). Then handover_change
+measures the cut of the later hand-over, not an error of the result at k0.
+Here: the tail of each hand-over alone (tail_poles, as handover_change
+reads it), at
+k0 = 1 and 2, against the exact-shell route below omega_k0/2, with the size
+of the hand-over basis and whether shell 0 of the tail was cut."""
+import sys, time, warnings
+sys.path.insert(0, "/l/ladovj1/night/gate2/tests")
+import numpy as np
+from dmrgpy import nrgclustermps as ncm, nrgspectral
+from test_impurity_cluster_nrg import CLUSTERS, cluster_shell
+from test_nrgclustermps import TD, hcluster, wilson
+
+NH, MU, TIPS, k = 7, 0.3, {"o0": 0}, "o0_up"
+model = CLUSTERS["dimer"]
+eps, t = wilson(NH)
+st = cluster_shell(model, [1.0, 0.0], TIPS, mu=MU)
+st = nrgspectral.StartShell(st.E, st.F, st.ops, st.shift, anti=st.anti,
+                            omega=0.5, info=st.info)
+rr = nrgspectral.spectral_poles(st, eps, np.concatenate([[TD], t]),
+                                keep=4000, T=0.0, bins_per_decade=2000)
+fc = ncm.cluster_head_chain(hcluster(model), [1.0, 0.0], TD, eps, t, mu=MU,
+                            itensor_version=3, maxm=256, nsweeps=10)
+for nf in (8, 9):
+    np.random.seed(0)
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        c, e0 = ncm.sector_state(fc, nf)
+    print("Nf %d: E %.10f, bond dimensions %s" % (
+        nf, e0, [int(x) for x in getattr(c, "head_bonds", [])] or "n/a"),
+        flush=True)
+    A, om = {}, {}
+    for k0 in (1, 2):
+        t0 = time.time()
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore")
+            r = ncm.tail_poles(c, k0, TIPS, keep=2000)
+        A[k0], om[k0] = r, r.omega_k0
+        print("   k0 %d (%.0f s): chi %s, start shell cut %s, nkept[:3] %s, "
+              "omega_k0 %.4g" % (k0, time.time() - t0, r.chi,
+                                 bool(r.cut[0]), list(r.nkept[:3]),
+                                 r.omega_k0), flush=True)
+    lo = 0.5*min(om[1], om[2])
+    x = np.logspace(np.log10(lo/64), np.log10(lo), 300)
+    es = np.concatenate([-x[::-1], x])
+    X = nrgspectral.curve(es, *rr.by_operator[k], b=ncm.CHECK_B)
+    pk = np.max(np.abs(X))
+    C = {k0: nrgspectral.curve(es, *A[k0].by_operator[k], b=ncm.CHECK_B)
+         for k0 in (1, 2)}
+    print("   below omega_k0/2, in units of the exact peak: tail k0=1 vs "
+          "exact %.4f, tail k0=2 vs exact %.4f, k0=1 vs k0=2 %.4f"
+          % (np.max(np.abs(C[1] - X))/pk, np.max(np.abs(C[2] - X))/pk,
+             np.max(np.abs(C[1] - C[2]))/pk), flush=True)
+```
+
+```
+Nf 8: E -2.6219892521, bond dimensions n/a
+   k0 1 (1 s): chi 203, start shell cut False, nkept[:3] [np.int64(203), np.int64(812), np.int64(2000)], omega_k0 0.29
+   k0 2 (1 s): chi 202, start shell cut False, nkept[:3] [np.int64(202), np.int64(808), np.int64(2002)], omega_k0 0.2769
+   below omega_k0/2, in units of the exact peak: tail k0=1 vs exact 0.0078, tail k0=2 vs exact 0.1857, k0=1 vs k0=2 0.1850
+Nf 9: E -2.6208285831, bond dimensions n/a
+   k0 1 (1 s): chi 256, start shell cut False, nkept[:3] [np.int64(256), np.int64(1024), np.int64(2000)], omega_k0 0.29
+   k0 2 (1 s): chi 444, start shell cut False, nkept[:3] [np.int64(444), np.int64(1776), np.int64(2000)], omega_k0 0.2769
+   below omega_k0/2, in units of the exact peak: tail k0=1 vs exact 0.0078, tail k0=2 vs exact 0.0082, k0=1 vs k0=2 0.0010
+```
+
+The warning with its new text on the same head:
+
+```python
+"""The hand-over warning on the right 7-site head (Nf = 8) of k0_whole.py,
+read once with its new text."""
+import sys, warnings
+sys.path.insert(0, "/l/ladovj1/night/gate2/tests")
+import numpy as np
+from dmrgpy import nrgclustermps as ncm
+from test_impurity_cluster_nrg import CLUSTERS
+from test_nrgclustermps import TD, hcluster, wilson
+
+eps, t = wilson(7)
+fc = ncm.cluster_head_chain(hcluster(CLUSTERS["dimer"]), [1.0, 0.0], TD, eps,
+                            t, mu=0.3, itensor_version=3, maxm=256, nsweeps=10)
+np.random.seed(0)
+with warnings.catch_warnings():
+    warnings.simplefilter("ignore")
+    c, e0 = ncm.sector_state(fc, 8)
+with warnings.catch_warnings(record=True) as wl:
+    warnings.simplefilter("always")
+    r, info = ncm.head_tail_poles(c, 1, {"o0": 0}, keep=2000, Lambda=2.0,
+                                  info=True)
+for w in wl:
+    if "Experimental" not in type(w.message).__name__:
+        print(type(w.message).__name__ + ":", w.message)
+print("converged", info["converged"], "handover_change %.4f"
+      % info["handover_change"]["max"])
+```
+
+```
+RuntimeWarning: head_tail_poles: below omega_k0/2 the tail curve of o0_up changes by 0.216 of the peak between the hand-over at k0=1 and at k0=2 (handover_change, provisional bound 0.05); raise maxm (maxm=256), since a later hand-over needs a larger basis, or add Wilson sites to the head (nh=7) when the cut at k0=2 sits close to its end, where the few sites after it cap the hand-over basis below maxm
+converged False handover_change 0.2160
+```
 
 ## Ruled out
 
