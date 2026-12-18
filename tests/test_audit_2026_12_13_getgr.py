@@ -130,11 +130,12 @@ def test_python_matches_the_exact_green_function(n, i, j, t2, v):
     if v == 0.0:
         assert err < 1e-3
     else:
-        # next to a pole (w = -2.625) two solves miss their certificate,
-        # 4.2e-3 off on "python" and v3 alike and not cured by more
-        # sweeps (measured 2026-12-13): the result must come warned
+        # next to a pole (w = -2.625) two solves missed their certificate,
+        # 4.2e-3 off on "python" and v3 alike (measured 2026-12-13); t2
+        # skips a site, and since the start expansion of 2026-12-18b the
+        # solves recover. A result above 1e-3 must come warned.
         assert err < 1e-2
-        assert any("certificate" in str(x.message) for x in w)
+        assert err < 1e-3 or any("certificate" in str(x.message) for x in w)
 
 
 def test_spectral_function_is_minus_im_over_pi_and_positive():
