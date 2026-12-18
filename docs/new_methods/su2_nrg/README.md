@@ -523,14 +523,23 @@ carry Gamma (1 + F) and Gamma (1 - F) with Gamma = 0.05. 20 pairs at
 Lambda = 4, D = 1, z = 0, step "pair", T = 0, keep 1600, one twist,
 41 shells. On D22 on one core with BLAS on one thread:
 
-| route | time | peak | stored |
-|---|---|---|---|
-| abelian | 112.1 s | 2.57 GB | 1.93 GB |
-| multiplets | 21.9 s | 0.87 GB | 0.67 GB |
+| step | T | route | time | peak | stored |
+|---|---|---|---|---|---|
+| pair | 0 | abelian | 112.1 s | 2.57 GB | 1.93 GB |
+| pair | 0 | multiplets | 21.9 s | 0.87 GB | 0.67 GB |
+| pair | 1e-5 | abelian | 158.7 s | 2.81 GB | 2.18 GB |
+| pair | 1e-5 | multiplets | 33.6 s | 0.97 GB | 0.73 GB |
+| interleaved | 0 | abelian | 8.5 s | 0.67 GB | 0.55 GB |
+| interleaved | 0 | multiplets | 2.5 s | 0.30 GB | 0.21 GB |
 
-So the multiplets are 5.1 times faster with 3 times less memory. The
-kept states are the same on every shell, the curves (b = 0.3, above the
-floor) differ by 4.9e-14 of the peak for o0 and 1.2e-14 for o1, and the
-totals equal the sum rule to 3e-15 on both routes. This is about the
-gain of one bath on the hub cluster of section 6 (5.0 times at keep
+So on step "pair" the multiplets are 5.1 times faster at T = 0 and 4.7
+times at T = 1e-5, with 3 times less memory. The kept states are the
+same on every shell, the curves (b = 0.3, above the floor at T = 0)
+differ by 4.9e-14 of the peak for o0 and 1.2e-14 for o1 at T = 0, and by
+8.4e-14 and 4.9e-14 at T = 1e-5, and the totals equal the sum rule to
+7e-15 on both routes. The interleaved step is cheaper on both routes,
+since it cuts after every site: the shell of a B site holds 4 keep
+states there, against 16 keep on step "pair", whose A site is not cut.
+There the gain is 3.4 times in time and 2.2 in memory (curves 4.6e-14
+and 6.2e-14 apart). On step "pair" this is about the gain of one bath on the hub cluster of section 6 (5.0 times at keep
 3000), as expected, since each step is a step of one site.
