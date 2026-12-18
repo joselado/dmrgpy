@@ -323,10 +323,19 @@ def dynamical_correlator_moments(self,name=None,delta=1e-1,i=0,j=0,**kwargs):
                 self.kpm_truncate_dK,self.kpm_truncate_nsweeps,self.kpm_truncate_threshold)
     else:
         _sync_kpm_energy_truncation(self)
-        moments,emin,emax,scale,n = self._session.kpm_dynamical_correlator(
-                mi.to_terms(),mj.to_terms(),
-                kpm_bond_dimension(self),self.kpm_scale,self.kpm_accelerate,
-                n_scale,delta,self.kpmcutoff)
+        try:
+            moments,emin,emax,scale,n = self._session.kpm_dynamical_correlator(
+                    mi.to_terms(),mj.to_terms(),
+                    kpm_bond_dimension(self),self.kpm_scale,self.kpm_accelerate,
+                    n_scale,delta,self.kpmcutoff)
+        finally:
+            # The flag holds for this call only. The "python" session reads
+            # it in _takes_sketch for every later operation, and kpmsector's
+            # general_kpm does not push it, so a flag left on ran later
+            # applies on the deterministic route and a later KPM in a sector
+            # truncated and without its checks (2026-12-18b audit).
+            if self.kpm_energy_truncate:
+                _sync_kpm_energy_truncation(self, enabled=False)
         if not self.kpm_energy_truncate:
             gap = getattr(self._session,"kpm_doubling_gap",None)
             check_kpm_truncation(self,gap() if callable(gap) else gap)

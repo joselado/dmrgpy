@@ -180,15 +180,18 @@ def purification_key(tc,T):
     (whose set_hamiltonian() drops the state): the temperature T (a float),
     the anneal_* settings, whether anneal_step and anneal_order are set on
     the instance (auto_anneal_method() reads that, not their values), the
-    mode, the backend of MBChain and its solver settings
-    (groundstate.solver_key()). anneal_options enters as a frozen copy, so
-    that an edit of the dict in place is a new key."""
+    mode, the backend of MBChain, its solver settings
+    (groundstate.solver_key()) and its compress_method, which every factor
+    of the Taylor anneal reads through apply_operator while DMRG does not,
+    so it is here and not in solver_key. anneal_options enters as a frozen
+    copy, so that an edit of the dict in place is a new key."""
     from . import groundstate
     sc = tc.MBChain
     configured = tuple(k in vars(tc) for k in ("anneal_step","anneal_order"))
     return (float(T),tc.anneal_step,tc.anneal_order,configured,
             tc.anneal_method,_frozen(dict(tc.anneal_options or {})),tc.mode,
-            sc.itensor_version,groundstate.solver_key(sc))
+            sc.itensor_version,groundstate.solver_key(sc),
+            getattr(sc,"compress_method","auto"))
 
 
 def _frozen(x):
