@@ -354,7 +354,8 @@ below.
   and the "python" solve warns that the ground state did not converge.
   A rule for this floor of the state is open: its error, relative to the
   peak, was 1.1 to 4.1 times sigma^2 = ||(H - E0)|psi>||^2 on the Hubbard
-  chain (12 and 16 sites, maxm 8 to 32, 16 cells) and 3.7 to 131 times
+  chain (12 and 16 sites, maxm 8 to 32, 14 cells and three more solves)
+  and 3.7 to 131 times
   on the J1-J2 chain (9 cells, the ratio growing as the state improves),
   the two-site part of sigma^2 is 15% of it on the 16-site Hubbard chain
   at maxm = 16, and sigma^2 grows with the length of the chain. The
