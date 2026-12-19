@@ -182,11 +182,16 @@ t_{n+1}^2/Delta. On the twist z = 1/2 the one pole between 4 and 15
 Delta is at 7.876 Delta; keep 1000 counts it on shell 10 at 7.876, keep
 1500 on shell 11 at 7.891, a shift of 0.2% in xi that moves the curve by
 4e-3 of the peak through the kernel. Which shell counts it moves with
-keep, hence the windows. This is the truncation of the route, and we
-found no cheap cure. pairing_spectrum(keep_check=True) compares with the
+keep, hence the windows. A cut moved up to the next gap of 0.5 omega_n
+in the spectrum of the shell, tried and not kept, cured z = 1/2 at keep
+1500 but not z = 1/4 there or z = 1/2 at 1200, with up to 1.5 times the
+states, and a gap of 0.1 omega_n changed nothing. So this is the
+truncation of the route, with no cheap cure in the cut.
+pairing_spectrum(keep_check=True) compares with the
 curve at keep/2, which follows the error inside a window (3.8e-3 against
-3.3e-3 at keep 1500) and is pessimistic outside (9e-3 against 5.5e-4 at
-keep 1000). On the zp mesh the error against the BCS density is 2.3e-3
+3.3e-3 at keep 1500) and reads the worse curve of keep 500 at keep 1000
+(9e-3 against 5.5e-4). The 5.5e-4 left at keep 800, 1000 and 2000 does
+not move with keep, and keep/2 does not see it (8e-6 at keep 2000). On the zp mesh the error against the BCS density is 2.3e-3
 to 3.8e-3 from keep 800 to 2000 (7.4e-3 at 500). So keep is 1000 by
 default.
 
@@ -715,14 +720,15 @@ def _warn(cert, T, where, stopped):
         msg.append("no state of the other parity is bound: the lowest sits "
                    "%.3g Delta above its threshold, against the resolution "
                    "xi_min^2/(2 Delta) = %.3g Delta of the chain, so a level "
-                   "bound by less is not resolved and E_sub is None; lower "
-                   "stop_gap if a subgap state is expected"
+                   "bound by less is not resolved and E_sub is None; a "
+                   "longer chain (lower stop_gap) if a subgap state is "
+                   "expected"
                    % (cert["edge"], cert["edge_resolution"]))
     if cert["count_change"]:
         msg.append("the number of bound states of parity %s differs between "
                    "the last shell and the one before (the two chain "
-                   "parities): a level at the edge is not resolved, lower "
-                   "stop_gap" % cert["count_change"])
+                   "parities): a level at the edge is not resolved, a "
+                   "longer chain (lower stop_gap)" % cert["count_change"])
     if T == 0.0 and not cert["ingap"] <= INGAP_TOL:
         msg.append("the in-gap background at T = 0 is %.3g of the sum rule "
                    "(INGAP_TOL %g): weight of the early shells inside the "
@@ -912,10 +918,11 @@ def pairing_spectrum(es, ns=1, n=None, site=None, Js=0.5, JK=0.2, Delta=0.1,
     certificate keep_change, the largest change of the curve over its
     largest |A|, and keep_change_sub, the change of E_sub_mean over Delta
     (inf when it is bound at one keep only). It costs about a third more
-    (4.9 s against 6.5 s at keep 1000) and warns of nothing: it
-    estimates the truncation of the route,
-    which on the continuum depends on keep in windows (module docstring),
-    and it is pessimistic outside them."""
+    (4.9 s against 6.5 s at keep 1000) and warns of nothing. It measures
+    the part of the error that moves with keep, which on the continuum
+    comes in windows (module docstring): inside one it follows the error,
+    at keep 1000 it reads the worse curve of keep 500, and it does not see
+    an error that keep does not move."""
     from .ysr import lambda_factor
     from .ysrtk.zaverage import twists
     gap = abs(float(Delta))
