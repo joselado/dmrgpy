@@ -4944,11 +4944,13 @@ window is too small for the correlator, where it used to return a wrong
 curve with no warning (`docs/known_issue_kpm_energy_truncation_window.md`).
 The warning is a `RuntimeWarning`, and the numbers are kept as
 `chain.kpm_window_certificate`. It fires on the weight the filter removes
-from B|GS> or the change of its first moment above 1e-3, or on the
-doubling gap of the accelerated recursion above 3e-2. On the 6-site
-Heisenberg chain, `<Sz_0 Sz_0>` at `delta=0.1`, it is silent at the
-default `kpm_scale=0.7`, where the curve is within 0.7% of ED on its own
-window, and warns at 0.6 and below, where it is 9% to 51% off. The filtered route also runs the check of
+from B|GS>, the change of its first moment or the share of either vector
+it removes above 1e-3, or on the doubling gap of the accelerated
+recursion above 3e-2. On the 6-site Heisenberg chain, `<Sz_0 Sz_0>` at
+`delta=0.1`, it is silent at the default `kpm_scale=0.7`, where the curve
+is within 0.7% of ED on its own window, and warns at 0.6 and below, where
+it is 9% to 51% off. At `delta=0.05` the same chain warns at 0.7 in 26 of
+30 starts on v3 and 2 of 30 on "python", with the curve 0.9% to 1.3% off. The filtered route also runs the check of
 its first two moments against the exact ones, which warns naming
 `kpmmaxm`, as on every other KPM route. On v3 the gap needs the extension
 rebuilt (`python install.py --extension-only`).

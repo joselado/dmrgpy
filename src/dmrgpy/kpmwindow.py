@@ -23,14 +23,17 @@ changes the curve:
 - The filter applied to t_0 itself, with the route's own H' and settings:
   the weight it removes, |<t0'|t0> - <t0'|P t0>|, and the change of the
   first moment, |<t0'|H'|t0> - <t0'|H'|P t0>|, both relative to
-  ||t0|| ||t0'||. For an exact projector the first is the weight of the
-  correlator outside the window. Measured on 6- and 10-site chains, it
-  is at most 6.4e-4 where the curve is within 1% of ED on the same
-  window, and 1.9e-3 or more on every curve 9% or more off because of the
-  window. It is the only reading of the full recursion
-  (kpm_accelerate=False) and of a cross pair, and the weaker one: it sees
-  t0 only, so a curve 2.4% off stayed silent there, and so did one 11%
-  off where kpmmaxm cuts the later vectors.
+  ||t0|| ||t0'||, and the squared norm it removes from each of the two
+  vectors, relative to its own. For an autocorrelator and a filter that
+  is a projector the three are one number, the weight of the correlator
+  outside the window; measured, the local filter removes 0.6 to 20 times
+  that weight. Measured on 6- and 10-site chains, it is at most 6.4e-4
+  where the curve is within 1% of ED on the same window, and 1.9e-3 or
+  more on every curve 9% or more off because of the window. It is the
+  only reading of the full recursion (kpm_accelerate=False) and of a
+  cross pair, and the weaker one: it sees t0 only, so curves up to 4.6%
+  off stayed silent there, and so did one 11% off where kpmmaxm cuts the
+  later vectors.
 - The doubling gap of the accelerated recursion of an autocorrelator
   (kpm_doubling_gap, the same reading as the unfiltered route): the
   largest |<t0|t_k> - mu_k| over the orders both carry, relative to mu_0.
@@ -39,14 +42,17 @@ changes the curve:
   mu_1, and it sees a kpmmaxm that cuts the later vectors. Measured, the
   curve error is 0.3 to 5 times the gap, as on the unfiltered route.
 
-The route warns naming kpm_scale when the weight removed or the first
-moment change is above KPM_DOUBLING_TOL, or the gap above
-KPM_WINDOW_GAP_TOL. On the accelerated route at delta=0.1, over the
-6-site Heisenberg chain, the 10-site J1-J2 chain at J2=0.3 and the
-10-site t-t'-V chain on both backends, no curve within 1.1% of ED on its
-window warned and every curve 1.7% or more off did; at delta 0.05 and 0.2
-curves up to 2.1% off stay silent, and every curve 3.6% or more off warns.
-The numbers are kept as chain.kpm_window_certificate.
+The route warns naming kpm_scale when one of the first three numbers is
+above KPM_DOUBLING_TOL, or the gap above KPM_WINDOW_GAP_TOL. Measured on
+the accelerated route, on both backends, over the 6-site Heisenberg chain
+at delta 0.05, 0.1 and 0.2 (30 starts at the edge cases), the 10-site
+J1-J2 chain at J2=0.3, the 10-site t-t'-V chain and a cross pair: no
+curve within 0.8% of ED on its window warned, every curve 2.9% or more
+off did, and in between it goes either way. At the default
+kpm_scale=0.7 the 6-site chain never warned at delta 0.1 and 0.2, and
+warned at delta=0.05, with the curve 0.9% to 1.3% off, in 26 of 30
+starts on v3 and 2 of 30 on "python". The numbers are kept as
+chain.kpm_window_certificate.
 """
 import warnings
 
@@ -58,27 +64,30 @@ import numpy as np
 # curve has a gap above the 1e-3 of the unfiltered route: on the 6-site
 # Heisenberg chain, <Sz_0 Sz_0> at delta=0.1, the gap is 7.7e-3 to 1.6e-2
 # over 30 starts on each backend at the default kpm_scale=0.7, with the
-# curve 0.4% to 0.7% off ED on the same window, and 2.2e-2 at
-# kpm_scale=0.8, with the curve 0.9% off. From 0.65 down the gap is 3.1e-2
-# to 0.19 and the curve 3% to 51% off.
+# curve 0.4% to 0.7% off ED on the same window, and at 0.65 it is 3.0e-2
+# to 4.5e-2 with the curve 2.9% to 3.7% off. The healthy gap grows with
+# the number of moments: at kpm_scale=0.7 it is 3.3e-3 at delta=0.2,
+# 0.8e-2 to 1.6e-2 at 0.1 and 2.8e-2 to 4.1e-2 at 0.05. Do NOT lower it
+# to 1e-3: every healthy 6-site run would warn.
 KPM_WINDOW_GAP_TOL = 3e-2
 
 
 def _filter(self, psi, H):
-    """psi filtered by the route's own energy truncation with the rescaled
-    H of the route, as a new MPS handle; psi is untouched."""
+    """(P psi, ||psi - P psi||^2): psi filtered by the route's own energy
+    truncation with the rescaled H of the route, as a new MPS handle, and
+    the squared norm it removed (Holzner's Eq. 41); psi is untouched."""
     s = self._session
     if self.itensor_version == "python":
         from .pyitensor.kpm_energy_truncation import energy_truncate
         out = psi.copy()
-        energy_truncate(out, H, dK=self.kpm_truncate_dK,
-                        n_sweeps=self.kpm_truncate_nsweeps,
-                        threshold=self.kpm_truncate_threshold)
-        return out
-    out = s.kpm_energy_truncate(psi, H, self.kpm_truncate_dK,
-                                self.kpm_truncate_nsweeps,
-                                self.kpm_truncate_threshold)
-    return out[0]
+        _, change = energy_truncate(out, H, dK=self.kpm_truncate_dK,
+                                    n_sweeps=self.kpm_truncate_nsweeps,
+                                    threshold=self.kpm_truncate_threshold)
+        return out, float(change)
+    out, _, change = s.kpm_energy_truncate(psi, H, self.kpm_truncate_dK,
+                                           self.kpm_truncate_nsweeps,
+                                           self.kpm_truncate_threshold)
+    return out, float(change)
 
 
 def _scaled_hamiltonian(self):
@@ -91,34 +100,46 @@ def _scaled_hamiltonian(self):
 
 
 def window_probe(self, mi, mj):
-    """(outside, first_moment) of the filtered route: what its filter P
-    removes from t0 = mi|GS>, seen by t0' = mj|GS>, as |<t0'|t0> -
-    <t0'|P t0>| and |<t0'|H'|t0> - <t0'|H'|P t0>| relative to
-    ||t0|| ||t0'||. The vectors are applied as the route applies them, at
-    kpmmaxm and kpmcutoff: the local projection depends on the bond basis
-    of the state it filters, and with nothing truncated (cutoff 0) v3
-    keeps directions of zero weight, through which it removed 5e-4 to
-    1.2e-3 of t0 on the 6-site chain at kpm_scale=0.7, where "python" and
-    the route's own t0 lose 1.4e-5."""
+    """What the route's filter P does to t0 = mi|GS> and t0' = mj|GS>:
+    a dict with weight_removed = |<t0'|t0> - <t0'|P t0>| and
+    first_moment_change = |<t0'|H'|t0> - <t0'|H'|P t0>|, relative to
+    ||t0|| ||t0'||, and filter_change, the largest ||t - P t||^2/||t||^2
+    of the two vectors. For an autocorrelator and a filter that is a
+    projector the three are one number, the weight outside the window. The
+    vectors are applied as the route applies them, at kpmmaxm and
+    kpmcutoff: the local projection depends on the bond basis of the state
+    it filters, and with nothing truncated (cutoff 0) v3 keeps bonds of 12
+    where at most 2 carry weight, through which it removed 5e-4 to 1.2e-3
+    of t0 on the 6-site chain at kpm_scale=0.7, where "python" and the
+    route's own t0 lose 1.4e-5."""
     from . import kpmdmrg
     from .mpsalgebra import truncation_override
     s = self._session
     gs = s.gs_wavefunction()
+    same = mi.to_terms() == mj.to_terms()
     with truncation_override(self, kpmdmrg.kpm_bond_dimension(self),
                              self.kpmcutoff):
         v1 = s.apply_operator(mi.to_terms(), gs)
-        v2 = s.apply_operator(mj.to_terms(), gs)
+        v2 = v1 if same else s.apply_operator(mj.to_terms(), gs)
     H = _scaled_hamiltonian(self)
-    p1 = _filter(self, v1, H)
+    p1, c1 = _filter(self, v1, H)
+    n1 = abs(s.overlap(v1, v1).real)
+    n2 = n1 if same else abs(s.overlap(v2, v2).real)
+    change = c1/n1 if n1 > 0.0 else 0.0
+    if not same:
+        c2 = _filter(self, v2, H)[1]
+        change = max(change, c2/n2 if n2 > 0.0 else 0.0)
     mu0 = complex(s.overlap(v2, v1))
     mu1 = complex(s.overlap_aMb_operator(v2, H, v1))
     w0 = complex(s.overlap(v2, p1))
     w1 = complex(s.overlap_aMb_operator(v2, H, p1))
-    bound = float(np.sqrt(abs(s.overlap(v1, v1).real)
-                          * abs(s.overlap(v2, v2).real)))
+    bound = float(np.sqrt(n1*n2))
     if not bound > 0.0:
-        return 0.0, 0.0
-    return abs(mu0 - w0)/bound, abs(mu1 - w1)/bound
+        return dict(weight_removed=0.0, first_moment_change=0.0,
+                    filter_change=0.0)
+    return dict(weight_removed=abs(mu0 - w0)/bound,
+                first_moment_change=abs(mu1 - w1)/bound,
+                filter_change=float(change))
 
 
 def check_energy_window(self, mi, mj, moments, emin, emax, scale):
@@ -131,16 +152,20 @@ def check_energy_window(self, mi, mj, moments, emin, emax, scale):
     exact, bound = kpmdmrg.correlator_first_moments(self, mi, mj, emin,
                                                     emax, scale)
     kpmdmrg.check_kpm_first_moments(self, moments, exact, bound)
-    outside, first = window_probe(self, mi, mj)
+    probe = window_probe(self, mi, mj)
+    outside = probe["weight_removed"]
+    first = probe["first_moment_change"]
+    # the change of each vector too: for a cross pair the bracket of the
+    # first two can miss what the filter removes from one of them
+    change = probe["filter_change"]
     gap = getattr(self._session, "kpm_doubling_gap", None)
     gap = gap() if callable(gap) else gap
     if gap is None or not np.isfinite(gap) or gap < 0.0:
         gap = None  # the full recursion and a cross pair have none
     tol = kpmdmrg.KPM_DOUBLING_TOL
-    warn = max(outside, first) > tol or \
+    warn = max(outside, first, change) > tol or \
         (gap is not None and gap > KPM_WINDOW_GAP_TOL)
-    self.kpm_window_certificate = dict(
-        weight_outside=float(outside), first_moment_error=float(first),
+    self.kpm_window_certificate = dict(probe,
         doubling_gap=None if gap is None else float(gap),
         kpm_scale=float(self.kpm_scale), warned=bool(warn))
     if not warn:
@@ -150,10 +175,10 @@ def check_energy_window(self, mi, mj, moments, emin, emax, scale):
         "the total weight (tolerance %.0e), " % (gap, KPM_WINDOW_GAP_TOL))
     warnings.warn("KPM energy filter: the filtered moments are not those "
         "of one spectrum: %sthe filter removes %.2e of the weight of "
-        "B|GS> and changes its first moment by %.2e (tolerance %.0e). "
-        "The window kpm_scale=%.3g is too small for this correlator, or "
-        "kpmmaxm=%d truncates the filtered vectors; raise kpm_scale, "
-        "then kpmmaxm, or set kpm_energy_truncate=False"
-        % (gap_text, outside, first, tol, self.kpm_scale,
+        "B|GS>, changes its first moment by %.2e and the vector by %.2e "
+        "(tolerance %.0e). The window kpm_scale=%.3g is too small for "
+        "this correlator, or kpmmaxm=%d truncates the filtered vectors; "
+        "raise kpm_scale, then kpmmaxm, or set kpm_energy_truncate=False"
+        % (gap_text, outside, first, change, tol, self.kpm_scale,
            kpmdmrg.kpm_bond_dimension(self)),
         RuntimeWarning, stacklevel=5)

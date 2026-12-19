@@ -8,7 +8,8 @@ within 1% of ED on its own window at kpm_scale=0.7 and 9% to 22% off at
 0.5 (5% to 8% without the accelerated recursion), over ten starts on each
 backend. The route now warns naming kpm_scale, through the doubling gap
 of the accelerated recursion, and through the weight its filter removes
-from Sz_0|GS> where there is no gap (kpm_accelerate=False).
+from Sz_0|GS> where there is no gap (kpm_accelerate=False). The check of
+the first two moments, which names kpmmaxm, runs on this route too.
 """
 import warnings
 
@@ -34,14 +35,19 @@ def _chain(version):
     return sc, h
 
 
-def _ed_curve(sc, h, emin, emax, scale, n, es):
-    """ED on the route's own window: the poles inside it, |x| < 1, through
-    the same kernel and moment count, what an exact filter returns."""
+def _ed_poles(sc, h):
+    """The levels E_n and the weights |<n|Sz_0|GS>|^2, by ED."""
     ed = sc.get_ED_obj()
     H = ed.MO2matrix(h).toarray()
     B = ed.MO2matrix(sc.Sz[0]).toarray()
     E, U = np.linalg.eigh(H)
-    w = np.abs(U.conj().T @ (B @ U[:, 0]))**2
+    return E, np.abs(U.conj().T @ (B @ U[:, 0]))**2
+
+
+def _ed_curve(sc, h, emin, emax, scale, n, es):
+    """ED on the route's own window: the poles inside it, |x| < 1, through
+    the same kernel and moment count, what an exact filter returns."""
+    E, w = _ed_poles(sc, h)
     x = scale * (E - 0.5 * (emin + emax))
     keep = np.abs(x) < 1.0
     t = np.arccos(x[keep])
@@ -96,4 +102,28 @@ def test_the_weight_outside_sees_it_without_a_gap(version):
     err, warned, cert = _filtered(version, 0.5, False)
     assert err > 3e-2 and warned, (err, cert)
     assert cert["doubling_gap"] is None
-    assert cert["weight_outside"] > kpmdmrg.KPM_DOUBLING_TOL
+    assert cert["weight_removed"] > kpmdmrg.KPM_DOUBLING_TOL
+
+
+@pytest.mark.parametrize("version", VERSIONS)
+def test_the_first_two_moments_see_kpmmaxm(version):
+    """t_0 and t_1 are not filtered, so the kpmmaxm check of every KPM
+    route holds here too: at kpmmaxm=4 the first two moments of the full
+    recursion are 2.6e-3 of the weight off ED, and the call warns naming
+    kpmmaxm."""
+    sc, h = _chain(version)
+    sc.kpm_energy_truncate = True
+    sc.kpm_accelerate = False
+    sc.kpmmaxm = 4
+    A = sc.Sz[0]
+    with warnings.catch_warnings(record=True) as W:
+        warnings.simplefilter("always")
+        mus, emin, emax, scale, n, delta = \
+            sc.get_dynamical_correlator_moments(name=(A, A), delta=DELTA)
+    E, w = _ed_poles(sc, h)
+    x = scale * (E - 0.5 * (emin + emax))
+    off = max(abs(mus[0] - np.sum(w)), abs(mus[1] - np.sum(w * x)))
+    assert off > 1e-3 * np.sum(w)
+    assert any("first two moments" in str(m.message)
+               and "kpmmaxm" in str(m.message) for m in W)
+

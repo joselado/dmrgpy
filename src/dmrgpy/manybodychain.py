@@ -365,6 +365,8 @@ class Many_Body_Chain():
       self.kpm_truncate_dK = 10 # per-site Krylov subspace dimension
       self.kpm_truncate_nsweeps = 3 # number of truncation sweeps
       self.kpm_truncate_threshold = 1.0 # energy threshold (rescaled units)
+      # the check of the last filtered KPM call (kpmwindow.py), None until one
+      self.kpm_window_certificate = None
       # in-process session (mpscpp2/mpscpp3's pybind11 bindings.cc for
       # itensor_version 2/3, or pyitensor.chain.Chain -- a plain Python
       # object, no pybind11 involved -- for itensor_version="python"),

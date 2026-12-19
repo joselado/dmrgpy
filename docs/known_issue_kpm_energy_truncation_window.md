@@ -58,10 +58,13 @@ without changing them.
   of every KPM route (`kpmdmrg.check_kpm_first_moments`). It warns naming
   `kpmmaxm`.
 - The weight outside the window. The route's own filter is applied to
-  `t_0 = B|GS>` with the route's own rescaled H. The weight it removes,
-  and the change of the first moment, relative to `||B|GS>||^2`, are the
-  certificate. For an exact projector the first number is the weight of
-  the correlator outside the window. It warns above 1e-3
+  `t_0 = B|GS>` with the route's own rescaled H. Three numbers are read:
+  the weight it removes (`weight_removed`), the change of the first moment
+  (`first_moment_change`), both relative to `||B|GS>||^2`, and the share
+  of the norm it removes from each vector of the pair (`filter_change`).
+  For an autocorrelator and an exact projector the three are the weight
+  of the correlator outside the window. The local filter is not exact: it
+  removes 0.6 to 20 times that weight. It warns above 1e-3
   (`KPM_DOUBLING_TOL`).
 - The doubling gap of the accelerated recursion of an autocorrelator, the
   same reading as on the unfiltered route. The curve error is 0.3 to 5
@@ -73,25 +76,34 @@ without changing them.
 
 The warning is a `RuntimeWarning` that names `kpm_scale`, and also
 `kpmmaxm`, since a bond dimension that cuts the later vectors raises the
-gap too. The three numbers are kept as `chain.kpm_window_certificate`.
+gap too. The numbers are kept as `chain.kpm_window_certificate`, which is
+None until a filtered call and is cleared at every KPM call.
 
-Measured with the accelerated recursion at `delta=0.1`, on the 6-site
-Heisenberg chain, the 10-site J1-J2 chain at J2=0.3 (`<Sz_4 ; Sz_4>`) and
-the 10-site spinless chain with first- and second-neighbour hopping and a
-nearest-neighbour V (`<C_4 ; Cdag_4>`), on both backends: no curve within
-1.1% of ED on its window warns, and every curve 1.7% or more off warns.
-At `delta` 0.05 and 0.2, curves up to 2.1% off stay silent, and every
-curve 3.6% or more off warns. On the 6-site chain at `kpm_scale=0.7` the
-gap is 7.7e-3 to 1.6e-2 over 30 starts on each backend, and none warns.
+Measured with the accelerated recursion on both backends, on the 6-site
+Heisenberg chain at `delta` 0.05, 0.1 and 0.2 (30 starts at the edge
+cases), the 10-site J1-J2 chain at J2=0.3 (`<Sz_4 ; Sz_4>`), the 10-site
+spinless chain with first- and second-neighbour hopping and a
+nearest-neighbour V (`<C_4 ; Cdag_4>`), at `delta=0.1`, and the cross
+pair `<Sz_0 ; Sz_1>` on the 6-site chain: no curve within 0.8% of ED on
+its window warns, every curve 2.9% or more off warns, and in between it
+goes either way. At the default `kpm_scale=0.7` the 6-site chain never
+warns at `delta` 0.1 and 0.2 (gap 7.7e-3 to 1.6e-2 over 30 starts on each
+backend at 0.1). At `delta=0.05` the healthy gap is larger, since it grows
+with the number of moments, and the 6-site chain warns at 0.7 in 26 of 30
+starts on v3 and 2 of 30 on `"python"`, with the curve 0.9% to 1.3% off.
+The cross pair is 5% to 9% off at 0.7 and warns there.
 
 ## What is still open
 
 - The full recursion (`kpm_accelerate=False`) and a cross pair have no
   doubling gap, and only the weight outside the window reads them. It
-  sees `t_0` only, so a curve 2.4% off stays silent there, and so does
-  one 11% off when `kpmmaxm` cuts the later vectors and not `t_0` (10-site
-  J1-J2 chain, `kpmmaxm=8`). The unfiltered full recursion has the same
-  limit.
+  sees `t_0` only, so curves up to 4.6% off stay silent there, and so
+  does one 11% off when `kpmmaxm` cuts the later vectors and not `t_0`
+  (10-site J1-J2 chain, `kpmmaxm=8`). The unfiltered full recursion has
+  the same limit.
+- Nothing above 10 sites was measured, and only one run has a `kpmmaxm`
+  that cuts. The gap tolerance is 30 times the one of the unfiltered
+  route, so an error from `kpmmaxm` alone is judged more loosely here.
 - The accelerated recursion forms its moments by the doubling formula
   with the unfiltered `mu_0` and `mu_1`. Even with an exact projector,
   this shifts every later moment by the weight outside the window, which
