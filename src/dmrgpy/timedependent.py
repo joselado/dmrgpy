@@ -695,17 +695,20 @@ def _conjugation_phase(session,psi):
     return tt/abs(tt)
 
 
-def split_applies(self,split,mode="DMRG"):
+def split_applies(self,split=None,mode="DMRG"):
     """Whether submode="TD" takes the split evolution (split_series) on
-    this chain: asked for with split=True, on mode="DMRG". It runs on
-    itensor_version=3 and "python", with the Hamiltonian a MultiOperator
-    and Hermitian, and an integrator with a per-step form that is not
-    slower than the one-run loop. TEBD has no per-step form on the
-    sessions, and MPO's rebuilds its Taylor operator at every step. Where
-    one of these fails the one-run route runs, and a warning names the
-    reason. A typo of tevol_method raises in check_tevol_method, and a
+    this chain. split=None, the default, takes it where it applies, and
+    split=True asks for it; split=False is the one-run route. It applies
+    on mode="DMRG" with itensor_version=3 or "python", the Hamiltonian a
+    MultiOperator and Hermitian, and an integrator of the TDVP family
+    (SPLIT_METHODS), whose per-step forms are not slower than the one-run
+    loop. TEBD has no per-step form on the sessions, and MPO's rebuilds
+    its Taylor operator at every step. Where it does not apply the
+    one-run route runs: silently under the default, since the caller did
+    not ask for the split, and with a warning naming the reason under
+    split=True. A typo of tevol_method raises in check_tevol_method, and a
     non-Hermitian H is refused by dynamics.py before it gets here."""
-    if not split or mode!="DMRG": return False
+    if split is False or mode!="DMRG": return False
     h = getattr(self,"hamiltonian",None)
     version = getattr(self,"itensor_version",None)
     if version not in (3,"python"):
@@ -720,12 +723,13 @@ def split_applies(self,split,mode="DMRG"):
         reason = "the Hamiltonian is not Hermitian"
     else:
         return True
-    import warnings
-    warnings.warn("submode='TD' with split=True: "+reason+", so one state "
-            "is evolved to the full time instead (the route of "
-            "split=False); use tevol_method='TDVP' on itensor_version=3 or "
-            "\"python\" for the split",UserWarning,
-            stacklevel=5) # the caller of the chain method
+    if split is True:
+        import warnings
+        warnings.warn("submode='TD' with split=True: "+reason+", so one "
+                "state is evolved to the full time instead (the route of "
+                "split=False); use tevol_method='TDVP' on "
+                "itensor_version=3 or \"python\" for the split",UserWarning,
+                stacklevel=5) # the caller of the chain method
     return False
 
 
@@ -946,7 +950,7 @@ def _split_series_for(self,name,i,j,nt,dt,kwargs):
 def dynamical_correlator(self,window=[-1,10],es=None,dt=0.1,
         nt=None,factor=1,delta=5e-2,damping_periods=6,damping="exp",
         predict=True,lp_order=None,lp_extend_factor=10,
-        lp_fit_start_fraction=0.5,lp_max_pole_radius=1.0,split=False,
+        lp_fit_start_fraction=0.5,lp_max_pole_radius=1.0,split=None,
         **kwargs):
     """
     Compute a dynamical correlator from real-time evolution + Fourier
@@ -1001,21 +1005,28 @@ def dynamical_correlator(self,window=[-1,10],es=None,dt=0.1,
     `nt`), rather than risking linear_predict_extend's own order-vs-length
     ValueError at the previous fixed default of 20.
 
-    split=True computes the series of evolution_dmrg_DC from two states,
-    e^{-i(H-E0)t/2} A^dagger|GS> evolved forward and e^{+i(H-E0)t/2} B|GS>
-    evolved backward, each to half of t, whose overlap is the overlap the
-    one-run route takes at t (split_series). It runs on itensor_version=3
-    and "python" with tevol_method "TDVP", "AUTO", "TDVP_CBE" or
-    "TDVP_GSE". AUTO is two-site TDVP there: TEBD, which AUTO takes on a
-    nearest-neighbour chain in the one-run route, has no per-step form.
-    With TEBD or MPO, on v2 and julia_live, the one-run route runs and a
-    warning says so; on mode="ED" the series is exact and split has no
-    effect. Each state needs the bond dimension of half the time, and a
-    pair of a real H is done with half the steps. It is
-    not the default: on 12 sites, where the bond dimension saturates long
-    before T/2, it was up to 2.5 times further from ED than the one-run
-    route at some maxm and closer at others (docs/development.md, the
-    section on the split evolution).
+    split, the route of the time series. The default None computes the
+    series of evolution_dmrg_DC from two states, e^{-i(H-E0)t/2}
+    A^dagger|GS> evolved forward and e^{+i(H-E0)t/2} B|GS> evolved
+    backward, each to half of t, whose overlap is the overlap the one-run
+    route takes at t (split_series), wherever this applies: itensor_version=3
+    and "python", a Hermitian H with terms, and tevol_method "TDVP",
+    "AUTO", "TDVP_CBE" or "TDVP_GSE". AUTO is two-site TDVP there: TEBD,
+    which AUTO takes on a nearest-neighbour chain in the one-run route,
+    has no per-step form. Elsewhere (TEBD, MPO, v2, julia_live, an H set
+    without terms) the default runs the one-run route silently, and
+    split=True runs it with a warning naming the reason. split=False is
+    the one-run route, evolution_dmrg_DC, which evolves A^dagger|GS> to
+    the full time. On mode="ED" the series is exact and split has no
+    effect. Each split state needs the bond dimension of half the time,
+    and a pair of a real H takes half the steps, so the split is about
+    twice as fast. It is the default since 2026-12-19, the author's pick
+    on the measurement of docs/development.md (the section on the split
+    evolution): at maxm 16 to 32 it was as accurate as the one-run route
+    or closer to the reference in most cells, but on the interleaved
+    Hubbard chain at small maxm (maxm 8 on 6 orbitals, 16 on 12) and in
+    one cell where linear prediction amplifies its late-time error the
+    one-run route was closer, and there split=False is the better choice.
     """
     self.get_gs() # get the ground state
     if nt is None: nt=int(damping_periods/delta/dt)

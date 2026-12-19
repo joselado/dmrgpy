@@ -7486,11 +7486,12 @@ cross-check in `tests/` and `examples/` still compares like with like.
 `submode="TD"` results from before this change are not comparable with
 results from after it.
 
-#### 4.8a-ter The split evolution of `submode="TD"` (`split=True`)
+#### 4.8a-ter The split evolution of `submode="TD"` (`split`)
 
-`split=True` computes the time series of `submode="TD"` from two states
-evolved to half of the time each, on v3 and `"python"`
-(`timedependent.split_series`, since 2026-12-19). It uses the time
+The default of `submode="TD"` on v3 and `"python"` computes its time
+series from two states evolved to half of the time each
+(`timedependent.split_series`, since 2026-12-19, the default the same
+day by the author's pick; `split=False` is the one-run route). It uses the time
 translation invariance of a ground-state correlator (Kennes and
 Karrasch, Comput. Phys. Commun. 200, 37 (2016), arXiv:1404.3704, Eq. 4).
 With
@@ -7549,18 +7550,22 @@ On `"python"` the starts of the two one-site routes lose the padding of
 `set_pad_bonds` first (`_strip_bond_padding`), as `quench_tdvp_cbe` and
 `quench_tdvp_gse` strip theirs, since a padded start reads its bonds as
 full and skips its expansion.
-`TEBD` and `MPO` keep the one-run route with a warning: the per-step form
-of MPO, `evolve_taylor_step`, builds the Taylor operator at every step
-and was 7 to 12 times slower than the one-run loop on 8 sites. So do v2,
-`julia_live` and an H set without terms, each with the same warning. The
+`TEBD` and `MPO` keep the one-run route: the per-step form of MPO,
+`evolve_taylor_step`, builds the Taylor operator at every step and was 7
+to 12 times slower than the one-run loop on 8 sites. So do v2,
+`julia_live` and an H set without terms. `split=None`, the default,
+means "where it applies" (`split_applies`), so these take the one-run
+route silently, since the caller did not ask for the split; an explicit
+`split=True` warns naming the reason. The
 `"python"` session's `tdvp_step` takes `hermitian=` and `env_cache=`, so
 that a state stepped many times keeps its Lanczos decision and hands its
 right environments to the next step, as `quench_tdvp` does; v3's
 `tdvp_step` has neither and builds its own.
 
-Why it is not the default. The author's rule was to make it the default
-if it was at least as accurate as the one-run route in every case and
-not slower. On 12 sites against ED (J1-J2 with J2 = 0.3, the interleaved
+The measurement behind the default. The rule of the brief was to make
+it the default if it was at least as accurate as the one-run route in
+every case and not slower; it was not, in the cells below, and the
+author picked it as the default on these numbers (2026-12-19). On 12 sites against ED (J1-J2 with J2 = 0.3, the interleaved
 Hubbard chain at U = 2, the nearest-neighbour Heisenberg chain, the
 J1-J2 chain with a Dzyaloshinskii-Moriya term; Sz_c Sz_c, Sz_c
 Sz_{c+1}, C_c Cdag_c and C_c Cdag_{c+1}; delta = 0.1, dt = 0.1,

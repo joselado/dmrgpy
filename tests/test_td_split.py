@@ -1,5 +1,5 @@
-"""The split real-time evolution of submode="TD", split=True
-(timedependent.split_series).
+"""The split real-time evolution of submode="TD", the default where it
+applies (timedependent.split_series).
 
 The overlap the one-run route takes at time t, of B|GS> with
 e^{-i(H-E0)t} A^dagger|GS>, is the overlap of e^{+i(H-E0)t/2} B|GS> with
@@ -162,13 +162,16 @@ def test_conjugation_route_is_the_general_route(version, monkeypatch):
 
 
 def test_a_fallback_runs_the_one_run_route():
-    """TEBD has no per-step form: split=True warns and gives the numbers of
-    split=False"""
+    """TEBD has no per-step form: the default takes the one-run route
+    silently, and split=True warns and gives the same numbers"""
+    import warnings
     c = spins("python", j2=0.0)
     c.tevol_method = "TEBD"
     pair = (c.Sz[2], c.Sz[2])
-    _, y0 = c.get_dynamical_correlator(submode="TD", name=pair, es=ES,
-                                       delta=DELTA)
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", UserWarning)
+        _, y0 = c.get_dynamical_correlator(submode="TD", name=pair, es=ES,
+                                           delta=DELTA)
     with pytest.warns(UserWarning):
         y = spectrum(c, pair)
     assert np.max(np.abs(y - np.asarray(y0))) == 0.0

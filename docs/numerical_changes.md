@@ -5067,3 +5067,29 @@ now warm: within 1e-13 of a cold solve on the chains measured, and
 converged from the first sweep. A v2 state still stays in its own
 session, with a `NotImplementedError` naming the array bridge, and a
 switch from v2 drops the state with a `RuntimeWarning`.
+
+## The 2026-12-19 split evolution as the default of submode="TD"
+
+`submode="TD"` on v3 and `"python"` now computes its time series from two
+states evolved to half of the time each, B|GS> one way and A^dagger|GS>
+the other, and takes their overlap (`split=None`, the default, the
+author's pick; `timedependent.split_series`, `docs/development.md`
+4.8a-ter). Before, one state was evolved to the full time. It applies to
+a Hermitian H with terms and to `tevol_method` "TDVP", "AUTO", "TDVP_CBE"
+and "TDVP_GSE"; with "TEBD" or "MPO", on v2 and on `julia_live` the old
+route runs, as before. `split=False` gives the old numbers. AUTO on a
+nearest-neighbour chain was TEBD and is now two-site TDVP.
+
+Where the bond dimension is not truncated the curve moves by rounding of
+the time step: 7e-9 and 1.3e-8 of the peak (v3, `"python"`) on the 8-site
+J1-J2 chain at maxm 64 (J2 = 0.3, Sz_c Sz_c, delta = 0.1), 1.3e-10 and
+3e-11 on the 4-orbital Hubbard chain at U = 2 (C_c Cdag_c). Where it is
+truncated the curve moves by the difference of the two truncations, on 12
+sites: 6.7e-3 (maxm 16) and 6.6e-4 (maxm 32) of the peak on J1-J2, 1.3e-2
+and 1.4e-4 on the interleaved Hubbard chain of 6 orbitals, and 4.4e-4
+for the non-adjoint pair Sz_c Sz_{c+1} of the nearest-neighbour
+Heisenberg chain at maxm 32, the same on both backends. Against ED the new curve was closer in most cells of the
+measurement and further in some, most on the Hubbard chain at small maxm
+(0.61 against 0.41 of the peak at maxm 8 on 6 orbitals, 0.65 against
+0.53 at maxm 16 on 12), where `split=False` is the better choice. A pair
+of a real H takes about half the time.

@@ -149,15 +149,15 @@ The accuracy of every method also depends on the ground state itself, so
   wider) or `"parzen"`, and linear prediction of $C(t)$ to longer times
   (default `True`), which makes the line sharper and more accurate when
   the simulated time is short.
-- `split` (TD, default `False`): `True` evolves $B\vert\mathrm{GS}\rangle$
-  forward and $A^\dagger\vert\mathrm{GS}\rangle$ backward, each to half the
-  time, and takes their overlap, since
+- `split` (TD): by default $B\vert\mathrm{GS}\rangle$ is evolved forward
+  and $A^\dagger\vert\mathrm{GS}\rangle$ backward, each to half the time,
+  and their overlap is taken, since
   $\langle A(t)B(0)\rangle=\langle A(t/2)B(-t/2)\rangle$ (Kennes and
   Karrasch, [arXiv:1404.3704](https://arxiv.org/abs/1404.3704)). Each
   state then needs the bond dimension of half the time, and a real
-  Hamiltonian needs half the time steps. It gains most while the
-  excitation has not crossed the chain at $T/2$; on a short chain,
-  compare it with `split=False`.
+  Hamiltonian needs half the time steps. `split=False` evolves one state
+  to the full time, which is the better choice for a spinful fermion
+  chain, such as a Hubbard chain, at a small bond dimension.
 - `alpha0` and `n_max` (TDZ, defaults 0.1 and 4): the angle of the time
   contour and the order of the expansion back to real time. A larger
   `alpha0` needs a smaller bond dimension but a larger `n_max`, at most 4.
