@@ -4916,3 +4916,22 @@ does not converge the pair (relative residual 1.1e-3), the level moves by up
 to 1.6e-6. A tied member of the 12-site PT chain that had not converged went
 from a residual of 8e-5 to 1.0e-4. `evolve_imaginary_time` keeps its own
 tolerance.
+
+## The 2026-12-19 energy of the imaginary-time route from the exact sandwich
+
+The imaginary-time route of a non-Hermitian `gs_energy()` (v3 and
+"python", `nhlevels.ground_pair`) now stores the energy of its pair as
+the exact sandwich <psil|H|psir>/<psil|psir>, with H as an MPO and
+nothing truncated. Before it was <psil|H psir>, where H psir is an MPS
+product truncated at maxm, which is off at first order in the
+truncation. The pair, its certificate and the choice of the route do
+not change, only the number read off the pair. The error of the stored
+energy against ED, at 10 sites, two starts per backend: Hatano-Nelson
+chain at t_r/t_l = 0.2, `maxm=32`, 6.6e-5 before and 1.0e-8 now;
+non-reciprocal t-V chain (1.2/0.8), `maxm=16`, 3.5e-6 before and 1e-10
+to 7e-10 now; random complex couplings, `maxm=16`, about 1.5e-8 before
+and 6e-12 to 2e-11 now. On the PT chain the error went from 5.7e-6 to
+5.5e-8. The sandwich was never worse in these runs. It costs one
+contraction, 1 to 4 ms against 3 to 7 s for the pair. A failed
+imaginary-time route now warns (`UserWarning`) naming the switch to
+NH-DMRG, where it printed under `verbose` before.

@@ -337,7 +337,18 @@ def ground_pair(self, H=None, nsnap=NSNAP, tau=None, nsteps=NSTEPS,
     sq = np.sqrt(complex(ov))
     psil = psil * (1.0 / np.conj(sq))
     psir = psir * (1.0 / sq)
-    E = psil.dot(H * psir) / psil.dot(psir)
+    # the exact sandwich <l|H|r>/<l|r>, with H as an MPO and nothing
+    # truncated, as nhfilter.ground_pair reads it (build_operator is in
+    # the units of H). <l|H r> with H r a truncated apply is off at first
+    # order in the truncation: on pairs of this route at 10 sites, 1.6e-8
+    # against 2e-11 on a chain with random couplings, 5.7e-6 against
+    # 5.5e-8 on the PT chain, 6.7e-5 against 1e-8 on the Hatano-Nelson
+    # chain at t_r/t_l = 0.2 (kappa 148)
+    s = self._session
+    Hop = s.build_operator(H.to_terms())
+    E = (complex(s.overlap_aMb_operator(psil.cpp_handle, Hop,
+                                        psir.cpp_handle))
+         / complex(s.overlap(psil.cpp_handle, psir.cpp_handle)))
     return complex(E), psil, psir
 
 
@@ -365,8 +376,9 @@ def gs_energy_imaginary_time(self, **kwargs):
     try:
         E, psil, psir = ground_pair(self, H, cert_tol=tol)
     except (RuntimeError, np.linalg.LinAlgError) as e:
-        if self.verbose > 0:
-            print("nhlevels: imaginary-time route failed (%r), using NH-DMRG" % (e,))
+        import warnings
+        warnings.warn("gs_energy (imaginary-time route): the route failed "
+                      "(%s); using NH-DMRG" % (e,), UserWarning, stacklevel=2)
         return fnh.gs_energy_nhdmrg(self, **kwargs)
     Hc, Hcd, up, rscale, e_id = fnh.certificate_scales(H)
     # The route is decided by the certificate formed with truncated MPS
