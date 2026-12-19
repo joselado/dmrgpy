@@ -596,6 +596,10 @@ tests/test_task_gpu_backend.py::test_saturated_task_kondo_spectrum_on_jax_matche
 tests/test_task_gpu_backend.py::test_the_residual_is_formed_on_the_backend
 tests/test_task_krylov_stop.py::test_a_stop_on_jax_is_the_numpy_one
 tests/test_task_pole_variance_warning.py::test_stm_routes_warn_once[maxm64]
+tests/test_task_ritz_rounds.py::test_ritz_rounds_at_16_sites[hubbard-3]
+tests/test_task_ritz_rounds.py::test_ritz_rounds_at_16_sites[hubbard-python]
+tests/test_task_ritz_rounds.py::test_ritz_rounds_at_16_sites[j1j2-3]
+tests/test_task_ritz_rounds.py::test_ritz_rounds_at_16_sites[j1j2-python]
 tests/test_td_split.py::test_python_matches_v3_at_a_larger_size
 tests/test_td_split.py::test_split_with_a_complex_hamiltonian_matches_ed[python]
 tests/test_td_split.py::test_split_with_each_integrator_matches_ed[python-TDVP_CBE]

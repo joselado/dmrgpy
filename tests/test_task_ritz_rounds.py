@@ -122,6 +122,55 @@ def test_ritz_rounds_reach_ed_where_the_old_feeds_stall(version):
     assert info["dimension"] < 4095
 
 
+@pytest.mark.parametrize("version", ["python", 3])
+def test_ritz_rounds_on_the_interleaved_hubbard_chain(version):
+    """c^dag_up of a middle orbital of the Hubbard chain of 6 orbitals
+    (U = 2, every hopping skips a site) at maxm=20: plain TASK is 1.2e-2
+    of the peak off the exact curve, and the rounds give 3.2e-3, the error
+    of the state itself, on both backends and over three solves each."""
+    fc = hubbard(6, version, 20)
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore", RuntimeWarning)
+        fc.gs_energy()
+    B = fc.Cdagup[3]
+    ref = exact_curve(fc, B)
+    plain, _ = task_curve(fc, B)
+    auto, info = task_curve(fc, B, expand_bonds=16, expand_rounds="auto")
+    assert error(plain, ref) > 8e-3
+    assert error(auto, ref) < 5e-3
+    r = info["rounds"]
+    assert r["converged"] and r["change"] < task.EXPAND_TOL
+
+
+@pytest.mark.parametrize("version", ["python", 3])
+@pytest.mark.parametrize("model", ["j1j2", "hubbard"])
+def test_ritz_rounds_at_16_sites(model, version):
+    """16 sites, where the rounds fill 26879 or 20479 of 65535 states. On
+    the J1-J2 chain at maxm=16 plain TASK is 9.5e-2 of the peak off, two
+    integer rounds 5.2e-2, and the rounds 2.2e-4; on the Hubbard chain of 8
+    orbitals at maxm=32 plain TASK is 2.3e-2 off and the rounds 1.3e-3,
+    where the exact spectrum of B on the state is 7.1e-4 off ("python",
+    d22). Full suite only."""
+    if model == "j1j2":
+        chain = j1j2(16, version, 16)
+        B = chain.Sz[8]
+        kw, bound = dict(expand_bonds=16), 1e-3
+    else:
+        chain = hubbard(8, version, 32)
+        B = chain.Cdagup[4]
+        kw, bound = dict(expand_bonds=16), 4e-3
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore", RuntimeWarning)
+        chain.gs_energy()
+    ref = exact_curve(chain, B)
+    plain, _ = task_curve(chain, B)
+    auto, info = task_curve(chain, B, expand_rounds="auto", **kw)
+    assert error(plain, ref) > 1.5e-2
+    assert error(auto, ref) < bound
+    assert info["rounds"]["converged"]
+    assert info["dimension"] < 65535
+
+
 def test_the_certificate_does_not_see_the_state():
     """The end orbital of a 12-site interleaved Hubbard chain at maxm=16,
     where the state is the limit: the exact spectrum of B on the truncated
