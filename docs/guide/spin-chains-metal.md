@@ -172,6 +172,39 @@ print(didv[100]) # 0.135 at zero bias, and 0.579 with Js=0
 
 The example is `examples/kondo/spin_dimer_two_metals`.
 
+### Two spins on one metal
+
+When two spins sit on the same metal, a distance $R$ apart, the metal
+couples them, which is the RKKY interaction. For a homogeneous metal
+with inversion or time-reversal symmetry the two spins see two
+independent channels, even and odd, with densities of states
+$\rho(1\pm F(\omega))$, where $F(\omega)$ is the average of
+$e^{i\mathbf{k}\cdot\mathbf{R}}$ over the states of energy $\omega$
+($\cos kR$ in 1D, $J_0(kR)$ in 2D, $\sin(kR)/kR$ in 3D, $k=k(\omega)$).
+Each channel is a Wilson chain with first site $f_{\pm,0}$ and weight
+$N_\pm = 1\pm\bar F$, $\bar F$ the band average of $F$. The orbital under
+the spin at $r_1$ (the first of `site`) and at $r_2$ is
+$\psi_{1,2} = (\sqrt{N_+}f_{+,0} \pm \sqrt{N_-}f_{-,0})/\sqrt2$, and the
+Kondo term of spin $i$ is $J_K\,\mathbf{S}_i\cdot\mathbf{s}(\psi_i)$, with
+$\mathbf{s}(\psi)$ the spin density of $\psi$. With $J_s=0$ the sign of
+the correlation of the spins changes with the distance:
+
+```python
+from dmrgpy import sharedbath
+for kFR in (1.0, 2.0):
+    F = sharedbath.nonlocal_ratio(kFR, 1, "linear", 1.0) # a 1D metal, kF R apart
+    hc3 = ysr.spin_chain_on_metal(2, 8, site=[0, 1], Js=0.0, JK=0.4,
+                                  mesh="zp", shared=F)
+    hc3.maxm, hc3.nsweeps = 64, 16
+    p, q = hc3.impurities
+    print(kFR, hc3.vev(hc3.Sx[p]*hc3.Sx[q] + hc3.Sy[p]*hc3.Sy[q]
+                       + hc3.Sz[p]*hc3.Sz[q]).real) # 0.20 and -0.53
+```
+
+- `shared`: $F$, a number or a function of $\omega$
+  (`sharedbath.nonlocal_ratio`), with `mesh="zp"` for a function.
+- `imp` (in `get_stm_spectrum`): the tip electron goes into $\psi_i$.
+
 ## An Anderson level in the chain
 
 The spin under the tip can also be an orbital with a charge, an Anderson

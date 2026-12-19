@@ -459,9 +459,19 @@ binding <S_end . s_0> of the right spin to its lead goes from -0.1227 at
 Delta = 0 to -0.0338 at Delta = 0.5, and that of the left spin from
 -0.1227 to -0.1217; maxm 64 and 128 agree to five digits.
 
-## 7. What is not in it
+## 7. Two spins on one metal
 
-- A common metal: the baths of different spins are independent.
+Since 2026-12-19 `spin_chain_on_metal(ns, n, site=[a, b], shared=F)` puts
+two spins on one normal metal, through the even and odd channels of
+`sharedbath.py`: two Wilson chains of densities rho (1 +- F(w)), and the
+orbital under each spin a fixed combination of their first sites, which
+carries the RKKY coupling. The measurements and the checks are in
+`docs/development.md` 4.8k; the tests are `tests/test_ysr_shared_metal.py`.
+
+## 8. What is not in it
+
+- A common metal for three or more spins, or with spin-orbit coupling in
+  the bath (two spins on one normal metal are in, section 7).
 - Energies resolved by the parity of each lead, and a charge path
   through the chain (the Josephson effect).
 - The STM spectrum with superconducting leads on DMRG.

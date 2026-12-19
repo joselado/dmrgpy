@@ -82,9 +82,12 @@ alpha s_ij/N_z, so a transition that does not move with z is broadened
 less. In their resonant-level benchmark the RMS error against the exact
 spectrum goes from 0.801 to 0.417.
 
-We need it because the fixed kernel over-broadens: `zaverage.py` records
-a bias exp(p(p+1) b^2/4) for a density xi^p, which is 1.27 at b = 0.4 at
-a gap edge. On the exact route dH/dz is a chain operator,
+It sharpens the lines that do not move with the mesh: a narrow level,
+the Kondo peaks in a field, the steps of a cluster at Js, the band edge.
+It does not sharpen a YSR gap edge: poles that follow the mesh have
+s = ln(Lambda) and keep the width b, and the xi map of `zaverage.py` is
+already the adaptive kernel of the BCS dispersion
+(`docs/adaptive_broadening_plan.md`). On the exact route dH/dz is a chain operator,
 sum_n (d eps_n/dz) N_n plus sum_n (d t_n/dz) times the hopping of bond n,
 so it is carried through the shells like H. No such slope is computed
 for the TASK poles of an MPS head today, so on the head-tail route only
@@ -231,3 +234,50 @@ Each item is validated by ED at small size on two models and by a second
 backend at a larger size, as `CLAUDE.md` asks, with a capability row for
 every new public method. Builders run on Opus; the design reviews of B
 and C run on Fable.
+
+## 6. What goes with MPS (2026-12-19)
+
+The author asked which of these can be integrated with MPS. On the MPS
+side a Wilson chain is only a set of terms, so several items cost less
+there than in the exact NRG.
+
+- D, the Richardson island, is MPS by nature: a model builder on the
+  sectors of v3 and `"python"`, with ED as the check (MPO bond 9 and 10).
+- G, the matrix Wilson chain, needs no new solver on the MPS side: a
+  chain with several orbitals per site and hoppings that mix them is a
+  MultiOperator like any other. It gives several spins or contacts on
+  ONE metal, the RKKY coupling through the metal included, with unequal
+  couplings or spin-orbit coupling in the bath. Today
+  `spin_chain_on_metal` gives every contact its own bath, and
+  `sharedbath` refuses unequal couplings. The work is the block Lanczos
+  of a matrix hybridization (NRG Ljubljana's `mixchain`, Liu et al.
+  2016) and a layout of the wide chain for the head.
+- B, adaptive broadening, reaches the TASK poles: the slope of a Ritz
+  state is <alpha|dH/dz|alpha>, with dH/dz the MPO of the z-derivative
+  of the chain coefficients, built in the Ritz basis the way `taskkondo`
+  builds the spin matrices. It would sharpen the pinned lines of the
+  head of `nrgmps` (not the YSR gap edge, see B).
+- E, the self-energy estimator, needs the cross correlator
+  <<[d, H_int]; d^dag>>, which TASK already gives (`get_poles` with
+  A != B^dagger), so it applies to an Anderson level on a DMRG chain and
+  to the cluster head of `nrgclustermps`.
+- C, pairing in the exact NRG, joins the MPS head after C exists: the
+  hand-over basis graded by parity and 2Sz instead of (Nf, 2Sz).
+- F, the Bogoliubov modes of `qdjj_solver` as the basis of the leads:
+  the BCS vacuum is a product state there, so an MPS of a dot on
+  superconducting leads starts with no entanglement in the leads. It
+  meets ROADMAP item 9 (baths with pairing in the Gaussian basis).
+- A is in already for any chain built by `wilson_chain`; the builders
+  of `ysr.py` take no `dos` yet, so a structured substrate on a Kondo
+  chain is one keyword away.
+- A with the even and odd channels of `sharedbath`: two spins on ONE
+  metal, at r1 and r2, need no matrix chain. Built on 2026-12-19, the
+  author's pick (`spin_chain_on_metal(shared=)`, development.md 4.8k). With e_k = e_-k the bath
+  splits into two independent channels of densities rho (1 +- F(w)), and
+  the orbital at r_i is (sqrt(N_+) f_{+,0} +- sqrt(N_-) f_{-,0})/sqrt2
+  exactly, whatever the exchange J_i of each spin. So
+  `spin_chain_on_metal` can put two spins on one metal with two Wilson
+  chains, the RKKY coupling through the metal included, and since A the
+  chains of a w-dependent F are exact on the zp mesh. G is needed only
+  beyond that: three or more contacts, or spin-orbit coupling in the
+  bath.

@@ -9304,6 +9304,53 @@ stronger expansion or against `submode="CVM"` with
 solve `ysr.check_missing_weight` raises when the TASK space still misses
 more than `MISSING_RAISE` = 0.1 of the sum rule of the tip vertices.
 
+#### Two spins on one metal (`spin_chain_on_metal(site=[a, b], shared=F)`, 2026-12-19)
+
+Before, every spin on the metal had its own Wilson chain, so a common metal
+and the RKKY coupling through it were not in the model. `shared=F` puts two
+spins on one normal metal through its even and odd channels, the split that
+`sharedbath.py` uses for the cluster NRG: with e_k = e_-k the bath seen by r1
+and r2 is two independent continua of densities rho (1 +- F(w)), and the
+orbital under spin i is psi(r_1,2) = (sqrt(N_+) f_{+,0} +- sqrt(N_-)
+f_{-,0})/sqrt2 exactly, for any JK_i. `ysr._shared_metal_chain` builds it
+(the old builders are untouched): the Kondo term of spin i is JK_i S_i .
+s(r_i), the spin density of that orbital (`_orbital_spin`), and
+`tunneling_operators` puts the tip electron into the same orbital
+(`fc.metal_orbitals`). A function F needs the zp mesh for a general density
+of states (the zp-mesh entry above), where the twist average carries 1 +- F
+exactly. The order is "sides" only: the even chain on the left end, reversed,
+the odd one on the right. On a dimer with 13 Wilson sites per channel
+(Lambda = 3, zp, F of a 1D metal at kF R = 2, JK = 0.8, v3) sides is
+converged to 2e-4 at maxm 32, while both channels interleaved after the spins
+were 4e-2 above it at maxm 32 and 2e-3 at maxm 128, at Js = 0 and 0.3, since
+every cut of an interleaved chain carries both channels; interleaved was
+dropped. Plain TASK raises on this chain (`bath_task_guard`, not measured);
+`expand_bonds` runs with the check of the missing weight. The sector tools
+(`on_metal_leads`), the NRG submode (one spin on one chain) and
+`surrogate.get_stm_spectrum` (bath i under spin i, which put the tip electron
+on one channel head, found by the second reader) refuse it, and a tip on a
+spin off the metal raises. Checks (`tests/test_ysr_shared_metal.py`): two
+spins on an open lattice of 4 sites, written on the lattice and through the
+exact Lanczos chains of its two channels, agree in the lowest energy of four
+(Nf, 2Sz) sectors to 1e-10 with unequal JK, Js and a field (channel weights
+off by 0.2 move them by 2.2e-3); there N_pm = 1, so a star metal of two
+energies with standing waves (Fbar = 0.16, N_pm = 1.16 and 0.84) checks the
+weights: 7e-15 in energy and 1.8e-9 of the peak in the dI/dV under each spin
+with U = 0.3, and the weights swapped move the energies by 2.5e-2. F = 0 is
+two independent metals in energy and dI/dV; F = 1 couples both spins to one
+orbital; a constant F given as a function gives the same chains; DMRG on v3
+and "python" equals ED to 5e-15 over three starts, and TASK with
+expand_bonds the ED dI/dV to 1.4e-13 of the peak, on 6 sites; v3 and
+"python" agree on 18 sites over two starts each. The second reader (Opus)
+derived the split independently: it needs real F (e_k = e_-k) and equal
+local densities of states at both points, and is exact for any JK_i, Js
+and B. With Js = 0 the correlation
+<S_1.S_2> through a 1D metal (JK = 0.4, 8 sites per channel, maxm 64) is
++0.20, -0.53, +0.22 and -0.54 at kF R = 1, 2, 3 and 4, converged in maxm to
+3e-3. Not in it: a superconducting shared metal, three or more contacts, and
+spin-orbit coupling in the bath (the matrix Wilson chain of
+`docs/nrg_ljubljana_methods_plan.md`).
+
 ### 4.8l ESR-STM spectra (`esrstm.py`, `esrtk/`)
 
 `get_esr_spectrum` is a mixin, `esrstm.ESRSpectrumMixin`, on `Spin_Chain`

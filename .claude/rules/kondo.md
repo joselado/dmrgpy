@@ -881,7 +881,10 @@ sites), and these two are the MPS routes asked for instead. Rules:
 (1) An int `site` keeps the old `spin_chain_on_metal` code path, term for
 term; only a list goes through `_chain_on_metal`. Do not route the int
 through the new builder. (2) Every spin of the list has its OWN Wilson
-chain (independent baths); a common metal is not in the model.
+chain (independent baths). Two spins on ONE normal metal are
+`shared=F` (2026-12-19, `_shared_metal_chain`, the even and odd channels;
+order "sides" only, plain TASK, the NRG route and the surrogate route
+refuse it; development.md 4.8k, `tests/test_ysr_shared_metal.py`).
 (3) The default order for several chains is `"sides"`, Fable's pick of
 2026-11-18 after the measurement (README section 2): lowest at JK = 0.3
 with 2, 3 and 4 chains, exact at JK = 0, where `"comb"` stalls (0.177

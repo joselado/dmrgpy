@@ -636,6 +636,7 @@ tests/test_ysr_parity.py::test_task_on_the_promoted_parity_state_against_ed[0.0-
 tests/test_ysr_scan.py::test_auto_warm_sweeps_against_ed_and_cold
 tests/test_ysr_scan.py::test_delta_scan_against_ed_and_cold
 tests/test_ysr_scan.py::test_dz_scan_against_ed
+tests/test_ysr_shared_metal.py::test_v3_and_python_agree_on_a_longer_metal
 tests/test_ysr_spin.py::test_sector_energies_dmrg_against_ed[1-0.05-4-3]
 tests/test_ysr_spin.py::test_stm_spectrum_dmrg_against_ed[3/2--0.04-3-python]
 tests/test_ysr_surrogate.py::test_four_spins_sector_solves_hold_one_electron_per_spin

@@ -640,7 +640,7 @@ def island_spin_correlations(fc, mode="DMRG"):
 
 def spin_chain_on_metal(ns, n, site=None, Js=0.5, JK=0.5, Lambda=2.0, D=1.0,
                         B=0.0, z=0.0, Upen=None, mesh="mean", wilson=None,
-                        order=None, Delta=0.0, **kwargs):
+                        order=None, Delta=0.0, shared=None, **kwargs):
     """A Heisenberg chain of ns spins 1/2 on a normal metal: the spin
     site (any of 0..ns-1, default the end spin ns-1) is Kondo coupled by
     JK to the first site of a Wilson chain of n sites, the metal under
@@ -759,7 +759,49 @@ def spin_chain_on_metal(ns, n, site=None, Js=0.5, JK=0.5, Lambda=2.0, D=1.0,
     refuse_dmrg_on_paired_leads for the measurement). One spin with one
     lead, spin_chain_on_metal(1, n, site=[0]), is kondo_chain term for
     term and is not refused. D, Lambda and Delta per lead need
-    site as a list, and wilson= by hand takes D and Lambda as numbers."""
+    site as a list, and wilson= by hand takes D and Lambda as numbers.
+
+    Two spins on one metal. With site a list of two spins and shared=F,
+    both spins sit on ONE normal metal, at r1 (the first of site) and r2,
+    and F is the nonlocal ratio of the two points, the average of
+    e^{ik.R} over the shell e_k = w (a number for a constant k, or a
+    function of w, as sharedbath.nonlocal_ratio gives it; F = 0 is two
+    independent metals, F = 1 one point). With e_k = e_-k the metal
+    splits into two independent channels, even and odd, with densities
+    of states rho (1 +- F(w)) and weights N_pm = (1/2D) int (1 +- F), and
+    the metal orbital under spin i is exactly
+
+        psi(r_1,2) = (sqrt(N_+) f_{+,0} +- sqrt(N_-) f_{-,0})/sqrt2,
+
+    whatever JK of each spin, so the Kondo term of spin i is
+    JK_i S_i.s(r_i) with the spin density of that orbital, and the RKKY
+    coupling through the metal comes with the two chains. Each channel is
+    a Wilson chain of n sites (wilson_chain of its density, so take
+    mesh="zp" for a function F, where the twist average carries
+    1 +- F(w) exactly; on mesh="mean" the A_Lambda of a flat band is only
+    approximate where F varies), or wilson=((eps_+, t_+), (eps_-, t_-))
+    by hand, with the weights of F. The even chain goes on the left end
+    of the MPS, reversed, and the odd one on the right end (order
+    "sides", the only one: on a dimer with 13 Wilson sites per channel,
+    both channels after the spins site by site were 4e-2 above it at
+    maxm 32 and 2e-3 at maxm 128, where sides is converged to 2e-4 at
+    maxm 32, since every cut of an interleaved chain carries both
+    channels; docs/development.md 4.8k). A channel of
+    weight below SHARED_WEIGHT_TOL does not couple and is left out. One
+    normal metal only: D and Lambda are numbers and Delta = 0. The chain
+    stores what a chain of several spins stores, with fc.bath_sites the
+    chains of the live channels, fc.metal_orbitals ({site: coefficient}
+    of the orbital under each spin of site, in order, which
+    tunneling_operators takes for a tip on that spin) and
+    fc.shared_metal (F, the weights, the channels kept)."""
+    if shared is not None:
+        if np.ndim(site) != 1:
+            raise ValueError("shared= puts two spins on one metal: pass "
+                             "site as a list of two spins")
+        return _shared_metal_chain(ns, n, site, order, Js=Js, B=B,
+                                   Lambda=Lambda, D=D, z=z, Upen=Upen,
+                                   mesh=mesh, wilson=wilson, JK=JK,
+                                   kwargs=kwargs, Delta=Delta, shared=shared)
     if np.ndim(site) == 1:
         return _chain_on_metal(ns, n, site, order, Js=Js, B=B, Lambda=Lambda,
                                D=D, z=z, Upen=Upen, mesh=mesh, wilson=wilson,
@@ -890,6 +932,8 @@ MISSING_RAISE = 0.1 # TASK on several Kondo baths raises above this missing
 # share of the sum rule (Fable's choice of 2026-11-18, between the 0.02 of
 # expand_bonds=8, expand_rounds=3 and the 0.62 to 0.95 of no expansion)
 METAL_ORDER = "sides" # the default order for several Wilson chains
+SHARED_ORDERS = ("sides",) # the order of the two channels of one metal
+SHARED_WEIGHT_TOL = 1e-12 # a channel of one metal with less weight is left out
 
 
 def _metal_contacts(ns, site):
@@ -1122,6 +1166,162 @@ def _chain_on_metal(ns, n, site, order, Js, B, Lambda, D, z, Upen, mesh,
     return fc
 
 
+def _orbital_spin(fc, orb):
+    """(s^x, s^y, s^z) of the orbital sum_j a_j c_j, orb = {site: a_j}
+    with real a_j: s = psi^dag (sigma/2) psi."""
+    cu = sum(a*fc.Cup[j] for j, a in orb.items())
+    cd = sum(a*fc.Cdn[j] for j, a in orb.items())
+    du = sum(a*fc.Cdagup[j] for j, a in orb.items())
+    dd = sum(a*fc.Cdagdn[j] for j, a in orb.items())
+    return (0.5*(du*cd + dd*cu), 0.5*(-1j*du*cd + 1j*dd*cu),
+            0.5*(du*cu - dd*cd))
+
+
+def _shared_layout(ns, n, live, order):
+    """The sites of the spins and of the chains of the live channels
+    (first Wilson site first) on one metal: the even chain on the left
+    end, reversed, the odd one on the right end, or one chain after the
+    spins when a channel has no weight."""
+    if len(live) == 1:
+        return list(range(ns)), [list(range(ns, ns + n))]
+    left = [n - 1 - m for m in range(n)]
+    spins = [n + i for i in range(ns)]
+    right = [n + ns + m for m in range(n)]
+    return spins, [left, right]
+
+
+def _shared_metal_chain(ns, n, site, order, Js, B, Lambda, D, z, Upen, mesh,
+                        wilson, kwargs, JK, Delta, shared):
+    """The builder behind spin_chain_on_metal(site=[a, b], shared=F): two
+    spins on one normal metal through its even and odd channels
+    (docstring of spin_chain_on_metal; sharedbath for the split)."""
+    from . import sharedbath
+    ns, n = int(ns), int(n)
+    if ns < 1 or n < 1:
+        raise ValueError("a chain on a metal needs ns >= 1 spins and n >= 1 "
+                         "Wilson sites")
+    contacts = _metal_contacts(ns, site)
+    if len(contacts) != 2:
+        raise ValueError("shared= puts two spins on one metal, so site must "
+                         "list two spins, got %r" % (list(site),))
+    if np.any(np.asarray(Delta) != 0.0):
+        raise ValueError("shared= is one normal metal: a superconducting "
+                         "shared metal is not built, so Delta must be 0")
+    if np.ndim(D) > 0 or np.ndim(Lambda) > 0:
+        raise ValueError("shared= is one metal, so D and Lambda are numbers")
+    order = SHARED_ORDERS[0] if order is None else order
+    if order not in SHARED_ORDERS:
+        raise ValueError("order of one metal must be one of %s, got %r"
+                         % (SHARED_ORDERS, order))
+    D, Lambda = float(D), float(Lambda)
+    F = sharedbath._check_ratio(shared, D)
+    weights = sharedbath.channel_weights(F, D)
+    live = [k for k in (0, 1) if weights[k] > SHARED_WEIGHT_TOL]
+    if wilson is None:
+        if callable(F):
+            def density(sign):
+                return lambda w: max(1.0 + sign*float(F(w)), 0.0)
+            chains = [wilsonchain.wilson_chain(n, Lambda=Lambda,
+                                               band=(-D, D),
+                                               dos=density(sign), z=z,
+                                               mesh=mesh)
+                      if k in live else None
+                      for k, sign in enumerate((1.0, -1.0))]
+        else:
+            ch = wilsonchain.wilson_chain(n, Lambda=Lambda, band=(-D, D),
+                                          z=z, mesh=mesh)
+            chains = [ch, ch]
+    else:
+        if len(wilson) != 2 or np.ndim(wilson[0][0]) != 1:
+            raise ValueError("wilson= by hand on one metal is the pair "
+                             "((eps_+, t_+), (eps_-, t_-)) of the even and "
+                             "odd channels")
+        chains = []
+        for eps, t in wilson:
+            eps, t = (np.asarray(x, dtype=float) for x in (eps, t))
+            if len(eps) != n or len(t) != n - 1:
+                raise ValueError("wilson=(eps, t) needs %d energies and %d "
+                                 "hoppings per channel" % (n, n - 1))
+            chains.append((eps, t))
+    Jc = _per_contact("JK", JK, 2)
+    spins, baths = _shared_layout(ns, n, live, order)
+    first = dict(zip(live, [w[0] for w in baths]))
+    orbitals = []
+    for sign in (1.0, -1.0): # psi(r1) and psi(r2)
+        orb = {}
+        for k in live:
+            a = np.sqrt(weights[k]/2.0)
+            orb[first[k]] = a if k == 0 else sign*a
+        orbitals.append(orb)
+    if Upen is None:
+        Upen = 2.0*(D + np.max(np.abs(Jc)) + abs(Js) + abs(B))
+    fc = fermionchain.Spinful_Fermionic_Chain_Native(ns + n*len(live),
+                                                     **kwargs)
+    def dot(a, s):
+        return fc.Sx[a]*s[0] + fc.Sy[a]*s[1] + fc.Sz[a]*s[2]
+    h = 0
+    for i in range(ns - 1): # Heisenberg chain
+        h = h + Js*dot(spins[i], (fc.Sx[spins[i+1]], fc.Sy[spins[i+1]],
+                                  fc.Sz[spins[i+1]]))
+    level = [spins[c] for c in contacts]
+    for k in range(2): # the Kondo term of each spin with the metal under it
+        h = h + Jc[k]*dot(level[k], _orbital_spin(fc, orbitals[k]))
+    for p in spins:
+        if B != 0.0:
+            h = h + B*fc.Sz[p]
+        q = fc.Nup[p] + fc.Ndn[p] - 1 # one electron on every spin site
+        h = h + Upen*q*q
+    for k, w in zip(live, baths): # the Wilson chains of the channels
+        eps, t = chains[k]
+        for m in range(n):
+            if eps[m] != 0.0:
+                h = h + eps[m]*(fc.Nup[w[m]] + fc.Ndn[w[m]])
+            if m < n - 1:
+                h = h + t[m]*_hop(fc, w[m], w[m+1])
+    fc.set_hamiltonian(h)
+    fc.impurity = list(spins)
+    fc.spin_sites = list(spins)
+    fc.penalized = list(spins)
+    fc.contacts = list(contacts)
+    fc.impurities = list(level)
+    fc.bath_sites = [list(w) for w in baths]
+    fc.channels = fc.bath_sites
+    fc.metal_orbitals = orbitals
+    fc.shared_metal = dict(F=F, weights=weights,
+                           channels=tuple(("even", "odd")[k] for k in live))
+    fc.order = order if len(live) == 2 else "linear" # one chain after the spins
+    fc.anderson = []
+    fc.spin = fractions.Fraction(ns, 2)
+    fc.tip_spin = level[0]
+    kept = [chains[k] for k in live] # fc.lead_* hold one entry per live channel
+    fc.lead_Delta = np.zeros(len(live))
+    fc.lead_D = np.full(len(live), D)
+    fc.lead_Lambda = np.full(len(live), Lambda)
+    fc.lead_chains = [(np.array(e), np.array(x)) for e, x in kept]
+    fc.lead_qp_gap = np.array([bath_quasiparticle_gap(e, x, 0.0)
+                               for e, x in kept])
+    fc.Delta_sc = 0.0
+    fc.Dz = 0.0
+    fc.B_imp = B
+    fc.J_chain = Jc
+    fc.Js = Js
+    fc.Upen = Upen
+    fc.mesh = mesh
+    fc.dos_factor = lambda_factor(Lambda) if mesh == "mean" else 1.0
+    same = len(kept) == 1 or (np.array_equal(kept[0][0], kept[1][0])
+                              and np.array_equal(kept[0][1], kept[1][1]))
+    if same: # one chain for the metal, as _chain_on_metal stores it
+        fc.wilson_chain = fc.lead_chains[0]
+        fc.wilson_params = (None if wilson is not None else
+                            dict(Lambda=Lambda, D=D, z=z, mesh=mesh))
+    else: # two chains that differ: the per-channel ones are fc.lead_chains
+        fc.wilson_chain = fc.wilson_params = None
+    fc.t_last = float(min(abs(x[-1]) if n > 1 else D for e, x in kept))
+    fc.qp_gap = float(np.min(fc.lead_qp_gap))
+    fc.reaches_gap = False
+    return fc
+
+
 def on_metal_leads(fc):
     """True for a chain of _chain_on_metal (spin_chain_on_metal with a
     list of spins, anderson_spin_chain) other than one Kondo spin with one
@@ -1134,6 +1334,8 @@ def on_metal_leads(fc):
     (subgap_energies, parity_ground_state and the TASK STM spectrum on v3
     and "python"); several spins on one paired lead are not, and are
     refused as the int site path refuses Delta."""
+    if getattr(fc, "shared_metal", None) is not None:
+        return True
     if getattr(fc, "order", None) not in METAL_ORDERS:
         return False
     return not (len(getattr(fc, "bath_sites", None) or ()) == 1
@@ -1264,7 +1466,10 @@ def tunneling_operators(fc, imp=None, site=None, U=0.0, q=0.0):
     stands for q in the continuum); U belongs to the exchange vertex of a
     Kondo spin and raises there, as q does on a Kondo spin. On a chain of
     _chain_on_metal imp must be a spin (fc.spin_sites), since the
-    positions are not the labels in its orders."""
+    positions are not the labels in its orders. On two spins on one metal
+    (spin_chain_on_metal with shared=) the electron goes into the metal
+    orbital under the tip spin, fc.metal_orbitals, a combination of the
+    first sites of the even and odd chains, unless site is given."""
     p = _tip_position(fc, imp)
     spins = getattr(fc, "spin_sites", None)
     if spins is not None:
@@ -1289,9 +1494,21 @@ def tunneling_operators(fc, imp=None, site=None, U=0.0, q=0.0):
                          "on an Anderson level (anderson_spin_chain); on a "
                          "Kondo spin the direct path is U=")
     S = impurity_spin(fc, imp)
-    site = _default_site(fc, site, imp)
     Sp, Sm = S[0] + 1j*S[1], S[0] - 1j*S[1]
-    cu, cd = fc.Cdagup[site], fc.Cdagdn[site]
+    orbitals = getattr(fc, "metal_orbitals", None)
+    if site is None and orbitals is not None:
+        # one metal under two spins: the orbital at the tip spin
+        if p not in fc.impurities:
+            raise ValueError("the tip spin, site %r, is not on the metal: "
+                             "on two spins on one metal the tip goes on one "
+                             "of the sites %s (or pass site= by hand)"
+                             % (p, list(fc.impurities)))
+        orb = orbitals[list(fc.impurities).index(p)]
+        cu = sum(a*fc.Cdagup[j] for j, a in orb.items())
+        cd = sum(a*fc.Cdagdn[j] for j, a in orb.items())
+    else:
+        site = _default_site(fc, site, imp)
+        cu, cd = fc.Cdagup[site], fc.Cdagdn[site]
     Xup = 0.5*(cu*(U + S[2]) + cd*Sp)
     Xdn = 0.5*(cu*Sm + cd*(U - S[2]))
     return [Xup, Xdn]
@@ -1390,6 +1607,12 @@ def get_stm_spectrum(fc, es, delta=None, imp=None, site=None, U=0.0, q=0.0,
             raise ValueError("get_stm_spectrum: submode=\"NRG\" takes the "
                              "density matrix of its own shells, not "
                              "ground_level=")
+        if getattr(fc, "shared_metal", None) is not None:
+            raise ValueError("get_stm_spectrum: submode=\"NRG\" runs one "
+                             "spin on one Wilson chain, and this chain has "
+                             "two spins on one metal (shared=); use "
+                             "submode=\"TASK\" with expand_bonds, or "
+                             "mode=\"ED\"")
         if len(getattr(fc, "bath_sites", None) or ()) > 1:
             raise ValueError("get_stm_spectrum: submode=\"NRG\" runs one "
                              "Wilson chain, and this chain has %d (one per "
@@ -1532,6 +1755,13 @@ def bath_task_guard(fc, imp, plain, where):
     import warnings
     nbath = len(getattr(fc, "contacts", None) or ())
     kondo_baths = nbath > 1 and not getattr(fc, "anderson", None)
+    if kondo_baths and plain and getattr(fc, "shared_metal", None):
+        raise ValueError("%s: plain TASK was not measured on two spins on "
+            "one metal (shared=), whose tip vertex holds the first sites of "
+            "both channel chains; pass expand_bonds=8, expand_rounds=3 (the "
+            "missing weight is checked), or submode=\"CVM\" with "
+            "fc.cvm_solver=\"variational\", or mode=\"ED\" on a short "
+            "chain" % where)
     if kondo_baths and plain:
         p = _tip_position(fc, imp)
         if not (getattr(fc, "order", None) == "linear"

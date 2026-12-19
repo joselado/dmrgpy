@@ -868,6 +868,12 @@ def get_stm_spectrum(fc, es, spin=0, parity="auto", **kwargs):
     from . import paritystate
     parity = paritystate.check_parity(parity)
     mode = kwargs.get("mode", "DMRG")
+    if getattr(fc, "shared_metal", None) is not None:
+        raise ValueError("surrogate.get_stm_spectrum takes a surrogate chain, "
+                         "whose spin i has bath i; on two spins on one metal "
+                         "(spin_chain_on_metal with shared=) the tip electron "
+                         "goes into the orbital under the spin, so use "
+                         "ysr.get_stm_spectrum(fc, es, imp=fc.impurities[i])")
     ysr.refuse_dmrg_on_paired_leads(fc, mode=mode,
                                     where="surrogate.get_stm_spectrum")
     if parity == "auto": # the plain solve, the sectors only on a mixture
