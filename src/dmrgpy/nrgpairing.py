@@ -107,6 +107,41 @@ rho_F(w) = (s_n/2) [A_{c dn}(-w) - A_{c up}(w)] with A_{c s} that of
 c^dag_{n s}. We checked it with dense matrices on every site of a Kondo
 spin on three sites at T > 0, outside the tests, since it is not built.
 
+The output with a gap (phase 2, sections 3 and 5 of the plan). Below
+Delta the rotated chain is a band insulator, so a later site moves a
+subgap level only at second order in t_n over the gap. The chain stops
+at stop_gap*Delta (STOP_GAP = 1/50, the value of Zitko), and at T > 0 at
+the smaller of that and T/100. Its check is the drift, the largest
+change of a bound level between the last shell and the one two before,
+in units of Delta: 1e-9 to 2e-5 at the default stop on the chains we
+measured, 4e-3 with a stop at Delta/5, and it is warned above DRIFT_TOL.
+A state of the last shell is bound when it lies below the lowest state
+of the other parity (2Sz mod 2) plus Delta, the threshold of a continuum
+state with one quasiparticle more (bound_counts). So a bound level can
+sit above Delta, and every transition between two bound states is
+inside the gap.
+
+The spectrum comes in three parts. The subgap peaks are the poles
+between two bound states of the last shell, read there with their
+labels and never binned, since a bound state is never discarded. The
+in-gap background is every other pole inside the gap, on GAP_BINS
+linear bins; at T = 0 its weight is a certificate (1e-10 of the sum
+rule at keep 300, warned above INGAP_TOL), at T > 0 it is physics. The
+continuum is binned on a logarithmic mesh of xi = sqrt(w^2 - Delta^2)
+and broadened in xi with the log-Gaussian of ysrtk.zaverage (b = 0.4,
+nz = 4 by default, the values of zaverage). There is no floor as in
+nrgspectral.curve, since inside a gap the curve below omega_N is zero.
+At T = 0 the curve is the continuum, with the peaks as a list or as
+Lorentzians of half width delta_sub; at T > 0 it is dI/dV with the
+Fermi function of a normal tip, the continuum convolved in xi, and the
+peaks and the background in closed form. The mesh of xi needs 1000
+bins per decade at b = 0.4: with 200 a pole moves by up to half a bin,
+1.2%, and the curve by 1e-2. The continuum converges in keep more slowly
+than on a metal: at J = 0 against the BdG poles of the same chain, 1e-2
+at keep 300 against 1.6e-3 at Delta = 0, and 1e-4 to 7e-4 from keep 800
+to 2000, except one cut (z = 1/2, keep 1500) at 4.7e-3, which we did not
+trace. So keep is 1000 by default.
+
 What was checked (tests/test_nrg_pairing.py): with no truncation on
 three Wilson sites, the spectrum with the constant, the poles of
 X^dag_up and of X^dag_dn with U and a field, at T = 0 and T > 0, one
@@ -120,14 +155,33 @@ Truncated, with a tail decoupled by t = 0, the result is that of the
 chain without the tail at T = 0 and T > 0 to 1e-15, which tests the
 environment factor. At Delta = 0 the shells are those of
 nrgspectral.chain_poles on the same chain with eps = 0, bit for bit, and
-under truncation the half sum is its curve to 3e-14 of the peak.
+under truncation the half sum is its curve to 3e-14 of the peak. With
+the gap: at J = 0 the curve is the BdG density of the same chains (5.5e-4
+of the peak at keep 800, nz = 4), and on the zp mesh the BCS density (3.9e-3
+at keep 1000, the truncation near the edge) and its window through the
+Fermi function at T > 0 (2.5e-3); a classical spin gives the BdG level of
+the same chain (7e-7 Delta) and the Shiba energy over two twists (5.5e-4
+Delta); the subgap energy is that of ysr.subgap_energies on the same
+eight sites (1.7e-13); and the three parts add to the sum rule at T = 0
+and T > 0 (1e-12).
 """
+
+import warnings
 
 import numpy as np
 
 from . import nrgspectral, wilsonchain
+from .nrgthermo import _NLOC, _S2LOC
 
 EPS_ROUNDING = 1e-10 # Route A drops eps_n of the band up to this |eps_n|/|t_n|
+STOP_GAP = 1.0/50.0 # the chain stops at stop_gap*Delta (section 3 of the plan)
+GAP_BINS = 2000 # the linear bins of the in-gap background over (-Delta, Delta)
+XI_FLOOR = 1e-4 # the lowest bin of xi, in units of Delta
+DRIFT_TOL = 1e-4 # bound levels of the last shell against the one two before
+INGAP_TOL = 1e-4 # the in-gap background at T = 0, over the sum rule
+ELASTIC_TOL = 1e-6 # the elastic weight, over the sum rule
+PEAK_MERGE = 1e-9 # subgap peaks closer than this, in units of Delta, are one
+CONT_POINTS = 8 # points per T of the w grid of the thermal continuum
 # the engine operators whose spectra at w and at -w make X_a (module docstring)
 MIRROR = {"tip": {"up": "dn(-U)", "dn": "up(-U)"},
           "ldos": {"up": "dn", "dn": "up"}}
@@ -169,8 +223,40 @@ def rotated_chain(eps, t, Delta, D=1.0):
     return 0.0 - Delta*s, t.copy(), Delta*float(np.sum(s)), dropped
 
 
+def _xxz_shell(ns, site, Js, JK, Jz, B, U, eps0, omega, operators):
+    """The start shell of spin_cluster_shell with the exchange
+    Jz S^z s^z_0 + JK (S^x s^x_0 + S^y s^y_0) of the spin under the tip
+    (Jz = JK is the isotropic one, JK = 0 the Ising one)."""
+    ns = int(ns)
+    site = ns - 1 if site is None else int(site)
+    Hc, Sz, Sp, s2 = nrgspectral._heisenberg_cluster(ns, Js, B)
+    m, I4 = Hc.shape[0], np.eye(4)
+    cl = nrgspectral._local_site()
+    c = {s: np.kron(np.eye(m), cl[s]) for s in (1, -1)}
+    nloc = c[1].T @ c[1] + c[-1].T @ c[-1]
+    szl = 0.5*(c[1].T @ c[1] - c[-1].T @ c[-1])
+    spl = c[1].T @ c[-1]
+    S_z, S_p = np.kron(Sz[site], I4), np.kron(Sp[site], I4)
+    S_m = S_p.T
+    H = (np.kron(Hc, I4) + eps0*nloc + Jz*(S_z @ szl)
+         + 0.5*JK*(S_p @ spl.T + S_m @ spl))
+    one = np.eye(4*m)
+    cd = {s: c[s].T for s in (1, -1)}
+    if operators == "tip":
+        ops = {"up": 0.5*(cd[1] @ (U*one + S_z) + cd[-1] @ S_p),
+               "dn": 0.5*(cd[1] @ S_m + cd[-1] @ (U*one - S_z))}
+    else:
+        ops = {"up": cd[1], "dn": cd[-1]}
+    labels = [(_NLOC[a], int(s2[k]) + _S2LOC[a])
+              for k in range(m) for a in range(4)]
+    return nrgspectral._shell_from_dense(
+        H, labels, c, ops, {"up": (1, 1), "dn": (1, -1)}, omega,
+        info=dict(ns=ns, site=site, Js=Js, JK=JK, Jz=Jz, B=B, U=U,
+                  eps0=eps0, operators=operators))
+
+
 def pairing_shell(Delta, ns=1, site=None, Js=0.5, JK=0.2, B=0.0, U=0.0,
-                  omega=1.0, operators="tip", project=None):
+                  omega=1.0, operators="tip", project=None, Jz=None):
     """An internal building block of pairing_poles, which is the entry
     point: this shell does not see the chain, so the check of eps in
     rotated_chain does not apply to it.
@@ -181,10 +267,19 @@ def pairing_shell(Delta, ns=1, site=None, Js=0.5, JK=0.2, B=0.0, U=0.0,
     ("up(-U)", "dn(-U)"), next to those at U ("up", "dn"). The vertex is
     linear in U, so A_s(-U) = A_s(U) - U c^dag_{0 s}, formed block by
     block from the annihilators of the shell. The other keywords are
-    those of spin_cluster_shell."""
-    start = nrgspectral.spin_cluster_shell(
-        ns=ns, site=site, Js=Js, JK=JK, B=B, U=U, eps0=0.0 - float(Delta),
-        omega=omega, operators=operators, project=project)
+    those of spin_cluster_shell. Jz (None: JK) is the exchange along z,
+    so Jz with JK = 0 is the Ising exchange of a classical spin
+    (project is not taken then)."""
+    if Jz is None:
+        start = nrgspectral.spin_cluster_shell(
+            ns=ns, site=site, Js=Js, JK=JK, B=B, U=U,
+            eps0=0.0 - float(Delta), omega=omega, operators=operators,
+            project=project)
+    else:
+        if project is not None:
+            raise ValueError("project is not taken with Jz")
+        start = _xxz_shell(ns, site, Js, JK, float(Jz), B, U,
+                           0.0 - float(Delta), omega, operators)
     start.info.update(Delta=float(Delta), route="A")
     if operators != "tip":
         return start
@@ -204,17 +299,108 @@ def pairing_shell(Delta, ns=1, site=None, Js=0.5, JK=0.2, B=0.0, U=0.0,
     return start
 
 
+def bound_counts(e, Delta):
+    """The bound states of a shell: {lab: count}, the first count states
+    of each label (its energies e[lab] ascend, relative to the ground of
+    the shell). A state of the parity p (2Sz mod 2, the fermion parity
+    with every spin one electron) is bound when it lies below the lowest
+    state of the other parity plus Delta, the threshold of a continuum
+    state with one more quasiparticle, less GAP_EDGE Delta: an odd chain
+    has a level at zero energy and so a quasiparticle at exactly Delta,
+    which rounding puts on either side of the threshold. A parity absent
+    from the shell leaves the threshold of the other at Delta."""
+    low = {}
+    for lab, v in e.items():
+        if len(v):
+            p = lab[1] % 2
+            low[p] = min(low.get(p, np.inf), float(v[0]))
+    thr = {p: low.get(1 - p, 0.0) + Delta*(1.0 - nrgspectral.GAP_EDGE)
+           for p in (0, 1)}
+    return {lab: int(np.sum(v < thr[lab[1] % 2])) for lab, v in e.items()}
+
+
+def _bound_levels(e, Delta):
+    """The energies of the bound states of a shell, ascending, and their
+    labels."""
+    k = bound_counts(e, Delta)
+    pairs = sorted((float(v[i]), lab) for lab, v in e.items()
+                   for i in range(k[lab]))
+    return np.array([x for x, _ in pairs]), [lab for _, lab in pairs]
+
+
+def _parity_split(e):
+    """E_odd - E_even of a shell: the lowest energy of odd 2Sz minus that
+    of even 2Sz (for one spin 1/2 the E_ysr of ysr.subgap_energies)."""
+    low = {0: np.inf, 1: np.inf}
+    for lab, v in e.items():
+        if len(v):
+            low[lab[1] % 2] = min(low[lab[1] % 2], float(v[0]))
+    return low[1] - low[0]
+
+
+def _physical_peaks(r, mirror):
+    """The subgap peaks of X^dag_a for every tip spin a: those of A_a at w
+    and those of the mirrored operator at -w, with the two states swapped,
+    every weight halved (module docstring). Arrays omega, weight, spin and
+    the labels and indices of the final and the initial state."""
+    rows = []
+    for a, m in mirror.items():
+        for name, sign in ((a, 1.0), (m, -1.0)):
+            for pk in r.peaks.get(name, ()):
+                for k in range(len(pk["weight"])):
+                    f = (pk["out_label"], int(pk["out_index"][k]))
+                    i = (pk["in_label"], int(pk["in_index"][k]))
+                    if sign < 0:
+                        f, i = i, f
+                    rows.append((sign*float(pk["omega"][k]),
+                                 0.5*float(pk["weight"][k]), a, f, i))
+    rows.sort(key=lambda x: x[0])
+    return dict(omega=np.array([x[0] for x in rows]),
+                weight=np.array([x[1] for x in rows]),
+                spin=[x[2] for x in rows], final=[x[3] for x in rows],
+                initial=[x[4] for x in rows])
+
+
+def _merged(omega, weight, tol):
+    """Poles closer than tol summed into one line at their weighted mean
+    (at the plain mean when the weights cancel)."""
+    if len(omega) == 0:
+        return np.zeros(0), np.zeros(0)
+    o = np.argsort(omega)
+    w, W = np.asarray(omega)[o], np.asarray(weight)[o]
+    cid = np.cumsum(np.concatenate([[0], np.diff(w) > tol]))
+    tot = np.bincount(cid, weights=W)
+    mean = np.bincount(cid, weights=w)/np.bincount(cid)
+    return mean, tot
+
+
 def pairing_poles(ns=1, n=20, site=None, Js=0.5, JK=0.2, Delta=0.1,
                   Lambda=4.0, D=1.0, B=0.0, z=0.0, mesh="mean", wilson=None,
                   U=0.0, keep=400, T=0.0, operators="tip", project=None,
-                  **kwargs):
-    """Raw poles of the STM spectrum of ns spins on the Wilson chain of a
+                  Jz=None, bins_per_decade=None, gap_bins=GAP_BINS,
+                  stop_gap=None, check=True, **kwargs):
+    """Poles of the STM spectrum of ns spins on the Wilson chain of a
     flat BCS band with the gap Delta, by Route A (module docstring). The
     keywords are those of nrgspectral.chain_poles, with Delta added: the
     chain is wilsonchain.wilson_chain(n, Lambda, (-D, D), z, mesh), or
     wilson=(eps, t), and extra keywords go to nrgspectral.spectral_poles.
-    The poles are raw (bins_per_decade=None), since the logarithmic mesh
-    of |w| does not resolve the gap edge.
+    Jz (None: JK) is the exchange along z, so JK=0 with Jz is a classical
+    spin (pairing_shell).
+
+    The poles are raw by default (bins_per_decade=None). With
+    bins_per_decade they are binned on the mesh of a gapped bath
+    (nrgspectral._gap_index): gap_bins linear bins inside |w| < Delta and
+    bins_per_decade logarithmic bins in xi = sqrt(w^2 - Delta^2) outside,
+    from XI_FLOOR*Delta (w_min) up. At Delta != 0 the poles between two
+    bound states of the last shell (bound_counts) are the subgap peaks,
+    kept apart and never binned: a bound state is never discarded, so all
+    the weight of a peak sits there.
+
+    stop_gap (None: every site of the chain) stops the chain at the first
+    shell below stop_gap*Delta, and at T > 0 below the smaller of that and
+    T/100; pairing_spectrum passes STOP_GAP. With it, a chain that ends
+    before the stop and a drift of the bound levels above DRIFT_TOL warn
+    (check=True), both naming stop_gap.
 
     With wilson= there is no record of the band, and the check of its eps
     (rotated_chain) is the only guard of the route. The full density
@@ -224,10 +410,32 @@ def pairing_poles(ns=1, n=20, site=None, Js=0.5, JK=0.2, Delta=0.1,
     Returns omega, weight, info: the poles of
     sum_a A_X,a(w) = sum_a sum_ij (p_i + p_j) |<i|X^dag_a|j>|^2
     delta(w - E_i + E_j), the spectrum of nrgspectral.chain_poles with
-    the physical vertex. info holds
+    the physical vertex, the subgap peaks included. info holds
     - route: "A", and Delta;
     - by_spin: {"up": (omega, weight), "dn": (omega, weight)}, each tip
-      spin alone;
+      spin alone, the peaks included;
+    - peaks: the subgap peaks one by one (omega, weight, spin, and the
+      final and initial states as (label, index) of the last shell), and
+      subgap: the same merged into lines (omega, weight);
+    - parts: the three parts of the spectrum, "peaks" (the subgap lines),
+      "background" (every other pole with |w| < Delta, omega and weight)
+      and "continuum" (|w| >= Delta: omega, weight, xi and the side, the
+      sign of w);
+    - bound: the bound levels of the last shell (energy above its ground,
+      label (Q~, 2Sz)); E_parity: E_odd - E_even of the last shell, the
+      lowest energy of odd 2Sz minus that of even 2Sz, and E_sub its
+      absolute value, the energy of the subgap excitation;
+    - certificate: drift (the largest change of a bound level between the
+      last shell and the one two before, over Delta, inf when their
+      number changed), ingap (the background over the sum rule), elastic
+      (the weight within DEG_TOL omega_N of w = 0 over the sum rule),
+      parities (the values of 2Sz mod 2 in the ground manifold of the
+      last shell), kept_bound (the lowest kept energy over Delta on the
+      shells below Delta, which must exceed 1 for no bound state to be
+      cut), xi_min (omega_N, the smallest xi the chain resolves),
+      emax_last (the highest kept energy of the last shell over Delta),
+      stop_omega and reached (whether the chain got there);
+    - weights: peaks, background and continuum, which add up to total;
     - sum_rule: sum_a Tr[rho {X_a, X^dag_a}] on the start shell, and
       total, the sum of the weights, equal to it up to rounding;
     - constant: C of the last shell, Delta times the sum of (-1)^n over
@@ -236,15 +444,16 @@ def pairing_poles(ns=1, n=20, site=None, Js=0.5, JK=0.2, Delta=0.1,
     - eps_dropped: the largest |eps_n|/|t_n| of the band dropped;
     - eps, t: the rotated chain, eps[0] = -Delta on site 0;
     - result: the nrgspectral.NRGSpectrum of the run with the engine
-      operators (by_operator, spectrum and labels (Q~, 2Sz) of the last
-      shell, relative to its ground energy, and the rest)."""
-    if "bins_per_decade" in kwargs:
-        raise ValueError("pairing_poles returns raw poles; the mesh of a "
-                         "gapped bath is not built yet")
-    for key in ("shells", "env_eps"):
+      operators (by_operator without the peaks, peaks, levels of every
+      shell, spectrum and labels (Q~, 2Sz) of the last shell, relative
+      to its ground energy, and the rest)."""
+    for key in ("shells", "env_eps", "gap", "gap_bins", "bound"):
         if key in kwargs:
             raise ValueError("pairing_poles builds the rotated chain and its "
                              "shells itself, so it does not take %s=" % key)
+    if "su2" in kwargs:
+        raise ValueError("the route on spin multiplets with a gap comes in "
+                         "phase 3 of docs/nrg_pairing_plan.md")
     if operators not in MIRROR:
         raise ValueError("operators must be one of %s, got %r"
                          % (sorted(MIRROR), operators))
@@ -257,29 +466,345 @@ def pairing_poles(ns=1, n=20, site=None, Js=0.5, JK=0.2, Delta=0.1,
             raise ValueError("wilson=(eps, t) needs %d energies and %d "
                              "hoppings" % (n, n - 1))
     ec, t, _, dropped = rotated_chain(eps, t, Delta, D=D)
+    gap = abs(float(Delta)) # the sign of Delta is a gauge
+    stop_omega = kwargs.pop("stop_omega", None)
+    if stop_gap is not None:
+        if stop_omega is not None:
+            raise ValueError("give stop_gap or stop_omega, not both")
+        if not stop_gap > 0 or gap == 0.0:
+            raise ValueError("stop_gap needs a positive stop_gap and a gap")
+        stop_omega = stop_gap*gap
+        if T > 0.0:
+            stop_omega = min(stop_omega, T/100.0)
     omega = np.sqrt(Lambda)*abs(t[0]) if n > 1 and t[0] != 0 else D
     start = pairing_shell(Delta, ns=ns, site=site, Js=Js, JK=JK, B=B, U=U,
-                          omega=omega, operators=operators, project=project)
+                          omega=omega, operators=operators, project=project,
+                          Jz=Jz)
     # the environment of the full density matrix (module docstring); at a
     # zero gap it is ln 4 per site, today's count, and nothing is passed
-    env = ec[1:] if float(Delta) != 0.0 else None
+    env = ec[1:] if gap != 0.0 else None
+    extra = {}
+    if gap != 0.0:
+        extra["bound"] = lambda e: bound_counts(e, gap)
+        if bins_per_decade is not None:
+            extra.update(gap=gap, gap_bins=gap_bins)
+            kwargs.setdefault("w_min", XI_FLOOR*gap)
     r = nrgspectral.spectral_poles(start, ec[1:], t, keep=keep, T=T,
-                                   bins_per_decade=None, env_eps=env,
-                                   **kwargs)
-    by_spin = {}
-    for a, m in MIRROR[operators].items():
+                                   bins_per_decade=bins_per_decade,
+                                   env_eps=env, stop_omega=stop_omega,
+                                   **extra, **kwargs)
+    mirror = MIRROR[operators]
+    peaks = _physical_peaks(r, mirror)
+    by_spin, rest = {}, {}
+    for a, m in mirror.items():
         w1, W1 = r.by_operator[a]
         w2, W2 = r.by_operator[m]
-        by_spin[a] = (np.concatenate([w1, -w2]),
-                      0.5*np.concatenate([W1, W2]))
+        rest[a] = (np.concatenate([w1, -w2]), 0.5*np.concatenate([W1, W2]))
+        sel = np.array([x == a for x in peaks["spin"]], dtype=bool)
+        by_spin[a] = (np.concatenate([rest[a][0], peaks["omega"][sel]]),
+                      np.concatenate([rest[a][1], peaks["weight"][sel]]))
     om = np.concatenate([by_spin[a][0] for a in ("up", "dn")])
     wt = np.concatenate([by_spin[a][1] for a in ("up", "dn")])
     # each engine operator enters the half sums once ("tip") or twice
     uses = 2.0 if operators == "ldos" else 1.0
+    sum_rule = None if r.sum_rule is None else 0.5*uses*r.sum_rule
     C = float(Delta)*np.cumsum((-1.0)**np.arange(n))[:r.nshells]
     info = dict(route="A", Delta=float(Delta), by_spin=by_spin,
-                total=float(np.sum(wt)),
-                sum_rule=None if r.sum_rule is None else 0.5*uses*r.sum_rule,
+                total=float(np.sum(wt)), sum_rule=sum_rule,
                 constant=float(C[-1]), E0=r.E0 + C, eps_dropped=dropped,
-                eps=ec, t=t, result=r)
+                eps=ec, t=t, result=r, peaks=peaks)
+    if gap == 0.0:
+        return om, wt, info
+    # the three parts and the certificates
+    wr = np.concatenate([rest[a][0] for a in ("up", "dn")])
+    Wr = np.concatenate([rest[a][1] for a in ("up", "dn")])
+    inside = np.abs(wr) < gap*(1.0 - nrgspectral.GAP_EDGE)
+    a = np.abs(wr[~inside])
+    sub = _merged(peaks["omega"], peaks["weight"], PEAK_MERGE*gap)
+    info["subgap"] = dict(omega=sub[0], weight=sub[1])
+    info["parts"] = dict(
+        peaks=info["subgap"],
+        background=dict(omega=wr[inside], weight=Wr[inside]),
+        continuum=dict(omega=wr[~inside], weight=Wr[~inside],
+                       xi=np.sqrt(np.maximum((a - gap)*(a + gap), 0.0)),
+                       side=np.sign(wr[~inside])))
+    info["weights"] = dict(peaks=float(np.sum(peaks["weight"])),
+                           background=float(np.sum(Wr[inside])),
+                           continuum=float(np.sum(Wr[~inside])))
+    e_last = r.levels[-1]
+    lev, labs = _bound_levels(e_last, gap)
+    info["bound"] = dict(energy=lev, label=labs)
+    info["E_parity"] = _parity_split(e_last)
+    info["E_sub"] = abs(info["E_parity"])
+    info["certificate"] = _certificate(r, gap, T, sum_rule, om, wt,
+                                       info["weights"], stop_omega)
+    if check:
+        _warn(info["certificate"], T, "pairing_poles", stop_gap is not None)
     return om, wt, info
+
+
+def _certificate(r, gap, T, sum_rule, om, wt, weights, stop_omega):
+    """The checks of one chain (pairing_poles, info["certificate"])."""
+    N = r.nshells - 1
+    drift = None
+    if N >= 2:
+        a, _ = _bound_levels(r.levels[N], gap)
+        b, _ = _bound_levels(r.levels[N - 2], gap)
+        drift = (float(np.max(np.abs(a - b), initial=0.0))/gap
+                 if len(a) == len(b) else np.inf)
+    omega_N = float(r.omega_n[-1])
+    scale = abs(sum_rule) if sum_rule else 1.0
+    tol = nrgspectral.DEG_TOL*omega_N
+    ground = {lab[1] % 2 for lab, v in r.levels[-1].items()
+              if len(v) and v[0] <= tol}
+    below = [float(r.emax_kept[k])/gap for k in range(N)
+             if r.omega_n[k] < gap]
+    return dict(drift=drift, ingap=weights["background"]/scale,
+                elastic=float(np.sum(wt[np.abs(om) <= tol]))/scale,
+                parities=sorted(ground),
+                kept_bound=min(below) if below else None,
+                xi_min=omega_N, emax_last=float(r.emax_kept[-1])/gap,
+                stop_omega=stop_omega,
+                reached=(stop_omega is None
+                         or omega_N <= stop_omega*(1.0 + 1e-12)))
+
+
+def _warn(cert, T, where, stopped):
+    """The warnings of the certificates of one chain or of the worst over
+    the twists (pairing_spectrum)."""
+    msg = []
+    if stopped and not cert["reached"]:
+        msg.append("the chain ends at omega_N = %.3g, above the stop at "
+                   "%.3g (raise n, or lower stop_gap)"
+                   % (cert["xi_min"], cert["stop_omega"]))
+    if stopped and cert["drift"] is not None and not cert["drift"] <= \
+            DRIFT_TOL:
+        msg.append("a bound level moved by %.3g Delta over the last two "
+                   "sites (DRIFT_TOL %g): the subgap energies are not "
+                   "converged in the length, lower stop_gap"
+                   % (cert["drift"], DRIFT_TOL))
+    if T == 0.0 and not cert["ingap"] <= INGAP_TOL:
+        msg.append("the in-gap background at T = 0 is %.3g of the sum rule "
+                   "(INGAP_TOL %g): weight of the early shells inside the "
+                   "gap, raise keep" % (cert["ingap"], INGAP_TOL))
+    if T == 0.0 and len(cert["parities"]) > 1:
+        msg.append("the ground manifold holds both parities (elastic "
+                   "weight %.3g of the sum rule): the chain sits at the "
+                   "singlet-doublet crossing within DEG_TOL omega_N"
+                   % cert["elastic"])
+    if cert["kept_bound"] is not None and not cert["kept_bound"] > 1.0:
+        msg.append("a shell below Delta kept states only up to %.3g Delta, "
+                   "so a bound state may have been cut: raise keep"
+                   % cert["kept_bound"])
+    for m in msg:
+        warnings.warn("%s: %s" % (where, m), RuntimeWarning, stacklevel=3)
+    return msg
+
+
+def _continuum_density(es, xi, side, weight, gap, b, omega0):
+    """A(w) at es of the continuum poles (xi, side, weight): the
+    log-Gaussian kernel of ysrtk.zaverage in xi on each side, mapped back
+    by |w|/xi (zaverage.broaden_poles at the gap, read from xi so that a
+    pole just above the edge keeps its xi)."""
+    from .ysrtk.zaverage import _half_line_density
+    es = np.asarray(es, dtype=float)
+    A = np.zeros(len(es))
+    for s in (1.0, -1.0):
+        out = s*es > gap
+        sel = side == s
+        if not np.any(out) or not np.any(sel):
+            continue
+        a = np.abs(es[out])
+        xe = np.sqrt((a - gap)*(a + gap))
+        A[out] = (_half_line_density(xe, xi[sel], weight[sel], b, omega0)
+                  * a/np.maximum(xe, 1e-300))
+    return A
+
+
+def _fermi_window(e, W, es, T):
+    """sum_k W_k [-f'(e_k - V)] at the biases V = es: poles of weight W
+    seen through the Fermi function of a normal tip at T, in closed
+    form."""
+    out = np.zeros(len(es))
+    for j in range(0, len(e), 4096):
+        x = np.abs(e[None, j:j+4096] - np.asarray(es)[:, None])/T
+        q = np.exp(-x)
+        out += (q/(T*(1.0 + q)**2)) @ W[j:j+4096]
+    return out
+
+
+def _thermal_continuum(es, xi, side, weight, gap, T, b, omega0):
+    """int dw A(w) [-f'(w - V)] of the continuum poles, as an integral in
+    xi on each side, where the density is smooth (the BCS edge of A(w) is
+    a 1/sqrt singularity in w). The xi grid takes the points of a grid
+    uniform in w with CONT_POINTS points per T (the trapezoid rule on the
+    smooth -f' is exact far below the other errors there), and
+    logarithmic points from omega0/100 up, so that both the kernel and
+    the Fermi window are resolved; poles more than 8 b above the grid in
+    ln xi carry no weight onto it and are left out. Biases beyond
+    gap + THERMAL_FAR*T take A(V) itself, whose correction is of order
+    (T/xi)^2 there."""
+    from .ysrtk.zaverage import _half_line_density
+    es = np.asarray(es, dtype=float)
+    out = _continuum_density(es, xi, side, weight, gap, b, omega0)
+    near = np.abs(es) < gap + nrgspectral.THERMAL_FAR*T
+    if not np.any(near):
+        return out
+    out[near] = 0.0
+    top = float(np.max(np.abs(es[near]))) + nrgspectral.THERMAL_WINDOW*T
+    dw = T/CONT_POINTS
+    w = gap + (np.arange(int(np.ceil((top - gap)/dw))) + 0.5)*dw
+    xg = np.sqrt((w - gap)*(w + gap))
+    lo = max(omega0/100.0, 1e-300)
+    if lo < xg[-1]:
+        xg = np.concatenate([xg, np.geomspace(lo, xg[-1], int(
+            40*np.log10(xg[-1]/lo)) + 2)])
+    xg = np.unique(xg)
+    wg = np.sqrt(xg*xg + gap*gap)
+    trap = np.zeros(len(xg)) # trapezoid weights in xi
+    trap[1:] += 0.5*np.diff(xg)
+    trap[:-1] += 0.5*np.diff(xg)
+    trap[0] += 0.5*xg[0] # from xi = 0, at the value of the first point
+    reach = xg[-1]*np.exp(8.0*b)
+    for s in (1.0, -1.0):
+        sel = (side == s) & (xi <= reach)
+        if not np.any(sel):
+            continue
+        dens = np.concatenate([
+            _half_line_density(xg[j:j+2048], xi[sel], weight[sel], b, omega0)
+            for j in range(0, len(xg), 2048)])
+        out[near] += _fermi_window(s*wg, dens*trap, es[near], T)
+    return out
+
+
+def pairing_curve(es, info, T=0.0, b=0.4, omega0=None, delta_sub=None):
+    """The spectrum of one chain at the energies es from the parts of
+    pairing_poles(bins_per_decade=...) (info). The continuum is broadened
+    in xi by the log-Gaussian of ysrtk.zaverage with width b, crossing
+    over at omega0 (default the smaller of omega_N and the smallest xi
+    of the continuum above the lowest bin, so that the density vanishes
+    at the edge but for a quasiparticle at the edge itself). At
+    T = 0 the curve is that continuum, plus the subgap peaks as
+    Lorentzians of half width delta_sub (left out with None; they are in
+    info["subgap"]); the in-gap background is a certificate and is not
+    drawn. At T > 0 it is dI/dV with the Fermi function of a normal tip:
+    the continuum convolved with -f' in xi, and the peaks and the
+    background, which is physics at T > 0, through -f' in closed form.
+    Returns (A, omega0)."""
+    es = np.asarray(es, dtype=float)
+    gap = abs(info["Delta"])
+    cont = info["parts"]["continuum"]
+    xi, side, W = cont["xi"], cont["side"], cont["weight"]
+    if omega0 is None: # the lowest bin of xi (XI_FLOOR) is the edge
+        pos = xi[xi > 2.0*XI_FLOOR*gap]
+        omega0 = info["certificate"]["xi_min"]
+        if len(pos):
+            omega0 = min(omega0, float(np.min(pos)))
+    sub = info["subgap"]
+    if T == 0.0:
+        A = _continuum_density(es, xi, side, W, gap, b, omega0)
+        if delta_sub is not None and len(sub["omega"]):
+            A = A + (delta_sub/np.pi/((es[:, None] - sub["omega"][None, :])**2
+                                      + delta_sub**2)) @ sub["weight"]
+        return A, omega0
+    bg = info["parts"]["background"]
+    A = _thermal_continuum(es, xi, side, W, gap, T, b, omega0)
+    A = A + _fermi_window(np.concatenate([sub["omega"], bg["omega"]]),
+                          np.concatenate([sub["weight"], bg["weight"]]),
+                          es, T)
+    return A, omega0
+
+
+def _chain_length(stop_omega, Lambda, D):
+    """Enough Wilson sites for the chain to reach stop_omega, with some to
+    spare; the stop rule of iterate cuts it there."""
+    return int(np.ceil(2.0*np.log(D/stop_omega)/np.log(Lambda))) + 6
+
+
+def pairing_spectrum(es, ns=1, n=None, site=None, Js=0.5, JK=0.2, Delta=0.1,
+                     Lambda=4.0, D=1.0, B=0.0, mesh="mean", U=0.0, keep=1000,
+                     T=0.0, nz=4, b=0.4, omega0=None, delta_sub=None,
+                     stop_gap=STOP_GAP, bins_per_decade=1000,
+                     gap_bins=GAP_BINS, continuum_norm=True, operators="tip",
+                     Jz=None, info=False, **kwargs):
+    """The STM spectrum of ns spins on a BCS band with the gap Delta by
+    Route A, averaged over nz twisted meshes (z = k/nz): for each mesh
+    pairing_poles on the chain that stops at stop_gap*Delta (at T > 0 at
+    the smaller of that and T/100; n, by default, enough sites to get
+    there), binned on the mesh of a gapped bath, and pairing_curve with
+    b, omega0 and delta_sub. At T = 0 the result is the continuum, with
+    the subgap peaks as a list (info) or as Lorentzians of half width
+    delta_sub; at T > 0 it is dI/dV with the Fermi function of a normal
+    tip. continuum_norm multiplies by ysr.lambda_factor(Lambda) on
+    mesh="mean" (1 on "zp"), as nrgspectral.stm_spectrum does. The other
+    keywords are those of pairing_poles. The checks of every mesh are
+    warned once, with the worst value over the meshes.
+
+    Returns (es, A), and with info=True (es, A, info): z; A_z, the curve
+    of each mesh; subgap, the subgap lines (omega, weight) of each mesh;
+    E_sub, the subgap energy of each mesh, its mean E_sub_mean and its
+    spread E_sub_spread (largest minus smallest), the error bar of the
+    discretization; E_parity of each mesh; weights of each mesh (peaks,
+    background, continuum) with sum_rule and total; omega0 of each mesh;
+    certificate, the worst of each check over the meshes; converged,
+    whether no check warned; dos_factor; and poles, the info of
+    pairing_poles of each mesh."""
+    from .ysr import lambda_factor
+    from .ysrtk.zaverage import twists
+    gap = abs(float(Delta))
+    if gap == 0.0:
+        raise ValueError("pairing_spectrum needs a gap; at Delta = 0 the "
+                         "normal route is nrgspectral.stm_spectrum")
+    if bins_per_decade is None:
+        raise ValueError("pairing_spectrum bins its poles: give "
+                         "bins_per_decade")
+    es = np.asarray(es, dtype=float)
+    if n is None:
+        so = gap*(stop_gap if stop_gap is not None else STOP_GAP)
+        if T > 0.0:
+            so = min(so, T/100.0)
+        n = _chain_length(so, Lambda, D)
+    norm = (lambda_factor(Lambda) if (continuum_norm and mesh == "mean")
+            else 1.0)
+    out = dict(z=twists(nz), A_z=[], subgap=[], E_sub=[], E_parity=[],
+               weights=[], sum_rule=[], total=[], omega0=[], poles=[],
+               dos_factor=norm)
+    A = np.zeros(len(es))
+    for z in out["z"]:
+        _, _, inf = pairing_poles(ns=ns, n=n, site=site, Js=Js, JK=JK,
+                                  Delta=Delta, Lambda=Lambda, D=D, B=B, z=z,
+                                  mesh=mesh, U=U, keep=keep, T=T,
+                                  operators=operators, Jz=Jz,
+                                  bins_per_decade=bins_per_decade,
+                                  gap_bins=gap_bins, stop_gap=stop_gap,
+                                  check=False, **kwargs)
+        Az, w0 = pairing_curve(es, inf, T=T, b=b, omega0=omega0,
+                               delta_sub=delta_sub)
+        A = A + Az*norm
+        out["A_z"].append(Az*norm)
+        for key in ("subgap", "E_sub", "E_parity", "weights", "sum_rule",
+                    "total"):
+            out[key].append(inf[key])
+        out["omega0"].append(w0)
+        out["poles"].append(inf)
+    out["E_sub_mean"] = float(np.mean(out["E_sub"]))
+    out["E_sub_spread"] = float(np.max(out["E_sub"]) - np.min(out["E_sub"]))
+    certs = [p["certificate"] for p in out["poles"]]
+
+    def worst(key, f):
+        vals = [c[key] for c in certs if c[key] is not None]
+        return f(vals) if vals else None
+    cert = dict(drift=worst("drift", max), ingap=worst("ingap", max),
+                elastic=worst("elastic", max),
+                parities=max((c["parities"] for c in certs), key=len),
+                kept_bound=worst("kept_bound", min),
+                xi_min=worst("xi_min", max), emax_last=worst("emax_last", min),
+                stop_omega=certs[0]["stop_omega"],
+                reached=all(c["reached"] for c in certs))
+    out["certificate"] = cert
+    out["converged"] = not _warn(cert, T, "pairing_spectrum",
+                                 stop_gap is not None)
+    A = A/len(out["z"])
+    if info:
+        return es, A, out
+    return es, A

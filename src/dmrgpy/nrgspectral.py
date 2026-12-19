@@ -1191,6 +1191,9 @@ class _Collector(object):
         return om[sel], wt[sel]
 
 
+GAP_EDGE = 1e-10 # a pole within GAP_EDGE*gap of the gap edge is at the edge
+
+
 def _gap_index(w, gap, nlin, lw0, nper, nb, w_min):
     """The flat bin of every pole energy w on the mesh of a gapped bath:
     0 to nlin-1 the nlin linear bins of |w| < gap, nlin the bin at w = 0
@@ -1200,10 +1203,13 @@ def _gap_index(w, gap, nlin, lw0, nper, nb, w_min):
     lowest bin of its side. The mesh is mirror symmetric in w, so a pole
     and its mirror -w land on mirrored bins (inside up to the bin edges).
     xi is formed as sqrt((|w| - gap)(|w| + gap)), which keeps its digits
-    at the gap edge."""
+    at the gap edge, and a pole within GAP_EDGE of the edge is at the
+    edge, xi = 0: a level of the chain at zero energy (an odd chain) gives
+    a quasiparticle at exactly the gap, which rounding puts on either
+    side of it."""
     w = np.asarray(w, dtype=float)
     a = np.abs(w)
-    inside = a < gap
+    inside = a < gap*(1.0 - GAP_EDGE)
     xi = np.sqrt(np.maximum((a - gap)*(a + gap), 0.0))
     i = ((np.log10(np.maximum(xi, w_min)) - lw0)*nper).astype(int)
     np.clip(i, 0, None if nb is None else nb - 1, out=i)

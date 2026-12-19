@@ -2,11 +2,14 @@
 BCS band in the rotated frame (Route A, phase 1 of
 docs/nrg_pairing_plan.md)."""
 
+import warnings
+
 import numpy as np
 import pytest
 import scipy.sparse as sps
 
 from dmrgpy import nrgpairing, nrgspectral, wilsonchain, ysr
+from dmrgpy.ysrtk import zaverage
 
 # complex energies of the resolvent comparisons, on the scale of the chains
 ZS = np.linspace(-2.5, 2.5, 301) + 0.02j
@@ -267,3 +270,129 @@ def test_a_complex_hopping_is_refused():
     with pytest.raises(ValueError):
         nrgpairing.pairing_poles(n=4, wilson=(eps, t*np.exp(0.3j)),
                                  Delta=0.1, keep=None)
+
+
+# phase 2: the output with a gap (sections 3 and 5 of the plan)
+
+FAC = 0.3**2/2 + 3/8 # U^2/2 + 3/8 at U = 0.3: the vertex at J = 0
+
+
+def test_zero_coupling_is_the_bdg_chain():
+    """At J = 0 the spin is free and the spectrum is (U^2/2 + 3/8) times
+    the density of states per spin of site 0. On the same chains, with
+    the same kernel and omega0, it is zaverage.bdg_chain_dos, the BdG poles
+    of the chains (measured 5.5e-4 of the peak at keep 800, nz = 4, 1000
+    bins per decade; 200 bins per decade gave 9e-3, the shift of a pole
+    by half a bin). The continuum converges in keep more slowly than on a
+    metal: 1e-2 at keep 300 against 1.6e-3 at Delta = 0."""
+    n, Delta = 14, 0.01
+    xi = np.geomspace(1.5*Delta, 0.3, 30)
+    es = np.concatenate([-np.sqrt(xi**2 + Delta**2)[::-1],
+                         np.sqrt(xi**2 + Delta**2)])
+    t = wilsonchain.wilson_chain(n, Lambda=4.0)[1]
+    w0 = abs(t[-1])
+    _, A, info = nrgpairing.pairing_spectrum(
+        es, n=n, JK=0.0, U=0.3, Delta=Delta, keep=800, nz=4, stop_gap=None,
+        omega0=w0, info=True)
+    ref = zaverage.bdg_chain_dos(es, n, Delta, Lambda=4.0, nz=4, b=0.4,
+                                 omega0=w0)
+    assert np.max(np.abs(A/FAC - ref)) < 2e-3*np.max(ref)
+    assert all(x["peaks"] == 0.0 for x in info["weights"]) # no bound state
+
+
+def _bcs_window(V, Delta, T):
+    """0.5 rho_BCS(w) per spin (D = 1) through the Fermi function of a
+    normal tip, by quadrature in xi."""
+    xg = np.concatenate([[0.0], np.geomspace(1e-9, 2.0, 200000)])
+    out = np.zeros(len(V))
+    for s in (1, -1):
+        w = s*np.sqrt(xg**2 + Delta**2)
+        q = np.exp(-np.abs(w[None, :] - V[:, None])/T)
+        out += np.trapezoid(q/(T*(1 + q)**2)*0.5*(xg <= 1.0), xg, axis=1)
+    return out
+
+
+@pytest.mark.parametrize("keep,T,tol", [(500, 0.0, 1.5e-2), (300, 1e-3, 6e-3),
+                                        (1000, 0.0, 8e-3), (1000, 2e-4, 6e-3)])
+def test_zero_coupling_on_the_zp_mesh_is_the_bcs_density(keep, T, tol):
+    """On the zp mesh the twist average of the chain is the BCS density of
+    states rho |w|/xi, with no factor. At T = 0 the curve is that density
+    from 3 Delta to 0.1 D (measured 7.4e-3 at keep 500 and 3.9e-3 at keep
+    1000, the truncation near the edge; the BdG chain itself is within
+    1.5e-5); at T > 0 it is that density through the Fermi function of a
+    normal tip, from the convolution in xi (2.6e-3 at keep 300, T = Delta,
+    and 2.5e-3 at keep 1000, T = Delta/5). The keep 1000 cases run in the
+    full suite."""
+    Delta = 1e-3
+    if T == 0.0:
+        xi = np.geomspace(3*Delta, 0.1, 40)
+        es = np.concatenate([-np.sqrt(xi**2 + Delta**2)[::-1],
+                             np.sqrt(xi**2 + Delta**2)])
+        ref = 0.5*ysr.bcs_dos(es, Delta)
+    else:
+        es = np.linspace(-4*Delta, 4*Delta, 81)
+        ref = _bcs_window(es, Delta, T)
+    _, A = nrgpairing.pairing_spectrum(es, JK=0.0, U=0.3, Delta=Delta,
+                                       keep=keep, nz=4, mesh="zp", T=T)
+    assert np.max(np.abs(A/FAC - ref)) < tol*np.max(ref)
+
+
+@pytest.mark.parametrize("JS", [0.3, 0.6, 1.0])
+def test_classical_spin_is_the_bdg_level_and_the_shiba_energy(JS):
+    """An Ising exchange Jz S^z s^z_0 makes the spin a static field
+    v0 = Jz/4 on site 0, so the subgap energy of every mesh is the lowest
+    |E| of the BdG matrix of the same chain with that field (measured
+    7e-7 Delta), and on the zp mesh the average over z = 0 and 1/2 is the
+    Shiba energy Delta (1 - a^2)/(1 + a^2), a = pi rho J S/2 (measured
+    5.5e-4 Delta at most; one mesh is off by up to 3e-3 at Lambda = 4)."""
+    Delta, Jz = 1e-3, 2*JS
+    _, _, info = nrgpairing.pairing_spectrum(
+        np.zeros(1), JK=0.0, Jz=Jz, Delta=Delta, keep=200, nz=2, mesh="zp",
+        info=True)
+    for p in info["poles"]:
+        N = p["result"].nshells
+        t = p["t"][:N - 1]
+        h = np.diag(t, 1) + np.diag(t, -1)
+        H = np.block([[h, Delta*np.eye(N)], [Delta*np.eye(N), -h]])
+        H[0, 0] += Jz/4
+        H[N, N] += Jz/4
+        e_bdg = np.min(np.abs(np.linalg.eigvalsh(H)))
+        assert abs(p["E_sub"] - e_bdg) < 2e-6*Delta
+    a = np.pi*0.5*(JS/2)
+    shiba = Delta*abs(1 - a*a)/(1 + a*a)
+    assert abs(info["E_sub_mean"] - shiba) < 1e-3*Delta
+
+
+def test_subgap_energy_is_that_of_the_sector_solves():
+    """With no stop rule the chain is that of ysr.kondo_chain(8, Delta),
+    and E_odd - E_even of the last shell is the E_ysr of
+    ysr.subgap_energies(mode="ED") on it (measured 1.7e-13 at keep 1000,
+    2.4e-10 at keep 500)."""
+    n, J, Delta, z = 8, 0.4, 0.05, 0.3
+    fc = ysr.kondo_chain(n, J=J, Delta=Delta, Lambda=4.0, z=z,
+                         itensor_version="python")
+    ref = ysr.subgap_energies(fc, mode="ED")["E_ysr"]
+    _, _, info = nrgpairing.pairing_poles(n=n, JK=J, Delta=Delta, z=z,
+                                          keep=1000, Lambda=4.0,
+                                          operators="ldos")
+    assert info["E_parity"] == pytest.approx(ref, abs=1e-10)
+
+
+@pytest.mark.parametrize("T", [0.0, 2e-3])
+def test_peaks_background_and_continuum_add_to_the_sum_rule(T):
+    """The subgap peaks, the in-gap background and the continuum hold all
+    the weight, at T = 0 and T > 0, on every mesh; at T = 0 the
+    background is the certificate of the early shells (1e-10 of the sum
+    rule here) and at T > 0 it is physics. The checks of the default stop
+    are quiet on this chain."""
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        _, _, info = nrgpairing.pairing_spectrum(
+            np.linspace(-0.03, 0.03, 31), JK=0.3, U=0.2, Delta=0.01,
+            keep=300, nz=2, T=T, info=True)
+    assert info["converged"]
+    for w, rule in zip(info["weights"], info["sum_rule"]):
+        total = w["peaks"] + w["background"] + w["continuum"]
+        assert total == pytest.approx(rule, abs=1e-12)
+        assert w["peaks"] > 1e-2
+    assert 0.0 < info["E_sub_mean"] < 0.01
