@@ -4988,15 +4988,20 @@ and after relative to the peak, on the accelerated recursion at
 - 10-site spinless chain with first- and second-neighbour hopping and V,
   `<C_4 Cdag_4>`: 5e-5 at 0.7, 2e-4 to 7e-4 at 0.6, 1e-3 to 3e-3 at 0.5
   and 0.45, 5e-3 to 1.4e-2 at 0.4 and 0.35, 7e-2 at 0.3 and 0.11 at 0.25.
-- 14 sites at 0.45, J1-J2 and Heisenberg, where 3e-6 to 4e-6 of the
-  weight lies outside the window: inside the spread from run to run.
+- 14 sites at 0.45, `<Sz_7 Sz_7>`, where 3e-6 to 4e-6 of the weight lies
+  outside the window, single runs that moved both ways: at `maxm=32` the
+  J1-J2 chain went from 0.6% and 0.4% off ("python" and v3) to 0.4%, and
+  the Heisenberg chain from 1.7% and 3.6% to 1.5% and 2.6%; at `maxm=64`
+  the J1-J2 chain went from 0.4% and 2.4% to 1.1% and 5.2%, and the
+  Heisenberg chain from 1.7% and 5.2% to 1.9% and 3.4%.
 
 Inside the band where the local filter removes weight in the window, the
 curve does not always come closer to ED: of 25 single runs more than 1% off
 before, 15 came closer and 10 moved away. Over 10 starts on v3 the
-t-t'-V chain at 0.3 went from 2.3%-5.2% to 5.2%-8.5% off, the J1-J2 chain
-at 0.45 from 1.2%-2.1% to 1.9%-2.4% and the 6-site chain at 0.5 from
-20%-22% to 23.5%; all of them warn, before and after. The 6-site chain at
+t-t'-V chain at 0.3 was 2.3% to 5.2% off and is 5.2% to 8.5% off now, the
+J1-J2 chain at 0.45 1.2% to 2.1% and now 1.9% to 2.4%, and the 6-site
+chain at 0.5 20% to 22% and now 23.5%; all of them warn, before and
+after. The 6-site chain at
 0.45 on the full recursion on v3 raises now. `kpmmaxm=8` on the J1-J2
 chain at 0.7 does not move (13% and 11% off, the first warned).
 

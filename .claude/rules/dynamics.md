@@ -233,7 +233,7 @@ below.
   at 0.45, the same as before the fix of t_0 and t_1, with the largest
   error at the window edges; on 14 sites at 0.45, where 4e-6 of the
   weight lies outside, 0.4% (J1-J2) and 1.5% to 2.6% (Heisenberg) at
-  maxm=32, not falling with maxm. Three readings, none of which changes
+  maxm=32, and 2.7% and 3.5% on v3 at maxm=128, where no bond is cut. Three readings, none of which changes
   the curve, with the numbers kept as `chain.kpm_window_certificate`
   (None until a filtered call, cleared at every KPM call). (1) The first
   two moments of the unfiltered t_0 and t_1, applied at `kpmmaxm` and
@@ -258,8 +258,9 @@ below.
   chain at J2=0.3, a 10-site t-t'-V chain, the cross pair (Sz_0, Sz_1)
   and the 14-site chains: the smallest error that warns is 0.58% (J1-J2
   at 0.5, where the filter moves mu_1 by 1.4e-3 to 1.8e-3), the largest
-  silent one 2.9% on 6 to 10 sites and 3.5% on 14 (J1-J2 at maxm=16,
-  where the bond dimension cuts). At 0.75 the 6-site curve is 2.9% off
+  silent one 2.9% on 6 to 10 sites and 3.5% on 14 (Heisenberg on v3 at
+  maxm=128, the filter alone, and J1-J2 at maxm=16, where the bond
+  dimension cuts). At 0.75 the 6-site curve is 2.9% off
   and silent in every start (gap 1.8e-2), since the error of the filter
   is not monotonic in `kpm_scale` (0.6%, 2.9%, 0.9% and 4e-6 at 0.7,
   0.75, 0.8 and 0.85). At delta=0.05 the 6-site chain warns at the

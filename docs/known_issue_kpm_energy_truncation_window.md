@@ -56,8 +56,10 @@ was as far off before the fix (1.0% at `maxm=32`, 1.6% at 64, on
 `"python"`), so it is not the doubling formula. The filter removes 6e-5 to
 4e-3 of `B|GS>`, 20 to 1500 times the weight outside, and the same chain at
 `kpm_scale=0.7` is within 3e-4 of its exact curve. The error does not
-fall with `maxm` (Heisenberg on v3: 2.6% at 32, 3.4% at 64), since a larger
-bond dimension gives the local projection another basis, not a better one.
+fall with `maxm`: at `maxm=128`, where no bond of the 14-site chain is
+cut, it is 3.5% (Heisenberg) and 2.7% (J1-J2) on v3, and 1.5% and 0.6% on
+`"python"`, all silent. So it is the local filter, not the bond
+dimension.
 
 Raising `kpm_truncate_dK` and `kpm_truncate_nsweeps` does not help: at
 `dK=30` and 10 sweeps the 6-site chain is 0.7% off at 0.7 and 21% at 0.6.
@@ -113,9 +115,9 @@ first- and second-neighbour hopping and a nearest-neighbour V
 the two 14-site chains above: the smallest error that warns is 0.58% (the
 J1-J2 chain at 0.5 on the full recursion, where the filter moves `mu_1`
 by 1.4e-3 to 1.8e-3), and the largest that stays silent is 2.9% on the
-small chains (the 6-site chain at 0.75, below) and 3.5% on 14 sites
-(J1-J2 at `maxm=16`, where the bond dimension cuts, and 3.4% on Heisenberg
-at `maxm=64` on v3). At the default `kpm_scale=0.7` the 6-site chain never
+small chains (the 6-site chain at 0.75, below) and 3.5% on 14 sites,
+both for the Heisenberg chain on v3 at `maxm=128`, where no bond is cut,
+and for the J1-J2 chain at `maxm=16`, where the bond dimension cuts. At the default `kpm_scale=0.7` the 6-site chain never
 warns at `delta` 0.1 and 0.2 (gap 8.8e-3 to 1.8e-2 over 40 starts on v3
 at 0.1, 9.6e-3 on `"python"`). The healthy gap grows with the number of
 moments: at `delta=0.05` it is 2.9e-2 on `"python"` and 2.8e-2 to 3.6e-2
@@ -139,13 +141,16 @@ silent.
 - The gap tolerance is 30 times the one of the unfiltered route, so an
   error from `kpmmaxm` alone is judged more loosely here: the 14-site
   J1-J2 chain at `maxm=16` is 3.4% off and silent, where the unfiltered
-  route warns. No single tolerance keeps the healthy 6-site run at
-  `delta=0.05` silent and catches the 14-site curves at 1.5% to 3.5%.
+  route warns. No single gap tolerance keeps the healthy 6-site run at
+  `delta=0.05` silent and catches the 14-site curves at 1.5% to 3.5%; the
+  J1-J2 chain at `maxm=128` is 2.7% off with a gap of 9.3e-3 and a weight
+  removed of 5.9e-4.
 - Where the local filter removes weight inside the window, filtering
   `t_0` and `t_1` made some curves worse, over 10 starts on v3: the
-  t-t'-V chain at 0.3 from 2.3%-5.2% to 5.2%-8.5%, the J1-J2 chain at
-  0.45 from 1.2%-2.1% to 1.9%-2.4%, the 6-site chain at 0.5 from 20%-22%
-  to 23.5%. All of them warn, before and after.
+  t-t'-V chain at 0.3 was 2.3% to 5.2% off before and is 5.2% to 8.5%
+  off now, the J1-J2 chain at 0.45 1.2% to 2.1% and now 1.9% to 2.4%, the
+  6-site chain at 0.5 20% to 22% and now 23.5%. All of them warn, before
+  and after.
 - The check warns, it does not fix the curve. In the band the answer is
   to raise `kpm_scale`, or to set `kpm_energy_truncate=False`. The
   filtered route is also slower than the plain one on both backends (see
