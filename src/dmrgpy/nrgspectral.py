@@ -1067,14 +1067,22 @@ def density_matrices(shells, T=0.0, deg_tol=DEG_TOL):
 class _Collector(object):
     """Poles of all shells: raw (bins_per_decade None) or summed into
     logarithmic bins of |w| between w_min and w_max, the poles below
-    w_min into one bin at w = 0."""
+    w_min into one bin at w = 0. With gap > 0 (binned only) the mesh is
+    that of a gapped bath (_gap_index): gap_bins linear bins inside
+    |w| < gap, and outside it the logarithmic bins in
+    xi = sqrt(w^2 - gap^2). peaks holds the poles that spectral_poles
+    keeps apart (bound=)."""
 
-    def __init__(self, bins_per_decade, w_min, w_max):
+    def __init__(self, bins_per_decade, w_min, w_max, gap=0.0, gap_bins=0):
         """w_max None: the bins grow as poles come (the forward pass of
         spectral_poles, before the largest energy is known); absorb then
         adds them to a collector with the same w_min and bins_per_decade."""
         self.raw = bins_per_decade is None
         self.w, self.W = [], []
+        self.peaks = []
+        self.gap = 0.0 if self.raw else float(gap)
+        self.off = int(gap_bins) if self.gap > 0.0 else 0 # the linear bins
+        self.lin = np.zeros(self.off)
         if not self.raw:
             self.lw0 = np.log10(w_min)
             self.nper = float(bins_per_decade)
@@ -1091,6 +1099,9 @@ class _Collector(object):
         if self.raw:
             self.w.append(w)
             self.W.append(W)
+            return
+        if self.gap > 0.0:
+            self.add_indexed(self.index(w), W)
             return
         a = np.abs(w)
         z = a < self.w_min
@@ -1116,7 +1127,10 @@ class _Collector(object):
         add_indexed: 0 the bin at w = 0, 1 + 2i the positive bin i and
         2 + 2i the negative bin i, those of add. It depends on the mesh
         only, so the operators of one shell, whose poles of a block pair
-        sit at the same energies, share it."""
+        sit at the same energies, share it. With a gap, _gap_index."""
+        if self.gap > 0.0:
+            return _gap_index(w, self.gap, self.off, self.lw0, self.nper,
+                              self.nb, self.w_min)
         a = np.abs(w)
         z = a < self.w_min
         i = ((np.log10(np.where(z, self.w_min, a)) - self.lw0)
@@ -1127,8 +1141,11 @@ class _Collector(object):
     def add_indexed(self, idx, W):
         """add of the poles of weights W at the bins idx (index), with one
         bincount: the same bins to the order of the sums."""
-        b = np.bincount(idx, weights=W, minlength=1 if self.nb is None
-                        else 1 + 2*self.nb)
+        b = np.bincount(idx, weights=W, minlength=self.off + (
+            1 if self.nb is None else 1 + 2*self.nb))
+        if self.off:
+            self.lin += b[:self.off]
+            b = b[self.off:]
         self.zero += float(b[0])
         if self.nb is not None:
             self.pos += b[1::2]
@@ -1151,6 +1168,8 @@ class _Collector(object):
             if len(b) > self.nb:
                 mine[-1] += np.sum(b[self.nb:])
         self.zero += scale*other.zero
+        if self.off:
+            self.lin += scale*other.lin
 
     def poles(self):
         if self.raw:
@@ -1158,10 +1177,40 @@ class _Collector(object):
                 return np.zeros(0), np.zeros(0)
             return np.concatenate(self.w), np.concatenate(self.W)
         c = 10.0**(self.lw0 + (np.arange(self.nb) + 0.5)/self.nper)
+        if self.gap > 0.0: # the centers of _gap_index, ascending
+            g = self.gap
+            wc = np.sqrt(c*c + g*g)
+            lin = -g + (np.arange(self.off) + 0.5)*(2.0*g/self.off)
+            om = np.concatenate([-wc[::-1], lin, wc])
+            wt = np.concatenate([self.neg[::-1], self.lin, self.pos])
+            sel = wt != 0.0
+            return om[sel], wt[sel]
         om = np.concatenate([-c[::-1], [0.0], c])
         wt = np.concatenate([self.neg[::-1], [self.zero], self.pos])
         sel = wt != 0.0
         return om[sel], wt[sel]
+
+
+def _gap_index(w, gap, nlin, lw0, nper, nb, w_min):
+    """The flat bin of every pole energy w on the mesh of a gapped bath:
+    0 to nlin-1 the nlin linear bins of |w| < gap, nlin the bin at w = 0
+    of the mesh without a gap (left empty), nlin + 1 + 2i the bin i of
+    xi = sqrt(w^2 - gap^2) at w >= gap and nlin + 2 + 2i at w <= -gap,
+    the logarithmic bins of _Collector in xi, with xi below w_min in the
+    lowest bin of its side. The mesh is mirror symmetric in w, so a pole
+    and its mirror -w land on mirrored bins (inside up to the bin edges).
+    xi is formed as sqrt((|w| - gap)(|w| + gap)), which keeps its digits
+    at the gap edge."""
+    w = np.asarray(w, dtype=float)
+    a = np.abs(w)
+    inside = a < gap
+    xi = np.sqrt(np.maximum((a - gap)*(a + gap), 0.0))
+    i = ((np.log10(np.maximum(xi, w_min)) - lw0)*nper).astype(int)
+    np.clip(i, 0, None if nb is None else nb - 1, out=i)
+    out = nlin + 1 + 2*i + (w < 0)
+    j = ((w[inside] + gap)*(nlin/(2.0*gap))).astype(int)
+    out[inside] = np.clip(j, 0, nlin - 1)
+    return out
 
 
 class _DeviceCollector(object):
@@ -1405,7 +1454,8 @@ class _Lean(object):
                         col = self.bins.get((n, name))
                         if col is None:
                             col = self.bins[(n, name)] = _Collector(
-                                self.mesh[0], self.mesh[1], None)
+                                self.mesh[0], self.mesh[1], None,
+                                *self.mesh[2:])
                         if (lo, li) not in idx or len(idx[(lo, li)]) != W.size:
                             w = e[lo][ko:, None] - e[li][None, ki:]
                             idx[(lo, li)] = col.index(w.ravel())
@@ -1518,11 +1568,12 @@ def _lean_density_device(shells, T, RD, logC, dev):
 
 
 def _lean_poles(shells, start, lean, T, deg_tol, bins_per_decade, w_min,
-                w_max, dev=None):
+                w_max, dev=None, gap=0.0, gap_bins=0, bound=None):
     """The Lehmann sum of spectral_poles on trimmed shells, shell by
     shell in the order of the full route. Returns (by_op, allc, R0, RD).
     With dev and binned poles the backward pass, the weights and the bins
-    are on the device (_lean_poles_device)."""
+    are on the device (_lean_poles_device). gap, gap_bins: the mesh of
+    a gapped bath (_Collector); bound: the subgap peaks (_take_peaks)."""
     if dev is not None and bins_per_decade is not None:
         return _lean_poles_device(shells, start, lean, T, deg_tol,
                                   bins_per_decade, w_min, w_max, dev)
@@ -1533,14 +1584,17 @@ def _lean_poles(shells, start, lean, T, deg_tol, bins_per_decade, w_min,
     # and their bins are the same for every operator, so binned they are
     # computed once per shell (idx); the poles of each operator are added
     # in the order of the full route
-    by_op = {name: _Collector(bins_per_decade, w_min, w_max)
+    by_op = {name: _Collector(bins_per_decade, w_min, w_max, gap, gap_bins)
              for name in start.ops}
     for n, sh in enumerate(shells):
         idx = {}
         if n == N:
+            counts = None if bound is None else bound(sh.e)
             for name, col in by_op.items():
                 for (lo, li), M in sh.ops[name].items():
                     W = M*(M @ RN[li] + RN[lo] @ M)
+                    if counts is not None:
+                        W = _take_peaks(col, sh.e, lo, li, W, counts)
                     if not binned:
                         w = sh.e[lo][:, None] - sh.e[li][None, :]
                         col.add(w.ravel(), W.ravel())
@@ -1585,7 +1639,7 @@ def _lean_poles(shells, start, lean, T, deg_tol, bins_per_decade, w_min,
     # every operator's poles once more for the sum: the sum of the bins,
     # or the raw poles of the operators one after the other, the order of
     # the full route
-    allc = _Collector(bins_per_decade, w_min, w_max)
+    allc = _Collector(bins_per_decade, w_min, w_max, gap, gap_bins)
     for col in by_op.values():
         if binned:
             allc.absorb(col, 1.0)
@@ -1678,7 +1732,9 @@ class NRGSpectrum(object):
     shells' scales omega_n, ground energies E0 and kept counts nkept,
     trace (Tr rho), the weight of the discarded states per shell
     (discarded_weight) and the spectrum of the last shell (spectrum,
-    relative to its ground energy, with its labels)."""
+    relative to its ground energy, with its labels). levels is {lab:
+    energies} of every shell, relative to its ground, and peaks the poles
+    kept apart by bound= (empty lists without it); total counts them."""
 
     def __init__(self, **kw):
         self.__dict__.update(kw)
@@ -1689,7 +1745,7 @@ def spectral_poles(start, eps, t, keep=400, T=0.0, flip=None,
                    shells=None, stop_tol=None, stop_nlev=16, stop_extra=4,
                    stop_omega=None, keep0=KEEP0_SAME, store="lean",
                    spill_dir=None, device=None, step="pair", channels=None,
-                   env_eps=None):
+                   env_eps=None, gap=0.0, gap_bins=None, bound=None):
     """Poles of A(w) of every operator of start (a StartShell) on the
     chain that continues it with the onsite energies eps and hoppings t
     (t[k] links the last site of the previous shell to the site of
@@ -1739,8 +1795,36 @@ def spectral_poles(start, eps, t, keep=400, T=0.0, flip=None,
     full density matrix at T > 0 then counts in the environment of the
     earlier shells (_environment). None counts every later site as 4
     states at zero energy, the rule of a normal chain, whose eps_n are
-    of the order of t_n and neglected with the hoppings."""
+    of the order of t_n and neglected with the hoppings.
+
+    gap, gap_bins and bound serve a gapped bath (nrgpairing). gap > 0
+    (binned poles only) bins on the mesh of _gap_index: gap_bins linear
+    bins inside |w| < gap, and outside it the logarithmic bins of
+    bins_per_decade in xi = sqrt(w^2 - gap^2), between w_min and the top.
+    bound, a function of the energies of the last shell ({lab: energies,
+    ascending, relative to its ground}) that returns the number of bound
+    states of each label, keeps the poles between two bound states of
+    the last shell apart, unbinned, in the result's peaks ({name: [dict
+    of omega, weight and the labels and indices of the two states]});
+    total counts them. Neither runs on a device. None of them (the
+    default) is the route of today bit for bit."""
     eps, t = np.asarray(eps, dtype=float), np.asarray(t, dtype=float)
+    gap = float(gap)
+    if gap < 0.0:
+        raise ValueError("gap must be >= 0, got %r" % (gap,))
+    if gap > 0.0 and bins_per_decade is not None and (
+            isinstance(gap_bins, bool)
+            or not isinstance(gap_bins, (int, np.integer)) or gap_bins < 2):
+        raise ValueError("a gap needs gap_bins, the number of linear bins "
+                         "inside it (an integer >= 2), got %r" % (gap_bins,))
+    if (gap > 0.0 or bound is not None) and device is not None:
+        raise ValueError("the mesh of a gapped bath and its subgap peaks "
+                         "(gap=, bound=) do not run on a device yet")
+    extra = {} # the keywords of a gapped bath, only when used
+    if gap > 0.0 and bins_per_decade is not None:
+        extra.update(gap=gap, gap_bins=int(gap_bins))
+    if bound is not None:
+        extra["bound"] = bound
     if T < 0.0:
         raise ValueError("T must be >= 0, got %r" % (T,))
     if env_eps is not None:
@@ -1774,7 +1858,7 @@ def spectral_poles(start, eps, t, keep=400, T=0.0, flip=None,
                              channels=channels)
             _mark_environment(shells, env_eps)
         return _poles_full(start, shells, T, deg_tol, bins_per_decade, w_min,
-                           keep, keep0, flip)
+                           keep, keep0, flip, **extra)
     spill = (spill_dir or "") if store == "disk" else None
     lean = None
     try:
@@ -1789,6 +1873,8 @@ def spectral_poles(start, eps, t, keep=400, T=0.0, flip=None,
                 wm = 1e-4*min(_last_omega(start.omega, t, stop_omega, cut),
                               T)
             mesh = (bins_per_decade, wm)
+            if "gap" in extra:
+                mesh = mesh + (extra["gap"], extra["gap_bins"])
         lean = _Lean(T, mesh=mesh, spill=spill, dev=device)
         shells = iterate(start, eps, t, keep=keep, flip=flip,
                          stop_tol=stop_tol, stop_nlev=stop_nlev,
@@ -1808,7 +1894,8 @@ def spectral_poles(start, eps, t, keep=400, T=0.0, flip=None,
                                % (mesh[1], w_min))
         cols, allc, R0, RD = _lean_poles(shells, start, lean, T, deg_tol,
                                          bins_per_decade, w_min,
-                                         2.0*spread + w_min, dev=device)
+                                         2.0*spread + w_min, dev=device,
+                                         **extra)
     finally:
         for f in (lean.files if lean is not None else []):
             f.close()
@@ -1826,8 +1913,27 @@ def _mark_environment(shells, env_eps):
         sh.env_eps = float(env_eps[j])
 
 
+def _take_peaks(col, e, lo, li, W, counts):
+    """The pairs of two bound states of the last shell, the first
+    counts[lab] states of each label (spectral_poles, bound=): their poles
+    go to col.peaks with the labels and the indices of the two states,
+    and W is returned without them, for the bins."""
+    a, b = counts.get(lo, 0), counts.get(li, 0)
+    if a == 0 or b == 0:
+        return W
+    P = W[:a, :b]
+    i, j = np.nonzero(P)
+    if len(i):
+        col.peaks.append(dict(omega=e[lo][i] - e[li][j], weight=P[i, j],
+                              out_label=lo, in_label=li, out_index=i,
+                              in_index=j))
+    W = np.array(W)
+    W[:a, :b] = 0.0
+    return W
+
+
 def _poles_full(start, shells, T, deg_tol, bins_per_decade, w_min, keep,
-                keep0, flip):
+                keep0, flip, gap=0.0, gap_bins=0, bound=None):
     """spectral_poles on shells that hold every eigenvector and block."""
     N = len(shells) - 1
     R, wD = density_matrices(shells, T=T, deg_tol=deg_tol)
@@ -1837,15 +1943,20 @@ def _poles_full(start, shells, T, deg_tol, bins_per_decade, w_min, keep,
     if w_min is None:
         w_min = 1e-4*(min(shells[-1].omega, T) if T > 0 else shells[-1].omega)
     cols = {}
-    allc = _Collector(bins_per_decade, w_min, 2.0*spread + w_min)
+    allc = _Collector(bins_per_decade, w_min, 2.0*spread + w_min, gap,
+                      gap_bins)
+    counts = None if bound is None else bound(shells[N].e)
     for name in start.ops:
-        col = _Collector(bins_per_decade, w_min, 2.0*spread + w_min)
+        col = _Collector(bins_per_decade, w_min, 2.0*spread + w_min, gap,
+                         gap_bins)
         for n, sh in enumerate(shells):
             last = n == N
             for (lo, li), M in sh.ops[name].items():
                 W = M*(M @ R[n][li] + R[n][lo] @ M)
                 if not last:
                     W[:sh.nk[lo], :sh.nk[li]] = 0.0
+                elif counts is not None:
+                    W = _take_peaks(col, sh.e, lo, li, W, counts)
                 w = sh.e[lo][:, None] - sh.e[li][None, :]
                 col.add(w.ravel(), W.ravel())
                 allc.add(w.ravel(), W.ravel())
@@ -1862,6 +1973,8 @@ def _result(start, shells, T, R0, wD, cols, allc, keep, keep0, flip, stored,
         om, wt = col.poles()
         by_op[name] = (om, wt)
         total += float(np.sum(wt))
+        total += sum(float(np.sum(p["weight"]))
+                     for p in getattr(col, "peaks", ()))
     om, wt = allc.poles()
     sum_rule = None
     if start.anti is not None:
@@ -1883,7 +1996,10 @@ def _result(start, shells, T, R0, wD, cols, allc, keep, keep0, flip, stored,
                        labels=[l for l in labs for _ in last.e[l]],
                        keep=keep, keep0=keep0, flip=flip,
                        stop=getattr(shells[-1], "stop", "chain"),
-                       nshells=len(shells))
+                       nshells=len(shells),
+                       peaks={name: list(getattr(col, "peaks", ()))
+                              for name, col in cols.items()},
+                       levels=[sh.e for sh in shells])
 
 
 def _emax_kept(sh):
@@ -3104,9 +3220,11 @@ def bath_hopping(Gamma, D=0.5, Lambda=2.0, mesh="zp"):
 # keywords of spectral_poles that the route on spin multiplets
 # (nrgsu2.spectral_poles) serves at these values only, and the ones it
 # does not read because they act only with one of those
-# env_eps: nrgsu2 keeps its own environment count, 4 states per site
+# env_eps: nrgsu2 keeps its own environment count, 4 states per site;
+# gap, gap_bins and bound: the gapped bath of nrgpairing, abelian for now
 _SU2_SERVED = {"device": (None,), "store": ("lean",), "shells": (None,),
-               "flip": (None, True), "channels": (None,), "env_eps": (None,)}
+               "flip": (None, True), "channels": (None,), "env_eps": (None,),
+               "gap": (None,), "gap_bins": (None,), "bound": (None,)}
 _SU2_UNREAD = ("step", "spill_dir")
 
 
