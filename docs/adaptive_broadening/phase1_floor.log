@@ -1,0 +1,15 @@
+# d22run: job 1905 starts after 0 s: 4 GB, cpus 6, card 0 GB
+free flip=True (slope_ambiguity 8.3e-06): max |delta d/E + 1| of the levels below 10 omega_m:
+    m=2 6e-01: 9.9e-01  m=7 3e-02: 5.2e-01  m=12 1e-03: 2.3e-03  m=17 3e-05: 1.5e-04  m=22 1e-06: 2.2e-06  m=27 3e-08: 1.0e-06  m=32 1e-09: 2.0e-07  m=37 3e-11: 1.0e-06  m=42 1e-12: 1.9e-07  m=47 3e-14: 1.0e-06  m=52 1e-15: 1.9e-07  m=57 3e-17: 1.0e-06  m=62 9e-19: 1.9e-07  m=67 3e-20: 1.0e-06  m=72 9e-22: 1.9e-07  m=77 3e-23: 1.0e-06  m=82 9e-25: 1.9e-07  m=87 3e-26: 1.0e-06  m=92 9e-28: 1.9e-07
+free flip=False (slope_ambiguity 8.3e-06): max |delta d/E + 1| of the levels below 10 omega_m:
+    m=2 6e-01: 9.9e-01  m=7 3e-02: 5.2e-01  m=12 1e-03: 2.3e-03  m=17 3e-05: 1.5e-04  m=22 1e-06: 2.2e-06  m=27 3e-08: 1.0e-06  m=32 1e-09: 2.0e-07  m=37 3e-11: 1.0e-06  m=42 1e-12: 1.9e-07  m=47 3e-14: 1.0e-06  m=52 1e-15: 1.9e-07  m=57 3e-17: 1.0e-06  m=62 9e-19: 1.9e-07  m=67 3e-20: 1.0e-06  m=72 9e-22: 1.9e-07  m=77 3e-23: 1.0e-06  m=82 9e-25: 1.9e-07  m=87 3e-26: 1.0e-06  m=92 9e-28: 1.9e-07
+siam flip=True (slope_ambiguity 7.1e-07): max |delta d/E + 1| of the levels below 10 omega_m:
+    m=2 6e-01: 1.0e+00  m=7 3e-02: 6.1e-01  m=12 1e-03: 2.3e-01  m=17 3e-05: 1.7e-01  m=22 1e-06: 3.7e-02  m=27 3e-08: 7.3e-04  m=32 1e-09: 5.1e-03  m=37 3e-11: 5.4e-04  m=42 1e-12: 5.1e-03  m=47 3e-14: 5.4e-04  m=52 1e-15: 5.1e-03  m=57 3e-17: 5.4e-04  m=62 9e-19: 5.1e-03  m=67 3e-20: 5.4e-04  m=72 9e-22: 5.1e-03  m=77 3e-23: 5.4e-04  m=82 9e-25: 5.1e-03  m=87 3e-26: 5.4e-04  m=92 9e-28: 5.1e-03
+siam flip=False (slope_ambiguity 7.1e-07): max |delta d/E + 1| of the levels below 10 omega_m:
+    m=2 6e-01: 1.0e+00  m=7 3e-02: 6.1e-01  m=12 1e-03: 2.3e-01  m=17 3e-05: 1.7e-01  m=22 1e-06: 3.7e-02  m=27 3e-08: 7.3e-04  m=32 1e-09: 5.1e-03  m=37 3e-11: 5.4e-04  m=42 1e-12: 5.1e-03  m=47 3e-14: 5.4e-04  m=52 1e-15: 5.1e-03  m=57 3e-17: 5.4e-04  m=62 9e-19: 5.1e-03  m=67 3e-20: 5.4e-04  m=72 9e-22: 5.1e-03  m=77 3e-23: 5.4e-04  m=82 9e-25: 5.1e-03  m=87 3e-26: 5.4e-04  m=92 9e-28: 5.1e-03
+moment flip=True (slope_ambiguity 7.9e-13): max |delta d/E + 1| of the levels below 10 omega_m:
+    m=2 5e-01: 7.2e-01  m=7 2e-02: 9.7e-03  m=12 5e-04: 5.8e-02  m=17 2e-05: 3.7e-03  m=22 5e-07: 3.8e-02  m=27 2e-08: 2.0e-03  m=32 5e-10: 2.8e-02  m=37 2e-11: 1.2e-03  m=42 5e-13: 2.3e-02  m=47 2e-14: 8.2e-04  m=52 5e-16: 1.9e-02  m=57 2e-17: 5.9e-04  m=62 5e-19: 1.6e-02  m=67 1e-20: 4.5e-04  m=72 5e-22: 1.4e-02  m=77 1e-23: 3.5e-04  m=82 4e-25: 1.3e-02  m=87 1e-26: 2.8e-04  m=92 4e-28: 1.1e-02
+moment flip=False (slope_ambiguity 2.5e-07): max |delta d/E + 1| of the levels below 10 omega_m:
+    m=2 5e-01: 7.2e-01  m=7 2e-02: 9.7e-03  m=12 5e-04: 5.8e-02  m=17 2e-05: 3.7e-03  m=22 5e-07: 3.8e-02  m=27 2e-08: 2.0e-03  m=32 5e-10: 2.8e-02  m=37 2e-11: 2.1e-01  m=42 5e-13: 2.1e-01  m=47 2e-14: 2.1e-01  m=52 5e-16: 2.1e-01  m=57 2e-17: 1.8e-04  m=62 5e-19: 1.4e-02  m=67 1e-20: 1.8e-04  m=72 5e-22: 1.4e-02  m=77 1e-23: 1.8e-04  m=82 4e-25: 1.4e-02  m=87 1e-26: 1.8e-04  m=92 4e-28: 1.4e-02
+done in 6 s
+# d22run: job 1905 exit 0 after 6 s, peak 0.30 of 4 GB

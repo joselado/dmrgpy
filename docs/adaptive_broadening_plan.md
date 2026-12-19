@@ -490,7 +490,79 @@ replaces the bounds of "The width rule" and the stencil branches of
   Certificates: the comb with the halves at 2b, `narrowest`, and the
   adaptive curve at keep against keep/2.
 
-## 12. What was read
+## 12. Phase 1, measured
+
+We will now see what phase 1 built and measured. `wilson_chain_dz`
+has the stencil of "Phase 0, measured". `iterate(dz=, seed=)` carries
+dH/dx through the shells on the abelian route (`_shell_slopes`), and
+`spectral_poles(adaptive=True, dz=, seed=)` returns `sens` next to the
+raw poles. `impurity_poles`, `chain_poles` and `channel_poles` take
+`adaptive=True` and build the derivatives of their chains, or take
+`wilson_dz` with `wilson`. The route on multiplets, the bins and the
+device are refused or fall back, with a warning.
+
+The carry. In the product basis of a shell dH/dx = BD + deps N +
+dt Hop, with BD the kept block of the previous shell on the diagonal
+components, while H = diag(h0) + t Hop. With c = dt/t this is
+dH/dx = BD + diag(deps N - c h0) + c H, and H U = U diag(E) on the
+eigenvectors. So the only product of the size of the block is BD U,
+about d^3/2 against the 2d^3 of the dense D U. The start shell gives
+the seed deps_0 N_0 of the Wilson site it holds (zero for a fermion
+cluster). After every shell the slopes are centered on the ground
+state, and at B = 0 the slopes of (Q, 2Sz) and (Q, -2Sz) are averaged
+with the energies, on the diagonal of the kept block too.
+
+| check | measured |
+| --- | --- |
+| slopes against <a\|dH/dx\|a> of dense ED, keep None | 1e-7 of the largest level trace |
+| against the dense levels at z +- 1e-5, traces over clusters | 1e-7 |
+| carried r against the raw poles at z +- h, keep None | 1e-8 |
+| the same, keep 64, 200, 300, 400 (n = 10, z = 1/2) | 0.086, 0.013, 0.0017, 0.0007 |
+| the same at z = 1/16, keep 400 and 1000 | 0.37, 0.006 |
+| forward pass with slopes, keep 500, 1000, 2000 | +13%, +12%, +10% |
+| R_MAX = 8 against 2, Kondo siam, nz = 4, keep 256 | 2.4e-6 of the peak |
+
+The dense models are an Anderson orbital with U > 0 on a flat band at
+z = 1/2, and a Heisenberg dimer Kondo coupled to a chain of the tilted
+density at z = 0, where the seed counts. The carried r is the |W|-
+weighted mean of |delta r| against r = |dw/dx|/|w| of the poles of the
+runs at z +- h, matched by index (U = 0.1, Lambda = 2.5). The carried
+slope is <a|dH/dx|a> on the NRG state, while the pole also moves
+because the kept basis turns with z. That term is a truncation error:
+it falls with keep, and it is large near z = 0+, where the first bonds
+move fastest (|dt/dx| up to 6 t at z = 1/16). So the test runs at
+keep 1000 by default, and the adaptive curve at keep against keep/2
+of phase 2 is the certificate of a run.
+
+The rounding floor. At a fixed point every energy of shell m goes as
+omega_m, so (d_a - d_g)/(E_a - E_g) = -1 there. Measured on the levels
+below 10 omega_m (Lambda = 4, n = 96, keep 300), the deviation falls
+to 2e-7 to 1e-6 on a resonant level and to 5e-4 to 5e-3 on the Kondo
+siam, and stays there from omega_m = 1e-8 down to 1e-27 D. A free
+moment (a spin with a ferromagnetic Kondo coupling) approaches its
+fixed point slowly, 1e-2 at 1e-27, with no growth either. So there is
+no floor: the energies and the slopes are both relative to the shell,
+and `SLOPE_FLOOR` is 0, with `floor_shell` in info for a later case.
+Without the flip average the free moment loses its slopes between
+omega_m = 1e-11 and 1e-15 (0.67), the mechanism of "Slopes through the
+shells"; the flip average of the slopes is what removes it.
+`slope_ambiguity` is 8e-6 on the free chain, 7e-7 on the siam and 0 on
+the Kondo run at Lambda = 2.5.
+
+R_MAX. On the raw poles of the Kondo siam of NRG Ljubljana's example
+(U = 0.1, eps_d = -0.079, Gamma = 0.0052, Lambda = 2.5, nz = 4,
+keep 256, T = 0) the shares of |W| are 0.052 below r = 0.5, 0.931
+from 0.5 to 1, 0.017 from 1 to 1.5, and 3.3e-5 above 1.5, of which
+3.0e-6 above 4. Single poles reach r = 1.2e3 with no weight. The curves
+with the width rule of "Phase 0, measured" at cap 2 and cap 8 differ by
+2.4e-6 of the peak. So R_MAX = 2 stays at T = 0; phase 2 measures it at
+T > 0.
+
+Left for later phases: the bins with r, the broadening and the
+certificates (phase 2), multiplets and two or three baths on them
+(phase 3), the device, and the seed of a hand-over shell (phase 4).
+
+## 13. What was read
 
 The NRG Ljubljana sources and the dmrgpy functions named above were
 read. Only searched: `matrix-chain.cc`, `capabilities.py`, and

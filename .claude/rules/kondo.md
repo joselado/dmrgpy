@@ -1797,6 +1797,26 @@ The tests that pin the rotation set `eigenblocks.use_blocks=False`, since
 the mixed basis they need comes only from the dense eigh
 (`tests/test_kondo_ed_blocks.py`).
 
+**The slopes of adaptive broadening (2026-12-19)**, phase 1 of
+`docs/adaptive_broadening_plan.md` (sections "Phase 0, measured" and
+"Phase 1, measured"). `wilsonchain.wilson_chain_dz` takes z = 0 as
+z = 1 (backward, from 1 - h and 1 - 2h at nint - 1), since the chain
+jumps at 0+ and is continuous at 1-; do NOT give it a forward branch
+for small z, which failed its own h against h/2 check by 1e3, the
+chain moving on the scale of z there. `iterate(dz=)` carries dH/dx as
+BD + diag(deps N - c h0) + c H with c = dt/t (`_shell_slopes`), so only
+BD U is a product of the size of the block (+10 to 13% of the forward
+pass, against 24 to 30% for the dense D U). The slopes are relative to
+the ground state of each shell and averaged over (Q, 2Sz) and
+(Q, -2Sz) at B = 0; do NOT drop that average: without it a free moment
+lost its slopes at omega_m = 1e-11 (0.67 off), while with it no
+rounding floor shows down to 1e-27 D. The carried slope is <a|dH/dx|a>
+on the NRG state, and it differs from the motion of the NRG pole by a
+truncation term that is large near z = 0+ (0.37 of r at z = 1/16 and
+keep 400, 0.006 at keep 1000, n = 10, Lambda = 2.5); do NOT check the
+slopes against pole differences at a small keep there
+(`tests/test_nrg_adaptive_slopes.py`).
+
 ## The durable rules of the 2026-11-21 hunt, as CLAUDE.md stated them
 
 The one line of each of these three rules is at the top of this file.

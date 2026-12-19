@@ -265,6 +265,76 @@ def wilson_chain(n, Lambda=2.0, band=(-1.0, 1.0), dos=None, nint=None, z=0.0,
     return eps, t
 
 
+DZ_STEP = 1e-4 # the step in z of wilson_chain_dz
+
+
+def wilson_chain_dz(n, Lambda=2.0, band=(-1.0, 1.0), dos=None, nint=None,
+                    z=0.0, mesh="mean", h=DZ_STEP, info=False):
+    """The derivatives (deps/dx, dt/dx) of the chain of wilson_chain (same
+    arguments) with respect to x = z ln(Lambda), the shift of the mesh in
+    ln|w|. Deep in the chain a coefficient that follows the mesh goes as
+    Lambda^-z, so dt_n/dx = -t_n there. They are the coefficients of
+    dH/dx, which the adaptive broadening of nrgspectral carries through
+    the shells (docs/adaptive_broadening_plan.md).
+
+    The derivatives are second-order differences of wilson_chain in z.
+    The chain jumps at z = 0+: an interval of zero weight is born at the
+    band edge, and deep in the chain it shifts the sites by two. It is
+    continuous at z -> 1-, where the mesh with nint - 1 intervals becomes
+    the one of z = 0 with nint. So z = 0 is taken as z = 1, by the
+    backward form from the chains at 1 - h and 1 - 2h with nint - 1
+    intervals. Every other z takes the central form with the step
+    min(h, z/100), since near 0+ the chain changes on the scale of z
+    itself, and z + step >= 1 raises.
+
+    info=True also returns a dict of two checks: "h" the largest change
+    from the step h to h/2, in units of max(|t_n|, |dt_n/dx|) of each
+    site, and "last_bond" |dt/dx + t|/|t| on the last bond, where the
+    chain follows the mesh (it needs n >= 2)."""
+    if n < 1:
+        raise ValueError("a Wilson chain needs at least one site")
+    if nint is None:
+        nint = n + 20
+    if not 0.0 <= z < 1.0:
+        raise ValueError("the twist z must be in [0,1)")
+    if not h > 0.0:
+        raise ValueError("h must be positive, got %r" % (h,))
+
+    def chain(zz, ni):
+        eps, t = wilson_chain(n, Lambda=Lambda, band=band, dos=dos, nint=ni,
+                              z=zz, mesh=mesh)
+        return np.concatenate([eps, t])
+
+    def derivative(step):
+        if z == 0.0:
+            d = (3.0*chain(0.0, nint) - 4.0*chain(1.0 - step, nint - 1)
+                 + chain(1.0 - 2.0*step, nint - 1))/(2.0*step)
+        else:
+            s = min(step, z/100.0)
+            if z + s >= 1.0:
+                raise ValueError("wilson_chain_dz: z = %r is within the "
+                                 "step %r of 1; take z = 0, which is the "
+                                 "same mesh" % (z, s))
+            d = (chain(z + s, nint) - chain(z - s, nint))/(2.0*s)
+        return d/np.log(float(Lambda))
+
+    d = derivative(h)
+    deps, dt = d[:n], d[n:]
+    if not info:
+        return deps, dt
+    half = derivative(0.5*h)
+    t = chain(z, nint)[n:]
+    if n >= 2:
+        site = np.maximum(np.abs(t), np.abs(dt))
+        scale = np.concatenate([site, site[-1:], site])
+        last = abs(dt[-1] + t[-1])/abs(t[-1]) if t[-1] != 0.0 else np.nan
+    else:
+        scale = np.maximum(np.abs(deps), 1e-300)
+        last = np.nan
+    check = float(np.max(np.abs(d - half)/np.maximum(scale, 1e-300)))
+    return deps, dt, dict(h=check, last_bond=float(last))
+
+
 BASES = ("site", "gaussian")
 
 
