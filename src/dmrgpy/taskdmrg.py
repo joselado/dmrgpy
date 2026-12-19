@@ -508,13 +508,29 @@ class collect_loose_poles:
         return False
 
 
+def _rounds_warn(rounds):
+    """True when the certificate of the rounds asks for a warning: the
+    rounds did not converge, or the guard on the state failed."""
+    return bool(rounds) and (not rounds.get("converged")
+                             or rounds.get("state_ok") is False)
+
+
 def worst_rounds(found):
-    """The certificate of the rounds with the largest last change among
-    the unconverged ones collected, or None."""
-    found = [r for r in found if r and not r.get("converged")]
+    """One certificate for the rounds collected that ask for a warning,
+    or None: that of the unconverged rounds with the largest last change,
+    with the guard on the state of the one with the largest state_error
+    among those that failed it."""
+    found = [r for r in found if _rounds_warn(r)]
     if not found: return None
-    return max(found, key=lambda r: -1.0 if r.get("change") is None
-               else r["change"])
+    moving = [r for r in found if not r.get("converged")]
+    bad = [r for r in found if r.get("state_ok") is False]
+    out = dict(max(moving, key=lambda r: -1.0 if r.get("change") is None
+                   else r["change"]) if moving else bad[0])
+    if bad:
+        worst = max(bad, key=lambda r: r["state_error"])
+        out.update((k, worst[k]) for k in ("state_variance", "pole_spread",
+                   "state_error", "state_tol", "state_ok"))
+    return out
 
 
 def _caller_stacklevel():
@@ -547,8 +563,8 @@ LOOSE_POLE_CURE = ("Enlarge the tangent space. First pass cutoff=0 with a "
     "adds directions round by round, fed by the poles that carry the "
     "curve, until the curve stops moving (pad_bonds=\"full\" on a short "
     "chain); the rounds do not remove an error of the ground state itself, "
-    "and the warning can then go silent on it, so check such a curve "
-    "against a larger maxm. nkry does not move such a pole. If the warning "
+    "and they warn when its energy variance can move the curve by more "
+    "than 1e-2 of its peak. nkry does not move such a pole. If the warning "
     "stays, use submode=\"CVM_explicit\".")
 # The same for a call that ran the rounds of expand_rounds="auto": there
 # the spread of a heavy pole stayed at 0.13 to 0.35 while the error fell
@@ -559,48 +575,69 @@ LOOSE_POLE_CURE_ROUNDS = ("This call ran the rounds of "
     "pole can stay above the width where the curve has stopped moving, "
     "and the certificate of the rounds is the change of the curve between "
     "the last two (info[\"rounds\"] with return_poles=True). Neither "
-    "number sees the error of the ground state itself: compare with a call "
-    "at cutoff=0 and a larger maxm, or use submode=\"CVM_explicit\".")
+    "number sees the error of the ground state itself; the guard on the "
+    "state does (\"state_ok\" there, a TaskRoundsWarning when it fails), "
+    "and its cure is cutoff=0 with a larger maxm. Or use "
+    "submode=\"CVM_explicit\".")
 
 
 class TaskRoundsWarning(RuntimeWarning):
     """The rounds of expand_rounds="auto" (task.expansion_rounds) ended
     with the curve still moving between the last two by more than their
-    tolerance. The attribute rounds is their certificate dict."""
+    tolerance, or on a ground state whose energy variance can move the
+    curve by more than 1e-2 of its peak (task.state_guard). The attribute
+    rounds is their certificate dict."""
     def __init__(self, message, rounds=None):
         super().__init__(message)
         self.rounds = dict(rounds or {})
 
 
-def warn_unconverged_rounds(rounds, where):
+def warn_unconverged_rounds(rounds, where, maxm=None):
     """A TaskRoundsWarning when the rounds of expand_rounds="auto" did not
-    converge, nothing otherwise (rounds is their certificate dict, or
-    None for a call without them)."""
-    if not rounds or rounds.get("converged"):
+    converge or the guard on the state failed (task.state_guard), nothing
+    otherwise (rounds is their certificate dict, or None for a call
+    without them). maxm, the bond dimension of the ground state, is named
+    in the cure of the state. The text also goes into rounds["warning"]."""
+    if not _rounds_warn(rounds):
         return
     if _ROUNDS_COLLECTORS:
         _ROUNDS_COLLECTORS[-1].append(rounds)
         return
     import warnings
     from .pyitensor import task
-    if rounds.get("stop") == "dimension":
-        why = ("before the tangent space could pass its cap of %d states"
-               %task.MAX_PADDED_DIMENSION)
-        cure = ("Use submode=\"CVM_explicit\" or \"TD\", whose cost does "
-                "not follow the size of a tangent space")
-    else:
-        why = "at the cap of %d rounds"%task.EXPAND_MAX_ROUNDS
-        cure = ("Pass a larger expand_bonds, which adds more directions "
-                "per round, or cutoff=0 with a larger maxm")
-    change = rounds.get("change")
-    moved = ("with no second round to compare" if change is None else
-             "with the curve still moving by %.3g of its peak between the "
-             "last two, above %.3g"%(change,rounds.get("tol",np.nan)))
-    warnings.warn(TaskRoundsWarning(
-        "%s: the rounds of expand_rounds=\"auto\" stopped %s, after %d "
-        "round(s), %s. The curve is returned all the same. %s."
-        %(where,why,rounds.get("rounds",0),moved,cure),rounds),
-        stacklevel=_caller_stacklevel())
+    parts = []
+    if not rounds.get("converged"):
+        if rounds.get("stop") == "dimension":
+            why = ("before the tangent space could pass its cap of %d "
+                   "states"%task.MAX_PADDED_DIMENSION)
+            cure = ("Use submode=\"CVM_explicit\" or \"TD\", whose cost "
+                    "does not follow the size of a tangent space")
+        else:
+            why = "at the cap of %d rounds"%task.EXPAND_MAX_ROUNDS
+            cure = ("Pass a larger expand_bonds, which adds more directions "
+                    "per round, or cutoff=0 with a larger maxm")
+        change = rounds.get("change")
+        moved = ("with no second round to compare" if change is None else
+                 "with the curve still moving by %.3g of its peak between "
+                 "the last two, above %.3g"%(change,rounds.get("tol",np.nan)))
+        parts.append("the rounds of expand_rounds=\"auto\" stopped %s, "
+                     "after %d round(s), %s. %s."
+                     %(why,rounds.get("rounds",0),moved,cure))
+    if rounds.get("state_ok") is False:
+        now = "" if maxm is None else " (now %d)"%int(maxm)
+        parts.append("the ground state is not accurate enough for this "
+            "broadening, and the rounds cannot remove its error: its "
+            "energy variance <H^2>-<H>^2 = %.3g over delta times the "
+            "spread of the poles (%.3g) is %.3g, above %.3g, and the curve "
+            "can be off by more than 1e-2 of its peak. Solve the ground "
+            "state again with cutoff=0 and a larger maxm%s, and compare."
+            %(rounds["state_variance"],rounds["pole_spread"],
+              rounds["state_error"],rounds["state_tol"],now))
+    text = "%s: %s The curve is returned all the same."%(where," ".join(
+        p[0].upper()+p[1:] if k else p for k,p in enumerate(parts)))
+    rounds["warning"] = text
+    warnings.warn(TaskRoundsWarning(text,rounds),
+                  stacklevel=_caller_stacklevel())
 
 
 def warn_loose_poles(found, where, width_name="the broadening delta",
@@ -701,7 +738,12 @@ def get_poles(self,name=None,i=0,j=0,nkry=100,variance=False,pad_bonds=None,
     after each, whether the last change is below the tolerance, and why
     they stopped. The change is a certificate of the expansion, not an
     error bound, and it does not see the error of the ground state
-    itself."""
+    itself. The guard on the state does (task.state_guard): the dict also
+    holds the energy variance of the state, the spread of the poles,
+    state_error = variance/(delta * spread) and state_ok, state_error at
+    most task.STATE_TOL. get_poles does not warn on either;
+    dynamical_correlator does, with a TaskRoundsWarning whose text also
+    goes into the dict as "warning"."""
     _check_backend(self)
     from .pyitensor.task import check_expansion_keywords,auto_rounds
     check_expansion_keywords(pad_bonds,expand_bonds,expand_rounds)
@@ -794,7 +836,9 @@ def dynamical_correlator(self,es=np.linspace(-1.,10,100),delta=1e-1,
     pad_bonds, expand_bonds and expand_rounds are get_poles()'s. With
     expand_rounds="auto" the rounds stop on the curve on es at this delta,
     info["rounds"] is their certificate, and a TaskRoundsWarning is raised
-    when they end with the curve still moving."""
+    when they end with the curve still moving, or when the guard on the
+    ground state fails (task.state_guard), naming maxm with cutoff=0; its
+    text is info["rounds"]["warning"]."""
     if delta<=0.0: raise ValueError("delta must be positive, got %s"%delta)
     if variance not in (None,True,False,"relevant"):
         raise ValueError("variance must be None, True, False or "
@@ -815,7 +859,7 @@ def dynamical_correlator(self,es=np.linspace(-1.,10,100),delta=1e-1,
             pad_bonds=pad_bonds,expand_bonds=expand_bonds,
             expand_rounds=expand_rounds,es=es,delta=delta)
     where = "get_dynamical_correlator(submode=\"TASK\")"
-    warn_unconverged_rounds(p["rounds"],where)
+    warn_unconverged_rounds(p["rounds"],where,maxm=self.maxm)
     found = None
     if check and p["variance"] is not None:
         share,ref = line_shares(p["omega"],p["weight"],es,delta,height=True)

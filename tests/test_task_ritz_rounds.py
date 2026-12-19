@@ -5,7 +5,8 @@ when the curve on es stops moving. The integer rounds of expand_bonds
 feed only B|GS> and H P B|GS>, and once those are inside the space they
 add nothing more. The change of the curve between the last two rounds is
 the certificate of the expansion; it does not see the error of the ground
-state itself (docs/task_sketched_expansion_plan.md).
+state itself (docs/task_sketched_expansion_plan.md), which the guard on the
+state reads from its energy variance (task.state_guard).
 
 The reference is a Lanczos of the exact sparse Hamiltonian from its exact
 ground state, with full reorthogonalization, at the broadening of TASK.
@@ -197,6 +198,54 @@ def test_the_certificate_does_not_see_the_state():
     assert error(floor, ref) > 2*task.EXPAND_TOL
     assert error(auto, ref) > max(3*r["change"], 2*task.EXPAND_TOL)
     assert abs(error(auto, ref) - error(floor, ref)) < 0.2*error(floor, ref)
+    assert r["state_ok"] is False  # the guard on the state sees it
+
+
+@pytest.mark.parametrize("version", ["python", 3])
+@pytest.mark.parametrize("model", ["hubbard", "j1j2"])
+def test_the_rounds_warn_on_a_state_they_cannot_cure(model, version):
+    """The guard on the ground state (task.state_guard), one case per
+    side. On the interleaved Hubbard chain of 6 orbitals at maxm=8 the
+    rounds converge on the exact spectrum of B on the truncated state,
+    0.22 of the peak off the exact curve, and before the guard the call
+    was silent (v3, three of three solves). The guard reads the energy
+    variance of the state, which must equal <H^2> - <H>^2 of the chain's
+    own state, and the call warns. On the J1-J2 chain at maxm=8 the
+    rounds cure the curve, 0.27 off plain, to below 2e-3, and the call
+    stays silent."""
+    if model == "hubbard":
+        c = hubbard(6, version, 8)
+        B = c.Cdagup[3]
+    else:
+        c = j1j2(12, version, 8)
+        B = c.Sz[6]
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore", RuntimeWarning)
+        c.gs_energy()
+    ref = exact_curve(c, B)
+    with warnings.catch_warnings(record=True) as w:
+        warnings.simplefilter("always")
+        _, y, info = c.get_dynamical_correlator(
+            submode="TASK", name=(B.get_dagger(), B), es=ES, delta=DELTA,
+            nkry=100, return_poles=True, expand_bonds=16,
+            expand_rounds="auto")
+    kinds = [type(x.message) for x in w]
+    r = info["rounds"]
+    H = c.hamiltonian
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore", RuntimeWarning)
+        variance = np.real(c.vev(H*H) - c.vev(H)**2)
+    assert r["state_variance"] == pytest.approx(variance, rel=1e-6)
+    if model == "hubbard":
+        assert error(np.real(y), ref) > 0.1
+        assert r["converged"]  # the rounds alone would be silent
+        assert taskdmrg.TaskRoundsWarning in kinds
+        assert r["state_ok"] is False and r["warning"] is not None
+    else:
+        assert error(np.real(y), ref) < 2e-3
+        assert taskdmrg.TaskRoundsWarning not in kinds
+        assert taskdmrg.TaskPoleWarning not in kinds
+        assert r["state_ok"] is True and r["warning"] is None
 
 
 def _random_mps(dims, chis, seed=3):

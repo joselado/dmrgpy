@@ -1492,7 +1492,7 @@ def get_stm_spectrum(fc, es, delta=None, imp=None, site=None, U=0.0, q=0.0,
     loose = [dict(d, share=d["height"]/top) for d in loose
              if top > 0.0 and d["height"] > taskdmrg.POLE_SHARE*top]
     taskdmrg.warn_unconverged_rounds(taskdmrg.worst_rounds(rounds),
-                                     "get_stm_spectrum")
+                                     "get_stm_spectrum",maxm=fc.maxm)
     taskdmrg.warn_loose_poles(loose, "get_stm_spectrum", cure=(
         taskdmrg.LOOSE_POLE_CURE_ROUNDS
         if auto_rounds(kwargs.get("expand_rounds", 1)) else None))

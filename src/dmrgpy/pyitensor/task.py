@@ -209,6 +209,25 @@ it is 2e-4 to 8e-3 while the curve stays 3e-2 to 6e-2 off, the error of
 the exact spectrum of B on that state. On a device the padded kernels
 (_Padded) are built again after every round (TangentSpace.repad).
 
+So the rounds come with a guard on the state (state_guard). The exact
+spectrum of B on the truncated state is read against its energy
+E = <H>, above E0 by dE, and every line moves by about dE =
+sigma^2/Delta, with sigma^2 = <H^2> - <H>^2 the energy variance of the
+whole state and Delta the energy of the excitations mixed into it. Both
+are extensive, so the guard is not normalized per site: from 12 to 16
+sites at fixed maxm the variance and the error of the spectrum grew
+together (16.4 and 15 times on Hubbard at maxm 32). The variance is
+exact, by two layers of the MPO on the site arrays (state_variance); the
+spread of the poles stands in for Delta, and the guard warns when
+sigma^2/(delta * spread) is above STATE_TOL = 2e-2. Measured over 244
+cells, J1-J2 and interleaved Hubbard chains (U = 2 and 8) of 12 and 16
+sites, maxm 4 to 32 and delta 0.05 to 0.4 on both backends, the error
+of the exact spectrum on the state was 0.1 to 0.7 times that ratio; no
+curve more than 1e-2 of its peak off was silent, and 19 of the 163
+below it warned. sigma^2/delta^2 needs 5e-2 for the same and then warns
+on 44, since the error falls as 1/delta and not as 1/delta^2, and the
+variance per site, at its best threshold, on 42.
+
 Off-diagonal pairs
 ------------------
 The paper treats A = B^dagger. For a general pair the weight of a pole is
@@ -2290,6 +2309,23 @@ EXPAND_TOL = 1e-2
 EXPAND_MAX_ROUNDS = 8
 RITZ_FEEDS = 8
 
+# The guard on the ground state of expand_rounds="auto". The rounds reach
+# the exact spectrum of B on the truncated state, which is read against
+# its energy E = <H>, above E0 by dE; every line moves by about dE, and
+# dE = sigma^2/Delta, sigma^2 = <H^2> - <H>^2 the energy variance of the
+# state (state_variance) and Delta the energy of the excitations mixed
+# into it. dE is extensive like sigma^2, so the guard reads the variance
+# of the whole state, not one per site. The spread of the poles
+# (pole_spread) stands in for Delta, and the guard warns when
+# state_error = sigma^2/(delta * spread) is above STATE_TOL. Measured
+# against the exact spectrum of B on each state (J1-J2 and interleaved
+# Hubbard chains at U = 2 and 8, 12 and 16 sites, maxm 4 to 32, delta
+# 0.05 to 0.4, both backends, 244 cells), that error was 0.1 to 0.7
+# times state_error, and every curve more than 1e-2 of its peak off had
+# state_error above 0.0245; at 2e-2 no such curve was silent and 19 of
+# 163 curves below 1e-2 warned.
+STATE_TOL = 2e-2
+
 
 def _lorentzians(es, delta, ws):
     es = np.asarray(es, dtype=float)
@@ -2313,6 +2349,70 @@ def curve_change(y_old, y_new):
     if top == 0.0:
         return 0.0
     return float(np.max(np.abs(np.asarray(y_new) - np.asarray(y_old)))) / top
+
+
+def state_variance(Ms, Ws):
+    """(sigma^2, E) of the state of the site arrays Ms under the MPO Ws:
+    E = <H> and sigma^2 = <H^2> - <H>^2 of the normalized state, exact.
+    One sweep from the left carries the norm, <H> and <H^2>, the last
+    through two layers of the MPO, at a cost N chi^3 D^2 d and a memory
+    chi^2 D^2 (chi the bond of the state, D that of the MPO, d the site
+    dimension). The gauge of Ms does not matter. Every array comes from
+    backend.xp()."""
+    xp = backend.xp()
+    nrm = xp.ones((1, 1), dtype=complex)
+    h1 = xp.ones((1, 1, 1), dtype=complex)
+    h2 = xp.ones((1, 1, 1, 1), dtype=complex)
+    for M, W in zip(Ms, Ws):
+        M, W = backend.asarray(M), backend.asarray(W)
+        Mc, Wc = xp.conj(M), xp.conj(W)
+        # h2[a, w, v, a']: ket bond a, first and second layer w and v,
+        # bra bond a'. W is (w_left, d_out, d_in, w_right) and conj(W),
+        # with its two site legs read the other way, is H^dagger = H.
+        X = xp.tensordot(h2, M, axes=(0, 0))              # w v a' s b
+        X = xp.tensordot(X, W, axes=([0, 3], [0, 2]))     # v a' b t w'
+        X = xp.tensordot(X, Wc, axes=([0, 3], [0, 1]))    # a' b w' u v'
+        h2 = xp.tensordot(X, Mc, axes=([0, 3], [0, 1]))   # b w' v' b'
+        Y = xp.tensordot(h1, M, axes=(0, 0))              # w a' s b
+        Y = xp.tensordot(Y, W, axes=([0, 2], [0, 2]))     # a' b t w'
+        h1 = xp.tensordot(Y, Mc, axes=([0, 2], [0, 1]))   # b w' b'
+        nrm = xp.tensordot(xp.tensordot(nrm, M, axes=(0, 0)), Mc,
+                           axes=([0, 1], [0, 1]))
+    norm = backend.scalar(nrm[0, 0]).real
+    energy = backend.scalar(h1[0, 0, 0]).real / norm
+    square = backend.scalar(h2[0, 0, 0, 0]).real / norm
+    return max(square - energy ** 2, 0.0), energy
+
+
+def pole_spread(ws, wt):
+    """The spread of the poles ws, their standard deviation weighted by
+    |wt|; 0 for no weight."""
+    ws = np.asarray(ws, dtype=float)
+    a = np.abs(np.asarray(wt))
+    total = float(np.sum(a))
+    if total == 0.0:
+        return 0.0
+    mean = float(np.sum(a * ws)) / total
+    return float(np.sqrt(np.sum(a * (ws - mean) ** 2) / total))
+
+
+def state_guard(Ms, Ws, ws, wt, delta):
+    """The guard on the ground state of the rounds (STATE_TOL): a dict
+    with "state_variance" (sigma^2 of the state, state_variance),
+    "pole_spread" (pole_spread of the returned poles), "state_error"
+    (sigma^2/(delta * spread), infinite for a nonzero variance and no
+    spread), "state_tol" and "state_ok" (state_error at most
+    state_tol)."""
+    sigma2, _ = state_variance(Ms, Ws)
+    spread = pole_spread(ws, wt)
+    if sigma2 == 0.0:
+        err = 0.0
+    elif spread == 0.0:
+        err = float("inf")
+    else:
+        err = sigma2 / (float(delta) * spread)
+    return dict(state_variance=sigma2, pole_spread=spread, state_error=err,
+                state_tol=STATE_TOL, state_ok=bool(err <= STATE_TOL))
 
 
 def expansion_rounds(ts, Wb, Wadag, nkry, es, delta, expand_bonds,
@@ -2406,7 +2506,9 @@ def correlator_poles(Ms, Ws, Wb, Wadag=None, nkry=100, variance=False,
 
     expand_rounds="auto" runs expansion_rounds, which needs the curve the
     poles are read on: es and delta. Its certificate goes into the dict
-    rounds_info, when one is given."""
+    rounds_info, when one is given, with the guard on the ground state
+    (state_guard, STATE_TOL) and "warning", None here, which the caller
+    that warns fills in."""
     ops = [Wb] + ([] if Wadag is None else [Wadag])
     auto = auto_rounds(expand_rounds)
     if auto and (es is None or delta is None):
@@ -2418,6 +2520,8 @@ def correlator_poles(Ms, Ws, Wb, Wadag=None, nkry=100, variance=False,
     if auto:
         (ws, weights, U, (store, m)), info = expansion_rounds(
             ts, Wb, Wadag, nkry, es, delta, expand_bonds)
+        info.update(state_guard(Ms, Ws, ws, weights, delta))
+        info["warning"] = None
         if rounds_info is not None:
             rounds_info.update(info)
     else:
