@@ -110,10 +110,11 @@ below.
   Chebyshev vector, t_0 = B|GS>, t_1 and the bra of a cross pair
   included, so an exact filter gives ED on the window; do NOT leave t_0
   or t_1 unfiltered. It warns naming `kpm_scale` when its filter removes
-  more than `KPM_WINDOW_WEIGHT_TOL` = 1e-3 of mu_0 or mu_1 (or of either
+  more than `KPM_WINDOW_WEIGHT_TOL` = 3e-4 of mu_0 or mu_1 (or of either
   vector of a pair), or when the doubling gap of its accelerated
-  recursion is above `KPM_WINDOW_GAP_TOL` = 3e-2 (`kpmwindow.py`); do
-  NOT judge that gap at 1e-3, and do NOT read the filter of a vector
+  recursion is above `KPM_WINDOW_GAP_TOL` = 1.5e-2 (`kpmwindow.py`, the
+  author's pick); do NOT judge that gap at 1e-3, do NOT raise either
+  value to quiet delta=0.05, and do NOT read the filter of a vector
   applied at cutoff 0 (`test_kpm_energy_window_check.py`).
 - The `kpm_energy_truncate` flag reaches the session for its own KPM
   call only and is pushed off in a `finally`; do NOT leave it on the
@@ -233,7 +234,8 @@ below.
   at 0.45, the same as before the fix of t_0 and t_1, with the largest
   error at the window edges; on 14 sites at 0.45, where 4e-6 of the
   weight lies outside, 0.4% (J1-J2) and 1.5% to 2.6% (Heisenberg) at
-  maxm=32, and 2.7% and 3.5% on v3 at maxm=128, where no bond is cut. Three readings, none of which changes
+  maxm=32, and 2.7% and 3.5% on v3 at maxm=128, where no bond is cut:
+  the remaining error is the local Krylov projection itself. Three readings, none of which changes
   the curve, with the numbers kept as `chain.kpm_window_certificate`
   (None until a filtered call, cleared at every KPM call). (1) The first
   two moments of the unfiltered t_0 and t_1, applied at `kpmmaxm` and
@@ -243,31 +245,34 @@ below.
   ||t0|| ||t0'||, and for a cross pair the norm it removes from each
   vector; for an exact projector the first is the weight outside the
   window, which the curve misses, so it warns then too. These warn above
-  `KPM_WINDOW_WEIGHT_TOL` = 1e-3. The vectors are applied at `kpmmaxm`
+  `KPM_WINDOW_WEIGHT_TOL` = 3e-4. The vectors are applied at `kpmmaxm`
   and `kpmcutoff`, as in the route: at cutoff 0 v3 keeps bonds of 12
   where at most 2 carry weight, and its filter removed 5e-4 to 1.2e-3 of
   B|GS> at 0.7, where the route's own vector loses 1.4e-5. (3) The
   doubling gap of the accelerated recursion, zero for an exact projector
   now (1e-14 on the decoupled chain, 2.7e-2 to 6.5e-2 before the fix),
-  warns above `KPM_WINDOW_GAP_TOL` = 3e-2: the local filter has an error
+  warns above `KPM_WINDOW_GAP_TOL` = 1.5e-2: the local filter has an error
   of its own, and a healthy 6-site curve has a gap of 3.7e-3 to 4.1e-3 at
   delta=0.2, 8.8e-3 to 1.8e-2 at 0.1 and 2.8e-2 to 3.6e-2 at 0.05, over
-  20 to 40 starts on v3. The warning names `kpm_scale` and the reading
+  20 to 80 starts on v3. The two tolerances are the author's pick of
+  2026-12-19; at 3e-2 and 1e-3 curves 3.5% off on 14 sites stayed
+  silent, and a gap tolerance scaled with the number of moments left
+  5.5% silent. The warning names `kpm_scale` and the reading
   that fired, as a RuntimeWarning. Measured with the fix on both
   backends, on that chain at delta 0.05, 0.1 and 0.2, the 10-site J1-J2
   chain at J2=0.3, a 10-site t-t'-V chain, the cross pair (Sz_0, Sz_1)
-  and the 14-site chains: the smallest error that warns is 0.58% (J1-J2
-  at 0.5, where the filter moves mu_1 by 1.4e-3 to 1.8e-3), the largest
-  silent one 2.9% on 6 to 10 sites and 3.5% on 14 (Heisenberg on v3 at
-  maxm=128, the filter alone, and J1-J2 at maxm=16, where the bond
-  dimension cuts). At 0.75 the 6-site curve is 2.9% off
-  and silent in every start (gap 1.8e-2), since the error of the filter
-  is not monotonic in `kpm_scale` (0.6%, 2.9%, 0.9% and 4e-6 at 0.7,
-  0.75, 0.8 and 0.85). At delta=0.05 the 6-site chain warns at the
-  default 0.7 in 38 of 40 starts on v3 and 0 of 20 on `"python"`, with the
-  curve 1.0% to 1.2% off. Raising `kpm_truncate_dK` does not help (21% at
+  and the 14-site chains at maxm 16 to 128: no curve 2% or more off is
+  silent, the largest silent error is 1.9% (14-site Heisenberg at
+  maxm=64), and the check warns on some curves 0.3% to 1% off (t-t'-V at
+  0.4 and 0.45, J1-J2 at 0.5, the 6-site chain at 0.8). The error of the
+  filter is not monotonic in `kpm_scale` (0.6%, 2.9%, 0.9% and 4e-6 at
+  0.7, 0.75, 0.8 and 0.85); the 2.9% at 0.75 warns through the gap
+  (1.8e-2). At the default 0.7 the 6-site chain is silent at delta=0.2,
+  warns in at least 2 of 80 v3 starts at delta=0.1 (0.4% to 0.75% off)
+  and never on `"python"`, and warns in every start at delta=0.05 (1.0%
+  to 1.2% off). Raising `kpm_truncate_dK` does not help (21% at
   0.6 with dK=30 and 10 sweeps). The full recursion and a cross pair have
-  only readings (1) and (2): 2.5% off silent at 0.65, and 11% off at
+  only readings (1) and (2): 1.7% off silent at 0.75, and 11% off at
   `kpmmaxm=8` where they see nothing. Compare a filtered curve with ED on
   its own window, not with the untruncated curve: the kernel width
   differs between the two windows, and an exact filter is 9% to 47% of

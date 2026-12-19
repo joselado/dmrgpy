@@ -5015,3 +5015,14 @@ J1-J2 chain at 0.5 warns now, at 0.6% to 1.0% off, through the change of
 `delta=0.05` warns in 38 of 40 starts on v3 and 0 of 20 on "python", with
 the curve 1.0% to 1.2% off. `kpmwindow.KPM_WINDOW_WEIGHT_TOL` = 1e-3 is
 the tolerance of the first-moment readings.
+
+The same day the author picked new tolerances for the two readings:
+`KPM_WINDOW_GAP_TOL` 1.5e-2 (was 3e-2) and `KPM_WINDOW_WEIGHT_TOL` 3e-4
+(was 1e-3). No curve changes; more calls warn. Measured on 6 to 14
+sites, no curve 2% or more off is silent now (1.9% at most), where 3.5%
+was silent on 14 sites at `kpm_scale=0.45`; the 6-site chain at 0.75
+(2.9% off) and the 14-site chains at 0.45 now warn, and so do some curves
+0.3% to 1% off (the t-t'-V chain at 0.4 and 0.45, the 6-site chain at
+0.8). At the default `kpm_scale=0.7` the 6-site chain warns in every
+start at `delta=0.05` on both backends and in a few starts on v3 at
+`delta=0.1` (at least 2 of 80), and stays silent at `delta=0.2`.

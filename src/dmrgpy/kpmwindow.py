@@ -44,17 +44,22 @@ import warnings
 import numpy as np
 
 
-# The tolerance of the doubling gap of the filtered recursion, relative to
-# mu_0. The local projection has an error of its own, so a healthy filtered
-# curve has a gap above the 1e-3 of the unfiltered route (measured in
-# docs/known_issue_kpm_energy_truncation_window.md); do NOT lower it to
-# 1e-3, which warns on every healthy 6-site run.
-KPM_WINDOW_GAP_TOL = 3e-2
+# The tolerances of the two readings, the author's pick of 2026-12-19
+# (docs/known_issue_kpm_energy_truncation_window.md). The gap is relative
+# to mu_0. The local projection has an error of its own, so a healthy
+# filtered curve has a gap above the 1e-3 of the unfiltered route: 3.7e-3
+# to 4.1e-3 at delta=0.2, 8.8e-3 to 1.8e-2 at delta=0.1 and 2.8e-2 to
+# 3.6e-2 at delta=0.05 on the 6-site chain at kpm_scale=0.7. Measured on
+# 6 to 14 sites, these two values leave no curve 2% or more off silent
+# (1.9% at most), and warn on some curves 0.3% to 1% off; at 3e-2 and
+# 1e-3, curves 3.5% off on 14 sites stayed silent. Do NOT lower the gap
+# tolerance to 1e-3, which warns on every healthy 6-site run, and do NOT
+# raise either value to quiet delta=0.05.
+KPM_WINDOW_GAP_TOL = 1.5e-2
 
 # The tolerance of the weight the filter removes from the first two
-# moments, relative to ||t0|| ||t0'||, the KPM_DOUBLING_TOL of the other
-# KPM checks.
-KPM_WINDOW_WEIGHT_TOL = 1e-3
+# moments, relative to ||t0|| ||t0'||.
+KPM_WINDOW_WEIGHT_TOL = 3e-4
 
 
 def _scaled_hamiltonian(self):

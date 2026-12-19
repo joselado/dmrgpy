@@ -3,9 +3,12 @@
 **Status**: the part of the error that came from the recursion is fixed,
 the part that comes from the local filter is guarded, not fixed
 (2026-12-19). Every Chebyshev vector is filtered now, `t_0 = B|GS>` and
-`t_1` included, so an exact filter gives ED on the window; a filtered run
-checks itself and warns naming `kpm_scale` when its moments are not those
-of one spectrum (`src/dmrgpy/kpmwindow.py`,
+`t_1` included, so an exact filter gives ED on the window. The error that
+remains at small windows is the local Krylov projection itself, which
+removes weight inside the window: 0.4% to 3.5% of the peak on 14 sites at
+`kpm_scale=0.45`, also at a bond dimension that cuts nothing (below). A
+filtered run checks itself and warns naming `kpm_scale` when its moments
+are not those of one spectrum (`src/dmrgpy/kpmwindow.py`,
 `tests/test_kpm_energy_window_check.py`). Affects `itensor_version=3` and
 `itensor_version="python"`, only with the opt-in, off-by-default
 `kpm_energy_truncate=True`. `itensor_version=2` and `mode="ED"` raise
@@ -58,8 +61,9 @@ was as far off before the fix (1.0% at `maxm=32`, 1.6% at 64, on
 `kpm_scale=0.7` is within 3e-4 of its exact curve. The error does not
 fall with `maxm`: at `maxm=128`, where no bond of the 14-site chain is
 cut, it is 3.5% (Heisenberg) and 2.7% (J1-J2) on v3, and 1.5% and 0.6% on
-`"python"`, all silent. So it is the local filter, not the bond
-dimension.
+`"python"`, and all were silent before the tolerances of 2026-12-19
+(below). So the remaining error is the local Krylov projection itself,
+not the bond dimension and not the recursion.
 
 Raising `kpm_truncate_dK` and `kpm_truncate_nsweeps` does not help: at
 `dK=30` and 10 sweeps the 6-site chain is 0.7% off at 0.7 and 21% at 0.6.
@@ -93,7 +97,7 @@ without changing them.
   filter removes from each vector (`filter_change`). For an exact
   projector the weight removed is the weight of the correlator outside the
   window, which the curve misses, so a warning there is right also when
-  the curve is exact on its window. It warns above 1e-3
+  the curve is exact on its window. It warns above 3e-4
   (`kpmwindow.KPM_WINDOW_WEIGHT_TOL`).
 - The doubling gap of the accelerated recursion of an autocorrelator, the
   same reading as on the unfiltered route. With every vector filtered it
@@ -101,50 +105,60 @@ without changing them.
   6.5e-2 before the fix), so it reads the error of the local filter and a
   `kpmmaxm` that cuts the later vectors. A healthy filtered curve has a
   gap of order 1e-2, because the local filter has an error of its own, so
-  the tolerance is 3e-2 (`kpmwindow.KPM_WINDOW_GAP_TOL`).
+  the tolerance is 1.5e-2 (`kpmwindow.KPM_WINDOW_GAP_TOL`).
+
+The two tolerances, 1.5e-2 on the gap and 3e-4 on the weight, are the
+author's pick of 2026-12-19. They were 3e-2 and 1e-3 for the first
+hours, when curves 3.5% off on 14 sites stayed silent.
 
 The warning is a `RuntimeWarning` that names `kpm_scale` and says which
 reading fired. The numbers are kept as `chain.kpm_window_certificate`,
 which is None until a filtered call and is cleared at every KPM call.
 
 Measured with the fix, on both backends, on the 6-site Heisenberg chain at
-`delta` 0.05, 0.1 and 0.2 (10 to 20 starts at the edge cases), the 10-site
+`delta` 0.05, 0.1 and 0.2 (10 to 40 starts at the edge cases), the 10-site
 J1-J2 chain at J2=0.3 (`<Sz_4 ; Sz_4>`), the 10-site spinless chain with
 first- and second-neighbour hopping and a nearest-neighbour V
 (`<C_4 ; Cdag_4>`), the cross pair `<Sz_0 ; Sz_1>` on the 6-site chain and
-the two 14-site chains above: the smallest error that warns is 0.58% (the
-J1-J2 chain at 0.5 on the full recursion, where the filter moves `mu_1`
-by 1.4e-3 to 1.8e-3), and the largest that stays silent is 2.9% on the
-small chains (the 6-site chain at 0.75, below) and 3.5% on 14 sites,
-both for the Heisenberg chain on v3 at `maxm=128`, where no bond is cut,
-and for the J1-J2 chain at `maxm=16`, where the bond dimension cuts. At the default `kpm_scale=0.7` the 6-site chain never
-warns at `delta` 0.1 and 0.2 (gap 8.8e-3 to 1.8e-2 over 40 starts on v3
-at 0.1, 9.6e-3 on `"python"`). The healthy gap grows with the number of
-moments: at `delta=0.05` it is 2.9e-2 on `"python"` and 2.8e-2 to 3.6e-2
-on v3, so the 6-site chain at 0.7 warns there in 38 of 40 starts on v3
-and 0 of 20 on `"python"`, with the curve 1.0% to 1.2% off. The cross pair is 8% to
-47% off from 0.7 down and warns there.
+the two 14-site chains above at `maxm` 16 to 128: no curve 2% or more off
+stays silent, and the largest silent error is 1.9% (the 14-site Heisenberg
+chain at `maxm=64` on `"python"`, gap 1.3e-2, weight removed 1.8e-4). The
+one exception is a `kpmmaxm` that cuts the later vectors on the full
+recursion (below). The check also warns on some curves 0.3% to 1% off: the
+t-t'-V chain at 0.4 and 0.45 (the filter removes 2e-4 to 6e-4), the
+J1-J2 chain at 0.5, the 6-site chain at 0.8 (0.9% off, gap 2.1e-2) and the
+14-site J1-J2 chain at `maxm=128` on `"python"` (0.6% off). The smallest
+error that warns is 0.3%.
+
+At the default `kpm_scale=0.7` the 6-site chain is silent at `delta=0.2`
+(gap 3.7e-3 to 4.1e-3 over 20 starts on v3). At `delta=0.1` the gap is
+8.8e-3 to 1.8e-2 over 80 starts on v3 and 9.6e-3 on `"python"`, so the
+curve, 0.4% to 0.75% off, warns in at least 2 of the 80 v3 starts and
+never on `"python"`. The healthy gap grows with the number of moments: at
+`delta=0.05` it is 2.8e-2 to 3.6e-2, so the 6-site chain at 0.7 warns
+there in every start on both backends, with the curve 1.0% to 1.2% off.
+The cross pair is 8% to 47% off from 0.7 down and warns there.
 
 The error of the filter is not monotonic in `kpm_scale`: on the 6-site
 chain at `delta=0.1` the curve is 0.6% off at 0.7, 2.9% at 0.75, 0.9% at
 0.8 and 4e-6 at 0.85. At 0.75 the gap is 1.8e-2 and the filter removes
-1.7e-5 of `B|GS>`, in 10 of 10 starts on each backend, so that curve stays
-silent.
+1.7e-5 of `B|GS>`, so that curve warns through the gap, in 10 of 10
+starts on v3; at the tolerance of 3e-2 it was silent.
 
 ## What is still open
 
 - The full recursion (`kpm_accelerate=False`) and a cross pair have no
   doubling gap, and only the first two moments read them: the 6-site
-  chain at 0.65 is 2.5% off and silent there, and the 10-site J1-J2 chain
+  chain at 0.75 is 1.7% off and silent there, and the 10-site J1-J2 chain
   at `kpmmaxm=8` 11% off and silent, since `kpmmaxm` cuts the later
   vectors and not `t_0`. The unfiltered full recursion has the same limit.
-- The gap tolerance is 30 times the one of the unfiltered route, so an
-  error from `kpmmaxm` alone is judged more loosely here: the 14-site
-  J1-J2 chain at `maxm=16` is 3.4% off and silent, where the unfiltered
-  route warns. No single gap tolerance keeps the healthy 6-site run at
-  `delta=0.05` silent and catches the 14-site curves at 1.5% to 3.5%; the
-  J1-J2 chain at `maxm=128` is 2.7% off with a gap of 9.3e-3 and a weight
-  removed of 5.9e-4.
+- The gap tolerance is 15 times the one of the unfiltered route, so an
+  error from `kpmmaxm` alone is judged more loosely here. No gap
+  tolerance alone keeps the healthy 6-site run at `delta=0.05` silent and
+  catches the 14-site curves at 1.5% to 3.5%: the J1-J2 chain at
+  `maxm=128` is 2.7% off with a gap of 9.3e-3, and warns only through the
+  weight the filter removes (5.9e-4). Scaling the gap tolerance with the
+  number of moments was measured and leaves 5.5% silent.
 - Where the local filter removes weight inside the window, filtering
   `t_0` and `t_1` made some curves worse, over 10 starts on v3: the
   t-t'-V chain at 0.3 was 2.3% to 5.2% off before and is 5.2% to 8.5%
