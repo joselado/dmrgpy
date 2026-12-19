@@ -177,13 +177,67 @@ measures the error.
 For the continuum near the gap edge the chain must reach below $\Delta$
 (`hc.reaches_gap`). On a shorter chain the lowest levels are strongly
 coupled to the spin, and the YSR state can sit above $\Delta$. The YSR
-state takes weight from the gap edge. There the density goes to zero as
-$\sqrt{\omega - \Delta}$, and the coherence peak becomes a broad maximum
-at about $2\Delta$. A smooth continuum comes from an average over `nz`
-twisted meshes, `zaverage.zaverage_stm_spectrum`, the method of
+state takes weight from the gap edge. There the density at the atom goes
+to zero as $\sqrt{\omega - \Delta}$, with $\omega$ the energy, and the
+coherence peak becomes a broad maximum at about $2\Delta$. A smooth
+continuum comes from an average over `nz` twisted meshes,
+`zaverage.zaverage_stm_spectrum`, the method of
 [A smooth continuum](wilson-chains.md#a-smooth-continuum). The energy of
 the YSR state changes from one mesh to the other, so average it over $z$
 as well.
+
+## The spectrum by NRG
+
+The numerical renormalization group (NRG) of
+[The Kondo resonance](nrg.md#the-kondo-resonance) resolves every scale of
+the chain down to below the gap. So it gives the YSR peaks and the
+continuum together. For a band symmetric about the Fermi level, we write
+the electron $f_{n\sigma}$ of Wilson site $n$, with $n=0$ at the atom,
+with new fermions $\tilde c_{n\sigma}$ and $s_n=(-1)^n$:
+
+$$
+f^\dagger_{n\uparrow}=\frac{\tilde c^\dagger_{n\uparrow}+s_n\tilde c_{n\downarrow}}{\sqrt2},\qquad
+f^\dagger_{n\downarrow}=\frac{\tilde c^\dagger_{n\downarrow}-s_n\tilde c_{n\uparrow}}{\sqrt2}.
+$$
+
+This is the transformation of Hecht, Weichselbaum, von Delft and Bulla
+([arXiv:0803.1251](https://arxiv.org/abs/0803.1251)). It keeps the
+hopping between neighbouring sites and the spin of every site. The
+pairing becomes the staggered onsite energy $-s_n\Delta(\tilde N_n-1)$,
+with $\tilde N_n$ the number of $\tilde c$ electrons on site $n$. So the
+$\tilde c$ chain conserves its charge, and the NRG of a metal runs on it.
+The vertex $X^\dagger$ is a creation plus an annihilation operator of the
+$\tilde c$ fermions. They change the charge by $+1$ and $-1$, so they do
+not interfere. $dI/dV$ is then the half sum of two spectra: the creation
+part at the energy $\omega$, and the adjoint of the annihilation part at
+$-\omega$. The YSR peaks come out as lines, and the continuum is
+broadened in $\xi=\sqrt{\omega^2-\Delta^2}$.
+
+```python
+es = np.linspace(-4*Delta, 4*Delta, 161)
+es, dIdV, nrg = ysr.get_stm_spectrum(hc, es, submode="NRG", U=0.3,
+                                     delta_sub=0.01*Delta, return_poles=True)
+print(nrg["E_sub"][0]/Delta, nrg["E_sub_mean"]/Delta)  # 0.5606, 0.571
+print(nrg["subgap"][0])  # the YSR lines of the first mesh
+```
+
+On the mesh of `hc` the YSR energy is $0.5606\,\Delta$, that of the
+sector solves above, and the average over four meshes is $0.571\,\Delta$.
+The line at $+0.56\,\Delta$ is the stronger one, with a weight of 0.0116
+against 0.0095, in the units of `dIdV` times energy. `dIdV` draws the
+lines as Lorentzians of half width `delta_sub`, on top of the continuum.
+
+- `stop_gap`: the chain ends at the scale `stop_gap*Delta`, 1/50 by
+  default; a warning says when a YSR level still moves at the end.
+- `keep`: the states kept at each NRG step, 1000 by default.
+- `nz`, `b`: the number of twisted meshes and the broadening in $\xi$, 4
+  and 0.4.
+- `T`: the temperature. At $T>0$ the result is $dI/dV$ with the Fermi
+  function of a normal tip.
+
+This needs the symmetric band and spins 1/2 coupled by exchange, with one
+spin on the superconductor. For other models, ED of a short chain is the
+reference.
 
 ## A ground state of definite parity
 
