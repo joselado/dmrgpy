@@ -20,7 +20,6 @@ for n in ns:
     sc.maxm = 20 # bond dimension
     sc.nsweeps = 10 # number of DMRG sweeps
     e2.append(sc.gs_energy(mode="DMRG")) # energy with v2
-    sc.restart() # forget the v2 state, so that v3 solves again
     sc.setup_cpp(3) # switch the same chain to v3
     e3.append(sc.gs_energy(mode="DMRG")) # energy with v3
     eed.append(sc.gs_energy(mode="ED")) # exact energy

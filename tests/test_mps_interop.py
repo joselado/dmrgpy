@@ -271,7 +271,10 @@ def test_a_state_of_another_site_list_raises(iv):
 @pytest.mark.parametrize("model", MODELS, ids=IDS)
 @pytest.mark.parametrize("sector", [False, True], ids=["dense", "sector"])
 @needs_v3
-def test_a_backend_switch_keeps_the_ground_state(model, sector):
+def test_a_backend_switch_starts_from_the_ground_state(model, sector):
+    """The stored ground state is the start of the new backend's solve:
+    the answer is the new backend's own, converged by its own sweep check
+    from the first sweep, and it is the ground state of ED"""
     e_ed, probe_ed = _ed(model)
     c, probe, _, _ = _solved(model, 3, sector=sector)
     e3 = c.gs_energy()
@@ -281,9 +284,14 @@ def test_a_backend_switch_keeps_the_ground_state(model, sector):
         else: c.setup_cpp(3)
         assert c.wf0 is not None
         assert mpsinterop.in_sector_storage(c.wf0) == sector
-        assert c.gs_energy() == pytest.approx(e3, abs=1e-10)
+        assert c.gs_energy() == pytest.approx(e_ed, abs=1e-8)
+        # swept on the new backend, and converged from the first sweep
+        energies = [r["energy"] if isinstance(r, dict) else r[0]
+                    for r in c._session.gs_sweep_record()]
+        assert len(energies) == c.nsweeps
+        assert max(abs(e - e_ed) for e in energies) < 1e-8
         assert c.vev(probe).real == pytest.approx(probe_ed, abs=1e-8)
-        assert abs(np.vdot(v, vec(c.get_gs()))) == pytest.approx(1.0, abs=1e-10)
+        assert abs(np.vdot(v, vec(c.get_gs()))) == pytest.approx(1.0, abs=1e-8)
     assert e3 == pytest.approx(e_ed, abs=1e-8)
 
 

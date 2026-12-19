@@ -876,9 +876,10 @@ class Many_Body_Chain():
       _reset_dmrg_state() (which discards the cached ground state) is
       likewise deferred until the switch has actually succeeded: a chain
       left on its old backend still has a valid wavefunction for it."""
-      # The stored ground state goes along, converted as import_mps does: read what
-      # promote_to_dense() reads, and the site arrays, while the old
-      # session still holds the state (mpsinterop.py)
+      # The stored ground state goes along as the start of the new
+      # backend's first solve (the author's pick of 2026-12-19): its site
+      # arrays are read while the old session still holds the state
+      # (mpsinterop.py)
       carry = self._state_to_carry()
       old = (self.itensor_version,getattr(self,"_session",None),
              getattr(self,"_sector_on_session",False))
@@ -901,32 +902,35 @@ class Many_Body_Chain():
       self._carry_state(carry)
   def _state_to_carry(self):
       """What a backend switch hands to the new backend: the site arrays
-      of the stored state when it is current or pending, with its pending
-      mark and its supplied flag (groundstate.state_supplied), or None.
-      A state that cannot leave its session (v2) is recorded as such, so
-      that the switch says it was dropped."""
+      of the stored state when it is current or pending, or None. A state
+      that cannot leave its session (v2) is recorded as such, so that the
+      switch says it was dropped."""
       from . import mpsinterop
       wf = getattr(self,"wf0",None)
       if wf is None or mpsinterop.kind(wf) is None: return None # none, or ED
       pending = groundstate.pending_injection(self)
       if pending is None and not groundstate.gs_is_current(self): return None
-      supplied = groundstate.state_supplied(self)
       try: arrays = mpsinterop.export_arrays(wf)
       except NotImplementedError: arrays = None # v2: no array bridge
-      return (arrays,pending,supplied)
+      return arrays
   def _carry_state(self,carry):
-      """Make the state _state_to_carry() read the ground state of the new
-      backend, as import_mps() converts it (in the conserved sector when
-      one is set), as a set
-      state: the next read takes it unswept with its energy <wf|H|wf> on
-      the new backend, and a solved state stays "not supplied", as
-      promote_to_dense() keeps it. Its certificate does not go along. A
-      target that cannot receive it (v2, a fallback to ED, a sector on
-      julia_live) drops it with a warning, and the next read solves."""
+      """Make the state _state_to_carry() read the start of the new
+      backend's next ground-state solve, converted as import_mps() does
+      (into the conserved sector when one is set): a warm start, the
+      reconverge mark of set_initial_wf_guess(), so the next read sweeps
+      from it and the answer is the new backend's own, with its own sweep
+      check (the author's pick of 2026-12-19; a carried state taken
+      unswept made a comparison of two solvers on one chain read the old
+      backend's state twice). It does not count as the caller's state
+      (supplied=False), so SECTOR does not refuse it. A state set with
+      set_gs() before the switch is a start too; set_gs() after the switch
+      reuses a state as it is. A target that cannot receive it (v2, a
+      fallback to ED) drops it with a warning, and the next read solves
+      from scratch."""
       if carry is None: return
       import warnings
       from . import mpsinterop
-      arrays,pending,supplied = carry
+      arrays = carry
       why = None
       backend = mpsinterop._chain_backend(self)
       if arrays is None:
@@ -936,9 +940,9 @@ class Many_Body_Chain():
                  else "itensor_version=2 has no array bridge")
       else:
           try:
-              wf = mpsinterop.from_arrays(self,arrays)
-              groundstate.mark_injected(self,wf,
-                      reconverge=(pending=="reconverge"),supplied=supplied)
+              wf = mpsinterop.from_arrays(self,arrays,project=True)
+              groundstate.mark_injected(self,wf,reconverge=True,
+                                        supplied=False)
           except (NotImplementedError,ValueError) as e:
               why = str(e)
       if why is not None:
