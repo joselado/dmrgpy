@@ -1814,7 +1814,9 @@ rounding floor shows down to 1e-27 D. The carried slope is <a|dH/dx|a>
 on the NRG state, and it differs from the motion of the NRG pole by a
 truncation term that is large near z = 0+ (0.37 of r at z = 1/16 and
 keep 400, 0.006 at keep 1000, n = 10, Lambda = 2.5); do NOT check the
-slopes against pole differences at a small keep there
+slopes against pole differences at a small keep there. The cluster
+hand-over route refuses adaptive, dz and seed (`_NO_SLOPES` in
+`nrgclustermps._check_extra`) until its shell gets a seed (phase 4)
 (`tests/test_nrg_adaptive_slopes.py`).
 
 ## The durable rules of the 2026-11-21 hunt, as CLAUDE.md stated them

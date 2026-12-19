@@ -288,8 +288,8 @@ def wilson_chain_dz(n, Lambda=2.0, band=(-1.0, 1.0), dos=None, nint=None,
     itself, and z + step >= 1 raises.
 
     info=True also returns a dict of two checks: "h" the largest change
-    from the step h to h/2, in units of max(|t_n|, |dt_n/dx|) of each
-    site, and "last_bond" |dt/dx + t|/|t| on the last bond, where the
+    when the step taken is halved, in units of max(|t_n|, |dt_n/dx|) of
+    each site, and "last_bond" |dt/dx + t|/|t| on the last bond, where the
     chain follows the mesh (it needs n >= 2)."""
     if n < 1:
         raise ValueError("a Wilson chain needs at least one site")
@@ -305,24 +305,24 @@ def wilson_chain_dz(n, Lambda=2.0, band=(-1.0, 1.0), dos=None, nint=None,
                               z=zz, mesh=mesh)
         return np.concatenate([eps, t])
 
-    def derivative(step):
+    step = h if z == 0.0 else min(h, z/100.0)
+    if z > 0.0 and z + step >= 1.0:
+        raise ValueError("wilson_chain_dz: z = %r is within the step %r of "
+                         "1; take z = 0, which is the same mesh" % (z, step))
+
+    def derivative(s):
         if z == 0.0:
-            d = (3.0*chain(0.0, nint) - 4.0*chain(1.0 - step, nint - 1)
-                 + chain(1.0 - 2.0*step, nint - 1))/(2.0*step)
+            d = (3.0*chain(0.0, nint) - 4.0*chain(1.0 - s, nint - 1)
+                 + chain(1.0 - 2.0*s, nint - 1))/(2.0*s)
         else:
-            s = min(step, z/100.0)
-            if z + s >= 1.0:
-                raise ValueError("wilson_chain_dz: z = %r is within the "
-                                 "step %r of 1; take z = 0, which is the "
-                                 "same mesh" % (z, s))
             d = (chain(z + s, nint) - chain(z - s, nint))/(2.0*s)
         return d/np.log(float(Lambda))
 
-    d = derivative(h)
+    d = derivative(step)
     deps, dt = d[:n], d[n:]
     if not info:
         return deps, dt
-    half = derivative(0.5*h)
+    half = derivative(0.5*step)
     t = chain(z, nint)[n:]
     if n >= 2:
         site = np.maximum(np.abs(t), np.abs(dt))

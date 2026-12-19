@@ -252,6 +252,37 @@ def test_sensitivities_of_the_spin_routes_are_the_motion_of_the_poles(
     assert _sens_error(r, run(z + h), run(z - h), z, h, L) < 1e-6
 
 
+ZS = np.array([0.3 + 0.05j, -0.02 + 0.01j, 0.001 + 0.002j, 0.1 + 0.3j])
+
+
+@pytest.mark.parametrize("nspin,site,B,T,keep,store", [
+    (1, 0, 0.0, 0.0, 33, "lean"), (1, 0, 0.0, 0.0, 33, "full"),
+    (3, 1, 0.01, 0.4, 130, "lean")])
+def test_a_decoupled_tail_keeps_the_slopes_of_the_short_chain(
+        nspin, site, B, T, keep, store):
+    """Three coupled Wilson sites and three with t = 0, eps = 0 and no
+    derivative. The truncation acts from the last coupled shell on, where
+    every state is an exact eigenstate of the short chain, so the
+    truncated run carries the slopes of the untruncated short chain: the
+    poles weighted by their sensitivity give the same resolvent, at
+    T > 0 (the discarded pairs of the backward pass) and in a field too."""
+    eps, t = wc.wilson_chain(3, Lambda=4.0, z=0.2)
+    de, dt = wc.wilson_chain_dz(3, Lambda=4.0, z=0.2)
+    z3 = np.zeros(3)
+    kw = dict(ns=nspin, site=site, Js=0.3, JK=0.4, B=B, U=0.2, T=T,
+              Lambda=4.0, bins_per_decade=None, adaptive=True, store=store)
+    r3 = ns.chain_poles(n=3, wilson=(eps, t), wilson_dz=(de, dt), keep=None,
+                        **kw)
+    r6 = ns.chain_poles(n=6, wilson=(np.concatenate([eps, z3]),
+                                     np.concatenate([t, z3])),
+                        wilson_dz=(np.concatenate([de, z3]),
+                                   np.concatenate([dt, z3])), keep=keep, **kw)
+    assert np.any(r6.nkept[2:] < 4*r6.nkept[1:-1]) # it does truncate
+    g3, g6 = (np.array([np.sum(r.weight*r.sens/(x - r.omega)) for x in ZS])
+              for r in (r3, r6))
+    assert np.max(np.abs(g3 - g6)) < 1e-10*np.max(np.abs(g3))
+
+
 CASES = [(8, 1000, (0.5, 1/16.))]
 FULL = [(14, 1500, (0.0, 0.5, 1/16.))]
 
@@ -301,3 +332,18 @@ def test_wilson_without_its_derivative_falls_back_to_r_one():
                               su2=False, adaptive=True)
     assert len(r.sens) == len(r.omega) > 0
     assert np.all(r.sens == 1.0)
+
+
+def test_the_cluster_route_refuses_slopes_before_the_head_chain(monkeypatch):
+    """The hand-over shell of the cluster route has no seed of its slopes
+    yet, so cluster_poles refuses adaptive=True before the head chain is
+    built and before any solve."""
+    from dmrgpy import nrgclustermps
+    from test_nrgclustermps_api import GAMMA, KW, TIPS, V, _never
+
+    def refuse(*args, **kwargs):
+        raise AssertionError("a solver was called before the refusal")
+    monkeypatch.setattr(nrgclustermps, "charge_scan", refuse)
+    kw = dict(KW, itensor_version="python", adaptive=True)
+    with pytest.raises(TypeError):
+        nrgclustermps.cluster_poles(_never, V, GAMMA, TIPS, **kw)

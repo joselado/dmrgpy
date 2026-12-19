@@ -164,9 +164,22 @@ def rmax(L=2.5, nz=4, n=30, keep=256, ed=-0.079, U=0.1, Gamma=0.0052):
     peak = np.argmax(A[2.0]*ok)
     print("peak at %.2e: adaptive %.3f, fixed %.3f (per twist sum / nz)"
           % (es[peak], A[2.0][peak]/nz, A["fixed"][peak]/nz))
-    return dict(rmax_share=share, rmax_edges=edges, rmax_es=es,
-                rmax_A2=A[2.0]/nz, rmax_A8=A[8.0]/nz,
-                rmax_fixed=A["fixed"]/nz)
+    out = dict(rmax_share=share, rmax_edges=edges, rmax_es=es,
+               rmax_A2=A[2.0]/nz, rmax_A8=A[8.0]/nz, rmax_fixed=A["fixed"]/nz)
+    # the first twists of nz = 16, where the chain moves fastest: the share
+    # of |W| by r at keep and at 4 keep
+    for z in (1/16., 1/8.):
+        for kk in (keep, 4*keep):
+            r = ns.impurity_poles(start, Gamma, n=n, Lambda=L, D=1.0, z=z,
+                                  keep=kk, bins_per_decade=None, su2=False,
+                                  adaptive=True)
+            aw = np.abs(r.weight)
+            sh = np.histogram(r.sens, bins=edges, weights=aw)[0]/np.sum(aw)
+            out["rmax_share_z%.4f_keep%d" % (z, kk)] = sh
+            print("z=%.4f keep %d: share of |W| above r = 2 %.2e, above 8 "
+                  "%.2e" % (z, kk, np.sum(sh[4:]), np.sum(sh[6:])),
+                  flush=True)
+    return out
 
 
 if __name__ == "__main__":

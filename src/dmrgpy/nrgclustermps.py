@@ -3513,6 +3513,9 @@ def _integer(x, name):
 _SET_HERE = ("c", "k0", "tips", "wilson", "start", "eps", "t") # the
 # arguments of head_tail_poles, tail_poles and spectral_poles that
 # cluster_poles sets itself, so that a keyword of that name is refused
+_NO_SLOPES = ("adaptive", "dz", "seed") # spectral_poles takes them, but
+# the hand-over shell has no seed of its slopes yet (adaptive broadening,
+# docs/adaptive_broadening_plan.md, phase 4), so they are refused here
 
 
 def _signature_defaults(f):
@@ -3554,6 +3557,11 @@ def _check_extra(extra, keep, where, own=()):
                         "it does not take %s"
                         % (where, ", ".join(set_here),
                            ", ".join("%s=" % k for k in set_here)))
+    slopes = sorted(k for k in extra if k in _NO_SLOPES)
+    if slopes:
+        raise TypeError("%s: the hand-over route carries no slopes of "
+                        "adaptive broadening yet, so it does not take %s"
+                        % (where, ", ".join("%s=" % k for k in slopes)))
     unknown = sorted(k for k in extra if k not in taken)
     if unknown:
         raise TypeError("%s got the keyword%s %s, which no function of its "

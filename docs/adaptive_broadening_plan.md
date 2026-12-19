@@ -281,8 +281,13 @@ are measured ones ("Phase 0, measured").
   over degenerate levels (1e-7).
 - The carried slopes of a truncated run against the differences of
   its raw poles at z +- h, matched by index: the |W|-weighted mean of
-  |delta r| below 0.01, at z = 1/nz of nz = 16 too. A small default
+  |delta r| below 0.01, at z = 1/nz of nz = 16 too. It needs keep 1000
+  on one orbital: below, the kept basis turns with z and the poles
+  move more than the slopes say ("Phase 1, measured"). A small default
   case, the full size in `tests/full_suite.txt`.
+- A decoupled tail (t = 0 after three sites, at a small keep, at T > 0
+  and in a field): the poles weighted by their sensitivity give the
+  resolvent of the untruncated short chain (1e-10).
 - All r = 1 gives the fixed curve to 1e-12, and `sens` summed away
   gives the old poles.
 - The resonant level, U = 0, eps_d = -0.05, Gamma = 1e-3 in units of
@@ -514,8 +519,9 @@ with the energies, on the diagonal of the kept block too.
 
 | check | measured |
 | --- | --- |
-| slopes against <a\|dH/dx\|a> of dense ED, keep None | 1e-7 of the largest level trace |
-| against the dense levels at z +- 1e-5, traces over clusters | 1e-7 |
+| slopes against <a\|dH/dx\|a> of dense ED, keep None | below 1e-7 of the largest level trace |
+| against the dense levels at z +- 1e-5, traces over clusters | below 1e-7 |
+| decoupled tail at keep 33 and 130 against the short chain | below 1e-10 (resolvent) |
 | carried r against the raw poles at z +- h, keep None | 1e-8 |
 | the same, keep 64, 200, 300, 400 (n = 10, z = 1/2) | 0.086, 0.013, 0.0017, 0.0007 |
 | the same at z = 1/16, keep 400 and 1000 | 0.37, 0.006 |
@@ -524,7 +530,11 @@ with the energies, on the diagonal of the kept block too.
 
 The dense models are an Anderson orbital with U > 0 on a flat band at
 z = 1/2, and a Heisenberg dimer Kondo coupled to a chain of the tilted
-density at z = 0, where the seed counts. The carried r is the |W|-
+density at z = 0, where the seed counts; their rows give the bounds of
+the tests. With a decoupled tail the truncation acts only where every
+state is exact, so that check holds the bookkeeping of the kept block
+under truncation, at T > 0 and in a field, and the branch of a site
+with t = 0. The carried r is the |W|-
 weighted mean of |delta r| against r = |dw/dx|/|w| of the poles of the
 runs at z +- h, matched by index (U = 0.1, Lambda = 2.5). The carried
 slope is <a|dH/dx|a> on the NRG state, while the pole also moves
@@ -555,12 +565,19 @@ keep 256, T = 0) the shares of |W| are 0.052 below r = 0.5, 0.931
 from 0.5 to 1, 0.017 from 1 to 1.5, and 3.3e-5 above 1.5, of which
 3.0e-6 above 4. Single poles reach r = 1.2e3 with no weight. The curves
 with the width rule of "Phase 0, measured" at cap 2 and cap 8 differ by
-2.4e-6 of the peak. So R_MAX = 2 stays at T = 0; phase 2 measures it at
-T > 0.
+2.4e-6 of the peak. At the first twists of nz = 16, where the chain
+moves fastest, the share above r = 2 is 4.3e-4 (z = 1/16) and 1.1e-4
+(z = 1/8) at keep 256, and 1.4e-6 and 3.9e-7 at keep 1024. So
+R_MAX = 2 stays at T = 0, measured on this siam only; phase 2 measures
+it at T > 0.
 
-Left for later phases: the bins with r, the broadening and the
-certificates (phase 2), multiplets and two or three baths on them
-(phase 3), the device, and the seed of a hand-over shell (phase 4).
+The cluster hand-over route (`nrgclustermps`) refuses adaptive, dz and
+seed before any solve, since its shell has no seed yet. Left for later
+phases: the bins with r, the broadening and the certificates
+(phase 2), multiplets and two or three baths on them (phase 3), the
+device, and the seed of a hand-over shell (phase 4). The bounds of the
+resonant level of "Tests" came from slopes of pole differences; phase 2
+confirms them with the carried slopes.
 
 ## 13. What was read
 
