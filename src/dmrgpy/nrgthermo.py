@@ -140,13 +140,24 @@ def _impurity_shell(B):
     return {"E": E, "Sz": Sz, "F": None, "Sp": Sp}
 
 
-def _components(E):
+def _shifted(lab, d, mod=None):
+    """The label lab + d. With mod (2 on Route B of
+    docs/nrg_pairing_plan.md, where a pairing changes the charge by two)
+    the first entry is taken modulo mod, so that it is the fermion
+    parity; with mod None it is the plain sum, the labels (Q, 2Sz)."""
+    if mod is None:
+        return (lab[0] + d[0], lab[1] + d[1])
+    return ((lab[0] + d[0]) % mod, lab[1] + d[1])
+
+
+def _components(E, mod=None):
     """For every label of the next shell, the list of (old label, alpha,
-    offset, size) of its product basis, and its dimension."""
+    offset, size) of its product basis, and its dimension. mod: the
+    labels are added by _shifted with it (Route B)."""
     comps = {}
     for lab in sorted(E):
         for a in range(4):
-            new = (lab[0] + _NLOC[a], lab[1] + _S2LOC[a])
+            new = _shifted(lab, (_NLOC[a], _S2LOC[a]), mod)
             comps.setdefault(new, []).append([lab, a])
     out = {}
     for new, cl in comps.items():
@@ -159,8 +170,16 @@ def _components(E):
     return out
 
 
-def _block_hamiltonian(shell, cl, d, eps, coupling, t):
-    """Hamiltonian of one block of the next shell in its product basis."""
+def _block_hamiltonian(shell, cl, d, eps, coupling, t, mod=None, delta=None):
+    """Hamiltonian of one block of the next shell in its product basis.
+    mod: the labels are added by _shifted with it (Route B). delta (with
+    the hopping, on Route B) adds the pairing of the new site,
+    delta (c^dag_up c^dag_dn + h.c.): delta times the identity between the
+    components (r, 0) and (r, 3) of every old state r, |3> =
+    c^dag_up c^dag_dn |0> of the local basis, so <3|c^dag_up c^dag_dn|0>
+    = +1. The pair is even in the operators of the new site, so it
+    carries no Jordan-Wigner sign; both components are in one block once
+    the charge is taken modulo 2."""
     E = shell["E"]
     H = np.zeros((d, d))
     where = {}
@@ -184,7 +203,7 @@ def _block_hamiltonian(shell, cl, d, eps, coupling, t):
             for lab2, a, o2, k2 in cl:
                 if a != a2:
                     continue
-                lab1 = (lab2[0] + 1, lab2[1] + s)
+                lab1 = _shifted(lab2, (1, s), mod)
                 if (lab1, a1) not in where or (lab2, lab1) not in F:
                     continue
                 o1, k1 = where[(lab1, a1)]
@@ -192,6 +211,13 @@ def _block_hamiltonian(shell, cl, d, eps, coupling, t):
                 blk = t*c*sign*F[(lab2, lab1)].T # <r1|f^dag|r2>
                 H[o1:o1+k1, o2:o2+k2] += blk
                 H[o2:o2+k2, o1:o1+k1] += blk.T
+    if delta is not None and delta != 0.0:
+        for lab, a, o, k in cl:
+            if a == 0 and (lab, 3) in where:
+                o3 = where[(lab, 3)][0]
+                idx = np.arange(k)
+                H[o3 + idx, o + idx] += delta
+                H[o + idx, o3 + idx] += delta
     return H
 
 
