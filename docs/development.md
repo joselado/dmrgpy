@@ -9159,6 +9159,62 @@ chains. The bath of that orbital is then a finite chain, with discrete
 levels below about D Lambda^(-n3/2). The measurements are in the
 section "Three baths" of `docs/new_methods/impurity_cluster_nrg/`.
 
+Adaptive broadening (`adaptive=True`, `docs/adaptive_broadening_plan.md`,
+after Lee and Weichselbaum, PRB 94, 235127). Every pole gets its own
+log-Gaussian width b_k = max(b clip(r), min(b, max(b_min, omega0/|w|))),
+from its sensitivity r = |dE/dx|/|w|, x = z ln(Lambda): a pole that
+follows the mesh has r = 1 and keeps b, a pole that physics pins moves
+less with the twist and is narrower. Three pieces carry it.
+
+- The slopes. `wilsonchain.wilson_chain_dz` gives the derivatives of a
+  chain in x (z = 0 taken as z = 1 from below, a z within the step of 1
+  from below too, every other twist central). `iterate(dz=, seed=)`
+  carries dH/dx through the shells on the abelian route
+  (`_shell_slopes`): in the product basis it is the kept block of the
+  previous shell plus the site terms, written as
+  BD + diag(deps N - c h0) + c H with c = dt/t, so only the product of
+  the kept block with the eigenvectors is of the size of the block. Each
+  shell gets d = <a|dH/dx|a> of all its states, centered on its ground
+  state and averaged over (Q, 2Sz) and (Q, -2Sz) at B = 0, and the kept
+  block U_K^T dH/dx U_K goes to the next shell. A start shell that holds
+  a Wilson site takes the seed deps_0 N_0 (`_start_slopes`).
+  `impurity_poles`, `chain_poles` and `channel_poles` build dz and seed
+  from their chains (`_chain_derivatives`, `_site_dz`, `_merge_dz` for
+  the interleaved plan), or take `wilson_dz` with `wilson`.
+- The cells. `_Collector(cells=True)` splits each frequency bin into
+  `R_BINS` geometric bins of r clipped to [`R_MIN`, `R_MAX`], kept sparse
+  by integer key (`_Cells`): sum W, sum |W|, sum |W| ln|w| and sum |W| ln r.
+  A cell is one pole at the |W|-weighted mean of ln|w| with r the
+  |W|-weighted mean of ln r, so all r = 1 gives r = 1 exactly, and summed
+  over r the cells hold the bins of the fixed route. `cell_index` gives a
+  `_CellIndex` (the distinct keys of a block pair, found on the range of
+  the keys without a sort, the cell of each pole, ln|w| and ln r), which
+  the operators of a block pair share, as they share `index` on the
+  fixed route. `_Lean` bins the discarded pairs at T > 0 in the forward
+  pass with the slopes of their shell (`cells=True`), and `absorb` maps
+  the cells of a growing collector onto the mesh. Without dz, or without
+  adaptive, every collector is the fixed one and the route is that of
+  before bit for bit.
+- The kernel. `zaverage.broaden_poles` and `_half_line_kernel` take one
+  b per pole, which enters the crossover h of each pole too, and with one
+  b per pole `_half_line_density` sums each pole only over the points
+  within `KERNEL_CUT` of its widths (`_sparse_half_line_density`, in
+  chunks of `SPARSE_ENTRIES`). `broaden`, `thermal_didv`, `curve` and
+  `curves` take `sens` and `b_min` (`adaptive_widths`); `curves` takes
+  the union of the pairs (omega, sens).
+
+`impurity_didv`, `stm_spectrum` and `nrgmps.get_stm_spectrum` with
+`head="exact"` take `adaptive` and `b_min`, and the first two
+`keep_check` (the curve at keep against keep/2, reported). Their
+certificates are `_adaptive_checks`: the comb of the halves at 2b, which
+under adaptive replaces the comb at b of `impurity_didv`, `narrowest`,
+`negative`, `slope_ambiguity` and the checks of the chain derivatives,
+with `alpha` = b nz/ln(Lambda). Not served yet, by refusal or by a
+fall-back with a warning: the route on multiplets (su2="auto" runs the
+abelian route), the device (the host route), a gapped bath and its
+subgap peaks (`gap=`, `bound=`), and the hand-over of a DMRG head
+(`nrgclustermps`, `head="dmrg"`), whose shell has no seed of the slopes.
+
 ### 4.8k Several spins on the metal, and an Anderson level (`ysr._chain_on_metal`)
 
 `spin_chain_on_metal(ns, n, site=[...])` with a list of spins and

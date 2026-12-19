@@ -518,20 +518,6 @@ def test_the_hand_over_tail_refuses_slopes_before_the_head_is_read():
             f(c, 1, {"o0": 0}, dz=(np.zeros(3), np.zeros(3)))
 
 
-@pytest.mark.parametrize("which", ["impurity_didv", "stm_spectrum"])
-def test_curves_refuse_adaptive_until_the_broadening_reads_it(which):
-    """impurity_didv and stm_spectrum return the curve of the fixed
-    kernel, so adaptive=True is refused there before any pole."""
-    es = np.geomspace(1e-3, 0.5, 5)
-    with pytest.raises(TypeError):
-        if which == "impurity_didv":
-            ns.impurity_didv(es, _orbital(), 0.01, 0.0, nz=2, n=4,
-                             adaptive=True, bins_per_decade=None)
-        else:
-            ns.stm_spectrum(es, ns=1, n=4, nz=2, adaptive=True,
-                            bins_per_decade=None)
-
-
 def test_the_derivative_below_one_continues_that_of_zero():
     """z -> 1- with nint intervals is the mesh of z = 0 with nint + 1, so
     just below 1 (where the central step does not fit, and which

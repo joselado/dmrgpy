@@ -188,7 +188,17 @@ _ROWS_BEFORE_GATE = (
                ("get_spectral_function", "get_spin_spectral_function")),
     Capability("dynamical.task", 4, _ALL),
     Capability("kondo.third_order", 4, _ALL, ("get_kondo_spectrum",)),
-    Capability("stm.nrg", 4, _NO_JULIA, experimental=True),
+    Capability("stm.nrg", 4, _NO_JULIA, experimental=True,
+               # adaptive broadening of the spin route (2026-12-20)
+               gate=("tests/test_nrg_adaptive_slopes.py::"
+                     "test_slopes_of_a_kondo_coupled_heisenberg_cluster_"
+                     "equal_dense_ed",
+                     "tests/test_nrg_adaptive_slopes.py::"
+                     "test_the_wrappers_give_the_motion_of_their_poles",
+                     "tests/test_nrg_adaptive_broadening.py::"
+                     "test_the_zeeman_peak_of_a_kondo_spin",
+                     "tests/test_nrg_adaptive_broadening.py::"
+                     "test_the_exact_route_of_ysr_is_that_of_stm_spectrum")),
     Capability("esr.spectrum", 4, (_Y, _Y, _U), ("get_esr_spectrum",),
                functions=("esrstm:get_esr_spectrum",), experimental=True),
     Capability("dynamical.ex", 4, _ALL),
@@ -382,7 +392,20 @@ _ROWS_SINCE_GATE = (
                      "route",
                      "tests/test_impurity_cluster_nrg_three_bath.py::"
                      "test_a_gapped_orbital_converges_with_the_length_of_"
-                     "its_chain")),
+                     "its_chain",
+                     # adaptive broadening (2026-12-20)
+                     "tests/test_nrg_adaptive_slopes.py::"
+                     "test_slopes_of_an_anderson_orbital_equal_dense_ed",
+                     "tests/test_nrg_adaptive_slopes.py::"
+                     "test_slopes_of_a_resonant_level_are_the_one_body_"
+                     "slopes",
+                     "tests/test_nrg_adaptive_broadening.py::"
+                     "test_one_width_per_pole_is_the_kernel_of_each_pole_"
+                     "alone",
+                     "tests/test_nrg_adaptive_broadening.py::"
+                     "test_cells_give_the_curve_of_the_raw_poles",
+                     "tests/test_nrg_adaptive_broadening.py::"
+                     "test_the_resonant_level_against_the_continuum")),
     # 4. The same cluster with an MPS head in place of the exact first
     # shell (nrgclustermps.py): DMRG in (Nf, 2Sz) sectors on the cluster
     # and the first Wilson sites, handed over to the NRG tail. Needs

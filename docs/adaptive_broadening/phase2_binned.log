@@ -1,0 +1,7 @@
+# d22run: job 2004 starts after 0 s: 6 GB, cpus 4, card 0 GB
+binned keep 256: rms fixed 0.801 adaptive 0.410; peak fixed 0.138 adaptive 0.780; 30420 cells, 1 s
+    fixed: binned against raw 6.8e-05 of the peak
+    adaptive: binned against raw 4.8e-03 of the peak
+binned keep 1000: rms fixed 0.799 adaptive 0.076; peak fixed 0.141 adaptive 0.994; 41025 cells, 10 s
+done in 15 s
+# d22run: job 2004 exit 0 after 15 s, peak 0.42 of 6 GB

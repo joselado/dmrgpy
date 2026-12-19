@@ -120,6 +120,31 @@ function of the tip, in units of the unitary value.
 
 See `examples/kondo/kondo_resonance_nrg`.
 
+### Sharp lines in a field
+
+One width $b$ for every pole makes a line whose energy is fixed by the
+physics, such as a spin flip in a field, as wide as the mesh, $b|\omega|$.
+With `adaptive=True` a pole gets the width $b\,r$, down to `b_min`, with
+$r = |dE/dx|/|\omega|$ how much it moves when the mesh is twisted,
+$x = z\ln\Lambda$ (Lee and Weichselbaum, PRB 94, 235127). A pole that
+follows the mesh has $r = 1$ and keeps $b$.
+
+```python
+hb = ysr.kondo_chain(40, J=0.4*A, Lambda=4.0, B=0.1) # a field of about 30 T_K
+es = np.geomspace(0.03, 0.3, 200)
+for ad in (False, True): # the spin-flip peak: 0.103, 0.407, then 0.099, 0.474
+    (e, a) = ysr.get_stm_spectrum(hb, es, submode="NRG", head="exact", nz=4,
+                                  adaptive=ad)
+    print(e[np.argmax(a)], np.max(a))
+```
+
+The peak moves to the field and grows, as eight times more meshes with
+an eight times smaller $b$ give. The continuum, the Kondo resonance at
+zero bias and the edge of a superconducting gap, where the curve is high
+by $e^{3b^2/2}$, follow the mesh and are not sharpened. A pole that the
+truncation puts at a wrong energy is not moved by any width, so compare
+two values of `keep`.
+
 ### A chain of spins
 
 There are two ways to start the iteration. With `head="exact"` the spins

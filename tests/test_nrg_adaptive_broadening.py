@@ -1,0 +1,231 @@
+"""Adaptive broadening on the abelian NRG route (phase 2 of
+docs/adaptive_broadening_plan.md): one log-Gaussian width per pole from
+its sensitivity r, the poles binned in (frequency, r) cells, and the
+curves of impurity_didv, stm_spectrum and the exact route of
+ysr.get_stm_spectrum(submode="NRG"). The references are the kernel of
+each pole alone, the bins of the fixed route, the raw poles, the
+continuum spectrum of a resonant level and a twist average at eight times
+the twists."""
+import warnings
+
+import numpy as np
+import pytest
+
+from dmrgpy import nrgspectral as ns
+from dmrgpy import nrgthermo
+
+
+def _orbital(ed=-0.05, U=0.1):
+    a, Z, I = np.array([[0.0, 1.0], [0.0, 0.0]]), np.diag([1.0, -1.0]), np.eye(2)
+    cu, cd = np.kron(a, I), np.kron(Z, a)
+    nu, nd = cu.T @ cu, cd.T @ cd
+    return ns.fermion_impurity_shell(*ns.dense_cluster_blocks(
+        ed*(nu + nd) + U*nu @ nd, [cu], [cd]))
+
+
+def _siam(T=0.0, bins=None, **kw):
+    """An Anderson level with U > 0, short and truncated, adaptive."""
+    return ns.impurity_poles(_orbital(), 0.01, n=12, Lambda=2.5, D=1.0,
+                             z=0.3, keep=60, T=T, bins_per_decade=bins,
+                             su2=False, adaptive=True, **kw)
+
+
+ES = np.concatenate([-np.geomspace(0.8, 1e-4, 80), [0.0],
+                     np.geomspace(1e-4, 0.8, 80)])
+
+
+@pytest.mark.parametrize("T", [0.0, 2e-3])
+def test_one_width_per_pole_is_the_kernel_of_each_pole_alone(T):
+    """The adaptive curve is the sum over the poles of the fixed kernel of
+    each pole at its own width b_k (adaptive_widths), its crossover
+    included: at T = 0 with the floor below the last shell and at w = 0,
+    and at T > 0 through the Fermi function of the tip. With r = 1 for
+    every pole it is the fixed curve."""
+    r = _siam(T=T)
+    w, W, s = r.omega, r.weight, r.sens
+    keep = np.flatnonzero(W != 0.0)[::max(1, np.count_nonzero(W)//120)]
+    w, W, s = w[keep], W[keep], s[keep]
+    assert np.any(np.abs(s - 1.0) > 0.2) # some poles are not on the mesh
+    wN, b = r.omega_n[-1], 0.3
+    kw = dict(T=T, omega_N=wN, floor=ns.FLOOR*wN)
+    w0 = wN if T == 0.0 else T/4.0
+    bk = ns.adaptive_widths(b, s, w, w0)
+    A = ns.curve(ES, w, W, b=b, sens=s, **kw)
+    ref = sum(ns.curve(ES, w[k:k + 1], W[k:k + 1], b=bk[k], **kw)
+              for k in range(len(w)))
+    assert np.max(np.abs(A - ref)) < 1e-10*np.max(np.abs(ref))
+    fixed = ns.curve(ES, w, W, b=b, **kw)
+    ones = ns.curve(ES, w, W, b=b, sens=np.ones(len(w)), **kw)
+    assert np.max(np.abs(ones - fixed)) < 1e-12*np.max(np.abs(fixed))
+
+
+def test_cells_summed_over_r_hold_the_bins_of_the_fixed_route():
+    """The (frequency, r) cells of the raw poles, summed over r, hold the
+    weight of every frequency bin of the fixed route; and the binned run
+    keeps the total weight and the sum rule of the fixed one."""
+    r = _siam()
+    w_min, w_max = 1e-4*r.omega_n[-1], 2.0
+    cells = ns._Collector(200, w_min, w_max, cells=True)
+    fixed = ns._Collector(200, w_min, w_max)
+    cells.add(r.omega, r.weight, r.sens)
+    fixed.add(r.omega, r.weight)
+    cells.cells.flush()
+    f = cells.cells.keys//ns.R_BINS
+    per_bin = np.bincount(f, weights=cells.cells.vals[0],
+                          minlength=1 + 2*fixed.nb)
+    old = np.zeros(1 + 2*fixed.nb)
+    old[0], old[1::2], old[2::2] = fixed.zero, fixed.pos, fixed.neg
+    assert len(set(cells.cells.keys % ns.R_BINS)) > 4 # several r per bin
+    assert np.max(np.abs(per_bin - old)) < 1e-12*np.max(np.abs(old))
+    a, b = _siam(bins=200), ns.impurity_poles(
+        _orbital(), 0.01, n=12, Lambda=2.5, D=1.0, z=0.3, keep=60,
+        su2=False)
+    assert a.total == pytest.approx(b.total, rel=1e-12)
+    assert a.sum_rule == pytest.approx(b.sum_rule, rel=1e-12)
+
+
+def test_cells_at_finite_temperature_are_those_of_every_store():
+    """At T > 0 the discarded pairs of the lean and disk stores are binned
+    in the forward pass with the slopes of their shell; the cells and
+    their sensitivities are those of the full store (resolvent of W and
+    of W r)."""
+    z = np.array([0.3 + 0.05j, -0.02 + 0.01j, 0.003 + 0.002j, 0.1 + 0.3j])
+    out = {}
+    for store in ("full", "lean", "disk"):
+        r = _siam(T=2e-3, bins=200, store=store)
+        out[store] = np.array([[np.sum(r.weight/(x - r.omega)),
+                                np.sum(r.weight*r.sens/(x - r.omega))]
+                               for x in z])
+    for store in ("lean", "disk"):
+        d = np.max(np.abs(out[store] - out["full"]))
+        assert d < 1e-12*np.max(np.abs(out["full"]))
+
+
+def test_cells_give_the_curve_of_the_raw_poles():
+    """Binned, each (frequency, r) cell is one pole at the |W|-weighted
+    mean of ln|w| and of ln r of its poles: the adaptive curve of the
+    cells is that of the raw poles to 1e-2 of the peak (measured 5e-3 on
+    the resonant level)."""
+    kw = dict(n=24, Lambda=2.5, D=1.0, z=0.25, keep=128, su2=False,
+              adaptive=True)
+    st = _orbital(-0.05, 0.0)
+    raw = ns.impurity_poles(st, 1e-3, bins_per_decade=None, **kw)
+    cel = ns.impurity_poles(st, 1e-3, **kw)
+    es = -np.geomspace(0.1, 0.02, 400)
+    c = dict(omega_N=raw.omega_n[-1], b=np.log(2.5)/4)
+    A = ns.curve(es, raw.omega, raw.weight, sens=raw.sens, **c)
+    B = ns.curve(es, cel.omega, cel.weight, sens=cel.sens, **c)
+    assert len(cel.omega) < len(raw.omega)/10
+    assert np.max(np.abs(A - B)) < 1e-2*np.max(A)
+
+
+EPS_D, GAMMA = -0.05, 1e-3
+WM = 2.0/1.004**np.arange(4000) # the mesh of NRG Ljubljana's benchmark
+RW = np.sort(-WM[np.abs(-WM - EPS_D) < 6*GAMMA]) # within 6 Gamma of eps_d
+
+
+def _continuum(w):
+    """A(w) of the resonant level on the flat band of half width 1."""
+    shift = GAMMA/np.pi*np.log(np.abs((1 + w)/(1 - w)))
+    return GAMMA/np.pi/((w - EPS_D - shift)**2 + GAMMA**2)
+
+
+@pytest.mark.parametrize("keep", [256, 1000], ids=["small", "full"])
+def test_the_resonant_level_against_the_continuum(keep):
+    """U = 0, eps_d = -0.05, Gamma = 1e-3 at Lambda = 2.5, nz = 4 and
+    alpha = 1: the relative rms within 6 Gamma of eps_d against the
+    continuum spectrum. At keep 256 adaptive is below 0.5 and below 0.65
+    of the fixed kernel; at keep 1000 adaptive is below 0.12 and its peak
+    within 15% of the exact one, while the fixed kernel stays at 0.80."""
+    kw = dict(nz=4, b=np.log(2.5)/4, n=30, Lambda=2.5, D=1.0, keep=keep,
+              spin_factor=1.0, su2=False)
+    ex = _continuum(RW)
+    st = _orbital(EPS_D, 0.0)
+    err, peak = {}, {}
+    for ad in (False, True):
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore")
+            out = ns.impurity_didv(RW, st, GAMMA, 0.0, adaptive=ad, **kw)[1]
+        A = list(out.values())[0]
+        err[ad] = np.linalg.norm(A - ex)/np.linalg.norm(ex)
+        peak[ad] = np.max(A)/np.max(ex)
+    if keep == 256:
+        assert err[True] < 0.5 and err[True] < 0.65*err[False]
+    else:
+        assert err[True] < 0.12
+        assert err[False] == pytest.approx(0.80, abs=0.01)
+        assert peak[True] == pytest.approx(1.0, abs=0.15)
+
+
+def _zeeman_peak(es, A):
+    on = es > 0
+    k = np.argmax(A[on])
+    return es[on][k], A[on][k]
+
+
+@pytest.mark.parametrize("keep,ratios", [(100, (100.0,)),
+                                         (400, (10.0, 100.0))],
+                         ids=["small", "full"])
+def test_the_zeeman_peak_of_a_kondo_spin(keep, ratios):
+    """One Kondo spin in a field B of 10 to 100 T_K (Wilson's T_K of the
+    same chain from its thermodynamics): the spin-flip peak near B,
+    adaptive at nz = 4 against the fixed kernel at nz = 32 with b nz
+    the same (alpha = 1), in position and height within 10%."""
+    Lam, J = 4.0, 0.3
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        TK = nrgthermo.kondo_temperature(nrgthermo.kondo_nrg(
+            70, J=J, Lambda=Lam, mesh="zp", keep=200))["T_K"]
+    for ratio in ratios:
+        B = ratio*TK
+        es = np.concatenate([-np.geomspace(1.0, B/20, 300),
+                             np.geomspace(B/20, 1.0, 300)])
+        n = int(np.ceil(2*np.log(1e3/B)/np.log(Lam))) + 2
+        kw = dict(ns=1, n=n, JK=J, B=B, Lambda=Lam, mesh="zp", keep=keep,
+                  continuum_norm=False)
+        b = np.log(Lam)/4
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore")
+            ad = ns.stm_spectrum(es, nz=4, b=b, adaptive=True, **kw)[1]
+            ref = ns.stm_spectrum(es, nz=32, b=b/8, **kw)[1]
+        (pa, ha), (pr, hr) = _zeeman_peak(es, ad), _zeeman_peak(es, ref)
+        assert abs(np.log(pa/pr)) < 0.1, (ratio, pa/B, pr/B)
+        assert ha == pytest.approx(hr, rel=0.1), (ratio, ha, hr)
+
+
+def test_the_exact_route_of_ysr_is_that_of_stm_spectrum():
+    """ysr.get_stm_spectrum(submode="NRG", head="exact", adaptive=True)
+    on a Kondo chain and nrgspectral.stm_spectrum(adaptive=True) on the
+    same spin, chain and twists: two routes to one curve."""
+    from dmrgpy import ysr
+    n, Lam, J, nz = 14, 4.0, 0.3, 2
+    es = np.concatenate([-np.geomspace(1.0, 1e-5, 60),
+                         np.geomspace(1e-5, 1.0, 60)])
+    fc = ysr.kondo_chain(n, J=J, Lambda=Lam, mesh="zp")
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        A = ysr.get_stm_spectrum(fc, es, submode="NRG", head="exact", nz=nz,
+                                 b=0.4, keep=200, n_tail=n, stop_tol=None,
+                                 adaptive=True)[1]
+        B = ns.stm_spectrum(es, ns=1, n=n, nz=nz, b=0.4, JK=J, Lambda=Lam,
+                            mesh="zp", keep=200, continuum_norm=False,
+                            adaptive=True)[1]
+    assert np.max(np.abs(A - B)) < 1e-10*np.max(np.abs(B))
+
+
+@pytest.mark.parametrize("where", ["gap", "dmrg_head"])
+def test_adaptive_is_refused_where_no_slopes_are_carried(where):
+    """A gapped bath (its xi sensitivity is not built) and the hand-over
+    of a DMRG head (its shell has no seed of the slopes)."""
+    with pytest.raises(ValueError):
+        if where == "gap":
+            from dmrgpy import wilsonchain as wc
+            eps, t = wc.wilson_chain(6, Lambda=2.5, mesh="zp")
+            de, dt = wc.wilson_chain_dz(6, Lambda=2.5, mesh="zp")
+            st = ns.spin_cluster_shell(ns=1, JK=0.2, eps0=eps[0])
+            ns.spectral_poles(st, eps[1:], t, keep=40, gap=0.05, gap_bins=8,
+                              adaptive=True, dz=(de[1:], dt), seed=[de[0]])
+        else:
+            from dmrgpy import ysr
+            fc = ysr.kondo_chain(6, J=0.3, Lambda=4.0, mesh="zp")
+            ysr.get_stm_spectrum(fc, ES, submode="NRG", adaptive=True)

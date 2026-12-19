@@ -1,0 +1,9 @@
+# d22run: job 2020 starts after 0 s: 8 GB, cpus 4, card 0 GB
+T 0 keep 500: poles 0.52 s, adaptive 0.78 s (+48%); kernel 0.02 s on 2580 bins, 0.09 s on 23934 cells
+T 0 keep 1000: poles 1.78 s, adaptive 2.30 s (+29%); kernel 0.02 s on 2664 bins, 0.11 s on 31476 cells
+T 0 keep 2000: poles 7.85 s, adaptive 9.41 s (+20%); kernel 0.02 s on 2745 bins, 0.12 s on 37630 cells
+T 0.0001 keep 500: poles 0.64 s, adaptive 1.20 s (+87%); kernel 0.52 s on 3503 bins, 2.75 s on 48907 cells
+T 0.0001 keep 1000: poles 2.17 s, adaptive 3.25 s (+49%); kernel 0.54 s on 3700 bins, 3.06 s on 63069 cells
+T 0.0001 keep 2000: poles 9.52 s, adaptive 12.41 s (+30%); kernel 0.56 s on 3868 bins, 3.24 s on 74215 cells
+done in 76 s
+# d22run: job 2020 exit 0 after 76 s, peak 0.95 of 8 GB
