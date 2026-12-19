@@ -676,35 +676,26 @@ class Chain
     // shapes[j-1], length-1 links at the open ends. The elementwise
     // product of MPS (pyitensor/rsi.py) runs on arrays for every backend
     // and comes back through here. Fresh dense links, no orthogonality
-    // centre assumed. Dense indices only.
+    // centre assumed. Dense indices only: on sites_ without a sector, and
+    // with dense=true on dense_sites_ also while a sector is set, the
+    // storage of a state of another backend or session that is not in the
+    // sector (mpsinterop.py).
     MPS
     mps_from_site_arrays(std::vector<std::vector<Cplx>> const& data,
-                         std::vector<std::vector<int>> const& shapes) const
+                         std::vector<std::vector<int>> const& shapes,
+                         bool dense=false) const
         {
-        reject_sector("mps_from_site_arrays");
-        int N = sites_.length();
-        if ((int)data.size()!=N || (int)shapes.size()!=N)
-            throw std::invalid_argument("Chain::mps_from_site_arrays: one array per site is needed");
-        for (int j=0;j<N;j++)
-            {
-            if (shapes[j].size()!=3)
-                throw std::invalid_argument("Chain::mps_from_site_arrays: every array must be (left, site, right)");
-            if (shapes[j][1]!=dim(sites_.si(j+1)))
-                throw std::invalid_argument("Chain::mps_from_site_arrays: an array has the wrong site dimension");
-            if ((long)data[j].size()!=(long)shapes[j][0]*shapes[j][1]*shapes[j][2])
-                throw std::invalid_argument("Chain::mps_from_site_arrays: an array does not match its shape");
-            if (j>0 && shapes[j][0]!=shapes[j-1][2])
-                throw std::invalid_argument("Chain::mps_from_site_arrays: neighbouring bond dimensions differ");
-            }
-        if (shapes[0][0]!=1 || shapes[N-1][2]!=1)
-            throw std::invalid_argument("Chain::mps_from_site_arrays: the open ends must have dimension 1");
+        if (!dense) reject_sector("mps_from_site_arrays");
+        auto const& S = dense ? dense_sites_ : sites_;
+        int N = S.length();
+        check_array_shapes(data,shapes,S,"mps_from_site_arrays");
         std::vector<Index> links;
         for (int k=1;k<N;k++)
             links.push_back(Index(shapes[k-1][2],TagSet("Link,l="+std::to_string(k))));
         MPS psi(N);
         for (int i=1;i<=N;i++)
             {
-            auto s = sites_.si(i);
+            auto s = S.si(i);
             std::vector<Index> inds;
             if (i>1) inds.push_back(links[i-2]);
             inds.push_back(s);
@@ -733,6 +724,191 @@ class Chain
         psi.rightLim(N+1);
         if (N>1) psi.position(1,{"Cutoff",0.0});
         return psi;
+        }
+
+    // A state of this chain's conserved sector from graded site arrays,
+    // the v3 end of the import of a dense state into a sector
+    // (mpsinterop.py, which grades it with pyitensor/grading.py). The
+    // arrays are (left link, site, right link) as in mps_from_site_arrays,
+    // and every bond state has a definite charge of the block left of the
+    // bond. witness[j-1][c] = (a, b) names, for the state c of the bond
+    // right of site j, a state a of the bond left of site j (0 for j=1)
+    // and a basis state b of site j whose charges add up to the charge of
+    // c; witness[N-1] has the one entry of the open right end, whose
+    // charge is the total. So the QN of every bond state is computed here
+    // from the site QNs, with ITensor's own arithmetic, and no quantum
+    // number names cross the bridge. The links follow MPS::init_tensors
+    // (mps.cc): the QN of a link state is the charge right of the bond,
+    // the total minus its left charge, with arrow Out on the tensor left of
+    // the bond and In on the one right of it, so the first tensor carries
+    // the total as its flux and every other one carries zero. An element
+    // whose charges do not give that flux must be an exact zero (a graded
+    // array is zero outside its blocks), and a nonzero one throws rather
+    // than reaching ITensor's aborting check. One sweep to site 1 with
+    // Cutoff 0 refactors every link with ITensor's own SVD, so the state
+    // has the arrows of every other state of the session, which MPS sums
+    // rely on (plussers in mpsalgs.cc takes the arrow of one operand).
+    MPS
+    mps_from_graded_arrays(std::vector<std::vector<Cplx>> const& data,
+                           std::vector<std::vector<int>> const& shapes,
+                           std::vector<std::vector<std::pair<int,int>>> const& witness) const
+        {
+        if (!has_sector_)
+            throw std::invalid_argument("Chain::mps_from_graded_arrays: no conserved "
+                  "sector is set on this chain");
+        int N = sites_.length();
+        check_array_shapes(data,shapes,sites_,"mps_from_graded_arrays");
+        if ((int)witness.size()!=N)
+            throw std::invalid_argument("Chain::mps_from_graded_arrays: one list of "
+                  "witnesses per site is needed");
+        // left[j-1][c]: the charge of the block of sites 1..j for the
+        // state c of the bond right of site j
+        std::vector<std::vector<QN>> left(N);
+        for (int j=1;j<=N;j++)
+            {
+            int dl = shapes[j-1][0], ds = shapes[j-1][1], dr = shapes[j-1][2];
+            if ((int)witness[j-1].size()!=dr)
+                throw std::invalid_argument(tinyformat::format("Chain::mps_from_graded_arrays: "
+                      "site %d has %d bond states and %d witnesses",j,dr,
+                      int(witness[j-1].size())));
+            for (int c=0;c<dr;c++)
+                {
+                int a = witness[j-1][c].first, b = witness[j-1][c].second;
+                if (a<0 || a>=dl || b<0 || b>=ds)
+                    throw std::invalid_argument(tinyformat::format("Chain::mps_from_graded_arrays: "
+                          "a witness of site %d is out of range",j));
+                auto q = qn(sites_(j)=b+1);
+                left[j-1].push_back(j>1 ? left[j-2][a]+q : q);
+                }
+            }
+        auto total = left[N-1].at(0);
+        // the links: the states of each bond grouped by their right charge,
+        // in the order of first appearance, and the position of every state
+        std::vector<Index> links;
+        std::vector<std::vector<int>> where(N); // where[j-1][c]: 1-based value
+        std::vector<std::vector<QN>> right(N);
+        for (int j=1;j<N;j++)
+            {
+            int dr = shapes[j-1][2];
+            std::vector<QN> blocks;
+            std::vector<long> sizes;
+            std::vector<int> block_of(dr), pos_in(dr);
+            for (int c=0;c<dr;c++)
+                {
+                auto q = total-left[j-1][c];
+                right[j-1].push_back(q);
+                int k = -1;
+                for (int m=0;m<(int)blocks.size();m++) if (blocks[m]==q) { k = m; break; }
+                if (k<0) { blocks.push_back(q); sizes.push_back(0); k = int(blocks.size())-1; }
+                block_of[c] = k;
+                pos_in[c] = int(sizes[k]);
+                sizes[k] += 1;
+                }
+            std::vector<long> offset(blocks.size(),0);
+            for (size_t m=1;m<blocks.size();m++) offset[m] = offset[m-1]+sizes[m-1];
+            for (int c=0;c<dr;c++) where[j-1].push_back(int(offset[block_of[c]]+pos_in[c]+1));
+            Index::qnstorage qs;
+            for (size_t m=0;m<blocks.size();m++) qs.emplace_back(blocks[m],sizes[m]);
+            links.push_back(Index(std::move(qs),Out,TagSet("Link,l="+std::to_string(j))));
+            }
+        MPS psi(N);
+        for (int i=1;i<=N;i++)
+            {
+            auto s = sites_.si(i);
+            std::vector<Index> inds;
+            if (i>1) inds.push_back(dag(links[i-2]));
+            inds.push_back(s);
+            if (i<N) inds.push_back(links[i-1]);
+            auto T = ITensor(IndexSet(inds));
+            auto flux_wanted = (i==1) ? total : QN();
+            int dl = shapes[i-1][0], ds = shapes[i-1][1], dr = shapes[i-1][2];
+            auto const& v = data[i-1];
+            bool any = false;
+            for (int a=0;a<dl;a++)
+            for (int b=0;b<ds;b++)
+            for (int c=0;c<dr;c++)
+                {
+                Cplx x = v[((long)a*ds+b)*dr+c];
+                if (x==Cplx(0.0,0.0)) continue;
+                auto f = qn(s=b+1);
+                if (i>1) f = f-right[i-2][a];
+                if (i<N) f = f+right[i-1][c];
+                if (!(f==flux_wanted))
+                    throw std::invalid_argument(tinyformat::format("Chain::mps_from_graded_arrays: "
+                          "site %d has a nonzero element outside its charge blocks",i));
+                std::vector<IndexVal> ivs;
+                if (i>1) ivs.push_back(dag(links[i-2])=where[i-2][a]);
+                ivs.push_back(s=b+1);
+                if (i<N) ivs.push_back(links[i-1]=where[i-1][c]);
+                T.set(ivs,x);
+                any = true;
+                }
+            if (!any)
+                throw std::invalid_argument(tinyformat::format("Chain::mps_from_graded_arrays: "
+                      "the tensor of site %d is zero",i));
+            psi.set(i,T);
+            }
+        check_sector_total(total,"mps_from_graded_arrays");
+        psi.leftLim(0);
+        psi.rightLim(N+1);
+        if (N>1) psi.position(1,{"Cutoff",0.0});
+        return psi;
+        }
+
+    // Where the site indices of a state are, for the import of a state
+    // that may come from another session (mpsinterop.py): 0 when they are
+    // this session's current sites_, 1 when they are its dense_sites_
+    // while a sector is set (a promoted state), -1 otherwise (a state of
+    // another session, another chain, or another sector setting).
+    int
+    mps_site_set(MPS const& wf) const
+        {
+        int N = sites_.length();
+        if (length(wf)!=N) return -1;
+        bool cur = true, den = has_sector_;
+        for (int j=1;j<=N && (cur || den);++j)
+            {
+            if (cur) cur = hasIndex(wf(j),sites_(j));
+            if (den) den = hasIndex(wf(j),dense_sites_(j));
+            }
+        if (cur) return 0;
+        if (den) return 1;
+        return -1;
+        }
+
+    // A state of this chain's sector held by another session (its QN site
+    // indices have other ids), put on this session's sector sites with
+    // nothing else changed: no sweep, no cut and its norm kept, unlike
+    // rebase_sector_mps. Throws std::invalid_argument when the site
+    // indices do not carry the blocks of this chain's sector sites, and
+    // std::runtime_error when the state is in another sector of the same
+    // quantum numbers (its total QN), which the Python side reads as "go
+    // dense".
+    MPS
+    relabel_sector_mps(MPS const& wf) const
+        {
+        if (!has_sector_)
+            throw std::invalid_argument("Chain::relabel_sector_mps: no conserved "
+                  "sector is set on this chain");
+        int N = sites_.length();
+        if (length(wf)!=N)
+            throw std::invalid_argument(tinyformat::format("Chain::relabel_sector_mps: "
+                  "a state of %d sites on a chain of %d",length(wf),N));
+        std::vector<Index> v;
+        v.reserve(N);
+        for (int j=1;j<=N;++j)
+            {
+            auto s = siteIndex(wf,j);
+            auto t = sites_(j);
+            if (!same_qn_blocks(s,t))
+                throw std::invalid_argument(tinyformat::format("Chain::relabel_sector_mps: "
+                      "the site %d of the state does not carry the quantum numbers "
+                      "of the sector sites of this chain",j));
+            v.push_back(t);
+            }
+        auto out = replaceSiteInds(wf,IndexSet(std::move(v)));
+        check_sector(out,"relabel_sector_mps");
+        return out;
         }
 
     // |1>> = prod_i sum_a |a>_{2i-1}|a>_{2i} on a doubled chain (ket and
@@ -1963,6 +2139,18 @@ class Chain
     std::complex<double>
     overlap_mps(MPS const& wf1, MPS const& wf2) const
         {
+        // innerC replaces the site indices of the bra by those of the ket,
+        // which checks the dimensions only: a QN state against a dense one
+        // crashed the process there (2026-12-19). Python converts such a
+        // pair before it gets here (mpsinterop.py); this is the backstop.
+        bool same = (length(wf1)==length(wf2));
+        for (int j=1; same && j<=length(wf1); ++j)
+            same = same_qn_blocks(siteIndex(wf1,j),siteIndex(wf2,j));
+        if (!same)
+            throw std::invalid_argument("Chain::overlap: the two states have different "
+                  "site indices (a conserved-sector state and a dense one, or states of "
+                  "chains with other sites). Bring both to one storage first, with "
+                  "chain.import_mps() or promote_mps().");
         return innerC(wf1,wf2);
         }
 
@@ -7921,6 +8109,55 @@ class Chain
             if (q.val(sq.first) != sq.second)
                 throw std::runtime_error(tinyformat::format("Chain::%s: the state is in sector %s, not the "
                       "requested %s",where,qn_string(q),sector_string()));
+        }
+
+    // check_sector() for a total charge known before the state is built
+    void
+    check_sector_total(QN const& q, char const* where) const
+        {
+        for (auto const& sq : sector_)
+            if (q.val(sq.first) != sq.second)
+                throw std::runtime_error(tinyformat::format("Chain::%s: the state is in sector %s, not the "
+                      "requested %s",where,qn_string(q),sector_string()));
+        }
+
+    // The checks of a list of (left, site, right) arrays against a site set
+    void
+    check_array_shapes(std::vector<std::vector<Cplx>> const& data,
+                       std::vector<std::vector<int>> const& shapes,
+                       SiteSet const& S, char const* where) const
+        {
+        int N = S.length();
+        if ((int)data.size()!=N || (int)shapes.size()!=N)
+            throw std::invalid_argument(tinyformat::format("Chain::%s: one array per site is needed",where));
+        for (int j=0;j<N;j++)
+            {
+            if (shapes[j].size()!=3)
+                throw std::invalid_argument(tinyformat::format("Chain::%s: every array must be (left, site, right)",where));
+            if (shapes[j][1]!=dim(S.si(j+1)))
+                throw std::invalid_argument(tinyformat::format("Chain::%s: an array has the wrong site dimension",where));
+            if ((long)data[j].size()!=(long)shapes[j][0]*shapes[j][1]*shapes[j][2])
+                throw std::invalid_argument(tinyformat::format("Chain::%s: an array does not match its shape",where));
+            if (j>0 && shapes[j][0]!=shapes[j-1][2])
+                throw std::invalid_argument(tinyformat::format("Chain::%s: neighbouring bond dimensions differ",where));
+            }
+        if (shapes[0][0]!=1 || shapes[N-1][2]!=1)
+            throw std::invalid_argument(tinyformat::format("Chain::%s: the open ends must have dimension 1",where));
+        }
+
+    // Two site indices with the same QN blocks (or both dense, of one
+    // dimension): what replaceSiteInds() between them needs, which
+    // otherwise aborts inside ITensor or contracts a QN state with a dense
+    // one (the segmentation fault of innerC, 2026-12-19).
+    static bool
+    same_qn_blocks(Index const& s, Index const& t)
+        {
+        if (dim(s)!=dim(t) || hasQNs(s)!=hasQNs(t)) return false;
+        if (!hasQNs(s)) return true;
+        if (dir(s)!=dir(t) || nblock(s)!=nblock(t)) return false;
+        for (long b=1;b<=nblock(s);++b)
+            if (!(qn(s,b)==qn(t,b)) || blocksize(s,b)!=blocksize(t,b)) return false;
+        return true;
         }
 
     // A state whose site indices are not those of the operator it meets

@@ -203,6 +203,23 @@ mps_site_arrays(MPS const& psi)
     return out;
     }
 
+// The (left, site, right) arrays of the Python side as flat vectors and
+// shapes, for mps_from_site_arrays and mps_from_graded_arrays.
+static void
+unpack_site_arrays(std::vector<py::array_t<Cplx,py::array::c_style|py::array::forcecast>> const& arrs,
+                   std::vector<std::vector<Cplx>>& data,
+                   std::vector<std::vector<int>>& shapes,
+                   char const* where)
+    {
+    for (auto const& a : arrs)
+        {
+        if (a.ndim()!=3)
+            throw std::invalid_argument(std::string(where)+": every array must be 3-dimensional");
+        shapes.push_back({(int)a.shape(0),(int)a.shape(1),(int)a.shape(2)});
+        data.emplace_back(a.data(),a.data()+a.size());
+        }
+    }
+
 // Site tensors of an MPO as (left link, primed site, site, right link)
 // arrays, the primed leg being the bra (output) one.
 static std::vector<py::array_t<Cplx>>
@@ -291,6 +308,17 @@ PYBIND11_MODULE(_dmrgcpp, m)
     // internals.h (get_local_type_info vs get_global_type_info).
     py::class_<MPS>(m,"MPS",py::module_local()); // opaque handle, no Python-visible methods yet
     py::class_<MPO>(m,"MPO",py::module_local()); // opaque handle, for StaticOperator
+    // The export of a state needs no session: a state whose chain has moved
+    // to another backend is read with these (mpsinterop.py).
+    m.def("mps_site_arrays",[](MPS const& wf) { return mps_site_arrays(wf); },
+          py::arg("wf"),
+          "The site tensors of an MPS as (left link, site, right link) "
+          "arrays, QN blocks made dense");
+    m.def("mps_has_qns",[](MPS const& wf) {
+              return length(wf)>0 && hasQNs(siteIndex(wf,1));
+          }, py::arg("wf"),
+          "True when the site indices of the MPS carry quantum numbers (a "
+          "state of a conserved sector)");
 
     py::class_<Chain>(m,"Chain",py::module_local())
         .def(py::init<std::vector<int> const&>(), py::arg("site_types"))
@@ -376,20 +404,33 @@ PYBIND11_MODULE(_dmrgcpp, m)
         .def("product_mps",&Chain::product_mps,py::arg("vecs"),
              "The product state with one local vector per site")
         .def("mps_from_site_arrays",[](Chain& self,
-                std::vector<py::array_t<Cplx,py::array::c_style|py::array::forcecast>> const& arrs) {
+                std::vector<py::array_t<Cplx,py::array::c_style|py::array::forcecast>> const& arrs,
+                bool dense) {
                 std::vector<std::vector<Cplx>> data;
                 std::vector<std::vector<int>> shapes;
-                for (auto const& a : arrs)
-                    {
-                    if (a.ndim()!=3)
-                        throw std::invalid_argument("mps_from_site_arrays: every array must be 3-dimensional");
-                    shapes.push_back({(int)a.shape(0),(int)a.shape(1),(int)a.shape(2)});
-                    data.emplace_back(a.data(),a.data()+a.size());
-                    }
-                return self.mps_from_site_arrays(data,shapes);
-            }, py::arg("arrays"),
+                unpack_site_arrays(arrs,data,shapes,"mps_from_site_arrays");
+                return self.mps_from_site_arrays(data,shapes,dense);
+            }, py::arg("arrays"), py::arg("dense")=false,
              "An MPS from (left link, site, right link) arrays, the inverse "
-             "of mps_site_arrays")
+             "of mps_site_arrays; dense=True builds it on the chain's dense "
+             "sites also while a conserved sector is set")
+        .def("mps_from_graded_arrays",[](Chain& self,
+                std::vector<py::array_t<Cplx,py::array::c_style|py::array::forcecast>> const& arrs,
+                std::vector<std::vector<std::pair<int,int>>> const& witness) {
+                std::vector<std::vector<Cplx>> data;
+                std::vector<std::vector<int>> shapes;
+                unpack_site_arrays(arrs,data,shapes,"mps_from_graded_arrays");
+                return self.mps_from_graded_arrays(data,shapes,witness);
+            }, py::arg("arrays"), py::arg("witness"),
+             "A state of the chain's conserved sector from graded (left, "
+             "site, right) arrays, with one witness (a, b) per bond state "
+             "naming the states whose charges add up to its left charge")
+        .def("mps_site_set",&Chain::mps_site_set,py::arg("wf"),
+             "0 when the site indices of wf are the chain's current ones, 1 "
+             "when they are its dense ones while a sector is set, -1 otherwise")
+        .def("relabel_sector_mps",&Chain::relabel_sector_mps,py::arg("wf"),
+             "A state of this chain's sector held by another session, on "
+             "this session's sector sites, nothing else changed")
         .def("doubled_identity_mps",&Chain::doubled_identity_mps,
              "The vectorized identity |1>> of a doubled chain")
         .def("sector_identity_mps",&Chain::sector_identity_mps,py::arg("q"),
