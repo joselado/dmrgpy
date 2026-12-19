@@ -163,7 +163,9 @@ Fermi function at T > 0 (2.5e-3); a classical spin gives the BdG level of
 the same chain (7e-7 Delta) and the Shiba energy over two twists (5.5e-4
 Delta); the subgap energy is that of ysr.subgap_energies on the same
 eight sites (1.7e-13); and the three parts add to the sum rule at T = 0
-and T > 0 (1e-12).
+and T > 0 (1e-12). As a measurement (docs/nrg_pairing_delta_c.py), the
+parity crossing gives Delta_c/T_K(W) = 3.940 over four twists on zp at
+rho J = 0.1, against the 3.938 of DMRG.
 """
 
 import warnings
