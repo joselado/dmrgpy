@@ -140,6 +140,10 @@ def _unit_state(wf):
 def pair_entropy(self,wf,i,j):
     """Compute the entropy of a state in bond i"""
     from .densitymatrix import reduced_dm_projective
+    from . import mpsinterop
+    # on this chain, since wf.aMb reads wf.MBO: a sector state on a dense
+    # chain built the charge-changing projectors on its sector chain
+    wf = mpsinterop.native(self,wf)
     # normalized like site_entropy: a state of norm^2 4 raised, and one of
     # norm^2 1.0004 passed the trace check and came out 1.1e-4 too high
     wf = _unit_state(wf)
@@ -150,6 +154,8 @@ def pair_entropy(self,wf,i,j):
 def site_entropy(self,wf,i):
     """Compute the entropy of a state in bond i"""
     from .densitymatrix import reduced_dm_projective
+    from . import mpsinterop
+    wf = mpsinterop.native(self,wf) # on this chain, as pair_entropy
     wf = _unit_state(wf) # normalize the wavefunction
     dm = reduced_dm_projective(self,wf,i=i,j=None) # compute density matrix
     return entropy_dm(dm,normalize=False) # return the entropy

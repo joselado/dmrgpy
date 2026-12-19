@@ -808,7 +808,8 @@ class Many_Body_Chain():
       dense sites). The result is on this chain's conserved sector when
       one is set and dense otherwise, with the norm wf has; wf itself is
       returned when it is already there. The conversion is exact, except
-      that a state of dense storage enters a sector by its projection: it
+      that a state of dense storage enters a sector by its projection,
+      compressed at the chain's cutoff (at most 1e-7/L per bond): it
       has to have a definite charge, and a weight outside the sector
       above 1e-6 of its norm squared raises ValueError, naming the weight,
       and project=True returns the part of wf in the sector instead. A
@@ -875,7 +876,7 @@ class Many_Body_Chain():
       _reset_dmrg_state() (which discards the cached ground state) is
       likewise deferred until the switch has actually succeeded: a chain
       left on its old backend still has a valid wavefunction for it."""
-      # The stored ground state goes along, converted exactly: read what
+      # The stored ground state goes along, converted as import_mps does: read what
       # promote_to_dense() reads, and the site arrays, while the old
       # session still holds the state (mpsinterop.py)
       carry = self._state_to_carry()
@@ -915,7 +916,8 @@ class Many_Body_Chain():
       return (arrays,pending,supplied)
   def _carry_state(self,carry):
       """Make the state _state_to_carry() read the ground state of the new
-      backend, exactly (in the conserved sector when one is set), as a set
+      backend, as import_mps() converts it (in the conserved sector when
+      one is set), as a set
       state: the next read takes it unswept with its energy <wf|H|wf> on
       the new backend, and a solved state stays "not supplied", as
       promote_to_dense() keeps it. Its certificate does not go along. A

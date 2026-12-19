@@ -4,8 +4,9 @@ A state of one chain can meet a chain on another backend (v3 and
 "python"), another session of the same backend (a copy of the chain, a
 chain built the same way, the same chain after setup_python() or
 set_conserved_sector()), or another storage (a conserved sector or dense
-sites). Every entry point that receives a state converts it here, exactly
-and with no warning, into a state native to the chain it reaches
+sites). Every entry point that receives a state converts it here, with
+no warning, into a state native to the chain it reaches, exactly except
+for the import of a dense state into a sector (below)
 (docs/mps_interop_plan.md):
 
 - native(chain, wf): for an operator of the chain. The state on the
@@ -72,8 +73,10 @@ import numpy as np
 from . import mps
 
 # The largest weight outside a sector, relative to <psi|psi>, that the
-# import of a state into the sector drops without a word: the bound of
-# grading.LOSS_TOL, see the module docstring for the measurements.
+# import of a state into the sector drops without a word, see the module
+# docstring for the measurements: the value of pyitensor.grading.LOSS_TOL,
+# written out, since importing it put all of pyitensor (18 ms) on the
+# import path of every chain
 SECTOR_IMPORT_TOL = 1e-6
 
 
@@ -270,7 +273,11 @@ def _graded(chain, arrays, project, sites=None):
     # cut at the chain's cutoff, as every operation on the chain is: the
     # Schmidt vectors of a small leak sit on every charge of a bond, and
     # keeping all of them grew a 100-site state at maxm 64 to bonds of 699
-    cut = float(getattr(chain, "cutoff", 0.0) or 0.0)
+    # up to a tenth of the bound over the bonds: a weight the cut drops
+    # never reaches last_outside, and at cutoff=1e-2 a state with 7.6e-5
+    # outside entered the sector with 4e-8 read
+    cut = min(float(getattr(chain, "cutoff", 0.0) or 0.0),
+              SECTOR_IMPORT_TOL/(10.0*max(len(arrays), 1)))
     if not g._reshape(psi, np.inf, renormalize=False, uncapped=True,
                       cutoff=cut):
         raise SectorWeightError(
