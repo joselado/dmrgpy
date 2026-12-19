@@ -859,6 +859,16 @@ def _split_loop(self,pair,nt,dt,need_adjoint,canonical):
     Hop = s.build_operator((h - e0).to_terms())
     y0 = s.apply_operator(A.get_dagger().to_terms(),gs)
     x0 = s.apply_operator(B.to_terms(),gs) if need_adjoint else y0
+    if (self.itensor_version=="python"
+            and self.tevol_method in ("TDVP_CBE","TDVP_GSE")):
+        # the one-site starts without the padding of set_pad_bonds, as
+        # quench_tdvp_cbe and quench_tdvp_gse strip theirs at entry: a
+        # padded start reads its bonds as full and skips the expansion,
+        # and one-site TDVP fills the padded directions
+        from .pyitensor.chain import _strip_bond_padding
+        same = x0 is y0
+        y0 = _strip_bond_padding(y0.copy())
+        x0 = y0 if same else _strip_bond_padding(x0.copy())
     S = np.zeros(nt,dtype=np.complex128)
     Sa = np.zeros(nt,dtype=np.complex128)
     ny,nx = _mps_norm(s,y0),_mps_norm(s,x0)
@@ -988,12 +998,17 @@ def dynamical_correlator(self,window=[-1,10],es=None,dt=0.1,
     `nt`), rather than risking linear_predict_extend's own order-vs-length
     ValueError at the previous fixed default of 20.
 
-    split=True computes C(t) from two states evolved to half of t each,
-    C(t) = <GS|A e^{-i(H-E0)t/2} e^{-i(H-E0)t/2} B|GS> (split_series, on
-    itensor_version=3 and "python" with tevol_method "TDVP", "AUTO",
-    "TDVP_CBE" or "TDVP_GSE"; elsewhere the one-run route runs and a
-    warning says so). Each state then needs the bond dimension of half
-    the time, and a pair of a real H is done with half the steps. It is
+    split=True computes the series of evolution_dmrg_DC from two states,
+    e^{-i(H-E0)t/2} A^dagger|GS> evolved forward and e^{+i(H-E0)t/2} B|GS>
+    evolved backward, each to half of t, whose overlap is the overlap the
+    one-run route takes at t (split_series). It runs on itensor_version=3
+    and "python" with tevol_method "TDVP", "AUTO", "TDVP_CBE" or
+    "TDVP_GSE". AUTO is two-site TDVP there: TEBD, which AUTO takes on a
+    nearest-neighbour chain in the one-run route, has no per-step form.
+    With TEBD or MPO, on v2 and julia_live, the one-run route runs and a
+    warning says so; on mode="ED" the series is exact and split has no
+    effect. Each state needs the bond dimension of half the time, and a
+    pair of a real H is done with half the steps. It is
     not the default: on 12 sites, where the bond dimension saturates long
     before T/2, it was up to 2.5 times further from ED than the one-run
     route at some maxm and closer at others (docs/development.md, the
