@@ -340,13 +340,14 @@ def test_the_spectrum_of_the_last_shell_has_the_abelian_layout(name, v, T,
     assert np.max(np.abs(rs.spectrum - ra.spectrum)) < 1e-10*top
 
 
-@pytest.mark.parametrize("case", ["field", "no Sp", "store"])
+@pytest.mark.parametrize("case", ["field", "no Sp", "store", "env_eps"])
 def test_the_auto_route_falls_back_where_multiplets_cannot_serve(case):
     """su2="auto" takes the abelian route, with its poles bit for bit,
     for a cluster in a field and for a shell without the total S^+, with
     no warning, since that is the route for them; for a shell with the
     symmetry and a keyword the route on multiplets does not take
-    (store="full"), it warns once. su2=True refuses all three, one case
+    (store="full", or env_eps, whose environment count nrgsu2 does not
+    have), it warns once. su2=True refuses all three, one case
     per mechanism. Two baths take the route on multiplets
     (test_nrgsu2_two_bath.py)."""
     model = CLUSTERS["dimer"]
@@ -358,6 +359,8 @@ def test_the_auto_route_falls_back_where_multiplets_cannot_serve(case):
         start.Sp = None
     if case == "store":
         kw["store"] = "full"
+    if case == "env_eps":
+        kw["env_eps"] = np.zeros(kw["n"])
     with warnings.catch_warnings(record=True) as rec:
         warnings.simplefilter("always")
         r = nrgspectral.impurity_poles(start, Gamma, **kw)
@@ -368,7 +371,7 @@ def test_the_auto_route_falls_back_where_multiplets_cannot_serve(case):
             np.testing.assert_array_equal(a, b)
     warned = sum(issubclass(w.category, RuntimeWarning)
                  and "su2" in str(w.message) for w in rec)
-    assert warned == (1 if case == "store" else 0)
+    assert warned == (1 if case in ("store", "env_eps") else 0)
     with pytest.raises(ValueError):
         nrgspectral.impurity_poles(start, Gamma, su2=True, **kw)
 

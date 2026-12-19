@@ -3104,8 +3104,9 @@ def bath_hopping(Gamma, D=0.5, Lambda=2.0, mesh="zp"):
 # keywords of spectral_poles that the route on spin multiplets
 # (nrgsu2.spectral_poles) serves at these values only, and the ones it
 # does not read because they act only with one of those
+# env_eps: nrgsu2 keeps its own environment count, 4 states per site
 _SU2_SERVED = {"device": (None,), "store": ("lean",), "shells": (None,),
-               "flip": (None, True), "channels": (None,)}
+               "flip": (None, True), "channels": (None,), "env_eps": (None,)}
 _SU2_UNREAD = ("step", "spill_dir")
 
 

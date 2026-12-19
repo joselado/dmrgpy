@@ -58,12 +58,16 @@ an empty site at 0, the frame this factor takes, and the -1 of N - 1 is
 in C. At Delta = 0 the factor is ln 4 per site and we pass nothing, so
 the run is that of today. Without the factor, a spin on three Wilson
 sites and a decoupled tail of one to six sites was up to 0.14 of the
-peak off at T = 0.05 to 0.5 (keep 33), and 1e-15 with it. On a coupled
-chain at T = Delta/3 the curve without it moved by 2e-3 of the peak when
-eight sites below T were added, and by 3e-4 with it; at T = Delta/10
-the factor changes nothing we could see. The route on multiplets
-(nrgsu2) has its own count and does not take env_eps yet; Route A does
-not reach it.
+peak off at T = 0.05 to 0.5 (keep 33), and 1e-15 with it. On five
+coupled sites against keep=None the factor moves the error by at most
+1.6e-2 of the peak, in either direction, below the error of the
+truncation at Delta = 0 and the same keep, so there the two cannot be
+told apart. What separates them is the change of the curve when sites
+below T are added: at T = Delta/3, eight more sites moved it by 2e-3 of
+the peak without the factor and by 3e-4 with it. At T = Delta/10 the
+factor changes nothing we could see. The route on multiplets (nrgsu2)
+has its own count and does not take env_eps yet: impurity_poles with
+env_eps falls back to the abelian route, and Route A does not reach it.
 
 The decision. Route A serves a particle-hole symmetric band. The flat
 band of wilsonchain.wilson_chain(band=(-D, D)) is one by construction,

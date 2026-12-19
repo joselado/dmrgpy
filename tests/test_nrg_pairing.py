@@ -196,8 +196,9 @@ def test_a_band_that_is_not_symmetric_is_refused():
         nrgpairing.pairing_poles(n=4, wilson=(eps, t), Delta=0.1, keep=None)
 
 
-@pytest.mark.parametrize("T", [0.0, 0.15])
-def test_decoupled_tail_at_finite_gap(T):
+@pytest.mark.parametrize("T,store", [(0.0, "lean"), (0.15, "lean"),
+                                     (0.15, "full")])
+def test_decoupled_tail_at_finite_gap(T, store):
     """Three coupled Wilson sites and three with t = 0. The exact spectrum
     does not depend on the tail, and the truncation by keep acts on exact
     eigenstates of the head, so the truncated complete-basis result must
@@ -205,14 +206,15 @@ def test_decoupled_tail_at_finite_gap(T):
     staggered energy +-Delta at every scale, which the full density
     matrix has to count at T > 0 (env_eps of nrgspectral.spectral_poles):
     with 4 states at zero energy per site it was 0.15 of the scale off at
-    T = 0.15 (measured 8e-16 here)."""
+    T = 0.15 (measured 8e-16 here). The lean and the full storage read
+    the factor from the same place."""
     eps, t = wilsonchain.wilson_chain(3, Lambda=4.0, band=(-1.0, 1.0), z=0.2)
     kw = dict(ns=1, site=0, JK=0.4, B=0.02, U=0.2, T=T, Delta=0.15,
               Lambda=4.0)
     _, _, a = nrgpairing.pairing_poles(n=3, wilson=(eps, t), keep=None, **kw)
     _, _, b = nrgpairing.pairing_poles(
         n=6, wilson=(np.zeros(6), np.concatenate([t, np.zeros(3)])),
-        keep=33, **kw)
+        keep=33, store=store, **kw)
     r = b["result"]
     assert np.any(r.nkept[1:] < 4*r.nkept[:-1]) # it does truncate
     if T > 0:
