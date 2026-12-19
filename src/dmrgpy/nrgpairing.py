@@ -263,16 +263,20 @@ nrgspectral.chain_poles bit for bit. What was checked
 an asymmetric band, one spin or two with U, a field, potential
 scattering, and an Anderson level with the vertex d^dag + q f^dag_0, the
 spectrum, the poles and the sum rule are those of the dense physical H to
-5e-14 at T = 0 and T > 0; a decoupled tail with eps_k != 0 at T > 0 is
+1.1e-13 of the resolvent at T = 0 and T > 0; a decoupled tail with
+eps_k != 0 at T > 0 is
 exact to 6e-15 and 1.9e-3 off without eps_k in its partition function;
-on the flat band the two routes give one curve and one subgap energy, to
-7e-13 of the peak and 2e-15 Delta from keep 100 to 2000; at J = 0 on an
+on the flat band the two routes give one curve, one subgap energy and
+one drift and edge, to 2e-12 of the peak and 2e-15 Delta from keep 100
+to 2000, one spin and two; at J = 0 on an
 asymmetric band the curve is that of the BdG poles of the same chains,
 2.5e-3 of the peak at keep 800 and 1000. The blocks are larger: on one
 spin at Delta = 0.1 the sum of d^3 of the eigensolver is 7.7, 8.5 and
-9.2 times that of Route A at keep 400, 1000 and 2000, and the time 1.3,
-3.3 and 4.8 times (0.8, 6.2 and 36.9 s per two twists at T = 0, one
-core). Route B on spin multiplets is phase 5: su2=True raises there.
+9.2 times that of the abelian Route A at keep 400, 1000 and 2000, and
+the time 1.4, 3.2 and 4.7 times with a field (0.8, 6.0 and 35.9 s per
+two twists at T = 0, one core). At B = 0 Route A runs on multiplets, and
+Route B takes 2.0, 8.1 and 18.3 times its time. Route B on spin
+multiplets is phase 5: su2=True raises there.
 """
 
 import warnings
@@ -1499,6 +1503,7 @@ def chain_stm_spectrum(fc, es, U=0.0, q=0.0, head=None, nz=4, b=0.4,
 
 ROUTE_B_REFUSED = ("shells", "env_eps", "env_logz", "gap", "gap_bins",
                    "bound", "delta") # what routeb_poles builds itself
+ROUTE_B_PAIRS = {"up": ("up", None), "dn": ("dn", None)} # no mirror
 
 
 def pairing_route(symmetric_band, symmetric_impurity, dos=False):
@@ -1632,14 +1637,16 @@ def _routeb_chain(n, Lambda, D, z, mesh, wilson, dos):
     return eps, t
 
 
-def _routeb_finish(start, eps, t, Delta, keep, T, stop_gap, bins_per_decade,
-                   gap_bins, check, where, coupled, kwargs):
+def _routeb_run(start, eps, t, Delta, keep, T, stop_gap, bins_per_decade,
+                gap_bins, where, kwargs):
     """The engine on a start shell of Route B and the sites that follow it
     (eps, t), with the pairing Delta on every one of them (delta) and
     their partition functions in the full density matrix
-    (site_log_partition), and the output of _assemble with the physical
-    vertex, no mirror and no constant. At Delta = 0 nothing of the gap is
-    passed, and the run is the normal one."""
+    (site_log_partition). At Delta = 0 nothing of the gap is passed, and
+    the run is the normal one. Returns the run and its stop; the caller
+    hands them to _assemble with ROUTE_B_PAIRS, the physical vertex with
+    no mirror, and no constant, so that a warning points at its own
+    caller."""
     for key in ROUTE_B_REFUSED:
         if key in kwargs:
             raise ValueError("%s builds the chain and its shells itself, so "
@@ -1653,10 +1660,7 @@ def _routeb_finish(start, eps, t, Delta, keep, T, stop_gap, bins_per_decade,
     r = _engine(start, eps, t, False, where, gap, keep=keep, T=T,
                 bins_per_decade=bins_per_decade, gap_bins=gap_bins,
                 stop_omega=stop_omega, **kwargs)
-    pairs = {a: (a, None) for a in ("up", "dn")}
-    return _assemble(r, pairs, Delta, T, np.zeros(r.nshells), stop_omega,
-                     stop_gap is not None, check, where, coupled=coupled,
-                     route="B", qmod=None if gap == 0.0 else 2)
+    return r, stop_omega
 
 
 def _routeb_su2(su2):
@@ -1707,10 +1711,14 @@ def routeb_poles(ns=1, n=20, site=None, Js=0.5, JK=0.2, Delta=0.1,
     start = routeb_shell(Delta, ns=ns, site=site, Js=Js, JK=JK, B=B, U=U,
                          eps0=eps0, omega=omega, operators=operators,
                          project=project, Jz=Jz)
+    r, stop_omega = _routeb_run(start, eps[1:], t, Delta, keep, T, stop_gap,
+                                bins_per_decade, gap_bins, "routeb_poles",
+                                kwargs)
     coupled = JK != 0.0 or (Jz is not None and Jz != 0.0)
-    om, wt, info = _routeb_finish(start, eps[1:], t, Delta, keep, T, stop_gap,
-                                  bins_per_decade, gap_bins, check,
-                                  "routeb_poles", coupled, kwargs)
+    om, wt, info = _assemble(r, ROUTE_B_PAIRS, Delta, T, np.zeros(r.nshells),
+                             stop_omega, stop_gap is not None, check,
+                             "routeb_poles", coupled=coupled, route="B",
+                             qmod=None if Delta == 0.0 else 2)
     info.update(eps=eps, t=t, potential=float(potential))
     return om, wt, info
 
@@ -1737,8 +1745,12 @@ def routeb_anderson_poles(eps_d=-0.2, Ud=0.6, Gamma=0.02, n=20, Delta=0.1,
     omega = np.sqrt(Lambda)*abs(t[0]) if n > 1 and t[0] != 0 else D
     start = anderson_shell(eps_d, Ud, tD, Delta, eps0=eps[0], B=B, q=q,
                            omega=omega, operators=operators)
-    om, wt, info = _routeb_finish(start, eps[1:], t, Delta, keep, T, stop_gap,
-                                  bins_per_decade, gap_bins, check,
-                                  "routeb_anderson_poles", tD != 0.0, kwargs)
+    r, stop_omega = _routeb_run(start, eps[1:], t, Delta, keep, T, stop_gap,
+                                bins_per_decade, gap_bins,
+                                "routeb_anderson_poles", kwargs)
+    om, wt, info = _assemble(r, ROUTE_B_PAIRS, Delta, T, np.zeros(r.nshells),
+                             stop_omega, stop_gap is not None, check,
+                             "routeb_anderson_poles", coupled=tD != 0.0,
+                             route="B", qmod=None if Delta == 0.0 else 2)
     info.update(eps=eps, t=t, tD=tD)
     return om, wt, info

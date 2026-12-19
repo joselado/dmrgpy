@@ -452,14 +452,19 @@ written.
 - The merge of `fermion_impurity_shell` sorts the energies of a merged
   label again and moves every block with them, since the truncation
   keeps the first states of a label; Sp is dropped until phase 5.
-- The cost is below the estimate of ten. On one spin at Delta = 0.1 the
-  sum of d^3 of the eigensolver is 7.7, 8.5 and 9.2 times that of Route
-  A at keep 400, 1000 and 2000, but the time is 1.3, 3.3 and 4.8 times,
-  since Route A spends much of its time on many small blocks.
+- The eigensolver costs about what was estimated: on one spin at
+  Delta = 0.1 the sum of d^3 is 7.7, 8.5 and 9.2 times that of the
+  abelian Route A at keep 400, 1000 and 2000. The time is 1.4, 3.2 and
+  4.7 times that of the abelian Route A (with a field), since Route A
+  spends much of its time on many small blocks. At B = 0 Route A runs on
+  multiplets (phase 3), and there Route B takes 2.0, 8.1 and 18.3 times
+  its time, at T = 0 and one core.
 
-On the flat band the two routes give one curve to 7e-13 of the peak and
-one subgap energy to 2e-15 Delta, from keep 100 to 2000, so the cut by
-keep falls in a gap of the spectrum there. The sign of a uniform Delta
+On the flat band the two routes give one curve to 2e-12 of the peak, one
+subgap energy to 2e-15 Delta and the same drift and edge to 1e-14, from
+keep 100 to 2000, one spin and two, so the cut by keep falls in a gap of
+the spectrum there. The dense tests on an asymmetric band agree to
+1.1e-13 of the resolvent. The sign of a uniform Delta
 is a gauge of every normal spectrum, so the dense tests fix only the
 sign of the pairing of site 0 in the start shell against that of the
 step. The drift matches a level by its index in its label, and a merged

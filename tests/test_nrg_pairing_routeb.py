@@ -247,6 +247,42 @@ def test_decoupled_tail_counts_its_partition_function(T, store):
         assert np.max(np.abs(ga - gc)) > 1e-3*np.max(np.abs(ga))
 
 
+@pytest.mark.parametrize("keep,T", [(None, 0.0), (150, 0.02)])
+def test_merged_blocks_of_a_cluster_give_the_charge_route(keep, T):
+    """The two-orbital cluster of test_impurity_cluster_nrg with two tips,
+    whose blocks of one parity interleave in energy, so that the merge of
+    fermion_impurity_shell(parity=True) sorts states and blocks: with no
+    pairing (delta zeros) it gives the spectra of the labels (Q, 2Sz) on
+    an asymmetric chain, untruncated and truncated (measured 6e-14 of
+    the resolvent)."""
+    from test_impurity_cluster_nrg import CLUSTERS, cluster_h
+    c = modes(4)
+    H = cluster_h(c[0::2], c[1::2], **CLUSTERS["dimer"])
+    E, F, ops = nrgspectral.dense_cluster_blocks(H, c[0::2], c[1::2], v=0,
+                                                 tips={"a": 0, "b": 1})
+    plain = nrgspectral.fermion_impurity_shell(E, F, ops)
+    merged = nrgspectral.fermion_impurity_shell(E, F, ops, parity=True)
+    moved = False # the merge is not the order of the labels
+    for lab, e in merged.E.items():
+        parts = np.concatenate([plain.E[x] for x in sorted(plain.E)
+                                if (x[0] % 2, x[1]) == lab])
+        moved = moved or not np.array_equal(parts, e)
+    assert moved
+    eps, t = asymmetric_chain(3 if keep is None else 8)
+    kw = dict(n=len(eps), wilson=(eps, t), keep=keep, T=T, D=1.0,
+              bins_per_decade=None, su2=False)
+    ra = nrgspectral.impurity_poles(plain, 0.05, **kw)
+    rb = nrgspectral.impurity_poles(merged, 0.05, delta=np.zeros(len(eps)),
+                                    **kw)
+    if keep is not None:
+        assert np.any(rb.nkept[1:] < 4*rb.nkept[:-1]) # it does truncate
+    for name in ("a_up", "b_up"):
+        ga = resolvent(*ra.by_operator[name])
+        gb = resolvent(*rb.by_operator[name])
+        assert np.max(np.abs(ga - gb)) < 1e-12*np.max(np.abs(ga))
+    assert rb.total == pytest.approx(rb.sum_rule, abs=1e-12)
+
+
 def test_parity_shell_takes_the_abelian_route():
     """A shell with the labels of a pairing has no route on multiplets
     yet (phase 5): su2="auto" takes the abelian route, su2=True raises,
@@ -280,7 +316,8 @@ def test_untruncated_route_b_equals_physical_ed(ns, site, B, T, U, operators,
     out. The pairing of site 0 is in the start shell and that of the
     other sites in the step, so their relative sign is checked; the sign
     of a uniform Delta is a gauge of every normal spectrum, which these
-    poles cannot see."""
+    poles cannot see. Measured 1.1e-13 of the resolvent, the spectrum to
+    4e-15 and the sum rule to 2e-15."""
     eps, t = asymmetric_chain(3)
     Delta, Js, JK = 0.15, 0.3, 0.4
     om, wt, info = nrgpairing.routeb_poles(
@@ -312,7 +349,8 @@ def test_anderson_vertex_with_q_against_physical_ed(T, B, q):
     """The tip vertex d^dag_s + q f^dag_{0 s} of an Anderson level away
     from eps_d = -U/2 on three sites of an asymmetric band with the gap,
     no truncation, against the dense diagonalization of the physical H;
-    its sum rule is 2 (1 + q^2)."""
+    its sum rule is 2 (1 + q^2). Measured 7e-14 of the resolvent and
+    3e-15 of the sum rule."""
     eps, t = asymmetric_chain(3)
     Delta, Ud, eps_d = 0.12, 0.8, -0.25
     om, wt, info = nrgpairing.routeb_anderson_poles(
@@ -356,7 +394,7 @@ def test_route_b_counts_a_decoupled_tail(T):
     with t = 0, each with its own onsite energy and the gap: the result
     truncated on the shell of the whole head (keep 33) is the untruncated
     one of the three sites, at T > 0 through the partition functions of
-    site_log_partition, which Route B passes."""
+    site_log_partition, which Route B passes (measured 6e-15)."""
     eps, t = asymmetric_chain(3)
     kw = dict(ns=1, site=0, JK=0.4, B=0.02, U=0.2, T=T, Delta=0.15,
               Lambda=4.0)
@@ -383,19 +421,25 @@ def gap_mesh(Delta):
                            Delta + x])
 
 
-@pytest.mark.parametrize("keep,B", [(100, 0.0), (100, 0.01), (400, 0.0)])
-def test_route_a_and_route_b_give_one_curve(keep, B):
+@pytest.mark.parametrize("keep,B,ns", [(100, 0.0, 1), (100, 0.01, 1),
+                                       (100, 0.0, 2), (400, 0.0, 1)])
+def test_route_a_and_route_b_give_one_curve(keep, B, ns):
     """On the flat band, which Route A serves, Route B gives the same
-    curve, the same subgap lines and the same subgap energies under
-    truncation, on the chain down to Delta/50 at two twists. The spectrum
-    of a shell is the same in both frames, so the cut by keep takes the
-    same states, and it falls in a gap of that spectrum since it moves
-    past the partners within 1e-8 of it. At B = 0 the flip average acts
-    on the merged blocks. Measured 1e-13 to 3e-13 of the peak and 2e-15
-    of Delta at keep 100 and 200 (keep 400 in the full suite)."""
+    curve, the same subgap lines, the same subgap energies and the same
+    checks (the drift, whose partner on Route B has the same label, the
+    edge, the count of the bound states, converged) under truncation, on
+    the chain down to Delta/50 at two twists, for one spin and for two,
+    whose merged labels hold several bound states. The spectrum of a
+    shell is the same in both frames, so the cut by keep takes the same
+    states, and it falls in a gap of that spectrum since it moves past
+    the partners within 1e-8 of it. At B = 0 the flip average acts on the
+    merged blocks, and Route A runs on multiplets. Measured 1e-13 to
+    2e-12 of the peak, 1e-15 Delta on the subgap energies and on the
+    drift and the edge, from keep 100 to 2000 (keep 400 in the full
+    suite)."""
     Delta = 0.1
     es = gap_mesh(Delta)
-    kw = dict(ns=1, JK=0.3, Delta=Delta, B=B, U=0.2, keep=keep, nz=2,
+    kw = dict(ns=ns, JK=0.3, Delta=Delta, B=B, U=0.2, keep=keep, nz=2,
               info=True)
     _, Aa, ia = nrgpairing.pairing_spectrum(es, route="A", **kw)
     _, Ab, ib = nrgpairing.pairing_spectrum(es, route="B", **kw)
@@ -407,6 +451,11 @@ def test_route_a_and_route_b_give_one_curve(keep, B):
         assert len(sa["omega"]) == len(sb["omega"]) > 0
         assert np.max(np.abs(sa["omega"] - sb["omega"])) < 1e-10*Delta
         assert np.max(np.abs(sa["weight"] - sb["weight"])) < 1e-10
+    ca, cb = ia["certificate"], ib["certificate"]
+    for key in ("drift", "edge"):
+        assert np.isfinite(ca[key]) and abs(ca[key] - cb[key]) < 1e-10
+    assert ca["count_change"] == cb["count_change"]
+    assert ia["converged"] == ib["converged"]
 
 
 @pytest.mark.parametrize("T", [0.0, 0.01])
