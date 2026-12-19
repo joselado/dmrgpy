@@ -348,8 +348,19 @@ below.
   not see the state: on the interleaved Hubbard chain of 12 sites at
   maxm = 16 (U = 2) the rounds end with a change of 3e-5 to 8e-3 and the
   curve stays 3e-2 to 6e-2 off, the error of the exact spectrum of B on
-  that state. `TaskPoleWarning` reads the two-site variance in an auto
-  call as in a plain one, with its own cure text
+  that state. The rounds can make such a call silent: on that chain at
+  maxm = 8 on v3 the auto call is 0.217 off with no warning at all, in
+  three solves out of three, where the plain call warns (TaskPoleWarning)
+  and the "python" solve warns that the ground state did not converge.
+  A rule for this floor of the state is open: its error, relative to the
+  peak, was 1.1 to 4.1 times sigma^2 = ||(H - E0)|psi>||^2 on the Hubbard
+  chain (12 and 16 sites, maxm 8 to 32, 16 cells) and 3.7 to 131 times
+  on the J1-J2 chain (9 cells, the ratio growing as the state improves),
+  the two-site part of sigma^2 is 15% of it on the 16-site Hubbard chain
+  at maxm = 16, and sigma^2 grows with the length of the chain; only
+  delta = 0.1 was measured, so no warning was built (the author's pick:
+  warn only if a rule holds up). `TaskPoleWarning` reads the two-site
+  variance in an auto call as in a plain one, with its own cure text
   (`LOOSE_POLE_CURE_ROUNDS`): the spread of a heavy pole does not follow
   the error in an expanded space, and on 24 sites 3 to 4 lines stay
   flagged after converged rounds (11 to 24 plain). The routes with no

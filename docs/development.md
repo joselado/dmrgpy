@@ -7076,8 +7076,12 @@ What to know before touching it:
   between the last two rounds was 0.76 to 1.44 times the error of the
   round before. It does not see the error of the ground state: on the
   12-site interleaved Hubbard chain at maxm = 16 the rounds converge and
-  the curve stays 3e-2 to 6e-2 off, the exact spectrum of B on that state
-  (`tests/test_task_ritz_rounds.py`).
+  the curve stays 3e-2 to 6e-2 off, the exact spectrum of B on that state,
+  and at maxm = 8 on v3 the auto call is 0.217 off with no warning at
+  all, where the plain call warns. A warning on this floor of the state
+  is open: the error of the floor was 1.1 to 4.1 times the variance of
+  the state on the Hubbard chain and 3.7 to 131 times on the J1-J2 chain
+  (`.claude/rules/dynamics.md`, `tests/test_task_ritz_rounds.py`).
 
 `tests/test_task_dynamical_correlator.py` pins the saturated case against
 the Lehmann sum (Hermitian pair, complex off-diagonal pair, the elastic

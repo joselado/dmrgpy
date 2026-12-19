@@ -1720,6 +1720,7 @@ class TangentSpace:
         # unexpanded), so a direction added on one bond is carried on to
         # the next one.
         from .cbe import _orthonormal_complement_columns
+        from .svd import thin_svd
         A, B, C = list(Ao), list(Bo), list(Co)
         real = not np.iscomplexobj(np.zeros(0, dtype=Ao[0].dtype))
         for sp in kept:
@@ -1751,10 +1752,11 @@ class TangentSpace:
                 if real and any(np.iscomplexobj(np.zeros(0, dtype=m.dtype))
                                 for m in mats):
                     mats = [p for m in mats for p in (m.real, m.imag)]
-                U, sl, _ = xp.linalg.svd(xp.concatenate(mats, axis=1),
-                                         full_matrices=False)
-                _, sr, Vh = xp.linalg.svd(xp.concatenate(mats, axis=0),
-                                          full_matrices=False)
+                # gesdd, which numpy calls, does not converge on some
+                # finite matrices (a 16-site Hubbard chain with Ritz feeds
+                # on d22); thin_svd takes gesvd there
+                U, sl, _ = thin_svd(xp.concatenate(mats, axis=1))
+                _, sr, Vh = thin_svd(xp.concatenate(mats, axis=0))
                 sl = np.asarray(backend.to_host(sl)).real
                 sr = np.asarray(backend.to_host(sr)).real
                 k = min(bound, int(np.count_nonzero(sl > floor)),
