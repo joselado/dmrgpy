@@ -223,10 +223,20 @@ sigma^2/(delta * spread) is above STATE_TOL = 2e-2. Measured over 244
 cells, J1-J2 and interleaved Hubbard chains (U = 2 and 8) of 12 and 16
 sites, maxm 4 to 32 and delta 0.05 to 0.4 on both backends, the error
 of the exact spectrum on the state was 0.1 to 0.7 times that ratio; no
-curve more than 1e-2 of its peak off was silent, and 19 of the 163
-below it warned. sigma^2/delta^2 needs 5e-2 for the same and then warns
+such error above 1e-2 of the peak was silent (at 0.7 times the ratio one
+of 1.4e-2 could be), and 19 of the 163 curves below 1e-2 warned. sigma^2/delta^2 needs 5e-2 for the same and then warns
 on 44, since the error falls as 1/delta and not as 1/delta^2, and the
 variance per site, at its best threshold, on 42.
+
+When a round adds nothing, the change between rounds is 0 and certifies
+nothing, and in a tangent space that holds the Hilbert space of a short
+chain the variance of a pole is 0, so a Lanczos of nkry steps that had
+not converged the curve was silent (12 sites of Hubbard at U = 8,
+delta = 0.05, 1.2e-2 to 4.5e-2 off at nkry = 100). krylov_change compares
+the curve of the first KRYLOV_FRACTION = 0.9 of the steps with that of
+all of them, from the leading block of the tridiagonal matrix, and the
+rounds warn naming nkry when it is above EXPAND_TOL; on those calls it
+was 1.0 to 1.1 times the error.
 
 Off-diagonal pairs
 ------------------
@@ -2321,10 +2331,29 @@ RITZ_FEEDS = 8
 # against the exact spectrum of B on each state (J1-J2 and interleaved
 # Hubbard chains at U = 2 and 8, 12 and 16 sites, maxm 4 to 32, delta
 # 0.05 to 0.4, both backends, 244 cells), that error was 0.1 to 0.7
-# times state_error, and every curve more than 1e-2 of its peak off had
-# state_error above 0.0245; at 2e-2 no such curve was silent and 19 of
-# 163 curves below 1e-2 warned.
+# times state_error, and every such error above 1e-2 of the peak had
+# state_error above 0.0245; at 2e-2 none was silent and 19 of 163 curves
+# below 1e-2 warned.
 STATE_TOL = 2e-2
+
+# The check of the Krylov space of the last round. When the rounds stop
+# because a round adds nothing (the space holds the whole Hilbert space of
+# a short chain, or the feeds are inside it) the change between rounds is
+# 0 and certifies nothing, and the two-site variance of a pole is 0 in a
+# complete space, so a Lanczos of nkry steps that has not converged the
+# curve was silent: on 12 sites of the Hubbard chain at U = 8 ("python",
+# delta = 0.05 and 0.1, nkry = 100) 1.2e-2 to 4.5e-2 of the peak off in 5
+# of 30 calls, and at the floor of the state at nkry = 300.
+# krylov_change compares the curve of the first KRYLOV_FRACTION of the
+# Lanczos steps with that of all of them, at no cost (the leading block of
+# the tridiagonal matrix), and the rounds warn naming nkry when it is
+# above EXPAND_TOL. On those 5 calls it was 1.1e-2 to 4.8e-2, 1.0 to 1.1
+# times the error; over 100 calls (J1-J2 and Hubbard at U = 2 and 8, 12
+# and 16 sites, delta 0.05 and 0.1) it flagged 10 of the 61 curves below
+# 1e-2 that the guard on the state leaves silent, each 1.6e-3 to 6.9e-3
+# off where its floor is 3 to 2000 times lower, a Krylov error too. The
+# first half of the steps instead flags 47 of them.
+KRYLOV_FRACTION = 0.9
 
 
 def _lorentzians(es, delta, ws):
@@ -2396,21 +2425,37 @@ def pole_spread(ws, wt):
     return float(np.sqrt(np.sum(a * (ws - mean) ** 2) / total))
 
 
+def krylov_change(res, es, delta, nkry, fraction=None):
+    """The change of the curve of B^dag B on es at the broadening delta
+    from the first fraction (KRYLOV_FRACTION) of the Lanczos steps of res,
+    a poles() tuple of nkry steps, to all of them, relative to its peak
+    (curve_change); 0 when the Lanczos stopped before nkry steps, its
+    space being invariant. The curve of the first steps comes from the
+    leading block of the tridiagonal matrix, rebuilt from the Ritz pairs."""
+    ws, _, U, (store, m) = res
+    if m <= nkry or m < 2:
+        return 0.0
+    frac = KRYLOV_FRACTION if fraction is None else float(fraction)
+    h = max(1, int(m * frac))
+    T = (U[:h, :] * ws[None, :]) @ U[:h, :].conj().T
+    wh, Uh = np.linalg.eigh((T + T.conj().T) / 2)
+    full = _lorentzians(es, delta, ws) @ np.abs(U[0, :]) ** 2
+    part = _lorentzians(es, delta, wh) @ np.abs(Uh[0, :]) ** 2
+    return curve_change(part, full)
+
+
 def state_guard(Ms, Ws, ws, wt, delta):
     """The guard on the ground state of the rounds (STATE_TOL): a dict
     with "state_variance" (sigma^2 of the state, state_variance),
     "pole_spread" (pole_spread of the returned poles), "state_error"
-    (sigma^2/(delta * spread), infinite for a nonzero variance and no
-    spread), "state_tol" and "state_ok" (state_error at most
-    state_tol)."""
+    (sigma^2/(delta * max(spread, delta)), 0 when no pole has weight),
+    "state_tol" and "state_ok" (state_error at most state_tol)."""
     sigma2, _ = state_variance(Ms, Ws)
     spread = pole_spread(ws, wt)
-    if sigma2 == 0.0:
-        err = 0.0
-    elif spread == 0.0:
-        err = float("inf")
-    else:
-        err = sigma2 / (float(delta) * spread)
+    if sigma2 == 0.0 or not np.any(np.abs(np.asarray(wt)) > 0.0):
+        err = 0.0  # an exact state, or no curve to be off
+    else:  # lines closer than delta are one line
+        err = sigma2 / (float(delta) * max(spread, float(delta)))
     return dict(state_variance=sigma2, pole_spread=spread, state_error=err,
                 state_tol=STATE_TOL, state_ok=bool(err <= STATE_TOL))
 
@@ -2432,8 +2477,10 @@ def expansion_rounds(ts, Wb, Wadag, nkry, es, delta, expand_bonds,
     included), "changes" (the change of the curve after every round from
     the second, 0.0 for a round that added nothing), "change" (the last
     one, None after one round), "converged" (the last change below tol),
-    "stop" ("tolerance", "nothing added", "rounds" or "dimension"), "tol"
-    and "dimensions" (the tangent dimension after every round). Every
+    "stop" ("tolerance", "nothing added", "rounds" or "dimension"), "tol",
+    "dimensions" (the tangent dimension after every round), "nkry",
+    "krylov_change" (krylov_change of the last Lanczos) and "krylov_ok"
+    (krylov_change at most tol). Every
     array comes from backend.xp(); only the poles, the weights and the
     curve are on the host."""
     tol = EXPAND_TOL if tol is None else float(tol)
@@ -2452,7 +2499,8 @@ def expansion_rounds(ts, Wb, Wadag, nkry, es, delta, expand_bonds,
     res = run()
     y = curve(res)
     info = dict(rounds=1, changes=[], change=None, converged=False,
-                stop="rounds", tol=tol, dimensions=[ts.dimension()])
+                stop="rounds", tol=tol, dimensions=[ts.dimension()],
+                nkry=int(nkry))
     for r in range(2, cap + 1):
         shapes = [tuple(a.shape) for a in ts.As]
         if expanded_dimension(shapes, expansion_bounds(shapes, k)) \
@@ -2483,6 +2531,8 @@ def expansion_rounds(ts, Wb, Wadag, nkry, es, delta, expand_bonds,
         if change < tol:
             info["stop"], info["converged"] = "tolerance", True
             break
+    info["krylov_change"] = krylov_change(res, es, delta, nkry)
+    info["krylov_ok"] = bool(info["krylov_change"] <= tol)
     return res, info
 
 

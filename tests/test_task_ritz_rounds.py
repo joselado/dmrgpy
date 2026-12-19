@@ -54,8 +54,8 @@ def hubbard(norb, version, maxm, U=2.0):
     return fc
 
 
-def exact_curve(chain, B, nsteps=300):
-    """<GS|B^dag delta(w - H + E0) B|GS> on ES, broadened by DELTA, from the
+def exact_curve(chain, B, nsteps=300, delta=DELTA):
+    """<GS|B^dag delta(w - H + E0) B|GS> on ES, broadened by delta, from the
     sparse matrices of the chain's ED object."""
     ed = chain.get_ED_obj()
     H = ed.get_operator(chain.hamiltonian).tocsr()
@@ -82,7 +82,7 @@ def exact_curve(chain, B, nsteps=300):
     m = len(al)
     ws, U = np.linalg.eigh(np.diag(al) + np.diag(be[:m - 1], 1)
                            + np.diag(be[:m - 1], -1))
-    lor = DELTA/(np.pi*((ES[:, None] - ws[None, :])**2 + DELTA**2))
+    lor = delta/(np.pi*((ES[:, None] - ws[None, :])**2 + delta**2))
     return lor @ (nb**2*np.abs(U[0])**2)
 
 
@@ -246,6 +246,40 @@ def test_the_rounds_warn_on_a_state_they_cannot_cure(model, version):
         assert taskdmrg.TaskRoundsWarning not in kinds
         assert taskdmrg.TaskPoleWarning not in kinds
         assert r["state_ok"] is True and r["warning"] is None
+
+
+@pytest.mark.parametrize("version", ["python", 3])
+def test_the_rounds_warn_on_a_lanczos_that_has_not_converged(version):
+    """The Krylov check of the rounds (task.krylov_change). On the
+    Hubbard chain of 6 orbitals at U = 8 and maxm=16 the rounds fill most
+    of the Hilbert space, where the variance of a pole cannot see the
+    Lanczos error, and at delta = 0.05 a Lanczos of 60 steps leaves the
+    curve about 0.1 of the peak off ED: the call warns. At nkry=300 the
+    curve is at the error of the state, 1.4e-3, and the check passes."""
+    fc = hubbard(6, version, 16, U=8.0)
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore", RuntimeWarning)
+        fc.gs_energy()
+    B = fc.Cdagup[3]
+    ref = exact_curve(fc, B, delta=0.05)
+    out = {}
+    for nkry in (60, 300):
+        with warnings.catch_warnings(record=True) as w:
+            warnings.simplefilter("always")
+            _, y, info = fc.get_dynamical_correlator(
+                submode="TASK", name=(B.get_dagger(), B), es=ES, delta=0.05,
+                nkry=nkry, return_poles=True, expand_bonds=16,
+                expand_rounds="auto")
+        out[nkry] = (error(np.real(y), ref), info["rounds"],
+                     [type(x.message) for x in w])
+    err, r, kinds = out[60]
+    assert err > 3e-2
+    assert r["krylov_ok"] is False and r["state_ok"] is True
+    assert taskdmrg.TaskRoundsWarning in kinds
+    err, r, kinds = out[300]
+    assert err < 5e-3
+    assert r["krylov_ok"] is True and r["state_ok"] is True
+    assert taskdmrg.TaskRoundsWarning not in kinds
 
 
 def _random_mps(dims, chis, seed=3):

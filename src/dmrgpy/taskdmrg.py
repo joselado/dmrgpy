@@ -510,26 +510,34 @@ class collect_loose_poles:
 
 def _rounds_warn(rounds):
     """True when the certificate of the rounds asks for a warning: the
-    rounds did not converge, or the guard on the state failed."""
+    rounds did not converge, the Lanczos of the last round did not
+    converge the curve, or the guard on the state failed."""
     return bool(rounds) and (not rounds.get("converged")
+                             or rounds.get("krylov_ok") is False
                              or rounds.get("state_ok") is False)
 
 
 def worst_rounds(found):
     """One certificate for the rounds collected that ask for a warning,
     or None: that of the unconverged rounds with the largest last change,
-    with the guard on the state of the one with the largest state_error
-    among those that failed it."""
+    with the Krylov check of the one with the largest krylov_change among
+    those that failed it, and the guard on the state of the one with the
+    largest state_error among those that failed it."""
     found = [r for r in found if _rounds_warn(r)]
     if not found: return None
     moving = [r for r in found if not r.get("converged")]
-    bad = [r for r in found if r.get("state_ok") is False]
     out = dict(max(moving, key=lambda r: -1.0 if r.get("change") is None
-                   else r["change"]) if moving else bad[0])
-    if bad:
-        worst = max(bad, key=lambda r: r["state_error"])
-        out.update((k, worst[k]) for k in ("state_variance", "pole_spread",
-                   "state_error", "state_tol", "state_ok"))
+                   else r["change"]) if moving else found[0])
+    out["converged"] = not moving
+    for flag, key, keys in (
+            ("krylov_ok", "krylov_change", ("nkry", "krylov_change")),
+            ("state_ok", "state_error", ("state_variance", "pole_spread",
+                                         "state_error", "state_tol"))):
+        bad = [r for r in found if r.get(flag) is False]
+        out[flag] = not bad
+        if bad:
+            worst = max(bad, key=lambda r: r[key])
+            out.update((k, worst[k]) for k in keys)
     return out
 
 
@@ -594,8 +602,9 @@ class TaskRoundsWarning(RuntimeWarning):
 
 def warn_unconverged_rounds(rounds, where, maxm=None):
     """A TaskRoundsWarning when the rounds of expand_rounds="auto" did not
-    converge or the guard on the state failed (task.state_guard), nothing
-    otherwise (rounds is their certificate dict, or None for a call
+    converge, when the Lanczos of the last round did not converge the
+    curve (task.krylov_change), or when the guard on the state failed
+    (task.state_guard), nothing otherwise (rounds is their certificate dict, or None for a call
     without them). maxm, the bond dimension of the ground state, is named
     in the cure of the state. The text also goes into rounds["warning"]."""
     if not _rounds_warn(rounds):
@@ -623,6 +632,13 @@ def warn_unconverged_rounds(rounds, where, maxm=None):
         parts.append("the rounds of expand_rounds=\"auto\" stopped %s, "
                      "after %d round(s), %s. %s."
                      %(why,rounds.get("rounds",0),moved,cure))
+    if rounds.get("krylov_ok") is False:
+        parts.append("the Lanczos of nkry=%d steps has not converged the "
+            "curve: the curve of its first %d%% of steps is %.3g of the peak "
+            "away from it, above %.3g, and the variance of a pole does not "
+            "see this error. Pass a larger nkry."
+            %(rounds.get("nkry",0),int(100*task.KRYLOV_FRACTION),
+              rounds["krylov_change"],rounds.get("tol",np.nan)))
     if rounds.get("state_ok") is False:
         now = "" if maxm is None else " (now %d)"%int(maxm)
         parts.append("the ground state is not accurate enough for this "
@@ -782,6 +798,10 @@ def get_poles(self,name=None,i=0,j=0,nkry=100,variance=False,pad_bonds=None,
             expand_rounds=expand_rounds,es=es,delta=delta,
             rounds_info=rounds)
     missing = ab-el-complex(np.sum(wt))
+    if rounds is not None and float(np.sum(np.abs(wt))) <= WEIGHT_FLOOR*scale:
+        # a correlator that vanishes has no curve to certify
+        rounds.update(state_error=0.0, state_ok=True, krylov_change=0.0,
+                      krylov_ok=True)
     scale = max(abs(ab),abs(el)+float(np.sum(np.abs(wt))))
     if abs(missing)>1e-6*scale:
         import warnings
