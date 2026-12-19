@@ -48,7 +48,9 @@ chains carried.
 Not offered here: the device route and the storage modes of
 nrgspectral (one lean storage). nrgspectral.impurity_poles and
 impurity_didv take this route by default (su2="auto") when the shell
-allows it, with one, two or three baths.
+allows it, with one, two or three baths. The gapped bath of nrgpairing
+(Route A) runs here too: spectral_poles takes env_eps, the mesh of a
+gapped bath and the subgap peaks between bound multiplets.
 """
 
 import functools

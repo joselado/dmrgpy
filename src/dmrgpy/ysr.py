@@ -1558,7 +1558,15 @@ def get_stm_spectrum(fc, es, delta=None, imp=None, site=None, U=0.0, q=0.0,
     is allowed there. The tip is on fc.tip_spin and the first Wilson
     site, so imp and site must be None. See nrgmps.get_stm_spectrum,
     which also describes the keywords symmetric, su2 and join of the
-    DMRG head that this submode passes on.
+    DMRG head that this submode passes on. On a chain with a gap
+    (kondo_chain of a spin 1/2, or spin_chain_on_metal with one spin on
+    one lead) submode="NRG" is Route A of nrgpairing, the exact start
+    shell in the rotated frame, at particle-hole symmetry
+    (nrgpairing.chain_stm_spectrum, with the keywords nz, b, omega0, T,
+    keep, stop_gap, delta_sub, su2 and return_poles): the subgap peaks
+    as a list or as Lorentzians of half width delta_sub, and the
+    continuum broadened in xi = sqrt(w^2 - Delta^2). Another chain with
+    a gap raises and says what it lacks (nrgpairing.chain_model).
 
     ground_level: on ED (None, the default, or True) a degenerate lowest
     level is averaged over with equal weights, the T = 0 limit, which does
@@ -1588,10 +1596,17 @@ def get_stm_spectrum(fc, es, delta=None, imp=None, site=None, U=0.0, q=0.0,
         expanded state (default 1); a product state needs 2."""
     es = np.asarray(es, dtype=float)
     if submode == "NRG":
-        # experimental while its row of the capability table says so
+        # experimental while its row of the capability table says so; a
+        # chain with a gap takes Route A of nrgpairing, a row of its own
         from . import capabilities
-        capabilities.warn_experimental(
-            "stm.nrg", what="get_stm_spectrum(submode=\"NRG\")")
+        gapped = getattr(fc, "Delta_sc", 0.0) != 0.0
+        if gapped:
+            capabilities.warn_experimental(
+                "stm.nrg_pairing",
+                what="get_stm_spectrum(submode=\"NRG\") with a gap")
+        else:
+            capabilities.warn_experimental(
+                "stm.nrg", what="get_stm_spectrum(submode=\"NRG\")")
         if imp is not None or site is not None:
             raise ValueError("get_stm_spectrum: submode=\"NRG\" puts the tip "
                              "on fc.tip_spin and the first Wilson site; imp "
@@ -1607,6 +1622,9 @@ def get_stm_spectrum(fc, es, delta=None, imp=None, site=None, U=0.0, q=0.0,
             raise ValueError("get_stm_spectrum: submode=\"NRG\" takes the "
                              "density matrix of its own shells, not "
                              "ground_level=")
+        if gapped: # Route A, from what the builder of fc recorded
+            from . import nrgpairing
+            return nrgpairing.chain_stm_spectrum(fc, es, U=U, q=q, **kwargs)
         if getattr(fc, "shared_metal", None) is not None:
             raise ValueError("get_stm_spectrum: submode=\"NRG\" runs one "
                              "spin on one Wilson chain, and this chain has "

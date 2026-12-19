@@ -8721,6 +8721,66 @@ The controlled expansion is `expand_bonds=k` (`TangentSpace.expand` in `pyitenso
 
 On the S=1, Dz=-0.05 sector state of kondo_chain(4) the error against ED CVM goes from 1.63e-3 to 1.26e-11 ("python") and 1.66e-11 (v3) at every k from 1 to 16, at a tangent space of 658 and 621 (against 1791 for pad 16, 3.7e-8); the feeds have rank 1 to 2 above the floor, so the count does not grow with k. A reviewer rebuilt the tangent space by hand from a dense H and found the exact Lehmann sum in the expanded space equal to the full spectrum to 1.75e-14, so the 1e-11 is the Krylov residual at nkry=100; a complex B with A not B^dagger goes from 4.9e-4 to 6.8e-15. The largest pole variance falls with the error (4.2e-2 to 8.7e-5), so it stays an error bar. At J=0 one round brings back the whole weight but leaves the poles 0.39 off, and two rounds at k >= 4 give ED to 3.2e-14 ("python") and 2.8e-12 (v3) at a space of 515 against 1023 for "full" (k=2 needs three rounds). On a converged 4-site chain both feeds are rounding, so nothing moves. The long chain is a negative result. On kondo_chain(20, J=0.3 A_4, Delta=1e-3, Lambda=4), v3, maxm 128 (run long16, one process), k=16 adds 192 directions (298751 to about 391000). At nkry=100 the subgap pole moves from 1.08e-5 to 1.81e-5 above E_ysr at 1.9x the time (1.3x in the reviewer's run); at nkry=300 both reach E_ysr (3.7e-11 and 9.3e-11) at 1.5x the time, and the lowest continuum pole moves from 1.055 to 1.103 Delta. The unexpanded space already holds the YSR state, and what nkry=100 lacks is Krylov convergence, which a larger space cannot give. So `expand_bonds` stays opt-in (None) and is for a tangent space that is too small. The next thing to try on a long chain is on the Krylov side: a filtered or shifted start that targets the gap, or a thick restart. Tests: `tests/test_task_expansion.py`; example `examples/kondo/ysr_task_expansion`.
 
+#### The exact NRG with a gap, Route A (`nrgpairing.py`)
+
+The plan is `docs/nrg_pairing_plan.md`, and the module docstring of
+`nrgpairing.py` is the normative statement of the conventions. At
+particle-hole symmetry the staggered rotation f^dag_{n up} = (c^dag_{n up}
++ s_n c_{n dn})/sqrt2, f^dag_{n dn} = (c^dag_{n dn} - s_n c_{n up})/sqrt2,
+s_n = (-1)^n, turns the uniform pairing into the onsite energy -Delta s_n
+of a normal chain. The charge of the c fermions is then conserved, and
+the engine of `nrgspectral` and `nrgsu2` runs on that chain with its
+labels (Q, 2Sz) or (Q, 2S). The rotation lives in three places, and the
+engine itself does not know about it:
+
+- the chain: `rotated_chain` drops the eps_n of a symmetric band (they
+  are rounding, and a value above `EPS_ROUNDING` raises) and returns the
+  staggered energies and the constant C = Delta sum_n s_n;
+- a spin shell: `pairing_shell` puts -Delta on Wilson site 0 and adds the
+  vertex at -U, the mirror of the tip;
+- a fermion cluster: `nrgspectral.dense_cluster_blocks(sublattice=)`
+  rotates H by the local unitary `_rotation` (|0> and |up dn> of each
+  orbital to their sum and difference), refuses an H that then changes
+  the electron number, builds both spins of every tip and its mirror, and
+  records them in `E.frame`, which `fermion_impurity_shell` puts in the
+  info of the shell. `cluster_pairing_poles` gives the chain the sign
+  opposite to the hybridizing orbital on its first site.
+
+A physical creation operator is a creation plus an annihilation operator
+of the c fermions, so every physical spectrum is the half sum of two
+engine spectra, one at w and one at -w (`_assemble`, the pairs of
+operators of `MIRROR` or of `E.frame`). The cross terms vanish, since
+every eigenstate has one charge. The run itself is `_engine`: the route
+on multiplets when the shell has the spin symmetry (`_su2_route` with the
+conversion behind its decorator, since this route has its own capability
+row), else the abelian one.
+
+Three things go into the engine. `env_eps`: a later site keeps |eps~| =
+Delta at every scale, so the full density matrix counts it with
+(1 + exp(-eps~/T))^2 instead of 4 (`nrgspectral._environment`, read by
+both `_discarded_weights`). `gap` and `gap_bins`: the mesh of a gapped
+bath, linear inside |w| < Delta and logarithmic in xi = sqrt(w^2 -
+Delta^2) outside (`_gap_index`, in `_Collector`, the forward-pass bins of
+both `_Lean` and `nrgsu2._poles`). `bound`: the poles between two bound
+states of the last shell are the subgap peaks, kept apart and never
+binned (`_take_peaks`); on multiplets `bound` reads the energies by
+multiplet and the peaks carry the labels (Q, 2S), so `nrgpairing` hands
+them out as `final_multiplet` and `initial_multiplet`. Without these
+keywords both engines are the code of before to the bit, and on
+multiplets the result also holds `levels` in the abelian layout, which
+the certificates read.
+
+The public entry is `ysr.get_stm_spectrum(submode="NRG")` on a chain with
+a gap. It dispatches to `nrgpairing.chain_stm_spectrum` before the
+refusals of the DMRG head, and `chain_model` reads the model from what the
+builder recorded (`kondo_chain` with a spin 1/2, `spin_chain_on_metal`
+with one spin on one lead, both with `wilson_params`), never from a
+tolerance on the energies; any other chain raises and says what it lacks.
+The curve is in the chain's own units, as the ED and TASK routes. Route B,
+for an asymmetric band or level, keeps the fermion parity only and is not
+built; the MPS head with a gap is phase 7 of the plan
+(`tests/test_nrg_pairing*.py`).
+
 ### 4.8g Several spins on a superconductor: the surrogate bath (`ysrtk/surrogate.py`)
 
 This is milestone S4 and the surrogate half of S5 of `docs/superconducting_substrate_dIdV_plan.md`. It is the surrogate model of Baran, Frost and Paaske, arXiv:2307.11646, with a Kondo spin in place of their Anderson dot. A flat BCS band enters the impurity only through g(w) = (2/pi) arctan(D/sqrt(Delta^2+w^2))/sqrt(Delta^2+w^2) on the Matsubara axis. L levels with the same gap fit it as sum_l gamma_l/(xi_l^2+Delta^2+w^2), in pairs +-xi_l plus a level at zero for odd L. The fit is the paper's: absolute chi^2 on 1000 points log-spaced in [1e-3 Delta, wc], with wc = D by default. The authors' codes are both MIT licensed: github.com/virgilb91/surrogate_models (ITensors.jl, with the fitted tables) and github.com/emilfrost/fermpy (ED). Neither holds the fit, which was done in Mathematica. `fit_surrogate` uses log parameters and 40 seeded least-squares starts. It gives back their tables at D = wc = 10 Delta to 1e-7 for L = 1 to 8, with the same chi^2 at every L. All levels share Delta, so the star tridiagonalizes into a chain of L sites with uniform onsite pairing. The Nambu Green function of its first site equals the star's to 1e-15, and the onsite energies vanish.

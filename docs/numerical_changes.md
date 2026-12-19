@@ -5116,3 +5116,28 @@ the same arrays as before. One case now raises where it was silent: a
 `ValueError` on both meshes. Before, that interval was dropped without a
 word and the check after the loop could never fire
 (`wilsonchain.py`, `tests/test_wilsonchain_zp_dos.py`).
+
+## The 2026-12-19 STM spectrum with a gap by NRG (Route A)
+
+`ysr.get_stm_spectrum(fc, es, submode="NRG")` on a chain with a gap now
+returns, where it raised `ValueError` ("a normal metal only"). It takes
+Route A of `docs/nrg_pairing_plan.md` (`nrgpairing.chain_stm_spectrum`)
+when the builder of the chain records a flat band with the pairing on
+every Wilson site and spins coupled by exchange: `kondo_chain` with a
+spin 1/2, and `spin_chain_on_metal` with one spin on one lead. The curve
+is in the units of the other routes of `get_stm_spectrum`, the chain's
+own normalization, and the twists start from the z of the chain. Every
+other chain with a gap still raises, now with a message that says what
+its record lacks (a spin above 1/2, several leads, a band given by hand,
+an island, a surrogate bath), and so does `head="dmrg"` with a gap. The
+DMRG head of `nrgmps.get_stm_spectrum` still raises with a gap.
+
+Two results move by rounding. `nrgpairing.pairing_poles` and
+`pairing_spectrum` take `su2="auto"` by default and run on spin
+multiplets at zero field: against the abelian labels the resolvents
+moved by 1.6e-13 of their largest value, the three part weights by
+9e-15 of the sum rule and the binned curves by 5e-13 of their peak
+(`tests/test_nrg_pairing_su2.py`); `su2=False` gives the old numbers.
+`nrgspectral.impurity_poles` with `env_eps=` on a shell with the spin
+symmetry now runs on multiplets instead of falling back to the abelian
+route with a warning, with the same poles to rounding.

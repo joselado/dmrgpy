@@ -109,6 +109,23 @@ rho_F(w) = (s_n/2) [A_{c dn}(-w) - A_{c up}(w)] with A_{c s} that of
 c^dag_{n s}. We checked it with dense matrices on every site of a Kondo
 spin on three sites at T > 0, outside the tests, since it is not built.
 
+Clusters and the public entry (phase 3). A fermion cluster takes one
+sign s_i per orbital (nrgspectral.dense_cluster_blocks with sublattice=,
+cluster_pairing_poles): the cluster is rotated by a local unitary, its
+rotated H must conserve the c charge (a symmetric Anderson level, a
+bipartite particle-hole symmetric cluster), and the chain takes the sign
+opposite to the hybridizing orbital on its first site. The vertex of a
+tip orbital sum_i w_i d^dag_{i s} is the half sum of the spectrum of
+sum_i w_i c^dag_{i s} at w and that of sum_i s_i w_i c^dag_{i -s} at -w;
+for d^dag + q f^dag_0 the second is the vertex at -q. On spin multiplets
+(su2="auto", nrgsu2) the run takes env_eps, the mesh and the peaks as
+the abelian one. ysr.get_stm_spectrum(submode="NRG") on a chain with a
+gap is chain_stm_spectrum, which reads the model from what the builder
+recorded (chain_model). These were checked against dense ED of the
+physical model (tests/test_nrg_pairing_cluster.py), against the abelian
+labels (tests/test_nrg_pairing_su2.py), and against DMRG sector solves
+on 20 sites (tests/test_nrg_pairing_stm.py).
+
 The output with a gap (phase 2, sections 3 and 5 of the plan). Below
 Delta the rotated chain is a band insulator, so a later site moves a
 subgap level only at second order in t_n over the gap. The chain stops
@@ -175,7 +192,7 @@ import warnings
 
 import numpy as np
 
-from . import nrgspectral, nrgsu2, wilsonchain
+from . import capabilities, nrgspectral, nrgsu2, wilsonchain
 from .nrgthermo import _NLOC, _S2LOC
 
 EPS_ROUNDING = 1e-10 # Route A drops eps_n of the band up to this |eps_n|/|t_n|
@@ -408,6 +425,7 @@ def _merged(omega, weight, tol):
     return mean, tot
 
 
+@capabilities.experimental("stm.nrg_pairing")
 def pairing_poles(ns=1, n=20, site=None, Js=0.5, JK=0.2, Delta=0.1,
                   Lambda=4.0, D=1.0, B=0.0, z=0.0, mesh="mean", wilson=None,
                   U=0.0, keep=400, T=0.0, operators="tip", project=None,
@@ -828,14 +846,16 @@ def _chain_length(stop_omega, Lambda, D):
     return int(np.ceil(2.0*np.log(D/stop_omega)/np.log(Lambda))) + 6
 
 
+@capabilities.experimental("stm.nrg_pairing")
 def pairing_spectrum(es, ns=1, n=None, site=None, Js=0.5, JK=0.2, Delta=0.1,
                      Lambda=4.0, D=1.0, B=0.0, mesh="mean", U=0.0, keep=1000,
                      T=0.0, nz=4, b=0.4, omega0=None, delta_sub=None,
                      stop_gap=STOP_GAP, bins_per_decade=1000,
                      gap_bins=GAP_BINS, continuum_norm=True, operators="tip",
-                     Jz=None, info=False, **kwargs):
+                     Jz=None, info=False, z=0.0, **kwargs):
     """The STM spectrum of ns spins on a BCS band with the gap Delta by
-    Route A, averaged over nz twisted meshes (z = k/nz): for each mesh
+    Route A, averaged over nz twisted meshes (z + k/nz mod 1, z = 0 by
+    default): for each mesh
     pairing_poles on the chain that stops at stop_gap*Delta (at T > 0 at
     the smaller of that and T/100; n, by default, enough sites to get
     there), binned on the mesh of a gapped bath, and pairing_curve with
@@ -873,7 +893,8 @@ def pairing_spectrum(es, ns=1, n=None, site=None, Js=0.5, JK=0.2, Delta=0.1,
         n = _chain_length(so, Lambda, D)
     norm = (lambda_factor(Lambda) if (continuum_norm and mesh == "mean")
             else 1.0)
-    out = dict(z=twists(nz), A_z=[], subgap=[], E_sub=[], E_parity=[],
+    out = dict(z=[(z + dz) % 1.0 for dz in twists(nz)], A_z=[], subgap=[],
+               E_sub=[], E_parity=[],
                weights=[], sum_rule=[], total=[], omega0=[], poles=[],
                dos_factor=norm)
     A = np.zeros(len(es))
@@ -918,6 +939,7 @@ def pairing_spectrum(es, ns=1, n=None, site=None, Js=0.5, JK=0.2, Delta=0.1,
     return es, A
 
 
+@capabilities.experimental("stm.nrg_pairing")
 def cluster_pairing_poles(start, Delta, wilson, tD, D=1.0, tip=None,
                           keep=2000, T=0.0, su2="auto", bins_per_decade=None,
                           gap_bins=GAP_BINS, stop_gap=None, check=True,
@@ -1027,3 +1049,104 @@ def cluster_pairing_poles(start, Delta, wilson, tD, D=1.0, tip=None,
                              "cluster_pairing_poles")
     info.update(eps_dropped=dropped, eps=ec, t=t, tD=float(tD), tip=tip)
     return om, wt, info
+
+
+# the keywords of the DMRG head of nrgmps.get_stm_spectrum, which the
+# exact start shell of Route A does not read
+_HEAD_KEYWORDS = ("m", "k0", "n_tail", "nkry", "stop_tol", "stop_extra",
+                  "symmetric", "join", "tip_fermi")
+
+
+def chain_model(fc):
+    """The model of Route A from what the builder of the chain fc recorded
+    (never from a tolerance on its energies): the keywords of
+    pairing_spectrum (ns, site, Js, JK, B, Delta, Lambda, D, mesh) and the
+    twist z of its mesh. Two builders record a flat band on (-D, D) with
+    the pairing on every Wilson site and spins coupled by exchange only,
+    which keeps the charge of the rotated frame: ysr.kondo_chain with a
+    spin 1/2, and ysr.spin_chain_on_metal with one spin on one lead
+    (site=[k]) in the linear order. Any other chain raises a ValueError
+    that names what it lacks; such a chain needs Route B of
+    docs/nrg_pairing_plan.md, which is not built yet, or mode="ED"."""
+    if getattr(fc, "Delta_sc", 0.0) == 0.0:
+        raise ValueError("Route A is the route with a gap; this chain has "
+                         "Delta = 0")
+    why = None
+    leads = getattr(fc, "bath_sites", None)
+    if getattr(fc, "island", None) is not None:
+        why = ("its pairing sits on an island and not on every site of the "
+               "Wilson chain")
+    elif getattr(fc, "surrogate", None) is not None:
+        why = "its bath is a surrogate fit and not a Wilson chain"
+    elif leads is not None and len(leads) != 1:
+        why = ("it has %d superconducting leads, and Route A runs one spin "
+               "on one lead" % len(leads))
+    elif getattr(fc, "anderson", None):
+        why = "its impurity is an Anderson level, which ysr does not build " \
+              "with a gap"
+    elif getattr(fc, "wilson_params", None) is None:
+        why = ("it was built with wilson= by hand, so nothing records a flat "
+               "band that is symmetric about the Fermi level")
+    elif getattr(fc, "spin", None) != 0.5 and leads is None:
+        why = ("its spin is S = %s, and the start shell holds spins 1/2"
+               % (getattr(fc, "spin", None),))
+    if why is not None:
+        raise ValueError("submode=\"NRG\" with a gap takes Route A, the "
+                         "rotated frame, which needs a flat symmetric band "
+                         "with the pairing on every Wilson site and spins "
+                         "coupled by exchange; this chain does not have "
+                         "that record: %s. Use mode=\"ED\" on a short chain "
+                         "(Route B, for the other cases, is not built yet)"
+                         % why)
+    from .nrgmps import _layout
+    ns, _ = _layout(fc) # the Wilson chain right after the spins
+    wp = fc.wilson_params
+    if leads is None: # kondo_chain
+        model = dict(ns=1, site=0, Js=0.0, JK=float(fc.J_chain),
+                     Delta=float(fc.Delta_sc))
+    else:
+        model = dict(ns=ns, site=int(fc.contacts[0]), Js=float(fc.Js),
+                     JK=float(fc.J_chain), Delta=float(fc.lead_Delta[0]))
+    model.update(B=float(getattr(fc, "B_imp", 0.0)), Lambda=wp["Lambda"],
+                 D=wp["D"], mesh=wp["mesh"])
+    return model, float(wp["z"])
+
+
+@capabilities.experimental("stm.nrg_pairing")
+def chain_stm_spectrum(fc, es, U=0.0, q=0.0, head=None, nz=4, b=0.4,
+                       omega0=None, T=0.0, keep=1000, stop_gap=STOP_GAP,
+                       delta_sub=None, su2="auto", return_poles=False,
+                       **kwargs):
+    """ysr.get_stm_spectrum(fc, es, submode="NRG") on a chain with a gap:
+    pairing_spectrum on the model that the builder of fc recorded
+    (chain_model), in the units of the other routes of get_stm_spectrum
+    (the chain's own normalization, continuum_norm=False: multiply by
+    fc.dos_factor for the continuum), averaged over nz twists from the z
+    of fc. The NRG uses its own Wilson chain, long enough to reach
+    stop_gap*Delta, and not the sites of fc. keep, T, nz, b, omega0,
+    delta_sub, stop_gap and su2 are those of pairing_spectrum. head None
+    or "exact" (the start shell of the spins and the first Wilson site)
+    is the only head with a gap, and the keywords of the DMRG head are
+    refused. Returns (es, A), or with return_poles (es, A, info), info
+    that of pairing_spectrum(info=True)."""
+    if head not in (None, "exact"):
+        raise ValueError("submode=\"NRG\" with a gap runs the exact start "
+                         "shell (head=\"exact\", the default with a gap); a "
+                         "DMRG head with a gap is phase 7 of docs/"
+                         "nrg_pairing_plan.md and is not built")
+    unread = sorted(k for k in kwargs if k in _HEAD_KEYWORDS)
+    if unread:
+        raise ValueError("submode=\"NRG\" with a gap has no DMRG head, so %s "
+                         "is not read" % ", ".join(unread))
+    if kwargs:
+        raise TypeError("get_stm_spectrum(submode=\"NRG\") with a gap got an "
+                        "unexpected keyword argument %r" % sorted(kwargs)[0])
+    if q != 0.0:
+        raise ValueError("q= is the direct tunneling of a tip on an Anderson "
+                         "level; on a Kondo spin the direct path is U=")
+    model, z = chain_model(fc)
+    out = pairing_spectrum(
+        es, U=U, keep=keep, T=T, nz=nz, b=b, omega0=omega0,
+        delta_sub=delta_sub, stop_gap=stop_gap, continuum_norm=False,
+        info=return_poles, z=z, su2=su2, **model)
+    return out
