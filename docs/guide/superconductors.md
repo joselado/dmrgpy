@@ -48,12 +48,7 @@ print(r["E_ysr"]/Delta, r["ground_state"])
 
 This gives $E_{\text{odd}} - E_{\text{even}} = 0.56\,\Delta$ and a singlet.
 At $\Delta = 0.03$ it is $-0.23\,\Delta$, a doublet, so the transition is
-in between. Averaged over the twist $z$ of the mesh, the chain gives
-$\Delta_c/T_K = 3.94$ for every $\rho J$ from 0.09 to 0.2 with Wilson's
-$T_K$, and 3.83 with $T_K$ read from a crossing at $\Lambda = 2$, where the
-numerical renormalization group gives 3.7
-([The Kondo temperature](nrg.md#the-kondo-temperature)). The absolute
-$\Delta_c$ at $\Lambda = 4$ depends on the mesh, so we compare ratios.
+in between.
 
 - `Delta`: the gap. The chain must reach below it, the last hopping below
   $\Delta/10$ (`hc.reaches_gap`), or the continuum starts above $\Delta$.
@@ -61,15 +56,11 @@ $\Delta_c$ at $\Lambda = 4$ depends on the mesh, so we compare ratios.
   [One spin on a metal](spin-chains-metal.md#one-spin-on-a-metal); on the
   default mesh `J*ysr.lambda_factor(Lambda)` stands for the continuum
   $J$, with $\rho = 1/(2D)$ and $D$ the half-width of the band.
-- `Lambda`, `n`: the [Wilson chain](wilson-chains.md#the-wilson-chain).
-  $\Lambda = 4$ resolves small energy differences better than
-  $\Lambda = 2$ at the same `maxm`, because the chain is shorter.
+- `Lambda`, `n`: the [Wilson chain](wilson-chains.md#the-wilson-chain);
+  $\Lambda = 4$ needs a shorter chain than $\Lambda = 2$ at the same `maxm`.
 - `nrestart`: in `subgap_energies`, the number of DMRG solves per sector,
-  of which the lowest is kept. On a chain that reaches below $\Delta$ the
-  two parities differ by at most one quasiparticle, so a warning says
-  when $|E_{\text{odd}} - E_{\text{even}}|$ is above the quasiparticle
-  gap: one solve stopped in a metastable state, and `nrestart` is the
-  keyword to raise.
+  of which the lowest is kept; a warning names it when
+  $|E_{\text{odd}} - E_{\text{even}}|$ is above the quasiparticle gap.
 
 The energies are differences of two sector ground states of order
 $\Delta$, so they need a converged `maxm`.
@@ -190,46 +181,35 @@ as well.
 
 The numerical renormalization group (NRG) of
 [The Kondo resonance](nrg.md#the-kondo-resonance) resolves every scale of
-the chain down to below the gap. So it gives the YSR peaks and the
-continuum together. For a band symmetric about the Fermi level, we write
-the electron $f_{n\sigma}$ of Wilson site $n$, with $n=0$ at the atom,
-with new fermions $\tilde c_{n\sigma}$ and $s_n=(-1)^n$:
-
-$$
-f^\dagger_{n\uparrow}=\frac{\tilde c^\dagger_{n\uparrow}+s_n\tilde c_{n\downarrow}}{\sqrt2},\qquad
-f^\dagger_{n\downarrow}=\frac{\tilde c^\dagger_{n\downarrow}-s_n\tilde c_{n\uparrow}}{\sqrt2}.
-$$
-
-This is the transformation of Hecht, Weichselbaum, von Delft and Bulla
-([arXiv:0803.1251](https://arxiv.org/abs/0803.1251)). It keeps the
-hopping between neighbouring sites and the spin of every site. The
-pairing becomes the staggered onsite energy $-s_n\Delta(\tilde N_n-1)$,
-with $\tilde N_n$ the number of $\tilde c$ electrons on site $n$. So the
-$\tilde c$ chain conserves its charge, and the NRG of a metal runs on it.
-The vertex $X^\dagger$ is a creation plus an annihilation operator of the
-$\tilde c$ fermions. They change the charge by $+1$ and $-1$, so they do
-not interfere. $dI/dV$ is then the half sum of two spectra: the creation
-part at the energy $\omega$, and the adjoint of the annihilation part at
-$-\omega$. The YSR peaks come out as lines, and the continuum is
-broadened in $\xi=\sqrt{\omega^2-\Delta^2}$.
+the chain down to below the gap, so it gives the YSR lines and the
+continuum together. For a band symmetric about the Fermi level, a
+rotation of the electrons that alternates in sign from site to site
+(Hecht, Weichselbaum, von Delft and Bulla,
+[arXiv:0803.1251](https://arxiv.org/abs/0803.1251)) turns the pairing
+into a staggered onsite energy, so the NRG of a metal runs on the rotated
+chain. The YSR states come out as lines, and the continuum is broadened
+in $\xi=\sqrt{\omega^2-\Delta^2}$.
 
 ```python
 es = np.linspace(-4*Delta, 4*Delta, 161)
 es, dIdV, nrg = ysr.get_stm_spectrum(hc, es, submode="NRG", U=0.3,
-                                     delta_sub=0.01*Delta, return_poles=True)
+                                     return_poles=True)
 print(nrg["E_sub"][0]/Delta, nrg["E_sub_mean"]/Delta)  # 0.5606, 0.571
 print(nrg["subgap"][0])  # the YSR lines of the first mesh
 ```
 
 On the mesh of `hc` the YSR energy is $0.5606\,\Delta$, that of the
 sector solves above, and the average over four meshes is $0.571\,\Delta$.
-The line at $+0.56\,\Delta$ is the stronger one, with a weight of 0.0116
-against 0.0095, in the units of `dIdV` times energy. `dIdV` draws the
-lines as Lorentzians of half width `delta_sub`, on top of the continuum.
+The line at positive bias is the stronger one. `dIdV` draws each line as
+a Lorentzian on top of the continuum, as the ED route of
+`get_stm_spectrum` does.
 
+- `delta`: the half width of a YSR line at $T=0$, by default 2% of the
+  range of `es`, the default of the ED route.
 - `stop_gap`: the chain ends at the scale `stop_gap*Delta`, 1/50 by
   default; a warning says when a YSR level still moves at the end.
-- `keep`: the states kept at each NRG step, 1000 by default.
+- `keep`: the states kept at each NRG step, 1000 by default; a warning
+  says when the YSR energy still moves with it.
 - `nz`, `b`: the number of twisted meshes and the broadening in $\xi$, 4
   and 0.4.
 - `T`: the temperature. At $T>0$ the result is $dI/dV$ with the Fermi
