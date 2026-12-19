@@ -1801,23 +1801,31 @@ the mixed basis they need comes only from the dense eigh
 `docs/adaptive_broadening_plan.md` (sections "Phase 0, measured" and
 "Phase 1, measured"). `wilsonchain.wilson_chain_dz` takes z = 0 as
 z = 1 (backward, from 1 - h and 1 - 2h at nint - 1), since the chain
-jumps at 0+ and is continuous at 1-; do NOT give it a forward branch
-for small z, which failed its own h against h/2 check by 1e3, the
-chain moving on the scale of z there. `iterate(dz=)` carries dH/dx as
-BD + diag(deps N - c h0) + c H with c = dt/t (`_shell_slopes`), so only
-BD U is a product of the size of the block (+10 to 13% of the forward
-pass, against 24 to 30% for the dense D U). The slopes are relative to
-the ground state of each shell and averaged over (Q, 2Sz) and
-(Q, -2Sz) at B = 0; do NOT drop that average: without it a free moment
-lost its slopes at omega_m = 1e-11 (0.67 off), while with it no
-rounding floor shows down to 1e-27 D. The carried slope is <a|dH/dx|a>
-on the NRG state, and it differs from the motion of the NRG pole by a
-truncation term that is large near z = 0+ (0.37 of r at z = 1/16 and
-keep 400, 0.006 at keep 1000, n = 10, Lambda = 2.5); do NOT check the
-slopes against pole differences at a small keep there. The cluster
-hand-over route refuses adaptive, dz and seed (`_NO_SLOPES` in
-`nrgclustermps._check_extra`) until its shell gets a seed (phase 4)
-(`tests/test_nrg_adaptive_slopes.py`).
+jumps at 0+ and is continuous at 1-, and a z within its step of 1
+backward from z - h and z - 2h (`channel_twists` reaches it); do NOT
+give it a forward branch for small z, which failed its own h against
+h/2 check by 1e3, the chain moving on the scale of z there.
+`iterate(dz=)` carries dH/dx as BD + diag(deps N - c h0) + c H with
+c = dt/t (`_shell_slopes`), so only BD U is a product of the size of
+the block (+10 to 13% of the forward pass, against 24 to 30% for the
+dense D U). The slopes are relative to the ground state of each shell
+and averaged over (Q, 2Sz) and (Q, -2Sz) at B = 0; do NOT drop that
+average: without it the partner slopes of a free moment run away below
+omega_m = 1e-11 (19 to 6e4 below 1e-16, 1e-2 with it). r is the
+sensitivity of the exact level and the carried slope <a|dH/dx|a> its
+estimate; do NOT take the motion of a truncated pole as the reference.
+Against the exact slopes of a resonant level both are off at small
+keep, the pole motion more (1.5 to 12 times), and the carried slopes
+are within 0.3% from keep 400 at z = 1/2 and z = 0, at z = 1/16 only
+from keep 1000. d/e = -1 at a fixed point holds on a free chain
+(2e-7) but not for an impurity without particle-hole symmetry, whose
+fixed-point spectrum depends on z (5e-3 on a siam, 2e-2 on a free
+moment, carried and by differences alike), so it is no rounding
+floor; `SLOPE_FLOOR` stays 0. The hand-over route of `nrgclustermps`
+refuses adaptive, dz and seed (`_refuse_slopes` in `tail_poles`,
+`head_tail_poles` and `_check_extra`) until its shell gets a seed
+(phase 4), and `impurity_didv` and `stm_spectrum` refuse adaptive until
+their curve reads `sens` (phase 2) (`tests/test_nrg_adaptive_slopes.py`).
 
 ## The durable rules of the 2026-11-21 hunt, as CLAUDE.md stated them
 

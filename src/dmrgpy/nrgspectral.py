@@ -2057,7 +2057,10 @@ def spectral_poles(start, eps, t, keep=400, T=0.0, flip=None,
                    stored, store, slopes)
 
 
-SLOPE_FLOOR = 0.0 # shells with omega_n below this times omega_0 take r = 1
+SLOPE_FLOOR = 0.0 # shells with omega_n below this times omega_0 take r = 1;
+# no rounding floor was measured down to 1e-27 D, and d/e = -1 of a fixed
+# point is off by 5e-3 to 2e-2 for an impurity without particle-hole
+# symmetry as physics, so r = 1 there would be wrong by as much
 
 
 def _slope_floor(shells, slopes, dz):
@@ -2782,6 +2785,23 @@ def thermal_didv(es, omega, weight, T, b=0.6, omega0=None):
     return out
 
 
+def _refuse_adaptive(kwargs, where):
+    """A TypeError for the keywords of adaptive broadening (adaptive, dz,
+    seed, wilson_dz) given to a function that returns a curve: until the
+    broadening reads the sensitivities (phase 2 of
+    docs/adaptive_broadening_plan.md) its curve is the fixed one, and the
+    slopes would be carried for nothing."""
+    given = sorted(k for k in ("adaptive", "dz", "seed", "wilson_dz")
+                   if k in kwargs and kwargs[k] is not None
+                   and kwargs[k] is not False)
+    if given:
+        raise TypeError("%s does not take %s yet: its curve uses the fixed "
+                        "kernel; the sensitivities of the poles come from "
+                        "impurity_poles, chain_poles or channel_poles with "
+                        "adaptive=True and bins_per_decade=None"
+                        % (where, ", ".join("%s=" % k for k in given)))
+
+
 def stm_spectrum(es, ns=1, n=40, nz=4, b=0.6, omega0=None,
                  continuum_norm=True, Lambda=4.0, mesh="mean", T=0.0,
                  tip_fermi=True, **kwargs):
@@ -2800,7 +2820,9 @@ def stm_spectrum(es, ns=1, n=40, nz=4, b=0.6, omega0=None,
     (1 on "zp"), so that it stands for the continuum, as in
     zaverage_stm_spectrum. Extra keywords go to chain_poles. Returns
     (es, A, info) with info["A_z"], info["results"] (the NRGSpectrum of
-    each mesh), info["z"] and info["dos_factor"]."""
+    each mesh), info["z"] and info["dos_factor"]. The keywords of
+    adaptive broadening are refused until the curve uses them."""
+    _refuse_adaptive(kwargs, "stm_spectrum")
     from .ysrtk.zaverage import twists
     from .ysr import lambda_factor
     es = np.asarray(es, dtype=float)
@@ -3877,7 +3899,9 @@ def impurity_didv(es, start, Gamma, T, nz=8, b=0.15, omega0=None,
     Returns (es, {name: dI/dV}, info) with info["results"] (the
     NRGSpectrum of each twist), info["z"], info["A_z"] ({name: curve
     per twist}), info["comb"], info["share"], info["start_cut"] and
-    info["su2"]."""
+    info["su2"]. The keywords of adaptive broadening are refused until
+    the curve uses them."""
+    _refuse_adaptive(kwargs, "impurity_didv")
     from .ysrtk.zaverage import twists
     es = np.asarray(es, dtype=float)
     if T < 0.0:

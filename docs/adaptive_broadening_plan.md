@@ -279,12 +279,25 @@ are measured ones ("Phase 0, measured").
   with keep=None: d_a equals <a|dH/dz|a> of the dense matrices and the
   central difference of the dense eigenvalues at z +- h, as traces
   over degenerate levels (1e-7).
-- The carried slopes of a truncated run against the differences of
-  its raw poles at z +- h, matched by index: the |W|-weighted mean of
-  |delta r| below 0.01, at z = 1/nz of nz = 16 too. It needs keep 1000
-  on one orbital: below, the kept basis turns with z and the poles
-  move more than the slopes say ("Phase 1, measured"). A small default
-  case, the full size in `tests/full_suite.txt`.
+- U = 0 against the one-body slopes. At keep None every pole of d^dag
+  sits at a level e_k of the one-body matrix and its slope is
+  <k|dh/dx|k>, signed (1e-12). Truncated, r is compared with the exact
+  r_k of the nearest level of the shell: the |W|-weighted mean of
+  |r - r_k| below 1e-2 at keep 400 and z = 1/2, and at keep 1000 and
+  z = 1/16 in the full suite. r is the sensitivity of the exact level,
+  so the motion of a truncated pole is not a reference ("Phase 1,
+  measured").
+- dz = 2 (eps, t) on a start shell of zero energy: dH/dx = 2 H, so
+  d = 2 e exactly under truncation, on both kinds of start shell with
+  the seed, and over 60 shells, which pins the centering (1e-10 of
+  omega).
+- A free moment below omega 1e-16: d/e + 1 of the low levels below 0.1
+  (1e-2 measured); without the flip average of the slopes it is 19 to
+  6e4.
+- The wrappers at keep None against the motion of their poles, where
+  the motion is exact: a seed in `chain_poles` and `channel_poles`,
+  and two baths in `impurity_poles` with a density of states, on both
+  steps and at a wrapped twist.
 - A decoupled tail (t = 0 after three sites, at a small keep, at T > 0
   and in a field): the poles weighted by their sensitivity give the
   resolvent of the untruncated short chain (1e-10).
@@ -315,7 +328,8 @@ are measured ones ("Phase 0, measured").
   on one and two baths (target 1e-12 of the peak), the head-tail route
   against the exact one on 3 spins, and a v3 head against a "python"
   head, bounded by their distance to the exact route.
-- The fall-back of `wilson=` without `wilson_dz=`, once.
+- The fall-back of `wilson=` without `wilson_dz=`, once, and the
+  refusals: the hand-over tail, and the curves until phase 2.
 
 ## 8. Phases
 
@@ -521,43 +535,60 @@ with the energies, on the diagonal of the kept block too.
 | --- | --- |
 | slopes against <a\|dH/dx\|a> of dense ED, keep None | below 1e-7 of the largest level trace |
 | against the dense levels at z +- 1e-5, traces over clusters | below 1e-7 |
+| U = 0, keep None, poles against the one-body slopes, signed | 5.2e-14 of the largest slope (3.3e5 poles) |
+| dz = 2 (eps, t): d - 2e, keep 30 and 100, n = 14 and 60 | 3e-14 to 5e-13 of omega |
 | decoupled tail at keep 33 and 130 against the short chain | below 1e-10 (resolvent) |
-| carried r against the raw poles at z +- h, keep None | 1e-8 |
-| the same, keep 64, 200, 300, 400 (n = 10, z = 1/2) | 0.086, 0.013, 0.0017, 0.0007 |
-| the same at z = 1/16, keep 400 and 1000 | 0.37, 0.006 |
+| U = 0, r against the exact r_k, keep 64, 200, 400 (z = 1/2) | 0.052, 0.022, 0.0017 |
+| the same at keep 400 (z = 0), at keep 400 and 1000 (z = 1/16) | 0.00056; 0.099 and 0.0021 |
 | forward pass with slopes, keep 500, 1000, 2000 | +13%, +12%, +10% |
 | R_MAX = 8 against 2, Kondo siam, nz = 4, keep 256 | 2.4e-6 of the peak |
 
 The dense models are an Anderson orbital with U > 0 on a flat band at
 z = 1/2, and a Heisenberg dimer Kondo coupled to a chain of the tilted
 density at z = 0, where the seed counts; their rows give the bounds of
-the tests. With a decoupled tail the truncation acts only where every
-state is exact, so that check holds the bookkeeping of the kept block
-under truncation, at T > 0 and in a field, and the branch of a site
-with t = 0. The carried r is the |W|-
-weighted mean of |delta r| against r = |dw/dx|/|w| of the poles of the
-runs at z +- h, matched by index (U = 0.1, Lambda = 2.5). The carried
-slope is <a|dH/dx|a> on the NRG state, while the pole also moves
-because the kept basis turns with z. That term is a truncation error:
-it falls with keep, and it is large near z = 0+, where the first bonds
-move fastest (|dt/dx| up to 6 t at z = 1/16). So the test runs at
-keep 1000 by default, and the adaptive curve at keep against keep/2
-of phase 2 is the certificate of a run.
+the tests. At U = 0 every pole of shell m sits near a level e_k of the
+one-body matrix of the first m sites, whose slope <k|dh/dx|k> is exact,
+so a resonant level gives the reference also under truncation. With a
+decoupled tail, and with dz = 2 (eps, t), the truncation cannot move
+the slopes, so these checks hold the bookkeeping of the kept block
+under truncation, the centering over many shells, the flip average and
+the branch of a site with t = 0.
 
-The rounding floor. At a fixed point every energy of shell m goes as
-omega_m, so (d_a - d_g)/(E_a - E_g) = -1 there. Measured on the levels
-below 10 omega_m (Lambda = 4, n = 96, keep 300), the deviation falls
-to 2e-7 to 1e-6 on a resonant level and to 5e-4 to 5e-3 on the Kondo
-siam, and stays there from omega_m = 1e-8 down to 1e-27 D. A free
-moment (a spin with a ferromagnetic Kondo coupling) approaches its
-fixed point slowly, 1e-2 at 1e-27, with no growth either. So there is
-no floor: the energies and the slopes are both relative to the shell,
-and `SLOPE_FLOOR` is 0, with `floor_shell` in info for a later case.
-Without the flip average the free moment loses its slopes between
-omega_m = 1e-11 and 1e-15 (0.67), the mechanism of "Slopes through the
-shells"; the flip average of the slopes is what removes it.
-`slope_ambiguity` is 8e-6 on the free chain, 7e-7 on the siam and 0 on
-the Kondo run at Lambda = 2.5.
+What r is. r is the sensitivity of the exact level, and the carried
+slope <a|dH/dx|a> on the NRG state is its estimate. The motion of a
+truncated pole is a second estimate, which also follows the kept basis
+as it turns with z. A second read measured both against the exact
+slopes of a resonant level (Lambda = 2.5, n = 10, Gamma = 0.01 and
+1e-3). At keep 64 to 200 both are off, the pole motion more: the
+carried slope is closer by 1.5 to 2 times at z = 1/2 and by 3 to 12
+times at z = 1/16. From keep 400 the two are alike, and the carried
+slopes are within 0.3% at z = 1/2 and z = 0; at z = 1/16, where the
+first bonds move fastest (|dt/dx| up to 6 t), only from keep 1000.
+Where the two differ the truncated pole itself is misplaced (the
+centroid of the d level 19 to 21% off at keep 64 to 200 at z = 1/16),
+and no width repairs that. The curve does not see the choice: on the
+resonant level at nz = 4 and keep 256 the rms error is 0.801 with the
+fixed kernel, 0.408 with the carried r, 0.411 with r of the pole
+motion and 0.456 with r of the exact levels. So the adaptive curve at
+keep against keep/2 of phase 2 stays the certificate of a run.
+
+The fixed point. At a fixed point every energy of shell m goes as
+omega_m, so (d_a - d_g)/(E_a - E_g) = -1 there if the spectrum of the
+fixed point does not depend on z. On the levels below 10 omega_m
+(Lambda = 4, n = 96, keep 300) the deviation is 2e-7 to 1e-6 on a
+resonant level, which holds it. On the Kondo siam it stays at 5e-4 to
+5e-3, and on a free moment (a spin with a ferromagnetic Kondo
+coupling) at 2e-2, from omega_m = 1e-8 down to 1e-27 D. These are not
+rounding: for an impurity without particle-hole symmetry the spectrum
+of the fixed point depends on z, and the second read found the same
+5.1e-3 on the siam carried and by differences of the levels at
+z +- h, at every shell down to 4e-18 (Lambda = 4, n = 60). So there is
+no rounding floor, `SLOPE_FLOOR` is 0, and r = 1 below a floor would be
+right only to 5e-3 to 1e-2. The flip average of the slopes is needed:
+without it the partner slopes of the free moment run away below
+omega_m = 1e-11 (19 to 6e4 below 1e-16), the mechanism of "Slopes
+through the shells". `slope_ambiguity` is 8e-6 on the free chain,
+7e-7 on the siam and 0 on the Kondo run at Lambda = 2.5.
 
 R_MAX. On the raw poles of the Kondo siam of NRG Ljubljana's example
 (U = 0.1, eps_d = -0.079, Gamma = 0.0052, Lambda = 2.5, nz = 4,
@@ -571,13 +602,18 @@ moves fastest, the share above r = 2 is 4.3e-4 (z = 1/16) and 1.1e-4
 R_MAX = 2 stays at T = 0, measured on this siam only; phase 2 measures
 it at T > 0.
 
-The cluster hand-over route (`nrgclustermps`) refuses adaptive, dz and
-seed before any solve, since its shell has no seed yet. Left for later
-phases: the bins with r, the broadening and the certificates
-(phase 2), multiplets and two or three baths on them (phase 3), the
-device, and the seed of a hand-over shell (phase 4). The bounds of the
-resonant level of "Tests" came from slopes of pole differences; phase 2
-confirms them with the carried slopes.
+The hand-over route of `nrgclustermps` (`tail_poles`,
+`head_tail_poles`, `cluster_poles`) refuses adaptive, dz and seed
+before any solve, since its shell has no seed yet, and `impurity_didv`
+and `stm_spectrum` refuse adaptive until their curve reads `sens`.
+`wilson_chain_dz` takes the backward form from z - h and z - 2h for a
+z within its step of 1, which `channel_twists` reaches on two baths.
+Left for later phases: the bins with r, the broadening and the
+certificates (phase 2), multiplets and two or three baths on them
+(phase 3), the device, and the seed of a hand-over shell (phase 4).
+The bounds of the resonant level of "Tests" came from slopes of pole
+differences; the curve above (0.408 carried, 0.411 by differences)
+says phase 2 will meet them with the carried slopes.
 
 ## 13. What was read
 

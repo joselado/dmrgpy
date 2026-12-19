@@ -1879,7 +1879,9 @@ def tail_poles(c, k0, tips, wilson=None, keep=2000, T=0.0,
     the last shell, whose states all enter the Lehmann sum) and
     ecut_next_min (the smallest ecut_next over the cut shells, None when
     nothing was cut). The certificates that read them are those of
-    head_tail_poles."""
+    head_tail_poles. adaptive, dz and seed are refused, since the
+    hand-over shell has no seed of the slopes."""
+    _refuse_slopes(kwargs, "tail_poles")
     eps_h, t_h = c.wilson_chain
     if wilson is None:
         eps, t = eps_h, t_h
@@ -2850,6 +2852,7 @@ def head_tail_poles(c, k0, tips, wilson=None, keep=2000, T=0.0,
     bounds (the bounds used, tail_weight None unless basis="enriched",
     task_krylov the change and residual bounds of the stop, None with
     task_tol=None)."""
+    _refuse_slopes(kwargs, "head_tail_poles") # before the head is read
     import time
     t_start = time.perf_counter()
     defer = isinstance(task, str) and task == "defer"
@@ -3518,6 +3521,18 @@ _NO_SLOPES = ("adaptive", "dz", "seed") # spectral_poles takes them, but
 # docs/adaptive_broadening_plan.md, phase 4), so they are refused here
 
 
+def _refuse_slopes(kwargs, where):
+    """A TypeError for adaptive, dz or seed (_NO_SLOPES) given and not
+    None or False: the slopes of a tail would start from a hand-over
+    shell with no seed, silently wrong."""
+    given = sorted(k for k in _NO_SLOPES if k in kwargs
+                   and kwargs[k] is not None and kwargs[k] is not False)
+    if given:
+        raise TypeError("%s: the hand-over route carries no slopes of "
+                        "adaptive broadening yet, so it does not take %s"
+                        % (where, ", ".join("%s=" % k for k in given)))
+
+
 def _signature_defaults(f):
     return {name: p.default for name, p in
             _inspect.signature(f).parameters.items()
@@ -3557,11 +3572,7 @@ def _check_extra(extra, keep, where, own=()):
                         "it does not take %s"
                         % (where, ", ".join(set_here),
                            ", ".join("%s=" % k for k in set_here)))
-    slopes = sorted(k for k in extra if k in _NO_SLOPES)
-    if slopes:
-        raise TypeError("%s: the hand-over route carries no slopes of "
-                        "adaptive broadening yet, so it does not take %s"
-                        % (where, ", ".join("%s=" % k for k in slopes)))
+    _refuse_slopes(extra, where)
     unknown = sorted(k for k in extra if k not in taken)
     if unknown:
         raise TypeError("%s got the keyword%s %s, which no function of its "

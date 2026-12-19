@@ -1,8 +1,10 @@
 """The slopes of adaptive broadening on the abelian NRG route (phase 1 of
 docs/adaptive_broadening_plan.md): dH/dx carried through the shells,
-x = z ln(Lambda), against dense ED of the same chain, and the
-sensitivities of the raw poles of a truncated run against the
-differences of the poles at z +- h."""
+x = z ln(Lambda), against dense ED of the same chain, against the exact
+one-body slopes of a resonant level (U = 0), against an identity that
+holds under truncation, and through the wrappers. r is the sensitivity
+of the exact level; the carried slope is its estimate, so no test reads
+the motion of a truncated pole as the reference."""
 import numpy as np
 import pytest
 
@@ -198,7 +200,7 @@ def _raw_poles(monkeypatch):
     monkeypatch.setattr(ns._Collector, "add", add)
 
 
-def _anderson_start(ed=-0.05, U=0.1):
+def _orbital(ed=-0.05, U=0.1):
     c4 = _modes(2)
     H = ed*(c4[0].T @ c4[0] + c4[1].T @ c4[1]) \
         + U*(c4[0].T @ c4[0]) @ (c4[1].T @ c4[1])
@@ -206,12 +208,165 @@ def _anderson_start(ed=-0.05, U=0.1):
                                                               [c4[1]]))
 
 
-def _sens_error(r, a, b, z, h, Lambda):
+def _onebody(e0, v, eps, t):
+    """The one-body matrix of a level e0 hopping by v to a chain."""
+    n = len(eps)
+    h = np.zeros((n + 1, n + 1))
+    h[0, 0] = e0
+    if n:
+        h[0, 1] = h[1, 0] = v
+        h[1:, 1:] = np.diag(eps) + np.diag(t, 1) + np.diag(t, -1)
+    return h
+
+
+def _resonant_level(n, Lambda, z, keep, ed=-0.05, Gamma=0.01):
+    """The shells of a resonant level (U = 0) on n sites of a flat band
+    with their slopes, and the chain (eps, t, deps, dt, tD)."""
+    tD = ns.bath_hopping(Gamma, D=1.0, Lambda=Lambda, mesh="zp")
+    eps, t = wc.wilson_chain(n, Lambda=Lambda, z=z, mesh="zp")
+    deps, dt = wc.wilson_chain_dz(n, Lambda=Lambda, z=z, mesh="zp")
+    shells = ns.iterate(_orbital(ed, 0.0), eps, np.concatenate([[tD], t]),
+                        keep=keep, flip=True, keep0=None,
+                        dz=(deps, np.concatenate([[0.0], dt])))
+    return shells, (eps, t, deps, dt, tD)
+
+
+def _poles_with_slopes(shells, start_ops, R=None):
+    """(shell, w, |W|, carried slope) of the poles of every shell: the
+    elements of the operators on the last shell when R is None (above
+    1e-9 of the largest, which leaves out the rounding between states
+    that no single electron connects), else the Lehmann weights of the
+    density matrices R at T = 0."""
+    out = []
+    N = len(shells) - 1
+    for m, sh in enumerate(shells):
+        if R is None and m < N:
+            continue
+        for name in start_ops:
+            for (lo, li), M in sh.ops[name].items():
+                if R is None:
+                    W = np.abs(M)
+                else:
+                    W = M*(M @ R[m][li] + R[m][lo] @ M)
+                    if m < N:
+                        W[:sh.nk[lo], :sh.nk[li]] = 0.0
+                sel = np.abs(W) > (1e-9 if R is None else 1e-12)
+                w = (sh.e[lo][:, None] - sh.e[li][None, :])[sel]
+                d = (sh.d[lo][:, None] - sh.d[li][None, :])[sel]
+                out.append(np.column_stack([np.full(len(w), m), w,
+                                            np.abs(W[sel]), d]))
+    return np.concatenate(out)
+
+
+def test_slopes_of_a_resonant_level_are_the_one_body_slopes():
+    """U = 0, keep None: every pole of d^dag adds one electron to a level
+    e_k of the one-body matrix, so its energy is e_k and its carried
+    slope is <k|dh/dx|k>, signed, to rounding."""
+    n, L, z = 6, 2.5, 0.3
+    shells, (eps, t, deps, dt, tD) = _resonant_level(n, L, z, None,
+                                                    Gamma=0.05)
+    E, V = np.linalg.eigh(_onebody(-0.05, tD, eps, t))
+    S = np.einsum("ik,ij,jk->k", V, _onebody(0.0, 0.0, deps, dt), V)
+    P = _poles_with_slopes(shells, _orbital().ops)
+    w, d = P[:, 1], P[:, 3]
+    k = np.argmin(np.abs(w[:, None] - E[None, :]), axis=1)
+    assert len(w) > 1000
+    assert np.max(np.abs(w - E[k])) < 1e-12*np.max(np.abs(E))
+    assert np.max(np.abs(d - S[k])) < 1e-12*np.max(np.abs(S))
+
+
+@pytest.mark.parametrize("n,keep,kind", [
+    (14, 30, "fermion"), (14, 100, "spin"), (60, 100, "fermion")])
+def test_a_hamiltonian_that_is_its_own_derivative_under_truncation(
+        n, keep, kind):
+    """dz = 2 (eps, t) on a start shell of zero energy (a free orbital, or
+    a free spin with Wilson site 0 and its seed): dH/dx = 2 H, so every
+    shell has d = 2 e exactly, truncated, with the flip average and
+    after the centering of every shell (n = 60: the centering of 60
+    shells). The chain of a tilted density has eps != 0, so the seed
+    counts."""
+    eps, t = wc.wilson_chain(n, Lambda=2.5, band=(-0.7, 1.0), dos=tilted,
+                             z=0.3, mesh="zp")
+    if kind == "fermion":
+        hops = np.concatenate([[0.07], t])
+        shells = ns.iterate(_orbital(0.0, 0.0), eps, hops, keep=keep,
+                            flip=True, dz=(2*eps, 2*hops))
+    else:
+        start = ns.spin_cluster_shell(ns=1, JK=0.0, eps0=eps[0], omega=1.0)
+        shells = ns.iterate(start, eps[1:], t, keep=keep, flip=True,
+                            dz=(2*eps[1:], 2*t), seed=[2*eps[0]])
+    assert any(np.any(sh.nk[l] < len(sh.e[l])) for sh in shells
+               for l in sh.e) # it does truncate
+    err = max(np.max(np.abs(sh.d[l] - 2*sh.e[l]))/sh.omega
+              for sh in shells for l in sh.e if len(sh.e[l]))
+    assert err < 1e-10
+
+
+@pytest.mark.parametrize("keep,z", [(400, 0.5), (1000, 1/16.)],
+                         ids=["small", "full"])
+def test_carried_sensitivities_estimate_those_of_the_exact_levels(keep, z):
+    """U = 0, truncated: every pole of shell m sits near a level e_k of
+    the one-body matrix of the first m sites, whose sensitivity
+    |<k|dh/dx|k>/e_k| is exact. The |W|-weighted mean of |r - r_k| over
+    the poles of the full density matrix at T = 0 is below 1e-2 at keep
+    400 at z = 1/2, and at keep 1000 at z = 1/16, where the first bonds
+    move fastest (measured 1.7e-3 and 2.1e-3)."""
+    n, L = 10, 2.5
+    shells, (eps, t, deps, dt, tD) = _resonant_level(n, L, z, keep)
+    R, _ = ns.density_matrices(shells, T=0.0)
+    P = _poles_with_slopes(shells, _orbital().ops, R)
+    err, tot = 0.0, 0.0
+    for m in range(len(shells)):
+        sel = P[:, 0] == m
+        if not np.any(sel):
+            continue
+        w, aW, d = P[sel, 1], P[sel, 2], P[sel, 3]
+        E, V = np.linalg.eigh(_onebody(-0.05, tD, eps[:m],
+                                       t[:max(m - 1, 0)]))
+        S = np.einsum("ik,ij,jk->k", V, _onebody(0.0, 0.0, deps[:m],
+                                                 dt[:max(m - 1, 0)]), V)
+        k = np.empty(len(w), dtype=int) # the nearest level of the same sign
+        for sign in (1, -1):
+            on, cand = np.sign(w) == sign, np.where(np.sign(E) == sign)[0]
+            if np.any(on):
+                k[on] = cand[np.argmin(np.abs(np.log(
+                    np.abs(w[on])[:, None]/np.abs(E[cand])[None, :])), axis=1)]
+        err += np.sum(aW*np.abs(np.abs(d/w) - np.abs(S[k]/E[k])))
+        tot += np.sum(aW)
+    assert err/tot < 1e-2, err/tot
+
+
+def test_the_slopes_of_a_free_moment_stay_at_its_fixed_point():
+    """A spin with a ferromagnetic Kondo coupling flows to a free moment
+    whose partner levels (Q, 2Sz) and (Q, -2Sz) are split only by
+    rounding. With the flip average of the slopes the fixed-point
+    relation d/e = -1 of the low levels holds to about 1e-2 (the fixed
+    point spectrum depends on z) down to omega 1e-17; without it the
+    slopes of the partners run away below omega 1e-11."""
+    n, L = 62, 4.0
+    eps, t = wc.wilson_chain(n, Lambda=L, z=0.5, mesh="zp")
+    deps, dt = wc.wilson_chain_dz(n, Lambda=L, z=0.5, mesh="zp")
+    start = ns.spin_cluster_shell(ns=1, JK=-0.3, eps0=eps[0],
+                                  omega=np.sqrt(L)*t[0])
+    shells = ns.iterate(start, eps[1:], t, keep=300, flip=True,
+                        dz=(deps[1:], dt), seed=[deps[0]])
+    worst = []
+    for sh in shells[1:]:
+        if sh.omega > 1e-16:
+            continue
+        e = np.concatenate([sh.e[l] for l in sorted(sh.e)])
+        d = np.concatenate([sh.d[l] for l in sorted(sh.e)])
+        low = (e > 1e-6*sh.omega) & (e < 10*sh.omega)
+        worst.append(np.max(np.abs(d[low]/e[low] + 1.0)))
+    assert len(worst) >= 4 and max(worst) < 0.1, worst
+
+
+def _sens_error(r, a, b, h, Lambda, backward=False):
     """The |W|-weighted mean of |sens - r_fd| of the raw poles of r, with
     r_fd = |dw/dx|/|w| from the poles of the runs a and b at z + h and
-    z - h, or at 1 - h and 1 - 2h for z = 0 (the backward difference),
-    matched by index."""
-    if z == 0.0:
+    z - h, or at z - h and z - 2h (backward), matched by index: right at
+    keep None only, where nothing is cut."""
+    if backward:
         dw = (3*r.omega - 4*a.omega + b.omega)/(2*h*np.log(Lambda))
     else:
         dw = (a.omega - b.omega)/(2*h*np.log(Lambda))
@@ -222,34 +377,74 @@ def _sens_error(r, a, b, z, h, Lambda):
     return np.sum(W*np.abs(r.sens[sel] - rfd))/np.sum(W)
 
 
-def _spin_one_half():
-    return np.diag([0.5, -0.5]), np.array([[0.0, 1.0], [0.0, 0.0]])
+BAND = (-0.7, 1.0)
 
 
-@pytest.mark.parametrize("route", ["chain", "channels"])
-def test_sensitivities_of_the_spin_routes_are_the_motion_of_the_poles(
-        monkeypatch, route):
-    """No truncation, so the carried slopes are exact: the sensitivities
-    of chain_poles (two spins, the seed of the Wilson site in the start
-    shell, mean mesh) and of channel_poles on the interleaved step (a
-    spin on two chains at their own twists, merged by scale) against the
-    motion of their poles at z +- h."""
+def _tilted_chain(z, n):
+    return wc.wilson_chain(n, Lambda=2.0, band=BAND, dos=tilted, z=z,
+                           mesh="zp", nint=n + 20)
+
+
+def _tilted_dz(z, n):
+    return wc.wilson_chain_dz(n, Lambda=2.0, band=BAND, dos=tilted, z=z,
+                              mesh="zp", nint=n + 20)
+
+
+def _two_orbitals():
+    c = _modes(4)
+    cu, cd = c[0::2], c[1::2]
+    H = sum(e*(a.T @ a + b.T @ b) for e, a, b in zip((-0.2, 0.1), cu, cd))
+    H = H + 0.3*(cu[0].T @ cu[0]) @ (cd[0].T @ cd[0])
+    H = H + 0.15*sum(a[0].T @ a[1] + a[1].T @ a[0] for a in (cu, cd))
+    return ns.fermion_impurity_shell(*ns.dense_cluster_blocks(H, cu, cd, v=0,
+                                                              v2=1))
+
+
+@pytest.mark.parametrize("route", ["chain", "channels", "pair",
+                                   "interleaved-wrapped"])
+def test_the_wrappers_give_the_motion_of_their_poles(monkeypatch, route):
+    """keep None, so the poles at z +- h are the same transitions and
+    their motion is exact: chain_poles (two spins, the seed of a tilted
+    chain given by hand), channel_poles on the interleaved step (a seed
+    per chain), and impurity_poles with two baths, a density of states
+    on one of them, on the pair step and on the interleaved step at
+    z = 3/4, where the twist of the second chain wraps to 0 and its
+    derivative is the one from below."""
     _raw_poles(monkeypatch)
-    L, z, h = 2.0, 0.5, 1e-4
+    L, h, z = 2.0, 1e-4, 0.4
+    sz, sp = np.diag([0.5, -0.5]), np.array([[0.0, 1.0], [0.0, 0.0]])
     if route == "chain":
         def run(zz, **kw):
-            return ns.chain_poles(ns=2, n=4, JK=0.3, Js=0.4, Lambda=L, z=zz,
-                                  keep=None, bins_per_decade=None, **kw)
+            return ns.chain_poles(ns=2, n=4, JK=0.3, Js=0.4, Lambda=L,
+                                  keep=None, bins_per_decade=None,
+                                  wilson=_tilted_chain(zz, 4), **kw)
+        extra = dict(wilson_dz=_tilted_dz(z, 4))
+    elif route == "channels":
+        def run(zz, **kw):
+            return ns.channel_poles(
+                np.zeros((2, 2)), [1, -1], [(sz, sp)]*2, [0.3, 0.2], n=3,
+                Lambda=L, z=zz, keep=None, step="interleaved",
+                bins_per_decade=None, **kw,
+                wilson=[_tilted_chain(x, 3) for x in ns.channel_twists(zz, 2)])
+        extra = dict(wilson_dz=[_tilted_dz(x, 3)
+                                for x in ns.channel_twists(z, 2)])
     else:
-        sz, sp = _spin_one_half()
+        step = "pair" if route == "pair" else "interleaved"
+        dos = (None, tilted) if route == "pair" else (tilted, None)
+        z = 0.3 if route == "pair" else 0.75
 
         def run(zz, **kw):
-            return ns.channel_poles(np.zeros((2, 2)), [1, -1], [(sz, sp)]*2,
-                                    [0.3, 0.2], n=2, Lambda=L, z=zz,
-                                    keep=None, step="interleaved",
-                                    bins_per_decade=None, **kw)
-    r = run(z, adaptive=True)
-    assert _sens_error(r, run(z + h), run(z - h), z, h, L) < 1e-6
+            return ns.impurity_poles(_two_orbitals(), (0.05, 0.03), n=2,
+                                     Lambda=L, D=1.0, z=zz, keep=None,
+                                     step=step, dos=dos, su2=False,
+                                     bins_per_decade=None, **kw)
+        extra = {}
+    r = run(z, adaptive=True, **extra)
+    if route == "interleaved-wrapped":
+        err = _sens_error(r, run(z - h), run(z - 2*h), h, L, backward=True)
+    else:
+        err = _sens_error(r, run(z + h), run(z - h), h, L)
+    assert err < 1e-6, err
 
 
 ZS = np.array([0.3 + 0.05j, -0.02 + 0.01j, 0.001 + 0.002j, 0.1 + 0.3j])
@@ -283,51 +478,12 @@ def test_a_decoupled_tail_keeps_the_slopes_of_the_short_chain(
     assert np.max(np.abs(g3 - g6)) < 1e-10*np.max(np.abs(g3))
 
 
-CASES = [(8, 1000, (0.5, 1/16.))]
-FULL = [(14, 1500, (0.0, 0.5, 1/16.))]
-
-
-@pytest.mark.parametrize("n,keep,zs", CASES + FULL,
-                         ids=["small", "full"])
-def test_carried_sensitivities_follow_the_poles(monkeypatch, n, keep, zs):
-    """A truncated run (U > 0, Lambda = 2.5): the sensitivity of every raw
-    pole from the carried slopes against r = |dw/dx|/|w| from the poles
-    of the runs at z +- h, matched by index; the |W|-weighted mean of
-    |delta r| is below 0.01, at z = 1/nz of nz = 16 too, where the chain
-    moves fastest. The carried slope is <a|dH/dx|a> on the NRG state,
-    and the pole also moves as the kept basis turns with z: a truncation
-    error, 0.37 at keep 400 on n = 10 at z = 1/16, so keep 1000 here."""
-    _raw_poles(monkeypatch)
-    L, D, Gamma, h = 2.5, 1.0, 0.01, 1e-4
-    start = _anderson_start()
-
-    def run(zz, nint=n + 20, adaptive=False):
-        eps, t = wc.wilson_chain(n, Lambda=L, band=(-D, D), z=zz, mesh="zp",
-                                 nint=nint)
-        kw = {}
-        if adaptive:
-            kw = dict(adaptive=True, wilson_dz=wc.wilson_chain_dz(
-                n, Lambda=L, band=(-D, D), z=zz, mesh="zp"))
-        r = ns.impurity_poles(start, Gamma, n=n, Lambda=L, D=D, keep=keep,
-                              wilson=(eps, t), bins_per_decade=None,
-                              su2=False, **kw)
-        return r
-    for z in zs:
-        r = run(z, adaptive=True)
-        if z == 0.0:
-            a, b = run(1 - h, n + 19), run(1 - 2*h, n + 19)
-        else:
-            a, b = run(z + h), run(z - h)
-        err = _sens_error(r, a, b, z, h, L)
-        assert err < 0.01, (z, err)
-
-
 def test_wilson_without_its_derivative_falls_back_to_r_one():
     """A chain given by hand without wilson_dz has no slopes: the call
     warns and every pole takes r = 1, the fixed kernel."""
     eps, t = wc.wilson_chain(6, Lambda=2.5, mesh="zp")
     with pytest.warns(RuntimeWarning):
-        r = ns.impurity_poles(_anderson_start(), 0.01, n=6, Lambda=2.5, D=1.0,
+        r = ns.impurity_poles(_orbital(), 0.01, n=6, Lambda=2.5, D=1.0,
                               keep=32, wilson=(eps, t), bins_per_decade=None,
                               su2=False, adaptive=True)
     assert len(r.sens) == len(r.omega) > 0
@@ -347,3 +503,44 @@ def test_the_cluster_route_refuses_slopes_before_the_head_chain(monkeypatch):
     kw = dict(KW, itensor_version="python", adaptive=True)
     with pytest.raises(TypeError):
         nrgclustermps.cluster_poles(_never, V, GAMMA, TIPS, **kw)
+
+
+def test_the_hand_over_tail_refuses_slopes_before_the_head_is_read():
+    """tail_poles and head_tail_poles pass their keywords to
+    spectral_poles, where dz would start from a hand-over shell with a
+    zero seed: both refuse it before they read the head (a bare object
+    stands for it)."""
+    import types
+    from dmrgpy import nrgclustermps
+    c = types.SimpleNamespace()
+    for f in (nrgclustermps.tail_poles, nrgclustermps.head_tail_poles):
+        with pytest.raises(TypeError):
+            f(c, 1, {"o0": 0}, dz=(np.zeros(3), np.zeros(3)))
+
+
+@pytest.mark.parametrize("which", ["impurity_didv", "stm_spectrum"])
+def test_curves_refuse_adaptive_until_the_broadening_reads_it(which):
+    """impurity_didv and stm_spectrum return the curve of the fixed
+    kernel, so adaptive=True is refused there before any pole."""
+    es = np.geomspace(1e-3, 0.5, 5)
+    with pytest.raises(TypeError):
+        if which == "impurity_didv":
+            ns.impurity_didv(es, _orbital(), 0.01, 0.0, nz=2, n=4,
+                             adaptive=True, bins_per_decade=None)
+        else:
+            ns.stm_spectrum(es, ns=1, n=4, nz=2, adaptive=True,
+                            bins_per_decade=None)
+
+
+def test_the_derivative_below_one_continues_that_of_zero():
+    """z -> 1- with nint intervals is the mesh of z = 0 with nint + 1, so
+    just below 1 (where the central step does not fit, and which
+    channel_twists reaches) the backward derivative is the one of z = 0
+    with one more interval, up to the step in z."""
+    n, nint, L = 12, 32, 2.5
+    a = np.concatenate(wc.wilson_chain_dz(n, Lambda=L, z=1 - 5e-5,
+                                          nint=nint, mesh="zp"))
+    b = np.concatenate(wc.wilson_chain_dz(n, Lambda=L, z=0.0, nint=nint + 1,
+                                          mesh="zp"))
+    t = wc.wilson_chain(n, Lambda=L, z=0.0, nint=nint + 1, mesh="zp")[1]
+    assert np.max(np.abs(a - b)) < 1e-3*np.max(np.abs(t))

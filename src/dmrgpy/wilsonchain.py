@@ -285,7 +285,8 @@ def wilson_chain_dz(n, Lambda=2.0, band=(-1.0, 1.0), dos=None, nint=None,
     backward form from the chains at 1 - h and 1 - 2h with nint - 1
     intervals. Every other z takes the central form with the step
     min(h, z/100), since near 0+ the chain changes on the scale of z
-    itself, and z + step >= 1 raises.
+    itself, and a z within that step of 1 (which channel_twists reaches)
+    the backward form from z - h and z - 2h.
 
     info=True also returns a dict of two checks: "h" the largest change
     when the step taken is halved, in units of max(|t_n|, |dt_n/dx|) of
@@ -306,14 +307,15 @@ def wilson_chain_dz(n, Lambda=2.0, band=(-1.0, 1.0), dos=None, nint=None,
         return np.concatenate([eps, t])
 
     step = h if z == 0.0 else min(h, z/100.0)
-    if z > 0.0 and z + step >= 1.0:
-        raise ValueError("wilson_chain_dz: z = %r is within the step %r of "
-                         "1; take z = 0, which is the same mesh" % (z, step))
+    backward = z == 0.0 or z + step >= 1.0 # below 1: from z - h, z - 2h
 
     def derivative(s):
-        if z == 0.0:
+        if z == 0.0: # z = 1 with nint - 1 intervals
             d = (3.0*chain(0.0, nint) - 4.0*chain(1.0 - s, nint - 1)
                  + chain(1.0 - 2.0*s, nint - 1))/(2.0*s)
+        elif backward:
+            d = (3.0*chain(z, nint) - 4.0*chain(z - s, nint)
+                 + chain(z - 2.0*s, nint))/(2.0*s)
         else:
             d = (chain(z + s, nint) - chain(z - s, nint))/(2.0*s)
         return d/np.log(float(Lambda))
