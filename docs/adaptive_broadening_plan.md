@@ -379,7 +379,129 @@ The first option of each is the one we recommend.
    - `zaverage` only: half the work, the head-tail routes gain little.
    - None: the exact route only.
 
-## 11. What was read
+## 11. Phase 0, measured
+
+We will now see what the single-particle prototype of phase 0 fixes.
+It lives in `docs/adaptive_broadening/`: `prototype.py` computes,
+`phase0.npz` keeps the numbers, `plot.py` draws `phase0.png`. No library
+module changed. The poles are the one-body levels of an impurity plus
+the whole Wilson chain, with no shells and no truncation. The slopes
+are exact by Hellmann-Feynman, d e_k/dx = <k|dh/dx|k>, with dh/dx the
+one-body matrix of (deps/dx, dt/dx). So this measures the width rule on
+ideal poles, not the NRG. The whole run takes 2 s on one core.
+
+The chain at z = 0. We built `wilson_chain_dz` with the stencil of
+"dH/dz on the chain", second order on all three branches, h = 1e-4,
+and checked it on both meshes, for the flat band and for the tilted
+density 1 + 0.8e + 0.5e^2 on (-0.7, 1) (n = 30, nint = 50,
+Lambda = 2). The rule of that section is right on both sides. From
+above, t_n(z) jumps: deep in the chain |t_n(0+) - t_n(0)|/t_n(0) =
+1.00 for z = 1e-3 down to 1e-9, that is t_n(0+) = Lambda t_n(0), the
+shift by two sites. The jump sets in at a bond that
+moves slowly with z (bond 2 or 3 at 1e-3, bond 6 at 1e-9). From below,
+the chain at 1 - d with nint - 1 intervals goes to the chain at z = 0
+linearly in d. A forward derivative at z = 0 crosses the jump and
+gives |dt/dx|/t of 1e5.
+
+| check | measured |
+| --- | --- |
+| t_n(1 - d) at nint - 1 against t_n(0), d = 1e-9 | 9e-10 |
+| dt_n/dx + t_n on the last bond, over t_n | 1e-8 to 2e-8 |
+| h against h/2 at z = 0, 1/4, 1/2, 3/4, 1 - h/2 | 5e-9 to 2e-7 |
+| h against h/2 on the forward branch, z = h/2 | 2e3 to 6e3 |
+| max dt_n/dx over t_n at z = 1e-3, 1e-2, 1/16, 1/8 | 240 to 480, 20 to 40, 5 to 7, 3 to 4 |
+| Hellmann-Feynman against differences of the levels, in r | 5e-8, BdG 1e-7 |
+
+The forward branch for 0 < z <= h fails its own check. Near 0+ the
+chain changes on the scale of z itself, |dt/dx|/t of order 0.3/z, so
+no step h > z resolves it. No twist k/nz falls there, but the first
+twist 1/nz carries slopes of 3 to 7 t_n on the first bonds at nz = 8
+and 16.
+
+The resonant level (U = 0, eps_d = -0.05, Gamma = 1e-3, zp mesh,
+alpha = 1 as NRG Ljubljana runs it, n = 50). The measure is
+||A - A_exact||/||A_exact|| within 6 Gamma of eps_d, on the mesh of
+ratio 1.004 of its benchmark.
+
+| Lambda, nz | fixed | adaptive | adaptive, z = 0 forward | NRG Ljubljana |
+| --- | --- | --- | --- | --- |
+| 2.5, 4 | 0.799 | 0.060 | 0.249 | 0.801, 0.417 |
+| 2, 4 | 0.756 | 0.056 | 0.203 | |
+| 2, 8 | 0.609 | 0.059 | 0.143 | |
+
+The fixed kernel lands on the number of NRG Ljubljana, so the
+normalization is right. Adaptive is 10 to 13 times better here, not two
+times as "Tests" expects. With the width rule of NRG Ljubljana
+(s >= 0.01, cap 8 ln Lambda) our poles give the same 0.060, so their
+0.417 does not come from the rule. It comes from the poles of an NRG
+run: shells, keep 256, bins. The mean mesh gives the same numbers. The
+peak is carried by one pole per twist with weight 0.55 to 0.94 and
+r = 0.07 to 0.45, so its width b r |w| is about the distance between
+the poles of two neighbouring twists, which is what the rule wants.
+
+The gap edge of a classical spin (Lambda = 4, n = 24, Delta = 1e-3, the
+spin of `test_ysr_zaverage.py`, b = 0.4, edge at xi = 0.03 Delta).
+A/A_Shiba is 1.270 with the fixed kernel and 1.256 adaptive, at nz = 4
+and 8, on both meshes, against exp(3 b^2/2) = 1.271. The poles near the
+edge follow the mesh in xi, with r from 0.86 to 1.19 for xi < Delta.
+So "What the fixed kernel does" is right: no gain, and no loss. The
+claim of `nrg_pairing_plan.md` ("The output") that adaptive
+broadening is the cure of this bias is not confirmed. The cure stays a
+smaller b at a larger nz, as `zaverage.py` says. At v = 0 the
+sensitivity in xi equals |de/dx|/|e| of the normal chain to 3e-8 (9e-7
+on the deepest levels, where E^2 - Delta^2 loses digits), which checks
+the sign of the -dh block.
+
+R_MAX and the floors. No one-body pole has r above 1.24 (1.000 on the
+level, 1.19 to 1.24 on the gap edge), so R_MAX = 2 and 8 give the same
+numbers to all digits. The omega0 floor never acts at T = 0 here. The
+bin floor acts at nz = 8 on 4 of 8 peak poles, where b r falls to
+0.007. At alpha = 1 it helps, 0.059 with it and 0.074 without; over
+the scan in alpha it moves the rms by at most 0.04, in both
+directions.
+
+The range of alpha (zp). The comb is the total variation of ln A over
+1e-4 < |w| < 0.5, over that of the continuum, minus 1.
+
+| alpha | 0.5 | 0.75 | 1 | 1.5 | 2 |
+| --- | --- | --- | --- | --- | --- |
+| fixed, rms, 2.5 and 4 | 0.68 | 0.75 | 0.80 | 0.85 | 0.88 |
+| adaptive, rms, 2.5 and 4 | 0.16 | 0.11 | 0.06 | 0.17 | 0.31 |
+| adaptive, rms, 2 and 8 | 0.10 | 0.08 | 0.06 | 0.07 | 0.03 |
+| adaptive, comb, 2.5 and 4 | 1.56 | 0.036 | -0.003 | -0.026 | -0.048 |
+| adaptive, comb, 2 and 8 | 4.70 | 0.095 | -0.005 | 0.006 | -0.002 |
+| gap edge, fixed and adaptive, nz = 4 | 0.89, 0.88 | 1.10, 1.09 | 1.20, 1.19 | 1.50, 1.47 | 2.04, 1.95 |
+
+The comb sets in below alpha of 0.75 to 0.875 for both kernels, at
+nz = 4 and at nz = 8 alike (and at Lambda = 2, nz = 4). So the onset
+is in alpha, not in alpha/nz as "Risks" quotes from the paper: at
+nz = 8 it sits at alpha/nz = 0.1. The rms within 6 Gamma barely sees
+it at nz = 8, since the comb sits in the tail and the bin floor holds
+the peak poles.
+
+What this fixes for phase 1 and later.
+
+- The stencil of "dH/dz on the chain" stands: z = 0 as Z = 1,
+  backward from 1 - h and 1 - 2h with nint - 1, central elsewhere,
+  h = 1e-4. We propose to drop the forward branch for 0 < z <= h and
+  let `wilson_chain_dz` raise there, since its own check fails by 1e3.
+- R_MAX is not decided by phase 0. Only a many-body pole, a difference
+  of two slopes of one shell, can have r well above 1. Phase 1 measures
+  it on the abelian route, starting from 2.
+- Both floors stay. On ideal poles they move the rms by at most 0.04,
+  and the bins of phase 2 need the bin floor.
+- alpha = 1, b = ln(Lambda)/nz, is the best adaptive width at nz = 4,
+  and alpha from 1 to 2 gives 0.03 to 0.07 at nz = 8, with no trend.
+  The present defaults (alpha 1.15 to 1.73) are too wide for adaptive
+  at nz = 4. The default for the adaptive keyword is a measurement of
+  phase 5.
+- The gap edge gains nothing. Phase 4 keeps `zaverage` in xi for no
+  loss, not for a gain.
+- The bound of the resonant level test of phase 2 is set on our NRG
+  route, between the 0.06 of ideal poles and the 0.42 of NRG
+  Ljubljana.
+
+## 12. What was read
 
 The NRG Ljubljana sources and the dmrgpy functions named above were
 read. Only searched: `matrix-chain.cc`, `capabilities.py`, and

@@ -1,0 +1,82 @@
+# d22run: job 1810 starts after 0 s: 3 GB, cpus 4, card 0 GB
+alphas [0.5   0.625 0.75  0.875 1.    1.25  1.5   1.75  2.    2.5  ]
+kernel: per-pole widths against broaden_poles 0.0e+00
+st_mean_flat   jump 1.00  cont(1e-9) 8.8e-10  |dt/dx/t+1| deep 1.0e-04, last bond 1.2e-08  |deps/dx+eps|/t deep 2.5e-11  fwd at 0 1.6e+05
+    h vs h/2 at z=[0.0, 5e-05, 0.25, 0.5, 0.75, 0.99995]: ['6.1e-09', '1.9e+03', '1.0e-07', '1.6e-08', '5.3e-09', '6.1e-09']
+    max|dt/dx|/t at z=(0.001, 0.01, 0.0625, 0.125): ['476.9', '40.2', '5.5', '3.6']  crossover site against d [3, 3, 4, 5, 5, 6, 6]
+st_mean_tilted jump 1.00  cont(1e-9) 8.5e-10  |dt/dx/t+1| deep 9.7e-05, last bond 1.2e-08  |deps/dx+eps|/t deep 6.7e-03  fwd at 0 7.9e+04
+    h vs h/2 at z=[0.0, 5e-05, 0.25, 0.5, 0.75, 0.99995]: ['8.2e-09', '6.4e+03', '1.7e-07', '2.1e-08', '9.0e-09', '8.2e-09']
+    max|dt/dx|/t at z=(0.001, 0.01, 0.0625, 0.125): ['238.1', '29.5', '5.2', '2.7']  crossover site against d [2, 3, 4, 4, 5, 6, 6]
+st_zp_flat     jump 1.00  cont(1e-9) 9.6e-10  |dt/dx/t+1| deep 1.9e-04, last bond 2.2e-08  |deps/dx+eps|/t deep 2.4e-11  fwd at 0 1.5e+05
+    h vs h/2 at z=[0.0, 5e-05, 0.25, 0.5, 0.75, 0.99995]: ['7.9e-09', '1.6e+03', '1.2e-07', '1.5e-08', '6.5e-09', '7.9e-09']
+    max|dt/dx|/t at z=(0.001, 0.01, 0.0625, 0.125): ['443.8', '42.7', '6.8', '3.9']  crossover site against d [2, 3, 4, 5, 5, 6, 6]
+st_zp_tilted   jump 1.00  cont(1e-9) 9.5e-10  |dt/dx/t+1| deep 2.0e-04, last bond 2.2e-08  |deps/dx+eps|/t deep 3.8e-03  fwd at 0 7.9e+04
+    h vs h/2 at z=[0.0, 5e-05, 0.25, 0.5, 0.75, 0.99995]: ['1.6e-08', '4.6e+03', '1.7e-07', '3.6e-08', '7.4e-09', '1.6e-08']
+    max|dt/dx|/t at z=(0.001, 0.01, 0.0625, 0.125): ['331.9', '22.5', '5.1', '3.0']  crossover site against d [2, 3, 4, 4, 5, 5, 6]
+rl_2.5_4_zp fd 5.2e-08  fixed 0.799  plan 0.060  plan8 0.060  bare 0.060  ljub 0.060  plan with z=0 forward 0.249
+    largest r 1.000  tv excess at alpha=1: fixed -0.160 plan -0.003 bare -0.003
+    scan fixed rms 0.677 0.722 0.754 0.779 0.799 0.829 0.852 0.869 0.883 0.904
+    scan fixed tv  1.398 0.136 -0.109 -0.149 -0.160 -0.178 -0.193 -0.207 -0.219 -0.241
+    scan plan  rms 0.158 0.128 0.114 0.084 0.060 0.098 0.174 0.245 0.308 0.409
+    scan plan  tv  1.564 0.274 0.036 0.004 -0.003 -0.015 -0.026 -0.037 -0.048 -0.070
+    scan bare  rms 0.227 0.159 0.119 0.084 0.060 0.098 0.174 0.245 0.308 0.409
+    scan bare  tv  1.593 0.283 0.037 0.004 -0.003 -0.015 -0.026 -0.037 -0.048 -0.070
+rl_2.5_4_mean fd 5.5e-08  fixed 0.799  plan 0.059  plan8 0.059  bare 0.059  ljub 0.059  plan with z=0 forward 0.181
+    largest r 1.000  tv excess at alpha=1: fixed -0.161 plan -0.001 bare -0.001
+rl_2_8_zp fd 4.5e-08  fixed 0.609  plan 0.059  plan8 0.059  bare 0.074  ljub 0.074  plan with z=0 forward 0.143
+    largest r 1.000  tv excess at alpha=1: fixed -0.092 plan -0.005 bare 0.008
+    scan fixed rms 0.400 0.470 0.527 0.572 0.609 0.665 0.704 0.733 0.756 0.791
+    scan fixed tv  4.563 0.815 0.030 -0.077 -0.092 -0.106 -0.119 -0.130 -0.139 -0.156
+    scan plan  rms 0.098 0.094 0.083 0.077 0.059 0.051 0.069 0.052 0.027 0.079
+    scan plan  tv  4.704 0.875 0.095 -0.001 -0.005 0.001 0.006 0.003 -0.002 -0.012
+    scan bare  rms 0.139 0.069 0.053 0.061 0.074 0.086 0.077 0.052 0.027 0.079
+    scan bare  tv  4.734 0.887 0.108 0.013 0.008 0.009 0.007 0.003 -0.002 -0.012
+rl_2_8_mean fd 4.6e-08  fixed 0.609  plan 0.059  plan8 0.059  bare 0.072  ljub 0.072  plan with z=0 forward 0.116
+    largest r 1.000  tv excess at alpha=1: fixed -0.092 plan -0.005 bare 0.008
+rl_2_4_zp fd 4.5e-08  fixed 0.756  plan 0.056  plan8 0.056  bare 0.056  ljub 0.056  plan with z=0 forward 0.203
+    largest r 1.000  tv excess at alpha=1: fixed -0.139 plan -0.002 bare -0.002
+    scan fixed rms 0.608 0.664 0.704 0.733 0.756 0.791 0.816 0.836 0.853 0.877
+    scan fixed tv  2.013 0.261 -0.076 -0.127 -0.139 -0.156 -0.170 -0.183 -0.194 -0.214
+    scan plan  rms 0.113 0.114 0.114 0.081 0.056 0.085 0.160 0.231 0.294 0.396
+    scan plan  tv  2.161 0.379 0.047 0.004 -0.002 -0.013 -0.024 -0.034 -0.044 -0.062
+    scan bare  rms 0.216 0.149 0.114 0.081 0.056 0.085 0.160 0.231 0.294 0.396
+    scan bare  tv  2.192 0.382 0.047 0.004 -0.002 -0.013 -0.024 -0.034 -0.044 -0.062
+  peak pole L=2.5 nz=4 E=-0.05124 W=0.859 r=0.1427 b r=0.0327 below bin 0
+  peak pole L=2.5 nz=4 E=-0.05020 W=0.935 r=0.0655 b r=0.0150 below bin 0
+  peak pole L=2.5 nz=4 E=-0.04940 W=0.912 r=0.0884 b r=0.0203 below bin 0
+  peak pole L=2.5 nz=4 E=-0.04740 W=0.636 r=0.3645 b r=0.0835 below bin 0
+  peak pole L=2.5 nz=4 E=-0.05185 W=0.778 r=0.2224 b r=0.0509 below bin 0
+  peak pole L=2.5 nz=4 E=-0.05043 W=0.927 r=0.0732 b r=0.0168 below bin 0
+  peak pole L=2.5 nz=4 E=-0.04966 W=0.928 r=0.0728 b r=0.0167 below bin 0
+  peak pole L=2.5 nz=4 E=-0.04831 W=0.781 r=0.2191 b r=0.0502 below bin 0
+  peak pole L=2 nz=8 E=-0.05149 W=0.785 r=0.2160 b r=0.0187 below bin 0
+  peak pole L=2 nz=8 E=-0.05077 W=0.879 r=0.1217 b r=0.0105 below bin 1
+  peak pole L=2 nz=8 E=-0.05033 W=0.911 r=0.0891 b r=0.0077 below bin 1
+  peak pole L=2 nz=8 E=-0.04996 W=0.917 r=0.0835 b r=0.0072 below bin 1
+  peak pole L=2 nz=8 E=-0.04957 W=0.901 r=0.0996 b r=0.0086 below bin 1
+  peak pole L=2 nz=8 E=-0.04905 W=0.847 r=0.1533 b r=0.0133 below bin 0
+  peak pole L=2 nz=8 E=-0.04815 W=0.700 r=0.3003 b r=0.0260 below bin 0
+  peak pole L=2 nz=8 E=-0.05292 W=0.556 r=0.4444 b r=0.0385 below bin 0
+  peak pole L=2 nz=8 E=-0.05200 W=0.702 r=0.2981 b r=0.0258 below bin 0
+  peak pole L=2 nz=8 E=-0.05104 W=0.848 r=0.1527 b r=0.0132 below bin 0
+  peak pole L=2 nz=8 E=-0.05051 W=0.901 r=0.0995 b r=0.0086 below bin 1
+  peak pole L=2 nz=8 E=-0.05012 W=0.917 r=0.0836 b r=0.0072 below bin 1
+  peak pole L=2 nz=8 E=-0.04975 W=0.911 r=0.0894 b r=0.0077 below bin 1
+  peak pole L=2 nz=8 E=-0.04931 W=0.878 r=0.1223 b r=0.0106 below bin 1
+  peak pole L=2 nz=8 E=-0.04862 W=0.784 r=0.2167 b r=0.0188 below bin 0
+  peak pole L=2 nz=8 E=-0.04730 W=0.553 r=0.4469 b r=0.0387 below bin 0
+  peak pole L=2 nz=4 E=-0.05149 W=0.785 r=0.2160 b r=0.0374 below bin 0
+  peak pole L=2 nz=4 E=-0.05033 W=0.911 r=0.0891 b r=0.0154 below bin 0
+  peak pole L=2 nz=4 E=-0.04957 W=0.901 r=0.0996 b r=0.0173 below bin 0
+  peak pole L=2 nz=4 E=-0.04815 W=0.700 r=0.3003 b r=0.0520 below bin 0
+gap edge: v=0 xi sensitivity against the normal chain 8.8e-07 (3.2e-08 for xi > 1e-3 Delta), fd at v 1.1e-07
+ge_mean_4 b=0.4  fixed edge 1.270 rms 0.185  plan edge 1.256 rms 0.168  plan8 edge 1.256 rms 0.168  bare edge 1.256 rms 0.168  ljub edge 1.256 rms 0.168  r for xi<Delta in [0.860, 1.193], largest r 1.193
+    scan fixed edge 0.889 1.031 1.099 1.147 1.197 1.323 1.497 1.730 2.043 3.032  rms 0.094 0.055 0.074 0.102 0.135 0.221 0.335 0.485 0.682 1.275
+    scan plan  edge 0.879 1.024 1.094 1.140 1.187 1.306 1.465 1.675 1.949 2.772  rms 0.107 0.053 0.068 0.093 0.123 0.200 0.302 0.434 0.605 1.106
+ge_mean_8 b=0.4  fixed edge 1.270 rms 0.185  plan edge 1.256 rms 0.168  plan8 edge 1.256 rms 0.168  bare edge 1.256 rms 0.168  ljub edge 1.256 rms 0.168  r for xi<Delta in [0.860, 1.194], largest r 1.194
+ge_zp_4 b=0.4  fixed edge 1.270 rms 0.185  plan edge 1.256 rms 0.168  plan8 edge 1.256 rms 0.168  bare edge 1.256 rms 0.168  ljub edge 1.256 rms 0.168  r for xi<Delta in [0.861, 1.194], largest r 1.236
+    scan fixed edge 1.152 1.109 1.114 1.148 1.197 1.323 1.497 1.730 2.043 3.032  rms 0.094 0.056 0.074 0.102 0.135 0.221 0.335 0.485 0.682 1.275
+    scan plan  edge 1.156 1.109 1.110 1.142 1.187 1.306 1.465 1.675 1.950 2.772  rms 0.108 0.054 0.068 0.093 0.123 0.200 0.302 0.435 0.605 1.106
+ge_zp_8 b=0.4  fixed edge 1.270 rms 0.185  plan edge 1.256 rms 0.168  plan8 edge 1.256 rms 0.168  bare edge 1.256 rms 0.168  ljub edge 1.256 rms 0.168  r for xi<Delta in [0.860, 1.194], largest r 1.236
+done in 2 s
+# d22run: job 1810 exit 0 after 2 s, peak 0.05 of 3 GB
