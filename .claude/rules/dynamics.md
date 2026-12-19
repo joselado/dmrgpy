@@ -79,6 +79,14 @@ below.
   (`TaskPoleWarning`) when a line that carries the curve has
   sqrt(variance) above `delta`; do NOT compute every variance by default
   (`test_task_pole_variance_warning.py`).
+- TASK with `expand_rounds="auto"` feeds every round after the first with
+  the two-site residuals of the `RITZ_FEEDS` = 8 Ritz vectors that reach
+  highest on `es`, and stops when the curve moves by less than
+  `EXPAND_TOL` = 1e-2 of its peak between two rounds (at most
+  `EXPAND_MAX_ROUNDS` = 8, never past `MAX_PADDED_DIMENSION`), with a
+  `TaskRoundsWarning` otherwise; integer rounds keep the old feeds. Do
+  NOT read the change as an error bound: it does not see the error of the
+  state (`test_task_ritz_rounds.py`).
 - `submode="CVM_explicit"` on v3 and `"python"` is the direct solve of
   the resolvent with its own bond dimension `cvm_maxm` and a certificate
   from the discarded weight; do NOT go back to a stop on the residual of
@@ -311,6 +319,48 @@ below.
   every variance by default (+150 to +214% of the call at 12 and 14
   sites), and do NOT check an int `pad_bonds`, which inflates the
   variance (`test_task_pole_variance_warning.py`).
+- **TASK grows its tangent space by rounds with Ritz feeds** (2026-12-19,
+  the author's picks on `docs/task_sketched_expansion_plan.md`).
+  `expand_rounds="auto"` (`task.expansion_rounds`) runs the first round
+  of `expand_bonds` as before, then a Lanczos of `nkry` steps, and feeds
+  the next round also with P^{2perp} H|alpha> of the `RITZ_FEEDS` = 8
+  Ritz vectors whose lines reach highest on `es`, the two-site part of
+  their residuals. It stops when the curve on `es` moves by less than
+  `EXPAND_TOL` = 1e-2 of its peak between two rounds, when a round adds
+  nothing, at `EXPAND_MAX_ROUNDS` = 8, or before a round whose largest
+  space is above `MAX_PADDED_DIMENSION`; the last Lanczos is the result,
+  and `info["rounds"]` the certificate. A `TaskRoundsWarning` names
+  `expand_bonds` and `cutoff=0` when the change is still above the
+  tolerance at the cap. The integer rounds feed B|GS> and H b only, and
+  stall once those are inside the space: on 12 sites of the J1-J2 chain
+  (J2 = 0.3, the middle S^z, delta = 0.1) at maxm = 8 they stop at 0.14 of
+  the peak off ED after 4 or 8 rounds (2103 to 2267 of 4095 states),
+  and the auto rounds reach 8.4e-4 to 9.4e-4, the error of the state
+  itself, at 3071 to 3839 states. On 24 sites (v3, `expand_bonds=16`,
+  `nkry=100`, d22, against an exact Lanczos of 2^24 states) plain TASK is
+  0.12, 8.9e-2 and 4.6e-2 off at maxm 16, 32 and 64, two integer rounds
+  8.6e-2, 7.1e-2 and 3.3e-2, and the auto rounds 7.7e-3, 3.3e-3 and
+  5.8e-3 after 6, 6 and 4 rounds, in 200, 291 and 163 s; `cutoff=0` gives
+  2.3e-2, 1.4e-2 and 6.6e-3 at maxm 96, 128 and 192 in 57, 160 and 345 s
+  (the ground state included). The change between the last two rounds
+  was 0.76 to 1.44 times the error of the round before, and the curve
+  returned is better than both. It is not an error bound, and it does
+  not see the state: on the interleaved Hubbard chain of 12 sites at
+  maxm = 16 (U = 2) the rounds end with a change of 3e-5 to 8e-3 and the
+  curve stays 3e-2 to 6e-2 off, the error of the exact spectrum of B on
+  that state. `TaskPoleWarning` reads the two-site variance in an auto
+  call as in a plain one, with its own cure text
+  (`LOOSE_POLE_CURE_ROUNDS`): the spread of a heavy pole does not follow
+  the error in an expanded space, and on 24 sites 3 to 4 lines stay
+  flagged after converged rounds (11 to 24 plain). The routes with no
+  curve of one correlator (`session_spectrum`, `zaverage.stm_poles`,
+  `zaverage_stm_spectrum`) refuse "auto"; `get_poles` takes it with
+  `es=` and `delta=`. On a device the padded kernels are built again
+  after every round (`TangentSpace.repad`); on JAX's CPU device the curve
+  is the unpadded one to the bit. Do NOT feed every round with the Ritz
+  vectors when `expand_rounds` is an int (old calls do not move), and do
+  NOT read the change of the rounds as the error of the curve
+  (`test_task_ritz_rounds.py`).
 - **`submode="CVM_explicit"` is the direct solve of the resolvent** on
   v3 and `"python"` (`cvmexplicit.py`, `docs/development.md` 4.14):
   (z - H) y = B|GS> by two-site sweeps at `cvm_maxm`, with B|GS> applied

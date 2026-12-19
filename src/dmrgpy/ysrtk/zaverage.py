@@ -362,6 +362,8 @@ def stm_poles(fc, imp=None, site=None, U=0.0, nkry=300, operators=None,
     from ..ysr import tunneling_operators, refuse_dmrg_on_paired_leads
     from ..ysr import bath_task_guard, check_missing_weight
     refuse_dmrg_on_paired_leads(fc, where="stm_poles")
+    from ..pyitensor.task import check_rounds_without_curve
+    check_rounds_without_curve(expand_rounds, "stm_poles")
     if variance not in (None, True, False):
         raise ValueError("stm_poles: variance must be None, True or False, "
                          "got %r" % (variance,))
@@ -533,6 +535,8 @@ def zaverage_stm_spectrum(n, es, J=0.2, Delta=0.0, Lambda=4.0, D=1.0, nz=4,
     if operators is not None and U != 0.0:
         raise ValueError("zaverage_stm_spectrum: U is used only to build "
             "the tunneling vertices; with operators given, fold U into them")
+    from ..pyitensor.task import check_rounds_without_curve
+    check_rounds_without_curve(expand_rounds, "zaverage_stm_spectrum")
     parity = paritystate.check_parity(parity)
     es = np.asarray(es, dtype=float)
     A = np.zeros(len(es))

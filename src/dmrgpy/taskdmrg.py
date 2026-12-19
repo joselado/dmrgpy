@@ -99,7 +99,8 @@ def _python_state(s):
 
 
 def session_poles(self,terms_i,terms_j,terms_idag,nkry,variance=False,
-        terms_ij=None,pad_bonds=None,expand_bonds=None,expand_rounds=1):
+        terms_ij=None,pad_bonds=None,expand_bonds=None,expand_rounds=1,
+        es=None,delta=None,rounds_info=None):
     """(w, weights, elastic, variances, dim) on the chain's session, which
     must hold the ground state (groundstate.ground_state_on_session).
     With terms_ij, the terms of the product A*B, a sixth entry is
@@ -108,6 +109,9 @@ def session_poles(self,terms_i,terms_j,terms_idag,nkry,variance=False,
     the recursion, expand_bonds (None or an int) expands them with
     directions from the two-site discarded space of B|GS> and of the first
     Krylov step (pyitensor/task.py's module docstring); not both.
+    expand_rounds="auto" runs the rounds with Ritz feeds of
+    task.expansion_rounds, which stop on the curve on es at the broadening
+    delta, and puts their certificate into the dict rounds_info.
 
     Both backends call task.correlator_poles here with their exported
     arrays: on "python" the arrays of the chain's state
@@ -125,7 +129,8 @@ def session_poles(self,terms_i,terms_j,terms_idag,nkry,variance=False,
                  else _julia_mpo_arrays(self,terms_idag))
         ws,wt,var,dim = task.correlator_poles(Ms,Ws,Wb,Wadag,nkry,variance,
                 pad_bonds=pad_bonds,expand_bonds=expand_bonds,
-                expand_rounds=expand_rounds)
+                expand_rounds=expand_rounds,es=es,delta=delta,
+                rounds_info=rounds_info)
         elastic = _julia_vev(self,terms_i,wf)*_julia_vev(self,terms_j,wf)
         if terms_ij is None: return ws,wt,complex(elastic),var,dim
         return (ws,wt,complex(elastic),var,dim,
@@ -144,7 +149,8 @@ def session_poles(self,terms_i,terms_j,terms_idag,nkry,variance=False,
         Wadag = None if terms_idag is None else _v3_arrays(s,terms_idag)
     ws,wt,var,dim = task.correlator_poles(Ms,Ws,Wb,Wadag,nkry,variance,
             pad_bonds=pad_bonds,expand_bonds=expand_bonds,
-            expand_rounds=expand_rounds)
+            expand_rounds=expand_rounds,es=es,delta=delta,
+            rounds_info=rounds_info)
     elastic = s.vev(terms_i,wf)*s.vev(terms_j,wf)
     if terms_ij is None: return ws,wt,complex(elastic),var,dim
     return ws,wt,complex(elastic),var,dim,complex(s.vev(terms_ij,wf))
@@ -304,6 +310,7 @@ def session_spectrum(self,ops_terms,nkry,pad_bonds=None,expand_bonds=None,
     s = self._session
     from .pyitensor import task
     task.check_expansion_keywords(pad_bonds,expand_bonds,expand_rounds)
+    task.check_rounds_without_curve(expand_rounds,"session_spectrum")
     if self.itensor_version=="julia_live":
         Ms,_ = _julia_state(self)
         Ws = _julia_mpo_arrays(self,self.hamiltonian)
@@ -509,19 +516,76 @@ def _caller_stacklevel():
 # cutoff of the ground state (1e-14) together with a maxm that holds its
 # bonds moved the pole back at 12 and 14 sites, expand_bonds with
 # expand_rounds=2 at 8 and 12 sites; maxm alone at cutoff 1e-10 and nkry
-# (100 against 300) did not move it.
-LOOSE_POLE_CURE = ("Keep more of the ground state: a smaller cutoff (for "
-    "instance 1e-14) and a maxm large enough for its bonds, since the "
-    "tangent space grows with them; and pass expand_bonds=16 with "
-    "expand_rounds=2, which adds the missing two-site directions "
+# (100 against 300) did not move it. On a 24-site J1-J2 chain
+# (docs/task_sketched_expansion_plan.md) the default cutoff stops the bonds
+# at 63 whatever maxm, plain TASK stays 4.6e-2 of the peak off, and
+# cutoff=0 brings it to 1.4e-2 at maxm=128; expand_rounds="auto" with
+# expand_bonds=16 reaches 7.7e-3 from maxm=16, where integer rounds stall
+# at 8.6e-2 (d22, 2026-12-19).
+LOOSE_POLE_CURE = ("Enlarge the tangent space. First pass cutoff=0 with a "
+    "larger maxm, so that the bonds of the ground state, and the tangent "
+    "space with them, follow maxm (at the default cutoff they stop growing "
+    "once the Schmidt values fall below it). Or pass expand_bonds=16 with "
+    "expand_rounds=\"auto\", which adds directions round by round, fed "
+    "by the poles that carry the curve, until the curve stops moving "
     "(pad_bonds=\"full\" on a short chain). nkry does not move such a "
     "pole. If the warning stays, use submode=\"CVM_explicit\".")
+# The same for a call that ran the rounds of expand_rounds="auto": there
+# the spread of a heavy pole stayed at 0.13 to 0.35 while the error fell
+# by 10 to 100 (16 sites, the plan above), so the warning can stay on a
+# curve the rounds converged.
+LOOSE_POLE_CURE_ROUNDS = ("This call ran the rounds of "
+    "expand_rounds=\"auto\": in an expanded tangent space the spread of a "
+    "pole can stay above the width where the curve has stopped moving, "
+    "and the certificate of the rounds is the change of the curve between "
+    "the last two (info[\"rounds\"] with return_poles=True). Neither "
+    "number sees the error of the ground state itself: compare with a call "
+    "at cutoff=0 and a larger maxm, or use submode=\"CVM_explicit\".")
 
 
-def warn_loose_poles(found, where, width_name="the broadening delta"):
+class TaskRoundsWarning(RuntimeWarning):
+    """The rounds of expand_rounds="auto" (task.expansion_rounds) ended
+    with the curve still moving between the last two by more than their
+    tolerance. The attribute rounds is their certificate dict."""
+    def __init__(self, message, rounds=None):
+        super().__init__(message)
+        self.rounds = dict(rounds or {})
+
+
+def warn_unconverged_rounds(rounds, where):
+    """A TaskRoundsWarning when the rounds of expand_rounds="auto" did not
+    converge, nothing otherwise (rounds is their certificate dict, or
+    None for a call without them)."""
+    if not rounds or rounds.get("converged"):
+        return
+    import warnings
+    from .pyitensor import task
+    if rounds.get("stop") == "dimension":
+        why = ("before the tangent space could pass its cap of %d states"
+               %task.MAX_PADDED_DIMENSION)
+        cure = ("Use submode=\"CVM_explicit\" or \"TD\", whose cost does "
+                "not follow the size of a tangent space")
+    else:
+        why = "at the cap of %d rounds"%task.EXPAND_MAX_ROUNDS
+        cure = ("Pass a larger expand_bonds, which adds more directions "
+                "per round, or cutoff=0 with a larger maxm")
+    change = rounds.get("change")
+    moved = ("with no second round to compare" if change is None else
+             "with the curve still moving by %.3g of its peak between the "
+             "last two, above %.3g"%(change,rounds.get("tol",np.nan)))
+    warnings.warn(TaskRoundsWarning(
+        "%s: the rounds of expand_rounds=\"auto\" stopped %s, after %d "
+        "round(s), %s. The curve is returned all the same. %s."
+        %(where,why,rounds.get("rounds",0),moved,cure),rounds),
+        stacklevel=_caller_stacklevel())
+
+
+def warn_loose_poles(found, where, width_name="the broadening delta",
+        cure=None):
     """One TaskPoleWarning for the flagged lines found (loose_poles), or
     nothing when there are none. Inside a collect_loose_poles block they
-    go to its list instead. width_name says what the width is."""
+    go to its list instead. width_name says what the width is, and cure
+    the text of the cure (LOOSE_POLE_CURE by default)."""
     if not found: return
     if _COLLECTORS:
         _COLLECTORS[-1].extend(found)
@@ -538,7 +602,7 @@ def warn_loose_poles(found, where, width_name="the broadening delta"):
         "one-site tangent space of the ground state misses part of the "
         "excitation, and the pole is displaced or split. %s"
         %(where,len(found),width_name,p["omega"],p["share"],p["spread"],p["width"],
-          LOOSE_POLE_CURE),found),
+          LOOSE_POLE_CURE if cure is None else cure),found),
         stacklevel=_caller_stacklevel())
 
 
@@ -547,15 +611,16 @@ def _int_pad(pad_bonds):
 
 
 def get_poles(self,name=None,i=0,j=0,nkry=100,variance=False,pad_bonds=None,
-        expand_bonds=None,expand_rounds=1):
+        expand_bonds=None,expand_rounds=1,es=None,delta=None):
     """The discrete poles of <GS|A delta(w-H+E0) B|GS> in the tangent space.
 
     Returns a dict with "omega" (poles relative to E0), "weight" (complex,
     <GS|A|alpha><alpha|B|GS>), "elastic" (the n=GS weight <A><B>, at w=0),
     "variance" (the two-site variance of each pole, or None),
     "dimension" (of the tangent space), "missing_weight", the sum rule
-    <GS|A B|GS> minus the elastic weight minus the pole weights, and
-    "scale", operator_scale(A, B), the scale of the weights.
+    <GS|A B|GS> minus the elastic weight minus the pole weights,
+    "scale", operator_scale(A, B), the scale of the weights, and "rounds",
+    the certificate of expand_rounds="auto" (None otherwise).
 
     variance is False, True (every pole) or a function
     select(omega, weight) -> boolean mask, which computes it for the
@@ -600,10 +665,36 @@ def get_poles(self,name=None,i=0,j=0,nkry=100,variance=False,pad_bonds=None,
     nothing. It is what a product state needs: at J = 0 the first round
     brings back the whole weight of the composite vertex, and with k of 4
     or more the second one the poles of ED. pad_bonds and expand_bonds cannot be combined, and an expanded tangent space above
-    task.MAX_PADDED_DIMENSION raises a ValueError."""
+    task.MAX_PADDED_DIMENSION raises a ValueError.
+
+    expand_rounds="auto" runs the rounds of task.expansion_rounds instead:
+    from the second round on, the expansion is also fed by the residuals
+    of the Ritz vectors whose lines reach highest on es at the broadening
+    delta, which are needed for it, and the rounds stop when that curve
+    moves by less than task.EXPAND_TOL of its peak between two rounds, at
+    task.EXPAND_MAX_ROUNDS, or before the tangent space passes
+    task.MAX_PADDED_DIMENSION. "rounds" is then the dict of
+    task.expansion_rounds: the number of rounds, the change of the curve
+    after each, whether the last change is below the tolerance, and why
+    they stopped. The change is a certificate of the expansion, not an
+    error bound, and it does not see the error of the ground state
+    itself."""
     _check_backend(self)
-    from .pyitensor.task import check_expansion_keywords
+    from .pyitensor.task import check_expansion_keywords,auto_rounds
     check_expansion_keywords(pad_bonds,expand_bonds,expand_rounds)
+    rounds = None
+    if auto_rounds(expand_rounds):
+        if es is None or delta is None:
+            raise ValueError("get_poles: expand_rounds=\"auto\" stops on "
+                    "the change of the curve on es at the broadening delta; "
+                    "pass es= and delta=")
+        es = np.atleast_1d(np.asarray(es,dtype=float))
+        if es.ndim!=1 or len(es)==0:
+            raise ValueError("es must be a one-dimensional array of "
+                    "frequencies")
+        if not delta>0.0:
+            raise ValueError("delta must be positive, got %s"%delta)
+        rounds = {}
     from .multioperatortk import canonical
     A,B = operatornames.str2MO(self,name,i=i,j=j,
             require_symbolic_for="submode=\"TASK\"")
@@ -623,7 +714,8 @@ def get_poles(self,name=None,i=0,j=0,nkry=100,variance=False,pad_bonds=None,
     ws,wt,el,var,dim,ab = session_poles(self,terms(A),terms(B),Adag,
             int(nkry),variance=variance,terms_ij=terms(A*B),
             pad_bonds=pad_bonds,expand_bonds=expand_bonds,
-            expand_rounds=expand_rounds)
+            expand_rounds=expand_rounds,es=es,delta=delta,
+            rounds_info=rounds)
     missing = ab-el-complex(np.sum(wt))
     scale = max(abs(ab),abs(el)+float(np.sum(np.abs(wt))))
     if abs(missing)>1e-6*scale:
@@ -645,7 +737,7 @@ def get_poles(self,name=None,i=0,j=0,nkry=100,variance=False,pad_bonds=None,
             %(abs(missing),ab.real if ab.imag==0 else abs(ab)),
             RuntimeWarning,stacklevel=3)
     return dict(omega=ws,weight=wt,elastic=el,variance=var,dimension=dim,
-            missing_weight=missing,scale=scale)
+            missing_weight=missing,scale=scale,rounds=rounds)
 
 
 def dynamical_correlator(self,es=np.linspace(-1.,10,100),delta=1e-1,
@@ -676,7 +768,10 @@ def dynamical_correlator(self,es=np.linspace(-1.,10,100),delta=1e-1,
     of the checked poles with NaN for the others under
     variance="relevant", and "loose_poles" the lines the check flagged
     (loose_poles; empty when none, None when nothing was checked).
-    pad_bonds, expand_bonds and expand_rounds are get_poles()'s."""
+    pad_bonds, expand_bonds and expand_rounds are get_poles()'s. With
+    expand_rounds="auto" the rounds stop on the curve on es at this delta,
+    info["rounds"] is their certificate, and a TaskRoundsWarning is raised
+    when they end with the curve still moving."""
     if delta<=0.0: raise ValueError("delta must be positive, got %s"%delta)
     if variance not in (None,True,False,"relevant"):
         raise ValueError("variance must be None, True, False or "
@@ -695,13 +790,16 @@ def dynamical_correlator(self,es=np.linspace(-1.,10,100),delta=1e-1,
                 line_shares(w,wt,es,delta),delta)
     p = get_poles(self,name=name,i=i,j=j,nkry=nkry,variance=variance,
             pad_bonds=pad_bonds,expand_bonds=expand_bonds,
-            expand_rounds=expand_rounds)
+            expand_rounds=expand_rounds,es=es,delta=delta)
+    where = "get_dynamical_correlator(submode=\"TASK\")"
+    warn_unconverged_rounds(p["rounds"],where)
     found = None
     if check and p["variance"] is not None:
         share,ref = line_shares(p["omega"],p["weight"],es,delta,height=True)
         found = loose_poles(p["omega"],p["weight"],p["variance"],share,
                             delta,floor=WEIGHT_FLOOR*p["scale"],ref=ref)
-        warn_loose_poles(found,"get_dynamical_correlator(submode=\"TASK\")")
+        warn_loose_poles(found,where,cure=(None if p["rounds"] is None
+                                           else LOOSE_POLE_CURE_ROUNDS))
     ws = np.concatenate([p["omega"],[0.]])
     wt = np.concatenate([p["weight"],[p["elastic"]]])
     lor = delta/(np.pi*((es[:,None]-ws[None,:])**2+delta**2))

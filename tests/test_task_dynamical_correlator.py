@@ -198,15 +198,21 @@ def test_julia_fermion_pair_matches_lehmann(version):
 def test_julia_padding_and_expansion(version):
     """Below saturation (maxm=2 on 6 sites) pad_bonds="full" closes the
     sum rule of the state and expand_bonds grows the tangent space, as on
-    python."""
+    python, and the rounds of expand_rounds="auto" (Ritz feeds) end with
+    the curve converged in a space at least as large."""
     from dmrgpy import taskdmrg
     sc = heisenberg(maxm=2, version=version)
     A = sc.Sz[0]
     p0 = taskdmrg.get_poles(sc, name=(A, A))
     pf = taskdmrg.get_poles(sc, name=(A, A), pad_bonds="full")
     pe = taskdmrg.get_poles(sc, name=(A, A), expand_bonds=2)
+    pa = taskdmrg.get_poles(sc, name=(A, A), expand_bonds=2,
+                            expand_rounds="auto",
+                            es=np.linspace(-0.5, 4.0, 46), delta=0.1)
     assert pf["dimension"] == 2 ** 6 - 1
     assert pe["dimension"] > p0["dimension"]
+    assert pa["rounds"]["converged"]
+    assert pa["dimension"] >= pe["dimension"]
     assert abs(pf["missing_weight"]) < 1e-8
     assert abs(np.sum(pf["weight"]) + pf["elastic"] - 0.25) < 1e-8
 

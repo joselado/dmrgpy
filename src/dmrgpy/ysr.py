@@ -1297,6 +1297,15 @@ def tunneling_operators(fc, imp=None, site=None, U=0.0, q=0.0):
     return [Xup, Xdn]
 
 
+def _two_rounds_or_more(expand_rounds):
+    """Whether expand_rounds of TASK runs a second round of the expansion,
+    which brings back the composite vertex on a product state:
+    expand_rounds="auto" (task.expansion_rounds) or an int of 2 or more."""
+    from .pyitensor.task import auto_rounds
+    return auto_rounds(expand_rounds) or (
+        not isinstance(expand_rounds, str) and expand_rounds >= 2)
+
+
 def get_stm_spectrum(fc, es, delta=None, imp=None, site=None, U=0.0, q=0.0,
                      submode="TASK", mode="DMRG", ground_level=None,
                      **kwargs):
@@ -1437,7 +1446,7 @@ def get_stm_spectrum(fc, es, delta=None, imp=None, site=None, U=0.0, q=0.0,
     if (on_task and nbath <= 1
             and Jc is not None and np.all(np.asarray(Jc) == 0)
             and not (kwargs.get("expand_bonds") is not None
-                     and kwargs.get("expand_rounds", 1) >= 2)):
+                     and _two_rounds_or_more(kwargs.get("expand_rounds", 1)))):
         import warnings
         warnings.warn("get_stm_spectrum: J = 0 on the chain, so the ground "
             "state is a product of the impurity and the bath, and the "

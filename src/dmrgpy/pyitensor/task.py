@@ -180,6 +180,35 @@ stay within 1.5e-8 of each other (1.7e-14 at nkry = 300), so the SVD does
 not break the spin symmetry here. So expand_bonds is for a state whose
 tangent space is too small, not for a slow Krylov.
 
+Rounds with Ritz feeds
+----------------------
+On a lattice chain the two feeds above run dry: once B|GS> and H b are
+inside the space a round adds nothing, while the poles that carry the
+curve are still not eigenstates (a spinon continuum needs a tangent space
+that grows faster than the bonds of the state). expand_rounds="auto"
+(expansion_rounds, docs/task_sketched_expansion_plan.md) runs a Lanczos
+after every round and feeds the next one also with P^{2perp} H|alpha> of
+the RITZ_FEEDS Ritz vectors whose lines reach highest on es, the two-site
+part of their residuals: the step of a Davidson iteration, made on the
+space and not on one vector. The rounds stop when the curve on es moves
+by less than EXPAND_TOL of its peak, when a round adds nothing, at
+EXPAND_MAX_ROUNDS, or before the space could pass MAX_PADDED_DIMENSION;
+the last Lanczos is the result. Measured on d22 against exact curves
+(J1-J2 chain, J2 = 0.3, the middle S^z, delta = 0.1, v3, nkry = 100,
+expand_bonds = 16): on 24 sites plain TASK is 0.12, 8.9e-2 and 4.6e-2 of
+the peak off at maxm 16, 32 and 64, two integer rounds 8.6e-2, 7.1e-2
+and 3.3e-2, and the auto rounds 7.7e-3, 3.3e-3 and 5.8e-3 after 6, 6
+and 4 rounds, at tangent spaces of 1.4e5 to 1.8e5, where cutoff = 0
+needs maxm = 128 for 1.4e-2 at 1.8e5. On 12 sites at maxm = 8 the
+integer rounds stop at 0.14 whatever their number, and the Ritz feeds
+reach 8.4e-4, the error of the state itself. The change between the last
+two rounds was 0.76 to 1.44 times the error of the round before, and the
+returned curve is better than both. It does not see the error of the
+ground state: on the interleaved Hubbard chain of 12 sites at maxm = 16
+it is 2e-4 to 8e-3 while the curve stays 3e-2 to 6e-2 off, the error of
+the exact spectrum of B on that state. On a device the padded kernels
+(_Padded) are built again after every round (TangentSpace.repad).
+
 Off-diagonal pairs
 ------------------
 The paper treats A = B^dagger. For a general pair the weight of a pole is
@@ -498,8 +527,9 @@ _KERNELS = {}
 # twists of one cluster head have bonds that differ by a state at a few
 # sites (127 against 128 at maxm 128): unpadded, every twist compiled its
 # kernels again, 125 s of a 140 s TASK on the RTX A2000. Zero padding is
-# exact, see _Padded. Without padded bonds or an expansion only; 0 turns
-# it off.
+# exact, see _Padded. Not with padded bonds; an expanded space takes them
+# after each round of its expansion (TangentSpace.repad), since the
+# expansion works on the real shapes. 0 turns it off.
 KERNEL_BOND_STEP = 16
 # The padded environments kept per tangent space: those of H and of the
 # last operators of operator().
@@ -515,7 +545,8 @@ def _bucket(b):
 
 
 def _padded_kernels(pad_bonds, expand_bonds):
-    """Whether a tangent space takes the padded kernels (_Padded)."""
+    """Whether a tangent space takes the padded kernels (_Padded) from its
+    start; an expanded one takes them after its rounds (repad)."""
     return bool(DEVICE_KERNELS and KERNEL_BOND_STEP and backend.is_device()
                 and pad_bonds is None and expand_bonds is None)
 
@@ -742,19 +773,36 @@ def check_expand_bonds(expand_bonds):
     return int(expand_bonds)
 
 
+def auto_rounds(expand_rounds):
+    """Whether expand_rounds asks for the rounds with Ritz feeds."""
+    return isinstance(expand_rounds, str) and expand_rounds == "auto"
+
+
+def check_rounds_without_curve(expand_rounds, where):
+    """A ValueError for expand_rounds="auto" in a route that has no curve
+    to stop on (a spectrum, the poles of several correlators)."""
+    if auto_rounds(expand_rounds):
+        raise ValueError("%s: expand_rounds=\"auto\" stops on the change of "
+                         "the curve of one correlator, which this route does "
+                         "not have; pass an integer expand_rounds" % where)
+
+
 def check_expansion_keywords(pad_bonds, expand_bonds, expand_rounds=1):
     """The keywords validated; a ValueError when pad_bonds and expand_bonds
     are both given, since padding and the expansion together are not
-    tested, and for expand_rounds other than a positive int, or above 1
-    without expand_bonds."""
+    tested, and for expand_rounds other than a positive int or "auto", or
+    above 1 (or "auto") without expand_bonds."""
     pad_bonds = check_pad_bonds(pad_bonds)
     expand_bonds = check_expand_bonds(expand_bonds)
-    if (isinstance(expand_rounds, bool)
+    if auto_rounds(expand_rounds):
+        if expand_bonds is None:
+            raise ValueError("expand_rounds=\"auto\" needs expand_bonds")
+    elif (isinstance(expand_rounds, bool)
             or not isinstance(expand_rounds, (int, np.integer))
             or expand_rounds < 1):
-        raise ValueError("expand_rounds must be a positive integer, got %r"
-                         % (expand_rounds,))
-    if expand_rounds > 1 and expand_bonds is None:
+        raise ValueError("expand_rounds must be a positive integer or "
+                         "\"auto\", got %r" % (expand_rounds,))
+    elif expand_rounds > 1 and expand_bonds is None:
         raise ValueError("expand_rounds=%d needs expand_bonds" % expand_rounds)
     if pad_bonds is not None and expand_bonds is not None:
         raise ValueError("pad_bonds and expand_bonds cannot be used "
@@ -1213,12 +1261,31 @@ class TangentSpace:
         if expand_bonds is not None:
             # every round sweeps the chain again from the expanded gauge,
             # so b and H b see the directions the previous round added; it
-            # stops early once a round adds nothing
-            for _ in range(int(expand_rounds)):
+            # stops early once a round adds nothing. "auto" is the first
+            # round here; its rounds with Ritz feeds need the curve and
+            # run in expansion_rounds
+            rounds = 1 if auto_rounds(expand_rounds) else int(expand_rounds)
+            for _ in range(rounds):
                 add = self.expand(expand_bonds, list(expand_ops))
                 self.added = [x + y for x, y in zip(self.added, add)]
                 if sum(add) == 0:
                     break
+            self.repad()
+
+    def repad(self):
+        """On a device, the padded kernels of the expanded arrays (_Padded),
+        after expand() dropped them; nothing on NumPy or with
+        DEVICE_KERNELS or KERNEL_BOND_STEP off. The arrays are in gauge,
+        so the zero padding is exact (the rule of _Padded: nothing is
+        padded before mixed_gauge). The environments of H are built first,
+        since the first entry of _penvs is kept as those of H."""
+        if not (DEVICE_KERNELS and KERNEL_BOND_STEP and backend.is_device()):
+            return
+        def host(X):
+            return [np.asarray(backend.to_host(x)) for x in X]
+        self._pad = _Padded(host(self.As), host(self.Bs), host(self.Cs))
+        self._penvs, self._fixed = [], None
+        self.LH, self.RH = self._envs(self.Ws)
 
     # vector-space operations on lists of T_l
     def dot(self, X, Y):
@@ -1566,14 +1633,18 @@ class TangentSpace:
             tot += float(backend.xp().vdot(y, y).real)
         return tot
 
-    def expand(self, expand_bonds, Wops, feeds=EXPANSION_FEEDS):
+    def expand(self, expand_bonds, Wops, feeds=EXPANSION_FEEDS, extra=()):
         """Enlarge the tangent space with directions taken from the two-site
         discarded space (the module docstring, "Expanded bonds"). Wops are
         the MPO arrays of the operators whose O|GS> feeds the expansion.
         feeds is a tuple of "operator" (P^{2perp} O|GS>), "krylov"
         (P^{2perp} H b, b = P O|GS> normalized) and "hamiltonian"
-        (P^{2perp} H|GS>, the direction of CBE-DMRG). Returns the number of
-        directions added to every bond. The state, E0 and both gauge
+        (P^{2perp} H|GS>, the direction of CBE-DMRG). extra is a list of
+        tangent vectors T of this space, each fed as P^{2perp} H T, the
+        "krylov" feed of another vector: for a Ritz vector of P(H-E0)P this
+        is the two-site part of its residual, the directions in which the
+        pole is not yet an eigenstate (expansion_rounds). Returns the number
+        of directions added to every bond. The state, E0 and both gauge
         relations do not change; LH and RH are rebuilt."""
         expand_bonds = check_expand_bonds(expand_bonds)
         if expand_bonds is None:
@@ -1613,6 +1684,15 @@ class TangentSpace:
                     W=self.Ws, RE=self.RH, T=b, Rc=self._mixed_envs(b)[1],
                     ys=self._two_site_discarded(b),
                     ref2=self.norm(self.apply_h(b))**2))
+        for T in extra:
+            nT = self.norm(T)
+            if nT == 0.0:
+                continue
+            T = [x / nT for x in T]
+            specs.append(dict(
+                W=self.Ws, RE=self.RH, T=T, Rc=self._mixed_envs(T)[1],
+                ys=self._two_site_discarded(T),
+                ref2=self.norm(self.apply_h(T))**2))
         if "hamiltonian" in feeds:
             specs.append(dict(
                 W=self.Ws, RE=self.RH, T=None,
@@ -2189,8 +2269,124 @@ def ritz_vector(basis, u):
     return ts.unflat(xp.asarray(c) @ store)
 
 
+# The rounds of expand_rounds="auto" (docs/task_sketched_expansion_plan.md,
+# "Rounds and the stop"). Round 1 is the expansion of expand_bonds; every
+# later round feeds it, besides B|GS> and H b, with P^{2perp} H|alpha> of
+# the RITZ_FEEDS Ritz vectors whose lines reach highest on es, the
+# directions in which the poles that carry the curve are not yet
+# eigenstates. The rounds stop when the curve on es moves by less than
+# EXPAND_TOL of its peak between two rounds, when a round adds nothing, at
+# EXPAND_MAX_ROUNDS, or before a round whose largest tangent space is above
+# MAX_PADDED_DIMENSION. Measured on 16 sites (48 pairs of rounds where the
+# state is not the limit), the change from round r to r+1 was 0.30 to 1.3
+# times the error of round r, median 0.81, and the curve of round r+1 is
+# better than that of round r; it is not an error bound, and it does not
+# see the error of the state itself. RITZ_FEEDS = 8 is the choice of the
+# measurements of the plan (1.1e-2 of the peak at 24 sites from maxm=16
+# with expand_bonds=16 and five rounds, where plain TASK is 0.12 off).
+EXPAND_TOL = 1e-2
+EXPAND_MAX_ROUNDS = 8
+RITZ_FEEDS = 8
+
+
+def _lorentzians(es, delta, ws):
+    es = np.asarray(es, dtype=float)
+    ws = np.asarray(ws, dtype=float)
+    return delta / (np.pi * ((es[:, None] - ws[None, :]) ** 2 + delta ** 2))
+
+
+def heaviest_poles(ws, wt, es, delta, n):
+    """The indices of the n poles whose Lorentzians reach highest on es,
+    largest first."""
+    if len(ws) == 0:
+        return np.zeros(0, dtype=int)
+    share = (np.abs(np.asarray(wt))[None, :] * _lorentzians(es, delta, ws)).max(axis=0)
+    return np.argsort(-share, kind="stable")[:int(n)]
+
+
+def curve_change(y_old, y_new):
+    """max|y_new - y_old| over max|y_new|: the change of a curve between
+    two rounds, relative to its peak; 0 for a curve that vanishes."""
+    top = float(np.max(np.abs(y_new))) if len(y_new) else 0.0
+    if top == 0.0:
+        return 0.0
+    return float(np.max(np.abs(np.asarray(y_new) - np.asarray(y_old)))) / top
+
+
+def expansion_rounds(ts, Wb, Wadag, nkry, es, delta, expand_bonds,
+                     tol=None, max_rounds=None):
+    """The rounds of expand_rounds="auto" on a tangent space ts that holds
+    the first round (TangentSpace with expand_bonds): a Lanczos of nkry
+    steps, the curve of its poles on es at the broadening delta, the
+    RITZ_FEEDS Ritz vectors that reach highest on es fed to ts.expand
+    next to B|GS> and H b, and again, until the curve moves by less than
+    tol (EXPAND_TOL) of its peak, a round adds nothing, max_rounds
+    (EXPAND_MAX_ROUNDS) rounds are done, or the next round could pass
+    MAX_PADDED_DIMENSION. The Lanczos that passes the stop is the result,
+    so no recursion runs twice.
+
+    Returns (poles(), info): the poles() tuple of the last space, and a
+    dict with "rounds" (the expansions that added directions, the first
+    included), "changes" (the change of the curve after every round from
+    the second, 0.0 for a round that added nothing), "change" (the last
+    one, None after one round), "converged" (the last change below tol),
+    "stop" ("tolerance", "nothing added", "rounds" or "dimension"), "tol"
+    and "dimensions" (the tangent dimension after every round). Every
+    array comes from backend.xp(); only the poles, the weights and the
+    curve are on the host."""
+    tol = EXPAND_TOL if tol is None else float(tol)
+    cap = EXPAND_MAX_ROUNDS if max_rounds is None else int(max_rounds)
+    k = check_expand_bonds(expand_bonds)
+    ops = [Wb] + ([] if Wadag is None else [Wadag])
+
+    def run():
+        b = ts.project_operator(Wb)
+        a = None if Wadag is None else ts.project_operator(Wadag)
+        return poles(ts, b, nkry, a=a)
+
+    def curve(res):
+        return _lorentzians(es, delta, res[0]) @ np.asarray(res[1])
+
+    res = run()
+    y = curve(res)
+    info = dict(rounds=1, changes=[], change=None, converged=False,
+                stop="rounds", tol=tol, dimensions=[ts.dimension()])
+    for r in range(2, cap + 1):
+        shapes = [tuple(a.shape) for a in ts.As]
+        if expanded_dimension(shapes, expansion_bounds(shapes, k)) \
+                > MAX_PADDED_DIMENSION:
+            info["stop"] = "dimension"
+            break
+        ws, wt, U, (store, m) = res
+        extra = [ritz_vector((ts, store, m), U[:, i])
+                 for i in heaviest_poles(ws, wt, es, delta, RITZ_FEEDS)]
+        res = store = U = None  # the basis of the old space goes
+        add = ts.expand(k, ops, extra=extra)
+        del extra
+        ts.added = [x + y_ for x, y_ in zip(ts.added, add)]
+        ts.repad()
+        res = run()  # the same space when nothing was added
+        if sum(add) == 0:  # the curve cannot move any more
+            info["changes"].append(0.0)
+            info["change"] = 0.0
+            info["stop"], info["converged"] = "nothing added", True
+            break
+        y_new = curve(res)
+        change = curve_change(y, y_new)
+        y = y_new
+        info["rounds"] = r
+        info["changes"].append(change)
+        info["change"] = change
+        info["dimensions"].append(ts.dimension())
+        if change < tol:
+            info["stop"], info["converged"] = "tolerance", True
+            break
+    return res, info
+
+
 def correlator_poles(Ms, Ws, Wb, Wadag=None, nkry=100, variance=False,
-                     pad_bonds=None, expand_bonds=None, expand_rounds=1):
+                     pad_bonds=None, expand_bonds=None, expand_rounds=1,
+                     es=None, delta=None, rounds_info=None):
     """The poles of <GS|A delta(w-H+E0) B|GS> from site arrays alone: Ms
     the ground-state MPS, Ws the Hamiltonian MPO, Wb the MPO of B and Wadag
     that of A^dagger (None when A = B^dagger). Shared by every backend that
@@ -2204,13 +2400,28 @@ def correlator_poles(Ms, Ws, Wb, Wadag=None, nkry=100, variance=False,
     the dimension of the padded tangent space. expand_bonds (None or an
     int) adds at most that many directions per bond from the two-site
     discarded space of B|GS> and A^dagger|GS> instead (module docstring,
-    "Expanded bonds"), repeated up to expand_rounds times."""
+    "Expanded bonds"), repeated up to expand_rounds times.
+
+    expand_rounds="auto" runs expansion_rounds, which needs the curve the
+    poles are read on: es and delta. Its certificate goes into the dict
+    rounds_info, when one is given."""
     ops = [Wb] + ([] if Wadag is None else [Wadag])
+    auto = auto_rounds(expand_rounds)
+    if auto and (es is None or delta is None):
+        raise ValueError("expand_rounds=\"auto\" stops on the change of the "
+                         "curve on es at the broadening delta; pass es= and "
+                         "delta=")
     ts = TangentSpace(Ms, Ws, pad_bonds=pad_bonds, expand_bonds=expand_bonds,
                       expand_ops=ops, expand_rounds=expand_rounds)
-    b = ts.project_operator(Wb)
-    a = None if Wadag is None else ts.project_operator(Wadag)
-    ws, weights, U, (store, m) = poles(ts, b, nkry, a=a)
+    if auto:
+        (ws, weights, U, (store, m)), info = expansion_rounds(
+            ts, Wb, Wadag, nkry, es, delta, expand_bonds)
+        if rounds_info is not None:
+            rounds_info.update(info)
+    else:
+        b = ts.project_operator(Wb)
+        a = None if Wadag is None else ts.project_operator(Wadag)
+        ws, weights, U, (store, m) = poles(ts, b, nkry, a=a)
     var = None
     if callable(variance):
         sel = np.zeros(len(ws), dtype=bool)
@@ -2234,7 +2445,9 @@ def spectrum_from_arrays(Ms, Ws, ops, nkry, pad_bonds=None,
     residual norm of every state as a fourth entry. pad_bonds and
     expand_bonds as in correlator_poles; the expansion is fed by every O
     and O^dagger. column=True builds row and column 0 only
-    (projected_spectrum)."""
+    (projected_spectrum). expand_rounds="auto" is refused: its stop reads
+    the curve of one correlator, which a spectrum does not have."""
+    check_rounds_without_curve(expand_rounds, "spectrum_from_arrays")
     ts = TangentSpace(Ms, Ws, pad_bonds=pad_bonds, expand_bonds=expand_bonds,
                       expand_ops=[W for pair in ops for W in pair],
                       expand_rounds=expand_rounds)

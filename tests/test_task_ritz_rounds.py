@@ -1,0 +1,212 @@
+"""TASK with expand_rounds="auto" (pyitensor/task.py, expansion_rounds):
+from the second round on, the expansion of the tangent space is fed by the
+residuals of the Ritz vectors that carry the curve, and the rounds stop
+when the curve on es stops moving. The integer rounds of expand_bonds
+feed only B|GS> and H P B|GS>, and once those are inside the space they
+add nothing more. The change of the curve between the last two rounds is
+the certificate of the expansion; it does not see the error of the ground
+state itself (docs/task_sketched_expansion_plan.md).
+
+The reference is a Lanczos of the exact sparse Hamiltonian from its exact
+ground state, with full reorthogonalization, at the broadening of TASK.
+"""
+import warnings
+
+import numpy as np
+import pytest
+import scipy.sparse.linalg as sla
+
+from dmrgpy import fermionchain, spinchain, taskdmrg
+from dmrgpy.pyitensor import task
+
+DELTA = 0.1
+ES = np.linspace(-0.5, 6.0, 131)
+
+
+def j1j2(n, version, maxm, J2=0.3):
+    sc = spinchain.Spin_Chain(["S=1/2"]*n, itensor_version=version)
+    h = 0
+    for i in range(n - 1):
+        h = h + sc.Sx[i]*sc.Sx[i + 1] + sc.Sy[i]*sc.Sy[i + 1] \
+            + sc.Sz[i]*sc.Sz[i + 1]
+    for i in range(n - 2):
+        h = h + J2*(sc.Sx[i]*sc.Sx[i + 2] + sc.Sy[i]*sc.Sy[i + 2]
+                    + sc.Sz[i]*sc.Sz[i + 2])
+    sc.set_hamiltonian(h)
+    sc.maxm, sc.nsweeps, sc.cutoff = maxm, 12, 1e-12
+    return sc
+
+
+def hubbard(norb, version, maxm, U=2.0):
+    """The Hubbard chain at half filling on Spinful_Fermionic_Chain, whose
+    up and down orbitals sit on interleaved sites, so every hopping skips
+    a site."""
+    fc = fermionchain.Spinful_Fermionic_Chain(norb, itensor_version=version)
+    h = 0
+    for i in range(norb - 1):
+        h = h + fc.Cdagup[i]*fc.Cup[i + 1] + fc.Cdagdn[i]*fc.Cdn[i + 1]
+    h = h + h.get_dagger()
+    for i in range(norb):
+        h = h + U*(fc.Nup[i] - 0.5)*(fc.Ndn[i] - 0.5)
+    fc.set_hamiltonian(h)
+    fc.maxm, fc.nsweeps, fc.cutoff = maxm, 16, 1e-12
+    return fc
+
+
+def exact_curve(chain, B, nsteps=300):
+    """<GS|B^dag delta(w - H + E0) B|GS> on ES, broadened by DELTA, from the
+    sparse matrices of the chain's ED object."""
+    ed = chain.get_ED_obj()
+    H = ed.get_operator(chain.hamiltonian).tocsr()
+    e, v = sla.eigsh(H, k=2, which="SA", tol=1e-13)
+    o = np.argsort(e)
+    e, v = e[o], v[:, o]
+    assert e[1] - e[0] > 1e-6  # a unique ground state
+    g = v[:, 0]
+    b = ed.get_operator(B).tocsr() @ g
+    b = b - g*np.vdot(g, b)
+    nb = np.linalg.norm(b)
+    Q, al, be = [b/nb], [], []
+    for _ in range(nsteps):
+        w = H @ Q[-1] - e[0]*Q[-1]
+        al.append(np.vdot(Q[-1], w).real)
+        for _ in range(2):
+            for q in Q:
+                w = w - q*np.vdot(q, w)
+        bb = np.linalg.norm(w)
+        if bb < 1e-12:
+            break
+        be.append(bb)
+        Q.append(w/bb)
+    m = len(al)
+    ws, U = np.linalg.eigh(np.diag(al) + np.diag(be[:m - 1], 1)
+                           + np.diag(be[:m - 1], -1))
+    lor = DELTA/(np.pi*((ES[:, None] - ws[None, :])**2 + DELTA**2))
+    return lor @ (nb**2*np.abs(U[0])**2)
+
+
+def task_curve(chain, B, **kw):
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore", RuntimeWarning)
+        _, y, info = chain.get_dynamical_correlator(
+            submode="TASK", name=(B.get_dagger(), B), es=ES, delta=DELTA,
+            nkry=100, return_poles=True, **kw)
+    return np.real(y), info
+
+
+def error(y, ref):
+    return np.max(np.abs(y - ref))/np.max(np.abs(ref))
+
+
+@pytest.mark.parametrize("version", ["python", 3])
+def test_ritz_rounds_reach_ed_where_the_old_feeds_stall(version):
+    """The middle spin of a 12-site J1-J2 chain at maxm=8. Plain TASK is
+    0.27 of the peak off the exact curve, and the integer rounds of the
+    expansion stop at 0.14 after any number of rounds, since B|GS> and
+    H b are then inside the space (2103 to 2267 of 4095 states). The Ritz
+    feeds reach 9.4e-4, the error of the state itself (the exact spectrum
+    of B on the truncated state is 8.4e-4 off), at 3071 states, so the
+    space is not full: what moves the curve is the feed."""
+    sc = j1j2(12, version, 8)
+    sc.gs_energy()
+    B = sc.Sz[6]
+    ref = exact_curve(sc, B)
+    plain, _ = task_curve(sc, B)
+    rounds, _ = task_curve(sc, B, expand_bonds=8, expand_rounds=4)
+    auto, info = task_curve(sc, B, expand_bonds=8, expand_rounds="auto")
+    assert error(plain, ref) > 0.2
+    assert error(rounds, ref) > 0.1
+    assert error(auto, ref) < 2e-3
+    r = info["rounds"]
+    assert r["converged"] and r["change"] < task.EXPAND_TOL
+    assert info["dimension"] < 4095
+
+
+def test_the_certificate_does_not_see_the_state():
+    """The end orbital of a 12-site interleaved Hubbard chain at maxm=16,
+    where the state is the limit: the exact spectrum of B on the truncated
+    state (pad_bonds="full", the whole Hilbert space) is 5.9e-2 of the
+    peak off the exact curve. The rounds converge, with a change of 3e-5
+    between the last two, and their curve stays at the error of the state.
+    So the change certifies the expansion, and it is not an error bound."""
+    fc = hubbard(6, "python", 16)
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore", RuntimeWarning)
+        fc.gs_energy()
+    B = fc.Cdagup[0]
+    ref = exact_curve(fc, B)
+    floor, _ = task_curve(fc, B, pad_bonds="full")
+    auto, info = task_curve(fc, B, expand_bonds=16, expand_rounds="auto")
+    r = info["rounds"]
+    assert r["converged"]
+    assert error(floor, ref) > 2e-2
+    assert error(auto, ref) > 10*r["change"]
+    assert abs(error(auto, ref) - error(floor, ref)) < 0.2*error(floor, ref)
+
+
+def _random_mps(dims, chis, seed=3):
+    rng = np.random.default_rng(seed)
+    bonds = [1] + list(chis) + [1]
+    return [rng.normal(size=(bonds[l], d, bonds[l + 1]))
+            for l, d in enumerate(dims)]
+
+
+def _state(Ms):
+    psi = np.ones((1, 1))
+    for M in Ms:
+        psi = np.tensordot(psi, M, axes=(1, 0)).reshape(-1, M.shape[2])
+    return psi.ravel()
+
+
+def test_a_ritz_feed_keeps_the_state_and_adds_its_residual():
+    """A random MPS and a random Hermitian MPO: a Ritz vector of
+    P(H-E0)P fed to expand() adds directions, the state, E0 and both gauge
+    relations do not change, and the two-site part of its residual, which
+    is what the feed asks for, falls once its directions are in the space
+    (the Ritz vector of the larger space at the same pole)."""
+    rng = np.random.default_rng(5)
+    dims, chis = [2, 3, 3, 2, 3, 2], [2, 3, 3, 3, 2]
+    Ms = _random_mps(dims, chis)
+    ws_ = [1, 3, 3, 3, 3, 3, 1]
+    Ws = []
+    for l, d in enumerate(dims):
+        X = rng.normal(size=(ws_[l], d, d, ws_[l + 1]))
+        Ws.append(0.5*(X + X.transpose(0, 2, 1, 3)))
+    Wb = [np.eye(d).reshape(1, d, d, 1) for d in dims]
+    Wb[2] = rng.normal(size=(1, 3, 3, 1))
+    t0 = task.TangentSpace(Ms, Ws)
+    ts = task.TangentSpace(Ms, Ws)
+    ws, wt, U, (store, m) = task.poles(ts, ts.project_operator(Wb), 30)
+    k = int(np.argmax(np.abs(wt)))
+    T = task.ritz_vector((ts, store, m), U[:, k])
+    before = ts.two_site_variance(T)/ts.norm(T)**2
+    added = ts.expand(4, [], feeds=(), extra=[T])
+    assert sum(added) > 0
+    assert ts.e0 == pytest.approx(t0.e0, abs=1e-12)
+    for A, Bt in zip(ts.As, ts.Bs):
+        a, d, b = A.shape
+        X = A.reshape(a*d, b)
+        assert np.allclose(X.conj().T @ X, np.eye(b), atol=1e-12)
+        Y = Bt.reshape(Bt.shape[0], -1)
+        assert np.allclose(Y @ Y.conj().T, np.eye(Bt.shape[0]), atol=1e-12)
+    ref = _state(t0.Cs[:1] + t0.Bs[1:])
+    for l in range(len(Ms)):
+        got = _state(ts.As[:l] + [ts.Cs[l]] + ts.Bs[l + 1:])
+        assert np.max(np.abs(got - ref)) < 1e-12
+    w2, wt2, U2, (store2, m2) = task.poles(ts, ts.project_operator(Wb), 30)
+    k2 = int(np.argmin(np.abs(w2 - ws[k])))
+    T2 = task.ritz_vector((ts, store2, m2), U2[:, k2])
+    assert ts.two_site_variance(T2)/ts.norm(T2)**2 < before
+
+
+def test_the_rounds_need_one_curve():
+    """expand_rounds="auto" stops on the curve of one correlator: get_poles
+    needs es and delta for it, and a route that has no such curve (a
+    spectrum of several operators) refuses it before any solve."""
+    sc = j1j2(6, "python", 8)
+    with pytest.raises(ValueError, match="es= and delta="):
+        taskdmrg.get_poles(sc, name=(sc.Sz[2], sc.Sz[2]), expand_bonds=4,
+                           expand_rounds="auto")
+    with pytest.raises(ValueError, match="expand_rounds"):
+        task.spectrum_from_arrays([], [], [], 10, expand_bonds=4,
+                                  expand_rounds="auto")
