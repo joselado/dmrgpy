@@ -8792,10 +8792,27 @@ runs again at keep/2 (with `keep_check=False`, the same twists) and warns
 above `KEEP_SUB_TOL` on the change of E_sub_mean; the change of the curve
 is only reported, since the continuum converges in windows of keep. A
 run with no coupling in its arguments (`coupled` in the certificate,
-from JK, Jz or tD) has E_sub None and skips the checks of the edge. Route B,
-for an asymmetric band or level, keeps the fermion parity only and is not
-built; the MPS head with a gap is phase 7 of the plan
-(`tests/test_nrg_pairing*.py`).
+from JK, Jz or tD) has E_sub None and skips the checks of the edge.
+
+Route B (phase 4), for an asymmetric band, potential scattering or a
+level at any eps_d, runs on the physical chain with the labels
+(Q mod 2, 2Sz): `nrgpairing.routeb_poles`, `routeb_anderson_poles` and
+`pairing_spectrum(route=)`, chosen by `pairing_route` from the record of
+the call. The engine part is in `nrgspectral` and `nrgthermo`: one helper,
+`nrgthermo._shifted`, adds two labels with the first entry modulo 2, and
+`_components`, `_block_hamiltonian`, `_carry`, `_site_f` and
+`_shell_from_dense` call it; `iterate(delta=)` and
+`spectral_poles(delta=)` put the pairing of each added site into the
+step, and the modulus is on exactly when delta is given, against a start
+shell that records `info["charge_mod"]` (`_shell_from_dense(mod=2)`,
+`fermion_impurity_shell(parity=True)`), so a call without delta is the
+old code bit for bit. `spectral_poles(env_logz=)` gives the full density
+matrix the partition function of each later site at T, of which env_eps
+is a special case; Route B passes that of eps_k N + Delta (pair + h.c.).
+Its output is that of Route A through `_assemble`, with no mirror and
+the drift partner of the same label. It does not run on multiplets yet
+(phase 5), nor through `ysr.get_stm_spectrum`; the MPS head with a gap
+is phase 7 of the plan (`tests/test_nrg_pairing*.py`).
 
 ### 4.8g Several spins on a superconductor: the surrogate bath (`ysrtk/surrogate.py`)
 

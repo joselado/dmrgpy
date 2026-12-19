@@ -429,6 +429,48 @@ Where does the chain stop by default?
 - At the first shell whose drift is below a tolerance: no fixed number,
   but the last shell is then decided after its carry.
 
+### Phase 4, measured
+
+Route B is built (`nrgpairing.routeb_poles`, `routeb_anderson_poles`,
+`pairing_spectrum(route=)`, and `iterate(delta=)` with the parity
+labels in `nrgspectral`). Five points of section 2 were not right as
+written.
+
+- `_flip_average` does not need the label helper: the flip of
+  (Q, 2Sz) to (Q, -2Sz) adds nothing, so it reads the parity labels as
+  they are.
+- The full density matrix does change at T > 0. A later site keeps its
+  gap at every scale, so it counts with its own partition function,
+  z_k = exp((E_k - eps_k)/T) (1 + exp(-E_k/T))^2 with
+  E_k = sqrt(eps_k^2 + Delta^2), its onsite energy included
+  (`site_log_partition`, `spectral_poles(env_logz=)`). A decoupled tail
+  with eps_k != 0 is exact to 6e-15 with it, 1.9e-3 off with Delta alone
+  and 2.9e-4 off with the 4 states at zero energy of a normal chain.
+- "Bit for bit at Delta = 0" holds because the entry drops the modulus
+  at Delta = 0. The merged labels with no pairing give the charge route
+  to 4e-14 of the resolvent only.
+- The merge of `fermion_impurity_shell` sorts the energies of a merged
+  label again and moves every block with them, since the truncation
+  keeps the first states of a label; Sp is dropped until phase 5.
+- The cost is below the estimate of ten. On one spin at Delta = 0.1 the
+  sum of d^3 of the eigensolver is 7.7, 8.5 and 9.2 times that of Route
+  A at keep 400, 1000 and 2000, but the time is 1.3, 3.3 and 4.8 times,
+  since Route A spends much of its time on many small blocks.
+
+On the flat band the two routes give one curve to 7e-13 of the peak and
+one subgap energy to 2e-15 Delta, from keep 100 to 2000, so the cut by
+keep falls in a gap of the spectrum there. The sign of a uniform Delta
+is a gauge of every normal spectrum, so the dense tests fix only the
+sign of the pairing of site 0 in the start shell against that of the
+step. The drift matches a level by its index in its label, and a merged
+label holds more bound states than a label of Route A. Where two of them
+cross between shell N - 2 and shell N, the drift reads the change of the
+sorted energies, which is smaller than that of the levels, so it can
+read low there; this is not measured.
+Left for phase 5: Route B on multiplets (`su2=True` raises, "auto"
+takes the abelian labels), and for the public entry, `ysr` on a chain
+that Route A refuses.
+
 ## 9. What was read
 
 NRG Ljubljana (GPL-3.0-or-later, the clone of 2026-12-18): the two docs
