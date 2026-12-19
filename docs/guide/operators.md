@@ -86,13 +86,16 @@ Every call of this page, and every call that takes a state, such as
 `vev(A, wf=wf)` and `set_gs(wf)`, accepts an MPS made on another chain with
 the same sites: a copy of the chain, a chain on another DMRG backend, a
 chain inside a conserved sector or outside of it. The state is converted
-exactly where it enters, with its norm. Two states of one sector stay in
-the sector, and a sector state that meets a dense one becomes dense.
+where it enters, with its norm, and exactly unless it enters a sector
+from outside. Two states of one sector stay in the sector, and a sector
+state that meets a dense one becomes dense.
 
 A chain with a conserved sector takes a state of the full Hilbert space
 only when the state has a definite charge, for example a ground state
-solved without a sector. A weight outside the sector above $10^{-6}$ of
-the norm squared stops the call, and the message gives the weight. This
+solved without a sector. It enters by its projection on the sector,
+compressed at the cutoff of the chain. A weight outside the sector above
+$10^{-6}$ of the norm squared stops the call, and the message gives the
+weight. This
 happens at a small bond dimension when a close multiplet mixes into the
 solved state. `sc0.import_mps(wf)` makes the conversion explicitly, and
 `project=True` keeps the part of the state inside the sector.

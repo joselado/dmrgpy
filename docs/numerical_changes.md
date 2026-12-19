@@ -4939,8 +4939,11 @@ NH-DMRG, where it printed under `verbose` before.
 ## The 2026-12-19 states of another backend, chain or storage
 
 A state may now meet a chain other than the one that made it, and it is
-converted exactly where it enters (`mpsinterop.py`, `docs/development.md`
-4.18). No number computed from a state on its own chain changes. What
+converted where it enters (`mpsinterop.py`, `docs/development.md` 4.18),
+exactly except that a dense state enters a sector by its projection,
+compressed at the chain's cutoff (a ground state of 100 sites at maxm 64
+with 3e-8 outside lowered its energy by 1.3e-6 of -44 doing so). No
+number computed from a state on its own chain changes. What
 raised now returns, and one call that ran now raises:
 
 | Call | Was | Now |

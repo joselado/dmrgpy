@@ -336,6 +336,11 @@ def copied():
 def moved():
     fc = chain(); fc.set_conserved_sector(Nf=2); wf = fc.get_gs()
     fc.set_conserved_sector(Nf=4); return fc, wf
+def dense_on_sector(): # the dense ground state is at Nf=3
+    wf = chain().get_gs(); fc = chain(); fc.set_conserved_sector(Nf=3)
+    return fc, wf
+def sector_on_dense():
+    fc = chain(); fc.set_conserved_sector(Nf=3); return chain(), fc.get_gs()
 one = multioperator.identity()
 CALLS = [
  ("vev", lambda c, w: c.vev(c.N[2], wf=w)),
@@ -354,7 +359,9 @@ CALLS = [
           rootndmrg.rootn_resolvent(c, c.N[2], c.N[2], 0.5, 0.3, N=2,
                                     nkry=3, wf0=w))),
 ]
-for case, make in (("copied", copied), ("moved", moved)):
+for case, make in (("copied", copied), ("moved", moved),
+                   ("dense on sector", dense_on_sector),
+                   ("sector on dense", sector_on_dense)):
     for name, call in CALLS:
         fc, wf = make()
         try:
@@ -370,9 +377,11 @@ for case, make in (("copied", copied), ("moved", moved)):
 @pytest.mark.parametrize("iv", [pytest.param(3, marks=needs_v3), "python"])
 def test_no_method_aborts_on_a_state_of_another_session(iv):
     """Every method that takes a state, given the state of a copy of the
-    chain or of another conserved sector, returns or raises a Python
-    exception, in a fresh interpreter so that an abort fails the test: the
-    copy is converted and answers, the other sector answers where the
+    chain, of another conserved sector, a dense state on a sector chain or
+    a sector state on a dense chain, returns or raises a Python exception,
+    in a fresh interpreter so that an abort fails the test (a sector state
+    against a dense one crashed v3 in innerC): the copy and the two
+    storages are converted and answer, the other sector answers where the
     operation goes dense and refuses where it needs the sector"""
     import os, subprocess, sys
     src = os.path.join(os.path.dirname(os.path.dirname(
@@ -383,9 +392,12 @@ def test_no_method_aborts_on_a_state_of_another_session(iv):
                                p.stderr[-2000:])
     out = [line.split("|") for line in p.stdout.splitlines()
            if line.count("|") == 2]
-    assert len(out) == 26, p.stdout
+    assert len(out) == 52, p.stdout
+    # these two refuse any state on a chain with a sector (dense only)
+    dense_only = ("hadamard", "imaginary time")
     for case, name, kind in out:
-        if case == "copied":
-            assert kind == "returned", (name, kind)
-        else:
+        if case == "moved" or (case == "dense on sector"
+                               and name in dense_only):
             assert kind in ("returned", "ValueError"), (name, kind)
+        else:
+            assert kind == "returned", (case, name, kind)
