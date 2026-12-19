@@ -406,6 +406,46 @@ _ROWS_SINCE_GATE = (
                      "test_cells_give_the_curve_of_the_raw_poles",
                      "tests/test_nrg_adaptive_broadening.py::"
                      "test_the_resonant_level_against_the_continuum")),
+    # 4. The STM spectrum with a superconducting bath by the exact NRG,
+    # Route A of docs/nrg_pairing_plan.md (nrgpairing.py): the rotated
+    # frame at particle-hole symmetry, where the pairing is a staggered
+    # potential and the charge of the frame is conserved. Pure NumPy, no
+    # MPS backend. Reached by ysr.get_stm_spectrum(submode="NRG") on a
+    # chain with a gap (kondo_chain, spin_chain_on_metal with one lead),
+    # and by its functions for spins and for clusters (an Anderson level,
+    # a bipartite cluster). Checked against dense ED of the physical model
+    # with the pairing written out, for spins, a level with the vertex
+    # d^dag + q f^dag_0 and a two-orbital cluster, at T = 0 and T > 0,
+    # on spin multiplets against the abelian labels, and the subgap
+    # energy against DMRG sector solves on 20 sites. Experimental
+    # until the author reads its gate; Route B (the general one) is not
+    # built.
+    Capability("stm.nrg_pairing", 4, (_A, _A, _A),
+               functions=("nrgpairing:pairing_poles",
+                          "nrgpairing:pairing_spectrum",
+                          "nrgpairing:cluster_pairing_poles",
+                          "nrgpairing:chain_stm_spectrum"),
+               experimental=True,
+               gate=("tests/test_nrg_pairing.py::"
+                     "test_untruncated_route_a_equals_physical_ed",
+                     "tests/test_nrg_pairing.py::"
+                     "test_kondo_chain_with_a_gap_against_its_ed_stm_"
+                     "spectrum",
+                     "tests/test_nrg_pairing.py::"
+                     "test_subgap_energy_is_that_of_the_sector_solves",
+                     "tests/test_nrg_pairing_cluster.py::"
+                     "test_anderson_level_against_physical_ed",
+                     "tests/test_nrg_pairing_cluster.py::"
+                     "test_bipartite_cluster_against_physical_ed",
+                     "tests/test_nrg_pairing_su2.py::"
+                     "test_multiplets_give_the_poles_of_the_abelian_route",
+                     "tests/test_nrg_pairing_stm.py::"
+                     "test_the_public_route_is_route_a_on_the_record_of_"
+                     "the_chain",
+                     "tests/test_nrg_pairing_stm.py::"
+                     "test_route_a_against_dmrg_at_a_larger_size",
+                     "tests/test_nrg_pairing_stm.py::"
+                     "test_the_public_route_on_a_short_chain_is_ed")),
     # 4. The same cluster with an MPS head in place of the exact first
     # shell (nrgclustermps.py): DMRG in (Nf, 2Sz) sectors on the cluster
     # and the first Wilson sites, handed over to the NRG tail. Needs

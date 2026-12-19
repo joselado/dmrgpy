@@ -1399,7 +1399,10 @@ def twin_chain(fc, z):
     nsweeps, cutoff and noise. A spin-1/2 kondo_chain becomes the
     spin_chain_on_metal of one spin, the same Hamiltonian, and an
     anderson_spin_chain the anderson_spin_chain with fc's ed, U and tD."""
-    from .ysr import spin_chain_on_metal, anderson_spin_chain
+    from .ysr import (spin_chain_on_metal, anderson_spin_chain,
+                      check_built_hamiltonian)
+    check_built_hamiltonian(fc, "submode=\"NRG\" on twisted meshes "
+                            "(twin_chain)")
     ns, wil = _layout(fc)
     wp = getattr(fc, "wilson_params", None)
     if wp is None:
@@ -1509,6 +1512,9 @@ def get_stm_spectrum(fc, es, U=0.0, head="dmrg", nz=1, b=None, omega0=None,
                              % (", ".join(bad), "is" if len(bad) == 1
                                 else "are", "it" if len(bad) == 1
                                 else "them"))
+    if head == "exact": # the start shell is built from the record
+        from .ysr import check_built_hamiltonian
+        check_built_hamiltonian(fc, "submode=\"NRG\" with head=\"exact\"")
     if b is None:
         b = 0.8 if nz == 1 else (0.6 if nz < 4 else 0.4)
     ns, wil = _layout(fc)
