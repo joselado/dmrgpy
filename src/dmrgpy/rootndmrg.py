@@ -94,6 +94,9 @@ def rootn_resolvent(self,A,B,omega,eta,N=8,nkry=20,wf0=None,Hmpo=None,
     principal branch). `seed` is _seed_basis of B|GS>, shared by every
     frequency."""
     if wf0 is None: wf0 = self.get_gs()
+    else: # a state of another backend, chain or storage
+        from . import mpsinterop
+        wf0 = mpsinterop.native(self,wf0)
     if Hmpo is None: Hmpo = self.toMPO(self.hamiltonian)
     e0 = self.e0
     if seed is None: seed = _seed_basis(self,Hmpo,B*wf0,nkry)
@@ -150,6 +153,9 @@ def rootn_correction_vector(self,A,B,omega,eta,N=8,nkry=20,
     imaginary part. (2026-09 audit, finding #5.)
     """
     if wf0 is None: wf0 = self.get_gs()
+    else: # a state of another backend, chain or storage
+        from . import mpsinterop
+        wf0 = mpsinterop.native(self,wf0)
     if Hmpo is None: Hmpo = self.toMPO(self.hamiltonian)
     if seed is None: seed = _seed_basis(self,Hmpo,B*wf0,nkry)
     gp = rootn_resolvent(self,A,B,omega,eta,N=N,nkry=nkry,

@@ -37,30 +37,38 @@ sweep of block SVDs that gives every bond state a definite charge of the
 block left of it, the entries of the last tensor off the target charge
 dropped, and a block-wise sweep back. The weight it drops, read directly
 as the norm of those entries (Grading.last_outside), is refused above
-sector_tolerance(L) = 8 eps sqrt(L) of the norm squared, the rounding of
-a norm squared (the estimate of MPSSum), since a smaller weight changes
-no number computed from the state. Dense ground states solved on v3 and
-"python" had 1e-26 to 6e-21 of their weight outside their sector (J1-J2
-Heisenberg chains of 8 to 40 sites, maxm 32 to 64, a native Hubbard chain
-of 6 sites, D22, 2026-12-19). On "python" the graded state is the native
-one; v3 takes the graded arrays with one witness per bond state
-(Chain::mps_from_graded_arrays), from which it computes the QN blocks.
+SECTOR_IMPORT_TOL = grading.LOSS_TOL = 1e-6 of the norm squared, the bound
+the package already holds a state of a sector to (Grading.grade,
+rebase_sector_mps, the settle of a "python" sector solve). Not the
+rounding of a norm: a dense ground state solved at a bond dimension that
+truncates is out of its sector at the level of its truncation, which the
+dense SVD mixes across the charges of a degenerate group. Measured on D22
+(2026-12-19), J1-J2 Heisenberg chains, three solves each: 1e-28 to 2e-23
+at 24 sites and maxm 8 or 16, 1e-17 to 2e-13 at 40 sites and maxm 12, and
+at 60 sites and maxm 16 4e-11 to 6e-11 on v3 and 8.8e-8 on "python";
+julia_live at 24 sites and maxm 16 up to 1.3e-8 in 10 solves. Those
+chains had a small field that lifts the spin multiplets; without it the
+40-site chain at maxm 12 had 1.1e-5 to 1.4e-5 outside in 4 of 4 "python"
+solves, since at a small bond dimension the variational state mixes the
+singlet with the close triplet, and such a state raises. States held
+in a sector by a backend (a solve, an operator applied, a sum, TDVP
+steps, at a maxm that truncates) were at most 1.2e-19 off theirs. A state
+of mixed charge is far above the bound (a ground state plus S^x_0 of it
+has 0.2 outside S^z = 0), and project=True keeps the part inside. On
+"python" the graded state is the native one; v3 and julia_live take the
+graded arrays with one witness per bond state
+(Chain::mps_from_graded_arrays, arrays.jl), from which they compute the
+QN blocks.
 """
 
 import numpy as np
 
 from . import mps
 
-# The bound on the weight outside a sector, relative to the norm squared,
-# times sqrt(L): the rounding estimate of a norm squared of MPSSum
-# (mpssum.py, .claude/rules/mps-algebra.md).
-SECTOR_TOL_FACTOR = 8*np.finfo(float).eps
-
-
-def sector_tolerance(n):
-    """The largest weight outside a sector, relative to <psi|psi>, that an
-    import into the sector drops without a word, for a chain of n sites"""
-    return SECTOR_TOL_FACTOR*np.sqrt(max(int(n), 1))
+# The largest weight outside a sector, relative to <psi|psi>, that the
+# import of a state into the sector drops without a word: the bound of
+# grading.LOSS_TOL, see the module docstring for the measurements.
+SECTOR_IMPORT_TOL = 1e-6
 
 
 class SectorWeightError(ValueError):
@@ -258,15 +266,14 @@ def _graded(chain, arrays, project, sites=None):
             "the state is zero, so it has no part in the sector %s"
             % sectortk._sector_string(sector), 1.0)
     weight = g.last_outside
-    tol = sector_tolerance(len(arrays))
+    tol = SECTOR_IMPORT_TOL
     if weight > tol and not project:
         raise SectorWeightError(
             "the state has a weight %.3e outside the conserved sector %s of "
-            "this chain (relative to its norm squared; the bound is %.1e, the "
-            "rounding of a norm). Its part in the sector is "
-            "chain.import_mps(wf, project=True), or leave the sector with "
-            "promote_to_dense()" % (weight, sectortk._sector_string(sector),
-                                    tol), weight)
+            "this chain (relative to its norm squared; the bound is %.0e). "
+            "Its part in the sector is chain.import_mps(wf, project=True), "
+            "or leave the sector with promote_to_dense()"
+            % (weight, sectortk._sector_string(sector), tol), weight)
     return psi, g
 
 

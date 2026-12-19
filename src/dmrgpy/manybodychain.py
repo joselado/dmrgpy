@@ -802,14 +802,15 @@ class Many_Body_Chain():
           groundstate.mark_injected(self,self.wf0,
                   reconverge=(pending=="reconverge"),supplied=supplied)
   def import_mps(self,wf,project=False):
-      """The state wf as a state of this chain, exactly: wf may come from
+      """The state wf as a state of this chain: wf may come from
       another backend (v3, "python" or julia_live), from another chain
       with the same sites, or from another storage (a conserved sector or
       dense sites). The result is on this chain's conserved sector when
       one is set and dense otherwise, with the norm wf has; wf itself is
-      returned when it is already there. A state of dense storage enters a
-      sector when it has a definite charge: a weight outside the sector
-      above the rounding of its norm raises ValueError, naming the weight,
+      returned when it is already there. The conversion is exact, except
+      that a state of dense storage enters a sector by its projection: it
+      has to have a definite charge, and a weight outside the sector
+      above 1e-6 of its norm squared raises ValueError, naming the weight,
       and project=True returns the part of wf in the sector instead. A
       state of a chain with another site list raises ValueError. Every
       method that takes a state converts it this way on its own
