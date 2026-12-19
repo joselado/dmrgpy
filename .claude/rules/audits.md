@@ -137,3 +137,13 @@ the floor of the exact NH certificate, 5 sqrt(cutoff), was measured to
 30 sites only; and the "python" `TDVP_GSE` expansion, TDZ on the MPO
 route, CLIK-MPS and a loop of `A*wf` written by the user still draw seed
 0 at each operation.
+
+Left open on 2026-12-19, by the author's pick: the imaginary-time route
+on the 6-site PT chain in a field of 5e-5 (four levels within 1e-4 in Re)
+returns a near-tied level in about 4 of 30 fresh processes on v3, and
+`test_audit_2026_11_21_nh.py::test_default_nh_gs_energy_is_the_level_of_smallest_real_part[v3-0]`
+fails then. The rate is the same with and without the exact-sandwich
+energy of that day (4 of 30 each, D22), so the flake is older. It is the
+near-tie selection that the filter route fixed for itself on 2026-12-19
+(`docs/development.md`, the filter subsection), still open in
+`nhlevels.ground_pair`, whose lower-Ritz-value notice is still a `print`.
