@@ -223,7 +223,7 @@ below.
   relative to ||B|GS>||^2, and the share of the norm it removes from
   each vector of the pair, warn above `KPM_DOUBLING_TOL`. For an
   autocorrelator and an exact projector the three are the weight outside
-  the window; the local filter removes 0.6 to 20 times that weight. The
+  the window; the local filter removes 0.6 to 27 times that weight. The
   probe applies B at `kpmmaxm` and `kpmcutoff`, as the route does: at
   cutoff 0 v3 keeps bonds of 12 where at most 2 carry weight, and its
   filter removed 5e-4 to 1.2e-3 of B|GS> at 0.7, where the route's own
@@ -236,7 +236,10 @@ below.
   backends, on that chain at delta 0.05, 0.1 and 0.2, the 10-site J1-J2
   chain at J2=0.3, a 10-site t-t'-V chain and the cross pair (Sz_0,
   Sz_1): no curve within 0.8% of ED on its window warned, every curve
-  2.9% or more off did, in between either way. The healthy gap grows with
+  2.9% or more off did, in between either way; at 0.75 the 6-site curve
+  is 2.8% off and silent in every start (gap 1.9e-2), since the error of
+  the filter is not monotonic in `kpm_scale` (0.5%, 2.8%, 0.9% and 4e-6
+  at 0.7, 0.75, 0.8 and 0.85). The healthy gap grows with
   the number of moments, so at delta=0.05 the 6-site chain warns at the
   default 0.7 in 26 of 30 starts on v3 and 2 of 30 on `"python"`, with
   the curve 0.9% to 1.3% off. Raising `kpm_truncate_dK` does not help

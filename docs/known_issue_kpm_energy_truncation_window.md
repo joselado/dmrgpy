@@ -64,7 +64,7 @@ without changing them.
   of the norm it removes from each vector of the pair (`filter_change`).
   For an autocorrelator and an exact projector the three are the weight
   of the correlator outside the window. The local filter is not exact: it
-  removes 0.6 to 20 times that weight. It warns above 1e-3
+  removes 0.6 to 27 times that weight. It warns above 1e-3
   (`KPM_DOUBLING_TOL`).
 - The doubling gap of the accelerated recursion of an autocorrelator, the
   same reading as on the unfiltered route. The curve error is 0.3 to 5
@@ -92,6 +92,12 @@ backend at 0.1). At `delta=0.05` the healthy gap is larger, since it grows
 with the number of moments, and the 6-site chain warns at 0.7 in 26 of 30
 starts on v3 and 2 of 30 on `"python"`, with the curve 0.9% to 1.3% off.
 The cross pair is 5% to 9% off at 0.7 and warns there.
+
+The error of the filter is not monotonic in `kpm_scale`, and the gray
+zone has one case that is the same in every start: on the 6-site chain at
+`delta=0.1` the curve is 0.5% off at 0.7, 2.8% at 0.75, 0.9% at 0.8 and
+4e-6 at 0.85. At 0.75 the gap is 1.9e-2 and the filter removes 1.4e-5 of
+B|GS>, in 10 of 10 starts on each backend, so that curve stays silent.
 
 ## What is still open
 

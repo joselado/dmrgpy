@@ -26,7 +26,7 @@ changes the curve:
   ||t0|| ||t0'||, and the squared norm it removes from each of the two
   vectors, relative to its own. For an autocorrelator and a filter that
   is a projector the three are one number, the weight of the correlator
-  outside the window; measured, the local filter removes 0.6 to 20 times
+  outside the window; measured, the local filter removes 0.6 to 27 times
   that weight. Measured on 6- and 10-site chains, it is at most 6.4e-4
   where the curve is within 1% of ED on the same window, and 1.9e-3 or
   more on every curve 9% or more off because of the window. It is the
