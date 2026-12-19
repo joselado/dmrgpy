@@ -3985,8 +3985,9 @@ class Chain:
             self._check_kpm_moment(bk1, bound)
             am = a * 1.0
             a = ap * 1.0
-        if not self.kpm_energy_truncate:
-            self.kpm_doubling_gap = kpm_doubling_gap(out, direct)
+        # on the energy-filtered route too: kpmwindow.py judges it against
+        # its own tolerance, and v3's filtered loop stores it the same way
+        self.kpm_doubling_gap = kpm_doubling_gap(out, direct)
         return out
 
     @staticmethod

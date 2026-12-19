@@ -15898,9 +15898,10 @@ class Chain
     // amplitude and no warning at all. The sharp, unambiguous end of that
     // spectrum is the truncation annihilating the whole Chebyshev vector
     // (relative state change ~1); healthy runs on the same chain sit
-    // around 0.01-0.17. Only that regime is rejected here -- see
-    // docs/known_issue_kpm_energy_truncation_window.md for what is still
-    // silent between the two.
+    // around 0.01-0.17. Only that regime is rejected here; the band
+    // between the two warns from Python, through the doubling gap of the
+    // accelerated loop below and the filter applied to A|GS>
+    // (kpmwindow.py, docs/known_issue_kpm_energy_truncation_window.md).
     void
     check_kpm_truncation(double norm_before, double state_change_norm) const
         {
@@ -15930,6 +15931,10 @@ class Chain
         double bound = std::abs(mu0);
         out.push_back(mu0);
         out.push_back(mu1);
+        // the doubling gap of the filtered recursion, as in
+        // kpm_moments_accelerated: <vi|a_k> read directly against the
+        // doubled moment; kpmwindow.py judges it against its own tolerance
+        std::vector<Cplx> direct{mu0,mu1};
         for (int i=0;i<n/2;i++)
             {
             ap = density_apply_mpo(m,a,{"MaxDim",kpmmaxm,"Cutoff",kpmcutoff});
@@ -15944,12 +15949,18 @@ class Chain
             Cplx bk1 = 2.0*innerC(a,ap) - mu1;
             out.push_back(bk);
             out.push_back(bk1);
+            direct.push_back(innerC(vi,ap));
             // both moments of the step, since the pair is appended together
             check_kpm_moment(bk,bound);
             check_kpm_moment(bk1,bound);
             am = 1.0*a;
             a = 1.0*ap;
             }
+        double gap = 0.0;
+        auto kmax = std::min(out.size(),direct.size());
+        for (std::size_t k=2;k<kmax;k++)
+            gap = std::max(gap,std::abs(direct[k]-out[k]));
+        kpm_doubling_gap_ = gap/std::max(std::abs(mu0),1e-300);
         return out;
         }
 
@@ -15958,6 +15969,7 @@ class Chain
                 int kpmmaxm, double kpmcutoff, bool accelerate,
                 int dK, int n_sweeps, double threshold) const
         {
+        kpm_doubling_gap_ = -1.0; // not measured on the full route
         if (accelerate && same_mps(vi,vj,maxm_,cutoff_))
             return kpm_moments_truncated_accelerated(m,vi,n,kpmmaxm,kpmcutoff,dK,n_sweeps,threshold);
         return kpm_moments_truncated_full(m,vi,vj,n,kpmmaxm,kpmcutoff,dK,n_sweeps,threshold);

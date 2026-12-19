@@ -1,102 +1,119 @@
 # Known issue: `kpm_energy_truncate` with too small a `kpm_scale`
 
-**Status**: partially guarded, not fixed. Affects `itensor_version=3` and
-`itensor_version="python"`, only with the opt-in, off-by-default
-`kpm_energy_truncate=True`. `itensor_version=2` has no energy truncation
-at all (it now raises rather than ignoring the flag), and `mode="ED"`
-does not implement it either: it now raises `NotImplementedError` too,
-where it used to return the untruncated bandwidth-centred curve under the
-flag, and with it `mode.py`'s fallback for a 2-site `itensor_version=3`
-chain (2026-09-24 second-pass audit, finding 4).
+**Status**: guarded, not fixed (2026-12-19). The curve is the same as
+before. What changed is that a filtered run now checks itself and warns
+naming `kpm_scale` when its moments are not those of one spectrum
+(`src/dmrgpy/kpmwindow.py`, `tests/test_kpm_energy_window_check.py`).
+Affects `itensor_version=3` and `itensor_version="python"`, only with the
+opt-in, off-by-default `kpm_energy_truncate=True`. `itensor_version=2`
+and `mode="ED"` raise `NotImplementedError` under the flag, and with them
+`mode.py`'s fallback for a 2-site `itensor_version=3` chain (2026-09-24
+second-pass audit, finding 4).
 
 ## What happens
 
 KPM energy truncation (Holzner et al., PRB 83, 195115 (2011), Sec. III-B)
-projects the high-energy components out of each Chebyshev vector, so the
-recursion only has to resolve the part of the spectrum a correlator
-actually needs. Its premise is that the correlator's spectral weight lies
-inside the ground-state-anchored window `[E0, E0+Ws]` that `kpm_scale`
-sets. `kpm_scale` is precisely the knob that shrinks that window, and the
-whole point of the method is that shrinking it buys resolution.
+expands the correlator on the window `[E0, E0+Ws]` that `kpm_scale` sets,
+and projects the high-energy part out of every Chebyshev vector from
+`t_2` on, by a local Krylov projection, site by site. `t_0 = B|GS>` and
+`t_1 = H' t_0` are not filtered. The premise is that the weight of the
+correlator lies inside the window. Shrinking `kpm_scale` buys resolution,
+and it is also what breaks the premise.
 
-Push it past the point where the weight fits, and the discarded weight is
-not removed: it piles up at the window edges. The returned spectrum then
-peaks at roughly 0.96x the top of the retained window with several times
-the correct amplitude, and looks entirely plausible. On a 6-site
-Heisenberg chain, `<Sz_0 ; Sz_0>` at `delta=0.1`:
+When the window is too small, the local projection removes weight inside
+the window as well as outside it, and the moments no longer belong to one
+spectrum. The curve gets spikes at the window edges and wrong amplitudes,
+while every moment stays below its bound, so the bound check cannot see
+it. On the 6-site Heisenberg chain, `<Sz_0 ; Sz_0>` at `delta=0.1`, the
+accelerated recursion (the default) is 0.4% to 0.7% off ED on its own
+window at `kpm_scale=0.7`, 3% at 0.65, 9% at 0.6, 20% at 0.58 and 0.55,
+21% at 0.5 and 51% at 0.45. At 0.4 the filter wipes out a whole vector
+and the call raises. The audit's own case is `<Sz_2 ; Sz_2>` at
+`delta=0.3` on the same chain: 92.4% of its weight lies inside the window
+at `kpm_scale=0.60` and 90.3% at 0.55, and with the defaults
+`kpm_truncate_dK=10`, `kpm_truncate_nsweeps=3` it is 1% to 8% off at 0.7,
+33% to 37% at 0.65, and raises from 0.6 down on `"python"`.
 
-| `kpm_scale` | peak | exact peak | `max|y|` |
-|---|---|---|---|
-| 0.7 (default) | 0.489 | 0.489 | 1.11 |
-| 0.5 | 0.489 | 0.489 | 1.02 |
-| 0.4 | 0.000 | 0.489 | 1.73 |
-| 0.3 | 1.113 | 0.489 | 3.96 |
+Raising `kpm_truncate_dK` and `kpm_truncate_nsweeps` does not help: at
+`dK=30` and 10 sweeps the 6-site chain is 0.7% off at 0.7 and 21% at 0.6.
+Inside the band the result also changes from run to run: two runs of
+the same script on the same v3 build gave 6% and 21% at 0.58.
 
-Nothing warns. The moments stay bounded by `mu0` (at `kpm_scale=0.4` they
-become exactly periodic, `0.25, 0.141, 0.25, 0.141, ...`, i.e. all weight
-sitting at the rescaled band edges `x=+-1`), so neither
-`pyitensor/chain.py`'s `_check_kpm_moment` nor `mpscpp3`'s
-`check_kpm_moment` can fire -- their job is to catch moments that grow
-past the bound, and these do not.
-
-It is a cliff, not a gradual degradation. Between `kpm_scale=0.60` and
-`0.55` on the chain the audit measured, the fraction of spectral weight
-inside the window goes from 92.4% to 90.3% -- two percentage points -- and
-the answer goes from correct to garbage, at a constant number of moments.
-Under-convergence is not involved: the untruncated path at the same
-`kpm_scale` gives the right peak, and the numbers above are unchanged at
-the recommended `kpm_truncate_dK=30` / `nsweeps=10`.
-
-The algorithm itself is sound where its premise holds. On a 7-site chain
-with a decoupled `20*Sz[6]` term (bandwidth inflated, correlator width
-unchanged) truncation reproduces the exact peak down to `kpm_scale=0.15`.
+Note that "off" here is against ED on the route's own window: the poles
+inside the window, through the same kernel and the same number of
+moments, which is what an exact filter returns. The untruncated curve at
+the same `kpm_scale` is not a good reference at this level. Its window
+is twice as wide, so the Jackson kernel has another width at the same
+energy, and an exact filter is already 9% (6 sites) to 47% (10-site
+J1-J2) of the peak away from it at `kpm_scale=0.7`. Read without the
+kernel, the two agree there: the main peak sits within one or two points
+of the energy grid, and the weight in the window agrees to 1e-3.
 
 ## What is guarded now
 
-Both backends compute Holzner's Eq. (40)/(41) diagnostics
-(`avg_truncated_weight`, `state_change_norm`) inside the truncation and
-used to discard them at the call site. They are now checked: if a single
-truncation removes more than half of the Chebyshev vector it was given,
-the calculation raises instead of returning a spectrum.
+The call reads its accuracy three ways, after the moments are computed,
+without changing them.
 
-```
-RuntimeError: kpm_energy_truncate: the energy truncation removed 100.0% of
-a Chebyshev vector, i.e. essentially all of it -- the retained energy
-window is far too small for this correlator ...
-```
+- The first two moments against the exact brackets, the `kpmmaxm` check
+  of every KPM route (`kpmdmrg.check_kpm_first_moments`). It warns naming
+  `kpmmaxm`.
+- The weight outside the window. The route's own filter is applied to
+  `t_0 = B|GS>` with the route's own rescaled H. The weight it removes,
+  and the change of the first moment, relative to `||B|GS>||^2`, are the
+  certificate. For an exact projector the first number is the weight of
+  the correlator outside the window. It warns above 1e-3
+  (`KPM_DOUBLING_TOL`).
+- The doubling gap of the accelerated recursion of an autocorrelator, the
+  same reading as on the unfiltered route. The curve error is 0.3 to 5
+  times the gap, as there. A healthy filtered curve has a gap of order
+  1e-2, because the local projection has an error of its own, so the
+  tolerance is 3e-2 (`kpmwindow.KPM_WINDOW_GAP_TOL`). On v3 the filtered
+  loop computes the gap since this change, which needs a rebuild of the
+  extension (`python install.py --extension-only`).
 
-That catches the unambiguous end of the failure: healthy runs on the same
-chain sit at a relative state change of 0.01-0.17, while the broken ones
-annihilate the vector outright (0.67, 0.76, 1.00 in the table above).
-`kpm_scale=0.4` and `0.3` now raise on both backends; `0.7` and `0.5` are
-untouched.
+The warning is a `RuntimeWarning` that names `kpm_scale`, and also
+`kpmmaxm`, since a bond dimension that cuts the later vectors raises the
+gap too. The three numbers are kept as `chain.kpm_window_certificate`.
 
-## What is still silent
+Measured with the accelerated recursion at `delta=0.1`, on the 6-site
+Heisenberg chain, the 10-site J1-J2 chain at J2=0.3 (`<Sz_4 ; Sz_4>`) and
+the 10-site spinless chain with first- and second-neighbour hopping and a
+nearest-neighbour V (`<C_4 ; Cdag_4>`), on both backends: no curve within
+1.1% of ED on its window warns, and every curve 1.7% or more off warns.
+At `delta` 0.05 and 0.2, curves up to 2.1% off stay silent, and every
+curve 3.6% or more off warns. On the 6-site chain at `kpm_scale=0.7` the
+gap is 7.7e-3 to 1.6e-2 over 30 starts on each backend, and none warns.
 
-The band between "clearly fine" and "vector annihilated". A run that
-discards, say, 10-15% of the weight can still shift the peak while the
-relative state change stays modest, and no threshold on this diagnostic
-alone separates that from a legitimately aggressive truncation. Fixing it
-properly means comparing the retained window against where the
-correlator's weight actually is -- a spectral estimate the method does not
-currently make.
+## What is still open
 
-Practical guidance until then: **treat `kpm_energy_truncate=True` as
-requiring a check against the untruncated result at the same
-`kpm_scale`**, rather than as a free accuracy knob. If the peak moves,
-the window is too small. Note also that truncation is measurably *slower*
-than not truncating on both backends here (see the ROADMAP entry), so it
-is a paper-fidelity/regime feature rather than a default worth reaching
-for.
+- The full recursion (`kpm_accelerate=False`) and a cross pair have no
+  doubling gap, and only the weight outside the window reads them. It
+  sees `t_0` only, so a curve 2.4% off stays silent there, and so does
+  one 11% off when `kpmmaxm` cuts the later vectors and not `t_0` (10-site
+  J1-J2 chain, `kpmmaxm=8`). The unfiltered full recursion has the same
+  limit.
+- The accelerated recursion forms its moments by the doubling formula
+  with the unfiltered `mu_0` and `mu_1`. Even with an exact projector,
+  this shifts every later moment by the weight outside the window, which
+  shows up as a line at the window edges. Fixing it changes the curve, so
+  it was left as a lead: filter `t_0` and `t_1` too, or use the filtered
+  `mu_0` and `mu_1` in the doubling formula.
+- The check warns, it does not fix the curve. In the band the answer is
+  to raise `kpm_scale`, or to set `kpm_energy_truncate=False`. The
+  filtered route is also slower than the plain one on both backends (see
+  the ROADMAP entry), so it is a regime feature, not an accuracy knob.
 
 ## Where the code is
 
-- `src/dmrgpy/pyitensor/chain.py::_maybe_energy_truncate` (the guard) and
-  `src/dmrgpy/pyitensor/kpm_energy_truncation.py::energy_truncate` (the
-  diagnostics)
-- `src/dmrgpy/mpscpp3/chain_session.h::check_kpm_truncation`, called from
-  `kpm_moments_truncated_full` / `kpm_moments_truncated_accelerated`
-- dispatch: `src/dmrgpy/kpmdmrg.py::dynamical_correlator_moments`
+- `src/dmrgpy/kpmwindow.py`: the probe, the check and the certificate,
+  called from `kpmdmrg.dynamical_correlator_moments`.
+- `src/dmrgpy/pyitensor/chain.py::_maybe_energy_truncate` and
+  `src/dmrgpy/mpscpp3/chain_session.h::check_kpm_truncation`: the raise
+  when one truncation removes more than half of a vector.
+- The doubling gap: `pyitensor/chain.py::_kpm_moments_accelerated` and
+  `chain_session.h::kpm_moments_truncated_accelerated`.
+- `src/dmrgpy/pyitensor/kpm_energy_truncation.py` and
+  `chain_session.h::kpm_energy_truncate`: the local projection.
 
 Found by the 2026-08 cross-backend audit; the full reproduction is in
 `docs/audit_2026_08_hole_hunt.md`.

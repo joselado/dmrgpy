@@ -6811,9 +6811,11 @@ formula. They agree when the vectors are not truncated. The session
 reports their largest difference relative to mu_0 as
 `kpm_doubling_gap`, and the call warns naming `kpmmaxm` when it is above
 `KPM_DOUBLING_TOL` = 1e-3 of the total weight. A cross correlator has no
-such second estimate at no cost, so it is not judged this way, and the
-`kpm_energy_truncate` route skips the check. The rule and its
-measurements are in `.claude/rules/dynamics.md`.
+such second estimate at no cost, so it is not judged this way. The
+`kpm_energy_truncate` route reads the same gap with its own tolerance,
+together with the weight its filter removes from B|GS>
+(`kpmwindow.py`, `docs/known_issue_kpm_energy_truncation_window.md`).
+The rules and their measurements are in `.claude/rules/dynamics.md`.
 
 **Moment extrapolation** (`kpm_extrapolate`, `algebra/kpmextrapolate.py`).
 With `kpm_extrapolate = True` (default False) the moments are computed

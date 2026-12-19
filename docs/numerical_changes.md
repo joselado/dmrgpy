@@ -4935,3 +4935,20 @@ and 6e-12 to 2e-11 now. On the PT chain the error went from 5.7e-6 to
 contraction, 1 to 4 ms against 3 to 7 s for the pair. A failed
 imaginary-time route now warns (`UserWarning`) naming the switch to
 NH-DMRG, where it printed under `verbose` before.
+
+## The 2026-12-19 check of the energy-filtered KPM
+
+No number changes. A KPM call with `kpm_energy_truncate=True` (v3 and
+"python") now checks its moments and warns naming `kpm_scale` when the
+window is too small for the correlator, where it used to return a wrong
+curve with no warning (`docs/known_issue_kpm_energy_truncation_window.md`).
+The warning is a `RuntimeWarning`, and the numbers are kept as
+`chain.kpm_window_certificate`. It fires on the weight the filter removes
+from B|GS> or the change of its first moment above 1e-3, or on the
+doubling gap of the accelerated recursion above 3e-2. On the 6-site
+Heisenberg chain, `<Sz_0 Sz_0>` at `delta=0.1`, it is silent at the
+default `kpm_scale=0.7`, where the curve is within 0.7% of ED on its own
+window, and warns at 0.6 and below, where it is 9% to 51% off. The filtered route also runs the check of
+its first two moments against the exact ones, which warns naming
+`kpmmaxm`, as on every other KPM route. On v3 the gap needs the extension
+rebuilt (`python install.py --extension-only`).

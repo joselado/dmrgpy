@@ -3,6 +3,7 @@ paths:
   - "src/dmrgpy/dynamics.py"
   - "src/dmrgpy/dynamicstk/**"
   - "src/dmrgpy/kpmdmrg.py"
+  - "src/dmrgpy/kpmwindow.py"
   - "src/dmrgpy/cvm.py"
   - "src/dmrgpy/cvmexplicit.py"
   - "src/dmrgpy/algebra/kpm.py"
@@ -101,9 +102,15 @@ below.
   n of `get_excited_states` is checked against `excited.sector_dimension`
   (`test_audit_2026_12_06_leads2.py`).
 - KPM checks mu_0 and mu_1 of its recursion against the exact brackets
-  on every route but `kpm_energy_truncate`, and the distribution follows
-  `kpmmaxm` with the truncation check
+  on every route, the energy-filtered one included, and the distribution
+  follows `kpmmaxm` with the truncation check
   (`test_audit_2026_12_10_kpm_session.py`).
+- The energy-filtered KPM (`kpm_energy_truncate`) warns naming
+  `kpm_scale` when its filter removes more than 1e-3 of B|GS> or moves
+  mu_1 by more, or when the doubling gap of its accelerated recursion is
+  above `KPM_WINDOW_GAP_TOL` = 3e-2 (`kpmwindow.py`); do NOT judge that
+  gap at 1e-3, and do NOT probe with vectors applied at cutoff 0
+  (`test_kpm_energy_window_check.py`).
 - The `kpm_energy_truncate` flag reaches the session for its own KPM
   call only and is pushed off in a `finally`; do NOT leave it on the
   session (`test_audit_2026_12_18b_session.py`).
@@ -161,8 +168,9 @@ below.
   warned above 0.5%. Do NOT put a floor back, and
   do NOT loosen the tolerance to quiet a test. `julia_live` has the same
   check since 2026-12-15 (`kpm.jl` returns the direct overlaps, Python
-  computes the gap). Open: v2, the non-Hermitian KPM, a cross correlator
-  and `kpm_energy_truncate` have no such check
+  computes the gap). The energy-filtered route reads the gap since
+  2026-12-19, with its own tolerance (below). Open: v2, the non-Hermitian
+  KPM and a cross correlator have no such check
   (`test_audit_2026_12_06_size.py`). The sum of two MPS on `julia_live` is
   the direct sum compressed by SVD (`summps`), never ITensorMPS's
   density-matrix `add`, which truncates relative to the weight of the two
@@ -186,7 +194,8 @@ below.
   mu_k = mu_0 T_k(mu_1/mu_0), where the doubling identity holds exactly:
   on v3 at `kpmmaxm` 2 and 3 on 10-site XX and Heisenberg chains the gap
   was 1e-14 with the spectrum 1.5 to 1.95 of its peak off ED. So every
-  KPM route on v3 and `"python"` (`kpm_energy_truncate` excepted) compares
+  KPM route on v3 and `"python"` (`kpm_energy_truncate` too since
+  2026-12-19, where t_0 and t_1 are not filtered) compares
   mu_0 and mu_1 of the recursion with those of the vectors applied with
   nothing truncated and the MPO bracket of the expanded operator
   (`kpmdmrg.check_kpm_first_moments`, `correlator_first_moments`), and
@@ -196,6 +205,43 @@ below.
   moments. `julia_live` has it too since 2026-12-15
   (`kpm.jl::kpm_first_moments_exact`). Do NOT put a floor on `kpmmaxm` instead
   (`test_audit_2026_12_10_kpm_session.py`).
+- **The energy-filtered KPM checks itself** (2026-12-19,
+  `kpmwindow.py`, `docs/known_issue_kpm_energy_truncation_window.md`).
+  The route filters every Chebyshev vector from t_2 on by a local Krylov
+  projection, and t_0 = B|GS> and t_1 are not filtered. When the window
+  `kpm_scale` sets is too small, the filter removes weight inside the
+  window too, the moments stay below their bound, and the curve came
+  back wrong and silent: on the 6-site Heisenberg chain, <Sz_0 Sz_0> at
+  delta=0.1, 3% off ED on its own window at kpm_scale 0.65, 9% at 0.6,
+  20% at 0.58 and 51% at 0.45, where it is 0.4% to 0.7% off at 0.7. Two
+  readings now warn naming `kpm_scale` (and `kpmmaxm`, which raises the
+  gap too), as a RuntimeWarning, with the numbers kept as
+  `chain.kpm_window_certificate`. The probe applies the route's own
+  filter to B|GS> with the route's own H': the weight it removes and the
+  change of mu_1, relative to ||B|GS>||^2, warn above `KPM_DOUBLING_TOL`;
+  for an exact projector the first is the weight outside the window. The
+  probe applies B at `kpmmaxm` and `kpmcutoff`, as the route does: at
+  cutoff 0 v3 keeps bonds of 12 where at most 2 carry weight, and its
+  filter removed 5e-4 to 1.2e-3 of B|GS> at 0.7, where the route's own
+  vector loses 1.4e-5. The doubling gap of the accelerated recursion,
+  which v3's filtered loop computes since this change, warns above
+  `KPM_WINDOW_GAP_TOL` = 3e-2: the local projection has an error of its
+  own, and a healthy curve has a gap of 7.7e-3 to 1.6e-2 at 0.7 over 30
+  starts on each backend, and 2.2e-2 at 0.8 (0.9% off). The curve error
+  is 0.3 to 5 times the gap, as on the unfiltered route. Measured at
+  delta=0.1 on that chain, the 10-site J1-J2 chain at J2=0.3 and a
+  10-site t-t'-V chain, both backends: no curve within 1.1% of ED on its
+  window warned, every curve 1.7% or more off did; at delta 0.05 and 0.2
+  curves up to 2.1% off stay silent and every curve 3.6% or more off
+  warns. Raising `kpm_truncate_dK` does not help (21% at 0.6 with dK=30
+  and 10 sweeps). The full recursion and a cross pair have only the
+  probe: 2.4% off silent, and 11% off at `kpmmaxm=8` where the probe sees
+  nothing. Compare a filtered curve with ED on its own window, not with
+  the untruncated curve: the kernel width differs between the two
+  windows, and an exact filter is 9% to 47% of the peak away from the
+  untruncated curve at 0.7. Do NOT judge the filtered gap at 1e-3, which
+  warns on every healthy 6-site run, and do NOT probe with vectors
+  applied at cutoff 0 (`test_kpm_energy_window_check.py`).
 - **The `kpm_energy_truncate` flag holds for its own KPM call.**
   `kpmdmrg` pushes it to the session before the call and pushes False in
   a `finally`. The "python" session reads the flag in `_takes_sketch` for
