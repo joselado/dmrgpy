@@ -11,7 +11,7 @@ import warnings
 import numpy as np
 import pytest
 
-from dmrgpy import nrgspectral, wilsonchain
+from dmrgpy import nrgpairing, nrgspectral, wilsonchain
 
 pytestmark = pytest.mark.filterwarnings(
     "ignore::dmrgpy.capabilities.ExperimentalWarning")
@@ -55,6 +55,47 @@ def anderson_model(eps_d, Ud, B, tD, Delta, eps, t, q=0.0):
             h = f[k].T @ f[k+1]
             H = H + t[k]*(h + h.T)
     return H, {"up": du.T + q*fu[0].T, "dn": dd.T + q*fd[0].T}
+
+
+def kondo_model(ns, site, Js, JK, B, U, Delta, eps, t):
+    """H of ns spins 1/2 (a Heisenberg chain Js, a field B on every spin)
+    with the spin site Kondo coupled by JK to the first site of the Wilson
+    chain (eps, t), with the pairing Delta (f^dag_up f^dag_dn + h.c.) on
+    every chain site; the spins first, then the modes (site, spin), up
+    before dn. Returns H, the tip vertices X^dag_s of
+    ysr.tunneling_operators on site 0 with U, and f^dag_{0 s}."""
+    L, m = len(eps), 2**ns
+    c = [np.kron(np.eye(m), x) for x in modes(2*L)]
+    fu, fd = c[0::2], c[1::2]
+    one = np.eye(m*4**L)
+    sz, sp = np.diag([0.5, -0.5]), np.array([[0.0, 1.0], [0.0, 0.0]])
+
+    def spin(o, i):
+        x = np.kron(np.kron(np.eye(2**i), o), np.eye(2**(ns - i - 1)))
+        return np.kron(x, np.eye(4**L))
+
+    Sz = [spin(sz, i) for i in range(ns)]
+    Sp = [spin(sp, i) for i in range(ns)]
+    szl = 0.5*(fu[0].T @ fu[0] - fd[0].T @ fd[0])
+    spl = fu[0].T @ fd[0]
+    H = JK*(Sz[site] @ szl + 0.5*(Sp[site] @ spl.T + Sp[site].T @ spl))
+    for i in range(ns - 1):
+        H = H + Js*(Sz[i] @ Sz[i+1] + 0.5*(Sp[i] @ Sp[i+1].T
+                                            + Sp[i].T @ Sp[i+1]))
+    for i in range(ns):
+        H = H + B*Sz[i]
+    for k in range(L):
+        H = H + eps[k]*(fu[k].T @ fu[k] + fd[k].T @ fd[k])
+        pair = fu[k].T @ fd[k].T # f^dag_up f^dag_dn
+        H = H + Delta*(pair + pair.T)
+    for k in range(L - 1):
+        for f in (fu, fd):
+            h = f[k].T @ f[k+1]
+            H = H + t[k]*(h + h.T)
+    S, P = Sz[site], Sp[site]
+    X = {"up": 0.5*(fu[0].T @ (U*one + S) + fd[0].T @ P),
+         "dn": 0.5*(fu[0].T @ P.T + fd[0].T @ (U*one - S))}
+    return H, X, {"up": fu[0].T, "dn": fd[0].T}
 
 
 def level_shell(eps_d, Ud, B, parity=True):
@@ -223,3 +264,206 @@ def test_parity_shell_takes_the_abelian_route():
     with pytest.raises(ValueError):
         nrgspectral.impurity_poles(level_shell(-0.25, 0.8, 0.0, False), 0.05,
                                    delta=0.1*np.ones(3), su2=False, **kw)
+
+
+@pytest.mark.parametrize("ns,site,B,T,U,operators,V", [
+    (1, 0, 0.0, 0.0, 0.3, "tip", 0.0), (1, 0, 0.03, 0.06, 0.3, "tip", 0.05),
+    (2, 1, 0.02, 0.0, -0.2, "tip", 0.0), (2, 0, 0.0, 0.08, 0.25, "tip", -0.04),
+    (1, 0, 0.03, 0.0, 0.0, "ldos", 0.07)])
+def test_untruncated_route_b_equals_physical_ed(ns, site, B, T, U, operators,
+                                                V):
+    """A Kondo spin or two on three sites of an asymmetric band (eps_n !=
+    0), with potential scattering V on site 0 and the gap on every site,
+    no truncation: the whole spectrum, the poles of X^dag_up and X^dag_dn
+    with U and a field, at T = 0 and T > 0, and the sum rule are those of
+    a dense diagonalization of the physical H with the pairing written
+    out. The pairing of site 0 is in the start shell and that of the
+    other sites in the step, so their relative sign is checked; the sign
+    of a uniform Delta is a gauge of every normal spectrum, which these
+    poles cannot see."""
+    eps, t = asymmetric_chain(3)
+    Delta, Js, JK = 0.15, 0.3, 0.4
+    om, wt, info = nrgpairing.routeb_poles(
+        ns=ns, n=3, site=site, Js=Js, JK=JK, Delta=Delta, B=B, U=U,
+        wilson=(eps, t), Lambda=4.0, keep=None, T=T, operators=operators,
+        potential=V, check=False)
+    r = info["result"]
+    assert info["route"] == "B"
+    H, X, F = kondo_model(ns, site, Js, JK, B, U, Delta,
+                          eps + np.array([V, 0.0, 0.0]), t)
+    ops = X if operators == "tip" else F
+    E, Vec = np.linalg.eigh(H)
+    assert np.max(np.abs(np.sort(info["E0"][-1] + r.spectrum) - E)) < 1e-12
+    p = thermal_weights(E, T, nrgspectral.DEG_TOL*r.omega_n[-1])
+    rho = (Vec*p) @ Vec.T
+    rule = 0.0
+    for s in ("up", "dn"):
+        w, W = lehmann(E, Vec, p, ops[s])
+        ga, gb = resolvent(*info["by_spin"][s]), resolvent(w, W)
+        assert np.max(np.abs(ga - gb)) < 1e-12*np.max(np.abs(gb))
+        O = ops[s]
+        rule += np.trace(rho @ (O @ O.T + O.T @ O))
+    assert info["sum_rule"] == pytest.approx(rule, abs=1e-12)
+    assert info["total"] == pytest.approx(rule, abs=1e-12)
+
+
+@pytest.mark.parametrize("T,B,q", [(0.0, 0.0, 0.3), (0.05, 0.04, -0.4)])
+def test_anderson_vertex_with_q_against_physical_ed(T, B, q):
+    """The tip vertex d^dag_s + q f^dag_{0 s} of an Anderson level away
+    from eps_d = -U/2 on three sites of an asymmetric band with the gap,
+    no truncation, against the dense diagonalization of the physical H;
+    its sum rule is 2 (1 + q^2)."""
+    eps, t = asymmetric_chain(3)
+    Delta, Ud, eps_d = 0.12, 0.8, -0.25
+    om, wt, info = nrgpairing.routeb_anderson_poles(
+        eps_d=eps_d, Ud=Ud, Gamma=0.05, n=3, Delta=Delta, B=B,
+        wilson=(eps, t), q=q, keep=None, T=T, check=False)
+    r = info["result"]
+    H, X = anderson_model(eps_d, Ud, B, info["tD"], Delta, eps, t, q=q)
+    E, V = np.linalg.eigh(H)
+    assert np.max(np.abs(np.sort(info["E0"][-1] + r.spectrum) - E)) < 1e-12
+    p = thermal_weights(E, T, nrgspectral.DEG_TOL*r.omega_n[-1])
+    for s in ("up", "dn"):
+        w, W = lehmann(E, V, p, X[s])
+        ga, gb = resolvent(*info["by_spin"][s]), resolvent(w, W)
+        assert np.max(np.abs(ga - gb)) < 1e-12*np.max(np.abs(gb))
+    assert info["sum_rule"] == pytest.approx(2.0*(1.0 + q*q), abs=1e-12)
+    assert info["total"] == pytest.approx(2.0*(1.0 + q*q), abs=1e-12)
+
+
+@pytest.mark.parametrize("T,B", [(0.0, 0.0), (1e-3, 0.01)])
+def test_zero_gap_is_the_normal_route_bit_for_bit(T, B):
+    """At Delta = 0 Route B keeps the labels (Q, 2Sz) and passes nothing
+    of the gap, so on an asymmetric band its shells and poles are those of
+    nrgspectral.chain_poles, bit for bit."""
+    eps, t = asymmetric_chain(12)
+    kw = dict(ns=1, n=12, JK=0.3, U=0.3, B=B, Lambda=4.0, keep=80, T=T,
+              wilson=(eps, t))
+    _, _, info = nrgpairing.routeb_poles(Delta=0.0, **kw)
+    r = info["result"]
+    ref = nrgspectral.chain_poles(bins_per_decade=None, **kw)
+    assert np.any(r.nkept[1:] < 4*r.nkept[:-1]) # it does truncate
+    for x in ("E0", "spectrum", "nkept", "omega_n"):
+        assert np.array_equal(getattr(r, x), getattr(ref, x))
+    for s in ("up", "dn"):
+        for x, y in zip(r.by_operator[s], ref.by_operator[s]):
+            assert np.array_equal(x, y)
+
+
+@pytest.mark.parametrize("T", [0.0, 0.1])
+def test_route_b_counts_a_decoupled_tail(T):
+    """A spin on three sites of an asymmetric band and three more sites
+    with t = 0, each with its own onsite energy and the gap: the result
+    truncated on the shell of the whole head (keep 33) is the untruncated
+    one of the three sites, at T > 0 through the partition functions of
+    site_log_partition, which Route B passes."""
+    eps, t = asymmetric_chain(3)
+    kw = dict(ns=1, site=0, JK=0.4, B=0.02, U=0.2, T=T, Delta=0.15,
+              Lambda=4.0)
+    _, _, a = nrgpairing.routeb_poles(n=3, wilson=(eps, t), keep=None,
+                                      check=False, **kw)
+    e6 = np.concatenate([eps, [0.06, -0.09, 0.04]])
+    _, _, b = nrgpairing.routeb_poles(
+        n=6, wilson=(e6, np.concatenate([t, np.zeros(3)])), keep=33,
+        check=False, **kw)
+    r = b["result"]
+    assert np.any(r.nkept[1:] < 4*r.nkept[:-1]) # it does truncate
+    for s in ("up", "dn"):
+        ga = resolvent(*a["by_spin"][s])
+        gb = resolvent(*b["by_spin"][s])
+        assert np.max(np.abs(ga - gb)) < 1e-12*np.max(np.abs(ga))
+    assert b["total"] == pytest.approx(b["sum_rule"], abs=1e-12)
+
+
+def gap_mesh(Delta):
+    """Energies inside the gap and in the continuum on both sides."""
+    x = np.geomspace(1e-4, 9.0, 120)
+    return np.concatenate([-(Delta + x[::-1]),
+                           np.linspace(-0.99*Delta, 0.99*Delta, 41),
+                           Delta + x])
+
+
+@pytest.mark.parametrize("keep,B", [(100, 0.0), (100, 0.01), (400, 0.0)])
+def test_route_a_and_route_b_give_one_curve(keep, B):
+    """On the flat band, which Route A serves, Route B gives the same
+    curve, the same subgap lines and the same subgap energies under
+    truncation, on the chain down to Delta/50 at two twists. The spectrum
+    of a shell is the same in both frames, so the cut by keep takes the
+    same states, and it falls in a gap of that spectrum since it moves
+    past the partners within 1e-8 of it. At B = 0 the flip average acts
+    on the merged blocks. Measured 1e-13 to 3e-13 of the peak and 2e-15
+    of Delta at keep 100 and 200 (keep 400 in the full suite)."""
+    Delta = 0.1
+    es = gap_mesh(Delta)
+    kw = dict(ns=1, JK=0.3, Delta=Delta, B=B, U=0.2, keep=keep, nz=2,
+              info=True)
+    _, Aa, ia = nrgpairing.pairing_spectrum(es, route="A", **kw)
+    _, Ab, ib = nrgpairing.pairing_spectrum(es, route="B", **kw)
+    assert (ia["route"], ib["route"]) == ("A", "B")
+    assert np.max(np.abs(Aa - Ab)) < 1e-10*np.max(np.abs(Aa))
+    for a, b in zip(ia["E_sub"], ib["E_sub"]):
+        assert a is not None and abs(a - b) < 1e-10*Delta
+    for sa, sb in zip(ia["subgap"], ib["subgap"]):
+        assert len(sa["omega"]) == len(sb["omega"]) > 0
+        assert np.max(np.abs(sa["omega"] - sb["omega"])) < 1e-10*Delta
+        assert np.max(np.abs(sa["weight"] - sb["weight"])) < 1e-10
+
+
+@pytest.mark.parametrize("T", [0.0, 0.01])
+def test_an_asymmetric_band_takes_route_b(T):
+    """pairing_spectrum with a density of states that is not even takes
+    Route B on route="auto", and its three parts, the subgap peaks, the
+    in-gap background and the continuum, add to the sum rule at T = 0 and
+    T > 0 on every twist. Route A refuses the dos, and Route B refuses
+    the route on multiplets (phase 5)."""
+    Delta = 0.1
+    kw = dict(ns=1, JK=0.3, Delta=Delta, U=0.2, keep=100, nz=2, T=T,
+              dos=lambda e: 1.0 + 0.6*e)
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        _, A, info = nrgpairing.pairing_spectrum(gap_mesh(Delta), info=True,
+                                                 **kw)
+    assert info["route"] == "B"
+    for w, rule in zip(info["weights"], info["sum_rule"]):
+        total = w["peaks"] + w["background"] + w["continuum"]
+        assert total == pytest.approx(rule, abs=1e-12)
+    with pytest.raises(ValueError):
+        nrgpairing.pairing_spectrum(gap_mesh(Delta), route="A", **kw)
+    with pytest.raises(ValueError):
+        nrgpairing.pairing_spectrum(gap_mesh(Delta), su2=True, **kw)
+
+
+@pytest.mark.parametrize("keep,tol", [(200, 2e-2), (800, 5e-3)])
+def test_zero_coupling_on_an_asymmetric_band_is_the_bdg_chain(keep, tol):
+    """At J = 0 the density of states of site 0 by Route B, on the
+    asymmetric band that Route A cannot take, is that of the BdG poles
+    of the same chains through the same kernel (two twists, 14 sites,
+    Delta = 0.01). It converges in keep in windows, as on Route A
+    (nrgpairing, the keep window): measured 9.8e-3 of the peak at keep
+    200, 1.6e-2 at 400, and 2.5e-3 at 800 and 1000 (full suite)."""
+    from dmrgpy.ysr import lambda_factor
+    from dmrgpy.ysrtk import zaverage
+
+    def dos(e):
+        return 1.0 + 0.6*e
+
+    n, Delta, nz = 14, 0.01, 2
+    xi = np.geomspace(1.5*Delta, 0.3, 30)
+    es = np.concatenate([-np.sqrt(xi**2 + Delta**2)[::-1],
+                         np.sqrt(xi**2 + Delta**2)])
+    w0 = abs(wilsonchain.wilson_chain(n, Lambda=4.0, dos=dos)[1][-1])
+    ref = np.zeros(len(es))
+    for z in zaverage.twists(nz):
+        eps, t = wilsonchain.wilson_chain(n, Lambda=4.0, dos=dos, z=z)
+        w, wt = zaverage.bdg_poles(eps, t, Delta)
+        ref += zaverage.broaden_poles(es, w, wt, b=0.4, omega0=w0,
+                                      gap=Delta)[0]
+    ref = ref/nz*lambda_factor(4.0)
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        _, A, info = nrgpairing.pairing_spectrum(
+            es, n=n, JK=0.0, Delta=Delta, keep=keep, nz=nz, stop_gap=None,
+            omega0=w0, operators="ldos", dos=dos, info=True)
+    assert info["route"] == "B"
+    assert np.max(np.abs(A/2.0 - ref)) < tol*np.max(ref)
+    assert all(x["peaks"] == 0.0 for x in info["weights"]) # no bound state
