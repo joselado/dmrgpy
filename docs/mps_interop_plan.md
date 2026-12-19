@@ -72,10 +72,18 @@ Decisions taken here:
    4e-11 to 6e-11 on v3 and 8.8e-8 on `"python"`; `julia_live` at 24
    sites and maxm 16 up to 1.3e-8 in 10 solves, and the 6-site probe chain
    2.2e-14. These chains have a small field that lifts the spin
-   multiplets. Without it, the 40-site chain at maxm 12 had 1.1e-5 to
-   1.4e-5 outside in 4 of 4 `"python"` solves, at 8 and at 15 sweeps: at
-   a small bond dimension the variational state mixes the singlet with
-   the close triplet. Such a state raises, and `project=True` takes it. States a backend holds in a sector (a solve, an operator
+   multiplets. Without it, the plain Heisenberg chain at the default
+   maxm 64 had 3e-12 to 1e-11 outside at 40 sites and 1.9e-9 to 3.2e-8 at
+   100 sites (v3 and `"python"`, two solves each), and 7e-9 in energy at
+   maxm 128, so a ground state at the default settings enters a sector
+   with a margin of 30 at 100 sites. At maxm 12 it had 1.1e-5 to 1e-4 at
+   40 sites and 8e-4 to 4.7e-3 at 100 sites: at a small bond dimension
+   the variational state mixes the singlet with the triplets. Such a
+   state raises, and `project=True` takes it; the projection lowers its
+   energy (by 1.3e-6 of -44 at 100 sites and maxm 64). The import sweep
+   is cut at the chain's cutoff, since the Schmidt vectors of the leak sit
+   on every charge of a bond: kept all, they took the bonds of that state
+   from 64 to 699 and the memory to 4 GB (now 66, 0.3 GB and 4 s). States a backend holds in a sector (a solve, an operator
    applied, a sum, TDVP steps, at a maxm that truncates) were at most
    1.2e-19 off it. 1e-6 is the bound the package already holds a state of
    a sector to (`Grading.grade`, `rebase_sector_mps`, the settle of a
@@ -137,13 +145,19 @@ a caller's state:
   `correlator.py`: the sweep of `get_correlator(wf=)`;
 - `groundstate.py`: `mark_injected` (`set_gs`, `set_initial_wf`,
   `set_initial_wf_guess`), `set_gs`, `gs_energy(wf0=)`;
-- `entropy.py`: the bond and site entropies; `densitymatrix.py`;
+- `entropy.py`: the bond entropies (the site and pair entropies go
+  through `vev(wf=)`);
 - `mpssum.py` (`mps_sum`), `mpsalgebratk/hadamard.py`;
 - `statefile.save_state`: exports with the state's own backend;
-- `manybodychain._switch_backend`.
+- `manybodychain._switch_backend`;
+- found later by reading: `evolve_and_measure(wf=)`, the biorthogonal
+  evolution, `evolve_imaginary_time`, `get_correlation_matrix(wf=)` and
+  the four-point tensor, the general KPM moments (`get_distribution(wf=)`),
+  the `wf0=` of the ROOTN resolvent, `vev(wf=)` on `julia_live` and the
+  algebra of a `julia_live` state.
 
-The routes that only pass states the session produced itself (KPM, CVM,
-TDZ, the excited states) are not touched.
+The routes that only pass states the session produced itself (the
+dynamical correlators, CVM, TDZ, the excited states) are not touched.
 
 ## 4. The sector import
 
@@ -200,7 +214,8 @@ sector Q:
      dense ground state at 40 sites and maxm 12, 2e-13);
    - above 1e-6, project with a warning naming the weight instead of
      raising (a dense solve of a Heisenberg chain with no field at maxm
-     12 has 1.1e-5 outside, and enters the sector with a warning).
+     12 has 1e-5 to 5e-3 outside, and would enter the sector with a
+     warning instead of raising).
 3. A backend switch to a target with no array bridge (v2, ED fallback):
    - drop the state with a warning (implemented);
    - raise, so the switch does not happen.

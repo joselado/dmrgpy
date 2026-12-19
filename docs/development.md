@@ -10724,11 +10724,13 @@ Two helpers decide the storage:
   `applyinverse`, `exponential`, `set_gs`/`set_initial_wf`/
   `gs_energy(wf0=)` (through `groundstate.mark_injected` and
   `_take_injected_state`), `evolve_and_measure(wf=)`, the biorthogonal
-  evolution, the imaginary-time evolution, the static correlator sweep and
-  the correlation matrix with `wf=` call it.
+  evolution, the imaginary-time evolution, the static correlator sweep,
+  the correlation matrix with `wf=`, the four-point tensor, the bond
+  entropies, the general KPM moments (`get_distribution(wf=)`), the `wf0=`
+  of the ROOTN resolvent and `vev(wf=)` on `julia_live` call it.
 - `mpsinterop.common(chain, *wfs)` is for an operation between states:
-  `overlap`/`dot`, `summps` (`+`, `-`), `scale_mps`, `conjugate_mps`, the
-  entropies, `mps_sum`, `hadamard_product`. The result is in the chain's
+  `overlap`/`dot`, `summps` (`+`, `-`), `scale_mps`, `conjugate_mps`,
+  `mps_sum`, `hadamard_product`. The result is in the chain's
   sector when every operand is in it, and dense otherwise, so no weight is
   lost and nothing is refused.
 
@@ -10777,9 +10779,14 @@ chains, three solves each: 1e-28 to 2e-23 at 24 sites and maxm 8 or 16,
 1e-17 to 2e-13 at 40 sites and maxm 12, at 60 sites and maxm 16 4e-11 to
 6e-11 on v3 and 8.8e-8 on `"python"`; `julia_live` at 24 sites and maxm 16
 up to 1.3e-8 in 10 solves. These chains had a small field that lifts the
-multiplets; without it the 40-site chain at maxm 12 had 1.1e-5 to 1.4e-5
-outside in 4 of 4 `"python"` solves (the variational state mixes the
-singlet with the close triplet), and such a state raises. States a backend
+multiplets. Without it, the plain Heisenberg chain at the default maxm 64
+had 3e-12 to 1e-11 outside at 40 sites and 1.9e-9 to 3.2e-8 at 100 sites,
+so it enters; at maxm 12 it had 1e-5 to 1e-4 at 40 sites and up to 4.7e-3
+at 100 sites (the variational state mixes the singlet with the
+triplets), and such a state raises. The import sweep is cut at the
+chain's `cutoff`: the Schmidt vectors of a leak sit on every charge of a
+bond, and kept all they took a 100-site state at maxm 64 from bonds of 64
+to 699 and 4 GB (now 66, 0.3 GB and 4 s). States a backend
 holds in a sector (a solve, an operator applied, a sum, TDVP steps, at a
 maxm that truncates) were at most 1.2e-19 off it. On `"python"` the graded
 state is
@@ -10811,7 +10818,10 @@ Five more things.
   next read takes it unswept with e0 = <wf|H|wf> on the new backend; a
   solved state stays "not supplied", so SECTOR does not refuse it. Its
   certificate does not go along. A target with no bridge (v2, a fallback to
-  ED) drops it with a `RuntimeWarning`.
+  ED) drops it with a `RuntimeWarning`. A comparison of two solvers on one
+  chain therefore calls `restart()` before the switch, as
+  `test_audit_2026_09_dispatch-leftovers.py`, `test_sector_conservation.py`
+  and `examples/backend_comparison/backend_switch_consistency` do.
 - v2 has no array bridge: a v2 state meeting another backend or session,
   and any foreign state on a v2 chain, raise `NotImplementedError`.
 - `load_state` on a chain with a sector returns the dense state on the
@@ -10821,8 +10831,10 @@ Five more things.
   for other site dimensions.
 
 Tests: `tests/test_mps_interop.py` (ED and the dense vectors of the states,
-on a spin, a spinless and a native spinful chain), and the conformance
-probe `state.interop`.
+on a spin, a spinless and a native spinful chain; a fresh interpreter runs
+every method that takes a state on the state of a copy and of another
+sector, so that an abort fails the test), and the conformance probe
+`state.interop`.
 
 ## 5. Backend performance: v3 vs the pure-Python backend
 
