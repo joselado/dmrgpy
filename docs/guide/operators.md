@@ -95,9 +95,8 @@ only when the state has a definite charge, for example a ground state
 solved without a sector. It enters by its projection on the sector,
 compressed at the cutoff of the chain. A weight outside the sector above
 $10^{-6}$ of the norm squared stops the call, and the message gives the
-weight. This
-happens at a small bond dimension when a close multiplet mixes into the
-solved state. `sc0.import_mps(wf)` makes the conversion explicitly, and
+weight. This happens at a small bond dimension when a close multiplet
+mixes into the solved state. `sc0.import_mps(wf)` makes the conversion explicitly, and
 `project=True` keeps the part of the state inside the sector.
 
 ```python
@@ -111,7 +110,9 @@ p = sc0.import_mps(wf + x, project=True)   # the part at Sz = 0, here wf
 ```
 
 Here `e0` is the energy of `wf`, and `p` equals `wf`. A chain moved to
-another backend keeps its ground state in the same way.
+another backend, with `sc.setup_python()` or `sc.setup_cpp(3)`, starts its
+next ground-state solve from the state of the old backend. The answer is
+then the one of the new backend, and it converges in one or two sweeps.
 
 ## Sums of states kept as a list
 

@@ -53,6 +53,10 @@ The seven decisions of the brief, from the package principles:
    refusal that names the weight outside the sector, and a keyword to
    project instead.
 4. **A backend switch keeps the stored ground state**, converted exactly.
+   Changed by the author on 2026-12-19, after the build: the state is the
+   warm start of the new backend's next solve, not its solved state, so
+   that a comparison of two solvers on one chain stays honest without
+   `restart()` (decision 12).
 5. **Same site list required**; a state of another site list raises.
 6. **Backends**: v3 and `"python"` in full, `julia_live` best effort, v2 a
    clear error.
@@ -112,14 +116,23 @@ Decisions taken here:
     backends; v3 then imports the graded arrays with their link charges by
     a new `Chain::mps_from_graded_arrays`, which assembles QN tensors with
     no SVD and checks every element against its charge block.
-12. **The backend switch** reads `pending`, `current` and `supplied` and
-    exports the state before the switch, as `promote_to_dense` does, and
-    after `initialize()` succeeded imports it (into the sector when one is
-    set) and marks it with `mark_injected(..., supplied=supplied)`. The next
-    read takes it unswept with e0 = <wf|H|wf> on the new backend, and a
-    solved state stays "not supplied", so SECTOR does not refuse it. Its
-    certificate is gone (a set state has none). A target with no array
-    bridge (v2, a fallback to ED) drops the state, with a warning.
+12. **The backend switch** exports the stored state before the switch
+    when it is current or pending, and after `initialize()` succeeded
+    imports it (into the sector when one is set, projected, since it is
+    only a start) and marks it with `mark_injected(..., reconverge=True,
+    supplied=False)`, the mark of `set_initial_wf_guess()`. The next read
+    sweeps from it on the new backend, with the new backend's sweep check,
+    and SECTOR does not refuse it while it is pending. A state set with
+    `set_gs()` before the switch is a start too; `set_gs()` after the
+    switch reuses a state as it is. A target with no array bridge (v2, a
+    fallback to ED) drops the state, with a warning. The first build took
+    the carried state unswept (the mark of `set_gs()`); the author picked
+    the warm start on 2026-12-19. Measured on D22 with the default 15
+    sweeps at maxm 64, J1-J2 at 20 sites and a t-V chain with
+    next-neighbor hopping at 16 sites (dense and Nf=8), v3 to `"python"`
+    and back: the warm solve is within 1e-13 of the new backend's cold
+    solve, and within its tolerance (7e-8) from the first sweep; the cold
+    solve needs 4 to 5 sweeps dense and 1 to 2 in the sector.
 13. **v2**: a v2 state meeting another backend or session, and any foreign
     state meeting a v2 chain, raises `NotImplementedError` naming the
     array bridge. A state with no chain (`MBO=None`) raises ValueError,
@@ -222,5 +235,7 @@ sector Q:
      12 has 1e-5 to 5e-3 outside, and would enter the sector with a
      warning instead of raising).
 3. A backend switch to a target with no array bridge (v2, ED fallback):
-   - drop the state with a warning (implemented);
+   - drop the state with a warning (implemented, picked by the author on
+     2026-12-19, with the warm start of decision 12 and picks 1 and 2 as
+     built);
    - raise, so the switch does not happen.

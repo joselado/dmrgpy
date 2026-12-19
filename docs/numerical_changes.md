@@ -4956,10 +4956,10 @@ raised now returns, and one call that ran now raises:
 | a dense state on a chain with a sector (`set_gs`, `vev(wf=)`, `A*wf`) | `ValueError` | taken into the sector, projected, when its weight outside is below 1e-6 of the norm squared, `ValueError` naming the weight above it; `import_mps(wf, project=True)` projects |
 | `load_state` on a chain with a sector | `ValueError` "dense sites only" | the dense state, which `set_gs` takes into the sector |
 | a state of a chain with other sites of the same dimension (a spin-1/2 chain and a spinless fermion chain) on v3, `dot` | a number | `ValueError` |
-| `setup_python()`, `setup_cpp(3)`, `setup_julia()` after a solve | the ground state dropped, the next read solved again | the state kept, taken unswept with its energy on the new backend |
+| `setup_python()`, `setup_cpp(3)`, `setup_julia()` after a solve | the ground state dropped, the next read solved again from a random start | the next read solves again, from the state of the old backend |
 
-After a backend switch `gs_energy()` returns the energy of the carried
-state, <wf|H|wf> on the new backend, where it returned the energy of a new
-solve before; the two differ by the accuracy of the solves. A v2 state
-still stays in its own session, with a `NotImplementedError` naming the
-array bridge.
+After a backend switch `gs_energy()` is still a solve of the new backend,
+now warm: within 1e-13 of a cold solve on the chains measured, and
+converged from the first sweep. A v2 state still stays in its own
+session, with a `NotImplementedError` naming the array bridge, and a
+switch from v2 drops the state with a `RuntimeWarning`.

@@ -10810,18 +10810,20 @@ Five more things.
   with no chain raises too. The arrays and `innerC` check only dimensions,
   so a spin-1/2 chain and a spinless fermion chain of the same length
   contracted before.
-- A backend switch keeps the ground state (`_switch_backend`,
-  `_state_to_carry`, `_carry_state`), as `promote_to_dense` does: the
-  arrays, the pending mark and `state_supplied` are read before the switch,
-  and after `initialize()` succeeded the state is imported (into the sector
-  when one is set) and marked with `mark_injected(..., supplied=)`. The
-  next read takes it unswept with e0 = <wf|H|wf> on the new backend; a
-  solved state stays "not supplied", so SECTOR does not refuse it. Its
-  certificate does not go along. A target with no bridge (v2, a fallback to
-  ED) drops it with a `RuntimeWarning`. A comparison of two solvers on one
-  chain therefore calls `restart()` before the switch, as
-  `test_audit_2026_09_dispatch-leftovers.py`, `test_sector_conservation.py`
-  and `examples/backend_comparison/backend_switch_consistency` do.
+- A backend switch carries the ground state as a warm start
+  (`_switch_backend`, `_state_to_carry`, `_carry_state`; the author's pick
+  of 2026-12-19): the site arrays of a current or pending state are read
+  before the switch, and after `initialize()` succeeded the state is
+  imported (into the sector when one is set, projected) and marked with
+  `mark_injected(..., reconverge=True, supplied=False)`, the mark of
+  `set_initial_wf_guess()`. The next read sweeps from it, so the answer
+  and its certificate are the new backend's own, and a comparison of two
+  solvers on one chain needs no `restart()`. Measured on J1-J2 (20 sites)
+  and a t-V chain (16 sites, dense and Nf=8), v3 to `"python"` and back at
+  maxm 64: within 1e-13 of a cold solve, converged from the first sweep,
+  where the cold one takes 4 to 5 sweeps (1 to 2 in the sector). A
+  target with no bridge (v2, a fallback to ED) drops it with a
+  `RuntimeWarning`.
 - v2 has no array bridge: a v2 state meeting another backend or session,
   and any foreign state on a v2 chain, raise `NotImplementedError`.
 - `load_state` on a chain with a sector returns the dense state on the
