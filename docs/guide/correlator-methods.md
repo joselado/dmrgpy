@@ -99,7 +99,9 @@ The accuracy of every method also depends on the ground state itself, so
 - `sc.kpmmaxm` (KPM): the bond dimension of the Chebyshev vectors. The
   default `None` takes `maxm`. The vectors carry more entanglement than
   the ground state, so a long gapless chain can need a larger value; a
-  warning names `kpmmaxm` when the truncation spoils the moments.
+  warning names `kpmmaxm` when the truncation spoils the moments. Only the
+  vectors need the larger bond, so the cheap way to an accurate curve is a
+  ground state at a modest `maxm` and a larger `kpmmaxm` alone.
 - `sc.compress_method` (KPM and CVM): how the vectors are truncated to
   their bond dimension. The default `"auto"` is the fast one, which samples
   the vector with random states. Set `"deterministic"` to check that a
@@ -115,7 +117,9 @@ The accuracy of every method also depends on the ground state itself, so
 - `kernel=` (KPM): `"jackson"` (default) or `"hodc"`, the high-order
   kernel of [arXiv:2512.03149](https://arxiv.org/abs/2512.03149). The
   second is more accurate on a smooth continuum, but it can be slightly
-  negative and is more sensitive to a small `kpmmaxm`.
+  negative and is more sensitive to a small `kpmmaxm`. With
+  `kernel="hodc"` and `hodc_order=1` the line is the Lorentzian of half
+  width `delta`, the same line as CVM and TD.
 - `sc.cvm_maxm` (CVM, CVM_explicit and CVMimag): the bond dimension of the
   correction vector. By default it follows `sc.maxm`.
 - `sc.cvm_tol` (CVM): the relative tolerance of the solver (default
