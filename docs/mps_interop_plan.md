@@ -203,10 +203,15 @@ sector Q:
    - raise naming the weight, and point to `import_mps(wf, project=True)`
      or `promote_to_dense()` (implemented);
    - measure it on a dense clone of the chain, which costs a second session.
-2. The bound on the weight outside a sector when a state is imported:
+2. The bound on the weight outside a sector when a state is imported.
+   Measured with no field at maxm 30, three solves each: the Heisenberg
+   chain had up to 5.4e-9 outside at 24 sites and 2.6e-8 to 1.1e-7 at 40
+   sites, the J1-J2 chain at J2=0.5 below 1e-22; at the default maxm 64,
+   1e-11 at 40 sites and up to 3.2e-8 at 100 sites; at maxm 12, 1e-5 to
+   5e-3.
    - `grading.LOSS_TOL` = 1e-6 of the norm squared, projected silently
-     below it (implemented; accepts every truncated dense solve measured,
-     up to 8.8e-8);
+     below it (implemented; accepts every dense solve measured at maxm 30
+     and above, the closest 1.1e-7, and refuses maxm 12);
    - the same bound, with a warning naming the weight above the rounding of
      a norm, 8 eps sqrt(L) (a truncated dense solve would warn on every
      call that takes it);
