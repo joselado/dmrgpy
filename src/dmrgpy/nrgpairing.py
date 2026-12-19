@@ -76,7 +76,8 @@ of X is half that of the four, since the cross terms change Q~ by two.
 At Delta = 0 the half sum is the curve of today, by particle-hole
 symmetry. The anomalous function of site n comes from the same spectra,
 rho_F(w) = (s_n/2) [A_{c dn}(-w) - A_{c up}(w)] with A_{c s} that of
-c^dag_{n s}; we checked it with dense matrices on three sites.
+c^dag_{n s}. We checked it with dense matrices on every site of a Kondo
+spin on three sites at T > 0, outside the tests, since it is not built.
 
 What was checked (tests/test_nrg_pairing.py): with no truncation on
 three Wilson sites, the spectrum with the constant, the poles of
@@ -104,15 +105,17 @@ def rotated_chain(eps, t, Delta, D=1.0):
     a particle-hole symmetric band with the gap Delta: the onsite energies
     eps~_n = -Delta (-1)^n, the hoppings t, the constant
     C = Delta sum_n (-1)^n of all sites, and the largest |eps_n|/|t_n|
-    dropped (t_n the hopping out of site n, the one into it for the last
-    site, D for a chain of one site). Raises when that ratio is above
-    EPS_ROUNDING, which is not rounding."""
+    dropped (t_n the larger hopping next to site n, D for a chain of one
+    site, so that a tail decoupled by t = 0 keeps its scale). Raises when
+    that ratio is above EPS_ROUNDING, which is not rounding."""
     eps = np.asarray(eps, dtype=float)
     t = np.asarray(t, dtype=float)
     if len(eps) < 1 or len(t) != len(eps) - 1:
         raise ValueError("a Wilson chain of n sites has n energies and n-1 "
                          "hoppings, got %d and %d" % (len(eps), len(t)))
-    ref = np.abs(np.append(t, t[-1] if len(t) else D))
+    ta = np.abs(t)
+    ref = (np.maximum(np.append(ta, 0.0), np.append(0.0, ta)) if len(t)
+           else np.array([abs(D)]))
     a = np.abs(eps)
     ratio = np.divide(a, ref, out=np.where(a > 0.0, np.inf, 0.0),
                       where=ref > 0.0)
