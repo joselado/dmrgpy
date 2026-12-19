@@ -7453,6 +7453,10 @@ The integrators are the per-step forms of the session loops: two-site
 chain in the one-run route; TEBD has no per-step form), `tdvp_cbe_step`
 for `TDVP_CBE`, and a global subspace expansion on the first
 `tdvp_gse_sweeps` steps followed by one-site `tdvp_step` for `TDVP_GSE`.
+On `"python"` the starts of the two one-site routes lose the padding of
+`set_pad_bonds` first (`_strip_bond_padding`), as `quench_tdvp_cbe` and
+`quench_tdvp_gse` strip theirs, since a padded start reads its bonds as
+full and skips its expansion.
 `TEBD` and `MPO` keep the one-run route with a warning: the per-step form
 of MPO, `evolve_taylor_step`, builds the Taylor operator at every step
 and was 7 to 12 times slower than the one-run loop on 8 sites. So do v2,
@@ -7483,6 +7487,20 @@ the excitation reaches the ends of the chain long before T/2, so both
 routes run at a saturated bond dimension, where the split has no
 advantage to give; it is built for times shorter than the time the
 excitation takes to cross the chain (`tests/test_td_split.py`).
+
+At larger size, against the one-run route at maxm 128 (d22, one BLAS
+thread, T = 120): on the J1-J2 chain of 32 sites (Sz_c Sz_c) the split
+was closer at both maxm and both delta, 1.6e-2 against 2.4e-2 of the
+peak at maxm 16 and delta 0.1, 4.4e-2 against 6.6e-2 at delta 0.05,
+5.6e-3 against 6.4e-3 and 1.7e-2 against 1.9e-2 at maxm 32, with the
+error of C(t) over the last 20 time units 4e-2 against 8e-2 at maxm 32,
+the same on v3 and `"python"`, and 1.8 to 2.0 times faster. That
+reference has no error bar of its own (its split run did not finish). On
+the interleaved Hubbard chain of 12 orbitals (C_c Cdag_c), whose
+reference is good to 7e-4 of the peak at delta 0.1, maxm 16 and 32 are
+too small for either route (0.5 to 1.2 off at maxm 16, 0.11 to 0.20 at
+maxm 32), and at maxm 16 the split is the worse of the two (0.65 against
+0.53 at delta 0.1).
 
 ### 4.8a KPM in a sector for a pair that changes the charge (`kpmsector.py`)
 
