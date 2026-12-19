@@ -135,10 +135,9 @@ def _half_line_kernel(xg, xp, b, omega0):
     (a column) and the poles xp, formed column by column class: h == 1
     (the poles at or above omega0) takes lg alone and h == 0 (far below
     omega0) gauss alone, the entries of the full form bit for bit, since
-    the other part is finite and multiplied by an exact zero. b is one
-    width for all poles, or one per pole (adaptive broadening), which
-    then enters h and lg of its own column."""
-    per_pole = np.ndim(b) > 0
+    the other part is finite and multiplied by an exact zero. One width
+    b for all poles; with one per pole _half_line_density takes
+    _sparse_half_line_density instead."""
     with np.errstate(divide="ignore"):
         h = np.where(xp >= omega0, 1.0,
                      np.exp(-(np.log(np.maximum(xp, 1e-300)/omega0)/b)**2))
@@ -150,18 +149,17 @@ def _half_line_kernel(xg, xp, b, omega0):
         g = (np.exp(-((xg - p)/omega0)**2) + np.exp(-((xg + p)/omega0)**2))
         return g/(omega0*np.sqrt(np.pi))
 
-    def lg(p, sel):
-        bp = b[sel] if per_pole else b
+    def lg(p):
         with np.errstate(divide="ignore", invalid="ignore", over="ignore"):
             return np.where(p > 0.0, log_gaussian(xg, np.maximum(p, 1e-300),
-                                                  bp), 0.0)
+                                                  b), 0.0)
     if np.any(one):
-        K[:, one] = lg(xp[one], one)
+        K[:, one] = lg(xp[one])
     if np.any(zero):
         K[:, zero] = gauss(xp[zero])
     if np.any(mid):
         hm = h[mid]
-        K[:, mid] = hm*lg(xp[mid], mid) + (1.0 - hm)*gauss(xp[mid])
+        K[:, mid] = hm*lg(xp[mid]) + (1.0 - hm)*gauss(xp[mid])
     return K
 
 
