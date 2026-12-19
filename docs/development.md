@@ -7042,6 +7042,95 @@ What to know before touching it:
   does not know the width. The rule is in the shared Python layer, so
   `"python"`, v3 and `julia_live` behave alike
   (`tests/test_task_pole_variance_warning.py`).
+- The tangent space grows by rounds with Ritz feeds (2026-12-19, plan and
+  measurements in `docs/task_sketched_expansion_plan.md`).
+  `expand_bonds=k` with `expand_rounds="auto"` runs
+  `task.expansion_rounds`: the first round is the expansion of the code
+  (feeds B|GS>, A^dagger|GS> and H b), then every round runs the Lanczos
+  of `nkry` steps, takes the `RITZ_FEEDS` = 8 Ritz vectors whose
+  Lorentzians reach highest on `es`, and feeds their two-site residuals
+  P^{2perp} H|alpha> to `TangentSpace.expand(extra=...)` next to the
+  feeds of the code. The step is that of a Davidson iteration, made on
+  the space and not on one vector. The rounds stop on the change of the
+  curve on `es` relative to its peak (`EXPAND_TOL` = 1e-2), when a round
+  adds nothing, at `EXPAND_MAX_ROUNDS` = 8, or before a round whose
+  largest space is above `MAX_PADDED_DIMENSION`, and the Lanczos that
+  passed the stop is the result. The certificate is `info["rounds"]` of
+  `dynamical_correlator(return_poles=True)` and `get_poles`, which needs
+  `es=` and `delta=` for it; a `TaskRoundsWarning` names `expand_bonds`
+  and `cutoff=0` when the rounds end with the curve still moving. The
+  routes with no single curve refuse "auto" (`session_spectrum`, the
+  spectrum of the Kondo route, `zaverage.stm_poles` and
+  `zaverage_stm_spectrum`), and
+  integer rounds keep the old feeds, so no old call moves. Every new
+  array comes from `backend.xp()`, and on a device the padded kernels are
+  built again after every round (`TangentSpace.repad`); on JAX's CPU
+  device the expanded curve is the one without them to the bit.
+
+  On 12 sites of the J1-J2 chain at maxm = 8 the integer rounds stop at
+  0.14 of the peak off ED, since their feeds are then inside the space,
+  and the Ritz feeds reach the error of the state, 8.4e-4. On 24 sites
+  (v3, `expand_bonds=16`, `nkry=100`) the auto rounds give 7.7e-3,
+  3.3e-3 and 5.8e-3 from maxm 16, 32 and 64, where plain TASK is 0.12,
+  8.9e-2 and 4.6e-2 and the default cutoff stops the bonds at 63, in 200
+  to 290 s on one core; `cutoff=0` needs maxm 192 for 6.6e-3 in 345 s.
+  At equal tangent dimension (1.8e5) the Ritz feeds are 4 times closer to
+  the exact curve than the Schmidt directions of `cutoff=0`. The change
+  between the last two rounds was 0.76 to 1.44 times the error of the
+  round before. It does not see the error of the ground state: on the
+  12-site interleaved Hubbard chain at maxm = 16 the rounds converge and
+  the curve stays 3e-2 to 6e-2 off, the exact spectrum of B on that state,
+  and at maxm = 8 on v3 the auto call was 0.217 off with no warning at
+  all, where the plain call warns.
+
+  So the rounds come with a guard on the state, `task.state_guard`,
+  called by `correlator_poles` after `expansion_rounds` on every backend.
+  That floor is the spectrum read against the energy of the truncated
+  state, above E0 by dE = sigma^2/Delta (sigma^2 the energy variance of
+  the whole state, Delta the energy of the excitations mixed into it),
+  and its error was 0.7 to 2.6 times dE/delta. `task.state_variance`
+  computes sigma^2 exactly on the site arrays, by one left sweep with two
+  layers of the MPO (N chi^3 D^2 d, memory chi^2 D^2, on `backend.xp()`);
+  `pole_spread`, the standard deviation of the returned poles weighted
+  by |weight|, stands in for Delta. The guard fails when sigma^2/(delta *
+  spread) is above `task.STATE_TOL` = 2e-2, and its fields go into
+  `info["rounds"]` (`state_variance`, `pole_spread`, `state_error`,
+  `state_tol`, `state_ok`). `taskdmrg.warn_unconverged_rounds` then
+  raises the `TaskRoundsWarning`, naming maxm with `cutoff=0`, and puts
+  its text in `info["rounds"]["warning"]`; `get_poles` returns the fields
+  without a warning, and `get_stm_spectrum` merges the guard of its
+  correlators in `worst_rounds` and warns once. The variance is not per
+  site, since the floor grows with the length at fixed maxm like the
+  whole variance, and not over delta^2, since the floor falls as 1/delta.
+  Over 244 cells (J1-J2 and Hubbard at U = 2 and 8, 12 and 16 sites, maxm
+  4 to 32, delta 0.05 to 0.4, both backends) no floor above 1e-2 was
+  silent at 2e-2, and 19 of the 163 curves below it warned, against 44 for
+  sigma^2/delta^2 and 42 per site at their best thresholds. On 24 sites
+  of J1-J2 the auto call at maxm 8 is 4.1e-3 off and silent (0.019), and
+  at maxm 5 and 6 1.1e-2 and 8.2e-3 off and warned (0.040, 0.033). Open:
+  beyond 24 sites the guard is not measured, and since a tangent space
+  that holds a small part of the Hilbert space may not show the shift of
+  every line by dE, it may warn on a curve that is right; the
+  spread is a stand-in that a spectrum in two far bands would make
+  lenient.
+
+  The rounds also check their last Lanczos (`task.krylov_change`): a
+  call whose rounds fill the Hilbert space of a short chain, or stop
+  because a round added nothing, has a change of 0 between rounds and
+  poles of zero two-site variance, and it was silent where nkry was too
+  small (Hubbard at U = 8, 12 sites, nkry 100, delta 0.05: up to 4.5e-2
+  off, 1.5e-3 at nkry 300). The curve of the first `KRYLOV_FRACTION` = 0.9
+  of the steps, from the leading block of the tridiagonal matrix rebuilt
+  from the Ritz pairs of `poles()`, is compared with the curve of all of
+  them; above `EXPAND_TOL` the rounds certificate carries `krylov_ok`
+  False and the `TaskRoundsWarning` names nkry. `get_poles` marks a
+  curve that vanishes on `es` (at most `VANISHING_CURVE` = 1e-4 of the
+  largest curve of the operator scale, a pair the symmetry forbids,
+  whose single weights can reach 5e-2 and cancel) as `vanishing` and
+  passes the rounds, the Lanczos and the state for it, and the guard on
+  the state reads the spread as at least delta, since lines closer than
+  delta are one line
+  (`.claude/rules/dynamics.md`, `tests/test_task_ritz_rounds.py`).
 
 `tests/test_task_dynamical_correlator.py` pins the saturated case against
 the Lehmann sum (Hermitian pair, complex off-diagonal pair, the elastic
@@ -8600,7 +8689,7 @@ The cure that does not depend on the cutoff is `pad_bonds` (`pyitensor/task.py`)
 
 The two-site variance is an error bar only without padding or with "full", where it is zero. With an int below the bound the Ritz vectors mix in the arbitrary directions, and the variance grows while the spectrum does not move: on the 4-site chain at `pad_bonds=4` the curve stays within 2e-12 of "full", but the largest pole variance goes from 1e-21 to 1e-4 ("python") and from 2e-12 to 1.3e-3 (v3) (`test_an_int_pad_inflates_the_pole_variances`). On a long chain padding does not help. On `kondo_chain(20, J=0.3 A_Lambda, Delta=1e-3, Lambda=4)` on v3 at maxm 128, nkry=100 puts the subgap pole 1.08e-5 above E_ysr = 2.4865e-4 unpadded, and 4.2e-5 above it at pad 128 (2.35x the time) and 4.3e-5 at pad 256 (15.6x, 2114 s, 1.9 GB). At nkry=300 both unpadded (418 s) and pad 128 (1104 s) reach E_ysr to 5e-9, and pad 128 moves the lowest continuum pole from 1.055 Delta to 1.154 Delta. The QR completion picks directions in the local product basis, which are not chosen from H|GS> and do not respect Sz, so on a long chain they only enlarge the spectrum the Krylov has to resolve. Tests: `tests/test_task_bond_padding.py`, 20 tests in 38 s; the unpadded variance bound of `test_an_int_pad_inflates_the_pole_variances` is 1e-12, because the unpadded variance is rounding that depends on the random start (7e-21 to 3.4e-15 over seeds 0 to 7).
 
-The controlled expansion is `expand_bonds=k` (`TangentSpace.expand` in `pyitensor/task.py`, with `expand_rounds`). Its directions come from the two-site discarded space of two feeds, P^{2perp} B|GS> ("operator") and P^{2perp} H P B|GS> ("krylov", the first Lanczos step); a third, P^{2perp} H|GS> ("hamiltonian", the CBE-DMRG direction), is implemented and off by default, and was checked only for the gauge and the bookkeeping on a random MPS. A first pass measures each feed per bond and drops one whose two-site norm is below 1e-8 of its vector's norm (a 1e-12 cut let v3 rounding in). Then one left-to-right sweep builds the two-site tensor of each bond with the bras expanded and the kets not, stacks the feeds, SVDs them, keeps at most k singular vectors above 1e-8 of the heaviest bond, and appends them as new columns of A_l and new rows of B_{l+1} with zeros elsewhere (after `cbe._orthonormal_complement_columns`). So the state, E0 and both gauge relations do not change. This is the shape of MPSKit.jl's OptimalExpand, with vectors on both sides so that A_l and B_l keep matching shapes. A complex feed on a real gauge is split into real and imaginary parts. Everything runs on the xp namespace (JAX matches NumPy to 3e-15 at nkry=200), the dimension cap is checked before any SVD, combining it with `pad_bonds` raises, and no per-charge SVD blocks are built (the four copies of the 20-site spectrum split by 1.5e-8 at nkry=100 and 1.7e-14 at nkry=300). It is wired through `taskdmrg.get_poles`, `dynamical_correlator`, `ysr.get_stm_spectrum`, and `zaverage.stm_poles` and `zaverage_stm_spectrum`, and the J=0 warnings stay silent with `expand_rounds` >= 2.
+The controlled expansion is `expand_bonds=k` (`TangentSpace.expand` in `pyitensor/task.py`, with `expand_rounds`). Its directions come from the two-site discarded space of two feeds, P^{2perp} B|GS> ("operator") and P^{2perp} H P B|GS> ("krylov", the first Lanczos step); a third, P^{2perp} H|GS> ("hamiltonian", the CBE-DMRG direction), is implemented and off by default, and was checked only for the gauge and the bookkeeping on a random MPS. A first pass measures each feed per bond and drops one whose two-site norm is below 1e-8 of its vector's norm (a 1e-12 cut let v3 rounding in). Then one left-to-right sweep builds the two-site tensor of each bond with the bras expanded and the kets not, stacks the feeds, SVDs them, keeps at most k singular vectors above 1e-8 of the heaviest bond, and appends them as new columns of A_l and new rows of B_{l+1} with zeros elsewhere (after `cbe._orthonormal_complement_columns`). So the state, E0 and both gauge relations do not change. This is the shape of MPSKit.jl's OptimalExpand, with vectors on both sides so that A_l and B_l keep matching shapes. A complex feed on a real gauge is split into real and imaginary parts. Everything runs on the xp namespace (JAX matches NumPy to 3e-15 at nkry=200), the dimension cap is checked before any SVD, combining it with `pad_bonds` raises, and no per-charge SVD blocks are built (the four copies of the 20-site spectrum split by 1.5e-8 at nkry=100 and 1.7e-14 at nkry=300). It is wired through `taskdmrg.get_poles`, `dynamical_correlator`, `ysr.get_stm_spectrum`, and `zaverage.stm_poles` and `zaverage_stm_spectrum`, and the J=0 warnings stay silent with `expand_rounds` >= 2 or `"auto"` (the rounds with Ritz feeds of section 4.8a-task, which the two `zaverage` routes refuse, since they have no single curve to stop on).
 
 On the S=1, Dz=-0.05 sector state of kondo_chain(4) the error against ED CVM goes from 1.63e-3 to 1.26e-11 ("python") and 1.66e-11 (v3) at every k from 1 to 16, at a tangent space of 658 and 621 (against 1791 for pad 16, 3.7e-8); the feeds have rank 1 to 2 above the floor, so the count does not grow with k. A reviewer rebuilt the tangent space by hand from a dense H and found the exact Lehmann sum in the expanded space equal to the full spectrum to 1.75e-14, so the 1e-11 is the Krylov residual at nkry=100; a complex B with A not B^dagger goes from 4.9e-4 to 6.8e-15. The largest pole variance falls with the error (4.2e-2 to 8.7e-5), so it stays an error bar. At J=0 one round brings back the whole weight but leaves the poles 0.39 off, and two rounds at k >= 4 give ED to 3.2e-14 ("python") and 2.8e-12 (v3) at a space of 515 against 1023 for "full" (k=2 needs three rounds). On a converged 4-site chain both feeds are rounding, so nothing moves. The long chain is a negative result. On kondo_chain(20, J=0.3 A_4, Delta=1e-3, Lambda=4), v3, maxm 128 (run long16, one process), k=16 adds 192 directions (298751 to about 391000). At nkry=100 the subgap pole moves from 1.08e-5 to 1.81e-5 above E_ysr at 1.9x the time (1.3x in the reviewer's run); at nkry=300 both reach E_ysr (3.7e-11 and 9.3e-11) at 1.5x the time, and the lowest continuum pole moves from 1.055 to 1.103 Delta. The unexpanded space already holds the YSR state, and what nkry=100 lacks is Krylov convergence, which a larger space cannot give. So `expand_bonds` stays opt-in (None) and is for a tangent space that is too small. The next thing to try on a long chain is on the Krylov side: a filtered or shifted start that targets the gap, or a thick restart. Tests: `tests/test_task_expansion.py`; example `examples/kondo/ysr_task_expansion`.
 

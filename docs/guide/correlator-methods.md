@@ -96,6 +96,8 @@ pair = (sc.Sz[0], sc.Sz[0])
 The accuracy of every method also depends on the ground state itself, so
 `maxm` and `nsweeps` ([Ground state](ground-state.md)) come first.
 
+### KPM
+
 - `sc.kpmmaxm` (KPM): the bond dimension of the Chebyshev vectors. The
   default `None` takes `maxm`. The vectors carry more entanglement than
   the ground state, so a long gapless chain can need a larger value; a
@@ -120,6 +122,9 @@ The accuracy of every method also depends on the ground state itself, so
   negative and is more sensitive to a small `kpmmaxm`. With
   `kernel="hodc"` and `hodc_order=1` the line is the Lorentzian of half
   width `delta`, the same line as CVM and TD.
+
+### CVM
+
 - `sc.cvm_maxm` (CVM, CVM_explicit and CVMimag): the bond dimension of the
   correction vector. By default it follows `sc.maxm`.
 - `sc.cvm_tol` (CVM): the relative tolerance of the solver (default
@@ -130,6 +135,9 @@ The accuracy of every method also depends on the ground state itself, so
   warning names `cvm_maxm` when the estimate is larger.
 - `sc.inverse_nsweeps` (CVM_explicit, default 10): the largest number of
   sweeps. A warning names it when the weight still changes at the end.
+
+### ROOTN, TD and TDZ
+
 - `N` and `nkry` (ROOTN, defaults 8 and 20): the number of steps and the
   Krylov dimension. Larger `N` helps at high frequency when `nkry` is
   small.
@@ -153,25 +161,41 @@ The accuracy of every method also depends on the ground state itself, so
 - `alpha0` and `n_max` (TDZ, defaults 0.1 and 4): the angle of the time
   contour and the order of the expansion back to real time. A larger
   `alpha0` needs a smaller bond dimension but a larger `n_max`, at most 4.
+
+### EX, SECTOR and TASK
+
 - `nex` (EX and SECTOR): the number of states in the sum. With
   `return_poles=True`, SECTOR returns `info["captured"]`, the fraction of
   the weight $\langle\mathrm{GS}|B^\dagger B|\mathrm{GS}\rangle$ that its
   states hold, and it warns below 0.9; increase `nex` then.
-- `nkry` (TASK, default 100): the number of Lanczos steps, about the
-  number of poles. With `return_poles=True`, the square root of
-  `info["variance"]`, the two-site variance of each pole, is the error bar
-  of its energy; increase `maxm` until it is small. `info["missing_weight"]`
-  is the part of the sum rule outside the tangent space. It is not zero
-  when $B$ changes more than one site of the ground state (a bond
-  operator, or $c_i$ on a state of mixed fermion parity), and a warning
-  appears when it is above $10^{-6}$ of the weight; increase `maxm` then.
-- `pad_bonds="full"` and `expand_bonds=k` (TASK): enlarge the tangent space
-  of a state with small bonds, a product state or a state solved in one
-  sector, which otherwise misses part of the spectrum. `pad_bonds="full"`
-  gives the exact spectrum of a short chain, and `expand_bonds=k` adds at
-  most `k` directions per bond where they are needed (`expand_rounds=2`
-  for a product state). Neither changes the state, and a pole that is not
-  converged needs a larger `nkry` instead.
+- `nkry` (TASK, default 100): the Lanczos steps in the tangent space of
+  the ground state, the states made by changing one tensor of its MPS.
+  A warning appears when a pole visible on `es` has an energy spread
+  above `delta`, which a larger `nkry` does not cure. With
+  `return_poles=True` the call returns a third value, `info`, and the
+  square root of `info["variance"]` is a lower bound of that spread.
+  `info["missing_weight"]`, with its own warning, is the part of the sum
+  rule $\langle\mathrm{GS}|AB|\mathrm{GS}\rangle$ outside the tangent
+  space, not zero for a bond operator or for $c_i$ on a state of mixed
+  fermion parity.
+- `maxm` with `sc.cutoff = 0` (TASK): the tangent space grows with the
+  bond dimension, and a continuum of several particles, such as the
+  spinon continuum of a spin chain, needs a large one even when the
+  ground state is converged. The default
+  [`sc.cutoff`](solver.md#sweep-schedule) stops the bond dimension, so
+  against either warning set `sc.cutoff = 0` and raise `maxm` first.
+- `expand_bonds=k` with `expand_rounds="auto"` (TASK, off by default,
+  `k=16` to start): when `maxm` cannot be raised. Each round adds at most
+  `k` states to each bond where the poles on `es` are not yet
+  eigenstates, until the curve stops moving, with a warning when it does
+  not. `info["rounds"]["change"]`, the change between the last two
+  rounds, is about the error of the round before. It does not see an
+  error of the ground state or of the Lanczos. The call warns for both,
+  and names `maxm` with `sc.cutoff = 0`, or `nkry`.
+- `pad_bonds="full"`, or `expand_bonds=k` with `expand_rounds=2` (TASK):
+  for a product state or one member of a degenerate pair solved in its
+  own sector, which miss part of the weight; the first is exact on a
+  short chain.
 
 ## Degenerate ground states
 
