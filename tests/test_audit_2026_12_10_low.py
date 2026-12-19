@@ -77,6 +77,15 @@ for name, make, call in CASES:
 # sector is cleared
 fc, wf, ref = other()
 print("dot|%r|" % abs(fc.get_gs().dot(wf)), flush=True)
+# a state of a sector against a dense one of another chain: innerC
+# crashed the process on v3 (2026-12-19); the overlap and the norm of the
+# sum, with the dense state of the same charge
+fs = chain(); fs.set_conserved_sector(Nf=3); ws = fs.get_gs()
+fd = chain(); wd = fd.get_gs()
+print("sector dot|%.15g|%.15g" % (abs(ws.dot(wd)), abs(wd.dot(ws))),
+      flush=True)
+print("sector sum|%.15g|%.15g" % ((ws + wd).norm()**2,
+                                  2.0 + 2.0*ws.dot(wd).real), flush=True)
 fc = chain(); fc.set_conserved_sector(Nf=2); fc.gs_energy()
 fc.promote_to_dense(); wf = fc.wf0; fc.set_conserved_sector()
 print("promoted|%r|" % fc.vev(sum(fc.N[i] for i in range(n)), wf=wf).real,
@@ -113,6 +122,11 @@ def test_a_state_of_another_site_set_is_converted_or_refused(version):
         assert kind == "returned", (name, kind, val)
         assert float(val) == pytest.approx(float(ref), abs=1e-8), name
     assert float(out["dot"][0]) == pytest.approx(1.0, abs=1e-8)
+    # the dense ground state is at half filling, the sector's state
+    a, b = (float(x) for x in out["sector dot"][:2])
+    assert a == pytest.approx(1.0, abs=1e-8) and b == pytest.approx(1.0, abs=1e-8)
+    a, b = (float(x) for x in out["sector sum"][:2])
+    assert a == pytest.approx(b, abs=1e-8)
     # the promoted state of the Nf=2 sector, read after the sector is
     # cleared, still holds two fermions
     assert float(out["promoted"][0]) == pytest.approx(2.0, abs=1e-8)

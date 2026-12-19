@@ -4950,7 +4950,7 @@ raised now returns, and one call that ran now raises:
 | the overlap of a state of a conserved sector with a dense state on v3 | segmentation fault, the process killed | the overlap |
 | a state of a copy of the chain, of another chain, or of the same sector set again, in `vev(wf=)`, `A*wf`, `set_gs`, `evolve_and_measure(wf=)` | `ValueError` "belongs to a different site set" | converted |
 | a state of another sector in those calls | `ValueError` "belongs to a different site set" | `ValueError` naming its weight outside the chain's sector |
-| a dense state on a chain with a sector (`set_gs`, `vev(wf=)`, `A*wf`) | `ValueError` | taken into the sector when its weight outside is below 8 eps sqrt(L) of the norm squared, `ValueError` naming the weight above it; `import_mps(wf, project=True)` projects |
+| a dense state on a chain with a sector (`set_gs`, `vev(wf=)`, `A*wf`) | `ValueError` | taken into the sector, projected, when its weight outside is below 1e-6 of the norm squared, `ValueError` naming the weight above it; `import_mps(wf, project=True)` projects |
 | `load_state` on a chain with a sector | `ValueError` "dense sites only" | the dense state, which `set_gs` takes into the sector |
 | a state of a chain with other sites of the same dimension (a spin-1/2 chain and a spinless fermion chain) on v3, `dot` | a number | `ValueError` |
 | `setup_python()`, `setup_cpp(3)`, `setup_julia()` after a solve | the ground state dropped, the next read solved again | the state kept, taken unswept with its energy on the new backend |

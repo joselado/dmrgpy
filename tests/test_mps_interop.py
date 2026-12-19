@@ -205,6 +205,38 @@ def test_a_dense_state_of_definite_charge_enters_a_sector(model, iv):
                                                abs=1e-8)
 
 
+@needs_v3
+def test_a_truncated_dense_ground_state_enters_a_sector():
+    """A dense ground state at a bond dimension that truncates is out of
+    its sector at the level of its truncation (1e-13 here, in a field that
+    lifts the multiplets), not of rounding; it still enters a sector chain,
+    with its energy. Without the field, where the triplet is close, the
+    same solve at maxm 12 had 1.1e-5 outside, and that raises (the
+    mixed-charge test below)"""
+    n = 40
+    def chain(iv, sector=False):
+        sc = spinchain.Spin_Chain([2]*n, itensor_version=iv)
+        h = 0
+        for d, J in ((1, 1.0), (2, 0.3)):
+            for i in range(n-d):
+                h = h + J*(sc.Sx[i]*sc.Sx[i+d] + sc.Sy[i]*sc.Sy[i+d]
+                           + sc.Sz[i]*sc.Sz[i+d])
+        h = h + sum(0.05*(i % 3)*sc.Sz[i] for i in range(n))
+        sc.set_hamiltonian(h)
+        sc.maxm, sc.nsweeps = 12, 15
+        if sector: sc.set_conserved_sector(Sz=0)
+        return sc
+    d = chain("python")
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        wf = d.get_gs()
+    e = d.vev(d.hamiltonian).real
+    for iv in (3, "python"):
+        s = chain(iv, sector=True)
+        s.set_gs(wf)
+        assert s.gs_energy() == pytest.approx(e, abs=1e-8)
+
+
 @pytest.mark.parametrize("iv", [pytest.param(3, marks=needs_v3), "python"])
 def test_a_state_of_mixed_charge_raises_and_projects_on_request(iv):
     d, _, charge, _ = _solved(spin_chain, iv)

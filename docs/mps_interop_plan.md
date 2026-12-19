@@ -60,16 +60,30 @@ The seven decisions of the brief, from the package principles:
 
 Decisions taken here:
 
-8. **The tolerance of decision 3 is the rounding of a norm squared**,
-   `8 eps sqrt(L)` relative to <psi|psi>, the estimate MPSSum uses
-   (`mps-algebra.md`). A weight below it changes no number computed from
-   the state. The weight outside is read directly, as the norm of the
-   entries off the charge blocks of the last tensor, not as 1 - <in|in>,
-   which is limited by the cancellation. Measured on D22: dense ground
-   states solved on v3 and `"python"` (J1-J2 Heisenberg at 8 to 40 sites,
-   maxm 32 to 64, native Hubbard at 6 sites) have 1e-26 to 6e-21 of their
-   weight outside their sector, far below the bound; 1 - <in|in> was up to
-   1.7e-11 for the same states.
+8. **The tolerance of decision 3 is `grading.LOSS_TOL` = 1e-6 of the norm
+   squared, not the rounding of a norm.** This departs from the brief, on
+   measurements. The rounding of a norm squared, 8 eps sqrt(L) (the
+   estimate of MPSSum), was implemented first. It refused the main use
+   case: a dense ground state solved at a bond dimension that truncates is
+   out of its sector at the level of its truncation, since the dense SVD
+   mixes the charges inside a degenerate group. Measured on D22, J1-J2
+   chains, three solves each: 1e-28 to 2e-23 at 24 sites and maxm 8 or
+   16, 1e-17 to 2e-13 at 40 sites and maxm 12, and at 60 sites and maxm 16
+   4e-11 to 6e-11 on v3 and 8.8e-8 on `"python"`; `julia_live` at 24
+   sites and maxm 16 up to 1.3e-8 in 10 solves, and the 6-site probe chain
+   2.2e-14. These chains have a small field that lifts the spin
+   multiplets. Without it, the 40-site chain at maxm 12 had 1.1e-5 to
+   1.4e-5 outside in 4 of 4 `"python"` solves, at 8 and at 15 sweeps: at
+   a small bond dimension the variational state mixes the singlet with
+   the close triplet. Such a state raises, and `project=True` takes it. States a backend holds in a sector (a solve, an operator
+   applied, a sum, TDVP steps, at a maxm that truncates) were at most
+   1.2e-19 off it. 1e-6 is the bound the package already holds a state of
+   a sector to (`Grading.grade`, `rebase_sector_mps`, the settle of a
+   `"python"` sector solve), and a state of mixed charge is far above it
+   (0.2 for a ground state plus S^x_0 of it). The weight is read
+   directly, as the norm of the entries off the charge blocks of the last
+   tensor, not as 1 - <in|in>, which is limited by the cancellation (1e-11
+   where the weight is 1e-21). See pick 2.
 9. **An operator of a sector chain is built on its sector sites**, so every
    entry point that applies one (vev, aMb, applyoperator, `A*wf`, the
    static correlators, the entropies) takes the state in the sector, by the
@@ -176,10 +190,17 @@ sector Q:
      or `promote_to_dense()` (implemented);
    - measure it on a dense clone of the chain, which costs a second session.
 2. The bound on the weight outside a sector when a state is imported:
-   - `8 eps sqrt(L)` of the norm squared, the rounding of a norm
-     (implemented);
-   - `grading.LOSS_TOL` = 1e-6, the bound of a solved sector state, which
-     accepts a dense state with a visible leak.
+   - `grading.LOSS_TOL` = 1e-6 of the norm squared, projected silently
+     below it (implemented; accepts every truncated dense solve measured,
+     up to 8.8e-8);
+   - the same bound, with a warning naming the weight above the rounding of
+     a norm, 8 eps sqrt(L) (a truncated dense solve would warn on every
+     call that takes it);
+   - the rounding of a norm, 8 eps sqrt(L), as the brief asked (refuses a
+     dense ground state at 40 sites and maxm 12, 2e-13);
+   - above 1e-6, project with a warning naming the weight instead of
+     raising (a dense solve of a Heisenberg chain with no field at maxm
+     12 has 1.1e-5 outside, and enters the sector with a warning).
 3. A backend switch to a target with no array bridge (v2, ED fallback):
    - drop the state with a warning (implemented);
    - raise, so the switch does not happen.

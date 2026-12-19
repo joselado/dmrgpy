@@ -10766,12 +10766,23 @@ outside is read directly, `Grading.last_outside`, the norm of the dropped
 entries over the norm of the whole last tensor, because 1 - <in|in>/<psi|psi>
 is limited by the cancellation and by the gauge of the input (1.7e-11 for
 a state whose weight outside is 6e-21). It is refused above
-`sector_tolerance(L) = 8 eps sqrt(L)`, the rounding estimate of a norm
-squared of MPSSum, with a `SectorWeightError` (a `ValueError`) that names
-the weight; `project=True` (`chain.import_mps`) keeps the part inside. Dense
-ground states solved on v3 and `"python"` had 1e-26 to 6e-21 of their
-weight outside their sector (J1-J2 chains of 8 to 40 sites at maxm 32 to
-64, a native Hubbard chain of 6 sites). On `"python"` the graded state is
+`SECTOR_IMPORT_TOL` = `grading.LOSS_TOL` = 1e-6 of the norm squared, with a
+`SectorWeightError` (a `ValueError`) that names the weight, and projected
+silently below; `project=True` (`chain.import_mps`) keeps the part inside
+at any weight. The rounding of a norm squared, 8 eps sqrt(L), was the first
+bound and is the wrong scale: a dense ground state solved at a maxm that
+truncates is out of its sector at the level of its truncation, since the
+dense SVD mixes the charges inside a degenerate group. Measured on J1-J2
+chains, three solves each: 1e-28 to 2e-23 at 24 sites and maxm 8 or 16,
+1e-17 to 2e-13 at 40 sites and maxm 12, at 60 sites and maxm 16 4e-11 to
+6e-11 on v3 and 8.8e-8 on `"python"`; `julia_live` at 24 sites and maxm 16
+up to 1.3e-8 in 10 solves. These chains had a small field that lifts the
+multiplets; without it the 40-site chain at maxm 12 had 1.1e-5 to 1.4e-5
+outside in 4 of 4 `"python"` solves (the variational state mixes the
+singlet with the close triplet), and such a state raises. States a backend
+holds in a sector (a solve, an operator applied, a sum, TDVP steps, at a
+maxm that truncates) were at most 1.2e-19 off it. On `"python"` the graded
+state is
 the native one. v3 and `julia_live` build the QN tensors from the graded
 arrays (`Chain::mps_from_graded_arrays`, `arrays.jl`'s
 `mps_from_graded_arrays`): for every bond state the Python side gives a

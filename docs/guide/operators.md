@@ -91,9 +91,10 @@ the sector, and a sector state that meets a dense one becomes dense.
 
 A chain with a conserved sector takes a state of the full Hilbert space
 only when the state has a definite charge, for example a ground state
-solved without a sector. A weight outside the sector above the rounding of
-the norm stops the call, and the message gives the weight.
-`sc0.import_mps(wf)` makes the conversion explicitly, and
+solved without a sector. A weight outside the sector above $10^{-6}$ of
+the norm squared stops the call, and the message gives the weight. This
+happens at a small bond dimension when a close multiplet mixes into the
+solved state. `sc0.import_mps(wf)` makes the conversion explicitly, and
 `project=True` keeps the part of the state inside the sector.
 
 ```python
