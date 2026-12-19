@@ -279,7 +279,9 @@ reason is the one given in `ysrtk/zaverage.py`: the levels of the chain
 are logarithmic in xi. Hecht et al. broaden in |w| - Delta, which
 `kondo.md` records as 2e4 times worse on the chains of `zaverage`. The
 known bias stays: exp(3 b^2/2) at the edge when a bound state is there,
-1.27 at b = 0.4. Adaptive broadening (item B) is its cure. The defaults
+1.27 at b = 0.4. Adaptive broadening (item B) does not cure it: its
+phase 0 measured the bias at b = 0.4 as 1.270 with the fixed kernel and
+1.256 with the adaptive one, against exp(3 b^2/2) = 1.271. The defaults
 with a gap are those of `zaverage`, b = 0.4 and nz = 4, so that the two
 routes draw the same continuum.
 
