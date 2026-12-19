@@ -7121,10 +7121,15 @@ What to know before touching it:
   from the Ritz pairs of `poles()`, is compared with the curve of all of
   them; above `EXPAND_TOL` the rounds certificate carries `krylov_ok`
   False and the `TaskRoundsWarning` names nkry. `get_poles` marks a
-  curve that vanishes on `es` (at most `VANISHING_CURVE` = 1e-4 of the
-  largest curve of the operator scale, a pair the symmetry forbids,
-  whose single weights can reach 5e-2 and cancel) as `vanishing` and
-  passes the rounds, the Lanczos and the state for it, and the guard on
+  curve at most `VANISHING_CURVE` = 1e-4 of the largest curve of the
+  operator scale as `vanishing` when a charge H conserves forbids the
+  pair (`forbidden_by_symmetry`, from the charge components of A and B,
+  `multioperatortk/charge.py`); its single weights can reach 5e-2 and
+  cancel, its certificate is left as it is, and it is not warned. The
+  stop of the rounds is `EXPAND_TOL` times min(1, k/16) for
+  `expand_bonds=k` (`EXPAND_FULL_BONDS`), since a round moves the curve
+  by about what its k directions per bond can: one tolerance certified
+  16-site J1-J2 0.088 off at k = 1. The guard on
   the state reads the spread as at least delta, since lines closer than
   delta are one line
   (`.claude/rules/dynamics.md`, `tests/test_task_ritz_rounds.py`).

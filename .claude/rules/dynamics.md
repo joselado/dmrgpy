@@ -82,7 +82,8 @@ below.
 - TASK with `expand_rounds="auto"` feeds every round after the first with
   the two-site residuals of the `RITZ_FEEDS` = 8 Ritz vectors that reach
   highest on `es`, and stops when the curve moves by less than
-  `EXPAND_TOL` = 1e-2 of its peak between two rounds (at most
+  `EXPAND_TOL` = 1e-2 times min(1, k/16) of its peak between two rounds,
+  k = `expand_bonds` (at most
   `EXPAND_MAX_ROUNDS` = 8, never past `MAX_PADDED_DIMENSION`), with a
   `TaskRoundsWarning` otherwise; integer rounds keep the old feeds. The
   change does not see the error of the state, so the rounds also warn
@@ -408,10 +409,8 @@ below.
   spread is a stand-in, not the energy of the error: a spectrum of B in
   two bands far apart would make it large and the guard lenient, which
   was not measured. The text of the warning is
-  `info["rounds"]["warning"]`, `get_poles` passes every check for a
-  curve that vanishes on es (`VANISHING_CURVE`: a pair the symmetry
-  forbids has single weights up to 5e-2 that cancel, so a floor on the
-  weights does not see it), and `get_stm_spectrum` collects the
+  `info["rounds"]["warning"]`, a curve that a conserved charge forbids is
+  not warned (`vanishing`, below), and `get_stm_spectrum` collects the
   checks with the rounds (`worst_rounds`) and warns once. **The Krylov
   check of the rounds** (`task.krylov_change`, the same day). When a
   round adds nothing the change between rounds is 0 and certifies
@@ -431,7 +430,24 @@ below.
   state guard leaves silent, each 1.6e-3 to 6.9e-3 off with a floor 3 to
   2000 times lower, a Krylov error too; the first half of the steps
   flags 47 of them. Do NOT read the change of a round that added nothing
-  as a certificate.
+  as a certificate. **The stop follows k** (`EXPAND_FULL_BONDS` = 16,
+  after the review of the merge). A round adds at most k directions per
+  bond and moves the curve by about what they can, so one tolerance
+  certified bad curves at small k: 16-site J1-J2 at maxm 16 ended
+  converged 0.088 and 0.042 off ED at k = 1 and 2, 16-site Hubbard at
+  maxm 32 1.1e-2 to 1.7e-2 at k = 1, 2, 4. Replayed on 27 runs of every
+  round (12 and 16 sites, J1-J2 and Hubbard, k = 1 to 16, both backends),
+  the tolerance times min(1, k/16) certified no curve above max(1e-2,
+  twice the best round), against 5 for one tolerance, 3 for two changes
+  in a row and 2 for sqrt(k/16), and warned at the cap on 3 runs within
+  1e-2; k = 16 is unchanged. On the real code the J1-J2 case warns at
+  k = 1, 2, 4 (0.054, 0.039, 3.2e-3) and k = 16 ends 1.7e-4, converged.
+  Do NOT go back to one tolerance for every k. **The vanishing rule**
+  (`taskdmrg.forbidden_by_symmetry`, `VANISHING_CURVE`): a curve at most
+  1e-4 of scale/(pi delta) whose pair a conserved charge forbids is
+  marked `vanishing` and not warned, and its certificate is left as it
+  is; a weak pair that no charge forbids keeps every warning
+  (`test_a_pair_the_symmetry_forbids_is_not_warned`).
   `TaskPoleWarning` reads the two-site
   variance in an auto call as in a plain one, with its own cure text
   (`LOOSE_POLE_CURE_ROUNDS`): the spread of a heavy pole does not follow

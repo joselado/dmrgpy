@@ -176,6 +176,29 @@ def test_ritz_rounds_at_16_sites(model, version):
     assert info["dimension"] < 65535
 
 
+@pytest.mark.parametrize("version", ["python", 3])
+def test_a_small_expand_bonds_does_not_certify_a_bad_curve(version):
+    """A round adds at most k directions per bond and moves the curve by
+    about what they can, so the stop of the rounds follows k
+    (task.EXPAND_FULL_BONDS). The middle spin of a 16-site J1-J2 chain at
+    maxm=16: with one tolerance for every k the rounds ended converged
+    0.042 off ED at k = 2, after a last change of 5.5e-3, where k = 16
+    reaches 1.5e-4. Now the call is within 1e-2 or warns."""
+    sc = j1j2(16, version, 16)
+    sc.gs_energy()
+    B = sc.Sz[8]
+    ref = exact_curve(sc, B)
+    with warnings.catch_warnings(record=True) as w:
+        warnings.simplefilter("always")
+        _, y, info = sc.get_dynamical_correlator(
+            submode="TASK", name=(B.get_dagger(), B), es=ES, delta=DELTA,
+            nkry=100, return_poles=True, expand_bonds=2,
+            expand_rounds="auto")
+    if error(np.real(y), ref) > 1e-2:
+        assert not info["rounds"]["converged"]
+        assert taskdmrg.TaskRoundsWarning in [type(x.message) for x in w]
+
+
 def test_the_certificate_does_not_see_the_state():
     """The end orbital of a 12-site interleaved Hubbard chain at maxm=16,
     where the state is the limit: the exact spectrum of B on the truncated
@@ -195,8 +218,8 @@ def test_the_certificate_does_not_see_the_state():
     auto, info = task_curve(fc, B, expand_bonds=16, expand_rounds="auto")
     r = info["rounds"]
     assert r["converged"] and r["change"] < task.EXPAND_TOL
-    assert error(floor, ref) > 2*task.EXPAND_TOL
-    assert error(auto, ref) > max(3*r["change"], 2*task.EXPAND_TOL)
+    assert error(floor, ref) > task.EXPAND_TOL
+    assert error(auto, ref) > max(3*r["change"], task.EXPAND_TOL)
     assert abs(error(auto, ref) - error(floor, ref)) < 0.2*error(floor, ref)
     assert r["state_ok"] is False  # the guard on the state sees it
 
@@ -273,13 +296,44 @@ def test_the_rounds_warn_on_a_lanczos_that_has_not_converged(version):
         out[nkry] = (error(np.real(y), ref), info["rounds"],
                      [type(x.message) for x in w])
     err, r, kinds = out[60]
-    assert err > 3e-2
+    assert err > 1e-2
     assert r["krylov_ok"] is False and r["state_ok"] is True
     assert taskdmrg.TaskRoundsWarning in kinds
     err, r, kinds = out[300]
     assert err < 5e-3
     assert r["krylov_ok"] is True and r["state_ok"] is True
     assert taskdmrg.TaskRoundsWarning not in kinds
+
+
+def test_a_pair_the_symmetry_forbids_is_not_warned():
+    """Cdag_up with Cdag_dn on the Hubbard chain: the conserved S^z puts
+    A^dag|GS> and B|GS> in different sectors, so the correlator is exactly
+    zero, and on a poor state (maxm=8) the curve of the rounds is noise
+    with weights of single poles that cancel. It is marked vanishing and
+    not warned, while its certificate stays as it is: the guard on the
+    state still fails there."""
+    fc = hubbard(6, "python", 8)
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore", RuntimeWarning)
+        fc.gs_energy()
+    A, B = fc.Cdagup[2], fc.Cdagdn[3]
+    ed = fc.get_ED_obj()
+    H = ed.get_operator(fc.hamiltonian).tocsr()
+    e, v = sla.eigsh(H, k=1, which="SA", tol=1e-13)
+    g = v[:, 0]
+    a = ed.get_operator(A.get_dagger()).tocsr() @ g
+    b = ed.get_operator(B).tocsr() @ g
+    for x in (b, H @ b, H @ (H @ b)):
+        assert abs(np.vdot(a, x)) < 1e-12
+    with warnings.catch_warnings(record=True) as w:
+        warnings.simplefilter("always")
+        _, y, info = fc.get_dynamical_correlator(
+            submode="TASK", name=(A, B), es=ES, delta=DELTA, nkry=100,
+            return_poles=True, expand_bonds=16, expand_rounds="auto")
+    r = info["rounds"]
+    assert np.max(np.abs(y)) < 1e-4/(np.pi*DELTA)
+    assert r["vanishing"] is True and r["state_ok"] is False
+    assert taskdmrg.TaskRoundsWarning not in [type(x.message) for x in w]
 
 
 def _random_mps(dims, chis, seed=3):

@@ -601,6 +601,8 @@ tests/test_task_ritz_rounds.py::test_ritz_rounds_at_16_sites[hubbard-python]
 tests/test_task_ritz_rounds.py::test_ritz_rounds_at_16_sites[j1j2-3]
 tests/test_task_ritz_rounds.py::test_ritz_rounds_at_16_sites[j1j2-python]
 tests/test_task_ritz_rounds.py::test_the_rounds_warn_on_a_state_they_cannot_cure[j1j2-python]
+tests/test_task_ritz_rounds.py::test_a_small_expand_bonds_does_not_certify_a_bad_curve[python]
+tests/test_task_ritz_rounds.py::test_a_small_expand_bonds_does_not_certify_a_bad_curve[3]
 tests/test_td_split.py::test_python_matches_v3_at_a_larger_size
 tests/test_td_split.py::test_split_with_a_complex_hamiltonian_matches_ed[python]
 tests/test_td_split.py::test_split_with_each_integrator_matches_ed[python-TDVP_CBE]

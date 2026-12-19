@@ -2318,6 +2318,19 @@ def ritz_vector(basis, u):
 EXPAND_TOL = 1e-2
 EXPAND_MAX_ROUNDS = 8
 RITZ_FEEDS = 8
+# The stop of the rounds is EXPAND_TOL * min(1, k/EXPAND_FULL_BONDS) for
+# expand_bonds=k. A round adds at most k directions per bond, and its
+# change follows: on 16 sites of J1-J2 at maxm 16 one tolerance for every
+# k certified curves 0.083 and 0.042 off ED at k = 1 and 2 (last changes
+# 3.2e-3 and 5.5e-3), where k = 16 reaches 1.5e-4, and on 16 sites of
+# Hubbard at maxm 32 curves 1.1e-2 to 1.7e-2 off at k = 1, 2, 4 after one
+# round of Ritz feeds. Replayed on 27 runs of every round (12 and 16
+# sites, J1-J2 and Hubbard, k = 1 to 16, both backends), the scaled
+# tolerance certified no curve above max(1e-2, twice the best round of
+# the run), against 5 for one tolerance, 3 for two changes in a row
+# below it and 2 for a tolerance scaled by sqrt(k/16); it runs into the
+# cap, and warns, on 3 runs within 1e-2. k = 16 and above are unchanged.
+EXPAND_FULL_BONDS = 16
 
 # The guard on the ground state of expand_rounds="auto". The rounds reach
 # the exact spectrum of B on the truncated state, which is read against
@@ -2467,7 +2480,8 @@ def expansion_rounds(ts, Wb, Wadag, nkry, es, delta, expand_bonds,
     steps, the curve of its poles on es at the broadening delta, the
     RITZ_FEEDS Ritz vectors that reach highest on es fed to ts.expand
     next to B|GS> and H b, and again, until the curve moves by less than
-    tol (EXPAND_TOL) of its peak, a round adds nothing, max_rounds
+    tol (EXPAND_TOL) times min(1, k/EXPAND_FULL_BONDS) of its peak, k =
+    expand_bonds, a round adds nothing, max_rounds
     (EXPAND_MAX_ROUNDS) rounds are done, or the next round could pass
     MAX_PADDED_DIMENSION. The Lanczos that passes the stop is the result,
     so no recursion runs twice.
@@ -2476,7 +2490,8 @@ def expansion_rounds(ts, Wb, Wadag, nkry, es, delta, expand_bonds,
     dict with "rounds" (the expansions that added directions, the first
     included), "changes" (the change of the curve after every round from
     the second, 0.0 for a round that added nothing), "change" (the last
-    one, None after one round), "converged" (the last change below tol),
+    one, None after one round), "converged" (the last change below the
+    tolerance, "tol", scaled by k),
     "stop" ("tolerance", "nothing added", "rounds" or "dimension"), "tol",
     "dimensions" (the tangent dimension after every round), "nkry",
     "krylov_change" (krylov_change of the last Lanczos) and "krylov_ok"
@@ -2484,6 +2499,10 @@ def expansion_rounds(ts, Wb, Wadag, nkry, es, delta, expand_bonds,
     array comes from backend.xp(); only the poles, the weights and the
     curve are on the host."""
     tol = EXPAND_TOL if tol is None else float(tol)
+    # a round moves the curve by about what its k directions per bond can
+    # move it, so the stop is read against a tolerance that follows k
+    tol_k = tol * min(1.0, check_expand_bonds(expand_bonds)
+                      / float(EXPAND_FULL_BONDS))
     cap = EXPAND_MAX_ROUNDS if max_rounds is None else int(max_rounds)
     k = check_expand_bonds(expand_bonds)
     ops = [Wb] + ([] if Wadag is None else [Wadag])
@@ -2499,7 +2518,7 @@ def expansion_rounds(ts, Wb, Wadag, nkry, es, delta, expand_bonds,
     res = run()
     y = curve(res)
     info = dict(rounds=1, changes=[], change=None, converged=False,
-                stop="rounds", tol=tol, dimensions=[ts.dimension()],
+                stop="rounds", tol=tol_k, dimensions=[ts.dimension()],
                 nkry=int(nkry))
     for r in range(2, cap + 1):
         shapes = [tuple(a.shape) for a in ts.As]
@@ -2528,7 +2547,7 @@ def expansion_rounds(ts, Wb, Wadag, nkry, es, delta, expand_bonds,
         info["changes"].append(change)
         info["change"] = change
         info["dimensions"].append(ts.dimension())
-        if change < tol:
+        if change < tol_k:
             info["stop"], info["converged"] = "tolerance", True
             break
     info["krylov_change"] = krylov_change(res, es, delta, nkry)
