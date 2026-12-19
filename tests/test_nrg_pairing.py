@@ -4,8 +4,12 @@ docs/nrg_pairing_plan.md)."""
 
 import numpy as np
 import pytest
+import scipy.sparse as sps
 
-from dmrgpy import nrgpairing, nrgspectral, wilsonchain
+from dmrgpy import nrgpairing, nrgspectral, wilsonchain, ysr
+
+# complex energies of the resolvent comparisons, on the scale of the chains
+ZS = np.linspace(-2.5, 2.5, 301) + 0.02j
 
 
 def physical_model(ns, site, Js, JK, B, U, Delta, eps, t):
@@ -13,20 +17,24 @@ def physical_model(ns, site, Js, JK, B, U, Delta, eps, t):
     Delta (f^dag_up f^dag_dn + h.c.) on every site, written out in the f
     fermions (Jordan-Wigner modes (site, spin), up before dn, after the
     spins); the two tip vertices X^dag_up, X^dag_dn of site 0; and
-    f^dag_{0 up}, f^dag_{0 dn}."""
+    f^dag_{0 up}, f^dag_{0 dn}; all sparse, and the spin operators of the
+    tip spin, S^z and S^+."""
     n, nm = len(eps), 2*len(eps)
-    Zm, a = np.diag([1.0, -1.0]), np.array([[0.0, 1.0], [0.0, 0.0]])
+    Zm = sps.diags([1.0, -1.0])
+    a = sps.csr_matrix(np.array([[0.0, 1.0], [0.0, 0.0]]))
     c = []
     for j in range(nm):
-        m = np.eye(2**ns)
-        for o in [Zm]*j + [a] + [np.eye(2)]*(nm - j - 1):
-            m = np.kron(m, o)
+        m = sps.identity(2**ns, format="csr")
+        for o in [Zm]*j + [a] + [sps.identity(2)]*(nm - j - 1):
+            m = sps.kron(m, o, format="csr")
         c.append(m)
-    sz, sp = np.diag([0.5, -0.5]), np.array([[0.0, 1.0], [0.0, 0.0]])
+    sz = sps.diags([0.5, -0.5])
+    sp = sps.csr_matrix(np.array([[0.0, 1.0], [0.0, 0.0]]))
 
     def spin(o, i):
-        return np.kron(np.kron(np.kron(np.eye(2**i), o),
-                               np.eye(2**(ns - i - 1))), np.eye(4**n))
+        m = sps.kron(sps.identity(2**i), o)
+        m = sps.kron(m, sps.identity(2**(ns - i - 1)))
+        return sps.kron(m, sps.identity(4**n), format="csr")
 
     Sz = [spin(sz, i) for i in range(ns)]
     Sp = [spin(sp, i) for i in range(ns)]
@@ -47,10 +55,18 @@ def physical_model(ns, site, Js, JK, B, U, Delta, eps, t):
         for s in (0, 1):
             h = c[2*k+s].T @ c[2*k+2+s]
             H = H + t[k]*(h + h.T)
-    one = np.eye(H.shape[0])
+    one = sps.identity(H.shape[0], format="csr")
     X = {"up": 0.5*(up.T @ (U*one + Sz[site]) + dn.T @ Sp[site]),
          "dn": 0.5*(up.T @ Sp[site].T + dn.T @ (U*one - Sz[site]))}
-    return H, X, {"up": up.T, "dn": dn.T}
+    return H, X, {"up": up.T, "dn": dn.T}, (Sz[site], Sp[site], szl, spl)
+
+
+def dense(*ops):
+    return [o.toarray() for o in ops]
+
+
+def resolvent(w, W, zs=ZS):
+    return np.array([np.sum(W/(z - w)) for z in zs])
 
 
 def thermal_weights(E, T, tol):
@@ -91,7 +107,7 @@ def merged(w1, W1, w2, W2, tol=1e-9):
     (1, 0, 0.0, 0.0, 0.3, "tip"), (2, 1, 0.0, 0.05, 0.2, "tip"),
     (1, 0, 0.03, 0.0, 0.3, "tip"), (1, 0, 0.03, 0.06, 0.3, "tip"),
     (2, 1, 0.02, 0.0, -0.2, "tip"), (2, 0, 0.02, 0.08, 0.25, "tip"),
-    (1, 0, 0.03, 0.05, 0.0, "ldos")])
+    (1, 0, 0.03, 0.05, 0.0, "ldos"), (1, 0, 0.03, 0.0, 0.0, "ldos")])
 def test_untruncated_route_a_equals_physical_ed(ns, site, B, T, U, operators):
     """keep=None on three Wilson sites with the gap: the spectrum of the
     physical H (the rotated one plus the constant, Delta on three sites),
@@ -101,7 +117,10 @@ def test_untruncated_route_a_equals_physical_ed(ns, site, B, T, U, operators):
     ground manifold. U and a field leave no symmetry that could hide a sign
     of the transformation or of the vertex: with the two spins of the mirror
     swapped, the mirror taken at +U, or site 0 staggered against the rest
-    of the chain, the poles were 1e-2 to 1e-1 off (measured 4e-14 here)."""
+    of the chain, the poles were 1e-2 to 1e-1 off (measured 4e-14 here).
+    The sum rule is that of U^2/2 + 3/8 - S.s_0, which is even in U and the
+    same in both frames, so it checks the completeness of the Lehmann sum
+    only."""
     n, Delta, Js, JK = 3, 0.15, 0.3, 0.4
     eps, t = wilsonchain.wilson_chain(n, Lambda=4.0, band=(-1.0, 1.0), z=0.3)
     om, wt, info = nrgpairing.pairing_poles(
@@ -110,9 +129,10 @@ def test_untruncated_route_a_equals_physical_ed(ns, site, B, T, U, operators):
     r = info["result"]
     assert info["constant"] == pytest.approx(Delta, abs=1e-15)
     assert info["eps_dropped"] < 1e-13
-    H, X, F = physical_model(ns, site, Js, JK, B, U, Delta, eps, t)
-    ops = X if operators == "tip" else F
-    E, V = np.linalg.eigh(H)
+    H, X, F, S = physical_model(ns, site, Js, JK, B, U, Delta, eps, t)
+    ops = dict(zip(("up", "dn"), dense(*(X if operators == "tip" else F)
+                                       .values())))
+    E, V = np.linalg.eigh(H.toarray())
     assert np.max(np.abs(np.sort(info["E0"][-1] + r.spectrum) - E)) < 1e-12
     p = thermal_weights(E, T, nrgspectral.DEG_TOL*r.omega_n[-1])
     rho = (V*p) @ V.T
@@ -123,25 +143,29 @@ def test_untruncated_route_a_equals_physical_ed(ns, site, B, T, U, operators):
         assert np.max(np.abs(a - b)) < 1e-12
         O = ops[s]
         rule += np.trace(rho @ (O @ O.T + O.T @ O))
-        assert np.sum(W) == pytest.approx(
-            np.trace(rho @ (O @ O.T + O.T @ O)), abs=1e-12)
+    if operators == "tip": # sum_a {X_a, X^dag_a} = U^2/2 + 3/8 - S.s_0
+        Sz, Sp, szl, spl = dense(*S)
+        Ss = Sz @ szl + 0.5*(Sp @ spl.T + Sp.T @ spl)
+        assert rule == pytest.approx(U**2/2 + 3/8 - np.trace(rho @ Ss),
+                                     abs=1e-12)
     assert info["sum_rule"] == pytest.approx(rule, abs=1e-12)
     assert info["total"] == pytest.approx(rule, abs=1e-12)
     assert np.sum(wt) == pytest.approx(rule, abs=1e-12)
 
 
-@pytest.mark.parametrize("T", [0.0, 1e-3])
-def test_zero_gap_is_the_normal_route(T):
+@pytest.mark.parametrize("T,B", [(0.0, 0.0), (1e-3, 0.0), (0.0, 0.01)])
+def test_zero_gap_is_the_normal_route(T, B):
     """At Delta = 0 the rotated chain is the normal chain with its eps
     dropped, so the shells and the poles of A at U are those of
     nrgspectral.chain_poles on that chain, bit for bit. The half sum of A
     at U and the mirrored A at -U is its curve by particle-hole symmetry,
     also under truncation (measured 3e-14 of the peak at T = 0 and at
     T = 1e-3, and 1e-14 at T = 0 on 20 sites at keep 200, with and without
-    a field)."""
+    a field). With a field the two spins of the mirror differ, so a swap
+    shows there."""
     n, keep, U, JK = 12, 80, 0.3, 0.3
     eps, t = wilsonchain.wilson_chain(n, Lambda=4.0, band=(-1.0, 1.0), z=0.2)
-    kw = dict(ns=1, n=n, JK=JK, U=U, Lambda=4.0, keep=keep, T=T)
+    kw = dict(ns=1, n=n, JK=JK, U=U, B=B, Lambda=4.0, keep=keep, T=T)
     om, wt, info = nrgpairing.pairing_poles(Delta=0.0, z=0.2, **kw)
     r = info["result"]
     ref = nrgspectral.chain_poles(wilson=(np.zeros(n), t),
@@ -170,3 +194,74 @@ def test_a_band_that_is_not_symmetric_is_refused():
     eps = eps + np.array([0.0, 1e-6, 0.0, 0.0])
     with pytest.raises(ValueError):
         nrgpairing.pairing_poles(n=4, wilson=(eps, t), Delta=0.1, keep=None)
+
+
+@pytest.mark.parametrize("T", [0.0, 0.15])
+def test_decoupled_tail_at_finite_gap(T):
+    """Three coupled Wilson sites and three with t = 0. The exact spectrum
+    does not depend on the tail, and the truncation by keep acts on exact
+    eigenstates of the head, so the truncated complete-basis result must
+    be the untruncated one of the three sites. A tail site keeps its
+    staggered energy +-Delta at every scale, which the full density
+    matrix has to count at T > 0 (env_eps of nrgspectral.spectral_poles):
+    with 4 states at zero energy per site it was 0.15 of the scale off at
+    T = 0.15 (measured 8e-16 here)."""
+    eps, t = wilsonchain.wilson_chain(3, Lambda=4.0, band=(-1.0, 1.0), z=0.2)
+    kw = dict(ns=1, site=0, JK=0.4, B=0.02, U=0.2, T=T, Delta=0.15,
+              Lambda=4.0)
+    _, _, a = nrgpairing.pairing_poles(n=3, wilson=(eps, t), keep=None, **kw)
+    _, _, b = nrgpairing.pairing_poles(
+        n=6, wilson=(np.zeros(6), np.concatenate([t, np.zeros(3)])),
+        keep=33, **kw)
+    r = b["result"]
+    assert np.any(r.nkept[1:] < 4*r.nkept[:-1]) # it does truncate
+    if T > 0:
+        assert np.sum(r.discarded_weight[:-1]) > 0.1
+    for s in ("up", "dn"):
+        ga = resolvent(*a["by_spin"][s])
+        gb = resolvent(*b["by_spin"][s])
+        assert np.max(np.abs(ga - gb)) < 1e-12*np.max(np.abs(ga))
+    assert b["total"] == pytest.approx(b["sum_rule"], abs=1e-12)
+
+
+def test_physical_ground_energy_of_every_shell():
+    """The engine energy of shell k plus Delta sum_{m<=k} (-1)^m is the
+    ground energy of the physical subchain of sites 0..k, for one to five
+    sites, which tests the constant at both parities of the length
+    (measured 7e-15)."""
+    n, Delta, JK, B = 5, 0.15, 0.4, 0.02
+    eps, t = wilsonchain.wilson_chain(n, Lambda=4.0, band=(-1.0, 1.0), z=0.3)
+    _, _, info = nrgpairing.pairing_poles(
+        n=n, JK=JK, B=B, Delta=Delta, z=0.3, Lambda=4.0, keep=None,
+        operators="ldos")
+    for k in range(n):
+        H = physical_model(1, 0, 0.0, JK, B, 0.0, Delta, eps[:k+1], t[:k])[0]
+        e0 = np.linalg.eigvalsh(H.toarray())[0]
+        assert info["E0"][k] == pytest.approx(e0, abs=1e-12)
+
+
+def test_kondo_chain_with_a_gap_against_its_ed_stm_spectrum():
+    """The conventions of ysr: the curve of ysr.get_stm_spectrum(mode="ED")
+    on ysr.kondo_chain(3, Delta), which writes the pairing on the native
+    sites, is the Lorentzian of the poles of Route A (measured 2.1e-14 of
+    the peak)."""
+    J, B, U, z, Delta, delta = 0.4, 0.03, 0.3, 0.3, 0.15, 0.03
+    es = np.linspace(-1.5, 1.5, 301)
+    fc = ysr.kondo_chain(3, J=J, Delta=Delta, Lambda=4.0, B=B, z=z,
+                         itensor_version="python")
+    _, A = ysr.get_stm_spectrum(fc, es, delta=delta, U=U, mode="ED",
+                                submode="ED")
+    om, wt, info = nrgpairing.pairing_poles(n=3, JK=J, Delta=Delta, B=B, U=U,
+                                            z=z, Lambda=4.0, keep=None)
+    L = np.sum(wt[None, :]*delta/np.pi
+               /((es[:, None] - om[None, :])**2 + delta**2), axis=1)
+    assert np.max(np.abs(np.real(A) - L)) < 1e-10*np.max(np.real(A))
+
+
+def test_a_complex_hopping_is_refused():
+    """With pairing the phase of a hopping is not a gauge, so the rotated
+    frame of a real chain does not hold."""
+    eps, t = wilsonchain.wilson_chain(4, Lambda=4.0, band=(-1.0, 1.0))
+    with pytest.raises(ValueError):
+        nrgpairing.pairing_poles(n=4, wilson=(eps, t*np.exp(0.3j)),
+                                 Delta=0.1, keep=None)

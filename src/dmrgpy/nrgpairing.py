@@ -48,12 +48,32 @@ unchanged, with the labels (Q~, 2Sz), Q~ the number of c electrons on
 the chain sites. The engine energies are those of H - C, and C of a
 shell counts the sites in it.
 
+The full density matrix at T > 0. The engine counts every site after
+shell n as four states at zero energy, which is right when the onsite
+energies scale with omega_n. Here a later site k has the levels 0,
+eps~_k, eps~_k and 2 eps~_k, with |eps~_k| = Delta at every n. So we
+pass the staggered energies to spectral_poles as env_eps, and every
+later site counts with (1 + exp(-eps~_k/T))^2. The engine energies put
+an empty site at 0, the frame this factor takes, and the -1 of N - 1 is
+in C. At Delta = 0 the factor is ln 4 per site and we pass nothing, so
+the run is that of today. Without the factor, a spin on three Wilson
+sites and a decoupled tail of one to six sites was up to 0.14 of the
+peak off at T = 0.05 to 0.5 (keep 33), and 1e-15 with it. On a coupled
+chain at T = Delta/3 the curve without it moved by 2e-3 of the peak when
+eight sites below T were added, and by 3e-4 with it; at T = Delta/10
+the factor changes nothing we could see. The route on multiplets
+(nrgsu2) has its own count and does not take env_eps yet; Route A does
+not reach it.
+
 The decision. Route A serves a particle-hole symmetric band. The flat
 band of wilsonchain.wilson_chain(band=(-D, D)) is one by construction,
 and that is the record we take the route from, never a tolerance. Its
 eps_n are rounding (about 1e-15 of t_n), and we drop them. The largest
 |eps_n|/|t_n| dropped goes to the info, and a value above EPS_ROUNDING
 raises: that band needs Route B, which keeps the fermion parity only.
+With wilson=(eps, t) given by hand there is no such record, and this
+check of eps is the only guard. A complex hopping raises, since with
+pairing its phase is not a gauge.
 
 The vertex. The tip vertex of ysr.tunneling_operators on site 0, for the
 tip spin a, with M = [U + sigma.S]/2,
@@ -73,6 +93,10 @@ from one run with the four operators A_up and A_dn at U and at -U. For
 the density of states of site 0 (operators="ldos") B^dag_up = c^dag_dn
 and B^dag_dn = -c^dag_up, and two operators are enough. The sum rule
 of X is half that of the four, since the cross terms change Q~ by two.
+For one spin 1/2 it is the expectation value of
+sum_a {X_a, X^dag_a} = U^2/2 + 3/8 - S.s_0, which is even in U and the
+same in both frames. So it certifies that the Lehmann sum is complete,
+not that the frame and the mirror are right; the dense test does that.
 At Delta = 0 the half sum is the curve of today, by particle-hole
 symmetry. The anomalous function of site n comes from the same spectra,
 rho_F(w) = (s_n/2) [A_{c dn}(-w) - A_{c up}(w)] with A_{c s} that of
@@ -85,9 +109,14 @@ X^dag_up and of X^dag_dn with U and a field, at T = 0 and T > 0, one
 spin and two, and the sum rule are those of a dense diagonalization of
 the physical H with the pairing written out, to 4e-14. A wrong sign of
 the mirror or of the staggering moves the poles by 1e-2 to 1e-1 there.
-At Delta = 0 the shells are those of nrgspectral.chain_poles on the
-same chain with eps = 0, bit for bit, and under truncation the half sum
-is its curve to 3e-14 of the peak.
+The physical ground energy of every shell is that of the subchain, for
+one to five sites, to 7e-15. The curve is that of ysr.get_stm_spectrum
+(mode="ED") on ysr.kondo_chain with the gap, to 2e-14 of the peak.
+Truncated, with a tail decoupled by t = 0, the result is that of the
+chain without the tail at T = 0 and T > 0 to 1e-15, which tests the
+environment factor. At Delta = 0 the shells are those of
+nrgspectral.chain_poles on the same chain with eps = 0, bit for bit, and
+under truncation the half sum is its curve to 3e-14 of the peak.
 """
 
 import numpy as np
@@ -108,8 +137,11 @@ def rotated_chain(eps, t, Delta, D=1.0):
     dropped (t_n the larger hopping next to site n, D for a chain of one
     site, so that a tail decoupled by t = 0 keeps its scale). Raises when
     that ratio is above EPS_ROUNDING, which is not rounding."""
-    eps = np.asarray(eps, dtype=float)
-    t = np.asarray(t, dtype=float)
+    eps, t = np.asarray(eps), np.asarray(t)
+    if np.any(np.imag(t) != 0.0) or np.any(np.imag(eps) != 0.0):
+        raise ValueError("the rotated frame needs a real chain: with "
+                         "pairing the phase of a hopping is not a gauge")
+    eps, t = np.real(eps).astype(float), np.real(t).astype(float)
     if len(eps) < 1 or len(t) != len(eps) - 1:
         raise ValueError("a Wilson chain of n sites has n energies and n-1 "
                          "hoppings, got %d and %d" % (len(eps), len(t)))
@@ -135,7 +167,11 @@ def rotated_chain(eps, t, Delta, D=1.0):
 
 def pairing_shell(Delta, ns=1, site=None, Js=0.5, JK=0.2, B=0.0, U=0.0,
                   omega=1.0, operators="tip", project=None):
-    """The start shell of Route A: nrgspectral.spin_cluster_shell of the
+    """An internal building block of pairing_poles, which is the entry
+    point: this shell does not see the chain, so the check of eps in
+    rotated_chain does not apply to it.
+
+    The start shell of Route A: nrgspectral.spin_cluster_shell of the
     spins and the first Wilson site, with its onsite energy -Delta, and
     for operators="tip" two more operators, A_up and A_dn at -U
     ("up(-U)", "dn(-U)"), next to those at U ("up", "dn"). The vertex is
@@ -176,10 +212,16 @@ def pairing_poles(ns=1, n=20, site=None, Js=0.5, JK=0.2, Delta=0.1,
     The poles are raw (bins_per_decade=None), since the logarithmic mesh
     of |w| does not resolve the gap edge.
 
+    With wilson= there is no record of the band, and the check of its eps
+    (rotated_chain) is the only guard of the route. The full density
+    matrix at T > 0 counts the staggered energies of the later sites
+    (spectral_poles, env_eps).
+
     Returns omega, weight, info: the poles of
     sum_a A_X,a(w) = sum_a sum_ij (p_i + p_j) |<i|X^dag_a|j>|^2
     delta(w - E_i + E_j), the spectrum of nrgspectral.chain_poles with
     the physical vertex. info holds
+    - route: "A", and Delta;
     - by_spin: {"up": (omega, weight), "dn": (omega, weight)}, each tip
       spin alone;
     - sum_rule: sum_a Tr[rho {X_a, X^dag_a}] on the start shell, and
@@ -195,6 +237,10 @@ def pairing_poles(ns=1, n=20, site=None, Js=0.5, JK=0.2, Delta=0.1,
     if "bins_per_decade" in kwargs:
         raise ValueError("pairing_poles returns raw poles; the mesh of a "
                          "gapped bath is not built yet")
+    for key in ("shells", "env_eps"):
+        if key in kwargs:
+            raise ValueError("pairing_poles builds the rotated chain and its "
+                             "shells itself, so it does not take %s=" % key)
     if operators not in MIRROR:
         raise ValueError("operators must be one of %s, got %r"
                          % (sorted(MIRROR), operators))
@@ -202,7 +248,7 @@ def pairing_poles(ns=1, n=20, site=None, Js=0.5, JK=0.2, Delta=0.1,
         eps, t = wilsonchain.wilson_chain(n, Lambda=Lambda, band=(-D, D), z=z,
                                           mesh=mesh)
     else:
-        eps, t = (np.asarray(x, dtype=float) for x in wilson)
+        eps, t = (np.asarray(x) for x in wilson)
         if len(eps) != n or len(t) != n - 1:
             raise ValueError("wilson=(eps, t) needs %d energies and %d "
                              "hoppings" % (n, n - 1))
@@ -210,8 +256,12 @@ def pairing_poles(ns=1, n=20, site=None, Js=0.5, JK=0.2, Delta=0.1,
     omega = np.sqrt(Lambda)*abs(t[0]) if n > 1 and t[0] != 0 else D
     start = pairing_shell(Delta, ns=ns, site=site, Js=Js, JK=JK, B=B, U=U,
                           omega=omega, operators=operators, project=project)
+    # the environment of the full density matrix (module docstring); at a
+    # zero gap it is ln 4 per site, today's count, and nothing is passed
+    env = ec[1:] if float(Delta) != 0.0 else None
     r = nrgspectral.spectral_poles(start, ec[1:], t, keep=keep, T=T,
-                                   bins_per_decade=None, **kwargs)
+                                   bins_per_decade=None, env_eps=env,
+                                   **kwargs)
     by_spin = {}
     for a, m in MIRROR[operators].items():
         w1, W1 = r.by_operator[a]
@@ -223,7 +273,8 @@ def pairing_poles(ns=1, n=20, site=None, Js=0.5, JK=0.2, Delta=0.1,
     # each engine operator enters the half sums once ("tip") or twice
     uses = 2.0 if operators == "ldos" else 1.0
     C = float(Delta)*np.cumsum((-1.0)**np.arange(n))[:r.nshells]
-    info = dict(by_spin=by_spin, total=float(np.sum(wt)),
+    info = dict(route="A", Delta=float(Delta), by_spin=by_spin,
+                total=float(np.sum(wt)),
                 sum_rule=None if r.sum_rule is None else 0.5*uses*r.sum_rule,
                 constant=float(C[-1]), E0=r.E0 + C, eps_dropped=dropped,
                 eps=ec, t=t, result=r)

@@ -49,7 +49,13 @@ full one of Weichselbaum and von Delft (cond-mat/0607497),
 e running over the 4^(N-n) states of the sites after shell n, and
 Z = sum_n 4^(N-n) sum_{s in D_n} exp(-E_s^n/T). A backward pass gives its
 reduced density matrix R^n on every shell: diagonal on the discarded
-states, and on the kept ones the trace over the next site of R^{n+1}. At
+states, and on the kept ones the trace over the next site of R^{n+1}.
+The count 4^(N-n) takes every later site at zero energy, which is right
+when its onsite energy scales with omega_n. A chain whose onsite
+energies do not, as the staggered energies of a gapped bath in the
+rotated frame (nrgpairing), passes them as env_eps to spectral_poles,
+and every later site k then counts with its own partition function
+(1 + exp(-eps_k/T))^2 (_environment). At
 T = 0 rho is the equal mixture of the ground manifold of the last shell,
 the states within deg_tol*omega_N of its ground energy, which on a
 symmetric band can hold several values of Q.
@@ -973,14 +979,33 @@ def _logsumexp(x):
     return m + np.log(np.sum(np.exp(x - m)))
 
 
+def _environment(shells, T):
+    """The log of the number of states of the sites after shell n, for
+    every n, weighted by their Boltzmann factors: (N-n) ln 4, each later
+    site 4 states at zero energy, unless every shell after the first
+    carries env_eps, the onsite energy of the site it added
+    (spectral_poles(env_eps=)); then sum over the later sites k of
+    2 ln(1 + exp(-eps_k/T)). The energies are those of the shells: an
+    empty site has energy 0 and a site holds eps_k N_k, so a constant
+    such as the -1 of N - 1 stays with the caller (nrgpairing)."""
+    N = len(shells) - 1
+    eps = [getattr(sh, "env_eps", None) for sh in shells[1:]]
+    if N == 0 or any(e is None for e in eps):
+        return [(N - n)*LOG4 for n in range(N + 1)]
+    lz = 2.0*np.logaddexp(0.0, -np.asarray(eps, dtype=float)/T)
+    return list(np.concatenate([np.cumsum(lz[::-1])[::-1], [0.0]]))
+
+
 def _discarded_weights(shells, T, deg_tol):
     """RD[n] = {lab: the diagonal of R^n on the discarded states of shell
     n} (all states of the last shell), and the log of the shift of shell
     n, logC[n] = (N-n) ln 4 - rel[n]/T - ln Z at T > 0 (None at T = 0),
-    so that RD[n] = exp(logC[n] - E/T) on the discarded energies E."""
+    so that RD[n] = exp(logC[n] - E/T) on the discarded energies E.
+    (N-n) ln 4 is the environment of shell n, _environment."""
     N = len(shells) - 1
     RD, logC = [], None
     if T > 0.0:
+        env = _environment(shells, T)
         # the ground energy of shell n relative to that of the last shell,
         # a sum of the small increments of the later shells, so that it
         # keeps a relative precision at low T (the absolute energies would
@@ -992,12 +1017,12 @@ def _discarded_weights(shells, T, deg_tol):
             d = {}
             for lab, e in sh.e.items():
                 k = sh.nk[lab] if n < N else 0
-                d[lab] = (N - n)*LOG4 - (e[k:] + rel[n])/T
+                d[lab] = env[n] - (e[k:] + rel[n])/T
             RD.append(d)
             logs += [v for v in d.values() if len(v)]
         logZ = _logsumexp(np.concatenate(logs))
         RD = [{lab: np.exp(v - logZ) for lab, v in d.items()} for d in RD]
-        logC = [(N - n)*LOG4 - rel[n]/T - logZ for n in range(N + 1)]
+        logC = [env[n] - rel[n]/T - logZ for n in range(N + 1)]
     else:
         last = shells[N]
         tol = deg_tol*last.omega
@@ -1663,7 +1688,8 @@ def spectral_poles(start, eps, t, keep=400, T=0.0, flip=None,
                    bins_per_decade=200, w_min=None, deg_tol=DEG_TOL,
                    shells=None, stop_tol=None, stop_nlev=16, stop_extra=4,
                    stop_omega=None, keep0=KEEP0_SAME, store="lean",
-                   spill_dir=None, device=None, step="pair", channels=None):
+                   spill_dir=None, device=None, step="pair", channels=None,
+                   env_eps=None):
     """Poles of A(w) of every operator of start (a StartShell) on the
     chain that continues it with the onsite energies eps and hoppings t
     (t[k] links the last site of the previous shell to the site of
@@ -1706,10 +1732,25 @@ def spectral_poles(start, eps, t, keep=400, T=0.0, flip=None,
     the host, "torch" a CUDA card through PyTorch (the host, with a
     warning, when there is none), "torch:cpu" the same route on the CPU.
     The poles agree with the host to the rounding of the two eigensolvers;
-    shells given by the caller are not recomputed."""
+    shells given by the caller are not recomputed.
+
+    env_eps (None by default) is one energy per added site, aligned with
+    eps: the onsite energies that do not scale with omega_n, which the
+    full density matrix at T > 0 then counts in the environment of the
+    earlier shells (_environment). None counts every later site as 4
+    states at zero energy, the rule of a normal chain, whose eps_n are
+    of the order of t_n and neglected with the hoppings."""
     eps, t = np.asarray(eps, dtype=float), np.asarray(t, dtype=float)
     if T < 0.0:
         raise ValueError("T must be >= 0, got %r" % (T,))
+    if env_eps is not None:
+        env_eps = np.asarray(env_eps, dtype=float)
+        if env_eps.shape != eps.shape:
+            raise ValueError("env_eps needs one energy per added site, %d, "
+                             "got shape %r" % (len(eps), env_eps.shape))
+        if shells is not None:
+            raise ValueError("env_eps marks the shells of the forward pass "
+                             "of this call, so it does not take shells=")
     cut = _channel_plan(start, len(t), stop_tol, device, step,
                         channels)[1] # refusals first
     device = nrgdevice.get_device(device) # once, so that it warns once
@@ -1731,6 +1772,7 @@ def spectral_poles(start, eps, t, keep=400, T=0.0, flip=None,
                              stop_extra=stop_extra, stop_omega=stop_omega,
                              keep0=keep0, device=device, step=step,
                              channels=channels)
+            _mark_environment(shells, env_eps)
         return _poles_full(start, shells, T, deg_tol, bins_per_decade, w_min,
                            keep, keep0, flip)
     spill = (spill_dir or "") if store == "disk" else None
@@ -1753,6 +1795,7 @@ def spectral_poles(start, eps, t, keep=400, T=0.0, flip=None,
                          stop_extra=stop_extra, stop_omega=stop_omega,
                          keep0=keep0, _lean=lean, device=device, step=step,
                          channels=channels)
+        _mark_environment(shells, env_eps)
         last = shells[-1]
         stored = lean.bytes + _nbytes(last.U) + _nbytes(last.ops)
         spread = max(float(max(np.max(e) for e in sh.e.values()))
@@ -1772,6 +1815,15 @@ def spectral_poles(start, eps, t, keep=400, T=0.0, flip=None,
     wD = np.array([sum(float(np.sum(v)) for v in d.values()) for d in RD])
     return _result(start, shells, T, R0, wD, cols, allc, keep, keep0, flip,
                    stored, store)
+
+
+def _mark_environment(shells, env_eps):
+    """Give every shell after the first the onsite energy env_eps of the
+    site it added (_environment); nothing with env_eps None."""
+    if env_eps is None:
+        return
+    for j, sh in enumerate(shells[1:]):
+        sh.env_eps = float(env_eps[j])
 
 
 def _poles_full(start, shells, T, deg_tol, bins_per_decade, w_min, keep,
