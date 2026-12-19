@@ -84,8 +84,14 @@ class MPO():
     def __mul__(self,v):
         from ..multioperator import MultiOperator, isnumber
         from .mps import MPS
+        from ..mps import MPS as SessionMPS
         from .juliasession import Main
-        if type(v)==MPS: # input is an MPS
+        if type(v)==MPS or isinstance(v,SessionMPS): # input is an MPS
+            # on this chain's current sites first: a state of another
+            # backend, or of this chain before set_conserved_sector(), met
+            # the MPO with other site indices (mpsinterop.py)
+            from .. import mpsinterop
+            v = mpsinterop.native(self.MBO,v)
             jlmps = Main.applyoperator(self.jlsites,self.jlmpo,
                     v.jlmps,self.MBO.maxm,self.MBO.cutoff)
             return MPS(jlmps,MBO=self.MBO)

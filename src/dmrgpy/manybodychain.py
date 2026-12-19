@@ -489,6 +489,10 @@ class Many_Body_Chain():
       self._dcex_excited_cache = None
       self._sector_states_cache = None
       self._kpm_window_cache = None
+      # the sweep check of the old solve: read after a switch, it named
+      # the old backend's sweeps for a state the new one had not solved
+      self.gs_certificate = None
+      self._gs_sweeps_unconverged = None
       self._n_gs_manifold = None
   def set_conserved_sector(self,**qns):
       """Confine every calculation on this chain to one quantum-number sector.
@@ -781,6 +785,8 @@ class Many_Body_Chain():
       supplied = groundstate.state_supplied(self)
       self._session.promote_to_dense()
       self.conserved_sector = None
+      self._sector_on_session = False # the session is on its dense sites
+      # (mpsinterop._has_sector reads this, not conserved_sector)
       # The session dropped its Hamiltonian MPO along with the QN sites, so
       # the send-cache must not claim it is still there. (sector_key() would
       # already force a re-send on its own, since the sector changed -- this

@@ -199,7 +199,10 @@ def overlap_aMb_dmrg(self,wf1,A,wf2):
     """Compute the overlap between wavefunctions"""
     from .multioperator import MultiOperator
     from .multioperatortk.staticoperator import StaticOperator
-    if self.itensor_version=="julia_live" and type(A)!=StaticOperator:
+    # the states on this chain first, whatever its backend: a julia_live
+    # state on a v3 chain went to the Julia branch below and raised; a
+    # StaticOperator converts them to its own chain in A.aMb
+    if type(A)!=StaticOperator:
         wf1,wf2 = mpsinterop.native(self,wf1),mpsinterop.native(self,wf2)
     if _is_julia(wf1): # exact <wf1|A|wf2>, mpsjulialive/mpsalgebra.jl's aMb
         from .mpsjulialive.juliasession import Main
@@ -207,9 +210,7 @@ def overlap_aMb_dmrg(self,wf1,A,wf2):
     if type(A)==StaticOperator:
         return A.aMb(wf1,wf2) # converts to the chain of the operator
 #        return wf1.dot(A*wf2) # workaround
-    else:
-        # the operator is built on this chain's current sites
-        wf1,wf2 = mpsinterop.native(self,wf1),mpsinterop.native(self,wf2)
+    else: # the operator is built on this chain's current sites
         return overlap_aMb_dmrg_MO(self,wf1,A,wf2)
 
 

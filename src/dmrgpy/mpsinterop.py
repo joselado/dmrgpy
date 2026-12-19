@@ -195,10 +195,12 @@ def _chain_backend(chain):
 
 
 def _has_sector(chain):
-    """True while the chain's session holds a conserved sector"""
-    if chain.itensor_version == "julia_live":
-        return bool(getattr(chain, "_sector_on_session", False))
-    return bool(getattr(chain, "conserved_sector", None))
+    """True while the chain's session holds a conserved sector: what the
+    session holds, not conserved_sector, which also names a quantum number
+    only ED targets (Sz on the interleaved spinful chain, whose session
+    stays sector-free), where a state would have been graded by Sz on
+    spinless sites"""
+    return bool(getattr(chain, "_sector_on_session", False))
 
 
 def _labels(sites):
@@ -278,8 +280,15 @@ def _graded(chain, arrays, project, sites=None):
     # outside entered the sector with 4e-8 read
     cut = min(float(getattr(chain, "cutoff", 0.0) or 0.0),
               SECTOR_IMPORT_TOL/(10.0*max(len(arrays), 1)))
+    # and a cap of max(input bond, maxm) per bond, for a chain with
+    # cutoff=0: a 40-site dense ground state at maxm 32 grew to bonds of
+    # 240 there. A state of definite charge needs no more than its own
+    # bond; what the cut and the cap drop counts as outside
+    # (Grading.last_outside), so a leak is never hidden by them
+    bond = max(max(np.shape(a)[0], np.shape(a)[-1]) for a in arrays)
+    cap = max(int(bond), int(getattr(chain, "maxm", 0) or 0), 1)
     if not g._reshape(psi, np.inf, renormalize=False, uncapped=True,
-                      cutoff=cut):
+                      cutoff=cut, maxdim=cap):
         raise SectorWeightError(
             "the state is zero, so it has no part in the sector %s"
             % sectortk._sector_string(sector), 1.0)

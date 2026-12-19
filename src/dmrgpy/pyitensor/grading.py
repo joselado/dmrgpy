@@ -308,12 +308,14 @@ class Grading:
         (mpsinterop.py); for a state of definite charge it changes
         nothing, since its Schmidt vectors can be taken of definite
         charge. cutoff, the discarded weight per bond relative to the
-        weight at that bond (svd._truncate), goes with uncapped: a state a
-        little outside its sector has Schmidt vectors of the leak, weight
-        of order the leak, on every charge of the bond, and keeping all of
-        them took the bonds of a dense ground state of 100 sites at maxm 64
-        and a weight 2.7e-8 outside from 64 to 699 and 4 GB (mpsinterop.py
-        passes the chain's cutoff)."""
+        weight at that bond (svd._truncate), and maxdim go with uncapped: a
+        state a little outside its sector has Schmidt vectors of the leak,
+        weight of order the leak, on every charge of the bond, and keeping
+        all of them took the bonds of a dense ground state of 100 sites at
+        maxm 64 and a weight 2.7e-8 outside from 64 to 699 and 4 GB, and a
+        40-site one at maxm 32 and cutoff 0 from 32 to 240 (mpsinterop.py
+        passes the chain's cutoff, capped, and max(input bond, maxm)). The
+        weight they drop in the forward sweep is added to last_outside."""
         if psi.length() != self.n:
             raise ValueError("grade: a state of %d sites on a sector of %d"
                              % (psi.length(), self.n))
@@ -341,6 +343,7 @@ class Grading:
         tensors = [None]*n
         labels = [None]*(n - 1) # labels[j]: the bond right of the site j+1
         X, ql = Ms[0], np.zeros_like(self.target)
+        dropped = 0.0
         for j in range(n - 1):
             a, d, r = X.shape
             rlab = (ql[:, None, :] + self.site_q[j][None, :, :]).reshape(-1, nq)
@@ -348,9 +351,11 @@ class Grading:
                 cap = None if maxdim is None else max(1, int(maxdim))
             else:
                 cap = r if maxdim is None else max(1, min(r, int(maxdim)))
-            U, Vh, s, keep, _, rep = block_svd(
+            U, Vh, s, keep, disc, rep = block_svd(
                 X.reshape(a*d, r), self._key(rlab), None, cutoff=cutoff,
                 maxdim=cap, floor=_ZERO)
+            if uncapped: # the weight this bond dropped, of either charge
+                dropped += float(disc)*float(np.sum(np.asarray(s)**2))
             tensors[j] = U.reshape(a, d, keep)
             ql = labels[j] = rlab[rep]
             G = xp.asarray(s[:keep], dtype=complex)[:, None]*Vh
@@ -364,6 +369,11 @@ class Grading:
         # is a difference of two norms, limited by their rounding and by
         # the gauge of the input (1e-11 where this is 1e-21 on a dense
         # ground state, mpsinterop.py)
+        # with uncapped, the weight a cut or a cap of the forward sweep
+        # dropped counts as outside: it may have been, and a leak cut away
+        # there never reaches the last tensor (at cutoff=1e-2 a state with
+        # 7.6e-5 outside read 4e-8), so the read is an upper bound
+        off = off + dropped
         self.last_outside = off/(off + left) if off + left > 0.0 else 0.0
         self.last_loss = max(0.0, 1.0 - left/total)
         if not left >= (1.0 - tol)*total:
