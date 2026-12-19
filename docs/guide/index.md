@@ -55,7 +55,9 @@ weight fills the two-spinon continuum between its exact edges (dashed). See
 ## Backends
 
 The keyword `itensor_version=` of a chain chooses the DMRG code. The
-results are the same; only the speed and a few features differ.
+results are the same; only the speed and a few features differ. A state
+made with one code can be used on a chain of another
+([States of another chain](operators.md#states-of-another-chain)).
 
 - `3`: ITensor v3 in C++, the default when it is compiled. The fastest.
 - `"python"`: the pure-Python DMRG, the default after `pip install`. It

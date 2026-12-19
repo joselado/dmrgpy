@@ -4935,3 +4935,28 @@ and 6e-12 to 2e-11 now. On the PT chain the error went from 5.7e-6 to
 contraction, 1 to 4 ms against 3 to 7 s for the pair. A failed
 imaginary-time route now warns (`UserWarning`) naming the switch to
 NH-DMRG, where it printed under `verbose` before.
+
+## The 2026-12-19 states of another backend, chain or storage
+
+A state may now meet a chain other than the one that made it, and it is
+converted exactly where it enters (`mpsinterop.py`, `docs/development.md`
+4.18). No number computed from a state on its own chain changes. What
+raised now returns, and one call that ran now raises:
+
+| Call | Was | Now |
+|---|---|---|
+| a v3 state on a `"python"` chain, or the reverse (`dot`, `vev(wf=)`, `+`, `set_gs`, ...) | `TypeError` or `AttributeError` | the state is converted, the numbers of ED to 1e-8 |
+| a sum of states of two chains with the same sites | `ValueError` | the sum |
+| the overlap of a state of a conserved sector with a dense state on v3 | segmentation fault, the process killed | the overlap |
+| a state of a copy of the chain, of another chain, or of the same sector set again, in `vev(wf=)`, `A*wf`, `set_gs`, `evolve_and_measure(wf=)` | `ValueError` "belongs to a different site set" | converted |
+| a state of another sector in those calls | `ValueError` "belongs to a different site set" | `ValueError` naming its weight outside the chain's sector |
+| a dense state on a chain with a sector (`set_gs`, `vev(wf=)`, `A*wf`) | `ValueError` | taken into the sector when its weight outside is below 8 eps sqrt(L) of the norm squared, `ValueError` naming the weight above it; `import_mps(wf, project=True)` projects |
+| `load_state` on a chain with a sector | `ValueError` "dense sites only" | the dense state, which `set_gs` takes into the sector |
+| a state of a chain with other sites of the same dimension (a spin-1/2 chain and a spinless fermion chain) on v3, `dot` | a number | `ValueError` |
+| `setup_python()`, `setup_cpp(3)`, `setup_julia()` after a solve | the ground state dropped, the next read solved again | the state kept, taken unswept with its energy on the new backend |
+
+After a backend switch `gs_energy()` returns the energy of the carried
+state, <wf|H|wf> on the new backend, where it returned the energy of a new
+solve before; the two differ by the accuracy of the solves. A v2 state
+still stays in its own session, with a `NotImplementedError` naming the
+array bridge.

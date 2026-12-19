@@ -10703,6 +10703,116 @@ number only where `kpmmaxm` already leaves the curve far from ED (2.3 to
 of the Chebyshev window, the error of the sketch is larger, where a
 correlator has no weight. Tests: `tests/test_sketched_sum.py`.
 
+### 4.18 States exchanged between backends, chains and storages (`mpsinterop.py`)
+
+Since 2026-12-19 a state may meet a chain other than the one that made it:
+a chain on another backend (v3, `"python"`, `julia_live`), another session
+of the same backend (a copy, a chain built the same way, the same chain
+after `setup_python()` or `set_conserved_sector()`), or another storage (a
+conserved sector or dense sites). Every entry point that receives a state
+converts it exactly, with no warning, into a state of the chain it reaches
+(plan and decisions in `docs/mps_interop_plan.md`). Before, a v3 state on a
+`"python"` chain raised `TypeError`/`AttributeError`, a sum across chains
+raised `ValueError`, and the overlap of a QN state with a dense one crashed
+the process inside `innerC`.
+
+Two helpers decide the storage:
+
+- `mpsinterop.native(chain, wf)` is for an operator of the chain: the state
+  on the chain's current site set, its sector sites when a sector is set.
+  `vev(wf=)`, `aMb`, `applyoperator`, `A*wf` with a MultiOperator or an MPO,
+  `applyinverse`, `exponential`, `set_gs`/`set_initial_wf`/
+  `gs_energy(wf0=)` (through `groundstate.mark_injected` and
+  `_take_injected_state`), `evolve_and_measure(wf=)`, the biorthogonal
+  evolution, the imaginary-time evolution, the static correlator sweep and
+  the correlation matrix with `wf=` call it.
+- `mpsinterop.common(chain, *wfs)` is for an operation between states:
+  `overlap`/`dot`, `summps` (`+`, `-`), `scale_mps`, `conjugate_mps`, the
+  entropies, `mps_sum`, `hadamard_product`. The result is in the chain's
+  sector when every operand is in it, and dense otherwise, so no weight is
+  lost and nothing is refused.
+
+What a state is comes from its handle and never from `wf.MBO`, which names
+the chain that made it, not where the handle lives now: `kind(wf)` reads the
+type (the pybind MPS of mpscpp3 or mpscpp2, `pyitensor.mpscontainer.MPS`, a
+Julia `jlmps`), `Chain.mps_site_set` (v3 and `"python"`) and `mps_on_sites`
+(Julia) whether the site indices are the session's current set (0), its
+dense set while a sector is set (1, a promoted state) or foreign (-1), and
+`in_sector_storage` whether they carry charges. A native state costs one
+such check and is returned as it is.
+
+The routes, cheapest first. A state of another v3 session is relabelled
+with ITensor's `replaceSiteInds`: `promote_mps` for dense storage and the
+new `Chain::relabel_sector_mps` for the same sector (it checks the QN
+blocks and the total QN, and throws for another sector, which then takes
+the graded route below and so gets its weight measured). A dense state of
+another `"python"` session goes by `sector.promote_chain`. Everything else
+goes through the site arrays, which every backend exports in the basis of
+its site types (`export_arrays`; v3 has a module-level `mps_site_arrays`,
+so a state whose session is gone is still read): dense onto the dense sites
+(`mps_from_site_arrays(dense=True)`, also while a sector is set), or graded
+into the sector.
+
+The import into a sector runs `pyitensor/grading.py` on a throwaway graded
+site set of the chain's site types: `Grading._reshape(...,
+renormalize=False, uncapped=True)` sweeps right with block SVDs (every bond
+state gets a definite charge of the block left of it), drops the entries of
+the last tensor off the target charge and sweeps back block by block.
+`uncapped=True` matters: the right split of a state of mixed charge has up
+to (number of charges) times more Schmidt vectors than its bonds, and the
+cap at the old bond dimension dropped weight inside the sector (0.22 of it
+for a Heisenberg ground state plus S^x_0 of it, 8 sites). The weight
+outside is read directly, `Grading.last_outside`, the norm of the dropped
+entries over the norm of the whole last tensor, because 1 - <in|in>/<psi|psi>
+is limited by the cancellation and by the gauge of the input (1.7e-11 for
+a state whose weight outside is 6e-21). It is refused above
+`sector_tolerance(L) = 8 eps sqrt(L)`, the rounding estimate of a norm
+squared of MPSSum, with a `SectorWeightError` (a `ValueError`) that names
+the weight; `project=True` (`chain.import_mps`) keeps the part inside. Dense
+ground states solved on v3 and `"python"` had 1e-26 to 6e-21 of their
+weight outside their sector (J1-J2 chains of 8 to 40 sites at maxm 32 to
+64, a native Hubbard chain of 6 sites). On `"python"` the graded state is
+the native one. v3 and `julia_live` build the QN tensors from the graded
+arrays (`Chain::mps_from_graded_arrays`, `arrays.jl`'s
+`mps_from_graded_arrays`): for every bond state the Python side gives a
+witness (a, b), a state of the bond to its left and a site state whose
+charges add up to its left charge, and the QN is computed from the site
+QNs with the library's own arithmetic, so no quantum number names cross the
+bridge. The links follow ITensor's `MPS::init_tensors` (the charge right of
+the bond, arrow Out on the tensor left of it), every nonzero element is
+checked against its block before it is set (a throw, not ITensor's abort),
+and one sweep to site 1 refactors every link, so the arrows are those of
+every other state of the session, which `sum` relies on (`plussers` takes
+the arrow of one operand).
+
+Five more things.
+
+- A state of another site list (another model or size) raises
+  `ValueError` (`check_sites`, by the site labels of `wf.MBO`); a state
+  with no chain raises too. The arrays and `innerC` check only dimensions,
+  so a spin-1/2 chain and a spinless fermion chain of the same length
+  contracted before.
+- A backend switch keeps the ground state (`_switch_backend`,
+  `_state_to_carry`, `_carry_state`), as `promote_to_dense` does: the
+  arrays, the pending mark and `state_supplied` are read before the switch,
+  and after `initialize()` succeeded the state is imported (into the sector
+  when one is set) and marked with `mark_injected(..., supplied=)`. The
+  next read takes it unswept with e0 = <wf|H|wf> on the new backend; a
+  solved state stays "not supplied", so SECTOR does not refuse it. Its
+  certificate does not go along. A target with no bridge (v2, a fallback to
+  ED) drops it with a `RuntimeWarning`.
+- v2 has no array bridge: a v2 state meeting another backend or session,
+  and any foreign state on a v2 chain, raise `NotImplementedError`.
+- `load_state` on a chain with a sector returns the dense state on the
+  chain's dense sites, and `set_gs` takes it into the sector.
+- The backstops stay: `require_sites`, `_check_wf_sites`, and a guard in
+  `Chain::overlap_mps` that throws for a QN state against a dense one or
+  for other site dimensions.
+
+Tests: `tests/test_mps_interop.py` (ED and the dense vectors of the states,
+on a spin, a spinless and a native spinful chain), and the conformance
+probe `state.interop`.
+
 ## 5. Backend performance: v3 vs the pure-Python backend
 
 The pure-Python backend (`itensor_version="python"`) trades raw speed for
@@ -11174,7 +11284,8 @@ The timings are in `docs/gpu_cpu_performance.md`, section on `julia_live`.
 | `src/dmrgpy/edtk/`, `pyfermion/`, `pyspin/`, `pyboson/`, `pyzn/` | exact-diagonalization backend |
 | `src/dmrgpy/gaussianbasis.py`, `gaussianmpstk/basis.py` | The Gaussian basis of an impurity model (`get_gaussian_basis`, arXiv:2212.09798): the unitary V of the Fishman-White circuit of a reference correlation matrix, run per run of rotated modes from its far end toward the fixed modes (a run between two fixed modes raises), with the gates on the fixed modes dropped, so V is the identity there; each spin on its own when the reference does not mix them. `GaussianBasis.rotate` rewrites a MultiOperator term by term, collecting the terms that share their other factors into a vector or matrix rotated in one product, and refuses a term with more than two C/Cdag on rotated modes or another name there. Backend-agnostic: the result is an ordinary MultiOperator. `Fermionic_Chain.set_gaussian_basis(basis, H)` sets the rotated H and keeps `fc.gaussian_basis` and `fc.site_hamiltonian`; `Many_Body_Chain.set_hamiltonian` sets both to None, so a basis never outlives its Hamiltonian, and `get_kondo_screening` rotates the bath `Sz` only when the chain keeps one. `GaussianBasis.natural_basis` measures `<f_r^dag f_s>` on the chain, takes it back to the original modes (V^dagger Lambda' V) and builds a new basis of the original modes, with the spin-mixing block of the measured matrix dropped when the parent keeps the spins apart (a DMRG state carries 1e-8 to 2e-4 of it, above the 1e-12 at which `_rotation` would mix the spins). `wilsonchain.anderson_chain(basis="gaussian")` builds its reference from the levels below the Fermi level (occupation 1/2 at zero), per spin. The measured gains against the site basis are in `docs/gaussian_basis_comparison/README.md` |
 | `src/dmrgpy/gaussianmps.py`, `gaussianmpstk/` | Gaussian states as MPS (`get_gaussian_state`, Slater determinants and BdG ground states): the Fishman-White circuit of Givens and Bogoliubov rotations from the (generalized) correlation matrix (arXiv:1504.07701, after ITensorGaussianMPS.jl), applied as two-site gates on the site arrays, which go in and out of v3, `"python"` and `julia_live` through the bridge of `mpsalgebratk/hadamard.py`; ED builds a Slater determinant directly and a BdG state as the ground state of its parent Hamiltonian |
-| `src/dmrgpy/statefile.py` | States on disk (`wf.save`, `Many_Body_Chain.save_state`/`load_state`): one `.npz` file per state, with a JSON header (format version, kind, site list, sector, writing backend) and either the site arrays of the MPS, as `mps_site_arrays` exports them with no change of gauge or norm, or the ED vector. It goes in and out through the array bridge of `mpsalgebratk/hadamard.py`, so a file written on v3, `"python"` or `julia_live` loads on any of the three; the three importers build dense links only, so an MPS loads on a chain with no sector, and a sector state is stored as its dense form. v2 has no array bridge and raises. An ED state keeps the conserved sector it was solved in: it loads, and is measured, only on a chain in that sector, and on another chain `load_state` raises `ValueError`. Written through a temporary file and `os.replace`, read with `allow_pickle=False` |
+| `src/dmrgpy/mpsinterop.py` | States exchanged between backends, chains and storages (section 4.18): `native()` for an operator of a chain, `common()` between states, `import_mps`, the import of a dense state into a sector by the block SVD sweep of `pyitensor/grading.py` |
+| `src/dmrgpy/statefile.py` | States on disk (`wf.save`, `Many_Body_Chain.save_state`/`load_state`): one `.npz` file per state, with a JSON header (format version, kind, site list, sector, writing backend) and either the site arrays of the MPS, as `mps_site_arrays` exports them with no change of gauge or norm, or the ED vector. It goes in and out through the array bridge of `mpsalgebratk/hadamard.py`, so a file written on v3, `"python"` or `julia_live` loads on any of the three; a sector state is stored as its dense form, and on a chain with a sector it loads on the dense sites, from where `set_gs` takes it into the sector (section 4.18). v2 has no array bridge and raises. An ED state keeps the conserved sector it was solved in: it loads, and is measured, only on a chain in that sector, and on another chain `load_state` raises `ValueError`. Written through a temporary file and `os.replace`, read with `allow_pickle=False` |
 | `src/dmrgpy/v3sweep.py` | static profiles and two-point values on `itensor_version=3` by one NumPy sweep over the site arrays of the state (4.4) |
 | `src/dmrgpy/kpmdmrg.py` | Kernel Polynomial Method dynamical correlators |
 | `src/dmrgpy/nonhermitian/kpm.py` | non-Hermitian KPM dynamical correlator (NHKPM.jl port, ED + itensor_version=3) |
