@@ -111,22 +111,50 @@ The output with a gap (phase 2, sections 3 and 5 of the plan). Below
 Delta the rotated chain is a band insulator, so a later site moves a
 subgap level only at second order in t_n over the gap. The chain stops
 at stop_gap*Delta (STOP_GAP = 1/50, the value of Zitko), and at T > 0 at
-the smaller of that and T/100. Its check is the drift, the largest
-change of a bound level between the last shell and the one two before,
-in units of Delta: 1e-9 to 2e-5 at the default stop on the chains we
-measured, 4e-3 with a stop at Delta/5, and it is warned above DRIFT_TOL.
-A state of the last shell is bound when it lies below the lowest state
-of the other parity (2Sz mod 2) plus Delta, the threshold of a continuum
-state with one quasiparticle more (bound_counts). So a bound level can
-sit above Delta, and every transition between two bound states is
-inside the gap.
+the smaller of that and T/100. A state of the last shell is bound when
+it lies below the lowest state of the other parity (2Sz mod 2) plus
+Delta, the threshold of a continuum state with one quasiparticle more
+(bound_counts). So a bound level can sit above Delta, and every
+transition between two bound states is inside the gap.
+
+Three checks guard the subgap levels. The drift is the change of every
+state at an end of a peak with more than PEAK_WEIGHT of the sum rule,
+between the last shell and the one two before, matched by label, over
+Lambda^2 - 1 and in units of Delta. Below the gap a level converges at
+least geometrically, its error falling by Lambda^2 over two sites, so
+the drift estimates the error of the last shell, and from above, since
+the convergence is faster. It is warned above DRIFT_TOL. On 12 models
+(one and two spins, ferromagnetic and antiferromagnetic, near the edge
+and deep) at four twists and keep 300, against chains of 28 sites, no
+chain was silent with a line off by more than 1e-4 Delta, at stops from
+Delta/5 to Delta/50, and at the default stop the silent ones were within
+3e-6 Delta. The drift also warns on chains whose lines are within 1e-4
+Delta: 4, 12 and 20 of 48 at Delta/30, Delta/10 and Delta/5.
+Second, when the lowest state of the other parity is not bound the chain
+resolves no subgap state: a level bound by less than xi_min^2/(2 Delta),
+the lowest quasiparticle of the chain, cannot be told from the
+continuum. Then E_sub is None, with a warning, and the certificate keeps
+the distance of that state to its threshold (edge) and that resolution.
+Third, such a level can be bound on one chain parity and not on the
+other, so the number of bound states of the last shell and of the one
+before is compared, for the parity the peaks at T = 0 end on and, at
+T > 0, for both once the other parity is populated above PEAK_WEIGHT.
+Two spins at JK = 0.3 and Js = 0.5 have a level bound by 1.3e-5 Delta,
+below the resolution 2e-4 Delta of the default stop, and all four twists
+warn there. A shell below Lambda Delta that keeps less than 2 Delta may
+cut a bound state, since every bound level lies below low[1 - p] + Delta
+<= 2 Delta, and this is warned too. It does not see the plain truncation
+of the shells above the gap: one spin at JK = 0.3 and keep 80 has E_sub
+2.4e-4 Delta off, already on the shell at Delta/2, and the check is
+silent there.
 
 The spectrum comes in three parts. The subgap peaks are the poles
 between two bound states of the last shell, read there with their
 labels and never binned, since a bound state is never discarded. The
 in-gap background is every other pole inside the gap, on GAP_BINS
-linear bins; at T = 0 its weight is a certificate (1e-10 of the sum
-rule at keep 300, warned above INGAP_TOL), at T > 0 it is physics. The
+linear bins; at T = 0 its weight, the sum of |W| over the bins, is a
+certificate (1e-9 to 5e-6 of the sum rule at keep 300 on four models,
+warned above INGAP_TOL), at T > 0 it is physics. The
 continuum is binned on a logarithmic mesh of xi = sqrt(w^2 - Delta^2)
 and broadened in xi with the log-Gaussian of ysrtk.zaverage (b = 0.4,
 nz = 4 by default, the values of zaverage). There is no floor as in
@@ -180,10 +208,12 @@ EPS_ROUNDING = 1e-10 # Route A drops eps_n of the band up to this |eps_n|/|t_n|
 STOP_GAP = 1.0/50.0 # the chain stops at stop_gap*Delta (section 3 of the plan)
 GAP_BINS = 2000 # the linear bins of the in-gap background over (-Delta, Delta)
 XI_FLOOR = 1e-4 # the lowest bin of xi, in units of Delta
-DRIFT_TOL = 1e-4 # bound levels of the last shell against the one two before
+DRIFT_TOL = 1e-4 # error of a peak level, from the last shell and the one two before
+PEAK_WEIGHT = 1e-6 # a subgap peak below this share of the sum rule carries no weight
 INGAP_TOL = 1e-4 # the in-gap background at T = 0, over the sum rule
 PEAK_MERGE = 1e-9 # subgap peaks closer than this, in units of Delta, are one
 CONT_POINTS = 8 # points per T of the w grid of the thermal continuum
+DENSITY_ENTRIES = 1 << 22 # points times poles of one block of the kernel (32 MB)
 # the engine operators whose spectra at w and at -w make X_a (module docstring)
 MIRROR = {"tip": {"up": "dn(-U)", "dn": "up(-U)"},
           "ldos": {"up": "dn", "dn": "up"}}
@@ -426,19 +456,27 @@ def pairing_poles(ns=1, n=20, site=None, Js=0.5, JK=0.2, Delta=0.1,
     - bound: the bound levels of the last shell (energy above its ground,
       label (Q~, 2Sz)); E_parity: E_odd - E_even of the last shell, the
       lowest energy of odd 2Sz minus that of even 2Sz, and E_sub its
-      absolute value, the energy of the subgap excitation;
-    - certificate: drift (the largest change of a bound level between the
-      last shell and the one two before, over Delta, inf when their
-      number changed), ingap (the background over the sum rule), elastic
-      (the weight within DEG_TOL omega_N of w = 0 over the sum rule),
-      parities (the values of 2Sz mod 2 in the ground manifold of the
-      last shell), kept_bound (the lowest kept energy over Delta on the
-      shells below Delta) and bound_top (the highest bound level of the
-      last shell over Delta): kept_bound must exceed bound_top for no
-      bound state to be cut, xi_min (omega_N, the smallest xi the chain
-      resolves),
-      emax_last (the highest kept energy of the last shell over Delta),
-      stop_omega and reached (whether the chain got there);
+      absolute value, the energy of the subgap excitation, or None when
+      that state is not bound (a warning, module docstring);
+    - certificate: drift (the estimated error of the subgap levels that
+      carry weight, over Delta: their change between the last shell and
+      the one two before over Lambda^2 - 1, module docstring; inf when
+      one has no partner, 0 with no weighted peak), edge (the lowest
+      state of the other parity minus its threshold Delta, over Delta,
+      positive when it is not bound; None with both parities in the
+      ground manifold) and edge_resolution (xi_min^2/(2 Delta^2), the
+      binding a level needs to be resolved), count_change (the parities
+      whose number of bound states differs between the last shell and
+      the one before), ingap (the sum of |W| of the background over the
+      sum rule), elastic (the weight within DEG_TOL omega_N of w = 0 over
+      the sum rule), parities (the values of 2Sz mod 2 in the ground
+      manifold of the last shell), kept_bound (the lowest kept energy
+      over Delta on the shells below Lambda Delta, which must exceed 2
+      for no bound state to be cut), bound_top (the highest bound level
+      of the last shell over Delta), xi_min (omega_N, the smallest xi the
+      chain resolves), emax_last (the highest kept energy of the last
+      shell over Delta), stop_omega and reached (whether the chain got
+      there);
     - weights: peaks, background and continuum, which add up to total;
     - sum_rule: sum_a Tr[rho {X_a, X^dag_a}] on the start shell, and
       total, the sum of the weights, equal to it up to rounding;
@@ -539,34 +577,98 @@ def pairing_poles(ns=1, n=20, site=None, Js=0.5, JK=0.2, Delta=0.1,
     lev, labs = _bound_levels(e_last, gap)
     info["bound"] = dict(energy=lev, label=labs)
     info["E_parity"] = _parity_split(e_last)
-    info["E_sub"] = abs(info["E_parity"])
-    info["certificate"] = _certificate(r, gap, T, sum_rule, om, wt,
-                                       info["weights"], stop_omega)
+    info["certificate"] = _certificate(r, gap, T, sum_rule, om, wt, Wr[inside],
+                                       peaks, stop_omega)
+    # E_sub only for a bound state: above its threshold the lowest state of
+    # the other parity is a quasiparticle at the edge of the chain
+    edge = info["certificate"]["edge"]
+    info["E_sub"] = (abs(info["E_parity"]) if edge is None or edge < 0.0
+                     else None)
     if check:
         _warn(info["certificate"], T, "pairing_poles", stop_gap is not None)
     return om, wt, info
 
 
-def _certificate(r, gap, T, sum_rule, om, wt, weights, stop_omega):
+def _drift(r, gap, peaks, scale):
+    """The error of the subgap levels that carry weight: the largest change
+    of an end state of a peak above PEAK_WEIGHT of the sum rule between the
+    last shell N and the shell N - 2, matched by label and index, over
+    Delta and over (omega_{N-2}/omega_N)^2 - 1 = Lambda^2 - 1. Below the
+    gap a level converges geometrically, its error falling by Lambda^2
+    over two sites (second order in t_n), so e_{N-2} - e_N is about
+    (Lambda^2 - 1) times the error of e_N. Two more sites hold two more c
+    electrons (one site at -Delta, one at +Delta), so (Q~, 2Sz) on shell N
+    is (Q~ - 2, 2Sz) on shell N - 2. An end state with no partner there
+    gives inf, and no weighted peak gives 0. Where the scale does not
+    fall (a decoupled site) the change is taken as it is."""
+    N = r.nshells - 1
+    if N < 2:
+        return None
+    ends = set()
+    for k, W in enumerate(peaks["weight"]):
+        if abs(W) > PEAK_WEIGHT*scale:
+            ends.add(peaks["final"][k])
+            ends.add(peaks["initial"][k])
+    eN, eM = r.levels[N], r.levels[N - 2]
+    worst = 0.0
+    for (Q, s), i in ends:
+        v = eM.get((Q - 2, s))
+        if v is None or i >= len(v):
+            return np.inf
+        worst = max(worst, abs(float(eN[(Q, s)][i]) - float(v[i])))
+    factor = (float(r.omega_n[N - 2])/float(r.omega_n[N]))**2 - 1.0
+    if not factor > 0.0: # no scale to read the convergence from (t = 0)
+        factor = 1.0
+    return worst/gap/factor
+
+
+def _parity_counts(e, gap):
+    """The number of bound states of each parity (2Sz mod 2) of a shell."""
+    c = {0: 0, 1: 0}
+    for lab, k in bound_counts(e, gap).items():
+        c[lab[1] % 2] += k
+    return c
+
+
+def _certificate(r, gap, T, sum_rule, om, wt, background, peaks,
+                 stop_omega):
     """The checks of one chain (pairing_poles, info["certificate"])."""
     N = r.nshells - 1
-    drift = None
-    if N >= 2:
-        a, _ = _bound_levels(r.levels[N], gap)
-        b, _ = _bound_levels(r.levels[N - 2], gap)
-        drift = (float(np.max(np.abs(a - b), initial=0.0))/gap
-                 if len(a) == len(b) else np.inf)
-    omega_N = float(r.omega_n[-1])
     scale = abs(sum_rule) if sum_rule else 1.0
+    omega_N = float(r.omega_n[-1])
     tol = nrgspectral.DEG_TOL*omega_N
     ground = {lab[1] % 2 for lab, v in r.levels[-1].items()
               if len(v) and v[0] <= tol}
+    # the lowest state of the other parity against its threshold Delta
+    edge, other = None, np.inf
+    if len(ground) == 1:
+        p0 = next(iter(ground))
+        other = min([float(v[0]) for lab, v in r.levels[-1].items()
+                     if len(v) and lab[1] % 2 != p0], default=np.inf)
+        edge = (other - gap*(1.0 - nrgspectral.GAP_EDGE))/gap
+    # the bound states of the two chain parities: those of the other parity,
+    # the ends of the peaks at T = 0, and at T > 0 those of the ground parity
+    # too once the other parity is populated
+    count_change = []
+    if N >= 1:
+        cmp = {1 - p for p in ground}
+        if T > 0.0 and np.exp(-other/T) > PEAK_WEIGHT:
+            cmp |= ground
+        a = _parity_counts(r.levels[N], gap)
+        b = _parity_counts(r.levels[N - 1], gap)
+        count_change = sorted(p for p in cmp if a[p] != b[p])
+    # every bound level lies below low[1 - p] + Delta <= 2 Delta, so a
+    # shell below Lambda Delta that keeps less than 2 Delta may cut one
+    lam = (float(r.omega_n[-2])/omega_N)**2 if N >= 1 else np.inf
     below = [float(r.emax_kept[k])/gap for k in range(N)
-             if r.omega_n[k] < gap]
+             if r.omega_n[k] < lam*gap]
     top, _ = _bound_levels(r.levels[-1], gap)
-    return dict(drift=drift, ingap=weights["background"]/scale,
+    return dict(drift=_drift(r, gap, peaks, scale),
+                ingap=float(np.sum(np.abs(background)))/scale,
                 elastic=float(np.sum(wt[np.abs(om) <= tol]))/scale,
-                parities=sorted(ground),
+                parities=sorted(ground), edge=edge,
+                edge_resolution=0.5*(omega_N/gap)**2,
+                count_change=count_change,
                 kept_bound=min(below) if below else None,
                 bound_top=float(np.max(top, initial=0.0))/gap,
                 xi_min=omega_N, emax_last=float(r.emax_kept[-1])/gap,
@@ -585,10 +687,22 @@ def _warn(cert, T, where, stopped):
                    % (cert["xi_min"], cert["stop_omega"]))
     if stopped and cert["drift"] is not None and not cert["drift"] <= \
             DRIFT_TOL:
-        msg.append("a bound level moved by %.3g Delta over the last two "
-                   "sites (DRIFT_TOL %g): the subgap energies are not "
-                   "converged in the length, lower stop_gap"
-                   % (cert["drift"], DRIFT_TOL))
+        msg.append("a subgap level that carries weight is off by about %.3g "
+                   "Delta, from its change over the last two sites over "
+                   "Lambda^2 - 1 (DRIFT_TOL %g): it is not converged in the "
+                   "length, lower stop_gap" % (cert["drift"], DRIFT_TOL))
+    if cert["edge"] is not None and not cert["edge"] < 0.0:
+        msg.append("no state of the other parity is bound: the lowest sits "
+                   "%.3g Delta above its threshold, against the resolution "
+                   "xi_min^2/(2 Delta) = %.3g Delta of the chain, so a level "
+                   "bound by less is not resolved and E_sub is None; lower "
+                   "stop_gap if a subgap state is expected"
+                   % (cert["edge"], cert["edge_resolution"]))
+    if cert["count_change"]:
+        msg.append("the number of bound states of parity %s differs between "
+                   "the last shell and the one before (the two chain "
+                   "parities): a level at the edge is not resolved, lower "
+                   "stop_gap" % cert["count_change"])
     if T == 0.0 and not cert["ingap"] <= INGAP_TOL:
         msg.append("the in-gap background at T = 0 is %.3g of the sum rule "
                    "(INGAP_TOL %g): weight of the early shells inside the "
@@ -598,15 +712,33 @@ def _warn(cert, T, where, stopped):
                    "weight %.3g of the sum rule): the chain sits at the "
                    "singlet-doublet crossing within DEG_TOL omega_N"
                    % cert["elastic"])
-    if cert["kept_bound"] is not None and not (cert["kept_bound"]
-                                               > cert["bound_top"]):
-        msg.append("a shell below Delta kept states only up to %.3g Delta, "
-                   "below the highest bound level at %.3g Delta, so a bound "
-                   "state may have been cut: raise keep"
-                   % (cert["kept_bound"], cert["bound_top"]))
+    if cert["kept_bound"] is not None and not cert["kept_bound"] > 2.0:
+        msg.append("a shell below Lambda Delta kept states only up to %.3g "
+                   "Delta, below 2 Delta, the top of the bound levels, so a "
+                   "bound state may have been cut: raise keep"
+                   % cert["kept_bound"])
     for m in msg:
         warnings.warn("%s: %s" % (where, m), RuntimeWarning, stacklevel=3)
     return msg
+
+
+def _density(x, xi, weight, b, omega0):
+    """The density at x of the poles xi of ysrtk.zaverage._half_line_density,
+    in blocks of points and poles of at most DENSITY_ENTRIES entries: the
+    kernel is the product of the two, and the raw poles of an untruncated
+    chain are millions (4.5 GB for 2048 points on five sites at T > 0)."""
+    from .ysrtk.zaverage import _half_line_density
+    x = np.asarray(x, dtype=float)
+    out = np.zeros(len(x))
+    if len(x) == 0 or len(xi) == 0:
+        return out
+    pc = min(len(xi), DENSITY_ENTRIES)
+    rc = max(1, DENSITY_ENTRIES//pc)
+    for i in range(0, len(x), rc):
+        for j in range(0, len(xi), pc):
+            out[i:i+rc] += _half_line_density(x[i:i+rc], xi[j:j+pc],
+                                              weight[j:j+pc], b, omega0)
+    return out
 
 
 def _continuum_density(es, xi, side, weight, gap, b, omega0):
@@ -614,7 +746,6 @@ def _continuum_density(es, xi, side, weight, gap, b, omega0):
     log-Gaussian kernel of ysrtk.zaverage in xi on each side, mapped back
     by |w|/xi (zaverage.broaden_poles at the gap, read from xi so that a
     pole just above the edge keeps its xi)."""
-    from .ysrtk.zaverage import _half_line_density
     es = np.asarray(es, dtype=float)
     A = np.zeros(len(es))
     for s in (1.0, -1.0):
@@ -624,7 +755,7 @@ def _continuum_density(es, xi, side, weight, gap, b, omega0):
             continue
         a = np.abs(es[out])
         xe = np.sqrt((a - gap)*(a + gap))
-        A[out] = (_half_line_density(xe, xi[sel], weight[sel], b, omega0)
+        A[out] = (_density(xe, xi[sel], weight[sel], b, omega0)
                   * a/np.maximum(xe, 1e-300))
     return A
 
@@ -652,7 +783,6 @@ def _thermal_continuum(es, xi, side, weight, gap, T, b, omega0):
     ln xi carry no weight onto it and are left out. Biases beyond
     gap + THERMAL_FAR*T take A(V) itself, whose correction is of order
     (T/xi)^2 there."""
-    from .ysrtk.zaverage import _half_line_density
     es = np.asarray(es, dtype=float)
     out = _continuum_density(es, xi, side, weight, gap, b, omega0)
     near = np.abs(es) < gap + nrgspectral.THERMAL_FAR*T
@@ -678,9 +808,7 @@ def _thermal_continuum(es, xi, side, weight, gap, T, b, omega0):
         sel = (side == s) & (xi <= reach)
         if not np.any(sel):
             continue
-        dens = np.concatenate([
-            _half_line_density(xg[j:j+2048], xi[sel], weight[sel], b, omega0)
-            for j in range(0, len(xg), 2048)])
+        dens = _density(xg, xi[sel], weight[sel], b, omega0)
         out[near] += _fermi_window(s*wg, dens*trap, es[near], T)
     return out
 
@@ -750,10 +878,12 @@ def pairing_spectrum(es, ns=1, n=None, site=None, Js=0.5, JK=0.2, Delta=0.1,
 
     Returns (es, A), and with info=True (es, A, info): z; A_z, the curve
     of each mesh; subgap, the subgap lines (omega, weight) of each mesh;
-    E_sub, the subgap energy of each mesh, its mean E_sub_mean and its
-    spread E_sub_spread (largest minus smallest), the error bar of the
-    discretization; E_parity of each mesh; weights of each mesh (peaks,
-    background, continuum) with sum_rule and total; omega0 of each mesh;
+    E_sub, the subgap energy of each mesh (None where it is not bound),
+    its mean E_sub_mean and its spread E_sub_spread (largest minus
+    smallest), the error bar of the discretization, both over the meshes
+    where it is bound and None when it is bound on none; E_parity of each
+    mesh; weights of each mesh (peaks, background, continuum) with
+    sum_rule and total; omega0 of each mesh;
     certificate, the worst of each check over the meshes; converged,
     whether no check warned; dos_factor; and poles, the info of
     pairing_poles of each mesh."""
@@ -795,8 +925,10 @@ def pairing_spectrum(es, ns=1, n=None, site=None, Js=0.5, JK=0.2, Delta=0.1,
             out[key].append(inf[key])
         out["omega0"].append(w0)
         out["poles"].append(inf)
-    out["E_sub_mean"] = float(np.mean(out["E_sub"]))
-    out["E_sub_spread"] = float(np.max(out["E_sub"]) - np.min(out["E_sub"]))
+    bound = [x for x in out["E_sub"] if x is not None]
+    out["E_sub_mean"] = float(np.mean(bound)) if bound else None
+    out["E_sub_spread"] = (float(np.max(bound) - np.min(bound)) if bound
+                           else None)
     certs = [p["certificate"] for p in out["poles"]]
 
     def worst(key, f):
@@ -805,6 +937,10 @@ def pairing_spectrum(es, ns=1, n=None, site=None, Js=0.5, JK=0.2, Delta=0.1,
     cert = dict(drift=worst("drift", max), ingap=worst("ingap", max),
                 elastic=worst("elastic", max),
                 parities=max((c["parities"] for c in certs), key=len),
+                edge=worst("edge", max),
+                edge_resolution=worst("edge_resolution", max),
+                count_change=sorted(set().union(*(c["count_change"]
+                                                  for c in certs))),
                 kept_bound=worst("kept_bound", min),
                 bound_top=worst("bound_top", max),
                 xi_min=worst("xi_min", max), emax_last=worst("emax_last", min),
