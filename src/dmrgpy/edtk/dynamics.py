@@ -218,7 +218,8 @@ def get_kpm_emax(chain,m,e0):
 
 
 def dynamical_correlator_kpm(h,e0,wf0,A,B,chain=None,
-        delta=1e-1,es=np.linspace(-1.,10,400)):
+        delta=1e-1,es=np.linspace(-1.,10,400),kernel="jackson",
+        hodc_order=6,hodc_eta=None):
     """Chebyshev (KPM) dynamical correlator against the exact ED
     Hamiltonian.
 
@@ -237,7 +238,13 @@ def dynamical_correlator_kpm(h,e0,wf0,A,B,chain=None,
     DMRG route's 1.06*delta and the resolvent submodes' 2*delta, i.e. the
     same submode name computing a visibly different curve on the two
     solvers -- open item O2 of the 2026-09 audit, measured there at
-    max|ED-DMRG| = 6.8e-01 against exact peaks of 0.61."""
+    max|ED-DMRG| = 6.8e-01 against exact peaks of 0.61.
+
+    kernel, hodc_order and hodc_eta are the reconstruction of the DMRG
+    route (kpmdmrg.dynamical_correlator_from_moments), with the same
+    width: hodc_eta in energy units, or else the delta the moments were
+    computed for, rescaled onto the Chebyshev interval. They were not
+    accepted here, so kernel="hodc" raised a TypeError on mode="ED"."""
     A = np.conjugate(A.T)
     vi = B@wf0 # first wavefunction
     vj = A@wf0 # second wavefunction
@@ -262,10 +269,13 @@ def dynamical_correlator_kpm(h,e0,wf0,A,B,chain=None,
         transform = lambda mus: kpm.extrapolate_moments(mus,fac=fac,
                 extrapolation_mode=mode)
     npol = kpm.polynomials_for_broadening(half,delta,n_scale=n_scale)
+    if kernel=="hodc": # in the rescaled units of m/half, as on DMRG
+        hodc_eta = (hodc_eta if hodc_eta is not None else delta)/half
     mc = m - idm*(width/2.) # centre the band, as the DMRG route does
     (xs,ys) = kpm.dm_vivj_energy(mc,vi,vj,scale=half,
                                 npol=npol,ne=npol*10,x=es-width/2.,
-                                transform=transform)
+                                transform=transform,kernel=kernel,
+                                hodc_order=hodc_order,hodc_eta=hodc_eta)
     # xs is the centred grid, so the requested energies go back out
     return es,np.conjugate(ys)*half/np.pi # return correlator
 

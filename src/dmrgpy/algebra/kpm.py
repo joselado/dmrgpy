@@ -600,7 +600,7 @@ def polynomials_for_broadening(half_width,delta,n_scale=1,nmin=16):
 
 
 def dm_vivj_energy(m_in,vi,vj,scale=10.,npol=None,ne=500,x=None,
-        transform=None):
+        transform=None,kernel="jackson",hodc_order=6,hodc_eta=None):
   """Return the correlation function, the Jackson-damped Chebyshev
   reconstruction of <vj|delta(E-m_in)|vi>, on a grid spanning
   [-0.95,0.95]*scale or at the energies x if given.
@@ -617,7 +617,8 @@ def dm_vivj_energy(m_in,vi,vj,scale=10.,npol=None,ne=500,x=None,
   than normalized like dm_ij_energy, because doing so means changing
   both callers in step. transform, when given, maps the npol moments to
   the moments that are reconstructed (the moment extrapolation of
-  kpm_extrapolate)."""
+  kpm_extrapolate). kernel, hodc_order and hodc_eta are those of
+  generate_profile, with hodc_eta in the rescaled units of m_in/scale."""
   if npol is None: npol = ne
   mus = get_moments_vivj(m_in/scale,vi,vj,n=npol)
   if transform is not None: mus = np.asarray(transform(mus))
@@ -626,8 +627,9 @@ def dm_vivj_energy(m_in,vi,vj,scale=10.,npol=None,ne=500,x=None,
     pass
   if x is None:
     xs = np.linspace(-1.0,1.0,npol*10,endpoint=True)*0.95 # energies
-    ysr,ysi = generate_profile_pair(mus.real,mus.imag,xs,kernel="jackson",
-            use_fortran=use_fortran) # so it is the Green function
+    ysr,ysi = generate_profile_pair(mus.real,mus.imag,xs,kernel=kernel,
+            use_fortran=use_fortran,hodc_order=hodc_order,
+            hodc_eta=hodc_eta) # so it is the Green function
     ys = (ysr - 1j*ysi)/scale*np.pi
     xs = scale*xs # reescale
     ys = ys/scale # reescale
@@ -648,7 +650,8 @@ def dm_vivj_energy(m_in,vi,vj,scale=10.,npol=None,ne=500,x=None,
     yout = np.zeros(x.shape,dtype=np.complex128)
     if np.any(valid):
       ysr,ysi = generate_profile_pair(mus.real,mus.imag,xr[valid],
-              kernel="jackson",use_fortran=use_fortran)
+              kernel=kernel,use_fortran=use_fortran,
+              hodc_order=hodc_order,hodc_eta=hodc_eta)
       yout[valid] = (ysr - 1j*ysi)/scale*np.pi/scale
     return x,yout
 

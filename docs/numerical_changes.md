@@ -5093,3 +5093,14 @@ measurement and further in some, most on the Hubbard chain at small maxm
 (0.61 against 0.41 of the peak at maxm 8 on 6 orbitals, 0.65 against
 0.53 at maxm 16 on 12), where `split=False` is the better choice. A pair
 of a real H takes about half the time.
+
+## The 2026-12-19 KPM kernel on mode="ED"
+
+No number changes. `get_dynamical_correlator(mode="ED", submode="KPM")`
+now takes `kernel=`, `hodc_order=` and `hodc_eta=`, as the DMRG route does,
+where it raised a `TypeError` (`edtk/dynamics.py::dynamical_correlator_kpm`,
+`algebra/kpm.py::dm_vivj_energy`). The width of the `"hodc"` kernel is
+rescaled as on DMRG, so the two solvers give the same curve: on a 6-site
+Heisenberg chain they agree to the level of the default Jackson kernel,
+and with `hodc_order=1` and `kpm_n_scale=2` the ED curve is the exact
+Lorentzian to 2e-4 of the peak on 8 sites (`tests/test_kpm_ed_kernel.py`).
