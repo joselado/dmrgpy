@@ -630,8 +630,9 @@ def mark_injected(self,wf,reconverge=False,supplied=True):
 
     The mark holds the injected object itself and counts only while
     self.wf0 is that object, so anything that replaces or clears wf0 --
-    restart(), a solve, a backend switch -- retires it without having to
-    know it exists. julia_live has no session either, but its solver takes
+    restart(), a solve -- retires it without having to know it exists. A
+    backend switch carries the state and marks it again
+    (Many_Body_Chain._carry_state). julia_live has no session either, but its solver takes
     a start state, so it is marked the same way and gs_energy()'s
     julia_live branch reads the mark (_gs_energy_julia()); before that,
     set_initial_wf() and set_initial_wf_guess() never reached the Julia

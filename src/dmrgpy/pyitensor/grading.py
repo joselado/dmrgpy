@@ -295,7 +295,8 @@ class Grading:
             return False
         return self._reshape(psi, np.inf, renormalize=True, maxdim=maxdim)
 
-    def _reshape(self, psi, tol, renormalize, maxdim=None, uncapped=False):
+    def _reshape(self, psi, tol, renormalize, maxdim=None, uncapped=False,
+                 cutoff=0.0):
         """grade() (renormalize=True) and project() (False), and with
         maxdim the cut of cut(): see there. uncapped=True keeps every
         nonzero Schmidt value of the right sweep instead of the bond
@@ -306,7 +307,13 @@ class Grading:
         Sz=0 on 8 sites). The import of a state into a sector takes it
         (mpsinterop.py); for a state of definite charge it changes
         nothing, since its Schmidt vectors can be taken of definite
-        charge."""
+        charge. cutoff, the discarded weight per bond relative to the
+        weight at that bond (svd._truncate), goes with uncapped: a state a
+        little outside its sector has Schmidt vectors of the leak, weight
+        of order the leak, on every charge of the bond, and keeping all of
+        them took the bonds of a dense ground state of 100 sites at maxm 64
+        and a weight 2.7e-8 outside from 64 to 699 and 4 GB (mpsinterop.py
+        passes the chain's cutoff)."""
         if psi.length() != self.n:
             raise ValueError("grade: a state of %d sites on a sector of %d"
                              % (psi.length(), self.n))
@@ -342,8 +349,8 @@ class Grading:
             else:
                 cap = r if maxdim is None else max(1, min(r, int(maxdim)))
             U, Vh, s, keep, _, rep = block_svd(
-                X.reshape(a*d, r), self._key(rlab), None, maxdim=cap,
-                floor=_ZERO)
+                X.reshape(a*d, r), self._key(rlab), None, cutoff=cutoff,
+                maxdim=cap, floor=_ZERO)
             tensors[j] = U.reshape(a, d, keep)
             ql = labels[j] = rlab[rep]
             G = xp.asarray(s[:keep], dtype=complex)[:, None]*Vh
@@ -369,7 +376,8 @@ class Grading:
             clab = (qr[None, :, :] - self.site_q[j][:, None, :]).reshape(-1, nq)
             U, Vh, s, keep, _, rep = block_svd(X.reshape(a, d*b),
                                                self._key(labels[j - 1]),
-                                               self._key(clab), floor=_ZERO)
+                                               self._key(clab), cutoff=cutoff,
+                                               floor=_ZERO)
             tensors[j] = Vh.reshape(keep, d, b)
             US = U*xp.asarray(s[:keep], dtype=complex)[None, :]
             X = xp.tensordot(tensors[j - 1], US, axes=(2, 0))

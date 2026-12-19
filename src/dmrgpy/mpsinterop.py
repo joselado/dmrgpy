@@ -47,10 +47,16 @@ dense SVD mixes across the charges of a degenerate group. Measured on D22
 at 24 sites and maxm 8 or 16, 1e-17 to 2e-13 at 40 sites and maxm 12, and
 at 60 sites and maxm 16 4e-11 to 6e-11 on v3 and 8.8e-8 on "python";
 julia_live at 24 sites and maxm 16 up to 1.3e-8 in 10 solves. Those
-chains had a small field that lifts the spin multiplets; without it the
-40-site chain at maxm 12 had 1.1e-5 to 1.4e-5 outside in 4 of 4 "python"
-solves, since at a small bond dimension the variational state mixes the
-singlet with the close triplet, and such a state raises. States held
+chains had a small field that lifts the spin multiplets. Without it, the
+plain Heisenberg chain at the default maxm 64 had 3e-12 to 1e-11 outside
+at 40 sites and 1.9e-9 to 3.2e-8 at 100 sites (v3 and "python"), so it
+enters; at maxm 12 it had 1e-5 to 1e-4 at 40 sites and up to 4.7e-3 at
+100 sites, since at a small bond dimension the variational state mixes
+the singlet with the triplets, and such a state raises. The projection
+lowered the energy of the 100-site state by 1.3e-6 (of -44). The sweep
+is cut at the chain's cutoff: the Schmidt vectors of the leak sit on
+every charge of a bond, and kept all they took the bonds from 64 to 699
+and 4 GB at 100 sites (now 66 and 0.3 GB, 4 s). States held
 in a sector by a backend (a solve, an operator applied, a sum, TDVP
 steps, at a maxm that truncates) were at most 1.2e-19 off theirs. A state
 of mixed charge is far above the bound (a ground state plus S^x_0 of it
@@ -261,7 +267,12 @@ def _graded(chain, arrays, project, sites=None):
     psi = sectortk.promote_chain(psi, sites)
     psi.center = 1
     g = Grading(sites, sector)
-    if not g._reshape(psi, np.inf, renormalize=False, uncapped=True):
+    # cut at the chain's cutoff, as every operation on the chain is: the
+    # Schmidt vectors of a small leak sit on every charge of a bond, and
+    # keeping all of them grew a 100-site state at maxm 64 to bonds of 699
+    cut = float(getattr(chain, "cutoff", 0.0) or 0.0)
+    if not g._reshape(psi, np.inf, renormalize=False, uncapped=True,
+                      cutoff=cut):
         raise SectorWeightError(
             "the state is zero, so it has no part in the sector %s"
             % sectortk._sector_string(sector), 1.0)

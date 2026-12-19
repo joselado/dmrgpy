@@ -50,7 +50,7 @@ def compute_entropy_single(self,psi,b=1):
     # was exact (2026-10-23 hole hunt, finding 4). A unit-norm state, every
     # solver output, is left untouched.
     from . import mpsinterop
-    psi = mpsinterop.common_one(self,psi) # a state of this chain, any storage
+    psi = mpsinterop.native(self,psi) # on this chain's current sites
     n2 = psi.dot(psi).real
     if not n2>0.: raise ValueError("bond entropy of a zero state")
     if abs(n2-1.)>1e-12: psi = psi*(1./np.sqrt(n2))
@@ -87,7 +87,7 @@ def all_bond_entropies(self,wf):
     from .pyitensor.tensor import commonIndex
     from .pyitensor.svd import svd
     from . import mpsinterop
-    wf = mpsinterop.common_one(self,wf) # as compute_entropy_single
+    wf = mpsinterop.native(self,wf) # as compute_entropy_single
     n2 = wf.dot(wf).real # as compute_entropy_single
     if not n2>0.: raise ValueError("bond entropy of a zero state")
     if abs(n2-1.)>1e-12: wf = wf*(1./np.sqrt(n2))
