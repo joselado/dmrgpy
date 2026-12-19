@@ -109,8 +109,8 @@ below.
 - A state of another backend, chain or storage is converted exactly where
   it enters (`mpsinterop.native` for an operator of the chain,
   `mpsinterop.common` between states), never aborts; a state with weight
-  outside the chain's sector above `mpsinterop.sector_tolerance` raises
-  ValueError naming it, and a backend switch keeps the ground state; do
+  outside the chain's sector above `mpsinterop.SECTOR_IMPORT_TOL` = 1e-6
+  raises ValueError naming it, and a backend switch keeps the ground state; do
   NOT decide where a state lives from `wf.MBO`, only from its handle
   (`test_mps_interop.py`, `test_audit_2026_12_10_low.py`).
 
@@ -249,9 +249,12 @@ state still names the chain, whose session is now `"python"`. An operator
 of the chain takes the state on its current site set (`native`), so a
 dense state enters a sector by the block-SVD sweep of `pyitensor/grading.py`
 (`uncapped=True`, the weight outside read directly as `last_outside`), and
-a weight above `sector_tolerance(L)` = 8 eps sqrt(L) of the norm squared
-raises `SectorWeightError`, a ValueError naming it; dense ground states
-solved without a sector had 1e-26 to 6e-21 outside it. An operation between
+a weight above `SECTOR_IMPORT_TOL` = `grading.LOSS_TOL` = 1e-6 of the norm
+squared raises `SectorWeightError`, a ValueError naming it. Do NOT lower it
+to the rounding of a norm (8 eps sqrt(L)): a dense ground state solved at
+a maxm that truncates is out of its sector at the level of its truncation
+(8.8e-8 on `"python"` at 60 sites and maxm 16, 1.3e-8 on `julia_live` at
+24 sites), and that bound refused it. An operation between
 states goes to the sector when every operand is in it and dense otherwise
 (`common`). A state of another site list raises. A backend switch reads
 the state before the switch and marks it injected after, with `supplied`
