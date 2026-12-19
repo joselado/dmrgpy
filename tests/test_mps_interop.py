@@ -295,24 +295,89 @@ def test_a_backend_switch_starts_from_the_ground_state(model, sector):
     assert e3 == pytest.approx(e_ed, abs=1e-8)
 
 
+@pytest.mark.parametrize("model", MODELS, ids=IDS)
 @pytest.mark.parametrize("src", [pytest.param(3, marks=needs_v3), "python"])
-def test_a_state_crosses_to_julia_live_and_back(src):
+def test_a_state_crosses_to_julia_live_and_back(src, model):
     pytest.importorskip("juliacall")
-    e_ed, probe_ed = _ed(spin_chain)
-    a, _, _, _ = _solved(spin_chain, src)
-    j, probe, _, _ = spin_chain("julia_live")
+    e_ed, probe_ed = _ed(model)
+    a, aprobe, _, sec = _solved(model, src)
+    j, probe, _, _ = model("julia_live")
     wa = a.get_gs()
     assert j.vev(j.hamiltonian, wf=wa).real == pytest.approx(e_ed, abs=1e-8)
+    # an MPO of julia_live on a state of src, and the overlap back
+    assert wa.dot(j.toMPO(probe)*wa).real == pytest.approx(probe_ed,
+                                                          abs=1e-8)
+    assert a.aMb(j.get_gs(), aprobe, j.get_gs()).real == pytest.approx(
+        probe_ed, abs=1e-8)
     j.set_gs(wa)
     assert j.vev(probe).real == pytest.approx(probe_ed, abs=1e-8)
     assert abs(a.overlap(wa, j.get_gs())) == pytest.approx(1.0, abs=1e-8)
+    # a Julia state from before set_conserved_sector meets an operator of
+    # the chain in its sector
+    wj = j.get_gs()
+    j.set_conserved_sector(**sec)
+    assert wj.dot(probe*wj).real == pytest.approx(probe_ed, abs=1e-8)
     # into a sector of julia_live, and back to the chain of src
-    js, jprobe, _, _ = spin_chain("julia_live", sector=True)
+    js, jprobe, _, _ = model("julia_live", sector=True)
     js.set_gs(wa)
     assert js.gs_energy() == pytest.approx(e_ed, abs=1e-8)
     assert mpsinterop.in_sector_storage(js.get_gs())
-    assert a.vev(probe, wf=js.get_gs()).real == pytest.approx(probe_ed,
-                                                             abs=1e-8)
+    assert a.vev(aprobe, wf=js.get_gs()).real == pytest.approx(probe_ed,
+                                                               abs=1e-8)
+
+
+@pytest.mark.parametrize("iv", [pytest.param(3, marks=needs_v3), "python"])
+def test_a_sum_kept_as_a_list_mixes_storages(iv):
+    """A sum kept as a list of a sector state, plus a dense state of
+    another chain, is the dense sum of the two"""
+    s, probe, _, _ = _solved(spin_chain, iv, sector=True)
+    d, _, _, _ = _solved(spin_chain, iv)
+    ws = s.get_gs()
+    # a dense state at Sz=0 that is not the ground state
+    x = (d.Sx[0]*d.Sx[1] + d.Sy[0]*d.Sy[1] + 0.3*d.Sz[2])*d.get_gs()
+    v = vec(ws) + vec(x)
+    mixed = s.mps_sum([ws]) + x
+    together = s.mps_sum([ws, x], [1.0, 1.0])
+    assert mixed.norm() == pytest.approx(np.linalg.norm(v), abs=1e-8)
+    assert mixed.expectation(probe).real == pytest.approx(
+        together.expectation(probe).real, abs=1e-8)
+    assert mixed.overlap(x).real == pytest.approx(np.vdot(v, vec(x)).real,
+                                                  abs=1e-8)
+    w = vec(mixed.contract())
+    assert np.linalg.norm(w - v) < 1e-8*np.linalg.norm(v)
+
+
+@needs_v3
+def test_the_import_at_cutoff_zero_keeps_the_bond():
+    """At cutoff=0 the import of a dense ground state into a sector keeps
+    its bond dimension (the leak of a truncated state sits on every charge
+    of a bond, and grew it from 32 to 240 at 40 sites), and keeps the
+    state"""
+    n, m = 24, 16
+    def chain(iv, sector=False):
+        sc = spinchain.Spin_Chain([2]*n, itensor_version=iv)
+        h = 0
+        for d, J in ((1, 1.0), (2, 0.5)):
+            for i in range(n-d):
+                h = h + J*(sc.Sx[i]*sc.Sx[i+d] + sc.Sy[i]*sc.Sy[i+d]
+                           + sc.Sz[i]*sc.Sz[i+d])
+        sc.set_hamiltonian(h)
+        sc.maxm, sc.cutoff = m, 0.0
+        if sector: sc.set_conserved_sector(Sz=0)
+        return sc
+    d = chain(3)
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        wd = d.get_gs()
+    e = d.vev(d.hamiltonian).real
+    for iv in (3, "python"):
+        s = chain(iv, sector=True)
+        p = s.import_mps(wd, project=True)
+        bonds = [a.shape[-1] for a in mpsinterop.export_arrays(p)[:-1]]
+        assert max(bonds) <= m
+        f = abs(p.dot(wd))**2/(p.dot(p).real*wd.dot(wd).real)
+        assert 1.0 - f < 1e-6
+        assert s.vev(s.hamiltonian, wf=p).real == pytest.approx(e, abs=1e-5)
 
 
 def test_v2_states_stay_in_their_session():

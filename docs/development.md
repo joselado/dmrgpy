@@ -10732,7 +10732,12 @@ Two helpers decide the storage:
   `overlap`/`dot`, `summps` (`+`, `-`), `scale_mps`, `conjugate_mps`,
   `mps_sum`, `hadamard_product`. The result is in the chain's
   sector when every operand is in it, and dense otherwise, so no weight is
-  lost and nothing is refused.
+  lost and nothing is refused. An `MPSSum` holds its basis in one storage:
+  `MPSBasis.union` and `cross` put the states of two bases through
+  `common` together (`mpssum._one_storage`), since `s.mps_sum([ws]) + x`
+  with a sector `ws` and a dense `x` met two storages in the session's
+  overlap and raised; the pair elements already computed stay, as the
+  conversion is exact.
 
 What a state is comes from its handle and never from `wf.MBO`, which names
 the chain that made it, not where the handle lives now: `kind(wf)` reads the
@@ -10741,7 +10746,20 @@ Julia `jlmps`), `Chain.mps_site_set` (v3 and `"python"`) and `mps_on_sites`
 (Julia) whether the site indices are the session's current set (0), its
 dense set while a sector is set (1, a promoted state) or foreign (-1), and
 `in_sector_storage` whether they carry charges. A native state costs one
-such check and is returned as it is.
+such check and is returned as it is. Whether the chain is in a sector is
+`_sector_on_session`, what the session holds, never `conserved_sector`,
+which also names a quantum number only ED targets (Sz on the interleaved
+spinful chain in mode ED, whose session stays sector-free; a state there
+would have been graded by Sz on spinless sites).
+
+The extension must be rebuilt after this change
+(`python install.py --extension-only`). An old v3 `.so` has no
+`Chain::mps_site_set`, and then `_site_set` takes every v3 handle as
+native to the chain: a state of another session or storage goes to the
+session unconverted, which is the abort in `innerC` this section removes.
+The behaviour is left as it is, since the check cannot be made without the
+method; dmrgpy warns at import when the `.so` is older than its
+sources.
 
 The routes, cheapest first. A state of another v3 session is relabelled
 with ITensor's `replaceSiteInds`: `promote_mps` for dense storage and the
@@ -10784,9 +10802,14 @@ had 3e-12 to 1e-11 outside at 40 sites and 1.9e-9 to 3.2e-8 at 100 sites,
 so it enters; at maxm 12 it had 1e-5 to 1e-4 at 40 sites and up to 4.7e-3
 at 100 sites (the variational state mixes the singlet with the
 triplets), and such a state raises. The import sweep is cut at the
-chain's `cutoff`: the Schmidt vectors of a leak sit on every charge of a
-bond, and kept all they took a 100-site state at maxm 64 from bonds of 64
-to 699 and 4 GB (now 66, 0.3 GB and 4 s). States a backend
+chain's `cutoff`, at most a tenth of the bound over the bonds, and capped
+at max(input bond, `maxm`) per bond: the Schmidt vectors of a leak, and
+at cutoff 0 those of rounding, sit on every charge of a bond, and kept all
+they took a 100-site state at maxm 64 from bonds of 64 to 699 and 4 GB
+(now 66, 0.3 GB and 4 s), and a 40-site state at maxm 32 and cutoff 0
+from 32 to 299 (now 32, with 1-F at 2e-16). What the cut and the cap drop
+in the forward sweep counts as weight outside (`Grading.last_outside`),
+so the read is an upper bound and a leak cannot hide in them. States a backend
 holds in a sector (a solve, an operator applied, a sum, TDVP steps, at a
 maxm that truncates) were at most 1.2e-19 off it. On `"python"` the graded
 state is
@@ -10831,6 +10854,15 @@ Five more things.
 - The backstops stay: `require_sites`, `_check_wf_sites`, and a guard in
   `Chain::overlap_mps` that throws for a QN state against a dense one or
   for other site dimensions.
+- On `julia_live`, `MPO*wf` and `A*wf` (`mpsjulialive/mpo.py`, which the
+  MPS product goes through) convert the state to the MPO's chain first, so
+  a v3 state or a Julia state from before `set_conserved_sector()` meets
+  an MPO of the same sites; `overlap_aMb_dmrg` converts both states on
+  every backend before it picks a branch, since a Julia state on a v3
+  chain took the Julia branch and raised AttributeError.
+- A backend switch and a copy of the chain clear `gs_certificate` with the
+  ground state (`_reset_dmrg_state`): after a switch it named the old
+  backend's sweeps.
 
 Tests: `tests/test_mps_interop.py` (ED and the dense vectors of the states,
 on a spin, a spinless and a native spinful chain; a fresh interpreter runs
