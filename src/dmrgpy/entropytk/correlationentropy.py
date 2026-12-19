@@ -96,6 +96,9 @@ def get_correlation_matrix_zeroT(self,operators=None,
         raise TypeError("get_correlation_matrix: with wf= the keywords %s "
                         "are not read" % ", ".join(sorted(set(kwargs)
                                                           - {"mode"})))
+    else: # a state of another backend, session or storage
+        from .. import mpsinterop
+        wf = mpsinterop.native(self,wf) # on this chain's current sites
     wf = wf.normalize() # normalize wavefunction
     # the default is resolved *after* the wavefunction exists, because it
     # is resolved against what that wavefunction can actually do (see

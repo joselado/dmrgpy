@@ -650,7 +650,11 @@ def mark_injected(self,wf,reconverge=False,supplied=True):
     The copy is normalized here, and not only when it is taken, because
     some readers use self.wf0 before any ground-state read does
     (evolve_and_measure() without wf=, for one)."""
-    self.wf0 = unit_copy(wf)
+    # a state of another backend, session or storage becomes one of this
+    # chain first, exactly (mpsinterop.native: in its sector when one is
+    # set, raising for weight outside it)
+    from . import mpsinterop
+    self.wf0 = unit_copy(mpsinterop.native(self,wf))
     if (getattr(self,"_session",None) is None
             and self.itensor_version!="julia_live"):
         self._gs_injected = None
@@ -858,7 +862,8 @@ def _take_injected_state(self,wf,supplied=True):
     route brought it here, the non-Hermitian gs_energy(wf0=x,
     reconverge=False) included; for a state normalized when it was marked
     this is a no-op, and the division of e0 by <x|x> below with it."""
-    wf = unit_copy(wf)
+    from . import mpsinterop
+    wf = unit_copy(mpsinterop.native(self,wf))
     session = _on_session(self)
     if session:
         _session_parameters(self)
@@ -1043,7 +1048,8 @@ def gs_energy_single(self,wf0=None,reconverge=None,maxde=None,maxdepth=5):
     supplied = True
     if wf0 is not None:
         mode = "skip" if reconverge is False else "reconverge"
-        start = unit_copy(wf0) # the ray, as a set state is (finding 1)
+        from . import mpsinterop
+        start = unit_copy(mpsinterop.native(self,wf0)) # the ray, as a set state is (finding 1)
     else:
         mode = pending_injection(self)
         start = self.wf0
@@ -1236,7 +1242,8 @@ def _gs_energy_julia(self,ishermitian=True,wf0=None,reconverge=None,
     supplied = True
     if wf0 is not None:
         mode = "skip" if reconverge is False else "reconverge"
-        start = unit_copy(wf0) # the ray, as a set state is (finding 1)
+        from . import mpsinterop
+        start = unit_copy(mpsinterop.native(self,wf0)) # the ray, as a set state is (finding 1)
     else:
         mode = pending_injection(self)
         start = self.wf0

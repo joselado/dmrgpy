@@ -218,6 +218,8 @@ def evolve(self, wf, tau, operators=None, nsteps=4, tau0=None, order=2,
     if mode != "DMRG":
         raise ValueError("mode must be 'DMRG' or 'ED' (got %r)" % (mode,))
     _check_dmrg(self)
+    from . import mpsinterop
+    wf = mpsinterop.native(self, wf)  # a state of this chain first
     value, from_energy = _shift(self, shift)
     nexpand = 0
     if int(gse_order) > 1: # off the import path of a plain evolution

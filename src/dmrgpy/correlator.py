@@ -38,6 +38,9 @@ def _route(self, kwargs):
     wf = kwargs.get("wf")
     if wf is None:
         wf = self.get_gs()  # as multi_vev does
+    else:
+        from . import mpsinterop
+        wf = mpsinterop.native(self, wf)  # as multi_vev does
     return session, wf.cpp_handle
 
 

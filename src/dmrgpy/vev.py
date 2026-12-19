@@ -49,7 +49,10 @@ def multi_vev(self,MO,wf=None,npow=1,T=0.):
         # state raises ValueError here, where v3 returned NaN and "python"
         # raised ZeroDivisionError (2026-12-06 hole hunt, edstate-1)
         from .groundstate import unit_copy
-        wf = unit_copy(wf)
+        from . import mpsinterop
+        # a state of another backend, session or storage, on this chain's
+        # current sites first (in its sector when one is set)
+        wf = unit_copy(mpsinterop.native(self,wf))
     self._session.set_sweep_params(self.maxm,self.nsweeps,self.cutoff,self.noise)
     self._session.set_verbose(self.verbose)
     self._session.set_mpomaxm(max(self.maxm,self.mpomaxm))
@@ -84,6 +87,9 @@ def energy_variance(self,h,wf=None):
         from .mpsjulialive.vev import energy_variance as ev_jl
         return ev_jl(self,h,wf=wf)
     if wf is None: wf = self.get_gs()
+    else:
+        from . import mpsinterop
+        wf = mpsinterop.native(self,wf) # once, for both reads below
     e = multi_vev(self,h,wf=wf)
     dh = h - e*multioperator.identity()
     old = self.maxm

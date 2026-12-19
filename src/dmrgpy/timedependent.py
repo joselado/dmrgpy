@@ -430,6 +430,9 @@ def evolve_and_measure_dmrg(self,operator=None,nt=1000,h=None,
     (2026-09-24c audit, finding 15), where mode="ED" raises.
     """
     check_tevol_method(self) # reject a typo instead of running MPO-Taylor
+    if wf is not None: # a state of another backend, session or storage
+        from . import mpsinterop
+        wf = mpsinterop.native(self,wf) # on this chain, its norm kept
     if self.itensor_version=="julia_live":
         from .mpsjulialive import timedependent as tdjl
         return tdjl.evolve_and_measure_dmrg(self,operator=operator,nt=nt,

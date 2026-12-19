@@ -211,6 +211,10 @@ class MPSBasis():
         states = list(states)
         if not states:
             raise ValueError("MPSBasis: at least one state is needed")
+        # states of another backend, session or storage meet in one
+        # representation of this chain (mpsinterop.common); ED states pass
+        from . import mpsinterop
+        states = mpsinterop.common(chain, *states)
         kinds = {_kind(w) for w in states}
         if len(kinds) != 1:
             raise TypeError("MPSBasis: the states must be of one kind (all "
