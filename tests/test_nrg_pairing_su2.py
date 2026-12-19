@@ -59,10 +59,14 @@ def test_multiplets_give_the_poles_of_the_abelian_route(ns, T):
                        rtol=0.0, atol=1e-12*rule)
     assert a["E_parity"] == pytest.approx(b["E_parity"], abs=1e-14)
     assert np.allclose(a["E0"], b["E0"], rtol=0.0, atol=1e-12)
-    for x in ("drift", "ingap", "kept_bound", "bound_top", "emax_last"):
+    for x in ("drift", "ingap", "kept_bound", "bound_top", "emax_last",
+              "edge", "edge_resolution"):
         assert a["certificate"][x] == pytest.approx(b["certificate"][x],
                                                     rel=1e-9, abs=1e-14)
-    assert a["certificate"]["parities"] == b["certificate"]["parities"]
+    for x in ("parities", "count_change"):
+        assert a["certificate"][x] == b["certificate"][x]
+    assert a["E_sub"] == b["E_sub"] or a["E_sub"] == pytest.approx(
+        b["E_sub"], abs=1e-14)
     assert "final_multiplet" in a["peaks"] and "final" in b["peaks"]
 
 

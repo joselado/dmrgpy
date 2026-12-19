@@ -1124,8 +1124,9 @@ def spectral_poles(start, eps, t, keep=400, T=0.0, bins_per_decade=200,
     weights are those of the component the abelian shell holds. The
     result also holds levels, the energies of every shell in the layout
     of the abelian route ({(Q, 2Sz): energies, ascending},
-    member_levels), and peaks. None of the four (the default) is the
-    route of before bit for bit."""
+    member_levels), multiplets, the same by multiplet ({(Q, 2S):
+    energies}, which the indices of the peaks read), and peaks. None of
+    the four (the default) is the route of before bit for bit."""
     if device is not None:
         raise ValueError("nrgsu2 has no device route; use device=None, or "
                          "nrgspectral.spectral_poles for the device")
@@ -1255,7 +1256,9 @@ def _result(su2, shells, T, R0, wD, cols, allc, keep, keep0, stored):
         checks=su2.checks, stop=getattr(last, "stop", "chain"),
         nshells=len(shells),
         peaks={name: list(col.peaks) for name, col in cols.items()},
-        levels=[member_levels(sh.e) for sh in shells])
+        levels=[member_levels(sh.e) for sh in shells],
+        multiplets=[{lab: np.asarray(v) for lab, v in sh.e.items()}
+                    for sh in shells])
 
 
 @capabilities.experimental("stm.nrg_cluster")

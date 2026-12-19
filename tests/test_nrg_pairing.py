@@ -403,3 +403,53 @@ def test_peaks_background_and_continuum_add_to_the_sum_rule(T):
         assert total == pytest.approx(rule, abs=1e-12)
         assert w["peaks"] > 1e-2
     assert 0.0 < info["E_sub_mean"] < 0.01
+
+
+def test_a_level_the_chain_does_not_resolve_has_no_subgap_energy():
+    """Two spins at JK = 0.3 and Js = 0.5 have a level bound by 1.3e-5
+    Delta, which a chain of 28 sites resolves and a stop at Delta/30 does
+    not (its resolution xi_min^2/(2 Delta) is 5e-4 Delta). There the
+    lowest state of the other parity sits at the edge of the chain, and
+    E_sub is None with a warning, where it was 1.0002 Delta silently."""
+    kw = dict(ns=2, JK=0.3, Js=0.5, Delta=0.01, z=0.5, keep=300)
+    _, _, ref = nrgpairing.pairing_poles(n=28, **kw)
+    assert ref["E_sub"] is not None and ref["E_sub"] < 0.01
+    with pytest.warns(RuntimeWarning):
+        _, _, info = nrgpairing.pairing_poles(n=24, stop_gap=1/30, **kw)
+    cert = info["certificate"]
+    assert info["E_sub"] is None
+    assert 0.0 <= cert["edge"] < cert["edge_resolution"]
+
+
+def test_converged_levels_of_a_ferromagnetic_spin_are_quiet():
+    """A ferromagnetic JK = -0.3 binds a triplet at 0.99 Delta, and two
+    states near 1.99 Delta that the ground state does not reach flip in
+    and out of the bound region with the chain length. At the default
+    stop and keep 300 the subgap energy is that of a chain of 28 sites
+    (measured 7e-10 Delta), and no check warns, since the drift reads
+    only the levels that carry weight."""
+    for z in (0.0, 0.25):
+        kw = dict(ns=1, n=28, JK=-0.3, Js=0.5, Delta=0.01, z=z, keep=300)
+        _, _, ref = nrgpairing.pairing_poles(**kw)
+        with warnings.catch_warnings():
+            warnings.simplefilter("error")
+            warnings.simplefilter("ignore", capabilities.ExperimentalWarning)
+            _, _, info = nrgpairing.pairing_poles(
+                stop_gap=nrgpairing.STOP_GAP, **kw)
+        assert info["E_sub"] == pytest.approx(ref["E_sub"], abs=1e-10)
+
+
+def test_a_bound_state_cut_by_the_truncation_warns():
+    """At keep 6 one spin at JK = 0.3 loses its singlet at 0.586 Delta on
+    the first shells, so the last shell has no bound state of the other
+    parity and nothing tells that a state was cut. The shells below
+    Lambda Delta keep less than 2 Delta, above which no bound level lies,
+    and that warns."""
+    kw = dict(ns=1, n=28, JK=0.3, Js=0.5, Delta=0.01, z=0.0,
+              stop_gap=nrgpairing.STOP_GAP)
+    _, _, ref = nrgpairing.pairing_poles(keep=300, **kw)
+    assert ref["certificate"]["kept_bound"] > 2.0
+    with pytest.warns(RuntimeWarning):
+        _, _, info = nrgpairing.pairing_poles(keep=6, **kw)
+    assert info["certificate"]["kept_bound"] <= 2.0
+    assert ref["E_sub"] == pytest.approx(0.586*0.01, abs=1e-5)
