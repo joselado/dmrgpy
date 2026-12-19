@@ -423,3 +423,41 @@ Wilson sites, sector (17, 1), maxm 32, v3, 30 sweeps): ten sweeps with a
 random field that keeps S^z, then twenty without it, reach the lowest
 state in 23 of 30 starts, and the plain solve in 23 of 30, so that field
 is not the lever either.
+
+## Hartree-Fock starts, measured (2026-12-19)
+
+The question was whether a Slater determinant of a Hartree-Fock solution
+is a better start of a sector solve than a random MPS. The start is made
+without new code in the library: the Fock operator of an unrestricted,
+collinear Hartree-Fock solution in the sector is solved by DMRG in the
+same sector, and the interacting solve starts warm from that state
+(`_solve_sector(start=)`). The Hartree-Fock loop uses Fermi smearing
+annealed from 1e-2 to 1e-5, and its result is the aufbau Slater of the
+last Fock operator. The prototype (`hf.py`, `hfstart.py`, `proxy.py`)
+is in the project folder on Triton, not in dmrgpy.
+
+| head | random starts | Hartree-Fock starts |
+|---|---|---|
+| M2, 4 orbitals, (17, 1), maxm 32 | lowest state in 23 of 30 | 8 of 9; the miss came from a higher Hartree-Fock solution |
+| synthetic Hubbard, 10 orbitals, (23, 1), maxm 32 | lowest state -5.25187 in 1 of 10, spread 0.097 | the lowest Hartree-Fock solution lands on -5.25187 (overlap 1.000) |
+| 20 orbitals, o10 (34, 0), maxm 64 | -3.2814 to -3.2670 | -3.2703 to -3.2372, the lowest E_HF gives -3.2372 |
+| 20 orbitals, o13 (33, 1), maxm 64 | -3.2951 to -3.2933 | -3.2957 to -3.2892 |
+
+The 20-orbital rows hold the starts that had finished when this was
+written: five of six on o10 and four of six on o13, the four lowest E_HF
+of each. The other starts finish in the Triton job 22396847.
+
+On the small heads the Hartree-Fock solutions are few, every seed of the
+annealed loop reaches the lowest one, and each start stays in the basin of
+its Hartree-Fock solution. So ranking by E_HF picks the lowest state, and
+the U=0 Slater determinant is a poor start (-5.116 on the 10-orbital
+head). On the 20-orbital head every seed converges to a different
+Hartree-Fock solution, with local moments of about 0.49, so these are
+different magnetic patterns. Their order in E_HF does not follow the order
+of the final energies, and on o10 the starts end above the random ones.
+The likely reason is that the correlated state of the head is far from
+any symmetry-broken Slater determinant (<S^2> of 2 to 4 in these
+sectors), so Hartree-Fock does not tell the basins apart there. A single
+Hartree-Fock start is not the lever at 20 orbitals. Several of them, with
+the lowest DMRG energy kept, cost the same as random starts and are not
+better than them on these two orbitals.
