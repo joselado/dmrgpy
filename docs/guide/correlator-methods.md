@@ -153,45 +153,34 @@ The accuracy of every method also depends on the ground state itself, so
   `return_poles=True`, SECTOR returns `info["captured"]`, the fraction of
   the weight $\langle\mathrm{GS}|B^\dagger B|\mathrm{GS}\rangle$ that its
   states hold, and it warns below 0.9; increase `nex` then.
-- `nkry` (TASK, default 100): TASK runs a Lanczos of `nkry` steps in the
-  tangent space of the ground state, the states made by changing one
-  tensor of its MPS; raise `nkry` when a pole still moves with it. A
-  warning appears when a pole whose line is visible on `es` has an energy
-  spread above `delta`: it is then not one line at that resolution, and
-  a larger `nkry` does not help. With `return_poles=True` the call
-  returns a third value, `info`, and the square root of
-  `info["variance"]` is a lower bound of that spread for each pole.
-  `info["missing_weight"]` is the part of the sum rule
-  $\int S_{AB}(\omega)d\omega=\langle\mathrm{GS}|AB|\mathrm{GS}\rangle$
-  outside the tangent space, with its own warning. It is not zero for a
-  bond operator, or for $c_i$ on a state of mixed fermion parity, which
-  needs a ground state of definite parity.
+- `nkry` (TASK, default 100): the Lanczos steps in the tangent space of
+  the ground state, the states made by changing one tensor of its MPS.
+  A warning appears when a pole visible on `es` has an energy spread
+  above `delta`, which a larger `nkry` does not cure. With
+  `return_poles=True` the call returns a third value, `info`, and the
+  square root of `info["variance"]` is a lower bound of that spread.
+  `info["missing_weight"]`, with its own warning, is the part of the sum
+  rule $\langle\mathrm{GS}|AB|\mathrm{GS}\rangle$ outside the tangent
+  space, not zero for a bond operator or for $c_i$ on a state of mixed
+  fermion parity.
 - `maxm` with `sc.cutoff = 0` (TASK): the tangent space grows with the
-  bond dimension of the state, and a continuum of several particles, such
-  as the spinon continuum of a spin chain, needs a large tangent space
-  even when the ground state is converged. The default
-  [`sc.cutoff`](solver.md#sweep-schedule), the smallest Schmidt weight
-  kept, stops the bond dimension, so a larger `maxm` alone does not move
-  the poles. Against both warnings, set `sc.cutoff = 0` and raise `maxm`
-  first, since this also improves the ground state.
+  bond dimension, and a continuum of several particles, such as the
+  spinon continuum of a spin chain, needs a large one even when the
+  ground state is converged. The default
+  [`sc.cutoff`](solver.md#sweep-schedule) stops the bond dimension, so
+  against either warning set `sc.cutoff = 0` and raise `maxm` first.
 - `expand_bonds=k` with `expand_rounds="auto"` (TASK, off by default,
-  `k=16` is a good start): enlarges the tangent space and keeps the state.
-  Each round adds at most `k` states to each bond of the MPS, where the
-  poles visible on `es` are not yet eigenstates, until the curve stops
-  moving; a warning appears when it still moves after the last round.
-  Use it when `maxm` cannot be raised: on a ground state converged at a
-  modest `maxm` the rounds reach the accuracy of a much larger one. With
-  `return_poles=True`, `info["rounds"]["change"]` is the change of the
-  curve between the last two rounds, relative to its peak, about the
-  error of the round before. It does not see an error of the ground
-  state itself, which only `maxm` removes, and neither does the spread
-  warning after the rounds: check the curve against a call at a larger
-  `maxm`, or with `"CVM_explicit"`.
+  `k=16` to start): when `maxm` cannot be raised. Each round adds at most
+  `k` states to each bond where the poles on `es` are not yet
+  eigenstates, until the curve stops moving, with a warning when it does
+  not. `info["rounds"]["change"]`, the change between the last two
+  rounds, is about the error of the round before. Neither it nor the
+  spread warning sees an error of the ground state itself, so check the
+  curve against a larger `maxm`.
 - `pad_bonds="full"`, or `expand_bonds=k` with `expand_rounds=2` (TASK):
-  for a state of small bond dimension, a product state or one member of a
-  degenerate pair solved in its own sector, which misses part of the
-  weight. `pad_bonds="full"` gives the exact spectrum of a short chain,
-  and the two rounds are the cheaper cure for a product state.
+  for a product state or one member of a degenerate pair solved in its
+  own sector, which miss part of the weight; the first is exact on a
+  short chain.
 
 ## Degenerate ground states
 
