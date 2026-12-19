@@ -236,7 +236,7 @@ delta = 0.05, 1.2e-2 to 4.5e-2 off at nkry = 100). krylov_change compares
 the curve of the first KRYLOV_FRACTION = 0.9 of the steps with that of
 all of them, from the leading block of the tridiagonal matrix, and the
 rounds warn naming nkry when it is above EXPAND_TOL; on those calls it
-was 1.0 to 1.1 times the error.
+was 0.9 to 1.1 times the error.
 
 Off-diagonal pairs
 ------------------
@@ -2347,7 +2347,7 @@ STATE_TOL = 2e-2
 # krylov_change compares the curve of the first KRYLOV_FRACTION of the
 # Lanczos steps with that of all of them, at no cost (the leading block of
 # the tridiagonal matrix), and the rounds warn naming nkry when it is
-# above EXPAND_TOL. On those 5 calls it was 1.1e-2 to 4.8e-2, 1.0 to 1.1
+# above EXPAND_TOL. On those 5 calls it was 1.1e-2 to 4.8e-2, 0.9 to 1.1
 # times the error; over 100 calls (J1-J2 and Hubbard at U = 2 and 8, 12
 # and 16 sites, delta 0.05 and 0.1) it flagged 10 of the 61 curves below
 # 1e-2 that the guard on the state leaves silent, each 1.6e-3 to 6.9e-3

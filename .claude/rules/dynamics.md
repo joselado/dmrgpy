@@ -408,8 +408,10 @@ below.
   spread is a stand-in, not the energy of the error: a spectrum of B in
   two bands far apart would make it large and the guard lenient, which
   was not measured. The text of the warning is
-  `info["rounds"]["warning"]`, `get_poles` passes both checks for a
-  correlator whose weights vanish, and `get_stm_spectrum` collects the
+  `info["rounds"]["warning"]`, `get_poles` passes every check for a
+  curve that vanishes on es (`VANISHING_CURVE`: a pair the symmetry
+  forbids has single weights up to 5e-2 that cancel, so a floor on the
+  weights does not see it), and `get_stm_spectrum` collects the
   checks with the rounds (`worst_rounds`) and warns once. **The Krylov
   check of the rounds** (`task.krylov_change`, the same day). When a
   round adds nothing the change between rounds is 0 and certifies
@@ -423,7 +425,7 @@ below.
   0.9 of the steps with that of all of them, at no cost (the leading
   block of the tridiagonal matrix rebuilt from the Ritz pairs), and the
   rounds warn naming nkry above `EXPAND_TOL`. On those 5 calls it was
-  1.1e-2 to 4.8e-2, 1.0 to 1.1 times the error, and over 100 calls
+  1.1e-2 to 4.8e-2, 0.9 to 1.1 times the error, and over 100 calls
   (J1-J2 and Hubbard at U = 2 and 8, 12 and 16 sites, delta 0.05 and
   0.1, both backends) it flagged 10 of the 61 curves below 1e-2 that the
   state guard leaves silent, each 1.6e-3 to 6.9e-3 off with a floor 3 to

@@ -366,6 +366,13 @@ CLUSTER = 0.1 # poles closer than CLUSTER * width are one line
 # (operator_scale) is rounding: on a 7-site Kondo chain at maxm=4, in
 # one solve where X|GS> vanished, rounding lines were flagged (seen once).
 WEIGHT_FLOOR = 1e-12
+# A curve of expand_rounds="auto" whose largest value on es is at most
+# VANISHING_CURVE times the largest a curve of the operator scale can
+# reach, scale/(pi delta), vanishes: a pair the symmetry of H forbids, as
+# Cdag_up with Cdag_dn or S^z with S^x, gives 3e-7 to 5e-6 of it, with
+# weights of single poles up to 5e-2 that cancel, and the checks of the
+# rounds, read against its peak, would flag the noise.
+VANISHING_CURVE = 1e-4
 
 
 def operator_scale(A, B):
@@ -798,10 +805,16 @@ def get_poles(self,name=None,i=0,j=0,nkry=100,variance=False,pad_bonds=None,
             expand_rounds=expand_rounds,es=es,delta=delta,
             rounds_info=rounds)
     missing = ab-el-complex(np.sum(wt))
-    if rounds is not None and float(np.sum(np.abs(wt))) <= WEIGHT_FLOOR*scale:
-        # a correlator that vanishes has no curve to certify
-        rounds.update(state_error=0.0, state_ok=True, krylov_change=0.0,
-                      krylov_ok=True)
+    if rounds is not None:
+        # a curve that vanishes on es has no peak to be off by a share of:
+        # its rounds, its Lanczos and its state are not checked
+        curve = (delta/(np.pi*((es[:,None]-np.asarray(ws)[None,:])**2
+                                +delta**2)))@np.asarray(wt)
+        top = float(np.max(np.abs(curve))) if len(ws) else 0.0
+        rounds["vanishing"] = bool(top <= VANISHING_CURVE*scale/(np.pi*delta))
+        if rounds["vanishing"]:
+            rounds.update(converged=True, state_error=0.0, state_ok=True,
+                          krylov_change=0.0, krylov_ok=True)
     scale = max(abs(ab),abs(el)+float(np.sum(np.abs(wt))))
     if abs(missing)>1e-6*scale:
         import warnings

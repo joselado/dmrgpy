@@ -7120,10 +7120,13 @@ What to know before touching it:
   of the steps, from the leading block of the tridiagonal matrix rebuilt
   from the Ritz pairs of `poles()`, is compared with the curve of all of
   them; above `EXPAND_TOL` the rounds certificate carries `krylov_ok`
-  False and the `TaskRoundsWarning` names nkry. `get_poles` sets both
-  checks to passed for a correlator whose weights vanish
-  (`WEIGHT_FLOOR`), and the guard on the state reads the spread as at
-  least delta, since lines closer than delta are one line
+  False and the `TaskRoundsWarning` names nkry. `get_poles` marks a
+  curve that vanishes on `es` (at most `VANISHING_CURVE` = 1e-4 of the
+  largest curve of the operator scale, a pair the symmetry forbids,
+  whose single weights can reach 5e-2 and cancel) as `vanishing` and
+  passes the rounds, the Lanczos and the state for it, and the guard on
+  the state reads the spread as at least delta, since lines closer than
+  delta are one line
   (`.claude/rules/dynamics.md`, `tests/test_task_ritz_rounds.py`).
 
 `tests/test_task_dynamical_correlator.py` pins the saturated case against
