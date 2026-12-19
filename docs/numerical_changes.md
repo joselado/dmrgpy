@@ -5176,6 +5176,6 @@ default of `pairing_spectrum` and of the public route: the run at keep/2
 costs about a third more and warns, naming keep, when E_sub_mean moves
 by more than `KEEP_SUB_TOL` = 1e-4 Delta. On five truncated runs the
 change at keep/2 was 1.6 to 57 times the error against keep 2000, and at
-keep 1000 it was below 2e-7 Delta on nine models; the four runs the
+keep 1000 it was at most 1.9e-6 Delta on nine models; the four runs the
 review of phase 2 found silent (errors 2.6e-4 to 6.7e-2 Delta) now warn.
 The curve itself does not move.

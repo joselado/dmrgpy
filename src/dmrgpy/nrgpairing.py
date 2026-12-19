@@ -1076,7 +1076,7 @@ def pairing_spectrum(es, ns=1, n=None, site=None, Js=0.5, JK=0.2, Delta=0.1,
     truncated runs the change at keep/2 was 1.6 to 57 times the error of
     E_sub_mean against keep 2000 (errors 2.1e-5 to 6.7e-2 Delta), so the
     warning sees an error above about 6e-5 Delta there, and at keep 1000
-    the change was below 2e-7 Delta on nine models. keep_change is only
+    the change was at most 1.9e-6 Delta on nine models. keep_change is only
     reported: it measures the part of the error of the curve that moves
     with keep, which on the continuum comes in windows (module docstring):
     inside one it follows the error, at keep 1000 it reads the worse

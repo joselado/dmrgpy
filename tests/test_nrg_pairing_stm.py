@@ -52,21 +52,23 @@ def test_a_chain_without_the_record_of_route_a_raises(case):
     is not Hermitian)."""
     kw = dict(Delta=0.02, Lambda=4.0, itensor_version="python")
     head = None
-    with pytest.raises(ValueError):
-        if case == "spin 1":
-            fc = ysr.kondo_chain(4, J=0.3, S="1", **kw)
-        elif case == "two leads":
-            fc = ysr.spin_chain_on_metal(3, 3, site=[0, 2], JK=0.3, **kw)
-        elif case == "hand-built band":
-            eps, t = wilsonchain.wilson_chain(4, Lambda=4.0)
-            fc = ysr.spin_chain_on_metal(1, 4, site=[0], JK=0.3,
-                                         wilson=(eps, t), **kw)
-        elif case == "complex Delta":
-            fc = ysr.kondo_chain(4, J=0.3, **dict(
+    if case == "complex Delta": # the builder itself refuses it
+        with pytest.raises(ValueError):
+            ysr.kondo_chain(4, J=0.3, **dict(
                 kw, Delta=np.complex128(0.05 + 0.02j)))
-        else:
-            fc = ysr.kondo_chain(4, J=0.3, **kw)
-            head = "dmrg"
+        return
+    if case == "spin 1":
+        fc = ysr.kondo_chain(4, J=0.3, S="1", **kw)
+    elif case == "two leads":
+        fc = ysr.spin_chain_on_metal(3, 3, site=[0, 2], JK=0.3, **kw)
+    elif case == "hand-built band":
+        eps, t = wilsonchain.wilson_chain(4, Lambda=4.0)
+        fc = ysr.spin_chain_on_metal(1, 4, site=[0], JK=0.3,
+                                     wilson=(eps, t), **kw)
+    else:
+        fc = ysr.kondo_chain(4, J=0.3, **kw)
+        head = "dmrg"
+    with pytest.raises(ValueError):
         ysr.get_stm_spectrum(fc, np.zeros(1), submode="NRG", head=head,
                              nz=1, keep=40)
 
@@ -115,18 +117,22 @@ def _lorentz(es, w, W, d):
     return (d/np.pi/((es[:, None] - w[None, :])**2 + d**2)) @ W
 
 
-@pytest.mark.parametrize("chain", ["kondo", "metal sides"])
+@pytest.mark.parametrize("chain", ["kondo", "metal sides", "metal comb"])
 def test_the_public_route_on_a_short_chain_is_ed(chain):
     """With keep=None and a stop between the scales of the last two
     Wilson sites, the public call is the NRG of the untruncated chain of
     fc, which ED of fc diagonalizes in the physical frame: kondo_chain on
     4 Wilson sites (z = 0, where min(|t0|, |t1|) > |t2|), and two spins
-    with a field, the lead on the first one, in the order "sides", on 3.
-    The subgap lines of the public call (2 and 4 of them) are the in-gap
-    poles of ED (measured 1.8e-15 in energy and 5.4e-16 of the sum rule
-    in weight), the continuum carries the rest of the weight of ED
-    (1.6e-15), and inside the gap the default call draws the lines of ED
-    as get_stm_spectrum(mode="ED") does, with the same default width
+    with the lead on the first one, on 3, in the order "sides" with a
+    field and in the order "comb" without (the route on multiplets). In
+    both orders the Wilson chain is not right after the spins, and in
+    "sides" the spin of label 0 sits at position 3, so the model is read
+    by label (a position would be refused as a site of 2 spins).
+    The subgap lines of the public call (2, 4 and 2 of them) are the
+    in-gap poles of ED (measured 1.8e-15 in energy and 8.1e-16 of the sum
+    rule in weight at most), the continuum carries the rest of the weight
+    of ED (1.6e-15), and inside the gap the default call draws the lines
+    of ED as get_stm_spectrum(mode="ED") does, with the same default width
     (2.2e-14 of the peak). ED itself is the Lorentzian sum of these poles
     to 4.7e-14."""
     Delta, U = 0.15, 0.3
@@ -136,9 +142,11 @@ def test_the_public_route_on_a_short_chain_is_ed(chain):
                              itensor_version="python")
     else:
         z, m = 0.3, 3
+        sides = chain == "metal sides"
         fc = ysr.spin_chain_on_metal(2, m, site=[0], Js=0.2, JK=0.35,
-                                     B=0.02, Delta=Delta, Lambda=4.0, z=z,
-                                     order="sides",
+                                     B=0.02 if sides else 0.0, Delta=Delta,
+                                     Lambda=4.0, z=z,
+                                     order="sides" if sides else "comb",
                                      itensor_version="python")
     t = np.abs(fc.wilson_chain[1])
     lo = np.min(t[:m-2])
