@@ -5104,3 +5104,15 @@ rescaled as on DMRG, so the two solvers give the same curve: on a 6-site
 Heisenberg chain they agree to the level of the default Jackson kernel,
 and with `hodc_order=1` and `kpm_n_scale=2` the ED curve is the exact
 Lorentzian to 2e-4 of the peak on 8 sites (`tests/test_kpm_ed_kernel.py`).
+
+## The 2026-12-19 zp mesh for a general density of states
+
+No number changes. `wilsonchain.star_levels` and `wilson_chain` take
+`mesh="zp"` with a `dos`, where they raised `NotImplementedError`, and
+`sharedbath` takes a nonlocal ratio that depends on w on that mesh, where
+it raised `ValueError`; `dos=None` on either mesh and `mesh="mean"` give
+the same arrays as before. One case now raises where it was silent: a
+`dos` whose integral over an interval of the mesh is negative raises
+`ValueError` on both meshes. Before, that interval was dropped without a
+word and the check after the loop could never fire
+(`wilsonchain.py`, `tests/test_wilsonchain_zp_dos.py`).

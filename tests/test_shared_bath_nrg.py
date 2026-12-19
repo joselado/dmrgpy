@@ -186,8 +186,9 @@ def continuum_poles(F, orb, cross=True, npts=800):
 
 
 @pytest.mark.parametrize("name,F,mesh,Lam,n,tol", [
-    CASES[0] + (2.0, 36, 1e-3), CASES[1] + (1.5, 60, 1.5e-2)],
-    ids=[c[0] for c in CASES])
+    CASES[0] + (2.0, 36, 1e-3), CASES[1] + (1.5, 60, 1.5e-2),
+    ("linear", CASES[1][1], "zp", 2.0, 36, 1e-3)],
+    ids=["constant", "linear-mean", "linear-zp"])
 def test_chains_give_the_continuum_of_the_shared_metal(name, F, mesh, Lam,
                                                         n, tol):
     """The chains of both channels carry the 2x2 hybridization of the
@@ -196,9 +197,11 @@ def test_chains_give_the_continuum_of_the_shared_metal(name, F, mesh, Lam,
     twists, broadened with the kernel of the NRG, equals the continuum
     Green function broadened the same way, to the error of the
     discretization. The same continuum without Delta_12 is far away. A
-    w-dependent F is discretized on the mean mesh, whose error for a
-    density of states that varies on the scale of the cluster levels
-    falls with Lambda (README), hence Lambda = 1.5 there."""
+    w-dependent F on the mean mesh, whose error for a density of states
+    that varies on the scale of the cluster levels falls with Lambda
+    (README), needs Lambda = 1.5 (6e-3 of the peak there, 1.9e-2 at
+    Lambda = 2); on the zp mesh, whose twist average is the density of
+    states itself, it is 2e-4 at Lambda = 2, as for a constant F."""
     es = np.concatenate([-np.geomspace(0.5, 1e-3, 13),
                          np.geomspace(1e-3, 0.5, 13)])
     b = 0.3
@@ -221,16 +224,19 @@ def test_chains_give_the_continuum_of_the_shared_metal(name, F, mesh, Lam,
         assert np.max(np.abs(apart - ref)) > 0.3*top
 
 
-def test_a_constant_ratio_as_a_function_gives_the_flat_channels():
+@pytest.mark.parametrize("mesh", ["mean", "zp"])
+def test_a_constant_ratio_as_a_function_gives_the_flat_channels(mesh):
     """A constant F given as a function of w takes a chain per channel,
     built from its density of states 1 +- F, with the weight of each
     channel in its hopping; for a constant F these are the flat chains
-    with Gamma (1 +- F), so both give the same poles (mean mesh)."""
+    with Gamma (1 +- F), so both give the same poles, on the mean mesh
+    and on the zp mesh, where the function goes through the integral form
+    and the number through the closed form."""
     F = 0.4
 
     def ratio(w):
         return F + 0.0*np.asarray(w, dtype=float)
-    kw = dict(n=10, D=D, Lambda=LAMBDA, keep=200, mesh="mean", z=0.2,
+    kw = dict(n=10, D=D, Lambda=LAMBDA, keep=200, mesh=mesh, z=0.2,
               bins_per_decade=None)
     st = cluster(CLUSTERS["dimer"], mu=MU)
     r = sharedbath.shared_bath_poles(st, GAMMA, ratio, **kw)

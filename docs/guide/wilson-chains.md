@@ -48,7 +48,9 @@ $\Delta=10^{-3}$).
 
 - `mesh`: `"mean"` (default) or `"zp"`, in `kondo_chain` as in
   `wilsonchain.wilson_chain`. With `"zp"` the continuum $J$ goes on the
-  chain bare, and the density of states is right up to the band edge.
+  chain bare, and the twist average gives back the density of states up
+  to the band edge, also for a `dos` of `wilson_chain` without a jump
+  inside the band.
   A chain of `kondo_chain` stores the factor that applies, $A_\Lambda$
   or 1, as `dos_factor`.
 - `z`: the twist of the mesh. One twist moves the low-energy scales by

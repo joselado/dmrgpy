@@ -363,6 +363,12 @@ model-specific rows:
      `tdvp_gse_sweeps` steps, the absolute thresholds of the v3 Krylov
      exponentiator, and the other open leads ranked in
      `docs/time_evolution_improvement_plan.md`.
+   - **Methods of NRG Ljubljana and of Zitko's other codes** (2026-12-19):
+     the zp mesh for any density of states (done that day), a Richardson
+     island with a charging energy, adaptive broadening, pairing in the
+     exact NRG, the self-energy estimator, the quasiparticle expansion
+     and matrix Wilson chains. What each gives, its source and license,
+     and its test are in `docs/nrg_ljubljana_methods_plan.md`.
 
 ## Pointers for extending a backend
 

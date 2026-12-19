@@ -38,9 +38,10 @@ and the chain of channel pm is that of the density of states 1 +- F(w).
 A constant F (constant k, k = k_F) gives flat channels with
 Gamma_pm = Gamma (1 +- F): this is the two-bath route of impurity_poles
 with no new chain, on either mesh. A w-dependent F needs a chain per
-channel, built with mesh="mean" only (wilsonchain.star_levels has no zp
-mesh for a general density of states), where bath_hopping adds the
-A_Lambda of a flat density of states. A channel of zero weight (F = 1 or
+channel, built from its density of states. On mesh="zp" (the default)
+the z-averaged chain carries 1 +- F(w) exactly (the integral form of
+wilsonchain.star_levels); on mesh="mean" bath_hopping adds the A_Lambda
+of a flat density of states, which is approximate where F varies. A channel of zero weight (F = 1 or
 -1 everywhere, R = 0) does not hybridize and is left out: the start is
 then one bath on the other combination.
 
@@ -267,12 +268,8 @@ def _channels(start, Gamma, F, D, mesh):
     rec.update(channels=("even", "odd"), Gamma=gam)
     if not callable(F):
         return eo, gam, {}, rec
-    if mesh != "mean":
-        raise ValueError("a nonlocal ratio that depends on w needs a chain "
-                         "per channel, which wilson_chain builds on "
-                         "mesh=\"mean\" only, got mesh=%r" % (mesh,))
     f0 = float(F(0.0))
-    if min(1.0 + f0, 1.0 - f0) < PSEUDOGAP_TOL:
+    if mesh == "mean" and min(1.0 + f0, 1.0 - f0) < PSEUDOGAP_TOL:
         warnings.warn("shared bath: 1 %s F(0) = %.3g, so the %s channel has "
                       "a pseudogap at the Fermi level; the A_Lambda of "
                       "bath_hopping is that of a flat density of states "
@@ -280,11 +277,11 @@ def _channels(start, Gamma, F, D, mesh):
                                  "even" if f0 < 0 else "odd"),
                       RuntimeWarning, stacklevel=3)
 
-    def plus(w):
-        return 1.0 + float(F(w))
+    def plus(w): # |F| may pass 1 by rounding (_check_ratio)
+        return max(1.0 + float(F(w)), 0.0)
 
     def minus(w):
-        return 1.0 - float(F(w))
+        return max(1.0 - float(F(w)), 0.0)
     return eo, gam, dict(dos=(plus, minus)), rec
 
 
@@ -297,7 +294,7 @@ def shared_bath_poles(start, Gamma, F, n=40, Lambda=2.0, D=0.5, z=0.0,
     docstring). Gamma is pi V^2 rho, the half width of a free level on one
     contact, the same for both (a pair is refused). F is the nonlocal
     ratio of the contacts (nonlocal_ratio): a number for a constant k, or
-    a function of w, which needs mesh="mean". The rest is impurity_poles
+    a function of w, on either mesh. The rest is impurity_poles
     (n, Lambda, D, z, mesh, keep, T, step, su2, and its keywords): with
     the spin symmetry the even and odd channels run on spin multiplets by
     default (su2="auto"), on both steps.

@@ -46,11 +46,39 @@ is exactly the mean chain with every energy divided by A_Lambda, and an
 impurity on it (J bare) is the
 mean-mesh one (J*A_Lambda) in units shrunk by A_Lambda: a ratio of two
 energy scales is the same on both meshes at z=0, and the meshes differ
-only at z > 0, through the top interval. The general density of states needs
-the differential equation of the paper's appendix B, which is not done
-here: mesh="zp" with dos raises NotImplementedError. The remainder
+only at z > 0, through the top interval. The remainder
 [0, x Lambda^-nint] keeps its level at the mean on both meshes; its
 weight is Lambda^-nint.
+
+A general density of states on mesh="zp" (dos given). The levels follow
+from the condition |dE/dz| rho(E) = w, the differential equation of
+Zitko (CPC 180, 1271; appendix B of the paper above). We use its
+integral form, the one of the adapt tool of NRG Ljubljana
+(tools/common/representative_energy.hpp, GPL-3): on one side of the band,
+in units of its edge, with the cut points eps(x) = 1 for x <= 2 and
+Lambda^(2-x) above, and W(u) the integral of rho from 0 to u,
+
+    W(E(x)) = int_x^{x+1} W(eps(x')) dx',
+
+where interval k of twist Z is x = k + 1 + Z, so the top interval has
+x < 2 when z > 0. Differentiating gives back the condition, and E(1) = 1.
+NRG Ljubljana's README measures its ODE drifting by an absolute 2.8e-13 D
+at its settings, 10.8% of the level at x = 40, where the integral form is
+exact. Integrating by parts, for an interval [a, b] the level E solves
+
+    int_a^E rho(u) du = (1/ln Lambda) int_a^b rho(u) ln(b/u) du
+                        [+ (1 - Z) int_a^b rho(u) du, top interval only],
+
+one quadrature over the interval and a root in [a, b], with no W at other
+energies, so a deep interval keeps its relative precision. For a flat rho
+it is the closed form above (tests/test_wilsonchain_zp_dos.py). Where rho
+vanishes at the root, the level is any point of that plateau (an interval
+of zero weight is dropped, as on the mean mesh). A density with a jump
+inside an interval (a hard gap in dos) goes through adaptive quadrature,
+which warns (IntegrationWarning) and leaves the condition about 7e-3 off
+in the intervals at the jump; the gap of a superconductor goes on the
+chain as a pairing instead (wilson_chain). An interval of negative
+weight raises, on both meshes.
 """
 
 import warnings
@@ -73,15 +101,10 @@ def flat_band_hoppings(n, Lambda=2.0, D=1.0):
 MESHES = ("mean", "zp")
 
 
-def _check_mesh(mesh, dos):
+def _check_mesh(mesh):
     if mesh not in MESHES:
         raise ValueError("mesh must be one of %s, got %r"
                          % (", ".join('"%s"' % m for m in MESHES), mesh))
-    if mesh == "zp" and dos is not None:
-        raise NotImplementedError("mesh=\"zp\" is the closed form of the flat "
-            "band; a general density of states needs the differential "
-            "equation of Zitko and Pruschke (arXiv:0810.4765, appendix B), "
-            "which is not implemented; use mesh=\"mean\"")
 
 
 def _zp_level(k, a, b, edge, Lambda, z):
@@ -100,6 +123,45 @@ def _zp_level(k, a, b, edge, Lambda, z):
     return np.sign(edge)*u
 
 
+ZP_ROUND = 1e-12 # rounding allowed on the target of a zp level, relative to w
+
+
+def _zp_level_dos(k, a, b, edge, Lambda, z, dos, w):
+    """Representative energy of Zitko and Pruschke of the interval k
+    (k = 0 is the top one) with ends a and b, for the density of states
+    dos, by the integral form of the module docstring; w is the integral
+    of dos over the interval. Not for the remainder."""
+    from scipy.integrate import quad
+    from scipy.optimize import brentq
+    s = np.sign(edge)
+    lo, hi = min(abs(a), abs(b)), max(abs(a), abs(b))
+
+    def rho(u):
+        return dos(s*u)
+    L = float(Lambda)
+    r = quad(lambda u: rho(u)*np.log(hi/u), lo, hi, epsabs=0.0,
+             epsrel=1e-13)[0]/np.log(L)
+    if k == 0:
+        Z = z if z > 0.0 else 1.0
+        r += (1.0 - Z)*w
+    if r < -ZP_ROUND*w or r > (1.0 + ZP_ROUND)*w:
+        raise ValueError("the zp level of the interval [%g, %g] has its "
+                         "target %g outside [0, %g]: a density of states "
+                         "< 0 there, or a quadrature that failed (see the "
+                         "IntegrationWarning, a jump of dos)"
+                         % (s*lo, s*hi, r, w))
+    if r <= 0.0:
+        return s*lo
+    if r >= w:
+        return s*hi
+
+    def excess(e):
+        return quad(rho, lo, e, epsabs=0.0, epsrel=1e-13)[0] - r
+    if excess(hi) <= 0.0: # r within rounding of w on the mirrored side
+        return s*hi
+    return s*brentq(excess, lo, hi, xtol=1e-15*hi, rtol=1e-15)
+
+
 def star_levels(Lambda=2.0, band=(-1.0, 1.0), dos=None, nint=60, z=0.0,
                 mesh="mean"):
     """Levels xi and weights w of the logarithmically discretized band.
@@ -111,8 +173,9 @@ def star_levels(Lambda=2.0, band=(-1.0, 1.0), dos=None, nint=60, z=0.0,
 
     mesh is where each interval keeps its level: "mean" (default) at the
     mean energy of the interval, "zp" at the representative energy of
-    Zitko and Pruschke (flat band only, module docstring). The weights are
-    the integrals of rho over the intervals on both meshes.
+    Zitko and Pruschke (module docstring: the closed form for the flat
+    band, the integral form for a dos). The weights are the integrals of
+    rho over the intervals on both meshes.
 
     dos is the density of states per spin, a function of energy (flat if
     None); it is normalized here, so only its shape matters. nint intervals
@@ -127,7 +190,7 @@ def star_levels(Lambda=2.0, band=(-1.0, 1.0), dos=None, nint=60, z=0.0,
         raise ValueError("Lambda must be larger than 1")
     if not 0.0 <= z < 1.0:
         raise ValueError("the twist z must be in [0,1)")
-    _check_mesh(mesh, dos)
+    _check_mesh(mesh)
     xs, ws = [], []
     for edge in (emax, emin):
         if edge == 0.0:
@@ -144,15 +207,20 @@ def star_levels(Lambda=2.0, band=(-1.0, 1.0), dos=None, nint=60, z=0.0,
                 from scipy.integrate import quad
                 w = quad(dos, lo, hi, epsabs=0.0, epsrel=1e-13)[0]
                 e1 = quad(lambda e: e*dos(e), lo, hi, epsabs=0.0, epsrel=1e-13)[0]
+            if w < 0.0:
+                raise ValueError("the density of states must be "
+                                 "non-negative: its integral over [%g, %g] "
+                                 "is %g" % (lo, hi, w))
             if w > 0.0:
-                if mesh == "mean":
-                    xs.append(e1/w)
-                else:
+                if mesh == "mean" or (dos is not None and 0.0 in (a, b)):
+                    xs.append(e1/w) # the remainder keeps its mean
+                elif dos is None:
                     xs.append(_zp_level(k, a, b, edge, Lambda, z))
+                else:
+                    xs.append(_zp_level_dos(k, a, b, edge, Lambda, z, dos,
+                                            w))
                 ws.append(w)
     w = np.array(ws)
-    if np.any(w < 0.0):
-        raise ValueError("the density of states must be non-negative")
     return np.array(xs), w/np.sum(w)
 
 
@@ -162,7 +230,8 @@ def wilson_chain(n, Lambda=2.0, band=(-1.0, 1.0), dos=None, nint=None, z=0.0,
     Wilson chain of n sites, for a band on [emin, emax] with density of
     states dos (flat if None, normalized here), twist z and mesh ("mean"
     or "zp", see star_levels). On mesh="mean" the impurity sees the
-    low-energy density of states rho/A_Lambda; on mesh="zp" it sees rho.
+    low-energy density of states rho/A_Lambda; on mesh="zp" it sees rho,
+    averaged over z, for the flat band and for any dos.
 
     The same chain describes a BCS band with s-wave gap Delta: the
     pairing Delta sum_k (c^dag_{k up} c^dag_{-k dn} + h.c.) is diagonal in

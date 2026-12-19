@@ -36,7 +36,7 @@ es, didv, info = sharedbath.shared_bath_didv(es, start, Gamma, F, T,
   of 1/k_F: cos(kR) in 1D, J0(kR) in 2D and sin(kR)/(kR) in 3D, with
   k = k_F (`"constant"`), k = k_F (1 + w/D) (`"linear"`) or
   k = k_F sqrt(1 + w/D) (`"parabolic"`, the bottom of the band at -D).
-  A function needs `mesh="mean"`.
+  A function runs on either mesh (on `mesh="zp"` since 2026-12-19).
 - The rest is `impurity_didv` and `impurity_poles` as for two baths:
   `n` counts pairs of sites, `step="pair"` or `"interleaved"`.
   `shared_bath_poles` gives the poles of one twist. `su2` is the
@@ -92,10 +92,11 @@ tD_pm^2 = V^2 N_pm. So the Gamma of each channel is Gamma N_pm. For a
 constant F, N_pm = 1 +- F, both channels are flat bands with
 Gamma (1 +- F), and the split is the two-bath route of `impurity_poles`
 with no new chain, on either mesh. A w-dependent F needs a chain per
-channel. `wilsonchain.wilson_chain` builds it on the mean mesh only,
-since the zp mesh has no general density of states there, and
-`bath_hopping` adds the A_Lambda of a flat band, which is right at low
-energy where the chain is fine. This is why `impurity_poles` takes
+channel. `wilsonchain.wilson_chain` builds it on both meshes. On the
+mean mesh `bath_hopping` adds the A_Lambda of a flat band, which is right
+at low energy where the chain is fine; on the zp mesh (the integral form
+of `wilsonchain.star_levels`, 2026-12-19) the twist average carries
+1 +- F(w) exactly and no A_Lambda enters. This is why `impurity_poles` takes
 `dos=(dos1, dos2)` for two baths, the one change to it (see "The change
 in nrgspectral").
 
@@ -262,9 +263,9 @@ argument.
   eigenvectors are the two channels. This is not done.
 - Three or more contacts on one metal. The split into independent
   chains is exact for a circulant hybridization only (arXiv:2404.09444).
-- A w-dependent F on the zp mesh. `wilson_chain` builds a general
-  density of states on the mean mesh only, whose error at Lambda = 2 and
-  above is a few percent near the cluster levels (see "Checks").
+- A w-dependent F on the zp mesh. Done on 2026-12-19: the free dimer
+  is 2e-4 of the peak off the continuum at Lambda = 2, where the mean
+  mesh is 1.9e-2 off (`test_chains_give_the_continuum_of_the_shared_metal`).
 - The MPS head (`nrgclustermps`) with two channels. It has one bath
   today, as the two-bath route.
 - A spin cluster on the spin route (`channel_poles`). In the even and

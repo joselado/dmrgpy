@@ -3244,7 +3244,7 @@ def impurity_poles(start, Gamma, n=40, Lambda=2.0, D=0.5, z=0.0, mesh="zp",
     dos=(dos1, dos2) (two baths, a keyword; a triple for three) gives
     each bath its own density of states on [-D, D] (a function of
     energy, normalized by wilson_chain; None is flat), so its own chain,
-    built for every z (mesh="mean" only for a function,
+    built for every z (on mesh="zp" by the integral form of
     wilsonchain.star_levels); Gamma is then pi tD^2/(2D) of each bath,
     tD^2 the integral of its coupling over the band
     (sharedbath.shared_bath_poles). Not with wilson.
