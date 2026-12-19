@@ -295,13 +295,23 @@ class Grading:
             return False
         return self._reshape(psi, np.inf, renormalize=True, maxdim=maxdim)
 
-    def _reshape(self, psi, tol, renormalize, maxdim=None):
+    def _reshape(self, psi, tol, renormalize, maxdim=None, uncapped=False):
         """grade() (renormalize=True) and project() (False), and with
-        maxdim the cut of cut(): see there."""
+        maxdim the cut of cut(): see there. uncapped=True keeps every
+        nonzero Schmidt value of the right sweep instead of the bond
+        dimension the state had: the right split of a state of mixed
+        charge has up to (number of charges) times more vectors than its
+        bonds, and the cap dropped weight inside the sector with them (a
+        Heisenberg ground state plus Sx_0 of it lost 0.22 of its part in
+        Sz=0 on 8 sites). The import of a state into a sector takes it
+        (mpsinterop.py); for a state of definite charge it changes
+        nothing, since its Schmidt vectors can be taken of definite
+        charge."""
         if psi.length() != self.n:
             raise ValueError("grade: a state of %d sites on a sector of %d"
                              % (psi.length(), self.n))
         self.last_loss = 0.0
+        self.last_outside = 0.0
         if maxdim is None and self.is_graded(psi):
             return True
         xp = bk.xp()
@@ -327,17 +337,27 @@ class Grading:
         for j in range(n - 1):
             a, d, r = X.shape
             rlab = (ql[:, None, :] + self.site_q[j][None, :, :]).reshape(-1, nq)
+            if uncapped:
+                cap = None if maxdim is None else max(1, int(maxdim))
+            else:
+                cap = r if maxdim is None else max(1, min(r, int(maxdim)))
             U, Vh, s, keep, _, rep = block_svd(
-                X.reshape(a*d, r), self._key(rlab), None,
-                maxdim=(r if maxdim is None else max(1, min(r, int(maxdim)))),
+                X.reshape(a*d, r), self._key(rlab), None, maxdim=cap,
                 floor=_ZERO)
             tensors[j] = U.reshape(a, d, keep)
             ql = labels[j] = rlab[rep]
             G = xp.asarray(s[:keep], dtype=complex)[:, None]*Vh
             X = xp.tensordot(G, Ms[j + 1], axes=(1, 0))
         ok = xp.asarray(self._allowed(ql, n, self.target))
+        off = float(bk.to_host(xp.linalg.norm(xp.where(ok, 0.0, X))))**2
         X = xp.where(ok, X, 0.0)
         left = float(bk.to_host(xp.linalg.norm(X)))**2
+        # the weight outside the sector read directly, the entries off the
+        # charge blocks of the last tensor over all of it: 1 - left/total
+        # is a difference of two norms, limited by their rounding and by
+        # the gauge of the input (1e-11 where this is 1e-21 on a dense
+        # ground state, mpsinterop.py)
+        self.last_outside = off/(off + left) if off + left > 0.0 else 0.0
         self.last_loss = max(0.0, 1.0 - left/total)
         if not left >= (1.0 - tol)*total:
             return False

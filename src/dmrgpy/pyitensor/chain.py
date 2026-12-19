@@ -1531,14 +1531,41 @@ class Chain:
         mps_site_arrays)."""
         return _mps_arrays_lpr(wf)
 
-    def mps_from_site_arrays(self, arrays):
+    def mps_site_set(self, wf):
+        """Where the site indices of wf are, as chain_session.h's
+        Chain::mps_site_set: 0 for this session's current site set, 1 for
+        its dense one while a sector is set (a promoted state), -1
+        otherwise (a state of another session, another chain or another
+        sector setting). The first and the last site are compared: every
+        index of one site set is minted with it, so a state on this site
+        set at both ends is on it everywhere."""
+        n = self.sites.length()
+        if wf.length() != n:
+            return -1
+        ends = []
+        for i in (1, n):
+            s = next((ind for ind in wf.A(i).inds
+                      if ind.hastags("Site") and ind.plev == 0), None)
+            ends.append(s)
+        if ends == [self.sites.si(1), self.sites.si(n)]:
+            return 0
+        if self.sector and ends == [self.dense_sites.si(1),
+                                    self.dense_sites.si(n)]:
+            return 1
+        return -1
+
+    def mps_from_site_arrays(self, arrays, dense=False):
         """An MPS on this chain's sites from (left link, site, right link)
         arrays, the inverse of mps_site_arrays: fresh links, then one
         exact sweep each way, so the result is canonical with its centre
         on site 1. Dense sites only (the charge grading of a sector would
-        have to be rebuilt from the data)."""
-        self._reject_sector("mps_from_site_arrays")
-        n = self.sites.length()
+        have to be rebuilt from the data, which mpsinterop.py does): on
+        the current sites without a sector, and with dense=True on the
+        dense sites also while a sector is set."""
+        if not dense:
+            self._reject_sector("mps_from_site_arrays")
+        sites = self.dense_sites if dense else self.sites
+        n = sites.length()
         if len(arrays) != n:
             raise ValueError("mps_from_site_arrays: one array per site is needed")
         links = []
@@ -1551,7 +1578,7 @@ class Chain:
         tensors = []
         for i in range(1, n + 1):
             A = arrays[i - 1]
-            s = self.sites.si(i)
+            s = sites.si(i)
             if A.ndim != 3 or A.shape[1] != s.dim:
                 raise ValueError("mps_from_site_arrays: an array has the "
                                  "wrong site dimension")
