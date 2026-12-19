@@ -198,7 +198,8 @@ def test_decoupled_tail_of_an_anderson_level(T):
     acts on exact eigenstates of the head, so the result is the
     untruncated one of the three sites, which at T > 0 needs the
     staggered energies of the tail in the full density matrix (measured
-    1e-15 of the largest resolvent)."""
+    8.7e-16 of the largest resolvent, and 4.8e-2 with 4 states at zero
+    energy per tail site, with 0.08 of the weight on discarded states)."""
     eps, t = wilsonchain.wilson_chain(3, Lambda=4.0, band=(-1.0, 1.0), z=0.2)
     start = cluster_shell(1, lambda c: level(c, 0, U, ED), [-1], 0, None)
     _, _, a = nrgpairing.cluster_pairing_poles(start, DELTA, (eps, t), TD,
@@ -208,6 +209,8 @@ def test_decoupled_tail_of_an_anderson_level(T):
         keep=100, T=T)
     r = b["result"]
     assert np.any(r.nkept[1:] < 4*r.nkept[:-1]) # it does truncate
+    if T > 0:
+        assert np.sum(r.discarded_weight[:-1]) > 0.05
     for s in ("up", "dn"):
         ga = np.array([np.sum(a["by_spin"][s][1]/(z - a["by_spin"][s][0]))
                        for z in ZS])

@@ -5,7 +5,7 @@ docs/nrg_pairing_plan.md, step 1."""
 import numpy as np
 import pytest
 
-from dmrgpy import nrgpairing, wilsonchain
+from dmrgpy import nrgpairing, nrgspectral, wilsonchain
 
 # complex energies from the scale of the subgap peaks to the band, and on
 # the scale of the band (that of tests/test_nrg_pairing.py)
@@ -117,3 +117,25 @@ def test_a_field_or_an_ising_spin_takes_the_abelian_route():
         assert not info["su2"]
         with pytest.raises(ValueError):
             nrgpairing.pairing_poles(su2=True, **dict(kw, **extra))
+
+
+@pytest.mark.parametrize("T", [0.0, 0.02])
+def test_env_eps_runs_on_multiplets_in_impurity_poles(T):
+    """nrgspectral.impurity_poles with env_eps on a cluster with the spin
+    symmetry runs on multiplets under su2="auto", with the poles of the
+    abelian route under truncation (measured 1.1e-13 of the largest
+    resolvent; the environment factor itself moves them by 1.9e-4 at
+    T = 0.02)."""
+    from test_nrgsu2 import CLUSTERS, public_shell
+    start = public_shell(CLUSTERS["dimer"], [0.6, 0.8], {"o0": 0}, mu=0.12)
+    n = 8
+    kw = dict(n=n, D=1.0, keep=120, bins_per_decade=None, T=T, Lambda=2.5,
+              env_eps=0.05*(-1.0)**np.arange(n))
+    r1 = nrgspectral.impurity_poles(start, 0.05, **kw)
+    r2 = nrgspectral.impurity_poles(start, 0.05, su2=False, **kw)
+    assert r1.su2 and not r2.su2
+    assert np.any(r2.nkept[1:] < 4*r2.nkept[:-1]) # it does truncate
+    zs = ZS[np.abs(ZS) > 1e-3]
+    g1 = resolvent(*r1.by_operator["o0_up"], zs=zs)
+    g2 = resolvent(*r2.by_operator["o0_up"], zs=zs)
+    assert np.max(np.abs(g1 - g2)) < 1e-12*np.max(np.abs(g2))
