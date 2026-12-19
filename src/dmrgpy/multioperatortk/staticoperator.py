@@ -35,6 +35,10 @@ class StaticOperator():
         # the chain's first (mpsalgebra.push_sweep_params)
         from ..mpsalgebra import push_sweep_params
         if type(v)==MPS: # input is an MPS
+            # a state of another backend, session or storage becomes one of
+            # the chain the operator was built on (mpsinterop.native)
+            from .. import mpsinterop
+            v = mpsinterop.native(self.MBO,v)
             push_sweep_params(self.MBO)
             handle = self.MBO._session.apply_pure_operator(self.cpp_handle,v.cpp_handle)
             return MPS(self.MBO,cpp_handle=handle).copy()
@@ -112,5 +116,8 @@ class StaticOperator():
     def trace(self):
         return self.MBO._session.trace_operator(self.cpp_handle)
     def aMb(self,wf1,wf2):
+        from .. import mpsinterop
+        wf1 = mpsinterop.native(self.MBO,wf1)
+        wf2 = mpsinterop.native(self.MBO,wf2)
         return self.MBO._session.overlap_aMb_operator(
                 wf1.cpp_handle,self.cpp_handle,wf2.cpp_handle)

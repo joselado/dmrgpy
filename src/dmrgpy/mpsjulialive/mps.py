@@ -21,10 +21,15 @@ class MPS():
     def dot(self,x):
         return self.overlap(x)
     def overlap(self,x):
+        # through the chain, which converts a state of another backend,
+        # chain or storage first (mpsinterop.common)
+        if self.MBO is not None: return self.MBO.overlap(self,x)
         return Mainjl.overlap(self.jlmps,x.jlmps)
     def aMb(self,M,b):
         """<self|M|b>, contracted exactly (mpsalgebra.jl's aMb), with no
         truncated M|b> in between"""
+        if self.MBO is not None and not hasattr(b,"jlmps"):
+            return self.MBO.aMb(self,M,b) # converts b (mpsinterop.native)
         if hasattr(M,"jlmpo"): jlmpo = M.jlmpo # a julia_live MPO
         elif type(M)==multioperator.MultiOperator:
             if self.MBO is None: raise RuntimeError("aMb needs a chain attached to the MPS (MBO is None)")
@@ -36,10 +41,9 @@ class MPS():
     def __add__(self,x):
         if x==0: return self # do nothing
         if self.MBO is not None:
-            jlmps = Mainjl.summps(self.jlmps,x.jlmps,self.MBO.maxm,
-                    self.MBO.cutoff)
-            wf3 = MPS(jlmps,MBO=self.MBO)
-            return wf3
+            # through the chain, which converts a state of another backend,
+            # chain or storage first (mpsinterop.common)
+            return self.MBO.summps(self,x)
         else: raise RuntimeError("MPS sum needs a chain attached to the MPS (MBO is None)")
     def __sub__(self,x):
         return self + (-1)*x

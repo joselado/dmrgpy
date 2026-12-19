@@ -29,9 +29,10 @@ What a file is tied to:
   (the importers drop only exactly-zero singular values).
 
 A state computed inside a conserved sector is written as its dense form
-(the QN blocks scattered into dense arrays, what promote_mps() gives), and
-an MPS loads on a chain with no sector set: the three array importers
-build dense links only. itensor_version=2 has no array bridge and raises.
+(the QN blocks scattered into dense arrays, what promote_mps() gives). It
+loads as a dense state; on a chain with a sector set it is on the chain's
+dense sites, and set_gs() or any operator of the chain takes it into the
+sector (mpsinterop.py). itensor_version=2 has no array bridge and raises.
 """
 
 import json
@@ -74,20 +75,19 @@ def _site_labels(chain):
 
 
 def _mps_arrays(chain, wf):
-    """The site arrays of an MPS of `chain`, on the host, complex128. In
-    a conserved sector too: every exporter makes the QN blocks dense."""
-    from .mpsalgebra import _is_julia
-    from .mpsalgebratk.hadamard import _host
-    if _is_julia(wf):
-        from .mpsjulialive.juliasession import Main
-        return _host([np.asarray(a) for a in Main.mps_site_arrays(wf.jlmps)])
-    session = getattr(chain, "_session", None)
-    if (wf.cpp_handle is None or session is None
-            or not hasattr(session, "mps_site_arrays")):
+    """The site arrays of an MPS, on the host, complex128, read by the
+    backend the state lives on (mpsinterop.export_arrays), which need not
+    be the chain's: a state of another backend or session is written as
+    it is, after the check that it belongs to a chain with the same
+    sites. In a conserved sector too: every exporter makes the QN blocks
+    dense."""
+    from . import mpsinterop
+    if mpsinterop.kind(wf) == 2:
         raise NotImplementedError("saving an MPS needs itensor_version=3, "
-                "'python' or 'julia_live' (got itensor_version=%r)"
-                % (getattr(chain, "itensor_version", None),))
-    return _host(session.mps_site_arrays(wf.cpp_handle))
+                "'python' or 'julia_live' (got itensor_version=2)")
+    if chain is not None and getattr(wf, "MBO", None) is not chain:
+        mpsinterop.check_sites(chain, wf)
+    return mpsinterop.export_arrays(wf)
 
 
 def save_state(wf, name, chain=None):
@@ -222,11 +222,17 @@ def _load_mps(chain, arrays, meta, fname):
         raise ValueError("%s holds an MPS of %d sites; this chain has %d"
                          % (fname, len(arrays), chain.ns))
     if getattr(chain, "conserved_sector", None):
-        raise ValueError("conserved-sector mode (%s): an MPS loads on dense "
-                "sites only. Load %s on the chain with the sector cleared "
-                "(set_conserved_sector()); a state written inside a sector "
-                "is stored as its dense form, the one promote_mps() gives"
-                % (chain.conserved_sector, fname))
+        # the file holds the dense form, so the state loads dense, on the
+        # chain's dense sites; set_gs() and every operator of the chain
+        # then take it into the sector (mpsinterop.native), and raise for
+        # weight outside it
+        from . import mpsinterop
+        from .mpsalgebratk.hadamard import _host
+        if mpsinterop._chain_backend(chain) not in (3, "python", "julia_live"):
+            raise NotImplementedError("loading an MPS needs itensor_version"
+                    "=3, 'python' or 'julia_live' (got itensor_version=%r)"
+                    % (chain.itensor_version,))
+        return mpsinterop._dense_from_arrays(chain, _host(arrays))
     from .gaussianmps import _bridge
     try:
         bridge = _bridge(chain)

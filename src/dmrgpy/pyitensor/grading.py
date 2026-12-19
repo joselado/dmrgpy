@@ -295,13 +295,32 @@ class Grading:
             return False
         return self._reshape(psi, np.inf, renormalize=True, maxdim=maxdim)
 
-    def _reshape(self, psi, tol, renormalize, maxdim=None):
+    def _reshape(self, psi, tol, renormalize, maxdim=None, uncapped=False,
+                 cutoff=0.0):
         """grade() (renormalize=True) and project() (False), and with
-        maxdim the cut of cut(): see there."""
+        maxdim the cut of cut(): see there. uncapped=True keeps every
+        nonzero Schmidt value of the right sweep instead of the bond
+        dimension the state had: the right split of a state of mixed
+        charge has up to (number of charges) times more vectors than its
+        bonds, and the cap dropped weight inside the sector with them (a
+        Heisenberg ground state plus Sx_0 of it lost 0.22 of its part in
+        Sz=0 on 8 sites). The import of a state into a sector takes it
+        (mpsinterop.py); for a state of definite charge it changes
+        nothing, since its Schmidt vectors can be taken of definite
+        charge. cutoff, the discarded weight per bond relative to the
+        weight at that bond (svd._truncate), and maxdim go with uncapped: a
+        state a little outside its sector has Schmidt vectors of the leak,
+        weight of order the leak, on every charge of the bond, and keeping
+        all of them took the bonds of a dense ground state of 100 sites at
+        maxm 64 and a weight 2.7e-8 outside from 64 to 699 and 4 GB, and a
+        40-site one at maxm 32 and cutoff 0 from 32 to 240 (mpsinterop.py
+        passes the chain's cutoff, capped, and max(input bond, maxm)). The
+        weight they drop in the forward sweep is added to last_outside."""
         if psi.length() != self.n:
             raise ValueError("grade: a state of %d sites on a sector of %d"
                              % (psi.length(), self.n))
         self.last_loss = 0.0
+        self.last_outside = 0.0
         if maxdim is None and self.is_graded(psi):
             return True
         xp = bk.xp()
@@ -324,20 +343,38 @@ class Grading:
         tensors = [None]*n
         labels = [None]*(n - 1) # labels[j]: the bond right of the site j+1
         X, ql = Ms[0], np.zeros_like(self.target)
+        dropped = 0.0
         for j in range(n - 1):
             a, d, r = X.shape
             rlab = (ql[:, None, :] + self.site_q[j][None, :, :]).reshape(-1, nq)
-            U, Vh, s, keep, _, rep = block_svd(
-                X.reshape(a*d, r), self._key(rlab), None,
-                maxdim=(r if maxdim is None else max(1, min(r, int(maxdim)))),
-                floor=_ZERO)
+            if uncapped:
+                cap = None if maxdim is None else max(1, int(maxdim))
+            else:
+                cap = r if maxdim is None else max(1, min(r, int(maxdim)))
+            U, Vh, s, keep, disc, rep = block_svd(
+                X.reshape(a*d, r), self._key(rlab), None, cutoff=cutoff,
+                maxdim=cap, floor=_ZERO)
+            if uncapped: # the weight this bond dropped, of either charge
+                dropped += float(disc)*float(np.sum(np.asarray(s)**2))
             tensors[j] = U.reshape(a, d, keep)
             ql = labels[j] = rlab[rep]
             G = xp.asarray(s[:keep], dtype=complex)[:, None]*Vh
             X = xp.tensordot(G, Ms[j + 1], axes=(1, 0))
         ok = xp.asarray(self._allowed(ql, n, self.target))
+        off = float(bk.to_host(xp.linalg.norm(xp.where(ok, 0.0, X))))**2
         X = xp.where(ok, X, 0.0)
         left = float(bk.to_host(xp.linalg.norm(X)))**2
+        # the weight outside the sector read directly, the entries off the
+        # charge blocks of the last tensor over all of it: 1 - left/total
+        # is a difference of two norms, limited by their rounding and by
+        # the gauge of the input (1e-11 where this is 1e-21 on a dense
+        # ground state, mpsinterop.py)
+        # with uncapped, the weight a cut or a cap of the forward sweep
+        # dropped counts as outside: it may have been, and a leak cut away
+        # there never reaches the last tensor (at cutoff=1e-2 a state with
+        # 7.6e-5 outside read 4e-8), so the read is an upper bound
+        off = off + dropped
+        self.last_outside = off/(off + left) if off + left > 0.0 else 0.0
         self.last_loss = max(0.0, 1.0 - left/total)
         if not left >= (1.0 - tol)*total:
             return False
@@ -349,7 +386,8 @@ class Grading:
             clab = (qr[None, :, :] - self.site_q[j][:, None, :]).reshape(-1, nq)
             U, Vh, s, keep, _, rep = block_svd(X.reshape(a, d*b),
                                                self._key(labels[j - 1]),
-                                               self._key(clab), floor=_ZERO)
+                                               self._key(clab), cutoff=cutoff,
+                                               floor=_ZERO)
             tensors[j] = Vh.reshape(keep, d, b)
             US = U*xp.asarray(s[:keep], dtype=complex)[None, :]
             X = xp.tensordot(tensors[j - 1], US, axes=(2, 0))

@@ -150,6 +150,8 @@ def hadamard_product(self, *wfs, conj=False, method="rsi", maxm=None,
             w = np.conjugate(wf.v) if c else wf.v
             v = w if v is None else v*w
         return State(v, wfs[0].MBO)
+    from .. import mpsinterop
+    wfs = mpsinterop.common(self, *wfs)  # states of this chain's session
     states = _check_session(self, wfs, "hadamard_product")
     if maxm is None: maxm = self.maxm
     tts = [states.arrays(wf, c) for wf, c in zip(wfs, flags)]
@@ -177,6 +179,8 @@ def elementwise_map(self, wf, func, maxm=None, tol=1e-12, oversampling=8,
     if wavefunction_mode(wf, mode=mode) == "ED":
         from ..edtk.edchain import State
         return State(np.asarray(func(wf.v), dtype=complex), wf.MBO)
+    from .. import mpsinterop
+    wf = mpsinterop.common_one(self, wf)  # a state of this chain's session
     states = _check_session(self, [wf], "elementwise_map")
     if maxm is None: maxm = self.maxm
     from ..pyitensor import rsi

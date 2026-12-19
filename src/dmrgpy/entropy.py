@@ -49,6 +49,8 @@ def compute_entropy_single(self,psi,b=1):
     # came out up to 3.5 too high there while "python" (which normalizes)
     # was exact (2026-10-23 hole hunt, finding 4). A unit-norm state, every
     # solver output, is left untouched.
+    from . import mpsinterop
+    psi = mpsinterop.native(self,psi) # on this chain's current sites
     n2 = psi.dot(psi).real
     if not n2>0.: raise ValueError("bond entropy of a zero state")
     if abs(n2-1.)>1e-12: psi = psi*(1./np.sqrt(n2))
@@ -84,6 +86,8 @@ def all_bond_entropies(self,wf):
             for b in range(1,self.ns)])
     from .pyitensor.tensor import commonIndex
     from .pyitensor.svd import svd
+    from . import mpsinterop
+    wf = mpsinterop.native(self,wf) # as compute_entropy_single
     n2 = wf.dot(wf).real # as compute_entropy_single
     if not n2>0.: raise ValueError("bond entropy of a zero state")
     if abs(n2-1.)>1e-12: wf = wf*(1./np.sqrt(n2))
@@ -136,6 +140,10 @@ def _unit_state(wf):
 def pair_entropy(self,wf,i,j):
     """Compute the entropy of a state in bond i"""
     from .densitymatrix import reduced_dm_projective
+    from . import mpsinterop
+    # on this chain, since wf.aMb reads wf.MBO: a sector state on a dense
+    # chain built the charge-changing projectors on its sector chain
+    wf = mpsinterop.native(self,wf)
     # normalized like site_entropy: a state of norm^2 4 raised, and one of
     # norm^2 1.0004 passed the trace check and came out 1.1e-4 too high
     wf = _unit_state(wf)
@@ -146,6 +154,8 @@ def pair_entropy(self,wf,i,j):
 def site_entropy(self,wf,i):
     """Compute the entropy of a state in bond i"""
     from .densitymatrix import reduced_dm_projective
+    from . import mpsinterop
+    wf = mpsinterop.native(self,wf) # on this chain, as pair_entropy
     wf = _unit_state(wf) # normalize the wavefunction
     dm = reduced_dm_projective(self,wf,i=i,j=None) # compute density matrix
     return entropy_dm(dm,normalize=False) # return the entropy

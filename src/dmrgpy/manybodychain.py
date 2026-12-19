@@ -493,6 +493,10 @@ class Many_Body_Chain():
       self._dcex_excited_cache = None
       self._sector_states_cache = None
       self._kpm_window_cache = None
+      # the sweep check of the old solve: read after a switch, it named
+      # the old backend's sweeps for a state the new one had not solved
+      self.gs_certificate = None
+      self._gs_sweeps_unconverged = None
       self._n_gs_manifold = None
   def set_conserved_sector(self,**qns):
       """Confine every calculation on this chain to one quantum-number sector.
@@ -785,6 +789,8 @@ class Many_Body_Chain():
       supplied = groundstate.state_supplied(self)
       self._session.promote_to_dense()
       self.conserved_sector = None
+      self._sector_on_session = False # the session is on its dense sites
+      # (mpsinterop._has_sector reads this, not conserved_sector)
       # The session dropped its Hamiltonian MPO along with the QN sites, so
       # the send-cache must not claim it is still there. (sector_key() would
       # already force a re-send on its own, since the sector changed -- this
@@ -805,6 +811,23 @@ class Many_Body_Chain():
       if self.wf0 is not None and (pending is not None or current):
           groundstate.mark_injected(self,self.wf0,
                   reconverge=(pending=="reconverge"),supplied=supplied)
+  def import_mps(self,wf,project=False):
+      """The state wf as a state of this chain: wf may come from
+      another backend (v3, "python" or julia_live), from another chain
+      with the same sites, or from another storage (a conserved sector or
+      dense sites). The result is on this chain's conserved sector when
+      one is set and dense otherwise, with the norm wf has; wf itself is
+      returned when it is already there. The conversion is exact, except
+      that a state of dense storage enters a sector by its projection,
+      compressed at the chain's cutoff (at most 1e-7/L per bond): it
+      has to have a definite charge, and a weight outside the sector
+      above 1e-6 of its norm squared raises ValueError, naming the weight,
+      and project=True returns the part of wf in the sector instead. A
+      state of a chain with another site list raises ValueError. Every
+      method that takes a state converts it this way on its own
+      (mpsinterop.py)."""
+      from . import mpsinterop
+      return mpsinterop.native(self,wf,project=project)
   def promote_mps(self,wf):
       """Convert one wavefunction from a conserved sector's QN-carrying site
       indices to this chain's dense ones, exactly -- the per-wavefunction
@@ -863,6 +886,11 @@ class Many_Body_Chain():
       _reset_dmrg_state() (which discards the cached ground state) is
       likewise deferred until the switch has actually succeeded: a chain
       left on its old backend still has a valid wavefunction for it."""
+      # The stored ground state goes along as the start of the new
+      # backend's first solve (the author's pick of 2026-12-19): its site
+      # arrays are read while the old session still holds the state
+      # (mpsinterop.py)
+      carry = self._state_to_carry()
       old = (self.itensor_version,getattr(self,"_session",None),
              getattr(self,"_sector_on_session",False))
       self.itensor_version = version
@@ -881,6 +909,56 @@ class Many_Body_Chain():
               self._sector_on_session) = old
           raise
       self._reset_dmrg_state()
+      self._carry_state(carry)
+  def _state_to_carry(self):
+      """What a backend switch hands to the new backend: the site arrays
+      of the stored state when it is current or pending, or None. A state
+      that cannot leave its session (v2) is recorded as such, so that the
+      switch says it was dropped."""
+      from . import mpsinterop
+      wf = getattr(self,"wf0",None)
+      if wf is None or mpsinterop.kind(wf) is None: return None # none, or ED
+      pending = groundstate.pending_injection(self)
+      if pending is None and not groundstate.gs_is_current(self): return None
+      try: arrays = mpsinterop.export_arrays(wf)
+      except NotImplementedError: arrays = None # v2: no array bridge
+      return arrays
+  def _carry_state(self,carry):
+      """Make the state _state_to_carry() read the start of the new
+      backend's next ground-state solve, converted as import_mps() does
+      (into the conserved sector when one is set): a warm start, the
+      reconverge mark of set_initial_wf_guess(), so the next read sweeps
+      from it and the answer is the new backend's own, with its own sweep
+      check (the author's pick of 2026-12-19; a carried state taken
+      unswept made a comparison of two solvers on one chain read the old
+      backend's state twice). It does not count as the caller's state
+      (supplied=False), so SECTOR does not refuse it. A state set with
+      set_gs() before the switch is a start too; set_gs() after the switch
+      reuses a state as it is. A target that cannot receive it (v2, a
+      fallback to ED) drops it with a warning, and the next read solves
+      from scratch."""
+      if carry is None: return
+      import warnings
+      from . import mpsinterop
+      arrays = carry
+      why = None
+      backend = mpsinterop._chain_backend(self)
+      if arrays is None:
+          why = "itensor_version=2 has no array bridge"
+      elif backend not in (3,"python","julia_live"):
+          why = ("the chain now answers by ED" if backend is None
+                 else "itensor_version=2 has no array bridge")
+      else:
+          try:
+              wf = mpsinterop.from_arrays(self,arrays,project=True)
+              groundstate.mark_injected(self,wf,reconverge=True,
+                                        supplied=False)
+          except (NotImplementedError,ValueError) as e:
+              why = str(e)
+      if why is not None:
+          warnings.warn("the stored ground state was not carried to "
+                  "itensor_version=%r (%s); the next read solves again"
+                  % (self.itensor_version,why),RuntimeWarning,stacklevel=4)
   def setup_julia(self):
       """Setup the Julia mode"""
       self._switch_backend("julia_live")
@@ -1292,8 +1370,9 @@ class Many_Body_Chain():
       wf.save(), as a state of this chain, norm included. Nothing on the
       chain changes: set_gs(wf) or gs_energy(wf0=wf) make it the chain's
       state. An MPS loads on any of itensor_version=3, "python" and
-      "julia_live", on a chain with the same sites and no conserved
-      sector (statefile.py)."""
+      "julia_live", on a chain with the same sites; on a chain with a
+      conserved sector it loads as a dense state, which set_gs() takes
+      into the sector (statefile.py)."""
       from . import statefile
       return statefile.load_state(self,name)
   def hadamard_product(self,*wfs,**kwargs):

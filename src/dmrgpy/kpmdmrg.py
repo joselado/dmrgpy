@@ -464,6 +464,10 @@ def general_kpm_moments_cpp_ext(self,X,wfa,wfb,num_p,accelerate):
     kpm_accelerate is self.kpm_accelerate or hardcoded false, which the
     caller now passes in directly.
     """
+    # a state of another backend, chain or storage (get_distribution(wf=),
+    # kpm_moments_wfa_wfb), on this chain's current sites
+    from . import mpsinterop
+    wfa,wfb = mpsinterop.native(self,wfa),mpsinterop.native(self,wfb)
     if self.itensor_version=="julia_live":
         # kpm.jl's recursions at the chain's maxm and cutoff, as the
         # sessions' general_kpm; no energy truncation here either

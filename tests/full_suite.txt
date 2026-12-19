@@ -463,6 +463,10 @@ tests/test_metts_vev.py::test_metts_vev_rejects_non_positive_temperature[julia_l
 tests/test_mixed_chain.py::test_itensor_version_2_rejected_at_construction
 tests/test_mixed_chain.py::test_itensor_version_2_rejected_by_setup_cpp
 tests/test_mixed_chain.py::test_mixed_chain_julia_live_matches_ed[julia_live-spin1]
+tests/test_mps_interop.py::test_a_ground_state_moves_at_a_larger_size
+tests/test_mps_interop.py::test_a_state_crosses_to_julia_live_and_back[python-spin]
+tests/test_mps_interop.py::test_a_state_crosses_to_julia_live_and_back[python-spinful]
+tests/test_mps_interop.py::test_a_state_crosses_to_julia_live_and_back[python-spinless]
 tests/test_mpssum.py::test_python_matches_v3_at_larger_size[2]
 tests/test_mpssum.py::test_python_matches_v3_at_larger_size[3]
 tests/test_multioperator_canonical.py::test_ground_state_energy_is_unchanged

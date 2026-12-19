@@ -91,3 +91,83 @@ end
 function compress_mps(psi,maxdim,cutoff)
 	return truncate(psi;maxdim=maxdim,cutoff=cutoff)
 end
+
+
+# For mpsinterop.py: whether the site indices of a state are the given
+# site set (a state native to the chain), as chain_session.h's
+# Chain::mps_site_set; sites_qn.jl's mps_hasqns tells its storage.
+function mps_on_sites(psi,sites)
+	length(psi) == length(sites) || return false
+	for i=1:length(psi)
+		siteind(psi,i) == sites[i] || return false
+	end
+	return true
+end
+
+
+# A state on the QN site set `sites` from graded (left, site, right)
+# arrays, the Julia twin of chain_session.h's Chain::mps_from_graded_arrays
+# (mpsinterop.py grades the state with pyitensor/grading.py). witness[j]
+# is an integer array of shape (bond states right of site j, 2): row c is
+# (a, b), 0-based, a state of the bond left of site j and a basis state of
+# site j whose charges add up to the charge left of the bond state c; the
+# last one has the single row of the open right end, whose charge is the
+# total. The charge of a site state is the flux of its onehot, so no
+# quantum number names cross the bridge. The links carry the charge right
+# of the bond, with the arrow Out on the tensor left of it, the bond states
+# grouped into one block per charge; every tensor is checked to hold one
+# flux (ITensor(A, inds...) refuses an element outside it), and a sweep to
+# site 1 refactors the links as every other state of the session has them.
+function mps_from_graded_arrays(arrays,witness,sites)
+	n = length(sites)
+	left = Vector{Vector{QN}}(undef,n)
+	for j=1:n
+		w = Int.(Array(witness[j]))
+		left[j] = QN[]
+		for c=1:size(w,1)
+			q = flux(onehot(sites[j] => w[c,2]+1))
+			push!(left[j], j > 1 ? left[j-1][w[c,1]+1] + q : q)
+		end
+	end
+	total = left[n][1]
+	links = Index[]
+	perms = Vector{Vector{Int}}(undef,n-1)
+	for j=1:n-1
+		right = [total - q for q in left[j]]
+		blocks = QN[]
+		members = Vector{Vector{Int}}()
+		for (c,q) in enumerate(right)
+			k = findfirst(==(q),blocks)
+			if k === nothing
+				push!(blocks,q); push!(members,Int[]); k = length(blocks)
+			end
+			push!(members[k],c)
+		end
+		perms[j] = reduce(vcat,members)
+		push!(links,Index([blocks[k] => length(members[k]) for k in
+			eachindex(blocks)]; tags="Link,l=$j"))
+	end
+	psi = MPS(n)
+	for i=1:n
+		A = ComplexF64.(Array(arrays[i]))
+		if i > 1
+			A = A[perms[i-1],:,:]
+		end
+		if i < n
+			A = A[:,:,perms[i]]
+		end
+		inds_i = Index[]
+		shape = Int[]
+		if i > 1
+			push!(inds_i,dag(links[i-1])); push!(shape,size(A,1))
+		end
+		push!(inds_i,sites[i]); push!(shape,size(A,2))
+		if i < n
+			push!(inds_i,links[i]); push!(shape,size(A,3))
+		end
+		psi[i] = ITensor(reshape(A,shape...),inds_i...)
+	end
+	orthogonalize!(psi,n)
+	orthogonalize!(psi,1)
+	return psi
+end

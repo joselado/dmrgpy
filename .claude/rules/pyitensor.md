@@ -238,7 +238,7 @@ truncation per step"):
 Pinned by `tests/test_kpm_device_recursion.py` and, on a card,
 `tests/test_julia_live_gpu.py`.
 
-## A state of another site set raises ValueError
+## A state of another site set raises ValueError in the session
 
 `Chain._check_wf_sites` refuses a state whose site indices are not those
 of the session, or of the MPO it meets (`op=`): a state of another
@@ -246,8 +246,16 @@ chain, of a deepcopy, or of another conserved-sector setting. It covers
 two ungraded site sets too since 2026-12-10, where a state of another
 chain gave "scalar() called on a rank-24 ITensor", and every method that
 takes a ket calls it; `overlap` checks the two states against each
-other. v3 throws the same ValueError (`.claude/rules/cpp-backend.md`,
-`test_audit_2026_12_10_low.py::test_a_state_of_another_site_set_raises_value_error`).
+other. v3 throws the same ValueError (`.claude/rules/cpp-backend.md`).
+Since 2026-12-19 it is the backstop: the Python layer converts such a
+state before it reaches the session (`mpsinterop.py`, `session.md`), with
+`Chain.mps_site_set` and `mps_from_site_arrays(dense=True)`, and into a
+sector by `Grading._reshape(..., uncapped=True)`, whose right sweep keeps
+every Schmidt value (capped at the old bond dimension it dropped weight
+inside the sector of a state of mixed charge) and reads the weight outside
+directly (`last_outside`)
+(`test_audit_2026_12_10_low.py::test_a_state_of_another_site_set_is_converted_or_refused`,
+`tests/test_mps_interop.py`).
 
 ## The global subspace expansion keeps the state exactly
 

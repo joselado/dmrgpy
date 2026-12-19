@@ -8,6 +8,8 @@ paths:
   - "src/dmrgpy/excited.py"
   - "src/dmrgpy/edtk/edchain.py"
   - "src/dmrgpy/statefile.py"
+  - "src/dmrgpy/mpsinterop.py"
+  - "tests/test_mps_interop.py"
   - "tests/test_audit_2026_12_06_edstate.py"
   - "src/dmrgpy/entropy.py"
   - "src/dmrgpy/entropytk/**"
@@ -104,9 +106,14 @@ below.
   accuracy of the levels, with its level loop bounded by `nmax`; profile
   readers in a sector read a component that changes a conserved charge as
   an exact zero (`test_audit_2026_12_06_size.py`).
-- A state of another site set raises ValueError on v3 and `"python"`,
-  never aborts; v3 `dot` across two chains still works
-  (`test_audit_2026_12_10_low.py`).
+- A state of another backend, chain or storage is converted exactly where
+  it enters (`mpsinterop.native` for an operator of the chain,
+  `mpsinterop.common` between states), never aborts; a state with weight
+  outside the chain's sector above `mpsinterop.SECTOR_IMPORT_TOL` = 1e-6
+  raises ValueError naming it, and a backend switch carries the ground state
+  as a warm start (reconverge), never as the solved state; do
+  NOT decide where a state lives from `wf.MBO`, only from its handle
+  (`test_mps_interop.py`, `test_audit_2026_12_10_low.py`).
 
 ## The rules in full
 
@@ -231,6 +238,35 @@ below.
   than 2e-5 off say the solve did not converge
   (`test_sector_start.py`). The rest is in `cpp-backend.md` and
   `pyitensor.md`.
+
+## States of another backend, chain or storage (2026-12-19)
+
+Every entry point that receives a state converts it, exactly and with no
+warning, into a state of the chain it reaches (`mpsinterop.py`,
+`docs/development.md` 4.18, `docs/mps_interop_plan.md`). Where a state
+lives is read off its handle (its type and its site indices,
+`Chain.mps_site_set`), never off `wf.MBO`: after `setup_python()` an old v3
+state still names the chain, whose session is now `"python"`. An operator
+of the chain takes the state on its current site set (`native`), so a
+dense state enters a sector by the block-SVD sweep of `pyitensor/grading.py`
+(`uncapped=True`, the weight outside read directly as `last_outside`), and
+a weight above `SECTOR_IMPORT_TOL` = `grading.LOSS_TOL` = 1e-6 of the norm
+squared raises `SectorWeightError`, a ValueError naming it. Do NOT lower it
+to the rounding of a norm (8 eps sqrt(L)): a dense ground state solved at
+a maxm that truncates is out of its sector at the level of its truncation
+(8.8e-8 on `"python"` at 60 sites and maxm 16, 1.3e-8 on `julia_live` at
+24 sites), and that bound refused it. An operation between
+states goes to the sector when every operand is in it and dense otherwise
+(`common`). A state of another site list raises. A backend switch reads
+the state before the switch and marks it after as a warm start,
+`mark_injected(..., reconverge=True, supplied=False)` (`_state_to_carry`,
+`_carry_state`; the author's pick of 2026-12-19). Do NOT take it unswept:
+then `gs_energy()` after `setup_python()` read the old backend's state, and
+a comparison of two solvers on one chain compared one solver with itself.
+`require_sites`, `_check_wf_sites` and the guard of `Chain::overlap_mps`
+stay as the backstop of a session call that bypasses the Python layer
+(`tests/test_mps_interop.py`,
+`test_audit_2026_12_10_low.py::test_a_state_of_another_site_set_is_converted_or_refused`).
 
 ## Correlation entropy and boson sites (audit_2026_12_13, fifth hunt)
 

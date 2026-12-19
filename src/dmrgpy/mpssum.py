@@ -211,6 +211,10 @@ class MPSBasis():
         states = list(states)
         if not states:
             raise ValueError("MPSBasis: at least one state is needed")
+        # states of another backend, session or storage meet in one
+        # representation of this chain (mpsinterop.common); ED states pass
+        from . import mpsinterop
+        states = mpsinterop.common(chain, *states)
         kinds = {_kind(w) for w in states}
         if len(kinds) != 1:
             raise TypeError("MPSBasis: the states must be of one kind (all "
@@ -381,10 +385,14 @@ class MPSBasis():
             return U.conj().T @ V
         f = self._pair_overlap() if op is None else \
             _pair_element(self.chain, self.kind, op)
+        # the two bases in one storage, as union() does
+        both = _one_storage(self.chain, [self.states[a] for a in idx]
+                            + [other.states[b] for b in jdx])
+        left, right = both[:len(idx)], both[len(idx):]
         X = np.zeros((len(idx), len(jdx)), dtype=complex)
-        for i, a in enumerate(idx):
-            for j, b in enumerate(jdx):
-                X[i, j] = complex(f(self.states[a], other.states[b]))
+        for i in range(len(idx)):
+            for j in range(len(jdx)):
+                X[i, j] = complex(f(left[i], right[j]))
         return X
 
     def scale(self, op, idx=None):
@@ -413,7 +421,10 @@ class MPSBasis():
         out = MPSBasis.__new__(MPSBasis)
         out.kind = self.kind
         out.chain = self.chain
-        out.states = self.states + other.states
+        # two bases may hold their states in different storages (a sector
+        # and dense sites): the union holds all of them in one, the common
+        # one, exactly, so the pair elements copied below still hold
+        out.states = _one_storage(self.chain, self.states + other.states)
         n1 = self.n
         out._empty(self.n + other.n)
         for b, o in ((self, 0), (other, n1)):
@@ -561,6 +572,16 @@ class MPSBasis():
         finally:
             s.set_sweep_params(c.maxm, c.nsweeps, c.cutoff, c.noise)
         return MPS(c, cpp_handle=h).copy(), cap
+
+
+def _one_storage(chain, states):
+    """The states in the common storage of the chain (mpsinterop.common),
+    the same objects where nothing changes, ED states as they are"""
+    from . import mpsinterop
+    from .mps import MPS
+    out = mpsinterop.common(chain, *states)
+    return [w if w is v else (w.copy() if isinstance(w, MPS) else w)
+            for w, v in zip(out, states)]
 
 
 def _pair_element(chain, kind, op):

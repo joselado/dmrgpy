@@ -198,6 +198,27 @@ def p_state_on_disk(b):
     return sc.overlap(wf, sc.load_state("probe_state"))
 
 
+def p_state_interop(b):
+    """The ground state of the backend b used on a chain of another
+    backend (v3 for "python" when it is built, "python" otherwise), and
+    imported into the sector of its total Sz on a chain of b"""
+    sc = _spin(b)
+    wf = sc.get_gs()
+    other = 3 if (b != 3 and cppext.available(3)) else "python"
+    oc = _spin(other)
+    sz2 = int(round(2*sum(sc.vev(z).real for z in sc.Sz)))
+    sec = _spin(b)
+    sec.set_conserved_sector(Sz=sz2)
+    return np.array([oc.vev(oc.hamiltonian, wf=wf),
+                     abs(oc.get_gs().dot(wf)),
+                     sec.vev(sec.hamiltonian, wf=wf)])
+
+
+def r_state_interop():
+    e = _spin(ED).gs_energy()
+    return np.array([e, 1.0, e])
+
+
 def p_bond_entropy(b):
     sc = _spin(b)
     wf = sc.get_gs()
@@ -490,6 +511,7 @@ PROBES = {
     "correlator.two_particle_dm": Probe(p_two_particle_dm, tol=1e-5),
     "spectrum.many_body_dos": Probe(p_many_body_dos, tol=1e-6),
     "state.disk": Probe(p_state_on_disk),
+    "state.interop": Probe(p_state_interop, r_state_interop),
     "entropy.bond": Probe(p_bond_entropy, r_bond_entropy),
     "algebra.elementwise": Probe(p_elementwise),
     "evolution.tdvp": Probe(p_tdvp, tol=1e-5),

@@ -96,6 +96,9 @@ def get_correlation_matrix_zeroT(self,operators=None,
         raise TypeError("get_correlation_matrix: with wf= the keywords %s "
                         "are not read" % ", ".join(sorted(set(kwargs)
                                                           - {"mode"})))
+    else: # a state of another backend, session or storage
+        from .. import mpsinterop
+        wf = mpsinterop.native(self,wf) # on this chain's current sites
     wf = wf.normalize() # normalize wavefunction
     # the default is resolved *after* the wavefunction exists, because it
     # is resolved against what that wavefunction can actually do (see
@@ -383,6 +386,11 @@ def get_four_correlation_tensor(wf,ctmode=None,**kwargs):
     duplicating the conditions here. Passing a ctmode explicitly is still
     a hard request: it raises rather than silently falling back if that
     method isn't available for this wavefunction."""
+    if getattr(wf,"MBO",None) is not None and hasattr(wf.MBO,"sites"):
+        # a state whose chain has moved to another backend or site set
+        # since it was made, on the chain's current one (mpsinterop.py)
+        from .. import mpsinterop
+        wf = mpsinterop.native(wf.MBO,wf)
     if ctmode is None:
         ctmode = _four_correlation_tensor_default_ctmode(wf)
     elif ctmode not in CT_MODES: # a typo, not an unavailable method: the

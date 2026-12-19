@@ -63,9 +63,10 @@ Here `wf`, `a` and `b` are states and `A` an operator.
 
 What to know before using them:
 
-- A state remembers the backend that made it, an MPS for DMRG or a vector
-  for `mode="ED"`, and these operations run on that backend. The type of
-  the state decides, so `mode=` is not needed.
+- A state is an MPS for DMRG or a vector for `mode="ED"`, and the type of
+  the state decides which of the two runs, so `mode=` is not needed. An
+  MPS of another chain with the same sites is converted exactly, see
+  [States of another chain](#states-of-another-chain).
 - `exponential` needs a Hermitian or an anti-Hermitian `A` on DMRG, so
   `sc.exponential(-1j*dt*h, wf)` is a real-time step of length `dt`
   ([Evolved states](real-time.md#evolved-states)). For a general `A` use
@@ -78,6 +79,40 @@ What to know before using them:
   the basis states, while $|\psi(s)|^2$ does not. The
   [Participation entropy](entanglement.md#participation-entropy) is built
   on them.
+
+## States of another chain
+
+Every call of this page, and every call that takes a state, such as
+`vev(A, wf=wf)` and `set_gs(wf)`, accepts an MPS made on another chain with
+the same sites: a copy of the chain, a chain on another DMRG backend, a
+chain inside a conserved sector or outside of it. The state is converted
+where it enters, with its norm, and exactly unless it enters a sector
+from outside. Two states of one sector stay in the sector, and a sector
+state that meets a dense one becomes dense.
+
+A chain with a conserved sector takes a state of the full Hilbert space
+only when the state has a definite charge, for example a ground state
+solved without a sector. It enters by its projection on the sector,
+compressed at the cutoff of the chain. A weight outside the sector above
+$10^{-6}$ of the norm squared stops the call, and the message gives the
+weight. This happens at a small bond dimension when a close multiplet
+mixes into the solved state. `sc0.import_mps(wf)` makes the conversion explicitly, and
+`project=True` keeps the part of the state inside the sector.
+
+```python
+sc0 = spinchain.Spin_Chain(["S=1/2"]*n)    # a second chain, same sites
+sc0.set_hamiltonian(h)
+sc0.set_conserved_sector(Sz=0)             # total Sz = 0
+sc0.set_gs(wf)                             # wf of sc, now in the sector
+e0 = sc0.gs_energy()                       # its energy, not solved again
+x = sc.Sx[0]*wf                            # total Sz = +1 and -1
+p = sc0.import_mps(wf + x, project=True)   # the part at Sz = 0, here wf
+```
+
+Here `e0` is the energy of `wf`, and `p` equals `wf`. A chain moved to
+another backend, with `sc.setup_python()` or `sc.setup_cpp(3)`, starts its
+next ground-state solve from the state of the old backend. The answer is
+then the one of the new backend, and it converges in one or two sweeps.
 
 ## Sums of states kept as a list
 

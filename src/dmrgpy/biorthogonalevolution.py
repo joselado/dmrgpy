@@ -167,6 +167,8 @@ def _evolve_mps(self, h, O, wf, nt, dt, hermitian):
                       "mode=\"ED\" is the exact route"
                       % (self.itensor_version,))
     check_tevol_method(self)
+    from . import mpsinterop
+    wf = mpsinterop.native(self, wf)  # a state of this chain, norm kept
     if self.tevol_method not in ("TDVP", "AUTO"):
         # the step is two-site TDVP with its norm change kept, which the
         # other integrators do not offer; said, not done silently

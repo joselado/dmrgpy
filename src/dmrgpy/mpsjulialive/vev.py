@@ -23,7 +23,9 @@ def vev(MBO,MO,wf=None,npow=1,T=0.):
     if npow<0: raise ValueError("vev: npow must be a non-negative integer")
     from .. import groundstate
     if wf is None: wf = MBO.get_gs() # normalized already
-    else: wf = groundstate.unit_copy(wf)
+    else: # a state of another backend, chain or storage, on this chain
+        from .. import mpsinterop
+        wf = groundstate.unit_copy(mpsinterop.native(MBO,wf))
     from .mpo import MPO
     from .juliasession import Main as Mainjl
     M = MPO(MO,MBO=MBO)
@@ -46,6 +48,9 @@ def energy_variance(MBO,h,wf=None):
     vev.py's energy_variance is the rule; this one has no session to
     reset afterwards, only the chain's maxm."""
     if wf is None: wf = MBO.get_gs()
+    else:
+        from .. import mpsinterop
+        wf = mpsinterop.native(MBO,wf) # once, for both reads below
     e = vev(MBO,h,wf=wf)
     dh = h - e*multioperator.identity()
     old = MBO.maxm

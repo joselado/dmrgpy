@@ -244,6 +244,19 @@ _ROWS_SINCE_GATE = (
                gate=("tests/test_mpssum.py::test_sum_matches_ed",
                      "tests/test_mpssum.py::"
                      "test_python_matches_v3_at_larger_size")),
+    # 2. A state exchanged between backends, chains and storages
+    # (mpsinterop.py, 2026-12-19): every entry point converts a state of
+    # another backend, another session or another storage (a conserved
+    # sector, dense sites) exactly, and import_mps() does it on request,
+    # into the sector by a sweep of block SVDs. julia_live goes through
+    # its array bridge (mpsjulialive/arrays.jl).
+    Capability("state.interop", 2, _ALL, ("import_mps",),
+               gate=("tests/test_mps_interop.py::"
+                     "test_a_ground_state_is_used_on_the_other_backend",
+                     "tests/test_mps_interop.py::"
+                     "test_a_dense_state_of_definite_charge_enters_a_sector",
+                     "tests/test_mps_interop.py::"
+                     "test_a_ground_state_moves_at_a_larger_size")),
     # 1. The charge gap E0(N+d) - E0(N) of a fermion chain (gap.py): a
     # penalty on N, or the shifted sector when the chain holds one.
     # julia_live has the code path (gs_energy and its sectors), no run.

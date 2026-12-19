@@ -5039,3 +5039,31 @@ the certificate is set to None at the start of every correlator and
 distribution call of the chain, DMRG and ED, and the readings apply t_1
 by density matrices, as the route does, where a sketched t_1 moved
 `first_moment_change` by up to 2.1e-5 on v3 at 14 sites.
+
+## The 2026-12-19 states of another backend, chain or storage
+
+A state may now meet a chain other than the one that made it, and it is
+converted where it enters (`mpsinterop.py`, `docs/development.md` 4.18),
+exactly except that a dense state enters a sector by its projection,
+compressed at the chain's cutoff (a ground state of 100 sites at maxm 64
+with 3e-8 outside lowered its energy by 1.3e-6 of -44 doing so). No
+number computed from a state on its own chain changes. What
+raised now returns, and one call that ran now raises:
+
+| Call | Was | Now |
+|---|---|---|
+| a v3 state on a `"python"` chain, or the reverse (`dot`, `vev(wf=)`, `+`, `set_gs`, ...) | `TypeError` or `AttributeError` | the state is converted, the numbers of ED to 1e-8 |
+| a sum of states of two chains with the same sites | `ValueError` | the sum |
+| the overlap of a state of a conserved sector with a dense state on v3 | segmentation fault, the process killed | the overlap |
+| a state of a copy of the chain, of another chain, or of the same sector set again, in `vev(wf=)`, `A*wf`, `set_gs`, `evolve_and_measure(wf=)` | `ValueError` "belongs to a different site set" | converted |
+| a state of another sector in those calls | `ValueError` "belongs to a different site set" | `ValueError` naming its weight outside the chain's sector |
+| a dense state on a chain with a sector (`set_gs`, `vev(wf=)`, `A*wf`) | `ValueError` | taken into the sector, projected, when its weight outside is below 1e-6 of the norm squared, `ValueError` naming the weight above it; `import_mps(wf, project=True)` projects |
+| `load_state` on a chain with a sector | `ValueError` "dense sites only" | the dense state, which `set_gs` takes into the sector |
+| a state of a chain with other sites of the same dimension (a spin-1/2 chain and a spinless fermion chain) on v3, `dot` | a number | `ValueError` |
+| `setup_python()`, `setup_cpp(3)`, `setup_julia()` after a solve | the ground state dropped, the next read solved again from a random start | the next read solves again, from the state of the old backend |
+
+After a backend switch `gs_energy()` is still a solve of the new backend,
+now warm: within 1e-13 of a cold solve on the chains measured, and
+converged from the first sweep. A v2 state still stays in its own
+session, with a `NotImplementedError` naming the array bridge, and a
+switch from v2 drops the state with a `RuntimeWarning`.

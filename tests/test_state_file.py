@@ -276,15 +276,18 @@ def test_set_gs_of_a_loaded_state_is_not_swept(iv, tmp_path):
 @pytest.mark.parametrize("iv", BACKENDS)
 def test_sector_state_is_written_as_its_dense_form(iv, tmp_path):
     """A state solved in a sector is stored as the dense state
-    promote_mps() gives, and loads on the chain with the sector cleared."""
+    promote_mps() gives. It loads dense, also on a chain with the sector
+    set, where set_gs() takes it back into the sector."""
     sc, h = _heisenberg(iv)
     sc.set_conserved_sector(Sz=2)  # in units of 1/2: total Sz = 1
     e = sc.gs_energy()
     wf = sc.get_gs()
     wf.save(tmp_path/"sz1")
     assert statefile.read_header(tmp_path/"sz1")["sector"] == {"Sz": 2}
-    with pytest.raises(ValueError, match="dense sites only"):
-        sc.load_state(tmp_path/"sz1")
+    other, _ = _heisenberg(iv)
+    other.set_conserved_sector(Sz=2)
+    other.set_gs(other.load_state(tmp_path/"sz1"))
+    assert other.gs_energy() == pytest.approx(e, abs=1e-8)
     dense, _ = _heisenberg(iv)
     back = dense.load_state(tmp_path/"sz1")
     assert back.dot(back).real == pytest.approx(1.0, abs=1e-10)
