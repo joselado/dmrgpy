@@ -8,7 +8,7 @@ import numpy as np
 import pytest
 import scipy.sparse as sps
 
-from dmrgpy import nrgpairing, nrgspectral, wilsonchain, ysr
+from dmrgpy import capabilities, nrgpairing, nrgspectral, wilsonchain, ysr
 from dmrgpy.ysrtk import zaverage
 
 # complex energies of the resolvent comparisons, on the scale of the chains
@@ -169,7 +169,8 @@ def test_zero_gap_is_the_normal_route(T, B):
     n, keep, U, JK = 12, 80, 0.3, 0.3
     eps, t = wilsonchain.wilson_chain(n, Lambda=4.0, band=(-1.0, 1.0), z=0.2)
     kw = dict(ns=1, n=n, JK=JK, U=U, B=B, Lambda=4.0, keep=keep, T=T)
-    om, wt, info = nrgpairing.pairing_poles(Delta=0.0, z=0.2, **kw)
+    om, wt, info = nrgpairing.pairing_poles(Delta=0.0, z=0.2, su2=False,
+                                            **kw)
     r = info["result"]
     ref = nrgspectral.chain_poles(wilson=(np.zeros(n), t),
                                   bins_per_decade=None, **kw)
@@ -400,6 +401,7 @@ def test_peaks_background_and_continuum_add_to_the_sum_rule(T):
     are quiet on this chain."""
     with warnings.catch_warnings():
         warnings.simplefilter("error")
+        warnings.simplefilter("ignore", capabilities.ExperimentalWarning)
         _, _, info = nrgpairing.pairing_spectrum(
             np.linspace(-0.03, 0.03, 31), JK=0.3, U=0.2, Delta=0.01,
             keep=300, nz=2, T=T, info=True)
@@ -439,6 +441,7 @@ def test_converged_levels_of_a_ferromagnetic_spin_are_quiet():
         _, _, ref = nrgpairing.pairing_poles(**kw)
         with warnings.catch_warnings():
             warnings.simplefilter("error")
+            warnings.simplefilter("ignore", capabilities.ExperimentalWarning)
             _, _, info = nrgpairing.pairing_poles(
                 stop_gap=nrgpairing.STOP_GAP, **kw)
         assert info["E_sub"] == pytest.approx(ref["E_sub"], abs=1e-10)

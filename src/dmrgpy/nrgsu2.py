@@ -48,7 +48,9 @@ chains carried.
 Not offered here: the device route and the storage modes of
 nrgspectral (one lean storage). nrgspectral.impurity_poles and
 impurity_didv take this route by default (su2="auto") when the shell
-allows it, with one, two or three baths.
+allows it, with one, two or three baths. The gapped bath of nrgpairing
+(Route A) runs here too: spectral_poles takes env_eps, the mesh of a
+gapped bath and the subgap peaks between bound multiplets.
 """
 
 import functools
@@ -60,7 +62,7 @@ import numpy as np
 
 from . import capabilities, nrgspectral, wilsonchain
 from .nrgthermo import _CLOC
-from .nrgspectral import (DEG_TOL, KEEP0_SAME, LOG4, NRGSpectrum, StartShell,
+from .nrgspectral import (DEG_TOL, KEEP0_SAME, NRGSpectrum, StartShell,
                           _Collector, _check_keep, _last_omega, _logsumexp,
                           _nbytes, _start_keep)
 
@@ -905,9 +907,10 @@ class _Lean(object):
                         W = _pole_factor(lo)*D*(D*x[li][None, :]
                                                 + x[lo][:, None]*D)
                         col = self.bins.get((n, name))
-                        if col is None:
+                        if col is None: # mesh[2:]: the gap of a gapped bath
                             col = self.bins[(n, name)] = _Collector(
-                                self.mesh[0], self.mesh[1], None)
+                                self.mesh[0], self.mesh[1], None,
+                                *self.mesh[2:])
                         if (lo, li) not in idx or len(idx[(lo, li)]) != W.size:
                             w = e[lo][ko:, None] - e[li][None, ki:]
                             idx[(lo, li)] = col.index(w.ravel())
@@ -924,10 +927,13 @@ def _discarded_weights(shells, T, deg_tol):
     """nrgspectral._discarded_weights on multiplets: RD[n] = {lab: the
     weight of each member of a discarded multiplet of shell n} (all of the
     last shell), and logC, with Z and the ground manifold counted in
-    states (2S+1 per multiplet)."""
+    states (2S+1 per multiplet). The environment of shell n is that of
+    nrgspectral._environment: (N-n) ln 4, or the partition functions of
+    the later sites when the shells carry env_eps (spectral_poles)."""
     N = len(shells) - 1
     RD, logC = [], None
     if T > 0.0:
+        env = nrgspectral._environment(shells, T)
         de = np.array([getattr(sh, "de", 0.0) for sh in shells])
         rel = -np.concatenate([np.cumsum(de[::-1])[::-1][1:], [0.0]])
         logs = []
@@ -935,13 +941,13 @@ def _discarded_weights(shells, T, deg_tol):
             d = {}
             for lab, e in sh.e.items():
                 k = sh.nk[lab] if n < N else 0
-                d[lab] = (N - n)*LOG4 - (e[k:] + rel[n])/T
+                d[lab] = env[n] - (e[k:] + rel[n])/T
                 if len(d[lab]):
                     logs.append(d[lab] + np.log(lab[1] + 1.0))
             RD.append(d)
         logZ = _logsumexp(np.concatenate(logs))
         RD = [{lab: np.exp(v - logZ) for lab, v in d.items()} for d in RD]
-        logC = [(N - n)*LOG4 - rel[n]/T - logZ for n in range(N + 1)]
+        logC = [env[n] - rel[n]/T - logZ for n in range(N + 1)]
     else:
         last = shells[N]
         tol = deg_tol*last.omega
@@ -993,21 +999,28 @@ def _density(shells, T, deg_tol):
     return RK, RD, RN, logC
 
 
-def _poles(shells, start, lean, T, deg_tol, bins_per_decade, w_min, w_max):
+def _poles(shells, start, lean, T, deg_tol, bins_per_decade, w_min, w_max,
+           gap=0.0, gap_bins=0, bound=None):
     """The Lehmann sum on the trimmed shells, as nrgspectral._lean_poles,
-    each weight times _pole_factor of its out label. Returns (by_op, allc,
-    R0, RD)."""
+    each weight times _pole_factor of its out label. gap, gap_bins: the
+    mesh of a gapped bath; bound: the subgap peaks between two bound
+    multiplets of the last shell (nrgspectral._take_peaks, with the
+    labels (Q, 2S) of the multiplets). Returns (by_op, allc, R0, RD)."""
     N = len(shells) - 1
     RK, RD, RN, logC = _density(shells, T, deg_tol)
     binned = bins_per_decade is not None
-    by_op = {name: _Collector(bins_per_decade, w_min, w_max)
+    by_op = {name: _Collector(bins_per_decade, w_min, w_max, gap, gap_bins)
              for name in start.ops}
     for n, sh in enumerate(shells):
         idx = {}
         if n == N:
+            counts = None if bound is None else bound(sh.e)
             for name, col in by_op.items():
                 for (lo, li), M in sh.ops[name].items():
                     W = _pole_factor(lo)*M*(M @ RN[li] + RN[lo] @ M)
+                    if counts is not None:
+                        W = nrgspectral._take_peaks(col, sh.e, lo, li, W,
+                                                    counts)
                     w = sh.e[lo][:, None] - sh.e[li][None, :]
                     if not binned:
                         col.add(w.ravel(), W.ravel())
@@ -1049,7 +1062,7 @@ def _poles(shells, start, lean, T, deg_tol, bins_per_decade, w_min, w_max):
             dd = lean.bins.get((n, name))
             if dd is not None:
                 col.absorb(dd, np.exp(logC[n] - sh.emin/T))
-    allc = _Collector(bins_per_decade, w_min, w_max)
+    allc = _Collector(bins_per_decade, w_min, w_max, gap, gap_bins)
     for col in by_op.values():
         if binned:
             allc.absorb(col, 1.0)
@@ -1086,7 +1099,8 @@ def spectral_poles(start, eps, t, keep=400, T=0.0, bins_per_decade=200,
                    w_min=None, deg_tol=DEG_TOL, stop_omega=None,
                    keep0=KEEP0_SAME, stop_tol=None, stop_nlev=16,
                    stop_extra=4, device=None, tol=SU2_TOL, step="pair",
-                   channels=None):
+                   channels=None, env_eps=None, gap=0.0, gap_bins=None,
+                   bound=None):
     """nrgspectral.spectral_poles on multiplets. start: an SU2Start, or a
     StartShell with start.Sp (converted by multiplets with tol). eps, t,
     keep (states), T, bins_per_decade, w_min, deg_tol, stop_omega,
@@ -1098,13 +1112,45 @@ def spectral_poles(start, eps, t, keep=400, T=0.0, bins_per_decade=200,
     layout of the abelian route, labels (Q, 2Sz) (member_spectrum).
     device is not offered here and raises. The storage is nrgspectral's
     "lean"; stored_bytes is what the shells held at the end of the
-    forward pass."""
+    forward pass.
+
+    env_eps, gap, gap_bins and bound are those of
+    nrgspectral.spectral_poles, for the gapped bath of nrgpairing: the
+    onsite energies of the added sites that the full density matrix
+    counts in the environment, the mesh of a gapped bath, and the subgap
+    peaks. bound reads the energies of the last shell by multiplet,
+    {(Q, 2S): energies}, and returns the bound multiplets of each label;
+    the peaks carry the labels (Q, 2S) of the two multiplets, and their
+    weights are those of the component the abelian shell holds. The
+    result also holds levels, the energies of every shell in the layout
+    of the abelian route ({(Q, 2Sz): energies, ascending},
+    member_levels), multiplets, the same by multiplet ({(Q, 2S):
+    energies}, which the indices of the peaks read), and peaks. None of
+    the four (the default) is the route of before bit for bit."""
     if device is not None:
         raise ValueError("nrgsu2 has no device route; use device=None, or "
                          "nrgspectral.spectral_poles for the device")
     eps, t = np.asarray(eps, dtype=float), np.asarray(t, dtype=float)
     if T < 0.0:
         raise ValueError("T must be >= 0, got %r" % (T,))
+    gap = float(gap)
+    if gap < 0.0:
+        raise ValueError("gap must be >= 0, got %r" % (gap,))
+    extra = {} # the keywords of a gapped bath, only when used
+    if gap > 0.0 and bins_per_decade is not None:
+        if (isinstance(gap_bins, bool) or not isinstance(
+                gap_bins, (int, np.integer)) or gap_bins < 2):
+            raise ValueError("a gap needs gap_bins, the number of linear "
+                             "bins inside it (an integer >= 2), got %r"
+                             % (gap_bins,))
+        extra.update(gap=gap, gap_bins=int(gap_bins))
+    if bound is not None:
+        extra["bound"] = bound
+    if env_eps is not None:
+        env_eps = np.asarray(env_eps, dtype=float)
+        if env_eps.shape != eps.shape:
+            raise ValueError("env_eps needs one energy per added site, %d, "
+                             "got shape %r" % (len(eps), env_eps.shape))
     su2 = start if isinstance(start, SU2Start) else multiplets(start, tol=tol)
     # the refusals of two channels first, and the shells the stop reads
     cut = nrgspectral._channel_plan(su2, len(t), stop_tol, None, step,
@@ -1119,11 +1165,14 @@ def spectral_poles(start, eps, t, keep=400, T=0.0, bins_per_decade=200,
         if wm is None:
             wm = 1e-4*min(_last_omega(su2.omega, t, stop_omega, cut), T)
         mesh = (bins_per_decade, wm)
+        if "gap" in extra:
+            mesh = mesh + (extra["gap"], extra["gap_bins"])
     lean = _Lean(T, mesh=mesh)
     shells = iterate(su2, eps, t, keep=keep, keep0=keep0,
                      stop_omega=stop_omega, stop_tol=stop_tol,
                      stop_nlev=stop_nlev, stop_extra=stop_extra, step=step,
                      channels=channels, _lean=lean)
+    nrgspectral._mark_environment(shells, nrgspectral._eps_logz(env_eps), T)
     last = shells[-1]
     stored = lean.bytes + _nbytes(last.U) + _nbytes(last.ops)
     spread = max(float(max(np.max(e) for e in sh.e.values()))
@@ -1135,7 +1184,8 @@ def spectral_poles(start, eps, t, keep=400, T=0.0, bins_per_decade=200,
                            "pass (w_min %r) is not that of the shells (%r)"
                            % (mesh[1], w_min))
     cols, allc, R0, RD = _poles(shells, su2, lean, T, deg_tol,
-                                bins_per_decade, w_min, 2.0*spread + w_min)
+                                bins_per_decade, w_min, 2.0*spread + w_min,
+                                **extra)
     wD = np.array([sum(float(np.sum(v))*(lab[1] + 1) for lab, v in d.items())
                    for d in RD])
     return _result(su2, shells, T, R0, wD, cols, allc, keep, keep0, stored)
@@ -1160,6 +1210,17 @@ def member_spectrum(e):
     return spectrum, labels
 
 
+def member_levels(e):
+    """The energies of a shell of multiplets, e {(Q, 2S): energies}, in
+    the layout of the levels of the abelian route: {(Q, 2Sz): energies,
+    ascending}, one entry per member (member_spectrum by label)."""
+    blocks = {}
+    for (q, s2), v in e.items():
+        for m2 in range(-int(s2), int(s2) + 1, 2):
+            blocks.setdefault((int(q), m2), []).append(np.asarray(v))
+    return {lab: np.sort(np.concatenate(x)) for lab, x in blocks.items()}
+
+
 def _result(su2, shells, T, R0, wD, cols, allc, keep, keep0, stored):
     trace = sum(float(np.trace(M))*(lab[1] + 1) for lab, M in R0.items())
     by_op, total = {}, 0.0
@@ -1167,6 +1228,7 @@ def _result(su2, shells, T, R0, wD, cols, allc, keep, keep0, stored):
         om, wt = col.poles()
         by_op[name] = (om, wt)
         total += float(np.sum(wt))
+        total += sum(float(np.sum(p["weight"])) for p in col.peaks)
     om, wt = allc.poles()
     sum_rule = None
     anti = su2.start.anti
@@ -1192,7 +1254,11 @@ def _result(su2, shells, T, R0, wD, cols, allc, keep, keep0, stored):
         spectrum=spectrum, labels=labels,
         keep=keep, keep0=keep0, flip=None, su2=True,
         checks=su2.checks, stop=getattr(last, "stop", "chain"),
-        nshells=len(shells))
+        nshells=len(shells),
+        peaks={name: list(col.peaks) for name, col in cols.items()},
+        levels=[member_levels(sh.e) for sh in shells],
+        multiplets=[{lab: np.asarray(v) for lab, v in sh.e.items()}
+                    for sh in shells])
 
 
 @capabilities.experimental("stm.nrg_cluster")

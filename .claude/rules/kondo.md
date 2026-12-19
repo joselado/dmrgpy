@@ -117,6 +117,11 @@ below.
   warns above `COLD_SPLIT_TOL` of the exact sector energy, the block
   energies by ED plus the constant of H; its cure is open
   (`test_ysr_parity.py::test_a_cold_sector_solve_in_a_wrong_split_warns`).
+- The NRG routes that rebuild a model from the record of a ysr builder
+  (Route A, the exact head, `twin_chain`) refuse a chain whose H is not
+  the built one (`ysr.check_built_hamiltonian`, an exact `is_zero` proof);
+  do NOT replace it by a tolerance on energies or vevs
+  (`test_nrg_pairing_stm.py::test_a_chain_changed_after_its_build_raises`).
 
 ## The notes in full
 

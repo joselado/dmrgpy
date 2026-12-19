@@ -150,10 +150,12 @@ def test_submode_nrg_refusals():
                dict(head="ED")):
         with pytest.raises(ValueError):
             ysr.get_stm_spectrum(fc, es, submode="NRG", **kw)
+    # with a gap the exact head is Route A of nrgpairing
+    # (tests/test_nrg_pairing_stm.py); the DMRG head is not built there
     sc = ysr.kondo_chain(6, J=0.4, Delta=0.1, Lambda=4.0,
                          itensor_version="python")
     with pytest.raises(ValueError):
-        ysr.get_stm_spectrum(sc, es, submode="NRG", head="exact")
+        ysr.get_stm_spectrum(sc, es, submode="NRG", head="dmrg")
 
 
 def test_twin_chain_is_the_same_model():

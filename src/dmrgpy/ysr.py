@@ -183,6 +183,11 @@ def kondo_chain(n, J=0.2, Delta=0.0, Lambda=2.0, D=1.0, B=0.0, z=0.0,
     sites that hold one electron (groundstate.check_frozen_charge)."""
     if n < 1:
         raise ValueError("the Wilson chain needs at least one site")
+    if np.iscomplexobj(Delta):
+        raise ValueError("Delta must be real: with exchange coupling only, "
+            "no term moves charge in or out of the bath, so the phase of its "
+            "pairing is a gauge, and a complex Delta here would build a "
+            "pairing term that is not Hermitian")
     ni = two_spin(S)
     eps, t = wilsonchain.wilson_chain(n, Lambda=Lambda, band=(-D, D), z=z,
                                       mesh=mesh)
@@ -215,6 +220,7 @@ def kondo_chain(n, J=0.2, Delta=0.0, Lambda=2.0, D=1.0, B=0.0, z=0.0,
         h = h + t[k]*(fc.Cdagup[a]*fc.Cup[b] + fc.Cdagdn[a]*fc.Cdn[b]
                       + fc.Cdagup[b]*fc.Cup[a] + fc.Cdagdn[b]*fc.Cdn[a])
     fc.set_hamiltonian(h)
+    fc._built_hamiltonian = h # the H of the record (check_built_hamiltonian)
     fc.impurity = list(range(ni))
     fc.penalized = list(range(ni)) # one electron each, read by the solves
     fc.spin = fractions.Fraction(ni, 2)
@@ -231,6 +237,38 @@ def kondo_chain(n, J=0.2, Delta=0.0, Lambda=2.0, D=1.0, B=0.0, z=0.0,
     fc.qp_gap = bath_quasiparticle_gap(eps, t, Delta)
     fc.reaches_gap = n > 1 and Delta != 0 and t[-1] < 0.1*abs(Delta)
     return fc
+
+
+def check_built_hamiltonian(fc, where):
+    """Raise a ValueError unless the Hamiltonian of fc is the one its ysr
+    builder set (fc._built_hamiltonian): the same object, or a
+    MultiOperator whose difference with it is zero in canonical form
+    (MultiOperator.is_zero, a proof when it says so). The NRG routes that
+    rebuild the model from the record of the builder (nrgpairing.
+    chain_model, the exact head of nrgmps, nrgmps.twin_chain) call it, so
+    that a chain changed by set_hamiltonian after the build, or a chain
+    with a record copied by hand, is refused instead of answered for the
+    recorded model."""
+    h0 = getattr(fc, "_built_hamiltonian", None)
+    h = getattr(fc, "hamiltonian", None)
+    if h0 is None:
+        raise ValueError("%s rebuilds the model from what a ysr builder "
+                         "recorded, and this chain carries no Hamiltonian "
+                         "of a builder; use mode=\"ED\" or a DMRG submode"
+                         % where)
+    if h is h0:
+        return
+    from .multioperator import MultiOperator
+    if isinstance(h, MultiOperator) and isinstance(h0, MultiOperator):
+        if (h - h0).is_zero():
+            return
+    raise ValueError("%s rebuilds the model from what the builder of the "
+                     "chain recorded, and the Hamiltonian of the chain is no "
+                     "longer the one the builder set (set_hamiltonian after "
+                     "the build), so the result would be that of the "
+                     "recorded model; build the chain again with the new "
+                     "parameters, or use mode=\"ED\" or a DMRG submode"
+                     % where)
 
 
 def bath_quasiparticle_gap(eps, t, Delta):
@@ -504,6 +542,7 @@ def island_chain(ns, ni, n, Js=0.5, JK=0.5, Delta=0.1, t_island=0.5,
         if m < n - 1:
             h = h + t[m]*_hop(fc, w0 + m, w0 + m + 1)
     fc.set_hamiltonian(h)
+    fc._built_hamiltonian = h # the H of the record (check_built_hamiltonian)
     fc.impurity = list(range(ns))
     fc.penalized = list(range(ns)) # one electron each, read by the solves
     fc.spin = fractions.Fraction(ns, 2)
@@ -857,6 +896,7 @@ def spin_chain_on_metal(ns, n, site=None, Js=0.5, JK=0.5, Lambda=2.0, D=1.0,
         if m < n - 1:
             h = h + t[m]*_hop(fc, w0 + m, w0 + m + 1)
     fc.set_hamiltonian(h)
+    fc._built_hamiltonian = h # the H of the record (check_built_hamiltonian)
     fc.impurity = list(range(ns))
     fc.penalized = list(range(ns)) # one electron each, read by the solves
     fc.spin = fractions.Fraction(ns, 2)
@@ -1116,6 +1156,7 @@ def _chain_on_metal(ns, n, site, order, Js, B, Lambda, D, z, Upen, mesh,
             if m < n - 1:
                 h = h + t[m]*_hop(fc, w[m], w[m+1])
     fc.set_hamiltonian(h)
+    fc._built_hamiltonian = h # the H of the record (check_built_hamiltonian)
     fc.impurity = list(spins)
     fc.spin_sites = list(spins)
     fc.penalized = penalized
@@ -1279,6 +1320,7 @@ def _shared_metal_chain(ns, n, site, order, Js, B, Lambda, D, z, Upen, mesh,
             if m < n - 1:
                 h = h + t[m]*_hop(fc, w[m], w[m+1])
     fc.set_hamiltonian(h)
+    fc._built_hamiltonian = h # the H of the record (check_built_hamiltonian)
     fc.impurity = list(spins)
     fc.spin_sites = list(spins)
     fc.penalized = list(spins)
@@ -1558,7 +1600,17 @@ def get_stm_spectrum(fc, es, delta=None, imp=None, site=None, U=0.0, q=0.0,
     is allowed there. The tip is on fc.tip_spin and the first Wilson
     site, so imp and site must be None. See nrgmps.get_stm_spectrum,
     which also describes the keywords symmetric, su2 and join of the
-    DMRG head that this submode passes on.
+    DMRG head that this submode passes on. On a chain with a gap
+    (kondo_chain of a spin 1/2, or spin_chain_on_metal with one spin on
+    one lead) submode="NRG" is Route A of nrgpairing, the exact start
+    shell in the rotated frame, at particle-hole symmetry
+    (nrgpairing.chain_stm_spectrum, with the keywords nz, b, omega0, T,
+    keep, stop_gap, su2, keep_check and return_poles): the subgap peaks
+    as a list or, at T = 0, as Lorentzians of half width delta (or
+    delta_sub), with the default of the ED route, and the continuum
+    broadened in xi = sqrt(w^2 - Delta^2). Another chain with a gap, or a
+    chain whose Hamiltonian is no longer the one its builder set, raises
+    and says why (nrgpairing.chain_model).
 
     ground_level: on ED (None, the default, or True) a degenerate lowest
     level is averaged over with equal weights, the T = 0 limit, which does
@@ -1588,10 +1640,17 @@ def get_stm_spectrum(fc, es, delta=None, imp=None, site=None, U=0.0, q=0.0,
         expanded state (default 1); a product state needs 2."""
     es = np.asarray(es, dtype=float)
     if submode == "NRG":
-        # experimental while its row of the capability table says so
+        # experimental while its row of the capability table says so; a
+        # chain with a gap takes Route A of nrgpairing, a row of its own
         from . import capabilities
-        capabilities.warn_experimental(
-            "stm.nrg", what="get_stm_spectrum(submode=\"NRG\")")
+        gapped = getattr(fc, "Delta_sc", 0.0) != 0.0
+        if gapped:
+            capabilities.warn_experimental(
+                "stm.nrg_pairing",
+                what="get_stm_spectrum(submode=\"NRG\") with a gap")
+        else:
+            capabilities.warn_experimental(
+                "stm.nrg", what="get_stm_spectrum(submode=\"NRG\")")
         if imp is not None or site is not None:
             raise ValueError("get_stm_spectrum: submode=\"NRG\" puts the tip "
                              "on fc.tip_spin and the first Wilson site; imp "
@@ -1600,13 +1659,22 @@ def get_stm_spectrum(fc, es, delta=None, imp=None, site=None, U=0.0, q=0.0,
             raise ValueError("get_stm_spectrum: submode=\"NRG\" takes no "
                              "mode=; use head=\"exact\" for the exact start "
                              "shell")
-        if delta is not None:
+        if delta is not None and not gapped:
             raise ValueError("get_stm_spectrum: submode=\"NRG\" broadens on "
                              "a logarithmic mesh, with b=, not delta=")
+        if delta is not None: # with a gap: the half width of a subgap line
+            if "delta_sub" in kwargs:
+                raise ValueError("get_stm_spectrum: give delta or delta_sub, "
+                                 "not both: both are the half width of a "
+                                 "subgap line")
+            kwargs["delta_sub"] = delta
         if ground_level is not None:
             raise ValueError("get_stm_spectrum: submode=\"NRG\" takes the "
                              "density matrix of its own shells, not "
                              "ground_level=")
+        if gapped: # Route A, from what the builder of fc recorded
+            from . import nrgpairing
+            return nrgpairing.chain_stm_spectrum(fc, es, U=U, q=q, **kwargs)
         if getattr(fc, "shared_metal", None) is not None:
             raise ValueError("get_stm_spectrum: submode=\"NRG\" runs one "
                              "spin on one Wilson chain, and this chain has "

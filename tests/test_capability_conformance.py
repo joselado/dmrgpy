@@ -483,6 +483,18 @@ def r_nrg_cluster_mps():
     return np.concatenate([x, x])
 
 
+def p_nrg_pairing(b):
+    """The STM spectrum of a Kondo spin on a superconductor by Route A of
+    the exact NRG, through get_stm_spectrum. Its cells are "na" (pure
+    NumPy, no MPS backend), so only its mark is checked here; its gate is
+    the dense ED of tests/test_nrg_pairing*.py."""
+    from dmrgpy import ysr
+    fc = ysr.kondo_chain(3, J=0.3, Delta=0.05, Lambda=4.0,
+                         itensor_version=b)
+    return ysr.get_stm_spectrum(fc, np.array([0.0, 0.2]), submode="NRG",
+                                nz=1, keep=60)[1]
+
+
 class Probe:
     """A probe, its reference (ED by default) and its tolerance."""
 
@@ -554,6 +566,7 @@ PROBES = {
     # 1.7e-11 (whole block) in tests/test_nrgclustermps.py
     "stm.nrg_cluster_mps": Probe(p_nrg_cluster_mps, r_nrg_cluster_mps,
                                  tol=1e-8),
+    "stm.nrg_pairing": Probe(p_nrg_pairing),
 }
 
 # Rows with no probe yet, each with the reason. Their cells are not
