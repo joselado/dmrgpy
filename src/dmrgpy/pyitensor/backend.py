@@ -677,6 +677,28 @@ def kpm_eigh():
     return _KPM_EIGH
 
 
+_SKETCH_FACTOR = "host"
+
+
+def set_sketch_factor(place="host"):
+    """Where a sketched sum on a device (sketch.py) makes the QR of its
+    samples and the eigh of its Gram matrices: "host" (default) or
+    "device". On the RTX A2000, whose float64 is slow, the host is faster
+    (a QR of 118 x 59 took 3.3 ms in a kernel against about 0.2 ms on one
+    core); a card with fast float64 may not be, so time both there. The
+    results agree to rounding."""
+    global _SKETCH_FACTOR
+    if place not in ("host", "device"):
+        raise ValueError("set_sketch_factor: %r is not host or device"
+                         % (place,))
+    _SKETCH_FACTOR = place
+    return _SKETCH_FACTOR
+
+
+def sketch_factor():
+    return _SKETCH_FACTOR
+
+
 def sync(a):
     """Block until `a` is actually computed. JAX dispatch is asynchronous,
     so any timing that does not call this measures enqueue, not compute."""

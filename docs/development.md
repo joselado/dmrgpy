@@ -4114,33 +4114,43 @@ imaginary-time value is 7.3e-6 lower, the size of the first-order error
 of its truncated quotient, and the prototype of this route, 3.3e-4 lower
 with Im 5.6e-4, was not the level. So the level is -44.0761431.
 
-Under JAX (`backend.set_backend("jax")`) the route runs with every
-sketched sum, overlap and residual on device arrays, at the energy of
-NumPy to 1.4e-14 at 12 sites, 4e-12 at 30 and 3e-11 at 60. It is slower:
-on the RTX A2000 of D22, Heisenberg with 0.3i Sz_0 at `maxm=32`, NumPy
-on one core against JAX, the second solve in the same process in
-brackets:
+Under JAX (`backend.set_backend("jax")`) every sketched sum of the
+route runs as one jitted kernel per site, over bonds padded to multiples
+of 8 (`sketch.DEVICE_BOND_STEP`) and term counts padded with zero states,
+both exact, and an overlap matrix as one `lax.scan` over the sites
+(`mpsalgebra._overlap_scan`, `OVERLAP_SCAN`). The random draws keep
+NumPy's order and go to the card in one transfer. The QR of the samples
+and the eigh of the Gram matrices stay on the host by default
+(`backend.set_sketch_factor("host"|"device")`), the author's pick of
+2026-12-19 over an "auto" as in KPM: on the A2000 the factor on the card
+was 3 times slower (96 s against 32 s, 30 sites, `maxm=32`), and no card
+with fast float64 has been timed. `OVERLAP_SCAN` stays on, also the
+author's pick: it saves 50 to 90 s in a first solve and costs at most 5%
+in a second one at `maxm=64`. The NumPy path is bit for
+bit the one before, at the same speed. On the RTX A2000 of D22,
+Heisenberg with 0.3i Sz_0, NumPy on one core against the card, the first
+solve of a process and the second in brackets:
 
-| sites | NumPy | JAX on the card | JAX on the CPU |
-|---|---|---|---|
-| 12 | 1.15 s | 68.6 s (19.1 s) | 45.3 s (7.1 s) |
-| 30 | 16.4 s | 186 s (122 s) | - |
-| 60 | 73 s | 539 s (cold) | - |
+| sites, `maxm` | NumPy | JAX on the card |
+|---|---|---|
+| 12, 32 | 1.07 s | 129 s (4.7 s) |
+| 30, 32 | 16.7 s | 176 s (32.2 s) |
+| 60, 32 | 73 s | 276 s (131 s) |
+| 30, 64 | 71.0 s | 308 s (70.7 s) |
+| 60, 64 | 295 to 303 s | 518 s (264 s) |
 
-At 12 sites the first solve compiles 1898 XLA programs in 35 s, one per
-new shape of a bond. The second compiles none and is bound by the
-dispatch of eager operations: 176,000 of them, 124,000 of which are
-reshapes, a free view in NumPy and a dispatched program in JAX, at about
-50 microseconds each (8.5 s in `apply_primitive`, 10 s with the reshapes'
-own overhead, of 25 s under the profiler). The sketched sums take 16 s of
-it (`left_site` and `carried` of `sketch.py` hold 49,000 of the
-reshapes), and `overlap_matrix` 7 s (44,000). The host syncs are small:
-1811 transfers of a few numbers each, in 0.3 s, and the eigh of the
-sketch on the host in 0.15 s. JAX on the CPU, with the same dispatch and
-no card, is 6 times NumPy. So on the device the first step is fewer
-programs per site: the arrays kept in the layout of their products (no
-reshape per pair), and the per-site step of the sketch fused in one
-`jit` kernel over bonds padded to a few sizes, as `task.py` does.
+So the card wins from `maxm=64` at 60 sites, at the float64 rate of this
+card, which is 1/28 of a V100's. The first solve compiles 1100 to 2600
+programs; `backend.set_compile_cache(dir)` keeps them between processes
+(a second process at 30 sites, `maxm=32`: 49 s against 177 s). The
+second solve at 30 sites, `maxm=32`, spends 13.8 s waiting on the card at
+the host syncs, 5.4 s in dispatch, 3.7 s in the host QR and eigh and 2.2
+s in transfers. The energy is NumPy's to 1e-14 at 12 sites and to 1e-10
+to 3e-10 at 30 and 60. That is the rounding floor of the iteration, not a
+device error: the kept bond dimensions are the same at every one of the
+11,371 truncations of the 30-site solve, and a change of 1e-16 in one
+coupling moves NumPy's own energy at 60 sites, `maxm=64`, by 3.5e-10
+(`tests/test_sketch_device.py`).
 
 `tests/test_nh_filter.py`.
 

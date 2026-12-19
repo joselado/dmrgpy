@@ -133,9 +133,19 @@ def _mps_arrays_lpr_device(psi):
     lives. Same explicit transpose-against-named-indices, since index order
     on an MPS tensor is not guaranteed."""
     n = psi.length()
+    tensors = [psi.A(i) for i in range(1, n + 1)]
+    cache = getattr(psi, "_lpr_cache", None)
+    if cache is not None and len(cache[0]) != n:
+        cache = None
     out = []
     for i in range(1, n + 1):
-        T = psi.A(i)
+        T = tensors[i - 1]
+        if cache is not None and all(
+                cache[0][k] is tensors[k] for k in range(max(0, i - 2),
+                                                         min(n, i + 1))):
+            # the same tensor with the same neighbours: the same array
+            out.append(cache[1][i - 1])
+            continue
         phys = next(ind for ind in T.inds if ind.hastags("Site"))
         left = commonIndex(psi.A(i - 1), T) if i > 1 else None
         right = commonIndex(T, psi.A(i + 1)) if i < n else None
@@ -146,6 +156,15 @@ def _mps_arrays_lpr_device(psi):
         if right is None:
             arr = arr.reshape(arr.shape + (1,))
         out.append(arr)
+    # Kept on the MPS, with the tensors it was read from: a site whose
+    # tensor and neighbours are the same objects (ITensors are never
+    # changed in place) gives the same array, so a state read by several
+    # sums and overlaps is transposed once (nhfilter.py reads each iterate
+    # four times).
+    try:
+        psi._lpr_cache = (tensors, out)
+    except AttributeError:
+        pass
     return out
 
 
@@ -1415,6 +1434,27 @@ def _mpo_arrays(K, x):
     return out
 
 
+def _mpo_arrays_cached(K, x):
+    """_mpo_arrays(K, x), kept on K with its tensors and the site indices
+    of x, so that a recursion of sums with one MPO converts it once (on a
+    device each conversion is two dispatches per site)"""
+    n = K.length()
+    tensors = [K.A(i) for i in range(1, n + 1)]
+    sites = [next(i for i in x.A(j).inds if i.hastags("Site"))
+             for j in range(1, n + 1)]
+    cache = getattr(K, "_sketch_w_cache", None)
+    if (cache is not None and len(cache[0]) == n
+            and all(a is b for a, b in zip(cache[0], tensors))
+            and cache[1] == sites):
+        return cache[2]
+    out = _mpo_arrays(K, x)
+    try:
+        K._sketch_w_cache = (tensors, sites, out)
+    except AttributeError:
+        pass
+    return out
+
+
 def mpo_bond(K):
     """The largest bond dimension of an MPO"""
     return max(_bond_dims(K).values(), default=1)
@@ -1476,7 +1516,7 @@ def _sketch_arrays(terms):
             done[id(x)] = [t if bk.is_device() else np.ascontiguousarray(t)
                            for t in _mps_arrays_lpr_device(x)]
         if K is not None and id(K) not in done:
-            done[id(K)] = _mpo_arrays(K, x)
+            done[id(K)] = _mpo_arrays_cached(K, x)
         arrays.append((c, None if K is None else done[id(K)], done[id(x)]))
     guess = max(t.shape[2] for _, _, X in arrays for t in X)
     return arrays, int(np.ceil(1.2 * guess))
@@ -1513,7 +1553,30 @@ def sketched_sum(terms, cutoff=0.0, maxdim=None, rng=None):
             out[j].reshape([i.dim for i in legs]))))
     res = MPS(tensors)
     res.center = n
+    if bk.is_device():
+        # Sites 1..n-1 of the sum are left-orthogonal, so <res|res> is the
+        # weight of the last site; kept with the tensors for <x|x> of
+        # overlap_matrix, which then needs no sweep (nhfilter.py reads the
+        # norm of every Chebyshev vector)
+        from .sketch import _call
+        res._device_norm2 = (list(tensors), _call(_norm2)(out[n - 1]))
     return res
+
+
+def _norm2(a):
+    import jax.numpy as xp
+    return xp.sum(xp.real(a * xp.conj(a)))
+
+
+def _known_norm2(psi):
+    """<psi|psi> of a sum on a device, from its last site, when its
+    tensors are those the sum returned; None otherwise"""
+    hint = getattr(psi, "_device_norm2", None)
+    if hint is None or len(hint[0]) != psi.length():
+        return None
+    if any(a is not psi.A(i + 1) for i, a in enumerate(hint[0])):
+        return None
+    return hint[1]
 
 
 def overlap_arrays(psi, conj=False):
@@ -1528,12 +1591,18 @@ def overlap_arrays(psi, conj=False):
 def overlap_mpo_arrays(K, x):
     """The site arrays of the MPO K for overlap_matrix: w[k,o,s,r] (s the
     leg shared with the ket x) as the matrix (k s, o r), with its shape"""
-    out = []
+    out = _MPOArrays()
     for w in _mpo_arrays(K, x):
         k, o, s, r = w.shape
         out.append((w.transpose(0, 2, 1, 3).reshape(k * s, o * r),
                     (k, o, s, r)))
     return out
+
+
+class _MPOArrays(list):
+    """The list of overlap_mpo_arrays, which on a device also keeps its
+    sites padded and stacked for the scan of _overlap_matrix_device"""
+    uniform = None
 
 
 def _overlap_pair(xp, B, X, W, dtype):
@@ -1596,7 +1665,12 @@ def overlap_matrix(bras, kets, K=None, square=False):
     square=True gives <b_i|K^dagger K|k_j> = <K b_i|K k_j> with the two
     MPO layers in one environment: the squared norms ||K y - t y||^2 of
     every combination y of the kets follow from it, <y|K|y> and <y|y>
-    with nothing truncated (nhfilter.py's Ritz residuals)."""
+    with nothing truncated (nhfilter.py's Ritz residuals).
+
+    On a device every pair runs in one kernel per site
+    (_overlap_matrix_device)."""
+    if bk.is_device():
+        return _overlap_matrix_device(bras, kets, K, square)
     xp = bk.xp()
     B = [b if isinstance(b, list) else overlap_arrays(b, conj=True)
          for b in bras]
@@ -1631,6 +1705,241 @@ def overlap_matrix(bras, kets, K=None, square=False):
         vals = [_overlap_pair(xp, b, x, W, dtype) for b in B for x in X]
     out = bk.to_host(xp.stack(vals)).reshape(len(B), len(X))
     return out.astype(complex)
+
+
+def _stacked(xp, arrays, conj):
+    """The site arrays of one site of several states, padded with zeros to
+    the largest bonds and stacked, conjugated for bras"""
+    L = max(a.shape[0] for a in arrays)
+    R = max(a.shape[2] for a in arrays)
+    st = xp.stack([a if (a.shape[0], a.shape[2]) == (L, R)
+                   else xp.pad(a, ((0, L - a.shape[0]), (0, 0),
+                                   (0, R - a.shape[2]))) for a in arrays])
+    return xp.conj(st) if conj else st
+
+
+def _pairs_site(E, bras, kets, conj):
+    """One site of <b_i|k_j> for every pair: E[i,j,b,a] -> E[i,j,d,c]"""
+    import jax.numpy as xp
+    B, X = _stacked(xp, bras, conj), _stacked(xp, kets, False)
+    t = xp.einsum("ijba,jasc->ijbsc", E, X)
+    return xp.einsum("ibsd,ijbsc->ijdc", B, t)
+
+
+def _pairs_site_mpo(E, bras, w, kets, conj, shape):
+    """One site of <b_i|K|k_j>: E[i,j,b,k,a], w as overlap_mpo_arrays"""
+    import jax.numpy as xp
+    k, o, s, r = shape
+    W = w.reshape(k, s, o, r).transpose(0, 2, 1, 3)
+    B, X = _stacked(xp, bras, conj), _stacked(xp, kets, False)
+    t = xp.einsum("ijbka,jasc->ijbksc", E, X)
+    t = xp.einsum("ijbksc,kosr->ijborc", t, W)
+    return xp.einsum("ibod,ijborc->ijdrc", B, t)
+
+
+def _pairs_site_square(E, bras, w, kets, conj, shape):
+    """One site of <K b_i|K k_j>: E[i,j,b,p,q,a], p the MPO on the bra"""
+    import jax.numpy as xp
+    k, o, s, r = shape
+    W = w.reshape(k, s, o, r).transpose(0, 2, 1, 3)
+    B, X = _stacked(xp, bras, conj), _stacked(xp, kets, False)
+    t = xp.einsum("ijbpqa,jasc->ijbpqsc", E, X)
+    t = xp.einsum("ijbpqsc,qosr->ijbporc", t, W)
+    t = xp.einsum("ijbporc,pote->ijbterc", t, xp.conj(W))
+    return xp.einsum("ibtd,ijbterc->ijderc", B, t)
+
+
+def _overlap_matrix_device(bras, kets, K, square):
+    """overlap_matrix on a device: one kernel per site carries the left
+    environments of every pair at once (each pair padded to the largest
+    bonds of its site, which is exact), and only the matrix comes back.
+    Against one kernel per pair and site, the dispatches drop by the
+    number of pairs (21 to 36 in a Rayleigh-Ritz of nhfilter.py)."""
+    import jax
+    from .sketch import _call, count_bucket, zero_state
+    if (K is None and len(bras) == 1 and len(kets) == 1
+            and bras[0] is kets[0] and not isinstance(bras[0], list)):
+        known = _known_norm2(bras[0])
+        if known is not None:
+            return np.array([[complex(np.asarray(known))]])
+    if all(not isinstance(b, list) for b in bras):
+        B, conj = [_mps_arrays_lpr_device(b) for b in bras], True
+    else:
+        B = [b if isinstance(b, list) else overlap_arrays(b, conj=True)
+             for b in bras]
+        conj = False
+    X = [x if isinstance(x, list) else _mps_arrays_lpr_device(x)
+         for x in kets]
+    if not B or not X:
+        return np.zeros((len(B), len(X)), dtype=complex)
+    W = K
+    if K is not None and not isinstance(K, list):
+        W = overlap_mpo_arrays(K, kets[0])
+    dtype = np.result_type(B[0][0].dtype, X[0][0].dtype,
+                           *([] if W is None else [W[0][0].dtype]))
+    nb, nk, n = len(B), len(X), len(X[0])
+    if (OVERLAP_SCAN and conj and all(not isinstance(x, list) for x in kets)
+            and len({x.shape[1] for x in X[0]}) == 1):
+        out = _overlap_scan(bras, B, kets, X, W, square, dtype)
+        if square and bras is kets:
+            out = np.triu(out) + np.triu(out, 1).conj().T
+        return out
+    # zero states up to a few counts, so that the kernels compile for few
+    zeros = [zero_state(x.shape[1], dtype) for x in X[0]]
+    B = B + [zeros] * (count_bucket(nb) - nb)
+    X = X + [zeros] * (count_bucket(nk) - nk)
+    if W is None:
+        E = jax.device_put(np.ones((len(B), len(X), 1, 1), dtype))
+        site = _call(_pairs_site, (3,))
+        for j in range(n):
+            E = site(E, tuple(b[j] for b in B), tuple(x[j] for x in X), conj)
+    else:
+        legs = 3 if square else 2
+        E = jax.device_put(np.ones((len(B), len(X)) + (1,) * (legs + 1),
+                                   dtype))
+        site = _call(_pairs_site_square if square else _pairs_site_mpo,
+                     (4, 5))
+        for j in range(n):
+            w, shape = W[j]
+            E = site(E, tuple(b[j] for b in B), w, tuple(x[j] for x in X),
+                     conj, tuple(int(v) for v in shape))
+    out = np.asarray(bk.to_host(E)).reshape(len(B), len(X))[:nb, :nk]
+    out = out.astype(complex)
+    if square and bras is kets:
+        # Hermitian: the upper triangle, the rest by conjugation, as on the
+        # host
+        out = np.triu(out) + np.triu(out, 1).conj().T
+    return out
+
+
+# On a chain of one site dimension the pairs run in one kernel per matrix:
+# every state padded once to one bond dimension D and stacked over the
+# sites (kept on the MPS), and a lax.scan over the sites. The kernel then
+# compiles per count of states and D only, where the kernel per site
+# compiled per shape of every site near the ends (700 of 3074 programs of
+# a cold solve at 30 sites, maxm 64), and one call replaces one per site.
+# The ends do the arithmetic of the bulk, which costs little beyond a few
+# sites.
+OVERLAP_SCAN = True
+
+
+def _uniform_stack(psi, arrays, D):
+    """The site arrays of psi padded with zeros to (D, d, D) and stacked,
+    (n, D, d, D), kept on psi with its tensors"""
+    import jax.numpy as xp
+    n = len(arrays)
+    tensors = [psi.A(i) for i in range(1, n + 1)]
+    cache = getattr(psi, "_uniform_cache", None)
+    if (cache is not None and cache[1] == D and len(cache[0]) == n
+            and all(a is b for a, b in zip(cache[0], tensors))):
+        return cache[2]
+    st = xp.stack([a if a.shape == (D, a.shape[1], D) else
+                   xp.pad(a, ((0, D - a.shape[0]), (0, 0),
+                              (0, D - a.shape[2]))) for a in arrays])
+    try:
+        psi._uniform_cache = (tensors, D, st)
+    except AttributeError:
+        pass
+    return st
+
+
+def _uniform_mpo(W):
+    """The MPO arrays of overlap_mpo_arrays as w[k,o,s,r] padded to one
+    bond dimension and stacked, (n, K, o, s, K), kept on the list"""
+    import jax.numpy as xp
+    if getattr(W, "uniform", None) is not None:
+        return W.uniform
+    K = max(max(sh[0], sh[3]) for _, sh in W)
+    st = xp.stack([
+        xp.pad(m.reshape(k, s, o, r).transpose(0, 2, 1, 3),
+               ((0, K - k), (0, 0), (0, 0), (0, K - r)))
+        for m, (k, o, s, r) in W])
+    if isinstance(W, _MPOArrays):
+        W.uniform = st
+    return st
+
+
+def _scan_pairs(B, X, conj):
+    """<b_i|k_j> by a scan over the sites of the stacks B, X (n, D, d, D)"""
+    import jax
+    import jax.numpy as xp
+    B, X = xp.stack(B, axis=1), xp.stack(X, axis=1)
+    B = xp.conj(B) if conj else B
+    dt = xp.result_type(B.dtype, X.dtype)
+    E = xp.zeros((B.shape[1], X.shape[1], B.shape[2], X.shape[2]), dt)
+    E = E.at[:, :, 0, 0].set(1)
+
+    def site(E, bx):
+        b, x = bx
+        t = xp.einsum("ijba,jasc->ijbsc", E, x)
+        return xp.einsum("ibsd,ijbsc->ijdc", b, t), None
+    return jax.lax.scan(site, E, (B, X))[0][:, :, 0, 0]
+
+
+def _scan_pairs_mpo(B, W, X, conj):
+    """<b_i|K|k_j> by a scan, W stacked by _uniform_mpo"""
+    import jax
+    import jax.numpy as xp
+    B, X = xp.stack(B, axis=1), xp.stack(X, axis=1)
+    B = xp.conj(B) if conj else B
+    dt = xp.result_type(B.dtype, X.dtype, W.dtype)
+    E = xp.zeros((B.shape[1], X.shape[1], B.shape[2], W.shape[1],
+                  X.shape[2]), dt).at[:, :, 0, 0, 0].set(1)
+
+    def site(E, bwx):
+        b, w, x = bwx
+        t = xp.einsum("ijbka,jasc->ijbksc", E, x)
+        t = xp.einsum("ijbksc,kosr->ijborc", t, w)
+        return xp.einsum("ibod,ijborc->ijdrc", b, t), None
+    return jax.lax.scan(site, E, (B, W, X))[0][:, :, 0, 0, 0]
+
+
+def _scan_pairs_square(B, W, X, conj):
+    """<K b_i|K k_j> by a scan, W stacked by _uniform_mpo"""
+    import jax
+    import jax.numpy as xp
+    B, X = xp.stack(B, axis=1), xp.stack(X, axis=1)
+    B = xp.conj(B) if conj else B
+    dt = xp.result_type(B.dtype, X.dtype, W.dtype)
+    K = W.shape[1]
+    E = xp.zeros((B.shape[1], X.shape[1], B.shape[2], K, K, X.shape[2]),
+                 dt).at[:, :, 0, 0, 0, 0].set(1)
+
+    def site(E, bwx):
+        b, w, x = bwx
+        t = xp.einsum("ijbpqa,jasc->ijbpqsc", E, x)
+        t = xp.einsum("ijbpqsc,qosr->ijbporc", t, w)
+        t = xp.einsum("ijbporc,pote->ijbterc", t, xp.conj(w))
+        return xp.einsum("ibtd,ijbterc->ijderc", b, t), None
+    return jax.lax.scan(site, E, (B, W, X))[0][:, :, 0, 0, 0, 0]
+
+
+def _overlap_scan(bras, B, kets, X, W, square, dtype):
+    """_overlap_matrix_device by one scan kernel: see OVERLAP_SCAN"""
+    import jax
+    from .sketch import _bucket, _call, count_bucket
+    nb, nk, n = len(B), len(X), len(X[0])
+    D = _bucket(max(max(a.shape[0], a.shape[2]) for arrs in B + X
+                    for a in arrs))
+    d = X[0][0].shape[1]
+    Bs = [_uniform_stack(p, a, D) for p, a in zip(bras, B)]
+    Xs = [_uniform_stack(p, a, D) for p, a in zip(kets, X)]
+    key = (n, D, d, np.dtype(dtype).str)
+    zero = _UNIFORM_ZEROS.get(key)
+    if zero is None:
+        zero = _UNIFORM_ZEROS[key] = jax.device_put(
+            np.zeros((n, D, d, D), dtype))
+    Bs = tuple(Bs + [zero] * (count_bucket(nb) - nb))
+    Xs = tuple(Xs + [zero] * (count_bucket(nk) - nk))
+    if W is None:
+        E = _call(_scan_pairs, (2,))(Bs, Xs, True)
+    else:
+        f = _scan_pairs_square if square else _scan_pairs_mpo
+        E = _call(f, (3,))(Bs, _uniform_mpo(W), Xs, True)
+    return np.asarray(bk.to_host(E))[:nb, :nk].astype(complex)
+
+
+_UNIFORM_ZEROS = {}
 
 
 def sketched_sum_norms(terms, coef_lists, cutoff=0.0, maxdim=None):
