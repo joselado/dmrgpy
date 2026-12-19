@@ -382,7 +382,7 @@ cd /tmp/claude-3291340/-u-40-ladovj1-data-Documents-programs-dmrgpy/305c3d6c-b1e
 
 - **Severity**: medium  **Class**: silent-wrong
 - **Code**: `src/dmrgpy/pyitensor/chain.py:1688 (_scaled_hamiltonian_gs_anchored) and the twin native method src/dmrgpy/mpscpp3/chain_session.h::kpm_dynamical_correlator_truncated, dispatched from src/dmrgpy/kpmdmrg.py:106-121`
-- **Status**: GUARDED, not fixed -- Holzner's Eq. (41) diagnostic is checked and the worst regime raises, on both backends. Since 2026-12-19 the band between that and a healthy run warns naming kpm_scale, through the weight the filter removes from B|GS> and the doubling gap of the accelerated recursion (src/dmrgpy/kpmwindow.py, tests/test_kpm_energy_window_check.py); the curve is unchanged. See docs/known_issue_kpm_energy_truncation_window.md.
+- **Status**: GUARDED, not fixed -- Holzner's Eq. (41) diagnostic is checked and the worst regime raises, on both backends. Since 2026-12-19 the band between that and a healthy run warns naming kpm_scale, through what the filter removes from the first two moments and the doubling gap of the accelerated recursion (src/dmrgpy/kpmwindow.py), and the route filters t_0 = B|GS> and t_1 too, so that an exact filter gives ED on the window (the curve moved, docs/numerical_changes.md; tests/test_kpm_energy_window_check.py). The error of the local filter itself is left. See docs/known_issue_kpm_energy_truncation_window.md.
 
 **Expected**
 

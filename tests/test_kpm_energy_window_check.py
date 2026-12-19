@@ -1,12 +1,17 @@
-"""The check of the energy-filtered KPM (kpm_energy_truncate=True).
+"""The energy-filtered KPM (kpm_energy_truncate=True) and its check.
 
-When the window that kpm_scale sets is too small for the correlator, the
-filter keeps every moment below its bound and the curve comes back wrong
-and silent (docs/known_issue_kpm_energy_truncation_window.md). On the
-6-site Heisenberg chain, <Sz_0 Sz_0> at delta=0.1, the filtered curve is
-within 1% of ED on its own window at kpm_scale=0.7 and 9% to 22% off at
-0.5 (5% to 8% without the accelerated recursion), over ten starts on each
-backend. The route now warns naming kpm_scale, through the doubling gap
+Every vector of the filtered recursion is filtered, t_0 = B|GS> and t_1
+included, so that an exact filter gives ED on the window: on a 4-site
+Heisenberg chain with a decoupled spin in a field of 20, where the local
+filter is exact, the curve is ED on its window to 1e-12 while the window
+leaves 1.1% of the weight out; with t_0 and t_1 unfiltered it was 11% off.
+
+When the window is too small for the correlator, the local filter removes
+weight inside the window too, every moment stays below its bound, and the
+curve comes back wrong (docs/known_issue_kpm_energy_truncation_window.md).
+On the 6-site Heisenberg chain, <Sz_0 Sz_0> at delta=0.1, the filtered
+curve is within 1% of ED on its own window at kpm_scale=0.7 and 12% to
+24% off at 0.5. The route warns naming kpm_scale, through the doubling gap
 of the accelerated recursion, and through the weight its filter removes
 from Sz_0|GS> where there is no gap (kpm_accelerate=False). The check of
 the first two moments, which names kpmmaxm, runs on this route too.
@@ -25,12 +30,18 @@ VERSIONS = [pytest.param("python", id="python"), V3]
 DELTA = 0.1
 
 
-def _chain(version):
-    sc = spinchain.Spin_Chain([2] * 6, itensor_version=version)
+def _chain(version, decoupled=False):
+    """The 6-site Heisenberg chain, or a 4-site one with a decoupled fifth
+    spin in a field of 20, which widens the many-body band and not the
+    correlator of site 0."""
+    n = 5 if decoupled else 6
+    sc = spinchain.Spin_Chain([2] * n, itensor_version=version)
     h = 0
-    for i in range(5):
+    for i in range(n - 2 if decoupled else n - 1):
         h = h + sc.Sx[i] * sc.Sx[i + 1] + sc.Sy[i] * sc.Sy[i + 1] \
             + sc.Sz[i] * sc.Sz[i + 1]
+    if decoupled:
+        h = h + 20.0 * sc.Sz[4]
     sc.set_hamiltonian(h)
     return sc, h
 
@@ -54,13 +65,14 @@ def _ed_curve(sc, h, emin, emax, scale, n, es):
     mus = np.array([np.sum(w[keep] * np.cos(k * t)) for k in range(n)])
     _, y = kpmdmrg.dynamical_correlator_from_moments(
         mus, emin, emax, scale, n, es, delta=DELTA, origin=E[0])
-    return np.real(y)
+    return np.real(y), np.sum(w[~keep]) / np.sum(w)
 
 
-def _filtered(version, kpm_scale, accelerate):
+def _filtered(version, kpm_scale, accelerate, decoupled=False):
     """The filtered curve's largest distance to ED on its window, relative
-    to the peak, whether the window check warned, and its certificate."""
-    sc, h = _chain(version)
+    to the peak, whether the window check warned, its certificate, and the
+    share of the weight outside the window by ED."""
+    sc, h = _chain(version, decoupled)
     sc.kpm_energy_truncate = True
     sc.kpm_scale = kpm_scale
     sc.kpm_accelerate = accelerate
@@ -72,12 +84,27 @@ def _filtered(version, kpm_scale, accelerate):
     es = np.linspace(0.0, emax - emin, 300)
     _, y = kpmdmrg.dynamical_correlator_from_moments(
         mus, emin, emax, scale, n, es, delta=delta, origin=sc.e0)
-    ref = _ed_curve(sc, h, emin, emax, scale, n, es)
+    ref, outside = _ed_curve(sc, h, emin, emax, scale, n, es)
     err = np.max(np.abs(np.real(y) - ref)) / np.max(np.abs(ref))
     warned = any(issubclass(w.category, RuntimeWarning)
                  and "energy filter" in str(w.message)
                  and "kpm_scale" in str(w.message) for w in W)
-    return err, warned, sc.kpm_window_certificate
+    return err, warned, sc.kpm_window_certificate, outside
+
+
+@pytest.mark.parametrize("version", VERSIONS)
+@pytest.mark.parametrize("accelerate", [True, False])
+def test_an_exact_filter_gives_ed_on_its_window(version, accelerate):
+    """Where the local filter is exact, the filtered curve is ED on its
+    window although the window leaves 1.1% of the weight out, the doubling
+    identity holds, and the certificate reads that weight."""
+    err, warned, cert, outside = _filtered(version, 0.065, accelerate,
+                                           decoupled=True)
+    assert 5e-3 < outside < 5e-2
+    assert err < 1e-8, (err, cert)
+    assert abs(cert["weight_removed"] - outside) < 1e-8
+    if accelerate:
+        assert cert["doubling_gap"] < 1e-8
 
 
 @pytest.mark.parametrize("version", VERSIONS)
@@ -85,9 +112,9 @@ def test_the_doubling_gap_sees_a_window_too_small(version):
     """The default, accelerated recursion: silent at kpm_scale=0.7, where
     the curve agrees with ED, and warned at 0.5, where it does not, with
     the doubling gap above its tolerance."""
-    err, warned, cert = _filtered(version, 0.7, True)
+    err, warned, cert, _ = _filtered(version, 0.7, True)
     assert err < 2e-2 and not warned, (err, cert)
-    err, warned, cert = _filtered(version, 0.5, True)
+    err, warned, cert, _ = _filtered(version, 0.5, True)
     assert err > 5e-2 and warned, (err, cert)
     assert cert["doubling_gap"] > kpmwindow.KPM_WINDOW_GAP_TOL
 
@@ -95,22 +122,22 @@ def test_the_doubling_gap_sees_a_window_too_small(version):
 @pytest.mark.parametrize("version", VERSIONS)
 def test_the_weight_outside_sees_it_without_a_gap(version):
     """kpm_accelerate=False has no doubling gap: the weight the filter
-    removes from Sz_0|GS> is 1.4e-5 at kpm_scale=0.7 and 2.5e-2 at 0.5,
+    removes from Sz_0|GS> is 1.7e-5 at kpm_scale=0.7 and 2.5e-2 at 0.5,
     where the curve is off ED."""
-    err, warned, cert = _filtered(version, 0.7, False)
+    err, warned, cert, _ = _filtered(version, 0.7, False)
     assert err < 2e-2 and not warned, (err, cert)
-    err, warned, cert = _filtered(version, 0.5, False)
+    err, warned, cert, _ = _filtered(version, 0.5, False)
     assert err > 3e-2 and warned, (err, cert)
     assert cert["doubling_gap"] is None
-    assert cert["weight_removed"] > kpmdmrg.KPM_DOUBLING_TOL
+    assert cert["weight_removed"] > kpmwindow.KPM_WINDOW_WEIGHT_TOL
 
 
 @pytest.mark.parametrize("version", VERSIONS)
 def test_the_first_two_moments_see_kpmmaxm(version):
-    """t_0 and t_1 are not filtered, so the kpmmaxm check of every KPM
-    route holds here too: at kpmmaxm=4 the first two moments of the full
-    recursion are 2.6e-3 of the weight off ED, and the call warns naming
-    kpmmaxm."""
+    """The kpmmaxm check of every KPM route holds here too, on the
+    unfiltered t_0 and t_1: at kpmmaxm=4 the first moment of the full
+    recursion misses the weight inside the window by more than 1e-3 of the
+    total, and the call warns naming kpmmaxm."""
     sc, h = _chain(version)
     sc.kpm_energy_truncate = True
     sc.kpm_accelerate = False
@@ -122,8 +149,9 @@ def test_the_first_two_moments_see_kpmmaxm(version):
             sc.get_dynamical_correlator_moments(name=(A, A), delta=DELTA)
     E, w = _ed_poles(sc, h)
     x = scale * (E - 0.5 * (emin + emax))
-    off = max(abs(mus[0] - np.sum(w)), abs(mus[1] - np.sum(w * x)))
+    keep = np.abs(x) < 1.0
+    off = max(abs(mus[0] - np.sum(w[keep])),
+              abs(mus[1] - np.sum(w[keep] * x[keep])))
     assert off > 1e-3 * np.sum(w)
     assert any("first two moments" in str(m.message)
                and "kpmmaxm" in str(m.message) for m in W)
-

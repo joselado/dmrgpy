@@ -103,8 +103,9 @@ levels of smallest real part up to 16 sites (9 of 9 there on `"python"`, 8
 of 9 on v3 at maxm=30; its stored pair passes the certificate at maxm=64, at
 maxm=30 neither route does and the better pair is kept with a warning); the
 `kpm_energy_truncate` window problem outside its worst regime, which
-warns since 2026-12-19 but keeps its curve, and whose full recursion and
-cross pairs are read only through `t_0`
+warns since 2026-12-19 and filters `t_0` and `t_1` since the same day,
+whose error left is that of the local filter, and whose full recursion
+and cross pairs are read only through their first two moments
 (`docs/known_issue_kpm_energy_truncation_window.md`); the sliver just below
 `kpm_scale=1/2` where the elastic line is distorted while the moments are
 still under the bound; the truncated CVM regime (warned, about 2x the cost,

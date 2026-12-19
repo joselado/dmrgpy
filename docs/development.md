@@ -6812,8 +6812,9 @@ reports their largest difference relative to mu_0 as
 `kpm_doubling_gap`, and the call warns naming `kpmmaxm` when it is above
 `KPM_DOUBLING_TOL` = 1e-3 of the total weight. A cross correlator has no
 such second estimate at no cost, so it is not judged this way. The
-`kpm_energy_truncate` route reads the same gap with its own tolerance,
-together with the weight its filter removes from B|GS>
+`kpm_energy_truncate` route filters every vector, t_0 = B|GS>, t_1
+and the bra included, and reads the same gap with its own tolerance,
+together with what its filter removes from mu_0 and mu_1
 (`kpmwindow.py`, `docs/known_issue_kpm_energy_truncation_window.md`).
 The rules and their measurements are in `.claude/rules/dynamics.md`.
 

@@ -15849,21 +15849,42 @@ class Chain
         return {psi,stats};
         }
 
+    // psi filtered by kpm_energy_truncate() with the check of the vector it
+    // removes (check_kpm_truncation): every vector of the truncated
+    // recursions goes through here, t_0, t_1 and the bra included
+    MPS
+    kpm_filtered(MPS const& psi, MPO const& m, int dK, int n_sweeps, double threshold) const
+        {
+        double nrm_before = innerC(psi,psi).real();
+        auto tr = kpm_energy_truncate(psi,m,dK,n_sweeps,threshold);
+        check_kpm_truncation(nrm_before,tr.second.state_change_norm);
+        return tr.first;
+        }
+
     // Independent (not shared with kpm_moments_full/kpm_moments_accelerated
     // above) Chebyshev recursion with an energy-truncation call inserted
     // after every new vector is formed, before it is used for a moment or
     // fed into the next recursion step (mirrors the paper's own recursion
     // ordering, and pyitensor/chain.py's _kpm_moments_full/
     // _kpm_moments_accelerated wiring of the same call).
+    // t_0 = vi, t_1 = H' t_0 and the bra vj are filtered too, the bra by
+    // the same filter, so that a pair and its adjoint are read the same way
+    // and an autocorrelator gives the moments of the accelerated loop.
+    // Unfiltered, mu_0 and mu_1 kept the weight outside the window while
+    // every later moment had lost it (2026-12-19,
+    // docs/known_issue_kpm_energy_truncation_window.md).
     std::vector<std::complex<double>>
-    kpm_moments_truncated_full(MPO const& m, MPS const& vi, MPS const& vj, int n,
+    kpm_moments_truncated_full(MPO const& m, MPS const& vi0, MPS const& vj0, int n,
                       int kpmmaxm, double kpmcutoff, int dK, int n_sweeps, double threshold) const
         {
         std::vector<std::complex<double>> out;
         out.reserve(n+2);
+        auto vi = kpm_filtered(vi0,m,dK,n_sweeps,threshold);
+        auto vj = kpm_filtered(vj0,m,dK,n_sweeps,threshold);
         auto v = 1.0*vi;
         auto am = 1.0*vi;
         auto a = density_apply_mpo(m,v,{"MaxDim",kpmmaxm,"Cutoff",kpmcutoff});
+        a = kpm_filtered(a,m,dK,n_sweeps,threshold);
         auto ap = 1.0*a;
         double bound = std::sqrt(innerC(vi,vi).real()*innerC(vj,vj).real());
         out.push_back(innerC(vj,v));
@@ -15872,12 +15893,7 @@ class Chain
             {
             ap = density_apply_mpo(m,a,{"MaxDim",kpmmaxm,"Cutoff",kpmcutoff});
             ap = sum(2.0*ap,-1.0*am,{"MaxDim",kpmmaxm,"Cutoff",kpmcutoff});
-            {
-            double nrm_before = innerC(ap,ap).real();
-            auto tr = kpm_energy_truncate(ap,m,dK,n_sweeps,threshold);
-            check_kpm_truncation(nrm_before,tr.second.state_change_norm);
-            ap = tr.first;
-            }
+            ap = kpm_filtered(ap,m,dK,n_sweeps,threshold);
             out.push_back(innerC(vj,ap));
             check_kpm_moment(out.back(),bound);
             am = 1.0*a;
@@ -15917,13 +15933,17 @@ class Chain
                 100.*rel));
         }
 
+    // t_0 and t_1 filtered too, so that mu_0, mu_1 and the doubling
+    // formula read the filtered vectors (kpm_moments_truncated_full)
     std::vector<std::complex<double>>
-    kpm_moments_truncated_accelerated(MPO const& m, MPS const& vi, int n,
+    kpm_moments_truncated_accelerated(MPO const& m, MPS const& vi0, int n,
                             int kpmmaxm, double kpmcutoff, int dK, int n_sweeps, double threshold) const
         {
         std::vector<std::complex<double>> out;
         out.reserve(n+2);
+        auto vi = kpm_filtered(vi0,m,dK,n_sweeps,threshold);
         auto a = density_apply_mpo(m,vi,{"MaxDim",kpmmaxm,"Cutoff",kpmcutoff});
+        a = kpm_filtered(a,m,dK,n_sweeps,threshold);
         auto am = 1.0*vi;
         auto ap = 1.0*a;
         Cplx mu0 = innerC(vi,vi);
@@ -15939,12 +15959,7 @@ class Chain
             {
             ap = density_apply_mpo(m,a,{"MaxDim",kpmmaxm,"Cutoff",kpmcutoff});
             ap = sum(2.0*ap,-1.0*am,{"MaxDim",kpmmaxm,"Cutoff",kpmcutoff});
-            {
-            double nrm_before = innerC(ap,ap).real();
-            auto tr = kpm_energy_truncate(ap,m,dK,n_sweeps,threshold);
-            check_kpm_truncation(nrm_before,tr.second.state_change_norm);
-            ap = tr.first;
-            }
+            ap = kpm_filtered(ap,m,dK,n_sweeps,threshold);
             Cplx bk = 2.0*innerC(a,a) - mu0;
             Cplx bk1 = 2.0*innerC(a,ap) - mu1;
             out.push_back(bk);
