@@ -366,12 +366,14 @@ CLUSTER = 0.1 # poles closer than CLUSTER * width are one line
 # (operator_scale) is rounding: on a 7-site Kondo chain at maxm=4, in
 # one solve where X|GS> vanished, rounding lines were flagged (seen once).
 WEIGHT_FLOOR = 1e-12
-# A curve of expand_rounds="auto" whose largest value on es is at most
-# VANISHING_CURVE times the largest a curve of the operator scale can
-# reach, scale/(pi delta), vanishes: a pair the symmetry of H forbids, as
-# Cdag_up with Cdag_dn or S^z with S^x, gives 3e-7 to 5e-6 of it, with
-# weights of single poles up to 5e-2 that cancel, and the checks of the
-# rounds, read against its peak, would flag the noise.
+# A curve of expand_rounds="auto" that a conserved charge of H forbids
+# (forbidden_by_symmetry), as Cdag_up with Cdag_dn or S^z with S^x, comes
+# out at 3e-7 to 5e-6 of the largest curve of the operator scale,
+# scale/(pi delta), with weights of single poles up to 5e-2 that cancel,
+# and the checks of the rounds, read against its peak, would flag the
+# noise. Such a curve, at most VANISHING_CURVE of that largest one, is
+# marked rounds["vanishing"] and not warned; its certificate is left as
+# it is, and a weak pair that no charge forbids keeps every warning.
 VANISHING_CURVE = 1e-4
 
 
@@ -515,10 +517,35 @@ class collect_loose_poles:
         return False
 
 
+def forbidden_by_symmetry(self, A, B):
+    """True when a charge that H conserves makes <A delta(w-H) B> vanish on
+    a ground state of definite charge: no part of B of charge q meets a
+    part of A of charge -q (multioperatortk/charge.py). False whenever
+    that cannot be decided."""
+    try:
+        from .multioperatortk import charge
+        names = charge.conserved_qn_names(self,self.hamiltonian)
+        if not names: return False
+        ca = charge.charge_components(self,A,names)
+        cb = charge.charge_components(self,B,names)
+    except Exception:
+        return False
+    if not ca or not cb: return False
+    for qa,pa in ca.items():
+        for qb,pb in cb.items():
+            if all(x+y==0 for x,y in zip(qa,qb)) and not pa.is_zero() \
+                    and not pb.is_zero():
+                return False
+    return True
+
+
 def _rounds_warn(rounds):
     """True when the certificate of the rounds asks for a warning: the
     rounds did not converge, the Lanczos of the last round did not
-    converge the curve, or the guard on the state failed."""
+    converge the curve, or the guard on the state failed, on a curve that
+    no conserved charge forbids (rounds["vanishing"])."""
+    if rounds and rounds.get("vanishing"):
+        return False
     return bool(rounds) and (not rounds.get("converged")
                              or rounds.get("krylov_ok") is False
                              or rounds.get("state_ok") is False)
@@ -589,7 +616,9 @@ LOOSE_POLE_CURE_ROUNDS = ("This call ran the rounds of "
     "expand_rounds=\"auto\": in an expanded tangent space the spread of a "
     "pole can stay above the width where the curve has stopped moving, "
     "and the certificate of the rounds is the change of the curve between "
-    "the last two (info[\"rounds\"] with return_poles=True). Neither "
+    "the last two (info[\"rounds\"] with return_poles=True), read against "
+    "a tolerance that shrinks with expand_bonds below 16; with a smaller "
+    "expand_bonds, trust the warning before the rounds. Neither "
     "number sees the error of the ground state itself; the guard on the "
     "state does (\"state_ok\" there, a TaskRoundsWarning when it fails), "
     "and its cure is cutoff=0 with a larger maxm. Or use "
@@ -806,15 +835,14 @@ def get_poles(self,name=None,i=0,j=0,nkry=100,variance=False,pad_bonds=None,
             rounds_info=rounds)
     missing = ab-el-complex(np.sum(wt))
     if rounds is not None:
-        # a curve that vanishes on es has no peak to be off by a share of:
-        # its rounds, its Lanczos and its state are not checked
+        # a curve that a conserved charge forbids has no peak to be off by
+        # a share of: its certificate stays as it is, and it is not warned
         curve = (delta/(np.pi*((es[:,None]-np.asarray(ws)[None,:])**2
                                 +delta**2)))@np.asarray(wt)
         top = float(np.max(np.abs(curve))) if len(ws) else 0.0
-        rounds["vanishing"] = bool(top <= VANISHING_CURVE*scale/(np.pi*delta))
-        if rounds["vanishing"]:
-            rounds.update(converged=True, state_error=0.0, state_ok=True,
-                          krylov_change=0.0, krylov_ok=True)
+        rounds["vanishing"] = bool(
+                top <= VANISHING_CURVE*scale/(np.pi*delta)
+                and forbidden_by_symmetry(self,A,B))
     scale = max(abs(ab),abs(el)+float(np.sum(np.abs(wt))))
     if abs(missing)>1e-6*scale:
         import warnings
