@@ -7100,8 +7100,8 @@ What to know before touching it:
   site, since the floor grows with the length at fixed maxm like the
   whole variance, and not over delta^2, since the floor falls as 1/delta.
   Over 244 cells (J1-J2 and Hubbard at U = 2 and 8, 12 and 16 sites, maxm
-  4 to 32, delta 0.05 to 0.4, both backends) no curve more than 1e-2 off
-  was silent at 2e-2, and 19 of the 163 below it warned, against 44 for
+  4 to 32, delta 0.05 to 0.4, both backends) no floor above 1e-2 was
+  silent at 2e-2, and 19 of the 163 curves below it warned, against 44 for
   sigma^2/delta^2 and 42 per site at their best thresholds. On 24 sites
   of J1-J2 the auto call at maxm 8 is 4.1e-3 off and silent (0.019), and
   at maxm 5 and 6 1.1e-2 and 8.2e-3 off and warned (0.040, 0.033). Open:
@@ -7109,10 +7109,21 @@ What to know before touching it:
   that holds a small part of the Hilbert space may not show the shift of
   every line by dE, it may warn on a curve that is right; the
   spread is a stand-in that a spectrum in two far bands would make
-  lenient, and a call whose rounds fill the Hilbert space of a short
-  chain is Krylov-limited and silent (Hubbard at U = 8, 12 sites, nkry
-  100, delta 0.05: 1.4e-2 to 4.3e-2 off, 1.5e-3 at nkry 300), since the
-  two-site variance of a pole is zero there
+  lenient.
+
+  The rounds also check their last Lanczos (`task.krylov_change`): a
+  call whose rounds fill the Hilbert space of a short chain, or stop
+  because a round added nothing, has a change of 0 between rounds and
+  poles of zero two-site variance, and it was silent where nkry was too
+  small (Hubbard at U = 8, 12 sites, nkry 100, delta 0.05: up to 4.5e-2
+  off, 1.5e-3 at nkry 300). The curve of the first `KRYLOV_FRACTION` = 0.9
+  of the steps, from the leading block of the tridiagonal matrix rebuilt
+  from the Ritz pairs of `poles()`, is compared with the curve of all of
+  them; above `EXPAND_TOL` the rounds certificate carries `krylov_ok`
+  False and the `TaskRoundsWarning` names nkry. `get_poles` sets both
+  checks to passed for a correlator whose weights vanish
+  (`WEIGHT_FLOOR`), and the guard on the state reads the spread as at
+  least delta, since lines closer than delta are one line
   (`.claude/rules/dynamics.md`, `tests/test_task_ritz_rounds.py`).
 
 `tests/test_task_dynamical_correlator.py` pins the saturated case against

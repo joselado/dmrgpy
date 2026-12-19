@@ -88,8 +88,10 @@ below.
   change does not see the error of the state, so the rounds also warn
   (`TaskRoundsWarning`, maxm with `cutoff=0`) when sigma^2/(delta *
   spread of the poles) is above `task.STATE_TOL` = 2e-2, sigma^2 the
-  exact energy variance of the whole state; do NOT normalize it per site
-  or by delta^2, and do NOT read the change as an error bound
+  exact energy variance of the whole state, and naming nkry when the
+  curve of the last 10% of the Lanczos steps moved by more than
+  `EXPAND_TOL` (`task.krylov_change`); do NOT normalize the guard per
+  site or by delta^2, and do NOT read the change as an error bound
   (`test_task_ritz_rounds.py`).
 - `submode="CVM_explicit"` on v3 and `"python"` is the direct solve of
   the resolvent with its own bond dimension `cvm_maxm` and a certificate
@@ -355,60 +357,80 @@ below.
   that state. Before the guard below the rounds made such a call silent:
   on that chain at maxm = 8 on v3 the auto call was 0.217 off with no
   warning, in three solves out of three, where the plain call warns.
-  **The guard on the state** (`task.state_guard`, 2026-12-19, the
-  coordinator's ask before the merge). The exact spectrum of B on the
-  truncated state is read against its energy E = <H>, above E0 by dE,
-  and every line moves by about dE: the error of that floor was 0.7 to
-  1.0 times dE/delta on the Hubbard chain and 1.5 to 2.6 times on J1-J2.
-  dE = sigma^2/Delta, sigma^2 = <H^2> - <H>^2 the energy variance of the
-  whole state and Delta the energy of the excitations mixed into it, and
-  both are extensive: from 12 to 16 sites at fixed maxm the variance and
-  the floor grew together (16.4 and 15 times on Hubbard at maxm 32, 1.7
-  and 1.6 at maxm 8). So the guard is NOT normalized per site. It is
-  also not sigma^2/delta^2: at fixed
-  state the floor falls as delta^-0.6 to delta^-0.8 from delta 0.05 to
-  0.4, as dE/delta does where the lines are sharper than delta, so
-  sigma^2/delta^2 has to be set at 5e-2 to miss nothing and then warns
-  on 44 of 163 good curves. The guard reads sigma^2 exactly, by two layers
-  of the MPO on the site arrays (`task.state_variance`, any backend and
-  device, the dense value to 1e-6 in the test, JAX to 1.4e-14), takes
-  the spread of the returned poles (their standard deviation weighted
-  by |weight|, `pole_spread`) as a stand-in for Delta, and warns when
-  state_error = sigma^2/(delta * spread) is above `STATE_TOL` = 2e-2.
-  Measured over 244 cells (J1-J2 at J2 = 0.3 and the interleaved Hubbard
-  chain at U = 2 and 8, 12 and 16 sites, maxm 4 to 32, delta 0.05, 0.1,
-  0.2 and 0.4, both backends, the floor from the exact spectrum of B on
-  each state), the floor was 0.1 to 0.7 times state_error, every floor
-  above 1e-2 of the peak had state_error above 0.0245 (the closest:
-  1.15e-2 at 0.0245 and 1.02e-2 at 0.028), and at 2e-2 no curve more
-  than 1e-2 off is silent (the largest silent floor 9.8e-3), and 19 of
-  the 163 curves below 1e-2 warn. Per site, sigma^2/(N delta^2), the
-  best threshold warns on 42 of 163, and carrying the plain
-  TaskPoleWarning over when the rounds moved the curve by less than a
-  share of the plain error cannot work:
-  on the 16-site Hubbard chain at maxm 16 the rounds moved the curve by
-  0.27 and it stays 7.5e-2 off. On 24 sites of J1-J2 (delta 0.1, v3,
-  against the exact Lanczos of 2^24 states) the auto call is 4.1e-3 off
-  at maxm 8 with state_error 0.019, silent, and 1.1e-2 and 8.2e-3 off at
-  maxm 5 and 6 with 0.040 and 0.033, warned (the rounds also stopped at
-  their cap there). Beyond that the tangent space holds a smaller part of
-  the Hilbert space, the shift of every line by dE may not appear in it,
-  and the guard may warn where the curve is right; not measured. The
-  variance costs N chi^3 D^2 d: 0.02
-  to 8 s up to 40 sites at maxm 128 (D = 8), 40 s at 100 sites, and on
-  a chain with couplings to the sixth neighbour (D = 20, 40 sites) 11 s
-  at maxm 64 and 75 s at maxm 128, against 8 and 60 s for the sketched
-  residual of the sessions and 11 and 77 s for the ground state itself;
-  the rounds cost far more. The spread is a stand-in, not the energy of
-  the error: a spectrum of B in two bands far apart would make it large
-  and the guard lenient, which was not measured. The text of the warning
-  is `info["rounds"]["warning"]`, and `get_stm_spectrum` collects the
-  guard with the rounds (`worst_rounds`) and warns once. A second silent
-  case is not the state's and is open: on the 12-site Hubbard chain at
-  U = 8 on "python" the rounds fill the Hilbert space (4095 states),
-  where the two-site variance of a pole is zero, and nkry = 100 leaves
-  the curve 1.4e-2 to 4.3e-2 off at delta = 0.05 with no warning;
-  nkry = 300 gives 1.5e-3, the floor. `TaskPoleWarning` reads the two-site
+  **The guard on the state** (`task.state_guard`, 2026-12-19, asked for
+  before the merge). The exact spectrum of B on the truncated state is
+  read against its energy E = <H>, above E0 by dE, and every line moves
+  by about dE: the error of that floor was 0.7 to 1.0 times dE/delta on
+  the Hubbard chain and 1.5 to 2.6 times on J1-J2. dE = sigma^2/Delta,
+  sigma^2 = <H^2> - <H>^2 the energy variance of the whole state and
+  Delta the energy of the excitations mixed into it, and both are
+  extensive: from 12 to 16 sites at fixed maxm the variance and the
+  floor grew together (16.4 and 15 times on Hubbard at maxm 32, 1.7 and
+  1.6 at maxm 8). So the guard is NOT normalized per site. It is also
+  not sigma^2/delta^2: at fixed state the floor falls as delta^-0.6 to
+  delta^-0.8 from delta 0.05 to 0.4, as dE/delta does where the lines
+  are sharper than delta, so sigma^2/delta^2 has to be set at 5e-2 to
+  miss nothing and then warns on 44 of 163 good curves. The guard reads
+  sigma^2 exactly, by two layers of the MPO on the site arrays
+  (`task.state_variance`, any backend and device, the dense value to
+  1e-6 in the test, JAX to 1.4e-14), takes the spread of the returned
+  poles (their standard deviation weighted by |weight|, `pole_spread`,
+  at least delta) as a stand-in for Delta, and warns when state_error =
+  sigma^2/(delta * spread) is above `STATE_TOL` = 2e-2. Measured over
+  244 cells (J1-J2 at J2 = 0.3 and the interleaved Hubbard chain at U =
+  2 and 8, 12 and 16 sites, maxm 4 to 32, delta 0.05, 0.1, 0.2 and 0.4,
+  both backends, the floor from the exact spectrum of B on each state),
+  the floor was 0.1 to 0.7 times state_error, every floor above 1e-2 of
+  the peak had state_error above 0.0245 (the closest: 1.15e-2 at 0.0245
+  and 1.02e-2 at 0.028), so at 2e-2 no floor above 1e-2 is silent (the
+  largest silent floor 9.8e-3; at 0.7 times state_error a floor of
+  1.4e-2 could be), and 19 of the 163 curves below 1e-2 warn. Per site,
+  sigma^2/(N delta^2), the best threshold warns on 42 of 163. Carrying
+  the plain TaskPoleWarning over when the rounds moved the curve by less
+  than a share of the plain error cannot work, even with the exact plain
+  error: the silent auto curves above 1e-2 had moved by 0.49 to 2.9
+  times it, the good ones by 0.9 to 1.0 (any share misses 32 or more, or
+  warns on 51 or more). On 24 sites of J1-J2 (delta 0.1, v3, against the
+  exact Lanczos of 2^24 states) the auto call is 4.1e-3 off at maxm 8
+  with state_error 0.019, silent, and 1.1e-2 and 8.2e-3 off at maxm 5
+  and 6 with 0.040 and 0.033, warned (the rounds also stopped at their
+  cap there); error over state_error was 0.44, 0.21, 0.20 and 0.21 at
+  12, 16, 20 and 24 sites at maxm 8. Beyond that the tangent space holds
+  a smaller part of the Hilbert space, the shift of every line by dE may
+  not appear in it, and the guard may warn where the curve is right, not
+  measured: on 100 sites of Hubbard at maxm 128 and cutoff 0, sigma^2 =
+  1.7e-3 gives about 0.02 at delta 0.1 and 0.04 at 0.05. The variance
+  costs N chi^3 D^2 d: 0.02 to 8 s up to 40 sites at maxm 128 (D = 8),
+  40 s at 100 sites, and on a chain with couplings to the sixth
+  neighbour (D = 20, 40 sites) 11 s at maxm 64 and 75 s at maxm 128,
+  against 8 and 60 s for the sketched residual of the sessions and 11
+  and 77 s for the ground state itself; the rounds cost far more. The
+  spread is a stand-in, not the energy of the error: a spectrum of B in
+  two bands far apart would make it large and the guard lenient, which
+  was not measured. The text of the warning is
+  `info["rounds"]["warning"]`, `get_poles` passes both checks for a
+  correlator whose weights vanish, and `get_stm_spectrum` collects the
+  checks with the rounds (`worst_rounds`) and warns once. **The Krylov
+  check of the rounds** (`task.krylov_change`, the same day). When a
+  round adds nothing the change between rounds is 0 and certifies
+  nothing, and in a tangent space that holds the Hilbert space of a
+  short chain the two-site variance of a pole is 0, so a Lanczos of nkry
+  steps that had not converged the curve was silent: on the 12-site
+  Hubbard chain at U = 8 on "python" (delta 0.05 and 0.1, nkry = 100) 5
+  of 30 calls were 1.2e-2 to 4.5e-2 off with the state guard silent, and
+  nkry = 300 brings them to the floor (1.4e-3 to 1.5e-3).
+  `krylov_change` compares the curve of the first `KRYLOV_FRACTION` =
+  0.9 of the steps with that of all of them, at no cost (the leading
+  block of the tridiagonal matrix rebuilt from the Ritz pairs), and the
+  rounds warn naming nkry above `EXPAND_TOL`. On those 5 calls it was
+  1.1e-2 to 4.8e-2, 1.0 to 1.1 times the error, and over 100 calls
+  (J1-J2 and Hubbard at U = 2 and 8, 12 and 16 sites, delta 0.05 and
+  0.1, both backends) it flagged 10 of the 61 curves below 1e-2 that the
+  state guard leaves silent, each 1.6e-3 to 6.9e-3 off with a floor 3 to
+  2000 times lower, a Krylov error too; the first half of the steps
+  flags 47 of them. Do NOT read the change of a round that added nothing
+  as a certificate.
+  `TaskPoleWarning` reads the two-site
   variance in an auto call as in a plain one, with its own cure text
   (`LOOSE_POLE_CURE_ROUNDS`): the spread of a heavy pole does not follow
   the error in an expanded space, and on 24 sites 3 to 4 lines stay
