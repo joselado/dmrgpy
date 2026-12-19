@@ -7077,10 +7077,42 @@ What to know before touching it:
   round before. It does not see the error of the ground state: on the
   12-site interleaved Hubbard chain at maxm = 16 the rounds converge and
   the curve stays 3e-2 to 6e-2 off, the exact spectrum of B on that state,
-  and at maxm = 8 on v3 the auto call is 0.217 off with no warning at
-  all, where the plain call warns. A warning on this floor of the state
-  is open: the error of the floor was 1.1 to 4.1 times the variance of
-  the state on the Hubbard chain and 3.7 to 131 times on the J1-J2 chain
+  and at maxm = 8 on v3 the auto call was 0.217 off with no warning at
+  all, where the plain call warns.
+
+  So the rounds come with a guard on the state, `task.state_guard`,
+  called by `correlator_poles` after `expansion_rounds` on every backend.
+  That floor is the spectrum read against the energy of the truncated
+  state, above E0 by dE = sigma^2/Delta (sigma^2 the energy variance of
+  the whole state, Delta the energy of the excitations mixed into it),
+  and its error was 0.7 to 2.6 times dE/delta. `task.state_variance`
+  computes sigma^2 exactly on the site arrays, by one left sweep with two
+  layers of the MPO (N chi^3 D^2 d, memory chi^2 D^2, on `backend.xp()`);
+  `pole_spread`, the standard deviation of the returned poles weighted
+  by |weight|, stands in for Delta. The guard fails when sigma^2/(delta *
+  spread) is above `task.STATE_TOL` = 2e-2, and its fields go into
+  `info["rounds"]` (`state_variance`, `pole_spread`, `state_error`,
+  `state_tol`, `state_ok`). `taskdmrg.warn_unconverged_rounds` then
+  raises the `TaskRoundsWarning`, naming maxm with `cutoff=0`, and puts
+  its text in `info["rounds"]["warning"]`; `get_poles` returns the fields
+  without a warning, and `get_stm_spectrum` merges the guard of its
+  correlators in `worst_rounds` and warns once. The variance is not per
+  site, since the floor grows with the length at fixed maxm like the
+  whole variance, and not over delta^2, since the floor falls as 1/delta.
+  Over 244 cells (J1-J2 and Hubbard at U = 2 and 8, 12 and 16 sites, maxm
+  4 to 32, delta 0.05 to 0.4, both backends) no curve more than 1e-2 off
+  was silent at 2e-2, and 19 of the 163 below it warned, against 44 for
+  sigma^2/delta^2 and 42 per site at their best thresholds. On 24 sites
+  of J1-J2 the auto call at maxm 8 is 4.1e-3 off and silent (0.019), and
+  at maxm 5 and 6 1.1e-2 and 8.2e-3 off and warned (0.040, 0.033). Open:
+  beyond 24 sites the guard is not measured, and since a tangent space
+  that holds a small part of the Hilbert space may not show the shift of
+  every line by dE, it may warn on a curve that is right; the
+  spread is a stand-in that a spectrum in two far bands would make
+  lenient, and a call whose rounds fill the Hilbert space of a short
+  chain is Krylov-limited and silent (Hubbard at U = 8, 12 sites, nkry
+  100, delta 0.05: 1.4e-2 to 4.3e-2 off, 1.5e-3 at nkry 300), since the
+  two-site variance of a pole is zero there
   (`.claude/rules/dynamics.md`, `tests/test_task_ritz_rounds.py`).
 
 `tests/test_task_dynamical_correlator.py` pins the saturated case against
