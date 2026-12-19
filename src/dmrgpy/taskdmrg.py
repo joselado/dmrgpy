@@ -480,24 +480,41 @@ def loose_poles(ws, wt, var, share, width, floor=0., ref=None):
 # The lists of the open collect_loose_poles blocks, innermost last: a
 # warning found inside such a block goes to its list, and the block
 # warns once at its end (get_stm_spectrum over its channels,
-# zaverage_stm_spectrum over its twists).
+# zaverage_stm_spectrum over its twists). _ROUNDS_COLLECTORS is the same
+# for the certificates of unconverged rounds of expand_rounds="auto".
 _COLLECTORS = []
+_ROUNDS_COLLECTORS = []
 
 
 class collect_loose_poles:
     """with collect_loose_poles() as found: ... collects the flagged lines
     of every TASK call inside the block into found, instead of a warning
-    per call; warn_loose_poles(found, where) then warns once."""
+    per call; warn_loose_poles(found, where) then warns once. The
+    certificates of rounds of expand_rounds="auto" that did not converge
+    go to the attribute rounds of the block, for one
+    warn_unconverged_rounds(worst_rounds(block.rounds), where)."""
     def __enter__(self):
-        self.found = []
+        self.found, self.rounds = [], []
         _COLLECTORS.append(self.found)
+        _ROUNDS_COLLECTORS.append(self.rounds)
         return self.found
     def __exit__(self, *exc):
-        for k in range(len(_COLLECTORS)-1,-1,-1):
-            if _COLLECTORS[k] is self.found:
-                del _COLLECTORS[k]
-                break
+        for stack, item in ((_COLLECTORS, self.found),
+                            (_ROUNDS_COLLECTORS, self.rounds)):
+            for k in range(len(stack)-1,-1,-1):
+                if stack[k] is item:
+                    del stack[k]
+                    break
         return False
+
+
+def worst_rounds(found):
+    """The certificate of the rounds with the largest last change among
+    the unconverged ones collected, or None."""
+    found = [r for r in found if r and not r.get("converged")]
+    if not found: return None
+    return max(found, key=lambda r: -1.0 if r.get("change") is None
+               else r["change"])
 
 
 def _caller_stacklevel():
@@ -525,11 +542,14 @@ def _caller_stacklevel():
 LOOSE_POLE_CURE = ("Enlarge the tangent space. First pass cutoff=0 with a "
     "larger maxm, so that the bonds of the ground state, and the tangent "
     "space with them, follow maxm (at the default cutoff they stop growing "
-    "once the Schmidt values fall below it). Or pass expand_bonds=16 with "
-    "expand_rounds=\"auto\", which adds directions round by round, fed "
-    "by the poles that carry the curve, until the curve stops moving "
-    "(pad_bonds=\"full\" on a short chain). nkry does not move such a "
-    "pole. If the warning stays, use submode=\"CVM_explicit\".")
+    "once the Schmidt values fall below it); this also improves the ground "
+    "state. Or pass expand_bonds=16 with expand_rounds=\"auto\", which "
+    "adds directions round by round, fed by the poles that carry the "
+    "curve, until the curve stops moving (pad_bonds=\"full\" on a short "
+    "chain); the rounds do not remove an error of the ground state itself, "
+    "and the warning can then go silent on it, so check such a curve "
+    "against a larger maxm. nkry does not move such a pole. If the warning "
+    "stays, use submode=\"CVM_explicit\".")
 # The same for a call that ran the rounds of expand_rounds="auto": there
 # the spread of a heavy pole stayed at 0.13 to 0.35 while the error fell
 # by 10 to 100 (16 sites, the plan above), so the warning can stay on a
@@ -557,6 +577,9 @@ def warn_unconverged_rounds(rounds, where):
     converge, nothing otherwise (rounds is their certificate dict, or
     None for a call without them)."""
     if not rounds or rounds.get("converged"):
+        return
+    if _ROUNDS_COLLECTORS:
+        _ROUNDS_COLLECTORS[-1].append(rounds)
         return
     import warnings
     from .pyitensor import task

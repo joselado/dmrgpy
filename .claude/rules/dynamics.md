@@ -357,13 +357,20 @@ below.
   chain (12 and 16 sites, maxm 8 to 32, 16 cells) and 3.7 to 131 times
   on the J1-J2 chain (9 cells, the ratio growing as the state improves),
   the two-site part of sigma^2 is 15% of it on the 16-site Hubbard chain
-  at maxm = 16, and sigma^2 grows with the length of the chain; only
-  delta = 0.1 was measured, so no warning was built (the author's pick:
-  warn only if a rule holds up). `TaskPoleWarning` reads the two-site
+  at maxm = 16, and sigma^2 grows with the length of the chain. The
+  floor was never below sigma^2, and sigma^2 = 3e-3 splits the floors
+  above and below 1e-2 of the peak on every cell measured, which makes
+  it a candidate; but only delta = 0.1 and 12 to 16 sites were measured,
+  and TASK does not compute the full sigma^2 today, so no warning was
+  built (the author's pick: warn only if a rule holds up). `TaskPoleWarning` reads the two-site
   variance in an auto call as in a plain one, with its own cure text
   (`LOOSE_POLE_CURE_ROUNDS`): the spread of a heavy pole does not follow
   the error in an expanded space, and on 24 sites 3 to 4 lines stay
-  flagged after converged rounds (11 to 24 plain). The routes with no
+  flagged after converged rounds (11 to 24 plain). The plain cure text
+  names the rounds and says that they do not remove an error of the
+  state. `get_stm_spectrum` collects the rounds of its four correlators
+  (`collect_loose_poles`, `worst_rounds`) and warns once, with the cure
+  text of the rounds for its loose poles. The routes with no
   curve of one correlator (`session_spectrum`, `zaverage.stm_poles`,
   `zaverage_stm_spectrum`) refuse "auto"; `get_poles` takes it with
   `es=` and `delta=`. On a device the padded kernels are built again

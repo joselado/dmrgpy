@@ -1461,15 +1461,19 @@ def get_stm_spectrum(fc, es, delta=None, imp=None, site=None, U=0.0, q=0.0,
     extra = dict(return_poles=True, variance="relevant") if check else {}
     out, lost, rule = np.zeros(len(es)), 0.0, 0.0
     from . import taskdmrg
-    loose = []
+    from .pyitensor.task import auto_rounds
+    loose, rounds = [], []
     for X in tunneling_operators(fc, imp=imp, site=site, U=U, q=q):
         Xd = X.get_dagger() # the operator that removes the electron
         for name, x in (((Xd, X), es), ((X, Xd), -es[::-1])):
             # the TASK pole check of the four correlators warns once,
-            # below, with the hole poles at their bias -omega
-            with taskdmrg.collect_loose_poles() as found:
+            # below, with the hole poles at their bias -omega, and so do
+            # the rounds of expand_rounds="auto"
+            block = taskdmrg.collect_loose_poles()
+            with block as found:
                 r = fc.get_dynamical_correlator(mode=mode, submode=submode,
                             name=name, es=x, delta=delta, **kwargs, **extra)
+            rounds += block.rounds
             sign = 1.0 if x is es else -1.0
             loose += [dict(d, omega=sign*d["omega"]) for d in found]
             c = np.real(r[1])
@@ -1487,7 +1491,11 @@ def get_stm_spectrum(fc, es, delta=None, imp=None, site=None, U=0.0, q=0.0,
     top = float(np.max(np.abs(out))) if len(out) else 0.0
     loose = [dict(d, share=d["height"]/top) for d in loose
              if top > 0.0 and d["height"] > taskdmrg.POLE_SHARE*top]
-    taskdmrg.warn_loose_poles(loose, "get_stm_spectrum")
+    taskdmrg.warn_unconverged_rounds(taskdmrg.worst_rounds(rounds),
+                                     "get_stm_spectrum")
+    taskdmrg.warn_loose_poles(loose, "get_stm_spectrum", cure=(
+        taskdmrg.LOOSE_POLE_CURE_ROUNDS
+        if auto_rounds(kwargs.get("expand_rounds", 1)) else None))
     return es, out
 
 

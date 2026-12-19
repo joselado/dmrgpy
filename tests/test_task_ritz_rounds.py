@@ -127,7 +127,10 @@ def test_ritz_rounds_on_the_interleaved_hubbard_chain(version):
     """c^dag_up of a middle orbital of the Hubbard chain of 6 orbitals
     (U = 2, every hopping skips a site) at maxm=20: plain TASK is 1.2e-2
     of the peak off the exact curve, and the rounds give 3.2e-3, the error
-    of the state itself, on both backends and over three solves each."""
+    of the state itself, on both backends and over three solves each.
+    This is the second model of the agreement with ED; two integer rounds
+    reach the same here, so the feed itself is pinned by the J1-J2 test
+    above only."""
     fc = hubbard(6, version, 20)
     with warnings.catch_warnings():
         warnings.simplefilter("ignore", RuntimeWarning)
@@ -150,7 +153,8 @@ def test_ritz_rounds_at_16_sites(model, version):
     integer rounds 5.2e-2, and the rounds 2.2e-4; on the Hubbard chain of 8
     orbitals at maxm=32 plain TASK is 2.3e-2 off and the rounds 1.3e-3,
     where the exact spectrum of B on the state is 7.1e-4 off ("python",
-    d22). Full suite only."""
+    d22), and two integer rounds give 2.6e-3, so on this model the case
+    checks the agreement, not the feed. Full suite only."""
     if model == "j1j2":
         chain = j1j2(16, version, 16)
         B = chain.Sz[8]
