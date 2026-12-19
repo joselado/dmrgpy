@@ -4935,3 +4935,107 @@ and 6e-12 to 2e-11 now. On the PT chain the error went from 5.7e-6 to
 contraction, 1 to 4 ms against 3 to 7 s for the pair. A failed
 imaginary-time route now warns (`UserWarning`) naming the switch to
 NH-DMRG, where it printed under `verbose` before.
+
+## The 2026-12-19 check of the energy-filtered KPM
+
+No number changes. A KPM call with `kpm_energy_truncate=True` (v3 and
+"python") now checks its moments and warns naming `kpm_scale` when the
+window is too small for the correlator, where it used to return a wrong
+curve with no warning (`docs/known_issue_kpm_energy_truncation_window.md`).
+The warning is a `RuntimeWarning`, and the numbers are kept as
+`chain.kpm_window_certificate`. As first committed it fired on the
+weight the filter removes from B|GS>, the change of its first moment or
+the share of either vector it removes above 1e-3, or on the doubling gap
+of the accelerated recursion above 3e-2. With those values the 6-site
+Heisenberg chain, `<Sz_0 Sz_0>` at `delta=0.1`, was silent at the default
+`kpm_scale=0.7`, where the curve was within 0.7% of ED on its own window,
+and warned at 0.6 and below, where it was 9% to 51% off; at `delta=0.05`
+it warned at 0.7 in 26 of 30 starts on v3 and 2 of 30 on "python", with
+the curve 0.9% to 1.3% off. The tolerances that hold now, 3e-4 and
+1.5e-2, and what they warn on are at the end of the next section. The filtered route also runs the check of
+its first two moments against the exact ones, which warns naming
+`kpmmaxm`, as on every other KPM route. On v3 the gap needs the extension
+rebuilt (`python install.py --extension-only`). The numbers of the check after the filter of
+`t_0` and `t_1`, the same day, are in the next section.
+
+## The 2026-12-19 filter of t_0 and t_1 in the energy-filtered KPM
+
+The curve of `kpm_energy_truncate=True` moves, on v3 and "python". The
+route filtered the Chebyshev vectors from `t_2` on, so `mu_0` and `mu_1`
+kept the weight outside the window while every later moment had lost it,
+and the doubling formula carried that difference into every moment. It
+now filters `t_0 = B|GS>`, `t_1` and the bra of a cross pair too, before
+they give a moment or feed the recursion
+(`docs/known_issue_kpm_energy_truncation_window.md`). With an exact
+filter the curve is now ED on its window: on a 4-site Heisenberg chain
+with a decoupled spin in a field of 20, `<Sz_0 Sz_0>` at `delta=0.1`,
+where the window at `kpm_scale` 0.08 and 0.065 leaves 1.1% of the weight
+out, the curve was 6.7% to 11% of the peak off ED on its window
+(accelerated recursion) and 2.3% to 3.6% (full recursion), and it is
+within 1e-12 now. At 0.05 the same call raised, since the filter wiped
+out a later vector, and it now returns ED on the window with a warning.
+
+How far the curve moves, as the largest difference of the curves before
+and after relative to the peak, on the accelerated recursion at
+`delta=0.1`, one start per backend:
+
+- 6-site Heisenberg chain, `<Sz_0 Sz_0>`: 2e-3 at `kpm_scale=0.7`,
+  inside the spread over starts (the error to ED is 0.4% to 0.75% over 20
+  starts on v3), 2e-3 to 2e-2 at 0.65, 3e-2 at 0.6, and 6e-2 to 0.18 of
+  the peak from 0.58 to 0.45.
+- 10-site J1-J2 chain at J2=0.3, `<Sz_4 Sz_4>`: 1e-4 to 3e-4 at 0.7,
+  1e-3 to 3e-3 at 0.6, 6e-3 at 0.5, 1.4e-2 to 2.4e-2 at 0.45, 4e-2 to
+  7e-2 at 0.4, and 0.2 to 1.35 of the peak at 0.35 and 0.3, where the
+  line at the window edges, up to 1.5 of the peak, drops to 0.17 to 0.3.
+- 10-site spinless chain with first- and second-neighbour hopping and V,
+  `<C_4 Cdag_4>`: 5e-5 at 0.7, 2e-4 to 7e-4 at 0.6, 1e-3 to 3e-3 at 0.5
+  and 0.45, 5e-3 to 1.4e-2 at 0.4 and 0.35, 7e-2 at 0.3 and 0.11 at 0.25.
+- 14 sites at 0.45, `<Sz_7 Sz_7>`, where 3e-6 to 4e-6 of the weight lies
+  outside the window, single runs that moved both ways: at `maxm=32` the
+  J1-J2 chain went from 0.6% and 0.4% off ("python" and v3) to 0.4%, and
+  the Heisenberg chain from 1.7% and 3.6% to 1.5% and 2.6%; at `maxm=64`
+  the J1-J2 chain went from 0.4% and 2.4% to 1.1% and 5.2%, and the
+  Heisenberg chain from 1.7% and 5.2% to 1.9% and 3.4%.
+
+Inside the band where the local filter removes weight in the window, the
+curve does not always come closer to ED: of 25 single runs more than 1% off
+before, 15 came closer and 10 moved away. Over 10 starts on v3 the
+t-t'-V chain at 0.3 was 2.3% to 5.2% off and is 5.2% to 8.5% off now, the
+J1-J2 chain at 0.45 1.2% to 2.1% and now 1.9% to 2.4%, and the 6-site
+chain at 0.5 20% to 22% and now 23.5%; all of them warn, before and
+after. The 6-site chain at
+0.45 on the full recursion on v3 raises now. `kpmmaxm=8` on the J1-J2
+chain at 0.7 does not move (13% and 11% off, the first warned).
+
+The check reads the route's own filtered `mu_0` and `mu_1` now
+(`weight_removed` and `first_moment_change` of
+`chain.kpm_window_certificate`), and the doubling gap is zero for an exact
+filter (1e-14 on the decoupled chain, 2.7e-2 to 6.5e-2 before). The
+J1-J2 chain at 0.5 warned from then on, at 0.6% to 1.0% off, through the
+change of `mu_1` (1.4e-3 to 1.8e-3); it was silent. With the tolerances of
+that commit, 1e-3 on the first-moment readings and 3e-2 on the gap, the
+6-site chain at the default `kpm_scale=0.7` was silent at `delta` 0.1
+and 0.2, and at `delta=0.05` warned in 38 of 40 starts on v3 and 0 of 20
+on "python", with the curve 1.0% to 1.2% off. The tolerances changed
+again the same day (below).
+
+The same day the author picked new tolerances for the two readings,
+in two steps: `KPM_WINDOW_GAP_TOL` 1.5e-2 (was 3e-2) and
+`KPM_WINDOW_WEIGHT_TOL` 3e-4 (was 1e-3), then 1e-4, after repeated runs
+of the 14-site J1-J2 chain at `kpm_scale=0.45`, `maxm=32` on v3 were 0.5%
+to 2.9% off and silent at 3e-4. No curve changes; more calls warn. With
+1.5e-2 and 1e-4, over 611 runs and starts on 6 to 14 sites, the largest
+silent error is 1.7%, and the only silent curves above 2% are on the full
+recursion where `kpmmaxm` cuts the later vectors (11%), where 3.5% was
+silent at the first values. The 6-site chain at 0.75 (2.9% off), the
+14-site chains at 0.45 and the 14-site J1-J2 runs at 2.9% now warn, and so
+do some curves 0.1% to 1% off (the t-t'-V chain at 0.4 and 0.45, the
+J1-J2 chain at 0.5 and 0.6, the 6-site chain at 0.8, 10 of the 290 runs
+within 1% newly at the step from 3e-4 to 1e-4). At the default `kpm_scale=0.7` the 6-site chain warns in every
+start at `delta=0.05` on both backends and in a few starts on v3 at
+`delta=0.1` (at least 2 of 80), and stays silent at `delta=0.2`. In the
+same change the warning names `kpmmaxm` first when the gap fires alone,
+the certificate is set to None at the start of every correlator and
+distribution call of the chain, DMRG and ED, and the readings apply t_1
+by density matrices, as the route does, where a sketched t_1 moved
+`first_moment_change` by up to 2.1e-5 on v3 at 14 sites.

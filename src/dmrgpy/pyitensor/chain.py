@@ -3871,6 +3871,23 @@ class Chain:
                 "meaningless. Raise kpm_scale, or set "
                 "kpm_energy_truncate=False." % (100.*change/nrm_before))
 
+    def _kpm_filter_start(self, psi, m, grading=None):
+        """A filtered copy of a vector that starts the KPM recursion, t_0 =
+        B|GS>, the bra A^dagger|GS> of a cross pair or t_1 = H' t_0, under
+        kpm_energy_truncate, and psi itself when it is off. The recursion
+        filters every later vector; with t_0 and t_1 left unfiltered, mu_0
+        and mu_1 kept the weight outside the window while every later moment
+        had lost it, and the doubling formula carried that difference into
+        every moment, a line at the window edges (2026-12-19,
+        docs/known_issue_kpm_energy_truncation_window.md)."""
+        if not self.kpm_energy_truncate:
+            return psi
+        out = psi.copy()
+        self._maybe_energy_truncate(out, m)
+        if grading is not None:
+            self._kpm_project(out, grading)  # the truncation leaks too
+        return out
+
     def _chebyshev_step(self, m, a, am, kpmcutoff, kpmmaxm, grading=None):
         """2 m|a> - |am>, as the apply of m truncated to kpmmaxm and then
         the sum truncated to kpmmaxm, projected on the sector of grading
@@ -3932,11 +3949,19 @@ class Chain:
 
     def _kpm_moments_full(self, m, vi, vj, n, kpmmaxm, kpmcutoff, grading=None):
         out = []
+        # under kpm_energy_truncate t_0, t_1 and the bra are filtered too,
+        # the bra by the same filter, so that a pair and its adjoint are
+        # read the same way and an autocorrelator gives the moments of the
+        # accelerated recursion
+        same = vj is vi
+        vi = self._kpm_filter_start(vi, m, grading)
+        vj = vi if same else self._kpm_filter_start(vj, m, grading)
         v = vi * 1.0
         am = vi * 1.0
         a = self._apply_mpo_with(m, v, kpmcutoff, kpmmaxm)
         if grading is not None:
             self._kpm_project(a, grading)
+        a = self._kpm_filter_start(a, m, grading)
         # legitimate moments <vj|T_k|vi> are bounded by ||vi||*||vj||
         # (NOT by the zeroth moment <vj|vi>, which can be ~0 for a
         # near-orthogonal cross-correlator pair)
@@ -3956,9 +3981,13 @@ class Chain:
 
     def _kpm_moments_accelerated(self, m, vi, n, kpmmaxm, kpmcutoff, grading=None):
         out = []
+        # t_0 and t_1 filtered too under kpm_energy_truncate, so that mu_0,
+        # mu_1 and the doubling formula read the filtered vectors
+        vi = self._kpm_filter_start(vi, m, grading)
         a = self._apply_mpo_with(m, vi, kpmcutoff, kpmmaxm)
         if grading is not None:
             self._kpm_project(a, grading)
+        a = self._kpm_filter_start(a, m, grading)
         am = vi * 1.0
         mu0 = inner(vi, vi)
         mu1 = inner(vi, a)
@@ -3985,8 +4014,9 @@ class Chain:
             self._check_kpm_moment(bk1, bound)
             am = a * 1.0
             a = ap * 1.0
-        if not self.kpm_energy_truncate:
-            self.kpm_doubling_gap = kpm_doubling_gap(out, direct)
+        # on the energy-filtered route too: kpmwindow.py judges it against
+        # its own tolerance, and v3's filtered loop stores it the same way
+        self.kpm_doubling_gap = kpm_doubling_gap(out, direct)
         return out
 
     @staticmethod

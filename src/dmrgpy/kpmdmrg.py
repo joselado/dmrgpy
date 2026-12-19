@@ -281,6 +281,7 @@ def dynamical_correlator_moments(self,name=None,delta=1e-1,i=0,j=0,**kwargs):
     # direct callers (get_dynamical_correlator_moments, fermionchain.get_gr)
     # and in dynamics.get_dynamical_correlator for the public route
     n_scale = check_kpm_arguments(self,delta=delta,**kwargs)
+    self.kpm_window_certificate = None # set by the filtered route's check
     if self.kpm_extrapolate: delta = delta*self.kpm_extrapolate_factor
     # the chain's current state on both sides and the Hamiltonian on the
     # session, not a bare get_gs(): that is what makes a direct caller see
@@ -343,6 +344,10 @@ def dynamical_correlator_moments(self,name=None,delta=1e-1,i=0,j=0,**kwargs):
                 exact,bound = correlator_first_moments(self,mi,mj,emin,
                                                        emax,scale)
                 check_kpm_first_moments(self,moments,exact,bound)
+    if self.kpm_energy_truncate:
+        # the first-moment, filter and doubling checks of the filtered route
+        from . import kpmwindow
+        kpmwindow.check_energy_window(self,mi,mj,moments,emin,emax,scale)
     # Exactly n moments, the calibrated count. Every backend's loop (v2,
     # v3 and its truncated variant, "python") returns 2+n, or 2+2*(n//2)
     # on the accelerated path, a leftover of the file-based kpmcorrelator.h
