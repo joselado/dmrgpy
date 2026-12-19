@@ -122,17 +122,20 @@ def test_promote_mps_converts_a_handle_taken_before_promotion():
     assert abs(fc.overlap(again, promoted)) == pytest.approx(1.0, abs=DMRG_TOL)
 
 
-def test_an_unpromoted_state_is_refused_rather_than_silently_contracted():
-    """Handing back a state built under a different sector setting must
-    raise. With dense storage the mismatched site indices would not fail
-    on their own -- they would simply not contract, silently producing an
-    outer product -- so the site set is checked explicitly."""
+def test_an_unpromoted_state_is_converted_rather_than_silently_contracted():
+    """A state built under a different sector setting is converted to the
+    chain's site set, exactly (mpsinterop.py). With dense storage the
+    mismatched site indices would not fail on their own -- they would
+    simply not contract, silently producing an outer product -- so the
+    site set is read and the state relabelled before it meets an
+    operator."""
     n, nf = 6, 3
     fc, h, number, v_ed = solved_in_sector(n=n, nf=nf)
     held = fc.get_gs().copy()
+    e = fc.gs_energy()
     fc.promote_to_dense()
-    with pytest.raises(ValueError, match="different site set"):
-        fc.vev(number, wf=held)
+    assert fc.vev(number, wf=held).real == pytest.approx(nf, abs=1e-8)
+    assert fc.vev(h, wf=held).real == pytest.approx(e, abs=1e-8)
 
 
 def test_states_promoted_from_different_sectors_are_comparable():

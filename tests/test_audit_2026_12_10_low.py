@@ -5,9 +5,13 @@ indices are not those of the chain (another sector, the same sector set
 again, a deepcopy, another chain) aborted the whole process (SIGABRT) in
 vev(wf=), Operator*MPS, evolve_and_measure(wf=) and the biorthogonal
 evolution; "python" raised, but across chains with an unclear
-"scalar() called on a rank-24 ITensor". Both now raise one ValueError.
-The v3 cases run in a fresh interpreter, so that a regression to the
-abort fails the test instead of killing pytest.
+"scalar() called on a rank-24 ITensor". Since 2026-12-19 such a state is
+converted exactly to the chain's site set (mpsinterop.py,
+docs/mps_interop_plan.md): the same sector set again, a deepcopy and
+another chain give the numbers of the chain the state came from, and a
+state of another sector raises a ValueError naming its weight outside
+the sector. The v3 cases run in a fresh interpreter, so that a
+regression to the abort fails the test instead of killing pytest.
 """
 import os
 import subprocess
@@ -36,41 +40,43 @@ def chain():
     return fc
 def moved():
     fc = chain(); fc.set_conserved_sector(Nf=2); wf = fc.get_gs()
-    fc.set_conserved_sector(Nf=4); return fc, wf
+    ref = fc.vev(fc.N[2]).real
+    fc.set_conserved_sector(Nf=4); return fc, wf, ref
 def same_again():
     fc = chain(); fc.set_conserved_sector(Nf=3); wf = fc.get_gs()
-    fc.set_conserved_sector(Nf=3); return fc, wf
+    ref = fc.vev(fc.N[2]).real
+    fc.set_conserved_sector(Nf=3); return fc, wf, ref
 def copied():
-    fc = chain(); wf = fc.get_gs(); return copy.deepcopy(fc), wf
+    fc = chain(); wf = fc.get_gs(); ref = fc.vev(fc.N[2]).real
+    return copy.deepcopy(fc), wf, ref
 def other():
-    fc = chain(); wf = fc.get_gs(); return chain(), wf
+    fc = chain(); wf = fc.get_gs(); ref = fc.vev(fc.N[2]).real
+    return chain(), wf, ref
 CASES = [
  ("vev", moved, lambda fc, wf: fc.vev(fc.N[2], wf=wf)),
- ("operator", moved, lambda fc, wf: fc.N[2]*wf),
+ ("operator", moved, lambda fc, wf: fc.vev(fc.N[2], wf=fc.N[2]*wf)),
  ("mpo", moved, lambda fc, wf: fc.toMPO(fc.N[2])*wf),
  ("evolve", moved, lambda fc, wf: timedependent.evolve_and_measure(
       fc, operator=fc.N[2], nt=3, dt=0.1, wf=wf)),
  ("biorthogonal", moved, lambda fc, wf:
       fc.evolve_and_measure_biorthogonal(fc.N[2], wf, nt=3, dt=0.1)),
  ("same sector again", same_again, lambda fc, wf: fc.vev(fc.N[2], wf=wf)),
- ("set_gs", same_again, lambda fc, wf: (fc.set_gs(wf), fc.vev(fc.N[2]))),
+ ("set_gs", same_again, lambda fc, wf: (fc.set_gs(wf), fc.vev(fc.N[2]))[1]),
  ("deepcopy", copied, lambda fc, wf: fc.vev(fc.N[2], wf=wf)),
  ("other chain", other, lambda fc, wf: fc.vev(fc.N[2], wf=wf)),
 ]
 for name, make, call in CASES:
-    fc, wf = make()
+    fc, wf, ref = make()
     try:
-        call(fc, wf)
-        print("%s|returned|" % name, flush=True)
+        out = call(fc, wf)
+        val = complex(out).real if not isinstance(out, (tuple, list)) else 0.
+        print("%s|returned|%r|%r" % (name, val, ref), flush=True)
     except ValueError as e:
-        print("%s|ValueError|%s" % (name, e), flush=True)
-# what works today keeps working: the overlap of a state of another chain
-# on v3, and a promoted state after the sector is cleared
-fc, wf = other()
-try:
-    print("dot|%r|" % abs(fc.get_gs().dot(wf)), flush=True)
-except ValueError as e:
-    print("dot|ValueError|%s" % e, flush=True)
+        print("%s|ValueError|%s" % (name, str(e).replace("|", "/")), flush=True)
+# the overlap of a state of another chain, and a promoted state after the
+# sector is cleared
+fc, wf, ref = other()
+print("dot|%r|" % abs(fc.get_gs().dot(wf)), flush=True)
 fc = chain(); fc.set_conserved_sector(Nf=2); fc.gs_energy()
 fc.promote_to_dense(); wf = fc.wf0; fc.set_conserved_sector()
 print("promoted|%r|" % fc.vev(sum(fc.N[i] for i in range(n)), wf=wf).real,
@@ -92,22 +98,24 @@ def _run_foreign(version):
     pytest.param(3, marks=pytest.mark.skipif(not cppext.available(3),
                                              reason="v3 extension not built")),
     "python"])
-def test_a_state_of_another_site_set_raises_value_error(version):
+def test_a_state_of_another_site_set_is_converted_or_refused(version):
     out = _run_foreign(version)
-    for name in ("vev", "operator", "mpo", "evolve", "biorthogonal",
-                 "same sector again", "set_gs", "deepcopy", "other chain"):
-        kind, msg = out[name]
+    # a state of the sector Nf=2 on the chain now at Nf=4 has all of its
+    # weight outside the sector: refused by a ValueError naming it
+    for name in ("vev", "operator", "mpo", "evolve", "biorthogonal"):
+        kind, msg = out[name][:2]
         assert kind == "ValueError", (name, kind)
-        assert "belongs to a different site set" in msg, (name, msg)
+        assert "outside the conserved sector" in msg, (name, msg)
+    # the same sector again, a copy and another chain: converted exactly,
+    # the number of the chain the state came from
+    for name in ("same sector again", "set_gs", "deepcopy", "other chain"):
+        kind, val, ref = out[name][:3]
+        assert kind == "returned", (name, kind, val)
+        assert float(val) == pytest.approx(float(ref), abs=1e-8), name
+    assert float(out["dot"][0]) == pytest.approx(1.0, abs=1e-8)
     # the promoted state of the Nf=2 sector, read after the sector is
     # cleared, still holds two fermions
     assert float(out["promoted"][0]) == pytest.approx(2.0, abs=1e-8)
-    if version == 3:
-        # ITensor's innerC(MPS,MPS) matches the site indices of the bra,
-        # so the overlap across chains is the one contraction that works
-        assert float(out["dot"][0]) == pytest.approx(1.0, abs=1e-8)
-    else:
-        assert out["dot"][0] == "ValueError"
 
 
 # The device Lanczos stop near zero. Its stop was relative to the level's
@@ -211,9 +219,11 @@ def test_python_excited_levels_do_not_move_with_a_constant():
 
 
 @pytest.mark.parametrize("version", [3])
-def test_a_sum_of_states_of_two_site_sets_raises(version):
+def test_a_sum_of_states_of_two_site_sets_is_their_sum(version):
     """wf_a + wf_b of two chains aborted the process on v3 (ITensor's
-    operator+=); both backends raise ValueError now (audit_2026_12_13)."""
+    operator+=); it raised ValueError from audit_2026_12_13, and since
+    2026-12-19 the state of the other chain is converted exactly to the
+    first one's sites (mpsinterop.py), so the sum is the sum."""
     from dmrgpy import spinchain, cppext
     if version == 3 and not cppext.available(3):
         pytest.skip("no v3 extension")
@@ -222,6 +232,6 @@ def test_a_sum_of_states_of_two_site_sets_raises(version):
         sc.set_hamiltonian(sum(sc.Sz[i]*sc.Sz[i+1] for i in range(3)))
         return sc.get_gs()
     wa, wb = one(), one()
-    with pytest.raises(ValueError):
-        wa + wb
+    s = wa + wb
+    assert abs(s.dot(s) - (2.0 + 2.0*wa.dot(wb).real)) < 1e-8
     assert abs((wa + wa).dot(wa) - 2.0) < 1e-8
