@@ -378,7 +378,7 @@ of the target are the same set of files, so add a new header folder to both
   it with `SketchStream`. Every MPO product takes the sketch
   (`SKETCH_PRODUCT_BOND` = 1). The rule and the numbers are in
   `.claude/rules/pyitensor.md` (`test_audit_2026_12_18b_sketch.py`).
-- **A state of another site set raises ValueError, never aborts.** A state
+- **A state of another site set never aborts.** A state
   whose site indices are not those of the operator it meets (another
   chain, a deepcopy, another sector, the same sector set again) aborted
   the process inside ITensor (`findIndex`, applyMPO's `Error()`). The
@@ -389,12 +389,23 @@ of the target are the same set of files, so add a new header folder to both
   `residual_norm`, `set_wavefunction`, `tdvp_step`, `tdvp_cbe_step`,
   `tdvp_arnoldi_step`, `evolve_taylor_step` and every
   `evolve_and_measure*`. The check refuses only states that share no
-  site index with the operator, which abort today. `overlap` is left
-  alone, since `innerC(MPS,MPS)` matches the site indices of the bra
-  itself and a dot across chains works; a new method that takes a ket
-  calls `require_sites`. `"python"` raises the same message from
-  `_check_wf_sites` (2026-12-10 audit,
-  `test_audit_2026_12_10_low.py::test_a_state_of_another_site_set_raises_value_error`).
+  site index with the operator, which abort today. `overlap_mps` checks
+  the two states against each other (`same_qn_blocks`): `innerC`
+  replaces the site indices of the bra by those of the ket, checking only
+  dimensions, and a QN state against a dense one crashed the process
+  there (2026-12-19). A new method that takes a ket calls
+  `require_sites`. `"python"` raises the same message from
+  `_check_wf_sites`. Since 2026-12-19 these are backstops: the Python
+  layer converts a state of another session or storage before it reaches
+  the session (`mpsinterop.py`, `session.md`), and v3 has the pieces it
+  uses, `mps_site_set`, `relabel_sector_mps`, `mps_from_graded_arrays`
+  (QN tensors from graded arrays with one witness per bond state, links
+  as `MPS::init_tensors` makes them, refactored by one sweep so their
+  arrows match every other state, which `sum` needs),
+  `mps_from_site_arrays(dense=True)` and the module functions
+  `mps_site_arrays` and `mps_has_qns` (2026-12-10 audit,
+  `test_audit_2026_12_10_low.py::test_a_state_of_another_site_set_is_converted_or_refused`,
+  `tests/test_mps_interop.py`).
 - **Plain `inner()` throws on complex MPS/MPO** ("Cannot use inner(...) with
   complex MPS/MPO, use innerC(...) instead"), unlike v2's `overlap()` (which
   just silently returns the real part regardless). Since `MOTerm::coef` is
