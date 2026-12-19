@@ -420,7 +420,9 @@ _ROWS_SINCE_GATE = (
                      "test_the_public_route_is_route_a_on_the_record_of_"
                      "the_chain",
                      "tests/test_nrg_pairing_stm.py::"
-                     "test_route_a_against_dmrg_at_a_larger_size")),
+                     "test_route_a_against_dmrg_at_a_larger_size",
+                     "tests/test_nrg_pairing_stm.py::"
+                     "test_the_public_route_on_a_short_chain_is_ed")),
     # 4. The same cluster with an MPS head in place of the exact first
     # shell (nrgclustermps.py): DMRG in (Nf, 2Sz) sectors on the cluster
     # and the first Wilson sites, handed over to the NRG tail. Needs

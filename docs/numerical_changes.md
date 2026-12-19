@@ -5141,3 +5141,41 @@ moved by 1.6e-13 of their largest value, the three part weights by
 `nrgspectral.impurity_poles` with `env_eps=` on a shell with the spin
 symmetry now runs on multiplets instead of falling back to the abelian
 route with a warning, with the same poles to rounding.
+
+## The 2026-12-20 review of Route A: the record of the chain, the lines and the keep check
+
+Four calls that returned a number now raise. The NRG routes that rebuild
+the model from what the builder of the chain recorded refuse a chain
+whose Hamiltonian is no longer the one the builder set
+(`ysr.check_built_hamiltonian`): `get_stm_spectrum(submode="NRG")` with
+a gap, the same call with `head="exact"` at Delta = 0, and the twists of
+`nz > 1` (`nrgmps.twin_chain`). Before, after `set_hamiltonian(h + X)`
+with X a potential of 0.2 on the first Wilson site, a field of 0.05
+along x on the spin, a chemical potential of -0.1 on the chain or the
+pairing added twice, the NRG returned the curve of the recorded model to
+the bit, while ED moved by 0.5 to 1.4 of its peak; a chain with a record
+copied by hand passed too. The same Hamiltonian set again as a new object
+passes, by its zero difference in canonical form. `kondo_chain` refuses
+a complex Delta, which built a pairing term that is not Hermitian, and
+Route A ran at its real part. `pairing_poles` and `cluster_pairing_poles`
+refuse `adaptive=`, `dz=`, `seed=` and `wilson_dz=`.
+
+One call that raised now returns: `spin_chain_on_metal` with one spin on
+one lead in the order "comb" or "sides" takes Route A, with the spins by
+label, as in the linear order.
+
+Three results change. At T = 0 the public call draws the subgap lines by
+default, as Lorentzians of half width 0.02 (max(es) - min(es)), the
+default of the ED route of `get_stm_spectrum`, which now also takes
+`delta=` there; before, the curve was 0 inside the gap while the lines
+carried 8% of the sum rule. A run with no coupling to the bath in its
+arguments (JK = 0 and no Ising part, tD = 0 for a cluster) has E_sub None
+and no warning of the edge, so `converged` is True; before, it warned
+that no state of the other parity is bound. And `keep_check=True` is the
+default of `pairing_spectrum` and of the public route: the run at keep/2
+costs about a third more and warns, naming keep, when E_sub_mean moves
+by more than `KEEP_SUB_TOL` = 1e-4 Delta. On five truncated runs the
+change at keep/2 was 1.6 to 57 times the error against keep 2000, and at
+keep 1000 it was below 2e-7 Delta on nine models; the four runs the
+review of phase 2 found silent (errors 2.6e-4 to 6.7e-2 Delta) now warn.
+The curve itself does not move.

@@ -8774,9 +8774,25 @@ The public entry is `ysr.get_stm_spectrum(submode="NRG")` on a chain with
 a gap. It dispatches to `nrgpairing.chain_stm_spectrum` before the
 refusals of the DMRG head, and `chain_model` reads the model from what the
 builder recorded (`kondo_chain` with a spin 1/2, `spin_chain_on_metal`
-with one spin on one lead, both with `wilson_params`), never from a
-tolerance on the energies; any other chain raises and says what it lacks.
-The curve is in the chain's own units, as the ED and TASK routes. Route B,
+with one spin on one lead in any order, the spins by label, both with
+`wilson_params`), never from a tolerance on the energies; any other chain
+raises and says what it lacks. Every ysr builder stamps the
+MultiOperator it set as `fc._built_hamiltonian`, and
+`ysr.check_built_hamiltonian` refuses a chain whose `fc.hamiltonian` is
+neither that object nor a MultiOperator with a zero difference to it in
+canonical form (`is_zero`, a proof when it says so). `chain_model`, the
+exact head of `nrgmps.get_stm_spectrum` and `nrgmps.twin_chain` call it,
+since all three rebuild the model from the record; the DMRG head of one
+twist solves the chain's own H and does not. The curve is in the chain's
+own units, as the ED and TASK routes. At T = 0 the subgap lines are drawn
+with the half width `delta_sub`, whose default is that of `delta` on the
+ED route (0.02 of the range of es), and `delta=` of the public call is
+taken as `delta_sub`. `pairing_spectrum(keep_check=True)`, the default,
+runs again at keep/2 (with `keep_check=False`, the same twists) and warns
+above `KEEP_SUB_TOL` on the change of E_sub_mean; the change of the curve
+is only reported, since the continuum converges in windows of keep. A
+run with no coupling in its arguments (`coupled` in the certificate,
+from JK, Jz or tD) has E_sub None and skips the checks of the edge. Route B,
 for an asymmetric band or level, keeps the fermion parity only and is not
 built; the MPS head with a gap is phase 7 of the plan
 (`tests/test_nrg_pairing*.py`).
