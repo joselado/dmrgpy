@@ -23,10 +23,14 @@ for a, key, title in ((ax[0, 0], "rl_2.5_4_zp", "Lambda = 2.5, nz = 4"),
     a.set(xlabel="(w - eps_d)/Gamma", ylabel="A_d(w)", title="resonant level, zp, alpha = 1, " + title)
     a.legend(fontsize=8)
 al = d["alphas"]
-for key, m in (("rl_2.5_4_zp", "o"), ("rl_2_4_zp", "s"), ("rl_2_8_zp", "^")):
+for key, m in (("rl_2.5_4_zp", "o"), ("rl_2_4_zp", "s"), ("rl_2_8_zp", "^"),
+               ("rl_2_16_zp", "D")):
     lab = key[3:].replace("_zp", "").replace("_", ", nz=")
     ax[0, 2].plot(al, d[key + "_scan_rms_fixed"], "C0" + m + "-", label="fixed, L=" + lab)
     ax[0, 2].plot(al, d[key + "_scan_rms_plan"], "C3" + m + "-", label="adaptive, L=" + lab)
+    if key in ("rl_2_8_zp", "rl_2_16_zp"):
+        ax[0, 2].plot(al, d[key + "_scan_rms_bare"], "C2" + m + ":",
+                      label="no floors, L=" + lab)
     ax[1, 2].plot(al, np.abs(d[key + "_scan_tv_plan"]), "C3" + m + "-", label="adaptive, L=" + lab)
     ax[1, 2].plot(al, np.abs(d[key + "_scan_tv_fixed"]), "C0" + m + "--", label="fixed, L=" + lab)
 ax[0, 2].set(xlabel="alpha = b nz/ln(Lambda)", ylabel="relative rms within 6 Gamma", title="resonant level, scan in alpha")

@@ -23,7 +23,8 @@ BIN = np.log(10.0)/200.0     # one frequency bin at 200 bins per decade
 R_MIN = 1.0/64.0             # the lowest r bin of the plan
 EPS_D, GAMMA = -0.05, 1e-3   # the resonant level, D = 1
 DELTA, VCL = 1e-3, 0.5/(np.pi*0.5)  # the classical spin of test_ysr_zaverage
-ALPHAS = np.array([0.5, 0.625, 0.75, 0.875, 1.0, 1.25, 1.5, 1.75, 2.0, 2.5])
+ALPHAS = np.array([0.5, 0.625, 0.75, 0.875, 1.0, 1.25, 1.5, 1.75, 2.0, 2.5,
+                   3.0, 3.5, 4.0])
 # rules for the width: (r floor, R_MAX, the two floors of the plan on b r)
 RULES = {"plan": (0.0, 2.0, True), "plan8": (0.0, 8.0, True),
          "bare": (R_MIN, 2.0, False), "ljub": (None, 8.0, False)}
@@ -256,8 +257,8 @@ def tv_excess(f):
 
 def resonant_level(n=50):
     pole_r = []
-    for L, nz in ((2.5, 4), (2.0, 8), (2.0, 4)):
-        for mesh in (("zp", "mean") if nz == 8 or L == 2.5 else ("zp",)):
+    for L, nz in ((2.5, 4), (2.0, 8), (2.0, 4), (2.0, 16)):
+        for mesh in (("zp", "mean") if (L, nz) in ((2.5, 4), (2.0, 8)) else ("zp",)):
             key = "rl_%g_%d_%s" % (L, nz, mesh)
             ps = [poles(level_h, L, z, mesh, n) for z in za.twists(nz)]
             fw = [poles(level_h, L, 0.0, mesh, n, rule="forward")] + ps[1:]
