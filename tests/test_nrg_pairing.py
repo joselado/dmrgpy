@@ -317,15 +317,17 @@ def _bcs_window(V, Delta, T):
 def test_zero_coupling_on_the_zp_mesh_is_the_bcs_density(keep, T, tol):
     """On the zp mesh the twist average of the chain is the BCS density of
     states rho |w|/xi, with no factor. At T = 0 the curve is that density
-    from 3 Delta to 0.1 D (measured 7.4e-3 at keep 500 and 3.9e-3 at keep
-    1000, the truncation near the edge; the BdG chain itself is within
-    1.5e-5); at T > 0 it is that density through the Fermi function of a
-    normal tip, from the convolution in xi (2.6e-3 at keep 300, T = Delta,
-    and 2.5e-3 at keep 1000, T = Delta/5). The keep 1000 cases run in the
-    full suite."""
+    from xi = 0.1 Delta, where it is 5 rho, to 0.1 D, point by point
+    (measured 7.4e-3 at keep 500 and 3.8e-3 at keep 1000, from the
+    truncation; at xi = 0.1 Delta 7e-4, and the BdG poles of
+    the same chains under the same kernel are the BCS density to 2e-5
+    there); at T > 0 it is that density through the Fermi function of a
+    normal tip, from the convolution in xi (2.6e-3 of the peak at keep
+    300, T = Delta, and 2.5e-3 at keep 1000, T = Delta/5). The keep 1000
+    cases run in the full suite."""
     Delta = 1e-3
     if T == 0.0:
-        xi = np.geomspace(3*Delta, 0.1, 40)
+        xi = np.geomspace(0.1*Delta, 0.1, 50)
         es = np.concatenate([-np.sqrt(xi**2 + Delta**2)[::-1],
                              np.sqrt(xi**2 + Delta**2)])
         ref = 0.5*ysr.bcs_dos(es, Delta)
@@ -334,7 +336,10 @@ def test_zero_coupling_on_the_zp_mesh_is_the_bcs_density(keep, T, tol):
         ref = _bcs_window(es, Delta, T)
     _, A = nrgpairing.pairing_spectrum(es, JK=0.0, U=0.3, Delta=Delta,
                                        keep=keep, nz=4, mesh="zp", T=T)
-    assert np.max(np.abs(A/FAC - ref)) < tol*np.max(ref)
+    if T == 0.0:
+        assert np.max(np.abs(A/FAC/ref - 1)) < tol
+    else:
+        assert np.max(np.abs(A/FAC - ref)) < tol*np.max(ref)
 
 
 @pytest.mark.parametrize("JS", [0.3, 0.6, 1.0])

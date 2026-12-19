@@ -157,9 +157,10 @@ environment factor. At Delta = 0 the shells are those of
 nrgspectral.chain_poles on the same chain with eps = 0, bit for bit, and
 under truncation the half sum is its curve to 3e-14 of the peak. With
 the gap: at J = 0 the curve is the BdG density of the same chains (5.5e-4
-of the peak at keep 800, nz = 4), and on the zp mesh the BCS density (3.9e-3
-at keep 1000, the truncation near the edge) and its window through the
-Fermi function at T > 0 (2.5e-3); a classical spin gives the BdG level of
+of the peak at keep 800, nz = 4), and on the zp mesh the BCS density
+from xi = 0.1 Delta to 0.1 D, point by point (3.8e-3 at keep 1000, at a
+few Delta; 7e-4 at 0.1 Delta) and its window through the Fermi function
+at T > 0 (2.5e-3 of the peak); a classical spin gives the BdG level of
 the same chain (7e-7 Delta) and the Shiba energy over two twists (5.5e-4
 Delta); the subgap energy is that of ysr.subgap_energies on the same
 eight sites (1.7e-13); and the three parts add to the sum rule at T = 0
@@ -181,7 +182,6 @@ GAP_BINS = 2000 # the linear bins of the in-gap background over (-Delta, Delta)
 XI_FLOOR = 1e-4 # the lowest bin of xi, in units of Delta
 DRIFT_TOL = 1e-4 # bound levels of the last shell against the one two before
 INGAP_TOL = 1e-4 # the in-gap background at T = 0, over the sum rule
-ELASTIC_TOL = 1e-6 # the elastic weight, over the sum rule
 PEAK_MERGE = 1e-9 # subgap peaks closer than this, in units of Delta, are one
 CONT_POINTS = 8 # points per T of the w grid of the thermal continuum
 # the engine operators whose spectra at w and at -w make X_a (module docstring)
@@ -433,8 +433,10 @@ def pairing_poles(ns=1, n=20, site=None, Js=0.5, JK=0.2, Delta=0.1,
       (the weight within DEG_TOL omega_N of w = 0 over the sum rule),
       parities (the values of 2Sz mod 2 in the ground manifold of the
       last shell), kept_bound (the lowest kept energy over Delta on the
-      shells below Delta, which must exceed 1 for no bound state to be
-      cut), xi_min (omega_N, the smallest xi the chain resolves),
+      shells below Delta) and bound_top (the highest bound level of the
+      last shell over Delta): kept_bound must exceed bound_top for no
+      bound state to be cut, xi_min (omega_N, the smallest xi the chain
+      resolves),
       emax_last (the highest kept energy of the last shell over Delta),
       stop_omega and reached (whether the chain got there);
     - weights: peaks, background and continuum, which add up to total;
@@ -561,10 +563,12 @@ def _certificate(r, gap, T, sum_rule, om, wt, weights, stop_omega):
               if len(v) and v[0] <= tol}
     below = [float(r.emax_kept[k])/gap for k in range(N)
              if r.omega_n[k] < gap]
+    top, _ = _bound_levels(r.levels[-1], gap)
     return dict(drift=drift, ingap=weights["background"]/scale,
                 elastic=float(np.sum(wt[np.abs(om) <= tol]))/scale,
                 parities=sorted(ground),
                 kept_bound=min(below) if below else None,
+                bound_top=float(np.max(top, initial=0.0))/gap,
                 xi_min=omega_N, emax_last=float(r.emax_kept[-1])/gap,
                 stop_omega=stop_omega,
                 reached=(stop_omega is None
@@ -594,10 +598,12 @@ def _warn(cert, T, where, stopped):
                    "weight %.3g of the sum rule): the chain sits at the "
                    "singlet-doublet crossing within DEG_TOL omega_N"
                    % cert["elastic"])
-    if cert["kept_bound"] is not None and not cert["kept_bound"] > 1.0:
+    if cert["kept_bound"] is not None and not (cert["kept_bound"]
+                                               > cert["bound_top"]):
         msg.append("a shell below Delta kept states only up to %.3g Delta, "
-                   "so a bound state may have been cut: raise keep"
-                   % cert["kept_bound"])
+                   "below the highest bound level at %.3g Delta, so a bound "
+                   "state may have been cut: raise keep"
+                   % (cert["kept_bound"], cert["bound_top"]))
     for m in msg:
         warnings.warn("%s: %s" % (where, m), RuntimeWarning, stacklevel=3)
     return msg
@@ -800,6 +806,7 @@ def pairing_spectrum(es, ns=1, n=None, site=None, Js=0.5, JK=0.2, Delta=0.1,
                 elastic=worst("elastic", max),
                 parities=max((c["parities"] for c in certs), key=len),
                 kept_bound=worst("kept_bound", min),
+                bound_top=worst("bound_top", max),
                 xi_min=worst("xi_min", max), emax_last=worst("emax_last", min),
                 stop_omega=certs[0]["stop_omega"],
                 reached=all(c["reached"] for c in certs))
