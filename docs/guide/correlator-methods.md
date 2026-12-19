@@ -1,8 +1,10 @@
 # Choosing a correlator method
 
-The `submode` keyword of `get_dynamical_correlator` selects how
-$S_{AB}(\omega)$ is computed. All the methods return the same quantity,
-defined in [Dynamical correlators](dynamical-correlators.md#the-quantity).
+The `submode` keyword of `get_dynamical_correlator` selects how the
+spectral density $S_{AB}(\omega)$ of a pair of operators $(A,B)$ is
+computed, in the ground state $\vert\mathrm{GS}\rangle$ of energy $E_0$ and
+with the broadening $\delta$ (`delta`). All the methods return the same
+quantity, defined in [Dynamical correlators](dynamical-correlators.md#the-quantity).
 The examples use a spin-1/2 Heisenberg chain with $n=10$:
 
 ```python
@@ -13,14 +15,16 @@ sc = spinchain.Spin_Chain(["S=1/2" for i in range(n)])
 h = sum(sc.Sx[i]*sc.Sx[i+1] + sc.Sy[i]*sc.Sy[i+1] + sc.Sz[i]*sc.Sz[i+1]
         for i in range(n-1))
 sc.set_hamiltonian(h)
-es = np.linspace(-0.5, 3.5, 60)            # CVM solves once per frequency
+es = np.linspace(-0.5, 3.5, 60)   # the frequencies; CVM solves once per frequency
 ```
 
 ## The methods
 
 - `"KPM"` (default): the Kernel Polynomial Method. It expands the spectrum
-  in Chebyshev polynomials of $H$ and gives the whole frequency range at
-  once, at a cost that grows as $1/\delta$. For a first look and broad spectra.
+  in Chebyshev polynomials of $H$, from the moments
+  $\langle\mathrm{GS}\vert A\,T_k(H)B\vert\mathrm{GS}\rangle$ of the Chebyshev
+  vectors $T_k(H)B\vert\mathrm{GS}\rangle$, and gives the whole frequency
+  range at once, at a cost that grows as $1/\delta$. For broad spectra.
 - `"CVM"`: the correction-vector method, one linear system per frequency.
   It is accurate at each $\omega$, and the cost grows with the number of
   points in `es`. For a narrow window or a sharp peak.
@@ -47,9 +51,9 @@ es = np.linspace(-0.5, 3.5, 60)            # CVM solves once per frequency
   frequencies with an error bar on each, weakest for multi-particle continua.
 - `"ED"` and `"INV"` (`mode="ED"` only): the exact Lehmann sum and the
   exact resolvent, the references to check the other methods.
-- `"maxent"`: the smoothest spectrum with the first `n` moments of $H-E_0$
-  (`n=6` by default), the envelope without separate peaks and without
-  `delta` ([Post-processing tools](post-processing.md)).
+- `"maxent"`: the smoothest spectrum with the first six moments of $H-E_0$
+  (keyword `n`, not the number of sites), the envelope without separate
+  peaks and without `delta` ([Post-processing tools](post-processing.md)).
 - `"CVMimag"`: experimental, the resolvent continued to the real axis from
   above it. Prefer `"CVM_explicit"`.
 
@@ -67,9 +71,8 @@ with six methods and the same $\delta=0.1$. The dashed lines are ED. The
 number next to each curve is the largest deviation from ED, relative to
 the peak height. CVM, TD, TDZ and SECTOR fall on the exact Lehmann sum.
 The KPM lines are narrower and taller than the Lorentzian lines of ED
-(dotted), as the
-[line shape of KPM](dynamical-correlators.md#the-quantity) says. Against
-ED with the same KPM kernel, KPM agrees to 0.1 per cent. EX with `nex=20`
+(dotted), as the [line shape of KPM](dynamical-correlators.md#the-quantity)
+says. Against ED with the same KPM kernel, KPM agrees to 0.1 per cent. EX with `nex=20`
 misses all the weight above $\omega\approx1.2J$, because the states that
 carry it are not among its 20 states.
 
@@ -102,8 +105,9 @@ The accuracy of every method also depends on the ground state itself, so
   default `None` takes `maxm`. The vectors carry more entanglement than
   the ground state, so a long gapless chain can need a larger value; a
   warning names `kpmmaxm` when the truncation spoils the moments. Only the
-  vectors need the larger bond, so the cheap way to an accurate curve is a
-  ground state at a modest `maxm` and a larger `kpmmaxm` alone.
+  vectors need the larger bond, so the cheap way to an accurate curve is to
+  converge the ground state at the `maxm` it needs, and to raise only
+  `kpmmaxm`.
 - `sc.compress_method` (KPM and CVM): how the vectors are truncated to
   their bond dimension. The default `"auto"` is the fast one, which samples
   the vector with random states. Set `"deterministic"` to check that a
@@ -117,11 +121,12 @@ The accuracy of every method also depends on the ground state itself, so
   and extrapolates them to the requested `delta`. Check it against the
   full calculation on a small chain before using it in a scan.
 - `kernel=` (KPM): `"jackson"` (default) or `"hodc"`, the high-order
-  kernel of [arXiv:2512.03149](https://arxiv.org/abs/2512.03149). The
-  second is more accurate on a smooth continuum, but it can be slightly
-  negative and is more sensitive to a small `kpmmaxm`. With
-  `kernel="hodc"` and `hodc_order=1` the line is the Lorentzian of half
-  width `delta`, the same line as CVM and TD.
+  kernel of [arXiv:2512.03149](https://arxiv.org/abs/2512.03149), with its
+  order `hodc_order` (6 by default). The second is more accurate on a
+  smooth continuum, but it can be slightly negative and is more sensitive
+  to a small `kpmmaxm`. With `hodc_order=1` the line is the Lorentzian of
+  half width `delta`, the same line as CVM and TD, to about one per cent of
+  the peak, and closer with `kpm_n_scale=2`.
 
 ### CVM
 
@@ -149,15 +154,18 @@ The accuracy of every method also depends on the ground state itself, so
   wider) or `"parzen"`, and linear prediction of $C(t)$ to longer times
   (default `True`), which makes the line sharper and more accurate when
   the simulated time is short.
-- `split` (TD): by default $B\vert\mathrm{GS}\rangle$ is evolved forward
+- `split` (TD): by default, with the TDVP propagators of
+  [Real-time evolution](real-time.md#choosing-the-propagator),
+  $B\vert\mathrm{GS}\rangle$ is evolved forward
   and $A^\dagger\vert\mathrm{GS}\rangle$ backward, each to half the time,
   and their overlap is taken, since
   $\langle A(t)B(0)\rangle=\langle A(t/2)B(-t/2)\rangle$ (Kennes and
   Karrasch, [arXiv:1404.3704](https://arxiv.org/abs/1404.3704)). Each
   state then needs the bond dimension of half the time, and a real
   Hamiltonian needs half the time steps. `split=False` evolves one state
-  to the full time, which is the better choice for a spinful fermion
-  chain, such as a Hubbard chain, at a small bond dimension.
+  to the full time. On a spinful fermion chain at a bond dimension too
+  small for either route it was the less wrong of the two; there the cure
+  is a larger `maxm`.
 - `alpha0` and `n_max` (TDZ, defaults 0.1 and 4): the angle of the time
   contour and the order of the expansion back to real time. A larger
   `alpha0` needs a smaller bond dimension but a larger `n_max`, at most 4.
@@ -182,14 +190,17 @@ The accuracy of every method also depends on the ground state itself, so
   bond dimension, and a continuum of several particles, such as the
   spinon continuum of a spin chain, needs a large one even when the
   ground state is converged. The default
-  [`sc.cutoff`](solver.md#sweep-schedule) stops the bond dimension, so
-  against either warning set `sc.cutoff = 0` and raise `maxm` first.
+  [`sc.cutoff`](solver.md#sweep-schedule) drops the Schmidt states below
+  it, so the bond dimension stops growing once the ground state is
+  converged. Against either warning, set `sc.cutoff = 0` and raise `maxm`
+  first.
 - `expand_bonds=k` with `expand_rounds="auto"` (TASK, off by default,
   `k=16` to start): when `maxm` cannot be raised. Each round adds at most
-  `k` states to each bond where the poles on `es` are not yet
-  eigenstates, until the curve stops moving, with a warning when it does
-  not. `info["rounds"]["change"]`, the change between the last two
-  rounds, is about the error of the round before. It does not see an
+  `k` states to every bond, the directions in which the poles that carry
+  the curve on `es` are not yet eigenstates, until the curve stops moving,
+  with a warning when it does not. `info["rounds"]["change"]`, the change
+  between the last two rounds, is about the error of the round before. It
+  is zero when a round adds nothing, and then it says nothing. It does not see an
   error of the ground state or of the Lanczos. The call warns for both,
   and names `maxm` with `sc.cutoff = 0`, or `nkry`.
 - `pad_bonds="full"`, or `expand_bonds=k` with `expand_rounds=2` (TASK):

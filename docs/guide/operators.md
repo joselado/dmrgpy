@@ -65,7 +65,7 @@ What to know before using them:
 
 - A state is an MPS for DMRG or a vector for `mode="ED"`, and the type of
   the state decides which of the two runs, so `mode=` is not needed. An
-  MPS of another chain with the same sites is converted exactly, see
+  MPS of another chain with the same sites is converted where it enters, see
   [States of another chain](#states-of-another-chain).
 - `exponential` needs a Hermitian or an anti-Hermitian `A` on DMRG, so
   `sc.exponential(-1j*dt*h, wf)` is a real-time step of length `dt`
@@ -87,16 +87,22 @@ Every call of this page, and every call that takes a state, such as
 the same sites: a copy of the chain, a chain on another DMRG backend, a
 chain inside a conserved sector or outside of it. The state is converted
 where it enters, with its norm, and exactly unless it enters a sector
-from outside. Two states of one sector stay in the sector, and a sector
-state that meets a dense one becomes dense.
+from outside. An operation between two states stays in the sector when
+the chain of the call holds it and both states are in it, and is dense
+otherwise. `A*wf` runs on the chain that made `wf`. To apply an operator
+that changes the charge to a state of a sector, call it on a chain
+without the sector, `sc.applyoperator(A, wf)`.
 
 A chain with a conserved sector takes a state of the full Hilbert space
-only when the state has a definite charge, for example a ground state
-solved without a sector. It enters by its projection on the sector,
+only when the state has the charge of the sector, for example the ground
+state of a chain without a sector, when that level is not degenerate
+between sectors. It enters by its projection on the sector,
 compressed at the cutoff of the chain. A weight outside the sector above
 $10^{-6}$ of the norm squared stops the call, and the message gives the
-weight. This happens at a small bond dimension when a close multiplet
-mixes into the solved state. `sc0.import_mps(wf)` makes the conversion explicitly, and
+weight. This happens on a ground level degenerate between sectors, such
+as a chain with an odd number of spins 1/2, and at a small bond dimension
+when a close multiplet mixes into the solved state. The method
+`import_mps(wf)` of a chain makes the conversion explicitly, and
 `project=True` keeps the part of the state inside the sector.
 
 ```python
@@ -112,7 +118,7 @@ p = sc0.import_mps(wf + x, project=True)   # the part at Sz = 0, here wf
 Here `e0` is the energy of `wf`, and `p` equals `wf`. A chain moved to
 another backend, with `sc.setup_python()` or `sc.setup_cpp(3)`, starts its
 next ground-state solve from the state of the old backend. The answer is
-then the one of the new backend, and it converges in one or two sweeps.
+then the one of the new backend, from a start that is already close to it.
 
 ## Sums of states kept as a list
 

@@ -56,11 +56,13 @@ The keywords that every method shares are:
   [Choosing a correlator method](correlator-methods.md).
 - `mode="ED"`: exact diagonalization, for small chains and for checking.
 
-A KPM line has the width $2\delta$ at the center of the many-body
-spectrum, and down to about 0.7 of it for low-energy excitations of a long
-chain. It is not a Lorentzian: its peak is about 1.5
-times higher than a Lorentzian of the same width and weight. So compare
-peak heights only between calculations with the same method.
+With the default kernel, a KPM line has the width $2\delta$ at the center
+of the many-body spectrum, and down to about 0.7 of it for low-energy
+excitations of a long chain. It is not a Lorentzian: its peak is about 1.5
+times higher than a Lorentzian of the same width and weight. The kernel
+`"hodc"` of order 1 gives the Lorentzian instead
+([Choosing a correlator method](correlator-methods.md#kpm)). So compare
+peak heights only between calculations with the same method and kernel.
 
 ## Dynamical spin structure factor
 
