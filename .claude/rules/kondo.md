@@ -1839,12 +1839,14 @@ binned in (frequency, r) cells (`_Collector(cells=True)`, `_Cells`). A
 cell sits at the |W|-weighted mean of ln|w| and of ln r of its poles; do
 NOT put it at the centre of its frequency bin, which was 7.7e-2 of the
 peak off the curve of the raw poles on the resonant level, against
-5e-3 for the mean (the signed mean is the same there, since the weights
-of a diagonal spectral function are positive, and is undefined where
-weights cancel). Without dz, or without adaptive, every collector is the
-fixed one and the binned route is that of before bit for bit (checked
-with `np.array_equal` at T = 0, T > 0, raw, gap, multiplets and
-`curves`). The width of a pole enters its crossover h too, and with one
+5e-3 for the mean. Do NOT take the signed mean: the weights of the full
+density matrix are not all positive (0.2% of |W| on a resonant level,
+2 to 3% on a siam, and almost every cell holds both signs), and the
+signed mean runs away where they cancel. Without dz, or without
+adaptive, every collector is the fixed one and the binned route is that
+of before bit for bit (checked with `np.array_equal` at T = 0, T > 0,
+raw, gap, multiplets, `curves`, `stm_spectrum` and the exact route of
+`ysr`). The width of a pole enters its crossover h too, and with one
 width per pole the kernel sums each pole within `KERNEL_CUT` of its
 widths only (`_sparse_half_line_density`); `curves` takes the union of
 the pairs (omega, sens), since one energy with two r has two widths.

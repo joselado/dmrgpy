@@ -642,7 +642,8 @@ and the hand-over of a DMRG head refuse it (phases 3 and 4).
 | peak over the exact one, keep 256 and 1000: fixed, adaptive | 0.138 and 0.141, 0.780 and 0.994 |
 | binned against raw curve, fixed and adaptive (keep 256) | 6.8e-5, 4.8e-3 of the peak |
 | cell at the bin centre, the abs mean, the signed mean | 7.7e-2, 4.8e-3, 4.9e-3 of the peak |
-| fixed routes against master, `np.array_equal` | 29 of 29 arrays equal |
+| share of |W| with W < 0: resonant level, siam | 2.3e-3, 2.4e-2 to 2.9e-2 |
+| fixed routes against master, `np.array_equal` | 33 of 33 arrays equal |
 | R_MAX 8 against 2 at T = 1e-4 and 1e-6 (A(w), raw) | 5.0e-5 and 5.8e-7 of the peak |
 
 The rms is within 6 Gamma of eps_d against the continuum, at Lambda =
@@ -651,14 +652,18 @@ of the second read. The adaptive peak needs keep: at keep 256 it is 22%
 low, at keep 1000 within 1%, so the test of the peak height runs at
 keep 1000 in the full suite.
 
-The position of a cell. On the resonant level the weights are positive
-(a diagonal spectral function in the full density matrix), so the signed
-and the |W|-weighted means are the same up to rounding, and the signed
-one is undefined where weights cancel. The centre of the frequency bin
-is 16 times worse than either, since a cell of narrow poles holds them
-in a part of its bin. So a cell sits at the |W|-weighted mean of ln|w|,
-and its r is the |W|-weighted mean of ln r, which gives r = 1 exactly
-when every pole has r = 1.
+The position of a cell. The weights W = M(M R + R M) of the full
+density matrix are not all positive, since R is not diagonal on the kept
+states: 0.23% of |W| is negative on the resonant level and 2.4 to 2.9%
+on the siam (U = 0.1, T = 0 and 1e-4, raw poles, keep 256), and 97 to
+99% of |W| sits in cells that hold both signs, small negative weights
+next to large positive ones. The signed and the |W|-weighted means give
+the same curve on the resonant level (4.9e-3 and 4.8e-3 of the peak
+off the raw poles), but the signed one runs away where weights cancel.
+The centre of the frequency bin is 16 times worse than either, since a
+cell of narrow poles holds them in a part of its bin. So a cell sits at
+the |W|-weighted mean of ln|w|, and its r is the |W|-weighted mean of
+ln r, which gives r = 1 exactly when every pole has r = 1.
 
 The Kondo peak in a field. One spin, J = 0.3 on the zp mesh at Lambda =
 4, Wilson's T_K = 4.4e-4 from the thermodynamics of the same chain. The

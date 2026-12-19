@@ -57,6 +57,12 @@ def test_one_width_per_pole_is_the_kernel_of_each_pole_alone(T):
     fixed = ns.curve(ES, w, W, b=b, **kw)
     ones = ns.curve(ES, w, W, b=b, sens=np.ones(len(w)), **kw)
     assert np.max(np.abs(ones - fixed)) < 1e-12*np.max(np.abs(fixed))
+    # curves shares one kernel on the union of the pairs (omega, sens)
+    s2 = np.where(np.arange(len(w)) % 2 == 0, s, 0.5*s)
+    both = ns.curves(ES, {"a": (w, W, s), "b": (w, 2.0*W, s2)}, b=b, **kw)
+    alone = ns.curve(ES, w, 2.0*W, b=b, sens=s2, **kw)
+    assert np.max(np.abs(both["a"] - A)) < 1e-12*np.max(np.abs(A))
+    assert np.max(np.abs(both["b"] - alone)) < 1e-12*np.max(np.abs(alone))
 
 
 def test_cells_summed_over_r_hold_the_bins_of_the_fixed_route():
@@ -117,6 +123,26 @@ def test_cells_give_the_curve_of_the_raw_poles():
     B = ns.curve(es, cel.omega, cel.weight, sens=cel.sens, **c)
     assert len(cel.omega) < len(raw.omega)/10
     assert np.max(np.abs(A - B)) < 1e-2*np.max(A)
+
+
+def test_the_route_on_multiplets_falls_back_with_its_slopes():
+    """impurity_didv(adaptive=True) at the default su2 on a symmetric
+    shell: the route on multiplets carries no slopes, so it warns and
+    takes the abelian route, whose adaptive curve it gives."""
+    es = -np.geomspace(0.3, 1e-3, 60)
+    kw = dict(nz=2, b=0.3, n=10, Lambda=2.5, D=1.0, keep=60, adaptive=True)
+    with pytest.warns(RuntimeWarning):
+        _, auto, info = ns.impurity_didv(es, _orbital(), 0.01, 0.0, **kw)
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        _, ab, _ = ns.impurity_didv(es, _orbital(), 0.01, 0.0, su2=False,
+                                    **kw)
+        _, fx, _ = ns.impurity_didv(es, _orbital(), 0.01, 0.0, su2=False,
+                                    **dict(kw, adaptive=False))
+    assert info["su2"] is False
+    for k in ab:
+        assert np.max(np.abs(auto[k] - ab[k])) < 1e-12*np.max(np.abs(ab[k]))
+        assert np.max(np.abs(ab[k] - fx[k])) > 1e-3*np.max(np.abs(fx[k]))
 
 
 EPS_D, GAMMA = -0.05, 1e-3

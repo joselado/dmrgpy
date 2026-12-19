@@ -317,10 +317,42 @@ def certs():
     return out
 
 
+def signs():
+    """The signs of the weights of raw poles: the share of |W| with W < 0,
+    and the share of |W| in (frequency, r) cells that hold weights of both
+    signs, on the resonant level and on the siam (U > 0), keep 256, T = 0
+    and T = 1e-4."""
+    out = {}
+    for name, ed, U, G in (("resonant level", EPS_D, 0.0, GAMMA),
+                           ("siam", -0.079, 0.1, 0.0052)):
+        for T in (0.0, 1e-4):
+            neg, mixed, tot = 0.0, 0.0, 0.0
+            for z in za.twists(4):
+                r = ns.impurity_poles(orbital(ed, U), G, n=N, Lambda=L, D=1.0,
+                                      z=z, keep=256, T=T, su2=False,
+                                      adaptive=True, bins_per_decade=None)
+                w, W, sn = r.omega, r.weight, r.sens
+                aW = np.abs(W)
+                tot += np.sum(aW)
+                neg += np.sum(aW[W < 0])
+                col = ns._Collector(200, 1e-4*r.omega_n[-1], 2.0)
+                ci = col.cell_index(w, sn)
+                n = len(ci.keys)
+                sW = np.bincount(ci.inv, weights=W, minlength=n)
+                saW = np.bincount(ci.inv, weights=aW, minlength=n)
+                mix = np.abs(sW) < saW*(1 - 1e-12)
+                mixed += np.sum(saW[mix])
+            print("%s T %g: share of |W| with W < 0 %.2e, in cells of both "
+                  "signs %.2e" % (name, T, neg/tot, mixed/tot), flush=True)
+            out["signs_%s_%g" % (name.split()[0], T)] = np.array(
+                [neg/tot, mixed/tot])
+    return out
+
+
 if __name__ == "__main__":
     part = sys.argv[1]
     t0 = time.time()
     out = dict(kernel=kernel, binned=binned, position=position, kondo=kondo,
-               cost=cost, rmax_t=rmax_t, certs=certs)[part]()
+               cost=cost, rmax_t=rmax_t, certs=certs, signs=signs)[part]()
     np.savez_compressed(os.path.join(HERE, "phase2_%s.npz" % part), **out)
     print("done in %.0f s" % (time.time() - t0))

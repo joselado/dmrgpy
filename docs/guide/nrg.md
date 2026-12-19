@@ -124,10 +124,10 @@ See `examples/kondo/kondo_resonance_nrg`.
 
 One width $b$ for every pole makes a line whose energy is fixed by the
 physics, such as a spin flip in a field, as wide as the mesh, $b|\omega|$.
-With `adaptive=True` a pole gets the width $b\,r$, down to `b_min`, with
-$r = |dE/dx|/|\omega|$ how much it moves when the mesh is twisted,
-$x = z\ln\Lambda$ (Lee and Weichselbaum, PRB 94, 235127). A pole that
-follows the mesh has $r = 1$ and keeps $b$.
+With `adaptive=True` (and `head="exact"`) a pole gets the width $b\,r$,
+down to `b_min`, with $r = |dE/dx|/|\omega|$ how much it moves when the
+mesh is twisted, $x = z\ln\Lambda$ (Lee and Weichselbaum, PRB 94,
+235127). A pole that follows the mesh has $r = 1$ and keeps $b$.
 
 ```python
 hb = ysr.kondo_chain(40, J=0.4*A, Lambda=4.0, B=0.1) # a field of about 30 T_K
