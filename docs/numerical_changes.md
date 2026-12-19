@@ -4943,14 +4943,16 @@ No number changes. A KPM call with `kpm_energy_truncate=True` (v3 and
 window is too small for the correlator, where it used to return a wrong
 curve with no warning (`docs/known_issue_kpm_energy_truncation_window.md`).
 The warning is a `RuntimeWarning`, and the numbers are kept as
-`chain.kpm_window_certificate`. It fires on the weight the filter removes
-from B|GS>, the change of its first moment or the share of either vector
-it removes above 1e-3, or on the doubling gap of the accelerated
-recursion above 3e-2. On the 6-site Heisenberg chain, `<Sz_0 Sz_0>` at
-`delta=0.1`, it is silent at the default `kpm_scale=0.7`, where the curve
-is within 0.7% of ED on its own window, and warns at 0.6 and below, where
-it is 9% to 51% off. At `delta=0.05` the same chain warns at 0.7 in 26 of
-30 starts on v3 and 2 of 30 on "python", with the curve 0.9% to 1.3% off. The filtered route also runs the check of
+`chain.kpm_window_certificate`. As first committed it fired on the
+weight the filter removes from B|GS>, the change of its first moment or
+the share of either vector it removes above 1e-3, or on the doubling gap
+of the accelerated recursion above 3e-2. With those values the 6-site
+Heisenberg chain, `<Sz_0 Sz_0>` at `delta=0.1`, was silent at the default
+`kpm_scale=0.7`, where the curve was within 0.7% of ED on its own window,
+and warned at 0.6 and below, where it was 9% to 51% off; at `delta=0.05`
+it warned at 0.7 in 26 of 30 starts on v3 and 2 of 30 on "python", with
+the curve 0.9% to 1.3% off. The tolerances that hold now, 3e-4 and
+1.5e-2, and what they warn on are at the end of the next section. The filtered route also runs the check of
 its first two moments against the exact ones, which warns naming
 `kpmmaxm`, as on every other KPM route. On v3 the gap needs the extension
 rebuilt (`python install.py --extension-only`). The numbers of the check after the filter of
@@ -5009,20 +5011,28 @@ The check reads the route's own filtered `mu_0` and `mu_1` now
 (`weight_removed` and `first_moment_change` of
 `chain.kpm_window_certificate`), and the doubling gap is zero for an exact
 filter (1e-14 on the decoupled chain, 2.7e-2 to 6.5e-2 before). The
-J1-J2 chain at 0.5 warns now, at 0.6% to 1.0% off, through the change of
-`mu_1` (1.4e-3 to 1.8e-3); it was silent. At the default
-`kpm_scale=0.7` the 6-site chain is silent at `delta` 0.1 and 0.2, and at
-`delta=0.05` warns in 38 of 40 starts on v3 and 0 of 20 on "python", with
-the curve 1.0% to 1.2% off. `kpmwindow.KPM_WINDOW_WEIGHT_TOL` = 1e-3 is
-the tolerance of the first-moment readings.
+J1-J2 chain at 0.5 warned from then on, at 0.6% to 1.0% off, through the
+change of `mu_1` (1.4e-3 to 1.8e-3); it was silent. With the tolerances of
+that commit, 1e-3 on the first-moment readings and 3e-2 on the gap, the
+6-site chain at the default `kpm_scale=0.7` was silent at `delta` 0.1
+and 0.2, and at `delta=0.05` warned in 38 of 40 starts on v3 and 0 of 20
+on "python", with the curve 1.0% to 1.2% off. The tolerances changed
+again the same day (below).
 
 The same day the author picked new tolerances for the two readings:
 `KPM_WINDOW_GAP_TOL` 1.5e-2 (was 3e-2) and `KPM_WINDOW_WEIGHT_TOL` 3e-4
 (was 1e-3). No curve changes; more calls warn. Measured on 6 to 14
-sites, no curve 2% or more off is silent now (1.9% at most), where 3.5%
-was silent on 14 sites at `kpm_scale=0.45`; the 6-site chain at 0.75
-(2.9% off) and the 14-site chains at 0.45 now warn, and so do some curves
+sites, the largest silent error is 2.9%, on the 14-site J1-J2 chain at
+`maxm=32` on v3 (0.5% to 2.9% over 7 runs, at the window edges), and the
+next 1.9%, where 3.5% was silent before at `kpm_scale=0.45`; the 6-site
+chain at 0.75 (2.9% off) and the 14-site Heisenberg chain at 0.45 now
+warn, the latter in every run but the 1.9% one, and so do some curves
 0.3% to 1% off (the t-t'-V chain at 0.4 and 0.45, the 6-site chain at
 0.8). At the default `kpm_scale=0.7` the 6-site chain warns in every
 start at `delta=0.05` on both backends and in a few starts on v3 at
-`delta=0.1` (at least 2 of 80), and stays silent at `delta=0.2`.
+`delta=0.1` (at least 2 of 80), and stays silent at `delta=0.2`. In the
+same change the warning names `kpmmaxm` first when the gap fires alone,
+the certificate is set to None at the start of every correlator and
+distribution call of the chain, DMRG and ED, and the readings apply t_1
+by density matrices, as the route does, where a sketched t_1 moved
+`first_moment_change` by up to 2.1e-5 on v3 at 14 sites.

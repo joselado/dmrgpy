@@ -43,7 +43,7 @@ outside it, and every moment stays below its bound, so the bound check
 cannot see it. On the 6-site Heisenberg chain, `<Sz_0 ; Sz_0>` at
 `delta=0.1`, the accelerated recursion (the default) is 0.4% to 0.8% off
 ED on its own window at `kpm_scale=0.7`, 3% at 0.65, 9% at 0.6, 16% to 17%
-at 0.58, 17% to 21% at 0.55, 23% to 24% at 0.5 and 36% to 38% at 0.45,
+at 0.58, 17% to 21% at 0.55, 22% to 24% at 0.5 and 36% to 38% at 0.45,
 with the largest error at the window edges at 0.6 and below; the fix of
 `t_0` and `t_1` did not change this (9.4% before and 9.2% after at 0.6 on
 `"python"`). The audit's own case is `<Sz_2 ; Sz_2>` at `delta=0.3` on
@@ -111,20 +111,39 @@ The two tolerances, 1.5e-2 on the gap and 3e-4 on the weight, are the
 author's pick of 2026-12-19. They were 3e-2 and 1e-3 for the first
 hours, when curves 3.5% off on 14 sites stayed silent.
 
-The warning is a `RuntimeWarning` that names `kpm_scale` and says which
-reading fired. The numbers are kept as `chain.kpm_window_certificate`,
-which is None until a filtered call and is cleared at every KPM call.
+The warning is a `RuntimeWarning` that says which reading fired. It
+names `kpm_scale` first when the weight readings fire, and `kpmmaxm`
+first when the gap fires alone: the filter then removed almost nothing,
+and the gap comes from the bond dimension of the vectors, which a larger
+window cannot help (10-site J1-J2 chain at `kpm_scale` 0.85 and 1.0, the
+filter removing 1e-14 of the weight, 2.2% to 96% off at `kpmmaxm` 4 to
+12; 14 sites at 0.7 with `kpmmaxm` 6 to 8). The numbers are kept as
+`chain.kpm_window_certificate`, with the readings that fired (`fired`)
+and the error of the unfiltered first moments (`first_moments_error`).
+It is set by a filtered KPM call, and set to None at the start of every
+dynamical correlator and distribution call of the chain:
+`get_dynamical_correlator` on DMRG and ED, whatever the submode,
+`get_dynamical_correlator_moments`, `get_distribution` and
+`get_distribution_moments`. So a certificate never answers for a later
+call. The vectors of the readings are applied as the route applies them,
+by density matrices for `t_1` on both backends and for `t_0` on
+`"python"`; a sketched `t_1` moved `first_moment_change` by up to 2.1e-5
+on v3 at 14 sites.
 
 Measured with the fix, on both backends, on the 6-site Heisenberg chain at
 `delta` 0.05, 0.1 and 0.2 (10 to 40 starts at the edge cases), the 10-site
 J1-J2 chain at J2=0.3 (`<Sz_4 ; Sz_4>`), the 10-site spinless chain with
 first- and second-neighbour hopping and a nearest-neighbour V
 (`<C_4 ; Cdag_4>`), the cross pair `<Sz_0 ; Sz_1>` on the 6-site chain and
-the two 14-site chains above at `maxm` 16 to 128: no curve 2% or more off
-stays silent, and the largest silent error is 1.9% (the 14-site Heisenberg
-chain at `maxm=64` on `"python"`, gap 1.3e-2, weight removed 1.8e-4). The
-one exception is a `kpmmaxm` that cuts the later vectors on the full
-recursion (below). The check also warns on some curves 0.3% to 1% off: the
+the two 14-site chains above at `maxm` 16 to 128: the largest silent
+error is 2.9%, on the 14-site J1-J2 chain at `maxm=32` on v3, which was
+0.5% to 2.9% off over 7 runs and silent in all of them (gap 1.7e-3 to
+8.3e-3, weight removed 1.2e-4 to 2.3e-4, first moment 6e-5 to 2.8e-4),
+with the larger errors at the window edges (0.8% in the bulk). The next
+is 1.9% (the 14-site Heisenberg chain at `maxm=64` on `"python"`, gap
+1.3e-2, weight removed 1.8e-4). A `kpmmaxm` that cuts the later vectors
+on the full recursion stays silent too (below). The check also warns on
+some curves 0.3% to 1% off: the
 t-t'-V chain at 0.4 and 0.45 (the filter removes 2e-4 to 6e-4), the
 J1-J2 chain at 0.5, the 6-site chain at 0.8 (0.9% off, gap 2.1e-2) and the
 14-site J1-J2 chain at `maxm=128` on `"python"` (0.6% off). The smallest
@@ -152,6 +171,10 @@ starts on v3; at the tolerance of 3e-2 it was silent.
   chain at 0.75 is 1.7% off and silent there, and the 10-site J1-J2 chain
   at `kpmmaxm=8` 11% off and silent, since `kpmmaxm` cuts the later
   vectors and not `t_0`. The unfiltered full recursion has the same limit.
+- The readings do not see every error of the local filter at the window
+  edges: the 14-site J1-J2 chain at `maxm=32` on v3 is up to 2.9% off and
+  silent (above). The weight removed there, 1.2e-4 to 2.3e-4, is 40 to 80
+  times the weight outside but below the tolerance.
 - The gap tolerance is 15 times the one of the unfiltered route, so an
   error from `kpmmaxm` alone is judged more loosely here. No gap
   tolerance alone keeps the healthy 6-site run at `delta=0.05` silent and

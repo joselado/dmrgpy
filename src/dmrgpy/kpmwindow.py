@@ -35,9 +35,16 @@ Three readings of the route, none of which changes the curve:
   reads the error of the local projection, and a kpmmaxm that cuts the
   later vectors.
 
-The route warns naming kpm_scale when one of the numbers of the second
-reading is above KPM_WINDOW_WEIGHT_TOL, or the gap above
-KPM_WINDOW_GAP_TOL. The numbers are kept as chain.kpm_window_certificate.
+The route warns when one of the numbers of the second reading is above
+KPM_WINDOW_WEIGHT_TOL, or the gap above KPM_WINDOW_GAP_TOL. It names
+kpm_scale first when the weight readings fire, and kpmmaxm first when the
+gap fires alone: then the filter removed almost nothing, and the gap comes
+from the bond dimension of the vectors, which a larger window cannot
+help (10-site J1-J2 chain at kpm_scale 0.85 and 1.0, the filter removing
+1e-14, 2.2% to 96% off at kpmmaxm 4 to 12). The numbers are kept as
+chain.kpm_window_certificate, with the readings that fired; every
+correlator and distribution call of the chain sets it to None first
+(clear_certificate), so it never answers for a later call.
 """
 import warnings
 
@@ -60,6 +67,13 @@ KPM_WINDOW_GAP_TOL = 1.5e-2
 # The tolerance of the weight the filter removes from the first two
 # moments, relative to ||t0|| ||t0'||.
 KPM_WINDOW_WEIGHT_TOL = 3e-4
+
+
+def clear_certificate(self):
+    """Set chain.kpm_window_certificate to None, at the start of every
+    dynamical correlator and distribution call, DMRG and ED, so that the
+    certificate of a filtered call never answers for a later one."""
+    self.kpm_window_certificate = None
 
 
 def _scaled_hamiltonian(self):
@@ -99,18 +113,30 @@ def window_probe(self, mi, mj, moments):
     of 12 where at most 2 carry weight, through which it removed 5e-4 to
     1.2e-3 of t0 on the 6-site chain at kpm_scale=0.7, where the route's
     own t0 loses 1.4e-5; so the vectors are those of the route, and the
-    filtered moments are the route's own."""
+    filtered moments are the route's own. They are applied by the methods
+    of the route too: on "python" t0 and t1 by density matrices, since the
+    session takes no sketch under the energy filter, and on v3 t0 by
+    apply_mpo with the compress method in force and t1 by density
+    matrices (density_apply_mpo). The sketch of an apply under "auto"
+    moved the first moment by up to 2.1e-5 on v3 at 14 sites."""
     from . import kpmdmrg
-    from .mpsalgebra import truncation_override
+    from .mpsalgebra import truncation_override, check_compress_method
     s = self._session
     gs = s.gs_wavefunction()
     same = mi.to_terms() == mj.to_terms()
     H = _scaled_hamiltonian(self)
+    method = check_compress_method(self.compress_method)
     with truncation_override(self, kpmdmrg.kpm_bond_dimension(self),
                              self.kpmcutoff):
-        v1 = s.apply_operator(mi.to_terms(), gs)
-        v2 = v1 if same else s.apply_operator(mj.to_terms(), gs)
-        t1 = s.apply_pure_operator(H, v1)
+        try:
+            if self.itensor_version == "python":
+                s.set_compress_method("deterministic")
+            v1 = s.apply_operator(mi.to_terms(), gs)
+            v2 = v1 if same else s.apply_operator(mj.to_terms(), gs)
+            s.set_compress_method("deterministic")
+            t1 = s.apply_pure_operator(H, v1)
+        finally:
+            s.set_compress_method(method)  # as the route pushed it
     mu0 = complex(s.overlap(v2, v1))
     mu1 = complex(s.overlap(v2, t1))
     n1 = abs(s.overlap(v1, v1).real)
@@ -141,7 +167,8 @@ def check_energy_window(self, mi, mj, moments, emin, emax, scale):
     # the anchored window shifts by -(emin+emax)/2 as the others do
     exact, bound = kpmdmrg.correlator_first_moments(self, mi, mj, emin,
                                                     emax, scale)
-    kpmdmrg.check_kpm_first_moments(self, unfiltered, exact, bound)
+    unfiltered_error = kpmdmrg.check_kpm_first_moments(self, unfiltered,
+                                                       exact, bound)
     outside = probe["weight_removed"]
     first = probe["first_moment_change"]
     change = probe["filter_change"]
@@ -150,27 +177,39 @@ def check_energy_window(self, mi, mj, moments, emin, emax, scale):
     if gap is None or not np.isfinite(gap) or gap < 0.0:
         gap = None  # the full recursion and a cross pair have none
     tol = KPM_WINDOW_WEIGHT_TOL
-    warn = max(outside, first, change) > tol or \
-        (gap is not None and gap > KPM_WINDOW_GAP_TOL)
+    fired = []
+    if max(outside, first, change) > tol:
+        fired.append("weight")
+    if gap is not None and gap > KPM_WINDOW_GAP_TOL:
+        fired.append("gap")
     self.kpm_window_certificate = dict(probe,
         doubling_gap=None if gap is None else float(gap),
-        kpm_scale=float(self.kpm_scale), warned=bool(warn))
-    if not warn:
+        kpm_scale=float(self.kpm_scale),
+        kpmmaxm=int(kpmdmrg.kpm_bond_dimension(self)),
+        first_moments_error=None if unfiltered_error is None
+        else float(unfiltered_error),
+        fired=tuple(fired), warned=bool(fired))
+    if not fired:
         return
+    kpmmaxm = kpmdmrg.kpm_bond_dimension(self)
     parts = []
-    if gap is not None and gap > KPM_WINDOW_GAP_TOL:
+    if "gap" in fired:
         parts.append("the doubling identity of the filtered moments fails "
-            "by %.2e of the total weight (tolerance %.0e): the local filter "
+            "by %.2e of the total weight (tolerance %g): the local filter "
             "removes weight inside the window, or kpmmaxm=%d truncates the "
-            "filtered vectors" % (gap, KPM_WINDOW_GAP_TOL,
-                                  kpmdmrg.kpm_bond_dimension(self)))
-    if max(outside, first, change) > tol:
+            "filtered vectors" % (gap, KPM_WINDOW_GAP_TOL, kpmmaxm))
+    if "weight" in fired:
         parts.append("the filter removes %.2e of the weight of B|GS>, "
             "changes its first moment by %.2e and the vectors by %.2e "
-            "(tolerance %.0e): the window keeps only part of the spectrum, "
+            "(tolerance %g): the window keeps only part of the spectrum, "
             "so the curve misses the rest above it, or the filter removes "
             "weight inside it" % (outside, first, change, tol))
-    warnings.warn("KPM energy filter at kpm_scale=%.3g: %s. Raise kpm_scale, "
-        "or set kpm_energy_truncate=False" % (self.kpm_scale,
-                                              "; ".join(parts)),
+    if "weight" in fired:
+        advice = ("Raise kpm_scale, then kpmmaxm=%d, or set "
+                  "kpm_energy_truncate=False" % kpmmaxm)
+    else:  # the filter removed little: the bond dimension of the vectors
+        advice = ("Raise kpmmaxm=%d first, then kpm_scale, or set "
+                  "kpm_energy_truncate=False" % kpmmaxm)
+    warnings.warn("KPM energy filter at kpm_scale=%.3g: %s. %s"
+        % (self.kpm_scale, "; ".join(parts), advice),
         RuntimeWarning, stacklevel=5)

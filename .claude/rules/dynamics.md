@@ -237,7 +237,11 @@ below.
   maxm=32, and 2.7% and 3.5% on v3 at maxm=128, where no bond is cut:
   the remaining error is the local Krylov projection itself. Three readings, none of which changes
   the curve, with the numbers kept as `chain.kpm_window_certificate`
-  (None until a filtered call, cleared at every KPM call). (1) The first
+  (set by a filtered call, and set to None at the start of every
+  correlator and distribution call of the chain, DMRG and ED:
+  `get_dynamical_correlator`, `get_dynamical_correlator_moments`,
+  `get_distribution`, `get_distribution_moments`, through
+  `kpmwindow.clear_certificate`). (1) The first
   two moments of the unfiltered t_0 and t_1, applied at `kpmmaxm` and
   `kpmcutoff`, against the exact brackets, the `kpmmaxm` check of every
   route. (2) What the filter did: |<t0'|t0> - mu_0| and
@@ -245,8 +249,10 @@ below.
   ||t0|| ||t0'||, and for a cross pair the norm it removes from each
   vector; for an exact projector the first is the weight outside the
   window, which the curve misses, so it warns then too. These warn above
-  `KPM_WINDOW_WEIGHT_TOL` = 3e-4. The vectors are applied at `kpmmaxm`
-  and `kpmcutoff`, as in the route: at cutoff 0 v3 keeps bonds of 12
+  `KPM_WINDOW_WEIGHT_TOL` = 3e-4. The vectors are applied as in the
+  route, by density matrices for t_1 (a sketched t_1 moved the first
+  moment by up to 2.1e-5 on v3 at 14 sites), at `kpmmaxm` and
+  `kpmcutoff`: at cutoff 0 v3 keeps bonds of 12
   where at most 2 carry weight, and its filter removed 5e-4 to 1.2e-3 of
   B|GS> at 0.7, where the route's own vector loses 1.4e-5. (3) The
   doubling gap of the accelerated recursion, zero for an exact projector
@@ -257,13 +263,18 @@ below.
   20 to 80 starts on v3. The two tolerances are the author's pick of
   2026-12-19; at 3e-2 and 1e-3 curves 3.5% off on 14 sites stayed
   silent, and a gap tolerance scaled with the number of moments left
-  5.5% silent. The warning names `kpm_scale` and the reading
-  that fired, as a RuntimeWarning. Measured with the fix on both
+  5.5% silent. The warning is a RuntimeWarning that says which reading
+  fired (`fired` in the certificate), and names `kpm_scale` first when
+  the weight readings fire and `kpmmaxm` first when the gap fires alone,
+  where a larger window cannot help (10-site J1-J2 at kpm_scale 0.85 and
+  1.0, the filter removing 1e-14, 2.2% to 96% off at kpmmaxm 4 to 12).
+  Measured with the fix on both
   backends, on that chain at delta 0.05, 0.1 and 0.2, the 10-site J1-J2
   chain at J2=0.3, a 10-site t-t'-V chain, the cross pair (Sz_0, Sz_1)
-  and the 14-site chains at maxm 16 to 128: no curve 2% or more off is
-  silent, the largest silent error is 1.9% (14-site Heisenberg at
-  maxm=64), and the check warns on some curves 0.3% to 1% off (t-t'-V at
+  and the 14-site chains at maxm 16 to 128: the largest silent error is
+  2.9%, on the 14-site J1-J2 chain at maxm=32 on v3 (0.5% to 2.9% over 7
+  runs, all silent, the larger errors at the window edges), the next
+  1.9%, and the check warns on some curves 0.3% to 1% off (t-t'-V at
   0.4 and 0.45, J1-J2 at 0.5, the 6-site chain at 0.8). The error of the
   filter is not monotonic in `kpm_scale` (0.6%, 2.9%, 0.9% and 4e-6 at
   0.7, 0.75, 0.8 and 0.85); the 2.9% at 0.75 warns through the gap

@@ -365,7 +365,9 @@ class Many_Body_Chain():
       self.kpm_truncate_dK = 10 # per-site Krylov subspace dimension
       self.kpm_truncate_nsweeps = 3 # number of truncation sweeps
       self.kpm_truncate_threshold = 1.0 # energy threshold (rescaled units)
-      # the check of the last filtered KPM call (kpmwindow.py), None until one
+      # the check of the last filtered KPM call (kpmwindow.py), None until
+      # one, and set to None again at the start of every correlator and
+      # distribution call (kpmwindow.clear_certificate)
       self.kpm_window_certificate = None
       # in-process session (mpscpp2/mpscpp3's pybind11 bindings.cc for
       # itensor_version 2/3, or pyitensor.chain.Chain -- a plain Python
@@ -1396,6 +1398,8 @@ class Many_Body_Chain():
       kpm_extrapolate_mode: how the moments are rescaled before the fit:
           "plain" (as they are, the default), "1/n" (times n+1) or
           "power" (divided by a power law fitted to them)."""
+      from . import kpmwindow
+      kpmwindow.clear_certificate(self) # never the one of an older call
       mode = self.get_mode(mode=mode) # overwrite mode
       # Resolve name= here, once, for every submode and both solvers. The
       # documented string form ("ZZ", "cdc", ... together with i=/j=) used
@@ -1473,7 +1477,8 @@ class Many_Body_Chain():
       comparison meaningful (same moments, no re-convergence in between).
       DMRG/KPM only -- there is no ED counterpart, since the ED path
       builds spectra by explicit summation rather than from moments."""
-      from . import kpmdmrg
+      from . import kpmdmrg, kpmwindow
+      kpmwindow.clear_certificate(self) # never the one of an older call
       name = kwargs.get("name")
       if name is not None:
           name = operatornames.str2MO(self,name,i=kwargs.get("i",0),
@@ -1510,6 +1515,8 @@ class Many_Body_Chain():
       # (mode="ED", or itensor_version=3 on a <3-site chain), handing
       # session-only code an ED State and failing with the opaque
       # "'State' object has no attribute 'cpp_handle'"
+      from . import kpmwindow
+      kpmwindow.clear_certificate(self) # never the one of an older call
       mode = self.get_mode(mode=mode) # overwrite mode
       if mode=="DMRG":
           from . import distribution
@@ -1526,6 +1533,8 @@ class Many_Body_Chain():
       (x'+shift)*scale of X. It takes the keywords of get_distribution()
       but kernel= and xs= (X required, wf, delta, scale), and has no ED
       version (mode="ED" raises)."""
+      from . import kpmwindow
+      kpmwindow.clear_certificate(self) # never the one of an older call
       mode = self.get_mode(mode=mode) # overwrite mode, see get_distribution
       if mode=="DMRG":
           from . import distribution
