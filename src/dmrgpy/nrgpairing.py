@@ -560,7 +560,23 @@ def pairing_poles(ns=1, n=20, site=None, Js=0.5, JK=0.2, Delta=0.1,
                                    bins_per_decade=bins_per_decade,
                                    env_eps=env, stop_omega=stop_omega,
                                    **extra, **kwargs)
-    mirror = MIRROR[operators]
+    # each engine operator enters the half sums once ("tip") or twice
+    uses = 2.0 if operators == "ldos" else 1.0
+    sum_rule = None if r.sum_rule is None else 0.5*uses*r.sum_rule
+    C = float(Delta)*np.cumsum((-1.0)**np.arange(n))[:r.nshells]
+    head = dict(route="A", Delta=float(Delta), constant=float(C[-1]),
+                E0=r.E0 + C, eps_dropped=dropped, eps=ec, t=t)
+    return _gapped_output(r, MIRROR[operators], sum_rule, gap, T, stop_omega,
+                          stop_gap is not None, check, "pairing_poles", head)
+
+
+def _gapped_output(r, mirror, sum_rule, gap, T, stop_omega, stopped, check,
+                   where, head):
+    """The poles of the physical vertex and, with a gap, the output of
+    phase 2 of one chain (pairing_poles): the by_spin poles of every tip
+    spin (the half sum of mirror), the subgap peaks, the three parts and
+    the certificates. head: the entries of info the route gives (route,
+    Delta, the constant, E0, the chain). Returns omega, weight, info."""
     peaks = _physical_peaks(r, mirror)
     by_spin, rest = {}, {}
     for a, m in mirror.items():
@@ -572,14 +588,8 @@ def pairing_poles(ns=1, n=20, site=None, Js=0.5, JK=0.2, Delta=0.1,
                       np.concatenate([rest[a][1], peaks["weight"][sel]]))
     om = np.concatenate([by_spin[a][0] for a in ("up", "dn")])
     wt = np.concatenate([by_spin[a][1] for a in ("up", "dn")])
-    # each engine operator enters the half sums once ("tip") or twice
-    uses = 2.0 if operators == "ldos" else 1.0
-    sum_rule = None if r.sum_rule is None else 0.5*uses*r.sum_rule
-    C = float(Delta)*np.cumsum((-1.0)**np.arange(n))[:r.nshells]
-    info = dict(route="A", Delta=float(Delta), by_spin=by_spin,
-                total=float(np.sum(wt)), sum_rule=sum_rule,
-                constant=float(C[-1]), E0=r.E0 + C, eps_dropped=dropped,
-                eps=ec, t=t, result=r, peaks=peaks)
+    info = dict(head, by_spin=by_spin, total=float(np.sum(wt)),
+                sum_rule=sum_rule, result=r, peaks=peaks)
     if gap == 0.0:
         return om, wt, info
     # the three parts and the certificates
@@ -610,7 +620,7 @@ def pairing_poles(ns=1, n=20, site=None, Js=0.5, JK=0.2, Delta=0.1,
     info["E_sub"] = (abs(info["E_parity"]) if edge is None or edge < 0.0
                      else None)
     if check:
-        _warn(info["certificate"], T, "pairing_poles", stop_gap is not None)
+        _warn(info["certificate"], T, where, stopped, stacklevel=4)
     return om, wt, info
 
 
@@ -702,7 +712,7 @@ def _certificate(r, gap, T, sum_rule, om, wt, background, peaks,
                          or omega_N <= stop_omega*(1.0 + 1e-12)))
 
 
-def _warn(cert, T, where, stopped):
+def _warn(cert, T, where, stopped, stacklevel=3):
     """The warnings of the certificates of one chain or of the worst over
     the twists (pairing_spectrum)."""
     msg = []
@@ -744,7 +754,8 @@ def _warn(cert, T, where, stopped):
                    "bound state may have been cut: raise keep"
                    % cert["kept_bound"])
     for m in msg:
-        warnings.warn("%s: %s" % (where, m), RuntimeWarning, stacklevel=3)
+        warnings.warn("%s: %s" % (where, m), RuntimeWarning,
+                      stacklevel=stacklevel)
     return msg
 
 
