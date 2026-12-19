@@ -1,0 +1,6 @@
+# d22run: job 1902 starts after 0 s: 6 GB, cpus 4, card 0 GB
+keep 500: forward pass 0.44 s, with slopes 0.50 s, +13.4%
+keep 1000: forward pass 1.53 s, with slopes 1.71 s, +11.9%
+keep 2000: forward pass 6.84 s, with slopes 7.53 s, +10.1%
+done in 23 s
+# d22run: job 1902 exit 0 after 23 s, peak 0.44 of 6 GB

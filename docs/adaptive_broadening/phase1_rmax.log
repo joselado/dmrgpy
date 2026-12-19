@@ -1,0 +1,14 @@
+# d22run: job 1919 starts after 0 s: 8 GB, cpus 6, card 0 GB
+z=0.00: 491928 poles, slope_ambiguity 0.0e+00, floor shell None, largest r 123.3
+z=0.25: 493081 poles, slope_ambiguity 0.0e+00, floor shell None, largest r 1223.9
+z=0.50: 493962 poles, slope_ambiguity 0.0e+00, floor shell None, largest r 105.6
+z=0.75: 493057 poles, slope_ambiguity 0.0e+00, floor shell None, largest r 339.6
+share of |W| by r: [0,0.5) 5.23e-02 [0.5,1) 9.31e-01 [1,1.5) 1.70e-02 [1.5,2) 1.88e-05 [2,4) 1.15e-05 [4,8) 2.30e-06 [8,16) 3.34e-07 [16,inf) 3.62e-07
+curve cap 8 against cap 2: largest difference 2.36e-06 of the peak, rms 7.46e-07
+peak at -1.06e-04: adaptive 44.979, fixed 44.884 (per twist sum / nz)
+z=0.0625 keep 256: share of |W| above r = 2 4.30e-04, above 8 2.04e-06
+z=0.0625 keep 1024: share of |W| above r = 2 1.39e-06, above 8 1.80e-08
+z=0.1250 keep 256: share of |W| above r = 2 1.05e-04, above 8 2.46e-05
+z=0.1250 keep 1024: share of |W| above r = 2 3.90e-07, above 8 3.25e-09
+done in 70 s
+# d22run: job 1919 exit 0 after 70 s, peak 0.65 of 8 GB

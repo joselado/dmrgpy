@@ -506,10 +506,12 @@ tests/test_nhdmrg_generalized.py::test_gs_energy_generalized_nonhermitian_leaves
 tests/test_nhdmrg_generalized.py::test_gs_energy_generalized_nonhermitian_requires_supported_backend
 tests/test_nhdmrg_generalized.py::test_nhdmrg_generalized_identity_matches_plain_nhdmrg[julia_live]
 tests/test_nhdmrg_generalized.py::test_nhdmrg_generalized_residual_is_small[julia_live]
+tests/test_nrg_adaptive_slopes.py::test_carried_sensitivities_estimate_those_of_the_exact_levels[full]
 tests/test_nrg_interleaved.py::test_free_chains_interleaved[22-3000-es1]
 tests/test_nrg_interleaved.py::test_friedel_sum_rule_interleaved
 tests/test_nrg_interleaved.py::test_interleaved_against_block_ed[trimer-0.55-0.02]
 tests/test_nrg_interleaved.py::test_two_channel_kondo_value_interleaved
+tests/test_nrg_pairing.py::test_zero_coupling_is_the_bdg_chain[1500]
 tests/test_nrg_pairing.py::test_zero_coupling_on_the_zp_mesh_is_the_bcs_density[1000-0.0-0.008]
 tests/test_nrg_pairing.py::test_zero_coupling_on_the_zp_mesh_is_the_bcs_density[1000-0.0002-0.006]
 tests/test_nrg_pairing_stm.py::test_route_a_against_dmrg_at_a_larger_size[20-96-20-1e-05]

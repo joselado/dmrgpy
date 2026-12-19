@@ -183,11 +183,36 @@ Lorentzians of half width delta_sub; at T > 0 it is dI/dV with the
 Fermi function of a normal tip, the continuum convolved in xi, and the
 peaks and the background in closed form. The mesh of xi needs 1000
 bins per decade at b = 0.4: with 200 a pole moves by up to half a bin,
-1.2%, and the curve by 1e-2. The continuum converges in keep more slowly
-than on a metal: at J = 0 against the BdG poles of the same chain, 1e-2
-at keep 300 against 1.6e-3 at Delta = 0, and 1e-4 to 7e-4 from keep 800
-to 2000, except one cut (z = 1/2, keep 1500) at 4.7e-3, which we did not
-trace. So keep is 1000 by default.
+1.2%, and the curve by 1e-2.
+
+The keep window. The continuum converges in keep more slowly than on a
+metal, and not monotonically. At J = 0 against the BdG poles of the same
+chains (14 sites, Delta = 0.01, nz = 4) the error is 1e-2 of the peak at
+keep 300 (1.6e-3 at Delta = 0), 2.5e-3 at 600, 5.5e-4 at 800, 1000 and
+2000, and 2.3e-3 to 3.3e-3 from 1200 to 1600, up to 7e-3 on one twist.
+The reason is the gap. Below it the kept window of a shell does not fall
+with omega_n but stays at a few Delta, so the weight of a quasiparticle
+at several Delta is not counted on the shell of its scale, it is counted
+all at once on the late shell where the window first falls below it.
+There its partners, the same state with one more quasiparticle on the
+new site, lie about Delta above it, and when they were above the window
+of the shell before, its energy comes out too high by about
+t_{n+1}^2/Delta. On the twist z = 1/2 the one pole between 4 and 15
+Delta is at 7.876 Delta; keep 1000 counts it on shell 10 at 7.876, keep
+1500 on shell 11 at 7.891, a shift of 0.2% in xi that moves the curve by
+4e-3 of the peak through the kernel. Which shell counts it moves with
+keep, hence the windows. A cut moved up to the next gap of 0.5 omega_n
+in the spectrum of the shell, tried and not kept, cured z = 1/2 at keep
+1500 but not z = 1/4 there or z = 1/2 at 1200, with up to 1.5 times the
+states, and a gap of 0.1 omega_n changed nothing. So this is the
+truncation of the route, with no cheap cure in the cut.
+pairing_spectrum(keep_check=True) compares with the
+curve at keep/2, which follows the error inside a window (3.8e-3 against
+3.3e-3 at keep 1500) and reads the worse curve of keep 500 at keep 1000
+(9e-3 against 5.5e-4). The 5.5e-4 left at keep 800, 1000 and 2000 does
+not move with keep, and keep/2 does not see it (8e-6 at keep 2000). On the zp mesh the error against the BCS density is 2.3e-3
+to 3.8e-3 from keep 800 to 2000 (7.4e-3 at 500). So keep is 1000 by
+default.
 
 What was checked (tests/test_nrg_pairing.py): with no truncation on
 three Wilson sites, the spectrum with the constant, the poles of
@@ -204,9 +229,9 @@ environment factor. At Delta = 0 the shells are those of
 nrgspectral.chain_poles on the same chain with eps = 0, bit for bit, and
 under truncation the half sum is its curve to 3e-14 of the peak. With
 the gap: at J = 0 the curve is the BdG density of the same chains (5.5e-4
-of the peak at keep 800, nz = 4), and on the zp mesh the BCS density
-from xi = 0.1 Delta to 0.1 D, point by point (3.8e-3 at keep 1000, at a
-few Delta; 7e-4 at 0.1 Delta) and its window through the Fermi function
+to 3.3e-3 of the peak from keep 800 to 2000, nz = 4), and on the zp mesh
+the BCS density from xi = 0.1 Delta to 0.1 D, point by point (2.3e-3 to
+3.8e-3 from keep 800 to 2000, at a few Delta; 7e-4 at 0.1 Delta) and its window through the Fermi function
 at T > 0 (2.5e-3 of the peak); a classical spin gives the BdG level of
 the same chain (7e-7 Delta) and the Shiba energy over two twists (5.5e-4
 Delta); the subgap energy is that of ysr.subgap_energies on the same
@@ -568,6 +593,7 @@ def pairing_poles(ns=1, n=20, site=None, Js=0.5, JK=0.2, Delta=0.1,
         if len(eps) != n or len(t) != n - 1:
             raise ValueError("wilson=(eps, t) needs %d energies and %d "
                              "hoppings" % (n, n - 1))
+    _refuse_slopes(kwargs, "pairing_poles")
     ec, t, _, dropped = rotated_chain(eps, t, Delta, D=D)
     gap = abs(float(Delta)) # the sign of Delta is a gauge
     stop_omega = _stop_omega(kwargs, stop_gap, gap, T)
@@ -587,6 +613,19 @@ def pairing_poles(ns=1, n=20, site=None, Js=0.5, JK=0.2, Delta=0.1,
                              stop_gap is not None, check, "pairing_poles")
     info.update(eps_dropped=dropped, eps=ec, t=t)
     return om, wt, info
+
+
+def _refuse_slopes(kwargs, where):
+    """A TypeError for the keywords of adaptive broadening (adaptive, dz,
+    seed, wilson_dz), which would otherwise reach spectral_poles through
+    kwargs: on a gapped bath the slopes of the rotated chain are not built
+    (docs/adaptive_broadening_plan.md)."""
+    given = sorted(k for k in ("adaptive", "dz", "seed", "wilson_dz")
+                   if k in kwargs)
+    if given:
+        raise TypeError("%s does not take %s: adaptive broadening is not "
+                        "built on a gapped bath"
+                        % (where, ", ".join("%s=" % k for k in given)))
 
 
 def _stop_omega(kwargs, stop_gap, gap, T):
@@ -816,14 +855,15 @@ def _warn(cert, T, where, stopped, stacklevel=4):
         msg.append("no state of the other parity is bound: the lowest sits "
                    "%.3g Delta above its threshold, against the resolution "
                    "xi_min^2/(2 Delta) = %.3g Delta of the chain, so a level "
-                   "bound by less is not resolved and E_sub is None; lower "
-                   "stop_gap if a subgap state is expected"
+                   "bound by less is not resolved and E_sub is None; a "
+                   "longer chain (lower stop_gap) if a subgap state is "
+                   "expected"
                    % (cert["edge"], cert["edge_resolution"]))
     if cert["count_change"]:
         msg.append("the number of bound states of parity %s differs between "
                    "the last shell and the one before (the two chain "
-                   "parities): a level at the edge is not resolved, lower "
-                   "stop_gap" % cert["count_change"])
+                   "parities): a level at the edge is not resolved, a "
+                   "longer chain (lower stop_gap)" % cert["count_change"])
     if T == 0.0 and not cert["ingap"] <= INGAP_TOL:
         msg.append("the in-gap background at T = 0 is %.3g of the sum rule "
                    "(INGAP_TOL %g): weight of the early shells inside the "
@@ -985,7 +1025,8 @@ def pairing_spectrum(es, ns=1, n=None, site=None, Js=0.5, JK=0.2, Delta=0.1,
                      T=0.0, nz=4, b=0.4, omega0=None, delta_sub=None,
                      stop_gap=STOP_GAP, bins_per_decade=1000,
                      gap_bins=GAP_BINS, continuum_norm=True, operators="tip",
-                     Jz=None, info=False, z=0.0, **kwargs):
+                     Jz=None, keep_check=False, info=False, z=0.0,
+                     **kwargs):
     """The STM spectrum of ns spins on a BCS band with the gap Delta by
     Route A, averaged over nz twisted meshes (z + k/nz mod 1, z = 0 by
     default): for each mesh
@@ -1010,7 +1051,17 @@ def pairing_spectrum(es, ns=1, n=None, site=None, Js=0.5, JK=0.2, Delta=0.1,
     sum_rule and total; omega0 of each mesh;
     certificate, the worst of each check over the meshes; converged,
     whether no check warned; dos_factor; and poles, the info of
-    pairing_poles of each mesh."""
+    pairing_poles of each mesh.
+
+    keep_check=True runs everything again at keep/2 and adds to the
+    certificate keep_change, the largest change of the curve over its
+    largest |A|, and keep_change_sub, the change of E_sub_mean over Delta
+    (inf when it is bound at one keep only). It costs about a third more
+    (4.9 s against 6.5 s at keep 1000) and warns of nothing. It measures
+    the part of the error that moves with keep, which on the continuum
+    comes in windows (module docstring): inside one it follows the error,
+    at keep 1000 it reads the worse curve of keep 500, and it does not see
+    an error that keep does not move."""
     from .ysr import lambda_factor
     from .ysrtk.zaverage import twists
     gap = abs(float(Delta))
@@ -1033,9 +1084,9 @@ def pairing_spectrum(es, ns=1, n=None, site=None, Js=0.5, JK=0.2, Delta=0.1,
                weights=[], sum_rule=[], total=[], omega0=[], poles=[],
                dos_factor=norm)
     A = np.zeros(len(es))
-    for z in out["z"]:
+    for zk in out["z"]:
         _, _, inf = pairing_poles(ns=ns, n=n, site=site, Js=Js, JK=JK,
-                                  Delta=Delta, Lambda=Lambda, D=D, B=B, z=z,
+                                  Delta=Delta, Lambda=Lambda, D=D, B=B, z=zk,
                                   mesh=mesh, U=U, keep=keep, T=T,
                                   operators=operators, Jz=Jz,
                                   bins_per_decade=bins_per_decade,
@@ -1071,10 +1122,30 @@ def pairing_spectrum(es, ns=1, n=None, site=None, Js=0.5, JK=0.2, Delta=0.1,
                 xi_min=worst("xi_min", max), emax_last=worst("emax_last", min),
                 stop_omega=certs[0]["stop_omega"],
                 reached=all(c["reached"] for c in certs))
+    A = A/len(out["z"])
+    cert["keep_change"] = cert["keep_change_sub"] = None
+    if keep_check and keep is not None:
+        # the same run at keep/2 (module docstring, the keep window)
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore")
+            _, A2, half = pairing_spectrum(
+                es, ns=ns, n=n, site=site, Js=Js, JK=JK, Delta=Delta,
+                Lambda=Lambda, D=D, B=B, mesh=mesh, U=U, keep=max(1, keep//2),
+                T=T, nz=nz, b=b, omega0=omega0, delta_sub=delta_sub,
+                stop_gap=stop_gap, bins_per_decade=bins_per_decade,
+                gap_bins=gap_bins, continuum_norm=continuum_norm,
+                operators=operators, Jz=Jz, info=True, z=z, **kwargs)
+        peak = float(np.max(np.abs(A), initial=0.0))
+        if peak > 0.0:
+            cert["keep_change"] = float(np.max(np.abs(A - A2)))/peak
+        E1, E2 = out["E_sub_mean"], half["E_sub_mean"]
+        if E1 is not None and E2 is not None:
+            cert["keep_change_sub"] = abs(E1 - E2)/gap
+        elif (E1 is None) != (E2 is None):
+            cert["keep_change_sub"] = np.inf
     out["certificate"] = cert
     out["converged"] = not _warn(cert, T, "pairing_spectrum",
                                  stop_gap is not None)
-    A = A/len(out["z"])
     if info:
         return es, A, out
     return es, A
@@ -1169,6 +1240,7 @@ def cluster_pairing_poles(start, Delta, wilson, tD, D=1.0, tip=None,
     # the first site of the chain has the sign -sv: rotated_chain puts +1
     # on its site 0, so it takes the gap -sv*Delta
     Dl = 0.0 - sv*float(Delta)
+    _refuse_slopes(kwargs, "cluster_pairing_poles")
     ec, t, _, dropped = rotated_chain(eps, t, Dl, D=D)
     gap = abs(float(Delta))
     stop_omega = _stop_omega(kwargs, stop_gap, gap, T)

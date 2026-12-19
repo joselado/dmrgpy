@@ -271,16 +271,38 @@ lines, so an adaptive call also reads the stop at its own b.
 
 ## 7. Tests
 
-Every reference is computed in the test. All bounds are targets.
+Every reference is computed in the test. The bounds of phase 2 below
+are measured ones ("Phase 0, measured").
 
 - Slopes against dense ED on two models (an Anderson orbital with
   U > 0, a Heisenberg cluster with a Kondo coupling), short chains
   with keep=None: d_a equals <a|dH/dz|a> of the dense matrices and the
   central difference of the dense eigenvalues at z +- h, as traces
-  over degenerate levels (target 1e-7). With a decoupled tail the
-  truncated run gives the slopes of the short chain.
-- `sens` summed away gives the old poles to rounding, all r = 1 gives
-  the fixed curve, and the sum rule holds at small keep.
+  over degenerate levels (1e-7).
+- U = 0 against the one-body slopes. At keep None every pole of d^dag
+  sits at a level e_k of the one-body matrix and its slope is
+  <k|dh/dx|k>, signed (1e-12). Truncated, r is compared with the exact
+  r_k of the nearest level of the shell: the |W|-weighted mean of
+  |r - r_k| below 1e-2 at keep 400 and z = 1/2, and at keep 1000 and
+  z = 1/16 in the full suite. r is the sensitivity of the exact level,
+  so the motion of a truncated pole is not a reference ("Phase 1,
+  measured").
+- dz = 2 (eps, t) on a start shell of zero energy: dH/dx = 2 H, so
+  d = 2 e exactly under truncation, on both kinds of start shell with
+  the seed, and over 60 shells, which pins the centering (1e-10 of
+  omega).
+- A free moment below omega 1e-16: d/e + 1 of the low levels below 0.1
+  (1e-2 measured); without the flip average of the slopes it is 19 to
+  6e4.
+- The wrappers at keep None against the motion of their poles, where
+  the motion is exact: a seed in `chain_poles` and `channel_poles`,
+  and two baths in `impurity_poles` with a density of states, on both
+  steps and at a wrapped twist.
+- A decoupled tail (t = 0 after three sites, at a small keep, at T > 0
+  and in a field): the poles weighted by their sensitivity give the
+  resolvent of the untruncated short chain (1e-10).
+- All r = 1 gives the fixed curve to 1e-12, and `sens` summed away
+  gives the old poles.
 - The resonant level, U = 0, eps_d = -0.05, Gamma = 1e-3 in units of
   D, against the continuum spectrum per spin,
 
@@ -288,23 +310,26 @@ Every reference is computed in the test. All bounds are targets.
              + Gamma^2),      |w| < D,
 
   from the hybridization function of the flat band (not the Green
-  function of the discrete chain, a comb). The relative rms within
-  6 Gamma of the peak is NRG Ljubljana's benchmark (0.80 fixed, 0.42
-  adaptive at Lambda = 2.5, nz = 4). The target is about half the
-  error of the fixed kernel at equal nz, to be measured.
+  function of the discrete chain, a comb), at Lambda = 2.5, nz = 4,
+  alpha = 1. The measure is the relative rms within 6 Gamma of eps_d,
+  NRG Ljubljana's benchmark. At keep 256, by default: adaptive below
+  0.5 and below 0.65 of the fixed one. At keep 1000, in the full
+  suite: adaptive below 0.12, fixed 0.80 +- 0.01. The peak height
+  within 15%. No test asks that more twists improve the curve: at a
+  fixed keep they do not.
 - The Kondo peak in a field (one spin, B of 10 to 100 T_K), adaptive
   at nz = 4 against the fixed kernel at nz = 32 with b nz constant, on
   peak position and height. A small default case, the full size in
   `tests/full_suite.txt`.
-- The gap edge of a classical spin against the Shiba formula, the
-  measurement of `zaverage.py`, from the BdG levels and their slopes.
-  We expect the bias exp(3 b^2/2) for both kernels, and the adaptive
-  curve within a few percent of the fixed one.
+- The gap edge of a classical spin against the Shiba formula, from the
+  BdG levels and their slopes: the bias exp(3 b^2/2) for both kernels
+  (1.270 fixed, 1.256 adaptive at b = 0.4, nz = 4).
 - A second route at larger size, which is abelian against multiplets
   on one and two baths (target 1e-12 of the peak), the head-tail route
   against the exact one on 3 spins, and a v3 head against a "python"
   head, bounded by their distance to the exact route.
-- The fall-back of `wilson=` without `wilson_dz=`, once.
+- The fall-back of `wilson=` without `wilson_dz=`, once, and the
+  refusals: the hand-over tail, and the curves until phase 2.
 
 ## 8. Phases
 
@@ -379,7 +404,218 @@ The first option of each is the one we recommend.
    - `zaverage` only: half the work, the head-tail routes gain little.
    - None: the exact route only.
 
-## 11. What was read
+## 11. Phase 0, measured
+
+We will now see what phase 0 measured, and the width rule it leaves
+for phases 1 and 2. The prototype lives in `docs/adaptive_broadening/`:
+`prototype.py` computes, `phase0.npz` keeps the numbers, `plot.py`
+draws `phase0.png`. Its poles are the one-body levels of an impurity
+plus the whole Wilson chain, with no shells and no truncation, and the
+slopes are exact by Hellmann-Feynman, d e_k/dx = <k|dh/dx|k>. A second
+read (Fable) then ran the same resonant level on our own NRG, with the
+slopes from differences of the raw poles at z +- h. Both are below.
+
+The chain at z = 0. `wilson_chain_dz` was checked on both meshes, for
+the flat band and for the tilted density 1 + 0.8e + 0.5e^2 on
+(-0.7, 1), at n = 30, nint = 50, Lambda = 2, h = 1e-4. The rule of
+"dH/dz on the chain" is right on both sides. From above, t_n jumps:
+deep in the chain |t_n(0+) - t_n(0)|/t_n(0) = 1.00 for z from 1e-3 to
+1e-9, which is t_n(0+) = Lambda t_n(0), the shift by two sites. From
+below, the chain at 1 - d with nint - 1 intervals reaches the chain at
+z = 0 linearly in d (9e-10 at d = 1e-9). Near 0+ the chain moves on
+the scale of z itself, |dt/dx|/t of order 0.3/z, so a forward step
+h > z fails its own check (h against h/2 off by 2e3), and h against h/2
+degrades as z -> 0 also for a central step (2.5e-2 of t at z = 1/256).
+dt_n/dx = -t_n holds to 2e-4 deep in a chain of 30 sites and to 1e-8
+only on the last bond. Hellmann-Feynman agrees with the differences of
+the levels to 5e-8 in units of r (1e-7 on BdG).
+
+The resonant level (U = 0, eps_d = -0.05, Gamma = 1e-3, zp, alpha = 1).
+The measure is ||A - A_exact||/||A_exact|| within 6 Gamma of eps_d,
+on the mesh of ratio 1.004 of NRG Ljubljana's benchmark.
+
+| poles | Lambda, nz | fixed | adaptive |
+| --- | --- | --- | --- |
+| one-body, ideal | 2.5, 4 | 0.799 | 0.060 |
+| one-body, ideal | 2, 8 | 0.609 | 0.059 |
+| our NRG, keep 64 | 2.5, 4 | 0.84 | 1.0 to 1.1 |
+| our NRG, keep 256 | 2.5, 4 | 0.80 | 0.41 |
+| our NRG, keep 1000 | 2.5, 4 | 0.80 | 0.078 |
+| our NRG, keep 3000 | 2.5, 4 | 0.80 | 0.061 |
+| NRG Ljubljana, keep 256 | 2.5, 4 | 0.801 | 0.417 |
+
+So 0.06 is the limit of ideal poles and of a large keep, and the 0.42
+of NRG Ljubljana is the cut by keep: at keep 256 the d pole of one
+twist is split into several poles 0.6 to 0.8 Gamma off. The width rule
+is not the cause, since the rule of NRG Ljubljana (s >= 0.01, cap
+8 ln Lambda) gives the same numbers. At a fixed keep more twists hurt:
+at Lambda = 2 and keep 1000 adaptive gives 0.335, 0.427 and 0.593 at
+nz = 4, 8 and 16, because b r |w| falls below the scatter of the NRG
+pole energies. A floor b_k >= 0.015 cures most of it (0.335, 0.249,
+0.293). On the slopes, the peak pole has r = 1 - W to 1e-3, W its
+weight: its slope is that of its bath part, which follows the mesh. A
+forward stencil at z = 0 alone makes the ideal 0.060 into 0.249.
+
+alpha. Phase 0 first read a best alpha of about 1 at every nz. That
+was a cancellation. With the twist average converged, the adaptive
+peak is 11 to 16% high at b = 0.09 to 0.12 and 16 to 40% low at
+b = 0.23 to 0.35, since r = 1 - W ties the width of the peak to its
+weight. The error is a function of b once alpha >= 1, and the default
+b = 0.15 of `impurity_didv` is not too wide. The comb of the tail,
+where r = 1, sets in below alpha of about 0.8 at every nz.
+
+The comb certificate as it stands fires on every pinned line: 0.29,
+0.18 and 0.17 at nz = 4, 8 and 16, where the true error is 0.06, 0.11
+and 0.02. With the two halves of the twists each broadened at 2b it
+reads 0.11, 0.03 and 0.009.
+
+The bins. The cost that phase 0 gave to a floor of one bin is the
+position of the bin centre. With the |W|-weighted mean of ln|w| in each
+(frequency, r) cell, 200 bins per decade give the curve of 20000.
+
+The gap edge of a classical spin (Lambda = 4, n = 24, Delta = 1e-3,
+b = 0.4, the spin of `test_ysr_zaverage.py`). A/A_Shiba at xi =
+0.03 Delta is 1.270 fixed and 1.256 adaptive, at nz = 4 and 8 and on
+both meshes, against exp(3 b^2/2) = 1.271; at xi = 0.1 and 0.3 Delta
+adaptive is a little lower (1.221 against 1.257, 1.144 against 1.178).
+The poles near the edge follow the mesh in xi, r = 0.86 to 1.19. So
+"What the fixed kernel does" holds: no gain and no loss.
+
+R_MAX. No one-body pole has r above 1.24, and on the NRG of the level
+at keep 256 the weight with r > 2 is 1e-6. R_MAX needs poles of an
+interacting shell.
+
+The width rule for phases 1 and 2, decided on these numbers. It
+replaces the bounds of "The width rule" and the stencil branches of
+"dH/dz on the chain".
+
+- Stencil: z = 0 as Z = 1, the backward three-point form from 1 - h
+  and 1 - 2h at nint - 1; every other twist central with
+  h = min(1e-4, z/100); no forward branch; a raise when z + h >= 1.
+  Certificates: h against h/2 in units of max(|t_n|, |dt_n/dx|), and
+  dt/dx = -t on the last bond only.
+- r = |d_a - d_b|/|w| in x = z ln(Lambda), clipped to [1/64, R_MAX],
+  and r = 1 without a slope. R_MAX = 2 to start, measured in phase 1
+  (the share of |W| against r on raw poles at U > 0, the curve at cap
+  2 against cap 8) and at T > 0 in phase 2.
+- b_k = max(b clip(r), min(b, max(B_MIN, omega0/|w_k|))), so all r = 1
+  gives the fixed curve exactly. B_MIN = 0.015 is its own constant and
+  keyword, and `narrowest` reports when it acts.
+- Bins: 200 per decade stays. Each (frequency, r) cell keeps sum W,
+  sum |W| and sum |W| ln|w|, and its pole sits at the weighted mean
+  (signed weights to be measured in phase 2). The r axis has 32
+  geometric bins.
+- alpha: no tuned default in phases 1 and 2; the default is phase 5.
+  Certificates: the comb with the halves at 2b, `narrowest`, and the
+  adaptive curve at keep against keep/2.
+
+## 12. Phase 1, measured
+
+We will now see what phase 1 built and measured. `wilson_chain_dz`
+has the stencil of "Phase 0, measured". `iterate(dz=, seed=)` carries
+dH/dx through the shells on the abelian route (`_shell_slopes`), and
+`spectral_poles(adaptive=True, dz=, seed=)` returns `sens` next to the
+raw poles. `impurity_poles`, `chain_poles` and `channel_poles` take
+`adaptive=True` and build the derivatives of their chains, or take
+`wilson_dz` with `wilson`. The route on multiplets, the bins and the
+device are refused or fall back, with a warning.
+
+The carry. In the product basis of a shell dH/dx = BD + deps N +
+dt Hop, with BD the kept block of the previous shell on the diagonal
+components, while H = diag(h0) + t Hop. With c = dt/t this is
+dH/dx = BD + diag(deps N - c h0) + c H, and H U = U diag(E) on the
+eigenvectors. So the only product of the size of the block is BD U,
+about d^3/2 against the 2d^3 of the dense D U. The start shell gives
+the seed deps_0 N_0 of the Wilson site it holds (zero for a fermion
+cluster). After every shell the slopes are centered on the ground
+state, and at B = 0 the slopes of (Q, 2Sz) and (Q, -2Sz) are averaged
+with the energies, on the diagonal of the kept block too.
+
+| check | measured |
+| --- | --- |
+| slopes against <a\|dH/dx\|a> of dense ED, keep None | below 1e-7 of the largest level trace |
+| against the dense levels at z +- 1e-5, traces over clusters | below 1e-7 |
+| U = 0, keep None, poles against the one-body slopes, signed | 5.2e-14 of the largest slope (3.3e5 poles) |
+| dz = 2 (eps, t): d - 2e, keep 30 and 100, n = 14 and 60 | 3e-14 to 5e-13 of omega |
+| decoupled tail at keep 33 and 130 against the short chain | below 1e-10 (resolvent) |
+| U = 0, r against the exact r_k, keep 64, 200, 400 (z = 1/2) | 0.052, 0.022, 0.0017 |
+| the same at keep 400 (z = 0), at keep 400 and 1000 (z = 1/16) | 0.00056; 0.099 and 0.0021 |
+| forward pass with slopes, keep 500, 1000, 2000 | +13%, +12%, +10% |
+| R_MAX = 8 against 2, Kondo siam, nz = 4, keep 256 | 2.4e-6 of the peak |
+
+The dense models are an Anderson orbital with U > 0 on a flat band at
+z = 1/2, and a Heisenberg dimer Kondo coupled to a chain of the tilted
+density at z = 0, where the seed counts; their rows give the bounds of
+the tests. At U = 0 every pole of shell m sits near a level e_k of the
+one-body matrix of the first m sites, whose slope <k|dh/dx|k> is exact,
+so a resonant level gives the reference also under truncation. With a
+decoupled tail, and with dz = 2 (eps, t), the truncation cannot move
+the slopes, so these checks hold the bookkeeping of the kept block
+under truncation, the centering over many shells, the flip average and
+the branch of a site with t = 0.
+
+What r is. r is the sensitivity of the exact level, and the carried
+slope <a|dH/dx|a> on the NRG state is its estimate. The motion of a
+truncated pole is a second estimate, which also follows the kept basis
+as it turns with z. A second read measured both against the exact
+slopes of a resonant level (Lambda = 2.5, n = 10, Gamma = 0.01 and
+1e-3). At keep 64 to 200 both are off, the pole motion more: the
+carried slope is closer by 1.5 to 2 times at z = 1/2 and by 3 to 12
+times at z = 1/16. From keep 400 the two are alike, and the carried
+slopes are within 0.3% at z = 1/2 and z = 0; at z = 1/16, where the
+first bonds move fastest (|dt/dx| up to 6 t), only from keep 1000.
+Where the two differ the truncated pole itself is misplaced (the
+centroid of the d level 19 to 21% off at keep 64 to 200 at z = 1/16),
+and no width repairs that. The curve does not see the choice: on the
+resonant level at nz = 4 and keep 256 the rms error is 0.801 with the
+fixed kernel, 0.408 with the carried r, 0.411 with r of the pole
+motion and 0.456 with r of the exact levels. So the adaptive curve at
+keep against keep/2 of phase 2 stays the certificate of a run.
+
+The fixed point. At a fixed point every energy of shell m goes as
+omega_m, so (d_a - d_g)/(E_a - E_g) = -1 there if the spectrum of the
+fixed point does not depend on z. On the levels below 10 omega_m
+(Lambda = 4, n = 96, keep 300) the deviation is 2e-7 to 1e-6 on a
+resonant level, which holds it. On the Kondo siam it stays at 5e-4 to
+5e-3, and on a free moment (a spin with a ferromagnetic Kondo
+coupling) at 2e-2, from omega_m = 1e-8 down to 1e-27 D. These are not
+rounding: for an impurity without particle-hole symmetry the spectrum
+of the fixed point depends on z, and the second read found the same
+5.1e-3 on the siam carried and by differences of the levels at
+z +- h, at every shell down to 4e-18 (Lambda = 4, n = 60). So there is
+no rounding floor, `SLOPE_FLOOR` is 0, and r = 1 below a floor would be
+right only to 5e-3 to 1e-2. The flip average of the slopes is needed:
+without it the partner slopes of the free moment run away below
+omega_m = 1e-11 (19 to 6e4 below 1e-16), the mechanism of "Slopes
+through the shells". `slope_ambiguity` is 8e-6 on the free chain,
+7e-7 on the siam and 0 on the Kondo run at Lambda = 2.5.
+
+R_MAX. On the raw poles of the Kondo siam of NRG Ljubljana's example
+(U = 0.1, eps_d = -0.079, Gamma = 0.0052, Lambda = 2.5, nz = 4,
+keep 256, T = 0) the shares of |W| are 0.052 below r = 0.5, 0.931
+from 0.5 to 1, 0.017 from 1 to 1.5, and 3.3e-5 above 1.5, of which
+3.0e-6 above 4. Single poles reach r = 1.2e3 with no weight. The curves
+with the width rule of "Phase 0, measured" at cap 2 and cap 8 differ by
+2.4e-6 of the peak. At the first twists of nz = 16, where the chain
+moves fastest, the share above r = 2 is 4.3e-4 (z = 1/16) and 1.1e-4
+(z = 1/8) at keep 256, and 1.4e-6 and 3.9e-7 at keep 1024. So
+R_MAX = 2 stays at T = 0, measured on this siam only; phase 2 measures
+it at T > 0.
+
+The hand-over route of `nrgclustermps` (`tail_poles`,
+`head_tail_poles`, `cluster_poles`) refuses adaptive, dz and seed
+before any solve, since its shell has no seed yet, and `impurity_didv`
+and `stm_spectrum` refuse adaptive until their curve reads `sens`.
+`wilson_chain_dz` takes the backward form from z - h and z - 2h for a
+z within its step of 1, which `channel_twists` reaches on two baths.
+Left for later phases: the bins with r, the broadening and the
+certificates (phase 2), multiplets and two or three baths on them
+(phase 3), the device, and the seed of a hand-over shell (phase 4).
+The bounds of the resonant level of "Tests" came from slopes of pole
+differences; the curve above (0.408 carried, 0.411 by differences)
+says phase 2 will meet them with the carried slopes.
+
+## 13. What was read
 
 The NRG Ljubljana sources and the dmrgpy functions named above were
 read. Only searched: `matrix-chain.cc`, `capabilities.py`, and

@@ -655,6 +655,118 @@ def _site_f(comps, U, nk, dev=None, Ud=None):
     return F
 
 
+SLOPE_DEG_TOL = 1e-8 # slope_ambiguity: levels within this times max(omega, |e|)
+
+
+def _start_slopes(start, seed):
+    """dH/dx on the start shell in its eigenbasis, {lab: matrix}: the
+    onsite energies of the last site of each bath channel times their
+    derivatives seed[a], sum_a seed[a] N_a with N_a = sum_s F_s^T F_s
+    from the annihilators of that site (zero for a start shell that
+    holds no Wilson site, seed None)."""
+    D = {lab: np.zeros((len(e), len(e))) for lab, e in start.E.items()}
+    if seed is None:
+        return D
+    baths = _baths(start)
+    seed = np.atleast_1d(np.asarray(seed, dtype=float))
+    if len(seed) != len(baths):
+        raise ValueError("seed needs one derivative per bath channel of the "
+                         "start shell, %d, got %d" % (len(baths), len(seed)))
+    for c, F in zip(seed, baths):
+        if c == 0.0:
+            continue
+        for s in (1, -1):
+            for (lo, up), M in F[s].items():
+                D[up] = D[up] + c*(M.T @ M)
+    return D
+
+
+def _ambiguity(e, V, X, omega):
+    """The largest off-diagonal element of V^T D V (X = D V) between
+    levels of e (ascending) within SLOPE_DEG_TOL of each other, over
+    omega: the part of a slope that depends on the basis of a degenerate
+    level."""
+    if len(e) < 2:
+        return 0.0
+    close = np.diff(e) <= SLOPE_DEG_TOL*np.maximum(omega, np.abs(e[1:]))
+    if not np.any(close):
+        return 0.0
+    worst = 0.0
+    # the runs of close neighbours: a level is [start, stop)
+    edge = np.diff(np.concatenate([[0], close.astype(int), [0]]))
+    for a, b in zip(np.where(edge == 1)[0], np.where(edge == -1)[0] + 1):
+        M = V[:, a:b].T @ X[:, a:b]
+        worst = max(worst, float(np.max(np.abs(M - np.diag(np.diag(M))))))
+    return worst/omega
+
+
+def _center_slopes(d, DK, e):
+    """Subtract the slope of the ground state of the shell from every
+    slope and from the kept block of dH/dx (the energies are relative to
+    that state too); only differences of slopes of one shell enter a
+    pole."""
+    g = min(e, key=lambda lab: e[lab][0] if len(e[lab]) else np.inf)
+    dg = float(d[g][0])
+    for lab in d:
+        d[lab] = d[lab] - dg
+    for lab, M in DK.items():
+        DK[lab] = M - dg*np.eye(len(M))
+
+
+def _flip_slopes(d, DK):
+    """B = 0: the slopes of (Q, 2Sz) and (Q, -2Sz) set to their mean, on
+    the diagonal of the kept block of dH/dx too (_flip_average)."""
+    for (q, s2) in list(d):
+        p = (q, -s2)
+        if s2 > 0 and p in d and len(d[p]) == len(d[(q, s2)]):
+            avg = 0.5*(d[(q, s2)] + d[p])
+            d[(q, s2)], d[p] = avg, avg.copy()
+            for lab in ((q, s2), p):
+                if lab in DK:
+                    k = len(DK[lab])
+                    DK[lab] = DK[lab].copy()
+                    np.fill_diagonal(DK[lab], avg[:k])
+
+
+def _shell_slopes(comps, U, raw, kE, kF, DK, ek, tk, dek, dtk, nk_new, e,
+                  omega, flip):
+    """The slopes of the shell just built, for adaptive broadening. In the
+    product basis dH/dx = BD + dek N + dtk Hop: BD the kept block DK of
+    the previous shell on the diagonal components, N the charge of the new
+    site and Hop the hopping to it, while H = diag(h0) + tk Hop. With
+    c = dtk/tk, dH/dx = BD + diag(dek N - c h0) + c H, and H U = U diag(raw)
+    on the eigenvectors U (raw their eigenvalues), so only BD U is a
+    product of the size of the block. Returns d = {lab: diag(U^T dH/dx U)}
+    for all states, the kept block U_K^T dH/dx U_K for the next shell,
+    both centered on the ground state, and the slope ambiguity of the
+    shell (_ambiguity)."""
+    d, DKn, amb = {}, {}, 0.0
+    for lab, (cl, dim) in comps.items():
+        V, ev, k = U[lab], raw[lab], nk_new[lab]
+        Z = np.empty((dim, V.shape[1])) # BD V
+        for l, a, o, kk in cl:
+            np.matmul(DK[l], V[o:o+kk], out=Z[o:o+kk])
+        nl = np.concatenate([np.full(kk, float(_NLOC[a])) for l, a, o, kk in cl])
+        if tk != 0.0:
+            c = dtk/tk
+            h0 = np.concatenate([kE[l] + ek*_NLOC[a] for l, a, o, kk in cl])
+            w = dek*nl - c*h0
+            Z += V*(w[:, None] + c*ev[None, :]) # Z = dH/dx V
+        else: # a decoupled site: Hop is not in H, so it is built
+            old = {"E": {l: np.zeros(len(M)) for l, M in DK.items()},
+                   "F": kF}
+            Hop = _block_hamiltonian(old, cl, dim, 0.0, "hop", 1.0)
+            Z += (dek*nl)[:, None]*V + dtk*(Hop @ V)
+        d[lab] = np.einsum("ij,ij->j", V, Z)
+        M = V[:, :k].T @ Z[:, :k]
+        DKn[lab] = 0.5*(M + M.T)
+        amb = max(amb, _ambiguity(e[lab], V, Z, omega))
+    if flip:
+        _flip_slopes(d, DKn)
+    _center_slopes(d, DKn, e)
+    return d, DKn, amb
+
+
 def _flip_average(eig):
     """B = 0: one spectrum for (Q, 2Sz) and (Q, -2Sz), their mean."""
     for (q, s2), (e, U) in list(eig.items()):
@@ -787,7 +899,7 @@ def _channel_plan(start, n, stop_tol=None, device=None, step="pair",
 
 def iterate(start, eps, t, keep=400, flip=False, stop_tol=None, stop_nlev=16,
             stop_extra=4, stop_omega=None, keep0=KEEP0_SAME, _lean=None,
-            device=None, step="pair", channels=None):
+            device=None, step="pair", channels=None, dz=None, seed=None):
     """The forward pass: from the StartShell start, add one site per
     (eps[k], t[k]), t[k] the hopping from the last site of the previous
     shell to the new one. Returns the list of _Shell, start first.
@@ -853,9 +965,28 @@ def iterate(start, eps, t, keep=400, flip=False, stop_tol=None, stop_nlev=16,
     added is no longer carried, since no later site hops to it: once a
     short chain has ended, the pass is the one of the other chains, with
     the states of the ended chain inside the kept states (impurity_poles,
-    "A chain length per bath")."""
+    "A chain length per bath").
+
+    Slopes (adaptive broadening, docs/adaptive_broadening_plan.md). With
+    dz = (deps, dt), the derivatives of eps and t with respect to
+    x = z ln(Lambda), dH/dx is carried like H: on every shell its block
+    in the product basis is the kept block of the previous shell on the
+    diagonal components plus the site terms with (deps, dt)
+    (_shell_slopes), and each shell gets d = {lab: <a|dH/dx|a>} of all
+    its states and slope_ambiguity, both relative to its ground state.
+    seed is the derivative of the onsite energy of the last site of each
+    bath channel of the start shell (_start_slopes; None when the start
+    shell holds no Wilson site). On the host only."""
     if len(eps) != len(t):
         raise ValueError("iterate needs one hopping per added site")
+    if dz is not None:
+        deps, dts = (np.asarray(x, dtype=float) for x in dz)
+        if deps.shape != np.shape(eps) or dts.shape != np.shape(t):
+            raise ValueError("dz=(deps, dt) needs one derivative per added "
+                             "site and per hopping, %d each" % len(eps))
+        if device is not None:
+            raise ValueError("the slopes (dz) are carried on the host only, "
+                             "got device=%r" % (device,))
     _check_keep(keep)
     k0 = _start_keep(keep, keep0)
     chan, cut = _channel_plan(start, len(eps), stop_tol, device, step,
@@ -865,8 +996,21 @@ def iterate(start, eps, t, keep=400, flip=False, stop_tol=None, stop_nlev=16,
     erel = {lab: np.asarray(v) - e0 for lab, v in start.E.items()}
     sh = _Shell(e=erel, e0=e0, de=0.0, nk=_truncate(erel, k0, start.omega),
                 U=None, comps=None, ops=start.ops, omega=start.omega)
+    if dz is not None:
+        D0 = _start_slopes(start, seed)
+        sl = {lab: np.diag(M).copy() for lab, M in D0.items()}
+        DK = {lab: np.array(M[:sh.nk[lab], :sh.nk[lab]])
+              for lab, M in D0.items()}
+        amb = max(_ambiguity(erel[lab], np.eye(len(M)), M, start.omega)
+                  for lab, M in D0.items())
+        if flip:
+            _flip_slopes(sl, DK)
+        _center_slopes(sl, DK, erel)
+        sh.d, sh.slope_ambiguity = sl, amb
     if _lean is not None and len(eps):
         sh = _lean.trim(sh, 0)
+        if dz is not None:
+            sh.d, sh.slope_ambiguity = sl, amb
     shells = [sh]
     F = start.F
     Fc = _baths(start)
@@ -902,6 +1046,8 @@ def iterate(start, eps, t, keep=400, flip=False, stop_tol=None, stop_nlev=16,
                 H = _block_hamiltonian(old, cl, d, ek, "hop", tk)
                 e, V, Ud[new] = dev.eigh(H)
                 eig[new] = (e, V)
+        if dz is not None: # the eigenvalues before the flip average
+            raw = {lab: e for lab, (e, _) in eig.items()}
         if flip:
             _flip_average(eig)
         e0 = min(e[0] for e, _ in eig.values())
@@ -909,6 +1055,10 @@ def iterate(start, eps, t, keep=400, flip=False, stop_tol=None, stop_nlev=16,
         omega = abs(tk) if tk != 0.0 else sh.omega # a decoupled site
         nk_new = _truncate(erel, keep if cut[j] else None, omega)
         U = {lab: V for lab, (_, V) in eig.items()}
+        if dz is not None:
+            sl, DK, amb = _shell_slopes(comps, U, raw, kE, kF, DK, ek, tk,
+                                        deps[j], dts[j], nk_new, erel,
+                                        omega, flip)
         ops, carried = {}, {}
         for name, blocks in sh.ops.items():
             kept = {key: M for key, M in blocks.items()
@@ -942,6 +1092,8 @@ def iterate(start, eps, t, keep=400, flip=False, stop_tol=None, stop_nlev=16,
             Fc[chan[j]] = F if ends.get(chan[j], -1) > j else None
         sh = _Shell(e=erel, e0=sh.e0 + e0, de=e0, nk=nk_new, U=U, comps=comps,
                     ops=ops, omega=omega)
+        if dz is not None:
+            sh.d, sh.slope_ambiguity = sl, amb
         shells.append(sh)
         done = False
         if not cut[j]:
@@ -968,6 +1120,8 @@ def iterate(start, eps, t, keep=400, flip=False, stop_tol=None, stop_nlev=16,
                       for name, kept in carried.items()}
         if _lean is not None and not done and j < len(eps) - 1:
             sh = shells[-1] = _lean.trim(sh, len(shells) - 1, Ud=Ud)
+            if dz is not None:
+                sh.d, sh.slope_ambiguity = sl, amb
         if done:
             break
     shells[-1].stop = why
@@ -1078,7 +1232,7 @@ class _Collector(object):
         spectral_poles, before the largest energy is known); absorb then
         adds them to a collector with the same w_min and bins_per_decade."""
         self.raw = bins_per_decade is None
-        self.w, self.W = [], []
+        self.w, self.W, self.r = [], [], []
         self.peaks = []
         self.gap = 0.0 if self.raw else float(gap)
         self.off = int(gap_bins) if self.gap > 0.0 else 0 # the linear bins
@@ -1093,12 +1247,16 @@ class _Collector(object):
             self.zero = 0.0
             self.w_min = w_min
 
-    def add(self, w, W):
+    def add(self, w, W, r=None):
+        """r (raw poles only): the sensitivity of each pole, kept next to
+        it (sens)."""
         sel = W != 0.0
         w, W = w[sel], W[sel]
         if self.raw:
             self.w.append(w)
             self.W.append(W)
+            if r is not None:
+                self.r.append(r[sel])
             return
         if self.gap > 0.0:
             self.add_indexed(self.index(w), W)
@@ -1170,6 +1328,13 @@ class _Collector(object):
         self.zero += scale*other.zero
         if self.off:
             self.lin += scale*other.lin
+
+    def sens(self):
+        """The sensitivities of the raw poles, aligned with poles(); None
+        when they were not given."""
+        if not self.raw or len(self.r) != len(self.w):
+            return None
+        return np.concatenate(self.r) if self.r else np.zeros(0)
 
     def poles(self):
         if self.raw:
@@ -1573,8 +1738,25 @@ def _lean_density_device(shells, T, RD, logC, dev):
     return RK
 
 
+def _sens(sh, n, lo, li, w, slopes, ro=slice(None), ri=slice(None)):
+    """The sensitivity r = |d_a - d_b|/|w| of the poles w of the block
+    pair (lo, li) of shell n (the rows ro and columns ri of the slopes),
+    or None without slopes. A pole at w = 0, or on a shell at or past
+    slopes["floor_shell"], takes r = 1."""
+    if slopes is None:
+        return None
+    w = np.asarray(w)
+    floor = slopes.get("floor_shell")
+    if floor is not None and n >= floor:
+        return np.ones(w.shape)
+    dd = np.abs(sh.d[lo][ro][:, None] - sh.d[li][ri][None, :])
+    with np.errstate(divide="ignore", invalid="ignore"):
+        return np.where(w != 0.0, dd/np.abs(w), 1.0)
+
+
 def _lean_poles(shells, start, lean, T, deg_tol, bins_per_decade, w_min,
-                w_max, dev=None, gap=0.0, gap_bins=0, bound=None):
+                w_max, dev=None, slopes=None, gap=0.0, gap_bins=0,
+                bound=None):
     """The Lehmann sum of spectral_poles on trimmed shells, shell by
     shell in the order of the full route. Returns (by_op, allc, R0, RD).
     With dev and binned poles the backward pass, the weights and the bins
@@ -1603,7 +1785,9 @@ def _lean_poles(shells, start, lean, T, deg_tol, bins_per_decade, w_min,
                         W = _take_peaks(col, sh.e, lo, li, W, counts)
                     if not binned:
                         w = sh.e[lo][:, None] - sh.e[li][None, :]
-                        col.add(w.ravel(), W.ravel())
+                        r = _sens(sh, n, lo, li, w, slopes)
+                        col.add(w.ravel(), W.ravel(),
+                                None if r is None else r.ravel())
                         continue
                     if (lo, li) not in idx or len(idx[(lo, li)]) != W.size:
                         w = sh.e[lo][:, None] - sh.e[li][None, :]
@@ -1635,8 +1819,15 @@ def _lean_poles(shells, start, lean, T, deg_tol, bins_per_decade, w_min,
                 if binned:
                     idx[key] = col.index(w)
                     col.add_indexed(idx[key], W)
-                else:
+                elif slopes is None:
                     col.add(w, W)
+                else:
+                    r1 = _sens(sh, n, lo, li, w1, slopes, slice(None, ko),
+                               slice(ki, None))
+                    r2 = _sens(sh, n, lo, li, w2, slopes, slice(ko, None),
+                               slice(None) if DD is not None
+                               else slice(None, ki))
+                    col.add(w, W, np.concatenate([r1.ravel(), r2.ravel()]))
         del st
         for name, col in by_op.items():
             dd = lean.bins.get((n, name))
@@ -1652,6 +1843,7 @@ def _lean_poles(shells, start, lean, T, deg_tol, bins_per_decade, w_min,
         else:
             allc.w += col.w
             allc.W += col.W
+            allc.r += col.r
     if N == 0:
         R0 = RN
     else:
@@ -1751,7 +1943,8 @@ def spectral_poles(start, eps, t, keep=400, T=0.0, flip=None,
                    shells=None, stop_tol=None, stop_nlev=16, stop_extra=4,
                    stop_omega=None, keep0=KEEP0_SAME, store="lean",
                    spill_dir=None, device=None, step="pair", channels=None,
-                   env_eps=None, gap=0.0, gap_bins=None, bound=None):
+                   env_eps=None, adaptive=False, dz=None, seed=None,
+                   gap=0.0, gap_bins=None, bound=None):
     """Poles of A(w) of every operator of start (a StartShell) on the
     chain that continues it with the onsite energies eps and hoppings t
     (t[k] links the last site of the previous shell to the site of
@@ -1803,6 +1996,25 @@ def spectral_poles(start, eps, t, keep=400, T=0.0, flip=None,
     states at zero energy, the rule of a normal chain, whose eps_n are
     of the order of t_n and neglected with the hoppings.
 
+    adaptive=True also returns the sensitivity of every pole, sens, next
+    to omega and weight (and sens_by_operator), for the adaptive
+    broadening of docs/adaptive_broadening_plan.md:
+    r = |d_a - d_b|/|w| for a pole w = E_a - E_b of one shell, with
+    d_a = <a|dH/dx|a> carried through the shells (iterate), x =
+    z ln(Lambda); r = 1 for a pole that follows the mesh and r -> 0 for
+    one that physics pins. dz = (deps, dt) are the derivatives of eps
+    and t with respect to x (wilsonchain.wilson_chain_dz), seed those of
+    the onsite energy of the last site of each bath channel of the start
+    shell (None: it holds no Wilson site). Without dz every pole takes
+    r = 1, with a warning. A pole at w = 0 takes r = 1, and so does every
+    pole of a shell below the rounding floor of the slopes,
+    omega_n < SLOPE_FLOOR omega_0 (slopes["floor_shell"]). The poles are
+    raw (bins_per_decade=None) and the forward pass runs on the host;
+    the result holds slopes, a dict with slope_ambiguity (the largest
+    off-diagonal element of dH/dx inside a degenerate level of a shell,
+    over omega_n: the part of a slope that depends on the basis) and
+    floor_shell.
+
     gap, gap_bins and bound serve a gapped bath (nrgpairing). gap > 0
     (binned poles only) bins on the mesh of _gap_index: gap_bins linear
     bins inside |w| < gap, and outside it the logarithmic bins of
@@ -1815,6 +2027,31 @@ def spectral_poles(start, eps, t, keep=400, T=0.0, flip=None,
     total counts them. Neither runs on a device. None of them (the
     default) is the route of today bit for bit."""
     eps, t = np.asarray(eps, dtype=float), np.asarray(t, dtype=float)
+    slopes = None
+    if adaptive:
+        if bins_per_decade is not None:
+            raise ValueError("adaptive=True gives the sensitivity of raw "
+                             "poles only, pass bins_per_decade=None")
+        if shells is not None:
+            raise ValueError("adaptive=True carries the slopes in its own "
+                             "forward pass, so it does not take shells=")
+        if device is not None:
+            warnings.warn("spectral_poles: the slopes of adaptive=True are "
+                          "carried on the host, so device=%r is not used"
+                          % (device,), RuntimeWarning, stacklevel=2)
+            device = None
+        if dz is None:
+            warnings.warn("spectral_poles: adaptive=True without the "
+                          "derivatives of the chain (dz, or wilson_dz with "
+                          "wilson=); every pole takes r = 1, the fixed "
+                          "kernel", RuntimeWarning, stacklevel=2)
+            slopes = dict(slope_ambiguity=None, floor_shell=0)
+        else:
+            slopes = dict(floor_shell=None)
+    elif dz is not None or seed is not None:
+        raise ValueError("dz and seed are the derivatives of adaptive=True")
+    if slopes is None or dz is None:
+        dz = seed = None
     gap = float(gap)
     if gap < 0.0:
         raise ValueError("gap must be >= 0, got %r" % (gap,))
@@ -1861,10 +2098,12 @@ def spectral_poles(start, eps, t, keep=400, T=0.0, flip=None,
                              stop_tol=stop_tol, stop_nlev=stop_nlev,
                              stop_extra=stop_extra, stop_omega=stop_omega,
                              keep0=keep0, device=device, step=step,
-                             channels=channels)
+                             channels=channels, dz=dz, seed=seed)
             _mark_environment(shells, env_eps)
+        _slope_floor(shells, slopes, dz)
+        kw = dict(extra) if slopes is None else dict(extra, slopes=slopes)
         return _poles_full(start, shells, T, deg_tol, bins_per_decade, w_min,
-                           keep, keep0, flip, **extra)
+                           keep, keep0, flip, **kw)
     spill = (spill_dir or "") if store == "disk" else None
     lean = None
     try:
@@ -1886,8 +2125,9 @@ def spectral_poles(start, eps, t, keep=400, T=0.0, flip=None,
                          stop_tol=stop_tol, stop_nlev=stop_nlev,
                          stop_extra=stop_extra, stop_omega=stop_omega,
                          keep0=keep0, _lean=lean, device=device, step=step,
-                         channels=channels)
+                         channels=channels, dz=dz, seed=seed)
         _mark_environment(shells, env_eps)
+        _slope_floor(shells, slopes, dz)
         last = shells[-1]
         stored = lean.bytes + _nbytes(last.U) + _nbytes(last.ops)
         spread = max(float(max(np.max(e) for e in sh.e.values()))
@@ -1898,16 +2138,37 @@ def spectral_poles(start, eps, t, keep=400, T=0.0, flip=None,
             raise RuntimeError("spectral_poles: the mesh of the forward pass "
                                "(w_min %r) is not that of the shells (%r)"
                                % (mesh[1], w_min))
+        kw = dict(extra) if slopes is None else dict(extra, slopes=slopes)
         cols, allc, R0, RD = _lean_poles(shells, start, lean, T, deg_tol,
                                          bins_per_decade, w_min,
                                          2.0*spread + w_min, dev=device,
-                                         **extra)
+                                         **kw)
     finally:
         for f in (lean.files if lean is not None else []):
             f.close()
     wD = np.array([sum(float(np.sum(v)) for v in d.values()) for d in RD])
     return _result(start, shells, T, R0, wD, cols, allc, keep, keep0, flip,
-                   stored, store)
+                   stored, store, slopes)
+
+
+SLOPE_FLOOR = 0.0 # shells with omega_n below this times omega_0 take r = 1;
+# no rounding floor was measured down to 1e-27 D, and d/e = -1 of a fixed
+# point is off by 5e-3 to 2e-2 for an impurity without particle-hole
+# symmetry as physics, so r = 1 there would be wrong by as much
+
+
+def _slope_floor(shells, slopes, dz):
+    """The first shell below the rounding floor of the slopes,
+    omega_n < SLOPE_FLOOR omega_0, into slopes["floor_shell"] (None when
+    every shell is above it), and the largest slope_ambiguity."""
+    if slopes is None or dz is None:
+        return
+    om0 = shells[0].omega
+    below = [n for n, sh in enumerate(shells)
+             if sh.omega < SLOPE_FLOOR*om0]
+    slopes["floor_shell"] = below[0] if below else None
+    slopes["slope_ambiguity"] = max(float(sh.slope_ambiguity)
+                                    for sh in shells)
 
 
 def _mark_environment(shells, env_eps):
@@ -1939,7 +2200,7 @@ def _take_peaks(col, e, lo, li, W, counts):
 
 
 def _poles_full(start, shells, T, deg_tol, bins_per_decade, w_min, keep,
-                keep0, flip, gap=0.0, gap_bins=0, bound=None):
+                keep0, flip, slopes=None, gap=0.0, gap_bins=0, bound=None):
     """spectral_poles on shells that hold every eigenvector and block."""
     N = len(shells) - 1
     R, wD = density_matrices(shells, T=T, deg_tol=deg_tol)
@@ -1964,15 +2225,17 @@ def _poles_full(start, shells, T, deg_tol, bins_per_decade, w_min, keep,
                 elif counts is not None:
                     W = _take_peaks(col, sh.e, lo, li, W, counts)
                 w = sh.e[lo][:, None] - sh.e[li][None, :]
-                col.add(w.ravel(), W.ravel())
-                allc.add(w.ravel(), W.ravel())
+                r = _sens(sh, n, lo, li, w, slopes)
+                r = None if r is None else r.ravel()
+                col.add(w.ravel(), W.ravel(), r)
+                allc.add(w.ravel(), W.ravel(), r)
         cols[name] = col
     return _result(start, shells, T, R[0], wD, cols, allc, keep, keep0, flip,
-                   stored, "full")
+                   stored, "full", slopes)
 
 
 def _result(start, shells, T, R0, wD, cols, allc, keep, keep0, flip, stored,
-            store):
+            store, slopes=None):
     trace = sum(float(np.trace(M)) for M in R0.values())
     by_op, total = {}, 0.0
     for name, col in cols.items():
@@ -2005,7 +2268,22 @@ def _result(start, shells, T, R0, wD, cols, allc, keep, keep0, flip, stored,
                        nshells=len(shells),
                        peaks={name: list(getattr(col, "peaks", ()))
                               for name, col in cols.items()},
-                       levels=[sh.e for sh in shells])
+                       levels=[sh.e for sh in shells],
+                       **_sens_fields(cols, allc, slopes))
+
+
+def _sens_fields(cols, allc, slopes):
+    """sens, sens_by_operator and slopes of an adaptive result (r = 1
+    where the collector holds no sensitivity); nothing otherwise."""
+    if slopes is None:
+        return {}
+
+    def one(col):
+        r = col.sens()
+        return np.ones(len(col.poles()[0])) if r is None else r
+    return dict(sens=one(allc),
+                sens_by_operator={name: one(c) for name, c in cols.items()},
+                slopes=dict(slopes))
 
 
 def _emax_kept(sh):
@@ -2040,7 +2318,16 @@ def chain_poles(ns=1, n=20, site=None, Js=0.5, JK=0.2, Lambda=4.0, D=1.0,
     (n values and n-1). The scale of the start shell is sqrt(Lambda)|t_0|,
     as in nrgthermo, and that of shell k is |t_{k-1}|. Extra keywords go
     to spectral_poles; project goes to spin_cluster_shell. Returns an
-    NRGSpectrum, with eps and t."""
+    NRGSpectrum, with eps and t.
+
+    adaptive=True (with bins_per_decade=None) also returns the
+    sensitivity of every raw pole (sens, spectral_poles), from the
+    derivatives of the chain of wilsonchain.wilson_chain_dz at its twist
+    (the start shell holds site 0, whose energy derivative is the seed),
+    or wilson_dz=(deps, dt) in the shape of wilson; a chain given by hand
+    without wilson_dz has no slopes, and every pole takes r = 1 with a
+    warning. dz_checks holds the two checks of wilson_chain_dz (None for
+    a chain given by hand)."""
     if wilson is None:
         eps, t = wilsonchain.wilson_chain(n, Lambda=Lambda, band=(-D, D), z=z,
                                           mesh=mesh)
@@ -2053,8 +2340,16 @@ def chain_poles(ns=1, n=20, site=None, Js=0.5, JK=0.2, Lambda=4.0, D=1.0,
     start = spin_cluster_shell(ns=ns, site=site, Js=Js, JK=JK, B=B, U=U,
                                eps0=eps[0], omega=omega, operators=operators,
                                project=project)
+    wilson_dz = kwargs.pop("wilson_dz", None)
+    checks = None
+    if kwargs.get("adaptive"):
+        dch, checks = _chain_derivatives(1, n, Lambda, D, z, mesh, wilson,
+                                         wilson_dz)
+        if dch is not None:
+            kwargs["dz"], kwargs["seed"] = _site_dz(dch, None, False)
     r = spectral_poles(start, eps[1:], t, keep=keep, T=T, **kwargs)
     r.eps, r.t = eps, t
+    r.dz_checks = checks
     return r
 
 
@@ -2211,6 +2506,75 @@ def _interleaved_chains(n, Lambda, D, z, mesh, wilson, dos=None, K=2):
     return _used(chains, chan), eps, t, chan
 
 
+def _chain_derivatives(K, n, Lambda, D, z, mesh, wilson, wilson_dz,
+                       dos=None, twisted=False):
+    """The derivatives (deps, dt) with respect to x = z ln(Lambda) of each
+    of the K chains of _channel_chains (twisted False, one twist z) or of
+    _interleaved_chains (twisted, the twists channel_twists(z, K), the
+    long chains of max(n) + 3 sites and a short one their prefix), by
+    wilsonchain.wilson_chain_dz, and its checks (info) per chain. With
+    wilson given they are wilson_dz, in the shape of wilson, and with no
+    wilson_dz (None, None): no slopes."""
+    if wilson is not None:
+        if wilson_dz is None:
+            return None, None
+        if np.ndim(wilson[0][0]) == 0:
+            wilson = [wilson]*K
+        if np.ndim(wilson_dz[0][0]) == 0:
+            wilson_dz = [wilson_dz]*K
+        out = [tuple(np.asarray(x, dtype=float) for x in w)
+               for w in wilson_dz]
+        if len(out) != len(wilson) or any(
+                np.shape(a) != np.shape(b) for w, wd in zip(wilson, out)
+                for a, b in zip(w, wd)):
+            raise ValueError("wilson_dz needs the shape of wilson, one "
+                             "derivative per energy and per hopping")
+        return out, None
+    ns = _chain_lengths(n, K)
+    top = max(ns)
+    dos = (None,)*K if dos is None else dos
+    zs = channel_twists(z, K) if twisted else [z]*K
+    out, checks = [], []
+    for za, d, na in zip(zs, dos, ns):
+        m = top + 3 if twisted else na
+        de, dt, chk = wilsonchain.wilson_chain_dz(
+            m, Lambda=Lambda, band=(-D, D), dos=d, z=za, mesh=mesh,
+            info=True)
+        if twisted and na < top:
+            de, dt = de[:na], dt[:na - 1]
+        out.append((de, dt))
+        checks.append(chk)
+    return out, checks
+
+
+def _merge_dz(dchains, chan):
+    """The derivatives of the sites merged by merge_chains, by its channel
+    of each site chan: the next site of that chain and the hopping to it
+    from its last one."""
+    pos = [0]*len(dchains)
+    de, dt = [], []
+    for a in chan:
+        de.append(dchains[a][0][pos[a] + 1])
+        dt.append(dchains[a][1][pos[a]])
+        pos[a] += 1
+    return np.array(de), np.array(dt)
+
+
+def _site_dz(dchains, chan, first):
+    """dz of spectral_poles for the chains dchains in the order of the
+    sites: the first site of each chain added first (first, a fermion
+    start shell, whose hoppings to them do not depend on z), or held by
+    the start shell (then its seed), then the rest alternated
+    (_interleave, chan None) or merged (chan). Returns (dz, seed)."""
+    de, dt = _interleave(dchains) if chan is None else _merge_dz(dchains,
+                                                                 chan)
+    d0 = [float(x[0][0]) for x in dchains]
+    if first:
+        return (np.concatenate([d0, de]),
+                np.concatenate([np.zeros(len(d0)), dt])), None
+    return (de, dt), d0
+
+
 def _spin_channel_sites(K, n, Lambda, D, z, mesh, wilson, step):
     """The chains of channel_poles and channel_thermo and the sites after
     the start shell: (chains, eps, t, channels), channels None for one
@@ -2243,16 +2607,34 @@ def channel_poles(Hc, labels, spins, J, tips=None, n=20, Lambda=4.0, D=1.0,
     sqrt(Lambda)|t_0| of channel 0. Extra keywords go to spectral_poles.
     Returns an NRGSpectrum, with chains, the list of (eps, t) used, and
     site_channels, the chain of each added site (None for the
-    alternation)."""
+    alternation).
+
+    adaptive=True (with bins_per_decade=None) also returns the
+    sensitivity of every raw pole (sens, spectral_poles), from the
+    derivatives of each chain by wilsonchain.wilson_chain_dz at its
+    twist, the onsite energies of the first sites, which the start shell
+    holds, as its seed; or wilson_dz, in the shape of wilson. A chain
+    given by hand without wilson_dz has no slopes, and every pole takes
+    r = 1 with a warning. dz_checks holds the two checks of
+    wilson_chain_dz per chain (None for chains given by hand)."""
+    wilson_dz = kwargs.pop("wilson_dz", None)
     chains, eps, t, chan = _spin_channel_sites(len(spins), n, Lambda, D, z,
                                                mesh, wilson, step)
     t0 = chains[0][1]
     omega = np.sqrt(Lambda)*abs(t0[0]) if n > 1 and t0[0] != 0 else D
     start = channel_spin_shell(Hc, labels, spins, J, tips=tips,
                                eps0=[e[0] for e, _ in chains], omega=omega)
+    checks = None
+    if kwargs.get("adaptive"):
+        dch, checks = _chain_derivatives(
+            len(spins), n, Lambda, D, z, mesh, wilson, wilson_dz,
+            twisted=len(spins) == 2 and step == "interleaved")
+        if dch is not None:
+            kwargs["dz"], kwargs["seed"] = _site_dz(dch, chan, False)
     r = spectral_poles(start, eps, t, keep=keep, T=T, step=step,
                        channels=chan, **kwargs)
     r.chains, r.site_channels, r.step = chains, chan, step
+    r.dz_checks = checks
     return r
 
 
@@ -2526,6 +2908,23 @@ def thermal_didv(es, omega, weight, T, b=0.6, omega0=None):
     return out
 
 
+def _refuse_adaptive(kwargs, where):
+    """A TypeError for the keywords of adaptive broadening (adaptive, dz,
+    seed, wilson_dz) given to a function that returns a curve: until the
+    broadening reads the sensitivities (phase 2 of
+    docs/adaptive_broadening_plan.md) its curve is the fixed one, and the
+    slopes would be carried for nothing."""
+    given = sorted(k for k in ("adaptive", "dz", "seed", "wilson_dz")
+                   if k in kwargs and kwargs[k] is not None
+                   and kwargs[k] is not False)
+    if given:
+        raise TypeError("%s does not take %s yet: its curve uses the fixed "
+                        "kernel; the sensitivities of the poles come from "
+                        "impurity_poles, chain_poles or channel_poles with "
+                        "adaptive=True and bins_per_decade=None"
+                        % (where, ", ".join("%s=" % k for k in given)))
+
+
 def stm_spectrum(es, ns=1, n=40, nz=4, b=0.6, omega0=None,
                  continuum_norm=True, Lambda=4.0, mesh="mean", T=0.0,
                  tip_fermi=True, **kwargs):
@@ -2544,7 +2943,9 @@ def stm_spectrum(es, ns=1, n=40, nz=4, b=0.6, omega0=None,
     (1 on "zp"), so that it stands for the continuum, as in
     zaverage_stm_spectrum. Extra keywords go to chain_poles. Returns
     (es, A, info) with info["A_z"], info["results"] (the NRGSpectrum of
-    each mesh), info["z"] and info["dos_factor"]."""
+    each mesh), info["z"] and info["dos_factor"]. The keywords of
+    adaptive broadening are refused until the curve uses them."""
+    _refuse_adaptive(kwargs, "stm_spectrum")
     from .ysrtk.zaverage import twists
     from .ysr import lambda_factor
     es = np.asarray(es, dtype=float)
@@ -3342,9 +3743,11 @@ def bath_hopping(Gamma, D=0.5, Lambda=2.0, mesh="zp"):
 # (nrgsu2.spectral_poles) serves at these values only, and the ones it
 # does not read because they act only with one of those; env_eps, gap,
 # gap_bins and bound (the gapped bath of nrgpairing) it serves at any
-# value, so they are not here and go on to it
+# value, so they are not here and go on to it; adaptive broadening it
+# does not serve (dz and seed act only with adaptive=True)
 _SU2_SERVED = {"device": (None,), "store": ("lean",), "shells": (None,),
-               "flip": (None, True), "channels": (None,)}
+               "flip": (None, True), "channels": (None,),
+               "adaptive": (False,)}
 _SU2_UNREAD = ("step", "spill_dir")
 
 
@@ -3551,12 +3954,24 @@ def impurity_poles(start, Gamma, n=40, Lambda=2.0, D=0.5, z=0.0, mesh="zp",
     that the states of the shell hold) and, per shell n, emax_kept (the highest
     kept energy), ecut_next (that over the hopping of the next site:
     the separation of scales that the truncation needs, small is safe)
-    and ecut_omega (that over omega_n)."""
+    and ecut_omega (that over omega_n).
+
+    adaptive=True (with bins_per_decade=None) also returns the
+    sensitivity of every raw pole (sens, spectral_poles), from the
+    derivatives of each chain by wilsonchain.wilson_chain_dz at its twist
+    (merged by the plan of merge_chains on the interleaved step; the
+    hoppings tD do not depend on z), or wilson_dz, in the shape of wilson.
+    A chain given by hand without wilson_dz has no slopes, and every pole
+    takes r = 1 with a warning. dz_checks holds the two checks of
+    wilson_chain_dz per chain (None for chains given by hand). The route
+    on spin multiplets does not carry slopes: su2="auto" runs the abelian
+    route with a warning, su2=True raises."""
     F2 = getattr(start, "F2", None)
     F3 = getattr(start, "F3", None)
     K = len(_baths(start))
     if step is None:
         step = _default_step(K)
+    wilson_dz = kwargs.pop("wilson_dz", None) # adaptive with wilson
     dos = kwargs.pop("dos", None) # several baths: a density of states each
     if dos is not None and (F2 is None or wilson is not None
                             or len(dos) != K):
@@ -3609,6 +4024,15 @@ def impurity_poles(start, Gamma, n=40, Lambda=2.0, D=0.5, z=0.0, mesh="zp",
         if len(eps) != n or len(t) != n - 1:
             raise ValueError("wilson=(eps, t) needs %d energies and %d "
                              "hoppings" % (n, n - 1))
+    checks = None
+    if kwargs.get("adaptive") and conv is None:
+        # the slopes: the derivatives of the chains in the order of the
+        # sites, the hoppings tD to the first sites do not depend on z
+        dch, checks = _chain_derivatives(K, n, Lambda, D, z, mesh, wilson,
+                                         wilson_dz, dos, twisted=inter)
+        if dch is not None:
+            kwargs["dz"], kwargs["seed"] = _site_dz(
+                dch, chan if inter else None, True)
     if F2 is None:
         tD = bath_hopping(Gamma, D=D, Lambda=Lambda, mesh=mesh)
     else:
@@ -3654,6 +4078,7 @@ def impurity_poles(start, Gamma, n=40, Lambda=2.0, D=0.5, z=0.0, mesh="zp",
         r.chains = pair
     r.step = step
     r.start_cut = cut
+    r.dz_checks = checks
     r.tD, r.eps, r.t = tD, eps, t
     r.channels = K
     r.su2 = conv is not None
@@ -3719,7 +4144,9 @@ def impurity_didv(es, start, Gamma, T, nz=8, b=0.15, omega0=None,
     Returns (es, {name: dI/dV}, info) with info["results"] (the
     NRGSpectrum of each twist), info["z"], info["A_z"] ({name: curve
     per twist}), info["comb"], info["share"], info["start_cut"] and
-    info["su2"]."""
+    info["su2"]. The keywords of adaptive broadening are refused until
+    the curve uses them."""
+    _refuse_adaptive(kwargs, "impurity_didv")
     from .ysrtk.zaverage import twists
     es = np.asarray(es, dtype=float)
     if T < 0.0:
