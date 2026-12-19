@@ -57,16 +57,19 @@ import numpy as np
 # filtered curve has a gap above the 1e-3 of the unfiltered route: 3.7e-3
 # to 4.1e-3 at delta=0.2, 8.8e-3 to 1.8e-2 at delta=0.1 and 2.8e-2 to
 # 3.6e-2 at delta=0.05 on the 6-site chain at kpm_scale=0.7. Measured on
-# 6 to 14 sites, these two values leave no curve 2% or more off silent
-# (1.9% at most), and warn on some curves 0.3% to 1% off; at 3e-2 and
-# 1e-3, curves 3.5% off on 14 sites stayed silent. Do NOT lower the gap
-# tolerance to 1e-3, which warns on every healthy 6-site run, and do NOT
-# raise either value to quiet delta=0.05.
+# 6 to 14 sites (611 runs and starts), these two values leave no curve 2%
+# or more off silent but on the full recursion where kpmmaxm cuts the
+# later vectors (1.7% at most otherwise), and warn on some curves 0.1% to
+# 1% off. At 3e-2 and 1e-3 curves 3.5% off on 14 sites stayed silent, and
+# at a weight of 3e-4 two runs 2.9% off did (14-site J1-J2 at
+# kpm_scale=0.45, maxm=32, v3). Do NOT lower the gap tolerance to 1e-3,
+# which warns on every healthy 6-site run, and do NOT raise either value
+# to quiet delta=0.05.
 KPM_WINDOW_GAP_TOL = 1.5e-2
 
 # The tolerance of the weight the filter removes from the first two
 # moments, relative to ||t0|| ||t0'||.
-KPM_WINDOW_WEIGHT_TOL = 3e-4
+KPM_WINDOW_WEIGHT_TOL = 1e-4
 
 
 def clear_certificate(self):

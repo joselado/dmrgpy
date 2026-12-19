@@ -5019,16 +5019,19 @@ and 0.2, and at `delta=0.05` warned in 38 of 40 starts on v3 and 0 of 20
 on "python", with the curve 1.0% to 1.2% off. The tolerances changed
 again the same day (below).
 
-The same day the author picked new tolerances for the two readings:
-`KPM_WINDOW_GAP_TOL` 1.5e-2 (was 3e-2) and `KPM_WINDOW_WEIGHT_TOL` 3e-4
-(was 1e-3). No curve changes; more calls warn. Measured on 6 to 14
-sites, the largest silent error is 2.9%, on the 14-site J1-J2 chain at
-`maxm=32` on v3 (0.5% to 2.9% over 7 runs, at the window edges), and the
-next 1.9%, where 3.5% was silent before at `kpm_scale=0.45`; the 6-site
-chain at 0.75 (2.9% off) and the 14-site Heisenberg chain at 0.45 now
-warn, the latter in every run but the 1.9% one, and so do some curves
-0.3% to 1% off (the t-t'-V chain at 0.4 and 0.45, the 6-site chain at
-0.8). At the default `kpm_scale=0.7` the 6-site chain warns in every
+The same day the author picked new tolerances for the two readings,
+in two steps: `KPM_WINDOW_GAP_TOL` 1.5e-2 (was 3e-2) and
+`KPM_WINDOW_WEIGHT_TOL` 3e-4 (was 1e-3), then 1e-4, after repeated runs
+of the 14-site J1-J2 chain at `kpm_scale=0.45`, `maxm=32` on v3 were 0.5%
+to 2.9% off and silent at 3e-4. No curve changes; more calls warn. With
+1.5e-2 and 1e-4, over 611 runs and starts on 6 to 14 sites, the largest
+silent error is 1.7%, and the only silent curves above 2% are on the full
+recursion where `kpmmaxm` cuts the later vectors (11%), where 3.5% was
+silent at the first values. The 6-site chain at 0.75 (2.9% off), the
+14-site chains at 0.45 and the 14-site J1-J2 runs at 2.9% now warn, and so
+do some curves 0.1% to 1% off (the t-t'-V chain at 0.4 and 0.45, the
+J1-J2 chain at 0.5 and 0.6, the 6-site chain at 0.8, 10 of the 290 runs
+within 1% newly at the step from 3e-4 to 1e-4). At the default `kpm_scale=0.7` the 6-site chain warns in every
 start at `delta=0.05` on both backends and in a few starts on v3 at
 `delta=0.1` (at least 2 of 80), and stays silent at `delta=0.2`. In the
 same change the warning names `kpmmaxm` first when the gap fires alone,

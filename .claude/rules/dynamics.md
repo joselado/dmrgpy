@@ -110,7 +110,7 @@ below.
   Chebyshev vector, t_0 = B|GS>, t_1 and the bra of a cross pair
   included, so an exact filter gives ED on the window; do NOT leave t_0
   or t_1 unfiltered. It warns naming `kpm_scale` when its filter removes
-  more than `KPM_WINDOW_WEIGHT_TOL` = 3e-4 of mu_0 or mu_1 (or of either
+  more than `KPM_WINDOW_WEIGHT_TOL` = 1e-4 of mu_0 or mu_1 (or of either
   vector of a pair), or when the doubling gap of its accelerated
   recursion is above `KPM_WINDOW_GAP_TOL` = 1.5e-2 (`kpmwindow.py`, the
   author's pick); do NOT judge that gap at 1e-3, do NOT raise either
@@ -249,7 +249,7 @@ below.
   ||t0|| ||t0'||, and for a cross pair the norm it removes from each
   vector; for an exact projector the first is the weight outside the
   window, which the curve misses, so it warns then too. These warn above
-  `KPM_WINDOW_WEIGHT_TOL` = 3e-4. The vectors are applied as in the
+  `KPM_WINDOW_WEIGHT_TOL` = 1e-4. The vectors are applied as in the
   route, by density matrices for t_1 (a sketched t_1 moved the first
   moment by up to 2.1e-5 on v3 at 14 sites), at `kpmmaxm` and
   `kpmcutoff`: at cutoff 0 v3 keeps bonds of 12
@@ -262,8 +262,8 @@ below.
   delta=0.2, 8.8e-3 to 1.8e-2 at 0.1 and 2.8e-2 to 3.6e-2 at 0.05, over
   20 to 80 starts on v3. The two tolerances are the author's pick of
   2026-12-19; at 3e-2 and 1e-3 curves 3.5% off on 14 sites stayed
-  silent, and a gap tolerance scaled with the number of moments left
-  5.5% silent. The warning is a RuntimeWarning that says which reading
+  silent, at 1.5e-2 and 3e-4 curves 2.9% off, and a gap tolerance scaled
+  with the number of moments left 5.5% silent. The warning is a RuntimeWarning that says which reading
   fired (`fired` in the certificate), and names `kpm_scale` first when
   the weight readings fire and `kpmmaxm` first when the gap fires alone,
   where a larger window cannot help (10-site J1-J2 at kpm_scale 0.85 and
@@ -271,11 +271,15 @@ below.
   Measured with the fix on both
   backends, on that chain at delta 0.05, 0.1 and 0.2, the 10-site J1-J2
   chain at J2=0.3, a 10-site t-t'-V chain, the cross pair (Sz_0, Sz_1)
-  and the 14-site chains at maxm 16 to 128: the largest silent error is
-  2.9%, on the 14-site J1-J2 chain at maxm=32 on v3 (0.5% to 2.9% over 7
-  runs, all silent, the larger errors at the window edges), the next
-  1.9%, and the check warns on some curves 0.3% to 1% off (t-t'-V at
-  0.4 and 0.45, J1-J2 at 0.5, the 6-site chain at 0.8). The error of the
+  and the 14-site chains at maxm 16 to 128 (611 runs and starts): the
+  largest silent error is 1.7%, and the only silent curves above 2% are
+  on the full recursion where kpmmaxm cuts the later vectors. The
+  14-site J1-J2 chain at maxm=32 on v3 (0.5% to 2.9% over 7 runs, the
+  larger errors at the window edges) warns through the weight removed,
+  1.2e-4 to 2.3e-4; at a weight tolerance of 3e-4 (the pick before) its
+  two runs at 2.9% were silent. The check warns on some curves 0.1% to 1%
+  off (t-t'-V at 0.4 and 0.45, J1-J2 at 0.5 and 0.6, the 6-site chain at
+  0.8); 1e-4 newly warns on 10 of 290 runs within 1%. The error of the
   filter is not monotonic in `kpm_scale` (0.6%, 2.9%, 0.9% and 4e-6 at
   0.7, 0.75, 0.8 and 0.85); the 2.9% at 0.75 warns through the gap
   (1.8e-2). At the default 0.7 the 6-site chain is silent at delta=0.2,

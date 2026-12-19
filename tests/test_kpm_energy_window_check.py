@@ -164,7 +164,7 @@ def test_the_doubling_gap_sees_a_window_too_small(version):
 def test_the_weight_outside_sees_it_without_a_gap(version):
     """kpm_accelerate=False has no doubling gap: the weight the filter
     removes from Sz_0|GS> is 1.7e-5 at kpm_scale=0.7, below its tolerance
-    of 3e-4, and 2.5e-2 at 0.5, where the curve is off ED."""
+    of 1e-4, and 2.5e-2 at 0.5, where the curve is off ED."""
     err, warned, cert, _ = _filtered(version, 0.7, False)
     assert err < 2e-2 and not warned, (err, cert)
     err, warned, cert, _ = _filtered(version, 0.5, False)

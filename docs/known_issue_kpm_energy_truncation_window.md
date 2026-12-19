@@ -97,7 +97,7 @@ without changing them.
   filter removes from each vector (`filter_change`). For an exact
   projector the weight removed is the weight of the correlator outside the
   window, which the curve misses, so a warning there is right also when
-  the curve is exact on its window. It warns above 3e-4
+  the curve is exact on its window. It warns above 1e-4
   (`kpmwindow.KPM_WINDOW_WEIGHT_TOL`).
 - The doubling gap of the accelerated recursion of an autocorrelator, the
   same reading as on the unfiltered route. With every vector filtered it
@@ -107,9 +107,10 @@ without changing them.
   gap of order 1e-2, because the local filter has an error of its own, so
   the tolerance is 1.5e-2 (`kpmwindow.KPM_WINDOW_GAP_TOL`).
 
-The two tolerances, 1.5e-2 on the gap and 3e-4 on the weight, are the
-author's pick of 2026-12-19. They were 3e-2 and 1e-3 for the first
-hours, when curves 3.5% off on 14 sites stayed silent.
+The two tolerances, 1.5e-2 on the gap and 1e-4 on the weight, are the
+author's picks of 2026-12-19. They were 3e-2 and 1e-3 for the first
+hours, when curves 3.5% off on 14 sites stayed silent, and then 1.5e-2
+and 3e-4, when two runs 2.9% off stayed silent (below).
 
 The warning is a `RuntimeWarning` that says which reading fired. It
 names `kpm_scale` first when the weight readings fire, and `kpmmaxm`
@@ -135,19 +136,21 @@ Measured with the fix, on both backends, on the 6-site Heisenberg chain at
 J1-J2 chain at J2=0.3 (`<Sz_4 ; Sz_4>`), the 10-site spinless chain with
 first- and second-neighbour hopping and a nearest-neighbour V
 (`<C_4 ; Cdag_4>`), the cross pair `<Sz_0 ; Sz_1>` on the 6-site chain and
-the two 14-site chains above at `maxm` 16 to 128: the largest silent
-error is 2.9%, on the 14-site J1-J2 chain at `maxm=32` on v3, which was
-0.5% to 2.9% off over 7 runs and silent in all of them (gap 1.7e-3 to
-8.3e-3, weight removed 1.2e-4 to 2.3e-4, first moment 6e-5 to 2.8e-4),
-with the larger errors at the window edges (0.8% in the bulk). The next
-is 1.9% (the 14-site Heisenberg chain at `maxm=64` on `"python"`, gap
-1.3e-2, weight removed 1.8e-4). A `kpmmaxm` that cuts the later vectors
-on the full recursion stays silent too (below). The check also warns on
-some curves 0.3% to 1% off: the
-t-t'-V chain at 0.4 and 0.45 (the filter removes 2e-4 to 6e-4), the
-J1-J2 chain at 0.5, the 6-site chain at 0.8 (0.9% off, gap 2.1e-2) and the
-14-site J1-J2 chain at `maxm=128` on `"python"` (0.6% off). The smallest
-error that warns is 0.3%.
+the two 14-site chains above at `maxm` 16 to 128, 611 runs and starts in
+all, of which 290 are within 1% of ED: the largest silent error is 1.7%
+(the 6-site chain at 0.75 on the full recursion), and the only silent
+curves 2% or more off are those of the full recursion where `kpmmaxm`
+cuts the later vectors (below). The 14-site J1-J2 chain at `maxm=32` on
+v3 was 0.5% to 2.9% off over 7 runs, with the larger errors at the window
+edges (0.8% in the bulk), and the filter removed 1.2e-4 to 2.3e-4 of the
+weight there, so it warns in every run. At a weight tolerance of 3e-4 the
+two runs 2.9% off were silent. The check also warns on some curves 0.1%
+to 1% off: the t-t'-V chain at 0.4 and 0.45 (the filter removes 2e-4 to
+6e-4), the J1-J2 chain at 0.5 and 0.6 (0.1% to 0.2% off at 0.6, weight
+1.1e-4 to 1.9e-4), the 6-site chain at 0.8 (0.9% off, gap 2.1e-2) and
+the 14-site J1-J2 chain at 0.45 at `maxm` 32 and 128 (0.4% to 0.9% off).
+The tolerance of 1e-4 newly warns on 10 of the 290 runs within 1%, five
+of them starts of the 14-site case whose other starts are 2.9% off.
 
 At the default `kpm_scale=0.7` the 6-site chain is silent at `delta=0.2`
 (gap 3.7e-3 to 4.1e-3 over 20 starts on v3). At `delta=0.1` the gap is
@@ -171,10 +174,11 @@ starts on v3; at the tolerance of 3e-2 it was silent.
   chain at 0.75 is 1.7% off and silent there, and the 10-site J1-J2 chain
   at `kpmmaxm=8` 11% off and silent, since `kpmmaxm` cuts the later
   vectors and not `t_0`. The unfiltered full recursion has the same limit.
-- The readings do not see every error of the local filter at the window
-  edges: the 14-site J1-J2 chain at `maxm=32` on v3 is up to 2.9% off and
-  silent (above). The weight removed there, 1.2e-4 to 2.3e-4, is 40 to 80
-  times the weight outside but below the tolerance.
+- The readings do not measure the error of the local filter at the
+  window edges, only the weight it removes: the 14-site J1-J2 chain at
+  `maxm=32` on v3, up to 2.9% off, warns because the filter removes 40 to
+  80 times the weight outside, 1.2e-4 to 2.3e-4, just above the
+  tolerance.
 - The gap tolerance is 15 times the one of the unfiltered route, so an
   error from `kpmmaxm` alone is judged more loosely here. No gap
   tolerance alone keeps the healthy 6-site run at `delta=0.05` silent and
