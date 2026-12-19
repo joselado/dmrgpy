@@ -3747,6 +3747,10 @@ Notable, deliberate implementation details (not bugs to "fix"):
   not at 30, where the better of it and NH-DMRG's pair is kept with a
   warning). `Many_Body_Chain.get_nh_levels()` exposes the Ritz pairs
   themselves. `tests/test_nh_levels.py`.
+- `nh_gs_method="filter"` (`nhfilter.py`, experimental, row `nh.filter`)
+  is a second route to the same pair, by a polynomial in place of
+  e^{-tau H}. It is described in "The Chebyshev filter on an ellipse"
+  below.
 - A few pre-existing bugs in the original (pre-refactor) file-based
   backend are deliberately reproduced rather than silently fixed —
   see the call-site comments in `chain_session.h` for both versions.
@@ -3813,6 +3817,332 @@ Notable, deliberate implementation details (not bugs to "fix"):
   Pyitensor gained the identical algorithm first (`nhdmrg.py::
   nhdmrg_generalized`); `mpscpp2` still has no analogous session method
   for either backend's non-Hermitian generalized solver.
+
+#### The Chebyshev filter on an ellipse (`nhfilter.py`)
+
+In this section we will now see the second route to the non-Hermitian
+ground pair, `nh_gs_method="filter"`, on `itensor_version=3` and
+`"python"`. It is experimental (row `nh.filter`), and the default stays
+`"imaginary_time"`. `julia_live` raises `NotImplementedError`.
+
+The question is the same as for imaginary time: how do we project a
+random state onto the level of smallest real part of a general
+non-Hermitian H, with no PT symmetry and no H^T = H? Imaginary time
+multiplies the weight of each right eigenvector by e^{-tau E_n}. A
+polynomial p(H) multiplies it by p(E_n), so a p that is large at the
+wanted level and small on the rest of the spectrum does the same job,
+with a degree in place of a time. For a spectrum inside an ellipse with
+foci c +- d the scaled Chebyshev polynomial T_K((z-c)/d)/T_K((gamma-c)/d)
+is the best such p. Every level inside the ellipse through the unwanted
+spectrum is damped by rho(E)/rho(gamma) per degree, where rho(z) = |w|
+with w + 1/w = 2(z-c)/d labels the confocal ellipse through z. Each step
+of the three-term recurrence (Saad's scaled form) is one sum of three
+MPS, H x_k, x_k and x_{k-1}, cut once by the random sketch (section 4.17).
+
+The route, pass by pass:
+
+1. A sketched Arnoldi of 16 vectors from a random MPS outlines the
+   spectrum.
+2. The ellipse. The target gamma is the Ritz value of smallest real
+   part. The left vertex a is the real part of the (p+1)-th Ritz value.
+   Every value seen right of a is unwanted. The foci are complex and
+   free: Nelder-Mead minimizes the damping per degree from three starts
+   (the box of the unwanted values, the same along their principal axes,
+   and the box made symmetric about Im gamma). So the ellipse may be
+   tilted and off the real axis, and nothing assumes a spectrum
+   symmetric about it. Three constraints hold it: the semi-minor axis is
+   at least 0.1 of the semi-major one (on a real spectrum the optimum is
+   a segment, and a non-normal H amplifies directions just off it), no
+   converged level between gamma and a may grow faster than gamma, and no
+   point just left of gamma, over the whole band of Im seen, may be
+   damped against gamma. The last one, the guard, is what keeps a level
+   that no Ritz value has found yet: without it the filter converged to a
+   higher level of the random chain at 12 sites. Where the levels spread
+   far in Im next to gamma it allows no damping at all (the PT chain at 60
+   sites found no Ritz pair), so it is kept only while it costs at most
+   twice the degree of the ellipse without it.
+3. A block of p = 3 vectors (with p = 2 v3, where a step is cut twice,
+   found no accepted Ritz pair of the random chain, and `"python"`
+   converged to a higher level of it once) is filtered to the degree that damps the unwanted values by 10 (16 to
+   64), and the last q = 2 iterates of each go to a Rayleigh-Ritz with
+   exact overlaps. The residuals of the Ritz
+   pairs come from <i|H^dagger H|j> on `"python"`, with nothing
+   truncated, and from sketched sums at 2 maxm on v3.
+4. The pair is taken as `nhlevels.ground_pair` takes it
+   (`_select_ground`, the tie window). The pass of best progress is kept,
+   where progress means a lower level first and a smaller residual
+   second. With the residual alone, a higher level that converged early
+   held the best pass of the random chain on v3, and the route returned
+   it 0.57 off with a residual that passed. Two Ritz values of two passes
+   are one level when they are closer in the complex plane than 10 times
+   their residuals, and two levels are ordered by real part only beyond
+   the sum of their residuals and the tie window, the radius of the disk
+   that holds each level. Between a certified and an uncertified pair the
+   certified one is kept, unless the other is lower beyond that sum. A
+   window in real part alone merged a lower level accepted at 1e-3 with a
+   higher one 0.26 away in Im, on the PT chain in a field 5e-3 at 10
+   sites, and the route returned the higher one, certified and silent, in
+   6 of 8 starts on each backend. The block restarts from the picked
+   vector and the lowest Ritz vectors.
+5. The passes stop at 0.1 of the certificate's tolerance, below 0.2 of
+   it at a pass that does not halve the residual, or when two passes
+   gain nothing (a stall). Three things hold a stop. A Ritz value below
+   the pair beyond its residual, at a relative residual from the
+   tolerance to 3e-2 that still drops, may be a lower level the filter
+   has not converged yet (the hold). The residual of the pair must be
+   below 0.01 of its distance to the closest other Ritz value, since the
+   eigenvector mixes with that level by about their ratio. Next to a Ritz
+   value within the tolerance in real part, other than the conjugate of
+   the pair, the stop is at 1e-3 of the tolerance, since a level closer
+   still may have no Ritz value yet. When such levels fill the block, it
+   grows to two more than them, up to 8 vectors, one new vector random.
+   The case is the 6-site PT chain in a field 5e-5, where four levels lie
+   within 1e-4 in real part: a block of 3 held E0 +- i gamma and a mix of
+   the two real levels, and the route returned E0 -+ i gamma, certified
+   and silent, in 13 of 16 starts. A pass after one without gain, and a
+   pass near the tolerance, runs at the smallest degree.
+
+The left state is conj(psir) when `canonical.is_complex_symmetric(H)`
+proves H^T = H. Otherwise the same filter runs under H^dagger from
+conj(psir), with the target fixed at conj(theta), and the left Ritz
+vector closest to conj(theta) is taken, within the window the one that
+pairs best with psir. A left run that ends above 1e-2 runs again from a
+random start, since conj(psir) is the left eigenvector only when
+H^T = H.
+
+The verdict is the certificate path of the imaginary-time route: the
+truncated certificate routes, `nhdmrg.measure_exact` is the stored
+certificate and the warning, and `nhdmrg.store_nh_pair` stores. Every
+switch of route warns (`UserWarning`), and every warning about the pair
+returned is a `RuntimeWarning`. The cases, in order:
+
+- The filter raises (no left Ritz pair accepted): the imaginary-time
+  route runs, with a warning naming the switch.
+- A Ritz value lower than the pair was left unresolved by the hold, a
+  certified pick lower than the pair lay inside the two residuals, or the
+  right run stalled while `maxm` holds every state of the chain: the
+  imaginary-time route is asked. Its pair is kept when it is certified and
+  lower than the filter's beyond 1e-6 of the scale, or the same level with
+  a smaller residual; when it confirms the filter's real part, the
+  filter's pair is kept. When the unresolved value still lies below both
+  pairs, or the other route did not confirm, a warning says that a lower
+  level may exist. A pair of the other route for a level the filter did
+  not converge warns when a Ritz value of the filter lies closer to it
+  than 10 times its residual: its state may mix with that level (on the
+  6-site PT chain in a field 5e-5, <Sz_total> = -0.91 to -0.998 for -1 at
+  certificates of 2e-5 to 9e-5).
+- The pair misses the certificate with both runs stalled on one level and
+  `maxm` truncating: the pair is kept, and the warning says that `maxm`
+  truncates the states and that raising it may lower the residual.
+  `maxm` is named only there, where the truncated certificate is the
+  limit.
+- Any other miss: the imaginary-time route runs, and the pair of smaller
+  exact backward error is kept, with a warning naming the switch. A pair
+  of that route that lies above the filter's beyond both residuals is not
+  taken, and the filter's pair is kept with a warning naming both. An
+  exception in that route keeps the filter's pair, warned.
+
+On top of that the route warns when kappa b^2 times the scale over the
+gap is not below the tolerance, with kappa = ||l|| ||r|| / |<l|r>| and b
+the backward error, and marks the pair unconverged. The reason for this is
+that the two-sided quotient <l|H|r>/<l|r> has an error of second order in
+the residuals, |dE| <= |<rho_l|S|rho_r>|/|<l|r>| with S the reduced
+resolvent, about 1/gap. The gap is the distance to the closest other Ritz
+value of the right run. On the non-reciprocal t-V chain kappa grows
+exponentially with the length (the skin effect).
+
+What the selection, the holds and the questions to the other route buy,
+on the chains where a review found the route returning a higher level,
+certified and silent (D22, `maxm=32`, several starts each, "silent wrong"
+meaning a level other than the lowest, or on the 6-site chain a state off
+by more than 1e-3 in <Sz_total>, with no `RuntimeWarning`):
+
+| chain | before: silent wrong, `"python"` / v3 | after: silent wrong, warned, `"python"` / v3 |
+|---|---|---|
+| PT chain in a field 5e-3, 10 sites | 6 of 8 / 6 of 8 | 0, 0 of 16 / 0, 0 of 16 |
+| 6-site PT chain in a field 5e-5 | 8 of 8 / 8 of 8 | 0, 2 of 16 / 0, 6 of 16; v3 in one process 0, 35 of 96 |
+| random couplings, rng 37, 8 sites | 2 of 10 / 2 of 10 | 0, 2 of 20 / 0, 0 of 20 |
+| 25 random chains, 8 to 10 sites | 0 of 25 / 0 of 25 | 0, 0 / 0, 2 |
+| the 12-site gate chains above | 0 of 24 / 0 of 24, warned 6 / 8 | 0, 7 / 0, 10 |
+| PT chain, no field, 10 sites | 0 of 3 / 0 of 3 | 0, 0 of 6 / 0, 3 of 3 |
+
+The cost is the other route, asked in 40% of these solves, so a solve at
+8 to 12 sites takes 2 to 5 times longer (the PT chain in a field 5e-3: 1.3
+s before, 4.6 to 5.9 s after). At 60 sites nothing changes (`"python"`:
+the Heisenberg chain 72.7 s against 74.3 to 76.4 s, the PT chain 88.8 s
+against 93.1 to 93.5 s, the same certificate). The warnings on the plain
+PT chain are false alarms: the levels E0 and E0 +- i gamma, tied in real
+part, look the same to the residual disks as a lower level the filter did
+not separate.
+
+v3 has no session call that returns a sketched sum with an MPO term, so
+there a step is the sketched apply followed by the sketched sum: two
+truncations per step in place of one.
+
+What the route costs, and where. All numbers are from D22, one core, BLAS
+on one thread, `maxm=32` unless said, seed 0. The error is |E - E_exact|
+where an exact level is known (ED, free fermions for the PT chain, the
+gauge map of the non-reciprocal t-V chain onto a Hermitian one with
+hopping sqrt(t_r t_l)). The certificate is the exact two-sided relative
+residual (`measure_exact`), tolerance 1e-4.
+
+The first version of the route spent most of its time in the Ritz
+residuals and in the overlaps. On the Heisenberg chain with 0.3i Sz_0 it
+took 14.6 s, 74.7 s and 155 s at 20, 40 and 60 sites. The sketched
+residuals at 4 maxm were 51 to 58% of that, and every overlap went
+through the ITensor contraction of `inner()`, 6.5 ms each at 40 sites for
+about 1 ms of arithmetic. Three changes took the 60-site solve to 72 to
+74 s, at the same certificate: the overlaps and <i|H|j> on the site
+arrays (`mpsalgebra.overlap_matrix`), the Ritz residuals from
+<i|H^dagger H|j> with nothing truncated (0.54 to 0.88 of the sketched
+ones at 2 maxm, and not low), and q = 2 kept iterates in place of 3. The
+stops near the tolerance (a pass near it runs at the smallest degree,
+and a pass below 0.2 times it that does not halve the residual stops)
+took the 60-site solve at `maxm=64` from 397 s to 296 s, at a
+certificate of 1.7e-5 and 1.9e-5: before them two passes of degree 64
+and 19 after a residual of 1.6e-5 gained 1.2 times together. What is left is the sketched sum of each step, about 60
+ms at 60 sites and 380 ms at `maxm=64` (60% to 70% of a solve), and the
+residuals (15% to 20%). The prototype that this route replaced took 647 s
+on the same chain, all 40 passes at the floor of `maxm`.
+
+At 60 sites on `"python"`, against the imaginary-time route on the same
+chain. The stops near the tolerance act only once the right run is
+below 0.2 times it, so they are inert on every row but the Heisenberg
+row at `maxm=64`, which ran with the stop at 0.5 times the tolerance.
+The rows at `maxm=32` of the first two chains are three random starts,
+the others one:
+
+| chain | maxm | filter: error, certificate, time | imaginary time: error, certificate, time |
+|---|---|---|---|
+| Heisenberg, 0.3i Sz_0 | 32 | -, 2.7e-4, 71 to 74 s | -, 2.9e-4 to 3.0e-4, 87 to 88 s |
+| | 64 | -, 1.9e-5, 296 s | -, 2.0e-5, 367 s |
+| PT chain | 32 | 4.6e-5 to 5.7e-5, 6.6e-3 to 7.4e-3, 85 to 111 s | 7.0e-5 to 9.0e-4, 6.9e-3 to 3.5e-2, 382 to 389 s |
+| | 64 | 1.9e-7, 6.4e-4, 828 s | 2.0e-7, 6.9e-4, 1880 s |
+| non-reciprocal t-V | 32 | 1.5e-2, 0.43, 714 s | 0.55, 10.3, 579 s |
+| | 64 | 3.8e-2, 0.21, 3365 s (the imaginary-time pair) | 3.0e-2, 0.14, 2620 s |
+
+On v3 at `maxm=32` the filter takes 90 s on the Heisenberg chain
+(certificate 2.7e-4, against 111 s and 2.9e-4 by imaginary time) and
+134 s on the PT chain (error 7.6e-5, certificate 7.5e-3, against 1152 s,
+6.5e-4 and 2.6e-2). On the non-reciprocal t-V chain its two runs end on
+two levels, the imaginary-time route runs, and its pair is kept, 8.4e-2
+off (the filter's was 6.7e-2 off), in 1719 s; the imaginary-time route
+alone took 1526 s to a pair 0.38 off (certificate 2.5).
+
+Every pair above the tolerance warns. The non-reciprocal t-V chain is the
+skin effect: its right eigenvector is the Hermitian ground state times
+exp(g sum_j j n_j), so kappa grows exponentially with the length (3.9 at
+20 sites, 260 at 40, 2e4 to 2e5 at 60). Its residual does not fix the
+level there. At 40 sites the filter's pair has a certificate of 7.9e-3
+and is 2.3e-3 off the level, the imaginary-time pair a certificate of
+1.9e-3 and 1.2e-2 off. At 60 sites the filter's two runs end on Ritz
+values that differ by more than the residuals allow, so the
+imaginary-time route also runs (576 s of the 714 s), and the filter's
+pair is kept by its smaller backward error. At `maxm=64` the right run
+reaches 4.7e-5 and its value is 5.7e-3 off the level, but the left run
+stops at 1.5e-3: the left eigenvector is the Hermitian ground state times
+exp(-g sum_j j n_j), piled up at the other edge. The imaginary-time route
+then runs (2640 s), and its pair is kept by its smaller backward error
+(4.8e-4 against 1.0e-3), although it is 3.8e-2 off the level. On this
+level the backward error does not order the errors of the eigenvalue. No
+route certifies that level in float64 at these bond dimensions.
+
+At 12 sites, three random starts each, `"python"` and v3 (error |E -
+E_ED|, certificate, time; the imaginary-time route on seed 0 for
+comparison):
+
+| chain | filter, `"python"` | filter, v3 | imaginary time, `"python"` |
+|---|---|---|---|
+| PT chain | 5e-11 to 9e-11, 6e-6 to 9e-6, 2 s | 5e-11 to 1.1e-5, 6e-6 to 9.1e-4, 2 to 13 s | 1.4e-7, 7.0e-6, 6 s |
+| phase chain | 2e-10 to 3e-10, 6e-6 to 8e-6, 6 s | 1e-10 to 3e-10, 4e-6 to 9e-6, 5 s | 1.0e-8, 5.9e-5, 15 s |
+| random couplings | 2e-9 to 6e-9, 3.8e-5 to 4.2e-5, 10 to 16 s | 5e-10 to 2.7e-7, 1.6e-5 to 7.7e-4, 10 s | 6.2e-9, 2.0e-4, 30 s |
+| non-reciprocal t-V | 7e-11 to 2e-10, 4e-6 to 8e-6, 2 s | 1e-10 to 4e-10, 3e-6 to 1e-5, 1.5 s | 9.7e-9, 1.5e-6, 9 s |
+| Hatano-Nelson, 10 sites | 1.3e-3 to 1.6e-2, 2 to 8, 20 s | 1.6e-2 to 1.8e-2, 2 to 6, 39 s | 1.5e-2, 2.0, 16 s |
+
+One start of v3 on the PT chain and one on the random chain end above the
+tolerance with a warning. The Hatano-Nelson chain (t_r/t_l = 0.05) has
+kappa of 1e6 and no route certifies it; every pair warns.
+
+The chains with neither PT symmetry nor H^T = H, at 12 sites against
+ED, three starts, both backends: an XXZ chain with complex Jz, a chain
+with complex second-neighbor terms, and a spinful chain of 6 sites with
+complex onsite energies and non-reciprocal hopping. The filter reaches
+certificates of 1.3e-6 to 6e-6 on the first, 5e-6 to 7e-6 on the second,
+in 0.7 to 3 s, against 1.3e-6 and 2.9e-6 by imaginary time in 3 to 12 s.
+On the spinful chain `maxm=32` limits the pair, and both routes stop at
+a certificate of about 1.2e-3 with a warning (filter 4 to 5 s, imaginary
+time 23 to 68 s).
+
+The errors of the eigenvalue in these tables do not compare the two
+algorithms. The imaginary-time route read its energy as <l|H r>/<l|r>
+with H r a truncated apply, which is off at first order in the
+truncation. With the exact sandwich the same pair is 1.2e-8 against
+6.6e-12 off on the XXZ chain, 1.5e-8 against 1.6e-12 on the
+second-neighbor chain, and 1.6e-5 against 1.4e-9 on the non-reciprocal
+t-V chain at 20 sites. Both routes now take the exact sandwich
+(`overlap_aMb_operator`, `nhlevels.ground_pair` and
+`nhfilter.ground_pair`). On the imaginary-time route at 10 sites, two
+starts on each backend, the stored E moved from 6.6e-5 to 1.0e-8 off on
+the Hatano-Nelson chain at t_r/t_l = 0.2 (kappa 148, `maxm=32`), from
+3.5e-6 to 1e-10 off on the non-reciprocal t-V chain, and from about
+1.5e-8 to 2e-11 or less on the chain with random couplings (both at
+`maxm=16`), at the same certificate. At equal certificate the filter is faster, not
+more accurate.
+
+How good is kappa times the backward error b as a bound? To first
+order it bounds the error of a Rayleigh quotient of the right state
+alone. For the exact two-sided quotient it is loose: over the filter's
+pairs of all the tables above the relative error is below kappa b in
+every row, by 1e3 to 1e5 on a well-conditioned level (the random chain at
+12 sites: 1.3e-9 against 8.6e-5) and by 4e4 on the PT chain at 60 sites
+(2.7e-6 against 0.1). As a warning it fired on 35 of 468 certified pairs
+on the right level (kappa up to 148, the error at most 0.3 kappa b, median
+2e-6 kappa b). The warning reads kappa b^2 times the scale over the gap
+instead, the second-order error of the two-sided quotient, and it fires
+on none of them. Neither number sees a wrong level: of the 29 certified
+pairs on a higher level that the route returned before the selection of
+step 4 and the holds of step 5, kappa b warned on 2 and kappa b^2 on none.
+A wrong level is a matter of the selection, not of the condition.
+
+The Heisenberg chain with 0.3i Sz_0 at 100 sites and `maxm=64` on
+`"python"`: E = -44.0761431 + 5.9e-8 i, certificate 5.3e-5, in 12 passes
+and 1082 s; on v3 -44.0761431 - 1.3e-7 i, certificate 5.4e-5, 1633 s.
+The imaginary-time route on v3 gives -44.0761504 at a certificate of
+6.5e-5 (Triton, 1552 s). The two filter pairs, with two different
+truncations of a step, agree to 3e-10 with Im below 2e-7. The
+imaginary-time value is 7.3e-6 lower, the size of the first-order error
+of its truncated quotient, and the prototype of this route, 3.3e-4 lower
+with Im 5.6e-4, was not the level. So the level is -44.0761431.
+
+Under JAX (`backend.set_backend("jax")`) the route runs with every
+sketched sum, overlap and residual on device arrays, at the energy of
+NumPy to 1.4e-14 at 12 sites, 4e-12 at 30 and 3e-11 at 60. It is slower:
+on the RTX A2000 of D22, Heisenberg with 0.3i Sz_0 at `maxm=32`, NumPy
+on one core against JAX, the second solve in the same process in
+brackets:
+
+| sites | NumPy | JAX on the card | JAX on the CPU |
+|---|---|---|---|
+| 12 | 1.15 s | 68.6 s (19.1 s) | 45.3 s (7.1 s) |
+| 30 | 16.4 s | 186 s (122 s) | - |
+| 60 | 73 s | 539 s (cold) | - |
+
+At 12 sites the first solve compiles 1898 XLA programs in 35 s, one per
+new shape of a bond. The second compiles none and is bound by the
+dispatch of eager operations: 176,000 of them, 124,000 of which are
+reshapes, a free view in NumPy and a dispatched program in JAX, at about
+50 microseconds each (8.5 s in `apply_primitive`, 10 s with the reshapes'
+own overhead, of 25 s under the profiler). The sketched sums take 16 s of
+it (`left_site` and `carried` of `sketch.py` hold 49,000 of the
+reshapes), and `overlap_matrix` 7 s (44,000). The host syncs are small:
+1811 transfers of a few numbers each, in 0.3 s, and the eigh of the
+sketch on the host in 0.15 s. JAX on the CPU, with the same dispatch and
+no card, is 6 times NumPy. So on the device the first step is fewer
+programs per site: the arrays kept in the layout of their products (no
+reshape per pair), and the per-site step of the sketch fused in one
+`jit` kernel over bonds padded to a few sizes, as `task.py` does.
+
+`tests/test_nh_filter.py`.
 
 ### 4.5 The pure-Python backend (`pyitensor/`)
 

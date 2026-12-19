@@ -206,8 +206,11 @@ class Many_Body_Chain():
           # solve a non-Hermitian H on DMRG: "imaginary_time" (implicit
           # imaginary-time steps with H and a Rayleigh-Ritz on the last
           # states, nhlevels.py; v3 and "python" without a sector, with
-          # NH-DMRG elsewhere and as its fallback) or "nhdmrg" (NH-DMRG
-          # alone, nhdmrg.py). mode="ED" is untouched.
+          # NH-DMRG elsewhere and as its fallback), "filter" (a restarted
+          # Chebyshev filter on an ellipse by sketched sums, nhfilter.py;
+          # experimental, v3 and "python", with the imaginary-time route
+          # as its fallback) or "nhdmrg" (NH-DMRG alone, nhdmrg.py).
+          # mode="ED" is untouched.
       self.cbe_delta = 0.1 # "CBE" and tevol_method="TDVP_CBE": each bond is
           # expanded to (1+cbe_delta)*maxm before a one-site update and
           # trimmed back to maxm after it (the paper's delta)

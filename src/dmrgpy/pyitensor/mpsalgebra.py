@@ -1516,6 +1516,123 @@ def sketched_sum(terms, cutoff=0.0, maxdim=None, rng=None):
     return res
 
 
+def overlap_arrays(psi, conj=False):
+    """The site arrays of psi for overlap_matrix, (chi_left, d, chi_right)
+    on the array backend in use, conjugated for a bra"""
+    xp = bk.xp()
+    out = [t if bk.is_device() else np.ascontiguousarray(t)
+           for t in _mps_arrays_lpr_device(psi)]
+    return [xp.conj(t) for t in out] if conj else out
+
+
+def overlap_mpo_arrays(K, x):
+    """The site arrays of the MPO K for overlap_matrix: w[k,o,s,r] (s the
+    leg shared with the ket x) as the matrix (k s, o r), with its shape"""
+    out = []
+    for w in _mpo_arrays(K, x):
+        k, o, s, r = w.shape
+        out.append((w.transpose(0, 2, 1, 3).reshape(k * s, o * r),
+                    (k, o, s, r)))
+    return out
+
+
+def _overlap_pair(xp, B, X, W, dtype):
+    """<b|x> or <b|K|x> from the conjugated bra arrays B, the ket arrays X
+    and the MPO arrays W (None for the identity): one left environment,
+    two or three matrix products per site"""
+    if W is None:
+        E = xp.ones((1, 1), dtype)
+        for b, x in zip(B, X):
+            bl, d, br = b.shape
+            xl, _, xr = x.shape
+            t = (E @ x.reshape(xl, d * xr)).reshape(bl * d, xr)
+            E = b.reshape(bl * d, br).T @ t
+        return E.reshape(())
+    E = xp.ones((1, 1, 1), dtype)
+    for b, (w, (k, o, s, r)), x in zip(B, W, X):
+        bl, br = b.shape[0], b.shape[2]
+        xl, xr = x.shape[0], x.shape[2]
+        t = E.reshape(bl * k, xl) @ x.reshape(xl, s * xr)
+        t = t.reshape(bl, k, s, xr).transpose(0, 3, 1, 2)
+        t = t.reshape(bl * xr, k * s) @ w
+        t = t.reshape(bl, xr, o, r).transpose(1, 3, 0, 2)
+        t = t.reshape(xr * r, bl * o) @ b.reshape(bl * o, br)
+        E = t.reshape(xr, r, br).transpose(2, 1, 0)
+    return E.reshape(())
+
+
+def _overlap_pair_square(xp, B, X, W, Wc, dtype):
+    """<b|K^dagger K|x> = <K b|K x> from the conjugated bra arrays B, the
+    ket arrays X, the MPO arrays W of overlap_mpo_arrays and Wc, the
+    conjugated MPO as the matrix (k o, s r): two MPO layers in one left
+    environment [bra, bra-side MPO, ket-side MPO, ket], no MPO of K^dagger K
+    formed"""
+    E = xp.ones((1, 1, 1, 1), dtype)
+    for b, (w, (k, o, s, r)), wc, x in zip(B, W, Wc, X):
+        bl, br = b.shape[0], b.shape[2]
+        xl, xr = x.shape[0], x.shape[2]
+        kb, kx = E.shape[1], E.shape[2]
+        t = E.reshape(bl * kb * kx, xl) @ x.reshape(xl, s * xr)
+        t = t.reshape(bl, kb, kx, s, xr).transpose(0, 1, 4, 2, 3)
+        t = t.reshape(bl * kb * xr, kx * s) @ w
+        t = t.reshape(bl, kb, xr, o, r).transpose(0, 2, 4, 1, 3)
+        t = t.reshape(bl * xr * r, kb * o) @ wc
+        t = t.reshape(bl, xr, r, s, r).transpose(1, 2, 4, 0, 3)
+        t = t.reshape(xr * r * r, bl * s) @ b.reshape(bl * s, br)
+        E = t.reshape(xr, r, r, br).transpose(3, 2, 1, 0)
+    return E.reshape(())
+
+
+def overlap_matrix(bras, kets, K=None, square=False):
+    """The matrix <b_i|k_j>, or <b_i|K|k_j> with K an MPO, of every bra and
+    ket on one site set, as a host array. bras: MPS, or their arrays from
+    overlap_arrays(conj=True); kets: MPS, or overlap_arrays(); K: an MPO,
+    or overlap_mpo_arrays(). Each pair is contracted on the site arrays,
+    two or three matrix products per site, the same contraction as inner()
+    without an ITensor per site, which cost 5 to 10 times the arithmetic at
+    bond dimension 32 (the Rayleigh-Ritz of nhfilter.py). It runs on the
+    array backend in use; only the matrix comes back to the host.
+
+    square=True gives <b_i|K^dagger K|k_j> = <K b_i|K k_j> with the two
+    MPO layers in one environment: the squared norms ||K y - t y||^2 of
+    every combination y of the kets follow from it, <y|K|y> and <y|y>
+    with nothing truncated (nhfilter.py's Ritz residuals)."""
+    xp = bk.xp()
+    B = [b if isinstance(b, list) else overlap_arrays(b, conj=True)
+         for b in bras]
+    X = [x if isinstance(x, list) else overlap_arrays(x) for x in kets]
+    W = K
+    if K is not None and not isinstance(K, list):
+        W = overlap_mpo_arrays(K, kets[0])
+    if not B or not X:
+        return np.zeros((len(B), len(X)), dtype=complex)
+    dtype = np.result_type(B[0][0].dtype, X[0][0].dtype,
+                           *([] if W is None else [W[0][0].dtype]))
+    if square and bras is kets:
+        # Hermitian: the upper triangle, the rest by conjugation
+        Wc = [xp.conj(w.reshape(k, s, o, r).transpose(0, 2, 1, 3))
+              .reshape(k * o, s * r) for w, (k, o, s, r) in W]
+        m = len(X)
+        pairs = [(i, j) for i in range(m) for j in range(i, m)]
+        vals = [_overlap_pair_square(xp, B[i], X[j], W, Wc, dtype)
+                for i, j in pairs]
+        up = bk.to_host(xp.stack(vals))
+        out = np.zeros((m, m), dtype=complex)
+        for (i, j), v in zip(pairs, up):
+            out[i, j] = v
+            out[j, i] = np.conj(v)
+        return out
+    if square:
+        Wc = [xp.conj(w.reshape(k, s, o, r).transpose(0, 2, 1, 3))
+              .reshape(k * o, s * r) for w, (k, o, s, r) in W]
+        vals = [_overlap_pair_square(xp, b, x, W, Wc, dtype)
+                for b in B for x in X]
+    else:
+        vals = [_overlap_pair(xp, b, x, W, dtype) for b in B for x in X]
+    out = bk.to_host(xp.stack(vals)).reshape(len(B), len(X))
+    return out.astype(complex)
+
+
 def sketched_sum_norms(terms, coef_lists, cutoff=0.0, maxdim=None):
     """The norm of a sum by the sketch of sketched_sum for each list of
     coefficients in coef_lists (one per term; the coefficients of the

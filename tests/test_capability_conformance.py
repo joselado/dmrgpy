@@ -317,6 +317,14 @@ def p_nh_levels(b):
     return sc.get_nh_levels()[0][0]
 
 
+def p_nh_filter(b):
+    sc = _non_hermitian_spin(b)
+    if b == ED:
+        return sc.gs_energy()
+    sc.nh_gs_method = "filter"
+    return sc.gs_energy()
+
+
 def _metric(sc):
     return 1. + 0.4 * sc.Sz[0]
 
@@ -512,6 +520,7 @@ PROBES = {
     "dynamical.ex": Probe(_dc("EX"), tol=1e-5),
     "nh.dmrg": Probe(p_nh_dmrg, tol=1e-5),
     "nh.levels": Probe(p_nh_levels, tol=1e-5),
+    "nh.filter": Probe(p_nh_filter, tol=1e-5),
     "generalized.hermitian": Probe(p_generalized, r_generalized, tol=1e-5),
     "imaginary_time.implicit": Probe(p_imaginary_time, tol=1e-4),
     "sites.spinful_native": Probe(p_spinful_native),

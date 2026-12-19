@@ -212,6 +212,12 @@ _ROWS_BEFORE_GATE = (
 # The rows added after 2026-12-01. Each one is experimental=True, or it
 # names the tests of its validation gate in gate=.
 _ROWS_SINCE_GATE = (
+    # 1. The non-Hermitian ground state by a restarted Chebyshev filter on
+    # an ellipse, applied by sketched sums (nhfilter.py), reached by the
+    # setting nh_gs_method="filter" (2026-12-18). Experimental until its
+    # gate is read by the author. julia_live raises: the route needs the
+    # sketched sums of a session.
+    Capability("nh.filter", 1, _NO_JULIA, experimental=True),
     # 4. The many-body density of states (manybodydos.py): KPM on one
     # fixed Chebyshev axis, the exact trace by purification on a doubled
     # chain for a spin chain and random MPS elsewhere, with the doubling

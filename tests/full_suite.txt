@@ -483,6 +483,15 @@ tests/test_nh_excited_states_repair.py::test_tied_level_cut_on_mps_keeps_the_ed_
 tests/test_nh_excited_states_repair.py::test_tied_level_cut_on_mps_keeps_the_ed_order[1-python]
 tests/test_nh_excited_states_repair.py::test_tied_level_cut_on_mps_keeps_the_ed_order[2-2]
 tests/test_nh_excited_states_repair.py::test_truncated_state_is_reported
+tests/test_nh_filter.py::test_pt_chain_in_a_field_is_the_lowest_level_or_warned[1]
+tests/test_nh_filter.py::test_pt_chain_in_a_field_is_the_lowest_level_or_warned[2]
+tests/test_nh_filter.py::test_the_lowest_level_of_a_random_chain[0]
+tests/test_nh_filter.py::test_the_lowest_level_of_a_random_chain[2]
+tests/test_nh_filter.py::test_the_lowest_level_of_a_small_random_chain[0]
+tests/test_nh_filter.py::test_the_lowest_level_of_a_small_random_chain[1]
+tests/test_nh_filter.py::test_the_lowest_level_of_a_small_random_chain[9]
+tests/test_nh_filter.py::test_pt_chain_in_a_weak_field_is_the_lowest_level[python-0]
+tests/test_nh_filter.py::test_pt_chain_in_a_weak_field_is_the_lowest_level[python-1]
 tests/test_nh_levels.py::test_backends_without_the_route_use_nhdmrg
 tests/test_nh_levels.py::test_get_nh_levels_vectors_are_right_eigenvectors
 tests/test_nh_levels.py::test_imaginary_time_ground_pair_matches_ed[asymmetric-python]

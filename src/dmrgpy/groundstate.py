@@ -1305,8 +1305,23 @@ def gs_energy(self,**kwargs):
                 "itensor_version=%r" % (self.itensor_version,))
     else: # non-Hermitian excited states
         require_two_site(self,"The non-Hermitian ground state (NH-DMRG)")
+        # the name is checked before the backend branch: on julia_live a
+        # mistyped one ran Julia's NH-DMRG silently
+        method = getattr(self,"nh_gs_method","imaginary_time")
+        if method not in ("imaginary_time","filter","nhdmrg"):
+            raise ValueError("nh_gs_method must be 'imaginary_time', "
+                    "'filter' or 'nhdmrg' (got %r)" % (method,))
         # Julia version has its own function
         if self.itensor_version=="julia_live":
+            if method=="filter":
+                # the filter needs the sketched sums of a session; Julia
+                # keeps its ITensorNHDMRG.jl route, which a setting asking
+                # for another route must not run silently
+                from . import capabilities
+                raise capabilities.REFUSAL("nh_gs_method='filter' runs on "
+                        "itensor_version=3 and 'python' only (got "
+                        "'julia_live'); set nh_gs_method='imaginary_time' "
+                        "for Julia's NH-DMRG route")
             return _gs_energy_julia(self,ishermitian=False,**kwargs)
         elif self.itensor_version in (2,3,"python"): # real non-Hermitian DMRG
             if kwargs.get("wf0") is not None:
@@ -1327,13 +1342,16 @@ def gs_energy(self,**kwargs):
                 # state as given, as on the Hermitian route; NH-DMRG takes
                 # no start state, so set_initial_wf_guess() still re-solves
                 return _take_injected_state(self,self.wf0)
-            method = getattr(self,"nh_gs_method","imaginary_time")
             if method=="imaginary_time":
                 from .nhlevels import gs_energy_imaginary_time
                 return gs_energy_imaginary_time(self,**kwargs)
-            if method!="nhdmrg":
-                raise ValueError("nh_gs_method must be 'nhdmrg' or "
-                        "'imaginary_time' (got %r)" % (method,))
+            if method=="filter":
+                # experimental while its row of the capability table says so
+                from . import capabilities
+                capabilities.warn_experimental("nh.filter",
+                        what="nh_gs_method='filter'",stacklevel=3)
+                from .nhfilter import gs_energy_filter
+                return gs_energy_filter(self,**kwargs)
             from .nhdmrg import gs_energy_nhdmrg
             return gs_energy_nhdmrg(self,**kwargs)
         else: # any other backend falls back to Krylov
