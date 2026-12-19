@@ -2698,16 +2698,57 @@ class ClusterEnergies(dict):
     the total S^+ between its eigenstates: Sp {(lab, up): <up|S^+|lab>},
     up = (Ne, 2Sz + 2). dense_cluster_blocks returns them, and
     fermion_impurity_shell reads Sp off them when it is not given, so
-    that the shell can take the route on spin multiplets (nrgsu2)."""
+    that the shell can take the route on spin multiplets (nrgsu2).
+    frame (None, or a dict) records the rotated frame of a gapped bath
+    (dense_cluster_blocks with sublattice), which fermion_impurity_shell
+    puts in the info of the shell for nrgpairing."""
 
-    def __init__(self, E, Sp=None):
+    def __init__(self, E, Sp=None, frame=None):
         dict.__init__(self, E)
         self.Sp = Sp
+        self.frame = frame
+
+
+def _rotation(cu, cd, s, tol):
+    """The local unitary R of the rotated frame of a gapped bath
+    (nrgpairing), on the Fock space of a cluster with annihilators cu, cd
+    (dense) and one sign s_i = +1 or -1 per orbital: the product over the
+    orbitals of exp(s_i pi/4 (K_i - K_i^dag)), K_i = d^dag_up d^dag_dn,
+    which rotates |0> and |up dn> of each orbital into their sum and
+    difference and leaves |up> and |dn>. With (K - K^dag)^2 = -P, P the
+    projector on |0> and |up dn>, each factor is 1 - P + P cos(theta) +
+    (K - K^dag) sin(theta) exactly. The factors are even, so they commute
+    and the Jordan-Wigner strings do not change. R maps the operators of
+    the frame, c_up = (d_up - s d^dag_dn)/sqrt2 and c_dn = (d_dn +
+    s d^dag_up)/sqrt2, to the given matrices, R^T c R = d, which is
+    checked to tol. Returns R (sparse)."""
+    import scipy.sparse as sps
+    cu = [sps.csr_matrix(c) for c in cu]
+    cd = [sps.csr_matrix(c) for c in cd]
+    dim = cu[0].shape[0]
+    R = sps.identity(dim, format="csr")
+    one = sps.identity(dim, format="csr")
+    r2 = 1.0/np.sqrt(2.0)
+    for i in range(len(cu)):
+        K = (cu[i].T @ cd[i].T).tocsr() # d^dag_up d^dag_dn
+        P = (K.T @ K + K @ K.T).tocsr()
+        X = K - K.T
+        R = (R @ (one - P + r2*P + (s[i]*r2)*X)).tocsr()
+    for i in range(len(cu)):
+        for a, b, sg in ((cu[i], cd[i], -1.0), (cd[i], cu[i], 1.0)):
+            want = r2*(a + sg*s[i]*b.T)
+            diff = (R.T @ want @ R - a).tocsr()
+            err = float(np.max(np.abs(diff.data), initial=0.0))
+            if err > tol:
+                raise RuntimeError("the rotation of the frame of a gapped "
+                                   "bath does not map the operators of "
+                                   "orbital %d (%.3g)" % (i, err))
+    return R
 
 
 @capabilities.experimental("stm.nrg_cluster")
 def dense_cluster_blocks(H, cup, cdn, v=None, tips=None, tol=1e-10, v2=None,
-                         v3=None):
+                         v3=None, sublattice=None):
     """The input of fermion_impurity_shell from a small cluster given in
     full: H its Hamiltonian in a Fock basis (dense or sparse, real), cup
     and cdn the annihilation operators c_{i up}, c_{i dn} of its orbitals
@@ -2728,7 +2769,31 @@ def dense_cluster_blocks(H, cup, cdn, v=None, tips=None, tol=1e-10, v2=None,
     ClusterEnergies, which also carries E.Sp, the total S^+ sum_i
     c^dag_{i up} c_{i dn} between the eigenstates; fermion_impurity_shell
     takes it from there, for the route on spin multiplets of
-    impurity_poles (su2)."""
+    impurity_poles (su2).
+
+    sublattice (None by default, which is the code of before bit for
+    bit) writes the cluster in the rotated frame of a gapped bath, Route
+    A of docs/nrg_pairing_plan.md (nrgpairing.cluster_pairing_poles): one
+    sign s_i = +1 or -1 per orbital, and H is rotated by the local
+    unitary of _rotation, which maps |0> and |up dn> of each orbital to
+    their sum and difference. In that frame c_{i up} = (d_{i up} -
+    s_i d^dag_{i dn})/sqrt2 and c_{i dn} = (d_{i dn} + s_i
+    d^dag_{i up})/sqrt2, and the given matrices are those of c. A hopping
+    between orbitals of opposite s, an exchange, a field along z and
+    (U/2)(N_i - 1)^2 keep their form; an onsite energy relative to half
+    filling, a hopping within one sublattice and a density-density term
+    between two orbitals become terms that change the number of c
+    electrons. So the rotated H must conserve it, or this raises and
+    names Route B. v must lie on one sublattice (its sign goes to the
+    chain, whose first site takes the other one), with one bath only.
+    F is then the annihilator of v in the frame, and ops holds for each
+    tip both spins, name + "_up" and name + "_dn", and when the tip spans
+    both sublattices also name + "_up~" and name + "_dn~", the tip with
+    the weights s_i w_i: the physical spectrum of the tip with spin up is
+    half that of name + "_up" at w plus half that of name + "_dn~" at -w
+    (name + "_dn" for a tip on one sublattice), and the same with up and
+    dn swapped. E.frame records the signs, the sign of v and these pairs
+    ({name: {"up": (op at w, op at -w), "dn": (...)}})."""
     def dense(M):
         M = M.toarray() if hasattr(M, "toarray") else np.asarray(M)
         if np.max(np.abs(np.imag(M)), initial=0.0) > tol:
@@ -2750,6 +2815,29 @@ def dense_cluster_blocks(H, cup, cdn, v=None, tips=None, tol=1e-10, v2=None,
                              "in the basis of H")
     Ne = np.rint(np.diag(nu) + np.diag(nd)).astype(int)
     s2 = np.rint(np.diag(nu) - np.diag(nd)).astype(int)
+    if sublattice is not None:
+        if v2 is not None or v3 is not None:
+            raise ValueError("sublattice= (the rotated frame of a gapped "
+                             "bath) takes one bath, not v2 or v3")
+        sg = np.asarray(sublattice, dtype=float)
+        if sg.shape != (no,) or np.any(np.abs(sg) != 1.0):
+            raise ValueError("sublattice needs one sign, +1 or -1, per "
+                             "orbital, got %r" % (sublattice,))
+        R = _rotation(cu, cd, sg, tol)
+        HR = R.T @ H # R^T H, then (R^T (R^T H)^T)^T = R^T H R
+        H = np.asarray((R.T @ np.ascontiguousarray(HR.T)).T)
+        leak = float(np.max(np.abs(H[Ne[:, None] != Ne[None, :]]),
+                            initial=0.0))
+        if leak > tol*max(1.0, np.max(np.abs(H))):
+            raise ValueError(
+                "the cluster does not keep the charge of the rotated frame "
+                "with sublattice=%r: in that frame H changes the electron "
+                "number by %.3g. Route A of docs/nrg_pairing_plan.md needs a "
+                "bipartite, particle-hole symmetric cluster (no onsite "
+                "energy away from -U/2, no hopping within one sublattice, no "
+                "density-density term between two orbitals); this cluster "
+                "needs Route B, which keeps the fermion parity only and is "
+                "not built yet" % (sg.astype(int).tolist(), leak))
     labs = sorted(set(zip(Ne.tolist(), s2.tolist())))
     idx = {lab: np.where((Ne == lab[0]) & (s2 == lab[1]))[0] for lab in labs}
     E, V = {}, {}
@@ -2797,7 +2885,31 @@ def dense_cluster_blocks(H, cup, cdn, v=None, tips=None, tol=1e-10, v2=None,
     if v3 is not None:
         vd3 = weights(v3)
         F3 = {s: blocks(vd3, s) for s in (1, -1)}
-    if tips is None:
+    frame = None
+    if sublattice is not None:
+        on = set(sg[vd != 0.0].tolist())
+        if len(on) != 1:
+            raise ValueError("the hybridizing orbital v must lie on one "
+                             "sublattice, got the signs %r on it"
+                             % (sorted(on),))
+        ops, pairs = {}, {}
+        named = {"d": vd} if tips is None else {
+            str(k): weights(u) for k, u in tips.items()}
+        for name, w in named.items():
+            ws, norm = w*sg, float(w @ w)
+            ops[name + "_up"] = (1, blocks(w, 1), norm)
+            ops[name + "_dn"] = (-1, blocks(w, -1), norm)
+            if np.array_equal(ws, w) or np.array_equal(ws, -w):
+                pairs[name] = {"up": (name + "_up", name + "_dn"),
+                               "dn": (name + "_dn", name + "_up")}
+                continue
+            ops[name + "_up~"] = (1, blocks(ws, 1), norm)
+            ops[name + "_dn~"] = (-1, blocks(ws, -1), norm)
+            pairs[name] = {"up": (name + "_up", name + "_dn~"),
+                           "dn": (name + "_dn", name + "_up~")}
+        frame = dict(sublattice=[int(x) for x in sg], v_sign=int(on.pop()),
+                     tips=pairs)
+    elif tips is None:
         ops = {"d_up": (1, F[1], float(vd @ vd))}
         if v2 is not None:
             ops["d2_up"] = (1, F2[1], float(vd2 @ vd2))
@@ -2821,7 +2933,7 @@ def dense_cluster_blocks(H, cup, cdn, v=None, tips=None, tol=1e-10, v2=None,
         if np.any(M):
             Sp[(lab, up)] = M
     Fs = F if v2 is None else (F, F2) if v3 is None else (F, F2, F3)
-    return ClusterEnergies(E, Sp), Fs, ops
+    return ClusterEnergies(E, Sp, frame=frame), Fs, ops
 
 
 def _orbital_sum(orb, v, name="v"):
@@ -2952,6 +3064,7 @@ def fermion_impurity_shell(E, F, ops=None, mu=0.0, window=None, qref=0,
     or 3)."""
     if Sp is None:
         Sp = getattr(E, "Sp", None)
+    frame = getattr(E, "frame", None) # dense_cluster_blocks(sublattice=)
     if qref != int(qref) or int(qref) % 2:
         raise ValueError("qref must be even, so that (-1)^Q is the fermion "
                          "parity, got %r" % (qref,))
@@ -3113,6 +3226,8 @@ def fermion_impurity_shell(E, F, ops=None, mu=0.0, window=None, qref=0,
                nstates=int(sum(nk.values())),
                nstates_all=int(sum(len(e) for e in E.values())),
                channels=1 if F2 is None else 2 if F3 is None else 3)
+    if frame is not None: # the rotated frame of a gapped bath (nrgpairing)
+        out["frame"] = frame
     Sps = None
     if Sp is not None: # relabeled and cut as the shell
         Sps = {}

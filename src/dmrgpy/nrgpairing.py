@@ -916,3 +916,114 @@ def pairing_spectrum(es, ns=1, n=None, site=None, Js=0.5, JK=0.2, Delta=0.1,
     if info:
         return es, A, out
     return es, A
+
+
+def cluster_pairing_poles(start, Delta, wilson, tD, D=1.0, tip=None,
+                          keep=2000, T=0.0, su2="auto", bins_per_decade=None,
+                          gap_bins=GAP_BINS, stop_gap=None, check=True,
+                          **kwargs):
+    """Poles of the spectral function of a tip orbital of a fermion
+    cluster (an Anderson level, a bipartite cluster) on the Wilson chain
+    of a flat BCS band with the gap Delta, by Route A.
+
+    The frame. The transformation of the module docstring with one sign
+    per orbital, s_i, rotates the cluster too
+    (nrgspectral.dense_cluster_blocks with sublattice=): a hopping between
+    two orbitals of opposite sign keeps its form, and so do an exchange, a
+    field along z and (U/2)(N_i - 1)^2, while an onsite energy relative to
+    half filling, a hopping within one sublattice and a density-density
+    term between two orbitals change the number of c electrons, which
+    dense_cluster_blocks refuses. A symmetric Anderson level, eps_d =
+    -U/2, is the same H in both frames. The chain takes the sign opposite
+    to the hybridizing orbital v on its first site and alternates, so
+    that every hopping joins opposite signs.
+
+    The vertex. A physical d^dag_{a s} = sum_i w_i d^dag_{i s} of the tip
+    orbital a is the half sum of two spectra again: half that of
+    sum_i w_i c^dag_{i s} at w and half that of sum_i s_i w_i c^dag_{i -s}
+    at -w (E.frame of dense_cluster_blocks names the two). For the vertex
+    d^dag + q f^dag_0 of ysr.get_stm_spectrum, with the level and site 0
+    of opposite signs, the second is the spectrum at -q.
+
+    start: the StartShell of nrgspectral.fermion_impurity_shell on the
+    output of dense_cluster_blocks(..., sublattice=s), with mu = 0 (a
+    chemical potential is a pairing in the frame) and one bath. wilson =
+    (eps, t): the Wilson chain of the band, n energies and n-1 hoppings,
+    whose eps are checked to be rounding (rotated_chain); tD the hopping
+    from v to its first site (nrgspectral.bath_hopping for a level of half
+    width Gamma). A vertex with q f^dag_0 needs site 0 inside the cluster:
+    the cluster is then the level and site 0 with its pairing written out,
+    v is site 0, and wilson and tD are the sites from 1 on. D (the half
+    width of the band) is the scale of the start shell, as in
+    nrgspectral.impurity_poles. tip names the tip orbital, one of the
+    tips of dense_cluster_blocks (default the only one). keep, T, su2,
+    bins_per_decade, gap_bins, stop_gap and check are those of
+    pairing_poles, and extra keywords go to nrgspectral.spectral_poles,
+    keep0 among them, None by default (the whole cluster, as in
+    impurity_poles).
+
+    Returns omega, weight, info as pairing_poles, for the spectral
+    function of the tip summed over spin: by_spin holds each spin, and
+    constant and E0 count the sites of the chain only (shell 0 is the
+    cluster, which carries its own terms); info also holds tip, tD and the
+    rotated chain eps, t."""
+    for key in ("shells", "env_eps", "gap", "gap_bins", "bound"):
+        if key in kwargs:
+            raise ValueError("cluster_pairing_poles builds the rotated chain "
+                             "and its shells itself, so it does not take "
+                             "%s=" % key)
+    info0 = getattr(start, "info", None) or {}
+    frame = info0.get("frame")
+    if frame is None:
+        raise ValueError("cluster_pairing_poles needs a cluster in the "
+                         "rotated frame: build it with nrgspectral."
+                         "dense_cluster_blocks(..., sublattice=) and "
+                         "fermion_impurity_shell")
+    if info0.get("mu", 0.0) != 0.0:
+        raise ValueError("a chemical potential is a pairing in the rotated "
+                         "frame: build the shell with mu = 0")
+    if getattr(start, "F2", None) is not None:
+        raise ValueError("cluster_pairing_poles takes one bath")
+    tips = frame["tips"]
+    if tip is None:
+        if len(tips) != 1:
+            raise ValueError("the cluster has the tips %s: name one with tip="
+                             % sorted(tips))
+        tip = next(iter(tips))
+    if tip not in tips:
+        raise ValueError("tip must be one of %s, got %r" % (sorted(tips), tip))
+    pairs = {s: tuple(tips[tip][s]) for s in ("up", "dn")}
+    names = sorted({x for pr in pairs.values() for x in pr})
+    gone = [x for x in names if x not in start.ops]
+    if gone:
+        raise ValueError("the shell has no operators %s" % gone)
+    eps, t = (np.asarray(x) for x in wilson)
+    if len(eps) < 1 or len(t) != len(eps) - 1:
+        raise ValueError("wilson=(eps, t) needs n energies and n-1 hoppings, "
+                         "got %d and %d" % (len(eps), len(t)))
+    n = len(eps)
+    sv = int(frame["v_sign"])
+    # the first site of the chain has the sign -sv: rotated_chain puts +1
+    # on its site 0, so it takes the gap -sv*Delta
+    Dl = 0.0 - sv*float(Delta)
+    ec, t, _, dropped = rotated_chain(eps, t, Dl, D=D)
+    gap = abs(float(Delta))
+    stop_omega = _stop_omega(kwargs, stop_gap, gap, T)
+    st = nrgspectral.StartShell(
+        start.E, start.F, {x: start.ops[x] for x in names},
+        {x: start.shift[x] for x in names},
+        anti=None if start.anti is None else {x: start.anti[x]
+                                              for x in names},
+        omega=D, info=start.info, Sp=getattr(start, "Sp", None))
+    kwargs.setdefault("keep0", None)
+    hops = np.concatenate([[float(tD)], t])
+    env = ec if gap != 0.0 else None
+    r = _engine(st, ec, hops, su2, "cluster_pairing_poles", gap, keep=keep,
+                T=T, bins_per_decade=bins_per_decade, gap_bins=gap_bins,
+                env_eps=env, stop_omega=stop_omega, **kwargs)
+    C = np.concatenate([[0.0], Dl*np.cumsum((-1.0)**np.arange(n))])
+    om, wt, info = _assemble(r, pairs, Delta, T, C[:r.nshells], stop_omega,
+                             stop_gap is not None, check,
+                             "cluster_pairing_poles")
+    info.update(eps_dropped=dropped, eps=ec, t=t, tD=float(tD), tip=tip)
+    return om, wt, info
