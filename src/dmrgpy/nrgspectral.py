@@ -3225,16 +3225,15 @@ def bath_hopping(Gamma, D=0.5, Lambda=2.0, mesh="zp"):
 
 # keywords of spectral_poles that the route on spin multiplets
 # (nrgsu2.spectral_poles) serves at these values only, and the ones it
-# does not read because they act only with one of those
-# env_eps: nrgsu2 keeps its own environment count, 4 states per site;
-# gap, gap_bins and bound: the gapped bath of nrgpairing, abelian for now
+# does not read because they act only with one of those; env_eps, gap,
+# gap_bins and bound (the gapped bath of nrgpairing) it serves at any
+# value, so they are not here and go on to it
 _SU2_SERVED = {"device": (None,), "store": ("lean",), "shells": (None,),
-               "flip": (None, True), "channels": (None,), "env_eps": (None,),
-               "gap": (None,), "gap_bins": (None,), "bound": (None,)}
+               "flip": (None, True), "channels": (None,)}
 _SU2_UNREAD = ("step", "spill_dir")
 
 
-def _su2_route(start, su2, kwargs):
+def _su2_route(start, su2, kwargs, convert=None):
     """The route of impurity_poles: (multiplets, reason). multiplets is
     the nrgsu2.SU2Start of start for the route on spin multiplets, or
     None for the abelian route; reason is None, or what keeps a shell
@@ -3248,8 +3247,13 @@ def _su2_route(start, su2, kwargs):
     a shell without Sp, or one that breaks the symmetry (a field), takes
     the abelian route, which is the right one for it. su2=True takes the
     route on multiplets and raises where "auto" would fall back. su2 may
-    also be the SU2Start of start, converted once by the caller."""
+    also be the SU2Start of start, converted once by the caller. convert
+    (default nrgsu2.multiplets) converts the shell; nrgpairing passes the
+    function behind the decorator, since its route has a row of its own
+    in the capability table."""
     from . import nrgsu2
+    if convert is None:
+        convert = nrgsu2.multiplets
     if isinstance(su2, nrgsu2.SU2Start):
         su2, conv = True, su2
     else:
@@ -3277,7 +3281,7 @@ def _su2_route(start, su2, kwargs):
                                  "fermion_impurity_shell")
             return None, None
         try:
-            conv = nrgsu2.multiplets(start) # with start.F2 of two baths
+            conv = convert(start) # with start.F2 of two baths
         except nrgsu2.SU2Error:
             if su2 is True:
                 raise

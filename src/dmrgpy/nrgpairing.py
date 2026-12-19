@@ -66,8 +66,10 @@ told apart. What separates them is the change of the curve when sites
 below T are added: at T = Delta/3, eight more sites moved it by 2e-3 of
 the peak without the factor and by 3e-4 with it. At T = Delta/10 the
 factor changes nothing we could see. The route on multiplets (nrgsu2)
-has its own count and does not take env_eps yet: impurity_poles with
-env_eps falls back to the abelian route, and Route A does not reach it.
+takes the same factor (env_eps of nrgsu2.spectral_poles), the same mesh
+of a gapped bath and the same subgap peaks, so Route A runs on
+multiplets when the shell has the spin symmetry (su2="auto"), with the
+curves of the abelian route to rounding.
 
 The decision. Route A serves a particle-hole symmetric band. The flat
 band of wilsonchain.wilson_chain(band=(-D, D)) is one by construction,
@@ -173,7 +175,7 @@ import warnings
 
 import numpy as np
 
-from . import nrgspectral, wilsonchain
+from . import nrgspectral, nrgsu2, wilsonchain
 from .nrgthermo import _NLOC, _S2LOC
 
 EPS_ROUNDING = 1e-10 # Route A drops eps_n of the band up to this |eps_n|/|t_n|
@@ -258,7 +260,8 @@ def _xxz_shell(ns, site, Js, JK, Jz, B, U, eps0, omega, operators):
 
 
 def pairing_shell(Delta, ns=1, site=None, Js=0.5, JK=0.2, B=0.0, U=0.0,
-                  omega=1.0, operators="tip", project=None, Jz=None):
+                  omega=1.0, operators="tip", project=None, Jz=None,
+                  spin=False):
     """An internal building block of pairing_poles, which is the entry
     point: this shell does not see the chain, so the check of eps in
     rotated_chain does not apply to it.
@@ -271,8 +274,30 @@ def pairing_shell(Delta, ns=1, site=None, Js=0.5, JK=0.2, B=0.0, U=0.0,
     block from the annihilators of the shell. The other keywords are
     those of spin_cluster_shell. Jz (None: JK) is the exchange along z,
     so Jz with JK = 0 is the Ising exchange of a classical spin
-    (project is not taken then)."""
-    if Jz is None:
+    (project is not taken then). spin=True (with Jz and project None)
+    builds the same shell with nrgsu2.spin_cluster_shell, which also
+    holds the total S^+ (start.Sp) for the route on multiplets; E, F and
+    the operators are those of nrgspectral to the bit."""
+    if Jz is None and spin and project is None:
+        # nrgsu2.spin_cluster_shell, through the function behind the
+        # decorator of its row (this route has a row of its own)
+        ns = int(ns)
+        if not 1 <= ns <= nrgspectral.MAX_START_SPINS:
+            raise ValueError("pairing_shell: 1 <= ns <= %d, got %r"
+                             % (nrgspectral.MAX_START_SPINS, ns))
+        site = ns - 1 if site is None else site
+        if site != int(site) or not 0 <= site < ns:
+            raise ValueError("site must be one of the spins 0..%d, got %r"
+                             % (ns - 1, site))
+        site = int(site)
+        Hc, Sz, Sp, s2 = nrgspectral._heisenberg_cluster(ns, Js, B)
+        eps0 = 0.0 - float(Delta)
+        start = nrgsu2.cluster_shell.__wrapped__(
+            Hc, s2, Sz[site], Sp[site], sum(Sp), JK=JK, U=U, eps0=eps0,
+            omega=omega, operators=operators,
+            info=dict(ns=ns, site=site, Js=Js, JK=JK, B=B, U=U, eps0=eps0,
+                      operators=operators, project=None))
+    elif Jz is None:
         start = nrgspectral.spin_cluster_shell(
             ns=ns, site=site, Js=Js, JK=JK, B=B, U=U,
             eps0=0.0 - float(Delta), omega=omega, operators=operators,
@@ -340,14 +365,19 @@ def _parity_split(e):
     return low[1] - low[0]
 
 
-def _physical_peaks(r, mirror):
+def _physical_peaks(r, pairs):
     """The subgap peaks of X^dag_a for every tip spin a: those of A_a at w
     and those of the mirrored operator at -w, with the two states swapped,
-    every weight halved (module docstring). Arrays omega, weight, spin and
-    the labels and indices of the final and the initial state."""
+    every weight halved (module docstring); pairs {a: (A_a, mirror)} names
+    the two engine operators. Arrays omega, weight, spin and the labels
+    and indices of the final and the initial state, "final" and
+    "initial" with the labels (Q~, 2Sz) of the abelian route, and
+    "final_multiplet" and "initial_multiplet" with the labels (Q~, 2S)
+    of the route on multiplets (r.su2), whose peaks are between
+    multiplets and carry the weight of all their members."""
     rows = []
-    for a, m in mirror.items():
-        for name, sign in ((a, 1.0), (m, -1.0)):
+    for a, (p, m) in pairs.items():
+        for name, sign in ((p, 1.0), (m, -1.0)):
             for pk in r.peaks.get(name, ()):
                 for k in range(len(pk["weight"])):
                     f = (pk["out_label"], int(pk["out_index"][k]))
@@ -357,10 +387,12 @@ def _physical_peaks(r, mirror):
                     rows.append((sign*float(pk["omega"][k]),
                                  0.5*float(pk["weight"][k]), a, f, i))
     rows.sort(key=lambda x: x[0])
-    return dict(omega=np.array([x[0] for x in rows]),
-                weight=np.array([x[1] for x in rows]),
-                spin=[x[2] for x in rows], final=[x[3] for x in rows],
-                initial=[x[4] for x in rows])
+    tag = "_multiplet" if getattr(r, "su2", False) else ""
+    return {"omega": np.array([x[0] for x in rows]),
+            "weight": np.array([x[1] for x in rows]),
+            "spin": [x[2] for x in rows],
+            "final" + tag: [x[3] for x in rows],
+            "initial" + tag: [x[4] for x in rows]}
 
 
 def _merged(omega, weight, tol):
@@ -380,7 +412,7 @@ def pairing_poles(ns=1, n=20, site=None, Js=0.5, JK=0.2, Delta=0.1,
                   Lambda=4.0, D=1.0, B=0.0, z=0.0, mesh="mean", wilson=None,
                   U=0.0, keep=400, T=0.0, operators="tip", project=None,
                   Jz=None, bins_per_decade=None, gap_bins=GAP_BINS,
-                  stop_gap=None, check=True, **kwargs):
+                  stop_gap=None, check=True, su2="auto", **kwargs):
     """Poles of the STM spectrum of ns spins on the Wilson chain of a
     flat BCS band with the gap Delta, by Route A (module docstring). The
     keywords are those of nrgspectral.chain_poles, with Delta added: the
@@ -409,6 +441,16 @@ def pairing_poles(ns=1, n=20, site=None, Js=0.5, JK=0.2, Delta=0.1,
     matrix at T > 0 counts the staggered energies of the later sites
     (spectral_poles, env_eps).
 
+    su2 picks the route of the engine, as in nrgspectral.impurity_poles:
+    "auto" (the default) runs on spin multiplets (nrgsu2) when the shell
+    has the spin symmetry (B = 0, Jz and project None) and no keyword
+    asks for what that route does not take (store other than "lean",
+    device, flip=False), and on the abelian labels otherwise; True raises
+    where "auto" falls back, and False is the abelian route. The two give
+    the same curves to rounding at equal keep (keep counts states on
+    both), and the same certificates; only the peaks one by one differ,
+    since on multiplets a peak is a pair of multiplets.
+
     Returns omega, weight, info: the poles of
     sum_a A_X,a(w) = sum_a sum_ij (p_i + p_j) |<i|X^dag_a|j>|^2
     delta(w - E_i + E_j), the spectrum of nrgspectral.chain_poles with
@@ -417,8 +459,12 @@ def pairing_poles(ns=1, n=20, site=None, Js=0.5, JK=0.2, Delta=0.1,
     - by_spin: {"up": (omega, weight), "dn": (omega, weight)}, each tip
       spin alone, the peaks included;
     - peaks: the subgap peaks one by one (omega, weight, spin, and the
-      final and initial states as (label, index) of the last shell), and
+      final and initial states as (label, index) of the last shell, under
+      "final" and "initial" with the labels (Q~, 2Sz) on the abelian
+      route, and under "final_multiplet" and "initial_multiplet" with the
+      labels (Q~, 2S) of the multiplets on the route on multiplets), and
       subgap: the same merged into lines (omega, weight);
+    - su2: whether the engine ran on spin multiplets;
     - parts: the three parts of the spectrum, "peaks" (the subgap lines),
       "background" (every other pole with |w| < Delta, omega and weight)
       and "continuum" (|w| >= Delta: omega, weight, xi and the side, the
@@ -455,9 +501,6 @@ def pairing_poles(ns=1, n=20, site=None, Js=0.5, JK=0.2, Delta=0.1,
         if key in kwargs:
             raise ValueError("pairing_poles builds the rotated chain and its "
                              "shells itself, so it does not take %s=" % key)
-    if "su2" in kwargs:
-        raise ValueError("the route on spin multiplets with a gap comes in "
-                         "phase 3 of docs/nrg_pairing_plan.md")
     if operators not in MIRROR:
         raise ValueError("operators must be one of %s, got %r"
                          % (sorted(MIRROR), operators))
@@ -471,6 +514,28 @@ def pairing_poles(ns=1, n=20, site=None, Js=0.5, JK=0.2, Delta=0.1,
                              "hoppings" % (n, n - 1))
     ec, t, _, dropped = rotated_chain(eps, t, Delta, D=D)
     gap = abs(float(Delta)) # the sign of Delta is a gauge
+    stop_omega = _stop_omega(kwargs, stop_gap, gap, T)
+    omega = np.sqrt(Lambda)*abs(t[0]) if n > 1 and t[0] != 0 else D
+    start = pairing_shell(Delta, ns=ns, site=site, Js=Js, JK=JK, B=B, U=U,
+                          omega=omega, operators=operators, project=project,
+                          Jz=Jz, spin=su2 is not False)
+    # the environment of the full density matrix (module docstring); at a
+    # zero gap it is ln 4 per site, today's count, and nothing is passed
+    env = ec[1:] if gap != 0.0 else None
+    r = _engine(start, ec[1:], t, su2, "pairing_poles", gap, keep=keep, T=T,
+                bins_per_decade=bins_per_decade, gap_bins=gap_bins,
+                env_eps=env, stop_omega=stop_omega, **kwargs)
+    pairs = {a: (a, m) for a, m in MIRROR[operators].items()}
+    C = float(Delta)*np.cumsum((-1.0)**np.arange(n))[:r.nshells]
+    om, wt, info = _assemble(r, pairs, Delta, T, C, stop_omega,
+                             stop_gap is not None, check, "pairing_poles")
+    info.update(eps_dropped=dropped, eps=ec, t=t)
+    return om, wt, info
+
+
+def _stop_omega(kwargs, stop_gap, gap, T):
+    """The stop of the chain from stop_gap (pairing_poles), or the
+    stop_omega of kwargs, which it takes out."""
     stop_omega = kwargs.pop("stop_omega", None)
     if stop_gap is not None:
         if stop_omega is not None:
@@ -480,48 +545,80 @@ def pairing_poles(ns=1, n=20, site=None, Js=0.5, JK=0.2, Delta=0.1,
         stop_omega = stop_gap*gap
         if T > 0.0:
             stop_omega = min(stop_omega, T/100.0)
-    omega = np.sqrt(Lambda)*abs(t[0]) if n > 1 and t[0] != 0 else D
-    start = pairing_shell(Delta, ns=ns, site=site, Js=Js, JK=JK, B=B, U=U,
-                          omega=omega, operators=operators, project=project,
-                          Jz=Jz)
-    # the environment of the full density matrix (module docstring); at a
-    # zero gap it is ln 4 per site, today's count, and nothing is passed
-    env = ec[1:] if gap != 0.0 else None
-    extra = {}
+    return stop_omega
+
+
+def _engine(start, eps, t, su2, caller, gap, bins_per_decade=None,
+            gap_bins=GAP_BINS, **kw):
+    """The run of the engine on the rotated chain (eps, t): the route on
+    spin multiplets (nrgsu2.spectral_poles) when su2 and the shell allow
+    it (nrgspectral._su2_route, with the conversion behind the decorator,
+    since this route has its own row in the capability table), else the
+    abelian route (nrgspectral.spectral_poles). With a gap the subgap
+    peaks are kept apart (bound_counts) and binned poles go on the mesh of
+    a gapped bath. The result carries su2, the route taken."""
+    if "tol" in kw:
+        raise TypeError("%s() got an unexpected keyword argument 'tol'"
+                        % caller)
+    kw["bins_per_decade"] = bins_per_decade
     if gap != 0.0:
-        extra["bound"] = lambda e: bound_counts(e, gap)
+        kw["bound"] = lambda e: bound_counts(e, gap)
         if bins_per_decade is not None:
-            extra.update(gap=gap, gap_bins=gap_bins)
-            kwargs.setdefault("w_min", XI_FLOOR*gap)
-    r = nrgspectral.spectral_poles(start, ec[1:], t, keep=keep, T=T,
-                                   bins_per_decade=bins_per_decade,
-                                   env_eps=env, stop_omega=stop_omega,
-                                   **extra, **kwargs)
-    mirror = MIRROR[operators]
-    peaks = _physical_peaks(r, mirror)
+            kw.update(gap=gap, gap_bins=gap_bins)
+            kw.setdefault("w_min", XI_FLOOR*gap)
+    conv, why = nrgspectral._su2_route(
+        start, su2, kw, convert=nrgsu2.multiplets.__wrapped__)
+    if why is not None:
+        nrgspectral._warn_su2(why, caller)
+    if conv is None:
+        r = nrgspectral.spectral_poles(start, eps, t, **kw)
+        r.su2 = False
+        return r
+    return nrgsu2.spectral_poles.__wrapped__(
+        conv, eps, t, **nrgspectral._su2_keywords(kw))
+
+
+def _assemble(r, pairs, Delta, T, C, stop_omega, stopped, check, caller):
+    """The physical spectrum from the engine run r: for every physical
+    operator a of pairs {a: (A_a, mirror)} half the spectrum of A_a at w
+    and half that of the mirror at -w (module docstring), the subgap
+    peaks, and with a gap the three parts and the certificates
+    (pairing_poles). C is the constant of every shell. Returns omega,
+    weight (all of pairs) and the info of pairing_poles, by_spin keyed by
+    the names of pairs."""
+    gap = abs(float(Delta))
+    peaks = _physical_peaks(r, pairs)
     by_spin, rest = {}, {}
-    for a, m in mirror.items():
-        w1, W1 = r.by_operator[a]
+    for a, (p, m) in pairs.items():
+        w1, W1 = r.by_operator[p]
         w2, W2 = r.by_operator[m]
         rest[a] = (np.concatenate([w1, -w2]), 0.5*np.concatenate([W1, W2]))
         sel = np.array([x == a for x in peaks["spin"]], dtype=bool)
         by_spin[a] = (np.concatenate([rest[a][0], peaks["omega"][sel]]),
                       np.concatenate([rest[a][1], peaks["weight"][sel]]))
-    om = np.concatenate([by_spin[a][0] for a in ("up", "dn")])
-    wt = np.concatenate([by_spin[a][1] for a in ("up", "dn")])
-    # each engine operator enters the half sums once ("tip") or twice
-    uses = 2.0 if operators == "ldos" else 1.0
-    sum_rule = None if r.sum_rule is None else 0.5*uses*r.sum_rule
-    C = float(Delta)*np.cumsum((-1.0)**np.arange(n))[:r.nshells]
+    om = np.concatenate([by_spin[a][0] for a in pairs])
+    wt = np.concatenate([by_spin[a][1] for a in pairs])
+    # the sum rule of the half sums: half that of every engine operator
+    # times the number of half sums it enters (once for "tip", twice for
+    # "ldos"), when that number is the same for all of them
+    uses = {}
+    for p, m in pairs.values():
+        for x in (p, m):
+            uses[x] = uses.get(x, 0) + 1
+    k = set(uses.values())
+    sum_rule = None
+    if r.sum_rule is not None and len(k) == 1 and set(uses) == set(
+            r.by_operator):
+        sum_rule = 0.5*float(k.pop())*r.sum_rule
     info = dict(route="A", Delta=float(Delta), by_spin=by_spin,
                 total=float(np.sum(wt)), sum_rule=sum_rule,
-                constant=float(C[-1]), E0=r.E0 + C, eps_dropped=dropped,
-                eps=ec, t=t, result=r, peaks=peaks)
+                constant=float(C[-1]), E0=r.E0 + C, result=r, peaks=peaks,
+                su2=bool(getattr(r, "su2", False)))
     if gap == 0.0:
         return om, wt, info
     # the three parts and the certificates
-    wr = np.concatenate([rest[a][0] for a in ("up", "dn")])
-    Wr = np.concatenate([rest[a][1] for a in ("up", "dn")])
+    wr = np.concatenate([rest[a][0] for a in pairs])
+    Wr = np.concatenate([rest[a][1] for a in pairs])
     inside = np.abs(wr) < gap*(1.0 - nrgspectral.GAP_EDGE)
     a = np.abs(wr[~inside])
     sub = _merged(peaks["omega"], peaks["weight"], PEAK_MERGE*gap)
@@ -543,7 +640,7 @@ def pairing_poles(ns=1, n=20, site=None, Js=0.5, JK=0.2, Delta=0.1,
     info["certificate"] = _certificate(r, gap, T, sum_rule, om, wt,
                                        info["weights"], stop_omega)
     if check:
-        _warn(info["certificate"], T, "pairing_poles", stop_gap is not None)
+        _warn(info["certificate"], T, caller, stopped, stacklevel=5)
     return om, wt, info
 
 
@@ -575,9 +672,10 @@ def _certificate(r, gap, T, sum_rule, om, wt, weights, stop_omega):
                          or omega_N <= stop_omega*(1.0 + 1e-12)))
 
 
-def _warn(cert, T, where, stopped):
+def _warn(cert, T, where, stopped, stacklevel=4):
     """The warnings of the certificates of one chain or of the worst over
-    the twists (pairing_spectrum)."""
+    the twists (pairing_spectrum); stacklevel points at the caller of the
+    entry point, through its decorator."""
     msg = []
     if stopped and not cert["reached"]:
         msg.append("the chain ends at omega_N = %.3g, above the stop at "
@@ -605,7 +703,8 @@ def _warn(cert, T, where, stopped):
                    "state may have been cut: raise keep"
                    % (cert["kept_bound"], cert["bound_top"]))
     for m in msg:
-        warnings.warn("%s: %s" % (where, m), RuntimeWarning, stacklevel=3)
+        warnings.warn("%s: %s" % (where, m), RuntimeWarning,
+                      stacklevel=stacklevel)
     return msg
 
 

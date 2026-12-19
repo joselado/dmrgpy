@@ -169,7 +169,8 @@ def test_zero_gap_is_the_normal_route(T, B):
     n, keep, U, JK = 12, 80, 0.3, 0.3
     eps, t = wilsonchain.wilson_chain(n, Lambda=4.0, band=(-1.0, 1.0), z=0.2)
     kw = dict(ns=1, n=n, JK=JK, U=U, B=B, Lambda=4.0, keep=keep, T=T)
-    om, wt, info = nrgpairing.pairing_poles(Delta=0.0, z=0.2, **kw)
+    om, wt, info = nrgpairing.pairing_poles(Delta=0.0, z=0.2, su2=False,
+                                            **kw)
     r = info["result"]
     ref = nrgspectral.chain_poles(wilson=(np.zeros(n), t),
                                   bins_per_decade=None, **kw)
