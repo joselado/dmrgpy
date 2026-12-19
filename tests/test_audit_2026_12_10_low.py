@@ -72,7 +72,8 @@ for name, make, call in CASES:
         val = complex(out).real if not isinstance(out, (tuple, list)) else 0.
         print("%s|returned|%r|%r" % (name, val, ref), flush=True)
     except ValueError as e:
-        print("%s|ValueError|%s" % (name, str(e).replace("|", "/")), flush=True)
+        print("%s|ValueError|%r" % (name, float(getattr(e, "weight", -1.0))),
+              flush=True)
 # the overlap of a state of another chain, and a promoted state after the
 # sector is cleared
 fc, wf, ref = other()
@@ -112,9 +113,9 @@ def test_a_state_of_another_site_set_is_converted_or_refused(version):
     # a state of the sector Nf=2 on the chain now at Nf=4 has all of its
     # weight outside the sector: refused by a ValueError naming it
     for name in ("vev", "operator", "mpo", "evolve", "biorthogonal"):
-        kind, msg = out[name][:2]
+        kind, weight = out[name][:2]
         assert kind == "ValueError", (name, kind)
-        assert "outside the conserved sector" in msg, (name, msg)
+        assert float(weight) == pytest.approx(1.0, abs=1e-8), name
     # the same sector again, a copy and another chain: converted exactly,
     # the number of the chain the state came from
     for name in ("same sector again", "set_gs", "deepcopy", "other chain"):

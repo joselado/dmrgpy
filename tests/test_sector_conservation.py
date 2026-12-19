@@ -260,12 +260,14 @@ def test_switching_to_the_python_backend_keeps_the_sector():
     site indices and penalizes charge excursions instead of storing blocks
     -- see pyitensor/sector.py), so switching a sector-mode chain to it is
     allowed, and must carry the sector across rather than silently
-    dropping it."""
+    dropping it. restart() makes "python" solve rather than take the
+    carried state (test_mps_interop.py)."""
     n, nf = 8, 3
     fc, h, number = tV_chain(n)
     fc.set_hamiltonian(h)
     fc.set_conserved_sector(Nf=nf)
     e_v3 = fc.gs_energy()
+    fc.restart()
     fc.setup_python()
     assert fc.conserved_sector == {"Nf": nf}
     assert fc.gs_energy() == pytest.approx(e_v3, abs=DMRG_TOL)

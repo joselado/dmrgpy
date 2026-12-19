@@ -160,17 +160,22 @@ def test_failed_backend_switch_under_a_conserved_sector():
 
 @needs_v3
 def test_successful_backend_switch_is_unaffected():
-    """A switch that works must still work, on every backend present."""
+    """A switch that works must still work, on every backend present. A
+    switch carries the ground state (test_mps_interop.py), so restart()
+    before each switch makes the new backend solve."""
     sc = heisenberg(itensor_version=3)
     e0 = sc.gs_energy(mode="ED")
     assert sc.gs_energy(mode="DMRG") == pytest.approx(e0, abs=1e-6)
+    sc.restart()
     sc.setup_python()
     assert sc.itensor_version == "python"
     assert sc.gs_energy(mode="DMRG") == pytest.approx(e0, abs=1e-6)
     if cppext.available(2):
+        sc.restart()
         sc.setup_cpp(version=2)
         assert sc.itensor_version == 2
         assert sc.gs_energy(mode="DMRG") == pytest.approx(e0, abs=1e-6)
+    sc.restart()
     sc.setup_cpp(version=3)
     assert sc.itensor_version == 3
     assert sc.gs_energy(mode="DMRG") == pytest.approx(e0, abs=1e-6)

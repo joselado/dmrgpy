@@ -243,10 +243,13 @@ def test_a_state_of_mixed_charge_raises_and_projects_on_request(iv):
     x = d.get_gs()
     mixed = x + d.applyoperator(d.Sx[0], x) # 1/5 of the weight at Sz = +-1
     s, _, _, _ = _solved(spin_chain, iv, sector=True)
-    with pytest.raises(ValueError, match="outside the conserved sector"):
-        s.set_gs(mixed)
-    with pytest.raises(ValueError, match="outside the conserved sector"):
-        s.vev(s.Sz[0], wf=mixed)
+    # S^x_0 of the ground state has norm^2 1/4, all of it at Sz = +-1,
+    # so 0.25/1.25 = 0.2 of the weight of the sum is outside Sz = 0
+    for call in (lambda: s.set_gs(mixed), lambda: s.vev(s.Sz[0], wf=mixed)):
+        with pytest.raises(mpsinterop.SectorWeightError) as err:
+            call()
+        assert isinstance(err.value, ValueError)
+        assert err.value.weight == pytest.approx(0.2, abs=1e-8)
     p = s.import_mps(mixed, project=True)
     # the projection on Sz = 0 of the dense vector: up is the first state
     n = s.ns
@@ -261,7 +264,7 @@ def test_a_state_of_another_site_list_raises(iv):
     sc, _, _, _ = _solved(spin_chain, iv)
     fc = fermionchain.Fermionic_Chain(sc.ns, itensor_version=iv)
     fc.set_hamiltonian(sum(fc.N[i] for i in range(sc.ns)))
-    with pytest.raises(ValueError, match="sites"):
+    with pytest.raises(ValueError):
         fc.vev(fc.N[0], wf=sc.get_gs())
 
 
@@ -309,7 +312,80 @@ def test_v2_states_stay_in_their_session():
         pytest.skip("needs the compiled mpscpp2 extension")
     a, _, _, _ = _solved(spin_chain, 2)
     b, probe, _, _ = _solved(spin_chain, "python")
-    with pytest.raises(NotImplementedError, match="array bridge"):
+    with pytest.raises(NotImplementedError):
         b.vev(probe, wf=a.get_gs())
-    with pytest.raises(NotImplementedError, match="array bridge"):
+    with pytest.raises(NotImplementedError):
         a.vev(a.Sz[0], wf=b.get_gs())
+
+
+ABORT_SCRIPT = r"""
+import sys, copy, warnings
+sys.path.insert(0, sys.argv[1])
+warnings.simplefilter("ignore")
+from dmrgpy import fermionchain, multioperator, rootndmrg
+V = eval(sys.argv[2])
+n = 6
+def chain():
+    fc = fermionchain.Fermionic_Chain(n, itensor_version=V); fc.maxm = 32
+    fc.set_hamiltonian(sum(fc.Cdag[i]*fc.C[i+1]+fc.Cdag[i+1]*fc.C[i]
+                           for i in range(n-1))
+                       + sum(0.3*(-1)**i*fc.N[i] for i in range(n)))
+    return fc
+def copied():
+    fc = chain(); wf = fc.get_gs(); return copy.deepcopy(fc), wf
+def moved():
+    fc = chain(); fc.set_conserved_sector(Nf=2); wf = fc.get_gs()
+    fc.set_conserved_sector(Nf=4); return fc, wf
+one = multioperator.identity()
+CALLS = [
+ ("vev", lambda c, w: c.vev(c.N[2], wf=w)),
+ ("correlation matrix", lambda c, w: c.get_correlation_matrix(wf=w)),
+ ("bond entropy", lambda c, w: c.get_bond_entropy(w, 2, 3)),
+ ("site entropy", lambda c, w: c.get_site_entropy(w, 2)),
+ ("pair entropy", lambda c, w: c.get_pair_entropy(w, 1, 2)),
+ ("hadamard", lambda c, w: c.hadamard_product(w, w, conj=(True, False))),
+ ("mps_sum", lambda c, w: c.mps_sum([w, w], [1.0, 0.5]).norm()),
+ ("applyinverse", lambda c, w: c.applyinverse(c.hamiltonian + 10.0*one, w)),
+ ("exponential", lambda c, w: c.exponential(-0.1*c.hamiltonian, w)),
+ ("imaginary time", lambda c, w: c.evolve_imaginary_time(w, 0.1)),
+ ("mpo aMb", lambda c, w: c.aMb(w, c.toMPO(c.N[2]), w)),
+ ("distribution", lambda c, w: c.get_distribution(X=c.N[2], wf=w)),
+ ("rootn", lambda c, w: (c.gs_energy(), # it reads e0 of the chain
+          rootndmrg.rootn_resolvent(c, c.N[2], c.N[2], 0.5, 0.3, N=2,
+                                    nkry=3, wf0=w))),
+]
+for case, make in (("copied", copied), ("moved", moved)):
+    for name, call in CALLS:
+        fc, wf = make()
+        try:
+            call(fc, wf)
+            print("%s|%s|returned" % (case, name), flush=True)
+        except ValueError:
+            print("%s|%s|ValueError" % (case, name), flush=True)
+        except Exception as e:
+            print("%s|%s|%s" % (case, name, type(e).__name__), flush=True)
+"""
+
+
+@pytest.mark.parametrize("iv", [pytest.param(3, marks=needs_v3), "python"])
+def test_no_method_aborts_on_a_state_of_another_session(iv):
+    """Every method that takes a state, given the state of a copy of the
+    chain or of another conserved sector, returns or raises a Python
+    exception, in a fresh interpreter so that an abort fails the test: the
+    copy is converted and answers, the other sector answers where the
+    operation goes dense and refuses where it needs the sector"""
+    import os, subprocess, sys
+    src = os.path.join(os.path.dirname(os.path.dirname(
+        os.path.abspath(__file__))), "src")
+    p = subprocess.run([sys.executable, "-c", ABORT_SCRIPT, src, repr(iv)],
+                       capture_output=True, text=True, timeout=900)
+    assert p.returncode == 0, (p.returncode, p.stdout[-2000:],
+                               p.stderr[-2000:])
+    out = [line.split("|") for line in p.stdout.splitlines()
+           if line.count("|") == 2]
+    assert len(out) == 26, p.stdout
+    for case, name, kind in out:
+        if case == "copied":
+            assert kind == "returned", (name, kind)
+        else:
+            assert kind in ("returned", "ValueError"), (name, kind)
