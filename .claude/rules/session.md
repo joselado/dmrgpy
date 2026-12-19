@@ -110,7 +110,8 @@ below.
   it enters (`mpsinterop.native` for an operator of the chain,
   `mpsinterop.common` between states), never aborts; a state with weight
   outside the chain's sector above `mpsinterop.SECTOR_IMPORT_TOL` = 1e-6
-  raises ValueError naming it, and a backend switch keeps the ground state; do
+  raises ValueError naming it, and a backend switch carries the ground state
+  as a warm start (reconverge), never as the solved state; do
   NOT decide where a state lives from `wf.MBO`, only from its handle
   (`test_mps_interop.py`, `test_audit_2026_12_10_low.py`).
 
@@ -257,8 +258,11 @@ a maxm that truncates is out of its sector at the level of its truncation
 24 sites), and that bound refused it. An operation between
 states goes to the sector when every operand is in it and dense otherwise
 (`common`). A state of another site list raises. A backend switch reads
-the state before the switch and marks it injected after, with `supplied`
-kept (`_state_to_carry`, `_carry_state`), as `promote_to_dense` does.
+the state before the switch and marks it after as a warm start,
+`mark_injected(..., reconverge=True, supplied=False)` (`_state_to_carry`,
+`_carry_state`; the author's pick of 2026-12-19). Do NOT take it unswept:
+then `gs_energy()` after `setup_python()` read the old backend's state, and
+a comparison of two solvers on one chain compared one solver with itself.
 `require_sites`, `_check_wf_sites` and the guard of `Chain::overlap_mps`
 stay as the backstop of a session call that bypasses the Python layer
 (`tests/test_mps_interop.py`,
