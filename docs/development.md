@@ -7394,6 +7394,96 @@ cross-check in `tests/` and `examples/` still compares like with like.
 `submode="TD"` results from before this change are not comparable with
 results from after it.
 
+#### 4.8a-ter The split evolution of `submode="TD"` (`split=True`)
+
+`split=True` computes the time series of `submode="TD"` from two states
+evolved to half of the time each, on v3 and `"python"`
+(`timedependent.split_series`, since 2026-12-19). It uses the time
+translation invariance of a ground-state correlator (Kennes and
+Karrasch, Comput. Phys. Commun. 200, 37 (2016), arXiv:1404.3704, Eq. 4).
+With
+
+    y(s) = e^{-i(H-E0)s} A^dagger|GS>,   x(s) = e^{+i(H-E0)s} B|GS>,
+
+the series the one-run route measures, S(t) = <GS|B^dagger
+e^{-i(H-E0)t} A^dagger|GS> in the session's convention, is <x(s')|y(s)>
+for any s + s' = t. On the grid, S(2m dt) = <x_m|y_m> and S((2m+1) dt)
+= <x_m|y_{m+1}>, so each state takes about nt/2 steps. The one-run route
+evolves A^dagger|GS> to the full time and overlaps it with B|GS>.
+
+How many states are evolved, in `_split_loop`:
+
+- A Hermitian pair of a real H: one state. When H is proven real
+  (`canonical.conjugation_sign`) and the start is real up to a phase,
+  y_0 = e^{ia} r, then x(s) = e^{2ia} K y(s), with K the complex
+  conjugation in the site basis, and S = e^{-2ia} y_a^T y_b, a bilinear
+  overlap (`conjugate` and `overlap` of the session).
+- Any other pair of a real H: two states, y forward and x backward. The
+  adjoint pair (B^dagger, A^dagger), which `lehmann_density_from_one_sided`
+  needs, comes from their conjugates: S_adj(2m dt) = p S(2m dt) and
+  S_adj((2m+1) dt) = p <x_{m+1}|y_m>, with p = e^{2i(b-a)} the ratio of
+  the phases of the two starts.
+- A complex H: two states for a Hermitian pair and four for any other.
+
+The test of a real start is `_conjugation_phase`: 1 - |<K psi|psi>|/<psi|psi>
+at most `CONJUGATION_DEFECT` = 1e-12. The defect is about twice the
+squared weight of the imaginary part, so a state with a relative
+imaginary part above 7e-7 takes the explicit route. Each identity was
+checked against `mode="ED"` before it was relied on: a J1-J2 chain with a
+real H and with a Dzyaloshinskii-Moriya term, for Sz Sz, Sy Sy and Sx Sy
+(p = -1, an imaginary density), agree with ED to 1e-9 to 2e-7 at full
+bond dimension on both backends, and the route by conjugation gives the
+same S as the explicit backward evolution to rounding.
+
+Each state follows the rules of the one-run loops
+(`.claude/rules/dynamics.md`). The norm of the start is put back after
+every step. A start takes the global subspace expansion of order 3 at
+cutoff 1e-8 before each of its first `START_GSE_STEPS` steps when a term
+of H skips a site and a bond of the start is below full, the backward
+state too, on the two-site and CBE steps; `TDVP_GSE` expands by its own
+rule. E0 is the energy of the state, as the quench loops take it, and
+the sketched operations of the call draw from one stream. The two-sided
+transform is the one of `lehmann_density_from_one_sided`, which asks
+`transform(pair)` for the pair and then the adjoint pair, in that order;
+`dynamical_correlator` computes both series in one lockstep and hands
+them out.
+
+The integrators are the per-step forms of the session loops: two-site
+`tdvp_step` for `TDVP` and `AUTO` (AUTO is TEBD on a nearest-neighbour
+chain in the one-run route; TEBD has no per-step form), `tdvp_cbe_step`
+for `TDVP_CBE`, and a global subspace expansion on the first
+`tdvp_gse_sweeps` steps followed by one-site `tdvp_step` for `TDVP_GSE`.
+`TEBD` and `MPO` keep the one-run route with a warning: the per-step form
+of MPO, `evolve_taylor_step`, builds the Taylor operator at every step
+and was 7 to 12 times slower than the one-run loop on 8 sites. So do v2,
+`julia_live` and an H set without terms, each with the same warning. The
+`"python"` session's `tdvp_step` takes `hermitian=` and `env_cache=`, so
+that a state stepped many times keeps its Lanczos decision and hands its
+right environments to the next step, as `quench_tdvp` does; v3's
+`tdvp_step` has neither and builds its own.
+
+Why it is not the default. The author's rule was to make it the default
+if it was at least as accurate as the one-run route in every case and
+not slower. On 12 sites against ED (J1-J2 with J2 = 0.3, the interleaved
+Hubbard chain at U = 2, the nearest-neighbour Heisenberg chain, the
+J1-J2 chain with a Dzyaloshinskii-Moriya term; Sz_c Sz_c, Sz_c
+Sz_{c+1}, C_c Cdag_c and C_c Cdag_{c+1}; delta = 0.1, dt = 0.1,
+maxm 8, 16 and 32; the numbers are the same on both backends), the error
+of C(t) over the last quarter of the window was smaller with the split
+in most cases at maxm 16 and 32, by up to a factor 3, and the time was
+1.5 to 3.5 times shorter for a real H and the same for a complex one.
+The spectrum, after the linear prediction of the default `predict=True`,
+did not follow: it was up to 2.5 times further from ED (J1-J2, Sz_c
+Sz_c, maxm 32: 8.2e-4 of the peak against 3.2e-4) in some cells and
+closer in others, and at maxm 8, where the ground state itself is off,
+both routes are 5 to 60 per cent off with no order between them. With
+`predict=False` that J1-J2 cell is 3.2e-5 against 5.0e-5, so it is the
+prediction that amplifies the late-time error of the split. On 12 sites
+the excitation reaches the ends of the chain long before T/2, so both
+routes run at a saturated bond dimension, where the split has no
+advantage to give; it is built for times shorter than the time the
+excitation takes to cross the chain (`tests/test_td_split.py`).
+
 ### 4.8a KPM in a sector for a pair that changes the charge (`kpmsector.py`)
 
 Since 2026-12-15 `submode="KPM"` takes a pair that changes the conserved

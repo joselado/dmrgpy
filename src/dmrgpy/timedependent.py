@@ -651,10 +651,289 @@ def _pair_is_self_adjoint(pair):
     return False
 
 
+# The integrators the split runs, by their per-step forms on both
+# sessions. TEBD has none, and the per-step form of MPO, evolve_taylor_step,
+# builds the Taylor operator again at every step, 7 to 12 times slower than
+# the one-run loop on 8 sites; both keep the one-run route and warn
+# (split_applies).
+SPLIT_METHODS = ("TDVP","AUTO","TDVP_CBE","TDVP_GSE")
+# A start psi is taken as real up to a phase when 1 - |<K psi|psi>|/<psi|psi>
+# is at most this, K the complex conjugation in the site basis. The defect
+# is about twice the squared relative weight of the imaginary part of psi
+# after its best phase, so 1e-12 admits an imaginary part of 7e-7 of the
+# state, and a real state reads 1e-16 to 1e-15.
+CONJUGATION_DEFECT = 1e-12
+
+
+class _SplitState(object):
+    """One state of the split evolution: its MPS handle, the norm the
+    steps restore, the sign of its steps (+1 for e^{-i(H-E0)dt}, -1 for
+    e^{+i(H-E0)dt}), the steps done, how many of the first steps take the
+    start expansion, and the environments one "python" step hands the
+    next."""
+    def __init__(self,psi,norm0,sign,nexpand):
+        self.psi,self.norm0,self.sign,self.nexpand = psi,norm0,sign,nexpand
+        self.k = 0
+        self.envs = {}
+
+
+def _mps_norm(session,psi):
+    return float(np.sqrt(abs(session.overlap(psi,psi))))
+
+
+def _conjugation_phase(session,psi):
+    """e^{2ia} when psi = e^{ia} r with r real in the site basis (within
+    CONJUGATION_DEFECT), else None. <K psi|psi> = psi^T psi = e^{2ia} r^T r
+    and <psi|psi> = r^T r."""
+    nn = abs(session.overlap(psi,psi))
+    if not nn > 0.0: return None
+    tt = complex(session.overlap(session.conjugate(psi),psi))
+    if 1.0 - abs(tt)/nn > CONJUGATION_DEFECT: return None
+    return tt/abs(tt)
+
+
+def split_applies(self,split,mode="DMRG"):
+    """Whether submode="TD" takes the split evolution (split_series) on
+    this chain: asked for with split=True, on mode="DMRG". It runs on
+    itensor_version=3 and "python", with the Hamiltonian a MultiOperator
+    and Hermitian, and an integrator with a per-step form that is not
+    slower than the one-run loop. TEBD has no per-step form on the
+    sessions, and MPO's rebuilds its Taylor operator at every step. Where
+    one of these fails the one-run route runs, and a warning names the
+    reason. A typo of tevol_method raises in check_tevol_method, and a
+    non-Hermitian H is refused by dynamics.py before it gets here."""
+    if not split or mode!="DMRG": return False
+    h = getattr(self,"hamiltonian",None)
+    version = getattr(self,"itensor_version",None)
+    if version not in (3,"python"):
+        reason = "itensor_version=%r has no per-step evolution"%(version,)
+    elif not hasattr(h,"to_terms"):
+        reason = "the Hamiltonian is set as an operator without terms"
+    elif self.tevol_method not in SPLIT_METHODS:
+        if self.tevol_method not in ("TEBD","MPO"): return False
+        reason = ("tevol_method=%r has no per-step form that reuses its "
+                  "operator"%(self.tevol_method,))
+    elif not self.is_hermitian(h):
+        reason = "the Hamiltonian is not Hermitian"
+    else:
+        return True
+    import warnings
+    warnings.warn("submode='TD' with split=True: "+reason+", so one state "
+            "is evolved to the full time instead (the route of "
+            "split=False); use tevol_method='TDVP' on itensor_version=3 or "
+            "\"python\" for the split",UserWarning,
+            stacklevel=5) # the caller of the chain method
+    return False
+
+
+def _split_stepper(self,Hop,dt):
+    """advance(state): one step of state.sign*dt of the integrator of
+    self.tevol_method, preceded by the start expansion on the first
+    state.nexpand steps, with the norm put back to state.norm0 after it.
+    The steps are the per-step forms of the sessions' quench loops:
+    two-site tdvp_step for TDVP and AUTO, tdvp_cbe_step for TDVP_CBE, and
+    a global subspace expansion on the first tdvp_gse_sweeps steps and
+    one-site tdvp_step for TDVP_GSE."""
+    s = self._session
+    method = self.tevol_method
+    python = self.itensor_version=="python"
+    route = "TDVP_CBE" if method=="TDVP_CBE" else "TDVP"
+    if python:
+        # decided once, and the right environments handed between steps,
+        # as quench_tdvp does (v3's tdvp_step builds its own each time)
+        from .pyitensor.mpsalgebra import mpo_is_hermitian
+        herm = mpo_is_hermitian(Hop)
+    from .vevtk.mettsvev import GSE_ORDER
+    def expand(psi,order,cutoff,maxdim,name):
+        kw = {"route":name} if python else {}
+        return s.global_subspace_expand(Hop,psi,order,cutoff,maxdim,**kw)
+    def advance(st):
+        psi = st.psi
+        d = st.sign*dt
+        if st.k < st.nexpand: # the start rule, _evolve_with_start_expansion
+            try:
+                psi = expand(psi,GSE_ORDER,START_GSE_CUTOFF,self.maxm,route)
+            except (RuntimeError,ValueError,NotImplementedError) as exc:
+                import warnings
+                warnings.warn("tevol_method="+repr(method)+": a term of H "
+                        "skips a site and the start could not be expanded ("
+                        +str(exc)+"), so the evolution may stay close to "
+                        "the start; use tevol_method='TDVP_GSE'",
+                        RuntimeWarning,stacklevel=8) # the chain method's caller
+                st.nexpand = 0
+            st.envs = {}
+        if python: kw_step = {"hermitian":herm,"env_cache":st.envs}
+        else: kw_step = {}
+        if method in ("TDVP","AUTO"):
+            psi = s.tdvp_step(Hop,psi,d,**kw_step)
+        elif method=="TDVP_CBE":
+            psi = s.tdvp_cbe_step(Hop,psi,d)
+        else: # "TDVP_GSE"
+            if st.k < self.tdvp_gse_sweeps:
+                psi = expand(psi,self.tdvp_gse_krylov_order,
+                             self.tdvp_gse_cutoff,0,"TDVP_GSE")
+                st.envs = {}
+                if python: kw_step["env_cache"] = st.envs
+            psi = s.tdvp_step(Hop,psi,d,1,**kw_step)
+        n = _mps_norm(s,psi)
+        if n > 0.0: psi = s.scale_mps(psi,st.norm0/n)
+        st.psi = psi
+        st.k += 1
+    return advance
+
+
+def split_series(self,pair,nt,dt,need_adjoint):
+    """The time series submode="TD" transforms, by the split evolution.
+
+    Returns [(ts,cs)] for the pair (A,B), and [(ts,cs),(ts,cs_adj)] with
+    the series of the adjoint pair (B^dagger,A^dagger) when need_adjoint,
+    each cs as evolution_dmrg_DC returns it: cs[k] = conj(S(k dt)),
+    S(t) = <GS|B^dagger e^{-i(H-E0)t} A^dagger|GS>, ts = dt*arange(nt).
+
+    The idea is the time translation invariance of a ground-state
+    correlator (Kennes and Karrasch, Comput. Phys. Commun. 200, 37
+    (2016), arXiv:1404.3704, Eq. 4): with
+        y(s) = e^{-i(H-E0)s} A^dagger|GS>,  x(s) = e^{+i(H-E0)s} B|GS>,
+    S(t) = <x(s')|y(s)> for any s + s' = t. On the grid t_k = k dt,
+        S(2m dt) = <x_m|y_m>,  S((2m+1) dt) = <x_m|y_{m+1}>,
+    so each state is evolved about nt/2 steps, to half the time of the
+    one-run route. The bond dimension an evolved state needs grows with
+    the time while the excitation spreads, so at a fixed maxm the late
+    times can come out better, and the steps run on smaller bonds. Once
+    the excitation has crossed the chain both routes run at a saturated
+    bond dimension, and the split gains only the steps it saves
+    (docs/development.md, the section on the split evolution).
+
+    How many states are evolved. The adjoint pair takes the states
+    e^{-i(H-E0)s} B|GS> and e^{+i(H-E0)s} A^dagger|GS>, so four states at
+    most. When the Hamiltonian is proven real in the site basis
+    (canonical.conjugation_sign) and both starts are real up to a phase
+    (_conjugation_phase), the backward states are the complex conjugates
+    of the forward ones times that phase, and two states are enough: with
+    y_0 = e^{ia} r and x_0 = e^{ib} r', x'(s) = e^{2ia} K y(s) and
+    y'(s) = e^{2ib} K x(s), so S_adj(2m dt) = p S(2m dt) and
+    S_adj((2m+1) dt) = p <x_{m+1}|y_m>, p = e^{2i(b-a)}. When in addition
+    the pair is its own adjoint, x_0 = y_0 and x(s) = e^{2ia} K y(s), so
+    S(t) = e^{-2ia} y(s)^T y(s') is bilinear and one state is evolved.
+    Each identity was checked against mode="ED" on a J1-J2 chain, with a
+    real H and with a Dzyaloshinskii-Moriya term, for adjoint and
+    non-adjoint pairs (Sz Sz, Sy Sy and Sx Sy).
+
+    Every state follows the rules of the one-run loops: the input norm is
+    put back after each step, and a start takes the global subspace
+    expansion before each of its first START_GSE_STEPS steps when a term
+    of H skips a site and a bond of the start is below full, on the
+    two-site and CBE steps (TDVP_GSE expands by its own rule). The
+    sketched operations of the call draw from one stream
+    (sketchstream)."""
+    from .groundstate import ground_state_on_session
+    from .multioperatortk import canonical
+    from .sketchstream import sketch_stream
+    from .pyitensor.gse import warn_session_rejections
+    ground_state_on_session(self) # free on a solved chain
+    s = self._session
+    s.set_sweep_params(self.maxm,self.nsweeps,self.cutoff,self.noise)
+    s.set_verbose(self.verbose)
+    s.set_mpomaxm(max(self.maxm,self.mpomaxm))
+    nt = int(nt)
+    ts = np.array([dt*k for k in range(nt)])
+    with sketch_stream(self):
+        S,Sa = _split_loop(self,pair,nt,dt,need_adjoint,canonical)
+    # v3 counts the expansions its certificate refused; "python" warns
+    # inside the expansion
+    warn_session_rejections(s,"TDVP" if self.tevol_method=="AUTO"
+                            else self.tevol_method)
+    out = [(ts,np.conjugate(S))]
+    if need_adjoint: out.append((ts,np.conjugate(Sa)))
+    return out
+
+
+def _split_loop(self,pair,nt,dt,need_adjoint,canonical):
+    """(S, S_adj) of split_series, the second zero when not need_adjoint"""
+    s = self._session
+    h = self.hamiltonian
+    A,B = pair[0],pair[1]
+    gs = self.wf0.cpp_handle
+    # E0 as the sessions' quench loops take it, the energy of the state
+    e0 = (s.overlap_aMb(gs,h.to_terms(),gs)/s.overlap(gs,gs)).real
+    Hop = s.build_operator((h - e0).to_terms())
+    y0 = s.apply_operator(A.get_dagger().to_terms(),gs)
+    x0 = s.apply_operator(B.to_terms(),gs) if need_adjoint else y0
+    S = np.zeros(nt,dtype=np.complex128)
+    Sa = np.zeros(nt,dtype=np.complex128)
+    ny,nx = _mps_norm(s,y0),_mps_norm(s,x0)
+    if not (ny > 0.0 and nx > 0.0): return S,Sa # B|GS> or A^dagger|GS> is 0
+    advance = _split_stepper(self,Hop,dt)
+    takes = (self.tevol_method in ("TDVP","AUTO","TDVP_CBE")
+             and _skips_a_site(h))
+    def state(psi,norm0,sign):
+        nexpand = START_GSE_STEPS if (takes and
+                _below_full_bonds(self,psi)) else 0
+        return _SplitState(psi,norm0,sign,nexpand)
+    py = px = None
+    if canonical.conjugation_sign(h)==1:
+        py = _conjugation_phase(s,y0)
+        px = py if x0 is y0 else _conjugation_phase(s,x0)
+    K = nt - 1 # the last index
+    fwd = state(y0,ny,+1)
+    if py is not None and px is not None and not need_adjoint:
+        # one state: S(t_a + t_b) = e^{-2ia} y_a^T y_b
+        c = np.conjugate(py)
+        for m in range(K//2 + 1):
+            ky = s.conjugate(fwd.psi)
+            S[2*m] = c*s.overlap(ky,fwd.psi)
+            if 2*m + 1 <= K:
+                advance(fwd)
+                S[2*m+1] = c*s.overlap(ky,fwd.psi)
+        return S,Sa
+    bwd = state(x0,nx,-1)
+    if py is not None and px is not None:
+        # two states; the adjoint pair from their conjugates
+        p = px/py
+        for m in range(K//2 + 1):
+            S[2*m] = s.overlap(bwd.psi,fwd.psi)
+            Sa[2*m] = p*S[2*m]
+            if 2*m + 1 <= K:
+                y,x = fwd.psi,bwd.psi
+                advance(fwd)
+                advance(bwd)
+                S[2*m+1] = s.overlap(x,fwd.psi)
+                Sa[2*m+1] = p*s.overlap(bwd.psi,y)
+        return S,Sa
+    # two states for the pair, and two more for the adjoint pair
+    legs = [(fwd,bwd,S)]
+    if need_adjoint:
+        legs.append((state(x0,nx,+1),state(y0,ny,-1),Sa))
+    for m in range(K//2 + 1):
+        for f,b,T in legs:
+            T[2*m] = s.overlap(b.psi,f.psi)
+        if 2*m + 1 <= K:
+            for f,b,T in legs:
+                advance(f)
+                T[2*m+1] = s.overlap(b.psi,f.psi)
+                if 2*m + 2 <= K: advance(b)
+    return S,Sa
+
+
+def _split_series_for(self,name,i,j,nt,dt,kwargs):
+    """split_series for the name= of dynamical_correlator, resolved as
+    lehmann_density_from_one_sided resolves it, with evolution_dmrg_DC's
+    checks: a misspelled keyword raises TypeError in str2MO, and so does a
+    compiled operator."""
+    check_tevol_method(self)
+    kw = dict(kwargs)
+    kw.pop("mode",None)
+    kw.pop("restart",None) # evolution_dmrg_DC takes it and reads nothing
+    pair = operatornames.str2MO(self,name,i=i,j=j)
+    pair = operatornames.str2MO(self,pair,
+            require_symbolic_for="submode='TD'",**kw)
+    return split_series(self,pair,nt,dt,not _pair_is_self_adjoint(pair))
+
+
 def dynamical_correlator(self,window=[-1,10],es=None,dt=0.1,
         nt=None,factor=1,delta=5e-2,damping_periods=6,damping="exp",
         predict=True,lp_order=None,lp_extend_factor=10,
-        lp_fit_start_fraction=0.5,lp_max_pole_radius=1.0,
+        lp_fit_start_fraction=0.5,lp_max_pole_radius=1.0,split=False,
         **kwargs):
     """
     Compute a dynamical correlator from real-time evolution + Fourier
@@ -708,6 +987,17 @@ def dynamical_correlator(self,window=[-1,10],es=None,dt=0.1,
     small (e.g. from an unusually large `delta` or an explicit small
     `nt`), rather than risking linear_predict_extend's own order-vs-length
     ValueError at the previous fixed default of 20.
+
+    split=True computes C(t) from two states evolved to half of t each,
+    C(t) = <GS|A e^{-i(H-E0)t/2} e^{-i(H-E0)t/2} B|GS> (split_series, on
+    itensor_version=3 and "python" with tevol_method "TDVP", "AUTO",
+    "TDVP_CBE" or "TDVP_GSE"; elsewhere the one-run route runs and a
+    warning says so). Each state then needs the bond dimension of half
+    the time, and a pair of a real H is done with half the steps. It is
+    not the default: on 12 sites, where the bond dimension saturates long
+    before T/2, it was up to 2.5 times further from ED than the one-run
+    route at some maxm and closer at others (docs/development.md, the
+    section on the split evolution).
     """
     self.get_gs() # get the ground state
     if nt is None: nt=int(damping_periods/delta/dt)
@@ -719,13 +1009,24 @@ def dynamical_correlator(self,window=[-1,10],es=None,dt=0.1,
     # evolution_DC, and on the DMRG side into str2MO, which is what makes a
     # misspelled one raise TypeError instead of being ignored.
     i,j = kwargs.pop("i",0),kwargs.pop("j",0)
-    def transform(pair):
-        (ts,cs) = evolution_DC(self,dt=dt,nt=nt,name=pair,**kwargs)
+    def fourier(ts,cs):
         return _fourier_transform_correlator(ts,cs,dt,es=es,window=window,
                 delta=delta,factor=factor,damping=damping,predict=predict,
                 lp_order=lp_order,lp_extend_factor=lp_extend_factor,
                 lp_fit_start_fraction=lp_fit_start_fraction,
                 lp_max_pole_radius=lp_max_pole_radius)
+    if split_applies(self,split,kwargs.get("mode","DMRG")):
+        # the series of the pair, and of the adjoint pair when the pair is
+        # not provably its own adjoint, from one split evolution (see
+        # split_series); lehmann_density_from_one_sided asks for them in
+        # that order, with the same test of self-adjointness
+        series = _split_series_for(self,name,i,j,nt,dt,kwargs)
+        def transform(pair):
+            return fourier(*series.pop(0))
+    else:
+        def transform(pair):
+            (ts,cs) = evolution_DC(self,dt=dt,nt=nt,name=pair,**kwargs)
+            return fourier(ts,cs)
     # one evolution for a pair whose adjoint is itself, two otherwise --
     # see lehmann_density_from_one_sided for the identity and what this
     # used to return instead

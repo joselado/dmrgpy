@@ -1706,7 +1706,8 @@ class Chain:
                               krylov=int(krylov), maxiter=int(maxiter),
                               shift_energy=bool(shift_energy))
 
-    def tdvp_step(self, H, wf, dt, num_center=2, niter=50, normalize=-1):
+    def tdvp_step(self, H, wf, dt, num_center=2, niter=50, normalize=-1,
+                  hermitian=None, env_cache=None):
         """One TDVP step of size dt, given an already-built MPO H (e.g.
         from build_operator()) and a raw MPS handle wf -- lets a caller
         (tdz.py's TDZ submode) drive the evolution one variable-sized step
@@ -1734,15 +1735,26 @@ class Chain:
         zeros a caller's state may still carry are NOT stripped here: this
         is one step of a trajectory the caller drives, so a strip here
         would run on every step and delete the zero-weight directions a
-        preceding global_subspace_expand() call exists to add."""
+        preceding global_subspace_expand() call exists to add.
+
+        `hermitian` and `env_cache` are those of tdvp.py's tdvp_step, for
+        a caller that steps one state many times under one H (the split
+        evolution of submode="TD", timedependent.split_series): the
+        local exponentiator decided once instead of at every step, and
+        the right environments handed from one step to the next. The
+        defaults keep the old behaviour. One dict per trajectory, dropped
+        after anything but a rescaling of the state between two steps,
+        such as a global subspace expansion. v3 has neither keyword."""
         self._check_wf_sites(wf, "tdvp_step", op=H)
         if num_center == 1:
             with _bk.pad_bonds_suspended():
                 out = _tdvp_step_fn(wf.copy(), H, dt, cutoff=self.cutoff,
-                        maxdim=self.maxm, niter=niter, num_center=num_center)
+                        maxdim=self.maxm, niter=niter, num_center=num_center,
+                        hermitian=hermitian, env_cache=env_cache)
         else:
             out = _tdvp_step_fn(wf.copy(), H, dt, cutoff=self.cutoff,
-                    maxdim=self.maxm, niter=niter, num_center=num_center)
+                    maxdim=self.maxm, niter=niter, num_center=num_center,
+                    hermitian=hermitian, env_cache=env_cache)
         # normalize as v3's Chain::tdvp_step takes it: 1 always, and -1
         # and 0 never here, since this step has never normalized (-1 on v3
         # normalizes after a real dt, which this route leaves to the
