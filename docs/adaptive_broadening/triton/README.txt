@@ -6,10 +6,12 @@ nz 32 and 64). Each line of groups.txt is one array task, grouped to about
 as keep^2, and each case of a line runs in its own process, so a task that
 runs out of time can be submitted again and skips what is done.
 
-Stage the tree (from this checkout, at the commit named in the report):
+Set CLUSTER to the login of the cluster (user@host) and RUN_ROOT to the
+run folder on its scratch disk; both stay out of git. Stage the tree
+(from this checkout, at the commit named in the report):
 
-  ssh $CLUSTER 'mkdir -p $RUN_ROOT/tree $RUN_ROOT/logs'
-  git archive COMMIT | ssh $CLUSTER 'tar -x -C $RUN_ROOT/tree'
+  ssh $CLUSTER "mkdir -p $RUN_ROOT/tree $RUN_ROOT/logs"
+  git archive COMMIT | ssh $CLUSTER "tar -x -C $RUN_ROOT/tree"
 
 Then log in (ssh $CLUSTER) and check the imports on
 the login node, with no calculation (a few seconds), price the queue and

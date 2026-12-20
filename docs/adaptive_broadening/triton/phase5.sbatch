@@ -19,7 +19,7 @@ export NUMBA_NUM_THREADS=1
 # Wilson's T_K of the Kondo spin of stm_spectrum (phase5.stm_tk, on D22),
 # the unit of its field and exchange
 export PHASE5_STM_TK=5.115319590995924e-04
-ROOT=$RUN_ROOT
+ROOT=${RUN_ROOT:?set RUN_ROOT to the run folder before sbatch}
 cd $ROOT/tree
 export PYTHONPATH=$ROOT/tree/src
 OUT=$ROOT/out
