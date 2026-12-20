@@ -96,10 +96,10 @@ diagonalized exactly (`head="exact"`, see [A chain of spins](#a-chain-of-spins))
 es = np.array([0.0, 1e-4, 1e-2])
 (e, didv) = ysr.get_stm_spectrum(hc, es, submode="NRG", head="exact", nz=4)
 t = np.pi**2*0.5*0.4**2*didv*hc.dos_factor/2 # the T-matrix, rho = 0.5
-print(t) # 1.001, 0.999 and 0.596; Wilson's T_K is 3.5e-3
+print(t) # 1.000, 0.999 and 0.603; Wilson's T_K is 3.5e-3
 (e, didv) = ysr.get_stm_spectrum(hc, es, submode="NRG", head="exact", nz=4,
                                  T=3.5e-3) # at T = T_K
-print(np.pi**2*0.5*0.4**2*didv[0]*hc.dos_factor/2) # 0.719
+print(np.pi**2*0.5*0.4**2*didv[0]*hc.dos_factor/2) # 0.720
 ```
 
 - `nz`: the number of twisted meshes averaged. One mesh at
@@ -111,8 +111,8 @@ print(np.pi**2*0.5*0.4**2*didv[0]*hc.dos_factor/2) # 0.719
   gives $A(\omega)$ itself.
 - `b`, `omega0`, `adaptive`: the log-Gaussian broadening of the twist
   average of [A smooth continuum](wilson-chains.md#a-smooth-continuum);
-  `adaptive=True` keeps a line that the physics fixes, such as a spin
-  flip in a field, sharp ([Sharp lines](wilson-chains.md#sharp-lines)).
+  with an even `nz` a line that the physics fixes, such as a spin flip
+  in a field, stays sharp ([Sharp lines](wilson-chains.md#sharp-lines)).
 
 See `examples/kondo/kondo_resonance_nrg`.
 

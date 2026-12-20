@@ -16,7 +16,7 @@ J = 2*rhoJ*ysr.lambda_factor(Lambda) # the same coupling on the chain
 TK = nrgthermo.kondo_temperature(nrgthermo.kondo_nrg(40, J=J, Lambda=Lambda))["T_K"]
 print("Wilson T_K =", TK)
 
-es = np.logspace(-8, 0, 60) # positive energies, the spectrum is symmetric
+es = np.logspace(-8, -1, 60) # positive energies up to 30 T_K, the spectrum is symmetric
 for T in [0.0, TK, 10*TK]:
     (e, A, info) = nrgspectral.stm_spectrum(es, ns=1, n=40, JK=J, Lambda=Lambda,
                                             nz=4, b=0.4, keep=400, T=T)

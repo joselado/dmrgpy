@@ -562,7 +562,8 @@ def _three_spins(version):
                                          adaptive=True, **kw)[1]
             Ae = nrgmps.get_stm_spectrum(fc, ES3, head="exact",
                                          adaptive=True, **kw)[1]
-            Fe = nrgmps.get_stm_spectrum(fc, ES3, head="exact", **kw)[1]
+            Fe = nrgmps.get_stm_spectrum(fc, ES3, head="exact",
+                                         adaptive=False, **kw)[1]
         _ROUTES[version] = (Ad, Ae, Fe)
     return _ROUTES[version]
 

@@ -3380,6 +3380,11 @@ def _window_lattice(V, window, dx):
 # the certificates of adaptive broadening (docs/adaptive_broadening_plan.md)
 NARROW_SHARE = 1e-3 # a pole carries a share of the curve from this share of
 # the |W| of the poles inside the range of es
+NARROW_PINNED = 0.5 # narrowest reads the poles narrowed below this times b
+# only: a pole of about the fixed width that es does not resolve is the
+# fixed kernel's too, and warned on every coarse grid (phase 5)
+TIP_FWHM = 4.0*np.arccosh(np.sqrt(2.0)) # 3.53, the full width at half
+# maximum of -f' in units of T: at T > 0 no structure of dI/dV is narrower
 NEGATIVE_TOL = 1e-3 # the curve below -NEGATIVE_TOL of its peak warns
 AMBIGUITY_TOL = 0.05 # slope_ambiguity, in units of omega_n, above this warns
 DZ_TOL = 1e-3 # the step check of wilson_chain_dz above this warns
@@ -3408,10 +3413,14 @@ def _adaptive_checks(es, poles, out, T, b, omega0, floor, b_min, tip_fermi,
       line of weight W in the mesh) that the comb does not see, so the
       remedy it names is more twists at the same b, or a larger b.
     - narrowest: the pole of smallest width b_k|w| over the spacing of es
-      there, among the poles that carry NARROW_SHARE of the |W| inside the
-      range of es (at T > 0 the width is at least T): its b_k, w, width,
-      the spacing, whether b_min sets its width, and b_min_share, the
-      share of that |W| whose width b_min sets. Below the spacing it warns.
+      there, among the poles narrowed below NARROW_PINNED b that carry
+      NARROW_SHARE of the |W| inside the range of es (at T > 0 the width
+      is at least TIP_FWHM T, the width of -f'): its b_k, w, width, the
+      spacing, whether b_min sets its width, and b_min_share, the share of
+      that |W| whose width b_min sets; None when no narrowed pole carries
+      weight. Below the spacing it warns. A pole of about the fixed width
+      b|w| below the spacing is the fixed kernel's too, so it is not
+      counted, and an es of one point has no spacing to read.
     - negative: {name: the most negative value of the curve over its
       peak}, since poles of both signs at one energy no longer share a
       width (above NEGATIVE_TOL it warns).
@@ -3455,14 +3464,17 @@ def _adaptive_checks(es, poles, out, T, b, omega0, floor, b_min, tip_fermi,
                 b*np.clip(sn, R_MIN, R_MAX) < b_min)
             aW_all += float(np.sum(aW))
             aW_bmin += float(np.sum(aW[pinned]))
-            share = aW >= NARROW_SHARE*np.sum(aW)
+            share = (aW >= NARROW_SHARE*np.sum(aW)) & (bk < NARROW_PINNED*b)
             if not np.any(share):
                 continue
             width = bk*np.abs(om)
             if T > 0.0:
-                width = np.maximum(width, T)
-            ratio = width/_es_spacing(es, om)
+                width = np.maximum(width, TIP_FWHM*T)
+            spacing = _es_spacing(es, om)
+            ratio = np.where(np.isfinite(spacing), width/spacing, np.inf)
             k = np.argmin(np.where(share, ratio, np.inf))
+            if not np.isfinite(ratio[k]):
+                continue # one point of es has no spacing to resolve
             if best is None or ratio[k] < best["ratio"]:
                 best = dict(ratio=float(ratio[k]), b=float(bk[k]),
                             omega=float(om[k]), width=float(width[k]),
@@ -3515,6 +3527,33 @@ def _adaptive_checks(es, poles, out, T, b, omega0, floor, b_min, tip_fermi,
     return cert
 
 
+def adaptive_route(adaptive, nz, kwargs):
+    """Whether a curve of nz twists takes adaptive broadening. True and
+    False are taken as they are. "auto", the default of impurity_didv,
+    stm_spectrum and ysr.get_stm_spectrum(submode="NRG"), takes it where
+    the route carries the slopes and the twist average certifies the
+    narrow lines: no gapped bath or its subgap peaks (gap, bound), no
+    pairing of Route B (delta), no shells, no device, a chain given by
+    hand only with its derivative (wilson with wilson_dz), and an even
+    nz of 2 or more, which the comb of the halves needs. Elsewhere the
+    fixed kernel, the right one there, with no warning
+    (docs/adaptive_broadening_plan.md, "Phase 5, measured")."""
+    if adaptive is True or adaptive is False:
+        return adaptive
+    if adaptive != "auto":
+        raise ValueError("adaptive must be True, False or \"auto\", got %r"
+                         % (adaptive,))
+    gap = kwargs.get("gap")
+    if gap is not None and float(gap) > 0.0:
+        return False
+    if any(kwargs.get(k) is not None for k in ("bound", "delta", "shells",
+                                               "device")):
+        return False
+    if kwargs.get("wilson") is not None and kwargs.get("wilson_dz") is None:
+        return False
+    return nz >= 2 and nz % 2 == 0
+
+
 def _alpha(b, nz, Lambda):
     """alpha = b nz/ln(Lambda): the width of a pole that follows the mesh
     in units of the spacing of the twists."""
@@ -3538,9 +3577,9 @@ def _refuse_derivatives(kwargs, where):
                         % (where, ", ".join("%s=" % k for k in given)))
 
 
-def stm_spectrum(es, ns=1, n=40, nz=4, b=0.6, omega0=None,
+def stm_spectrum(es, ns=1, n=40, nz=8, b=0.6, omega0=None,
                  continuum_norm=True, Lambda=4.0, mesh="mean", T=0.0,
-                 tip_fermi=True, adaptive=False, b_min=B_MIN,
+                 tip_fermi=True, adaptive="auto", b_min=B_MIN,
                  keep_check=False, **kwargs):
     """A(w) at the energies es, z-averaged over nz meshes (z = k/nz): the
     poles of chain_poles for each mesh, broadened by broaden (the kernel
@@ -3560,26 +3599,31 @@ def stm_spectrum(es, ns=1, n=40, nz=4, b=0.6, omega0=None,
     each mesh), info["z"], info["dos_factor"] and info["alpha"],
     b nz/ln(Lambda).
 
-    adaptive=True broadens every pole with its own width (adaptive
-    broadening, docs/adaptive_broadening_plan.md): b stays the width of
-    a pole that follows the mesh, and a pole that moves less with the
-    twist is narrower, down to b_min or omega0/|w| (adaptive_widths).
-    The poles come with their sensitivity from chain_poles(adaptive=
-    True), and info holds the certificates of _adaptive_checks (comb,
-    narrowest, negative, slope_ambiguity, dz_checks). keep_check=True
+    adaptive broadening (docs/adaptive_broadening_plan.md) gives every
+    pole its own width: b stays the width of a pole that follows the
+    mesh, and a pole that moves less with the twist is narrower, down to
+    b_min or omega0/|w| (adaptive_widths). adaptive="auto", the default,
+    takes it wherever the route carries the slopes (adaptive_route),
+    True asks for it and False is the fixed kernel of width b; info
+    ["adaptive"] says which ran. The poles come with their sensitivity
+    from chain_poles(adaptive=True), and info holds the certificates of
+    _adaptive_checks (comb, narrowest, negative, slope_ambiguity,
+    dz_checks). The default nz = 8 keeps the comb of the narrow lines
+    below COMB_TOL at the default keep (phase 5). keep_check=True
     runs everything again at keep/2 and gives info["keep_change"], the
     largest change of the curve over its peak, reported and not warned
     (as in nrgpairing.pairing_spectrum)."""
     _refuse_derivatives(kwargs, "stm_spectrum")
     from .ysrtk.zaverage import twists
     from .ysr import lambda_factor
+    adaptive = adaptive_route(adaptive, nz, kwargs)
     es = np.asarray(es, dtype=float)
     norm = lambda_factor(Lambda) if (continuum_norm and mesh == "mean") else 1.0
     if T > 0.0:
         kwargs.setdefault("stop_omega", T/100.0)
     A = np.zeros(len(es))
     info = dict(z=twists(nz), A_z=[], dos_factor=norm,
-                alpha=_alpha(b, nz, Lambda))
+                alpha=_alpha(b, nz, Lambda), adaptive=adaptive)
     extra = dict(adaptive=True) if adaptive else {}
     info["results"] = [chain_poles(ns=ns, n=n, z=z, Lambda=Lambda, mesh=mesh,
                                    T=T, **extra, **kwargs)
@@ -4839,8 +4883,8 @@ SHARE_TOL = 0.99 # and below this share of the sum rule in the window
 
 
 @capabilities.experimental("stm.nrg_cluster")
-def impurity_didv(es, start, Gamma, T, nz=8, b=0.15, omega0=None,
-                  spin_factor=2.0, su2="auto", adaptive=False, b_min=B_MIN,
+def impurity_didv(es, start, Gamma, T, nz=16, b=0.15, omega0=None,
+                  spin_factor=2.0, su2="auto", adaptive="auto", b_min=B_MIN,
                   keep_check=False, **kwargs):
     """dI/dV of a tip on each orbital of start (fermion_impurity_shell)
     at the biases es (in the energy unit of the cluster, Fermi level of
@@ -4882,10 +4926,14 @@ def impurity_didv(es, start, Gamma, T, nz=8, b=0.15, omega0=None,
     manifold that end on them), and above START_CUT_TOL of the exchange
     weight it warns once, naming keep0.
 
-    adaptive=True broadens every pole with its own width (adaptive
-    broadening, docs/adaptive_broadening_plan.md): b stays the width of
-    a pole that follows the mesh, and a pole that moves less with the
-    twist is narrower, down to b_min or omega0/|w| (adaptive_widths).
+    adaptive broadening (docs/adaptive_broadening_plan.md) gives every
+    pole its own width: b stays the width of a pole that follows the
+    mesh, and a pole that moves less with the twist is narrower, down to
+    b_min or omega0/|w| (adaptive_widths). adaptive="auto", the default,
+    takes it wherever the route carries the slopes (adaptive_route),
+    True asks for it and False is the fixed kernel of width b; info
+    ["adaptive"] says which ran. The default nz = 16 keeps the comb of
+    the narrow lines below COMB_TOL at the default keep (phase 5).
     The poles come with their sensitivity from impurity_poles(adaptive=
     True), on the route on spin multiplets too (su2="auto" takes it as
     without adaptive). info["comb"] is then the comb of
@@ -4905,6 +4953,7 @@ def impurity_didv(es, start, Gamma, T, nz=8, b=0.15, omega0=None,
     es = np.asarray(es, dtype=float)
     if T < 0.0:
         raise ValueError("T must be >= 0, got %r" % (T,))
+    adaptive = adaptive_route(adaptive, nz, kwargs)
     zs = twists(nz)
     pkw = dict(kwargs, adaptive=True) if adaptive else kwargs
     conv, why = _su2_route(start, su2, pkw)
@@ -4929,7 +4978,7 @@ def impurity_didv(es, start, Gamma, T, nz=8, b=0.15, omega0=None,
                 floor=floor, sens=sn, b_min=b_min))
         out[name] = np.mean(Az[name], axis=0)
     Lambda = kwargs.get("Lambda", _keep_default(impurity_poles, "Lambda"))
-    extra = dict(alpha=_alpha(b, nz, Lambda))
+    extra = dict(alpha=_alpha(b, nz, Lambda), adaptive=adaptive)
     if keep_check:
         extra["keep_change"] = None
         keep = _keep_arg(impurity_poles, kwargs)

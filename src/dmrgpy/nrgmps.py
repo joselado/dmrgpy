@@ -1628,7 +1628,7 @@ def get_stm_spectrum(fc, es, U=0.0, head="dmrg", nz=1, b=None, omega0=None,
                      T=0.0, keep=800, m=4, k0=None, n_tail=None, nkry=90,
                      stop_tol=1e-4, stop_extra=6, tip_fermi=True,
                      return_poles=False, symmetric="auto", join="fade",
-                     q=0.0, su2="auto", adaptive=False, b_min=None):
+                     q=0.0, su2="auto", adaptive="auto", b_min=None):
     """ysr.get_stm_spectrum(fc, es, submode="NRG"): A(w) at the energies es,
     in the units of the TASK route (the chain's own normalization;
     multiply by fc.dos_factor for the continuum, for the composite vertex
@@ -1672,6 +1672,10 @@ def get_stm_spectrum(fc, es, U=0.0, head="dmrg", nz=1, b=None, omega0=None,
     adaptive=True broadens every pole with its own width, adaptive
     broadening (nrgspectral.adaptive_widths, b_min default
     nrgspectral.B_MIN): b stays the width of a pole that follows the mesh.
+    adaptive="auto", the default as in nrgspectral.stm_spectrum, takes it
+    on both heads for an even nz of 2 or more, whose twist average the
+    comb certifies, and the fixed kernel for one twist
+    (nrgspectral.adaptive_route).
     The slopes are carried through the shells from the derivatives of the
     tail chain at every twist (wilsonchain.wilson_chain_dz): on
     head="exact" with the energy of the Wilson site of the start shell as
@@ -1688,6 +1692,7 @@ def get_stm_spectrum(fc, es, U=0.0, head="dmrg", nz=1, b=None, omega0=None,
                          % (head,))
     if b_min is None:
         b_min = nrgspectral.B_MIN
+    adaptive = nrgspectral.adaptive_route(adaptive, nz, {})
     if getattr(fc, "Delta_sc", 0.0) != 0.0:
         raise ValueError("submode=\"NRG\": a normal metal only (Delta = 0)")
     if q != 0.0 and not getattr(fc, "anderson", None):

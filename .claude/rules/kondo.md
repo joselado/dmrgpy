@@ -1971,6 +1971,36 @@ takes r = 1 (`pole_sensitivity(residual=)`; with rounding alone the two
 deepest poles of 16 sites at maxm 64 had r 0.78 and 1.13 for 1)
 (`tests/test_nrg_adaptive_task.py`).
 
+**Adaptive broadening by default, phase 5 (2026-12-20)**, the plan's
+section "Phase 5, measured" (Triton job 22410059, 122 cases,
+`docs/adaptive_broadening/phase5_full.log`). `impurity_didv`,
+`shared_bath_didv`, `stm_spectrum` and `ysr.get_stm_spectrum(submode=
+"NRG")` take `adaptive="auto"` (`nrgspectral.adaptive_route`): adaptive
+where the route carries the slopes and the comb can check the narrow
+lines, the fixed kernel with no warning with gap, bound, delta, shells,
+device, `wilson` without `wilson_dz`, or an odd nz (the ysr route at its
+nz = 1); `info["adaptive"]` says which ran. On the pinned lines adaptive
+was closer to the exact curve by more than the keep error (a resonant
+level at -50 Gamma: rms 0.73 to 0.22 at keep 2000, 0.73 to 0.088 at
+4000), and where both are valid the two agree within it (the Kondo peak
+at B = 0, Friedel 0.989 and 0.990 against 0.988). The default nz doubled
+(16 and 8) because the comb of a narrow line stayed above COMB_TOL at the
+old nz. Do NOT raise COMB_TOL under adaptive instead: the adaptive comb
+is 0.6 to 2.1 times the true change of the curve between nz and 2 nz
+(0.107 against 0.094 on that level), so it is no overestimate. A fixed
+reference at high nz is biased on a pinned line (nz = 64 was 0.37 off
+the exact level at keep 2000, worse than adaptive at nz = 8); do NOT
+judge adaptive against it there. At small keep adaptive is not better
+(a level at -10 Gamma, keep 100 to 400: 0.12 to 0.36 against 0.12 to
+0.32), since its gain grows as the truncation error falls.
+`narrowest` reads only the poles narrowed below `NARROW_PINNED` b, with
+a width of at least `TIP_FWHM` T at T > 0, and none on an es of one
+point; counting the poles of about the fixed width warned on every
+default call on a coarse grid. A test that reads numbers of the fixed
+kernel passes `adaptive=False` (`tests/test_nrg_adaptive_broadening.py`,
+`test_the_zeeman_peak_of_a_kondo_spin`,
+`test_the_exact_route_of_ysr_is_that_of_stm_spectrum`).
+
 ## The durable rules of the 2026-11-21 hunt, as CLAUDE.md stated them
 
 The one line of each of these three rules is at the top of this file.

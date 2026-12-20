@@ -1,0 +1,498 @@
+== kondo at d2000 (keep 2000, Lambda 2, nz 8), reference ref64
+   ref32 against ref64: rms 0.0212, max 0.0823
+   ref32: 162 s, 643 MB, comb 0.0315
+   ref64: 384 s, 854 MB, comb 0.0491
+   fixed: default call 47.3 s, 483 MB; keep checks 30 s; warnings of the default call: 0
+     alpha 1.00 b 0.087: rms 0.035 max 0.135 comb 0.159 keep_change 0.066 pi G A(T_K/100)/2 0.988 (ref 0.988); Hubbard bands rms 0.062 max 0.128
+     alpha 1.44 b 0.125: rms 0.036 max 0.142 comb 0.020 keep_change 0.041 pi G A(T_K/100)/2 0.988 (ref 0.988); Hubbard bands rms 0.091 max 0.176
+     alpha 1.73 b 0.150: rms 0.036 max 0.145 comb 0.010 keep_change 0.032 pi G A(T_K/100)/2 0.989 (ref 0.988); Hubbard bands rms 0.112 max 0.208
+     alpha 2.00 b 0.173: rms 0.036 max 0.148 comb 0.008 keep_change 0.027 pi G A(T_K/100)/2 0.989 (ref 0.988); Hubbard bands rms 0.132 max 0.237
+   adaptive: default call 65.0 s, 796 MB; keep checks 87 s; warnings of the default call: 0
+     alpha 1.00 b 0.087: rms 0.037 max 0.159 comb 0.006 keep_change 0.022 pi G A(T_K/100)/2 0.990 (ref 0.988); Hubbard bands rms 0.047 max 0.087 narrow 4.75 b_min share 0.00 negative 0.0e+00
+     alpha 1.44 b 0.125: rms 0.037 max 0.159 comb 0.003 keep_change 0.014 pi G A(T_K/100)/2 0.990 (ref 0.988); Hubbard bands rms 0.069 max 0.140 narrow 6.84 b_min share 0.00 negative 0.0e+00
+     alpha 1.73 b 0.150: rms 0.037 max 0.159 comb 0.002 keep_change 0.012 pi G A(T_K/100)/2 0.990 (ref 0.988); Hubbard bands rms 0.085 max 0.169 narrow 8.23 b_min share 0.00 negative 0.0e+00
+     alpha 2.00 b 0.173: rms 0.037 max 0.159 comb 0.002 keep_change 0.011 pi G A(T_K/100)/2 0.990 (ref 0.988); Hubbard bands rms 0.100 max 0.194 narrow 9.51 b_min share 0.00 negative 0.0e+00
+     default call on log60: narrow 0.31 (r < 1/2 inf, r < 1/4 inf), warnings ['impurity_didv: a pole that carries weight has the width 0.00']
+     default call on lin201: narrow 0.16 (r < 1/2 inf, r < 1/4 inf), warnings ['impurity_didv: a pole that carries weight has the width 2.9e']
+   fixedx2 (nz 16):
+   fixedx2: default call 70.9 s, 543 MB; keep checks 28 s; warnings of the default call: 0
+     alpha 3.46 b 0.150: rms 0.036 max 0.145 comb 0.005 keep_change 0.029 pi G A(T_K/100)/2 0.988 (ref 0.988); Hubbard bands rms 0.112 max 0.207
+   adaptivex2 (nz 16):
+   adaptivex2: default call 153.7 s, 873 MB; keep checks 90 s; warnings of the default call: 0
+     alpha 3.46 b 0.150: rms 0.037 max 0.159 comb 0.002 keep_change 0.012 pi G A(T_K/100)/2 0.990 (ref 0.988); Hubbard bands rms 0.083 max 0.165 narrow 7.36 b_min share 0.00 negative 0.0e+00
+== kondo at d4000 (keep 4000, Lambda 2, nz 8), reference ref64
+   ref32 against ref64: rms 0.0241, max 0.0975
+   ref32: 795 s, 1490 MB, comb 0.0436
+   ref64: 1598 s, 1869 MB, comb 0.0574
+   fixed: default call 166.2 s, 1210 MB; keep checks 55 s; warnings of the default call: 0
+     alpha 1.00 b 0.087: rms 0.043 max 0.156 comb 0.162 keep_change 0.064 pi G A(T_K/100)/2 0.997 (ref 0.997); Hubbard bands rms 0.084 max 0.178
+     alpha 1.44 b 0.125: rms 0.046 max 0.173 comb 0.024 keep_change 0.040 pi G A(T_K/100)/2 0.997 (ref 0.997); Hubbard bands rms 0.109 max 0.226
+     alpha 1.73 b 0.150: rms 0.047 max 0.178 comb 0.014 keep_change 0.029 pi G A(T_K/100)/2 0.997 (ref 0.997); Hubbard bands rms 0.123 max 0.255
+     alpha 2.00 b 0.173: rms 0.048 max 0.182 comb 0.010 keep_change 0.025 pi G A(T_K/100)/2 0.998 (ref 0.997); Hubbard bands rms 0.138 max 0.280
+   adaptive: default call 263.5 s, 1504 MB; keep checks 152 s; warnings of the default call: 0
+     alpha 1.00 b 0.087: rms 0.048 max 0.198 comb 0.009 keep_change 0.065 pi G A(T_K/100)/2 1.000 (ref 0.997); Hubbard bands rms 0.068 max 0.159 narrow 4.67 b_min share 0.00 negative 0.0e+00
+     alpha 1.44 b 0.125: rms 0.048 max 0.198 comb 0.004 keep_change 0.042 pi G A(T_K/100)/2 1.000 (ref 0.997); Hubbard bands rms 0.091 max 0.207 narrow 6.73 b_min share 0.00 negative 0.0e+00
+     alpha 1.73 b 0.150: rms 0.049 max 0.198 comb 0.003 keep_change 0.034 pi G A(T_K/100)/2 1.000 (ref 0.997); Hubbard bands rms 0.106 max 0.232 narrow 8.09 b_min share 0.00 negative 0.0e+00
+     alpha 2.00 b 0.173: rms 0.049 max 0.198 comb 0.002 keep_change 0.029 pi G A(T_K/100)/2 1.000 (ref 0.997); Hubbard bands rms 0.118 max 0.252 narrow 9.34 b_min share 0.00 negative 0.0e+00
+     default call on log60: narrow 0.30 (r < 1/2 inf, r < 1/4 inf), warnings ['impurity_didv: a pole that carries weight has the width 0.00']
+     default call on lin201: narrow 0.16 (r < 1/2 inf, r < 1/4 inf), warnings ['impurity_didv: a pole that carries weight has the width 2.86']
+   fixedx2 (nz 16):
+   fixedx2: default call 398.3 s, 1325 MB; keep checks 104 s; warnings of the default call: 0
+     alpha 3.46 b 0.150: rms 0.047 max 0.179 comb 0.006 keep_change 0.031 pi G A(T_K/100)/2 0.997 (ref 0.997); Hubbard bands rms 0.125 max 0.257
+   adaptivex2 (nz 16):
+   adaptivex2: default call 545.6 s, 1616 MB; keep checks 187 s; warnings of the default call: 0
+     alpha 3.46 b 0.150: rms 0.048 max 0.198 comb 0.002 keep_change 0.033 pi G A(T_K/100)/2 1.000 (ref 0.997); Hubbard bands rms 0.109 max 0.233 narrow 8.09 b_min share 0.00 negative 0.0e+00
+== level0 at d2000 (keep 2000, Lambda 2, nz 8), reference exact
+   fixed: default call 24.2 s, 358 MB; keep checks 14 s; warnings of the default call: 0
+     alpha 1.00 b 0.087: rms 0.016 max 0.039 comb 0.158 keep_change 0.060 peak 1.013
+     alpha 1.44 b 0.125: rms 0.016 max 0.028 comb 0.028 keep_change 0.042 peak 1.005
+     alpha 1.73 b 0.150: rms 0.017 max 0.026 comb 0.017 keep_change 0.034 peak 1.003
+     alpha 2.00 b 0.173: rms 0.017 max 0.024 comb 0.014 keep_change 0.028 peak 1.001
+   adaptive: default call 39.9 s, 567 MB; keep checks 43 s; warnings of the default call: 0
+     alpha 1.00 b 0.087: rms 0.016 max 0.059 comb 0.008 keep_change 0.059 peak 1.037 narrow 6.76 b_min share 0.00 negative 0.0e+00
+     alpha 1.44 b 0.125: rms 0.015 max 0.036 comb 0.004 keep_change 0.038 peak 1.013 narrow 9.74 b_min share 0.00 negative 0.0e+00
+     alpha 1.73 b 0.150: rms 0.014 max 0.028 comb 0.003 keep_change 0.030 peak 1.005 narrow 11.71 b_min share 0.00 negative 0.0e+00
+     alpha 2.00 b 0.173: rms 0.014 max 0.022 comb 0.002 keep_change 0.026 peak 1.000 narrow 13.52 b_min share 0.00 negative 0.0e+00
+     default call on log60: narrow 0.44 (r < 1/2 inf, r < 1/4 inf), warnings ['impurity_didv: a pole that carries weight has the width 9.79']
+     default call on lin201: narrow 0.15 (r < 1/2 inf, r < 1/4 inf), warnings ['impurity_didv: a pole that carries weight has the width 1.5e']
+== level0 at d4000 (keep 4000, Lambda 2, nz 8), reference exact
+   fixed: default call 138.0 s, 875 MB; keep checks 41 s; warnings of the default call: 0
+     alpha 1.00 b 0.087: rms 0.027 max 0.132 comb 0.178 keep_change 0.120 peak 1.042
+     alpha 1.44 b 0.125: rms 0.023 max 0.090 comb 0.048 keep_change 0.086 peak 1.016
+     alpha 1.73 b 0.150: rms 0.022 max 0.075 comb 0.029 keep_change 0.071 peak 1.006
+     alpha 2.00 b 0.173: rms 0.021 max 0.066 comb 0.022 keep_change 0.061 peak 1.000
+   adaptive: default call 141.6 s, 1092 MB; keep checks 65 s; warnings of the default call: 0
+     alpha 1.00 b 0.087: rms 0.019 max 0.137 comb 0.016 keep_change 0.135 peak 0.994 narrow 6.74 b_min share 0.00 negative 0.0e+00
+     alpha 1.44 b 0.125: rms 0.016 max 0.092 comb 0.007 keep_change 0.089 peak 0.994 narrow 9.71 b_min share 0.00 negative 0.0e+00
+     alpha 1.73 b 0.150: rms 0.016 max 0.078 comb 0.005 keep_change 0.074 peak 0.994 narrow 11.67 b_min share 0.00 negative 0.0e+00
+     alpha 2.00 b 0.173: rms 0.015 max 0.069 comb 0.004 keep_change 0.064 peak 0.994 narrow 13.49 b_min share 0.00 negative 0.0e+00
+     default call on log60: narrow 0.43 (r < 1/2 inf, r < 1/4 inf), warnings ['impurity_didv: a pole that carries weight has the width 0.00']
+     default call on lin201: narrow 0.15 (r < 1/2 inf, r < 1/4 inf), warnings ['impurity_didv: a pole that carries weight has the width 1.5e']
+== level10 at d2000 (keep 2000, Lambda 2, nz 8), reference exact
+   fixed: default call 26.9 s, 358 MB; keep checks 16 s; warnings of the default call: 0
+     alpha 1.00 b 0.087: rms 0.177 max 0.241 comb 0.043 keep_change 0.113 peak 0.771
+     alpha 1.44 b 0.125: rms 0.247 max 0.320 comb 0.030 keep_change 0.050 peak 0.681
+     alpha 1.73 b 0.150: rms 0.294 max 0.372 comb 0.024 keep_change 0.031 peak 0.628
+     alpha 2.00 b 0.173: rms 0.335 max 0.415 comb 0.020 keep_change 0.022 peak 0.585
+   adaptive: default call 40.5 s, 711 MB; keep checks 59 s; warnings of the default call: 0
+     alpha 1.00 b 0.087: rms 0.282 max 0.502 comb 0.049 keep_change 0.527 peak 1.272 narrow 3.03 b_min share 0.00 negative 0.0e+00
+     alpha 1.44 b 0.125: rms 0.181 max 0.290 comb 0.031 keep_change 0.351 peak 1.071 narrow 4.36 b_min share 0.00 negative 0.0e+00
+     alpha 1.73 b 0.150: rms 0.142 max 0.212 comb 0.024 keep_change 0.257 peak 0.996 narrow 5.24 b_min share 0.00 negative 0.0e+00
+     alpha 2.00 b 0.173: rms 0.121 max 0.171 comb 0.019 keep_change 0.189 peak 0.953 narrow 6.06 b_min share 0.00 negative 0.0e+00
+     default call on log60: narrow 0.09 (r < 1/2 0.09, r < 1/4 0.09), warnings ['impurity_didv: a pole that carries weight has the width 0.00']
+     default call on lin201: narrow 0.27 (r < 1/2 0.76, r < 1/4 0.76), warnings ['impurity_didv: a pole that carries weight has the width 8.05']
+== level10 at d4000 (keep 4000, Lambda 2, nz 8), reference exact
+   fixed: default call 135.0 s, 863 MB; keep checks 40 s; warnings of the default call: 0
+     alpha 1.00 b 0.087: rms 0.168 max 0.225 comb 0.020 keep_change 0.103 peak 0.789
+     alpha 1.44 b 0.125: rms 0.243 max 0.315 comb 0.007 keep_change 0.057 peak 0.691
+     alpha 1.73 b 0.150: rms 0.291 max 0.368 comb 0.004 keep_change 0.041 peak 0.637
+     alpha 2.00 b 0.173: rms 0.332 max 0.412 comb 0.003 keep_change 0.030 peak 0.592
+   adaptive: default call 175.1 s, 1182 MB; keep checks 95 s; warnings of the default call: 1
+     alpha 1.00 b 0.087: rms 0.069 max 0.120 comb 0.022 keep_change 0.523 peak 1.031 narrow 5.08 b_min share 0.00 negative 0.0e+00
+     alpha 1.44 b 0.125: rms 0.050 max 0.070 comb 0.008 keep_change 0.320 peak 1.033 narrow 7.32 b_min share 0.00 negative 0.0e+00
+     alpha 1.73 b 0.150: rms 0.039 max 0.051 comb 0.005 keep_change 0.235 peak 1.021 narrow 8.80 b_min share 0.00 negative 0.0e+00
+     alpha 2.00 b 0.173: rms 0.032 max 0.037 comb 0.004 keep_change 0.181 peak 1.004 narrow 10.16 b_min share 0.00 negative 0.0e+00
+     default call on log60: narrow 0.13 (r < 1/2 0.13, r < 1/4 inf), warnings ['impurity_didv: a pole that carries weight has the width 0.00', 'impurity_didv: the slopes of degenerate levels depend on the']
+     default call on lin201: narrow 0.22 (r < 1/2 1.20, r < 1/4 inf), warnings ['impurity_didv: a pole that carries weight has the width 6.69', 'impurity_didv: the slopes of degenerate levels depend on the']
+== level3 at d2000 (keep 2000, Lambda 2, nz 8), reference exact
+   fixed: default call 31.7 s, 360 MB; keep checks 19 s; warnings of the default call: 0
+     alpha 1.00 b 0.087: rms 0.061 max 0.144 comb 0.090 keep_change 0.144 peak 0.974
+     alpha 1.44 b 0.125: rms 0.059 max 0.113 comb 0.039 keep_change 0.100 peak 0.916
+     alpha 1.73 b 0.150: rms 0.067 max 0.116 comb 0.025 keep_change 0.082 peak 0.892
+     alpha 2.00 b 0.173: rms 0.077 max 0.128 comb 0.016 keep_change 0.068 peak 0.874
+   adaptive: default call 53.5 s, 695 MB; keep checks 74 s; warnings of the default call: 0
+     alpha 1.00 b 0.087: rms 0.090 max 0.266 comb 0.036 keep_change 0.231 peak 1.074 narrow 4.60 b_min share 0.00 negative 0.0e+00
+     alpha 1.44 b 0.125: rms 0.068 max 0.166 comb 0.017 keep_change 0.156 peak 1.011 narrow 6.62 b_min share 0.00 negative 0.0e+00
+     alpha 1.73 b 0.150: rms 0.059 max 0.133 comb 0.012 keep_change 0.129 peak 0.984 narrow 7.96 b_min share 0.00 negative 0.0e+00
+     alpha 2.00 b 0.173: rms 0.054 max 0.114 comb 0.009 keep_change 0.112 peak 0.964 narrow 9.19 b_min share 0.00 negative 0.0e+00
+     default call on log60: narrow 0.27 (r < 1/2 inf, r < 1/4 inf), warnings ['impurity_didv: a pole that carries weight has the width 0.00']
+     default call on lin201: narrow 0.15 (r < 1/2 inf, r < 1/4 inf), warnings ['impurity_didv: a pole that carries weight has the width 2.45']
+== level3 at d4000 (keep 4000, Lambda 2, nz 8), reference exact
+   fixed: default call 135.5 s, 861 MB; keep checks 40 s; warnings of the default call: 0
+     alpha 1.00 b 0.087: rms 0.041 max 0.068 comb 0.040 keep_change 0.118 peak 0.968
+     alpha 1.44 b 0.125: rms 0.053 max 0.079 comb 0.020 keep_change 0.075 peak 0.934
+     alpha 1.73 b 0.150: rms 0.065 max 0.101 comb 0.017 keep_change 0.060 peak 0.911
+     alpha 2.00 b 0.173: rms 0.077 max 0.122 comb 0.015 keep_change 0.049 peak 0.890
+   adaptive: default call 181.8 s, 1203 MB; keep checks 107 s; warnings of the default call: 0
+     alpha 1.00 b 0.087: rms 0.049 max 0.135 comb 0.024 keep_change 0.268 peak 1.001 narrow 5.23 b_min share 0.00 negative 0.0e+00
+     alpha 1.44 b 0.125: rms 0.036 max 0.084 comb 0.012 keep_change 0.164 peak 0.996 narrow 7.53 b_min share 0.00 negative 0.0e+00
+     alpha 1.73 b 0.150: rms 0.032 max 0.067 comb 0.009 keep_change 0.127 peak 0.990 narrow 9.06 b_min share 0.00 negative 0.0e+00
+     alpha 2.00 b 0.173: rms 0.032 max 0.059 comb 0.007 keep_change 0.107 peak 0.983 narrow 10.46 b_min share 0.00 negative 0.0e+00
+     default call on log60: narrow 0.29 (r < 1/2 inf, r < 1/4 inf), warnings ['impurity_didv: a pole that carries weight has the width 0.00']
+     default call on lin201: narrow 0.15 (r < 1/2 inf, r < 1/4 inf), warnings ['impurity_didv: a pole that carries weight has the width 2.44']
+== level50 at d2000 (keep 2000, Lambda 2, nz 8), reference exact
+   ref32 against ref64: rms 0.152, max 0.208
+   ref32: 100 s, 459 MB, comb 0.0385, against the exact curve rms 0.409 max 0.482
+   ref64: 215 s, 592 MB, comb 0.058, against the exact curve rms 0.369 max 0.445
+   fixed: default call 33.6 s, 356 MB; keep checks 20 s; warnings of the default call: 0
+     alpha 1.00 b 0.087: rms 0.615 max 0.685 comb 0.036 keep_change 0.069 peak 0.315
+     alpha 1.44 b 0.125: rms 0.697 max 0.763 comb 0.018 keep_change 0.049 peak 0.237
+     alpha 1.73 b 0.150: rms 0.731 max 0.797 comb 0.014 keep_change 0.041 peak 0.203
+     alpha 2.00 b 0.173: rms 0.756 max 0.821 comb 0.012 keep_change 0.036 peak 0.179
+   adaptive: default call 50.8 s, 670 MB; keep checks 60 s; warnings of the default call: 1
+     alpha 1.00 b 0.087: rms 0.299 max 0.384 comb 0.112 keep_change 0.512 peak 0.682 narrow 1.30 b_min share 0.56 negative 0.0e+00
+     alpha 1.44 b 0.125: rms 0.246 max 0.307 comb 0.104 keep_change 0.381 peak 0.729 narrow 1.30 b_min share 0.27 negative 0.0e+00
+     alpha 1.73 b 0.150: rms 0.224 max 0.269 comb 0.107 keep_change 0.298 peak 0.744 narrow 1.50 b_min share 0.16 negative 0.0e+00
+     alpha 2.00 b 0.173: rms 0.230 max 0.275 comb 0.086 keep_change 0.235 peak 0.744 narrow 1.74 b_min share 0.05 negative 0.0e+00
+     default call on log60: narrow 0.05 (r < 1/2 0.05, r < 1/4 0.05), warnings ['impurity_didv: a pole that carries weight has the width 0.00', 'impurity_didv: the comb of the twist average (halves at 2b) ']
+     default call on lin201: narrow 0.57 (r < 1/2 0.57, r < 1/4 0.57), warnings ['impurity_didv: a pole that carries weight has the width 0.00', 'impurity_didv: the comb of the twist average (halves at 2b) ']
+   fixedx2 (nz 16):
+   fixedx2: default call 67.4 s, 394 MB; keep checks 26 s; warnings of the default call: 0
+     alpha 3.46 b 0.150: rms 0.731 max 0.796 comb 0.005 keep_change 0.048 peak 0.204
+   adaptivex2 (nz 16):
+   adaptivex2: default call 101.2 s, 746 MB; keep checks 58 s; warnings of the default call: 0
+     alpha 3.46 b 0.150: rms 0.222 max 0.269 comb 0.027 keep_change 0.298 peak 0.756 narrow 1.31 b_min share 0.19 negative 0.0e+00
+== level50 at d4000 (keep 4000, Lambda 2, nz 8), reference exact
+   ref32 against ref64: rms 0.236, max 0.295
+   ref32: 554 s, 1061 MB, comb 0.0235, against the exact curve rms 0.352 max 0.427
+   ref64: 1107 s, 1298 MB, comb 0.0241, against the exact curve rms 0.213 max 0.242
+   fixed: default call 137.5 s, 862 MB; keep checks 41 s; warnings of the default call: 0
+     alpha 1.00 b 0.087: rms 0.608 max 0.678 comb 0.017 keep_change 0.022 peak 0.322
+     alpha 1.44 b 0.125: rms 0.695 max 0.761 comb 0.011 keep_change 0.013 peak 0.239
+     alpha 1.73 b 0.150: rms 0.730 max 0.796 comb 0.009 keep_change 0.010 peak 0.204
+     alpha 2.00 b 0.173: rms 0.755 max 0.820 comb 0.008 keep_change 0.009 peak 0.180
+   adaptive: default call 177.5 s, 1188 MB; keep checks 91 s; warnings of the default call: 0
+     alpha 1.00 b 0.087: rms 0.168 max 0.167 comb 0.017 keep_change 0.322 peak 0.909 narrow 6.62 b_min share 0.56 negative 0.0e+00
+     alpha 1.44 b 0.125: rms 0.108 max 0.091 comb 0.030 keep_change 0.272 peak 0.939 narrow 6.62 b_min share 0.35 negative 0.0e+00
+     alpha 1.73 b 0.150: rms 0.088 max 0.064 comb 0.031 keep_change 0.245 peak 0.959 narrow 6.62 b_min share 0.23 negative 0.0e+00
+     alpha 2.00 b 0.173: rms 0.085 max 0.061 comb 0.020 keep_change 0.235 peak 0.948 narrow 6.62 b_min share 0.12 negative 0.0e+00
+     default call on log60: narrow 0.05 (r < 1/2 0.05, r < 1/4 0.05), warnings ['impurity_didv: a pole that carries weight has the width 0.00', 'impurity_didv: the comb of the twist average (halves at 2b) ']
+     default call on lin201: narrow 0.57 (r < 1/2 0.57, r < 1/4 0.57), warnings ['impurity_didv: a pole that carries weight has the width 0.00']
+   fixedx2 (nz 16):
+   fixedx2: default call 273.6 s, 947 MB; keep checks 69 s; warnings of the default call: 0
+     alpha 3.46 b 0.150: rms 0.730 max 0.796 comb 0.008 keep_change 0.006 peak 0.204
+   adaptivex2 (nz 16):
+   adaptivex2: default call 357.9 s, 1293 MB; keep checks 115 s; warnings of the default call: 0
+     alpha 3.46 b 0.150: rms 0.077 max 0.066 comb 0.008 keep_change 0.254 peak 0.977 narrow 6.62 b_min share 0.23 negative 0.0e+00
+== levelT at d2000 (keep 2000, Lambda 2, nz 8), reference exact
+   fixed: default call 44.4 s, 359 MB; keep checks 76 s; warnings of the default call: 0
+     alpha 1.00 b 0.087: rms 0.502 max 0.559 comb 0.030 keep_change 0.049 peak 0.441
+     alpha 1.44 b 0.125: rms 0.607 max 0.667 comb 0.017 keep_change 0.034 peak 0.333
+     alpha 1.73 b 0.150: rms 0.652 max 0.714 comb 0.014 keep_change 0.028 peak 0.286
+     alpha 2.00 b 0.173: rms 0.684 max 0.747 comb 0.012 keep_change 0.024 peak 0.253
+   adaptive: default call 231.2 s, 756 MB; keep checks 1140 s; warnings of the default call: 2
+     alpha 1.00 b 0.087: rms 0.166 max 0.176 comb 0.077 keep_change 0.173 peak 0.836 narrow 0.73 b_min share 0.56 negative 0.0e+00
+     alpha 1.44 b 0.125: rms 0.152 max 0.153 comb 0.073 keep_change 0.130 peak 0.868 narrow 0.73 b_min share 0.28 negative 0.0e+00
+     alpha 1.73 b 0.150: rms 0.149 max 0.150 comb 0.079 keep_change 0.106 peak 0.871 narrow 0.84 b_min share 0.16 negative 0.0e+00
+     alpha 2.00 b 0.173: rms 0.156 max 0.164 comb 0.068 keep_change 0.097 peak 0.858 narrow 0.97 b_min share 0.05 negative 0.0e+00
+     default call on log60: narrow 0.05 (r < 1/2 0.05, r < 1/4 0.05), warnings ['impurity_didv: a pole that carries weight has the width 0.00', 'impurity_didv: the comb of the twist average (halves at 2b) ']
+     default call on lin201: narrow 0.57 (r < 1/2 0.57, r < 1/4 0.57), warnings ['impurity_didv: a pole that carries weight has the width 0.00', 'impurity_didv: the comb of the twist average (halves at 2b) ']
+   fixedx2 (nz 16):
+   fixedx2: default call 75.2 s, 403 MB; keep checks 47 s; warnings of the default call: 0
+     alpha 3.46 b 0.150: rms 0.651 max 0.713 comb 0.006 keep_change 0.033 peak 0.287
+   adaptivex2 (nz 16):
+   adaptivex2: default call 468.7 s, 812 MB; keep checks 676 s; warnings of the default call: 1
+     alpha 3.46 b 0.150: rms 0.133 max 0.138 comb 0.020 keep_change 0.105 peak 0.894 narrow 0.74 b_min share 0.19 negative 0.0e+00
+== levelT at d4000 (keep 4000, Lambda 2, nz 8), reference exact
+   fixed: default call 159.7 s, 906 MB; keep checks 98 s; warnings of the default call: 0
+     alpha 1.00 b 0.087: rms 0.494 max 0.552 comb 0.017 keep_change 0.016 peak 0.449
+     alpha 1.44 b 0.125: rms 0.604 max 0.665 comb 0.010 keep_change 0.008 peak 0.335
+     alpha 1.73 b 0.150: rms 0.651 max 0.713 comb 0.007 keep_change 0.006 peak 0.287
+     alpha 2.00 b 0.173: rms 0.683 max 0.747 comb 0.006 keep_change 0.004 peak 0.253
+   adaptive: default call 443.8 s, 1312 MB; keep checks 1288 s; warnings of the default call: 0
+     alpha 1.00 b 0.087: rms 0.093 max 0.091 comb 0.013 keep_change 0.136 peak 0.940 narrow 3.34 b_min share 0.56 negative 0.0e+00
+     alpha 1.44 b 0.125: rms 0.079 max 0.066 comb 0.021 keep_change 0.118 peak 0.958 narrow 3.77 b_min share 0.35 negative 0.0e+00
+     alpha 1.73 b 0.150: rms 0.076 max 0.059 comb 0.025 keep_change 0.113 peak 0.963 narrow 3.77 b_min share 0.23 negative 0.0e+00
+     alpha 2.00 b 0.173: rms 0.080 max 0.065 comb 0.017 keep_change 0.113 peak 0.951 narrow 3.77 b_min share 0.12 negative 0.0e+00
+     default call on log60: narrow 0.05 (r < 1/2 0.05, r < 1/4 0.05), warnings ['impurity_didv: a pole that carries weight has the width 0.00', 'impurity_didv: the comb of the twist average (halves at 2b) ']
+     default call on lin201: narrow 0.57 (r < 1/2 0.57, r < 1/4 0.57), warnings ['impurity_didv: a pole that carries weight has the width 0.00']
+== pair at d2000 (keep 2000, Lambda 2, nz 8), reference ref64
+   ref32 against ref64: rms 0.018, max 0.0335
+   ref32: 144 s, 511 MB, comb 0.0245
+   ref64: 257 s, 689 MB, comb 0.0436
+   fixed: default call 35.7 s, 385 MB; keep checks 20 s; warnings of the default call: 0
+     alpha 1.00 b 0.087: rms 0.048 max 0.118 comb 0.043 keep_change 0.245
+     alpha 1.44 b 0.125: rms 0.076 max 0.169 comb 0.028 keep_change 0.159
+     alpha 1.73 b 0.150: rms 0.094 max 0.201 comb 0.022 keep_change 0.127
+     alpha 2.00 b 0.173: rms 0.111 max 0.227 comb 0.018 keep_change 0.116
+   adaptive: default call 46.2 s, 742 MB; keep checks 70 s; warnings of the default call: 0
+     alpha 1.00 b 0.087: rms 0.027 max 0.064 comb 0.031 keep_change 0.321 narrow 4.33 b_min share 0.00 negative 0.0e+00
+     alpha 1.44 b 0.125: rms 0.046 max 0.100 comb 0.022 keep_change 0.216 narrow 6.23 b_min share 0.00 negative 0.0e+00
+     alpha 1.73 b 0.150: rms 0.059 max 0.130 comb 0.018 keep_change 0.171 narrow 7.49 b_min share 0.00 negative 0.0e+00
+     alpha 2.00 b 0.173: rms 0.071 max 0.155 comb 0.016 keep_change 0.149 narrow 8.65 b_min share 0.00 negative 0.0e+00
+     default call on log60: narrow 0.28 (r < 1/2 inf, r < 1/4 inf), warnings ['impurity_didv: a pole that carries weight has the width 0.00']
+     default call on lin201: narrow 0.86 (r < 1/2 0.86, r < 1/4 inf), warnings ['impurity_didv: a pole that carries weight has the width 4.7e']
+   fixedx2 (nz 16):
+   fixedx2: default call 71.5 s, 429 MB; keep checks 28 s; warnings of the default call: 0
+     alpha 3.46 b 0.150: rms 0.094 max 0.201 comb 0.010 keep_change 0.134
+   adaptivex2 (nz 16):
+   adaptivex2: default call 102.9 s, 819 MB; keep checks 67 s; warnings of the default call: 0
+     alpha 3.46 b 0.150: rms 0.056 max 0.122 comb 0.009 keep_change 0.180 narrow 7.49 b_min share 0.00 negative 0.0e+00
+== pair at d4000 (keep 4000, Lambda 2, nz 8), reference ref64
+   ref32 against ref64: rms 0.019, max 0.0406
+   ref32: 603 s, 1223 MB, comb 0.0215
+   ref64: 1390 s, 1496 MB, comb 0.0693
+   fixed: default call 154.3 s, 974 MB; keep checks 46 s; warnings of the default call: 0
+     alpha 1.00 b 0.087: rms 0.054 max 0.102 comb 0.031 keep_change 0.094
+     alpha 1.44 b 0.125: rms 0.082 max 0.166 comb 0.010 keep_change 0.058
+     alpha 1.73 b 0.150: rms 0.100 max 0.202 comb 0.006 keep_change 0.044
+     alpha 2.00 b 0.173: rms 0.115 max 0.231 comb 0.005 keep_change 0.034
+   adaptive: default call 199.8 s, 1292 MB; keep checks 122 s; warnings of the default call: 0
+     alpha 1.00 b 0.087: rms 0.035 max 0.074 comb 0.023 keep_change 0.120 narrow 4.89 b_min share 0.00 negative 0.0e+00
+     alpha 1.44 b 0.125: rms 0.051 max 0.103 comb 0.008 keep_change 0.078 narrow 7.04 b_min share 0.00 negative 0.0e+00
+     alpha 1.73 b 0.150: rms 0.063 max 0.128 comb 0.007 keep_change 0.060 narrow 8.47 b_min share 0.00 negative 0.0e+00
+     alpha 2.00 b 0.173: rms 0.075 max 0.152 comb 0.006 keep_change 0.045 narrow 9.78 b_min share 0.00 negative 0.0e+00
+     default call on log60: narrow 0.31 (r < 1/2 inf, r < 1/4 inf), warnings ['impurity_didv: a pole that carries weight has the width 0.00']
+     default call on lin201: narrow 1.15 (r < 1/2 1.15, r < 1/4 inf), warnings []
+   fixedx2 (nz 16):
+   fixedx2: default call 355.1 s, 1049 MB; keep checks 90 s; warnings of the default call: 0
+     alpha 3.46 b 0.150: rms 0.101 max 0.204 comb 0.004 keep_change 0.035
+   adaptivex2 (nz 16):
+   adaptivex2: default call 405.9 s, 1394 MB; keep checks 148 s; warnings of the default call: 0
+     alpha 3.46 b 0.150: rms 0.064 max 0.126 comb 0.007 keep_change 0.055 narrow 8.26 b_min share 0.00 negative 0.0e+00
+== spair at p2000 (keep 2000, Lambda 2, nz 8), reference ref64
+   ref32 against ref64: rms 0.0135, max 0.0293
+   ref32: 599 s, 1142 MB, comb nan
+   ref64: 1222 s, 1283 MB, comb nan
+   fixed: default call 151.0 s, 1013 MB; keep checks 43 s; warnings of the default call: 0
+     alpha 1.00 b 0.087: rms 0.035 max 0.085 comb nan keep_change 0.033
+     alpha 1.44 b 0.125: rms 0.057 max 0.123 comb nan keep_change 0.025
+     alpha 1.73 b 0.150: rms 0.073 max 0.148 comb nan keep_change 0.021
+     alpha 2.00 b 0.173: rms 0.087 max 0.170 comb nan keep_change 0.020
+   adaptive: default call 199.6 s, 1322 MB; keep checks 103 s; warnings of the default call: 0
+     alpha 1.00 b 0.087: rms 0.023 max 0.062 comb 0.049 keep_change 0.089 narrow 2.32 b_min share 0.00 negative 0.0e+00
+     alpha 1.44 b 0.125: rms 0.035 max 0.082 comb 0.037 keep_change 0.067 narrow 3.34 b_min share 0.00 negative 0.0e+00
+     alpha 1.73 b 0.150: rms 0.046 max 0.096 comb 0.032 keep_change 0.052 narrow 4.01 b_min share 0.00 negative 0.0e+00
+     alpha 2.00 b 0.173: rms 0.057 max 0.113 comb 0.029 keep_change 0.041 narrow 4.63 b_min share 0.00 negative 0.0e+00
+     default call on log60: narrow 0.15 (r < 1/2 0.15, r < 1/4 inf), warnings ['stm_spectrum: a pole that carries weight has the width 0.036']
+     default call on lin201: narrow 1.22 (r < 1/2 inf, r < 1/4 inf), warnings []
+   fixedx2 (nz 16):
+   fixedx2: default call 299.1 s, 1061 MB; keep checks 77 s; warnings of the default call: 0
+     alpha 3.46 b 0.150: rms 0.072 max 0.147 comb nan keep_change 0.022
+   adaptivex2 (nz 16):
+   adaptivex2: default call 403.0 s, 1415 MB; keep checks 138 s; warnings of the default call: 0
+     alpha 3.46 b 0.150: rms 0.047 max 0.098 comb 0.017 keep_change 0.040 narrow 3.90 b_min share 0.00 negative 0.0e+00
+== spair at s2000 (keep 2000, Lambda 4, nz 4), reference ref64
+   ref32 against ref64: rms 0.0178, max 0.0364
+   ref32: 304 s, 675 MB, comb nan
+   ref64: 488 s, 748 MB, comb nan
+   fixed: default call 37.2 s, 603 MB; keep checks 10 s; warnings of the default call: 0
+     alpha 1.00 b 0.347: rms 0.170 max 0.275 comb nan keep_change 0.003
+     alpha 1.44 b 0.499: rms 0.239 max 0.349 comb nan keep_change 0.002
+     alpha 1.73 b 0.600: rms 0.279 max 0.385 comb nan keep_change 0.001
+     alpha 2.00 b 0.693: rms 0.313 max 0.411 comb nan keep_change 0.001
+   adaptive: default call 57.2 s, 1036 MB; keep checks 75 s; warnings of the default call: 1
+     alpha 1.00 b 0.347: rms 0.071 max 0.116 comb 0.055 keep_change 0.024 narrow 5.82 b_min share 0.00 negative 0.0e+00
+     alpha 1.44 b 0.499: rms 0.130 max 0.204 comb 0.055 keep_change 0.017 narrow 8.38 b_min share 0.00 negative 0.0e+00
+     alpha 1.73 b 0.600: rms 0.165 max 0.247 comb 0.051 keep_change 0.015 narrow 10.07 b_min share 0.00 negative 0.0e+00
+     alpha 2.00 b 0.693: rms 0.196 max 0.280 comb 0.048 keep_change 0.015 narrow 11.64 b_min share 0.00 negative 0.0e+00
+     default call on log60: narrow 0.37 (r < 1/2 0.37, r < 1/4 0.37), warnings ['stm_spectrum: a pole that carries weight has the width 0.077']
+     default call on lin201: narrow 3.06 (r < 1/2 3.06, r < 1/4 inf), warnings []
+   fixedx2 (nz 8):
+   fixedx2: default call 60.2 s, 618 MB; keep checks 15 s; warnings of the default call: 0
+     alpha 3.46 b 0.600: rms 0.279 max 0.384 comb nan keep_change 0.001
+   adaptivex2 (nz 8):
+   adaptivex2: default call 97.9 s, 1046 MB; keep checks 54 s; warnings of the default call: 0
+     alpha 3.46 b 0.600: rms 0.168 max 0.255 comb 0.029 keep_change 0.013 narrow 10.07 b_min share 0.00 negative 0.0e+00
+== spair at s400 (keep 400, Lambda 4, nz 4), reference ref64
+   ref32 against ref64: rms 0.0184, max 0.0372
+   ref32: 15 s, 156 MB, comb nan
+   ref64: 33 s, 174 MB, comb nan
+   fixed: default call 2.4 s, 142 MB; keep checks 3 s; warnings of the default call: 0
+     alpha 1.00 b 0.347: rms 0.169 max 0.255 comb nan keep_change 0.010
+     alpha 1.44 b 0.499: rms 0.239 max 0.331 comb nan keep_change 0.008
+     alpha 1.73 b 0.600: rms 0.279 max 0.368 comb nan keep_change 0.007
+     alpha 2.00 b 0.693: rms 0.313 max 0.396 comb nan keep_change 0.006
+   adaptive: default call 10.4 s, 517 MB; keep checks 37 s; warnings of the default call: 1
+     alpha 1.00 b 0.347: rms 0.076 max 0.108 comb 0.061 keep_change 0.037 narrow 5.52 b_min share 0.00 negative 0.0e+00
+     alpha 1.44 b 0.499: rms 0.131 max 0.179 comb 0.060 keep_change 0.031 narrow 7.95 b_min share 0.00 negative 0.0e+00
+     alpha 1.73 b 0.600: rms 0.166 max 0.223 comb 0.057 keep_change 0.028 narrow 9.56 b_min share 0.00 negative 0.0e+00
+     alpha 2.00 b 0.693: rms 0.195 max 0.256 comb 0.054 keep_change 0.026 narrow 11.04 b_min share 0.00 negative 0.0e+00
+     default call on log60: narrow 0.36 (r < 1/2 0.36, r < 1/4 0.36), warnings ['stm_spectrum: a pole that carries weight has the width 0.074']
+     default call on lin201: narrow 3.32 (r < 1/2 3.32, r < 1/4 inf), warnings []
+   fixedx2 (nz 8):
+   fixedx2: default call 5.2 s, 143 MB; keep checks 4 s; warnings of the default call: 0
+     alpha 3.46 b 0.600: rms 0.279 max 0.367 comb nan keep_change 0.007
+   adaptivex2 (nz 8):
+   adaptivex2: default call 18.4 s, 526 MB; keep checks 23 s; warnings of the default call: 0
+     alpha 3.46 b 0.600: rms 0.161 max 0.222 comb 0.031 keep_change 0.018 narrow 9.56 b_min share 0.00 negative 0.0e+00
+== szee10 at p2000 (keep 2000, Lambda 2, nz 8), reference ref64
+   ref32 against ref64: rms 0.0141, max 0.0428
+   ref32: 563 s, 1037 MB, comb nan
+   ref64: 969 s, 1144 MB, comb nan
+   fixed: default call 137.5 s, 941 MB; keep checks 38 s; warnings of the default call: 0
+     alpha 1.00 b 0.087: rms 0.021 max 0.060 comb nan keep_change 0.079 peaks/B 0.873 0.873 (ref 0.834 0.834) heights/ref 0.962 0.962
+     alpha 1.44 b 0.125: rms 0.023 max 0.062 comb nan keep_change 0.054 peaks/B 0.873 0.873 (ref 0.834 0.834) heights/ref 0.952 0.952
+     alpha 1.73 b 0.150: rms 0.024 max 0.060 comb nan keep_change 0.044 peaks/B 0.873 0.873 (ref 0.834 0.834) heights/ref 0.945 0.945
+     alpha 2.00 b 0.173: rms 0.026 max 0.066 comb nan keep_change 0.037 peaks/B 0.873 0.873 (ref 0.834 0.834) heights/ref 0.938 0.938
+   adaptive: default call 159.0 s, 1326 MB; keep checks 91 s; warnings of the default call: 0
+     alpha 1.00 b 0.087: rms 0.023 max 0.064 comb 0.012 keep_change 0.086 peaks/B 0.834 0.834 (ref 0.834 0.834) heights/ref 0.955 0.955 narrow 1.95 b_min share 0.00 negative 0.0e+00
+     alpha 1.44 b 0.125: rms 0.023 max 0.060 comb 0.011 keep_change 0.060 peaks/B 0.843 0.843 (ref 0.834 0.834) heights/ref 0.948 0.948 narrow 2.81 b_min share 0.00 negative 0.0e+00
+     alpha 1.73 b 0.150: rms 0.024 max 0.058 comb 0.011 keep_change 0.049 peaks/B 0.863 0.863 (ref 0.834 0.834) heights/ref 0.944 0.944 narrow 3.38 b_min share 0.00 negative 0.0e+00
+     alpha 2.00 b 0.173: rms 0.025 max 0.064 comb 0.011 keep_change 0.041 peaks/B 0.873 0.873 (ref 0.834 0.834) heights/ref 0.939 0.939 narrow 3.91 b_min share 0.00 negative 0.0e+00
+     default call on log60: narrow 0.13 (r < 1/2 0.12, r < 1/4 inf), warnings ['stm_spectrum: a pole that carries weight has the width 0.027']
+     default call on lin201: narrow 0.09 (r < 1/2 inf, r < 1/4 inf), warnings ['stm_spectrum: a pole that carries weight has the width 2.28e']
+== szee10 at s2000 (keep 2000, Lambda 4, nz 4), reference ref64
+   ref32 against ref64: rms 0.0117, max 0.0343
+   ref32: 223 s, 613 MB, comb nan
+   ref64: 524 s, 656 MB, comb nan
+   fixed: default call 32.8 s, 548 MB; keep checks 10 s; warnings of the default call: 0
+     alpha 1.00 b 0.347: rms 0.040 max 0.095 comb nan keep_change 0.001 peaks/B 0.843 0.843 (ref 0.893 0.893) heights/ref 0.908 0.908
+     alpha 1.44 b 0.499: rms 0.064 max 0.136 comb nan keep_change 0.000 peaks/B 0.806 0.806 (ref 0.893 0.893) heights/ref 0.870 0.870
+     alpha 1.73 b 0.600: rms 0.081 max 0.161 comb nan keep_change 0.000 peaks/B 0.769 0.769 (ref 0.893 0.893) heights/ref 0.848 0.848
+     alpha 2.00 b 0.693: rms 0.096 max 0.184 comb nan keep_change 0.000 peaks/B 0.726 0.726 (ref 0.893 0.893) heights/ref 0.829 0.829
+   adaptive: default call 51.4 s, 975 MB; keep checks 80 s; warnings of the default call: 0
+     alpha 1.00 b 0.347: rms 0.026 max 0.063 comb 0.045 keep_change 0.013 peaks/B 0.853 0.853 (ref 0.893 0.893) heights/ref 0.941 0.941 narrow 5.75 b_min share 0.00 negative 0.0e+00
+     alpha 1.44 b 0.499: rms 0.042 max 0.099 comb 0.042 keep_change 0.009 peaks/B 0.853 0.853 (ref 0.893 0.893) heights/ref 0.903 0.903 narrow 8.28 b_min share 0.00 negative 0.0e+00
+     alpha 1.73 b 0.600: rms 0.053 max 0.121 comb 0.038 keep_change 0.008 peaks/B 0.834 0.834 (ref 0.893 0.893) heights/ref 0.882 0.882 narrow 9.95 b_min share 0.00 negative 0.0e+00
+     alpha 2.00 b 0.693: rms 0.064 max 0.141 comb 0.035 keep_change 0.007 peaks/B 0.824 0.824 (ref 0.893 0.893) heights/ref 0.863 0.863 narrow 11.49 b_min share 0.00 negative 0.0e+00
+     default call on log60: narrow 0.37 (r < 1/2 0.37, r < 1/4 0.37), warnings ['stm_spectrum: a pole that carries weight has the width 0.076']
+     default call on lin201: narrow 0.21 (r < 1/2 inf, r < 1/4 inf), warnings ['stm_spectrum: a pole that carries weight has the width 5.26e']
+== szee10 at s400 (keep 400, Lambda 4, nz 4), reference ref64
+   ref32 against ref64: rms 0.00866, max 0.0233
+   ref32: 15 s, 153 MB, comb nan
+   ref64: 37 s, 170 MB, comb nan
+   fixed: default call 1.8 s, 135 MB; keep checks 2 s; warnings of the default call: 0
+     alpha 1.00 b 0.347: rms 0.038 max 0.086 comb nan keep_change 0.006 peaks/B 0.843 0.843 (ref 0.863 0.863) heights/ref 0.914 0.914
+     alpha 1.44 b 0.499: rms 0.063 max 0.127 comb nan keep_change 0.005 peaks/B 0.806 0.806 (ref 0.863 0.863) heights/ref 0.876 0.876
+     alpha 1.73 b 0.600: rms 0.080 max 0.152 comb nan keep_change 0.005 peaks/B 0.769 0.769 (ref 0.863 0.863) heights/ref 0.853 0.853
+     alpha 2.00 b 0.693: rms 0.096 max 0.175 comb nan keep_change 0.005 peaks/B 0.735 0.735 (ref 0.863 0.863) heights/ref 0.833 0.833
+   adaptive: default call 9.2 s, 519 MB; keep checks 39 s; warnings of the default call: 0
+     alpha 1.00 b 0.347: rms 0.018 max 0.032 comb 0.033 keep_change 0.034 peaks/B 0.853 0.853 (ref 0.863 0.863) heights/ref 0.976 0.976 narrow 5.24 b_min share 0.00 negative 0.0e+00
+     alpha 1.44 b 0.499: rms 0.030 max 0.065 comb 0.025 keep_change 0.036 peaks/B 0.853 0.853 (ref 0.863 0.863) heights/ref 0.935 0.935 narrow 7.55 b_min share 0.00 negative 0.0e+00
+     alpha 1.73 b 0.600: rms 0.041 max 0.089 comb 0.021 keep_change 0.036 peaks/B 0.843 0.843 (ref 0.863 0.863) heights/ref 0.911 0.911 narrow 9.07 b_min share 0.00 negative 0.0e+00
+     alpha 2.00 b 0.693: rms 0.052 max 0.110 comb 0.018 keep_change 0.035 peaks/B 0.834 0.834 (ref 0.863 0.863) heights/ref 0.891 0.891 narrow 10.48 b_min share 0.00 negative 0.0e+00
+     default call on log60: narrow 0.34 (r < 1/2 0.34, r < 1/4 0.34), warnings ['stm_spectrum: a pole that carries weight has the width 0.069']
+     default call on lin201: narrow 0.21 (r < 1/2 inf, r < 1/4 inf), warnings ['stm_spectrum: a pole that carries weight has the width 5.26e']
+== szee100 at p2000 (keep 2000, Lambda 2, nz 8), reference ref64
+   ref32 against ref64: rms 0.0176, max 0.041
+   ref32: 448 s, 881 MB, comb nan
+   ref64: 887 s, 970 MB, comb nan
+   fixed: default call 83.9 s, 799 MB; keep checks 22 s; warnings of the default call: 0
+     alpha 1.00 b 0.087: rms 0.034 max 0.080 comb nan keep_change 0.055 peaks/B 1.026 1.026 (ref 1.003 1.003) heights/ref 0.937 0.937
+     alpha 1.44 b 0.125: rms 0.045 max 0.098 comb nan keep_change 0.034 peaks/B 1.038 1.038 (ref 1.003 1.003) heights/ref 0.909 0.909
+     alpha 1.73 b 0.150: rms 0.053 max 0.119 comb nan keep_change 0.027 peaks/B 1.050 1.050 (ref 1.003 1.003) heights/ref 0.891 0.891
+     alpha 2.00 b 0.173: rms 0.060 max 0.136 comb nan keep_change 0.022 peaks/B 1.062 1.062 (ref 1.003 1.003) heights/ref 0.875 0.875
+   adaptive: default call 115.3 s, 1069 MB; keep checks 66 s; warnings of the default call: 0
+     alpha 1.00 b 0.087: rms 0.029 max 0.064 comb 0.026 keep_change 0.104 peaks/B 1.050 1.050 (ref 1.003 1.003) heights/ref 0.943 0.943 narrow 2.37 b_min share 0.00 negative 0.0e+00
+     alpha 1.44 b 0.125: rms 0.035 max 0.085 comb 0.022 keep_change 0.066 peaks/B 1.026 1.026 (ref 1.003 1.003) heights/ref 0.928 0.928 narrow 3.41 b_min share 0.00 negative 0.0e+00
+     alpha 1.73 b 0.150: rms 0.039 max 0.093 comb 0.019 keep_change 0.048 peaks/B 1.026 1.026 (ref 1.003 1.003) heights/ref 0.917 0.917 narrow 4.10 b_min share 0.00 negative 0.0e+00
+     alpha 2.00 b 0.173: rms 0.043 max 0.097 comb 0.017 keep_change 0.036 peaks/B 1.026 1.026 (ref 1.003 1.003) heights/ref 0.907 0.907 narrow 4.73 b_min share 0.00 negative 0.0e+00
+     default call on log60: narrow 0.15 (r < 1/2 0.14, r < 1/4 inf), warnings ['stm_spectrum: a pole that carries weight has the width 0.036']
+     default call on lin201: narrow 0.15 (r < 1/2 1.08, r < 1/4 inf), warnings ['stm_spectrum: a pole that carries weight has the width 0.000']
+   fixedx2 (nz 16):
+   fixedx2: default call 218.7 s, 834 MB; keep checks 54 s; warnings of the default call: 0
+     alpha 3.46 b 0.150: rms 0.052 max 0.115 comb nan keep_change 0.031 peaks/B 1.050 1.050 (ref 1.003 1.003) heights/ref 0.893 0.893
+   adaptivex2 (nz 16):
+   adaptivex2: default call 232.0 s, 1149 MB; keep checks 81 s; warnings of the default call: 0
+     alpha 3.46 b 0.150: rms 0.034 max 0.078 comb 0.017 keep_change 0.070 peaks/B 1.003 1.003 (ref 1.003 1.003) heights/ref 0.937 0.937 narrow 4.10 b_min share 0.00 negative 0.0e+00
+== szee100 at s2000 (keep 2000, Lambda 4, nz 4), reference ref64
+   ref32 against ref64: rms 0.0153, max 0.0396
+   ref32: 173 s, 553 MB, comb nan
+   ref64: 427 s, 593 MB, comb nan
+   fixed: default call 20.2 s, 487 MB; keep checks 5 s; warnings of the default call: 0
+     alpha 1.00 b 0.347: rms 0.102 max 0.213 comb nan keep_change 0.002 peaks/B 1.099 1.099 (ref 0.980 0.980) heights/ref 0.806 0.806
+     alpha 1.44 b 0.499: rms 0.140 max 0.265 comb nan keep_change 0.001 peaks/B 1.125 1.125 (ref 0.980 0.980) heights/ref 0.748 0.748
+     alpha 1.73 b 0.600: rms 0.161 max 0.292 comb nan keep_change 0.001 peaks/B 1.138 1.138 (ref 0.980 0.980) heights/ref 0.718 0.718
+     alpha 2.00 b 0.693: rms 0.179 max 0.313 comb nan keep_change 0.001 peaks/B 1.138 1.138 (ref 0.980 0.980) heights/ref 0.694 0.694
+   adaptive: default call 41.7 s, 827 MB; keep checks 58 s; warnings of the default call: 1
+     alpha 1.00 b 0.347: rms 0.028 max 0.060 comb 0.117 keep_change 0.030 peaks/B 0.991 0.991 (ref 0.980 0.980) heights/ref 0.988 0.988 narrow 5.27 b_min share 0.00 negative 0.0e+00
+     alpha 1.44 b 0.499: rms 0.044 max 0.081 comb 0.101 keep_change 0.032 peaks/B 1.014 1.014 (ref 0.980 0.980) heights/ref 0.927 0.927 narrow 7.58 b_min share 0.00 negative 0.0e+00
+     alpha 1.73 b 0.600: rms 0.062 max 0.116 comb 0.092 keep_change 0.032 peaks/B 1.014 1.014 (ref 0.980 0.980) heights/ref 0.892 0.892 narrow 9.12 b_min share 0.00 negative 0.0e+00
+     alpha 2.00 b 0.693: rms 0.078 max 0.143 comb 0.085 keep_change 0.031 peaks/B 1.026 1.026 (ref 0.980 0.980) heights/ref 0.864 0.864 narrow 10.53 b_min share 0.00 negative 0.0e+00
+     default call on log60: narrow 0.34 (r < 1/2 0.34, r < 1/4 0.34), warnings ['stm_spectrum: a pole that carries weight has the width 0.069', 'stm_spectrum: the comb of the twist average (halves at 2b) i']
+     default call on lin201: narrow 0.63 (r < 1/2 3.07, r < 1/4 inf), warnings ['stm_spectrum: a pole that carries weight has the width 0.001']
+   fixedx2 (nz 8):
+   fixedx2: default call 44.8 s, 492 MB; keep checks 11 s; warnings of the default call: 0
+     alpha 3.46 b 0.600: rms 0.161 max 0.291 comb nan keep_change 0.001 peaks/B 1.138 1.138 (ref 0.980 0.980) heights/ref 0.719 0.719
+   adaptivex2 (nz 8):
+   adaptivex2: default call 84.0 s, 890 MB; keep checks 46 s; warnings of the default call: 1
+     alpha 3.46 b 0.600: rms 0.063 max 0.116 comb 0.060 keep_change 0.056 peaks/B 1.014 1.014 (ref 0.980 0.980) heights/ref 0.889 0.889 narrow 9.12 b_min share 0.00 negative 0.0e+00
+== szee100 at s400 (keep 400, Lambda 4, nz 4), reference ref64
+   ref32 against ref64: rms 0.0122, max 0.0249
+   ref32: 11 s, 137 MB, comb nan
+   ref64: 30 s, 154 MB, comb nan
+   fixed: default call 1.5 s, 124 MB; keep checks 1 s; warnings of the default call: 0
+     alpha 1.00 b 0.347: rms 0.100 max 0.192 comb nan keep_change 0.009 peaks/B 1.099 1.099 (ref 1.014 1.014) heights/ref 0.817 0.817
+     alpha 1.44 b 0.499: rms 0.139 max 0.249 comb nan keep_change 0.005 peaks/B 1.125 1.125 (ref 1.014 1.014) heights/ref 0.759 0.759
+     alpha 1.73 b 0.600: rms 0.160 max 0.278 comb nan keep_change 0.003 peaks/B 1.138 1.138 (ref 1.014 1.014) heights/ref 0.729 0.729
+     alpha 2.00 b 0.693: rms 0.178 max 0.300 comb nan keep_change 0.002 peaks/B 1.125 1.125 (ref 1.014 1.014) heights/ref 0.704 0.704
+   adaptive: default call 7.9 s, 490 MB; keep checks 31 s; warnings of the default call: 1
+     alpha 1.00 b 0.347: rms 0.027 max 0.056 comb 0.080 keep_change 0.087 peaks/B 0.980 0.980 (ref 1.014 1.014) heights/ref 0.977 0.977 narrow 5.11 b_min share 0.00 negative 0.0e+00
+     alpha 1.44 b 0.499: rms 0.044 max 0.080 comb 0.082 keep_change 0.077 peaks/B 1.003 1.003 (ref 1.014 1.014) heights/ref 0.926 0.926 narrow 7.36 b_min share 0.00 negative 0.0e+00
+     alpha 1.73 b 0.600: rms 0.061 max 0.105 comb 0.078 keep_change 0.073 peaks/B 1.014 1.014 (ref 1.014 1.014) heights/ref 0.895 0.895 narrow 8.85 b_min share 0.00 negative 0.0e+00
+     alpha 2.00 b 0.693: rms 0.077 max 0.131 comb 0.074 keep_change 0.070 peaks/B 1.026 1.026 (ref 1.014 1.014) heights/ref 0.870 0.870 narrow 10.23 b_min share 0.00 negative 0.0e+00
+     default call on log60: narrow 0.33 (r < 1/2 0.33, r < 1/4 0.33), warnings ['stm_spectrum: a pole that carries weight has the width 0.067', 'stm_spectrum: the comb of the twist average (halves at 2b) i']
+     default call on lin201: narrow 0.63 (r < 1/2 3.07, r < 1/4 inf), warnings ['stm_spectrum: a pole that carries weight has the width 0.001']
+   fixedx2 (nz 8):
+   fixedx2: default call 3.0 s, 130 MB; keep checks 2 s; warnings of the default call: 0
+     alpha 3.46 b 0.600: rms 0.160 max 0.277 comb nan keep_change 0.003 peaks/B 1.138 1.138 (ref 1.014 1.014) heights/ref 0.729 0.729
+   adaptivex2 (nz 8):
+   adaptivex2: default call 13.3 s, 528 MB; keep checks 17 s; warnings of the default call: 0
+     alpha 3.46 b 0.600: rms 0.058 max 0.096 comb 0.033 keep_change 0.044 peaks/B 1.014 1.014 (ref 1.014 1.014) heights/ref 0.904 0.904 narrow 8.85 b_min share 0.00 negative 0.0e+00
+== zeeman10 at d2000 (keep 2000, Lambda 2, nz 8), reference ref64
+   ref32 against ref64: rms 0.0142, max 0.0344
+   ref32: 584 s, 1223 MB, comb 0.0218
+   ref64: 1388 s, 1341 MB, comb 0.0538
+   fixed: default call 143.4 s, 1103 MB; keep checks 48 s; warnings of the default call: 0
+     alpha 1.00 b 0.087: rms 0.022 max 0.050 comb 0.065 keep_change 0.102 peaks/B 0.853 0.853 (ref 0.834 0.834) heights/ref 0.961 0.961
+     alpha 1.44 b 0.125: rms 0.026 max 0.056 comb 0.011 keep_change 0.059 peaks/B 0.863 0.863 (ref 0.834 0.834) heights/ref 0.947 0.947
+     alpha 1.73 b 0.150: rms 0.029 max 0.067 comb 0.007 keep_change 0.045 peaks/B 0.863 0.863 (ref 0.834 0.834) heights/ref 0.936 0.936
+     alpha 2.00 b 0.173: rms 0.032 max 0.078 comb 0.006 keep_change 0.036 peaks/B 0.863 0.863 (ref 0.834 0.834) heights/ref 0.926 0.926
+   adaptive: default call 285.2 s, 1510 MB; keep checks 229 s; warnings of the default call: 0
+     alpha 1.00 b 0.087: rms 0.024 max 0.061 comb 0.023 keep_change 0.129 peaks/B 0.834 0.834 (ref 0.834 0.834) heights/ref 0.967 0.967 narrow 4.78 b_min share 0.00 negative 0.0e+00
+     alpha 1.44 b 0.125: rms 0.025 max 0.060 comb 0.017 keep_change 0.075 peaks/B 0.834 0.834 (ref 0.834 0.834) heights/ref 0.956 0.956 narrow 6.89 b_min share 0.00 negative 0.0e+00
+     alpha 1.73 b 0.150: rms 0.026 max 0.059 comb 0.015 keep_change 0.060 peaks/B 0.843 0.843 (ref 0.834 0.834) heights/ref 0.948 0.948 narrow 8.28 b_min share 0.00 negative 0.0e+00
+     alpha 2.00 b 0.173: rms 0.028 max 0.060 comb 0.015 keep_change 0.052 peaks/B 0.843 0.843 (ref 0.834 0.834) heights/ref 0.940 0.940 narrow 9.56 b_min share 0.00 negative 0.0e+00
+     default call on log60: narrow 0.31 (r < 1/2 inf, r < 1/4 inf), warnings ['impurity_didv: a pole that carries weight has the width 0.00']
+     default call on lin201: narrow 0.15 (r < 1/2 inf, r < 1/4 inf), warnings ['impurity_didv: a pole that carries weight has the width 2.74']
+== zeeman10 at d4000 (keep 4000, Lambda 2, nz 8), reference ref64
+   ref32 against ref64: rms 0.0102, max 0.0294
+   ref32: 3930 s, 3996 MB, comb 0.039
+   ref64: 7428 s, 4288 MB, comb 0.0463
+   fixed: default call 877.3 s, 3798 MB; keep checks 192 s; warnings of the default call: 0
+     alpha 1.00 b 0.087: rms 0.019 max 0.058 comb 0.044 keep_change 0.156 peaks/B 0.873 0.873 (ref 0.914 0.914) heights/ref 0.978 0.978
+     alpha 1.44 b 0.125: rms 0.023 max 0.056 comb 0.018 keep_change 0.092 peaks/B 0.873 0.873 (ref 0.914 0.914) heights/ref 0.965 0.965
+     alpha 1.73 b 0.150: rms 0.026 max 0.055 comb 0.012 keep_change 0.066 peaks/B 0.873 0.873 (ref 0.914 0.914) heights/ref 0.954 0.954
+     alpha 2.00 b 0.173: rms 0.030 max 0.062 comb 0.009 keep_change 0.048 peaks/B 0.873 0.873 (ref 0.914 0.914) heights/ref 0.944 0.944
+   adaptive: default call 1244.5 s, 4090 MB; keep checks 432 s; warnings of the default call: 0
+     alpha 1.00 b 0.087: rms 0.019 max 0.060 comb 0.024 keep_change 0.196 peaks/B 0.853 0.853 (ref 0.914 0.914) heights/ref 0.986 0.986 narrow 4.68 b_min share 0.00 negative 0.0e+00
+     alpha 1.44 b 0.125: rms 0.021 max 0.059 comb 0.015 keep_change 0.131 peaks/B 0.863 0.863 (ref 0.914 0.914) heights/ref 0.975 0.975 narrow 6.74 b_min share 0.00 negative 0.0e+00
+     alpha 1.73 b 0.150: rms 0.024 max 0.056 comb 0.011 keep_change 0.099 peaks/B 0.863 0.863 (ref 0.914 0.914) heights/ref 0.965 0.965 narrow 8.10 b_min share 0.00 negative 0.0e+00
+     alpha 2.00 b 0.173: rms 0.026 max 0.054 comb 0.009 keep_change 0.075 peaks/B 0.863 0.863 (ref 0.914 0.914) heights/ref 0.955 0.955 narrow 9.36 b_min share 0.00 negative 0.0e+00
+     default call on log60: narrow 0.30 (r < 1/2 inf, r < 1/4 inf), warnings ['impurity_didv: a pole that carries weight has the width 0.00']
+     default call on lin201: narrow 0.15 (r < 1/2 inf, r < 1/4 inf), warnings ['impurity_didv: a pole that carries weight has the width 2.75']
+== zeeman100 at d2000 (keep 2000, Lambda 2, nz 8), reference ref64
+   ref32 against ref64: rms 0.0212, max 0.0486
+   ref32: 452 s, 1082 MB, comb 0.0169
+   ref64: 1190 s, 1190 MB, comb 0.0332
+   fixed: default call 122.3 s, 970 MB; keep checks 38 s; warnings of the default call: 0
+     alpha 1.00 b 0.087: rms 0.045 max 0.106 comb 0.035 keep_change 0.073 peaks/B 0.958 0.958 (ref 0.904 0.904) heights/ref 0.938 0.938
+     alpha 1.44 b 0.125: rms 0.059 max 0.146 comb 0.017 keep_change 0.045 peaks/B 0.980 0.980 (ref 0.904 0.904) heights/ref 0.901 0.901
+     alpha 1.73 b 0.150: rms 0.068 max 0.168 comb 0.012 keep_change 0.032 peaks/B 0.992 0.992 (ref 0.904 0.904) heights/ref 0.881 0.881
+     alpha 2.00 b 0.173: rms 0.075 max 0.186 comb 0.008 keep_change 0.023 peaks/B 1.003 1.003 (ref 0.904 0.904) heights/ref 0.864 0.864
+   adaptive: default call 176.5 s, 1393 MB; keep checks 149 s; warnings of the default call: 0
+     alpha 1.00 b 0.087: rms 0.038 max 0.099 comb 0.035 keep_change 0.104 peaks/B 0.904 0.904 (ref 0.904 0.904) heights/ref 0.997 0.997 narrow 3.55 b_min share 0.00 negative 0.0e+00
+     alpha 1.44 b 0.125: rms 0.043 max 0.106 comb 0.025 keep_change 0.065 peaks/B 0.915 0.915 (ref 0.904 0.904) heights/ref 0.969 0.969 narrow 5.11 b_min share 0.00 negative 0.0e+00
+     alpha 1.73 b 0.150: rms 0.046 max 0.109 comb 0.021 keep_change 0.052 peaks/B 0.925 0.925 (ref 0.904 0.904) heights/ref 0.950 0.950 narrow 6.15 b_min share 0.00 negative 0.0e+00
+     alpha 2.00 b 0.173: rms 0.050 max 0.112 comb 0.019 keep_change 0.043 peaks/B 0.925 0.925 (ref 0.904 0.904) heights/ref 0.932 0.932 narrow 7.10 b_min share 0.00 negative 0.0e+00
+     default call on log60: narrow 0.23 (r < 1/2 0.23, r < 1/4 inf), warnings ['impurity_didv: a pole that carries weight has the width 0.00']
+     default call on lin201: narrow 0.15 (r < 1/2 0.88, r < 1/4 inf), warnings ['impurity_didv: a pole that carries weight has the width 2.78']
+   fixedx2 (nz 16):
+   fixedx2: default call 222.7 s, 1009 MB; keep checks 56 s; warnings of the default call: 0
+     alpha 3.46 b 0.150: rms 0.068 max 0.169 comb 0.002 keep_change 0.036 peaks/B 0.992 0.992 (ref 0.904 0.904) heights/ref 0.880 0.880
+   adaptivex2 (nz 16):
+   adaptivex2: default call 478.1 s, 1456 MB; keep checks 194 s; warnings of the default call: 0
+     alpha 3.46 b 0.150: rms 0.048 max 0.109 comb 0.009 keep_change 0.047 peaks/B 0.925 0.925 (ref 0.904 0.904) heights/ref 0.943 0.943 narrow 5.80 b_min share 0.00 negative 0.0e+00
+== zeeman100 at d4000 (keep 4000, Lambda 2, nz 8), reference ref64
+   ref32 against ref64: rms 0.034, max 0.0792
+   ref32: 3242 s, 3530 MB, comb 0.012
+   ref64: 6494 s, 3770 MB, comb 0.0235
+   fixed: default call 747.6 s, 3333 MB; keep checks 156 s; warnings of the default call: 0
+     alpha 1.00 b 0.087: rms 0.065 max 0.147 comb 0.024 keep_change 0.088 peaks/B 0.958 0.958 (ref 0.947 0.947) heights/ref 0.871 0.871
+     alpha 1.44 b 0.125: rms 0.078 max 0.171 comb 0.007 keep_change 0.055 peaks/B 0.980 0.980 (ref 0.947 0.947) heights/ref 0.840 0.840
+     alpha 1.73 b 0.150: rms 0.085 max 0.194 comb 0.005 keep_change 0.045 peaks/B 1.003 1.003 (ref 0.947 0.947) heights/ref 0.822 0.822
+     alpha 2.00 b 0.173: rms 0.091 max 0.213 comb 0.004 keep_change 0.036 peaks/B 1.015 1.015 (ref 0.947 0.947) heights/ref 0.806 0.806
+   adaptive: default call 1090.5 s, 3622 MB; keep checks 360 s; warnings of the default call: 0
+     alpha 1.00 b 0.087: rms 0.052 max 0.105 comb 0.013 keep_change 0.112 peaks/B 0.936 0.936 (ref 0.947 0.947) heights/ref 0.914 0.914 narrow 3.94 b_min share 0.00 negative 0.0e+00
+     alpha 1.44 b 0.125: rms 0.061 max 0.135 comb 0.011 keep_change 0.075 peaks/B 0.947 0.947 (ref 0.947 0.947) heights/ref 0.886 0.886 narrow 5.68 b_min share 0.00 negative 0.0e+00
+     alpha 1.73 b 0.150: rms 0.066 max 0.151 comb 0.010 keep_change 0.059 peaks/B 0.958 0.958 (ref 0.947 0.947) heights/ref 0.872 0.872 narrow 6.82 b_min share 0.00 negative 0.0e+00
+     alpha 2.00 b 0.173: rms 0.070 max 0.162 comb 0.009 keep_change 0.047 peaks/B 0.958 0.958 (ref 0.947 0.947) heights/ref 0.859 0.859 narrow 7.88 b_min share 0.00 negative 0.0e+00
+     default call on log60: narrow 0.25 (r < 1/2 inf, r < 1/4 inf), warnings ['impurity_didv: a pole that carries weight has the width 0.00']
+     default call on lin201: narrow 0.15 (r < 1/2 1.05, r < 1/4 inf), warnings ['impurity_didv: a pole that carries weight has the width 2.75']
+   fixedx2 (nz 16):
+   fixedx2: default call 1653.5 s, 3410 MB; keep checks 312 s; warnings of the default call: 0
+     alpha 3.46 b 0.150: rms 0.085 max 0.196 comb 0.003 keep_change 0.045 peaks/B 1.003 1.003 (ref 0.947 0.947) heights/ref 0.820 0.820
+   adaptivex2 (nz 16):
+   adaptivex2: default call 2130.7 s, 3728 MB; keep checks 539 s; warnings of the default call: 0
+     alpha 3.46 b 0.150: rms 0.067 max 0.157 comb 0.002 keep_change 0.070 peaks/B 0.958 0.958 (ref 0.947 0.947) heights/ref 0.869 0.869 narrow 6.82 b_min share 0.00 negative 0.0e+00

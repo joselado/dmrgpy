@@ -308,13 +308,14 @@ def test_sum_rule_on_a_long_chain():
 def test_friedel_sum_rule_of_the_anderson_level():
     """V2(ii): the symmetric Anderson level, U = 10 Gamma, at T = 0: the
     spectral function at the Fermi level is 1/(pi Gamma), the unitary
-    limit (measured 0.991, 0.9993 and 0.9999 at keep 150, 300, 600)."""
+    limit (measured 0.991, 0.9993 and 0.9999 at keep 150, 300, 600, with
+    the fixed kernel)."""
     U, Gamma = 0.5, 0.05
     E, F = anderson_level(-U/2, U)
     start = nrgspectral.fermion_impurity_shell(E, F)
     es, A, info = nrgspectral.impurity_didv(
         np.array([0.0]), start, Gamma, T=0.0, nz=2, b=0.6, n=30,
-        Lambda=4.0, D=1.0, keep=300, spin_factor=1.0)
+        Lambda=4.0, D=1.0, keep=300, spin_factor=1.0, adaptive=False)
     assert np.pi*Gamma*A["d_up"][0] == pytest.approx(1.0, abs=0.03)
     assert info["share"] == pytest.approx(1.0, abs=1e-10)
 
@@ -413,10 +414,10 @@ def test_peak_on_a_doublet_and_dip_on_a_singlet():
     peak at zero bias (measured G0/G(0.02) = 2.56, G0/G(0.05) = 4.09);
     the dimer is a singlet and shows a gap up to its singlet-triplet
     step at J = 4t^2/U, with no peak (G0/G(0.05) = 0.006). The comb
-    estimate stays below COMB_TOL at nz = 4, b = 0.3, and warns at
-    nz = 2, b = 0.05."""
+    estimate of the fixed kernel stays below COMB_TOL at nz = 4,
+    b = 0.3, and warns at nz = 2, b = 0.05."""
     es = np.array([-0.3, -0.05, -0.02, 0.0, 0.02, 0.05, 0.3])
-    kw = dict(nz=4, b=0.3, D=1.0, keep=300)
+    kw = dict(nz=4, b=0.3, D=1.0, keep=300, adaptive=False)
     _, A3, info3 = nrgspectral.impurity_didv(es, half_filled_chain(3), 0.12,
                                              0.002, **kw)
     _, A2, info2 = nrgspectral.impurity_didv(es, half_filled_chain(2), 0.12,
@@ -429,7 +430,8 @@ def test_peak_on_a_doublet_and_dip_on_a_singlet():
     assert info2["comb"]["d_up"] < nrgspectral.COMB_TOL
     with pytest.warns(RuntimeWarning, match="comb"):
         nrgspectral.impurity_didv(es, half_filled_chain(3), 0.12, 0.002,
-                                  nz=2, b=0.05, D=1.0, keep=100)
+                                  nz=2, b=0.05, D=1.0, keep=100,
+                                  adaptive=False)
 
 
 def random_cluster(kind, seed, ns=4, scale=0.25):

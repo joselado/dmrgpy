@@ -298,7 +298,8 @@ def test_auto_route_gives_the_curves_of_the_abelian_route(name, v, T, keep,
     start = public_shell(model, v, tips, mu=0.12)
     es = np.concatenate([-np.logspace(0, -3, 25), [0.0],
                          np.logspace(-3, 0, 25)])
-    kw = dict(nz=2, b=0.3, n=10, D=1.0, keep=keep, keep0=keep0)
+    kw = dict(nz=2, b=0.3, n=10, D=1.0, keep=keep, keep0=keep0,
+              adaptive=False) # adaptive: test_nrg_adaptive_broadening.py
     _, A, info = nrgspectral.impurity_didv(es, start, 0.05, T, **kw)
     _, B, ref = nrgspectral.impurity_didv(es, start, 0.05, T, su2=False,
                                           **kw)

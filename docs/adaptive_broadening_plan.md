@@ -1094,11 +1094,129 @@ the cost; and a bound for `window_sens`.
 
 ## 16. Phase 5, measured
 
-We will now see the measurement that decides the default. The script is
-`docs/adaptive_broadening/phase5.py`, the run at keep 1000 on D22 is
-`phase5_small.log`, and the production sizes run on Triton
-(`docs/adaptive_broadening/triton/`, job 22410059). The numbers and the
-decision follow when that run has ended.
+We will now see the measurement that decides the default, and the
+decision. The script is `docs/adaptive_broadening/phase5.py`, the run at
+keep 1000 on D22 is `phase5_small.log`, and the production sizes ran on
+Triton (`docs/adaptive_broadening/triton/`, job 22410059, 122 cases,
+`phase5_full.log`). Each model is a call of the public function at its
+own defaults, fixed and adaptive at the default b and at alpha = 1,
+1.44 and 2, both at twice the default nz, and the fixed kernel at
+nz = 32 and 64 with b nz the same as the reference where no exact curve
+exists. The models: the resonant level (U = 0, Gamma = 1e-3) at
+eps_d = -50, -10 and -3 Gamma and at the Fermi level, and at -50 Gamma at
+T = Gamma/2, all against the continuum; an Anderson orbital (U = 0.1,
+U/Gamma = 16) at B = 0 and in a field of 10 and 100 T_K; the orbital
+with an exchange Js = 30 T_K to a second spin; and for `stm_spectrum` a
+Kondo spin in a field of 10 and 100 T_K and two spins with Js = 30 T_K.
+
+The rms in the window of the feature, at the default b, fixed then
+adaptive. `impurity_didv` is at Lambda = 2, nz = 8, b = 0.15; the
+reference is exact for the levels and fixed at nz = 64 for the others.
+
+| model | keep 2000 | keep 4000 |
+| --- | --- | --- |
+| level at -50 Gamma (peak, exact 1) | 0.73 → 0.22 (0.20 → 0.74) | 0.73 → 0.088 (0.20 → 0.96) |
+| level at -10 Gamma | 0.29 → 0.14 | 0.29 → 0.039 |
+| level at -3 Gamma | 0.067 → 0.059 | 0.065 → 0.032 |
+| level at the Fermi level | 0.017 → 0.014 | 0.022 → 0.016 |
+| level at -50 Gamma, T = Gamma/2 | 0.65 → 0.15 | 0.65 → 0.076 |
+| Kondo peak, B = 0 | 0.036 → 0.037 | 0.047 → 0.049 |
+| Zeeman 10 T_K | 0.029 → 0.026 | 0.026 → 0.024 |
+| Zeeman 100 T_K (peak at B x, reference 0.90, 0.95) | 0.068 → 0.046 (0.99 → 0.93) | 0.085 → 0.066 (1.00 → 0.96) |
+| orbital and spin, step at Js | 0.094 → 0.059 | 0.100 → 0.063 |
+
+`stm_spectrum` at its defaults (Lambda = 4, nz = 4, b = 0.6), at keep
+2000 there, and at Lambda = 2, nz = 8, b = 0.15:
+
+| model | keep 400 | keep 2000 | Lambda 2, keep 2000 |
+| --- | --- | --- | --- |
+| Zeeman 10 T_K | 0.080 → 0.041 | 0.081 → 0.053 | 0.024 → 0.024 |
+| Zeeman 100 T_K (peak at B x, reference 1.01) | 0.160 → 0.061 (1.14 → 1.01) | 0.161 → 0.062 | 0.053 → 0.039 |
+| two spins, step at Js | 0.279 → 0.166 | 0.279 → 0.165 | 0.073 → 0.046 |
+
+The reference. Fixed at nz = 32 and 64 differ by 0.010 to 0.034 rms on
+every model but the level at -50 Gamma, which is their error bar. On
+that level they differ by 0.15 to 0.24, and nz = 64 is 0.37 (keep 2000)
+and 0.21 (keep 4000) off the exact curve, worse than adaptive at nz = 8:
+at b = 0.019 the fixed kernel is still 2 Gamma wide there. So a fixed
+reference at high nz is biased on every pinned line, toward the fixed
+curve, and "closer to the reference" understates the gain in a field.
+
+Where both kernels are valid they agree within the keep error: the
+Kondo peak at B = 0 (keep_change 0.03; pi Gamma A(T_K/100)/2 = 0.989 and
+0.990 against 0.988, and 0.997 and 1.000 against 0.997), the level at
+the Fermi level and the Zeeman peaks at 10 T_K. Elsewhere adaptive is
+closer, beyond the keep error on the pinned lines: on the level at
+-50 Gamma the gap is 0.5 to 0.64 against a keep_change of 0.25 to 0.30,
+and on `stm_spectrum` at its defaults 0.04 to 0.11 against 0.003 to
+0.07. The gain grows with keep, since the adaptive curve converges with
+keep and the fixed one is converged to the wrong curve (keep_change of
+fixed 0.01 to 0.04 on the level at -50 Gamma). The Hubbard bands of the
+Kondo orbital are closer too (0.112 → 0.085 at keep 2000).
+
+The comb. The adaptive comb certificate is about the true change of the
+curve with nz: it is 0.6 to 2.1 times the largest change between nz and
+2 nz on the fifteen cases with both runs (for the fixed kernel it is 1.1
+to 6 times). So it is no overestimate, and a looser bound would let a
+real comb through. At the default keep it is above COMB_TOL = 0.05 on
+the level at -50 Gamma (0.107, the curve moves by 0.094 with nz), at
+T = Gamma/2 (0.079), and for `stm_spectrum` at nz = 4 on the Zeeman peak
+at 100 T_K (0.078) and on the two spins (0.057). At twice the nz it is
+0.027, 0.020, 0.033 and 0.031, and every other model stays below 0.035.
+Doubling nz does not change the accuracy (0.224 → 0.222, 0.149 → 0.133,
+0.061 → 0.058, 0.166 → 0.161): more twists do not hurt at a fixed keep
+since B_MIN. At keep 4000 the comb of the levels falls below 0.05 at
+nz = 8, but the Zeeman peak of `stm_spectrum` at keep 2000 stays at
+0.060 at nz = 8.
+
+The cost. A default call at keep 2000 takes 1.3 to 1.7 times the fixed
+one at T = 0 and 1.4 to 2 times its peak memory (65 s and 0.80 GB against
+47 s and 0.48 GB on the Kondo orbital, 176 s and 1.39 GB against 122 s
+and 0.97 GB on the orbital in a field, abelian), and about twice that at
+twice the nz. At T > 0 the kernel on the grid of the thermal convolution
+dominates: 231 s against 44 s at nz = 8, 469 s at nz = 16 (with the cut
+at 9 T; the floor of 36 T adds 1.6 to 2.2 times to the kernel). At
+keep 4000 the abelian orbital in a field took 1244 s and 4.1 GB.
+
+The decision, by the plan's rule and the standing decisions of the
+coordinator:
+
+- Adaptive broadening is the default of `impurity_didv`,
+  `shared_bath_didv`, `stm_spectrum` and `ysr.get_stm_spectrum(submode=
+  "NRG")` on both heads, as `adaptive="auto"` (`adaptive_route`): it is
+  taken where the route carries the slopes, not with gap, bound, delta,
+  shells, device, or a chain given by hand without its derivative, and
+  only for an even nz of 2 or more, since the comb of the halves needs
+  it. Elsewhere the fixed kernel, with no warning, since it is the right
+  route there; `info["adaptive"]` says which ran. The ysr route keeps
+  its default nz = 1, so its default call does not move.
+- The default nz doubles: 16 for `impurity_didv` and
+  `shared_bath_didv`, 8 for `stm_spectrum`. That is what the comb asks at
+  the default keep, at twice the cost, and COMB_TOL stays 0.05 with
+  adaptive.
+- b stays the width of a pole that follows the mesh, 0.15 and 0.6, so
+  alpha is 3.46 at the new nz. A smaller b sharpens the Zeeman peak of
+  `stm_spectrum` (0.023 at alpha 1 against 0.052 at 1.73, keep 400) but
+  widens the comb and the error of the levels, and the fixed curves of
+  a call with adaptive=False keep their meaning.
+- `narrowest` reads the poles narrowed below b/2 only (NARROW_PINNED),
+  and at T > 0 a width of at least the full width of -f', 3.53 T
+  (TIP_FWHM). Before, it warned on every default call on a grid of 60
+  points over 8 decades or 201 points on a line, also with no pinned line
+  (the Kondo peak, the level at the Fermi level), since it counted poles
+  of the fixed width below the spacing. Now it warns where a narrowed
+  line falls between two points of es.
+
+Left open. `slope_ambiguity` warns at keep 4000 on the level at
+-10 Gamma (3.2 omega_n, a free-fermion degeneracy), where the curve is
+the best of the table (0.039); the eigenbasis as computed is the
+author's pick 3, so it stays. The cost at T > 0 is 5 to 10 times the
+fixed call, in the kernel on the thermal grid. The comb of the Zeeman
+peak of `stm_spectrum` at keep 2000 is 0.060 at nz = 8. At small keep
+the default is not better than the fixed kernel: on a level at
+-10 Gamma with keep 100 to 400 and nz = 2 and 4, the rms is 0.12 to 0.36
+adaptive against 0.12 to 0.32 fixed, both far from converged, since the
+gain of adaptive grows as the truncation error falls.
 
 The cut of the thermal convolution changed during this phase. Above
 THERMAL_FAR T, `thermal_didv` now convolves only the poles that adaptive

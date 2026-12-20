@@ -237,9 +237,9 @@ def _zeeman_peak(es, A):
 def test_the_zeeman_peak_of_a_kondo_spin(keep):
     """One Kondo spin in a field B of 100 T_K (Wilson's T_K of the same
     chain from its thermodynamics): the spin-flip peak near B, adaptive
-    at nz = 4 against the fixed kernel at nz = 32 with b nz the same
-    (alpha = 1), in position and height within 10%, which the fixed
-    kernel at nz = 4 misses in both."""
+    at nz = 4 (the default at an even nz) against the fixed kernel at
+    nz = 32 with b nz the same (alpha = 1), in position and height within
+    10%, which the fixed kernel at nz = 4 misses in both."""
     ratios = (100.0,)
     Lam, J = 4.0, 0.3
     with warnings.catch_warnings():
@@ -256,9 +256,9 @@ def test_the_zeeman_peak_of_a_kondo_spin(keep):
         b = np.log(Lam)/4
         with warnings.catch_warnings():
             warnings.simplefilter("ignore")
-            ad = ns.stm_spectrum(es, nz=4, b=b, adaptive=True, **kw)[1]
-            fx = ns.stm_spectrum(es, nz=4, b=b, **kw)[1]
-            ref = ns.stm_spectrum(es, nz=32, b=b/8, **kw)[1]
+            ad = ns.stm_spectrum(es, nz=4, b=b, **kw)[1]
+            fx = ns.stm_spectrum(es, nz=4, b=b, adaptive=False, **kw)[1]
+            ref = ns.stm_spectrum(es, nz=32, b=b/8, adaptive=False, **kw)[1]
         (pa, ha), (pr, hr) = _zeeman_peak(es, ad), _zeeman_peak(es, ref)
         pf, hf = _zeeman_peak(es, fx)
         assert abs(np.log(pa/pr)) < 0.1, (ratio, pa/B, pr/B)
@@ -267,9 +267,10 @@ def test_the_zeeman_peak_of_a_kondo_spin(keep):
 
 
 def test_the_exact_route_of_ysr_is_that_of_stm_spectrum():
-    """ysr.get_stm_spectrum(submode="NRG", head="exact", adaptive=True)
-    on a Kondo chain and nrgspectral.stm_spectrum(adaptive=True) on the
-    same spin, chain and twists: two routes to one curve."""
+    """ysr.get_stm_spectrum(submode="NRG", head="exact") at an even nz,
+    which takes adaptive broadening by default, on a Kondo chain and
+    nrgspectral.stm_spectrum(adaptive=True) on the same spin, chain and
+    twists: two routes to one curve."""
     from dmrgpy import ysr
     n, Lam, J, nz = 14, 4.0, 0.3, 2
     es = np.concatenate([-np.geomspace(1.0, 1e-5, 60),
@@ -278,8 +279,8 @@ def test_the_exact_route_of_ysr_is_that_of_stm_spectrum():
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")
         A = ysr.get_stm_spectrum(fc, es, submode="NRG", head="exact", nz=nz,
-                                 b=0.4, keep=200, n_tail=n, stop_tol=None,
-                                 adaptive=True)[1]
+                                 b=0.4, keep=200, n_tail=n,
+                                 stop_tol=None)[1]
         B = ns.stm_spectrum(es, ns=1, n=n, nz=nz, b=0.4, JK=J, Lambda=Lam,
                             mesh="zp", keep=200, continuum_norm=False,
                             adaptive=True)[1]

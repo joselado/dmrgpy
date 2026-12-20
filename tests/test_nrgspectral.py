@@ -194,7 +194,8 @@ def test_unitary_limit_of_the_kondo_resonance():
     # one call on es and -es, the particle-hole check on the two halves
     _, A2, info = nrgspectral.stm_spectrum(np.concatenate([es, -es]), ns=1,
                                            n=40, nz=4, b=0.4, JK=J,
-                                           Lambda=4.0, keep=400)
+                                           Lambda=4.0, keep=400,
+                                           adaptive=False)
     A, Am = A2[:len(es)], A2[len(es):]
     tw = np.pi**2*0.5*(J/A4)**2*A/2.0
     assert np.max(np.abs(tw[:5] - 1.0)) < 0.015
@@ -214,7 +215,7 @@ def test_free_spin_at_finite_temperature():
     es = np.array([0.0, 1e-5, 1e-4, 3.5e-4, 1e-3, 3e-3, 1e-2])
     _, A, info = nrgspectral.stm_spectrum(es, ns=1, n=60, nz=2, b=0.4,
                                           JK=0.0, Lambda=4.0, keep=400, T=T,
-                                          operators="ldos")
+                                          operators="ldos", adaptive=False)
     ref = np.zeros(len(es))
     for z, r in zip(twists(2), info["results"]):
         assert r.stop == "omega" and r.omega_n[-1] <= T/100
@@ -237,7 +238,7 @@ def test_kondo_resonance_at_finite_temperature():
     for T in (0.1*TK, TK):
         _, A, _ = nrgspectral.stm_spectrum(es, ns=1, n=60, nz=4, b=0.4, JK=J,
                                            Lambda=4.0, keep=400, T=T,
-                                           stop_tol=None)
+                                           stop_tol=None, adaptive=False)
         vals.append(np.pi**2*0.5*(J/A4)**2*A[0]/2.0)
     assert vals[0] == pytest.approx(0.989, abs=0.01)
     assert vals[1] == pytest.approx(0.720, abs=0.02)
@@ -275,7 +276,8 @@ def test_kondo_resonance_splits_in_a_field():
     for B, zero in ((TK, 0.90), (10*TK, 0.21)):
         _, A, info = nrgspectral.stm_spectrum(es, ns=1, n=60, JK=J, B=B,
                                               Lambda=4.0, nz=2, b=0.5,
-                                              keep=400, stop_tol=1e-4)
+                                              keep=400, stop_tol=1e-4,
+                                              adaptive=False)
         assert info["results"][0].flip is False
         t = np.pi**2*0.5*(J/A4)**2*A/2.0
         assert t[np.argmin(np.abs(es - 1e-5))] == pytest.approx(zero, abs=0.03)

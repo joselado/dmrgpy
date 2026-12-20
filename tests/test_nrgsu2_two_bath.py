@@ -141,7 +141,8 @@ def test_impurity_didv_with_two_baths_runs_on_multiplets():
                            {"o0": 0, "o1": 1}, mu=0.12)
     es = np.concatenate([-np.logspace(0, -3, 25), [0.0],
                          np.logspace(-3, 0, 25)])
-    kw = dict(nz=2, b=0.3, n=16, D=1.0, Lambda=4.0, keep=200)
+    kw = dict(nz=2, b=0.3, n=16, D=1.0, Lambda=4.0, keep=200,
+              adaptive=False) # adaptive: test_nrg_adaptive_routes.py
     with warnings.catch_warnings(record=True) as rec:
         warnings.simplefilter("always")
         _, A, info = nrgspectral.impurity_didv(es, start, GAMMA, 0.01, **kw)

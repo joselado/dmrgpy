@@ -92,12 +92,12 @@ $\Lambda$ of the band edge $D$.
 
 With one relative width $b$ for every pole, a line whose energy the
 physics fixes, such as a spin flip in a field, gets the width $b|\omega|$
-of the comb of the mesh. With `adaptive=True`, on the NRG route of
-[The Kondo resonance](nrg.md#the-kondo-resonance) (`head="exact"` or
-`"dmrg"`) and in `zaverage_stm_spectrum`, each pole gets its own relative
-width $b\,r$, not below `b_min` (0.015). Here $r=|d\omega/dx|/|\omega|$
-measures how fast the pole moves when the mesh is twisted, with $x = z\ln\Lambda$,
-so a pole that follows the mesh has $r = 1$ and keeps $b$ ([Lee and Weichselbaum](https://arxiv.org/abs/1609.01248)).
+of the comb of the mesh. On the NRG route of
+[The Kondo resonance](nrg.md#the-kondo-resonance) with an even `nz`, and in
+`zaverage_stm_spectrum` with `adaptive=True`, each pole gets its own width
+$b\,r$, not below `b_min` (0.015), and `adaptive=False` gives $b$ back. Here
+$r=|d\omega/dx|/|\omega|$ measures how fast the pole moves when the mesh is
+twisted, $x = z\ln\Lambda$, so a pole that follows the mesh has $r = 1$ and keeps $b$ ([Lee and Weichselbaum](https://arxiv.org/abs/1609.01248)).
 
 ```python
 hb = ysr.kondo_chain(40, J=0.4*ysr.lambda_factor(4.0), Lambda=4.0,

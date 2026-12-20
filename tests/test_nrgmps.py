@@ -132,7 +132,8 @@ def test_submode_nrg_exact_head_is_the_exact_start_shell():
     fc = ysr.kondo_chain(8, J=J, Lambda=4.0, z=0.3, itensor_version="python")
     es = np.array([0.0, 1e-4, 1e-2, -0.3])
     _, A, rs = ysr.get_stm_spectrum(fc, es, submode="NRG", head="exact",
-                                    keep=200, return_poles=True)
+                                    keep=200, return_poles=True,
+                                    adaptive=False)
     eps, t = nrgmps.tail_chain(fc)
     r = nrgspectral.chain_poles(ns=1, n=len(eps), JK=J, Lambda=4.0,
                                 wilson=(eps, t), keep=200, stop_tol=1e-4,

@@ -9283,8 +9283,10 @@ chains. The bath of that orbital is then a finite chain, with discrete
 levels below about D Lambda^(-n3/2). The measurements are in the
 section "Three baths" of `docs/new_methods/impurity_cluster_nrg/`.
 
-Adaptive broadening (`adaptive=True`, `docs/adaptive_broadening_plan.md`,
-after Lee and Weichselbaum, PRB 94, 235127). Every pole gets its own
+Adaptive broadening (`docs/adaptive_broadening_plan.md`, after Lee and
+Weichselbaum, PRB 94, 235127), the default of `impurity_didv`,
+`stm_spectrum`, `shared_bath_didv` and `nrgmps.get_stm_spectrum` since
+phase 5 (`adaptive="auto"`). Every pole gets its own
 log-Gaussian width b_k = max(b clip(r), min(b, max(b_min, omega0/|w|))),
 from its sensitivity r = |dE/dx|/|w|, x = z ln(Lambda): a pole that
 follows the mesh has r = 1 and keeps b, a pole that physics pins moves
@@ -9326,19 +9328,39 @@ less with the twist and is narrower. Three pieces carry it.
   of that pole, its crossover h included; `_half_line_kernel` keeps one
   width. `broaden`, `thermal_didv`, `curve` and `curves` take `sens` and
   `b_min` (`adaptive_widths`); `curves` takes the union of the pairs
-  (omega, sens). `thermal_didv` leaves out the -f' convolution above
-  `THERMAL_FAR` T only where no pole with b_k < b has a width below
-  b THERMAL_FAR T, the width the cut assumes (`_near_narrow_poles`), on
-  a grid that is the union of the windows of the biases it convolves;
-  with r = 1 everywhere it convolves the biases of the fixed kernel.
+  (omega, sens). `thermal_didv` convolves every pole with -f' below
+  `THERMAL_FAR` T, as the fixed kernel does. Above it, it convolves only
+  the poles with b_k < b and a width below
+  max(THERMAL_FAR b, `NARROW_FLOOR`) T (`_narrow_poles`), at the biases
+  near them (`_near_narrow_poles`), on the union of the windows of those
+  biases (`_tip_convolution`), and reads the other poles as they are;
+  such a pole is off at its own peak by at most about
+  (pi^2/3)(T/width)^2, 2.5e-3 at `NARROW_FLOOR` = 36. With r = 1
+  everywhere it is the fixed kernel bit for bit.
 
-`impurity_didv`, `stm_spectrum` and `nrgmps.get_stm_spectrum` with
-`head="exact"` take `adaptive` and `b_min`, and the first two
-`keep_check` (the curve at keep against keep/2, reported). Their
-certificates are `_adaptive_checks`: the comb of the halves at 2b, which
-under adaptive replaces the comb at b of `impurity_didv`, `narrowest`,
-`negative`, `slope_ambiguity` and the checks of the chain derivatives,
-with `alpha` = b nz/ln(Lambda).
+`impurity_didv`, `stm_spectrum` and `nrgmps.get_stm_spectrum` take
+`adaptive` and `b_min`, and the first two `keep_check` (the curve at
+keep against keep/2, reported). `adaptive="auto"`, their default, is
+`adaptive_route`: adaptive where the route carries the slopes and the
+comb can certify the narrow lines, the fixed kernel elsewhere with no
+warning, and `info["adaptive"]` says which ran. The fixed kernel is
+taken with a gapped bath (`gap`, `bound`), the pairing of Route B
+(`delta`), `shells`, `device`, a chain given by hand without its
+derivative (`wilson` without `wilson_dz`), and an odd nz or one twist
+(the ysr route at its default nz = 1). The default nz is 16 for
+`impurity_didv` and `shared_bath_didv` and 8 for `stm_spectrum`, twice
+the old ones, since at nz = 8 and 4 the comb of a narrow line stays
+above `COMB_TOL` at the default keep (0.107 on a resonant level at
+-50 Gamma, keep 2000, and 0.078 on a Zeeman-split Kondo peak, keep 400),
+and the curve really moves that much with nz; at twice the nz it is
+0.027 and 0.033. Their certificates are `_adaptive_checks`: the comb of
+the halves at 2b, which under adaptive replaces the comb at b of
+`impurity_didv`, `narrowest`, `negative`, `slope_ambiguity` and the
+checks of the chain derivatives, with `alpha` = b nz/ln(Lambda).
+`narrowest` reads the poles narrowed below `NARROW_PINNED` b only (a
+pole of about the fixed width below the spacing of es is the fixed
+kernel's too), with a width of at least `TIP_FWHM` T at T > 0, the full
+width of -f'.
 
 Phase 3 took the slopes through the other routes.
 

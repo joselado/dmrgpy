@@ -5249,3 +5249,57 @@ pinned lines below the edge do not move (the same to four digits on the
 Zeeman step and on the head of three spins). The key of a TASK result with
 slopes holds omega0 now, so a deferred TASK saved before this change is
 refused by `finish_task`.
+
+## The 2026-12-20 adaptive broadening by default
+
+`nrgspectral.impurity_didv`, `nrgspectral.stm_spectrum`,
+`sharedbath.shared_bath_didv` and `ysr.get_stm_spectrum(submode="NRG")`
+take `adaptive="auto"` by default: every pole of the curve gets its own
+width wherever the route carries the slopes, and the twist average is
+even, so that its comb can be checked (`nrgspectral.adaptive_route`).
+The fixed kernel stays with a gapped bath, the pairing of Route B,
+`shells`, `device`, a chain given by hand without `wilson_dz`, and an odd
+nz or one twist, and `info["adaptive"]` says which kernel ran. The
+default nz is now 16 for `impurity_didv` and `shared_bath_didv` (it was
+8) and 8 for `stm_spectrum` (it was 4), since the comb of a narrow line
+stayed above `COMB_TOL` at the old nz. So every default call of these
+three moves. `ysr.get_stm_spectrum(submode="NRG")` keeps nz = 1, where
+nothing moves, and moves with an even nz of 2 or more. `adaptive=False`
+with the old nz gives the old curves bit for bit.
+
+The moves, measured at the default keep as the largest change over the
+peak of the old curve (phase 5 of `docs/adaptive_broadening_plan.md`):
+
+| model | change | the new curve against the reference |
+| --- | --- | --- |
+| resonant level at -50 Gamma | 2.7 | rms 0.73 → 0.22, peak 0.20 → 0.76 of the exact one |
+| the same at T = Gamma/2 | 2.1 | rms 0.65 → 0.13 |
+| resonant level at -10 Gamma | 0.62 | rms 0.29 → 0.14 |
+| resonant level at -3 Gamma | 0.12 | rms 0.067 → 0.059 |
+| resonant level at the Fermi level | 0.018 | rms 0.017 → 0.014 |
+| Kondo peak of an Anderson orbital, B = 0 | 0.016 | the same within keep, 0.036 and 0.037 |
+| the orbital in a field of 10 and 100 T_K | 0.05 | rms 0.029 → 0.026 and 0.068 → 0.048 |
+| the orbital with an exchange to a second spin | 0.07 | rms 0.094 → 0.056 |
+| `stm_spectrum`, Kondo spin in a field of 10 T_K | 0.08 | rms 0.080 → 0.041 |
+| the same at 100 T_K | 0.33 | rms 0.160 → 0.058, peak at 1.14 B → 1.01 B |
+| `stm_spectrum`, two spins | 0.23 | rms 0.279 → 0.161 |
+
+The rows at -10, -3 Gamma, the Fermi level, 10 T_K and the Kondo spin at
+10 T_K were read at the old nz with the adaptive kernel; twice the nz
+moves an adaptive curve by at most 0.1 of its peak. A default call of
+`impurity_didv` at keep 2000 costs 2.9 to 3.9 times the old one at T = 0
+(nz doubled, the slopes and the cells) and 1.5 to 2 times the peak
+memory; one of `stm_spectrum` at keep 400 takes 8 to 18 s against 2 s.
+At T = Gamma/2 it took 469 s against 44 s, the kernel on the grid of
+the thermal convolution, and the floor of the thermal cut below adds 1.6
+to 2.2 times to that kernel.
+
+Two more things move with it. `thermal_didv` with `sens` convolves with
+the tip only the poles narrowed below max(THERMAL_FAR b, NARROW_FLOOR) T
+above THERMAL_FAR T and reads the others as they are, which moves an
+adaptive curve at T > 0 by up to 1.9e-3 of its peak on one twist (that
+of a pole read as it is is at most 2.5e-3 of its own peak) and makes it
+2 to 6 times faster. And `narrowest` reads the poles narrowed below b/2
+only, with a width of at least 3.53 T at T > 0, so it no longer warns on
+every coarse grid; it warns where a narrowed line falls between two
+points of es.

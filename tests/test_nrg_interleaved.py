@@ -229,7 +229,8 @@ def test_friedel_sum_rule_interleaved():
     E, F = anderson_level(-0.25, 0.5)
     two = nrgspectral.fermion_impurity_shell(E, (F, F))
     kw = dict(T=0.0, nz=2, b=0.6, n=30, Lambda=4.0, D=1.0, keep=2400,
-              spin_factor=1.0, step="interleaved")
+              spin_factor=1.0, step="interleaved",
+              adaptive=False) # the measured fixed kernel
     for G in ((0.03, 0.02), (0.02, 0.03)):
         _, A, _ = nrgspectral.impurity_didv(np.array([0.0]), two, G, **kw)
         assert np.pi*0.05*A["d_up"][0] == pytest.approx(1.0, abs=0.03)
