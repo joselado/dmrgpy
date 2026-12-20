@@ -313,11 +313,14 @@ def gates():
 
 
 def stops():
-    """The Krylov stop of the cluster route, fixed against adaptive, on
-    three cluster heads (one spin of the tip, b = B_KERNEL, no join): the
-    blocks at the stop, the change at every check (adaptive and fixed),
-    and the adaptive curve of the poles returned against that of 80
-    blocks."""
+    """The Krylov stop of the cluster route, fixed against adaptive: on
+    three cluster heads with no join (one spin of the tip, b = B_KERNEL),
+    the blocks at the stop, the change at every check (adaptive and
+    fixed) and the adaptive curve of the poles returned against that of 80
+    blocks; then through cluster_poles, with its join, on the dimer of
+    tests/test_nrg_adaptive_task.py at nkry 60, adaptive and fixed, and on
+    three spins the certificate of the spin route (an observer), with the
+    time of each call."""
     sys.path.insert(0, os.path.join(HERE, "..", "..", "tests"))
     from dmrgpy import nrgclustermps as ncm, wilsonchain
     from test_impurity_cluster_nrg import CLUSTERS
@@ -364,6 +367,34 @@ def stops():
                                      for k in st.checks],
                       np.max(np.abs(acurve(p) - ref))/np.max(np.abs(ref))),
                   flush=True)
+    import time
+    args = (hcluster(CLUSTERS["dimer"]), [1.0, 0.0], 0.09, {"o0": 0})
+    kw = dict(nh=5, k0=1, n=16, Lambda=2.0, D=0.5, mesh="zp", mu=0.3,
+              maxm=24, keep=150, nkry=60, nsweeps=8,
+              itensor_version="python", z=0.25, b=B_KERNEL, info=True)
+    for adaptive in (False, True):
+        np.random.seed(7)
+        t0 = time.perf_counter()
+        r, info = ncm.cluster_poles(*args, adaptive=adaptive, **kw)
+        k = info["task_krylov"]["o0_up"]
+        print("cluster_poles dimer adaptive %s: %.1f s, blocks %s stopped %s "
+              "change %.2e converged %s (w_join %.3g)" % (
+                  adaptive, time.perf_counter() - t0, k["blocks"],
+                  k["stopped"], k["change"], k["converged"], r.w_join),
+              flush=True)
+    for nkry in (60, 120):
+        for adaptive in (False, True):
+            np.random.seed(2)
+            fc = ysr.spin_chain_on_metal(3, 7, Js=0.1, JK=0.3, Lambda=4.0,
+                                         mesh="zp", itensor_version="python")
+            fc.maxm, fc.nsweeps = 64, 16
+            t0 = time.perf_counter()
+            extra = dict(adaptive=True, b=B_KERNEL) if adaptive else {}
+            r = nrgmps.head_tail_poles(fc, m=3, keep=200, nkry=nkry, **extra)
+            k = r.task["krylov"]
+            print("three spins nkry %d adaptive %s: %.1f s, change %.2e "
+                  "converged %s" % (nkry, adaptive, time.perf_counter() - t0,
+                                    k["change"], k["converged"]), flush=True)
 
 
 if __name__ == "__main__":

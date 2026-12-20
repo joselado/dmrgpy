@@ -5219,10 +5219,13 @@ on `adaptive=True`. They now give every pole of the tail and of TASK its
 own width: the tail carries its slopes from the block matrix of dH/dx at
 the hand-over, which gives the exact route to 1.6e-12 on a complete
 basis, and a TASK pole takes the slope of its Ritz state when its
-residual is below its width, and the fixed width otherwise. On three
-spins on a metal the head and the tail are 0.017 to 0.018 of the peak off
-the exact route with adaptive broadening, against 0.008 with the fixed
-kernel. `zaverage.stm_poles(slopes=True)` and
+residual is below five of its widths (`zaverage.GATE_WIDTHS`), and the
+fixed width otherwise. On three spins on a metal the head and the tail
+are 0.018 to 0.020 of the peak off the exact route with adaptive
+broadening, against 0.008 with the fixed kernel. The Krylov stop of an
+adaptive call on the cluster route reads the change of the adaptive
+curve, so it takes more blocks than the fixed one, up to nkry, and warns
+naming nkry where the fixed one was silent. `zaverage.stm_poles(slopes=True)` and
 `zaverage_stm_spectrum(adaptive=True)` are new. `dz=` and `seed=` given
 by hand to the cluster route are still refused, since the route builds
 them. Without `adaptive` no array moves: the spin route, the cluster

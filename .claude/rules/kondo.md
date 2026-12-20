@@ -1917,7 +1917,11 @@ the maximum over all energies, which sits in the tail of a head. The
 Krylov stop of an adaptive call reads the change of the ADAPTIVE curve,
 with the slopes of each check from the first check where the fixed curve
 passes on; do NOT go back to the fixed curve at b, which moved by 1.3e-4
-where the adaptive curve moved by 2e-3 to 1.8e-2. The gate reads b, so
+where the adaptive curve moved by 2e-3 to 1.8e-2. The stop is no
+certificate near the band edge yet: on the test dimer it fired at 35
+blocks with its curve 0.11 off 80 blocks there (1e-4 below half the
+band), the TASK lines above the band having residuals about their
+adaptive width, which the gate passes (open). The gate reads b, so
 the results carry the raw r and the residual (0 for a tail pole) and the
 gate is applied where they are broadened. The seed of a hand-over shell is the block
 matrix of dH/dx (`handover_shell(dH=)`, `StartShell.D`), with the flip

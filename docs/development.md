@@ -9444,11 +9444,16 @@ plan only.
   fixed curve passes tol on (`_TaskStop(adaptive=True)`;
   `task_poles_from_inputs` hands the stop a function that forms them,
   and `block_krylov(stop_store=True)` the store it reads), so a check
-  before costs what it did. The fixed curve moved by 1.3e-4 between
-  checks where the adaptive one moved by 2e-3 to 1.8e-2; on small
-  cluster heads the adaptive stop runs to its cap where the fixed one
-  ended at half of it, and warns naming nkry (`_change_text` words an
-  adaptive change read at one check only).
+  before costs what it did. The observer of the spin route, which stops
+  nothing, forms them at its last two checks only (`slopes_from`). The
+  fixed curve moved by 1.3e-4 between checks where the adaptive one
+  moved by 2e-3 to 1.8e-2. On the test dimer through `cluster_poles`
+  the adaptive stop fires at 35 and 30 blocks (25 fixed), its curve
+  1e-4 off 80 blocks below half the band and 0.11 off at the band edge,
+  where the curve does not converge in nkry (the plan, "Phase 4,
+  measured", open); on three spins the observer reports converged False
+  at nkry 60 and 120. `_change_text` words an adaptive change read at
+  one check only.
 - The keys and the deferred route. The key of a TASK result
   (`_tip_task_key`) carries ("slopes", b_min) when the inputs carry the
   derivative arrays, appended only then, so that the key, the inputs and

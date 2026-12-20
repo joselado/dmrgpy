@@ -251,7 +251,8 @@ stage may nearly double. Two things limit these slopes.
 
 So the rule we propose is a gate, not a smoothing: a Ritz pole whose
 residual is below its adaptive width b r |w| takes that width, and
-every other pole keeps b. `kondo.md` forbids smoothing the T = 0 steps
+every other pole keeps b (five widths since the review of phase 4,
+"Phase 4, measured"). `kondo.md` forbids smoothing the T = 0 steps
 of `get_kondo_spectrum` by the residual. A floor from the residual and
 the pure rule are measured next to the gate, with nkry and nz raised.
 In `zaverage.stm_poles` the kernel acts in xi, so the sensitivity is
@@ -877,7 +878,7 @@ of a deferred TASK. `docs/development.md` 4.8j has the details.
 | seed of a complete hand-over against the exact route, 1 and 2 spins | 1.6e-12 and 2.1e-14 of the resolvent of W r |
 | seed of a whole-block cluster hand-over against the exact route | 4.3e-14 at T = 0, 6.3e-12 at T = 0.03 |
 | head and tail against the exact route, 3 spins, one twist, b = 0.4, largest over all energies | adaptive 0.018 to 0.020, fixed 0.008 of the peak, over six solves on v3 and "python" |
-| v3 against "python" on that head, adaptive and fixed | 3.9e-3 and 8e-4 |
+| v3 against "python" on that head, adaptive (gate at one width) and fixed | 3.9e-3 and 8e-4 |
 | without adaptive, `np.array_equal` against master | 4348 of 4348 arrays |
 
 The width rules were measured on two cases with a reference, at b = 0.4
@@ -965,14 +966,37 @@ curve moved by 1.3e-4 between checks where the adaptive curve moved by
 adaptive call reads the change of the adaptive curve, with the slopes of
 the poles of each check, from the first check at which the fixed curve
 passes on (the slopes cost one application of dH/dx per Ritz vector at
-each such check). On three cluster heads (a dimer on 5 and 7 Wilson
-sites, a trimer on 6, one spin, b = 0.4) the fixed stop ended at 30, 45
-and 25 blocks with the adaptive curve 0.49, 0.028 and 0.23 of its peak
-off that of 80 blocks; the adaptive stop ran to its cap of 60 on all
-three, 1.8e-3, 3.6e-2 and 2.9e-3 off, and said so, since the narrow
-lines move from check to check until the Krylov space resolves them
-(0.03 to 0.49 between checks). An adaptive call so takes more blocks,
-up to the cap, and warns naming nkry where the fixed stop was silent.
+each such check). The log is `phase4_stop.log`.
+
+- Three cluster heads with no join (a dimer on 5 and 7 Wilson sites, a
+  trimer on 6, one spin, b = 0.4): the fixed stop ended at 30, 45 and 25
+  blocks with the adaptive curve 0.49, 0.028 and 0.23 of its peak off
+  that of 80 blocks. The adaptive stop ran to its cap of 60 on all
+  three, 1.8e-3, 3.6e-2 and 2.9e-3 off, and said so (0.03 to 0.49
+  between checks).
+- The dimer of the tests through `cluster_poles`, with its join
+  (w_join 0.287, D = 0.5): the stop fires, at 35 and 30 blocks against
+  25 and 25 fixed, 3.1 s against 2.4 s. Below |w| = 0.25 the adaptive
+  curve at the stop is 1e-4 off that of 80 blocks. Nearer the band edge
+  it is not converged in nkry at all: 0.037 off below 0.45 and 0.11 at
+  0.5, and 80 and 120 blocks with no stop differ by 0.10 at |w| = 0.84,
+  where the fixed curves of 25 and 120 blocks agree to 5e-5. The TASK
+  lines there (|w| = 0.5 to 1.75) have residuals of 0.01 to 0.29 at r of
+  0.03 to 0.4, so their adaptive widths are about their residual: the
+  gate at five widths passes them, the pure rule gives the same curves,
+  and the gate at one width moves too (0.039 between 80 and 120 blocks).
+  The stop accepted a stall of two checks (4.7e-4 and 1.1e-4) after
+  which these lines moved again. Open, for the coordinator: a gate
+  passes a line whose residual is a fraction of its width while the
+  curve at that width still moves.
+- Three spins on a metal (spin route, the head of 7 Wilson sites at
+  maxm 64, m = 3, keep 200), where the certificate only observes: the
+  adaptive change at the last check is 4.9e-2 at nkry 60 and 2.6e-2 at
+  120, so an adaptive call reports converged False and warns naming
+  nkry, where the fixed curve moved by 2e-6 and 6e-8. The observer forms
+  slopes at the last two checks only (`slopes_from`); with slopes at
+  every check the call took 68.5 s at nkry 120, now 28.8 s against
+  15.7 s fixed (16.6 s against 9.8 s at nkry 60).
 
 `window_sens` on the eight twists of the head: 0.85 to 0.99 for the
 tail and 0.63 to 0.87 for TASK. The window holds the pinned steps near
@@ -994,15 +1018,19 @@ The slopes are one application of dH/dx per Ritz vector with weight, 244
 vectors at nkry 60 and 455 to 480 at nkry 120 on the head, and the MPO
 of dH/dx is used uncompressed. On the head one call of `head_tail_poles`
 took 33 to 39 s at nkry 60 and 72 to 81 s at nkry 120, the slopes about
-40% of it.
+40% of it. These were measured before the stop read the adaptive curve;
+the certificate now forms the slopes twice more (at its last two
+checks), and on the cluster route at every check after the fixed curve
+passes, so these shares are lower bounds.
 
 At the gap edge adaptive broadening gives nothing on TASK alone (phase
 0: 1.270 fixed and 1.256 adaptive), since every pole there follows the
 mesh in xi; `zaverage_stm_spectrum` says so in its docstring.
 
-Left for phase 5, besides its own items: the bound of the gate and the
-cost of the adaptive stop at production sizes (it runs to the cap where
-the fixed stop ended early); the head case at the size of
+Left for phase 5, besides its own items: the TASK lines near and above
+the band edge of a cluster head, whose adaptive curve does not converge
+in nkry while the gate passes them (the Krylov stop above); the bound of
+the gate and the cost of the adaptive stop at production sizes; the head case at the size of
 `docs/new_methods/kondo_nrg_mps/README.md` (12 Wilson sites, maxm 160,
 keep 1600, nkry 90 and 150; about 45 minutes per twist, so a Triton
 array of eight twists); the slopes of a truncated head, which no

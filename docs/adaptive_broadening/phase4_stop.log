@@ -1,8 +1,12 @@
-# d22run: job 2201 starts after 0 s: 4 GB, cpus 4, card 0 GB
 dimer nh 5 maxm 24 adaptive False: blocks 30 stopped True; checks (blocks, change, fixed change): [(4, inf, inf), (9, 1.68886, 1.68886), (14, 0.07576, 0.07576), (19, 0.00459, 0.00459), (24, 3e-05, 3e-05), (29, 0.0, 0.0), (30, 0.0, 0.0)]; adaptive curve against 80 blocks 0.4883
 dimer nh 5 maxm 24 adaptive True: blocks 60 stopped False; checks (blocks, change, fixed change): [(4, inf, inf), (9, 1.68886, 1.68886), (14, 0.07576, 0.07576), (19, 0.00459, 0.00459), (24, inf, 3e-05), (29, 0.02671, 0.0), (34, 0.00648, 0.0), (39, 0.16573, 0.0), (44, 0.16469, 0.0), (49, 0.08692, 0.0), (54, 0.25608, 0.0), (60, 0.48814, 0.0)]; adaptive curve against 80 blocks 0.0018
 dimer nh 7 maxm 32 adaptive False: blocks 45 stopped True; checks (blocks, change, fixed change): [(4, inf, inf), (9, 1.0, 1.0), (14, 3.06024, 3.06024), (19, 0.15756, 0.15756), (24, 0.00899, 0.00899), (29, 0.00701, 0.00701), (34, 0.00098, 0.00098), (39, 9e-05, 9e-05), (44, 2e-05, 2e-05), (45, 0.0, 0.0)]; adaptive curve against 80 blocks 0.0275
 dimer nh 7 maxm 32 adaptive True: blocks 60 stopped False; checks (blocks, change, fixed change): [(4, inf, inf), (9, 1.0, 1.0), (14, 3.06024, 3.06024), (19, 0.15756, 0.15756), (24, 0.00899, 0.00899), (29, 0.00701, 0.00701), (34, inf, 0.00098), (39, 0.18511, 9e-05), (44, 0.18137, 2e-05), (49, 0.1309, 0.0), (54, 0.02346, 0.0), (60, 0.02564, 0.0)]; adaptive curve against 80 blocks 0.0363
 trimer nh 6 maxm 32 adaptive False: blocks 25 stopped True; checks (blocks, change, fixed change): [(4, inf, inf), (9, 1.29232, 1.29232), (14, 0.01225, 0.01225), (19, 0.00162, 0.00162), (24, 7e-05, 7e-05), (25, 0.0, 0.0)]; adaptive curve against 80 blocks 0.2322
 trimer nh 6 maxm 32 adaptive True: blocks 60 stopped False; checks (blocks, change, fixed change): [(4, inf, inf), (9, 1.29232, 1.29232), (14, 0.01225, 0.01225), (19, inf, 0.00162), (24, 0.03098, 7e-05), (29, 0.01617, 0.0), (34, 0.0161, 0.0), (39, 0.01012, 0.0), (44, 0.01097, 0.0), (49, 0.02763, 0.0), (54, 0.01359, 0.0), (60, 0.23468, 0.0)]; adaptive curve against 80 blocks 0.0029
-# d22run: job 2201 exit 0 after 8 s, peak 0.20 of 4 GB
+cluster_poles dimer adaptive False: 2.4 s, blocks [25, 25] stopped [True, True] change 1.90e-05 converged True (w_join 0.287)
+cluster_poles dimer adaptive True: 3.0 s, blocks [35, 30] stopped [True, True] change 2.64e-04 converged True (w_join 0.287)
+three spins nkry 60 adaptive False: 9.7 s, change 1.97e-06 converged True
+three spins nkry 60 adaptive True: 16.5 s, change 4.89e-02 converged False
+three spins nkry 120 adaptive False: 15.6 s, change 5.54e-08 converged True
+three spins nkry 120 adaptive True: 28.8 s, change 2.61e-02 converged False
