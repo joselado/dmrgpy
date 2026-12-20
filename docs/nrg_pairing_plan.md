@@ -481,6 +481,56 @@ Left for phase 5: Route B on multiplets (`su2=True` raises, "auto"
 takes the abelian labels), and for the public entry, `ysr` on a chain
 that Route A refuses.
 
+### Phase 5, measured
+
+Route B runs on multiplets in `nrgsu2.py`, with the labels
+(Q mod 2, 2S). With no field the pairing is a spin scalar. The empty
+and the doubly occupied site are both singlets, and
+|up dn> = c^dag_up c^dag_dn |0>, so the pairing of a new site is
+Delta times the identity between the components (l, 0) and (l, 2) of
+every old multiplet l, with no new coefficient and no sign. The SPSU2
+symmetry of NRG Ljubljana says the same: its tables are those of the
+normal case without the charge label. `su2="auto"` takes the route on
+every shell of Route B that carries the total S^+ and records no field.
+Without a pairing `nrgsu2` gives the same 300 arrays to the bit.
+
+Against the abelian labels, truncated at keep 100 and 300 on the
+asymmetric band with potential scattering (one spin, two spins, and a
+level at eps_d = -U/4 with q): the resolvents agree to 2.6e-14 to
+9.4e-14 of their largest value, E_sub to 8e-15 Delta and the drift to
+rounding, at T = 0 and T = Delta/3, and the curves of `pairing_spectrum`
+to 3e-14 (T = 0) and 6.6e-15 (T = Delta/3) of the peak. So the abelian
+cut keeps whole multiplets here too. The untruncated ED tests at zero
+field now run on multiplets, with the same 1.1e-13.
+
+The cost on one spin with potential on the asymmetric band (two twists,
+T = 0, one core):
+
+| keep | abelian Route B | Route B on multiplets |
+|---|---|---|
+| 400 | 1.7 s, 1.13 GB | 0.6 s, 0.54 GB |
+| 1000 | 13.7 s, 5.70 GB | 3.6 s, 2.44 GB |
+| 2000 | did not finish within 10 GB | 17.4 s, 8.44 GB |
+
+The memory of Route B grows fast with keep on both labels; where it
+goes was not measured.
+
+The public entry. The ysr builders record a band that is not symmetric
+in one case only: a lead given by hand, `spin_chain_on_metal(site=[k],
+wilson=(eps, t))`. `kondo_chain` and `spin_chain_on_metal` build the
+flat band, no builder adds potential scattering, and
+`anderson_spin_chain` takes no pairing. So `get_stm_spectrum(submode=
+"NRG")` takes Route B on a lead given by hand, on its own sites and
+once, since it has no mesh to twist (`nz` None or 1). Against ED of the
+untruncated chain (4 Wilson sites with one spin at zero field, 3 with
+two spins in a field) the subgap lines agree to 3.3e-15 in energy and
+4.4e-16 of the sum rule in weight, and the curve in the gap to 3.7e-14
+of its peak. A gapped Anderson level, a `dos` or a potential in the
+public entry need a builder that records them first.
+
+Left: the anomalous function and a superconducting tip (phase 6, item
+E), and the MPS head (phase 7).
+
 ## 9. What was read
 
 NRG Ljubljana (GPL-3.0-or-later, the clone of 2026-12-18): the two docs

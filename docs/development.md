@@ -8774,9 +8774,12 @@ The public entry is `ysr.get_stm_spectrum(submode="NRG")` on a chain with
 a gap. It dispatches to `nrgpairing.chain_stm_spectrum` before the
 refusals of the DMRG head, and `chain_model` reads the model from what the
 builder recorded (`kondo_chain` with a spin 1/2, `spin_chain_on_metal`
-with one spin on one lead in any order, the spins by label, both with
-`wilson_params`), never from a tolerance on the energies; any other chain
-raises and says what it lacks. Every ysr builder stamps the
+with one spin on one lead in any order, the spins by label), never from a
+tolerance on the energies: a band with `wilson_params` takes Route A with
+the twists from its z, and a lead given by hand (`wilson=`, no
+`wilson_params`) takes Route B on `fc.wilson_chain` itself, once (`nz`
+None or 1), whatever its eps_n; any other chain raises and says what it
+lacks. Every ysr builder stamps the
 MultiOperator it set as `fc._built_hamiltonian`, and
 `ysr.check_built_hamiltonian` refuses a chain whose `fc.hamiltonian` is
 neither that object nor a MultiOperator with a zero difference to it in
@@ -8810,9 +8813,34 @@ old code bit for bit. `spectral_poles(env_logz=)` gives the full density
 matrix the partition function of each later site at T, of which env_eps
 is a special case; Route B passes that of eps_k N + Delta (pair + h.c.).
 Its output is that of Route A through `_assemble`, with no mirror and
-the drift partner of the same label. It does not run on multiplets yet
-(phase 5), nor through `ysr.get_stm_spectrum`; the MPS head with a gap
-is phase 7 of the plan (`tests/test_nrg_pairing*.py`).
+the drift partner of the same label. `pairing_spectrum(route="auto")`
+with `wilson=` whose |eps_n|/|t_n| is above `EPS_ROUNDING` takes Route B
+with a warning (`_eps_ratio`, the ratio of `rotated_chain`).
+
+Route B on multiplets (phase 5) is `nrgsu2` with the same modulus: the
+labels (Q mod 2, 2S), `nrgthermo._shifted` in `_reduced`,
+`_components`, `_block_hamiltonian`, `_site_f` and `_carry`, and the
+pairing of a new site as delta times the identity between the
+components (l, 0) and (l, 2) of every old multiplet l. The empty and the
+doubly occupied site are both singlets, and |up dn> = c^dag_up c^dag_dn
+|0>, so no Clebsch-Gordan coefficient and no sign enter; the SPSU2
+symmetry of NRG Ljubljana keeps the tables of the normal case without
+the charge label for the same reason. `nrgsu2.spectral_poles` takes
+`delta` and `env_logz`, `_su2_route` no longer refuses a shell with
+`charge_mod`, and the shells of Route B carry the total S^+
+(`routeb_shell(spin=)`, `anderson_shell(spin=)`, `_xxz_shell(spin=)`
+through `nrgsu2._dense_spin_shell(mod=)`, and
+`fermion_impurity_shell(parity=True)` merges Sp with the blocks), so
+`su2="auto"` runs multiplets at zero field with the isotropic exchange.
+Without delta nrgsu2 is the old code to the bit (300 arrays). Against the
+abelian labels: resolvents 2.6e-14 to 9.4e-14 of their largest value,
+E_sub 8e-15 Delta, curves 3e-14 of the peak, truncated at keep 100 and
+300, at T = 0 and T = Delta/3. Cost on one spin with potential on the
+asymmetric band (two twists, T = 0, one core): 0.6 s and 0.54 GB
+against 1.7 s and 1.13 GB at keep 400, 3.6 s and 2.4 GB against 13.7 s
+and 5.7 GB at keep 1000, and 17.4 s and 8.4 GB at keep 2000, where the
+abelian run did not finish within 10 GB. The MPS head with a gap is phase 7 of
+the plan (`tests/test_nrg_pairing*.py`).
 
 ### 4.8g Several spins on a superconductor: the surrogate bath (`ysrtk/surrogate.py`)
 

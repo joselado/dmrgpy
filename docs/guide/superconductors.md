@@ -215,9 +215,12 @@ a Lorentzian on top of the continuum, as the ED route of
 - `T`: the temperature. At $T>0$ the result is $dI/dV$ with the Fermi
   function of a normal tip.
 
-This needs the symmetric band and spins 1/2 coupled by exchange, with one
-spin on the superconductor. For other models, ED of a short chain is the
-reference.
+This needs spins 1/2 coupled by exchange, with one spin on the
+superconductor. A lead given by hand (`spin_chain_on_metal` with
+`wilson=(eps, t)`) may have any band, symmetric or not: the NRG then
+works on the chain as it is, without the rotation, once on its own sites
+and with no average over meshes. For other models, ED of a short chain is
+the reference.
 
 ## A ground state of definite parity
 

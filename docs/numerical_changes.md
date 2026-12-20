@@ -5179,3 +5179,19 @@ change at keep/2 was 1.6 to 57 times the error against keep 2000, and at
 keep 1000 it was at most 1.9e-6 Delta on nine models; the four runs the
 review of phase 2 found silent (errors 2.6e-4 to 6.7e-2 Delta) now warn.
 The curve itself does not move.
+
+## The 2026-12-20 STM spectrum with a gap by NRG on any band (Route B)
+
+Two calls that raised now return. `ysr.get_stm_spectrum(fc, es,
+submode="NRG")` on `spin_chain_on_metal` with one spin on one lead given
+by hand (`wilson=(eps, t)`) with a gap raised ("a band given by hand");
+it now runs Route B of `docs/nrg_pairing_plan.md`, the physical chain
+with the labels (Q mod 2, 2Sz), once on the sites of the chain, whatever
+its eps_n, and agrees with ED of a short chain to 4e-14 of the peak. The
+twists do not apply there: `nz` is None by default, 4 on a recorded band
+as before and 1 on a lead given by hand, where a larger `nz` raises.
+`nrgpairing.pairing_spectrum(wilson=(eps, t))` with |eps_n|/|t_n| above
+`EPS_ROUNDING` raised in `rotated_chain` under `route="auto"`; it now
+takes Route B with a warning, and `route="A"` still raises. No result of
+Route A or of the normal NRG moves: without a pairing `nrgsu2` and
+`nrgspectral` give the same arrays to the bit.
