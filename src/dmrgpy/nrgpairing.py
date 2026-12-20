@@ -324,6 +324,13 @@ DRIFT_TOL = 1e-4 # error of a peak level, from the last shell and the one two be
 PEAK_WEIGHT = 1e-6 # a subgap peak below this share of the sum rule carries no weight
 INGAP_TOL = 1e-4 # the in-gap background at T = 0, over the sum rule
 KEEP_SUB_TOL = 1e-4 # E_sub_mean at keep against keep/2, over Delta
+# the same two checks for junction_spectrum: two leads converge far more
+# slowly in keep than one bath, and at the default keep 1600 the subgap
+# level moved by 1e-3 to 3e-3 Delta between keep and keep/2 (about 1% of the
+# Andreev level) and the in-gap background was 7e-5 to 2e-4 of the sum
+# rule, on a level at and off its symmetric point and on a doublet
+JUNCTION_SUB_TOL = 1e-2
+JUNCTION_INGAP_TOL = 1e-3
 PEAK_MERGE = 1e-9 # subgap peaks closer than this, in units of Delta, are one
 CONT_POINTS = 8 # points per T of the w grid of the thermal continuum
 DENSITY_ENTRIES = 1 << 22 # points times poles of one block of the kernel (32 MB)
@@ -970,10 +977,17 @@ def _certificate(r, gap, T, sum_rule, om, wt, background, peaks,
                          or omega_N <= stop_omega*(1.0 + 1e-12)))
 
 
-def _warn(cert, T, where, stopped, stacklevel=4):
+def _warn(cert, T, where, stopped, stacklevel=4, junction=False):
     """The warnings of the certificates of one chain or of the worst over
     the twists (pairing_spectrum); stacklevel points at the caller of the
-    entry point, through its decorator."""
+    entry point, through its decorator. junction=True takes the bounds of
+    junction_spectrum (JUNCTION_INGAP_TOL, JUNCTION_SUB_TOL)."""
+    if junction:
+        ingap_tol = ("JUNCTION_INGAP_TOL", JUNCTION_INGAP_TOL)
+        sub_tol = ("JUNCTION_SUB_TOL", JUNCTION_SUB_TOL)
+    else:
+        ingap_tol = ("INGAP_TOL", INGAP_TOL)
+        sub_tol = ("KEEP_SUB_TOL", KEEP_SUB_TOL)
     msg = []
     if stopped and not cert["reached"]:
         msg.append("the chain ends at omega_N = %.3g, above the stop at "
@@ -999,20 +1013,20 @@ def _warn(cert, T, where, stopped, stacklevel=4):
                    "the last shell and the one before (the two chain "
                    "parities): a level at the edge is not resolved, a "
                    "longer chain (lower stop_gap)" % cert["count_change"])
-    if T == 0.0 and not cert["ingap"] <= INGAP_TOL:
+    if T == 0.0 and not cert["ingap"] <= ingap_tol[1]:
         msg.append("the in-gap background at T = 0 is %.3g of the sum rule "
-                   "(INGAP_TOL %g): weight of the early shells inside the "
-                   "gap, raise keep" % (cert["ingap"], INGAP_TOL))
+                   "(%s %g): weight of the early shells inside the "
+                   "gap, raise keep" % ((cert["ingap"],) + ingap_tol))
     if T == 0.0 and len(cert["parities"]) > 1:
         msg.append("the ground manifold holds both parities (elastic "
                    "weight %.3g of the sum rule): the chain sits at the "
                    "singlet-doublet crossing within DEG_TOL omega_N"
                    % cert["elastic"])
     sub = cert.get("keep_change_sub")
-    if sub is not None and not sub <= KEEP_SUB_TOL:
+    if sub is not None and not sub <= sub_tol[1]:
         msg.append("the subgap energy moves by %.3g Delta between keep and "
-                   "keep/2 (KEEP_SUB_TOL %g): it is not converged in keep, "
-                   "raise keep" % (sub, KEEP_SUB_TOL))
+                   "keep/2 (%s %g): it is not converged in keep, "
+                   "raise keep" % ((sub,) + sub_tol))
     if cert["kept_bound"] is not None and not cert["kept_bound"] > 2.0:
         msg.append("a shell below Lambda Delta kept states only up to %.3g "
                    "Delta, below 2 Delta, the top of the bound levels, so a "
@@ -2229,14 +2243,16 @@ def _junction_run(start, names, Dl, G, n, Lambda, D, z, mesh, keep, T, su2,
 
 
 @capabilities.experimental("stm.nrg_junction")
-def junction_spectrum(es, start, Delta, Gamma, tip=None, T=0.0, nz=4, b=0.4,
-                      omega0=None, delta_sub=None, keep=1600,
+def junction_spectrum(es, start, Delta, Gamma, tip=None, T=0.0, nz=None,
+                      b=0.4, omega0=None, delta_sub=None, keep=1600,
                       bins_per_decade=1000, gap_bins=GAP_BINS,
                       spin_factor=None, keep_check=True, info=False, z=0.0,
                       **kwargs):
     """The spectral function of a tip orbital of a cluster between
     superconducting leads (junction_poles), averaged over nz twisted
-    meshes (z + k/nz mod 1, both or all three chains at once), as
+    meshes (z + k/nz mod 1, both or all three chains at once; nz=None is
+    4 for two leads and 6 for three, so that every chain of the
+    interleaved step sees the same meshes), as
     pairing_spectrum: for each mesh the poles binned on the mesh of a
     gapped bath and pairing_curve with b, omega0 and delta_sub. At T = 0
     the result is the continuum, with the subgap peaks as a list (info)
@@ -2257,9 +2273,22 @@ def junction_spectrum(es, start, Delta, Gamma, tip=None, T=0.0, nz=4, b=0.4,
     check over the meshes, with keep_change and keep_change_sub of
     keep_check (a run at keep/2, as in pairing_spectrum); converged; and
     poles, the info of junction_poles of each mesh. Extra keywords go to
-    junction_poles."""
+    junction_poles.
+
+    The checks are those of pairing_spectrum with two bounds of their
+    own, since two leads converge far more slowly in keep than one bath:
+    at the default keep the subgap level moves by 1e-3 to 3e-3 Delta
+    between keep and keep/2, about 1% of the Andreev level, and warns
+    above JUNCTION_SUB_TOL = 1e-2 Delta (keep 800 moves it by 2e-2), and
+    the in-gap background warns above JUNCTION_INGAP_TOL = 1e-3 of the
+    sum rule (7e-5 to 2e-4 at keep 1600). A level that must be known
+    better needs keep 3200 or more, above 4 GB for two leads. Three leads
+    are not converged at the default keep and warn (a free level: the
+    subgap level moved by 2e-2 Delta at keep/2, the background 1.6e-3)."""
     from .ysrtk.zaverage import twists
     K, Dl, G = _junction_leads(start, Delta, Gamma)
+    if nz is None:
+        nz = 4 if K <= 2 else 6
     gap = float(np.min(np.abs(Dl)))
     if gap == 0.0:
         raise ValueError("junction_spectrum draws the continuum of gapped "
@@ -2315,14 +2344,15 @@ def junction_spectrum(es, start, Delta, Gamma, tip=None, T=0.0, nz=4, b=0.4,
         elif (E1 is None) != (E2 is None):
             cert["keep_change_sub"] = np.inf
     out["certificate"] = cert
-    out["converged"] = not _warn(cert, T, "junction_spectrum", True)
+    out["converged"] = not _warn(cert, T, "junction_spectrum", True,
+                                 junction=True)
     if info:
         return es, A, out
     return es, A
 
 
 @capabilities.experimental("stm.nrg_junction")
-def josephson_current(start, Delta, Gamma, phases, lead=None, nz=2, n=None,
+def josephson_current(start, Delta, Gamma, phases, lead=None, nz=None, n=None,
                       Lambda=4.0, D=0.5, z=0.0, mesh="zp", keep=1600, T=0.0,
                       su2="auto", step=None, wilson=None, stop_gap=None,
                       keep_check=True, info=False):
@@ -2352,9 +2382,12 @@ def josephson_current(start, Delta, Gamma, phases, lead=None, nz=2, n=None,
     its slope). Without truncation it is dF/dphi_c of the finite chain,
     exactly.
 
-    The accuracy. Two twists (nz = 2) put the current of a free level at
-    Lambda = 4 within 0.3% of the continuum (BdG of the same chains: 0.8%
-    on one twist, 0.07% on four), and the interleaved step at keep 800
+    The accuracy. nz=None takes two twists for two leads and three for
+    three: with the twists of the interleaved step (lead c at
+    z + c/(2K)) the current of a free level at Lambda = 4 is then 0.2%
+    and 0.06% from the continuum (BdG of the same chains; two leads 0.7%
+    on one twist and 0.07% on four, three leads 1.7% on two twists), and
+    the interleaved step at keep 800
     within 0.5% of the untruncated chain on every twist; a doublet level
     converges more slowly in keep (3% at keep 800, below 1% at keep 1600,
     the default), since its current is a small part of the bond.
@@ -2367,7 +2400,11 @@ def josephson_current(start, Delta, Gamma, phases, lead=None, nz=2, n=None,
     meshes over the largest current, warns above CURRENT_SUM_TOL. The sum
     is a lower bound of the errors and the keep check the main one: with
     three leads at keep 1600 the sum was 3e-3 for errors of 2 to 9%,
-    which keep/2 moves by about 0.14.
+    which keep/2 moves by about 0.14. Near a 0-pi transition the current
+    is small and its sign is the point, which a change relative to the
+    largest current does not see; parity_change counts the phases and
+    meshes where the parity of the ground state differs between keep and
+    keep/2, and any warns.
 
     Returns (phases, I), I = dF/dphi_c in the energy unit of the cluster
     (the current in units of 2e/hbar), and with info=True (phases, I,
@@ -2375,8 +2412,8 @@ def josephson_current(start, Delta, Gamma, phases, lead=None, nz=2, n=None,
     the meshes); I_z, the current of lead c on each mesh; E_gs and
     parity, the ground energy and the fermion parity of the ground state
     (0 even, 1 odd; a 0-pi transition changes it) on each mesh;
-    current_sum, keep_change, converged, su2 (the route taken) and
-    leads. The other keywords are those of junction_poles; no tip
+    current_sum, keep_change, parity_change, converged, su2 (the route
+    taken) and leads. The other keywords are those of junction_poles; no tip
     operator is computed."""
     from .ysrtk.zaverage import twists
     K, Dl, G = _junction_leads(start, Delta, Gamma)
@@ -2388,6 +2425,8 @@ def josephson_current(start, Delta, Gamma, phases, lead=None, nz=2, n=None,
     if K < 2:
         raise ValueError("a Josephson current needs two leads at least; "
                          "with one lead the phase is a gauge")
+    if nz is None:
+        nz = 2 if K == 2 else 3
     phases = np.atleast_1d(np.asarray(phases, dtype=float))
     gaps = np.abs(Dl)
     zs = [(z + dz) % 1.0 for dz in twists(nz)]
@@ -2410,19 +2449,28 @@ def josephson_current(start, Delta, Gamma, phases, lead=None, nz=2, n=None,
     scale = float(np.max(np.abs(cur), initial=0.0))
     out = dict(current=np.mean(cur, axis=0), I_z=cur[:, :, lead], E_gs=E,
                parity=par, z=zs, su2=routes == {True}, keep_change=None,
+               parity_change=None,
                current_sum=(max(sums)/scale if scale > 0.0 and sums
                             else 0.0),
                leads=dict(Delta=Dl, Gamma=G, gap=gaps, lead=lead))
     if keep_check and keep is not None:
-        _, I2 = josephson_current(start, Delta, Gamma, phases, lead=lead,
-                                  nz=nz, n=n, Lambda=Lambda, D=D, z=z,
-                                  mesh=mesh, keep=max(1, keep//2), T=T,
-                                  su2=su2, step=step, wilson=wilson,
-                                  stop_gap=stop_gap, keep_check=False)
+        with warnings.catch_warnings(): # the check run warns through out
+            warnings.simplefilter("ignore", RuntimeWarning)
+            _, I2, half = josephson_current(
+                start, Delta, Gamma, phases, lead=lead, nz=nz, n=n,
+                Lambda=Lambda, D=D, z=z, mesh=mesh, keep=max(1, keep//2),
+                T=T, su2=su2, step=step, wilson=wilson, stop_gap=stop_gap,
+                keep_check=False, info=True)
         if scale > 0.0:
             out["keep_change"] = float(np.max(np.abs(I - I2)))/scale
+        out["parity_change"] = int(np.sum(par != half["parity"]))
     kc, cs = out["keep_change"], out["current_sum"]
     bad = []
+    if out.get("parity_change"):
+        bad.append("the parity of the ground state differs between keep "
+                   "and keep/2 at %d of the phases and meshes, so a 0-pi "
+                   "transition is not converged in keep"
+                   % out["parity_change"])
     if kc is not None and not kc <= CURRENT_TOL:
         bad.append("the current changes by %.2g of its largest value "
                    "between keep and keep/2, above CURRENT_TOL = %g"

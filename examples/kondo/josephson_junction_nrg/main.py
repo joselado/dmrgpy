@@ -15,20 +15,21 @@ cu = np.kron([[0.0, 1.0], [0.0, 0.0]], np.eye(2)) # d_up on |n_up n_dn>
 cd = np.kron(np.diag([1.0, -1.0]), [[0.0, 1.0], [0.0, 0.0]]) # d_dn
 nu, nd = cu.T @ cu, cd.T @ cd
 Delta, Gamma = 0.1, 0.03 # gap of both leads, width of the level from each
-phases = np.linspace(0.0, 2.0*np.pi, 9)
+phases = np.linspace(0.0, np.pi, 7) # the current is odd in phi
 
 for U in [0.0, 0.25]:
     H = -U/2*(nu + nd) + U*nu @ nd # the level at its symmetric point
     # the level couples to lead 0 (v) and to lead 1 (v2)
     E, F, ops = nrgspectral.dense_cluster_blocks(H, [cu], [cd], v=0, v2=0, tips={"d": 0})
     st = nrgspectral.fermion_impurity_shell(E, F, ops, parity=True)
+    # one twisted mesh (nz=1) to keep it short; the default nz=2 is closer to the continuum
     (ph, I, info) = nrgpairing.josephson_current(st, (Delta, Delta), (Gamma, Gamma), phases,
-                                                 nz=1, D=1.0, keep=800, info=True)
+                                                 nz=1, D=1.0, info=True)
     print("U =", U, " parity of the ground state:", info["parity"][0])
     if U == 0.0:
-        assert np.all(I[1:4] > 0.0) # 0 junction
+        assert np.all(I[1:-1] > 0.0) # 0 junction
     else:
-        assert np.all(I[1:4] < 0.0) # pi junction
+        assert np.all(I[1:-1] < 0.0) # pi junction
     plt.plot(ph, I, "o-", linewidth=2, label="U = %g" % U)
 plt.axhline(0.0, color="k", linewidth=0.5)
 plt.xlabel("phase difference phi")

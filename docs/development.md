@@ -8929,10 +8929,28 @@ step (its current -1.52e-3, -1.58e-3 and -1.62e-3 at keep 400, 800 and
 1600, against -1.62e-3 of the pair step at keep 800, z = 0). So the
 junction calls take step="interleaved" for two and three leads and keep
 1600 by default (`_junction_sites`), and the pair step stays a choice.
-The current of one Lambda = 4 chain is 0.8% from the continuum (BdG on
-long chains at Lambda 1.2 and 1.3, which agree to 1e-5), 0.27% averaged
-over two twists and 0.07% over four, so `josephson_current` takes
-nz = 2.
+The interleaved step puts chain c at z + c/(2K), so with nz twists
+chain 0 sees z + k/nz and chain c those shifted by c/(2K), and only a
+multiple of 2K gives every chain the same meshes. The current of a free
+level at Lambda = 4 against the continuum (BdG on long chains at Lambda
+1.3, four twists): two leads 0.74, 0.20, 0.10, 0.07 and 0.02% at nz =
+1, 2, 3, 4 and 6; three leads 0.8, 1.7, 0.06, 0.34 and 0.02% at nz = 1,
+2, 3, 4 and 6. So `josephson_current` takes nz = 2 for two leads and 3
+for three (nz=None), and `junction_spectrum` 4 and 6, where every chain
+sees the same meshes. At its defaults `junction_spectrum` moved the
+subgap level by 1e-3 to 3e-3 Delta between keep 1600 and 800 (a free
+level at and off its symmetric point, a doublet), against the 1e-4 Delta
+of `KEEP_SUB_TOL`, which was measured on one bath, and the in-gap
+background was 7e-5 to 2e-4 of the sum rule; so the junction takes its
+own bounds, `JUNCTION_SUB_TOL` = 1e-2 Delta (keep 800 moved the level by
+2e-2) and `JUNCTION_INGAP_TOL` = 1e-3, and its Andreev levels are good to
+about 1% at the default keep. A free level on three leads at the defaults
+(nz = 6) warns on both (2.1e-2 Delta and 1.6e-3, the levels of the six
+meshes 0.0249 to 0.0290), as it should: three leads are not converged
+at keep 1600, and keep 3200 does not fit in 4 GB. The keep check of `josephson_current` also
+compares the parity of the ground state at keep and keep/2
+(`parity_change`), since near a 0-pi transition the current is small and
+a change relative to the largest current does not see its sign.
 
 ### 4.8g Several spins on a superconductor: the surrogate bath (`ysrtk/surrogate.py`)
 

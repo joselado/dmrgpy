@@ -2226,7 +2226,16 @@ NOT judge a step or a keep at z = 0 alone: on the zp mesh at z > 0 the
 first hoppings do not fall, and the pair step, 0.2% off at z = 0, was 26%
 off at z = 0.25 at keep 400; the interleaved step at keep 1600 is the
 default (0.2 to 2.2% in the Andreev level, 0.3% in the current, over four
-twists). (5) The conversion to multiplets takes a complex shell
+twists). That step puts chain c at z + c/(2K), so the default nz is 2 and
+3 for the current and 4 and 6 for the spectrum (two and three leads); do
+NOT take nz = 2 for three leads, 1.7% off the continuum against 0.06% at
+nz = 3. `junction_spectrum` has its own bounds, `JUNCTION_SUB_TOL` = 1e-2
+Delta and `JUNCTION_INGAP_TOL` = 1e-3: at keep 1600 the subgap level
+moved by 1e-3 to 3e-3 Delta at keep/2 on three models, and the one-bath
+`KEEP_SUB_TOL` warned on every default call. The keep check of
+`josephson_current` compares the parity of the ground state too
+(`parity_change`), since near a 0-pi transition the change relative to
+the largest current does not see the sign. (5) The conversion to multiplets takes a complex shell
 (`nrgsu2.multiplets` with adjoints, `_as_array`), so `su2="auto"` runs the
 junction on multiplets at zero field, 4 to 5 times faster than the abelian
 route with the same numbers (`tests/test_nrg_junction.py`).
