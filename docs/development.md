@@ -9377,18 +9377,28 @@ Y = U^T Q, dH/dx is applied to them in stacks by `apply_many_flat`, and
 the diagonal is read off, one application per Ritz vector. dH/dx is the
 MPO of the derivatives of the Wilson chain (`nrgmps.chain_derivative`,
 the derivatives from one `wilson_chain_dz` of the whole chain at its
-twist, `nrgmps.chain_dz`), used as the backend builds it, not
-compressed. The tangent space moves with x through the ground state,
-which adds to the slope a term bounded by the residual of the Ritz
-vector, so a slope is good only on a converged pole. The residual is
+twist, `nrgmps.chain_dz`), summed over the baths of a chain of several
+(`nrgmps.bath_derivative`, fc.channels: the builders store
+`wilson_params` only when every bath is one chain at one twist), used
+as the backend builds it, not compressed. A Ritz vector is not an eigenstate of H and the tangent
+space moves with x through the ground state, so the slope differs from
+that of the level by a term of the order of the residual of the full H:
+the Krylov residual, which the gate reads, and the part of H|y> outside
+the tangent space, which the truncation of the head leaves and nothing
+reads (r of a Zeeman pole 0.274 at the full bond dimension, 0.455 at
+half of it, with the Krylov space exhausted). The Krylov residual is
 that of `block_krylov(residual=True)` on the heads, and |beta u[m-1]| on
 the Lanczos route (`lanczos(tail=)`, `poles(info=)`), beta the norm the
 last step leaves outside the space. So the width of a TASK pole is gated
 (`zaverage.task_sensitivity`, `TASK_RULE = "gate"`, the author's pick):
-a pole whose residual, in the variable of the kernel, is below its
-adaptive width b_k x takes its r, every other pole keeps b. The rules
-"floor" (the width at least the residual) and "pure" are kept for the
-measurement of the plan only.
+a pole whose residual, in the variable of the kernel, is below
+`GATE_WIDTHS` = 5 of its adaptive widths, 5 b_k x, takes its r, every
+other pole keeps b. The residual is the energy spread of the Ritz
+vector, which scales with the band and not with the pole: at one width
+the gate held the Zeeman step of TASK alone at the fixed curve up to
+nkry 300 (the plan, "Phase 4, measured"). The rules "floor" (the width
+at least the residual) and "pure" are kept for the measurement of the
+plan only.
 
 - TASK alone. `taskdmrg.get_poles(derivative=)` returns `slope` and
   `residual` (`session_poles(terms_d=)`, `correlator_poles(Wd=)`), and
@@ -9396,9 +9406,11 @@ measurement of the plan only.
   `zaverage_stm_spectrum(adaptive=True, b_min=)` read them. Above a gap
   the kernel acts in xi = sqrt(w^2 - Delta^2), so r = |w dw/dx|/xi^2
   (`pole_sensitivity`), xi^2 formed as (|w| - Delta)(|w| + Delta); where
-  its rounding, 2|w| `POLE_ROUNDING` max|w|, is above `XI_SENS_TOL` of
-  xi^2, the pole takes r = 1, the value at the edge, where every pole
-  follows the mesh in xi. Subgap poles stay Lorentzians.
+  its error, 2|w| dw with dw the larger of the rounding
+  `POLE_ROUNDING` max|w| and the Ritz residual of the pole (`residual=`),
+  is above `XI_SENS_TOL` of xi^2, the pole takes r = 1, the value at the
+  edge, where every pole follows the mesh in xi. Subgap poles stay
+  Lorentzians.
 - The heads. `nrgmps.task_inputs(derivative=)` adds `Wd`, the arrays of
   dH/dx, and `task_poles_from_inputs` then gives the slope of every pole
   whose Ritz vector carries weight (`SLOPE_WEIGHT`), NaN for the others,
@@ -9422,17 +9434,31 @@ measurement of the plan only.
   certificates of `_phase_b`). `window_sens` is the |W|-weighted
   geometric mean of r of the tail and of the TASK poles in the window of
   the join (`nrgmps.window_sensitivity`), a certificate with no reference
-  and no bound. An adaptive call reads its Krylov stop (`_TaskStop`, the
+  and no bound. The gate and the widths read one b_min, the one the call
+  broadens with (`_gated`, `_curves`, `stm_spectrum`, `cluster_didv`).
+- The Krylov stop. An adaptive call reads its stop (`_TaskStop`, the
   stop of the cluster route and the observer of the spin route) at its
-  own b in place of `CHECK_B`, with the fixed kernel: a line narrower
-  than b passes the gate only with a residual below its width.
-- The deferred route. The key of a TASK result (`_tip_task_key`)
-  carries the flag "slopes" when the inputs carry the derivative arrays,
-  appended only then, so that the key, the inputs and the pending object
-  of a call without adaptive are those of before, and the phase dict
-  holds `adaptive` and `dz` only with adaptive, as the pending object
-  holds the constants of the slopes, the gate and the widths
-  (`_FINISH_ADAPTIVE`) only then. An adaptive call on a head without
+  own b and b_min in place of `CHECK_B`, on the adaptive curve: the
+  poles of each check at the r of their slopes through the gate. The
+  slopes of a check are formed only from the first check at which the
+  fixed curve passes tol on (`_TaskStop(adaptive=True)`;
+  `task_poles_from_inputs` hands the stop a function that forms them,
+  and `block_krylov(stop_store=True)` the store it reads), so a check
+  before costs what it did. The fixed curve moved by 1.3e-4 between
+  checks where the adaptive one moved by 2e-3 to 1.8e-2; on small
+  cluster heads the adaptive stop runs to its cap where the fixed one
+  ended at half of it, and warns naming nkry (`_change_text` words an
+  adaptive change read at one check only).
+- The keys and the deferred route. The key of a TASK result
+  (`_tip_task_key`) carries ("slopes", b_min) when the inputs carry the
+  derivative arrays, appended only then, so that the key, the inputs and
+  the pending object of a call without adaptive are those of before. The
+  inline cache of `tip_task_poles` adds a digest of the terms of the
+  derivative (`_operator_digest`): with the flag alone a second
+  derivative on one head got the slopes of the first. The phase dict
+  holds `adaptive`, `dz` and `b_min` only with adaptive, as the pending
+  object holds the constants of the slopes, the gate and the widths
+  (`_FINISH_ADAPTIVE`, with `GATE_WIDTHS` and `KERNEL_CUT`) only then. An adaptive call on a head without
   derivatives (a chain given by hand, no `wilson_dz`) warns,
   saves no arrays, and finishes with r = 1 on every TASK pole and a
   second warning.

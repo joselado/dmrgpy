@@ -13,12 +13,16 @@ states against the Krylov stage.
 spins on a metal, the DMRG head and the NRG tail (nrgmps.head_tail_poles),
 the steps at Js in the head, pinned. Each twist writes its poles and those
 of the exact route (head="exact") to phase4_<case>_<z>.npz; "table" reads
-them all and broadens them with every rule. "cont" writes the reference
+them all and broadens them with every rule, in the window of the pinned
+lines (WINDOWS), against the continuum. "cont" writes the reference
 of the continuum, the exact route at NZ_CONT twists, "diag" prints r
-and the residual of the heaviest TASK poles near the pinned lines, and
-"gates" the share of the pinned weight each bound of the gate passes. The
-npz files are not kept in git; the logs phase4_task.log, phase4_head.log
-and phase4_table.log are the record.
+and the residual of the heaviest TASK poles near the pinned lines,
+"gates" the share of the pinned weight each bound of the gate passes,
+and "stops" the Krylov stop of the cluster route, fixed and adaptive. The
+npz files are not kept in git; the logs phase4_task.log, phase4_head.log,
+phase4_table.log and phase4_stop.log are the record. The poles of TASK
+alone at nkry 20 to 100 (case "tasklow") come from the review of phase
+4, at the twists of "task".
 """
 import os
 import sys
@@ -143,118 +147,95 @@ def continuum(case):
                     for k in range(NZ_CONT)], axis=0)
 
 
-RULES = ("fixed", "gate", "floor", "pure")
+RULES = ("fixed", "gate", "gate1", "floor", "pure")
+# the window of the pinned lines, where TASK acts: the Zeeman step at B on
+# TASK alone, the steps of the spins near Js on the head; the maximum over
+# all energies sits elsewhere (in the tail of the head) and ranks nothing
+WINDOWS = {"task": (0.03, 0.1), "head": (0.03, 0.4)}
 
 
-def _curve(om, wt, sens, wN, floor, rule, residual):
+def _rule_sens(rule, om, sens, res, wN):
+    """The r every rule broadens the poles with: None for the fixed kernel,
+    gate1 the gate at one width (the bound before 2026-12-20), the others
+    zaverage.task_sensitivity (the gate at GATE_WIDTHS widths)."""
     if rule == "fixed":
-        sn = None
-    elif residual is None:
-        sn = sens
-    else:
-        w0 = ns._curve_omega0(om, 0.0, wN, None, True)
-        sn = za.task_sensitivity(om, sens, residual, B_KERNEL, w0, rule=rule)
-    return ns.curve(ES, om, wt, T=0.0, omega_N=wN, b=B_KERNEL, floor=floor,
-                    sens=sn)
+        return None
+    w0 = ns._curve_omega0(om, 0.0, wN, None, True)
+    if rule == "gate1":
+        bk = ns.adaptive_widths(B_KERNEL, sens, om, w0)
+        return np.where(np.abs(res) < bk*np.abs(om), sens, 1.0)
+    return za.task_sensitivity(om, sens, res, B_KERNEL, w0, rule=rule)
 
 
-def table(case):
+def _load(case):
     files = sorted(f for f in os.listdir(HERE)
                    if f.startswith("phase4_%s_" % case) and f.endswith(".npz")
                    and not f.endswith("_cont.npz"))
-    if not files:
-        return
-    data = {float(f[len("phase4_%s_" % case):-4]): dict(np.load(
+    return {float(f[len("phase4_%s_" % case):-4]): dict(np.load(
         os.path.join(HERE, f))) for f in files}
+
+
+def table(case, cont=None):
+    """Every rule against the continuum (phase4_<cont>_cont.npz, cont the
+    case by default) in the window of the pinned lines: the largest
+    difference there over the peak of the continuum. case "tasklow" holds
+    the poles of TASK alone at nkry 20 to 100 (the review of phase 4)."""
+    data = _load(case)
+    if not data:
+        return
+    cont = cont or case
+    C = continuum(cont)
+    # the exact route of every twist, from the files of cont when the poles
+    # of case do not carry it (the review saved it at one twist only)
+    ex = {z: (d if "exact_omega" in d else _load(cont)[z])
+          for z, d in data.items()}
     zs = sorted(data)
-    p = TASK if case == "task" else HEAD
-    C = continuum(case)
-    print("\n%s: twists %s" % (case, zs))
-    for nkry in p["nkry"]:
-        for nz in (2, 4, 8):
+    nks = sorted(int(k[len("omega_"):]) for k in data[zs[0]]
+                 if k.startswith("omega_") and k[len("omega_"):].isdigit())
+    lo_w, hi_w = WINDOWS["task" if cont == "task" else "head"]
+    print("\n%s: twists %s, window %g < |w| < %g" % (case, zs, lo_w, hi_w))
+    for nkry in nks:
+        for nz in (4, 8):
             sub = [z for z in zs if abs(z*nz - round(z*nz)) < 1e-9]
             if len(sub) != nz:
                 continue
             curves = {rule: [] for rule in RULES}
-            ref = {"fixed": [], "adaptive": []}
-            if case == "task":
-                low = 30.0*max(float(data[z]["t_last"]) for z in sub)
-            else:
-                low = 0.0
-            wNs = [float(data[z]["exact_omega_N"]) for z in sub]
-            floor = ns.FLOOR*max(wNs)
+            exact = []
+            low = (30.0*max(float(data[z]["t_last"]) for z in sub)
+                   if "t_last" in data[sub[0]] else 0.0)
+            floor = ns.FLOOR*max(float(ex[z]["exact_omega_N"]) for z in sub)
             for z in sub:
-                d = data[z]
-                ex = (d["exact_omega"], d["exact_weight"])
-                ref["fixed"].append(_curve(*ex, None, float(d["exact_omega_N"]),
-                                           floor, "fixed", None))
-                ref["adaptive"].append(_curve(*ex, d["exact_sens"],
-                                              float(d["exact_omega_N"]),
-                                              floor, "pure", None))
+                d, e = data[z], ex[z]
+                exact.append(ns.curve(ES, e["exact_omega"], e["exact_weight"],
+                                      T=0.0, omega_N=float(e["exact_omega_N"]),
+                                      b=B_KERNEL, floor=floor,
+                                      sens=e["exact_sens"]))
                 om, wt = d["omega_%d" % nkry], d["weight_%d" % nkry]
                 res = d["residual_%d" % nkry]
-                if case == "task":
+                if "slope_%d" % nkry in d: # TASK alone
                     sens = za.pole_sensitivity(om, d["slope_%d" % nkry])[0]
                     wN = float(d["t_last"])
                 else:
                     sens = d["sens_%d" % nkry]
                     wN = float(d["omega_N_%d" % nkry])
                 for rule in RULES:
-                    curves[rule].append(_curve(om, wt, sens, wN, floor, rule,
-                                               res))
+                    curves[rule].append(ns.curve(
+                        ES, om, wt, T=0.0, omega_N=wN, b=B_KERNEL,
+                        floor=floor, sens=_rule_sens(rule, om, sens, res,
+                                                     wN)))
             sel = np.abs(ES) > max(low, floor)
-            line = "nkry %d nz %d:" % (nkry, nz)
-            cont = []
-            for rule in RULES:
-                A = np.mean(curves[rule], axis=0)
-                R = np.mean(ref["fixed" if rule == "fixed" else "adaptive"],
-                            axis=0)
-                peak = np.max(np.abs(R[sel]))
-                err = np.abs(A - R)[sel]/peak
-                line += "  %s max %.3f at %.2g rms %.3f" % (
-                    rule, np.max(err), ES[sel][np.argmax(err)],
-                    np.sqrt(np.mean(err**2)))
-                if C is not None:
-                    cpk = np.max(np.abs(C[sel]))
-                    cerr = np.abs(A - C)[sel]/cpk
-                    cont.append("%s %.3f rms %.3f" % (
-                        rule, np.max(cerr), np.sqrt(np.mean(cerr**2))))
-            Rf = np.mean(ref["fixed"], axis=0)
-            Ra = np.mean(ref["adaptive"], axis=0)
-            line += "  (exact adaptive vs fixed %.3f)" % (
-                np.max(np.abs(Ra - Rf)[sel])/np.max(np.abs(Rf[sel])))
-            print(line)
-            if cont:
-                Ra_c = np.abs(Ra - C)[sel]/np.max(np.abs(C[sel]))
-                print("    against the continuum (exact, fixed, nz %d, b nz "
-                      "of nz = 4): %s; exact adaptive %.3f" % (
-                          NZ_CONT, ", ".join(cont), np.max(Ra_c)))
-            # how much of the TASK weight the gate narrows
-            nar, pin, tot = 0.0, 0.0, 0.0
-            for z in sub:
-                d = data[z]
-                om, wt = d["omega_%d" % nkry], np.abs(d["weight_%d" % nkry])
-                res = d["residual_%d" % nkry]
-                if case == "task":
-                    sens = za.pole_sensitivity(om, d["slope_%d" % nkry])[0]
-                    wN = float(d["t_last"])
-                    on = np.ones(len(om), bool)
-                else:
-                    sens, wN = d["sens_%d" % nkry], float(d["omega_N_%d"
-                                                             % nkry])
-                    on = res > 0.0 # the TASK poles
-                w0 = ns._curve_omega0(om, 0.0, wN, None, True)
-                g = za.task_sensitivity(om, sens, res, B_KERNEL, w0)
-                pinned = on & (np.clip(sens, ns.R_MIN, ns.R_MAX) < 0.9)
-                tot += np.sum(wt[on])
-                pin += np.sum(wt[pinned])
-                nar += np.sum(wt[pinned & (g < 0.9)])
-            print("    TASK weight with r < 0.9: %.3f, of it through the "
-                  "gate: %.3f" % (pin/tot, nar/max(pin, 1e-300)))
-    secs = np.array([[data[z]["seconds_%d" % n][:2] for n in p["nkry"]]
-                     for z in zs])
-    print("seconds (Krylov, slopes) per nkry, summed over twists:",
-          secs.sum(axis=0).tolist())
+            win = sel & (np.abs(ES) > lo_w) & (np.abs(ES) < hi_w)
+            pk = np.max(np.abs(C[sel]))
+            off = lambda A: np.max(np.abs(A - C)[win])/pk
+            print("nkry %d nz %d: %s; exact route adaptive %.4f" % (
+                nkry, nz, ", ".join("%s %.4f" % (rule, off(np.mean(
+                    curves[rule], axis=0))) for rule in RULES),
+                off(np.mean(exact, axis=0))))
+    if "seconds_%d" % nks[0] in data[zs[0]]:
+        secs = np.array([[data[z]["seconds_%d" % n][:2] for n in nks]
+                         for z in zs])
+        print("seconds (Krylov, slopes) per nkry, summed over twists:",
+              secs.sum(axis=0).tolist())
 
 
 def diag(case, z=0.0, lo=0.03, hi=0.2, top=12):
@@ -331,16 +312,73 @@ def gates():
                             np.exp(np.sum(ew*re)/np.sum(ew))))
 
 
+def stops():
+    """The Krylov stop of the cluster route, fixed against adaptive, on
+    three cluster heads (one spin of the tip, b = B_KERNEL, no join): the
+    blocks at the stop, the change at every check (adaptive and fixed),
+    and the adaptive curve of the poles returned against that of 80
+    blocks."""
+    sys.path.insert(0, os.path.join(HERE, "..", "..", "tests"))
+    from dmrgpy import nrgclustermps as ncm, wilsonchain
+    from test_impurity_cluster_nrg import CLUSTERS
+    from test_nrgclustermps import hcluster
+    grid = np.concatenate([-np.geomspace(2.0, 1e-3, 120),
+                           np.geomspace(1e-3, 2.0, 120)])
+
+    def acurve(p):
+        om, wt = np.asarray(p["omega"]), np.asarray(p["weight"])
+        r = za.pole_sensitivity(om, p["slope"])[0]
+        w0 = ns._curve_omega0(om, 0.0, None, None, True)
+        g = za.task_sensitivity(om, r, np.asarray(p["residual"]), B_KERNEL,
+                                w0)
+        return ns.curve(grid, om, wt, T=0.0, b=B_KERNEL, sens=g)
+    kw = dict(Lambda=2.0, band=(-0.5, 0.5), z=0.3, mesh="zp")
+    eps, t = wilsonchain.wilson_chain(14, **kw)
+    de, dt = wilsonchain.wilson_chain_dz(14, **kw)
+    for name, nh, maxm, nf in (("dimer", 5, 24, 5), ("dimer", 7, 32, 5),
+                               ("trimer", 6, 32, 7)):
+        np.random.seed(7)
+        v = [1.0, 0.0] if name == "dimer" else [1.0, 0.0, 0.0]
+        fc = ncm.cluster_head_chain(hcluster(CLUSTERS[name]), v, 0.17,
+                                    eps[:nh], t[:nh - 1], mu=0.3, maxm=maxm,
+                                    nsweeps=10, itensor_version="python")
+        c, _ = ncm.sector_state(fc, nf)
+        nw = len(c.wilson)
+        d = nrgmps.chain_derivative(c, c.wilson, de[:nw], dt[:nw - 1])
+        inp = ncm._head_task_inputs(c, [0], derivative=d)
+        x = dict(inp["spins"][0][0], Ms=inp["Ms"], Ws=inp["Ws"],
+                 Wd=inp["Wd"])
+        ref = acurve(nrgmps.task_poles_from_inputs(x, nkry=80))
+        for adaptive in (False, True):
+            st = ncm._TaskStop(inp["hmax"], ncm.TASK_TOL, None, None, "fade",
+                               0.0, B_KERNEL, adaptive=adaptive)
+            p = nrgmps.task_poles_from_inputs(x, nkry=60, stop=st,
+                                              every=ncm.TASK_EVERY)
+            st(p)
+            print("%s nh %d maxm %d adaptive %s: blocks %d stopped %s; "
+                  "checks (blocks, change, fixed change): %s; adaptive "
+                  "curve against 80 blocks %.4f" % (
+                      name, nh, maxm, adaptive, int(p.get("blocks", -1)),
+                      p["stopped"], [(k["blocks"], round(k["change"], 5),
+                                      round(k["change_fixed"], 5))
+                                     for k in st.checks],
+                      np.max(np.abs(acurve(p) - ref))/np.max(np.abs(ref))),
+                  flush=True)
+
+
 if __name__ == "__main__":
     what = sys.argv[1]
     if what == "table":
         table("task")
+        table("tasklow", cont="task")
         table("head")
     elif what == "cont":
         for case in sys.argv[2:]:
             run_cont(case)
     elif what == "gates":
         gates()
+    elif what == "stops":
+        stops()
     elif what == "diag":
         diag("task", 0.0, 0.03, 0.08)
         diag("head", 0.0, 0.05, 0.2)
