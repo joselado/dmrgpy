@@ -17,6 +17,8 @@ paths:
   - "src/dmrgpy/nrgthermo.py"
   - "src/dmrgpy/nrgspectral.py"
   - "src/dmrgpy/nrgclustermps.py"
+  - "src/dmrgpy/nrgpairing.py"
+  - "src/dmrgpy/nrgsu2.py"
   - "tests/test_nrg*.py"
   - "tests/test_open_wilson_chain.py"
   - "tests/test_audit_*kondo*.py"

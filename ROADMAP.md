@@ -366,11 +366,12 @@ model-specific rows:
      `docs/time_evolution_improvement_plan.md`.
    - **Methods of NRG Ljubljana and of Zitko's other codes** (2026-12-19):
      the zp mesh for any density of states and two spins on one metal
-     (done that day; plans for B and C written with the author's picks
-     in `docs/adaptive_broadening_plan.md` and `docs/nrg_pairing_plan.md`), a Richardson
-     island with a charging energy, adaptive broadening, pairing in the
-     exact NRG, the self-energy estimator, the quasiparticle expansion
-     and matrix Wilson chains. What each gives, its source and license,
+     (done that day), adaptive broadening and pairing in the exact NRG
+     (built 2026-12-20 and 21, `docs/adaptive_broadening_plan.md` and
+     `docs/nrg_pairing_plan.md`; left: the anomalous function with E and
+     the MPS head with a gap), a Richardson island with a charging
+     energy, the self-energy estimator, the quasiparticle expansion and
+     matrix Wilson chains. What each gives, its source and license,
      and its test are in `docs/nrg_ljubljana_methods_plan.md`.
 
 ## Pointers for extending a backend

@@ -225,8 +225,15 @@ spectra, quantitatively), and the `autotune` tool of NRG Ljubljana.
    Lambda = 2, the mean mesh 1.9e-2.
 2. D, the Richardson island. Small, MPS, no new solver.
 3. B, adaptive broadening on the exact route, after a Fable review of the
-   width rule.
-4. C, pairing in the exact NRG, designed by Fable, built by Opus.
+   width rule. Built on 2026-12-20 and 21, phases 0 to 5 of
+   `docs/adaptive_broadening_plan.md`, on the exact route, several baths,
+   spin multiplets and the TASK heads; `adaptive="auto"` is the default
+   of `impurity_didv`, `shared_bath_didv` and `stm_spectrum` for nz >= 2.
+4. C, pairing in the exact NRG, designed by Fable, built by Opus. Built on
+   2026-12-20, phases 1 to 5 of `docs/nrg_pairing_plan.md` (Route A, the
+   rotated frame, and Route B, the parity labels, on abelian labels and
+   multiplets, public through `ysr.get_stm_spectrum(submode="NRG")`);
+   phase 6 waits for E and phase 7 (the MPS head) needs its own plan.
 5. E, the self-energy estimator.
 6. F and G only if a physics question needs them.
 
