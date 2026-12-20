@@ -206,7 +206,14 @@ _ROWS_BEFORE_GATE = (
                      "test_two_spin_channels_on_the_pair_step_give_the_"
                      "motion_of_their_poles",
                      "tests/test_nrg_adaptive_routes.py::"
-                     "test_multiplets_take_the_seed_of_a_spin_cluster")),
+                     "test_multiplets_take_the_seed_of_a_spin_cluster",
+                     # phase 4: the DMRG head (2026-12-20)
+                     "tests/test_nrg_adaptive_task.py::"
+                     "test_the_seed_of_a_complete_hand_over_is_the_exact_"
+                     "route",
+                     "tests/test_nrg_adaptive_task.py::"
+                     "test_the_head_tail_route_against_the_exact_route_on_"
+                     "three_spins")),
     Capability("esr.spectrum", 4, (_Y, _Y, _U), ("get_esr_spectrum",),
                functions=("esrstm:get_esr_spectrum",), experimental=True),
     Capability("dynamical.ex", 4, _ALL),
@@ -517,7 +524,14 @@ _ROWS_SINCE_GATE = (
                      "tests/test_nrgclustermps.py::"
                      "test_joined_basis_with_task_against_the_exact_route",
                      "tests/test_nrgclustermps_api.py::"
-                     "test_cluster_poles_against_the_exact_shell")),
+                     "test_cluster_poles_against_the_exact_shell",
+                     # adaptive broadening (2026-12-20)
+                     "tests/test_nrg_adaptive_task.py::"
+                     "test_the_seed_of_a_whole_block_cluster_hand_over_is_"
+                     "the_exact_route",
+                     "tests/test_nrg_adaptive_task.py::"
+                     "test_a_deferred_task_with_and_without_the_derivative_"
+                     "arrays")),
 )
 
 CAPABILITIES = {}

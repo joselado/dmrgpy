@@ -286,19 +286,14 @@ def test_the_exact_route_of_ysr_is_that_of_stm_spectrum():
     assert np.max(np.abs(A - B)) < 1e-10*np.max(np.abs(B))
 
 
-@pytest.mark.parametrize("where", ["gap", "dmrg_head"])
-def test_adaptive_is_refused_where_no_slopes_are_carried(where):
-    """A gapped bath (its xi sensitivity is not built) and the hand-over
-    of a DMRG head (its shell has no seed of the slopes)."""
+def test_adaptive_is_refused_where_no_slopes_are_carried():
+    """A gapped bath of the exact route: its xi sensitivity is not built
+    (the hand-over of a DMRG head carries its seed since phase 4,
+    tests/test_nrg_adaptive_task.py)."""
     with pytest.raises(ValueError):
-        if where == "gap":
-            from dmrgpy import wilsonchain as wc
-            eps, t = wc.wilson_chain(6, Lambda=2.5, mesh="zp")
-            de, dt = wc.wilson_chain_dz(6, Lambda=2.5, mesh="zp")
-            st = ns.spin_cluster_shell(ns=1, JK=0.2, eps0=eps[0])
-            ns.spectral_poles(st, eps[1:], t, keep=40, gap=0.05, gap_bins=8,
-                              adaptive=True, dz=(de[1:], dt), seed=[de[0]])
-        else:
-            from dmrgpy import ysr
-            fc = ysr.kondo_chain(6, J=0.3, Lambda=4.0, mesh="zp")
-            ysr.get_stm_spectrum(fc, ES, submode="NRG", adaptive=True)
+        from dmrgpy import wilsonchain as wc
+        eps, t = wc.wilson_chain(6, Lambda=2.5, mesh="zp")
+        de, dt = wc.wilson_chain_dz(6, Lambda=2.5, mesh="zp")
+        st = ns.spin_cluster_shell(ns=1, JK=0.2, eps0=eps[0])
+        ns.spectral_poles(st, eps[1:], t, keep=40, gap=0.05, gap_bins=8,
+                          adaptive=True, dz=(de[1:], dt), seed=[de[0]])

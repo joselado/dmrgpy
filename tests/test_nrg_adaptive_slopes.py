@@ -490,26 +490,30 @@ def test_wilson_without_its_derivative_falls_back_to_r_one():
     assert np.all(r.sens == 1.0)
 
 
-def test_the_cluster_route_refuses_slopes_before_the_head_chain(monkeypatch):
-    """The hand-over shell of the cluster route has no seed of its slopes
-    yet, so cluster_poles refuses adaptive=True before the head chain is
-    built and before any solve."""
+def test_the_cluster_route_refuses_derivatives_it_builds_itself(
+        monkeypatch):
+    """cluster_poles builds the derivatives of its chain (wilson_dz) and
+    the hand-over its seed, so dz, seed and wilson_dz given by hand are
+    refused before the head chain is built and before any solve
+    (adaptive=True itself is served since phase 4)."""
     from dmrgpy import nrgclustermps
     from test_nrgclustermps_api import GAMMA, KW, TIPS, V, _never
 
     def refuse(*args, **kwargs):
         raise AssertionError("a solver was called before the refusal")
     monkeypatch.setattr(nrgclustermps, "charge_scan", refuse)
-    kw = dict(KW, itensor_version="python", adaptive=True)
-    with pytest.raises(TypeError):
-        nrgclustermps.cluster_poles(_never, V, GAMMA, TIPS, **kw)
+    for extra in (dict(dz=(np.zeros(3), np.zeros(3))), dict(seed=[0.0]),
+                  dict(wilson_dz=(np.zeros(3), np.zeros(2)))):
+        kw = dict(KW, itensor_version="python", adaptive=True, **extra)
+        with pytest.raises(TypeError):
+            nrgclustermps.cluster_poles(_never, V, GAMMA, TIPS, **kw)
 
 
 def test_the_hand_over_tail_refuses_slopes_before_the_head_is_read():
-    """tail_poles and head_tail_poles pass their keywords to
-    spectral_poles, where dz would start from a hand-over shell with a
-    zero seed: both refuse it before they read the head (a bare object
-    stands for it)."""
+    """tail_poles and head_tail_poles build the derivatives of their tail
+    and the seed of the hand-over shell from wilson_dz, so dz given by
+    hand, which would start from a seed it does not match, is refused
+    before they read the head (a bare object stands for it)."""
     import types
     from dmrgpy import nrgclustermps
     c = types.SimpleNamespace()

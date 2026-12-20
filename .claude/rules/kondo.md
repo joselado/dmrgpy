@@ -1833,10 +1833,10 @@ from keep 1000. d/e = -1 at a fixed point holds on a free chain
 (2e-7) but not for an impurity without particle-hole symmetry, whose
 fixed-point spectrum depends on z (5e-3 on a siam, 2e-2 on a free
 moment, carried and by differences alike), so it is no rounding
-floor; `SLOPE_FLOOR` stays 0. The hand-over route of `nrgclustermps`
-refuses adaptive, dz and seed (`_refuse_slopes` in `tail_poles`,
-`head_tail_poles` and `_check_extra`) until its shell gets a seed
-(phase 4) (`tests/test_nrg_adaptive_slopes.py`).
+floor; `SLOPE_FLOOR` stays 0. The hand-over routes build dz and the
+seed of their shell from `wilson_dz` since phase 4, so `_refuse_slopes`
+(`tail_poles`, `head_tail_poles`, `_check_extra`) refuses dz and seed
+given by hand only (`tests/test_nrg_adaptive_slopes.py`).
 
 **Adaptive broadening, phase 2 (2026-12-20).** `impurity_didv`,
 `stm_spectrum` and `ysr.get_stm_spectrum(submode="NRG", head="exact")`
@@ -1902,6 +1902,56 @@ the pending groups of every shell to the Lehmann sum, which held 77 MB at
 keep 1000 against 11 MB. The device route does not carry the slopes:
 adaptive runs on the host with a warning, since no PyTorch is installed
 where the route could be run (`tests/test_nrg_adaptive_routes.py`).
+
+**Adaptive broadening on the TASK side, phase 4 (2026-12-20)**, the
+plan's sections "The TASK side" and "Phase 4, measured". The slope of a
+Ritz pole is <alpha|dH/dx|alpha> - <GS|dH/dx|GS> (`task.ritz_slopes`),
+dH/dx the MPO of the derivatives of ONE `wilson_chain_dz` of the whole
+chain at its twist, sliced for TASK, the block of the hand-over and the
+tail (`nrgmps.chain_dz`, `chain_derivative`); do NOT take the derivative
+of the head chain alone, whose default nint is not that of the tail (the
+prefix rule of the tail above). A Ritz vector is not an eigenstate of
+H and the tangent space moves with x through the ground state, so the
+slope is off by about the residual of the FULL H: the Krylov residual,
+and the part of H|y> outside the tangent space, which truncation leaves
+at zero Krylov residual (r of the Zeeman pole of a Kondo spin on 5
+Wilson sites: 0.274 exact at maxm 32, 0.455 at 16; do NOT call the
+slope bounded by the Krylov residual). The width of a TASK pole is
+gated: it takes its r only when its Ritz residual is below `GATE_WIDTHS`
+= 5 of its adaptive widths, and keeps b otherwise
+(`zaverage.task_sensitivity`, the author's pick of 2026-12-19, the bound
+decided on the review of 2026-12-20). The gate is no smoothing of a step
+by its residual, which the paragraph on unconverged TASK poles forbids: a
+pole above the bound keeps the fixed width, never a wider one. Do NOT go
+back to one width: the residual is the energy spread of a Ritz vector,
+which scales with the band and not with the pole, and at one width the
+Zeeman step of TASK alone stayed at the fixed curve up to nkry 300 (0.21
+of the peak off the continuum in its window, 0.043 at five widths from
+nkry 100 on). Read a rule in the window of the pinned lines, never as
+the maximum over all energies, which sits in the tail of a head. The
+Krylov stop of an adaptive call reads the change of the ADAPTIVE curve,
+with the slopes of each check from the first check where the fixed curve
+passes on; do NOT go back to the fixed curve at b, which moved by 1.3e-4
+where the adaptive curve moved by 2e-3 to 1.8e-2. The stop is no
+certificate near the band edge yet: on the test dimer it fired at 35
+blocks with its curve 0.11 off 80 blocks there (1e-4 below half the
+band), the TASK lines above the band having residuals about their
+adaptive width, which the gate passes (open). The gate reads b, so
+the results carry the raw r and the residual (0 for a tail pole) and the
+gate is applied where they are broadened. The seed of a hand-over shell is the block
+matrix of dH/dx (`handover_shell(dH=)`, `StartShell.D`), with the flip
+rule +1 at any field; with a complete basis the tail is the exact route
+to 1.6e-12. The key of a TASK result carries ("slopes", b_min) only when
+its inputs carry the derivative arrays, so a key, the inputs and a
+pending object without adaptive are those of before (checked with
+`np.array_equal`, 4348 arrays); do NOT append the flag always. The inline
+cache of a head also keys a digest of the derivative, since slopes
+depend on it. dH/dx of a chain of several baths sums every channel
+(`nrgmps.bath_derivative`). Above a gap a pole whose xi^2 is below the
+error of its energy, the larger of its rounding and its Ritz residual,
+takes r = 1 (`pole_sensitivity(residual=)`; with rounding alone the two
+deepest poles of 16 sites at maxm 64 had r 0.78 and 1.13 for 1)
+(`tests/test_nrg_adaptive_task.py`).
 
 ## The durable rules of the 2026-11-21 hunt, as CLAUDE.md stated them
 

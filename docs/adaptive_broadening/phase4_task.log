@@ -1,0 +1,12 @@
+# d22run: job 2117 starts after 0 s: 4 GB, cpus 4, card 0 GB
+task z=0 nkry=100: Krylov 36.8 s, slopes 15.6 s
+task z=0 nkry=300: Krylov 132.2 s, slopes 46.9 s
+# d22run: job 2117 exit 0 after 270 s, peak 0.68 of 4 GB
+# d22run: job 2127 starts after 0 s: 4 GB, cpus 6, card 0 GB
+task z=0.5 nkry=100: Krylov 37.3 s, slopes 16.2 s
+task z=0.5 nkry=300: Krylov 136.6 s, slopes 49.5 s
+task z=0.25 nkry=100: Krylov 37.5 s, slopes 15.9 s
+task z=0.25 nkry=300: Krylov 138.8 s, slopes 48.7 s
+task z=0.75 nkry=100: Krylov 36.2 s, slopes 15.3 s
+task z=0.75 nkry=300: Krylov 142.2 s, slopes 50.2 s
+# d22run: job 2127 exit 0 after 848 s, peak 0.71 of 4 GB

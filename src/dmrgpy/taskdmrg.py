@@ -100,7 +100,7 @@ def _python_state(s):
 
 def session_poles(self,terms_i,terms_j,terms_idag,nkry,variance=False,
         terms_ij=None,pad_bonds=None,expand_bonds=None,expand_rounds=1,
-        es=None,delta=None,rounds_info=None):
+        es=None,delta=None,rounds_info=None,terms_d=None,slope_info=None):
     """(w, weights, elastic, variances, dim) on the chain's session, which
     must hold the ground state (groundstate.ground_state_on_session).
     With terms_ij, the terms of the product A*B, a sixth entry is
@@ -117,7 +117,10 @@ def session_poles(self,terms_i,terms_j,terms_idag,nkry,variance=False,
     arrays: on "python" the arrays of the chain's state
     (chain._mps_arrays_lpr), on 3 those of the session's own export, on
     julia_live those of mpsjulialive/arrays.jl. On julia_live the operator
-    arguments may be MultiOperators instead of terms (_julia_mpo)."""
+    arguments may be MultiOperators instead of terms (_julia_mpo).
+    terms_d (None by default), the terms of dH/dx, puts the slope and the
+    residual of every pole into the dict slope_info
+    (task.correlator_poles, Wd)."""
     s = self._session
     from .pyitensor import task
     task.check_expansion_keywords(pad_bonds,expand_bonds,expand_rounds)
@@ -127,10 +130,11 @@ def session_poles(self,terms_i,terms_j,terms_idag,nkry,variance=False,
         Wb = _julia_mpo_arrays(self,terms_j)
         Wadag = (None if terms_idag is None
                  else _julia_mpo_arrays(self,terms_idag))
+        Wd = None if terms_d is None else _julia_mpo_arrays(self,terms_d)
         ws,wt,var,dim = task.correlator_poles(Ms,Ws,Wb,Wadag,nkry,variance,
                 pad_bonds=pad_bonds,expand_bonds=expand_bonds,
                 expand_rounds=expand_rounds,es=es,delta=delta,
-                rounds_info=rounds_info)
+                rounds_info=rounds_info,Wd=Wd,slope_info=slope_info)
         elastic = _julia_vev(self,terms_i,wf)*_julia_vev(self,terms_j,wf)
         if terms_ij is None: return ws,wt,complex(elastic),var,dim
         return (ws,wt,complex(elastic),var,dim,
@@ -141,16 +145,18 @@ def session_poles(self,terms_i,terms_j,terms_idag,nkry,variance=False,
         Wb = task.mpo_arrays(s._mpo(terms_j))
         Wadag = (None if terms_idag is None
                  else task.mpo_arrays(s._mpo(terms_idag)))
+        Wd = None if terms_d is None else task.mpo_arrays(s._mpo(terms_d))
     else:
         wf = s.gs_wavefunction()
         Ms = s.mps_site_arrays(wf)
         Ws = s.mpo_site_arrays(s.hamiltonian_mpo())
         Wb = _v3_arrays(s,terms_j)
         Wadag = None if terms_idag is None else _v3_arrays(s,terms_idag)
+        Wd = None if terms_d is None else _v3_arrays(s,terms_d)
     ws,wt,var,dim = task.correlator_poles(Ms,Ws,Wb,Wadag,nkry,variance,
             pad_bonds=pad_bonds,expand_bonds=expand_bonds,
             expand_rounds=expand_rounds,es=es,delta=delta,
-            rounds_info=rounds_info)
+            rounds_info=rounds_info,Wd=Wd,slope_info=slope_info)
     elastic = s.vev(terms_i,wf)*s.vev(terms_j,wf)
     if terms_ij is None: return ws,wt,complex(elastic),var,dim
     return ws,wt,complex(elastic),var,dim,complex(s.vev(terms_ij,wf))
@@ -723,7 +729,7 @@ def _int_pad(pad_bonds):
 
 
 def get_poles(self,name=None,i=0,j=0,nkry=100,variance=False,pad_bonds=None,
-        expand_bonds=None,expand_rounds=1,es=None,delta=None):
+        expand_bonds=None,expand_rounds=1,es=None,delta=None,derivative=None):
     """The discrete poles of <GS|A delta(w-H+E0) B|GS> in the tangent space.
 
     Returns a dict with "omega" (poles relative to E0), "weight" (complex,
@@ -795,7 +801,15 @@ def get_poles(self,name=None,i=0,j=0,nkry=100,variance=False,pad_bonds=None,
     state_error = variance/(delta * spread) and state_ok, state_error at
     most task.STATE_TOL. get_poles does not warn on either;
     dynamical_correlator does, with a TaskRoundsWarning whose text also
-    goes into the dict as "warning"."""
+    goes into the dict as "warning".
+
+    derivative (None by default), a MultiOperator dH/dx of a parameter x
+    of H, adds "slope", the Hellmann-Feynman derivative dw/dx of every
+    pole, <alpha|dH/dx|alpha> - <GS|dH/dx|GS> (task.ritz_slopes),
+    "residual", the residual norm of its Ritz vector, which bounds the
+    term the slope leaves out (the tangent space moves with x), and
+    "slope_seconds", the time of the slopes; the adaptive broadening of
+    ysrtk.zaverage reads them. Not with expand_rounds="auto"."""
     _check_backend(self)
     from .pyitensor.task import check_expansion_keywords,auto_rounds
     check_expansion_keywords(pad_bonds,expand_bonds,expand_rounds)
@@ -828,11 +842,17 @@ def get_poles(self,name=None,i=0,j=0,nkry=100,variance=False,pad_bonds=None,
         select = variance
         variance = lambda w,x: (select(w,x) if np.sum(np.abs(x))
                 > WEIGHT_FLOOR*scale else np.zeros(len(w),dtype=bool))
+    if derivative is not None and rounds is not None:
+        raise ValueError("get_poles: the slopes (derivative=) are not taken "
+                "with expand_rounds=\"auto\"")
+    sinfo = None if derivative is None else {}
     ws,wt,el,var,dim,ab = session_poles(self,terms(A),terms(B),Adag,
             int(nkry),variance=variance,terms_ij=terms(A*B),
             pad_bonds=pad_bonds,expand_bonds=expand_bonds,
             expand_rounds=expand_rounds,es=es,delta=delta,
-            rounds_info=rounds)
+            rounds_info=rounds,
+            terms_d=None if derivative is None else terms(derivative),
+            slope_info=sinfo)
     missing = ab-el-complex(np.sum(wt))
     if rounds is not None:
         # a curve that a conserved charge forbids has no peak to be off by
@@ -862,8 +882,13 @@ def get_poles(self,name=None,i=0,j=0,nkry=100,variance=False,pad_bonds=None,
             "space the whole Hilbert space."
             %(abs(missing),ab.real if ab.imag==0 else abs(ab)),
             RuntimeWarning,stacklevel=3)
-    return dict(omega=ws,weight=wt,elastic=el,variance=var,dimension=dim,
+    out = dict(omega=ws,weight=wt,elastic=el,variance=var,dimension=dim,
             missing_weight=missing,scale=scale,rounds=rounds)
+    if sinfo is not None:
+        out.update(slope=sinfo["slope"],residual=sinfo["residual"],
+                   slope_seconds=sinfo["seconds"],
+                   krylov_seconds=sinfo["krylov_seconds"])
+    return out
 
 
 def dynamical_correlator(self,es=np.linspace(-1.,10,100),delta=1e-1,

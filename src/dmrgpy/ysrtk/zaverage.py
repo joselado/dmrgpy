@@ -376,9 +376,124 @@ def bdg_chain_dos(es, n, Delta, Lambda=4.0, D=1.0, nz=4, b=0.4, omega0=None,
     return A
 
 
+# Adaptive broadening of TASK poles (docs/adaptive_broadening_plan.md, "The
+# TASK side" and "Phase 4, measured")
+POLE_ROUNDING = 1e-13 # the rounding of a pole energy, in units of the
+# largest |w| of the poles: an eigenvalue of the projected matrix, whose
+# entries are of the order of the band
+XI_SENS_TOL = 1e-2 # r in xi is taken where the rounding of xi^2 = w^2 -
+# gap^2 is below this share of it, and r = 1 (a pole that follows the mesh,
+# as every pole at the gap edge does) elsewhere
+TASK_RULES = ("gate", "floor", "pure") # the width rules of TASK poles
+TASK_RULE = "gate" # the rule every route takes (task_sensitivity); the
+# other two are there for the measurement of "Phase 4, measured"
+GATE_WIDTHS = 5.0 # the gate passes a TASK pole whose Ritz residual is
+# below this many of its adaptive widths, res < GATE_WIDTHS b_k x: the
+# residual is the energy spread of a Ritz vector, of the size of the band
+# and not of the pole, and at one width the gate held the Zeeman step of
+# TASK alone at the fixed curve up to nkry 300 ("Phase 4, measured")
+
+
+def pole_sensitivity(omega, slope, gap=0.0, residual=None):
+    """The sensitivity r of every pole to the twist, in the variable of
+    the kernel of broaden_poles: |dw/dx|/|w| at gap 0, and in xi =
+    sqrt(w^2 - gap^2) above the gap, r = |d ln xi/dx| = |w dw/dx|/xi^2;
+    x = z ln(Lambda), so r = 1 for a pole that follows the mesh. A subgap
+    pole (a Lorentzian of broaden_poles), a pole at w = 0 and a pole whose
+    slope is not a number (a Ritz vector of no weight, whose slope TASK
+    does not form) take r = 1.
+
+    xi^2 is formed as (|w| - gap)(|w| + gap), whose error is that of
+    |w| - gap: 2|w| dw, with dw the error of the pole energy, the larger
+    of its rounding, POLE_ROUNDING max|w|, and of its Ritz residual
+    (residual, None for poles with none: the residual bounds the distance
+    of a Ritz energy to an eigenvalue of the projected matrix). Where
+    2|w| dw is above XI_SENS_TOL xi^2 the pole sits on the gap edge closer
+    than its energy is known (phase 0 lost 9e-7 of r there on BdG levels
+    at xi = 1e-5 Delta from rounding alone, and TASK on 16 sites at maxm
+    64 put the two deepest poles 1.8e-6 and 7.9e-7 off, at 2.1e-6 and
+    4.6e-5 above the gap, with r 0.779 and 1.133 for 1), and it takes
+    r = 1, which is right at the edge, where every pole follows the mesh
+    in xi (0.86 to 1.24 measured, "Phase 0, measured"). Returns (r,
+    unresolved), the number of poles set to 1 that way."""
+    w = np.abs(np.asarray(omega, dtype=float))
+    sl = np.abs(np.asarray(slope, dtype=float))
+    gap = abs(float(gap))
+    r = np.ones(len(w))
+    if len(w) == 0:
+        return r, 0
+    fin = np.isfinite(sl)
+    if gap == 0.0:
+        on = (w > 0.0) & fin
+        r[on] = sl[on]/w[on]
+        return r, 0
+    xi2 = (w - gap)*(w + gap)
+    dw = np.full(len(w), POLE_ROUNDING*float(np.max(w)))
+    if residual is not None:
+        res = np.abs(np.asarray(residual, dtype=float))
+        dw = np.maximum(dw, np.where(np.isfinite(res), res, np.inf))
+    cont = (w > gap) & fin
+    ok = cont & (xi2 > 2.0*w*dw/XI_SENS_TOL)
+    r[ok] = w[ok]*sl[ok]/xi2[ok]
+    return r, int(np.sum(cont & ~ok))
+
+
+def task_sensitivity(omega, sens, residual, b, omega0, gap=0.0, b_min=None,
+                     rule=None):
+    """The sensitivity each TASK pole is broadened with, from its own r
+    (sens, of pole_sensitivity) and the residual of its Ritz vector, at
+    the width b of a pole that follows the mesh. A Ritz energy w with
+    residual res has an eigenvalue within res of it, so in the variable x
+    of the kernel (|w|, or xi above a gap) its place is known to
+    res |w|/x. rule:
+
+    - "gate" (the default, the author's pick of 2026-12-19, with the
+      bound of 2026-12-20): a pole whose residual is below GATE_WIDTHS
+      of its adaptive widths, GATE_WIDTHS b_k x with b_k of
+      nrgspectral.adaptive_widths at r, takes r; every other pole keeps
+      r = 1, the width b. The residual is the energy spread of the Ritz
+      vector, which scales with the band and not with the pole, so a
+      bound of one width held most of the pinned weight at b until the
+      Krylov space was far larger than the curve needs.
+    - "floor": the width is at least the residual, r -> max(r, res/(b x)),
+      at most 1 for a pole with r < 1.
+    - "pure": r as it is, whatever the residual.
+
+    rule=None takes TASK_RULE, "gate". The gate does not smooth a Krylov step by its residual: a pole that
+    fails it keeps the fixed width it had without adaptive broadening.
+    Subgap poles (|w| <= gap) take 1. Returns the array of sens."""
+    from .. import nrgspectral
+    if rule is None:
+        rule = TASK_RULE
+    if rule not in TASK_RULES:
+        raise ValueError("rule must be one of %s, got %r" % (TASK_RULES,
+                                                             rule))
+    if b_min is None:
+        b_min = nrgspectral.B_MIN
+    w = np.abs(np.asarray(omega, dtype=float))
+    r = np.asarray(sens, dtype=float)
+    res = np.abs(np.asarray(residual, dtype=float))
+    gap = abs(float(gap))
+    x = np.sqrt(np.maximum((w - gap)*(w + gap), 0.0)) if gap > 0.0 else w
+    out = np.ones(len(w))
+    on = (x > 0.0) & (w > gap)
+    if not np.any(on):
+        return out
+    rx = res[on]*w[on]/x[on] # the residual in the variable of the kernel
+    if rule == "pure":
+        out[on] = r[on]
+    elif rule == "floor":
+        lo = np.minimum(1.0, rx/(b*x[on]))
+        out[on] = np.where(r[on] >= 1.0, r[on], np.maximum(r[on], lo))
+    else:
+        bk = nrgspectral.adaptive_widths(b, r[on], x[on], omega0, b_min)
+        out[on] = np.where(rx < GATE_WIDTHS*bk*x[on], r[on], 1.0)
+    return out
+
+
 def stm_poles(fc, imp=None, site=None, U=0.0, nkry=300, operators=None,
               parity="auto", pad_bonds=None, expand_bonds=None,
-              expand_rounds=1, width=None, variance=None):
+              expand_rounds=1, width=None, variance=None, slopes=False):
     """Discrete poles of dI/dV, A(w) of ysr.py's module docstring, from
     taskdmrg.get_poles: the electron part (X, X^dag) at +omega and the
     hole part (X^dag, X) at -omega, summed over the tip spin. imp and
@@ -442,7 +557,17 @@ def stm_poles(fc, imp=None, site=None, U=0.0, nkry=300, operators=None,
     then also holds "variance" (NaN for the poles that were not checked)
     and "loose_poles", the flagged lines. variance=True computes it for
     every pole, False for none, and then nothing is checked; with an int
-    pad_bonds it is not checked, since the padding inflates it."""
+    pad_bonds it is not checked, since the padding inflates it.
+
+    slopes=True also returns "slope", dw/dx of every pole (x = z
+    ln(Lambda), the shift of the mesh), the Hellmann-Feynman derivative of
+    the Ritz energy with dH/dx summed over the Wilson chains of fc
+    (nrgmps.bath_derivative: the chain must store its wilson_params, which
+    the builders store only when every bath is one chain at one twist),
+    with the sign of the pole (a hole pole at -w
+    moves as -dw/dx), "residual", the residual norm of its Ritz vector, and
+    "slope_seconds", the time the slopes took, next to "krylov_seconds",
+    that of the Lanczos runs (taskdmrg.get_poles, derivative=). zaverage_stm_spectrum(adaptive=True) reads them."""
     import warnings
     from .. import taskdmrg
     from ..ysr import tunneling_operators, refuse_dmrg_on_paired_leads
@@ -472,12 +597,24 @@ def stm_poles(fc, imp=None, site=None, U=0.0, nkry=300, operators=None,
         fc, pinfo = paritystate.parity_ground_state(fc)
     if operators is None:
         operators = tunneling_operators(fc, U=U, **where)
+    derivative = None
+    if slopes:
+        from .. import nrgmps
+        # dH/dx sums the derivative of every Wilson chain of fc: with only
+        # the first, two baths gave a W-mean r of 0.339 for 0.454
+        derivative = nrgmps.bath_derivative(fc)
+        if derivative is None:
+            raise ValueError("stm_poles: slopes=True needs the derivatives "
+                             "of the Wilson chain, which a chain given by "
+                             "hand (wilson=) does not store")
     if variance is None:
         variance = False if not checked or pad_bonds == "full" else (
             lambda w, x: taskdmrg.checked_poles(
                 w, x, taskdmrg.weight_shares(w, x, width_of(w)), width_of(w)))
     om, wt, var, missing, elastic, rule = [], [], [], 0.0, 0.0, 0.0
+    sl, res, seconds, kseconds = [], [], 0.0, 0.0
     scale = 0.0 # of the weights, for the floor of the check
+    extra = {} if derivative is None else dict(derivative=derivative)
     for X in operators:
         Xd = X.get_dagger()
         for pair, sign in (((Xd, X), 1.0), ((X, Xd), -1.0)):
@@ -485,7 +622,12 @@ def stm_poles(fc, imp=None, site=None, U=0.0, nkry=300, operators=None,
                                    variance=variance,
                                    pad_bonds=pad_bonds,
                                    expand_bonds=expand_bonds,
-                                   expand_rounds=expand_rounds)
+                                   expand_rounds=expand_rounds, **extra)
+            if derivative is not None:
+                sl.append(sign*np.asarray(p["slope"], float))
+                res.append(np.asarray(p["residual"], float))
+                seconds += p["slope_seconds"]
+                kseconds += p["krylov_seconds"]
             om.append(sign*np.asarray(p["omega"], float))
             wt.append(np.real(p["weight"]))
             scale = max(scale, p["scale"])
@@ -526,6 +668,9 @@ def stm_poles(fc, imp=None, site=None, U=0.0, nkry=300, operators=None,
             % (missing, np.sum(np.abs(wt))), RuntimeWarning, stacklevel=2)
     out = dict(omega=om, weight=wt, missing_weight=missing, elastic=elastic,
                variance=var, loose_poles=loose)
+    if derivative is not None:
+        out.update(slope=np.concatenate(sl), residual=np.concatenate(res),
+                   slope_seconds=seconds, krylov_seconds=kseconds)
     if pinfo is not None:
         out["parity"] = pinfo
     if probe is not None:
@@ -569,7 +714,8 @@ def zaverage_stm_spectrum(n, es, J=0.2, Delta=0.0, Lambda=4.0, D=1.0, nz=4,
                           maxm=64, nsweeps=20, nkry=300, continuum_norm=True,
                           operators=None, parity_gap=False, parity="auto",
                           pad_bonds=None, expand_bonds=None,
-                          expand_rounds=1, **kwargs):
+                          expand_rounds=1, adaptive=False, b_min=None,
+                          **kwargs):
     """dI/dV(eV) at the energies es, z-averaged over nz meshes
     (z = k/nz), each a ysr.kondo_chain(n, J=J, Delta=Delta, Lambda=Lambda,
     z=z) solved by DMRG with maxm and nsweeps, its poles from TASK
@@ -603,6 +749,20 @@ def zaverage_stm_spectrum(n, es, J=0.2, Delta=0.0, Lambda=4.0, D=1.0, nz=4,
     a parity mixture takes the sector route of parity=True. pad_bonds,
     expand_bonds and expand_rounds go to stm_poles. Extra keywords go to kondo_chain.
 
+    adaptive=True gives every continuum pole its own width in xi
+    (adaptive broadening, docs/adaptive_broadening_plan.md): r = |d ln
+    xi/dx| from the slope of the pole (stm_poles(slopes=True),
+    pole_sensitivity), through the gate of task_sensitivity (a pole whose
+    Ritz residual is above its adaptive width keeps b), and the width
+    nrgspectral.adaptive_widths(b, r, xi, omega0, b_min) (b_min default
+    nrgspectral.B_MIN); b stays the width of a pole that follows the mesh,
+    and subgap poles stay Lorentzians of delta_sub. The pairing does not
+    depend on z. At the gap edge it gains nothing: the map to xi is
+    already the adaptive kernel of the BCS dispersion, and every pole there
+    follows the mesh in xi (A/A_Shiba at 0.03 Delta 1.270 fixed and 1.256
+    adaptive at b = 0.4, "Phase 0, measured"). The slopes cost one
+    application of dH/dx per Ritz vector (info["slope_seconds"]).
+
     Returns (es, A, info): info["z"] the twists, and per z
     info["subgap"] (dict omega, weight of the subgap poles),
     info["missing_weight"], info["elastic"] (see stm_poles),
@@ -610,6 +770,9 @@ def zaverage_stm_spectrum(n, es, J=0.2, Delta=0.0, Lambda=4.0, D=1.0, nz=4,
     info["reaches_gap"], info["A_z"] (the spectrum of that one mesh, with
     the same normalization as A), with parity_gap info["E_ysr"], and with
     parity info["parity"] (the sector energies, 2Sz -> energy). With
+    adaptive, info["sens"] (the r each pole was broadened with, after the
+    gate), info["unresolved"] (the poles on the gap edge whose r was set to
+    1, pole_sensitivity) and info["slope_seconds"], per z. With
     parity="auto" the lists stay one entry per z: info["parity"] holds the
     sector energies of a mesh that tripped and None for one that did not,
     info["E0"] the sector E0 of a mesh that tripped and the plain E0
@@ -631,6 +794,14 @@ def zaverage_stm_spectrum(n, es, J=0.2, Delta=0.0, Lambda=4.0, D=1.0, nz=4,
                 reaches_gap=[], parity=[])
     if parity == "auto":
         info["parity_probe"] = []
+    if adaptive:
+        from .. import nrgspectral
+        if b_min is None:
+            b_min = nrgspectral.B_MIN
+        info.update(sens=[], unresolved=[], slope_seconds=[])
+    elif b_min is not None:
+        raise ValueError("zaverage_stm_spectrum: b_min is the smallest width "
+                         "of adaptive broadening; pass adaptive=True")
     from .. import taskdmrg
     loose = []
     for z in info["z"]:
@@ -664,14 +835,28 @@ def zaverage_stm_spectrum(n, es, J=0.2, Delta=0.0, Lambda=4.0, D=1.0, nz=4,
                           pad_bonds=pad_bonds, expand_bonds=expand_bonds,
                           expand_rounds=expand_rounds,
                           width=_pole_width(fc, None, b=b, omega0=omega0,
-                                            gap=Delta, delta_sub=delta_sub))
+                                            gap=Delta, delta_sub=delta_sub),
+                          slopes=bool(adaptive))
         loose += found
         t_last = fc.t_last # the last hopping, on the mesh of the chain
         norm = fc.dos_factor if continuum_norm else 1.0
         w0 = omega0
         if w0 is None: # the energy resolution of this chain
             w0 = _default_omega0(p["omega"], Delta, t_last)
-        Az, sub = broaden_poles(es, p["omega"], p["weight"], b=b, omega0=w0,
+        bz = b
+        if adaptive:
+            from .. import nrgspectral
+            r, unres = pole_sensitivity(p["omega"], p["slope"], gap=Delta,
+                                        residual=p["residual"])
+            sens = task_sensitivity(p["omega"], r, p["residual"], b, w0,
+                                    gap=Delta, b_min=b_min)
+            w = np.abs(p["omega"])
+            xi = np.sqrt(np.maximum((w - abs(Delta))*(w + abs(Delta)), 0.0))
+            bz = nrgspectral.adaptive_widths(b, sens, xi, w0, b_min)
+            info["sens"].append(sens)
+            info["unresolved"].append(unres)
+            info["slope_seconds"].append(p["slope_seconds"])
+        Az, sub = broaden_poles(es, p["omega"], p["weight"], b=bz, omega0=w0,
                                 gap=Delta, delta_sub=delta_sub)
         A = A + Az
         info["A_z"].append(Az*norm)
