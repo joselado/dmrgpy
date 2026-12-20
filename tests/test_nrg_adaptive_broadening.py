@@ -84,6 +84,29 @@ def test_a_pinned_pole_far_above_t_is_convolved_with_the_tip():
     assert np.max(np.abs(A - ref)) < 1e-4*np.max(ref)
 
 
+def test_a_narrowed_pole_a_few_t_wide_is_convolved_with_the_tip():
+    """A pole at 70 T narrowed to just above THERMAL_FAR b T (9.2 T at
+    b = 0.15), the width the cut of the fixed kernel assumes: read without
+    the tip it was high at its peak by about (pi^2/3)(T/w)^2, 4%, and
+    dI/dV stepped at 60 T. It is narrow below NARROW_FLOOR T, so dI/dV is
+    the brute-force convolution of the broadened pole with -f' of the tip,
+    with no step at THERMAL_FAR T."""
+    T, b = 1e-3, 0.15
+    w, W = np.array([70*T]), np.array([1.0])
+    s = np.array([1.02*ns.THERMAL_FAR*T/w[0]]) # b_k = 1.02 * 60 b T/|w|
+    assert ns._narrow_poles(w, b, T/4, s, ns.B_MIN, T)[0]
+    es = np.concatenate([np.linspace(55*T, 105*T, 101),
+                         ns.THERMAL_FAR*T*np.array([1 - 1e-12, 1.0])])
+    A = ns.thermal_didv(es, w, W, T, b=b, sens=s)
+    g = np.linspace(10*T, 150*T, 56001)
+    Ab = ns.broaden(g, w, W, b=b, omega0=T/4, sens=s)
+    ref = np.array([np.trapezoid(Ab/(4*T*np.cosh((g - v)/(2*T))**2), g)
+                    for v in es])
+    peak = np.max(ref)
+    assert np.max(np.abs(A - ref)) < 1e-4*peak
+    assert abs(A[-1] - A[-2]) < 1e-6*peak # no step at THERMAL_FAR T
+
+
 def test_cells_summed_over_r_hold_the_bins_of_the_fixed_route():
     """The (frequency, r) cells of the raw poles, summed over r, hold the
     weight of every frequency bin of the fixed route; and the binned run

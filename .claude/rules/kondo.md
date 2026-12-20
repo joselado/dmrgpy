@@ -1861,9 +1861,9 @@ Under adaptive `info["comb"]` is the comb of the halves at 2b; the comb
 at b of the fixed kernel fires on every pinned line, which adaptive
 broadening keeps narrow on purpose. The route on multiplets carries the
 slopes since phase 3 (next paragraph). `thermal_didv` convolves the
-poles with b_k < b narrower than THERMAL_FAR b T (`_narrow_poles`) at
-every bias near them, also above THERMAL_FAR T (with r = 1 everywhere
-the fixed biases); do NOT skip
+poles with b_k < b narrower than max(THERMAL_FAR b, NARROW_FLOOR) T
+(`_narrow_poles`, NARROW_FLOOR = 36) at every bias near them, also above
+THERMAL_FAR T (with r = 1 everywhere the fixed biases); do NOT skip
 the convolution there with `sens`: a pinned pole has the width
 b_min |w|, about T at 60 T, and the adaptive peak of a resonant level at
 167 T came out 1.196 of the exact one, 0.995 convolved
@@ -1871,8 +1871,17 @@ b_min |w|, about T at 60 T, and the adaptive peak of a resonant level at
 poles at those biases are read as they are, the cut of the fixed kernel:
 convolving every pole on the grid of the far biases cost 30 times the
 fixed curve (202 s against 6.9 s, resonant level at T = Gamma/2, keep
-500, a grid out to 0.9 D), and it moved the curve by at most 1.7e-3 of
-its peak, nothing below THERMAL_FAR T.
+500, a grid out to 0.9 D). A pole read without the tip is high at its
+own peak by about (pi^2/3)(T/width)^2, 2.5e-3 at the floor of 36 T. Do
+NOT go back to THERMAL_FAR b T alone, 9 T at b = 0.15: a pole just
+above it was 4% high at its peak, and the second read against a
+brute-force convolution found 8.7e-3 of the peak on the twist average of
+a resonant level at 500 T, 2.6e-2 on one twist, and a step of 4e-3 to
+6e-3 at 60 T on a Zeeman-split Kondo peak. With the floor: 3.1e-5 to
+2.6e-4 on the average, 1.9e-3 on one twist, no step at 60 T, at 1.6 to
+2.2 times the cost of the cut at 9 T and still 2.2 to 5.8 times faster
+than convolving every pole
+(`test_a_narrowed_pole_a_few_t_wide_is_convolved_with_the_tip`).
 
 **Adaptive broadening, phase 3 (2026-12-20).** The route on multiplets
 carries dH/dx by multiplet (`nrgsu2._shell_slopes`): it is a spin scalar

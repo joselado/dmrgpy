@@ -3207,6 +3207,10 @@ THERMAL_WINDOW = 40.0 # -f' is below 4e-18 of its peak beyond 40 T
 THERMAL_POINTS = 64 # points per T
 THERMAL_FAR = 60.0 # |V| beyond this, in units of T: dI/dV = A_b(V)
 THERMAL_CHUNK = 1024 # grid points per call of broaden (memory: x npoles)
+NARROW_FLOOR = 36.0 # a pole narrowed by adaptive broadening whose width is
+# below max(THERMAL_FAR*b, NARROW_FLOOR)*T is convolved with the tip at every
+# bias near it (_narrow_poles); one read without the tip is high at its own
+# peak by about (pi^2/3)(T/width)^2, 2.5e-3 at NARROW_FLOOR T
 
 
 def thermal_didv(es, omega, weight, T, b=0.6, omega0=None, sens=None,
@@ -3225,12 +3229,13 @@ def thermal_didv(es, omega, weight, T, b=0.6, omega0=None, sens=None,
     matrix, one column of weights per curve on the same poles (curves);
     the result then has one column per curve. sens and b_min: the widths
     of adaptive broadening (broaden). A pole narrower than b, of width
-    b_k|w_k| below THERMAL_FAR*b*T, the width the cut assumes, changes A_b
-    faster than that (_narrow_poles), so above THERMAL_FAR*T every bias
-    within THERMAL_WINDOW*T of its support (KERNEL_CUT of its widths) gets
-    these narrow poles convolved too, on the union of the windows of those
-    biases, and the other poles, as wide as the cut assumes, read as
-    they are; below THERMAL_FAR*T every pole is convolved, as with the
+    b_k|w_k| below max(THERMAL_FAR*b, NARROW_FLOOR)*T, changes A_b faster
+    than the cut assumes (_narrow_poles), so above THERMAL_FAR*T every
+    bias within THERMAL_WINDOW*T of its support (KERNEL_CUT of its
+    widths) gets these narrow poles convolved too, on the union of the
+    windows of those biases, and the other poles read as they are, each
+    high at its own peak by at most about (pi^2/3)(T/width)^2, 2.5e-3 of
+    that peak; below THERMAL_FAR*T every pole is convolved, as with the
     fixed kernel."""
     es = np.asarray(es, dtype=float)
     if T <= 0.0:
@@ -3298,12 +3303,17 @@ def _tip_convolution(V, g, omega, weight, T, kw):
 
 def _narrow_poles(omega, b, omega0, sens, b_min, T):
     """The poles narrower than the fixed kernel would make them (b_k < b)
-    whose width b_k|w_k| is below THERMAL_FAR*b*T, the width the cut of
-    thermal_didv assumes. With r = 1 everywhere there is none."""
+    whose width b_k|w_k| is below max(THERMAL_FAR*b, NARROW_FLOOR)*T, so
+    that one read without the tip (thermal_didv) is off at its own peak by
+    at most about (pi^2/3)(T/width)^2, 2.5e-3 of that peak at any b. The
+    bound THERMAL_FAR*b*T alone, the width the cut of the fixed kernel
+    assumes at THERMAL_FAR*T, is 9 T at b = 0.15, where such a pole read
+    as it is was 4% high at its peak. With r = 1 everywhere there is none."""
     omega = np.asarray(omega, dtype=float)
     bk = adaptive_widths(b, sens, omega, omega0, b_min)
     a = np.abs(omega)
-    return (a > 0.0) & (bk < b) & (bk*a < THERMAL_FAR*b*T)
+    return (a > 0.0) & (bk < b) & (
+        bk*a < max(THERMAL_FAR*b, NARROW_FLOOR)*T)
 
 
 def _near_narrow_poles(es, omega, b, omega0, sens, b_min, T):
