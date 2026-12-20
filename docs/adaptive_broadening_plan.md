@@ -1216,7 +1216,23 @@ peak of `stm_spectrum` at keep 2000 is 0.060 at nz = 8. At small keep
 the default is not better than the fixed kernel: on a level at
 -10 Gamma with keep 100 to 400 and nz = 2 and 4, the rms is 0.12 to 0.36
 adaptive against 0.12 to 0.32 fixed, both far from converged, since the
-gain of adaptive grows as the truncation error falls.
+gain of adaptive grows as the truncation error falls. Phase 5 ran no
+DMRG head. On the Anderson level of the guide (`ysr.anderson_spin_chain`,
+12 Wilson sites, maxm 160, nz = 2) the default call now takes 733 s
+against 385 s with the fixed kernel, gives pi Gamma A(0) = 1.001 against
+1.000, and its TASK stop does not pass at nkry = 90 on either twist (the
+curve changes by 0.015 and 0.048 at the last check); the fixed call
+warns there too (0.021 and 0.008).
+
+On a log grid of 60 points from 1e-8 to the band edge, a default call
+warns `narrowest` on a line near the band edge: `stm_spectrum` (one spin
+at rho J = 0.2, B = 0) at w = -0.71 (width 0.092, spacing 0.22) and
+`impurity_didv` (the Kondo orbital) at 0.47 (width 0.033, spacing 0.13).
+Those lines are narrowed with reason: in [0.3, 1] the adaptive curve of
+`stm_spectrum` is 0.020 rms of the peak off the fixed curve at nz = 64,
+and the fixed one at nz = 8 is 0.038 off. So the warning stays, since es
+misses a line there. `examples/kondo/kondo_resonance_nrg` now ends its
+grid at 0.1, 30 T_K, the scale of the resonance it shows.
 
 The cut of the thermal convolution changed during this phase. Above
 THERMAL_FAR T, `thermal_didv` now convolves only the poles that adaptive

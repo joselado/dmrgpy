@@ -17,10 +17,12 @@ blocks = nrgspectral.dense_cluster_blocks(H, [cu], [cd])
 start = nrgspectral.fermion_impurity_shell(*blocks)
 
 es = np.linspace(ed - 6*Gamma, ed + 6*Gamma, 200) # biases
+nrg = dict(Lambda=2.0, n=40, nz=16, b=0.15, keep=2000) # the defaults
 A = {}
 for ad in [False, True]: # fixed kernel, adaptive broadening (the default)
     (e, out, info) = nrgspectral.impurity_didv(es, start, Gamma, 0.0, D=1.0,
-                                               spin_factor=1.0, adaptive=ad)
+                                               spin_factor=1.0, adaptive=ad,
+                                               **nrg)
     A[ad] = out["d_up"]
 
 # the exact spectral function of the level on the flat band

@@ -5302,4 +5302,5 @@ of a pole read as it is is at most 2.5e-3 of its own peak) and makes it
 2 to 6 times faster. And `narrowest` reads the poles narrowed below b/2
 only, with a width of at least 3.53 T at T > 0, so it no longer warns on
 every coarse grid; it warns where a narrowed line falls between two
-points of es.
+points of es, which a default call on a log grid of 60 points from 1e-8
+to the band edge does for the lines near the band edge.

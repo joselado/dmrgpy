@@ -353,3 +353,26 @@ def test_multiplets_refuse_adaptive_on_the_mesh_of_a_gap():
     with pytest.raises(ValueError):
         nrgsu2.spectral_poles(st, eps[1:], t, adaptive=True,
                               dz=(de[1:], dt), seed=[de[0]], **kw)
+
+
+def test_the_default_is_the_fixed_kernel_where_auto_cannot_certify():
+    """adaptive="auto", the default of impurity_didv, gives the curve of
+    the fixed kernel for an odd nz, whose twist average has no comb of
+    halves, and for a chain given by hand without its derivative, which
+    has no slopes (phase 5 of the plan); an even nz on the built chain
+    gives the adaptive one."""
+    es = -np.geomspace(0.3, 1e-3, 20)
+    kw = dict(b=0.3, n=6, Lambda=2.5, D=1.0, keep=40, su2=False)
+    eps, t = wc.wilson_chain(6, Lambda=2.5, band=(-1.0, 1.0), mesh="zp")
+    cases = ((dict(nz=3), False), (dict(nz=2, wilson=(eps, t)), False),
+             (dict(nz=2), True))
+    for extra, ad in cases:
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore")
+            _, auto, info = ns.impurity_didv(es, _siam(), 0.01, 0.0, **kw,
+                                             **extra)
+            _, ref, _ = ns.impurity_didv(es, _siam(), 0.01, 0.0, adaptive=ad,
+                                         **kw, **extra)
+        assert info["adaptive"] is ad
+        for k in ref:
+            assert np.array_equal(auto[k], ref[k]), (extra, k)

@@ -229,7 +229,7 @@ tD = np.sqrt(2*Gamma/np.pi)*np.sqrt(ysr.lambda_factor(4.0)) # tD on the mesh
 hc2 = ysr.anderson_spin_chain(1, 12, U=0.5, tD=tD, Lambda=4.0) # the level on 12 Wilson sites
 hc2.maxm, hc2.nsweeps, hc2.cutoff = 160, 30, 1e-12
 (e, didv) = ysr.get_stm_spectrum(hc2, np.array([0.0]), submode="NRG", nz=2)
-print(np.pi*Gamma*didv/2) # 1.000
+print(np.pi*Gamma*didv/2) # 1.001
 ```
 
 The spectral function of the level needs no factor of the mesh, since
