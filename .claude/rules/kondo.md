@@ -1852,16 +1852,34 @@ widths only (`_sparse_half_line_density`); `curves` takes the union of
 the pairs (omega, sens), since one energy with two r has two widths.
 Under adaptive `info["comb"]` is the comb of the halves at 2b; the comb
 at b of the fixed kernel fires on every pinned line, which adaptive
-broadening keeps narrow on purpose. `impurity_didv` passes `adaptive`
-to `_su2_route`, so the route on multiplets, which carries no slopes
-yet, falls back to the abelian route with a warning; do NOT call
-`_su2_route` without it. `thermal_didv` convolves every bias near a pole
+broadening keeps narrow on purpose. The route on multiplets carries the
+slopes since phase 3 (next paragraph). `thermal_didv` convolves every bias near a pole
 with b_k < b narrower than THERMAL_FAR b T, also above THERMAL_FAR T
 (with r = 1 everywhere the fixed biases); do NOT skip
 the convolution there with `sens`: a pinned pole has the width
 b_min |w|, about T at 60 T, and the adaptive peak of a resonant level at
 167 T came out 1.196 of the exact one, 0.995 convolved
 (`tests/test_nrg_adaptive_broadening.py`).
+
+**Adaptive broadening, phase 3 (2026-12-20).** The route on multiplets
+carries dH/dx by multiplet (`nrgsu2._shell_slopes`): it is a spin scalar
+with dQ = 0, so its block is the kept block of the old shell on the
+diagonal components plus the site terms, BD + diag(deps N - c h0) + c H,
+with no new coefficient and no flip average; the seed of a spin cluster
+is the abelian one read on the highest-weight member
+(`nrgsu2._start_slopes`). `su2="auto"` takes it with adaptive, with one,
+two and three baths; the poles and r agree with the abelian route to
+9e-15 to 1.1e-13 (resolvents of W and W r), so compare the two by
+resolvents or curves only, never pole by pole. It refuses adaptive with
+a gapped bath (gap, bound) and with a pairing (delta, Route B), whose
+pairing term the c H form does not hold. The disk store spills the slopes
+and the cells of each shell to its file (`_Spilled` takes int64 for the
+keys), and on every store the cells of a shell are summed at the end of
+its trim (`_Lean.trim`), the same sums in the same order; do NOT leave
+the pending groups of every shell to the Lehmann sum, which held 77 MB at
+keep 1000 against 11 MB. The device route does not carry the slopes:
+adaptive runs on the host with a warning, since no PyTorch is installed
+where the route could be run (`tests/test_nrg_adaptive_routes.py`).
 
 ## The durable rules of the 2026-11-21 hunt, as CLAUDE.md stated them
 

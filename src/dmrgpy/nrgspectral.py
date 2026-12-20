@@ -4415,12 +4415,11 @@ def bath_hopping(Gamma, D=0.5, Lambda=2.0, mesh="zp"):
 # (nrgsu2.spectral_poles) serves at these values only, and the ones it
 # does not read because they act only with one of those; env_eps, gap,
 # gap_bins and bound (the gapped bath of nrgpairing) it serves at any
-# value, so they are not here and go on to it; adaptive broadening it
-# does not serve (dz and seed act only with adaptive=True); env_logz and
-# delta (Route B of nrg_pairing_plan.md) it serves too
+# value, so they are not here and go on to it; env_logz and delta (Route B
+# of nrg_pairing_plan.md) it serves too, and adaptive broadening (adaptive,
+# dz and seed, phase 3 of adaptive_broadening_plan.md)
 _SU2_SERVED = {"device": (None,), "store": ("lean",), "shells": (None,),
-               "flip": (None, True), "channels": (None,),
-               "adaptive": (False,)}
+               "flip": (None, True), "channels": (None,)}
 _SU2_UNREAD = ("step", "spill_dir")
 
 
@@ -4505,12 +4504,15 @@ def _su2_keywords(kwargs):
 
 
 def _su2_impurity_poles(conv, Gamma, n, Lambda, D, z, mesh, keep, T, wilson,
-                        step, kwargs):
+                        step, kwargs, wilson_dz=None):
     """impurity_poles on the route on spin multiplets: nrgsu2.impurity_poles
     on conv (an SU2Start), the same chain, tD, start_cut and checks, with
-    the fields of the abelian result that it lacks."""
+    the fields of the abelian result that it lacks. wilson_dz goes with
+    wilson (adaptive=True)."""
     from . import nrgsu2
     kw = _su2_keywords(kwargs)
+    if wilson_dz is not None:
+        kw["wilson_dz"] = wilson_dz
     r = nrgsu2.impurity_poles(conv, Gamma, n=n, Lambda=Lambda, D=D, z=z,
                               mesh=mesh, keep=keep, T=T, wilson=wilson, **kw)
     r.step, r.channels = step, 1
@@ -4637,8 +4639,9 @@ def impurity_poles(start, Gamma, n=40, Lambda=2.0, D=0.5, z=0.0, mesh="zp",
     A chain given by hand without wilson_dz has no slopes, and every pole
     takes r = 1 with a warning. dz_checks holds the two checks of
     wilson_chain_dz per chain (None for chains given by hand). The route
-    on spin multiplets does not carry slopes: su2="auto" runs the abelian
-    route with a warning, su2=True raises."""
+    on spin multiplets carries the slopes by multiplet (nrgsu2.iterate),
+    with one, two and three baths, so su2="auto" takes it as without
+    adaptive."""
     F2 = getattr(start, "F2", None)
     F3 = getattr(start, "F3", None)
     K = len(_baths(start))
@@ -4679,7 +4682,7 @@ def impurity_poles(start, Gamma, n=40, Lambda=2.0, D=0.5, z=0.0, mesh="zp",
         _warn_su2(why, "impurity_poles")
     if conv is not None and F2 is None:
         return _su2_impurity_poles(conv, Gamma, n, Lambda, D, z, mesh, keep,
-                                   T, wilson, step, kwargs)
+                                   T, wilson, step, kwargs, wilson_dz)
     inter = F2 is not None and step == "interleaved"
     pair = None # the chains of the pair step when they differ (dos)
     if inter:
@@ -4698,7 +4701,7 @@ def impurity_poles(start, Gamma, n=40, Lambda=2.0, D=0.5, z=0.0, mesh="zp",
             raise ValueError("wilson=(eps, t) needs %d energies and %d "
                              "hoppings" % (n, n - 1))
     checks = None
-    if kwargs.get("adaptive") and conv is None:
+    if kwargs.get("adaptive"):
         # the slopes: the derivatives of the chains in the order of the
         # sites, the hoppings tD to the first sites do not depend on z
         dch, checks = _chain_derivatives(K, n, Lambda, D, z, mesh, wilson,
@@ -4820,8 +4823,8 @@ def impurity_didv(es, start, Gamma, T, nz=8, b=0.15, omega0=None,
     a pole that follows the mesh, and a pole that moves less with the
     twist is narrower, down to b_min or omega0/|w| (adaptive_widths).
     The poles come with their sensitivity from impurity_poles(adaptive=
-    True); the route on spin multiplets does not carry it yet, so
-    su2="auto" takes the abelian route. info["comb"] is then the comb of
+    True), on the route on spin multiplets too (su2="auto" takes it as
+    without adaptive). info["comb"] is then the comb of
     the halves at 2b, and info holds the other certificates of
     _adaptive_checks (narrowest, negative, slope_ambiguity, dz_checks).
     keep_check=True runs everything again at keep/2 and gives

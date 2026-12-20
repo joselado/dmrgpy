@@ -56,6 +56,13 @@ charge_mod = 2 has the labels (Q mod 2, 2S), the charges add modulo 2,
 and iterate(delta=) puts the pairing of each added site into the step as
 delta times the identity between its empty and its doubly occupied
 singlet, with env_logz for the full density matrix at T > 0.
+
+The slopes of adaptive broadening (docs/adaptive_broadening_plan.md,
+phase 3) run here with one, two and three baths: dH/dx is a spin scalar
+with dQ = 0, so its block is carried by multiplet like H, with the
+reduced elements of the site terms and no new coefficient
+(_shell_slopes), and a pole of a pair of multiplets has one sensitivity.
+Not with a gapped bath or a pairing, as on the abelian route.
 """
 
 import functools
@@ -734,9 +741,60 @@ def _levels(e, omega, nlev):
     return allE[:nlev]/omega
 
 
+def _start_slopes(su2, seed):
+    """dH/dx on the start shell by multiplet, {(Q, 2S): matrix}: the seed
+    of nrgspectral._start_slopes (sum_a seed[a] N_a of the last site of
+    each bath channel) on the abelian shell, read on the highest-weight
+    member of each multiplet. dH/dx is a spin scalar, so that member
+    gives its reduced block. Zero with seed None."""
+    D = {lab: np.zeros((len(e), len(e))) for lab, e in su2.E.items()}
+    if seed is None:
+        return D
+    Dab = nrgspectral._start_slopes(su2.start, seed)
+    for lab in D:
+        X = su2.members[lab][lab[1]]
+        D[lab] = X.T @ Dab[(lab[0], lab[1])] @ X
+    return D
+
+
+def _shell_slopes(comps, U, raw, kE, kF, DK, ek, tk, dek, dtk, nk_new, e,
+                  omega):
+    """nrgspectral._shell_slopes on multiplets. dH/dx is a spin scalar
+    with dQ = 0, so in the coupled basis of a block (Q, 2S) its old part
+    is the reduced kept block DK of the previous shell on the diagonal
+    components (l, a), and its site part is that of H with the derivative
+    coefficients: dH/dx = BD + diag(dek N - c h0) + c H with c = dtk/tk,
+    and H U = U diag(raw). No new coefficient, and no flip average (the
+    members of a multiplet share one slope). Returns d {lab: slopes of
+    the multiplets}, the kept block for the next shell, both centered on
+    the ground multiplet, and the slope ambiguity of the shell."""
+    d, DKn, amb = {}, {}, 0.0
+    for lab, (cl, dim) in comps.items():
+        V, ev, k = U[lab], raw[lab], nk_new[lab]
+        Z = np.empty((dim, V.shape[1])) # BD V
+        for l, a, o, kk in cl:
+            np.matmul(DK[l], V[o:o+kk], out=Z[o:o+kk])
+        nl = np.concatenate([np.full(kk, float(_LOC_N[a]))
+                             for l, a, o, kk in cl])
+        if tk != 0.0:
+            c = dtk/tk
+            h0 = np.concatenate([kE[l] + ek*_LOC_N[a] for l, a, o, kk in cl])
+            Z += V*((dek*nl - c*h0)[:, None] + c*ev[None, :])
+        else: # a decoupled site: the hopping is not in H, so it is built
+            zero = {l: np.zeros(len(M)) for l, M in DK.items()}
+            Hop = _block_hamiltonian(zero, kF, cl, dim, lab[1], 0.0, 1.0)
+            Z += (dek*nl)[:, None]*V + dtk*(Hop @ V)
+        d[lab] = np.einsum("ij,ij->j", V, Z)
+        M = V[:, :k].T @ Z[:, :k]
+        DKn[lab] = 0.5*(M + M.T)
+        amb = max(amb, nrgspectral._ambiguity(e[lab], V, Z, omega))
+    nrgspectral._center_slopes(d, DKn, e)
+    return d, DKn, amb
+
+
 def iterate(start, eps, t, keep=400, keep0=KEEP0_SAME, stop_omega=None,
             stop_tol=None, stop_nlev=16, stop_extra=4, step="pair",
-            channels=None, _lean=None, delta=None):
+            channels=None, _lean=None, delta=None, dz=None, seed=None):
     """The forward pass of nrgspectral.iterate on multiplets: start an
     SU2Start (multiplets), one site per (eps[k], t[k]), keep and keep0
     counted in states. stop_omega, stop_tol, stop_nlev and stop_extra
@@ -763,10 +821,22 @@ def iterate(start, eps, t, keep=400, keep0=KEEP0_SAME, stop_omega=None,
     on a start shell with the labels (Q mod 2, 2S), as in
     nrgspectral.iterate; the pairing of a site is _block_hamiltonian's.
     Without delta the pass is the one of the labels (Q, 2S), bit for
-    bit."""
+    bit.
+
+    dz = (deps, dt) and seed are the slopes of adaptive broadening, as in
+    nrgspectral.iterate: dH/dx is carried by multiplet (_shell_slopes),
+    and each shell gets d = {(Q, 2S): <a|dH/dx|a>} of its multiplets and
+    slope_ambiguity, relative to its ground multiplet. The seed acts on
+    the last site of each bath channel of the start shell
+    (_start_slopes). Refused with delta, as there."""
     if len(eps) != len(t):
         raise ValueError("iterate needs one hopping per added site")
-    mod = nrgspectral._pairing_mod(start, eps, delta, None, None)
+    if dz is not None:
+        deps, dts = (np.asarray(x, dtype=float) for x in dz)
+        if deps.shape != np.shape(eps) or dts.shape != np.shape(t):
+            raise ValueError("dz=(deps, dt) needs one derivative per added "
+                             "site and per hopping, %d each" % len(eps))
+    mod = nrgspectral._pairing_mod(start, eps, delta, dz, None)
     pm = {} if mod is None else {"mod": mod}
     _check_keep(keep)
     k0 = _start_keep(keep, keep0)
@@ -776,8 +846,18 @@ def iterate(start, eps, t, keep=400, keep0=KEEP0_SAME, stop_omega=None,
     erel = {lab: np.asarray(v) - e0 for lab, v in start.E.items()}
     sh = _Shell(e=erel, e0=e0, de=0.0, nk=_truncate(erel, k0, start.omega),
                 U=None, comps=None, ops=start.ops, omega=start.omega)
+    if dz is not None:
+        D0 = _start_slopes(start, seed)
+        sl = {lab: np.diag(M).copy() for lab, M in D0.items()}
+        DK = {lab: np.array(M[:sh.nk[lab], :sh.nk[lab]])
+              for lab, M in D0.items()}
+        amb = max(nrgspectral._ambiguity(erel[lab], np.eye(len(M)), M,
+                                         start.omega)
+                  for lab, M in D0.items())
+        nrgspectral._center_slopes(sl, DK, erel)
+        sh.d, sh.slope_ambiguity = sl, amb
     if _lean is not None and len(eps):
-        sh = _lean.trim(sh, 0)
+        sh = _lean.trim(sh, 0) # the slopes go with it (_Lean.trim)
     shells = [sh]
     F = start.F
     Fc = nrgspectral._baths(start)
@@ -805,6 +885,10 @@ def iterate(start, eps, t, keep=400, keep0=KEEP0_SAME, stop_omega=None,
         omega = abs(tk) if tk != 0.0 else sh.omega # a decoupled site
         nk_new = _truncate(erel, keep if cut[j] else None, omega)
         U = {lab: V for lab, (_, V) in eig.items()}
+        if dz is not None:
+            sl, DK, amb = _shell_slopes(
+                comps, U, {lab: e for lab, (e, _) in eig.items()}, kE, kF,
+                DK, ek, tk, deps[j], dts[j], nk_new, erel, omega)
         # the stop rules of nrgspectral.iterate, read off the energies of
         # the new shell, so known before its carry
         stop = None
@@ -866,6 +950,8 @@ def iterate(start, eps, t, keep=400, keep0=KEEP0_SAME, stop_omega=None,
             Fc[chan[j]] = F if ends.get(chan[j], -1) > j else None
         sh = _Shell(e=erel, e0=sh.e0 + e0, de=e0, nk=nk_new, U=U, comps=comps,
                     ops=ops, omega=omega)
+        if dz is not None:
+            sh.d, sh.slope_ambiguity = sl, amb
         shells.append(sh)
         if done:
             why = stop
@@ -899,10 +985,15 @@ class _Lean(object):
     discarded part of the backward step, with the factors of _factor},
     and per operator block the kept-discarded and discarded-kept blocks;
     the discarded-discarded ones are binned here at T > 0 when the mesh
-    is known (unscaled, with the factor of _pole_factor), else kept."""
+    is known (unscaled, with the factor of _pole_factor), else kept.
+    With the slopes (iterate's dz) the trimmed shell keeps d and
+    slope_ambiguity, and with cells the discarded pairs are binned in
+    (frequency, r) cells (nrgspectral._Lean), r = 1 on a shell below
+    floor_omega, summed at the end of trim."""
 
-    def __init__(self, T, mesh=None):
+    def __init__(self, T, mesh=None, cells=False, floor_omega=0.0):
         self.T, self.mesh = float(T), mesh
+        self.cells, self.floor_omega = cells, floor_omega
         self.bins = {}
         self.bytes = 0
 
@@ -950,17 +1041,32 @@ class _Lean(object):
                         if col is None: # mesh[2:]: the gap of a gapped bath
                             col = self.bins[(n, name)] = _Collector(
                                 self.mesh[0], self.mesh[1], None,
-                                *self.mesh[2:])
+                                *self.mesh[2:], cells=self.cells)
                         if (lo, li) not in idx or len(idx[(lo, li)]) != W.size:
                             w = e[lo][ko:, None] - e[li][None, ki:]
-                            idx[(lo, li)] = col.index(w.ravel())
+                            if self.cells:
+                                r = (np.ones(w.shape)
+                                     if sh.omega < self.floor_omega else
+                                     nrgspectral._pair_sens(
+                                         sh.d[lo][ko:], sh.d[li][ki:], w))
+                                idx[(lo, li)] = col.cell_index(w.ravel(),
+                                                               r.ravel())
+                            else:
+                                idx[(lo, li)] = col.index(w.ravel())
                         col.add_indexed(idx[(lo, li)], W.ravel())
                 lean[name][(lo, li)] = (np.array(M[:ko, ki:]),
                                         np.array(M[ko:, :ki]), DD)
         store = dict(UK=UK, Z=Z, ops=lean)
         self.bytes += _nbytes(store)
-        return _Shell(e=e, e0=sh.e0, de=sh.de, nk=nk, comps=sh.comps,
-                      omega=sh.omega, ops=kk, U=None, emin=emin, store=store)
+        if self.cells: # the cells of this shell are complete
+            for (m, name), col in self.bins.items():
+                if m == n and col.cells is not None:
+                    col.cells.flush()
+        out = _Shell(e=e, e0=sh.e0, de=sh.de, nk=nk, comps=sh.comps,
+                     omega=sh.omega, ops=kk, U=None, emin=emin, store=store)
+        if getattr(sh, "d", None) is not None:
+            out.d, out.slope_ambiguity = sh.d, sh.slope_ambiguity
+        return out
 
 
 def _discarded_weights(shells, T, deg_tol):
@@ -1040,19 +1146,26 @@ def _density(shells, T, deg_tol):
 
 
 def _poles(shells, start, lean, T, deg_tol, bins_per_decade, w_min, w_max,
-           gap=0.0, gap_bins=0, bound=None):
+           gap=0.0, gap_bins=0, bound=None, slopes=None, cells=False):
     """The Lehmann sum on the trimmed shells, as nrgspectral._lean_poles,
     each weight times _pole_factor of its out label. gap, gap_bins: the
     mesh of a gapped bath; bound: the subgap peaks between two bound
     multiplets of the last shell (nrgspectral._take_peaks, with the
-    labels (Q, 2S) of the multiplets). Returns (by_op, allc, R0, RD)."""
+    labels (Q, 2S) of the multiplets). slopes and cells: the
+    sensitivities r of adaptive broadening, from the slopes of the two
+    multiplets of each pole, which every member shares (raw poles carry
+    r, binned ones go to the cells of nrgspectral._Collector). Returns
+    (by_op, allc, R0, RD)."""
     N = len(shells) - 1
     RK, RD, RN, logC = _density(shells, T, deg_tol)
     binned = bins_per_decade is not None
-    by_op = {name: _Collector(bins_per_decade, w_min, w_max, gap, gap_bins)
+    sens = nrgspectral._sens
+    by_op = {name: _Collector(bins_per_decade, w_min, w_max, gap, gap_bins,
+                              cells=cells)
              for name in start.ops}
     for n, sh in enumerate(shells):
         idx = {}
+        d = getattr(sh, "d", None)
         if n == N:
             counts = None if bound is None else bound(sh.e)
             for name, col in by_op.items():
@@ -1063,10 +1176,17 @@ def _poles(shells, start, lean, T, deg_tol, bins_per_decade, w_min, w_max,
                                                     counts)
                     w = sh.e[lo][:, None] - sh.e[li][None, :]
                     if not binned:
-                        col.add(w.ravel(), W.ravel())
+                        r = sens(d, n, lo, li, w, slopes)
+                        col.add(w.ravel(), W.ravel(),
+                                None if r is None else r.ravel())
                         continue
                     if (lo, li) not in idx or len(idx[(lo, li)]) != W.size:
-                        idx[(lo, li)] = col.index(w.ravel())
+                        if cells:
+                            r = sens(d, n, lo, li, w, slopes)
+                            idx[(lo, li)] = col.cell_index(w.ravel(),
+                                                           r.ravel())
+                        else:
+                            idx[(lo, li)] = col.index(w.ravel())
                     col.add_indexed(idx[(lo, li)], W.ravel())
             continue
         st = sh.store
@@ -1092,23 +1212,34 @@ def _poles(shells, start, lean, T, deg_tol, bins_per_decade, w_min, w_max,
                 else:
                     w2 = elo[ko:, None] - eli[None, :ki]
                 w = np.concatenate([w1.ravel(), w2.ravel()])
+                rr = None
+                if slopes is not None and (cells or not binned):
+                    r1 = sens(d, n, lo, li, w1, slopes, slice(None, ko),
+                              slice(ki, None))
+                    r2 = sens(d, n, lo, li, w2, slopes, slice(ko, None),
+                              slice(None) if DD is not None
+                              else slice(None, ki))
+                    rr = np.concatenate([r1.ravel(), r2.ravel()])
                 if binned:
-                    idx[key] = col.index(w)
+                    idx[key] = (col.cell_index(w, rr) if cells
+                                else col.index(w))
                     col.add_indexed(idx[key], W)
                 else:
-                    col.add(w, W)
+                    col.add(w, W, rr)
         st["ops"] = None
         for name, col in by_op.items():
             dd = lean.bins.get((n, name))
             if dd is not None:
                 col.absorb(dd, np.exp(logC[n] - sh.emin/T))
-    allc = _Collector(bins_per_decade, w_min, w_max, gap, gap_bins)
+    allc = _Collector(bins_per_decade, w_min, w_max, gap, gap_bins,
+                      cells=cells)
     for col in by_op.values():
         if binned:
             allc.absorb(col, 1.0)
         else:
             allc.w += col.w
             allc.W += col.W
+            allc.r += col.r
     if N == 0:
         R0 = RN
     else:
@@ -1140,7 +1271,8 @@ def spectral_poles(start, eps, t, keep=400, T=0.0, bins_per_decade=200,
                    keep0=KEEP0_SAME, stop_tol=None, stop_nlev=16,
                    stop_extra=4, device=None, tol=SU2_TOL, step="pair",
                    channels=None, env_eps=None, gap=0.0, gap_bins=None,
-                   bound=None, env_logz=None, delta=None):
+                   bound=None, env_logz=None, delta=None, adaptive=False,
+                   dz=None, seed=None):
     """nrgspectral.spectral_poles on multiplets. start: an SU2Start, or a
     StartShell with start.Sp (converted by multiplets with tol). eps, t,
     keep (states), T, bins_per_decade, w_min, deg_tol, stop_omega,
@@ -1171,10 +1303,41 @@ def spectral_poles(start, eps, t, keep=400, T=0.0, bins_per_decade=200,
     env_logz and delta are those of nrgspectral.spectral_poles for Route
     B of nrgpairing: the log of the partition function of every added
     site at T, and one pairing per added site on a start shell with the
-    labels (Q mod 2, 2Sz), whose multiplets are then (Q mod 2, 2S)."""
+    labels (Q mod 2, 2Sz), whose multiplets are then (Q mod 2, 2S).
+
+    adaptive, dz and seed are those of nrgspectral.spectral_poles: the
+    sensitivity r = |d_a - d_b|/|w| of every pole (sens, sens_by_operator
+    and slopes on the result), with the slopes carried by multiplet
+    (iterate); the members of a multiplet share its slope, so a pole of a
+    pair of multiplets has one r. Binned, the poles go to the
+    (frequency, r) cells. Without dz every pole takes r = 1, with a
+    warning; a gapped bath (gap, bound) and a pairing (delta) refuse it,
+    as on the abelian route."""
     if device is not None:
         raise ValueError("nrgsu2 has no device route; use device=None, or "
                          "nrgspectral.spectral_poles for the device")
+    slopes = None
+    if adaptive:
+        if (gap and float(gap) > 0.0) or bound is not None:
+            raise ValueError("adaptive=True does not take the mesh of a "
+                             "gapped bath or its subgap peaks (gap=, "
+                             "bound=) yet")
+        if delta is not None:
+            raise ValueError("adaptive=True does not take a pairing "
+                             "(delta, Route B) yet")
+        if dz is None:
+            warnings.warn("nrgsu2.spectral_poles: adaptive=True without the "
+                          "derivatives of the chain (dz, or wilson_dz with "
+                          "wilson=); every pole takes r = 1, the fixed "
+                          "kernel", RuntimeWarning, stacklevel=2)
+            slopes = dict(slope_ambiguity=None, floor_shell=0)
+        else:
+            slopes = dict(floor_shell=None)
+    elif dz is not None or seed is not None:
+        raise ValueError("dz and seed are the derivatives of adaptive=True")
+    if slopes is None or dz is None:
+        dz = seed = None
+    cells = dz is not None and bins_per_decade is not None
     eps, t = np.asarray(eps, dtype=float), np.asarray(t, dtype=float)
     if T < 0.0:
         raise ValueError("T must be >= 0, got %r" % (T,))
@@ -1215,13 +1378,17 @@ def spectral_poles(start, eps, t, keep=400, T=0.0, bins_per_decade=200,
         mesh = (bins_per_decade, wm)
         if "gap" in extra:
             mesh = mesh + (extra["gap"], extra["gap_bins"])
-    lean = _Lean(T, mesh=mesh)
+    lean = (_Lean(T, mesh=mesh) if not cells else
+            _Lean(T, mesh=mesh, cells=True,
+                  floor_omega=nrgspectral.SLOPE_FLOOR*su2.omega))
+    sl = {} if dz is None else dict(dz=dz, seed=seed)
     shells = iterate(su2, eps, t, keep=keep, keep0=keep0,
                      stop_omega=stop_omega, stop_tol=stop_tol,
                      stop_nlev=stop_nlev, stop_extra=stop_extra, step=step,
                      channels=channels, _lean=lean,
-                     **({} if delta is None else dict(delta=delta)))
+                     **({} if delta is None else dict(delta=delta)), **sl)
     nrgspectral._mark_environment(shells, env_logz, T)
+    nrgspectral._slope_floor(shells, slopes, dz)
     last = shells[-1]
     stored = lean.bytes + _nbytes(last.U) + _nbytes(last.ops)
     spread = max(float(max(np.max(e) for e in sh.e.values()))
@@ -1232,12 +1399,17 @@ def spectral_poles(start, eps, t, keep=400, T=0.0, bins_per_decade=200,
         raise RuntimeError("nrgsu2.spectral_poles: the mesh of the forward "
                            "pass (w_min %r) is not that of the shells (%r)"
                            % (mesh[1], w_min))
+    if slopes is not None:
+        extra["slopes"] = slopes
+    if cells:
+        extra["cells"] = True
     cols, allc, R0, RD = _poles(shells, su2, lean, T, deg_tol,
                                 bins_per_decade, w_min, 2.0*spread + w_min,
                                 **extra)
     wD = np.array([sum(float(np.sum(v))*(lab[1] + 1) for lab, v in d.items())
                    for d in RD])
-    return _result(su2, shells, T, R0, wD, cols, allc, keep, keep0, stored)
+    return _result(su2, shells, T, R0, wD, cols, allc, keep, keep0, stored,
+                   slopes)
 
 
 def member_spectrum(e):
@@ -1270,7 +1442,8 @@ def member_levels(e):
     return {lab: np.sort(np.concatenate(x)) for lab, x in blocks.items()}
 
 
-def _result(su2, shells, T, R0, wD, cols, allc, keep, keep0, stored):
+def _result(su2, shells, T, R0, wD, cols, allc, keep, keep0, stored,
+            slopes=None):
     trace = sum(float(np.trace(M))*(lab[1] + 1) for lab, M in R0.items())
     by_op, total = {}, 0.0
     for name, col in cols.items():
@@ -1307,7 +1480,8 @@ def _result(su2, shells, T, R0, wD, cols, allc, keep, keep0, stored):
         peaks={name: list(col.peaks) for name, col in cols.items()},
         levels=[member_levels(sh.e) for sh in shells],
         multiplets=[{lab: np.asarray(v) for lab, v in sh.e.items()}
-                    for sh in shells])
+                    for sh in shells],
+        **nrgspectral._sens_fields(cols, allc, slopes))
 
 
 @capabilities.experimental("stm.nrg_cluster")
@@ -1319,7 +1493,9 @@ def impurity_poles(start, Gamma, n=40, Lambda=2.0, D=0.5, z=0.0, mesh="zp",
     extra keywords go to spectral_poles of this module. A start of two
     baths (start.F2) is nrgspectral.impurity_poles on this route (su2 the
     multiplets of start), which builds the two chains (Gamma a pair, step,
-    dos as there)."""
+    dos as there). adaptive=True builds the derivatives of the chain as
+    nrgspectral.impurity_poles does (or takes wilson_dz with wilson), and
+    returns dz_checks."""
     if getattr(start, "F2", None) is not None:
         if not isinstance(start, SU2Start):
             start = multiplets(start, tol=kwargs.pop("tol", SU2_TOL))
@@ -1336,6 +1512,14 @@ def impurity_poles(start, Gamma, n=40, Lambda=2.0, D=0.5, z=0.0, mesh="zp",
         if len(eps) != n or len(t) != n - 1:
             raise ValueError("wilson=(eps, t) needs %d energies and %d "
                              "hoppings" % (n, n - 1))
+    wilson_dz = kwargs.pop("wilson_dz", None) # adaptive with wilson
+    checks = None
+    if kwargs.get("adaptive"): # the hopping tD does not depend on z
+        dch, checks = nrgspectral._chain_derivatives(
+            1, n, Lambda, D, z, mesh, wilson, wilson_dz)
+        if dch is not None:
+            kwargs["dz"], kwargs["seed"] = nrgspectral._site_dz(dch, None,
+                                                                True)
     tD = nrgspectral.bath_hopping(Gamma, D=D, Lambda=Lambda, mesh=mesh)
     if T > 0.0:
         kwargs.setdefault("stop_omega", T/100.0)
@@ -1352,6 +1536,7 @@ def impurity_poles(start, Gamma, n=40, Lambda=2.0, D=0.5, z=0.0, mesh="zp",
     hops = np.concatenate([[tD], t])
     r = spectral_poles(su2, eps, hops, keep=keep, T=T, **kwargs)
     r.start_cut = cut
+    r.dz_checks = checks
     r.tD, r.eps, r.t = tD, eps, t
     r.Gamma, r.D, r.Lambda, r.z, r.mesh = Gamma, D, Lambda, z, mesh
     r.share = (r.total/r.sum_rule if r.sum_rule else None)

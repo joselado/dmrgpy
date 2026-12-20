@@ -245,3 +245,70 @@ def test_impurity_didv_of_two_baths_with_the_second_at_zero_coupling(T):
                                      (0.05, 0.0), T, step="pair", **kw)
     for name in one:
         assert _close(two[name], one[name], 1e-11), name
+
+
+MULTIPLET_MODELS = { # baths, Gamma, the chain and keep
+    "one": (dict(v=0), 0.05, dict(n=14, keep=120)),
+    "pair": (dict(v=0, v2=1), (0.05, 0.03), dict(n=7, keep=200,
+                                                 step="pair")),
+    "interleaved": (dict(v=0, v2=1), (0.05, 0.03),
+                    dict(n=7, keep=120, step="interleaved")),
+    "three": (dict(v=0, v2=1, v3=0), (0.05, 0.03, 0.04),
+              dict(n=5, keep=150, step="interleaved")),
+    "one-full": (dict(v=0), 0.05, dict(n=30, keep=1000,
+                                        bins_per_decade=200)),
+    "pair-full": (dict(v=0, v2=1), (0.05, 0.03),
+                  dict(n=14, keep=800, step="pair", bins_per_decade=200))}
+
+
+@pytest.mark.parametrize("T", [0.0, 2e-3])
+@pytest.mark.parametrize("model", list(MULTIPLET_MODELS))
+def test_multiplets_carry_the_slopes_of_the_abelian_route(model, T):
+    """A cluster of two orbitals away from particle-hole symmetry with
+    one, two (both steps) and three baths, truncated: the route on spin
+    multiplets, which carries dH/dx by multiplet, gives the poles and the
+    sensitivities of the abelian route (resolvents of W and of W r, never
+    pole by pole), at T = 0 and T > 0, since the abelian cut keeps whole
+    multiplets (measured 9e-15 to 1.1e-13 on raw poles at keep 120 to
+    200). The slopes of the abelian route depend on the basis of a
+    degenerate level by below 2e-15 omega_n there (slope_ambiguity). In
+    the full suite one and two baths at keep 1000 and 800, binned in
+    cells (measured 3.8e-13 and 4.5e-14, slope_ambiguity 1.2e-7)."""
+    v, G, kw = MULTIPLET_MODELS[model]
+    kw = dict(dict(bins_per_decade=None), **kw)
+    st = _cluster(2, **v)
+    out = {}
+    for su2 in (False, "auto"):
+        r = ns.impurity_poles(st, G, Lambda=2.5, D=1.0, z=0.3, T=T,
+                              su2=su2, adaptive=True, **kw)
+        assert r.su2 == (su2 == "auto")
+        out[su2] = (np.array([_resolvents(r, name) for name in st.ops]), r)
+    ab = out[False][1]
+    assert np.any(ab.nkept[1:] < 4*ab.nkept[:-1]) # it does truncate
+    assert np.any(np.abs(ab.sens - 1.0) > 0.1)
+    assert ab.slopes["slope_ambiguity"] < 1e-6
+    assert _close(out["auto"][0], out[False][0], 1e-12)
+
+
+@pytest.mark.parametrize("T", [0.0, 2e-3])
+def test_multiplets_take_the_seed_of_a_spin_cluster(T):
+    """Two spins Kondo coupled to Wilson site 0 of a band with a tilted
+    density, so the start shell carries the seed deps_0 N_0: the shell of
+    nrgsu2 reads it on its highest-weight members, and its poles and
+    sensitivities are those of the abelian shell (measured 1.6e-14)."""
+    from dmrgpy import nrgsu2
+    eps, t = wc.wilson_chain(20, Lambda=2.5, band=(-0.7, 1.0), dos=tilted,
+                             z=0.3, mesh="zp")
+    de, dt = wc.wilson_chain_dz(20, Lambda=2.5, band=(-0.7, 1.0),
+                                dos=tilted, z=0.3, mesh="zp")
+    assert abs(de[0]) > 1e-3 # the seed counts
+    kw = dict(keep=200, T=T, bins_per_decade=None, adaptive=True,
+              dz=(de[1:], dt), seed=[de[0]])
+    sh = dict(ns=2, Js=0.2, JK=0.3, U=0.1, eps0=eps[0], omega=1.0)
+    a = ns.spectral_poles(ns.spin_cluster_shell(**sh), eps[1:], t, **kw)
+    b = nrgsu2.spectral_poles(nrgsu2.spin_cluster_shell(**sh), eps[1:], t,
+                              **kw)
+    assert b.su2 and np.any(a.nkept[1:] < 4*a.nkept[:-1])
+    for name in a.by_operator:
+        assert _close(_resolvents(b, name), _resolvents(a, name), 1e-12)
+

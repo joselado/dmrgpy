@@ -5195,3 +5195,16 @@ as before and 1 on a lead given by hand, where a larger `nz` raises.
 takes Route B with a warning, and `route="A"` still raises. No result of
 Route A or of the normal NRG moves: without a pairing `nrgsu2` and
 `nrgspectral` give the same arrays to the bit.
+
+## The 2026-12-20 adaptive broadening on spin multiplets
+
+`nrgspectral.impurity_poles` and `impurity_didv` with `adaptive=True` on
+a shell with the spin symmetry now run on multiplets at `su2="auto"`,
+with one, two or three baths, as they do without adaptive. Before, they
+warned and took the abelian route. The poles and their sensitivities are
+those of the abelian route to rounding: 9e-15 to 3.8e-13 of the
+resolvents of W and of W r on the test clusters, keep 120 to 1000, so the
+curves move only by rounding, and the warning is gone. `su2=True` with
+`adaptive=True` no longer raises. Without `adaptive` no array moves: the
+fixed routes, abelian and on multiplets, Route A and Route B, give the
+same arrays to the bit.
