@@ -107,6 +107,41 @@ def test_a_narrowed_pole_a_few_t_wide_is_convolved_with_the_tip():
     assert abs(A[-1] - A[-2]) < 1e-6*peak # no step at THERMAL_FAR T
 
 
+def test_the_numba_sum_of_the_kernel_is_the_numpy_sum(monkeypatch):
+    """The kernel with one width per pole is summed by the numba loop of
+    ysrtk/sparsekernel at NUMBA_ENTRIES entries or more, and on NumPy
+    below. The two make the same operations in the same order. So the
+    curves of the poles of a truncated Anderson level agree on both to
+    rounding, to the bit where NumPy and numba evaluate exp and log
+    alike: dI/dV at T > 0 with two curves on the same poles, and A(w) with
+    an omega0 that puts the low poles on the Gaussian part, with the
+    poles in several chunks."""
+    from dmrgpy.ysrtk import sparsekernel, zaverage
+    T = 2e-3
+    r = _siam(T=T)
+    name = next(iter(r.by_operator))
+    w, W = r.by_operator[name]
+    s = r.sens_by_operator[name]
+    W2 = np.stack([W, W*np.abs(w)], axis=1)
+    es = np.concatenate([np.linspace(-0.3, 0.3, 61), ES])
+    calls, loop = [], sparsekernel.sparse_sum
+
+    def spy(*args):
+        calls.append(1)
+        return loop(*args)
+    monkeypatch.setattr(sparsekernel, "sparse_sum", spy)
+    monkeypatch.setattr(zaverage, "SPARSE_ENTRIES", 5000) # several chunks
+    out = {}
+    for route, at in (("numba", 0), ("numpy", np.inf)):
+        monkeypatch.setattr(zaverage, "NUMBA_ENTRIES", at)
+        n0 = len(calls)
+        out[route] = (ns.thermal_didv(es, w, W2, T, b=0.15, sens=s),
+                      ns.broaden(es, w, W2, b=0.15, omega0=0.05, sens=s))
+        assert (len(calls) > n0) == (route == "numba")
+    for a, c in zip(out["numba"], out["numpy"]):
+        assert np.max(np.abs(a - c)) <= 1e-13*np.max(np.abs(c))
+
+
 def test_cells_summed_over_r_hold_the_bins_of_the_fixed_route():
     """The (frequency, r) cells of the raw poles, summed over r, hold the
     weight of every frequency bin of the fixed route; and the binned run

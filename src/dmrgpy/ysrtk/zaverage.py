@@ -167,6 +167,9 @@ KERNEL_CUT = 8.0 # with one width per pole, a pole is summed only within
 # KERNEL_CUT of its widths (the log-Gaussian in ln x, the Gaussian in x),
 # where the kernel is above exp(-KERNEL_CUT^2) of its peak
 SPARSE_ENTRIES = 1 << 22 # entries of the kernel per chunk of poles
+NUMBA_ENTRIES = 1 << 16 # a sum of at least this many entries runs as the
+# numba loop of sparsekernel, a smaller one on NumPy, since the first call
+# of the loop in a process costs the load of its compiled code
 
 
 def _half_line_density(x, xp, wp, b, omega0):
@@ -193,12 +196,15 @@ def _half_line_density(x, xp, wp, b, omega0):
     return out
 
 
-def _sparse_half_line_density(x, xp, wp, b, omega0):
+def _sparse_half_line_density(x, xp, wp, b, omega0, numba=None):
     """_half_line_density with one width per pole, summed pole by pole
     over the points x where its kernel is above exp(-KERNEL_CUT^2) of its
     peak: the log-Gaussian part where |ln(x/xp)/b - b/4| < KERNEL_CUT, the
     Gaussian part (h < 1) where |x - xp| < KERNEL_CUT omega0. The entries
-    are those of _half_line_kernel."""
+    are those of _half_line_kernel. numba (None: at NUMBA_ENTRIES entries
+    or more) sums them with the loop of sparsekernel, which makes the same
+    operations in the same order without building the list of entries;
+    False is the NumPy route."""
     order = np.argsort(x, kind="stable")
     xs = x[order]
     c = KERNEL_CUT
@@ -219,7 +225,17 @@ def _sparse_half_line_density(x, xp, wp, b, omega0):
     W = wp if wp.ndim == 2 else wp[:, None]
     acc = np.zeros((len(xs), W.shape[1]))
     norm = 1.0/(omega0*np.sqrt(np.pi))
-    start = 0
+    if numba is None:
+        numba = int(np.sum(cnt)) >= NUMBA_ENTRIES
+    start = len(xp) if numba else 0 # the loop below is the NumPy route
+    if numba:
+        from .sparsekernel import sparse_sum
+        sparse_sum(xs, np.ascontiguousarray(xp, dtype=float),
+                   np.ascontiguousarray(b, dtype=float),
+                   np.ascontiguousarray(h, dtype=float),
+                   np.ascontiguousarray(W, dtype=float),
+                   i0.astype(np.int64), cnt.astype(np.int64), float(omega0),
+                   float(norm), float(np.sqrt(np.pi)), SPARSE_ENTRIES, acc)
     while start < len(xp):
         tot = np.cumsum(cnt[start:])
         stop = start + max(1, int(np.searchsorted(tot, SPARSE_ENTRIES,

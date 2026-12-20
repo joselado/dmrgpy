@@ -1261,6 +1261,13 @@ cut at 9 T, so its T > 0 cases are off by about 1e-2 of the peak on one
 twist at most, far below the differences between the kernels that it
 decides.
 
+After phase 5 the kernel sums with a numba loop, with the same numbers
+to the bit on d22 (`.claude/rules/kondo.md`, "The kernel of one width per
+pole on numba"). A default call at T = Gamma/2 on the resonant level went
+from 178 s to 122 s on one core there, and the Kondo orbital at T = 0
+from 104 s to 93 s. The fixed calls were not timed again, so the ratio
+of 5 to 10 at T > 0 above is the one before the loop.
+
 ## 17. What was read
 
 The NRG Ljubljana sources and the dmrgpy functions named above were
