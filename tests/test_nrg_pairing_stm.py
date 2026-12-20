@@ -1,6 +1,7 @@
-"""The public entry of Route A of the exact NRG with a gap:
-ysr.get_stm_spectrum(fc, es, submode="NRG") on a chain with a gap, phase
-3 of docs/nrg_pairing_plan.md, step 3; and Route A against DMRG at a
+"""The public entry of the exact NRG with a gap:
+ysr.get_stm_spectrum(fc, es, submode="NRG") on a chain with a gap, Route
+A on a recorded band (phase 3 of docs/nrg_pairing_plan.md, step 3) and
+Route B on a lead given by hand (phase 5); and Route A against DMRG at a
 larger size."""
 
 import numpy as np
@@ -41,15 +42,15 @@ def test_the_public_route_is_route_a_on_the_record_of_the_chain(chain):
     assert 0.0 < info["E_sub_mean"] < Delta
 
 
-@pytest.mark.parametrize("case", ["spin 1", "two leads", "hand-built band",
-                                  "dmrg head", "complex Delta"])
+@pytest.mark.parametrize("case", ["spin 1", "two leads", "dmrg head",
+                                  "complex Delta"])
 def test_a_chain_without_the_record_of_route_a_raises(case):
-    """A chain with a gap that Route A cannot take from what its builder
+    """A chain with a gap that the NRG cannot take from what its builder
     recorded raises, one case per mechanism: a spin above 1/2, two
-    superconducting leads, a band given by hand (nothing records its
-    symmetry), a DMRG head, which is not built with a gap, and a complex
-    Delta, which kondo_chain refuses (it would build a pairing term that
-    is not Hermitian)."""
+    superconducting leads, a DMRG head, which is not built with a gap,
+    and a complex Delta, which kondo_chain refuses (it would build a
+    pairing term that is not Hermitian). A band given by hand is served
+    by Route B (test_a_lead_given_by_hand_is_route_b_and_ed)."""
     kw = dict(Delta=0.02, Lambda=4.0, itensor_version="python")
     head = None
     if case == "complex Delta": # the builder itself refuses it
@@ -61,10 +62,6 @@ def test_a_chain_without_the_record_of_route_a_raises(case):
         fc = ysr.kondo_chain(4, J=0.3, S="1", **kw)
     elif case == "two leads":
         fc = ysr.spin_chain_on_metal(3, 3, site=[0, 2], JK=0.3, **kw)
-    elif case == "hand-built band":
-        eps, t = wilsonchain.wilson_chain(4, Lambda=4.0)
-        fc = ysr.spin_chain_on_metal(1, 4, site=[0], JK=0.3,
-                                     wilson=(eps, t), **kw)
     else:
         fc = ysr.kondo_chain(4, J=0.3, **kw)
         head = "dmrg"
@@ -148,14 +145,23 @@ def test_the_public_route_on_a_short_chain_is_ed(chain):
                                      Lambda=4.0, z=z,
                                      order="sides" if sides else "comb",
                                      itensor_version="python")
+    _check_against_ed(fc, m, Delta, U, nz=1)
+
+
+def _check_against_ed(fc, m, Delta, U, **kw):
+    """The public call on the m Wilson sites of fc, untruncated, with a
+    stop between the scales of its last two sites, against ED of fc: the
+    subgap lines, the continuum weight, the sum rule and the curve in the
+    gap, as in test_the_public_route_on_a_short_chain_is_ed. Returns the
+    info of the call."""
     t = np.abs(fc.wilson_chain[1])
     lo = np.min(t[:m-2])
     assert lo > t[m-2] # a stop between the two ends the run on m sites
     stop_gap = np.sqrt(lo*t[m-2])/Delta
     es = np.linspace(-0.6, 0.6, 241)
-    _, A, info = ysr.get_stm_spectrum(fc, es, submode="NRG", nz=1, U=U,
+    _, A, info = ysr.get_stm_spectrum(fc, es, submode="NRG", U=U,
                                       keep=None, stop_gap=stop_gap,
-                                      return_poles=True)
+                                      return_poles=True, **kw)
     assert info["poles"][0]["result"].nshells == m
     w, W = _ed_poles(fc, U)
     d = 0.02*1.2 # the default width of both routes on this es
@@ -176,6 +182,34 @@ def test_the_public_route_on_a_short_chain_is_ed(chain):
     gap = np.abs(es) < 0.9*Delta
     ref_in = _lorentz(es[gap], w[inside], W[inside], d)
     assert np.max(np.abs(A[gap] - ref_in)) < 1e-10*np.max(ref_in)
+    return info
+
+
+@pytest.mark.parametrize("ns,m,B", [(1, 4, 0.0), (2, 3, 0.02)])
+def test_a_lead_given_by_hand_is_route_b_and_ed(ns, m, B):
+    """A lead given by hand (spin_chain_on_metal(wilson=)) records no
+    symmetric band, so the public call takes Route B on its own sites,
+    once, with no twist: here a band whose density of states is
+    1 + 0.6 e, so eps_n != 0, which Route A cannot take. Untruncated
+    (keep=None, the stop between its last two scales) it is ED of fc: one
+    spin on 4 Wilson sites at zero field (the route on multiplets), and
+    two spins with the lead on the first one on 3 sites in a field (the
+    abelian labels). Measured 3.3e-15 in the energy and 4.4e-16 of the
+    sum rule in the weight of the subgap lines (2 and 4 of them), 2.1e-15
+    on the continuum weight and 3.7e-14 of the peak on the curve in the
+    gap."""
+    Delta, U = 0.15, 0.3
+    eps, t = wilsonchain.wilson_chain(m, Lambda=4.0, band=(-1.0, 1.0),
+                                      dos=lambda e: 1.0 + 0.6*e, z=0.0)
+    assert abs(eps[0]) > 0.1
+    fc = ysr.spin_chain_on_metal(ns, m, site=[0], Js=0.2, JK=0.4, B=B,
+                                 Delta=Delta, Lambda=4.0, wilson=(eps, t),
+                                 itensor_version="python")
+    info = _check_against_ed(fc, m, Delta, U)
+    assert info["route"] == "B" and info["z"] == [0.0]
+    assert info["poles"][0]["result"].su2 == (B == 0.0)
+    with pytest.raises(ValueError):
+        ysr.get_stm_spectrum(fc, np.zeros(1), submode="NRG", nz=2, keep=40)
 
 
 def _merged(w, W, tol, floor):
