@@ -1,0 +1,12 @@
+# d22run: job 2138 starts after 0 s: 4 GB, cpus 6, card 0 GB
+three baths, z = 5/6, keep None: |r - r_fd| 3.7e-09
+two spin channels, pair step, keep None: |r - r_fd| 3.8e-10
+dz = 2 (eps, t), 2 baths, pair, keep 60: max |d - 2e|/omega 8e-14
+dz = 2 (eps, t), 2 baths, interleaved, keep 60: max |d - 2e|/omega 7.1e-14
+dz = 2 (eps, t), 3 baths, interleaved, keep 60: max |d - 2e|/omega 1.2e-13
+bath 2 at Gamma = 0 against 1 baths, T 0: 4.3e-14
+bath 3 at Gamma = 0 against 2 baths, T 0: 2.4e-14
+bath 2 at Gamma = 0 against 1 baths, T 0.01: 4.2e-14
+bath 3 at Gamma = 0 against 2 baths, T 0.01: 2.4e-14
+done in 6 s
+# d22run: job 2138 exit 0 after 6 s, peak 0.77 of 4 GB
