@@ -2282,7 +2282,9 @@ def junction_spectrum(es, start, Delta, Gamma, tip=None, T=0.0, nz=None,
     above JUNCTION_SUB_TOL = 1e-2 Delta (keep 800 moves it by 2e-2), and
     the in-gap background warns above JUNCTION_INGAP_TOL = 1e-3 of the
     sum rule (7e-5 to 2e-4 at keep 1600). A level that must be known
-    better needs keep 3200 or more, above 4 GB for two leads. Three leads
+    better needs a larger keep, not measured here: two runs of two leads
+    at keep 3200 under a 4 GB cap stopped with no output at 3.6 GB. Three
+    leads
     are not converged at the default keep and warn (a free level: the
     subgap level moved by 2e-2 Delta at keep/2, the background 1.6e-3)."""
     from .ysrtk.zaverage import twists
@@ -2392,15 +2394,20 @@ def josephson_current(start, Delta, Gamma, phases, lead=None, nz=None, n=None,
     converges more slowly in keep (3% at keep 800, below 1% at keep 1600,
     the default), since its current is a small part of the bond.
     keep_check reruns at keep/2 and gives keep_change, the largest change
-    of the current over its largest value, and warns above CURRENT_TOL
+    of the current of any lead on any mesh over the largest current (mesh
+    by mesh, since the errors of the meshes have both signs and their
+    mean hides them), and warns above CURRENT_TOL
     naming keep; that change was 5 to 10 times the error at keep. The
     currents of all leads add to zero for the exact state (the cluster
     does not charge); on a truncated run their sum is the sum of their
     errors, and current_sum, its largest value over the phases and
     meshes over the largest current, warns above CURRENT_SUM_TOL. The sum
     is a lower bound of the errors and the keep check the main one: with
-    three leads at keep 1600 the sum was 3e-3 for errors of 2 to 9%,
-    which keep/2 moves by about 0.14. Near a 0-pi transition the current
+    three leads at keep 1600 and z = 0 the sum was 3e-3 for errors of 2
+    to 9%. At the defaults keep_change and current_sum were 3e-3 and
+    2e-3 on a free level between two leads, 0.03 and 3e-3 on a doublet,
+    and 0.18 and 0.11 on a free level on three leads, which warns. Near
+    a 0-pi transition the current
     is small and its sign is the point, which a change relative to the
     largest current does not see; parity_change counts the phases and
     meshes where the parity of the ground state differs between keep and
@@ -2447,7 +2454,8 @@ def josephson_current(start, Delta, Gamma, phases, lead=None, nz=None, n=None,
             routes.add(bool(getattr(run["result"], "su2", False)))
     I = np.mean(cur[:, :, lead], axis=0)
     scale = float(np.max(np.abs(cur), initial=0.0))
-    out = dict(current=np.mean(cur, axis=0), I_z=cur[:, :, lead], E_gs=E,
+    out = dict(current=np.mean(cur, axis=0), I_z=cur[:, :, lead],
+               current_z=cur, E_gs=E,
                parity=par, z=zs, su2=routes == {True}, keep_change=None,
                parity_change=None,
                current_sum=(max(sums)/scale if scale > 0.0 and sums
@@ -2461,8 +2469,11 @@ def josephson_current(start, Delta, Gamma, phases, lead=None, nz=None, n=None,
                 Lambda=Lambda, D=D, z=z, mesh=mesh, keep=max(1, keep//2),
                 T=T, su2=su2, step=step, wilson=wilson, stop_gap=stop_gap,
                 keep_check=False, info=True)
+        # mesh by mesh and lead by lead: the errors of the meshes have
+        # both signs, and their mean hid an error of three leads (0.06)
         if scale > 0.0:
-            out["keep_change"] = float(np.max(np.abs(I - I2)))/scale
+            out["keep_change"] = float(np.max(np.abs(
+                cur - half["current_z"])))/scale
         out["parity_change"] = int(np.sum(par != half["parity"]))
     kc, cs = out["keep_change"], out["current_sum"]
     bad = []

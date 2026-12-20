@@ -8947,10 +8947,16 @@ own bounds, `JUNCTION_SUB_TOL` = 1e-2 Delta (keep 800 moved the level by
 about 1% at the default keep. A free level on three leads at the defaults
 (nz = 6) warns on both (2.1e-2 Delta and 1.6e-3, the levels of the six
 meshes 0.0249 to 0.0290), as it should: three leads are not converged
-at keep 1600, and keep 3200 does not fit in 4 GB. The keep check of `josephson_current` also
+at keep 1600. Keep 3200 was not measured: two runs of two leads at keep
+3200 under a 4 GB cap stopped with no output at 3.6 GB, before their
+time limit. The keep check of `josephson_current` also
 compares the parity of the ground state at keep and keep/2
 (`parity_change`), since near a 0-pi transition the current is small and
-a change relative to the largest current does not see its sign.
+a change relative to the largest current does not see its sign. The
+keep change is taken mesh by mesh and lead by lead: on three leads at
+the defaults its mean over the meshes was 0.061, below `CURRENT_TOL`,
+while mesh by mesh it is 0.18 (the sum of the currents 0.11), and on two
+leads it is 3e-3 (free level) and 0.03 (doublet), which pass.
 
 ### 4.8g Several spins on a superconductor: the surrogate bath (`ysrtk/surrogate.py`)
 
