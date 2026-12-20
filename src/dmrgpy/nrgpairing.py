@@ -258,7 +258,12 @@ has the same label. The route is chosen from the record of the chain
 (pairing_route), and pairing_spectrum takes route="auto": the flat band
 with no dos and no potential scattering goes to Route A, the rest to
 Route B. At Delta = 0 Route B passes nothing of the gap, and its run is
-nrgspectral.chain_poles bit for bit. What was checked
+nrgspectral.chain_poles bit for bit. There every later site counts with
+4 states at zero energy, the rule of the normal route, while any Delta
+!= 0 counts eps_k as well, so on an asymmetric band at T > 0 the result
+jumps at Delta = 0 (9.7e-5 of the resolvent at n = 14, keep 100,
+T = 1e-2): this is the neglect of eps_k on the normal route, not an
+error of Route B. What was checked
 (tests/test_nrg_pairing_routeb.py): with no truncation on three sites of
 an asymmetric band, one spin or two with U, a field, potential
 scattering, and an Anderson level with the vertex d^dag + q f^dag_0, the
@@ -302,6 +307,21 @@ MIRROR = {"tip": {"up": "dn(-U)", "dn": "up(-U)"},
           "ldos": {"up": "dn", "dn": "up"}}
 
 
+def _eps_ratio(eps, t, D=1.0):
+    """The largest |eps_n|/|t_n| of a real chain, t_n the larger hopping
+    next to site n (D for a chain of one site), inf for an eps_n != 0 next
+    to hoppings that are all zero: what Route A drops (rotated_chain)."""
+    eps = np.real(np.asarray(eps)).astype(float)
+    t = np.real(np.asarray(t)).astype(float)
+    ta = np.abs(t)
+    ref = (np.maximum(np.append(ta, 0.0), np.append(0.0, ta)) if len(t)
+           else np.array([abs(D)]))
+    a = np.abs(eps)
+    ratio = np.divide(a, ref, out=np.where(a > 0.0, np.inf, 0.0),
+                      where=ref > 0.0)
+    return float(np.max(ratio))
+
+
 def rotated_chain(eps, t, Delta, D=1.0):
     """The normal chain of the c fermions for the Wilson chain (eps, t) of
     a particle-hole symmetric band with the gap Delta: the onsite energies
@@ -318,13 +338,7 @@ def rotated_chain(eps, t, Delta, D=1.0):
     if len(eps) < 1 or len(t) != len(eps) - 1:
         raise ValueError("a Wilson chain of n sites has n energies and n-1 "
                          "hoppings, got %d and %d" % (len(eps), len(t)))
-    ta = np.abs(t)
-    ref = (np.maximum(np.append(ta, 0.0), np.append(0.0, ta)) if len(t)
-           else np.array([abs(D)]))
-    a = np.abs(eps)
-    ratio = np.divide(a, ref, out=np.where(a > 0.0, np.inf, 0.0),
-                      where=ref > 0.0)
-    dropped = float(np.max(ratio))
+    dropped = _eps_ratio(eps, t, D)
     if not dropped <= EPS_ROUNDING:
         raise ValueError("the rotated frame (Route A) needs a particle-hole "
                          "symmetric band, eps_n = 0, but this chain has "
@@ -501,7 +515,9 @@ def _physical_peaks(r, pairs):
     "initial" with the labels (Q~, 2Sz) of the abelian route, and
     "final_multiplet" and "initial_multiplet" with the labels (Q~, 2S)
     of the route on multiplets (r.su2), whose peaks are between
-    multiplets and carry the weight of all their members."""
+    multiplets and carry the weight of all their members. On Route B the
+    first entry of every label is Q mod 2: (Q mod 2, 2Sz) and
+    (Q mod 2, 2S)."""
     rows = []
     for a, (p, m) in pairs.items():
         terms = ((p, 1.0),) if m is None else ((p, 1.0), (m, -1.0))
@@ -1164,8 +1180,11 @@ def pairing_spectrum(es, ns=1, n=None, site=None, Js=0.5, JK=0.2, Delta=0.1,
     and Route B (routeb_poles, the labels (Q mod 2, 2Sz)) for a band with
     dos, a function on (-D, D) that is not even, or potential, a
     potential scattering potential N_0 on the first Wilson site; "A" and
-    "B" force one, and "A" refuses dos and potential. info["route"] is
-    the route taken."""
+    "B" force one, and "A" refuses dos and potential. A chain given by
+    hand (wilson=, through the keywords) records no symmetry: "auto" takes
+    Route A while its |eps_n|/|t_n| is rounding (EPS_ROUNDING) and Route B
+    with a warning above, where route="A" raises. info["route"] is the
+    route taken."""
     from .ysr import lambda_factor
     from .ysrtk.zaverage import twists
     gap = abs(float(Delta))
@@ -1177,6 +1196,18 @@ def pairing_spectrum(es, ns=1, n=None, site=None, Js=0.5, JK=0.2, Delta=0.1,
                          "bins_per_decade")
     if isinstance(route, str) and route == "auto":
         route = pairing_route(True, potential == 0.0, dos is not None)
+        wil = kwargs.get("wilson")
+        if route == "A" and wil is not None and not _eps_ratio(
+                wil[0], wil[1], D) <= EPS_ROUNDING:
+            # a chain given by hand records no symmetric band, and this one
+            # has eps_n that Route A would refuse: the general route
+            warnings.warn("pairing_spectrum: the chain given by wilson= has "
+                          "|eps_n|/|t_n| = %.3g, above rounding (EPS_ROUNDING"
+                          " = %g), which Route A cannot take; route=\"auto\""
+                          " takes Route B (route=\"B\" without this warning)"
+                          % (_eps_ratio(wil[0], wil[1], D), EPS_ROUNDING),
+                          RuntimeWarning, stacklevel=3)
+            route = "B"
     if route not in ("A", "B"):
         raise ValueError("route must be \"auto\", \"A\" or \"B\", got %r"
                          % (route,))

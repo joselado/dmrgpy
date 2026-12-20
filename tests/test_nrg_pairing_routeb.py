@@ -421,9 +421,10 @@ def gap_mesh(Delta):
                            Delta + x])
 
 
-@pytest.mark.parametrize("keep,B,ns", [(100, 0.0, 1), (100, 0.01, 1),
-                                       (100, 0.0, 2), (400, 0.0, 1)])
-def test_route_a_and_route_b_give_one_curve(keep, B, ns):
+@pytest.mark.parametrize("keep,B,ns,T", [
+    (100, 0.0, 1, 0.0), (100, 0.01, 1, 0.0), (100, 0.0, 2, 0.0),
+    (100, 0.0, 1, 0.1/3), (400, 0.0, 1, 0.0)])
+def test_route_a_and_route_b_give_one_curve(keep, B, ns, T):
     """On the flat band, which Route A serves, Route B gives the same
     curve, the same subgap lines, the same subgap energies and the same
     checks (the drift, whose partner on Route B has the same label, the
@@ -433,14 +434,16 @@ def test_route_a_and_route_b_give_one_curve(keep, B, ns):
     shell is the same in both frames, so the cut by keep takes the same
     states, and it falls in a gap of that spectrum since it moves past
     the partners within 1e-8 of it. At B = 0 the flip average acts on the
-    merged blocks, and Route A runs on multiplets. Measured 1e-13 to
-    2e-12 of the peak, 1e-15 Delta on the subgap energies and on the
-    drift and the edge, from keep 100 to 2000 (keep 400 in the full
-    suite)."""
+    merged blocks, and Route A runs on multiplets. At T = Delta/3 the
+    curve is dI/dV through the Fermi function of the tip, with the full
+    density matrix of both frames. Measured 1e-13 to 2e-12 of the peak at
+    T = 0 and 3e-15 to 2.8e-14 at T = Delta/3, 1e-15 Delta on the subgap
+    energies and on the drift and the edge, from keep 100 to 2000 (keep
+    400 in the full suite)."""
     Delta = 0.1
     es = gap_mesh(Delta)
     kw = dict(ns=ns, JK=0.3, Delta=Delta, B=B, U=0.2, keep=keep, nz=2,
-              info=True)
+              T=T, info=True)
     _, Aa, ia = nrgpairing.pairing_spectrum(es, route="A", **kw)
     _, Ab, ib = nrgpairing.pairing_spectrum(es, route="B", **kw)
     assert (ia["route"], ib["route"]) == ("A", "B")
@@ -478,8 +481,87 @@ def test_an_asymmetric_band_takes_route_b(T):
         assert total == pytest.approx(rule, abs=1e-12)
     with pytest.raises(ValueError):
         nrgpairing.pairing_spectrum(gap_mesh(Delta), route="A", **kw)
+
+
+def test_a_chain_given_by_hand_takes_the_route_its_energies_allow():
+    """pairing_spectrum with wilson= has no record of a symmetric band.
+    On route="auto" a chain whose |eps_n|/|t_n| is above rounding goes to
+    Route B with a warning that names the switch (an input Route A cannot
+    take falls back and says so), and route="A" raises; a chain with
+    eps_n = 0 stays on Route A."""
+    eps, t = asymmetric_chain(8)
+    kw = dict(n=8, JK=0.3, Delta=0.1, keep=50, nz=1, keep_check=False,
+              stop_gap=None, info=True)
+    es = gap_mesh(0.1)
+    with pytest.warns(RuntimeWarning, match="takes Route B"):
+        out = nrgpairing.pairing_spectrum(es, wilson=(eps, t), **kw)
+    assert out[2]["route"] == "B"
     with pytest.raises(ValueError):
-        nrgpairing.pairing_spectrum(gap_mesh(Delta), su2=True, **kw)
+        nrgpairing.pairing_spectrum(es, wilson=(eps, t), route="A", **kw)
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        out = nrgpairing.pairing_spectrum(es, wilson=(0.0*eps, t), **kw)
+    assert out[2]["route"] == "A"
+
+
+def _level_resolvent(info, xs):
+    """The resolvent of both tip spins on |x| >= 1e-2, at the imaginary
+    part 0.3 |x|."""
+    zs = xs + 0.3j*np.abs(xs)
+    return sum(np.array([np.sum(W/(z - w)) for z in zs])
+               for w, W in (info["by_spin"][s] for s in ("up", "dn")))
+
+
+@pytest.mark.parametrize("T,B,Gamma,z", [(0.0, 0.0, 0.05, 0.0),
+                                         (0.02, 0.01, 0.1, 0.5)])
+def test_a_symmetric_level_on_route_b_is_route_a(T, B, Gamma, z):
+    """An Anderson level at eps_d = -U/2 on the flat band, which Route A
+    serves through the rotated cluster (cluster_pairing_poles), truncated
+    (keep 200, 14 sites, stop at Delta/5): Route B gives the same
+    resolvent, at T = 0 and at T > 0 with a field (measured 5e-14 and
+    1.1e-13), and the same subgap energy."""
+    U, Delta, n, keep = 0.6, 0.05, 14, 200
+    eps, t = wilsonchain.wilson_chain(n, Lambda=4.0, band=(-1.0, 1.0), z=z)
+    _, _, ib = nrgpairing.routeb_anderson_poles(
+        eps_d=-U/2, Ud=U, Gamma=Gamma, n=n, Delta=Delta, B=B,
+        wilson=(eps, t), keep=keep, T=T, stop_gap=0.2, check=False)
+    c = modes(2)
+    nu, nd = c[0].T @ c[0], c[1].T @ c[1]
+    H = -U/2*(nu + nd) + U*(nu @ nd) + 0.5*B*(nu - nd)
+    E, F, ops = nrgspectral.dense_cluster_blocks(H, [c[0]], [c[1]], v=0,
+                                                 sublattice=[-1])
+    st = nrgspectral.fermion_impurity_shell(E, F, ops, flip=(B == 0.0))
+    _, _, ia = nrgpairing.cluster_pairing_poles(
+        st, Delta, (eps, t), ib["tD"], keep=keep, T=T, stop_gap=0.2,
+        check=False)
+    xs = np.concatenate([-np.geomspace(1e-2, 1.0, 60)[::-1],
+                         np.geomspace(1e-2, 1.0, 60)])
+    ga, gb = _level_resolvent(ia, xs), _level_resolvent(ib, xs)
+    assert np.max(np.abs(ga - gb)) < 1e-10*np.max(np.abs(ga))
+    assert ib["E_sub"] == pytest.approx(ia["E_sub"], abs=1e-10*Delta)
+
+
+@pytest.mark.parametrize("keep,tol", [(600, 1e-7), (1500, 1e-11)])
+def test_a_classical_spin_with_potential_is_the_bdg_level(keep, tol):
+    """A classical spin (JK = 0, the Ising exchange Jz S^z s^z_0) with a
+    potential V on site 0, on the asymmetric band, truncated: the subgap
+    energy of Route B is the BdG level of the same chain, with the
+    potential V + Jz/4 for spin up and V - Jz/4 for spin down on site 0.
+    It is the check of a truncated step with both the pairing and the
+    hopping on an asymmetric band. Measured 5.7e-9 Delta at keep 600 and
+    5.7e-14 at 1500 (full suite)."""
+    Delta, Jz, V = 0.05, 1.5, 0.2
+    _, _, info = nrgpairing.routeb_poles(
+        ns=1, n=18, JK=0.0, Jz=Jz, Delta=Delta, dos=lambda x: 1.0 + 0.6*x,
+        z=0.5, potential=V, keep=keep, stop_gap=1.0/50, check=False)
+    N = info["result"].nshells
+    eps, t = info["eps"][:N], info["t"][:N - 1]
+    h = np.diag(eps) + np.diag(t, 1) + np.diag(t, -1)
+    H = np.block([[h, Delta*np.eye(N)], [Delta*np.eye(N), -h]])
+    H[0, 0] += V + Jz/4
+    H[N, N] += -V + Jz/4
+    e_bdg = np.min(np.abs(np.linalg.eigvalsh(H)))
+    assert info["E_sub"] == pytest.approx(e_bdg, abs=tol*Delta)
 
 
 @pytest.mark.parametrize("keep,tol", [(200, 2e-2), (800, 5e-3)])

@@ -448,7 +448,12 @@ written.
   and 2.9e-4 off with the 4 states at zero energy of a normal chain.
 - "Bit for bit at Delta = 0" holds because the entry drops the modulus
   at Delta = 0. The merged labels with no pairing give the charge route
-  to 4e-14 of the resolvent only.
+  to 4e-14 of the resolvent only. At Delta = 0 the later sites count with
+  4 states at zero energy, the rule of the normal route, and at any
+  Delta != 0 with eps_k, so on an asymmetric band at T > 0 the result
+  jumps at Delta = 0 (9.7e-5 of the resolvent at n = 14, keep 100,
+  T = 1e-2); this is the neglect of eps_k on the normal route, not an
+  error of Route B.
 - The merge of `fermion_impurity_shell` sorts the energies of a merged
   label again and moves every block with them, since the truncation
   keeps the first states of a label; Sp is dropped until phase 5.
