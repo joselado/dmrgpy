@@ -431,6 +431,8 @@ _ROWS_SINCE_GATE = (
                      "zero_coupling",
                      "tests/test_nrg_adaptive_routes.py::"
                      "test_multiplets_carry_the_slopes_of_the_abelian_route",
+                     "tests/test_nrg_adaptive_routes.py::"
+                     "test_the_curves_of_several_baths_on_multiplets",
                      "tests/test_nrg_adaptive_broadening.py::"
                      "test_the_route_on_multiplets_gives_the_adaptive_"
                      "curve")),
