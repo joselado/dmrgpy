@@ -9760,7 +9760,7 @@ against dense ED of the dimer and three Wilson sites. Rank 0 on
 multiplets, next to a spin of rank 1 on the same shell, against the
 abelian route, untruncated and truncated at T = 0 and T > 0 (5e-14 of
 the resolvent); with the rank-0 pole factor set to that of rank 1,
-seven of the tests fail. The particle-hole map of the down spin,
+nine cases of four tests fail. The particle-hole map of the down spin,
 c_dn -> -c_dn^dag on the level and (-1)^n c_dn^dag on the Wilson sites,
 keeps the chain when eps_n = 0 and takes eta^z to S^z and eta^+ to S^+
 up to a sign. It takes the level eps_d n + U n_up n_dn to the symmetric

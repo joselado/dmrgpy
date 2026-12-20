@@ -48,12 +48,10 @@ def dimer_shell(B=0.0, mu=0.12, spins=None, charges=None):
     H = hubbard_dimer(c[0::2], c[1::2], B)
     E, F, ops = nrgspectral.dense_cluster_blocks(
         H, c[0::2], c[1::2], v=[0.6, 0.8], spins=spins, charges=charges)
-    sp = {k: x for k, x in ops.items() if "Sz" in x}
-    ch = {k: x for k, x in ops.items() if "etaz" in x}
     with warnings.catch_warnings(): # in a field the flip average is off
         warnings.simplefilter("ignore", RuntimeWarning)
-        return nrgspectral.fermion_impurity_shell(E, F, mu=mu, spins=sp or None,
-                                                  charges=ch or None)
+        # spins and charges together, each entry read by its components
+        return nrgspectral.fermion_impurity_shell(E, F, mu=mu, charges=ops)
 
 
 @pytest.mark.parametrize("B,T", [(0.02, 0.0), (0.02, 0.03), (0.0, 0.03)])
@@ -114,8 +112,9 @@ def level_shell(ed, U, B=0.0, what="charges"):
         return nrgspectral.fermion_impurity_shell(E, F, **{what: ops})
 
 
-@pytest.mark.parametrize("T", [0.0, 2e-3])
-def test_attractive_level_pseudospin_is_the_repulsive_level_spin(T):
+@pytest.mark.parametrize("T,ed", [(0.0, -0.1), (2e-3, -0.1), (0.0, 0.15),
+                                  (2e-3, 0.15)])
+def test_attractive_level_pseudospin_is_the_repulsive_level_spin(T, ed):
     """The particle-hole map of the down spin, c_dn -> -c_dn^dag on the
     level and (-1)^n c_dn^dag on the Wilson sites, keeps the hoppings of a
     chain with eps_n = 0 and takes eta^z to S^z, eta^+ to S^+ up to a
@@ -125,8 +124,10 @@ def test_attractive_level_pseudospin_is_the_repulsive_level_spin(T):
     of the spin of the repulsive level in that field, on the abelian
     route, untruncated and truncated (the two spectra are the same, and
     so are the kept states; measured 4.5e-14 and 3e-12 of the
-    resolvent)."""
-    Ua, ed, Gamma, D = -0.3, -0.1, 0.05, 1.0
+    resolvent). Away from the symmetric point (a pseudospin in a field)
+    and at it, eps_d = -U/2, where the metal screens the pseudospin (the
+    charge Kondo effect) and the mapped level has no field."""
+    Ua, Gamma, D = -0.3, 0.05, 1.0
     for n, keep in ((3, None), (14, 200)):
         eps, t = wilsonchain.wilson_chain(n, Lambda=3.0, band=(-D, D),
                                           z=0.3, mesh="zp")
@@ -155,10 +156,11 @@ def test_public_charge_curves_are_the_spin_curves_of_the_mapped_level():
     """impurity_charge_spectrum of the attractive level (on multiplets)
     and impurity_spin_spectrum of the repulsive level in the mapped field
     (abelian): the same curves of every component, binned and broadened,
-    and the same static susceptibility, curie and elastic weights. A pole
-    on the edge of a bin can fall on either side on the two routes, so
-    the curves agree to a share of a small pole (as in
-    test_nrg_spin_spectrum.py), not to rounding."""
+    and the same static susceptibility, curie and elastic weights
+    (measured 7.3e-13 of the peak). A pole on the edge of a bin can fall
+    on either side on the two routes, which moved the spin curves of
+    test_nrg_spin_spectrum.py by up to 1.3e-9 on another BLAS, so the
+    bound is that of the spin test."""
     es = np.concatenate([-np.logspace(0, -4, 17), [0.0],
                          np.logspace(-4, 0, 17)])
     Ua, ed, Gamma = -0.3, -0.1, 0.05

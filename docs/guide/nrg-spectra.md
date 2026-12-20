@@ -4,8 +4,12 @@ On this page we compute how the spin and the charge of an impurity on a
 normal metal fluctuate in time: the spectrum of the spin, and the
 spectra of the charge and of the pairs. We use the NRG of
 [The Kondo resonance by NRG](nrg.md), with its full density matrix, on
-a spin, an Anderson level or a cluster of orbitals. The Kondo coupling
-$J$ of a spin is passed on the default mesh as $JA_\Lambda$:
+a spin, an Anderson level or a cluster of orbitals. The metal is a flat
+band of half width $D=1$, with the density of states $\rho=1/(2D)$ per
+spin. The Kondo coupling $J$ of a spin is passed on the default mesh as
+$JA_\Lambda$, with $A_\Lambda$ (`lambda_factor`) the factor by which
+the mesh lowers $\rho$, as in
+[The Kondo temperature](nrg.md#the-kondo-temperature):
 
 ```python
 import numpy as np
@@ -13,15 +17,11 @@ from dmrgpy import nrgspectral, ysr
 A = ysr.lambda_factor(4.0) # A_Lambda of the default mesh
 ```
 
-Here $\rho=1/(2D)$ is the density of states per spin of the flat band of
-half width $D=1$, and $A_\Lambda$ (`lambda_factor`) the factor by which
-the mesh lowers it, as in
-[The Kondo temperature](nrg.md#the-kondo-temperature).
-
 ## The spin spectral function
 
-The screened spin still fluctuates, on the time scale $1/T_K$. Its
-spectrum is the imaginary part of the dynamical susceptibility,
+Below the Kondo temperature $T_K$, the scale below which the metal
+screens the spin, the spin still fluctuates, on the time scale $1/T_K$.
+Its spectrum is the imaginary part of the dynamical susceptibility,
 
 $$
 \frac{\chi''(\omega)}{\pi}=\sum_{ab}(p_b-p_a)\,\lvert\langle a|S^z|b\rangle\rvert^2\,\delta(\omega-E_a+E_b),
@@ -32,7 +32,8 @@ energies, $p_a$ their Boltzmann weights and $S^z$ the spin on the metal.
 It is odd in $\omega$, with a peak near $T_K$. For a screened spin, whose
 ground state is a singlet, its weights give the local susceptibility,
 $\chi_{\text{loc}}=\int d\omega\,\chi''(\omega)/(\pi\omega)$, so the $T_K$
-of the local susceptibility comes out of the spectrum with no field. The
+of the local susceptibility, $T_K=w/(4\chi_{\text{loc}})$ with Wilson's
+number $w=0.4128$, comes out of the spectrum with no field. The
 NRG computes it with the full density matrix of
 [The Kondo resonance](nrg.md#the-kondo-resonance), with the weights
 $p_b-p_a$ in place of the $p_a+p_b$ of a tip, since $S^z$ keeps the
@@ -79,33 +80,37 @@ See `examples/kondo/spin_spectral_function_nrg`.
 
 ## The charge and pair spectra
 
-The charge of a level fluctuates too. We describe it, and the pairs, by
-the pseudospin of the charge,
+The charge of a level fluctuates too. Take an Anderson level
+$\epsilon_dn+Un_\uparrow n_\downarrow$, with $d_\sigma$ its annihilation
+operators, $n_\sigma=d^\dagger_\sigma d_\sigma$, $n=n_\uparrow+n_\downarrow$
+its charge, $\epsilon_d$ its energy and $U$ its interaction, on the
+metal with the half width $\Gamma$. We describe the charge, and the
+pairs, by the pseudospin of the charge,
 
 $$
 \eta^z=\frac{n-1}{2},\qquad \eta^+=d^\dagger_\uparrow d^\dagger_\downarrow,
 $$
 
-with $n$ the number of electrons on the level and $\eta^+$ the operator
-that adds a pair. Both change the number of electrons by an even
-number, as $S^z$ does, so the NRG gives their spectra as in
-[The spin spectral function](#the-spin-spectral-function). The spectrum
-of $\eta^z$ is a quarter of that of the charge, and its weights give
-the charge susceptibility, $\partial\langle n\rangle/\partial\mu=
-4\int d\omega\,\chi''_{\eta}(\omega)/(\pi\omega)$, which gate
-reflectometry measures on a quantum dot as a quantum capacitance. The
-spectrum of $\eta^+$ is that of the pairs, which pair tunneling probes
-on a dot with an attractive interaction.
+with $\eta^+$ the operator that adds a pair. Both change the number of
+electrons by an even number, as $S^z$ does, so the NRG gives their
+spectra as in [The spin spectral function](#the-spin-spectral-function),
+$\chi''_\eta$ that of $\eta^z$. It is a quarter of the spectrum of the
+charge, and its weights give the charge susceptibility, the response of
+the charge to a gate that moves the level,
+$-\partial\langle n\rangle/\partial\epsilon_d=4\int d\omega\,\chi''_{\eta}(\omega)/(\pi\omega)$,
+which gate reflectometry measures on a quantum dot as a quantum
+capacitance. The spectrum of $\eta^+$ is that of the pairs, which pair
+tunneling probes on a dot with an attractive interaction.
 
-The pseudospin is a spin of its own. If we turn the down spin into a
-hole, $d_\downarrow\to d^\dagger_\downarrow$ on the level and on the
-metal, $\eta^z$ becomes $S^z$, $\eta^+$ becomes $S^+$, and the level
-$\epsilon_d n+Un_\uparrow n_\downarrow$ becomes the symmetric level at
-$-U$ in a field $(2\epsilon_d+U)S^z$. So a level with an attractive
-$U<0$ at $\epsilon_d=-U/2$ shows a charge Kondo effect: the empty and
-the doubly occupied level play the role of spin up and spin down, the
-metal screens this pseudospin, and the charge spectrum has its peak at
-the Kondo temperature of the level at $-U$. Away from
+The pseudospin is a spin of its own. On a band symmetric about the Fermi
+level, turning the down spin into a hole, $d_\downarrow\to
+d^\dagger_\downarrow$ on the level and on the metal, takes $\eta^z$ to
+$S^z$, $\eta^+$ to $S^+$, and the level to the symmetric level at $-U$
+with a local field $(2\epsilon_d+U)S^z$ on the level. So a level with an
+attractive $U<0$ at $\epsilon_d=-U/2$ shows a charge Kondo effect: the
+empty and the doubly occupied level play the role of spin up and spin
+down, the metal screens this pseudospin, and the charge spectrum has its
+peak near the Kondo temperature of the level at $-U$. Away from
 $\epsilon_d=-U/2$, the term $2\epsilon_d+U$ splits the pseudospin as a
 field splits a spin.
 
@@ -118,33 +123,36 @@ E, F, ops = nrgspectral.dense_cluster_blocks(ed*(nu + nd) + U*nu @ nd,
                                              [cu], [cd], v=0, charges={"d": 0})
 st = nrgspectral.fermion_impurity_shell(E, F, charges=ops)
 (es, eta, info) = nrgspectral.impurity_charge_spectrum(
-    np.logspace(-8, 0, 33), st, Gamma, 0.0, D=1.0, Lambda=4.0, nz=4, b=0.3,
+    np.logspace(-8, 0, 161), st, Gamma, 0.0, D=1.0, Lambda=4.0, nz=8, b=0.3,
     keep=400)
-print(es[np.argmax(eta["d"]["zz"])]) # 1.8e-3, the peak of the charge spectrum
-print(4*info["static"]["d"]["zz"]) # 444, d<n>/dmu
+print(es[np.argmax(eta["d"]["zz"])]) # 1.6e-3, the peak of the charge spectrum
+print(4*info["static"]["d"]["zz"]) # 444.5, -d<n>/d(ed)
 ```
 
-The charge susceptibility is $w/T_K$, with $w=0.4128$, so the charge
-Kondo temperature is $T_K=9.3\times10^{-4}$. It is the $T_K$ of the
-spin of the level at $U=0.5$, $\epsilon_d=-0.25$, whose spin spectrum
-is this charge spectrum pole for pole. At $U>0$ the roles change: the
-spin carries the Kondo peak and the charge fluctuations are
-suppressed.
+The charge susceptibility is $w/T_K$, so the charge Kondo temperature is
+$T_K=9.3\times10^{-4}$. It is the $T_K$ of the spin of the level at $U=0.5$,
+$\epsilon_d=-0.25$, whose spin spectrum is this charge spectrum pole for
+pole. At $U>0$ the roles change: the spin carries the Kondo peak and the
+charge fluctuations are suppressed.
 
 - `charges`: `{name: orbitals}` of `dense_cluster_blocks`, the
   pseudospin of the sum of those orbitals, $\eta^z=\sum_i(n_i-1)/2$ and
-  $\eta^+=\sum_i d^\dagger_{i\uparrow}d^\dagger_{i\downarrow}$; spins
-  of the same cluster come with `spins=`, in one call each.
-- `Gamma`, `D`: the half width $\Gamma=\pi t_D^2/(2D)$ of the level on
-  the metal, with $t_D$ its hopping to the first Wilson site, and the
-  half bandwidth.
-- `n`, `Lambda`, `nz`, `b`, `keep`: as for the spin; `keep` is 2000 by
-  default, which a cluster needs and a single level does not.
-- `T`, `kind`: as for the spin. `info["static"]["d"]["zz"]` is a quarter
-  of $\partial\langle n\rangle/\partial\mu$.
-- `eta["d"]` holds `"zz"` ($\eta^z$), `"pm"` (the pairs added at
-  $\omega>0$ and removed at $\omega<0$ by $\eta^+$), `"mp"` and
+  $\eta^+=\sum_i d^\dagger_{i\uparrow}d^\dagger_{i\downarrow}$. With
+  `spins=` too, the third value holds both and goes whole to
+  `fermion_impurity_shell`.
+- `Gamma`, `D`: the half width $\Gamma=\pi t_D^2/(2D)$ of the level,
+  $t_D$ its hopping to the metal, and the half bandwidth.
+- `n`, `Lambda`, `nz`, `b`, `keep`: 40, 2, 16, 0.15 and 2000 by default,
+  with `D` = 0.5; the block sets the values of the spin, and a single
+  level needs far less than `keep` = 2000, which is for a cluster.
+- `T`, `kind`: as for the spin.
+- `eta["d"]` holds `"zz"` ($\eta^z$), `"pm"` (a pair added by $\eta^+$
+  at $\omega>0$ and removed by $\eta^-$ at $\omega<0$), `"mp"` and
   `"total"`, the components of a spin.
+
+The same calls take any cluster of
+[A cluster of orbitals by NRG](nrg.md#a-cluster-of-orbitals-by-nrg), and
+`impurity_spin_spectrum` gives the curves of the spins of `spins=`.
 
 ## Two spins and the structure factor
 
@@ -191,12 +199,3 @@ print(info["static"][(0, 1)]["zz"]) # -10.8, the two spins anticorrelated
 The first shell holds all the spins exactly, so this route reaches
 about six spins. `impurity_spin_spectrum(cross=True)` gives the same
 pairs for the spins of a cluster of orbitals, in `info["cross"]`.
-
-## Spins and charges of a cluster
-
-The same calls take any cluster of
-[A cluster of orbitals by NRG](nrg.md#a-cluster-of-orbitals-by-nrg):
-`dense_cluster_blocks(spins={name: orbitals})` and
-`fermion_impurity_shell(spins=)` give the spin of a set of orbitals, and
-`nrgspectral.impurity_spin_spectrum` its curves; `charges=` and
-`impurity_charge_spectrum` do the same for the charge.

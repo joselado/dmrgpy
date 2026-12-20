@@ -1358,7 +1358,8 @@ def _even(shift):
 
 def _check_even_route(gap, bound, delta, info):
     """The refusals of spectral_poles for an operator that keeps the
-    fermion parity (a spin): its spectrum is offered on a normal metal
+    fermion parity (a spin or a charge): its spectrum is offered on a
+    normal metal
     only, not on the gapped bath of nrgpairing (gap, bound, the pairing
     delta of Route B, or a start shell in the rotated frame of Route A or
     with the labels of Route B)."""
@@ -1367,7 +1368,8 @@ def _check_even_route(gap, bound, delta, info):
             or delta is not None or "frame" in info
             or info.get("charge_mod") is not None):
         raise ValueError("the spectrum of an operator that keeps the fermion "
-                         "parity (a spin) is offered on a normal metal only, "
+                         "parity (a spin or a charge) is offered on a normal "
+                         "metal only, "
                          "not on a gapped bath (gap=, bound=, delta=, or a "
                          "shell of nrgpairing)")
 
@@ -4583,7 +4585,7 @@ CURIE_TOL = 1e-3 # at T = 0 a weight of the degenerate pairs above this,
 # on two spins and 9 Wilson sites)
 
 
-def _static(results, prefix, T, sfx=SPIN, warn=True):
+def _static(results, prefix, T, sfx=SPIN, warn=True, stacklevel=4):
     """({component: static susceptibility}, {component: curie}), averaged
     over the twists: zz of S^z, pm and mp of S^+ (the two are equal) and
     total = zz + (pm + mp)/2. At T > 0 it is the isothermal
@@ -4610,7 +4612,7 @@ def _static(results, prefix, T, sfx=SPIN, warn=True):
                       "C), and info[\"static\"] is the Kubo part only"
                       % ("spin" if sfx == SPIN else "charge pseudospin",
                          prefix.rstrip("_"), free), RuntimeWarning,
-                      stacklevel=3)
+                      stacklevel=stacklevel)
     out["mp"], cur["mp"] = out["pm"], cur["pm"]
     out["total"] = out["zz"] + out["pm"]
     cur["total"] = cur["zz"] + cur["pm"]
@@ -4933,16 +4935,17 @@ def impurity_charge_spectrum(es, start, Gamma, T, nz=16, b=0.15, omega0=None,
 
     Returns (es, {name: {"zz", "pm", "mp", "total"}}, info), with the
     components of a spin: zz the spectrum of (eta^z, eta^z), a quarter of
-    that of the charge n, pm that of (eta^-, eta^+), the pair added
-    (w > 0) or removed (w < 0) by eta^+, mp that of (eta^+, eta^-), and
+    that of the charge n, pm that of (eta^-, eta^+), a pair added by
+    eta^+ at w > 0 and removed by eta^- at w < 0, mp that of
+    (eta^+, eta^-), and
     total = zz + (pm + mp)/2. info is that of impurity_spin_spectrum;
     info["static"]["zz"] is the charge susceptibility d<n>/dmu over 4,
     and info["static"]["pm"] the pair susceptibility. On a band symmetric
     about the Fermi level the particle-hole map of the down spin,
     c_dn -> c_dn^dag with the sign (-1)^n on the Wilson sites, takes
     eta^z to S^z and eta^+ to S^+ (up to a sign), and the Anderson level
-    eps_d n + U n_up n_dn to the symmetric level at -U, -(U/2) n -
-    U n_up n_dn, in a local field (2 eps_d + U) S^z. So the pseudospin of
+    eps_d n + U n_up n_dn to the symmetric level at -U, (U/2) n -
+    U n_up n_dn, in a local field (2 eps_d + U) S^z on the level. So the pseudospin of
     a level at U < 0 has the spin spectra of a level at -U > 0, and its
     distance from the symmetric point is a field on that spin. The route
     on spin multiplets serves eta^z and eta^+ as spin scalars, operators
@@ -4951,6 +4954,13 @@ def impurity_charge_spectrum(es, start, Gamma, T, nz=16, b=0.15, omega0=None,
     return _impurity_pseudospin_spectrum(
         es, start, Gamma, T, nz, b, omega0, kind, su2, adaptive, b_min,
         kwargs, ETA, "impurity_charge_spectrum")
+
+
+_KIND_OF = {SPIN: "spins", ETA: "charges"} # the keyword of
+# fermion_impurity_shell that gives each pseudospin
+_WHERE_TO = ("a shell of tips goes to impurity_didv, of spins to "
+             "impurity_spin_spectrum, of charges to "
+             "impurity_charge_spectrum")
 
 
 def _impurity_pseudospin_spectrum(es, start, Gamma, T, nz, b, omega0, kind,
@@ -4969,10 +4979,8 @@ def _impurity_pseudospin_spectrum(es, start, Gamma, T, nz, b, omega0, kind,
     spins = spin_names(start.ops, sfx)
     if not spins or any(not _even(start.shift[name]) for name in start.ops):
         raise ValueError("%s needs a shell of %s (fermion_impurity_shell "
-                         "with %s=); the spectra of tips are those of "
-                         "impurity_didv" % (where, "spins" if sfx == SPIN
-                                            else "charges", "spins"
-                                            if sfx == SPIN else "charges"))
+                         "with %s=); %s" % (where, _KIND_OF[sfx],
+                                            _KIND_OF[sfx], _WHERE_TO))
     zs = twists(nz)
     if "pairs" in kwargs:
         raise TypeError("%s takes cross=True, not pairs=" % where)
@@ -4984,7 +4992,7 @@ def _impurity_pseudospin_spectrum(es, start, Gamma, T, nz, b, omega0, kind,
         pkw = dict(pkw, pairs=spin_pairs(spins, sfx))
     conv, why = _su2_route(start, su2, pkw)
     if why is not None:
-        _warn_su2(why, where)
+        _warn_su2(why, where, stacklevel=5) # one frame below the call
     route = False if conv is None else conv
     with warnings.catch_warnings(): # the cut of shell 0 warns once, below
         warnings.filterwarnings("ignore", message="the start shell is cut")
@@ -5006,9 +5014,10 @@ def _impurity_pseudospin_spectrum(es, start, Gamma, T, nz, b, omega0, kind,
         warnings.warn("%s: the window of the start shell holds %.3g of the "
                       "sum rule of the %s; check the curve against a larger "
                       "window (more stored states, dn)"
-                      % (where, share, "spins" if sfx == SPIN else "charges"),
+                      % (where, share, _KIND_OF[sfx]),
                       RuntimeWarning, stacklevel=4)
-    stat = {p.rstrip("_"): _static(res, p, T, sfx) for p in spins}
+    stat = {p.rstrip("_"): _static(res, p, T, sfx, stacklevel=5)
+            for p in spins}
     info = dict(
         results=res, z=zs, A_z={p.rstrip("_"): Az[p] for p in spins},
         comb=comb, static={k: v[0] for k, v in stat.items()},
@@ -5519,7 +5528,9 @@ def fermion_impurity_shell(E, F, ops=None, mu=0.0, window=None, qref=0,
     eta^z = (n - 1)/2, and name + "_eta+", the pair operator
     c^dag_up c^dag_dn, which raises Ne by 2 (impurity_charge_spectrum
     reads them). It goes with spins= (names apart) and has the same
-    refusals.
+    refusals. Each entry of spins= and charges= is read by its
+    components, so the third value of dense_cluster_blocks(spins=,
+    charges=) goes whole to either keyword.
 
     Returns a StartShell, with info: mu, window, K0, the cut, the ground
     label, nstates, nstates_all (before the window) and channels (1, 2
@@ -5527,19 +5538,7 @@ def fermion_impurity_shell(E, F, ops=None, mu=0.0, window=None, qref=0,
     if Sp is None:
         Sp = getattr(E, "Sp", None)
     frame = getattr(E, "frame", None) # dense_cluster_blocks(sublattice=)
-    even_ops = {}
-    for what, comps, given in (("spins", SPIN, spins),
-                               ("charges", ETA, charges)):
-        for name, spec in (given or {}).items():
-            if str(name) in even_ops:
-                raise ValueError("fermion_impurity_shell: the name %r is in "
-                                 "both spins= and charges=" % (name,))
-            extra = sorted(set(spec) - set(comps))
-            if extra:
-                raise ValueError("fermion_impurity_shell: %s=%r takes the "
-                                 "components %r, got %r" % (what, name,
-                                                           comps, extra))
-            even_ops[str(name)] = (spec, comps)
+    even_ops = _pseudospin_entries(spins, charges)
     if even_ops and (ops is not None or tips is not None
                      or parity or frame is not None):
         raise ValueError("fermion_impurity_shell: spins= and charges= give a "
@@ -5746,6 +5745,31 @@ def fermion_impurity_shell(E, F, ops=None, mu=0.0, window=None, qref=0,
         out.update(ground=where[out["ground"]][0], charge_mod=2)
     return StartShell(Es, Fs, opsb, shift, anti=anti, omega=omega, info=out,
                       F2=Fs2, Sp=Sps, F3=Fs3)
+
+
+def _pseudospin_entries(*given):
+    """The pseudospins of fermion_impurity_shell(spins=, charges=), {name:
+    (spec, comps)}: each entry is a spin or a charge by its components
+    (SPIN or ETA, both of them), whichever keyword brings it, so the third
+    value of dense_cluster_blocks goes in whole. A name given twice is
+    refused, unless it is the same entry twice."""
+    out = {}
+    for d in given:
+        for name, spec in (d or {}).items():
+            key = str(name)
+            if key in out:
+                if out[key][0] is spec:
+                    continue
+                raise ValueError("fermion_impurity_shell: the pseudospin %r "
+                                 "is given twice" % (name,))
+            comps = [c for c in (SPIN, ETA) if set(spec) == set(c)]
+            if not comps:
+                raise ValueError("fermion_impurity_shell: the pseudospin %r "
+                                 "needs the components of a spin %r or of a "
+                                 "charge %r, got %r" % (name, SPIN, ETA,
+                                                        sorted(spec)))
+            out[key] = (spec, comps[0])
+    return out
 
 
 def _spin_shell_ops(name, spec, E, nk, lab_of, opsb, shift, anti,
@@ -5985,11 +6009,12 @@ def _su2_route(start, su2, kwargs, convert=None):
     return conv, None
 
 
-def _warn_su2(why, caller):
+def _warn_su2(why, caller, stacklevel=4):
     warnings.warn("%s: the cluster has the spin symmetry, but the route on "
                   "spin multiplets (nrgsu2, su2) does not take %s; the "
                   "abelian route runs, which su2=False takes without this "
-                  "warning" % (caller, why), RuntimeWarning, stacklevel=4)
+                  "warning" % (caller, why), RuntimeWarning,
+                  stacklevel=stacklevel)
 
 
 def _su2_keywords(kwargs):
@@ -6348,9 +6373,8 @@ def impurity_didv(es, start, Gamma, T, nz=16, b=0.15, omega0=None,
     if T < 0.0:
         raise ValueError("T must be >= 0, got %r" % (T,))
     if any(_even(start.shift[name]) for name in start.ops):
-        raise ValueError("impurity_didv reads tunneling vertices; a shell of "
-                         "spins (fermion_impurity_shell with spins=) goes to "
-                         "impurity_spin_spectrum")
+        raise ValueError("impurity_didv reads tunneling vertices; %s"
+                         % _WHERE_TO)
     adaptive = adaptive_route(adaptive, nz, kwargs, "impurity_didv")
     zs = twists(nz)
     pkw = dict(kwargs, adaptive=True) if adaptive else kwargs
