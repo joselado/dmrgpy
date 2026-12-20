@@ -77,8 +77,11 @@ linear pass with -f' at gamma = T/10 to get A(w). Our pass with -f' at
 the true T is that step with the physical width, so the order is
 already right. The floor b_k |w_k| >= omega0 = T/4 keeps every kernel
 resolved by the grid of `thermal_didv` (T/64) and adds at most 0.5% to
-the thermal width. Above THERMAL_FAR T the curve is A_b itself and
-shows the narrow lines. A(w) at T > 0 without the tip stays as it is.
+the thermal width. Above THERMAL_FAR T the fixed kernel reads A_b
+itself, since it changes there on the scale b|w| >> T; a narrow line
+does not, so every bias near a pole of width below THERMAL_FAR b T is
+convolved with -f' too (phase 2). A(w) at T > 0 without the tip stays
+as it is.
 The slopes are those of the chain in use, on both meshes and for any
 dos; the top interval does not scale with z, so the band edge has r
 below 1 and sharpens.
@@ -620,10 +623,11 @@ says phase 2 will meet them with the carried slopes.
 We will now see what phase 2 built and what it measured. The script is
 `docs/adaptive_broadening/phase2.py`, with one log per part.
 
-What was built. `zaverage.broaden_poles` and `_half_line_kernel` take
-one b per pole, which enters the crossover h of its pole too, and with
-one b per pole each pole is summed only within `KERNEL_CUT` = 8 of its
-widths. `broaden`, `thermal_didv`, `curve` and `curves` take `sens` and
+What was built. `zaverage.broaden_poles` takes one b per pole, and then
+`_half_line_density` sums each pole only within `KERNEL_CUT` = 8 of its
+widths (`_sparse_half_line_density`), with the entries of the fixed
+kernel at the width of that pole, its crossover h included;
+`_half_line_kernel` keeps one width. `broaden`, `thermal_didv`, `curve` and `curves` take `sens` and
 `b_min`, with the widths of "The width rule for phases 1 and 2"
 (`adaptive_widths`). `_Collector(cells=True)` bins in (frequency, r)
 cells, 200 bins per decade and 32 geometric bins of r on [1/64, 2],
@@ -712,6 +716,19 @@ adaptive comb is a question for phase 5, with the default. The keep
 check moves much more on the adaptive curve than on the fixed one,
 since the fixed one is wrong in the same way at both keeps: it is the
 certificate that says when the adaptive curve has its keep.
+
+The thermal cut, found by the second read. `thermal_didv` leaves out the
+-f' convolution above THERMAL_FAR T = 60 T, where the fixed kernel is
+wide; a pinned pole there has the width b_min |w|, 0.9 T at 60 T. On the
+resonant level at T = 3e-4 (the peak at 167 T, keep 1000, nz 4) the
+adaptive peak was 1.196 of the exact thermal dI/dV, rms 0.159, against
+0.995 and 0.065 for the same poles convolved by hand. Now every bias
+near a pole with b_k < b and a width below THERMAL_FAR b T is convolved,
+and the library gives 0.995 and 0.065 (`phase2_far.log`). The halves of the comb are
+broadened at 2b and 2 b_min, so that alpha is the same for a pole at
+b_min too, and its warning names more twists at the same b, or a larger
+b: a narrow line at a small b keeps the bias r = 1 - W of the width rule,
+which no comb sees.
 
 Left for phase 3: multiplets, two and three baths beyond the tests of
 phase 1, the device collector and the agreement of the routes.

@@ -9271,13 +9271,18 @@ less with the twist and is narrower. Three pieces carry it.
   the cells of a growing collector onto the mesh. Without dz, or without
   adaptive, every collector is the fixed one and the route is that of
   before bit for bit.
-- The kernel. `zaverage.broaden_poles` and `_half_line_kernel` take one
-  b per pole, which enters the crossover h of each pole too, and with one
-  b per pole `_half_line_density` sums each pole only over the points
-  within `KERNEL_CUT` of its widths (`_sparse_half_line_density`, in
-  chunks of `SPARSE_ENTRIES`). `broaden`, `thermal_didv`, `curve` and
-  `curves` take `sens` and `b_min` (`adaptive_widths`); `curves` takes
-  the union of the pairs (omega, sens).
+- The kernel. `zaverage.broaden_poles` takes one b per pole, and then
+  `_half_line_density` sums each pole only over the points within
+  `KERNEL_CUT` of its widths (`_sparse_half_line_density`, in chunks of
+  `SPARSE_ENTRIES`), with the entries of the fixed kernel at the width
+  of that pole, its crossover h included; `_half_line_kernel` keeps one
+  width. `broaden`, `thermal_didv`, `curve` and `curves` take `sens` and
+  `b_min` (`adaptive_widths`); `curves` takes the union of the pairs
+  (omega, sens). `thermal_didv` leaves out the -f' convolution above
+  `THERMAL_FAR` T only where no pole with b_k < b has a width below
+  b THERMAL_FAR T, the width the cut assumes (`_near_narrow_poles`), on
+  a grid that is the union of the windows of the biases it convolves;
+  with r = 1 everywhere it convolves the biases of the fixed kernel.
 
 `impurity_didv`, `stm_spectrum` and `nrgmps.get_stm_spectrum` with
 `head="exact"` take `adaptive` and `b_min`, and the first two

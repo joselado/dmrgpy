@@ -1855,7 +1855,13 @@ at b of the fixed kernel fires on every pinned line, which adaptive
 broadening keeps narrow on purpose. `impurity_didv` passes `adaptive`
 to `_su2_route`, so the route on multiplets, which carries no slopes
 yet, falls back to the abelian route with a warning; do NOT call
-`_su2_route` without it (`tests/test_nrg_adaptive_broadening.py`).
+`_su2_route` without it. `thermal_didv` convolves every bias near a pole
+with b_k < b narrower than THERMAL_FAR b T, also above THERMAL_FAR T
+(with r = 1 everywhere the fixed biases); do NOT skip
+the convolution there with `sens`: a pinned pole has the width
+b_min |w|, about T at 60 T, and the adaptive peak of a resonant level at
+167 T came out 1.196 of the exact one, 0.995 convolved
+(`tests/test_nrg_adaptive_broadening.py`).
 
 ## The durable rules of the 2026-11-21 hunt, as CLAUDE.md stated them
 

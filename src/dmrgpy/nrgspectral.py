@@ -3072,14 +3072,18 @@ def thermal_didv(es, omega, weight, T, b=0.6, omega0=None, sens=None,
     T, which is what STM measures at T > 0. Within |w| < T the NRG at
     T > 0 has the right weight but not its shape (the module docstring),
     and the convolution averages over that window. For |V| above
-    THERMAL_FAR*T, where A_b changes on the scale b|V|, the convolution is
-    left out (its correction is of order (T/V)^2). A_b is computed once,
-    on one grid of THERMAL_POINTS points per T shared by every bias
-    (offset by half a step, so w = 0 is never a point), and the
-    convolution of each bias is a sum over that grid. weight may be a
+    THERMAL_FAR*T, where the fixed kernel changes on the scale b|V|, the
+    convolution is left out (its correction is of order (T/(b V))^2).
+    A_b is computed once, on a grid of THERMAL_POINTS points per T shared
+    by every bias (offset by half a step, so w = 0 is never a point), and
+    the convolution of each bias is a sum over that grid. weight may be a
     matrix, one column of weights per curve on the same poles (curves);
     the result then has one column per curve. sens and b_min: the widths
-    of adaptive broadening (broaden)."""
+    of adaptive broadening (broaden). A pole narrower than b, of width
+    b_k|w_k| below THERMAL_FAR*b*T, the width the cut assumes, changes A_b
+    faster than that, so every bias within THERMAL_WINDOW*T of its
+    support (KERNEL_CUT of its widths) is convolved too, and the grid is
+    the union of the windows of the biases convolved."""
     es = np.asarray(es, dtype=float)
     if T <= 0.0:
         raise ValueError("thermal_didv needs T > 0")
@@ -3087,13 +3091,19 @@ def thermal_didv(es, omega, weight, T, b=0.6, omega0=None, sens=None,
         omega0 = T/4.0
     kw = dict(b=b, omega0=omega0, sens=sens, b_min=b_min)
     out = broaden(es, omega, weight, **kw)
-    near = np.where(np.abs(es) < THERMAL_FAR*T)[0]
+    far = np.abs(es) >= THERMAL_FAR*T
+    if sens is not None:
+        far &= ~_near_narrow_poles(es, omega, b, omega0, sens, b_min, T)
+    near = np.where(~far)[0]
     if not len(near):
         return out
     dx = T/THERMAL_POINTS
-    lo = np.floor((np.min(es[near]) - THERMAL_WINDOW*T)/dx)
-    hi = np.ceil((np.max(es[near]) + THERMAL_WINDOW*T)/dx)
-    g = (np.arange(lo, hi + 1) + 0.5)*dx
+    if sens is None:
+        lo = np.floor((np.min(es[near]) - THERMAL_WINDOW*T)/dx)
+        hi = np.ceil((np.max(es[near]) + THERMAL_WINDOW*T)/dx)
+        g = (np.arange(lo, hi + 1) + 0.5)*dx
+    else: # the union of the windows, which may lie far apart
+        g = (_window_lattice(es[near], THERMAL_WINDOW*T, dx) + 0.5)*dx
     chunk = THERMAL_CHUNK
     if np.ndim(weight) == 2 and len(omega):
         # the kernel of a call has chunk x len(omega) entries: no more than
@@ -3113,6 +3123,49 @@ def thermal_didv(es, omega, weight, T, b=0.6, omega0=None, sens=None,
         else:
             out[i] = np.sum(At[:, m]*k, axis=1)*dx
     return out
+
+
+def _near_narrow_poles(es, omega, b, omega0, sens, b_min, T):
+    """The biases within THERMAL_WINDOW*T of the support of a pole
+    narrower than the fixed kernel would make it (b_k < b) whose width
+    b_k|w_k| is below THERMAL_FAR*b*T (thermal_didv): the log-Gaussian of
+    KERNEL_CUT of its widths, on the side of its sign. A pole with
+    b_k >= b is as wide as the fixed cut assumes, so with r = 1 everywhere
+    the biases convolved are those of the fixed kernel."""
+    from .ysrtk.zaverage import KERNEL_CUT
+    omega = np.asarray(omega, dtype=float)
+    bk = adaptive_widths(b, sens, omega, omega0, b_min)
+    a = np.abs(omega)
+    narrow = (a > 0.0) & (bk < b) & (bk*a < THERMAL_FAR*b*T)
+    mark = np.zeros(len(es), bool)
+    if not np.any(narrow):
+        return mark
+    a, bk, sg = a[narrow], bk[narrow], np.sign(omega[narrow])
+    lo = a*np.exp(bk*(bk/4.0 - KERNEL_CUT)) - THERMAL_WINDOW*T
+    hi = a*np.exp(bk*(bk/4.0 + KERNEL_CUT)) + THERMAL_WINDOW*T
+    lo, hi = np.where(sg > 0, lo, -hi), np.where(sg > 0, hi, -lo)
+    o = np.argsort(es, kind="stable")
+    e = es[o]
+    d = np.zeros(len(e) + 1, dtype=np.int64)
+    np.add.at(d, np.searchsorted(e, lo, side="left"), 1)
+    np.add.at(d, np.searchsorted(e, hi, side="right"), -1)
+    mark[o] = np.cumsum(d)[:-1] > 0
+    return mark
+
+
+def _window_lattice(V, window, dx):
+    """The points k of the lattice (k + 1/2) dx within window of one of the
+    biases V, each once, ascending."""
+    lo = np.floor((np.sort(V) - window)/dx).astype(np.int64)
+    hi = np.ceil((np.sort(V) + window)/dx).astype(np.int64)
+    out, start, stop = [], lo[0], hi[0]
+    for a, b in zip(lo[1:], hi[1:]):
+        if a > stop + 1:
+            out.append(np.arange(start, stop + 1))
+            start = a
+        stop = max(stop, b)
+    out.append(np.arange(start, stop + 1))
+    return np.concatenate(out).astype(float)
 
 
 # the certificates of adaptive broadening (docs/adaptive_broadening_plan.md)
@@ -3137,11 +3190,14 @@ def _adaptive_checks(es, poles, out, T, b, omega0, floor, b_min, tip_fermi,
     """The certificates of an adaptive twist average, in a dict, warned:
 
     - comb: {name: half the largest difference of the averages over the
-      even and over the odd twists, each broadened at 2b, over the peak},
-      the comb of half the twists at the same alpha, an upper estimate of
-      what the full average keeps (above COMB_TOL it warns). The comb of
-      the fixed kernel at b fires on every pinned line, which adaptive
-      broadening keeps narrow on purpose.
+      even and over the odd twists, each broadened at 2b and 2 b_min, over
+      the peak}, the comb of half the twists at the same alpha, an upper
+      estimate of what the full average keeps (above COMB_TOL it warns).
+      The comb of the fixed kernel at b fires on every pinned line, which
+      adaptive broadening keeps narrow on purpose. Its limit: a narrow
+      line at a small b keeps a bias of the width rule (r = 1 - W of a
+      line of weight W in the mesh) that the comb does not see, so the
+      remedy it names is more twists at the same b, or a larger b.
     - narrowest: the pole of smallest width b_k|w| over the spacing of es
       there, among the poles that carry NARROW_SHARE of the |W| inside the
       range of es (at T > 0 the width is at least T): its b_k, w, width,
@@ -3162,7 +3218,7 @@ def _adaptive_checks(es, poles, out, T, b, omega0, floor, b_min, tip_fermi,
     for name, avg in out.items():
         cur = np.array([factor*curve(es, om, wt, T=T, omega_N=wN, b=2.0*b,
                                      omega0=omega0, tip_fermi=tip_fermi,
-                                     floor=floor, sens=sn, b_min=b_min)
+                                     floor=floor, sens=sn, b_min=2.0*b_min)
                         for p in poles for om, wt, sn, wN in [p[name]]])
         top = np.max(np.abs(avg[sel])) if np.any(sel) else 0.0
         if len(cur) < 2 or len(cur) % 2 or top == 0.0:
@@ -3219,8 +3275,9 @@ def _adaptive_checks(es, poles, out, T, b, omega0, floor, b_min, tip_fermi,
            if c is not None and not c <= COMB_TOL}
     if bad:
         warnings.warn("%s: the comb of the twist average (halves at 2b) is up "
-                      "to %.3g of the maximum (%s); raise nz or b"
-                      % (where, max(bad.values()), ", ".join(sorted(bad))),
+                      "to %.3g of the maximum (%s); raise nz at the same b, "
+                      "or raise b" % (where, max(bad.values()),
+                                      ", ".join(sorted(bad))),
                       RuntimeWarning, stacklevel=3)
     if best is not None and best["ratio"] < 1.0:
         warnings.warn("%s: a pole that carries weight has the width %.3g at "
