@@ -614,6 +614,29 @@ _ROWS_SINCE_GATE = (
                      "test_su4_orbital_pseudospin_is_the_total_spin",
                      "tests/test_nrg_orbital_spectrum.py::"
                      "test_static_of_tau_plus_subtracts_its_mean")),
+    # 7. A Josephson junction by the exact NRG (nrgpairing.junction_poles,
+    # junction_spectrum, josephson_current): a fermion cluster whose
+    # orbitals couple to up to three superconducting leads, each with its
+    # own gap and phase, on Route B with a complex pairing. Pure NumPy, no
+    # MPS backend. Checked against dense ED of the physical model with
+    # complex pairings, on both routes, at U = 0 against the
+    # Bogoliubov-de Gennes poles and ground energy of the same chains, and
+    # against the gauge identities of the phases. Experimental until the
+    # author reads its gate.
+    Capability("stm.nrg_junction", 4, (_A, _A, _A),
+               functions=("nrgpairing:junction_poles",
+                          "nrgpairing:junction_spectrum",
+                          "nrgpairing:josephson_current"),
+               experimental=True,
+               gate=("tests/test_nrg_junction.py::"
+                     "test_untruncated_junction_equals_physical_ed",
+                     "tests/test_nrg_junction.py::"
+                     "test_the_phase_enters_through_its_differences_only",
+                     "tests/test_nrg_junction.py::"
+                     "test_free_level_is_the_bdg_of_the_same_chains",
+                     "tests/test_nrg_junction.py::"
+                     "test_the_josephson_current_of_a_free_level_is_the_"
+                     "bdg_one")),
 )
 
 CAPABILITIES = {}

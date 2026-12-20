@@ -295,6 +295,18 @@ label). su2="auto", the default, takes it where the start shell carries
 the total S^+ (routeb_shell, anderson_shell,
 nrgspectral.fermion_impurity_shell with parity=True) and no field;
 su2=False is the abelian route.
+
+A Josephson junction (junction_poles, junction_spectrum,
+josephson_current). A fermion cluster whose orbitals couple to two or
+three leads, lead c with the pairing Delta_c f^dag_up f^dag_dn +
+conj(Delta_c) f_dn f_up on all its sites, Delta_c = |Delta_c|
+exp(i phi_c). Only the differences of the phases are physical. It is
+Route B with a complex delta per site (nrgspectral.iterate, the complex
+pass), on both routes. The start shell holds the cluster and the first
+site of each lead (_junction_start), so the bond of lead c,
+(i tD_c/2) sum_s (d^dag_cs f_c0s - h.c.), is a static observable of
+shell 0, whose expectation value by the full density matrix is
+dF/dphi_c, the Josephson current in units of 2e/hbar.
 """
 
 import warnings
@@ -740,14 +752,17 @@ def _stop_omega(kwargs, stop_gap, gap, T):
 
 
 def _engine(start, eps, t, su2, caller, gap, bins_per_decade=None,
-            gap_bins=GAP_BINS, **kw):
+            gap_bins=GAP_BINS, step_kw=None, **kw):
     """The run of the engine on the rotated chain (eps, t): the route on
     spin multiplets (nrgsu2.spectral_poles) when su2 and the shell allow
     it (nrgspectral._su2_route, with the conversion behind the decorator,
     since this route has its own row in the capability table), else the
     abelian route (nrgspectral.spectral_poles). With a gap the subgap
     peaks are kept apart (bound_counts) and binned poles go on the mesh of
-    a gapped bath. The result carries su2, the route taken."""
+    a gapped bath. step_kw (step and channels of several chains,
+    junction_poles) goes to the route taken, outside the decision, as
+    nrgspectral.impurity_poles passes them. The result carries su2, the
+    route taken."""
     if "tol" in kw:
         raise TypeError("%s() got an unexpected keyword argument 'tol'"
                         % caller)
@@ -761,12 +776,13 @@ def _engine(start, eps, t, su2, caller, gap, bins_per_decade=None,
         start, su2, kw, convert=nrgsu2.multiplets.__wrapped__)
     if why is not None:
         nrgspectral._warn_su2(why, caller)
+    step_kw = step_kw or {}
     if conv is None:
-        r = nrgspectral.spectral_poles(start, eps, t, **kw)
+        r = nrgspectral.spectral_poles(start, eps, t, **kw, **step_kw)
         r.su2 = False
         return r
     return nrgsu2.spectral_poles.__wrapped__(
-        conv, eps, t, **nrgspectral._su2_keywords(kw))
+        conv, eps, t, **nrgspectral._su2_keywords(kw), **step_kw)
 
 
 def _assemble(r, pairs, Delta, T, C, stop_omega, stopped, check, caller,
@@ -1137,6 +1153,27 @@ def pairing_curve(es, info, T=0.0, b=0.4, omega0=None, delta_sub=None):
     return A, omega0
 
 
+def _worst_certificate(certs):
+    """The certificate of a twist average: the worst of each check over
+    the certificates of the meshes (_certificate)."""
+    def worst(key, f):
+        vals = [c[key] for c in certs if c[key] is not None]
+        return f(vals) if vals else None
+    return dict(drift=worst("drift", max), ingap=worst("ingap", max),
+                elastic=worst("elastic", max),
+                parities=max((c["parities"] for c in certs), key=len),
+                edge=worst("edge", max),
+                edge_resolution=worst("edge_resolution", max),
+                count_change=sorted(set().union(*(c["count_change"]
+                                                  for c in certs))),
+                kept_bound=worst("kept_bound", min),
+                bound_top=worst("bound_top", max),
+                xi_min=worst("xi_min", max), emax_last=worst("emax_last", min),
+                stop_omega=certs[0]["stop_omega"],
+                reached=all(c["reached"] for c in certs),
+                coupled=any(c.get("coupled", True) for c in certs))
+
+
 def _chain_length(stop_omega, Lambda, D):
     """Enough Wilson sites for the chain to reach stop_omega, with some to
     spare; the stop rule of iterate cuts it there."""
@@ -1276,24 +1313,7 @@ def pairing_spectrum(es, ns=1, n=None, site=None, Js=0.5, JK=0.2, Delta=0.1,
     out["E_sub_mean"] = float(np.mean(bound)) if bound else None
     out["E_sub_spread"] = (float(np.max(bound) - np.min(bound)) if bound
                            else None)
-    certs = [p["certificate"] for p in out["poles"]]
-
-    def worst(key, f):
-        vals = [c[key] for c in certs if c[key] is not None]
-        return f(vals) if vals else None
-    cert = dict(drift=worst("drift", max), ingap=worst("ingap", max),
-                elastic=worst("elastic", max),
-                parities=max((c["parities"] for c in certs), key=len),
-                edge=worst("edge", max),
-                edge_resolution=worst("edge_resolution", max),
-                count_change=sorted(set().union(*(c["count_change"]
-                                                  for c in certs))),
-                kept_bound=worst("kept_bound", min),
-                bound_top=worst("bound_top", max),
-                xi_min=worst("xi_min", max), emax_last=worst("emax_last", min),
-                stop_omega=certs[0]["stop_omega"],
-                reached=all(c["reached"] for c in certs),
-                coupled=any(c.get("coupled", True) for c in certs))
+    cert = _worst_certificate([p["certificate"] for p in out["poles"]])
     A = A/len(out["z"])
     cert["keep_change"] = cert["keep_change_sub"] = None
     if keep_check and keep is not None:
@@ -1608,9 +1628,14 @@ def site_log_partition(eps, Delta):
     2 ln(1 + exp(-eps_k/T)), the env_eps of a normal site. On a gapped
     chain eps_k is counted with Delta: a later site keeps the gap at
     every scale, and with the site counted whole a decoupled tail is
-    exact (tests/test_nrg_pairing_routeb.py)."""
+    exact (tests/test_nrg_pairing_routeb.py). Delta may also be one value
+    per site, complex for a pairing with a phase (junction_poles): only
+    |Delta_k| enters, since the phase of one site alone is a gauge."""
     eps = np.asarray(eps, dtype=float)
-    D2 = float(Delta)**2
+    if np.ndim(Delta) == 0 and not np.iscomplexobj(Delta):
+        D2 = float(Delta)**2
+    else:
+        D2 = np.abs(np.asarray(Delta))**2
     E = np.sqrt(eps*eps + D2)
     pos = eps > 0.0
     lift = np.where(pos, D2/np.where(pos, E + eps, 1.0), E - eps)
@@ -1833,3 +1858,584 @@ def routeb_anderson_poles(eps_d=-0.2, Ud=0.6, Gamma=0.02, n=20, Delta=0.1,
                              route="B", qmod=None if Delta == 0.0 else 2)
     info.update(eps=eps, t=t, tD=tD)
     return om, wt, info
+
+
+# ---------------------------------------------------------------------------
+# A Josephson junction: a cluster between superconducting leads with
+# different phases (Route B on two or three baths, a complex pairing)
+# ---------------------------------------------------------------------------
+
+# what junction_poles builds itself, and what the complex pass does not take
+JUNCTION_REFUSED = ("shells", "env_eps", "env_logz", "gap", "gap_bins",
+                    "bound", "delta", "channels", "dz", "seed", "adaptive",
+                    "device", "pairs")
+# josephson_current warns when the current moves by more than this share of
+# its largest value between keep/2 and keep: the change at keep/2 is several
+# times the error at keep (a doublet level at phi = pi/4: 8.6% of the largest
+# current from keep 200 to 400, then 0.8% from 400 to 800)
+CURRENT_TOL = 0.1
+# junction_poles and josephson_current warn when the currents of all leads,
+# which add to zero for the exact state, add to more than this share of the
+# largest of them (on a truncated run the sum is the sum of their errors)
+CURRENT_SUM_TOL = 1e-2
+
+
+def _junction_leads(start, Delta, Gamma):
+    """The leads of a junction on the baths of start: their number K,
+    Delta as K complex gaps |Delta_c| exp(i phi_c) and Gamma as K half
+    widths, checked."""
+    K = len(nrgspectral._baths(start))
+    Dl = np.atleast_1d(np.asarray(Delta, dtype=complex))
+    G = np.atleast_1d(np.asarray(Gamma, dtype=float))
+    if Dl.shape != (K,) or G.shape != (K,):
+        raise ValueError("the start shell has %d bath%s, so Delta and Gamma "
+                         "need one value per lead, got %r and %r"
+                         % (K, "" if K == 1 else "s", Delta, Gamma))
+    if not np.all(np.isfinite(Dl)) or not np.all(G >= 0.0):
+        raise ValueError("Delta must be finite and Gamma >= 0, got %r and %r"
+                         % (Delta, Gamma))
+    if getattr(start, "info", {}).get("charge_mod") != 2:
+        raise ValueError("a junction needs a start shell with the labels "
+                         "(Q mod 2, 2Sz): build it with "
+                         "nrgspectral.fermion_impurity_shell(..., "
+                         "parity=True)")
+    return K, Dl, G
+
+
+def _junction_sites(K, n, Lambda, D, z, mesh, wilson, step):
+    """The Wilson sites of the K chains in the order of the pass: their
+    energies, the hoppings after the first site of each chain, the chain
+    of each site, the keywords of the step for the engine, the step and
+    the chains, as nrgspectral.impurity_poles builds them: one chain, two
+    chains interleaved site by site (step="pair", both at the twist z), or
+    the interleaved NRG of two or three chains (step="interleaved", the
+    twists channel_twists(z, K), merged by scale). step=None is
+    "interleaved" for two and three leads: on the zp mesh at z > 0 the
+    first hoppings of a chain do not fall (0.59, 0.63, 0.52 at z = 0.25,
+    Lambda = 4), and the pair step cuts 16 times keep states there, with
+    no separation of scales (docs/development.md, "A Josephson
+    junction")."""
+    if step is None:
+        step = "pair" if K == 1 else "interleaved"
+    if step not in nrgspectral.STEPS:
+        raise ValueError("step must be one of %s, got %r"
+                         % (", ".join('"%s"' % x for x in nrgspectral.STEPS),
+                            step))
+    if K == 1 or step == "pair":
+        if K == 3:
+            raise ValueError("three leads take step=\"interleaved\"")
+        if wilson is None:
+            eps, t = wilsonchain.wilson_chain(n, Lambda=Lambda, band=(-D, D),
+                                              z=z, mesh=mesh)
+        else:
+            eps, t = (np.asarray(x, dtype=float) for x in wilson)
+            if len(eps) != n or len(t) != n - 1:
+                raise ValueError("wilson=(eps, t) needs %d energies and %d "
+                                 "hoppings" % (n, n - 1))
+        if K == 1:
+            return eps, t, [0]*n, {}, step, [(eps, t)]
+        return (np.repeat(eps, 2), np.repeat(t, 2),
+                [j % 2 for j in range(2*n)], {}, step, [(eps, t)]*2)
+    chains, meps, mt, chan = nrgspectral._interleaved_chains(
+        n, Lambda, D, z, mesh, wilson, None, K=K)
+    chan = list(range(K)) + list(chan)
+    return (np.concatenate([[c[0][0] for c in chains], meps]), mt, chan,
+            dict(step="interleaved", channels=chan), step, chains)
+
+
+def _dense_blocks(blocks, off, dim, dtype=float):
+    """A dense matrix from its blocks {(out, in): M} between the labels of
+    a shell, with the offsets off of each label."""
+    M = np.zeros((dim, dim), dtype=dtype)
+    for (lo, li), B in blocks.items():
+        if lo in off and li in off:
+            M[off[lo]:off[lo] + B.shape[0], off[li]:off[li] + B.shape[1]] = B
+    return M
+
+
+def _junction_start(start, Dl, tD, eps0, D):
+    """The start shell of a junction: the cluster of start (a shell of
+    fermion_impurity_shell(parity=True), its eigenstates by label) and
+    the first Wilson site of each of the K leads, in this order of the
+    Jordan-Wigner string, written out densely,
+
+        H = H_cluster + sum_c [eps0_c n_c0 + Delta_c f^dag_c0up f^dag_c0dn
+            + h.c. + tD_c sum_s (d^dag_cs f_c0s + h.c.)],
+
+    d_c the orbital of lead c (start.F, F2, F3), and diagonalized in its
+    labels (Q mod 2, 2Sz). The shell carries the tip operators of start,
+    the last sites of the K chains (F, F2, F3 = f_c0), the total S^+ when
+    start has it (the route on multiplets), and the observables
+    "current_c" = (i tD_c/2) sum_s (d^dag_cs f_c0s - h.c.), whose
+    expectation value is dE/dphi_c (josephson_current)."""
+    from . import nrgsu2
+    K = len(Dl)
+    labs = sorted(start.E)
+    off, dim = {}, 0
+    for lab in labs:
+        off[lab] = dim
+        dim += len(start.E[lab])
+    par = np.concatenate([np.full(len(start.E[lab]), (-1.0)**(lab[0] % 2))
+                          for lab in labs])
+    Pc = np.diag(par)
+    one = np.eye(dim)
+    cl = nrgspectral._local_site()
+    P4, I4 = np.diag([1.0, -1.0, -1.0, 1.0]), np.eye(4)
+
+    def site_op(k, m):
+        """m on the site of lead k, with the strings of the cluster and of
+        the sites before it."""
+        out = Pc
+        for j in range(K):
+            out = np.kron(out, P4 if j < k else (m if j == k else I4))
+        return out
+
+    def cluster_op(M):
+        out = M
+        for j in range(K):
+            out = np.kron(out, I4)
+        return out
+    f = [{s: site_op(k, cl[s]) for s in (1, -1)} for k in range(K)]
+    baths = nrgspectral._baths(start)
+    d = [{s: cluster_op(_dense_blocks(Fc[s], off, dim)) for s in (1, -1)}
+         for Fc in baths]
+    cplx = bool(np.any(np.imag(Dl) != 0.0))
+    H = cluster_op(np.diag(np.concatenate([start.E[lab] for lab in labs])))
+    H = H.astype(complex) if cplx else H
+    for k in range(K):
+        n = f[k][1].T @ f[k][1] + f[k][-1].T @ f[k][-1]
+        pair = f[k][1].T @ f[k][-1].T # f^dag_up f^dag_dn, no string
+        Dk = Dl[k] if cplx else float(np.real(Dl[k]))
+        H = H + eps0[k]*n + Dk*pair + np.conj(Dk)*pair.T
+        for s in (1, -1):
+            h = d[k][s].conj().T @ f[k][s]
+            H = H + tD[k]*(h + h.conj().T)
+    obs = {}
+    for k in range(K):
+        X = sum(d[k][s].conj().T @ f[k][s] for s in (1, -1))
+        obs["current_%d" % k] = 0.5j*tD[k]*(X - X.conj().T)
+    ops = {name: cluster_op(_dense_blocks(blocks, off, dim))
+           for name, blocks in start.ops.items()}
+    labels = []
+    for lab in labs:
+        for _ in range(len(start.E[lab])):
+            for a in np.ndindex(*([4]*K)):
+                q = (sum(nrgspectral._NLOC[x] for x in a),
+                     sum(nrgspectral._S2LOC[x] for x in a))
+                labels.append(nrgspectral._shifted(lab, q, 2))
+    info = dict(start.info, junction=dict(Delta=Dl, tD=tD, eps0=eps0))
+    kw = dict(c2=f[1] if K > 1 else None, c3=f[2] if K > 2 else None,
+              obs=obs)
+    Sp = getattr(start, "Sp", None)
+    if Sp is None:
+        return nrgspectral._shell_from_dense(H, labels, f[0], ops,
+                                             dict(start.shift), D, info=info,
+                                             mod=2, **kw)
+    Sd = cluster_op(_dense_blocks({(up, lab): M for (lab, up), M in
+                                   Sp.items()}, off, dim))
+    Sd = Sd + sum(f[k][1].T @ f[k][-1] for k in range(K))
+    return nrgsu2._dense_spin_shell(H, labels, f[0], ops, dict(start.shift),
+                                    Sd, D, info, mod=2, **kw)
+
+
+def _tip_operators(start, tip):
+    """The tip of a cluster shell and its operators, name + "_up" and,
+    when the shell holds it, name + "_dn" (dense_cluster_blocks with
+    tips= gives the up spin only)."""
+    tips = sorted(name[:-3] for name in start.ops if name.endswith("_up"))
+    if tip is None:
+        if len(tips) != 1:
+            raise ValueError("the shell has the tips %s: name one with tip="
+                             % tips)
+        tip = tips[0]
+    if tip not in tips:
+        raise ValueError("tip must be one of %s, got %r" % (tips, tip))
+    names = [tip + "_up"] + ([tip + "_dn"] if tip + "_dn" in start.ops
+                             else [])
+    return tip, names
+
+
+@capabilities.experimental("stm.nrg_junction")
+def junction_poles(start, Delta, Gamma, tip=None, n=None, Lambda=4.0, D=0.5,
+                   z=0.0, mesh="zp", keep=1600, T=0.0, su2="auto", step=None,
+                   wilson=None, bins_per_decade=None, gap_bins=GAP_BINS,
+                   stop_gap=None, check=True, **kwargs):
+    """Poles of the spectral function of a tip orbital of a fermion
+    cluster between superconducting leads, by the exact NRG on Route B:
+    a Josephson junction, with a pairing of its own amplitude and phase on
+    each lead.
+
+    The model. start is the cluster shell of
+    nrgspectral.fermion_impurity_shell(E, F, ops, v2=, v3=, parity=True)
+    on the output of dense_cluster_blocks(H, cup, cdn, v=, v2=, v3=,
+    tips=): the orbital d_c = sum_i v_c[i] c_i of the cluster couples to
+    lead c (one, two or three leads), so different parts of the cluster
+    can couple to different superconductors. Lead c is a flat band on
+    (-D, D) with the half width Gamma[c] of a free level
+    (nrgspectral.bath_hopping) and the pairing
+
+        Delta[c] f^dag_up f^dag_dn + conj(Delta[c]) f_dn f_up
+
+    on every one of its Wilson sites, Delta[c] = |Delta_c| exp(i phi_c),
+    the gauge of NRG Ljubljana's pairing. A common phase of all leads is
+    a gauge, so only the differences phi_c - phi_c' enter, and a single
+    lead has no phase at all. Delta and Gamma hold one value per lead.
+
+    The run. The chains are those of nrgspectral.impurity_poles, at
+    Lambda = 4 and with the interleaved NRG for two and three leads by
+    default (step="pair" takes the two chains site by site), since two
+    leads converge slowly in keep at Lambda = 2 and in the pair step on
+    the twisted meshes (docs/development.md, "A Josephson junction"),
+    with
+    the labels (Q mod 2, 2Sz), on spin multiplets (Q mod 2, 2S) when
+    su2="auto" finds the spin symmetry. The start shell is the cluster
+    with the first Wilson site of each lead (_junction_start), so that
+    the bond that carries the current of each lead lives in it. A phase
+    that is not 0 or pi makes the pass complex (nrgspectral.iterate);
+    every check of Route B holds.
+    The chain stops at stop_gap times the smallest gap (STOP_GAP by
+    default), at T > 0 at the smaller of that and T/100, and n (sites
+    per chain) is by default enough to get there. Three leads converge
+    slowly in keep (the current of a free level 2 to 9% off at keep
+    1600); read them with the keep check of josephson_current. With a
+    normal lead
+    (|Delta_c| = 0) there is no gap: no subgap peaks, the chain runs n
+    sites (40 by default) or to T/100. Every later site counts in the
+    full density matrix with its own pairing (site_log_partition).
+
+    The output is that of pairing_poles for the spectral function of
+    a_s^dag of the tip (one spin, a_up, when the shell holds the up
+    operator only; info["spin_factor"] = 2 then gives the sum over spin
+    at zero field), with the smallest gap as the gap of the subgap peaks,
+    the bound levels and the mesh (a quasiparticle in the lead of the
+    smallest gap is the lowest continuum state). info also holds leads
+    (Delta, Gamma, tD, phase and gap of each lead); current, dF/dphi_c
+    of every lead, the Josephson current in units of 2e/hbar
+    (josephson_current), by the full density matrix at T; current_sum,
+    the sum of the currents of all leads over the largest of them, zero
+    for the exact state and the sum of their errors on a truncated run,
+    which warns above CURRENT_SUM_TOL (a lower bound of the errors: with
+    three leads at keep 1600 it was 3e-3 for errors of 2 to 9%; the run
+    at keep/2 of josephson_current sees them); E_gs, the
+    ground energy of the last shell, an upper bound of the exact one
+    whose truncation error is far larger than its phase dependence, so
+    take the current from current and not from differences of E_gs;
+    parity_gs, the fermion parity of the ground state, which changes at
+    a 0-pi transition; the chains, the site channels and n, the number
+    of sites of each chain (the interleaved step merges the chains by
+    scale, so with n given the chains end within a site or two of n).
+
+    keep, T, su2, bins_per_decade, gap_bins and check are those of
+    pairing_poles; extra keywords go to nrgspectral.spectral_poles,
+    keep0 among them, None by default (the whole cluster). Refused: the
+    slopes of adaptive broadening, a device, operators that keep the
+    fermion parity and cross spectra, which the complex pass does not
+    serve."""
+    for key in JUNCTION_REFUSED:
+        if key in kwargs:
+            raise ValueError("junction_poles builds the chains, the pairing "
+                             "and the mesh itself, so it does not take %s="
+                             % key)
+    K, Dl, G = _junction_leads(start, Delta, Gamma)
+    tip, names = _tip_operators(start, tip)
+    run = _junction_run(start, names, Dl, G, n, Lambda, D, z, mesh, keep, T,
+                        su2, step, wilson, stop_gap, kwargs,
+                        bins_per_decade=bins_per_decade, gap_bins=gap_bins)
+    r, gap = run["result"], run["gap"]
+    pairs = {s: (x, None) for s, x in zip(("up", "dn"), names)}
+    om, wt, info = _assemble(r, pairs, gap, T, np.zeros(r.nshells),
+                             run["stop_omega"], run["stopped"], check,
+                             "junction_poles",
+                             coupled=bool(np.any(run["tD"] != 0.0)),
+                             route="B", qmod=2)
+    info.update(_junction_fields(run), tip=tip, operators=names,
+                spin_factor=2.0 if len(names) == 1 else 1.0)
+    if "certificate" in info:
+        info["certificate"]["current_sum"] = info["current_sum"]
+    if check and not info["current_sum"] <= CURRENT_SUM_TOL:
+        warnings.warn("junction_poles: the currents of the leads add to %.2g "
+                      "of the largest of them, above CURRENT_SUM_TOL = %g "
+                      "(they add to zero for the exact state); raise keep "
+                      "(keep=%r)" % (info["current_sum"], CURRENT_SUM_TOL,
+                                     keep), RuntimeWarning, stacklevel=3)
+    return om, wt, info
+
+
+def _junction_fields(run):
+    """The fields of a junction run that junction_poles adds to its info
+    and josephson_current reads."""
+    r = run["result"]
+    cur = np.array([r.expectation["current_%d" % c]
+                    for c in range(len(run["Delta"]))])
+    e_last = r.levels[-1]
+    ground = min((e[0], lab) for lab, e in e_last.items() if len(e))[1]
+    scale = float(np.max(np.abs(cur), initial=0.0))
+    return dict(leads=dict(Delta=run["Delta"], Gamma=run["Gamma"],
+                           tD=run["tD"], phase=np.angle(run["Delta"]),
+                           gap=np.abs(run["Delta"])),
+                current=cur,
+                current_sum=(float(abs(np.sum(cur)))/scale if scale > 0.0
+                             else 0.0),
+                E_gs=float(r.E0[-1]), parity_gs=int(ground[0]) % 2,
+                chains=run["chains"], site_channels=run["chan"],
+                step=run["step"], n=[len(c[0]) for c in run["chains"]],
+                eps=run["eps"], t=run["t"])
+
+
+def _junction_run(start, names, Dl, G, n, Lambda, D, z, mesh, keep, T, su2,
+                  step, wilson, stop_gap, kwargs, bins_per_decade=None,
+                  gap_bins=GAP_BINS):
+    """One NRG run of a junction (junction_poles) with the tip operators
+    names (none for josephson_current): the start shell of the cluster
+    and the first site of each lead (_junction_start), the rest of the
+    chains with their pairings, and the engine of Route B. Returns the
+    result, the chains and the stop."""
+    K = len(Dl)
+    gaps = np.abs(Dl)
+    gap = float(np.min(gaps))
+    if stop_gap is None and gap > 0.0 and "stop_omega" not in kwargs:
+        stop_gap = STOP_GAP
+    stopped = stop_gap is not None
+    stop_omega = _stop_omega(kwargs, stop_gap, gap, T)
+    if stop_omega is None and T > 0.0:
+        stop_omega = T/100.0
+    if n is None:
+        n = 40 if stop_omega is None else _chain_length(stop_omega, Lambda, D)
+    eps, t, chan, step_kw, step, chains = _junction_sites(
+        K, n, Lambda, D, z, mesh, wilson, step)
+    tD = np.array([nrgspectral.bath_hopping(g, D=D, Lambda=Lambda, mesh=mesh)
+                   for g in G])
+    if "channels" in step_kw: # the sites after the first one of each chain
+        step_kw = dict(step_kw, channels=chan[K:])
+    st = nrgspectral.StartShell(
+        start.E, start.F, {x: start.ops[x] for x in names},
+        {x: start.shift[x] for x in names}, omega=D, info=start.info,
+        F2=getattr(start, "F2", None), Sp=getattr(start, "Sp", None),
+        F3=getattr(start, "F3", None))
+    st = _junction_start(st, Dl, tD, np.array([c[0][0] for c in chains]), D)
+    rest = np.asarray(eps[K:], dtype=float)
+    delta = Dl[np.asarray(chan[K:], dtype=int)]
+    kw = dict(kwargs)
+    kw.setdefault("keep0", None)
+    if np.any(gaps > 0.0) and len(rest):
+        kw["env_logz"] = site_log_partition(rest, delta)
+    r = _engine(st, rest, np.asarray(t, dtype=float), su2, "junction_poles",
+                gap, bins_per_decade=bins_per_decade, gap_bins=gap_bins,
+                step_kw=step_kw, keep=keep, T=T, stop_omega=stop_omega,
+                delta=delta, **kw)
+    return dict(result=r, gap=gap, stop_omega=stop_omega, stopped=stopped,
+                Delta=Dl, Gamma=G, tD=tD, chains=chains, chan=chan,
+                step=step, n=n, eps=eps, t=np.concatenate([tD, t]))
+
+
+@capabilities.experimental("stm.nrg_junction")
+def junction_spectrum(es, start, Delta, Gamma, tip=None, T=0.0, nz=4, b=0.4,
+                      omega0=None, delta_sub=None, keep=1600,
+                      bins_per_decade=1000, gap_bins=GAP_BINS,
+                      spin_factor=None, keep_check=True, info=False, z=0.0,
+                      **kwargs):
+    """The spectral function of a tip orbital of a cluster between
+    superconducting leads (junction_poles), averaged over nz twisted
+    meshes (z + k/nz mod 1, both or all three chains at once), as
+    pairing_spectrum: for each mesh the poles binned on the mesh of a
+    gapped bath and pairing_curve with b, omega0 and delta_sub. At T = 0
+    the result is the continuum, with the subgap peaks as a list (info)
+    or as Lorentzians of half width delta_sub; at T > 0 it is dI/dV with
+    the Fermi function of a normal tip. The curve is times spin_factor,
+    by default that of the poles (2 for a shell with the up operator
+    only, the sum over spin at zero field). The continuum is broadened in
+    xi of the smallest gap, so with two different gaps the edge of the
+    larger one is broadened as a line at finite energy. A normal lead
+    (no gap) has no curve here; its poles are those of junction_poles.
+
+    Returns (es, A), and with info=True (es, A, info): z; A_z, the curve
+    of each mesh; subgap, the subgap lines (omega, weight, times the spin
+    factor) of each mesh; E_sub, E_sub_mean and E_sub_spread as in
+    pairing_spectrum; E_parity; E_gs and parity_gs, the ground energy and
+    the fermion parity of the ground state of each mesh; weights,
+    sum_rule, total and omega0 of each mesh; certificate, the worst of each
+    check over the meshes, with keep_change and keep_change_sub of
+    keep_check (a run at keep/2, as in pairing_spectrum); converged; and
+    poles, the info of junction_poles of each mesh. Extra keywords go to
+    junction_poles."""
+    from .ysrtk.zaverage import twists
+    K, Dl, G = _junction_leads(start, Delta, Gamma)
+    gap = float(np.min(np.abs(Dl)))
+    if gap == 0.0:
+        raise ValueError("junction_spectrum draws the continuum of gapped "
+                         "leads; with a normal lead (|Delta_c| = 0) take "
+                         "the poles of junction_poles")
+    if bins_per_decade is None:
+        raise ValueError("junction_spectrum bins its poles: give "
+                         "bins_per_decade")
+    es = np.asarray(es, dtype=float)
+    out = dict(z=[(z + dz) % 1.0 for dz in twists(nz)], A_z=[], subgap=[],
+               E_sub=[], E_parity=[], E_gs=[], parity_gs=[], weights=[],
+               sum_rule=[], total=[], omega0=[], poles=[])
+    A = np.zeros(len(es))
+    for zk in out["z"]:
+        _, _, inf = junction_poles(start, Delta, Gamma, tip=tip, z=zk,
+                                   keep=keep, T=T,
+                                   bins_per_decade=bins_per_decade,
+                                   gap_bins=gap_bins, check=False, **kwargs)
+        f = inf["spin_factor"] if spin_factor is None else float(spin_factor)
+        Az, w0 = pairing_curve(es, inf, T=T, b=b, omega0=omega0,
+                               delta_sub=delta_sub)
+        A = A + f*Az
+        out["A_z"].append(f*Az)
+        out["subgap"].append(dict(omega=inf["subgap"]["omega"],
+                                  weight=f*inf["subgap"]["weight"]))
+        for key in ("E_sub", "E_parity", "E_gs", "parity_gs", "weights",
+                    "sum_rule", "total"):
+            out[key].append(inf[key])
+        out["omega0"].append(w0)
+        out["poles"].append(inf)
+    bound = [x for x in out["E_sub"] if x is not None]
+    out["E_sub_mean"] = float(np.mean(bound)) if bound else None
+    out["E_sub_spread"] = (float(np.max(bound) - np.min(bound)) if bound
+                           else None)
+    cert = _worst_certificate([p["certificate"] for p in out["poles"]])
+    A = A/len(out["z"])
+    cert["keep_change"] = cert["keep_change_sub"] = None
+    if keep_check and keep is not None:
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore")
+            _, A2, half = junction_spectrum(
+                es, start, Delta, Gamma, tip=tip, T=T, nz=nz, b=b,
+                omega0=omega0, delta_sub=delta_sub, keep=max(1, keep//2),
+                bins_per_decade=bins_per_decade, gap_bins=gap_bins,
+                spin_factor=spin_factor, keep_check=False, info=True, z=z,
+                **kwargs)
+        peak = float(np.max(np.abs(A), initial=0.0))
+        if peak > 0.0:
+            cert["keep_change"] = float(np.max(np.abs(A - A2)))/peak
+        E1, E2 = out["E_sub_mean"], half["E_sub_mean"]
+        if E1 is not None and E2 is not None:
+            cert["keep_change_sub"] = abs(E1 - E2)/gap
+        elif (E1 is None) != (E2 is None):
+            cert["keep_change_sub"] = np.inf
+    out["certificate"] = cert
+    out["converged"] = not _warn(cert, T, "junction_spectrum", True)
+    if info:
+        return es, A, out
+    return es, A
+
+
+@capabilities.experimental("stm.nrg_junction")
+def josephson_current(start, Delta, Gamma, phases, lead=None, nz=2, n=None,
+                      Lambda=4.0, D=0.5, z=0.0, mesh="zp", keep=1600, T=0.0,
+                      su2="auto", step=None, wilson=None, stop_gap=None,
+                      keep_check=True, info=False):
+    """The Josephson current of a cluster between superconducting leads
+    (junction_poles) as a function of the phase phi_c of the lead
+    c = lead (the last lead by default), the other leads keeping the
+    phases of Delta, averaged over nz twisted meshes.
+
+    The current. With the pairing Delta_c f^dag_up f^dag_dn + h.c. of
+    junction_poles, the electrons that tunnel from the cluster into lead
+    c are the pairs its condensate takes up, d<N_c>/dt = 0 in a
+    stationary state, and the Hellmann-Feynman theorem gives
+
+        dF/dphi_c = <(i tD_c/2) sum_s (d^dag_cs f_c0s - f^dag_c0s d_cs)>,
+
+    the expectation value of the bond between the orbital d_c of the
+    cluster and the first Wilson site of lead c, taken by the full
+    density matrix (the ground state at T = 0, where F = E_gs). The
+    electric current from lead c into the cluster is
+    I_c = (2e/hbar) dF/dphi_c (e > 0, electrons of charge -e); for two
+    leads with F = -E_J cos(phi_1 - phi_0) it is the DC Josephson
+    relation I_1 = (2e/hbar) E_J sin(phi_1 - phi_0). The bond lives in
+    the start shell of the run (the cluster and the first site of each
+    lead, _junction_start), so one run per phase gives the current of
+    every lead, without a difference of truncated energies (a truncated
+    E_gs jumps by 1e-3 between phases 0.01 apart at keep 200, more than
+    its slope). Without truncation it is dF/dphi_c of the finite chain,
+    exactly.
+
+    The accuracy. Two twists (nz = 2) put the current of a free level at
+    Lambda = 4 within 0.3% of the continuum (BdG of the same chains: 0.8%
+    on one twist, 0.07% on four), and the interleaved step at keep 800
+    within 0.5% of the untruncated chain on every twist; a doublet level
+    converges more slowly in keep (3% at keep 800, below 1% at keep 1600,
+    the default), since its current is a small part of the bond.
+    keep_check reruns at keep/2 and gives keep_change, the largest change
+    of the current over its largest value, and warns above CURRENT_TOL
+    naming keep; that change was 5 to 10 times the error at keep. The
+    currents of all leads add to zero for the exact state (the cluster
+    does not charge); on a truncated run their sum is the sum of their
+    errors, and current_sum, its largest value over the phases and
+    meshes over the largest current, warns above CURRENT_SUM_TOL. The sum
+    is a lower bound of the errors and the keep check the main one: with
+    three leads at keep 1600 the sum was 3e-3 for errors of 2 to 9%,
+    which keep/2 moves by about 0.14.
+
+    Returns (phases, I), I = dF/dphi_c in the energy unit of the cluster
+    (the current in units of 2e/hbar), and with info=True (phases, I,
+    info): current, the current of every lead at every phase (mean over
+    the meshes); I_z, the current of lead c on each mesh; E_gs and
+    parity, the ground energy and the fermion parity of the ground state
+    (0 even, 1 odd; a 0-pi transition changes it) on each mesh;
+    current_sum, keep_change, converged, su2 (the route taken) and
+    leads. The other keywords are those of junction_poles; no tip
+    operator is computed."""
+    from .ysrtk.zaverage import twists
+    K, Dl, G = _junction_leads(start, Delta, Gamma)
+    if lead is None:
+        lead = K - 1
+    if not 0 <= int(lead) < K:
+        raise ValueError("lead must be one of 0..%d, got %r" % (K - 1, lead))
+    lead = int(lead)
+    if K < 2:
+        raise ValueError("a Josephson current needs two leads at least; "
+                         "with one lead the phase is a gauge")
+    phases = np.atleast_1d(np.asarray(phases, dtype=float))
+    gaps = np.abs(Dl)
+    zs = [(z + dz) % 1.0 for dz in twists(nz)]
+    cur = np.zeros((len(zs), len(phases), K))
+    E = np.zeros((len(zs), len(phases)))
+    par = np.zeros((len(zs), len(phases)), dtype=int)
+    routes, sums = set(), []
+    for a, zk in enumerate(zs):
+        for i, p in enumerate(phases):
+            Dk = Dl.copy()
+            Dk[lead] = gaps[lead]*np.exp(1j*p)
+            run = _junction_run(start, [], Dk, G, n, Lambda, D, zk, mesh,
+                                keep, T, su2, step, wilson, stop_gap, {})
+            fields = _junction_fields(run)
+            cur[a, i] = fields["current"]
+            E[a, i], par[a, i] = fields["E_gs"], fields["parity_gs"]
+            sums.append(float(abs(np.sum(fields["current"]))))
+            routes.add(bool(getattr(run["result"], "su2", False)))
+    I = np.mean(cur[:, :, lead], axis=0)
+    scale = float(np.max(np.abs(cur), initial=0.0))
+    out = dict(current=np.mean(cur, axis=0), I_z=cur[:, :, lead], E_gs=E,
+               parity=par, z=zs, su2=routes == {True}, keep_change=None,
+               current_sum=(max(sums)/scale if scale > 0.0 and sums
+                            else 0.0),
+               leads=dict(Delta=Dl, Gamma=G, gap=gaps, lead=lead))
+    if keep_check and keep is not None:
+        _, I2 = josephson_current(start, Delta, Gamma, phases, lead=lead,
+                                  nz=nz, n=n, Lambda=Lambda, D=D, z=z,
+                                  mesh=mesh, keep=max(1, keep//2), T=T,
+                                  su2=su2, step=step, wilson=wilson,
+                                  stop_gap=stop_gap, keep_check=False)
+        if scale > 0.0:
+            out["keep_change"] = float(np.max(np.abs(I - I2)))/scale
+    kc, cs = out["keep_change"], out["current_sum"]
+    bad = []
+    if kc is not None and not kc <= CURRENT_TOL:
+        bad.append("the current changes by %.2g of its largest value "
+                   "between keep and keep/2, above CURRENT_TOL = %g"
+                   % (kc, CURRENT_TOL))
+    if not cs <= CURRENT_SUM_TOL:
+        bad.append("the currents of the leads add to %.2g of the largest "
+                   "of them, above CURRENT_SUM_TOL = %g"
+                   % (cs, CURRENT_SUM_TOL))
+    out["converged"] = not bad
+    if bad:
+        warnings.warn("josephson_current: %s; raise keep (keep=%r)"
+                      % ("; ".join(bad), keep), RuntimeWarning,
+                      stacklevel=2)
+    if info:
+        return phases, I, out
+    return phases, I

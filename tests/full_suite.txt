@@ -525,6 +525,13 @@ tests/test_nrg_interleaved.py::test_free_chains_interleaved[22-3000-es1]
 tests/test_nrg_interleaved.py::test_friedel_sum_rule_interleaved
 tests/test_nrg_interleaved.py::test_interleaved_against_block_ed[trimer-0.55-0.02]
 tests/test_nrg_interleaved.py::test_two_channel_kondo_value_interleaved
+tests/test_nrg_junction.py::test_free_level_is_the_bdg_of_the_same_chains[1600-levels1-0.0003-0.001-0.01]
+tests/test_nrg_junction.py::test_untruncated_junction_equals_physical_ed[dimer2-T-abelian]
+tests/test_nrg_junction.py::test_untruncated_junction_equals_physical_ed[dimer2-T-auto]
+tests/test_nrg_junction.py::test_untruncated_junction_equals_physical_ed[dimer2-T0-abelian]
+tests/test_nrg_junction.py::test_untruncated_junction_equals_physical_ed[dimer2-T0-auto]
+tests/test_nrg_junction.py::test_untruncated_junction_equals_physical_ed[level3b-T-abelian]
+tests/test_nrg_junction.py::test_untruncated_junction_equals_physical_ed[level3b-T-auto]
 tests/test_nrg_pairing.py::test_zero_coupling_is_the_bdg_chain[1500]
 tests/test_nrg_pairing.py::test_zero_coupling_on_the_zp_mesh_is_the_bcs_density[1000-0.0-0.008]
 tests/test_nrg_pairing.py::test_zero_coupling_on_the_zp_mesh_is_the_bcs_density[1000-0.0002-0.006]

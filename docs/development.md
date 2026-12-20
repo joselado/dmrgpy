@@ -8845,6 +8845,95 @@ on abelian labels at keep 1000; the lean shells of Route B are about
 poles the memory is the pole lists, several GB at keep 1000. The MPS head with a gap
 is phase 7 of the plan (`tests/test_nrg_pairing*.py`).
 
+A Josephson junction (2026-12-20, the author's request: "different parts
+of a cluster coupled to different superconductors") is Route B with a
+complex pairing and two or three baths: `nrgpairing.junction_poles`,
+`junction_spectrum` and `josephson_current`. Lead c carries
+Delta_c f^dag_up f^dag_dn + conj(Delta_c) f_dn f_up on every one of its
+sites, Delta_c = |Delta_c| exp(i phi_c). The engine part:
+
+- `iterate(delta=)` and `nrgsu2.iterate(delta=)` take a complex delta
+  per site. `_pairing_values` decides the pass once: complex when some
+  delta has an imaginary part, or the start shell holds a complex block
+  (`_complex_start`, `nrgsu2._complex_su2`); a complex array with zero
+  imaginary parts runs the real pass. Every shell of a complex pass is
+  marked (`shell.complex`, read by `_shells_dtype`).
+- Every adjoint of the engine is written `.conj().T` (the carries,
+  `_site_f`, `_without_discarded_pairs`, the backward passes, the Z of
+  `_Lean.trim`, `_shell_from_dense`, the conversion `nrgsu2.multiplets`
+  and its `_reduced`, `_reduced_rank1`, `_rebuild_error`), and every
+  Lehmann weight is `_weight(M, X) = Re[conj(M) X]`. For a real array
+  `conj()` and `.real` return the array itself, so the real code is the
+  old one to the bit: 170 arrays of Route B, two baths with real
+  pairings in the three stores, binned and raw, the normal two-bath
+  cluster on both routes and `nrgthermo.kondo_nrg` were equal with
+  `np.array_equal` against HEAD, with `MKL_CBWR=COMPATIBLE` (without it
+  MKL on the workstation differs from itself in the two-bath runs at
+  1e-15). The real part of a weight is the average with the
+  time-reversed run, whose spectrum is the same; the imaginary parts
+  cancel in the sum of a block, Tr(M^dag M R) being real.
+- The disk store writes complex128 as two words (`_Spilled`), and the
+  complex pass refuses what it does not serve before any work
+  (`_check_complex_route`): operators that keep the fermion parity,
+  cross spectra, adaptive broadening and a device.
+
+The junction itself. The start shell is the cluster of
+`fermion_impurity_shell(parity=True)` and the first Wilson site of each
+lead, written out densely in that Jordan-Wigner order
+(`nrgpairing._junction_start`), so that the bond of lead c,
+O_c = (i tD_c/2) sum_s (d^dag_cs f_c0s - h.c.), is an observable of the
+start shell (`StartShell.obs`, `_shell_from_dense(obs=, c3=)`), and
+`spectral_poles` returns Tr(R^0 O_c) by the full density matrix
+(`r.expectation`, `_expectation`; on multiplets through
+`_abelian_density`). In a stationary state the electrons that tunnel
+into lead c are the pairs its condensate takes up, and with the
+Hellmann-Feynman theorem <O_c> = dF/dphi_c, the Josephson current in
+units of 2e/hbar. Without truncation this is exact for the finite chain;
+`tests/test_nrg_junction.py` checks it against a central difference of
+the exact free energy at T = 0 and T > 0, two and three leads, both
+routes. The currents of all leads add to zero for the exact state; on
+a truncated run each shell of the full density matrix commutes with the
+truncated H of its shell and not with the hopping into the discarded
+states, so their sum is the sum of their errors (2 to 6% of the current
+at keep 40 to 390 in the second read, 0.1 to 0.24% for two leads at
+keep 1600, 3e-3 for three leads at keep 1600 where the errors were 2 to
+9%). `current_sum` reports it and warns above `CURRENT_SUM_TOL`, a
+lower bound of the errors; the main check is the run at keep/2 of
+`josephson_current` (`CURRENT_TOL`). The sum vanishes to rounding in
+one special case only, one orbital with equal gaps on the pair step. A difference of the
+truncated ground energy is no route to the current: at keep 200 E_gs is
+0.04 above the exact one (an upper bound, as it must be) and jumps by
+1.1e-3 between phases 0.01 apart, where the whole phase dependence is
+about 0.02. The chains are those of `impurity_poles` (`_junction_sites`,
+pair step for two leads, interleaved for three), the remaining sites go
+to the engine with the pairing of their lead and `site_log_partition`
+of |delta| per site, and the smallest gap sets the stop, the mesh, the
+bound states and the subgap peaks.
+
+Two leads converge slowly in keep at Lambda 2, as two baths do in the
+normal cluster: on a free level between two leads (Delta = 0.1,
+Gamma = 0.02 and 0.03) the Andreev level was 0.017, 5.2e-3 and 1.6e-3
+off BdG at keep 200, 400 and 800, against 8e-4 and 4e-5 at Lambda 4,
+keep 200 and 400, both at z = 0. So the junction calls take Lambda = 4.
+On the twisted meshes the pair step fails: on the zp mesh at z > 0 the
+first hoppings of a chain do not fall (0.59, 0.63, 0.52 at z = 0.25,
+against 0.47, 0.26, 0.13 at z = 0), and the pair step cuts 16 times
+keep states with no separation of scales. At phi = 2 over z = 0, 1/4,
+1/2, 3/4 the Andreev level was 0.3, 26, 11 and 4% off at keep 400 and
+0.2 to 3.5% at keep 800 (412 s, 3.1 GB), while the current stayed within
+2%. The interleaved step (the twists z and z + 1/4, merged by scale)
+gave 0.1 to 3.9% in the level and 0.5% in the current at keep 800, in
+24 s, and 0.2 to 2.2% and 0.3% at keep 1600. A doublet level (U = 0.25,
+Gamma = 0.03 per lead) converges more slowly in keep on the interleaved
+step (its current -1.52e-3, -1.58e-3 and -1.62e-3 at keep 400, 800 and
+1600, against -1.62e-3 of the pair step at keep 800, z = 0). So the
+junction calls take step="interleaved" for two and three leads and keep
+1600 by default (`_junction_sites`), and the pair step stays a choice.
+The current of one Lambda = 4 chain is 0.8% from the continuum (BdG on
+long chains at Lambda 1.2 and 1.3, which agree to 1e-5), 0.27% averaged
+over two twists and 0.07% over four, so `josephson_current` takes
+nz = 2.
+
 ### 4.8g Several spins on a superconductor: the surrogate bath (`ysrtk/surrogate.py`)
 
 This is milestone S4 and the surrogate half of S5 of `docs/superconducting_substrate_dIdV_plan.md`. It is the surrogate model of Baran, Frost and Paaske, arXiv:2307.11646, with a Kondo spin in place of their Anderson dot. A flat BCS band enters the impurity only through g(w) = (2/pi) arctan(D/sqrt(Delta^2+w^2))/sqrt(Delta^2+w^2) on the Matsubara axis. L levels with the same gap fit it as sum_l gamma_l/(xi_l^2+Delta^2+w^2), in pairs +-xi_l plus a level at zero for odd L. The fit is the paper's: absolute chi^2 on 1000 points log-spaced in [1e-3 Delta, wc], with wc = D by default. The authors' codes are both MIT licensed: github.com/virgilb91/surrogate_models (ITensors.jl, with the fitted tables) and github.com/emilfrost/fermpy (ED). Neither holds the fit, which was done in Mathematica. `fit_surrogate` uses log parameters and 40 seeded least-squares starts. It gives back their tables at D = wc = 10 Delta to 1e-7 for L = 1 to 8, with the same chi^2 at every L. All levels share Delta, so the star tridiagonalizes into a chain of L sites with uniform onsite pairing. The Nambu Green function of its first site equals the star's to 1e-15, and the onsite energies vanish.

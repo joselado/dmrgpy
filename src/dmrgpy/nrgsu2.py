@@ -261,17 +261,19 @@ def _shell_with_spin(start, Sp):
     return StartShell(start.E, start.F, start.ops, start.shift,
                       anti=start.anti, omega=start.omega, info=start.info,
                       F2=getattr(start, "F2", None), Sp=Sp,
-                      F3=getattr(start, "F3", None))
+                      F3=getattr(start, "F3", None),
+                      obs=getattr(start, "obs", None))
 
 
 def _dense_spin_shell(H, labels, c, ops, shift, Splus, omega, info,
-                      mod=None):
+                      mod=None, **extra):
     """nrgspectral._shell_from_dense with the total S^+ (dense, Splus) in
     the eigenbasis as well: it goes in as one more operator of shift
     (0, 2) and comes out as start.Sp. mod=2 is the shell of a pairing,
-    with the labels (Q mod 2, 2Sz) (Route B of nrgpairing)."""
+    with the labels (Q mod 2, 2Sz) (Route B of nrgpairing). extra (c2,
+    c3, obs) goes to _shell_from_dense."""
     key = "__S+"
-    kw = {} if mod is None else dict(mod=mod)
+    kw = dict(extra) if mod is None else dict(extra, mod=mod)
     st = nrgspectral._shell_from_dense(H, labels, c, dict(ops, **{key: Splus}),
                                        dict(shift, **{key: (0, 2)}), omega,
                                        info=info, **kw)
@@ -395,6 +397,23 @@ class SU2Start(object):
         return out
 
 
+def _as_array(M):
+    """M as a float array, or as a complex one when it is complex (a shell
+    with a pairing with a phase); a float array is returned as it is."""
+    return np.asarray(M, dtype=complex if np.iscomplexobj(M) else float)
+
+
+def _complex_su2(start):
+    """Whether an SU2Start holds a complex block (the reduced f of a bath
+    channel or an operator), as the shell of a junction with a phase
+    gives it."""
+    blocks = [M for F in (start.F, getattr(start, "F2", None),
+                          getattr(start, "F3", None)) if F is not None
+              for M in F.values()]
+    blocks += [M for b in start.ops.values() for M in b.values()]
+    return any(np.iscomplexobj(M) for M in blocks)
+
+
 def _spread(E):
     allE = np.concatenate([np.asarray(e, dtype=float) for e in E.values()])
     s = float(np.max(allE) - np.min(allE)) if allE.size else 0.0
@@ -428,7 +447,7 @@ def _reduced(T, q, dQ, mem, E, mod=None, k2=1):
             if M is None:
                 r = np.zeros((Xa.shape[1], Xb.shape[1]))
             else:
-                r = (Xa.T @ M @ Xb)/cg(b[1], mb, 1, q, sa, ma)
+                r = (Xa.conj().T @ M @ Xb)/cg(b[1], mb, 1, q, sa, ma)
             red[(a, b)] = r
     return red
 
@@ -460,7 +479,7 @@ def _reduced_rank1(T, q, dQ, mem, mod, k2):
             if M is None:
                 red[(a, b)] = np.zeros((Xa.shape[1], Xb.shape[1]))
             else:
-                red[(a, b)] = (Xa.T @ M @ Xb)/c
+                red[(a, b)] = (Xa.conj().T @ M @ Xb)/c
     return red
 
 
@@ -476,7 +495,7 @@ def _rebuild_error(T, q, red, mem, k2=1):
             if c == 0.0:
                 continue
             key = ((a[0], ma), (b[0], mb))
-            X = c*(mem[a][ma] @ r @ mem[b][mb].T)
+            X = c*(mem[a][ma] @ r @ mem[b][mb].conj().T)
             rebuilt[key] = rebuilt[key] + X if key in rebuilt else X
     err = 0.0
     for key in set(T) | set(rebuilt):
@@ -546,9 +565,9 @@ def multiplets(start, tol=SU2_TOL):
     err = 0.0
     for lab in E:
         dn = (lab[0], lab[1] - 2)
-        A = -sp(lab).T @ sp(lab) - lab[1]*np.eye(dim[lab])
+        A = -sp(lab).conj().T @ sp(lab) - lab[1]*np.eye(dim[lab])
         if dn in E:
-            A = A + sp(dn) @ sp(dn).T
+            A = A + sp(dn) @ sp(dn).conj().T
         err = max(err, float(np.max(np.abs(A), initial=0.0)))
     checks["raising"] = err/max(1.0, smax**2)
     if checks["raising"] > tol:
@@ -580,7 +599,7 @@ def multiplets(start, tol=SU2_TOL):
                                            (lab[0], lab[1] + 2), nup))
         M = sp(lab)
         if M.shape[0]:
-            w, X = np.linalg.eigh(M.T @ M)
+            w, X = np.linalg.eigh(M.conj().T @ M)
             null = X[:, w < HW_CUT]
         else:
             null = np.eye(dim[lab])
@@ -589,7 +608,7 @@ def multiplets(start, tol=SU2_TOL):
                            "multiplets" % (lab, null.shape[1], dim[lab] - nup))
         if null.shape[1] == 0:
             continue
-        e, W = np.linalg.eigh((null*E[lab][:, None]).T @ null)
+        e, W = np.linalg.eigh((null*E[lab][:, None]).conj().T @ null)
         hw[lab] = (e, null @ W)
     mem = {}
     for lab, (e, V) in hw.items():
@@ -602,7 +621,7 @@ def multiplets(start, tol=SU2_TOL):
                 raise SU2Error("the member 2M = %d of %r is missing" % (m2 - 2,
                                                                        lab))
             norm = 0.5*math.sqrt(s2*(s2 + 2) - m2*(m2 - 2))
-            cur = (sp(dn).T @ cur)/norm
+            cur = (sp(dn).conj().T @ cur)/norm
             out[m2 - 2] = cur
         mem[lab] = out
     # f^dag of the last site (of each channel) and the operators: reduced
@@ -612,7 +631,7 @@ def multiplets(start, tol=SU2_TOL):
         Td = {1: {}, -1: {}}
         for s in (1, -1):
             for (lo, up), M in F[s].items():
-                Td[s][(up, lo)] = np.asarray(M, dtype=float).T
+                Td[s][(up, lo)] = _as_array(M).conj().T
                 scale_f = max(scale_f, float(np.max(np.abs(M), initial=0.0)))
         red = _reduced(Td[1], 1, 1, mem, E, mod)
         err = max(_rebuild_error(Td[s], s, red, mem) for s in (1, -1))
@@ -641,7 +660,7 @@ def multiplets(start, tol=SU2_TOL):
         if k2 == 2 and s not in (-2, 0, 2):
             raise SU2Error("operator %r keeps the fermion parity and changes "
                            "2Sz by %r, not by 0 or +-2" % (name, s))
-        T = {key: np.asarray(M, dtype=float) for key, M in blocks.items()}
+        T = {key: _as_array(M) for key, M in blocks.items()}
         scale = max([float(np.max(np.abs(M), initial=0.0))
                      for M in T.values()] + [1e-300])
         red = None
@@ -716,7 +735,8 @@ def _components(E, mod=None):
     return out
 
 
-def _block_hamiltonian(E, F, cl, d, s2, eps, t, mod=None, delta=None):
+def _block_hamiltonian(E, F, cl, d, s2, eps, t, mod=None, delta=None,
+                       dtype=None):
     """H of the block (Q, 2S = s2) of the next shell in its product basis:
     the old energies, eps n_site and t sum_q (f^dag_{old q} c_q + h.c.),
     F the reduced f^dag of the old last site between kept multiplets.
@@ -727,8 +747,13 @@ def _block_hamiltonian(E, F, cl, d, s2, eps, t, mod=None, delta=None):
     basis it is delta times the identity between the components (l, 0)
     and (l, 2) of every old multiplet l, which have the spin of l, with
     no Clebsch-Gordan coefficient and no sign: the tables of the normal
-    case without the charge label (the SPSU2 symmetry of NRG Ljubljana)."""
-    H = np.zeros((d, d))
+    case without the charge label (the SPSU2 symmetry of NRG Ljubljana).
+    A complex delta (a phase) is delta from (l, 0) to (l, 2) and
+    conj(delta) back, the term delta c^dag_up c^dag_dn + conj(delta)
+    c_dn c_up, a spin scalar for any phase; dtype=complex makes H complex
+    Hermitian (nrgspectral.iterate), and the default is the real H, bit
+    for bit."""
+    H = np.zeros((d, d), dtype=float if dtype is None else dtype)
     where = {}
     for lab, a, o, k in cl:
         H[np.arange(o, o + k), np.arange(o, o + k)] = E[lab] + eps*_LOC_N[a]
@@ -747,14 +772,14 @@ def _block_hamiltonian(E, F, cl, d, s2, eps, t, mod=None, delta=None):
             sign = -1.0 if lab2[0] % 2 else 1.0
             blk = (t*c*sign)*F[(lab1, lab2)]
             H[o1:o1+k1, o2:o2+k2] += blk
-            H[o2:o2+k2, o1:o1+k1] += blk.T
+            H[o2:o2+k2, o1:o1+k1] += blk.conj().T
     if delta is not None and delta != 0.0:
         for lab, a, o, k in cl:
             if a == 0 and (lab, 2) in where:
                 o3 = where[(lab, 2)][0]
                 idx = np.arange(k)
-                H[o3 + idx, o + idx] += delta
-                H[o + idx, o3 + idx] += delta
+                H[o3 + idx, o + idx] += delta # delta c^dag_up c^dag_dn
+                H[o + idx, o3 + idx] += np.conj(delta)
     return H
 
 
@@ -787,7 +812,7 @@ def _site_f(comps, U, nk, mod=None):
                 left.append(c*U[lab2][o1:o1+kk, :k2])
                 right.append(U[lab][o:o+kk, :k])
             if left:
-                F[(lab2, lab)] = (np.concatenate(left, axis=0).T
+                F[(lab2, lab)] = (np.concatenate(left, axis=0).conj().T
                                   @ np.concatenate(right, axis=0))
     return F
 
@@ -830,7 +855,7 @@ def _carry(blocks, comps, U, dQ, kept_next=None, mod=None, kr=1):
                     kept_next.get(lo, 0), kept_next.get(li, 0))
                 continue
             if left:
-                out[(lo, li)] = (np.concatenate(left, axis=0).T
+                out[(lo, li)] = (np.concatenate(left, axis=0).conj().T
                                  @ np.concatenate(right, axis=0))
     return out
 
@@ -939,6 +964,10 @@ def iterate(start, eps, t, keep=400, keep0=KEEP0_SAME, stop_omega=None,
             raise ValueError("dz=(deps, dt) needs one derivative per added "
                              "site and per hopping, %d each" % len(eps))
     mod = nrgspectral._pairing_mod(start, eps, delta, dz, None)
+    # a pairing with a phase runs the complex pass (nrgspectral.iterate);
+    # a real one, and phases 0 and pi, the real pass bit for bit
+    delta, cplx = nrgspectral._pairing_values(delta)
+    cplx = cplx or _complex_su2(start)
     pm = {} if mod is None else {"mod": mod}
     ranks = getattr(start, "rank", None) or {} # 2 for a spin (multiplets)
     _check_keep(keep)
@@ -949,6 +978,8 @@ def iterate(start, eps, t, keep=400, keep0=KEEP0_SAME, stop_omega=None,
     erel = {lab: np.asarray(v) - e0 for lab, v in start.E.items()}
     sh = _Shell(e=erel, e0=e0, de=0.0, nk=_truncate(erel, k0, start.omega),
                 U=None, comps=None, ops=start.ops, omega=start.omega)
+    if cplx:
+        sh.complex = True # read by the density matrices
     if dz is not None:
         D0 = _start_slopes(start, seed)
         sl = {lab: np.diag(M).copy() for lab, M in D0.items()}
@@ -979,6 +1010,8 @@ def iterate(start, eps, t, keep=400, keep0=KEEP0_SAME, stop_omega=None,
               if key[0] in kE and key[1] in kE}
         comps = _components(kE, **pm)
         pk = pm if delta is None else dict(pm, delta=delta[j])
+        if cplx:
+            pk = dict(pk, dtype=complex)
         eig = {}
         for new, (cl, d) in comps.items():
             H = _block_hamiltonian(kE, kF, cl, d, new[1], ek, tk, **pk)
@@ -1056,6 +1089,8 @@ def iterate(start, eps, t, keep=400, keep0=KEEP0_SAME, stop_omega=None,
             Fc[chan[j]] = F if ends.get(chan[j], -1) > j else None
         sh = _Shell(e=erel, e0=sh.e0 + e0, de=e0, nk=nk_new, U=U, comps=comps,
                     ops=ops, omega=omega)
+        if cplx:
+            sh.complex = True
         if dz is not None:
             sh.d, sh.slope_ambiguity = sl, amb
         shells.append(sh)
@@ -1136,7 +1171,8 @@ class _Lean(object):
                     for l, a, o, k in cl:
                         if k == 0:
                             continue
-                        blk = _factor(lab, l)*(A[o:o+k] @ UD[o:o+k].T)
+                        blk = _factor(lab, l)*(A[o:o+k]
+                                               @ UD[o:o+k].conj().T)
                         Z[l] = Z[l] + blk if l in Z else blk
         kk, lean = {}, {}
         idx = {}
@@ -1157,8 +1193,9 @@ class _Lean(object):
                             Ws = nrgspectral._halves(
                                 name, f*D*(D*x[li][None, :]),
                                 f*(x[lo][:, None]*D*D))
-                        else:
-                            Ws = {name: _pole_factor(lo)*D*(
+                        else: # (f D)*X as before, Re conj(f D) X
+                            Ws = {name: nrgspectral._weight(
+                                _pole_factor(lo)*D,
                                 D*x[li][None, :] + x[lo][:, None]*D)}
                         W = Ws[name]
                         for key in Ws: # mesh[2:]: the gap of a gapped bath
@@ -1215,6 +1252,8 @@ class _Lean(object):
                     col.cells.flush()
         out = _Shell(e=e, e0=sh.e0, de=sh.de, nk=nk, comps=sh.comps,
                      omega=sh.omega, ops=kk, U=None, emin=emin, store=store)
+        if getattr(sh, "complex", False):
+            out.complex = True
         if getattr(sh, "d", None) is not None:
             out.d, out.slope_ambiguity = sh.d, sh.slope_ambiguity
         return out
@@ -1269,13 +1308,14 @@ def _density(shells, T, deg_tol):
     RD, logC = _discarded_weights(shells, T, deg_tol)
     RN = {lab: np.diag(v) for lab, v in RD[N].items()}
     RK = [None]*(N + 1)
+    dt = nrgspectral._shells_dtype(shells) # complex with a phase
     for n in range(N - 1, -1, -1):
         sh, nxt = shells[n], shells[n + 1]
-        acc = {lab: np.zeros((k, k)) for lab, k in sh.nk.items()}
+        acc = {lab: np.zeros((k, k), dtype=dt) for lab, k in sh.nk.items()}
         if n + 1 == N:
             for lab, (cl, d) in nxt.comps.items():
                 U = nxt.U[lab]
-                Y = (U*RD[N][lab][None, :]) @ U.T
+                Y = (U*RD[N][lab][None, :]) @ U.conj().T
                 for l, a, o, k in cl:
                     acc[l] += _factor(lab, l)*Y[o:o+k, o:o+k]
         else:
@@ -1287,13 +1327,14 @@ def _density(shells, T, deg_tol):
                 A = U @ RK[n + 1][lab]
                 for l, a, o, k in cl:
                     if k:
-                        acc[l] += _factor(lab, l)*(A[o:o+k] @ U[o:o+k].T)
+                        acc[l] += _factor(lab, l)*(A[o:o+k]
+                                                   @ U[o:o+k].conj().T)
             if st["Z"]:
                 c = np.exp(logC[n + 1] - nxt.emin/T)
                 for l, Zl in st["Z"].items():
                     acc[l] += c*Zl
             st["UK"] = st["Z"] = None
-        RK[n] = {lab: 0.5*(M + M.T) for lab, M in acc.items()}
+        RK[n] = {lab: 0.5*(M + M.conj().T) for lab, M in acc.items()}
     return RK, RD, RN, logC
 
 
@@ -1335,8 +1376,8 @@ def _poles(shells, start, lean, T, deg_tol, bins_per_decade, w_min, w_max,
                         Ws = nrgspectral._halves(name, f*M*(M @ RN[li]),
                                                  f*M*(RN[lo] @ M))
                     else:
-                        Ws = {name: _pole_factor(lo)*M*(M @ RN[li]
-                                                        + RN[lo] @ M)}
+                        Ws = {name: nrgspectral._weight(
+                            _pole_factor(lo)*M, M @ RN[li] + RN[lo] @ M)}
                     w = sh.e[lo][:, None] - sh.e[li][None, :]
                     for k, W in Ws.items():
                         col = by_op[k]
@@ -1392,11 +1433,12 @@ def _poles(shells, start, lean, T, deg_tol, bins_per_decade, w_min, w_max,
                                         H2.ravel()]))
                 else:
                     f = _pole_factor(lo)
-                    W1 = f*KD*(KD*rli[None, :] + RK[n][lo] @ KD)
-                    W2 = f*DK*(DK @ RK[n][li] + rlo[:, None]*DK)
+                    wt = nrgspectral._weight # (f M)*X, Re conj(f M) X
+                    W1 = wt(f*KD, KD*rli[None, :] + RK[n][lo] @ KD)
+                    W2 = wt(f*DK, DK @ RK[n][li] + rlo[:, None]*DK)
                     if DD is not None:
-                        W2 = np.hstack([W2, f*DD*(DD*rli[None, :]
-                                                  + rlo[:, None]*DD)])
+                        W2 = np.hstack([W2, wt(f*DD, DD*rli[None, :]
+                                               + rlo[:, None]*DD)])
                     Ws = {name: np.concatenate([W1.ravel(), W2.ravel()])}
                 W = Ws[name]
                 key = (lo, li, DD is not None)
@@ -1483,7 +1525,8 @@ def _poles(shells, start, lean, T, deg_tol, bins_per_decade, w_min, w_max,
         R0 = {}
         for lab, e in shells[0].e.items():
             k = shells[0].nk[lab]
-            M = np.zeros((len(e), len(e)))
+            M = np.zeros((len(e), len(e)),
+                         dtype=nrgspectral._shells_dtype(shells))
             M[:k, :k] = RK[0][lab]
             M[k:, k:] = np.diag(RD[0][lab])
             R0[lab] = M
@@ -1497,7 +1540,7 @@ def _abelian_density(su2, R0):
     for lab, R in R0.items():
         for m2, X in su2.members[lab].items():
             key = (lab[0], m2)
-            Y = X @ R @ X.T
+            Y = X @ R @ X.conj().T
             out[key] = out[key] + Y if key in out else Y
     return out
 
@@ -1610,6 +1653,8 @@ def spectral_poles(start, eps, t, keep=400, T=0.0, bins_per_decade=200,
     even = {name: su2.rank[name] for name in su2.ops
             if nrgspectral._even(su2.shift[name])}
     pairs = nrgspectral._check_pairs(su2.start, pairs)
+    if nrgspectral._pairing_values(delta)[1] or _complex_su2(su2):
+        nrgspectral._check_complex_route(su2.start, pairs, adaptive, None)
     for A, B in pairs:
         if su2.rank[A] != su2.rank[B]:
             raise ValueError("the pair %r holds operators of rank %d and %d, "
@@ -1707,7 +1752,8 @@ def member_levels(e):
 
 def _result(su2, shells, T, R0, wD, cols, allc, keep, keep0, stored,
             slopes=None, xcols=None, pairs=()):
-    trace = sum(float(np.trace(M))*(lab[1] + 1) for lab, M in R0.items())
+    trace = sum(float(np.trace(M).real)*(lab[1] + 1)
+                for lab, M in R0.items())
     by_op, total, extra = nrgspectral._operator_poles(cols)
     om, wt = allc.poles()
     sum_rule = None
@@ -1718,7 +1764,7 @@ def _result(su2, shells, T, R0, wD, cols, allc, keep, keep0, stored,
         for name, blocks in anti.items():
             for lab, M in blocks.items():
                 if lab in R0a:
-                    sum_rule += float(np.sum(R0a[lab]*M))
+                    sum_rule += float(np.sum(R0a[lab]*M.conj()).real)
     if extra: # the totals of the halves and the means, on the abelian
         # start shell
         R0a = _abelian_density(su2, R0)
@@ -1726,6 +1772,9 @@ def _result(su2, shells, T, R0, wD, cols, allc, keep, keep0, stored,
         extra["means"] = nrgspectral._means(su2.start, R0a)
         extra.update(nrgspectral._cross_fields(xcols, su2.start, R0a,
                                                pairs))
+    if getattr(su2.start, "obs", None): # on the abelian start shell
+        extra["expectation"] = nrgspectral._expectation(
+            su2.start.obs, _abelian_density(su2, R0))
     last = shells[-1]
     spectrum, labels = member_spectrum(last.e)
     return NRGSpectrum(

@@ -162,6 +162,20 @@ below.
   average, and keep the pairs out of by_operator, total and the sum rule
   (`test_nrg_spin_correlations.py::test_spin_of_two_orbitals_is_the_sum_of_their_spins`).
 
+- A pairing with a phase (a junction) runs the complex pass of the NRG
+  engine: every adjoint is `.conj().T` and every Lehmann weight
+  `nrgspectral._weight`, which is the old real code to the bit; do NOT
+  write a new adjoint of the engine as `.T`
+  (`test_nrg_junction.py::test_untruncated_junction_equals_physical_ed`,
+  with a complex warning as an error).
+- The Josephson current is the expectation value of the bond of each
+  lead on the start shell by the full density matrix (`junction_poles`
+  current), not a difference of truncated ground energies, which jump
+  by more than the phase dependence; the sum of the lead currents is
+  the sum of their errors on a truncated run (`current_sum`), a lower
+  bound of them, and the keep/2 run of `josephson_current` is the main
+  check (`test_nrg_junction.py`).
+
 ## The notes in full
 
 Since the test reduction of 2026-12-13 (`docs/test_suite_reduction.md`),
@@ -2178,6 +2192,44 @@ the SU(4) cluster at Lambda = 4 is 51, 48, 67, 65, 65 and 66 at keep
 200, 400, 600, 1200, 2000 and 4000 (settled within about 2% from 600
 on), and no check warns; a truncation check for two baths is
 open, as general NRG work.
+
+**A Josephson junction by the NRG (2026-12-20)**, `nrgpairing.junction_poles`,
+`junction_spectrum` and `josephson_current`, the author's request ("so that
+in the future i can use this for josephson junctions, like different parts
+of a cluster coupled to different superconductors"); architecture in
+`docs/development.md` 4.8f, "A Josephson junction". Rules. (1) The phase is
+in the pairing, Delta_c f^dag_up f^dag_dn + conj(Delta_c) f_dn f_up on every
+site of lead c, and a complex delta runs the complex pass of
+`nrgspectral.iterate` and `nrgsu2.iterate`, decided once by
+`_pairing_values` (or a complex start shell); phases 0 and pi run the real
+pass. The real code is the old one to the bit (170 arrays with
+`np.array_equal`, `MKL_CBWR=COMPATIBLE`, without which MKL on the
+workstation differs from itself at 1e-15 in the two-bath runs). (2) The
+start shell holds the cluster and the first site of each lead
+(`_junction_start`), so the current of lead c is an observable of shell 0,
+(i tD_c/2) sum_s (d^dag_cs f_c0s - h.c.), equal to dF/dphi_c: exact without
+truncation (checked against the exact free energy at T = 0 and T > 0), and
+smooth in the phase. Do NOT take the current from differences of E_gs: at
+keep 200 the truncated E_gs is 0.04 above the exact one and jumps by
+1.1e-3 between phases 0.01 apart, where its whole phase dependence is
+about 0.02, and the difference quotient was 10 times off. (3) The lead
+currents add to zero for the exact state, and on a truncated run their sum
+is the sum of their errors (`current_sum`, `CURRENT_SUM_TOL`): a shell of
+the full density matrix commutes with the truncated H of its shell, not
+with the hopping into its discarded states. Do NOT read the sum as the
+error: three leads at keep 1600 summed to 3e-3 with errors of 2 to 9%;
+the run at keep/2 of `josephson_current` (`CURRENT_TOL`) is the main
+check, and three leads need it. (4) Two leads
+converge slowly in keep at Lambda 2 (the Andreev level of a free level 16%
+off BdG at keep 400), so Lambda 4 is the default of the three calls. Do
+NOT judge a step or a keep at z = 0 alone: on the zp mesh at z > 0 the
+first hoppings do not fall, and the pair step, 0.2% off at z = 0, was 26%
+off at z = 0.25 at keep 400; the interleaved step at keep 1600 is the
+default (0.2 to 2.2% in the Andreev level, 0.3% in the current, over four
+twists). (5) The conversion to multiplets takes a complex shell
+(`nrgsu2.multiplets` with adjoints, `_as_array`), so `su2="auto"` runs the
+junction on multiplets at zero field, 4 to 5 times faster than the abelian
+route with the same numbers (`tests/test_nrg_junction.py`).
 
 ## The durable rules of the 2026-11-21 hunt, as CLAUDE.md stated them
 

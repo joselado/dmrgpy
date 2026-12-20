@@ -495,6 +495,23 @@ def p_nrg_pairing(b):
                                 nz=1, keep=60)[1]
 
 
+def p_nrg_junction(b):
+    """The Josephson current of a level between two superconducting leads
+    by the exact NRG, nrgpairing.josephson_current. Its cells are "na"
+    (pure NumPy, no MPS backend), so only its mark is checked here; its
+    gate is the dense ED and the BdG of tests/test_nrg_junction.py."""
+    from dmrgpy import nrgpairing, nrgspectral
+    a, z = np.array([[0.0, 1.0], [0.0, 0.0]]), np.diag([1.0, -1.0])
+    cu, cd = np.kron(a, np.eye(2)), np.kron(z, a)
+    H = 0.5*(cu.T @ cu) @ (cd.T @ cd) - 0.25*(cu.T @ cu + cd.T @ cd)
+    E, F, ops = nrgspectral.dense_cluster_blocks(H, [cu], [cd], v=0, v2=0,
+                                                 tips={"d": 0})
+    st = nrgspectral.fermion_impurity_shell(E, F, ops, parity=True)
+    return nrgpairing.josephson_current(st, (0.1, 0.1), (0.02, 0.02),
+                                        [1.0], nz=1, keep=60,
+                                        keep_check=False)[1]
+
+
 def p_nrg_spin(b):
     """The spectral function of a Kondo spin by the exact NRG,
     nrgspectral.spin_spectrum. Its cells are "na" (pure NumPy, no MPS
@@ -619,6 +636,7 @@ PROBES = {
     "stm.nrg_spin": Probe(p_nrg_spin),
     "stm.nrg_charge": Probe(p_nrg_charge),
     "stm.nrg_orbital": Probe(p_nrg_orbital),
+    "stm.nrg_junction": Probe(p_nrg_junction),
 }
 
 # Rows with no probe yet, each with the reason. Their cells are not

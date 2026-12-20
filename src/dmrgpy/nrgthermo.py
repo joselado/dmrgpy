@@ -170,18 +170,22 @@ def _components(E, mod=None):
     return out
 
 
-def _block_hamiltonian(shell, cl, d, eps, coupling, t, mod=None, delta=None):
+def _block_hamiltonian(shell, cl, d, eps, coupling, t, mod=None, delta=None,
+                       dtype=None):
     """Hamiltonian of one block of the next shell in its product basis.
     mod: the labels are added by _shifted with it (Route B). delta (with
     the hopping, on Route B) adds the pairing of the new site,
-    delta (c^dag_up c^dag_dn + h.c.): delta times the identity between the
-    components (r, 0) and (r, 3) of every old state r, |3> =
-    c^dag_up c^dag_dn |0> of the local basis, so <3|c^dag_up c^dag_dn|0>
-    = +1. The pair is even in the operators of the new site, so it
-    carries no Jordan-Wigner sign; both components are in one block once
-    the charge is taken modulo 2."""
+    delta c^dag_up c^dag_dn + conj(delta) c_dn c_up: delta times the
+    identity from the component (r, 0) to (r, 3) of every old state r,
+    and conj(delta) back, |3> = c^dag_up c^dag_dn |0> of the local basis,
+    so <3|c^dag_up c^dag_dn|0> = +1. The pair is even in the operators of
+    the new site, so it carries no Jordan-Wigner sign; both components are
+    in one block once the charge is taken modulo 2. dtype=complex (a
+    pairing with a phase, nrgspectral.iterate) makes H complex Hermitian,
+    with the blocks of f of the old shell complex too; a real delta with
+    the default dtype is the real H, bit for bit."""
     E = shell["E"]
-    H = np.zeros((d, d))
+    H = np.zeros((d, d), dtype=float if dtype is None else dtype)
     where = {}
     for lab, a, o, k in cl:
         H[o:o+k, o:o+k] += np.diag(E[lab] + eps*_NLOC[a])
@@ -208,16 +212,18 @@ def _block_hamiltonian(shell, cl, d, eps, coupling, t, mod=None, delta=None):
                     continue
                 o1, k1 = where[(lab1, a1)]
                 sign = -1.0 if lab2[0] % 2 else 1.0
-                blk = t*c*sign*F[(lab2, lab1)].T # <r1|f^dag|r2>
+                # <r1|f^dag|r2>, the adjoint of the block of f (the
+                # transpose of a real one, the same array as before)
+                blk = t*c*sign*F[(lab2, lab1)].conj().T
                 H[o1:o1+k1, o2:o2+k2] += blk
-                H[o2:o2+k2, o1:o1+k1] += blk.T
+                H[o2:o2+k2, o1:o1+k1] += blk.conj().T
     if delta is not None and delta != 0.0:
         for lab, a, o, k in cl:
             if a == 0 and (lab, 3) in where:
                 o3 = where[(lab, 3)][0]
                 idx = np.arange(k)
-                H[o3 + idx, o + idx] += delta
-                H[o + idx, o3 + idx] += delta
+                H[o3 + idx, o + idx] += delta # delta c^dag_up c^dag_dn
+                H[o + idx, o3 + idx] += np.conj(delta)
     return H
 
 

@@ -122,6 +122,28 @@ from .nrgthermo import (_NLOC, _S2LOC, _CLOC, _components,
                         _block_hamiltonian, _shifted)
 
 LOG4 = np.log(4.0)
+
+
+def _weight(M, X):
+    """The Lehmann weights Re[conj(M) X] of the block M = <out|O|in> of
+    an operator, X = M R_in + R_out M (or one half of it) with the
+    density matrices R of the full density matrix. For a real M this is
+    M*X, the same arrays (conj and real of a real array are the array
+    itself), so a real run is the old one bit for bit. With a complex H
+    (a pairing with a phase, iterate with a complex delta) R is complex
+    Hermitian and the weight of one pole is conj(M_ab) (M R)_ab, whose
+    imaginary parts cancel in the sum over a block, Tr(M^dag M R) being
+    real; the real part is the average with the time-reversed run, which
+    has the same spectrum."""
+    return (M.conj()*X).real
+
+
+def _shells_dtype(shells):
+    """complex when the forward pass ran with a complex pairing (iterate
+    marks every shell), else float."""
+    return complex if getattr(shells[0], "complex", False) else float
+
+
 DEG_TOL = 1e-4 # ground manifold at T = 0: within DEG_TOL*omega_N (module docstring)
 MAX_START_SPINS = 10 # the start shell is dense, 4*2^ns states
 
@@ -157,10 +179,15 @@ class StartShell(object):
     matrix}, the seed of the slopes of adaptive broadening for a shell
     whose block holds Wilson sites (the hand-over shell of nrgmps and
     nrgclustermps, _shell_from_dense with dH); iterate(dz=) starts from it
-    (_start_slopes)."""
+    (_start_slopes).
+    obs (None by default) are static observables of the shell, {name:
+    {lab: matrix}}, Hermitian operators that keep the labels, between all
+    states of each label; spectral_poles returns their expectation
+    values by the full density matrix, Tr(R^0 O), as r.expectation (the
+    Josephson current of nrgpairing.junction_poles)."""
 
     def __init__(self, E, F, ops, shift, anti=None, omega=1.0, info=None,
-                 F2=None, Sp=None, F3=None, D=None):
+                 F2=None, Sp=None, F3=None, D=None, obs=None):
         if F3 is not None and F2 is None:
             raise ValueError("a third bath (F3) needs a second one (F2)")
         self.E, self.F, self.ops, self.shift = E, F, ops, shift
@@ -170,6 +197,7 @@ class StartShell(object):
         self.F3 = F3
         self.Sp = Sp
         self.D = D
+        self.obs = obs
 
     @property
     def channels(self):
@@ -526,7 +554,8 @@ def channel_spin_shell(Hc, labels, spins, J, tips=None, eps0=0.0,
 
 
 def _shell_from_dense(H, labels, c, ops, shift, omega, info=None, anti=None,
-                      block_tol=1e-12, c2=None, mod=None, dH=None):
+                      block_tol=1e-12, c2=None, mod=None, dH=None, c3=None,
+                      obs=None):
     """Block-diagonalize a dense shell Hamiltonian H by the labels of its
     basis and write f (c[s], the last site) and the operators in the
     eigenbasis. anti ({name: dense matrix}) is the anticommutator of each
@@ -540,7 +569,11 @@ def _shell_from_dense(H, labels, c, ops, shift, omega, info=None, anti=None,
     records it in info["charge_mod"], which iterate reads.
     dH (None by default): dH/dx in the same basis, the seed of the
     slopes (StartShell.D), rotated block by block as H; its part between
-    two labels is dropped as that of H (info["off_block_dH"])."""
+    two labels is dropped as that of H (info["off_block_dH"]).
+    c3: f of the last site of a third channel (StartShell.F3). obs (None
+    by default): {name: dense Hermitian matrix} of static observables that
+    keep the labels, rotated block by block (StartShell.obs); a part
+    between two labels above block_tol raises."""
     idx = {}
     for k, lab in enumerate(labels):
         idx.setdefault(lab, []).append(k)
@@ -570,7 +603,7 @@ def _shell_from_dense(H, labels, c, ops, shift, omega, info=None, anti=None,
                 continue
             M = O[np.ix_(idx[lo], ixi)]
             if np.any(M):
-                out[(lo, li)] = V[lo].T @ M @ V[li]
+                out[(lo, li)] = V[lo].conj().T @ M @ V[li]
         return out
 
     def annihilator(cc):
@@ -581,19 +614,32 @@ def _shell_from_dense(H, labels, c, ops, shift, omega, info=None, anti=None,
 
     F = annihilator(c)
     F2 = None if c2 is None else annihilator(c2)
+    F3 = None if c3 is None else annihilator(c3)
+    obsb = None
+    if obs is not None:
+        obsb = {}
+        for name, O in obs.items():
+            off_o = float(np.max(np.abs(O[~same]), initial=0.0))
+            if off_o > block_tol*max(1.0, np.max(np.abs(O))):
+                raise RuntimeError("the observable %r changes the labels "
+                                   "(Q, 2Sz): %.2e off the blocks"
+                                   % (name, off_o))
+            obsb[name] = {lab: V[lab].conj().T @ O[np.ix_(ix, ix)] @ V[lab]
+                          for lab, ix in idx.items()}
     Db = None
     if dH is not None:
         info["off_block_dH"] = float(np.max(np.abs(dH[~same]), initial=0.0))
-        Db = {lab: V[lab].T @ dH[np.ix_(ix, ix)] @ V[lab]
+        Db = {lab: V[lab].conj().T @ dH[np.ix_(ix, ix)] @ V[lab]
               for lab, ix in idx.items()}
     opsb = {name: blocks(O, shift[name]) for name, O in ops.items()}
     antib = {}
     for name, O in ops.items():
-        A = O @ O.T + O.T @ O if anti is None else anti[name]
-        antib[name] = {lab: V[lab].T @ A[np.ix_(ix, ix)] @ V[lab]
+        A = (O @ O.conj().T + O.conj().T @ O if anti is None
+             else anti[name])
+        antib[name] = {lab: V[lab].conj().T @ A[np.ix_(ix, ix)] @ V[lab]
                        for lab, ix in idx.items()}
     return StartShell(E, F, opsb, dict(shift), anti=antib, omega=omega,
-                      info=info, F2=F2, D=Db)
+                      info=info, F2=F2, D=Db, F3=F3, obs=obsb)
 
 
 class _Shell(object):
@@ -669,21 +715,21 @@ def _carry(blocks, nk, comps, U, shift, dev=None, Ud=None, kept_next=None,
                 np.concatenate(left, axis=0), np.concatenate(right, axis=0),
                 kept_next.get(lo, 0), kept_next.get(li, 0))
             continue
-        out[(lo, li)] = (np.concatenate(left, axis=0).T
+        out[(lo, li)] = (np.concatenate(left, axis=0).conj().T
                          @ np.concatenate(right, axis=0))
     return out
 
 
 def _without_discarded_pairs(L, R, ko, ki):
-    """L^T R without its discarded-discarded block: the rows of the ko
+    """L^dag R without its discarded-discarded block: the rows of the ko
     kept states of the out label (kept-kept and kept-discarded) and the
     discarded-kept block of the ki kept states of the in label, each
     written by one product into the full array, whose block [ko:, ki:]
-    stays zero. The entries it forms are those of L^T R to rounding
-    (the products have other shapes)."""
-    M = np.zeros((L.shape[1], R.shape[1]))
-    np.matmul(L[:, :ko].T, R, out=M[:ko])
-    np.matmul(L[:, ko:].T, R[:, :ki], out=M[ko:, :ki])
+    stays zero. The entries it forms are those of L^dag R to rounding
+    (the products have other shapes). L^dag is L^T for a real L."""
+    M = np.zeros((L.shape[1], R.shape[1]), dtype=np.result_type(L, R))
+    np.matmul(L[:, :ko].conj().T, R, out=M[:ko])
+    np.matmul(L[:, ko:].conj().T, R[:, :ki], out=M[ko:, :ki])
     return M
 
 
@@ -723,10 +769,10 @@ def _site_f(comps, U, nk, dev=None, Ud=None, mod=None):
             left = [c*U[lab2][o1:o1+kk, :k2] for c, o1, o, kk in pieces]
             right = [U[lab][o:o+kk, :k] for c, o1, o, kk in pieces]
             if left:
-                F[s][(lab2, lab)] = (np.concatenate(left, axis=0).T
+                F[s][(lab2, lab)] = (np.concatenate(left, axis=0).conj().T
                                      @ np.concatenate(right, axis=0))
             else:
-                F[s][(lab2, lab)] = np.zeros((k2, k))
+                F[s][(lab2, lab)] = np.zeros((k2, k), dtype=U[lab].dtype)
     return F
 
 
@@ -1008,6 +1054,54 @@ def _pairing_mod(start, eps, delta, dz, device):
     return 2
 
 
+def _check_complex_route(start, pairs, adaptive, device):
+    """Refuses what the complex pass (a pairing with a phase, iterate)
+    does not serve, before any work: an operator that keeps the fermion
+    parity (its two halves are formed with real weights), the cross
+    spectra, the slopes of adaptive broadening and a device."""
+    even = [name for name in start.ops if _even(start.shift[name])]
+    what = []
+    if even:
+        what.append("operators that keep the fermion parity (%s)"
+                    % ", ".join(str(x) for x in even))
+    if pairs:
+        what.append("cross spectra (pairs=)")
+    if adaptive:
+        what.append("adaptive=True")
+    if device is not None:
+        what.append("device=%r" % (device,))
+    if what:
+        raise ValueError("a complex pass (a pairing with a phase, or a "
+                         "start shell with complex blocks) serves the "
+                         "spectra of operators that change the fermion "
+                         "parity on the host with the fixed kernel; it "
+                         "does not take %s" % "; ".join(what))
+
+
+def _complex_start(start):
+    """Whether a start shell holds a complex block (f of a bath channel or
+    an operator), as a cluster with a complex H gives it."""
+    blocks = [M for F in _baths(start) for s in F.values()
+              for M in s.values()]
+    blocks += [M for b in start.ops.values() for M in b.values()]
+    return any(np.iscomplexobj(M) for M in blocks)
+
+
+def _pairing_values(delta):
+    """delta of iterate as an array, and whether the pass is complex: a
+    pairing with a phase (an imaginary part that is not zero). A complex
+    array whose imaginary parts are all zero is taken as its real part,
+    so phases 0 and pi run the real pass, bit for bit."""
+    if delta is None:
+        return None, False
+    d = np.asarray(delta)
+    if not np.iscomplexobj(d):
+        return d, False
+    if not np.any(d.imag != 0.0):
+        return np.ascontiguousarray(d.real), False
+    return d.astype(complex), True
+
+
 def iterate(start, eps, t, keep=400, flip=False, stop_tol=None, stop_nlev=16,
             stop_extra=4, stop_omega=None, keep0=KEEP0_SAME, _lean=None,
             device=None, step="pair", channels=None, dz=None, seed=None,
@@ -1100,10 +1194,26 @@ def iterate(start, eps, t, keep=400, flip=False, stop_tol=None, stop_nlev=16,
     fermion_impurity_shell with parity=True, which record
     info["charge_mod"]), and such a shell needs delta (zeros for no
     pairing). With delta None the pass is the one of the labels (Q, 2Sz),
-    bit for bit. The slopes (dz) and the device are refused with delta."""
+    bit for bit. The slopes (dz) and the device are refused with delta.
+
+    A pairing with a phase. delta may be complex, delta[k] =
+    |Delta_k| exp(i phi_k), the term delta[k] c^dag_up c^dag_dn +
+    conj(delta[k]) c_dn c_up, so that sites of different chains can carry
+    different phases (a Josephson junction, nrgpairing.junction_poles).
+    The pass is then complex: the blocks are complex Hermitian, and every
+    eigenvector, f and operator block after the first such site is
+    complex; every shell is marked (shell.complex), which the density
+    matrices and the Lehmann weights read (_weight). A complex delta whose
+    imaginary parts are all zero (phases 0 and pi) runs the real pass, bit
+    for bit, and so does a start shell of real blocks with a real delta."""
     if len(eps) != len(t):
         raise ValueError("iterate needs one hopping per added site")
     mod = _pairing_mod(start, eps, delta, dz, device)
+    delta, cplx = _pairing_values(delta)
+    cplx = cplx or _complex_start(start)
+    if cplx and device is not None:
+        raise ValueError("a complex pass runs on the host only, got "
+                         "device=%r" % (device,))
     # the modulus goes to the label arithmetic only when there is one, so
     # that the calls without it are those of the labels (Q, 2Sz) as they were
     pm = {} if mod is None else {"mod": mod}
@@ -1124,6 +1234,8 @@ def iterate(start, eps, t, keep=400, flip=False, stop_tol=None, stop_nlev=16,
     erel = {lab: np.asarray(v) - e0 for lab, v in start.E.items()}
     sh = _Shell(e=erel, e0=e0, de=0.0, nk=_truncate(erel, k0, start.omega),
                 U=None, comps=None, ops=start.ops, omega=start.omega)
+    if cplx:
+        sh.complex = True # read by the density matrices (_shells_dtype)
     if dz is not None:
         D0 = _start_slopes(start, seed)
         sl = {lab: np.diag(M).copy() for lab, M in D0.items()}
@@ -1164,6 +1276,8 @@ def iterate(start, eps, t, keep=400, flip=False, stop_tol=None, stop_nlev=16,
         eig, Ud = {}, None
         if dev is None:
             pk = pm if delta is None else dict(pm, delta=delta[j])
+            if cplx:
+                pk = dict(pk, dtype=complex)
             for new, (cl, d) in comps.items():
                 H = _block_hamiltonian(old, cl, d, ek, "hop", tk, **pk)
                 eig[new] = _eigh(H)
@@ -1220,6 +1334,8 @@ def iterate(start, eps, t, keep=400, flip=False, stop_tol=None, stop_nlev=16,
             Fc[chan[j]] = F if ends.get(chan[j], -1) > j else None
         sh = _Shell(e=erel, e0=sh.e0 + e0, de=e0, nk=nk_new, U=U, comps=comps,
                     ops=ops, omega=omega)
+        if cplx:
+            sh.complex = True
         if dz is not None:
             sh.d, sh.slope_ambiguity = sl, amb
         shells.append(sh)
@@ -1326,22 +1442,23 @@ def density_matrices(shells, T=0.0, deg_tol=DEG_TOL):
     without _lean (every eigenvector stored)."""
     N = len(shells) - 1
     RD = _discarded_weights(shells, T, deg_tol)[0]
+    dt = _shells_dtype(shells) # complex with a pairing with a phase
     R = [None]*(N + 1)
     R[N] = {lab: np.diag(v) for lab, v in RD[N].items()}
     for n in range(N - 1, -1, -1):
         sh, nxt = shells[n], shells[n + 1]
-        RK = {lab: np.zeros((k, k)) for lab, k in sh.nk.items()}
+        RK = {lab: np.zeros((k, k), dtype=dt) for lab, k in sh.nk.items()}
         for lab, (cl, d) in nxt.comps.items():
-            Y = nxt.U[lab] @ R[n + 1][lab] @ nxt.U[lab].T
+            Y = nxt.U[lab] @ R[n + 1][lab] @ nxt.U[lab].conj().T
             for l, a, o, k in cl:
                 RK[l] += Y[o:o+k, o:o+k]
         R[n] = {}
         for lab, e in sh.e.items():
             k = sh.nk[lab]
-            M = np.zeros((len(e), len(e)))
+            M = np.zeros((len(e), len(e)), dtype=dt)
             M[:k, :k] = RK[lab]
             M[k:, k:] = np.diag(RD[n][lab])
-            R[n][lab] = 0.5*(M + M.T)
+            R[n][lab] = 0.5*(M + M.conj().T)
     wD = np.array([sum(float(np.sum(v)) for v in d.values()) for d in RD])
     return R, wD
 
@@ -1913,20 +2030,22 @@ class _Spilled(object):
     so that only the shell in use is in memory. The file has no name
     (tempfile.TemporaryFile), so the system removes it when it is closed
     or the process ends, also when the process is killed. The arrays are
-    float64, or int64 (the keys of the cells of adaptive broadening),
-    both of 8 bytes, read back as views of the map."""
+    float64, int64 (the keys of the cells of adaptive broadening) or
+    complex128 (a pass with a complex pairing), written as 8-byte words
+    (two per complex entry) and read back as views of the map."""
 
     def __init__(self, directory, obj):
         import tempfile
         arrays, size = [], [0]
 
         def ref(a):
-            if a.dtype not in (np.float64, np.int64):
-                raise TypeError("a spilled shell holds float64 or int64 "
-                                "arrays, got %s" % a.dtype)
+            if a.dtype not in (np.float64, np.int64, np.complex128):
+                raise TypeError("a spilled shell holds float64, int64 or "
+                                "complex128 arrays, got %s" % a.dtype)
             arrays.append(a)
-            size[0] += a.size
-            return _Ref(size[0] - a.size, a.shape, a.dtype)
+            words = a.size*(a.dtype.itemsize//8)
+            size[0] += words
+            return _Ref(size[0] - words, a.shape, a.dtype)
         self.template = _walk(obj, ref)
         self.size = max(1, size[0])
         self.file = tempfile.TemporaryFile(prefix="nrgspectral-",
@@ -1942,7 +2061,8 @@ class _Spilled(object):
                          shape=(self.size,))
 
         def leaf(r):
-            a = flat[r.off:r.off + int(np.prod(r.shape, dtype=int))]
+            words = int(np.prod(r.shape, dtype=int))*(r.dtype.itemsize//8)
+            a = flat[r.off:r.off + words]
             if r.dtype != np.float64:
                 a = a.view(r.dtype)
             return a.reshape(r.shape)
@@ -2044,7 +2164,8 @@ class _Lean(object):
                     for l, a, o, k in cl:
                         if k == 0:
                             continue
-                        blk = A[o:o+k] @ UD[o:o+k].T
+                        blk = A[o:o+k] @ UD[o:o+k].T # real (no device
+                        # route with a phase)
                         Z[l] = Z[l] + blk if l in Z else blk
                 Z = {l: dev.get(v) for l, v in Z.items()}
             elif x is not None:
@@ -2057,7 +2178,7 @@ class _Lean(object):
                     for l, a, o, k in cl:
                         if k == 0:
                             continue
-                        blk = A[o:o+k] @ UD[o:o+k].T
+                        blk = A[o:o+k] @ UD[o:o+k].conj().T
                         Z[l] = Z[l] + blk if l in Z else blk
         kk, lean = {}, {}
         idx = {} # (lo, li) -> the bins of its discarded pairs (host)
@@ -2090,8 +2211,8 @@ class _Lean(object):
                             Ws = _halves(name, D*(D*x[li][None, :]),
                                          x[lo][:, None]*D*D)
                         else:
-                            Ws = {name: D*(D*x[li][None, :]
-                                           + x[lo][:, None]*D)}
+                            Ws = {name: _weight(D, D*x[li][None, :]
+                                                + x[lo][:, None]*D)}
                         W = Ws[name]
                         for key in Ws:
                             if (n, key) not in self.bins:
@@ -2165,6 +2286,8 @@ class _Lean(object):
             self.files.append(store)
         out = _Shell(e=e, e0=sh.e0, de=sh.de, nk=nk, comps=sh.comps,
                      omega=sh.omega, ops=kk, U=None, emin=emin, store=store)
+        if getattr(sh, "complex", False):
+            out.complex = True
         if d is not None:
             out.slope_ambiguity = sh.slope_ambiguity
             if self.spill is None:
@@ -2202,12 +2325,13 @@ def _lean_density(shells, T, deg_tol, dev=None):
         RK = _lean_density_device(shells, T, RD, logC, dev)
         return RK, RD, RN, logC
     RK = [None]*(N + 1)
+    dt = _shells_dtype(shells) # complex with a pairing with a phase
     for n in range(N - 1, -1, -1):
         sh, nxt = shells[n], shells[n + 1]
-        acc = {lab: np.zeros((k, k)) for lab, k in sh.nk.items()}
+        acc = {lab: np.zeros((k, k), dtype=dt) for lab, k in sh.nk.items()}
         if n + 1 == N:
             for lab, (cl, d) in nxt.comps.items():
-                Y = nxt.U[lab] @ RN[lab] @ nxt.U[lab].T
+                Y = nxt.U[lab] @ RN[lab] @ nxt.U[lab].conj().T
                 for l, a, o, k in cl:
                     acc[l] += Y[o:o+k, o:o+k]
         else:
@@ -2219,7 +2343,7 @@ def _lean_density(shells, T, deg_tol, dev=None):
                 A = U @ RK[n + 1][lab]
                 for l, a, o, k in cl:
                     if k:
-                        acc[l] += A[o:o+k] @ U[o:o+k].T
+                        acc[l] += A[o:o+k] @ U[o:o+k].conj().T
             if st["Z"]:
                 c = np.exp(logC[n + 1] - nxt.emin/T)
                 for l, Zl in st["Z"].items():
@@ -2227,7 +2351,7 @@ def _lean_density(shells, T, deg_tol, dev=None):
             del st
             if not isinstance(nxt.store, _Spilled):
                 nxt.store["UK"] = nxt.store["Z"] = None
-        RK[n] = {lab: 0.5*(M + M.T) for lab, M in acc.items()}
+        RK[n] = {lab: 0.5*(M + M.conj().T) for lab, M in acc.items()}
     return RK, RD, RN, logC
 
 
@@ -2335,7 +2459,7 @@ def _lean_poles(shells, start, lean, T, deg_tol, bins_per_decade, w_min,
                     if _even(start.shift[name]):
                         Ws = _halves(name, M*(M @ RN[li]), M*(RN[lo] @ M))
                     else:
-                        Ws = {name: M*(M @ RN[li] + RN[lo] @ M)}
+                        Ws = {name: _weight(M, M @ RN[li] + RN[lo] @ M)}
                     for key, W in Ws.items():
                         col = by_op[key]
                         if counts is not None:
@@ -2390,11 +2514,11 @@ def _lean_poles(shells, start, lean, T, deg_tol, bins_per_decade, w_min,
                                  np.concatenate([(KD*(RK[n][lo] @ KD)).ravel(),
                                                  H2.ravel()]))
                 else:
-                    W1 = KD*(KD*rli[None, :] + RK[n][lo] @ KD)
-                    W2 = DK*(DK @ RK[n][li] + rlo[:, None]*DK)
+                    W1 = _weight(KD, KD*rli[None, :] + RK[n][lo] @ KD)
+                    W2 = _weight(DK, DK @ RK[n][li] + rlo[:, None]*DK)
                     if DD is not None: # the rows of the full block, in order
-                        W2 = np.hstack([W2, DD*(DD*rli[None, :]
-                                                + rlo[:, None]*DD)])
+                        W2 = np.hstack([W2, _weight(DD, DD*rli[None, :]
+                                                    + rlo[:, None]*DD)])
                     Ws = {name: np.concatenate([W1.ravel(), W2.ravel()])}
                 W = Ws[name]
                 key = (lo, li, DD is not None)
@@ -2488,7 +2612,7 @@ def _lean_poles(shells, start, lean, T, deg_tol, bins_per_decade, w_min,
         R0 = {}
         for lab, e in shells[0].e.items():
             k = shells[0].nk[lab]
-            M = np.zeros((len(e), len(e)))
+            M = np.zeros((len(e), len(e)), dtype=_shells_dtype(shells))
             M[:k, :k] = RK[0][lab]
             M[k:, k:] = np.diag(RD[0][lab])
             R0[lab] = M
@@ -2641,7 +2765,11 @@ def spectral_poles(start, eps, t, keep=400, T=0.0, flip=None,
 
     delta (None by default) is one pairing per added site, Route B of
     docs/nrg_pairing_plan.md (iterate): the start shell then has the
-    labels (Q mod 2, 2Sz), and so does the result.
+    labels (Q mod 2, 2Sz), and so does the result. A complex delta (a
+    phase that differs from site to site, nrgpairing.junction_poles)
+    runs the complex pass of iterate; it serves the spectra of operators
+    that change the fermion parity, on the host, with the fixed kernel,
+    and refuses operators that keep it, pairs and adaptive.
 
     adaptive=True also returns the sensitivity of every pole, sens, next
     to omega and weight (and sens_by_operator), for the adaptive
@@ -2694,6 +2822,8 @@ def spectral_poles(start, eps, t, keep=400, T=0.0, flip=None,
     with adaptive."""
     eps, t = np.asarray(eps, dtype=float), np.asarray(t, dtype=float)
     pairs = _check_pairs(start, pairs)
+    if _pairing_values(delta)[1] or _complex_start(start):
+        _check_complex_route(start, pairs, adaptive, device)
     if pairs and adaptive:
         raise ValueError("cross spectra (pairs=) are offered with the fixed "
                          "kernel, not with adaptive=True")
@@ -2949,7 +3079,7 @@ def _poles_full(start, shells, T, deg_tol, bins_per_decade, w_min, keep,
                 if even:
                     Ws = _halves(name, M*(M @ R[n][li]), M*(R[n][lo] @ M))
                 else:
-                    Ws = {name: M*(M @ R[n][li] + R[n][lo] @ M)}
+                    Ws = {name: _weight(M, M @ R[n][li] + R[n][lo] @ M)}
                 w = sh.e[lo][:, None] - sh.e[li][None, :]
                 r = _sens(getattr(sh, "d", None), n, lo, li, w, slopes)
                 r = None if r is None else r.ravel()
@@ -2986,7 +3116,7 @@ def _poles_full(start, shells, T, deg_tol, bins_per_decade, w_min, keep,
 
 def _result(start, shells, T, R0, wD, cols, allc, keep, keep0, flip, stored,
             store, slopes=None, xcols=None, pairs=()):
-    trace = sum(float(np.trace(M)) for M in R0.values())
+    trace = sum(float(np.trace(M).real) for M in R0.values())
     by_op, total, extra = _operator_poles(cols)
     om, wt = allc.poles()
     sum_rule = None
@@ -2994,11 +3124,14 @@ def _result(start, shells, T, R0, wD, cols, allc, keep, keep0, flip, stored,
         sum_rule = 0.0
         for name, blocks in start.anti.items():
             for lab, M in blocks.items():
-                sum_rule += float(np.sum(R0[lab]*M))
+                # Tr(R0 A) = sum R0_ij conj(A_ij) for a Hermitian A
+                sum_rule += float(np.sum(R0[lab]*M.conj()).real)
     if extra:
         extra["half_rules"] = _half_rules(start, R0)
         extra["means"] = _means(start, R0)
     extra.update(_cross_fields(xcols, start, R0, pairs))
+    if getattr(start, "obs", None):
+        extra["expectation"] = _expectation(start.obs, R0)
     last = shells[-1]
     labs = sorted(last.e)
     return NRGSpectrum(omega=om, weight=wt, by_operator=by_op,
@@ -3019,6 +3152,15 @@ def _result(start, shells, T, R0, wD, cols, allc, keep, keep0, flip, stored,
                               if not _is_half(name, cols)},
                        levels=[sh.e for sh in shells],
                        **_sens_fields(cols, allc, slopes), **extra)
+
+
+def _expectation(obs, R0):
+    """Tr(R0 O) of every observable of the start shell (StartShell.obs),
+    R0 the reduced density matrix of the full density matrix on the
+    start shell, by label: sum R0_ij conj(O_ij) for a Hermitian O."""
+    return {name: float(sum(np.sum(R0[lab]*M.conj()).real
+                            for lab, M in blocks.items() if lab in R0))
+            for name, blocks in obs.items()}
 
 
 HALVES = ("particle", "hole")
