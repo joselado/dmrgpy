@@ -1,0 +1,11 @@
+siam keep 500 T 0: abelian 0.56 s, adaptive 0.83 s; multiplets 0.24 s, adaptive 0.43 s (1.9 times faster)
+siam keep 500 T 0.0001: abelian 0.67 s, adaptive 1.24 s; multiplets 0.31 s, adaptive 0.74 s (1.7 times faster)
+siam keep 1000 T 0: abelian 1.96 s, adaptive 2.55 s; multiplets 0.64 s, adaptive 0.98 s (2.6 times faster)
+siam keep 1000 T 0.0001: abelian 2.39 s, adaptive 3.66 s; multiplets 0.82 s, adaptive 1.62 s (2.3 times faster)
+siam keep 2000 T 0: abelian 8.65 s, adaptive 10.50 s; multiplets 2.12 s, adaptive 2.83 s (3.7 times faster)
+siam keep 2000 T 0.0001: abelian 10.29 s, adaptive 13.64 s; multiplets 2.61 s, adaptive 4.01 s (3.4 times faster)
+two orbitals, two baths (pair), keep 500 T 0: abelian 5.29 s, adaptive 6.29 s; multiplets 1.58 s, adaptive 1.96 s (3.2 times faster)
+two orbitals, two baths (pair), keep 500 T 0.0001: abelian 7.80 s, adaptive 10.40 s; multiplets 2.35 s, adaptive 3.61 s (2.9 times faster)
+two orbitals, two baths (pair), keep 1000 T 0: abelian 29.33 s, adaptive 33.34 s; multiplets 6.47 s, adaptive 7.42 s (4.5 times faster)
+two orbitals, two baths (pair), keep 1000 T 0.0001: abelian 42.45 s, adaptive 49.90 s; multiplets 9.51 s, adaptive 12.45 s (4.0 times faster)
+done in 304 s

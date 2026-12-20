@@ -198,7 +198,15 @@ _ROWS_BEFORE_GATE = (
                      "tests/test_nrg_adaptive_broadening.py::"
                      "test_the_zeeman_peak_of_a_kondo_spin",
                      "tests/test_nrg_adaptive_broadening.py::"
-                     "test_the_exact_route_of_ysr_is_that_of_stm_spectrum")),
+                     "test_the_exact_route_of_ysr_is_that_of_stm_spectrum",
+                     # phase 3: the stores, two spin channels
+                     "tests/test_nrg_adaptive_routes.py::"
+                     "test_stm_spectrum_gives_one_curve_on_every_store",
+                     "tests/test_nrg_adaptive_routes.py::"
+                     "test_two_spin_channels_on_the_pair_step_give_the_"
+                     "motion_of_their_poles",
+                     "tests/test_nrg_adaptive_routes.py::"
+                     "test_multiplets_take_the_seed_of_a_spin_cluster")),
     Capability("esr.spectrum", 4, (_Y, _Y, _U), ("get_esr_spectrum",),
                functions=("esrstm:get_esr_spectrum",), experimental=True),
     Capability("dynamical.ex", 4, _ALL),
@@ -405,7 +413,29 @@ _ROWS_SINCE_GATE = (
                      "tests/test_nrg_adaptive_broadening.py::"
                      "test_cells_give_the_curve_of_the_raw_poles",
                      "tests/test_nrg_adaptive_broadening.py::"
-                     "test_the_resonant_level_against_the_continuum")),
+                     "test_the_resonant_level_against_the_continuum",
+                     # phase 3: the stores, several baths, multiplets
+                     "tests/test_nrg_adaptive_routes.py::"
+                     "test_every_store_gives_the_same_poles_and_"
+                     "sensitivities",
+                     "tests/test_nrg_adaptive_routes.py::"
+                     "test_three_baths_give_the_motion_of_their_poles",
+                     "tests/test_nrg_adaptive_routes.py::"
+                     "test_a_hamiltonian_that_is_its_own_derivative_with_"
+                     "several_baths",
+                     "tests/test_nrg_adaptive_routes.py::"
+                     "test_a_bath_at_zero_coupling_leaves_the_poles_of_the_"
+                     "others",
+                     "tests/test_nrg_adaptive_routes.py::"
+                     "test_impurity_didv_of_two_baths_with_the_second_at_"
+                     "zero_coupling",
+                     "tests/test_nrg_adaptive_routes.py::"
+                     "test_multiplets_carry_the_slopes_of_the_abelian_route",
+                     "tests/test_nrg_adaptive_routes.py::"
+                     "test_the_curves_of_several_baths_on_multiplets",
+                     "tests/test_nrg_adaptive_broadening.py::"
+                     "test_the_route_on_multiplets_gives_the_adaptive_"
+                     "curve")),
     # 4. The STM spectrum with a superconducting bath by the exact NRG,
     # Route A of docs/nrg_pairing_plan.md (nrgpairing.py): the rotated
     # frame at particle-hole symmetry, where the pairing is a staggered

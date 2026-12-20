@@ -1,0 +1,8 @@
+baths 1 T 0 bins None: lean 2.8e-16, disk 2.8e-16 of full
+baths 1 T 0 bins 200: lean 1.4e-15, disk 1.4e-15 of full
+baths 1 T 0.002 bins None: lean 5.8e-18, disk 5.8e-18 of full
+baths 1 T 0.002 bins 200: lean 1.9e-16, disk 1.9e-16 of full
+baths 2 T 0 bins 200: lean 1.1e-15, disk 1.1e-15 of full
+baths 2 T 0.002 bins 200: lean 1.6e-16, disk 1.6e-16 of full
+baths 2 T 0.002 bins None: lean 1.6e-16, disk 1.6e-16 of full
+done in 3 s

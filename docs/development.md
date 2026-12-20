@@ -9338,11 +9338,39 @@ less with the twist and is narrower. Three pieces carry it.
 certificates are `_adaptive_checks`: the comb of the halves at 2b, which
 under adaptive replaces the comb at b of `impurity_didv`, `narrowest`,
 `negative`, `slope_ambiguity` and the checks of the chain derivatives,
-with `alpha` = b nz/ln(Lambda). Not served yet, by refusal or by a
-fall-back with a warning: the route on multiplets (su2="auto" runs the
-abelian route), the device (the host route), a gapped bath and its
-subgap peaks (`gap=`, `bound=`), and the hand-over of a DMRG head
-(`nrgclustermps`, `head="dmrg"`), whose shell has no seed of the slopes.
+with `alpha` = b nz/ln(Lambda).
+
+Phase 3 took the slopes through the other routes.
+
+- Multiplets. `nrgsu2.iterate(dz=, seed=)` carries dH/dx by multiplet
+  (`nrgsu2._shell_slopes`). dH/dx is a spin scalar with dQ = 0, so in the
+  coupled basis of a block (Q, 2S) its old part is the reduced kept block
+  on the diagonal components (l, a), and its site part is that of H with
+  the derivative coefficients, the same BD + diag(deps N - c h0) + c H
+  as on the abelian route, with no new coefficient and no flip average.
+  The seed of a spin cluster is the abelian seed read on the
+  highest-weight member of each multiplet (`nrgsu2._start_slopes`).
+  `nrgsu2._Lean` bins the discarded pairs in cells and `nrgsu2._poles`
+  gives every pole of a pair of multiplets one r. `su2="auto"` takes
+  adaptive (`_SU2_SERVED` no longer holds it), and `nrgsu2.impurity_poles`
+  and the two- and three-bath dispatch of `impurity_poles` build the
+  derivatives of their chains on this route too.
+- The disk store. `_Lean.trim` puts the slopes and the cells of each
+  shell into its file (`_Spilled` takes int64 arrays for the keys), and
+  `_lean_poles` reads them back (`_shell_slopes_of`). On every store the
+  cells of a shell are summed at the end of its trim, so the pending
+  groups of the shells do not wait for the Lehmann sum.
+- Several baths. Nothing changed in the code: the derivatives of each
+  chain at its twist go through `_site_dz` and `_merge_dz` as in phase
+  1, and the tests pin the pair step, the interleaved step, a chain that
+  ends, a wrapped twist and a bath at zero coupling.
+
+Not served, by refusal or by a fall-back with a warning: the device (the
+host route; no PyTorch is installed where the device route could be run,
+so a device collector with cells was not built), a gapped bath and its
+subgap peaks (`gap=`, `bound=`), a pairing on Route B (`delta=`), and the
+hand-over of a DMRG head (`nrgclustermps`, `head="dmrg"`), whose shell
+has no seed of the slopes.
 
 ### 4.8k Several spins on the metal, and an Anderson level (`ysr._chain_on_metal`)
 

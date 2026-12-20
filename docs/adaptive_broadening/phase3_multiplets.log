@@ -1,0 +1,17 @@
+# d22run: job 2129 starts after 0 s: 7 GB, cpus 4, card 0 GB
+one bath, T 0, keep 120 (truncates True): W and W r 3.9e-14, slope_ambiguity abelian 0 multiplets 0, 0.0 s against 0.1 s
+one bath, T 0.002, keep 120 (truncates True): W and W r 3.7e-14, slope_ambiguity abelian 0 multiplets 0, 0.0 s against 0.1 s
+two baths, pair, T 0, keep 200 (truncates True): W and W r 7.5e-14, slope_ambiguity abelian 1.9e-15 multiplets 0, 0.2 s against 0.4 s
+two baths, pair, T 0.002, keep 200 (truncates True): W and W r 7.5e-14, slope_ambiguity abelian 1.9e-15 multiplets 0, 0.2 s against 0.6 s
+two baths, interleaved, T 0, keep 120 (truncates True): W and W r 1.1e-13, slope_ambiguity abelian 0 multiplets 0, 0.1 s against 0.1 s
+two baths, interleaved, T 0.002, keep 120 (truncates True): W and W r 7.4e-14, slope_ambiguity abelian 0 multiplets 0, 0.1 s against 0.1 s
+three baths, T 0, keep 150 (truncates True): W and W r 1.1e-14, slope_ambiguity abelian 0 multiplets 0, 0.1 s against 0.1 s
+three baths, T 0.002, keep 150 (truncates True): W and W r 9e-15, slope_ambiguity abelian 0 multiplets 0, 0.1 s against 0.1 s
+one bath, binned, T 0, keep 1000 (truncates True): W and W r 3.8e-13, slope_ambiguity abelian 1.2e-07 multiplets 1.2e-07, 1.0 s against 2.5 s
+one bath, binned, T 0.002, keep 1000 (truncates True): W and W r 3.4e-13, slope_ambiguity abelian 9.5e-08 multiplets 9.5e-08, 1.4 s against 3.0 s
+two baths, pair, binned, T 0, keep 800 (truncates True): W and W r 4.4e-14, slope_ambiguity abelian 0 multiplets 0, 3.8 s against 15.4 s
+two baths, pair, binned, T 0.002, keep 800 (truncates True): W and W r 4.5e-14, slope_ambiguity abelian 0 multiplets 0, 6.7 s against 24.2 s
+two spins with the seed, tilted band, T 0: 1.6e-14
+two spins with the seed, tilted band, T 0.002: 1.6e-14
+done in 62 s
+# d22run: job 2129 exit 0 after 62 s, peak 0.82 of 7 GB
