@@ -235,7 +235,10 @@ def spin_cluster_shell(ns=1, site=None, Js=0.5, JK=0.2, B=0.0, U=0.0,
     U); "ldos" gives f^dag_{0 sigma}, the local density of states of the
     first Wilson site; "spin" gives "Sz" and "S+", S^z and S^+ of the
     spin site, whose spectra are those of the commutator (spectral_poles,
-    spin_spectrum). omega is the scale of the shell, for its truncation.
+    spin_spectrum); "spins" gives S^z and S^+ of every spin i,
+    "s<i>_Sz" and "s<i>_S+", for the cross spectra of spin_correlations
+    (not with project). omega is the scale of the shell, for its
+    truncation.
 
     project=k keeps only the k lowest states of the bare spin chain (the
     shortcut of the plan's section on where exact NRG stops: the cut
@@ -254,12 +257,15 @@ def spin_cluster_shell(ns=1, site=None, Js=0.5, JK=0.2, B=0.0, U=0.0,
     Hc, Sz, Sp, s2 = _heisenberg_cluster(ns, Js, B)
     Szs, Sps = Sz[site], Sp[site]
     if project is not None:
+        if operators == "spins":
+            raise ValueError("operators=\"spins\" does not take project=")
         Hc, Szs, Sps, s2 = _project_cluster(Hc, Szs, Sps, s2, int(project))
     return cluster_shell(Hc, s2, Szs, Sps, JK=JK, U=U, eps0=eps0,
                          omega=omega, operators=operators,
                          info=dict(ns=ns, site=site, Js=Js, JK=JK, B=B, U=U,
                                    eps0=eps0, operators=operators,
-                                   project=project))
+                                   project=project),
+                         spins=list(zip(Sz, Sp)))
 
 
 def _project_cluster(Hc, Sz, Sp, s2, k):
@@ -291,15 +297,14 @@ def _project_cluster(Hc, Sz, Sp, s2, k):
 
 
 def cluster_shell(Hc, s2, Sz, Sp, JK=0.2, U=0.0, eps0=0.0, omega=1.0,
-                  operators="tip", info=None):
+                  operators="tip", info=None, spins=None):
     """The start shell of any spin cluster: Hc its Hamiltonian in a basis
     of S^z eigenstates (s2 their 2S^z), Sz and Sp the S^z and S^+ of the
     spin under the tip, which is also the one coupled by JK S.s_0 to the
     first Wilson site (onsite energy eps0). operators, omega: see
-    spin_cluster_shell."""
-    if operators not in OPERATORS:
-        raise ValueError("operators must be \"tip\", \"ldos\" or \"spin\", "
-                         "got %r" % (operators,))
+    spin_cluster_shell; operators="spins" needs spins, the pairs
+    (S^z, S^+) of every spin of the cluster in the basis of Hc."""
+    ops_all = _spin_ops_all(operators, spins)
     m = Hc.shape[0]
     I4 = np.eye(4)
     cl = _local_site()
@@ -315,6 +320,8 @@ def cluster_shell(Hc, s2, Sz, Sp, JK=0.2, U=0.0, eps0=0.0, omega=1.0,
     cd = {s: c[s].T for s in (1, -1)}
     if operators == "spin":
         ops, shift = spin_operators(S_z, S_p)
+    elif operators == "spins":
+        ops, shift = ops_all(I4)
     else:
         if operators == "tip":
             ops = {"up": 0.5*(cd[1] @ (U*one + S_z) + cd[-1] @ S_p),
@@ -327,7 +334,30 @@ def cluster_shell(Hc, s2, Sz, Sp, JK=0.2, U=0.0, eps0=0.0, omega=1.0,
     return _shell_from_dense(H, labels, c, ops, shift, omega, info=info)
 
 
-OPERATORS = ("tip", "ldos", "spin") # the operators of cluster_shell
+OPERATORS = ("tip", "ldos", "spin", "spins") # the operators of cluster_shell
+
+
+def _spin_ops_all(operators, spins):
+    """The check of operators and spins of cluster_shell (both modules),
+    and a function of the identity of the added site that gives the
+    operators of operators="spins": S^z and S^+ of every spin i, as
+    "s<i>_Sz" and "s<i>_S+" (spin_operators)."""
+    if operators not in OPERATORS:
+        raise ValueError("operators must be \"tip\", \"ldos\", \"spin\" or "
+                         "\"spins\", got %r" % (operators,))
+    if operators == "spins" and not spins:
+        raise ValueError("operators=\"spins\" needs spins, the pairs "
+                         "(S^z, S^+) of the spins of the cluster")
+
+    def build(I4):
+        ops, shift = {}, {}
+        for i, (z, p) in enumerate(spins):
+            o, sh = spin_operators(np.kron(z, I4), np.kron(p, I4),
+                                   name="s%d_" % i)
+            ops.update(o)
+            shift.update(sh)
+        return ops, shift
+    return build
 
 
 def spin_operators(S_z, S_p, name=""):
@@ -1366,6 +1396,104 @@ def _halves(name, P, H):
     return {name: P - H, (name, "particle"): P, (name, "hole"): H}
 
 
+def _check_pairs(start, pairs):
+    """The pairs of a cross spectrum (spectral_poles, pairs=): a tuple of
+    (A, B), two different operators of start that keep the fermion parity
+    and have the same shift, so that the blocks of A and B pair up."""
+    if pairs is None:
+        return ()
+    out = []
+    for p in pairs:
+        if not isinstance(p, (tuple, list)) or len(p) != 2:
+            raise ValueError("a pair of a cross spectrum is (A, B), two "
+                             "operator names, got %r" % (p,))
+        A, B = p
+        for X in (A, B):
+            if X not in start.ops:
+                raise ValueError("the pair %r names %r, which is not an "
+                                 "operator of the start shell" % (p, X))
+            if not _even(start.shift[X]):
+                raise ValueError("cross spectra are offered for operators "
+                                 "that keep the fermion parity; %r does "
+                                 "not" % (X,))
+        if A == B:
+            raise ValueError("the pair %r is one operator, whose spectrum is "
+                             "by_operator" % (p,))
+        if tuple(start.shift[A]) != tuple(start.shift[B]):
+            raise ValueError("the operators of the pair %r change the labels "
+                             "by %r and %r, not by the same shift"
+                             % (p, start.shift[A], start.shift[B]))
+        out.append((A, B))
+    if len(set(out)) != len(out):
+        raise ValueError("pairs holds a pair twice")
+    return tuple(out)
+
+
+def _cross_halves(pair, MA, MB, Rin, Rout):
+    """The weights of the cross spectrum of the pair (A, B) on one block
+    (spectral_poles, pairs=), from the blocks MA = <out|A|in> and
+    MB = <out|B|in> and the density matrices of the in and the out states
+    (matrices, or 1d arrays for a diagonal one), as _halves gives them:
+    the particle half (MA*(MB Rin) + MB*(MA Rin))/2 and the hole half
+    (MA*(Rout MB) + MB*(Rout MA))/2. The full density matrix gives the
+    form MA*(MB R) of the spectrum of one operator; its average with
+    (B, A) is the same where R is diagonal, and makes the cross spectrum
+    symmetric in A and B also where it is not, as the exact one is for
+    real operators and a real H."""
+    if np.ndim(Rin) == 1:
+        P = MA*(MB*Rin[None, :])
+    else:
+        P = 0.5*(MA*(MB @ Rin) + MB*(MA @ Rin))
+    if np.ndim(Rout) == 1:
+        H = MA*(Rout[:, None]*MB)
+    else:
+        H = 0.5*(MA*(Rout @ MB) + MB*(Rout @ MA))
+    return _halves(pair, P, H)
+
+
+def _cross_rules(start, R0, pairs):
+    """The exact totals of the two halves of every pair, {(A, B):
+    (Tr R0 A^dag B, Tr R0 B A^dag)}, from the blocks on the start shell
+    and its density matrix R0 (symmetrized as _cross_halves)."""
+    out = {}
+    for A, B in pairs:
+        p = h = 0.0
+        for key, MA in start.ops[A].items():
+            MB = start.ops[B].get(key)
+            if MB is None:
+                continue
+            lo, li = key
+            if li in R0:
+                p += 0.5*float(np.sum(MA*(MB @ R0[li]) + MB*(MA @ R0[li])))
+            if lo in R0:
+                h += 0.5*float(np.sum(MA*(R0[lo] @ MB) + MB*(R0[lo] @ MA)))
+        out[(A, B)] = (p, h)
+    return out
+
+
+def _cross_fields(xcols, start, R0, pairs):
+    """The fields of the cross spectra of a result: cross ({(A, B):
+    (omega, weight)}, the commutator), cross_parts ({(A, B): {"particle",
+    "hole"}}), cross_totals ({(A, B): (particle, hole)}) and cross_rules
+    (_cross_rules). They stay out of by_operator, total and the sum
+    rule, which are those of the operators."""
+    if not pairs:
+        return {}
+    cross, parts, tot = {}, {}, {}
+    for key, col in xcols.items():
+        om, wt = col.poles()
+        if _is_half(key, xcols):
+            pair, part = key
+            parts.setdefault(pair, {})[part] = (om, wt)
+            tot.setdefault(pair, [0.0, 0.0])[part == "hole"] += float(
+                np.sum(wt))
+        else:
+            cross[key] = (om, wt)
+    return dict(cross=cross, cross_parts=parts,
+                cross_totals={k: tuple(v) for k, v in tot.items()},
+                cross_rules=_cross_rules(start, R0, pairs))
+
+
 def _half_rules(start, R0):
     """The exact totals of the two halves of every even operator,
     {name: (Tr R0 O^dag O, Tr R0 O O^dag)}, from its blocks {(out, in):
@@ -1875,14 +2003,18 @@ class _Lean(object):
     device (spectral_poles takes the host for them)."""
 
     def __init__(self, T, mesh=None, spill=None, dev=None, cells=False,
-                 floor_omega=0.0, even=()):
+                 floor_omega=0.0, even=(), pairs=()):
         """cells: the discarded pairs binned in (frequency, r) cells with
         the slopes of each shell (adaptive broadening), r = 1 on a shell
-        below floor_omega (SLOPE_FLOOR)."""
+        below floor_omega (SLOPE_FLOOR). pairs: the pairs (A, B) of a
+        cross spectrum (_check_pairs), whose discarded pairs are binned
+        as those of an even operator, keyed (n, key) as the keys of
+        _halves((A, B), ...)."""
         self.T, self.mesh, self.spill = float(T), mesh, spill
         self.dev = dev
         self.cells, self.floor_omega = cells, floor_omega
         self.even = frozenset(even)
+        self.pairs = tuple(pairs)
         self.bins = {} # (n, name) -> _Collector of the discarded pairs
         self.bytes = 0 # what the trimmed shells hold
         self.files = [] # the _Spilled shells, closed by spectral_poles
@@ -1981,6 +2113,31 @@ class _Lean(object):
                                                             Wk.ravel())
                 lean[name][(lo, li)] = (np.array(M[:ko, ki:]),
                                         np.array(M[ko:, :ki]), DD)
+        if x is not None and self.mesh is not None:
+            # the discarded pairs of the cross spectra (no device, no
+            # cells: spectral_poles refuses both with pairs)
+            for pair in self.pairs:
+                A, B = pair
+                for (lo, li), MA in sh.ops[A].items():
+                    MB = sh.ops[B].get((lo, li))
+                    ko, ki = nk[lo], nk[li]
+                    if (MB is None or MA.shape[0] <= ko
+                            or MA.shape[1] <= ki):
+                        continue
+                    Ws = _cross_halves(pair, MA[ko:, ki:], MB[ko:, ki:],
+                                       x[li], x[lo])
+                    for key in Ws:
+                        if (n, key) not in self.bins:
+                            self.bins[(n, key)] = _Collector(
+                                self.mesh[0], self.mesh[1], None,
+                                *self.mesh[2:])
+                    W = Ws[pair]
+                    if (lo, li) not in idx or len(idx[(lo, li)]) != W.size:
+                        w = e[lo][ko:, None] - e[li][None, ki:]
+                        idx[(lo, li)] = self.bins[(n, pair)].index(w.ravel())
+                    for key, Wk in Ws.items():
+                        self.bins[(n, key)].add_indexed(idx[(lo, li)],
+                                                        Wk.ravel())
         store = dict(UK=UK, Z=Z, ops=lean)
         self.bytes += _nbytes(store)
         d = getattr(sh, "d", None) # the slopes (adaptive broadening)
@@ -2141,14 +2298,16 @@ def _pair_sens(dlo, dli, w):
 
 def _lean_poles(shells, start, lean, T, deg_tol, bins_per_decade, w_min,
                 w_max, dev=None, slopes=None, gap=0.0, gap_bins=0,
-                bound=None, cells=False):
+                bound=None, cells=False, pairs=(), xcols=None):
     """The Lehmann sum of spectral_poles on trimmed shells, shell by
     shell in the order of the full route. Returns (by_op, allc, R0, RD).
     With dev and binned poles the backward pass, the weights and the bins
     are on the device (_lean_poles_device). gap, gap_bins: the mesh of
     a gapped bath (_Collector); bound: the subgap peaks (_take_peaks);
     cells: binned in (frequency, r) cells with the sensitivities of the
-    slopes (adaptive broadening)."""
+    slopes (adaptive broadening). pairs, xcols: the pairs of the cross
+    spectra (_check_pairs) and their collectors, keyed as _halves, which
+    this fills (_cross_halves)."""
     if dev is not None and bins_per_decade is not None:
         return _lean_poles_device(shells, start, lean, T, deg_tol,
                                   bins_per_decade, w_min, w_max, dev)
@@ -2194,6 +2353,20 @@ def _lean_poles(shells, start, lean, T, deg_tol, bins_per_decade, w_min,
                             else:
                                 idx[(lo, li)] = col.index(w.ravel())
                         col.add_indexed(idx[(lo, li)], W.ravel())
+            for pair in pairs:
+                A, B = pair
+                for (lo, li), MA in sh.ops[A].items():
+                    MB = sh.ops[B].get((lo, li))
+                    if MB is None:
+                        continue
+                    Ws = _cross_halves(pair, MA, MB, RN[li], RN[lo])
+                    w = (sh.e[lo][:, None] - sh.e[li][None, :]).ravel()
+                    for key, W in Ws.items():
+                        if binned:
+                            xcols[key].add_indexed(xcols[key].index(w),
+                                                   W.ravel())
+                        else:
+                            xcols[key].add(w, W.ravel())
             continue
         st = _stored(sh)
         dn = _shell_slopes_of(sh, st)
@@ -2250,6 +2423,40 @@ def _lean_poles(shells, start, lean, T, deg_tol, bins_per_decade, w_min,
                 else:
                     for k, Wk in Ws.items():
                         by_op[k].add(w, Wk, rr)
+        for pair in pairs:
+            A, B = pair
+            for (lo, li), (KDA, DKA, DDA) in st["ops"][A].items():
+                if (lo, li) not in st["ops"][B]:
+                    continue
+                KDB, DKB, DDB = st["ops"][B][(lo, li)]
+                ko, ki = sh.nk[lo], sh.nk[li]
+                elo, eli = sh.e[lo], sh.e[li]
+                rlo, rli = RD[n][lo], RD[n][li]
+                # kept rows, discarded columns: R_in diagonal (rli), R_out
+                # the kept block; discarded rows: R_in the kept block for
+                # the kept columns and rli for the discarded ones
+                W1 = _cross_halves(pair, KDA, KDB, rli, RK[n][lo])
+                W2 = _cross_halves(pair, DKA, DKB, RK[n][li], rlo)
+                if DDA is not None:
+                    W3 = _cross_halves(pair, DDA, DDB, rli, rlo)
+                    W2 = {k: np.hstack([W2[k], W3[k]]) for k in W2}
+                Ws = {k: np.concatenate([W1[k].ravel(), W2[k].ravel()])
+                      for k in W1}
+                w1 = elo[:ko, None] - eli[None, ki:]
+                if DDA is not None:
+                    w2 = elo[ko:, None] - eli[None, :]
+                else:
+                    w2 = elo[ko:, None] - eli[None, :ki]
+                w = np.concatenate([w1.ravel(), w2.ravel()])
+                for k, Wk in Ws.items():
+                    if binned:
+                        xcols[k].add_indexed(xcols[k].index(w), Wk)
+                    else:
+                        xcols[k].add(w, Wk)
+        for key, col in (xcols or {}).items():
+            dd = lean.bins.get((n, key))
+            if dd is not None:
+                col.absorb(dd, np.exp(logC[n] - sh.emin/T))
         spilled = st.get("cells", {}) if isinstance(st, dict) else {}
         for name, col in by_op.items():
             dd = lean.bins.get((n, name))
@@ -2374,7 +2581,7 @@ def spectral_poles(start, eps, t, keep=400, T=0.0, flip=None,
                    spill_dir=None, device=None, step="pair", channels=None,
                    env_eps=None, adaptive=False, dz=None, seed=None,
                    gap=0.0, gap_bins=None, bound=None, env_logz=None,
-                   delta=None):
+                   delta=None, pairs=None):
     """Poles of A(w) of every operator of start (a StartShell) on the
     chain that continues it with the onsite energies eps and hoppings t
     (t[k] links the last site of the previous shell to the site of
@@ -2469,8 +2676,25 @@ def spectral_poles(start, eps, t, keep=400, T=0.0, flip=None,
     the last shell apart, unbinned, in the result's peaks ({name: [dict
     of omega, weight and the labels and indices of the two states]});
     total counts them. Neither runs on a device. None of them (the
-    default) is the route of today bit for bit."""
+    default) is the route of today bit for bit.
+
+    pairs (None by default) asks for cross spectra: a list of (A, B), two
+    operators of start that keep the fermion parity and have the same
+    shift (S^z of two spins, or S^+ of two spins). The result then holds
+    cross ({(A, B): (omega, weight)}, the commutator, with the weights
+    (p_b - p_a) <a|A|b> <a|B|b>), cross_parts ({(A, B): {"particle",
+    "hole"}}, the correlation functions with p_b and p_a), cross_totals
+    and their exact values cross_rules (Tr R0 A^dag B, Tr R0 B A^dag);
+    by_operator, total and the sum rule are those of the operators,
+    unchanged. The weights of a cross spectrum have both signs. The full
+    density matrix gives each half in the form MA*(MB R), averaged with
+    (B, A) (_cross_halves), so the result is symmetric in A and B. Not
+    with adaptive."""
     eps, t = np.asarray(eps, dtype=float), np.asarray(t, dtype=float)
+    pairs = _check_pairs(start, pairs)
+    if pairs and adaptive:
+        raise ValueError("cross spectra (pairs=) are offered with the fixed "
+                         "kernel, not with adaptive=True")
     even = [name for name in start.ops if _even(start.shift[name])]
     if even:
         _check_even_route(gap, bound, delta, getattr(start, "info", None))
@@ -2567,6 +2791,8 @@ def spectral_poles(start, eps, t, keep=400, T=0.0, flip=None,
         kw = dict(extra) if slopes is None else dict(extra, slopes=slopes)
         if cells:
             kw["cells"] = True
+        if pairs:
+            kw["pairs"] = pairs
         return _poles_full(start, shells, T, deg_tol, bins_per_decade, w_min,
                            keep, keep0, flip, **kw)
     spill = (spill_dir or "") if store == "disk" else None
@@ -2585,7 +2811,8 @@ def spectral_poles(start, eps, t, keep=400, T=0.0, flip=None,
             mesh = (bins_per_decade, wm)
             if "gap" in extra:
                 mesh = mesh + (extra["gap"], extra["gap_bins"])
-        lean = (_Lean(T, mesh=mesh, spill=spill, dev=device, even=even)
+        lean = (_Lean(T, mesh=mesh, spill=spill, dev=device, even=even,
+                      pairs=pairs)
                 if not cells else
                 _Lean(T, mesh=mesh, spill=spill, dev=device, cells=True,
                       floor_omega=SLOPE_FLOOR*start.omega, even=even))
@@ -2609,6 +2836,12 @@ def spectral_poles(start, eps, t, keep=400, T=0.0, flip=None,
         kw = dict(extra) if slopes is None else dict(extra, slopes=slopes)
         if cells:
             kw["cells"] = True
+        xcols = {}
+        if pairs:
+            xcols = {key: _Collector(bins_per_decade, w_min,
+                                     2.0*spread + w_min)
+                     for pair in pairs for key in _halves(pair, 0, 0)}
+            kw.update(pairs=pairs, xcols=xcols)
         cols, allc, R0, RD = _lean_poles(shells, start, lean, T, deg_tol,
                                          bins_per_decade, w_min,
                                          2.0*spread + w_min, dev=device,
@@ -2618,7 +2851,7 @@ def spectral_poles(start, eps, t, keep=400, T=0.0, flip=None,
             f.close()
     wD = np.array([sum(float(np.sum(v)) for v in d.values()) for d in RD])
     return _result(start, shells, T, R0, wD, cols, allc, keep, keep0, flip,
-                   stored, store, slopes)
+                   stored, store, slopes, xcols=xcols, pairs=pairs)
 
 
 SLOPE_FLOOR = 0.0 # shells with omega_n below this times omega_0 take r = 1;
@@ -2689,8 +2922,9 @@ def _take_peaks(col, e, lo, li, W, counts):
 
 def _poles_full(start, shells, T, deg_tol, bins_per_decade, w_min, keep,
                 keep0, flip, slopes=None, gap=0.0, gap_bins=0, bound=None,
-                cells=False):
-    """spectral_poles on shells that hold every eigenvector and block."""
+                cells=False, pairs=()):
+    """spectral_poles on shells that hold every eigenvector and block,
+    with the cross spectra of pairs (_cross_halves)."""
     N = len(shells) - 1
     R, wD = density_matrices(shells, T=T, deg_tol=deg_tol)
     stored = sum(_nbytes(sh.U) + _nbytes(sh.ops) + _nbytes(R[n])
@@ -2727,12 +2961,29 @@ def _poles_full(start, shells, T, deg_tol, bins_per_decade, w_min, keep,
                     if key == name: # the halves stay out of the sum
                         allc.add(w.ravel(), W.ravel(), r)
         cols.update(cs)
+    xcols = {}
+    for pair in pairs:
+        A, B = pair
+        cs = {key: _Collector(bins_per_decade, w_min, 2.0*spread + w_min)
+              for key in _halves(pair, 0, 0)}
+        for n, sh in enumerate(shells):
+            for (lo, li), MA in sh.ops[A].items():
+                MB = sh.ops[B].get((lo, li))
+                if MB is None:
+                    continue
+                Ws = _cross_halves(pair, MA, MB, R[n][li], R[n][lo])
+                w = sh.e[lo][:, None] - sh.e[li][None, :]
+                for key, W in Ws.items():
+                    if n != N:
+                        W[:sh.nk[lo], :sh.nk[li]] = 0.0
+                    cs[key].add(w.ravel(), W.ravel())
+        xcols.update(cs)
     return _result(start, shells, T, R[0], wD, cols, allc, keep, keep0, flip,
-                   stored, "full", slopes)
+                   stored, "full", slopes, xcols=xcols, pairs=pairs)
 
 
 def _result(start, shells, T, R0, wD, cols, allc, keep, keep0, flip, stored,
-            store, slopes=None):
+            store, slopes=None, xcols=None, pairs=()):
     trace = sum(float(np.trace(M)) for M in R0.values())
     by_op, total, extra = _operator_poles(cols)
     om, wt = allc.poles()
@@ -2745,6 +2996,7 @@ def _result(start, shells, T, R0, wD, cols, allc, keep, keep0, flip, stored,
     if extra:
         extra["half_rules"] = _half_rules(start, R0)
         extra["means"] = _means(start, R0)
+    extra.update(_cross_fields(xcols, start, R0, pairs))
     last = shells[-1]
     labs = sorted(last.e)
     return NRGSpectrum(omega=om, weight=wt, by_operator=by_op,
@@ -4315,7 +4567,10 @@ def _curie(r, prefix, sfx=SPIN):
     Kubo + term/T: zz of S^z, with <S^z>^2, pm and mp of S^+, whose
     <S^+> is zero (of sfx[0] and sfx[1] for another pseudospin, whose
     raising operator changes a label too)."""
-    zz = degenerate_weight(r, prefix + sfx[0]) - _moment(r, prefix, sfx)**2
+    mean2 = getattr(r, "mean_product", None) # <A><B> of a pair (_PairView)
+    if mean2 is None:
+        mean2 = _moment(r, prefix, sfx)**2
+    zz = degenerate_weight(r, prefix + sfx[0]) - mean2
     pm = degenerate_weight(r, prefix + sfx[1])
     return dict(zz=zz, pm=pm, mp=pm)
 
@@ -4328,7 +4583,7 @@ CURIE_TOL = 1e-3 # at T = 0 a weight of the degenerate pairs above this,
 # on two spins and 9 Wilson sites)
 
 
-def _static(results, prefix, T, sfx=SPIN):
+def _static(results, prefix, T, sfx=SPIN, warn=True):
     """({component: static susceptibility}, {component: curie}), averaged
     over the twists: zz of S^z, pm and mp of S^+ (the two are equal) and
     total = zz + (pm + mp)/2. At T > 0 it is the isothermal
@@ -4348,7 +4603,7 @@ def _static(results, prefix, T, sfx=SPIN):
             cs.append(c)
             free = max(free, c/top)
         out[comp], cur[comp] = float(np.mean(vals)), float(np.mean(cs))
-    if T == 0.0 and free > CURIE_TOL:
+    if warn and T == 0.0 and free > CURIE_TOL:
         warnings.warn("the %s %r keeps a free moment at T = 0: its "
                       "degenerate pairs carry %.3g of its weight, so its "
                       "susceptibility diverges as C/T (info[\"curie\"] has "
@@ -4393,6 +4648,165 @@ def _spin_half_check(results):
             rp, rh = rules[name]
             worst = max(worst, abs(p - rp)/top, abs(h - rh)/top)
     return worst
+
+
+def spin_pairs(prefixes, sfx=SPIN):
+    """The pairs of operators of the cross spectra of every two spins of
+    prefixes (spectral_poles, pairs=): (pi + "Sz", pj + "Sz") and
+    (pi + "S+", pj + "S+") for i < j."""
+    out = []
+    for i, pi in enumerate(prefixes):
+        for pj in prefixes[i + 1:]:
+            out += [(pi + sfx[0], pj + sfx[0]), (pi + sfx[1], pj + sfx[1])]
+    return out
+
+
+class _PairView(object):
+    """The cross spectra of the spins pi and pj of a result of
+    spectral_poles (pairs=spin_pairs) seen as the spectra of one spin with
+    the empty prefix, so that _spin_poles, _curie, _static and _elastic
+    read them: sfx[0] is the pair of the S^z, sfx[1] the pair of the S^+,
+    and mean_product is <S^z_i><S^z_j>, which _curie subtracts."""
+
+    def __init__(self, r, pi, pj, sfx=SPIN):
+        z = (pi + sfx[0], pj + sfx[0])
+        p = (pi + sfx[1], pj + sfx[1])
+        self.by_operator = {sfx[0]: r.cross[z], sfx[1]: r.cross[p]}
+        self.parts = {sfx[0]: r.cross_parts[z], sfx[1]: r.cross_parts[p]}
+        self.half_totals = {sfx[0]: r.cross_totals[z],
+                            sfx[1]: r.cross_totals[p]}
+        self.half_rules = {sfx[0]: r.cross_rules[z],
+                           sfx[1]: r.cross_rules[p]}
+        self.mean_product = r.means[pi + sfx[0]]*r.means[pj + sfx[0]]
+        self.omega_n, self.T = r.omega_n, r.T
+
+
+def _cross_half_check(results):
+    """_spin_half_check of the cross spectra: the largest difference
+    between the total of a half of a pair and its exact value, relative
+    to the largest value of the halves of the operators."""
+    worst = 0.0
+    for r in results:
+        rules = getattr(r, "half_rules", {})
+        top = max([abs(x) for v in rules.values() for x in v] + [1e-300])
+        for pair, (p, h) in getattr(r, "cross_totals", {}).items():
+            rp, rh = r.cross_rules[pair]
+            worst = max(worst, abs(p - rp)/top, abs(h - rh)/top)
+    return worst
+
+
+def _pair_spectra(es, res, prefixes, labels, kind, T, b, omega0, floor,
+                  b_min, sfx=SPIN):
+    """The curves, static, curie and elastic of every pair (i, j), i < j,
+    of the spins prefixes of the results res (spectral_poles with
+    pairs=spin_pairs(prefixes)), keyed (labels[i], labels[j]), and their
+    curves per twist."""
+    curves, Az, stat, cur, el = {}, {}, {}, {}, {}
+    for i, pi in enumerate(prefixes):
+        for j in range(i + 1, len(prefixes)):
+            pj, key = prefixes[j], (labels[i], labels[j])
+            views = [_PairView(r, pi, pj, sfx) for r in res]
+            out, A = _spin_average(es, views, [""], kind, T, b, omega0, floor,
+                                   False, b_min, sfx)
+            curves[key], Az[key] = out[""], A[""]
+            stat[key], cur[key] = _static(views, "", T, sfx, warn=False)
+            el[key] = _elastic(views, "", sfx)
+    return curves, Az, stat, cur, el
+
+
+@capabilities.experimental("stm.nrg_spin")
+def spin_correlations(es, ns=2, n=40, nz=8, b=0.3, omega0=None, Lambda=4.0,
+                      mesh="mean", T=0.0, kind="chi", su2="auto", **kwargs):
+    """The spectra of every spin of a cluster on a metal, and the cross
+    spectra of every two of them, the model of spin_spectrum (ns spins
+    1/2 with the exchange Js, the spin site Kondo coupled to the Wilson
+    chain), from the exact start shell of all the spins, at the energies
+    es, averaged over nz twists.
+
+    The cross spectrum of two spins i and j is, for kind="chi", the
+    commutator chi''_ij(w)/pi = sum_ab (p_b - p_a) <a|S_i|b>^* <a|S_j|b>
+    delta(w - E_a + E_b), and for kind="S" the correlation function with
+    p_b alone, with the components zz, pm, mp and total of spin_spectrum.
+    It is symmetric in i and j (a real H), and its weights have both
+    signs. Summed with phases it gives the dynamical structure factor of
+    the cluster (structure_factor). chi''_ii is the spectrum of
+    spin_spectrum(site=i) of the same model.
+
+    Returns (es, curves, info): curves {(i, j): {"zz", "pm", "mp",
+    "total"}} for every i <= j, and info with results (the NRGSpectrum of
+    each twist), z, A_z, comb (as in spin_spectrum, {(i, j): comb of the
+    total}, warned above COMB_TOL), static ({(i, j): {component:
+    chi_ij}}, the Kubo sum and, at T > 0, (weight of the degenerate
+    pairs - <S^z_i><S^z_j>)/T), curie, elastic, half_rules (the sum rules
+    of the halves of the spins and of the pairs, _spin_half_check and
+    _cross_half_check, the larger) and su2. Extra keywords go to
+    chain_poles (site, Js, JK, B, U, keep, ...); adaptive is not offered.
+    At T > 0 the chain stops at the first shell below T/100 unless
+    stop_omega is given. The cost grows with ns as 2^ns per shell and as
+    ns^2 in the operators carried; the exact head holds up to about 6
+    spins."""
+    _check_kind(kind)
+    _refuse_derivatives(kwargs, "spin_correlations")
+    for key in ("operators", "adaptive", "pairs"):
+        if key in kwargs:
+            raise TypeError("spin_correlations does not take %s=" % key)
+    from .ysrtk.zaverage import twists
+    es = np.asarray(es, dtype=float)
+    if T > 0.0:
+        kwargs.setdefault("stop_omega", T/100.0)
+    prefixes = ["s%d_" % i for i in range(int(ns))]
+    zs = twists(nz)
+    res = [chain_poles(ns=ns, n=n, z=z, Lambda=Lambda, mesh=mesh, T=T,
+                       operators="spins", su2=su2,
+                       pairs=spin_pairs(prefixes), **kwargs) for z in zs]
+    floor = FLOOR*max(r.omega_n[-1] for r in res)
+    out, Az = _spin_average(es, res, prefixes, kind, T, b, omega0, floor,
+                            False, B_MIN)
+    labels = list(range(int(ns)))
+    curves = {(i, i): out[p] for i, p in enumerate(prefixes)}
+    A_z = {(i, i): Az[p] for i, p in enumerate(prefixes)}
+    stat = {(i, i): _static(res, p, T) for i, p in enumerate(prefixes)}
+    static = {k: v[0] for k, v in stat.items()}
+    curie = {k: v[1] for k, v in stat.items()}
+    elastic = {(i, i): _elastic(res, p) for i, p in enumerate(prefixes)}
+    c2, A2, s2, cu2, e2 = _pair_spectra(es, res, prefixes, labels, kind, T,
+                                        b, omega0, floor, B_MIN)
+    curves.update(c2)
+    A_z.update(A2)
+    static.update({k: v for k, v in s2.items()})
+    curie.update(cu2)
+    elastic.update(e2)
+    comb = _fixed_comb(es, {k: v["total"] for k, v in A_z.items()},
+                       {k: v["total"] for k, v in curves.items()}, T, floor,
+                       nz, b, "spin_correlations")
+    return es, curves, dict(results=res, z=zs, A_z=A_z, comb=comb,
+                            static=static, curie=curie, elastic=elastic,
+                            half_rules=max(_spin_half_check(res),
+                                           _cross_half_check(res)),
+                            su2=all(r.su2 for r in res), kind=kind,
+                            alpha=_alpha(b, nz, Lambda))
+
+
+def structure_factor(curves, qs, positions=None):
+    """The dynamical structure factor of a cluster of spins from the
+    curves of spin_correlations (or impurity_spin_spectrum with
+    cross=True), {(i, j): {component: curve}} for i <= j:
+    S(q, w) = (1/N) sum_ij exp(iq(x_i - x_j)) S_ij(w), with
+    S_ji = S_ij, so S(q, w) = (1/N) sum_ij cos(q(x_i - x_j)) S_ij(w). qs
+    are the wave vectors, positions {label: x} (default the label itself,
+    for the integer labels of spin_correlations). Returns {component:
+    array (len(qs), len(es))}, the components of the curves."""
+    labels = sorted({k for pair in curves for k in pair})
+    x = {k: float(k if positions is None else positions[k]) for k in labels}
+    qs = np.atleast_1d(np.asarray(qs, dtype=float))
+    comps = list(next(iter(curves.values())))
+    out = {c: 0.0 for c in comps}
+    for (i, j), cur in curves.items():
+        m = 1.0 if i == j else 2.0 # (i, j) and (j, i)
+        ph = m*np.cos(qs*(x[i] - x[j]))[:, None]
+        for c in comps:
+            out[c] = out[c] + ph*np.asarray(cur[c])[None, :]
+    return {c: v/len(labels) for c, v in out.items()}
 
 
 @capabilities.experimental("stm.nrg_spin")
@@ -4473,7 +4887,7 @@ def spin_spectrum(es, ns=1, n=40, nz=8, b=0.3, omega0=None, Lambda=4.0,
 @capabilities.experimental("stm.nrg_spin")
 def impurity_spin_spectrum(es, start, Gamma, T, nz=16, b=0.15, omega0=None,
                            kind="chi", su2="auto", adaptive=False,
-                           b_min=B_MIN, **kwargs):
+                           b_min=B_MIN, cross=False, **kwargs):
     """The spectral function of every spin of a shell of spins of a
     fermionic cluster (fermion_impurity_shell with spins=) on a flat band,
     at the energies es (Fermi level of the metal at 0), from the poles of
@@ -4489,11 +4903,19 @@ def impurity_spin_spectrum(es, start, Gamma, T, nz=16, b=0.15, omega0=None,
     {component: curve per twist}}), comb ({spin: the comb of its total},
     warned above COMB_TOL), static, curie and elastic ({spin: {component:
     ...}}, as in spin_spectrum), share and start_cut (as in
-    impurity_didv), half_rules (_spin_half_check), su2 and kind."""
+    impurity_didv), half_rules (_spin_half_check), su2 and kind.
+
+    cross=True (False by default) also gives the cross spectra of every
+    two spins a and b of the shell, as spin_correlations does for a spin
+    cluster: info["cross"] holds curves ({(a, b): {component: curve}},
+    with the spectra of the spins themselves as (a, a)), A_z, static,
+    curie and elastic, keyed the same way, so structure_factor reads
+    info["cross"]["curves"]; half_rules then covers the pairs too. Not
+    with adaptive."""
     _check_kind(kind)
     return _impurity_pseudospin_spectrum(
         es, start, Gamma, T, nz, b, omega0, kind, su2, adaptive, b_min,
-        kwargs, SPIN, "impurity_spin_spectrum")
+        kwargs, SPIN, "impurity_spin_spectrum", cross=cross)
 
 
 @capabilities.experimental("stm.nrg_charge")
@@ -4532,10 +4954,12 @@ def impurity_charge_spectrum(es, start, Gamma, T, nz=16, b=0.15, omega0=None,
 
 
 def _impurity_pseudospin_spectrum(es, start, Gamma, T, nz, b, omega0, kind,
-                                  su2, adaptive, b_min, kwargs, sfx, where):
+                                  su2, adaptive, b_min, kwargs, sfx, where,
+                                  cross=False):
     """The body of impurity_spin_spectrum (sfx = SPIN) and
     impurity_charge_spectrum (sfx = ETA): the curves of every pseudospin
-    of the shell with those components."""
+    of the shell with those components, and with cross the cross spectra
+    of every two of them."""
     certify = kwargs.pop("_certify", True)
     _refuse_derivatives(kwargs, where)
     from .ysrtk.zaverage import twists
@@ -4550,7 +4974,14 @@ def _impurity_pseudospin_spectrum(es, start, Gamma, T, nz, b, omega0, kind,
                                             else "charges", "spins"
                                             if sfx == SPIN else "charges"))
     zs = twists(nz)
+    if "pairs" in kwargs:
+        raise TypeError("%s takes cross=True, not pairs=" % where)
+    if cross and adaptive:
+        raise ValueError("%s: cross=True is offered with the fixed kernel, "
+                         "not with adaptive=True" % where)
     pkw = dict(kwargs, adaptive=True) if adaptive else kwargs
+    if cross:
+        pkw = dict(pkw, pairs=spin_pairs(spins, sfx))
     conv, why = _su2_route(start, su2, pkw)
     if why is not None:
         _warn_su2(why, where)
@@ -4578,13 +5009,26 @@ def _impurity_pseudospin_spectrum(es, start, Gamma, T, nz, b, omega0, kind,
                       % (where, share, "spins" if sfx == SPIN else "charges"),
                       RuntimeWarning, stacklevel=4)
     stat = {p.rstrip("_"): _static(res, p, T, sfx) for p in spins}
-    return es, {p.rstrip("_"): out[p] for p in spins}, dict(
+    info = dict(
         results=res, z=zs, A_z={p.rstrip("_"): Az[p] for p in spins},
         comb=comb, static={k: v[0] for k, v in stat.items()},
         curie={k: v[1] for k, v in stat.items()},
         elastic={p.rstrip("_"): _elastic(res, p, sfx) for p in spins},
         share=share, start_cut=cut, half_rules=_spin_half_check(res),
         su2=conv is not None, kind=kind, adaptive=adaptive)
+    if cross:
+        labels = [p.rstrip("_") for p in spins]
+        c2, A2, s2, cu2, e2 = _pair_spectra(es, res, spins, labels, kind, T,
+                                            b, omega0, floor, b_min, sfx)
+        diag = {(a, a): p for a, p in zip(labels, spins)}
+        info["cross"] = dict( # tuple keys: no dict(..., **c2)
+            curves={**{k: out[p] for k, p in diag.items()}, **c2},
+            A_z={**{k: Az[p] for k, p in diag.items()}, **A2},
+            static={**{k: info["static"][k[0]] for k in diag}, **s2},
+            curie={**{k: info["curie"][k[0]] for k in diag}, **cu2},
+            elastic={**{k: info["elastic"][k[0]] for k in diag}, **e2})
+        info["half_rules"] = max(info["half_rules"], _cross_half_check(res))
+    return es, {p.rstrip("_"): out[p] for p in spins}, info
 
 
 # ---------------------------------------------------------------------------

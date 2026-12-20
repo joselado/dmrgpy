@@ -146,6 +146,52 @@ suppressed.
   $\omega>0$ and removed at $\omega<0$ by $\eta^+$), `"mp"` and
   `"total"`, the components of a spin.
 
+## Two spins and the structure factor
+
+Several spins on a metal fluctuate together. The cross spectrum of two
+spins $i$ and $j$,
+
+$$
+\frac{\chi''_{ij}(\omega)}{\pi}=\sum_{ab}(p_b-p_a)\,\langle a|S^z_i|b\rangle\langle a|S^z_j|b\rangle\,\delta(\omega-E_a+E_b),
+$$
+
+says how a fluctuation of one spin moves the other, and its weights have
+both signs. Summed with phases it gives the dynamical structure factor
+of $N$ spins at the positions $0,\dots,N-1$,
+
+$$
+S(q,\omega)=\frac1N\sum_{ij}\cos\big(q(i-j)\big)\,\frac{\chi''_{ij}(\omega)}{\pi},
+$$
+
+which spin-resolved STM measures on a chain of atoms and neutrons on a
+bulk magnet. For two spins with an antiferromagnetic exchange $J_s$, the
+end spin on the metal, $q=\pi$ holds the singlet-triplet excitation near
+$J_s$, while at $q=0$ the total spin of the pair fluctuates only through
+the metal.
+
+```python
+(es, cur, info) = nrgspectral.spin_correlations(
+    np.logspace(-6, 0, 25), ns=2, n=40, Js=0.05, JK=0.4*A, Lambda=4.0)
+S = nrgspectral.structure_factor(cur, [0.0, np.pi])
+print(es[np.argmax(S["zz"][1])]) # 0.032, the triplet near Js
+print(np.max(S["zz"][0])/np.max(S["zz"][1])) # 0.021, q = 0 is weak
+print(info["static"][(0, 1)]["zz"]) # -10.8, the two spins anticorrelated
+```
+
+- `ns`, `Js`, `JK`, `site`, `B`: the spins and their couplings, as in
+  [The spin spectral function](#the-spin-spectral-function).
+- `cur[(i, j)]`, for $i\le j$: the components of a spin for the pair,
+  with $\chi''_{ji}=\chi''_{ij}$; `cur[(i, i)]` is the spectrum of spin
+  $i$ alone.
+- `info["static"][(i, j)]`: $\chi_{ij}$, the response of spin $i$ to a
+  field on spin $j$.
+- `structure_factor(cur, qs)`: $S(q,\omega)$ at the wave vectors `qs`,
+  for each component.
+
+The first shell holds all the spins exactly, so this route reaches
+about six spins. `impurity_spin_spectrum(cross=True)` gives the same
+pairs for the spins of a cluster of orbitals, in `info["cross"]`.
+
 ## Spins and charges of a cluster
 
 The same calls take any cluster of

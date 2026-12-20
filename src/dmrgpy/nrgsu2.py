@@ -283,16 +283,15 @@ def _dense_spin_shell(H, labels, c, ops, shift, Splus, omega, info,
 
 @capabilities.experimental("stm.nrg_cluster")
 def cluster_shell(Hc, s2, Sz, Sp, spin, JK=0.2, U=0.0, eps0=0.0, omega=1.0,
-                  operators="tip", info=None):
+                  operators="tip", info=None, spins=None):
     """nrgspectral.cluster_shell with the total S^+ of the shell: spin is
     the total S^+ of the cluster in the basis of Hc (Sz, Sp are those of
     the spin under the tip, as there). The StartShell is that of
     nrgspectral.cluster_shell, term for term, with Sp attached;
     operators="spin" gives S^z and S^+ of the spin under the tip, "Sz" and
-    "S+", the components q = 0 and +1 of a rank-1 tensor operator."""
-    if operators not in nrgspectral.OPERATORS:
-        raise ValueError("operators must be \"tip\", \"ldos\" or \"spin\", "
-                         "got %r" % (operators,))
+    "S+", the components q = 0 and +1 of a rank-1 tensor operator, and
+    "spins" those of every spin of spins (nrgspectral.cluster_shell)."""
+    ops_all = nrgspectral._spin_ops_all(operators, spins)
     m = Hc.shape[0]
     I4 = np.eye(4)
     cl = nrgspectral._local_site()
@@ -308,6 +307,8 @@ def cluster_shell(Hc, s2, Sz, Sp, spin, JK=0.2, U=0.0, eps0=0.0, omega=1.0,
     cd = {s: c[s].T for s in (1, -1)}
     if operators == "spin":
         ops, shift = nrgspectral.spin_operators(S_z, S_p)
+    elif operators == "spins":
+        ops, shift = ops_all(I4)
     else:
         if operators == "tip":
             ops = {"up": 0.5*(cd[1] @ (U*one + S_z) + cd[-1] @ S_p),
@@ -341,7 +342,8 @@ def spin_cluster_shell(ns=1, site=None, Js=0.5, JK=0.2, B=0.0, U=0.0,
                          eps0=eps0, omega=omega, operators=operators,
                          info=dict(ns=ns, site=site, Js=Js, JK=JK, B=B, U=U,
                                    eps0=eps0, operators=operators,
-                                   project=None))
+                                   project=None),
+                         spins=list(zip(Sz, Sp)))
 
 
 @capabilities.experimental("stm.nrg_cluster")
@@ -1103,10 +1105,12 @@ class _Lean(object):
     a scalar) are binned in the three sums of nrgspectral._sums, with the
     pole factor of its rank."""
 
-    def __init__(self, T, mesh=None, cells=False, floor_omega=0.0, even=None):
+    def __init__(self, T, mesh=None, cells=False, floor_omega=0.0, even=None,
+                 pairs=()):
         self.T, self.mesh = float(T), mesh
         self.cells, self.floor_omega = cells, floor_omega
         self.even = dict(even or {})
+        self.pairs = tuple(pairs) # cross spectra, binned as nrgspectral's
         self.bins = {}
         self.bytes = 0
 
@@ -1179,6 +1183,30 @@ class _Lean(object):
                                                             Wk.ravel())
                 lean[name][(lo, li)] = (np.array(M[:ko, ki:]),
                                         np.array(M[ko:, :ki]), DD)
+        if x is not None and self.mesh is not None:
+            for pair in self.pairs: # no cells: refused with pairs
+                A, B = pair
+                for (lo, li), MA in sh.ops[A].items():
+                    MB = sh.ops[B].get((lo, li))
+                    ko, ki = nk[lo], nk[li]
+                    if (MB is None or MA.shape[0] <= ko
+                            or MA.shape[1] <= ki):
+                        continue
+                    f = _pole_factor(lo, self.even[A])
+                    Ws = nrgspectral._cross_halves(
+                        pair, f*MA[ko:, ki:], MB[ko:, ki:], x[li], x[lo])
+                    for key in Ws:
+                        if (n, key) not in self.bins:
+                            self.bins[(n, key)] = _Collector(
+                                self.mesh[0], self.mesh[1], None,
+                                *self.mesh[2:])
+                    W = Ws[pair]
+                    if (lo, li) not in idx or len(idx[(lo, li)]) != W.size:
+                        w = e[lo][ko:, None] - e[li][None, ki:]
+                        idx[(lo, li)] = self.bins[(n, pair)].index(w.ravel())
+                    for key, Wk in Ws.items():
+                        self.bins[(n, key)].add_indexed(idx[(lo, li)],
+                                                        Wk.ravel())
         store = dict(UK=UK, Z=Z, ops=lean)
         self.bytes += _nbytes(store)
         if self.cells: # the cells of this shell are complete
@@ -1270,7 +1298,8 @@ def _density(shells, T, deg_tol):
 
 
 def _poles(shells, start, lean, T, deg_tol, bins_per_decade, w_min, w_max,
-           gap=0.0, gap_bins=0, bound=None, slopes=None, cells=False):
+           gap=0.0, gap_bins=0, bound=None, slopes=None, cells=False,
+           pairs=(), xcols=None):
     """The Lehmann sum on the trimmed shells, as nrgspectral._lean_poles,
     each weight times _pole_factor of its out label. gap, gap_bins: the
     mesh of a gapped bath; bound: the subgap peaks between two bound
@@ -1278,7 +1307,9 @@ def _poles(shells, start, lean, T, deg_tol, bins_per_decade, w_min, w_max,
     labels (Q, 2S) of the multiplets). slopes and cells: the
     sensitivities r of adaptive broadening, from the slopes of the two
     multiplets of each pole, which every member shares (raw poles carry
-    r, binned ones go to the cells of nrgspectral._Collector). Returns
+    r, binned ones go to the cells of nrgspectral._Collector). pairs and
+    xcols: the cross spectra (nrgspectral._cross_halves), each weight
+    times the pole factor of the common rank of the pair. Returns
     (by_op, allc, R0, RD)."""
     N = len(shells) - 1
     RK, RD, RN, logC = _density(shells, T, deg_tol)
@@ -1325,6 +1356,22 @@ def _poles(shells, start, lean, T, deg_tol, bins_per_decade, w_min, w_max,
                             else:
                                 idx[(lo, li)] = col.index(w.ravel())
                         col.add_indexed(idx[(lo, li)], W.ravel())
+            for pair in pairs:
+                A, B = pair
+                for (lo, li), MA in sh.ops[A].items():
+                    MB = sh.ops[B].get((lo, li))
+                    if MB is None:
+                        continue
+                    f = _pole_factor(lo, even[A])
+                    Ws = nrgspectral._cross_halves(pair, f*MA, MB, RN[li],
+                                                   RN[lo])
+                    w = (sh.e[lo][:, None] - sh.e[li][None, :]).ravel()
+                    for key, W in Ws.items():
+                        if binned:
+                            xcols[key].add_indexed(xcols[key].index(w),
+                                                   W.ravel())
+                        else:
+                            xcols[key].add(w, W.ravel())
             continue
         st = sh.store
         for name in names:
@@ -1380,6 +1427,41 @@ def _poles(shells, start, lean, T, deg_tol, bins_per_decade, w_min, w_max,
                 else:
                     for k, Wk in Ws.items():
                         by_op[k].add(w, Wk, rr)
+        for pair in pairs:
+            A, B = pair
+            for (lo, li), (KDA, DKA, DDA) in st["ops"][A].items():
+                if (lo, li) not in st["ops"][B]:
+                    continue
+                KDB, DKB, DDB = st["ops"][B][(lo, li)]
+                ko, ki = sh.nk[lo], sh.nk[li]
+                elo, eli = sh.e[lo], sh.e[li]
+                rlo, rli = RD[n][lo], RD[n][li]
+                f = _pole_factor(lo, even[A])
+                W1 = nrgspectral._cross_halves(pair, f*KDA, KDB, rli,
+                                               RK[n][lo])
+                W2 = nrgspectral._cross_halves(pair, f*DKA, DKB, RK[n][li],
+                                               rlo)
+                if DDA is not None:
+                    W3 = nrgspectral._cross_halves(pair, f*DDA, DDB, rli,
+                                                   rlo)
+                    W2 = {k: np.hstack([W2[k], W3[k]]) for k in W2}
+                Ws = {k: np.concatenate([W1[k].ravel(), W2[k].ravel()])
+                      for k in W1}
+                w1 = elo[:ko, None] - eli[None, ki:]
+                if DDA is not None:
+                    w2 = elo[ko:, None] - eli[None, :]
+                else:
+                    w2 = elo[ko:, None] - eli[None, :ki]
+                w = np.concatenate([w1.ravel(), w2.ravel()])
+                for k, Wk in Ws.items():
+                    if binned:
+                        xcols[k].add_indexed(xcols[k].index(w), Wk)
+                    else:
+                        xcols[k].add(w, Wk)
+        for key, col in (xcols or {}).items():
+            dd = lean.bins.get((n, key))
+            if dd is not None:
+                col.absorb(dd, np.exp(logC[n] - sh.emin/T))
         st["ops"] = None
         for name, col in by_op.items():
             dd = lean.bins.get((n, name))
@@ -1427,7 +1509,7 @@ def spectral_poles(start, eps, t, keep=400, T=0.0, bins_per_decade=200,
                    stop_extra=4, device=None, tol=SU2_TOL, step="pair",
                    channels=None, env_eps=None, gap=0.0, gap_bins=None,
                    bound=None, env_logz=None, delta=None, adaptive=False,
-                   dz=None, seed=None):
+                   dz=None, seed=None, pairs=None):
     """nrgspectral.spectral_poles on multiplets. start: an SU2Start, or a
     StartShell with start.Sp (converted by multiplets with tol). eps, t,
     keep (states), T, bins_per_decade, w_min, deg_tol, stop_omega,
@@ -1467,7 +1549,14 @@ def spectral_poles(start, eps, t, keep=400, T=0.0, bins_per_decade=200,
     pair of multiplets has one r. Binned, the poles go to the
     (frequency, r) cells. Without dz every pole takes r = 1, with a
     warning; a gapped bath (gap, bound) and a pairing (delta) refuse it,
-    as on the abelian route."""
+    as on the abelian route.
+
+    pairs gives the cross spectra of nrgspectral.spectral_poles. The two
+    operators of a pair are the same component q of two tensor operators
+    of the same rank, so a pole of a pair of multiplets carries the pole
+    factor of one of them times the product of their reduced elements;
+    a pair of two ranks (S^z and a charge) is refused, since its cross
+    spectrum vanishes at zero field by the symmetry."""
     if device is not None:
         raise ValueError("nrgsu2 has no device route; use device=None, or "
                          "nrgspectral.spectral_poles for the device")
@@ -1520,6 +1609,16 @@ def spectral_poles(start, eps, t, keep=400, T=0.0, bins_per_decade=200,
     su2 = start if isinstance(start, SU2Start) else multiplets(start, tol=tol)
     even = {name: su2.rank[name] for name in su2.ops
             if nrgspectral._even(su2.shift[name])}
+    pairs = nrgspectral._check_pairs(su2.start, pairs)
+    for A, B in pairs:
+        if su2.rank[A] != su2.rank[B]:
+            raise ValueError("the pair %r holds operators of rank %d and %d, "
+                             "whose cross spectrum vanishes at zero field; "
+                             "the abelian route (su2=False) gives it"
+                             % ((A, B), su2.rank[A]//2, su2.rank[B]//2))
+    if pairs and adaptive:
+        raise ValueError("cross spectra (pairs=) are offered with the fixed "
+                         "kernel, not with adaptive=True")
     if even:
         nrgspectral._check_even_route(gap, bound, delta, su2.info)
     # the refusals of two channels first, and the shells the stop reads
@@ -1537,7 +1636,7 @@ def spectral_poles(start, eps, t, keep=400, T=0.0, bins_per_decade=200,
         mesh = (bins_per_decade, wm)
         if "gap" in extra:
             mesh = mesh + (extra["gap"], extra["gap_bins"])
-    lean = (_Lean(T, mesh=mesh, even=even) if not cells else
+    lean = (_Lean(T, mesh=mesh, even=even, pairs=pairs) if not cells else
             _Lean(T, mesh=mesh, cells=True,
                   floor_omega=nrgspectral.SLOPE_FLOOR*su2.omega, even=even))
     sl = {} if dz is None else dict(dz=dz, seed=seed)
@@ -1562,13 +1661,18 @@ def spectral_poles(start, eps, t, keep=400, T=0.0, bins_per_decade=200,
         extra["slopes"] = slopes
     if cells:
         extra["cells"] = True
+    xcols = {}
+    if pairs:
+        xcols = {key: _Collector(bins_per_decade, w_min, 2.0*spread + w_min)
+                 for pair in pairs for key in nrgspectral._halves(pair, 0, 0)}
+        extra.update(pairs=pairs, xcols=xcols)
     cols, allc, R0, RD = _poles(shells, su2, lean, T, deg_tol,
                                 bins_per_decade, w_min, 2.0*spread + w_min,
                                 **extra)
     wD = np.array([sum(float(np.sum(v))*(lab[1] + 1) for lab, v in d.items())
                    for d in RD])
     return _result(su2, shells, T, R0, wD, cols, allc, keep, keep0, stored,
-                   slopes)
+                   slopes, xcols=xcols, pairs=pairs)
 
 
 def member_spectrum(e):
@@ -1602,7 +1706,7 @@ def member_levels(e):
 
 
 def _result(su2, shells, T, R0, wD, cols, allc, keep, keep0, stored,
-            slopes=None):
+            slopes=None, xcols=None, pairs=()):
     trace = sum(float(np.trace(M))*(lab[1] + 1) for lab, M in R0.items())
     by_op, total, extra = nrgspectral._operator_poles(cols)
     om, wt = allc.poles()
@@ -1620,6 +1724,8 @@ def _result(su2, shells, T, R0, wD, cols, allc, keep, keep0, stored,
         R0a = _abelian_density(su2, R0)
         extra["half_rules"] = nrgspectral._half_rules(su2.start, R0a)
         extra["means"] = nrgspectral._means(su2.start, R0a)
+        extra.update(nrgspectral._cross_fields(xcols, su2.start, R0a,
+                                               pairs))
     last = shells[-1]
     spectrum, labels = member_spectrum(last.e)
     return NRGSpectrum(

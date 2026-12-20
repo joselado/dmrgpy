@@ -152,6 +152,11 @@ below.
   off its blocks, rank 0 before rank 1, since eta^z and S^z share a
   shift; do NOT key the rank on a flag or a name
   (`test_nrg_charge_spectrum.py::test_charges_on_multiplets_equal_the_abelian_route`).
+- A cross spectrum (`pairs=`) takes MA*(MB R) averaged with (B, A), which
+  keeps the weights bilinear in the operator (S_all = S_0 + S_1 pole by
+  pole); do NOT drop the average, and keep the pairs out of by_operator,
+  total and the sum rule
+  (`test_nrg_spin_correlations.py::test_spin_of_two_orbitals_is_the_sum_of_their_spins`).
 
 ## The notes in full
 

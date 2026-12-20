@@ -543,7 +543,8 @@ _ROWS_SINCE_GATE = (
     # susceptibility. Experimental until the author reads its gate.
     Capability("stm.nrg_spin", 4, (_A, _A, _A),
                functions=("nrgspectral:spin_spectrum",
-                          "nrgspectral:impurity_spin_spectrum"),
+                          "nrgspectral:impurity_spin_spectrum",
+                          "nrgspectral:spin_correlations"),
                experimental=True,
                gate=("tests/test_nrg_spin_spectrum.py::"
                      "test_spin_cluster_against_dense_ed",
@@ -561,7 +562,15 @@ _ROWS_SINCE_GATE = (
                      "tests/test_nrg_spin_spectrum.py::"
                      "test_the_curve_of_chi_at_finite_temperature",
                      "tests/test_nrg_spin_spectrum.py::"
-                     "test_korringa_shiba_relation_of_the_anderson_level")),
+                     "test_korringa_shiba_relation_of_the_anderson_level",
+                     # the cross spectra of two spins (pairs=)
+                     "tests/test_nrg_spin_correlations.py::"
+                     "test_cross_spectra_against_dense_ed",
+                     "tests/test_nrg_spin_correlations.py::"
+                     "test_spin_of_two_orbitals_is_the_sum_of_their_spins",
+                     "tests/test_nrg_spin_correlations.py::"
+                     "test_total_spin_of_a_decoupled_cluster_has_no_"
+                     "dynamics")),
     # 5. The spectral function of a charge pseudospin by the exact-shell
     # NRG (nrgspectral.impurity_charge_spectrum): eta^z = (n - 1)/2 and
     # the pair operator c^dag_up c^dag_dn of a set of orbitals of a

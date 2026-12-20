@@ -9784,6 +9784,67 @@ thermodynamics of a spin impurity (`kondo_nrg`, `channel_thermo`), not
 of a fermionic cluster. A charge on a gapped bath is refused as a spin
 is (`_check_even_route`).
 
+#### Cross spectra of two spins, and S(q, w) (`spin_correlations`, 2026-12-20)
+
+The cross spectrum of two operators A and B that keep the fermion parity
+and change the labels by the same shift (S^z of two spins, or S^+ of
+two spins) is asked for by `spectral_poles(pairs=[(A, B), ...])` on both
+routes. The weight of one operator in the full density matrix is
+M*(M R_in) for the particle half and M*(R_out M) for the hole half
+(the section on the spin above). For a pair it is MA*(MB R_in), the
+Lehmann form of Tr[rho A^dag(t) B], averaged with (B, A)
+(`_cross_halves`). Where R is diagonal (the last shell, the discarded
+states) the two are the same. Where it is not (the kept block of a
+trimmed shell) the average is what keeps the weights bilinear in the
+operator: the spin of two orbitals, S_all = S_0 + S_1, then has the
+weights of S_0 and S_1 plus twice the cross weights, pole by pole, also
+truncated and on multiplets. Without the average that identity fails
+(`test_spin_of_two_orbitals_is_the_sum_of_their_spins`), and the
+result is symmetric in A and B, as the exact one is for real operators
+and a real H. The cross sums are kept apart in their own collectors
+(`xcols`) on the last shell, on the kept-discarded and discarded-kept
+blocks of the trimmed shells (lean and disk storage, from the stored
+blocks of A and B), on the discarded-discarded pairs that `_Lean.trim`
+bins at T > 0, and in `_poles_full`. The result gives `cross`,
+`cross_parts`, `cross_totals` and `cross_rules` (Tr R0 A^dag B and
+Tr R0 B A^dag on the start shell); `by_operator`, `total` and the sum
+rule are those of the operators as before, and a call without pairs is
+the same to the bit (336 arrays, as in the charge section). The weights
+have both signs, so `pairs` is refused with adaptive broadening, whose
+cells and "negative" certificate read one sign; the comb of the fixed
+kernel reads |A| and serves them. On multiplets the two operators of a
+pair are the same component q of two tensor operators of the same rank,
+so a pole carries the factor of one of them, sum_{M M'} <S M; k q|S'
+M'>^2 = (2S'+1)/(2k+1), times the product of the reduced elements; a
+pair of two ranks is refused, since its cross spectrum vanishes at zero
+field.
+
+The public calls. `spin_cluster_shell(operators="spins")` (both modules)
+gives S^z and S^+ of every spin of the cluster, "s<i>_Sz" and
+"s<i>_S+", and `spin_correlations` (the author's pick of 2026-12-20)
+runs `chain_poles` with all pairs (`spin_pairs`) and returns the curves
+of every pair (i, j), i <= j, with the components of a spin, and static,
+curie and elastic per pair: the curve helpers read a pair through
+`_PairView`, which presents the cross sums as the spectra of one spin,
+with <S^z_i><S^z_j> in place of <S^z>^2 in the Curie weight.
+`structure_factor` sums them into S(q, w) with cos(q(x_i - x_j)) and the
+factor 2 of (j, i). `impurity_spin_spectrum(cross=True)` does the same for
+the spins of a fermionic cluster, in `info["cross"]`.
+
+What was checked (`tests/test_nrg_spin_correlations.py`). The
+commutator and both halves of every pair of two and three spins on a
+metal, in a field and at T > 0, against dense ED. A decoupled tail
+truncated from the last coupled shell on against the short chain
+(1e-12 of the resolvent), in the three storages, and the binned halves
+at T > 0. The identity S_all = S_0 + S_1 on a Hubbard dimer at keep 120,
+truncated, at T = 0 and T > 0, in a field (abelian) and on multiplets
+(1e-12). Multiplets against the abelian route. At JK = 0 the total spin
+commutes with H, so S(q = 0, w) is zero at every w (1e-12 of the peak,
+truncated too), and at q = pi the singlet of a dimer gives chi = 1/Js
+per spin; at keep 200 it is 2.9e-4 off, since the chain states of the
+singlet and of the triplet are cut in different bases (1e-14
+untruncated).
+
 ### 4.8k Several spins on the metal, and an Anderson level (`ysr._chain_on_metal`)
 
 `spin_chain_on_metal(ns, n, site=[...])` with a list of spins and
