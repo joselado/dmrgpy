@@ -2461,10 +2461,14 @@ class _TaskStop(object):
     hands __call__ a function that forms them, slopes); the run stops
     when the adaptive change is below tol at two consecutive checks with
     slopes and the residual ratio passes. A check without slopes records
-    the change of the fixed curve and does not count."""
+    the change of the fixed curve and does not count. slopes_from (an
+    observer that never stops the run, nrgmps._task_certificate) forms
+    the slopes only at the checks of at least that many blocks, so that
+    the last two checks and the poles returned carry them, whatever the
+    fixed curve does."""
 
     def __init__(self, hmax, tol, w_join, window, join, T, b,
-                 adaptive=False, b_min=None):
+                 adaptive=False, b_min=None, slopes_from=None):
         self.hmax, self.tol = float(hmax), float(tol)
         self.T, self.b = float(T), float(b)
         self.w_join, self.window, self.join = w_join, window, join
@@ -2476,6 +2480,7 @@ class _TaskStop(object):
         self.b_min = nrgspectral.B_MIN if b_min is None else float(b_min)
         self.started = False # the checks carry slopes from here on
         self.prev_a = None # the adaptive curve of the last check
+        self.slopes_from = slopes_from
 
     def share(self, om):
         if self.w_join is None:
@@ -2565,7 +2570,9 @@ class _TaskStop(object):
         change, ratio = self.measure(p)
         fixed = change
         if self.adaptive:
-            if not self.started and change <= self.tol:
+            if self.slopes_from is not None:
+                self.started = int(p.get("blocks", -1)) >= self.slopes_from
+            elif not self.started and change <= self.tol:
                 self.started = True
             slope = None
             if self.started:

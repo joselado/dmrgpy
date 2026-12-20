@@ -366,6 +366,41 @@ def test_the_adaptive_stop_does_not_accept_a_moving_adaptive_curve():
         assert max(ad["krylov"]["blocks"]) == 60
 
 
+def test_the_adaptive_stop_of_the_cluster_route_fires_inside_the_band():
+    """Through the cluster route, with its join, the adaptive stop fires:
+    the dimer head stops before its cap of 60 blocks, converged, and
+    inside half the band (|w| < 0.25, D = 0.5) its adaptive curve (gated
+    and broadened at b = 0.4) is within the tolerance of the stop of the
+    curve of 80 blocks with no stop (measured: 35 and 30 blocks, 1e-4).
+    Nearer the band edge it is not: the TASK lines there have residuals
+    of 0.01 to 0.29 at r of 0.03 to 0.4, the gate passes them, and the
+    curve at the stop is 0.037 off below |w| = 0.45 and 0.11 off at
+    0.5, where 80 and 120 blocks differ by 0.10 (open, the plan's
+    "Phase 4, measured")."""
+    from test_impurity_cluster_nrg import CLUSTERS
+    from test_nrgclustermps import hcluster
+    args = (hcluster(CLUSTERS["dimer"]), [1.0, 0.0], 0.09, {"o0": 0})
+    kw = dict(_cluster_kw(), z=0.25, adaptive=True, b=0.4)
+    es = np.concatenate([-np.geomspace(1.0, 1e-3, 200),
+                         np.geomspace(1e-3, 1.0, 200)])
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        np.random.seed(7)
+        r, info = nrgclustermps.cluster_poles(*args, info=True,
+                                              **dict(kw, nkry=60))
+        np.random.seed(7)
+        r80 = nrgclustermps.cluster_poles(*args, **dict(kw, nkry=80,
+                                                        task_tol=None))
+    kr = info["task_krylov"]["o0_up"]
+    assert all(kr["stopped"]) and kr["converged"]
+    assert max(kr["blocks"]) < 60
+    A = nrgclustermps.didv_from_twists(es, [r], b=0.4)[0]["o0_up"]
+    B = nrgclustermps.didv_from_twists(es, [r80], b=0.4)[0]["o0_up"]
+    inside = np.abs(es) < 0.25
+    off = np.max(np.abs(A - B)[inside])/np.max(np.abs(B))
+    assert off < nrgclustermps.TASK_TOL
+
+
 @pytest.mark.parametrize("version", VERSIONS)
 @pytest.mark.parametrize("ns,k0,site", [(1, 1, None), (2, 0, 0)])
 def test_the_seed_of_a_complete_hand_over_is_the_exact_route(ns, k0, site,

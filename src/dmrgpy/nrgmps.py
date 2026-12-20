@@ -1671,8 +1671,8 @@ def get_stm_spectrum(fc, es, U=0.0, head="dmrg", nz=1, b=None, omega0=None,
     its seed, on head="dmrg" with the block of the hand-over as its seed,
     and TASK gives the slope of every Ritz energy (head_tail_poles,
     adaptive=True). A TASK pole takes its own width only when its Ritz
-    residual is below it (the gate of zaverage.task_sensitivity), and
-    keeps b otherwise. The Krylov certificate of TASK reads the change of
+    residual is below zaverage.GATE_WIDTHS of its widths (the gate of
+    zaverage.task_sensitivity), and keeps b otherwise. The Krylov certificate of TASK reads the change of
     the adaptive curve at this b and b_min. The certificates of
     nrgspectral._adaptive_checks warn."""
     from .ysrtk.zaverage import twists
@@ -2161,12 +2161,20 @@ def _task_certificate(inputs, hmax, nkry, tol, w_join, window, join, T,
     a Ritz residual below TASK_RESIDUAL times b|w|, or when the Krylov
     space is exhausted. With the derivative arrays in inputs (an adaptive
     call) the change is that of the adaptive curve at b and b_min, as in
-    _TaskStop. Returns (p, krylov), krylov the certificate dict of
+    _TaskStop, with the slopes formed at the last two checks and on the
+    poles returned only (slopes_from): on three spins at nkry 120 slopes
+    at every check took the call from 16 s to 69 s. Returns (p, krylov), krylov the certificate dict of
     nrgclustermps._merge_krylov for this one run."""
     from . import nrgclustermps as ncm
+    # the certificate stops nothing, so the adaptive curve is read only
+    # at the last two checks inside the run and on the poles returned,
+    # the three measures its change at two checks in a row reads (the
+    # checks fall at TASK_EVERY k - 1 blocks)
+    every = int(ncm.TASK_EVERY)
     st = ncm._TaskStop(hmax, tol, w_join, window, join, T,
                        ncm.CHECK_B if b is None else b,
-                       adaptive=inputs.get("Wd") is not None, b_min=b_min)
+                       adaptive=inputs.get("Wd") is not None, b_min=b_min,
+                       slopes_from=every*((int(nkry) - 1)//every - 1) - 1)
 
     def watch(p, slopes=None):
         st(p, slopes)
