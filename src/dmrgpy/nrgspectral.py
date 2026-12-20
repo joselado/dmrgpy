@@ -148,10 +148,16 @@ class StartShell(object):
     Sp (None when it is not known) is the total S^+ between the
     eigenstates, {(lab, up): <up|S^+|lab>} with up = lab + (0, 2). The
     route on spin multiplets (nrgsu2, impurity_poles with su2) needs it,
-    and the abelian route does not read it."""
+    and the abelian route does not read it.
+
+    D (None by default) is dH/dx on the shell in its eigenbasis, {lab:
+    matrix}, the seed of the slopes of adaptive broadening for a shell
+    whose block holds Wilson sites (the hand-over shell of nrgmps and
+    nrgclustermps, _shell_from_dense with dH); iterate(dz=) starts from it
+    (_start_slopes)."""
 
     def __init__(self, E, F, ops, shift, anti=None, omega=1.0, info=None,
-                 F2=None, Sp=None, F3=None):
+                 F2=None, Sp=None, F3=None, D=None):
         if F3 is not None and F2 is None:
             raise ValueError("a third bath (F3) needs a second one (F2)")
         self.E, self.F, self.ops, self.shift = E, F, ops, shift
@@ -160,6 +166,7 @@ class StartShell(object):
         self.F2 = F2
         self.F3 = F3
         self.Sp = Sp
+        self.D = D
 
     @property
     def channels(self):
@@ -469,7 +476,7 @@ def channel_spin_shell(Hc, labels, spins, J, tips=None, eps0=0.0,
 
 
 def _shell_from_dense(H, labels, c, ops, shift, omega, info=None, anti=None,
-                      block_tol=1e-12, c2=None):
+                      block_tol=1e-12, c2=None, dH=None):
     """Block-diagonalize a dense shell Hamiltonian H by the labels of its
     basis and write f (c[s], the last site) and the operators in the
     eigenbasis. anti ({name: dense matrix}) is the anticommutator of each
@@ -477,7 +484,10 @@ def _shell_from_dense(H, labels, c, ops, shift, omega, info=None, anti=None,
     matrices, which is exact when the basis is the whole space of the
     shell. H may couple two labels by at most block_tol relative to its
     largest element, and that part is dropped (info["off_block"]). c2:
-    f of the last site of a second channel (StartShell.F2), or None."""
+    f of the last site of a second channel (StartShell.F2), or None.
+    dH (None by default): dH/dx in the same basis, the seed of the
+    slopes (StartShell.D), rotated block by block as H; its part between
+    two labels is dropped as that of H (info["off_block_dH"])."""
     idx = {}
     for k, lab in enumerate(labels):
         idx.setdefault(lab, []).append(k)
@@ -516,6 +526,11 @@ def _shell_from_dense(H, labels, c, ops, shift, omega, info=None, anti=None,
 
     F = annihilator(c)
     F2 = None if c2 is None else annihilator(c2)
+    Db = None
+    if dH is not None:
+        info["off_block_dH"] = float(np.max(np.abs(dH[~same]), initial=0.0))
+        Db = {lab: V[lab].T @ dH[np.ix_(ix, ix)] @ V[lab]
+              for lab, ix in idx.items()}
     opsb = {name: blocks(O, shift[name]) for name, O in ops.items()}
     antib = {}
     for name, O in ops.items():
@@ -523,7 +538,7 @@ def _shell_from_dense(H, labels, c, ops, shift, omega, info=None, anti=None,
         antib[name] = {lab: V[lab].T @ A[np.ix_(ix, ix)] @ V[lab]
                        for lab, ix in idx.items()}
     return StartShell(E, F, opsb, dict(shift), anti=antib, omega=omega,
-                      info=info, F2=F2)
+                      info=info, F2=F2, D=Db)
 
 
 class _Shell(object):
@@ -663,8 +678,13 @@ def _start_slopes(start, seed):
     onsite energies of the last site of each bath channel times their
     derivatives seed[a], sum_a seed[a] N_a with N_a = sum_s F_s^T F_s
     from the annihilators of that site (zero for a start shell that
-    holds no Wilson site, seed None)."""
+    holds no Wilson site, seed None), added to the D of the shell
+    (StartShell.D, the block of a hand-over shell), when it has one."""
     D = {lab: np.zeros((len(e), len(e))) for lab, e in start.E.items()}
+    D0 = getattr(start, "D", None)
+    if D0 is not None:
+        for lab, M in D0.items():
+            D[lab] = np.array(M, dtype=float)
     if seed is None:
         return D
     baths = _baths(start)

@@ -501,6 +501,58 @@ def _scale(eps, t, k, Lambda):
     return abs(t[k - 1])
 
 
+def chain_derivative(fc, sites, deps, dt):
+    """dH/dx of a Wilson chain on the sites of fc, as a MultiOperator:
+    sum_k deps[k] N_k + sum_k dt[k] sum_s (f^dag_{k s} f_{k+1 s} + h.c.),
+    with the onsite energies and the hoppings of the chain written as the
+    ysr builders and nrgclustermps.cluster_head_chain write them, and
+    (deps, dt) their derivatives with respect to x = z ln(Lambda)
+    (wilsonchain.wilson_chain_dz, chain_dz). sites: the site of every
+    Wilson site of the chain, in order; deps one value per site and dt one
+    per bond. The couplings of the impurity and an onsite pairing do not
+    depend on z, so this is dH/dx of the whole chain (adaptive
+    broadening, docs/adaptive_broadening_plan.md, "dH/dz on the
+    chain")."""
+    sites = [int(x) for x in sites]
+    deps = np.asarray(deps, dtype=float).ravel()
+    dt = np.asarray(dt, dtype=float).ravel()
+    if len(deps) != len(sites) or len(dt) != max(len(sites) - 1, 0):
+        raise ValueError("chain_derivative needs one deps per site and one "
+                         "dt per bond, %d and %d, got %d and %d"
+                         % (len(sites), max(len(sites) - 1, 0), len(deps),
+                            len(dt)))
+    f0 = sites[0]
+    h = 0.0*(fc.Nup[f0] + fc.Ndn[f0])
+    for k, f in enumerate(sites):
+        if deps[k] != 0.0:
+            h = h + deps[k]*(fc.Nup[f] + fc.Ndn[f])
+    for k in range(len(sites) - 1):
+        a, b = sites[k], sites[k + 1]
+        if dt[k] != 0.0:
+            h = h + dt[k]*(fc.Cdagup[a]*fc.Cup[b] + fc.Cdagdn[a]*fc.Cdn[b]
+                           + fc.Cdagup[b]*fc.Cup[a] + fc.Cdagdn[b]*fc.Cdn[a])
+    return h
+
+
+def chain_dz(fc, n=None):
+    """The derivatives (deps, dt) of the Wilson chain of fc with respect
+    to x = z ln(Lambda), from the parameters it stores (fc.wilson_params:
+    Lambda, D, z, mesh): wilsonchain.wilson_chain_dz of n sites (default
+    the chain of fc), with the default nint of wilson_chain, so that its
+    first sites are the derivatives of the chain of fc and of every longer
+    chain of the same mesh (tail_chain). None for a chain given by hand
+    (wilson=), which stores no parameters."""
+    from . import wilsonchain
+    wp = getattr(fc, "wilson_params", None)
+    if not wp:
+        return None
+    if n is None:
+        n = len(wilson_parameters(fc)[0])
+    return wilsonchain.wilson_chain_dz(int(n), Lambda=wp["Lambda"],
+                                       band=(-wp["D"], wp["D"]), z=wp["z"],
+                                       mesh=wp["mesh"])
+
+
 def wilson_parameters(fc):
     """(eps, t) of the Wilson chain of fc (fc.wilson_chain, stored by
     ysr.spin_chain_on_metal and ysr.kondo_chain)."""
@@ -865,7 +917,7 @@ def _head_members(fc, ex, export, pad_bonds):
 
 
 def handover_shell(fc, k0, U=0.0, imp=None, export=None, pad_bonds=None,
-                   Lambda=None, symmetric=False, q=0.0, su2="auto"):
+                   Lambda=None, symmetric=False, q=0.0, su2="auto", dH=None):
     """The StartShell of nrgspectral at the Wilson site k0 of the DMRG
     state of fc: the block Hamiltonian, the labels, f_{p s} and the tip
     vertices X^dag_sigma (ysr.tunneling_operators with U and imp, the
@@ -899,7 +951,14 @@ def handover_shell(fc, k0, U=0.0, imp=None, export=None, pad_bonds=None,
     larger variational basis, so they are joined at any field too. False
     leaves them out. info["su2"] holds the dict of multiplet_members (None
     with su2=False or symmetric=False) and info["nunion"] the vectors of
-    the union before its cut (None without members)."""
+    the union before its cut (None without members).
+
+    dH (None by default), a MultiOperator on the sites 0..p, is dH/dx of
+    the block (chain_derivative of the Wilson sites 0..k0): its block
+    matrix is contracted and rotated as the block Hamiltonian is, and it
+    is the seed of the slopes of the tail (StartShell.D, adaptive
+    broadening). It is a sum of charges and hoppings, so R^T dH R = dH at
+    any field, and it is real symmetric."""
     from .ysr import tunneling_operators
     _check_su2(su2, symmetric)
     ns, wil = _layout(fc)
@@ -936,6 +995,8 @@ def handover_shell(fc, k0, U=0.0, imp=None, export=None, pad_bonds=None,
                  (antis[0], (antis[1], 1.0)), (antis[1], (antis[0], 1.0))]
         if getattr(fc, "B_imp", 0.0) == 0.0:
             flips.append((hb, 1.0))
+        if dH is not None: # invariant under the flip at any field
+            flips.append((dH, 1.0))
         if su2 is not False:
             exports, su2_info = _head_members(fc, ex, export, pad_bonds)
         if su2_info is not None and su2_info["members"]:
@@ -947,10 +1008,13 @@ def handover_shell(fc, k0, U=0.0, imp=None, export=None, pad_bonds=None,
             ufl = [(fu, (fd, -1.0)), (fd, (fu, 1.0))]
             if getattr(fc, "B_imp", 0.0) == 0.0:
                 ufl.append((hb, 1.0))
+            if dH is not None:
+                ufl.append((dH, 1.0))
             bu, labels, nunion = ncm._union_basis(
                 fc, exports, p, {}, flip=True, enrich=False,
                 tol=ncm.ENRICH_TOL, flips=ufl)
-            bm = lambda op, symmetric=False: bu(op, symmetric and op is hb)
+            bm = lambda op, symmetric=False: bu(op, symmetric and (
+                op is hb or op is dH))
         else:
             bm, labels = _joined_basis(fc, ex, p, Nop, Szop, flips=flips)
         V = np.eye(len(labels))
@@ -965,8 +1029,13 @@ def handover_shell(fc, k0, U=0.0, imp=None, export=None, pad_bonds=None,
     anti = {name: rot(A, True) for name, A in zip(("up", "dn"), antis)}
     shift = {"up": (1, 1), "dn": (1, -1)}
     om = _scale(eps, t, k0, Lambda)
+    seed = None
+    if dH is not None:
+        seed = rot(dH, True)
+        seed = 0.5*(seed + seed.T)
     sh = nrgspectral._shell_from_dense(H, labels, c, ops, shift, om,
                                        anti=anti, block_tol=BLOCK_TOL,
+                                       dH=seed,
                                        info=dict(k0=k0, p=p, chi=chi,
                                                  U=U, B=getattr(fc, "B_imp",
                                                                 0.0),
@@ -1130,7 +1199,8 @@ def head_tail_poles(fc, m=4, k0=None, n_tail=None, keep=800, T=0.0, U=0.0,
                     nkry=90, w_join=None, stop_tol=1e-4, stop_extra=6,
                     wilson_tail=None, task=True, Nf=None, Sz=None,
                     window=None, solved=False, pad_bonds=None, symmetric="auto",
-                    flip=None, join="fade", q=0.0, su2="auto"):
+                    flip=None, join="fade", q=0.0, su2="auto",
+                    adaptive=False, b=None, wilson_tail_dz=None):
     """Poles of the STM spectrum A(w) of ysr.py on the chain fc (a
     ysr.spin_chain_on_metal, or a spin-1/2 ysr.kondo_chain at Delta = 0,
     or a ysr.anderson_spin_chain with one level, whose tip vertex is
@@ -1194,7 +1264,26 @@ def head_tail_poles(fc, m=4, k0=None, n_tail=None, keep=800, T=0.0, U=0.0,
     outside the one-site tangent space (a RuntimeWarning naming maxm
     above nrgclustermps.TASK_MISSING_TOL of the sum rule). The poles are
     those of nkry blocks either way: the certificate stops nothing.
-    Returns a HeadTailSpectrum."""
+    Returns a HeadTailSpectrum.
+
+    adaptive=True (adaptive broadening, docs/adaptive_broadening_plan.md,
+    "The TASK side") gives every pole its sensitivity r to the twist: the
+    derivatives of the tail chain at its twist (chain_dz, or
+    wilson_tail_dz=(deps, dt) with wilson_tail), sliced for the head, the
+    block of the hand-over and the tail. The tail carries its slopes from
+    the seed of the hand-over shell (handover_shell, dH), and TASK gives
+    the slope of each Ritz energy (head_task_poles, derivative=). The
+    result then holds sens (r of every joined pole, raw: TASK poles are
+    gated at the width they are broadened with, zaverage.task_sensitivity)
+    and residual (0 for a tail pole, the Ritz residual for a TASK pole),
+    aligned with omega, and window_sens, the |W|-weighted geometric mean of
+    r of the tail and of the TASK poles in the window of the join, a
+    certificate without a reference (they agree where both routes hold
+    the same lines). b (None: nrgclustermps.CHECK_B) is the width the
+    certificate of the Krylov stop reads its curve at, so an adaptive
+    call passes the b it broadens with. A chain without derivatives (a
+    chain given by hand and no wilson_tail_dz) warns and every pole takes
+    r = 1."""
     import warnings
     from .ysr import tunneling_operators
     from .ysrtk import zaverage
@@ -1209,6 +1298,9 @@ def head_tail_poles(fc, m=4, k0=None, n_tail=None, keep=800, T=0.0, U=0.0,
     if join not in JOINS:
         raise ValueError("join must be one of %s, got %r" % (JOINS, join))
     _check_su2(su2, symmetric)
+    if wilson_tail_dz is not None and not (adaptive and wilson_tail is not None):
+        raise ValueError("wilson_tail_dz are the derivatives of wilson_tail "
+                         "for adaptive=True; give both")
     tunneling_operators(fc, U=U, q=q, site=_layout(fc)[0]) # U, q before any solve
     # k0 and the tail from fc, before the solve, so that a refused hand-over
     # does not pay for a DMRG solve (the solved copy keeps fc's Wilson chain)
@@ -1224,6 +1316,21 @@ def head_tail_poles(fc, m=4, k0=None, n_tail=None, keep=800, T=0.0, U=0.0,
     else:
         eps, t = (np.asarray(x, dtype=float) for x in wilson_tail)
     _check_prefix(eps, t, eps_h, t_h)
+    dz = None
+    if adaptive: # one derivative of the whole tail chain, sliced below
+        if wilson_tail is None:
+            dz = chain_dz(fc, len(eps))
+        elif wilson_tail_dz is not None:
+            dz = tuple(np.asarray(x, dtype=float).ravel()
+                       for x in wilson_tail_dz)
+            if dz[0].shape != eps.shape or dz[1].shape != t.shape:
+                raise ValueError("wilson_tail_dz needs one deps per site and "
+                                 "one dt per bond of wilson_tail")
+        if dz is None:
+            warnings.warn("head_tail_poles: adaptive=True on a chain given "
+                          "by hand without wilson_tail_dz, so the chain has "
+                          "no derivatives and every pole takes r = 1",
+                          RuntimeWarning, stacklevel=2)
     wp = getattr(fc, "wilson_params", None) or {}
     Lambda = wp.get("Lambda", abs(t[0]/t[2]) if len(t) > 2 else 4.0)
     if solved:
@@ -1236,8 +1343,13 @@ def head_tail_poles(fc, m=4, k0=None, n_tail=None, keep=800, T=0.0, U=0.0,
         c, e0 = head_state(fc, Nf=Nf, Sz=Sz)
     if symmetric == "auto": # the joined basis, at any field (handover_shell)
         symmetric = True
+    dblock = dhead = None
+    if dz is not None:
+        wil = _layout(c)[1]
+        dblock = chain_derivative(c, wil[:k0 + 1], dz[0][:k0 + 1], dz[1][:k0])
+        dhead = chain_derivative(c, wil, dz[0][:nh], dz[1][:nh - 1])
     sh, ex = handover_shell(c, k0, U=U, Lambda=Lambda, pad_bonds=pad_bonds,
-                            symmetric=symmetric, q=q, su2=su2)
+                            symmetric=symmetric, q=q, su2=su2, dH=dblock)
     omega_k0 = sh.omega
     lost = [k for k in lost_wilson_bonds(c) if k < k0]
     if lost:
@@ -1266,10 +1378,15 @@ def head_tail_poles(fc, m=4, k0=None, n_tail=None, keep=800, T=0.0, U=0.0,
                       "the T = 0 TASK spectrum of the head enters (w_join = "
                       "%.3g, join=%r)" % (T, w_task, w_join, join),
                       RuntimeWarning, stacklevel=2)
+    slopes = {}
+    if adaptive:
+        slopes["adaptive"] = True
+        if dz is not None:
+            slopes["dz"] = (dz[0][k0 + 1:], dz[1][k0:])
     r = nrgspectral.spectral_poles(
         sh, eps[k0+1:], t[k0:], keep=keep, T=T, flip=flip,
         stop_tol=stop_tol if T == 0.0 else None, stop_extra=stop_extra,
-        stop_omega=T/100.0 if T > 0.0 else None)
+        stop_omega=T/100.0 if T > 0.0 else None, **slopes)
     Xs = tunneling_operators(c, U=U, q=q, site=len(c.impurity))
     sum_rule = 0.0
     for X in Xs:
@@ -1278,16 +1395,26 @@ def head_tail_poles(fc, m=4, k0=None, n_tail=None, keep=800, T=0.0, U=0.0,
     f = join_share(r.omega, w_join, window, join if task else "cut")
     sel = f > 0.0
     om, wt = [r.omega[sel]], [r.weight[sel]*f[sel]]
+    sn, rs = [], []
+    if adaptive: # each pole keeps its width under its share
+        sn.append(np.asarray(r.sens, dtype=float)[sel])
+        rs.append(np.zeros(int(np.sum(sel))))
     p = None
     if task:
         from . import nrgclustermps as ncm
         p = head_task_poles(c, U=U, nkry=nkry, q=q, tol=ncm.TASK_TOL,
-                            w_join=w_join, window=window, join=join, T=T)
+                            w_join=w_join, window=window, join=join, T=T,
+                            derivative=dhead, b=b if adaptive else None)
         _warn_task(p, nkry, c.maxm)
         g = 1.0 - join_share(p["omega"], w_join, window, join)
         selp = g > 0.0
         om.append(p["omega"][selp])
         wt.append(p["weight"][selp]*g[selp])
+        if adaptive:
+            p["sens"] = (zaverage.pole_sensitivity(p["omega"], p["slope"])[0]
+                         if "slope" in p else np.ones(len(p["omega"])))
+            sn.append(p["sens"][selp])
+            rs.append(np.asarray(p["residual"], dtype=float)[selp])
     lo, hi = w_join/window, w_join*window
     ov = {}
     for name, (o, w) in (("tail", (r.omega, r.weight)),
@@ -1301,6 +1428,14 @@ def head_tail_poles(fc, m=4, k0=None, n_tail=None, keep=800, T=0.0, U=0.0,
             ov[(name, side)] = float(np.sum(w[s]))
         ov[(name, "below")] = float(np.sum(w[a < w_join]))
         ov[(name, "above")] = float(np.sum(w[a >= w_join]))
+    extra = {}
+    if adaptive:
+        extra = dict(sens=np.concatenate(sn), residual=np.concatenate(rs),
+                     slopes=getattr(r, "slopes", None),
+                     window_sens=window_sensitivity(
+                         r.omega, r.weight, r.sens, lo, hi,
+                         None if p is None else (p["omega"], p["weight"],
+                                                 p["sens"])))
     return HeadTailSpectrum(omega=np.concatenate(om), weight=np.concatenate(wt),
                             tail=r, task=p, w_join=w_join, omega_k0=omega_k0,
                             k0=k0, chi=sh.info["chi"], E0=e0,
@@ -1308,7 +1443,28 @@ def head_tail_poles(fc, m=4, k0=None, n_tail=None, keep=800, T=0.0, U=0.0,
                             missing_weight=r.sum_rule - r.total,
                             overlap=ov, window=(lo, hi), chain=c, T=T,
                             omega_N=r.omega_n[-1], join=join,
-                            su2=sh.info.get("su2"))
+                            su2=sh.info.get("su2"), **extra)
+
+
+def window_sensitivity(om_tail, wt_tail, r_tail, lo, hi, task=None):
+    """The certificate of the join of adaptive broadening: the
+    |W|-weighted geometric mean of r of the tail poles and of the TASK
+    poles (task = (omega, weight, r), None without TASK) with lo <= |w| <=
+    hi, the window where both routes hold the same lines, as a dict
+    {"tail": r, "task": r} (None for a side with no weight there). r is
+    clipped to [R_MIN, R_MAX] first, as the widths are. No bound reads it:
+    the two agree when the slopes of TASK are those of the tail."""
+    def mean(o, w, r):
+        o, w = np.abs(np.asarray(o, dtype=float)), np.abs(np.asarray(w,
+                                                                    float))
+        r = np.clip(np.asarray(r, dtype=float), nrgspectral.R_MIN,
+                    nrgspectral.R_MAX)
+        sel = (o >= lo) & (o <= hi) & (w > 0.0) & np.isfinite(r)
+        if not np.any(sel):
+            return None
+        return float(np.exp(np.sum(w[sel]*np.log(r[sel]))/np.sum(w[sel])))
+    return dict(tail=mean(om_tail, wt_tail, r_tail),
+                task=None if task is None else mean(*task))
 
 
 def _warn_task(p, nkry, maxm):
@@ -1366,7 +1522,10 @@ def stm_spectrum(es, ns=1, n_head=12, site=None, Js=0.5, JK=0.2, Lambda=4.0,
     ysr.lambda_factor(Lambda) on mesh="mean" (1 on "zp"), as in
     nrgspectral.stm_spectrum. Returns (es, A, info): info["A_z"],
     info["results"] (the HeadTailSpectrum of every mesh, without its
-    chain), info["z"] and info["dos_factor"]."""
+    chain), info["z"] and info["dos_factor"]. adaptive=True in the extra
+    keywords broadens every pole with its own width, as get_stm_spectrum
+    does (head_tail_poles with this b, the gate of the TASK poles, b_min
+    nrgspectral.B_MIN)."""
     from .ysr import spin_chain_on_metal, lambda_factor
     from .ysrtk.zaverage import twists
     es = np.asarray(es, dtype=float)
@@ -1378,15 +1537,24 @@ def stm_spectrum(es, ns=1, n_head=12, site=None, Js=0.5, JK=0.2, Lambda=4.0,
                                  Lambda=Lambda, D=D, B=B, z=z, mesh=mesh,
                                  itensor_version=itensor_version)
         fc.maxm, fc.nsweeps, fc.cutoff = maxm, nsweeps, cutoff
+        if kwargs.get("adaptive"):
+            kwargs.setdefault("b", b)
         r = head_tail_poles(fc, m=m, keep=keep, T=T, U=U, nkry=nkry,
                             task=task, **kwargs)
         r.chain = None
         info["results"].append(r)
     floor = nrgspectral.FLOOR*max(r.omega_N for r in info["results"])
     for r in info["results"]:
+        sens = None
+        if kwargs.get("adaptive"):
+            from .ysrtk import zaverage
+            w0 = nrgspectral._curve_omega0(r.omega, T, r.omega_N, omega0,
+                                           tip_fermi)
+            sens = zaverage.task_sensitivity(r.omega, r.sens, r.residual, b,
+                                             w0)
         Az = nrgspectral.curve(es, r.omega, r.weight, T=T, omega_N=r.omega_N,
                                b=b, omega0=omega0, tip_fermi=tip_fermi,
-                               floor=floor)*norm
+                               floor=floor, sens=sens)*norm
         A = A + Az
         info["A_z"].append(Az)
     return es, A/nz, info
@@ -1471,23 +1639,22 @@ def get_stm_spectrum(fc, es, U=0.0, head="dmrg", nz=1, b=None, omega0=None,
         (default, a cosine in log|w| from w_join/Lambda to w_join*Lambda,
         w_join the scale of the hand-over) or "cut" (a step at w_join).
 
-    adaptive=True (head="exact" only) broadens every pole with its own
-    width, adaptive broadening (nrgspectral.adaptive_widths, b_min
-    default nrgspectral.B_MIN): b stays the width of a pole that follows
-    the mesh. The slopes are carried through the shells of the exact
-    route from the derivatives of the tail chain at every twist
-    (wilsonchain.wilson_chain_dz, the energy of the Wilson site of the
-    start shell as its seed), and the certificates of
-    nrgspectral._adaptive_checks warn. The hand-over of head="dmrg"
-    carries no slopes yet, so it refuses adaptive."""
+    adaptive=True broadens every pole with its own width, adaptive
+    broadening (nrgspectral.adaptive_widths, b_min default
+    nrgspectral.B_MIN): b stays the width of a pole that follows the mesh.
+    The slopes are carried through the shells from the derivatives of the
+    tail chain at every twist (wilsonchain.wilson_chain_dz): on
+    head="exact" with the energy of the Wilson site of the start shell as
+    its seed, on head="dmrg" with the block of the hand-over as its seed,
+    and TASK gives the slope of every Ritz energy (head_tail_poles,
+    adaptive=True). A TASK pole takes its own width only when its Ritz
+    residual is below it (the gate of zaverage.task_sensitivity), and
+    keeps b otherwise. The Krylov certificate of TASK reads its curve at
+    this b. The certificates of nrgspectral._adaptive_checks warn."""
     from .ysrtk.zaverage import twists
     if head not in ("dmrg", "exact"):
         raise ValueError("head must be \"dmrg\" or \"exact\", got %r"
                          % (head,))
-    if adaptive and head != "exact":
-        raise ValueError("adaptive=True needs the slopes of every shell, "
-                         "which the hand-over of a DMRG head does not carry "
-                         "yet; use head=\"exact\"")
     if b_min is None:
         b_min = nrgspectral.B_MIN
     if getattr(fc, "Delta_sc", 0.0) != 0.0:
@@ -1544,24 +1711,34 @@ def get_stm_spectrum(fc, es, U=0.0, head="dmrg", nz=1, b=None, omega0=None,
                 stop_omega=T/100.0 if T > 0.0 else None, **extra)
             scales.append(r.omega_n[-1])
         else:
+            extra = dict(adaptive=True, b=b) if adaptive else {}
             r = head_tail_poles(c, m=m, k0=k0, n_tail=n_tail, keep=keep, T=T,
                                 U=U, nkry=nkry, stop_tol=stop_tol,
                                 stop_extra=stop_extra, symmetric=symmetric,
-                                join=join, q=q, su2=su2)
+                                join=join, q=q, su2=su2, **extra)
             scales.append(r.omega_N)
         results.append(r)
     floor = nrgspectral.FLOOR*max(scales)
     A = np.zeros(len(es))
-    for r, wN in zip(results, scales):
+    sens = [None]*len(results)
+    if adaptive: # the TASK poles of a DMRG head through their gate
+        from .ysrtk import zaverage
+        for k, (r, wN) in enumerate(zip(results, scales)):
+            sens[k] = r.sens
+            if head != "exact":
+                w0 = nrgspectral._curve_omega0(r.omega, T, wN, omega0,
+                                               tip_fermi)
+                sens[k] = zaverage.task_sensitivity(r.omega, r.sens,
+                                                    r.residual, b, w0,
+                                                    b_min=b_min)
+    for r, wN, sn in zip(results, scales, sens):
         A = A + nrgspectral.curve(es, r.omega, r.weight, T=T, omega_N=wN, b=b,
                                   omega0=omega0, tip_fermi=tip_fermi,
-                                  floor=floor,
-                                  sens=r.sens if adaptive else None,
-                                  b_min=b_min)
+                                  floor=floor, sens=sn, b_min=b_min)
     A = A/len(results)
     if adaptive:
-        poles = [dict(A=(r.omega, r.weight, r.sens, wN))
-                 for r, wN in zip(results, scales)]
+        poles = [dict(A=(r.omega, r.weight, sn, wN))
+                 for r, wN, sn in zip(results, scales, sens)]
         nrgspectral._adaptive_checks(es, poles, dict(A=A), T, b, omega0,
                                      floor, b_min, tip_fermi, 1.0, results,
                                      "get_stm_spectrum")
@@ -1709,7 +1886,7 @@ def task_poles(c, creators, nkry=90, stop=None, every=5, compress_h=False):
                                   nkry=nkry, stop=stop, every=every)
 
 
-def task_inputs(c, creators, compress_h=False):
+def task_inputs(c, creators, compress_h=False, derivative=None):
     """What task_poles reads from the chain c (a solved chain) for the
     creation operators creators, as a dict of host NumPy arrays and plain
     values that holds no session and pickles: Ms (the site arrays of the
@@ -1718,11 +1895,22 @@ def task_inputs(c, creators, compress_h=False):
     task_poles describes), Wo (the MPO arrays of the starts, X^dag of
     every creator first, then every X, each compressed by
     task.compress_mpo), sums (<{X, X^dag}> of every creator) and nx (the
-    number of creators). task_poles_from_inputs runs TASK on it."""
+    number of creators). task_poles_from_inputs runs TASK on it.
+
+    derivative (None by default), the MultiOperator dH/dx of the chain
+    (chain_derivative), adds Wd, its MPO arrays as the backend builds
+    them, not compressed (a cut relative to the largest channel of a bond
+    could drop the derivative of a deep Wilson hopping); TASK then also
+    gives the slope of every pole (adaptive broadening). Without it the
+    dict is that of before, key for key."""
     from .pyitensor import task, backend
     Xd = list(creators)
     X = [x.get_dagger() for x in Xd]
-    Ms, Ws, Wo = _session_arrays(c, Xd + X)
+    extra = [] if derivative is None else [derivative]
+    Ms, Ws, Wo = _session_arrays(c, Xd + X + extra)
+    Wd = None
+    if derivative is not None:
+        Wd = Wo.pop()
     if compress_h:
         # real first, so that the SVDs of a real H run in real arithmetic
         # and its compressed arrays stay real (a complex H costs 3.35x)
@@ -1735,8 +1923,11 @@ def task_inputs(c, creators, compress_h=False):
 
     def host(arrays):
         return [np.asarray(backend.to_host(a)) for a in arrays]
-    return dict(Ms=host(Ms), Ws=host(Ws), Wo=[host(W) for W in Wo],
-                sums=sums, nx=len(Xd))
+    out = dict(Ms=host(Ms), Ws=host(Ws), Wo=[host(W) for W in Wo],
+               sums=sums, nx=len(Xd))
+    if Wd is not None:
+        out["Wd"] = host(Wd)
+    return out
 
 
 SINGLE_SHARE = 0.1 # a TASK run with single-precision products (pyitensor.
@@ -1817,7 +2008,17 @@ def task_poles_from_inputs(inputs, nkry=90, stop=None, every=5,
     the check of _single_precision_check, which warns when the single
     products may have moved the curve by more than SINGLE_SHARE of the
     tolerance of the stop; scale is the nrgclustermps._TaskStop whose
-    curve it reads, by default stop itself when it is one."""
+    curve it reads, by default stop itself when it is one.
+
+    With the derivative arrays in the inputs (task_inputs, derivative=)
+    the dict also holds "slope", aligned with "omega": dw/dx of every
+    pole (task.ritz_slopes on the Ritz vectors of the poles returned, the
+    electron poles at +s and the hole poles at -s), NaN for a Ritz vector
+    that carries no weight from any start (below SLOPE_WEIGHT of the
+    largest weight), whose slope is not formed; "d0", <GS|dH/dx|GS>; and
+    "slope_seconds", the time of the slopes, one application of dH/dx per
+    Ritz vector with weight, next to "krylov_seconds", that of the run
+    before them. The stop never reads them."""
     from .pyitensor import task, backend
     xp = backend.xp()
     if precision is None:
@@ -1826,6 +2027,8 @@ def task_poles_from_inputs(inputs, nkry=90, stop=None, every=5,
     Ws = [xp.asarray(a) for a in inputs["Ws"]]
     Wo = [[xp.asarray(a) for a in W] for W in inputs["Wo"]]
     sums, nx = list(inputs["sums"]), int(inputs["nx"])
+    import time
+    t_krylov = time.perf_counter()
     ts = task.TangentSpace(Ms, Ws, precision=precision)
     starts = [ts.project_operator(W) for W in Wo]
     e0 = float(ts.e0)
@@ -1863,6 +2066,10 @@ def task_poles_from_inputs(inputs, nkry=90, stop=None, every=5,
         return np.sqrt(np.abs(np.einsum("jf,jk,kf->f", Vl.conj(), R, Vl)))
     p = _task_dict(Hq, C, nx, sums, e0, residual, len(ends) - 1)
     p["stopped"] = bool(stopped)
+    if inputs.get("Wd") is not None:
+        p["krylov_seconds"] = time.perf_counter() - t_krylov
+        _task_slopes(p, ts, store, n, Hq, C, nx,
+                     [xp.asarray(a) for a in inputs["Wd"]])
     if ts.single:
         if scale is None:
             from . import nrgclustermps as ncm
@@ -1871,7 +2078,36 @@ def task_poles_from_inputs(inputs, nkry=90, stop=None, every=5,
     return p
 
 
-def _task_certificate(inputs, hmax, nkry, tol, w_join, window, join, T):
+SLOPE_WEIGHT = 1e-14 # the slope of a Ritz vector is formed when one of its
+# poles holds more than this share of the largest weight of the run; the
+# others carry nothing a curve can see and take r = 1
+
+
+def _task_slopes(p, ts, store, n, Hq, C, nx, Wd):
+    """The slopes of the poles of the dict p of task_poles_from_inputs
+    (Hq, C, nx as in _task_dict), into p: slope, d0 and slope_seconds."""
+    import time
+    from .pyitensor import task
+    t0 = time.perf_counter()
+    ws, V = np.linalg.eigh(Hq)
+    amp = np.abs(V.conj().T @ C)**2 # (Ritz vector, start)
+    top = float(np.max(amp)) if amp.size else 0.0
+    cols = np.where(np.max(amp, axis=1) > SLOPE_WEIGHT*top)[0] \
+        if amp.size else np.zeros(0, dtype=int)
+    s = np.full(len(ws), np.nan)
+    d0 = 0.0
+    if len(cols):
+        sl, d0 = task.ritz_slopes(ts, store, n, V, Wd, cols=cols)
+        s[cols] = sl
+    p["slope"] = np.concatenate([(1.0 if k < nx else -1.0)*s
+                                 for k in range(C.shape[1])])
+    p["d0"] = float(d0)
+    p["slope_seconds"] = time.perf_counter() - t0
+    p["slope_vectors"] = int(len(cols))
+
+
+def _task_certificate(inputs, hmax, nkry, tol, w_join, window, join, T,
+                      b=None):
     """The Krylov run of head_task_poles with the certificate of the
     cluster route and no stop: nrgclustermps._TaskStop reads the curve
     TASK feeds (its poles weighted by 1 - join_share, broadened at T and
@@ -1885,7 +2121,8 @@ def _task_certificate(inputs, hmax, nkry, tol, w_join, window, join, T):
     space is exhausted. Returns (p, krylov), krylov the certificate dict
     of nrgclustermps._merge_krylov for this one run."""
     from . import nrgclustermps as ncm
-    st = ncm._TaskStop(hmax, tol, w_join, window, join, T, ncm.CHECK_B)
+    st = ncm._TaskStop(hmax, tol, w_join, window, join, T,
+                       ncm.CHECK_B if b is None else b)
 
     def watch(p):
         st(p)
@@ -1906,7 +2143,7 @@ def _task_certificate(inputs, hmax, nkry, tol, w_join, window, join, T):
 
 
 def head_task_poles(c, U=0.0, nkry=90, q=0.0, tol=None, w_join=None,
-                    window=None, join="fade", T=0.0):
+                    window=None, join="fade", T=0.0, derivative=None, b=None):
     """TASK poles of the STM spectrum of the head state c (a solved chain,
     one of definite parity): task_poles of the tunneling operators X^dag
     of both tip spins (ysr.tunneling_operators), four starts in one
@@ -1922,21 +2159,34 @@ def head_task_poles(c, U=0.0, nkry=90, q=0.0, tol=None, w_join=None,
     Krylov certificate of the cluster route (_task_certificate,
     head_tail_poles passes nrgclustermps.TASK_TOL), read on the curve TASK
     feeds through the join (w_join, window, join; w_join None: all of
-    TASK) at T. It does not stop the run: the poles are those of nkry
-    blocks to the bit, with or without tol."""
+    TASK) at T and b (None: nrgclustermps.CHECK_B). It does not stop the
+    run: the poles are those of nkry blocks to the bit, with or without
+    tol.
+
+    derivative (None by default), dH/dx of the head (chain_derivative),
+    adds "slope", dw/dx of every pole (task_poles_from_inputs), and
+    "slope_seconds"."""
     from .ysr import tunneling_operators
     Xd = tunneling_operators(c, U=U, q=q, site=len(c.impurity))
     krylov = None
-    if tol is None:
+    if tol is None and derivative is None:
         p = task_poles(c, Xd, nkry=nkry)
+    elif tol is None:
+        p = task_poles_from_inputs(task_inputs(c, Xd, derivative=derivative),
+                                   nkry=nkry)
     else:
-        inputs = task_inputs(c, Xd)
+        inputs = task_inputs(c, Xd, derivative=derivative)
         t = np.abs(np.asarray(wilson_parameters(c)[1], dtype=float))
         hmax = float(np.max(t)) if len(t) else 0.0
         p, krylov = _task_certificate(inputs, hmax, nkry, tol, w_join,
-                                      window, join, T)
-    return dict(omega=p["omega"], weight=p["weight"],
-                missing_weight=p["missing_weight"], dimension=p["dimension"],
-                residual=p["residual"],
-                sum_rule=float(np.sum(p["sum_rule"])), krylov=krylov,
-                precision=p.get("precision"))
+                                      window, join, T, b=b)
+    out = dict(omega=p["omega"], weight=p["weight"],
+               missing_weight=p["missing_weight"], dimension=p["dimension"],
+               residual=p["residual"],
+               sum_rule=float(np.sum(p["sum_rule"])), krylov=krylov,
+               precision=p.get("precision"))
+    if derivative is not None:
+        out.update(slope=p["slope"], slope_seconds=p["slope_seconds"],
+                   slope_vectors=p["slope_vectors"],
+                   krylov_seconds=p["krylov_seconds"])
+    return out

@@ -509,6 +509,7 @@ tests/test_nhdmrg_generalized.py::test_nhdmrg_generalized_residual_is_small[juli
 tests/test_nrg_adaptive_broadening.py::test_the_resonant_level_against_the_continuum[full]
 tests/test_nrg_adaptive_broadening.py::test_the_zeeman_peak_of_a_kondo_spin[full]
 tests/test_nrg_adaptive_slopes.py::test_carried_sensitivities_estimate_those_of_the_exact_levels[full]
+tests/test_nrg_adaptive_task.py::test_a_v3_head_and_a_python_head_are_bounded_by_the_exact_route
 tests/test_nrg_interleaved.py::test_free_chains_interleaved[22-3000-es1]
 tests/test_nrg_interleaved.py::test_friedel_sum_rule_interleaved
 tests/test_nrg_interleaved.py::test_interleaved_against_block_ed[trimer-0.55-0.02]

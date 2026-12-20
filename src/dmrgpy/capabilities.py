@@ -198,7 +198,14 @@ _ROWS_BEFORE_GATE = (
                      "tests/test_nrg_adaptive_broadening.py::"
                      "test_the_zeeman_peak_of_a_kondo_spin",
                      "tests/test_nrg_adaptive_broadening.py::"
-                     "test_the_exact_route_of_ysr_is_that_of_stm_spectrum")),
+                     "test_the_exact_route_of_ysr_is_that_of_stm_spectrum",
+                     # adaptive broadening of the DMRG head (2026-12-20)
+                     "tests/test_nrg_adaptive_task.py::"
+                     "test_the_seed_of_a_complete_hand_over_is_the_exact_"
+                     "route",
+                     "tests/test_nrg_adaptive_task.py::"
+                     "test_the_head_tail_route_against_the_exact_route_on_"
+                     "three_spins")),
     Capability("esr.spectrum", 4, (_Y, _Y, _U), ("get_esr_spectrum",),
                functions=("esrstm:get_esr_spectrum",), experimental=True),
     Capability("dynamical.ex", 4, _ALL),
@@ -469,7 +476,14 @@ _ROWS_SINCE_GATE = (
                      "tests/test_nrgclustermps.py::"
                      "test_joined_basis_with_task_against_the_exact_route",
                      "tests/test_nrgclustermps_api.py::"
-                     "test_cluster_poles_against_the_exact_shell")),
+                     "test_cluster_poles_against_the_exact_shell",
+                     # adaptive broadening (2026-12-20)
+                     "tests/test_nrg_adaptive_task.py::"
+                     "test_the_seed_of_a_whole_block_cluster_hand_over_is_"
+                     "the_exact_route",
+                     "tests/test_nrg_adaptive_task.py::"
+                     "test_a_deferred_task_with_and_without_the_derivative_"
+                     "arrays")),
 )
 
 CAPABILITIES = {}
