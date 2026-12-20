@@ -1008,9 +1008,7 @@ def iterate(start, eps, t, keep=400, flip=False, stop_tol=None, stop_nlev=16,
         _center_slopes(sl, DK, erel)
         sh.d, sh.slope_ambiguity = sl, amb
     if _lean is not None and len(eps):
-        sh = _lean.trim(sh, 0)
-        if dz is not None:
-            sh.d, sh.slope_ambiguity = sl, amb
+        sh = _lean.trim(sh, 0) # the slopes go with it (_Lean.trim)
     shells = [sh]
     F = start.F
     Fc = _baths(start)
@@ -1120,8 +1118,6 @@ def iterate(start, eps, t, keep=400, flip=False, stop_tol=None, stop_nlev=16,
                       for name, kept in carried.items()}
         if _lean is not None and not done and j < len(eps) - 1:
             sh = shells[-1] = _lean.trim(sh, len(shells) - 1, Ud=Ud)
-            if dz is not None:
-                sh.d, sh.slope_ambiguity = sl, amb
         if done:
             break
     shells[-1].stop = why
@@ -1579,10 +1575,10 @@ def _collector(dev, bins_per_decade, w_min, w_max):
 
 
 class _Ref(object):
-    """An array of a shell spilled to disk: its offset and shape."""
+    """An array of a shell spilled to disk: its offset, shape and dtype."""
 
-    def __init__(self, off, shape):
-        self.off, self.shape = off, shape
+    def __init__(self, off, shape, dtype=np.float64):
+        self.off, self.shape, self.dtype = off, shape, np.dtype(dtype)
 
 
 def _walk(obj, leaf):
@@ -1600,19 +1596,21 @@ class _Spilled(object):
     """Arrays of one shell in one file, read back through a memory map,
     so that only the shell in use is in memory. The file has no name
     (tempfile.TemporaryFile), so the system removes it when it is closed
-    or the process ends, also when the process is killed."""
+    or the process ends, also when the process is killed. The arrays are
+    float64, or int64 (the keys of the cells of adaptive broadening),
+    both of 8 bytes, read back as views of the map."""
 
     def __init__(self, directory, obj):
         import tempfile
         arrays, size = [], [0]
 
         def ref(a):
-            if a.dtype != np.float64:
-                raise TypeError("a spilled shell holds real arrays, got %s"
-                                % a.dtype)
+            if a.dtype not in (np.float64, np.int64):
+                raise TypeError("a spilled shell holds float64 or int64 "
+                                "arrays, got %s" % a.dtype)
             arrays.append(a)
             size[0] += a.size
-            return _Ref(size[0] - a.size, a.shape)
+            return _Ref(size[0] - a.size, a.shape, a.dtype)
         self.template = _walk(obj, ref)
         self.size = max(1, size[0])
         self.file = tempfile.TemporaryFile(prefix="nrgspectral-",
@@ -1626,8 +1624,13 @@ class _Spilled(object):
     def load(self):
         flat = np.memmap(self.file, dtype=float, mode="r",
                          shape=(self.size,))
-        return _walk(self.template, lambda r: flat[r.off:r.off + int(
-            np.prod(r.shape, dtype=int))].reshape(r.shape))
+
+        def leaf(r):
+            a = flat[r.off:r.off + int(np.prod(r.shape, dtype=int))]
+            if r.dtype != np.float64:
+                a = a.view(r.dtype)
+            return a.reshape(r.shape)
+        return _walk(self.template, leaf)
 
     def close(self):
         self.file.close()
@@ -1668,6 +1671,12 @@ class _Lean(object):
     With spill (a directory, or "" for the temporary directory of the
     system) the trimmed arrays go to one file per shell
     and are read back through a memory map.
+
+    With the slopes of adaptive broadening (iterate's dz) the trimmed
+    shell keeps d and slope_ambiguity, and with cells its discarded
+    pairs at T > 0 are binned in (frequency, r) cells, summed at the end
+    of trim. With spill, d and those cells go to the file of the shell
+    too, and _lean_poles reads them back from there.
 
     With dev (nrgdevice) the products of Z run on the device from the
     eigenvectors there (trim's Ud), and the discarded pairs are binned
@@ -1772,11 +1781,34 @@ class _Lean(object):
                                         np.array(M[ko:, :ki]), DD)
         store = dict(UK=UK, Z=Z, ops=lean)
         self.bytes += _nbytes(store)
+        d = getattr(sh, "d", None) # the slopes (adaptive broadening)
+        cells = {}
+        if self.cells:
+            # the cells of this shell are complete: summed once here, so
+            # that the pending groups of every shell do not wait for the
+            # Lehmann sum (the same sums in the same order as there)
+            for (m, name), col in self.bins.items():
+                if m == n and col.cells is not None:
+                    col.cells.flush()
+                    cells[name] = (col.cells.keys, col.cells.vals)
         if self.spill is not None:
+            # the slopes and the cells go to the file of the shell too
+            if d is not None:
+                store["d"] = d
+            if cells:
+                store["cells"] = cells
+                for name in cells:
+                    c = self.bins[(n, name)].cells
+                    c.keys, c.vals = None, None # read back by _lean_poles
             store = _Spilled(self.spill or None, store)
             self.files.append(store)
-        return _Shell(e=e, e0=sh.e0, de=sh.de, nk=nk, comps=sh.comps,
-                      omega=sh.omega, ops=kk, U=None, emin=emin, store=store)
+        out = _Shell(e=e, e0=sh.e0, de=sh.de, nk=nk, comps=sh.comps,
+                     omega=sh.omega, ops=kk, U=None, emin=emin, store=store)
+        if d is not None:
+            out.slope_ambiguity = sh.slope_ambiguity
+            if self.spill is None:
+                out.d = d
+        return out
 
 
 def _stored(sh):
@@ -1875,18 +1907,26 @@ def _lean_density_device(shells, T, RD, logC, dev):
     return RK
 
 
-def _sens(sh, n, lo, li, w, slopes, ro=slice(None), ri=slice(None)):
+def _sens(d, n, lo, li, w, slopes, ro=slice(None), ri=slice(None)):
     """The sensitivity r = |d_a - d_b|/|w| of the poles w of the block
-    pair (lo, li) of shell n (the rows ro and columns ri of the slopes),
-    or None without slopes. A pole at w = 0, or on a shell at or past
-    slopes["floor_shell"], takes r = 1."""
+    pair (lo, li) of shell n, d the slopes of that shell (the rows ro and
+    columns ri of them), or None without slopes. A pole at w = 0, or on a
+    shell at or past slopes["floor_shell"], takes r = 1."""
     if slopes is None:
         return None
     w = np.asarray(w)
     floor = slopes.get("floor_shell")
     if floor is not None and n >= floor:
         return np.ones(w.shape)
-    return _pair_sens(sh.d[lo][ro], sh.d[li][ri], w)
+    return _pair_sens(d[lo][ro], d[li][ri], w)
+
+
+def _shell_slopes_of(sh, st):
+    """The slopes of a trimmed shell: in its stored arrays when they were
+    spilled to disk (_Lean.trim), else on the shell; None without."""
+    if isinstance(st, dict) and "d" in st:
+        return st["d"]
+    return getattr(sh, "d", None)
 
 
 def _pair_sens(dlo, dli, w):
@@ -1924,6 +1964,7 @@ def _lean_poles(shells, start, lean, T, deg_tol, bins_per_decade, w_min,
         idx = {}
         if n == N:
             counts = None if bound is None else bound(sh.e)
+            dN = getattr(sh, "d", None)
             for name, col in by_op.items():
                 for (lo, li), M in sh.ops[name].items():
                     W = M*(M @ RN[li] + RN[lo] @ M)
@@ -1931,14 +1972,14 @@ def _lean_poles(shells, start, lean, T, deg_tol, bins_per_decade, w_min,
                         W = _take_peaks(col, sh.e, lo, li, W, counts)
                     if not binned:
                         w = sh.e[lo][:, None] - sh.e[li][None, :]
-                        r = _sens(sh, n, lo, li, w, slopes)
+                        r = _sens(dN, n, lo, li, w, slopes)
                         col.add(w.ravel(), W.ravel(),
                                 None if r is None else r.ravel())
                         continue
                     if (lo, li) not in idx or len(idx[(lo, li)]) != W.size:
                         w = sh.e[lo][:, None] - sh.e[li][None, :]
                         if cells:
-                            r = _sens(sh, n, lo, li, w, slopes)
+                            r = _sens(dN, n, lo, li, w, slopes)
                             idx[(lo, li)] = col.cell_index(w.ravel(),
                                                            r.ravel())
                         else:
@@ -1946,6 +1987,7 @@ def _lean_poles(shells, start, lean, T, deg_tol, bins_per_decade, w_min,
                     col.add_indexed(idx[(lo, li)], W.ravel())
             continue
         st = _stored(sh)
+        dn = _shell_slopes_of(sh, st)
         for name, col in by_op.items():
             for (lo, li), (KD, DK, DD) in st["ops"][name].items():
                 ko, ki = sh.nk[lo], sh.nk[li]
@@ -1969,9 +2011,9 @@ def _lean_poles(shells, start, lean, T, deg_tol, bins_per_decade, w_min,
                 w = np.concatenate([w1.ravel(), w2.ravel()])
                 rr = None
                 if slopes is not None and (cells or not binned):
-                    r1 = _sens(sh, n, lo, li, w1, slopes, slice(None, ko),
+                    r1 = _sens(dn, n, lo, li, w1, slopes, slice(None, ko),
                                slice(ki, None))
-                    r2 = _sens(sh, n, lo, li, w2, slopes, slice(ko, None),
+                    r2 = _sens(dn, n, lo, li, w2, slopes, slice(ko, None),
                                slice(None) if DD is not None
                                else slice(None, ki))
                     rr = np.concatenate([r1.ravel(), r2.ravel()])
@@ -1981,11 +2023,16 @@ def _lean_poles(shells, start, lean, T, deg_tol, bins_per_decade, w_min,
                     col.add_indexed(idx[key], W)
                 else:
                     col.add(w, W, rr)
-        del st
+        spilled = st.get("cells", {}) if isinstance(st, dict) else {}
         for name, col in by_op.items():
             dd = lean.bins.get((n, name))
             if dd is not None:
+                if name in spilled: # the cells of the disk store
+                    dd.cells.keys, dd.cells.vals = spilled[name]
                 col.absorb(dd, np.exp(logC[n] - sh.emin/T))
+                if name in spilled:
+                    dd.cells.keys = dd.cells.vals = None
+        del st, dn, spilled
     # every operator's poles once more for the sum: the sum of the bins,
     # or the raw poles of the operators one after the other, the order of
     # the full route
@@ -2396,7 +2443,7 @@ def _poles_full(start, shells, T, deg_tol, bins_per_decade, w_min, keep,
                 elif counts is not None:
                     W = _take_peaks(col, sh.e, lo, li, W, counts)
                 w = sh.e[lo][:, None] - sh.e[li][None, :]
-                r = _sens(sh, n, lo, li, w, slopes)
+                r = _sens(getattr(sh, "d", None), n, lo, li, w, slopes)
                 r = None if r is None else r.ravel()
                 col.add(w.ravel(), W.ravel(), r)
                 allc.add(w.ravel(), W.ravel(), r)
