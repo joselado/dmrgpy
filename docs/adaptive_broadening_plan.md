@@ -1039,7 +1039,29 @@ more on the head; the derivative arrays of `julia_live`
 (`session_poles(terms_d=)`), built but never run; a compressed dH/dx for
 the cost; and a bound for `window_sens`.
 
-## 16. What was read
+## 16. Phase 5, measured
+
+We will now see the measurement that decides the default. The script is
+`docs/adaptive_broadening/phase5.py`, the run at keep 1000 on D22 is
+`phase5_small.log`, and the production sizes run on Triton
+(`docs/adaptive_broadening/triton/`, job 22410059). The numbers and the
+decision follow when that run has ended.
+
+The cut of the thermal convolution changed during this phase. Above
+THERMAL_FAR T, `thermal_didv` now convolves only the poles that adaptive
+broadening narrows below max(THERMAL_FAR b, NARROW_FLOOR) T, with
+NARROW_FLOOR = 36, and reads the other poles as they are, like the fixed
+kernel. Before, it convolved every pole on a grid that spans most of the
+band, 30 times the cost of the fixed curve at T > 0. A first version cut
+at THERMAL_FAR b T alone, 9 T at b = 0.15, where a pole read without the
+tip is about 4% high at its own peak; the second read found 2.6e-2 of
+the peak on one twist and a step at 60 T. The floor keeps that error
+below 2.5e-3 of the peak of the pole. The Triton run started with the
+cut at 9 T, so its T > 0 cases are off by about 1e-2 of the peak on one
+twist at most, far below the differences between the kernels that it
+decides.
+
+## 17. What was read
 
 The NRG Ljubljana sources and the dmrgpy functions named above were
 read. Only searched: `matrix-chain.cc`, `capabilities.py`, and
