@@ -8838,9 +8838,9 @@ E_sub 8e-15 Delta, curves 3e-14 of the peak, truncated at keep 100 and
 300, at T = 0 and T = Delta/3. Cost on one spin with potential on the
 asymmetric band (two twists, T = 0, one core): 0.6 s and 0.54 GB
 against 1.7 s and 1.13 GB at keep 400, 3.6 s and 2.4 GB against 13.7 s
-and 5.7 GB at keep 1000, and 17.4 s and 8.4 GB at keep 2000, where the
-abelian run did not finish within 10 GB. The MPS head with a gap is phase 7 of
-the plan (`tests/test_nrg_pairing*.py`).
+and 5.7 GB at keep 1000, and 17.4 s and 8.4 GB at keep 2000 (the
+abelian labels were not measured alone there). The MPS head with a gap
+is phase 7 of the plan (`tests/test_nrg_pairing*.py`).
 
 ### 4.8g Several spins on a superconductor: the surrogate bath (`ysrtk/surrogate.py`)
 

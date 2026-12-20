@@ -258,8 +258,10 @@ local pair state, of even parity, so the partner of a level in the drift
 has the same label. The route is chosen from the record of the chain
 (pairing_route), and pairing_spectrum takes route="auto": the flat band
 with no dos and no potential scattering goes to Route A, the rest to
-Route B. At Delta = 0 Route B passes nothing of the gap, and its run is
-nrgspectral.chain_poles bit for bit. There every later site counts with
+Route B. At Delta = 0 Route B passes nothing of the gap, and its run on
+the abelian labels (su2=False) is nrgspectral.chain_poles bit for bit
+(on multiplets, the default at zero field, the same to rounding). There
+every later site counts with
 4 states at zero energy, the rule of the normal route, while any Delta
 != 0 counts eps_k as well, so on an asymmetric band at T > 0 the result
 jumps at Delta = 0 (9.7e-5 of the resolvent at n = 14, keep 100,

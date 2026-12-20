@@ -210,17 +210,14 @@ a Lorentzian on top of the continuum, as the ED route of
   default; a warning says when a YSR level still moves at the end.
 - `keep`: the states kept at each NRG step, 1000 by default; a warning
   says when the YSR energy still moves with it.
-- `nz`, `b`: the number of twisted meshes and the broadening in $\xi$, 4
-  and 0.4.
-- `T`: the temperature. At $T>0$ the result is $dI/dV$ with the Fermi
-  function of a normal tip.
+- `nz`, `b`: the number of twisted meshes (4) and the broadening in $\xi$ (0.4).
+- `T`: the temperature; at $T>0$ the result is $dI/dV$ with a normal tip.
 
 This needs spins 1/2 coupled by exchange, with one spin on the
-superconductor. A lead given by hand (`spin_chain_on_metal` with
-`wilson=(eps, t)`) may have any band, symmetric or not: the NRG then
-works on the chain as it is, without the rotation, once on its own sites
-and with no average over meshes. For other models, ED of a short chain is
-the reference.
+superconductor. On a lead given by hand (`wilson=(eps, t)` of
+`spin_chain_on_metal`) the band may be asymmetric: the NRG then runs on
+the chain itself, without the rotation and without twisted meshes. For
+other models, ED of a short chain is the reference.
 
 ## A ground state of definite parity
 

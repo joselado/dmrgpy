@@ -446,8 +446,8 @@ written.
   (`site_log_partition`, `spectral_poles(env_logz=)`). A decoupled tail
   with eps_k != 0 is exact to 6e-15 with it, 1.9e-3 off with Delta alone
   and 2.9e-4 off with the 4 states at zero energy of a normal chain.
-- "Bit for bit at Delta = 0" holds because the entry drops the modulus
-  at Delta = 0. The merged labels with no pairing give the charge route
+- "Bit for bit at Delta = 0" (on the abelian labels, su2=False) holds
+  because the entry drops the modulus at Delta = 0. The merged labels with no pairing give the charge route
   to 4e-14 of the resolvent only. At Delta = 0 the later sites count with
   4 states at zero energy, the rule of the normal route, and at any
   Delta != 0 with eps_k, so on an asymmetric band at T > 0 the result
@@ -510,7 +510,7 @@ T = 0, one core):
 |---|---|---|
 | 400 | 1.7 s, 1.13 GB | 0.6 s, 0.54 GB |
 | 1000 | 13.7 s, 5.70 GB | 3.6 s, 2.44 GB |
-| 2000 | did not finish within 10 GB | 17.4 s, 8.44 GB |
+| 2000 | not measured alone | 17.4 s, 8.44 GB |
 
 The memory of Route B grows fast with keep on both labels; where it
 goes was not measured.
@@ -526,10 +526,14 @@ untruncated chain (4 Wilson sites with one spin at zero field, 3 with
 two spins in a field) the subgap lines agree to 3.3e-15 in energy and
 4.4e-16 of the sum rule in weight, and the curve in the gap to 3.7e-14
 of its peak. A gapped Anderson level, a `dos` or a potential in the
-public entry need a builder that records them first.
+public entry need a builder that records them first. The Lambda the
+builder records for such a lead sets only the scale of the first shell:
+at Lambda 2, 4 and 8 on one chain, truncated at keep 100, the curve,
+E_sub and the drift were the same to the bit.
 
 Left: the anomalous function and a superconducting tip (phase 6, item
-E), and the MPS head (phase 7).
+E), the MPS head (phase 7), and a pairing with two or three baths on
+multiplets, which `nrgsu2.iterate(delta=)` takes but no test checks.
 
 ## 9. What was read
 

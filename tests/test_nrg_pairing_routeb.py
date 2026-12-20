@@ -376,7 +376,9 @@ def test_zero_gap_is_the_normal_route_bit_for_bit(T, B):
     """At Delta = 0 Route B keeps the labels (Q, 2Sz) and passes nothing
     of the gap, so on an asymmetric band its shells and poles on the
     abelian labels (su2=False) are those of nrgspectral.chain_poles, bit
-    for bit."""
+    for bit. The default run (su2="auto": multiplets at zero field, the
+    abelian labels of nrgsu2.cluster_shell in a field) gives the same
+    resolvent to rounding."""
     eps, t = asymmetric_chain(12)
     kw = dict(ns=1, n=12, JK=0.3, U=0.3, B=B, Lambda=4.0, keep=80, T=T,
               wilson=(eps, t))
@@ -389,6 +391,12 @@ def test_zero_gap_is_the_normal_route_bit_for_bit(T, B):
     for s in ("up", "dn"):
         for x, y in zip(r.by_operator[s], ref.by_operator[s]):
             assert np.array_equal(x, y)
+    _, _, ia = nrgpairing.routeb_poles(Delta=0.0, **kw)
+    assert ia["result"].su2 == (B == 0.0)
+    for s in ("up", "dn"):
+        ga = resolvent(*info["by_spin"][s])
+        gb = resolvent(*ia["by_spin"][s])
+        assert np.max(np.abs(ga - gb)) < 1e-12*np.max(np.abs(ga))
 
 
 @pytest.mark.parametrize("T", [0.0, 0.1])
