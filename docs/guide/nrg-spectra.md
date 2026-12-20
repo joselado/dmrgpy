@@ -165,16 +165,17 @@ $$
 with $d_{a\sigma}$ the annihilation operator of orbital $a$ with spin
 $\sigma$, $n_a$ its charge and $\tau^+$ the hop of an electron from $b$
 to $a$ with its spin. A splitting $\Delta$ of the two orbitals,
-$\Delta\tau^z$, acts on it as a field acts on a spin, and its static
-part $\chi_\tau$ is the response of $n_a-n_b$ to $\Delta$. When the
+$\Delta\tau^z$, acts on it as a field acts on a spin, and the static
+$\chi_\tau$ gives the response of the orbitals to it,
+$-\partial\langle n_a-n_b\rangle/\partial\Delta=2\chi_\tau$. When the
 two orbitals are degenerate, each on a metal of its own with the same
 coupling, and the interaction depends on the total charge only, the
 metals screen the spin and the orbital pseudospin together. This is the
 SU(4) Kondo effect, which transport through carbon nanotube dots shows,
 the two valleys being the two orbitals; a field along the tube splits
 them, on top of the Zeeman splitting of the spin. The spectra of $\tau$
-are then those of the spin of the two orbitals, pole for pole, since
-the NRG adds the sites of the two metals in turn and keeps them equal.
+are then those of the spin of the two orbitals, pole for pole, since the
+NRG adds the sites of the two metals in turn, alike.
 
 ```python
 from functools import reduce
@@ -194,8 +195,8 @@ print(nrgspectral.static_susceptibility(r, "t_tauz")
 The difference is zero at any `keep`, but $\chi_\tau$ is not converged:
 two metals multiply the states by 16 per pair of sites, and here it is
 51, 48, 67 and 65 at `keep` 200, 400, 600 and 1200. Check the curves of
-`nrgspectral.impurity_orbital_spectrum(es, st2, (0.05, 0.05), T)`
-against `keep`.
+`nrgspectral.impurity_orbital_spectrum(es, st2, (0.05, 0.05), T, D=1.0,
+Lambda=4.0, nz=8, b=0.3, keep=keep)` against `keep`.
 
 - `orbitals`: `{name: (a, b)}` of `dense_cluster_blocks`, the pairs of
   orbitals; `v` and `v2` name the orbitals on the two metals, and
@@ -238,9 +239,8 @@ print(info["static"][(0, 1)]["zz"]) # -10.8, the two spins anticorrelated
 - `ns`, `Js`, `JK`, `B`: the spins and their couplings, as in
   [The spin spectral function](#the-spin-spectral-function); `site`
   is the spin on the metal, the last one by default.
-- `cur[(i, j)]`, for $i\le j$: the components of a spin for the pair,
-  with $\chi''_{ji}=\chi''_{ij}$; `cur[(i, i)]` is the spectrum of spin
-  $i$ alone.
+- `cur[(i, j)]`, $i\le j$: the components of a spin for the pair, with
+  $\chi''_{ji}=\chi''_{ij}$; `cur[(i, i)]` is the spectrum of spin $i$.
 - `info["static"][(i, j)]`: $\chi_{ij}$, the response of spin $i$ to a
   field on spin $j$.
 

@@ -9816,10 +9816,12 @@ The Curie weight of a truncated run at T > 0 converges with keep, not
 to rounding. At JK = 0, T = 0.03 and Js = 0.3, the Curie weight of
 S^z_tot/N of the dimer (exactly <(S^z_tot)^2>/N of the isolated dimer,
 4.54e-5) is exact untruncated (1e-14) and 7.1% and 1.7% low at keep 200
-and 1000 on 12 Wilson sites: the thermal triplet is discarded early,
-and the full density matrix counts the later sites of its environment
-as free states. This holds for a single spin too; it was seen by the
-second read of the cross spectra and is left as it is.
+and 1000 on 12 Wilson sites. At keep 200 it is 1.5% low at T = 0.1 and
+0.34% low at T = 0.3, so the thermal population of the triplet comes out
+low by percents below T of about Js/3. The mechanism is not known; the
+spins alone go through the same route, so a single spin is likely
+affected too. Seen by the second read of the cross spectra, measured
+here, open.
 
 #### The spectral function of an orbital pseudospin (`impurity_orbital_spectrum`, 2026-12-20)
 

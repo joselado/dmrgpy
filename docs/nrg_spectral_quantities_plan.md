@@ -295,3 +295,7 @@ Taken on 2026-12-20 evening without a pick, for the author to read:
   answers.
 - The underscreened spin at T > 0 sits 0.006 to 0.011 above the T = 0
   law of its Curie weight down to T = 1e-20; open.
+- At T > 0 a truncated run gives the Curie weight of a decoupled spin
+  dimer (JK = 0, Js = 0.3, keep 200) 7.1%, 1.5% and 0.34% low at
+  T = 0.03, 0.1 and 0.3, exact untruncated; the mechanism is open, and
+  it touches every static susceptibility of the spin route at T > 0.
