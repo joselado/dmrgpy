@@ -199,7 +199,15 @@ _ROWS_BEFORE_GATE = (
                      "test_the_zeeman_peak_of_a_kondo_spin",
                      "tests/test_nrg_adaptive_broadening.py::"
                      "test_the_exact_route_of_ysr_is_that_of_stm_spectrum",
-                     # adaptive broadening of the DMRG head (2026-12-20)
+                     # phase 3: the stores, two spin channels
+                     "tests/test_nrg_adaptive_routes.py::"
+                     "test_stm_spectrum_gives_one_curve_on_every_store",
+                     "tests/test_nrg_adaptive_routes.py::"
+                     "test_two_spin_channels_on_the_pair_step_give_the_"
+                     "motion_of_their_poles",
+                     "tests/test_nrg_adaptive_routes.py::"
+                     "test_multiplets_take_the_seed_of_a_spin_cluster",
+                     # phase 4: the DMRG head (2026-12-20)
                      "tests/test_nrg_adaptive_task.py::"
                      "test_the_seed_of_a_complete_hand_over_is_the_exact_"
                      "route",
@@ -412,7 +420,29 @@ _ROWS_SINCE_GATE = (
                      "tests/test_nrg_adaptive_broadening.py::"
                      "test_cells_give_the_curve_of_the_raw_poles",
                      "tests/test_nrg_adaptive_broadening.py::"
-                     "test_the_resonant_level_against_the_continuum")),
+                     "test_the_resonant_level_against_the_continuum",
+                     # phase 3: the stores, several baths, multiplets
+                     "tests/test_nrg_adaptive_routes.py::"
+                     "test_every_store_gives_the_same_poles_and_"
+                     "sensitivities",
+                     "tests/test_nrg_adaptive_routes.py::"
+                     "test_three_baths_give_the_motion_of_their_poles",
+                     "tests/test_nrg_adaptive_routes.py::"
+                     "test_a_hamiltonian_that_is_its_own_derivative_with_"
+                     "several_baths",
+                     "tests/test_nrg_adaptive_routes.py::"
+                     "test_a_bath_at_zero_coupling_leaves_the_poles_of_the_"
+                     "others",
+                     "tests/test_nrg_adaptive_routes.py::"
+                     "test_impurity_didv_of_two_baths_with_the_second_at_"
+                     "zero_coupling",
+                     "tests/test_nrg_adaptive_routes.py::"
+                     "test_multiplets_carry_the_slopes_of_the_abelian_route",
+                     "tests/test_nrg_adaptive_routes.py::"
+                     "test_the_curves_of_several_baths_on_multiplets",
+                     "tests/test_nrg_adaptive_broadening.py::"
+                     "test_the_route_on_multiplets_gives_the_adaptive_"
+                     "curve")),
     # 4. The STM spectrum with a superconducting bath by the exact NRG,
     # Route A of docs/nrg_pairing_plan.md (nrgpairing.py): the rotated
     # frame at particle-hole symmetry, where the pairing is a staggered
@@ -425,13 +455,21 @@ _ROWS_SINCE_GATE = (
     # d^dag + q f^dag_0 and a two-orbital cluster, at T = 0 and T > 0,
     # on spin multiplets against the abelian labels, and the subgap
     # energy against DMRG sector solves on 20 sites. Experimental
-    # until the author reads its gate; Route B (the general one) is not
-    # built.
+    # until the author reads its gate. Route B, the general one (the
+    # labels (Q mod 2, 2Sz), for an asymmetric band, potential scattering
+    # or an Anderson level at any eps_d), runs through routeb_poles,
+    # routeb_anderson_poles and pairing_spectrum(route=), on spin
+    # multiplets (Q mod 2, 2S) at zero field, checked against dense ED of
+    # the physical model, against Route A on the flat band and against
+    # its abelian labels; the public entry of ysr takes it for a lead
+    # given by hand (spin_chain_on_metal(wilson=)), checked against ED.
     Capability("stm.nrg_pairing", 4, (_A, _A, _A),
                functions=("nrgpairing:pairing_poles",
                           "nrgpairing:pairing_spectrum",
                           "nrgpairing:cluster_pairing_poles",
-                          "nrgpairing:chain_stm_spectrum"),
+                          "nrgpairing:chain_stm_spectrum",
+                          "nrgpairing:routeb_poles",
+                          "nrgpairing:routeb_anderson_poles"),
                experimental=True,
                gate=("tests/test_nrg_pairing.py::"
                      "test_untruncated_route_a_equals_physical_ed",
@@ -452,7 +490,17 @@ _ROWS_SINCE_GATE = (
                      "tests/test_nrg_pairing_stm.py::"
                      "test_route_a_against_dmrg_at_a_larger_size",
                      "tests/test_nrg_pairing_stm.py::"
-                     "test_the_public_route_on_a_short_chain_is_ed")),
+                     "test_the_public_route_on_a_short_chain_is_ed",
+                     "tests/test_nrg_pairing_routeb.py::"
+                     "test_untruncated_route_b_equals_physical_ed",
+                     "tests/test_nrg_pairing_routeb.py::"
+                     "test_anderson_vertex_with_q_against_physical_ed",
+                     "tests/test_nrg_pairing_routeb.py::"
+                     "test_route_a_and_route_b_give_one_curve",
+                     "tests/test_nrg_pairing_routeb.py::"
+                     "test_route_b_on_multiplets_is_the_abelian_route_b",
+                     "tests/test_nrg_pairing_stm.py::"
+                     "test_a_lead_given_by_hand_is_route_b_and_ed")),
     # 4. The same cluster with an MPS head in place of the exact first
     # shell (nrgclustermps.py): DMRG in (Nf, 2Sz) sectors on the cluster
     # and the first Wilson sites, handed over to the NRG tail. Needs

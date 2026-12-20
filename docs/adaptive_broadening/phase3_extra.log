@@ -1,0 +1,7 @@
+# d22run: job 2145 starts after 0 s: 4 GB, cpus 6, card 0 GB
+pair step, second bath at Gamma = 0, T 0: multiplets against abelian 7.5e-14
+pair step, second bath at Gamma = 0, T 0.002: multiplets against abelian 7.5e-14
+2 baths, interleaved, dI/dV on multiplets against abelian 2.7e-14 of the peak
+3 baths, interleaved, dI/dV on multiplets against abelian 4.6e-15 of the peak
+done in 3 s
+# d22run: job 2145 exit 0 after 3 s, peak 0.28 of 4 GB

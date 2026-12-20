@@ -5179,3 +5179,32 @@ change at keep/2 was 1.6 to 57 times the error against keep 2000, and at
 keep 1000 it was at most 1.9e-6 Delta on nine models; the four runs the
 review of phase 2 found silent (errors 2.6e-4 to 6.7e-2 Delta) now warn.
 The curve itself does not move.
+
+## The 2026-12-20 STM spectrum with a gap by NRG on any band (Route B)
+
+Two calls that raised now return. `ysr.get_stm_spectrum(fc, es,
+submode="NRG")` on `spin_chain_on_metal` with one spin on one lead given
+by hand (`wilson=(eps, t)`) with a gap raised ("a band given by hand");
+it now runs Route B of `docs/nrg_pairing_plan.md`, the physical chain
+with the labels (Q mod 2, 2Sz), once on the sites of the chain, whatever
+its eps_n, and agrees with ED of a short chain to 4e-14 of the peak. The
+twists do not apply there: `nz` is None by default, 4 on a recorded band
+as before and 1 on a lead given by hand, where a larger `nz` raises.
+`nrgpairing.pairing_spectrum(wilson=(eps, t))` with |eps_n|/|t_n| above
+`EPS_ROUNDING` raised in `rotated_chain` under `route="auto"`; it now
+takes Route B with a warning, and `route="A"` still raises. No result of
+Route A or of the normal NRG moves: without a pairing `nrgsu2` and
+`nrgspectral` give the same arrays to the bit.
+
+## The 2026-12-20 adaptive broadening on spin multiplets
+
+`nrgspectral.impurity_poles` and `impurity_didv` with `adaptive=True` on
+a shell with the spin symmetry now run on multiplets at `su2="auto"`,
+with one, two or three baths, as they do without adaptive. Before, they
+warned and took the abelian route. The poles and their sensitivities are
+those of the abelian route to rounding: 9e-15 to 3.8e-13 of the
+resolvents of W and of W r on the test clusters, keep 120 to 1000, so the
+curves move only by rounding, and the warning is gone. `su2=True` with
+`adaptive=True` no longer raises. Without `adaptive` no array moves: the
+fixed routes, abelian and on multiplets, Route A and Route B, give the
+same arrays to the bit.

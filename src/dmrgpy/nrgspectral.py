@@ -55,7 +55,9 @@ when its onsite energy scales with omega_n. A chain whose onsite
 energies do not, as the staggered energies of a gapped bath in the
 rotated frame (nrgpairing), passes them as env_eps to spectral_poles,
 and every later site k then counts with its own partition function
-(1 + exp(-eps_k/T))^2 (_environment). At
+(1 + exp(-eps_k/T))^2 (_environment); env_logz gives the log of that
+function for any site, as Route B of nrgpairing needs for a site with
+a pairing. At
 T = 0 rho is the equal mixture of the ground manifold of the last shell,
 the states within deg_tol*omega_N of its ground energy, which on a
 symmetric band can hold several values of Q.
@@ -116,7 +118,8 @@ import warnings
 import numpy as np
 
 from . import capabilities, nrgdevice, wilsonchain
-from .nrgthermo import _NLOC, _S2LOC, _CLOC, _components, _block_hamiltonian
+from .nrgthermo import (_NLOC, _S2LOC, _CLOC, _components,
+                        _block_hamiltonian, _shifted)
 
 LOG4 = np.log(4.0)
 DEG_TOL = 1e-4 # ground manifold at T = 0: within DEG_TOL*omega_N (module docstring)
@@ -476,7 +479,7 @@ def channel_spin_shell(Hc, labels, spins, J, tips=None, eps0=0.0,
 
 
 def _shell_from_dense(H, labels, c, ops, shift, omega, info=None, anti=None,
-                      block_tol=1e-12, c2=None, dH=None):
+                      block_tol=1e-12, c2=None, mod=None, dH=None):
     """Block-diagonalize a dense shell Hamiltonian H by the labels of its
     basis and write f (c[s], the last site) and the operators in the
     eigenbasis. anti ({name: dense matrix}) is the anticommutator of each
@@ -485,6 +488,9 @@ def _shell_from_dense(H, labels, c, ops, shift, omega, info=None, anti=None,
     shell. H may couple two labels by at most block_tol relative to its
     largest element, and that part is dropped (info["off_block"]). c2:
     f of the last site of a second channel (StartShell.F2), or None.
+    mod (2 on Route B of docs/nrg_pairing_plan.md): the labels are
+    (Q mod 2, 2Sz) and are added by _shifted with it, and the shell
+    records it in info["charge_mod"], which iterate reads.
     dH (None by default): dH/dx in the same basis, the seed of the
     slopes (StartShell.D), rotated block by block as H; its part between
     two labels is dropped as that of H (info["off_block_dH"])."""
@@ -502,6 +508,8 @@ def _shell_from_dense(H, labels, c, ops, shift, omega, info=None, anti=None,
                            "diagonal in (Q, 2Sz): %.2e off the blocks" % off)
     info = {} if info is None else dict(info)
     info["off_block"] = off
+    if mod is not None:
+        info["charge_mod"] = mod
     E, V = {}, {}
     for lab, ix in idx.items():
         e, v = np.linalg.eigh(H[np.ix_(ix, ix)])
@@ -510,7 +518,7 @@ def _shell_from_dense(H, labels, c, ops, shift, omega, info=None, anti=None,
     def blocks(O, dlab):
         out = {}
         for li, ixi in idx.items():
-            lo = (li[0] + dlab[0], li[1] + dlab[1])
+            lo = _shifted(li, dlab, mod)
             if lo not in idx:
                 continue
             M = O[np.ix_(idx[lo], ixi)]
@@ -563,7 +571,8 @@ def _truncate(e, keep, omega):
     return {lab: int(np.sum(v <= ecut)) for lab, v in e.items()}
 
 
-def _carry(blocks, nk, comps, U, shift, dev=None, Ud=None, kept_next=None):
+def _carry(blocks, nk, comps, U, shift, dev=None, Ud=None, kept_next=None,
+           mod=None):
     """An operator on the first sites, O x 1 in the product basis of the
     next shell, between all its eigenstates. blocks are the matrices of
     the previous shell (all states), of which the kept ones are used.
@@ -578,17 +587,19 @@ def _carry(blocks, nk, comps, U, shift, dev=None, Ud=None, kept_next=None):
     only) leaves the discarded-discarded block of every product zero and
     never forms it (_without_discarded_pairs): iterate passes it at
     T = 0 on the lean storage, where _Lean.trim reads the other three
-    blocks only, and carries the last shell again without it."""
+    blocks only, and carries the last shell again without it.
+
+    mod: the labels are added by _shifted with it (Route B)."""
     out = {}
     pos = {lab: {(l, a): (o, k) for l, a, o, k in cl}
            for lab, (cl, d) in comps.items()}
     for li, (cl, d) in comps.items():
-        lo = (li[0] + shift[0], li[1] + shift[1])
+        lo = _shifted(li, shift, mod)
         if lo not in comps:
             continue
         pieces = []
         for l, a, o, k in cl:
-            lp = (l[0] + shift[0], l[1] + shift[1])
+            lp = _shifted(l, shift, mod)
             if (lp, a) not in pos[lo] or (lp, l) not in blocks:
                 continue
             o2, k2 = pos[lo][(lp, a)]
@@ -629,17 +640,19 @@ def _without_discarded_pairs(L, R, ko, ki):
     return M
 
 
-def _site_f(comps, U, nk, dev=None, Ud=None):
+def _site_f(comps, U, nk, dev=None, Ud=None, mod=None):
     """<lower|f_{N s}|upper> of the site just added, between kept states,
     with the Jordan-Wigner sign (-1)^Q of the old state. The matrix in the
     product basis is a sum of signed identity blocks, so it is applied as
     row slices of the two eigenvector sets, stacked into one product, on
     the device for a product of at least nrgdevice.FLOP_MIN multiply-adds
-    when dev and Ud (the eigenvectors on it) are given."""
+    when dev and Ud (the eigenvectors on it) are given. mod: the labels
+    are added by _shifted with it (Route B), and the sign is still read
+    from the first entry modulo 2."""
     F = {1: {}, -1: {}}
     for s in (1, -1):
         for lab, k in nk.items():
-            lab2 = (lab[0] - 1, lab[1] - s)
+            lab2 = _shifted(lab, (-1, -s), mod)
             if k == 0 or nk.get(lab2, 0) == 0:
                 continue
             cl, d = comps[lab]
@@ -917,9 +930,41 @@ def _channel_plan(start, n, stop_tol=None, device=None, step="pair",
     return [j % 2 for j in range(n)], [j % 2 == 1 for j in range(n)]
 
 
+def _pairing_mod(start, eps, delta, dz, device):
+    """The modulus of the first label entry for iterate: 2 with a pairing
+    (delta given), None without. Refuses a delta of the wrong length, the
+    slopes and the device with it, a start shell whose labels are not
+    (Q mod 2, 2Sz) with it, and such a shell without it."""
+    marked = start.info.get("charge_mod") is not None
+    if delta is None:
+        if marked:
+            raise ValueError("the start shell has the labels (Q mod 2, 2Sz) "
+                             "of a pairing (Route B), so iterate needs delta=,"
+                             " one pairing per added site (zeros for none)")
+        return None
+    if np.shape(delta) != np.shape(eps):
+        raise ValueError("delta needs one pairing per added site, %d, got "
+                         "shape %r" % (len(eps), np.shape(delta)))
+    if dz is not None:
+        raise ValueError("the slopes (dz) are not carried with a pairing "
+                         "(delta): they read H as the diagonal plus the "
+                         "hopping")
+    if device is not None:
+        raise ValueError("a pairing (delta) runs on the host only, got "
+                         "device=%r" % (device,))
+    bad = sorted({lab[0] for lab in start.E if lab[0] not in (0, 1)})
+    if bad or not marked:
+        raise ValueError("a pairing (delta) needs a start shell with the "
+                         "labels (Q mod 2, 2Sz) (_shell_from_dense with "
+                         "mod=2, fermion_impurity_shell with parity=True)%s"
+                         % ("; this one has Q = %s" % bad if bad else ""))
+    return 2
+
+
 def iterate(start, eps, t, keep=400, flip=False, stop_tol=None, stop_nlev=16,
             stop_extra=4, stop_omega=None, keep0=KEEP0_SAME, _lean=None,
-            device=None, step="pair", channels=None, dz=None, seed=None):
+            device=None, step="pair", channels=None, dz=None, seed=None,
+            delta=None):
     """The forward pass: from the StartShell start, add one site per
     (eps[k], t[k]), t[k] the hopping from the last site of the previous
     shell to the new one. Returns the list of _Shell, start first.
@@ -996,9 +1041,25 @@ def iterate(start, eps, t, keep=400, flip=False, stop_tol=None, stop_nlev=16,
     its states and slope_ambiguity, both relative to its ground state.
     seed is the derivative of the onsite energy of the last site of each
     bath channel of the start shell (_start_slopes; None when the start
-    shell holds no Wilson site). On the host only."""
+    shell holds no Wilson site). On the host only.
+
+    A pairing (Route B of docs/nrg_pairing_plan.md). delta, one value per
+    added site, adds delta[k] (c^dag_up c^dag_dn + h.c.) on the site of
+    eps[k] (_block_hamiltonian). The pairing changes the charge by two, so
+    with delta the labels are (Q mod 2, 2Sz), added modulo 2 in the first
+    entry (_shifted), and the Jordan-Wigner sign of f_{N+1} is still
+    (-1)^Q of the old state, read from that entry. The start shell must
+    carry such labels (_shell_from_dense with mod=2, or
+    fermion_impurity_shell with parity=True, which record
+    info["charge_mod"]), and such a shell needs delta (zeros for no
+    pairing). With delta None the pass is the one of the labels (Q, 2Sz),
+    bit for bit. The slopes (dz) and the device are refused with delta."""
     if len(eps) != len(t):
         raise ValueError("iterate needs one hopping per added site")
+    mod = _pairing_mod(start, eps, delta, dz, device)
+    # the modulus goes to the label arithmetic only when there is one, so
+    # that the calls without it are those of the labels (Q, 2Sz) as they were
+    pm = {} if mod is None else {"mod": mod}
     if dz is not None:
         deps, dts = (np.asarray(x, dtype=float) for x in dz)
         if deps.shape != np.shape(eps) or dts.shape != np.shape(t):
@@ -1028,9 +1089,7 @@ def iterate(start, eps, t, keep=400, flip=False, stop_tol=None, stop_nlev=16,
         _center_slopes(sl, DK, erel)
         sh.d, sh.slope_ambiguity = sl, amb
     if _lean is not None and len(eps):
-        sh = _lean.trim(sh, 0)
-        if dz is not None:
-            sh.d, sh.slope_ambiguity = sl, amb
+        sh = _lean.trim(sh, 0) # the slopes go with it (_Lean.trim)
     shells = [sh]
     F = start.F
     Fc = _baths(start)
@@ -1053,12 +1112,13 @@ def iterate(start, eps, t, keep=400, flip=False, stop_tol=None, stop_nlev=16,
                   for key, M in F[s].items()
                   if key[0] in kE and key[1] in kE}
               for s in (1, -1)}
-        comps = _components(kE)
+        comps = _components(kE, **pm)
         old = {"E": kE, "F": kF}
         eig, Ud = {}, None
         if dev is None:
+            pk = pm if delta is None else dict(pm, delta=delta[j])
             for new, (cl, d) in comps.items():
-                H = _block_hamiltonian(old, cl, d, ek, "hop", tk)
+                H = _block_hamiltonian(old, cl, d, ek, "hop", tk, **pk)
                 eig[new] = _eigh(H)
         else:
             Ud = {}
@@ -1085,14 +1145,14 @@ def iterate(start, eps, t, keep=400, flip=False, stop_tol=None, stop_nlev=16,
                     if nk.get(key[0], 0) > 0 and nk.get(key[1], 0) > 0}
             if t0:
                 ops[name] = _carry(kept, nk, comps, U, start.shift[name],
-                                   kept_next=nk_new)
+                                   kept_next=nk_new, **pm)
                 carried[name] = kept
                 continue
             ops[name] = _carry(kept, nk, comps, U, start.shift[name],
-                               dev=dev, Ud=Ud)
+                               dev=dev, Ud=Ud, **pm)
         if _lean is not None:
             sh.ops = None # its kept-kept blocks, read by _carry just above
-        F = _site_f(comps, U, nk_new, dev=dev, Ud=Ud)
+        F = _site_f(comps, U, nk_new, dev=dev, Ud=Ud, **pm)
         if Fc is not None:
             # the other chains: their last sites, carried, as long as a
             # later site hops to them
@@ -1108,7 +1168,8 @@ def iterate(start, eps, t, keep=400, flip=False, stop_tol=None, stop_nlev=16,
                 Fc[o] = {s: _carry({key: M for key, M in Fc[o][s].items()
                                     if nk.get(key[0], 0) > 0
                                     and nk.get(key[1], 0) > 0},
-                                   nk, comps, Uk, (-1, -s)) for s in (1, -1)}
+                                   nk, comps, Uk, (-1, -s), **pm)
+                         for s in (1, -1)}
             Fc[chan[j]] = F if ends.get(chan[j], -1) > j else None
         sh = _Shell(e=erel, e0=sh.e0 + e0, de=e0, nk=nk_new, U=U, comps=comps,
                     ops=ops, omega=omega)
@@ -1136,12 +1197,11 @@ def iterate(start, eps, t, keep=400, flip=False, stop_tol=None, stop_nlev=16,
                     countdown -= 1
         if carried and (done or j == len(eps) - 1):
             # the last shell is read whole (_lean_poles): the full carry
-            sh.ops = {name: _carry(kept, nk, comps, U, start.shift[name])
+            sh.ops = {name: _carry(kept, nk, comps, U, start.shift[name],
+                                   **pm)
                       for name, kept in carried.items()}
         if _lean is not None and not done and j < len(eps) - 1:
             sh = shells[-1] = _lean.trim(sh, len(shells) - 1, Ud=Ud)
-            if dz is not None:
-                sh.d, sh.slope_ambiguity = sl, amb
         if done:
             break
     shells[-1].stop = why
@@ -1157,16 +1217,17 @@ def _environment(shells, T):
     """The log of the number of states of the sites after shell n, for
     every n, weighted by their Boltzmann factors: (N-n) ln 4, each later
     site 4 states at zero energy, unless every shell after the first
-    carries env_eps, the onsite energy of the site it added
-    (spectral_poles(env_eps=)); then sum over the later sites k of
-    2 ln(1 + exp(-eps_k/T)). The energies are those of the shells: an
-    empty site has energy 0 and a site holds eps_k N_k, so a constant
-    such as the -1 of N - 1 stays with the caller (nrgpairing)."""
+    carries env_lz, the log of the partition function at T of the site
+    it added alone (spectral_poles(env_logz=), or env_eps, the special
+    case 2 ln(1 + exp(-eps_k/T)) of an onsite energy); then the sum of
+    env_lz over the later sites k. The energies are those of the shells:
+    an empty site has energy 0 and a site holds its own terms, so a
+    constant such as the -1 of N - 1 stays with the caller (nrgpairing)."""
     N = len(shells) - 1
-    eps = [getattr(sh, "env_eps", None) for sh in shells[1:]]
-    if N == 0 or any(e is None for e in eps):
+    lz = [getattr(sh, "env_lz", None) for sh in shells[1:]]
+    if N == 0 or any(x is None for x in lz):
         return [(N - n)*LOG4 for n in range(N + 1)]
-    lz = 2.0*np.logaddexp(0.0, -np.asarray(eps, dtype=float)/T)
+    lz = np.asarray(lz, dtype=float)
     return list(np.concatenate([np.cumsum(lz[::-1])[::-1], [0.0]]))
 
 
@@ -1599,10 +1660,10 @@ def _collector(dev, bins_per_decade, w_min, w_max):
 
 
 class _Ref(object):
-    """An array of a shell spilled to disk: its offset and shape."""
+    """An array of a shell spilled to disk: its offset, shape and dtype."""
 
-    def __init__(self, off, shape):
-        self.off, self.shape = off, shape
+    def __init__(self, off, shape, dtype=np.float64):
+        self.off, self.shape, self.dtype = off, shape, np.dtype(dtype)
 
 
 def _walk(obj, leaf):
@@ -1620,19 +1681,21 @@ class _Spilled(object):
     """Arrays of one shell in one file, read back through a memory map,
     so that only the shell in use is in memory. The file has no name
     (tempfile.TemporaryFile), so the system removes it when it is closed
-    or the process ends, also when the process is killed."""
+    or the process ends, also when the process is killed. The arrays are
+    float64, or int64 (the keys of the cells of adaptive broadening),
+    both of 8 bytes, read back as views of the map."""
 
     def __init__(self, directory, obj):
         import tempfile
         arrays, size = [], [0]
 
         def ref(a):
-            if a.dtype != np.float64:
-                raise TypeError("a spilled shell holds real arrays, got %s"
-                                % a.dtype)
+            if a.dtype not in (np.float64, np.int64):
+                raise TypeError("a spilled shell holds float64 or int64 "
+                                "arrays, got %s" % a.dtype)
             arrays.append(a)
             size[0] += a.size
-            return _Ref(size[0] - a.size, a.shape)
+            return _Ref(size[0] - a.size, a.shape, a.dtype)
         self.template = _walk(obj, ref)
         self.size = max(1, size[0])
         self.file = tempfile.TemporaryFile(prefix="nrgspectral-",
@@ -1646,8 +1709,13 @@ class _Spilled(object):
     def load(self):
         flat = np.memmap(self.file, dtype=float, mode="r",
                          shape=(self.size,))
-        return _walk(self.template, lambda r: flat[r.off:r.off + int(
-            np.prod(r.shape, dtype=int))].reshape(r.shape))
+
+        def leaf(r):
+            a = flat[r.off:r.off + int(np.prod(r.shape, dtype=int))]
+            if r.dtype != np.float64:
+                a = a.view(r.dtype)
+            return a.reshape(r.shape)
+        return _walk(self.template, leaf)
 
     def close(self):
         self.file.close()
@@ -1688,6 +1756,12 @@ class _Lean(object):
     With spill (a directory, or "" for the temporary directory of the
     system) the trimmed arrays go to one file per shell
     and are read back through a memory map.
+
+    With the slopes of adaptive broadening (iterate's dz) the trimmed
+    shell keeps d and slope_ambiguity, and with cells its discarded
+    pairs at T > 0 are binned in (frequency, r) cells, summed at the end
+    of trim. With spill, d and those cells go to the file of the shell
+    too, and _lean_poles reads them back from there.
 
     With dev (nrgdevice) the products of Z run on the device from the
     eigenvectors there (trim's Ud), and the discarded pairs are binned
@@ -1792,11 +1866,34 @@ class _Lean(object):
                                         np.array(M[ko:, :ki]), DD)
         store = dict(UK=UK, Z=Z, ops=lean)
         self.bytes += _nbytes(store)
+        d = getattr(sh, "d", None) # the slopes (adaptive broadening)
+        cells = {}
+        if self.cells:
+            # the cells of this shell are complete: summed once here, so
+            # that the pending groups of every shell do not wait for the
+            # Lehmann sum (the same sums in the same order as there)
+            for (m, name), col in self.bins.items():
+                if m == n and col.cells is not None:
+                    col.cells.flush()
+                    cells[name] = (col.cells.keys, col.cells.vals)
         if self.spill is not None:
+            # the slopes and the cells go to the file of the shell too
+            if d is not None:
+                store["d"] = d
+            if cells:
+                store["cells"] = cells
+                for name in cells:
+                    c = self.bins[(n, name)].cells
+                    c.keys, c.vals = None, None # read back by _lean_poles
             store = _Spilled(self.spill or None, store)
             self.files.append(store)
-        return _Shell(e=e, e0=sh.e0, de=sh.de, nk=nk, comps=sh.comps,
-                      omega=sh.omega, ops=kk, U=None, emin=emin, store=store)
+        out = _Shell(e=e, e0=sh.e0, de=sh.de, nk=nk, comps=sh.comps,
+                     omega=sh.omega, ops=kk, U=None, emin=emin, store=store)
+        if d is not None:
+            out.slope_ambiguity = sh.slope_ambiguity
+            if self.spill is None:
+                out.d = d
+        return out
 
 
 def _stored(sh):
@@ -1895,18 +1992,26 @@ def _lean_density_device(shells, T, RD, logC, dev):
     return RK
 
 
-def _sens(sh, n, lo, li, w, slopes, ro=slice(None), ri=slice(None)):
+def _sens(d, n, lo, li, w, slopes, ro=slice(None), ri=slice(None)):
     """The sensitivity r = |d_a - d_b|/|w| of the poles w of the block
-    pair (lo, li) of shell n (the rows ro and columns ri of the slopes),
-    or None without slopes. A pole at w = 0, or on a shell at or past
-    slopes["floor_shell"], takes r = 1."""
+    pair (lo, li) of shell n, d the slopes of that shell (the rows ro and
+    columns ri of them), or None without slopes. A pole at w = 0, or on a
+    shell at or past slopes["floor_shell"], takes r = 1."""
     if slopes is None:
         return None
     w = np.asarray(w)
     floor = slopes.get("floor_shell")
     if floor is not None and n >= floor:
         return np.ones(w.shape)
-    return _pair_sens(sh.d[lo][ro], sh.d[li][ri], w)
+    return _pair_sens(d[lo][ro], d[li][ri], w)
+
+
+def _shell_slopes_of(sh, st):
+    """The slopes of a trimmed shell: in its stored arrays when they were
+    spilled to disk (_Lean.trim), else on the shell; None without."""
+    if isinstance(st, dict) and "d" in st:
+        return st["d"]
+    return getattr(sh, "d", None)
 
 
 def _pair_sens(dlo, dli, w):
@@ -1944,6 +2049,7 @@ def _lean_poles(shells, start, lean, T, deg_tol, bins_per_decade, w_min,
         idx = {}
         if n == N:
             counts = None if bound is None else bound(sh.e)
+            dN = getattr(sh, "d", None)
             for name, col in by_op.items():
                 for (lo, li), M in sh.ops[name].items():
                     W = M*(M @ RN[li] + RN[lo] @ M)
@@ -1951,14 +2057,14 @@ def _lean_poles(shells, start, lean, T, deg_tol, bins_per_decade, w_min,
                         W = _take_peaks(col, sh.e, lo, li, W, counts)
                     if not binned:
                         w = sh.e[lo][:, None] - sh.e[li][None, :]
-                        r = _sens(sh, n, lo, li, w, slopes)
+                        r = _sens(dN, n, lo, li, w, slopes)
                         col.add(w.ravel(), W.ravel(),
                                 None if r is None else r.ravel())
                         continue
                     if (lo, li) not in idx or len(idx[(lo, li)]) != W.size:
                         w = sh.e[lo][:, None] - sh.e[li][None, :]
                         if cells:
-                            r = _sens(sh, n, lo, li, w, slopes)
+                            r = _sens(dN, n, lo, li, w, slopes)
                             idx[(lo, li)] = col.cell_index(w.ravel(),
                                                            r.ravel())
                         else:
@@ -1966,6 +2072,7 @@ def _lean_poles(shells, start, lean, T, deg_tol, bins_per_decade, w_min,
                     col.add_indexed(idx[(lo, li)], W.ravel())
             continue
         st = _stored(sh)
+        dn = _shell_slopes_of(sh, st)
         for name, col in by_op.items():
             for (lo, li), (KD, DK, DD) in st["ops"][name].items():
                 ko, ki = sh.nk[lo], sh.nk[li]
@@ -1989,9 +2096,9 @@ def _lean_poles(shells, start, lean, T, deg_tol, bins_per_decade, w_min,
                 w = np.concatenate([w1.ravel(), w2.ravel()])
                 rr = None
                 if slopes is not None and (cells or not binned):
-                    r1 = _sens(sh, n, lo, li, w1, slopes, slice(None, ko),
+                    r1 = _sens(dn, n, lo, li, w1, slopes, slice(None, ko),
                                slice(ki, None))
-                    r2 = _sens(sh, n, lo, li, w2, slopes, slice(ko, None),
+                    r2 = _sens(dn, n, lo, li, w2, slopes, slice(ko, None),
                                slice(None) if DD is not None
                                else slice(None, ki))
                     rr = np.concatenate([r1.ravel(), r2.ravel()])
@@ -2001,11 +2108,16 @@ def _lean_poles(shells, start, lean, T, deg_tol, bins_per_decade, w_min,
                     col.add_indexed(idx[key], W)
                 else:
                     col.add(w, W, rr)
-        del st
+        spilled = st.get("cells", {}) if isinstance(st, dict) else {}
         for name, col in by_op.items():
             dd = lean.bins.get((n, name))
             if dd is not None:
+                if name in spilled: # the cells of the disk store
+                    dd.cells.keys, dd.cells.vals = spilled[name]
                 col.absorb(dd, np.exp(logC[n] - sh.emin/T))
+                if name in spilled:
+                    dd.cells.keys = dd.cells.vals = None
+        del st, dn, spilled
     # every operator's poles once more for the sum: the sum of the bins,
     # or the raw poles of the operators one after the other, the order of
     # the full route
@@ -2118,7 +2230,8 @@ def spectral_poles(start, eps, t, keep=400, T=0.0, flip=None,
                    stop_omega=None, keep0=KEEP0_SAME, store="lean",
                    spill_dir=None, device=None, step="pair", channels=None,
                    env_eps=None, adaptive=False, dz=None, seed=None,
-                   gap=0.0, gap_bins=None, bound=None):
+                   gap=0.0, gap_bins=None, bound=None, env_logz=None,
+                   delta=None):
     """Poles of A(w) of every operator of start (a StartShell) on the
     chain that continues it with the onsite energies eps and hoppings t
     (t[k] links the last site of the previous shell to the site of
@@ -2168,7 +2281,15 @@ def spectral_poles(start, eps, t, keep=400, T=0.0, flip=None,
     full density matrix at T > 0 then counts in the environment of the
     earlier shells (_environment). None counts every later site as 4
     states at zero energy, the rule of a normal chain, whose eps_n are
-    of the order of t_n and neglected with the hoppings.
+    of the order of t_n and neglected with the hoppings. env_logz (None
+    by default, not with env_eps) is the general form: a function of T
+    that returns, for every added site, the log of the partition function
+    of that site alone, its own terms with an empty site at zero energy;
+    env_eps is the case env_logz(T) = 2 ln(1 + exp(-env_eps/T)).
+
+    delta (None by default) is one pairing per added site, Route B of
+    docs/nrg_pairing_plan.md (iterate): the start shell then has the
+    labels (Q mod 2, 2Sz), and so does the result.
 
     adaptive=True also returns the sensitivity of every pole, sens, next
     to omega and weight (and sens_by_operator), for the adaptive
@@ -2255,13 +2376,18 @@ def spectral_poles(start, eps, t, keep=400, T=0.0, flip=None,
     if T < 0.0:
         raise ValueError("T must be >= 0, got %r" % (T,))
     if env_eps is not None:
+        if env_logz is not None:
+            raise ValueError("give env_eps or env_logz, not both")
         env_eps = np.asarray(env_eps, dtype=float)
         if env_eps.shape != eps.shape:
             raise ValueError("env_eps needs one energy per added site, %d, "
                              "got shape %r" % (len(eps), env_eps.shape))
-        if shells is not None:
-            raise ValueError("env_eps marks the shells of the forward pass "
-                             "of this call, so it does not take shells=")
+
+        env_logz = _eps_logz(env_eps)
+    if env_logz is not None and shells is not None:
+        raise ValueError("env_eps and env_logz mark the shells of the "
+                         "forward pass of this call, so they do not take "
+                         "shells=")
     cut = _channel_plan(start, len(t), stop_tol, device, step,
                         channels)[1] # refusals first
     device = nrgdevice.get_device(device) # once, so that it warns once
@@ -2282,8 +2408,9 @@ def spectral_poles(start, eps, t, keep=400, T=0.0, flip=None,
                              stop_tol=stop_tol, stop_nlev=stop_nlev,
                              stop_extra=stop_extra, stop_omega=stop_omega,
                              keep0=keep0, device=device, step=step,
-                             channels=channels, dz=dz, seed=seed)
-            _mark_environment(shells, env_eps)
+                             channels=channels, dz=dz, seed=seed,
+                             delta=delta)
+            _mark_environment(shells, env_logz, T)
         _slope_floor(shells, slopes, dz)
         kw = dict(extra) if slopes is None else dict(extra, slopes=slopes)
         if cells:
@@ -2313,8 +2440,8 @@ def spectral_poles(start, eps, t, keep=400, T=0.0, flip=None,
                          stop_tol=stop_tol, stop_nlev=stop_nlev,
                          stop_extra=stop_extra, stop_omega=stop_omega,
                          keep0=keep0, _lean=lean, device=device, step=step,
-                         channels=channels, dz=dz, seed=seed)
-        _mark_environment(shells, env_eps)
+                         channels=channels, dz=dz, seed=seed, delta=delta)
+        _mark_environment(shells, env_logz, T)
         _slope_floor(shells, slopes, dz)
         last = shells[-1]
         stored = lean.bytes + _nbytes(last.U) + _nbytes(last.ops)
@@ -2361,13 +2488,31 @@ def _slope_floor(shells, slopes, dz):
                                     for sh in shells)
 
 
-def _mark_environment(shells, env_eps):
-    """Give every shell after the first the onsite energy env_eps of the
-    site it added (_environment); nothing with env_eps None."""
+def _eps_logz(env_eps):
+    """env_logz of the onsite energies env_eps of the added sites,
+    2 ln(1 + exp(-eps/T)) each (spectral_poles); None for None."""
     if env_eps is None:
+        return None
+    env_eps = np.asarray(env_eps, dtype=float)
+
+    def logz(T):
+        return 2.0*np.logaddexp(0.0, -env_eps/T)
+    return logz
+
+
+def _mark_environment(shells, env_logz, T):
+    """Give every shell after the first env_lz, the log of the partition
+    function at T of the site it added (_environment), from env_logz(T),
+    one value per added site; nothing with env_logz None or at T = 0."""
+    if env_logz is None or not T > 0.0:
         return
+    lz = np.asarray(env_logz(T), dtype=float)
+    if lz.ndim != 1 or len(lz) < len(shells) - 1:
+        raise ValueError("env_logz(T) needs one value per added site, got "
+                         "shape %r for %d shells after the first"
+                         % (lz.shape, len(shells) - 1))
     for j, sh in enumerate(shells[1:]):
-        sh.env_eps = float(env_eps[j])
+        sh.env_lz = float(lz[j])
 
 
 def _take_peaks(col, e, lo, li, W, counts):
@@ -2416,7 +2561,7 @@ def _poles_full(start, shells, T, deg_tol, bins_per_decade, w_min, keep,
                 elif counts is not None:
                     W = _take_peaks(col, sh.e, lo, li, W, counts)
                 w = sh.e[lo][:, None] - sh.e[li][None, :]
-                r = _sens(sh, n, lo, li, w, slopes)
+                r = _sens(getattr(sh, "d", None), n, lo, li, w, slopes)
                 r = None if r is None else r.ravel()
                 col.add(w.ravel(), W.ravel(), r)
                 allc.add(w.ravel(), W.ravel(), r)
@@ -3873,7 +4018,7 @@ def _combine_orbitals(F, v, tips, ops, v2=None, v3=None):
 def fermion_impurity_shell(E, F, ops=None, mu=0.0, window=None, qref=0,
                            ceiling=None, floor=None, omega=1.0, snap=SNAP,
                            flip=True, info=None, v=None, tips=None, v2=None,
-                           Sp=None, v3=None):
+                           Sp=None, v3=None, parity=False):
     """The StartShell of a fermionic cluster alone, the impurity of the
     NRG; iterate then adds the Wilson site 0 with the hopping tD of
     d_s = the hybridizing orbital (impurity_poles).
@@ -3943,6 +4088,15 @@ def fermion_impurity_shell(E, F, ops=None, mu=0.0, window=None, qref=0,
     relabeled and cut as the shell, and it lets impurity_poles and
     impurity_didv take the route on spin multiplets (su2); a shell without
     it takes the abelian route.
+
+    parity=True gives the shell of a bath with a pairing (Route B of
+    docs/nrg_pairing_plan.md, iterate with delta): the blocks (Q, 2Sz) of
+    one fermion parity are merged into (Q mod 2, 2Sz), the energies of a
+    merged label sorted ascending and every block of F, ops and anti
+    taken along. The cluster itself conserves Q, so a merged block is the
+    direct sum of its parts. Sp is merged the same way, so the shell can
+    take the route on multiplets (nrgsu2, labels (Q mod 2, 2S)), and
+    info["charge_mod"] = 2.
 
     Returns a StartShell, with info: mu, window, K0, the cut, the ground
     label, nstates, nstates_all (before the window) and channels (1, 2
@@ -4091,7 +4245,7 @@ def fermion_impurity_shell(E, F, ops=None, mu=0.0, window=None, qref=0,
                      for (lo, up), M in cutb(Fx[s], s).items()}
                  for s in (1, -1)} if Fx is not None else None
                 for Fx in (F2, F3))
-    opsb, shift, anti = {}, {}, {}
+    opsb, shift, anti, norms = {}, {}, {}, {}
     for name, spec in ops.items():
         s, blocks = int(spec[0]), _as_blocks(spec[1])
         norm = spec[2] if len(spec) > 2 else 1.0
@@ -4100,6 +4254,7 @@ def fermion_impurity_shell(E, F, ops=None, mu=0.0, window=None, qref=0,
         opsb[name] = {(lab_of(up), lab_of(lo)): M.T
                       for (lo, up), M in cutb(blocks, s).items()}
         shift[name] = (1, s)
+        norms[name] = norm
         anti[name] = None if norm is None else {
             lab: float(norm)*np.eye(len(e)) for lab, e in Es.items()}
     if any(a is None for a in anti.values()):
@@ -4125,8 +4280,61 @@ def fermion_impurity_shell(E, F, ops=None, mu=0.0, window=None, qref=0,
             if lo in Es and up in Es:
                 M = np.asarray(M, dtype=float)
                 Sps[(lo, up)] = np.array(M[:len(Es[up]), :len(Es[lo])])
+    if parity: # Route B: the blocks of one parity merged
+        if frame is not None:
+            raise ValueError("a cluster in the rotated frame of Route A "
+                             "keeps its charge; parity=True is Route B, on "
+                             "the cluster as it is")
+        Em, where = _parity_merge(Es)
+        Fs, Fs2, Fs3 = ({s: _merge_blocks(Fx[s], where, Em) for s in (1, -1)}
+                        if Fx is not None else None for Fx in (Fs, Fs2, Fs3))
+        opsb = {name: _merge_blocks(b, where, Em) for name, b in opsb.items()}
+        if anti is not None:
+            anti = {name: {lab: float(norms[name])*np.eye(len(e))
+                           for lab, e in Em.items()} for name in anti}
+        if Sps is not None: # {(lo, up): <up|S^+|lo>}, merged as (up, lo)
+            Sps = {(lo, up): M for (up, lo), M in _merge_blocks(
+                {(up, lo): M for (lo, up), M in Sps.items()}, where,
+                Em).items()}
+        Es = Em
+        out.update(ground=where[out["ground"]][0], charge_mod=2)
     return StartShell(Es, Fs, opsb, shift, anti=anti, omega=omega, info=out,
                       F2=Fs2, Sp=Sps, F3=Fs3)
+
+
+def _parity_merge(E):
+    """The labels (Q, 2Sz) of a shell merged into (Q mod 2, 2Sz): the
+    energies of every merged label, ascending (a stable sort of the
+    labels in order), and for every old label its merged label and the
+    positions of its states there."""
+    groups = {}
+    for lab in sorted(E):
+        groups.setdefault((lab[0] % 2, lab[1]), []).append(lab)
+    Em, where = {}, {}
+    for new, labs in groups.items():
+        e = np.concatenate([E[lab] for lab in labs])
+        order = np.argsort(e, kind="stable")
+        pos = np.empty(len(e), dtype=int)
+        pos[order] = np.arange(len(e))
+        Em[new] = e[order]
+        o = 0
+        for lab in labs:
+            where[lab] = (new, pos[o:o + len(E[lab])])
+            o += len(E[lab])
+    return Em, where
+
+
+def _merge_blocks(blocks, where, Em):
+    """The blocks {(a, b): M} of a shell on the merged labels of
+    _parity_merge: every old block at the positions of its states. Two old
+    blocks of one merged pair sit on disjoint rows and columns."""
+    out = {}
+    for (a, b), M in blocks.items():
+        (ma, pa), (mb, pb) = where[a], where[b]
+        if (ma, mb) not in out:
+            out[(ma, mb)] = np.zeros((len(Em[ma]), len(Em[mb])))
+        out[(ma, mb)][np.ix_(pa, pb)] = M
+    return out
 
 
 START_CUT_TOL = 5e-3 # start_cut: warn above this share of the exchange weight (README 4)
@@ -4227,11 +4435,11 @@ def bath_hopping(Gamma, D=0.5, Lambda=2.0, mesh="zp"):
 # (nrgsu2.spectral_poles) serves at these values only, and the ones it
 # does not read because they act only with one of those; env_eps, gap,
 # gap_bins and bound (the gapped bath of nrgpairing) it serves at any
-# value, so they are not here and go on to it; adaptive broadening it
-# does not serve (dz and seed act only with adaptive=True)
+# value, so they are not here and go on to it; env_logz and delta (Route B
+# of nrg_pairing_plan.md) it serves too, and adaptive broadening (adaptive,
+# dz and seed, phase 3 of adaptive_broadening_plan.md)
 _SU2_SERVED = {"device": (None,), "store": ("lean",), "shells": (None,),
-               "flip": (None, True), "channels": (None,),
-               "adaptive": (False,)}
+               "flip": (None, True), "channels": (None,)}
 _SU2_UNREAD = ("step", "spill_dir")
 
 
@@ -4316,12 +4524,15 @@ def _su2_keywords(kwargs):
 
 
 def _su2_impurity_poles(conv, Gamma, n, Lambda, D, z, mesh, keep, T, wilson,
-                        step, kwargs):
+                        step, kwargs, wilson_dz=None):
     """impurity_poles on the route on spin multiplets: nrgsu2.impurity_poles
     on conv (an SU2Start), the same chain, tD, start_cut and checks, with
-    the fields of the abelian result that it lacks."""
+    the fields of the abelian result that it lacks. wilson_dz goes with
+    wilson (adaptive=True)."""
     from . import nrgsu2
     kw = _su2_keywords(kwargs)
+    if wilson_dz is not None:
+        kw["wilson_dz"] = wilson_dz
     r = nrgsu2.impurity_poles(conv, Gamma, n=n, Lambda=Lambda, D=D, z=z,
                               mesh=mesh, keep=keep, T=T, wilson=wilson, **kw)
     r.step, r.channels = step, 1
@@ -4448,8 +4659,9 @@ def impurity_poles(start, Gamma, n=40, Lambda=2.0, D=0.5, z=0.0, mesh="zp",
     A chain given by hand without wilson_dz has no slopes, and every pole
     takes r = 1 with a warning. dz_checks holds the two checks of
     wilson_chain_dz per chain (None for chains given by hand). The route
-    on spin multiplets does not carry slopes: su2="auto" runs the abelian
-    route with a warning, su2=True raises."""
+    on spin multiplets carries the slopes by multiplet (nrgsu2.iterate),
+    with one, two and three baths, so su2="auto" takes it as without
+    adaptive."""
     F2 = getattr(start, "F2", None)
     F3 = getattr(start, "F3", None)
     K = len(_baths(start))
@@ -4490,7 +4702,7 @@ def impurity_poles(start, Gamma, n=40, Lambda=2.0, D=0.5, z=0.0, mesh="zp",
         _warn_su2(why, "impurity_poles")
     if conv is not None and F2 is None:
         return _su2_impurity_poles(conv, Gamma, n, Lambda, D, z, mesh, keep,
-                                   T, wilson, step, kwargs)
+                                   T, wilson, step, kwargs, wilson_dz)
     inter = F2 is not None and step == "interleaved"
     pair = None # the chains of the pair step when they differ (dos)
     if inter:
@@ -4509,7 +4721,7 @@ def impurity_poles(start, Gamma, n=40, Lambda=2.0, D=0.5, z=0.0, mesh="zp",
             raise ValueError("wilson=(eps, t) needs %d energies and %d "
                              "hoppings" % (n, n - 1))
     checks = None
-    if kwargs.get("adaptive") and conv is None:
+    if kwargs.get("adaptive"):
         # the slopes: the derivatives of the chains in the order of the
         # sites, the hoppings tD to the first sites do not depend on z
         dch, checks = _chain_derivatives(K, n, Lambda, D, z, mesh, wilson,
@@ -4631,8 +4843,8 @@ def impurity_didv(es, start, Gamma, T, nz=8, b=0.15, omega0=None,
     a pole that follows the mesh, and a pole that moves less with the
     twist is narrower, down to b_min or omega0/|w| (adaptive_widths).
     The poles come with their sensitivity from impurity_poles(adaptive=
-    True); the route on spin multiplets does not carry it yet, so
-    su2="auto" takes the abelian route. info["comb"] is then the comb of
+    True), on the route on spin multiplets too (su2="auto" takes it as
+    without adaptive). info["comb"] is then the comb of
     the halves at 2b, and info holds the other certificates of
     _adaptive_checks (narrowest, negative, slope_ambiguity, dz_checks).
     keep_check=True runs everything again at keep/2 and gives

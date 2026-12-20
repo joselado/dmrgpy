@@ -733,7 +733,102 @@ which no comb sees.
 Left for phase 3: multiplets, two and three baths beyond the tests of
 phase 1, the device collector and the agreement of the routes.
 
-## 14. Phase 4, measured
+## 14. Phase 3, measured
+
+We will now see what phase 3 built and what it measured. The script is
+`docs/adaptive_broadening/phase3.py`, with one log per part
+(`phase3_<part>.log`), and the tests are in
+`tests/test_nrg_adaptive_routes.py`.
+
+What was built. The route on multiplets carries dH/dx by multiplet
+(`nrgsu2._shell_slopes`). dH/dx is a spin scalar with dQ = 0, so in the
+coupled basis of a block (Q, 2S) its old part is the reduced kept block
+of the previous shell on the diagonal components, and its site part is
+that of H with the derivative coefficients. This is the form
+BD + diag(deps N - c h0) + c H of "Phase 1, measured", with no new
+coefficient and no flip average, since the members of a multiplet share
+one slope. The seed of a spin cluster is the abelian seed read on the
+highest-weight member of each multiplet (`nrgsu2._start_slopes`). Every
+pole of a pair of multiplets gets one r, raw or in the cells, also for
+the discarded pairs at T > 0, and `su2="auto"` takes adaptive with one,
+two and three baths. The disk store puts the slopes and the cells of
+each shell into its file, and on every store the cells of a shell are
+summed at the end of its trim, with the same sums in the same order as
+before. For two and three baths nothing changed in the code: the tests
+pin what phase 1 had not tested.
+
+| check | measured |
+| --- | --- |
+| stores lean and disk against full, resolvents of W and W r (one and two baths, T = 0 and 2e-3, raw and binned) | 5.8e-18 to 1.4e-15 |
+| three baths at keep None, a dos, a chain of one site, z = 5/6 (the second twist wraps to 0): \|r - r_fd\|, weighted | 3.7e-9 |
+| one spin with two Kondo channels, pair step, keep None | 3.8e-10 |
+| dz = 2 (eps, t), zero cluster energy, two baths on both steps and three baths, keep 60: \|d - 2e\|/omega | 7.1e-14 to 1.2e-13 |
+| a last bath at Gamma = 0 against the run without it, keep None, T = 0 and 0.01 | 2.4e-14 to 4.3e-14 |
+| multiplets against abelian, raw, keep 120 to 200, one, two (both steps) and three baths, T = 0 and 2e-3 | 9e-15 to 1.1e-13 |
+| the same binned, keep 1000 (one bath) and 800 (two baths, pair) | 3.4e-13 to 3.8e-13, 4.4e-14 to 4.5e-14 |
+| two spins with the seed on a tilted band, multiplets against abelian | 1.6e-14 |
+| a second bath at Gamma = 0 on multiplets (a site added with t = 0), against abelian | 7.5e-14 |
+| dI/dV of impurity_didv, multiplets against abelian, one and two baths (pair), T = 0 and 1e-3 | 1.2e-14 to 5.6e-14 of the peak |
+| the same, two and three baths on the interleaved step, T = 0 | 2.7e-14 and 4.6e-15 of the peak |
+| fixed and adaptive routes against master 2edb0327, `np.array_equal` | 308 of 308 arrays equal |
+
+The model of the comparisons on multiplets is a cluster of two orbitals
+away from particle-hole symmetry. There `slope_ambiguity` is 0 to
+1.9e-15 of omega_n at keep 120 to 200, and 1.2e-7 at keep 1000, the same
+on both routes, so the abelian slopes inside a degenerate level do not
+depend on its basis here. The two routes are compared by resolvents and
+curves only, as `kondo.md` asks for the route on multiplets.
+
+The cost on multiplets, against the abelian route, with and without
+adaptive (one twist, one core, D22):
+
+| model, keep, T | abelian, adaptive | multiplets, adaptive | multiplets faster by |
+| --- | --- | --- | --- |
+| siam, 500, 0 / 1e-4 | 0.56, 0.83 s / 0.67, 1.24 s | 0.24, 0.43 s / 0.31, 0.74 s | 1.9 / 1.7 |
+| siam, 1000, 0 / 1e-4 | 1.96, 2.55 s / 2.39, 3.66 s | 0.64, 0.98 s / 0.82, 1.62 s | 2.6 / 2.3 |
+| siam, 2000, 0 / 1e-4 | 8.65, 10.50 s / 10.29, 13.64 s | 2.12, 2.83 s / 2.61, 4.01 s | 3.7 / 3.4 |
+| two orbitals, two baths, 500, 0 / 1e-4 | 5.29, 6.29 s / 7.80, 10.40 s | 1.58, 1.96 s / 2.35, 3.61 s | 3.2 / 2.9 |
+| two orbitals, two baths, 1000, 0 / 1e-4 | 29.3, 33.3 s / 42.5, 49.9 s | 6.47, 7.42 s / 9.51, 12.45 s | 4.5 / 4.0 |
+
+The siam is that of the cost table of "Phase 2, measured" (U = 0.1,
+eps_d = -0.079, Gamma = 0.0052, Lambda = 2.5, n = 30), the two-bath
+cluster that of the tests on the pair step with n = 16. So adaptive
+keeps the gain of the multiplets, 1.7 to 4.5 times. In absolute terms
+adaptive costs less on multiplets, 0.43 s against 0.57 s on the siam at
+keep 500 and T = 1e-4, and 1.40 s against 3.35 s at keep 2000. In
+relative terms it costs more there, +15 to +139% against +14 to +85%,
+since the run without adaptive is 2 to 4 times shorter on multiplets.
+
+Memory of the disk store (siam, keep 1000, T = 1e-4). Before, the cells
+of the discarded pairs of every shell waited, unsummed, for the Lehmann
+sum: 77 MB at their peak, and a peak memory of 381 MB on the lean store
+and 299 MB on disk, against 202 MB and 117 MB without adaptive. Summed
+at the end of each trim they hold 11 MB on the lean store and nothing on
+disk, and the peaks are 315 MB and 249 MB (`phase3_memory.log`). What
+is left above the fixed route is the Lehmann sum, whose index of a block
+pair holds three numbers per pole instead of one.
+
+The device. The slopes stay on the host: with adaptive, `device=` runs
+the host route with a warning, as in phase 2. No PyTorch is installed on
+D22 or on the machine of this phase, so no device code with cells could
+be run, also not on `"torch:cpu"`, and we did not commit device code that
+never ran. The build, when a card with PyTorch is at hand, is in two
+parts. The forward pass can stay on the device with the slopes on the
+host, since the eigh of the device returns the eigenvectors on the host
+too; this is a small change to `iterate`, `_Lean.trim` and `_lean_poles`
+(the cells binned on the host). A device collector with cells needs the
+sparse sums of `_Cells` on the device (torch.unique and four index_add
+per flush), which is a second collector beside `_DeviceCollector`.
+
+Left for phase 4: TASK (`ritz_slopes`, the gate on the residual),
+`zaverage` in xi, the heads of `nrgmps` and `nrgclustermps` with the seed
+of a hand-over shell (the block of the derivative MPO of the head) and
+the flag in `_tip_task_key`, and the three width rules measured. Also
+open: a gapped bath on Route A (the sensitivity in xi) and on Route B,
+where the pairing term of a step breaks the form c H and its derivative
+has to be subtracted, and the device route above.
+
+## 15. Phase 4, measured
 
 We will now see what phase 4 built and what it measured. The script is
 `docs/adaptive_broadening/phase4.py`. Its logs are `phase4_task.log` and
@@ -880,7 +975,7 @@ derivative arrays of `julia_live` (`session_poles(terms_d=)`), built but
 never run; a compressed dH/dx for the cost; and a bound for
 `window_sens`.
 
-## 15. What was read
+## 16. What was read
 
 The NRG Ljubljana sources and the dmrgpy functions named above were
 read. Only searched: `matrix-chain.cc`, `capabilities.py`, and

@@ -429,6 +429,124 @@ Where does the chain stop by default?
 - At the first shell whose drift is below a tolerance: no fixed number,
   but the last shell is then decided after its carry.
 
+### Phase 4, measured
+
+Route B is built (`nrgpairing.routeb_poles`, `routeb_anderson_poles`,
+`pairing_spectrum(route=)`, and `iterate(delta=)` with the parity
+labels in `nrgspectral`). Five points of section 2 were not right as
+written.
+
+- `_flip_average` does not need the label helper: the flip of
+  (Q, 2Sz) to (Q, -2Sz) adds nothing, so it reads the parity labels as
+  they are.
+- The full density matrix does change at T > 0. A later site keeps its
+  gap at every scale, so it counts with its own partition function,
+  z_k = exp((E_k - eps_k)/T) (1 + exp(-E_k/T))^2 with
+  E_k = sqrt(eps_k^2 + Delta^2), its onsite energy included
+  (`site_log_partition`, `spectral_poles(env_logz=)`). A decoupled tail
+  with eps_k != 0 is exact to 6e-15 with it, 1.9e-3 off with Delta alone
+  and 2.9e-4 off with the 4 states at zero energy of a normal chain.
+- "Bit for bit at Delta = 0" (on the abelian labels, su2=False) holds
+  because the entry drops the modulus at Delta = 0. The merged labels with no pairing give the charge route
+  to 4e-14 of the resolvent only. At Delta = 0 the later sites count with
+  4 states at zero energy, the rule of the normal route, and at any
+  Delta != 0 with eps_k, so on an asymmetric band at T > 0 the result
+  jumps at Delta = 0 (9.7e-5 of the resolvent at n = 14, keep 100,
+  T = 1e-2); this is the neglect of eps_k on the normal route, not an
+  error of Route B.
+- The merge of `fermion_impurity_shell` sorts the energies of a merged
+  label again and moves every block with them, since the truncation
+  keeps the first states of a label; Sp is dropped until phase 5.
+- The eigensolver costs about what was estimated: on one spin at
+  Delta = 0.1 the sum of d^3 is 7.7, 8.5 and 9.2 times that of the
+  abelian Route A at keep 400, 1000 and 2000. The time is 1.4, 3.2 and
+  4.7 times that of the abelian Route A (with a field), since Route A
+  spends much of its time on many small blocks. At B = 0 Route A runs on
+  multiplets (phase 3), and there Route B takes 2.0, 8.1 and 18.3 times
+  its time, at T = 0 and one core.
+
+On the flat band the two routes give one curve to 2e-12 of the peak, one
+subgap energy to 2e-15 Delta and the same drift and edge to 1e-14, from
+keep 100 to 2000, one spin and two, so the cut by keep falls in a gap of
+the spectrum there. The dense tests on an asymmetric band agree to
+1.1e-13 of the resolvent. The sign of a uniform Delta
+is a gauge of every normal spectrum, so the dense tests fix only the
+sign of the pairing of site 0 in the start shell against that of the
+step. The drift matches a level by its index in its label, and a merged
+label holds more bound states than a label of Route A. Where two of them
+cross between shell N - 2 and shell N, the drift reads the change of the
+sorted energies, which is smaller than that of the levels, so it can
+read low there; this is not measured.
+Left for phase 5: Route B on multiplets (`su2=True` raises, "auto"
+takes the abelian labels), and for the public entry, `ysr` on a chain
+that Route A refuses.
+
+### Phase 5, measured
+
+Route B runs on multiplets in `nrgsu2.py`, with the labels
+(Q mod 2, 2S). With no field the pairing is a spin scalar. The empty
+and the doubly occupied site are both singlets, and
+|up dn> = c^dag_up c^dag_dn |0>, so the pairing of a new site is
+Delta times the identity between the components (l, 0) and (l, 2) of
+every old multiplet l, with no new coefficient and no sign. The SPSU2
+symmetry of NRG Ljubljana says the same: its tables are those of the
+normal case without the charge label. `su2="auto"` takes the route on
+every shell of Route B that carries the total S^+ and records no field.
+Without a pairing `nrgsu2` gives the same 300 arrays to the bit.
+
+Against the abelian labels, truncated at keep 100 and 300 on the
+asymmetric band with potential scattering (one spin, two spins, and a
+level at eps_d = -U/4 with q): the resolvents agree to 2.6e-14 to
+9.4e-14 of their largest value, E_sub to 8e-15 Delta and the drift to
+rounding, at T = 0 and T = Delta/3, and the curves of `pairing_spectrum`
+to 3e-14 (T = 0) and 6.6e-15 (T = Delta/3) of the peak. So the abelian
+cut keeps whole multiplets here too. The untruncated ED tests at zero
+field now run on multiplets, with the same 1.1e-13.
+
+The cost on one spin with potential on the asymmetric band (two twists,
+T = 0, one core), measured on `routeb_poles` at its defaults, which
+return raw poles (n = 20, no stop; 2.0, 10.4 and 4.5 million poles in
+the three runs with a memory column):
+
+| keep | abelian Route B | Route B on multiplets |
+|---|---|---|
+| 400 | 1.7 s, 1.13 GB | 0.6 s, 0.54 GB |
+| 1000 | 13.7 s, 5.70 GB | 3.6 s, 2.44 GB |
+| 2000 | not measured alone | 17.4 s, 8.44 GB |
+
+That memory is the raw pole lists, held about four times by the
+assembly of the result, not the engine. On the route of
+`pairing_spectrum` and of the public entry (binned poles, the stop at
+Delta/50, two twists, T = 0) the peak is 0.14 and 0.36 GB on abelian
+labels at keep 400 and 1000, and 0.12, 0.17 and 0.35 GB on multiplets at
+keep 400, 1000 and 2000; at T = Delta/3, 0.41 GB (abelian, keep 1000)
+and 0.26 and 0.47 GB (multiplets, keep 1000 and 2000). The stored lean
+shells grow as keep^1.9 and linearly in the length, and nothing is held
+across twists. Against Route A on the flat band at keep 1000 they are
+1.9 times larger (abelian) and 1.8 times (multiplets), with 3.1 and 3.3
+times the sum of d^2 of the blocks: this is the merge of Q into its
+parity (the second read of phase 5).
+
+The public entry. The ysr builders record a band that is not symmetric
+in one case only: a lead given by hand, `spin_chain_on_metal(site=[k],
+wilson=(eps, t))`. `kondo_chain` and `spin_chain_on_metal` build the
+flat band, no builder adds potential scattering, and
+`anderson_spin_chain` takes no pairing. So `get_stm_spectrum(submode=
+"NRG")` takes Route B on a lead given by hand, on its own sites and
+once, since it has no mesh to twist (`nz` None or 1). Against ED of the
+untruncated chain (4 Wilson sites with one spin at zero field, 3 with
+two spins in a field) the subgap lines agree to 3.3e-15 in energy and
+4.4e-16 of the sum rule in weight, and the curve in the gap to 3.7e-14
+of its peak. A gapped Anderson level, a `dos` or a potential in the
+public entry need a builder that records them first. The Lambda the
+builder records for such a lead sets only the scale of the first shell:
+at Lambda 2, 4 and 8 on one chain, truncated at keep 100, the curve,
+E_sub and the drift were the same to the bit.
+
+Left: the anomalous function and a superconducting tip (phase 6, item
+E), the MPS head (phase 7), and a pairing with two or three baths on
+multiplets, which `nrgsu2.iterate(delta=)` takes but no test checks.
+
 ## 9. What was read
 
 NRG Ljubljana (GPL-3.0-or-later, the clone of 2026-12-18): the two docs

@@ -1602,15 +1602,18 @@ def get_stm_spectrum(fc, es, delta=None, imp=None, site=None, U=0.0, q=0.0,
     which also describes the keywords symmetric, su2 and join of the
     DMRG head that this submode passes on. On a chain with a gap
     (kondo_chain of a spin 1/2, or spin_chain_on_metal with one spin on
-    one lead) submode="NRG" is Route A of nrgpairing, the exact start
-    shell in the rotated frame, at particle-hole symmetry
+    one lead) submode="NRG" is the exact start shell with the pairing
     (nrgpairing.chain_stm_spectrum, with the keywords nz, b, omega0, T,
-    keep, stop_gap, su2, keep_check and return_poles): the subgap peaks
-    as a list or, at T = 0, as Lorentzians of half width delta (or
-    delta_sub), with the default of the ED route, and the continuum
-    broadened in xi = sqrt(w^2 - Delta^2). Another chain with a gap, or a
-    chain whose Hamiltonian is no longer the one its builder set, raises
-    and says why (nrgpairing.chain_model).
+    keep, stop_gap, su2, keep_check and return_poles): Route A of
+    nrgpairing, the rotated frame at particle-hole symmetry, on the flat
+    band the builder recorded, averaged over nz twists, and Route B, the
+    physical chain with the labels (Q mod 2, 2Sz), on a lead given by
+    hand (wilson=), which records no symmetric band, run once on its own
+    sites. The subgap peaks come as a list or, at T = 0, as Lorentzians
+    of half width delta (or delta_sub), with the default of the ED route,
+    and the continuum broadened in xi = sqrt(w^2 - Delta^2). Another
+    chain with a gap, or a chain whose Hamiltonian is no longer the one
+    its builder set, raises and says why (nrgpairing.chain_model).
 
     ground_level: on ED (None, the default, or True) a degenerate lowest
     level is averaged over with equal weights, the T = 0 limit, which does
@@ -1672,7 +1675,7 @@ def get_stm_spectrum(fc, es, delta=None, imp=None, site=None, U=0.0, q=0.0,
             raise ValueError("get_stm_spectrum: submode=\"NRG\" takes the "
                              "density matrix of its own shells, not "
                              "ground_level=")
-        if gapped: # Route A, from what the builder of fc recorded
+        if gapped: # Route A or B, from what the builder of fc recorded
             from . import nrgpairing
             return nrgpairing.chain_stm_spectrum(fc, es, U=U, q=q, **kwargs)
         if getattr(fc, "shared_metal", None) is not None:

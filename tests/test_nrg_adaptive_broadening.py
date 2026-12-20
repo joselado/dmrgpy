@@ -144,21 +144,23 @@ def test_cells_give_the_curve_of_the_raw_poles():
     assert np.max(np.abs(A - B)) < 1e-2*np.max(A)
 
 
-def test_the_route_on_multiplets_falls_back_with_its_slopes():
+@pytest.mark.parametrize("T", [0.0, 1e-2])
+def test_the_route_on_multiplets_gives_the_adaptive_curve(T):
     """impurity_didv(adaptive=True) at the default su2 on a symmetric
-    shell: the route on multiplets carries no slopes, so it warns and
-    takes the abelian route, whose adaptive curve it gives."""
-    es = -np.geomspace(0.3, 1e-3, 60)
+    shell takes the route on multiplets, which carries the slopes by
+    multiplet: its adaptive dI/dV is that of the abelian route to
+    rounding (binned in cells, two twists, T = 0 and T > 0), and differs
+    from the fixed one."""
+    es = -np.geomspace(0.3, 1e-3, 40)
     kw = dict(nz=2, b=0.3, n=10, Lambda=2.5, D=1.0, keep=60, adaptive=True)
-    with pytest.warns(RuntimeWarning):
-        _, auto, info = ns.impurity_didv(es, _orbital(), 0.01, 0.0, **kw)
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")
-        _, ab, _ = ns.impurity_didv(es, _orbital(), 0.01, 0.0, su2=False,
+        _, auto, info = ns.impurity_didv(es, _orbital(), 0.01, T, **kw)
+        _, ab, _ = ns.impurity_didv(es, _orbital(), 0.01, T, su2=False,
                                     **kw)
-        _, fx, _ = ns.impurity_didv(es, _orbital(), 0.01, 0.0, su2=False,
+        _, fx, _ = ns.impurity_didv(es, _orbital(), 0.01, T, su2=False,
                                     **dict(kw, adaptive=False))
-    assert info["su2"] is False
+    assert info["su2"] is True
     for k in ab:
         assert np.max(np.abs(auto[k] - ab[k])) < 1e-12*np.max(np.abs(ab[k]))
         assert np.max(np.abs(ab[k] - fx[k])) > 1e-3*np.max(np.abs(fx[k]))

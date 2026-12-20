@@ -1,0 +1,7 @@
+# d22run: job 2140 starts after 0 s: 4 GB, cpus 6, card 0 GB
+store lean, adaptive 0: peak memory 202 MB, bins of the discarded pairs in memory at most 0.6 MB
+store lean, adaptive 1: peak memory 315 MB, bins of the discarded pairs in memory at most 11.0 MB
+store disk, adaptive 0: peak memory 117 MB, bins of the discarded pairs in memory at most 0.6 MB
+store disk, adaptive 1: peak memory 249 MB, bins of the discarded pairs in memory at most 0.0 MB
+done in 12 s
+# d22run: job 2140 exit 0 after 12 s, peak 0.31 of 4 GB
