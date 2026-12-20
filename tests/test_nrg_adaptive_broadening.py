@@ -115,7 +115,10 @@ def test_the_numba_sum_of_the_kernel_is_the_numpy_sum(monkeypatch):
     rounding, to the bit where NumPy and numba evaluate exp and log
     alike: dI/dV at T > 0 with two curves on the same poles, and A(w) with
     an omega0 that puts the low poles on the Gaussian part, with the
-    poles in several chunks."""
+    poles in several chunks, and the density of the same poles in chunks
+    smaller than one pole. The bound sees a wrong expression, mask or
+    entry, not the order of the sum, which moves a curve by rounding
+    only."""
     from dmrgpy.ysrtk import sparsekernel, zaverage
     T = 2e-3
     r = _siam(T=T)
@@ -124,22 +127,32 @@ def test_the_numba_sum_of_the_kernel_is_the_numpy_sum(monkeypatch):
     s = r.sens_by_operator[name]
     W2 = np.stack([W, W*np.abs(w)], axis=1)
     es = np.concatenate([np.linspace(-0.3, 0.3, 61), ES])
+    x = np.geomspace(1e-4, 1.0, 400) # about 100 points per pole
+    top = np.argsort(-np.abs(W))[:200] # the NumPy route in chunks of 50
+    # grows as the square of the number of poles
+    bk = ns.adaptive_widths(0.15, s[top], w[top], 1e-3)
     calls, loop = [], sparsekernel.sparse_sum
 
     def spy(*args):
         calls.append(1)
         return loop(*args)
     monkeypatch.setattr(sparsekernel, "sparse_sum", spy)
-    monkeypatch.setattr(zaverage, "SPARSE_ENTRIES", 5000) # several chunks
     out = {}
     for route, at in (("numba", 0), ("numpy", np.inf)):
         monkeypatch.setattr(zaverage, "NUMBA_ENTRIES", at)
         n0 = len(calls)
-        out[route] = (ns.thermal_didv(es, w, W2, T, b=0.15, sens=s),
-                      ns.broaden(es, w, W2, b=0.15, omega0=0.05, sens=s))
+        monkeypatch.setattr(zaverage, "SPARSE_ENTRIES", 5000)
+        curves = [ns.thermal_didv(es, w, W2, T, b=0.15, sens=s),
+                  ns.broaden(es, w, W2, b=0.15, omega0=0.05, sens=s)]
+        monkeypatch.setattr(zaverage, "SPARSE_ENTRIES", 50)
+        curves.append(zaverage._sparse_half_line_density(
+            x, np.abs(w[top]), W2[top], bk, 1e-3))
+        out[route] = curves
         assert (len(calls) > n0) == (route == "numba")
     for a, c in zip(out["numba"], out["numpy"]):
-        assert np.max(np.abs(a - c)) <= 1e-13*np.max(np.abs(c))
+        for j in range(c.shape[1]): # each curve against its own peak
+            assert np.max(np.abs(a[:, j] - c[:, j])) <= \
+                1e-13*np.max(np.abs(c[:, j]))
 
 
 def test_cells_summed_over_r_hold_the_bins_of_the_fixed_route():

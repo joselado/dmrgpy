@@ -2023,23 +2023,33 @@ for its fixed curves), and the Kondo and Friedel tests run both kernels
 
 **The kernel of one width per pole on numba (2026-12-20).**
 `zaverage._sparse_half_line_density` sums with the numba loop of
-`ysrtk/sparsekernel.py` at `NUMBA_ENTRIES` = 2^16 entries or more, and on
-NumPy below, since the first call of the loop in a process costs 0.17 s
-from its disk cache and 0.5 s when it compiles. The loop makes the
-operations of the NumPy route in the same order, the chunks of
-`SPARSE_ENTRIES` included, so the curves are the same to the bit on d22
-(both default calls below and six synthetic cases); where NumPy's SIMD
-exp or log differs from the one of numba they can move by rounding. Do
-NOT change the order of the sum in one route without the other
-(`test_the_numba_sum_of_the_kernel_is_the_numpy_sum`, 1e-13 of the
-peak). On d22, one core, a default `impurity_didv` call (adaptive, nz 16,
-keep 2000, multiplets) of a resonant level at T = Gamma/2 went from 178 s
-to 122 s, the kernel from 85 s to 34 s (2.1e9 entries in 3738 calls from
-`_tip_convolution`, 99.5% of them in calls above the threshold), and the
-Kondo orbital at T = 0 from 104 s to 93 s; the peak memory fell from 0.70
-to 0.47 GB and from 0.79 to 0.53 GB, since the list of entries is no
-longer built. The loop is on one core, like `_hole_sum`; do not thread it
-unasked.
+`ysrtk/sparsekernel.py` at `NUMBA_ENTRIES` = 2^16 entries or more, and
+on NumPy below. The value follows the calls of `thermal_didv`, which cut
+the grid into pieces: 99.5% of the entries of a default T > 0 call are
+in calls above 2^16, and only 57% above 2^20. A process with only small
+calls stays on NumPy, and one with a larger call pays the load of the
+loop once (0.17 s from the disk cache on d22, 0.5 s when it compiles).
+The loop makes the operations of the NumPy route in the same order, the
+chunks of `SPARSE_ENTRIES` included. So the curves are the same to the
+bit on d22, which has no AVX-512 (both default calls below and six
+synthetic cases), and differ by rounding where NumPy takes its AVX-512
+exp and log: 1.4e-16 to 1.7e-15 of the peak on the six cases on the
+Triton login node (Xeon Gold 6148, NumPy 2.2.6, numba 0.61.2). One curve
+of `_tip_convolution` mixes the two routes there. The test
+(`test_the_numba_sum_of_the_kernel_is_the_numpy_sum`, 1e-13 of the peak
+of each curve, 60 times the difference on AVX-512, chunks of 5000
+entries on the T > 0 curve and of 50 on a direct sum where 194 of 200
+poles exceed one) sees a wrong expression, mask or entry. It does not
+see the order of the sum or the chunks, which move a curve by rounding
+only; what keeps d22 equal to the bit is that both routes keep them, and
+no test pins it. On d22, one core, a default `impurity_didv` call
+(adaptive, nz 16, keep 2000, multiplets) of a resonant level at T =
+Gamma/2 went from 178 s to 122 s, the kernel from 85 s to 34 s (2.1e9
+entries in 3738 calls from `_tip_convolution`, 99.5% of them in calls
+above the threshold), and the Kondo orbital at T = 0 from 104 s to 93 s;
+the peak memory fell from 0.70 to 0.47 GB and from 0.79 to 0.53 GB,
+since the list of entries is no longer built. The loop is on one core,
+like `_hole_sum`; do not thread it unasked.
 
 ## The durable rules of the 2026-11-21 hunt, as CLAUDE.md stated them
 

@@ -3,7 +3,9 @@
 
 It makes the operations of the NumPy route in the same order, so it gives
 the same numbers wherever NumPy and numba evaluate exp and log alike (to
-the bit on the workstation where it was measured). The poles go in the
+the bit on a processor without AVX-512), and numbers that differ by
+rounding where NumPy takes its AVX-512 exp and log (1e-15 of the peak at
+most, measured on a Xeon Gold 6148). The poles go in the
 chunks of the NumPy route, at most SPARSE_ENTRIES entries each. In a chunk
 every pole adds its kernel at the points within its cut, pole by pole and
 point by point, into a work array that starts at zero, and the work array
@@ -25,7 +27,8 @@ from math import exp, log
 from numba import njit
 
 
-@njit(cache=True)
+@njit(cache=True, error_model="numpy") # a division by zero gives inf or
+# nan as in NumPy, not ZeroDivisionError (no caller reaches one)
 def sparse_sum(xs, xp, b, h, W, i0, cnt, omega0, norm, sqpi, chunk, acc):
     """Add to acc (len(xs) x m) the kernel of the poles xp (widths b,
     crossover weights h, weights W, n x m) at the sorted points xs, pole k

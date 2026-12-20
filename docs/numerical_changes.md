@@ -5319,3 +5319,13 @@ only, with a width of at least 3.53 T at T > 0, so it no longer warns on
 every coarse grid; it warns where a narrowed line falls between two
 points of es, which a default call on a log grid of 60 points from 1e-8
 to the band edge does for the lines near the band edge.
+
+## The 2026-12-20 kernel of adaptive broadening on numba
+
+The kernel with one width per pole (`ysrtk/zaverage.py`, the curves of
+every NRG route with adaptive broadening) is summed by a numba loop at
+2^16 entries or more, with the operations of the NumPy route in the same
+order. On a processor without AVX-512 nothing moves (the default calls of
+`impurity_didv` at T = 0 and T > 0 are the same to the bit). Where NumPy
+takes its AVX-512 exp and log, a curve moves by rounding, 1.4e-16 to
+1.7e-15 of its peak on six synthetic cases on a Xeon Gold 6148.

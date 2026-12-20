@@ -168,8 +168,12 @@ KERNEL_CUT = 8.0 # with one width per pole, a pole is summed only within
 # where the kernel is above exp(-KERNEL_CUT^2) of its peak
 SPARSE_ENTRIES = 1 << 22 # entries of the kernel per chunk of poles
 NUMBA_ENTRIES = 1 << 16 # a sum of at least this many entries runs as the
-# numba loop of sparsekernel, a smaller one on NumPy, since the first call
-# of the loop in a process costs the load of its compiled code
+# numba loop of sparsekernel, a smaller one on NumPy. The value follows
+# the calls of thermal_didv, which cut the grid into pieces: 99.5% of the
+# entries of a default T > 0 call are in calls above 2^16, 57% above 2^20.
+# A process that makes only small calls stays on NumPy; one that makes a
+# call above it pays the load of the compiled loop once (0.17 s from the
+# disk cache on d22, 0.5 s when it compiles)
 
 
 def _half_line_density(x, xp, wp, b, omega0):
