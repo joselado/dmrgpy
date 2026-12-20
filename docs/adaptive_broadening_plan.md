@@ -733,7 +733,154 @@ which no comb sees.
 Left for phase 3: multiplets, two and three baths beyond the tests of
 phase 1, the device collector and the agreement of the routes.
 
-## 14. What was read
+## 14. Phase 4, measured
+
+We will now see what phase 4 built and what it measured. The script is
+`docs/adaptive_broadening/phase4.py`. Its logs are `phase4_task.log` and
+`phase4_head.log`, one line per twist and nkry, and `phase4_table.log`,
+the tables below. The poles it saves (50 MB) stay out of git.
+
+What was built. The slope of a Ritz pole is
+<alpha|dH/dx|alpha> - <GS|dH/dx|GS> (`task.ritz_slopes`): the Ritz
+vectors are formed from the Krylov store, dH/dx is applied to them in
+stacks, and the diagonal is read off. dH/dx is the MPO of the
+derivatives of one `wilson_chain_dz` of the whole chain, which TASK, the
+block of the hand-over and the tail share (`nrgmps.chain_dz`,
+`chain_derivative`). Every pole also gets its Ritz residual, from
+`block_krylov` on the heads and from the last Lanczos step on TASK
+alone. TASK alone (`zaverage.stm_poles(slopes=True)`,
+`zaverage_stm_spectrum(adaptive=True)`) reads r in xi above a gap, and a
+pole whose xi^2 is below the rounding of its energy takes r = 1. The
+hand-over shell of both heads gets the block matrix of dH/dx as its seed
+(`handover_shell(dH=)`), so the tail carries its slopes from its first
+shell. The gate is applied where the poles are broadened, so a result
+keeps the raw r and the residual of each pole. `window_sens` is the
+|W|-weighted geometric mean of r of the tail and of the TASK poles in
+the window of the join. Without adaptive every route is that of before
+bit for bit, and so are the key and the pending object of a deferred
+TASK. `docs/development.md` 4.8j has the details.
+
+| check | measured |
+| --- | --- |
+| `ritz_slopes` with dH/dx = H, block Krylov and Lanczos, not exhausted | 2.5e-15 and 1.4e-15 of the largest Ritz energy |
+| TASK slopes against the BdG slopes at J = 0, 6 sites, exhausted | 8.7e-9, slopes up to 0.31, residuals up to 6e-7 |
+| TASK slopes against dense ED at saturation, a Kondo spin and 3 sites | below 1e-8 of the largest W s, the bound of the test |
+| r in xi against the normal level, 24 and 30 sites, Delta = 1e-3 | 8.8e-7 and 5.4e-7; on 30 sites six levels unresolved, at r = 1, their normal levels at 1 within 3e-9 |
+| seed of a complete hand-over against the exact route, 1 and 2 spins | 1.6e-12 and 2.1e-14 of the resolvent of W r |
+| seed of a whole-block cluster hand-over against the exact route | 4.3e-14 at T = 0, 6.3e-12 at T = 0.03 |
+| head and tail against the exact route, 3 spins, one twist, b = 0.4 | adaptive 0.0165 to 0.0182, fixed 0.0078 to 0.0080 of the peak, over six solves on v3 and "python" |
+| v3 against "python" on that head, adaptive and fixed | 3.9e-3 and 8e-4 |
+| without adaptive, `np.array_equal` against master | 4348 of 4348 arrays |
+
+The three width rules were measured on two cases with a reference, at
+b = 0.4 and nz = 2, 4 and 8, all on v3.
+
+- TASK alone: a Kondo spin in a field (J = 0.3, B = 0.05, zp mesh,
+  Lambda = 4, 16 Wilson sites, maxm 64). The Zeeman step at B is a
+  pinned line. TASK is `zaverage.stm_poles` at nkry 100 and 300, and
+  the curves are read above 30 times the last hopping.
+- The head: three spins on a metal (Js = 0.1, rho JK = 0.15 on the zp
+  mesh, the metal under the end spin, a head of 10 Wilson sites at maxm
+  96, m = 4, keep 800). The steps of the spins sit near Js, in or next to
+  the window of the join (w_join is 0.034 to 0.12 over the twists).
+
+There are two references. The first is the exact NRG route of the same
+chain and twists at the same nz, with adaptive broadening and its own
+exact slopes (keep 400 and 800); against it the fixed kernel is compared
+with the exact route at the fixed kernel. The second is the continuum:
+the exact route with the fixed kernel at nz = 32 and b = 0.05, the b nz
+of nz = 4. The error is the largest difference over the peak of the
+reference.
+
+TASK alone, nz = 4. The exact route with adaptive broadening is 0.053
+off the continuum.
+
+| nkry | reference | fixed | gate | floor | pure |
+| --- | --- | --- | --- | --- | --- |
+| 100 | exact route | 0.004 | 0.188 | 0.203 | 0.042 |
+| 100 | continuum | 0.211 | 0.210 | 0.225 | 0.047 |
+| 300 | exact route | 0.004 | 0.063 | 0.076 | 0.084 |
+| 300 | continuum | 0.211 | 0.047 | 0.047 | 0.047 |
+
+The head. The three rules give the same number against the continuum
+to three digits.
+
+| nkry, nz | exact route: fixed, gate, floor, pure | continuum: fixed, the rules, exact route adaptive |
+| --- | --- | --- |
+| 60, 4 | 0.004, 0.024, 0.022, 0.019 | 0.088, 0.047, 0.046 |
+| 60, 8 | 0.005, 0.021, 0.021, 0.020 | 0.092, 0.041, 0.042 |
+| 120, 4 | 0.004, 0.027, 0.022, 0.016 | 0.088, 0.047, 0.046 |
+| 120, 8 | 0.005, 0.024, 0.020, 0.017 | 0.092, 0.041, 0.042 |
+
+At nz = 2 (alpha = 0.58) the adaptive curves are 0.16 to 0.23 off the
+continuum, no better than the fixed one on TASK alone (0.212) and worse
+on the head (0.058), as phase 2 found below alpha = 1.
+
+What the tables say. On TASK alone the gate needs nkry. At nkry 100 the
+poles of the Zeeman step have r = 0.65 and a residual 2.3 to 2.6 times
+their adaptive width, so the gate keeps them at b, and near B the curve
+is the fixed one, 0.21 off the continuum where the pure rule is 0.047.
+At nkry 300 their residual is 0.4 to 1.0 of the width, the gate passes
+99% of the pinned weight, and the three rules give one curve, 0.047 off
+the continuum, as close as the exact route (0.053). So the slopes of
+these loose poles were right already at nkry 100, and the gate only
+waited for their residual. Against the exact route at the same nz the
+rules seem to differ more (0.063 to 0.084 at nkry 300), but that
+reference is 0.053 off the continuum itself, so it cannot rank them.
+
+On the head the rules agree within the error of the references, and all
+of them halve the error of the fixed kernel against the continuum
+(0.088 to 0.047 at nz 4, 0.092 to 0.041 at nz 8). The gate passes 74 to
+88% of the pinned weight of TASK. The most pinned pole near Js (r = 0.26
+to 0.39) has a residual about twice its width at nkry 60 and at nkry 120:
+the residual of a spin head does not fall with nkry, as `kondo.md` found
+for the Krylov stop (1.97 at nkry 90 and 180). On a spin head the gate
+so rests on a residual that does not measure the convergence of the
+curve.
+
+No case here shows what the gate is for, a loose pole with a wrong
+slope, and no case shows the pure rule fail. The gate stays the default,
+as the author picked it. Which rule phase 5 keeps is a pick for the
+author with these numbers: the gate (never narrower than the residual
+allows, but it needs nkry 300 on TASK alone), the pure rule, or the gate
+with a bound of a few widths (three widths pass every pinned pole of
+both cases).
+
+`window_sens` on the eight twists of the head: 0.85 to 0.99 for the
+tail and 0.63 to 0.87 for TASK. The window holds the pinned steps near
+Js, mostly on the side of TASK, so the two numbers differ while the
+curves agree. It carries no bound yet.
+
+The cost of the slopes, against the Krylov stage of the same run (the
+tangent space, the Krylov space and the Ritz pairs), summed over the
+twists:
+
+| case | Krylov stage | slopes | share |
+| --- | --- | --- | --- |
+| TASK alone, nkry 100, 4 twists | 148 s | 63 s | 43% |
+| TASK alone, nkry 300 | 550 s | 195 s | 36% |
+| head, nkry 60, 8 twists | 142 s | 110 s | 77% |
+| head, nkry 120 | 349 s | 223 s | 64% |
+
+The slopes are one application of dH/dx per Ritz vector with weight, 244
+vectors at nkry 60 and 455 to 480 at nkry 120 on the head, and the MPO
+of dH/dx is used uncompressed. On the head one call of `head_tail_poles`
+took 33 to 39 s at nkry 60 and 72 to 81 s at nkry 120, the slopes about
+40% of it.
+
+At the gap edge adaptive broadening gives nothing on TASK alone (phase
+0: 1.270 fixed and 1.256 adaptive), since every pole there follows the
+mesh in xi; `zaverage_stm_spectrum` says so in its docstring.
+
+Left for phase 5, besides its own items: the pick of the TASK rule; the
+default at production sizes with TASK at nkry 300 or more on the head;
+the sentence of the guide page on NRG that names `head="exact"` for
+adaptive broadening, which now also works on `head="dmrg"`; the
+derivative arrays of `julia_live` (`session_poles(terms_d=)`), built but
+never run; a compressed dH/dx for the cost; and a bound for
+`window_sens`.
+
+## 15. What was read
 
 The NRG Ljubljana sources and the dmrgpy functions named above were
 read. Only searched: `matrix-chain.cc`, `capabilities.py`, and

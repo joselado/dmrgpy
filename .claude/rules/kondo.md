@@ -1826,10 +1826,10 @@ from keep 1000. d/e = -1 at a fixed point holds on a free chain
 (2e-7) but not for an impurity without particle-hole symmetry, whose
 fixed-point spectrum depends on z (5e-3 on a siam, 2e-2 on a free
 moment, carried and by differences alike), so it is no rounding
-floor; `SLOPE_FLOOR` stays 0. The hand-over route of `nrgclustermps`
-refuses adaptive, dz and seed (`_refuse_slopes` in `tail_poles`,
-`head_tail_poles` and `_check_extra`) until its shell gets a seed
-(phase 4) (`tests/test_nrg_adaptive_slopes.py`).
+floor; `SLOPE_FLOOR` stays 0. The hand-over routes build dz and the
+seed of their shell from `wilson_dz` since phase 4, so `_refuse_slopes`
+(`tail_poles`, `head_tail_poles`, `_check_extra`) refuses dz and seed
+given by hand only (`tests/test_nrg_adaptive_slopes.py`).
 
 **Adaptive broadening, phase 2 (2026-12-20).** `impurity_didv`,
 `stm_spectrum` and `ysr.get_stm_spectrum(submode="NRG", head="exact")`
@@ -1862,6 +1862,40 @@ the convolution there with `sens`: a pinned pole has the width
 b_min |w|, about T at 60 T, and the adaptive peak of a resonant level at
 167 T came out 1.196 of the exact one, 0.995 convolved
 (`tests/test_nrg_adaptive_broadening.py`).
+
+**Adaptive broadening on the TASK side, phase 4 (2026-12-20)**, the
+plan's sections "The TASK side" and "Phase 4, measured". The slope of a
+Ritz pole is <alpha|dH/dx|alpha> - <GS|dH/dx|GS> (`task.ritz_slopes`),
+dH/dx the MPO of the derivatives of ONE `wilson_chain_dz` of the whole
+chain at its twist, sliced for TASK, the block of the hand-over and the
+tail (`nrgmps.chain_dz`, `chain_derivative`); do NOT take the derivative
+of the head chain alone, whose default nint is not that of the tail (the
+prefix rule of the tail above). The tangent space moves with x through
+the ground state, so a slope holds only on a converged pole, and the
+width of a TASK pole is gated: it takes its r only when its Ritz residual
+is below its adaptive width, and keeps b otherwise
+(`zaverage.task_sensitivity`, the author's pick of 2026-12-19). The gate
+is no smoothing of a step by its residual, which the paragraph on
+unconverged TASK poles forbids: a pole above the bound keeps the fixed
+width, never a wider one. Measured against a continuum (the plan's
+"Phase 4, measured"), the gate gave the curve of the pure rule once the
+pinned poles converged (0.047 off at nkry 300 on TASK alone), and the
+fixed curve before (0.21 against 0.047 for the pure rule at nkry 100);
+on a spin head the three rules agree within the reference, and the
+residual of the most pinned pole stays about twice its width at nkry 60
+and 120. Which rule stays is a pick for phase 5; do NOT change the
+default rule without it. The gate reads b, so the results carry the raw
+r and the residual (0 for a tail pole) and the gate is applied where
+they are broadened. The seed of a hand-over shell is the block
+matrix of dH/dx (`handover_shell(dH=)`, `StartShell.D`), with the flip
+rule +1 at any field; with a complete basis the tail is the exact route
+to 1.6e-12. An adaptive call reads its Krylov stop at its own b. The key
+of a TASK result carries the flag "slopes" only when its inputs carry
+the derivative arrays, so a key, the inputs and a pending object without
+adaptive are those of before (checked with `np.array_equal`, 4348
+arrays); do NOT append the flag always. Above a gap a pole whose xi^2 is
+below the rounding of its energy takes r = 1 (`pole_sensitivity`)
+(`tests/test_nrg_adaptive_task.py`).
 
 ## The durable rules of the 2026-11-21 hunt, as CLAUDE.md stated them
 

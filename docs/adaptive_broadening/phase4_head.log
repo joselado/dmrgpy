@@ -1,0 +1,20 @@
+# d22run: job 2135 starts after 0 s: 4 GB, cpus 6, card 0 GB
+head z=0 nkry=60: Krylov 20.2 s, slopes 15.3 s (244 vectors), call 38.6 s, window r tail 0.995 task 0.686
+head z=0 nkry=120: Krylov 46.5 s, slopes 28.0 s (455 vectors), call 77.5 s, window r tail 0.995 task 0.700
+head z=0.5 nkry=60: Krylov 19.0 s, slopes 14.6 s (244 vectors), call 36.6 s, window r tail 0.898 task 0.739
+head z=0.5 nkry=120: Krylov 48.1 s, slopes 30.1 s (478 vectors), call 81.3 s, window r tail 0.898 task 0.789
+# d22run: job 2135 exit 0 after 267 s, peak 1.16 of 4 GB
+# d22run: job 2137 starts after 0 s: 4 GB, cpus 4, card 0 GB
+head z=0.25 nkry=60: Krylov 18.3 s, slopes 13.4 s (244 vectors), call 34.8 s, window r tail 0.879 task 0.820
+head z=0.25 nkry=120: Krylov 42.0 s, slopes 27.5 s (473 vectors), call 72.3 s, window r tail 0.879 task 0.816
+head z=0.75 nkry=60: Krylov 17.2 s, slopes 13.4 s (244 vectors), call 33.4 s, window r tail 0.899 task 0.651
+head z=0.75 nkry=120: Krylov 42.0 s, slopes 27.7 s (480 vectors), call 72.4 s, window r tail 0.899 task 0.686
+head z=0.125 nkry=60: Krylov 16.6 s, slopes 13.3 s (244 vectors), call 32.8 s, window r tail 0.968 task 0.853
+head z=0.125 nkry=120: Krylov 41.9 s, slopes 27.0 s (470 vectors), call 71.8 s, window r tail 0.968 task 0.870
+head z=0.375 nkry=60: Krylov 16.6 s, slopes 13.1 s (244 vectors), call 32.6 s, window r tail 0.852 task 0.766
+head z=0.375 nkry=120: Krylov 42.2 s, slopes 27.2 s (475 vectors), call 72.2 s, window r tail 0.852 task 0.815
+head z=0.625 nkry=60: Krylov 17.5 s, slopes 13.4 s (244 vectors), call 33.7 s, window r tail 0.906 task 0.680
+head z=0.625 nkry=120: Krylov 43.0 s, slopes 27.7 s (479 vectors), call 73.5 s, window r tail 0.906 task 0.756
+head z=0.875 nkry=60: Krylov 16.7 s, slopes 13.4 s (244 vectors), call 32.9 s, window r tail 0.906 task 0.757
+head z=0.875 nkry=120: Krylov 42.9 s, slopes 27.5 s (469 vectors), call 73.1 s, window r tail 0.906 task 0.635
+# d22run: job 2137 exit 0 after 729 s, peak 1.18 of 4 GB
