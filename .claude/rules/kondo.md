@@ -147,6 +147,11 @@ below.
   use the reflected kernel of a tip on a commutator
   (`test_nrg_spin_spectrum.py::test_the_curve_of_chi_at_finite_temperature`,
   `test_static_susceptibility_at_finite_temperature`).
+- A charge pseudospin (eta^z = (n - 1)/2, the pair eta^+) takes the spin
+  route, and on multiplets the rank of an even operator of s = 0 is read
+  off its blocks, rank 0 before rank 1, since eta^z and S^z share a
+  shift; do NOT key the rank on a flag or a name
+  (`test_nrg_charge_spectrum.py::test_charges_on_multiplets_equal_the_abelian_route`).
 
 ## The notes in full
 
@@ -2115,6 +2120,30 @@ an error of the route, and do NOT test the relation at Gamma/D = 0.05
 with the lift left in, where the two cancel. (8)
 Spins are refused on a gapped bath (`_check_even_route`) and run on the
 host when a device is asked, with a warning.
+
+**The spectral function of a charge pseudospin by the NRG
+(2026-12-20)**, `nrgspectral.impurity_charge_spectrum`, item 3 of
+`docs/nrg_spectral_quantities_plan.md`, in the form the author picked
+(the pseudospin eta with the components of a spin); architecture in
+`docs/development.md` 4.8j, "The spectral function of a charge
+pseudospin". Rules. (1) `dense_cluster_blocks(charges=)` and
+`fermion_impurity_shell(charges=)` give name + "_etaz" and
+name + "_eta+" with the shifts of `PSEUDOSPIN_SHIFTS`; the curve helpers
+take the suffixes (`SPIN`, `ETA`), and the two public calls share
+`_impurity_pseudospin_spectrum`. (2) On multiplets `multiplets` tries
+the rebuild of rank 0 for an even operator of s = 0 and takes rank 1
+only when it fails; the rank goes to `_pole_factor` (2S'+1 at rank 0)
+in `_poles` and `_Lean.trim`, and `carry_coef` is exactly 1 there. Do
+NOT hard-code rank 1 for an even operator again: eta^z would fail the
+rank-1 rebuild and "auto" would fall back to the abelian route with no
+warning, so a test that does not assert `r.su2` would not see it. (3)
+The check without a reference is the particle-hole map of the down
+spin: the pseudospin of a level at U < 0 is the spin of the symmetric
+level at -U in the field (2 eps_d + U) S^z, pole for pole, on a chain
+with eps_n = 0 (3e-12 at keep 200). A level away from its symmetric
+point maps to a field, not to a shifted level. (4) The Yamada-Yosida
+relation is not checked: `nrgthermo` has no specific heat of a
+fermionic cluster.
 
 ## The durable rules of the 2026-11-21 hunt, as CLAUDE.md stated them
 

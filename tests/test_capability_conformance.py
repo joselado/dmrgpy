@@ -505,6 +505,22 @@ def p_nrg_spin(b):
                                      keep=60)[1]["zz"]
 
 
+def p_nrg_charge(b):
+    """The spectral function of the charge pseudospin of an attractive
+    Anderson level by the exact NRG, nrgspectral.impurity_charge_spectrum.
+    Its cells are "na" (pure NumPy, no MPS backend), so only its mark is
+    checked here; its gate is in tests/test_nrg_charge_spectrum.py."""
+    from dmrgpy import nrgspectral
+    a, ad = np.array([[0.0, 1.0], [0.0, 0.0]]), np.diag([1.0, -1.0])
+    cu, cd = np.kron(a, np.eye(2)), np.kron(ad, a)
+    nu, nd = cu.T @ cu, cd.T @ cd
+    E, F, ops = nrgspectral.dense_cluster_blocks(
+        0.1*(nu + nd) - 0.2*nu @ nd, [cu], [cd], v=0, charges={"d": 0})
+    st = nrgspectral.fermion_impurity_shell(E, F, charges=ops)
+    return nrgspectral.impurity_charge_spectrum(
+        np.array([0.01, 0.1]), st, 0.05, 0.0, n=6, nz=1, keep=60)[1]["d"]["zz"]
+
+
 class Probe:
     """A probe, its reference (ED by default) and its tolerance."""
 
@@ -578,6 +594,7 @@ PROBES = {
                                  tol=1e-8),
     "stm.nrg_pairing": Probe(p_nrg_pairing),
     "stm.nrg_spin": Probe(p_nrg_spin),
+    "stm.nrg_charge": Probe(p_nrg_charge),
 }
 
 # Rows with no probe yet, each with the reason. Their cells are not

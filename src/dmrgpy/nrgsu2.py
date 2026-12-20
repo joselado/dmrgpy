@@ -223,7 +223,11 @@ def carry_coef(sl, slp, a, s, sp, k2):
     <l'||O||l>, carried as O x 1, no sign. It is read at the member pair
     (M', q) of the largest |<S M; k q|S' M'>|, since for k = 1 the pair
     M' = S' of old_coef can have a zero coefficient; 0 when S and S' are
-    not coupled by rank k."""
+    not coupled by rank k. A scalar (k2 = 0) does not change the spins,
+    and its coefficient is exactly 1 for S = S' and S_l = S_l' (the sum
+    of the squares of one column of Clebsch-Gordan coefficients)."""
+    if k2 == 0:
+        return 1.0 if (sl == slp and s == sp) else 0.0
     sa = _LOC_S2[a]
     best = (0.0, None, None)
     for q in range(-k2, k2 + 1, 2):
@@ -626,7 +630,8 @@ def multiplets(start, tol=SU2_TOL):
     for name, blocks in start.ops.items():
         dQ, s = start.shift[name]
         # an odd operator is a spin-1/2 tensor operator (a fermion), an
-        # even one a component of a rank-1 operator (a spin)
+        # even one a spin scalar (rank 0: a charge, a pair) or a component
+        # of a rank-1 operator (a spin), which its blocks decide
         k2 = 2 if nrgspectral._even(start.shift[name]) else 1
         if k2 == 1 and s not in (1, -1):
             raise SU2Error("operator %r changes 2Sz by %r, not by +-1"
@@ -635,15 +640,27 @@ def multiplets(start, tol=SU2_TOL):
             raise SU2Error("operator %r keeps the fermion parity and changes "
                            "2Sz by %r, not by 0 or +-2" % (name, s))
         T = {key: np.asarray(M, dtype=float) for key, M in blocks.items()}
-        red = _reduced(T, s, dQ, mem, E, mod, k2=k2)
         scale = max([float(np.max(np.abs(M), initial=0.0))
                      for M in T.values()] + [1e-300])
-        err = _rebuild_error(T, s, red, mem, k2=k2)/scale
+        red = None
+        if k2 == 2 and s == 0:
+            # S^z and a scalar have the same shift. A scalar is diagonal
+            # in S with one element for all members, the q = 0 component
+            # of rank 1 goes as M, so a nonzero operator passes at most
+            # one of the two rebuilds
+            red0 = _reduced(T, 0, dQ, mem, E, mod, k2=0)
+            err = _rebuild_error(T, 0, red0, mem, k2=0)/scale
+            if err <= tol:
+                red, k2 = red0, 0
+        if red is None:
+            red = _reduced(T, s, dQ, mem, E, mod, k2=k2)
+            err = _rebuild_error(T, s, red, mem, k2=k2)/scale
         checks["op " + name] = err
         if err > tol:
-            raise SU2Error("operator %r is not a component of a %s tensor "
-                           "operator (%.3g)" % (name, "spin-1/2" if k2 == 1
-                                                else "rank-1", err))
+            what = {1: "a component of a spin-1/2 tensor operator",
+                    2: "a component of a rank-1 tensor operator"
+                    + (" or a spin scalar" if s == 0 else "")}[k2]
+            raise SU2Error("operator %r is not %s (%.3g)" % (name, what, err))
         ops[name], q[name], shift[name], rank[name] = red, s, dQ, k2
     return SU2Start(E={lab: e for lab, (e, V) in hw.items()}, F=Fred,
                     F2=F2red, F3=F3red, ops=ops, q=q, shift=shift, omega=start.omega,
@@ -1082,13 +1099,14 @@ class _Lean(object):
     slope_ambiguity, and with cells the discarded pairs are binned in
     (frequency, r) cells (nrgspectral._Lean), r = 1 on a shell below
     floor_omega, summed at the end of trim. The discarded pairs of an
-    even operator (even, the names of the spins) are binned in the three
-    sums of nrgspectral._sums, with the pole factor of rank 1."""
+    even operator (even, {name: its doubled rank}, 2 for a spin and 0 for
+    a scalar) are binned in the three sums of nrgspectral._sums, with the
+    pole factor of its rank."""
 
-    def __init__(self, T, mesh=None, cells=False, floor_omega=0.0, even=()):
+    def __init__(self, T, mesh=None, cells=False, floor_omega=0.0, even=None):
         self.T, self.mesh = float(T), mesh
         self.cells, self.floor_omega = cells, floor_omega
-        self.even = frozenset(even)
+        self.even = dict(even or {})
         self.bins = {}
         self.bytes = 0
 
@@ -1131,7 +1149,7 @@ class _Lean(object):
                         DD = np.array(D)
                     else:
                         if name in self.even:
-                            f = _pole_factor(lo, 2)
+                            f = _pole_factor(lo, self.even[name])
                             Ws = nrgspectral._halves(
                                 name, f*D*(D*x[li][None, :]),
                                 f*(x[lo][:, None]*D*D))
@@ -1271,7 +1289,9 @@ def _poles(shells, start, lean, T, deg_tol, bins_per_decade, w_min, w_max,
                              cells=cells)
              for key, name, part in sums}
     names = [name for key, name, part in sums if key == name]
-    even = {name for name in names if nrgspectral._even(start.shift[name])}
+    # the doubled rank of every even operator: 2 for a spin, 0 for a scalar
+    even = {name: start.rank[name] for name in names
+            if nrgspectral._even(start.shift[name])}
     for n, sh in enumerate(shells):
         idx = {}
         d = getattr(sh, "d", None)
@@ -1280,7 +1300,7 @@ def _poles(shells, start, lean, T, deg_tol, bins_per_decade, w_min, w_max,
             for name in names:
                 for (lo, li), M in sh.ops[name].items():
                     if name in even:
-                        f = _pole_factor(lo, 2)
+                        f = _pole_factor(lo, even[name])
                         Ws = nrgspectral._halves(name, f*M*(M @ RN[li]),
                                                  f*M*(RN[lo] @ M))
                     else:
@@ -1313,7 +1333,7 @@ def _poles(shells, start, lean, T, deg_tol, bins_per_decade, w_min, w_max,
                 elo, eli = sh.e[lo], sh.e[li]
                 rlo, rli = RD[n][lo], RD[n][li]
                 if name in even:
-                    f = _pole_factor(lo, 2)
+                    f = _pole_factor(lo, even[name])
                     P2 = f*DK*(DK @ RK[n][li])
                     H2 = f*DK*(rlo[:, None]*DK)
                     if DD is not None:
@@ -1498,7 +1518,8 @@ def spectral_poles(start, eps, t, keep=400, T=0.0, bins_per_decade=200,
                              "got shape %r" % (len(eps), env_eps.shape))
         env_logz = nrgspectral._eps_logz(env_eps)
     su2 = start if isinstance(start, SU2Start) else multiplets(start, tol=tol)
-    even = [name for name in su2.ops if nrgspectral._even(su2.shift[name])]
+    even = {name: su2.rank[name] for name in su2.ops
+            if nrgspectral._even(su2.shift[name])}
     if even:
         nrgspectral._check_even_route(gap, bound, delta, su2.info)
     # the refusals of two channels first, and the shells the stop reads

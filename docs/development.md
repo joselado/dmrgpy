@@ -9711,6 +9711,79 @@ the ratio is 0.79, 0.84, 0.90 and 0.92 at rho J = 0.2, 0.15, 0.1 and
 Kondo spin is that of nrgthermo.kondo_temperature(definition="local")
 to 3e-4 (2.7276e-3 against 2.7269e-3 at rho J = 0.2, z = 0).
 
+#### The spectral function of a charge pseudospin (`impurity_charge_spectrum`, 2026-12-20)
+
+The charge of a level and its pairs are a second pseudospin, eta^z =
+(n - 1)/2 and eta^+ = c^dag_up c^dag_dn, summed over a set of orbitals.
+Both keep the fermion parity, so they take the commutator and its two
+halves exactly as a spin does (the section above), and the charge
+susceptibility d<n>/dmu is 4 times the static susceptibility of eta^z.
+The form is the author's pick of 2026-12-20 (the pseudospin, with the
+components zz, pm, mp and total of a spin, over names of the charge),
+so the orbital pseudospin of item 4 of
+`docs/nrg_spectral_quantities_plan.md` can take the same form.
+
+Builders. `dense_cluster_blocks(charges={name: orbitals})` gives
+{name: {"etaz", "eta+"}} next to the spins of `spins=` (a name in both
+raises), and `fermion_impurity_shell(charges=)` makes the operators
+name + "_etaz" (shift (0, 0)) and name + "_eta+" (shift (2, 0)) through
+the same `_spin_shell_ops`, which reads the shift of each component from
+`PSEUDOSPIN_SHIFTS`. The curve helpers (`spin_names`, `_spin_poles`,
+`_moment`, `_curie`, `_static`, `_elastic`, `_spin_average`) take the
+pair of suffixes, `SPIN` = ("Sz", "S+") by default and `ETA` =
+("etaz", "eta+"), and `impurity_spin_spectrum` and
+`impurity_charge_spectrum` share one body,
+`_impurity_pseudospin_spectrum`. The identity part of eta^z changes no
+pole; it enters the means, so `curie` (weight - <eta^z>^2) and
+`elastic` are those of eta^z itself.
+
+On multiplets. eta^z and eta^+ commute with the total spin, so they are
+spin scalars, operators of rank 0, and eta^z has the shift of S^z. So
+`multiplets` reads the rank of an even operator with s = 0 off its
+blocks: the rebuild of rank 0 first (one element per pair of
+multiplets of equal S, the same for every member), and rank 1 if that
+fails. A nonzero operator passes at most one of the two, since the
+q = 0 component of rank 1 goes as M on a multiplet; one that is neither
+(n_up = n/2 + S^z) fails both and takes the abelian route under "auto".
+The rank goes to `SU2Start.rank` (0), to the pole factor of `_poles`
+and `_Lean.trim` (`_pole_factor(out, 0)` = 2S_out + 1), and to `_carry`
+(one step of S, `carry_coef` exactly 1 at rank 0, which the Clebsch-
+Gordan sum gave to 2e-16). `_reduced_rank1` and `_rebuild_error` serve
+k2 = 0 as they are. No flag is needed: a lost rank would make the
+rebuild fail, and "auto" would take the abelian route, which is slower
+and right.
+
+What was checked (`tests/test_nrg_charge_spectrum.py`). The commutator
+and both halves of eta^z and eta^+ of one orbital and of both orbitals
+of a Hubbard dimer away from half filling, in a field and at T > 0,
+against dense ED of the dimer and three Wilson sites. Rank 0 on
+multiplets, next to a spin of rank 1 on the same shell, against the
+abelian route, untruncated and truncated at T = 0 and T > 0 (5e-14 of
+the resolvent); with the rank-0 pole factor set to that of rank 1,
+seven of the tests fail. The particle-hole map of the down spin,
+c_dn -> -c_dn^dag on the level and (-1)^n c_dn^dag on the Wilson sites,
+keeps the chain when eps_n = 0 and takes eta^z to S^z and eta^+ to S^+
+up to a sign. It takes the level eps_d n + U n_up n_dn to the symmetric
+level at -U in the local field (2 eps_d + U) S^z, so a level away from
+its symmetric point maps to a field and not to a shifted level. The raw
+poles of the pseudospin of an attractive level (U = -0.3, eps_d = -0.1,
+on multiplets) are those of the spin of the repulsive level in that
+field (abelian) to 4.5e-14 untruncated and 3e-12 at keep 200, at T = 0
+and T > 0, and the public curves, static, curie and elastic agree to a
+bin edge. The Kubo sum of eta^z against -(1/2) d<eta^z>/d eps_d by the
+NRG at two level energies: 4e-4 at U = 5 Gamma, eps_d = -Gamma, and
+1.3e-4 at U = -5 Gamma, eps_d = Gamma, at keep 600. The spin and
+tip routes are those of before: 336 arrays of raw and binned poles (spin
+and tip shells, chain and dimer, abelian and multiplets, T = 0 and
+T > 0) equal with `np.array_equal`.
+
+Not done. The Fermi-liquid relation of Yamada and Yosida between the
+spin and charge susceptibilities and the linear coefficient of the
+specific heat needs that coefficient, and `nrgthermo` gives the
+thermodynamics of a spin impurity (`kondo_nrg`, `channel_thermo`), not
+of a fermionic cluster. A charge on a gapped bath is refused as a spin
+is (`_check_even_route`).
+
 ### 4.8k Several spins on the metal, and an Anderson level (`ysr._chain_on_metal`)
 
 `spin_chain_on_metal(ns, n, site=[...])` with a list of spins and

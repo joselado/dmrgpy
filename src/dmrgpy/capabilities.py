@@ -562,6 +562,32 @@ _ROWS_SINCE_GATE = (
                      "test_the_curve_of_chi_at_finite_temperature",
                      "tests/test_nrg_spin_spectrum.py::"
                      "test_korringa_shiba_relation_of_the_anderson_level")),
+    # 5. The spectral function of a charge pseudospin by the exact-shell
+    # NRG (nrgspectral.impurity_charge_spectrum): eta^z = (n - 1)/2 and
+    # the pair operator c^dag_up c^dag_dn of a set of orbitals of a
+    # fermionic cluster, the commutator and its two halves as for a spin,
+    # on the abelian route and on spin multiplets (rank 0). Pure NumPy, no
+    # MPS backend. Checked against dense ED in a field and at T > 0, on
+    # multiplets against the abelian route, against the particle-hole map
+    # that takes a level at U < 0 to a level at -U in a field, and against
+    # the response of <n> to the level energy. Experimental until the
+    # author reads its gate.
+    Capability("stm.nrg_charge", 4, (_A, _A, _A),
+               functions=("nrgspectral:impurity_charge_spectrum",),
+               experimental=True,
+               gate=("tests/test_nrg_charge_spectrum.py::"
+                     "test_charge_cluster_against_dense_ed",
+                     "tests/test_nrg_charge_spectrum.py::"
+                     "test_charges_on_multiplets_equal_the_abelian_route",
+                     "tests/test_nrg_charge_spectrum.py::"
+                     "test_attractive_level_pseudospin_is_the_repulsive_"
+                     "level_spin",
+                     "tests/test_nrg_charge_spectrum.py::"
+                     "test_public_charge_curves_are_the_spin_curves_of_the_"
+                     "mapped_level",
+                     "tests/test_nrg_charge_spectrum.py::"
+                     "test_static_charge_susceptibility_is_the_response_to_"
+                     "the_level")),
 )
 
 CAPABILITIES = {}
