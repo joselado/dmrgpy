@@ -1987,6 +1987,9 @@ nz; do NOT give it the fixed kernel silently, the level at -50 Gamma
 jumped by a factor 5 in its peak between nz = 4 and 5 that way (the
 review of 2026-12-20). `info["adaptive"]` of `impurity_didv` and
 `stm_spectrum` says which ran; the ysr route returns no info.
+On the DMRG head of the ysr route and of `nrgmps.get_stm_spectrum`
+"auto" takes the fixed kernel (2026-12-21), like `cluster_didv`: the
+gate and the edge rule of TASK rest on one chain and one head.
 `nrgclustermps.cluster_didv` keeps `adaptive=False`, not measured at
 production sizes. On the pinned lines adaptive
 was closer to the exact curve by more than the keep error (a resonant

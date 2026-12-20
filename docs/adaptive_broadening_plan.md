@@ -1183,7 +1183,9 @@ coordinator:
 
 - Adaptive broadening is the default of `impurity_didv`,
   `shared_bath_didv`, `stm_spectrum` and `ysr.get_stm_spectrum(submode=
-  "NRG")` on both heads, as `adaptive="auto"` (`adaptive_route`): it is
+  "NRG")` on the exact head, as `adaptive="auto"` (`adaptive_route`); on
+  the DMRG head "auto" takes the fixed kernel, as `cluster_didv` does,
+  until the head is measured at production sizes. It is
   taken for every nz >= 2 where the route carries the slopes. One twist,
   a gapped bath (gap, bound) and the pairing of Route B (delta) keep the
   fixed kernel with no warning, since adaptive broadening is not defined

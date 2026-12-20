@@ -5269,8 +5269,12 @@ the comb of a narrow line stayed above `COMB_TOL` at the old nz. So
 every default call of these three moves. `ysr.get_stm_spectrum(submode=
 "NRG")` keeps nz = 1, where nothing moves, and moves with nz >= 2.
 `adaptive=False` with the old nz gives the old curves bit for bit.
-`nrgclustermps.cluster_didv` keeps `adaptive=False`: its adaptive curve
-was not measured at production sizes, which is open.
+`nrgclustermps.cluster_didv` keeps `adaptive=False`, and on the DMRG
+head (`head="dmrg"`) of `ysr.get_stm_spectrum(submode="NRG")` and
+`nrgmps.get_stm_spectrum` "auto" takes the fixed kernel: their adaptive
+curves rest on the gate and the edge rule of TASK, measured on one chain
+and one head, and wait for a measurement at production sizes, which is
+open (`adaptive=True` asks for them).
 
 The moves, measured at the default keep as the largest change over the
 peak of the old curve (phase 5 of `docs/adaptive_broadening_plan.md`):

@@ -9344,7 +9344,8 @@ keep against keep/2, reported; that run takes no certificates, by the
 private keyword `_certify=False`). `adaptive="auto"`, their default, is
 `adaptive_route`: adaptive for nz >= 2 where the route carries the
 slopes, and the fixed kernel for one twist (the ysr route at its default
-nz = 1). It is also the fixed kernel, with no warning, where adaptive
+nz = 1) and on the DMRG head of `nrgmps.get_stm_spectrum`, whose TASK
+rules are not measured at production sizes. It is also the fixed kernel, with no warning, where adaptive
 broadening is not defined, a gapped bath (`gap`, `bound`) and the pairing
 of Route B (`delta`), and with one warning naming `adaptive` where the
 route cannot carry the slopes: `device`, `shells`, and a chain given by

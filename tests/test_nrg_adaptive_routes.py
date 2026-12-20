@@ -381,3 +381,24 @@ def test_the_default_is_the_fixed_kernel_where_auto_cannot_certify():
         assert any("adaptive" in str(w.message) for w in rec) == warned
         for k in ref:
             assert np.array_equal(auto[k], ref[k]), (extra, k)
+
+
+def test_the_dmrg_head_takes_the_fixed_kernel_by_default():
+    """On the DMRG head of nrgmps.get_stm_spectrum adaptive="auto" takes
+    the fixed kernel at nz = 2, as cluster_didv does: the gate and the
+    edge rule of TASK are measured on one chain and one head only, so the
+    default there waits for production sizes. The default call equals
+    adaptive=False to the bit, with the random start seeded the same."""
+    from dmrgpy import nrgmps, ysr
+    es = np.linspace(-0.5, 0.5, 21)
+    out = []
+    for ad in ("auto", False):
+        fc = ysr.kondo_chain(6, J=0.3, Lambda=4.0, itensor_version="python")
+        fc.maxm, fc.nsweeps = 16, 6
+        np.random.seed(3)
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore")
+            out.append(nrgmps.get_stm_spectrum(fc, es, head="dmrg", nz=2,
+                                               nkry=20, keep=60,
+                                               adaptive=ad)[1])
+    assert np.array_equal(out[0], out[1])
