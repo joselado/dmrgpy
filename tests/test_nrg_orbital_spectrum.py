@@ -39,20 +39,23 @@ def dimer_shell(B=0.0, mu=0.12, orbitals=None, spins=None):
         return nrgspectral.fermion_impurity_shell(E, F, mu=mu, orbitals=ops)
 
 
-@pytest.mark.parametrize("B,T", [(0.02, 0.0), (0.02, 0.03), (0.0, 0.03)])
-def test_orbital_pseudospin_against_dense_ed(B, T):
+@pytest.mark.parametrize("B,T,su2", [(0.02, 0.0, False), (0.02, 0.03, False),
+                                     (0.0, 0.03, True)])
+def test_orbital_pseudospin_against_dense_ed(B, T, su2):
     """keep=None: tau^z and tau^+ of the two orbitals of a Hubbard dimer
-    that hybridizes through a combination of its orbitals, away from half
-    filling, in a field and at T > 0, against the dense diagonalization of
-    the dimer and two Wilson sites: the commutator and both halves."""
+    that hybridizes through a combination of its orbitals, away from
+    particle-hole symmetry, in a field and at T > 0, abelian and on
+    multiplets, against the dense diagonalization of the dimer and two
+    Wilson sites: the commutator and both halves. The orbitals hop, so
+    tau^+ and tau^- differ (a swap moves the poles by 4.5e-3)."""
     v, Gamma, D, mu = [0.6, 0.8], 0.05, 1.0, 0.12
     eps, t = wilsonchain.wilson_chain(2, Lambda=2.0, band=(-D, D), z=0.2,
                                       mesh="zp")
     st = dimer_shell(B=B, mu=mu, orbitals={"t": (0, 1)})
-    assert st.shift["t_tau+"] == (0, 0)
     r = nrgspectral.impurity_poles(st, Gamma, n=2, D=D, keep=None, T=T,
                                    wilson=(eps, t), bins_per_decade=None,
-                                   su2=False)
+                                   su2=su2)
+    assert r.su2 is su2
     c = modes(4 + 2*len(eps))
     cu, cd, fu, fd = c[0:4:2], c[1:4:2], c[4::2], c[5::2]
     H = hubbard_dimer(cu, cd, B) - mu*sum(x.T @ x for x in cu + cd)
@@ -96,7 +99,7 @@ def test_su4_orbital_pseudospin_is_the_total_spin(T, keep, su2):
     2e-14 at keep 200, 5e-13 on multiplets at T > 0). An orbital
     splitting breaks the symmetry and the two apart."""
     kw = dict(n=2 if keep is None else 8, Lambda=3.0, D=1.0, keep=keep, T=T,
-              bins_per_decade=None, su2=su2)
+              bins_per_decade=None, su2=su2, step="pair") # equal chains
     r = nrgspectral.impurity_poles(su4_shell(), (0.05, 0.05), **kw)
     assert r.su2 is su2
     for sa, ta in (("S_Sz", "t_tauz"), ("S_S+", "t_tau+")):

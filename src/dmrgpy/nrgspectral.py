@@ -4139,9 +4139,10 @@ def stm_spectrum(es, ns=1, n=40, nz=8, b=0.6, omega0=None,
     (as in nrgpairing.pairing_spectrum)."""
     certify = kwargs.pop("_certify", True) # off in the run of keep_check
     _refuse_derivatives(kwargs, "stm_spectrum")
-    if kwargs.get("operators") == "spin":
-        raise ValueError("stm_spectrum reads tunneling vertices; the spectrum "
-                         "of the spin is spin_spectrum")
+    if kwargs.get("operators") in ("spin", "spins"):
+        raise ValueError("stm_spectrum reads tunneling vertices; the spectra "
+                         "of the spins are spin_spectrum and "
+                         "spin_correlations")
     from .ysrtk.zaverage import twists
     from .ysr import lambda_factor
     adaptive = adaptive_route(adaptive, nz, kwargs, "stm_spectrum")
@@ -4677,7 +4678,8 @@ class _PairView(object):
     spectral_poles (pairs=spin_pairs) seen as the spectra of one spin with
     the empty prefix, so that _spin_poles, _curie, _static and _elastic
     read them: sfx[0] is the pair of the S^z, sfx[1] the pair of the S^+,
-    and mean_product is <S^z_i><S^z_j>, which _curie subtracts."""
+    and mean_product is the pair (<S^z_i><S^z_j>, <S^+_i><S^+_j>), which
+    _curie subtracts from zz and pm (the second is zero for a spin)."""
 
     def __init__(self, r, pi, pj, sfx=SPIN):
         z = (pi + sfx[0], pj + sfx[0])
@@ -5017,7 +5019,9 @@ def impurity_orbital_spectrum(es, start, Gamma, T, nz=16, b=0.15,
     its own bath of the same coupling, and an interaction of the total
     charge only, the cluster and its metal have the SU(4) symmetry, and
     tau has the spectra of the total spin of the two orbitals, pole for
-    pole. tau^+ keeps the labels, so its mean <c^dag_a c_b> need not be
+    pole, on the pair step (the default for two baths, which treats the
+    two chains alike; step="interleaved" gives the second chain another
+    mesh and breaks the symmetry). tau^+ keeps the labels, so its mean <c^dag_a c_b> need not be
     zero, and the Curie weight of pm subtracts its square. The route on
     spin multiplets serves tau as a spin scalar (rank 0)."""
     _check_kind(kind)
@@ -5029,10 +5033,11 @@ def impurity_orbital_spectrum(es, start, Gamma, T, nz=16, b=0.15,
 def _impurity_pseudospin_spectrum(es, start, Gamma, T, nz, b, omega0, kind,
                                   su2, adaptive, b_min, kwargs, sfx, where,
                                   cross=False):
-    """The body of impurity_spin_spectrum (sfx = SPIN) and
-    impurity_charge_spectrum (sfx = ETA): the curves of every pseudospin
-    of the shell with those components, and with cross the cross spectra
-    of every two of them."""
+    """The body of impurity_spin_spectrum (sfx = SPIN),
+    impurity_charge_spectrum (sfx = ETA) and impurity_orbital_spectrum
+    (sfx = TAU): the curves of every pseudospin of the shell with those
+    components, and with cross (spins only) the cross spectra of every
+    two of them."""
     certify = kwargs.pop("_certify", True)
     _refuse_derivatives(kwargs, where)
     from .ysrtk.zaverage import twists
@@ -5046,7 +5051,11 @@ def _impurity_pseudospin_spectrum(es, start, Gamma, T, nz, b, omega0, kind,
                                             _KIND_OF[sfx], _WHERE_TO))
     zs = twists(nz)
     if "pairs" in kwargs:
-        raise TypeError("%s takes cross=True, not pairs=" % where)
+        raise TypeError("%s: %s" % (where, "the cross spectra are cross=True, "
+                                    "not pairs=" if sfx == SPIN else
+                                    "cross spectra are offered for spins "
+                                    "only (impurity_spin_spectrum with "
+                                    "cross=True)"))
     if cross and adaptive:
         raise ValueError("%s: cross=True is offered with the fixed kernel, "
                          "not with adaptive=True" % where)
@@ -5635,10 +5644,10 @@ def fermion_impurity_shell(E, F, ops=None, mu=0.0, window=None, qref=0,
     even_ops = _pseudospin_entries(spins, charges, orbitals)
     if even_ops and (ops is not None or tips is not None
                      or parity or frame is not None):
-        raise ValueError("fermion_impurity_shell: spins= and charges= give a "
-                         "shell of the spectra of spins and charges, not with "
-                         "ops=, tips=, parity=True or a cluster in the "
-                         "rotated frame of nrgpairing")
+        raise ValueError("fermion_impurity_shell: spins=, charges= and "
+                         "orbitals= give a shell of the spectra of "
+                         "pseudospins, not with ops=, tips=, parity=True or "
+                         "a cluster in the rotated frame of nrgpairing")
     if qref != int(qref) or int(qref) % 2:
         raise ValueError("qref must be even, so that (-1)^Q is the fermion "
                          "parity, got %r" % (qref,))
@@ -5870,9 +5879,9 @@ def _pseudospin_entries(*given):
 def _spin_shell_ops(name, spec, E, nk, lab_of, opsb, shift, anti,
                     comps=SPIN):
     """The operators name + "_" + comp of a shell of spins or charges
-    (fermion_impurity_shell, spins= or charges=), comp in comps (SPIN,
-    "Sz" and "S+", or ETA, "etaz" and "eta+", with the shifts of
-    PSEUDOSPIN_SHIFTS): spec {comp: blocks}, blocks {(in, out):
+    (fermion_impurity_shell, spins=, charges= or orbitals=), comp in
+    comps (SPIN, "Sz" and "S+", ETA, "etaz" and "eta+", or TAU, "tauz"
+    and "tau+", with the shifts of PSEUDOSPIN_SHIFTS): spec {comp: blocks}, blocks {(in, out):
     <out|O|in>} on the labels (Ne, 2Sz) of E, cut to the nk states of each
     label and relabeled by lab_of, into opsb ({(out, in): matrix}), shift
     and anti ({lab: {O, O^dag}}, formed from the blocks before the

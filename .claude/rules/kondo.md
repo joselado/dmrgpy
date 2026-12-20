@@ -2154,6 +2154,30 @@ point maps to a field, not to a shifted level. (4) The Yamada-Yosida
 relation is not checked: `nrgthermo` has no specific heat of a
 fermionic cluster.
 
+**The spectral function of an orbital pseudospin by the NRG
+(2026-12-20)**, `nrgspectral.impurity_orbital_spectrum`, item 4 of the
+same plan, in the form of eta; architecture in `docs/development.md`
+4.8j, "The spectral function of an orbital pseudospin". Rules. (1)
+`dense_cluster_blocks(orbitals={name: (a, b)})` and
+`fermion_impurity_shell(orbitals=)` give name + "_tauz" and
+name + "_tau+" (`TAU`), shift (0, 0) and rank 0 on multiplets.
+(2) tau^+ keeps the labels, so it has blocks on the diagonal and a mean
+<c^dag_a c_b> that is not zero when the orbitals hop; `_curie` subtracts
+|<tau^+>|^2 from pm, and `_PairView.mean_product` is a pair for the same
+reason. No path may assume that a block with lo == li is symmetric or
+that a raising operator has no mean. (3) The check without a reference
+is the SU(4) point (two degenerate orbitals, two equal baths, an
+interaction of N only), where tau has the poles of the total spin of the
+two orbitals; it holds on the pair step only, since step="interleaved"
+gives the second chain another twist (3.9 of the scale apart
+untruncated, measured by the second read), so the test pins
+step="pair". It cannot see a swap of tau^+ and tau^- (the orbital SU(2)
+maps one to the other), which the dense test on multiplets does (4.5e-3).
+(4) Two baths converge slowly with keep: the orbital susceptibility of
+the SU(4) cluster at Lambda = 4 is 51, 48, 67 and 65 at keep 200, 400,
+600 and 1200, and no check warns; a truncation check for two baths is
+open, as general NRG work.
+
 ## The durable rules of the 2026-11-21 hunt, as CLAUDE.md stated them
 
 The one line of each of these three rules is at the top of this file.

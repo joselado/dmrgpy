@@ -1,8 +1,9 @@
 # Spin and charge spectra by NRG
 
 On this page we compute how the spin and the charge of an impurity on a
-normal metal fluctuate in time: the spectrum of the spin, and the
-spectra of the charge and of the pairs. We use the NRG of
+normal metal fluctuate in time: the spectrum of the spin, the spectra
+of the charge and of the pairs, and that of the occupation of two
+orbitals. We use the NRG of
 [The Kondo resonance by NRG](nrg.md), with its full density matrix, on
 a spin, an Anderson level or a cluster of orbitals. The metal is a flat
 band of half width $D=1$, with the density of states $\rho=1/(2D)$ per
@@ -137,14 +138,11 @@ charge fluctuations are suppressed.
 
 - `charges`: `{name: orbitals}` of `dense_cluster_blocks`, the
   pseudospin of the sum of those orbitals, $\eta^z=\sum_i(n_i-1)/2$ and
-  $\eta^+=\sum_i d^\dagger_{i\uparrow}d^\dagger_{i\downarrow}$. With
-  `spins=` too, the third value holds both and goes whole to
-  `fermion_impurity_shell`.
+  $\eta^+=\sum_i d^\dagger_{i\uparrow}d^\dagger_{i\downarrow}$.
 - `Gamma`, `D`: the half width $\Gamma=\pi t_D^2/(2D)$ of the level,
   $t_D$ its hopping to the metal, and the half bandwidth.
 - `n`, `Lambda`, `nz`, `b`, `keep`: 40, 2, 16, 0.15 and 2000 by default,
-  with `D` = 0.5; the block sets the values of the spin, and a single
-  level needs far less than `keep` = 2000, which is for a cluster.
+  with `D` = 0.5; a single level needs far less `keep`.
 - `T`, `kind`: as for the spin.
 - `eta["d"]` holds `"zz"` ($\eta^z$), `"pm"` (a pair added by $\eta^+$
   at $\omega>0$ and removed by $\eta^-$ at $\omega<0$), `"mp"` and
@@ -152,7 +150,8 @@ charge fluctuations are suppressed.
 
 The same calls take any cluster of
 [A cluster of orbitals by NRG](nrg.md#a-cluster-of-orbitals-by-nrg), and
-`impurity_spin_spectrum` gives the curves of the spins of `spins=`.
+`impurity_spin_spectrum` gives the curves of the spins of `spins=`. See
+`examples/kondo/charge_kondo_nrg`.
 
 ## The orbital pseudospin
 
@@ -163,44 +162,44 @@ $$
 \tau^z=\frac{n_a-n_b}{2},\qquad \tau^+=\sum_\sigma d^\dagger_{a\sigma}d_{b\sigma},
 $$
 
-with $n_a$ the charge of orbital $a$ and $\tau^+$ the hop of an electron
-from $b$ to $a$ with its spin. A splitting $\Delta$ of the two orbitals,
-$\Delta\tau^z$, acts on it as a field acts on a spin. When the two are
-degenerate, each on a metal of its own with the same coupling, and the
-interaction depends on the total charge only, the metal screens the spin
-and the orbital pseudospin together. This is the SU(4) Kondo effect,
-which transport through carbon nanotube dots shows, the two valleys
-being the two orbitals and a parallel field splitting them. The spectra
-of $\tau$ are then those of the spin of the two orbitals, pole for pole.
+with $d_{a\sigma}$ the annihilation operator of orbital $a$ with spin
+$\sigma$, $n_a$ its charge and $\tau^+$ the hop of an electron from $b$
+to $a$ with its spin. A splitting $\Delta$ of the two orbitals,
+$\Delta\tau^z$, acts on it as a field acts on a spin, and its static
+part $\chi_\tau$ is the response of $n_a-n_b$ to $\Delta$. When the
+two orbitals are degenerate, each on a metal of its own with the same
+coupling, and the interaction depends on the total charge only, the
+metals screen the spin and the orbital pseudospin together. This is the
+SU(4) Kondo effect, which transport through carbon nanotube dots shows,
+the two valleys being the two orbitals; a field along the tube splits
+them, on top of the Zeeman splitting of the spin. The spectra of $\tau$
+are then those of the spin of the two orbitals, pole for pole, since
+the NRG adds the sites of the two metals in turn and keeps them equal.
 
 ```python
-def mode(j, nm=4): # the annihilator of mode j of nm, with its string
-    a, z = np.array([[0.0, 1.0], [0.0, 0.0]]), np.diag([1.0, -1.0])
-    m = np.eye(1)
-    for o in [z]*j + [a] + [np.eye(2)]*(nm - j - 1):
-        m = np.kron(m, o)
-    return m
+from functools import reduce
+a, z = np.array([[0.0, 1.0], [0.0, 0.0]]), np.diag([1.0, -1.0])
+mode = lambda j: reduce(np.kron, [z]*j + [a] + [np.eye(2)]*(3 - j)) # of 4
 cu2, cd2 = [mode(0), mode(2)], [mode(1), mode(3)] # orbitals a and b
-N = sum(c.T @ c for c in cu2 + cd2)
-H2 = 0.5*N @ (N - 2*np.eye(16)) # U = 1, one electron in the two orbitals
-E, F, ops = nrgspectral.dense_cluster_blocks(H2, cu2, cd2, v=0, v2=1,
-    spins={"S": [0, 1]}, orbitals={"t": (0, 1)})
+N = sum(c.T @ c for c in cu2 + cd2) # U = 1, one electron in the two:
+E, F, ops = nrgspectral.dense_cluster_blocks(0.5*N @ (N - 2*np.eye(16)),
+    cu2, cd2, v=0, v2=1, spins={"S": [0, 1]}, orbitals={"t": (0, 1)})
 st2 = nrgspectral.fermion_impurity_shell(E, F, orbitals=ops)
 r = nrgspectral.impurity_poles(st2, (0.05, 0.05), D=1.0, Lambda=4.0, n=20,
                                keep=400)
 print(nrgspectral.static_susceptibility(r, "t_tauz")
-      - nrgspectral.static_susceptibility(r, "S_Sz")) # ~1e-13, zero: SU(4)
+      - nrgspectral.static_susceptibility(r, "S_Sz")) # about 1e-12, SU(4)
 ```
 
-`nrgspectral.impurity_orbital_spectrum(es, st2, (0.05, 0.05), T)` gives
-the curves of $\tau$. Two baths need a `keep` of a few thousand: at
-$\Lambda=2$ the orbital susceptibility of this cluster moves from 8.8 to
-39 between `keep` 400 and 1200.
+The difference is zero at any `keep`, but $\chi_\tau$ is not converged:
+two metals multiply the states by 16 per pair of sites, and here it is
+51, 48, 67 and 65 at `keep` 200, 400, 600 and 1200. Check the curves of
+`nrgspectral.impurity_orbital_spectrum(es, st2, (0.05, 0.05), T)`
+against `keep`.
 
 - `orbitals`: `{name: (a, b)}` of `dense_cluster_blocks`, the pairs of
-  orbitals; `v` and `v2` name the orbitals of the two baths.
-- `Gamma`: a pair for two baths, the half width of each orbital on its
-  own metal.
+  orbitals; `v` and `v2` name the orbitals on the two metals, and
+  `Gamma` is a pair, the half width of each orbital on its own metal.
 
 ## Two spins and the structure factor
 
@@ -211,8 +210,8 @@ $$
 \frac{\chi''_{ij}(\omega)}{\pi}=\sum_{ab}(p_b-p_a)\,\langle a|S^z_i|b\rangle\langle a|S^z_j|b\rangle\,\delta(\omega-E_a+E_b),
 $$
 
-says how a fluctuation of one spin moves the other, and its weights have
-both signs. Summed with phases it gives the dynamical structure factor
+says how a fluctuation of one spin moves the other. Summed with phases
+it gives the dynamical structure factor
 of $N$ spins at the positions $0,\dots,N-1$, at the wave vector $q$,
 
 $$
@@ -244,9 +243,8 @@ print(info["static"][(0, 1)]["zz"]) # -10.8, the two spins anticorrelated
   $i$ alone.
 - `info["static"][(i, j)]`: $\chi_{ij}$, the response of spin $i$ to a
   field on spin $j$.
-- `structure_factor(cur, qs)`: $S(q,\omega)$ at the wave vectors `qs`.
 
 The first shell holds all the spins exactly, so this route reaches
 about six spins. `impurity_spin_spectrum(cross=True)` gives the pairs of
 the spins of a cluster of orbitals, which `structure_factor` reads with
-`positions={name: x}`.
+`positions={name: x}`. See `examples/kondo/spin_structure_factor_nrg`.

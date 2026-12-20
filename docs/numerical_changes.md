@@ -5344,3 +5344,30 @@ shifts of one, and their poles are the same to the bit on 27 calls), so
 only a hand-built shell moves: its `by_operator`, `omega` and `weight`
 are now chi''(w)/pi, while `total` still counts both halves and keeps
 the sum rule of the anticommutator.
+
+## The 2026-12-20 charge, orbital and cross spectra of the exact NRG
+
+New calls, which change no number of the calls that existed: the poles
+of the spin and tip routes are the same to the bit on 336 arrays (spin
+and tip shells, chain and dimer, abelian and multiplets, raw and binned,
+T = 0 and T > 0). What can move is a shell built by hand:
+
+- On spin multiplets (`nrgsu2.multiplets`) an operator that keeps the
+  fermion parity and changes 2Sz by 0 is a spin scalar (rank 0) when
+  its blocks rebuild as one, and the q = 0 component of rank 1
+  otherwise. Before, every such operator was taken as rank 1, so a
+  scalar (a density, a pair, tau) failed the rebuild and `su2="auto"`
+  took the abelian route; it now takes the route on multiplets, with
+  the same poles to rounding (5e-14 of the resolvent on the tests).
+- The Curie weight of the pm component of a pseudospin (`_curie`, the
+  static susceptibility and the T > 0 curve of kind "chi") subtracts
+  |<O>|^2 of the raising operator. It is zero for S^+ and eta^+, which
+  change the labels, so nothing of the spin route moves; a hand-built
+  operator that keeps the labels and has a mean moves.
+
+New refusals: `fermion_impurity_shell` refuses an entry of spins= (or
+charges=, orbitals=) that does not hold both components of its
+pseudospin, where a spin without "S+" used to give a zero spectrum of
+S^+; `stm_spectrum` refuses operators="spins" as it refuses "spin";
+`structure_factor` refuses a spin with no position. The warning of a
+free moment no longer names an empty spin.

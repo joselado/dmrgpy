@@ -277,3 +277,21 @@ Five defaults of the spin spectral function were taken without a pick:
   tests named.
 - `docs/guide/nrg.md` is at 300 lines against a budget of 250: cut it,
   or split it into a page of its own (a new page is the author's).
+  Settled on 2026-12-20: a new page, `nrg-spectra.md`.
+
+Taken on 2026-12-20 evening without a pick, for the author to read:
+
+- The cross weight of two operators on the kept block of a trimmed
+  shell, where the full density matrix leaves the side of R open, is
+  the average of MA*(MB R) and MB*(MA R). The second read called it
+  defensible, not forced: the two one-sided forms are 1.6e-3 of the
+  peak apart on two spins at keep 150, against a keep error of 6e-2.
+- Two new capability rows, `stm.nrg_charge` and `stm.nrg_orbital`,
+  stay experimental with their gate tests named; `spin_correlations`
+  joined the row `stm.nrg_spin`.
+- The SU(4) curves of two orbitals on two baths were not converged at
+  keep 1200 (the orbital susceptibility moves by 1.4 to 4.5 times from
+  keep 400). A scan at keep 2000 and 4000 belongs on D22 when it
+  answers.
+- The underscreened spin at T > 0 sits 0.006 to 0.011 above the T = 0
+  law of its Curie weight down to T = 1e-20; open.

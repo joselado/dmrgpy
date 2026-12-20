@@ -9812,6 +9812,15 @@ thermodynamics of a spin impurity (`kondo_nrg`, `channel_thermo`), not
 of a fermionic cluster. A charge on a gapped bath is refused as a spin
 is (`_check_even_route`).
 
+The Curie weight of a truncated run at T > 0 converges with keep, not
+to rounding. At JK = 0, T = 0.03 and Js = 0.3, the Curie weight of
+S^z_tot/N of the dimer (exactly <(S^z_tot)^2>/N of the isolated dimer,
+4.54e-5) is exact untruncated (1e-14) and 7.1% and 1.7% low at keep 200
+and 1000 on 12 Wilson sites: the thermal triplet is discarded early,
+and the full density matrix counts the later sites of its environment
+as free states. This holds for a single spin too; it was seen by the
+second read of the cross spectra and is left as it is.
+
 #### The spectral function of an orbital pseudospin (`impurity_orbital_spectrum`, 2026-12-20)
 
 Item 4 of `docs/nrg_spectral_quantities_plan.md`, in the form of the
@@ -9843,8 +9852,15 @@ largest resolvent at a splitting of 0.3). The static susceptibility of
 tau^+ at T > 0 on the dimer decoupled from the metal, where <tau^+> is
 not zero, against the isothermal one of the dense eigenstates to 1e-9;
 without the mean in the Curie weight that test fails. On two baths the
-pair step at Lambda = 4 leaves a comb of 0.1 of the peak at nz = 8, also
-at b = 0.6, since the scale falls by Lambda^2 per shell.
+curves of this cluster are far from converged at keep 400: on one twist
+the orbital susceptibility is 51.3, 47.6, 67.1 and 65.1 at keep 200,
+400, 600 and 1200 (Lambda = 4), and 8.8, 40.4 and 39.4 at keep 400, 600
+and 1200 (Lambda = 2), while tau and S stay equal at every keep and the
+two routes agree to every digit. The SU(4) identity holds on the pair
+step only: step="interleaved" gives the second chain another twist,
+and S and tau then differ by 3.9 of the scale untruncated. At keep 400, Lambda = 4 and nz = 8 the comb
+was 0.1 of the peak, also at b = 0.6, likely the same truncation; a scan
+at keep 2000 and 4000 was not run (the remote machines were down).
 
 #### Cross spectra of two spins, and S(q, w) (`spin_correlations`, 2026-12-20)
 
