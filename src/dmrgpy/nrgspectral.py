@@ -4606,13 +4606,13 @@ def _static(results, prefix, T, sfx=SPIN, warn=True, stacklevel=4):
             free = max(free, c/top)
         out[comp], cur[comp] = float(np.mean(vals)), float(np.mean(cs))
     if warn and T == 0.0 and free > CURIE_TOL:
-        warnings.warn("the %s %r keeps a free moment at T = 0: its "
+        warnings.warn("the %s%s keeps a free moment at T = 0: its "
                       "degenerate pairs carry %.3g of its weight, so its "
                       "susceptibility diverges as C/T (info[\"curie\"] has "
                       "C), and info[\"static\"] is the Kubo part only"
                       % ("spin" if sfx == SPIN else "charge pseudospin",
-                         prefix.rstrip("_"), free), RuntimeWarning,
-                      stacklevel=stacklevel)
+                         " %r" % prefix.rstrip("_") if prefix else "", free),
+                      RuntimeWarning, stacklevel=stacklevel)
     out["mp"], cur["mp"] = out["pm"], cur["pm"]
     out["total"] = out["zz"] + out["pm"]
     cur["total"] = cur["zz"] + cur["pm"]
@@ -4852,7 +4852,10 @@ def spin_spectrum(es, ns=1, n=40, nz=8, b=0.3, omega0=None, Lambda=4.0,
     of the spin for zz}: the Kubo sum of static_susceptibility plus, at
     T > 0, the degenerate pairs, curie/T, so the isothermal
     susceptibility -d<S^z>/dB; at T = 0 the Kubo part, with a warning for
-    a free moment), curie ({component: that weight C}, chi = Kubo + C/T),
+    a free moment), curie ({component: that weight C}, chi = Kubo + C/T;
+    for a moment that stays free, as an underscreened spin 1, C on an even
+    chain is that of the triplet of the moment and the zero mode of the
+    rest of the chain, 2/3 of the doublet value of an odd chain),
     elastic
     ({component: the weight at w = 0 of the correlation function}, which
     the T = 0 curve of kind="S" does not hold), half_rules

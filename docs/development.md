@@ -9711,6 +9711,34 @@ the ratio is 0.79, 0.84, 0.90 and 0.92 at rho J = 0.2, 0.15, 0.1 and
 Kondo spin is that of nrgthermo.kondo_temperature(definition="local")
 to 3e-4 (2.7276e-3 against 2.7269e-3 at rho J = 0.2, z = 0).
 
+#### An underscreened spin 1 (`tests/test_nrg_underscreened_spin.py`, 2026-12-20)
+
+Item 5 of `docs/nrg_spectral_quantities_plan.md`: no new code, a test
+and `examples/kondo/underscreened_spin_one_nrg`. The model is two spins
+1/2 with a ferromagnetic Js, kept to their triplet by `project=3`, with
+one of them on the metal: in the triplet that spin is exactly S/2 of the
+spin 1, so it is the spin-1 Kondo model with J = JK/2. One channel
+screens half of the spin 1, and a moment 1/2 stays, coupled
+ferromagnetically to the metal with a coupling that flows to zero as
+1/ln of the scale. On an odd chain the ground state is a doublet, and
+the projection theorem gives S = g S_tot with g = 4/3 - 2p, p the
+weight of conduction spin 3/2, so the Curie weight of S^z/2 at T = 0 is
+(2/3 - p)^2/4 (checked by dense ED to 2e-16). It reaches 1/9 only at
+strong coupling (9C = 0.998 at JK = 40). At finite J it falls with the
+scale of the last shell as 1/ln, to a limit that depends on J (9C =
+0.694 at Jc = 0.8, 0.626 at 0.4, from fits that predict the next point
+to 1e-5, where 1/x^2 and 1/x^(1/2) miss by 8e-4). So the 4/9 of the
+plan's first guess is the strong-coupling value, not the T = 0 limit.
+On an even chain the moment and the zero mode of the rest of the chain
+make a triplet, and C is 2/3 of the doublet value; the default n = 40
+of `spin_spectrum` is even, which its docstring now says. At T > 0,
+9 T chi is 1.3% and 0.8% above the T = 0 value at the scale T (T = 1e-6
+and 1e-12) and falls with T, but it does not meet the T = 0 law at
+x = ln(1/T): it stays 0.006 to 0.011 above it down to T = 1e-20, and
+four twists lower it by 1e-3 only. That offset is open. The free-moment
+warning fires for the spin 1 and not for a screened spin 1/2, whose
+Curie weight is 6e-23 of its <(S^z)^2>.
+
 #### The spectral function of a charge pseudospin (`impurity_charge_spectrum`, 2026-12-20)
 
 The charge of a level and its pairs are a second pseudospin, eta^z =
