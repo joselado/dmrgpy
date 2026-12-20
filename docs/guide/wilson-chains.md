@@ -39,12 +39,8 @@ coupling $J$ of the continuum goes on the chain as $J A_\Lambda$. The
 levels of the top interval also pile up below the band edge. Zitko and
 Pruschke (arXiv:0810.4765) put each level so that the average over the
 twist $z$ gives back $\rho$ exactly, the zp mesh. No $A_\Lambda$ is
-needed, and the band edge is right: averaged over 16 twists with
-$b=0.15$, the density of states per spin of the first site is 0.5 in the
-bulk on both meshes, and at $0.7D$ it is 1.08 on the mean mesh, after the
-factor $A_\Lambda$, and 0.4998 on the zp mesh
-(`examples/kondo/wilson_mesh_band_edge`, on a superconductor with
-$\Delta=10^{-3}$).
+needed, and the density of states is right up to the band edge, where
+the mean mesh is too high (`examples/kondo/wilson_mesh_band_edge`).
 
 - `mesh`: `"mean"` (default) or `"zp"`, in `kondo_chain` as in
   `wilsonchain.wilson_chain`. With `"zp"` the continuum $J$ goes on the
@@ -92,6 +88,32 @@ mesh, $A_\Lambda$ or 1, so it stands for the continuum density of states
 $\rho$. On the default mesh it is not the continuum one within a factor
 $\Lambda$ of the band edge $D$.
 
+### Sharp lines
+
+With one relative width $b$ for every pole, a line whose energy the
+physics fixes, such as a spin flip in a field, gets the width $b|\omega|$
+of the comb of the mesh. With `adaptive=True`, on the NRG route of
+[The Kondo resonance](nrg.md#the-kondo-resonance) with `head="exact"`,
+each pole gets its own relative width $b\,r$, not below `b_min` (0.015).
+Here $r=|d\omega/dx|/|\omega|$ measures how fast the pole moves when the
+mesh is twisted, with $x = z\ln\Lambda$, so a pole that follows the mesh
+has $r = 1$ and keeps $b$ ([Lee and Weichselbaum](https://arxiv.org/abs/1609.01248)).
+
+```python
+hb = ysr.kondo_chain(40, J=0.4*ysr.lambda_factor(4.0), Lambda=4.0,
+                     B=0.1) # a field B S^z on the spin, about 30 T_K
+es = np.geomspace(0.03, 0.3, 200)
+for ad in (False, True): # the spin-flip peak: 0.103, 0.407, then 0.099, 0.474
+    (e, a) = ysr.get_stm_spectrum(hb, es, submode="NRG", head="exact", nz=4,
+                                  adaptive=ad)
+    print(e[np.argmax(a)], np.max(a))
+```
+
+The peak moves to the field and grows, which is what eight times more
+meshes with an eight times smaller $b$ give, the reference curve. The
+continuum and the Kondo resonance follow the mesh and keep $b$. No width
+moves a pole that the truncation misplaces, so compare two values of `keep`.
+
 ## Scans over the gap and the anisotropy
 
 A scan over the gap $\Delta$ or the anisotropy $D_z$, or a bisection of
@@ -114,9 +136,9 @@ tr = subgapscan.find_transition(n, Jchain, Deltas[4], Deltas[5],
 print(r["E_ysr"]/Deltas, tr["Delta_c"])
 ```
 
-This gives the energy of the YSR state, $E_{\text{odd}} - E_{\text{even}}$,
-the difference of the lowest energies of odd and even fermion parity, as
-`ysr.subgap_energies` does at every point, and $\Delta_c = 0.0137$ on this 14-site chain. A warm start
+This gives the YSR energy $E_{\text{odd}} - E_{\text{even}}$ of
+`ysr.subgap_energies` at every point, and $\Delta_c = 0.0137$ on this
+14-site chain. A warm start
 does not see a large jump of the gap, so check a scan with
 `cold_every`, which solves every k-th point again from a fresh start and
 warns where the warm start stayed in a wrong state. See
@@ -170,10 +192,9 @@ for the bath spectrum $\Gamma(\omega) = 2\alpha\,\omega_c^{1-s}\omega^s$
 of strength $\alpha$ and cutoff $\omega_c$. `bc.x_imp` is $\sigma_z$,
 and the code prints $\langle\sigma_z\rangle = -0.90$ at $\epsilon = 0.01$.
 Its response to the bias on $N$ sites is the susceptibility at
-$T \sim \Lambda^{-N}$. For the oscillator of frequency $\Omega$ of
-`oscillator_chain` the susceptibility $1/(\Omega - 2\alpha/s)$ is exact:
-at $\Lambda=2$, $\alpha=0.1$, $s=0.4$, $\Omega=1$ the standard chain gives
-1.67 on 4 sites and 1.93 on 40 instead of 2, and C2 gives 2.
+$T \sim \Lambda^{-N}$. For the oscillator of `oscillator_chain` the
+susceptibility is known exactly, and C2 gives it at every length, where
+the standard chain drifts with $N$.
 
 - `n`, `Lambda`, `band`, `dos`: site $k$ has the energy $\Lambda^{-k}$
   times the band. A bosonic bath has `band=(0, wc)`.

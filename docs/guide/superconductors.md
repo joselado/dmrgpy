@@ -31,7 +31,7 @@ space of the levels and stays onsite under the Wilson map: the BCS band
 is the Wilson chain of
 [One spin on a metal](spin-chains-metal.md#one-spin-on-a-metal) with the
 pairing $\Delta (f^\dagger_{n\uparrow} f^\dagger_{n\downarrow} + \text{h.c.})$
-on every site. The Kondo effect screens the spin below the Kondo
+on every site, with $f_{n\sigma}$ the electron on site $n$ of the chain. The Kondo effect screens the spin below the Kondo
 temperature $T_K$, while the gap removes the electrons that screen it. So
 the spin binds a YSR state inside the gap, and at a gap $\Delta_c$ of a
 few $T_K$ the ground state changes from a screened singlet to a free
@@ -95,8 +95,7 @@ $\pm(\Delta_t + |E_{\text{odd}} - E_{\text{even}}|)$, here $\pm 0.195$.
   than the spacing of the discrete levels of the Wilson chain near
   $\Delta$ ([The continuum above the gap](#the-continuum-above-the-gap)).
 
-The many-body spectrum gives each YSR state as a sharp line. See
-`examples/kondo/ysr_stm_spectrum`. The width of the peak is on
+See `examples/kondo/ysr_stm_spectrum`, and for the width of the peak
 [The width and height of a YSR peak](ysr-width.md).
 
 ## Higher spin and magnetic anisotropy
@@ -159,9 +158,8 @@ gives a renormalized anisotropy, not the bare one.
 - `z`: the shift of the logarithmic mesh, in $[0, 1)$. Averaging over $z$
   removes most of the oscillation of $\Delta_c$ with the mesh.
 
-For $S > 1/2$ the sector energies need a larger `maxm`. At $D_z = 0$ the
-members of one multiplet have equal energies, so their difference
-measures the error.
+For $S > 1/2$ the sector energies need a larger `maxm`; at $D_z = 0$ the
+spread of the members of one multiplet measures the error.
 
 ## The continuum above the gap
 
@@ -180,44 +178,52 @@ as well.
 ## The spectrum by NRG
 
 The numerical renormalization group (NRG) of
-[The Kondo resonance](nrg.md#the-kondo-resonance) resolves every scale of
-the chain down to below the gap, so it gives the YSR lines and the
-continuum together. For a band symmetric about the Fermi level, a
-rotation of the electrons that alternates in sign from site to site
-(Hecht, Weichselbaum, von Delft and Bulla,
-[arXiv:0803.1251](https://arxiv.org/abs/0803.1251)) turns the pairing
-into a staggered onsite energy, so the NRG of a metal runs on the rotated
-chain. The YSR states come out as lines, and the continuum is broadened
-in $\xi=\sqrt{\omega^2-\Delta^2}$.
+[The Kondo resonance](nrg.md#the-kondo-resonance) resolves every energy
+scale down to below the gap, so it gives the YSR lines and the continuum
+together. A rotation that mixes the electron and the hole of each site,
+with a sign that alternates from site to site (Hecht, Weichselbaum, von
+Delft and Bulla, [arXiv:0803.1251](https://arxiv.org/abs/0803.1251)),
+turns the pairing into an onsite energy $\mp\Delta$ that alternates
+along the chain, and leaves the hopping and the exchange unchanged. The
+rotated chain conserves its charge, so the NRG of a metal runs on it. An
+onsite energy of the band would become a pairing, so the band must be
+symmetric. The YSR states come out as lines, and the continuum is
+broadened in $\xi=\sqrt{\omega^2-\Delta^2}$. This route is experimental.
 
 ```python
 es = np.linspace(-4*Delta, 4*Delta, 161)
-es, dIdV, nrg = ysr.get_stm_spectrum(hc, es, submode="NRG", U=0.3,
-                                     return_poles=True)
-print(nrg["E_sub"][0]/Delta, nrg["E_sub_mean"]/Delta)  # 0.5606, 0.571
-print(nrg["subgap"][0])  # the YSR lines of the first mesh
+es, dIdV, info = ysr.get_stm_spectrum(hc, es, submode="NRG", U=0.3,
+                                      return_poles=True)
+print(info["E_sub"][0]/Delta, info["E_sub_mean"]/Delta)  # 0.5606, 0.571
+print(info["subgap"][0])  # the YSR lines of the first mesh
 ```
 
-On the mesh of `hc` the YSR energy is $0.5606\,\Delta$, that of the
-sector solves above, and the average over four meshes is $0.571\,\Delta$.
-The line at positive bias is the stronger one. `dIdV` draws each line as
+On the mesh of `hc`, $|E_{\text{odd}}-E_{\text{even}}|$ is
+$0.5606\,\Delta$, that of the sector solves above, and the average over
+four meshes is $0.571\,\Delta$. Here the line at positive bias is the
+stronger one. `dIdV` draws each line as
 a Lorentzian on top of the continuum, as the ED route of
 `get_stm_spectrum` does.
 
 - `delta`: the half width of a YSR line at $T=0$, by default 2% of the
   range of `es`, the default of the ED route.
-- `stop_gap`: the chain ends at the scale `stop_gap*Delta`, 1/50 by
-  default; a warning says when a YSR level still moves at the end.
+- `return_poles`: also returns the dict `info`, with for each mesh the
+  YSR lines `subgap` (`omega`, `weight`) and
+  `E_sub` $=|E_{\text{odd}}-E_{\text{even}}|$, and their mean `E_sub_mean`.
+- `stop_gap`: the NRG builds its own Wilson chain on the mesh of `hc`,
+  down to the scale `stop_gap*Delta` (1/50 by default), so the length of
+  `hc` does not enter; a warning says when a YSR level still moves at the end.
 - `keep`: the states kept at each NRG step, 1000 by default; a warning
   says when the YSR energy still moves with it.
 - `nz`, `b`: the number of twisted meshes (4) and the broadening in $\xi$ (0.4).
 - `T`: the temperature; at $T>0$ the result is $dI/dV$ with a normal tip.
 
-This needs spins 1/2 coupled by exchange, with one spin on the
-superconductor. On a lead given by hand (`wilson=(eps, t)` of
-`spin_chain_on_metal`) the band may be asymmetric: the NRG then runs on
-the chain itself, without the rotation and without twisted meshes. For
-other models, ED of a short chain is the reference.
+This needs a chain of `kondo_chain` with a spin 1/2, or of
+`spin_chain_on_metal` with one spin on the superconductor. On a lead
+given by hand (`wilson=(eps, t)`, the onsite energies and hoppings of
+the chain) the band may be asymmetric, and the NRG runs once, on that
+chain and one mesh. For other models, ED of a short chain is the
+reference.
 
 ## A ground state of definite parity
 

@@ -76,8 +76,8 @@ spectrum of a Wilson chain only down to about a third of the Kondo
 temperature. The NRG resolves one energy scale per Wilson site instead:
 it adds one site, diagonalizes, keeps the lowest states and repeats.
 With the discarded states of every site and the full density matrix
-(Anders and Schiller, cond-mat/0604517; Weichselbaum and von Delft,
-cond-mat/0607497) the spectrum is valid at any temperature, and its
+([Anders and Schiller](https://arxiv.org/abs/cond-mat/0604517);
+[Weichselbaum and von Delft](https://arxiv.org/abs/cond-mat/0607497)) the spectrum is valid at any temperature, and its
 weights add up to $\sum_\sigma\langle\{X_\sigma, X^\dagger_\sigma\}\rangle$,
 an expectation value in the state of the chain. The quantity is the
 spectral function $A(\omega)$ of the vertex $X$ of
@@ -109,40 +109,17 @@ print(np.pi**2*0.5*0.4**2*didv[0]*hc.dos_factor/2) # 0.719
 - `T`: the temperature. At $T>0$ the result is $dI/dV$ with the Fermi
   function of a normal tip at the same temperature; `tip_fermi=False`
   gives $A(\omega)$ itself.
-- `b`, `omega0`: the log-Gaussian broadening of the twist average of
-  [A smooth continuum](wilson-chains.md#a-smooth-continuum).
+- `b`, `omega0`, `adaptive`: the log-Gaussian broadening of the twist
+  average of [A smooth continuum](wilson-chains.md#a-smooth-continuum);
+  `adaptive=True` keeps a line that the physics fixes, such as a spin
+  flip in a field, sharp ([Sharp lines](wilson-chains.md#sharp-lines)).
 
 See `examples/kondo/kondo_resonance_nrg`.
-
-### Sharp lines in a field
-
-One width $b$ for every pole makes a line whose energy is fixed by the
-physics, such as a spin flip in a field, as wide as the mesh, $b|\omega|$.
-With `adaptive=True` (and `head="exact"`) a pole $\omega$ gets the width
-$b\,r$, down to `b_min`, with $r = |d\omega/dx|/|\omega|$ how much it
-moves when the mesh is twisted, $x = z\ln\Lambda$ with $z$ the twist of
-[The Wilson chain](wilson-chains.md#the-wilson-chain)
-([Lee and Weichselbaum](https://arxiv.org/abs/1609.01248)). A pole that
-follows the mesh has $r = 1$ and keeps $b$.
-
-```python
-hb = ysr.kondo_chain(40, J=0.4*A, Lambda=4.0, B=0.1) # a field of about 30 T_K
-es = np.geomspace(0.03, 0.3, 200)
-for ad in (False, True): # the spin-flip peak: 0.103, 0.407, then 0.099, 0.474
-    (e, a) = ysr.get_stm_spectrum(hb, es, submode="NRG", head="exact", nz=4,
-                                  adaptive=ad)
-    print(e[np.argmax(a)], np.max(a))
-```
-
-The peak moves to the field and grows, as eight times more meshes with
-an eight times smaller $b$ give. The continuum and the Kondo resonance
-follow the mesh and keep $b$. No width moves a pole that the truncation
-misplaces, so compare two values of `keep`.
 
 ### A chain of spins
 
 There are two ways to start the iteration. With `head="exact"` the spins
-and the first Wilson site are diagonalized exactly, up to seven spins,
+and the first Wilson site are diagonalized exactly, converged up to seven spins,
 since above the bandwidth of the spins every spin state is a low-energy
 state. With `head="dmrg"`, the default, DMRG solves the spins and a short
 chain of about 12 Wilson sites (the head), the NRG goes on from the bond
