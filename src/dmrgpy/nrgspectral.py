@@ -3226,9 +3226,12 @@ def thermal_didv(es, omega, weight, T, b=0.6, omega0=None, sens=None,
     the result then has one column per curve. sens and b_min: the widths
     of adaptive broadening (broaden). A pole narrower than b, of width
     b_k|w_k| below THERMAL_FAR*b*T, the width the cut assumes, changes A_b
-    faster than that, so every bias within THERMAL_WINDOW*T of its
-    support (KERNEL_CUT of its widths) is convolved too, and the grid is
-    the union of the windows of the biases convolved."""
+    faster than that (_narrow_poles), so above THERMAL_FAR*T every bias
+    within THERMAL_WINDOW*T of its support (KERNEL_CUT of its widths) gets
+    these narrow poles convolved too, on the union of the windows of those
+    biases, and the other poles, as wide as the cut assumes, read as
+    they are; below THERMAL_FAR*T every pole is convolved, as with the
+    fixed kernel."""
     es = np.asarray(es, dtype=float)
     if T <= 0.0:
         raise ValueError("thermal_didv needs T > 0")
@@ -3236,19 +3239,41 @@ def thermal_didv(es, omega, weight, T, b=0.6, omega0=None, sens=None,
         omega0 = T/4.0
     kw = dict(b=b, omega0=omega0, sens=sens, b_min=b_min)
     out = broaden(es, omega, weight, **kw)
-    far = np.abs(es) >= THERMAL_FAR*T
-    if sens is not None:
-        far &= ~_near_narrow_poles(es, omega, b, omega0, sens, b_min, T)
-    near = np.where(~far)[0]
-    if not len(near):
-        return out
-    dx = T/THERMAL_POINTS
+    near = np.where(np.abs(es) < THERMAL_FAR*T)[0]
     if sens is None:
+        if not len(near):
+            return out
+        dx = T/THERMAL_POINTS
         lo = np.floor((np.min(es[near]) - THERMAL_WINDOW*T)/dx)
         hi = np.ceil((np.max(es[near]) + THERMAL_WINDOW*T)/dx)
         g = (np.arange(lo, hi + 1) + 0.5)*dx
-    else: # the union of the windows, which may lie far apart
-        g = (_window_lattice(es[near], THERMAL_WINDOW*T, dx) + 0.5)*dx
+        out[near] = _tip_convolution(es[near], g, omega, weight, T, kw)
+        return out
+    if len(near):
+        out[near] = _tip_convolution(es[near], None, omega, weight, T, kw)
+    narrow = _narrow_poles(omega, b, omega0, sens, b_min, T)
+    if not np.any(narrow):
+        return out
+    om, wt = np.asarray(omega)[narrow], np.asarray(weight)[narrow]
+    kn = dict(kw, sens=np.asarray(sens)[narrow])
+    far = np.where((np.abs(es) >= THERMAL_FAR*T)
+                   & _near_narrow_poles(es, om, b, omega0, kn["sens"],
+                                        b_min, T))[0]
+    if len(far): # the narrow poles convolved instead of read as they are
+        out[far] = out[far] + (
+            _tip_convolution(es[far], None, om, wt, T, kn)
+            - broaden(es[far], om, wt, **kn))
+    return out
+
+
+def _tip_convolution(V, g, omega, weight, T, kw):
+    """int dw A_b(w) [-f'(w - V)] at the biases V, by a sum over the grid
+    g of THERMAL_POINTS points per T (None: the union of the windows of
+    V, which may lie far apart), with A_b = broaden(g, omega, weight,
+    **kw) computed once for every bias (thermal_didv)."""
+    dx = T/THERMAL_POINTS
+    if g is None:
+        g = (_window_lattice(V, THERMAL_WINDOW*T, dx) + 0.5)*dx
     chunk = THERMAL_CHUNK
     if np.ndim(weight) == 2 and len(omega):
         # the kernel of a call has chunk x len(omega) entries: no more than
@@ -3259,8 +3284,9 @@ def thermal_didv(es, omega, weight, T, b=0.6, omega0=None, sens=None,
     A = np.concatenate([broaden(g[j:j + chunk], omega, weight, **kw)
                         for j in range(0, len(g), chunk)])
     At = A.T.copy() if A.ndim == 2 else None # a contiguous row per curve
-    for i in near:
-        x = g - es[i]
+    out = np.zeros((len(V),) + A.shape[1:])
+    for i, v in enumerate(V):
+        x = g - v
         m = np.abs(x) < THERMAL_WINDOW*T
         k = 1.0/(4.0*T*np.cosh(x[m]/(2.0*T))**2)
         if At is None:
@@ -3270,18 +3296,26 @@ def thermal_didv(es, omega, weight, T, b=0.6, omega0=None, sens=None,
     return out
 
 
+def _narrow_poles(omega, b, omega0, sens, b_min, T):
+    """The poles narrower than the fixed kernel would make them (b_k < b)
+    whose width b_k|w_k| is below THERMAL_FAR*b*T, the width the cut of
+    thermal_didv assumes. With r = 1 everywhere there is none."""
+    omega = np.asarray(omega, dtype=float)
+    bk = adaptive_widths(b, sens, omega, omega0, b_min)
+    a = np.abs(omega)
+    return (a > 0.0) & (bk < b) & (bk*a < THERMAL_FAR*b*T)
+
+
 def _near_narrow_poles(es, omega, b, omega0, sens, b_min, T):
-    """The biases within THERMAL_WINDOW*T of the support of a pole
-    narrower than the fixed kernel would make it (b_k < b) whose width
-    b_k|w_k| is below THERMAL_FAR*b*T (thermal_didv): the log-Gaussian of
-    KERNEL_CUT of its widths, on the side of its sign. A pole with
-    b_k >= b is as wide as the fixed cut assumes, so with r = 1 everywhere
-    the biases convolved are those of the fixed kernel."""
+    """The biases within THERMAL_WINDOW*T of the support of a pole of
+    _narrow_poles (thermal_didv): the log-Gaussian of KERNEL_CUT of its
+    widths, on the side of its sign. A pole with b_k >= b is as wide as
+    the fixed cut assumes, so with r = 1 everywhere no bias is marked."""
     from .ysrtk.zaverage import KERNEL_CUT
     omega = np.asarray(omega, dtype=float)
     bk = adaptive_widths(b, sens, omega, omega0, b_min)
     a = np.abs(omega)
-    narrow = (a > 0.0) & (bk < b) & (bk*a < THERMAL_FAR*b*T)
+    narrow = _narrow_poles(omega, b, omega0, sens, b_min, T)
     mark = np.zeros(len(es), bool)
     if not np.any(narrow):
         return mark

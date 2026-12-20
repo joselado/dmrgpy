@@ -1860,13 +1860,19 @@ the pairs (omega, sens), since one energy with two r has two widths.
 Under adaptive `info["comb"]` is the comb of the halves at 2b; the comb
 at b of the fixed kernel fires on every pinned line, which adaptive
 broadening keeps narrow on purpose. The route on multiplets carries the
-slopes since phase 3 (next paragraph). `thermal_didv` convolves every bias near a pole
-with b_k < b narrower than THERMAL_FAR b T, also above THERMAL_FAR T
-(with r = 1 everywhere the fixed biases); do NOT skip
+slopes since phase 3 (next paragraph). `thermal_didv` convolves the
+poles with b_k < b narrower than THERMAL_FAR b T (`_narrow_poles`) at
+every bias near them, also above THERMAL_FAR T (with r = 1 everywhere
+the fixed biases); do NOT skip
 the convolution there with `sens`: a pinned pole has the width
 b_min |w|, about T at 60 T, and the adaptive peak of a resonant level at
 167 T came out 1.196 of the exact one, 0.995 convolved
-(`tests/test_nrg_adaptive_broadening.py`).
+(`tests/test_nrg_adaptive_broadening.py`). Since phase 5 the other
+poles at those biases are read as they are, the cut of the fixed kernel:
+convolving every pole on the grid of the far biases cost 30 times the
+fixed curve (202 s against 6.9 s, resonant level at T = Gamma/2, keep
+500, a grid out to 0.9 D), and it moved the curve by at most 1.7e-3 of
+its peak, nothing below THERMAL_FAR T.
 
 **Adaptive broadening, phase 3 (2026-12-20).** The route on multiplets
 carries dH/dx by multiplet (`nrgsu2._shell_slopes`): it is a spin scalar
