@@ -14,8 +14,9 @@ spins on a metal, the DMRG head and the NRG tail (nrgmps.head_tail_poles),
 the steps at Js in the head, pinned. Each twist writes its poles and those
 of the exact route (head="exact") to phase4_<case>_<z>.npz; "table" reads
 them all and broadens them with every rule. "cont" writes the reference
-of the continuum, the exact route at NZ_CONT twists, and "diag" prints r
-and the residual of the heaviest TASK poles near the pinned lines. The
+of the continuum, the exact route at NZ_CONT twists, "diag" prints r
+and the residual of the heaviest TASK poles near the pinned lines, and
+"gates" the share of the pinned weight each bound of the gate passes. The
 npz files are not kept in git; the logs phase4_task.log, phase4_head.log
 and phase4_table.log are the record.
 """
@@ -281,6 +282,55 @@ def diag(case, z=0.0, lo=0.03, hi=0.2, top=12):
                 res[k]/(bk[k]*abs(om[k]))))
 
 
+def gates():
+    """Over all twists: the share of the pinned TASK weight (r < 0.9) whose
+    residual is below 1, 2, 3 and 5 adaptive widths, the largest ratio of
+    a pole above 1e-3 of the largest weight, and the |W|-weighted
+    geometric mean of r of the TASK poles and of the exact poles near the
+    pinned lines."""
+    for case, nk, win in (("task", TASK["nkry"], (0.045, 0.06)),
+                          ("head", HEAD["nkry"], (0.09, 0.12))):
+        files = sorted(f for f in os.listdir(HERE)
+                       if f.startswith("phase4_%s_" % case)
+                       and f.endswith(".npz") and not f.endswith("_cont.npz"))
+        for nkry in nk:
+            q, w, rt, rw, re, ew = [], [], [], [], [], []
+            for f in files:
+                d = dict(np.load(os.path.join(HERE, f)))
+                om = d["omega_%d" % nkry]
+                wt = np.abs(d["weight_%d" % nkry])
+                res = d["residual_%d" % nkry]
+                if case == "task":
+                    sens = za.pole_sensitivity(om, d["slope_%d" % nkry])[0]
+                    on = np.ones(len(om), bool)
+                else:
+                    sens, on = d["sens_%d" % nkry], res > 0.0
+                rc = np.clip(sens, ns.R_MIN, ns.R_MAX)
+                bk = ns.adaptive_widths(B_KERNEL, sens, om, 0.0)
+                pin = on & (rc < 0.9)
+                q.append(res[pin]/(bk[pin]*np.abs(om[pin])))
+                w.append(wt[pin])
+                sel = on & (np.abs(om) > win[0]) & (np.abs(om) < win[1])
+                rt.append(np.log(rc[sel]))
+                rw.append(wt[sel])
+                eo, es = d["exact_omega"], d["exact_sens"]
+                s2 = (np.abs(eo) > win[0]) & (np.abs(eo) < win[1])
+                re.append(np.log(np.clip(es[s2], ns.R_MIN, ns.R_MAX)))
+                ew.append(np.abs(d["exact_weight"])[s2])
+            q, w = np.concatenate(q), np.concatenate(w)
+            big = w > 1e-3*w.max()
+            frac = [np.sum(w[q < c])/np.sum(w) for c in (1, 2, 3, 5)]
+            rt, rw = np.concatenate(rt), np.concatenate(rw)
+            re, ew = np.concatenate(re), np.concatenate(ew)
+            print("%s nkry %d: pinned weight with residual/width below 1, 2, "
+                  "3, 5: %.3f %.3f %.3f %.3f; largest ratio of a pole above "
+                  "1e-3 of the largest weight %.2f" % (
+                      (case, nkry) + tuple(frac) + (q[big].max(),)))
+            print("   window %s: weighted geometric mean r, TASK %.3f, exact "
+                  "%.3f" % (win, np.exp(np.sum(rw*rt)/np.sum(rw)),
+                            np.exp(np.sum(ew*re)/np.sum(ew))))
+
+
 if __name__ == "__main__":
     what = sys.argv[1]
     if what == "table":
@@ -289,6 +339,8 @@ if __name__ == "__main__":
     elif what == "cont":
         for case in sys.argv[2:]:
             run_cont(case)
+    elif what == "gates":
+        gates()
     elif what == "diag":
         diag("task", 0.0, 0.03, 0.08)
         diag("head", 0.0, 0.05, 0.2)

@@ -5208,3 +5208,23 @@ curves move only by rounding, and the warning is gone. `su2=True` with
 `adaptive=True` no longer raises. Without `adaptive` no array moves: the
 fixed routes, abelian and on multiplets, Route A and Route B, give the
 same arrays to the bit.
+
+## The 2026-12-20 adaptive broadening on the TASK side
+
+Calls that raised now return. `nrgmps.get_stm_spectrum(head="dmrg",
+adaptive=True)`, which `ysr.get_stm_spectrum(submode="NRG")` reaches by
+default, raised `ValueError`; and `nrgclustermps.tail_poles`,
+`head_tail_poles`, `cluster_poles` and `cluster_didv` raised `TypeError`
+on `adaptive=True`. They now give every pole of the tail and of TASK its
+own width: the tail carries its slopes from the block matrix of dH/dx at
+the hand-over, which gives the exact route to 1.6e-12 on a complete
+basis, and a TASK pole takes the slope of its Ritz state when its
+residual is below its width, and the fixed width otherwise. On three
+spins on a metal the head and the tail are 0.017 to 0.018 of the peak off
+the exact route with adaptive broadening, against 0.008 with the fixed
+kernel. `zaverage.stm_poles(slopes=True)` and
+`zaverage_stm_spectrum(adaptive=True)` are new. `dz=` and `seed=` given
+by hand to the cluster route are still refused, since the route builds
+them. Without `adaptive` no array moves: the spin route, the cluster
+route, its deferred TASK and the key of a TASK result give the same
+arrays to the bit (4348 arrays against master).

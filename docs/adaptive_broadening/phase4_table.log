@@ -88,3 +88,11 @@ nkry 120 nz 8:  fixed max 0.005 at 0.093 rms 0.001  gate max 0.024 at 0.099 rms 
     TASK weight with r < 0.9: 0.720, of it through the gate: 0.879
 seconds (Krylov, slopes) per nkry, summed over twists: [[142.2751729230513, 109.87333223415771], [348.6523237390211, 222.74352308100788]]
 # d22run: job 2148 exit 0 after 142 s, peak 0.39 of 4 GB
+task nkry 100: pinned weight with residual/width below 1, 2, 3, 5: 0.874 0.967 0.999 1.000; largest ratio of a pole above 1e-3 of the largest weight 3.58
+   window (0.045, 0.06): weighted geometric mean r, TASK 0.607, exact 0.617
+task nkry 300: pinned weight with residual/width below 1, 2, 3, 5: 0.989 1.000 1.000 1.000; largest ratio of a pole above 1e-3 of the largest weight 2.22
+   window (0.045, 0.06): weighted geometric mean r, TASK 0.556, exact 0.617
+head nkry 60: pinned weight with residual/width below 1, 2, 3, 5: 0.748 0.961 0.988 1.000; largest ratio of a pole above 1e-3 of the largest weight 3.72
+   window (0.09, 0.12): weighted geometric mean r, TASK 0.496, exact 0.538
+head nkry 120: pinned weight with residual/width below 1, 2, 3, 5: 0.879 0.984 0.999 1.000; largest ratio of a pole above 1e-3 of the largest weight 3.34
+   window (0.09, 0.12): weighted geometric mean r, TASK 0.525, exact 0.538

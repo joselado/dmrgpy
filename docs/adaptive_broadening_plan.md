@@ -919,15 +919,19 @@ At nkry 300 their residual is 0.4 to 1.0 of the width, the gate passes
 99% of the pinned weight, and the three rules give one curve, 0.047 off
 the continuum, as close as the exact route (0.053). So the slopes of
 these loose poles were right already at nkry 100, and the gate only
-waited for their residual. Against the exact route at the same nz the
+waited for their residual: between 0.045 and 0.06 the |W|-weighted
+geometric mean of r is 0.607 on the TASK poles at nkry 100 (0.556 at
+nkry 300) and 0.617 on the poles of the exact route. Against the exact route at the same nz the
 rules seem to differ more (0.063 to 0.084 at nkry 300), but that
 reference is 0.053 off the continuum itself, so it cannot rank them.
 
 On the head the rules agree within the error of the references, and all
 of them halve the error of the fixed kernel against the continuum
 (0.088 to 0.047 at nz 4, 0.092 to 0.041 at nz 8). The gate passes 74 to
-88% of the pinned weight of TASK. The most pinned pole near Js (r = 0.26
-to 0.39) has a residual about twice its width at nkry 60 and at nkry 120:
+88% of the pinned weight of TASK, and the mean r of the TASK poles
+between 0.09 and 0.12 is 0.50 and 0.53 at nkry 60 and 120, against 0.54
+on the exact route. The most pinned pole near Js (r = 0.26 to 0.39) has
+a residual about twice its width at nkry 60 and at nkry 120:
 the residual of a spin head does not fall with nkry, as `kondo.md` found
 for the Krylov stop (1.97 at nkry 90 and 180). On a spin head the gate
 so rests on a residual that does not measure the convergence of the
@@ -938,8 +942,17 @@ slope, and no case shows the pure rule fail. The gate stays the default,
 as the author picked it. Which rule phase 5 keeps is a pick for the
 author with these numbers: the gate (never narrower than the residual
 allows, but it needs nkry 300 on TASK alone), the pure rule, or the gate
-with a bound of a few widths (three widths pass every pinned pole of
-both cases).
+with a bound of a few widths. Over all twists of both cases, the pinned
+weight (r < 0.9) whose residual is below one, two, three and five
+widths is 0.75 to 0.99, 0.96 to 1.00, 0.99 to 1.00 and 1.00; the
+largest ratio of a pole above 1e-3 of the largest weight is 2.2 to 3.7.
+
+Open on the head: near Js the adaptive curves are 0.016 to 0.027 off
+the exact route with adaptive broadening at nz 4 and 8, where the fixed
+kernels of both routes agree to 0.004. The mean r of the TASK poles
+there is 3 to 8% below that of the exact poles, so part of it is the
+slopes of a truncated head, which no test checks: every slope test
+runs on an exhausted or complete space.
 
 `window_sens` on the eight twists of the head: 0.85 to 0.99 for the
 tail and 0.63 to 0.87 for TASK. The window holds the pinned steps near
@@ -968,7 +981,10 @@ At the gap edge adaptive broadening gives nothing on TASK alone (phase
 mesh in xi; `zaverage_stm_spectrum` says so in its docstring.
 
 Left for phase 5, besides its own items: the pick of the TASK rule; the
-default at production sizes with TASK at nkry 300 or more on the head;
+head case at the size of `docs/new_methods/kondo_nrg_mps/README.md` (12
+Wilson sites, maxm 160, keep 1600, nkry 90 and 150; about 45 minutes per
+twist, so a Triton array of eight twists); the default at production
+sizes with TASK at nkry 300 or more on the head;
 the sentence of the guide page on NRG that names `head="exact"` for
 adaptive broadening, which now also works on `head="dmrg"`; the
 derivative arrays of `julia_live` (`session_poles(terms_d=)`), built but
