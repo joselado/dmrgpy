@@ -1,0 +1,5 @@
+# d22run: job 2031 starts after 0 s: 8 GB, cpus 4, card 0 GB
+T 0.0001: share of |W| above r = 2 1.59e-04, above 8 2.41e-05; A at R_MAX 8 against 2: 5.0e-05 of the peak
+T 1e-06: share of |W| above r = 2 1.45e-05, above 8 6.96e-07; A at R_MAX 8 against 2: 5.8e-07 of the peak
+done in 71 s
+# d22run: job 2031 exit 0 after 71 s, peak 0.80 of 8 GB

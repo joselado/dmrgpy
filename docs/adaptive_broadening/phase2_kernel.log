@@ -1,0 +1,5 @@
+# d22run: job 2002 starts after 0 s: 8 GB, cpus 4, card 0 GB
+raw poles keep 256: rms fixed 0.801 adaptive 0.408; peak over the exact one fixed 0.138 adaptive 0.778; 2013032 poles, 4 s
+raw poles keep 1000: rms fixed 0.799 adaptive 0.076; peak over the exact one fixed 0.141 adaptive 0.994; 25388800 poles, 42 s
+done in 45 s
+# d22run: job 2002 exit 0 after 46 s, peak 4.84 of 8 GB

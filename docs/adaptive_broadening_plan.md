@@ -77,8 +77,11 @@ linear pass with -f' at gamma = T/10 to get A(w). Our pass with -f' at
 the true T is that step with the physical width, so the order is
 already right. The floor b_k |w_k| >= omega0 = T/4 keeps every kernel
 resolved by the grid of `thermal_didv` (T/64) and adds at most 0.5% to
-the thermal width. Above THERMAL_FAR T the curve is A_b itself and
-shows the narrow lines. A(w) at T > 0 without the tip stays as it is.
+the thermal width. Above THERMAL_FAR T the fixed kernel reads A_b
+itself, since it changes there on the scale b|w| >> T; a narrow line
+does not, so every bias near a pole of width below THERMAL_FAR b T is
+convolved with -f' too (phase 2). A(w) at T > 0 without the tip stays
+as it is.
 The slopes are those of the chain in use, on both meshes and for any
 dos; the top interval does not scale with z, so the band edge has r
 below 1 and sharpens.
@@ -615,7 +618,122 @@ The bounds of the resonant level of "Tests" came from slopes of pole
 differences; the curve above (0.408 carried, 0.411 by differences)
 says phase 2 will meet them with the carried slopes.
 
-## 13. What was read
+## 13. Phase 2, measured
+
+We will now see what phase 2 built and what it measured. The script is
+`docs/adaptive_broadening/phase2.py`, with one log per part.
+
+What was built. `zaverage.broaden_poles` takes one b per pole, and then
+`_half_line_density` sums each pole only within `KERNEL_CUT` = 8 of its
+widths (`_sparse_half_line_density`), with the entries of the fixed
+kernel at the width of that pole, its crossover h included;
+`_half_line_kernel` keeps one width. `broaden`, `thermal_didv`, `curve` and `curves` take `sens` and
+`b_min`, with the widths of "The width rule for phases 1 and 2"
+(`adaptive_widths`). `_Collector(cells=True)` bins in (frequency, r)
+cells, 200 bins per decade and 32 geometric bins of r on [1/64, 2],
+kept sparse, also in the forward bins of `_Lean` at T > 0.
+`impurity_didv`, `stm_spectrum` and `ysr.get_stm_spectrum(submode="NRG", head="exact")`
+take `adaptive` and `b_min`, the first two `keep_check`, and report
+alpha and the certificates. The route on multiplets falls back to the
+abelian one with a warning, the device to the host, and a gapped bath
+and the hand-over of a DMRG head refuse it (phases 3 and 4).
+
+| check | measured |
+| --- | --- |
+| resonant level, raw poles, keep 256: fixed, adaptive | 0.801, 0.408 |
+| the same, keep 1000 | 0.799, 0.076 |
+| binned cells, keep 256 and 1000: adaptive | 0.410, 0.076 |
+| peak over the exact one, keep 256 and 1000: fixed, adaptive | 0.138 and 0.141, 0.780 and 0.994 |
+| binned against raw curve, fixed and adaptive (keep 256) | 6.8e-5, 4.8e-3 of the peak |
+| cell at the bin centre, the abs mean, the signed mean | 7.7e-2, 4.8e-3, 4.9e-3 of the peak |
+| share of |W| with W < 0: resonant level, siam | 2.3e-3, 2.4e-2 to 2.9e-2 |
+| fixed routes against master, `np.array_equal` | 33 of 33 arrays equal |
+| R_MAX 8 against 2 at T = 1e-4 and 1e-6 (A(w), raw) | 5.0e-5 and 5.8e-7 of the peak |
+
+The rms is within 6 Gamma of eps_d against the continuum, at Lambda =
+2.5, nz = 4, alpha = 1, n = 30, the numbers of "Phase 0, measured" and
+of the second read. The adaptive peak needs keep: at keep 256 it is 22%
+low, at keep 1000 within 1%, so the test of the peak height runs at
+keep 1000 in the full suite.
+
+The position of a cell. The weights W = M(M R + R M) of the full
+density matrix are not all positive, since R is not diagonal on the kept
+states: 0.23% of |W| is negative on the resonant level and 2.4 to 2.9%
+on the siam (U = 0.1, T = 0 and 1e-4, raw poles, keep 256), and 97 to
+99% of |W| sits in cells that hold both signs, small negative weights
+next to large positive ones. The signed and the |W|-weighted means give
+the same curve on the resonant level (4.9e-3 and 4.8e-3 of the peak
+off the raw poles), but the signed one runs away where weights cancel.
+The centre of the frequency bin is 16 times worse than either, since a
+cell of narrow poles holds them in a part of its bin. So a cell sits at
+the |W|-weighted mean of ln|w|, and its r is the |W|-weighted mean of
+ln r, which gives r = 1 exactly when every pole has r = 1.
+
+The Kondo peak in a field. One spin, J = 0.3 on the zp mesh at Lambda =
+4, Wilson's T_K = 4.4e-4 from the thermodynamics of the same chain. The
+spin-flip peak near B, against nz = 32 with b nz the same:
+
+| keep, B | fixed nz 4: position/B, height | adaptive nz 4 | fixed nz 32 |
+| --- | --- | --- | --- |
+| 100, 100 T_K | 1.118, 0.485 | 1.010, 0.608 | 1.010, 0.587 |
+| 400, 100 T_K | 1.118, 0.486 | 0.969, 0.589 | 1.010, 0.586 |
+| 400, 10 T_K | 0.858, 1.396 | 0.858, 1.512 | 0.834, 1.532 |
+
+At keep 100 and B = 10 T_K the reference itself moves (1.045, 1.628),
+so the default test takes B = 100 T_K at keep 100, and the full suite
+both fields at keep 400.
+
+The cost, on the siam at Lambda = 2.5, n = 30, one twist:
+
+| T, keep | poles, fixed and adaptive | kernel, bins and cells |
+| --- | --- | --- |
+| 0, 500 / 1000 / 2000 | +48%, +29%, +20% | 0.02 s on 2.6e3 bins, 0.09 to 0.12 s on 2.4e4 to 3.8e4 cells |
+| 1e-4, 500 / 1000 / 2000 | +87%, +49%, +30% | 0.5 s on 3.5e3 bins, 2.8 to 3.2 s on 4.9e4 to 7.4e4 cells |
+
+The extra cost of the poles holds the slopes (10 to 13%, "Phase 1,
+measured") and the cells. Each frequency bin holds about 10 to 20 cells.
+At T > 0 the kernel runs on the grid of the thermal convolution, 64
+points per T, where it costs six times the fixed one; it was 20 to 30
+times before the cut of each pole to its widths.
+
+The certificates on the cases of the tests:
+
+| case | comb (halves at 2b) | narrowest: width over spacing | keep_change |
+| --- | --- | --- | --- |
+| resonant level, keep 256, fixed / adaptive | 0.017 (at b) / 0.097 | 3.8, b_min acts | 0.13 / 0.48 |
+| resonant level, keep 1000, fixed / adaptive | 0.009 (at b) / 0.095 | 3.8, b_min acts | 0.011 / 0.30 |
+| Kondo spin at 100 T_K, keep 100 / 400 | 0.080 / 0.057 | 2.8 / 3.3 | 0.13 / 0.032 |
+
+negative is 0 on all of them, slope_ambiguity below 1e-4, the step check
+of the chain derivative below 1e-7 and last_bond below 2e-8. The comb of
+the halves at 2b warns on every adaptive case, at 0.06 to 0.10, also at
+keep 1000 where the curve is within 0.076 rms of the continuum. It is
+not a false alarm in size: the narrow lines of two twists sit at their
+own discrete energies, and the rms of the full average is of the same
+order. The fixed kernel does not see that error, since it smooths it
+away with its bias. Whether COMB_TOL = 0.05 is the right bound for the
+adaptive comb is a question for phase 5, with the default. The keep
+check moves much more on the adaptive curve than on the fixed one,
+since the fixed one is wrong in the same way at both keeps: it is the
+certificate that says when the adaptive curve has its keep.
+
+The thermal cut, found by the second read. `thermal_didv` leaves out the
+-f' convolution above THERMAL_FAR T = 60 T, where the fixed kernel is
+wide; a pinned pole there has the width b_min |w|, 0.9 T at 60 T. On the
+resonant level at T = 3e-4 (the peak at 167 T, keep 1000, nz 4) the
+adaptive peak was 1.196 of the exact thermal dI/dV, rms 0.159, against
+0.995 and 0.065 for the same poles convolved by hand. Now every bias
+near a pole with b_k < b and a width below THERMAL_FAR b T is convolved,
+and the library gives 0.995 and 0.065 (`phase2_far.log`). The halves of the comb are
+broadened at 2b and 2 b_min, so that alpha is the same for a pole at
+b_min too, and its warning names more twists at the same b, or a larger
+b: a narrow line at a small b keeps the bias r = 1 - W of the width rule,
+which no comb sees.
+
+Left for phase 3: multiplets, two and three baths beyond the tests of
+phase 1, the device collector and the agreement of the routes.
+
+## 14. What was read
 
 The NRG Ljubljana sources and the dmrgpy functions named above were
 read. Only searched: `matrix-chain.cc`, `capabilities.py`, and

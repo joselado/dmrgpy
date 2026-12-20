@@ -135,7 +135,9 @@ def _half_line_kernel(xg, xp, b, omega0):
     (a column) and the poles xp, formed column by column class: h == 1
     (the poles at or above omega0) takes lg alone and h == 0 (far below
     omega0) gauss alone, the entries of the full form bit for bit, since
-    the other part is finite and multiplied by an exact zero."""
+    the other part is finite and multiplied by an exact zero. One width
+    b for all poles; with one per pole _half_line_density takes
+    _sparse_half_line_density instead."""
     with np.errstate(divide="ignore"):
         h = np.where(xp >= omega0, 1.0,
                      np.exp(-(np.log(np.maximum(xp, 1e-300)/omega0)/b)**2))
@@ -161,11 +163,19 @@ def _half_line_kernel(xg, xp, b, omega0):
     return K
 
 
+KERNEL_CUT = 8.0 # with one width per pole, a pole is summed only within
+# KERNEL_CUT of its widths (the log-Gaussian in ln x, the Gaussian in x),
+# where the kernel is above exp(-KERNEL_CUT^2) of its peak
+SPARSE_ENTRIES = 1 << 22 # entries of the kernel per chunk of poles
+
+
 def _half_line_density(x, xp, wp, b, omega0):
     """Density on x > 0 of the poles xp >= 0 with weights wp, one weight
     per pole (shape (n,)) or one column of weights per curve (shape
     (n, m), the curves of several sets of weights on the same poles from
-    one kernel; the result is then (len(x), m))."""
+    one kernel; the result is then (len(x), m)). b: one width, or one per
+    pole; with one per pole each pole is summed over the points within
+    KERNEL_CUT of its widths only (_sparse_half_line_density)."""
     x = np.asarray(x, dtype=float)
     wp = np.asarray(wp, dtype=float)
     out = np.zeros((len(x),) + wp.shape[1:])
@@ -173,9 +183,72 @@ def _half_line_density(x, xp, wp, b, omega0):
         return out
     xp = np.asarray(xp, dtype=float)
     good = x > 0.0
+    if np.ndim(b) > 0:
+        out[good] = _sparse_half_line_density(x[good], xp, wp,
+                                              np.asarray(b, dtype=float),
+                                              omega0)
+        return out
     K = _half_line_kernel(x[good][:, None], xp, b, omega0)
     out[good] = K @ wp
     return out
+
+
+def _sparse_half_line_density(x, xp, wp, b, omega0):
+    """_half_line_density with one width per pole, summed pole by pole
+    over the points x where its kernel is above exp(-KERNEL_CUT^2) of its
+    peak: the log-Gaussian part where |ln(x/xp)/b - b/4| < KERNEL_CUT, the
+    Gaussian part (h < 1) where |x - xp| < KERNEL_CUT omega0. The entries
+    are those of _half_line_kernel."""
+    order = np.argsort(x, kind="stable")
+    xs = x[order]
+    c = KERNEL_CUT
+    with np.errstate(divide="ignore"):
+        h = np.where(xp >= omega0, 1.0,
+                     np.exp(-(np.log(np.maximum(xp, 1e-300)/omega0)/b)**2))
+    lo = np.full(len(xp), np.inf)
+    hi = np.full(len(xp), -np.inf)
+    lgp = (h > 0.0) & (xp > 0.0)
+    lo[lgp] = xp[lgp]*np.exp(b[lgp]*(b[lgp]/4.0 - c))
+    hi[lgp] = xp[lgp]*np.exp(b[lgp]*(b[lgp]/4.0 + c))
+    gp = h < 1.0
+    lo[gp] = np.minimum(lo[gp], xp[gp] - c*omega0)
+    hi[gp] = np.maximum(hi[gp], xp[gp] + c*omega0)
+    i0 = np.searchsorted(xs, lo, side="left")
+    i1 = np.searchsorted(xs, hi, side="right")
+    cnt = np.maximum(i1 - i0, 0)
+    W = wp if wp.ndim == 2 else wp[:, None]
+    acc = np.zeros((len(xs), W.shape[1]))
+    norm = 1.0/(omega0*np.sqrt(np.pi))
+    start = 0
+    while start < len(xp):
+        tot = np.cumsum(cnt[start:])
+        stop = start + max(1, int(np.searchsorted(tot, SPARSE_ENTRIES,
+                                                  side="right")))
+        k = np.arange(start, stop)
+        n = cnt[k]
+        if np.sum(n):
+            cols = np.repeat(k, n)
+            first = np.repeat(np.cumsum(n) - n, n)
+            rows = np.repeat(i0[k], n) + np.arange(len(cols)) - first
+            xg, p, bk, hk = xs[rows], xp[cols], b[cols], h[cols]
+            K = np.zeros(len(cols))
+            with np.errstate(divide="ignore", invalid="ignore",
+                             over="ignore"):
+                on = (hk > 0.0) & (p > 0.0)
+                K[on] = hk[on]*np.exp(-(np.log(xg[on]/p[on])/bk[on]
+                                        - bk[on]/4.0)**2)/(
+                    bk[on]*xg[on]*np.sqrt(np.pi))
+                g = hk < 1.0
+                K[g] += (1.0 - hk[g])*norm*(np.exp(-((xg[g] - p[g])/omega0)**2)
+                                            + np.exp(-((xg[g] + p[g])
+                                                       /omega0)**2))
+            for j in range(W.shape[1]):
+                acc[:, j] += np.bincount(rows, weights=K*W[cols, j],
+                                         minlength=len(xs))
+        start = stop
+    res = np.empty_like(acc)
+    res[order] = acc
+    return res if wp.ndim == 2 else res[:, 0]
 
 
 def _default_omega0(omega, gap, t_last):
@@ -202,7 +275,10 @@ def broaden_poles(es, omega, weight, b=0.4, omega0=None, gap=0.0,
     gap is the BCS gap Delta (only |gap| is used): poles with |omega| > gap are broadened in
     xi = sqrt(omega^2 - gap^2) and mapped back, poles with |omega| <= gap
     (subgap) are added as Lorentzians of half-width delta_sub (left out
-    if delta_sub is None). omega0 is the energy, in the xi variable, below
+    if delta_sub is None). b is the width of the log-Gaussian, one for
+    all poles or one per pole (adaptive broadening, nrgspectral
+    adaptive_widths), the width of a pole entering its crossover too.
+    omega0 is the energy, in the xi variable, below
     which the log-Gaussian becomes a Gaussian of width omega0 (default
     the smallest |xi| of the continuum poles). weight may also be a
     matrix with one column per set of weights on the same poles (then A
@@ -211,7 +287,15 @@ def broaden_poles(es, omega, weight, b=0.4, omega0=None, gap=0.0,
     es = np.asarray(es, dtype=float)
     omega = np.asarray(omega, dtype=float)
     weight = np.asarray(weight, dtype=float)
-    if b <= 0.0:
+    per_pole = np.ndim(b) > 0
+    if per_pole:
+        b = np.asarray(b, dtype=float)
+        if b.shape != omega.shape:
+            raise ValueError("b needs one width per pole, %d, got shape %r"
+                             % (len(omega), b.shape))
+        if not np.all(b > 0.0):
+            raise ValueError("every width b must be positive")
+    elif b <= 0.0:
         raise ValueError("b must be positive, got %r" % (b,))
     gap = abs(float(gap)) # the sign of Delta is a gauge
     sub = np.abs(omega) <= gap if gap > 0.0 else np.zeros(len(omega), bool)
@@ -223,6 +307,7 @@ def broaden_poles(es, omega, weight, b=0.4, omega0=None, gap=0.0,
     A = np.zeros((len(es),) + weight.shape[1:])
     xe = np.sqrt(np.maximum(es*es - gap*gap, 0.0))
     oc, wc = omega[cont], weight[cont]
+    bc = b[cont] if per_pole else b
     zero = oc == 0.0 # only at gap = 0: half of such a pole goes to each side
     for sign in (1.0, -1.0):
         out = sign*es > gap
@@ -231,7 +316,8 @@ def broaden_poles(es, omega, weight, b=0.4, omega0=None, gap=0.0,
         on = sign*oc > 0.0
         xs = np.concatenate([xi[on], xi[zero]])
         ws = np.concatenate([wc[on], 0.5*wc[zero]])
-        dens = _half_line_density(xe[out], xs, ws, b, omega0)
+        bs = np.concatenate([bc[on], bc[zero]]) if per_pole else b
+        dens = _half_line_density(xe[out], xs, ws, bs, omega0)
         if gap > 0.0: # back from xi to w, the BCS change of variables
             col = (slice(None),) + (None,)*(dens.ndim - 1)
             dens = dens*np.abs(es[out])[col]/np.maximum(xe[out], 1e-300)[col]

@@ -65,10 +65,8 @@ two couplings.
   Take it well below $T_K$. Use `B=0` for the other two definitions.
 - `keep`: the number of states kept per site. 400 is enough at
   $\Lambda = 4$. `kondo_temperature` warns when the run is truncated.
-- `definition` (in `kondo_temperature`): `"wilson"` (default) is the
-  slope of $T\chi_{\text{imp}}$ at low $T$, the same at every $\Lambda$.
-  `"crossing"` is where $T\chi_{\text{imp}} = 0.0701$, which depends on
-  $\Lambda$. `"local"` is $w/(4\chi_{\text{loc}})$.
+- `definition` (in `kondo_temperature`): `"wilson"` (default),
+  `"crossing"` or `"local"`, the three above.
 
 ## The Kondo resonance
 
@@ -88,9 +86,8 @@ spin or a chain of spins on one metal. For one spin, the T-matrix
 $t(\omega)=\pi^2\rho J^2 A(\omega)/2$, with $A$ summed over spin and
 multiplied by `hc.dos_factor`, reaches the unitary value 1 at $\omega=0$
 and $T=0$, the height of the Kondo resonance in STM. This route is
-experimental: check it with the sum rule, which `return_poles=True`
-returns per twist as `sum_rule` (and the total weight as `total` with
-`head="exact"`), and with `submode="TASK"` above the Kondo temperature.
+experimental: check it with the sum rule (`return_poles=True`) and with
+`submode="TASK"` above the Kondo temperature.
 
 Here the spin and the first Wilson site are the first NRG shell,
 diagonalized exactly (`head="exact"`, see [A chain of spins](#a-chain-of-spins)).
@@ -105,9 +102,6 @@ print(t) # 1.001, 0.999 and 0.596; Wilson's T_K is 3.5e-3
 print(np.pi**2*0.5*0.4**2*didv[0]*hc.dos_factor/2) # 0.719
 ```
 
-The last line is $dI/dV$ at zero bias at $T=T_K$, with the Fermi
-function of the tip, in units of the unitary value.
-
 - `nz`: the number of twisted meshes averaged. One mesh at
   $\Lambda=4$ is a comb of lines; 4 meshes give a smooth curve.
 - `keep`: the states kept per Wilson site, 800 by default, enough up to
@@ -119,6 +113,31 @@ function of the tip, in units of the unitary value.
   [A smooth continuum](wilson-chains.md#a-smooth-continuum).
 
 See `examples/kondo/kondo_resonance_nrg`.
+
+### Sharp lines in a field
+
+One width $b$ for every pole makes a line whose energy is fixed by the
+physics, such as a spin flip in a field, as wide as the mesh, $b|\omega|$.
+With `adaptive=True` (and `head="exact"`) a pole $\omega$ gets the width
+$b\,r$, down to `b_min`, with $r = |d\omega/dx|/|\omega|$ how much it
+moves when the mesh is twisted, $x = z\ln\Lambda$ with $z$ the twist of
+[The Wilson chain](wilson-chains.md#the-wilson-chain)
+([Lee and Weichselbaum](https://arxiv.org/abs/1609.01248)). A pole that
+follows the mesh has $r = 1$ and keeps $b$.
+
+```python
+hb = ysr.kondo_chain(40, J=0.4*A, Lambda=4.0, B=0.1) # a field of about 30 T_K
+es = np.geomspace(0.03, 0.3, 200)
+for ad in (False, True): # the spin-flip peak: 0.103, 0.407, then 0.099, 0.474
+    (e, a) = ysr.get_stm_spectrum(hb, es, submode="NRG", head="exact", nz=4,
+                                  adaptive=ad)
+    print(e[np.argmax(a)], np.max(a))
+```
+
+The peak moves to the field and grows, as eight times more meshes with
+an eight times smaller $b$ give. The continuum and the Kondo resonance
+follow the mesh and keep $b$. No width moves a pole that the truncation
+misplaces, so compare two values of `keep`.
 
 ### A chain of spins
 
@@ -144,23 +163,11 @@ es = np.logspace(-8, 0, 50)
 print(np.max(np.abs(a2/a1 - 1)[es < 1e-3])) # 4e-4 below the hand-over
 ```
 
-Keeping only the lowest states of the bare spin chain as the impurity is
-not a controlled shortcut. The states that are cut take part in the Kondo
-flow: for three spins at $J_s=10^{-3}D$ the lowest doublet alone gives a
-resonance 42 times narrower than all eight states.
-
 - `head`: `"dmrg"` (default; the head is solved with the `maxm` and
   `nsweeps` of the chain, which should be short) or `"exact"`. An
   Anderson level takes `"dmrg"` only.
-- `m`: with `head="dmrg"`, the tail starts `m` Wilson sites before the
-  end of the head. The bond basis there needs about 150 states on three
-  spins (`m=4`, `maxm` of at least 160), and more on more spins. The
-  temperature has to be far below the energy of that site, since TASK is
-  a $T=0$ method.
-- `nkry`: the Krylov blocks of TASK on the head, which gives the
-  spectrum above the hand-over. The default 90 gives it to about 1% on
-  three spins. A warning names `nkry` when the curve has not stopped
-  changing.
+- `m`: the tail starts `m` Wilson sites before the end of the head.
+- `nkry`: the Krylov blocks of TASK on the head, above the hand-over.
 
 See `examples/kondo/spin_chain_nrg_head_tail`.
 
@@ -218,8 +225,7 @@ es, didv = nrgclustermps.cluster_didv(es, fcl, [1.0, 0.0], 0.05,
 The arguments after the cluster are `v`, $\Gamma$, the tips and $T$, and
 `nh=6` puts the first 6 Wilson sites in the DMRG state. The
 curve agrees with the exact reference as far as both are converged in
-`keep` and `maxm`. The cluster Hamiltonian must be real and keep the
-spin-flip symmetry, so a Zeeman field on the cluster is not allowed.
+`keep` and `maxm`.
 
 - `v`: the orbital that hybridizes, as real weights, one per orbital.
 - `Gamma`, `T`: the hybridization and the temperature of the tip and of

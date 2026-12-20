@@ -1283,6 +1283,54 @@ def density_matrices(shells, T=0.0, deg_tol=DEG_TOL):
     return R, wD
 
 
+R_BINS = 32 # geometric bins of r between R_MIN and R_MAX (adaptive)
+CELL_FLUSH = 1 << 20 # _Cells sums its pending cells past this many
+
+
+class _CellIndex(object):
+    """The (frequency, r) cells of a set of poles (_Collector.cell_index):
+    the distinct cell keys of the set, the cell of every pole as an index
+    into them, and ln|w| and ln r of every pole. It depends on the mesh
+    and the sensitivities only, so the operators of a block pair share
+    it; len() is the number of poles."""
+
+    def __init__(self, keys, inv, lw, lr):
+        self.keys, self.inv, self.lw, self.lr = keys, inv, lw, lr
+
+    def __len__(self):
+        return len(self.inv)
+
+
+class _Cells(object):
+    """Sparse sums over the (frequency, r) cells of adaptive broadening,
+    by integer key: sum W, sum |W|, sum |W| ln|w| and sum |W| ln r, so a
+    cell's pole sits at the |W|-weighted mean of ln|w| and its r is the
+    |W|-weighted mean of ln r (all r = 1 gives r = 1 exactly). Cells come
+    in pending groups and are summed past CELL_FLUSH of them."""
+
+    def __init__(self):
+        self.keys = np.zeros(0, dtype=np.int64)
+        self.vals = np.zeros((4, 0))
+        self.pend, self.npend = [], 0
+
+    def add(self, keys, vals):
+        self.pend.append((keys, vals))
+        self.npend += len(keys)
+        if self.npend > CELL_FLUSH:
+            self.flush()
+
+    def flush(self):
+        if not self.pend:
+            return
+        keys = np.concatenate([self.keys] + [k for k, v in self.pend])
+        vals = np.concatenate([self.vals] + [v for k, v in self.pend], axis=1)
+        u, inv = np.unique(keys, return_inverse=True)
+        inv = inv.ravel()
+        self.vals = np.vstack([np.bincount(inv, weights=v, minlength=len(u))
+                               for v in vals])
+        self.keys, self.pend, self.npend = u, [], 0
+
+
 class _Collector(object):
     """Poles of all shells: raw (bins_per_decade None) or summed into
     logarithmic bins of |w| between w_min and w_max, the poles below
@@ -1290,14 +1338,20 @@ class _Collector(object):
     that of a gapped bath (_gap_index): gap_bins linear bins inside
     |w| < gap, and outside it the logarithmic bins in
     xi = sqrt(w^2 - gap^2). peaks holds the poles that spectral_poles
-    keeps apart (bound=)."""
+    keeps apart (bound=). With cells (binned, adaptive broadening) every
+    frequency bin is split into R_BINS geometric bins of the sensitivity
+    r, kept sparse (_Cells), and poles() gives one pole per filled cell,
+    with its r in sens()."""
 
-    def __init__(self, bins_per_decade, w_min, w_max, gap=0.0, gap_bins=0):
+    def __init__(self, bins_per_decade, w_min, w_max, gap=0.0, gap_bins=0,
+                 cells=False):
         """w_max None: the bins grow as poles come (the forward pass of
         spectral_poles, before the largest energy is known); absorb then
         adds them to a collector with the same w_min and bins_per_decade."""
         self.raw = bins_per_decade is None
         self.w, self.W, self.r = [], [], []
+        self.cells = _Cells() if (cells and not self.raw) else None
+        self._done = None # the poles of the cells, once read
         self.peaks = []
         self.gap = 0.0 if self.raw else float(gap)
         self.off = int(gap_bins) if self.gap > 0.0 else 0 # the linear bins
@@ -1313,10 +1367,14 @@ class _Collector(object):
             self.w_min = w_min
 
     def add(self, w, W, r=None):
-        """r (raw poles only): the sensitivity of each pole, kept next to
-        it (sens)."""
+        """r: the sensitivity of each pole, kept next to it on raw poles
+        (sens) and binned with it in the cells."""
         sel = W != 0.0
         w, W = w[sel], W[sel]
+        if self.cells is not None:
+            r = np.ones(len(w)) if r is None else r[sel]
+            self.add_indexed(self.cell_index(w, r), W)
+            return
         if self.raw:
             self.w.append(w)
             self.W.append(W)
@@ -1361,9 +1419,41 @@ class _Collector(object):
         np.clip(i, 0, None if self.nb is None else self.nb - 1, out=i)
         return np.where(z, 0, 1 + 2*i + (w < 0))
 
+    def cell_index(self, w, r):
+        """The _CellIndex of the poles w with sensitivities r: the
+        frequency bin of index times R_BINS plus the bin of r, clipped to
+        [R_MIN, R_MAX]."""
+        f = self.index(w).astype(np.int64)
+        rr = np.clip(r, R_MIN, R_MAX)
+        lr = np.log(rr)
+        j = ((lr - np.log(R_MIN))*(R_BINS/np.log(R_MAX/R_MIN))).astype(
+            np.int64)
+        np.clip(j, 0, R_BINS - 1, out=j)
+        key = f*R_BINS + j
+        if len(key): # the distinct keys on the range of the set, no sort
+            k0 = int(np.min(key))
+            local = key - k0
+            filled = np.bincount(local) > 0
+            keys = k0 + np.flatnonzero(filled)
+            inv = (np.cumsum(filled) - 1)[local]
+        else:
+            keys, inv = np.zeros(0, dtype=np.int64), np.zeros(0, dtype=np.int64)
+        with np.errstate(divide="ignore"):
+            lw = np.where(f == 0, 0.0, np.log(np.abs(w)))
+        return _CellIndex(keys, inv.ravel(), lw, lr)
+
     def add_indexed(self, idx, W):
         """add of the poles of weights W at the bins idx (index), with one
-        bincount: the same bins to the order of the sums."""
+        bincount: the same bins to the order of the sums. With cells, idx
+        is a _CellIndex, and the sums go to the cells of the set."""
+        if self.cells is not None:
+            aW = np.abs(W)
+            n = len(idx.keys)
+            self.cells.add(idx.keys, np.vstack([
+                np.bincount(idx.inv, weights=x, minlength=n)
+                for x in (W, aW, aW*idx.lw, aW*idx.lr)]))
+            self._done = None
+            return
         b = np.bincount(idx, weights=W, minlength=self.off + (
             1 if self.nb is None else 1 + 2*self.nb))
         if self.off:
@@ -1384,6 +1474,17 @@ class _Collector(object):
     def absorb(self, other, scale):
         """Add scale times the bins of other (a growing collector on the
         same mesh); bins past the top go to the top one, as add clips."""
+        if self.cells is not None:
+            other.cells.flush()
+            keys = other.cells.keys
+            if self.nb is not None and len(keys):
+                f, j = keys//R_BINS, keys % R_BINS
+                i = np.minimum((f - 1)//2, self.nb - 1)
+                f = np.where(f == 0, 0, 1 + 2*i + (f - 1) % 2)
+                keys = f*R_BINS + j
+            self.cells.add(keys, scale*other.cells.vals)
+            self._done = None
+            return
         for side in ("pos", "neg"):
             mine, b = getattr(self, side), scale*getattr(other, side)
             m = min(len(b), self.nb)
@@ -1395,13 +1496,36 @@ class _Collector(object):
             self.lin += scale*other.lin
 
     def sens(self):
-        """The sensitivities of the raw poles, aligned with poles(); None
-        when they were not given."""
+        """The sensitivities of the poles, aligned with poles(): those of
+        the raw poles, or the r of each cell; None when there are none."""
+        if self.cells is not None:
+            return self._cell_poles()[2]
         if not self.raw or len(self.r) != len(self.w):
             return None
         return np.concatenate(self.r) if self.r else np.zeros(0)
 
+    def _cell_poles(self):
+        """(omega, weight, sens) of the filled cells, ascending in omega:
+        a cell of W != 0 at sign(w) exp(<ln|w|>) and r = exp(<ln r>),
+        both means weighted by |W|; the cells of the bin at w = 0 at 0,
+        with r = 1."""
+        if self._done is None:
+            c = self.cells
+            c.flush()
+            W, aW, slw, slr = c.vals
+            f = c.keys//R_BINS
+            sel = (W != 0.0) & (aW > 0.0)
+            W, aW, slw, slr, f = W[sel], aW[sel], slw[sel], slr[sel], f[sel]
+            sign = np.where((f - 1) % 2 == 0, 1.0, -1.0)
+            om = np.where(f == 0, 0.0, sign*np.exp(slw/aW))
+            r = np.where(f == 0, 1.0, np.exp(slr/aW))
+            o = np.argsort(om, kind="stable")
+            self._done = (om[o], W[o], r[o])
+        return self._done
+
     def poles(self):
+        if self.cells is not None:
+            return self._cell_poles()[:2]
         if self.raw:
             if not self.w:
                 return np.zeros(0), np.zeros(0)
@@ -1614,9 +1738,14 @@ class _Lean(object):
     eigenvectors there (trim's Ud), and the discarded pairs are binned
     there; what is stored stays on the host."""
 
-    def __init__(self, T, mesh=None, spill=None, dev=None):
+    def __init__(self, T, mesh=None, spill=None, dev=None, cells=False,
+                 floor_omega=0.0):
+        """cells: the discarded pairs binned in (frequency, r) cells with
+        the slopes of each shell (adaptive broadening), r = 1 on a shell
+        below floor_omega (SLOPE_FLOOR)."""
         self.T, self.mesh, self.spill = float(T), mesh, spill
         self.dev = dev
+        self.cells, self.floor_omega = cells, floor_omega
         self.bins = {} # (n, name) -> _Collector of the discarded pairs
         self.bytes = 0 # what the trimmed shells hold
         self.files = [] # the _Spilled shells, closed by spectral_poles
@@ -1691,10 +1820,18 @@ class _Lean(object):
                         if col is None:
                             col = self.bins[(n, name)] = _Collector(
                                 self.mesh[0], self.mesh[1], None,
-                                *self.mesh[2:])
+                                *self.mesh[2:], cells=self.cells)
                         if (lo, li) not in idx or len(idx[(lo, li)]) != W.size:
                             w = e[lo][ko:, None] - e[li][None, ki:]
-                            idx[(lo, li)] = col.index(w.ravel())
+                            if self.cells:
+                                r = (np.ones(w.shape)
+                                     if sh.omega < self.floor_omega else
+                                     _pair_sens(sh.d[lo][ko:], sh.d[li][ki:],
+                                                w))
+                                idx[(lo, li)] = col.cell_index(w.ravel(),
+                                                               r.ravel())
+                            else:
+                                idx[(lo, li)] = col.index(w.ravel())
                         col.add_indexed(idx[(lo, li)], W.ravel())
                 lean[name][(lo, li)] = (np.array(M[:ko, ki:]),
                                         np.array(M[ko:, :ki]), DD)
@@ -1814,19 +1951,27 @@ def _sens(sh, n, lo, li, w, slopes, ro=slice(None), ri=slice(None)):
     floor = slopes.get("floor_shell")
     if floor is not None and n >= floor:
         return np.ones(w.shape)
-    dd = np.abs(sh.d[lo][ro][:, None] - sh.d[li][ri][None, :])
+    return _pair_sens(sh.d[lo][ro], sh.d[li][ri], w)
+
+
+def _pair_sens(dlo, dli, w):
+    """r = |d_a - d_b|/|w| of the poles w between the states of the slopes
+    dlo (rows) and dli (columns); 1 at w = 0."""
+    dd = np.abs(dlo[:, None] - dli[None, :])
     with np.errstate(divide="ignore", invalid="ignore"):
         return np.where(w != 0.0, dd/np.abs(w), 1.0)
 
 
 def _lean_poles(shells, start, lean, T, deg_tol, bins_per_decade, w_min,
                 w_max, dev=None, slopes=None, gap=0.0, gap_bins=0,
-                bound=None):
+                bound=None, cells=False):
     """The Lehmann sum of spectral_poles on trimmed shells, shell by
     shell in the order of the full route. Returns (by_op, allc, R0, RD).
     With dev and binned poles the backward pass, the weights and the bins
     are on the device (_lean_poles_device). gap, gap_bins: the mesh of
-    a gapped bath (_Collector); bound: the subgap peaks (_take_peaks)."""
+    a gapped bath (_Collector); bound: the subgap peaks (_take_peaks);
+    cells: binned in (frequency, r) cells with the sensitivities of the
+    slopes (adaptive broadening)."""
     if dev is not None and bins_per_decade is not None:
         return _lean_poles_device(shells, start, lean, T, deg_tol,
                                   bins_per_decade, w_min, w_max, dev)
@@ -1837,7 +1982,8 @@ def _lean_poles(shells, start, lean, T, deg_tol, bins_per_decade, w_min,
     # and their bins are the same for every operator, so binned they are
     # computed once per shell (idx); the poles of each operator are added
     # in the order of the full route
-    by_op = {name: _Collector(bins_per_decade, w_min, w_max, gap, gap_bins)
+    by_op = {name: _Collector(bins_per_decade, w_min, w_max, gap, gap_bins,
+                              cells=cells)
              for name in start.ops}
     for n, sh in enumerate(shells):
         idx = {}
@@ -1856,7 +2002,12 @@ def _lean_poles(shells, start, lean, T, deg_tol, bins_per_decade, w_min,
                         continue
                     if (lo, li) not in idx or len(idx[(lo, li)]) != W.size:
                         w = sh.e[lo][:, None] - sh.e[li][None, :]
-                        idx[(lo, li)] = col.index(w.ravel())
+                        if cells:
+                            r = _sens(sh, n, lo, li, w, slopes)
+                            idx[(lo, li)] = col.cell_index(w.ravel(),
+                                                           r.ravel())
+                        else:
+                            idx[(lo, li)] = col.index(w.ravel())
                     col.add_indexed(idx[(lo, li)], W.ravel())
             continue
         st = _stored(sh)
@@ -1881,18 +2032,20 @@ def _lean_poles(shells, start, lean, T, deg_tol, bins_per_decade, w_min,
                 else:
                     w2 = elo[ko:, None] - eli[None, :ki]
                 w = np.concatenate([w1.ravel(), w2.ravel()])
-                if binned:
-                    idx[key] = col.index(w)
-                    col.add_indexed(idx[key], W)
-                elif slopes is None:
-                    col.add(w, W)
-                else:
+                rr = None
+                if slopes is not None and (cells or not binned):
                     r1 = _sens(sh, n, lo, li, w1, slopes, slice(None, ko),
                                slice(ki, None))
                     r2 = _sens(sh, n, lo, li, w2, slopes, slice(ko, None),
                                slice(None) if DD is not None
                                else slice(None, ki))
-                    col.add(w, W, np.concatenate([r1.ravel(), r2.ravel()]))
+                    rr = np.concatenate([r1.ravel(), r2.ravel()])
+                if binned:
+                    idx[key] = (col.cell_index(w, rr) if cells
+                                else col.index(w))
+                    col.add_indexed(idx[key], W)
+                else:
+                    col.add(w, W, rr)
         del st
         for name, col in by_op.items():
             dd = lean.bins.get((n, name))
@@ -1901,7 +2054,8 @@ def _lean_poles(shells, start, lean, T, deg_tol, bins_per_decade, w_min,
     # every operator's poles once more for the sum: the sum of the bins,
     # or the raw poles of the operators one after the other, the order of
     # the full route
-    allc = _Collector(bins_per_decade, w_min, w_max, gap, gap_bins)
+    allc = _Collector(bins_per_decade, w_min, w_max, gap, gap_bins,
+                      cells=cells)
     for col in by_op.values():
         if binned:
             allc.absorb(col, 1.0)
@@ -2082,9 +2236,15 @@ def spectral_poles(start, eps, t, keep=400, T=0.0, flip=None,
     shell (None: it holds no Wilson site). Without dz every pole takes
     r = 1, with a warning. A pole at w = 0 takes r = 1, and so does every
     pole of a shell below the rounding floor of the slopes,
-    omega_n < SLOPE_FLOOR omega_0 (slopes["floor_shell"]). The poles are
-    raw (bins_per_decade=None) and the forward pass runs on the host;
-    the result holds slopes, a dict with slope_ambiguity (the largest
+    omega_n < SLOPE_FLOOR omega_0 (slopes["floor_shell"]). Binned, every
+    frequency bin is split into R_BINS geometric bins of r clipped to
+    [R_MIN, R_MAX], and each filled cell is one pole at the |W|-weighted
+    mean of ln|w| of its poles, with r the |W|-weighted mean of ln r;
+    summed over r the cells hold the weights of the bins of today. The
+    forward pass runs on the host (device= is dropped with a warning),
+    and neither a gapped bath nor its subgap peaks (gap, bound) take
+    it. Without dz the poles are those of today, with sens 1. The
+    result holds slopes, a dict with slope_ambiguity (the largest
     off-diagonal element of dH/dx inside a degenerate level of a shell,
     over omega_n: the part of a slope that depends on the basis) and
     floor_shell.
@@ -2103,9 +2263,10 @@ def spectral_poles(start, eps, t, keep=400, T=0.0, flip=None,
     eps, t = np.asarray(eps, dtype=float), np.asarray(t, dtype=float)
     slopes = None
     if adaptive:
-        if bins_per_decade is not None:
-            raise ValueError("adaptive=True gives the sensitivity of raw "
-                             "poles only, pass bins_per_decade=None")
+        if (gap and float(gap) > 0.0) or bound is not None:
+            raise ValueError("adaptive=True does not take the mesh of a "
+                             "gapped bath or its subgap peaks (gap=, "
+                             "bound=) yet")
         if shells is not None:
             raise ValueError("adaptive=True carries the slopes in its own "
                              "forward pass, so it does not take shells=")
@@ -2126,6 +2287,9 @@ def spectral_poles(start, eps, t, keep=400, T=0.0, flip=None,
         raise ValueError("dz and seed are the derivatives of adaptive=True")
     if slopes is None or dz is None:
         dz = seed = None
+    # the (frequency, r) cells, only with slopes, so that without them the
+    # binned route is that of today bit for bit
+    cells = dz is not None and bins_per_decade is not None
     gap = float(gap)
     if gap < 0.0:
         raise ValueError("gap must be >= 0, got %r" % (gap,))
@@ -2182,6 +2346,8 @@ def spectral_poles(start, eps, t, keep=400, T=0.0, flip=None,
             _mark_environment(shells, env_logz, T)
         _slope_floor(shells, slopes, dz)
         kw = dict(extra) if slopes is None else dict(extra, slopes=slopes)
+        if cells:
+            kw["cells"] = True
         return _poles_full(start, shells, T, deg_tol, bins_per_decade, w_min,
                            keep, keep0, flip, **kw)
     spill = (spill_dir or "") if store == "disk" else None
@@ -2200,7 +2366,9 @@ def spectral_poles(start, eps, t, keep=400, T=0.0, flip=None,
             mesh = (bins_per_decade, wm)
             if "gap" in extra:
                 mesh = mesh + (extra["gap"], extra["gap_bins"])
-        lean = _Lean(T, mesh=mesh, spill=spill, dev=device)
+        lean = (_Lean(T, mesh=mesh, spill=spill, dev=device) if not cells
+                else _Lean(T, mesh=mesh, spill=spill, dev=device, cells=True,
+                           floor_omega=SLOPE_FLOOR*start.omega))
         shells = iterate(start, eps, t, keep=keep, flip=flip,
                          stop_tol=stop_tol, stop_nlev=stop_nlev,
                          stop_extra=stop_extra, stop_omega=stop_omega,
@@ -2219,6 +2387,8 @@ def spectral_poles(start, eps, t, keep=400, T=0.0, flip=None,
                                "(w_min %r) is not that of the shells (%r)"
                                % (mesh[1], w_min))
         kw = dict(extra) if slopes is None else dict(extra, slopes=slopes)
+        if cells:
+            kw["cells"] = True
         cols, allc, R0, RD = _lean_poles(shells, start, lean, T, deg_tol,
                                          bins_per_decade, w_min,
                                          2.0*spread + w_min, dev=device,
@@ -2298,7 +2468,8 @@ def _take_peaks(col, e, lo, li, W, counts):
 
 
 def _poles_full(start, shells, T, deg_tol, bins_per_decade, w_min, keep,
-                keep0, flip, slopes=None, gap=0.0, gap_bins=0, bound=None):
+                keep0, flip, slopes=None, gap=0.0, gap_bins=0, bound=None,
+                cells=False):
     """spectral_poles on shells that hold every eigenvector and block."""
     N = len(shells) - 1
     R, wD = density_matrices(shells, T=T, deg_tol=deg_tol)
@@ -2309,11 +2480,11 @@ def _poles_full(start, shells, T, deg_tol, bins_per_decade, w_min, keep,
         w_min = 1e-4*(min(shells[-1].omega, T) if T > 0 else shells[-1].omega)
     cols = {}
     allc = _Collector(bins_per_decade, w_min, 2.0*spread + w_min, gap,
-                      gap_bins)
+                      gap_bins, cells=cells)
     counts = None if bound is None else bound(shells[N].e)
     for name in start.ops:
         col = _Collector(bins_per_decade, w_min, 2.0*spread + w_min, gap,
-                         gap_bins)
+                         gap_bins, cells=cells)
         for n, sh in enumerate(shells):
             last = n == N
             for (lo, li), M in sh.ops[name].items():
@@ -2418,8 +2589,8 @@ def chain_poles(ns=1, n=20, site=None, Js=0.5, JK=0.2, Lambda=4.0, D=1.0,
     to spectral_poles; project goes to spin_cluster_shell. Returns an
     NRGSpectrum, with eps and t.
 
-    adaptive=True (with bins_per_decade=None) also returns the
-    sensitivity of every raw pole (sens, spectral_poles), from the
+    adaptive=True also returns the sensitivity of every pole, or of
+    every (frequency, r) cell when binned (sens, spectral_poles), from the
     derivatives of the chain of wilsonchain.wilson_chain_dz at its twist
     (the start shell holds site 0, whose energy derivative is the seed),
     or wilson_dz=(deps, dt) in the shape of wilson; a chain given by hand
@@ -2707,8 +2878,8 @@ def channel_poles(Hc, labels, spins, J, tips=None, n=20, Lambda=4.0, D=1.0,
     site_channels, the chain of each added site (None for the
     alternation).
 
-    adaptive=True (with bins_per_decade=None) also returns the
-    sensitivity of every raw pole (sens, spectral_poles), from the
+    adaptive=True also returns the sensitivity of every pole, or of
+    every (frequency, r) cell when binned (sens, spectral_poles), from the
     derivatives of each chain by wilsonchain.wilson_chain_dz at its
     twist, the onsite energies of the first sites, which the start shell
     holds, as its seed; or wilson_dz, in the shape of wilson. A chain
@@ -2934,13 +3105,47 @@ def channel_critical_coupling(Hc, labels, spins, J, n=40, Lambda=8.0,
 TINY = 1e-150 # w = 0 is the mean of the limits from both sides (TINY^2 > 0)
 
 
-def broaden(es, omega, weight, b=0.6, omega0=None):
+R_MIN = 1.0/64.0 # the sensitivity r of adaptive broadening is clipped to
+R_MAX = 2.0 # [R_MIN, R_MAX] (docs/adaptive_broadening_plan.md, the width rule)
+B_MIN = 0.015 # the smallest relative width of a pole that does not follow
+# the mesh, where omega0 does not set a larger one
+
+
+def adaptive_widths(b, sens, omega, omega0, b_min=B_MIN):
+    """The width of each pole of adaptive broadening,
+    b_k = max(b clip(r_k), min(b, max(b_min, omega0/|w_k|))), r_k = sens
+    clipped to [R_MIN, R_MAX]: a pole that follows the mesh (r = 1) keeps
+    b, one that moves less is narrower, but not below b_min and not below
+    the absolute width omega0. So r = 1 everywhere gives b exactly."""
+    omega = np.abs(np.asarray(omega, dtype=float))
+    r = np.clip(np.asarray(sens, dtype=float), R_MIN, R_MAX)
+    with np.errstate(divide="ignore"):
+        floor = np.where(omega > 0.0, omega0/np.where(omega > 0.0, omega, 1.0),
+                         np.inf)
+    return np.maximum(b*r, np.minimum(b, np.maximum(b_min, floor)))
+
+
+def _default_omega0(omega):
+    """The omega0 of ysrtk.zaverage.broaden_poles at gap 0 when none is
+    given: the smallest nonzero |w| of the poles (1e-12 without any)."""
+    a = np.abs(np.asarray(omega, dtype=float))
+    a = a[a > 0.0]
+    return float(np.min(a)) if len(a) else 1e-12
+
+
+def broaden(es, omega, weight, b=0.6, omega0=None, sens=None, b_min=B_MIN):
     """ysrtk.zaverage.broaden_poles at gap 0, except at es == 0, where
     broaden_poles gives 0 and this gives the mean of the limits from
     w > 0 and w < 0. weight may be a matrix, one column of weights per
-    curve (curves)."""
+    curve (curves). sens, the sensitivity r of every pole, gives each
+    pole its own width (adaptive_widths, with b_min); None is the fixed
+    kernel of width b."""
     from .ysrtk.zaverage import broaden_poles
     es = np.asarray(es, dtype=float)
+    if sens is not None:
+        if omega0 is None:
+            omega0 = _default_omega0(omega)
+        b = adaptive_widths(b, sens, omega, omega0, b_min)
     A = broaden_poles(es, omega, weight, b=b, omega0=omega0)[0]
     z = es == 0.0
     if np.any(z):
@@ -2957,33 +3162,46 @@ THERMAL_FAR = 60.0 # |V| beyond this, in units of T: dI/dV = A_b(V)
 THERMAL_CHUNK = 1024 # grid points per call of broaden (memory: x npoles)
 
 
-def thermal_didv(es, omega, weight, T, b=0.6, omega0=None):
+def thermal_didv(es, omega, weight, T, b=0.6, omega0=None, sens=None,
+                 b_min=B_MIN):
     """dI/dV(V) = int dw A_b(w) [-f'(w - V)] at the biases es: the poles
     broadened by broaden (b, omega0, default T/4) and convolved with the
     derivative of the Fermi function of a normal tip at the temperature
     T, which is what STM measures at T > 0. Within |w| < T the NRG at
     T > 0 has the right weight but not its shape (the module docstring),
     and the convolution averages over that window. For |V| above
-    THERMAL_FAR*T, where A_b changes on the scale b|V|, the convolution is
-    left out (its correction is of order (T/V)^2). A_b is computed once,
-    on one grid of THERMAL_POINTS points per T shared by every bias
-    (offset by half a step, so w = 0 is never a point), and the
-    convolution of each bias is a sum over that grid. weight may be a
+    THERMAL_FAR*T, where the fixed kernel changes on the scale b|V|, the
+    convolution is left out (its correction is of order (T/(b V))^2).
+    A_b is computed once, on a grid of THERMAL_POINTS points per T shared
+    by every bias (offset by half a step, so w = 0 is never a point), and
+    the convolution of each bias is a sum over that grid. weight may be a
     matrix, one column of weights per curve on the same poles (curves);
-    the result then has one column per curve."""
+    the result then has one column per curve. sens and b_min: the widths
+    of adaptive broadening (broaden). A pole narrower than b, of width
+    b_k|w_k| below THERMAL_FAR*b*T, the width the cut assumes, changes A_b
+    faster than that, so every bias within THERMAL_WINDOW*T of its
+    support (KERNEL_CUT of its widths) is convolved too, and the grid is
+    the union of the windows of the biases convolved."""
     es = np.asarray(es, dtype=float)
     if T <= 0.0:
         raise ValueError("thermal_didv needs T > 0")
     if omega0 is None:
         omega0 = T/4.0
-    out = broaden(es, omega, weight, b=b, omega0=omega0)
-    near = np.where(np.abs(es) < THERMAL_FAR*T)[0]
+    kw = dict(b=b, omega0=omega0, sens=sens, b_min=b_min)
+    out = broaden(es, omega, weight, **kw)
+    far = np.abs(es) >= THERMAL_FAR*T
+    if sens is not None:
+        far &= ~_near_narrow_poles(es, omega, b, omega0, sens, b_min, T)
+    near = np.where(~far)[0]
     if not len(near):
         return out
     dx = T/THERMAL_POINTS
-    lo = np.floor((np.min(es[near]) - THERMAL_WINDOW*T)/dx)
-    hi = np.ceil((np.max(es[near]) + THERMAL_WINDOW*T)/dx)
-    g = (np.arange(lo, hi + 1) + 0.5)*dx
+    if sens is None:
+        lo = np.floor((np.min(es[near]) - THERMAL_WINDOW*T)/dx)
+        hi = np.ceil((np.max(es[near]) + THERMAL_WINDOW*T)/dx)
+        g = (np.arange(lo, hi + 1) + 0.5)*dx
+    else: # the union of the windows, which may lie far apart
+        g = (_window_lattice(es[near], THERMAL_WINDOW*T, dx) + 0.5)*dx
     chunk = THERMAL_CHUNK
     if np.ndim(weight) == 2 and len(omega):
         # the kernel of a call has chunk x len(omega) entries: no more than
@@ -2991,8 +3209,7 @@ def thermal_didv(es, omega, weight, T, b=0.6, omega0=None):
         most = int(np.max(np.count_nonzero(np.asarray(weight), axis=0),
                           initial=1))
         chunk = max(1, (THERMAL_CHUNK*max(most, 1))//len(omega))
-    A = np.concatenate([broaden(g[j:j + chunk], omega, weight, b=b,
-                                omega0=omega0)
+    A = np.concatenate([broaden(g[j:j + chunk], omega, weight, **kw)
                         for j in range(0, len(g), chunk)])
     At = A.T.copy() if A.ndim == 2 else None # a contiguous row per curve
     for i in near:
@@ -3006,26 +3223,214 @@ def thermal_didv(es, omega, weight, T, b=0.6, omega0=None):
     return out
 
 
-def _refuse_adaptive(kwargs, where):
-    """A TypeError for the keywords of adaptive broadening (adaptive, dz,
-    seed, wilson_dz) given to a function that returns a curve: until the
-    broadening reads the sensitivities (phase 2 of
-    docs/adaptive_broadening_plan.md) its curve is the fixed one, and the
-    slopes would be carried for nothing."""
-    given = sorted(k for k in ("adaptive", "dz", "seed", "wilson_dz")
-                   if k in kwargs and kwargs[k] is not None
-                   and kwargs[k] is not False)
+def _near_narrow_poles(es, omega, b, omega0, sens, b_min, T):
+    """The biases within THERMAL_WINDOW*T of the support of a pole
+    narrower than the fixed kernel would make it (b_k < b) whose width
+    b_k|w_k| is below THERMAL_FAR*b*T (thermal_didv): the log-Gaussian of
+    KERNEL_CUT of its widths, on the side of its sign. A pole with
+    b_k >= b is as wide as the fixed cut assumes, so with r = 1 everywhere
+    the biases convolved are those of the fixed kernel."""
+    from .ysrtk.zaverage import KERNEL_CUT
+    omega = np.asarray(omega, dtype=float)
+    bk = adaptive_widths(b, sens, omega, omega0, b_min)
+    a = np.abs(omega)
+    narrow = (a > 0.0) & (bk < b) & (bk*a < THERMAL_FAR*b*T)
+    mark = np.zeros(len(es), bool)
+    if not np.any(narrow):
+        return mark
+    a, bk, sg = a[narrow], bk[narrow], np.sign(omega[narrow])
+    lo = a*np.exp(bk*(bk/4.0 - KERNEL_CUT)) - THERMAL_WINDOW*T
+    hi = a*np.exp(bk*(bk/4.0 + KERNEL_CUT)) + THERMAL_WINDOW*T
+    lo, hi = np.where(sg > 0, lo, -hi), np.where(sg > 0, hi, -lo)
+    o = np.argsort(es, kind="stable")
+    e = es[o]
+    d = np.zeros(len(e) + 1, dtype=np.int64)
+    np.add.at(d, np.searchsorted(e, lo, side="left"), 1)
+    np.add.at(d, np.searchsorted(e, hi, side="right"), -1)
+    mark[o] = np.cumsum(d)[:-1] > 0
+    return mark
+
+
+def _window_lattice(V, window, dx):
+    """The points k of the lattice (k + 1/2) dx within window of one of the
+    biases V, each once, ascending."""
+    lo = np.floor((np.sort(V) - window)/dx).astype(np.int64)
+    hi = np.ceil((np.sort(V) + window)/dx).astype(np.int64)
+    out, start, stop = [], lo[0], hi[0]
+    for a, b in zip(lo[1:], hi[1:]):
+        if a > stop + 1:
+            out.append(np.arange(start, stop + 1))
+            start = a
+        stop = max(stop, b)
+    out.append(np.arange(start, stop + 1))
+    return np.concatenate(out).astype(float)
+
+
+# the certificates of adaptive broadening (docs/adaptive_broadening_plan.md)
+NARROW_SHARE = 1e-3 # a pole carries a share of the curve from this share of
+# the |W| of the poles inside the range of es
+NEGATIVE_TOL = 1e-3 # the curve below -NEGATIVE_TOL of its peak warns
+AMBIGUITY_TOL = 0.05 # slope_ambiguity, in units of omega_n, above this warns
+DZ_TOL = 1e-3 # the step check of wilson_chain_dz above this warns
+
+
+def _es_spacing(es, w):
+    """The spacing of the grid es around the energies w."""
+    e = np.unique(np.asarray(es, dtype=float))
+    if len(e) < 2:
+        return np.full(len(w), np.inf)
+    mid, d = 0.5*(e[1:] + e[:-1]), np.diff(e)
+    return np.interp(w, mid, d)
+
+
+def _adaptive_checks(es, poles, out, T, b, omega0, floor, b_min, tip_fermi,
+                     factor, results, where):
+    """The certificates of an adaptive twist average, in a dict, warned:
+
+    - comb: {name: half the largest difference of the averages over the
+      even and over the odd twists, each broadened at 2b and 2 b_min, over
+      the peak}, the comb of half the twists at the same alpha, an upper
+      estimate of what the full average keeps (above COMB_TOL it warns).
+      The comb of the fixed kernel at b fires on every pinned line, which
+      adaptive broadening keeps narrow on purpose. Its limit: a narrow
+      line at a small b keeps a bias of the width rule (r = 1 - W of a
+      line of weight W in the mesh) that the comb does not see, so the
+      remedy it names is more twists at the same b, or a larger b.
+    - narrowest: the pole of smallest width b_k|w| over the spacing of es
+      there, among the poles that carry NARROW_SHARE of the |W| inside the
+      range of es (at T > 0 the width is at least T): its b_k, w, width,
+      the spacing, whether b_min sets its width, and b_min_share, the
+      share of that |W| whose width b_min sets. Below the spacing it warns.
+    - negative: {name: the most negative value of the curve over its
+      peak}, since poles of both signs at one energy no longer share a
+      width (above NEGATIVE_TOL it warns).
+    - slope_ambiguity: the largest over the twists (above AMBIGUITY_TOL
+      it warns), and dz_checks: the largest h and last_bond of
+      wilsonchain.wilson_chain_dz over the twists and chains (h above
+      DZ_TOL warns; None for chains given by hand).
+
+    poles: one {name: (omega, weight, sens, omega_N)} per twist; out:
+    {name: the average curve}."""
+    cert = dict(comb={}, negative={}, narrowest=None)
+    sel = np.abs(es) > floor if T == 0.0 else np.ones(len(es), bool)
+    for name, avg in out.items():
+        cur = np.array([factor*curve(es, om, wt, T=T, omega_N=wN, b=2.0*b,
+                                     omega0=omega0, tip_fermi=tip_fermi,
+                                     floor=floor, sens=sn, b_min=2.0*b_min)
+                        for p in poles for om, wt, sn, wN in [p[name]]])
+        top = np.max(np.abs(avg[sel])) if np.any(sel) else 0.0
+        if len(cur) < 2 or len(cur) % 2 or top == 0.0:
+            cert["comb"][name] = None
+        else:
+            half = np.abs(cur[0::2, sel].mean(axis=0)
+                          - cur[1::2, sel].mean(axis=0))
+            cert["comb"][name] = float(0.5*np.max(half)/top)
+        peak = np.max(np.abs(avg)) if len(avg) else 0.0
+        cert["negative"][name] = (float(max(0.0, -np.min(avg))/peak)
+                                  if peak > 0.0 else None)
+    a = np.abs(es[es != 0.0])
+    lo, hi = (np.min(a), np.max(a)) if len(a) else (0.0, np.inf)
+    best, aW_all, aW_bmin = None, 0.0, 0.0
+    for p in poles:
+        for name, (om, wt, sn, wN) in p.items():
+            inside = (np.abs(om) >= lo) & (np.abs(om) <= hi) & (om != 0.0)
+            if not np.any(inside):
+                continue
+            om, wt, sn = om[inside], wt[inside], sn[inside]
+            w0 = _curve_omega0(om, T, wN, omega0, tip_fermi)
+            bk = adaptive_widths(b, sn, om, w0, b_min)
+            aW = np.abs(wt)
+            pinned = np.isclose(bk, b_min, rtol=1e-12) & (
+                b*np.clip(sn, R_MIN, R_MAX) < b_min)
+            aW_all += float(np.sum(aW))
+            aW_bmin += float(np.sum(aW[pinned]))
+            share = aW >= NARROW_SHARE*np.sum(aW)
+            if not np.any(share):
+                continue
+            width = bk*np.abs(om)
+            if T > 0.0:
+                width = np.maximum(width, T)
+            ratio = width/_es_spacing(es, om)
+            k = np.argmin(np.where(share, ratio, np.inf))
+            if best is None or ratio[k] < best["ratio"]:
+                best = dict(ratio=float(ratio[k]), b=float(bk[k]),
+                            omega=float(om[k]), width=float(width[k]),
+                            spacing=float(width[k]/ratio[k]),
+                            b_min=bool(pinned[k]), operator=name)
+    if best is not None:
+        best["b_min_share"] = aW_bmin/aW_all if aW_all > 0.0 else 0.0
+    cert["narrowest"] = best
+    amb = [r.slopes.get("slope_ambiguity") for r in results
+           if getattr(r, "slopes", None)]
+    amb = [x for x in amb if x is not None]
+    cert["slope_ambiguity"] = max(amb) if amb else None
+    chk = [c for r in results for c in (getattr(r, "dz_checks", None) or [])
+           if c is not None]
+    cert["dz_checks"] = (dict(h=max(c["h"] for c in chk),
+                              last_bond=max(c["last_bond"] for c in chk))
+                         if chk else None)
+    bad = {k: c for k, c in cert["comb"].items()
+           if c is not None and not c <= COMB_TOL}
+    if bad:
+        warnings.warn("%s: the comb of the twist average (halves at 2b) is up "
+                      "to %.3g of the maximum (%s); raise nz at the same b, "
+                      "or raise b" % (where, max(bad.values()),
+                                      ", ".join(sorted(bad))),
+                      RuntimeWarning, stacklevel=3)
+    if best is not None and best["ratio"] < 1.0:
+        warnings.warn("%s: a pole that carries weight has the width %.3g at "
+                      "w = %.3g, below the spacing %.3g of es there%s; refine "
+                      "es there" % (where, best["width"], best["omega"],
+                                    best["spacing"],
+                                    " (its width is b_min)" if best["b_min"]
+                                    else ""), RuntimeWarning, stacklevel=3)
+    neg = {k: c for k, c in cert["negative"].items()
+           if c is not None and not c <= NEGATIVE_TOL}
+    if neg:
+        warnings.warn("%s: the curve goes down to -%.3g of its peak (%s)"
+                      % (where, max(neg.values()), ", ".join(sorted(neg))),
+                      RuntimeWarning, stacklevel=3)
+    if cert["slope_ambiguity"] is not None and not (
+            cert["slope_ambiguity"] <= AMBIGUITY_TOL):
+        warnings.warn("%s: the slopes of degenerate levels depend on their "
+                      "basis by up to %.3g omega_n (slope_ambiguity)"
+                      % (where, cert["slope_ambiguity"]), RuntimeWarning,
+                      stacklevel=3)
+    if cert["dz_checks"] is not None and not cert["dz_checks"]["h"] <= DZ_TOL:
+        warnings.warn("%s: the derivative of the Wilson chain changes by "
+                      "%.3g with its step (wilson_chain_dz)"
+                      % (where, cert["dz_checks"]["h"]), RuntimeWarning,
+                      stacklevel=3)
+    return cert
+
+
+def _alpha(b, nz, Lambda):
+    """alpha = b nz/ln(Lambda): the width of a pole that follows the mesh
+    in units of the spacing of the twists."""
+    return float(b*nz/np.log(float(Lambda)))
+
+
+def _keep_arg(f, kwargs):
+    """keep of a call of f with kwargs (its default when not given)."""
+    import inspect
+    return kwargs.get("keep", inspect.signature(f).parameters["keep"].default)
+
+
+def _refuse_derivatives(kwargs, where):
+    """A TypeError for dz and seed given to a function that returns a
+    curve: it builds the derivatives of its chains for every twist itself
+    (adaptive=True)."""
+    given = sorted(k for k in ("dz", "seed") if k in kwargs)
     if given:
-        raise TypeError("%s does not take %s yet: its curve uses the fixed "
-                        "kernel; the sensitivities of the poles come from "
-                        "impurity_poles, chain_poles or channel_poles with "
-                        "adaptive=True and bins_per_decade=None"
+        raise TypeError("%s builds the derivatives of its chains for every "
+                        "twist (adaptive=True), so it does not take %s"
                         % (where, ", ".join("%s=" % k for k in given)))
 
 
 def stm_spectrum(es, ns=1, n=40, nz=4, b=0.6, omega0=None,
                  continuum_norm=True, Lambda=4.0, mesh="mean", T=0.0,
-                 tip_fermi=True, **kwargs):
+                 tip_fermi=True, adaptive=False, b_min=B_MIN,
+                 keep_check=False, **kwargs):
     """A(w) at the energies es, z-averaged over nz meshes (z = k/nz): the
     poles of chain_poles for each mesh, broadened by broaden (the kernel
     of ysrtk.zaverage.broaden_poles) with width b and crossover omega0
@@ -3041,9 +3446,20 @@ def stm_spectrum(es, ns=1, n=40, nz=4, b=0.6, omega0=None,
     (1 on "zp"), so that it stands for the continuum, as in
     zaverage_stm_spectrum. Extra keywords go to chain_poles. Returns
     (es, A, info) with info["A_z"], info["results"] (the NRGSpectrum of
-    each mesh), info["z"] and info["dos_factor"]. The keywords of
-    adaptive broadening are refused until the curve uses them."""
-    _refuse_adaptive(kwargs, "stm_spectrum")
+    each mesh), info["z"], info["dos_factor"] and info["alpha"],
+    b nz/ln(Lambda).
+
+    adaptive=True broadens every pole with its own width (adaptive
+    broadening, docs/adaptive_broadening_plan.md): b stays the width of
+    a pole that follows the mesh, and a pole that moves less with the
+    twist is narrower, down to b_min or omega0/|w| (adaptive_widths).
+    The poles come with their sensitivity from chain_poles(adaptive=
+    True), and info holds the certificates of _adaptive_checks (comb,
+    narrowest, negative, slope_ambiguity, dz_checks). keep_check=True
+    runs everything again at keep/2 and gives info["keep_change"], the
+    largest change of the curve over its peak, reported and not warned
+    (as in nrgpairing.pairing_spectrum)."""
+    _refuse_derivatives(kwargs, "stm_spectrum")
     from .ysrtk.zaverage import twists
     from .ysr import lambda_factor
     es = np.asarray(es, dtype=float)
@@ -3051,23 +3467,51 @@ def stm_spectrum(es, ns=1, n=40, nz=4, b=0.6, omega0=None,
     if T > 0.0:
         kwargs.setdefault("stop_omega", T/100.0)
     A = np.zeros(len(es))
-    info = dict(z=twists(nz), A_z=[], dos_factor=norm)
+    info = dict(z=twists(nz), A_z=[], dos_factor=norm,
+                alpha=_alpha(b, nz, Lambda))
+    extra = dict(adaptive=True) if adaptive else {}
     info["results"] = [chain_poles(ns=ns, n=n, z=z, Lambda=Lambda, mesh=mesh,
-                                   T=T, **kwargs) for z in info["z"]]
+                                   T=T, **extra, **kwargs)
+                       for z in info["z"]]
     floor = FLOOR*max(r.omega_n[-1] for r in info["results"])
     for r in info["results"]:
         Az = curve(es, r.omega, r.weight, T=T, omega_N=r.omega_n[-1], b=b,
-                   omega0=omega0, tip_fermi=tip_fermi, floor=floor)*norm
+                   omega0=omega0, tip_fermi=tip_fermi, floor=floor,
+                   sens=getattr(r, "sens", None) if adaptive else None,
+                   b_min=b_min)*norm
         A = A + Az
         info["A_z"].append(Az)
-    return es, A/nz, info
+    A = A/nz
+    if adaptive:
+        poles = [dict(A=(r.omega, r.weight, r.sens, r.omega_n[-1]))
+                 for r in info["results"]]
+        info.update(_adaptive_checks(es, poles, dict(A=A), T, b, omega0,
+                                     floor, b_min, tip_fermi, norm,
+                                     info["results"], "stm_spectrum"))
+        info["comb"], info["negative"] = info["comb"]["A"], info["negative"]["A"]
+    if keep_check:
+        keep = _keep_arg(chain_poles, kwargs)
+        info["keep_change"] = None
+        if keep is not None:
+            kw = dict(kwargs, keep=max(1, keep//2))
+            with warnings.catch_warnings():
+                warnings.simplefilter("ignore")
+                A2 = stm_spectrum(es, ns=ns, n=n, nz=nz, b=b, omega0=omega0,
+                                  continuum_norm=continuum_norm,
+                                  Lambda=Lambda, mesh=mesh, T=T,
+                                  tip_fermi=tip_fermi, adaptive=adaptive,
+                                  b_min=b_min, **kw)[1]
+            peak = float(np.max(np.abs(A), initial=0.0))
+            if peak > 0.0:
+                info["keep_change"] = float(np.max(np.abs(A - A2)))/peak
+    return es, A, info
 
 
 FLOOR = 30.0 # at T = 0, |w| below FLOOR*omega_N is read at FLOOR*omega_N
 
 
 def curve(es, omega, weight, T=0.0, omega_N=None, b=0.6, omega0=None,
-          tip_fermi=True, floor=None):
+          tip_fermi=True, floor=None, sens=None, b_min=B_MIN):
     """The broadened spectrum of the poles. At T = 0: broaden with omega0
     (default omega_N, the scale of the last shell), and every |w| below
     floor (default FLOOR*omega_N) read at sign(w)*floor (w = 0 as the
@@ -3077,21 +3521,24 @@ def curve(es, omega, weight, T=0.0, omega_N=None, b=0.6, omega0=None,
     for all its meshes, or each mesh is read at the same place of its own
     comb. At T > 0: thermal_didv with omega0 (default T/4) when
     tip_fermi, else broaden with omega0 (default T). weight may be a
-    matrix, one column of weights per curve (curves)."""
+    matrix, one column of weights per curve (curves). sens and b_min:
+    the widths of adaptive broadening (broaden)."""
     es = np.asarray(es, dtype=float)
+    ad = dict(sens=sens, b_min=b_min)
     if T > 0.0 and tip_fermi:
-        return thermal_didv(es, omega, weight, T, b=b, omega0=omega0)
+        return thermal_didv(es, omega, weight, T, b=b, omega0=omega0, **ad)
     if omega0 is None:
         omega0 = omega_N if T == 0.0 else T
     if T > 0.0 or omega_N is None:
-        return broaden(es, omega, weight, b=b, omega0=omega0)
+        return broaden(es, omega, weight, b=b, omega0=omega0, **ad)
     lo = FLOOR*omega_N if floor is None else float(floor)
     low = np.abs(es) < lo
     ev = np.where(low, np.sign(es)*lo, es)
-    A = broaden(ev, omega, weight, b=b, omega0=omega0)
+    A = broaden(ev, omega, weight, b=b, omega0=omega0, **ad)
     z = es == 0.0
     if np.any(z):
-        side = broaden(np.array([lo, -lo]), omega, weight, b=b, omega0=omega0)
+        side = broaden(np.array([lo, -lo]), omega, weight, b=b, omega0=omega0,
+                       **ad)
         A[z] = 0.5*(side[0] + side[1])
     return A
 
@@ -3113,40 +3560,57 @@ def _curve_omega0(omega, T, omega_N, omega0, tip_fermi):
 
 
 def curves(es, poles, T=0.0, omega_N=None, b=0.6, omega0=None,
-           tip_fermi=True, floor=None):
+           tip_fermi=True, floor=None, b_min=B_MIN):
     """curve of several sets of poles on one grid es with the same
-    arguments: poles is {name: (omega, weight)}, and the result
-    {name: A}, A = curve(es, omega, weight, ...) to the rounding of the
-    sums. The sets that broaden with the same omega0 (all of them at
-    T > 0 or with omega_N; at T = 0 with neither each has its own, see
-    curve) share one kernel, on the union of their poles with a column
-    of weights per set, which is the gain when the sets share their
-    poles (the tips of one NRG tail sit on the same bins); a set alone
-    in its omega0, or with an energy or a weight that is not finite (so
-    that a NaN stays on its own curve), is curve itself."""
+    arguments: poles is {name: (omega, weight)}, or (omega, weight,
+    sens) for adaptive broadening, and the result {name: A},
+    A = curve(es, omega, weight, ...) to the rounding of the sums. The
+    sets that broaden with the same omega0 (all of them at T > 0 or with
+    omega_N; at T = 0 with neither each has its own, see curve) share
+    one kernel, on the union of their poles with a column of weights per
+    set, which is the gain when the sets share their poles (the tips of
+    one NRG tail sit on the same bins); with sens the union is of the
+    pairs (omega, sens), since one energy with two sensitivities has two
+    widths. A set alone in its omega0, or with an energy or a weight that
+    is not finite (so that a NaN stays on its own curve), is curve
+    itself."""
     es = np.asarray(es, dtype=float)
     data, groups = {}, {}
-    for name, (om, wt) in poles.items():
-        om = np.asarray(om, dtype=float).ravel()
-        wt = np.asarray(wt, dtype=float).ravel()
-        if om.shape != wt.shape:
-            raise ValueError("curves: the poles of %r have %d energies and "
-                             "%d weights" % (name, len(om), len(wt)))
-        data[name] = (om, wt)
+    for name, pole in poles.items():
+        om = np.asarray(pole[0], dtype=float).ravel()
+        wt = np.asarray(pole[1], dtype=float).ravel()
+        sn = (None if len(pole) < 3 or pole[2] is None else
+              np.asarray(pole[2], dtype=float).ravel())
+        if om.shape != wt.shape or (sn is not None and sn.shape != om.shape):
+            raise ValueError("curves: the poles of %r have %d energies, %d "
+                             "weights and %s sensitivities"
+                             % (name, len(om), len(wt),
+                                "no" if sn is None else len(sn)))
+        data[name] = (om, wt, sn)
         if np.all(np.isfinite(om)) and np.all(np.isfinite(wt)):
-            key = float(_curve_omega0(om, T, omega_N, omega0, tip_fermi))
+            key = (float(_curve_omega0(om, T, omega_N, omega0, tip_fermi)),
+                   sn is not None)
         else:
             key = ("alone", name)
         groups.setdefault(key, []).append(name)
-    kw = dict(T=T, omega_N=omega_N, b=b, tip_fermi=tip_fermi, floor=floor)
+    kw = dict(T=T, omega_N=omega_N, b=b, tip_fermi=tip_fermi, floor=floor,
+              b_min=b_min)
     out = {}
-    for w0, names in groups.items():
+    for key, names in groups.items():
         if len(names) == 1:
-            om, wt = data[names[0]]
-            out[names[0]] = curve(es, om, wt, omega0=omega0, **kw)
+            om, wt, sn = data[names[0]]
+            out[names[0]] = curve(es, om, wt, omega0=omega0, sens=sn, **kw)
             continue
-        om_u, inv = np.unique(np.concatenate([data[k][0] for k in names]),
-                              return_inverse=True)
+        w0, adaptive = key
+        if adaptive: # the union of the pairs (omega, sens)
+            pairs = np.concatenate([np.stack([data[k][0], data[k][2]], 1)
+                                    for k in names])
+            u, inv = np.unique(pairs, axis=0, return_inverse=True)
+            om_u, sn_u = u[:, 0], u[:, 1]
+        else:
+            om_u, inv = np.unique(np.concatenate([data[k][0] for k in names]),
+                                  return_inverse=True)
+            sn_u = None
         inv = inv.ravel()
         W = np.zeros((len(om_u), len(names)))
         off = 0
@@ -3154,7 +3618,7 @@ def curves(es, poles, T=0.0, omega_N=None, b=0.6, omega0=None,
             wt = data[k][1]
             np.add.at(W, (inv[off:off + len(wt)], j), wt)
             off += len(wt)
-        A = curve(es, om_u, W, omega0=w0, **kw)
+        A = curve(es, om_u, W, omega0=w0, sens=sn_u, **kw)
         for j, k in enumerate(names):
             out[k] = np.array(A[:, j])
     return {name: out[name] for name in poles}
@@ -4118,8 +4582,8 @@ def impurity_poles(start, Gamma, n=40, Lambda=2.0, D=0.5, z=0.0, mesh="zp",
     the separation of scales that the truncation needs, small is safe)
     and ecut_omega (that over omega_n).
 
-    adaptive=True (with bins_per_decade=None) also returns the
-    sensitivity of every raw pole (sens, spectral_poles), from the
+    adaptive=True also returns the sensitivity of every pole, or of
+    every (frequency, r) cell when binned (sens, spectral_poles), from the
     derivatives of each chain by wilsonchain.wilson_chain_dz at its twist
     (merged by the plan of merge_chains on the interleaved step; the
     hoppings tD do not depend on z), or wilson_dz, in the shape of wilson.
@@ -4262,7 +4726,8 @@ SHARE_TOL = 0.99 # and below this share of the sum rule in the window
 
 @capabilities.experimental("stm.nrg_cluster")
 def impurity_didv(es, start, Gamma, T, nz=8, b=0.15, omega0=None,
-                  spin_factor=2.0, su2="auto", **kwargs):
+                  spin_factor=2.0, su2="auto", adaptive=False, b_min=B_MIN,
+                  keep_check=False, **kwargs):
     """dI/dV of a tip on each orbital of start (fermion_impurity_shell)
     at the biases es (in the energy unit of the cluster, Fermi level of
     the metal at 0; Gamma a pair or a triple for a start of two or three
@@ -4303,24 +4768,38 @@ def impurity_didv(es, start, Gamma, T, nz=8, b=0.15, omega0=None,
     manifold that end on them), and above START_CUT_TOL of the exchange
     weight it warns once, naming keep0.
 
+    adaptive=True broadens every pole with its own width (adaptive
+    broadening, docs/adaptive_broadening_plan.md): b stays the width of
+    a pole that follows the mesh, and a pole that moves less with the
+    twist is narrower, down to b_min or omega0/|w| (adaptive_widths).
+    The poles come with their sensitivity from impurity_poles(adaptive=
+    True); the route on spin multiplets does not carry it yet, so
+    su2="auto" takes the abelian route. info["comb"] is then the comb of
+    the halves at 2b, and info holds the other certificates of
+    _adaptive_checks (narrowest, negative, slope_ambiguity, dz_checks).
+    keep_check=True runs everything again at keep/2 and gives
+    info["keep_change"] ({name: the largest change of the curve over its
+    peak}), reported and not warned (as in
+    nrgpairing.pairing_spectrum). info["alpha"] is b nz/ln(Lambda).
+
     Returns (es, {name: dI/dV}, info) with info["results"] (the
     NRGSpectrum of each twist), info["z"], info["A_z"] ({name: curve
-    per twist}), info["comb"], info["share"], info["start_cut"] and
-    info["su2"]. The keywords of adaptive broadening are refused until
-    the curve uses them."""
-    _refuse_adaptive(kwargs, "impurity_didv")
+    per twist}), info["comb"], info["share"], info["start_cut"],
+    info["su2"] and info["alpha"]."""
+    _refuse_derivatives(kwargs, "impurity_didv")
     from .ysrtk.zaverage import twists
     es = np.asarray(es, dtype=float)
     if T < 0.0:
         raise ValueError("T must be >= 0, got %r" % (T,))
     zs = twists(nz)
-    conv, why = _su2_route(start, su2, kwargs)
+    pkw = dict(kwargs, adaptive=True) if adaptive else kwargs
+    conv, why = _su2_route(start, su2, pkw)
     if why is not None:
         _warn_su2(why, "impurity_didv")
     route = False if conv is None else conv
     with warnings.catch_warnings(): # the cut of shell 0 warns once, below
         warnings.filterwarnings("ignore", message="the start shell is cut")
-        res = [impurity_poles(start, Gamma, z=z, T=T, su2=route, **kwargs)
+        res = [impurity_poles(start, Gamma, z=z, T=T, su2=route, **pkw)
                for z in zs]
     cut = res[0].start_cut
     _warn_start_cut(cut, res[0].keep, res[0].keep0, START_CUT_TOL)
@@ -4330,10 +4809,59 @@ def impurity_didv(es, start, Gamma, T, nz=8, b=0.15, omega0=None,
         Az[name] = []
         for r in res:
             om, wt = r.by_operator[name]
+            sn = r.sens_by_operator[name] if adaptive else None
             Az[name].append(spin_factor*curve(
                 es, om, wt, T=T, omega_N=r.omega_n[-1], b=b, omega0=omega0,
-                floor=floor))
+                floor=floor, sens=sn, b_min=b_min))
         out[name] = np.mean(Az[name], axis=0)
+    Lambda = kwargs.get("Lambda", _keep_default(impurity_poles, "Lambda"))
+    extra = dict(alpha=_alpha(b, nz, Lambda))
+    if keep_check:
+        extra["keep_change"] = None
+        keep = _keep_arg(impurity_poles, kwargs)
+        if keep is not None:
+            with warnings.catch_warnings():
+                warnings.simplefilter("ignore")
+                half = impurity_didv(es, start, Gamma, T, nz=nz, b=b,
+                                     omega0=omega0, spin_factor=spin_factor,
+                                     su2=su2, adaptive=adaptive, b_min=b_min,
+                                     **dict(kwargs, keep=max(1, keep//2)))[1]
+            extra["keep_change"] = {
+                name: (float(np.max(np.abs(out[name] - half[name])))
+                       /float(np.max(np.abs(out[name])))
+                       if np.max(np.abs(out[name]), initial=0.0) > 0.0
+                       else None) for name in out}
+    if adaptive:
+        poles = [{name: (r.by_operator[name][0], r.by_operator[name][1],
+                         r.sens_by_operator[name], r.omega_n[-1])
+                  for name in start.ops} for r in res]
+        extra.update(_adaptive_checks(es, poles, out, T, b, omega0, floor,
+                                      b_min, True, spin_factor, res,
+                                      "impurity_didv"))
+        comb = extra.pop("comb")
+    else:
+        comb = _fixed_comb(es, Az, out, T, floor, nz, b)
+    shares = [r.share for r in res if r.share is not None]
+    share = float(min(shares)) if shares else None
+    if share is not None and share < SHARE_TOL:
+        warnings.warn("impurity_didv: the window of the start shell holds "
+                      "%.3g of the sum rule of the operators; the states "
+                      "above it also set the low-energy scale, so check the "
+                      "curve against a larger window (more stored states, "
+                      "dn)" % share, RuntimeWarning, stacklevel=2)
+    return es, out, dict(results=res, z=zs, A_z=Az, comb=comb, share=share,
+                         start_cut=cut, su2=conv is not None, **extra)
+
+
+def _keep_default(f, name):
+    """The default of the argument name of f."""
+    import inspect
+    return inspect.signature(f).parameters[name].default
+
+
+def _fixed_comb(es, Az, out, T, floor, nz, b):
+    """The comb check of impurity_didv with the fixed kernel (its
+    docstring), warned above COMB_TOL."""
     comb = {}
     # at T = 0 a bias below the floor is read at the floor, where the
     # twists differ by their last shells and the average does not
@@ -4351,14 +4879,5 @@ def impurity_didv(es, start, Gamma, T, nz=8, b=0.15, omega0=None,
         warnings.warn("impurity_didv: the comb of the twist average is up to "
                       "%.3g of the maximum (%s); raise nz or b (nz=%d, "
                       "b=%g)" % (max(bad.values()), ", ".join(sorted(bad)),
-                                 nz, b), RuntimeWarning, stacklevel=2)
-    shares = [r.share for r in res if r.share is not None]
-    share = float(min(shares)) if shares else None
-    if share is not None and share < SHARE_TOL:
-        warnings.warn("impurity_didv: the window of the start shell holds "
-                      "%.3g of the sum rule of the operators; the states "
-                      "above it also set the low-energy scale, so check the "
-                      "curve against a larger window (more stored states, "
-                      "dn)" % share, RuntimeWarning, stacklevel=2)
-    return es, out, dict(results=res, z=zs, A_z=Az, comb=comb, share=share,
-                         start_cut=cut, su2=conv is not None)
+                                 nz, b), RuntimeWarning, stacklevel=3)
+    return comb

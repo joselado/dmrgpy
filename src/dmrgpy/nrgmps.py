@@ -1430,7 +1430,7 @@ def get_stm_spectrum(fc, es, U=0.0, head="dmrg", nz=1, b=None, omega0=None,
                      T=0.0, keep=800, m=4, k0=None, n_tail=None, nkry=90,
                      stop_tol=1e-4, stop_extra=6, tip_fermi=True,
                      return_poles=False, symmetric="auto", join="fade",
-                     q=0.0, su2="auto"):
+                     q=0.0, su2="auto", adaptive=False, b_min=None):
     """ysr.get_stm_spectrum(fc, es, submode="NRG"): A(w) at the energies es,
     in the units of the TASK route (the chain's own normalization;
     multiply by fc.dos_factor for the continuum, for the composite vertex
@@ -1469,11 +1469,27 @@ def get_stm_spectrum(fc, es, U=0.0, head="dmrg", nz=1, b=None, omega0=None,
     join: how the TASK poles of the head (above the scale of the
         hand-over) and the NRG tail (below it) are joined, "fade"
         (default, a cosine in log|w| from w_join/Lambda to w_join*Lambda,
-        w_join the scale of the hand-over) or "cut" (a step at w_join)."""
+        w_join the scale of the hand-over) or "cut" (a step at w_join).
+
+    adaptive=True (head="exact" only) broadens every pole with its own
+    width, adaptive broadening (nrgspectral.adaptive_widths, b_min
+    default nrgspectral.B_MIN): b stays the width of a pole that follows
+    the mesh. The slopes are carried through the shells of the exact
+    route from the derivatives of the tail chain at every twist
+    (wilsonchain.wilson_chain_dz, the energy of the Wilson site of the
+    start shell as its seed), and the certificates of
+    nrgspectral._adaptive_checks warn. The hand-over of head="dmrg"
+    carries no slopes yet, so it refuses adaptive."""
     from .ysrtk.zaverage import twists
     if head not in ("dmrg", "exact"):
         raise ValueError("head must be \"dmrg\" or \"exact\", got %r"
                          % (head,))
+    if adaptive and head != "exact":
+        raise ValueError("adaptive=True needs the slopes of every shell, "
+                         "which the hand-over of a DMRG head does not carry "
+                         "yet; use head=\"exact\"")
+    if b_min is None:
+        b_min = nrgspectral.B_MIN
     if getattr(fc, "Delta_sc", 0.0) != 0.0:
         raise ValueError("submode=\"NRG\": a normal metal only (Delta = 0)")
     if q != 0.0 and not getattr(fc, "anderson", None):
@@ -1515,10 +1531,17 @@ def get_stm_spectrum(fc, es, U=0.0, head="dmrg", nz=1, b=None, omega0=None,
                 ns=ns, site=getattr(c, "tip_spin", ns - 1),
                 Js=getattr(c, "Js", 0.0), JK=c.J_chain,
                 B=getattr(c, "B_imp", 0.0), U=U, eps0=eps[0], omega=om_start)
+            extra = {}
+            if adaptive: # the derivatives of the tail chain of tail_chain
+                from . import wilsonchain
+                de, dt = wilsonchain.wilson_chain_dz(
+                    len(eps), Lambda=wp["Lambda"], band=(-wp["D"], wp["D"]),
+                    z=wp["z"], mesh=wp["mesh"])
+                extra = dict(adaptive=True, dz=(de[1:], dt), seed=[de[0]])
             r = nrgspectral.spectral_poles(
                 start, eps[1:], t, keep=keep, T=T,
                 stop_tol=stop_tol if T == 0.0 else None, stop_extra=stop_extra,
-                stop_omega=T/100.0 if T > 0.0 else None)
+                stop_omega=T/100.0 if T > 0.0 else None, **extra)
             scales.append(r.omega_n[-1])
         else:
             r = head_tail_poles(c, m=m, k0=k0, n_tail=n_tail, keep=keep, T=T,
@@ -1532,8 +1555,16 @@ def get_stm_spectrum(fc, es, U=0.0, head="dmrg", nz=1, b=None, omega0=None,
     for r, wN in zip(results, scales):
         A = A + nrgspectral.curve(es, r.omega, r.weight, T=T, omega_N=wN, b=b,
                                   omega0=omega0, tip_fermi=tip_fermi,
-                                  floor=floor)
+                                  floor=floor,
+                                  sens=r.sens if adaptive else None,
+                                  b_min=b_min)
     A = A/len(results)
+    if adaptive:
+        poles = [dict(A=(r.omega, r.weight, r.sens, wN))
+                 for r, wN in zip(results, scales)]
+        nrgspectral._adaptive_checks(es, poles, dict(A=A), T, b, omega0,
+                                     floor, b_min, tip_fermi, 1.0, results,
+                                     "get_stm_spectrum")
     if return_poles:
         return es, A, results
     return es, A

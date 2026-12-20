@@ -1,0 +1,7 @@
+# d22run: job 2005 starts after 0 s: 6 GB, cpus 4, card 0 GB
+cell pole at the centre: against the raw poles 7.7e-02 of the peak within 6 Gamma, 3.7e-02 on the tails
+cell pole at the abs: against the raw poles 4.8e-03 of the peak within 6 Gamma, 5.6e-03 on the tails
+cell pole at the signed: against the raw poles 4.9e-03 of the peak within 6 Gamma, 5.6e-03 on the tails
+signed mean: share of |W| in cells where it is not defined 0.0e+00
+done in 17 s
+# d22run: job 2005 exit 0 after 17 s, peak 1.29 of 6 GB

@@ -1,0 +1,4 @@
+T 0.0001 (peak at 500 T) fixed: library peak/exact 0.144, convolved peak/exact 0.144; library vs convolved 0.000 of peak; rms vs exact: library 0.795, convolved 0.795; comb {'d_up': 0.009175299259346431} narrowest None
+T 0.0001 (peak at 500 T) adaptive: library peak/exact 1.000, convolved peak/exact 1.000; library vs convolved 0.000 of peak; rms vs exact: library 0.073, convolved 0.073; comb {'d_up': 0.09473620097841541} narrowest 13.63
+T 0.0003 (peak at 167 T) fixed: library peak/exact 0.168, convolved peak/exact 0.167; library vs convolved 0.002 of peak; rms vs exact: library 0.773, convolved 0.773; comb {'d_up': 0.008622273325581154} narrowest None
+T 0.0003 (peak at 167 T) adaptive: library peak/exact 0.995, convolved peak/exact 0.995; library vs convolved 0.000 of peak; rms vs exact: library 0.065, convolved 0.065; comb {'d_up': 0.09414750169083916} narrowest 13.63

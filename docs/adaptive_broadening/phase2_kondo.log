@@ -1,0 +1,8 @@
+# d22run: job 2011 starts after 0 s: 6 GB, cpus 6, card 0 GB
+T_K = 4.428e-04 (J = 0.3, Lambda = 4, zp)
+keep 100 B 10 T_K (n 20): w>0 peak at B x [fixed 0.858 adaptive 0.858 ref32 1.045] height [fixed 1.381 adaptive 1.464 ref32 1.628]; w<0 peak at B x [fixed -0.858 adaptive -0.858 ref32 -1.045] height [fixed 1.381 adaptive 1.464 ref32 1.628]; 1 s for nz 4, 3 s for nz 32
+keep 100 B 100 T_K (n 17): w>0 peak at B x [fixed 1.118 adaptive 1.010 ref32 1.010] height [fixed 0.485 adaptive 0.608 ref32 0.587]; w<0 peak at B x [fixed -1.118 adaptive -1.010 ref32 -1.010] height [fixed 0.485 adaptive 0.608 ref32 0.587]; 1 s for nz 4, 2 s for nz 32
+keep 400 B 10 T_K (n 20): w>0 peak at B x [fixed 0.858 adaptive 0.858 ref32 0.834] height [fixed 1.396 adaptive 1.512 ref32 1.532]; w<0 peak at B x [fixed -0.858 adaptive -0.858 ref32 -0.834] height [fixed 1.396 adaptive 1.512 ref32 1.532]; 4 s for nz 4, 10 s for nz 32
+keep 400 B 100 T_K (n 17): w>0 peak at B x [fixed 1.118 adaptive 0.969 ref32 1.010] height [fixed 0.486 adaptive 0.589 ref32 0.586]; w<0 peak at B x [fixed -1.118 adaptive -0.969 ref32 -1.010] height [fixed 0.486 adaptive 0.589 ref32 0.586]; 3 s for nz 4, 8 s for nz 32
+done in 34 s
+# d22run: job 2011 exit 0 after 34 s, peak 0.14 of 6 GB
