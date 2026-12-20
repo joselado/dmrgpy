@@ -6,6 +6,30 @@ show. For each one we say the physics, what measures it, what the code
 needs, how we check it and what it costs. Nothing here is built yet. The
 order at the end is a proposal, and the choice is the author's.
 
+## 0. Status (2026-12-20, evening)
+
+The author said "go ahead" with the proposed order and liked the items.
+Built, in that order, with the author's picks of the public form:
+
+- Item 3, charge and pair spectra: `impurity_charge_spectrum`, the
+  pseudospin eta (the pick "Pseudospin eta"), rank 0 on multiplets,
+  checked exactly by the particle-hole map.
+- Item 2, cross spectra and S(q, w) on the exact head:
+  `spectral_poles(pairs=)`, `spin_correlations`, `structure_factor`,
+  `impurity_spin_spectrum(cross=True)` (the pick "spin_correlations").
+- Item 5, the underscreened spin 1: a test and an example, no new code.
+  The Curie weight of the plan's first guess, 4/9, is the strong-coupling
+  value; at finite J the residual moment falls as 1/ln of the scale to a
+  limit that depends on J.
+- Item 4, the orbital pseudospin: `impurity_orbital_spectrum`, in the
+  form of eta, checked by the SU(4) identity with the total spin.
+
+The guide has a page of its own for these spectra, `nrg-spectra.md`,
+split from `nrg.md` (the pick "New page"). Not built: the even operators
+on the hand-over shell of `nrgmps` (item 2, second step) and the
+superconductor (item 6); both need a design read first, as section 8
+said. The five defaults of section 9 are still with the author.
+
 ## 1. What exists
 
 The spectral function of a spin landed on 2026-12-20 (commit aaf189bd,

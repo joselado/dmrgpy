@@ -521,6 +521,29 @@ def p_nrg_charge(b):
         np.array([0.01, 0.1]), st, 0.05, 0.0, n=6, nz=1, keep=60)[1]["d"]["zz"]
 
 
+def p_nrg_orbital(b):
+    """The spectral function of the orbital pseudospin of a Hubbard dimer
+    by the exact NRG, nrgspectral.impurity_orbital_spectrum. Its cells
+    are "na" (pure NumPy, no MPS backend), so only its mark is checked
+    here; its gate is in tests/test_nrg_orbital_spectrum.py."""
+    from dmrgpy import nrgspectral
+    a, z = np.array([[0.0, 1.0], [0.0, 0.0]]), np.diag([1.0, -1.0])
+    one = np.eye(2)
+    c = [np.kron(np.kron(np.kron(m0, m1), m2), m3) for m0, m1, m2, m3 in
+         ((a, one, one, one), (z, a, one, one), (z, z, a, one),
+          (z, z, z, a))]
+    cu, cd = [c[0], c[2]], [c[1], c[3]]
+    h = cu[0].T @ cu[1] + cd[0].T @ cd[1]
+    n = [u.T @ u + d.T @ d for u, d in zip(cu, cd)]
+    H = 0.3*(h + h.T) + sum((u.T @ u) @ (d.T @ d) for u, d in zip(cu, cd)) \
+        - 0.5*(n[0] + n[1])
+    E, F, ops = nrgspectral.dense_cluster_blocks(H, cu, cd, v=0,
+                                                 orbitals={"t": (0, 1)})
+    st = nrgspectral.fermion_impurity_shell(E, F, orbitals=ops)
+    return nrgspectral.impurity_orbital_spectrum(
+        np.array([0.01, 0.1]), st, 0.05, 0.0, n=6, nz=1, keep=60)[1]["t"]["zz"]
+
+
 class Probe:
     """A probe, its reference (ED by default) and its tolerance."""
 
@@ -595,6 +618,7 @@ PROBES = {
     "stm.nrg_pairing": Probe(p_nrg_pairing),
     "stm.nrg_spin": Probe(p_nrg_spin),
     "stm.nrg_charge": Probe(p_nrg_charge),
+    "stm.nrg_orbital": Probe(p_nrg_orbital),
 }
 
 # Rows with no probe yet, each with the reason. Their cells are not

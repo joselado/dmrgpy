@@ -152,6 +152,10 @@ below.
   off its blocks, rank 0 before rank 1, since eta^z and S^z share a
   shift; do NOT key the rank on a flag or a name
   (`test_nrg_charge_spectrum.py::test_charges_on_multiplets_equal_the_abelian_route`).
+- tau^+ of an orbital pseudospin keeps the labels, so the Curie weight
+  of pm subtracts |<tau^+>|^2 (`_curie`); do NOT assume the mean of a
+  raising operator is zero
+  (`test_nrg_orbital_spectrum.py::test_static_of_tau_plus_subtracts_its_mean`).
 - A cross spectrum (`pairs=`) takes MA*(MB R) averaged with (B, A), which
   keeps the weights bilinear in the operator (S_all = S_0 + S_1 pole by
   pole); do NOT drop the average, and keep the pairs out of by_operator,

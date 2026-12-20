@@ -4314,8 +4314,10 @@ SPIN_KINDS = ("chi", "S") # the two spectra of spin_spectrum
 SPIN = ("Sz", "S+") # the components of a spin, S^z and S^+ (shift (0, 2))
 ETA = ("etaz", "eta+") # of a charge pseudospin: eta^z = (n - 1)/2 and the
 # pair operator eta^+ = c^dag_up c^dag_dn (shift (2, 0))
+TAU = ("tauz", "tau+") # of an orbital pseudospin of orbitals a and b:
+# tau^z = (n_a - n_b)/2 and tau^+ = sum_s c^dag_as c_bs (shift (0, 0))
 PSEUDOSPIN_SHIFTS = {"Sz": (0, 0), "S+": (0, 2), "etaz": (0, 0),
-                     "eta+": (2, 0)}
+                     "eta+": (2, 0), "tauz": (0, 0), "tau+": (0, 0)}
 
 
 def spin_curve(es, omega, weight, T=0.0, omega_N=None, b=0.6, omega0=None,
@@ -4567,13 +4569,18 @@ def _curie(r, prefix, sfx=SPIN):
     """{component: the weight of the degenerate pairs in the static
     susceptibility}, the term (degenerate_weight - |<O>|^2) of chi =
     Kubo + term/T: zz of S^z, with <S^z>^2, pm and mp of S^+, whose
-    <S^+> is zero (of sfx[0] and sfx[1] for another pseudospin, whose
-    raising operator changes a label too)."""
+    <S^+> is zero (of sfx[0] and sfx[1] for another pseudospin, with the
+    square of the mean of its raising operator, nonzero for tau^+, which
+    keeps the labels)."""
     mean2 = getattr(r, "mean_product", None) # <A><B> of a pair (_PairView)
     if mean2 is None:
-        mean2 = _moment(r, prefix, sfx)**2
-    zz = degenerate_weight(r, prefix + sfx[0]) - mean2
-    pm = degenerate_weight(r, prefix + sfx[1])
+        mz = _moment(r, prefix, sfx)
+        mp = float(r.means.get(prefix + sfx[1], 0.0))
+        mean2 = (mz*mz, mp*mp)
+    # the raising operator of a spin or a charge changes the labels, so its
+    # mean is zero; tau^+ keeps them, and its mean is <c^dag_a c_b>
+    zz = degenerate_weight(r, prefix + sfx[0]) - mean2[0]
+    pm = degenerate_weight(r, prefix + sfx[1]) - mean2[1]
     return dict(zz=zz, pm=pm, mp=pm)
 
 
@@ -4610,7 +4617,8 @@ def _static(results, prefix, T, sfx=SPIN, warn=True, stacklevel=4):
                       "degenerate pairs carry %.3g of its weight, so its "
                       "susceptibility diverges as C/T (info[\"curie\"] has "
                       "C), and info[\"static\"] is the Kubo part only"
-                      % ("spin" if sfx == SPIN else "charge pseudospin",
+                      % ({SPIN: "spin", ETA: "charge pseudospin",
+                          TAU: "orbital pseudospin"}[tuple(sfx)],
                          " %r" % prefix.rstrip("_") if prefix else "", free),
                       RuntimeWarning, stacklevel=stacklevel)
     out["mp"], cur["mp"] = out["pm"], cur["pm"]
@@ -4679,7 +4687,9 @@ class _PairView(object):
                             sfx[1]: r.cross_totals[p]}
         self.half_rules = {sfx[0]: r.cross_rules[z],
                            sfx[1]: r.cross_rules[p]}
-        self.mean_product = r.means[pi + sfx[0]]*r.means[pj + sfx[0]]
+        self.mean_product = (
+            r.means[pi + sfx[0]]*r.means[pj + sfx[0]],
+            r.means.get(pi + sfx[1], 0.0)*r.means.get(pj + sfx[1], 0.0))
         self.omega_n, self.T = r.omega_n, r.T
 
 
@@ -4959,11 +4969,42 @@ def impurity_charge_spectrum(es, start, Gamma, T, nz=16, b=0.15, omega0=None,
         kwargs, ETA, "impurity_charge_spectrum")
 
 
-_KIND_OF = {SPIN: "spins", ETA: "charges"} # the keyword of
-# fermion_impurity_shell that gives each pseudospin
+_KIND_OF = {SPIN: "spins", ETA: "charges", TAU: "orbitals"} # the keyword
+# of fermion_impurity_shell that gives each pseudospin
 _WHERE_TO = ("a shell of tips goes to impurity_didv, of spins to "
              "impurity_spin_spectrum, of charges to "
-             "impurity_charge_spectrum")
+             "impurity_charge_spectrum, of orbitals to "
+             "impurity_orbital_spectrum")
+
+
+@capabilities.experimental("stm.nrg_orbital")
+def impurity_orbital_spectrum(es, start, Gamma, T, nz=16, b=0.15,
+                              omega0=None, kind="chi", su2="auto",
+                              adaptive=False, b_min=B_MIN, **kwargs):
+    """The spectral function of every orbital pseudospin of a shell of a
+    fermionic cluster (fermion_impurity_shell with orbitals=) on a flat
+    band, at the energies es, as impurity_spin_spectrum gives those of
+    its spins. The pseudospin of two orbitals a and b is
+    tau^z = (n_a - n_b)/2 and tau^+ = sum_s c^dag_{a s} c_{b s}, which
+    moves an electron from b to a with its spin; both keep the charge and
+    the total spin, so their spectra are those of the commutator
+    (kind="chi") or the correlation functions (kind="S"), as for a spin.
+
+    Returns (es, {name: {"zz", "pm", "mp", "total"}}, info), with the
+    components of a spin (zz of tau^z, pm of tau^+, mp of tau^-) and the
+    info of impurity_spin_spectrum; info["static"][name]["zz"] is the
+    orbital susceptibility, the response of tau^z to a splitting
+    -delta tau^z of the two orbitals. With two degenerate orbitals, each on
+    its own bath of the same coupling, and an interaction of the total
+    charge only, the cluster and its metal have the SU(4) symmetry, and
+    tau has the spectra of the total spin of the two orbitals, pole for
+    pole. tau^+ keeps the labels, so its mean <c^dag_a c_b> need not be
+    zero, and the Curie weight of pm subtracts its square. The route on
+    spin multiplets serves tau as a spin scalar (rank 0)."""
+    _check_kind(kind)
+    return _impurity_pseudospin_spectrum(
+        es, start, Gamma, T, nz, b, omega0, kind, su2, adaptive, b_min,
+        kwargs, TAU, "impurity_orbital_spectrum")
 
 
 def _impurity_pseudospin_spectrum(es, start, Gamma, T, nz, b, omega0, kind,
@@ -5130,7 +5171,8 @@ def _rotation(cu, cd, s, tol):
 
 @capabilities.experimental("stm.nrg_cluster")
 def dense_cluster_blocks(H, cup, cdn, v=None, tips=None, tol=1e-10, v2=None,
-                         v3=None, sublattice=None, spins=None, charges=None):
+                         v3=None, sublattice=None, spins=None, charges=None,
+                         orbitals=None):
     """The input of fermion_impurity_shell from a small cluster given in
     full: H its Hamiltonian in a Fock basis (dense or sparse, real), cup
     and cdn the annihilation operators c_{i up}, c_{i dn} of its orbitals
@@ -5191,7 +5233,14 @@ def dense_cluster_blocks(H, cup, cdn, v=None, tips=None, tol=1e-10, v2=None,
     and the total spin. The third value then holds {name: {"etaz": blocks,
     "eta+": blocks}}, blocks {(in, out): <out|O|in>}, the input of
     fermion_impurity_shell(charges=), next to the spins of spins= (a name
-    may not be in both). Not with tips or sublattice."""
+    may not be in both). Not with tips or sublattice.
+
+    orbitals ({name: (a, b)}, two orbital indices, None by default) asks
+    for the orbital pseudospins of those pairs of orbitals:
+    tau^z = (n_a - n_b)/2 and tau^+ = sum_s c^dag_{a s} c_{b s}, which
+    keep the charge and the total spin (shift (0, 0)). The third value
+    then holds {name: {"tauz": blocks, "tau+": blocks}}, next to spins=
+    and charges=, the input of fermion_impurity_shell."""
     def dense(M):
         M = M.toarray() if hasattr(M, "toarray") else np.asarray(M)
         if np.max(np.abs(np.imag(M)), initial=0.0) > tol:
@@ -5199,16 +5248,16 @@ def dense_cluster_blocks(H, cup, cdn, v=None, tips=None, tol=1e-10, v2=None,
                              "real gauge)")
         return np.real(M).astype(float)
 
-    if (spins is not None or charges is not None) and (
-            tips is not None or sublattice is not None):
-        raise ValueError("dense_cluster_blocks: spins= and charges= give the "
-                         "spectra of spins and charges, not with tips= or "
-                         "sublattice=")
-    if spins is not None and charges is not None:
-        both = set(map(str, spins)) & set(map(str, charges))
-        if both:
-            raise ValueError("dense_cluster_blocks: the names %r are in both "
-                             "spins= and charges=" % (sorted(both),))
+    even_sets = [x for x in (spins, charges, orbitals) if x is not None]
+    if even_sets and (tips is not None or sublattice is not None):
+        raise ValueError("dense_cluster_blocks: spins=, charges= and "
+                         "orbitals= give the spectra of pseudospins, not "
+                         "with tips= or sublattice=")
+    names = [str(k) for x in even_sets for k in x]
+    if len(set(names)) != len(names):
+        raise ValueError("dense_cluster_blocks: a name is in two of spins=, "
+                         "charges= and orbitals=: %r" % (sorted(
+                             k for k in set(names) if names.count(k) > 1),))
     H = dense(H)
     cu = [dense(c) for c in cup]
     cd = [dense(c) for c in cdn]
@@ -5342,7 +5391,7 @@ def dense_cluster_blocks(H, cup, cdn, v=None, tips=None, tol=1e-10, v2=None,
             Sp[(lab, up)] = M
     Fs = F if v2 is None else (F, F2) if v3 is None else (F, F2, F3)
 
-    def orbitals(name, orb, what):
+    def orbital_list(name, orb, what):
         orb = [orb] if np.ndim(orb) == 0 else list(orb)
         for i in orb:
             weights(i) # the check of an index
@@ -5367,19 +5416,33 @@ def dense_cluster_blocks(H, cup, cdn, v=None, tips=None, tol=1e-10, v2=None,
                     blocks[comps[1]][(lab, up)] = M
         return blocks
 
-    if spins is not None or charges is not None:
+    if even_sets:
         ops = {}
         for name, orb in (spins or {}).items():
-            orb = orbitals(name, orb, "spin")
+            orb = orbital_list(name, orb, "spin")
             sz = 0.5*sum(cu[i].T @ cu[i] - cd[i].T @ cd[i] for i in orb)
             sp = sum(cu[i].T @ cd[i] for i in orb)
             ops[str(name)] = even_blocks(sz, sp, (0, 2), SPIN)
         for name, orb in (charges or {}).items():
-            orb = orbitals(name, orb, "charge")
+            orb = orbital_list(name, orb, "charge")
             one = np.eye(len(Ne))
             ez = 0.5*sum(cu[i].T @ cu[i] + cd[i].T @ cd[i] - one for i in orb)
             ep = sum(cu[i].T @ cd[i].T for i in orb)
             ops[str(name)] = even_blocks(ez, ep, (2, 0), ETA)
+        for name, ab in (orbitals or {}).items():
+            if np.ndim(ab) != 1 or len(ab) != 2:
+                raise ValueError("orbitals=%r: a pair (a, b) of orbitals, got "
+                                 "%r" % (name, ab))
+            for i in ab:
+                weights(i) # the check of an index
+            a, b = int(ab[0]), int(ab[1])
+            if a == b:
+                raise ValueError("orbitals=%r: two different orbitals, got "
+                                 "%r" % (name, ab))
+            tz = 0.5*(cu[a].T @ cu[a] + cd[a].T @ cd[a]
+                      - cu[b].T @ cu[b] - cd[b].T @ cd[b])
+            tp = cu[a].T @ cu[b] + cd[a].T @ cd[b]
+            ops[str(name)] = even_blocks(tz, tp, (0, 0), TAU)
     return ClusterEnergies(E, Sp, frame=frame), Fs, ops
 
 
@@ -5436,7 +5499,7 @@ def fermion_impurity_shell(E, F, ops=None, mu=0.0, window=None, qref=0,
                            ceiling=None, floor=None, omega=1.0, snap=SNAP,
                            flip=True, info=None, v=None, tips=None, v2=None,
                            Sp=None, v3=None, parity=False, spins=None,
-                           charges=None):
+                           charges=None, orbitals=None):
     """The StartShell of a fermionic cluster alone, the impurity of the
     NRG; iterate then adds the Wilson site 0 with the hopping tD of
     d_s = the hybridizing orbital (impurity_poles).
@@ -5531,9 +5594,13 @@ def fermion_impurity_shell(E, F, ops=None, mu=0.0, window=None, qref=0,
     eta^z = (n - 1)/2, and name + "_eta+", the pair operator
     c^dag_up c^dag_dn, which raises Ne by 2 (impurity_charge_spectrum
     reads them). It goes with spins= (names apart) and has the same
-    refusals. Each entry of spins= and charges= is read by its
-    components, so the third value of dense_cluster_blocks(spins=,
-    charges=) goes whole to either keyword.
+    refusals. orbitals ({name: {"tauz": blocks, "tau+": blocks}}, from
+    dense_cluster_blocks(orbitals=)) gives the orbital pseudospins the
+    same way, name + "_tauz" and name + "_tau+"
+    (impurity_orbital_spectrum). Each entry of spins=, charges= and
+    orbitals= is read by its components, so the third value of
+    dense_cluster_blocks with several of them goes whole to any one of
+    these keywords.
 
     Returns a StartShell, with info: mu, window, K0, the cut, the ground
     label, nstates, nstates_all (before the window) and channels (1, 2
@@ -5541,7 +5608,7 @@ def fermion_impurity_shell(E, F, ops=None, mu=0.0, window=None, qref=0,
     if Sp is None:
         Sp = getattr(E, "Sp", None)
     frame = getattr(E, "frame", None) # dense_cluster_blocks(sublattice=)
-    even_ops = _pseudospin_entries(spins, charges)
+    even_ops = _pseudospin_entries(spins, charges, orbitals)
     if even_ops and (ops is not None or tips is not None
                      or parity or frame is not None):
         raise ValueError("fermion_impurity_shell: spins= and charges= give a "
@@ -5751,11 +5818,12 @@ def fermion_impurity_shell(E, F, ops=None, mu=0.0, window=None, qref=0,
 
 
 def _pseudospin_entries(*given):
-    """The pseudospins of fermion_impurity_shell(spins=, charges=), {name:
-    (spec, comps)}: each entry is a spin or a charge by its components
-    (SPIN or ETA, both of them), whichever keyword brings it, so the third
-    value of dense_cluster_blocks goes in whole. A name given twice is
-    refused, unless it is the same entry twice."""
+    """The pseudospins of fermion_impurity_shell(spins=, charges=,
+    orbitals=), {name: (spec, comps)}: each entry is a spin, a charge or
+    an orbital pseudospin by its components (SPIN, ETA or TAU, both of
+    them), whichever keyword brings it, so the third value of
+    dense_cluster_blocks goes in whole. A name given twice is refused,
+    unless it is the same entry twice."""
     out = {}
     for d in given:
         for name, spec in (d or {}).items():
@@ -5765,12 +5833,12 @@ def _pseudospin_entries(*given):
                     continue
                 raise ValueError("fermion_impurity_shell: the pseudospin %r "
                                  "is given twice" % (name,))
-            comps = [c for c in (SPIN, ETA) if set(spec) == set(c)]
+            comps = [c for c in (SPIN, ETA, TAU) if set(spec) == set(c)]
             if not comps:
                 raise ValueError("fermion_impurity_shell: the pseudospin %r "
-                                 "needs the components of a spin %r or of a "
-                                 "charge %r, got %r" % (name, SPIN, ETA,
-                                                        sorted(spec)))
+                                 "needs the components of a spin %r, a "
+                                 "charge %r or an orbital pseudospin %r, got "
+                                 "%r" % (name, SPIN, ETA, TAU, sorted(spec)))
             out[key] = (spec, comps[0])
     return out
 

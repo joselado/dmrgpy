@@ -154,6 +154,55 @@ The same calls take any cluster of
 [A cluster of orbitals by NRG](nrg.md#a-cluster-of-orbitals-by-nrg), and
 `impurity_spin_spectrum` gives the curves of the spins of `spins=`.
 
+## The orbital pseudospin
+
+Two orbitals $a$ and $b$ of a cluster carry a third pseudospin, the
+orbital one,
+
+$$
+\tau^z=\frac{n_a-n_b}{2},\qquad \tau^+=\sum_\sigma d^\dagger_{a\sigma}d_{b\sigma},
+$$
+
+with $n_a$ the charge of orbital $a$ and $\tau^+$ the hop of an electron
+from $b$ to $a$ with its spin. A splitting $\Delta$ of the two orbitals,
+$\Delta\tau^z$, acts on it as a field acts on a spin. When the two are
+degenerate, each on a metal of its own with the same coupling, and the
+interaction depends on the total charge only, the metal screens the spin
+and the orbital pseudospin together. This is the SU(4) Kondo effect,
+which transport through carbon nanotube dots shows, the two valleys
+being the two orbitals and a parallel field splitting them. The spectra
+of $\tau$ are then those of the spin of the two orbitals, pole for pole.
+
+```python
+def mode(j, nm=4): # the annihilator of mode j of nm, with its string
+    a, z = np.array([[0.0, 1.0], [0.0, 0.0]]), np.diag([1.0, -1.0])
+    m = np.eye(1)
+    for o in [z]*j + [a] + [np.eye(2)]*(nm - j - 1):
+        m = np.kron(m, o)
+    return m
+cu2, cd2 = [mode(0), mode(2)], [mode(1), mode(3)] # orbitals a and b
+N = sum(c.T @ c for c in cu2 + cd2)
+H2 = 0.5*N @ (N - 2*np.eye(16)) # U = 1, one electron in the two orbitals
+E, F, ops = nrgspectral.dense_cluster_blocks(H2, cu2, cd2, v=0, v2=1,
+    spins={"S": [0, 1]}, orbitals={"t": (0, 1)})
+st2 = nrgspectral.fermion_impurity_shell(E, F, orbitals=ops)
+r = nrgspectral.impurity_poles(st2, (0.05, 0.05), D=1.0, Lambda=4.0, n=20,
+                               keep=400)
+print(nrgspectral.static_susceptibility(r, "t_tauz")
+      - nrgspectral.static_susceptibility(r, "S_Sz")) # -4.6e-13, zero: SU(4)
+```
+
+`nrgspectral.impurity_orbital_spectrum(es, st2, (0.05, 0.05), T)` gives
+the curves of $\tau$ with the components of a spin. With two baths they
+need a `keep` of a few thousand: at $\Lambda=2$ the orbital
+susceptibility of this cluster moves from 8.8 to 39 between `keep` 400
+and 1200.
+
+- `orbitals`: `{name: (a, b)}` of `dense_cluster_blocks`, the pairs of
+  orbitals; `v` and `v2` name the orbitals of the two baths.
+- `Gamma`: a pair for two baths, the half width of each orbital on its
+  own metal.
+
 ## Two spins and the structure factor
 
 Several spins on a metal fluctuate together. The cross spectrum of two

@@ -597,6 +597,23 @@ _ROWS_SINCE_GATE = (
                      "tests/test_nrg_charge_spectrum.py::"
                      "test_static_charge_susceptibility_is_the_response_to_"
                      "the_level")),
+    # 6. The spectral function of an orbital pseudospin by the exact-shell
+    # NRG (nrgspectral.impurity_orbital_spectrum): tau^z = (n_a - n_b)/2
+    # and tau^+ = sum_s c^dag_as c_bs of two orbitals of a fermionic
+    # cluster, the commutator and its halves as for a spin, rank 0 on
+    # multiplets. Pure NumPy, no MPS backend. Checked against dense ED,
+    # against the total spin at the SU(4) point of two orbitals on two
+    # baths, and against the isothermal susceptibility of a decoupled
+    # cluster. Experimental until the author reads its gate.
+    Capability("stm.nrg_orbital", 4, (_A, _A, _A),
+               functions=("nrgspectral:impurity_orbital_spectrum",),
+               experimental=True,
+               gate=("tests/test_nrg_orbital_spectrum.py::"
+                     "test_orbital_pseudospin_against_dense_ed",
+                     "tests/test_nrg_orbital_spectrum.py::"
+                     "test_su4_orbital_pseudospin_is_the_total_spin",
+                     "tests/test_nrg_orbital_spectrum.py::"
+                     "test_static_of_tau_plus_subtracts_its_mean")),
 )
 
 CAPABILITIES = {}

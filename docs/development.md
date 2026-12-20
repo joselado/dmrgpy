@@ -9812,6 +9812,40 @@ thermodynamics of a spin impurity (`kondo_nrg`, `channel_thermo`), not
 of a fermionic cluster. A charge on a gapped bath is refused as a spin
 is (`_check_even_route`).
 
+#### The spectral function of an orbital pseudospin (`impurity_orbital_spectrum`, 2026-12-20)
+
+Item 4 of `docs/nrg_spectral_quantities_plan.md`, in the form of the
+charge pseudospin. The pseudospin of two orbitals a and b is
+tau^z = (n_a - n_b)/2 and tau^+ = sum_s c^dag_as c_bs, which moves an
+electron from b to a with its spin. Both keep the charge and the total
+spin, so their shift is (0, 0) and they are spin scalars, rank 0 on
+multiplets, which `multiplets` reads off their blocks as for eta. The
+builders are `dense_cluster_blocks(orbitals={name: (a, b)})` and
+`fermion_impurity_shell(orbitals=)`, with the components "tauz" and
+"tau+" (`TAU`, `PSEUDOSPIN_SHIFTS`); `fermion_impurity_shell` reads every
+entry of spins=, charges= and orbitals= by its components
+(`_pseudospin_entries`). One thing is new: tau^+ keeps the labels, so
+its mean <c^dag_a c_b> is not zero on a cluster whose orbitals hop, and
+the Curie weight of pm is (weight of the degenerate pairs -
+|<tau^+>|^2), with the mean from `_means` (it is 0 for S^+ and eta^+,
+which change the labels, so their numbers do not move).
+
+What was checked (`tests/test_nrg_orbital_spectrum.py`). The commutator
+and both halves against dense ED of a Hubbard dimer and two Wilson
+sites, in a field and at T > 0. Two degenerate orbitals, each on its own
+bath of the same coupling, with an interaction (U/2) N (N - 1) of the
+total charge, have the SU(4) symmetry, of which the total spin of the
+two orbitals and tau are generators of the same norm: tau^z and tau^+
+have the poles of S^z and S^+ to 4e-16 untruncated, 2e-14 at keep 200
+on two chains cut after each pair of sites, and 5e-13 on multiplets at
+T > 0; a splitting of the orbitals moves them apart (1.8e-4 of the
+largest resolvent at a splitting of 0.3). The static susceptibility of
+tau^+ at T > 0 on the dimer decoupled from the metal, where <tau^+> is
+not zero, against the isothermal one of the dense eigenstates to 1e-9;
+without the mean in the Curie weight that test fails. On two baths the
+pair step at Lambda = 4 leaves a comb of 0.1 of the peak at nz = 8, also
+at b = 0.6, since the scale falls by Lambda^2 per shell.
+
 #### Cross spectra of two spins, and S(q, w) (`spin_correlations`, 2026-12-20)
 
 The cross spectrum of two operators A and B that keep the fermion parity
