@@ -1839,7 +1839,7 @@ class TangentSpace:
 # would copy the basis.
 
 
-def lanczos(ts, b, nkry, breakdown=1e-10):
+def lanczos(ts, b, nkry, breakdown=1e-10, tail=None):
     """Lanczos on P(H-E0)P from the tangent vector b, with full
     reorthogonalization done twice per step (the paper's step vii).
 
@@ -1847,7 +1847,9 @@ def lanczos(ts, b, nkry, breakdown=1e-10):
     orthonormal Krylov vectors, the first m rows of the flattened store.
     Stops early when the new vector's norm falls below `breakdown` times
     the norm of H|v_i> it came from, the Krylov space then being
-    invariant."""
+    invariant. With tail a dict, tail["beta"] is the norm of what the
+    last step leaves outside the space (0 when it is invariant), so that
+    the residual of a Ritz vector u is |tail["beta"] u[m-1]|."""
     xp = backend.xp()
     nb = ts.norm(b)
     if nb == 0.0:
@@ -1871,9 +1873,13 @@ def lanczos(ts, b, nkry, breakdown=1e-10):
                 alpha.append(float(c[i].real))
             w = ts.flat(ts.gauge(ts.unflat(w)))
         if i == nkry:
+            if tail is not None:
+                tail["beta"] = float(xp.linalg.norm(w))
             break
         bnext = float(xp.linalg.norm(w))
         if bnext <= breakdown * max(scale, abs(alpha[-1]), 1e-300):
+            if tail is not None:
+                tail["beta"] = 0.0
             break
         beta.append(bnext)
         store = backend.setrow(store, m, w / bnext)
@@ -1881,16 +1887,24 @@ def lanczos(ts, b, nkry, breakdown=1e-10):
     return np.array(alpha), np.array(beta), store, m
 
 
-def poles(ts, b, nkry, a=None):
+def poles(ts, b, nkry, a=None, info=None):
     """Discrete poles (w_alpha) and weights of <GS|A delta(w-H+E0) B|GS>
     projected to the tangent space, b = P B|GS> and a = P A^dagger|GS>
     (a = None means A = B^dagger). Also returns the Ritz vectors' Krylov
-    coefficients and the basis (store, m), for the variance."""
-    al, be, store, m = lanczos(ts, b, nkry)
+    coefficients and the basis (store, m), for the variance. With info a
+    dict, info["residual"] is the residual norm ||(P(H-E0)P - w)|alpha>||
+    of every Ritz vector, |beta u[m-1]| with beta the norm the last step
+    leaves outside the space (lanczos), zero on an invariant space."""
+    tail = {} if info is not None else None
+    al, be, store, m = lanczos(ts, b, nkry, tail=tail)
     if m == 0:
+        if info is not None:
+            info["residual"] = np.zeros(0)
         return np.zeros(0), np.zeros(0, dtype=complex), None, (store, m)
     Tm = np.diag(al[:m]) + np.diag(be[:m - 1], 1) + np.diag(be[:m - 1], -1)
     ws, U = np.linalg.eigh(Tm)
+    if info is not None:
+        info["residual"] = np.abs(tail.get("beta", 0.0)*U[m - 1, :])
     bproj = U[0, :] * ts.norm(b)  # <alpha|b>
     if a is None:
         weights = np.abs(bproj) ** 2 + 0j
@@ -2290,6 +2304,55 @@ def projected_spectrum(ts, ops, nkry, residual=False, column=False):
     return e, mats
 
 
+def ritz_slopes(ts, store, n, U, Wd, cols=None):
+    """The slope of every Ritz state of the basis store[:n] (the rows of
+    block_krylov or lanczos), <alpha|D|alpha> - <GS|D|GS>, with D the
+    operator of the MPO arrays Wd, and <GS|D|GS>. For D = dH/dx, the
+    derivative of H with respect to a parameter x, this is the
+    Hellmann-Feynman derivative of the Ritz energy w_alpha of P(H-E0)P,
+    dw_alpha/dx, of a pole that is an eigenstate of H (adaptive
+    broadening, docs/adaptive_broadening_plan.md, "The TASK side"). The
+    tangent space itself moves with x through the ground state, which
+    adds a term bounded by the residual of the Ritz vector, so a slope is
+    good only on a converged pole.
+
+    U holds the Krylov coefficients of the Ritz vectors in its columns
+    (the eigenvectors of the projected matrix), cols a selection of them
+    (None: all). The Ritz vectors are formed on the backend, Y = U^T Q,
+    and D is applied to them in stacks by apply_many_flat (P D P, the
+    compressed form of projected_spectrum's tangent-tangent block, one
+    application per Ritz vector); diag <y|P D P|y> = <y|D|y> since y is
+    a tangent vector. Wd is used as it is (real when exactly real): a
+    compression relative to the largest channel of a bond could drop the
+    derivative of a deep Wilson hopping. Both numbers are of the order of
+    the band and their difference of the order of the pole, so a low
+    pole loses about eps (band/|w|) of its slope in double precision;
+    with precision="single" the products run in float32 and a slope
+    loses eps32 times the band, so the slopes of the low poles of a
+    single tangent space are not to be trusted. Returns (slopes, d0), a
+    real array with one slope per column and the float <GS|D|GS>."""
+    xp = backend.xp()
+    op = ts.operator(list(Wd))
+    d0 = float(ts.expectation(op).real)
+    U = np.asarray(U)
+    if cols is not None:
+        U = U[:, np.asarray(cols)]
+    k = U.shape[1] if U.ndim == 2 else 0
+    out = np.zeros(k)
+    if k == 0 or n == 0:
+        return out, d0
+    Q = store[:n]
+    nb = ts.batch_size(op, dtype=np.result_type(Q.dtype, U.dtype))
+    for j0 in range(0, k, nb):
+        j1 = min(k, j0 + nb)
+        Y = xp.asarray(np.ascontiguousarray(U[:n, j0:j1].T)) @ Q # (b, N)
+        DY = ts.apply_many_flat(op, Y)
+        d = xp.sum(xp.conj(Y)*DY, axis=1)
+        out[j0:j1] = np.real(np.asarray(backend.to_host(d)))
+        del Y, DY
+    return out - d0, d0
+
+
 def ritz_vector(basis, u):
     """The Ritz vector with Krylov coefficients u, as a tangent vector;
     basis is (ts, store, m)."""
@@ -2557,7 +2620,8 @@ def expansion_rounds(ts, Wb, Wadag, nkry, es, delta, expand_bonds,
 
 def correlator_poles(Ms, Ws, Wb, Wadag=None, nkry=100, variance=False,
                      pad_bonds=None, expand_bonds=None, expand_rounds=1,
-                     es=None, delta=None, rounds_info=None):
+                     es=None, delta=None, rounds_info=None, Wd=None,
+                     slope_info=None):
     """The poles of <GS|A delta(w-H+E0) B|GS> from site arrays alone: Ms
     the ground-state MPS, Ws the Hamiltonian MPO, Wb the MPO of B and Wadag
     that of A^dagger (None when A = B^dagger). Shared by every backend that
@@ -2577,13 +2641,25 @@ def correlator_poles(Ms, Ws, Wb, Wadag=None, nkry=100, variance=False,
     poles are read on: es and delta. Its certificate goes into the dict
     rounds_info, when one is given, with the guard on the ground state
     (state_guard, STATE_TOL) and "warning", None here, which the caller
-    that warns fills in."""
+    that warns fills in.
+
+    Wd (None by default), the MPO arrays of dH/dx, adds the slope of
+    every pole to the dict slope_info: "slope", dw/dx of each Ritz energy
+    (ritz_slopes), "residual", the residual norm of each Ritz vector
+    (poles), "d0", <GS|dH/dx|GS>, "seconds", the time of the slopes, and
+    "krylov_seconds", that of the tangent space and the Lanczos before
+    them. Not with expand_rounds="auto"."""
     ops = [Wb] + ([] if Wadag is None else [Wadag])
     auto = auto_rounds(expand_rounds)
     if auto and (es is None or delta is None):
         raise ValueError("expand_rounds=\"auto\" stops on the change of the "
                          "curve on es at the broadening delta; pass es= and "
                          "delta=")
+    if auto and Wd is not None:
+        raise ValueError("correlator_poles: the slopes (Wd) are not taken "
+                         "with expand_rounds=\"auto\"")
+    import time
+    t_krylov = time.perf_counter()
     ts = TangentSpace(Ms, Ws, pad_bonds=pad_bonds, expand_bonds=expand_bonds,
                       expand_ops=ops, expand_rounds=expand_rounds)
     if auto:
@@ -2596,7 +2672,16 @@ def correlator_poles(Ms, Ws, Wb, Wadag=None, nkry=100, variance=False,
     else:
         b = ts.project_operator(Wb)
         a = None if Wadag is None else ts.project_operator(Wadag)
-        ws, weights, U, (store, m) = poles(ts, b, nkry, a=a)
+        pinfo = {} if Wd is not None else None
+        ws, weights, U, (store, m) = poles(ts, b, nkry, a=a, info=pinfo)
+    if Wd is not None:
+        t0 = time.perf_counter()
+        sl, d0 = ((np.zeros(0), 0.0) if m == 0 else
+                  ritz_slopes(ts, store, m, U, Wd))
+        if slope_info is not None:
+            slope_info.update(slope=sl, residual=pinfo["residual"], d0=d0,
+                              seconds=time.perf_counter() - t0,
+                              krylov_seconds=t0 - t_krylov)
     var = None
     if callable(variance):
         sel = np.zeros(len(ws), dtype=bool)
