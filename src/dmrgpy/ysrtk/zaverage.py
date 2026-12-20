@@ -392,6 +392,15 @@ GATE_WIDTHS = 5.0 # the gate passes a TASK pole whose Ritz residual is
 # residual is the energy spread of a Ritz vector, of the size of the band
 # and not of the pole, and at one width the gate held the Zeeman step of
 # TASK alone at the fixed curve up to nkry 300 ("Phase 4, measured")
+EDGE_HOPPINGS = 1.0 # no TASK pole at or above this many times the largest
+# hopping of the Wilson chain of the head (or of the whole chain, TASK
+# alone) is narrowed (task_sensitivity, edge=): the lines there are groups
+# of levels the Krylov space has not resolved, whose signed slopes cancel
+# (a Ritz pole at -0.842 with r = 0.036 where its two members have 0.125
+# and 0.150), drawn 2 to 3 times too tall, and their residual (1.5 to 3.6
+# widths) overlaps that of the right Zeeman poles (2.3 to 3.5), so no
+# bound of the gate separates them. 0.7 to 1.0 give the same windows, 1.4
+# already fails ("Phase 4, measured")
 
 
 def pole_sensitivity(omega, slope, gap=0.0, residual=None):
@@ -439,7 +448,7 @@ def pole_sensitivity(omega, slope, gap=0.0, residual=None):
 
 
 def task_sensitivity(omega, sens, residual, b, omega0, gap=0.0, b_min=None,
-                     rule=None):
+                     rule=None, edge=None):
     """The sensitivity each TASK pole is broadened with, from its own r
     (sens, of pole_sensitivity) and the residual of its Ritz vector, at
     the width b of a pole that follows the mesh. A Ritz energy w with
@@ -461,7 +470,11 @@ def task_sensitivity(omega, sens, residual, b, omega0, gap=0.0, b_min=None,
 
     rule=None takes TASK_RULE, "gate". The gate does not smooth a Krylov step by its residual: a pole that
     fails it keeps the fixed width it had without adaptive broadening.
-    Subgap poles (|w| <= gap) take 1. Returns the array of sens."""
+    Subgap poles (|w| <= gap) take 1. edge (None by default: none), after
+    the rule, gives r = 1 to every pole with |w| at or above it, of every
+    kind passed: EDGE_HOPPINGS times the largest hopping of the Wilson
+    chain, where TASK has not resolved its groups of levels. Returns the
+    array of sens."""
     from .. import nrgspectral
     if rule is None:
         rule = TASK_RULE
@@ -488,6 +501,8 @@ def task_sensitivity(omega, sens, residual, b, omega0, gap=0.0, b_min=None,
     else:
         bk = nrgspectral.adaptive_widths(b, r[on], x[on], omega0, b_min)
         out[on] = np.where(rx < GATE_WIDTHS*bk*x[on], r[on], 1.0)
+    if edge is not None:
+        out = np.where(w < edge, out, 1.0)
     return out
 
 
@@ -753,7 +768,9 @@ def zaverage_stm_spectrum(n, es, J=0.2, Delta=0.0, Lambda=4.0, D=1.0, nz=4,
     (adaptive broadening, docs/adaptive_broadening_plan.md): r = |d ln
     xi/dx| from the slope of the pole (stm_poles(slopes=True),
     pole_sensitivity), through the gate of task_sensitivity (a pole whose
-    Ritz residual is above its adaptive width keeps b), and the width
+    Ritz residual is above GATE_WIDTHS of its adaptive widths keeps b, and
+    so does every pole at or above EDGE_HOPPINGS times the largest
+    hopping of the chain, edge), and the width
     nrgspectral.adaptive_widths(b, r, xi, omega0, b_min) (b_min default
     nrgspectral.B_MIN); b stays the width of a pole that follows the mesh,
     and subgap poles stay Lorentzians of delta_sub. The pairing does not
@@ -848,8 +865,10 @@ def zaverage_stm_spectrum(n, es, J=0.2, Delta=0.0, Lambda=4.0, D=1.0, nz=4,
             from .. import nrgspectral
             r, unres = pole_sensitivity(p["omega"], p["slope"], gap=Delta,
                                         residual=p["residual"])
+            edge = EDGE_HOPPINGS*float(np.max(np.abs(np.ravel(
+                fc.wilson_chain[1]))))
             sens = task_sensitivity(p["omega"], r, p["residual"], b, w0,
-                                    gap=Delta, b_min=b_min)
+                                    gap=Delta, b_min=b_min, edge=edge)
             w = np.abs(p["omega"])
             xi = np.sqrt(np.maximum((w - abs(Delta))*(w + abs(Delta)), 0.0))
             bz = nrgspectral.adaptive_widths(b, sens, xi, w0, b_min)

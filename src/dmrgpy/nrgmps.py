@@ -1205,7 +1205,9 @@ class HeadTailSpectrum(object):
     X^dag|GS> outside the hand-over basis), overlap (the weights of both
     routes in the window w_join/window to w_join*window, by sign of w,
     and on each side of w_join), join, su2 (the multiplet of the head,
-    handover_shell's info["su2"]) and the head chain (chain)."""
+    handover_shell's info["su2"]) and the head chain (chain). An adaptive
+    call adds sens, residual, slopes, window_sens and task_edge (no pole
+    at or above it is narrowed, zaverage.task_sensitivity(edge=))."""
 
     def __init__(self, **kw):
         self.__dict__.update(kw)
@@ -1423,7 +1425,9 @@ def head_tail_poles(fc, m=4, k0=None, n_tail=None, keep=800, T=0.0, U=0.0,
         p = head_task_poles(c, U=U, nkry=nkry, q=q, tol=ncm.TASK_TOL,
                             w_join=w_join, window=window, join=join, T=T,
                             derivative=dhead, b=b if adaptive else None,
-                            b_min=b_min if adaptive else None)
+                            b_min=b_min if adaptive else None,
+                            omega0=((T/4.0 if T > 0.0 else r.omega_n[-1])
+                                    if adaptive else None))
         _warn_task(p, nkry, c.maxm)
         g = 1.0 - join_share(p["omega"], w_join, window, join)
         selp = g > 0.0
@@ -1450,6 +1454,7 @@ def head_tail_poles(fc, m=4, k0=None, n_tail=None, keep=800, T=0.0, U=0.0,
     extra = {}
     if adaptive:
         extra = dict(sens=np.concatenate(sn), residual=np.concatenate(rs),
+                     task_edge=None if p is None else p.get("edge"),
                      slopes=getattr(r, "slopes", None),
                      window_sens=window_sensitivity(
                          r.omega, r.weight, r.sens, lo, hi,
@@ -1574,7 +1579,9 @@ def stm_spectrum(es, ns=1, n_head=12, site=None, Js=0.5, JK=0.2, Lambda=4.0,
             w0 = nrgspectral._curve_omega0(r.omega, T, r.omega_N, omega0,
                                            tip_fermi)
             sens = zaverage.task_sensitivity(r.omega, r.sens, r.residual, b,
-                                             w0, b_min=b_min)
+                                             w0, b_min=b_min,
+                                             edge=getattr(r, "task_edge",
+                                                          None))
         Az = nrgspectral.curve(es, r.omega, r.weight, T=T, omega_N=r.omega_N,
                                b=b, omega0=omega0, tip_fermi=tip_fermi,
                                floor=floor, sens=sens, b_min=b_min)*norm
@@ -1754,7 +1761,9 @@ def get_stm_spectrum(fc, es, U=0.0, head="dmrg", nz=1, b=None, omega0=None,
                                                tip_fermi)
                 sens[k] = zaverage.task_sensitivity(r.omega, r.sens,
                                                     r.residual, b, w0,
-                                                    b_min=b_min)
+                                                    b_min=b_min,
+                                                    edge=getattr(
+                                                        r, "task_edge", None))
     for r, wN, sn in zip(results, scales, sens):
         A = A + nrgspectral.curve(es, r.omega, r.weight, T=T, omega_N=wN, b=b,
                                   omega0=omega0, tip_fermi=tip_fermi,
@@ -2148,7 +2157,7 @@ def _task_slopes(p, ts, store, n, Hq, C, nx, Wd):
 
 
 def _task_certificate(inputs, hmax, nkry, tol, w_join, window, join, T,
-                      b=None, b_min=None):
+                      b=None, b_min=None, omega0=None):
     """The Krylov run of head_task_poles with the certificate of the
     cluster route and no stop: nrgclustermps._TaskStop reads the curve
     TASK feeds (its poles weighted by 1 - join_share, broadened at T and
@@ -2163,7 +2172,9 @@ def _task_certificate(inputs, hmax, nkry, tol, w_join, window, join, T,
     call) the change is that of the adaptive curve at b and b_min, as in
     _TaskStop, with the slopes formed at the last two checks and on the
     poles returned only (slopes_from): on three spins at nkry 120 slopes
-    at every check took the call from 16 s to 69 s. Returns (p, krylov), krylov the certificate dict of
+    at every check took the call from 16 s to 69 s. omega0 is that of
+    the curve of the result (head_task_poles), required with the
+    derivative arrays. Returns (p, krylov), krylov the certificate dict of
     nrgclustermps._merge_krylov for this one run."""
     from . import nrgclustermps as ncm
     # the certificate stops nothing, so the adaptive curve is read only
@@ -2174,7 +2185,8 @@ def _task_certificate(inputs, hmax, nkry, tol, w_join, window, join, T,
     st = ncm._TaskStop(hmax, tol, w_join, window, join, T,
                        ncm.CHECK_B if b is None else b,
                        adaptive=inputs.get("Wd") is not None, b_min=b_min,
-                       slopes_from=every*((int(nkry) - 1)//every - 1) - 1)
+                       slopes_from=every*((int(nkry) - 1)//every - 1) - 1,
+                       omega0=omega0)
 
     def watch(p, slopes=None):
         st(p, slopes)
@@ -2197,7 +2209,7 @@ def _task_certificate(inputs, hmax, nkry, tol, w_join, window, join, T,
 
 def head_task_poles(c, U=0.0, nkry=90, q=0.0, tol=None, w_join=None,
                     window=None, join="fade", T=0.0, derivative=None, b=None,
-                    b_min=None):
+                    b_min=None, omega0=None):
     """TASK poles of the STM spectrum of the head state c (a solved chain,
     one of definite parity): task_poles of the tunneling operators X^dag
     of both tip spins (ysr.tunneling_operators), four starts in one
@@ -2218,8 +2230,15 @@ def head_task_poles(c, U=0.0, nkry=90, q=0.0, tol=None, w_join=None,
     tol.
 
     derivative (None by default), dH/dx of the head (chain_derivative),
-    adds "slope", dw/dx of every pole (task_poles_from_inputs), and
-    "slope_seconds"."""
+    adds "slope", dw/dx of every pole (task_poles_from_inputs),
+    "slope_seconds" and "edge" (zaverage.EDGE_HOPPINGS times the largest
+    hopping of the Wilson chain of c, at and above which no pole is
+    narrowed), and with tol the certificate then reads the adaptive curve
+    at omega0, that of the curve of the result (head_tail_poles passes
+    the scale of the last shell of the tail at T = 0 and T/4 at T > 0;
+    None takes T/4 at T > 0 and the last hopping of c at T = 0), and
+    krylov holds edge and edge_share (the weight share of the poles at
+    or above the edge with r < 1, which keep b)."""
     from .ysr import tunneling_operators
     Xd = tunneling_operators(c, U=U, q=q, site=len(c.impurity))
     krylov = None
@@ -2232,15 +2251,28 @@ def head_task_poles(c, U=0.0, nkry=90, q=0.0, tol=None, w_join=None,
         inputs = task_inputs(c, Xd, derivative=derivative)
         t = np.abs(np.asarray(wilson_parameters(c)[1], dtype=float))
         hmax = float(np.max(t)) if len(t) else 0.0
+        if derivative is not None and omega0 is None:
+            if T == 0.0 and not len(t):
+                raise ValueError("head_task_poles: a head with no Wilson "
+                                 "hopping has no omega0 of its own; pass "
+                                 "omega0")
+            omega0 = T/4.0 if T > 0.0 else float(t[-1])
         p, krylov = _task_certificate(inputs, hmax, nkry, tol, w_join,
-                                      window, join, T, b=b, b_min=b_min)
+                                      window, join, T, b=b, b_min=b_min,
+                                      omega0=omega0)
     out = dict(omega=p["omega"], weight=p["weight"],
                missing_weight=p["missing_weight"], dimension=p["dimension"],
                residual=p["residual"],
                sum_rule=float(np.sum(p["sum_rule"])), krylov=krylov,
                precision=p.get("precision"))
     if derivative is not None:
+        from . import nrgclustermps as ncm
+        t = np.abs(np.asarray(wilson_parameters(c)[1], dtype=float))
+        edge, share = ncm._edge_share(p["omega"], p["weight"], p["slope"],
+                                      float(np.max(t)) if len(t) else 0.0)
         out.update(slope=p["slope"], slope_seconds=p["slope_seconds"],
                    slope_vectors=p["slope_vectors"],
-                   krylov_seconds=p["krylov_seconds"])
+                   krylov_seconds=p["krylov_seconds"], edge=edge)
+        if krylov is not None:
+            krylov.update(edge=edge, edge_share=share)
     return out

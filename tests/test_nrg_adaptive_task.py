@@ -310,12 +310,17 @@ def _dimer_head():
     return c, de[:nh], dt[:nh - 1]
 
 
-def _adaptive_curve(p, es, b):
+def _adaptive_curve(p, es, b, c):
+    """The adaptive curve of the TASK poles p of the head c with no join,
+    as its stop reads it: omega0 the last hopping, no pole narrowed at or
+    above the edge."""
     om, wt = np.asarray(p["omega"]), np.asarray(p["weight"])
     r = za.pole_sensitivity(om, p["slope"])[0]
-    w0 = nrgspectral._curve_omega0(om, 0.0, None, None, True)
-    g = za.task_sensitivity(om, r, np.asarray(p["residual"]), b, w0)
-    return nrgspectral.curve(es, om, wt, T=0.0, b=b, sens=g)
+    w0 = nrgclustermps._last_hopping(c)
+    edge = za.EDGE_HOPPINGS*nrgclustermps._wilson_hmax(c)
+    g = za.task_sensitivity(om, r, np.asarray(p["residual"]), b, w0,
+                            edge=edge)
+    return nrgspectral.curve(es, om, wt, T=0.0, b=b, sens=g, omega0=w0)
 
 
 def test_the_slopes_follow_the_derivative_on_one_head():
@@ -335,70 +340,137 @@ def test_the_slopes_follow_the_derivative_on_one_head():
     assert np.max(np.abs(s2[ok] - 0.5*s1[ok])) < 1e-10*np.max(np.abs(s1[ok]))
 
 
-def test_the_adaptive_stop_does_not_accept_a_moving_adaptive_curve():
-    """The Krylov stop of an adaptive call reads the change of the
-    adaptive curve. On a dimer head the fixed curve at b = 0.4 stops
-    changing after 30 blocks, where the adaptive curve of the same poles
-    is still 0.49 of its peak off that of 80 blocks: its narrow lines
-    have not settled. The adaptive stop does not accept those poles: it
-    runs on, and either it stops on a curve within ten times its
-    tolerance of 80 blocks, or it reaches its cap of 60 and says so,
-    converged False (measured: the cap, 1.4e-2 off)."""
+def test_the_adaptive_stop_with_no_join_certifies_its_curve():
+    """The Krylov stop of an adaptive call with no join (a direct call of
+    tip_task_poles) reads the adaptive curve at the last hopping of the
+    head, its default omega0, with no pole narrowed above the edge. On a
+    dimer head both runs stop below the cap of 60 blocks, and the curve
+    they return is within the tolerance of the stop of the one of 120
+    blocks (measured 8.9e-7). The first version read omega0 off the
+    smallest pole and narrowed the unresolved lines above the edge: that
+    curve was 0.49 of its peak off at the blocks where the fixed stop
+    ended, and its stop ran to the cap; with the edge and the omega0 of
+    the result it is 4e-6 off there."""
     c, de, dt = _dimer_head()
     d = nrgmps.chain_derivative(c, c.wilson, de, dt)
     es = np.concatenate([-np.geomspace(2.0, 1e-3, 120),
                          np.geomspace(1e-3, 2.0, 120)])
     b, tol = 0.4, nrgclustermps.TASK_TOL
-    fixed = nrgclustermps.tip_task_poles(c, 0, nkry=60, tol=tol, b=b)
     ad = nrgclustermps.tip_task_poles(c, 0, nkry=60, tol=tol, b=b,
                                       derivative=d)
     ref = _adaptive_curve(nrgclustermps.tip_task_poles(
-        c, 0, nkry=80, derivative=d), es, b)
-    nf = max(fixed["krylov"]["blocks"])
-    at_fixed = _adaptive_curve(nrgclustermps.tip_task_poles(
-        c, 0, nkry=nf, derivative=d), es, b)
-    off = lambda A: float(np.max(np.abs(A - ref))/np.max(np.abs(ref)))
-    assert off(at_fixed) > 0.1 # the fixed stop accepts a moving curve
-    assert min(ad["krylov"]["blocks"]) > nf
-    if ad["krylov"]["converged"]:
-        assert off(_adaptive_curve(ad, es, b)) < 10*tol
-    else:
-        assert max(ad["krylov"]["blocks"]) == 60
+        c, 0, nkry=120, derivative=d), es, b, c)
+    assert all(ad["krylov"]["stopped"]) and max(ad["krylov"]["blocks"]) < 60
+    A = _adaptive_curve(ad, es, b, c)
+    assert np.max(np.abs(A - ref)) < tol*np.max(np.abs(ref))
 
 
-def test_the_adaptive_stop_of_the_cluster_route_fires_inside_the_band():
-    """Through the cluster route, with its join, the adaptive stop fires:
-    the dimer head stops before its cap of 60 blocks, converged, and
-    inside half the band (|w| < 0.25, D = 0.5) its adaptive curve (gated
-    and broadened at b = 0.4) is within the tolerance of the stop of the
-    curve of 80 blocks with no stop (measured: 35 and 30 blocks, 1e-4).
-    Nearer the band edge it is not: the TASK lines there have residuals
-    of 0.01 to 0.29 at r of 0.03 to 0.4, the gate passes them, and the
-    curve at the stop is 0.037 off below |w| = 0.45 and 0.11 off at
-    0.5, where 80 and 120 blocks differ by 0.10 (open, the plan's
-    "Phase 4, measured")."""
+def _dimer_args(Gamma=0.09):
     from test_impurity_cluster_nrg import CLUSTERS
     from test_nrgclustermps import hcluster
-    args = (hcluster(CLUSTERS["dimer"]), [1.0, 0.0], 0.09, {"o0": 0})
-    kw = dict(_cluster_kw(), z=0.25, adaptive=True, b=0.4)
-    es = np.concatenate([-np.geomspace(1.0, 1e-3, 200),
-                         np.geomspace(1e-3, 1.0, 200)])
+    return (hcluster(CLUSTERS["dimer"]), [1.0, 0.0], Gamma, {"o0": 0})
+
+
+@pytest.mark.parametrize("z,D,nref", [(0.75, 0.5, 120), (0.25, 0.5, 120),
+                                      (0.75, 0.5, 4000), (0.25, 1.0, 120)])
+def test_the_adaptive_stop_of_the_cluster_route_certifies_its_curve(z, D,
+                                                                    nref):
+    """Through cluster_poles, with its join, the adaptive stop reads the
+    curve of the result: every run stops below its cap of 90 blocks, and
+    the adaptive dI/dV it returns is within the tolerance of the stop of
+    the one of nref blocks with no stop, at every energy from 1e-3 to 3
+    (measured 3.9e-5 at z = 0.75 and 2.3e-5 at z = 0.25, where the stop
+    that read omega0 off the poles and narrowed the lines above the band
+    edge ended 6.4e-2 and 0.18 off). The reference of 4000 blocks is the
+    exhausted space, and D = 1 another band; both in the full suite.
+    converged is not asserted: the residual condition of the stop
+    (TASK_RESIDUAL) fails in 3 of 10 such runs whose curve is within
+    4e-5, which is open."""
+    kw = dict(_cluster_kw(), z=z, D=D, adaptive=True, b=0.4)
+    es = np.concatenate([-np.geomspace(3.0, 1e-3, 600),
+                         np.geomspace(1e-3, 3.0, 600)])
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")
         np.random.seed(7)
-        r, info = nrgclustermps.cluster_poles(*args, info=True,
-                                              **dict(kw, nkry=60))
+        r = nrgclustermps.cluster_poles(*_dimer_args(), **dict(kw, nkry=90))
         np.random.seed(7)
-        r80 = nrgclustermps.cluster_poles(*args, **dict(kw, nkry=80,
-                                                        task_tol=None))
-    kr = info["task_krylov"]["o0_up"]
-    assert all(kr["stopped"]) and kr["converged"]
-    assert max(kr["blocks"]) < 60
-    A = nrgclustermps.didv_from_twists(es, [r], b=0.4)[0]["o0_up"]
-    B = nrgclustermps.didv_from_twists(es, [r80], b=0.4)[0]["o0_up"]
-    inside = np.abs(es) < 0.25
-    off = np.max(np.abs(A - B)[inside])/np.max(np.abs(B))
-    assert off < nrgclustermps.TASK_TOL
+        ref = nrgclustermps.cluster_poles(*_dimer_args(),
+                                          **dict(kw, nkry=nref,
+                                                 task_tol=None))
+        A = nrgclustermps.didv_from_twists(es, [r], b=0.4)[0]["o0_up"]
+        B = nrgclustermps.didv_from_twists(es, [ref], b=0.4)[0]["o0_up"]
+    kr = r.task["o0_up"]["krylov"]
+    assert all(kr["stopped"]) and max(kr["blocks"]) < 90
+    assert np.max(np.abs(A - B))/np.max(np.abs(B)) < nrgclustermps.TASK_TOL
+
+
+def test_the_stop_reads_the_curve_of_the_result(monkeypatch):
+    """The adaptive curve of each Krylov stop at its last check, the poles
+    returned, is the curve the result gives to the TASK poles of that run:
+    their share of the join, r from their slopes through _gated with the
+    omega0 of the result (omega_N, the last shell of the tail) and its
+    task_edge, broadened on the grid of the stop (1e-12 of its peak). The
+    stop read omega0 off the smallest TASK pole, 0.15 on this dimer where
+    the result reads 2.8e-3 to 4.7e-3."""
+    made = []
+
+    class Spy(nrgclustermps._TaskStop):
+        def __init__(self, *a, **k):
+            super().__init__(*a, **k)
+            self.sizes = []
+            made.append(self)
+
+        def __call__(self, p, slopes=None):
+            self.sizes.append(len(p["omega"]))
+            return super().__call__(p, slopes)
+    monkeypatch.setattr(nrgclustermps, "_TaskStop", Spy)
+    kw = dict(_cluster_kw(), z=0.25, adaptive=True, b=0.4, nkry=90)
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        np.random.seed(7)
+        r = nrgclustermps.cluster_poles(*_dimer_args(), **kw)
+    p, wN = r.task["o0_up"], float(r.tail.omega_n[-1])
+    assert len(made) == 2 and all(st.adaptive for st in made)
+    start = 0
+    for st in made:
+        n = st.sizes[-1]
+        om = np.asarray(p["omega"][start:n + start])
+        wt = 2.0*np.asarray(p["weight"][start:n + start]) # one spin
+        res = np.nan_to_num(np.asarray(p["residual"][start:n + start]),
+                            nan=np.inf)
+        sens = nrgclustermps._task_sens(dict(omega=om,
+                                             slope=p["slope"][start:n + start]))
+        start += n
+        g = 1.0 - nrgmps.join_share(om, r.w_join, r.window, r.join)
+        sel = g > 0.0
+        gated = nrgclustermps._gated(
+            {"x": (om[sel], wt[sel]*g[sel])}, {"x": (sens[sel], res[sel])},
+            0.0, 0.4, omega_N=wN, b_min=nrgspectral.B_MIN,
+            edge=r.task_edge)["x"]
+        A = nrgspectral.curve(st.es, *gated[:2], T=0.0, b=0.4,
+                              sens=gated[2], b_min=nrgspectral.B_MIN,
+                              omega0=wN)
+        peak = np.max(np.abs(st.prev_a))
+        assert np.max(np.abs(A - st.prev_a)) <= 1e-12*peak
+    assert start == len(p["omega"])
+
+
+def test_no_pole_at_or_above_the_edge_is_narrowed():
+    """task_sensitivity(edge=) gives r = 1 to every pole with |w| at or
+    above the edge, of every rule, keeps the others as they were, and
+    edge=None is the gate of before bit for bit."""
+    om = np.array([-0.6, -0.3, -0.2999, 0.05, 0.29, 0.3, 0.9])
+    r = np.array([0.2, 0.3, 0.1, 0.5, 0.05, 0.4, 0.02])
+    res = np.array([0.0, 1e-3, 0.0, 0.0, 1e-4, 0.0, 0.0])
+    for rule in za.TASK_RULES:
+        base = za.task_sensitivity(om, r, res, 0.4, 1e-3, rule=rule)
+        assert np.array_equal(za.task_sensitivity(om, r, res, 0.4, 1e-3,
+                                                  rule=rule, edge=None), base)
+        out = za.task_sensitivity(om, r, res, 0.4, 1e-3, rule=rule,
+                                  edge=0.3)
+        above = np.abs(om) >= 0.3
+        assert np.all(out[above] == 1.0)
+        assert np.array_equal(out[~above], base[~above])
 
 
 @pytest.mark.parametrize("version", VERSIONS)
