@@ -5255,17 +5255,22 @@ refused by `finish_task`.
 `nrgspectral.impurity_didv`, `nrgspectral.stm_spectrum`,
 `sharedbath.shared_bath_didv` and `ysr.get_stm_spectrum(submode="NRG")`
 take `adaptive="auto"` by default: every pole of the curve gets its own
-width wherever the route carries the slopes, and the twist average is
-even, so that its comb can be checked (`nrgspectral.adaptive_route`).
-The fixed kernel stays with a gapped bath, the pairing of Route B,
-`shells`, `device`, a chain given by hand without `wilson_dz`, and an odd
-nz or one twist, and `info["adaptive"]` says which kernel ran. The
-default nz is now 16 for `impurity_didv` and `shared_bath_didv` (it was
-8) and 8 for `stm_spectrum` (it was 4), since the comb of a narrow line
-stayed above `COMB_TOL` at the old nz. So every default call of these
-three moves. `ysr.get_stm_spectrum(submode="NRG")` keeps nz = 1, where
-nothing moves, and moves with an even nz of 2 or more. `adaptive=False`
-with the old nz gives the old curves bit for bit.
+width for nz >= 2 wherever the route carries the slopes
+(`nrgspectral.adaptive_route`). One twist keeps the fixed kernel, and
+so do a gapped bath and the pairing of Route B, where adaptive
+broadening is not defined, all with no warning; `shells`, `device` and a
+chain given by hand without `wilson_dz` keep it with a warning that
+names `adaptive`. An odd nz takes adaptive broadening with no comb and a
+warning that asks for an even nz. `info["adaptive"]` of the three
+nrgspectral functions says which kernel ran (the ysr route returns no
+info). The default nz is now 16 for `impurity_didv` and
+`shared_bath_didv` (it was 8) and 8 for `stm_spectrum` (it was 4), since
+the comb of a narrow line stayed above `COMB_TOL` at the old nz. So
+every default call of these three moves. `ysr.get_stm_spectrum(submode=
+"NRG")` keeps nz = 1, where nothing moves, and moves with nz >= 2.
+`adaptive=False` with the old nz gives the old curves bit for bit.
+`nrgclustermps.cluster_didv` keeps `adaptive=False`: its adaptive curve
+was not measured at production sizes, which is open.
 
 The moves, measured at the default keep as the largest change over the
 peak of the old curve (phase 5 of `docs/adaptive_broadening_plan.md`):
@@ -5288,11 +5293,17 @@ The rows at -10, -3 Gamma, the Fermi level, 10 T_K and the Kondo spin at
 10 T_K were read at the old nz with the adaptive kernel; twice the nz
 moves an adaptive curve by at most 0.1 of its peak. A default call of
 `impurity_didv` at keep 2000 costs 2.9 to 3.9 times the old one at T = 0
-(nz doubled, the slopes and the cells) and 1.5 to 2 times the peak
-memory; one of `stm_spectrum` at keep 400 takes 8 to 18 s against 2 s.
-At T = Gamma/2 it took 469 s against 44 s, the kernel on the grid of
-the thermal convolution, and the floor of the thermal cut below adds 1.6
-to 2.2 times to that kernel.
+(nz doubled, the slopes and the cells) and 1.50 to 2.13 times the peak
+memory; one of `stm_spectrum` at keep 400 costs 8 to 9 times (13.3 and
+18.4 s against 1.5 and 2.4 s) and 3.7 to 4.3 times the memory. At
+T = Gamma/2 (keep 2000, 1160 biases) it took 292.6 s against 31.2 s,
+of which 44% was the comb at 2b, which convolved every twist with the
+tip a second time. The comb at T > 0 is now taken on the curves without
+the tip, which bounds the comb of dI/dV since -f' only averages, and
+the run at keep/2 of `keep_check` takes no certificates: the same call
+now takes 169.6 s against 31.1 s (5.5 times), and 277.8 s with
+`keep_check`. The comb number at T > 0 moves with it, a certificate and
+no curve: 0.030 on that level, against 0.020 with the tip.
 
 Two more things move with it. `thermal_didv` with `sens` convolves with
 the tip only the poles narrowed below max(THERMAL_FAR b, NARROW_FLOOR) T

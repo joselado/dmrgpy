@@ -111,8 +111,8 @@ print(np.pi**2*0.5*0.4**2*didv[0]*hc.dos_factor/2) # 0.720
   gives $A(\omega)$ itself.
 - `b`, `omega0`, `adaptive`: the log-Gaussian broadening of the twist
   average of [A smooth continuum](wilson-chains.md#a-smooth-continuum);
-  with an even `nz` a line that the physics fixes, such as a spin flip
-  in a field, stays sharp ([Sharp lines](wilson-chains.md#sharp-lines)).
+  with `nz` of 2 or more a line that the physics fixes, such as a spin
+  flip in a field, stays sharp ([Sharp lines](wilson-chains.md#sharp-lines)).
 
 See `examples/kondo/kondo_resonance_nrg`.
 
@@ -200,9 +200,9 @@ es, didv = nrgclustermps.cluster_didv(es, fcl, [1.0, 0.0], 0.05,
 ```
 
 The arguments after the cluster are `v`, $\Gamma$, the tips and $T$, and
-`nh=6` puts the first 6 Wilson sites in the DMRG state. The
-curve agrees with the exact reference as far as both are converged in
-`keep` and `maxm`.
+`nh=6` puts the first 6 Wilson sites in the DMRG state. The curve, with
+the fixed kernel of width `b`, agrees with the exact reference at the same
+kernel (`adaptive=False`) as far as both are converged in `keep` and `maxm`.
 
 - `v`: the orbital that hybridizes, as real weights, one per orbital.
 - `Gamma`, `T`: the hybridization and the temperature of the tip and of

@@ -9340,27 +9340,38 @@ less with the twist and is narrower. Three pieces carry it.
 
 `impurity_didv`, `stm_spectrum` and `nrgmps.get_stm_spectrum` take
 `adaptive` and `b_min`, and the first two `keep_check` (the curve at
-keep against keep/2, reported). `adaptive="auto"`, their default, is
-`adaptive_route`: adaptive where the route carries the slopes and the
-comb can certify the narrow lines, the fixed kernel elsewhere with no
-warning, and `info["adaptive"]` says which ran. The fixed kernel is
-taken with a gapped bath (`gap`, `bound`), the pairing of Route B
-(`delta`), `shells`, `device`, a chain given by hand without its
-derivative (`wilson` without `wilson_dz`), and an odd nz or one twist
-(the ysr route at its default nz = 1). The default nz is 16 for
-`impurity_didv` and `shared_bath_didv` and 8 for `stm_spectrum`, twice
-the old ones, since at nz = 8 and 4 the comb of a narrow line stays
-above `COMB_TOL` at the default keep (0.107 on a resonant level at
--50 Gamma, keep 2000, and 0.078 on a Zeeman-split Kondo peak, keep 400),
-and the curve really moves that much with nz; at twice the nz it is
-0.027 and 0.033. Their certificates are `_adaptive_checks`: the comb of
-the halves at 2b, which under adaptive replaces the comb at b of
-`impurity_didv`, `narrowest`, `negative`, `slope_ambiguity` and the
-checks of the chain derivatives, with `alpha` = b nz/ln(Lambda).
-`narrowest` reads the poles narrowed below `NARROW_PINNED` b only (a
-pole of about the fixed width below the spacing of es is the fixed
-kernel's too), with a width of at least `TIP_FWHM` T at T > 0, the full
-width of -f'.
+keep against keep/2, reported; that run takes no certificates, by the
+private keyword `_certify=False`). `adaptive="auto"`, their default, is
+`adaptive_route`: adaptive for nz >= 2 where the route carries the
+slopes, and the fixed kernel for one twist (the ysr route at its default
+nz = 1). It is also the fixed kernel, with no warning, where adaptive
+broadening is not defined, a gapped bath (`gap`, `bound`) and the pairing
+of Route B (`delta`), and with one warning naming `adaptive` where the
+route cannot carry the slopes: `device`, `shells`, and a chain given by
+hand without its derivative (`wilson` without `wilson_dz`).
+`info["adaptive"]` of the two nrgspectral functions says which ran; the
+ysr route returns no info. An odd nz runs adaptive with no comb, since
+the comb needs two halves, and warns once asking for an even nz. The
+default nz is 16 for `impurity_didv` and `shared_bath_didv` and 8 for
+`stm_spectrum`, twice the old ones, since at nz = 8 and 4 the comb of a
+narrow line stays above `COMB_TOL` at the default keep (0.107 on a
+resonant level at -50 Gamma, keep 2000, and 0.078 on a Zeeman-split
+Kondo peak, keep 400), and the curve really moves that much with nz; at
+twice the nz it is 0.027 and 0.033. Their certificates are
+`_adaptive_checks`: the comb of the halves at 2b, which under adaptive
+replaces the comb at b of `impurity_didv`, `narrowest`, `negative`,
+`slope_ambiguity` and the checks of the chain derivatives, with `alpha`
+= b nz/ln(Lambda). At T > 0 the halves of the comb are broadened without
+the Fermi function of the tip, at the omega0 of the curve: -f' only
+averages, so that comb bounds the comb of dI/dV, and it saves a second
+tip convolution of every twist, which was 44% of a default call at
+T > 0. `narrowest` reads the poles narrowed below `NARROW_PINNED` b only
+(a pole of about the fixed width below the spacing of es is the fixed
+kernel's too, and a pole narrowed to between b/2 and b is not seen),
+with a width of at least `TIP_FWHM` T at T > 0 with the tip, the full
+width of -f', and T without it, and reads nothing on an es of one point.
+`nrgclustermps.cluster_didv` keeps `adaptive=False` by default, since its
+adaptive curve was not measured at production sizes.
 
 Phase 3 took the slopes through the other routes.
 

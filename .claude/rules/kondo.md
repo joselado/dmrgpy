@@ -1976,10 +1976,17 @@ section "Phase 5, measured" (Triton job 22410059, 122 cases,
 `docs/adaptive_broadening/phase5_full.log`). `impurity_didv`,
 `shared_bath_didv`, `stm_spectrum` and `ysr.get_stm_spectrum(submode=
 "NRG")` take `adaptive="auto"` (`nrgspectral.adaptive_route`): adaptive
-where the route carries the slopes and the comb can check the narrow
-lines, the fixed kernel with no warning with gap, bound, delta, shells,
-device, `wilson` without `wilson_dz`, or an odd nz (the ysr route at its
-nz = 1); `info["adaptive"]` says which ran. On the pinned lines adaptive
+for every nz >= 2 where the route carries the slopes, the fixed kernel
+for one twist (the ysr route at its nz = 1) and, with no warning, with
+gap, bound and delta, where adaptive is not defined; with device, shells
+or `wilson` without `wilson_dz` the fixed kernel and one warning naming
+`adaptive`. An odd nz runs adaptive with no comb and warns for an even
+nz; do NOT give it the fixed kernel silently, the level at -50 Gamma
+jumped by a factor 5 in its peak between nz = 4 and 5 that way (the
+review of 2026-12-20). `info["adaptive"]` of `impurity_didv` and
+`stm_spectrum` says which ran; the ysr route returns no info.
+`nrgclustermps.cluster_didv` keeps `adaptive=False`, not measured at
+production sizes. On the pinned lines adaptive
 was closer to the exact curve by more than the keep error (a resonant
 level at -50 Gamma: rms 0.73 to 0.22 at keep 2000, 0.73 to 0.088 at
 4000), and where both are valid the two agree within it (the Kondo peak
@@ -1987,19 +1994,27 @@ at B = 0, Friedel 0.989 and 0.990 against 0.988). The default nz doubled
 (16 and 8) because the comb of a narrow line stayed above COMB_TOL at the
 old nz. Do NOT raise COMB_TOL under adaptive instead: the adaptive comb
 is 0.6 to 2.1 times the true change of the curve between nz and 2 nz
-(0.107 against 0.094 on that level), so it is no overestimate. A fixed
+(0.107 against 0.094 on that level), so it is no overestimate. At T > 0
+the comb is taken on the curves without the tip, which bounds it since
+-f' only averages; the second tip convolution it replaces was 44% of a
+default call at T > 0. The run at keep/2 of `keep_check` takes no
+certificates (`_certify=False`). A fixed
 reference at high nz is biased on a pinned line (nz = 64 was 0.37 off
 the exact level at keep 2000, worse than adaptive at nz = 8); do NOT
 judge adaptive against it there. At small keep adaptive is not better
 (a level at -10 Gamma, keep 100 to 400: 0.12 to 0.36 against 0.12 to
 0.32), since its gain grows as the truncation error falls.
-`narrowest` reads only the poles narrowed below `NARROW_PINNED` b, with
-a width of at least `TIP_FWHM` T at T > 0, and none on an es of one
-point; counting the poles of about the fixed width warned on every
-default call on a coarse grid. A test that reads numbers of the fixed
-kernel passes `adaptive=False` (`tests/test_nrg_adaptive_broadening.py`,
-`test_the_zeeman_peak_of_a_kondo_spin`,
-`test_the_exact_route_of_ysr_is_that_of_stm_spectrum`).
+`narrowest` reads only the poles narrowed below `NARROW_PINNED` b (a
+pole narrowed to between b/2 and b is not seen), with a width of at
+least `TIP_FWHM` T at T > 0 with the tip and T without it, and none on
+an es of one point; counting the poles of about the fixed width warned
+on every default call on a coarse grid. A test that reads numbers of the
+fixed kernel passes `adaptive=False` (`test_the_zeeman_peak_of_a_kondo_spin`
+for its fixed curves), and the Kondo and Friedel tests run both kernels
+(`tests/test_nrgspectral.py`, `tests/test_nrg_adaptive_broadening.py`,
+`test_narrowest_reads_the_poles_narrowed_below_half_of_b`,
+`tests/test_nrg_adaptive_routes.py`,
+`test_the_default_is_the_fixed_kernel_where_auto_cannot_certify`).
 
 ## The durable rules of the 2026-11-21 hunt, as CLAUDE.md stated them
 

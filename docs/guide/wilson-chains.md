@@ -93,7 +93,7 @@ $\Lambda$ of the band edge $D$.
 With one relative width $b$ for every pole, a line whose energy the
 physics fixes, such as a spin flip in a field, gets the width $b|\omega|$
 of the comb of the mesh. On the NRG route of
-[The Kondo resonance](nrg.md#the-kondo-resonance) with an even `nz`, and in
+[The Kondo resonance](nrg.md#the-kondo-resonance) with `nz` of 2 or more, and in
 `zaverage_stm_spectrum` with `adaptive=True`, each pole gets its own width
 $b\,r$, not below `b_min` (0.015), and `adaptive=False` gives $b$ back. Here
 $r=|d\omega/dx|/|\omega|$ measures how fast the pole moves when the mesh is

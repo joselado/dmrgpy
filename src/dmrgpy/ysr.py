@@ -1601,7 +1601,7 @@ def get_stm_spectrum(fc, es, delta=None, imp=None, site=None, U=0.0, q=0.0,
     site, so imp and site must be None. See nrgmps.get_stm_spectrum,
     which also describes the keywords symmetric, su2 and join of the
     DMRG head that this submode passes on, and adaptive broadening, its
-    default at an even nz. On a chain with a gap
+    default for nz >= 2. On a chain with a gap
     (kondo_chain of a spin 1/2, or spin_chain_on_metal with one spin on
     one lead) submode="NRG" is the exact start shell with the pairing
     (nrgpairing.chain_stm_spectrum, with the keywords nz, b, omega0, T,

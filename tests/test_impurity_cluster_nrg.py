@@ -305,17 +305,18 @@ def test_sum_rule_on_a_long_chain():
     assert np.all(r.ecut_next[1:-1] > 0)
 
 
-def test_friedel_sum_rule_of_the_anderson_level():
+@pytest.mark.parametrize("adaptive", ["auto", False])
+def test_friedel_sum_rule_of_the_anderson_level(adaptive):
     """V2(ii): the symmetric Anderson level, U = 10 Gamma, at T = 0: the
     spectral function at the Fermi level is 1/(pi Gamma), the unitary
     limit (measured 0.991, 0.9993 and 0.9999 at keep 150, 300, 600, with
-    the fixed kernel)."""
+    the fixed kernel; 1.0003 at keep 300 with the default adaptive one)."""
     U, Gamma = 0.5, 0.05
     E, F = anderson_level(-U/2, U)
     start = nrgspectral.fermion_impurity_shell(E, F)
     es, A, info = nrgspectral.impurity_didv(
         np.array([0.0]), start, Gamma, T=0.0, nz=2, b=0.6, n=30,
-        Lambda=4.0, D=1.0, keep=300, spin_factor=1.0, adaptive=False)
+        Lambda=4.0, D=1.0, keep=300, spin_factor=1.0, adaptive=adaptive)
     assert np.pi*Gamma*A["d_up"][0] == pytest.approx(1.0, abs=0.03)
     assert info["share"] == pytest.approx(1.0, abs=1e-10)
 

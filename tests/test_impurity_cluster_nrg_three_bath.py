@@ -261,7 +261,7 @@ def test_three_chains_give_the_continuum_of_three_metals():
         warnings.simplefilter("ignore")
         _, _, info = nrgspectral.impurity_didv(
             es, start, G, 0.0, nz=6, b=b, spin_factor=1.0, n=36, D=1.0,
-            Lambda=2.0, keep=20, su2=False)
+            Lambda=2.0, keep=20, su2=False, adaptive=False) # the chains
     rs = info["results"]
     assert sorted(info["z"]) == pytest.approx([k/6.0 for k in range(6)])
     assert info["share"] == pytest.approx(1.0, abs=1e-12)

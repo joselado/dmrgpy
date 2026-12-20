@@ -237,7 +237,7 @@ def _zeeman_peak(es, A):
 def test_the_zeeman_peak_of_a_kondo_spin(keep):
     """One Kondo spin in a field B of 100 T_K (Wilson's T_K of the same
     chain from its thermodynamics): the spin-flip peak near B, adaptive
-    at nz = 4 (the default at an even nz) against the fixed kernel at
+    at nz = 4 (the default for nz >= 2) against the fixed kernel at
     nz = 32 with b nz the same (alpha = 1), in position and height within
     10%, which the fixed kernel at nz = 4 misses in both."""
     ratios = (100.0,)
@@ -267,7 +267,7 @@ def test_the_zeeman_peak_of_a_kondo_spin(keep):
 
 
 def test_the_exact_route_of_ysr_is_that_of_stm_spectrum():
-    """ysr.get_stm_spectrum(submode="NRG", head="exact") at an even nz,
+    """ysr.get_stm_spectrum(submode="NRG", head="exact") at nz = 2,
     which takes adaptive broadening by default, on a Kondo chain and
     nrgspectral.stm_spectrum(adaptive=True) on the same spin, chain and
     twists: two routes to one curve."""
@@ -298,3 +298,63 @@ def test_adaptive_is_refused_where_no_slopes_are_carried():
         st = ns.spin_cluster_shell(ns=1, JK=0.2, eps0=eps[0])
         ns.spectral_poles(st, eps[1:], t, keep=40, gap=0.05, gap_bins=8,
                           adaptive=True, dz=(de[1:], dt), seed=[de[0]])
+
+
+def _checks(es, twists, T=0.0, b=0.3, tip_fermi=True):
+    """_adaptive_checks of one curve A from twists, a list of (omega, r)
+    of one pole of unit weight per twist, at omega_N = 1e-6."""
+    poles = [dict(A=(np.array([w]), np.array([1.0]), np.array([r]), 1e-6))
+             for w, r in twists]
+    out = dict(A=np.mean([ns.curve(es, *p["A"][:2], T=T, omega_N=1e-6, b=b,
+                                   tip_fermi=tip_fermi, sens=p["A"][2])
+                          for p in poles], axis=0))
+    with warnings.catch_warnings(record=True) as rec:
+        warnings.simplefilter("always")
+        cert = ns._adaptive_checks(es, poles, out, T, b, None, 0.0,
+                                   ns.B_MIN, tip_fermi, 1.0,
+                                   [None]*len(poles), "test")
+    return cert, [str(w.message) for w in rec]
+
+
+def test_the_comb_sees_a_line_that_follows_the_mesh_at_small_b():
+    """Four twists of one pole: a line that follows the mesh (r = 1),
+    at w = 0.1 Lambda^z, at b = 0.05, gives a comb of its halves above
+    COMB_TOL and warns; a line the physics pins (the same w, r = 0.05)
+    has none; three twists have no halves and warn for an even nz."""
+    es = np.geomspace(0.05, 0.4, 400)
+    moving = [(0.1*2.0**z, 1.0) for z in np.arange(4)/4]
+    cert, msg = _checks(es, moving, b=0.05)
+    assert cert["comb"]["A"] > ns.COMB_TOL
+    assert any("comb" in m for m in msg)
+    cert, msg = _checks(es, [(0.1, 0.05)]*4, b=0.05)
+    assert cert["comb"]["A"] < 1e-12 and not any("comb" in m for m in msg)
+    cert, msg = _checks(es, moving[:3], b=0.05)
+    assert cert["comb"]["A"] is None and any("even nz" in m for m in msg)
+
+
+@pytest.mark.parametrize("r,counted", [(0.2, True), (0.8, False)])
+def test_narrowest_reads_the_poles_narrowed_below_half_of_b(r, counted):
+    """A pole at w = 1 narrowed to b r on a grid of spacing 0.065: at
+    r = 0.2 (b_k = 0.06 < b/2) narrowest reads it and warns, at r = 0.8
+    it has about the fixed width and is not read; an es of one point has
+    no spacing to read."""
+    es = np.array([0.935, 1.0, 1.065])
+    cert, msg = _checks(es, [(1.0, r)]*2)
+    assert (cert["narrowest"] is not None) == counted
+    assert any("spacing" in m for m in msg) == counted
+    cert, msg = _checks(np.array([1.0]), [(1.0, r)]*2)
+    assert cert["narrowest"] is None and not any("spacing" in m for m in msg)
+
+
+@pytest.mark.parametrize("tip_fermi", [True, False])
+def test_narrowest_at_finite_temperature_reads_the_width_of_the_tip(
+        tip_fermi):
+    """The pole of b_k = 0.06 at w = 1 on the grid of spacing 0.065, at
+    T = 0.02: with the tip no structure of dI/dV is narrower than the
+    3.53 T of -f', 0.071, so it does not warn; without the tip the floor
+    is omega0 = T and it warns."""
+    es = np.array([0.935, 1.0, 1.065])
+    cert, msg = _checks(es, [(1.0, 0.2)]*2, T=0.02, tip_fermi=tip_fermi)
+    assert cert["narrowest"]["width"] == pytest.approx(
+        ns.TIP_FWHM*0.02 if tip_fermi else 0.06)
+    assert any("spacing" in m for m in msg) == (not tip_fermi)

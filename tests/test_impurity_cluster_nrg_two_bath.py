@@ -268,17 +268,19 @@ def test_two_baths_stop_after_a_pair():
             assert np.max(np.abs(w1 - w0)) < 1e-12*top
 
 
-def test_friedel_sum_rule_with_two_baths():
+@pytest.mark.parametrize("adaptive", ["auto", False])
+def test_friedel_sum_rule_with_two_baths(adaptive):
     """The symmetric Anderson level on both baths at T = 0, truncated: the
     unitary limit pi (Gamma1 + Gamma2) A(0) = 1, and the curve of one bath
     with Gamma1 + Gamma2 at the same keep (measured 1.0063 and 6.4e-3 of
     the peak at keep 600; 1.39 and 0.81 at keep 150 and 300, where the
-    free combination of the two chains takes most of the kept states)."""
+    free combination of the two chains takes most of the kept states;
+    1.0024 and 6.0e-3 at keep 600 with the default adaptive kernel)."""
     U, G1, G2 = 0.5, 0.03, 0.02
     E, F = anderson_level(-U/2, U)
     es = np.array([-0.3, -0.1, -0.03, -0.01, 0.0, 0.01, 0.03, 0.1, 0.3])
     kw = dict(T=0.0, nz=2, b=0.6, n=30, Lambda=4.0, D=1.0, keep=600,
-              spin_factor=1.0, adaptive=False) # the measured fixed kernel
+              spin_factor=1.0, adaptive=adaptive)
     _, A1, _ = nrgspectral.impurity_didv(
         es, nrgspectral.fermion_impurity_shell(E, F), G1 + G2, **kw)
     _, A2, info = nrgspectral.impurity_didv(

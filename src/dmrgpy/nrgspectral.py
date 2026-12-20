@@ -3382,7 +3382,8 @@ NARROW_SHARE = 1e-3 # a pole carries a share of the curve from this share of
 # the |W| of the poles inside the range of es
 NARROW_PINNED = 0.5 # narrowest reads the poles narrowed below this times b
 # only: a pole of about the fixed width that es does not resolve is the
-# fixed kernel's too, and warned on every coarse grid (phase 5)
+# fixed kernel's too, and warned on every coarse grid (phase 5); a pole
+# narrowed to between b/2 and b is not seen by the check
 TIP_FWHM = 4.0*np.arccosh(np.sqrt(2.0)) # 3.53, the full width at half
 # maximum of -f' in units of T: at T > 0 no structure of dI/dV is narrower
 NEGATIVE_TOL = 1e-3 # the curve below -NEGATIVE_TOL of its peak warns
@@ -3411,16 +3412,24 @@ def _adaptive_checks(es, poles, out, T, b, omega0, floor, b_min, tip_fermi,
       adaptive broadening keeps narrow on purpose. Its limit: a narrow
       line at a small b keeps a bias of the width rule (r = 1 - W of a
       line of weight W in the mesh) that the comb does not see, so the
-      remedy it names is more twists at the same b, or a larger b.
+      remedy it names is more twists at the same b, or a larger b. At
+      T > 0 the halves are taken without the Fermi function of the tip,
+      with the omega0 of the curve: the convolution with -f' only
+      averages, so this comb bounds that of dI/dV, and costs no second
+      convolution. An odd nz has no halves: the comb is None and it
+      warns once, naming an even nz.
     - narrowest: the pole of smallest width b_k|w| over the spacing of es
       there, among the poles narrowed below NARROW_PINNED b that carry
       NARROW_SHARE of the |W| inside the range of es (at T > 0 the width
-      is at least TIP_FWHM T, the width of -f'): its b_k, w, width, the
+      is at least TIP_FWHM T, the width of -f', with tip_fermi, and T, the
+      omega0 of the curve, without): its b_k, w, width, the
       spacing, whether b_min sets its width, and b_min_share, the share of
       that |W| whose width b_min sets; None when no narrowed pole carries
       weight. Below the spacing it warns. A pole of about the fixed width
       b|w| below the spacing is the fixed kernel's too, so it is not
-      counted, and an es of one point has no spacing to read.
+      counted, and neither is a pole narrowed only to between b/2 and b,
+      which this check does not see; an es of one point has no spacing
+      to read.
     - negative: {name: the most negative value of the curve over its
       peak}, since poles of both signs at one energy no longer share a
       width (above NEGATIVE_TOL it warns).
@@ -3434,10 +3443,13 @@ def _adaptive_checks(es, poles, out, T, b, omega0, floor, b_min, tip_fermi,
     cert = dict(comb={}, negative={}, narrowest=None)
     sel = np.abs(es) > floor if T == 0.0 else np.ones(len(es), bool)
     for name, avg in out.items():
-        cur = np.array([factor*curve(es, om, wt, T=T, omega_N=wN, b=2.0*b,
-                                     omega0=omega0, tip_fermi=tip_fermi,
-                                     floor=floor, sens=sn, b_min=2.0*b_min)
-                        for p in poles for om, wt, sn, wN in [p[name]]])
+        # the halves without the tip: -f' only averages, so the comb of
+        # the curves it convolves bounds the comb of dI/dV
+        cur = np.array([factor*curve(
+            es, om, wt, T=T, omega_N=wN, b=2.0*b,
+            omega0=_curve_omega0(om, T, wN, omega0, tip_fermi),
+            tip_fermi=False, floor=floor, sens=sn, b_min=2.0*b_min)
+            for p in poles for om, wt, sn, wN in [p[name]]])
         top = np.max(np.abs(avg[sel])) if np.any(sel) else 0.0
         if len(cur) < 2 or len(cur) % 2 or top == 0.0:
             cert["comb"][name] = None
@@ -3469,7 +3481,7 @@ def _adaptive_checks(es, poles, out, T, b, omega0, floor, b_min, tip_fermi,
                 continue
             width = bk*np.abs(om)
             if T > 0.0:
-                width = np.maximum(width, TIP_FWHM*T)
+                width = np.maximum(width, TIP_FWHM*T if tip_fermi else T)
             spacing = _es_spacing(es, om)
             ratio = np.where(np.isfinite(spacing), width/spacing, np.inf)
             k = np.argmin(np.where(share, ratio, np.inf))
@@ -3483,6 +3495,11 @@ def _adaptive_checks(es, poles, out, T, b, omega0, floor, b_min, tip_fermi,
     if best is not None:
         best["b_min_share"] = aW_bmin/aW_all if aW_all > 0.0 else 0.0
     cert["narrowest"] = best
+    if len(poles) > 1 and len(poles) % 2:
+        warnings.warn("%s: the comb of the twist average needs an even nz, "
+                      "so it is not checked at nz = %d; take nz = %d"
+                      % (where, len(poles), len(poles) + 1), RuntimeWarning,
+                      stacklevel=3)
     amb = [r.slopes.get("slope_ambiguity") for r in results
            if getattr(r, "slopes", None)]
     amb = [x for x in amb if x is not None]
@@ -3527,31 +3544,44 @@ def _adaptive_checks(es, poles, out, T, b, omega0, floor, b_min, tip_fermi,
     return cert
 
 
-def adaptive_route(adaptive, nz, kwargs):
+def adaptive_route(adaptive, nz, kwargs, where="adaptive_route"):
     """Whether a curve of nz twists takes adaptive broadening. True and
     False are taken as they are. "auto", the default of impurity_didv,
-    stm_spectrum and ysr.get_stm_spectrum(submode="NRG"), takes it where
-    the route carries the slopes and the twist average certifies the
-    narrow lines: no gapped bath or its subgap peaks (gap, bound), no
-    pairing of Route B (delta), no shells, no device, a chain given by
-    hand only with its derivative (wilson with wilson_dz), and an even
-    nz of 2 or more, which the comb of the halves needs. Elsewhere the
-    fixed kernel, the right one there, with no warning
-    (docs/adaptive_broadening_plan.md, "Phase 5, measured")."""
+    stm_spectrum and ysr.get_stm_spectrum(submode="NRG"), takes it for
+    nz >= 2 wherever the route carries the slopes of the poles, and the
+    fixed kernel for one twist, whose single mesh has no twist average
+    to narrow. It also takes the fixed kernel where adaptive broadening is
+    not defined, with no warning: a gapped bath and its subgap peaks
+    (gap, bound) and the pairing of Route B (delta). Where the route
+    cannot carry the slopes (device, shells, a chain given by hand as
+    wilson without wilson_dz) it takes the fixed kernel and warns once,
+    naming adaptive (docs/adaptive_broadening_plan.md, "Phase 5,
+    measured")."""
     if adaptive is True or adaptive is False:
         return adaptive
     if adaptive != "auto":
         raise ValueError("adaptive must be True, False or \"auto\", got %r"
                          % (adaptive,))
+    if nz < 2:
+        return False
     gap = kwargs.get("gap")
     if gap is not None and float(gap) > 0.0:
         return False
-    if any(kwargs.get(k) is not None for k in ("bound", "delta", "shells",
-                                               "device")):
+    if any(kwargs.get(k) is not None for k in ("bound", "delta")):
         return False
-    if kwargs.get("wilson") is not None and kwargs.get("wilson_dz") is None:
-        return False
-    return nz >= 2 and nz % 2 == 0
+    if kwargs.get("device") is not None:
+        why = "device=%r" % (kwargs["device"],)
+    elif kwargs.get("shells") is not None:
+        why = "shells="
+    elif kwargs.get("wilson") is not None and kwargs.get("wilson_dz") is None:
+        why = "wilson= without wilson_dz"
+    else:
+        return True
+    warnings.warn("%s: adaptive=\"auto\" takes the fixed kernel of width b, "
+                  "since the route of %s does not carry the slopes of the "
+                  "poles (adaptive=False takes it without this warning)"
+                  % (where, why), RuntimeWarning, stacklevel=3)
+    return False
 
 
 def _alpha(b, nz, Lambda):
@@ -3603,9 +3633,10 @@ def stm_spectrum(es, ns=1, n=40, nz=8, b=0.6, omega0=None,
     pole its own width: b stays the width of a pole that follows the
     mesh, and a pole that moves less with the twist is narrower, down to
     b_min or omega0/|w| (adaptive_widths). adaptive="auto", the default,
-    takes it wherever the route carries the slopes (adaptive_route),
-    True asks for it and False is the fixed kernel of width b; info
-    ["adaptive"] says which ran. The poles come with their sensitivity
+    takes it for nz >= 2 wherever the route carries the slopes
+    (adaptive_route, which warns where it cannot), True asks for it and
+    False is the fixed kernel of width b; info["adaptive"] says which
+    ran. The poles come with their sensitivity
     from chain_poles(adaptive=True), and info holds the certificates of
     _adaptive_checks (comb, narrowest, negative, slope_ambiguity,
     dz_checks). The default nz = 8 keeps the comb of the narrow lines
@@ -3613,10 +3644,11 @@ def stm_spectrum(es, ns=1, n=40, nz=8, b=0.6, omega0=None,
     runs everything again at keep/2 and gives info["keep_change"], the
     largest change of the curve over its peak, reported and not warned
     (as in nrgpairing.pairing_spectrum)."""
+    certify = kwargs.pop("_certify", True) # off in the run of keep_check
     _refuse_derivatives(kwargs, "stm_spectrum")
     from .ysrtk.zaverage import twists
     from .ysr import lambda_factor
-    adaptive = adaptive_route(adaptive, nz, kwargs)
+    adaptive = adaptive_route(adaptive, nz, kwargs, "stm_spectrum")
     es = np.asarray(es, dtype=float)
     norm = lambda_factor(Lambda) if (continuum_norm and mesh == "mean") else 1.0
     if T > 0.0:
@@ -3637,7 +3669,7 @@ def stm_spectrum(es, ns=1, n=40, nz=8, b=0.6, omega0=None,
         A = A + Az
         info["A_z"].append(Az)
     A = A/nz
-    if adaptive:
+    if adaptive and certify:
         poles = [dict(A=(r.omega, r.weight, r.sens, r.omega_n[-1]))
                  for r in info["results"]]
         info.update(_adaptive_checks(es, poles, dict(A=A), T, b, omega0,
@@ -3655,7 +3687,7 @@ def stm_spectrum(es, ns=1, n=40, nz=8, b=0.6, omega0=None,
                                   continuum_norm=continuum_norm,
                                   Lambda=Lambda, mesh=mesh, T=T,
                                   tip_fermi=tip_fermi, adaptive=adaptive,
-                                  b_min=b_min, **kw)[1]
+                                  b_min=b_min, _certify=False, **kw)[1]
             peak = float(np.max(np.abs(A), initial=0.0))
             if peak > 0.0:
                 info["keep_change"] = float(np.max(np.abs(A - A2)))/peak
@@ -4930,9 +4962,10 @@ def impurity_didv(es, start, Gamma, T, nz=16, b=0.15, omega0=None,
     pole its own width: b stays the width of a pole that follows the
     mesh, and a pole that moves less with the twist is narrower, down to
     b_min or omega0/|w| (adaptive_widths). adaptive="auto", the default,
-    takes it wherever the route carries the slopes (adaptive_route),
-    True asks for it and False is the fixed kernel of width b; info
-    ["adaptive"] says which ran. The default nz = 16 keeps the comb of
+    takes it for nz >= 2 wherever the route carries the slopes
+    (adaptive_route, which warns where it cannot), True asks for it and
+    False is the fixed kernel of width b; info["adaptive"] says which
+    ran. The default nz = 16 keeps the comb of
     the narrow lines below COMB_TOL at the default keep (phase 5).
     The poles come with their sensitivity from impurity_poles(adaptive=
     True), on the route on spin multiplets too (su2="auto" takes it as
@@ -4948,12 +4981,13 @@ def impurity_didv(es, start, Gamma, T, nz=16, b=0.15, omega0=None,
     NRGSpectrum of each twist), info["z"], info["A_z"] ({name: curve
     per twist}), info["comb"], info["share"], info["start_cut"],
     info["su2"] and info["alpha"]."""
+    certify = kwargs.pop("_certify", True) # off in the run of keep_check
     _refuse_derivatives(kwargs, "impurity_didv")
     from .ysrtk.zaverage import twists
     es = np.asarray(es, dtype=float)
     if T < 0.0:
         raise ValueError("T must be >= 0, got %r" % (T,))
-    adaptive = adaptive_route(adaptive, nz, kwargs)
+    adaptive = adaptive_route(adaptive, nz, kwargs, "impurity_didv")
     zs = twists(nz)
     pkw = dict(kwargs, adaptive=True) if adaptive else kwargs
     conv, why = _su2_route(start, su2, pkw)
@@ -4988,13 +5022,16 @@ def impurity_didv(es, start, Gamma, T, nz=16, b=0.15, omega0=None,
                 half = impurity_didv(es, start, Gamma, T, nz=nz, b=b,
                                      omega0=omega0, spin_factor=spin_factor,
                                      su2=su2, adaptive=adaptive, b_min=b_min,
+                                     _certify=False,
                                      **dict(kwargs, keep=max(1, keep//2)))[1]
             extra["keep_change"] = {
                 name: (float(np.max(np.abs(out[name] - half[name])))
                        /float(np.max(np.abs(out[name])))
                        if np.max(np.abs(out[name]), initial=0.0) > 0.0
                        else None) for name in out}
-    if adaptive:
+    if not certify:
+        comb = None
+    elif adaptive:
         poles = [{name: (r.by_operator[name][0], r.by_operator[name][1],
                          r.sens_by_operator[name], r.omega_n[-1])
                   for name in start.ops} for r in res]

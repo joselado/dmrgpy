@@ -1184,12 +1184,23 @@ coordinator:
 - Adaptive broadening is the default of `impurity_didv`,
   `shared_bath_didv`, `stm_spectrum` and `ysr.get_stm_spectrum(submode=
   "NRG")` on both heads, as `adaptive="auto"` (`adaptive_route`): it is
-  taken where the route carries the slopes, not with gap, bound, delta,
-  shells, device, or a chain given by hand without its derivative, and
-  only for an even nz of 2 or more, since the comb of the halves needs
-  it. Elsewhere the fixed kernel, with no warning, since it is the right
-  route there; `info["adaptive"]` says which ran. The ysr route keeps
+  taken for every nz >= 2 where the route carries the slopes. One twist,
+  a gapped bath (gap, bound) and the pairing of Route B (delta) keep the
+  fixed kernel with no warning, since adaptive broadening is not defined
+  there; shells, device and a chain given by hand without its derivative
+  keep it with one warning naming `adaptive`. An odd nz runs adaptive,
+  with no comb and a warning asking for an even nz. `info["adaptive"]`
+  says which ran, on the two nrgspectral functions. The ysr route keeps
   its default nz = 1, so its default call does not move.
+  `nrgclustermps.cluster_didv` keeps `adaptive=False`.
+- After the review of the two commits: an odd nz first took the fixed
+  kernel silently, and the level at -50 Gamma had a peak of 0.20 of the
+  exact one at nz = 3, 5 and 7 against 0.92 to 1.07 with adaptive, a jump
+  by 5 between nz = 4 and 5 in a scan of nz; now it runs adaptive. The
+  comb at 2b at T > 0 was 44% of a default call, since it convolved every
+  twist with the tip a second time; it is now taken without the tip,
+  which bounds the comb of dI/dV, and the default call at T = Gamma/2
+  takes 169.6 s against 292.6 s (31.1 s with the old fixed default).
 - The default nz doubles: 16 for `impurity_didv` and
   `shared_bath_didv`, 8 for `stm_spectrum`. That is what the comb asks at
   the default keep, at twice the cost, and COMB_TOL stays 0.05 with

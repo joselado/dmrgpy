@@ -1673,9 +1673,9 @@ def get_stm_spectrum(fc, es, U=0.0, head="dmrg", nz=1, b=None, omega0=None,
     broadening (nrgspectral.adaptive_widths, b_min default
     nrgspectral.B_MIN): b stays the width of a pole that follows the mesh.
     adaptive="auto", the default as in nrgspectral.stm_spectrum, takes it
-    on both heads for an even nz of 2 or more, whose twist average the
-    comb certifies, and the fixed kernel for one twist
-    (nrgspectral.adaptive_route).
+    on both heads for nz >= 2, and the fixed kernel for one twist, the
+    default nz = 1 (nrgspectral.adaptive_route); an odd nz has no comb
+    and warns.
     The slopes are carried through the shells from the derivatives of the
     tail chain at every twist (wilsonchain.wilson_chain_dz): on
     head="exact" with the energy of the Wilson site of the start shell as
@@ -1692,7 +1692,8 @@ def get_stm_spectrum(fc, es, U=0.0, head="dmrg", nz=1, b=None, omega0=None,
                          % (head,))
     if b_min is None:
         b_min = nrgspectral.B_MIN
-    adaptive = nrgspectral.adaptive_route(adaptive, nz, {})
+    adaptive = nrgspectral.adaptive_route(adaptive, nz, {},
+                                          "get_stm_spectrum")
     if getattr(fc, "Delta_sc", 0.0) != 0.0:
         raise ValueError("submode=\"NRG\": a normal metal only (Delta = 0)")
     if q != 0.0 and not getattr(fc, "anderson", None):

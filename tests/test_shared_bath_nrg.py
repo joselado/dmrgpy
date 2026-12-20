@@ -207,7 +207,7 @@ def test_chains_give_the_continuum_of_the_shared_metal(name, F, mesh, Lam,
     b = 0.3
     _, _, info = sharedbath.shared_bath_didv(
         es, cluster(FREE), GAMMA, F, 0.0, nz=4, b=b, spin_factor=1.0, D=D,
-        mesh=mesh, n=n, Lambda=Lam, keep=20)
+        mesh=mesh, n=n, Lambda=Lam, keep=20, adaptive=False) # the chains
     rs = info["results"]
     floor = nrgspectral.FLOOR*max(r.omega_n[-1] for r in rs)
     u = [(S2, S2), (S2, -S2)]

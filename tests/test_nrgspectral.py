@@ -184,18 +184,20 @@ def test_free_spin_gives_the_density_of_states(U, operators, factor):
     assert rk.total == pytest.approx(factor, abs=1e-12)
 
 
-def test_unitary_limit_of_the_kondo_resonance():
+@pytest.mark.parametrize("adaptive", ["auto", False])
+def test_unitary_limit_of_the_kondo_resonance(adaptive):
     """rho J = 0.2 at Lambda = 4 (T_K(Wilson) = 3.49e-3): the T-matrix
     t(w) = pi^2 rho J^2 A(w)/2 of the continuum, z-averaged over 4 meshes
     with b = 0.4, is 1 to 1% from 1e-9 to 1e-4 and falls through 1/2 near
-    3 T_K (measured 0.9938 to 1.0097 on that window, 0.593 at 1e-2)."""
+    3 T_K (measured 0.9938 to 1.0097 on that window, 0.593 at 1e-2, with
+    the fixed kernel; 1.4e-3 off 1 with the default adaptive one)."""
     J = 0.4*A4
     es = np.array([1e-9, 1e-7, 1e-6, 1e-5, 1e-4, 1e-2, 0.0])
     # one call on es and -es, the particle-hole check on the two halves
     _, A2, info = nrgspectral.stm_spectrum(np.concatenate([es, -es]), ns=1,
                                            n=40, nz=4, b=0.4, JK=J,
                                            Lambda=4.0, keep=400,
-                                           adaptive=False)
+                                           adaptive=adaptive)
     A, Am = A2[:len(es)], A2[len(es):]
     tw = np.pi**2*0.5*(J/A4)**2*A/2.0
     assert np.max(np.abs(tw[:5] - 1.0)) < 0.015
@@ -226,10 +228,12 @@ def test_free_spin_at_finite_temperature():
     assert np.max(np.abs(A/ref - 1.0)) < 0.005
 
 
-def test_kondo_resonance_at_finite_temperature():
+@pytest.mark.parametrize("adaptive", ["auto", False])
+def test_kondo_resonance_at_finite_temperature(adaptive):
     """rho J = 0.2: dI/dV at zero bias, as the T-matrix of the continuum,
     falls from the unitary value with T (measured 1.001 at T = 0, 0.989 at
-    0.1 T_K and 0.720 at T_K, Wilson's T_K = 3.489e-3). The T = 0 point is
+    0.1 T_K and 0.720 at T_K with the fixed kernel, 0.9866 and 0.7205 with
+    the default adaptive one, Wilson's T_K = 3.489e-3). The T = 0 point is
     the unitary limit of test_unitary_limit_of_the_kondo_resonance and is
     not run here."""
     J, TK = 0.4*A4, 3.489e-3
@@ -238,7 +242,7 @@ def test_kondo_resonance_at_finite_temperature():
     for T in (0.1*TK, TK):
         _, A, _ = nrgspectral.stm_spectrum(es, ns=1, n=60, nz=4, b=0.4, JK=J,
                                            Lambda=4.0, keep=400, T=T,
-                                           stop_tol=None, adaptive=False)
+                                           stop_tol=None, adaptive=adaptive)
         vals.append(np.pi**2*0.5*(J/A4)**2*A[0]/2.0)
     assert vals[0] == pytest.approx(0.989, abs=0.01)
     assert vals[1] == pytest.approx(0.720, abs=0.02)
@@ -265,19 +269,20 @@ def test_stop_rule_at_the_fixed_point():
     assert np.max(np.abs(a/f - 1.0)) < 1.5e-2
 
 
-def test_kondo_resonance_splits_in_a_field():
+@pytest.mark.parametrize("adaptive", ["auto", False])
+def test_kondo_resonance_splits_in_a_field(adaptive):
     """One spin at rho J = 0.2 with B = 10 T_K on the impurity: the
     spin-summed resonance splits into two peaks just below +-B (measured
     at 9.06 T_K with four meshes) and the zero-bias value falls to 0.21,
     while B = T_K leaves a flat top at zero bias (0.90), with no peak
-    above it."""
+    above it (0.209 and 0.898 with the default adaptive kernel)."""
     J, TK = 0.4*A4, 3.489e-3
     es = np.concatenate([-np.logspace(-1, -5, 33), np.logspace(-5, -1, 33)])
     for B, zero in ((TK, 0.90), (10*TK, 0.21)):
         _, A, info = nrgspectral.stm_spectrum(es, ns=1, n=60, JK=J, B=B,
                                               Lambda=4.0, nz=2, b=0.5,
                                               keep=400, stop_tol=1e-4,
-                                              adaptive=False)
+                                              adaptive=adaptive)
         assert info["results"][0].flip is False
         t = np.pi**2*0.5*(J/A4)**2*A/2.0
         assert t[np.argmin(np.abs(es - 1e-5))] == pytest.approx(zero, abs=0.03)
