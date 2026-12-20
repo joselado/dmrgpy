@@ -17,7 +17,7 @@ submit, from the run folder (logs/ is relative to it):
 
   module load scicomp-python-env
   cd $RUN_ROOT
-  (cd tree && PYTHONPATH=src python3 -W ignore docs/adaptive_broadening/phase5.py list --full | wc -l)   # prints 92
+  (cd tree && PYTHONPATH=src python3 -W ignore docs/adaptive_broadening/phase5.py list --full | wc -l)   # prints 122
   sbatch --test-only tree/docs/adaptive_broadening/triton/phase5.sbatch
   sbatch tree/docs/adaptive_broadening/triton/phase5.sbatch
 

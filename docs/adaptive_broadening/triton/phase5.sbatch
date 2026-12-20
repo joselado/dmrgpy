@@ -10,7 +10,7 @@
 #SBATCH --time=08:00:00
 #SBATCH --mem=10G
 #SBATCH --cpus-per-task=1
-#SBATCH --array=0-6
+#SBATCH --array=0-8
 #SBATCH --output=logs/p5_%A_%a.out
 
 module load scicomp-python-env

@@ -282,7 +282,7 @@ def narrow_pinned(es, info, b, b_min, T, frac):
 
 def run_case(case, out):
     model, point, kind = case.split(":")
-    adaptive = kind == "adaptive"
+    adaptive = kind.startswith("adaptive")
     rec = dict(case=case)
     t_all = time.time()
     if point.startswith("d"): # impurity_didv
@@ -307,6 +307,8 @@ def run_case(case, out):
         def call(es, nz, b, **kw):
             e, A, info = ns.stm_spectrum(es, nz=nz, b=b, **dict(base, **kw))
             return A, info
+    if kind.endswith("x2"): # twice the twists at the default b
+        nz0 = 2*nz0
     rec.update(meta, keep=keep, Lambda=Lam, nz=nz0, b0=b0, T=T)
     rec["es"] = es
     if kind.startswith("ref"):
@@ -315,8 +317,12 @@ def run_case(case, out):
         rec.update(A=A, time=dt, peak_mb=peak_mb(), warnings=msg,
                    comb=_certs(info, False)["comb"])
     else:
-        bs = [a*np.log(Lam)/nz0 for a in ALPHAS]
-        bs[ALPHAS.index(1.73)] = b0 # the default b exactly
+        alphas = ALPHAS if not kind.endswith("x2") else (b0*nz0/np.log(Lam),)
+        bs = [a*np.log(Lam)/nz0 for a in alphas]
+        if not kind.endswith("x2"):
+            bs[ALPHAS.index(1.73)] = b0 # the default b exactly
+        else:
+            bs = [b0]
         (A, info), dt, msg = _call(call, es, nz0, b0, adaptive=adaptive)
         rec.update(time=dt, peak_mb=peak_mb(), warnings_default=msg)
         t0 = time.time()
@@ -329,8 +335,8 @@ def run_case(case, out):
                 rec.setdefault(k, []).append(v)
         rec["time_keep_check"] = time.time() - t0
         rec["b"] = np.array(bs)
-        rec["alphas"] = np.array(ALPHAS)
-        if adaptive: # the warnings of a default call on grids people use
+        rec["alphas"] = np.array(alphas)
+        if kind == "adaptive": # the warnings of a default call on grids people use
             scale = meta.get("B", meta.get("Js", meta.get("TK", 1e-3)))
             grids = dict(log60=np.concatenate([-np.logspace(0, -8, 60),
                                                np.logspace(-8, 0, 60)]),
@@ -368,16 +374,22 @@ def cases(size):
         refs = ["ref32", "ref64"]
     dmodels = ["level50", "level10", "level3", "level0", "kondo",
                "zeeman10", "zeeman100", "pair", "levelT"]
+    x2 = ("level50", "levelT", "kondo", "zeeman100", "pair", "szee100",
+          "spair") # twice the twists at the default b
     for m in dmodels:
         for pt in dpts:
             kinds = ["fixed", "adaptive"]
             if not m.startswith("level") or m == "level50":
                 kinds += refs # the reference of the models without one
+            if m in x2 and (m != "levelT" or pt == dpts[0]):
+                kinds += ["fixedx2", "adaptivex2"]
             out += ["%s:%s:%s" % (m, pt, k) for k in kinds]
     for m in ["szee10", "szee100", "spair"]:
         for pt in spts:
-            out += ["%s:%s:%s" % (m, pt, k) for k in ["fixed", "adaptive"]
-                    + refs]
+            kinds = ["fixed", "adaptive"] + refs
+            if m in x2:
+                kinds += ["fixedx2", "adaptivex2"]
+            out += ["%s:%s:%s" % (m, pt, k) for k in kinds]
     return out
 
 
@@ -454,14 +466,20 @@ def table(out):
             e = _err(refs["ref32"]["A"], refs["ref64"]["A"], sel)
             print("   ref32 against ref64: rms %.3g, max %.3g" % e)
         for k, v in sorted(refs.items()):
-            print("   %s: %.0f s, %.0f MB, comb %.3g" % (
-                k, float(v["time"]), float(v["peak_mb"]), float(v["comb"])))
+            line = "   %s: %.0f s, %.0f MB, comb %.3g" % (
+                k, float(v["time"]), float(v["peak_mb"]), float(v["comb"]))
+            if rname == "exact": # the reference against the continuum
+                line += ", against the exact curve rms %.3f max %.3f" % _err(
+                    v["A"], ref, sel)
+            print(line)
         if ref is None:
             continue
-        for kind in ("fixed", "adaptive"):
+        for kind in ("fixed", "adaptive", "fixedx2", "adaptivex2"):
             if kind not in g:
                 continue
             r = g[kind]
+            if kind.endswith("x2"):
+                print("   %s (nz %d):" % (kind, int(r["nz"])))
             print("   %s: default call %.1f s, %.0f MB; keep checks %.0f s; "
                   "warnings of the default call: %d" % (
                       kind, float(r["time"]), float(r["peak_mb"]),
@@ -492,7 +510,7 @@ def table(out):
                     hub = (np.abs(r["es"]) > U_K/8) & (np.abs(r["es"]) < U_K)
                     line += "; Hubbard bands rms %.3f max %.3f" % _err(
                         A, ref, hub)
-                if kind == "adaptive":
+                if kind.startswith("adaptive"):
                     line += " narrow %.2f b_min share %.2f negative %.1e" % (
                         r["narrow_ratio"][i], r["b_min_share"][i],
                         r["negative"][i])
