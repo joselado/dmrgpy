@@ -858,8 +858,10 @@ so the tail carries its slopes from its first shell. A TASK pole takes
 its r through the gate: when its Ritz residual is below
 `zaverage.GATE_WIDTHS` = 5 of its adaptive widths, and the fixed width b
 otherwise. The gate is applied where the poles are broadened, so a result
-keeps the raw r and the residual of each pole. The Krylov stop of an
-adaptive call reads the change of the adaptive curve (`_TaskStop`).
+keeps the raw r and the residual of each pole, and no TASK pole at or
+above the largest hopping of the Wilson chain is narrowed (the edge,
+below). The Krylov stop of an adaptive call reads the change of the
+adaptive curve of the result, with its omega0 (`_TaskStop`).
 `window_sens` is the |W|-weighted geometric mean of r of the tail and of
 the TASK poles in the window of the join. Without adaptive every route
 is that of before bit for bit, and so are the key and the pending object
@@ -969,34 +971,80 @@ passes on (the slopes cost one application of dH/dx per Ritz vector at
 each such check). The log is `phase4_stop.log`.
 
 - Three cluster heads with no join (a dimer on 5 and 7 Wilson sites, a
-  trimer on 6, one spin, b = 0.4): the fixed stop ended at 30, 45 and 25
-  blocks with the adaptive curve 0.49, 0.028 and 0.23 of its peak off
-  that of 80 blocks. The adaptive stop ran to its cap of 60 on all
-  three, 1.8e-3, 3.6e-2 and 2.9e-3 off, and said so (0.03 to 0.49
-  between checks).
+  trimer on 6, one spin, b = 0.4), first read with the omega0 of the
+  poles and no edge: the fixed stop ended at 30, 45 and 25 blocks with
+  the adaptive curve 0.49, 0.028 and 0.23 of its peak off that of 80
+  blocks, and the adaptive stop ran to its cap of 60 on all three
+  (0.03 to 0.49 between checks). With the edge and the omega0 of the
+  result (the last hopping here), the adaptive stop ends at 35, 45 and
+  35 blocks, below 5e-5, 2e-4 and below 5e-5 off 80 blocks, and the
+  poles of the fixed stop are below 5e-5, 2e-4 and 7e-4 off.
 - The dimer of the tests through `cluster_poles`, with its join
-  (w_join 0.287, D = 0.5): the stop fires, at 35 and 30 blocks against
-  25 and 25 fixed, 3.1 s against 2.4 s. Below |w| = 0.25 the adaptive
-  curve at the stop is 1e-4 off that of 80 blocks. Nearer the band edge
-  it is not converged in nkry at all: 0.037 off below 0.45 and 0.11 at
-  0.5, and 80 and 120 blocks with no stop differ by 0.10 at |w| = 0.84,
-  where the fixed curves of 25 and 120 blocks agree to 5e-5. The TASK
-  lines there (|w| = 0.5 to 1.75) have residuals of 0.01 to 0.29 at r of
-  0.03 to 0.4, so their adaptive widths are about their residual: the
-  gate at five widths passes them, the pure rule gives the same curves,
-  and the gate at one width moves too (0.039 between 80 and 120 blocks).
-  The stop accepted a stall of two checks (4.7e-4 and 1.1e-4) after
-  which these lines moved again. Open, for the coordinator: a gate
-  passes a line whose residual is a fraction of its width while the
-  curve at that width still moves.
+  (w_join 0.287, D = 0.5): the stop fired at 35 and 30 blocks, its
+  curve 1e-4 off that of 80 blocks below |w| = 0.25 and 0.11 off at
+  the band edge, where 80 and 120 blocks differed by 0.10. That 0.11 was
+  read with the omega0 of the stop in play, see the next item.
+
+The design that followed (a Fable designer, scripts and logs in the
+scratch folder `edge_design` of 2026-12-20, its patched tree on D22)
+found two things. First, the stop read another curve than the result:
+`adaptive_change` took omega0 from the smallest TASK pole with a share,
+about 0.15 on the test dimer, while the result takes the scale of the
+last shell of the tail, 2.8e-3 to 4.7e-3. omega0 floors every width, so
+the stop saw widths of 0.30 at |w| = 0.5 where the result has 0.015 to
+0.1, and it accepted a curve it never drew. With the omega0 of the
+result and the gate alone the stop never fires: the curve still moves by
+0.15 to 0.20 above the largest hopping hmax. Second, the lines there are
+groups of levels the Krylov space has not resolved, whose signed slopes
+cancel: a Ritz pole at -0.842 has r = 0.036 where its two members have
+0.125 and 0.150, so it is drawn 2 to 3 times too tall. Their residual,
+1.5 to 3.6 widths, overlaps that of the right Zeeman poles, 2.3 to 3.5,
+so no bound of the residual gate separates them.
+
+The rule. After the gate, no pole at or above
+`zaverage.EDGE_HOPPINGS` = 1 times hmax is narrowed
+(`task_sensitivity(edge=)`), hmax the largest hopping of the Wilson
+chain of the head (of the whole chain on TASK alone); the result carries
+it as `task_edge`. The stop broadens with the omega0 of the result,
+never one read from the poles: T/4 at T > 0, and at T = 0 the scale of
+the last shell of the tail with a join, the last hopping with none
+(`_TaskStop(omega0=)`, `tip_task_poles(omega0=)`); omega0 joins the key
+of a TASK result. `krylov["edge"]` and `krylov["edge_share"]`, the
+weight share of the poles above the edge with r < 1, are information
+with no warning. Measured with it, on the design:
+
+- The windows of the tables above sit below the edge (hmax is 0.63 on
+  the head of three spins), so they keep what the gate at five widths
+  gained; the design read 0.114, 0.104, 0.044, 0.046 on the Zeeman step
+  at nkry 40, 60, 100, 200 and 0.0072 to 0.0130 on the head.
+- The test dimer through `cluster_poles` at nkry 90: all four twists
+  stop at 35 to 50 blocks and end 1.2e-5 to 8.1e-5 off 120 blocks at
+  every energy, where before two ended converged at 0.18 and 0.11 off
+  and two ran to the cap. Other dimers (seeds 1 to 3, D = 1,
+  Lambda = 3, Gamma = 0.2) stop at 35 to 70 blocks, at most 4.5e-5 off.
+- The margin: 0.7 to 1.0 hmax give the same windows; 1.4 hmax already
+  fails (8e-3 off on the dimer at D = 1).
+- With no join, the dimer head stops at 35 and 45 blocks, 8.9e-7 off
+  120 blocks; the 0.49 of the first item was the omega0 of the poles and
+  the lines above the edge.
+
+Open for the author: the residual condition of the stop
+(`TASK_RESIDUAL`) fails in 3 of 10 such dimer runs whose curve is within
+4e-5, because the adaptive stop now ends later, so those runs report
+converged False and warn naming nkry. It stays as it is, a run that is
+not certified is warned (the coordinator's decision of 2026-12-20).
 - Three spins on a metal (spin route, the head of 7 Wilson sites at
   maxm 64, m = 3, keep 200), where the certificate only observes: the
-  adaptive change at the last check is 4.9e-2 at nkry 60 and 2.6e-2 at
-  120, so an adaptive call reports converged False and warns naming
-  nkry, where the fixed curve moved by 2e-6 and 6e-8. The observer forms
-  slopes at the last two checks only (`slopes_from`); with slopes at
-  every check the call took 68.5 s at nkry 120, now 28.8 s against
-  15.7 s fixed (16.6 s against 9.8 s at nkry 60).
+  adaptive change at the last check is 4.3e-2 at nkry 60 and 2.5e-2 at
+  120 with the edge (4.9e-2 and 2.6e-2 before it), so an adaptive call
+  reports converged False and warns naming nkry, where the fixed curve
+  moved by 2e-6 and 6e-8; the design found the same on a head of 10
+  Wilson sites at maxm 96 (6.2e-2 at nkry 60, 3.2e-2 at 90). The
+  observer forms slopes at the last two checks only (`slopes_from`);
+  with slopes at every check the call took 68.5 s at nkry 120, now
+  26.7 s against 14.4 s fixed (15.3 s against 9.0 s at nkry 60). The
+  dimer through `cluster_poles` at nkry 60 takes 3.2 s adaptive (45 and
+  35 blocks) against 2.3 s fixed (25 and 25).
 
 `window_sens` on the eight twists of the head: 0.85 to 0.99 for the
 tail and 0.63 to 0.87 for TASK. The window holds the pinned steps near
@@ -1027,10 +1075,9 @@ At the gap edge adaptive broadening gives nothing on TASK alone (phase
 0: 1.270 fixed and 1.256 adaptive), since every pole there follows the
 mesh in xi; `zaverage_stm_spectrum` says so in its docstring.
 
-Left for phase 5, besides its own items: the TASK lines near and above
-the band edge of a cluster head, whose adaptive curve does not converge
-in nkry while the gate passes them (the Krylov stop above); the bound of
-the gate and the cost of the adaptive stop at production sizes; the head case at the size of
+Left for phase 5, besides its own items: the false alarms of
+`TASK_RESIDUAL` under the adaptive stop (above); the bound of the gate
+and the cost of the adaptive stop at production sizes; the head case at the size of
 `docs/new_methods/kondo_nrg_mps/README.md` (12 Wilson sites, maxm 160,
 keep 1600, nkry 90 and 150; about 45 minutes per twist, so a Triton
 array of eight twists); the slopes of a truncated head, which no

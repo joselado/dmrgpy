@@ -320,7 +320,8 @@ def stops():
     blocks; then through cluster_poles, with its join, on the dimer of
     tests/test_nrg_adaptive_task.py at nkry 60, adaptive and fixed, and on
     three spins the certificate of the spin route (an observer), with the
-    time of each call."""
+    time of each call. The adaptive curve has the omega0 of the result
+    (the last hopping with no join) and the edge (EDGE_HOPPINGS)."""
     sys.path.insert(0, os.path.join(HERE, "..", "..", "tests"))
     from dmrgpy import nrgclustermps as ncm, wilsonchain
     from test_impurity_cluster_nrg import CLUSTERS
@@ -328,13 +329,14 @@ def stops():
     grid = np.concatenate([-np.geomspace(2.0, 1e-3, 120),
                            np.geomspace(1e-3, 2.0, 120)])
 
-    def acurve(p):
+    def acurve(p, w0, hmax):
+        """The adaptive curve of the stop and of the result: omega0 the
+        last hopping (no join), no pole above the edge narrowed."""
         om, wt = np.asarray(p["omega"]), np.asarray(p["weight"])
         r = za.pole_sensitivity(om, p["slope"])[0]
-        w0 = ns._curve_omega0(om, 0.0, None, None, True)
         g = za.task_sensitivity(om, r, np.asarray(p["residual"]), B_KERNEL,
-                                w0)
-        return ns.curve(grid, om, wt, T=0.0, b=B_KERNEL, sens=g)
+                                w0, edge=za.EDGE_HOPPINGS*hmax)
+        return ns.curve(grid, om, wt, T=0.0, b=B_KERNEL, sens=g, omega0=w0)
     kw = dict(Lambda=2.0, band=(-0.5, 0.5), z=0.3, mesh="zp")
     eps, t = wilsonchain.wilson_chain(14, **kw)
     de, dt = wilsonchain.wilson_chain_dz(14, **kw)
@@ -351,10 +353,11 @@ def stops():
         inp = ncm._head_task_inputs(c, [0], derivative=d)
         x = dict(inp["spins"][0][0], Ms=inp["Ms"], Ws=inp["Ws"],
                  Wd=inp["Wd"])
-        ref = acurve(nrgmps.task_poles_from_inputs(x, nkry=80))
+        w0, hmax = inp["t_last"], inp["hmax"]
+        ref = acurve(nrgmps.task_poles_from_inputs(x, nkry=80), w0, hmax)
         for adaptive in (False, True):
-            st = ncm._TaskStop(inp["hmax"], ncm.TASK_TOL, None, None, "fade",
-                               0.0, B_KERNEL, adaptive=adaptive)
+            st = ncm._TaskStop(hmax, ncm.TASK_TOL, None, None, "fade",
+                               0.0, B_KERNEL, adaptive=adaptive, omega0=w0)
             p = nrgmps.task_poles_from_inputs(x, nkry=60, stop=st,
                                               every=ncm.TASK_EVERY)
             st(p)
@@ -365,7 +368,8 @@ def stops():
                       p["stopped"], [(k["blocks"], round(k["change"], 5),
                                       round(k["change_fixed"], 5))
                                      for k in st.checks],
-                      np.max(np.abs(acurve(p) - ref))/np.max(np.abs(ref))),
+                      np.max(np.abs(acurve(p, w0, hmax) - ref))
+                      /np.max(np.abs(ref))),
                   flush=True)
     import time
     args = (hcluster(CLUSTERS["dimer"]), [1.0, 0.0], 0.09, {"o0": 0})

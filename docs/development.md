@@ -9447,23 +9447,38 @@ plan only.
   before costs what it did. The observer of the spin route, which stops
   nothing, forms them at its last two checks only (`slopes_from`). The
   fixed curve moved by 1.3e-4 between checks where the adaptive one
-  moved by 2e-3 to 1.8e-2. On the test dimer through `cluster_poles`
-  the adaptive stop fires at 35 and 30 blocks (25 fixed), its curve
-  1e-4 off 80 blocks below half the band and 0.11 off at the band edge,
-  where the curve does not converge in nkry (the plan, "Phase 4,
-  measured", open); on three spins the observer reports converged False
-  at nkry 60 and 120. `_change_text` words an adaptive change read at
-  one check only.
+  moved by 2e-3 to 1.8e-2. The stop broadens with the omega0 of the
+  result, never one read from the poles (`_TaskStop(omega0=)`, required
+  with adaptive): `_task_args` passes T/4 at T > 0 and the last shell
+  of the tail at T = 0 (the tail is solved in phase A), `head_tail_poles`
+  of the spin route the same, and a direct `tip_task_poles` or
+  `head_task_poles` with no omega0 the last hopping of the head
+  (`_last_hopping`, `t_last` in the saved inputs). `_change_text` words
+  an adaptive change read at one check only.
+- The edge. After the gate, no pole at or above
+  `zaverage.EDGE_HOPPINGS` times the largest hopping of the Wilson chain
+  of the head is narrowed (`task_sensitivity(edge=)`): the stop takes it
+  from its hmax, the results carry it as `task_edge` (phase A of the
+  cluster route, `head_task_poles` on the spin route) for `_gated`,
+  `didv_from_twists`, `stm_spectrum` and `get_stm_spectrum`, and
+  `zaverage_stm_spectrum` takes it from the chain. The lines there are
+  unresolved groups whose signed slopes cancel, and their residual
+  overlaps that of right poles, so the gate cannot tell them apart (the
+  plan, "Phase 4, measured"). `krylov["edge"]` and
+  `krylov["edge_share"]` (the weight share above the edge with r < 1)
+  are information. With it the test dimer stops at 35 to 50 blocks,
+  1.2e-5 to 8.1e-5 off 120 blocks at every energy.
 - The keys and the deferred route. The key of a TASK result
-  (`_tip_task_key`) carries ("slopes", b_min) when the inputs carry the
-  derivative arrays, appended only then, so that the key, the inputs and
+  (`_tip_task_key`) carries ("slopes", b_min, omega0) when the inputs
+  carry the derivative arrays, appended only then, so that the key, the inputs and
   the pending object of a call without adaptive are those of before. The
   inline cache of `tip_task_poles` adds a digest of the terms of the
   derivative (`_operator_digest`): with the flag alone a second
   derivative on one head got the slopes of the first. The phase dict
-  holds `adaptive`, `dz` and `b_min` only with adaptive, as the pending
-  object holds the constants of the slopes, the gate and the widths
-  (`_FINISH_ADAPTIVE`, with `GATE_WIDTHS` and `KERNEL_CUT`) only then. An adaptive call on a head without
+  holds `adaptive`, `dz`, `b_min` and `task_edge` only with adaptive,
+  as the pending object holds the constants of the slopes, the gate and
+  the widths (`_FINISH_ADAPTIVE`, with `GATE_WIDTHS`, `EDGE_HOPPINGS`
+  and `KERNEL_CUT`) only then. An adaptive call on a head without
   derivatives (a chain given by hand, no `wilson_dz`) warns,
   saves no arrays, and finishes with r = 1 on every TASK pole and a
   second warning.

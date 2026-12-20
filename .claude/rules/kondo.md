@@ -1932,17 +1932,34 @@ the maximum over all energies, which sits in the tail of a head. The
 Krylov stop of an adaptive call reads the change of the ADAPTIVE curve,
 with the slopes of each check from the first check where the fixed curve
 passes on; do NOT go back to the fixed curve at b, which moved by 1.3e-4
-where the adaptive curve moved by 2e-3 to 1.8e-2. The stop is no
-certificate near the band edge yet: on the test dimer it fired at 35
-blocks with its curve 0.11 off 80 blocks there (1e-4 below half the
-band), the TASK lines above the band having residuals about their
-adaptive width, which the gate passes (open). The gate reads b, so
+where the adaptive curve moved by 2e-3 to 1.8e-2. The stop reads the
+curve of the result: its omega0 is the one the result is broadened
+with (T/4 at T > 0; at T = 0 the last shell of the tail with a join,
+the last hopping without), never one read from the poles
+(`_TaskStop(omega0=)`, required with adaptive); do NOT read omega0 of
+the stop from the poles. The smallest TASK pole with a share was 0.15
+on the test dimer where the result reads 2.8e-3 to 4.7e-3, so the stop
+saw widths of 0.30 at |w| = 0.5 where the result has 0.015 to 0.1, and
+the 0.11 off at the band edge that phase 4 first reported was read with
+that omega0 in play. No TASK pole at or above `zaverage.EDGE_HOPPINGS`
+= 1 times the largest hopping of the Wilson chain of the head is
+narrowed (`task_sensitivity(edge=)`, `task_edge` on the result): the
+lines there are unresolved groups whose signed slopes cancel (r = 0.036
+for a pole whose two members have 0.125 and 0.150, drawn 2 to 3 times
+too tall), and their residual (1.5 to 3.6 widths) overlaps that of the
+right Zeeman poles (2.3 to 3.5), so no bound of the gate separates them.
+With the edge the test dimer stops at 35 to 50 blocks over four twists,
+1.2e-5 to 8.1e-5 off 120 blocks at every energy; 0.7 to 1.0 hmax give
+the same windows, 1.4 hmax already fails. Open for the author:
+`TASK_RESIDUAL` fails in 3 of 10 such dimer runs whose curve is within
+4e-5, so they report converged False and warn naming nkry; it stays as
+it is (the coordinator's decision of 2026-12-20). The gate reads b, so
 the results carry the raw r and the residual (0 for a tail pole) and the
 gate is applied where they are broadened. The seed of a hand-over shell is the block
 matrix of dH/dx (`handover_shell(dH=)`, `StartShell.D`), with the flip
 rule +1 at any field; with a complete basis the tail is the exact route
-to 1.6e-12. The key of a TASK result carries ("slopes", b_min) only when
-its inputs carry the derivative arrays, so a key, the inputs and a
+to 1.6e-12. The key of a TASK result carries ("slopes", b_min, omega0)
+only when its inputs carry the derivative arrays, so a key, the inputs and a
 pending object without adaptive are those of before (checked with
 `np.array_equal`, 4348 arrays); do NOT append the flag always. The inline
 cache of a head also keys a digest of the derivative, since slopes
