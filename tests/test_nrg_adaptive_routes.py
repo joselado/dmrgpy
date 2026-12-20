@@ -11,7 +11,9 @@ import numpy as np
 import pytest
 
 from dmrgpy import nrgspectral as ns
-from test_nrg_adaptive_slopes import _modes
+from dmrgpy import wilsonchain as wc
+from test_nrg_adaptive_slopes import (_modes, _raw_poles, _sens_error,
+                                      tilted)
 
 ZS = np.array([0.3 + 0.05j, -0.02 + 0.01j, 0.003 + 0.002j, 0.1 + 0.3j,
                -0.4 + 0.2j])
@@ -103,3 +105,143 @@ def test_stm_spectrum_gives_one_curve_on_every_store():
              for store in ("full", "lean", "disk")}
     for store in ("lean", "disk"):
         assert _close(A[store], A["full"], 1e-12), store
+
+
+H = 1e-4
+
+
+def test_three_baths_give_the_motion_of_their_poles(monkeypatch):
+    """keep None, so the poles at nearby twists are the same transitions
+    and their motion is exact: three baths on one orbital, the
+    interleaved step with the twists channel_twists(z, 3), a density of
+    states on the second chain and one chain of one site (a length per
+    bath). At z = 5/6 the twist of the second chain wraps to 0, so its
+    derivative is the one from below, and the motion is the backward
+    difference."""
+    _raw_poles(monkeypatch)
+    z = 5/6.
+    assert ns.channel_twists(z, 3)[1] == 0.0
+
+    def run(zz, **kw):
+        return ns.impurity_poles(_cluster(1, v=0, v2=0, v3=0),
+                                 (0.05, 0.03, 0.04), n=(2, 2, 1),
+                                 Lambda=2.0, D=1.0, z=zz, keep=None,
+                                 dos=(None, tilted, None), su2=False,
+                                 bins_per_decade=None, **kw)
+    r = run(z, adaptive=True)
+    err = _sens_error(r, run(z - H), run(z - 2*H), H, 2.0, backward=True)
+    assert err < 1e-6, err
+
+
+def test_two_spin_channels_on_the_pair_step_give_the_motion_of_their_poles(
+        monkeypatch):
+    """channel_poles on the pair step at keep None: one spin with two
+    Kondo channels, a seed per chain (the start shell holds the first
+    site of both), and the motion of the poles at z +- h."""
+    _raw_poles(monkeypatch)
+    sz, sp = np.diag([0.5, -0.5]), np.array([[0.0, 1.0], [0.0, 0.0]])
+    z = 0.4
+
+    def run(zz, **kw):
+        return ns.channel_poles(np.zeros((2, 2)), [1, -1], [(sz, sp)]*2,
+                                [0.3, 0.2], n=3, Lambda=2.0, z=zz, mesh="zp",
+                                keep=None, step="pair", bins_per_decade=None,
+                                **kw)
+    r = run(z, adaptive=True)
+    err = _sens_error(r, run(z + H), run(z - H), H, 2.0)
+    assert err < 1e-6, err
+
+
+@pytest.mark.parametrize("K,step", [(2, "pair"), (2, "interleaved"),
+                                    (3, "interleaved")])
+def test_a_hamiltonian_that_is_its_own_derivative_with_several_baths(
+        K, step):
+    """dz = 2 (eps, t) on a cluster of zero energy with two or three
+    baths: dH/dx = 2 H, so every shell has d = 2 e exactly under
+    truncation. It holds the uncut shell inside a pair, the annihilators
+    of the other chains carried as O x 1, a chain that ends before the
+    others (three baths, a length per chain) and the centering."""
+    no = 2
+    v = dict(v=0, v2=1) if K == 2 else dict(v=0, v2=1, v3=0)
+    st = _cluster(no, H=np.zeros((4**no, 4**no)), **v)
+    zs = ns.channel_twists(0.3, K)
+    if step == "pair":
+        ch = [wc.wilson_chain(12, Lambda=2.5, band=(-0.7, 1.0), dos=tilted,
+                              z=0.3, mesh="zp")]*2
+        eps, t = ns._interleave(ch)
+        chan = None
+    else:
+        lens = (12, 12) if K == 2 else (12, 10, 4)
+        ch = [wc.wilson_chain(m, Lambda=2.5, band=(-0.7, 1.0), dos=tilted,
+                              z=za, mesh="zp") for m, za in zip(lens, zs)]
+        eps, t, chan = ns.merge_chains(ch)
+        chan = list(range(K)) + list(chan)
+    tD = [0.07, 0.05, 0.06][:K]
+    eps = np.concatenate([[c[0][0] for c in ch], eps])
+    hops = np.concatenate([tD, t])
+    shells = ns.iterate(st, eps, hops, keep=60, flip=True, step=step,
+                        channels=chan, dz=(2*eps, 2*hops))
+    assert any(np.any(sh.nk[l] < len(sh.e[l])) for sh in shells
+               for l in sh.e) # it does truncate
+    err = max(np.max(np.abs(sh.d[l] - 2*sh.e[l]))/sh.omega
+              for sh in shells for l in sh.e if len(sh.e[l]))
+    assert err < 1e-10, err
+
+
+@pytest.mark.parametrize("T", [0.0, 1e-2])
+@pytest.mark.parametrize("K,step", [(2, "pair"), (3, "interleaved")])
+def test_a_bath_at_zero_coupling_leaves_the_poles_of_the_others(T, K, step):
+    """keep None: a last bath at Gamma = 0 on the same chains is decoupled
+    from the cluster, so the poles of the cluster and their
+    sensitivities are those of the run without it (resolvents of W and
+    of W r), at T = 0 and T > 0. Two baths against one on the pair
+    step, and three against two on the interleaved step, the chains and
+    their derivatives given by hand at the twists of the larger run."""
+    L, z, n = 2.0, 0.3, 2
+    if K == 2:
+        big = _cluster(2, v=0, v2=1)
+        small = _cluster(2, v=0)
+        zs = [z, z]
+    else:
+        big = _cluster(1, v=0, v2=0, v3=0)
+        small = _cluster(1, v=0, v2=0)
+        zs = ns.channel_twists(z, 3)
+    kw = dict(Lambda=L, D=1.0, keep=None, T=T, su2=False,
+              bins_per_decade=None, adaptive=True)
+    ch = [wc.wilson_chain(n, Lambda=L, band=(-0.7, 1.0), dos=tilted, z=za,
+                          mesh="zp") for za in zs]
+    dch = [wc.wilson_chain_dz(n, Lambda=L, band=(-0.7, 1.0), dos=tilted,
+                              z=za, mesh="zp") for za in zs]
+    G = (0.05, 0.03, 0.04)[:K - 1]
+    if K == 2: # the pair step takes one chain for both baths
+        rs = ns.impurity_poles(small, G[0], n=n, wilson=ch[0],
+                               wilson_dz=dch[0], **kw)
+        rb = ns.impurity_poles(big, G + (0.0,), n=n, wilson=ch[0],
+                               wilson_dz=dch[0], step=step, **kw)
+    else: # the decoupled third chain of one site
+        rs = ns.impurity_poles(small, G, n=n, wilson=ch[:2],
+                               wilson_dz=dch[:2], step=step, **kw)
+        ch[2] = (ch[2][0][:1], ch[2][1][:0])
+        dch[2] = (dch[2][0][:1], dch[2][1][:0])
+        rb = ns.impurity_poles(big, G + (0.0,), n=n, wilson=ch,
+                               wilson_dz=dch, step=step, **kw)
+    assert np.any(np.abs(rs.sens - 1.0) > 0.1) # not all on the mesh
+    for name in small.ops:
+        assert _close(_resolvents(rb, name), _resolvents(rs, name), 1e-11)
+
+
+@pytest.mark.parametrize("T", [0.0, 2e-2])
+def test_impurity_didv_of_two_baths_with_the_second_at_zero_coupling(T):
+    """The adaptive dI/dV of a cluster with two baths, the second at
+    Gamma = 0, is that of the cluster with one bath: on the pair step
+    impurity_didv builds the same chain at every twist for both runs."""
+    es = np.linspace(-0.3, 0.3, 31)
+    kw = dict(nz=2, b=0.3, n=2, Lambda=2.0, D=1.0, keep=None, su2=False,
+              adaptive=True)
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        _, one, _ = ns.impurity_didv(es, _cluster(2, v=0), 0.05, T, **kw)
+        _, two, _ = ns.impurity_didv(es, _cluster(2, v=0, v2=1),
+                                     (0.05, 0.0), T, step="pair", **kw)
+    for name in one:
+        assert _close(two[name], one[name], 1e-11), name
