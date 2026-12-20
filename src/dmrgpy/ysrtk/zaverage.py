@@ -130,6 +130,20 @@ def log_gaussian(x, xp, b):
             /(b*x*np.sqrt(np.pi)))
 
 
+def crossover(xp, b, omega0):
+    """h of the module docstring at the poles xp >= 0: 1 at or above
+    omega0, exp(-(ln(xp/omega0)/b)^2) below, b one width or one per pole.
+    It is the expression of _half_line_kernel and
+    _sparse_half_line_density; a change goes into the three
+    (nrgspectral.spin_curve reads it for the Gaussian part of a
+    commutator)."""
+    xp = np.asarray(xp, dtype=float)
+    with np.errstate(divide="ignore"):
+        return np.where(xp >= omega0, 1.0,
+                        np.exp(-(np.log(np.maximum(xp, 1e-300)/omega0)
+                                 /b)**2))
+
+
 def _half_line_kernel(xg, xp, b, omega0):
     """K = h lg + (1 - h) gauss of the module docstring at the points xg
     (a column) and the poles xp, formed column by column class: h == 1

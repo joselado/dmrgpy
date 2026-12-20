@@ -233,8 +233,9 @@ def spin_cluster_shell(ns=1, site=None, Js=0.5, JK=0.2, B=0.0, U=0.0,
     the tip and the one Kondo coupled. operators="tip" gives the two
     vertices "up" and "dn" of ysr.tunneling_operators (X^dag_sigma, with
     U); "ldos" gives f^dag_{0 sigma}, the local density of states of the
-    first Wilson site. omega is the scale of the shell, for its
-    truncation.
+    first Wilson site; "spin" gives "Sz" and "S+", S^z and S^+ of the
+    spin site, whose spectra are those of the commutator (spectral_poles,
+    spin_spectrum). omega is the scale of the shell, for its truncation.
 
     project=k keeps only the k lowest states of the bare spin chain (the
     shortcut of the plan's section on where exact NRG stops: the cut
@@ -296,9 +297,9 @@ def cluster_shell(Hc, s2, Sz, Sp, JK=0.2, U=0.0, eps0=0.0, omega=1.0,
     spin under the tip, which is also the one coupled by JK S.s_0 to the
     first Wilson site (onsite energy eps0). operators, omega: see
     spin_cluster_shell."""
-    if operators not in ("tip", "ldos"):
-        raise ValueError("operators must be \"tip\" or \"ldos\", got %r"
-                         % (operators,))
+    if operators not in OPERATORS:
+        raise ValueError("operators must be \"tip\", \"ldos\" or \"spin\", "
+                         "got %r" % (operators,))
     m = Hc.shape[0]
     I4 = np.eye(4)
     cl = _local_site()
@@ -312,15 +313,31 @@ def cluster_shell(Hc, s2, Sz, Sp, JK=0.2, U=0.0, eps0=0.0, omega=1.0,
     H = H + JK*(S_z @ szl + 0.5*(S_p @ spl.T + S_m @ spl))
     one = np.eye(4*m)
     cd = {s: c[s].T for s in (1, -1)}
-    if operators == "tip":
-        ops = {"up": 0.5*(cd[1] @ (U*one + S_z) + cd[-1] @ S_p),
-               "dn": 0.5*(cd[1] @ S_m + cd[-1] @ (U*one - S_z))}
+    if operators == "spin":
+        ops, shift = spin_operators(S_z, S_p)
     else:
-        ops = {"up": cd[1], "dn": cd[-1]}
-    shift = {"up": (1, 1), "dn": (1, -1)}
+        if operators == "tip":
+            ops = {"up": 0.5*(cd[1] @ (U*one + S_z) + cd[-1] @ S_p),
+                   "dn": 0.5*(cd[1] @ S_m + cd[-1] @ (U*one - S_z))}
+        else:
+            ops = {"up": cd[1], "dn": cd[-1]}
+        shift = {"up": (1, 1), "dn": (1, -1)}
     labels = [(_NLOC[a], int(s2[k]) + _S2LOC[a])
               for k in range(m) for a in range(4)]
     return _shell_from_dense(H, labels, c, ops, shift, omega, info=info)
+
+
+OPERATORS = ("tip", "ldos", "spin") # the operators of cluster_shell
+
+
+def spin_operators(S_z, S_p, name=""):
+    """The two operators of the spectrum of a spin and their shifts:
+    name + "Sz", S^z (shift (0, 0)), and name + "S+", S^+ (shift (0, 2)),
+    the matrices S_z and S_p as given. Both keep the fermion parity, so
+    spectral_poles gives the spectrum of their commutator and its halves
+    (spin_spectrum reads them)."""
+    return ({name + "Sz": S_z, name + "S+": S_p},
+            {name + "Sz": (0, 0), name + "S+": (0, 2)})
 
 
 def tunneling_tips(u, b, Sz, Sp):
@@ -1299,6 +1316,90 @@ def density_matrices(shells, T=0.0, deg_tol=DEG_TOL):
     return R, wD
 
 
+def _even(shift):
+    """Whether an operator of this shift keeps the fermion parity: its
+    change of charge (shift[0], or shift itself for the dQ of an
+    nrgsu2.SU2Start) is even, as for a spin or a density. Such an
+    operator is bosonic: its spectrum is that of the commutator, and the
+    two halves of its weights are kept apart (spectral_poles)."""
+    dq = shift if np.ndim(shift) == 0 else shift[0]
+    return int(dq) % 2 == 0
+
+
+def _check_even_route(gap, bound, delta, info):
+    """The refusals of spectral_poles for an operator that keeps the
+    fermion parity (a spin): its spectrum is offered on a normal metal
+    only, not on the gapped bath of nrgpairing (gap, bound, the pairing
+    delta of Route B, or a start shell in the rotated frame of Route A or
+    with the labels of Route B)."""
+    info = info or {}
+    if ((gap is not None and float(gap) > 0.0) or bound is not None
+            or delta is not None or "frame" in info
+            or info.get("charge_mod") is not None):
+        raise ValueError("the spectrum of an operator that keeps the fermion "
+                         "parity (a spin) is offered on a normal metal only, "
+                         "not on a gapped bath (gap=, bound=, delta=, or a "
+                         "shell of nrgpairing)")
+
+
+def _sums(ops, shift):
+    """The sums of the Lehmann sum, (key, name, part) for every operator:
+    an odd operator has one, (name, name, "anti"), the anticommutator; an
+    even one three, the commutator (name, name, "comm") and its two
+    halves ((name, "particle"), name, "particle") and ((name, "hole"),
+    name, "hole")."""
+    out = []
+    for name in ops:
+        if _even(shift[name]):
+            out += [(name, name, "comm"),
+                    ((name, "particle"), name, "particle"),
+                    ((name, "hole"), name, "hole")]
+        else:
+            out.append((name, name, "anti"))
+    return out
+
+
+def _halves(name, P, H):
+    """The three weights of an even operator from its particle half P and
+    its hole half H (spectral_poles): {key: weight}, the commutator under
+    name itself."""
+    return {name: P - H, (name, "particle"): P, (name, "hole"): H}
+
+
+def _half_rules(start, R0):
+    """The exact totals of the two halves of every even operator,
+    {name: (Tr R0 O^dag O, Tr R0 O O^dag)}, from its blocks {(out, in):
+    <out|O|in>} on the start shell and the density matrix R0 there
+    ({lab: matrix}, every state of the shell)."""
+    out = {}
+    for name, blocks in start.ops.items():
+        if not _even(start.shift[name]):
+            continue
+        p = h = 0.0
+        for (lo, li), M in blocks.items():
+            if li in R0:
+                p += float(np.sum(M*(M @ R0[li])))
+            if lo in R0:
+                h += float(np.sum(M*(R0[lo] @ M)))
+        out[name] = (p, h)
+    return out
+
+
+def _means(start, R0):
+    """<O> = Tr R0 O of every even operator from its diagonal blocks on
+    the start shell, {name: mean}: zero for an operator that changes the
+    labels (S^+). It is the mean of the operator whose poles are summed,
+    also on a projected or cut shell, where [S^+, S^-] = 2 S^z does not
+    hold for the stored blocks."""
+    out = {}
+    for name, blocks in start.ops.items():
+        if not _even(start.shift[name]):
+            continue
+        out[name] = float(sum(np.sum(R0[li]*M.T) for (lo, li), M
+                              in blocks.items() if lo == li and li in R0))
+    return out
+
+
 R_BINS = 32 # geometric bins of r between R_MIN and R_MAX (adaptive)
 CELL_FLUSH = 1 << 20 # _Cells sums its pending cells past this many
 
@@ -1765,16 +1866,23 @@ class _Lean(object):
 
     With dev (nrgdevice) the products of Z run on the device from the
     eigenvectors there (trim's Ud), and the discarded pairs are binned
-    there; what is stored stays on the host."""
+    there; what is stored stays on the host.
+
+    The discarded pairs of an even operator (even, the names of those
+    operators; _even) are binned in three sums, keyed (n, key) as the
+    sums of _sums: the commutator M^2 (x_b - x_a), and its halves M^2 x_b
+    and M^2 x_a, b the state it starts from. They never run on the
+    device (spectral_poles takes the host for them)."""
 
     def __init__(self, T, mesh=None, spill=None, dev=None, cells=False,
-                 floor_omega=0.0):
+                 floor_omega=0.0, even=()):
         """cells: the discarded pairs binned in (frequency, r) cells with
         the slopes of each shell (adaptive broadening), r = 1 on a shell
         below floor_omega (SLOPE_FLOOR)."""
         self.T, self.mesh, self.spill = float(T), mesh, spill
         self.dev = dev
         self.cells, self.floor_omega = cells, floor_omega
+        self.even = frozenset(even)
         self.bins = {} # (n, name) -> _Collector of the discarded pairs
         self.bytes = 0 # what the trimmed shells hold
         self.files = [] # the _Spilled shells, closed by spectral_poles
@@ -1844,12 +1952,19 @@ class _Lean(object):
                     else:
                         # the bins of w depend on (lo, li) only, so the
                         # operators share them, one bincount each
-                        W = D*(D*x[li][None, :] + x[lo][:, None]*D)
-                        col = self.bins.get((n, name))
-                        if col is None:
-                            col = self.bins[(n, name)] = _Collector(
-                                self.mesh[0], self.mesh[1], None,
-                                *self.mesh[2:], cells=self.cells)
+                        if name in self.even:
+                            Ws = _halves(name, D*(D*x[li][None, :]),
+                                         x[lo][:, None]*D*D)
+                        else:
+                            Ws = {name: D*(D*x[li][None, :]
+                                           + x[lo][:, None]*D)}
+                        W = Ws[name]
+                        for key in Ws:
+                            if (n, key) not in self.bins:
+                                self.bins[(n, key)] = _Collector(
+                                    self.mesh[0], self.mesh[1], None,
+                                    *self.mesh[2:], cells=self.cells)
+                        col = self.bins[(n, name)]
                         if (lo, li) not in idx or len(idx[(lo, li)]) != W.size:
                             w = e[lo][ko:, None] - e[li][None, ki:]
                             if self.cells:
@@ -1861,7 +1976,9 @@ class _Lean(object):
                                                                r.ravel())
                             else:
                                 idx[(lo, li)] = col.index(w.ravel())
-                        col.add_indexed(idx[(lo, li)], W.ravel())
+                        for key, Wk in Ws.items():
+                            self.bins[(n, key)].add_indexed(idx[(lo, li)],
+                                                            Wk.ravel())
                 lean[name][(lo, li)] = (np.array(M[:ko, ki:]),
                                         np.array(M[ko:, :ki]), DD)
         store = dict(UK=UK, Z=Z, ops=lean)
@@ -2042,51 +2159,73 @@ def _lean_poles(shells, start, lean, T, deg_tol, bins_per_decade, w_min,
     # and their bins are the same for every operator, so binned they are
     # computed once per shell (idx); the poles of each operator are added
     # in the order of the full route
-    by_op = {name: _Collector(bins_per_decade, w_min, w_max, gap, gap_bins,
-                              cells=cells)
-             for name in start.ops}
+    sums = _sums(start.ops, start.shift)
+    by_op = {key: _Collector(bins_per_decade, w_min, w_max, gap, gap_bins,
+                             cells=cells)
+             for key, name, part in sums}
+    names = [name for key, name, part in sums if key == name]
     for n, sh in enumerate(shells):
         idx = {}
         if n == N:
             counts = None if bound is None else bound(sh.e)
             dN = getattr(sh, "d", None)
-            for name, col in by_op.items():
+            for name in names:
                 for (lo, li), M in sh.ops[name].items():
-                    W = M*(M @ RN[li] + RN[lo] @ M)
-                    if counts is not None:
-                        W = _take_peaks(col, sh.e, lo, li, W, counts)
-                    if not binned:
-                        w = sh.e[lo][:, None] - sh.e[li][None, :]
-                        r = _sens(dN, n, lo, li, w, slopes)
-                        col.add(w.ravel(), W.ravel(),
-                                None if r is None else r.ravel())
-                        continue
-                    if (lo, li) not in idx or len(idx[(lo, li)]) != W.size:
-                        w = sh.e[lo][:, None] - sh.e[li][None, :]
-                        if cells:
+                    if _even(start.shift[name]):
+                        Ws = _halves(name, M*(M @ RN[li]), M*(RN[lo] @ M))
+                    else:
+                        Ws = {name: M*(M @ RN[li] + RN[lo] @ M)}
+                    for key, W in Ws.items():
+                        col = by_op[key]
+                        if counts is not None:
+                            W = _take_peaks(col, sh.e, lo, li, W, counts)
+                        if not binned:
+                            w = sh.e[lo][:, None] - sh.e[li][None, :]
                             r = _sens(dN, n, lo, li, w, slopes)
-                            idx[(lo, li)] = col.cell_index(w.ravel(),
-                                                           r.ravel())
-                        else:
-                            idx[(lo, li)] = col.index(w.ravel())
-                    col.add_indexed(idx[(lo, li)], W.ravel())
+                            col.add(w.ravel(), W.ravel(),
+                                    None if r is None else r.ravel())
+                            continue
+                        if (lo, li) not in idx or len(idx[(lo, li)]) != W.size:
+                            w = sh.e[lo][:, None] - sh.e[li][None, :]
+                            if cells:
+                                r = _sens(dN, n, lo, li, w, slopes)
+                                idx[(lo, li)] = col.cell_index(w.ravel(),
+                                                               r.ravel())
+                            else:
+                                idx[(lo, li)] = col.index(w.ravel())
+                        col.add_indexed(idx[(lo, li)], W.ravel())
             continue
         st = _stored(sh)
         dn = _shell_slopes_of(sh, st)
-        for name, col in by_op.items():
+        for name in names:
             for (lo, li), (KD, DK, DD) in st["ops"][name].items():
                 ko, ki = sh.nk[lo], sh.nk[li]
                 elo, eli = sh.e[lo], sh.e[li]
                 rlo, rli = RD[n][lo], RD[n][li]
-                W1 = KD*(KD*rli[None, :] + RK[n][lo] @ KD)
-                W2 = DK*(DK @ RK[n][li] + rlo[:, None]*DK)
-                if DD is not None: # the rows of the full block, in order
-                    W2 = np.hstack([W2, DD*(DD*rli[None, :]
-                                            + rlo[:, None]*DD)])
-                W = np.concatenate([W1.ravel(), W2.ravel()])
+                if _even(start.shift[name]):
+                    # the particle half (rows: M R_in) and the hole half
+                    # (R_out M) apart, in the order of the anticommutator
+                    P2 = DK*(DK @ RK[n][li])
+                    H2 = DK*(rlo[:, None]*DK)
+                    if DD is not None:
+                        P2 = np.hstack([P2, DD*(DD*rli[None, :])])
+                        H2 = np.hstack([H2, DD*(rlo[:, None]*DD)])
+                    Ws = _halves(name, np.concatenate([
+                        (KD*(KD*rli[None, :])).ravel(), P2.ravel()]),
+                                 np.concatenate([(KD*(RK[n][lo] @ KD)).ravel(),
+                                                 H2.ravel()]))
+                else:
+                    W1 = KD*(KD*rli[None, :] + RK[n][lo] @ KD)
+                    W2 = DK*(DK @ RK[n][li] + rlo[:, None]*DK)
+                    if DD is not None: # the rows of the full block, in order
+                        W2 = np.hstack([W2, DD*(DD*rli[None, :]
+                                                + rlo[:, None]*DD)])
+                    Ws = {name: np.concatenate([W1.ravel(), W2.ravel()])}
+                W = Ws[name]
                 key = (lo, li, DD is not None)
                 if binned and key in idx and len(idx[key]) == W.size:
-                    col.add_indexed(idx[key], W)
+                    for k, Wk in Ws.items():
+                        by_op[k].add_indexed(idx[key], Wk)
                     continue
                 w1 = elo[:ko, None] - eli[None, ki:]
                 if DD is not None:
@@ -2102,12 +2241,15 @@ def _lean_poles(shells, start, lean, T, deg_tol, bins_per_decade, w_min,
                                slice(None) if DD is not None
                                else slice(None, ki))
                     rr = np.concatenate([r1.ravel(), r2.ravel()])
+                col = by_op[name]
                 if binned:
                     idx[key] = (col.cell_index(w, rr) if cells
                                 else col.index(w))
-                    col.add_indexed(idx[key], W)
+                    for k, Wk in Ws.items():
+                        by_op[k].add_indexed(idx[key], Wk)
                 else:
-                    col.add(w, W, rr)
+                    for k, Wk in Ws.items():
+                        by_op[k].add(w, Wk, rr)
         spilled = st.get("cells", {}) if isinstance(st, dict) else {}
         for name, col in by_op.items():
             dd = lean.bins.get((n, name))
@@ -2123,7 +2265,8 @@ def _lean_poles(shells, start, lean, T, deg_tol, bins_per_decade, w_min,
     # the full route
     allc = _Collector(bins_per_decade, w_min, w_max, gap, gap_bins,
                       cells=cells)
-    for col in by_op.values():
+    for name in names: # the halves of an even operator stay out of it
+        col = by_op[name]
         if binned:
             allc.absorb(col, 1.0)
         else:
@@ -2328,6 +2471,15 @@ def spectral_poles(start, eps, t, keep=400, T=0.0, flip=None,
     total counts them. Neither runs on a device. None of them (the
     default) is the route of today bit for bit."""
     eps, t = np.asarray(eps, dtype=float), np.asarray(t, dtype=float)
+    even = [name for name in start.ops if _even(start.shift[name])]
+    if even:
+        _check_even_route(gap, bound, delta, getattr(start, "info", None))
+        if device is not None:
+            warnings.warn("spectral_poles: the spectra of operators that keep "
+                          "the fermion parity (%s) are summed on the host, so "
+                          "device=%r is not used" % (", ".join(even), device),
+                          RuntimeWarning, stacklevel=2)
+            device = None
     slopes = None
     if adaptive:
         if (gap and float(gap) > 0.0) or bound is not None:
@@ -2433,9 +2585,10 @@ def spectral_poles(start, eps, t, keep=400, T=0.0, flip=None,
             mesh = (bins_per_decade, wm)
             if "gap" in extra:
                 mesh = mesh + (extra["gap"], extra["gap_bins"])
-        lean = (_Lean(T, mesh=mesh, spill=spill, dev=device) if not cells
-                else _Lean(T, mesh=mesh, spill=spill, dev=device, cells=True,
-                           floor_omega=SLOPE_FLOOR*start.omega))
+        lean = (_Lean(T, mesh=mesh, spill=spill, dev=device, even=even)
+                if not cells else
+                _Lean(T, mesh=mesh, spill=spill, dev=device, cells=True,
+                      floor_omega=SLOPE_FLOOR*start.omega, even=even))
         shells = iterate(start, eps, t, keep=keep, flip=flip,
                          stop_tol=stop_tol, stop_nlev=stop_nlev,
                          stop_extra=stop_extra, stop_omega=stop_omega,
@@ -2465,7 +2618,7 @@ def spectral_poles(start, eps, t, keep=400, T=0.0, flip=None,
             f.close()
     wD = np.array([sum(float(np.sum(v)) for v in d.values()) for d in RD])
     return _result(start, shells, T, R0, wD, cols, allc, keep, keep0, flip,
-                   stored, store, slopes)
+                   stored, store, slopes, deg_tol)
 
 
 SLOPE_FLOOR = 0.0 # shells with omega_n below this times omega_0 take r = 1;
@@ -2550,36 +2703,38 @@ def _poles_full(start, shells, T, deg_tol, bins_per_decade, w_min, keep,
                       gap_bins, cells=cells)
     counts = None if bound is None else bound(shells[N].e)
     for name in start.ops:
-        col = _Collector(bins_per_decade, w_min, 2.0*spread + w_min, gap,
-                         gap_bins, cells=cells)
+        even = _even(start.shift[name])
+        keys = list(_halves(name, 0, 0)) if even else [name]
+        cs = {key: _Collector(bins_per_decade, w_min, 2.0*spread + w_min,
+                              gap, gap_bins, cells=cells) for key in keys}
         for n, sh in enumerate(shells):
             last = n == N
             for (lo, li), M in sh.ops[name].items():
-                W = M*(M @ R[n][li] + R[n][lo] @ M)
-                if not last:
-                    W[:sh.nk[lo], :sh.nk[li]] = 0.0
-                elif counts is not None:
-                    W = _take_peaks(col, sh.e, lo, li, W, counts)
+                if even:
+                    Ws = _halves(name, M*(M @ R[n][li]), M*(R[n][lo] @ M))
+                else:
+                    Ws = {name: M*(M @ R[n][li] + R[n][lo] @ M)}
                 w = sh.e[lo][:, None] - sh.e[li][None, :]
                 r = _sens(getattr(sh, "d", None), n, lo, li, w, slopes)
                 r = None if r is None else r.ravel()
-                col.add(w.ravel(), W.ravel(), r)
-                allc.add(w.ravel(), W.ravel(), r)
-        cols[name] = col
+                for key, W in Ws.items():
+                    col = cs[key]
+                    if not last:
+                        W[:sh.nk[lo], :sh.nk[li]] = 0.0
+                    elif counts is not None:
+                        W = _take_peaks(col, sh.e, lo, li, W, counts)
+                    col.add(w.ravel(), W.ravel(), r)
+                    if key == name: # the halves stay out of the sum
+                        allc.add(w.ravel(), W.ravel(), r)
+        cols.update(cs)
     return _result(start, shells, T, R[0], wD, cols, allc, keep, keep0, flip,
-                   stored, "full", slopes)
+                   stored, "full", slopes, deg_tol)
 
 
 def _result(start, shells, T, R0, wD, cols, allc, keep, keep0, flip, stored,
-            store, slopes=None):
+            store, slopes=None, deg_tol=DEG_TOL):
     trace = sum(float(np.trace(M)) for M in R0.values())
-    by_op, total = {}, 0.0
-    for name, col in cols.items():
-        om, wt = col.poles()
-        by_op[name] = (om, wt)
-        total += float(np.sum(wt))
-        total += sum(float(np.sum(p["weight"]))
-                     for p in getattr(col, "peaks", ()))
+    by_op, total, extra = _operator_poles(cols)
     om, wt = allc.poles()
     sum_rule = None
     if start.anti is not None:
@@ -2587,6 +2742,10 @@ def _result(start, shells, T, R0, wD, cols, allc, keep, keep0, flip, stored,
         for name, blocks in start.anti.items():
             for lab, M in blocks.items():
                 sum_rule += float(np.sum(R0[lab]*M))
+    if extra:
+        extra["half_rules"] = _half_rules(start, R0)
+        extra["means"] = _means(start, R0)
+        extra["deg_tol"] = deg_tol
     last = shells[-1]
     labs = sorted(last.e)
     return NRGSpectrum(omega=om, weight=wt, by_operator=by_op,
@@ -2603,23 +2762,78 @@ def _result(start, shells, T, R0, wD, cols, allc, keep, keep0, flip, stored,
                        stop=getattr(shells[-1], "stop", "chain"),
                        nshells=len(shells),
                        peaks={name: list(getattr(col, "peaks", ()))
-                              for name, col in cols.items()},
+                              for name, col in cols.items()
+                              if not _is_half(name, cols)},
                        levels=[sh.e for sh in shells],
-                       **_sens_fields(cols, allc, slopes))
+                       **_sens_fields(cols, allc, slopes), **extra)
+
+
+HALVES = ("particle", "hole")
+
+
+def _is_half(key, cols):
+    """Whether a key of the collectors is a half of an even operator,
+    (name, "particle") or (name, "hole") next to the commutator name: an
+    operator whose own name is a tuple, (0, "up"), stays an operator."""
+    return (isinstance(key, tuple) and len(key) == 2 and key[1] in HALVES
+            and key[0] in cols)
+
+
+def _operator_poles(cols):
+    """by_operator ({name: (omega, weight)}), total and, when there is an
+    even operator (_even), the fields of its halves: parts ({name:
+    {"particle": (omega, weight), "hole": (omega, weight)}}) and
+    half_totals ({name: (particle, hole)}, the sums of their weights).
+    The commutator of an even operator is its by_operator entry, and total
+    counts its two halves, so that total is the sum over the operators of
+    Tr[rho {O, O^dag}], the sum rule of the anticommutator, also for
+    them."""
+    even = {key[0] for key in cols if _is_half(key, cols)}
+    by_op, total, parts, half = {}, 0.0, {}, {}
+    for key, col in cols.items():
+        om, wt = col.poles()
+        if _is_half(key, cols):
+            name, part = key
+            parts.setdefault(name, {})[part] = (om, wt)
+            s = float(np.sum(wt))
+            total += s
+            half.setdefault(name, [0.0, 0.0])[part == "hole"] += s
+            continue
+        by_op[key] = (om, wt)
+        if key in even:
+            continue
+        total += float(np.sum(wt))
+        total += sum(float(np.sum(p["weight"]))
+                     for p in getattr(col, "peaks", ()))
+    extra = {}
+    if even:
+        extra = dict(parts=parts,
+                     half_totals={k: tuple(v) for k, v in half.items()})
+    return by_op, total, extra
 
 
 def _sens_fields(cols, allc, slopes):
     """sens, sens_by_operator and slopes of an adaptive result (r = 1
-    where the collector holds no sensitivity); nothing otherwise."""
+    where the collector holds no sensitivity); nothing otherwise. The
+    halves of an even operator carry theirs in parts_sens ({name:
+    {"particle": r, "hole": r}})."""
     if slopes is None:
         return {}
 
     def one(col):
         r = col.sens()
         return np.ones(len(col.poles()[0])) if r is None else r
-    return dict(sens=one(allc),
-                sens_by_operator={name: one(c) for name, c in cols.items()},
-                slopes=dict(slopes))
+    out = dict(sens=one(allc),
+               sens_by_operator={name: one(c) for name, c in cols.items()
+                                 if not _is_half(name, cols)},
+               slopes=dict(slopes))
+    parts = {}
+    for key, c in cols.items():
+        if _is_half(key, cols):
+            parts.setdefault(key[0], {})[key[1]] = one(c)
+    if parts:
+        out["parts_sens"] = parts
+    return out
 
 
 def _emax_kept(sh):
@@ -2646,7 +2860,7 @@ def _flip_symmetric(start, tol=1e-13):
 
 def chain_poles(ns=1, n=20, site=None, Js=0.5, JK=0.2, Lambda=4.0, D=1.0,
                 B=0.0, z=0.0, mesh="mean", wilson=None, U=0.0, keep=400,
-                T=0.0, operators="tip", project=None, **kwargs):
+                T=0.0, operators="tip", project=None, su2=False, **kwargs):
     """Poles of the STM spectrum of ysr.spin_chain_on_metal(ns, n, site,
     Js, JK, Lambda, D, B, z, mesh, wilson) (ysr.kondo_chain(n, J=JK, B=B)
     for ns = 1) by spectral_poles, from the exact start shell of the spins
@@ -2663,7 +2877,13 @@ def chain_poles(ns=1, n=20, site=None, Js=0.5, JK=0.2, Lambda=4.0, D=1.0,
     or wilson_dz=(deps, dt) in the shape of wilson; a chain given by hand
     without wilson_dz has no slopes, and every pole takes r = 1 with a
     warning. dz_checks holds the two checks of wilson_chain_dz (None for
-    a chain given by hand)."""
+    a chain given by hand).
+
+    su2 (False by default, the abelian route of before) takes the route
+    on spin multiplets (nrgsu2.spectral_poles) as impurity_poles does:
+    "auto" where the shell allows it (B = 0, no project, and no keyword
+    that route does not serve, _SU2_SERVED), True or raise. result.su2
+    says which ran."""
     if wilson is None:
         eps, t = wilsonchain.wilson_chain(n, Lambda=Lambda, band=(-D, D), z=z,
                                           mesh=mesh)
@@ -2673,9 +2893,23 @@ def chain_poles(ns=1, n=20, site=None, Js=0.5, JK=0.2, Lambda=4.0, D=1.0,
             raise ValueError("wilson=(eps, t) needs %d energies and %d "
                              "hoppings" % (n, n - 1))
     omega = np.sqrt(Lambda)*abs(t[0]) if n > 1 and t[0] != 0 else D
-    start = spin_cluster_shell(ns=ns, site=site, Js=Js, JK=JK, B=B, U=U,
-                               eps0=eps[0], omega=omega, operators=operators,
-                               project=project)
+    conv = None
+    if su2 is not False:
+        from . import nrgsu2
+        if project is not None:
+            if su2 is True:
+                raise ValueError("su2=True does not take project=")
+        else:
+            sh = nrgsu2.spin_cluster_shell(ns=ns, site=site, Js=Js, JK=JK,
+                                           B=B, U=U, eps0=eps[0], omega=omega,
+                                           operators=operators)
+            conv, why = _su2_route(sh, su2, kwargs)
+            if why is not None:
+                _warn_su2(why, "chain_poles")
+    if conv is None:
+        start = spin_cluster_shell(ns=ns, site=site, Js=Js, JK=JK, B=B, U=U,
+                                   eps0=eps[0], omega=omega,
+                                   operators=operators, project=project)
     wilson_dz = kwargs.pop("wilson_dz", None)
     checks = None
     if kwargs.get("adaptive"):
@@ -2683,7 +2917,12 @@ def chain_poles(ns=1, n=20, site=None, Js=0.5, JK=0.2, Lambda=4.0, D=1.0,
                                          wilson_dz)
         if dch is not None:
             kwargs["dz"], kwargs["seed"] = _site_dz(dch, None, False)
-    r = spectral_poles(start, eps[1:], t, keep=keep, T=T, **kwargs)
+    if conv is not None:
+        r = nrgsu2.spectral_poles(conv, eps[1:], t, keep=keep, T=T,
+                                  **_su2_keywords(kwargs))
+    else:
+        r = spectral_poles(start, eps[1:], t, keep=keep, T=T, **kwargs)
+        r.su2 = False
     r.eps, r.t = eps, t
     r.dz_checks = checks
     return r
@@ -3646,6 +3885,9 @@ def stm_spectrum(es, ns=1, n=40, nz=8, b=0.6, omega0=None,
     (as in nrgpairing.pairing_spectrum)."""
     certify = kwargs.pop("_certify", True) # off in the run of keep_check
     _refuse_derivatives(kwargs, "stm_spectrum")
+    if kwargs.get("operators") == "spin":
+        raise ValueError("stm_spectrum reads tunneling vertices; the spectrum "
+                         "of the spin is spin_spectrum")
     from .ysrtk.zaverage import twists
     from .ysr import lambda_factor
     adaptive = adaptive_route(adaptive, nz, kwargs, "stm_spectrum")
@@ -3812,6 +4054,473 @@ def curves(es, poles, T=0.0, omega_N=None, b=0.6, omega0=None,
 
 
 # ---------------------------------------------------------------------------
+# The spectral function of a spin (docs/development.md, 4.8j)
+# ---------------------------------------------------------------------------
+
+SPIN_KINDS = ("chi", "S") # the two spectra of spin_spectrum
+
+
+def spin_curve(es, omega, weight, T=0.0, omega_N=None, b=0.6, omega0=None,
+               floor=None, sens=None, b_min=B_MIN, commutator=False,
+               curie=0.0):
+    """The broadened spectrum of the poles of a spin, the commutator or
+    one of its halves (spectral_poles).
+
+    At T > 0 (_thermal_spin_curve): the log-Gaussian part of the kernel of
+    a tip (broaden, omega0 default T) on every pole, and below omega0 a
+    Gaussian of width omega0 that is not reflected at w = 0, so the curve
+    is continuous there also for a set of poles that is not odd (pm and
+    mp in a field). For a half (commutator=False) the Gaussian carries W,
+    so the weight of every pole is kept. For the commutator it carries
+    W/w, the share of the pole in the static susceptibility, and the
+    curve is w times it: odd for an odd set, zero at w = 0, and its
+    integral of A(w)/w is sum W/w exactly, pole by pole. The reflected
+    Gaussian of a tip on W put a step at w = 0 and that integral diverged
+    (1.25 and 2.33 times sum W/w at T_K and 10 T_K on a Kondo spin); an
+    unreflected one on W lost 9% and 37% of it. curie is the weight C of
+    the degenerate pairs (_curie), the limit w -> 0 of those poles, which
+    enters as A(w) = w (C/T) G(w), so the integral of A/w is the
+    isothermal susceptibility of _static. The poles below zero_cut are
+    left out of the commutator (_spin_poles), since curie holds them. The
+    price is a spectral weight of the commutator above sum W (0.6% at T_K
+    and 7.6% at 10 T_K, without C), and within about 2 omega0 the shape is
+    that of the kernel: for T far above T_K the true quasi-elastic peak of
+    chi''/w is far narrower than omega0 = T, and the curve near T is the
+    Gaussian of its weight. A smaller omega0 keeps that bump at lower w.
+
+    At T = 0: broaden with omega0 (default omega_N), and below the floor
+    (default FLOOR*omega_N, one for all the twists of an average, as in
+    curve) A/w is held at its value at the floor,
+    A(w) = A(sign(w) floor) |w|/floor, and A(0) = 0. This is the form of
+    chi''(w) of a screened spin, a Fermi liquid, where chi'' is odd and
+    linear in w; below the last shell the curve is that of the kernel,
+    and the read of curve, which holds A itself, would put a plateau
+    there. A spin that stays free at T = 0 is not linear there, and its
+    curve is read above the floor."""
+    es = np.asarray(es, dtype=float)
+    omega = np.asarray(omega, dtype=float)
+    weight = np.asarray(weight, dtype=float)
+    ad = dict(sens=sens, b_min=b_min)
+    if T > 0.0:
+        return _thermal_spin_curve(es, omega, weight, T, b, omega0, sens,
+                                   b_min, commutator, curie)
+    if omega_N is None:
+        return curve(es, omega, weight, T=T, omega_N=omega_N, b=b,
+                     omega0=omega0, tip_fermi=False, **ad)
+    if omega0 is None:
+        omega0 = omega_N
+    lo = FLOOR*omega_N if floor is None else float(floor)
+    low = np.abs(es) < lo
+    A = broaden(np.where(low, np.sign(es)*lo, es), omega, weight, b=b,
+                omega0=omega0, **ad)
+    A[low] = A[low]*np.abs(es[low])/lo
+    return A
+
+
+GAUSS_ENTRIES = 1 << 22 # entries of the Gaussian of _thermal_spin_curve per
+# chunk of energies
+
+
+def _thermal_spin_curve(es, omega, weight, T, b, omega0, sens, b_min,
+                        commutator, curie):
+    """spin_curve at T > 0 (its docstring): broaden on W, minus its
+    reflected Gaussian part on W, plus the unreflected Gaussian part on W
+    (a half) or w times that on W/w (the commutator, with
+    w (curie/T) G(w)), summed in chunks of energies of at most
+    GAUSS_ENTRIES entries. The crossover h of a pole is that of the
+    kernel (ysrtk.zaverage.crossover), with the widths of adaptive
+    broadening when sens is given."""
+    from .ysrtk.zaverage import crossover
+    if omega0 is None:
+        omega0 = T
+    if commutator: # the commutator has no weight at w = 0
+        keep = omega != 0.0
+        omega, weight = omega[keep], weight[keep]
+        sens = None if sens is None else np.asarray(sens, dtype=float)[keep]
+    bw = b if sens is None else adaptive_widths(b, sens, omega, omega0, b_min)
+    A = broaden(es, omega, weight, b=b, omega0=omega0, sens=sens,
+                b_min=b_min)
+    g = (1.0 - crossover(np.abs(omega), bw, omega0))*(omega != 0.0)
+    on = g > 0.0
+    wg, Vg, sg = omega[on], (g*weight)[on], np.sign(omega[on])
+    pg = np.abs(wg)
+    norm = 1.0/(omega0*np.sqrt(np.pi))
+    if len(wg):
+        step = max(1, GAUSS_ENTRIES//len(wg))
+        for k0 in range(0, len(es), step):
+            x = es[k0:k0 + step][:, None]
+            near = norm*np.exp(-((x - wg)/omega0)**2) # G(w - w_k)
+            image = norm*np.exp(-((np.abs(x) + pg)/omega0)**2)
+            same = np.sign(x) == sg # the poles on the side of w
+            refl = ((near + image)*same) @ Vg # the part broaden added
+            plain = near @ (Vg/wg) if commutator else near @ Vg
+            if commutator:
+                plain = x[:, 0]*plain
+            A[k0:k0 + step] = A[k0:k0 + step] - refl + plain
+    if commutator:
+        A = A + es*(curie/T)*norm*np.exp(-(es/omega0)**2)
+        A[es == 0.0] = 0.0
+    elif np.any(es == 0.0): # the mean of the limits from both sides
+        side = _thermal_spin_curve(np.array([TINY, -TINY]), omega, weight, T,
+                                   b, omega0, sens, b_min, False, 0.0)
+        A[es == 0.0] = 0.5*(side[0] + side[1])
+    return A
+
+
+def _spin_poles(r, prefix, kind, adaptive):
+    """The poles of the components zz, pm and mp of the spin prefix of a
+    result of spectral_poles, whose operators prefix + "Sz" and prefix +
+    "S+" are S^z and S^+: {component: (omega, weight, sens)}. kind="chi"
+    is the commutator, chi''(w)/pi: zz that of S^z, pm that of S^+ and
+    mp(w) = -pm(-w), without its poles below zero_cut (the degenerate
+    pairs, which static and spin_curve take as their weight curie);
+    kind="S" the correlation, the particle halves (zz of S^z, pm of S^+)
+    and mp(w) = the hole half of S^+ at -w, all its poles."""
+    out = {}
+    cut = zero_cut(r)
+    for comp, name in (("zz", prefix + "Sz"), ("pm", prefix + "S+")):
+        if kind == "chi":
+            om, wt = r.by_operator[name]
+            sn = r.sens_by_operator[name] if adaptive else None
+            om, wt = np.asarray(om, dtype=float), np.asarray(wt, dtype=float)
+            far = np.abs(om) >= cut
+            om, wt = om[far], wt[far]
+            sn = None if sn is None else np.asarray(sn)[far]
+        else:
+            om, wt = r.parts[name]["particle"]
+            sn = r.parts_sens[name]["particle"] if adaptive else None
+        out[comp] = (om, wt, sn)
+    om, wt, sn = out["pm"]
+    if kind == "chi":
+        out["mp"] = (-om, -wt, sn)
+    else:
+        om, wt = r.parts[prefix + "S+"]["hole"]
+        sn = r.parts_sens[prefix + "S+"]["hole"] if adaptive else None
+        out["mp"] = (-om, wt, sn)
+    return out
+
+
+def spin_names(ops):
+    """The spins of a shell: the prefixes of the pairs of operators
+    prefix + "Sz" and prefix + "S+" (spin_operators), in order."""
+    return [name[:-2] for name in ops
+            if name.endswith("Sz") and name[:-2] + "S+" in ops]
+
+
+def _spin_average(es, results, prefixes, kind, T, b, omega0, floor,
+                  adaptive, b_min):
+    """The twist average of the spin curves of the results of every twist:
+    ({prefix: {component: curve}}, {prefix: {component: [curve per
+    twist]}}), the components zz, pm, mp and total = zz + (pm + mp)/2, the
+    combination S^xx + S^yy + S^zz of Many_Body_Chain.
+    get_spin_spectral_function."""
+    out, Az = {}, {}
+    chi = kind == "chi"
+    for p in prefixes:
+        Az[p] = {c: [] for c in ("zz", "pm", "mp", "total")}
+        for r in results:
+            cw = _curie(r, p) if (chi and T > 0.0) else {}
+            cur = {}
+            for comp, (om, wt, sn) in _spin_poles(r, p, kind,
+                                                  adaptive).items():
+                cur[comp] = spin_curve(es, om, wt, T=T,
+                                       omega_N=r.omega_n[-1], b=b,
+                                       omega0=omega0, floor=floor, sens=sn,
+                                       b_min=b_min, commutator=chi,
+                                       curie=cw.get(comp, 0.0))
+            cur["total"] = cur["zz"] + 0.5*(cur["pm"] + cur["mp"])
+            for c, A in cur.items():
+                Az[p][c].append(A)
+        out[p] = {c: np.mean(v, axis=0) for c, v in Az[p].items()}
+    return out, Az
+
+
+ZERO_CUT = 1e-4 # pairs closer than ZERO_CUT*min(omega_N, T) (omega_N at
+# T = 0) are degenerate: the w_min of the binned poles (spectral_poles),
+# below which they share the bin at w = 0
+
+
+def zero_cut(r):
+    """The energy below which two states of a result of spectral_poles
+    count as degenerate: ZERO_CUT*min(omega_N, T), the w_min of its binned
+    poles, or at T = 0 max(ZERO_CUT, deg_tol)*omega_N, so that the pairs
+    inside a ground manifold of a wider deg_tol are degenerate too (their
+    commutator weight is zero, and their particle weight belongs to
+    degenerate_weight). On raw poles at T > 0 the
+    commutator weight (p_b - p_a)|M|^2 of a pair split by rounding is
+    rounding itself, and W/w is noise (82.7 for an exact 0 on a free spin
+    at T = 1e-3); the weight of such pairs is degenerate_weight/T."""
+    wN = float(r.omega_n[-1])
+    if r.T > 0.0:
+        return ZERO_CUT*min(wN, r.T)
+    return max(ZERO_CUT, float(getattr(r, "deg_tol", DEG_TOL)))*wN
+
+
+def static_susceptibility(r, name):
+    """The Kubo part of the static susceptibility of the operator name of
+    a result of spectral_poles, sum_k W_k/w_k over the poles of its
+    commutator with |w_k| at or above zero_cut (Kramers-Kronig at w = 0).
+    The isothermal susceptibility -d<O>/dB adds the degenerate pairs,
+    (degenerate_weight - |<O>|^2)/T at T > 0 (_static); at T = 0 the two
+    are the same for a singlet ground state. On binned poles the energy of
+    a bin is its centre, which moves the sum by the rounding of a bin
+    (about 0.6% of a pole at 200 bins per decade)."""
+    w, W = r.by_operator[name]
+    w, W = np.asarray(w, dtype=float), np.asarray(W, dtype=float)
+    far = np.abs(w) >= zero_cut(r)
+    return float(np.sum(W[far]/w[far]))
+
+
+def degenerate_weight(r, name, part="particle"):
+    """The weight of a half of the even operator name of a result of
+    spectral_poles on its poles below zero_cut: sum p_b |<a|O|b>|^2 over
+    the degenerate pairs (the particle half; the hole half with
+    part="hole"), the elastic weight of the correlation function at
+    w = 0."""
+    w, W = r.parts[name][part]
+    w, W = np.asarray(w, dtype=float), np.asarray(W, dtype=float)
+    return float(np.sum(W[np.abs(w) < zero_cut(r)]))
+
+
+def _moment(r, prefix):
+    """<S^z> of the spin prefix, Tr R0 S^z from the diagonal blocks of the
+    S^z stored on the start shell (_means): the mean of the operator
+    whose poles are summed. Read from the halves of S^+, as
+    (<S^+ S^-> - <S^- S^+>)/2, it is wrong on a projected or cut shell in
+    a field, where the stored blocks break [S^+, S^-] = 2 S^z (c^2 <tau^z>
+    for c <tau^z> on a doublet projected out of three spins)."""
+    return float(r.means[prefix + "Sz"])
+
+
+def _curie(r, prefix):
+    """{component: the weight of the degenerate pairs in the static
+    susceptibility}, the term (degenerate_weight - |<O>|^2) of chi =
+    Kubo + term/T: zz of S^z, with <S^z>^2, pm and mp of S^+, whose
+    <S^+> is zero."""
+    zz = degenerate_weight(r, prefix + "Sz") - _moment(r, prefix)**2
+    pm = degenerate_weight(r, prefix + "S+")
+    return dict(zz=zz, pm=pm, mp=pm)
+
+
+CURIE_TOL = 1e-3 # at T = 0 a weight of the degenerate pairs above this,
+# relative to the particle half of the operator (<S^- S^+>, <(S^z)^2>), is
+# a moment that is not screened, and _static warns. Below it, it is the
+# share of the impurity in the ground doublet of a finite chain of odd
+# total spin, which falls with the length of the chain (4e-5 of <(S^z)^2>
+# on two spins and 9 Wilson sites)
+
+
+def _static(results, prefix, T):
+    """({component: static susceptibility}, {component: curie}), averaged
+    over the twists: zz of S^z, pm and mp of S^+ (the two are equal) and
+    total = zz + (pm + mp)/2. At T > 0 it is the isothermal
+    susceptibility, Kubo + curie/T. At T = 0 it is the Kubo part, which is
+    the susceptibility of a screened spin; where the degenerate pairs of
+    the ground manifold carry more than CURIE_TOL of the particle half,
+    the moment is free, the isothermal susceptibility diverges as
+    curie/T, and a warning says so."""
+    out, cur, free = {}, {}, 0.0
+    for comp, name in (("zz", prefix + "Sz"), ("pm", prefix + "S+")):
+        vals, cs = [], []
+        for r in results:
+            k = static_susceptibility(r, name)
+            c = _curie(r, prefix)[comp]
+            top = max(float(np.sum(r.parts[name]["particle"][1])), 1e-300)
+            vals.append(k + c/T if T > 0.0 else k)
+            cs.append(c)
+            free = max(free, c/top)
+        out[comp], cur[comp] = float(np.mean(vals)), float(np.mean(cs))
+    if T == 0.0 and free > CURIE_TOL:
+        warnings.warn("the spin %r keeps a free moment at T = 0: its "
+                      "degenerate pairs carry %.3g of its weight, so its "
+                      "susceptibility diverges as C/T (info[\"curie\"] has "
+                      "C), and info[\"static\"] is the Kubo part only"
+                      % (prefix.rstrip("_"), free), RuntimeWarning,
+                      stacklevel=3)
+    out["mp"], cur["mp"] = out["pm"], cur["pm"]
+    out["total"] = out["zz"] + out["pm"]
+    cur["total"] = cur["zz"] + cur["pm"]
+    return out, cur
+
+
+def _elastic(results, prefix):
+    """{component: the weight at w = 0 of the correlation function}, the
+    degenerate pairs of the particle halves (zz, pm) and of the hole half
+    of S^+ (mp), averaged over the twists: at T = 0 the curve of kind="S"
+    holds none of it, at T > 0 it is a Gaussian of width omega0 at w = 0."""
+    zz = np.mean([degenerate_weight(r, prefix + "Sz") for r in results])
+    pm = np.mean([degenerate_weight(r, prefix + "S+") for r in results])
+    mp = np.mean([degenerate_weight(r, prefix + "S+", "hole")
+                  for r in results])
+    return dict(zz=float(zz), pm=float(pm), mp=float(mp),
+                total=float(zz + 0.5*(pm + mp)))
+
+
+def _check_kind(kind):
+    if not isinstance(kind, str) or kind not in SPIN_KINDS:
+        raise ValueError("kind must be \"chi\" or \"S\", got %r" % (kind,))
+
+
+def _spin_half_check(results):
+    """The largest difference between the total of a half of an even
+    operator and its exact value Tr R0 O^dag O (or Tr R0 O O^dag), over
+    the halves and the twists, relative to the largest such value: the
+    sum rule of each half, which the complete basis holds to roundoff."""
+    worst = 0.0
+    for r in results:
+        rules = getattr(r, "half_rules", {})
+        top = max([abs(x) for v in rules.values() for x in v] + [1e-300])
+        for name, (p, h) in getattr(r, "half_totals", {}).items():
+            rp, rh = rules[name]
+            worst = max(worst, abs(p - rp)/top, abs(h - rh)/top)
+    return worst
+
+
+@capabilities.experimental("stm.nrg_spin")
+def spin_spectrum(es, ns=1, n=40, nz=8, b=0.3, omega0=None, Lambda=4.0,
+                  mesh="mean", T=0.0, kind="chi", su2="auto",
+                  adaptive=False, b_min=B_MIN, **kwargs):
+    """The spectral function of the spin under the tip (site, the one on
+    the metal) of ysr.spin_chain_on_metal(ns, n, site, Js, JK, ...), the
+    model of chain_poles, at the energies es, z-averaged over nz meshes,
+    from the exact start shell of the spins and the first Wilson site.
+
+    kind="chi" (the default) is the spectrum of the commutator,
+    chi''(w)/pi = sum_ab (p_b - p_a) |<a|S|b>|^2 delta(w - E_a + E_b),
+    odd for S^z, with chi''(w) the imaginary part of the dynamical
+    susceptibility <<S^dag; S>>; its sum of A(w)/w over the poles is the
+    static susceptibility. kind="S" is the correlation function, the
+    house convention of the dynamical correlators,
+    S(w) = sum_ab p_b |<a|S|b>|^2 delta(w - E_a + E_b), the dynamical
+    structure factor; at T = 0 it is chi''/pi at w > 0 and 0 at w < 0,
+    except for its elastic weight at w = 0. Both come from the same poles
+    and are formed from the two halves of the full density matrix, not
+    from the fluctuation-dissipation theorem, which the full density
+    matrix holds only pole by pole on the discarded pairs.
+
+    Returns (es, curves, info): curves {"zz", "pm", "mp", "total"}, the
+    spectra of (S^z, S^z), (S^-, S^+), (S^+, S^-) and zz + (pm + mp)/2,
+    the pairs of Many_Body_Chain.get_spin_spectral_function. At T = 0 the
+    curves are read below FLOOR*omega_N as spin_curve does; at T > 0
+    the chain stops at the first shell below T/100 unless stop_omega is
+    given. Extra keywords go to chain_poles (site, Js, JK, B, U, keep,
+    ...). su2 is the route of chain_poles, "auto" on spin multiplets at
+    B = 0. b is 0.3 by default, half that of stm_spectrum: the
+    log-Gaussian kernel puts a curve that goes as w^p too high by
+    exp(p(p+1)b^2/4), so chi'' of a screened spin, linear at low energy,
+    by exp(b^2/2), 4.6% at b = 0.3 and 20% at 0.6, and nz = 8 keeps the
+    comb at 3e-3 there. adaptive=True gives every pole the width of adaptive
+    broadening (False by default). info holds results (the NRGSpectrum
+    of each twist), z, A_z ({component: curve per twist}), comb (as in
+    impurity_didv, warned above COMB_TOL), static ({component: the
+    static susceptibility from the poles, averaged over the twists, chi_loc
+    of the spin for zz}: the Kubo sum of static_susceptibility plus, at
+    T > 0, the degenerate pairs, curie/T, so the isothermal
+    susceptibility -d<S^z>/dB; at T = 0 the Kubo part, with a warning for
+    a free moment), curie ({component: that weight C}, chi = Kubo + C/T),
+    elastic
+    ({component: the weight at w = 0 of the correlation function}, which
+    the T = 0 curve of kind="S" does not hold), half_rules
+    (_spin_half_check) and su2 (the route taken). At T > 0 the curves of
+    kind="chi" broaden chi''/w below omega0 (spin_curve), so the integral
+    of A(w)/w over a curve is the static susceptibility."""
+    _check_kind(kind)
+    _refuse_derivatives(kwargs, "spin_spectrum")
+    if "operators" in kwargs:
+        raise TypeError("spin_spectrum takes the operators of the spin, so "
+                        "it does not take operators=")
+    from .ysrtk.zaverage import twists
+    es = np.asarray(es, dtype=float)
+    if T > 0.0:
+        kwargs.setdefault("stop_omega", T/100.0)
+    zs = twists(nz)
+    extra = dict(adaptive=True) if adaptive else {}
+    res = [chain_poles(ns=ns, n=n, z=z, Lambda=Lambda, mesh=mesh, T=T,
+                       operators="spin", su2=su2, **extra, **kwargs)
+           for z in zs]
+    floor = FLOOR*max(r.omega_n[-1] for r in res)
+    out, Az = _spin_average(es, res, [""], kind, T, b, omega0, floor,
+                            adaptive, b_min)
+    comb = _fixed_comb(es, Az[""], out[""], T, floor, nz, b, "spin_spectrum")
+    static, curie = _static(res, "", T)
+    return es, out[""], dict(results=res, z=zs, A_z=Az[""], comb=comb,
+                             static=static, curie=curie,
+                             elastic=_elastic(res, ""),
+                             half_rules=_spin_half_check(res),
+                             su2=all(r.su2 for r in res), kind=kind,
+                             alpha=_alpha(b, nz, Lambda), adaptive=adaptive)
+
+
+@capabilities.experimental("stm.nrg_spin")
+def impurity_spin_spectrum(es, start, Gamma, T, nz=16, b=0.15, omega0=None,
+                           kind="chi", su2="auto", adaptive=False,
+                           b_min=B_MIN, **kwargs):
+    """The spectral function of every spin of a shell of spins of a
+    fermionic cluster (fermion_impurity_shell with spins=) on a flat band,
+    at the energies es (Fermi level of the metal at 0), from the poles of
+    impurity_poles averaged over nz twists, as impurity_didv does for the
+    tips. kind is that of spin_spectrum: "chi", chi''(w)/pi, the
+    commutator (default), or "S", the correlation function. Extra
+    keywords go to impurity_poles (n, Lambda, D, mesh, keep, keep0, ...);
+    su2 is its route, decided once for all twists. adaptive=True gives
+    every pole the width of adaptive broadening (False by default).
+
+    Returns (es, {spin: {"zz", "pm", "mp", "total"}}, info), the curves of
+    spin_spectrum for each spin, with info: results, z, A_z ({spin:
+    {component: curve per twist}}), comb ({spin: the comb of its total},
+    warned above COMB_TOL), static, curie and elastic ({spin: {component:
+    ...}}, as in spin_spectrum), share and start_cut (as in
+    impurity_didv), half_rules (_spin_half_check), su2 and kind."""
+    _check_kind(kind)
+    certify = kwargs.pop("_certify", True)
+    _refuse_derivatives(kwargs, "impurity_spin_spectrum")
+    from .ysrtk.zaverage import twists
+    es = np.asarray(es, dtype=float)
+    if T < 0.0:
+        raise ValueError("T must be >= 0, got %r" % (T,))
+    spins = spin_names(start.ops)
+    if not spins or any(not _even(start.shift[name]) for name in start.ops):
+        raise ValueError("impurity_spin_spectrum needs a shell of spins "
+                         "(fermion_impurity_shell with spins=); the spectra "
+                         "of tips are those of impurity_didv")
+    zs = twists(nz)
+    pkw = dict(kwargs, adaptive=True) if adaptive else kwargs
+    conv, why = _su2_route(start, su2, pkw)
+    if why is not None:
+        _warn_su2(why, "impurity_spin_spectrum")
+    route = False if conv is None else conv
+    with warnings.catch_warnings(): # the cut of shell 0 warns once, below
+        warnings.filterwarnings("ignore", message="the start shell is cut")
+        res = [impurity_poles(start, Gamma, z=z, T=T, su2=route, **pkw)
+               for z in zs]
+    cut = res[0].start_cut
+    _warn_start_cut(cut, res[0].keep, res[0].keep0, START_CUT_TOL)
+    floor = FLOOR*max(r.omega_n[-1] for r in res)
+    out, Az = _spin_average(es, res, spins, kind, T, b, omega0, floor,
+                            adaptive, b_min)
+    comb = None
+    if certify:
+        comb = _fixed_comb(es, {p.rstrip("_"): Az[p]["total"] for p in spins},
+                           {p.rstrip("_"): out[p]["total"] for p in spins},
+                           T, floor, nz, b, "impurity_spin_spectrum")
+    shares = [r.share for r in res if r.share is not None]
+    share = float(min(shares)) if shares else None
+    if share is not None and share < SHARE_TOL:
+        warnings.warn("impurity_spin_spectrum: the window of the start shell "
+                      "holds %.3g of the sum rule of the spins; check the "
+                      "curve against a larger window (more stored states, "
+                      "dn)" % share, RuntimeWarning, stacklevel=2)
+    stat = {p.rstrip("_"): _static(res, p, T) for p in spins}
+    return es, {p.rstrip("_"): out[p] for p in spins}, dict(
+        results=res, z=zs, A_z={p.rstrip("_"): Az[p] for p in spins},
+        comb=comb, static={k: v[0] for k, v in stat.items()},
+        curie={k: v[1] for k, v in stat.items()},
+        elastic={p.rstrip("_"): _elastic(res, p) for p in spins},
+        share=share, start_cut=cut, half_rules=_spin_half_check(res),
+        su2=conv is not None, kind=kind, adaptive=adaptive)
+
+
+# ---------------------------------------------------------------------------
 # A fermionic many-body cluster as the impurity
 # (docs/new_methods/impurity_cluster_nrg/README.md)
 # ---------------------------------------------------------------------------
@@ -3898,7 +4607,7 @@ def _rotation(cu, cd, s, tol):
 
 @capabilities.experimental("stm.nrg_cluster")
 def dense_cluster_blocks(H, cup, cdn, v=None, tips=None, tol=1e-10, v2=None,
-                         v3=None, sublattice=None):
+                         v3=None, sublattice=None, spins=None):
     """The input of fermion_impurity_shell from a small cluster given in
     full: H its Hamiltonian in a Fock basis (dense or sparse, real), cup
     and cdn the annihilation operators c_{i up}, c_{i dn} of its orbitals
@@ -3943,7 +4652,14 @@ def dense_cluster_blocks(H, cup, cdn, v=None, tips=None, tol=1e-10, v2=None,
     half that of name + "_up" at w plus half that of name + "_dn~" at -w
     (name + "_dn" for a tip on one sublattice), and the same with up and
     dn swapped. E.frame records the signs, the sign of v and these pairs
-    ({name: {"up": (op at w, op at -w), "dn": (...)}})."""
+    ({name: {"up": (op at w, op at -w), "dn": (...)}}).
+
+    spins ({name: orbital index or list of indices}, None by default) asks
+    for the spectra of spins instead of tips: the third value returned is
+    then {name: {"Sz": blocks, "S+": blocks}}, S^z and S^+ of the sum of
+    the spins of those orbitals, blocks {(in, out): <out|O|in>} between
+    the eigenstates, the input of fermion_impurity_shell(spins=). Not with
+    tips or sublattice."""
     def dense(M):
         M = M.toarray() if hasattr(M, "toarray") else np.asarray(M)
         if np.max(np.abs(np.imag(M)), initial=0.0) > tol:
@@ -3951,6 +4667,9 @@ def dense_cluster_blocks(H, cup, cdn, v=None, tips=None, tol=1e-10, v2=None,
                              "real gauge)")
         return np.real(M).astype(float)
 
+    if spins is not None and (tips is not None or sublattice is not None):
+        raise ValueError("dense_cluster_blocks: spins= gives the spectra of "
+                         "spins, not with tips= or sublattice=")
     H = dense(H)
     cu = [dense(c) for c in cup]
     cd = [dense(c) for c in cdn]
@@ -4083,6 +4802,29 @@ def dense_cluster_blocks(H, cup, cdn, v=None, tips=None, tol=1e-10, v2=None,
         if np.any(M):
             Sp[(lab, up)] = M
     Fs = F if v2 is None else (F, F2) if v3 is None else (F, F2, F3)
+    if spins is not None:
+        ops = {}
+        for name, orb in spins.items():
+            orb = [orb] if np.ndim(orb) == 0 else list(orb)
+            for i in orb:
+                weights(i) # the check of an index
+            orb = sorted(set(int(i) for i in orb))
+            if not orb:
+                raise ValueError("spin %r names no orbital" % (name,))
+            sz = 0.5*sum(cu[i].T @ cu[i] - cd[i].T @ cd[i] for i in orb)
+            sp = sum(cu[i].T @ cd[i] for i in orb)
+            blocks = {"Sz": {}, "S+": {}}
+            for lab in labs:
+                il = idx[lab]
+                M = V[lab].T @ sz[np.ix_(il, il)] @ V[lab]
+                if np.any(M):
+                    blocks["Sz"][(lab, lab)] = M
+                up = (lab[0], lab[1] + 2)
+                if up in idx:
+                    M = V[up].T @ sp[np.ix_(idx[up], il)] @ V[lab]
+                    if np.any(M):
+                        blocks["S+"][(lab, up)] = M
+            ops[str(name)] = blocks
     return ClusterEnergies(E, Sp, frame=frame), Fs, ops
 
 
@@ -4138,7 +4880,7 @@ def _combine_orbitals(F, v, tips, ops, v2=None, v3=None):
 def fermion_impurity_shell(E, F, ops=None, mu=0.0, window=None, qref=0,
                            ceiling=None, floor=None, omega=1.0, snap=SNAP,
                            flip=True, info=None, v=None, tips=None, v2=None,
-                           Sp=None, v3=None, parity=False):
+                           Sp=None, v3=None, parity=False, spins=None):
     """The StartShell of a fermionic cluster alone, the impurity of the
     NRG; iterate then adds the Wilson site 0 with the hopping tD of
     d_s = the hybridizing orbital (impurity_poles).
@@ -4218,12 +4960,26 @@ def fermion_impurity_shell(E, F, ops=None, mu=0.0, window=None, qref=0,
     take the route on multiplets (nrgsu2, labels (Q mod 2, 2S)), and
     info["charge_mod"] = 2.
 
+    spins ({name: {"Sz": blocks, "S+": blocks}}, as dense_cluster_blocks
+    gives them with spins=, blocks {(in, out): <out|O|in>} between the
+    eigenstates of E) gives a shell of the spectra of spins instead of
+    tips: its operators are name + "_Sz" and name + "_S+", which keep the
+    fermion parity (spectral_poles takes their commutators, and
+    impurity_spin_spectrum reads them), and their anticommutators, for the
+    sum rule, are formed from the blocks before the window. Not with ops,
+    tips, parity or a cluster in the rotated frame of nrgpairing.
+
     Returns a StartShell, with info: mu, window, K0, the cut, the ground
     label, nstates, nstates_all (before the window) and channels (1, 2
     or 3)."""
     if Sp is None:
         Sp = getattr(E, "Sp", None)
     frame = getattr(E, "frame", None) # dense_cluster_blocks(sublattice=)
+    if spins is not None and (ops is not None or tips is not None
+                              or parity or frame is not None):
+        raise ValueError("fermion_impurity_shell: spins= gives a shell of the "
+                         "spectra of spins, not with ops=, tips=, parity=True "
+                         "or a cluster in the rotated frame of nrgpairing")
     if qref != int(qref) or int(qref) % 2:
         raise ValueError("qref must be even, so that (-1)^Q is the fermion "
                          "parity, got %r" % (qref,))
@@ -4365,6 +5121,8 @@ def fermion_impurity_shell(E, F, ops=None, mu=0.0, window=None, qref=0,
                      for (lo, up), M in cutb(Fx[s], s).items()}
                  for s in (1, -1)} if Fx is not None else None
                 for Fx in (F2, F3))
+    if spins is not None:
+        ops = {} # the default tip of d is not built for a shell of spins
     opsb, shift, anti, norms = {}, {}, {}, {}
     for name, spec in ops.items():
         s, blocks = int(spec[0]), _as_blocks(spec[1])
@@ -4379,6 +5137,9 @@ def fermion_impurity_shell(E, F, ops=None, mu=0.0, window=None, qref=0,
             lab: float(norm)*np.eye(len(e)) for lab, e in Es.items()}
     if any(a is None for a in anti.values()):
         anti = None
+    if spins is not None:
+        for name, spec in spins.items():
+            _spin_shell_ops(str(name), spec, E, nk, lab_of, opsb, shift, anti)
     out = {} if info is None else dict(info)
     out.update(B=0.0 if flip else None, mu=float(mu), window=window,
                ceiling_gap=float(roof - K0), floor_gap=float(low - K0),
@@ -4420,6 +5181,36 @@ def fermion_impurity_shell(E, F, ops=None, mu=0.0, window=None, qref=0,
         out.update(ground=where[out["ground"]][0], charge_mod=2)
     return StartShell(Es, Fs, opsb, shift, anti=anti, omega=omega, info=out,
                       F2=Fs2, Sp=Sps, F3=Fs3)
+
+
+def _spin_shell_ops(name, spec, E, nk, lab_of, opsb, shift, anti):
+    """The operators name + "_Sz" and name + "_S+" of a shell of spins
+    (fermion_impurity_shell, spins=): spec {"Sz": blocks, "S+": blocks},
+    blocks {(in, out): <out|O|in>} on the labels (Ne, 2Sz) of E, cut to
+    the nk states of each label and relabeled by lab_of, into opsb
+    ({(out, in): matrix}), shift and anti ({lab: {O, O^dag}}, formed from
+    the blocks before the cut)."""
+    for comp, d2 in (("Sz", 0), ("S+", 2)):
+        full = "%s_%s" % (name, comp)
+        blocks = _as_blocks(spec.get(comp, {}))
+        A = {lab: np.zeros((len(e), len(e))) for lab, e in E.items()}
+        cut = {}
+        for (li, lo), M in blocks.items():
+            if lo != (li[0], li[1] + d2):
+                raise ValueError("block %r of %s does not change (Ne, 2Sz) by "
+                                 "(0, %d)" % ((li, lo), full, d2))
+            if li not in E or lo not in E or M.shape != (len(E[lo]),
+                                                         len(E[li])):
+                raise ValueError("block %r of %s has shape %r, not that of "
+                                 "the states of E" % ((li, lo), full, M.shape))
+            A[lo] += M @ M.T
+            A[li] += M.T @ M
+            if li in nk and lo in nk:
+                cut[(lab_of(lo), lab_of(li))] = np.array(M[:nk[lo], :nk[li]])
+        opsb[full] = cut
+        shift[full] = (0, d2)
+        anti[full] = {lab_of(lab): np.array(A[lab][:n, :n])
+                      for lab, n in nk.items()}
 
 
 def _parity_merge(E):
@@ -4987,6 +5778,10 @@ def impurity_didv(es, start, Gamma, T, nz=16, b=0.15, omega0=None,
     es = np.asarray(es, dtype=float)
     if T < 0.0:
         raise ValueError("T must be >= 0, got %r" % (T,))
+    if any(_even(start.shift[name]) for name in start.ops):
+        raise ValueError("impurity_didv reads tunneling vertices; a shell of "
+                         "spins (fermion_impurity_shell with spins=) goes to "
+                         "impurity_spin_spectrum")
     adaptive = adaptive_route(adaptive, nz, kwargs, "impurity_didv")
     zs = twists(nz)
     pkw = dict(kwargs, adaptive=True) if adaptive else kwargs
@@ -5059,9 +5854,9 @@ def _keep_default(f, name):
     return inspect.signature(f).parameters[name].default
 
 
-def _fixed_comb(es, Az, out, T, floor, nz, b):
+def _fixed_comb(es, Az, out, T, floor, nz, b, where="impurity_didv"):
     """The comb check of impurity_didv with the fixed kernel (its
-    docstring), warned above COMB_TOL."""
+    docstring), warned above COMB_TOL; where names the caller."""
     comb = {}
     # at T = 0 a bias below the floor is read at the floor, where the
     # twists differ by their last shells and the average does not
@@ -5076,8 +5871,9 @@ def _fixed_comb(es, Az, out, T, floor, nz, b):
         comb[name] = float(0.5*np.max(half)/top)
     bad = {k: c for k, c in comb.items() if c is not None and c > COMB_TOL}
     if bad:
-        warnings.warn("impurity_didv: the comb of the twist average is up to "
+        warnings.warn("%s: the comb of the twist average is up to "
                       "%.3g of the maximum (%s); raise nz or b (nz=%d, "
-                      "b=%g)" % (max(bad.values()), ", ".join(sorted(bad)),
-                                 nz, b), RuntimeWarning, stacklevel=3)
+                      "b=%g)" % (where, max(bad.values()),
+                                 ", ".join(sorted(bad)), nz, b),
+                      RuntimeWarning, stacklevel=3)
     return comb

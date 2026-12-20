@@ -9517,6 +9517,197 @@ plan only.
   saves no arrays, and finishes with r = 1 on every TASK pole and a
   second warning.
 
+#### The spectral function of a spin (`spin_spectrum`, `impurity_spin_spectrum`, 2026-12-20)
+
+The exact-shell NRG computed the spectra of operators that change the
+fermion parity, the tunneling vertices, whose spectral function is that
+of the anticommutator. A spin keeps the parity, and its spectral
+function is that of the commutator,
+
+    chi''(w)/pi = sum_ab (p_b - p_a) |<a|O|b>|^2 delta(w - E_a + E_b),
+
+with the two halves, the correlation functions
+
+    S_{O^dag O}(w) = sum_ab p_b |<a|O|b>|^2 delta(w - E_a + E_b),
+    S_{O O^dag}(-w) = sum_ab p_a |<a|O|b>|^2 delta(w - E_a + E_b).
+
+How the code tells the two kinds apart. An operator is even when the
+charge part of its shift is even (`nrgspectral._even`, shift[0] % 2,
+or the dQ of an `nrgsu2.SU2Start`). There is no flag on the
+`StartShell`: shells are copied by hand in several places
+(`_shell_with_spin`, `impurity_poles`, `nrgsu2.impurity_poles`,
+`nrgpairing`), and a flag lost on the way would silently give the
+anticommutator back. The forward pass does not depend on the kind: an
+operator of the first sites is carried as O x 1 with no sign, which is
+right for both, since the Jordan-Wigner sign sits on f of the new site.
+
+The Lehmann sum. Every weight of the full density matrix is
+M*(M R_in + R_out M). For an odd operator the code line is the one of
+before. For an even one the two products are kept apart
+(`_halves`): the particle half M*(M R_in), the hole half M*(R_out M),
+and the commutator, their difference, each in its own collector
+(`_sums`), on the last shell, on the kept-discarded and
+discarded-kept blocks of the trimmed shells, and on the
+discarded-discarded pairs that `_Lean.trim` bins in the forward pass at
+T > 0 (M^2 x_b, M^2 x_a and their difference). chi'' is NOT formed
+from S(w) by detailed balance: the full density matrix holds
+p_a = e^{-w/T} p_b pole by pole on the discarded pairs only, and the
+kept-discarded pairs carry the off-diagonal R^n. For a Hermitian operator
+(S^z) the commutator is odd pole by pole and its w = 0 bin is exactly
+zero. The result gives the commutator as `by_operator[name]`, the halves
+as `parts[name]` ({"particle", "hole"}), their sums as `half_totals`,
+and their exact values `half_rules` (Tr R0 O^dag O and Tr R0 O O^dag on
+the start shell, `_half_rules`). `total` counts both halves, so `total`
+against `sum_rule` is the sum rule of the anticommutator, as for a tip.
+`omega, weight` sum the commutators; the halves stay out of it. Odd
+operators are bit for bit those of before: 27 calls (lean, full and disk
+storage, raw and binned poles, T = 0 and T > 0, adaptive, one and two
+baths, abelian and multiplets, three curves) gave the same arrays with
+`np.array_equal` before and after the change.
+
+Where it is offered. A spin lives on a shell of spins only: `operators=
+"spin"` of `spin_cluster_shell` and `cluster_shell` (both modules, "Sz"
+and "S+" of the spin under the tip), and `fermion_impurity_shell(spins=)`
+with the blocks of `dense_cluster_blocks(spins=)` (name + "_Sz" and
+name + "_S+", the sum of the spins of the orbitals named, with the
+anticommutators formed before the window). `impurity_didv` and
+`stm_spectrum` refuse a shell of spins, since they apply the factor of
+the spin sum, the tip convolution and the floor of a tip to every
+operator. `spectral_poles` (both modules) refuses an even operator on a
+gapped bath (gap, bound, delta, or a shell of nrgpairing), and runs it
+on the host with a warning when a device is asked for, since the device
+route of the Lehmann sum was not written for it.
+
+On multiplets (`nrgsu2`). An even operator is the component q (0 or +1,
+doubled 0 or 2) of a rank-1 tensor operator: `multiplets` reduces it by
+`_reduced_rank1` (S' = S - 1, S, S + 1, read at the member pair of the
+largest Clebsch-Gordan coefficient, since for rank 1 the pair M' = S'
+can have a zero one), checks the rebuild by Wigner-Eckart, and records
+`rank` = 2 on the SU2Start. `_carry(kr=2)` takes three steps of S and
+`carry_coef` (old_coef at any rank, checked against Edmonds 7.1.7 in the
+test), and a pole of a pair of multiplets carries (2S_out+1)/3 times its
+reduced weight (`_pole_factor(out, 2)`), since sum_{M M'} <S M; k q|S'
+M'>^2 = (2S'+1)/(2k+1) for every q. The rank-1/2 calls are those of
+before. Raw poles of the two routes agree to 2e-13; binned, a small pole
+on the edge of a bin can fall on either side on the two routes (4e-8 of
+the resolvent at T > 0), so they are compared by raw poles or curves.
+
+The curves. `spin_curve` is `curve` without the tip; at T = 0 below the
+floor it holds A/w at its value at the floor, A(w) = A(sign(w) floor)
+|w|/floor, the linear chi'' of a screened spin, where `curve` would hold
+A and draw a plateau (an open pick for the author, see the record).
+`spin_spectrum` (a spin cluster, through `chain_poles(operators="spin",
+su2=)`) and `impurity_spin_spectrum` (a shell of spins) average the
+twists and return the components zz, pm, mp and total = zz + (pm + mp)/2
+of kind "chi" (the commutator) or "S" (the particle half, and mp the
+hole half of S^+ at -w), the pairs of `get_spin_spectral_function`, with
+the comb, `static`, `curie`, `elastic` and `half_rules`.
+`spin_spectrum` takes b = 0.3 by
+default, half that of `stm_spectrum`: the log-Gaussian puts a curve
+that goes as w^p too high by exp(p(p+1)b^2/4) (4.8f), so a linear chi''
+by exp(b^2/2), 4.6% at b = 0.3 and 20% at 0.6; the Korringa-Shiba ratio
+of a Kondo spin at rho J = 0.2 read 0.82 and 0.94 at the two, a step of
+1.146 for the predicted 1.145. adaptive is False by default: the
+"negative" certificate of `_adaptive_checks` does not hold for an odd
+curve.
+
+The curve at T > 0 (`_thermal_spin_curve`). The kernel of
+`ysrtk.zaverage` reflects its Gaussian part at w = 0 so that each pole
+keeps its weight on its half line, which a tip needs. For a commutator
+that put a step at w = 0 (an odd pair at +-p gives +-2W G(p) on the two
+sides), and the integral of A/w over the curve diverged. At T > 0 a
+spin curve keeps the log-Gaussian part of that kernel and replaces its
+Gaussian part by one that is not reflected, over the whole axis: on W/w
+for the commutator, with the curve w times it, and on W for a half. So
+the commutator is odd for an odd set, zero at w = 0, and smooth through
+it also for pm and mp alone in a field (a reflection per side left a
+kink there, as the second read found), and its integral of A/w is sum
+W/w pole by pole; a half is continuous at w = 0 and keeps its weight.
+For an odd set the Gaussian on W/w is the reflected one. Measured on a
+Kondo spin (rho J = 0.1, nz 8, keep 400) by the integral of A/w over
+the curve against sum W/w: 1.25 and 2.33 with the reflected kernel on W
+at T = T_K and 10 T_K, 0.91 and 0.63 with an unreflected Gaussian on W
+(which loses the weight of the poles below T, where the quasi-elastic
+part sits), and 1.000 with W/w; the price is a spectral weight on w > 0
+above sum W, by 0.6% and 7.6%. Kramers-Kronig is the sum rule of chi'',
+the spectral weight is not. Within about 2 omega0 the shape is the
+kernel's: far above T_K the true quasi-elastic peak of chi''/w is far
+narrower than omega0 = T, and the curve near T is the Gaussian of its
+weight; a smaller omega0 keeps that bump lower. The crossover h is read
+from `zaverage.crossover`, the expression of `_half_line_kernel`; a
+change goes into both. The sum is chunked by `GAUSS_ENTRIES`.
+
+The degenerate pairs (`zero_cut`, `degenerate_weight`, `_curie`).
+Pairs closer than `ZERO_CUT` min(omega_N, T) (omega_N at T = 0), the
+w_min below which the binned poles share the bin at w = 0, have no
+commutator weight, but they are the Curie part of the isothermal
+susceptibility, chi = sum W/w + (sum p_b |<a|O|b>|^2 - <O>^2)/T, with
+the first sum over the other pairs. <O> is Tr R0 O from the diagonal
+blocks of the stored S^z (`_means`, `means` on the result); the first
+version took it as (<S^+ S^-> - <S^- S^+>)/2 from the halves of S^+,
+which a projected or cut shell breaks in a field (the ground doublet of
+three spins kept by project=2 gave 63.0 for 2.96, and a false warning of
+a free moment at T = 0). At T = 0 the cut is max(ZERO_CUT, deg_tol)
+omega_N, so that the pairs inside a wider ground manifold count too. `static` returns that at T > 0, and
+the curve holds the same weight as w (C/T) G(w), the limit w -> 0 of
+those poles, so its integral of A/w is `static` exactly. Without the
+term a free spin (JK = 0) gave chi = 0 binned and rounding noise raw
+(82.7 at T = 1e-3, where (p_b - p_a) of two states split by rounding is
+rounding itself), for 1/(4T); with it 1/(4T) to 1e-15. On the Anderson
+level (U = 5 Gamma) it is -d<S^z>/dB of the field response to 1.2e-3
+at T = 1e-4 and 6e-4 at 1e-3; at T = Gamma/5 to 0.3% at keep 1200, where
+the sum over the poles is the converged side (9.558 at keep 400, 9.556
+at 1200, while the field response moved from 10.21 to 9.59). At T = 0
+`static` is the Kubo part, the susceptibility of a screened spin, and a
+weight of the degenerate pairs above `CURIE_TOL` = 1e-3 of the particle
+half warns as a free moment. Below it the weight is the share of the
+impurity in the ground doublet of a finite chain of odd total spin,
+which falls with the length (4e-5 on two spins and 9 Wilson sites); a
+first version made it inf at any weight and warned there. `elastic` is
+the weight of the degenerate pairs in the halves, the line at w = 0 of
+kind "S", which its T = 0 curve does not hold. Against the same states
+diagonalized by hand, a cluster decoupled from the metal in a field
+gives the isothermal value to the cut of the shells, which takes the
+bath states of the two members of a doublet unevenly (5e-6 at keep 200,
+4e-13 at keep 800).
+
+What was checked (`tests/test_nrg_spin_spectrum.py`). The commutator
+and both halves against dense ED in a field and at T > 0, on spin
+clusters of one to three spins and on two spins of a Hubbard dimer
+(2e-14 and 1e-13 of the resolvent), and the components zz, pm and mp of
+both kinds against the pairs (S^-, S^+) and (S^+, S^-) formed from the
+dense eigenstates. The static susceptibility at T > 0 (a free spin and
+the field response above) and the curve of chi'' at T > 0: odd, zero at
+w = 0, linear below T, pm = 2 zz, and the integral of A/w equal to
+`static`. The decoupled tail, truncated from
+the last coupled shell on, against the short chain (1e-15), in the three
+storages, and the binned halves. Each half against its exact value at
+small keep, to roundoff. The route on multiplets against the abelian
+one, by raw poles and by the public curves. The static susceptibility
+from the poles against -d<S^z_d>/dB of an Anderson level in a field
+1e-3 Gamma, on a singlet ground state (n odd): 9e-6 at U = 0, where both
+are the chi of the free level on the same chain, 3% above the flat-band
+1/(2 pi Gamma), and 9e-5 at U = 5 Gamma at keep 600; the sum moves by up
+to 3e-3 between keep 300 and 2000, not monotonically. The Korringa-Shiba
+relation of the symmetric Anderson level at U = 8 Gamma,
+chi''(w)/(pi w) -> 2 chi(0)^2 (Shiba, Prog. Theor. Phys. 54, 967; in
+the form of cond-mat/9912396 and cond-mat/0509296, checked at U = 0 by
+hand). Read off the curve and divided by exp(b^2/2), the lift of the
+kernel, the ratio is 0.947, 0.978 and 0.989 at Gamma/D = 0.05, 0.02 and
+0.01 (U = 8 Gamma, keep 400, from w = 1e-4 to 1e-2 T_K), the same at
+b = 0.3 and 0.15: the relation is that of a wide band, and the deficit
+is about Gamma/D. That is also what the exact chi of the free level on
+the chain gives at U = 0 (3% above 1/(2 pi Gamma), so 2 chi^2 is 5% above
+the slope). At U = 0 the ratio is poor below w = 1e-7 at keep 300 (an
+absolute error of about 1e-4 of the peak, which the division by w makes
+visible). A Kondo spin obeys the relation only as rho J -> 0, a
+correction of the finite band and not of keep: with the lift removed
+the ratio is 0.79, 0.84, 0.90 and 0.92 at rho J = 0.2, 0.15, 0.1 and
+0.075 (b = 0.3, nz = 8), and at rho J = 0.2 the same at keep 400 and
+1000. Mesh by mesh, the T_K of chi_loc from the poles of a
+Kondo spin is that of nrgthermo.kondo_temperature(definition="local")
+to 3e-4 (2.7276e-3 against 2.7269e-3 at rho J = 0.2, z = 0).
+
 ### 4.8k Several spins on the metal, and an Anderson level (`ysr._chain_on_metal`)
 
 `spin_chain_on_metal(ns, n, site=[...])` with a list of spins and

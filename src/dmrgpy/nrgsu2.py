@@ -216,6 +216,38 @@ def old_coef(sl, slp, a, s, sp):
     return tot/cg(s, M, 1, q, sp, Mp)
 
 
+@functools.lru_cache(maxsize=None)
+def carry_coef(sl, slp, a, s, sp, k2):
+    """old_coef for a tensor operator O of the old shell of any rank
+    k2/2 (k2 doubled, 2 for a spin): <(l' a) S'||O||(l a) S> per unit of
+    <l'||O||l>, carried as O x 1, no sign. It is read at the member pair
+    (M', q) of the largest |<S M; k q|S' M'>|, since for k = 1 the pair
+    M' = S' of old_coef can have a zero coefficient; 0 when S and S' are
+    not coupled by rank k."""
+    sa = _LOC_S2[a]
+    best = (0.0, None, None)
+    for q in range(-k2, k2 + 1, 2):
+        for Mp in _members(sp):
+            c = cg(s, Mp - q, k2, q, sp, Mp)
+            if abs(c) > abs(best[0]) + 1e-14:
+                best = (c, Mp, q)
+    den, Mp, q = best
+    if den == 0.0:
+        return 0.0
+    M = Mp - q
+    tot = 0.0
+    for ml in _members(sl):
+        ma = M - ml
+        c1 = cg(sl, ml, sa, ma, s, M)
+        if c1 == 0.0:
+            continue
+        mlp = ml + q
+        if abs(mlp) > slp:
+            continue
+        tot += c1*cg(slp, mlp, sa, ma, sp, Mp)*cg(sl, ml, k2, q, slp, mlp)
+    return tot/den
+
+
 # ---------------------------------------------------------------------------
 # start shells with S^+, and their multiplets
 # ---------------------------------------------------------------------------
@@ -251,10 +283,12 @@ def cluster_shell(Hc, s2, Sz, Sp, spin, JK=0.2, U=0.0, eps0=0.0, omega=1.0,
     """nrgspectral.cluster_shell with the total S^+ of the shell: spin is
     the total S^+ of the cluster in the basis of Hc (Sz, Sp are those of
     the spin under the tip, as there). The StartShell is that of
-    nrgspectral.cluster_shell, term for term, with Sp attached."""
-    if operators not in ("tip", "ldos"):
-        raise ValueError("operators must be \"tip\" or \"ldos\", got %r"
-                         % (operators,))
+    nrgspectral.cluster_shell, term for term, with Sp attached;
+    operators="spin" gives S^z and S^+ of the spin under the tip, "Sz" and
+    "S+", the components q = 0 and +1 of a rank-1 tensor operator."""
+    if operators not in nrgspectral.OPERATORS:
+        raise ValueError("operators must be \"tip\", \"ldos\" or \"spin\", "
+                         "got %r" % (operators,))
     m = Hc.shape[0]
     I4 = np.eye(4)
     cl = nrgspectral._local_site()
@@ -268,12 +302,15 @@ def cluster_shell(Hc, s2, Sz, Sp, spin, JK=0.2, U=0.0, eps0=0.0, omega=1.0,
     H = H + JK*(S_z @ szl + 0.5*(S_p @ spl.T + S_m @ spl))
     one = np.eye(4*m)
     cd = {s: c[s].T for s in (1, -1)}
-    if operators == "tip":
-        ops = {"up": 0.5*(cd[1] @ (U*one + S_z) + cd[-1] @ S_p),
-               "dn": 0.5*(cd[1] @ S_m + cd[-1] @ (U*one - S_z))}
+    if operators == "spin":
+        ops, shift = nrgspectral.spin_operators(S_z, S_p)
     else:
-        ops = {"up": cd[1], "dn": cd[-1]}
-    shift = {"up": (1, 1), "dn": (1, -1)}
+        if operators == "tip":
+            ops = {"up": 0.5*(cd[1] @ (U*one + S_z) + cd[-1] @ S_p),
+                   "dn": 0.5*(cd[1] @ S_m + cd[-1] @ (U*one - S_z))}
+        else:
+            ops = {"up": cd[1], "dn": cd[-1]}
+        shift = {"up": (1, 1), "dn": (1, -1)}
     labels = [(nrgspectral._NLOC[a], int(s2[k]) + nrgspectral._S2LOC[a])
               for k in range(m) for a in range(4)]
     Splus = np.kron(np.asarray(spin, dtype=float), I4) + spl
@@ -358,12 +395,15 @@ def _spread(E):
     return s if s > 0.0 else max(1.0, float(np.max(np.abs(allE), initial=0.0)))
 
 
-def _reduced(T, q, dQ, mem, E, mod=None):
+def _reduced(T, q, dQ, mem, E, mod=None, k2=1):
     """The reduced matrix elements of the spin-1/2 tensor operator whose
     q component (+1 or -1) has the abelian blocks T {(out, in): matrix},
     between the multiplet blocks of mem (members). Read at one member
     pair per block pair. mod: the charges are added modulo it (a shell
-    of a pairing, the labels (Q mod 2, 2S))."""
+    of a pairing, the labels (Q mod 2, 2S)). k2=2 is a rank-1 operator
+    (a spin), q its doubled component (-2, 0 or 2): _reduced_rank1."""
+    if k2 != 1:
+        return _reduced_rank1(T, q, dQ, mem, mod, k2)
     red = {}
     for b in mem:
         for sa in (b[1] + 1, b[1] - 1):
@@ -387,14 +427,46 @@ def _reduced(T, q, dQ, mem, E, mod=None):
     return red
 
 
-def _rebuild_error(T, q, red, mem):
+def _reduced_rank1(T, q, dQ, mem, mod, k2):
+    """_reduced for a tensor operator of rank k2/2 (k2 = 2, a spin), its
+    component q doubled: S' runs over S - k ... S + k, and the member
+    pair read is the one of the largest Clebsch-Gordan coefficient. A
+    pair that rank k cannot couple (two singlets for k = 1) has no
+    reduced element."""
+    red = {}
+    for b in mem:
+        for sa in range(b[1] - k2, b[1] + k2 + 1, 2):
+            a = (_shifted(b, (dQ, 0), mod)[0], sa)
+            if sa < 0 or a not in mem:
+                continue
+            best = (0.0, None, None)
+            for ma in _members(sa):
+                mb = ma - q
+                if abs(mb) <= b[1]:
+                    c = cg(b[1], mb, k2, q, sa, ma)
+                    if abs(c) > abs(best[0]) + 1e-14:
+                        best = (c, ma, mb)
+            c, ma, mb = best
+            if c == 0.0:
+                continue
+            M = T.get(((a[0], ma), (b[0], mb)))
+            Xa, Xb = mem[a][ma], mem[b][mb]
+            if M is None:
+                red[(a, b)] = np.zeros((Xa.shape[1], Xb.shape[1]))
+            else:
+                red[(a, b)] = (Xa.T @ M @ Xb)/c
+    return red
+
+
+def _rebuild_error(T, q, red, mem, k2=1):
     """max|T - the blocks rebuilt from red by Wigner-Eckart|, over every
-    abelian block of T and every block that red reaches."""
+    abelian block of T and every block that red reaches; k2 the doubled
+    rank of the operator."""
     rebuilt = {}
     for (a, b), r in red.items():
         for mb in _members(b[1]):
             ma = mb + q
-            c = cg(b[1], mb, 1, q, a[1], ma)
+            c = cg(b[1], mb, k2, q, a[1], ma)
             if c == 0.0:
                 continue
             key = ((a[0], ma), (b[0], mb))
@@ -550,26 +622,33 @@ def multiplets(start, tol=SU2_TOL):
     F2red = None if F2 is None else last_site(F2, "f2", "of channel 2 ")
     F3 = getattr(start, "F3", None)
     F3red = None if F3 is None else last_site(F3, "f3", "of channel 3 ")
-    ops, q, shift = {}, {}, {}
+    ops, q, shift, rank = {}, {}, {}, {}
     for name, blocks in start.ops.items():
         dQ, s = start.shift[name]
-        if s not in (1, -1):
+        # an odd operator is a spin-1/2 tensor operator (a fermion), an
+        # even one a component of a rank-1 operator (a spin)
+        k2 = 2 if nrgspectral._even(start.shift[name]) else 1
+        if k2 == 1 and s not in (1, -1):
             raise SU2Error("operator %r changes 2Sz by %r, not by +-1"
                            % (name, s))
+        if k2 == 2 and s not in (-2, 0, 2):
+            raise SU2Error("operator %r keeps the fermion parity and changes "
+                           "2Sz by %r, not by 0 or +-2" % (name, s))
         T = {key: np.asarray(M, dtype=float) for key, M in blocks.items()}
-        red = _reduced(T, s, dQ, mem, E, mod)
+        red = _reduced(T, s, dQ, mem, E, mod, k2=k2)
         scale = max([float(np.max(np.abs(M), initial=0.0))
                      for M in T.values()] + [1e-300])
-        err = _rebuild_error(T, s, red, mem)/scale
+        err = _rebuild_error(T, s, red, mem, k2=k2)/scale
         checks["op " + name] = err
         if err > tol:
-            raise SU2Error("operator %r is not a component of a spin-1/2 "
-                           "tensor operator (%.3g)" % (name, err))
-        ops[name], q[name], shift[name] = red, s, dQ
+            raise SU2Error("operator %r is not a component of a %s tensor "
+                           "operator (%.3g)" % (name, "spin-1/2" if k2 == 1
+                                                else "rank-1", err))
+        ops[name], q[name], shift[name], rank[name] = red, s, dQ, k2
     return SU2Start(E={lab: e for lab, (e, V) in hw.items()}, F=Fred,
                     F2=F2red, F3=F3red, ops=ops, q=q, shift=shift, omega=start.omega,
                     info=dict(start.info), start=start, members=mem,
-                    checks=checks)
+                    checks=checks, rank=rank)
 
 
 # ---------------------------------------------------------------------------
@@ -694,28 +773,32 @@ def _site_f(comps, U, nk, mod=None):
     return F
 
 
-def _carry(blocks, comps, U, dQ, kept_next=None, mod=None):
+def _carry(blocks, comps, U, dQ, kept_next=None, mod=None, kr=1):
     """A spin-1/2 tensor operator of the first sites, O x 1, between all
     multiplets of the next shell, from its reduced blocks between the kept
     multiplets of the previous one (old_coef per piece), as
     nrgspectral._carry, kept_next (the kept multiplets per label of the
     next shell, for a shell that _Lean.trim cuts at T = 0) included.
-    mod: the charges are added modulo it (Route B)."""
+    mod: the charges are added modulo it (Route B). kr=2, the doubled
+    rank, is a rank-1 operator (a spin): S changes by -1, 0 or 1
+    (carry_coef per piece)."""
     out = {}
     pos = {lab: {(l, a): (o, k) for l, a, o, k in cl}
            for lab, (cl, d) in comps.items()}
+    steps = (1, -1) if kr == 1 else tuple(range(-kr, kr + 1, 2))
     for li, (cl, d) in comps.items():
-        for ds in (1, -1):
+        for ds in steps:
             lo = _shifted(li, (dQ, ds), mod)
             if lo not in comps:
                 continue
             left, right = [], []
             for l, a, o, k in cl:
-                for dsl in (1, -1):
+                for dsl in steps:
                     lp = _shifted(l, (dQ, dsl), mod)
                     if (lp, a) not in pos[lo] or (lp, l) not in blocks:
                         continue
-                    c = old_coef(l[1], lp[1], a, li[1], lo[1])
+                    c = (old_coef(l[1], lp[1], a, li[1], lo[1]) if kr == 1
+                         else carry_coef(l[1], lp[1], a, li[1], lo[1], kr))
                     if c == 0.0:
                         continue
                     o2, k2 = pos[lo][(lp, a)]
@@ -838,6 +921,7 @@ def iterate(start, eps, t, keep=400, keep0=KEEP0_SAME, stop_omega=None,
                              "site and per hopping, %d each" % len(eps))
     mod = nrgspectral._pairing_mod(start, eps, delta, dz, None)
     pm = {} if mod is None else {"mod": mod}
+    ranks = getattr(start, "rank", None) or {} # 2 for a spin (multiplets)
     _check_keep(keep)
     k0 = _start_keep(keep, keep0)
     chan, cut = nrgspectral._channel_plan(start, len(eps), stop_tol, None,
@@ -923,11 +1007,14 @@ def iterate(start, eps, t, keep=400, keep0=KEEP0_SAME, stop_omega=None,
         for name, blocks in sh.ops.items():
             kept = {key: M for key, M in blocks.items()
                     if nk.get(key[0], 0) > 0 and nk.get(key[1], 0) > 0}
+            # the rank of a spin, only when it is one, so that the calls of
+            # the spin-1/2 operators are those of before
+            rk = {} if ranks.get(name, 1) == 1 else {"kr": ranks[name]}
             if kept_next is not None:
                 ops[name] = _carry(kept, comps, U, start.shift[name],
-                                   kept_next=kept_next, **pm)
+                                   kept_next=kept_next, **pm, **rk)
                 continue
-            ops[name] = _carry(kept, comps, U, start.shift[name], **pm)
+            ops[name] = _carry(kept, comps, U, start.shift[name], **pm, **rk)
         if _lean is not None:
             sh.ops = None # its kept-kept blocks, read by _carry just above
         F = _site_f(comps, U, nk_new, **pm)
@@ -973,10 +1060,15 @@ def _factor(new, old):
     return (new[1] + 1)/(old[1] + 1)
 
 
-def _pole_factor(out):
+def _pole_factor(out, k2=1):
     """The abelian weight of one component q of a pair of multiplets per
-    unit of its reduced weight: sum over the members = (2S_out+1)/2."""
-    return 0.5*(out[1] + 1)
+    unit of its reduced weight: sum over the members = (2S_out+1)/2 for a
+    spin-1/2 tensor operator, and (2S_out+1)/(2k+1) for rank k = k2/2,
+    (2S_out+1)/3 for a spin, since sum_{M M'} <S M; k q|S' M'>^2 =
+    (2S'+1)/(2k+1) for every q."""
+    if k2 == 1:
+        return 0.5*(out[1] + 1)
+    return (out[1] + 1)/(k2 + 1.0)
 
 
 class _Lean(object):
@@ -989,11 +1081,14 @@ class _Lean(object):
     With the slopes (iterate's dz) the trimmed shell keeps d and
     slope_ambiguity, and with cells the discarded pairs are binned in
     (frequency, r) cells (nrgspectral._Lean), r = 1 on a shell below
-    floor_omega, summed at the end of trim."""
+    floor_omega, summed at the end of trim. The discarded pairs of an
+    even operator (even, the names of the spins) are binned in the three
+    sums of nrgspectral._sums, with the pole factor of rank 1."""
 
-    def __init__(self, T, mesh=None, cells=False, floor_omega=0.0):
+    def __init__(self, T, mesh=None, cells=False, floor_omega=0.0, even=()):
         self.T, self.mesh = float(T), mesh
         self.cells, self.floor_omega = cells, floor_omega
+        self.even = frozenset(even)
         self.bins = {}
         self.bytes = 0
 
@@ -1035,13 +1130,21 @@ class _Lean(object):
                     if self.mesh is None:
                         DD = np.array(D)
                     else:
-                        W = _pole_factor(lo)*D*(D*x[li][None, :]
-                                                + x[lo][:, None]*D)
-                        col = self.bins.get((n, name))
-                        if col is None: # mesh[2:]: the gap of a gapped bath
-                            col = self.bins[(n, name)] = _Collector(
-                                self.mesh[0], self.mesh[1], None,
-                                *self.mesh[2:], cells=self.cells)
+                        if name in self.even:
+                            f = _pole_factor(lo, 2)
+                            Ws = nrgspectral._halves(
+                                name, f*D*(D*x[li][None, :]),
+                                f*(x[lo][:, None]*D*D))
+                        else:
+                            Ws = {name: _pole_factor(lo)*D*(
+                                D*x[li][None, :] + x[lo][:, None]*D)}
+                        W = Ws[name]
+                        for key in Ws: # mesh[2:]: the gap of a gapped bath
+                            if (n, key) not in self.bins:
+                                self.bins[(n, key)] = _Collector(
+                                    self.mesh[0], self.mesh[1], None,
+                                    *self.mesh[2:], cells=self.cells)
+                        col = self.bins[(n, name)]
                         if (lo, li) not in idx or len(idx[(lo, li)]) != W.size:
                             w = e[lo][ko:, None] - e[li][None, ki:]
                             if self.cells:
@@ -1053,7 +1156,9 @@ class _Lean(object):
                                                                r.ravel())
                             else:
                                 idx[(lo, li)] = col.index(w.ravel())
-                        col.add_indexed(idx[(lo, li)], W.ravel())
+                        for key, Wk in Ws.items():
+                            self.bins[(n, key)].add_indexed(idx[(lo, li)],
+                                                            Wk.ravel())
                 lean[name][(lo, li)] = (np.array(M[:ko, ki:]),
                                         np.array(M[ko:, :ki]), DD)
         store = dict(UK=UK, Z=Z, ops=lean)
@@ -1161,51 +1266,76 @@ def _poles(shells, start, lean, T, deg_tol, bins_per_decade, w_min, w_max,
     RK, RD, RN, logC = _density(shells, T, deg_tol)
     binned = bins_per_decade is not None
     sens = nrgspectral._sens
-    by_op = {name: _Collector(bins_per_decade, w_min, w_max, gap, gap_bins,
-                              cells=cells)
-             for name in start.ops}
+    sums = nrgspectral._sums(start.ops, start.shift)
+    by_op = {key: _Collector(bins_per_decade, w_min, w_max, gap, gap_bins,
+                             cells=cells)
+             for key, name, part in sums}
+    names = [name for key, name, part in sums if key == name]
+    even = {name for name in names if nrgspectral._even(start.shift[name])}
     for n, sh in enumerate(shells):
         idx = {}
         d = getattr(sh, "d", None)
         if n == N:
             counts = None if bound is None else bound(sh.e)
-            for name, col in by_op.items():
+            for name in names:
                 for (lo, li), M in sh.ops[name].items():
-                    W = _pole_factor(lo)*M*(M @ RN[li] + RN[lo] @ M)
-                    if counts is not None:
-                        W = nrgspectral._take_peaks(col, sh.e, lo, li, W,
-                                                    counts)
+                    if name in even:
+                        f = _pole_factor(lo, 2)
+                        Ws = nrgspectral._halves(name, f*M*(M @ RN[li]),
+                                                 f*M*(RN[lo] @ M))
+                    else:
+                        Ws = {name: _pole_factor(lo)*M*(M @ RN[li]
+                                                        + RN[lo] @ M)}
                     w = sh.e[lo][:, None] - sh.e[li][None, :]
-                    if not binned:
-                        r = sens(d, n, lo, li, w, slopes)
-                        col.add(w.ravel(), W.ravel(),
-                                None if r is None else r.ravel())
-                        continue
-                    if (lo, li) not in idx or len(idx[(lo, li)]) != W.size:
-                        if cells:
+                    for k, W in Ws.items():
+                        col = by_op[k]
+                        if counts is not None:
+                            W = nrgspectral._take_peaks(col, sh.e, lo, li, W,
+                                                        counts)
+                        if not binned:
                             r = sens(d, n, lo, li, w, slopes)
-                            idx[(lo, li)] = col.cell_index(w.ravel(),
-                                                           r.ravel())
-                        else:
-                            idx[(lo, li)] = col.index(w.ravel())
-                    col.add_indexed(idx[(lo, li)], W.ravel())
+                            col.add(w.ravel(), W.ravel(),
+                                    None if r is None else r.ravel())
+                            continue
+                        if (lo, li) not in idx or len(idx[(lo, li)]) != W.size:
+                            if cells:
+                                r = sens(d, n, lo, li, w, slopes)
+                                idx[(lo, li)] = col.cell_index(w.ravel(),
+                                                               r.ravel())
+                            else:
+                                idx[(lo, li)] = col.index(w.ravel())
+                        col.add_indexed(idx[(lo, li)], W.ravel())
             continue
         st = sh.store
-        for name, col in by_op.items():
+        for name in names:
             for (lo, li), (KD, DK, DD) in st["ops"][name].items():
                 ko, ki = sh.nk[lo], sh.nk[li]
                 elo, eli = sh.e[lo], sh.e[li]
                 rlo, rli = RD[n][lo], RD[n][li]
-                f = _pole_factor(lo)
-                W1 = f*KD*(KD*rli[None, :] + RK[n][lo] @ KD)
-                W2 = f*DK*(DK @ RK[n][li] + rlo[:, None]*DK)
-                if DD is not None:
-                    W2 = np.hstack([W2, f*DD*(DD*rli[None, :]
-                                              + rlo[:, None]*DD)])
-                W = np.concatenate([W1.ravel(), W2.ravel()])
+                if name in even:
+                    f = _pole_factor(lo, 2)
+                    P2 = f*DK*(DK @ RK[n][li])
+                    H2 = f*DK*(rlo[:, None]*DK)
+                    if DD is not None:
+                        P2 = np.hstack([P2, f*DD*(DD*rli[None, :])])
+                        H2 = np.hstack([H2, f*DD*(rlo[:, None]*DD)])
+                    Ws = nrgspectral._halves(name, np.concatenate([
+                        (f*KD*(KD*rli[None, :])).ravel(), P2.ravel()]),
+                        np.concatenate([(f*KD*(RK[n][lo] @ KD)).ravel(),
+                                        H2.ravel()]))
+                else:
+                    f = _pole_factor(lo)
+                    W1 = f*KD*(KD*rli[None, :] + RK[n][lo] @ KD)
+                    W2 = f*DK*(DK @ RK[n][li] + rlo[:, None]*DK)
+                    if DD is not None:
+                        W2 = np.hstack([W2, f*DD*(DD*rli[None, :]
+                                                  + rlo[:, None]*DD)])
+                    Ws = {name: np.concatenate([W1.ravel(), W2.ravel()])}
+                W = Ws[name]
                 key = (lo, li, DD is not None)
                 if binned and key in idx and len(idx[key]) == W.size:
-                    col.add_indexed(idx[key], W)
+                    for k, Wk in Ws.items():
+                        by_op[k].add_indexed(idx[key], Wk)
                     continue
                 w1 = elo[:ko, None] - eli[None, ki:]
                 if DD is not None:
@@ -1221,12 +1351,15 @@ def _poles(shells, start, lean, T, deg_tol, bins_per_decade, w_min, w_max,
                               slice(None) if DD is not None
                               else slice(None, ki))
                     rr = np.concatenate([r1.ravel(), r2.ravel()])
+                col = by_op[name]
                 if binned:
                     idx[key] = (col.cell_index(w, rr) if cells
                                 else col.index(w))
-                    col.add_indexed(idx[key], W)
+                    for k, Wk in Ws.items():
+                        by_op[k].add_indexed(idx[key], Wk)
                 else:
-                    col.add(w, W, rr)
+                    for k, Wk in Ws.items():
+                        by_op[k].add(w, Wk, rr)
         st["ops"] = None
         for name, col in by_op.items():
             dd = lean.bins.get((n, name))
@@ -1234,7 +1367,8 @@ def _poles(shells, start, lean, T, deg_tol, bins_per_decade, w_min, w_max,
                 col.absorb(dd, np.exp(logC[n] - sh.emin/T))
     allc = _Collector(bins_per_decade, w_min, w_max, gap, gap_bins,
                       cells=cells)
-    for col in by_op.values():
+    for name in names: # the halves of an even operator stay out of it
+        col = by_op[name]
         if binned:
             allc.absorb(col, 1.0)
         else:
@@ -1364,6 +1498,9 @@ def spectral_poles(start, eps, t, keep=400, T=0.0, bins_per_decade=200,
                              "got shape %r" % (len(eps), env_eps.shape))
         env_logz = nrgspectral._eps_logz(env_eps)
     su2 = start if isinstance(start, SU2Start) else multiplets(start, tol=tol)
+    even = [name for name in su2.ops if nrgspectral._even(su2.shift[name])]
+    if even:
+        nrgspectral._check_even_route(gap, bound, delta, su2.info)
     # the refusals of two channels first, and the shells the stop reads
     cut = nrgspectral._channel_plan(su2, len(t), stop_tol, None, step,
                                     channels)[1]
@@ -1379,9 +1516,9 @@ def spectral_poles(start, eps, t, keep=400, T=0.0, bins_per_decade=200,
         mesh = (bins_per_decade, wm)
         if "gap" in extra:
             mesh = mesh + (extra["gap"], extra["gap_bins"])
-    lean = (_Lean(T, mesh=mesh) if not cells else
+    lean = (_Lean(T, mesh=mesh, even=even) if not cells else
             _Lean(T, mesh=mesh, cells=True,
-                  floor_omega=nrgspectral.SLOPE_FLOOR*su2.omega))
+                  floor_omega=nrgspectral.SLOPE_FLOOR*su2.omega, even=even))
     sl = {} if dz is None else dict(dz=dz, seed=seed)
     shells = iterate(su2, eps, t, keep=keep, keep0=keep0,
                      stop_omega=stop_omega, stop_tol=stop_tol,
@@ -1410,7 +1547,7 @@ def spectral_poles(start, eps, t, keep=400, T=0.0, bins_per_decade=200,
     wD = np.array([sum(float(np.sum(v))*(lab[1] + 1) for lab, v in d.items())
                    for d in RD])
     return _result(su2, shells, T, R0, wD, cols, allc, keep, keep0, stored,
-                   slopes)
+                   slopes, deg_tol)
 
 
 def member_spectrum(e):
@@ -1444,14 +1581,9 @@ def member_levels(e):
 
 
 def _result(su2, shells, T, R0, wD, cols, allc, keep, keep0, stored,
-            slopes=None):
+            slopes=None, deg_tol=DEG_TOL):
     trace = sum(float(np.trace(M))*(lab[1] + 1) for lab, M in R0.items())
-    by_op, total = {}, 0.0
-    for name, col in cols.items():
-        om, wt = col.poles()
-        by_op[name] = (om, wt)
-        total += float(np.sum(wt))
-        total += sum(float(np.sum(p["weight"])) for p in col.peaks)
+    by_op, total, extra = nrgspectral._operator_poles(cols)
     om, wt = allc.poles()
     sum_rule = None
     anti = su2.start.anti
@@ -1462,6 +1594,12 @@ def _result(su2, shells, T, R0, wD, cols, allc, keep, keep0, stored,
             for lab, M in blocks.items():
                 if lab in R0a:
                     sum_rule += float(np.sum(R0a[lab]*M))
+    if extra: # the totals of the halves and the means, on the abelian
+        # start shell
+        R0a = _abelian_density(su2, R0)
+        extra["half_rules"] = nrgspectral._half_rules(su2.start, R0a)
+        extra["means"] = nrgspectral._means(su2.start, R0a)
+        extra["deg_tol"] = deg_tol
     last = shells[-1]
     spectrum, labels = member_spectrum(last.e)
     return NRGSpectrum(
@@ -1478,11 +1616,12 @@ def _result(su2, shells, T, R0, wD, cols, allc, keep, keep0, stored,
         keep=keep, keep0=keep0, flip=None, su2=True,
         checks=su2.checks, stop=getattr(last, "stop", "chain"),
         nshells=len(shells),
-        peaks={name: list(col.peaks) for name, col in cols.items()},
+        peaks={name: list(col.peaks) for name, col in cols.items()
+               if not nrgspectral._is_half(name, cols)},
         levels=[member_levels(sh.e) for sh in shells],
         multiplets=[{lab: np.asarray(v) for lab, v in sh.e.items()}
                     for sh in shells],
-        **nrgspectral._sens_fields(cols, allc, slopes))
+        **nrgspectral._sens_fields(cols, allc, slopes), **extra)
 
 
 @capabilities.experimental("stm.nrg_cluster")

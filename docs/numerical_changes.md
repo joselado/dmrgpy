@@ -5329,3 +5329,18 @@ order. On a processor without AVX-512 nothing moves (the default calls of
 `impurity_didv` at T = 0 and T > 0 are the same to the bit). Where NumPy
 takes its AVX-512 exp and log, a curve moves by rounding, 1.4e-16 to
 1.7e-15 of its peak on six synthetic cases on a Xeon Gold 6148.
+
+## The 2026-12-20 operators that keep the fermion parity in the exact NRG
+
+`nrgspectral.spectral_poles` and `nrgsu2.spectral_poles` (and every
+route on top of them: `impurity_poles`, `chain_poles`) now give an
+operator that keeps the fermion parity the weights of the commutator,
+(p_b - p_a) |<a|O|b>|^2, with its two halves in `parts`, where it had the
+weights of the anticommutator, (p_a + p_b) |<a|O|b>|^2. An operator is
+of that kind when the charge of its shift is even, so a spin (S^z, S^+)
+or a density or pair operator put by hand on a `StartShell`. No builder
+of the repository made such an operator before (all of them have charge
+shifts of one, and their poles are the same to the bit on 27 calls), so
+only a hand-built shell moves: its `by_operator`, `omega` and `weight`
+are now chi''(w)/pi, while `total` still counts both halves and keeps
+the sum rule of the anticommutator.

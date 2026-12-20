@@ -132,6 +132,22 @@ below.
   do NOT replace it by a tolerance on energies or vevs
   (`test_nrg_pairing_stm.py::test_a_chain_changed_after_its_build_raises`).
 
+- An NRG operator that keeps the fermion parity (a spin) takes the
+  commutator, with its particle and hole halves kept apart, keyed on
+  the parity of the charge of its shift and not on a flag of the shell;
+  do NOT form chi'' from S(w) by detailed balance
+  (`test_nrg_spin_spectrum.py::test_decoupled_tail_truncated_equals_short_chain`).
+- A spin lives on a shell of spins only: `impurity_didv` and
+  `stm_spectrum` refuse one, and the binned routes on multiplets and
+  abelian are compared by raw poles or curves, never by binned poles
+  (`test_nrg_spin_spectrum.py`).
+- The static susceptibility of a spin at T > 0 adds the degenerate pairs
+  as (weight - <O>^2)/T, and the T > 0 curve of chi'' broadens chi''/w
+  below omega0, so it is odd, zero at w = 0 and integrates to it; do NOT
+  use the reflected kernel of a tip on a commutator
+  (`test_nrg_spin_spectrum.py::test_the_curve_of_chi_at_finite_temperature`,
+  `test_static_susceptibility_at_finite_temperature`).
+
 ## The notes in full
 
 Since the test reduction of 2026-12-13 (`docs/test_suite_reduction.md`),
@@ -2050,6 +2066,55 @@ above the threshold), and the Kondo orbital at T = 0 from 104 s to 93 s;
 the peak memory fell from 0.70 to 0.47 GB and from 0.79 to 0.53 GB,
 since the list of entries is no longer built. The loop is on one core,
 like `_hole_sum`; do not thread it unasked.
+
+**The spectral function of a spin by the NRG (2026-12-20)**,
+`nrgspectral.spin_spectrum` and `impurity_spin_spectrum`, the user's
+request after the electron spectral function; architecture and
+measurements in `docs/development.md` 4.8j, "The spectral function of a
+spin". Rules. (1) An operator is even when shift[0] % 2 == 0
+(`nrgspectral._even`); there is no flag on the StartShell, which is
+copied by hand in several places, so a flag would be lost and give the
+anticommutator back silently. Odd operators keep their code lines bit
+for bit (27 calls compared with `np.array_equal`, with
+`MKL_CBWR=COMPATIBLE` on a machine where MKL is not reproducible between
+runs). (2) chi''/pi is the particle half minus the hole half, formed
+pair by pair; do NOT build it from S(w) by the fluctuation-dissipation
+theorem, which the full density matrix holds only on the discarded
+pairs. (3) The halves have exact sums, Tr R0 O^dag O and Tr R0 O O^dag
+on the start shell (`half_rules`), and `total` counts both, so the sum
+rule of the anticommutator stays the check. (4) On multiplets a spin is
+a component of a rank-1 tensor operator (`_reduced_rank1`,
+`carry_coef`, `_pole_factor(out, 2)` = (2S'+1)/3); the rank-1/2 calls
+are unchanged. Binned poles of the two routes differ by a pole on the
+edge of a bin (4e-8 of the resolvent, 1.3e-9 of a curve), so compare raw
+poles or curves. (5) At T = 0 `spin_curve` holds A/w below the floor,
+the linear chi'' of a screened spin; holding A (the rule of a tip)
+would draw a plateau. Open for the author. At T > 0 the curve of a
+commutator broadens chi''/w below omega0 with a Gaussian over the whole
+axis (`_thermal_spin_curve`) and the degenerate pairs enter as
+w (C/T) G(w), so it is odd, zero and smooth at w = 0, and its integral
+of A/w is `static`; do NOT give the commutator the reflected Gaussian of
+a tip on W (a step at w = 0, the integral 1.25 to 2.3 times too large),
+an unreflected one on W (9 to 37% of it lost at T_K to 10 T_K), or a
+reflection per side on W/w (a kink of pm in a field). The halves take
+the unreflected Gaussian on W, which keeps their weight. (5b) `static` at T > 0 is Kubo plus (degenerate weight -
+<O>^2)/T, the pairs below `zero_cut`; do NOT sum W/w over them, which is
+rounding noise raw and 0 binned (a free spin gave 82.7 and 0 for
+1/(4T)). <O> is Tr R0 S^z of the stored S^z (`_means`); do NOT take it
+from the halves of S^+, which a projected or cut shell breaks in a field
+(63.0 for 2.96). At T = 0 it is the Kubo part, with a warning above CURIE_TOL
+= 1e-3; do NOT make it inf for the small weight of the ground doublet of
+a finite odd chain. (6) `spin_spectrum` takes
+b = 0.3: the log-Gaussian lifts a linear curve by exp(b^2/2), 4.6% at
+0.3 and 20% at 0.6; divide it out before reading a slope. (7) The
+Korringa-Shiba relation, read with that lift removed, holds for the
+Anderson level up to about Gamma/D (0.947 at Gamma/D = 0.05, 0.989 at
+0.01) and for a Kondo spin only as rho J -> 0 (0.79 at rho J = 0.2,
+0.90 at 0.1; at rho J = 0.2 the same at keep 400 and 1000): do NOT read either gap as
+an error of the route, and do NOT test the relation at Gamma/D = 0.05
+with the lift left in, where the two cancel. (8)
+Spins are refused on a gapped bath (`_check_even_route`) and run on the
+host when a device is asked, with a warning.
 
 ## The durable rules of the 2026-11-21 hunt, as CLAUDE.md stated them
 

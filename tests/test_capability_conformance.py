@@ -495,6 +495,16 @@ def p_nrg_pairing(b):
                                 nz=1, keep=60)[1]
 
 
+def p_nrg_spin(b):
+    """The spectral function of a Kondo spin by the exact NRG,
+    nrgspectral.spin_spectrum. Its cells are "na" (pure NumPy, no MPS
+    backend), so only its mark is checked here; its gate is the dense ED
+    of tests/test_nrg_spin_spectrum.py."""
+    from dmrgpy import nrgspectral
+    return nrgspectral.spin_spectrum(np.array([0.01, 0.1]), ns=1, n=6, nz=1,
+                                     keep=60)[1]["zz"]
+
+
 class Probe:
     """A probe, its reference (ED by default) and its tolerance."""
 
@@ -567,6 +577,7 @@ PROBES = {
     "stm.nrg_cluster_mps": Probe(p_nrg_cluster_mps, r_nrg_cluster_mps,
                                  tol=1e-8),
     "stm.nrg_pairing": Probe(p_nrg_pairing),
+    "stm.nrg_spin": Probe(p_nrg_spin),
 }
 
 # Rows with no probe yet, each with the reason. Their cells are not

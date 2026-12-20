@@ -532,6 +532,36 @@ _ROWS_SINCE_GATE = (
                      "tests/test_nrg_adaptive_task.py::"
                      "test_a_deferred_task_with_and_without_the_derivative_"
                      "arrays")),
+    # 4. The spectral function of a spin by the exact-shell NRG
+    # (nrgspectral.spin_spectrum for a spin cluster, impurity_spin_spectrum
+    # for a fermionic cluster): an operator that keeps the fermion parity
+    # takes the commutator, chi''(w)/pi, with its two halves (the
+    # correlation functions) kept apart, on the abelian route and on spin
+    # multiplets (rank 1). Pure NumPy, no MPS backend. Checked against
+    # dense ED in a field and at T > 0, on multiplets against the abelian
+    # route, and against the Korringa-Shiba relation and the static
+    # susceptibility. Experimental until the author reads its gate.
+    Capability("stm.nrg_spin", 4, (_A, _A, _A),
+               functions=("nrgspectral:spin_spectrum",
+                          "nrgspectral:impurity_spin_spectrum"),
+               experimental=True,
+               gate=("tests/test_nrg_spin_spectrum.py::"
+                     "test_spin_cluster_against_dense_ed",
+                     "tests/test_nrg_spin_spectrum.py::"
+                     "test_fermion_cluster_against_dense_ed",
+                     "tests/test_nrg_spin_spectrum.py::"
+                     "test_decoupled_tail_truncated_equals_short_chain",
+                     "tests/test_nrg_spin_spectrum.py::"
+                     "test_spins_on_multiplets_equal_the_abelian_route",
+                     "tests/test_nrg_spin_spectrum.py::"
+                     "test_static_susceptibility_is_the_response_to_a_"
+                     "local_field",
+                     "tests/test_nrg_spin_spectrum.py::"
+                     "test_static_susceptibility_at_finite_temperature",
+                     "tests/test_nrg_spin_spectrum.py::"
+                     "test_the_curve_of_chi_at_finite_temperature",
+                     "tests/test_nrg_spin_spectrum.py::"
+                     "test_korringa_shiba_relation_of_the_anderson_level")),
 )
 
 CAPABILITIES = {}

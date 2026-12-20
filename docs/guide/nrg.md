@@ -1,7 +1,8 @@
 # The Kondo resonance by NRG
 
-On this page we compute the Kondo temperature $T_K$, and the Kondo
-resonance below it and at any temperature, for a spin, a chain of spins,
+On this page we compute the Kondo temperature $T_K$, the Kondo
+resonance below it and at any temperature, and the spectrum of the
+screened spin, for a spin, a chain of spins,
 an Anderson level or a cluster of orbitals on a normal metal. We use the
 numerical renormalization group (NRG) on the Wilson chains of
 [Spins on a metal](spin-chains-metal.md). One spin 1/2 on its Wilson
@@ -111,28 +112,23 @@ print(np.pi**2*0.5*0.4**2*didv[0]*hc.dos_factor/2) # 0.720
 - `T`: the temperature. At $T>0$ the result is $dI/dV$ with the Fermi
   function of a normal tip at the same temperature; `tip_fermi=False`
   gives $A(\omega)$ itself.
-- `b`, `adaptive`: the log-Gaussian broadening of the twist average of
-  [A smooth continuum](wilson-chains.md#a-smooth-continuum); with
-  `head="exact"` and `nz` of 2 or more a line that the physics fixes,
-  such as a spin flip in a field, stays sharp
-  ([Sharp lines](wilson-chains.md#sharp-lines)); the DMRG head takes it
-  only with `adaptive=True`.
+- `b`, `adaptive`: the broadening of the twist average
+  ([A smooth continuum](wilson-chains.md#a-smooth-continuum),
+  [Sharp lines](wilson-chains.md#sharp-lines)); the DMRG head takes
+  adaptive broadening only with `adaptive=True`.
 
 See `examples/kondo/kondo_resonance_nrg`.
 
 ### A chain of spins
 
 There are two ways to start the iteration. With `head="exact"` the spins
-and the first Wilson site are diagonalized exactly, converged up to seven spins,
-since above the bandwidth of the spins every spin state is a low-energy
-state. With `head="dmrg"`, the default, DMRG solves the spins and the
-Wilson sites of the chain as built (12 below, the head), the NRG goes on
-from the bond basis of that state a few sites before its end (the tail,
-which starts at the hand-over), and TASK on
-the head gives the spectrum above that energy. On three spins the two
-ways agree, and on seven spins the tail agrees with the exact route to
-about 2% of the peak. Beyond that, raise `m` and the `maxm` of the chain
-until the spectrum stops changing.
+and the first Wilson site are diagonalized exactly, converged up to seven
+spins. With `head="dmrg"`, the default, DMRG solves the spins and the
+Wilson sites of the chain (the head), the NRG goes on from the bond basis
+of that state a few sites before its end (the tail, from the hand-over),
+and TASK on the head gives the spectrum above that energy. On seven spins the two agree to about 2% of
+the peak; beyond that, raise `m` and `maxm` until the spectrum stops
+changing.
 
 ```python
 hc1 = ysr.spin_chain_on_metal(3, 12, Js=0.01, JK=0.3*ysr.lambda_factor(4.0),
@@ -152,6 +148,63 @@ print(np.max(np.abs(a2/a1 - 1)[es < 1e-3])) # 4e-4 below the hand-over
 - `nkry`: the Krylov blocks of TASK on the head, above the hand-over.
 
 See `examples/kondo/spin_chain_nrg_head_tail`.
+
+## The spin spectral function
+
+The screened spin still fluctuates, on the time scale $1/T_K$. Its
+spectrum is the imaginary part of the dynamical susceptibility,
+
+$$
+\frac{\chi''(\omega)}{\pi}=\sum_{ab}(p_b-p_a)\,\lvert\langle a|S^z|b\rangle\rvert^2\,\delta(\omega-E_a+E_b),
+$$
+
+with $|a\rangle$ the eigenstates of the spin and the metal, $E_a$ their
+energies, $p_a$ their Boltzmann weights and $S^z$ the spin on the metal.
+It is odd in $\omega$, with a peak near $T_K$. For a screened spin, whose
+ground state is a singlet, its weights give the local susceptibility,
+$\chi_{\text{loc}}=\int d\omega\,\chi''(\omega)/(\pi\omega)$, so the $T_K$
+of the local susceptibility comes out of the spectrum with no field. The
+NRG computes it with the full density matrix of
+[The Kondo resonance](#the-kondo-resonance), with the weights $p_b-p_a$
+in place of $p_a+p_b$, since $S^z$ keeps the number of electrons and the
+vertex $X$ there does not. This route is experimental.
+
+```python
+from dmrgpy import nrgspectral
+es = np.logspace(-8, 0, 33)
+(es, chi, info) = nrgspectral.spin_spectrum(es, ns=1, n=40, JK=0.2*A, Lambda=4.0)
+print(es[np.argmax(chi["zz"])]) # 1.8e-5, the peak of chi'', near T_K
+print(0.4128/(4*info["static"]["zz"])) # 1.26e-5, T_K = w/(4 chi_loc)
+```
+
+The block averages `nz=8` meshes; with `nz=1` the sum gives
+$T_K=1.199\times10^{-5}$, the field derivative of
+[The Kondo temperature](#the-kondo-temperature) on that mesh. Below $T_K$
+the spin and the metal form a Fermi liquid, so $\chi''$ is linear at low
+energy, with $\chi''(\omega)/(\pi\omega)\to2\chi_{\text{loc}}^2$, the
+Korringa-Shiba relation, exact for a wide band. With the lift of the
+kernel (`b` below) removed, the ratio of the two sides is 0.95 for an
+Anderson level of half width $\Gamma=0.05D$ and 0.99 at $0.01D$. A Kondo
+spin obeys it only as $\rho J\to0$: the ratio is 0.90 at $\rho J=0.1$.
+
+- `ns`, `Js`, `JK`, `B`: the spins, their exchange, their coupling to
+  the metal and a field $B\sum_iS^z_i$, as in [A chain of spins](#a-chain-of-spins).
+- `n`, `Lambda`, `nz`, `keep`: the Wilson chain, the meshes and the states
+  kept per site, 400 by default, enough for one spin.
+- `T`: the temperature. The curve is $\chi''/\pi$ itself, with no tip;
+  below about $2T$ its shape is that of the kernel, and `info["static"]`
+  is the isothermal susceptibility. At $T=0$ the curve is linear below 30
+  times the last hopping, as for a screened spin; read a free spin above.
+- `b`: the width of the kernel, 0.3 by default. A kernel of width $b$
+  puts a linear curve $e^{b^2/2}$ too high, 4.6% at 0.3.
+- `kind`: `"chi"` (default), or `"S"`, the structure factor that neutrons
+  measure: at $T=0$ it is $\chi''/\pi$ at $\omega>0$ and zero at
+  $\omega<0$; its line at $\omega=0$ is `info["elastic"]`.
+- `chi` holds `"zz"` ($S^z$), `"pm"` and `"mp"` ($S^+$ and $S^-$) and
+  `"total"` = zz + (pm + mp)/2, the $S^{xx}+S^{yy}+S^{zz}$ of
+  [Dynamical spin structure factor](dynamical-correlators.md#dynamical-spin-structure-factor).
+
+See `examples/kondo/spin_spectral_function_nrg`.
 
 ## A cluster of orbitals by NRG
 
@@ -207,10 +260,8 @@ es, didv = nrgclustermps.cluster_didv(es, fcl, [1.0, 0.0], 0.05,
 ```
 
 The arguments after the cluster are `v`, $\Gamma$, the tips and $T$, and
-`nh=6` puts the first 6 Wilson sites in the DMRG state. The curve, with
-the fixed kernel of width `b`, agrees with `nrgspectral.impurity_didv` at
-the same `nz` and `b` and `adaptive=False`, as far as both are converged in
-`keep` and `maxm`.
+`nh=6` puts the first 6 Wilson sites in the DMRG state. The curve agrees
+with `nrgspectral.impurity_didv` as far as both are converged.
 
 - `v`: the orbital that hybridizes, as real weights, one per orbital.
 - `Gamma`, `T`: the hybridization and the temperature of the tip and of
@@ -222,6 +273,10 @@ the same `nz` and `b` and `adaptive=False`, as far as both are converged in
   of the DMRG state. Raise both until the curve stops changing.
 - `nz`, `b`: the number of twisted meshes and the log-Gaussian width;
   `nz*b` of about 1 or more gives a smooth average.
+
+`nrgspectral.impurity_spin_spectrum` gives the curves of
+[The spin spectral function](#the-spin-spectral-function) for any spin
+of the cluster, from a shell of `fermion_impurity_shell(spins=)`.
 
 ## An Anderson level
 
