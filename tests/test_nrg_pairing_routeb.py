@@ -477,8 +477,7 @@ def test_an_asymmetric_band_takes_route_b(T):
     """pairing_spectrum with a density of states that is not even takes
     Route B on route="auto", and its three parts, the subgap peaks, the
     in-gap background and the continuum, add to the sum rule at T = 0 and
-    T > 0 on every twist. Route A refuses the dos, and Route B refuses
-    the route on multiplets (phase 5)."""
+    T > 0 on every twist. Route A refuses the dos."""
     Delta = 0.1
     kw = dict(ns=1, JK=0.3, Delta=Delta, U=0.2, keep=100, nz=2, T=T,
               dos=lambda e: 1.0 + 0.6*e)
@@ -661,3 +660,158 @@ def test_a_curve_on_multiplets_is_the_abelian_curve():
         _, B, ib = nrgpairing.pairing_spectrum(es, **kw)
     assert ia["route"] == ib["route"] == "B"
     assert np.max(np.abs(A - B)) < 1e-12*np.max(np.abs(A))
+
+
+def _own_pairing_level(eps_d, Ud, tD, D0, Dd, eps0, lam, omega, spin):
+    """The start shell of an Anderson level with its own pairing Dd that
+    hops tD onto Wilson site 0, which carries eps0 and the pairing D0,
+    with the spinor vertices X_s = c^dag_s + lam s c_{-s} on the level
+    (d) and on site 0 (f), whose cross term is odd in the pairing."""
+    from dmrgpy import nrgsu2
+    from dmrgpy.nrgthermo import _NLOC, _S2LOC, _shifted
+    cl = nrgspectral._local_site()
+    P4, I4 = np.diag([1.0, -1.0, -1.0, 1.0]), np.eye(4)
+    d = {s: np.kron(cl[s], I4) for s in (1, -1)}
+    f = {s: np.kron(P4, cl[s]) for s in (1, -1)}
+    nu, nd = d[1].T @ d[1], d[-1].T @ d[-1]
+    H = eps_d*(nu + nd) + Ud*(nu @ nd)
+    H = H + eps0*(f[1].T @ f[1] + f[-1].T @ f[-1])
+    for s in (1, -1):
+        h = d[s].T @ f[s]
+        H = H + tD*(h + h.T)
+    pf, pd = f[1].T @ f[-1].T, d[1].T @ d[-1].T
+    H = H + D0*(pf + pf.T) + Dd*(pd + pd.T)
+    ops = {"d_up": d[1].T + lam*d[-1], "d_dn": d[-1].T - lam*d[1],
+           "f_up": f[1].T + lam*f[-1], "f_dn": f[-1].T - lam*f[1]}
+    shift = {k: (1, 1 if k.endswith("up") else -1) for k in ops}
+    labels = [_shifted((_NLOC[a], _S2LOC[a]), (_NLOC[b], _S2LOC[b]), 2)
+              for a in range(4) for b in range(4)]
+    if spin:
+        Sp = d[1].T @ d[-1] + f[1].T @ f[-1]
+        return nrgsu2._dense_spin_shell(H, labels, f, ops, shift, Sp, omega,
+                                        dict(B=0.0), mod=2)
+    return nrgspectral._shell_from_dense(H, labels, f, ops, shift, omega,
+                                         info=dict(B=0.0), mod=2)
+
+
+def _own_pairing_dense(eps_d, Ud, tD, Dd, eps, t, dels, lam):
+    """The same model as a dense matrix of the whole chain, with the
+    pairing dels[k] on Wilson site k."""
+    L = len(eps)
+    c = modes(2 + 2*L)
+    du, dd, fu, fd = c[0], c[1], c[2::2], c[3::2]
+    nu, nd = du.T @ du, dd.T @ dd
+    H = eps_d*(nu + nd) + Ud*(nu @ nd)
+    pd = du.T @ dd.T
+    H = H + Dd*(pd + pd.T)
+    for a, b in ((du, fu[0]), (dd, fd[0])):
+        h = a.T @ b
+        H = H + tD*(h + h.T)
+    for k in range(L):
+        H = H + eps[k]*(fu[k].T @ fu[k] + fd[k].T @ fd[k])
+        pr = fu[k].T @ fd[k].T
+        H = H + dels[k]*(pr + pr.T)
+    for k in range(L - 1):
+        for g in (fu, fd):
+            h = g[k].T @ g[k+1]
+            H = H + t[k]*(h + h.T)
+    ops = {"d_up": du.T + lam*dd, "d_dn": dd.T - lam*du,
+           "f_up": fu[0].T + lam*fd[0], "f_dn": fd[0].T - lam*fu[0]}
+    return H, ops
+
+
+def _nonzero(w, W):
+    """The poles of nonzero weight, which are all a resolvent needs."""
+    w, W = np.asarray(w).ravel(), np.asarray(W).ravel()
+    k = W != 0.0
+    return w[k], W[k]
+
+
+def _site_logz_per_site(eps, dels):
+    """env_logz for a pairing that changes from site to site."""
+    def logz(T):
+        out = []
+        for e, D in zip(eps, dels):
+            lev = np.concatenate([np.linalg.eigvalsh(
+                np.array([[0.0, D], [D, 2.0*e]])), [e, e]])
+            m = np.min(lev)
+            out.append(-m/T + np.log(np.sum(np.exp(-(lev - m)/T))))
+        return np.array(out)
+    return logz
+
+
+@pytest.mark.parametrize("T", [0.0, 0.05])
+@pytest.mark.parametrize("spin", [False, True])
+def test_a_pairing_that_changes_sign_against_dense_ed(T, spin):
+    """The sign of the pairing of the step is a gauge only when it is the
+    same everywhere and no vertex mixes particle and hole. Here the level
+    has its own pairing, the pairing of the chain changes from site to
+    site and changes sign, and the vertices c^dag_s + lam s c_{-s} have a
+    cross term odd in the pairing (a global flip moves them by about
+    0.8). Untruncated, on an asymmetric band, at T = 0 and T > 0, on
+    abelian labels and on multiplets, against a dense H: measured 1.2e-13
+    to 1.7e-13 of the resolvent. With the pairing of the step negated the
+    result is about 1 off."""
+    from dmrgpy import nrgsu2
+    eps, t = wilsonchain.wilson_chain(4, Lambda=4.0, band=(-1.0, 1.0),
+                                      dos=lambda e: 1.0 + 0.6*e, z=0.3)
+    eps_d, Ud, tD, Dd, lam, D0 = -0.2, 0.7, 0.25, 0.09, 0.6, 0.12
+    delta = np.array([0.15, -0.08, 0.11])
+    H, ops = _own_pairing_dense(eps_d, Ud, tD, Dd, eps, t,
+                                np.concatenate([[D0], delta]), lam)
+    E, V = np.linalg.eigh(H)
+    st = _own_pairing_level(eps_d, Ud, tD, D0, Dd, eps[0], lam,
+                            2.0*abs(t[0]), spin)
+    route = nrgsu2.spectral_poles if spin else nrgspectral.spectral_poles
+
+    def worst(r):
+        p = thermal_weights(E, T, nrgspectral.DEG_TOL*r.omega_n[-1])
+        out = 0.0
+        for name, O in ops.items():
+            gb = resolvent(*_nonzero(*lehmann(E, V, p, O)), zs=ZS[::6])
+            ga = resolvent(*_nonzero(*r.by_operator[name]), zs=ZS[::6])
+            out = max(out, np.max(np.abs(ga - gb))/np.max(np.abs(gb)))
+        return out
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        r = route(st, eps[1:], t, keep=None, T=T, bins_per_decade=None,
+                  delta=delta, env_logz=_site_logz_per_site(eps[1:], delta))
+        bad = route(st, eps[1:], t, keep=None, T=T, bins_per_decade=None,
+                    delta=-delta,
+                    env_logz=_site_logz_per_site(eps[1:], -delta))
+    assert worst(r) < 1e-11
+    assert worst(bad) > 1e-2
+
+
+def test_the_recorded_lambda_of_a_short_hand_lead_moves_nothing():
+    """A lead given by hand sets the scale of the start shell from the
+    Lambda its builder records, which is any number there. On a 3-site
+    lead the curve, the subgap energy and every check are the same at
+    Lambda 2 and 8: the drift and the kept window read shells 1 and up
+    only (before, the drift was 0.076 at Lambda 2 and 0.017 at 8)."""
+    from dmrgpy import ysr
+    eps, t = wilsonchain.wilson_chain(3, Lambda=4.0, band=(-1.0, 1.0),
+                                      dos=lambda e: 1.0 + 0.6*e, z=0.2)
+    es = np.linspace(-0.4, 0.4, 81)
+    out = {}
+    for Lam in (2.0, 8.0):
+        fc = ysr.spin_chain_on_metal(2, 3, site=[1], Js=0.2, JK=0.4,
+                                     Delta=0.15, Lambda=Lam,
+                                     wilson=(eps, t),
+                                     itensor_version="python")
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore")
+            out[Lam] = ysr.get_stm_spectrum(fc, es, submode="NRG", U=0.3,
+                                            keep=None, stop_gap=0.01,
+                                            keep_check=False,
+                                            return_poles=True)
+    (_, A2, i2), (_, A8, i8) = out[2.0], out[8.0]
+    assert np.max(np.abs(A2 - A8)) <= 1e-12*np.max(np.abs(A2))
+    assert i2["E_sub"] == pytest.approx(i8["E_sub"], abs=1e-14)
+    c2, c8 = i2["certificate"], i8["certificate"]
+    for key in c2:
+        a, b = c2[key], c8[key]
+        if isinstance(a, float) and isinstance(b, float):
+            assert a == pytest.approx(b, rel=1e-9, abs=1e-14), key
+        else:
+            assert a == b, key

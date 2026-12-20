@@ -117,9 +117,16 @@ below.
   warns above `COLD_SPLIT_TOL` of the exact sector energy, the block
   energies by ED plus the constant of H; its cure is open
   (`test_ysr_parity.py::test_a_cold_sector_solve_in_a_wrong_split_warns`).
+- On a gapped bath the full density matrix at T > 0 counts every later
+  site with its own partition function, the pairing and eps_k together
+  (`env_eps` on Route A, `nrgpairing.site_log_partition` on Route B); do
+  NOT go back to 4 states per site there, a decoupled tail was 1e-2 to
+  1e-1 of the peak off with it
+  (`test_nrg_pairing_routeb.py::test_route_b_counts_a_decoupled_tail`).
 - The NRG routes that rebuild a model from the record of a ysr builder
-  (Route A, the exact head, `twin_chain`) refuse a chain whose H is not
-  the built one (`ysr.check_built_hamiltonian`, an exact `is_zero` proof);
+  (Routes A and B of a gapped bath, the exact head, `twin_chain`) refuse
+  a chain whose H is not the built one (`ysr.check_built_hamiltonian`,
+  an exact `is_zero` proof);
   do NOT replace it by a tolerance on energies or vevs
   (`test_nrg_pairing_stm.py::test_a_chain_changed_after_its_build_raises`).
 

@@ -8836,10 +8836,13 @@ Without delta nrgsu2 is the old code to the bit (300 arrays). Against the
 abelian labels: resolvents 2.6e-14 to 9.4e-14 of their largest value,
 E_sub 8e-15 Delta, curves 3e-14 of the peak, truncated at keep 100 and
 300, at T = 0 and T = Delta/3. Cost on one spin with potential on the
-asymmetric band (two twists, T = 0, one core): 0.6 s and 0.54 GB
-against 1.7 s and 1.13 GB at keep 400, 3.6 s and 2.4 GB against 13.7 s
-and 5.7 GB at keep 1000, and 17.4 s and 8.4 GB at keep 2000 (the
-abelian labels were not measured alone there). The MPS head with a gap
+asymmetric band (two twists, T = 0, one core): 0.6 s against 1.7 s at
+keep 400, 3.6 s against 13.7 s at keep 1000, and 17.4 s at keep 2000
+(the abelian labels were not measured alone there). Binned, with the
+stop at Delta/50, the peak memory is 0.17 GB on multiplets and 0.36 GB
+on abelian labels at keep 1000; the lean shells of Route B are about
+1.9 times those of Route A, the merge of Q into its parity. With raw
+poles the memory is the pole lists, several GB at keep 1000. The MPS head with a gap
 is phase 7 of the plan (`tests/test_nrg_pairing*.py`).
 
 ### 4.8g Several spins on a superconductor: the surrogate bath (`ysrtk/surrogate.py`)

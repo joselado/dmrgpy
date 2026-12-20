@@ -504,7 +504,9 @@ cut keeps whole multiplets here too. The untruncated ED tests at zero
 field now run on multiplets, with the same 1.1e-13.
 
 The cost on one spin with potential on the asymmetric band (two twists,
-T = 0, one core):
+T = 0, one core), measured on `routeb_poles` at its defaults, which
+return raw poles (n = 20, no stop; 2.0, 10.4 and 4.5 million poles in
+the three runs with a memory column):
 
 | keep | abelian Route B | Route B on multiplets |
 |---|---|---|
@@ -512,8 +514,18 @@ T = 0, one core):
 | 1000 | 13.7 s, 5.70 GB | 3.6 s, 2.44 GB |
 | 2000 | not measured alone | 17.4 s, 8.44 GB |
 
-The memory of Route B grows fast with keep on both labels; where it
-goes was not measured.
+That memory is the raw pole lists, held about four times by the
+assembly of the result, not the engine. On the route of
+`pairing_spectrum` and of the public entry (binned poles, the stop at
+Delta/50, two twists, T = 0) the peak is 0.14 and 0.36 GB on abelian
+labels at keep 400 and 1000, and 0.12, 0.17 and 0.35 GB on multiplets at
+keep 400, 1000 and 2000; at T = Delta/3, 0.41 GB (abelian, keep 1000)
+and 0.26 and 0.47 GB (multiplets, keep 1000 and 2000). The stored lean
+shells grow as keep^1.9 and linearly in the length, and nothing is held
+across twists. Against Route A on the flat band at keep 1000 they are
+1.9 times larger (abelian) and 1.8 times (multiplets), with 3.1 and 3.3
+times the sum of d^2 of the blocks: this is the merge of Q into its
+parity (the second read of phase 5).
 
 The public entry. The ysr builders record a band that is not symmetric
 in one case only: a lead given by hand, `spin_chain_on_metal(site=[k],

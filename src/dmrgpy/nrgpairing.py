@@ -869,9 +869,12 @@ def _drift(r, gap, peaks, scale, qmod=None):
     partner there gives inf, and no weighted peak gives 0. Where the scale
     does not fall (a decoupled site) the change is taken as it is. On spin
     multiplets (r.su2) the ends are multiplets (Q~, 2S), read off the
-    multiplet energies of the two shells."""
+    multiplet energies of the two shells. It needs N >= 3: the scale
+    omega_0 of the start shell is set by the Lambda its builder records,
+    not by the chain (for a lead given by hand it is any number), so the
+    shell 0 never enters the factor; a shorter chain gives None."""
     N = r.nshells - 1
-    if N < 2:
+    if N < 3:
         return None
     su2 = getattr(r, "su2", False)
     tag = "_multiplet" if su2 else ""
@@ -930,8 +933,10 @@ def _certificate(r, gap, T, sum_rule, om, wt, background, peaks,
         b = _parity_counts(r.levels[N - 1], gap)
         count_change = sorted(p for p in cmp if a[p] != b[p])
     # every bound level lies below low[1 - p] + Delta <= 2 Delta, so a
-    # shell below Lambda Delta that keeps less than 2 Delta may cut one
-    lam = (float(r.omega_n[-2])/omega_N)**2 if N >= 1 else np.inf
+    # shell below Lambda Delta that keeps less than 2 Delta may cut one;
+    # the ratio is read from shells 1 and up, since the scale of the start
+    # shell follows the recorded Lambda and not the chain (see _drift)
+    lam = (float(r.omega_n[-2])/omega_N)**2 if N >= 2 else np.inf
     below = [float(r.emax_kept[k])/gap for k in range(N)
              if r.omega_n[k] < lam*gap]
     top, _ = _bound_levels(r.levels[-1], gap)
