@@ -1978,7 +1978,8 @@ def _projected_matrix(Hu, count, dtype):
 
 
 def block_krylov(ts, starts, nkry, breakdown=1e-10, residual=False,
-                 every=None, stop=None, overlaps=None, bounds=None):
+                 every=None, stop=None, overlaps=None, bounds=None,
+                 stop_store=False):
     """Orthonormal basis of the block Krylov space of P(H-E0)P from the
     tangent vectors `starts`, nkry blocks beyond the starting one, and the
     projected Hamiltonian in it, Hq[i,j] = <q_i|P(H-E0)P|q_j>.
@@ -2029,7 +2030,11 @@ def block_krylov(ts, starts, nkry, breakdown=1e-10, residual=False,
     overlaps= a list of flat vectors v_k (ts.flat), stop takes a fourth
     argument, the host (count, len(overlaps)) array <q_i|v_k>, which is
     what a caller that has no store needs to read its starts on the Ritz
-    vectors. With bounds= a list, the basis count at the end of every
+    vectors. With stop_store=True stop also takes the store (after the
+    overlaps when they are asked for), whose first count rows are the
+    basis, for a stop that reads the Ritz vectors themselves (the slopes
+    of an adaptive stop, nrgmps.task_poles_from_inputs); it must not
+    change it. With bounds= a list, the basis count at the end of every
     block is appended to it. stop=None is the run without checks, to the
     bit."""
     xp = backend.xp()
@@ -2190,6 +2195,8 @@ def block_krylov(ts, starts, nkry, breakdown=1e-10, residual=False,
                 args += (np.stack([backend.to_host(
                     backend.row_overlaps(store, v, n))[:n] for v in overlaps],
                     axis=1),)
+            if stop_store:
+                args += (store,)
             if stop(*args):
                 last = True
         if last:
@@ -2311,10 +2318,17 @@ def ritz_slopes(ts, store, n, U, Wd, cols=None):
     derivative of H with respect to a parameter x, this is the
     Hellmann-Feynman derivative of the Ritz energy w_alpha of P(H-E0)P,
     dw_alpha/dx, of a pole that is an eigenstate of H (adaptive
-    broadening, docs/adaptive_broadening_plan.md, "The TASK side"). The
-    tangent space itself moves with x through the ground state, which
-    adds a term bounded by the residual of the Ritz vector, so a slope is
-    good only on a converged pole.
+    broadening, docs/adaptive_broadening_plan.md, "The TASK side"). A Ritz
+    vector y is an eigenstate of P(H-E0)P, not of H, and the tangent space
+    moves with x through the ground state, so the slope differs from that
+    of the level by a term of the order of the residual of the full H,
+    ||(H - E0 - w) y||: the Krylov residual inside the tangent space plus
+    the part of H y outside it, which the truncation of the state leaves
+    and which no Krylov residual sees. On a Kondo spin in a field on 5
+    Wilson sites, with the Krylov space exhausted (residual/|w| below
+    1e-3), r of the Zeeman pole is that of dense ED (0.274) at the full
+    bond dimension 32, and 0.281, 0.332, 0.366 and 0.455 at maxm 28, 24,
+    20 and 16.
 
     U holds the Krylov coefficients of the Ritz vectors in its columns
     (the eigenvectors of the projected matrix), cols a selection of them

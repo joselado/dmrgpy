@@ -100,20 +100,12 @@ def test_task_slopes_at_zero_coupling_are_the_bdg_slopes(itensor_version):
     assert np.max(np.abs(p["slope"][big] - S[k])) < 1e-7
 
 
-@pytest.mark.parametrize("itensor_version", VERSIONS)
-def test_task_slopes_against_dense_ed_at_saturation(itensor_version):
-    """A Kondo spin on three Wilson sites at J = 0.3, the tangent space
-    padded to the whole Hilbert space: the Krylov space of each correlator
-    holds one vector of every level it reaches, P X|GS>, and the slope of
-    its pole is <X GS|P dH/dx P|X GS>/<X GS|P|X GS> - <GS|dH/dx|GS> of the
-    dense matrices, weighted by the pole weight (1e-8 of the largest
-    weight times slope)."""
-    fc = ysr.kondo_chain(3, J=0.3, Lambda=4.0, z=0.25,
-                         itensor_version=itensor_version)
-    fc.maxm, fc.nsweeps = 64, 20
+def _dense_level_slopes(fc):
+    """{signed level: sum over the tunneling operators of W s} of dense ED
+    of fc: the weight W of a level in X^dag|GS> (electron, +w) or X|GS>
+    (hole, -w) times the slope s of its normalized projection, with dH/dx
+    the derivative of the Wilson chain of fc."""
     ops = ysr.tunneling_operators(fc)
-    p = za.stm_poles(fc, nkry=300, pad_bonds="full", slopes=True,
-                     parity=False)
     dz = nrgmps.chain_dz(fc)
     dH = nrgmps.chain_derivative(fc, fc.channels[0], *dz)
     ed = fc.get_ED_obj()
@@ -126,7 +118,7 @@ def test_task_slopes_against_dense_ed_at_saturation(itensor_version):
     assert E[1] - E[0] > 1e-6 # one ground state
     d0 = np.real(g.conj() @ D @ g)
     lev = np.round(E - E[0], 8)
-    ref = {} # signed level: sum over the operators of W s
+    ref = {}
     for X in ops:
         for A, sign in ((X.get_dagger(), 1.0), (X, -1.0)):
             v = dense(A) @ g
@@ -137,6 +129,13 @@ def test_task_slopes_against_dense_ed_at_saturation(itensor_version):
                 if W > 1e-10:
                     s = float(np.real(pv.conj() @ D @ pv))/W - d0
                     ref[sign*w] = ref.get(sign*w, 0.0) + W*sign*s
+    return ref
+
+
+def _check_level_slopes(p, ref, tol):
+    """The poles p of stm_poles(slopes=True) against _dense_level_slopes:
+    every pole with weight sits on a level, and the W s of the poles of a
+    level sum to that of ED, to tol of the largest."""
     levels = np.array(sorted(ref))
     want = np.array([ref[w] for w in levels])
     got = np.zeros(len(levels))
@@ -145,7 +144,44 @@ def test_task_slopes_against_dense_ed_at_saturation(itensor_version):
             k = np.argmin(np.abs(levels - om))
             assert abs(levels[k] - om) < 1e-8
             got[k] += wt*sl
-    assert np.max(np.abs(got - want)) < 1e-8*np.max(np.abs(want))
+    assert np.max(np.abs(got - want)) < tol*np.max(np.abs(want))
+
+
+@pytest.mark.parametrize("itensor_version", VERSIONS)
+def test_task_slopes_against_dense_ed_at_saturation(itensor_version):
+    """A Kondo spin on three Wilson sites at J = 0.3, the tangent space
+    padded to the whole Hilbert space: the Krylov space of each correlator
+    holds one vector of every level it reaches, P X|GS>, and the slope of
+    its pole is <X GS|P dH/dx P|X GS>/<X GS|P|X GS> - <GS|dH/dx|GS> of the
+    dense matrices, weighted by the pole weight (1e-8 of the largest
+    weight times slope)."""
+    fc = ysr.kondo_chain(3, J=0.3, Lambda=4.0, z=0.25,
+                         itensor_version=itensor_version)
+    fc.maxm, fc.nsweeps = 64, 20
+    p = za.stm_poles(fc, nkry=300, pad_bonds="full", slopes=True,
+                     parity=False)
+    _check_level_slopes(p, _dense_level_slopes(fc), 1e-8)
+
+
+@pytest.mark.parametrize("itensor_version", VERSIONS)
+@pytest.mark.parametrize("n", [4, 5])
+def test_the_slopes_of_a_kondo_spin_in_a_field_at_full_bond_dimension(
+        n, itensor_version):
+    """A Kondo spin in a field on 4 and 5 Wilson sites (J = 0.3, B = 0.05,
+    the zp mesh at z = 0.75) at its full bond dimension (16 and 32), with
+    the Krylov space exhausted: the slope of every pole is that of dense
+    ED (1e-8 of the largest W s), the Zeeman pole at r = 0.274 on 5
+    sites. Truncation biases the slopes at zero Krylov residual, since
+    the part of H|y> outside the tangent space enters them: on 5 sites r
+    of the Zeeman pole was 0.281, 0.332, 0.366 and 0.455 at maxm 28, 24,
+    20 and 16 with residual/|w| below 1e-3, which no gate on the Krylov
+    residual sees. 5 sites in the full suite."""
+    np.random.seed(1)
+    fc = ysr.kondo_chain(n, J=0.3, B=0.05, Lambda=4.0, z=0.75, mesh="zp",
+                         itensor_version=itensor_version)
+    fc.maxm, fc.nsweeps = 64, 30
+    p = za.stm_poles(fc, nkry=300, slopes=True, parity=False)
+    _check_level_slopes(p, _dense_level_slopes(fc), 1e-8)
 
 
 def test_the_xi_sensitivity_of_a_bdg_level_is_that_of_its_normal_level():
@@ -170,6 +206,164 @@ def test_the_xi_sensitivity_of_a_bdg_level_is_that_of_its_normal_level():
     assert unresolved == np.sum(cut) and unresolved >= 1
     assert np.max(np.abs(r - rn[k])[~cut]) < 1e-5
     assert np.max(np.abs(rn[k][cut] - 1.0)) < 1e-6
+
+
+def test_a_level_closer_to_the_gap_than_its_error_takes_r_one():
+    """The BdG levels of a chain of 16 sites at Delta = 1e-3, moved by an
+    error of the size TASK left at maxm 64 (1.8e-6 on the deepest level
+    at 2.1e-6 above the gap, 7.9e-7 on the next one, 1e-8 of the energy
+    elsewhere), with that error as their residual: where it is above
+    XI_SENS_TOL of xi^2 the level takes r = 1, as its normal level holds
+    there, and every level has the r of its normal level to 0.05. Without
+    the residual the two deepest levels are off by 0.2 and more."""
+    n, Delta, z = 16, 1e-3, 0.5
+    E, S, (eps, t, de, dt) = _bdg_slopes(n, Delta, z)
+    h = np.diag(eps) + np.diag(t, 1) + np.diag(t, -1)
+    dh = np.diag(de) + np.diag(dt, 1) + np.diag(dt, -1)
+    e, U = np.linalg.eigh(h)
+    rn = np.abs(np.einsum("ik,ij,jk->k", U, dh, U))/np.abs(e)
+    up = E > Delta
+    w, s = E[up], S[up]
+    order = np.argsort(w)
+    err = 1e-8*w
+    err[order[0]], err[order[1]] = 1.8e-6, 7.9e-7
+    xi = np.sqrt((w - Delta)*(w + Delta))
+    k = np.argmin(np.abs(np.abs(e)[None, :] - xi[:, None]), axis=1)
+    r, unresolved = za.pole_sensitivity(w + err, s, gap=Delta, residual=err)
+    assert unresolved >= 2
+    assert np.max(np.abs(r - rn[k])) < 0.05
+    r0 = za.pole_sensitivity(w + err, s, gap=Delta)[0]
+    assert np.max(np.abs(r0 - rn[k])) > 0.2
+
+
+@pytest.mark.parametrize("itensor_version", VERSIONS)
+def test_a_pole_closer_to_the_gap_than_its_residual_takes_r_one(
+        itensor_version):
+    """TASK at J = 0 on a BdG chain of 16 sites (Delta = 1e-3, maxm 64):
+    the poles deepest in the chain sit closer to the gap edge than their
+    energy is known (their Ritz residual), where xi^2 = w^2 - Delta^2 and
+    so r lose every digit. The guard takes the residual as the error of a
+    pole and gives them r = 1, which the normal level holds there, so
+    every pole with weight has the r of its normal level to 0.05 (without
+    the residual the deepest pole had r = 0.78 on v3). Full suite only;
+    the default suite runs the same guard on the BdG levels."""
+    n, Delta, z = 16, 1e-3, 0.5
+    np.random.seed(5)
+    fc = ysr.kondo_chain(n, J=0.0, Delta=Delta, Lambda=4.0, z=z,
+                         itensor_version=itensor_version)
+    fc.maxm, fc.nsweeps = 64, 24
+    p = za.stm_poles(fc, operators=[0.35*fc.Cdagup[1], 0.35*fc.Cdagdn[1]],
+                     nkry=100, slopes=True)
+    E, S, (eps, t, de, dt) = _bdg_slopes(n, Delta, z)
+    h = np.diag(eps) + np.diag(t, 1) + np.diag(t, -1)
+    dh = np.diag(de) + np.diag(dt, 1) + np.diag(dt, -1)
+    e, U = np.linalg.eigh(h)
+    rn = np.abs(np.einsum("ik,ij,jk->k", U, dh, U))/np.abs(e)
+    om, wt = np.asarray(p["omega"]), np.asarray(p["weight"])
+    r, unresolved = za.pole_sensitivity(om, p["slope"], gap=Delta,
+                                        residual=p["residual"])
+    big = (wt > 1e-9*np.max(wt)) & (om > Delta)
+    xi = np.sqrt((om[big] - Delta)*(om[big] + Delta))
+    k = np.argmin(np.abs(np.abs(e)[None, :] - xi[:, None]), axis=1)
+    assert unresolved >= 1
+    assert np.max(np.abs(r[big] - rn[k])) < 0.05
+
+
+def test_the_derivative_of_several_baths_is_that_of_the_model():
+    """Two spins on two Wilson chains of one metal at one twist, the tip
+    spin first in the linear order: the dH/dx that stm_poles takes
+    (nrgmps.bath_derivative, the sum over fc.channels) is the derivative
+    of the Hamiltonian the builder makes, (H(z + h) - H(z - h))/(2 h
+    ln(Lambda)), to 1e-6 of its largest coefficient. With the first
+    chain alone the W-weighted mean r of TASK was 0.339 against 0.454."""
+    from dmrgpy.multioperatortk import canonical
+    kw = dict(site=[0, 1], order="linear", Js=0.2, JK=0.4, Lambda=4.0,
+              mesh="zp", itensor_version="python")
+    z, h = 0.3, 1e-4
+    fc = ysr.spin_chain_on_metal(2, 3, z=z, **kw)
+    hp = ysr.spin_chain_on_metal(2, 3, z=z + h, **kw).hamiltonian
+    hm = ysr.spin_chain_on_metal(2, 3, z=z - h, **kw).hamiltonian
+    D = nrgmps.bath_derivative(fc)
+    fd = (hp - hm)*(1.0/(2.0*h*np.log(4.0)))
+    scale = max(abs(c) for c in canonical.canonical_dict(D).values())
+    off = canonical.canonical_dict(fd - D)
+    assert max([abs(c) for c in off.values()] + [0.0]) < 1e-6*scale
+
+
+def _dimer_head():
+    """A dimer cluster head on 5 Wilson sites at maxm 24 ("python", one
+    seed), with dH/dx of its Wilson sites."""
+    from test_impurity_cluster_nrg import CLUSTERS
+    from test_nrgclustermps import hcluster
+    eps, t = wilsonchain.wilson_chain(14, Lambda=2.0, band=(-0.5, 0.5),
+                                      z=0.3, mesh="zp")
+    de, dt = wilsonchain.wilson_chain_dz(14, Lambda=2.0, band=(-0.5, 0.5),
+                                         z=0.3, mesh="zp")
+    np.random.seed(7)
+    fc = nrgclustermps.cluster_head_chain(
+        hcluster(CLUSTERS["dimer"]), [1.0, 0.0], 0.17, eps[:5], t[:4],
+        mu=0.3, maxm=24, nsweeps=8, itensor_version="python")
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        c, _ = nrgclustermps.sector_state(fc, 5)
+    nh = len(c.wilson)
+    return c, de[:nh], dt[:nh - 1]
+
+
+def _adaptive_curve(p, es, b):
+    om, wt = np.asarray(p["omega"]), np.asarray(p["weight"])
+    r = za.pole_sensitivity(om, p["slope"])[0]
+    w0 = nrgspectral._curve_omega0(om, 0.0, None, None, True)
+    g = za.task_sensitivity(om, r, np.asarray(p["residual"]), b, w0)
+    return nrgspectral.curve(es, om, wt, T=0.0, b=b, sens=g)
+
+
+def test_the_slopes_follow_the_derivative_on_one_head():
+    """The TASK of a cluster head with two derivatives on one head: the
+    Hellmann-Feynman slope is linear in dH/dx, so half the derivative
+    gives half the slopes (1e-10), also when the first result is kept on
+    the head (tip_task_poles keys its cache by the derivative; with the
+    flag alone the second call returned the slopes of the first)."""
+    c, de, dt = _dimer_head()
+    d1 = nrgmps.chain_derivative(c, c.wilson, de, dt)
+    d2 = nrgmps.chain_derivative(c, c.wilson, 0.5*de, 0.5*dt)
+    p1 = nrgclustermps.tip_task_poles(c, 0, nkry=12, derivative=d1)
+    p2 = nrgclustermps.tip_task_poles(c, 0, nkry=12, derivative=d2)
+    assert np.array_equal(p1["omega"], p2["omega"])
+    s1, s2 = np.asarray(p1["slope"]), np.asarray(p2["slope"])
+    ok = np.isfinite(s1)
+    assert np.max(np.abs(s2[ok] - 0.5*s1[ok])) < 1e-10*np.max(np.abs(s1[ok]))
+
+
+def test_the_adaptive_stop_does_not_accept_a_moving_adaptive_curve():
+    """The Krylov stop of an adaptive call reads the change of the
+    adaptive curve. On a dimer head the fixed curve at b = 0.4 stops
+    changing after 30 blocks, where the adaptive curve of the same poles
+    is still 0.49 of its peak off that of 80 blocks: its narrow lines
+    have not settled. The adaptive stop does not accept those poles: it
+    runs on, and either it stops on a curve within ten times its
+    tolerance of 80 blocks, or it reaches its cap of 60 and says so,
+    converged False (measured: the cap, 1.4e-2 off)."""
+    c, de, dt = _dimer_head()
+    d = nrgmps.chain_derivative(c, c.wilson, de, dt)
+    es = np.concatenate([-np.geomspace(2.0, 1e-3, 120),
+                         np.geomspace(1e-3, 2.0, 120)])
+    b, tol = 0.4, nrgclustermps.TASK_TOL
+    fixed = nrgclustermps.tip_task_poles(c, 0, nkry=60, tol=tol, b=b)
+    ad = nrgclustermps.tip_task_poles(c, 0, nkry=60, tol=tol, b=b,
+                                      derivative=d)
+    ref = _adaptive_curve(nrgclustermps.tip_task_poles(
+        c, 0, nkry=80, derivative=d), es, b)
+    nf = max(fixed["krylov"]["blocks"])
+    at_fixed = _adaptive_curve(nrgclustermps.tip_task_poles(
+        c, 0, nkry=nf, derivative=d), es, b)
+    off = lambda A: float(np.max(np.abs(A - ref))/np.max(np.abs(ref)))
+    assert off(at_fixed) > 0.1 # the fixed stop accepts a moving curve
+    assert min(ad["krylov"]["blocks"]) > nf
+    if ad["krylov"]["converged"]:
+        assert off(_adaptive_curve(ad, es, b)) < 10*tol
+    else:
+        assert max(ad["krylov"]["blocks"]) == 60
 
 
 @pytest.mark.parametrize("version", VERSIONS)
@@ -274,8 +468,8 @@ def _off(A, B):
 def test_the_head_tail_route_against_the_exact_route_on_three_spins(version):
     """The DMRG head and its NRG tail with adaptive broadening (the seed
     of the hand-over, the slopes of TASK through the gate) against the
-    exact route of the same chain with adaptive broadening: 1.65e-2 to
-    1.82e-2 of the peak over six solves on both backends, where the fixed
+    exact route of the same chain with adaptive broadening: 1.8e-2 to
+    2.0e-2 of the peak over six solves on both backends, where the fixed
     kernel of both routes is 8e-3 apart. Adaptive broadening narrows the steps of the spins at Js,
     which the head holds: the exact curve moves by 0.20 of its peak."""
     Ad, Ae, Fe = _three_spins(version)

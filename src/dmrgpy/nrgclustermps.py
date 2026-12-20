@@ -2126,7 +2126,7 @@ def _head_derivative(c, dz):
 
 
 def _task_stage(head, tips, nkry, w_join, window, join, T=0.0, b=CHECK_B,
-                task_tol=None, dz=None):
+                task_tol=None, dz=None, b_min=None):
     """TASK of every tip of head_tail_poles on one head, {name + "_up":
     the dict of tip_task_poles}, with the Krylov stop at task_tol on the
     curve it feeds at T and b. head is the solved chain (the inline
@@ -2136,20 +2136,22 @@ def _task_stage(head, tips, nkry, w_join, window, join, T=0.0, b=CHECK_B,
     end in _tip_task_run, so the stop, the e0 guard and the certificate
     are one code. dz, the derivatives of the chain of adaptive
     broadening, gives the inline route the slopes of the poles (the saved
-    inputs carry their own arrays)."""
+    inputs carry their own arrays), and b_min is what the adaptive stop
+    reads beside b (_TaskStop)."""
     tk, done = {}, {}
     for name, u in tips.items():
         if isinstance(head, dict):
             if int(u) not in done:
                 done[int(u)] = _tip_task_run(head, u, nkry, task_tol, w_join,
-                                             window, join, T, b)
+                                             window, join, T, b, b_min=b_min)
                 p = done[int(u)]
             else: # as the cache of the inline route: a copy
                 p = copy.deepcopy(done[int(u)])
         else:
             p = tip_task_poles(head, u, nkry=nkry, tol=task_tol,
                                w_join=w_join, window=window, join=join, T=T,
-                               b=b, derivative=_head_derivative(head, dz))
+                               b=b, derivative=_head_derivative(head, dz),
+                               b_min=b_min)
         tk[name + "_up"] = p
     return tk
 
@@ -2203,11 +2205,12 @@ def _task_sens(p):
     return zaverage.pole_sensitivity(p["omega"], p["slope"])[0]
 
 
-def _gated(by_op, rr, T, b, omega0=None, omega_N=None):
+def _gated(by_op, rr, T, b, omega0=None, omega_N=None, b_min=None):
     """The poles of by_op with the r each is broadened with at b,
     {tip: (omega, weight, r)}: rr ({tip: (r, residual)} of _join_poles)
-    through the gate of ysrtk.zaverage.task_sensitivity, the omega0 of
-    nrgspectral.curve at T. Without rr, by_op as it is."""
+    through the gate of ysrtk.zaverage.task_sensitivity at b and b_min
+    (None: nrgspectral.B_MIN), the b_min the curve is broadened with, and
+    the omega0 of nrgspectral.curve at T. Without rr, by_op as it is."""
     if rr is None:
         return by_op
     from .ysrtk import zaverage
@@ -2216,7 +2219,7 @@ def _gated(by_op, rr, T, b, omega0=None, omega_N=None):
         w0 = nrgspectral._curve_omega0(np.asarray(om, dtype=float), T,
                                        omega_N, omega0, True)
         out[k] = (om, wt, zaverage.task_sensitivity(om, rr[k][0], rr[k][1],
-                                                    b, w0))
+                                                    b, w0, b_min=b_min))
     return out
 
 
@@ -2234,10 +2237,13 @@ def _check_grid(c, tail):
     return np.concatenate([-x[::-1], x])
 
 
-def _curves(by_op, es, T, b):
-    """nrgspectral.curve of every tip at T and b; the tips that broaden
-    with one omega0 (all at T > 0) share one kernel (nrgspectral.curves)."""
-    return nrgspectral.curves(es, by_op, T=T, b=b)
+def _curves(by_op, es, T, b, b_min=None):
+    """nrgspectral.curve of every tip at T and b (and b_min for poles
+    with an r, None: nrgspectral.B_MIN); the tips that broaden with one
+    omega0 (all at T > 0) share one kernel (nrgspectral.curves)."""
+    return nrgspectral.curves(es, by_op, T=T, b=b,
+                              b_min=nrgspectral.B_MIN if b_min is None
+                              else b_min)
 
 
 def _change(A, B, peak, sel=None):
@@ -2439,9 +2445,26 @@ class _TaskStop(object):
     ratio is below TASK_RESIDUAL at the last one. hmax is the largest
     |hopping| of the Wilson chain of the head (_wilson_hmax), the one
     number the stop reads of the chain, so that it runs on saved inputs
-    as well."""
+    as well.
 
-    def __init__(self, hmax, tol, w_join, window, join, T, b):
+    adaptive=True (an adaptive call, whose TASK carries the derivative
+    arrays) reads the change of the adaptive curve instead: the poles at
+    the r of their slopes through the gate of
+    ysrtk.zaverage.task_sensitivity at b and b_min (None:
+    nrgspectral.B_MIN), broadened with their own widths, as the curve of
+    the call is. The fixed curve at b has lines of width b where the
+    adaptive one has b r, so it moved by 1.3e-4 between checks where the
+    adaptive curve moved by 2e-3 to 1.8e-2 (the head of three spins of
+    "Phase 4, measured"). The slopes cost one application of dH/dx per
+    Ritz vector, so they are formed from the first check at which the
+    fixed curve passes tol on, and at every check after it (the caller
+    hands __call__ a function that forms them, slopes); the run stops
+    when the adaptive change is below tol at two consecutive checks with
+    slopes and the residual ratio passes. A check without slopes records
+    the change of the fixed curve and does not count."""
+
+    def __init__(self, hmax, tol, w_join, window, join, T, b,
+                 adaptive=False, b_min=None):
         self.hmax, self.tol = float(hmax), float(tol)
         self.T, self.b = float(T), float(b)
         self.w_join, self.window, self.join = w_join, window, join
@@ -2449,6 +2472,10 @@ class _TaskStop(object):
         self.es = self.lo = self.prev = None
         self.below = 0
         self.checks = [] # dict(blocks, change, residual) of every check
+        self.adaptive = bool(adaptive)
+        self.b_min = nrgspectral.B_MIN if b_min is None else float(b_min)
+        self.started = False # the checks carry slopes from here on
+        self.prev_a = None # the adaptive curve of the last check
 
     def share(self, om):
         if self.w_join is None:
@@ -2500,18 +2527,68 @@ class _TaskStop(object):
         ratio = float(np.max(r[test]/scale[test])) if np.any(test) else 0.0
         return change, ratio
 
-    def __call__(self, p):
+    def adaptive_change(self, p, slope):
+        """The change of the adaptive curve of the poles p with their
+        slopes against the last check that had them (inf at the first);
+        the curve of p becomes the last one."""
+        from .ysrtk import zaverage
+        om = np.asarray(p["omega"], dtype=float)
+        wt = np.asarray(p["weight"], dtype=float)
+        r = p.get("residual")
+        r = (np.zeros(len(om)) if r is None
+             else np.abs(np.asarray(r, dtype=float)))
+        g = self.share(om)
+        sel = g > 0.0
+        if not np.any(sel):
+            A = np.zeros(len(self.es))
+        else:
+            w0 = nrgspectral._curve_omega0(om[sel], self.T, None, None, True)
+            sens = zaverage.task_sensitivity(
+                om[sel], zaverage.pole_sensitivity(om, slope)[0][sel],
+                r[sel], self.b, w0, b_min=self.b_min)
+            A = nrgspectral.curve(self.es, om[sel], wt[sel]*g[sel],
+                                  T=self.T, b=self.b, sens=sens,
+                                  b_min=self.b_min)
+        peak = float(np.max(np.abs(A)))
+        if self.prev_a is None:
+            change = np.inf
+        else:
+            d = float(np.max(np.abs(A - self.prev_a)))
+            change = d/peak if peak > 0.0 else (0.0 if d == 0.0 else np.inf)
+        self.prev_a = A
+        return change
+
+    def __call__(self, p, slopes=None):
+        """One check of the poles p; slopes (adaptive only) forms their
+        slopes when the check needs them, or p carries them already (the
+        poles returned by the run)."""
         change, ratio = self.measure(p)
-        self.below = self.below + 1 if change <= self.tol else 0
+        fixed = change
+        if self.adaptive:
+            if not self.started and change <= self.tol:
+                self.started = True
+            slope = None
+            if self.started:
+                slope = p.get("slope")
+                if slope is None and slopes is not None:
+                    slope = slopes()
+            if slope is not None:
+                change = self.adaptive_change(p, slope)
+                self.below = self.below + 1 if change <= self.tol else 0
+            else: # no slopes at this check: it does not count
+                self.below = 0
+        else:
+            self.below = self.below + 1 if change <= self.tol else 0
         held = ("change" if self.below < 2 else
                 ("residual" if not ratio <= TASK_RESIDUAL else None))
         self.checks.append(dict(blocks=int(p.get("blocks", -1)),
                                 change=float(change), residual=ratio,
-                                held=held))
+                                held=held, change_fixed=float(fixed)))
         return held is None
 
 
-def _task_run(inputs, hmax, nkry, tol, w_join, window, join, T, b):
+def _task_run(inputs, hmax, nkry, tol, w_join, window, join, T, b,
+              b_min=None):
     """One TASK run of tip_task_poles (one spin, inputs the dict of
     nrgmps.task_inputs, hmax that of _wilson_hmax) with the Krylov stop of
     _TaskStop at tol (None: nkry blocks, no stop). Returns (p, krylov),
@@ -2534,7 +2611,9 @@ def _task_run(inputs, hmax, nkry, tol, w_join, window, join, T, b):
     so the larger space can fail it; it is kept, as the larger space,
     and not converged); a run at the cap is converged when that measure
     passes the whole stop, the change at two checks in a row included,
-    and an exhausted space always is."""
+    and an exhausted space always is. With the derivative arrays in
+    inputs the stop reads the adaptive curve at b and b_min
+    (_TaskStop, adaptive)."""
     if tol is None:
         p = nrgmps.task_poles_from_inputs(inputs, nkry=nkry)
         res = p.get("residual")
@@ -2542,7 +2621,8 @@ def _task_run(inputs, hmax, nkry, tol, w_join, window, join, T, b):
         return p, dict(blocks=int(p.get("blocks", nkry)), stopped=False,
                        exhausted=bool(exhausted), change=None,
                        residual=None, held=None, checks=0, converged=None)
-    st = _TaskStop(hmax, tol, w_join, window, join, T, b)
+    st = _TaskStop(hmax, tol, w_join, window, join, T, b,
+                   adaptive=inputs.get("Wd") is not None, b_min=b_min)
     p = nrgmps.task_poles_from_inputs(inputs, nkry=nkry, stop=st,
                                       every=TASK_EVERY)
     stopped = bool(p.get("stopped", False))
@@ -2565,6 +2645,16 @@ def _task_run(inputs, hmax, nkry, tol, w_join, window, join, T, b):
                    converged=held is None)
 
 
+def _change_text(change):
+    """The change of the curve of a Krylov certificate, in words: inf is
+    an adaptive curve read at one check only, since its slopes start at
+    the check where the fixed curve passes (_TaskStop)."""
+    if change is not None and not np.isfinite(change):
+        return ("was read at one check only (the adaptive curve, whose "
+                "slopes start where the fixed curve passes)")
+    return "changed by %.3g of its peak at the last check" % (change,)
+
+
 def _merge_krylov(runs, tol, nkry):
     """The certificate of tip_task_poles from those of its two runs."""
     def worst(k):
@@ -2582,7 +2672,8 @@ def _merge_krylov(runs, tol, nkry):
 
 
 def tip_task_poles(c, u, nkry=90, tol=None, w_join=None, window=None,
-                   join="fade", T=0.0, b=CHECK_B, derivative=None):
+                   join="fade", T=0.0, b=CHECK_B, derivative=None,
+                   b_min=None):
     """TASK poles of the spectrum of a^dag_{u up} of the orbital u on the
     head state c, averaged with that of a^dag_{u dn}, as the tail averages
     (Q, 2Sz) with (Q, -2Sz) at B = 0: one block Krylov space of at most
@@ -2643,23 +2734,45 @@ def tip_task_poles(c, u, nkry=90, tol=None, w_join=None, window=None,
 
     derivative (None by default), dH/dx of the head chain
     (nrgmps.chain_derivative), adds "slope", dw/dx of every pole
-    (nrgmps.task_poles_from_inputs), for adaptive broadening; the key of
-    the cache then carries the flag of _tip_task_key."""
+    (nrgmps.task_poles_from_inputs), for adaptive broadening, and the
+    Krylov stop then reads the adaptive curve at b and b_min (None:
+    nrgspectral.B_MIN, _TaskStop). The key of the cache then carries the
+    flag of _tip_task_key with b_min and a digest of the terms of the
+    derivative (_operator_digest), so another derivative on the same
+    head runs TASK again; with the flag alone a second derivative got the
+    slopes of the first. A derivative whose terms have no plain spelling
+    is not cached."""
     # the setting of the run is in the key of this cache only: the saved
     # inputs of the deferred route are finished on any backend
+    digest = None if derivative is None else _operator_digest(derivative)
     key = _tip_task_key(u, nkry, tol, w_join, window, join, T, b,
                         getattr(c, "head_energy", None), c.maxm,
-                        slopes=derivative is not None) + _run_setting()
+                        slopes=derivative is not None, b_min=b_min,
+                        digest=digest) + _run_setting()
     cache = c.__dict__.setdefault("_tip_task_cache", {})
-    if key in cache:
+    keep = derivative is None or digest is not None
+    if keep and key in cache:
         return copy.deepcopy(cache[key])
     # the derivative only when given, so that a call without adaptive is
     # the call of before
     extra = {} if derivative is None else {"derivative": derivative}
+    run = {} if derivative is None else {"b_min": b_min}
     out = _tip_task_run(_head_task_inputs(c, [u], **extra), u,
-                        nkry, tol, w_join, window, join, T, b)
-    cache[key] = copy.deepcopy(out)
+                        nkry, tol, w_join, window, join, T, b, **run)
+    if keep:
+        cache[key] = copy.deepcopy(out)
     return out
+
+
+def _operator_digest(op):
+    """A digest of the terms of the MultiOperator op (its coefficients,
+    names and sites, as op.op spells them), None when a term holds an
+    object without a plain spelling."""
+    import hashlib
+    text = repr(getattr(op, "op", None))
+    if " at 0x" in text:
+        return None
+    return hashlib.sha1(text.encode()).hexdigest()
 
 
 def _run_setting():
@@ -2675,18 +2788,25 @@ def _run_setting():
 
 
 def _tip_task_key(u, nkry, tol, w_join, window, join, T, b, head_energy,
-                  maxm, slopes=False):
+                  maxm, slopes=False, b_min=None, digest=None):
     """The key of the TASK result of tip_task_poles, kept on the head and
     carried by the saved inputs of the deferred route. slopes: the inputs
     carry the derivative arrays (Wd) and the result the slopes of its
     poles, a property of the saved inputs (unlike the backend and the
-    precision of a run, _run_setting); the flag is appended only then, so
-    that a key without slopes is that of before."""
+    precision of a run, _run_setting); ("slopes", b_min) is appended only
+    then, b_min being what the adaptive stop reads beside b, so that a
+    key without slopes is that of before. digest (the inline cache only)
+    is the slopes_digest of the derivative, which the saved inputs hold
+    as arrays."""
     key = (int(u), int(nkry), None if tol is None else float(tol),
            None if w_join is None else float(w_join),
            None if window is None else float(window), join, float(T),
            float(b), head_energy, maxm)
-    return key + ("slopes",) if slopes else key
+    if not slopes:
+        return key
+    bm = nrgspectral.B_MIN if b_min is None else float(b_min)
+    return key + (("slopes", bm) if digest is None
+                  else ("slopes", bm, digest))
 
 
 def _head_task_inputs(c, orbitals, derivative=None):
@@ -2721,14 +2841,14 @@ def _head_task_inputs(c, orbitals, derivative=None):
 
 
 def _check_task_key(inputs, u, nkry, tol, w_join, window, join, T, b,
-                    head):
+                    head, b_min=None):
     """Raise ValueError unless the saved TASK inputs of the orbital u were
     exported for this TASK (_tip_task_key: the cap, the tolerance, the
     join, T, b, and the head energy and maxm of the head it belongs to,
     head, recorded in phase A): poles stopped for another join, or of
     another head, would be joined without a word."""
     want = _tip_task_key(u, nkry, tol, w_join, window, join, T, b, *head,
-                         slopes=inputs.get("Wd") is not None)
+                         slopes=inputs.get("Wd") is not None, b_min=b_min)
     have = inputs["keys"].get(int(u))
     if have != want:
         raise ValueError("finish_task: the TASK inputs of orbital %d were "
@@ -2738,7 +2858,7 @@ def _check_task_key(inputs, u, nkry, tol, w_join, window, join, T, b,
 
 
 def _tip_task_run(inputs, u, nkry=90, tol=None, w_join=None, window=None,
-                  join="fade", T=0.0, b=CHECK_B):
+                  join="fade", T=0.0, b=CHECK_B, b_min=None):
     """The run part of tip_task_poles on the saved inputs of
     _head_task_inputs: one _task_run per spin, the e0 guard, and the
     output dict. It reads no chain, and runs on the pyitensor backend
@@ -2752,7 +2872,7 @@ def _tip_task_run(inputs, u, nkry=90, tol=None, w_join=None, window=None,
         if inputs.get("Wd") is not None:
             x["Wd"] = inputs["Wd"]
         p, kr = _task_run(x, inputs["hmax"], nkry, tol, w_join, window, join,
-                          T, b)
+                          T, b, b_min=b_min)
         runs.append(kr)
         checks.append(p.get("precision"))
         if e0 is None:
@@ -2818,7 +2938,7 @@ def head_tail_poles(c, k0, tips, wilson=None, keep=2000, T=0.0,
                     window=None, join="fade", Lambda=None, info=False,
                     check_basis=True, es=None, b=CHECK_B, su2="auto",
                     task_tol=TASK_TOL, join_factor=None, adaptive=False,
-                    wilson_dz=None, **kwargs):
+                    wilson_dz=None, b_min=None, **kwargs):
     """Poles of the spectra of a^dag_{u up} of the tip orbitals (tips:
     {name: orbital}) from the head state c: the NRG tail of tail_poles
     below w_join, and the TASK poles of the head (tip_task_poles, at most
@@ -3002,8 +3122,10 @@ def head_tail_poles(c, k0, tips, wilson=None, keep=2000, T=0.0,
     (nrgmps.window_sensitivity), a certificate without a reference. With
     adaptive=True, b is also the width at which the Krylov stop of TASK
     reads its curve, in place of CHECK_B, since the result is meant to be
-    read at b (cluster_didv passes its own); the route without adaptive
-    is that of before to the bit."""
+    read at b (cluster_didv passes its own), and the stop reads the change
+    of the adaptive curve, gated and broadened at b and b_min (None:
+    nrgspectral.B_MIN), as are the certificates (_TaskStop); the route
+    without adaptive is that of before to the bit."""
     _refuse_slopes(kwargs, "head_tail_poles") # before the head is read
     import time
     t_start = time.perf_counter()
@@ -3014,7 +3136,7 @@ def head_tail_poles(c, k0, tips, wilson=None, keep=2000, T=0.0,
                  Lambda=Lambda, info=info, check_basis=check_basis, es=es,
                  b=b, su2=su2, task_tol=task_tol, join_factor=join_factor,
                  kwargs=kwargs, t_start=t_start, adaptive=adaptive,
-                 wilson_dz=wilson_dz)
+                 wilson_dz=wilson_dz, b_min=b_min)
     if defer:
         return _defer(P, c, t_start)
     _inline_task(P, c)
@@ -3024,7 +3146,7 @@ def head_tail_poles(c, k0, tips, wilson=None, keep=2000, T=0.0,
 def _phase_a(c, k0, tips, wilson, keep, T, basis, states, tol, export, task,
              nkry, w_join, window, join, Lambda, info, check_basis, es, b,
              su2, task_tol, join_factor, kwargs, t_start, adaptive=False,
-             wilson_dz=None):
+             wilson_dz=None, b_min=None):
     """Phase A of head_tail_poles: everything but TASK and what reads it.
     The refusals, the tail r, the default w_join and, with info=True, the
     grid es, the tail of the head at maxm//2 (half) and the tail at k0 + 1
@@ -3097,7 +3219,8 @@ def _phase_a(c, k0, tips, wilson, keep, T, basis, states, tol, export, task,
              cost=dict(result=time.perf_counter() - t_start, task=0.0,
                        basis_change=None, handover_change=None))
     if adaptive: # only then, so that a P without it is that of before
-        P.update(adaptive=True, dz=dz)
+        P.update(adaptive=True, dz=dz,
+                 b_min=nrgspectral.B_MIN if b_min is None else float(b_min))
     if not info:
         return P
     if es is None:
@@ -3146,12 +3269,14 @@ def _phase_a(c, k0, tips, wilson, keep, T, basis, states, tol, export, task,
 
 def _task_args(P):
     """The keywords of _task_stage. The Krylov stop reads its curve at
-    CHECK_B, and with adaptive at the b of the call, the width the result
-    is read at (a P of before holds no "adaptive")."""
+    CHECK_B, and with adaptive the adaptive curve at the b and b_min of
+    the call, those the result is read at (a P of before holds no
+    "adaptive")."""
     out = dict(nkry=P["nkry"], w_join=P["w_join"], window=P["window"],
                join=P["join"], T=P["T"], b=CHECK_B, task_tol=P["task_tol"])
     if P.get("adaptive"):
         out["b"] = P["b"]
+        out["b_min"] = P.get("b_min")
     return out
 
 
@@ -3292,14 +3417,13 @@ def _phase_b(P, t_base, t_start):
             x = task_krylov[k]
             warnings.warn("head_tail_poles: the Krylov space of TASK for %s "
                           "does not pass its stop at %s blocks (nkry = %d): "
-                          "the curve TASK feeds changed by %.3g of its peak "
-                          "at the last check (task_tol %g, at two checks in "
-                          "a row) and the largest residual of a pole with "
-                          "weight in the window is %.3g of its broadening "
-                          "(bound %g); raise nkry (nkry=%r)"
+                          "the curve TASK feeds %s (task_tol %g, at two "
+                          "checks in a row) and the largest residual of a "
+                          "pole with weight in the window is %.3g of its "
+                          "broadening (bound %g); raise nkry (nkry=%r)"
                           % (k, "/".join(str(n) for n in x["blocks"]),
-                             int(nkry), x["change"], task_tol, x["residual"],
-                             TASK_RESIDUAL, nkry),
+                             int(nkry), _change_text(x["change"]), task_tol,
+                             x["residual"], TASK_RESIDUAL, nkry),
                           RuntimeWarning, stacklevel=3)
         # the check of single-precision products on a device, which
         # task_poles warns about and which counts like every bound here
@@ -3323,7 +3447,8 @@ def _phase_b(P, t_base, t_start):
         return out
 
     es = P["es"]
-    A = _curves(_gated(by_op, rr, T, b), es, T, b)
+    bm = P.get("b_min") # of an adaptive call: the gate and the widths
+    A = _curves(_gated(by_op, rr, T, b, b_min=bm), es, T, b, bm)
     peak = {k: float(np.max(np.abs(a))) for k, a in A.items()}
     tail_against_task = None
     band = ((np.abs(es) >= TAIL_TASK_BAND[0]*w_join)
@@ -3335,18 +3460,18 @@ def _phase_b(P, t_base, t_start):
         if not adaptive:
             return out
         return _gated(out, {k: (sens[k], np.zeros(len(sens[k])))
-                            for k in A}, T, b)
+                            for k in A}, T, b, b_min=bm)
     if tk is not None and np.any(band):
         # the tail and TASK each without its share of the join
         At = _curves(tail_alone(r.by_operator, getattr(
-            r, "sens_by_operator", None)), es, T, b)
+            r, "sens_by_operator", None)), es, T, b, bm)
         task_alone = {k: (tk[k]["omega"], tk[k]["weight"]) for k in A}
         if adaptive:
             task_alone = _gated(task_alone, {
                 k: (_task_sens(tk[k]), np.nan_to_num(np.asarray(
                     tk[k]["residual"], float), nan=np.inf)) for k in A},
-                T, b)
-        Ak = _curves(task_alone, es, T, b)
+                T, b, b_min=bm)
+        Ak = _curves(task_alone, es, T, b, bm)
         tail_against_task = _change(At, Ak, peak, sel=band)
     unknown = dict.fromkeys(list(A) + ["max"], np.inf) # a check that raised
     basis_change, t_basis = None, None
@@ -3362,11 +3487,11 @@ def _phase_b(P, t_base, t_start):
                 bh, _, rh = _join_poles(half["by_operator"], tips, th,
                                         w_join, window, join,
                                         sens=half["sens"])
-                bh = _gated(bh, rh, T, b)
+                bh = _gated(bh, rh, T, b, b_min=bm)
             else:
                 bh = _join_poles(half["by_operator"], tips, th, w_join,
                                  window, join)[0]
-            basis_change = _change(A, _curves(bh, es, T, b), peak)
+            basis_change = _change(A, _curves(bh, es, T, b, bm), peak)
         except Exception as err: # the result is returned all the same
             basis_change = dict(unknown)
             raised = True
@@ -3409,9 +3534,9 @@ def _phase_b(P, t_base, t_start):
             if ho["error"] is not None:
                 raise _Recorded(*ho["error"])
             A0 = _curves(tail_alone(r.by_operator, getattr(
-                r, "sens_by_operator", None)), es, T, b)
+                r, "sens_by_operator", None)), es, T, b, bm)
             A1 = _curves(tail_alone(ho["by_operator"], ho.get("sens")), es,
-                         T, b)
+                         T, b, bm)
             low = np.abs(es) < 0.5*min(r.omega_k0, ho["omega_k0"])
             handover_change = _change(A0, A1, peak, sel=low)
         except Exception as err: # the result is returned all the same
@@ -3542,7 +3667,8 @@ _FINISH_CONSTANTS = ("TASK_RESIDUAL", "TASK_POLE_SHARE", "TASK_GRID_REACH",
 # widths, saved only by an adaptive first stage, so that the pending
 # object of a call without adaptive is that of before
 _FINISH_ADAPTIVE = ("nrgmps.SLOPE_WEIGHT", "zaverage.TASK_RULE",
-                    "zaverage.POLE_ROUNDING", "zaverage.XI_SENS_TOL",
+                    "zaverage.GATE_WIDTHS", "zaverage.POLE_ROUNDING",
+                    "zaverage.XI_SENS_TOL", "zaverage.KERNEL_CUT",
                     "nrgspectral.R_MIN", "nrgspectral.R_MAX",
                     "nrgspectral.B_MIN")
 
@@ -3601,7 +3727,8 @@ def _saved_inputs(c, P):
                                     a["w_join"], a["window"], a["join"],
                                     a["T"], a["b"], inp["head_energy"],
                                     inp["maxm"],
-                                    slopes=inp.get("Wd") is not None)
+                                    slopes=inp.get("Wd") is not None,
+                                    b_min=a.get("b_min"))
                    for u in inp["spins"]}
     return inp
 
@@ -3711,7 +3838,7 @@ def finish_task(pending):
             for u in P["tips"].values():
                 _check_task_key(inp, u, a["nkry"], a["task_tol"],
                                 a["w_join"], a["window"], a["join"], a["T"],
-                                a["b"], head)
+                                a["b"], head, b_min=a.get("b_min"))
     if P["task"]:
         if pending.inputs["head"] is None:
             raise ValueError("finish_task: the pending object holds no TASK "
@@ -4136,9 +4263,10 @@ def cluster_didv(es, hcluster, v, Gamma, tips, T, nz=4, b=0.6, omega0=None,
     "z" and "A_z" ({name + "_up": curve per twist}).
 
     adaptive=True (passed to cluster_poles) broadens every pole with its
-    own width at b (didv_from_twists), and b also goes to head_tail_poles,
-    where the Krylov stop of TASK reads its curve at it, unless b is given
-    for cluster_poles as well."""
+    own width at b and b_min (didv_from_twists; b_min in the keywords,
+    None for nrgspectral.B_MIN), and both also go to head_tail_poles,
+    where the Krylov stop of TASK reads the adaptive curve at them,
+    unless b is given for cluster_poles as well."""
     from .ysrtk.zaverage import twists
     es = np.asarray(es, dtype=float)
     if "z" in kwargs:
@@ -4173,7 +4301,8 @@ def cluster_didv(es, hcluster, v, Gamma, tips, T, nz=4, b=0.6, omega0=None,
         infos.append(inf)
     curves, extra = _didv_from_twists(es, res, T, b=b, omega0=omega0,
                                      spin_factor=spin_factor,
-                                     keys=[name + "_up" for name in tips])
+                                     keys=[name + "_up" for name in tips],
+                                     b_min=kwargs.get("b_min"))
     if not info:
         return es, curves
     converged = (not extra["warned"]) and all(bool(i.get("converged"))
@@ -4347,7 +4476,8 @@ def _didv_from_twists(es, results, T=None, b=0.6, omega0=None,
                 kw["sens"] = (np.ones(len(om)) if rr is None else _gated(
                     {key: (om, wt)}, {key: (rr[key],
                                             r.residual_by_operator[key])},
-                    T, b, omega0=omega0, omega_N=r.tail.omega_n[-1])[key][2])
+                    T, b, omega0=omega0, omega_N=r.tail.omega_n[-1],
+                    b_min=b_min)[key][2])
             Az[key].append(spin_factor*nrgspectral.curve(es, om, wt, **kw))
             zero[key].append(spin_factor*float(nrgspectral.curve(
                 np.array([0.0]), om, wt, **kw)[0]))
