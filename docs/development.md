@@ -9857,13 +9857,18 @@ M*(M R_in) for the particle half and M*(R_out M) for the hole half
 Lehmann form of Tr[rho A^dag(t) B], averaged with (B, A)
 (`_cross_halves`). Where R is diagonal (the last shell, the discarded
 states) the two are the same. Where it is not (the kept block of a
-trimmed shell) the average is what keeps the weights bilinear in the
-operator: the spin of two orbitals, S_all = S_0 + S_1, then has the
-weights of S_0 and S_1 plus twice the cross weights, pole by pole, also
-truncated and on multiplets. Without the average that identity fails
-(`test_spin_of_two_orbitals_is_the_sum_of_their_spins`), and the
-result is symmetric in A and B, as the exact one is for real operators
-and a real H. The cross sums are kept apart in their own collectors
+trimmed shell) the full density matrix leaves a choice: the energy of
+a pole can be that of the state on the A side or on the B side. Both
+forms are bilinear; the average is the symmetric one, the only one
+that stores one curve per unordered pair, and with it the spin of two
+orbitals, S_all = S_0 + S_1, has the weights of S_0 and S_1 plus twice
+the cross weights, pole by pole, also truncated and on multiplets. With
+the one-sided form that identity fails
+(`test_spin_of_two_orbitals_is_the_sum_of_their_spins`). The second
+read measured the two one-sided forms 1.6e-3 of the peak apart on two
+spins at keep 150, against a keep error of 6e-2 there, and the result
+is symmetric in A and B, as the exact one is for real operators and a
+real H. The cross sums are kept apart in their own collectors
 (`xcols`) on the last shell, on the kept-discarded and discarded-kept
 blocks of the trimmed shells (lean and disk storage, from the stored
 blocks of A and B), on the discarded-discarded pairs that `_Lean.trim`
@@ -9897,12 +9902,21 @@ What was checked (`tests/test_nrg_spin_correlations.py`). The
 commutator and both halves of every pair of two and three spins on a
 metal, in a field and at T > 0, against dense ED. A decoupled tail
 truncated from the last coupled shell on against the short chain
-(1e-12 of the resolvent), in the three storages, and the binned halves
-at T > 0. The identity S_all = S_0 + S_1 on a Hubbard dimer at keep 120,
-truncated, at T = 0 and T > 0, in a field (abelian) and on multiplets
-(1e-12). Multiplets against the abelian route. At JK = 0 the total spin
-commutes with H, so S(q = 0, w) is zero at every w (1e-12 of the peak,
-truncated too), and at q = pi the singlet of a dimer gives chi = 1/Js
+(1e-12 of the resolvent), in the three storages, and the totals of the
+binned halves at T > 0; its kept R is diagonal, so it does not see the
+side a pair takes R from. The identity S_all = S_0 + S_1 + 2 S_01 on a
+Hubbard dimer at keep 120, truncated, at T = 0 and at T = 0.05, where
+5% of the weight is off the last shell, raw and binned, in a field
+(abelian) and on multiplets (1e-12); the same identity on the public
+curves, static, curie and elastic of `impurity_spin_spectrum(cross=True)`
+through `structure_factor`. The static of a pair in a field at T > 0
+against the dense isothermal one, which needs <S^z_0><S^z_1> in the
+Curie weight. Multiplets against the abelian route. The comb of a pair
+warns (its first version raised on the tuple key). At JK = 0 the total
+spin commutes with H, so the poles of S(q = 0, w) cancel and at T = 0
+its curve is zero at every w (1e-12 of the peak, truncated too; at
+T > 0 the curve holds the Curie line of the thermal triplet), and at
+q = pi the singlet of a dimer gives chi = 1/Js
 per spin; at keep 200 it is 2.9e-4 off, since the chain states of the
 singlet and of the triplet are cut in different bases (1e-14
 untruncated).

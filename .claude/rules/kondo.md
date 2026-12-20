@@ -156,10 +156,10 @@ below.
   of pm subtracts |<tau^+>|^2 (`_curie`); do NOT assume the mean of a
   raising operator is zero
   (`test_nrg_orbital_spectrum.py::test_static_of_tau_plus_subtracts_its_mean`).
-- A cross spectrum (`pairs=`) takes MA*(MB R) averaged with (B, A), which
-  keeps the weights bilinear in the operator (S_all = S_0 + S_1 pole by
-  pole); do NOT drop the average, and keep the pairs out of by_operator,
-  total and the sum rule
+- A cross spectrum (`pairs=`) takes MA*(MB R) averaged with (B, A), a
+  cross weight symmetric in A and B, so that S_{A+B} = S_A + S_B + 2 S_AB
+  pole by pole where the kept R is not diagonal; do NOT drop the
+  average, and keep the pairs out of by_operator, total and the sum rule
   (`test_nrg_spin_correlations.py::test_spin_of_two_orbitals_is_the_sum_of_their_spins`).
 
 ## The notes in full

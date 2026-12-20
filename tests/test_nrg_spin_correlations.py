@@ -16,6 +16,7 @@ import pytest
 from dmrgpy import nrgspectral, wilsonchain
 from test_nrg_spin_spectrum import (chain_terms, hubbard_dimer, modes,
                                     resolvent)
+from dmrgpy.nrgspectral import _PairView, _static
 
 pytestmark = pytest.mark.filterwarnings(
     "ignore::dmrgpy.capabilities.ExperimentalWarning")
@@ -105,10 +106,11 @@ def test_cross_spectra_against_dense_ed(ns, site, n, B, T):
 def test_decoupled_tail_truncated_equals_short_chain(T, keep):
     """Three coupled Wilson sites and three with t = 0, cut from the last
     coupled shell on: the truncated complete basis gives the cross
-    spectra of the untruncated three-site chain, which tests the
-    kept-discarded, discarded-kept and discarded-discarded terms of the
-    pairs, in the three storages, and the totals of the binned run, whose
-    discarded pairs at T > 0 are binned in the forward pass."""
+    spectra of the untruncated three-site chain, in the three storages,
+    and the totals of the binned run, whose discarded pairs at T > 0 are
+    binned in the forward pass. The kept blocks of a decoupled tail have
+    a diagonal density matrix, so this does not see which side of a pair
+    takes R; test_spin_of_two_orbitals_is_the_sum_of_their_spins does."""
     eps, t = wilsonchain.wilson_chain(3, Lambda=4.0, band=(-1.0, 1.0), z=0.2)
     eps6 = np.concatenate([eps, np.zeros(3)])
     t6 = np.concatenate([t, np.zeros(3)])
@@ -145,19 +147,26 @@ def dimer_shell(B=0.0, mu=0.12):
         return nrgspectral.fermion_impurity_shell(E, F, spins=sp, mu=mu)
 
 
-@pytest.mark.parametrize("B,T,su2", [(0.02, 0.0, False), (0.02, 2e-3, False),
-                                     (0.0, 2e-3, True), (0.0, 0.0, True)])
-def test_spin_of_two_orbitals_is_the_sum_of_their_spins(B, T, su2):
+@pytest.mark.parametrize("B,T,su2,bins", [(0.02, 0.0, False, None),
+                                          (0.02, 0.05, False, None),
+                                          (0.02, 0.05, False, 200),
+                                          (0.0, 0.05, True, None),
+                                          (0.0, 0.05, True, 200),
+                                          (0.0, 0.0, True, None)])
+def test_spin_of_two_orbitals_is_the_sum_of_their_spins(B, T, su2, bins):
     """S_all = S_o0 + S_o1 on the Hubbard dimer, so the Lehmann weights
-    of S_all, bilinear in the operator, are those of o0 and o1 plus twice
-    the cross weights of the pair (o0, o1), pole by pole and shell by
-    shell, also truncated and on multiplets: the commutator and both
-    halves of all_Sz and all_S+ against that sum, raw poles at keep 120
-    on ten Wilson sites."""
+    of S_all are those of o0 and o1 plus twice the cross weights of the
+    pair (o0, o1), pole by pole and shell by shell, also truncated and on
+    multiplets, where the kept density matrix is not diagonal: the
+    commutator and both halves of all_Sz and all_S+ against that sum, at
+    keep 120 on ten Wilson sites, raw and binned. The one-sided form
+    MA*(MB R) of a cross weight breaks this, its average with (B, A)
+    does not. At T = 0.05 about 5% of the weight is off the last shell,
+    so the discarded pairs at T > 0 are in play."""
     st = dimer_shell(B=B)
     pairs = [("o0_Sz", "o1_Sz"), ("o0_S+", "o1_S+")]
     r = nrgspectral.impurity_poles(st, 0.05, n=10, Lambda=2.0, D=1.0,
-                                   keep=120, T=T, bins_per_decade=None,
+                                   keep=120, T=T, bins_per_decade=bins,
                                    su2=su2, pairs=pairs)
     assert r.su2 is su2
     for comp, pair in (("Sz", pairs[0]), ("S+", pairs[1])):
@@ -203,13 +212,81 @@ def test_cross_spectra_on_multiplets_equal_the_abelian_route(T, keep):
                                                       abs=1e-12)
 
 
+@pytest.mark.parametrize("kind,T", [("chi", 0.05), ("S", 0.0)])
+def test_cross_curves_of_a_cluster_sum_to_its_total_spin(kind, T):
+    """impurity_spin_spectrum(cross=True): the curves, static, curie and
+    elastic of the spin of both orbitals are those of the two orbitals
+    plus twice their pair, which structure_factor at q = 0 gives with the
+    positions of the two orbitals, leaving the composite spin out."""
+    es = np.concatenate([-np.logspace(0, -3, 13), np.logspace(-3, 0, 13)])
+    st = dimer_shell(B=0.02)
+    es, cur, info = nrgspectral.impurity_spin_spectrum(
+        es, st, 0.05, T, nz=2, b=0.3, n=10, Lambda=2.0, D=1.0, keep=120,
+        kind=kind, cross=True)
+    S = nrgspectral.structure_factor(info["cross"]["curves"], [0.0],
+                                     positions={"o0": 0, "o1": 1})
+    top = np.max(np.abs(cur["all"]["total"]))
+    for comp in ("zz", "pm", "mp", "total"):
+        assert np.max(np.abs(2*S[comp][0] - cur["all"][comp])) < 1e-12*top
+    for key in ("static", "curie", "elastic"):
+        x = info["cross"][key]
+        for comp in ("zz", "pm"):
+            ref = (x[("o0", "o0")][comp] + x[("o1", "o1")][comp]
+                   + 2*x[("o0", "o1")][comp])
+            assert info[key]["all"][comp] == pytest.approx(ref, rel=1e-10,
+                                                           abs=1e-12)
+
+
+def test_the_comb_of_the_pairs_warns():
+    """A coarse average (two twists, a narrow kernel, Lambda = 8) leaves a
+    comb above COMB_TOL, and spin_correlations warns, also for the curves
+    of a pair, whose key is (i, j)."""
+    es = np.logspace(-4, 0, 17)
+    with pytest.warns(RuntimeWarning, match="comb of the twist average"):
+        nrgspectral.spin_correlations(es, ns=2, n=10, nz=2, b=0.03,
+                                      Lambda=8.0, Js=0.05, JK=0.4,
+                                      keep=150)
+
+
+def test_static_of_a_pair_subtracts_the_product_of_the_means():
+    """keep=None, in a field and at T > 0: the static susceptibility of
+    the pair (S^z_0, S^z_1) is the Kubo sum plus (the weight of the
+    degenerate pairs - <S^z_0><S^z_1>)/T, the isothermal one, against
+    the same sum on the dense eigenstates of the spins and the Wilson
+    sites."""
+    T, B = 0.1, 0.05
+    eps, t = wilsonchain.wilson_chain(2, Lambda=4.0, band=(-1.0, 1.0), z=0.3)
+    pairs = nrgspectral.spin_pairs(["s0_", "s1_"])
+    r = nrgspectral.chain_poles(ns=2, n=2, site=1, Js=0.3, JK=0.4, B=B,
+                                wilson=(eps, t), keep=None, T=T,
+                                bins_per_decade=None, Lambda=4.0,
+                                operators="spins", pairs=pairs)
+    got = _static([_PairView(r, "s0_", "s1_")], "", T, warn=False)[0]["zz"]
+    H, ops = dense_cluster(2, 1, 0.3, 0.4, B, eps, t)
+    E, V = np.linalg.eigh(H)
+    p = np.exp(-(E - E[0])/T)
+    p = p/np.sum(p)
+    A, Bm = V.T @ ops["s0_Sz"] @ V, V.T @ ops["s1_Sz"] @ V
+    dE = E[:, None] - E[None, :]
+    deg = np.abs(dE) < 1e-12
+    W = (p[None, :] - p[:, None])*A*Bm
+    kubo = np.sum(np.where(deg, 0.0, W/np.where(deg, 1.0, dE)))
+    curie = np.sum(np.where(deg, p[None, :]*A*Bm, 0.0)) \
+        - np.sum(p*np.diag(A))*np.sum(p*np.diag(Bm))
+    assert abs(np.sum(p*np.diag(A))) > 1e-2 # a field: the means count
+    assert got == pytest.approx(kubo + curie/T, rel=1e-9)
+
+
 @pytest.mark.filterwarnings("ignore:.*comb of the twist average")
 @pytest.mark.parametrize("T", [0.0, 0.01])
 def test_total_spin_of_a_decoupled_cluster_has_no_dynamics(T):
     """At JK = 0 the total spin of the cluster commutes with H, so the
-    commutator of its S^z and S^+ has no weight away from w = 0, and
-    S(q = 0, w) of structure_factor, (1/N) sum_ij chi''_ij, is zero at
-    every w: the diagonal spectra and twice the cross ones cancel. At
+    commutator of its S^z and S^+ has no weight away from w = 0: the
+    poles of the diagonal spectra and twice the cross ones cancel, and
+    at T = 0 S(q = 0, w) of structure_factor, (1/N) sum_ij chi''_ij, is
+    zero at every w. At T > 0 the curve holds the Curie line of the
+    thermal triplet, w (C/T) G(w), by design, so there the poles are
+    compared. At
     q = pi the triplet of a dimer at Js carries the whole weight, chi =
     sum W/w = (1/N) sum_ij (-1)^(i-j) chi_ij of a singlet, 1/Js per
     spin at T = 0. The cancellation at q = 0 holds also truncated, since
@@ -222,8 +299,15 @@ def test_total_spin_of_a_decoupled_cluster_has_no_dynamics(T):
     S = nrgspectral.structure_factor(cur, [0.0, np.pi])
     top = max(np.max(np.abs(v)) for v in S.values())
     for comp in ("zz", "pm", "mp", "total"):
-        assert np.max(np.abs(S[comp][0])) < 1e-12*top
+        if T == 0.0:
+            assert np.max(np.abs(S[comp][0])) < 1e-12*top
         assert np.max(np.abs(S[comp][1])) > 0.1*top
+    for r in info["results"]:
+        for comp in ("Sz", "S+"):
+            a, b = r.by_operator["s0_" + comp], r.by_operator["s1_" + comp]
+            x = r.cross[("s0_" + comp, "s1_" + comp)]
+            tot = resolvent(*a) + resolvent(*b) + 2*resolvent(*x)
+            assert np.max(np.abs(tot)) < 1e-12*np.max(np.abs(resolvent(*a)))
     if T == 0.0:
         chi = 0.5*sum(m*info["static"][k]["zz"] for k, m in
                       (((0, 0), 1), ((1, 1), 1), ((0, 1), -2)))

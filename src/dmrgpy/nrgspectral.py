@@ -4007,7 +4007,8 @@ def _adaptive_checks(es, poles, out, T, b, omega0, floor, b_min, tip_fermi,
         warnings.warn("%s: the comb of the twist average (halves at 2b) is up "
                       "to %.3g of the maximum (%s); raise nz at the same b, "
                       "or raise b" % (where, max(bad.values()),
-                                      ", ".join(sorted(bad))),
+                                      ", ".join(str(k) for k in
+                                                sorted(bad))),
                       RuntimeWarning, stacklevel=3)
     if best is not None and best["ratio"] < 1.0:
         warnings.warn("%s: a pole that carries weight has the width %.3g at "
@@ -4741,8 +4742,9 @@ def spin_correlations(es, ns=2, n=40, nz=8, b=0.3, omega0=None, Lambda=4.0,
     p_b alone, with the components zz, pm, mp and total of spin_spectrum.
     It is symmetric in i and j (a real H), and its weights have both
     signs. Summed with phases it gives the dynamical structure factor of
-    the cluster (structure_factor). chi''_ii is the spectrum of
-    spin_spectrum(site=i) of the same model.
+    the cluster (structure_factor). chi''_ii is the spectrum of spin i of
+    this model, with the metal on the spin site; for i = site it is that
+    of spin_spectrum.
 
     Returns (es, curves, info): curves {(i, j): {"zz", "pm", "mp",
     "total"}} for every i <= j, and info with results (the NRGSpectrum of
@@ -4805,11 +4807,27 @@ def structure_factor(curves, qs, positions=None):
     cross=True), {(i, j): {component: curve}} for i <= j:
     S(q, w) = (1/N) sum_ij exp(iq(x_i - x_j)) S_ij(w), with
     S_ji = S_ij, so S(q, w) = (1/N) sum_ij cos(q(x_i - x_j)) S_ij(w). qs
-    are the wave vectors, positions {label: x} (default the label itself,
-    for the integer labels of spin_correlations). Returns {component:
-    array (len(qs), len(es))}, the components of the curves."""
-    labels = sorted({k for pair in curves for k in pair})
-    x = {k: float(k if positions is None else positions[k]) for k in labels}
+    are the wave vectors, positions {label: x}: the default is the label
+    itself, for the integer labels of spin_correlations; the named spins
+    of impurity_spin_spectrum need positions, and only the spins that it
+    names are summed and counted in N, so a composite spin of the shell
+    (the spin of two orbitals) stays out. Returns {component: array
+    (len(qs), len(es))}, the components of the curves."""
+    labels = sorted({k for pair in curves for k in pair}, key=str)
+    if positions is None:
+        bad = [k for k in labels
+               if isinstance(k, (bool, np.bool_))
+               or not isinstance(k, (int, float, np.integer, np.floating))]
+        if bad:
+            raise ValueError("structure_factor: the spins %r have no "
+                             "position; pass positions={label: x}" % (bad,))
+        positions = {k: k for k in labels}
+    labels = [k for k in labels if k in positions]
+    if not labels:
+        raise ValueError("structure_factor: positions names none of the "
+                         "spins of the curves")
+    x = {k: float(positions[k]) for k in labels}
+    curves = {p: c for p, c in curves.items() if p[0] in x and p[1] in x}
     qs = np.atleast_1d(np.asarray(qs, dtype=float))
     comps = list(next(iter(curves.values())))
     out = {c: 0.0 for c in comps}
@@ -4924,9 +4942,10 @@ def impurity_spin_spectrum(es, start, Gamma, T, nz=16, b=0.15, omega0=None,
     two spins a and b of the shell, as spin_correlations does for a spin
     cluster: info["cross"] holds curves ({(a, b): {component: curve}},
     with the spectra of the spins themselves as (a, a)), A_z, static,
-    curie and elastic, keyed the same way, so structure_factor reads
-    info["cross"]["curves"]; half_rules then covers the pairs too. Not
-    with adaptive."""
+    curie and elastic, keyed the same way, and comb, the comb of the
+    pairs; structure_factor reads info["cross"]["curves"] with the
+    positions of the spins, positions={name: x}. half_rules then covers
+    the pairs too. Not with adaptive."""
     _check_kind(kind)
     return _impurity_pseudospin_spectrum(
         es, start, Gamma, T, nz, b, omega0, kind, su2, adaptive, b_min,
@@ -5081,6 +5100,11 @@ def _impurity_pseudospin_spectrum(es, start, Gamma, T, nz, b, omega0, kind,
             curie={**{k: info["curie"][k[0]] for k in diag}, **cu2},
             elastic={**{k: info["elastic"][k[0]] for k in diag}, **e2})
         info["half_rules"] = max(info["half_rules"], _cross_half_check(res))
+        if certify:
+            info["cross"]["comb"] = _fixed_comb(
+                es, {k: v["total"] for k, v in A2.items()},
+                {k: v["total"] for k, v in c2.items()}, T, floor, nz, b,
+                where)
     return es, {p.rstrip("_"): out[p] for p in spins}, info
 
 
@@ -6538,6 +6562,7 @@ def _fixed_comb(es, Az, out, T, floor, nz, b, where="impurity_didv"):
         warnings.warn("%s: the comb of the twist average is up to "
                       "%.3g of the maximum (%s); raise nz or b (nz=%d, "
                       "b=%g)" % (where, max(bad.values()),
-                                 ", ".join(sorted(bad)), nz, b),
+                                 ", ".join(str(k) for k in sorted(bad)),
+                                 nz, b),
                       RuntimeWarning, stacklevel=3)
     return comb
