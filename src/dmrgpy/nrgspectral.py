@@ -2618,7 +2618,7 @@ def spectral_poles(start, eps, t, keep=400, T=0.0, flip=None,
             f.close()
     wD = np.array([sum(float(np.sum(v)) for v in d.values()) for d in RD])
     return _result(start, shells, T, R0, wD, cols, allc, keep, keep0, flip,
-                   stored, store, slopes, deg_tol)
+                   stored, store, slopes)
 
 
 SLOPE_FLOOR = 0.0 # shells with omega_n below this times omega_0 take r = 1;
@@ -2728,11 +2728,11 @@ def _poles_full(start, shells, T, deg_tol, bins_per_decade, w_min, keep,
                         allc.add(w.ravel(), W.ravel(), r)
         cols.update(cs)
     return _result(start, shells, T, R[0], wD, cols, allc, keep, keep0, flip,
-                   stored, "full", slopes, deg_tol)
+                   stored, "full", slopes)
 
 
 def _result(start, shells, T, R0, wD, cols, allc, keep, keep0, flip, stored,
-            store, slopes=None, deg_tol=DEG_TOL):
+            store, slopes=None):
     trace = sum(float(np.trace(M)) for M in R0.values())
     by_op, total, extra = _operator_poles(cols)
     om, wt = allc.poles()
@@ -2745,7 +2745,6 @@ def _result(start, shells, T, R0, wD, cols, allc, keep, keep0, flip, stored,
     if extra:
         extra["half_rules"] = _half_rules(start, R0)
         extra["means"] = _means(start, R0)
-        extra["deg_tol"] = deg_tol
     last = shells[-1]
     labs = sorted(last.e)
     return NRGSpectrum(omega=om, weight=wt, by_operator=by_op,
@@ -4087,6 +4086,9 @@ def spin_curve(es, omega, weight, T=0.0, omega_N=None, b=0.6, omega0=None,
     that of the kernel: for T far above T_K the true quasi-elastic peak of
     chi''/w is far narrower than omega0 = T, and the curve near T is the
     Gaussian of its weight. A smaller omega0 keeps that bump at lower w.
+    Near w = 0 the commutator is formed as a difference of terms of order
+    sum W G and is of order w, so A/w loses digits there, about
+    1e-15 omega0/|w| relative (5e-11 at 1e-5 T, 5e-4 at 1e-12 T).
 
     At T = 0: broaden with omega0 (default omega_N), and below the floor
     (default FLOOR*omega_N, one for all the twists of an average, as in
@@ -4133,6 +4135,7 @@ def _thermal_spin_curve(es, omega, weight, T, b, omega0, sens, b_min,
     from .ysrtk.zaverage import crossover
     if omega0 is None:
         omega0 = T
+    es = np.where(np.abs(es) < TINY, 0.0, es) # es^2 underflows below it
     if commutator: # the commutator has no weight at w = 0
         keep = omega != 0.0
         omega, weight = omega[keep], weight[keep]
@@ -4242,18 +4245,22 @@ ZERO_CUT = 1e-4 # pairs closer than ZERO_CUT*min(omega_N, T) (omega_N at
 
 def zero_cut(r):
     """The energy below which two states of a result of spectral_poles
-    count as degenerate: ZERO_CUT*min(omega_N, T), the w_min of its binned
-    poles, or at T = 0 max(ZERO_CUT, deg_tol)*omega_N, so that the pairs
-    inside a ground manifold of a wider deg_tol are degenerate too (their
-    commutator weight is zero, and their particle weight belongs to
-    degenerate_weight). On raw poles at T > 0 the
+    count as degenerate: ZERO_CUT*min(omega_N, T), or ZERO_CUT*omega_N at
+    T = 0, the w_min of its binned poles. At T = 0 with a deg_tol above
+    ZERO_CUT, the pairs inside the ground manifold split by more than
+    ZERO_CUT*omega_N stay out of degenerate_weight, so curie and elastic
+    miss them (static does not, their commutator weight is zero); a cut
+    at deg_tol*omega_N would drop from static the pairs of a member of
+    the manifold and a state just above it, which have weight, and this
+    cut only narrows that band to ZERO_CUT*omega_N. A w_min given to
+    spectral_poles above the default puts the pairs below it into the bin
+    at w = 0, where they count as degenerate (an error of w/(2T) of a
+    pair at T > 0). On raw poles at T > 0 the
     commutator weight (p_b - p_a)|M|^2 of a pair split by rounding is
     rounding itself, and W/w is noise (82.7 for an exact 0 on a free spin
     at T = 1e-3); the weight of such pairs is degenerate_weight/T."""
     wN = float(r.omega_n[-1])
-    if r.T > 0.0:
-        return ZERO_CUT*min(wN, r.T)
-    return max(ZERO_CUT, float(getattr(r, "deg_tol", DEG_TOL)))*wN
+    return ZERO_CUT*(min(wN, r.T) if r.T > 0.0 else wN)
 
 
 def static_susceptibility(r, name):

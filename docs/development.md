@@ -9647,8 +9647,11 @@ blocks of the stored S^z (`_means`, `means` on the result); the first
 version took it as (<S^+ S^-> - <S^- S^+>)/2 from the halves of S^+,
 which a projected or cut shell breaks in a field (the ground doublet of
 three spins kept by project=2 gave 63.0 for 2.96, and a false warning of
-a free moment at T = 0). At T = 0 the cut is max(ZERO_CUT, deg_tol)
-omega_N, so that the pairs inside a wider ground manifold count too. `static` returns that at T > 0, and
+a free moment at T = 0). The cut stays ZERO_CUT omega_N at T = 0 also
+with a wider deg_tol: a cut at deg_tol omega_N would drop from static the
+pairs of a member of the ground manifold and a state just above it,
+which carry weight, while ZERO_CUT only leaves the pairs inside the
+manifold split by more than it out of curie and elastic. `static` returns that at T > 0, and
 the curve holds the same weight as w (C/T) G(w), the limit w -> 0 of
 those poles, so its integral of A/w is `static` exactly. Without the
 term a free spin (JK = 0) gave chi = 0 binned and rounding noise raw

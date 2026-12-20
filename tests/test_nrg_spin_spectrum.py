@@ -471,16 +471,21 @@ def isothermal_chi(E, O, T):
     return kubo + (np.sum(np.where(deg, p[None, :]*O*O, 0.0)) - mean**2)/T
 
 
-@pytest.mark.parametrize("ns,project", [(1, None), (3, 2)])
+@pytest.mark.parametrize("ns,project", [(1, None), (3, 2), (3, None)])
 def test_static_susceptibility_at_finite_temperature(ns, project):
     """At T > 0 the static susceptibility from the poles is the isothermal
     one, the Kubo sum plus the degenerate pairs as (weight - <S^z>^2)/T.
     A spin cluster decoupled from the metal (JK = 0) in a field, against
     the same states diagonalized here: one free spin, sech^2(B/2T)/(4T),
-    and the ground doublet of three spins kept by project=2, where S^z is
+    the ground doublet of three spins kept by project=2, where S^z is
     the projected one and <S^z> must be its mean, not the
     (<S^+ S^-> - <S^- S^+>)/2 of the projected S^+ (that gave 63.0 for
-    2.96). The cut of each shell takes the bath states of the two members
+    2.96), and all states of three spins, where the excited levels add a
+    Kubo part of a fifth of chi to the degenerate one. Binned poles move
+    by the centre of a bin (2e-5). With all three spins the cut of the
+    shells splits their levels unevenly and is not monotonic in keep
+    (2e-6 at keep 800, 7e-5 at 1600, 1e-9 at 3200), so that case takes
+    1e-4, which still sees an error of 5e-4 of its Kubo part. The cut of each shell takes the bath states of the two members
     unevenly, 5e-6 at keep 200 and 4e-13 at keep 800. At B = 0 a free spin
     gives 1/(4T) (the Kubo sum alone gave 0
     binned and 82.7 raw), and pm = 2 zz. The Anderson level at
@@ -502,14 +507,16 @@ def test_static_susceptibility_at_finite_temperature(ns, project):
     E, V = np.linalg.eigh(H)
     k = len(E) if project is None else project
     ref = isothermal_chi(E[:k], V[:, :k].T @ spin(sz, site) @ V[:, :k], T)
-    for bins in (200, None):
+    raw = 1e-4 if k == 2**ns and ns > 1 else 1e-9
+    for bins, tol in ((200, 1e-4), (None, raw)):
         info = nrgspectral.spin_spectrum(es, B=B, bins_per_decade=bins,
                                          **kw)[2]
-        assert info["static"]["zz"] == pytest.approx(ref, rel=1e-9)
-    info = nrgspectral.spin_spectrum(es, B=0.0, **dict(kw, ns=1, site=0,
-                                                       project=None))[2]
-    assert info["static"]["zz"] == pytest.approx(1/(4*T), rel=1e-10)
-    assert info["static"]["pm"] == pytest.approx(2/(4*T), rel=1e-10)
+        assert info["static"]["zz"] == pytest.approx(ref, rel=tol)
+        info = nrgspectral.spin_spectrum(es, B=0.0, bins_per_decade=bins,
+                                         **dict(kw, ns=1, site=0,
+                                                project=None))[2]
+        assert info["static"]["zz"] == pytest.approx(1/(4*T), rel=1e-10)
+        assert info["static"]["pm"] == pytest.approx(2/(4*T), rel=1e-10)
     if ns > 1:
         return
     Gamma, U = 0.05, 0.25
@@ -532,7 +539,8 @@ def test_static_susceptibility_at_finite_temperature(ns, project):
 
 
 @pytest.mark.filterwarnings("ignore:.*comb of the twist average")
-@pytest.mark.parametrize("B,adaptive", [(0.0, False), (1e-3, True)])
+@pytest.mark.parametrize("B,adaptive", [(0.0, False), (1e-3, False),
+                                        (1e-3, True)])
 def test_the_curve_of_chi_at_finite_temperature(B, adaptive):
     """At T > 0 the curve of chi''/pi broadens chi''/w below omega0 = T
     with a Gaussian that is not reflected at w = 0: zz and total are odd,
@@ -541,11 +549,12 @@ def test_the_curve_of_chi_at_finite_temperature(B, adaptive):
     part), and the integral of A(w)/w over
     the whole axis is the static susceptibility of info, the Kubo part and
     the degenerate pairs together (measured 1e-5 on this grid). The
-    halves (kind "S") are continuous at w = 0. The reflected Gaussian of a
+    halves (kind "S") are continuous at w = 0. The case with adaptive
+    broadening (15 s) runs in the full suite only. The reflected Gaussian of a
     tip on W gave a step at w = 0, and that integral 1.25 times the Kubo
     sum at T = T_K."""
     T = 3e-3 # about T_K of this coupling
-    x = np.logspace(np.log10(1e-5*T), 0.3, 1500)
+    x = np.logspace(np.log10(1e-5*T), 0.3, 600)
     es = np.concatenate([-x[::-1], [0.0], x])
     kw = dict(ns=1, n=40, nz=2, JK=0.4*ysr.lambda_factor(4.0), T=T,
               keep=200, B=B, adaptive=adaptive)

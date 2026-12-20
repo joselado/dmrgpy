@@ -1547,7 +1547,7 @@ def spectral_poles(start, eps, t, keep=400, T=0.0, bins_per_decade=200,
     wD = np.array([sum(float(np.sum(v))*(lab[1] + 1) for lab, v in d.items())
                    for d in RD])
     return _result(su2, shells, T, R0, wD, cols, allc, keep, keep0, stored,
-                   slopes, deg_tol)
+                   slopes)
 
 
 def member_spectrum(e):
@@ -1581,7 +1581,7 @@ def member_levels(e):
 
 
 def _result(su2, shells, T, R0, wD, cols, allc, keep, keep0, stored,
-            slopes=None, deg_tol=DEG_TOL):
+            slopes=None):
     trace = sum(float(np.trace(M))*(lab[1] + 1) for lab, M in R0.items())
     by_op, total, extra = nrgspectral._operator_poles(cols)
     om, wt = allc.poles()
@@ -1599,7 +1599,6 @@ def _result(su2, shells, T, R0, wD, cols, allc, keep, keep0, stored,
         R0a = _abelian_density(su2, R0)
         extra["half_rules"] = nrgspectral._half_rules(su2.start, R0a)
         extra["means"] = nrgspectral._means(su2.start, R0a)
-        extra["deg_tol"] = deg_tol
     last = shells[-1]
     spectrum, labels = member_spectrum(last.e)
     return NRGSpectrum(

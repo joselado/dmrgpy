@@ -25,9 +25,9 @@ print("Korringa-Shiba ratio:", ratio) # 0.90 at rho J = 0.1, 1 as rho J -> 0
 assert abs(ratio - 0.9) < 0.05
 
 plt.loglog(es/TK, chi["zz"], label="T = 0")
-for T in [TK, 10*TK]: # below T the shape is that of the broadening
+for T in [TK, 10*TK]: # below 2T the shape is that of the broadening
     (e, c, i) = nrgspectral.spin_spectrum(es, ns=1, n=40, JK=J, Lambda=Lambda, T=T)
-    plt.loglog(es[es > T]/TK, c["zz"][es > T], label="T = %.3g T_K" % (T/TK))
+    plt.loglog(es[es > 2*T]/TK, c["zz"][es > 2*T], label="T = %.3g T_K" % (T/TK))
 plt.loglog(es[low]/TK, lift*2*chi0**2*es[low], "k--", label="2 chi_loc^2 w")
 plt.xlabel("w/T_K")
 plt.ylabel("chi''(w)/pi")

@@ -259,9 +259,9 @@ es, didv = nrgclustermps.cluster_didv(es, fcl, [1.0, 0.0], 0.05,
 # didv["end_up"]: dI/dV above orbital 0
 ```
 
-The arguments after the cluster are `v`, $\Gamma$, the tips and $T$, and
-`nh=6` puts the first 6 Wilson sites in the DMRG state. The curve agrees
-with `nrgspectral.impurity_didv` as far as both are converged.
+The arguments after the cluster are `v`, $\Gamma$, the tips and $T$;
+`nh=6` puts 6 Wilson sites in the DMRG state. The curve agrees with
+`nrgspectral.impurity_didv` at the same `nz`, `b`, `adaptive=False`, once both converge.
 
 - `v`: the orbital that hybridizes, as real weights, one per orbital.
 - `Gamma`, `T`: the hybridization and the temperature of the tip and of
