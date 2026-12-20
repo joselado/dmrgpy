@@ -15,7 +15,9 @@ hc = ysr.kondo_chain(40, J=0.4*A, Lambda=4.0) # rho J = 0.2 in the continuum
 ```
 
 Here $\rho = 1/(2D)$ is the density of states per spin of the flat band
-of half width $D=1$, and $J=0.4$ the coupling in the continuum.
+of half width $D=1$, $J=0.4$ the coupling in the continuum, and
+$A_\Lambda$ (`lambda_factor`) the factor by which the default mesh lowers
+the density of states, so $JA_\Lambda$ on the chain stands for $J$.
 
 ## The Kondo temperature
 
@@ -109,10 +111,12 @@ print(np.pi**2*0.5*0.4**2*didv[0]*hc.dos_factor/2) # 0.720
 - `T`: the temperature. At $T>0$ the result is $dI/dV$ with the Fermi
   function of a normal tip at the same temperature; `tip_fermi=False`
   gives $A(\omega)$ itself.
-- `b`, `omega0`, `adaptive`: the log-Gaussian broadening of the twist
-  average of [A smooth continuum](wilson-chains.md#a-smooth-continuum);
-  with `nz` of 2 or more a line that the physics fixes, such as a spin
-  flip in a field, stays sharp ([Sharp lines](wilson-chains.md#sharp-lines)).
+- `b`, `adaptive`: the log-Gaussian broadening of the twist average of
+  [A smooth continuum](wilson-chains.md#a-smooth-continuum); with
+  `head="exact"` and `nz` of 2 or more a line that the physics fixes,
+  such as a spin flip in a field, stays sharp
+  ([Sharp lines](wilson-chains.md#sharp-lines)); the DMRG head takes it
+  only with `adaptive=True`.
 
 See `examples/kondo/kondo_resonance_nrg`.
 
@@ -121,9 +125,10 @@ See `examples/kondo/kondo_resonance_nrg`.
 There are two ways to start the iteration. With `head="exact"` the spins
 and the first Wilson site are diagonalized exactly, converged up to seven spins,
 since above the bandwidth of the spins every spin state is a low-energy
-state. With `head="dmrg"`, the default, DMRG solves the spins and a short
-chain of about 12 Wilson sites (the head), the NRG goes on from the bond
-basis of that state a few sites before its end (the tail), and TASK on
+state. With `head="dmrg"`, the default, DMRG solves the spins and the
+Wilson sites of the chain as built (12 below, the head), the NRG goes on
+from the bond basis of that state a few sites before its end (the tail,
+which starts at the hand-over), and TASK on
 the head gives the spectrum above that energy. On three spins the two
 ways agree, and on seven spins the tail agrees with the exact route to
 about 2% of the peak. Beyond that, raise `m` and the `maxm` of the chain
@@ -131,7 +136,7 @@ until the spectrum stops changing.
 
 ```python
 hc1 = ysr.spin_chain_on_metal(3, 12, Js=0.01, JK=0.3*ysr.lambda_factor(4.0),
-                              Lambda=4.0) # metal under the end spin
+                              Lambda=4.0) # exchange Js, the end spin on the metal by JK
 hc1.maxm, hc1.nsweeps = 160, 30
 es = np.logspace(-8, 0, 50)
 (e, a1) = ysr.get_stm_spectrum(hc1, es, submode="NRG", head="exact", keep=1600)
@@ -161,7 +166,9 @@ H = H_c - \mu N_c + t_D \sum_s \left(d^\dagger_s f_{0s} + \mathrm{h.c.}\right) +
 \qquad \Gamma = \frac{\pi t_D^2}{2D},
 $$
 
-with $H_c$ the cluster with any interaction, $\mu$ the Fermi level of
+with $a_{is}$ the orbitals of the cluster, $N_c$ their charge, $f_{0s}$
+the first site of the Wilson chain $H_{\rm Wilson}$, $H_c$ the cluster
+with any interaction, $\mu$ the Fermi level of
 the metal in the energies of the cluster, and $\Gamma$ the half width of
 a free level on $d$. The quantity is the spectral function of an orbital
 $u$ of the cluster,
@@ -172,8 +179,8 @@ $$
 
 with $p_m$ the Boltzmann weight of the eigenstate $m$,
 and a normal tip above that orbital measures
-$dI/dV(V)\propto 2\int d\omega\, A_u(\omega)\,[-f'(\omega-V)]$, the 2 being
-the sum over spin. A doublet cluster shows a Kondo peak at zero bias, and
+$dI/dV(V)\propto 2\int d\omega\, A_u(\omega)\,[-f'(\omega-V)]$, with $f$
+the Fermi function and the 2 the sum over spin. A doublet cluster shows a Kondo peak at zero bias, and
 a singlet a gap. This route is experimental.
 
 A small cluster can be diagonalized whole as the first NRG shell, which
@@ -201,8 +208,9 @@ es, didv = nrgclustermps.cluster_didv(es, fcl, [1.0, 0.0], 0.05,
 
 The arguments after the cluster are `v`, $\Gamma$, the tips and $T$, and
 `nh=6` puts the first 6 Wilson sites in the DMRG state. The curve, with
-the fixed kernel of width `b`, agrees with the exact reference at the same
-kernel (`adaptive=False`) as far as both are converged in `keep` and `maxm`.
+the fixed kernel of width `b`, agrees with `nrgspectral.impurity_didv` at
+the same `nz` and `b` and `adaptive=False`, as far as both are converged in
+`keep` and `maxm`.
 
 - `v`: the orbital that hybridizes, as real weights, one per orbital.
 - `Gamma`, `T`: the hybridization and the temperature of the tip and of
@@ -221,15 +229,16 @@ The NRG route also resolves the Kondo resonance of an Anderson level, as
 built in
 [An Anderson level in the chain](spin-chains-metal.md#an-anderson-level-in-the-chain),
 at any temperature. For one level at $\epsilon_d=-U/2$ the Friedel sum
-rule fixes its height, $\pi\Gamma\rho_d(0)=1$ per spin:
+rule fixes $\rho_d$, the spectral function of the level per spin:
+$\pi\Gamma\rho_d(0)=1$.
 
 ```python
 Gamma = 0.05 # the hybridization, in units of the half-bandwidth
 tD = np.sqrt(2*Gamma/np.pi)*np.sqrt(ysr.lambda_factor(4.0)) # tD on the mesh
-hc2 = ysr.anderson_spin_chain(1, 12, U=0.5, tD=tD, Lambda=4.0) # the level on 12 Wilson sites
+hc2 = ysr.anderson_spin_chain(1, 12, U=0.5, tD=tD, Lambda=4.0) # ed = -U/2, 12 Wilson sites
 hc2.maxm, hc2.nsweeps, hc2.cutoff = 160, 30, 1e-12
 (e, didv) = ysr.get_stm_spectrum(hc2, np.array([0.0]), submode="NRG", nz=2)
-print(np.pi*Gamma*didv/2) # 1.001
+print(np.pi*Gamma*didv/2) # 1.000
 ```
 
 The spectral function of the level needs no factor of the mesh, since

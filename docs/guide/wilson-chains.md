@@ -75,33 +75,34 @@ This prints the subgap poles of each mesh, the Yu-Shiba-Rusinov (YSR)
 states, in units of $\Delta$.
 
 - `nz`: number of twisted meshes. Each one is a full DMRG solve.
-- `b`: width of the log-Gaussian, $b = 0.4$ with `nz=4`. Within a few
-  percent of $\Delta$ above a bound state the curve is high by
-  $e^{3b^2/2}$, so take $b = 0.15$ with `nz=16` there.
+- `b`: width of the log-Gaussian, $b = 0.4$ with `nz=4`. With a bound
+  state in the gap, the curve within a few percent of $\Delta$ above the
+  gap edge is high by $e^{3b^2/2}$, so take $b = 0.15$ with `nz=16` there.
 - `nkry`: the Krylov space of each spectrum. It sets how close to the
   gap edge the continuum is converged, from about $1.3\,\Delta$ at 300.
 - `delta_sub`: width given to the subgap peaks, discrete levels at $T=0$.
 - `U`: the direct relative to the spin-flip tunneling, as in `get_stm_spectrum`.
 
-`zaverage_stm_spectrum` multiplies the spectrum by the factor of the
-mesh, $A_\Lambda$ or 1, so it stands for the continuum density of states
-$\rho$. On the default mesh it is not the continuum one within a factor
-$\Lambda$ of the band edge $D$.
+`zaverage_stm_spectrum` multiplies the spectrum by `dos_factor`, so it
+stands for the continuum $\rho$, except within a factor $\Lambda$ of the
+band edge on the default mesh.
 
 ### Sharp lines
 
 With one relative width $b$ for every pole, a line whose energy the
 physics fixes, such as a spin flip in a field, gets the width $b|\omega|$
-of the comb of the mesh. On the NRG route of
-[The Kondo resonance](nrg.md#the-kondo-resonance) with `head="exact"` and `nz` of 2 or more, and in
-`zaverage_stm_spectrum` with `adaptive=True`, each pole gets its own width
-$b\,r$, not below `b_min` (0.015), and `adaptive=False` gives $b$ back. Here
-$r=|d\omega/dx|/|\omega|$ measures how fast the pole moves when the mesh is
-twisted, $x = z\ln\Lambda$, so a pole that follows the mesh has $r = 1$ and keeps $b$ ([Lee and Weichselbaum](https://arxiv.org/abs/1609.01248)).
+of the comb of the mesh. Adaptive broadening gives each pole its own
+relative width $b\,r$, not below `b_min`, with $r=|d\omega/dx|/|\omega|$
+how fast the pole moves when the mesh is twisted, $x=z\ln\Lambda$: a pole
+that follows the mesh has $r=1$ and keeps $b$
+([Lee and Weichselbaum](https://arxiv.org/abs/1609.01248)). The NRG route
+of [The Kondo resonance](nrg.md#the-kondo-resonance) takes it with
+`head="exact"` and `nz` of 2 or more, and `zaverage_stm_spectrum` with
+`adaptive=True`; `adaptive=False` gives $b$ back.
 
 ```python
 hb = ysr.kondo_chain(40, J=0.4*ysr.lambda_factor(4.0), Lambda=4.0,
-                     B=0.1) # a field B S^z on the spin, about 30 T_K
+                     B=0.1) # B S^z, about 30 T_K, T_K = 3.5e-3
 es = np.geomspace(0.03, 0.3, 200)
 for ad in (False, True): # the spin-flip peak: 0.103, 0.407, then 0.099, 0.474
     (e, a) = ysr.get_stm_spectrum(hb, es, submode="NRG", head="exact", nz=4,
@@ -110,7 +111,7 @@ for ad in (False, True): # the spin-flip peak: 0.103, 0.407, then 0.099, 0.474
 ```
 
 The peak moves to the field and grows, which is what eight times more
-meshes with an eight times smaller $b$ give, the reference curve. The
+meshes with an eight times smaller $b$ give. The
 continuum and the Kondo resonance follow the mesh and keep $b$. No width
 moves a pole that the truncation misplaces, so compare two values of `keep`.
 
