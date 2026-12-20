@@ -5245,6 +5245,7 @@ pole, so it stops at other blocks: on the test dimer of the cluster
 route at nkry 90 all four twists stop at 35 to 50 blocks, 1.2e-5 to
 8.1e-5 of the peak off 120 blocks at every energy, where before two
 stopped 0.18 and 0.11 off and two ran to the cap. The windows of the
-pinned lines below the edge do not move. The key of a TASK result with
+pinned lines below the edge do not move (the same to four digits on the
+Zeeman step and on the head of three spins). The key of a TASK result with
 slopes holds omega0 now, so a deferred TASK saved before this change is
 refused by `finish_task`.

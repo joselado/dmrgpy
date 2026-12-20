@@ -1950,7 +1950,8 @@ too tall), and their residual (1.5 to 3.6 widths) overlaps that of the
 right Zeeman poles (2.3 to 3.5), so no bound of the gate separates them.
 With the edge the test dimer stops at 35 to 50 blocks over four twists,
 1.2e-5 to 8.1e-5 off 120 blocks at every energy; 0.7 to 1.0 hmax give
-the same windows, 1.4 hmax already fails. Open for the author:
+the same windows (at 0.7 one dimer at Lambda = 3 ended 4.4e-3 off,
+above TASK_TOL), 1.4 hmax already fails. Open for the author:
 `TASK_RESIDUAL` fails in 3 of 10 such dimer runs whose curve is within
 4e-5, so they report converged False and warn naming nkry; it stays as
 it is (the coordinator's decision of 2026-12-20). The gate reads b, so

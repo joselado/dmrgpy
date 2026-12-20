@@ -147,24 +147,45 @@ def continuum(case):
                     for k in range(NZ_CONT)], axis=0)
 
 
-RULES = ("fixed", "gate", "gate1", "floor", "pure")
+RULES = ("fixed", "gate", "gate5", "gate1", "floor", "pure")
 # the window of the pinned lines, where TASK acts: the Zeeman step at B on
 # TASK alone, the steps of the spins near Js on the head; the maximum over
 # all energies sits elsewhere (in the tail of the head) and ranks nothing
 WINDOWS = {"task": (0.03, 0.1), "head": (0.03, 0.4)}
 
 
-def _rule_sens(rule, om, sens, res, wN):
+def _hmax(case, z):
+    """The largest hopping of the Wilson chain of the case at twist z,
+    whose EDGE_HOPPINGS multiple is the edge of the library rule."""
+    if case == "task":
+        p = TASK
+        fc = ysr.kondo_chain(p["n"], J=p["J"], B=p["B"], Lambda=L, z=z,
+                             mesh=p["mesh"], itensor_version="python")
+    else:
+        p = HEAD
+        fc = ysr.spin_chain_on_metal(p["ns"], p["n"], Js=p["Js"], JK=p["JK"],
+                                     Lambda=L, z=z, mesh=p["mesh"],
+                                     itensor_version="python")
+    return float(np.max(np.abs(np.ravel(fc.wilson_chain[1]))))
+
+
+def _rule_sens(rule, om, sens, res, wN, hmax):
     """The r every rule broadens the poles with: None for the fixed kernel,
-    gate1 the gate at one width (the bound before 2026-12-20), the others
-    zaverage.task_sensitivity (the gate at GATE_WIDTHS widths)."""
+    gate the rule of the library (the gate at GATE_WIDTHS widths, no pole
+    narrowed at or above EDGE_HOPPINGS hmax), gate5 that gate without the
+    edge, gate1 the gate at one width (the bound before 2026-12-20), floor
+    and pure those of zaverage.task_sensitivity."""
     if rule == "fixed":
         return None
     w0 = ns._curve_omega0(om, 0.0, wN, None, True)
     if rule == "gate1":
         bk = ns.adaptive_widths(B_KERNEL, sens, om, w0)
         return np.where(np.abs(res) < bk*np.abs(om), sens, 1.0)
-    return za.task_sensitivity(om, sens, res, B_KERNEL, w0, rule=rule)
+    if rule == "gate":
+        return za.task_sensitivity(om, sens, res, B_KERNEL, w0,
+                                   edge=za.EDGE_HOPPINGS*hmax)
+    return za.task_sensitivity(om, sens, res, B_KERNEL, w0,
+                               rule="gate" if rule == "gate5" else rule)
 
 
 def _load(case):
@@ -218,11 +239,12 @@ def table(case, cont=None):
                 else:
                     sens = d["sens_%d" % nkry]
                     wN = float(d["omega_N_%d" % nkry])
+                hmax = _hmax("task" if cont == "task" else "head", z)
                 for rule in RULES:
                     curves[rule].append(ns.curve(
                         ES, om, wt, T=0.0, omega_N=wN, b=B_KERNEL,
                         floor=floor, sens=_rule_sens(rule, om, sens, res,
-                                                     wN)))
+                                                     wN, hmax)))
             sel = np.abs(ES) > max(low, floor)
             win = sel & (np.abs(ES) > lo_w) & (np.abs(ES) < hi_w)
             pk = np.max(np.abs(C[sel]))

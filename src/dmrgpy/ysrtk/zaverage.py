@@ -865,8 +865,8 @@ def zaverage_stm_spectrum(n, es, J=0.2, Delta=0.0, Lambda=4.0, D=1.0, nz=4,
             from .. import nrgspectral
             r, unres = pole_sensitivity(p["omega"], p["slope"], gap=Delta,
                                         residual=p["residual"])
-            edge = EDGE_HOPPINGS*float(np.max(np.abs(np.ravel(
-                fc.wilson_chain[1]))))
+            t = np.abs(np.ravel(fc.wilson_chain[1]))
+            edge = EDGE_HOPPINGS*float(np.max(t)) if len(t) else None
             sens = task_sensitivity(p["omega"], r, p["residual"], b, w0,
                                     gap=Delta, b_min=b_min, edge=edge)
             w = np.abs(p["omega"])

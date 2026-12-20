@@ -905,7 +905,9 @@ elsewhere (on the head at |w| = 4e-5 to 8e-5, in the tail), so it cannot
 rank the rules; a first version of this section read it and found the
 rules equal on the head. The exact route with adaptive broadening at the
 same nz is the scale of what can be reached. "gate" is the gate at five
-widths, "gate1" the gate at one width.
+widths, the rule of the library (with the edge of the Krylov stop
+paragraph below it gives the same numbers to four digits, the columns
+gate and gate5 of `phase4_table.log`), "gate1" the gate at one width.
 
 TASK alone, nz = 4, window 0.03 < |w| < 0.1. The exact route with
 adaptive broadening is 0.053 off.
@@ -1015,15 +1017,19 @@ with no warning. Measured with it, on the design:
 
 - The windows of the tables above sit below the edge (hmax is 0.63 on
   the head of three spins), so they keep what the gate at five widths
-  gained; the design read 0.114, 0.104, 0.044, 0.046 on the Zeeman step
-  at nkry 40, 60, 100, 200 and 0.0072 to 0.0130 on the head.
+  gained: with the edge every number of the two tables is the same to
+  four digits (the columns gate and gate5 of `phase4_table.log`). The
+  design read 0.114, 0.104, 0.044, 0.046 on the Zeeman step at nkry 40,
+  60, 100, 200 and 0.0072 to 0.0130 on the head, on its own runs.
 - The test dimer through `cluster_poles` at nkry 90: all four twists
   stop at 35 to 50 blocks and end 1.2e-5 to 8.1e-5 off 120 blocks at
   every energy, where before two ended converged at 0.18 and 0.11 off
   and two ran to the cap. Other dimers (seeds 1 to 3, D = 1,
   Lambda = 3, Gamma = 0.2) stop at 35 to 70 blocks, at most 4.5e-5 off.
-- The margin: 0.7 to 1.0 hmax give the same windows; 1.4 hmax already
-  fails (8e-3 off on the dimer at D = 1).
+- The margin: 0.7 to 1.0 hmax give the same windows, though at 0.7 the
+  dimer at Lambda = 3 and z = 0.75 ended 4.4e-3 off 120 blocks with
+  converged True, above `TASK_TOL`; 1.4 hmax already fails (8e-3 off on
+  the dimer at D = 1).
 - With no join, the dimer head stops at 35 and 45 blocks, 8.9e-7 off
   120 blocks; the 0.49 of the first item was the omega0 of the poles and
   the lines above the edge.
