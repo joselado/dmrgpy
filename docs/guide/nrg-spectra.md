@@ -192,9 +192,9 @@ print(nrgspectral.static_susceptibility(r, "t_tauz")
       - nrgspectral.static_susceptibility(r, "S_Sz")) # about 1e-12, SU(4)
 ```
 
-The difference is zero at any `keep`, but $\chi_\tau$ is not converged:
-two metals multiply the states by 16 per pair of sites, and here it is
-51, 48, 67 and 65 at `keep` 200, 400, 600 and 1200. Check the curves of
+The difference is zero at any `keep`, but $\chi_\tau$ is not converged
+at 400: two metals multiply the states by 16 per pair of sites, and it
+is 51, 48, 67, 65, 65 and 66 at `keep` 200 to 4000. Check the curves of
 `nrgspectral.impurity_orbital_spectrum(es, st2, (0.05, 0.05), T, D=1.0,
 Lambda=4.0, nz=8, b=0.3, keep=keep)` against `keep`.
 

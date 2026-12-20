@@ -2174,8 +2174,9 @@ untruncated, measured by the second read), so the test pins
 step="pair". It cannot see a swap of tau^+ and tau^- (the orbital SU(2)
 maps one to the other), which the dense test on multiplets does (4.5e-3).
 (4) Two baths converge slowly with keep: the orbital susceptibility of
-the SU(4) cluster at Lambda = 4 is 51, 48, 67 and 65 at keep 200, 400,
-600 and 1200, and no check warns; a truncation check for two baths is
+the SU(4) cluster at Lambda = 4 is 51, 48, 67, 65, 65 and 66 at keep
+200, 400, 600, 1200, 2000 and 4000 (settled within about 2% from 600
+on), and no check warns; a truncation check for two baths is
 open, as general NRG work.
 
 ## The durable rules of the 2026-11-21 hunt, as CLAUDE.md stated them

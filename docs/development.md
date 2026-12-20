@@ -9818,10 +9818,15 @@ S^z_tot/N of the dimer (exactly <(S^z_tot)^2>/N of the isolated dimer,
 4.54e-5) is exact untruncated (1e-14) and 7.1% and 1.7% low at keep 200
 and 1000 on 12 Wilson sites. At keep 200 it is 1.5% low at T = 0.1 and
 0.34% low at T = 0.3, so the thermal population of the triplet comes out
-low by percents below T of about Js/3. The mechanism is not known; the
-spins alone go through the same route, so a single spin is likely
-affected too. Seen by the second read of the cross spectra, measured
-here, open.
+low by percents below T of about Js/3. The total static susceptibility
+is low by the same factor and its pole part is zero to rounding, so no
+weight moved from the Curie part into the poles: it is the population
+of states discarded early in the run, whose free energy the full
+density matrix takes from the truncated shell, and it falls with keep.
+A quantity set by such a small population (here e^-10) shows it; the
+static susceptibility of one spin of the same dimer is right to 4e-4
+at keep 200. Seen by the second read of the cross spectra, measured
+here, recorded as a convergence property, not changed.
 
 #### The spectral function of an orbital pseudospin (`impurity_orbital_spectrum`, 2026-12-20)
 
@@ -9855,9 +9860,10 @@ tau^+ at T > 0 on the dimer decoupled from the metal, where <tau^+> is
 not zero, against the isothermal one of the dense eigenstates to 1e-9;
 without the mean in the Curie weight that test fails. On two baths the
 curves of this cluster are far from converged at keep 400: on one twist
-the orbital susceptibility is 51.3, 47.6, 67.1 and 65.1 at keep 200,
-400, 600 and 1200 (Lambda = 4), and 8.8, 40.4 and 39.4 at keep 400, 600
-and 1200 (Lambda = 2), while tau and S stay equal at every keep and the
+the orbital susceptibility is 51.3, 47.6, 67.1, 65.1, 64.8 and 66.2 at
+keep 200, 400, 600, 1200, 2000 and 4000 (Lambda = 4; it settles at 65
+within about 2% from keep 600 on), and 8.8, 40.4 and 39.4 at keep 400,
+600 and 1200 (Lambda = 2), while tau and S stay equal at every keep and the
 two routes agree to every digit. The SU(4) identity holds on the pair
 step only: step="interleaved" gives the second chain another twist,
 and S and tau then differ by 3.9 of the scale untruncated. At keep 400, Lambda = 4 and nz = 8 the comb

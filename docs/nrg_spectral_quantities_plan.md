@@ -28,7 +28,7 @@ The guide has a page of its own for these spectra, `nrg-spectra.md`,
 split from `nrg.md` (the pick "New page"). Not built: the even operators
 on the hand-over shell of `nrgmps` (item 2, second step) and the
 superconductor (item 6); both need a design read first, as section 8
-said. The five defaults of section 9 are still with the author.
+said. Section 9 holds the decisions on the open defaults.
 
 ## 1. What exists
 
@@ -260,42 +260,46 @@ already in `kondoscreening.py`.
    (the second step of item 2).
 6. The superconductor (item 6).
 
-## 9. Decisions of 2026-12-20 that are still with the author
+## 9. Decisions of 2026-12-20
 
-Five defaults of the spin spectral function were taken without a pick:
+The author handed the open defaults back on the evening of 2026-12-20
+("make yourself the choices"), after picking to keep the orbital section
+of the guide with its caveat on keep. The choices, by the package
+principles:
 
 - At T = 0 the curve holds chi''/w below the floor, the linear form of a
-  screened spin. No test or example reaches below the floor (about
-  5e-11 at n = 40).
+  screened spin (Fermi liquid). Kept. No test or example reaches below
+  the floor (about 5e-11 at n = 40).
 - At T > 0 the curve of chi'' broadens chi''/w below omega0 = T, which
-  keeps the Kramers-Kronig integral exact and costs spectral weight
-  (0.6% at T_K, 7.6% at 10 T_K, measured on a Kondo spin). An
-  unreflected Gaussian on W loses 9% to 37% of the integral.
-- `spin_spectrum` takes b = 0.3, since the kernel lifts a linear curve
-  by exp(b^2/2).
-- The capability row `stm.nrg_spin` stays experimental, with its gate
-  tests named.
-- `docs/guide/nrg.md` is at 300 lines against a budget of 250: cut it,
-  or split it into a page of its own (a new page is the author's).
-  Settled on 2026-12-20: a new page, `nrg-spectra.md`.
-
-Taken on 2026-12-20 evening without a pick, for the author to read:
-
-- The cross weight of two operators on the kept block of a trimmed
-  shell, where the full density matrix leaves the side of R open, is
-  the average of MA*(MB R) and MB*(MA R). The second read called it
-  defensible, not forced: the two one-sided forms are 1.6e-3 of the
-  peak apart on two spins at keep 150, against a keep error of 6e-2.
-- Two new capability rows, `stm.nrg_charge` and `stm.nrg_orbital`,
-  stay experimental with their gate tests named; `spin_correlations`
-  joined the row `stm.nrg_spin`.
-- The SU(4) curves of two orbitals on two baths were not converged at
-  keep 1200 (the orbital susceptibility moves by 1.4 to 4.5 times from
-  keep 400). A scan at keep 2000 and 4000 belongs on D22 when it
-  answers.
+  keeps the Kramers-Kronig integral exact at a cost in spectral weight
+  (0.6% at T_K, 7.6% at 10 T_K on a Kondo spin), against 9% to 37% of
+  the integral lost by an unreflected Gaussian on W. Kept.
+- `spin_spectrum` takes b = 0.3; the kernel lifts a linear curve by
+  exp(b^2/2), 4.6%, which the guide states. Kept.
+- `docs/guide/nrg.md` was split; the spectra are on `nrg-spectra.md`
+  (the author's pick).
+- The rows `stm.nrg_spin`, `stm.nrg_charge` and `stm.nrg_orbital` stay
+  experimental with their gate tests named, as every NRG row of the
+  table is; the NRG rows graduate together or not at all.
+- The cross weight on the kept block of a trimmed shell is the average
+  of MA*(MB R) and MB*(MA R). Kept: it is the symmetric form, the only
+  one with one curve per unordered pair, and the one-sided forms differ
+  by 1.6e-3 of the peak against a keep error of 6e-2 on two spins.
+- The SU(4) curves of two orbitals on two baths: the scan ran on this
+  computer, since D22 refused ssh. At Lambda = 4, n = 20, one twist,
+  the orbital susceptibility is 51.3, 47.6, 67.1, 65.1, 64.8 and 66.2
+  at keep 200, 400, 600, 1200, 2000 and 4000 (1.7 and 12 minutes for
+  the last two), so it settles at 65 within about 2% from keep 600 on.
+  The guide section stays with its caveat (the author's pick), its
+  block at keep 400 shows the SU(4) identity, which holds at any keep.
+  A truncation check that warns on two baths is left as general NRG
+  work.
 - The underscreened spin at T > 0 sits 0.006 to 0.011 above the T = 0
-  law of its Curie weight down to T = 1e-20; open.
-- At T > 0 a truncated run gives the Curie weight of a decoupled spin
-  dimer (JK = 0, Js = 0.3, keep 200) 7.1%, 1.5% and 0.34% low at
-  T = 0.03, 0.1 and 0.3, exact untruncated; the mechanism is open, and
-  it touches every static susceptibility of the spin route at T > 0.
+  law of its Curie weight down to T = 1e-20. Left open and recorded; no
+  number of the code is known to be wrong there.
+- The Curie weight of a truncated run at T > 0: the thermal population
+  of states discarded early comes out a few percent low (a decoupled
+  spin dimer, JK = 0, Js = 0.3, keep 200: 7.1%, 1.5% and 0.34% at
+  T = 0.03, 0.1 and 0.3; 1.7% at keep 1000 and T = 0.03). The pole part
+  is right and one spin is right to 4e-4, so this is a convergence in
+  keep of small populations, not a bug. Recorded, not changed.
