@@ -2,7 +2,7 @@
 the stores, with two and three baths, and on spin multiplets. Each part
 prints its numbers; run one part with
 
-    python phase3.py stores|baths|multiplets|curves|cost|memory
+    python phase3.py stores|baths|multiplets|curves|cost|memory|extra
 
 with BLAS pinned to one thread. The log of each part is phase3_<part>.log
 next to this script."""
@@ -250,6 +250,35 @@ def curves():
                   "the peak" % (name, T, d))
 
 
+def extra():
+    """The decoupled site on multiplets (a second bath at Gamma = 0), and
+    the curves of two and three baths on the interleaved step."""
+    st = cluster(2, v=0, v2=1)
+    for T in (0.0, 2e-3):
+        out = {}
+        for su2 in (False, "auto"):
+            r = ns.impurity_poles(st, (0.05, 0.0), n=7, Lambda=2.5, D=1.0,
+                                  z=0.3, keep=200, T=T, step="pair",
+                                  bins_per_decade=None, su2=su2,
+                                  adaptive=True)
+            out[su2] = np.array([resolvents(r, n) for n in st.ops])
+        print("pair step, second bath at Gamma = 0, T %g: multiplets "
+              "against abelian %.2g" % (T, rel(out["auto"], out[False])))
+    es = np.concatenate([-np.geomspace(0.5, 1e-3, 30),
+                         np.geomspace(1e-3, 0.5, 30)])
+    for K in (2, 3):
+        v = dict(v=0, v2=1) if K == 2 else dict(v=0, v2=1, v3=0)
+        A = {}
+        for su2 in (False, "auto"):
+            _, A[su2], _ = ns.impurity_didv(
+                es, cluster(2, **v), (0.05, 0.03, 0.04)[:K], 0.0, nz=2,
+                b=0.3, n=5, Lambda=2.5, D=1.0, keep=120, step="interleaved",
+                su2=su2, adaptive=True)
+        print("%d baths, interleaved, dI/dV on multiplets against abelian "
+              "%.2g of the peak"
+              % (K, max(rel(A["auto"][k], A[False][k]) for k in A[False])))
+
+
 def cost():
     for keep in (500, 1000, 2000):
         for T in (0.0, 1e-4):
@@ -335,5 +364,6 @@ if __name__ == "__main__":
         memory_one(*sys.argv[2:4])
         sys.exit(0)
     {"stores": stores, "baths": baths, "multiplets": multiplets,
-     "curves": curves, "cost": cost, "memory": memory}[sys.argv[1]]()
+     "curves": curves, "cost": cost, "memory": memory,
+     "extra": extra}[sys.argv[1]]()
     print("done in %.0f s" % (time.time() - t0))

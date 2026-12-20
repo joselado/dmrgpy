@@ -767,7 +767,9 @@ pin what phase 1 had not tested.
 | multiplets against abelian, raw, keep 120 to 200, one, two (both steps) and three baths, T = 0 and 2e-3 | 9e-15 to 1.1e-13 |
 | the same binned, keep 1000 (one bath) and 800 (two baths, pair) | 3.4e-13 to 3.8e-13, 4.4e-14 to 4.5e-14 |
 | two spins with the seed on a tilted band, multiplets against abelian | 1.6e-14 |
-| dI/dV of impurity_didv, multiplets against abelian, one and two baths, T = 0 and 1e-3 | 1.2e-14 to 5.6e-14 of the peak |
+| a second bath at Gamma = 0 on multiplets (a site added with t = 0), against abelian | 7.5e-14 |
+| dI/dV of impurity_didv, multiplets against abelian, one and two baths (pair), T = 0 and 1e-3 | 1.2e-14 to 5.6e-14 of the peak |
+| the same, two and three baths on the interleaved step, T = 0 | 2.7e-14 and 4.6e-15 of the peak |
 | fixed and adaptive routes against master 2edb0327, `np.array_equal` | 308 of 308 arrays equal |
 
 The model of the comparisons on multiplets is a cluster of two orbitals
@@ -791,10 +793,11 @@ adaptive (one twist, one core, D22):
 The siam is that of the cost table of "Phase 2, measured" (U = 0.1,
 eps_d = -0.079, Gamma = 0.0052, Lambda = 2.5, n = 30), the two-bath
 cluster that of the tests on the pair step with n = 16. So adaptive
-keeps the gain of the multiplets, 1.7 to 4.5 times. Its own cost is
-larger there in relative terms, +15 to +139% against +14 to +85% on the
-abelian route, the most at small keep and T > 0, since the forward pass
-is cheaper while the cells cost the same per pole.
+keeps the gain of the multiplets, 1.7 to 4.5 times. In absolute terms
+adaptive costs less on multiplets, 0.43 s against 0.57 s on the siam at
+keep 500 and T = 1e-4, and 1.40 s against 3.35 s at keep 2000. In
+relative terms it costs more there, +15 to +139% against +14 to +85%,
+since the run without adaptive is 2 to 4 times shorter on multiplets.
 
 Memory of the disk store (siam, keep 1000, T = 1e-4). Before, the cells
 of the discarded pairs of every shell waited, unsummed, for the Lehmann

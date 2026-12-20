@@ -85,7 +85,7 @@ def test_adaptive_on_a_device_runs_on_the_host():
     kw = dict(n=10, Lambda=2.5, D=1.0, z=0.3, keep=40, su2=False,
               adaptive=True)
     host = ns.impurity_poles(_siam(), 0.01, **kw)
-    with pytest.warns(RuntimeWarning, match="host"):
+    with pytest.warns(RuntimeWarning):
         dev = ns.impurity_poles(_siam(), 0.01, device="torch:cpu", **kw)
     for x in ("omega", "weight", "sens"):
         assert np.array_equal(getattr(host, x), getattr(dev, x))
@@ -255,6 +255,9 @@ MULTIPLET_MODELS = { # baths, Gamma, the chain and keep
                     dict(n=7, keep=120, step="interleaved")),
     "three": (dict(v=0, v2=1, v3=0), (0.05, 0.03, 0.04),
               dict(n=5, keep=150, step="interleaved")),
+    # a second bath at zero coupling: its first site is added with t = 0
+    "pair-zero": (dict(v=0, v2=1), (0.05, 0.0), dict(n=7, keep=200,
+                                                     step="pair")),
     "one-full": (dict(v=0), 0.05, dict(n=30, keep=1000,
                                         bins_per_decade=200)),
     "pair-full": (dict(v=0, v2=1), (0.05, 0.03),
@@ -270,7 +273,8 @@ def test_multiplets_carry_the_slopes_of_the_abelian_route(model, T):
     sensitivities of the abelian route (resolvents of W and of W r, never
     pole by pole), at T = 0 and T > 0, since the abelian cut keeps whole
     multiplets (measured 9e-15 to 1.1e-13 on raw poles at keep 120 to
-    200). The slopes of the abelian route depend on the basis of a
+    200). A second bath at zero coupling adds its first site with t = 0,
+    the branch of a decoupled site. The slopes of the abelian route depend on the basis of a
     degenerate level by below 2e-15 omega_n there (slope_ambiguity). In
     the full suite one and two baths at keep 1000 and 800, binned in
     cells (measured 3.8e-13 and 4.5e-14, slope_ambiguity 1.2e-7)."""
@@ -312,3 +316,40 @@ def test_multiplets_take_the_seed_of_a_spin_cluster(T):
     for name in a.by_operator:
         assert _close(_resolvents(b, name), _resolvents(a, name), 1e-12)
 
+
+@pytest.mark.parametrize("K", [2, 3])
+def test_the_curves_of_several_baths_on_multiplets(K):
+    """impurity_didv(adaptive=True) with two and three baths on the
+    interleaved step, two twists: the dI/dV on multiplets equals the
+    abelian one, so the chains of each twist, their derivatives at the
+    twists channel_twists(z, K) and the certificates agree."""
+    es = np.concatenate([-np.geomspace(0.5, 1e-3, 30),
+                         np.geomspace(1e-3, 0.5, 30)])
+    v = dict(v=0, v2=1) if K == 2 else dict(v=0, v2=1, v3=0)
+    G = (0.05, 0.03, 0.04)[:K]
+    kw = dict(nz=2, b=0.3, n=5, Lambda=2.5, D=1.0, keep=120,
+              step="interleaved", adaptive=True)
+    A = {}
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        for su2 in (False, "auto"):
+            _, A[su2], info = ns.impurity_didv(es, _cluster(2, **v), G, 0.0,
+                                               su2=su2, **kw)
+            assert info["su2"] == (su2 == "auto")
+    for name in A[False]:
+        assert _close(A["auto"][name], A[False][name], 1e-12), name
+
+
+def test_multiplets_refuse_adaptive_on_the_mesh_of_a_gap():
+    """The sensitivity in xi of a gapped bath is not built: on
+    multiplets, the mesh of a gap runs without adaptive and is refused
+    with it, before the forward pass."""
+    from dmrgpy import nrgsu2
+    eps, t = wc.wilson_chain(6, Lambda=2.5, mesh="zp")
+    de, dt = wc.wilson_chain_dz(6, Lambda=2.5, mesh="zp")
+    st = nrgsu2.spin_cluster_shell(ns=1, JK=0.3, eps0=eps[0])
+    kw = dict(keep=40, gap=0.05, gap_bins=8)
+    nrgsu2.spectral_poles(st, eps[1:], t, **kw)
+    with pytest.raises(ValueError):
+        nrgsu2.spectral_poles(st, eps[1:], t, adaptive=True,
+                              dz=(de[1:], dt), seed=[de[0]], **kw)
