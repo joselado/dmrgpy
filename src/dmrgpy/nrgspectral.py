@@ -3563,8 +3563,9 @@ def fermion_impurity_shell(E, F, ops=None, mu=0.0, window=None, qref=0,
     one fermion parity are merged into (Q mod 2, 2Sz), the energies of a
     merged label sorted ascending and every block of F, ops and anti
     taken along. The cluster itself conserves Q, so a merged block is the
-    direct sum of its parts. Sp is dropped, since the route on multiplets
-    with a pairing is phase 5 of that plan, and info["charge_mod"] = 2.
+    direct sum of its parts. Sp is merged the same way, so the shell can
+    take the route on multiplets (nrgsu2, labels (Q mod 2, 2S)), and
+    info["charge_mod"] = 2.
 
     Returns a StartShell, with info: mu, window, K0, the cut, the ground
     label, nstates, nstates_all (before the window) and channels (1, 2
@@ -3760,7 +3761,11 @@ def fermion_impurity_shell(E, F, ops=None, mu=0.0, window=None, qref=0,
         if anti is not None:
             anti = {name: {lab: float(norms[name])*np.eye(len(e))
                            for lab, e in Em.items()} for name in anti}
-        Es, Sps = Em, None
+        if Sps is not None: # {(lo, up): <up|S^+|lo>}, merged as (up, lo)
+            Sps = {(lo, up): M for (up, lo), M in _merge_blocks(
+                {(up, lo): M for (lo, up), M in Sps.items()}, where,
+                Em).items()}
+        Es = Em
         out.update(ground=where[out["ground"]][0], charge_mod=2)
     return StartShell(Es, Fs, opsb, shift, anti=anti, omega=omega, info=out,
                       F2=Fs2, Sp=Sps, F3=Fs3)
@@ -3901,10 +3906,10 @@ def bath_hopping(Gamma, D=0.5, Lambda=2.0, mesh="zp"):
 # gap_bins and bound (the gapped bath of nrgpairing) it serves at any
 # value, so they are not here and go on to it; adaptive broadening it
 # does not serve (dz and seed act only with adaptive=True); env_logz and
-# delta (Route B of nrg_pairing_plan.md) it does not take, phase 5
+# delta (Route B of nrg_pairing_plan.md) it serves too
 _SU2_SERVED = {"device": (None,), "store": ("lean",), "shells": (None,),
                "flip": (None, True), "channels": (None,),
-               "adaptive": (False,), "env_logz": (None,), "delta": (None,)}
+               "adaptive": (False,)}
 _SU2_UNREAD = ("step", "spill_dir")
 
 
@@ -3939,15 +3944,6 @@ def _su2_route(start, su2, kwargs, convert=None):
                              % (su2,))
         if su2 is False:
             return None, None
-    if start.info.get("charge_mod") is not None:
-        # the labels (Q mod 2, 2Sz) of a pairing (Route B): its route on
-        # multiplets is phase 5 of docs/nrg_pairing_plan.md
-        if su2 is True:
-            raise ValueError("su2=True: a shell with the labels (Q mod 2, "
-                             "2Sz) of a pairing (Route B) has no route on "
-                             "spin multiplets yet; su2=\"auto\" or False "
-                             "takes the abelian route")
-        return None, None
     unserved = [] # what the route on multiplets does not serve
     for key, ok in _SU2_SERVED.items():
         x = kwargs.get(key)

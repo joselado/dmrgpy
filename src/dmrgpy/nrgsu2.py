@@ -50,7 +50,12 @@ nrgspectral (one lean storage). nrgspectral.impurity_poles and
 impurity_didv take this route by default (su2="auto") when the shell
 allows it, with one, two or three baths. The gapped bath of nrgpairing
 (Route A) runs here too: spectral_poles takes env_eps, the mesh of a
-gapped bath and the subgap peaks between bound multiplets.
+gapped bath and the subgap peaks between bound multiplets. So does its
+Route B, the physical chain with the pairing: a start shell that records
+charge_mod = 2 has the labels (Q mod 2, 2S), the charges add modulo 2,
+and iterate(delta=) puts the pairing of each added site into the step as
+delta times the identity between its empty and its doubly occupied
+singlet, with env_logz for the full density matrix at T > 0.
 """
 
 import functools
@@ -61,7 +66,7 @@ from fractions import Fraction
 import numpy as np
 
 from . import capabilities, nrgspectral, wilsonchain
-from .nrgthermo import _CLOC
+from .nrgthermo import _CLOC, _shifted
 from .nrgspectral import (DEG_TOL, KEEP0_SAME, NRGSpectrum, StartShell,
                           _Collector, _check_keep, _last_omega, _logsumexp,
                           _nbytes, _start_keep)
@@ -216,14 +221,17 @@ def _shell_with_spin(start, Sp):
                       F3=getattr(start, "F3", None))
 
 
-def _dense_spin_shell(H, labels, c, ops, shift, Splus, omega, info):
+def _dense_spin_shell(H, labels, c, ops, shift, Splus, omega, info,
+                      mod=None):
     """nrgspectral._shell_from_dense with the total S^+ (dense, Splus) in
     the eigenbasis as well: it goes in as one more operator of shift
-    (0, 2) and comes out as start.Sp."""
+    (0, 2) and comes out as start.Sp. mod=2 is the shell of a pairing,
+    with the labels (Q mod 2, 2Sz) (Route B of nrgpairing)."""
     key = "__S+"
+    kw = {} if mod is None else dict(mod=mod)
     st = nrgspectral._shell_from_dense(H, labels, c, dict(ops, **{key: Splus}),
                                        dict(shift, **{key: (0, 2)}), omega,
-                                       info=info)
+                                       info=info, **kw)
     Sp = {(li, lo): M for (lo, li), M in st.ops.pop(key).items()}
     st.shift.pop(key)
     st.anti.pop(key)
@@ -343,15 +351,16 @@ def _spread(E):
     return s if s > 0.0 else max(1.0, float(np.max(np.abs(allE), initial=0.0)))
 
 
-def _reduced(T, q, dQ, mem, E):
+def _reduced(T, q, dQ, mem, E, mod=None):
     """The reduced matrix elements of the spin-1/2 tensor operator whose
     q component (+1 or -1) has the abelian blocks T {(out, in): matrix},
     between the multiplet blocks of mem (members). Read at one member
-    pair per block pair."""
+    pair per block pair. mod: the charges are added modulo it (a shell
+    of a pairing, the labels (Q mod 2, 2S))."""
     red = {}
     for b in mem:
         for sa in (b[1] + 1, b[1] - 1):
-            a = (b[0] + dQ, sa)
+            a = (_shifted(b, (dQ, 0), mod)[0], sa)
             if sa < 0 or a not in mem:
                 continue
             for ma in _members(sa):
@@ -419,6 +428,7 @@ def multiplets(start, tol=SU2_TOL):
     moment at T = 0, so no spectral tolerance decides it (hole hunt of
     2026-12-18)."""
     info = getattr(start, "info", None) or {}
+    mod = info.get("charge_mod") # a shell of a pairing (Route B)
     if "B" in info and info["B"] != 0.0:
         raise SU2Error("the start shell records a field (info['B'] = %r), "
                        "which the route on spin multiplets drops; it takes "
@@ -519,7 +529,7 @@ def multiplets(start, tol=SU2_TOL):
             for (lo, up), M in F[s].items():
                 Td[s][(up, lo)] = np.asarray(M, dtype=float).T
                 scale_f = max(scale_f, float(np.max(np.abs(M), initial=0.0)))
-        red = _reduced(Td[1], 1, 1, mem, E)
+        red = _reduced(Td[1], 1, 1, mem, E, mod)
         err = max(_rebuild_error(Td[s], s, red, mem) for s in (1, -1))
         checks[key] = err/max(scale_f, 1e-300)
         if checks[key] > tol:
@@ -540,7 +550,7 @@ def multiplets(start, tol=SU2_TOL):
             raise SU2Error("operator %r changes 2Sz by %r, not by +-1"
                            % (name, s))
         T = {key: np.asarray(M, dtype=float) for key, M in blocks.items()}
-        red = _reduced(T, s, dQ, mem, E)
+        red = _reduced(T, s, dQ, mem, E, mod)
         scale = max([float(np.max(np.abs(M), initial=0.0))
                      for M in T.values()] + [1e-300])
         err = _rebuild_error(T, s, red, mem)/scale
@@ -577,16 +587,19 @@ def _truncate(e, keep, omega):
     return {lab: n//(lab[1] + 1) for lab, n in nk.items()}
 
 
-def _components(E):
+def _components(E, mod=None):
     """For every label of the next shell, the list of (old label, site
-    multiplet a, offset, size) of its product basis, and its dimension."""
+    multiplet a, offset, size) of its product basis, and its dimension.
+    mod: the charges are added modulo it (Route B, a pairing), so the
+    empty and the doubly occupied site join one block."""
     comps = {}
     for lab in sorted(E):
         q0, s2 = lab
         for a, news in ((0, (s2,)), (1, (s2 + 1, s2 - 1)), (2, (s2,))):
             for ns2 in news:
                 if ns2 >= 0:
-                    comps.setdefault((q0 + _LOC_N[a], ns2), []).append([lab, a])
+                    q = _shifted(lab, (_LOC_N[a], 0), mod)[0]
+                    comps.setdefault((q, ns2), []).append([lab, a])
     out = {}
     for new, cl in comps.items():
         d = 0
@@ -598,10 +611,18 @@ def _components(E):
     return out
 
 
-def _block_hamiltonian(E, F, cl, d, s2, eps, t):
+def _block_hamiltonian(E, F, cl, d, s2, eps, t, mod=None, delta=None):
     """H of the block (Q, 2S = s2) of the next shell in its product basis:
     the old energies, eps n_site and t sum_q (f^dag_{old q} c_q + h.c.),
-    F the reduced f^dag of the old last site between kept multiplets."""
+    F the reduced f^dag of the old last site between kept multiplets.
+    mod: the charges are added modulo it (Route B). delta adds the
+    pairing delta (c^dag_up c^dag_dn + h.c.) of the new site: a scalar
+    that maps its empty singlet to its doubly occupied one with the
+    coefficient 1 (|up dn> = c^dag_up c^dag_dn |0>), so in the coupled
+    basis it is delta times the identity between the components (l, 0)
+    and (l, 2) of every old multiplet l, which have the spin of l, with
+    no Clebsch-Gordan coefficient and no sign: the tables of the normal
+    case without the charge label (the SPSU2 symmetry of NRG Ljubljana)."""
     H = np.zeros((d, d))
     where = {}
     for lab, a, o, k in cl:
@@ -611,7 +632,7 @@ def _block_hamiltonian(E, F, cl, d, s2, eps, t):
         if a2 == 0:
             continue
         for ds in (1, -1):
-            lab1 = (lab2[0] + 1, lab2[1] + ds)
+            lab1 = _shifted(lab2, (1, ds), mod)
             if (lab1, a2 - 1) not in where or (lab1, lab2) not in F:
                 continue
             c = hop_coef(lab2[1], a2, lab1[1], a2 - 1, s2)
@@ -622,20 +643,28 @@ def _block_hamiltonian(E, F, cl, d, s2, eps, t):
             blk = (t*c*sign)*F[(lab1, lab2)]
             H[o1:o1+k1, o2:o2+k2] += blk
             H[o2:o2+k2, o1:o1+k1] += blk.T
+    if delta is not None and delta != 0.0:
+        for lab, a, o, k in cl:
+            if a == 0 and (lab, 2) in where:
+                o3 = where[(lab, 2)][0]
+                idx = np.arange(k)
+                H[o3 + idx, o + idx] += delta
+                H[o + idx, o3 + idx] += delta
     return H
 
 
-def _site_f(comps, U, nk):
+def _site_f(comps, U, nk, mod=None):
     """<out||f^dag||in> of the site just added, between kept multiplets,
     with the parity (-1)^Q of the old state; stacked row slices of the
-    eigenvectors, as nrgspectral._site_f."""
+    eigenvectors, as nrgspectral._site_f. mod: the charges are added
+    modulo it (Route B)."""
     F = {}
     for lab, k in nk.items():
         if k == 0:
             continue
         cl, d = comps[lab]
         for ds in (1, -1):
-            lab2 = (lab[0] + 1, lab[1] + ds)
+            lab2 = _shifted(lab, (1, ds), mod)
             k2 = nk.get(lab2, 0)
             if k2 == 0:
                 continue
@@ -658,24 +687,25 @@ def _site_f(comps, U, nk):
     return F
 
 
-def _carry(blocks, comps, U, dQ, kept_next=None):
+def _carry(blocks, comps, U, dQ, kept_next=None, mod=None):
     """A spin-1/2 tensor operator of the first sites, O x 1, between all
     multiplets of the next shell, from its reduced blocks between the kept
     multiplets of the previous one (old_coef per piece), as
     nrgspectral._carry, kept_next (the kept multiplets per label of the
-    next shell, for a shell that _Lean.trim cuts at T = 0) included."""
+    next shell, for a shell that _Lean.trim cuts at T = 0) included.
+    mod: the charges are added modulo it (Route B)."""
     out = {}
     pos = {lab: {(l, a): (o, k) for l, a, o, k in cl}
            for lab, (cl, d) in comps.items()}
     for li, (cl, d) in comps.items():
         for ds in (1, -1):
-            lo = (li[0] + dQ, li[1] + ds)
+            lo = _shifted(li, (dQ, ds), mod)
             if lo not in comps:
                 continue
             left, right = [], []
             for l, a, o, k in cl:
                 for dsl in (1, -1):
-                    lp = (l[0] + dQ, l[1] + dsl)
+                    lp = _shifted(l, (dQ, dsl), mod)
                     if (lp, a) not in pos[lo] or (lp, l) not in blocks:
                         continue
                     c = old_coef(l[1], lp[1], a, li[1], lo[1])
@@ -706,7 +736,7 @@ def _levels(e, omega, nlev):
 
 def iterate(start, eps, t, keep=400, keep0=KEEP0_SAME, stop_omega=None,
             stop_tol=None, stop_nlev=16, stop_extra=4, step="pair",
-            channels=None, _lean=None):
+            channels=None, _lean=None, delta=None):
     """The forward pass of nrgspectral.iterate on multiplets: start an
     SU2Start (multiplets), one site per (eps[k], t[k]), keep and keep0
     counted in states. stop_omega, stop_tol, stop_nlev and stop_extra
@@ -727,9 +757,17 @@ def iterate(start, eps, t, keep=400, keep0=KEEP0_SAME, stop_omega=None,
     no stop rule. Three channels (start.F3) run the same way on
     step="interleaved", with the f^dag of both other chains carried, and
     a chain whose last site has been added is no longer carried
-    (nrgspectral.iterate)."""
+    (nrgspectral.iterate).
+
+    delta (Route B of nrgpairing, a pairing): one value per added site,
+    on a start shell with the labels (Q mod 2, 2S), as in
+    nrgspectral.iterate; the pairing of a site is _block_hamiltonian's.
+    Without delta the pass is the one of the labels (Q, 2S), bit for
+    bit."""
     if len(eps) != len(t):
         raise ValueError("iterate needs one hopping per added site")
+    mod = nrgspectral._pairing_mod(start, eps, delta, None, None)
+    pm = {} if mod is None else {"mod": mod}
     _check_keep(keep)
     k0 = _start_keep(keep, keep0)
     chan, cut = nrgspectral._channel_plan(start, len(eps), stop_tol, None,
@@ -756,10 +794,11 @@ def iterate(start, eps, t, keep=400, keep0=KEEP0_SAME, stop_omega=None,
         kE = {lab: sh.e[lab][:k] for lab, k in nk.items() if k > 0}
         kF = {key: M[:nk[key[0]], :nk[key[1]]] for key, M in F.items()
               if key[0] in kE and key[1] in kE}
-        comps = _components(kE)
+        comps = _components(kE, **pm)
+        pk = pm if delta is None else dict(pm, delta=delta[j])
         eig = {}
         for new, (cl, d) in comps.items():
-            H = _block_hamiltonian(kE, kF, cl, d, new[1], ek, tk)
+            H = _block_hamiltonian(kE, kF, cl, d, new[1], ek, tk, **pk)
             eig[new] = np.linalg.eigh(H)
         e0 = min(e[0] for e, _ in eig.values())
         erel = {lab: e - e0 for lab, (e, _) in eig.items()}
@@ -802,12 +841,12 @@ def iterate(start, eps, t, keep=400, keep0=KEEP0_SAME, stop_omega=None,
                     if nk.get(key[0], 0) > 0 and nk.get(key[1], 0) > 0}
             if kept_next is not None:
                 ops[name] = _carry(kept, comps, U, start.shift[name],
-                                   kept_next=kept_next)
+                                   kept_next=kept_next, **pm)
                 continue
-            ops[name] = _carry(kept, comps, U, start.shift[name])
+            ops[name] = _carry(kept, comps, U, start.shift[name], **pm)
         if _lean is not None:
             sh.ops = None # its kept-kept blocks, read by _carry just above
-        F = _site_f(comps, U, nk_new)
+        F = _site_f(comps, U, nk_new, **pm)
         if Fc is not None:
             # the other chains: their last sites, carried, as long as a
             # later site hops to them
@@ -822,7 +861,8 @@ def iterate(start, eps, t, keep=400, keep0=KEEP0_SAME, stop_omega=None,
                     Uk = {lab: V[:, :nk_new[lab]] for lab, V in U.items()}
                 Fc[o] = _carry({key: M for key, M in Fc[o].items()
                                 if nk.get(key[0], 0) > 0
-                                and nk.get(key[1], 0) > 0}, comps, Uk, 1)
+                                and nk.get(key[1], 0) > 0}, comps, Uk, 1,
+                               **pm)
             Fc[chan[j]] = F if ends.get(chan[j], -1) > j else None
         sh = _Shell(e=erel, e0=sh.e0 + e0, de=e0, nk=nk_new, U=U, comps=comps,
                     ops=ops, omega=omega)
@@ -1100,7 +1140,7 @@ def spectral_poles(start, eps, t, keep=400, T=0.0, bins_per_decade=200,
                    keep0=KEEP0_SAME, stop_tol=None, stop_nlev=16,
                    stop_extra=4, device=None, tol=SU2_TOL, step="pair",
                    channels=None, env_eps=None, gap=0.0, gap_bins=None,
-                   bound=None):
+                   bound=None, env_logz=None, delta=None):
     """nrgspectral.spectral_poles on multiplets. start: an SU2Start, or a
     StartShell with start.Sp (converted by multiplets with tol). eps, t,
     keep (states), T, bins_per_decade, w_min, deg_tol, stop_omega,
@@ -1126,7 +1166,12 @@ def spectral_poles(start, eps, t, keep=400, T=0.0, bins_per_decade=200,
     of the abelian route ({(Q, 2Sz): energies, ascending},
     member_levels), multiplets, the same by multiplet ({(Q, 2S):
     energies}, which the indices of the peaks read), and peaks. None of
-    the four (the default) is the route of before bit for bit."""
+    the four (the default) is the route of before bit for bit.
+
+    env_logz and delta are those of nrgspectral.spectral_poles for Route
+    B of nrgpairing: the log of the partition function of every added
+    site at T, and one pairing per added site on a start shell with the
+    labels (Q mod 2, 2Sz), whose multiplets are then (Q mod 2, 2S)."""
     if device is not None:
         raise ValueError("nrgsu2 has no device route; use device=None, or "
                          "nrgspectral.spectral_poles for the device")
@@ -1147,10 +1192,13 @@ def spectral_poles(start, eps, t, keep=400, T=0.0, bins_per_decade=200,
     if bound is not None:
         extra["bound"] = bound
     if env_eps is not None:
+        if env_logz is not None:
+            raise ValueError("give env_eps or env_logz, not both")
         env_eps = np.asarray(env_eps, dtype=float)
         if env_eps.shape != eps.shape:
             raise ValueError("env_eps needs one energy per added site, %d, "
                              "got shape %r" % (len(eps), env_eps.shape))
+        env_logz = nrgspectral._eps_logz(env_eps)
     su2 = start if isinstance(start, SU2Start) else multiplets(start, tol=tol)
     # the refusals of two channels first, and the shells the stop reads
     cut = nrgspectral._channel_plan(su2, len(t), stop_tol, None, step,
@@ -1171,8 +1219,9 @@ def spectral_poles(start, eps, t, keep=400, T=0.0, bins_per_decade=200,
     shells = iterate(su2, eps, t, keep=keep, keep0=keep0,
                      stop_omega=stop_omega, stop_tol=stop_tol,
                      stop_nlev=stop_nlev, stop_extra=stop_extra, step=step,
-                     channels=channels, _lean=lean)
-    nrgspectral._mark_environment(shells, nrgspectral._eps_logz(env_eps), T)
+                     channels=channels, _lean=lean,
+                     **({} if delta is None else dict(delta=delta)))
+    nrgspectral._mark_environment(shells, env_logz, T)
     last = shells[-1]
     stored = lean.bytes + _nbytes(last.U) + _nbytes(last.ops)
     spread = max(float(max(np.max(e) for e in sh.e.values()))

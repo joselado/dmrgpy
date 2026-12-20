@@ -122,7 +122,8 @@ for d^dag + q f^dag_0 the second is the vertex at -q. On spin multiplets
 (su2="auto", nrgsu2) the run takes env_eps, the mesh and the peaks as
 the abelian one. ysr.get_stm_spectrum(submode="NRG") on a chain with a
 gap is chain_stm_spectrum, which reads the model from what the builder
-recorded (chain_model). These were checked against dense ED of the
+recorded (chain_model): Route A on a recorded band, Route B on a lead
+given by hand. These were checked against dense ED of the
 physical model (tests/test_nrg_pairing_cluster.py), against the abelian
 labels (tests/test_nrg_pairing_su2.py), and against DMRG sector solves
 on 20 sites (tests/test_nrg_pairing_stm.py).
@@ -280,8 +281,18 @@ spin at Delta = 0.1 the sum of d^3 of the eigensolver is 7.7, 8.5 and
 9.2 times that of the abelian Route A at keep 400, 1000 and 2000, and
 the time 1.4, 3.2 and 4.7 times with a field (0.8, 6.0 and 35.9 s per
 two twists at T = 0, one core). At B = 0 Route A runs on multiplets, and
-Route B takes 2.0, 8.1 and 18.3 times its time. Route B on spin
-multiplets is phase 5: su2=True raises there.
+Route B takes 2.0, 8.1 and 18.3 times its time.
+
+Route B on multiplets (phase 5). With no field the pairing is a spin
+scalar, so the labels (Q mod 2, 2S) hold multiplets and nrgsu2 runs Route
+B as it runs the normal chain: the empty and the doubly occupied
+singlet of a new site join one block, and the pairing is delta times the
+identity between them, with no new coefficient (the SPSU2 symmetry of
+NRG Ljubljana keeps the tables of the normal case without the charge
+label). su2="auto", the default, takes it where the start shell carries
+the total S^+ (routeb_shell, anderson_shell,
+nrgspectral.fermion_impurity_shell with parity=True) and no field;
+su2=False is the abelian route.
 """
 
 import warnings
@@ -353,13 +364,14 @@ def rotated_chain(eps, t, Delta, D=1.0):
 
 
 def _xxz_shell(ns, site, Js, JK, Jz, B, U, eps0, omega, operators, pair=0.0,
-               mod=None, project=None):
+               mod=None, project=None, spin=False):
     """The start shell of spin_cluster_shell with the exchange
     Jz S^z s^z_0 + JK (S^x s^x_0 + S^y s^y_0) of the spin under the tip
     (Jz = JK is the isotropic one, JK = 0 the Ising one). Route B passes
     pair, the pairing pair (f^dag_up f^dag_dn + h.c.) on the Wilson site,
     and mod=2, the labels (Q mod 2, 2Sz); project is that of
-    spin_cluster_shell."""
+    spin_cluster_shell. spin=True (with project None) attaches the total
+    S^+ of the shell (start.Sp), for the route on multiplets."""
     ns = int(ns)
     site = ns - 1 if site is None else int(site)
     Hc, Sz, Sp, s2 = nrgspectral._heisenberg_cluster(ns, Js, B)
@@ -393,9 +405,16 @@ def _xxz_shell(ns, site, Js, JK, Jz, B, U, eps0, omega, operators, pair=0.0,
                 operators=operators)
     if mod is not None:
         info.update(pair=pair, project=project)
+    shift = {"up": (1, 1), "dn": (1, -1)}
+    if spin:
+        if project is not None:
+            raise ValueError("the total S^+ of a projected cluster is not "
+                             "built; spin=True takes project=None")
+        Splus = np.kron(sum(Sp), I4) + spl
+        return nrgsu2._dense_spin_shell(H, labels, c, ops, shift, Splus,
+                                        omega, info, mod=mod)
     return nrgspectral._shell_from_dense(
-        H, labels, c, ops, {"up": (1, 1), "dn": (1, -1)}, omega, info=info,
-        mod=mod)
+        H, labels, c, ops, shift, omega, info=info, mod=mod)
 
 
 def pairing_shell(Delta, ns=1, site=None, Js=0.5, JK=0.2, B=0.0, U=0.0,
@@ -1418,19 +1437,21 @@ _HEAD_KEYWORDS = ("m", "k0", "n_tail", "nkry", "stop_tol", "stop_extra",
 
 
 def chain_model(fc):
-    """The model of Route A from what the builder of the chain fc recorded
-    (never from a tolerance on its energies): the keywords of
-    pairing_spectrum (ns, site, Js, JK, B, Delta, Lambda, D, mesh) and the
-    twist z of its mesh. Two builders record a flat band on (-D, D) with
-    the pairing on every Wilson site and spins coupled by exchange only,
-    which keeps the charge of the rotated frame: ysr.kondo_chain with a
-    spin 1/2, and ysr.spin_chain_on_metal with one spin on one lead
-    (site=[k]), in any order of the sites. Any other chain raises a
-    ValueError that names what it lacks; such a chain needs Route B of
-    docs/nrg_pairing_plan.md (routeb_poles), which this entry does not
-    take yet, or mode="ED". The
-    Hamiltonian of fc must be the one its builder set
-    (ysr.check_built_hamiltonian), and Delta must be real."""
+    """The model of the gapped NRG from what the builder of the chain fc
+    recorded (never from a tolerance on its energies): the keywords of
+    pairing_spectrum (ns, site, Js, JK, B, Delta, Lambda, D, mesh, route,
+    and for a chain given by hand n and wilson) and the twist z of its
+    mesh, None for a chain given by hand. Two builders record a flat band
+    on (-D, D) with the pairing on every Wilson site and spins coupled by
+    exchange only, which keeps the charge of the rotated frame:
+    ysr.kondo_chain with a spin 1/2, and ysr.spin_chain_on_metal with one
+    spin on one lead (site=[k]), in any order of the sites. These take
+    Route A. A lead given by hand (spin_chain_on_metal(wilson=(eps, t)))
+    records no symmetric band and takes Route B on its own sites, whatever
+    its eps_n. Any other chain (a spin above 1/2, several leads, an
+    island, a surrogate bath) raises a ValueError that names what it
+    lacks; use mode="ED" there. The Hamiltonian of fc must be the one its
+    builder set (ysr.check_built_hamiltonian), and Delta must be real."""
     if getattr(fc, "Delta_sc", 0.0) == 0.0:
         raise ValueError("Route A is the route with a gap; this chain has "
                          "Delta = 0")
@@ -1451,23 +1472,19 @@ def chain_model(fc):
     elif getattr(fc, "anderson", None):
         why = "its impurity is an Anderson level, which ysr does not build " \
               "with a gap"
-    elif getattr(fc, "wilson_params", None) is None:
-        why = ("it was built with wilson= by hand, so nothing records a flat "
-               "band that is symmetric about the Fermi level")
+    elif getattr(fc, "wilson_params", None) is None and leads is None:
+        why = "its Wilson chain has no record of the band"
     elif getattr(fc, "spin", None) != 0.5 and leads is None:
         why = ("its spin is S = %s, and the start shell holds spins 1/2"
                % (getattr(fc, "spin", None),))
     if why is not None:
-        raise ValueError("submode=\"NRG\" with a gap takes Route A, the "
-                         "rotated frame, which needs a flat symmetric band "
-                         "with the pairing on every Wilson site and spins "
-                         "coupled by exchange; this chain does not have "
-                         "that record: %s. Use mode=\"ED\" on a short chain "
-                         "(Route B, for the other cases, is not in this "
-                         "entry yet)"
+        raise ValueError("submode=\"NRG\" with a gap runs spins 1/2 "
+                         "coupled by exchange to one Wilson chain with the "
+                         "pairing on every site; this chain does not have "
+                         "that record: %s. Use mode=\"ED\" on a short chain"
                          % why)
     from .ysr import check_built_hamiltonian
-    check_built_hamiltonian(fc, "submode=\"NRG\" with a gap (Route A)")
+    check_built_hamiltonian(fc, "submode=\"NRG\" with a gap")
     wp = fc.wilson_params
     if leads is None: # kondo_chain
         model = dict(ns=1, site=0, Js=0.0, JK=float(fc.J_chain),
@@ -1476,13 +1493,20 @@ def chain_model(fc):
         model = dict(ns=len(fc.spin_sites), site=int(fc.contacts[0]),
                      Js=float(fc.Js), JK=float(fc.J_chain),
                      Delta=float(fc.lead_Delta[0]))
+    if wp is None: # a lead given by hand: Route B on its own sites
+        eps, t = fc.wilson_chain
+        model.update(B=float(getattr(fc, "B_imp", 0.0)),
+                     Lambda=float(fc.lead_Lambda[0]), D=float(fc.lead_D[0]),
+                     route="B", n=len(eps),
+                     wilson=(np.array(eps), np.array(t)))
+        return model, None
     model.update(B=float(getattr(fc, "B_imp", 0.0)), Lambda=wp["Lambda"],
-                 D=wp["D"], mesh=wp["mesh"])
+                 D=wp["D"], mesh=wp["mesh"], route="A")
     return model, float(wp["z"])
 
 
 @capabilities.experimental("stm.nrg_pairing")
-def chain_stm_spectrum(fc, es, U=0.0, q=0.0, head=None, nz=4, b=0.4,
+def chain_stm_spectrum(fc, es, U=0.0, q=0.0, head=None, nz=None, b=0.4,
                        omega0=None, T=0.0, keep=1000, stop_gap=STOP_GAP,
                        delta_sub=None, su2="auto", keep_check=True,
                        return_poles=False, **kwargs):
@@ -1490,9 +1514,13 @@ def chain_stm_spectrum(fc, es, U=0.0, q=0.0, head=None, nz=4, b=0.4,
     pairing_spectrum on the model that the builder of fc recorded
     (chain_model), in the units of the other routes of get_stm_spectrum
     (the chain's own normalization, continuum_norm=False: multiply by
-    fc.dos_factor for the continuum), averaged over nz twists from the z
-    of fc. The NRG uses its own Wilson chain, long enough to reach
-    stop_gap*Delta, and not the sites of fc. keep, T, nz, b, omega0,
+    fc.dos_factor for the continuum). On a recorded band (Route A) the
+    result is averaged over nz twists from the z of fc (nz = 4 by
+    default), and the NRG uses its own Wilson chain, long enough to reach
+    stop_gap*Delta, and not the sites of fc. A lead given by hand has no
+    mesh to twist: Route B runs once on its own sites (nz None or 1, and
+    a larger nz raises), down to stop_gap*Delta or to its last site.
+    keep, T, b, omega0,
     stop_gap, su2 and keep_check are those of pairing_spectrum; b = 0.4
     at every nz, the rule of ysrtk.zaverage for the continuum of a gapped
     bath. delta_sub is the half width of the Lorentzian of a subgap line
@@ -1519,6 +1547,14 @@ def chain_stm_spectrum(fc, es, U=0.0, q=0.0, head=None, nz=4, b=0.4,
         raise ValueError("q= is the direct tunneling of a tip on an Anderson "
                          "level; on a Kondo spin the direct path is U=")
     model, z = chain_model(fc)
+    if z is None: # a lead given by hand
+        if nz not in (None, 1):
+            raise ValueError("nz=%r: a lead given by hand (wilson=) has no "
+                             "mesh to twist, so the NRG runs once on its own "
+                             "sites; leave nz=None" % (nz,))
+        nz, z = 1, 0.0
+    elif nz is None:
+        nz = 4
     es = np.asarray(es, dtype=float)
     if delta_sub is None and len(es): # the default of the ED route
         width = 0.02*(float(np.max(es)) - float(np.min(es)))
@@ -1579,7 +1615,7 @@ def site_log_partition(eps, Delta):
 
 def routeb_shell(Delta, ns=1, site=None, Js=0.5, JK=0.2, B=0.0, U=0.0,
                  eps0=0.0, omega=1.0, operators="tip", project=None,
-                 Jz=None):
+                 Jz=None, spin=False):
     """The start shell of Route B: ns spins and the first Wilson site,
     with its physical onsite energy eps0 (the eps_0 of the band plus any
     potential scattering) and the pairing Delta (f^dag_up f^dag_dn + h.c.)
@@ -1587,7 +1623,10 @@ def routeb_shell(Delta, ns=1, site=None, Js=0.5, JK=0.2, B=0.0, U=0.0,
     X^dag_a of ysr.tunneling_operators ("tip") or f^dag_{0 a} ("ldos"),
     with no half sum. The keywords are those of pairing_shell. At
     Delta = 0 it is nrgspectral.spin_cluster_shell (Jz None) with the
-    labels (Q, 2Sz), the shell of the normal route bit for bit."""
+    labels (Q, 2Sz), the shell of the normal route bit for bit. spin=True
+    (with Jz and project None) attaches the total S^+ (start.Sp) for the
+    route on multiplets, labels (Q mod 2, 2S); at Delta = 0 the shell is
+    then nrgsu2.cluster_shell, that of the normal route on multiplets."""
     ns = int(ns)
     if not 1 <= ns <= nrgspectral.MAX_START_SPINS:
         raise ValueError("routeb_shell: 1 <= ns <= %d, got %r"
@@ -1598,20 +1637,30 @@ def routeb_shell(Delta, ns=1, site=None, Js=0.5, JK=0.2, B=0.0, U=0.0,
     if operators not in ("tip", "ldos"):
         raise ValueError("operators must be \"tip\" or \"ldos\", got %r"
                          % (operators,))
-    if Delta == 0.0 and Jz is None:
+    spin = bool(spin) and Jz is None and project is None
+    if Delta == 0.0 and Jz is None and spin:
+        s0 = ns - 1 if site is None else int(site)
+        Hc, Sz, Sp, s2 = nrgspectral._heisenberg_cluster(ns, Js, B)
+        start = nrgsu2.cluster_shell.__wrapped__(
+            Hc, s2, Sz[s0], Sp[s0], sum(Sp), JK=JK, U=U, eps0=eps0,
+            omega=omega, operators=operators,
+            info=dict(ns=ns, site=s0, Js=Js, JK=JK, B=B, U=U, eps0=eps0,
+                      operators=operators, project=None))
+    elif Delta == 0.0 and Jz is None:
         start = nrgspectral.spin_cluster_shell(
             ns=ns, site=site, Js=Js, JK=JK, B=B, U=U, eps0=eps0, omega=omega,
             operators=operators, project=project)
     else:
         start = _xxz_shell(ns, site, Js, JK, JK if Jz is None else float(Jz),
                            B, U, eps0, omega, operators, pair=float(Delta),
-                           mod=None if Delta == 0.0 else 2, project=project)
+                           mod=None if Delta == 0.0 else 2, project=project,
+                           spin=spin)
     start.info.update(Delta=float(Delta), route="B")
     return start
 
 
 def anderson_shell(eps_d, Ud, tD, Delta, eps0=0.0, B=0.0, q=0.0, omega=1.0,
-                   operators="tip"):
+                   operators="tip", spin=False):
     """The start shell of Route B for an Anderson level: the level d,
     eps_d N_d + Ud n_{d up} n_{d dn} + B S^z_d, that hops tD onto the
     first Wilson site, eps0 N_0 + Delta (f^dag_{0 up} f^dag_{0 dn} + h.c.).
@@ -1620,7 +1669,8 @@ def anderson_shell(eps_d, Ud, tD, Delta, eps0=0.0, B=0.0, q=0.0, omega=1.0,
     are (Q mod 2, 2Sz), and (Q, 2Sz) at Delta = 0. operators="tip" gives
     X^dag_s = d^dag_s + q f^dag_{0 s}, the vertex of a tip on an Anderson
     site in ysr.tunneling_operators ("up", "dn"); "ldos" gives
-    f^dag_{0 s}."""
+    f^dag_{0 s}. spin=True attaches the total S^+ (start.Sp), for the
+    route on multiplets."""
     if operators not in ("tip", "ldos"):
         raise ValueError("operators must be \"tip\" or \"ldos\", got %r"
                          % (operators,))
@@ -1643,10 +1693,15 @@ def anderson_shell(eps_d, Ud, tD, Delta, eps0=0.0, B=0.0, q=0.0, omega=1.0,
     mod = None if Delta == 0.0 else 2
     labels = [_shifted((_NLOC[a], _S2LOC[a]), (_NLOC[b], _S2LOC[b]), mod)
               for a in range(4) for b in range(4)]
-    return nrgspectral._shell_from_dense(
-        H, labels, f, ops, {"up": (1, 1), "dn": (1, -1)}, omega,
-        info=dict(eps_d=eps_d, Ud=Ud, tD=tD, Delta=float(Delta), eps0=eps0,
-                  B=B, q=q, operators=operators, route="B"), mod=mod)
+    shift = {"up": (1, 1), "dn": (1, -1)}
+    info = dict(eps_d=eps_d, Ud=Ud, tD=tD, Delta=float(Delta), eps0=eps0,
+                B=B, q=q, operators=operators, route="B")
+    if spin:
+        Splus = d[1].T @ d[-1] + f[1].T @ f[-1]
+        return nrgsu2._dense_spin_shell(H, labels, f, ops, shift, Splus,
+                                        omega, info, mod=mod)
+    return nrgspectral._shell_from_dense(H, labels, f, ops, shift, omega,
+                                         info=info, mod=mod)
 
 
 def _routeb_chain(n, Lambda, D, z, mesh, wilson, dos):
@@ -1669,7 +1724,7 @@ def _routeb_chain(n, Lambda, D, z, mesh, wilson, dos):
 
 
 def _routeb_run(start, eps, t, Delta, keep, T, stop_gap, bins_per_decade,
-                gap_bins, where, kwargs):
+                gap_bins, where, kwargs, su2=False):
     """The engine on a start shell of Route B and the sites that follow it
     (eps, t), with the pairing Delta on every one of them (delta) and
     their partition functions in the full density matrix
@@ -1688,25 +1743,10 @@ def _routeb_run(start, eps, t, Delta, keep, T, stop_gap, bins_per_decade,
     if gap != 0.0:
         kwargs.update(delta=np.full(len(eps), float(Delta)),
                       env_logz=site_log_partition(eps, Delta))
-    r = _engine(start, eps, t, False, where, gap, keep=keep, T=T,
+    r = _engine(start, eps, t, su2, where, gap, keep=keep, T=T,
                 bins_per_decade=bins_per_decade, gap_bins=gap_bins,
                 stop_omega=stop_omega, **kwargs)
     return r, stop_omega
-
-
-def _routeb_su2(su2):
-    """Route B on spin multiplets is phase 5 of the plan: su2=True raises,
-    "auto" and False take the abelian labels."""
-    if su2 is True:
-        raise ValueError("su2=True: Route B (a band or an impurity without "
-                         "particle-hole symmetry) has no route on spin "
-                         "multiplets yet, phase 5 of "
-                         "docs/nrg_pairing_plan.md; su2=\"auto\" or False "
-                         "takes the abelian labels")
-    if not (su2 is False or su2 is None
-            or (isinstance(su2, str) and su2 == "auto")):
-        raise ValueError("su2 must be \"auto\", True or False, got %r"
-                         % (su2,))
 
 
 @capabilities.experimental("stm.nrg_pairing")
@@ -1730,21 +1770,22 @@ def routeb_poles(ns=1, n=20, site=None, Js=0.5, JK=0.2, Delta=0.1,
     of the engine. The full density matrix at T > 0 counts every later
     site with its partition function (site_log_partition), and the drift
     takes the partner of a state of the last shell two shells before with
-    the same label (_drift). su2=True raises (phase 5); "auto" and False
-    run the abelian labels.
+    the same label (_drift). su2 is that of pairing_poles: "auto" runs
+    the multiplets (Q mod 2, 2S) of nrgsu2 at zero field with the
+    isotropic exchange, True asks for them, False runs the abelian
+    labels.
 
-    At Delta = 0 the labels are (Q, 2Sz) and the run is
+    At Delta = 0 the labels are (Q, 2Sz) and the run with su2=False is
     nrgspectral.chain_poles on the same chain, bit for bit."""
-    _routeb_su2(su2)
     eps, t = _routeb_chain(n, Lambda, D, z, mesh, wilson, dos)
     omega = np.sqrt(Lambda)*abs(t[0]) if n > 1 and t[0] != 0 else D
     eps0 = eps[0] if potential == 0.0 else eps[0] + potential
     start = routeb_shell(Delta, ns=ns, site=site, Js=Js, JK=JK, B=B, U=U,
                          eps0=eps0, omega=omega, operators=operators,
-                         project=project, Jz=Jz)
+                         project=project, Jz=Jz, spin=su2 is not False)
     r, stop_omega = _routeb_run(start, eps[1:], t, Delta, keep, T, stop_gap,
                                 bins_per_decade, gap_bins, "routeb_poles",
-                                kwargs)
+                                kwargs, su2=su2)
     coupled = JK != 0.0 or (Jz is not None and Jz != 0.0)
     om, wt, info = _assemble(r, ROUTE_B_PAIRS, Delta, T, np.zeros(r.nshells),
                              stop_omega, stop_gap is not None, check,
@@ -1770,15 +1811,15 @@ def routeb_anderson_poles(eps_d=-0.2, Ud=0.6, Gamma=0.02, n=20, Delta=0.1,
     the level; "ldos" is f^dag_{0 s}. The result is that of routeb_poles,
     with tD in info. B is a field on the level only. The sum rule of
     "tip" is 2 (1 + q^2)."""
-    _routeb_su2(su2)
     eps, t = _routeb_chain(n, Lambda, D, z, mesh, wilson, dos)
     tD = nrgspectral.bath_hopping(Gamma, D=D, Lambda=Lambda, mesh=mesh)
     omega = np.sqrt(Lambda)*abs(t[0]) if n > 1 and t[0] != 0 else D
     start = anderson_shell(eps_d, Ud, tD, Delta, eps0=eps[0], B=B, q=q,
-                           omega=omega, operators=operators)
+                           omega=omega, operators=operators,
+                           spin=su2 is not False)
     r, stop_omega = _routeb_run(start, eps[1:], t, Delta, keep, T, stop_gap,
                                 bins_per_decade, gap_bins,
-                                "routeb_anderson_poles", kwargs)
+                                "routeb_anderson_poles", kwargs, su2=su2)
     om, wt, info = _assemble(r, ROUTE_B_PAIRS, Delta, T, np.zeros(r.nshells),
                              stop_omega, stop_gap is not None, check,
                              "routeb_anderson_poles", coupled=tD != 0.0,

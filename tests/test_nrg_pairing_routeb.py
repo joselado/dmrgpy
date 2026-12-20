@@ -283,18 +283,19 @@ def test_merged_blocks_of_a_cluster_give_the_charge_route(keep, T):
     assert rb.total == pytest.approx(rb.sum_rule, abs=1e-12)
 
 
-def test_parity_shell_takes_the_abelian_route():
-    """A shell with the labels of a pairing has no route on multiplets
-    yet (phase 5): su2="auto" takes the abelian route, su2=True raises,
-    and the pairing needs such a shell, and such a shell the pairing."""
+def test_a_parity_shell_and_a_pairing_go_together():
+    """A shell with the labels of a pairing takes the route on multiplets
+    under su2="auto" where it carries the total S^+ and no field, and the
+    abelian route with a field; the pairing needs such a shell, and such
+    a shell the pairing."""
     eps, t = asymmetric_chain(3)
     kw = dict(n=3, wilson=(eps, t), keep=None, D=1.0, bins_per_decade=None)
     st = level_shell(-0.25, 0.8, 0.0)
     r = nrgspectral.impurity_poles(st, 0.05, delta=0.1*np.ones(3), **kw)
+    assert r.su2 is True
+    r = nrgspectral.impurity_poles(level_shell(-0.25, 0.8, 0.02), 0.05,
+                                   delta=0.1*np.ones(3), **kw)
     assert r.su2 is False
-    with pytest.raises(ValueError):
-        nrgspectral.impurity_poles(st, 0.05, delta=0.1*np.ones(3), su2=True,
-                                   **kw)
     with pytest.raises(ValueError):
         nrgspectral.impurity_poles(st, 0.05, su2=False, **kw)
     with pytest.raises(ValueError):
@@ -316,8 +317,9 @@ def test_untruncated_route_b_equals_physical_ed(ns, site, B, T, U, operators,
     out. The pairing of site 0 is in the start shell and that of the
     other sites in the step, so their relative sign is checked; the sign
     of a uniform Delta is a gauge of every normal spectrum, which these
-    poles cannot see. Measured 1.1e-13 of the resolvent, the spectrum to
-    4e-15 and the sum rule to 2e-15."""
+    poles cannot see. At B = 0 the run is on multiplets (Q mod 2, 2S), and
+    in a field on the abelian labels. Measured 1.1e-13 of the resolvent,
+    the spectrum to 4e-15 and the sum rule to 2e-15."""
     eps, t = asymmetric_chain(3)
     Delta, Js, JK = 0.15, 0.3, 0.4
     om, wt, info = nrgpairing.routeb_poles(
@@ -325,7 +327,7 @@ def test_untruncated_route_b_equals_physical_ed(ns, site, B, T, U, operators,
         wilson=(eps, t), Lambda=4.0, keep=None, T=T, operators=operators,
         potential=V, check=False)
     r = info["result"]
-    assert info["route"] == "B"
+    assert info["route"] == "B" and r.su2 == (B == 0.0)
     H, X, F = kondo_model(ns, site, Js, JK, B, U, Delta,
                           eps + np.array([V, 0.0, 0.0]), t)
     ops = X if operators == "tip" else F
@@ -372,12 +374,13 @@ def test_anderson_vertex_with_q_against_physical_ed(T, B, q):
 @pytest.mark.parametrize("T,B", [(0.0, 0.0), (1e-3, 0.01)])
 def test_zero_gap_is_the_normal_route_bit_for_bit(T, B):
     """At Delta = 0 Route B keeps the labels (Q, 2Sz) and passes nothing
-    of the gap, so on an asymmetric band its shells and poles are those of
-    nrgspectral.chain_poles, bit for bit."""
+    of the gap, so on an asymmetric band its shells and poles on the
+    abelian labels (su2=False) are those of nrgspectral.chain_poles, bit
+    for bit."""
     eps, t = asymmetric_chain(12)
     kw = dict(ns=1, n=12, JK=0.3, U=0.3, B=B, Lambda=4.0, keep=80, T=T,
               wilson=(eps, t))
-    _, _, info = nrgpairing.routeb_poles(Delta=0.0, **kw)
+    _, _, info = nrgpairing.routeb_poles(Delta=0.0, su2=False, **kw)
     r = info["result"]
     ref = nrgspectral.chain_poles(bins_per_decade=None, **kw)
     assert np.any(r.nkept[1:] < 4*r.nkept[:-1]) # it does truncate
@@ -598,3 +601,55 @@ def test_zero_coupling_on_an_asymmetric_band_is_the_bdg_chain(keep, tol):
     assert info["route"] == "B"
     assert np.max(np.abs(A/2.0 - ref)) < tol*np.max(ref)
     assert all(x["peaks"] == 0.0 for x in info["weights"]) # no bound state
+
+
+@pytest.mark.parametrize("model,T", [("spin", 0.0), ("spin", 0.1/3),
+                                     ("two spins", 0.0), ("level", 0.1/3)])
+def test_route_b_on_multiplets_is_the_abelian_route_b(model, T):
+    """Route B on multiplets (labels (Q mod 2, 2S), the default at zero
+    field) against Route B on the abelian labels (Q mod 2, 2Sz), on the
+    asymmetric band with potential scattering, truncated at keep 100: a
+    Kondo spin, two spins, and an Anderson level away from -U/2 with q.
+    The abelian cut keeps whole multiplets, so the two are one run, read
+    by the resolvent (never pole by pole), the subgap energy and the
+    drift, at T = 0 and T = Delta/3. Measured 2.6e-14 to 9.4e-14 of the
+    resolvent and 8e-15 Delta, at keep 100 and 300."""
+    Delta = 0.1
+    kw = dict(n=14, Delta=Delta, keep=100, T=T, stop_gap=0.2, check=False,
+              dos=lambda x: 1.0 + 0.6*x, z=0.3)
+    if model == "level":
+        f = nrgpairing.routeb_anderson_poles
+        kw.update(eps_d=-0.15, Ud=0.6, Gamma=0.05, q=0.3)
+    else:
+        f = nrgpairing.routeb_poles
+        kw.update(ns=1 if model == "spin" else 2, JK=0.3, Js=0.2, U=0.2,
+                  potential=0.1)
+    _, _, ia = f(su2=False, **kw)
+    _, _, ib = f(**kw)
+    assert ia["result"].su2 is False and ib["result"].su2 is True
+    zs = np.linspace(-2.5, 2.5, 301) + 0.02j
+    for s in ("up", "dn"):
+        ga = resolvent(*ia["by_spin"][s], zs=zs)
+        gb = resolvent(*ib["by_spin"][s], zs=zs)
+        assert np.max(np.abs(ga - gb)) < 1e-12*np.max(np.abs(ga))
+    assert ib["E_sub"] == pytest.approx(ia["E_sub"], abs=1e-12*Delta)
+    assert ib["certificate"]["drift"] == pytest.approx(
+        ia["certificate"]["drift"], abs=1e-12)
+
+
+def test_a_curve_on_multiplets_is_the_abelian_curve():
+    """pairing_spectrum on the asymmetric band with potential takes Route
+    B, on multiplets by default: its curve at T = Delta/3 (dI/dV through
+    the Fermi function of the tip, two twists, keep 300) is that of the
+    abelian labels (measured 6.6e-15 of the peak, 3e-14 at T = 0)."""
+    Delta = 0.1
+    es = np.linspace(-0.3, 0.3, 241)
+    kw = dict(ns=1, JK=0.3, U=0.2, Delta=Delta, keep=300, nz=2, T=Delta/3,
+              dos=lambda x: 1.0 + 0.6*x, potential=0.1, info=True,
+              keep_check=False)
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore", RuntimeWarning)
+        _, A, ia = nrgpairing.pairing_spectrum(es, su2=False, **kw)
+        _, B, ib = nrgpairing.pairing_spectrum(es, **kw)
+    assert ia["route"] == ib["route"] == "B"
+    assert np.max(np.abs(A - B)) < 1e-12*np.max(np.abs(A))

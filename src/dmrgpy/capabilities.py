@@ -398,9 +398,11 @@ _ROWS_SINCE_GATE = (
     # until the author reads its gate. Route B, the general one (the
     # labels (Q mod 2, 2Sz), for an asymmetric band, potential scattering
     # or an Anderson level at any eps_d), runs through routeb_poles,
-    # routeb_anderson_poles and pairing_spectrum(route=), checked against
-    # dense ED of the physical model and against Route A on the flat band;
-    # the public entry of ysr does not take it yet.
+    # routeb_anderson_poles and pairing_spectrum(route=), on spin
+    # multiplets (Q mod 2, 2S) at zero field, checked against dense ED of
+    # the physical model, against Route A on the flat band and against
+    # its abelian labels; the public entry of ysr takes it for a lead
+    # given by hand (spin_chain_on_metal(wilson=)), checked against ED.
     Capability("stm.nrg_pairing", 4, (_A, _A, _A),
                functions=("nrgpairing:pairing_poles",
                           "nrgpairing:pairing_spectrum",
@@ -434,7 +436,11 @@ _ROWS_SINCE_GATE = (
                      "tests/test_nrg_pairing_routeb.py::"
                      "test_anderson_vertex_with_q_against_physical_ed",
                      "tests/test_nrg_pairing_routeb.py::"
-                     "test_route_a_and_route_b_give_one_curve")),
+                     "test_route_a_and_route_b_give_one_curve",
+                     "tests/test_nrg_pairing_routeb.py::"
+                     "test_route_b_on_multiplets_is_the_abelian_route_b",
+                     "tests/test_nrg_pairing_stm.py::"
+                     "test_a_lead_given_by_hand_is_route_b_and_ed")),
     # 4. The same cluster with an MPS head in place of the exact first
     # shell (nrgclustermps.py): DMRG in (Nf, 2Sz) sectors on the cluster
     # and the first Wilson sites, handed over to the NRG tail. Needs
