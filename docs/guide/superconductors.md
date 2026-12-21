@@ -2,7 +2,8 @@
 
 On this page a magnetic atom is Kondo coupled to a superconductor with
 gap $\Delta$, and it binds a Yu-Shiba-Rusinov (YSR) state inside the
-gap. A spin that is only weakly coupled to the substrate is on
+gap; the last section puts a level between two superconductors. A spin
+weakly coupled to the substrate is on
 [Spin excitations on a superconductor](spin-excitations-sc.md). The atom
 is a spin 1/2 on a Wilson chain with a pairing on every site:
 
@@ -106,16 +107,15 @@ $$
 H_{\text{imp}} = J\,\mathbf{S}\cdot\mathbf{s}_0 + D_z (S^z)^2 + B S^z .
 $$
 
-One channel of electrons screens half a unit of spin. So the screened
-state has spin $S - 1/2$, and the free state over the BCS vacuum has spin
-$S$. The two states have opposite parity of the bath, so the energy of
-the YSR state is again a difference of the lowest energies of two parity
-sectors. The anisotropy splits each multiplet according to $|S^z|$. For
-$D_z < 0$ the free spin prefers $S^z = \pm S$, and for $D_z > 0$ it
-prefers the smallest $|S^z|$. As a result the lowest state of a parity
-can sit at any $|S^z|$ up to $S + 1/2$, and one YSR peak splits into
-several. Only states that differ from the ground state by
-$S^z = \pm 1/2$ give a peak in $dI/dV$.
+One channel of electrons screens half a unit of spin. So the screened state
+has spin $S - 1/2$, and the free state over the BCS vacuum has spin $S$. The
+two states have opposite parity of the bath, so the energy of the YSR state
+is again a difference of the lowest energies of two parity sectors. The
+anisotropy splits each multiplet according to $|S^z|$. For $D_z < 0$ the
+free spin prefers $S^z = \pm S$, and for $D_z > 0$ it prefers the smallest
+$|S^z|$. As a result the lowest state of a parity can sit at any $|S^z|$ up
+to $S + 1/2$, and one YSR peak splits into several. Only states that differ
+from the ground state by $S^z = \pm 1/2$ give a peak in $dI/dV$.
 
 ```python
 Delta2 = 0.025
@@ -163,17 +163,15 @@ spread of the members of one multiplet measures the error.
 
 ## The continuum above the gap
 
-For the continuum near the gap edge the chain must reach below $\Delta$
-(`hc.reaches_gap`). On a shorter chain the lowest levels are strongly
-coupled to the spin, and the YSR state can sit above $\Delta$. The YSR
-state takes weight from the gap edge. There the density at the atom goes
-to zero as $\sqrt{\omega - \Delta}$, with $\omega$ the energy, and the
-coherence peak becomes a broad maximum at about $2\Delta$. A smooth
-continuum comes from an average over `nz` twisted meshes,
-`zaverage.zaverage_stm_spectrum`, the method of
-[A smooth continuum](wilson-chains.md#a-smooth-continuum). The energy of
-the YSR state changes from one mesh to the other, so average it over $z$
-as well.
+The YSR state takes weight from the gap edge. There the density at the
+atom goes to zero as $\sqrt{\omega - \Delta}$, with $\omega$ the energy,
+and the coherence peak becomes a broad maximum at about $2\Delta$. The
+chain must reach below $\Delta$ (`hc.reaches_gap`), or its lowest levels
+are strongly coupled to the spin and the YSR state can sit above $\Delta$.
+A smooth continuum is an average over `nz` twisted meshes,
+`ysrtk.zaverage.zaverage_stm_spectrum`, the method of
+[A smooth continuum](wilson-chains.md#a-smooth-continuum); the YSR energy
+changes from mesh to mesh, so average it over $z$ as well.
 
 ## The spectrum by NRG
 
@@ -201,9 +199,8 @@ print(info["subgap"][0])  # the YSR lines of the first mesh
 On the mesh of `hc`, $|E_{\text{odd}}-E_{\text{even}}|$ is
 $0.5606\,\Delta$, that of the sector solves above, and the average over
 four meshes is $0.571\,\Delta$. Here the line at positive bias is the
-stronger one. `dIdV` draws each line as
-a Lorentzian on top of the continuum, as the ED route of
-`get_stm_spectrum` does.
+stronger one. `dIdV` draws each line as a Lorentzian on top of the
+continuum, as the ED route of `get_stm_spectrum` does.
 
 - `delta`: the half width of a YSR line at $T=0$, by default 2% of the
   range of `es`, the default of the ED route.
@@ -218,12 +215,10 @@ a Lorentzian on top of the continuum, as the ED route of
 - `nz`, `b`: the number of twisted meshes (4) and the broadening in $\xi$ (0.4).
 - `T`: the temperature; at $T>0$ the result is $dI/dV$ with a normal tip.
 
-This needs a chain of `kondo_chain` with a spin 1/2, or of
-`spin_chain_on_metal` with one spin on the superconductor. On a lead
-given by hand (`wilson=(eps, t)`, the onsite energies and hoppings of
-the chain) the band may be asymmetric, and the NRG runs once, on that
-chain and one mesh. For other models, ED of a short chain is the
-reference.
+This needs a `kondo_chain` with a spin 1/2, or a `spin_chain_on_metal` with
+one spin on the superconductor. A lead given by hand (`wilson=(eps, t)`, its
+onsite energies and hoppings) may have an asymmetric band and runs once, on
+one mesh. For other models, ED of a short chain is the reference.
 
 ## A ground state of definite parity
 
@@ -253,10 +248,67 @@ es, dIdV = ysr.get_stm_spectrum(hcp, es, delta=1e-4, U=0.3)
 ```
 
 This chain is close to the transition, with $\epsilon = 0.0190\,\Delta$.
-`zaverage.stm_poles` gives the poles of $dI/dV$, and `rate_parameters`
-reads off them the energy $\epsilon$ of the YSR pole and its weights
-$u^2$ at positive and $v^2$ at negative bias. In the parity sector the
-elastic weight is zero, there is one YSR pole on each bias side, and
-$u^2 = 0.334$, $v^2 = 0.196$.
-`ysr.get_stm_spectrum` has no `parity=`, so we give it the copy of the
-chain that `paritystate.parity_ground_state` returns.
+`zaverage.stm_poles` gives the poles of $dI/dV$, and `rate_parameters` reads
+off them the energy $\epsilon$ of the YSR pole and its weights $u^2$ at
+positive and $v^2$ at negative bias. In the parity sector the elastic weight
+is zero, there is one YSR pole on each bias side, and $u^2 = 0.334$,
+$v^2 = 0.196$. `ysr.get_stm_spectrum` has no `parity=`, so we give it the
+copy of the chain that `paritystate.parity_ground_state` returns.
+
+## A Josephson junction
+
+We will now put a level between two superconductors, with the pairing
+$\Delta_j f^\dagger_{n\uparrow} f^\dagger_{n\downarrow} + \text{h.c.}$ on
+every site of lead $j$ and $\Delta_j = |\Delta_j| e^{i\phi_j}$. A phase
+common to all leads is a gauge, so with two leads only
+$\phi = \phi_1 - \phi_0$ enters. At zero bias a supercurrent flows, the dc
+Josephson effect, and the current from lead 1 into the level is
+$I = (2e/\hbar)\,\partial F/\partial \phi$, meaning that it is the slope
+of the free energy $F$ against the phase. Its maximum over $\phi$, the
+critical current, is what the switching current of the junction
+measures. We take an
+[Anderson level](spin-chains-metal.md#an-anderson-level-in-the-chain) at
+its symmetric point, with the onsite repulsion $U_d$:
+
+```python
+from dmrgpy import nrgspectral, nrgpairing
+cu = np.kron([[0.0, 1.0], [0.0, 0.0]], np.eye(2)) # d_up on |n_up n_dn>
+cd = np.kron(np.diag([1.0, -1.0]), [[0.0, 1.0], [0.0, 0.0]]) # d_dn
+nu, nd = cu.T @ cu, cd.T @ cd
+Delta_j, Gamma_j = (0.1, 0.1), (0.03, 0.03) # gap and width of each lead
+phases = np.pi*np.array([0.25, 0.5, 0.75])  # the phase of lead 1
+for Ud in (0.0, 0.25):
+    blocks = nrgspectral.dense_cluster_blocks(-Ud/2*(nu + nd) + Ud*nu @ nd,
+                                [cu], [cd], v=0, v2=0, tips={"d": 0})
+    # states labeled by fermion parity, as a lead with a pairing needs
+    st = nrgspectral.fermion_impurity_shell(*blocks, parity=True)
+    ph, I, info = nrgpairing.josephson_current(st, Delta_j, Gamma_j, phases,
+                                               D=1.0, info=True)
+    print(Ud, I, info["parity"][0])
+```
+
+`I` is $\partial F/\partial\phi$, the current in units of $2e/\hbar$. With
+$U_d=0$ it is positive, $0.0107$ at $\phi=\pi/2$: a 0 junction, whose $F$
+has its minimum at $\phi=0$. With $U_d=0.25$ the level carries a local
+moment, the ground state is the odd doublet (`info["parity"]` is 1 at
+every phase), and the current is negative, $-0.0016$ at $\phi=\pi/2$: a
+$\pi$ junction. The spectral function of the level, with its Andreev
+levels inside the gap, is
+`nrgpairing.junction_spectrum(es, st, Delta_j, Gamma_j)` on a grid `es`
+of a few gaps. This route is experimental.
+
+- `v`, `v2`, `v3`: the orbitals of the cluster, or combinations of them,
+  that touch lead 0, 1 and 2; `tips` names the orbital of the spectrum.
+- `Delta`, `Gamma`, `D`: per lead, the gap $\Delta_j$, complex for a
+  phase, and the half width $\Gamma_j = \pi t_j^2/(2D)$ of the level, with
+  $t_j$ the hopping to lead $j$; and the half bandwidth $D$ of the leads.
+- `phases`, `T`: the phases of the last lead, the others keeping those of
+  `Delta`, and the temperature.
+- `keep` (1600): the states kept at each step; a warning says when the
+  current or the parity of the ground state still moves with it. Three
+  leads are not converged at the default.
+- `nz`, `Lambda` (4): the twisted meshes, 2 for two leads and 3 for three
+  (4 and 6 in `junction_spectrum`), and the mesh of the leads, see
+  [Wilson chains](wilson-chains.md).
+
+`examples/kondo/josephson_junction_nrg` draws $I(\phi)$ of both junctions.

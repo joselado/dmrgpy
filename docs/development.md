@@ -8956,7 +8956,9 @@ a change relative to the largest current does not see its sign. The
 keep change is taken mesh by mesh and lead by lead: on three leads at
 the defaults its mean over the meshes was 0.061, below `CURRENT_TOL`,
 while mesh by mesh it is 0.18 (the sum of the currents 0.11), and on two
-leads it is 3e-3 (free level) and 0.03 (doublet), which pass.
+leads it is 3e-3 (free level) and 0.03 (doublet), which pass. In the user
+guide the junction is the last section of `docs/guide/superconductors.md`,
+"A Josephson junction" (the author's pick of 2026-12-21).
 
 ### 4.8g Several spins on a superconductor: the surrogate bath (`ysrtk/surrogate.py`)
 
