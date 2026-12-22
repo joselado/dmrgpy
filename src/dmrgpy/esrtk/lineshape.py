@@ -11,13 +11,23 @@ a Lorentzian, for every pair n (upper), m (lower):
 
     W_nm(w) = (Omega^2/2) |V_nm|^2 gamma_nm/((w - w_nm)^2 + gamma_nm^2).
 
-Writing W = -sum_p w_p a_p a_p^T with a_p = e_n - e_m, and y_p = p_n - p_m,
-the steady state is y = y0 + K diag(w) y, K = A^T G A, G = rates.resolvent,
-and the change of the populations is G A diag(w) y. A pair is solved
+It is solved in one of two forms at each frequency, the cheaper one. On the
+states (Lines.solve_states), with L = -W and R1 = R - pi 1^T on every block
+the relaxation connects (rates.shifted_generator), it is one linear system
+of the size of the kept states,
+
+    (L(w) - R1) p = p0,
+
+since R p = L p, R p0 = 0 and the weight of p in a block is that of p0. On
+the pairs (Lines.solve), writing W = -sum_p w_p a_p a_p^T with
+a_p = e_n - e_m, and y_p = p_n - p_m, it is y = y0 + K diag(w) y,
+K = A^T G A, G = rates.resolvent. There a pair is solved
 exactly (it saturates) when its saturation parameter s_p = -w_p K_pp, which
 is Omega_R^2 T1 T2/(1 + (w - w_nm)^2 T2^2) for a two-level system, is above
 SAT_TOL at that frequency; the others enter at first order in their w_p,
-with the populations the saturated pairs leave. For one spin 1/2 this is
+with the populations the saturated pairs leave. It is the cheaper form when
+few pairs saturate and many states are kept. The change of the populations
+is G A diag(w) y in both. For one spin 1/2 this is
 the Bloch steady state. The coherence of each pair follows its populations,
 
     rho_nm = -(Omega/2) V_nm y_p/(w - w_nm + i gamma_nm)   (times e^{-iwt}),
@@ -102,10 +112,18 @@ def homodyne_taper(det, T2, unit=None):
     x2 = WINDOW_MARGIN*unit
     t = np.clip((np.abs(det) - x1)/(x2 - x1), 0., 1.)
     return 1. - t*t*(3. - 2.*t)
-# Pairs with a saturation parameter above SAT_TOL at a frequency are solved
-# exactly there; the error of the others is of order SAT_TOL of their own
-# small contribution.
+# In the pair form, pairs with a saturation parameter above SAT_TOL at a
+# frequency are solved exactly there; the error of the others is of order
+# SAT_TOL of their own small contribution.
 SAT_TOL = 1e-6
+# The state form is taken at a frequency when PAIR_COST times the number of
+# saturated pairs times the number of driven pairs is above the cube of the
+# number of kept states. The pair form gathers K between the two sets of
+# pairs, roughly 50 to 90 ns per element, and the state form is one solve,
+# roughly 0.2 ns per state cubed at 256 states (one core). The driven pairs
+# are those of the window, so a zoom can change the form a point is solved
+# in, and the point then moves by the error of the pair form (SAT_TOL).
+PAIR_COST = 400.
 # Two states closer than DEG_TOL of the width of the kept spectrum (and
 # 1e-15 in absolute) are degenerate.
 DEG_TOL = 1e-10
@@ -195,7 +213,8 @@ class Lines():
                     "of the rate matrix, for instance two charge sectors), so "
                     "the steady state is not defined; give the relaxation a "
                     "path between them (site_weights)" % (self.l[i], self.u[i]))
-            G = rates.resolvent(self.R, self.p0, self.labels, e)
+            self.R1 = rates.shifted_generator(self.R, self.p0, self.labels, e)
+            G = rates.resolvent(self.R, self.p0, self.labels, e, R1=self.R1)
             self.G = G
             gD = G.T @ self.Ddiag
             self.d = gD[self.u] - gD[self.l] # D^T G a_p
@@ -276,13 +295,43 @@ class Lines():
         return (G[np.ix_(ur, uc)] - G[np.ix_(ur, lc)]
                 - G[np.ix_(lr, uc)] + G[np.ix_(lr, lc)])
 
-    def solve(self, w):
-        """(y, wp): the population differences of the pairs and their driven
-        rates at the angular frequency w"""
+    def driven_rates(self, w):
+        """w_p, the driven rate of every pair at the angular frequency w"""
+        dw = w - self.w_p
+        return 0.5*self.Omega**2*self.v2*self.gam/(dw**2 + self.gam**2)
+
+    def solve_states(self, w):
+        """(y, wp), as solve, from the populations of the kept states:
+        (L(w) - R1) p = p0, with no pair at first order"""
         if self.npairs == 0:
             return np.zeros(0), np.zeros(0)
-        dw = w - self.w_p
-        wp = 0.5*self.Omega**2*self.v2*self.gam/(dw**2 + self.gam**2)
+        u, l = self.u, self.l
+        wp = self.driven_rates(w)
+        n = len(self.p0)
+        A = -self.R1
+        A[u, l] -= wp # each pair of states is there once
+        A[l, u] -= wp
+        A[np.diag_indices(n)] += (np.bincount(u, wp, minlength=n)
+                                  + np.bincount(l, wp, minlength=n))
+        p = np.linalg.solve(A, self.p0)
+        return p[u] - p[l], wp
+
+    def steady(self, w):
+        """(y, wp) at the angular frequency w by the cheaper of the two
+        forms (PAIR_COST)"""
+        if self.npairs == 0:
+            return np.zeros(0), np.zeros(0)
+        near = np.count_nonzero(-self.driven_rates(w)*self.Kdiag > SAT_TOL)
+        if PAIR_COST*near*self.npairs > float(len(self.p0))**3:
+            return self.solve_states(w)
+        return self.solve(w)
+
+    def solve(self, w):
+        """(y, wp): the population differences of the pairs and their driven
+        rates at the angular frequency w, in the pair form"""
+        if self.npairs == 0:
+            return np.zeros(0), np.zeros(0)
+        wp = self.driven_rates(w)
         s = -wp*self.Kdiag
         near = np.flatnonzero(s > SAT_TOL)
         far = np.flatnonzero(s <= SAT_TOL)
@@ -295,12 +344,13 @@ class Lines():
             A = np.eye(len(near)) - KNN*wp[near][None, :]
             if len(far):
                 KNF = self.K(near, far)*wp[far][None, :]
+                KFN = self.K(far, near)
                 rhs += KNF @ self.y0[far]
-                A -= (KNF @ self.K(far, near))*wp[near][None, :]
+                A -= (KNF @ KFN)*wp[near][None, :]
             yN = np.linalg.solve(A, rhs)
             y[near] = yN
             if len(far):
-                y[far] = self.y0[far] + self.K(far, near) @ (wp[near]*yN)
+                y[far] = self.y0[far] + KFN @ (wp[near]*yN)
         return y, wp
 
     def signal(self, f, vrf_over_vdc=0., phase=0.):
@@ -313,7 +363,7 @@ class Lines():
         ph = np.exp(1j*phase)
         for i, fi in enumerate(f):
             w = 2.*np.pi*fi
-            y, wp = self.solve(w)
+            y, wp = self.steady(w)
             dc[i] = np.sum(wp*y*self.d)
             if vrf_over_vdc != 0.:
                 rho = -0.5*self.Omega*self.Vul*y/(w - self.w_p + 1j*self.gam)

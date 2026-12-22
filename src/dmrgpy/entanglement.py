@@ -2,11 +2,28 @@ import numpy as np
 import scipy.linalg as lg
 from .entropytk.correlationentropy import get_correlation_matrix
 from .entropytk.correlationentropy import get_four_correlation_tensor
+from .entropytk.correlationentropy import _is_own_C
+
+
+def _modes_per_site(self):
+    """The number of consecutive modes of the chain's C on one site: up and
+    down on the two spinful chains, up, down and f on Spinful_F, one
+    otherwise. An ED state is measured through its ED object, which does
+    not know the chain and carries the number as modes_per_site."""
+    from . import fermionchain as fch
+    if isinstance(self,(fch.Spinful_Fermionic_Chain,
+                        fch.Spinful_Fermionic_Chain_Native)): return 2
+    if isinstance(self,fch.Spinful_F_Fermionic_Chain): return 3
+    return getattr(self,"modes_per_site",1)
 
 
 def get_correlation_entropy_density(self,**kwargs):
-    """Compute the density of spinless correlation entropy"""
-    from . import fermionchain
+    """The correlation entropy resolved by site, one entry per site: each
+    natural orbital gives its entropy to the sites by its weight on them,
+    so that the sum is get_correlation_entropy. The modes of one site (the
+    two spins, the particle and the hole part of basis="Nambu") are added.
+    With operators= other than the chain's own C, whose entries have no
+    site, it is one entry per operator."""
     cm = get_correlation_matrix(self,**kwargs)
     ce,ws = lg.eigh(cm) # return eigenvalues
     ws = ws.T # transpose
@@ -25,9 +42,12 @@ def get_correlation_entropy_density(self,**kwargs):
         ss = 0.5*ss
     out = 0.*ws[0].real # initialize
     for i in range(len(ss)): out = out + ss[i]*np.abs(ws[i])**2
-    if type(self)==fermionchain.Fermionic_Chain: pass
-    elif type(self)==fermionchain.Spinful_Fermionic_Chain:
-      out = [out[2*i]+out[2*i+1] for i in range(len(out)//2)]
+    operators = kwargs.get("operators")
+    if operators is None and kwargs.get("basis") == "Nambu":
+        # the operators are every C and then every Cdag
+        out = out.reshape(2,-1).sum(axis=0)
+    if operators is None or _is_own_C(self,operators):
+        out = out.reshape(-1,_modes_per_site(self)).sum(axis=1)
     return np.array(out) # return the density
 
  

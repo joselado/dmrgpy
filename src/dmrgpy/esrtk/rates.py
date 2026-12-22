@@ -107,17 +107,11 @@ def blocks(Gamma):
     return connected_components(adj, directed=False)[1]
 
 
-def resolvent(R, p0, labels, e):
-    """G, block diagonal over the blocks the relaxation connects: for a
-    vector x with sum zero on every block, y = G x solves R y = x with sum
-    zero on every block. On each block G = (R_B - pi_B 1^T)^{-1}, pi_B the
-    stationary populations of the block (p0 restricted and normalized, or
-    its lowest state when p0 vanishes there). The populations of a block
-    stay at their weight in p0 under the drive, as long as the drive does
-    not connect two blocks (the caller checks). Raises when a block has
-    more than one stationary state."""
-    n = len(p0)
-    G = np.zeros((n, n))
+def shifted_generator(R, p0, labels, e):
+    """R - pi 1^T on every block the relaxation connects (zero between two
+    blocks), pi the stationary populations of the block: p0 restricted and
+    normalized, or its lowest state when p0 vanishes there"""
+    M = np.zeros(R.shape)
     for b in np.unique(labels):
         idx = np.flatnonzero(labels == b)
         pb = p0[idx]
@@ -126,10 +120,29 @@ def resolvent(R, p0, labels, e):
         else:
             pi = np.zeros(len(idx))
             pi[np.argmin(e[idx])] = 1.
+        M[np.ix_(idx, idx)] = (R[np.ix_(idx, idx)]
+                               - np.outer(pi, np.ones(len(idx))))
+    return M
+
+
+def resolvent(R, p0, labels, e, R1=None):
+    """G, block diagonal over the blocks the relaxation connects: for a
+    vector x with sum zero on every block, y = G x solves R y = x with sum
+    zero on every block. On each block G = (R_B - pi_B 1^T)^{-1}, the
+    inverse of R1 = shifted_generator(R, p0, labels, e), which is formed here
+    when it is not given. The populations of a block
+    stay at their weight in p0 under the drive, as long as the drive does
+    not connect two blocks (the caller checks). Raises when a block has
+    more than one stationary state."""
+    if R1 is None:
+        R1 = shifted_generator(R, p0, labels, e)
+    n = len(p0)
+    G = np.zeros((n, n))
+    for b in np.unique(labels):
+        idx = np.flatnonzero(labels == b)
         RB = R[np.ix_(idx, idx)]
-        M = RB - np.outer(pi, np.ones(len(idx)))
         try:
-            GB = np.linalg.inv(M)
+            GB = np.linalg.inv(R1[np.ix_(idx, idx)])
         except np.linalg.LinAlgError:
             raise ValueError(_DISCONNECTED)
         if not np.all(np.isfinite(GB)):

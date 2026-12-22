@@ -183,16 +183,50 @@ def _quantum_numbers(self, clone, sector, conserve, state_charges=False):
         own = _supplied_charges(self, names, targets)
         for name in names:
             if name not in targets and name in own: targets[name] = own[name]
-    for name in names:
-        if name not in targets:
-            targets[name] = _measure_charge(self, clone, name)
+    missing = tuple(n for n in names if n not in targets)
+    if missing:
+        for name, q in zip(missing, _reference_charges(self, clone, missing)):
+            targets[name] = _nearest_charge(name, q)
     return tuple(names), targets
 
 
+class _SectorCache(dict):
+    """The cache of the sector states of a chain (_sector_states), with the
+    measured charges of its unconstrained ground state beside the entries,
+    so that both are dropped together and only the entries, which hold a
+    clone each, count for _STATE_CACHE_SIZE."""
+
+    def __init__(self):
+        super().__init__()
+        self.charges = {}
+
+
+def _sector_cache(self):
+    """The chain's _SectorCache, a new one when it has been dropped"""
+    cache = getattr(self, "_sector_states_cache", None)
+    if not isinstance(cache, _SectorCache):
+        cache = _SectorCache()
+        self._sector_states_cache = cache
+    return cache
+
+
+def _reference_charges(self, clone, names):
+    """<Q> of each quantity of `names` in the unconstrained ground state,
+    solved once for all the operators, sites and channels of a sweep. The
+    names of one call are read off one state: on a degenerate ground state
+    two solves can land in two sectors."""
+    charges = _sector_cache(self).charges
+    # the clone keeps the sector of the chain, so the state is the lowest in it
+    key = (_reference_key(self, self.conserved_sector or {}), names)
+    if key not in charges:
+        charges[key] = tuple(_measure_charge(self, clone, n) for n in names)
+    return charges[key]
+
+
 def _measure_charge(self, clone, name):
-    """The reference sector's target for one quantity, measured on the
-    unconstrained ground state of the clone (never on the caller's own
-    chain, whose cached state this must not disturb)."""
+    """<Q> of one quantity, measured on the unconstrained ground state of
+    the clone (never on the caller's own chain, whose cached state this must
+    not disturb)."""
     op = chargetk.charge_operator(self, name)
     if op is None:
         raise ValueError(
@@ -201,7 +235,12 @@ def _measure_charge(self, clone, name):
             "%s operator to measure it with. Say which sector explicitly, "
             "with set_conserved_sector(%s=...) on the chain or sector={%s: "
             "...} on this call." % (name, name, name, repr(name)))
-    q = complex(clone.vev(op)).real
+    return complex(clone.vev(op)).real
+
+
+def _nearest_charge(name, q):
+    """The reference sector's target from the measured <Q> = q, with a
+    warning when q is not an integer"""
     target = int(np.round(q))
     if abs(q - target) > 1e-3:
         warnings.warn(
@@ -215,6 +254,16 @@ def _measure_charge(self, clone, name):
     return target
 
 
+class EmptyTargetSector(ValueError):
+    """The sector B|gs> would land in holds no state, so B|gs> = 0 and the
+    channel is identically zero. `info` is the info dict of a channel with
+    no poles. A single channel raises it; a sum over channels adds zero."""
+
+    def __init__(self, message, info=None):
+        super().__init__(message)
+        self.info = info
+
+
 def _cap_nex(self, nex, target, quiet=False):
     """`nex` clipped to the number of states the target sector actually
     holds. Without this the default (20) overshoots small sectors -- the
@@ -225,7 +274,7 @@ def _cap_nex(self, nex, target, quiet=False):
     and it still returns a plausible-looking spectrum."""
     dim = chargetk.sector_dimension(self, target)
     if dim is not None and dim <= 0:
-        raise ValueError(
+        raise EmptyTargetSector(
             "get_dynamical_correlator(submode=\"SECTOR\"): the target "
             "sector %s is empty -- no state of this chain carries those "
             "quantum numbers, so the correlator is identically zero."
@@ -286,10 +335,7 @@ def _sector_states(self, clone, reference, target, nex, **kwargs):
     # hunt). A dict, not a single slot: a spectral function alternates
     # between two target sectors as it sweeps sites, and a one-entry cache
     # would be evicted by every single call.
-    cache = getattr(self, "_sector_states_cache", None)
-    if not isinstance(cache, dict):
-        cache = {}
-        self._sector_states_cache = cache
+    cache = _sector_cache(self)
     rkey = _reference_key(self, reference)
     entry = cache.get(rkey)
     if entry is None:
@@ -441,7 +487,16 @@ def _poles_for_pair(self, clone, names, reference, A, B, dqB, nex,
     """One charge-homogeneous contribution: the poles of <0|A|n><n|B|0>
     over the states of the single sector B|gs> lands in."""
     target = {n: reference[n] + d for n, d in zip(names, dqB)}
-    nex = _cap_nex(self, nex, target, quiet=quiet)
+    try:
+        nex = _cap_nex(self, nex, target, quiet=quiet)
+    except EmptyTargetSector as e:
+        e.info = {"reference_sector": reference, "target_sector": target,
+                  "quantum_numbers": names,
+                  "charge_A": tuple(-x for x in dqB), "charge_B": dqB,
+                  "nex": 0, "e0": None, "energies_absolute": [],
+                  "matrix_elements": np.zeros(0, dtype=np.complex128),
+                  "captured": 1.0, "sum_rule_total": 0.0}
+        raise
     clone, wf0, wfs, energies, e0 = _sector_states(
         self, clone, reference, target, nex, **kwargs)
     if e_supplied is not None and abs(e_supplied - e0) > 1e-6*(1.0 + abs(e0)):
@@ -516,6 +571,16 @@ def sector_poles(self, name=None, i=0, j=0, nex=20, sector=None,
     return out
 
 
+def _channel_poles(self, name, nex, **kwargs):
+    """sector_poles of one channel of a sum over channels: no poles when
+    its target sector is empty (S^+ on the polarized state, c on the
+    vacuum), instead of a refusal of the whole sum."""
+    try:
+        return sector_poles(self, name=name, nex=nex, **kwargs)
+    except EmptyTargetSector as e:
+        return np.zeros(0), np.zeros(0, dtype=np.complex128), e.info
+
+
 def sector_lehmann(self, name=None, i=0, j=0, nex=20, sector=None,
                    conserve=None, quiet=False, **kwargs):
     """The full sector-resolved Lehmann poles: `(energies, weights, info)`
@@ -527,19 +592,26 @@ def sector_lehmann(self, name=None, i=0, j=0, nex=20, sector=None,
     every spin correlator in dmrgpy's examples is written -- they are
     split into charge components and the channels whose charges cancel are
     summed, so the answer is the same correlator, obtained from the Sz+2
-    and Sz-2 sectors instead of from one.
+    and Sz-2 sectors instead of from one. A channel whose target sector is
+    empty adds nothing; EmptyTargetSector is raised when all of them are.
     """
     A, B, clone, names, reference, e_supplied = _prepare(
         self, name, i, j, sector, conserve)
     pairs = _homogeneous_pairs(self, A, B, names)
-    poles, weights, channels = [], [], []
+    poles, weights, channels, empty = [], [], [], None
     for Aq, Bq, dqB in pairs:
-        e, w, ch = _poles_for_pair(self, clone, names, reference, Aq, Bq,
-                                   dqB, nex, quiet=quiet,
-                                   e_supplied=e_supplied, **kwargs)
+        try:
+            e, w, ch = _poles_for_pair(self, clone, names, reference, Aq, Bq,
+                                       dqB, nex, quiet=quiet,
+                                       e_supplied=e_supplied, **kwargs)
+        except EmptyTargetSector as exc:
+            empty = exc
+            continue
         poles.append(e)
         weights.append(w)
         channels.append(ch)
+    if empty is not None and not channels:
+        raise empty
     info = dict(channels[0])
     if len(channels) > 1:
         # A single "the" target sector no longer means anything, and the
@@ -686,9 +758,19 @@ def _charge_sector_energy(self, info):
     call also fixes Sz (N+1 with 2Sz+1 for spin="up"), whose lowest state
     is not E_0^{N+1} once a field splits the spins; mu read off it moved
     by B/2 in opposite directions for the two spins (2026-12-13 hole
-    hunt)."""
-    lowest = min(info["energies_absolute"])
+    hunt). None when no state has that particle number (N-1 of an empty
+    band, N+1 of a full one)."""
     target = info["target_sector"]
+    if not info["energies_absolute"]:  # an empty target sector
+        if "Nf" not in target:
+            return None
+        sector = {"Nf": target["Nf"]}
+        if not chargetk.sector_dimension(self, sector):
+            return None
+        # only the other charges were out of reach: spin up removed from
+        # electrons that are all spin down
+        return _charge_ground_energy(self, info["reference_sector"], sector)
+    lowest = min(info["energies_absolute"])
     if "Nf" not in target or len(target) == 1:
         return lowest  # the target sector is already the whole N+/-1
     e = _charge_ground_energy(self, info["reference_sector"],
@@ -719,6 +801,11 @@ def spectral_function(self, i=0, j=None, spin=None, nex=20, delta=2e-2,
     would be wrong. `shift=None` returns the unshifted axis; either way
     `mu` and the raw pole energies come back in the info dict.
 
+    On an empty or a full band one of the two terms is zero, since no
+    state has N-1 or N+1 particles. mu is then not defined: `shift="mu"`
+    raises ValueError, and `shift=None` returns the other term, with
+    `mu` and `gap` None in the info dict.
+
     Returns `(es, A)`, or `(es, A, info)` with `return_poles=True`.
     """
     from . import cvm
@@ -729,10 +816,10 @@ def spectral_function(self, i=0, j=None, spin=None, nex=20, delta=2e-2,
     if j is None:
         j = i
     C, Cdag = _fermion_operators(self, spin)
-    part_e, part_w, part_info = sector_poles(
-        self, name=(C[i], Cdag[j]), nex=nex, **kwargs)
-    hole_e, hole_w, hole_info = sector_poles(
-        self, name=(Cdag[j], C[i]), nex=nex, **kwargs)
+    part_e, part_w, part_info = _channel_poles(
+        self, (C[i], Cdag[j]), nex, **kwargs)
+    hole_e, hole_w, hole_info = _channel_poles(
+        self, (Cdag[j], C[i]), nex, **kwargs)
     if not kwargs.get("quiet", False):
         _warn_truncation("get_spectral_function",
                          {"particle": part_info["captured"],
@@ -743,7 +830,21 @@ def spectral_function(self, i=0, j=None, spin=None, nex=20, delta=2e-2,
     # property of the spectrum, not of the operator being probed.
     e_plus = _charge_sector_energy(self, part_info)
     e_minus = _charge_sector_energy(self, hole_info)
-    mu = 0.5 * (e_plus - e_minus)
+    # e0 of a channel that has poles; both read the same reference state
+    e0 = part_info["e0"] if part_info["e0"] is not None else hole_info["e0"]
+    if e_plus is None or e_minus is None:
+        mu = gap = None
+        if shift == "mu":
+            raise ValueError(
+                "get_spectral_function: the chemical potential mu = "
+                "(E_0^{N+1} - E_0^{N-1})/2 is not defined, since no state of "
+                "this chain has the charges %s (an empty or a full band). "
+                "Pass shift=None for the spectral function on the unshifted "
+                "axis." % _sector_str((part_info if e_plus is None
+                                       else hole_info)["target_sector"]))
+    else:
+        mu = 0.5 * (e_plus - e_minus)
+        gap = None if e0 is None else e_plus + e_minus - 2 * e0
     off = mu if shift == "mu" else 0.0
     es = np.array(es)
     poles = np.concatenate([part_e - off, -hole_e - off])
@@ -757,7 +858,7 @@ def spectral_function(self, i=0, j=None, spin=None, nex=20, delta=2e-2,
                      "captured": hole_info["captured"],
                      "sector": hole_info["target_sector"]},
             "reference_sector": part_info["reference_sector"],
-            "e0": part_info["e0"], "gap": e_plus + e_minus - 2 * part_info["e0"]}
+            "e0": e0, "gap": gap}
     self._spectral_function_info = info
     if return_poles:
         return es, out, info
@@ -785,6 +886,9 @@ def spin_spectral_function(self, i=0, j=None, nex=20, delta=2e-2,
     of weight <0|Sz_i|0><0|Sz_j|0>. That is the correct Lehmann sum (the
     exact ED reference contains it too) rather than the connected
     structure factor; `connected=True` subtracts it.
+
+    A channel whose target sector is empty (S^{+-} of a fully polarized
+    state) contributes zero.
     """
     from . import cvm
     cvm.check_delta(delta)  # the dispatcher's check, before any solve
@@ -798,7 +902,7 @@ def spin_spectral_function(self, i=0, j=None, nex=20, delta=2e-2,
     for label, (A, B) in (("pm", (Sm[i], Sp[j])),
                           ("mp", (Sp[i], Sm[j])),
                           ("zz", (Sz[i], Sz[j]))):
-        e, w, ch = sector_poles(self, name=(A, B), nex=nex, **kwargs)
+        e, w, ch = _channel_poles(self, (A, B), nex, **kwargs)
         if label == "zz" and connected:
             keep = np.abs(e) > 1e-9  # drop the elastic ground-state pole
             e, w = e[keep], w[keep]
