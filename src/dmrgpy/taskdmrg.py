@@ -118,6 +118,10 @@ def session_poles(self,terms_i,terms_j,terms_idag,nkry,variance=False,
     (chain._mps_arrays_lpr), on 3 those of the session's own export, on
     julia_live those of mpsjulialive/arrays.jl. On julia_live the operator
     arguments may be MultiOperators instead of terms (_julia_mpo).
+    A real H and its state are first taken to a real gauge
+    (real_gauge_state with cut=False), so that the Lanczos of a "python" or
+    julia_live chain, whose S_y S_y has imaginary site tensors, runs in
+    real arithmetic; arrays that are real as exported are used as they are.
     terms_d (None by default), the terms of dH/dx, puts the slope and the
     residual of every pole into the dict slope_info
     (task.correlator_poles, Wd)."""
@@ -131,6 +135,7 @@ def session_poles(self,terms_i,terms_j,terms_idag,nkry,variance=False,
         Wadag = (None if terms_idag is None
                  else _julia_mpo_arrays(self,terms_idag))
         Wd = None if terms_d is None else _julia_mpo_arrays(self,terms_d)
+        Ms,Ws,_ = real_gauge_state(Ms,Ws,cut=False)
         ws,wt,var,dim = task.correlator_poles(Ms,Ws,Wb,Wadag,nkry,variance,
                 pad_bonds=pad_bonds,expand_bonds=expand_bonds,
                 expand_rounds=expand_rounds,es=es,delta=delta,
@@ -153,6 +158,7 @@ def session_poles(self,terms_i,terms_j,terms_idag,nkry,variance=False,
         Wb = _v3_arrays(s,terms_j)
         Wadag = None if terms_idag is None else _v3_arrays(s,terms_idag)
         Wd = None if terms_d is None else _v3_arrays(s,terms_d)
+    Ms,Ws,_ = real_gauge_state(Ms,Ws,cut=False)
     ws,wt,var,dim = task.correlator_poles(Ms,Ws,Wb,Wadag,nkry,variance,
             pad_bonds=pad_bonds,expand_bonds=expand_bonds,
             expand_rounds=expand_rounds,es=es,delta=delta,
@@ -165,14 +171,18 @@ def session_poles(self,terms_i,terms_j,terms_idag,nkry,variance=False,
 # A "python" ground state of a real H comes in a complex gauge (its random
 # start and its tensors are complex), so its TASK spectrum ran in complex
 # arithmetic all the way: task.real_starts gave up at its first line.
-# session_spectrum rotates the export copy to a real gauge before the
-# tangent space is built (real_gauge_state), and the basis is then real.
+# session_spectrum and session_poles rotate the export copy to a real gauge
+# before the tangent space is built (real_gauge_state), and the basis is
+# then real.
 # REAL_GAUGE = False keeps the complex gauge, to compare the two on one
 # state.
 REAL_GAUGE = True
 # The largest part of the state, relative to its norm, that the rotation
 # may drop; above it the complex gauge is kept.
 REAL_GAUGE_DROP = 1e-6
+# With cut=False a channel of H is refused rather than cut at this fraction
+# of its bond, the tolerance of the real solve (chain._REAL_MPO_TOL).
+REAL_MPO_TOL = 1e-13
 
 
 def _mps_overlap(As,Bs):
@@ -184,7 +194,7 @@ def _mps_overlap(As,Bs):
     return complex(E[0,0])
 
 
-def real_gauge_state(Ms,Ws):
+def real_gauge_state(Ms,Ws,cut=True):
     """(arrays, H arrays, dropped): the site arrays Ms of a state rotated
     to a real gauge (nrgmps.real_gauge, weighted by the bond matrices) and
     the MPO arrays Ws of H in a real gauge (task.real_mpo, the same
@@ -199,13 +209,17 @@ def real_gauge_state(Ms,Ws):
     REAL_GAUGE off, for a complex H, for a state that is not real up to a
     phase (a member of a degenerate manifold is in general a complex
     mixture of two real states, and real_gauge refuses it), and for a
-    dropped part above REAL_GAUGE_DROP."""
+    dropped part above REAL_GAUGE_DROP. With cut=False also for an H with
+    a bond channel below REAL_MPO_TOL of its bond, which task.real_mpo
+    would otherwise cut: the poles of a Wilson chain reach down to the
+    energy of its weakest hopping."""
     from .pyitensor import backend
     if not REAL_GAUGE: return Ms,Ws,None
     from .pyitensor import task
     from .nrgmps import real_gauge
     host = [np.asarray(backend.to_host(M)) for M in Ms]
-    Wr = task.real_mpo(Ws)
+    Wr = task.real_mpo(Ws) if cut else task.real_mpo(Ws,tol=REAL_MPO_TOL,
+                                                     cut=False)
     if Wr is None: return Ms,Ws,None # a complex H
     if all(not np.iscomplexobj(M) or not np.any(M.imag) for M in host):
         # a real state, as the real-arithmetic solve of a real H leaves it
@@ -754,7 +768,8 @@ def get_poles(self,name=None,i=0,j=0,nkry=100,variance=False,pad_bonds=None,
     a bond operator or for C/Cdag on a parity mixture (a degenerate
     Majorana pair), where a truncated maxm lost up to all of the weight.
     missing_weight measures it, and a RuntimeWarning is raised when it is
-    above 1e-6 of the weight.
+    above 1e-6 of the weight and above WEIGHT_FLOOR of "scale" (below it
+    the correlator vanishes and the sum rule is rounding).
 
     pad_bonds enlarges the tangent space by padding every bond of the
     state with zero-weight directions before the recursion, up to
@@ -853,7 +868,7 @@ def get_poles(self,name=None,i=0,j=0,nkry=100,variance=False,pad_bonds=None,
             rounds_info=rounds,
             terms_d=None if derivative is None else terms(derivative),
             slope_info=sinfo)
-    missing = ab-el-complex(np.sum(wt))
+    missing = ab-el-complex(np.sum(wt)) # rounding when at most the floor
     if rounds is not None:
         # a curve that a conserved charge forbids has no peak to be off by
         # a share of: its certificate stays as it is, and it is not warned
@@ -863,8 +878,8 @@ def get_poles(self,name=None,i=0,j=0,nkry=100,variance=False,pad_bonds=None,
         rounds["vanishing"] = bool(
                 top <= VANISHING_CURVE*scale/(np.pi*delta)
                 and forbidden_by_symmetry(self,A,B))
-    scale = max(abs(ab),abs(el)+float(np.sum(np.abs(wt))))
-    if abs(missing)>1e-6*scale:
+    weight = max(abs(ab),abs(el)+float(np.sum(np.abs(wt))))
+    if abs(missing)>max(1e-6*weight,WEIGHT_FLOOR*scale):
         import warnings
         warnings.warn(
             "submode=\"TASK\": the poles and the elastic term miss %.3g of "

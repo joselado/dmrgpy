@@ -342,7 +342,7 @@ def real_up_to_phase(Ws, tol=1e-13):
     return phase, [xp.asarray(R) for R in out]
 
 
-def real_mpo(Ws, tol=1e-12):
+def real_mpo(Ws, tol=1e-12, cut=True):
     """The MPO arrays of the same operator as Ws in a real gauge when that
     operator is real, None otherwise.
 
@@ -356,6 +356,10 @@ def real_mpo(Ws, tol=1e-12):
     M; a larger span (a complex operator, or a bond that is not minimal)
     returns None, and so does an imaginary part left on the last tensor,
     which the real bases above make the imaginary part of the operator.
+    With cut=False a bond that is real already is kept as it is, and one
+    whose span is smaller than its dimension at tol returns None too,
+    rather than losing its weakest channels (a deep hopping of a Wilson
+    chain), as chain._real_mpo does for the solve.
     Done on the host: the tensors are those of an MPO."""
     xp = backend.xp()
     host = [np.asarray(backend.to_host(W)) for W in Ws]
@@ -372,10 +376,14 @@ def real_mpo(Ws, tol=1e-12):
             out.append(np.ascontiguousarray(X.real))
             break
         M = X.reshape(a * d1 * d2, b)
+        if not cut and not np.any(M.imag):  # real already: kept as it is
+            out.append(np.ascontiguousarray(X.real))
+            G = np.eye(b)
+            continue
         U, S, _ = np.linalg.svd(np.concatenate([M.real, M.imag], axis=1),
                                 full_matrices=False)
         r = max(1, int(np.sum(S > tol * S[0]))) if S[0] > 0 else 1
-        if r > b:
+        if r > b or (r < b and not cut):
             return None
         Q = U[:, :r]
         G = Q.T @ M
@@ -1847,9 +1855,11 @@ def lanczos(ts, b, nkry, breakdown=1e-10, tail=None):
     orthonormal Krylov vectors, the first m rows of the flattened store.
     Stops early when the new vector's norm falls below `breakdown` times
     the norm of H|v_i> it came from, the Krylov space then being
-    invariant. With tail a dict, tail["beta"] is the norm of what the
-    last step leaves outside the space (0 when it is invariant), so that
-    the residual of a Ritz vector u is |tail["beta"] u[m-1]|."""
+    invariant. H is applied by the fused kernel of the block route
+    (apply_h_many_flat, a stack of one). With tail a dict, tail["beta"]
+    is the norm of what the last step leaves outside the space (0 when it
+    is invariant), so that the residual of a Ritz vector u is
+    |tail["beta"] u[m-1]|."""
     xp = backend.xp()
     nb = ts.norm(b)
     if nb == 0.0:
@@ -1863,7 +1873,7 @@ def lanczos(ts, b, nkry, breakdown=1e-10, tail=None):
     alpha, beta = [], []
     m = 1
     for i in range(nkry + 1):
-        w = ts.flat(ts.apply_h(ts.unflat(store[i])))
+        w = ts.apply_h_many_flat(store[i:i + 1])[0]
         if w.dtype != store.dtype:  # a complex P H P on a real start
             store = store.astype(w.dtype)
         scale = float(xp.linalg.norm(w))
@@ -1894,7 +1904,19 @@ def poles(ts, b, nkry, a=None, info=None):
     coefficients and the basis (store, m), for the variance. With info a
     dict, info["residual"] is the residual norm ||(P(H-E0)P - w)|alpha>||
     of every Ritz vector, |beta u[m-1]| with beta the norm the last step
-    leaves outside the space (lanczos), zero on an invariant space."""
+    leaves outside the space (lanczos), zero on an invariant space.
+
+    On a real state and a real H a start that is a phase times a real
+    vector (S_y|GS>) runs as the real one, so that the basis is real; the
+    phases of a and b are put back on the weights."""
+    phase = 1.0
+    if _real_space(ts):
+        rb = _phase_times_real(ts, b)
+        if rb is not None:
+            phase, b = rb
+        ra = None if a is None else _phase_times_real(ts, a)
+        if ra is not None:
+            phase, a = np.conj(ra[0]) * phase, ra[1]
     tail = {} if info is not None else None
     al, be, store, m = lanczos(ts, b, nkry, tail=tail)
     if m == 0:
@@ -1912,7 +1934,34 @@ def poles(ts, b, nkry, a=None, info=None):
         ak = backend.to_host(backend.row_overlaps(store, ts.flat(a), m))[:m]  # <v_i|a>
         aproj = U.conj().T @ ak  # <alpha|a>
         weights = aproj.conj() * bproj
+        if phase != 1.0:
+            weights = phase * weights
     return ws, weights, U, (store, m)
+
+
+def _real_space(ts):
+    """Whether the isometries and H of the tangent space are real arrays."""
+    xp = backend.xp()
+    return not any(xp.iscomplexobj(x) for x in list(ts.As) + list(ts.Ws))
+
+
+def _phase_times_real(ts, w, tol=1e-13):
+    """(phase, v) with v a real tangent vector and w = phase v to tol of
+    its largest entry; None when w is not of that form. A real w comes back
+    as it is, with the phase 1.0."""
+    xp = backend.xp()
+    if not any(xp.iscomplexobj(x) for x in w):
+        return 1.0, w
+    f = ts.flat(w)
+    k = int(xp.argmax(xp.abs(f)))
+    top = backend.scalar(f[k])
+    if abs(top) == 0.0:
+        return 1.0, [x.real for x in w]
+    phase = top / abs(top)
+    f = f * phase.conjugate()
+    if float(xp.max(xp.abs(f.imag))) > tol * abs(top):
+        return None
+    return phase, ts.unflat(f.real)
 
 
 def real_starts(ts, starts, tol=1e-13):
@@ -1926,26 +1975,12 @@ def real_starts(ts, starts, tol=1e-13):
     the memory of the store, and real arithmetic in every application of H
     and every overlap, where one imaginary start out of three made all of
     them complex."""
-    xp = backend.xp()
-    if any(xp.iscomplexobj(x) for x in list(ts.As) + list(ts.Ws)):
+    if not _real_space(ts):
         return starts
-    out = []
-    for w in starts:
-        if not any(xp.iscomplexobj(x) for x in w):
-            out.append(w)
-            continue
-        f = ts.flat(w)
-        k = int(xp.argmax(xp.abs(f)))
-        top = backend.scalar(f[k])
-        if abs(top) == 0.0:
-            out.append([x.real for x in w])
-            continue
-        phase = top / abs(top)
-        f = f * phase.conjugate()
-        if float(xp.max(xp.abs(f.imag))) > tol * abs(top):
-            return starts
-        out.append(ts.unflat(f.real))
-    return out
+    out = [_phase_times_real(ts, w, tol) for w in starts]
+    if any(r is None for r in out):
+        return starts
+    return [v for _, v in out]
 
 
 def _overlap_columns(store, ys, n):
@@ -2561,7 +2596,9 @@ def expansion_rounds(ts, Wb, Wadag, nkry, es, delta, expand_bonds,
     expand_bonds, a round adds nothing, max_rounds
     (EXPAND_MAX_ROUNDS) rounds are done, or the next round could pass
     MAX_PADDED_DIMENSION. The Lanczos that passes the stop is the result,
-    so no recursion runs twice.
+    and a round that adds nothing keeps the one before it, so no recursion
+    runs twice. The price is that the Krylov basis of the old space is
+    alive during the expansion; it goes before the next Lanczos.
 
     Returns (poles(), info): the poles() tuple of the last space, and a
     dict with "rounds" (the expansions that added directions, the first
@@ -2599,24 +2636,27 @@ def expansion_rounds(ts, Wb, Wadag, nkry, es, delta, expand_bonds,
                 nkry=int(nkry))
     for r in range(2, cap + 1):
         shapes = [tuple(a.shape) for a in ts.As]
-        if expanded_dimension(shapes, expansion_bounds(shapes, k)) \
-                > MAX_PADDED_DIMENSION:
+        room = expansion_bounds(shapes, k)
+        if expanded_dimension(shapes, room) > MAX_PADDED_DIMENSION:
             info["stop"] = "dimension"
             break
-        ws, wt, U, (store, m) = res
-        extra = [ritz_vector((ts, store, m), U[:, i])
-                 for i in heaviest_poles(ws, wt, es, delta, RITZ_FEEDS)]
-        res = store = U = None  # the basis of the old space goes
-        add = ts.expand(k, ops, extra=extra)
-        del extra
-        ts.added = [x + y_ for x, y_ in zip(ts.added, add)]
-        ts.repad()
-        res = run()  # the same space when nothing was added
-        if sum(add) == 0:  # the curve cannot move any more
+        add = [0]
+        if any(room):  # else every bond is at its bound
+            ws, wt, U, (store, m) = res
+            extra = [ritz_vector((ts, store, m), U[:, i])
+                     for i in heaviest_poles(ws, wt, es, delta, RITZ_FEEDS)]
+            store = U = None
+            add = ts.expand(k, ops, extra=extra)
+            del extra
+            ts.added = [x + y_ for x, y_ in zip(ts.added, add)]
+            ts.repad()
+        if sum(add) == 0:  # the same space, so res stands
             info["changes"].append(0.0)
             info["change"] = 0.0
             info["stop"], info["converged"] = "nothing added", True
             break
+        res = None  # the basis of the old space goes
+        res = run()
         y_new = curve(res)
         change = curve_change(y, y_new)
         y = y_new

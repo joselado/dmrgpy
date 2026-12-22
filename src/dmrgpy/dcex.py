@@ -24,7 +24,10 @@ def get_cached_excited_states(self,n=20,scale=10.0,**kwargs):
     basis holds the whole manifold whenever the search finds the
     partners, and dynamical_correlator() measures from whichever state
     the chain holds, reprojected onto the basis, with a span check
-    (_reference_coefficients) for when it does not."""
+    (_reference_coefficients) for when it does not.
+
+    The third entry of the cache is a dict for what depends on the basis
+    and H only (_reduced_basis), so that it goes wherever the basis goes."""
     from .groundstate import solver_key
     from .edtk.edchain import EDchain
     # the ED chain (edtk/dynamics.py) comes through here too, and has no
@@ -39,7 +42,7 @@ def get_cached_excited_states(self,n=20,scale=10.0,**kwargs):
     if cache is not None and cache[0]==key:
         return cache[1]
     result = self.get_excited_states(n=n,purify=False,scale=scale,**kwargs)
-    self._dcex_excited_cache = (key,result)
+    self._dcex_excited_cache = (key,result,{})
     return result
 
 
@@ -74,41 +77,76 @@ def dynamical_correlator(self,name="XX",i=0,j=0,delta=2e-2,
     # doesn't change default behavior, only lets a caller-supplied
     # scale= finally take effect.
     esex,wsex = get_cached_excited_states(self,n=nex,scale=scale,**kwargs)
-    wsex_raw = wsex # the MPS of the basis, for the reprojection below
+    kept = self._dcex_excited_cache[2] # what depends on the basis and H only
     # normalize name= first: a documented string ("ZZ" with i=/j=) used to
     # reach name[0].get_dagger() as a bare str and die with
     # "AttributeError: 'str' object has no attribute 'get_dagger'"
     name = operatornames.str2MO(self,name,i=i,j=j)
     A,B = name[0].get_dagger(),name[1] # operators
+    if not kept: kept.update(_reduced_basis(self,wsex))
+    U = kept["U"]
+    if not kept["hermitian"]:
+        return _non_hermitian(self,wsex,U,kept["Hred"],A,B,es,delta)
+    esex,C = kept["levels"] # column n of C: raw-basis coefficients of |n>
+    # from now on we operate with numpy arrays
+    #
+    # The reference state is the chain's own ground state, reprojected onto
+    # the rediagonalized basis, d_n = <n|wf0>. It used to be wsex[0], the
+    # lowest vector of this basis, which the basis alone decides: at a
+    # degenerate ground state that is whichever member the search grew
+    # from, so EX ignored set_gs() and get_kondo_spectrum(n_gs>1) returned
+    # the n_gs=1 value for every member, anywhere in [1, 2] against the
+    # manifold average 1.5 (2026-09-24b hole hunt, finding 15). The basis
+    # stays cached: it holds the state the session had when it was built
+    # plus the lowest states orthogonal to it, so a member of a degenerate
+    # manifold set later lies in its span (to 1e-14 on the crossing chain
+    # of that finding), and _reference_coefficients raises when a state
+    # does not. At a unique ground state the chain's state is the basis's
+    # lowest vector and the two agree to roundoff (4e-15 measured).
+    d = _reference_coefficients(self,wsex,C)
+    # A and B enter through their elements with the reference only, one
+    # sandwich per basis state and operator. The reference changes with
+    # set_gs() on one cached basis, so these are formed at every call.
+    wfa = np.conjugate(C.T)@_reference_elements(self,A,wsex) # <n|A^dag|wf0>
+    wfb = np.conjugate(C.T)@_reference_elements(self,B,wsex) # <n|B|wf0>
+    c1,c2 = np.conjugate(wfa),wfb # <wf0|A|n>, <n|B|wf0>
+    # transitions from the reference's own energy, <wf0|H|wf0> in this
+    # basis, the ED references' convention (each initial state measured
+    # from its own energy); it is esex[0] at a unique ground state
+    e_ref = float(np.real(np.vdot(d,esex*d)))
+    eex = esex - e_ref # difference
+    es,adv = dcex(eex,c1,c2,es=es,delta=delta) # return correlator
+    es,ret = dcex(eex,c2,c1,es=es,delta=-delta) # return correlator
+    return es,1j*(adv-ret)/(2.*np.pi) # return correlator
+
+
+
+def _reduced_basis(self,ws):
+    """What the EX correlator needs of the basis ws and of H alone, as a
+    dict: "U", the S-orthonormal directions of the basis, "Hred", H on
+    them, "hermitian", whether H is Hermitian, and then "levels", the
+    energies and the raw-basis coefficients C (one column per state) of H
+    rediagonalized in the span."""
     h = self.hamiltonian # Hamiltonian
-    n = len(wsex) # number of states
+    n = len(ws) # number of states
     # Matrix representations in the raw nex-state basis returned by the
     # excited-state search, WITHOUT assuming it is orthonormal: DMRG
     # excited states are only approximately orthogonal even after
     # Gram-Schmidt (each MPS is separately bond-truncated). wfi.aMb(Op,wfj)
-    # (a direct <i|Op|j> sandwich contraction) replaces what used to be
-    # wfi.dot(Op*wfj): the latter first applies Op to wfj as an
-    # intermediate MPS, requiring a variational compression/fit at bond
-    # dimension maxm for every one of the nex^2 matrix elements -- aMb
-    # needs no such intermediate MPS (and thus no compression error) for
-    # any of Sop/Aop/Bop/Hop.
-    Sop = np.array([[wsex[a].dot(wsex[b]) for b in range(n)] for a in range(n)])
+    # is a direct <i|Op|j> sandwich: applying Op to wfj first would need a
+    # variational compression at bond dimension maxm for every element.
+    Sop = np.array([[ws[a].dot(ws[b]) for b in range(n)] for a in range(n)])
     from .edtk.edchain import State
-    mats = None
-    if isinstance(wsex[0],State):
-        # ED vectors: aMb converts the MultiOperator to a sparse matrix at
-        # every call, so the three lines below built H 400 times and A
-        # and B 400 times each at nex=20, 91 to 96% of a call (2026-12-06
-        # hole hunt, finding nh-4). Each matrix is built once here and
-        # every element is formed with aMb's own arithmetic, so the
-        # matrices are the same to the bit.
-        mats = {"A":self.MO2matrix(A),"B":self.MO2matrix(B),
-                "h":self.MO2matrix(h)}
-        Aop,Bop,Hop = (_ed_elements(mats[k],wsex) for k in ("A","B","h"))
+    if isinstance(ws[0],State):
+        # ED vectors: one sparse matrix for all the elements, since aMb
+        # builds it again at every call
+        from .algebra import algebra
+        M = _ed_matrix(self,h)
+        Hop = _ed_elements(M,ws)
+        hermitian = algebra.is_hermitian(M)
     else:
-        Aop = np.array([[wsex[a].aMb(A,wsex[b]) for b in range(n)] for a in range(n)])
-        Bop = np.array([[wsex[a].aMb(B,wsex[b]) for b in range(n)] for a in range(n)])
-        Hop = np.array([[wsex[a].aMb(h,wsex[b]) for b in range(n)] for a in range(n)])
+        Hop = np.array([[ws[a].aMb(h,ws[b]) for b in range(n)] for a in range(n)])
+        hermitian = self.is_hermitian(h)
     # H is diagonalized in this (possibly non-orthogonal) basis via the
     # generalized eigenvalue problem Hc=eSc, solved by canonical (Loewdin)
     # orthogonalization rather than scipy.linalg.eigh(Hop,b=Sop) directly:
@@ -134,57 +172,34 @@ def dynamical_correlator(self,name="XX",i=0,j=0,delta=2e-2,
     keep = sval>1e-8*np.max(sval)
     U = svec[:,keep]/np.sqrt(sval[keep])
     Hred = np.conjugate(U.T)@Hop@U
-    if mats is None: hermitian = self.is_hermitian(h)
-    else: # EDchain.is_hermitian on the matrix built above
-        from .algebra import algebra
-        hermitian = algebra.is_hermitian(mats["h"])
-    if not hermitian:
-        return _non_hermitian(self,wsex_raw,U,Hred,Aop,Bop,B,es,delta,
-                              mats=mats)
-    esex,vs = eigh(Hred) # well-conditioned, ordinary eigenvalue problem
-    C = U@vs # column n: raw-basis coefficients of rediagonalized state |n>
-    wsex = C.T # coefficients back in the original nex-state basis
-    # from now on we operate with numpy arrays
-    #
-    # The reference state is the chain's own ground state, reprojected onto
-    # the rediagonalized basis, d_n = <n|wf0>. It used to be wsex[0], the
-    # lowest vector of this basis, which the basis alone decides: at a
-    # degenerate ground state that is whichever member the search grew
-    # from, so EX ignored set_gs() and get_kondo_spectrum(n_gs>1) returned
-    # the n_gs=1 value for every member, anywhere in [1, 2] against the
-    # manifold average 1.5 (2026-09-24b hole hunt, finding 15). The basis
-    # stays cached: it holds the state the session had when it was built
-    # plus the lowest states orthogonal to it, so a member of a degenerate
-    # manifold set later lies in its span (to 1e-14 on the crossing chain
-    # of that finding), and _reference_coefficients raises when a state
-    # does not. At a unique ground state the chain's state is the basis's
-    # lowest vector and the two agree to roundoff (4e-15 measured).
-    d = _reference_coefficients(self,wsex_raw,C)
-    wf0 = C@d # the reference, in the raw nex-state basis
-    wfa = Aop@wf0 # A times ground state
-    wfb = Bop@wf0 # B times ground state
-    c1 = [np.conjugate(wfa).dot(wfi) for wfi in wsex] # matrix element
-    c2 = [np.conjugate(wfi).dot(wfb) for wfi in wsex] # matrix element
-    # transitions from the reference's own energy, <wf0|H|wf0> in this
-    # basis, the ED references' convention (each initial state measured
-    # from its own energy); it is esex[0] at a unique ground state
-    e_ref = float(np.real(np.vdot(d,esex*d)))
-    eex = esex - e_ref # difference
-    es,adv = dcex(eex,c1,c2,es=es,delta=delta) # return correlator
-    es,ret = dcex(eex,c2,c1,es=es,delta=-delta) # return correlator
-    return es,1j*(adv-ret)/(2.*np.pi) # return correlator
+    out = {"U":U,"Hred":Hred,"hermitian":hermitian}
+    if hermitian:
+        e,vs = eigh(Hred) # well-conditioned, ordinary eigenvalue problem
+        out["levels"] = (e,U@vs)
+    return out
 
 
+def _reference_elements(self,op,ws):
+    """<a|op|wf0>/||wf0|| for every state a of the raw basis ws, wf0 the
+    chain's ground state: one sandwich per state on MPS, one sparse product
+    on ED vectors."""
+    from .edtk.edchain import State
+    ref = self.get_gs()
+    nrm = np.sqrt(np.real(ref.dot(ref)))
+    if isinstance(ref,State):
+        v = _ed_matrix(self,op)@ref.v
+        return np.array([np.sum(np.conjugate(w.v)*v) for w in ws])/nrm
+    return np.array([w.aMb(op,ref) for w in ws])/nrm
 
 
-
-def _non_hermitian(self,ws,U,Hred,Aop,Bop,B,es,delta,mats=None):
+def _non_hermitian(self,ws,U,Hred,Ad,B,es,delta):
     """The EX correlator of a non-Hermitian H, a Lehmann sum over the
     levels of H in the span of the basis ws, in the house convention of
     the non-Hermitian CVM (nonhermitian/dynamics.py): <GS|A (z-H)^-1 B|GS>
     with <GS| the conjugate of the right ground state, and (z-H)^-1 =
     sum_n |R_n><L_n|/(z-E_n), <L_n|R_m> = delta_nm. Hred is H in the
-    S-orthonormal coordinates U of the basis. The Hermitian route
+    S-orthonormal coordinates U of the basis, and Ad is A^dagger. The
+    Hermitian route
     diagonalized Hred with eigh, which reads one triangle of a matrix that
     is not Hermitian, and took <n| for the bra of B|GS>; on the
     non-reciprocal chain of 6 sites with the whole Fock space as basis it
@@ -224,18 +239,17 @@ def _non_hermitian(self,ws,U,Hred,Aop,Bop,B,es,delta,mats=None):
     p = _reference_projection(self,ws,U)
     wf0 = U@p # the reference, in the raw basis
     e_ref = np.vdot(p,Hred@p)/np.vdot(p,p)
-    wfa = Aop@wf0 # as in the Hermitian route: its conjugate contracts as <wf0|A
-    wfb = Bop@wf0
+    wfa = _reference_elements(self,Ad,ws) # its conjugate contracts as <wf0|A
     c1 = [np.conjugate(wfa).dot(C[:,k]) for k in range(C.shape[1])]
     from .edtk.edchain import State
     if isinstance(ws[0],State): # ED vectors: the true left states
         V = np.array([w.v for w in ws]).T # the raw basis as columns
         R = V@C # the right states in the full space
         L = _cached_left_states(self,esex,R)
-        MB = _ed_matrix(self,B) if mats is None else mats["B"]
-        bgs = MB@(V@wf0) # B|GS> in the full space
+        bgs = _ed_matrix(self,B)@(V@wf0) # B|GS> in the full space
         c2 = [np.vdot(L[:,k],bgs) for k in range(C.shape[1])]
     else:
+        wfb = _reference_elements(self,B,ws)
         c2 = [np.conjugate(CL[:,k]).dot(wfb) for k in range(C.shape[1])]
         kappa = np.linalg.norm(YL,axis=0)*np.linalg.norm(YR,axis=0)
         _warn_captured(self,B,U,wfb,float(np.max(kappa)))
