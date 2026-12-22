@@ -3,8 +3,9 @@ import os ; import sys ; sys.path.append(os.getcwd()+'/../../../src')
 
 # Local density of states of a chain of spinless fermions with
 # nearest neighbor interaction V, H = sum_i (c_i^dagger c_{i+1} + h.c.)
-# + V sum_i (n_i - 1/2)(n_{i+1} - 1/2),
-# DOS(w) = sum_n |<n|c^dagger_0|GS>|^2 delta(w - E_n + E_0).
+# + 2 V sum_i (n_i - 1/2)(n_{i+1} - 1/2),
+# DOS(w) = sum_n |<n|c_0|GS>|^2 delta(w - E_n + E_0), the occupied states.
+# The empty states give the same curve, by particle-hole symmetry.
 # It is what STM measures at the end of the chain. We use DMRG with KPM.
 import numpy as np
 from dmrgpy import fermionchain

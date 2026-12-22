@@ -1,10 +1,11 @@
 # Add the root path of the dmrgpy library
 import os ; import sys ; sys.path.append(os.getcwd()+'/../../../src')
 
-# Mutual information I(A:B) = S_A + S_B - S_AB between sites 1 and 2
-# and sites 3 and 4 of a Heisenberg chain with four spins. We weaken
-# the coupling in the middle and see how the correlation between the
-# two halves disappears. It measures the total correlation of two parts.
+# Mutual information I(A:B) = S_A + S_B - S_AB of a Heisenberg chain with
+# four spins, the total correlation between two parts A and B. We take the
+# two halves of the chain, and the two spins in the middle. The whole chain is
+# in a pure state, S_AB = 0, so for the halves I = 2 S_A. We weaken the
+# coupling in the middle and see how the correlations disappear.
 import numpy as np
 from dmrgpy import spinchain
 
@@ -18,14 +19,19 @@ def get(c01):
         if i == 1: c = c01 # coupling in the middle
         h = h + c*(sc.Sx[i]*sc.Sx[i+1] + sc.Sy[i]*sc.Sy[i+1] + sc.Sz[i]*sc.Sz[i+1])
     sc.set_hamiltonian(h)
+    sc.maxm = 20 # bond dimension
+    sc.nsweeps = 10 # number of DMRG sweeps
     wf = sc.get_gs() # ground state
-    return wf.get_mutual_information(1, 2)
+    halves = 2*wf.get_bond_entropy(1, 2) # cut between sites 1 and 2 (from 0)
+    return halves, wf.get_mutual_information(1, 2)
 
 cs = np.linspace(0., 1., 10) # coupling between the two halves
-ss = [get(c) for c in cs]
+ss = np.array([get(c) for c in cs])
 
 import matplotlib.pyplot as plt
-plt.plot(cs, ss, marker="o")
-plt.xlabel("coupling between (1,2) and (3,4)")
+plt.plot(cs, ss[:, 0], marker="o", label="two halves")
+plt.plot(cs, ss[:, 1], marker="o", label="two middle spins")
+plt.xlabel("coupling in the middle")
 plt.ylabel("mutual information")
+plt.legend()
 plt.show()

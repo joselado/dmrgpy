@@ -1,10 +1,11 @@
 # Add the root path of the dmrgpy library
 import os ; import sys ; sys.path.append(os.getcwd()+'/../../../src')
 
-# Dynamical correlator <N_0(z) N_0(0)> of an interacting fermionic chain
-# with an imaginary onsite potential (gain and loss), so H is not
-# Hermitian. We use the non-Hermitian KPM and compare the python
-# backend with ITensor v3, which should give the same curve.
+# Dynamical correlator of an interacting fermionic chain with an imaginary
+# onsite potential (gain and loss), so H is not Hermitian and its levels are
+# complex. The non-Hermitian KPM gives their density in the complex plane,
+# <L|N_0 delta^2(z - H) N_0|R>, here on the line z = E_0 + w + i delta. The
+# python backend and ITensor v3 should give the same curve.
 import numpy as np
 from dmrgpy import fermionchain
 
@@ -34,6 +35,6 @@ import matplotlib.pyplot as plt
 plt.plot(e1, y1.real, linewidth=4, label="v3")
 plt.plot(e2, y2.real, "--", linewidth=2, label="python")
 plt.xlabel("energy w")
-plt.ylabel("Re <N_0(z) N_0(0)>")
+plt.ylabel("Re <N_0 delta^2(z-H) N_0>")
 plt.legend()
 plt.show()

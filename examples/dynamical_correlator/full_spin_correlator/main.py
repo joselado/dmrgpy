@@ -2,8 +2,9 @@
 import os ; import sys ; sys.path.append(os.getcwd()+'/../../../src')
 
 # Full spin spectrum of a closed S=1/2 Heisenberg ring,
-# S(w) = sum_n <GS|S_i.|n><n|.S_i|GS> delta(w - E_n + E_0), with S.S = Sx Sx + Sy Sy + Sz Sz.
-# It adds the three spin directions, as in an unpolarized neutron experiment.
+# S(w) = 1/3 sum_n sum_a |<n|S^a_i|GS>|^2 delta(w - E_n + E_0), with a = x,y,z.
+# It is the average over the three spin directions, and over the degenerate
+# ground states of the odd ring. Unpolarized neutrons see the three directions.
 # We plot it for the first site of the ring.
 from dmrgpy import spinchain
 

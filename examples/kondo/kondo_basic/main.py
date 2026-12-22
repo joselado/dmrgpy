@@ -3,9 +3,9 @@ import os ; import sys ; sys.path.append(os.getcwd()+'/../../../src')
 
 # Kondo impurity: a spin on site 0 (with a Hubbard term, so that it stays
 # half filled) coupled by the exchange JK to the end of a chain of
-# spinful fermions. We compute the correlation entropy of every orbital,
-# which measures how entangled each orbital is with the rest. The
-# entanglement of the impurity and of the first chain site grows with JK.
+# spinful fermions. We compute the correlation entropy on every site, which
+# measures how far the state is from a Slater determinant there, the two
+# spins added. We see how JK changes it on the impurity and on the chain.
 import numpy as np
 from dmrgpy import fermionchain
 
@@ -27,7 +27,7 @@ import matplotlib.pyplot as plt
 for JK in [0.0, 0.5, 1.0, 2.0]:
     s = entropy(JK)
     plt.plot(range(len(s)), s, "o-", label="JK=%s" % JK)
-plt.xlabel("orbital")
+plt.xlabel("site")
 plt.ylabel("correlation entropy")
 plt.legend()
 plt.show()

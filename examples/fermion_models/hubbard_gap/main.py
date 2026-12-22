@@ -1,10 +1,12 @@
 # Add the root path of the dmrgpy library
 import os ; import sys ; sys.path.append(os.getcwd()+'/../../../src')
 
-# Gap of the Hubbard chain at half filling, as a function of U,
+# Charge gap of the Hubbard chain at half filling, as a function of U,
 # H = sum_{i,s} c^+_{i,s} c_{i+1,s} + h.c. + U sum_i (n_i - 1)^2.
 # For U>0 a Mott gap opens, which transport or tunneling spectroscopy measures.
-# The gap is E(N+1) + E(N-1) - 2 E(N), computed with DMRG.
+# The gap is E(N+1) + E(N-1) - 2 E(N), computed with DMRG. At U=0 it is
+# the level spacing of the short chain. Note that get_gap() is another
+# quantity, the lowest excitation, which at large U is a spin excitation.
 import numpy as np
 from dmrgpy import fermionchain
 
@@ -21,15 +23,17 @@ def gap(U):
         d = fc.N[2*i] + fc.N[2*i+1]
         h = h + U*(d*d - 2*d) # Hubbard term
     fc.set_hamiltonian(h)
-    fc.maxm = 40 # bond dimension
-    fc.nsweeps = 10 # number of DMRG sweeps
-    return fc.get_gap(mode="DMRG")
+    fc.maxm = 64 # bond dimension
+    fc.nsweeps = 20 # number of DMRG sweeps
+    # energies to add and to remove one electron, E(N+1)-E(N) and E(N-1)-E(N)
+    return fc.get_charge_gap(d=1) + fc.get_charge_gap(d=-1)
 
-us = np.linspace(0.0, 10.0, 8)
+us = np.linspace(0.0, 10.0, 6)
 gs = [gap(u) for u in us]
+print("U =", us, "charge gap =", np.round(gs, 4))
 
 import matplotlib.pyplot as plt
 plt.plot(us, gs, marker="o")
 plt.xlabel("Hubbard U")
-plt.ylabel("gap")
+plt.ylabel("charge gap")
 plt.show()

@@ -4,8 +4,10 @@ import os ; import sys ; sys.path.append(os.getcwd()+'/../../../src')
 # Local spin spectrum of the S=1/2 Heisenberg chain,
 # S(w) = sum_n |<n|Sx_0|GS>|^2 delta(w - E_n + E_0).
 # The peaks are the spin excitations seen in inelastic neutron scattering.
-# We compute it with the correction vector method (CVM) and compare it
-# with the kernel polynomial method (KPM).
+# The correction vector method (CVM) solves the linear system
+# (w + E_0 + i delta - H)|x> = Sx_0|GS> at every energy w, and gives
+# Lorentzians of half width delta. We compare it with the kernel polynomial
+# method (KPM), whose peaks have another shape.
 import numpy as np
 from dmrgpy import spinchain
 
@@ -20,7 +22,7 @@ sc.set_hamiltonian(h)
 sc.maxm = 10 # bond dimension
 sc.nsweeps = 10 # number of DMRG sweeps
 sc.kpmmaxm = 10 # bond dimension of KPM
-sc.cvm_tol = 1e-3 # tolerance of CVM
+sc.cvm_maxm = 10 # bond dimension of the correction vector
 
 es = np.linspace(-0.5, 4.5, 100) # energies
 name = (sc.Sx[0], sc.Sx[0]) # the two operators of the correlator

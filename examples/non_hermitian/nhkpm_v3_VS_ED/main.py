@@ -1,9 +1,10 @@
 # Add the root path of the dmrgpy library
 import os ; import sys ; sys.path.append(os.getcwd()+'/../../../src')
 
-# Dynamical correlator <N_0(z) N_0> of a non-Hermitian fermion chain
-# (staggered imaginary potential), computed with the non-Hermitian kernel
-# polynomial method (NH-KPM) on the biorthogonal ground state.
+# Dynamical correlator of a non-Hermitian fermion chain (staggered imaginary
+# potential) with the non-Hermitian kernel polynomial method (NH-KPM). It is
+# a density in the complex plane, <L|N_0 delta^2(z - H) N_0|R>, with L and R
+# the left and right ground states, on the line z = E_0 + w + i delta.
 # We compare exact diagonalization (ED) with DMRG (ITensor v3).
 import numpy as np
 from dmrgpy import fermionchain
@@ -29,12 +30,12 @@ fc = chain()
 e2, y2 = fc.get_dynamical_correlator(mode="DMRG", name=[fc.N[0], fc.N[0]], **kw)
 diff = np.max(np.abs(y1-y2))
 print("Max difference =", diff)
-assert diff < 1e-6
+assert diff < 1e-7
 
 import matplotlib.pyplot as plt
 plt.plot(e1, y1.real, linewidth=4, label="ED")
 plt.plot(e2, y2.real, "--", linewidth=2, label="DMRG")
 plt.xlabel("frequency")
-plt.ylabel("Re <N_0(z) N_0>")
+plt.ylabel("Re <N_0 delta^2(z-H) N_0>")
 plt.legend()
 plt.show()

@@ -2,9 +2,11 @@
 import os ; import sys ; sys.path.append(os.getcwd()+'/../../../src')
 
 # Spin spectrum of an S=1 Heisenberg chain at zero and at finite
-# temperature, S(w) = sum_nm (p_n - p_m) |<m|Sz_i|n>|^2 delta(w - E_m + E_n).
+# temperature, S(w) = sum_nm p_n |<m|Sz_i|n>|^2 delta(w - E_m + E_n), with
+# p_n = exp(-E_n/T)/Z the probability of the state n.
 # At finite T excited states are populated, so new peaks appear at low
-# energy. This is what inelastic neutron scattering sees on warming.
+# energy, also at w = 0 and w < 0. This is what inelastic neutron
+# scattering sees on warming.
 # The finite temperature calculation is done with exact diagonalization.
 import numpy as np
 from dmrgpy import spinchain

@@ -2,7 +2,9 @@
 import os ; import sys ; sys.path.append(os.getcwd()+'/../../../src')
 
 # Distribution of the magnetization M = (1/n) sum_i Sz_i in the ground
-# state of a transverse field Ising chain, P(m) = sum_n |<n|M|GS>|^2 delta(m - m_n).
+# state of a transverse field Ising chain,
+# P(m) = sum_n |<n|GS>|^2 delta(m - m_n), with M|n> = m_n|n>.
+# It is a probability distribution, so its integral is one.
 # We compute it with the kernel polynomial method (KPM): first the Chebyshev
 # moments, then we rebuild the function from them with a chosen kernel.
 import numpy as np

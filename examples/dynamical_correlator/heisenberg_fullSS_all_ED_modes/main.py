@@ -2,9 +2,9 @@
 import os ; import sys ; sys.path.append(os.getcwd()+'/../../../src')
 
 # Spin spectrum of a ring of three S=1/2 spins with Heisenberg exchange.
-# We add the three components, S(w) = sum_a <S^a_i S^a_i>(w), and compute
-# it with three different ED methods (CVM, INV and ED). They must give
-# the same spectrum.
+# We average the three components, S(w) = 1/3 sum_a <S^a_i S^a_i>(w), and
+# compute it with three different ED methods (CVM, INV and ED). They must
+# give the same spectrum.
 import numpy as np
 from dmrgpy import spinchain
 from dmrgpy.dynamicstk import spincorrelators

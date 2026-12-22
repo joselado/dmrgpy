@@ -1,7 +1,7 @@
 # Add the root path of the dmrgpy library
 import os ; import sys ; sys.path.append(os.getcwd()+'/../../../src')
 
-# Real-time correlator <Cdag_0(0) N_0(t)> of a fermionic chain with
+# Density on site 0 after we add a fermion there, <C_0 N_0(t) Cdag_0>, with
 # tevol_method="AUTO". It uses the fast TEBD propagator when H has only
 # nearest-neighbor terms, and falls back to TDVP when it has a longer
 # range hopping. We add one hopping between sites 0 and 2 and compare
@@ -32,6 +32,6 @@ import matplotlib.pyplot as plt
 plt.plot(ts, np.real(tdvp), linewidth=4, label="TDVP")
 plt.plot(ts, np.real(auto), "--", linewidth=2, label="AUTO")
 plt.xlabel("time")
-plt.ylabel("Re <Cdag_0(0) N_0(t)>")
+plt.ylabel("Re <C_0 N_0(t) Cdag_0>")
 plt.legend()
 plt.show()

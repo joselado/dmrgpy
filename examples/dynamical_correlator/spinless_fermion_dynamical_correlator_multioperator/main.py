@@ -1,9 +1,10 @@
 # Add the root path of the dmrgpy library
 import os ; import sys ; sys.path.append(os.getcwd()+'/../../../src')
 
-# Spectral function A(w) = sum_n |<n|Cdag_i|GS>|^2 delta(w - E_n + E_0)
+# Spectral function A(w) = sum_n |<n|C_i|GS>|^2 delta(w - E_n + E_0)
 # of a chain of spinless fermions, H = sum_i Cdag_i C_{i+1} + h.c.
-# It is the local density of states that STM would measure.
+# Here w is the energy to take one fermion out of the chain, so A(w) is the
+# local density of the occupied states, as in STM or photoemission.
 # We compute it with DMRG and compare it with exact diagonalization (ED).
 import numpy as np
 from dmrgpy import fermionchain

@@ -1,7 +1,7 @@
 # Add the root path of the dmrgpy library
 import os ; import sys ; sys.path.append(os.path.join(os.path.dirname(__file__), "..", "..", "..", "src"))
 
-# Four-point correlator tensor <C^dag_i C^dag_j C_k C_l> of a spinful
+# Four-point correlator tensor <C^dag_i C_j C^dag_k C_l> of a spinful
 # Hubbard chain in its ground state. The method ctmode="fold" evaluates
 # each element as a local operator, and "explicit" builds the full MPO of
 # each element. Both give the same tensor, and "fold" is much faster.

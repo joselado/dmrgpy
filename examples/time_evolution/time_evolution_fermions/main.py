@@ -1,9 +1,10 @@
 # Add the root path of the dmrgpy library
 import os ; import sys ; sys.path.append(os.getcwd()+'/../../../src')
 
-# Time dependent correlator <A(t) B(0)> = <GS| A(t) B |GS> for the spinless
-# fermion chain with nearest neighbor repulsion V, with A = c^dag_0 and
-# B = n_0. We compute it with DMRG and compare with exact diagonalization.
+# We add a fermion on site 0 of a spinless fermion chain with nearest
+# neighbor repulsion V, and follow the density on that site in time,
+# <GS| A^dag B(t) A |GS> with A = c^dag_0 and B = n_0. The state A|GS> is
+# not normalized. We compute it with DMRG and with exact diagonalization.
 import numpy as np
 from dmrgpy import fermionchain, timedependent
 
@@ -30,6 +31,6 @@ plt.plot(t1, np.real(y1), "--", linewidth=2, label="DMRG, real part")
 plt.plot(t2, np.imag(y2), linewidth=4, label="ED, imaginary part")
 plt.plot(t1, np.imag(y1), "--", linewidth=2, label="DMRG, imaginary part")
 plt.xlabel("time")
-plt.ylabel("<A(t) B(0)>")
+plt.ylabel("<A^dag B(t) A>")
 plt.legend()
 plt.show()

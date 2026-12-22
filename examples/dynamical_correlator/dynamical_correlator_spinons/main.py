@@ -3,8 +3,8 @@ import os ; import sys ; sys.path.append(os.getcwd()+'/../../../src')
 
 # Spinon chain: a Heisenberg chain written with spinon operators, which
 # are fermions with one particle per site. We compute the spectral
-# function A(w) = sum_n |<n|Cdag_up,0|GS>|^2 delta(w - E_n + E_0),
-# which is the weight a tunneling electron or a spinon probe would see.
+# function A(w) = sum_n |<n|C_up,0|GS>|^2 delta(w - E_n + E_0),
+# the spectrum after we take one spinon out of the first site.
 import numpy as np
 from dmrgpy import fermionchain
 
