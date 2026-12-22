@@ -490,11 +490,8 @@ def MO2matrix(MO,obj):
     # This is a consumption point (like write()/to_terms()), so drop
     # near-zero-coefficient terms here too -- e.g. the "0*identity()"
     # placeholder that "0 + MultiOperator" (the "h = 0; h = h + term"
-    # idiom used pervasively across this codebase) creates via __radd__.
-    # Without this, a term naming an operator/site combination that was
-    # never registered with obj (e.g. Parafermionic_Chain's ED backend
-    # has no ("Id",1) entry) crashes get_operator() below even though
-    # its contribution is exactly zero.
+    # idiom used pervasively across this codebase) creates via __radd__,
+    # which would cost a full-space matrix for a contribution of zero.
     for iop in _filter_small(MO.op): # loop over components
         if len(iop)==1: # a bare number times the identity
             otmp = iop[0]*Id

@@ -128,12 +128,7 @@ class SpinTwoSite(SiteType):
         "projZ0": build_matrix(5, [(3, 3, 1)]),
         "projDni": build_matrix(5, [(4, 4, 1)]),
         "projDn": build_matrix(5, [(5, 5, 1)]),
-        # Transcribed verbatim from itensor/mps/sites/spintwo.h, including
-        # its own "Op.set(Dn,DniP,6)" entry (off-diagonal Dn->Dni, not
-        # Dn->Dn) -- an apparent typo in vendored upstream ITensor v3 code,
-        # not touched here per CLAUDE.md's "preserve pre-existing quirks
-        # rather than silently fix them" convention for ported code. dmrgpy
-        # itself never requests "S2" (only Sz/Sx/Sy/Sp/Sm reach the Python
-        # API, see operatornames.py), so this is inert either way.
-        "S2": build_matrix(5, [(1, 1, 6), (2, 2, 6), (3, 3, 6), (4, 4, 6), (5, 4, 6)]),
+        # S(S+1) = 6 on every state. spintwo.h has its last entry off the
+        # diagonal, at (Dn,Dni)
+        "S2": build_matrix(5, [(1, 1, 6), (2, 2, 6), (3, 3, 6), (4, 4, 6), (5, 5, 6)]),
     }

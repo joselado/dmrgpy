@@ -37,6 +37,10 @@ class Parafermion_Chain(edchain.EDchain):
         self.Taud = MBO.Taud
         self.Psi = MBO.Psi
         self.Psid = MBO.Psid
+    def get_operator(self,name,i=0):
+        """As EDchain.get_operator, with "Id", the factor of a constant"""
+        if type(name)==str and name=="Id": return self.get_identity()
+        return super().get_operator(name,i=i)
     def test(self):
         test_commutation(self)
 

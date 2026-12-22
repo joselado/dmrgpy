@@ -180,6 +180,7 @@ class Fermionic_Chain(Many_Body_Chain):
             MBf = mbfermion.MBFermion(self.ns) # create object
             from .entanglement import _modes_per_site
             MBf.modes_per_site = _modes_per_site(self) # modes of C per site
+            MBf.levels_per_string = 1 # F[i] is the string of level i
             MBf.add_multioperator(self.hamiltonian) # add the Hamiltonian
             self._apply_sector_to_ed(MBf) # conserved sector, if any
             self.ED_obj = MBf # store the object
@@ -645,6 +646,7 @@ class Spinful_Fermionic_Chain_Native(KondoSpectrumMixin,KondoScreeningMixin,ESRS
         from .pyfermion import mbfermion
         MBf = mbfermion.MBFermion(2*len(self.Cup))
         MBf.modes_per_site = 2 # up and down
+        MBf.levels_per_string = 2 # F of a site is the parity of both levels
         MBf.add_multioperator(self.hamiltonian)
         self._apply_sector_to_ed(MBf) # conserved sector, if any
         self.ED_obj = MBf

@@ -76,9 +76,11 @@ def name2MO(name,self):
     elif name=="Sz": return self.Sz
     # Sp/Sm have no native backend operator name (unlike Sx/Sy/Sz), so build
     # them from Sx/Sy on the fly: S+ = Sx + i*Sy, S- = Sx - i*Sy (matching
-    # the Sp<->Sm dagger convention in multioperator.py's _dagger_name)
-    elif name=="Sp": return [self.Sx[i]+1j*self.Sy[i] for i in range(self.ns)]
-    elif name=="Sm": return [self.Sx[i]-1j*self.Sy[i] for i in range(self.ns)]
+    # the Sp<->Sm dagger convention in multioperator.py's _dagger_name). One
+    # per entry of Sx, which is an orbital on a chain with several physical
+    # sites per orbital, not one per physical site
+    elif name=="Sp": return [x+1j*y for x,y in zip(self.Sx,self.Sy)]
+    elif name=="Sm": return [x-1j*y for x,y in zip(self.Sx,self.Sy)]
     else:
         raise ValueError("Unrecognized operator name "+str(name))
 

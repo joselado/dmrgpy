@@ -1,8 +1,27 @@
 ### functions to compute the fermionic parity
 
-import numpy as np
+from . import multioperator
 
-from .fermionchain import Fermionic_Chain
+FERMIONIC_CODES = (0,1) # site-type codes: a spinless mode, a spinful site
+
+def parity_strings(MBO):
+    """The operators whose product is the fermionic parity (-1)^N, one per
+    fermionic site of a chain, or per mode of an ED object. They are built
+    from the site types: the attribute F of a chain may be another
+    operator (the f orbitals of Spinful_F_Fermionic_Chain)."""
+    from .pyfermion.mbfermion import MBFermion
+    from .edtk.mixededchain import MixedSpinFermionED
+    if isinstance(MBO,MBFermion): # one level per mode, on every chain
+        return [1 - 2*multioperator.obj2MO([["N",k]]) for k in range(MBO.n)]
+    if isinstance(MBO,MixedSpinFermionED): codes = MBO.site_types
+    else: codes = getattr(MBO,"sites",[])
+    out = [multioperator.obj2MO([["F",i]]) for i,s in enumerate(codes)
+            if s in FERMIONIC_CODES]
+    if not out:
+        raise ValueError("the fermionic parity needs a chain with "
+                "fermionic sites, got %s" % type(MBO).__name__)
+    return out
+
 
 def explicit_parity(wf):
     """Given a wavefunction, compute the parity using
@@ -24,7 +43,7 @@ def fermi_string_parity_iterative_collect(wf):
     an explicit algorithm using Fermi strings"""
     ncut = 40 # perform as many products
     MBO = wf.MBO
-    F = wf.MBO.F # Fermi string operators
+    F = parity_strings(wf.MBO) # Fermi string operators
     wf0 = wf.copy() # make a copy
     ii = 0 # initialize counter
     O = MBO.Id # initialize
@@ -48,7 +67,7 @@ def fermi_string_parity_iterative_collect(wf):
 def fermi_string_parity_iterative(wf):
     """Given a wavefunction, compute the parity using
     an explicit algorithm using Fermi strings"""
-    F = wf.MBO.F # Fermi string operators
+    F = parity_strings(wf.MBO) # Fermi string operators
     wf0 = wf.copy() # make a copy
     for Fi in F: # loop over operators
         wf = Fi*wf # iterate over the wavefunction
@@ -58,7 +77,10 @@ def fermi_string_parity_iterative(wf):
 
 def fermi_string_parity(wf):
     """Create the full parity operator"""
-    F = wf.MBO.F # Fermi string operators
+    from .edtk.edchain import State
+    # an ED state takes the strings one at a time, exactly
+    if isinstance(wf,State): return fermi_string_parity_iterative(wf)
+    F = parity_strings(wf.MBO) # Fermi string operators
     O = 1. # initialize
     for Fi in F: # loop over operators
         O = Fi*O # iterate
@@ -72,7 +94,8 @@ FP_MODES = ("full","iterative")
 
 
 def get_fermionic_parity(wf,fpmode="full",**kwargs):
-    """Expectation value of the fermionic parity operator prod_i F_i.
+    """Expectation value of the fermionic parity operator prod_i F_i,
+    F_i = (-1)^(n_i) over the fermionic sites of the chain.
 
     fpmode="full" builds the whole parity operator and takes one
     <wf|P|wf>; fpmode="iterative" applies the per-site Fermi strings to

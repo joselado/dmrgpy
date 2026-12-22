@@ -35,6 +35,10 @@ class MBFermion(edchain.EDchain):
         self._basis = None
         self._basis_dict = None
         self.nMB = 1<<self.n # dimension of many body hamiltonian
+        # levels under one site index of the Fermi string F: 1 when the
+        # sites of the chain are the levels, 2 on native spinful sites;
+        # None when the builder did not say
+        self.levels_per_string = None
         self._h_mos = [] # the MultiOperators of the Hamiltonian
     def digit_strides(self):
         """Level k is bit k of the basis index"""
@@ -62,7 +66,17 @@ class MBFermion(edchain.EDchain):
             return [[(k,nloc)]]
         if name=="Ntot":
             return [[(level(2*i),nloc)],[(level(2*i+1),nloc)]]
+        if name=="F": return [[(level(k),F) for k in self._string_levels(i)]]
         return None
+    def _string_levels(self,i):
+        """The levels whose parity is F of site i"""
+        m = self.levels_per_string
+        if m is None:
+            if getattr(self,"modes_per_site",1)!=1:
+                raise ValueError("Unrecognised operator F: this ED object "
+                        "does not know which levels a site holds")
+            m = 1
+        return range(m*i,m*i+m)
     @property
     def C(self):
         return [self.get_c(i) for i in range(self.n)]
@@ -169,20 +183,19 @@ class MBFermion(edchain.EDchain):
         d = self.__dict__.setdefault("_n_dict",dict()) # kept, as get_cd
         if i not in d: d[i] = (self.get_cd(i)@self.get_c(i)).tocsc()
         return d[i]
-    def get_correlator(self,name="",pairs=[]):
+    def get_correlator(self,name="",pairs=[],**kwargs):
         """
-        Compute a set of correlators for a wavefunction
+        Compute a set of correlators, of the ground state or of the state
+        (wf=) or temperature (T=) that vev() takes
         """
         namei,namej = operatornames.recognize(name) # get the operator
         out = [] # empty list
-        self.get_gs() # get ground state
         for p in pairs: # loop over pairs
             m = multioperator.MultiOperator(c=1.0)
             m.add_operator(namei,p[0])
             m.add_operator(namej,p[1])
             # in the conserved sector when one is set
-            A = self.operator_matrix(m,name)
-            out.append(algebra.braket_wAw(self.wf0,A))
+            out.append(self.vev(edchain.EDOperator(m,self),**kwargs))
         return np.array(out) # return array
     def excited_vev(self,A,**kwargs):
         m = self.get_operator(A) # return the operator
@@ -211,6 +224,7 @@ class MBFermion(edchain.EDchain):
         elif name=="C": return self.get_c(i)
         elif name=="Id": return self.get_identity()
         elif name=="Cdag": return self.get_cd(i)
+        elif name=="F": return self.full_from_local(self.local_operator("F",i))
         # Flavor-resolved spinful-fermion operators, for cross-checking
         # fermionchain.Spinful_Fermionic_Chain_Native against ED: `i` is a
         # *physical* site index (one native Electron-type site per

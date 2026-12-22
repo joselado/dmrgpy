@@ -90,8 +90,9 @@ from .autompo import AutoMPO, HTerm
 from .sites.base import is_fermionic
 
 from .index import Index
-from .mpscontainer import MPO
+from .mpscontainer import MPO, _link_at
 from .mpsalgebra import sum_many as _mps_sum_many
+from .svd import qr_split
 from .tensor import ITensor
 
 
@@ -457,6 +458,22 @@ def _bond_cutoff_factor(ampo):
     return m*m
 
 
+def _left_canonicalize(mpo):
+    """Move the center of an MPO that is in no gauge from site 1 to its last
+    site, exactly. The bases are those of a QR: no singular value is used
+    here, and nothing is truncated."""
+    n = mpo.length()
+    for i in range(1, n):
+        T, nxt = mpo.A(i), mpo.A(i + 1)
+        link = _link_at(mpo, i, i + 1)
+        Q, R, _ = qr_split(T, [ind for ind in T.inds if ind != link],
+                           orthonormal="left")
+        mpo.set_A(i, Q)
+        mpo.set_A(i + 1, R * nxt)
+    mpo.center = n
+    return mpo
+
+
 def to_mpo(ampo, cutoff=0.0, maxdim=None):
     if not ampo.terms:
         return _zero_mpo(ampo.sites)
@@ -497,10 +514,12 @@ def to_mpo(ampo, cutoff=0.0, maxdim=None):
         # was built 89 to 95 per cent wrong (2026-09-24c audit, finding
         # 13). After an exact left-canonicalizing sweep the return sweep
         # sees true operator-Schmidt values, in which a dead channel has
-        # zero weight; the final bond dimension is unchanged.
+        # zero weight; the final bond dimension is unchanged. The exact
+        # sweep needs only a basis, so it takes a QR, which is cheaper than
+        # an SVD on the wide bonds of a long-range operator.
         f = _bond_cutoff_factor(ampo)
         if f < 1.0 and cutoff > 0.0:
             cutoff = min(cutoff, max(cutoff*f, MPO_CUTOFF_FLOOR))
-        result.position(result.length(), cutoff=0.0)
+        _left_canonicalize(result)
         result.position(1, cutoff=cutoff, maxdim=maxdim)
     return result

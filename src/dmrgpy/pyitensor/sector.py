@@ -82,6 +82,7 @@ did not converge (2026-12-06 hole hunt, finding nh-1).
 
 import numpy as np
 
+from .autompo import HTerm
 from .index import Index
 from .mpscontainer import MPO, MPS
 from .tensor import ITensor
@@ -154,24 +155,23 @@ def expand_xy_terms(sites, terms):
 
 def combine_terms(terms):
     """Sum the coefficients of identical operator strings and drop the ones
-    that cancel, keeping first-appearance order otherwise. Two strings
-    count as identical only if their (name,site) factor *sequences* match
-    exactly: no reordering is attempted, since that would mean tracking
-    fermionic anticommutation signs, and every term list dmrgpy's
-    MultiOperator produces already comes out in ascending site order (so
-    the Sx.Sx/Sy.Sy pair this exists to cancel does line up). Mirrors
-    mo_terms.h's combine_terms()."""
+    that cancel, keeping first-appearance order otherwise. The factors of
+    each term are sorted by site first, the order on one site kept and the
+    coefficient signed for every two fermionic factors exchanged
+    (HTerm.from_factors), so that Sx(i)Sy(j) and Sy(j)Sx(i) line up.
+    Mirrors mo_terms.h's combine_terms()."""
     maxabs = max([abs(complex(c)) for c, _ in terms], default=0.0)
     tol = _COMBINE_TOL * maxabs
     seen, out = {}, []
     for coef, factors in terms:
-        key = tuple((name, site) for name, site in factors)
+        term = HTerm.from_factors(coef, factors)
+        key = tuple(term.ops)
         if key in seen:
             i = seen[key]
-            out[i] = (out[i][0] + complex(coef), out[i][1])
+            out[i] = (out[i][0] + term.coef, out[i][1])
         else:
             seen[key] = len(out)
-            out.append((complex(coef), list(factors)))
+            out.append((term.coef, list(term.ops)))
     return [(c, f) for c, f in out if abs(c) > tol]
 
 

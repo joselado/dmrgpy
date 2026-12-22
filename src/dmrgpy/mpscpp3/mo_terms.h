@@ -216,13 +216,29 @@ expand_xy_terms(SiteSet const& sites, std::vector<MOTerm> const& terms)
     return out;
     }
 
+// The term with its factors in ascending site order, factors of one site in
+// the order they were written, by HTerm::add(): the coefficient takes a sign
+// for every two fermionic factors (a name that starts with C) exchanged.
+MOTerm inline
+sort_by_site(MOTerm const& t)
+    {
+    auto before = [](OpFactor const& a, OpFactor const& b) { return a.site < b.site; };
+    if (std::is_sorted(t.factors.begin(),t.factors.end(),before)) return t;
+    HTerm h;
+    h.coef = t.coef;
+    for (auto const& f : t.factors) h.add(f.name,f.site);
+    MOTerm out;
+    out.coef = h.coef;
+    out.factors.reserve(h.ops.size());
+    for (auto const& st : h.ops) out.factors.push_back(OpFactor{st.op,st.i});
+    return out;
+    }
+
 // Sum the coefficients of identical operator strings and drop the ones that
-// cancel, keeping first-appearance order otherwise. Two strings count as
-// identical only if their (name,site) factor *sequences* match exactly: no
-// reordering is attempted, since that would mean tracking fermionic
-// anticommutation signs, and every term list dmrgpy's MultiOperator produces
-// already comes out in ascending site order (so the Sx.Sx/Sy.Sy pair this
-// exists to cancel does line up).
+// cancel, keeping first-appearance order otherwise. The factors are sorted by
+// site first (sort_by_site), so that Sx(i)Sy(j) and Sy(j)Sx(i) line up: in a
+// Dzyaloshinskii-Moriya term the S+S+ and S-S- strings cancel only then. Two
+// factors on one site are never exchanged.
 std::vector<MOTerm> inline
 combine_terms(std::vector<MOTerm> const& terms)
     {
@@ -235,8 +251,9 @@ combine_terms(std::vector<MOTerm> const& terms)
     std::map<Key,size_t> seen; // key -> index into out
     std::vector<MOTerm> out;
     out.reserve(terms.size());
-    for (auto const& t : terms)
+    for (auto const& written : terms)
         {
+        auto t = sort_by_site(written);
         Key key;
         key.reserve(t.factors.size());
         for (auto const& f : t.factors) key.emplace_back(f.name,f.site);

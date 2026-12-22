@@ -32,14 +32,15 @@ from . import multioperator
 
 # Name of the transpose of each single-site operator name, with the sign
 # it carries: Sy and ISy are antisymmetric matrices in the S^z basis, the
-# ladder operators transpose into each other, and every name listed as
-# symmetric is a real symmetric matrix on every spin and boson site.
+# ladder operators transpose into each other, P = i(Adag-A) is
+# antisymmetric in the number basis, and every name listed as symmetric is
+# a real symmetric matrix on every spin and boson site.
 _TRANSPOSE = {"Sy": (-1.0, "Sy"), "ISy": (-1.0, "ISy"),
               "Sp": (1.0, "Sm"), "Sm": (1.0, "Sp"),
               "S+": (1.0, "S-"), "S-": (1.0, "S+"),
-              "A": (1.0, "Adag"), "Adag": (1.0, "A")}
+              "A": (1.0, "Adag"), "Adag": (1.0, "A"), "P": (-1.0, "P")}
 _SYMMETRIC = {"Id", "Sx", "Sz", "Sx2", "Sy2", "Sz2", "S2", "N", "Nb",
-              "projUp", "projDn", "projUpi", "projDni", "projZ0"}
+              "X", "projUp", "projDn", "projUpi", "projDni", "projZ0"}
 _PROJECTOR = re.compile(r"^N\d+$")
 
 

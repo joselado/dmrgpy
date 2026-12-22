@@ -2055,6 +2055,12 @@ class Many_Body_Chain():
   def get_operator(self,name,i=None):
       """Return a certain multioperator"""
       from . import multioperator
+      if name=="S2":
+          # S(S+1) on a spin site: the spin-2 site headers of v3 and v2
+          # have a wrong last entry
+          s = getattr(self,"sites",[])
+          if isinstance(i,(int,np.integer)) and 0<=i<len(s) and 2<=s[i]<=6:
+              return (s[i]**2-1)/4.*multioperator.obj2MO([["Id",i]])
       return multioperator.obj2MO([[name,i]]) # return operator
 
 

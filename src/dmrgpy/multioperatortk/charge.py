@@ -71,9 +71,10 @@ def terms_charge(sites, terms, names):
     backend builds, and the string operator `F` is diagonal, so it adds
     nothing to the charge and the answer is the same either way.
 
-    Terms are expanded (Sx/Sy -> S+/S-) and combined before being judged,
-    so an operator that conserves a quantity only as a sum of terms is
-    recognized as conserving it.
+    Terms are expanded (Sx/Sy -> S+/S-) and combined, with the factors of
+    each one sorted by site, before being judged, so an operator that
+    conserves a quantity only as a sum of terms is recognized as conserving
+    it, whatever the order its products are written in.
     """
     from ..pyitensor.sector import combine_terms, expand_xy_terms, op_charge
     names = tuple(names)
