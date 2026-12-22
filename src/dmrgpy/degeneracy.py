@@ -137,7 +137,10 @@ def gs_degeneracy_simple(self,dmode="real",tol=DEGENERACY_TOL,
 
 def eigenvalue_degeneracy(self,A,e,n=3,emode="real",delta=1e-2):
     """Given an operator and a certain eigenvalue, estimate
-    what is the degeneracy.
+    what is the degeneracy: sum_i exp(-(d_i/delta)^4), with d_i the
+    distance of the real parts to the level found nearest the target e,
+    so a level within about delta/2 counts as one and one beyond 2*delta
+    as zero.
 
     For a non-Hermitian A the count is that of the n+2 levels nearest the
     target e, so e has to lie on the real line of the level and close to
@@ -163,10 +166,10 @@ def eigenvalue_degeneracy(self,A,e,n=3,emode="real",delta=1e-2):
         es,ws = shift_invert_excited_states(self,A,e=e,delta=delta,nwf=n+2,
             maxiter=20,verbose=getattr(self,"verbose",0))
         if emode=="real":
-            emin = np.min(es.real) # ground state energy
-            des = np.abs(es.real-emin)**2 # distance to the minimum energy
+            e0 = es[np.argmin(np.abs(es-e))].real # the level of the target
+            des = np.abs(es.real-e0) # distance to that level
         else: raise ValueError("Unknown emode %s" % (emode,))
-        deg = np.sum(np.exp(-(des/delta)**2)) # return degeneracy
+        deg = np.sum(np.exp(-(des/delta)**4)) # return degeneracy
         if deg<n: break # consider it done
         n = n + 1 # add one
     return deg
@@ -178,21 +181,19 @@ def eigenvalue_degeneracy(self,A,e,n=3,emode="real",delta=1e-2):
 
 
 def pole_eigenvalue_degeneracy(self,A,e,delta=1e-1,**kwargs):
-    """Compute the degeneracy of an eigenvalue using Cauchy's theorem"""
-    # delta controls the "radious" of the area in the complex plane
+    """Compute the degeneracy of an eigenvalue using Cauchy's theorem:
+    the number of eigenvalues inside the circle of radius delta around e.
+    A level at distance x from e, outside the circle, adds an error of
+    about (delta/x)^20"""
     B = A - e # shift to the origin, so that the poles are there
-    thetas = np.linspace(0.,1.,20) # angles around the origin
+    # angles around the origin; the end point is the first one again
+    thetas = np.linspace(0.,1.,20,endpoint=False)
     zs = delta*np.exp(1j*2*np.pi*thetas) # complex number
     fs = [self.inverse_trace(B-z,delta=1e-3,**kwargs) for z in zs] # function
     ldim = self.get_logdimension() # return the dimensionality of the problem
     fs = np.array(fs) # convert to array
     intz = np.sum(fs*zs)/len(fs) # integral
     pole = -intz # compute pole
-    nt = len(zs) # number of thetas
-    dzs = [zs[(i+1)%nt] - zs[(i-1)%nt] for i in range(len(zs))] # finite differences
-    pole2 = 1j*np.sum(fs*dzs)/4./np.pi # integral, but now with finite difference
-#    print(pole,pole2)
-    #pole = (pole + pole2)*np.exp(ldim)/2. # return the value of the pole
     pole = pole*np.exp(ldim) # return the value of the pole
     return pole
 

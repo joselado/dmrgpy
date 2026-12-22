@@ -18,6 +18,10 @@ def sector_gap(self,A,d=1.,lagrange=1.0,info=False,mode="DMRG"):
     minus the ground-state energy of h0. mode="DMRG"|"ED" picks the solver
     of both solves.
 
+    A degenerate ground level can hold several eigenvalues of A, and <A>
+    of the state returned is then no eigenvalue. The call warns, and the
+    gap is the lowest energy of the sector reached minus E0.
+
     lagrange is doubled while <A> misses the target, up to
     PENALTY_SCALE_LIMIT times the energy scale of h0, where the target
     sector of a conserved charge with integer spectrum is already the
@@ -25,6 +29,13 @@ def sector_gap(self,A,d=1.,lagrange=1.0,info=False,mode="DMRG"):
     mbo = self.copy() # copy the object
     e0 = mbo.gs_energy(mode=mode) # ground state energy
     n0 = mbo.vev(A,mode=mode).real # expectation value in the ground state
+    var = mbo.vev(A*A,mode=mode).real-n0**2 # zero for an eigenstate of A
+    if var>MIXED_N_TOL:
+        warnings.warn("sector_gap: the ground state is not an eigenstate of "
+                "A (<A> = %.6g, variance %.3g), so its sector is ambiguous: "
+                "the ground level is degenerate between sectors, A does not "
+                "commute with H, or the solve did not converge"
+                % (n0,var),stacklevel=2)
     return _penalty_gap(mbo,A,n0,e0,d,lagrange,info,mode)
 
 
@@ -35,7 +46,10 @@ def _penalty_gap(mbo,A,n0,e0,d,lagrange,info,mode):
     h0 = mbo.hamiltonian # get the Hamiltonian
     # the scale of h0, read before the penalty is added to it
     lam_max = PENALTY_SCALE_LIMIT*groundstate.energy_scale(mbo,e0)
-    e1 = _penalty_energy(mbo,h0,A,n0+d,lagrange,lam_max,info,mode)
+    _penalty_energy(mbo,h0,A,n0+d,lagrange,lam_max,info,mode)
+    # <h0> and not the energy of the penalized H, which holds the penalty
+    # when n0+d is not exactly an eigenvalue of A
+    e1 = mbo.vev(h0,mode=mode).real
     return float(np.real(e1-e0)) # return the energy difference
 
 
@@ -65,8 +79,8 @@ def _penalty_energy(mbo,h0,A,target,lagrange,lam_max,info,mode):
 # Two particle numbers belong to the ground level of charge_gap when their
 # lowest energies differ by at most this fraction of the energy scale of H.
 DEGENERACY_TOL = 1e-6
-# <N> of the ground state farther than this from an integer means that the
-# state mixes particle numbers.
+# <N> of the ground state farther than this from an integer (charge_gap), or
+# a variance of A above it (sector_gap), means that the state mixes sectors.
 MIXED_N_TOL = 1e-3
 
 

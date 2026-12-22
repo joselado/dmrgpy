@@ -20,6 +20,11 @@ _COMPONENT_INDEX = {n:k for k,n in enumerate(_COMPONENTS)}
 # dimensionless and is compared against _tol itself.
 _tol = 1e-10
 
+# Field on a site, relative to the largest coefficient of the Hamiltonian,
+# below which its moment is taken from the solver and not from the formula of
+# a free spin in a field.
+_FIELD_TOL = 1e-6
+
 
 def _scale(*coefficients):
     """The largest magnitude among the given coefficient arrays, lists
@@ -140,6 +145,16 @@ def _mean_field_hamiltonian(sc,bonds,b,const,hmf,p):
     return h
 
 
+def _product_state_moments(S,f,scale):
+    """<S_i> = -S_i f_i/|f_i| in the ground state of sum_i f_i.S_i, which is
+    a product of coherent states. None when the formula does not fix it: a
+    site whose field vanishes, or a complex field."""
+    if np.max(np.abs(f.imag))>_tol*scale: return None
+    norm = np.linalg.norm(f.real,axis=1)
+    if np.min(norm)<=_FIELD_TOL*scale: return None
+    return -S[:,None]*f.real/norm[:,None]
+
+
 def spinchain_meanfield(sc,p=0.0,mix=0.9,m0=None,maxerror=1e-06,
         maxite=1000,mixmode="default",**kwargs):
     """Mean field calculation of a spin chain,
@@ -162,7 +177,9 @@ def spinchain_meanfield(sc,p=0.0,mix=0.9,m0=None,maxerror=1e-06,
     Hamiltonian).
 
     p: the weight of the original exchange kept in the Hamiltonian, so
-        that p=0 is the pure mean-field decoupling (default 0).
+        that p=0 is the pure mean-field decoupling (default 0). At p=0 the
+        spins are free in their fields, so the loop uses their known
+        moments and solves the chain once, at the end.
     m0: the starting magnetization, one 3-vector per site (default
         random).
     mix: the weight of the new magnetization in each step (default 0.9).
@@ -204,10 +221,22 @@ def spinchain_meanfield(sc,p=0.0,mix=0.9,m0=None,maxerror=1e-06,
         sc.gs_energy(**kwargs) # perform calculation
         mnew = np.array(sc.get_magnetization(**kwargs)).transpose()
         return mnew,sc # return new magnetization
+    dims = np.array([int(d) for d in sc0.sites]) # 2S+1 on a spin site
+    # a conserved sector constrains the spins, which are then not free
+    free = (abs(p)<=_tol and np.all(dims>=2)
+            and not getattr(sc0,"conserved_sector",None))
+    def get_new_moments(mold):
+        """New magnetization, and the chain when it had to be solved"""
+        if free:
+            f = b+_weiss_field(J,np.array(mold,dtype=np.complex128))
+            mnew = _product_state_moments((dims-1)/2.,f,_scale(b,J))
+            if mnew is not None: return mnew,None
+        return get_new(mold)
     if mixmode=="default": # mixing scheme
       sc = sc0
       for ite in range(maxite):
-          mnew,sc = get_new(mold) # new magnetization
+          mnew,sc = get_new_moments(mold) # new magnetization
+          last = mold # the magnetization behind sc
           error = np.sum(np.abs(mnew-mold)) # error, before mixing
           mold = mix*mnew + (1.0-mix)*mold # mix for the next iteration
           if error<maxerror: break
@@ -215,11 +244,11 @@ def spinchain_meanfield(sc,p=0.0,mix=0.9,m0=None,maxerror=1e-06,
       else:
           print("WARNING: mean field did not converge in",maxite,
                 "iterations, last error",error)
+      if sc is None: sc = get_new(last)[1] # the chain of the last iteration
     elif mixmode=="broyden": # mixing scheme
         from scipy.optimize import broyden1
         def fopt(mold): # function to optimize
-          mnew,sc = get_new(mold) # new magnetization
-          return mnew - mold
+          return get_new_moments(mold)[0] - mold
         try: mnew = broyden1(fopt,mold,maxiter=20)
         except: return spinchain_meanfield(sc0,p=p,mix=mix,m0=mold,
                 maxerror=maxerror,maxite=maxite,**kwargs)

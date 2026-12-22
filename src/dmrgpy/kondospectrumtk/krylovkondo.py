@@ -48,9 +48,9 @@ eigenbasis.
 """
 import numpy as np
 import scipy.sparse as sp
-import scipy.sparse.linalg as sla
 
 from . import conductance
+from ..algebra import algebra
 
 # The relative Boltzmann weight below which an initial state is dropped.
 # Every term is linear in the weights, so the dropped states change dI/dV
@@ -170,9 +170,7 @@ def low_states(H, kT, p_cut=P_CUT, tol_degenerate=0.):
     if dim > DENSE_DIM:
         k = min(K0, dim - 2)
         while k <= dim//3:
-            w, v = sla.eigsh(H, k=k, which="SA", tol=0.)
-            o = np.argsort(w)
-            w, v = w[o], v[:, o]
+            w, v = algebra.hermitian_edge(H, k=k)
             if done(w):
                 return w, v
             k = int(1.6*k) + 1

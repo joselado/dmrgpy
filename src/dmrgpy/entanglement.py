@@ -17,6 +17,19 @@ def _modes_per_site(self):
     return getattr(self,"modes_per_site",1)
 
 
+def _hermitian_correlation_matrix(self,**kwargs):
+    """The correlation matrix for the readers of its natural occupations.
+    The thermal average of a non-Hermitian H gives a matrix that is not
+    Hermitian, whose orbitals and occupations between 0 and 1 do not
+    exist; eigh would read its lower triangle only."""
+    cm = np.asarray(get_correlation_matrix(self,**kwargs))
+    if np.max(np.abs(cm-cm.conj().T),initial=0.)>1e-6:
+        raise ValueError("the correlation matrix is not Hermitian (the "
+                "thermal average of a non-Hermitian Hamiltonian), so it "
+                "has no natural occupations and no correlation entropy")
+    return cm
+
+
 def get_correlation_entropy_density(self,**kwargs):
     """The correlation entropy resolved by site, one entry per site: each
     natural orbital gives its entropy to the sites by its weight on them,
@@ -24,7 +37,7 @@ def get_correlation_entropy_density(self,**kwargs):
     two spins, the particle and the hole part of basis="Nambu") are added.
     With operators= other than the chain's own C, whose entries have no
     site, it is one entry per operator."""
-    cm = get_correlation_matrix(self,**kwargs)
+    cm = _hermitian_correlation_matrix(self,**kwargs)
     ce,ws = lg.eigh(cm) # return eigenvalues
     ws = ws.T # transpose
     # per-mode entanglement entropy of a free-fermion/orbital occupation
@@ -54,7 +67,7 @@ def get_correlation_entropy_density(self,**kwargs):
 
 def get_correlation_eigenvalues(self,**kwargs):
     """Return the correlation eigenvalues"""
-    cm = get_correlation_matrix(self,**kwargs)
+    cm = _hermitian_correlation_matrix(self,**kwargs)
     ce = lg.eigvalsh(cm) # return eigenvalues
     # a sanity check
     if np.max(ce)>1.01: raise RuntimeError("Correlation eigenvalue %g is above 1" % np.max(ce)) # they should be at most 1.
@@ -87,7 +100,7 @@ def get_correlation_entropy_from_wf(self,**kwargs):
 
 def get_correlated_orbitals(self,ordered=True,**kwargs):
     """Return the most correlated orbitals"""
-    cm = get_correlation_matrix(self,**kwargs)
+    cm = _hermitian_correlation_matrix(self,**kwargs)
     es,vs = lg.eigh(cm) # diagonalize
     vs = np.abs(vs.T)**2 # transpose
     esa = np.abs(es-.5)

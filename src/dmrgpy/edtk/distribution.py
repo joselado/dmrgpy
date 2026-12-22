@@ -41,8 +41,8 @@ def distribution_kpm(wf0,X=None,scale=10.0,
     vi = wf0 # first wavefunction
     vj = wf0 # second wavefunction
     if scale is None:
-        emax = slg.eigsh(M,k=1,ncv=20,which="LA")[0] # upper energy
-        emin = slg.eigsh(-M,k=1,ncv=20,which="LA")[0] # upper energy
+        emax = algebra.hermitian_edge(M,which="LA")[0] # upper energy
+        emin = algebra.hermitian_edge(M)[0] # lower energy
         scale = np.max(np.abs([emin,emax]))*2. # compute the scale
     n = int(scale/delta) # number of polynomials
     # dm_vivj_energy returns pi/scale times the density (see its

@@ -29,7 +29,7 @@ def get_dynamical_correlator_spinful(self,name="densitydensity",
     def getd(ii,jj):
         mi,mj= self.N[2*i+ii],self.N[2*j+jj]
         return self.get_dynamical_correlator_spinless(
-            name=(mi,mj)**kwargs)
+            name=(mi,mj),**kwargs)
     def getcdc(ii,jj):
         mi,mj= self.Cdag[2*i+ii],self.C[2*j+jj]
         return self.get_dynamical_correlator_spinless(

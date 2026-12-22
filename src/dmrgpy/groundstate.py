@@ -985,6 +985,56 @@ def hamiltonian_on_session(self):
     return _sent(self,_send_key(self)[0])
 
 
+def constant_free_mpo(self):
+    """The MPO of the chain's Hamiltonian, a MultiOperator, without its
+    constant terms, on a v3 or "python" session that holds it: the one the
+    session solves with when H has no constant, one built from the terms
+    of H otherwise, None when H is only a constant."""
+    h,s = self.hamiltonian,self._session
+    if coefficient_scale(h)[1]==0: return s.hamiltonian_mpo()
+    terms = [t for t in h.to_terms(native_strings=native_strings(self))
+             if any(name!="Id" for (name,_) in t[1])]
+    if not terms: return None
+    s.set_mpomaxm(max(self.maxm,self.mpomaxm))
+    return s.build_operator(terms)
+
+
+def two_layer_variance(session,H,x):
+    """(<(H-E)^2>, E), E = <H>, of the handle x and the MPO H on a session
+    (v3), as <H H> - 2E<H> + E^2 with two layers of H and nothing truncated.
+    Its rounding is that of terms of order E^2."""
+    nrm = session.overlap(x,x).real
+    e = session.overlap_aMb_operator(x,H,x).real/nrm
+    var = session.operator_set_matrix_element([(1.0,[H,H]),(-2.0*e,[H])],
+            e*e,x,x).real/nrm
+    return var,e
+
+
+def session_energy_variance(self,h,wf):
+    """<(H-<H>)^2> of wf, a state of this chain, from the MPO of H that the
+    session holds: no MPO of H-E is built and H is not applied to the state
+    (vev.energy_variance does both). None where this does not apply, and the
+    caller then takes vev.energy_variance: a backend other than v3 and
+    "python", an h that is not the Hermitian MultiOperator the session
+    solves with under the present parameters, and on v3 a variance that is
+    not above the rounding of the contraction (VARIANCE_ROUND_TOL; the
+    "python" session has its own accurate route there)."""
+    if self.itensor_version not in (3,"python") or not _on_session(self):
+        return None
+    if h is None or h is not self.hamiltonian: return None
+    scale = coefficient_scale(h)[0]
+    if not scale: return None # an H set as an MPO, or a constant
+    if not hamiltonian_on_session(self) or not self.is_hermitian(h):
+        return None
+    x = unit_copy(wf).cpp_handle
+    s = self._session
+    if self.itensor_version=="python":
+        return s._energy_fluctuation(x,s.hamiltonian_mpo())
+    from .pyitensor.chain import VARIANCE_ROUND_TOL
+    var,e = two_layer_variance(s,constant_free_mpo(self),x)
+    return var if var>VARIANCE_ROUND_TOL*max(scale,abs(e))**2 else None
+
+
 def _sent(self,key):
     cache = getattr(self,'_session_ham_cache',None)
     return (cache is not None and cache[0] is self._session
@@ -1125,9 +1175,11 @@ def gs_energy_single(self,wf0=None,reconverge=None,maxde=None,maxdepth=5):
       # the variance of the state itself, not of its truncation to maxm
       # (2026-09-24c audit, finding 7), and per site: maxde is a
       # fluctuation per site, while gs_energy_fluctuation() is the total
-      from . import vev as _vev
-      de = np.sqrt(abs(_vev.energy_variance(self,self.hamiltonian,wf=self.wf0)))
-      de = de/self.ns # normalize by the number of sites
+      var = session_energy_variance(self,self.hamiltonian,self.wf0)
+      if var is None:
+          from . import vev as _vev
+          var = _vev.energy_variance(self,self.hamiltonian,wf=self.wf0)
+      de = np.sqrt(abs(var))/self.ns # normalize by the number of sites
       if de>maxde and maxdepth>0: # if a maximum energy fluctuation
           maxm,nsweeps = self.maxm,self.nsweeps
           noise = self.noise

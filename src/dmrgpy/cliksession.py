@@ -27,6 +27,7 @@ folder.
 
 import numpy as np
 
+from .multioperator import identity
 from .pyitensor import clik as _clik
 
 
@@ -36,6 +37,9 @@ class Session:
     def __init__(self, chain, hermitian=True):
         self.chain = chain
         self.hermitian = hermitian
+        # tdvp_arnoldi_step stops at an error relative to its result
+        # (mpscpp3/cbe.h), tdvp_step at an absolute one, see SHIFT_ABOVE
+        self.relative_goal = not hermitian
         self.s = chain._session
         self.maxm = chain.maxm
         self.cutoff = chain.cutoff
@@ -133,17 +137,53 @@ class Session:
         return self.s.sector_identity_mps(q)
 
 
+# ITensor's applyExp and KrylovKit stop at an absolute error, and the norm of
+# their result is about e^{z <G>} times that of the input: with a constant of
+# 100 in G the first iteration already passed, and no step moved the state.
+# So the energy is taken out of G once |z| times it is above this. A step
+# whose goal is relative to its result (ops.relative_goal) only needs the
+# range of a double, clik.SHIFT_ABOVE.
+SHIFT_ABOVE = 1.0
+
+
+class _Centered:
+    """G minus a constant near the energy of the evolved state, for the
+    steps of _step under the MPO G of the MultiOperator Gop. The MPO is
+    built again only when the energy has moved away from its constant."""
+
+    def __init__(self, ops, G, Gop):
+        self.G = self.mpo = G
+        self.Gop = Gop
+        self.constant = 0.0
+        self.above = (_clik.SHIFT_ABOVE
+                      if getattr(ops, "relative_goal", False) else SHIFT_ABOVE)
+
+    def at(self, ops, psi, z):
+        """(MPO of G - e, e) for a step of z from the normalized psi"""
+        e = ops.sandwich(psi, self.G, psi).real
+        if abs(z) * abs(e - self.constant) > self.above:
+            self.mpo = ops.mpo(self.Gop - e * identity())
+            self.constant = e
+        return self.mpo, self.constant
+
+
 def _step(ops, psi, G, z, niter, substeps=1):
     """clik._step on the session: exp(G z)|psi>, normalized, and the log
-    of its norm, as `substeps` TDVP steps."""
+    of its norm, as `substeps` TDVP steps. With ops.centered set (a
+    _Centered of G) the steps run under G minus a constant, whose factor
+    is put back in the log of the norm."""
+    centered = getattr(ops, "centered", None)
     lognorm = 0.0
     for _ in range(substeps):
-        out = ops.step(G, psi, z / substeps, niter)
+        M, e = G, 0.0
+        if centered is not None:
+            M, e = centered.at(ops, psi, z / substeps)
+        out = ops.step(M, psi, z / substeps, niter)
         nrm = ops.norm(out)
         if not np.isfinite(nrm) or nrm == 0:
             return out, np.inf
         psi = ops.scale(out, 1.0 / nrm)
-        lognorm += np.log(nrm)
+        lognorm += np.log(nrm) + np.real(z / substeps) * e
     return psi, lognorm
 
 
@@ -335,6 +375,7 @@ def krylov_spectrum(chain, Gop, hermitian, nk=20, dt=0.5, alpha=None,
     if ops is None:
         ops = Session(chain, hermitian)
     G = ops.mpo(Gop)
+    ops.centered = _Centered(ops, G, Gop)
     deflate = None
     sector = False
     if traceless:

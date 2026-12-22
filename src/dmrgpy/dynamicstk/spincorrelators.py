@@ -2,8 +2,8 @@
 import numpy as np
 
 def get_full_SS_correlator(sc,mode="ED",i=0,j=None,**kwargs):
-    """Return the full SS correlator, summing over ground states
-    and summing over components. Factor out trivial contributions
+    """Return the full SS correlator, averaged over the ground
+    states and over the three components. Factor out trivial contributions
     from the delta function"""
     if mode !="ED":
         raise NotImplementedError("get_full_SS_correlator is only "

@@ -25,7 +25,7 @@ from .mpsalgebra import applyMPO, inner, nmultMPO, BatchedBras
 from .mpsalgebra import sum as mps_sum
 from .mpsalgebra import randomMPS, traceC, mpo_dagger, mpo_is_hermitian
 from .mpsalgebra import _fresh_link_copy, sum_many
-from .mpsalgebra import real_copy, complex_copy_inplace
+from .mpsalgebra import real_copy, complex_copy_inplace, overlap_matrix
 from .metts import metts_thermal_average as _metts_thermal_average
 from .metts import imaginary_time_evolve as _metts_imaginary_time_evolve
 from .metts import metts_dynamical_correlator as _metts_dynamical_correlator
@@ -60,6 +60,14 @@ _EXCITED_SECTOR_TRIES = 10
 # in another sector (H drives the charge away, or the penalty is too weak),
 # and Chain._settle_in_sector raises instead of projecting it back.
 SECTOR_LEAK_RAISE = 0.5
+
+# An energy variance contracted as two layers of H-E is a sum of terms of
+# order S^2, S the larger of |E| and the sum of |coefficients| of H, and its
+# rounding was at most 5e-15 E^2 (3e-11 at E = -81 on v3, 1.4e-17 S^2 on
+# "python" at 24 sites). Below this many S^2 it is read by a route
+# without the cancellation (Chain._energy_fluctuation, and
+# groundstate.session_energy_variance on v3).
+VARIANCE_ROUND_TOL = 1e-13
 
 # A ground-state solve of a real Hamiltonian from a real start runs in
 # float64 (backend.real_arithmetic): about twice as fast as complex128, with
@@ -1273,6 +1281,7 @@ class Chain:
         backends."""
         self.wf0 = None
         self._wf0_energy = None
+        self._promoted_gs = None # nor the state promoted from a sector
 
     def gs_energy_generalized(self, terms_a, lam0=None):
         """Smallest generalized eigenvalue lambda solving
@@ -3638,14 +3647,16 @@ class Chain:
 
     def _energy_fluctuation(self, psi1, H):
         """<psi|(H-<H>)^2|psi> of the normalized psi, as ||(H-E) psi||^2
-        with nothing truncated: H-E is the direct sum of H and -E times the
-        identity, the exact apply leaves every site but the last
-        left-orthonormal, and the norm is read off that last tensor, so
-        there is no cancellation and no SVD sweep. H psi truncated to maxm,
-        as this was before, keeps E psi and cuts the residual, which is the
-        quantity measured: 12 to 30 sites, Heisenberg and t-V, it read 2e-3
-        to 4e-2 of the variance, at the bond dimension the state was solved
-        with (2026-12-06)."""
+        with nothing truncated: H psi truncated to maxm keeps E psi and
+        cuts the residual, the quantity measured. H-E is the direct sum of
+        H and -E times the identity, and two layers of it are contracted
+        with psi in one environment, chi^3 D^2 + chi^2 D^3 per site for an
+        MPO of bond dimension D. That number is a sum of terms of order
+        E^2, so where it is not above their rounding
+        (VARIANCE_ROUND_TOL) the residual is formed instead: the exact
+        apply, (chi D)^3 per site, leaves every site but the last
+        left-orthonormal and the norm is read off the last tensor, with no
+        cancellation. H is the Hamiltonian of the session."""
         psi1 = psi1.copy()
         psi1.normalize()
         e = inner(psi1, H, psi1).real
@@ -3653,6 +3664,11 @@ class Chain:
         ampo.add(1.0, "Id", 1)
         dh = mps_sum(H, to_mpo(ampo, cutoff=_BUILD_CUTOFF, maxdim=self.mpomaxm) * (-e),
                      cutoff=0.0, maxdim=None)
+        ws = [psi1]
+        var = overlap_matrix(ws, ws, K=dh, square=True)[0, 0].real
+        scale = max(abs(e), sum(abs(complex(c)) for c, _ in self._h_terms))
+        if var > VARIANCE_ROUND_TOL * scale ** 2:
+            return float(var)
         r = applyMPO(dh, psi1, cutoff=0.0, maxdim=None, method="exact")
         c = r.A(r.center).array
         xp = _bk.xp()

@@ -90,6 +90,12 @@ def mpo_product(A, B):
     return out
 
 
+# _step takes the energy <G> of the state out of G when |z| times it is above
+# this, and puts exp(z <G>) back in the log-norm: the norm of exp(z G) leaves
+# the range of a double near 700. Below it the step is the one under G.
+SHIFT_ABOVE = 100.0
+
+
 def _step(psi, G, z, cutoff, maxdim, niter, hermitian, one_site=False,
           substeps=1):
     """exp(G z)|psi>, normalized, and the log of the norm it had, as
@@ -122,6 +128,9 @@ def _step(psi, G, z, cutoff, maxdim, niter, hermitian, one_site=False,
                               hermitian, one_site)
             lognorm += part
         return psi, lognorm
+    e = (complex(_scalar(inner(psi, G, psi))).real
+         / complex(_scalar(inner(psi, psi))).real)
+    shift = e if abs(z * e) > SHIFT_ABOVE else 0.0
     if one_site:
         with bk.pad_bonds_suspended():
             psi = global_subspace_expand(G, psi, _GSE_ORDER, cutoff,
@@ -129,13 +138,13 @@ def _step(psi, G, z, cutoff, maxdim, niter, hermitian, one_site=False,
                                          route="CLIK-MPS")
             out = tdvp_step(psi.copy(), G, 1j * z, cutoff=cutoff,
                             maxdim=maxdim, niter=niter, num_center=1,
-                            hermitian=hermitian)
+                            hermitian=hermitian, shift=shift)
     else:
         out = tdvp_step(psi.copy(), G, 1j * z, cutoff=cutoff, maxdim=maxdim,
-                        niter=niter, hermitian=hermitian)
+                        niter=niter, hermitian=hermitian, shift=shift)
     nrm = float(np.sqrt(abs(_scalar(inner(out, out)))))
     out.normalize()
-    return out, np.log(nrm)
+    return out, np.log(nrm) + np.real(z) * shift
 
 
 # Steps of each branch preceded by a global subspace expansion, and its

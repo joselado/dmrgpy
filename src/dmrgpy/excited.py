@@ -147,11 +147,12 @@ def get_excited_states_dmrg(self,n=2,noise=0.0,scale=10.0):
 def _session_variances(self,fluctuations,wfs):
     """The energy variance of each state the session returned, with
     nothing truncated. "python" and v3 compute it in the session: "python"
-    as ||(H-E)|psi>||^2 off one exact apply of H-E, v3 as <H H> - 2E<H> +
-    E^2 by the operator set of the session's own H (Chain::
-    energy_fluctuation), two uncompressed layers and nothing applied, so an
-    H set as an MPO and a sector are covered; its floor is the roundoff of
-    numbers of order E^2 (3e-11 at E = -81). v2's Chain::
+    by two layers of H-E in one contraction, with one exact apply of H-E
+    where that is not above its rounding, v3 as <H H> - 2E<H> + E^2 by the
+    operator set of the session's own H (Chain::energy_fluctuation), two
+    uncompressed layers and nothing applied, so an H set as an MPO and a
+    sector are covered; its floor is the roundoff of numbers of order E^2
+    (3e-11 at E = -81). v2's Chain::
     energy_fluctuation applies H truncated to maxm, which keeps E|psi> and
     cuts the residual (H-E)|psi>, the quantity measured, so it read 2e-3
     to 4e-2 of the variance (2026-12-06); v2 is frozen and its states are
@@ -181,20 +182,13 @@ def _variances_without_constant(self,fluctuations,wfs):
     out = [abs(f) for f in fluctuations]
     h = self.hamiltonian
     if not hasattr(h,"op"): return out # an H set as an MPO
-    from .groundstate import coefficient_scale,native_strings
+    from .groundstate import (coefficient_scale,constant_free_mpo,
+            two_layer_variance)
     if coefficient_scale(h)[1]==0: return out
-    terms = [t for t in h.to_terms(native_strings=native_strings(self))
-             if any(name!="Id" for (name,_) in t[1])]
-    if not terms: return out # H is a constant: every state is exact
-    s = self._session
-    h0 = s.build_operator(terms)
-    for i,w in enumerate(wfs):
-        nrm = s.overlap(w.cpp_handle,w.cpp_handle).real
-        e0 = s.overlap_aMb_operator(w.cpp_handle,h0,w.cpp_handle).real/nrm
-        var = s.operator_set_matrix_element([(1.0,[h0,h0]),(-2.0*e0,[h0])],
-                e0*e0,w.cpp_handle,w.cpp_handle).real/nrm
-        out[i] = abs(var)
-    return out
+    h0 = constant_free_mpo(self)
+    if h0 is None: return out # H is a constant: every state is exact
+    return [abs(two_layer_variance(self._session,h0,w.cpp_handle)[0])
+            for w in wfs]
 
 
 def get_excited_states_sa(self,n=2,nguard=0):
@@ -406,7 +400,11 @@ def get_excited_states(self,n=2,purify=True,method="penalty",**kwargs):
         # once here just for eigvalsh's eigenvalues, then again from
         # scratch inside rediagonalize for the eigenvectors)
         from .algebra.arnolditk import rediagonalize
-        es,ws = rediagonalize(self.hamiltonian,ws) # rediagonalize
+        # one MPO of H for all the pairs: v3 and julia_live build it in
+        # every <i|H|j> of a MultiOperator ("python" keeps the last one)
+        if self.itensor_version in (3,"julia_live") and hasattr(H,"op"):
+            H = self.toMPO(H)
+        es,ws = rediagonalize(H,ws) # rediagonalize
         if ne<n: n = ne # redefine
         return (es[0:n],_grade_sector_states(self,ws[0:n]))
 

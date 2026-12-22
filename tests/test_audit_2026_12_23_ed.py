@@ -261,3 +261,27 @@ def test_temperature_sweep_of_one_purified_chain(mode, monkeypatch):
             assert tc.MBChain.vev(h, mode=mode).real == pytest.approx(
                 np.sum(p*e)/np.sum(p), abs=1e-5)
         assert len(calls) == k+1
+
+
+def test_a_level_at_zero_is_not_lost_by_the_sparse_searches():
+    """ARPACK applies H to its start vector, which leaves nothing on an
+    eigenvector at exactly zero energy, as the vacuum of fermions with a
+    positive onsite energy. The searches of the Kondo and ESR spectra and
+    the band edges return it all the same."""
+    import scipy.sparse as sp
+    from dmrgpy.algebra import algebra
+    from dmrgpy.esrtk import spectrum
+    from dmrgpy.kondospectrumtk import krylovkondo
+    rng = np.random.default_rng(1)
+    n = 2500
+    d = np.concatenate([[0.], 1. + 9.*np.sort(rng.random(n-1))])
+    o = 0.05*rng.random(n-1)
+    o[0] = 0. # state 0 is an eigenvector at E=0
+    H = sp.diags([o, d, o], [-1, 0, 1], format="csr")
+    ref = np.linalg.eigvalsh(H.toarray())
+    for w in (krylovkondo.low_states(H, 0.05)[0],
+              spectrum._low_states(H, 0.5)[0]):
+        assert np.max(np.abs(w[:4] - ref[:4])) < 1e-9
+    w, v = algebra.hermitian_edge(-H, which="LA")
+    assert abs(w[0]) < 1e-9
+    assert abs(abs(v[0, 0]) - 1.) < 1e-9

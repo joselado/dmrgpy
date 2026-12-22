@@ -325,8 +325,8 @@ def _parent_ground_state(chain, ed, G):
         M = M.toarray() if hasattr(M, "toarray") else np.asarray(M)
         v = np.linalg.eigh(M)[1][:, 0]
     else:
-        from scipy.sparse.linalg import eigsh
-        v = eigsh(M, k=1, which="SA")[1][:, 0]
+        from .algebra.algebra import hermitian_edge
+        v = hermitian_edge(M)[1][:, 0]
     return State(np.asarray(v, dtype=complex), ed)
 
 

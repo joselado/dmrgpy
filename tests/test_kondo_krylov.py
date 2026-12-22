@@ -106,11 +106,12 @@ def test_sparse_eigensolver_finds_the_multiplets(monkeypatch):
     monkeypatch.setattr(krylovkondo, "DENSE_DIM", 16)
     monkeypatch.setattr(krylovkondo, "K0", 6)
     calls = []
-    eigsh = krylovkondo.sla.eigsh
+    from dmrgpy.algebra import algebra
+    eigsh = algebra.slg.eigsh
     def counted(*a, **k):
         calls.append(k.get("k"))
         return eigsh(*a, **k)
-    monkeypatch.setattr(krylovkondo.sla, "eigsh", counted)
+    monkeypatch.setattr(algebra.slg, "eigsh", counted)
     sc = heisenberg(8)
     kks = krylovkondo.KrylovKondoSpectrum(sc, 1, 0.5, p_cut=1e-12, su2=False)
     # eigsh, not the dense fallback: the weight cut alone keeps the same

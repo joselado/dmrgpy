@@ -2,8 +2,9 @@ import numpy as np
 
 
 def berry_phase_old(f,nk=100):
-    """Compute the Berry phase, requires a function
-    that returns a manybody Hamiltonian"""
+    """Compute the Berry phase in units of pi, with the sign of
+    berry_phase_matrix, requires a function that returns a manybody
+    Hamiltonian"""
     ks = np.linspace(0.,1.,nk,endpoint=False) # kpoints
     f(0).get_gs() # first iteration
     wfs = [] # empty list
@@ -19,7 +20,7 @@ def berry_phase_old(f,nk=100):
       berry *= fac/np.abs(fac)
     fac = wfs[nk-1].dot(wfs[0]) # last one
     berry *= fac # last factor
-    berry = np.arctan2(berry.imag,berry.real)/np.pi # berry phase
+    berry = -np.arctan2(berry.imag,berry.real)/np.pi # berry phase
     return berry
 
 
@@ -29,7 +30,12 @@ import numpy as np
 
 
 def berry_phase_matrix(hkgen,nk=20,**kwargs):
-    """ Calculates the Berry phase of a matrix"""
+    """Berry phase of the occupied bands of the Bloch matrix hkgen(k),
+    k from 0 to 1: gamma = -Im ln det prod_j U(k_j,k_j+1), with
+    U_mn = <u_m(k_j)|u_n(k_j+1)>.
+
+    states: the indices of the occupied bands (default the lower half).
+    max_waves: compute only this number of lowest bands."""
     ks = np.linspace(0.,1.,nk,endpoint=False) # kpoints
     wf0 = occupied_states(hkgen,ks[0],**kwargs) # get occupied states, first k-point
     wfold = wf0.copy() # copy
@@ -43,17 +49,20 @@ def berry_phase_matrix(hkgen,nk=20,**kwargs):
     phi = np.arctan2(d.imag,d.real)
     return phi # return Berry phase
 
-import scipy.sparse.linalg as slg
 import scipy.linalg as lg
 
 def occupied_states(hkgen,k,max_waves=None,states=None):
-    """ Returns the WF of the occupied states in a 2d hamiltonian"""
+    """Complex conjugates of the occupied eigenvectors of hkgen(k), as rows"""
     hk = hkgen(k) # get hamiltonian
-    if max_waves is None: es,wfs = lg.eigh(hk) # diagonalize all waves
-    else:  es,wfs = slg.eigsh(csc_matrix(hk),k=max_waves,which="SA",
-                        sigma=0.0,tol=arpack_tol,maxiter=arpack_maxiter)
+    dim = len(hk)
+    if states is None: states = range(0,dim//2) # the lower half
+    if max_waves is None or max_waves>=dim: es,wfs = lg.eigh(hk) # all waves
+    else: # only the lowest ones
+        if len(states)>0 and max(states)>=max_waves:
+            raise ValueError("berry_phase_matrix: max_waves=%d does not "
+                    "reach the occupied band %d"%(max_waves,max(states)))
+        es,wfs = lg.eigh(hk,subset_by_index=[0,max_waves-1])
     wfs = np.conjugate(wfs.transpose()) # wavefunctions
-    if states is None: states = range(0,len(wfs)//2) # states
     occwf = []
     ii = 0
     for (ie,iw) in zip(es,wfs):  # loop over states

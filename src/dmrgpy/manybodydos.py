@@ -278,7 +278,7 @@ def _moments_ed(self, h, delta, nsamples):
     M = sp.csr_matrix(M)
     D = M.shape[0]
     if D <= ED_FULL_DIM:
-        es = np.linalg.eigvalsh(M.toarray())
+        es = _full_spectrum(M)
         centre, scale = _axis(es[0], es[-1])
         npol = _npol(self, scale, delta)
         x = (es - centre)/scale
@@ -286,9 +286,9 @@ def _moments_ed(self, h, delta, nsamples):
         return (mus, None, (es[0], es[-1], centre, scale),
                 {"dimension": D, "route": "full spectrum",
                  "nmoments": npol}, None)
-    from scipy.sparse.linalg import eigsh
-    emin = eigsh(M, k=1, which="SA", return_eigenvectors=False)[0]
-    emax = eigsh(M, k=1, which="LA", return_eigenvectors=False)[0]
+    from .algebra.algebra import hermitian_edge
+    emin = hermitian_edge(M)[0][0]
+    emax = hermitian_edge(M, which="LA")[0][0]
     centre, scale = _axis(emin, emax)
     npol = _npol(self, scale, delta)
     Hn = (M - centre*sp.identity(D, format="csr"))/scale
@@ -302,6 +302,22 @@ def _moments_ed(self, h, delta, nsamples):
     return (draws.mean(0), draws, (emin, emax, centre, scale),
             {"dimension": D, "route": "random vectors",
              "samples": nsamples, "nmoments": npol}, None)
+
+
+def _full_spectrum(M):
+    """The ascending eigenvalues of the sparse Hermitian M: a dense solve
+    per symmetry block (edtk/eigenblocks.py), in float64 when M is real."""
+    from .algebra.algebra import _real_matrix
+    from .edtk import eigenblocks
+    Mr = _real_matrix(M)
+    if Mr is not None:
+        M = Mr
+    blocks = eigenblocks.find_blocks(M) if eigenblocks.use_blocks else None
+    if blocks is None:
+        return np.linalg.eigvalsh(M.toarray())
+    return np.sort(np.concatenate(
+        [np.linalg.eigvalsh(b)
+         for b in eigenblocks._dense_blocks(M, blocks)]))
 
 
 def _cheb_mean(x, npol):

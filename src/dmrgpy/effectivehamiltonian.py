@@ -216,6 +216,12 @@ def get_effective_hamiltonian_couplings(self, mode="DMRG", n=4,
     `tol` is the magnitude below which a fitted coefficient is dropped.
     `projector` is the model space (see the module docstring); None fits
     inside the span of the eigenstates.
+
+    Products that are (nearly) one matrix on the manifold enter the fit
+    once, and one parallel to the identity counts as the energy offset and
+    is not returned. A, B and B, A name one coupling; if any other product shares the
+    matrix of one with a nonzero coupling, the data do not say which of
+    them carries it, and ValueError names them.
     """
     es, ws = get_manifold(self, n, mode=mode)
     vs = project_manifold(ws, projector) # model-space basis |n~>
@@ -227,17 +233,31 @@ def get_effective_hamiltonian_couplings(self, mode="DMRG", n=4,
         raise ValueError("get_effective_hamiltonian_couplings: method must be "
                          "'single' or 'full', got "+repr(method))
     ops = {"Id": np.identity(len(es))}
+    same = dict() # the products left out, by the one kept in their place
     for key1 in op: # use just the quadratic operators
         for key2 in op:
             if method == "single":
                 m = opm[key1]@opm[key2]
             else:
                 m = get_representation(vs, op[key1]*op[key2])
-            if acceptable_matrix(m, ops): # if the matrix can be accepted
-                ops[(key1, key2)] = m
+            if np.sum(np.abs(m)) < 1e-7: continue # zero on the manifold
+            kept = parallel_matrix(m, ops)
+            if kept is None: ops[(key1, key2)] = m
+            elif kept != "Id" and {key1, key2} != set(kept):
+                same.setdefault(kept, []).append((key1, key2))
     h = get_representation(ws, self.hamiltonian)
     coef = fit_matrix(h, ops, cutoff=tol)
     coef.pop("Id", None)
+    unclear = [[key]+same[key] for key in coef if key in same]
+    if unclear:
+        raise ValueError(
+            "effectivehamiltonian: the couplings are not determined, since "
+            "these products are the same matrix on this manifold, or nearly, "
+            "and share one coupling: %s. Pass operators= with fewer operators, fit one "
+            "product of each group with get_heff(operators=...), or take a "
+            "larger manifold (bigger n)."
+            % "; ".join(", ".join("*".join(map(str, k)) for k in group)
+                        for group in unclear))
     return coef
 
 
@@ -298,30 +318,29 @@ def get_representation(ws, op):
     """Return the representation of a certain operator"""
     ne = len(ws)
     h = np.zeros((ne, ne), dtype=np.complex128)
-    for i in range(ne):
-        for j in range(ne):
-            h[i, j] = ws[i].overlap(op*ws[j])
+    for j in range(ne):
+        w = op*ws[j] # one application per state
+        for i in range(ne):
+            h[i, j] = ws[i].overlap(w)
     return h # return matrix
 
 
-def acceptable_matrix(m, ops):
-    """Check if it is ok to keep this matrix.
+def parallel_matrix(m, ops):
+    """The key of the first matrix of ops that is nearly parallel to m
+    (nonzero), or None.
 
-    A cheap pre-filter only: it drops matrices that are zero or nearly
-    parallel to one already kept, which keeps the fit's design matrix
-    small. It is *not* what makes the fit well posed -- pairwise
-    near-orthogonality does not imply linear independence -- that is
-    fit_matrix's own rank check.
+    A cheap pre-filter only, which keeps the fit's design matrix small. It
+    is *not* what makes the fit well posed -- pairwise near-orthogonality
+    does not imply linear independence -- that is fit_matrix's own rank
+    check -- and the caller has to judge the products it leaves out.
     """
-    if np.sum(np.abs(m)) < 1e-7: return False
     v = matrix2vector(m)
     for key in ops: # loop over the other matrices
         o = ops[key] # get the matrix
         vo = matrix2vector(o) # convert to vector
         proj = v.dot(vo)/(np.sqrt(v.dot(v))*np.sqrt(vo.dot(vo)))
-        if np.abs(proj) > 0.98:
-            return False
-    return True
+        if np.abs(proj) > 0.98: return key
+    return None
 
 
 def matrix2vector(m):

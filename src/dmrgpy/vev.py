@@ -89,7 +89,12 @@ def energy_variance(self,h,wf=None):
     if wf is None: wf = self.get_gs()
     else:
         from . import mpsinterop
-        wf = mpsinterop.native(self,wf) # once, for both reads below
+        wf = mpsinterop.native(self,wf) # once, for every read below
+    # the chain's own H: from the MPO the session holds, when that number
+    # is above its rounding
+    from .groundstate import session_energy_variance
+    var = session_energy_variance(self,h,wf)
+    if var is not None: return var
     e = multi_vev(self,h,wf=wf)
     dh = h - e*multioperator.identity()
     old = self.maxm

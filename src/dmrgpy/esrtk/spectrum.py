@@ -53,7 +53,6 @@ which whole sectors are out of reach of its tangent spaces.
 """
 import numpy as np
 import scipy.sparse as sp
-import scipy.sparse.linalg as sla
 
 from ..algebra import algebra
 from ..kondospectrumtk import edkondo
@@ -224,9 +223,7 @@ def _low_states(H, emax):
     dim = H.shape[0]
     k = min(K0, dim - 2)
     while k <= dim//3:
-        w, v = sla.eigsh(H, k=k, which="SA", tol=0.)
-        o = np.argsort(w)
-        w, v = w[o], v[:, o]
+        w, v = algebra.hermitian_edge(H, k=k)
         if w[-1] - w[0] > emax:
             return w, v
         k = int(1.6*k) + 1

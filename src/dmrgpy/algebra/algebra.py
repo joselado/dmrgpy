@@ -71,6 +71,19 @@ def _off_zero(h,hinf):
   return np.asarray(h) - c*np.identity(h.shape[0]),c
 
 
+def hermitian_edge(h,k=1,which="SA"):
+  """(w,v): the k lowest ("SA") or highest ("LA") eigenpairs of a sparse
+  Hermitian h by ARPACK, sorted by energy, with the spectrum moved off zero
+  (_off_zero), so that a level at exactly zero is not lost. Degenerate
+  levels can come with too few members, as with any eigsh call."""
+  hs,c = _off_zero(h if which=="SA" else -h,_infinity_norm(h))
+  w,v = slg.eigsh(hs,k=k,which="SA",tol=0.)
+  w = w + c
+  if which!="SA": w = -w
+  o = np.argsort(w)
+  return w[o],v[:,o]
+
+
 # Solve a Hermitian matrix with real entries in real arithmetic (see
 # _deflated_lowest_hermitian). A switch only so that the complex route can
 # be measured against it.

@@ -50,9 +50,13 @@ def get_distribution_maxent(self,X=None,wf=None,
     x: the points at which p is returned (default 300 points on [-1,1]).
     """
     if wf is None: wf = self.get_gs() # get wavefunction
-    from .maxenttk.pymaxent import reconstruct
     from .vev import power_vev
-    mu = power_vev(self,n=n,X=X,wf=wf).real
+    return _maxent_from_moments(power_vev(self,n=n,X=X,wf=wf).real,bnds,x)
+
+
+def _maxent_from_moments(mu,bnds,x):
+    """(x, p(x)) of get_distribution_maxent from the moments mu."""
+    from .maxenttk.pymaxent import reconstruct
     scale = mu[0] # scale of the problem (1 for probabilities)
     mu = mu/scale # normalize
 #    mu = [self.vev(X,npow=i).real for i in range(n)] # compute moments
@@ -62,15 +66,20 @@ def get_distribution_maxent(self,X=None,wf=None,
 
 
 def dynamical_correlator_positive_defined(self,name=None,
-        es=np.linspace(-1.0,5.0,400),n=6,**kwargs):
+        es=np.linspace(-1.0,5.0,400),n=6,bnds=None,**kwargs):
     """Return a dynamical correlator that is positive defined, the
     maximum-entropy density with the first n moments of (H-E0) in B|GS>.
     It has no broadening and no kernel: delta= and kernel= are refused,
-    and so is any other keyword it does not read."""
+    and so is any other keyword it does not read.
+
+    bnds: the interval [a,b] of energies w that holds the spectrum, in the
+    units of H. The default is [-b/50,b] with b twice the ratio of the last
+    two moments, the energy at which the highest one has its weight."""
     if kwargs:
         refuse_unknown_keywords("get_dynamical_correlator(submode=\"maxent\")",
-                kwargs,hint="it takes name=, es= and n= (the number of "
-                "moments), and has no broadening and no kernel")
+                kwargs,hint="it takes name=, es=, n= (the number of "
+                "moments) and bnds= (the energy interval of the "
+                "spectrum), and has no broadening and no kernel")
     if name is None:
         raise TypeError("get_dynamical_correlator(submode=\"maxent\"): "
                 "name=(A,B) is required")
@@ -90,6 +99,12 @@ def dynamical_correlator_positive_defined(self,name=None,
     e0 = self.gs_energy() # ground state energy
     h0 = self.hamiltonian-e0*(1.+0j) # shift Hamiltonian
     wf = self.get_gs() # get ground state
-    return get_distribution_maxent(self,X=h0,wf=B*wf,
-            bnds=[-0.1,5.0],x=es,n=n)
+    from .vev import power_vev
+    mu = power_vev(self,n=n,X=h0,wf=B*wf).real
+    if bnds is None:
+        from .groundstate import energy_scale
+        b = 2.0*mu[-1]/mu[-2] if n>2 and mu[-2]>0.0 else 0.0
+        if not b>1e-8*energy_scale(self,e0): b = 5.0*energy_scale(self,e0)
+        bnds = (-0.02*b,b)
+    return _maxent_from_moments(mu,bnds,es)
 
