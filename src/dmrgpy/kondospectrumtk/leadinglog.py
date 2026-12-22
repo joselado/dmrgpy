@@ -67,7 +67,7 @@ from numba import njit
 from scipy.integrate import solve_ivp, DOP853
 from scipy.optimize import brentq
 
-from .conductance import _theta_raw, _occupied_states, P_CUT
+from .conductance import _theta_raw, _occupied_states, distinct_energies, P_CUT
 
 # C[mu,nu,lam]: sigma^mu sigma^nu = sum_lam C[mu,nu,lam] sigma^lam
 _C = np.zeros((4, 4, 4), dtype=complex)
@@ -1050,8 +1050,8 @@ def tip_vertex(ks, omegas, Us, Jrho_s, omega0=20e-3, Gamma0=5e-6, rtol=1e-10,
     Us = np.broadcast_to(np.asarray(Us, dtype=float), omegas.shape)
     d = len(ks.e)
     cols = np.arange(d) if cols is None else np.asarray(cols, dtype=int)
-    # a symmetric bias grid asks for each energy twice
-    w, inverse = np.unique(omegas, return_inverse=True)
+    # a symmetric bias grid asks for each energy twice, equal to rounding
+    w, inverse = distinct_energies(omegas)
     A, info = _joint_flow(ks, w, cols, Jrho_s, omega0, Gamma0, rtol, atol,
                           pole_threshold, kernel, onshell_kernel, sz_blocks)
     A = A[inverse]

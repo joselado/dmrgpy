@@ -105,15 +105,26 @@ def kondo_screening(self, imp=None, bath=None, mode="DMRG"):
     sites = [i for c in bath for i in c] if channels is not None else list(bath)
     vev = lambda op: self.vev(op, mode=mode)
     rotate = original_orbitals(self, imps, "get_kondo_screening")
-    szs = [self.Sz[j] if rotate is None else rotate(self.Sz[j])
-           for j in sites]
+    # In the site basis P^up - P^dn = 2 Sz_imp gives M_n = 4<Sz_imp Sz_n>,
+    # terms on two sites, so one sweep of the state gives every M_n. None
+    # where the sweep does not serve (ED, v2, julia_live)
+    swept = None
+    if rotate is None:
+        from .correlator import sweep_vevs
+        swept = sweep_vevs(self, [self.Sz[i]*self.Sz[j] for i in imps
+                                  for j in sites], mode=mode)
+    if swept is None:
+        szs = [self.Sz[j] if rotate is None else rotate(self.Sz[j])
+               for j in sites]
+    else:
+        swept = 4.0*np.real(swept).reshape(len(imps), len(sites))
     mimp, mn = [], []
-    for i in imps:
+    for l, i in enumerate(imps):
         pup = self.Nup[i] - self.Nup[i]*self.Ndn[i] # P^up
         pdn = self.Ndn[i] - self.Nup[i]*self.Ndn[i] # P^dn
         mimp.append(np.real(vev(pup) + vev(pdn)))
-        mn.append(np.array([2.0*np.real(vev((pup - pdn)*sz))
-                            for sz in szs]))
+        mn.append(swept[l] if swept is not None else
+                  np.array([2.0*np.real(vev((pup - pdn)*sz)) for sz in szs]))
     if channels is None:
         menv = [np.sum(m) for m in mn]
     else:

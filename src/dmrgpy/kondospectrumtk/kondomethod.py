@@ -287,6 +287,9 @@ class KondoSpectrumMixin():
               At T=0 every pole is a sharp step, and a warning says how
               much of the weight below max|eV| is in poles the Krylov
               space has not converged (TaskKondoSpectrum.convergence).
+              A pole that the energy variance of the ground state cannot
+              tell from zero is a degenerate partner and is read at zero;
+              one that it leaves open warns when a bias lies below it.
               T>0 broadens the steps and the Kondo log with the
               temperature of the electrodes, as mode="ED" does, and keeps
               the sample in its ground state (or in the n_gs manifold),
@@ -410,20 +413,14 @@ class KondoSpectrumMixin():
                                         omega0=omega0, Gamma0=Gamma0,
                                         mem_gb=mem_gb, sz_blocks=sz_blocks,
                                         e_cut=e_cut)
-        dIdV = conductance.second_order_dIdV(ks, eV, T0=T0, U=U)
-        if order == 3:
-            # shared between both calls below, and kept across calls at
-            # the same T, omega0, Gamma0 and kB: building it tabulates F
-            # (0.2 to 0.6 s, see FBuilder)
-            Fb = (cached_fbuilder(T, omega0=omega0, Gamma0=Gamma0, kB=kB)
-                  if T > 0. else None)
-            dIdV = dIdV + conductance.third_order_kondo_dIdV(
-                    ks, eV, Jrho_s, T0=T0, omega0=omega0, Gamma0=Gamma0, Fb=Fb)
-            if U != 0.0:
-                dIdV = dIdV + conductance.third_order_potential_dIdV(
-                        ks, eV, Jrho_s, U, T0=T0, omega0=omega0, Fb=Fb,
-                        Gamma0=Gamma0)
-        return eV, dIdV
+        # shared by the third-order terms, and kept across calls at the
+        # same T, omega0, Gamma0 and kB: building it tabulates F (0.2 to
+        # 0.6 s, see FBuilder)
+        Fb = (cached_fbuilder(T, omega0=omega0, Gamma0=Gamma0, kB=kB)
+              if order == 3 and T > 0. else None)
+        return eV, conductance.folded_dIdV(ks, eV, Jrho_s, U=U, T0=T0,
+                                           omega0=omega0, Gamma0=Gamma0,
+                                           order=order, Fb=Fb)
     def _get_kondo_spectrum_dmrg(self, eV, site, Jrho_s, U, T0, omega0,
                                   Gamma0, order, submode=None, delta=None,
                                   es=None, dt2=None, n_t2_half=None,
@@ -470,6 +467,7 @@ class KondoSpectrumMixin():
                       "pass submode=\"KPM\" (or another correlator submode) "
                       "for the correlator and two-time route these grids "
                       "belong to" % (_task_backends(),) if implicit else ""))
+            member_split = None # set below for n_gs>1, read by terms()
             Fb = None
             if T > 0. and order == 3:
                 # the thermal Kondo log, tabulated once for every member
@@ -490,24 +488,20 @@ class KondoSpectrumMixin():
                     ks = TaskKondoSpectrum(self, site, nkry=nkry, kB=kB,
                                            T=T, n_gs=n_gs,
                                            manifold_window=Gamma0 if n_gs > 1 else 0.,
-                                           order=order)
+                                           order=order, broadening=Gamma0,
+                                           member_split=member_split)
                     # the poles the Krylov space has not converged are
                     # steps at energies that move with nkry
-                    if len(eV): ks.warn_unconverged(np.max(np.abs(eV)))
+                    if len(eV):
+                        ks.warn_unconverged(np.max(np.abs(eV)))
+                        ks.warn_unresolved(eV)
                 else: # a chain too short for the session (mode.py): the
                     # exact spectrum, as every other DMRG route falls back
                     from .edkondo import KondoSpectrum
                     ks = KondoSpectrum(self, site, T=T, kB=kB)
-                dIdV = conductance.second_order_dIdV(ks, eV, T0=T0, U=U)
-                if order == 3:
-                    dIdV = dIdV + conductance.third_order_kondo_dIdV(
-                            ks, eV, Jrho_s, T0=T0, omega0=omega0,
-                            Gamma0=Gamma0, Fb=Fb)
-                    if U != 0.0:
-                        dIdV = dIdV + conductance.third_order_potential_dIdV(
-                                ks, eV, Jrho_s, U, T0=T0, omega0=omega0,
-                                Gamma0=Gamma0, Fb=Fb)
-                return dIdV
+                return conductance.folded_dIdV(ks, eV, Jrho_s, U=U, T0=T0,
+                                               omega0=omega0, Gamma0=Gamma0,
+                                               order=order, Fb=Fb)
             split_tol = Gamma0 # no broadening: the F kernel's own width
         else:
             if T != 0.:
@@ -612,6 +606,7 @@ class KondoSpectrumMixin():
             raise RuntimeError("n_gs=%d: get_excited_states returned only %d "
                                "independent states" % (n_gs, len(members)))
         split = np.max(np.abs(np.real(np.asarray(energies)) - e0))
+        member_split = float(np.ptp(np.real(np.asarray(energies))))
         if split > split_tol:
             warnings.warn(
                 "get_kondo_spectrum(n_gs=%d): a member of the averaged "

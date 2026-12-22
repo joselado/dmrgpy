@@ -59,6 +59,41 @@ THERMAL_OCCUPATION = 1e-3
 # agree to 9e-7, at 0.1 K (4.7e-5 eV) within 8e-4 and 2e-4, at T=0 within
 # 1.3e-2 and 3e-3.
 THERMAL_WIDTH = 5.4
+# The three factors of zero_window: a pole counts as degenerate with the
+# ground state below PARTNER_ERROR sigma^2/gap, and in no case above
+# RESOLVED_SHARE of sigma or of the gap.
+PARTNER_ERROR = 10.
+RESOLVED_SHARE = 0.1
+
+
+def zero_window(sigma, gap):
+    """The energy below which a pole cannot be told from a state degenerate
+    with the ground state, for a ground state of energy spread sigma =
+    sqrt(<H^2>-<H>^2) and the next excitation at gap. The energy of the
+    state is above the exact one by at most sigma^2/gap (Temple), and the
+    partner, another truncated state, is off by a few times that, hence
+    PARTNER_ERROR. The caps keep out a state that is a mixture of two split
+    levels: its error is not truncation, and its sigma is of the order of
+    the split."""
+    return min(PARTNER_ERROR*sigma**2/gap, RESOLVED_SHARE*sigma,
+               RESOLVED_SHARE*gap)
+
+
+def energy_spread(chain):
+    """sqrt(<H^2>-<H>^2) of the chain's ground state, gs_energy_fluctuation().
+    That one needs the terms of H; for an H set as an MPO (v3 only) the
+    session contracts <H H> - 2E<H> + E^2 with nothing compressed, down to
+    the rounding of E^2."""
+    from ..multioperatortk.staticoperator import StaticOperator
+    H = chain.hamiltonian
+    if not isinstance(H, StaticOperator):
+        return float(chain.gs_energy_fluctuation())
+    s, h, w = chain._session, H.cpp_handle, chain.get_gs().cpp_handle
+    norm = s.overlap(w, w).real
+    e0 = s.overlap_aMb_operator(w, h, w).real/norm
+    var = s.operator_set_matrix_element([(1., [h, h]), (-2.*e0, [h])], e0*e0,
+                                        w, w).real/norm
+    return float(np.sqrt(abs(var)))
 
 
 class TaskKondoSpectrum():
@@ -74,10 +109,15 @@ class TaskKondoSpectrum():
     column_only is True, and the third-order sums refuse such a spectrum.
     connected_to_ground_state then sees the direct transitions only, the
     ones the second-order sum runs over. order=3 (the default) builds the
-    full matrices."""
+    full matrices.
+
+    broadening (Gamma0 of the call; 0 leaves the poles as they are) bounds
+    the poles that are checked for being the partner of a degenerate ground
+    state, which a truncated solve leaves off zero, and member_split is the
+    spread of the energies of the n_gs members, see _partners_to_zero."""
     def __init__(self, chain, site, nkry=100, kB=8.617333262e-5,
                  degeneracy_tol=1e-9, T=0., n_gs=1, manifold_window=0.,
-                 order=3):
+                 order=3, broadening=0., member_split=None):
         from .. import taskdmrg
         taskdmrg._check_backend(chain, "get_kondo_spectrum(mode=\"DMRG\")")
         if isinstance(nkry, bool) or not isinstance(nkry, (int, np.integer)) or nkry < 1:
@@ -118,6 +158,11 @@ class TaskKondoSpectrum():
         # the bandwidth, so the step is read at Theta0(0) = 1/2 as on ED.
         width = max(np.max(np.abs(e)), 1e-300)
         e[np.abs(e) <= degeneracy_tol*width] = 0.
+        # energy spread of the state (None: not needed) and the poles it
+        # leaves open, see _partners_to_zero
+        self.sigma, self.unresolved = None, np.zeros(0)
+        if np.any((e != 0.) & (np.abs(e) <= broadening)):
+            self._partners_to_zero(e, mats, width, broadening, n_gs, member_split)
         # A Ritz energy of P(H-E0)P is the energy of an actual state, so one
         # below the snapping window means the state handed over is not the
         # ground state: on a near-degenerate doublet DMRG can stop at a
@@ -159,6 +204,58 @@ class TaskKondoSpectrum():
         self.Sx, self.Sy, self.Sz = mats
         if self.T > 0.:
             self._check_cold(mats, n_gs)
+
+    def _partners_to_zero(self, e, mats, width, broadening, n_gs, member_split):
+        """Set to 0, in place, the poles within broadening of zero that are
+        the partner of a degenerate ground state. At a truncated bond
+        dimension the partner sits off zero by the error of the solve
+        (1.5e-9 eV for J = 1 meV on 9 sites at maxm=10), and at T=0 the step
+        of the spin flip was then closed, or open twice, at eV=0.
+
+        A pole is a partner below zero_window. With n_gs>1 the caller
+        declares a degenerate manifold, and the n_gs-1 poles closest to zero
+        are its members up to sigma itself, the distance within which H has
+        a level, unless the energies of the members are split by that much
+        too. A splitting the solve resolves (a field) stays as it is. The
+        poles left between the window and sigma go to self.unresolved, and
+        so does a member of the declared manifold left above sigma."""
+        reached = connected_to_ground_state(mats)
+        reached[0] = False
+        rows = np.flatnonzero(reached & (e != 0.) & (np.abs(e) <= broadening))
+        if not len(rows): return
+        rows = rows[np.argsort(np.abs(e[rows]))]
+        sigma = self.sigma = energy_spread(self.chain)
+        above = e[reached & (e > broadening)]
+        window = np.full(len(rows), zero_window(
+            sigma, float(np.min(above)) if len(above) else width))
+        member = np.zeros(len(rows), dtype=bool)
+        if n_gs > 1 and member_split is not None:
+            free = max(n_gs - 1 - int(np.sum(reached & (e == 0.))), 0)
+            member = np.abs(e[rows]) > 2.*member_split
+            member[free:] = False
+            window[member] = max(window[0], sigma)
+        size = np.abs(e[rows])
+        self.unresolved = e[rows[(size > window) & ((size <= sigma) | member)]]
+        e[rows[size <= window]] = 0.
+
+    def warn_unresolved(self, eVs, stacklevel=5):
+        """Warn at T=0 when a bias lies below a pole that the solve cannot
+        tell from zero (self.unresolved): its step is closed there, and it
+        would be half open at eV=0 for a degenerate state."""
+        if self.T > 0. or not len(self.unresolved): return
+        size = np.abs(self.unresolved)
+        if np.min(np.abs(np.asarray(eVs, dtype=float))) > np.max(size): return
+        import warnings
+        warnings.warn(
+            "get_kondo_spectrum(submode=\"TASK\"): %d pole(s) between %.3g "
+            "and %.3g lie within the energy spread %.3g of the ground state "
+            "(the square root of its variance), or next to it in a manifold "
+            "that n_gs= declares degenerate, so the solve does not tell a "
+            "degenerate ground state from a split one, and dI/dV at "
+            "|eV| <= %.3g depends on which it is. Raise maxm or nsweeps, or "
+            "pass n_gs= for a degenerate manifold."
+            % (len(size), np.min(size), np.max(size), self.sigma,
+               np.max(size)), RuntimeWarning, stacklevel=stacklevel)
 
     def _check_cold(self, mats, n_gs):
         """Raise unless the state the sums run from is the thermal state at

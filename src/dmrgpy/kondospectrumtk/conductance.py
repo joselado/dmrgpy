@@ -220,6 +220,43 @@ def _final_states(ks, occ, eVs):
     return np.nonzero(lowest <= vmax)[0]
 
 
+def distinct_energies(x):
+    """(values, inverse) of the energies x like np.unique, with energies
+    closer than 8 eps of the largest one taken as one: np.linspace(-a, a, n)
+    is symmetric about zero to rounding only."""
+    x = np.asarray(x, dtype=float)
+    if not x.size: return x, np.zeros(0, dtype=int)
+    order = np.argsort(x, kind="stable")
+    s = x[order]
+    finite = np.abs(s[np.isfinite(s)])
+    tol = 8*np.finfo(float).eps*np.max(finite) if finite.size else 0.
+    with np.errstate(invalid="ignore"): # inf - inf: two values, as for NaN
+        new = np.concatenate([[True], ~(np.diff(s) <= tol)])
+    inverse = np.empty(len(x), dtype=int)
+    inverse[order] = np.cumsum(new) - 1
+    return s[new], inverse
+
+
+def folded_dIdV(ks, eVs, Jrho_s=0.0, U=0.0, T0=1.0, omega0=20e-3, Gamma0=5e-6,
+                order=3, Fb=None, transpose_exchange=False):
+    """second_order_dIdV, plus the two third-order terms at order=3, with
+    every sum evaluated once per distinct |eV|. Both tunneling directions
+    are summed, so the second-order and Kondo terms are even in eV and the
+    potential term is odd."""
+    eVs = np.asarray(eVs, dtype=float)
+    v, inverse = distinct_energies(np.abs(eVs))
+    dIdV = second_order_dIdV(ks, v, T0=T0, U=U)
+    odd = 0.
+    if order == 3:
+        kw = dict(T0=T0, omega0=omega0, Gamma0=Gamma0, Fb=Fb)
+        dIdV = dIdV + third_order_kondo_dIdV(
+                ks, v, Jrho_s, transpose_exchange=transpose_exchange, **kw)
+        if U != 0.0:
+            odd = np.sign(eVs)*third_order_potential_dIdV(
+                    ks, v, Jrho_s, U, **kw)[inverse]
+    return dIdV[inverse] + odd
+
+
 def second_order_dIdV(ks, eVs, T0=1.0, U=0.0, p_cut=P_CUT):
     """Second-order (Fermi golden rule) dI/dV, eq. "conductance", summed
     over both tunneling directions. U is the dimensionless potential-
