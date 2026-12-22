@@ -620,7 +620,7 @@ def stm_poles(fc, imp=None, site=None, U=0.0, nkry=300, operators=None,
     import warnings
     from .. import taskdmrg
     from ..ysr import tunneling_operators, refuse_dmrg_on_paired_leads
-    from ..ysr import bath_task_guard, check_missing_weight
+    from ..ysr import bath_task_guard, check_missing_weight, stm_twins
     refuse_dmrg_on_paired_leads(fc, where="stm_poles")
     from ..pyitensor.task import check_rounds_without_curve
     check_rounds_without_curve(expand_rounds, "stm_poles")
@@ -644,8 +644,11 @@ def stm_poles(fc, imp=None, site=None, U=0.0, nkry=300, operators=None,
         fc, pinfo, probe = paritystate.auto_parity_state(fc, ops)
     elif parity:
         fc, pinfo = paritystate.parity_ground_state(fc)
+    twins = {} # the correlators that a symmetry makes equal run once
     if operators is None:
         operators = tunneling_operators(fc, U=U, **where)
+        if pad_bonds is None and expand_bonds is None:
+            twins = stm_twins(fc, operators, U=U)
     derivative = None
     if slopes:
         from .. import nrgmps
@@ -664,19 +667,23 @@ def stm_poles(fc, imp=None, site=None, U=0.0, nkry=300, operators=None,
     sl, res, seconds, kseconds = [], [], 0.0, 0.0
     scale = 0.0 # of the weights, for the floor of the check
     extra = {} if derivative is None else dict(derivative=derivative)
-    for X in operators:
+    done = {}
+    for s, X in enumerate(operators):
         Xd = X.get_dagger()
-        for pair, sign in (((Xd, X), 1.0), ((X, Xd), -1.0)):
-            p = taskdmrg.get_poles(fc, name=pair, nkry=nkry,
-                                   variance=variance,
-                                   pad_bonds=pad_bonds,
-                                   expand_bonds=expand_bonds,
-                                   expand_rounds=expand_rounds, **extra)
+        for kind, pair, sign in (("e", (Xd, X), 1.0), ("h", (X, Xd), -1.0)):
+            key = twins.get((s, kind), (s, kind))
+            if key not in done:
+                done[key] = taskdmrg.get_poles(
+                    fc, name=pair, nkry=nkry, variance=variance,
+                    pad_bonds=pad_bonds, expand_bonds=expand_bonds,
+                    expand_rounds=expand_rounds, **extra)
+                if derivative is not None: # the time of the runs made
+                    seconds += done[key]["slope_seconds"]
+                    kseconds += done[key]["krylov_seconds"]
+            p = done[key]
             if derivative is not None:
                 sl.append(sign*np.asarray(p["slope"], float))
                 res.append(np.asarray(p["residual"], float))
-                seconds += p["slope_seconds"]
-                kseconds += p["krylov_seconds"]
             om.append(sign*np.asarray(p["omega"], float))
             wt.append(np.real(p["weight"]))
             scale = max(scale, p["scale"])

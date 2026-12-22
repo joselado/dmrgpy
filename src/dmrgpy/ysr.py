@@ -232,11 +232,24 @@ def kondo_chain(n, J=0.2, Delta=0.0, Lambda=2.0, D=1.0, B=0.0, z=0.0,
     fc.t_last = abs(t[-1]) if n > 1 else D
     fc.wilson_chain = (np.array(eps), np.array(t))
     fc.wilson_params = dict(Lambda=Lambda, D=D, z=z, mesh=mesh)
+    fc.band_scale = _band_scale(D)
     fc.Dz = Dz
     fc.B_imp = B
     fc.qp_gap = bath_quasiparticle_gap(eps, t, Delta)
     fc.reaches_gap = n > 1 and Delta != 0 and t[-1] < 0.1*abs(Delta)
     return fc
+
+
+def _band_scale(D, chains=None):
+    """The half bandwidth a builder records as fc.band_scale, the unit of
+    the seed hopping of _seed_impurity_charge: D, or for Wilson chains
+    given by hand (chains, a list of (eps, t)) twice their largest
+    hopping, which stands in for it (D when they have none)."""
+    if chains is not None:
+        t = np.concatenate([np.abs(np.ravel(x[1])) for x in chains])
+        if t.size and np.max(t) > 0.0:
+            return 2.0*float(np.max(t))
+    return float(D)
 
 
 def check_built_hamiltonian(fc, where):
@@ -563,6 +576,7 @@ def island_chain(ns, ni, n, Js=0.5, JK=0.5, Delta=0.1, t_island=0.5,
     t_f = np.concatenate([np.full(ni - 1, float(t_island)), [float(t_c)], t])
     Delta_f = np.concatenate([np.full(ni, float(Delta)), np.zeros(n)])
     fc.bdg_params = (eps_f, t_f, Delta_f)
+    fc.band_scale = _band_scale(D, None if wilson is None else [(eps, t)])
     fc.qp_gap = bath_quasiparticle_gap(eps_f, t_f, Delta_f)
     fc.island_gap = bath_quasiparticle_gap(np.full(ni, float(eps_island)),
                                            np.full(ni - 1, float(t_island)),
@@ -915,6 +929,7 @@ def spin_chain_on_metal(ns, n, site=None, Js=0.5, JK=0.5, Lambda=2.0, D=1.0,
     fc.wilson_chain = (np.array(eps), np.array(t))
     fc.wilson_params = (None if wilson is not None
                         else dict(Lambda=Lambda, D=D, z=z, mesh=mesh))
+    fc.band_scale = _band_scale(D, None if wilson is None else [(eps, t)])
     fc.qp_gap = bath_quasiparticle_gap(eps, t, 0.0)
     fc.reaches_gap = False
     return fc
@@ -1172,6 +1187,8 @@ def _chain_on_metal(ns, n, site, order, Js, B, Lambda, D, z, Upen, mesh,
     fc.tip_spin = level[0]
     fc.lead_Delta, fc.lead_D, fc.lead_Lambda = Pl, Dl, Ll
     fc.lead_chains = [(np.array(e), np.array(x)) for e, x in chains]
+    fc.band_scale = _band_scale(np.max(Dl), None if wilson is None
+                                else chains)
     fc.lead_qp_gap = np.array([bath_quasiparticle_gap(e, x, Pl[k])
                                for k, (e, x) in enumerate(chains)])
     fc.Delta_sc = float(np.max(np.abs(Pl)))
@@ -1340,6 +1357,7 @@ def _shared_metal_chain(ns, n, site, order, Js, B, Lambda, D, z, Upen, mesh,
     fc.lead_D = np.full(len(live), D)
     fc.lead_Lambda = np.full(len(live), Lambda)
     fc.lead_chains = [(np.array(e), np.array(x)) for e, x in kept]
+    fc.band_scale = _band_scale(D, None if wilson is None else kept)
     fc.lead_qp_gap = np.array([bath_quasiparticle_gap(e, x, 0.0)
                                for e, x in kept])
     fc.Delta_sc = 0.0
@@ -1450,7 +1468,11 @@ def _impurity_hopping(fc, ni):
     return T
 
 
-def _seed_impurity_charge(c, ni, t=0.1):
+SEED_HOPPING = 0.1 # the hopping of _seed_impurity_charge, in units of
+# the half bandwidth (fc.band_scale): a change of units of H moves nothing
+
+
+def _seed_impurity_charge(c, ni, t=None):
     """Starting state for a v3 sector solve of an impurity of 2S = ni
     sites (and for every DMRG sector solve of an island_chain, ni = ns,
     where site ni is the first island site). No term of H changes the
@@ -1460,7 +1482,10 @@ def _seed_impurity_charge(c, ni, t=0.1):
     leave an impurity site empty (a spin 3/2 then
     lands at S(S+1) = 2 and an energy Upen too high). We solve first with a
     weak hopping t between the impurity and the bath, which connects the
-    charges, at a small bond dimension, and start the real solve there."""
+    charges, at a small bond dimension, and start the real solve there. t
+    is SEED_HOPPING times the half bandwidth by default."""
+    if t is None:
+        t = SEED_HOPPING*getattr(c, "band_scale", 1.0)
     h = c.hamiltonian
     maxm, nsweeps = c.maxm, c.nsweeps
     c.set_hamiltonian(h + t*_impurity_hopping(c, ni))
@@ -1556,6 +1581,94 @@ def tunneling_operators(fc, imp=None, site=None, U=0.0, q=0.0):
     return [Xup, Xdn]
 
 
+SYMMETRY_TOL = 1e-6 # an odd observable of the state, and the difference of
+# two moments of the vertices in units of their sum, below which stm_twins
+# reads the state as symmetric: they are of first order in what breaks the
+# symmetry, as the curve is
+SINGLET_TOL = 1e-9 # <(Sz_tot)^2> of a screened singlet, and the elastic
+# weight of a state of definite parity in units of the sum rule
+
+
+def stm_twins(fc, operators, U=0.0, mode="DMRG"):
+    """The TASK correlators of the tip vertices operators = [X_up^dag,
+    X_dn^dag] (tunneling_operators) that are copies of one another:
+    {(s, kind): (s', kind')}, kind "e" for the pair (X_s, X_s^dag) of the
+    electrons and "h" for (X_s^dag, X_s) of the holes, both at positive
+    energy. A twin comes before its copies in the order (0, "e"), (0,
+    "h"), (1, "e"), (1, "h"), and every entry is its own twin where no
+    symmetry is found.
+
+    Two symmetries are used, both products of one-site unitaries, so the
+    one-site tangent space of a symmetric state maps onto itself and the
+    copies are exact at any bond dimension. Particle-hole: f_{n up} ->
+    i(-1)^n f^dag_{n dn}, f_{n dn} -> -i(-1)^n f^dag_{n up} leaves every
+    spin, the hopping and the pairing as they are, and at U = 0 and
+    eps_n = 0 takes the holes of spin s to the electrons of -s. The spin
+    flip, at B = Dz = 0 and on a singlet, takes spin up to down.
+
+    A symmetry is taken only when the record of kondo_chain with a gap
+    says that H has it, H is still the recorded one, and the state shows
+    it: a definite fermion parity, equal moments <X X^dag> and <X^dag X> of
+    the copies, a vanishing odd charge (or spin) with a different weight on
+    every site, and <(Sz_tot)^2> = 0 for the flip. Otherwise every
+    correlator is run."""
+    keys = [(s, kind) for s in (0, 1) for kind in ("e", "h")]
+    twins = {k: k for k in keys}
+    from . import taskdmrg
+    wc = getattr(fc, "wilson_chain", None)
+    if (len(operators) != 2 or wc is None
+            or getattr(fc, "wilson_params", None) is None
+            or not getattr(fc, "Delta_sc", 0.0)
+            or any(hasattr(fc, k) for k in ("contacts", "island",
+                                            "impurities"))
+            or getattr(fc, "conserved_sector", None)
+            or fc.itensor_version not in taskdmrg.BACKENDS
+            or fc.get_mode(mode=mode) == "ED"):
+        return twins
+    ph = U == 0.0 and bool(np.max(np.abs(wc[0])) <= 1e-12*fc.band_scale)
+    flip = fc.B_imp == 0.0 and fc.Dz == 0.0
+    if not (ph or flip):
+        return twins
+    try:
+        check_built_hamiltonian(fc, "stm_twins")
+    except ValueError:
+        return twins
+    def vev(op):
+        return complex(fc.vev(op, mode=mode))
+    m, elastic = {}, 0.0 # the sum rule of every correlator
+    for s, X in enumerate(operators):
+        Xd = X.get_dagger()
+        m[s, "e"], m[s, "h"] = vev(Xd*X).real, vev(X*Xd).real
+        elastic += 2.0*abs(vev(X))**2
+    total = sum(m.values())
+    if not elastic <= SINGLET_TOL*total: # a mixture of the two parities
+        return twins
+    def equal(pairs):
+        return all(abs(m[a] - m[b]) <= SYMMETRY_TOL*total for a, b in pairs)
+    # weights with no symmetry of their own, all of order one
+    c = [1.0 + (0.6180339887*(j + 1)) % 1.0 for j in range(len(fc.Sz))]
+    if ph and equal((((0, "e"), (1, "h")), ((1, "e"), (0, "h")))):
+        odd = sum(c[j]*(fc.Nup[j] + fc.Ndn[j] - 1.0)
+                  for w in fc.channels for j in w)
+        ph = abs(vev(odd)) <= SYMMETRY_TOL
+    else:
+        ph = False
+    if flip and equal((((0, "e"), (1, "e")), ((0, "h"), (1, "h")))):
+        odd = sum(cj*sz for cj, sz in zip(c, fc.Sz))
+        Sz = sum(fc.Sz[1:], fc.Sz[0])
+        flip = (abs(vev(odd)) <= SYMMETRY_TOL
+                and abs(vev(Sz*Sz)) <= SINGLET_TOL)
+    else:
+        flip = False
+    if ph:
+        twins[1, "h"], twins[1, "e"] = (0, "e"), (0, "h")
+    if flip:
+        twins[1, "e"], twins[1, "h"] = (0, "e"), (0, "h")
+    if ph and flip:
+        twins = dict.fromkeys(keys, (0, "e"))
+    return twins
+
+
 def _two_rounds_or_more(expand_rounds):
     """Whether expand_rounds of TASK runs a second round of the expansion,
     which brings back the composite vertex on a product state:
@@ -1580,6 +1693,8 @@ def get_stm_spectrum(fc, es, delta=None, imp=None, site=None, U=0.0, q=0.0,
     spectrum, since the sum over sigma is a scalar under spin rotation.
     With Dz != 0 the same holds within a degenerate pair +-Sz, since the
     spin-summed correlator conserves Sz and the two members differ in Sz.
+    On TASK the correlators that a symmetry of the chain and of its state
+    makes equal are run once (stm_twins).
     imp and site are as in tunneling_operators: for S > 1/2 the impurity
     spin is the total spin of the 2S impurity sites. With several Wilson
     chains (spin_chain_on_metal with a list of spins) imp picks the spin
@@ -1758,20 +1873,43 @@ def get_stm_spectrum(fc, es, delta=None, imp=None, site=None, U=0.0, q=0.0,
     from . import taskdmrg
     from .pyitensor.task import auto_rounds
     loose, rounds = [], []
-    for X in tunneling_operators(fc, imp=imp, site=site, U=U, q=q):
+    ops = tunneling_operators(fc, imp=imp, site=site, U=U, q=q)
+    # the correlators that are copies of one another by a symmetry of H and
+    # of the state run once; every other call runs the four
+    twins = {}
+    if on_task and q == 0.0 and all(
+            k == "nkry" or (k in ("pad_bonds", "expand_bonds") and v is None)
+            for k, v in kwargs.items()):
+        twins = stm_twins(fc, ops, U=U, mode=mode)
+    # a run that serves the electrons and the holes is read on both grids
+    mixed = any(a[1] != b[1] for a, b in twins.items())
+    done = {}
+    for s, X in enumerate(ops):
         Xd = X.get_dagger() # the operator that removes the electron
-        for name, x in (((Xd, X), es), ((X, Xd), -es[::-1])):
-            # the TASK pole check of the four correlators warns once,
-            # below, with the hole poles at their bias -omega, and so do
-            # the rounds of expand_rounds="auto"
-            block = taskdmrg.collect_loose_poles()
-            with block as found:
-                r = fc.get_dynamical_correlator(mode=mode, submode=submode,
-                            name=name, es=x, delta=delta, **kwargs, **extra)
-            rounds += block.rounds
+        for kind, name, x in (("e", (Xd, X), es), ("h", (X, Xd), -es[::-1])):
+            key = twins.get((s, kind), (s, kind))
+            grid = np.concatenate([es, -es[::-1]]) if mixed else x
+            if key not in done:
+                # the TASK pole check of the four correlators warns once,
+                # below, with the hole poles at their bias -omega, and so
+                # do the rounds of expand_rounds="auto"
+                block = taskdmrg.collect_loose_poles()
+                with block as found:
+                    r = fc.get_dynamical_correlator(mode=mode,
+                                submode=submode, name=name, es=grid,
+                                delta=delta, **kwargs, **extra)
+                rounds += block.rounds
+                done[key] = (r, found)
+            r, found = done[key]
             sign = 1.0 if x is es else -1.0
-            loose += [dict(d, omega=sign*d["omega"]) for d in found]
             c = np.real(r[1])
+            if mixed: # this grid, and the lines at their height on it
+                c = c[:len(es)] if x is es else c[len(es):]
+                def tail(w, g): # of the Lorentzian at w, highest on g
+                    return 1.0/(delta**2 + np.min(np.abs(g - w))**2)
+                found = [dict(d, height=d["height"]*tail(d["omega"], x)
+                              /tail(d["omega"], grid)) for d in found]
+            loose += [dict(d, omega=sign*d["omega"]) for d in found]
             out = out + (c if x is es else c[::-1])
             if check:
                 info = r[2]

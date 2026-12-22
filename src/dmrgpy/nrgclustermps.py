@@ -1997,6 +1997,11 @@ TAIL_WEIGHT_TOL = 1e-3 # with basis="enriched" the tail weight of a tip is its
 TASK_MISSING_TOL = 0.05 # TASK on the head misses at most this of the sum
 # rule of a tip, 1 (not measured on a cluster head: mps_gpu_plan.md section 12)
 # not calibrated; 0.05 is the size of the other two
+JOINED_WEIGHT_TOL = 0.05 # the joined poles of a tip (the tail and TASK, each
+# with its share of the join) add up to its sum rule, 1, to this: the same
+# size as TASK_MISSING_TOL, not calibrated. The two routes read different
+# states at T > 0: the tail holds every charge within T of the head, TASK the
+# lowest state only, and what the other states put above w_join is missing
 TASK_TOL = 3e-3 # the Krylov stop of TASK (tip_task_poles): the curve TASK
 # feeds changes by less than this, in units of its peak, at two consecutive
 # checks. It follows the error bars of the route, not rounding: the plots
@@ -2232,13 +2237,38 @@ def _check_grid(c, tail):
     energies per sign, evenly in log|w|, from CHECK_LOW times the scale of
     the last shell of the tail (an NRGSpectrum of tail_poles) to the band
     edge, read off the Wilson chain as twice its largest hopping (on the
-    zp mesh at Lambda = 2 the first hopping is 0.545 D)."""
+    zp mesh at Lambda = 2 the first hopping is 0.545 D). _reach_poles
+    carries it on to the poles above that edge."""
     t = np.abs(np.concatenate([np.ravel(c.wilson_chain[1]),
                                np.ravel(tail.t)]))
     hi = 2.0*float(np.max(t)) # the chain holds no D, so this stands in
     lo = min(CHECK_LOW*float(tail.omega_n[-1]), CHECK_LOW*hi)
     x = np.logspace(np.log10(lo), np.log10(hi), CHECK_POINTS)
     return np.concatenate([-x[::-1], x])
+
+
+def _reach_poles(es, by_op, b):
+    """The grid es of _check_grid carried on, at its own spacing in log|w|,
+    to TASK_GRID_REACH b above the largest pole of by_op that holds more
+    than TASK_POLE_SHARE of the |weight| of its tip, as _TaskStop does: a
+    cluster of large U or a deep level has its lines above the band, and a
+    peak and a change read below them certify nothing. The points of es
+    stay, so a grid that reaches already is returned as it is."""
+    top = 0.0
+    for p in by_op.values():
+        om, wt = np.abs(np.asarray(p[0], float)), np.abs(np.asarray(p[1]))
+        sel = wt > TASK_POLE_SHARE*float(np.sum(wt))
+        if np.any(sel):
+            top = max(top, float(np.max(om[sel])))
+    x = es[len(es)//2:]
+    if not (np.isfinite(top) and top > 0.0):
+        return es
+    step = np.log(x[-1]/x[0])/(len(x) - 1)
+    n = int(np.ceil(np.log(top/x[-1])/step + TASK_GRID_REACH*b/step))
+    if top <= x[-1] or n < 1: # the lines are inside the grid
+        return es
+    y = x[-1]*np.exp(step*np.arange(1, n + 1))
+    return np.concatenate([-y[::-1], es, y])
 
 
 def _curves(by_op, es, T, b, b_min=None):
@@ -2395,6 +2425,8 @@ class ClusterHeadTailSpectrum(object):
     basis, head_energy, sector, sector_energies, states (the sectors
     joined into the hand-over basis), sum_rule (1 per tip),
     tail_weight (per tip, the weight of its tail poles at every energy),
+    joined_weight (per tip, the weight of its joined poles, 1 when the tail
+    and TASK read the same state),
     T and su2 (that of the tail: the measured multiplet of the head and
     of the states and the members joined, None without them). An adaptive
     call adds sens_by_operator, residual_by_operator, window_sens and
@@ -3077,7 +3109,10 @@ def head_tail_poles(c, k0, tips, wilson=None, keep=2000, T=0.0,
     join the basis) and the extra keywords go to tail_poles. TASK is a T = 0 method on the lowest
     sector, so T has to be far below the lowest energy where it enters:
     a RuntimeWarning above a tenth of w_join/window ("fade") or of w_join
-    ("cut"). The head must be the lowest state of the head chain over
+    ("cut"). It also has to be far below the energy of the next charge or
+    spin state of the head: near a Coulomb step the states within T give
+    their own lines above w_join, which TASK does not hold, and the weight
+    of the joined poles below shows it. The head must be the lowest state of the head chain over
     the charges: a head of sector_state in a charge chosen by hand is
     checked by TASK only (tip_task_poles warns when it finds a state of
     charge Nf -+ 1 below the head), and a head of charge_scan by the
@@ -3102,13 +3137,16 @@ def head_tail_poles(c, k0, tips, wilson=None, keep=2000, T=0.0,
     provisional, not calibrated yet (the module constants below
     tail_poles). Each one above its bound gives one RuntimeWarning that
     names the keyword to raise and the value found; the result is
-    returned all the same. Three are cheap and always checked:
+    returned all the same. These are cheap and always checked:
     ecut_next_min of the tail (tail_poles) below ECUT_NEXT_MIN warns
     naming keep; with basis="enriched" a tail weight off its sum rule 1
     by more than TAIL_WEIGHT_TOL warns naming maxm (the tail ground state
     is not the head state); a TASK missing weight above TASK_MISSING_TOL
     warns naming maxm: it is the part of a^dag|GS> and a|GS> outside the
-    one-site tangent space, which nkry does not change; a TASK run that
+    one-site tangent space, which nkry does not change; joined poles
+    (joined_weight of the result) off the sum rule 1 of a tip by more than
+    JOINED_WEIGHT_TOL warn naming the sectors of the scan within 10 T of
+    the head, or maxm when there is none; a TASK run that
     reaches nkry without its stop warns naming nkry. Two need more solves
     and are computed with info=True only:
 
@@ -3157,7 +3195,8 @@ def head_tail_poles(c, k0, tips, wilson=None, keep=2000, T=0.0,
     measurements of the plan, and es to a grid of CHECK_POINTS energies
     per sign evenly in log|w| from CHECK_LOW = 1e-3 times the scale of
     the last shell of the tail to the band edge, read as twice the largest
-    Wilson hopping (_check_grid).
+    Wilson hopping (_check_grid), and on to the lines of the cluster above
+    it when there are some (_reach_poles).
 
     info is a dict with exactly these keys: basis_change and
     handover_change ({tip operator: change, "max": over the tips}, or
@@ -3290,8 +3329,9 @@ def _phase_a(c, k0, tips, wilson, keep, T, basis, states, tol, export, task,
         w_join = r.omega_k0
         if join_factor is not None: # the default join is not multiplied
             w_join = join_factor*w_join
-    w_task = w_join/window if join == "fade" else w_join
-    if task and T > 0.1*w_task:
+    # without TASK the tail is cut at w_join and there is no window
+    w_task = _task_lower_edge(w_join, window, join) if task else np.inf
+    if T > 0.1*w_task:
         warnings.warn("head_tail_poles: T = %.3g is not far below %.3g, where "
                       "the T = 0 TASK spectrum of the head enters (w_join = "
                       "%.3g, join=%r)" % (T, w_task, w_join, join),
@@ -3311,8 +3351,9 @@ def _phase_a(c, k0, tips, wilson, keep, T, basis, states, tol, export, task,
                  task_edge=zaverage.EDGE_HOPPINGS*_wilson_hmax(c))
     if not info:
         return P
-    if es is None:
+    if es is None: # phase B carries it on to the poles, TASK included
         es = _check_grid(c, r)
+        P["es_default"] = True
     P["es"] = np.asarray(es, dtype=float)
     keys = [name + "_up" for name in tips]
     if check_basis:
@@ -3413,6 +3454,31 @@ def _inline_task(P, c):
         _half_task(P, P["half"]["ch"])
 
 
+def _joined_cause(r, T, maxm):
+    """What the warning on joined_weight says of its cause: at T > 0 the
+    scanned sectors within 10 T of that of the head, whose thermal weight
+    the tail r holds and the TASK of the lowest state does not, and
+    otherwise the bond dimension. The energies are those of the scan, so
+    the sector of the head is read at the scan too: head_energy is that of
+    a larger bond dimension."""
+    near, own = [], (r.sector["Nf"], r.sector["Sz"])
+    if T > 0.0 and own in r.sector_energies:
+        e0 = r.sector_energies[own]
+        near = ["(%d, %d) at %.3g" % (key + (e - e0,))
+                for key, e in r.sector_energies.items()
+                if key != own and e - e0 < 10.0*T]
+    if near:
+        return ("TASK reads the lowest state of the head only, and at T = "
+                "%.3g the sectors (Nf, 2Sz) %s from it are occupied too, so "
+                "the lines above w_join are those of T = 0; lower T, or take "
+                "the exact shell (nrgspectral.impurity_poles) if the cluster "
+                "is small enough" % (T, ", ".join(near)))
+    return ("the tail and TASK do not read the same state across w_join; "
+            "raise maxm (maxm=%r)%s"
+            % (maxm, ", or lower T, since TASK reads the lowest state of the "
+               "head only" if T > 0.0 else ""))
+
+
 def _phase_b(P, t_base, t_start):
     """Phase B of head_tail_poles, a function of the data of phase A and
     of the TASK results (P["tk"] and P["th"]) only: the join, the
@@ -3440,7 +3506,8 @@ def _phase_b(P, t_base, t_start):
     keys = list(by_op)
     extra = {}
     if adaptive:
-        lo, hi = ((w_join/window, w_join*window) if join == "fade"
+        lo, hi = ((w_join/window, w_join*window)
+                  if join == "fade" and window is not None
                   else (w_join/2.0, 2.0*w_join))
         extra = dict(
             task_edge=P.get("task_edge"),
@@ -3460,7 +3527,8 @@ def _phase_b(P, t_base, t_start):
         omega_k0=r.omega_k0, k0=k0, chi=r.chi, basis=basis,
         head_energy=r.head_energy, sector=r.sector,
         sector_energies=r.sector_energies, states=r.states,
-        sum_rule={k: 1.0 for k in keys}, tail_weight=tail_weight, T=T,
+        sum_rule={k: 1.0 for k in keys}, tail_weight=tail_weight,
+        joined_weight={k: float(np.sum(by_op[k][1])) for k in keys}, T=T,
         su2=r.su2, **extra)
     t_result = P["cost"]["result"] + time.perf_counter() - t_b
 
@@ -3503,6 +3571,17 @@ def _phase_b(P, t_base, t_start):
                           "change; raise maxm (maxm=%r)"
                           % (task_missing[k], k, TASK_MISSING_TOL, maxm),
                           RuntimeWarning, stacklevel=3)
+        else: # else the weight TASK misses is warned above
+            joined = out.joined_weight
+            k = _worst({x: abs(y - 1.0) for x, y in joined.items()})
+            if _over(abs(joined[k] - 1.0), JOINED_WEIGHT_TOL):
+                ok = False
+                warnings.warn("head_tail_poles: the joined poles of %s add up "
+                              "to %.4g, off its sum rule 1 by more than %g "
+                              "(joined_weight, provisional bound): %s"
+                              % (k, joined[k], JOINED_WEIGHT_TOL,
+                                 _joined_cause(r, T, maxm)),
+                              RuntimeWarning, stacklevel=3)
         bad = [k for k, x in task_krylov.items() if x["converged"] is False]
         if bad:
             ok = False
@@ -3540,6 +3619,8 @@ def _phase_b(P, t_base, t_start):
         return out
 
     es = P["es"]
+    if P.get("es_default"):
+        es = _reach_poles(es, by_op, b)
     bm = P.get("b_min") # of an adaptive call: the gate and the widths
     edge = P.get("task_edge") # and no narrowed pole above it
     A = _curves(_gated(by_op, rr, T, b, b_min=bm, edge=edge), es, T, b, bm)
@@ -3756,6 +3837,7 @@ _FINISH_CONSTANTS = ("TASK_RESIDUAL", "TASK_POLE_SHARE", "TASK_GRID_REACH",
                      "TASK_EVERY", "E0_TOL", "CHECK_B", "CHECK_POINTS",
                      "CHECK_LOW", "BASIS_CHANGE_TOL", "HANDOVER_CHANGE_TOL",
                      "ECUT_NEXT_MIN", "TAIL_WEIGHT_TOL", "TASK_MISSING_TOL",
+                     "JOINED_WEIGHT_TOL",
                      "TAIL_TASK_BAND", "nrgmps.SINGLE_SHARE")
 # and those an adaptive finish reads too: the slopes, the gate and the
 # widths, saved only by an adaptive first stage, so that the pending
