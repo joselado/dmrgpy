@@ -260,19 +260,23 @@ class Many_Body_Chain():
       self.tdvp_gse_cutoff = 1e-8 # "TDVP_GSE" only: SVD cutoff used both
           # for each Krylov-vector MPO application and for the final
           # density-matrix truncation in global_subspace_expand().
-      self.cvm_tol = 1e-5 # tolerance for CVM, relative to ||b|| =
-          # eta*||B|GS>|| (cvm.py::cvm_correction_vector)
-      self.cvm_nit = 1e3 # iterations for CVM
-      self.cvm_patience = 50 # CVM CG early stop: iterations without a new
+      self.cvm_tol = 1e-5 # tolerance of cvm_solver="cg" and of
+          # applyinverse, relative to ||b|| = eta*||B|GS>||
+          # (cvm.py::cvm_correction_vector)
+      self.cvm_nit = 1e3 # iterations of the same two
+      self.cvm_patience = 50 # cvm_solver="cg" early stop: iterations without a new
           # minimum of the CG functional phi, which exact CG lowers at
           # every step, so this fires only once a truncated recurrence has
           # stopped improving (see cvm.py::cvm_correction_vector)
-      self.cvm_blowup = 100.0 # CVM CG early stop: phi above its minimum
+      self.cvm_blowup = 100.0 # cvm_solver="cg" early stop: phi above its minimum
           # and the running residual this many times above the best
           # iterate's means the truncated recurrence is diverging
-      self.cvm_solver = "cg" # CVM linear solver: "cg" (global conjugate
-          # gradient over whole-MPS primitives, every backend, the
-          # historical behavior) or "variational" (Jeckelmann's dynamical
+      self.cvm_solver = "direct" # CVM linear solver: "direct" (the
+          # two-site sweeps of submode="CVM_explicit", cvmexplicit.py, on
+          # "python" and 3; the conjugate gradient with a warning in a
+          # conserved sector or for compiled operators, and on the other
+          # backends), "cg" (global conjugate gradient over whole-MPS
+          # primitives, every backend) or "variational" (Jeckelmann's dynamical
           # DMRG: minimize <x|M|x>-2Re<b|x> by two-site sweeping, so the
           # truncation is part of the ansatz instead of an error injected
           # after every operation -- itensor_version="python", 3 or
@@ -496,6 +500,7 @@ class Many_Body_Chain():
       # the sweep check of the old solve: read after a switch, it named
       # the old backend's sweeps for a state the new one had not solved
       self.gs_certificate = None
+      self.generalized_certificate = None
       self._gs_sweeps_unconverged = None
       self._n_gs_manifold = None
   def set_conserved_sector(self,**qns):
@@ -581,10 +586,13 @@ class Many_Body_Chain():
       except Exception: # unreachable target, wrong quantum number for these
           self.conserved_sector = previous # sites, ...: leave the chain as it was
           self._sector_on_session = previous_on_session
-          # ...and put the session back on the sector it was already in,
-          # so the rejected request costs nothing at all
-          try: self._apply_conserved_sector()
-          except Exception: self._sector_on_session = previous_on_session
+          # A session rolls a rejected request back by itself and keeps its
+          # Hamiltonian and its state. Setting the old sector on it again
+          # would drop both, on new site indices, while the chain still
+          # counts them as sent. julia_live's site set is put back here.
+          if self.itensor_version=="julia_live":
+              try: self._apply_conserved_sector()
+              except Exception: self._sector_on_session = previous_on_session
           raise
       self.restart() # the Hamiltonian/ground state were built on the old sites
   def get_sector_charge_operators(self):
@@ -629,6 +637,14 @@ class Many_Body_Chain():
       if not sector: return edobj
       edobj.set_conserved_sector(sector,self.get_sector_charge_operators())
       return edobj
+  def _drop_ED_obj(self):
+      """Forget the ED objects, which carry the sector and the Hamiltonian
+      they were built with (_apply_sector_to_ed); the next ED call builds
+      them again. Every change of either has to drop them."""
+      self.has_ED_obj = False
+      self.ED_obj = None
+      if getattr(self,"pychain_object",None) is not None:
+          self.pychain_object = None # pychainwrapper.get_pychain's cache
   def _apply_conserved_sector(self):
       """Push self.conserved_sector down to the in-process session, which is
       where the site set actually gets rebuilt (chain_session.h's
@@ -748,6 +764,9 @@ class Many_Body_Chain():
       re-solving unconstrained. Call `restart()` if an unconstrained
       re-solve is what you want.
 
+      The state kept is the DMRG one: mode="ED" answers in the full space
+      from here on, since its object was restricted to the sector.
+
       Nothing happens if no sector is set. itensor_version=3, "python" and
       "julia_live" only, like `set_conserved_sector` itself.
       """
@@ -760,12 +779,14 @@ class Many_Body_Chain():
       if self.itensor_version=="julia_live":
           if not getattr(self,"_sector_on_session",False):
               self.conserved_sector = None # never on the Julia sites
+              self._drop_ED_obj()
               return
           pending = groundstate.pending_injection(self)
           current = groundstate.gs_is_current(self)
           supplied = groundstate.state_supplied(self)
           self.wf0 = self.promote_mps(self.wf0) # while still in the sector
           self.conserved_sector = None
+          self._drop_ED_obj()
           self._apply_conserved_sector() # back on the dense site set
           self._session_ham_cache = None
           if self.wf0 is not None and (pending is not None or current):
@@ -777,6 +798,7 @@ class Many_Body_Chain():
           # on the Python object (_apply_conserved_sector is a no-op
           # without one), so clearing it here is the whole job.
           self.conserved_sector = None
+          self._drop_ED_obj()
           return
       if not hasattr(self._session,"promote_to_dense"):
           raise NotImplementedError(
@@ -789,6 +811,7 @@ class Many_Body_Chain():
       supplied = groundstate.state_supplied(self)
       self._session.promote_to_dense()
       self.conserved_sector = None
+      self._drop_ED_obj()
       self._sector_on_session = False # the session is on its dense sites
       # (mpsinterop._has_sector reads this, not conserved_sector)
       # The session dropped its Hamiltonian MPO along with the QN sites, so
@@ -1077,6 +1100,7 @@ class Many_Body_Chain():
       self.skip_dmrg_gs = False
       self.wf0 = None # initial file for GS
       self.gs_certificate = None # ...and the sweep check of its solve
+      self.generalized_certificate = None # that of gs_energy_generalized
       self._gs_supplied = False # the chain's state is no longer the caller's
       self._dcex_excited_cache = None # invalidate cached excited states
           # (dcex.py), tied to the ground state being replaced above
@@ -1225,7 +1249,9 @@ class Many_Body_Chain():
       ground-state vev whatever n was, on both modes (2026-10-23 hole
       hunt, finding 2)."""
       (es,wfs) = self.get_excited_states(mode=mode,n=n)
-      return np.array([wf.dot(MO*wf)/wf.dot(wf) for wf in wfs])
+      # the sandwich, contracted without compression as vev() does:
+      # MO|n> truncated to maxm loses the part that <n| sees
+      return np.array([wf.aMb(MO,wf)/wf.dot(wf) for wf in wfs])
   def excited_vev(self,MO,**kwargs):
       """Compute a vacuum expectation value using excited states"""
       return self.excited_vev_MB(MO,**kwargs)
@@ -1338,7 +1364,9 @@ class Many_Body_Chain():
           coefficient of H); the smallest step is tau0/nsteps.
       order: 2 for the implicit trapezoid rule, 2s for the s-stage
           Gauss-Legendre rule (s linear solves per step).
-      shift: "ground" (default, the ground-state energy, A-stable),
+      shift: "ground" (default, the ground-state energy, or the lowest
+          level the state shows when the start has no weight on the
+          ground state, A-stable),
           "energy" (the running energy of the state) or a number, which
           must be the ground-state energy too: a shift m below it stops
           the projection once the steps exceed about 1/m.
@@ -1865,7 +1893,8 @@ class Many_Body_Chain():
         # returned the stored state without reading x; and every other
         # keyword was read by neither, so a typo or maxde= went unread on a
         # solved chain (2026-09-25b hole hunt, finding 5)
-        if groundstate.stored_answer_holds(self,kwargs):
+        # best=True asks for n new solves, which no stored state answers
+        if not best and groundstate.stored_answer_holds(self,kwargs):
             groundstate.warn_unconverged(self)
             return self.wf0
         if best: groundstate.best_gs(self,n=n,**kwargs) # best ground state
@@ -1942,9 +1971,11 @@ class Many_Body_Chain():
   def gs_energy_generalized(self,A,**kwargs):
       """Smallest generalized eigenvalue lambda solving
       H|psi>=lambda*A|psi> (H the chain's own Hamiltonian, A a Hermitian
-      positive-definite metric MultiOperator). See
-      groundstate.gs_energy_generalized's docstring -- itensor_version
-      "python" or 3 only, for now, and its own CAVEAT paragraph: afterward
+      positive-definite metric MultiOperator), solved from a random start
+      and checked against the lowest eigenvalue of H-lambda*A, which must
+      be zero (one more ground-state solve). See
+      groundstate.gs_energy_generalized's docstring and its CAVEAT
+      paragraph: afterward
       self.wf0 is an eigenstate of the shifted problem, not a plain
       eigenstate of self.hamiltonian, which other methods that read
       self.wf0 (get_excited_states, dynamical/KPM correlators, ...) have

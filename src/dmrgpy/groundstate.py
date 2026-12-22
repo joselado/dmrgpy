@@ -24,6 +24,10 @@ def best_gs(sc,n=1,**kwargs):
     wf0 = None
     for i in range(n): # loop
         sc.computed_gs = False # initialize
+        # a state set before, or carried over as a warm start, is not one
+        # of the n solves: the first of them would take or sweep it
+        sc._gs_injected = None
+        sc._gs_warm = None
         # force a fresh session solve: with the Hamiltonian unchanged the
         # send-cache in gs_energy_single would otherwise return the
         # previous iteration's cached energy instead of re-running DMRG
@@ -1372,6 +1376,136 @@ def gs_energy(self,**kwargs):
 
 
 
+# The certificate of a generalized solve (gs_energy_generalized): the
+# lowest eigenvalue mu of H-lambda*A, zero for the smallest lambda, is
+# judged against GENERALIZED_TOL times the coefficient scale of H-lambda*A.
+# It is far below the distance between two charge sectors (about 1e-4 of the
+# scale at 100 sites of the Heisenberg chain) and above the truncation error
+# of a solve. At most GENERALIZED_SOLVES solves of H-lambda*A are made.
+GENERALIZED_TOL = 1e-6
+GENERALIZED_SOLVES = 5
+
+
+def _generalized_solve(self,A,lam0=None,start=None):
+    """(lambda, state) of one self-consistent solve of H|psi>=lambda*A|psi>
+    with the backend's solver, from the state start, or from a random one.
+    julia_live always starts from a random state, so there lam0 alone
+    carries what start knows."""
+    if self.itensor_version=="julia_live":
+        # no self._session: the whole Lagrange-multiplier iteration runs in
+        # one Julia call, see mpsjulialive/generalized.jl
+        from .mpsjulialive.generalized import gs_energy_generalized as gsg_jl
+        lam,wf = gsg_jl(self,A,lam0=lam0)
+        return lam,wf.copy()
+    _session_parameters(self)
+    # Through the send-cache, so the chain records that H is on the session
+    # and the next correlator reads the generalized state instead of solving
+    # a plain ground state over it. Before the start is set, since "python"
+    # drops its state when the terms change.
+    send_hamiltonian(self)
+    if start is None: self._session.clear_wavefunction()
+    else: self._session.set_wavefunction(detached_copy(start).cpp_handle)
+    if self.itensor_version=="python": # pyitensor accepts lam0=None directly
+        session_lam0 = lam0
+    else: # the compiled v3 binding takes a plain float, NaN meaning "unset"
+        session_lam0 = float('nan') if lam0 is None else lam0
+    lam = self._session.gs_energy_generalized(A.to_terms(),lam0=session_lam0)
+    return lam,mps.MPS(MBO=self,cpp_handle=self._session.gs_wavefunction()).copy()
+
+
+def _shifted_ground_state(self,A,lam,tol):
+    """(mu, phi): the lowest eigenvalue of H-lam*A and its state, from an
+    ordinary ground-state solve that starts from a random state. On the
+    chain's own session, with H put back on it afterwards, so that phi is
+    on the chain's site indices and an H set as an MPO is covered. phi is
+    None when H-lam*A vanishes to tol, as for H = c*A."""
+    from .multioperatortk.staticoperator import StaticOperator
+    H = self.hamiltonian
+    if isinstance(H,StaticOperator): K = H + self.toMPO(A)*(-float(lam))
+    else:
+        K = H + A*(-float(lam))
+        s,c = coefficient_scale(K.simplify())
+        if s+abs(c)<=tol: return 0.0,None
+    julia = self.itensor_version=="julia_live"
+    stored = (self.wf0,self.e0,self.computed_gs)
+    self.hamiltonian = K # what both solvers below read
+    try:
+        if julia:
+            from .mpsjulialive.groundstate import get_gs_dmrg
+            mu,phi = get_gs_dmrg(self)
+        else:
+            _session_parameters(self)
+            send_hamiltonian(self)
+            self._session.clear_wavefunction()
+            mu = self._session.gs_energy(skip_dmrg=False)
+            phi = mps.MPS(MBO=self,
+                    cpp_handle=self._session.gs_wavefunction()).copy()
+    finally:
+        self.hamiltonian = H
+        if julia: self.wf0,self.e0,self.computed_gs = stored
+        else: send_hamiltonian(self)
+    return float(np.real(mu)),phi
+
+
+def _generalized_quotient(self,A,wf):
+    """<wf|H|wf>/<wf|A|wf>, an upper bound of the smallest lambda when A is
+    positive definite; raises RuntimeError when <wf|A|wf> is not positive."""
+    if _on_session(self): a = self.aMb(wf,A,wf)/self.overlap(wf,wf)
+    else: a = wf.aMb(A,wf)/wf.dot(wf) # julia_live
+    a = float(np.real(a))
+    if not a>1e-14: # also a NaN
+        raise RuntimeError("gs_energy_generalized: <psi|A|psi> = %g is not "
+                "positive, so A is not positive definite"%a)
+    return float(np.real(_state_energy(self,wf)))/a
+
+
+def _certified_generalized(self,A,lam0=None):
+    """(lambda, state, certificate) of the smallest generalized eigenvalue.
+
+    lambda is the smallest one exactly when the lowest eigenvalue mu of
+    H-lambda*A is zero, and mu<0 comes with a state of lower quotient. The
+    sweeps alone cannot tell: when H and A conserve a charge they stay in
+    the sector their first sweep fell into, which is that of the plain
+    ground state for a start near it, and lambda converges to the lowest of
+    that sector. So mu is computed from an independent random start, and
+    while it is negative the solve goes on from its state phi; the lower of
+    the quotient of phi and of what the solve makes of it is kept, so each
+    round lowers lambda, also where the solve cannot hold on to phi
+    (julia_live, the noise of v3). mu>0 says that this start stopped above
+    the state held, and another one is drawn, twice at most."""
+    lam,wf = _generalized_solve(self,A,lam0=lam0)
+    sa = coefficient_scale(A)[0]
+    cert = dict(mu=None,tol=None,converged=False,solves=0,restarts=0)
+    misses = 0
+    while cert["solves"]<GENERALIZED_SOLVES and misses<=2:
+        scale = energy_scale(self,lam)+abs(float(lam))*sa
+        tol = GENERALIZED_TOL*scale
+        mu,phi = _shifted_ground_state(self,A,lam,tol)
+        cert["solves"] += 1
+        cert["mu"],cert["tol"] = mu,tol
+        if abs(mu)<=tol:
+            cert["converged"] = True
+            break
+        if not mu<0.0: # stopped above the state held (or a NaN)
+            misses += 1
+            continue
+        q = _generalized_quotient(self,A,phi) # lam + mu/<phi|A|phi>
+        if not q<lam: break # mu is within the error of the contractions
+        new,wfnew = _generalized_solve(self,A,start=phi,lam0=q)
+        if not new<q: new,wfnew = q,phi
+        lam,wf = new,wfnew
+        cert["restarts"] += 1
+    return lam,wf,cert
+
+
+def _generalized_message(cert):
+    return ("the generalized eigenvalue is not certified as the smallest "
+            "one: the lowest eigenvalue of H-lambda*A found from %d "
+            "independent starts is %.3e, not zero to %.1e; lambda and the "
+            "state are returned as they are. Raise nsweeps or maxm."
+            %(cert["solves"],cert["mu"],cert["tol"]))
+
+
 def gs_energy_generalized(self,A,lam0=None):
     """Smallest generalized eigenvalue lambda solving H|psi>=lambda*A|psi>
     for this chain's own Hamiltonian (self.hamiltonian, already set via
@@ -1399,6 +1533,17 @@ def gs_energy_generalized(self,A,lam0=None):
     function itself generalizes plain gs_energy()) -- implemented on the
     same "python"/3/"julia_live" set as the Hermitian path above (no
     mpscpp2 support either way).
+
+    The solve starts from a random state, never from the one the chain
+    holds, and lambda is certified: the lowest eigenvalue of H-lambda*A,
+    from an ordinary ground-state solve with its own random start, must be
+    zero. When it is negative the generalized solve goes on from that state,
+    and when it does not reach zero lambda is returned with a RuntimeWarning
+    (_certified_generalized). The certificate, kept as
+    self.generalized_certificate, costs one ground-state solve at the
+    chain's maxm and nsweeps, about as much as the generalized solve itself,
+    and each continuation costs both again. The non-Hermitian route draws
+    its own start and has the residual of its pair as certificate instead.
 
     Returns lambda, which is also kept as self.lam_generalized. The chain's
     state afterwards is the generalized eigenvector wg, and its energy
@@ -1500,6 +1645,7 @@ def gs_energy_generalized(self,A,lam0=None):
         # it without aborting -- so the non-Hermitian path must not be
         # rejected for a short chain it can actually handle fine.
         from .nhdmrg import gs_energy_generalized_nhdmrg
+        self.generalized_certificate = None # the Hermitian route's
         return gs_energy_generalized_nhdmrg(self,A,lam0=lam0)
     if self.itensor_version==3 and self.ns<3:
         # ITensor v3's two-site dmrg() aborts the whole process (SIGABRT,
@@ -1518,54 +1664,36 @@ def gs_energy_generalized(self,A,lam0=None):
             "itensor_version=\"python\" instead"%self.ns)
     from . import multioperator
     A = multioperator.obj2MO(A)
-    if self.itensor_version=="julia_live":
-        # This backend has no self._session at all (its state lives in the
-        # live Julia session instead), so the whole Lagrange-multiplier
-        # iteration runs in one Julia call -- see
-        # mpsjulialive/generalized.jl. Everything after it is the same
-        # bookkeeping as the session backends below.
-        from .mpsjulialive.generalized import gs_energy_generalized as gsg_jl
-        lam,wf0 = gsg_jl(self,A,lam0=lam0)
-        self.wf0 = wf0.copy() # the solve's own result: assigned, not injected
-        self.e0 = _state_energy(self,self.wf0) # not lam, see above
-        self.lam_generalized = lam
-        self._gs_injected = None
-        self._gs_supplied = False
-        self.computed_gs = True
-        self._gs_solver_key = solver_key(self) # see gs_is_current
-        # no mark_lower_edge(): e0 is the state's energy, not H's lower
-        # edge, so the julia_live KPM window solves for that edge itself
-        return lam
-    self._session.set_sweep_params(self.maxm,self.nsweeps,self.cutoff,self.noise)
-    self._session.set_verbose(self.verbose)
-    self._session.set_mpomaxm(max(self.maxm,self.mpomaxm))
-    # Through the send-cache, so the chain records that H is on the session.
-    # A bare session.set_hamiltonian() here left the cache as it was, so on
-    # a chain whose cache was empty the next correlator found H "not on the
-    # session", re-solved a plain ground state over the generalized one and
-    # measured that (|<wg|wf0>|^2 = 0.60 and <Sz0> -0.48 -> 0 on a 6-site
-    # chain), while a chain solved beforehand read the generalized state, as
-    # the CAVEAT above says. Skipping an identical re-send loses nothing:
-    # both sessions drop their own energy cache after this solve anyway.
-    send_hamiltonian(self)
-    if self.itensor_version=="python": # pyitensor accepts lam0=None directly
-        session_lam0 = lam0
-    else: # the compiled v3 binding takes a plain float, NaN meaning "unset"
-        session_lam0 = float('nan') if lam0 is None else lam0
-    lam = self._session.gs_energy_generalized(A.to_terms(),lam0=session_lam0)
-    # The solve's own result, which is the session's state already, so it
-    # is assigned rather than injected (mark_injected() is for the public
-    # setters only). It used to go through set_initial_wf(), which reset
-    # computed_gs=False, and an earlier version of this function set
-    # computed_gs=True *before* that call, so the next plain gs_energy()
-    # re-ran an ordinary ground-state solve over the generalized state.
-    self.wf0 = mps.MPS(MBO=self,cpp_handle=self._session.gs_wavefunction()).copy()
-    self.e0 = _state_energy(self,self.wf0) # the state's own energy, see above
+    session = _on_session(self)
+    current = gs_is_current(self) # the stored state, if the solve fails
+    try: lam,wf0,cert = _certified_generalized(self,A,lam0=lam0)
+    except Exception:
+        # the session gets the chain's own state back, or none
+        if session and current and self.wf0 is not None:
+            self._session.set_wavefunction(detached_copy(self.wf0).cpp_handle)
+        elif session: self._session.clear_wavefunction()
+        raise
+    # the session holds H (sent last) and gets the state that is returned,
+    # which the certificate's solve replaced there
+    if session: self._session.set_wavefunction(detached_copy(wf0).cpp_handle)
+    # The solve's own result: assigned rather than injected (mark_injected()
+    # is for the public setters only).
+    self.wf0 = wf0
+    self.e0 = _state_energy(self,self.wf0) # not lam, see above
     self.lam_generalized = lam
+    self.generalized_certificate = cert
+    self.gs_certificate = None # that of a plain solve
     self._gs_injected = None
     self._gs_supplied = False
     self.computed_gs = True
     self._gs_solver_key = solver_key(self) # see gs_is_current
+    # no mark_lower_edge(): e0 is the state's energy, not H's lower edge, so
+    # the julia_live KPM window solves for that edge itself
+    if not cert["converged"]:
+        msg = _generalized_message(cert)
+        self._gs_sector_wrong = (self.wf0,msg) # repeated on every reuse
+        # stacklevel 3: the caller of Many_Body_Chain's method
+        warnings.warn(msg,RuntimeWarning,stacklevel=3)
     return lam
 
 

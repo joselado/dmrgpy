@@ -464,9 +464,23 @@ def apply_to_vector(MO,obj,v):
     return out
 
 
+# The full-space matrix of a MultiOperator is built from the small local
+# matrices of its factors (edtk/sectorbuild.py, full_matrix) where the ED
+# object describes them, rather than from products of full-space single-site
+# matrices. A switch only so that the product route can be measured against
+# it.
+local_build = True
+
+
 def MO2matrix(MO,obj):
     """Given a certain object containing the method "get_operator",
     return a matrix"""
+    if local_build and hasattr(obj,"local_operator"):
+        from .edtk import sectorbuild
+        out = sectorbuild.full_matrix(obj,MO)
+        if out is not None: # stored as the product route below stores it
+            fmt = getattr(obj.get_identity(),"format",None)
+            return out.tocsc() if fmt=="csc" else out
     Id = obj.get_identity() # identity, built once
     out = 0.0*Id # initialize
     # the format a product (c*Id)@F comes out in: csc from a csc identity,
