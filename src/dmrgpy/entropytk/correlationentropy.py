@@ -230,9 +230,15 @@ def correlation_matrix_fast(operators,wf):
 
 
 def get_highorder_correlation_matrix(self,operators=None,wf=None,**kwargs):
-    """Compute the correlation matrix of a ground state"""
-    from .. import fermionchain
+    """The two-particle density matrix <X_i^dag X_j^dag X_l X_k> of the
+    ground state, or of the ray of the state wf, with the pairs i<j as rows
+    and k<l as columns. For the chain's own C it is read off the four-point
+    tensor (_pairs_from_tensor) where that tensor comes from one engine;
+    otherwise every entry of the upper triangle is one expectation value."""
+    from .. import fermionchain, groundstate, mpsinterop
     if wf is None: wf = self.get_gs(**kwargs) # compute ground state
+    wf = mpsinterop.native(self,wf) # on this chain's current sites
+    wf = groundstate.unit_copy(wf) # as get_correlation_matrix
     if operators is None:
         if type(self)==fermionchain.Fermionic_Chain:
             operators = self.C # fermionic operators
@@ -243,31 +249,61 @@ def get_highorder_correlation_matrix(self,operators=None,wf=None,**kwargs):
                     "operators= given and this chain (%s) has no default "
                     "set of single-fermion operators -- pass operators= "
                     "explicitly"%type(self).__name__)
-    # create the matrix
-    n = len(operators)
-    cm = np.zeros((n,n,n,n),dtype=np.complex128)
-    for i in range(n):
-        A = operators[i].get_dagger()
-        for j in range(i+1,n):
-            B = operators[j].get_dagger()
-            for k in range(n):
-                C = operators[k]
-                for l in range(k+1,n):
-                    D = operators[l]
-                    Op = A*B*D*C
-                    out = wf.dot(Op*wf) # overlap
-                    cm[i,j,k,l] = out
-#                    if np.abs(out)>1e-4:
-#                       print(i,j,k,l,np.round(out,2))
-#    print("Trace",np.sum([cm[i,i,i,i] for i in range(n)]))
-    cm = four2two(cm)
+    if not _four_point_serves(wf,operators):
+        return _pairs_explicit(wf,operators)
+    cm = _pairs_from_tensor(get_four_correlation_tensor(wf))
     dev = np.sum(np.abs(cm-np.conjugate(cm.T))) # non-Hermitian part
     if dev>1e-4: # internal consistency: this matrix must come out Hermitian
         raise RuntimeError("get_highorder_correlation_matrix: the resulting "
                 "matrix is not Hermitian (|M-M^dag| summed to "+str(dev)+
-                ", tolerance 1e-4), which usually means the wavefunction "
-                "handed in is not a converged eigenstate")
+                ", tolerance 1e-4)")
     return cm # return matrix
+
+
+def _four_point_serves(wf,operators):
+    """True when get_four_correlation_tensor(wf) is the tensor of
+    `operators` and an engine computes it as a whole. The tensor is the one
+    of the C of the state's chain, so `operators` must be exactly those, on
+    spinless fermion sites or on native spinful sites only. The per-tuple
+    routes ("full", "explicit", the only one of an ED state) evaluate more
+    expectation values than _pairs_explicit does."""
+    if getattr(wf,"cpp_handle",None) is None \
+            and getattr(wf,"jlmps",None) is None: return False # an ED state
+    if not _is_own_C(wf.MBO,operators): return False
+    sites = set(str(s) for s in wf.MBO.sites)
+    ctmode = _four_correlation_tensor_default_ctmode(wf)
+    if ctmode=="sweep": return sites=={"0"}
+    return ctmode in ("batched","fold") and sites in ({"0"},{"1"})
+
+
+def _pairs_from_tensor(T):
+    """<c+_i c+_j c_l c_k>, i<j and k<l, from T[i,j,k,l] = <c+_i c_j c+_k c_l>
+    by one anticommutation: T[i,k,j,l] for j!=k, and -T[i,l,j,k] for j!=l.
+    k<l, so one of the two always holds, and no correlation matrix enters."""
+    T = np.asarray(T)
+    I,J = np.triu_indices(T.shape[0],1) # the pairs i<j, i the slow index
+    cm = np.array(T[I[:,None],I[None,:],J[:,None],J[None,:]],
+                  dtype=np.complex128)
+    r,c = np.nonzero(J[:,None]==I[None,:]) # j==k
+    cm[r,c] = -T[I[r],J[c],J[r],I[c]]
+    return cm
+
+
+def _pairs_explicit(wf,operators):
+    """<X_i^dag X_j^dag X_l X_k>, i<j and k<l, one expectation value per
+    entry of the upper triangle. The matrix is Hermitian for any X."""
+    n = len(operators)
+    pairs = [(i,j) for i in range(n) for j in range(i+1,n)]
+    dag = [o.get_dagger() for o in operators]
+    left = [dag[i]*dag[j] for (i,j) in pairs]
+    right = [operators[l]*operators[k] for (k,l) in pairs]
+    cm = np.zeros((len(pairs),len(pairs)),dtype=np.complex128)
+    for a in range(len(pairs)):
+        for b in range(a,len(pairs)):
+            out = wf.aMb(left[a]*right[b],wf) # overlap
+            cm[a,b] = out
+            cm[b,a] = np.conjugate(out)
+    return cm
 
 
 def entropy_density(dm):
@@ -282,24 +318,6 @@ def entropy_density(dm):
         if e>1e-8:
             d = d + e*np.log(e)*w2
     return -d
-
-
-
-
-def four2two(m):
-    n = m.shape[0] # dimension
-    out = np.zeros((n*n,n*n),dtype=np.complex128) # output
-    ii = 0
-    for i in range(n-1):
-      for j in range(i+1,n):
-        jj = 0
-        for k in range(n-1):
-          for l in range(k+1,n):
-              out[ii,jj] = m[i,j,k,l]
-              jj += 1
-        ii += 1
-    return out[0:ii,0:ii]
-
 
 
 

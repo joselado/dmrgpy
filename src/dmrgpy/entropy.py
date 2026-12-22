@@ -63,27 +63,66 @@ def compute_entropy_single(self,psi,b=1):
 
 
 
-# On itensor_version="python" the entropy at every bond is read by one
+# On itensor_version="python" and 3 the entropy at every bond is read by one
 # sweep of the orthogonality centre (all_bond_entropies) instead of one
 # norm, one copy and one position(b) from scratch per bond, O(L chi^3)
 # instead of O(L^2 chi^3). Set to False to take the per-bond loop: that is
 # the reference the sweep is checked against
-# (tests/test_audit_2026_12_13_readers.py).
+# (tests/test_audit_2026_12_13_readers.py,
+# tests/test_audit_2026_12_23_readers2.py).
 ONE_SWEEP = True
+
+
+def _array_entropies(arrays):
+    """The entropy at every bond of the normalized state of the site arrays
+    (left link, site, right link): a QR sweep makes every site but the first
+    right-orthonormal, and a second one moves the centre to the right. The
+    singular values of its R factor are the Schmidt values of the bond.
+    Nothing is truncated; weights below 1e-12 are left out of the sum, as in
+    Chain.bond_entropy."""
+    A = list(arrays)
+    if not any(np.any(a.imag) for a in A): A = [a.real for a in A]
+    R = np.ones((1,1))
+    for k in range(len(A)-1,0,-1):
+        M = np.tensordot(A[k],R,axes=(2,0))
+        l,d,r = M.shape
+        Q,X = np.linalg.qr(M.reshape(l,d*r).conj().T)
+        A[k] = Q.conj().T.reshape(-1,d,r)
+        R = X.conj().T
+    C = np.tensordot(A[0],R,axes=(2,0)) # the centre, which holds the norm
+    norm = np.linalg.norm(C)
+    if not (np.isfinite(norm) and norm>0.):
+        raise ValueError("bond entropy of a zero state")
+    C = C/norm
+    out = []
+    for k in range(len(A)-1): # the bond right of site k
+        l,d,r = C.shape
+        X = np.linalg.qr(C.reshape(l*d,r),mode="r")
+        p = np.linalg.svd(X,compute_uv=False)**2
+        p = p/np.sum(p)
+        p = p[p>1e-12]
+        out.append(np.abs(np.sum(p*np.log(p))))
+        C = np.tensordot(X,A[k+1],axes=(1,0))
+    return np.array(out)
 
 
 def all_bond_entropies(self,wf):
     """The entropy at every bond b = 1..ns-1 (the cut between sites b-1
     and b), in that order, each one compute_entropy_single(self,wf,b) of
-    the normalized state. On "python" one sweep: the state is normalized
-    once, and the centre moves one bond at a time, each bond cut by the
-    same two-site SVD as Chain.bond_entropy. v3, julia_live and ED keep
-    the per-bond route (ED raises there)."""
+    the normalized state. One sweep on "python", where the centre moves one
+    bond at a time and each bond is cut by the same two-site SVD as
+    Chain.bond_entropy, and on v3, over the exported site arrays
+    (_array_entropies). v2, julia_live and ED keep the per-bond route (ED
+    raises there)."""
     from .mode import resolve_mode
-    if not (ONE_SWEEP and self.itensor_version=="python"
+    if not (ONE_SWEEP and self.itensor_version in ("python",3)
             and getattr(self,"ns",0)>=2 and resolve_mode(self)!="ED"):
         return np.array([wf.get_bond_entropy(b-1,b)
             for b in range(1,self.ns)])
+    if self.itensor_version==3:
+        from . import mpsinterop
+        wf = mpsinterop.native(self,wf) # as compute_entropy_single
+        return _array_entropies(mpsinterop.export_arrays(wf))
     from .pyitensor.tensor import commonIndex
     from .pyitensor.svd import svd
     from . import mpsinterop

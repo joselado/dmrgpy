@@ -119,10 +119,12 @@ class Fermionic_Chain(Many_Body_Chain):
     def get_two_particle_density_matrix(self,operators=None,wf=None,
             **kwargs):
         """The two-particle density matrix <c_i^dag c_j^dag c_l c_k> of the
-        ground state, or of the state wf, with the pairs i<j as rows and
-        k<l as columns. operators: the single-fermion operators c_i, by
-        default the chain's own C. Each entry is one expectation value, so
-        the cost grows as the fourth power of the number of operators."""
+        ground state, or of the state wf (normalized first), with the pairs
+        i<j as rows and k<l as columns. operators: the single-fermion
+        operators c_i, by default the chain's own C, whose matrix comes from
+        the four-point tensor. For other operators each entry is one
+        expectation value. The cost grows as the fourth power of the number
+        of operators."""
         from .entropytk.correlationentropy import \
                 get_highorder_correlation_matrix
         return get_highorder_correlation_matrix(self,operators=operators,
