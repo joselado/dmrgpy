@@ -104,7 +104,8 @@ def get_correlation_matrix_zeroT(self,operators=None,
     # is resolved against what that wavefunction can actually do (see
     # _default_dmmode) rather than against which backend this chain was
     # built with, and against the operators= it is asked for
-    if dmmode is None:
+    auto = dmmode is None
+    if auto:
         dmmode = _default_dmmode(self,wf,basis,operators)
     if operators is None: # no operators provided
         if fermionchain.isfermion(self):
@@ -119,6 +120,9 @@ def get_correlation_matrix_zeroT(self,operators=None,
                     "default set of single-fermion operators to build the "
                     "correlation matrix from -- pass operators= explicitly"
                     %type(self).__name__)
+    if auto and dmmode!="full": # one sweep for every pair, when it serves
+        cm = correlation_matrix_pairs(operators,wf,self)
+        if cm is not None: return cm
     # create the matrix
     if dmmode=="simple":
         return correlation_matrix_clean(operators,wf,self)
@@ -161,6 +165,31 @@ def correlation_matrix_explicit(operators,wf):
             m[i,j] = cij # original
             m[j,i] = np.conjugate(cij) # conjugate
     return m
+
+
+
+def correlation_matrix_pairs(operators,wf,self):
+    """The matrix <X_i^dagger X_j> of one- and two-site products from one
+    sweep of the state (correlator.sweep_vevs), or None when the sweep does
+    not serve this state or one of the operators, and the caller takes
+    another route. Exact, without the truncated X_i*wf of the route
+    "fast"."""
+    if getattr(wf,"cpp_handle",None) is None: return None # an ED state
+    from .. import correlator
+    n = len(operators)
+    # operators that are long sums (c_k of a chain) expand into many
+    # products per pair, and there applying each one to the state is cheaper
+    if sum(len(getattr(o,"op",())) for o in operators)>4*n: return None
+    dag = [self.get_dagger(o) for o in operators]
+    pairs = [(i,j) for i in range(n) for j in range(i,n)]
+    out = correlator.sweep_vevs(self,[dag[i]*operators[j] for (i,j) in pairs],
+                                wf=wf)
+    if out is None: return None
+    cm = np.zeros((n,n),dtype=np.complex128)
+    for (i,j),c in zip(pairs,out):
+        cm[i,j] = c
+        cm[j,i] = np.conjugate(c)
+    return cm
 
 
 
