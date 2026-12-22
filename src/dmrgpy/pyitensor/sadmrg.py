@@ -63,6 +63,10 @@ References and what was taken from each:
   GPL-3.0/LGPL-3.0 and was not read): solving more roots than needed when a
   requested k could cut a degenerate level, here `nguard`.
 
+Inside backend.real_arithmetic(), with a real start and a real H
+(Chain.excited_states_sa), the whole solve runs in float64: the random
+vectors are drawn real and no complex array enters.
+
 GPU. Every step runs on the array namespace of backend.py. What comes back
 to the host: the Davidson Rayleigh matrix (at most SA_MAX_BLOCKS*k square),
 the k residual norms per step, the singular values inside svd(), and the
@@ -203,6 +207,8 @@ def _orthogonalize(t, B):
 
 
 def _random_vector(dim, rng):
+    if bk.real_ok():  # a real solve stays in float64
+        return bk.asarray(rng.standard_normal(dim))
     return bk.asarray(rng.standard_normal(dim) + 1j * rng.standard_normal(dim))
 
 
@@ -251,7 +257,10 @@ def _dense_lowest(op, nb):
     """The nb lowest eigenpairs of a small H_eff, built densely by applying
     it to the identity (on the backend, as _local_ground_state does)."""
     xp = bk.xp()
-    Hm = op.apply(bk.eye(op.dim))
+    # bk.eye is complex; a real solve stays in float64
+    one = (xp.eye(op.dim, dtype=np.float64) if bk.real_ok()
+           else bk.eye(op.dim))
+    Hm = op.apply(one)
     w, v = xp.linalg.eigh((Hm + Hm.conj().T) / 2)
     return np.asarray(bk.to_host(w[:nb]), dtype=float), v[:, :nb]
 

@@ -454,7 +454,9 @@ def sector_product_mps(sites, states):
         s = sites.si(i)
         inds = ([links[i - 2]] if i > 1 else []) + [s] \
             + ([links[i - 1]] if i < n else [])
-        arr = np.zeros(tuple(ind.dim for ind in inds), dtype=complex)
+        # real entries: ITensor makes them complex outside
+        # backend.real_arithmetic()
+        arr = np.zeros(tuple(ind.dim for ind in inds))
         idx = tuple(states[i - 1] - 1 if ind.hastags("Site") else 0
                      for ind in inds)
         arr[idx] = 1.0
@@ -488,8 +490,9 @@ def sector_mps(sites, sector, m, seed=0, cutoff=0.0, real=False):
     of the lowest. Random coefficients break that symmetry while staying
     exactly in the sector, since every term of the sum is.
 
-    real=True draws real coefficients, for the float64 block route of a
-    real Hamiltonian (qndmrg.py); the default draws complex ones.
+    real=True draws real coefficients, for the float64 solves of a real
+    Hamiltonian (the block route of qndmrg.py, Chain.excited_states); the
+    default draws complex ones.
     """
     from .mpsalgebra import sum_many
     m = max(1, int(m))

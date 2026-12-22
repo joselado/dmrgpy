@@ -202,10 +202,11 @@ def site_entropy(self,wf,i):
 
 def mutual_information(self,wf,i,j):
     """Compute the mutual information"""
-    si = site_entropy(self,wf,i) # entropy in i
-    sj = site_entropy(self,wf,j) # entropy in j
-    sij = pair_entropy(self,wf,i,j) # joint entropy
-    return si + sj - sij # return the mutual information
+    from .densitymatrix import site_and_pair_dms
+    from . import mpsinterop
+    wf = _unit_state(mpsinterop.native(self,wf)) # as pair_entropy
+    di,dj,dij = site_and_pair_dms(self,wf,i,j) # one contraction for the three
+    return entropy_dm(di) + entropy_dm(dj) - entropy_dm(dij)
 
 
 

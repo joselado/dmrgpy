@@ -72,6 +72,19 @@ environment; a single left-to-right batched pass cannot re-gauge per tuple,
 so this uses `psi.position(1)` once and grows the operator-free left
 environment `E0` alongside the trie. Closing is still a plain trace,
 because `position(1)` leaves every site to the right right-canonical.
+
+Real states and conjugate pairs
+-------------------------------
+A state with real site arrays is contracted in float64 (the local
+matrices of C, Cdag and F are real).
+
+`T[l,k,j,i] = conj(T[i,j,k,l])` holds shape by shape: the partner of a
+shape places the daggered factors in reversed order on the same ranks, so
+its matrix at each rank is, up to a sign, the adjoint of the shape's own.
+The matrix of the partner at a rank depends only on that of the shape at
+that rank, so keeping the shapes whose matrix ids are not larger than
+those of their partner drops whole subtrees of the trie, about half of the
+nodes. The other half of the tensor is filled by conjugation.
 """
 
 import itertools
@@ -241,6 +254,20 @@ def _shape_program(assign, names, site_matrix, F):
     return steps
 
 
+def _dagger_names(cdag_ops, c_ops, site_matrix):
+    """{name: name of its adjoint} when Cdag of every mode is the adjoint
+    of its C on the same site, which is what makes T[l,k,j,i] the conjugate
+    of T[i,j,k,l]; None otherwise, and every shape is then contracted."""
+    out = {}
+    for (na, sa), (nb, sb) in zip(cdag_ops, c_ops):
+        if sa != sb or out.setdefault(na, nb) != nb or out.setdefault(nb, na) != na:
+            return None
+    for na, nb in out.items():
+        if not np.array_equal(site_matrix(na), np.conj(site_matrix(nb)).T):
+            return None
+    return out
+
+
 @lru_cache(maxsize=None)
 def _combinations(n, m):
     """All strictly increasing m-tuples of 1-based sites, plus the mixed-
@@ -307,9 +334,20 @@ def four_correlation_tensor_batched(chain, wf, cdag_ops, c_ops):
                           "site type across the chain")
     stype = types.pop()
 
-    psi = wf.copy()
-    psi.position(1)
-    arrays = _arrays_lpr(psi)
+    from . import chain as _chainmod
+    from .mpsalgebra import real_copy
+    # a real state is contracted in float64 (chain.REAL_ARITHMETIC)
+    psi = None
+    if _chainmod.REAL_ARITHMETIC:
+        with bk.real_arithmetic():
+            psi = real_copy(wf)
+    real = psi is not None
+    with bk.real_arithmetic(real):
+        if not real:
+            psi = wf.copy()
+        psi.position(1)
+        arrays = _arrays_lpr(psi)
+    real = real and not any(xp.iscomplexobj(a) for a in arrays)
     conj_arrays = [a.conj() for a in arrays]
 
     site_matrix = stype.matrix
@@ -324,6 +362,7 @@ def four_correlation_tensor_batched(chain, wf, cdag_ops, c_ops):
     c_names = sorted({nm_ for nm_, _s in c_ops})
     trie = {}          # node key -> {step: child key}
     leaf_shapes = {}   # node key -> [(assign, names, sign), ...]
+    dagger = _dagger_names(cdag_ops, c_ops, site_matrix)
     for n0 in cdag_names:
         for n1 in c_names:
             for n2 in cdag_names:
@@ -335,6 +374,13 @@ def four_correlation_tensor_batched(chain, wf, cdag_ops, c_ops):
                             ids = [reg.intern(mat) for mat, _p in steps]
                             if any(i is None for i in ids):
                                 continue  # a vanishing local product
+                            if dagger is not None:
+                                partner = _shape_program(
+                                    assign[::-1],
+                                    tuple(dagger[x] for x in names[::-1]),
+                                    site_matrix, F)
+                                if ids > [reg.intern(mat) for mat, _p in partner]:
+                                    continue  # filled from its partner
                             key = ()
                             for r in range(m):
                                 step = (ids[r], steps[r][1])
@@ -349,7 +395,8 @@ def four_correlation_tensor_batched(chain, wf, cdag_ops, c_ops):
                                     if assign[x] > assign[y]:
                                         sign = -sign
                             leaf_shapes.setdefault(key, []).append((assign, names, sign))
-    mats = [xp.asarray(mm) for mm in reg.mats]
+    mats = [xp.asarray(mm.real if real and not np.any(mm.imag) else mm)
+            for mm in reg.mats]
     internal = set(trie.keys())
 
     # ---- the sweep ------------------------------------------------------
@@ -389,7 +436,7 @@ def four_correlation_tensor_batched(chain, wf, cdag_ops, c_ops):
     # operator-free left environments, one per site boundary: E0[s] contracts
     # sites 1..s with no operator anywhere. Built once and indexed by block,
     # replacing the per-tuple `psi.position(mn)` the fold uses.
-    E0 = [xp.eye(1, dtype=complex)[None, :, :]]
+    E0 = [xp.eye(1, dtype=arrays[0].dtype)[None, :, :]]
     for s in range(1, n + 1):
         E0.append(transfer(E0[-1], arrays[s - 1], conj_arrays[s - 1]))
 
@@ -468,9 +515,11 @@ def four_correlation_tensor_batched(chain, wf, cdag_ops, c_ops):
         for assign, names, sign in leaf_shapes[ckey]:
             idx = [lookup[names[p]][combos[:, assign[p]]] for p in range(4)]
             ok = (idx[0] >= 0) & (idx[1] >= 0) & (idx[2] >= 0) & (idx[3] >= 0)
+            vals_here = sign * got
             if not ok.all():
                 idx = [x[ok] for x in idx]
-                out[idx[0], idx[1], idx[2], idx[3]] = sign * got[ok]
-            else:
-                out[idx[0], idx[1], idx[2], idx[3]] = sign * got
+                vals_here = vals_here[ok]
+            out[idx[0], idx[1], idx[2], idx[3]] = vals_here
+            if dagger is not None:
+                out[idx[3], idx[2], idx[1], idx[0]] = np.conj(vals_here)
     return out

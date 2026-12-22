@@ -1320,16 +1320,19 @@ class Chain:
         wfs = [psi0]
         bandwidth = self._bandwidth()
         weight = bandwidth * scale_lagrange
-        # float64 when H and the ground state are real, as in gs_energy
+        # float64 when H and the ground state are real, as in gs_energy; in a
+        # sector the charge penalty and the starts are real too, and the
+        # ground state is when the block route solved it (qndmrg.py)
         Hs = self._solve_H()
-        Hr = (self._real_operator(Hs) if REAL_ARITHMETIC and not self.sector
-              else None)
+        penalty = self._penalty_mpo() if self.sector else None
+        Hr = self._real_operator(Hs) if REAL_ARITHMETIC else None
         real = False
         if Hr is not None:
             with _bk.real_arithmetic():
                 psi_r = real_copy(psi0)
-            if psi_r is not None:
-                wfs, Hs, real = [psi_r], Hr, True
+                pen_r = None if penalty is None else _real_mpo(penalty)
+            if psi_r is not None and (penalty is None or pen_r is not None):
+                wfs, Hs, penalty, real = [psi_r], Hr, pen_r, True
         # the sweeps each state took (dmrg_excited stops once they no
         # longer move it, relative to the bandwidth of H)
         self.excited_sweeps = []
@@ -1345,8 +1348,7 @@ class Chain:
                     psi1 = self._default_mps(real=real)
                     changes = []
                     dmrg_excited(psi1, Hs, wfs, weight, sweeps,
-                                  quiet=not self.verbose,
-                                  penalty=self._penalty_mpo() if self.sector else None,
+                                  quiet=not self.verbose, penalty=penalty,
                                   stop_scale=bandwidth, record=changes,
                                   shift=self._h_constant())
                     self.excited_sweeps.append(len(changes))
@@ -1385,9 +1387,16 @@ class Chain:
                 "clear it with set_conserved_sector() or use the overlap-penalty "
                 "route")
         from .sadmrg import dmrg_state_averaged
-        _, wfs = dmrg_state_averaged(self._default_mps(), self.H, n,
-                                     self._make_sweeps(),
-                                     quiet=not self.verbose, nguard=nguard)
+        # float64 for a real H, as in gs_energy
+        Hr = self._real_operator(self.H) if REAL_ARITHMETIC else None
+        real = Hr is not None
+        with _bk.real_arithmetic(real):
+            _, wfs = dmrg_state_averaged(self._default_mps(real=real),
+                                         Hr if real else self.H, n,
+                                         self._make_sweeps(),
+                                         quiet=not self.verbose, nguard=nguard)
+        if real:
+            wfs = [complex_copy_inplace(w) for w in wfs]
         energies, fluctuations = [], []
         for wf in wfs:
             fluctuations.append(self._energy_fluctuation(wf, self.H))
@@ -3167,9 +3176,8 @@ class Chain:
 
         Same signature and same answer as `four_correlation_tensor_fold`,
         whose conventions it inherits wholesale. `accelerate` is accepted
-        and ignored: it exists on the other two implementations to skip the
-        conjugate half of the tuples, and here the cost is in the shared
-        environments rather than per tuple, so there is nothing to skip."""
+        and ignored: the conjugate half of the tensor is always skipped
+        here, shape by shape rather than tuple by tuple."""
         from .fourpoint import four_correlation_tensor_batched
         return four_correlation_tensor_batched(self, wf, cdag_ops, c_ops)
 
@@ -3448,14 +3456,16 @@ class Chain:
         over every sector at once, which the charge penalty would then have
         to sweep back out. Making every solve on this chain -- ground
         state, excited states, band edges -- start in the sector comes for
-        free from routing them all through here."""
+        free from routing them all through here. real=True draws real
+        coefficients in both cases, in float64 inside
+        backend.real_arithmetic()."""
         if maxm is None:
             maxm = self.maxm
         if self.sector:
             self._sector_draws += 1
             return sectortk.sector_mps(self.sites, self.sector,
                                         max(1, int(maxm)),
-                                        seed=self._sector_seed())
+                                        seed=self._sector_seed(), real=real)
         return randomMPS(self.sites, max(1, int(maxm)), real=real)
 
     def _sector_seed(self):
