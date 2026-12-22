@@ -60,8 +60,9 @@ import numpy as np
 
 from . import backend as bk
 from .index import Index, reseed_id_counter_past
-from .mpscontainer import MPS
+from .mpscontainer import MPO, MPS
 from .mpsalgebra import applyMPO, inner, mpo_is_hermitian
+from .mpsalgebra import sum as chain_sum
 from .tdvp import tdvp_step
 from .tensor import ITensor, noPrime
 
@@ -235,6 +236,30 @@ GSE_STEPS = 2 # leading steps of a METTS sample preceded by an expansion
 GSE_CUTOFF = 1e-8 # cutoff of that expansion, the tdvp_gse_cutoff default
 
 
+def _step_shift(psi, H, dt):
+    """The constant one imaginary-time step takes out of H: the energy of
+    psi, or 0 when |dt| times it is below 1. exp(-tau H) scales the state
+    by e^{-tau E}, which the normalization after the step drops, but which
+    leaves the range of a double when H holds a large constant. v3's
+    Chain::metts_tdvp_step has the same rule."""
+    e = complex(inner(psi, H, psi)).real / complex(inner(psi, psi)).real
+    return e if abs(dt * e) > 1.0 else 0.0
+
+
+def _minus_constant(H, e):
+    """The MPO of H - e, nothing truncated (one more state per bond)."""
+    n = H.length()
+    links = [None] + [Index(1, tags="Link") for _ in range(n - 1)] + [None]
+    tensors = []
+    for i in range(1, n + 1):
+        phys = [ind for ind in H.A(i).inds if ind.hastags("Site")]
+        inds = tuple(ind for ind in [links[i - 1]] + phys + [links[i]]
+                     if ind is not None)
+        tensors.append(ITensor(inds, bk.eye(phys[0].dim).reshape(
+            tuple(ind.dim for ind in inds))))
+    return chain_sum(H, MPO(tensors) * (-e))
+
+
 def imaginary_time_evolve(psi, H, dbeta_half, nsteps, cutoff, maxdim, niter=30,
                           hermitian=None, implicit=None, gse_order=0):
     """Evolve psi by e^{-dbeta_half*H}, via nsteps of imaginary-time TDVP
@@ -265,11 +290,17 @@ def imaginary_time_evolve(psi, H, dbeta_half, nsteps, cutoff, maxdim, niter=30,
     on v3 the expansion at the chain's cutoff of 1e-12 kept directions
     of rounding size at the ends of the chain, where the bond already
     holds the whole space, and changed the state (fidelity 0.95 on the
-    spin-1 star). v3's Chain::metts_imaginary_evolve does the same."""
+    spin-1 star). The Krylov vectors are those of H minus the energy of
+    psi under the rule of _step_shift: H psi = E psi + (H - E) psi, and
+    the relative cutoff on H psi drops the second part, which holds every
+    new direction, once its weight (Delta H/E)^2 is below the cutoff.
+    v3's Chain::metts_imaginary_evolve does the same."""
     def expand(psi):
         from .gse import global_subspace_expand
+        e = _step_shift(psi, H, dbeta_half / nsteps)
+        K = H if e == 0.0 else _minus_constant(H, e)
         with bk.pad_bonds_suspended():
-            return global_subspace_expand(H, psi, gse_order, GSE_CUTOFF,
+            return global_subspace_expand(K, psi, gse_order, GSE_CUTOFF,
                                           maxdim=maxdim, bond_maxdim=maxdim,
                                           route="METTS")
     nexpand = GSE_STEPS if gse_order > 1 else 0
@@ -293,7 +324,7 @@ def imaginary_time_evolve(psi, H, dbeta_half, nsteps, cutoff, maxdim, niter=30,
     for k in range(nsteps):
         if k < nexpand: psi = expand(psi)
         psi = tdvp_step(psi, H, dt, cutoff=cutoff, maxdim=maxdim, niter=niter,
-                        hermitian=hermitian)
+                        hermitian=hermitian, shift=_step_shift(psi, H, dt))
         psi.normalize()
     return psi
 

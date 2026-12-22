@@ -10,6 +10,8 @@ cliksession.py's driver with mpsjulialive/clik.py's operations.
 
 import numpy as np
 
+from .multioperator import MultiOperator
+
 
 def get_krylov_spectrum(self, G=None, nk=20, dt=0.5, alpha=None,
                         gram_tol=1e-12, seed=0, exact_residuals=False,
@@ -27,7 +29,8 @@ def get_krylov_spectrum(self, G=None, nk=20, dt=0.5, alpha=None,
       eigenvector r instead, which costs a matrix element of G^dag G for
       every pair of snapshots and cannot resolve values below about 1e-8
       of the operator scale. mode="ED" always gives the exact residual.
-    - obs(O, k): <r_k|O|r_k>/<r_k|r_k> for a MultiOperator O
+    - obs(O, k): <r_k|O|r_k>/<r_k|r_k> for a MultiOperator O. The matrix of
+      O over the snapshots is kept, so further levels k of one O are free
 
     nk snapshots per branch, imaginary-time step dt, contour angle alpha of
     the second branch (None: estimated), gram_tol the relative deflation
@@ -47,9 +50,63 @@ def get_krylov_spectrum(self, G=None, nk=20, dt=0.5, alpha=None,
                               gram_tol=gram_tol, seed=seed,
                               exact_residuals=exact_residuals)
 
+    kept = {}    # the matrices of the last operators, for further levels
+
     def obs(O, k):
-        return ks.expectation(operator_handle(self, O), k)
+        key = _operator_key(O)
+        Om = kept.get(key)
+        if Om is None:
+            Om = _operator_matrix(ks, operator_handle(self, O),
+                                  key is not None and O.is_hermitian())
+            if key is not None:
+                if len(kept) >= OBS_KEPT:
+                    kept.pop(next(iter(kept)))
+                kept[key] = Om
+        c = ks.coefficients[:, k]
+        return np.vdot(c, Om @ c) / np.vdot(c, ks.M @ c)
     return ks.eigenvalues, _res(ks), obs
+
+
+OBS_KEPT = 32    # operators whose matrix obs() keeps, (2 nk)^2 numbers each
+
+
+def _operator_key(O):
+    """The terms of a MultiOperator as a dictionary key, None for an
+    operator of another type."""
+    if not isinstance(O, MultiOperator):
+        return None
+    return tuple((complex(t[0]),) + tuple((f[0], f[1]) for f in t[1:])
+                 for t in O.op)
+
+
+def _operator_matrix(ks, A, hermitian=False):
+    """<rho_i|A|rho_j> over the stored states of the KrylovSpectrum ks, A
+    an MPO from operator_handle. On "python" one batched sweep per ket for
+    each chunk of bras, bounded in memory as clik.KrylovMatrices is. On a
+    session (ks.ops) one contraction per pair, half of the pairs when A is
+    Hermitian."""
+    states = ks.states
+    n = len(states)
+    if hasattr(ks, "ops"):
+        out = np.zeros((n, n), dtype=complex)
+        for i in range(n):
+            for j in range(i if hermitian else 0, n):
+                out[i, j] = ks.ops.sandwich(states[i], A, states[j])
+                if hermitian:
+                    out[j, i] = np.conj(out[i, j])
+        return out
+    from .pyitensor.clik import KrylovMatrices
+    from .pyitensor.mpsalgebra import (BatchedBras, _bond_dims,
+                                       mpo_arrays_device)
+    W = mpo_arrays_device(A)
+    chi = max(max(_bond_dims(s).values(), default=1) for s in states)
+    w = max(a.shape[0]*a.shape[1] for a in W)*max(a.shape[2] for a in W)
+    size = max(1, KrylovMatrices._CHUNK_ENTRIES//(chi*chi*w))
+    rows = []
+    for i in range(0, n, size):
+        bras = BatchedBras(states[i:i+size])
+        rows.append(np.stack([bras.sandwiches(W, s) for s in states], axis=1))
+    return np.concatenate(rows)
 
 
 def operator_handle(self, O):

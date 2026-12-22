@@ -88,8 +88,9 @@ from .tensor import ITensor
 # mpscpp3/chain_session.h's tdvp_step() never overrides it). It is compared
 # with a *relative, dimensionless* error estimate, see
 # _lanczos_expm_multiply's docstring, so it means the same thing whatever
-# the Hamiltonian's units and whatever the norm of the vector evolved. Not
-# exposed as a knob for the same reason `niter` isn't on that side.
+# the Hamiltonian's units, whatever constant it contains and whatever the
+# norm of the vector evolved. Not exposed as a knob for the same reason
+# `niter` isn't on that side.
 _KRYLOV_ERRGOAL = 1e-10
 
 # How many sub-steps one call may split its time step into once the
@@ -121,11 +122,16 @@ def _lanczos_expm_multiply(matvec, v0, coeff, niter=30, tol=1e-12,
 
         err_k / ||v0|| ~ |coeff| * beta_k * |e_k^T exp(coeff T_k) e_1|,
 
-    i.e. the size of the coupling from the last basis vector actually kept
-    into the one the recursion would build next, times the time it acts
-    for. Both factors of that matter, and both were missing until
-    2026-09-26: the test used to read ||v0|| * beta_k * |...| < errgoal,
-    with no |coeff| and with the norm of v0 in place of 1. The first made
+    against errgoal times ||exp(coeff T_k) e_1||, the norm of the result
+    over ||v0||. A unitary step has that norm at 1. In imaginary time it
+    is e^{-tau E}, which a constant in A moves to any value, so an error
+    goal relative to v0 would stop after one iteration once e^{-tau E} is
+    below it and return v0 times a number. The estimate is the size of
+    the coupling from the last basis vector actually kept into the one
+    the recursion would build next, times the time it acts for. Both
+    factors of that matter, and both were missing until 2026-09-26: the
+    test used to read ||v0|| * beta_k * |...| < errgoal, with no |coeff|
+    and with the norm of v0 in place of 1. The first made
     the test carry the units of A -- for s*A evolved for tau/s, the same
     dimensionless problem, the Krylov dimension fell from 11 to 4 at
     s=1e-8 and to 1 at s=1e-11, and the error rose from 1e-11 to 2.6e-3
@@ -254,7 +260,7 @@ def _krylov_verdict(alphas, betas, coeff, k, m, n, tol, errgoal):
     c = _exp_first_column(alphas, betas, coeff, k)
     if beta <= tol * scale or k >= n:
         return True, c
-    if abs(coeff) * beta * abs(c[-1]) < errgoal:
+    if abs(coeff) * beta * abs(c[-1]) < errgoal * np.linalg.norm(c):
         return True, c
     if k == m:
         return False, c
@@ -271,7 +277,8 @@ def _largest_converged_substep(alphas, betas, k, coeff, frac, errgoal):
     for _ in range(60):
         s = s / 2.0
         c = _exp_first_column(alphas, betas, coeff * s, k)
-        if abs(coeff * s) * beta * abs(c[-1]) < errgoal:
+        if (abs(coeff * s) * beta * abs(c[-1])
+                < errgoal * np.linalg.norm(c)):
             return s, c
     raise RuntimeError("Krylov exponentiator: no sub-step of the "
                        "unconverged Krylov space meets the error goal")
@@ -777,7 +784,7 @@ def _arnoldi_run(matvec, basis, coeff, m, n, tol, errgoal):
 def _arnoldi_estimate_ok(coeff, hnext, c, errgoal):
     """Saad's estimate |coeff| h_{k+1,k} |e_k^T exp(coeff H_k) e_1| against
     errgoal times ||exp(coeff H_k) e_1||: relative to the result, not to
-    the input vector as the Lanczos route measures it. For a unitary step
+    the input vector, as _krylov_verdict. For a unitary step
     the two are the same number. For a dissipative one they are not: the
     result can be many orders of magnitude smaller than the input, and an
     error small against the input is then larger than the result itself.
@@ -832,40 +839,56 @@ def _in_place(hermitian):
     return IN_PLACE_HERMITIAN and bool(hermitian)
 
 
-def _evolve_two_site(L, Lbra, H, ket, i, R, Rbra, tau, niter, hermitian=True):
+def _shifted(matvec, shift):
+    """The matvec of the local operator minus shift times the identity. H
+    minus a constant has this local operator at every step of the sweep,
+    one-site and zero-site ones included, since the center is orthogonal
+    and the identity projects onto the identity."""
+    if shift == 0.0:
+        return matvec
+    return lambda x: matvec(x) - shift * x
+
+
+def _evolve_two_site(L, Lbra, H, ket, i, R, Rbra, tau, niter, hermitian=True,
+                     shift=0.0):
     matvec, order_in, shape, x0 = two_site_heff(L, Lbra, H, ket, i, R, Rbra,
                                                 in_place=_in_place(hermitian))
-    evolved = _krylov_expm(hermitian)(matvec, x0, -1j * tau, niter=niter)
+    evolved = _krylov_expm(hermitian)(_shifted(matvec, shift), x0,
+                                      -1j * tau, niter=niter)
     return ITensor(tuple(order_in), evolved.reshape(shape))
 
 
-def _evolve_one_site(L, Lbra, H, ket, i, R, Rbra, tau, niter, hermitian=True):
+def _evolve_one_site(L, Lbra, H, ket, i, R, Rbra, tau, niter, hermitian=True,
+                     shift=0.0):
     matvec, order_in, shape, x0 = one_site_heff(L, Lbra, H, ket, i, R, Rbra,
                                                 in_place=_in_place(hermitian))
-    evolved = _krylov_expm(hermitian)(matvec, x0, 1j * tau, niter=niter)
+    evolved = _krylov_expm(hermitian)(_shifted(matvec, shift), x0,
+                                      1j * tau, niter=niter)
     return ITensor(tuple(order_in), evolved.reshape(shape))
 
 
 def _evolve_one_site_forward(L, Lbra, H, ket, i, R, Rbra, tau, niter,
-                             hermitian=True):
+                             hermitian=True, shift=0.0):
     """Forward (-i*tau) one-site evolution -- one-site TDVP's own local
     update, using the same one_site_heff() as _evolve_one_site() above
     (there used only for two-site TDVP's *backward* correction, +i*tau)."""
     matvec, order_in, shape, x0 = one_site_heff(L, Lbra, H, ket, i, R, Rbra,
                                                 in_place=_in_place(hermitian))
-    evolved = _krylov_expm(hermitian)(matvec, x0, -1j * tau, niter=niter)
+    evolved = _krylov_expm(hermitian)(_shifted(matvec, shift), x0,
+                                      -1j * tau, niter=niter)
     return ITensor(tuple(order_in), evolved.reshape(shape))
 
 
 def _evolve_zero_site(L, Lbra, R, Rbra, C, left_link, right_link, tau, niter,
-                      hermitian=True):
+                      hermitian=True, shift=0.0):
     """Backward (+i*tau) evolution of a bond tensor -- one-site TDVP's
     counterpart to _evolve_one_site() above, one rank lower (see
     dmrg.py's zero_site_heff())."""
     matvec, order_in, shape, x0 = zero_site_heff(L, Lbra, R, Rbra, C,
                                                  left_link, right_link,
                                                  in_place=_in_place(hermitian))
-    evolved = _krylov_expm(hermitian)(matvec, x0, 1j * tau, niter=niter)
+    evolved = _krylov_expm(hermitian)(_shifted(matvec, shift), x0,
+                                      1j * tau, niter=niter)
     return ITensor(tuple(order_in), evolved.reshape(shape))
 
 
@@ -965,8 +988,48 @@ def _split_gram(hermitian):
     return SPLIT_GRAM_HERMITIAN or not hermitian
 
 
+# Whether a Hermitian half-sweep moves over the ends of the chain by a QR
+# alone where the two exponentials of a site cancel. Take the left-to-right
+# sweep at a site i whose block, the bond left of it times the physical leg,
+# is as large as the bond right of it. Its split gives a square, so
+# unitary, U, and nothing is truncated. The one-site operator of the
+# backward step is then U^dagger H2 U with H2 the operator of the forward
+# step, and
+#     U exp(+i tau U^dagger H2 U) U^dagger exp(-i tau H2) theta = theta
+# for any H2 and any real or complex tau. The one-site sweep has the same
+# identity with the bond in place of the site. It holds on the bonds that
+# are at the full dimension of the shorter side, about half of a half-sweep
+# at 10 or 12 sites and only the ends on a long chain.
+# The non-Hermitian sweeps have the same identity and keep the two
+# exponentials, bit for bit, for the reason given at IN_PLACE_HERMITIAN.
+# False is the reference of tests/test_audit_2026_12_23_pytdvp.py.
+SKIP_FULL_ENDS = True
+
+
+def _site_dim(psi, i):
+    return next(ind for ind in psi.A(i).inds if ind.hastags("Site")).dim
+
+
+def _full_block(psi, i, step, maxdim=None):
+    """Whether the block of site i on the side the sweep comes from (left
+    for step=1, right for step=-1) is square with the bond ahead, no wider
+    than maxdim, so that its exponentials cancel (SKIP_FULL_ENDS). The
+    split of the forward step must also be able to keep that bond whole,
+    which needs at least as many states on the two legs ahead of it."""
+    if not SKIP_FULL_ENDS or bk.pad_bonds() is not None:
+        return False
+    def dim(link):
+        return 1 if link is None else link.dim
+    chi = dim(_link_at(psi, i, i + step))
+    behind = dim(_link_at(psi, i, i - step))
+    ahead = dim(_link_at(psi, i + step, i + 2 * step))
+    return (chi == behind * _site_dim(psi, i)
+            and chi <= ahead * _site_dim(psi, i + step)
+            and (maxdim is None or chi <= maxdim))
+
+
 def _half_sweep_lr(psi, H, tau, cutoff, maxdim, niter, hermitian=True,
-                   right_env=None):
+                   right_env=None, shift=0.0):
     """Returns the left environments it built, those of the final tensors
     of sites 1..n-1, which _half_sweep_rl takes as its own (see
     tdvp_step). `right_env` is the environments of psi as it enters, when
@@ -977,8 +1040,12 @@ def _half_sweep_lr(psi, H, tau, cutoff, maxdim, niter, hermitian=True,
     left_env = {0: (None, None)}
     for i in range(1, n):
         L, Lbra = left_env[i - 1]
+        if hermitian and i < n - 1 and _full_block(psi, i, 1, maxdim):
+            _shift_center_right(psi, i)
+            left_env[i] = _extend_left(L, Lbra, H, psi, i)
+            continue
         R2, R2bra = right_env[i + 2]
-        theta = _evolve_two_site(L, Lbra, H, psi, i, R2, R2bra, tau, niter, hermitian)
+        theta = _evolve_two_site(L, Lbra, H, psi, i, R2, R2bra, tau, niter, hermitian, shift)
 
         left_link = _link_at(psi, i, i - 1)
         s_i = next(ind for ind in psi.A(i).inds if ind.hastags("Site"))
@@ -996,14 +1063,14 @@ def _half_sweep_lr(psi, H, tau, cutoff, maxdim, niter, hermitian=True,
         if i < n - 1:
             Lnew, Lnewbra = left_env[i]
             R2next, R2nextbra = right_env[i + 2]  # sites i+2..N, ORIGINAL/untouched
-            C_evolved = _evolve_one_site(Lnew, Lnewbra, H, psi, i + 1, R2next, R2nextbra, tau, niter, hermitian)
+            C_evolved = _evolve_one_site(Lnew, Lnewbra, H, psi, i + 1, R2next, R2nextbra, tau, niter, hermitian, shift)
             psi.set_A(i + 1, C_evolved)
     psi.center = n
     return left_env
 
 
 def _half_sweep_rl(psi, H, tau, cutoff, maxdim, niter, hermitian=True,
-                   left_env=None):
+                   left_env=None, shift=0.0):
     """Mirror of _half_sweep_lr: returns the right environments of the
     final tensors of sites 2..n, and takes `left_env` when given."""
     n = psi.length()
@@ -1013,7 +1080,11 @@ def _half_sweep_rl(psi, H, tau, cutoff, maxdim, niter, hermitian=True,
     for i in range(n - 1, 0, -1):
         L2, L2bra = left_env[i - 1]
         R, Rbra = right_env[i + 2]
-        theta = _evolve_two_site(L2, L2bra, H, psi, i, R, Rbra, tau, niter, hermitian)
+        if hermitian and i > 1 and _full_block(psi, i + 1, -1, maxdim):
+            _shift_center_left(psi, i + 1)
+            right_env[i + 1] = _extend_right(R, Rbra, H, psi, i + 1)
+            continue
+        theta = _evolve_two_site(L2, L2bra, H, psi, i, R, Rbra, tau, niter, hermitian, shift)
 
         right_link = _link_at(psi, i + 1, i + 2)
         s_j = next(ind for ind in psi.A(i + 1).inds if ind.hastags("Site"))
@@ -1029,13 +1100,14 @@ def _half_sweep_rl(psi, H, tau, cutoff, maxdim, niter, hermitian=True,
         if i > 1:
             L2prev, L2prevbra = left_env[i - 1]  # sites 1..i-1, ORIGINAL/untouched
             Rnew, Rnewbra = right_env[i + 1]
-            C_evolved = _evolve_one_site(L2prev, L2prevbra, H, psi, i, Rnew, Rnewbra, tau, niter, hermitian)
+            C_evolved = _evolve_one_site(L2prev, L2prevbra, H, psi, i, Rnew, Rnewbra, tau, niter, hermitian, shift)
             psi.set_A(i, C_evolved)
     psi.center = 1
     return right_env
 
 
-def _half_sweep_lr_onesite(psi, H, tau, niter, hermitian=True, right_env=None):
+def _half_sweep_lr_onesite(psi, H, tau, niter, hermitian=True, right_env=None,
+                           shift=0.0):
     """One-site analogue of _half_sweep_lr() above: at each site i,
     forward-evolve psi.A(i) alone (one_site_heff, not two_site_heff -- no
     truncation, since one-site TDVP must conserve bond dimension exactly),
@@ -1052,10 +1124,14 @@ def _half_sweep_lr_onesite(psi, H, tau, niter, hermitian=True, right_env=None):
     left_env = {0: (None, None)}
     for i in range(1, n + 1):
         L, Lbra = left_env[i - 1]
+        if hermitian and i < n and _full_block(psi, i, 1):
+            _shift_center_right(psi, i)
+            left_env[i] = _extend_left(L, Lbra, H, psi, i)
+            continue
         Rn, Rnbra = right_env[i + 1]
         left_link = _link_at(psi, i, i - 1)
         right_link = _link_at(psi, i, i + 1)
-        A_new = _evolve_one_site_forward(L, Lbra, H, psi, i, Rn, Rnbra, tau, niter, hermitian)
+        A_new = _evolve_one_site_forward(L, Lbra, H, psi, i, Rn, Rnbra, tau, niter, hermitian, shift)
         if i == n:
             psi.set_A(i, A_new)
             continue
@@ -1075,13 +1151,14 @@ def _half_sweep_lr_onesite(psi, H, tau, niter, hermitian=True, right_env=None):
         psi.set_A(i + 1, C * orig_next)
         left_env[i] = _extend_left(L, Lbra, H, psi, i)
         Lnew, Lnewbra = left_env[i]
-        C_evolved = _evolve_zero_site(Lnew, Lnewbra, Rn, Rnbra, C, new_link, right_link, tau, niter, hermitian)
+        C_evolved = _evolve_zero_site(Lnew, Lnewbra, Rn, Rnbra, C, new_link, right_link, tau, niter, hermitian, shift)
         psi.set_A(i + 1, C_evolved * orig_next)
     psi.center = n
     return left_env
 
 
-def _half_sweep_rl_onesite(psi, H, tau, niter, hermitian=True, left_env=None):
+def _half_sweep_rl_onesite(psi, H, tau, niter, hermitian=True, left_env=None,
+                           shift=0.0):
     """Mirror of _half_sweep_lr_onesite() above, sweeping right to left;
     the environments go in and out as in _half_sweep_rl."""
     n = psi.length()
@@ -1091,9 +1168,13 @@ def _half_sweep_rl_onesite(psi, H, tau, niter, hermitian=True, left_env=None):
     for i in range(n, 0, -1):
         L2, L2bra = left_env[i - 1]
         R, Rbra = right_env[i + 1]
+        if hermitian and i > 1 and _full_block(psi, i, -1):
+            _shift_center_left(psi, i)
+            right_env[i] = _extend_right(R, Rbra, H, psi, i)
+            continue
         left_link = _link_at(psi, i, i - 1)
         right_link = _link_at(psi, i, i + 1)
-        A_new = _evolve_one_site_forward(L2, L2bra, H, psi, i, R, Rbra, tau, niter, hermitian)
+        A_new = _evolve_one_site_forward(L2, L2bra, H, psi, i, R, Rbra, tau, niter, hermitian, shift)
         if i == 1:
             psi.set_A(i, A_new)
             continue
@@ -1108,7 +1189,7 @@ def _half_sweep_rl_onesite(psi, H, tau, niter, hermitian=True, left_env=None):
         psi.set_A(i - 1, orig_prev * C)
         right_env[i] = _extend_right(R, Rbra, H, psi, i)
         Rnew, Rnewbra = right_env[i]
-        C_evolved = _evolve_zero_site(L2, L2bra, Rnew, Rnewbra, C, left_link, new_link, tau, niter, hermitian)
+        C_evolved = _evolve_zero_site(L2, L2bra, Rnew, Rnewbra, C, left_link, new_link, tau, niter, hermitian, shift)
         psi.set_A(i - 1, orig_prev * C_evolved)
     psi.center = 1
     return right_env
@@ -1150,7 +1231,7 @@ def _stored_right_environments(env_cache, psi, H):
 
 
 def tdvp_step(psi, H, dt, cutoff, maxdim, niter=50, num_center=2,
-              hermitian=None, env_cache=None):
+              hermitian=None, env_cache=None, shift=0.0):
     """One real-time step exp(-i*dt*H) via TDVP: a left-to-right half-sweep
     evolving by dt/2, then a right-to-left half-sweep evolving by another
     dt/2 -- mirrors mpscpp3/chain_session.h's tdvp_step(). num_center=2
@@ -1175,7 +1256,13 @@ def tdvp_step(psi, H, dt, cutoff, maxdim, niter=50, num_center=2,
     and the next step starts from them when psi's tensors of sites 2..n
     and H's tensors are still the ones they were built from
     (_stored_right_environments). Never share one dict between two states
-    evolved in turn; it is only slower then, not wrong."""
+    evolved in turn; it is only slower then, not wrong.
+
+    `shift`, a real number, makes the step exp(-i*dt*(H-shift)), which is
+    the step under H times exp(i*dt*shift): a caller that reads the norm
+    or the phase puts that factor back. In imaginary time the energy of
+    psi is the right shift, since exp(-tau H) alone leaves the range of a
+    double once tau times the energy reaches 700."""
     if hermitian is None:
         hermitian = mpo_is_hermitian(H)
     tau = dt / 2.0
@@ -1189,16 +1276,19 @@ def tdvp_step(psi, H, dt, cutoff, maxdim, niter=50, num_center=2,
     right_env = _stored_right_environments(env_cache, psi, H)
     if num_center == 1:
         left_env = _half_sweep_lr_onesite(psi, H, tau, niter, hermitian,
-                                          right_env=right_env)
+                                          right_env=right_env, shift=shift)
         right_env = _half_sweep_rl_onesite(
                 psi, H, tau, niter, hermitian,
-                left_env=left_env if REUSE_ENVIRONMENTS else None)
+                left_env=left_env if REUSE_ENVIRONMENTS else None,
+                shift=shift)
     else:
         left_env = _half_sweep_lr(psi, H, tau, cutoff, maxdim, niter,
-                                  hermitian, right_env=right_env)
+                                  hermitian, right_env=right_env,
+                                  shift=shift)
         right_env = _half_sweep_rl(
                 psi, H, tau, cutoff, maxdim, niter, hermitian,
-                left_env=left_env if REUSE_ENVIRONMENTS else None)
+                left_env=left_env if REUSE_ENVIRONMENTS else None,
+                shift=shift)
     if env_cache is not None:
         env_cache["right"] = (
                 tuple(H.A(k) for k in range(1, H.length() + 1)),

@@ -947,7 +947,100 @@ def _split_series_for(self,name,i,j,nt,dt,kwargs):
     return split_series(self,pair,nt,dt,not _pair_is_self_adjoint(pair))
 
 
-def dynamical_correlator(self,window=[-1,10],es=None,dt=0.1,
+# The time step of submode="TD" and "TDZ" when the caller gives none: the
+# largest DEFAULT_DT/2^m with dt*reach <= REACH_PHASE, reach being
+# excitation_reach. A given dt above REACH_WARN/reach is warned.
+DEFAULT_DT = 0.1
+REACH_PHASE = 1.0
+REACH_WARN = 1.5
+# A reach above a threshold by less than this part of it keeps the longer
+# step. One line at a round energy (a field of 10, 20 or 40) has a reach
+# exactly on a threshold, where rounding or the truncation of a backend
+# would otherwise put mode="ED" and DMRG on two time grids.
+REACH_SLACK = 1e-3
+# The applications of H - E0 that excitation_reach takes.
+REACH_ORDER = 3
+
+
+def excitation_reach(self,pair,mode="DMRG",wf0=None,e0=None):
+    """The energy scale R of the lines of a pair (A,B),
+    R = (sum_n p_n D_n^(2k))^(1/2k) with k = REACH_ORDER, D_n = E_n - E0
+    and p_n the weight of the eigenstate n in the normalized B|GS> less its
+    elastic part |GS><GS|B|GS>, whose line at zero needs no resolution: the
+    norm of (H-E0)^k B|GS> over the one of that vector, to the power 1/k.
+    For a pair that is not its own adjoint it is the larger of the values
+    of B|GS> and A^dagger|GS>.
+
+    R is never above the highest line, and the weight above x times R is
+    at most x^(-2k), so with dt*R <= 1 at most pi^(-6) = 1e-3 of the
+    inelastic weight lies beyond pi/dt, where it would be folded back.
+    Since GS is an eigenstate, (H-E0)^k B|GS> is the k-fold commutator of
+    H with B on GS: only the terms of H near B enter, and R does not grow
+    with the length of the chain. The terms that touch B are not enough:
+    they miss a site that couples weakly to a wide band.
+
+    0 when B|GS> has no inelastic part, and on DMRG when H or the pair
+    have no terms, which the evolution itself refuses."""
+    if mode!="ED" and not all(isinstance(o,multioperator.MultiOperator)
+                              for o in [pair[0],pair[1],self.hamiltonian]):
+        return 0.0
+    ops = [pair[1]]
+    if not _pair_is_self_adjoint(pair): ops.append(_dagger_operator(pair[0]))
+    if mode=="ED":
+        ed = self.get_ED_obj()
+        if wf0 is None: wf0 = ed.get_gs_array()
+        wf0 = np.asarray(getattr(wf0,"v",wf0)).reshape(-1)
+        if e0 is None: e0 = ed.lowest_energy()
+        H = ed.get_hamiltonian()
+        def start(o): return np.asarray(ed.get_operator(o)@wf0).reshape(-1)
+        def step(v): return np.asarray(H@v).reshape(-1) - e0*v
+        def dot(v,w): return complex(np.vdot(v,w))
+    else:
+        wf0 = self.get_gs()
+        Hop = self.toMPO(self.hamiltonian - self.e0)
+        def start(o): return self.toMPO(o)*wf0
+        def step(v): return Hop*v
+        def dot(v,w): return complex(v.dot(w))
+    gg = dot(wf0,wf0).real
+    out = 0.0
+    for o in ops:
+        # the size of o tells a B|GS> that vanishes from a small one
+        size = sum(abs(t[0]) for t in getattr(o,"op",[]))
+        v = start(o)
+        full = dot(v,v).real
+        n0 = full - abs(dot(wf0,v))**2/gg # without the elastic line
+        if not n0 > max(1e-20*size**2,1e-8*full): continue
+        for _ in range(REACH_ORDER): v = step(v)
+        out = max(out,(max(dot(v,v).real,0.0)/n0)**(0.5/REACH_ORDER))
+    return out
+
+
+def time_step(self,name,i,j,dt,submode,**kwargs):
+    """(dt, reach) of a real-time submode, reach the excitation_reach of
+    the pair. dt is as given, with a warning when it folds a visible part
+    of the weight, or the default step: DEFAULT_DT where the reach is at
+    most REACH_PHASE/DEFAULT_DT = 10, halved until it fits above that.
+    Powers of two keep mode="ED" and every backend, whose reach differs by
+    the truncation, on one time grid. kwargs: mode, wf0 and e0 of
+    excitation_reach."""
+    pair = operatornames.str2MO(self,name,i=i,j=j)
+    reach = excitation_reach(self,pair,**kwargs)
+    if not np.isfinite(reach): reach = 0.0
+    if dt is None:
+        dt = DEFAULT_DT
+        while dt*reach > REACH_PHASE*(1.0+REACH_SLACK): dt = dt/2
+    elif abs(dt)*reach > REACH_WARN:
+        import warnings
+        warnings.warn("submode=%r: dt=%.3g is too long for lines at energies "
+                "of about %.3g. Lines above pi/dt=%.3g are folded to wrong "
+                "frequencies, and the curve is cut to zero there. Use dt=%.2g "
+                "or smaller, or leave dt out"
+                %(submode,dt,reach,np.pi/abs(dt),REACH_PHASE/reach),
+                RuntimeWarning,stacklevel=5) # the caller of the chain method
+    return dt,reach
+
+
+def dynamical_correlator(self,window=[-1,10],es=None,dt=None,
         nt=None,factor=1,delta=5e-2,damping_periods=6,damping="exp",
         predict=True,lp_order=None,lp_extend_factor=10,
         lp_fit_start_fraction=0.5,lp_max_pole_radius=1.0,split=None,
@@ -999,6 +1092,15 @@ def dynamical_correlator(self,window=[-1,10],es=None,dt=0.1,
     -- pairing prediction with "gaussian" was checked too and came out
     *worse* (its wider intrinsic FWHM at fixed delta partly cancels
     prediction's own narrowing), so it is offered but not defaulted to.
+
+    dt, the time step. The default None is 0.1 when the lines of the pair
+    lie at energies up to about 10, and 0.1 over a power of two, below the
+    inverse of their energy, above that (time_step, excitation_reach), so
+    that a Hamiltonian in large units is not sampled too coarsely. The
+    number of steps nt follows from it. An nt given alone is kept, and the
+    total time is then nt times the step chosen. A given dt that is too
+    long for the lines is warned.
+
     lp_order=None (default) auto-picks a safe AR order
     (`min(20, max(4, nt//10))`) so this stays robust even if `nt` ends up
     small (e.g. from an unusually large `delta` or an explicit small
@@ -1029,8 +1131,6 @@ def dynamical_correlator(self,window=[-1,10],es=None,dt=0.1,
     one-run route was closer, and there split=False is the better choice.
     """
     self.get_gs() # get the ground state
-    if nt is None: nt=int(damping_periods/delta/dt)
-    if lp_order is None: lp_order=min(20,max(4,nt//10))
     name = kwargs.pop("name","XX")
     # i/j are the sites of a string name, and lehmann_density_from_one_sided
     # is where the name is resolved, so they go there and nowhere else.
@@ -1038,13 +1138,20 @@ def dynamical_correlator(self,window=[-1,10],es=None,dt=0.1,
     # evolution_DC, and on the DMRG side into str2MO, which is what makes a
     # misspelled one raise TypeError instead of being ignored.
     i,j = kwargs.pop("i",0),kwargs.pop("j",0)
+    mode = kwargs.get("mode","DMRG")
+    # the state of mode="ED", which edtk/dynamics.py hands over; the adjoint
+    # run and the split share the one dt and nt fixed here
+    state = {k:kwargs[k] for k in ("wf0","e0") if mode=="ED" and k in kwargs}
+    dt,_reach = time_step(self,name,i,j,dt,"TD",mode=mode,**state)
+    if nt is None: nt=int(damping_periods/delta/dt)
+    if lp_order is None: lp_order=min(20,max(4,nt//10))
     def fourier(ts,cs):
         return _fourier_transform_correlator(ts,cs,dt,es=es,window=window,
                 delta=delta,factor=factor,damping=damping,predict=predict,
                 lp_order=lp_order,lp_extend_factor=lp_extend_factor,
                 lp_fit_start_fraction=lp_fit_start_fraction,
                 lp_max_pole_radius=lp_max_pole_radius)
-    if split_applies(self,split,kwargs.get("mode","DMRG")):
+    if split_applies(self,split,mode):
         # the series of the pair, and of the adjoint pair when the pair is
         # not provably its own adjoint, from one split evolution (see
         # split_series); lehmann_density_from_one_sided asks for them in
@@ -1160,9 +1267,10 @@ def _fourier_transform_correlator(ts,cs,dt,es=None,window=[-1,10],
     Shared time-domain -> frequency-domain tail: optional linear-
     prediction extrapolation (`predict`), a damping/window taper (see
     `_damping_window`'s docstring for the available choices and the
-    tradeoff between them), interpolation onto a uniform (optionally
-    oversampled by `factor`) grid, and the trapezoid sum of the damped
-    series evaluated at each requested frequency in `es`. Factored out of
+    tradeoff between them), an optional resampling of the damped series on
+    a grid `factor` times finer (a cubic spline, of spacing exactly
+    dt/factor), and the trapezoid sum of the damped series evaluated at
+    each requested frequency in `es`. Factored out of
     dynamical_correlator (submode "TD") so other time-domain submodes
     (e.g. "TDZ", see tdz.py) and `sxt_to_skomega` (per k-point) can reuse
     it unchanged instead of duplicating the Fourier/windowing/extrapolation
@@ -1221,15 +1329,12 @@ def _fourier_transform_correlator(ts,cs,dt,es=None,window=[-1,10],
                 fit_start_fraction=lp_fit_start_fraction,
                 max_pole_radius=lp_max_pole_radius)
     cs = cs*_damping_window(ts,delta,damping=damping) # damping/window taper
-    from scipy.interpolate import interp1d # here: 0.3 s to import
-    # interpolate the time evolution
-    ftr = interp1d(ts,cs.real,fill_value=0.0,bounds_error=False)
-    fti = interp1d(ts,cs.imag,fill_value=0.0,bounds_error=False)
-    # interpolate the time evolution
-    tnew = np.linspace(np.min(ts),np.max(ts),len(ts)*factor) # ten times
-    cnew = ftr(tnew) + 1j*fti(tnew)
-    ts = tnew.copy() # overwrite
-    cs = cnew.copy() # overwrite
+    if factor!=1 and len(ts)>1:
+        # (len(ts)-1)*factor intervals, so that their length is dt/factor;
+        # a linear interpolation would damp a line at w by sinc^2(w*dt/2)
+        from scipy.interpolate import CubicSpline # here: slow to import
+        tnew = np.linspace(np.min(ts),np.max(ts),(len(ts)-1)*factor+1)
+        cs = CubicSpline(ts,cs.real)(tnew) + 1j*CubicSpline(ts,cs.imag)(tnew)
     dtnew = dt/factor
     # Trapezoidal, not rectangular: giving the t=0 sample its full weight
     # dtnew (as a plain Riemann sum does) leaves a real, frequency-
@@ -1255,6 +1360,7 @@ def _fourier_transform_correlator(ts,cs,dt,es=None,window=[-1,10],
         return (es,_damped_sum_at(cs,dtnew,es))
     if _evaluation!="fft":
         raise ValueError("Unknown _evaluation: "+repr(_evaluation))
+    from scipy.interpolate import interp1d # here: 0.3 s to import
     ss = np.fft.fft(cs)*dtnew/np.pi # fourier transform (trapezoid + 1/pi)
     ws = np.fft.fftfreq(len(cs),d=dtnew)*2.*np.pi # fourier frequencies
     fr = interp1d(ws,ss.real,fill_value=0.0,bounds_error=False)

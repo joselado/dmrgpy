@@ -39,14 +39,48 @@ bindings) -- distinct from quench_tdvp/evolve_and_measure_tdvp
 internal loop and thus can't be reused here, since the per-step contour
 increment dz_k varies with t_k (f(t) is not constant).
 """
+import math
+import warnings
+
 import numpy as np
 
 from . import operatornames
 from . import multioperator
 from .timedependent import _fourier_transform_correlator
 from .timedependent import lehmann_density_from_one_sided
+from .timedependent import time_step
 
 _MAX_SUPPORTED_ORDER = 4  # explicit Appendix-B g^(n) formulas only go this far
+
+# The contour angle when the caller gives none, before the cap of
+# _default_alpha0.
+DEFAULT_ALPHA0 = 0.1
+# The expansion back to real time counts as converged when its last order
+# moves the curve by at most this part of its peak. At n_max=4 the error of a
+# line is about half of what the last order moves it by. The default angle
+# itself moves a line at the reach by 4e-3 at n_max=4 and 2.1e-2 at n_max=1.
+LAST_ORDER_TOL = 3e-2
+
+
+def _default_alpha0(reach, omega0, n_max):
+    """The contour angle at which the expansion of order n_max brings the
+    lines of the pair back, at most DEFAULT_ALPHA0. reach is the energy
+    scale of the lines (timedependent.excitation_reach).
+
+    The contour damps a line at energy D by e^{-x}, with
+    x = alpha0 D (1-e^{-omega0 t})/omega0, and the series of order n_max
+    returns it multiplied by e^{-x} sum_{n<=n_max} x^n/n!. The parameter
+    of the expansion is therefore alpha0 D/omega0, omega0 = 2 pi/T, and
+    not alpha0: at a fixed angle a longer time, so a smaller delta, loses
+    the lines at high energy. The cap is
+    alpha0*reach/omega0 = (n_max!/4!)^(1/n_max), which is 1 at n_max=4 and
+    keeps the size x^n/n! of the last order at a lower one."""
+    if not reach > 0.0:
+        return DEFAULT_ALPHA0
+    n = max(1, int(n_max))
+    x = (math.factorial(n)/24.0)**(1.0/n)
+    return min(DEFAULT_ALPHA0, x*omega0/reach)
+
 
 # Whether to take each step's n_max+1 phi^(n) overlaps as one batched sweep
 # (pyitensor's BatchedBras) rather than as n_max+1 separate ones, when the
@@ -78,9 +112,10 @@ def _reconstruct_real_axis(alpha0, n_max, Jn, phi):
     contour-integral scalars) into the real-time (alpha0->0) correlator,
     via the explicit order-by-order reconstruction of arXiv:2311.10909's
     Eq. 6, with the g^(n) terms given explicitly in its Appendix B
-    (reproduced here verbatim for n=1..4; the paper finds n_max<=4-5
-    always suffices for alpha0<~0.3, so this is a hardcoded cap rather
-    than a fully general Faa-di-Bruno recursion for arbitrary n).
+    (reproduced here verbatim for n=1..4, a hardcoded cap rather than a
+    fully general Faa-di-Bruno recursion for arbitrary n). How large
+    alpha0 may be at a given order depends on the total time and on the
+    energies of the lines, see _default_alpha0.
 
     phi[0](t,alpha0) is the raw complex-time correlator itself (n=0, no
     Hamiltonian insertion): G>(t,alpha0) = -i*phi[0](t,alpha0) is the
@@ -104,8 +139,8 @@ def _reconstruct_real_axis(alpha0, n_max, Jn, phi):
         raise NotImplementedError(
                 "TDZ only implements the explicit n<=%d Taylor "
                 "reconstruction terms given in arXiv:2311.10909's "
-                "Appendix B; the paper itself finds this always "
-                "suffices for alpha0<~0.3" % _MAX_SUPPORTED_ORDER)
+                "Appendix B; use a smaller alpha0 instead"
+                % _MAX_SUPPORTED_ORDER)
     gsum = 0.0
     if n_max >= 1:
         gsum = gsum - alpha0*Jn[1]*phi[1]
@@ -193,16 +228,15 @@ def _start_expansion_steps(self, wf):
     """How many of the first steps of the complex-time evolution of wf are
     preceded by a global subspace expansion: START_GSE_STEPS when a term of
     the chain's H skips a site and a bond of wf is below full, on the
-    two-site and CBE steps of itensor_version 3 and "python"
+    two-site and CBE steps of every MPS backend but v2
     (timedependent._skips_a_site, _below_full_bonds), else 0. A two-site
     step sees a term only through its two sites, so from A|GS> = C_0|GS>
     of a Hubbard chain, an eigenstate of n_0 whose every move skips a
     site, no step opened the first bond, and the spectral function of
     the end orbital was 0.78 of its peak off on 6 sites (2026-12-18b
     audit). Its own count, not do_gse, which follows tdvp_gse_sweeps;
-    TDVP_GSE expands by its own rule, and MPO-Taylor and julia_live are
-    left as they are."""
-    if self.itensor_version not in (3, "python"):
+    TDVP_GSE expands by its own rule, and MPO-Taylor is left as it is."""
+    if self.itensor_version not in (3, "python", "julia_live"):
         return 0
     if self.tevol_method not in ("TDVP", "AUTO", "TDVP_CBE"):
         return 0
@@ -210,9 +244,12 @@ def _start_expansion_steps(self, wf):
                                 START_GSE_STEPS)
     if not _skips_a_site(self.hamiltonian):
         return 0
-    if not _below_full_bonds(self, wf.cpp_handle):
-        return 0
-    return START_GSE_STEPS
+    if self.itensor_version == "julia_live":
+        from .mpsjulialive.timedependent import start_below_full
+        below = start_below_full(self, wf)
+    else:
+        below = _below_full_bonds(self, wf.cpp_handle)
+    return START_GSE_STEPS if below else 0
 
 
 def _expand_start(self, Hop, wf):
@@ -220,6 +257,9 @@ def _expand_start(self, Hop, wf):
     at START_GSE_CUTOFF, the same state with the directions Hop opens next
     (timedependent._evolve_with_start_expansion takes the same one). An
     expansion that raises is warned and skipped."""
+    if self.itensor_version == "julia_live":
+        from .mpsjulialive.timedependent import expand_start
+        return expand_start(self, Hop, wf, "TDZ")
     from .timedependent import START_GSE_CUTOFF
     from .vevtk.mettsvev import GSE_ORDER
     from .pyitensor.gse import warn_session_rejections
@@ -249,9 +289,11 @@ def _complex_time_correlator(self, A, B, alpha0, n_max, dt, nt, omega0):
     (dynamical_correlator_tdz passes A=O1.get_dagger(),B=O2, exactly
     mirroring evolution_dmrg_DC's own A/B convention).
 
-    Returns (ts,cs) with ts=dt*arange(nt), matching evolution_DC's own
-    (pre-conjugation) return shape so the two submodes can share the same
-    downstream windowing/Fourier tail.
+    Returns (ts,cs,last) with ts=dt*arange(nt) and cs as evolution_DC has
+    it before its conjugation, so the two submodes can share the same
+    downstream windowing/Fourier tail. last is the part of cs that order
+    n_max alone adds (zero at n_max=0), for the convergence check of
+    dynamical_correlator_tdz.
     """
     self.get_gs()  # ensures self.wf0 (ground state) and self.e0 are set
     Hop = self.toMPO(self.hamiltonian - self.e0)  # build once, reused every step
@@ -305,11 +347,14 @@ def _complex_time_correlator(self, A, B, alpha0, n_max, dt, nt, omega0):
                     do_gse=(k < self.tdvp_gse_sweeps))
 
     cs = _reconstruct_real_axis(alpha0, n_max, Jn, phi)
-    return ts[:nt], cs[:nt]
+    last = np.zeros_like(cs)
+    if n_max >= 1:
+        last = cs - _reconstruct_real_axis(alpha0, n_max-1, Jn, phi)
+    return ts[:nt], cs[:nt], last[:nt]
 
 
-def dynamical_correlator_tdz(self, name="XX", es=None, alpha0=0.1, n_max=4,
-        dt=0.1, tmax=None, nt=None, delta=5e-2, damping_periods=6,
+def dynamical_correlator_tdz(self, name="XX", es=None, alpha0=None, n_max=4,
+        dt=None, tmax=None, nt=None, delta=5e-2, damping_periods=6,
         window=[-1, 10], factor=1, damping="exp", predict=False,
         lp_order=20, lp_extend_factor=10, lp_fit_start_fraction=0.5,
         lp_max_pole_radius=1.0, i=0, j=0):
@@ -320,13 +365,18 @@ def dynamical_correlator_tdz(self, name="XX", es=None, alpha0=0.1, n_max=4,
     evolution", arXiv:2311.10909). See this module's own docstring for
     the algorithm.
 
-    alpha0: complex-time contour angle parameter (paper default range
-        0.1-0.3). Larger alpha0 reduces the bond dimension needed to
-        reach a given accuracy further, but needs a higher n_max to
-        reconstruct the real axis accurately (see the paper's Fig. 4).
+    alpha0: complex-time contour angle parameter. Larger alpha0 reduces
+        the bond dimension needed to reach a given accuracy further, but
+        the expansion back to the real axis holds only while
+        alpha0*D*T/(2 pi) is about 1 or less, D the energy of the lines
+        and T the total time. The default None is the smaller of 0.1 and
+        that limit (_default_alpha0), so it shrinks with delta. A call
+        whose last order still moves the curve by more than
+        LAST_ORDER_TOL of its peak is warned.
     n_max: order of the Taylor-in-alpha0 reconstruction, <=4 (see
         _reconstruct_real_axis's docstring for why 4 is the current cap).
-    dt,tmax/nt: as in submode "TD" (timedependent.py) -- dt is the
+    dt,tmax/nt: as in submode "TD" (timedependent.py), with its default
+        step and its warning (timedependent.time_step) -- dt is the
         real-time step of the underlying TDVP propagator (the complex
         contour is layered on top of it, not a replacement for it); nt
         defaults from damping_periods/delta/dt exactly as "TD" does, if
@@ -373,22 +423,39 @@ def dynamical_correlator_tdz(self, name="XX", es=None, alpha0=0.1, n_max=4,
     # instead of raising the TypeError that names the problem.
     name = operatornames.str2MO(self, name, i=i, j=j,
             require_symbolic_for="submode='TDZ'")
+    dt, reach = time_step(self, name, i, j, dt, "TDZ")
     if nt is None:
         if tmax is None: nt = int(damping_periods/delta/dt)
         else: nt = int(tmax/dt)
     tmax_eff = nt*dt
     omega0 = 2.*np.pi/tmax_eff  # paper's own convention: lowest resolvable frequency
+    if alpha0 is None:
+        alpha0 = _default_alpha0(reach, omega0, n_max)
+    moved = []  # by the last order of the expansion, in units of the peak
 
     def transform(pair):
         O1, O2 = pair[0], pair[1]
         A = O1.get_dagger()  # matches evolution_dmrg_DC's own A=O1.get_dagger()
         B = O2
-        ts, cs = _complex_time_correlator(self, A, B, alpha0, n_max, dt, nt,
-                omega0)
+        ts, cs, last = _complex_time_correlator(self, A, B, alpha0, n_max, dt,
+                nt, omega0)
         cs = cs.real - 1j*cs.imag  # match evolution_DC's conjugation convention
-        return _fourier_transform_correlator(ts, cs, dt, es=es, window=window,
+        out = _fourier_transform_correlator(ts, cs, dt, es=es, window=window,
                 delta=delta, factor=factor, damping=damping, predict=predict,
                 lp_order=lp_order, lp_extend_factor=lp_extend_factor,
                 lp_fit_start_fraction=lp_fit_start_fraction,
                 lp_max_pole_radius=lp_max_pole_radius)
-    return lehmann_density_from_one_sided(self, name, transform, i=i, j=j)
+        peak = np.max(np.abs(out[1]), initial=0.0)
+        if reach > 0.0 and peak > 0.0:  # else the correlator vanishes
+            _es, y = _fourier_transform_correlator(ts, np.conj(last), dt,
+                    es=es, window=window, delta=delta, damping=damping)
+            moved.append(np.max(np.abs(y))/peak)
+        return out
+    out = lehmann_density_from_one_sided(self, name, transform, i=i, j=j)
+    if max(moved, default=0.0) > LAST_ORDER_TOL:
+        warnings.warn("submode='TDZ': the expansion back to real time is not "
+                "converged, its last order (n_max=%d) moves the curve by %.1e "
+                "of its peak, and lines at high energy lose height. Use a "
+                "smaller alpha0 (now %.3g), or leave it out"
+                % (n_max, max(moved), alpha0), RuntimeWarning, stacklevel=4)
+    return out

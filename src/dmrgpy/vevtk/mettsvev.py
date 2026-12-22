@@ -866,9 +866,14 @@ def _check_connected(caller, label, classes, split, bosons):
 
 
 def _check_basis(MB, basis_ops, caller="metts_vev"):
-    """Refuse a collapse basis METTS cannot sample the thermal state with,
-    on every backend and for both metts_vev and metts_dynamical_correlator
-    (caller names the call in the message).
+    """Refuse a Hamiltonian or a collapse basis METTS cannot sample the
+    thermal state with, on every backend and for both metts_vev and
+    metts_dynamical_correlator (caller names the call in the message).
+
+    H must be Hermitian. The sample |phi> = e^{-H/2T}|i> gives the average
+    of e^{-H^dagger/2T} A e^{-H/2T}, which is e^{-H/2T} A e^{-H/2T} for a
+    Hermitian H only: with a loss term the samples converge to a number
+    that is not Tr[A e^{-H/T}]/Tr[e^{-H/T}], at a small error bar.
 
     Each name must be Hermitian, since the collapse diagonalizes it, and
     each backend reads a different triangle of the matrix. Then the
@@ -946,6 +951,14 @@ def _check_basis(MB, basis_ops, caller="metts_vev"):
     one-site matrices come from the pyitensor site tables, so a name they
     do not know is left to the backend, which raises on it."""
     from ..multioperator import obj2MO
+    from ..groundstate import require_hamiltonian
+    require_hamiltonian(MB) # refused by name, as metts_plan would
+    if not MB.is_hermitian(MB.hamiltonian):
+        raise ValueError("%s: the Hamiltonian is not Hermitian, and METTS "
+                "samples the thermal state of a Hermitian Hamiltonian only: "
+                "its samples e^{-H/2T}|i> would give the average of "
+                "e^{-H^dagger/2T} A e^{-H/2T}, not that of A e^{-H/T}"
+                % caller)
     types = _site_types(MB)
     mats = {}
     for name in basis_ops:
@@ -981,8 +994,6 @@ def _check_basis(MB, basis_ops, caller="metts_vev"):
                     "collapse needs a Hermitian one" % (caller, name))
         if mats is not None: mats[name] = m
     if mats is None: return
-    from ..groundstate import require_hamiltonian
-    require_hamiltonian(MB) # refused by name, as metts_plan would
     H = MB.hamiltonian
     cmax = max([abs(t[0]) for t in H.op]+[0.])
     if cmax == 0.: return
@@ -1154,9 +1165,8 @@ def metts_vev(MB, Op, T, nsamples=200, nwarmup=20, dbeta_half_step=0.05,
         of evolve_imaginary_time (nsteps, default 8 here, tau0, order,
         shift, nsweeps, tol, krylov, maxiter). None (the default) takes
         whichever needs fewer steps at the accuracy of the TDVP default,
-        see imaginarytime.metts_plan: TDVP at high T, in a conserved
-        sector and for a non-Hermitian H, the implicit steps below T of
-        about 0.12 in units of the largest coupling.
+        see imaginarytime.metts_plan: TDVP at high T, the implicit steps
+        below T of about 0.12 in units of the largest coupling.
     Returns (mean, stderr) for a single Op, or a list of (mean, stderr)
     pairs -- one per operator, same order as given -- for a list/tuple of
     Ops. See pyitensor.metts.metts_thermal_average's own docstring for
