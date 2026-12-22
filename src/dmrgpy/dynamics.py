@@ -90,6 +90,11 @@ test file above pins ED/{ED,INV,CVM,ROOTN} and DMRG/{CVM,ROOTN}
 pointwise against an exact Lehmann sum, and ED/{ED,INV,CVM,ROOTN,KPM}
 plus DMRG/KPM against the sum rule.
 
+One route is not on this convention: submode="KPM" of a non-Hermitian H.
+It is the density <psi_L|A delta^2(z-H) B|psi_R> per area of the complex
+plane at z=E_0+w+i*delta, with the left ground state as the bra, and its
+integral over the plane is <psi_L|A B|psi_R>.
+
 The two backends do not offer the same submodes, so "every submode"
 never means "every (mode,submode) pair": mode="DMRG" takes the names in
 SUBMODES below, while mode="ED" implements KPM, ED, EX, INV, CVM, ROOTN

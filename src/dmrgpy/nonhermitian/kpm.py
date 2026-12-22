@@ -10,6 +10,12 @@ solver (nhdmrg()/ED), and the Chebyshev moments are recomputed from scratch at e
 (the expansion operator (z*Id-H)/E_max itself depends on z) rather than
 amortized once over the whole spectrum as in the Hermitian case - this
 mirrors the reference algorithm's own cost profile.
+
+What is returned is the density <psi_L|A delta^2(z-H) B|psi_R> in the
+complex plane, smoothed by the KPM kernel: its integral over the plane is
+<psi_L|A B|psi_R>, and E_max sets the resolution only, about pi*E_max/(2n).
+It is a density per area of the plane, so it is not the density per unit of
+frequency of the resolvent submodes.
 """
 import numpy as np
 from ..algebra import kpm
@@ -19,7 +25,8 @@ from ..algebra import algebra
 def dynamical_correlator_nhkpm(self,name=None,delta=1e-1,
         es=np.linspace(0.,5.0,300),E_max=None,n=200,kernel="jackson"):
     """NH-KPM dynamical correlator for the DMRG backends (itensor_version
-    3, "python" and "julia_live"). name=(A,B) computes <psi_L|A(z) B|psi_R> at
+    3, "python" and "julia_live"). name=(A,B) computes the density in the
+    complex plane <psi_L|A delta^2(z-H) B|psi_R> (see the module docstring) at
     z=e0+es+1j*delta, with (psi_L,psi_R) the biorthogonal ground state
     pair from nhdmrg(). E_max (a real upper bound for the spectral radius
     of H) must be supplied by the user - there is no automatic estimator
@@ -97,16 +104,18 @@ def dynamical_correlator_nhkpm(self,name=None,delta=1e-1,
             mu_n = self._session.nhkpm_moments(hs.to_terms(),
                     hs_dag.to_terms(),wfa.cpp_handle,wfb.cpp_handle,int(n),
                     kpm_bond_dimension(self),float(self.kpmcutoff))
-        out[i] = kpm.spec_from_moments_nh(np.array(mu_n),kernel=kernel)
+        out[i] = kpm.spec_from_moments_nh(np.array(mu_n),E_max,
+                                          kernel=kernel)
     return es,out
 
 
 def dynamical_correlator_nhkpm_ed(self,name=None,delta=1e-1,
         es=np.linspace(0.,5.0,300),E_max=None,n=200,kernel="jackson"):
     """NH-KPM dynamical correlator for the ED backend. self is an EDchain
-    (as passed in by edtk/dynamics.py). Computes <psi_L|A(z) B|psi_R> with
-    (psi_L,psi_R) the biorthogonal ED ground state (algebra.
-    biorthogonal_ground_state)."""
+    (as passed in by edtk/dynamics.py). Computes the same density as
+    dynamical_correlator_nhkpm with (psi_L,psi_R) the biorthogonal ED ground
+    state (algebra.biorthogonal_ground_state), and like it takes no state set
+    by hand (refused in edtk/dynamics.py)."""
     if name is None: raise ValueError("name=(A,B) must be provided")
     if E_max is None:
         raise ValueError("E_max (an upper bound for the spectral radius "

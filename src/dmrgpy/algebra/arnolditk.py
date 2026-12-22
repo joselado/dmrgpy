@@ -52,8 +52,17 @@ def mpsarnoldi(self,H,wf=None,e=0.0,delta=1e-3,
     `delta` is the residual tolerance in units of H's largest coefficient
     when that is below 1 (see energy_unit), i.e. an absolute energy for a
     Hamiltonian written with couplings of order one or more, as it always
-    was, and the same relative one for s*H at any smaller s."""
+    was, and the same relative one for s*H at any smaller s.
+
+    The energies returned are <wf|H|wf> of the H given, in every mode. mode:
+    "GS" the smallest real part; "MRGS" the smallest real part, with a
+    weight against an imaginary part; "SI" the smallest |Im E|; "LM" the
+    largest |E|; "SM" the smallest |E|, whatever e, which only shifts the
+    operator the Krylov space is built with; "ShiftInv" the closest to e.
+    "SM" and "SI" look inside the spectrum, where the restarts can end
+    before the residual meets delta, and no warning is given then."""
     shift = 0. # zero shift unless stated otherwise
+    fe_shift = 0. # what fe reads is E + fe_shift, where it is not blind to it
     unit = energy_unit(H) # H's units: every stop below is measured in them
     # the residual is in Op's units: H's for every affine Op, their
     # inverse for ShiftInv's (H-e)^-1
@@ -66,7 +75,8 @@ def mpsarnoldi(self,H,wf=None,e=0.0,delta=1e-3,
             es = np.abs(es-e) # minimum energy
             return np.where(es==np.min(es))[0][0] # return the index
     elif mode=="LM": # largest magnitude
-        Op = lambda x: H*x # operator to apply
+        M = H # start with the Hamiltonian
+        Op = lambda x: M*x # operator to apply
         def fe(es): # function return the right WF
             es = np.abs(es) # maximum energy
             return np.where(es==np.max(es))[0][0] # return the index
@@ -84,8 +94,10 @@ def mpsarnoldi(self,H,wf=None,e=0.0,delta=1e-3,
             es = es.real # take the real part
             return np.where(es==np.min(es))[0][0] # return the index
     elif mode=="SM": # smallest magnitude
-        M = H+e # start with the Hamiltonian
-        Op = lambda x: M*x # operator to apply
+        M = H # the energies are those of H
+        Ms = H+e # shifted, and so are the eigenvalues that fe reads
+        fe_shift = e
+        Op = lambda x: Ms*x # operator to apply
         def fe(es): # function return the right WF
             es = np.abs(es-e) # distance to the wanted eigenvalue
             return np.where(es==np.min(es))[0][0] # return the index
@@ -97,8 +109,9 @@ def mpsarnoldi(self,H,wf=None,e=0.0,delta=1e-3,
             return np.where(esi==np.min(esi))[0][0] # return the index
     elif mode=="MRGS": # target the most real ground state
         shift = self.ns/2. # number of sites
-        M = H-shift # start with the Hamiltonian
-        Op = lambda x: M*x # operator to apply
+        M = H # the energies are those of H
+        Ms = H-shift # shifted, and so are the eigenvalues that fe reads
+        Op = lambda x: Ms*x # operator to apply
         def fe(es): # function to return the right WF
             esr = es.real # take the real part
             esr = esr-np.min(esr) # shift the minimum to zero
@@ -129,8 +142,10 @@ def mpsarnoldi(self,H,wf=None,e=0.0,delta=1e-3,
                         wfskip=wfout,**kwargs)
                 wfout.append(wfi[0].copy()) # store wavefunction
                 eout.append(ei[0]) # store wavefunction
-            eout,wfout = sortwf(eout,wfout,fe) # resort the result
-            return np.array(eout),wfout # return wavefunctions
+            # resort the result, on the eigenvalues that fe reads
+            _,inds = sortwf([ei+fe_shift for ei in eout],
+                            list(range(nwf)),fe)
+            return np.array([eout[i] for i in inds]),[wfout[i] for i in inds]
         else:
           return mpsarnoldi_iteration(self,Op,M,fe,
                   maxde=delta,op_is_affine=op_is_affine,

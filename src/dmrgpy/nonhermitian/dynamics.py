@@ -53,10 +53,19 @@ def dynamical_correlator_cvm_explicit(self,name=None,
             "applyinverse at the chain's maxm instead of the direct sweeps "
             "at cvm_maxm, with no certificate"%why,RuntimeWarning,
             stacklevel=3)
-    wf = self.get_gs() # get the ground state
+    return dynamical_correlator_of_state(self,self.get_gs(),
+            self.gs_energy(),name=name,delta=delta,es=es,info=info)
+
+
+def dynamical_correlator_of_state(self,wf,e0,name=None,delta=1e-1,
+        es=np.linspace(0.,5.0,300),info=False):
+    """The density of dynamical_correlator_cvm_explicit for the unit state
+    wf with its frequencies measured from e0, by applyinverse: <wf| is the
+    conjugate of wf, and e0 its own energy <wf|H|wf>, complex for a
+    non-Hermitian H."""
+    A,B = name[0],name[1]
     wfa = A.get_dagger()*wf # A^dagger|GS>, whose conjugate is <GS|A
     wfb = B*wf # B|GS>
-    e0 = self.gs_energy() # ground state energy
     def f(e,delta): # <GS|A (z-H)^-1 B|GS>, z = w+E0+i*delta
         wfi = self.applyinverse(-self.hamiltonian+(e0+e+1j*delta),wfb)
         return wfa.dot(wfi) # return result
@@ -76,7 +85,7 @@ def dynamical_correlator_cvm_explicit(self,name=None,
     out = 0.5j*outz/np.pi
     if info:
         return es,out,dict(route="applyinverse",omega=list(np.asarray(es)),
-                           backend=self.itensor_version)
+                           backend=getattr(self,"itensor_version","ED"))
     return es,out
 
 

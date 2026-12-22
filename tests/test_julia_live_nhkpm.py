@@ -59,7 +59,7 @@ def ed_reference(pair_index):
     pytest.param(1, "julia_live", marks=julia_live_param().marks)])
 def test_nhkpm_matches_ed(version, pair_index):
     ref = ed_reference(pair_index)
-    assert np.max(np.abs(ref)) > 1e-3
+    assert np.max(np.abs(ref)) > 1e-3*2/(np.pi*KW["E_max"]**2)
     for _ in range(2 if version == "julia_live" else 1):
         fc = chain(version)
         A, B = pairs(fc)[pair_index]

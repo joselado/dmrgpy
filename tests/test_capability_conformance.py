@@ -604,7 +604,7 @@ PROBES = {
     "dynamical.kpm_energy_truncate": Probe(
         _dc("KPM", kpm_energy_truncate=True), lambda: _correlator(ED, "KPM"),
         tol=2e-3),
-    "dynamical.kpm_non_hermitian": Probe(p_kpm_non_hermitian, tol=1e-3),
+    "dynamical.kpm_non_hermitian": Probe(p_kpm_non_hermitian, tol=2e-5),
     "dynamical.cvm": Probe(_dc("CVM"), tol=1e-5),
     "dynamical.cvm_variational": Probe(
         _dc("CVM", cvm_solver="variational"), r_lorentzian, tol=1e-4),

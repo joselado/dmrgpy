@@ -272,11 +272,18 @@ def get_mu_n_nh(hs,hs_dag,wfa,wfb,n=100):
   return mus
 
 
-def spec_from_moments_nh(mu_n,kernel="jackson"):
+def spec_from_moments_nh(mu_n,E_max,kernel="jackson"):
   """Reconstruct the non-Hermitian KPM spectral function rho(z) from the
   moments mu_n returned by get_mu_n_nh (see get_spec_kpm_nh), following
   NHKPM.jl's get_spec_kpm_NH: rho = sum_k gn[2k-1]*mu_n[k]*sin((2k-1)*pi/2),
-  with gn the requested kernel's coefficients of order 2*len(mu_n)-1."""
+  with gn the requested kernel's coefficients of order 2*len(mu_n)-1.
+
+  The factor 2/(pi*E_max^2), which NHKPM.jl leaves out, makes it the density
+  <wfb|delta^2(z-H)|wfa> in the complex plane. With w = (z-H)/E_max the
+  moments are d/dw^* of the odd Chebyshev polynomials of [[0,w],[w^dag,0]],
+  and sum_k sin((2k-1)*pi/2)*T_{2k-1}(x) = 1/(2x), so the bare sum is
+  (1/2) d/dw^*(1/w) = (pi/2) delta^2(w), and delta^2(w) =
+  E_max^2 delta^2(z-H)."""
   n = len(mu_n)
   ones = np.ones(2*n-1,dtype=np.complex128)
   if kernel=="jackson": gn_full = jackson_kernel(ones)
@@ -285,12 +292,13 @@ def spec_from_moments_nh(mu_n,kernel="jackson"):
   else: raise ValueError("Unknown kernel: "+str(kernel))
   gn = gn_full[0::2] # odd Chebyshev orders only (1-based indices 1,3,5,...)
   signs = (-1.)**np.arange(n) # sin((2k-1)*pi/2) for 0-based k
-  return np.sum(gn*np.asarray(mu_n)*signs)
+  return np.sum(gn*np.asarray(mu_n)*signs)*2./(np.pi*E_max**2)
 
 
 def get_spec_kpm_nh(h,z,wfa,wfb,E_max,n=100,kernel="jackson"):
   """Non-Hermitian KPM dynamical correlator/spectral function at a single
-  complex frequency z: <wfb| delta-like-kernel(z-h) |wfa>, computed by
+  complex frequency z: the density <wfb|delta^2(z-h)|wfa> in the complex
+  plane, smoothed by the kernel, computed by
   rescaling hs=(z*I-h)/E_max and running the biorthogonal Chebyshev
   recursion (get_mu_n_nh) followed by the kernel reconstruction
   (spec_from_moments_nh). Unlike ordinary (Hermitian) KPM, the moments
@@ -300,9 +308,9 @@ def get_spec_kpm_nh(h,z,wfa,wfb,E_max,n=100,kernel="jackson"):
   hs = (-csc_matrix(h,dtype=np.complex128)+z*csc_matrix(
           (np.ones(dim),(range(dim),range(dim))),shape=(dim,dim),
           dtype=np.complex128))/E_max
-  hs_dag = algebra.dagger(hs.todense())
+  hs_dag = hs.conj().T.tocsc() # sparse: the dense one is dim^2 numbers
   mu_n = get_mu_n_nh(hs,hs_dag,wfa,wfb,n=n)
-  return spec_from_moments_nh(mu_n,kernel=kernel)
+  return spec_from_moments_nh(mu_n,E_max,kernel=kernel)
 
 
 
