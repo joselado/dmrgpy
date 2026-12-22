@@ -137,7 +137,7 @@ def test_submode_nrg_exact_head_is_the_exact_start_shell():
     eps, t = nrgmps.tail_chain(fc)
     r = nrgspectral.chain_poles(ns=1, n=len(eps), JK=J, Lambda=4.0,
                                 wilson=(eps, t), keep=200, stop_tol=1e-4,
-                                stop_extra=6)
+                                stop_extra=6, su2=False)
     assert rs[0].nshells == r.nshells
     ref = nrgspectral.curve(es, r.omega, r.weight, omega_N=r.omega_n[-1],
                             b=0.8)

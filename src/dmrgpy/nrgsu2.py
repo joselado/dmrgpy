@@ -974,6 +974,7 @@ def iterate(start, eps, t, keep=400, keep0=KEEP0_SAME, stop_omega=None,
     k0 = _start_keep(keep, keep0)
     chan, cut = nrgspectral._channel_plan(start, len(eps), stop_tol, None,
                                           step, channels)
+    later = nrgspectral._later_hoppings(t)
     e0 = min(v[0] for v in start.E.values() if len(v))
     erel = {lab: np.asarray(v) - e0 for lab, v in start.E.items()}
     sh = _Shell(e=erel, e0=e0, de=0.0, nk=_truncate(erel, k0, start.omega),
@@ -1030,7 +1031,8 @@ def iterate(start, eps, t, keep=400, keep0=KEEP0_SAME, stop_omega=None,
         stop = None
         if not cut[j]:
             pass # the first site of a pair: no stop inside a step
-        elif stop_omega is not None and omega <= stop_omega:
+        elif (stop_omega is not None and omega <= stop_omega
+                and later[j] <= stop_omega):
             stop = "omega"
         else:
             if (stop_tol is not None and countdown is None
@@ -1406,11 +1408,15 @@ def _poles(shells, start, lean, T, deg_tol, bins_per_decade, w_min, w_max,
                     f = _pole_factor(lo, even[A])
                     Ws = nrgspectral._cross_halves(pair, f*MA, MB, RN[li],
                                                    RN[lo])
-                    w = (sh.e[lo][:, None] - sh.e[li][None, :]).ravel()
+                    if binned and len(idx.get((lo, li), ())) == MA.size:
+                        w = None # its bins are those of the operators
+                    else:
+                        w = (sh.e[lo][:, None] - sh.e[li][None, :]).ravel()
+                        if binned:
+                            idx[(lo, li)] = xcols[pair].index(w)
                     for key, W in Ws.items():
                         if binned:
-                            xcols[key].add_indexed(xcols[key].index(w),
-                                                   W.ravel())
+                            xcols[key].add_indexed(idx[(lo, li)], W.ravel())
                         else:
                             xcols[key].add(w, W.ravel())
             continue
@@ -1489,15 +1495,19 @@ def _poles(shells, start, lean, T, deg_tol, bins_per_decade, w_min, w_max,
                     W2 = {k: np.hstack([W2[k], W3[k]]) for k in W2}
                 Ws = {k: np.concatenate([W1[k].ravel(), W2[k].ravel()])
                       for k in W1}
-                w1 = elo[:ko, None] - eli[None, ki:]
-                if DDA is not None:
-                    w2 = elo[ko:, None] - eli[None, :]
-                else:
-                    w2 = elo[ko:, None] - eli[None, :ki]
-                w = np.concatenate([w1.ravel(), w2.ravel()])
+                key = (lo, li, DDA is not None)
+                if not (binned and len(idx.get(key, ())) == Ws[pair].size):
+                    w1 = elo[:ko, None] - eli[None, ki:]
+                    if DDA is not None:
+                        w2 = elo[ko:, None] - eli[None, :]
+                    else:
+                        w2 = elo[ko:, None] - eli[None, :ki]
+                    w = np.concatenate([w1.ravel(), w2.ravel()])
+                    if binned:
+                        idx[key] = xcols[pair].index(w)
                 for k, Wk in Ws.items():
                     if binned:
-                        xcols[k].add_indexed(xcols[k].index(w), Wk)
+                        xcols[k].add_indexed(idx[key], Wk)
                     else:
                         xcols[k].add(w, Wk)
         for key, col in (xcols or {}).items():

@@ -323,5 +323,5 @@ def test_a_tiny_field_is_not_averaged_away():
                                 keep=100)
     assert r.flip is False
     r = nrgspectral.chain_poles(ns=1, n=10, JK=-0.3*A4, B=0.0, Lambda=4.0,
-                                keep=100)
+                                keep=100, su2=False)
     assert r.flip is True

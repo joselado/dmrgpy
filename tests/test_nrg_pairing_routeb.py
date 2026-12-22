@@ -384,7 +384,7 @@ def test_zero_gap_is_the_normal_route_bit_for_bit(T, B):
               wilson=(eps, t))
     _, _, info = nrgpairing.routeb_poles(Delta=0.0, su2=False, **kw)
     r = info["result"]
-    ref = nrgspectral.chain_poles(bins_per_decade=None, **kw)
+    ref = nrgspectral.chain_poles(bins_per_decade=None, su2=False, **kw)
     assert np.any(r.nkept[1:] < 4*r.nkept[:-1]) # it does truncate
     for x in ("E0", "spectrum", "nkept", "omega_n"):
         assert np.array_equal(getattr(r, x), getattr(ref, x))

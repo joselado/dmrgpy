@@ -101,7 +101,7 @@ def test_stm_spectrum_gives_one_curve_on_every_store():
               adaptive=True)
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")
-        A = {store: ns.stm_spectrum(es, store=store, **kw)[1]
+        A = {store: ns.stm_spectrum(es, store=store, su2=False, **kw)[1]
              for store in ("full", "lean", "disk")}
     for store in ("lean", "disk"):
         assert _close(A[store], A["full"], 1e-12), store

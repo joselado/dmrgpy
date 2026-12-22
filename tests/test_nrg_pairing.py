@@ -172,7 +172,7 @@ def test_zero_gap_is_the_normal_route(T, B):
     om, wt, info = nrgpairing.pairing_poles(Delta=0.0, z=0.2, su2=False,
                                             **kw)
     r = info["result"]
-    ref = nrgspectral.chain_poles(wilson=(np.zeros(n), t),
+    ref = nrgspectral.chain_poles(wilson=(np.zeros(n), t), su2=False,
                                   bins_per_decade=None, **kw)
     assert np.any(r.nkept[1:] < 4*r.nkept[:-1]) # it does truncate
     for x in ("E0", "spectrum", "nkept", "omega_n"):

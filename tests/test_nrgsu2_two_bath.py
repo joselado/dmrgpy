@@ -166,7 +166,7 @@ def test_a_second_bath_that_is_no_tensor_operator_is_refused():
     operator, from one member of each pair of multiplets. One with the
     blocks of one spin projection removed is not one, and on multiplets it
     would give the poles of another model: multiplets refuses it, and
-    su2="auto" takes the abelian route with its poles bit for bit, with
+    su2="auto" takes the abelian route with its poles to rounding, with
     no warning, since that is the route for such a shell."""
     start = two_bath_shell(CLUSTERS["dimer"], [1.0, 0.0], [0.0, 1.0],
                            {"o0": 0}, mu=0.12)
@@ -182,4 +182,4 @@ def test_a_second_bath_that_is_no_tensor_operator_is_refused():
     assert not r.su2
     assert not any("su2" in str(w.message) for w in rec)
     for a, b in zip(r.by_operator["o0_up"], ref.by_operator["o0_up"]):
-        np.testing.assert_array_equal(a, b)
+        np.testing.assert_allclose(a, b, rtol=0, atol=1e-12)

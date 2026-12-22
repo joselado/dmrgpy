@@ -1124,7 +1124,9 @@ def iterate(start, eps, t, keep=400, flip=False, stop_tol=None, stop_nlev=16,
     consecutive shells agree with their partners to stop_tol (the fixed
     point, which has period two in N), stop_extra more shells are added
     and the pass stops. With stop_omega, it stops at the first shell with
-    omega_N <= stop_omega. The last shell records why it stopped in
+    omega_N <= stop_omega and every later hopping at or below stop_omega
+    (_later_hoppings): the hopping of a weakly coupled bath is small, but
+    the chain after it is not. The last shell records why it stopped in
     stop ("fixed point", "omega", or "chain" when eps ran out).
 
     _lean (a _Lean, spectral_poles' default) trims every shell but the
@@ -1229,6 +1231,7 @@ def iterate(start, eps, t, keep=400, flip=False, stop_tol=None, stop_nlev=16,
     k0 = _start_keep(keep, keep0)
     chan, cut = _channel_plan(start, len(eps), stop_tol, device, step,
                               channels)
+    later = _later_hoppings(t)
     dev = nrgdevice.get_device(device)
     e0 = min(v[0] for v in start.E.values() if len(v))
     erel = {lab: np.asarray(v) - e0 for lab, v in start.E.items()}
@@ -1342,7 +1345,8 @@ def iterate(start, eps, t, keep=400, flip=False, stop_tol=None, stop_nlev=16,
         done = False
         if not cut[j]:
             pass # the first site of a pair: no stop inside a step
-        elif stop_omega is not None and omega <= stop_omega:
+        elif (stop_omega is not None and omega <= stop_omega
+                and later[j] <= stop_omega):
             why, done = "omega", True
         else:
             if stop_tol is not None and countdown is None and len(shells) >= 3:
@@ -2301,14 +2305,24 @@ def _stored(sh):
     return s.load() if isinstance(s, _Spilled) else s
 
 
+def _later_hoppings(t):
+    """The largest |hopping| after each added site, 0 after the last one:
+    what the stop by stop_omega reads next to omega_N (iterate)."""
+    a = np.abs(np.asarray(t, dtype=float))
+    if not len(a):
+        return a
+    return np.append(np.maximum.accumulate(a[::-1])[::-1][1:], 0.0)
+
+
 def _last_omega(omega0, t, stop_omega, cut=None):
     """The scale of the last shell of iterate without stop_tol. cut: the
     shells that the stop reads (_channel_plan), every one by default."""
     om = omega0
+    later = _later_hoppings(t)
     for j, tk in enumerate(t):
         om = abs(tk) if tk != 0.0 else om
         if (stop_omega is not None and om <= stop_omega
-                and (cut is None or cut[j])):
+                and later[j] <= stop_omega and (cut is None or cut[j])):
             break
     return om
 
@@ -2486,11 +2500,15 @@ def _lean_poles(shells, start, lean, T, deg_tol, bins_per_decade, w_min,
                     if MB is None:
                         continue
                     Ws = _cross_halves(pair, MA, MB, RN[li], RN[lo])
-                    w = (sh.e[lo][:, None] - sh.e[li][None, :]).ravel()
+                    if binned and len(idx.get((lo, li), ())) == MA.size:
+                        w = None # its bins are those of the operators
+                    else:
+                        w = (sh.e[lo][:, None] - sh.e[li][None, :]).ravel()
+                        if binned:
+                            idx[(lo, li)] = xcols[pair].index(w)
                     for key, W in Ws.items():
                         if binned:
-                            xcols[key].add_indexed(xcols[key].index(w),
-                                                   W.ravel())
+                            xcols[key].add_indexed(idx[(lo, li)], W.ravel())
                         else:
                             xcols[key].add(w, W.ravel())
             continue
@@ -2568,15 +2586,19 @@ def _lean_poles(shells, start, lean, T, deg_tol, bins_per_decade, w_min,
                     W2 = {k: np.hstack([W2[k], W3[k]]) for k in W2}
                 Ws = {k: np.concatenate([W1[k].ravel(), W2[k].ravel()])
                       for k in W1}
-                w1 = elo[:ko, None] - eli[None, ki:]
-                if DDA is not None:
-                    w2 = elo[ko:, None] - eli[None, :]
-                else:
-                    w2 = elo[ko:, None] - eli[None, :ki]
-                w = np.concatenate([w1.ravel(), w2.ravel()])
+                key = (lo, li, DDA is not None)
+                if not (binned and len(idx.get(key, ())) == Ws[pair].size):
+                    w1 = elo[:ko, None] - eli[None, ki:]
+                    if DDA is not None:
+                        w2 = elo[ko:, None] - eli[None, :]
+                    else:
+                        w2 = elo[ko:, None] - eli[None, :ki]
+                    w = np.concatenate([w1.ravel(), w2.ravel()])
+                    if binned:
+                        idx[key] = xcols[pair].index(w)
                 for k, Wk in Ws.items():
                     if binned:
-                        xcols[k].add_indexed(xcols[k].index(w), Wk)
+                        xcols[k].add_indexed(idx[key], Wk)
                     else:
                         xcols[k].add(w, Wk)
         for key, col in (xcols or {}).items():
@@ -3242,7 +3264,8 @@ def _flip_symmetric(start, tol=1e-13):
     the start shell records its field (info["B"], set by
     spin_cluster_shell and nrgmps.handover_shell), exactly when B == 0;
     otherwise when every block of the start shell has the spectrum of its
-    partner to tol relative to its largest energy."""
+    partner to tol relative to its largest energy, and the flip is a
+    symmetry of the shell with its bath orbitals (_flip_defect)."""
     if "B" in start.info:
         return start.info["B"] == 0.0
     scale = max(1.0, max(float(np.max(np.abs(e))) for e in start.E.values()))
@@ -3250,12 +3273,12 @@ def _flip_symmetric(start, tol=1e-13):
         p = start.E.get((q, -s2))
         if p is None or len(p) != len(e) or np.max(np.abs(p - e)) > tol*scale:
             return False
-    return True
+    return _flip_defect(start.E, _baths(start)) <= FLIP_BATH_TOL
 
 
 def chain_poles(ns=1, n=20, site=None, Js=0.5, JK=0.2, Lambda=4.0, D=1.0,
                 B=0.0, z=0.0, mesh="mean", wilson=None, U=0.0, keep=400,
-                T=0.0, operators="tip", project=None, su2=False, **kwargs):
+                T=0.0, operators="tip", project=None, su2="auto", **kwargs):
     """Poles of the STM spectrum of ysr.spin_chain_on_metal(ns, n, site,
     Js, JK, Lambda, D, B, z, mesh, wilson) (ysr.kondo_chain(n, J=JK, B=B)
     for ns = 1) by spectral_poles, from the exact start shell of the spins
@@ -3274,11 +3297,12 @@ def chain_poles(ns=1, n=20, site=None, Js=0.5, JK=0.2, Lambda=4.0, D=1.0,
     warning. dz_checks holds the two checks of wilson_chain_dz (None for
     a chain given by hand).
 
-    su2 (False by default, the abelian route of before) takes the route
-    on spin multiplets (nrgsu2.spectral_poles) as impurity_poles does:
-    "auto" where the shell allows it (B = 0, no project, and no keyword
-    that route does not serve, _SU2_SERVED), True or raise. result.su2
-    says which ran."""
+    su2 picks the route as in impurity_poles. "auto" (the default) runs
+    on spin multiplets (nrgsu2.spectral_poles, the same poles to
+    roundoff and faster) at B = 0 without project; a keyword that this
+    route does not serve (_SU2_SERVED) falls back to the abelian route
+    with a warning. True takes the multiplets or raises, False is the
+    abelian route. result.su2 says which ran."""
     if wilson is None:
         eps, t = wilsonchain.wilson_chain(n, Lambda=Lambda, band=(-D, D), z=z,
                                           mesh=mesh)
@@ -3289,7 +3313,7 @@ def chain_poles(ns=1, n=20, site=None, Js=0.5, JK=0.2, Lambda=4.0, D=1.0,
                              "hoppings" % (n, n - 1))
     omega = np.sqrt(Lambda)*abs(t[0]) if n > 1 and t[0] != 0 else D
     conv = None
-    if su2 is not False:
+    if su2 is not False and not (su2 == "auto" and B != 0.0):
         from . import nrgsu2
         if project is not None:
             if su2 is True:
@@ -3861,6 +3885,10 @@ THERMAL_WINDOW = 40.0 # -f' is below 4e-18 of its peak beyond 40 T
 THERMAL_POINTS = 64 # points per T
 THERMAL_FAR = 60.0 # |V| beyond this, in units of T: dI/dV = A_b(V)
 THERMAL_CHUNK = 1024 # grid points per call of broaden (memory: x npoles)
+THERMAL_LINE = 1.25 # a width below this many steps of the grid is not
+# resolved by it, and the pole is a line for the tip (_line_poles)
+THERMAL_SPAN = 0.1 # unless a share of the pole is wider than this, in units
+# of T: -f' changes over such a share, which the grid resolves
 NARROW_FLOOR = 36.0 # a pole narrowed by adaptive broadening whose width is
 # below max(THERMAL_FAR*b, NARROW_FLOOR)*T is convolved with the tip at every
 # bias near it (_narrow_poles); one read without the tip is high at its own
@@ -3890,12 +3918,24 @@ def thermal_didv(es, omega, weight, T, b=0.6, omega0=None, sens=None,
     windows of those biases, and the other poles read as they are, each
     high at its own peak by at most about (pi^2/3)(T/width)^2, 2.5e-3 of
     that peak; below THERMAL_FAR*T every pole is convolved, as with the
-    fixed kernel."""
+    fixed kernel. A pole too narrow for the grid (_line_poles, only with
+    omega0 far below T or a very small b) enters as a line at its energy,
+    W_k [-f'(w_k - V)]."""
     es = np.asarray(es, dtype=float)
     if T <= 0.0:
         raise ValueError("thermal_didv needs T > 0")
     if omega0 is None:
         omega0 = T/4.0
+    line = _line_poles(omega, b, omega0, sens, b_min, T)
+    if np.any(line):
+        om, wt = np.asarray(omega, dtype=float), np.asarray(weight)
+        out = _line_didv(es, om[line], wt[line], T)
+        if not np.all(line):
+            out = out + thermal_didv(
+                es, om[~line], wt[~line], T, b=b, omega0=omega0,
+                sens=None if sens is None else np.asarray(sens)[~line],
+                b_min=b_min)
+        return out
     kw = dict(b=b, omega0=omega0, sens=sens, b_min=b_min)
     out = broaden(es, omega, weight, **kw)
     near = np.where(np.abs(es) < THERMAL_FAR*T)[0]
@@ -3922,6 +3962,47 @@ def thermal_didv(es, omega, weight, T, b=0.6, omega0=None, sens=None,
         out[far] = out[far] + (
             _tip_convolution(es[far], None, om, wt, T, kn)
             - broaden(es[far], om, wt, **kn))
+    return out
+
+
+def _line_poles(omega, b, omega0, sens, b_min, T):
+    """The poles that enter thermal_didv as lines: more than 5% of their
+    weight has a width below THERMAL_LINE*dx, which the grid of the
+    thermal convolution, dx = T/THERMAL_POINTS, does not resolve, and less
+    than 5% a width of THERMAL_SPAN*T or more, over which -f' changes. A
+    pole below omega0 is a mixture, a share h (zaverage.crossover) of a
+    log-Gaussian of width about b_k|w_k| (its steep side is narrower,
+    exp(-b_k)) and 1 - h of a Gaussian of width omega0, reflected at
+    w = 0. The closed form is off by the distance of the pole to the mean
+    of its kernel, at most 0.56 omega0 for the reflected Gaussian: about
+    0.2 omega0/T of the peak of that pole, 0.4% at the limit of the grid,
+    where the sum over the grid missed the pole or counted it several
+    times. With omega0 = T/4 the Gaussian share is wide, so a pole is a
+    line only from about omega0 on and with b_k below about 0.09: there
+    is none at the usual b, with the widths of adaptive broadening too.
+    The bound on the wide share is what keeps them out: at b_k = 1 the
+    poles at 0.044 to 0.053 T have a steep side below the grid and more
+    than 90% of their weight in the Gaussian of width T/4."""
+    from .ysrtk.zaverage import crossover
+    a = np.abs(np.asarray(omega, dtype=float))
+    bk = (np.full(len(a), float(b)) if sens is None
+          else adaptive_widths(b, sens, omega, omega0, b_min))
+    h = crossover(a, bk, omega0)
+    small, span = THERMAL_LINE*T/THERMAL_POINTS, THERMAL_SPAN*T
+    lg = bk*a*np.exp(-bk) # the width of the steep side of the log-Gaussian
+    narrow = h*(lg < small) + (1.0 - h)*(omega0 < small)
+    wide = h*(lg >= span) + (1.0 - h)*(omega0 >= span)
+    return (narrow > 0.05) & (wide < 0.05)
+
+
+def _line_didv(es, omega, weight, T):
+    """sum_k W_k [-f'(w_k - V)] at the biases es, one column per curve for
+    a matrix of weights."""
+    out = np.zeros((len(es),) + np.shape(weight)[1:])
+    for i in range(0, len(omega), THERMAL_CHUNK):
+        x = (np.asarray(es)[:, None] - omega[None, i:i + THERMAL_CHUNK])/T
+        k = 1.0/(4.0*T*np.cosh(np.clip(0.5*x, -300.0, 300.0))**2)
+        out += k @ weight[i:i + THERMAL_CHUNK]
     return out
 
 
@@ -4259,7 +4340,8 @@ def stm_spectrum(es, ns=1, n=40, nz=8, b=0.6, omega0=None,
     shell below T/100 unless stop_omega is given. With continuum_norm
     the result is multiplied by ysr.lambda_factor(Lambda) on mesh="mean"
     (1 on "zp"), so that it stands for the continuum, as in
-    zaverage_stm_spectrum. Extra keywords go to chain_poles. Returns
+    zaverage_stm_spectrum. Extra keywords go to chain_poles, su2 among
+    them ("auto" by default, on spin multiplets at B = 0). Returns
     (es, A, info) with info["A_z"], info["results"] (the NRGSpectrum of
     each mesh), info["z"], info["dos_factor"] and info["alpha"],
     b nz/ln(Lambda).
@@ -5271,6 +5353,97 @@ FLIP_SPECTRUM_TOL = 1e-8 # fermion_impurity_shell averages the spectra of
 # eigenvectors of B = 0, and the average gave the B = 0 shell exactly
 
 
+FLIP_BATH_TOL = 1e-8 # and only when the moments of the bath orbitals agree
+# with those of the flipped ones to this (_flip_defect): with a staggered
+# field the spectra of 2Sz and -2Sz are equal, by a spin flip that also
+# exchanges two orbitals, while the bath orbital is not symmetric
+FLIP_MOMENTS = 12 # polynomials of the energy in those moments
+FLIP_MIX = (1.0, 0.7548776662466927, 0.5698402909980532) # the weights of
+# the bath orbitals in their combination, with no simple ratio
+
+
+def _flip_defect(E, baths):
+    """How far the spin flip is from a symmetry of the shell with its bath
+    orbitals, 0 when it is one. E = {(Q, 2Sz): energies}, baths the
+    annihilators {s: blocks} of the last site of each bath (_baths).
+
+    The flip average is right when some P maps (Q, 2Sz) to (Q, -2Sz),
+    keeps H and takes f_{a,s} to z f_{a,-s} with one phase z for all
+    baths a: every later site then has the symmetry too. A phase per bath
+    is not enough, since the baths can be recombined (sharedbath) or
+    paired. Equal spectra of 2Sz and -2Sz alone do not give it. A P with
+    a particle-hole transformation maps Q to -Q, so it does not count.
+
+    What is compared, for f_a of each bath and for their combination
+    X_s = sum_a c_a f_{a,s}, is sum_ij p_k(e_i) |M_ij|^2 p_l(e_j) of every
+    block M of the operator with that of the flipped one, for
+    FLIP_MOMENTS polynomials p_k of the energy. It does not depend on the
+    phase z, nor on the basis inside a degenerate level, and it is smooth
+    in the energies, so nearly degenerate levels need no grouping. For
+    the combination the products X^dag_s X_s, X_s X_{-s} and
+    X^dag_s X_{-s} are compared too, which hold the interference that
+    |M|^2 of one operator does not see. The result is the largest
+    difference over the largest weight of a block; inf when a label has
+    no partner of its size. The cost is a few matrix products per
+    label."""
+    for (q, s2), e in E.items():
+        if len(E.get((q, -s2), ())) != len(e):
+            return np.inf
+    lo = min(float(np.min(e)) for e in E.values() if len(e))
+    hi = max(float(np.max(e)) for e in E.values() if len(e))
+    G = {lab: np.polynomial.chebyshev.chebvander(
+        2.0*(np.asarray(e) - lo)/(hi - lo) - 1.0 if hi > lo
+        else np.zeros(len(e)), FLIP_MOMENTS - 1) for lab, e in E.items()}
+
+    def table(blocks):
+        return {(a, b): G[a].T @ (M*M.conj()).real @ G[b]
+                for (a, b), M in blocks.items()}
+
+    def defect(up, dn):
+        """The tables of an operator against those of its flip."""
+        up, dn = table(up), table(dn)
+        dn = {((a[0], -a[1]), (b[0], -b[1])): x for (a, b), x in dn.items()}
+        top = max([float(x[0, 0]) for d in (up, dn) for x in d.values()],
+                  default=0.0)
+        if top == 0.0:
+            return 0.0
+        zero = np.zeros((FLIP_MOMENTS, FLIP_MOMENTS))
+        return max(float(np.max(np.abs(up.get(k, zero) - dn.get(k, zero))))
+                   for k in set(up) | set(dn))/top
+
+    def times(A, B):
+        """A B; a label is reached from one label only."""
+        rows = {a: (b, M) for (a, b), M in B.items()}
+        return {(a, rows[c][0]): M @ rows[c][1]
+                for (a, c), M in A.items() if c in rows}
+
+    def dagger(A):
+        return {(b, a): M.conj().T for (a, b), M in A.items()}
+
+    worst, X = 0.0, {1: {}, -1: {}}
+    for c, F in zip(FLIP_MIX, baths):
+        worst = max(worst, defect(F[1], F[-1]))
+        if worst > FLIP_BATH_TOL:
+            return worst
+        top = max([float(np.max(np.abs(M))) for s in (1, -1)
+                   for M in F[s].values() if M.size], default=0.0)
+        if top == 0.0:
+            continue
+        for s in (1, -1):
+            for key, M in F[s].items():
+                M = (c/top)*M
+                X[s][key] = X[s][key] + M if key in X[s] else M
+    if len(baths) > 1:
+        worst = max(worst, defect(X[1], X[-1]))
+    for f in (lambda s: times(dagger(X[s]), X[s]),
+              lambda s: times(X[s], X[-s]),
+              lambda s: times(dagger(X[s]), X[-s])):
+        if worst > FLIP_BATH_TOL:
+            break
+        worst = max(worst, defect(f(1), f(-1)))
+    return worst
+
+
 def _flip_gap(E):
     """The largest difference between the spectra of (Ne, 2Sz) and
     (Ne, -2Sz), on their common length, over the spread of all energies."""
@@ -5727,12 +5900,14 @@ def fermion_impurity_shell(E, F, ops=None, mu=0.0, window=None, qref=0,
     RuntimeWarning that names what to store. A floor below the ground
     state of E raises. qref: even, the labels of the
     shell are (Ne - qref, 2Sz), so that (-1)^Q is the fermion parity.
-    flip (default True, a cluster with no field; switched off with a
-    warning when the spectra of 2Sz and -2Sz differ by more than
-    FLIP_SPECTRUM_TOL, as a field makes them) sets the energies of
-    (Ne, 2Sz) and (Ne, -2Sz) to their mean and lets the iteration do the
-    same on every shell. omega is the scale of the shell (impurity_poles
-    sets D).
+    flip (default True) sets the energies of (Ne, 2Sz) and (Ne, -2Sz) to
+    their mean and lets the iteration do the same on every shell. It needs
+    the spin flip to be a symmetry of the cluster together with its bath
+    orbitals. It is switched off with a warning when the spectra of 2Sz
+    and -2Sz differ by more than FLIP_SPECTRUM_TOL, as in a magnetic
+    field, and when they agree but the bath orbitals are not symmetric
+    (_flip_defect), as in a staggered field. omega is the scale of the
+    shell (impurity_poles sets D).
 
     The spectra are those of the operators in the cluster as it is given:
     a cluster built in a complex gauge has to be brought to a real one
@@ -5838,7 +6013,6 @@ def fermion_impurity_shell(E, F, ops=None, mu=0.0, window=None, qref=0,
         (int(k[0]), int(k[1])): float(c) for k, c in ceiling.items()}
     floor = {} if floor is None else {int(k): float(x)
                                       for k, x in floor.items()}
-    E = {lab: e.copy() for lab, e in E.items()}
     if flip:
         gap = _flip_gap(E)
         if gap > FLIP_SPECTRUM_TOL:
@@ -5848,7 +6022,9 @@ def fermion_impurity_shell(E, F, ops=None, mu=0.0, window=None, qref=0,
                           "erase; it is switched off (flip=False)" % gap,
                           RuntimeWarning, stacklevel=2)
             flip = False
+    raw = E
     if flip:
+        E = {lab: e.copy() for lab, e in E.items()}
         for (ne, s2), e in list(E.items()):
             p = (ne, -s2)
             if s2 > 0 and p in E:
@@ -5931,6 +6107,22 @@ def fermion_impurity_shell(E, F, ops=None, mu=0.0, window=None, qref=0,
                      for (lo, up), M in cutb(Fx[s], s).items()}
                  for s in (1, -1)} if Fx is not None else None
                 for Fx in (F2, F3))
+    if flip:
+        gap = _flip_defect(Es, [Fx for Fx in (Fs, Fs2, Fs3)
+                                if Fx is not None])
+        if gap > FLIP_BATH_TOL:
+            warnings.warn("fermion_impurity_shell: the spin flip is not a "
+                          "symmetry of the cluster with its bath orbitals "
+                          "(%s), so the spectra of 2Sz and -2Sz are not "
+                          "averaged (flip=False)"
+                          % ("the labels 2Sz and -2Sz do not hold the same "
+                             "number of states" if np.isinf(gap) else
+                             "their matrix elements differ by %.3g; a "
+                             "staggered field?" % gap),
+                          RuntimeWarning, stacklevel=2)
+            flip = False
+            Es = {lab_of(lab): (raw[lab] - mu*lab[0])[:n]
+                  for lab, n in nk.items()}
     if even_ops:
         ops = {} # the default tip of d is not built for a shell of spins
     opsb, shift, anti, norms = {}, {}, {}, {}
