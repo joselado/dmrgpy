@@ -3197,6 +3197,33 @@ class Chain
         return x;
         }
 
+    // One imaginary-time TDVP step of a METTS sample, up to its norm, which
+    // the caller normalizes away. applyExp() stops at an absolute error of
+    // 1E-10 in the norm of its result, about e^{-tau E}, so with a large
+    // positive energy E in H_ its first iteration already passes and the
+    // state does not move. Once |dt|*|E| is above 1 the step is therefore
+    // taken under H_ - E, the pair {H_, -E Id} that tdvp() sums lazily, with
+    // E the energy of the state; the norm of the result is then 1 or more.
+    // pyitensor/metts.py's _step_shift has the same rule.
+    MPS
+    metts_tdvp_step(MPS phi, Cplx dt, int niter) const
+        {
+        double E = innerC(phi,H_,phi).real()/innerC(phi,phi).real();
+        if (!(std::abs(dt)*std::abs(E)>1.0)) return tdvp_step(H_,phi,dt,2,niter);
+        std::vector<MPO> Hset;
+        Hset.push_back(H_);
+        Hset.push_back((-E)*MPO(sites_));
+        Cplx t = Cplx(0.0,-1.0)*dt;
+        auto sweeps = Sweeps(1);
+        sweeps.maxdim() = maxm_;
+        sweeps.cutoff() = cutoff_;
+        sweeps.niter() = niter;
+        tdvp(phi,Hset,t,sweeps,{"Quiet",!verbose_,"Silent",!verbose_,
+                                "NumCenter",2,"Truncate",true,
+                                "DoNormalize",false});
+        return phi;
+        }
+
     // How the METTS loops below evolve a product state by beta/2, see
     // ImplicitPlan above the class. gse_order>1 enlarges the bonds before
     // each of the first two steps by a global subspace expansion of that
@@ -3216,19 +3243,30 @@ class Chain
     // the spin-1 star 1.6e-3 low). Those directions are the noise that
     // gse_add_basis now drops by its floor and certifies away; the 1E-8
     // stays, the cutoff the measurements above were taken at.
+    // The Krylov vectors are those of H_ - E, with E the energy of the
+    // state, under the rule of metts_tdvp_step: H phi = E phi + (H-E) phi,
+    // and the relative cutoff on H phi drops the second part, which holds
+    // every new direction, once its weight (Delta H/E)^2 is below 1E-8.
     MPS
     metts_imaginary_evolve(MPS phi, int nsteps, Cplx dt, int niter,
                            ImplicitPlan const& plan, int gse_order) const
         {
         int const nexpand = gse_order>1 ? 2 : 0;
         double const gse_cutoff = 1E-8;
+        auto expand = [&](MPS const& x) -> MPS
+            {
+            double E = innerC(x,H_,x).real()/innerC(x,x).real();
+            if (!(std::abs(dt)*std::abs(E)>1.0))
+                return global_subspace_expand(H_,x,gse_order,gse_cutoff,0);
+            MPO HmE = sum(H_,(-E)*MPO(sites_),{"Cutoff",0.0});
+            return global_subspace_expand(HmE,x,gse_order,gse_cutoff,0);
+            };
         if (plan.steps.empty())
             {
             for (int s=0; s<nsteps; ++s)
                 {
-                if (s<nexpand)
-                    phi = global_subspace_expand(H_,phi,gse_order,gse_cutoff,0);
-                phi = tdvp_step(H_,phi,dt,2,niter);
+                if (s<nexpand) phi = expand(phi);
+                phi = metts_tdvp_step(phi,dt,niter);
                 phi /= sqrt(innerC(phi,phi).real());
                 }
             return phi;
@@ -3236,8 +3274,7 @@ class Chain
         int k = 0;
         for (auto const& betas : plan.steps)
             {
-            if (k++<nexpand)
-                phi = global_subspace_expand(H_,phi,gse_order,gse_cutoff,0);
+            if (k++<nexpand) phi = expand(phi);
             phi = implicit_step(phi,betas,plan.shift,plan.shift_energy,
                                 plan.nsweeps,plan.tol,plan.krylov,plan.maxiter);
             }
@@ -3414,6 +3451,9 @@ class Chain
         MPS cps = random_cps(basis_ops[0],rng,eigcache);
         auto args = Args("Cutoff",cutoff_,"MaxDim",maxm_);
 
+        double bnorm2 = cbe::mpo_frobenius2(B); // Tr(B^dagger B)/Tr(1)
+        for (int j=1; j<=length(B); ++j) bnorm2 /= double(dim(sites_.si(j)));
+
         std::vector<std::vector<Cplx>> samples(nt); // samples[k] over retained METTS samples
         for (auto& s : samples) s.reserve(nsamples);
 
@@ -3421,38 +3461,36 @@ class Chain
         for (int it=0; it<total_iters; ++it)
             {
             MPS phi = metts_imaginary_evolve(cps,nsteps,dtau,niter,plan,gse_order);
-            if (it>=nwarmup)
+            // A sample that B annihilates (S+ on the polarized state)
+            // contributes zero at every time. The zero state has no density
+            // matrix to truncate and no Krylov vector, so it is not evolved.
+            // ||B phi||^2 is the exact contraction, and zero means rounding
+            // against the mean of ||B x||^2 over the product states, so a
+            // small B is not mistaken for it.
+            if (it>=nwarmup && !(innerC(B,phi,B,phi).real()>1E-28*bnorm2))
+                {
+                for (int k=0; k<nt; ++k) samples[k].push_back(Cplx(0.0,0.0));
+                }
+            else if (it>=nwarmup)
                 {
                 MPS v = apply_mpo(B,phi,args);
-                // |v(t)> is deliberately *not* unit-norm (paper's own
-                // Eq. right after (eq:auxstatewi): "while |w_i(t)> is
-                // normalized, we generically have <v_i(t)|v_i(t)> =
-                // constant != 1") -- but tdvp_step()'s underlying
-                // ITensorTDVP tdvp() call always passes "DoNormalize",
-                // true, which force-renormalizes its *input* MPS to unit
-                // norm on every single call, silently corrupting v's own
-                // (should-stay-constant, generically !=1) norm at the
-                // very first step and pinning it at 1 forever after --
-                // confirmed directly (a factor-of-2 discrepancy against
-                // the exact ED reference for a v(0) with norm 0.5). Same
-                // fix quench_tdvp()/quench_tdvp_gse() above already apply
-                // to their own similarly-unnormalized psi1: save the true
-                // norm once, then restore it after every tdvp_step() call
-                // (undoing that forced renormalization to 1) -- w needs
-                // no such correction since it starts at unit norm (a
-                // normalized METTS sample) and real-time evolution
-                // preserves that exactly, making DoNormalize's forced
-                // renormalization to 1 a no-op for it.
-                Cplx normv0 = std::sqrt(innerC(v,v));
+                // |v(t)> has the constant norm ||B phi||, generically not 1
+                // (the paper's text after its Eq. auxstatewi), and
+                // tdvp_step() at a real dt returns a normalized state. So v
+                // is evolved at unit norm and its norm multiplies the
+                // measurement. It must not enter the step: applyExp() stops
+                // at an absolute error of 1E-10, so a B in small units would
+                // end the first local step early.
+                double normv0 = std::sqrt(innerC(v,v).real());
+                v /= normv0;
                 MPS w = phi;
                 for (int k=0; k<nt; ++k)
                     {
-                    samples[k].push_back(innerC(w,A,v));
+                    samples[k].push_back(normv0*innerC(w,A,v));
                     if (k<nt-1)
                         {
                         v = tdvp_step(H_,v,dtr,2,tdvp_niter);
                         v.normalize();
-                        v *= normv0;
                         w = tdvp_step(H_,w,dtr,2,tdvp_niter);
                         }
                     }
@@ -5794,12 +5832,12 @@ class Chain
         // position k carries sublattice k%n_uc.
         have_idmrg_cell_ = false;
         ic_cache_valid_ = false;
-        ic_Es_.clear(); ic_chis_.clear(); ic_rho_after_.clear(); ic_l_before_.clear();
+        ic_chis_.clear(); ic_rho_after_.clear(); ic_l_before_.clear();
         idmrg_cell_.clear(); idmrg_cell_l_.clear();
         idmrg_cell_d_.clear(); idmrg_cell_r_.clear();
         have_idmrg_cell_raw_ = false;
         iw_cache_valid_ = false;
-        iw_Es_.clear(); iw_chis_.clear(); iw_rho_after_.clear(); iw_l_before_.clear();
+        iw_chis_.clear(); iw_rho_after_.clear(); iw_l_before_.clear();
         idmrg_cell_raw_.clear(); idmrg_cell_raw_l_.clear();
         idmrg_cell_raw_d_.clear(); idmrg_cell_raw_r_.clear();
         if (have_cell_seed)
@@ -5853,7 +5891,7 @@ class Chain
                                              idmrg_op_dense(p%n_uc,opname),
                                              ic_rho_after_[p]);
         auto x_den = ic_apply_site_transfer(A,cl,cd,cr,{},ic_rho_after_[p]);
-        return ic_close_expectation(ic_l_before_[p%(int)ic_Es_.size()],
+        return ic_close_expectation(ic_l_before_[p%(int)idmrg_cell_.size()],
                                      chis[p]*chis[p],x_num,x_den);
         }
 
@@ -5916,7 +5954,7 @@ class Chain
     // then applies it to the right fixed point, which costs O(chi^6) per
     // intervening site (a chi^2-by-chi^2 matrix product). Here the same
     // chain is instead applied to the fixed point one site at a time,
-    // right to left -- O(chi^4) per site. This is a pure re-association of
+    // right to left -- O(chi^3 d) per site. This is a pure re-association of
     // the same matrix chain, not a different formula, so it returns
     // exactly the same number; it just stops the cost of a correlator
     // sweep from being dominated by matrix-matrix products. Measured on a
@@ -5935,7 +5973,6 @@ class Chain
                            std::to_string(n_uc-1)+" (n_uc-1), got "+std::to_string(p_i));
         int n_cell = (int)idmrg_cell_.size();
         ic_build_cache();
-        auto const& Es = ic_Es_;
         auto const& chis = ic_chis_;
         auto const& rho_after = ic_rho_after_;
 
@@ -5943,10 +5980,6 @@ class Chain
         bool strung=false;
         idmrg_correlator_endpoints(opname_i,p_i,opname_j,(p_i+r)%n_uc,r==0,
                                     mat_i,mat_j,strung);
-
-        auto cell_transfer = [&](int k, std::vector<Cplx> const& M)
-            { return ic_transfer(idmrg_cell_[k],idmrg_cell_l_[k],idmrg_cell_d_[k],
-                                  idmrg_cell_r_[k],M); };
 
         if (r==0)
             {
@@ -6989,21 +7022,16 @@ class Chain
             {
             // A fully-crossed cell carries F on ALL of its sub-sites when
             // the string is open, and the plain transfer otherwise.
-            auto AR_cross = vumps_AR_;
-            if (strung)
-                AR_cross = vx_apply_op_ket(
-                    vumps_embed_group_operator(string_ops(0,n_uc)),vumps_AR_,D,d_g);
-            auto E_AR = vx_op_transfer_matrix(AR_cross,D,d_g,vumps_AR_,false,{});
+            std::vector<Cplx> M_cross;
+            if (strung) M_cross = vumps_embed_group_operator(string_ops(0,n_uc));
             for (int i=0;i<cell_offset-1;++i)
-                X = vx_apply_transfer_from_left(E_AR,D,X);
+                X = vms_push_left(X,vumps_AR_,D,d_g,M_cross,strung);
             }
 
         auto ops_j = string_ops(0,p_j);              // string up to p_j
         ops_j[p_j] = mat_j;
         auto Mj_embed = vumps_embed_group_operator(ops_j);
-        auto AR_op = vx_apply_op_ket(Mj_embed,vumps_AR_,D,d_g);
-        auto E_AR_op = vx_op_transfer_matrix(AR_op,D,d_g,vumps_AR_,false,{});
-        X = vx_apply_transfer_from_left(E_AR_op,D,X);
+        X = vms_push_left(X,vumps_AR_,D,d_g,Mj_embed,true);
 
         Cplx tr(0,0);
         for (int i=0;i<D;++i) tr += X[i*D+i];
@@ -7254,6 +7282,11 @@ class Chain
         // window too.
         ITensor LH = idmrg_relabel_bra_to_prime_ket(idmrg_HL_,idmrg_HL_bra_,idmrg_HL_ket_);
         ITensor RH = idmrg_relabel_bra_to_prime_ket(idmrg_HR_,idmrg_HR_bra_,idmrg_HR_ket_);
+        // The window perturbed by a fermionic B evolves with the left
+        // environment conjugated by the parity of the left block, the part
+        // of B's Jordan-Wigner string left of the window (see
+        // idmrg_window_parity_env). The vacuum branch keeps LH.
+        ITensor LH_B = idmrg_is_fermionic(opname_B) ? idmrg_window_parity_env(LH) : LH;
 
         // NO eshift/global-phase correction here, unlike the pre-2026-08-29
         // version of this method and unlike an ordinary finite-chain
@@ -7399,7 +7432,7 @@ class Chain
                 // tail) -- correct regardless of any extra dangling legs,
                 // since it never needs to contract them away at all.
                 Cplx norm0 = Cplx(norm(win.psi),0.0);
-                tdvp(win.psi,win.mpo,t,LH,RH,sweeps,args);
+                tdvp(win.psi,win.mpo,t,LH_B,RH,sweeps,args);
                 win.psi.normalize();
                 win.psi *= norm0;
                 // The vacuum branch, stepped identically -- same dt, same
@@ -10279,6 +10312,26 @@ class Chain
         return cand;
         }
 
+    // Dominant fixed point of a transfer map given only by its action, for
+    // the sizes where no (D,D,D,D) tensor is formed: restarted Arnoldi, the
+    // degeneracy guard and the trace-1 normalization of
+    // vx_dominant_right_fixed_point/vx_dominant_left_fixed_point below.
+    static std::vector<Cplx>
+    vx_action_fixed_point(VxAction const& act, int D)
+        {
+        Cplx eta(0,0), eta1(0,0);
+        std::vector<Cplx> vec;
+        ic_arnoldi_dominant(act,D*D,eta,eta1,vec);
+        vx_check_perron_nondegenerate(eta,eta1,"Chain::vumps");
+        Cplx tr(0,0);
+        for (int i=0;i<D;++i) tr += vec[(size_t)i*D+i];
+        if (std::abs(tr) < 1e-13)
+            throw ITError("Chain::vumps: dominant fixed point has ~zero trace -- "
+                           "degenerate/ill-defined normalization");
+        for (auto & v : vec) v /= tr;
+        return vec;
+        }
+
     // Dominant RIGHT fixed point rho of transfer tensor E (apply_transfer(E,rho)=eta*rho),
     // normalized to trace(rho)=1 -- C++ analogue of pyitensor idmrg.py's
     // _dominant_right_fixed_point. E's own row-major (l,L,r,R) flattening
@@ -11885,14 +11938,14 @@ class Chain
                                    std::vector<Cplx> const& r_AL,
                                    std::vector<Cplx>& source_l) const
         {
+        // Site pushes, O(D^3 d_g) per operator: a (D,D,D,D) tensor per
+        // operator would be used once.
         std::vector<Cplx> I = vx_eye(D);
-        auto E_op = [&](std::vector<Cplx> const& M)
-            { return vx_op_transfer_matrix(AL,D,d_g,AL,true,M); };
-        source_l = vx_apply_transfer_from_left(E_op(h1),D,I);
+        source_l = vms_push_left(I,AL,D,d_g,h1,true);
         for (auto const& pc : pending)
             {
-            auto inner = vx_apply_transfer_from_left(E_op(pc.mat_a),D,I);
-            auto term = vx_apply_transfer_from_left(E_op(pc.mat_b),D,inner);
+            auto inner = vms_push_left(I,AL,D,d_g,pc.mat_a,true);
+            auto term = vms_push_left(inner,AL,D,d_g,pc.mat_b,true);
             for (int k=0;k<D*D;++k) source_l[k] += term[k];
             }
         return vx_trace_conjA_X(r_AL,source_l,D).real();
@@ -11910,16 +11963,47 @@ class Chain
                                     std::vector<Cplx>& source_r) const
         {
         std::vector<Cplx> I = vx_eye(D);
-        auto E_op = [&](std::vector<Cplx> const& M)
-            { return vx_op_transfer_matrix(AR,D,d_g,AR,true,M); };
-        source_r = vx_apply_transfer(E_op(h1),D,I);
+        source_r = vms_push_right(I,AR,D,d_g,h1,true);
         for (auto const& pc : pending)
             {
-            auto inner = vx_apply_transfer(E_op(pc.mat_b),D,I);
-            auto term = vx_apply_transfer(E_op(pc.mat_a),D,inner);
+            auto inner = vms_push_right(I,AR,D,d_g,pc.mat_b,true);
+            auto term = vms_push_right(inner,AR,D,d_g,pc.mat_a,true);
             for (int k=0;k<D*D;++k) source_r[k] += term[k];
             }
         return vx_trace_conjA_X(l_AR,source_r,D).real();
+        }
+
+    // (I - T_A + P)[X] = rhs for the operator-free transfer T_A of one
+    // tensor A, from the left or from the right, P[X] = I*trace(conj(fp)@X).
+    // Above vms_dense_solve_max_ the map is applied by site pushes,
+    // O(D^3 d_g) per BiCGSTAB step and no (D,D,D,D) tensor; at or below it
+    // the matrix is formed anyway and vx_regularized_solve does it.
+    std::vector<Cplx>
+    vumps_regularized_site_solve(std::vector<Cplx> const& A, int D, int d_g,
+                                  bool from_left, std::vector<Cplx> const& fp,
+                                  std::vector<Cplx> const& rhs) const
+        {
+        std::vector<Cplx> I = vx_eye(D);
+        if (D*D <= vms_dense_solve_max_)
+            return vx_regularized_solve(D,Cplx(1.0,0.0),
+                                         vx_op_transfer_matrix(A,D,d_g,A,false,{}),
+                                         from_left,I,fp,rhs);
+        auto action = [&](std::vector<Cplx> const& x)->std::vector<Cplx>
+            {
+            auto Tx = from_left ? vms_push_left(x,A,D,d_g,{},false)
+                                : vms_push_right(x,A,D,d_g,{},false);
+            Cplx sc = vx_trace_conjA_X(fp,x,D);
+            std::vector<Cplx> out((size_t)D*D);
+            for (int k=0;k<D*D;++k) out[k] = x[k] - Tx[k] + I[k]*sc;
+            return out;
+            };
+        bool ok = false;
+        auto sol = vx_bicgstab(action,rhs,D*D,1e-12,20*D*D,ok);
+        if (ok) return sol;
+        // The dense route rather than a non-converged iterate, as in
+        // vx_regularized_solve.
+        auto Mat = vx_build_linear_map(D,action);
+        return vx_solve(Mat,D*D,rhs);
         }
 
     // GL -- C++ analogue of pyitensor/vumps.py's own _solve_left_environment.
@@ -11928,11 +12012,10 @@ class Chain
                                   std::vector<Cplx> const& r_AL,
                                   std::vector<Cplx> const& source_l, double e) const
         {
-        auto E_id = vx_op_transfer_matrix(AL,D,d_g,AL,false,{});
         std::vector<Cplx> I = vx_eye(D);
         std::vector<Cplx> rhs((size_t)D*D);
         for (int k=0;k<D*D;++k) rhs[k] = source_l[k] - e*I[k];
-        return vx_regularized_solve(D,Cplx(1.0,0.0),E_id,/*from_left=*/true,I,r_AL,rhs);
+        return vumps_regularized_site_solve(AL,D,d_g,/*from_left=*/true,r_AL,rhs);
         }
 
     // GR -- mirror of vumps_solve_left_environment, C++ analogue of
@@ -11942,11 +12025,10 @@ class Chain
                                    std::vector<Cplx> const& l_AR,
                                    std::vector<Cplx> const& source_r, double e) const
         {
-        auto E_id = vx_op_transfer_matrix(AR,D,d_g,AR,false,{});
         std::vector<Cplx> I = vx_eye(D);
         std::vector<Cplx> rhs((size_t)D*D);
         for (int k=0;k<D*D;++k) rhs[k] = source_r[k] - e*I[k];
-        return vx_regularized_solve(D,Cplx(1.0,0.0),E_id,/*from_left=*/false,I,l_AR,rhs);
+        return vumps_regularized_site_solve(AR,D,d_g,/*from_left=*/false,l_AR,rhs);
         }
 
     // [(mat_a,mat_b,Lvec_a,Rvec_b)] -- one per pending channel, built once
@@ -11964,10 +12046,8 @@ class Chain
             {
             PendingBondEnv be;
             be.mat_a = pc.mat_a; be.mat_b = pc.mat_b;
-            be.Lvec_a = vx_apply_transfer_from_left(
-                vx_op_transfer_matrix(AL,D,d_g,AL,true,pc.mat_a),D,I);
-            be.Rvec_b = vx_apply_transfer(
-                vx_op_transfer_matrix(AR,D,d_g,AR,true,pc.mat_b),D,I);
+            be.Lvec_a = vms_push_left(I,AL,D,d_g,pc.mat_a,true);
+            be.Rvec_b = vms_push_right(I,AR,D,d_g,pc.mat_b,true);
             out.push_back(std::move(be));
             }
         return out;
@@ -12739,17 +12819,37 @@ class Chain
                               std::vector<PendingChan> const& pending,
                               std::vector<Cplx> const& C = {}) const
         {
-        auto E_AL = vx_op_transfer_matrix(AL,D,d_g,AL,false,{});
-        auto E_AR = vx_op_transfer_matrix(AR,D,d_g,AR,false,{});
+        // The transfer maps as (D,D,D,D) tensors only at or below
+        // vms_dense_solve_max_ (D<=16); above it one application is a site
+        // push, O(D^3 d_g), and no D^4 array exists.
+        const bool dense = D*D <= vms_dense_solve_max_;
+        std::vector<Cplx> E_AL, E_AR;
+        if (dense)
+            {
+            E_AL = vx_op_transfer_matrix(AL,D,d_g,AL,false,{});
+            E_AR = vx_op_transfer_matrix(AR,D,d_g,AR,false,{});
+            }
+        VxAction act_r = [&](std::vector<Cplx> const& X)
+            {
+            return dense ? vx_apply_transfer(E_AL,D,X)
+                         : vms_push_right(X,AL,D,d_g,{},false);
+            };
+        VxAction act_l = [&](std::vector<Cplx> const& X)
+            {
+            return dense ? vx_apply_transfer_from_left(E_AR,D,X)
+                         : vms_push_left(X,AR,D,d_g,{},false);
+            };
         std::vector<Cplx> bond_r, bond_l;
         if (!C.empty()) std::tie(bond_r,bond_l) = vx_bond_fixed_points(C,D);
         auto r_AL = vx_choose_fixed_point(
-            [&](std::vector<Cplx> const& X){ return vx_apply_transfer(E_AL,D,X); },
-            [&]{ return vx_hermitize(vx_dominant_right_fixed_point(E_AL,D).first,D); },
+            act_r,
+            [&]{ return vx_hermitize(dense ? vx_dominant_right_fixed_point(E_AL,D).first
+                                           : vx_action_fixed_point(act_r,D),D); },
             bond_r,D);
         auto l_AR = vx_choose_fixed_point(
-            [&](std::vector<Cplx> const& X){ return vx_apply_transfer_from_left(E_AR,D,X); },
-            [&]{ return vx_hermitize(vx_dominant_left_fixed_point(E_AR,D).first,D); },
+            act_l,
+            [&]{ return vx_hermitize(dense ? vx_dominant_left_fixed_point(E_AR,D).first
+                                           : vx_action_fixed_point(act_l,D),D); },
             bond_l,D);
 
         std::vector<Cplx> source_l, source_r;
@@ -13407,8 +13507,9 @@ class Chain
     // (mpscpp3/ITensor/itensor/mps/localop.h), including its Hermitization
     // and trace normalization.
     //
-    // Returns the eigenvectors of  rho + noise * drho  as an isometry from
-    // `group` onto a fresh bond Index, truncated by (cutoff, maxdim), where
+    // Returns the CONJUGATE eigenvectors of  rho + noise * drho  as an
+    // isometry from `group` onto a fresh bond Index (diagHermitian's own
+    // convention, M == dag(U)*D*prime(U)), truncated by (cutoff, maxdim), where
     //     rho  = tr_other |theta><theta|
     //     drho = (env . theta . W)(env . theta . W)^dag
     // with the MPO's own crossing index left OPEN in drho, so contracting it
@@ -13646,9 +13747,10 @@ class Chain
                                            have_HL_ket,W_pL,noise,cutoff,maxdim);
             auto R = idmrg_noisy_isometry(theta,right_inds,HR,HR_bra,HR_ket,
                                            have_HR_ket,W_pR,noise,cutoff,maxdim);
-            // V is the RIGHT-orthonormal factor, i.e. the conjugate of the
-            // isometry that maps the right group onto its own new bond.
-            U = L.U; new_bond_u = L.bond;
+            // Both factors are the eigenvectors themselves, as U and V of
+            // theta = U*S*V are, and idmrg_noisy_isometry returns their
+            // conjugates.
+            U = dag(L.U); new_bond_u = L.bond;
             V = dag(R.U); new_bond_v = R.bond;
             noisy_svals = L.svals;
             purity = L.purity;
@@ -13927,6 +14029,37 @@ class Chain
         return out;
         }
 
+    // Mirror of ic_apply_site_transfer (plain transfer only): a LEFT
+    // boundary matrix rho (chi_l,chi_l) pushed forward through one site,
+    //
+    //   out[r,R] = sum_{l,L,p} rho[l,L] A[l,p,r] conj(A)[L,p,R]
+    static std::vector<Cplx>
+    ic_apply_site_transfer_from_left(std::vector<Cplx> const& A, int chi_l, int d,
+                                      int chi_r, std::vector<Cplx> const& rho)
+        {
+        // tmp[L,p,r] = sum_l rho[l,L] A[l,p,r]
+        std::vector<Cplx> tmp((size_t)chi_l*d*chi_r,Cplx(0,0));
+        for (int l=0;l<chi_l;++l)
+        for (int Lb=0;Lb<chi_l;++Lb)
+            {
+            Cplx x = rho[(size_t)l*chi_l+Lb];
+            for (int p=0;p<d;++p)
+            for (int r=0;r<chi_r;++r)
+                tmp[((size_t)Lb*d+p)*chi_r+r] += x*A[((size_t)l*d+p)*chi_r+r];
+            }
+        // out[r,R] = sum_{L,p} tmp[L,p,r] conj(A[L,p,R])
+        std::vector<Cplx> out((size_t)chi_r*chi_r,Cplx(0,0));
+        for (int Lb=0;Lb<chi_l;++Lb)
+        for (int p=0;p<d;++p)
+        for (int r=0;r<chi_r;++r)
+            {
+            Cplx t = tmp[((size_t)Lb*d+p)*chi_r+r];
+            for (int R=0;R<chi_r;++R)
+                out[(size_t)r*chi_r+R] += t*std::conj(A[((size_t)Lb*d+p)*chi_r+R]);
+            }
+        return out;
+        }
+
     // M (m,n) row-major times v (n) -- rectangular counterpart of
     // vx_matvec_row, i.e. idmrg.py's own _apply_transfer.
     static std::vector<Cplx>
@@ -13942,21 +14075,6 @@ class Chain
         return out;
         }
 
-    // v (m) times M (m,n) row-major -- rectangular counterpart of
-    // vx_vecmat_row, i.e. idmrg.py's own _apply_transfer_from_left.
-    static std::vector<Cplx>
-    ic_vecmat(std::vector<Cplx> const& v, std::vector<Cplx> const& M, int m, int n)
-        {
-        std::vector<Cplx> out((size_t)n,Cplx(0,0));
-        for (int j=0;j<n;++j)
-            {
-            Cplx acc(0,0);
-            for (int i=0;i<m;++i) acc += v[i]*M[(size_t)i*n+j];
-            out[j] = acc;
-            }
-        return out;
-        }
-
     // trace of a flattened (chi,chi) row-major matrix.
     static Cplx
     ic_trace(std::vector<Cplx> const& rho, int chi)
@@ -13966,44 +14084,50 @@ class Chain
         return tr;
         }
 
+    // The fixed-point functions below take the cell as its site tensors
+    // (cell[p] of shape (chis[p],cd[p],chis[p+1])), never as a list of
+    // transfer matrices: one of those is 16*chi^4 bytes, 85 MB at chi=48.
+    // Same design as pyitensor/idmrg.py's _TransferChain.
+
     // The full unit-cell transfer matrix T = E_0 @ E_1 @ ... @ E_{n-1},
-    // a (chis[0]^2, chis[0]^2) matrix since the cell wraps.
+    // a (chis[0]^2, chis[0]^2) matrix since the cell wraps. Only for the
+    // dense eigensolve at chis[0]^2 <= ic_dense_eig_max_.
     static std::vector<Cplx>
-    ic_full_transfer(std::vector<std::vector<Cplx>> const& Es,
-                      std::vector<int> const& chis)
+    ic_full_transfer(std::vector<std::vector<Cplx>> const& cell,
+                      std::vector<int> const& cd, std::vector<int> const& chis)
         {
-        int n = (int)Es.size();
-        std::vector<Cplx> T = Es[0];
+        int n = (int)cell.size();
+        std::vector<Cplx> T = ic_transfer(cell[0],chis[0],cd[0],chis[1],{});
         int rows = chis[0]*chis[0], cols = chis[1]*chis[1];
         for (int p=1;p<n;++p)
             {
             int next = chis[p+1]*chis[p+1];
-            T = vx_matmul(T,rows,cols,Es[p],cols,next);
+            T = vx_matmul(T,rows,cols,
+                           ic_transfer(cell[p],chis[p],cd[p],chis[p+1],{}),cols,next);
             cols = next;
             }
         return T;
         }
 
     // Apply the whole unit cell's transfer map to a flat (chis[0]^2)
-    // vector WITHOUT ever forming the (chis[0]^2, chis[0]^2) product --
-    // one ic_matvec/ic_vecmat per cell position instead, i.e. O(n*chi^4)
-    // rather than the O(chi^6) ic_full_transfer costs just to build T.
+    // vector one site at a time, O(n*chi^3*d) and chi^2 memory.
     // `right`: the direction ic_dominant_fixed_point's own "right" case
     // needs (E_{n-1} applied first, mirroring idmrg.py's own
     // reversed(Es) + _apply_transfer); otherwise the left/forward one.
     static std::vector<Cplx>
-    ic_apply_chain(std::vector<std::vector<Cplx>> const& Es,
+    ic_apply_chain(std::vector<std::vector<Cplx>> const& cell,
+                    std::vector<int> const& cd,
                     std::vector<int> const& chis, std::vector<Cplx> const& x,
                     bool right)
         {
-        int n = (int)Es.size();
+        int n = (int)cell.size();
         std::vector<Cplx> out = x;
         if (right)
             for (int p=n-1;p>=0;--p)
-                out = ic_matvec(Es[p],chis[p]*chis[p],chis[p+1]*chis[p+1],out);
+                out = ic_apply_site_transfer(cell[p],chis[p],cd[p],chis[p+1],{},out);
         else
             for (int p=0;p<n;++p)
-                out = ic_vecmat(out,Es[p],chis[p]*chis[p],chis[p+1]*chis[p+1]);
+                out = ic_apply_site_transfer_from_left(cell[p],chis[p],cd[p],chis[p+1],out);
         return out;
         }
 
@@ -14210,18 +14334,19 @@ class Chain
     // own docstring for what that means physically). Dense below
     // ic_dense_eig_max_, matrix-free Arnoldi above it.
     static std::pair<std::vector<Cplx>,Cplx>
-    ic_dominant_fixed_point(std::vector<std::vector<Cplx>> const& Es,
+    ic_dominant_fixed_point(std::vector<std::vector<Cplx>> const& cell,
+                             std::vector<int> const& cd,
                              std::vector<int> const& chis, bool right)
         {
         int chi = chis[0], n = chi*chi;
         if (n <= ic_dense_eig_max_)
             {
-            auto T = ic_full_transfer(Es,chis);
+            auto T = ic_full_transfer(cell,cd,chis);
             return right ? vx_dominant_right_fixed_point(T,chi)
                           : vx_dominant_left_fixed_point(T,chi);
             }
         auto act = [&](std::vector<Cplx> const& x)
-            { return ic_apply_chain(Es,chis,x,right); };
+            { return ic_apply_chain(cell,cd,chis,x,right); };
         Cplx eta(0,0), eta1(0,0);
         std::vector<Cplx> vec;
         ic_arnoldi_dominant(act,n,eta,eta1,vec);
@@ -14238,17 +14363,18 @@ class Chain
     // position p, wrapping back around" density matrix ((chis[p+1],
     // chis[p+1]), trace 1) -- idmrg.py's own _all_right_fixed_points.
     static std::pair<std::vector<std::vector<Cplx>>,Cplx>
-    ic_all_right_fixed_points(std::vector<std::vector<Cplx>> const& Es,
+    ic_all_right_fixed_points(std::vector<std::vector<Cplx>> const& cell,
+                               std::vector<int> const& cd,
                                std::vector<int> const& chis)
         {
-        int n = (int)Es.size();
-        auto [rho_full,eta] = ic_dominant_fixed_point(Es,chis,true);
+        int n = (int)cell.size();
+        auto [rho_full,eta] = ic_dominant_fixed_point(cell,cd,chis,true);
         std::vector<std::vector<Cplx>> rho_after(n);
         rho_after[n-1] = rho_full;
         auto cur = rho_full;
         for (int p=n-1;p>0;--p)
             {
-            cur = ic_matvec(Es[p],chis[p]*chis[p],chis[p+1]*chis[p+1],cur);
+            cur = ic_apply_site_transfer(cell[p],chis[p],cd[p],chis[p+1],{},cur);
             Cplx tr = ic_trace(cur,chis[p]);
             if (std::abs(tr) < 1e-13)
                 throw ITError("Chain::idmrg static correlators: a right fixed-point "
@@ -14266,11 +14392,12 @@ class Chain
     // _all_left_fixed_points for why G_left, unlike G_right, is not
     // invariant to that renormalization).
     static std::tuple<std::vector<std::vector<Cplx>>,Cplx,std::vector<double>>
-    ic_all_left_fixed_points(std::vector<std::vector<Cplx>> const& Es,
+    ic_all_left_fixed_points(std::vector<std::vector<Cplx>> const& cell,
+                              std::vector<int> const& cd,
                               std::vector<int> const& chis)
         {
-        int n = (int)Es.size();
-        auto [rho_full,eta] = ic_dominant_fixed_point(Es,chis,false);
+        int n = (int)cell.size();
+        auto [rho_full,eta] = ic_dominant_fixed_point(cell,cd,chis,false);
         std::vector<std::vector<Cplx>> rho_before(n);
         std::vector<double> scales(n,1.0);
         rho_before[0] = rho_full;
@@ -14278,7 +14405,7 @@ class Chain
         double scale = 1.0;
         for (int p=0;p<n-1;++p)
             {
-            cur = ic_vecmat(cur,Es[p],chis[p]*chis[p],chis[p+1]*chis[p+1]);
+            cur = ic_apply_site_transfer_from_left(cell[p],chis[p],cd[p],chis[p+1],cur);
             Cplx tr = ic_trace(cur,chis[p+1]);
             if (std::abs(tr) < 1e-13)
                 throw ITError("Chain::idmrg static correlators: a left fixed-point "
@@ -14334,9 +14461,9 @@ class Chain
         return num/den;
         }
 
-    // Build (once) the converged cell's transfer tensors and both families
-    // of fixed points, and cache them on this Chain until the next
-    // idmrg_ground_state() run invalidates them.
+    // Build (once) both families of fixed points of the converged cell,
+    // and cache them on this Chain until the next idmrg_ground_state() run
+    // invalidates them.
     //
     // pyitensor/idmrg.py recomputes all of this inside every single
     // onsite_expectation/two_point_correlator call (and _expectation
@@ -14355,13 +14482,9 @@ class Chain
         ic_chis_.assign(n+1,0);
         for (int k=0;k<n;++k) ic_chis_[k] = idmrg_cell_l_[k];
         ic_chis_[n] = idmrg_cell_l_[0];
-        ic_Es_.resize(n);
-        for (int k=0;k<n;++k)
-            ic_Es_[k] = ic_transfer(idmrg_cell_[k],idmrg_cell_l_[k],
-                                     idmrg_cell_d_[k],idmrg_cell_r_[k],{});
-        auto rr = ic_all_right_fixed_points(ic_Es_,ic_chis_);
+        auto rr = ic_all_right_fixed_points(idmrg_cell_,idmrg_cell_d_,ic_chis_);
         ic_rho_after_ = std::move(rr.first);
-        auto ll = ic_all_left_fixed_points(ic_Es_,ic_chis_);
+        auto ll = ic_all_left_fixed_points(idmrg_cell_,idmrg_cell_d_,ic_chis_);
         ic_l_before_ = std::move(std::get<0>(ll));
         ic_cache_valid_ = true;
         }
@@ -14370,8 +14493,8 @@ class Chain
     // gauged) cell instead of the canonical one -- see idmrg_cell_raw_'s
     // own declaration for why the window cannot use the canonical cell,
     // and pyitensor/idmrg_window.py's _close_array_chain for the
-    // Python-side original. Same contents (transfer tensors, both
-    // families of fixed points), same invalidation, and the same reason
+    // Python-side original. Same contents (both families of fixed
+    // points), same invalidation, and the same reason
     // for caching: none of it depends on which operator is measured, on
     // x, or on the time step, so recomputing the transfer-matrix
     // eigenproblems inside every one of a run's nt*len(x_values)
@@ -14400,14 +14523,29 @@ class Chain
         iw_chis_.assign(n+1,0);
         for (int k=0;k<n;++k) iw_chis_[k] = idmrg_cell_raw_l_[k];
         iw_chis_[n] = idmrg_cell_raw_l_[0];
-        iw_Es_.resize(n);
-        for (int k=0;k<n;++k)
-            iw_Es_[k] = ic_transfer(idmrg_cell_raw_[k],idmrg_cell_raw_l_[k],
-                                     idmrg_cell_raw_d_[k],idmrg_cell_raw_r_[k],{});
-        auto rr = ic_all_right_fixed_points(iw_Es_,iw_chis_);
+        auto rr = ic_all_right_fixed_points(idmrg_cell_raw_,idmrg_cell_raw_d_,iw_chis_);
         iw_rho_after_ = std::move(rr.first);
-        auto ll = ic_all_left_fixed_points(iw_Es_,iw_chis_);
+        auto ll = ic_all_left_fixed_points(idmrg_cell_raw_,idmrg_cell_raw_d_,iw_chis_);
         iw_l_before_ = std::move(std::get<0>(ll));
+        // The Schmidt matrix of the bond at the right edge of a window:
+        // the Hermitian square root of the right fixed point after the
+        // cell, row-major [ket,bra] like the fixed point itself, so that
+        // Y Y = rho exactly. pyitensor/idmrg_window.py's _right_bond_matrix.
+        {
+        int D = iw_chis_[n];
+        std::vector<double> evals; std::vector<Cplx> evecs_col;
+        vx_hermitian_eig_full(vx_hermitize(iw_rho_after_[n-1],D),D,evals,evecs_col);
+        iw_Y_.assign((size_t)D*D,Cplx(0,0));
+        for (int k=0;k<D;++k)
+            {
+            if (!(evals[k] > 0.0)) continue;
+            double y = std::sqrt(evals[k]);
+            for (int i=0;i<D;++i)
+            for (int j=0;j<D;++j)
+                iw_Y_[(size_t)i*D+j] += y*evecs_col[i+(size_t)k*D]
+                                         *std::conj(evecs_col[j+(size_t)k*D]);
+            }
+        }
         iw_cache_valid_ = true;
         }
 
@@ -14450,20 +14588,18 @@ class Chain
                           std::vector<int>& cr) const
         {
         int n = (int)cell.size();
-        std::vector<std::vector<Cplx>> Es(n);
         std::vector<int> chis(n+1);
         for (int k=0;k<n;++k) chis[k] = cl[k];
         chis[n] = cl[0];
-        for (int k=0;k<n;++k) Es[k] = ic_transfer(cell[k],cl[k],cd[k],cr[k],{});
 
         std::vector<std::vector<Cplx>> rho_after, rho_L;
         Cplx eta_R(0,0), eta_L(0,0);
         std::vector<double> scales;
         try
             {
-            auto rr = ic_all_right_fixed_points(Es,chis);
+            auto rr = ic_all_right_fixed_points(cell,cd,chis);
             rho_after = rr.first; eta_R = rr.second;
-            auto ll = ic_all_left_fixed_points(Es,chis);
+            auto ll = ic_all_left_fixed_points(cell,cd,chis);
             rho_L = std::get<0>(ll); eta_L = std::get<1>(ll); scales = std::get<2>(ll);
             }
         catch (ITError const&)
@@ -14734,8 +14870,33 @@ class Chain
                 win.phys[i-1] = Index(idmrg_rows_[p].d,site_tag);
                 Index ket_right = at_end ? idmrg_HR_ket_
                                           : Index(idmrg_cell_raw_r_[k],link_tag);
-                ket[i-1] = idmrg_lpr_array_to_tensor(idmrg_cell_raw_[k],ket_left,
-                                                      win.phys[i-1],ket_right);
+                if (at_end)
+                    {
+                    // The last tensor carries the Schmidt matrix of the
+                    // right bond, AY[l,s,q] = sum_r A[l,s,r] Y[r,q]: the
+                    // tiled cell is left-canonical and ends in lambda_o^-1,
+                    // and the window is the state in the orthonormal basis
+                    // of the right block, the one idmrg_HR_ is written in.
+                    // Without it the window is not an eigenstate of the
+                    // capped Hamiltonian (build_window of idmrg_window.py).
+                    int cl = idmrg_cell_raw_l_[k], cd = idmrg_cell_raw_d_[k];
+                    int cr = idmrg_cell_raw_r_[k];
+                    auto const& A = idmrg_cell_raw_[k];
+                    std::vector<Cplx> AY((size_t)cl*cd*cr,Cplx(0,0));
+                    for (int lI=0;lI<cl;++lI)
+                    for (int sI=0;sI<cd;++sI)
+                    for (int rI=0;rI<cr;++rI)
+                        {
+                        Cplx a = A[((size_t)lI*cd+sI)*cr+rI];
+                        for (int qI=0;qI<cr;++qI)
+                            AY[((size_t)lI*cd+sI)*cr+qI] += a*iw_Y_[(size_t)rI*cr+qI];
+                        }
+                    ket[i-1] = idmrg_lpr_array_to_tensor(AY,ket_left,
+                                                          win.phys[i-1],ket_right);
+                    }
+                else
+                    ket[i-1] = idmrg_lpr_array_to_tensor(idmrg_cell_raw_[k],ket_left,
+                                                          win.phys[i-1],ket_right);
 
                 Index mpo_right = at_end ? idmrg_HR_mpo_ : Index(idmrg_rows_[p].right_n,link_tag);
                 mpoT[i-1] = idmrg_make_W(idmrg_rows_[p], mpo_left, mpo_right,
@@ -14763,11 +14924,10 @@ class Chain
     // Fermionic (parity-odd) `opname`: a bare C/Cdag matrix is not the
     // physical fermionic operator -- under Jordan-Wigner the operator at
     // site s is (prod_{j<s} F_j) O_s, so the string is applied explicitly
-    // on every window site left of `site`, truncated at the window's own
-    // left edge exactly as idmrg_window.py's own apply_local_operator does
-    // (see its docstring for why truncating there is the same boundary
-    // approximation the IBC window already makes, and why it is absent
-    // altogether at t=0).
+    // on every window site left of `site`. The rest of the string, the
+    // parity P_L of the frozen left block, goes into the evolution: the
+    // caller evolves this window with idmrg_window_parity_env(LH), see
+    // there and idmrg_window.py's own apply_local_operator.
     void
     idmrg_window_apply_local_op(IdmrgWindow& win, int site, std::string const& opname) const
         {
@@ -14787,6 +14947,94 @@ class Chain
         ITensor newT = win.psi.A(site)*OpT;
         newT.noPrime("Site");
         win.psi.set(site,newT);
+        }
+
+    // One sign per channel of the MPO bond at the left edge of the cell
+    // (idmrg_HL_mpo_): +1 when the operator the channel has applied to its
+    // left is parity-even, -1 when it is parity-odd. Read off the automaton
+    // rows: "S" and "F" carry even operators, and a transition multiplies
+    // the sign of the channel it leaves by the parity of its block, the
+    // sign of F M F against M. A block of no definite parity, or two paths
+    // that disagree, mean a Hamiltonian that does not conserve the fermion
+    // parity. C++ port of idmrg_window.py's own _mpo_bond_parities.
+    std::vector<int>
+    idmrg_window_bond_parities() const
+        {
+        int n_uc = idmrg_n_uc_;
+        std::vector<std::vector<int>> sg(n_uc);
+        std::vector<std::vector<Cplx>> Fs(n_uc);
+        for (int p=0;p<n_uc;++p)
+            {
+            sg[p].assign(idmrg_rows_[p].left_n,0);
+            sg[p][0] = 1; // S
+            sg[p][1] = 1; // F
+            Fs[p] = idmrg_op_dense(p,"F");
+            }
+        bool changed = true;
+        while (changed)
+            {
+            changed = false;
+            for (int p=0;p<n_uc;++p)
+                {
+                auto const& row = idmrg_rows_[p];
+                int q = (p+1)%n_uc, d = row.d;
+                for (int li=0;li<row.left_n;++li)
+                    {
+                    if (sg[p][li]==0) continue;
+                    for (int ri=0;ri<row.right_n;++ri)
+                        {
+                        size_t base = ((size_t)li*row.right_n+ri)*d*d;
+                        std::vector<Cplx> M(row.flat.begin()+base,
+                                            row.flat.begin()+base+(size_t)d*d);
+                        auto FMF = idmrg_matmul(Fs[p],idmrg_matmul(M,Fs[p],d),d);
+                        double nrm = 0.0, even = 0.0, odd = 0.0;
+                        for (int k=0;k<d*d;++k)
+                            {
+                            nrm += std::norm(M[k]);
+                            even += std::norm(FMF[k]-M[k]);
+                            odd += std::norm(FMF[k]+M[k]);
+                            }
+                        if (nrm == 0.0) continue;
+                        int s = 0;
+                        if (even <= 1e-20*nrm) s = sg[p][li];
+                        else if (odd <= 1e-20*nrm) s = -sg[p][li];
+                        if (s==0 || (sg[q][ri]!=0 && sg[q][ri]!=s))
+                            throw std::invalid_argument(
+                                  "Chain::td_dynamical_correlator_window: the "
+                                  "Hamiltonian does not conserve the fermion "
+                                  "parity, so the Jordan-Wigner string of a "
+                                  "fermionic operator cannot be carried through "
+                                  "the time evolution");
+                        if (sg[q][ri]==0) { sg[q][ri] = s; changed = true; }
+                        }
+                    }
+                }
+            }
+        for (auto & s : sg[0]) if (s==0) s = 1; // a channel nothing reaches
+        return sg[0];
+        }
+
+    // LH conjugated by the fermion parity of the frozen left block,
+    // P_L H_L P_L: the operator of every parity-odd channel of its MPO leg
+    // changes sign. A window perturbed by a fermionic operator evolves
+    // with it, since P_L exp(-iHt) P_L = exp(-i P_L H P_L t) and P_L is the
+    // part of the Jordan-Wigner string left of the window. Exact for any
+    // state. With the plain LH every fermionic S(x,t) had an error linear
+    // in t that no window size removes.
+    ITensor
+    idmrg_window_parity_env(ITensor const& LH) const
+        {
+        auto sg = idmrg_window_bond_parities();
+        Index m = idmrg_HL_mpo_;
+        if ((int)sg.size() != dim(m))
+            throw std::runtime_error("Chain::td_dynamical_correlator_window: the MPO "
+                  "leg of the left environment does not have the channels of "
+                  "the automaton");
+        Index m2 = sim(m);
+        ITensor D(m,m2);
+        for (int k=1;k<=dim(m);++k) D.set(m(k),m2(k),Cplx(double(sg[k-1]),0.0));
+        ITensor flipped = LH*D;
+        return replaceInds(flipped,{m2},{m});
         }
 
     // Dense (chi_l,d,chi_r) array (row-major) for ITensor T, given its own
@@ -14862,59 +15110,11 @@ class Chain
                              std::vector<Cplx> const& rho_right, int chi_right)
         {
         int nsite = (int)ket_arrays.size();
-        // E: running (l,L,r,R) tensor (l,r: ket's own dims; L,R: bra's own),
-        // flat [((l*EL+L)*Er+r)*ER+R]
-        std::vector<Cplx> E; int El=1,EL=1,Er=1,ER=1;
-        for (int site=0; site<nsite; ++site)
-            {
-            int l = ket_l[site], L = bra_l[site], d = dims_d[site], r = ket_r[site], R = bra_r[site];
-            // step[l,L,r,R] = sum_s ket[l,s,r]*conj(bra[L,s,R])
-            std::vector<Cplx> step((size_t)l*L*r*R,Cplx(0,0));
-            auto const& K = ket_arrays[site]; auto const& B = bra_arrays[site];
-            for (int li=0;li<l;++li)
-            for (int Li=0;Li<L;++Li)
-            for (int ri=0;ri<r;++ri)
-            for (int Ri=0;Ri<R;++Ri)
-                {
-                Cplx acc(0,0);
-                for (int s=0;s<d;++s)
-                    acc += K[((size_t)li*d+s)*r+ri]*std::conj(B[((size_t)Li*d+s)*R+Ri]);
-                step[((size_t)(li*L+Li)*r+ri)*R+Ri] = acc;
-                }
-            if (site==0) { E = step; El=l; EL=L; Er=r; ER=R; }
-            else
-                {
-                // E[l,L,s,S] = sum_{r,R} E_old[l,L,r,R]*step[r,R,s,S].
-                // step's own strides are (l:L*r*R, L:r*R, r:R, R:1), so
-                // its second axis has extent L (the BRA's left dimension),
-                // not R. Indexing it with R here instead was a real bug,
-                // silent for as long as every tiled tensor happened to be
-                // square (L==R, true of every cell with a uniform bond
-                // dimension) and wrong the moment it is not: on a
-                // dimerized spinless chain at maxm=20 the converged cell
-                // comes out (18,20)/(20,18) and this put S(x,0) at 0.83
-                // against an exact 0.51, for every operator including a
-                // plain N.
-                std::vector<Cplx> Enew((size_t)El*EL*r*R,Cplx(0,0));
-                for (int li=0;li<El;++li)
-                for (int Li=0;Li<EL;++Li)
-                for (int si=0;si<r;++si)
-                for (int Si=0;Si<R;++Si)
-                    {
-                    Cplx acc(0,0);
-                    for (int ri=0;ri<Er;++ri)
-                    for (int Ri=0;Ri<ER;++Ri)
-                        acc += E[((size_t)(li*EL+Li)*Er+ri)*ER+Ri]*step[((size_t)(ri*L+Ri)*r+si)*R+Si];
-                    Enew[((size_t)(li*EL+Li)*r+si)*R+Si] = acc;
-                    }
-                E = Enew; Er=r; ER=R;
-                }
-            }
-        // left_traced[r,R] = sum_{l,L} l_left[l,L] E[l,L,r,R] -- closed
-        // against the tiled cell's own LEFT transfer fixed point, not a
-        // bare trace. The bare trace is the special case where every tiled
-        // tensor is exactly left-canonical, which held for the old
-        // idmrg_U_ tiling but does not for idmrg_cell_raw_ (its second
+        int El = nsite>0 ? ket_l[0] : 1, EL = nsite>0 ? bra_l[0] : 1;
+        // The left end is closed against the tiled cell's own LEFT transfer
+        // fixed point, not by a bare trace. The bare trace is the special
+        // case where every tiled tensor is exactly left-canonical, which
+        // held for the old idmrg_U_ tiling but does not for idmrg_cell_raw_ (its second
         // tensor S.V.lambda_o^-1 is an isometry only to ~1e-3). Left as a
         // bare trace it breaks the exact checks outright -- confirmed on
         // the Python side first (idmrg_window.py's own _close_array_chain
@@ -14928,13 +15128,39 @@ class Chain
                   "unit cell's own natural left bond dimension needed to "
                   "close S(x,t) there -- should be unreachable given "
                   "idmrg_cell_raw_l_[0]==dim(idmrg_HL_ket_) by construction");
-        std::vector<Cplx> left_traced((size_t)Er*ER,Cplx(0,0));
-        for (int li=0;li<El;++li)
-        for (int Li=0;Li<EL;++Li)
-        for (int ri=0;ri<Er;++ri)
-        for (int Ri=0;Ri<ER;++Ri)
-            left_traced[(size_t)ri*ER+Ri] +=
-                l_left[(size_t)li*EL+Li]*E[((size_t)(li*EL+Li)*Er+ri)*ER+Ri];
+        // The left cap X[l,L] (l: ket bond, L: bra bond) is pushed through
+        // the chain one site at a time, O(chi^3 d) per site. Composing the
+        // (l,L,r,R) transfer tensors of the sites instead is O(chi^6) per
+        // site for the same number. The ket and bra bonds may differ, so X
+        // is rectangular.
+        std::vector<Cplx> left_traced = l_left;
+        int Er=El, ER=EL;
+        for (int site=0; site<nsite; ++site)
+            {
+            int d = dims_d[site], r = ket_r[site], R = bra_r[site];
+            auto const& K = ket_arrays[site]; auto const& B = bra_arrays[site];
+            // T[L,s,r] = sum_l X[l,L] ket[l,s,r]
+            std::vector<Cplx> T((size_t)ER*d*r,Cplx(0,0));
+            for (int li=0;li<Er;++li)
+            for (int Li=0;Li<ER;++Li)
+                {
+                Cplx x = left_traced[(size_t)li*ER+Li];
+                for (int s=0;s<d;++s)
+                for (int ri=0;ri<r;++ri)
+                    T[((size_t)Li*d+s)*r+ri] += x*K[((size_t)li*d+s)*r+ri];
+                }
+            // X'[r,R] = sum_{L,s} T[L,s,r] conj(bra[L,s,R])
+            std::vector<Cplx> Xnew((size_t)r*R,Cplx(0,0));
+            for (int Li=0;Li<ER;++Li)
+            for (int s=0;s<d;++s)
+            for (int ri=0;ri<r;++ri)
+                {
+                Cplx t = T[((size_t)Li*d+s)*r+ri];
+                for (int Ri=0;Ri<R;++Ri)
+                    Xnew[(size_t)ri*R+Ri] += t*std::conj(B[((size_t)Li*d+s)*R+Ri]);
+                }
+            left_traced = std::move(Xnew); Er=r; ER=R;
+            }
         if (Er!=chi_right || ER!=chi_right)
             throw ITError("Chain::td_dynamical_correlator_window: window's own "
                   "right-edge bond dimension(s) do not match the converged "
@@ -15029,16 +15255,15 @@ class Chain
         // The calibration denominator: the identical closure run over the
         // unperturbed ground state on both sides, i.e. the plain product
         // of this window's own tiled transfer tensors, closed with the
-        // same two caps. Applied right to left so no (chi^2,chi^2) matrix
-        // product is ever formed.
+        // same two caps, applied right to left one site at a time.
         Cplx den(0,0);
         {
         std::vector<Cplx> v = rho_right;
         for (int i=n-1;i>=0;--i)
             {
             int k = i%n_cell;
-            v = ic_matvec(iw_Es_[k],iw_chis_[k]*iw_chis_[k],
-                           iw_chis_[k+1]*iw_chis_[k+1],v);
+            v = ic_apply_site_transfer(idmrg_cell_raw_[k],iw_chis_[k],
+                                        idmrg_cell_raw_d_[k],iw_chis_[k+1],{},v);
             }
         for (size_t idx=0; idx<l_left.size(); ++idx) den += l_left[idx]*v[idx];
         if (std::abs(den) < 1e-300)
@@ -15118,9 +15343,13 @@ class Chain
                     }
                 }
 
+            // The ket carries the Schmidt matrix Y of the right bond on
+            // its last tensor (idmrg_build_window) and the bra does not,
+            // so the right cap is Y itself: Y Y = rho_right, the same
+            // number as the fixed point on a ket without Y.
             out[ix] = idmrg_close_array_chain(bra_arrays,ket_arrays,ket_l,ket_r,
                                                bra_l,bra_r,dims_d,l_left,
-                                               rho_right,chi_right)/den;
+                                               iw_Y_,chi_right)/den;
             }
         return out;
         }
@@ -16344,21 +16573,20 @@ class Chain
     bool have_idmrg_cell_raw_ = false;
     std::vector<std::vector<Cplx>> idmrg_cell_raw_;
     std::vector<int> idmrg_cell_raw_l_, idmrg_cell_raw_d_, idmrg_cell_raw_r_;
-    // The raw cell's own transfer tensors and both families of fixed
-    // points, cached exactly as ic_build_cache caches the canonical
-    // cell's (see iw_build_cache).
+    // Both families of fixed points of the raw cell, cached exactly as
+    // ic_build_cache caches the canonical cell's (see iw_build_cache).
     mutable bool iw_cache_valid_ = false;
-    mutable std::vector<std::vector<Cplx>> iw_Es_;
     mutable std::vector<std::vector<Cplx>> iw_rho_after_, iw_l_before_;
     mutable std::vector<int> iw_chis_;
+    // The Schmidt matrix of the right bond of a window (iw_build_cache).
+    mutable std::vector<Cplx> iw_Y_;
 
     // Lazily-built, measurement-independent part of every static
-    // observable on that cell (ic_build_cache): the per-position transfer
-    // tensors and both families of fixed points. Mutable because the
-    // observables themselves are const and this is a pure memoization;
+    // observable on that cell (ic_build_cache): both families of fixed
+    // points. Mutable because the observables themselves are const and this is a pure memoization;
     // invalidated at the top of every idmrg_ground_state() run.
     mutable bool ic_cache_valid_ = false;
-    mutable std::vector<std::vector<Cplx>> ic_Es_, ic_rho_after_, ic_l_before_;
+    mutable std::vector<std::vector<Cplx>> ic_rho_after_, ic_l_before_;
     mutable std::vector<int> ic_chis_;
 
     // The very last micro-step's own 2-site local eigenproblem, kept so

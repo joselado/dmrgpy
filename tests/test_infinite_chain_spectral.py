@@ -321,21 +321,6 @@ def test_structure_factor_grid_integrates_to_the_branch_weight():
         assert np.trapezoid(S[i], es) == pytest.approx(w[0], rel=3e-3)
 
 
-def test_rejects_fermionic_operator():
-    """A parity-odd operator's Jordan-Wigner string would have to be closed
-    at infinity -- the same reason correlator() rejects an odd-parity
-    pair."""
-    ic = infinitechain.Infinite_Many_Body_Chain([0], itensor_version="python")
-    Cd, C = ic.get_operator("Cdag", 0, "C"), ic.get_operator("C", 0, "C")
-    CR = ic.get_operator("C", 0, "R")
-    CdR = ic.get_operator("Cdag", 0, "R")
-    ic.set_hamiltonian(-(Cd * CR + CdR * C) + 0.5 * ic.get_operator("N", 0, "C"))
-    ic.gs_method = "vumps"
-    ic.maxm = 2
-    with pytest.raises(ValueError, match="fermionic"):
-        ic.spectral_weights("C", 0.0)
-
-
 # ---------------------------------------------------------------------------
 # AKLT (S=1): a D=2-exact reference with closed-form answers.
 #

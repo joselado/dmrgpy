@@ -190,16 +190,13 @@ def test_time_evolution_matches_the_exact_free_fermion_green_function():
     S(x,t) = <c^dag_x(t) c_0> = sum_l [e^{iht}]_{xl} P[l,0] for a quadratic
     h -- an exact, external number at every time, not just at t=0.
 
-    The tolerance is set from the residual actually observed at this window
-    size and bond dimension, per this repo's own practice, not from machine
-    precision (t=0 above is the machine-precision anchor). Worst observed
-    here is ~3.5e-2 at t=0.4, growing roughly linearly in t: that is the
-    finite-window/finite-D error of the method itself, plus the string's
-    own left-edge truncation (see `apply_local_operator`'s docstring).
-    Before the vacuum normalization went in (see
-    `dynamical_correlator_td`'s own docstring) the same numbers were off by
-    up to 7e-1 -- a factor ~17 worse, and dominated by a spurious global
-    phase rather than by anything physical."""
+    The string of `c_0` runs through the frozen left block, whose parity
+    conjugates the left environment of the evolution (see
+    `apply_local_operator`'s docstring). A window that stops the string at
+    its left edge is off by a factor linear in t at any window size,
+    3.5e-2 at t=0.4 here, which the bound of 6e-2 of this test used to
+    accept. What is left is the bond dimension of the state and the time
+    step."""
     ic = _fermionic_chain()
     h = _single_particle_matrix(_T1, _T2, _T3)
     P = _one_body_density_matrix(h)
@@ -213,7 +210,7 @@ def test_time_evolution_matches_the_exact_free_fermion_green_function():
         U = scipy.linalg.expm(1j * h * t)
         for ix, x in enumerate(xarr):
             exact = U[i0 + int(x), :] @ P[:, i0]
-            assert S[it, ix] == pytest.approx(exact, abs=6e-2), \
+            assert S[it, ix] == pytest.approx(exact, abs=5e-4), \
                 "x={}, t={}".format(x, t)
 
 
@@ -273,11 +270,11 @@ def test_itensor_version3_window_matches_the_static_correlator_at_t0():
 
 @pytest.mark.skipif(not cppext.available(3),
                      reason="mpscpp3 extension not compiled")
-@pytest.mark.parametrize("maxm,n_window,nt,maxdim", [
-    pytest.param(12, 4, 3, 40, id="small"),
-    pytest.param(20, 6, 5, 60, id="full")])
+@pytest.mark.parametrize("maxm,n_window,nt,maxdim,tol", [
+    pytest.param(12, 4, 3, 40, 2e-3, id="small"),
+    pytest.param(20, 6, 5, 60, 5e-4, id="full")])
 def test_itensor_version3_time_evolution_matches_the_green_function(
-        maxm, n_window, nt, maxdim):
+        maxm, n_window, nt, maxdim, tol):
     """Oracle 3 on v3: the exact free-fermion Green function through TDVP.
 
     The t=0 test above pins the *gauge*; this one pins everything the
@@ -291,10 +288,11 @@ def test_itensor_version3_time_evolution_matches_the_green_function(
     v3 now co-evolves an unperturbed vacuum window and divides by its
     `<psi|psi(t)>`, exactly as `dynamical_correlator_td` does.
 
-    Same tolerance as the python counterpart, and for the same reason:
-    what is left is the finite-window/finite-D error of the method plus
-    the string's own left-edge truncation, not the machinery. The small
-    case (t <= 0.2, a window of 4 cells) reuses the maxm=12 solve of the
+    The bounds are those of the python counterpart, and for the same
+    reason: the string runs through the left block, so what is left is
+    the bond dimension of the state, the time step and the size of the
+    window. The small case (t <= 0.2, a window of 4 cells, maxm=12, where
+    the edge-stopped string was off by 1.7e-2) reuses the solve of the
     t=0 test above; the full case runs only in the full suite."""
     ic = _fermionic_chain(3, maxm=maxm)
     h = _single_particle_matrix(_T1, _T2, _T3)
@@ -309,7 +307,7 @@ def test_itensor_version3_time_evolution_matches_the_green_function(
         U = scipy.linalg.expm(1j * h * t)
         for ix, x in enumerate(xarr):
             exact = U[i0 + int(x), :] @ P[:, i0]
-            assert S[it, ix] == pytest.approx(exact, abs=6e-2), \
+            assert S[it, ix] == pytest.approx(exact, abs=tol), \
                 "x={}, t={}".format(x, t)
 
 

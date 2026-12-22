@@ -34,7 +34,8 @@ algorithm's own truncated environments.
   grouping -- checked once, inside `vumps.vumps_ground_state` itself
   (`idmrg_excitations._check_reach_one`, reused from this module), so a
   `VUMPSResult` reaching this module has already passed that check.
-- itensor_version="python" (pyitensor), gs_method="vumps" only -- unlike
+- gs_method="vumps" only, on itensor_version="python" and, through
+  `environment_from_mixed_gauge`, on the snapshot of a v3 session -- unlike
   the growing/infinite-size algorithm (pyitensor/idmrg.py), VUMPS solves
   directly at a fixed target bond dimension D in the thermodynamic limit
   and returns the mixed-gauge {AL,AR,C,GL,GR} representation this
@@ -87,7 +88,9 @@ Hamiltonian, `idmrg._build_periodic_mpo`'s own construction):
    (`_full_channel_contraction(GL_full, B, GR_full, ...)`), "B to the
    left" (`_full_channel_contraction(GBL, AR, GR_full, ...)`), "B to the
    right" (`_full_channel_contraction(GL_full, AL, GBR, ...)`) -- see
-   `_h_eff_action`.
+   `_h_eff_action_reference`, which is this list as written.
+   `_h_eff_action`, the one the solvers call, is the same map with every
+   transfer applied to its (D, D) matrix site by site.
 5. H_eff(k)[X] = lambda(k) * X, an ordinary (not generalized -- see point 1)
    Hermitian eigenproblem of size Dx*D (Dx=D*(d_g-1)), solved directly.
    `lambda_AC` (H_AC's own Rayleigh quotient on the converged AC=AL@C,
@@ -95,6 +98,18 @@ Hamiltonian, `idmrg._build_periodic_mpo`'s own construction):
    lambda_C -- see `ExcitationEnvironment`'s own docstring) is subtracted
    from every eigenvalue to give the excitation energy above the ground
    state.
+
+== Fermionic chains ==
+
+The MPS is in the Jordan-Wigner language, so an excitation that changes the
+fermion parity carries the parity P of every cell to its left: P.AL in
+place of AL to the left of B. A chain with fermionic sites therefore has
+two tangent spaces, the parity-even one above and the parity-odd one with
+this string, and `excitation_energies` returns the lowest levels over
+both. Which vectors of each space are kept is read off the ground state
+(whether P.AL is a gauge transform of AL or another ground state); see the
+section "Fermionic chains: the two parity sectors of the tangent space"
+below.
 
 This file's numeric conventions ((ket,bra) index ordering, M[i,o]
 operator-insertion convention, the S/F/pending automaton channel layout)
@@ -513,7 +528,8 @@ def _full_channel_contraction(left_full, ket, right_full, W, h1, pending):
     return Y
 
 
-def _channel_resolvent(phase_factor, E_mixed, r_mixed, l_mixed, apply_fn, D):
+def _channel_resolvent(phase_factor, E_mixed, r_mixed, l_mixed, apply_fn, D,
+                       lam=1.0):
     """A `solve(source) -> X` callable for (I - phase_factor*T + P)[X] =
     source, T[X] = apply_fn(E_mixed, X) (`apply_fn` is
     idmrg._apply_transfer_from_left for `_build_GBL`'s own use,
@@ -550,8 +566,15 @@ def _channel_resolvent(phase_factor, E_mixed, r_mixed, l_mixed, apply_fn, D):
     = conj(r_mixed) (the *adjoint* map's own fixed point -- derived
     directly, and confirmed the conjugate is required by the same
     empirical D=2 cross-check that found vumps.py's own r_AL/l_AR
-    conjugate bug, see this module's "History" section)."""
-    at_zero = abs(phase_factor - 1.0) < 1e-10
+    conjugate bug, see this module's "History" section).
+
+    `lam` is the dominant eigenvalue of T: 1 for the plain mixed transfer,
+    the parity eta = +-1 of a cell for the transfer of the string sector
+    (the map is then singular at phase_factor*eta = 1), and None when the
+    spectral radius of T is below 1, where the map is never singular and
+    no projector is added."""
+    at_zero = (lam is not None and r_mixed is not None
+               and abs(phase_factor * lam - 1.0) < 1e-10)
 
     def action(X):
         out = X - phase_factor * apply_fn(E_mixed, X)
@@ -559,17 +582,32 @@ def _channel_resolvent(phase_factor, E_mixed, r_mixed, l_mixed, apply_fn, D):
             out = out + l_mixed * np.trace(r_mixed.conj() @ X)
         return out
 
+    def dense_matrix():
+        # The map is I - phase_factor*E, with E read as a (D*D, D*D)
+        # matrix (transposed for the action from the left), plus one outer
+        # product: filled directly, not column by column through `action`.
+        n = D * D
+        if apply_fn is idmrg._apply_transfer:
+            T = E_mixed.reshape(n, n)
+        elif apply_fn is idmrg._apply_transfer_from_left:
+            T = E_mixed.reshape(n, n).T
+        else:
+            return _dense_linear_map(D, action)
+        Mat = -phase_factor * T
+        Mat[np.diag_indices(n)] += 1.0
+        if at_zero:
+            Mat = Mat + np.outer(l_mixed.reshape(-1),
+                                 r_mixed.conj().T.reshape(-1))
+        return Mat
+
     # Dense path: build the map once, LU-factor it once, and reuse that
-    # factorization for every solve this resolvent is asked for. The caller
-    # (`_build_GBL`/`_build_GBR`) solves twice per call, and the resolvent
-    # itself is now cached across the many `_h_eff_action` calls one
-    # eigensolve makes (see `_resolvents_for`), so re-solving from scratch
-    # each time was repeating an O(D^6) factorization for nothing.
+    # factorization for every solve this resolvent is asked for (the
+    # resolvent is cached per momentum, see `_resolvents_for`).
     lu_cache = []
 
     def dense_solve(source):
         if not lu_cache:
-            lu_cache.append(lu_factor(_dense_linear_map(D, action)))
+            lu_cache.append(lu_factor(dense_matrix()))
         return lu_solve(lu_cache[0], source.reshape(-1)).reshape(D, D)
 
     if D * D <= _RESOLVENT_DENSE_MAX:
@@ -602,6 +640,22 @@ def _channel_resolvent(phase_factor, E_mixed, r_mixed, l_mixed, apply_fn, D):
     return solve
 
 
+# Memory allowed to one momentum cache of factorized resolvents, two complex
+# (D*D, D*D) matrices per momentum: a dispersion scan at D=30 holds 26 MB
+# per momentum and sector, so an unbounded cache reaches gigabytes.
+_RESOLVENT_CACHE_BYTES = 2 ** 28
+
+
+def _store_momentum(cache, key, value, D):
+    """Put `value` in a per-momentum cache, dropping the oldest momenta
+    above `_RESOLVENT_CACHE_BYTES`. The last one is always kept, which is
+    what an eigensolve at one momentum needs."""
+    keep = max(1, _RESOLVENT_CACHE_BYTES // (32 * D ** 4))
+    while len(cache) >= keep:
+        cache.pop(next(iter(cache)))
+    cache[key] = value
+
+
 def _resolvents_for(env, k):
     """(resolve_L, resolve_R): this momentum's two `_channel_resolvent`
     solve-callables, built on first use and cached on `env`.
@@ -621,12 +675,13 @@ def _resolvents_for(env, k):
     key = float(k)
     if key not in cache:
         phase = np.exp(1j * k)
-        cache[key] = (
+        _store_momentum(cache, key, (
             _channel_resolvent(1.0 / phase, env.E_RL, env.r_RL, env.l_RL,
-                                idmrg._apply_transfer_from_left, env.D),
+                                idmrg._apply_transfer_from_left, env.D,
+                                lam=env.lam),
             _channel_resolvent(phase, env.E_LR, env.r_LR, env.l_LR,
-                                idmrg._apply_transfer, env.D),
-        )
+                                idmrg._apply_transfer, env.D, lam=env.lam),
+        ), env.D)
     return cache[key]
 
 
@@ -675,7 +730,7 @@ def _build_GBL(env, B, k):
     tried. `_build_GBR` needs the mirror term (`GR_full[S]=GR` inserted
     into channel S's own identity self-loop) for the same reason."""
     D = env.D
-    AL, AR = env.AL, env.AR
+    AL, AR = env.ALs, env.AR     # ALs: the tensor to the left of B
     h1, pending = env.h1, env.pending
     GL_full = env.GL_full
     phase = np.exp(1j * k)
@@ -735,7 +790,7 @@ def _build_GBR(env, B, k):
     (a self-loop via S->S, with contributions from h1 (channel F),
     pending_p (via each mat_a) and its own identity self-term)."""
     D = env.D
-    AL, AR = env.AL, env.AR
+    AL, AR = env.ALs, env.AR     # ALs: the tensor to the left of B
     h1, pending = env.h1, env.pending
     GR_full = env.GR_full
     phase = np.exp(1j * k)
@@ -798,10 +853,23 @@ class ExcitationEnvironment:
     scale to `e_cell` itself) constant shift, the same at every momentum,
     found by directly comparing `<AC|H_AC[AC]>/<AC|AC>` against the
     dispersion offset empirically before confirming the two matched to
-    ~1e-5 relative."""
+    ~1e-5 relative.
+
+    One object is one tangent space. `ALs` is the tensor to the left of B:
+    AL itself, or P.AL with the fermion parity P of a cell on the physical
+    leg in the string sector of a fermionic chain (`cell_parity` is then
+    the diagonal of P, and V_L, the left pending environments, the mixed
+    transfers E_RL/E_LR and their dominant eigenvalue `lam` belong to
+    P.AL). `mask`, `Uq`, `Uw` restrict the space to one parity when the
+    ground state has one, see `_add_parity_sectors`: `pack`/`unpack` go
+    between X, a (D*(d_g-1), D) matrix, and the `dim` coordinates the
+    eigensolvers work in. `even` and `odd` are the two sectors of a
+    fermionic chain; on any other chain `even` is the object itself and
+    `odd` is None."""
 
     def __init__(self, AL, AR, C, GL, GR, W, D, d_g, V_L, GL_full, GR_full,
-                 E_RL, E_LR, r_RL, l_RL, r_LR, l_LR, e_cell, lam_AC):
+                 E_RL, E_LR, r_RL, l_RL, r_LR, l_LR, e_cell, lam_AC,
+                 ALs=None, lam=1.0, cell_parity=None):
         self.AL, self.AR, self.C = AL, AR, C
         self.GL, self.GR, self.W = GL, GR, W
         self.D, self.d_g = D, d_g
@@ -814,10 +882,18 @@ class ExcitationEnvironment:
         self.r_LR, self.l_LR = r_LR, l_LR
         self.e_cell = e_cell
         self.lam_AC = lam_AC
+        self.ALs = AL if ALs is None else ALs
+        self.lam = lam
+        self.cell_parity = cell_parity
+        self.gauge = None
+        self.mask = self.Uq = self.Uw = None
+        self.even, self.odd = self, None
+        self.sites_uc = self.n_uc = None
+        self._pieces = None
         # {k: (resolve_L, resolve_R)} -- see `_resolvents_for`. Lives on the
         # environment because the environment is itself cached per converged
-        # ground state (infinitechain.py's `_excitation_env`), so a momentum
-        # scan that revisits a k pays for its resolvents exactly once.
+        # ground state (infinitechain.py's `_excitation_env`), so a k asked
+        # for again soon costs nothing; bounded, see `_store_momentum`.
         self.resolvent_cache = {}
         # The same two caches for the spectral-weight machinery, filled
         # lazily by `_spectral_cache`/`_spectral_resolvents_for` -- lazily
@@ -826,8 +902,358 @@ class ExcitationEnvironment:
         self._spectral_pieces = None
         self._spectral_resolvent_cache = {}
 
+    @property
+    def dim(self):
+        """Dimension of the tangent space of this sector."""
+        if self.mask is not None:
+            return int(np.count_nonzero(self.mask))
+        return self.D * self.D * (self.d_g - 1)
 
-def build_excitation_environment(vumps_result):
+    def unpack(self, x):
+        """X, a (D*(d_g-1), D) matrix, from the `dim` coordinates x."""
+        Dx = self.D * (self.d_g - 1)
+        if self.mask is None:
+            return np.asarray(x).reshape(Dx, self.D)
+        Xt = np.zeros((Dx, self.D), dtype=complex)
+        Xt[self.mask] = x
+        return self.Uq @ Xt @ self.Uw.conj().T
+
+    def pack(self, X):
+        """The `dim` coordinates of X, its projection into the sector."""
+        if self.mask is None:
+            return np.asarray(X).reshape(-1)
+        return (self.Uq.conj().T @ X @ self.Uw)[self.mask]
+
+    def apply(self, k, x):
+        """H_eff(k) in the coordinates of the sector."""
+        return self.pack(_h_eff_action(k, self.unpack(x), self))
+
+
+# ---------------------------------------------------------------------------
+# Fermionic chains: the two parity sectors of the tangent space
+# ---------------------------------------------------------------------------
+#
+# The MPS is written in the Jordan-Wigner language, so an added fermion at
+# cell n carries the parity P of every cell to its left:
+#
+#     sum_n e^{ikn} c^dag_n |Psi>  =  sum_n e^{ikn} |..(P.AL)(P.AL) B_n AR AR..>
+#
+# This is the string sector: P.AL in place of AL to the left of B, in the
+# ket and in the bra, with the left environments of P.AL. What P.AL is
+# decides the rest, and the mixed transfer of AL against P.AL says it:
+#
+# - modulus 1: the ground state has a parity. Then P.AL_s = eta u AL_s u
+#   with eta = +-1 the parity of one cell and u a Hermitian unitary on the
+#   bond (w on the bond of AR, with u C = C w), and a tangent vector has the
+#   parity of B -> eta P.(u B w) relative to the ground state. The even
+#   vectors of the plain space and the odd vectors of the string space are
+#   the excitations; the other two halves are the same states at a momentum
+#   shifted by arg(eta) and are left out. Each sector is solved in the
+#   coordinates of its parity.
+# - below 1: P.AL is another ground state (the ordered phase of the spin
+#   chain, the topological phase of a Kitaev chain). A fermion is then a
+#   domain wall between the two, and both spaces are kept in full.
+
+# Above 1 - this the mixed transfer of AL against P.AL has modulus 1.
+_PARITY_UNIT_TOL = 1e-6
+# Largest relative mismatch of P.AL = eta u AL u accepted for a state with
+# a parity; 1 - |lambda| = 1e-6 allows about 1.4e-3.
+_PARITY_GAUGE_RES = 1e-2
+# Dense eigensolve of a (D*D, D*D) transfer map at or below this size.
+_PARITY_DENSE_MAX = 256
+# The parity must map the tangent space into itself: Q = V_L^dag (u x P) V_L
+# then has eigenvalues +-1. Further than this from 1 in modulus, the state
+# has bond directions it does not resolve. A deviation x moves the levels of
+# a sector by up to about 2x of the width of H_eff, so the second, loose
+# value is only the last resort of a state that is not converged, and warns.
+_PARITY_Q_TOL = 1e-3
+_PARITY_Q_LOOSE = 0.05
+# Schmidt values at or below this fraction of the largest are dropped when
+# the state is reduced to the bond directions it resolves; the next floor
+# is tried when the parity still does not act inside the tangent space.
+_SCHMIDT_FLOORS = (1e-8, 1e-6, 1e-4)
+
+
+class _UnresolvedBond(Exception):
+    """The fermion parity does not act inside the tangent space: the state
+    has bond directions of no weight, whose tensors are arbitrary."""
+
+
+def cell_parity(sites_uc, n_uc):
+    """The diagonal (+-1) of the fermion parity of one cell, the product of
+    the F of its sites, or None for a cell without fermionic sites."""
+    from . import vumps as _vumps  # lazy: vumps.py imports this module at load time
+
+    P = _vumps._embed_group_operator(
+        sites_uc, n_uc,
+        {p: sites_uc.site_type(p + 1).matrix("F") for p in range(n_uc)})
+    Pd = np.diag(P)
+    if (not np.allclose(P, np.diag(Pd)) or np.abs(Pd.imag).max() > 1e-12
+            or not np.allclose(np.abs(Pd.real), 1.0)):
+        return None
+    Pd = np.where(Pd.real > 0, 1.0, -1.0)
+    if np.all(Pd > 0):
+        return None
+    return Pd
+
+
+def _parity_sign(M, Pd):
+    """+1 or -1 when P M P = +-M, 0 for M = 0, None otherwise."""
+    tol = 1e-12 * max(1.0, float(np.abs(M).max()))
+    if not np.any(np.abs(M) > tol):
+        return 0
+    PMP = Pd[:, None] * M * Pd[None, :]
+    if np.allclose(PMP, M, rtol=0.0, atol=tol):
+        return 1
+    if np.allclose(PMP, -M, rtol=0.0, atol=tol):
+        return -1
+    return None
+
+
+def _parity_even_hamiltonian(env, Pd):
+    """True when the cell Hamiltonian of `env` commutes with the parity:
+    the onsite part, and the sum of the bonds to the next cell."""
+    if _parity_sign(env.h1, Pd) not in (0, 1):
+        return False
+    definite = True
+    for mat_a, mat_b in env.pending:
+        sa, sb = _parity_sign(mat_a, Pd), _parity_sign(mat_b, Pd)
+        if sa == 0 or sb == 0:
+            continue
+        if sa is None or sb is None:
+            definite = False
+            break
+        if sa != sb:
+            return False
+    if definite:
+        return True
+    if env.d_g ** 2 > 4096:
+        return False
+    Hb = sum(np.kron(mat_a, mat_b) for mat_a, mat_b in env.pending)
+    return _parity_sign(Hb, np.kron(Pd, Pd)) in (0, 1)
+
+
+def _unit_eigenpairs(apply, D):
+    """[(lam, X), ...]: the eigenpairs of the linear map `apply` on (D, D)
+    matrices with |lam| > 1 - _PARITY_UNIT_TOL, largest modulus first.
+    Empty when the spectral radius is below. No trace normalization: the
+    eigenvector of a transfer with the parity inside can be traceless."""
+    n = D * D
+    w = v = None
+    if n > _PARITY_DENSE_MAX:
+        from scipy.sparse.linalg import ArpackError, LinearOperator, eigs
+        op = LinearOperator(
+            (n, n), dtype=complex,
+            matvec=lambda x: apply(np.asarray(x).reshape(D, D)).reshape(-1))
+        rng = np.random.default_rng(0)
+        v0 = rng.normal(size=n) + 1j * rng.normal(size=n)
+        try:
+            w, v = eigs(op, k=4, which="LM", tol=0, maxiter=10000, v0=v0,
+                        ncv=min(n - 1, 40))
+        except (ArpackError, ValueError):
+            w = v = None
+    if w is None:
+        w, v = np.linalg.eig(_dense_linear_map(D, apply))
+    order = np.argsort(-np.abs(w))
+    return [(w[j], v[:, j].reshape(D, D)) for j in order
+            if abs(w[j]) > 1.0 - _PARITY_UNIT_TOL]
+
+
+def _hermitian_involution(X):
+    """The Hermitian unitary closest to X: the sign of its Hermitian part."""
+    ev, V = np.linalg.eigh((X + X.conj().T) / 2)
+    return (V * np.where(ev >= 0, 1.0, -1.0)) @ V.conj().T
+
+
+class _ParityGauge:
+    """P.AL_s = eta u AL_s u and P.AR_s = eta w AR_s w, u and w Hermitian
+    unitaries with u C = C w."""
+
+    def __init__(self, eta, u, w):
+        self.eta, self.u, self.w = eta, u, w
+
+
+def _polar_unitary(X):
+    """The unitary factor of the polar decomposition of X."""
+    U, _s, Vh = np.linalg.svd(X)
+    return U @ Vh
+
+
+def _parity_gauge(AL, AR, C, Pd):
+    """The `_ParityGauge` of a ground state that has a fermion parity, or
+    None when the parity maps it to another state (the mixed transfer of
+    AL against P.AL has spectral radius below 1).
+
+    u and w are the unitary factors of the eigenvectors of the two mixed
+    transfers, so that a bond direction of no weight, where the tensors
+    are arbitrary and the eigenvector is not unitary, does not spoil the
+    others. The gauge is accepted on P.AC = eta u AC w, which weights each
+    direction by its Schmidt value."""
+    D = AL.shape[0]
+    ph = Pd[None, :, None]
+    ALp, ARp = ph * AL, ph * AR
+    AC = np.tensordot(AL, C, axes=([2], [0]))
+    PAC = ph * AC
+    rho = C @ C.conj().T
+
+    def left(X):    # sum_s AL_s^dag X (P.AL)_s, eigenvector u^dag
+        tmp = np.tensordot(X, ALp, axes=([1], [0]))
+        return np.tensordot(np.conj(AL), tmp, axes=([0, 1], [0, 1]))
+
+    def right(Y):   # sum_s (P.AR)_s Y AR_s^dag, eigenvector w
+        tmp = np.tensordot(ARp, Y, axes=([2], [0]))
+        return np.tensordot(tmp, np.conj(AR), axes=([1, 2], [1, 2]))
+
+    lefts = _unit_eigenpairs(left, D)
+    if not lefts:
+        return None
+    rights = _unit_eigenpairs(right, D)
+    best = None
+    for lam, X in lefts:
+        eta = 1.0 if lam.real > 0 else -1.0
+        Xd = X.conj().T
+        # the phase that makes u an involution where the state has weight
+        Xd = Xd * np.exp(-0.5j * np.angle(np.trace(Xd @ Xd @ rho)))
+        u0 = _hermitian_involution(_polar_unitary(Xd))
+        for u in (u0, u0.T):
+            uC = u @ C
+            for lam2, Y in rights:
+                if (lam2.real > 0) != (eta > 0):
+                    continue
+                for w0 in (Y, Y.T):
+                    w0 = _polar_unitary(w0)
+                    z = np.vdot(uC, C @ w0)     # its phase: u C = C w
+                    if not abs(z) > 0:
+                        continue
+                    w = _hermitian_involution(w0 * np.exp(-1j * np.angle(z)))
+                    rot = np.einsum('la,asb,br->lsr', u, AC, w)
+                    res = (np.linalg.norm(PAC - eta * rot)
+                           / np.linalg.norm(AC))
+                    if best is None or res < best[0]:
+                        best = (res, eta, u, w)
+    if best is None or best[0] > _PARITY_GAUGE_RES:
+        # An eigenvalue of modulus 1 that is no gauge transform of the
+        # state: it can belong to bond directions of no weight (their
+        # tensors are arbitrary, also in a phase that breaks the parity),
+        # so the caller cuts them and asks again.
+        raise _UnresolvedBond()
+    return _ParityGauge(best[1], best[2], best[3])
+
+
+def _parity_masks(env, Pd, gauge, tol):
+    """(even, Uq, Uw): the parity of a tangent vector is X -> eta Q X w
+    with Q = V_L^dag (u x P) V_L. In the eigenbases Uq of Q and Uw of w it
+    is diagonal, and `even` marks the entries of Uq^dag X Uw of parity
+    +1. `tol` is the largest distance of |Q| from 1 accepted."""
+    D, d_g = env.D, env.d_g
+    Dx = env.V_L.shape[1]
+    T = Pd[None, :, None] * env.V_L.reshape(D, d_g, Dx)
+    T = np.tensordot(gauge.u, T, axes=([1], [0])).reshape(D * d_g, Dx)
+    Q = env.V_L.conj().T @ T
+    q, Uq = np.linalg.eigh((Q + Q.conj().T) / 2)
+    wv, Uw = np.linalg.eigh(gauge.w)
+    if q.size and np.abs(np.abs(q) - 1.0).max() > tol:
+        raise _UnresolvedBond()
+    sign = (gauge.eta * np.where(q >= 0, 1.0, -1.0)[:, None]
+            * np.where(wv >= 0, 1.0, -1.0)[None, :])
+    return sign > 0, Uq, Uw
+
+
+def _fixed_vector(apply, lam, guess, D):
+    """The unit-norm eigenvector of the map `apply` on (D, D) matrices at
+    the eigenvalue `lam` of modulus 1. `guess` is the closed form; it is
+    taken in the orientation that the map itself confirms, and when none
+    does the eigenvector is computed."""
+    best = None
+    for c in (guess, guess.T, guess.conj(), guess.conj().T):
+        nrm = np.linalg.norm(c)
+        if not nrm > 0:
+            continue
+        c = c / nrm
+        res = np.linalg.norm(apply(c) - lam * c)
+        if best is None or res < best[0]:
+            best = (res, c)
+    if best is not None and best[0] < 1e-6:
+        return best[1]
+    pairs = sorted(_unit_eigenpairs(apply, D), key=lambda t: abs(t[0] - lam))
+    if not pairs or abs(pairs[0][0] - lam) > 1e-3:
+        raise RuntimeError(
+            "idmrg_excitations: a transfer of the string sector has no "
+            "eigenvalue at the parity {:+.0f} of a cell -- the VUMPS "
+            "ground state is not converged".format(lam))
+    X = pairs[0][1]
+    return X / np.linalg.norm(X)
+
+
+def _string_environment(env, Pd, gauge):
+    """The tangent space with the Jordan-Wigner string: `env` with P.AL to
+    the left of B. GL is the one of AL, since the Hamiltonian conserves
+    the parity; the left environment of a pending channel is rebuilt (it
+    changes sign for a parity-odd channel). Without a gauge (P.AL another
+    state) the mixed transfers have spectral radius below 1 and their
+    resolvents need no projector."""
+    D, d_g = env.D, env.d_g
+    Dx = env.V_L.shape[1]
+    ph = Pd[None, :, None]
+    ALs = ph * env.AL
+    V_Ls = (ph * env.V_L.reshape(D, d_g, Dx)).reshape(D * d_g, Dx)
+    GL_full = {_S_IDX: env.GL_full[_S_IDX], _F_IDX: env.GL_full[_F_IDX]}
+    for idx, (mat_a, _mat_b) in enumerate(env.pending):
+        GL_full[idx + 2] = np.tensordot(_apply_op_ket(mat_a, ALs),
+                                        np.conj(ALs), axes=([0, 1], [0, 1]))
+    E_RL = _op_transfer_matrix(env.AR, ALs, None)   # ket=AR, bra=P.AL
+    E_LR = _op_transfer_matrix(ALs, env.AR, None)   # ket=P.AL, bra=AR
+    lam = r_RL = l_RL = r_LR = l_LR = None
+    if gauge is not None:
+        # Both transfers have the eigenvalue eta, with the eigenvectors
+        # (u C)^T and u C. The projector of `_channel_resolvent` is
+        # l * trace(r^dag X); l = e and r = e^T make it e <e, X>.
+        lam = gauge.eta
+        uC = gauge.u @ env.C
+        e_L = _fixed_vector(
+            lambda X: idmrg._apply_transfer_from_left(E_RL, X), lam, uC.T, D)
+        e_R = _fixed_vector(
+            lambda X: idmrg._apply_transfer(E_LR, X), lam, uC, D)
+        r_RL, l_RL = e_L.T, e_L
+        r_LR, l_LR = e_R.T, e_R
+    odd = ExcitationEnvironment(env.AL, env.AR, env.C, env.GL, env.GR, env.W,
+                                D, d_g, V_Ls, GL_full, env.GR_full,
+                                E_RL, E_LR, r_RL, l_RL, r_LR, l_LR,
+                                env.e_cell, env.lam_AC,
+                                ALs=ALs, lam=lam, cell_parity=Pd)
+    odd.sites_uc, odd.n_uc, odd.gauge = env.sites_uc, env.n_uc, gauge
+    return odd
+
+
+def _add_parity_sectors(env, tol=_PARITY_Q_TOL):
+    """Give `env.even` and `env.odd` to the environment of a fermionic
+    chain, see the comment at the top of this section. Nothing is done for
+    a cell without fermionic sites, or for a Hamiltonian that does not
+    conserve the parity."""
+    import copy
+
+    if env.sites_uc is None:
+        return
+    Pd = cell_parity(env.sites_uc, env.n_uc)
+    if (Pd is None or len(Pd) != env.d_g
+            or not _parity_even_hamiltonian(env, Pd)):
+        return
+    gauge = _parity_gauge(env.AL, env.AR, env.C, Pd)
+    if gauge is not None:
+        even_mask, Uq, Uw = _parity_masks(env, Pd, gauge, tol)
+    odd = _string_environment(env, Pd, gauge)
+    if gauge is not None:
+        even = copy.copy(env)
+        even.mask, even.Uq, even.Uw = even_mask, Uq, Uw
+        even.even, even.odd, even.gauge = even, odd, gauge
+        odd.mask, odd.Uq, odd.Uw = ~even_mask, Uq, Uw
+        env.even = even
+    odd.even, odd.odd = env.even, odd
+    env.odd = odd
+    env.gauge = gauge
+
+
+def _plain_environment(vumps_result):
     """Build an ExcitationEnvironment from a converged `vumps.VUMPSResult`
     (`vumps.vumps_ground_state`'s own return value) -- unlike an earlier,
     now-superseded version of this module (see this module's own "History"
@@ -843,7 +1269,10 @@ def build_excitation_environment(vumps_result):
     it can name what is actually wrong, rather than surfacing as a shape
     error twenty contractions later. `Infinite_Many_Body_Chain.
     excitation_energies` has its own, earlier guard on the same two
-    conditions; this one covers a direct call."""
+    conditions; this one covers a direct call.
+
+    This is the plain tangent space; `build_excitation_environment` adds
+    the parity sectors of a fermionic chain."""
     from . import vumps as _vumps  # lazy: vumps.py imports this module at load time
 
     if getattr(vumps_result, "multisite", False):
@@ -887,19 +1316,237 @@ def build_excitation_environment(vumps_result):
     H_AC = _vumps._h_ac_action(AC, GL, GR, bond_envs_full, h1)
     lam_AC = float((np.vdot(AC, H_AC) / np.vdot(AC, AC)).real)
 
-    return ExcitationEnvironment(AL, AR, C, GL, GR, W, D, d_g, V_L,
-                                  GL_full, GR_full, E_RL, E_LR,
-                                  r_RL, l_RL, r_LR, l_LR,
-                                  vumps_result.e_cell, lam_AC)
+    env = ExcitationEnvironment(AL, AR, C, GL, GR, W, D, d_g, V_L,
+                                GL_full, GR_full, E_RL, E_LR,
+                                r_RL, l_RL, r_LR, l_LR,
+                                vumps_result.e_cell, lam_AC)
+    env.sites_uc = getattr(vumps_result, "sites_uc", None)
+    env.n_uc = getattr(vumps_result, "n_uc", None)
+    return env
+
+
+def _gauge_error(vumps_result):
+    """||AL C - C AR|| relative to C: a bond direction whose Schmidt value
+    is below it is not resolved by the solver."""
+    AL, AR, C = vumps_result.AL, vumps_result.AR, vumps_result.C
+    return float(np.linalg.norm(np.tensordot(AL, C, axes=([2], [0]))
+                                - np.tensordot(C, AR, axes=([1], [0])))
+                 / np.linalg.norm(C))
+
+
+def _resolved_state(vumps_result, floor, below):
+    """The VUMPSResult cut to the bond directions the state resolves
+    (Schmidt values above `floor` times the largest), in mixed gauge again
+    and with its environments rebuilt, or None when that leaves `below`
+    directions or more (nothing new to cut). The physical state is the
+    same to the weight dropped."""
+    from . import vumps as _vumps  # lazy: vumps.py imports this module at load time
+
+    C = vumps_result.C
+    U, S, Vh = np.linalg.svd(C)
+    r = int(np.count_nonzero(S > floor * S[0]))
+    if r < 1 or r >= below:
+        return None
+    Up, Vp = U[:, :r], Vh[:r, :].conj().T
+    AC = np.tensordot(vumps_result.AL, C, axes=([2], [0]))
+    AC = np.einsum('al,asb,br->lsr', Up.conj(), AC, Vp)
+    C = np.diag(S[:r]).astype(complex)
+    AL, AR = _vumps._update_AL_AR(AC, C)
+    W = vumps_result.W
+    GL, GR, e_cell, _bond_envs = _vumps._environments(
+        AL, AR, W, _pending_channels(W), C=C)
+    return _vumps.VUMPSResult(
+        vumps_result.sites_uc, vumps_result.n_uc, r, vumps_result.d_g,
+        AL, AR, C, AC, GL, GR, W, e_cell, vumps_result.converged,
+        vumps_result.niter_done, vumps_result.gauge_mismatch)
+
+
+def build_excitation_environment(vumps_result, strings=None):
+    """The ExcitationEnvironment of a converged `vumps.VUMPSResult`: its
+    tangent space (`_plain_environment`) and, for a cell with fermionic
+    sites and a Hamiltonian that conserves the fermion parity, the two
+    parity sectors (`_add_parity_sectors`). `strings=False` keeps the
+    single tangent space, for a chain on fermionic sites whose
+    Hamiltonian has no fermionic operator.
+
+    The parity of a tangent vector is defined on the bond directions the
+    state has weight in. A state with more bond dimension than it needs (a
+    product state at maxm>1, an insulator at a large maxm) is first cut to
+    the directions it resolves, see `_resolved_state`."""
+    env = _plain_environment(vumps_result)
+    if strings is not None and not strings:
+        return env
+    if env.sites_uc is not None and cell_parity(env.sites_uc,
+                                                env.n_uc) is not None:
+        # before the parity is read, not only when it fails: arbitrary
+        # tensors can pass its tests by chance and add levels of their own
+        small = _resolved_state(
+            vumps_result, max(_SCHMIDT_FLOORS[0], _gauge_error(vumps_result)),
+            vumps_result.D)
+        if small is not None:
+            vumps_result, env = small, _plain_environment(small)
+    try:
+        _add_parity_sectors(env)
+        return env
+    except _UnresolvedBond:
+        pass
+    kept = vumps_result.D
+    for floor in _SCHMIDT_FLOORS:
+        small = _resolved_state(vumps_result, floor, kept)
+        if small is None:
+            continue
+        kept = small.D
+        env = _plain_environment(small)
+        try:
+            _add_parity_sectors(env)
+        except _UnresolvedBond:
+            continue
+        if floor > _SCHMIDT_FLOORS[0]:
+            import warnings
+            warnings.warn(
+                "Infinite chain excitations: the VUMPS state was cut to the "
+                "{} bond directions with a Schmidt value above {:.0e} of the "
+                "largest, since the fermion parity is not defined on the "
+                "others. Converge the state further (etol, maxiter) or use "
+                "a smaller maxm.".format(kept, floor),
+                RuntimeWarning, stacklevel=3)
+        return env
+    env = _plain_environment(vumps_result)
+    try:
+        _add_parity_sectors(env, tol=_PARITY_Q_LOOSE)
+    except _UnresolvedBond:
+        pass
+    else:
+        import warnings
+        warnings.warn(
+            "Infinite chain excitations: the fermion parity holds only "
+            "roughly on this VUMPS state, so its excitation energies can be "
+            "off by some per cent. Converge the state further (etol, "
+            "maxiter) or use a smaller maxm.", RuntimeWarning, stacklevel=3)
+        return env
+    raise RuntimeError(
+        "idmrg_excitations: the fermion parity of the ground state does "
+        "not act inside its tangent space -- the VUMPS state is not "
+        "converged well enough to give a parity to its excitations "
+        "(lower etol, raise maxiter, or use a smaller maxm)")
+
+
+def environment_from_mixed_gauge(site_types, h_intra_op, h_inter_op, n_uc,
+                                 AL, AR, C, strings=None):
+    """The ExcitationEnvironment of a mixed-gauge state given as arrays:
+    AL, AR (D, d_g, D) and C (D, D) of the grouped cell, in the basis of
+    the pyitensor site types, with the Hamiltonian as the term lists that
+    `vumps.vumps_ground_state` takes. The automaton and the environments
+    GL, GR are built here from the tensors. This is how the state of
+    another backend (the snapshot of an itensor_version=3 session) gets
+    its excitations."""
+    from . import vumps as _vumps  # lazy: vumps.py imports this module at load time
+
+    sites_uc, W_bulk = idmrg._build_automaton(h_intra_op, h_inter_op,
+                                              site_types, n_uc)
+    W = _vumps._group_automaton(W_bulk, n_uc)
+    _check_reach_one(W)
+    AL = np.ascontiguousarray(AL, dtype=complex)
+    AR = np.ascontiguousarray(AR, dtype=complex)
+    C = np.ascontiguousarray(C, dtype=complex)
+    D, d_g = AL.shape[0], AL.shape[1]
+    if d_g != W.shape[1]:
+        raise ValueError(
+            "idmrg_excitations.environment_from_mixed_gauge: the tensors "
+            "have physical dimension {}, the cell of the Hamiltonian "
+            "{}".format(d_g, W.shape[1]))
+    GL, GR, e_cell, _bond_envs = _vumps._environments(
+        AL, AR, W, _pending_channels(W), C=C)
+    AC = np.tensordot(AL, C, axes=([2], [0]))
+    result = _vumps.VUMPSResult(sites_uc, n_uc, D, d_g, AL, AR, C, AC,
+                                GL, GR, W, e_cell, True, 0, 0.0)
+    return build_excitation_environment(result, strings=strings)
+
+
+class _Pieces:
+    """The parts of H_eff(k) that do not depend on B, for one sector."""
+
+    def __init__(self, env):
+        ALs, AR = env.ALs, env.AR
+        npend = len(env.pending)
+        self.GL = env.GL_full[_F_IDX]
+        self.GR = env.GR_full[_S_IDX]
+        self.Lp = [env.GL_full[i + 2] for i in range(npend)]
+        self.Rp = [env.GR_full[i + 2] for i in range(npend)]
+        # ALs with everything that ends at or to the left of its site
+        WL = _apply_op_ket(env.h1, ALs) + _cap_left(self.GL, ALs)
+        for (_a, b), L in zip(env.pending, self.Lp):
+            WL = WL + _cap_left(L, _apply_op_ket(b, ALs))
+        self.WL = WL
+        self.aAL = [_apply_op_ket(a, ALs) for a, _b in env.pending]
+        self.bAL = [_apply_op_ket(b, ALs) for _a, b in env.pending]
+        self.bAR = [_apply_op_ket(b, AR) for _a, b in env.pending]
+        self.cAL = ALs.conj().reshape(-1, env.D)
+        self.cART = AR.conj().reshape(env.D, -1).T
+
+
+def _pieces(env):
+    if env._pieces is None:
+        env._pieces = _Pieces(env)
+    return env._pieces
 
 
 def _h_eff_action(k, X, env):
     """H_eff(k)[X] -- the momentum-dependent effective Hamiltonian acting
     on a tangent-space parameter X ((D*(d_g-1), D) matrix), returned in the
     same shape. Exactly the 3 terms this module's own docstring (algorithm
-    step 4) and `ExcitationEnvironment`'s own docstring describe."""
+    step 4) and `ExcitationEnvironment`'s own docstring describe.
+
+    It is `_h_eff_action_reference` with every transfer applied to its
+    (D, D) matrix site by site, O(D^3 d_g), in place of a (D, D, D, D)
+    tensor built for one use, and without the two solves that cannot
+    contribute: the source of channel S of GBL is V_L^dag ALs = 0, and
+    channel S of GBR enters only as ALs G_S, which the final V_L^dag
+    removes."""
+    p = _pieces(env)
     D, d_g = env.D, env.d_g
-    AL, AR = env.AL, env.AR
+    resolve_L, resolve_R = _resolvents_for(env, k)
+    phase = np.exp(1j * k)
+    B = (env.V_L @ X).reshape(D, d_g, D)
+
+    def close_left(T):      # apply_transfer_from_left(E(T, ALs), I)
+        return T.reshape(-1, D).T @ p.cAL
+
+    def close_right(T):     # apply_transfer(E(T, AR), I)
+        return T.reshape(D, -1) @ p.cART
+
+    aB = [_apply_op_ket(a, B) for a, _b in env.pending]
+    bB = [_apply_op_ket(b, B) for _a, b in env.pending]
+    # every term that ends at or to the left of B
+    Z = _apply_op_ket(env.h1, B) + _cap_left(p.GL, B)
+    for L, T in zip(p.Lp, bB):
+        Z = Z + _cap_left(L, T)
+    # B in the center
+    Y = Z + _cap_right(B, p.GR)
+    for T, R in zip(aB, p.Rp):
+        Y = Y + _cap_right(T, R)
+    # B to the left
+    T = Z
+    for Ta, bAR in zip(aB, p.bAR):
+        q = _cap_left(close_left(Ta) / phase, bAR)
+        Y = Y + q
+        T = T + q
+    Y = Y + _cap_left(resolve_L(close_left(T) / phase), env.AR)
+    # B to the right
+    G_F = resolve_R(close_right(B) * phase)
+    Y = Y + _cap_right(p.WL, G_F)
+    for aAL, bAL, Tb in zip(p.aAL, p.bAL, bB):
+        Y = Y + _cap_right(
+            aAL, close_right(_cap_right(bAL, G_F) + Tb) * phase)
+    return env.V_L.conj().T @ Y.reshape(D * d_g, D)
+
+
+def _h_eff_action_reference(k, X, env):
+    """H_eff(k)[X] term by term, with the channel-resolved environments
+    GBL(k), GBR(k) of `_build_GBL`/`_build_GBR`: the reference that
+    `_h_eff_action` is tested against."""
+    D, d_g = env.D, env.d_g
+    AL, AR = env.ALs, env.AR
     B = (env.V_L @ X).reshape(D, d_g, D)
 
     Y = _full_channel_contraction(env.GL_full, B, env.GR_full, env.W, env.h1, env.pending)
@@ -921,16 +1568,13 @@ def _build_H_eff_dense(k, env):
     version of this module) -- see this module's own docstring, algorithm
     step 1, for why the mixed-gauge tangent-space norm is already the
     trivial Euclidean one in this (Dx, D)-shaped X basis."""
-    D, d_g = env.D, env.d_g
-    Dx = D * (d_g - 1)
-    n = Dx * D
+    n = env.dim
     H = np.zeros((n, n), dtype=complex)
-    Xt = np.zeros((Dx, D), dtype=complex)
+    xt = np.zeros(n, dtype=complex)
     for j in range(n):
-        Xt.flat[j] = 1.0
-        Y = _h_eff_action(k, Xt, env)
-        H[:, j] = Y.reshape(-1)
-        Xt.flat[j] = 0.0
+        xt[j] = 1.0
+        H[:, j] = env.apply(k, xt)
+        xt[j] = 0.0
     return H
 
 
@@ -938,8 +1582,8 @@ def _lowest_dense(k, env, n):
     """(w, X_list): the `n` lowest eigenpairs of H_eff(k), by building the
     matrix and diagonalizing it. Exact, and the cheaper of the two paths
     when `dim` is small -- see `_DENSE_EIG_MAX`."""
-    D, d_g = env.D, env.d_g
-    Dx = D * (d_g - 1)
+    if env.dim == 0:
+        return np.zeros(0), []
     Hmat = _build_H_eff_dense(k, env)
     # Hermitize. H_eff is Hermitian analytically; what this removes is
     # numerical noise, measured at ~1e-16 relative for k away from 0 and
@@ -949,7 +1593,7 @@ def _lowest_dense(k, env, n):
     Hmat = (Hmat + Hmat.conj().T) / 2
     w, V = np.linalg.eigh(Hmat)
     order = np.argsort(w)[:n]
-    return w[order], [V[:, j].reshape(Dx, D) for j in order]
+    return w[order], [env.unpack(V[:, j]) for j in order]
 
 
 def _lowest_iterative(k, env, n):
@@ -986,12 +1630,10 @@ def _lowest_iterative(k, env, n):
     from scipy.sparse.linalg import ArpackError, ArpackNoConvergence
     from scipy.sparse.linalg import LinearOperator, eigsh
 
-    D, d_g = env.D, env.d_g
-    Dx = D * (d_g - 1)
-    dim = Dx * D
+    dim = env.dim
 
     def matvec(x):
-        return _h_eff_action(k, x.reshape(Dx, D), env).reshape(-1)
+        return env.apply(k, x)
 
     op = LinearOperator((dim, dim), dtype=complex, matvec=matvec)
     v0 = np.ones(dim, dtype=complex) / np.sqrt(dim)
@@ -1007,7 +1649,7 @@ def _lowest_iterative(k, env, n):
         resid = np.linalg.norm(matvec(V[:, j]) - w[j] * V[:, j])
         if resid / scale > _ITERATIVE_EIG_RESIDUAL_MAX:
             return None
-    return w, [V[:, j].reshape(Dx, D) for j in range(len(w))]
+    return w, [env.unpack(V[:, j]) for j in range(len(w))]
 
 
 def _deflated_lanczos_run(act, v0, found, niter, residual_tol):
@@ -1122,12 +1764,10 @@ def _lowest_iterative_deflated(k, env, n):
     Returns the values in the order found, ascending to within
     `_ITERATIVE_EIG_RESIDUAL_MAX`, and the vectors as an orthonormal set, so
     inside a degenerate multiplet they are one arbitrary basis of it."""
-    D, d_g = env.D, env.d_g
-    Dx = D * (d_g - 1)
-    dim = Dx * D
+    dim = env.dim
 
     def matvec(x):
-        return _h_eff_action(k, x.reshape(Dx, D), env).reshape(-1)
+        return env.apply(k, x)
 
     found = np.zeros((dim, 0), dtype=complex)
     vals = []
@@ -1165,13 +1805,39 @@ def _lowest_iterative_deflated(k, env, n):
             return None
         found = np.concatenate([found, (vec / nv)[:, None]], axis=1)
         vals.append(val)
-    return np.asarray(vals), [found[:, j].reshape(Dx, D) for j in range(n)]
+    return np.asarray(vals), [env.unpack(found[:, j]) for j in range(n)]
 
 
-def excitation_energies(env, k, n=1, return_vectors=False):
+def _sectors(env, sector):
+    """The tangent spaces that `sector` names: None for all of them (one
+    on a chain without fermions, the even and the odd one on a fermionic
+    chain), "even" or "odd" for one."""
+    if sector not in (None, "even", "odd"):
+        raise ValueError("idmrg_excitations: sector must be None, \"even\" "
+                         "or \"odd\", got {!r}".format(sector))
+    if env.odd is None:
+        if sector == "odd":
+            raise ValueError(
+                "idmrg_excitations: this chain has no fermion parity "
+                "sectors, so it has no parity-odd excitations")
+        return [env]
+    if sector == "even":
+        return [env.even]
+    if sector == "odd":
+        return [env.odd]
+    return [env.even, env.odd]
+
+
+def excitation_energies(env, k, n=1, return_vectors=False, sector=None):
     """The lowest `n` excitation energies (above the ground state) at
     momentum `k` (radians, per unit cell) of the tangent-space/
     quasiparticle excitation ansatz.
+
+    On a fermionic chain (`env.odd` is not None) they are the lowest `n`
+    over the two sectors, the parity-even one and the parity-odd one with
+    its Jordan-Wigner string, see `_add_parity_sectors`; `sector="even"`
+    or `"odd"` asks for one of them. The momentum of an odd level is that
+    of sum_n e^{ikn} c^dag_n |Psi>.
 
     Solves the *ordinary* (not generalized -- see this module's own
     docstring, algorithm step 1) Hermitian eigenproblem H_eff(k)[X] =
@@ -1195,17 +1861,28 @@ def excitation_energies(env, k, n=1, return_vectors=False):
     X (a list of (D*(d_g-1), D) arrays, one per returned energy, in the same
     order). The excitation tensor itself is B = (V_L @ X).reshape(D, d_g, D)
     -- what a spectral weight <Psi|O|Phi_k(B)> is built from."""
-    dim = env.D * env.D * (env.d_g - 1)
-    n = min(n, dim)
+    found = []
+    for sec in _sectors(env, sector):
+        dim = sec.dim
+        m = min(n, dim)
+        got = None
+        if dim > _DENSE_EIG_MAX and m < dim:  # ARPACK needs nev < dim
+            got = _lowest_iterative(k, sec, m)
+        if got is None:
+            got = _lowest_dense(k, sec, m)
+        w, X_list = got
+        found.append((np.asarray(w) - sec.lam_AC, X_list))
 
-    got = None
-    if dim > _DENSE_EIG_MAX and n < dim:  # ARPACK needs nev < dim
-        got = _lowest_iterative(k, env, n)
-    if got is None:
-        got = _lowest_dense(k, env, n)
-
-    w, X_list = got
-    w = np.asarray(w) - env.lam_AC
+    if len(found) == 1:
+        w, X_list = found[0]
+    else:
+        if return_vectors:
+            raise ValueError(
+                "idmrg_excitations.excitation_energies: the vectors of the "
+                "two parity sectors live in different tangent spaces, ask "
+                "for them with sector=\"even\" or sector=\"odd\"")
+        w = np.sort(np.concatenate([f[0] for f in found]))[:n]
+        X_list = None
     if return_vectors:
         return w, X_list
     return w
@@ -1245,15 +1922,46 @@ def _spectral_resolvent(phase_factor, E, X0, apply_fn, D):
 
     Same dense-vs-iterative split (and same threshold) as
     `_channel_resolvent`: LU-factor the (D*D,D*D) map once and reuse it,
-    or GMRES on the callable above `_RESOLVENT_DENSE_MAX`."""
+    or GMRES on the callable above `_RESOLVENT_DENSE_MAX`.
+
+    `X0` is that matrix, or a pair `(R0, X0)` when the right eigenvector
+    of `T` is `R0` and not the identity (the transfer with the parity
+    string, `Pi[G] = R0 * sum(X0 * G)`), or None for a `T` of spectral
+    radius below 1, which needs no deflation."""
+    if X0 is None:
+        R0 = None
+    elif isinstance(X0, tuple):
+        R0, X0 = X0
+    else:
+        R0 = np.eye(D)
+
     def action(G):
-        return G - phase_factor * apply_fn(E, G) + np.eye(D) * np.sum(X0 * G)
+        out = G - phase_factor * apply_fn(E, G)
+        if R0 is not None:
+            out = out + R0 * np.sum(X0 * G)
+        return out
+
+    def dense_matrix():
+        # I - phase_factor*E as a matrix plus one outer product, filled
+        # directly as in `_channel_resolvent`
+        n = D * D
+        if apply_fn is idmrg._apply_transfer:
+            T = E.reshape(n, n)
+        elif apply_fn is idmrg._apply_transfer_from_left:
+            T = E.reshape(n, n).T
+        else:
+            return _dense_linear_map(D, action)
+        Mat = -phase_factor * T
+        Mat[np.diag_indices(n)] += 1.0
+        if R0 is not None:
+            Mat = Mat + np.outer(R0.reshape(-1), X0.reshape(-1))
+        return Mat
 
     lu_cache = []
 
     def dense_solve(source):
         if not lu_cache:
-            lu_cache.append(lu_factor(_dense_linear_map(D, action)))
+            lu_cache.append(lu_factor(dense_matrix()))
         return lu_solve(lu_cache[0], source.reshape(-1)).reshape(D, D)
 
     if D * D <= _RESOLVENT_DENSE_MAX:
@@ -1300,12 +2008,31 @@ def _spectral_cache(env):
         return cached
     AL, AR, C = env.AL, env.AR, env.C
     AC = np.tensordot(AL, C, axes=([2], [0]))
-    rho_R = C.conj().T @ C
-    rho_L = C @ C.conj().T
-    rho_R = rho_R / np.trace(rho_R)
-    rho_L = rho_L / np.trace(rho_L)
-    cached = (AC, _op_transfer_matrix(AR, AR), _op_transfer_matrix(AL, AL),
-              rho_R, rho_L)
+    if env.cell_parity is None:
+        rho_R = C.conj().T @ C
+        rho_L = C @ C.conj().T
+        rho_R = rho_R / np.trace(rho_R)
+        rho_L = rho_L / np.trace(rho_L)
+        cached = (AC, AC, _op_transfer_matrix(AR, AR),
+                  _op_transfer_matrix(AL, AL), rho_R, rho_L)
+    else:
+        # The string sector, see `_spectral_source_vector`: the cells
+        # between the excitation and an operator to its right carry P on
+        # the ket, and the bra to the left of the excitation is P.AL.
+        ph = env.cell_parity[None, :, None]
+        E_RR = _op_transfer_matrix(ph * AR, AR)
+        E_LL = _op_transfer_matrix(AL, env.ALs)
+        defl_R = defl_L = None
+        if env.gauge is not None:
+            eta, D = env.gauge.eta, env.D
+            R0 = _fixed_vector(lambda X: idmrg._apply_transfer(E_RR, X),
+                               eta, env.gauge.w, D)
+            L0 = _fixed_vector(
+                lambda X: idmrg._apply_transfer_from_left(E_LL, X),
+                eta, env.gauge.u.T, D)
+            defl_R = (R0, R0.conj())
+            defl_L = (L0, L0.conj())
+        cached = (AC, ph * AC, E_RR, E_LL, defl_R, defl_L)
     env._spectral_pieces = cached
     return cached
 
@@ -1320,13 +2047,13 @@ def _spectral_resolvents_for(env, k):
     cache = env._spectral_resolvent_cache
     key = float(k)
     if key not in cache:
-        _, E_RR, E_LL, rho_R, rho_L = _spectral_cache(env)
+        _, _, E_RR, E_LL, rho_R, rho_L = _spectral_cache(env)
         phase = np.exp(1j * k)
-        cache[key] = (
+        _store_momentum(cache, key, (
             _spectral_resolvent(phase, E_RR, rho_R, idmrg._apply_transfer, env.D),
             _spectral_resolvent(1.0 / phase, E_LL, rho_L,
                                  idmrg._apply_transfer_from_left, env.D),
-        )
+        ), env.D)
     return cache[key]
 
 
@@ -1404,7 +2131,7 @@ def _spectral_source_vector(env, M, k):
     it against an independent real-space correlator sum."""
     D, d_g = env.D, env.d_g
     AL, AR = env.AL, env.AR
-    AC, E_RR, E_LL, _, _ = _spectral_cache(env)
+    AC, AC_right = _spectral_cache(env)[:2]
     solve_R, solve_L = _spectral_resolvents_for(env, k)
     phase = np.exp(1j * k)
     I = np.eye(D, dtype=complex)
@@ -1413,19 +2140,21 @@ def _spectral_source_vector(env, M, k):
     v = _apply_op_ket(M, AC)
 
     # j > 0: cap = trace(apply_transfer_from_left(E_RR_O, Y)), so the
-    # transposed chain starts from apply_transfer(E_RR_O, I).
-    G = solve_R(idmrg._apply_transfer(_op_transfer_matrix(AR, AR, M), I))
-    v = v + phase * _cap_right(AC, G)
+    # transposed chain starts from apply_transfer(E_RR_O, I), applied site
+    # by site. In the string sector AC_right is P.AC.
+    G = solve_R(idmrg._apply_site_transfer(AR, M, I))
+    v = v + phase * _cap_right(AC_right, G)
 
     # j < 0: the mirror. cap = trace(apply_transfer(E_LL_O, Y)), so the
-    # transposed chain starts from apply_transfer_from_left(E_LL_O, I).
-    G = solve_L(idmrg._apply_transfer_from_left(_op_transfer_matrix(AL, AL, M), I))
+    # transposed chain starts from apply_transfer_from_left(E_LL_O, I),
+    # with the bra of the sector (AL, or P.AL in the string sector).
+    G = solve_L(idmrg._apply_site_transfer_from_left(AL, M, I, bra=env.ALs))
     v = v + _cap_left(G, AC) / phase
 
     return env.V_L.conj().T @ v.reshape(D * d_g, D)
 
 
-def spectral_weights(env, k, M, n=1, return_total=False):
+def spectral_weights(env, k, M, n=1, return_total=False, odd=False):
     """(energies, weights): the lowest `n` excitation energies at momentum
     `k` (radians per unit cell) together with their exact delta-peak
     spectral weights for the supersite-local operator `M` (a d_g x d_g
@@ -1491,10 +2220,22 @@ def spectral_weights(env, k, M, n=1, return_total=False):
       what makes the situation visible rather than silent.
 
     The momentum sign convention is this module's own (|Phi_k> = sum_n
-    e^{ikn}|...B_n...>); flipping it relabels k <-> -k and nothing else."""
-    w, X_list = excitation_energies(env, k, n=n, return_vectors=True)
-    v = _spectral_source_vector(env, M, k)
+    e^{ikn}|...B_n...>); flipping it relabels k <-> -k and nothing else.
+
+    On a fermionic chain the energies are those of the sector the operator
+    reaches: the even sector for an operator that conserves the fermion
+    parity, and with `odd=True` the odd sector for a fermionic operator,
+    where `M` holds the operator with F on the sites of the cell to its
+    left and the cells further left carry the string (O(k) is then
+    N^{-1/2} sum_m e^{ikm} c_m). The total is the weight of O(k)|Psi> in
+    that sector."""
+    name = "odd" if odd else ("even" if env.odd is not None else None)
+    sec = _sectors(env, name)[0]
+    w, X_list = excitation_energies(env, k, n=n, return_vectors=True,
+                                    sector=name)
+    v = _spectral_source_vector(sec, M, k)
     weights = np.array([abs(np.vdot(X, v)) ** 2 for X in X_list])
     if return_total:
-        return w, weights, float(np.vdot(v, v).real)
+        vs = sec.pack(v)
+        return w, weights, float(np.vdot(vs, vs).real)
     return w, weights

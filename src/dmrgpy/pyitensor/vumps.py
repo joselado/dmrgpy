@@ -646,13 +646,13 @@ def _energy_density_and_source_from_left(AL, W, r_AL):
     h1 = idmrg_exc._onsite_matrix(W)
     I = np.eye(D, dtype=complex)
 
-    def E_op(M):
-        return idmrg_exc._op_transfer_matrix(AL, AL, M)
-
-    source_l = idmrg._apply_transfer_from_left(E_op(h1), I)
+    # Two tensordots per operator, O(D^3 d); a rank-4 transfer tensor per
+    # operator would be used once and cost O(D^4 d).
+    source_l = idmrg._apply_site_transfer_from_left(AL, h1, I)
     for mat_a, mat_b in pending:
-        inner = idmrg._apply_transfer_from_left(E_op(mat_a), I)
-        source_l = source_l + idmrg._apply_transfer_from_left(E_op(mat_b), inner)
+        inner = idmrg._apply_site_transfer_from_left(AL, mat_a, I)
+        source_l = source_l + idmrg._apply_site_transfer_from_left(
+            AL, mat_b, inner)
     e = float(np.trace(r_AL.conj() @ source_l).real)
     return e, source_l
 
@@ -670,15 +670,32 @@ def _energy_density_and_source_from_right(AR, W, l_AR):
     h1 = idmrg_exc._onsite_matrix(W)
     I = np.eye(D, dtype=complex)
 
-    def E_op(M):
-        return idmrg_exc._op_transfer_matrix(AR, AR, M)
-
-    source_r = idmrg._apply_transfer(E_op(h1), I)
+    source_r = idmrg._apply_site_transfer(AR, h1, I)
     for mat_a, mat_b in pending:
-        inner = idmrg._apply_transfer(E_op(mat_b), I)
-        source_r = source_r + idmrg._apply_transfer(E_op(mat_a), inner)
+        inner = idmrg._apply_site_transfer(AR, mat_b, I)
+        source_r = source_r + idmrg._apply_site_transfer(AR, mat_a, inner)
     e = float(np.trace(l_AR.conj() @ source_r).real)
     return e, source_r
+
+
+def _transfer_action(A, side):
+    """`X -> T_A[X]`, the operator-free transfer of the single tensor `A`
+    with itself, from the "left" or from the "right", for the environment
+    solves below.
+
+    Two tensordots on `A`, O(D^3 d) per application and no rank-4 tensor.
+    At the sizes `idmrg_exc._solve_linear_map` solves densely the map is
+    applied to all D^2 basis matrices, each a few entries, and there one
+    small (D,D,D,D) tensor is cheaper than D^2 pairs of tensordots."""
+    D = A.shape[0]
+    if D * D <= idmrg_exc._DENSE_SOLVE_MAX:
+        E_id = idmrg_exc._op_transfer_matrix(A, A, None)
+        apply = (idmrg._apply_transfer_from_left if side == "left"
+                 else idmrg._apply_transfer)
+        return lambda X: apply(E_id, X)
+    apply = (idmrg._apply_site_transfer_from_left if side == "left"
+             else idmrg._apply_site_transfer)
+    return lambda X: apply(A, None, X)
 
 
 def _solve_left_environment(AL, W, r_AL, source_l, e):
@@ -714,10 +731,10 @@ def _solve_left_environment(AL, W, r_AL, source_l, e):
     (this function's current form) resolved it."""
     D = AL.shape[0]
     I = np.eye(D, dtype=complex)
-    E_id = idmrg_exc._op_transfer_matrix(AL, AL, None)
+    transfer = _transfer_action(AL, "left")
 
     def left_action(X):
-        return X - idmrg._apply_transfer_from_left(E_id, X) + I * np.trace(r_AL.conj() @ X)
+        return X - transfer(X) + I * np.trace(r_AL.conj() @ X)
 
     return idmrg_exc._solve_linear_map(D, left_action, source_l - e * I)
 
@@ -729,10 +746,10 @@ def _solve_right_environment(AR, W, l_AR, source_r, e):
     own r_AL -- see that function's docstring)."""
     D = AR.shape[0]
     I = np.eye(D, dtype=complex)
-    E_id = idmrg_exc._op_transfer_matrix(AR, AR, None)
+    transfer = _transfer_action(AR, "right")
 
     def right_action(X):
-        return X - idmrg._apply_transfer(E_id, X) + I * np.trace(l_AR.conj() @ X)
+        return X - transfer(X) + I * np.trace(l_AR.conj() @ X)
 
     return idmrg_exc._solve_linear_map(D, right_action, source_r - e * I)
 
@@ -1586,9 +1603,7 @@ def two_point_correlator(result, opname_i, p_i, opname_j, r):
     # tensor. Building E_AR and E_AR_op with einsum('lpr,LpR->lLrR') held
     # two such tensors per call, 16*D^4 bytes each (860 MB peak at D=72,
     # about 8.6 GB at D=128), for the same number to 1e-14. The v3 twin
-    # (Chain::vx_op_transfer_matrix in mpscpp3/chain_session.h) still
-    # builds the rank-4 tensor and is left open: a memory limit, not a
-    # wrong number.
+    # (Chain::vumps_two_point_correlator) does the same.
     if cell_offset > 1:
         # Every fully-crossed cell carries F on ALL of its sub-sites when
         # the string is open, and the plain transfer tensor otherwise.

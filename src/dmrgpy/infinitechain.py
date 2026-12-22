@@ -610,6 +610,10 @@ class Infinite_Many_Body_Chain:
             raise ValueError(
                 "get_operator: group must be 'L', 'C', 'R' or an integer "
                 "cell offset, got {!r}".format(group))
+        if name == "S2" and 2 <= self.site_types[i] <= 6:
+            # S(S+1), as Many_Body_Chain.get_operator writes it
+            return ((self.site_types[i]**2 - 1)/4.
+                    * multioperator.obj2MO([["Id", cell * self.n_uc + i]]))
         return multioperator.obj2MO([[name, cell * self.n_uc + i]])
 
     def _require_reach_one(self, what):
@@ -1810,23 +1814,24 @@ class Infinite_Many_Body_Chain:
         invalidated whenever set_hamiltonian/gs_energy reruns (see
         __init__'s own comment).
 
-        Requires itensor_version="python" with gs_method="vumps" (the
-        default -- but still NOT satisfied automatically if a caller
-        switched to gs_method="idmrg", e.g. for local_excitation_gap):
-        the tangent-space excitation ansatz needs the
-        mixed-gauge {AL,AR,C,GL,GR} representation only
-        vumps.vumps_ground_state produces (see pyitensor.idmrg_excitations'
-        own module docstring) -- the growing algorithm's IDMRGResult has no
-        such representation. Set `self.gs_method = "vumps"` before calling
-        gs_energy()/excitation_energies() (or let this method call
-        gs_energy() itself, which will then also use gs_method="vumps").
-        itensor_version=3 does NOT go through this method at all --
-        excitation_energies/excitation_gap call the compiled mpscpp3
-        backend's own Chain::vumps_excitation_energies directly instead
-        (that backend keeps its own excitation-environment cache
-        internally, mirroring this method's own caching one level down,
-        see chain_session.h's own comment at
-        vumps_build_excitation_environment)."""
+        Requires gs_method="vumps" (the default -- but still NOT satisfied
+        automatically if a caller switched to gs_method="idmrg", e.g. for
+        local_excitation_gap): the tangent-space excitation ansatz needs
+        the mixed-gauge {AL,AR,C,GL,GR} representation only VUMPS produces
+        (see pyitensor.idmrg_excitations' own module docstring) -- the
+        growing algorithm's IDMRGResult has no such representation.
+
+        itensor_version="python" reads its own VUMPSResult. On
+        itensor_version=3 the mixed-gauge tensors of the session
+        (Chain::vumps_get_snapshot) go to the same Python kernels
+        (idmrg_excitations.environment_from_mixed_gauge, which builds the
+        automaton and GL, GR from them), so both backends have one
+        implementation of the ansatz and of its fermion parity sectors.
+
+        The string sector of a fermionic chain is built when a term of the
+        Hamiltonian has a fermionic operator; a chain on fermionic sites
+        written with the hard-core names (A, Adag) keeps one tangent
+        space."""
         if self.n_uc > 2:
             raise NotImplementedError(
                 "excitation_energies/excitation_gap: n_uc>2 (got {}) is not "
@@ -1839,22 +1844,41 @@ class Infinite_Many_Body_Chain:
                 "Porting the ansatz to the multi-site form is follow-up work; "
                 "until then use local_excitation_gap (gs_method=\"idmrg\", "
                 "n_uc<=2) or a smaller cell.".format(self.n_uc))
-        if self.itensor_version != "python" or self.gs_method != "vumps":
+        if self.itensor_version not in ("python", 3) or self.gs_method != "vumps":
             raise NotImplementedError(
                 "Infinite_Many_Body_Chain.excitation_energies/excitation_gap: "
-                "only itensor_version=\"python\" with gs_method=\"vumps\" is "
-                "supported here -- set self.gs_method = \"vumps\" before "
-                "calling gs_energy()/excitation_energies() -- see "
-                "pyitensor.idmrg_excitations' own module docstring "
-                "(itensor_version=3 is handled separately, directly inside "
-                "excitation_energies/excitation_gap)")
+                "only itensor_version=\"python\" or itensor_version=3, both "
+                "with gs_method=\"vumps\", are supported -- set "
+                "self.gs_method = \"vumps\" before calling "
+                "gs_energy()/excitation_energies() -- see "
+                "pyitensor.idmrg_excitations' own module docstring")
         self._require_ground_state("excitation_energies")
         self._ensure_ground_state()
         self._warn_unconverged_vumps_state("excitation_energies")
         if self._excitation_env is None:
             from .pyitensor import idmrg_excitations
-            self._excitation_env = idmrg_excitations.build_excitation_environment(
-                self._vumps_result)
+            terms = list(self._h_intra.op) + list(self._h_inter.op)
+            strings = any(is_fermionic(name) for term in terms
+                          for name, _site in term[1:])
+            if self.itensor_version == 3:
+                try:
+                    _D, _d_g, AL, AR, C = self._session3.vumps_get_snapshot()
+                except RuntimeError:
+                    raise NotImplementedError(
+                        "Infinite_Many_Body_Chain.excitation_energies/"
+                        "excitation_gap: the VUMPS state of this chain "
+                        "comes from the sequential multi-site solver, "
+                        "which keeps no grouped snapshot for the "
+                        "excitation ansatz; use a one- or two-site cell "
+                        "with nearest-cell couplings") from None
+                self._excitation_env = (
+                    idmrg_excitations.environment_from_mixed_gauge(
+                        self.site_types, self._h_intra.op, self._h_inter.op,
+                        self.n_uc, AL, AR, C, strings=strings))
+            else:
+                self._excitation_env = (
+                    idmrg_excitations.build_excitation_environment(
+                        self._vumps_result, strings=strings))
         return self._excitation_env
 
     def excitation_energies(self, k, n=1):
@@ -1862,56 +1886,40 @@ class Infinite_Many_Body_Chain:
         momentum `k` (radians, per unit cell) of the tangent-space/
         quasiparticle excitation ansatz.
 
-        itensor_version="python": see pyitensor.idmrg_excitations' own
-        module docstring for the algorithm (requires gs_method="vumps",
-        see `_get_excitation_environment`'s own docstring).
+        See pyitensor.idmrg_excitations' own module docstring for the
+        algorithm. It requires gs_method="vumps" and runs on
+        itensor_version="python" and 3 with the same kernels (see
+        `_get_excitation_environment`). Any converged bond dimension D>=1
+        is supported.
 
-        itensor_version=3: C++ port of the same algorithm
-        (mpscpp3/chain_session.h's Chain::vumps_excitation_energies) --
-        also requires gs_method="vumps"; calls gs_energy() itself if not
-        already run with that gs_method. See that C++ method's own doc
-        comment for validation status (cross-checked directly against this
-        same "python" path across a momentum scan on TFIM/Heisenberg
-        models at D=1..3, matching to ~1e-10 or tighter -- see
-        tests/test_vumps_excitations_v3.py).
-
-        Any converged bond dimension D>=1 is supported on both backends.
+        On a fermionic chain the levels are the lowest `n` over the two
+        fermion parities. A level that changes the parity (one added or
+        removed fermion, one Bogoliubov quasiparticle) carries the
+        Jordan-Wigner string of the fermion, and `k` is its momentum: the
+        level of sum_n e^{ikn} c^dag_n |GS> is at `k`. The lowest level
+        of a band insulator at `k` is then its band energy at `k`, and of
+        a superconductor its quasiparticle energy, also in the topological
+        phase, where the MPS breaks the parity and the quasiparticle is a
+        domain wall.
 
         The `n` values are the n lowest eigenvalues of H_eff(k) WITH
-        multiplicity on both backends and on both of each backend's
-        solvers: an exactly degenerate level (e.g. the transverse pair of
-        the magnon triplet on the critical n_uc=2 Heisenberg cell) comes
-        back once per member. Above the dense-solver threshold each value
-        is its own deflated Lanczos run from its own generic start, since
-        a single Krylov space holds only one direction of a degenerate
-        eigenspace. On itensor_version="python" that has been so only
-        since the 2026-09-24 audit (finding 15): before it, one ARPACK
-        call for all n values could return one member of a degenerate
-        pair and the next level in place of the other, e.g.
-        [0.289896072 0.291597913 0.313428946] for the dense
-        [0.289896072 0.289896072 0.291597913] at k=0.37, maxm=10."""
+        multiplicity, on both solvers: an exactly degenerate level (e.g.
+        the transverse pair of the magnon triplet on the critical n_uc=2
+        Heisenberg cell) comes back once per member. Above the
+        dense-solver threshold each value is its own deflated Lanczos run
+        from its own generic start, since a single Krylov space holds only
+        one direction of a degenerate eigenspace."""
         self._refuse_julia_live("excitation_energies")
-        # Both backends' ansatz is built on the grouped, reach-1
-        # {GL, GR, bond_envs} triple (pyitensor/idmrg_excitations.py and
-        # its C++ port), which a longer-range Hamiltonian's extra pending
-        # channels have no place in -- unlike the ground state itself, for
-        # which gs_method="vumps" has the sequential route.
+        # The ansatz is built on the grouped, reach-1 {GL, GR, bond_envs}
+        # triple (pyitensor/idmrg_excitations.py), which a longer-range
+        # Hamiltonian's extra pending channels have no place in -- unlike
+        # the ground state itself, for which gs_method="vumps" has the
+        # sequential route.
         self._require_reach_one("Infinite_Many_Body_Chain.excitation_energies/"
                                  "excitation_gap")
-        if self.itensor_version == "python":
-            env = self._get_excitation_environment()
-            from .pyitensor import idmrg_excitations
-            return idmrg_excitations.excitation_energies(env, k, n=n)
-        if self.itensor_version != 3 or self.gs_method != "vumps":
-            raise NotImplementedError(
-                "Infinite_Many_Body_Chain.excitation_energies/excitation_gap: "
-                "only itensor_version=\"python\" or itensor_version=3, both "
-                "with gs_method=\"vumps\", are supported -- set "
-                "self.gs_method = \"vumps\" before calling "
-                "gs_energy()/excitation_energies()")
-        self._ensure_ground_state()
-        self._warn_unconverged_vumps_state("excitation_energies")
-        return np.array(self._session3.vumps_excitation_energies(k, n))
+        env = self._get_excitation_environment()
+        from .pyitensor import idmrg_excitations
+        return idmrg_excitations.excitation_energies(env, k, n=n)
 
     def excitation_gap(self, ks=None):
         """The scalar "first excited state" gap: min_k
@@ -1974,29 +1982,46 @@ class Infinite_Many_Body_Chain:
             best = min(best, float(res.fun))
         return best
 
-    def _spectral_operator_matrix(self, opname, p):
-        """The grouped-supersite d_g x d_g matrix for `opname` on sub-site
-        `p` of the unit cell, in the M[i,o] convention every pyitensor
-        infinite-chain contraction uses -- shared argument checking for
-        spectral_weights/dynamical_structure_factor."""
+    def _spectral_operator_matrix(self, opname, p, env):
+        """(M, odd): the grouped-supersite d_g x d_g matrix for `opname` on
+        sub-site `p` of the unit cell, in the M[i,o] convention every
+        pyitensor infinite-chain contraction uses, and whether the
+        operator is fermionic. A fermionic operator comes with F on the
+        sites of the cell to its left (the part of its Jordan-Wigner
+        string inside the cell; the cells further left are the string
+        sector's own). Shared argument checking for spectral_weights/
+        dynamical_structure_factor."""
         if not (0 <= p < self.n_uc):
             raise ValueError("spectral_weights: p must be in 0..{} (n_uc-1), "
                               "got {!r}".format(self.n_uc - 1, p))
-        if is_fermionic(opname):
-            # A parity-odd operator drags a Jordan-Wigner string that this
-            # single-supersite ansatz would have to close at infinity -- the
-            # same reason correlator() rejects an odd-parity operator pair.
+        from .pyitensor import vumps
+        sites_uc = env.sites_uc
+        odd = is_fermionic(opname)
+        if odd and env.odd is None:
             raise ValueError(
                 "spectral_weights: {!r} is a fermionic (parity-odd) operator, "
-                "whose Jordan-Wigner string cannot be closed inside a single "
-                "unit cell -- only parity-even (e.g. density/spin) operators "
-                "have a well-defined single-site spectral weight here".format(
-                    opname))
-        from .pyitensor import vumps
-        result = self._vumps_result
-        return vumps._embed_group_operator(
-            result.sites_uc, result.n_uc,
-            {p: result.sites_uc.site_type(p + 1).matrix(opname)})
+                "and the Hamiltonian of this chain has no fermionic term, so "
+                "its excitations carry no Jordan-Wigner string; only "
+                "parity-even (e.g. density/spin) operators have a spectral "
+                "weight here".format(opname))
+        ops = {p: sites_uc.site_type(p + 1).matrix(opname)}
+        if odd:
+            for q in range(p):
+                ops[q] = sites_uc.site_type(q + 1).matrix("F")
+        M = vumps._embed_group_operator(sites_uc, self.n_uc, ops)
+        if env.odd is not None:
+            # the name must say what the matrix does to the parity
+            Pd = env.odd.cell_parity
+            want = -M if odd else M
+            if not np.allclose(Pd[:, None] * M * Pd[None, :], want,
+                               rtol=0.0, atol=1e-12):
+                raise ValueError(
+                    "spectral_weights: on this fermionic chain {!r} {} the "
+                    "fermion parity; use an operator that conserves it "
+                    "(N, Sz, ...) or a fermionic one (C, Cdag, "
+                    "...)".format(opname, "does not change" if odd
+                                  else "does not conserve"))
+        return M, odd
 
     def spectral_weights(self, opname, k, p=0, n=1, return_total=False):
         """(energies, weights): the lowest `n` excitation energies at
@@ -2035,11 +2060,15 @@ class Infinite_Many_Body_Chain:
 
         Backend support mirrors `excitation_energies`: itensor_version=
         "python" or itensor_version=3, both with gs_method="vumps" and
-        n_uc<=2. On itensor_version=3 the eigenvectors of H_eff(k) (dense
-        solver and deflated Lanczos vx_lanczos_lowest) and the
-        mixed-transfer source vector are computed in C++
-        (Chain::vumps_spectral_weights), and every multiplet sum agrees
-        with "python" to ~1e-12.
+        n_uc<=2, on the same kernels.
+
+        On a fermionic chain the branches are those of the sector the
+        operator reaches. An operator that conserves the fermion parity
+        (N, Sz) gets the parity-even branches. A fermionic operator (C,
+        Cdag, Cup, ...) gets the parity-odd ones, with its Jordan-Wigner
+        string: `O(k) = N^{-1/2} sum_m e^{ikm} c_m`, so the weights are
+        those of the single-particle spectral function A(k, w), and
+        `total` is 1-n(k) for Cdag and n(-k) for C.
 
         Two things to know before reading an individual weight. Within a
         degenerate multiplet the split between branches is
@@ -2067,52 +2096,18 @@ class Infinite_Many_Body_Chain:
         Sign convention: `k` labels the ansatz's own `sum_n e^{ikn}`; using
         the opposite sign relabels `k <-> -k` and changes nothing else."""
         self._refuse_julia_live("spectral_weights")
-        if self.itensor_version == 3:
-            return self._spectral_weights_v3(opname, k, p, n, return_total)
-        if self.itensor_version != "python":
+        if self.itensor_version not in ("python", 3):
             raise NotImplementedError(
                 "Infinite_Many_Body_Chain.spectral_weights: only "
                 "itensor_version=\"python\" or itensor_version=3 is "
                 "supported -- got itensor_version={!r}".format(
                     self.itensor_version))
+        self._require_reach_one("Infinite_Many_Body_Chain.spectral_weights")
         env = self._get_excitation_environment()
         from .pyitensor import idmrg_excitations
-        M = self._spectral_operator_matrix(opname, p)
+        M, odd = self._spectral_operator_matrix(opname, p, env)
         return idmrg_excitations.spectral_weights(
-            env, k, M, n=n, return_total=return_total)
-
-    def _spectral_weights_v3(self, opname, k, p, n, return_total):
-        """`spectral_weights` on itensor_version=3: the checks
-        `excitation_energies` makes, then Chain::vumps_spectral_weights."""
-        if self.n_uc > 2:
-            raise NotImplementedError(
-                "spectral_weights: n_uc>2 (got {}) is not supported, the "
-                "excitation ansatz expects the grouped single-supersite "
-                "mixed gauge".format(self.n_uc))
-        if self.gs_method != "vumps":
-            raise NotImplementedError(
-                "spectral_weights: itensor_version=3 needs "
-                "gs_method=\"vumps\" -- set self.gs_method = \"vumps\" "
-                "before calling gs_energy()/spectral_weights()")
-        self._require_reach_one("Infinite_Many_Body_Chain.spectral_weights")
-        if not (0 <= p < self.n_uc):
-            raise ValueError("spectral_weights: p must be in 0..{} (n_uc-1), "
-                              "got {!r}".format(self.n_uc - 1, p))
-        if is_fermionic(opname):
-            raise ValueError(
-                "spectral_weights: {!r} is a fermionic (parity-odd) operator, "
-                "whose Jordan-Wigner string cannot be closed inside a single "
-                "unit cell -- only parity-even (e.g. density/spin) operators "
-                "have a well-defined single-site spectral weight here".format(
-                    opname))
-        self._ensure_ground_state()
-        self._warn_unconverged_vumps_state("spectral_weights")
-        w, wt, total = self._session3.vumps_spectral_weights(
-            opname, p, float(k), int(n))
-        w, wt = np.array(w), np.array(wt)
-        if return_total:
-            return w, wt, float(total)
-        return w, wt
+            env, k, M, n=n, return_total=return_total, odd=odd)
 
     def dynamical_structure_factor(self, opname, ks=None, energies=None,
                                     delta=0.05, p=0, n=1):
@@ -2151,8 +2146,11 @@ class Infinite_Many_Body_Chain:
             wgts.append(np.asarray(w, dtype=float))
         bands, wgts = np.array(bands), np.array(wgts)
         if energies is None:
-            lo, hi = bands.min() - 5 * delta, bands.max() + 5 * delta
-            energies = np.linspace(lo, hi, 200)
+            # no branch at all: a sector of dimension zero (an even
+            # operator on a product state of filled sites)
+            lo, hi = ((bands.min(), bands.max()) if bands.size
+                      else (0.0, 0.0))
+            energies = np.linspace(lo - 5 * delta, hi + 5 * delta, 200)
         energies = np.asarray(energies, dtype=float)
         gap = energies[None, :, None] - bands[:, None, :]
         lorentz = (delta / np.pi) / (gap ** 2 + delta ** 2)
@@ -2442,6 +2440,17 @@ class Infinite_Many_Body_Chain:
                 "it" % ", ".join(unknown))
         for k, v in window_chain_kwargs.items():
             setattr(wc, k, v)
+        # the KPM below is the DMRG route of the session; a window that
+        # mode.py answers by ED (too short for the two-site DMRG of the
+        # backend) has no state on it
+        from . import mode as _mode
+        if _mode.resolve_mode(wc) != "DMRG":
+            raise ValueError(
+                "kpm_finite: a window of {} sites (n_window={}) is not "
+                "solved by DMRG on itensor_version={!r} (it is too short "
+                "for its two-site sweep, or the backend is not compiled), "
+                "and the KPM of the window runs on the DMRG session; use a "
+                "larger n_window".format(n_sites, n_window, window_backend))
         h_window = _window_hamiltonian(self._h_intra, self._h_inter, self.n_uc, n_window)
         wc.set_hamiltonian(h_window)
         op_i = wc.get_operator(opname_i, s_i)

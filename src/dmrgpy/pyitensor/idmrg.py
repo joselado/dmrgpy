@@ -1012,11 +1012,11 @@ def _noise_perturbed_split(theta, left_inds, right_inds, cutoff, maxdim,
         tr = float(np.real(np.trace(drho)))
         return drho / tr if tr > 1e-16 else None
 
-    def _side(group_inds, gdim, base, env, env_bra, env_ket, W):
+    def _side(group_inds, gdim, base, env, env_bra, env_ket, W, conj=False):
         rho = base / max(float(np.real(np.trace(base))), 1e-300)
         drho = _perturbation(env, env_bra, env_ket, W, group_inds, gdim)
         if drho is not None:
-            rho = rho + noise * drho
+            rho = rho + noise * (drho.conj() if conj else drho)
         return eigh_truncate(rho, cutoff, maxdim)
 
     rho_free = mat @ mat.conj().T
@@ -1027,8 +1027,10 @@ def _noise_perturbed_split(theta, left_inds, right_inds, cutoff, maxdim,
     purity = float(np.real(np.trace(rho_free @ rho_free)))
     Uk, keep_l = _side(left_inds, ldim, mat @ mat.conj().T,
                         HL, HL_bra, HL_ket, W_pL)
+    # mat^dag mat is the conjugate of tr_L|theta><theta| in the (ket, bra)
+    # order _perturbation uses, so its noise term is conjugated too.
     Vk, keep_r = _side(right_inds, rdim, mat.conj().T @ mat,
-                        HR, HR_bra, HR_ket, W_pR)
+                        HR, HR_bra, HR_ket, W_pR, conj=True)
 
     bond_u = Index(keep_l, tags="Link")
     bond_v = Index(keep_r, tags="Link")
@@ -1367,6 +1369,10 @@ def idmrg_ground_state(site_types, h_intra_op, h_inter_op, n_uc, maxm=30,
     # density estimate available.
     eshift = 0.0
     prev_density = None
+    # The last density computed, which is what the result reports. The
+    # latch of the baseline drops prev_density, and a run that ends within
+    # one iteration of the latch would have nothing to return otherwise.
+    report_density = None
     U_list = [None] * n_uc
     converged = False
     macro_iter = 0
@@ -1570,6 +1576,8 @@ def idmrg_ground_state(site_types, h_intra_op, h_inter_op, n_uc, maxm=30,
         # never revised (see below).
         density = ((energy - prev_energy) / (2 * n_uc) + eshift
                    if prev_energy is not None else None)
+        if density is not None:
+            report_density = density
         if verbose:
             print("idmrg macro-iter {}: E={} density={} state_overlap={}".format(
                 macro_iter, energy, density, state_overlap))
@@ -1606,7 +1614,7 @@ def idmrg_ground_state(site_types, h_intra_op, h_inter_op, n_uc, maxm=30,
         print("idmrg_ground_state: reached maxiter={} without converging "
               "to etol={} (last density change available)".format(maxiter, etol))
 
-    return IDMRGResult(sites_uc, n_uc, U_list, prev_density, converged,
+    return IDMRGResult(sites_uc, n_uc, U_list, report_density, converged,
                         macro_iter + 1, state_overlap=state_overlap,
                         local_superblock=last_superblock,
                         W_bulk=W_bulk, window_boundary=env_window_boundary,
@@ -1956,22 +1964,17 @@ def local_excitation_gap_windowed(result, h_intra_op, h_inter_op, site_types,
             "dimension {} -- too small to hold a state orthogonal to the "
             "ground state".format(dim))
 
+    # Both levels from the shifted deflation of `_lowest_two_eigenvalues`.
+    # The bare P H P keeps the ground vector at eigenvalue 0, which is the
+    # lowest one whenever the block energy is positive, and each inserted
+    # site adds its whole energy to the block.
     rng = np.random.default_rng()
     v0 = rng.standard_normal(dim) + 1j * rng.standard_normal(dim)
-    e0_c, psi0_c = _lanczos_ground_state(matvec, v0, niter=max(niter, 200))
-    psi0 = psi0_c / np.linalg.norm(psi0_c)
-    e0 = e0_c.real
-
-    def _deflate(v):
-        return v - psi0 * np.vdot(psi0, v)
-
-    def deflated_matvec(v):
-        return _deflate(matvec(_deflate(v)))
-
-    v1 = _deflate(rng.standard_normal(dim) + 1j * rng.standard_normal(dim))
-    e1_c, _ = _lanczos_ground_state(deflated_matvec, v1, niter=max(niter, 200))
-    e1 = e1_c.real
-    return float(e1 - e0)
+    e0, e1 = _lowest_two_eigenvalues(matvec, v0, dim, max(niter, 200))
+    gap = e1 - e0
+    if -1e-10 * (1.0 + abs(e0)) < gap < 0.0:
+        gap = 0.0
+    return float(gap)
 
 
 # -- static correlators, via the standard infinite-MPS transfer-matrix

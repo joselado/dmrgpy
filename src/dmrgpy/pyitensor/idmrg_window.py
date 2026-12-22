@@ -122,7 +122,7 @@ from . import idmrg as _idmrg_mod
 from . import kernels
 from .mpscontainer import MPO, MPS
 from .sites.base import is_fermionic
-from .svd import svd
+from .svd import qr_split, svd
 from .tdvp import _lanczos_expm_multiply
 from .tensor import ITensor
 
@@ -267,12 +267,13 @@ class IBCWindow:
         self.env_HR_bra = env_HR_bra
         self.n_uc = n_uc
         self.n_window = n_window
-        # Whether the operator `apply_local_operator` perturbed this window
-        # with was fermionic (parity-odd), i.e. whether its own
-        # Jordan-Wigner string is open across the window's left edge --
-        # `snapshot_correlator` needs to know, since for a measurement site
-        # left of the window that string continues into the frozen left
-        # pad (see both of their docstrings). False until perturbed.
+        # Whether the operators `apply_local_operator` perturbed this window
+        # with are parity-odd in total, i.e. whether a Jordan-Wigner string
+        # is open across the window's left edge. Then `env_HL` is the left
+        # block conjugated by its parity (see `apply_local_operator`), and
+        # `snapshot_correlator` continues the string into the frozen left
+        # pad for a measurement site left of the window. False until
+        # perturbed.
         self.op_ket_fermionic = False
 
 
@@ -290,7 +291,15 @@ def build_window(result, n_window):
     changing), except here the two ends are physically correct (IBC-capped,
     see this module's own docstring) rather than open-boundary artifacts,
     so a *much* smaller margin should suffice in practice than an
-    open-boundary window of comparable accuracy would need."""
+    open-boundary window of comparable accuracy would need.
+
+    The window is the state in the orthonormal bases of the two frozen
+    blocks, the bases `env_HL`/`env_HR` are written in. The tiled cell is
+    left-canonical and ends in `lambda_o^-1`, so the last tensor carries the
+    Schmidt matrix of the right bond, `_IWEnv.Y`, and the window comes back
+    with its orthogonality center on site 1. Without the two the tiled
+    tensors are not an eigenstate of the capped Hamiltonian, and the first
+    TDVP splits truncate values that are not Schmidt values."""
     if n_window < 1:
         raise ValueError("build_window: n_window must be >= 1")
     if result.env_HL_ket is None or result.env_HR_ket is None:
@@ -344,13 +353,36 @@ def build_window(result, n_window):
     mpo_tensors = _tile_periodic(W_tiled, result.env_HL_mpo,
                                   result.env_HR_mpo, n_copies)
     ket_tensors, mpo_tensors = _refresh_physical_legs(ket_tensors, mpo_tensors)
+    last = ket_tensors[-1]
+    ket_tensors[-1] = ITensor(last.inds, np.tensordot(
+        last.array, _window_env(result).Y, axes=([2], [0])))
     mps = MPS(ket_tensors)
-    mps.center = None  # not canonical relative to any single center yet
+    mps.center = None
     mpo = MPO(mpo_tensors)
     mpo.center = None
-    return IBCWindow(mps, mpo, result.env_HL, result.env_HL_bra,
-                      result.env_HR, result.env_HR_bra, n_uc,
-                      realized_n_window)
+    window = IBCWindow(mps, mpo, result.env_HL, result.env_HL_bra,
+                        result.env_HR, result.env_HR_bra, n_uc,
+                        realized_n_window)
+    _center_on_site_one(window)
+    return window
+
+
+def _center_on_site_one(window):
+    """Bring the window to its orthogonality center on site 1: sites n..2
+    are made right-orthonormal by QR, right to left, and nothing is
+    truncated. The right leg of the window is the basis of the frozen right
+    block, which is orthonormal, so the tensors right of a bond then span an
+    orthonormal basis, as the two-site splits and the local exponentials of
+    `window_tdvp_step` assume."""
+    ket = window.mps
+    for i in range(ket.length(), 1, -1):
+        T = ket.A(i)
+        R, Q, bond = qr_split(T, [T.inds[0]], orthonormal="right")
+        ket.set_A(i, Q)
+        P = ket.A(i - 1)
+        ket.set_A(i - 1, ITensor(P.inds[:-1] + (bond,), np.tensordot(
+            P.array, R.array, axes=([P.array.ndim - 1], [0]))))
+    ket.center = 1
 
 
 def _extend_through_left(window, up_to_site):
@@ -501,7 +533,15 @@ def window_total_energy(window):
        docstring), so this function is left alone: its value no longer
        needs to be the "right" energy for any particular closure, only a
        fixed constant shared by both branches, and it has another caller
-       (`window_energy_density`) that wants exactly this convention."""
+       (`window_energy_density`) that wants exactly this convention.
+
+       Those numbers are of a window without the Schmidt matrix of its
+       right bond. `build_window` puts it on the last tensor, and the trace
+       over the right leg is then the weighting by the right fixed point:
+       this function returns the Rayleigh quotient of the state that
+       `window_tdvp_step` evolves, and the mismatch is gone up to the
+       left cap (identity here, the left fixed point of the cell in a
+       correlator)."""
     n = window.mps.length()
     L, Lbra = _extend_through_left(window, n)
     # L's three dangling legs are (Lbra [a fresh bra-side mint from this
@@ -839,8 +879,15 @@ def window_tdvp_step(window, dt, cutoff, maxdim, niter=50, eshift=0.0):
     `eshift=window_total_energy(window_B)` (measured once, on the
     unperturbed ground window, before `apply_local_operator`) to fix this
     at the source instead of relying on a post-hoc correction, which would
-    accumulate its own numerical error over many time steps."""
+    accumulate its own numerical error over many time steps.
+
+    The sweep starts from the orthogonality center on site 1, where
+    `build_window`, `apply_local_operator` and the end of a step leave it;
+    a window whose center is elsewhere or unknown is brought there
+    first."""
     tau = dt / 2.0
+    if window.mps.center != 1:
+        _center_on_site_one(window)
     _half_sweep_lr_window(window, tau, cutoff, maxdim, niter, eshift=eshift)
     _half_sweep_rl_window(window, tau, cutoff, maxdim, niter, eshift=eshift)
     return window
@@ -853,6 +900,75 @@ def _apply_site_matrix(window, site, mat):
     T = window.mps.A(site)
     window.mps.set_A(site, ITensor(T.inds,
                                     np.einsum('io,lir->lor', mat, T.array)))
+    window.mps.center = None  # a local operator is in general no isometry
+
+
+def _mpo_bond_parities(result):
+    """One sign per channel of the MPO bond at the left edge of the cell
+    (`env_HL_mpo`): +1 when the operator that the channel has applied to
+    its left is parity-even, -1 when it is parity-odd.
+
+    Read off the automaton itself. "S" and "F" carry even operators, and a
+    transition into a channel multiplies the sign of the channel it leaves
+    by the parity of its block, the sign of `F M F` against `M`. A pending
+    channel is odd exactly when the first factor of its term is fermionic.
+    A block of no definite parity, or two paths that disagree, mean a
+    Hamiltonian that does not conserve the fermion parity, for which the
+    string of a fermionic operator cannot be moved through the evolution."""
+    n_uc = result.n_uc
+    blocks, Fs = [], []
+    for p in range(n_uc):
+        # W_bulk[p] is (left, s, s', right); the blocks are (left, right)
+        blocks.append(np.transpose(np.asarray(result.W_bulk[p].array),
+                                    (0, 3, 1, 2)))
+        Fs.append(np.asarray(result.sites_uc.site_type(p + 1).matrix("F")))
+    signs = [np.zeros(blocks[p].shape[0], dtype=int) for p in range(n_uc)]
+    for p in range(n_uc):
+        signs[p][:2] = 1
+    changed = True
+    while changed:
+        changed = False
+        for p in range(n_uc):
+            q = (p + 1) % n_uc
+            for li in range(blocks[p].shape[0]):
+                if signs[p][li] == 0:
+                    continue
+                for ri in range(blocks[p].shape[1]):
+                    M = blocks[p][li, ri]
+                    norm = np.linalg.norm(M)
+                    if norm == 0.0:
+                        continue
+                    FMF = Fs[p] @ M @ Fs[p]
+                    if np.linalg.norm(FMF - M) <= 1e-10 * norm:
+                        sign = signs[p][li]
+                    elif np.linalg.norm(FMF + M) <= 1e-10 * norm:
+                        sign = -signs[p][li]
+                    else:
+                        sign = 0
+                    if sign == 0 or signs[q][ri] not in (0, sign):
+                        raise ValueError(
+                            "idmrg_window: the Hamiltonian does not conserve "
+                            "the fermion parity, so the Jordan-Wigner string "
+                            "of a fermionic operator cannot be carried "
+                            "through the time evolution")
+                    if signs[q][ri] == 0:
+                        signs[q][ri] = sign
+                        changed = True
+    out = signs[0]
+    out[out == 0] = 1   # a channel nothing reaches holds no operator
+    return out
+
+
+def _parity_conjugated_left_env(result):
+    """`env_HL` conjugated by the fermion parity of the left block, `P_L
+    H_L P_L`: the operator of every parity-odd channel of its MPO leg
+    changes sign, and nothing else does."""
+    HL = result.env_HL
+    axis = next(k for k, ind in enumerate(HL.inds)
+                if ind == result.env_HL_mpo)
+    shape = [1] * len(HL.inds)
+    shape[axis] = -1
+    return ITensor(HL.inds, HL.array * _mpo_bond_parities(result).reshape(shape))
 
 
 def apply_local_operator(window, result, site, opname):
@@ -873,32 +989,35 @@ def apply_local_operator(window, result, site, opname):
     the physical fermionic operator: under Jordan-Wigner the operator at
     site `s` is `(prod_{j<s} F_j) O_s`, a semi-infinite object. This
     function applies that string explicitly on every window site left of
-    `site` -- truncated at the window's own left edge, since everything
-    further left is frozen and its string cancels against the identical
-    one the bra carries in `snapshot_correlator` (`F^2 = Id`). Truncating
-    there is not exact: the string's own left endpoint sits on the window
-    boundary, so the evolution it feeds is `P_L H P_L` rather than `H`
-    (`P_L` = parity of everything left of the window), which differ only
-    in the Hamiltonian terms crossing that boundary. That is the *same*
-    boundary error the IBC window already makes, arriving from the same
-    edge at the same Lieb-Robinson velocity -- it converges away with
-    `n_window` exactly like the rest of it, and at `t=0` it is absent
-    altogether (the two strings then cancel identically, leaving the
-    finite between-the-endpoints string `two_point_correlator` uses -- a
-    machine-precision identity, pinned by
-    tests/test_idmrg_window_fermionic.py).
+    `site`. The rest of it is the parity `P_L` of the frozen left block,
+    and it cannot be dropped against the one of the bra, since the
+    evolution stands between the two: `P_L exp(-iHt) P_L = exp(-i P_L H
+    P_L t)`, and `P_L H P_L` is H with the sign of every term that has an
+    odd number of fermion operators in the left block reversed. Those are
+    the parity-odd channels of the MPO leg of `env_HL`, so the window is
+    evolved with that environment instead
+    (`_parity_conjugated_left_env`), which is exact for any state and
+    needs no parity matrix on the bond. With the plain `env_HL` every
+    fermionic `S(x,t)` carried a factor `<psi|exp(-i(P_L H P_L - E0)t)|psi>`,
+    an error linear in t that no window size removes. At `t=0` the two
+    strings cancel, leaving the string between the endpoints that
+    `two_point_correlator` uses.
 
     A parity-even name ("N", "Sz", "Nup", ...) threads no string and this
-    reduces exactly to the single-matrix application it was before."""
+    reduces exactly to the single-matrix application. The window comes
+    back with its orthogonality center on site 1."""
     n_uc = result.n_uc
     p = (site - 1) % n_uc
     mat = result.sites_uc.site_type(p + 1).matrix(opname)
     if is_fermionic(opname):
-        window.op_ket_fermionic = True
+        window.op_ket_fermionic = not window.op_ket_fermionic
+        window.env_HL = (_parity_conjugated_left_env(result)
+                         if window.op_ket_fermionic else result.env_HL)
         for j in range(1, site):
             st_j = result.sites_uc.site_type(((j - 1) % n_uc) + 1)
             _apply_site_matrix(window, j, st_j.matrix("F"))
     _apply_site_matrix(window, site, mat)
+    _center_on_site_one(window)
 
 
 def local_expectation(window, result, site, opname):
@@ -942,15 +1061,6 @@ def local_expectation(window, result, site, opname):
     ket = window.mps
     n = ket.length()
     n_uc = result.n_uc
-    # the right-boundary weighting is indexed by *cell* position, while the
-    # operator's own site type is still indexed by sublattice. The weighting
-    # itself now comes from `_close_array_chain`'s own (cached) `_IWEnv`
-    # rather than being solved for again here -- this function used to build
-    # its own copy of the transfer matrices and right fixed points, use only
-    # the fixed point's shape, and then throw it away before calling
-    # `_close_array_chain` twice, each of which solved the same
-    # eigenproblems all over again.
-    p_last = (n - 1) % _window_env(result).n_cell
 
     p = (site - 1) % n_uc
     mat = result.sites_uc.site_type(p + 1).matrix(opname)
@@ -958,12 +1068,19 @@ def local_expectation(window, result, site, opname):
     arrays = [ket.A(i).array for i in range(1, n + 1)]
     op_arrays = list(arrays)
     op_arrays[site - 1] = np.einsum('io,lir->lor', mat, arrays[site - 1])
-    norm = _close_array_chain(arrays, arrays, result, p_last, 0).real
-    val = _close_array_chain(arrays, op_arrays, result, p_last, 0).real
+    # The window carries the Schmidt matrix of its right bond on both
+    # sides here (see `build_window`), which is the weighting by the right
+    # fixed point: the right legs are closed by the identity. The left
+    # cap is the left fixed point of the cell, as in `_close_array_chain`.
+    l = _window_env(result).l_before[0]
+    cap = np.eye(arrays[-1].shape[2], dtype=complex)
+    norm = _propagate_close(arrays, arrays, l, cap).real
+    val = _propagate_close(arrays, op_arrays, l, cap).real
     return val / norm
 
 
-def _close_array_chain(bra_arrays, ket_arrays, result, p_right, p_left=0):
+def _close_array_chain(bra_arrays, ket_arrays, result, p_right, p_left=0,
+                       ket_bond=False):
     """`Σ` over a chain of doubled (ket, conj(bra)) transfer steps, closed
     on the left by the dominant LEFT transfer-matrix fixed point at cell
     position `p_left` and on the right by the dominant RIGHT one at
@@ -993,9 +1110,18 @@ def _close_array_chain(bra_arrays, ket_arrays, result, p_right, p_left=0):
     function for why that re-association is both free and worth ~20x here.
     The call-invariant caps (both families of transfer-matrix fixed points,
     and the ground-state calibration denominator) come from the `_IWEnv`
-    memoized on `result`, not from a fresh pair of eigensolves per call."""
+    memoized on `result`, not from a fresh pair of eigensolves per call.
+
+    `ket_bond=True` says that the ket ends at the right edge of a window
+    and so already carries the Schmidt matrix `Y` of that bond
+    (`build_window`), while the bra does not. The right cap is then `Y`
+    itself: `Y Y = rho`, so this is the same number as closing the ket
+    without `Y` by the fixed point, with nothing divided out."""
     env = _window_env(result)
     n_cell = env.n_cell
+    if ket_bond and (p_right + 1) % n_cell:
+        raise ValueError("_close_array_chain: ket_bond needs a chain that "
+                         "ends at the right edge of the cell")
     # Close on the left with the transfer operator's own left fixed point at
     # the chain's own starting cell position, not a bare trace. The bare
     # trace is the special case where every tiled tensor is exactly
@@ -1005,7 +1131,7 @@ def _close_array_chain(bra_arrays, ket_arrays, result, p_right, p_left=0):
     # S(x=0,t=0), which must equal <Sz Sz> = 0.25 for spin-1/2, came out at
     # -0.0776.
     l = env.l_before[p_left % n_cell]
-    rho_R = env.rho_after[p_right % n_cell]
+    rho_R = env.Y if ket_bond else env.rho_after[p_right % n_cell]
     val = _propagate_close(bra_arrays, ket_arrays, l, rho_R)
     # Calibrate against the same contraction run over the *ground state*
     # itself, so a chain carrying no operator returns exactly 1. Both the
@@ -1049,6 +1175,29 @@ def _propagate_close(bra_arrays, ket_arrays, l, rho_R):
     return np.einsum('rR,rR->', X, rho_R)
 
 
+# Relative floor of the eigenvalues of Y below which its pseudo-inverse is
+# zero. The directions it drops enter an overlap with a weight below it.
+_BOND_INVERSE_CUT = 1e-12
+
+
+def _right_bond_matrix(rho):
+    """`(Y, Y^+)`: the Hermitian square root of the right fixed point after
+    the cell, `rho[ket, bra]`, and its pseudo-inverse.
+
+    `Y` is the Schmidt matrix of the bond at the right edge of a window, in
+    the basis of the frozen right block: the tiled cell is left-canonical,
+    and `cell^n . Y` is the state in orthonormal bases on both sides. At
+    the fixed point of the growth it is `lambda_o`, the matrix the cell
+    extraction divides out. Taking it from `rho` makes `Y Y = rho` hold
+    exactly, so every overlap closed with `Y` is the one the fixed point
+    gives."""
+    w, q = np.linalg.eigh((rho + rho.conj().T) / 2)
+    y = np.sqrt(np.clip(w, 0.0, None))
+    keep = y > _BOND_INVERSE_CUT * (y.max() if y.size else 0.0)
+    y_inv = np.where(keep, 1.0 / np.where(keep, y, 1.0), 0.0)
+    return (q * y) @ q.conj().T, (q * y_inv) @ q.conj().T
+
+
 class _IWEnv:
     """Everything `_close_array_chain`/`local_expectation` need that does
     NOT depend on the snapshot being measured: the tiled cell as plain
@@ -1089,6 +1238,8 @@ class _IWEnv:
             Es, self.n_cell)
         self.l_before, _eta_l, _scales = _idmrg_mod._all_left_fixed_points(
             Es, self.n_cell)
+        self.Y, self.Y_pinv = _right_bond_matrix(
+            self.rho_after[self.n_cell - 1])
         self._calibrations = {}
 
     def calibration(self, p_left, p_right, nsites):
@@ -1142,7 +1293,13 @@ def _padded_arrays(window, result, extra_left, extra_right):
     bond dimensions between the padding and the window's own edge sites
     are guaranteed by `build_window`'s own wraparound-dimension check
     (`U_list[-1]`'s right bond must equal `U_list[0]`'s left bond for a
-    multi-copy window to exist at all)."""
+    multi-copy window to exist at all).
+
+    The last window tensor carries the Schmidt matrix `Y` of the right
+    bond (`build_window`). With no pad on the right it is returned as it
+    is, and the caller closes the chain with `ket_bond=True`. Cell copies
+    can only follow a tensor without `Y`, so with `extra_right > 0` it is
+    taken off by the pseudo-inverse first."""
     cell, n_cell = _window_cell(result)
     n = window.mps.length()
     arrays = []
@@ -1150,6 +1307,9 @@ def _padded_arrays(window, result, extra_left, extra_right):
         arrays.append(_idmrg_mod._to_array_lpr(cell[(-m) % n_cell]))
     for i in range(1, n + 1):
         arrays.append(window.mps.A(i).array)
+    if extra_right:
+        arrays[-1] = np.tensordot(arrays[-1], _window_env(result).Y_pinv,
+                                   axes=([2], [0]))
     for k in range(extra_right):
         arrays.append(_idmrg_mod._to_array_lpr(cell[(n + k) % n_cell]))
     return arrays
@@ -1262,7 +1422,7 @@ def snapshot_correlator(window_B, result, opname_A, x_values, center):
         p_right = (hi - 1) % n_cell
         p_left = (lo - 1) % n_cell
         out[x] = _close_array_chain(bra_arrays, ket_arrays, result, p_right,
-                                     p_left)
+                                     p_left, ket_bond=(hi == n))
     return out
 
 
@@ -1295,20 +1455,18 @@ def dynamical_correlator_td(result, n_window, opname_A, opname_B, dt, nt,
     **Vacuum normalization.** A second, unperturbed copy of the same
     window is evolved alongside `window_B` (same `eshift`, same `dt`, same
     truncation), and every `S(x,t)` is divided by that copy's own
-    `<psi|psi(t)>`, measured through the identical contraction. This is
-    exact rather than cosmetic -- both branches carry the same
-    `exp(-i(E0-eshift)t)` factor, so `S_raw/<psi|psi(t)>` is the correlator
-    with it removed -- and it is *necessary*: `eshift`
-    (`window_total_energy`) is measured with the window's two boundary legs
-    traced, while this module measures correlators with them closed by the
-    transfer-matrix fixed points, and the two closings see different
-    energies (see `window_total_energy`'s own docstring, point 3, for the
-    measurement that shows it). Cost is one extra TDVP evolution of the
-    same window; measured effect on a dimerized free-fermion chain
-    (`<Cdag_x(t) C_0>` against the exact Green function, n_window=6,
-    maxm=20, up to t=0.5): worst error 7.1e-1 -> 4.2e-2, i.e. the
-    uncorrected numbers were dominated by the spurious factor at every
-    time step past the first.
+    `<psi|psi(t)>`, measured through the identical contraction. Both
+    branches carry the same `exp(-i(E0-eshift)t)` factor, so
+    `S_raw/<psi|psi(t)>` is the correlator with it removed. Since the
+    window carries the Schmidt matrix of its right bond (`build_window`),
+    `eshift` is the energy of the very state that is evolved, and the
+    vacuum is stationary up to the convergence of the iDMRG state and the
+    truncation of the steps. The branch is kept for those two, which it
+    removes to first order, at the cost of one more evolution of the same
+    window. A fermionic `B` evolves under the parity-conjugated left
+    environment (`apply_local_operator`), the vacuum under the plain one:
+    the factor to remove is the phase of the ground state under H, the
+    one the bra carries, in both cases.
 
     `connected=True` (default) subtracts the disconnected background
     `<A><B>` (idmrg.py's own exact `onsite_expectation`, at the
@@ -1373,10 +1531,11 @@ def dynamical_correlator_td(result, n_window, opname_A, opname_B, dt, nt,
     #
     # The vacuum branch: the SAME window, unperturbed, evolved with the
     # same eshift/dt/truncation, measured every step with the identity
-    # through the identical contraction. `S(x,t)` is divided by it. This
-    # is not a cosmetic normalization -- see the loop below and
-    # `window_total_energy`'s own docstring for the closure mismatch it
-    # cancels. A shallow `MPS.copy()` is deliberate: it shares the very
+    # through the identical contraction. `S(x,t)` is divided by it, which
+    # removes what the convergence of the state and the truncation leave
+    # of a common factor. It is built before `apply_local_operator`, so it
+    # keeps the plain `env_HL`.
+    # A shallow `MPS.copy()` is deliberate: it shares the very
     # same ITensor objects (and hence the same Index identities the
     # environments are keyed on) while giving the two branches independent
     # tensor lists, which is all TDVP needs since every operation here
