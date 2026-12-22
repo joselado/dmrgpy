@@ -244,11 +244,11 @@ def check_built_hamiltonian(fc, where):
     builder set (fc._built_hamiltonian): the same object, or a
     MultiOperator whose difference with it is zero in canonical form
     (MultiOperator.is_zero, a proof when it says so). The NRG routes that
-    rebuild the model from the record of the builder (nrgpairing.
-    chain_model, the exact head of nrgmps, nrgmps.twin_chain) call it, so
-    that a chain changed by set_hamiltonian after the build, or a chain
-    with a record copied by hand, is refused instead of answered for the
-    recorded model."""
+    read the model from the record of the builder (nrgpairing.chain_model,
+    the exact head of nrgmps, nrgmps.twin_chain and the tail of
+    nrgmps.head_tail_poles) call it, so that a chain changed by
+    set_hamiltonian after the build, or a chain with a record copied by
+    hand, is refused instead of answered for the recorded model."""
     h0 = getattr(fc, "_built_hamiltonian", None)
     h = getattr(fc, "hamiltonian", None)
     if h0 is None:
@@ -1906,32 +1906,100 @@ def bcs_dos(e, Delta, gamma=0.0):
     return np.abs(np.real(r))
 
 
+TIP_SUBCELLS = 16 # cells of tip_convolution per step of the grid of A
+
+
+def _tip_primitives(u, Delta, gamma):
+    """F and P, F' = rho_tip = bcs_dos(u, Delta, gamma) and P' = F, with
+    F(0) = 0, for u >= 0 and Delta > 0: with z = u + i|gamma| and
+    R = sqrt(z^2 - Delta^2),
+
+        F = Re R,  P = Re[z R - Delta^2 ln((z + R)/Delta)]/2,
+
+    also at gamma = 0, where F and P are zero inside the gap."""
+    z = np.asarray(u, dtype=float) + 1j*abs(float(gamma))
+    R = np.sqrt(z - Delta)*np.sqrt(z + Delta)
+    return R.real, 0.5*(z*R - Delta**2*np.log((z + R)/Delta)).real
+
+
+def _tip_weights(a, b, Delta, gamma):
+    """The weights of A(a) and A(b) in the integral of rho_tip A over the
+    cell [a, b], A linear on it: the two exact moments of rho_tip."""
+    Fa, Pa = _tip_primitives(a, Delta, gamma)
+    Fb, Pb = _tip_primitives(b, Delta, gamma)
+    mean = (Pb - Pa)/(b - a)
+    return mean - Fa, Fb - mean
+
+
 def tip_convolution(es, A, Delta_tip, gamma=0.0, Vs=None):
     """dI/dV(V) for a superconducting tip with gap Delta_tip, from the
     sample spectrum A(w) on the uniform grid es, at T=0:
 
         I(V) = integral dw rho_tip(w - eV) A(w) [theta(eV - w) - theta(-w)],
 
-    and dI/dV by finite differences. Vs (default es inside the grid by
-    Delta_tip) are the biases. With Delta_tip = 0 this gives back A(eV).
-    The grid must reach past max|V| + Delta_tip for the integral to be
-    complete; A outside es is taken as zero."""
+    and dI/dV = [I(V + dw/2) - I(V - dw/2)]/dw, the mean of the derivative
+    over one step dw of the grid, since on a metallic sample dI/dV itself
+    diverges at the gap of the tip. Vs (default es inside the grid by
+    Delta_tip) are the biases, at any place on the grid. With Delta_tip = 0
+    this gives back A(eV). The grid must reach past max|V| for the integral
+    to be complete; A outside es is taken as zero.
+
+    The edge of rho_tip diverges as an inverse square root, so a sum over
+    the grid is wrong by the place of the edge between two points. The
+    integral is a product integration: A by a cubic spline through the
+    grid (by a straight line where the spline undershoots below zero, next
+    to a hard gap), linear on cells of dw/TIP_SUBCELLS, times the exact integral of
+    rho_tip on each cell (_tip_primitives), with or without gamma. What is
+    left is the interpolation of A, so es must resolve the lines of the
+    sample: dw at most half of their half width delta."""
     es = np.asarray(es, dtype=float)
     A = np.asarray(A, dtype=float)
+    gap = abs(float(Delta_tip))
     dw = es[1] - es[0]
     if not np.allclose(np.diff(es), dw):
         raise ValueError("tip_convolution needs a uniform grid es")
     if Vs is None:
-        Vs = es[np.abs(es) < np.max(np.abs(es)) - Delta_tip]
+        Vs = es[np.abs(es) < np.max(np.abs(es)) - gap]
     Vs = np.asarray(Vs, dtype=float)
+    from scipy.interpolate import CubicSpline
+    cubic = CubicSpline(es, A)
+
+    def spline(x):
+        y, line = cubic(x), np.interp(x, es, A)
+        return np.where((y < 0.0) & (line >= 0.0), line, y)
+    if gap == 0.0: # rho_tip = 1
+        return Vs, np.where((Vs >= es[0]) & (Vs <= es[-1]), spline(Vs), 0.0)
+    # A on the fine grid x0 + s j, zero outside es, over [-vmax, vmax]
+    s = dw/TIP_SUBCELLS
+    vmax = float(np.max(np.abs(Vs), initial=0.0)) + 0.5*dw
+    lo = max(0, int(np.ceil((es[0] + vmax)/s))) + 2
+    hi = max(0, int(np.ceil((vmax - es[-1])/s))) + 2
+    x0 = es[0] - lo*s
+    fine = es[0] + s*np.arange(TIP_SUBCELLS*(len(es) - 1) + 1)
+    fine = np.concatenate([np.zeros(lo), spline(fine), np.zeros(hi)])
+    # I(V) = sgn(V) int_0^|V| du rho_tip(u) A(V - sgn(V) u): the nodes u_k
+    # are common to all biases, and the last cell, up to |V|, is shorter
+    u = s*np.arange(int(np.ceil(vmax/s)) + 2)
+    left, right = _tip_weights(u[:-1], u[1:], gap, gamma)
+
+    def at(x, n, sign):
+        """A at the n+1 points x, x - sign, ... of the fine grid."""
+        j = int(np.floor(x))
+        f = x - j
+        if sign > 0:
+            return ((1.0 - f)*fine[j-n:j+1] + f*fine[j-n+1:j+2])[::-1]
+        return (1.0 - f)*fine[j:j+n+1] + f*fine[j+1:j+n+2]
+    A0 = at(-x0/s, 0, 1)[0] # the end of every integral, w = 0
+
     def current(V):
-        rho = bcs_dos(es - V, Delta_tip, gamma) if Delta_tip > 0 else 1.0
-        # theta(-w) at the grid point w = 0 is 1/2 (the midpoint rule), so
-        # the curve of a flat sample is not shifted by half a step
-        occ = (es < V).astype(float) - ((es < 0.0).astype(float)
-                                         + 0.5*(es == 0.0))
-        return np.sum(rho*A*occ)*dw
-    h = dw
-    I1 = np.array([current(V + h/2) for V in Vs])
-    I0 = np.array([current(V - h/2) for V in Vs])
-    return Vs, (I1 - I0)/h
+        v, sign = abs(V), 1 if V > 0.0 else -1
+        n = int(v/s) # whole cells
+        a = at((V - x0)/s, n, sign)
+        total = np.dot(left[:n], a[:n]) + np.dot(right[:n], a[1:])
+        if v > u[n]:
+            wl, wr = _tip_weights(u[n], v, gap, gamma)
+            total = total + wl*a[n] + wr*A0
+        return sign*total
+    I1 = np.array([current(V + 0.5*dw) for V in Vs])
+    I0 = np.array([current(V - 0.5*dw) for V in Vs])
+    return Vs, (I1 - I0)/dw

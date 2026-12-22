@@ -32,9 +32,14 @@ ground-state energy of a finite chain has no curvature. It lives in the
 spectrum of the shells at temperatures of order their level spacing,
 which is what this module computes.
 
-The iteration. Shell N is the impurity with sites 0..N. Its eigenstates
-are labelled by the bath charge Q and 2 S^z_tot, so every block is
-diagonalized on its own. Site N+1 is added in the product basis
+The iteration. Shell N is the impurity with sites 0..N. At B = 0 its
+eigenstates are the spin multiplets (Q, 2S), Q the bath charge
+(_multiplet_shells, the iteration of nrgsu2): every multiplet is in one
+block once, and it enters Z with the weight 2S+1 and <(S^z_tot)^2> with
+(2S+1)S(S+1)/3. In a field they are labelled by Q and 2 S^z_tot
+(_abelian_shells). Both keep the same states and give the same energies,
+and every block is diagonalized on its own. The rest of this section is
+the pass in a field. Site N+1 is added in the product basis
 |r_N> x |alpha>, alpha in {0, up, dn, up dn}, the hopping uses the matrix
 of f_{N s} carried in the eigenbasis of shell N, with the Jordan-Wigner
 sign (-1)^Q of the old state, and S^z_imp is carried the same way. After
@@ -59,9 +64,10 @@ for a free moment and 0 once it is screened.
 Long chains. With (Q, 2Sz) labels and no SU(2), nothing protects the
 degeneracy of a free moment: roundoff of order 1e-16 D from the first
 shells would split the Sz = +-1/2 partners and act as a field on the
-impurity once T_N falls below it. At B = 0 the spectra of the blocks
+impurity once T_N falls below it. The multiplets of B = 0 have one energy
+by construction. On the labels (Q, 2Sz) at B = 0 the spectra of the blocks
 (Q, 2Sz) and (Q, -2Sz) are set equal at every shell (their mean), which
-is the spin-flip symmetry of H, and removes that splitting.
+is the spin-flip symmetry of H, and removes that splitting too.
 
 Even and odd shells. Far below T_K the shell spectrum is the strong
 coupling fixed point, a free chain one site shorter than the reference,
@@ -326,6 +332,52 @@ def _free_thermo(levels, beta):
     return var, S
 
 
+def _abelian_shells(eps, t, J, B, keep, omega0):
+    """The shells of kondo_nrg on the labels (Q, 2 S^z_tot), at any field,
+    one at a time: (omega_N, E0, states, nkept, members). states lists the
+    blocks as (g, m, m2, e, sz): the energies e above E0, the sums over the
+    g members of a level of 1, S^z_tot and (S^z_tot)^2, and <S^z_imp> of
+    every state (None at B = 0). members() gives the energies of all states
+    above E0 and their labels."""
+    need_sz = B != 0.0
+    shell, offset = _impurity_shell(B), 0.0
+    for N in range(len(eps)):
+        omega = omega0 if N == 0 else abs(t[N-1])
+        shell, full, e0 = _step(shell, eps[N], J if N == 0 else t[N-1],
+                                "kondo" if N == 0 else "hop", keep, omega,
+                                need_sz, not need_sz)
+        offset += e0
+
+        def members(full=full):
+            labs = sorted(full)
+            return (np.concatenate([full[l][0] for l in labs]),
+                    [l for l in labs for _ in full[l][0]])
+        yield (omega, offset,
+               [(1, 0.5*lab[1], 0.25*lab[1]**2, e, szd)
+                for lab, (e, szd) in full.items()],
+               sum(len(e) for e in shell["E"].values()), members)
+
+
+def _multiplet_shells(eps, t, J, keep, omega0):
+    """The shells of _abelian_shells at B = 0 from the pass on the spin
+    multiplets (Q, 2S) of nrgsu2, with no operator carried: the same
+    energies and the same kept states (keep counted in states) from
+    smaller blocks."""
+    from . import nrgspectral, nrgsu2
+    # behind the decorators: this module has no experimental row
+    Hc, Sz, Sp, s2 = nrgspectral._heisenberg_cluster(1, 0.0, 0.0)
+    start = nrgsu2.multiplets.__wrapped__(nrgsu2.cluster_shell.__wrapped__(
+        Hc, s2, Sz[0], Sp[0], Sp[0], JK=J, eps0=eps[0], omega=omega0))
+    start.ops = {} # only the energies are read
+    for sh in nrgsu2.iterate(start, eps[1:], t, keep=keep,
+                             _lean=nrgsu2._Lean(0.0)):
+        yield (sh.omega, sh.e0,
+               [(s2 + 1, 0.0, (s2 + 1)*s2*(s2 + 2)/12.0, e, None)
+                for (q, s2), e in sh.e.items()],
+               sum(k*(lab[1] + 1) for lab, k in sh.nk.items()),
+               lambda e=sh.e: nrgsu2.member_spectrum(e))
+
+
 def kondo_nrg(n, J=0.2, Lambda=4.0, D=1.0, z=0.0, mesh="mean", B=0.0,
               keep=800, beta_bar=0.75):
     """Iterative diagonalization of the spin-1/2 Kondo impurity on the
@@ -333,7 +385,10 @@ def kondo_nrg(n, J=0.2, Lambda=4.0, D=1.0, z=0.0, mesh="mean", B=0.0,
     Lambda, D, z and mesh, at Delta = 0), keeping keep states per shell
     (None keeps all). J is the coupling on the chain and B the field on the
     impurity, B S^z_imp. Thermodynamics at T_N = omega_N/beta_bar, omega_N =
-    |t_{N-1}| (omega_0 = sqrt(Lambda)|t_0|). Returns an NRGResult.
+    |t_{N-1}| (omega_0 = sqrt(Lambda)|t_0|). At B = 0 the shells are
+    diagonalized by spin multiplet, 3 to 4 times faster at keep 400 to 800
+    than by S^z_tot, with the same numbers to rounding. Returns an
+    NRGResult.
 
     beta_bar (default 0.75) sets the temperature of each shell; at
     Lambda = 4, 0.5, 0.75 and 1 give T_K within 1.4e-3 of each other. At Lambda = 2 take beta_bar = 1.5 with keep = 800: with
@@ -351,30 +406,20 @@ def kondo_nrg(n, J=0.2, Lambda=4.0, D=1.0, z=0.0, mesh="mean", B=0.0,
                                       mesh=mesh)
     need_sz = B != 0.0
     free_levels = _free_chain_levels(eps, t)
-    shell = _impurity_shell(B)
-    offset = 0.0
+    omega0 = np.sqrt(Lambda)*abs(t[0]) if n > 1 else D
+    shells = (_abelian_shells(eps, t, J, B, keep, omega0) if need_sz
+              else _multiplet_shells(eps, t, J, keep, omega0))
     rows = {k: [] for k in ("N", "T", "omega", "E0", "Tchi_tot", "Tchi_free",
                             "S_tot", "S_free", "Sz_imp", "nkept")}
-    full = None
-    for N in range(n):
-        if N == 0:
-            omega = np.sqrt(Lambda)*abs(t[0]) if n > 1 else D
-            shell, full, e0 = _step(shell, eps[0], J, "kondo", keep, omega,
-                                    need_sz, not need_sz)
-        else:
-            omega = abs(t[N-1])
-            shell, full, e0 = _step(shell, eps[N], t[N-1], "hop", keep, omega,
-                                    need_sz, not need_sz)
-        offset += e0
+    for N, (omega, offset, states, nkept, members) in enumerate(shells):
         beta = beta_bar/omega
         Z, m1, m2, eav, szi = 0.0, 0.0, 0.0, 0.0, 0.0
-        for lab, (e, szd) in full.items():
+        for g, sz, sz2, e, szd in states:
             w = np.exp(-beta*e)
-            sz = 0.5*lab[1]
-            Z += np.sum(w)
+            Z += g*np.sum(w)
             m1 += sz*np.sum(w)
-            m2 += sz*sz*np.sum(w)
-            eav += np.sum(w*e)
+            m2 += sz2*np.sum(w)
+            eav += g*np.sum(w*e)
             if need_sz:
                 szi += np.sum(w*szd)
         m1, m2, eav, szi = m1/Z, m2/Z, eav/Z, szi/Z
@@ -388,16 +433,15 @@ def kondo_nrg(n, J=0.2, Lambda=4.0, D=1.0, z=0.0, mesh="mean", B=0.0,
         rows["S_tot"].append(beta*eav + np.log(Z))
         rows["S_free"].append(sfree)
         rows["Sz_imp"].append(szi)
-        rows["nkept"].append(sum(len(e) for e in shell["E"].values()))
+        rows["nkept"].append(nkept)
     r = {k: np.array(v) for k, v in rows.items()}
     r["Tchi_imp"] = r["Tchi_tot"] - r["Tchi_free"]
     r["S_imp"] = r["S_tot"] - r["S_free"]
     r["chi_loc"] = -r["Sz_imp"]/B if need_sz else None
     if not need_sz:
         r["Sz_imp"] = None
-    labs = sorted(full)
-    r["spectrum"] = np.concatenate([full[l][0] for l in labs]) + offset
-    r["labels"] = [l for l in labs for _ in full[l][0]]
+    spectrum, r["labels"] = members()
+    r["spectrum"] = spectrum + offset
     return NRGResult(J=J, Lambda=Lambda, D=D, z=z, mesh=mesh, B=B, keep=keep,
                      beta_bar=beta_bar, **r)
 

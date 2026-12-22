@@ -231,7 +231,9 @@ def wilson_chain(n, Lambda=2.0, band=(-1.0, 1.0), dos=None, nint=None, z=0.0,
     states dos (flat if None, normalized here), twist z and mesh ("mean"
     or "zp", see star_levels). On mesh="mean" the impurity sees the
     low-energy density of states rho/A_Lambda; on mesh="zp" it sees rho,
-    averaged over z, for the flat band and for any dos.
+    averaged over z, for the flat band and for any dos. A chain has at most
+    as many sites as the star has levels (star_levels), a finite number for
+    a dos with a gap at the Fermi level; more sites raise.
 
     The same chain describes a BCS band with s-wave gap Delta: the
     pairing Delta sum_k (c^dag_{k up} c^dag_{-k dn} + h.c.) is diagonal in
@@ -245,8 +247,12 @@ def wilson_chain(n, Lambda=2.0, band=(-1.0, 1.0), dos=None, nint=None, z=0.0,
         nint = n + 20 # site n probes the intervals around m ~ n/2
     xi, w = star_levels(Lambda=Lambda, band=band, dos=dos, nint=nint, z=z,
                         mesh=mesh)
-    if 2*len(xi) < n:
-        raise ValueError("not enough intervals for %d sites, raise nint" % n)
+    if len(xi) < n: # xi holds the levels of both sides of the band
+        raise ValueError("a star of %d levels gives a Wilson chain of at most "
+                         "%d sites, got n=%d: raise nint, or take a shorter "
+                         "chain when dos vanishes near the Fermi level, whose "
+                         "number of levels nint does not raise"
+                         % (len(xi), len(xi), n))
     V = np.zeros((len(xi), n))
     V[:, 0] = np.sqrt(w)
     eps, t = np.zeros(n), np.zeros(max(n-1, 0))

@@ -39,14 +39,14 @@ def test_subgap_energies_refuses_several_spins():
 def test_tip_convolution_is_not_shifted_by_half_a_step():
     """The grid point w = 0 had full weight on one side, so a flat sample
     gave rho_tip(V + dw/2): 8.75 at V = +0.30 and 0 at V = -0.30, next to
-    the coherence peak of the tip at 0.303. It now gives the mean of
-    rho_tip(V + dw/2) and rho_tip(V - dw/2), the midpoint rule, and the
-    curve of a flat sample is symmetric in V."""
+    the coherence peak of the tip at 0.303. The curve of a flat sample is
+    symmetric in V, and it is the exact mean of rho_tip over one grid
+    step around V."""
     es = np.linspace(-1.0, 1.0, 201)
     dw, Dt = es[1] - es[0], 0.303
     Vs = np.array([-0.30, 0.30, -0.31, 0.31, -0.5, 0.5])
     _, g = ysr.tip_convolution(es, np.ones(len(es)), Dt, Vs=Vs)
     for i in (0, 2, 4):
         assert g[i] == pytest.approx(g[i + 1], rel=1e-10)
-    mid = 0.5*(ysr.bcs_dos(Vs + dw/2, Dt) + ysr.bcs_dos(Vs - dw/2, Dt))
-    assert np.allclose(g, mid, rtol=1e-8)
+    F = lambda v: np.sign(v)*np.sqrt(np.maximum(v*v - Dt*Dt, 0.0))
+    assert np.allclose(g, (F(Vs + dw/2) - F(Vs - dw/2))/dw, rtol=1e-8)

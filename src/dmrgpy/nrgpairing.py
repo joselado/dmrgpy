@@ -307,6 +307,24 @@ site of each lead (_junction_start), so the bond of lead c,
 (i tD_c/2) sum_s (d^dag_cs f_c0s - h.c.), is a static observable of
 shell 0, whose expectation value by the full density matrix is
 dF/dphi_c, the Josephson current in units of 2e/hbar.
+
+The charge rotation of a junction (josephson_current). With one sign
+s = +1 or -1 per orbital and per site, opposite at the two ends of every
+hopping, T^+ = sum s f^dag_up f^dag_dn and T^z = sum (n - 1)/2 are a
+charge SU(2) that leaves every hopping as it is. The rotation by pi/2
+about x, T^y -> T^z and T^z -> -T^y, turns the pairing of a site into
+
+    Delta f^dag_up f^dag_dn + h.c. ->
+        Re(Delta) (f^dag_up f^dag_dn + h.c.) - s Im(Delta) (n - 1),
+
+and the current of the bond of lead c into
+
+    (tD_c s_c/2) (d^dag_up f^dag_dn + f^dag_up d^dag_dn + h.c.),
+
+s_c the sign of d_c, both real. So when the cluster commutes with the
+rotation (_charge_signs) and the bands are flat (eps_n = 0), the pass is
+real, with the same spectrum on every shell, the same cut and the same
+labels, and it takes 0.42 of the time of the complex one (keep 600).
 """
 
 import warnings
@@ -1098,7 +1116,9 @@ def _thermal_continuum(es, xi, side, weight, gap, T, b, omega0):
     the Fermi window are resolved; poles more than 8 b above the grid in
     ln xi carry no weight onto it and are left out. Biases beyond
     gap + THERMAL_FAR*T take A(V) itself, whose correction is of order
-    (T/xi)^2 there."""
+    (T/xi)^2 there. When every bias of the window is further than
+    THERMAL_WINDOW*T below the edge the continuum is out of its reach, and
+    the result is 0."""
     es = np.asarray(es, dtype=float)
     out = _continuum_density(es, xi, side, weight, gap, b, omega0)
     near = np.abs(es) < gap + nrgspectral.THERMAL_FAR*T
@@ -1106,6 +1126,8 @@ def _thermal_continuum(es, xi, side, weight, gap, T, b, omega0):
         return out
     out[near] = 0.0
     top = float(np.max(np.abs(es[near]))) + nrgspectral.THERMAL_WINDOW*T
+    if top <= gap:
+        return out
     dw = T/CONT_POINTS
     w = gap + (np.arange(int(np.ceil((top - gap)/dw))) + 0.5)*dw
     xg = np.sqrt((w - gap)*(w + gap))
@@ -1892,6 +1914,14 @@ CURRENT_TOL = 0.1
 # which add to zero for the exact state, add to more than this share of the
 # largest of them (on a truncated run the sum is the sum of their errors)
 CURRENT_SUM_TOL = 1e-2
+# a sum or a change of currents below this share of the largest tD, the
+# scale of the bond operators, is rounding: the exact current vanishes at a
+# phase difference of 0 or pi, for a phase common to all leads and for one
+# lead, and a ratio of two such numbers says nothing
+CURRENT_ZERO = 1e-12
+PHASE_ROUNDING = 4.0*np.finfo(float).eps # |Im Delta|/|Delta| of a real gap
+PH_TOL = 1e-10 # of the charge rotation of a cluster: its residual, relative,
+# and the splitting of a level it may join, over the scale of the energies
 
 
 def _junction_leads(start, Delta, Gamma):
@@ -1957,6 +1987,75 @@ def _junction_sites(K, n, Lambda, D, z, mesh, wilson, step):
             dict(step="interleaved", channels=chan), step, chains)
 
 
+def _current_ratio(x, scale, tD):
+    """x/scale, a sum or a change x >= 0 of lead currents over the largest
+    current scale, and 0 when x is rounding, at most CURRENT_ZERO of the
+    largest hopping tD. A NaN stays one or gives inf, so it fails a bound."""
+    if x <= CURRENT_ZERO*float(np.max(np.abs(tD), initial=0.0)):
+        return 0.0
+    return x/scale if scale > 0.0 else np.inf
+
+
+def _charge_signs(start, D):
+    """The signs s_c of the orbitals d_c of the baths of a cluster shell
+    under a charge rotation that commutes with its H (module docstring),
+    or None when there is none. The generator X = T^x of the cluster is a
+    real symmetric matrix that keeps the labels, joins degenerate states
+    only (it commutes with H) and obeys, for every c,
+
+        [X, d_c dn] = (s_c/2) d^dag_c up,  [X, d_c up] = -(s_c/2) d^dag_c dn,
+
+    which is linear in X: it is solved by least squares for s_0 = +1 (a
+    common sign is a gauge) and each choice of the others, and accepted
+    when the residual is below PH_TOL. These relations are all that the
+    rotation of the junction needs, whatever orbitals the cluster has
+    besides the d_c. A cluster that is not particle-hole symmetric, or
+    whose sectors were cut by a window, has no solution."""
+    import itertools
+    from scipy.sparse.linalg import LinearOperator, lsqr
+    baths = nrgspectral._baths(start)
+    if any(np.iscomplexobj(M) for Fc in baths for b in Fc.values()
+           for M in b.values()):
+        return None
+    off, dim = {}, 0
+    for lab in sorted(start.E):
+        off[lab] = dim
+        dim += len(start.E[lab])
+    e = np.concatenate([start.E[lab] for lab in sorted(start.E)])
+    which = np.concatenate([np.full(len(start.E[lab]), k)
+                            for k, lab in enumerate(sorted(start.E))])
+    mask = ((which[:, None] == which[None, :])
+            & (np.abs(e[:, None] - e[None, :]) <= PH_TOL*max(np.ptp(e), D)))
+    d = [(_dense_blocks(Fc[1], off, dim), _dense_blocks(Fc[-1], off, dim))
+         for Fc in baths]
+    ops = [M for pair in d for M in pair]
+    n2 = dim*dim
+
+    def generator(x):
+        X = np.reshape(x, (dim, dim))
+        return 0.5*mask*(X + X.T)
+
+    def commutators(x):
+        X = generator(x)
+        return np.concatenate([(X @ M - M @ X).ravel() for M in ops])
+
+    def adjoint(y):
+        Y = np.reshape(y, (len(ops), dim, dim))
+        return generator(sum(y1 @ M.T - M.T @ y1
+                             for y1, M in zip(Y, ops))).ravel()
+    A = LinearOperator((len(ops)*n2, n2), matvec=commutators,
+                       rmatvec=adjoint, dtype=float)
+    size = max(float(np.max(np.abs(M))) for M in ops)
+    for rest in itertools.product((1.0, -1.0), repeat=len(d) - 1):
+        signs = (1.0,) + rest
+        rhs = np.concatenate([x.ravel() for s, (up, dn) in zip(signs, d)
+                              for x in (-0.5*s*dn.T, 0.5*s*up.T)])
+        x = lsqr(A, rhs, atol=1e-14, btol=1e-14, iter_lim=300)[0]
+        if np.max(np.abs(commutators(x) - rhs)) <= PH_TOL*size:
+            return np.array(signs)
+    return None
+
+
 def _dense_blocks(blocks, off, dim, dtype=float):
     """A dense matrix from its blocks {(out, in): M} between the labels of
     a shell, with the offsets off of each label."""
@@ -1967,7 +2066,7 @@ def _dense_blocks(blocks, off, dim, dtype=float):
     return M
 
 
-def _junction_start(start, Dl, tD, eps0, D):
+def _junction_start(start, Dl, tD, eps0, D, signs=None):
     """The start shell of a junction: the cluster of start (a shell of
     fermion_impurity_shell(parity=True), its eigenstates by label) and
     the first Wilson site of each of the K leads, in this order of the
@@ -1981,7 +2080,10 @@ def _junction_start(start, Dl, tD, eps0, D):
     the last sites of the K chains (F, F2, F3 = f_c0), the total S^+ when
     start has it (the route on multiplets), and the observables
     "current_c" = (i tD_c/2) sum_s (d^dag_cs f_c0s - h.c.), whose
-    expectation value is dE/dphi_c (josephson_current)."""
+    expectation value is dE/dphi_c (josephson_current). With signs, those
+    of _charge_signs, Dl and eps0 are the real pairings and the energies
+    of the rotated frame (module docstring), and the observables are the
+    rotated ones, real."""
     from . import nrgsu2
     K = len(Dl)
     labs = sorted(start.E)
@@ -2026,6 +2128,10 @@ def _junction_start(start, Dl, tD, eps0, D):
             H = H + tD[k]*(h + h.conj().T)
     obs = {}
     for k in range(K):
+        if signs is not None:
+            X = d[k][1].T @ f[k][-1].T + f[k][1].T @ d[k][-1].T
+            obs["current_%d" % k] = 0.5*signs[k]*tD[k]*(X + X.T)
+            continue
         X = sum(d[k][s].conj().T @ f[k][s] for s in (1, -1))
         obs["current_%d" % k] = 0.5j*tD[k]*(X - X.conj().T)
     ops = {name: cluster_op(_dense_blocks(blocks, off, dim))
@@ -2128,7 +2234,8 @@ def junction_poles(start, Delta, Gamma, tip=None, n=None, Lambda=4.0, D=0.5,
     (josephson_current), by the full density matrix at T; current_sum,
     the sum of the currents of all leads over the largest of them, zero
     for the exact state and the sum of their errors on a truncated run,
-    which warns above CURRENT_SUM_TOL (a lower bound of the errors: with
+    which warns above CURRENT_SUM_TOL and is 0 when it is rounding, below
+    CURRENT_ZERO of the largest tD (a lower bound of the errors: with
     three leads at keep 1600 it was 3e-3 for errors of 2 to 9%; the run
     at keep/2 of josephson_current sees them); E_gs, the
     ground energy of the last shell, an upper bound of the exact one
@@ -2184,13 +2291,15 @@ def _junction_fields(run):
     e_last = r.levels[-1]
     ground = min((e[0], lab) for lab, e in e_last.items() if len(e))[1]
     scale = float(np.max(np.abs(cur), initial=0.0))
+    # the constant of the frame of the run (_junction_run)
+    E_gs = float(r.E0[-1] + run["C"][r.nshells - 1])
     return dict(leads=dict(Delta=run["Delta"], Gamma=run["Gamma"],
                            tD=run["tD"], phase=np.angle(run["Delta"]),
                            gap=np.abs(run["Delta"])),
                 current=cur,
-                current_sum=(float(abs(np.sum(cur)))/scale if scale > 0.0
-                             else 0.0),
-                E_gs=float(r.E0[-1]), parity_gs=int(ground[0]) % 2,
+                current_sum=_current_ratio(float(abs(np.sum(cur))), scale,
+                                           run["tD"]),
+                E_gs=E_gs, parity_gs=int(ground[0]) % 2,
                 chains=run["chains"], site_channels=run["chan"],
                 step=run["step"], n=[len(c[0]) for c in run["chains"]],
                 eps=run["eps"], t=run["t"])
@@ -2198,13 +2307,19 @@ def _junction_fields(run):
 
 def _junction_run(start, names, Dl, G, n, Lambda, D, z, mesh, keep, T, su2,
                   step, wilson, stop_gap, kwargs, bins_per_decade=None,
-                  gap_bins=GAP_BINS):
+                  gap_bins=GAP_BINS, signs=None):
     """One NRG run of a junction (junction_poles) with the tip operators
     names (none for josephson_current): the start shell of the cluster
     and the first site of each lead (_junction_start), the rest of the
-    chains with their pairings, and the engine of Route B. Returns the
-    result, the chains and the stop."""
+    chains with their pairings, and the engine of Route B. A gap whose
+    imaginary part is rounding (phi = pi) is taken as real. signs
+    (_charge_signs, without tip operators only) runs a pairing with a
+    phase in the rotated frame of the module docstring, real, when every
+    chain is particle-hole symmetric to EPS_ROUNDING, whose eps_n are then
+    dropped. Returns the result, the chains, the stop and C, the constant
+    that every shell adds to the energies of the run."""
     K = len(Dl)
+    Dl = np.where(np.abs(Dl.imag) <= PHASE_ROUNDING*np.abs(Dl), Dl.real, Dl)
     gaps = np.abs(Dl)
     gap = float(np.min(gaps))
     if stop_gap is None and gap > 0.0 and "stop_omega" not in kwargs:
@@ -2226,9 +2341,23 @@ def _junction_run(start, names, Dl, G, n, Lambda, D, z, mesh, keep, T, su2,
         {x: start.shift[x] for x in names}, omega=D, info=start.info,
         F2=getattr(start, "F2", None), Sp=getattr(start, "Sp", None),
         F3=getattr(start, "F3", None))
-    st = _junction_start(st, Dl, tD, np.array([c[0][0] for c in chains]), D)
+    eps0 = np.array([c[0][0] for c in chains])
     rest = np.asarray(eps[K:], dtype=float)
-    delta = Dl[np.asarray(chan[K:], dtype=int)]
+    lead = np.asarray(chan[K:], dtype=int)
+    delta = Dl[lead]
+    C = np.zeros(len(rest) + 1)
+    if (signs is not None and not names and np.any(Dl.imag != 0.0)
+            and all(_eps_ratio(e, x, D) <= EPS_ROUNDING for e, x in chains)):
+        # site k of lead c has the sign -s_c (-1)^k
+        pos, stag = [0]*K, np.zeros(len(rest))
+        for j, c in enumerate(lead):
+            pos[c] += 1
+            stag[j] = signs[c]*(-1.0)**pos[c]
+        eps0, rest, delta = signs*Dl.imag, stag*Dl.imag[lead], delta.real
+        C = -np.sum(eps0) - np.concatenate([[0.0], np.cumsum(rest)])
+        st = _junction_start(st, Dl.real, tD, eps0, D, signs=signs)
+    else:
+        st = _junction_start(st, Dl, tD, eps0, D)
     kw = dict(kwargs)
     kw.setdefault("keep0", None)
     if np.any(gaps > 0.0) and len(rest):
@@ -2238,7 +2367,7 @@ def _junction_run(start, names, Dl, G, n, Lambda, D, z, mesh, keep, T, su2,
                 step_kw=step_kw, keep=keep, T=T, stop_omega=stop_omega,
                 delta=delta, **kw)
     return dict(result=r, gap=gap, stop_omega=stop_omega, stopped=stopped,
-                Delta=Dl, Gamma=G, tD=tD, chains=chains, chan=chan,
+                Delta=Dl, Gamma=G, tD=tD, chains=chains, chan=chan, C=C,
                 step=step, n=n, eps=eps, t=np.concatenate([tD, t]))
 
 
@@ -2382,7 +2511,10 @@ def josephson_current(start, Delta, Gamma, phases, lead=None, nz=None, n=None,
     every lead, without a difference of truncated energies (a truncated
     E_gs jumps by 1e-3 between phases 0.01 apart at keep 200, more than
     its slope). Without truncation it is dF/dphi_c of the finite chain,
-    exactly.
+    exactly. For a particle-hole symmetric cluster (a level at -U/2, a
+    bipartite cluster at half filling) on flat bands a charge rotation
+    makes the run at any phase real (module docstring, _charge_signs),
+    with the same current and energies to rounding.
 
     The accuracy. nz=None takes two twists for two leads and three for
     three: with the twists of the interleaved step (lead c at
@@ -2401,7 +2533,9 @@ def josephson_current(start, Delta, Gamma, phases, lead=None, nz=None, n=None,
     currents of all leads add to zero for the exact state (the cluster
     does not charge); on a truncated run their sum is the sum of their
     errors, and current_sum, its largest value over the phases and
-    meshes over the largest current, warns above CURRENT_SUM_TOL. The sum
+    meshes over the largest current, warns above CURRENT_SUM_TOL. Both are
+    0 when the sum or the change is rounding, below CURRENT_ZERO of the
+    largest tD, as where the exact current vanishes. The sum
     is a lower bound of the errors and the keep check the main one: with
     three leads at keep 1600 and z = 0 the sum was 3e-3 for errors of 2
     to 9%. At the defaults keep_change and current_sum were 3e-3 and
@@ -2440,13 +2574,16 @@ def josephson_current(start, Delta, Gamma, phases, lead=None, nz=None, n=None,
     cur = np.zeros((len(zs), len(phases), K))
     E = np.zeros((len(zs), len(phases)))
     par = np.zeros((len(zs), len(phases)), dtype=int)
-    routes, sums = set(), []
+    routes, sums, tD = set(), [], 0.0
+    signs = _charge_signs(start, D)
     for a, zk in enumerate(zs):
         for i, p in enumerate(phases):
             Dk = Dl.copy()
             Dk[lead] = gaps[lead]*np.exp(1j*p)
             run = _junction_run(start, [], Dk, G, n, Lambda, D, zk, mesh,
-                                keep, T, su2, step, wilson, stop_gap, {})
+                                keep, T, su2, step, wilson, stop_gap, {},
+                                signs=signs)
+            tD = max(tD, float(np.max(np.abs(run["tD"]))))
             fields = _junction_fields(run)
             cur[a, i] = fields["current"]
             E[a, i], par[a, i] = fields["E_gs"], fields["parity_gs"]
@@ -2458,8 +2595,8 @@ def josephson_current(start, Delta, Gamma, phases, lead=None, nz=None, n=None,
                current_z=cur, E_gs=E,
                parity=par, z=zs, su2=routes == {True}, keep_change=None,
                parity_change=None,
-               current_sum=(max(sums)/scale if scale > 0.0 and sums
-                            else 0.0),
+               current_sum=(_current_ratio(float(np.max(sums)), scale, tD)
+                            if sums else 0.0),
                leads=dict(Delta=Dl, Gamma=G, gap=gaps, lead=lead))
     if keep_check and keep is not None:
         with warnings.catch_warnings(): # the check run warns through out
@@ -2471,9 +2608,8 @@ def josephson_current(start, Delta, Gamma, phases, lead=None, nz=None, n=None,
                 keep_check=False, info=True)
         # mesh by mesh and lead by lead: the errors of the meshes have
         # both signs, and their mean hid an error of three leads (0.06)
-        if scale > 0.0:
-            out["keep_change"] = float(np.max(np.abs(
-                cur - half["current_z"])))/scale
+        out["keep_change"] = _current_ratio(float(np.max(np.abs(
+            cur - half["current_z"]), initial=0.0)), scale, tD)
         out["parity_change"] = int(np.sum(par != half["parity"]))
     kc, cs = out["keep_change"], out["current_sum"]
     bad = []

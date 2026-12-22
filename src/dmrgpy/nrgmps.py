@@ -1227,7 +1227,10 @@ def head_tail_poles(fc, m=4, k0=None, n_tail=None, keep=800, T=0.0, U=0.0,
     and N4).
 
     The head is fc solved in its sector (head_state(fc, Nf, Sz), skipped
-    with solved=True, when fc is already such a state). Its left basis at
+    with solved=True, when fc is already such a state). fc must hold the
+    Hamiltonian its builder set (ysr.check_built_hamiltonian): the field,
+    which decides 2Sz and the flip average, and the chain of the tail are
+    read from the record of the builder. Its left basis at
     the Wilson site k0 (default the m-th site before the last one of fc)
     becomes the start shell of an NRG (handover_shell), which runs on the
     Wilson sites after k0 of the same mesh (tail_chain: up to n_tail
@@ -1305,13 +1308,16 @@ def head_tail_poles(fc, m=4, k0=None, n_tail=None, keep=800, T=0.0, U=0.0,
     is broadened. A chain without derivatives (a chain given by hand and
     no wilson_tail_dz) warns and every pole takes r = 1."""
     import warnings
-    from .ysr import tunneling_operators
+    from .ysr import check_built_hamiltonian, tunneling_operators
     from .ysrtk import zaverage
     if fc.itensor_version not in ("python", 3):
         raise NotImplementedError("head_tail_poles: itensor_version=\"python\""
                                   " or 3, got %r" % (fc.itensor_version,))
     if getattr(fc, "Delta_sc", 0.0) != 0.0:
         raise ValueError("head_tail_poles: a normal metal only (Delta = 0)")
+    # the sector, the flip average and the tail come from the record
+    check_built_hamiltonian(fc, "the NRG tail of a DMRG head "
+                            "(head_tail_poles)")
     if symmetric not in (True, False, "auto"):
         raise ValueError("symmetric must be True, False or \"auto\", got %r"
                          % (symmetric,))
@@ -1722,9 +1728,9 @@ def get_stm_spectrum(fc, es, U=0.0, head="dmrg", nz=1, b=None, omega0=None,
                              % (", ".join(bad), "is" if len(bad) == 1
                                 else "are", "it" if len(bad) == 1
                                 else "them"))
-    if head == "exact": # the start shell is built from the record
-        from .ysr import check_built_hamiltonian
-        check_built_hamiltonian(fc, "submode=\"NRG\" with head=\"exact\"")
+    # the exact head and the tail of a DMRG head read the record
+    from .ysr import check_built_hamiltonian
+    check_built_hamiltonian(fc, "submode=\"NRG\" with head=%r" % head)
     if b is None:
         b = 0.8 if nz == 1 else (0.6 if nz < 4 else 0.4)
     ns, wil = _layout(fc)
