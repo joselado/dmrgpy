@@ -61,7 +61,8 @@ def test_cvm_value_equals_b_formed_at_cvm_maxm(backend):
     # the default b of cvm_correction_vector
     own = cvm.cvm_correction_vector(sc, B, B, OMEGA, ETA, tol=sc.cvm_tol,
                                     max_it=int(sc.cvm_nit))[0]
-    # the public route
+    # the public route, on the solver that has this right-hand side
+    sc.cvm_solver = "cg"
     _, y = sc.get_dynamical_correlator(submode="CVM", name=(B, B),
                                        es=[OMEGA], delta=ETA)
     for value in (own, y[0]):

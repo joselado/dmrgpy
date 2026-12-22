@@ -1,4 +1,5 @@
-"""submode="CVM_explicit" on itensor_version="python" and 3: the direct
+"""submode="CVM_explicit", and submode="CVM" at its default
+chain.cvm_solver="direct", on itensor_version="python" and 3: the direct
 solve of the resolvent,
 
     (z - H) y = B|GS>,   z = E0 + omega +- i*delta,
@@ -35,8 +36,8 @@ What sets it apart from applyinverse, which this submode used before:
   both backends.
 
 A conserved sector, an operator given as toMPO() output, and the other
-backends keep the route through applyinverse, with a warning on
-"python" and v3 naming the switch.
+backends keep the route through applyinverse (the conjugate gradient for
+submode="CVM"), with a warning on "python" and v3 naming the switch.
 """
 
 import warnings
@@ -90,8 +91,10 @@ def applies(self, A, B):
     return True, None
 
 
-def dynamical_correlator(self, A, B, es, delta, info=False):
-    """The direct solve, see the module docstring. Returns (es, C) with C
+def dynamical_correlator(self, A, B, es, delta, info=False,
+                         submode="CVM_explicit"):
+    """The direct solve, see the module docstring; submode is the name the
+    warnings give. Returns (es, C) with C
     complex, or (es, C, rep) for info=True, rep a dict of lists with one
     entry per frequency (INFO_KEYS) plus "omega", "solves_per_frequency",
     "symmetry" ("adjoint", "conjugation" or None), "tol", "cvm_maxm" and
@@ -128,7 +131,7 @@ def dynamical_correlator(self, A, B, es, delta, info=False):
     # skips a site (2026-12-18b audit); v3 counts one its certificate
     # refused, "python" warns itself
     from .pyitensor.gse import warn_session_rejections
-    warn_session_rejections(self._session, "CVM_explicit")
+    warn_session_rejections(self._session, submode)
     recs = [dict(r) for r in recs]
     nw = len(es)
     out = []
@@ -179,7 +182,7 @@ def dynamical_correlator(self, A, B, es, delta, info=False):
         rep["converged"].append(bool(exact and (
             (not swept) or (est <= tol and change is not None and
                             change <= SWEEP_FRACTION * tol))))
-    _warn(self, es, rep, tol, maxm, nsweeps)
+    _warn(submode, es, rep, tol, maxm, nsweeps)
     out = np.array(out, dtype=complex)
     if info:
         rep["omega"] = list(es)
@@ -230,7 +233,7 @@ def conjugation_symmetry(self, A, B, wf, tol):
     return None
 
 
-def _warn(self, es, rep, tol, maxm, nsweeps):
+def _warn(submode, es, rep, tol, maxm, nsweeps):
     """One warning per cause and per call, for the frequencies where the
     certificate is above the tolerance."""
     est = rep["estimated_error"]
@@ -238,13 +241,13 @@ def _warn(self, es, rep, tol, maxm, nsweeps):
     if bad:
         worst = max(bad, key=lambda k: est[k])
         warnings.warn(
-            "CVM_explicit: the estimated relative error of the weight from "
+            "%s: the estimated relative error of the weight from "
             "the bond dimension of the correction vector (100 times the "
             "discarded weight of the last sweep) is above "
             "cvm_weight_tol=%g at %d of %d frequencies, up to %.2g at "
             "omega=%.4g; raise chain.cvm_maxm (now %d). The weights are "
-            "returned uncertified." % (tol, len(bad), len(est), est[worst],
-                                       es[worst], maxm),
+            "returned uncertified." % (submode, tol, len(bad), len(est),
+                                       est[worst], es[worst], maxm),
             RuntimeWarning, stacklevel=4)
     ch = rep["change"]
     lim = SWEEP_FRACTION * tol
@@ -253,9 +256,9 @@ def _warn(self, es, rep, tol, maxm, nsweeps):
     if slow:
         worst = max(slow, key=lambda k: np.inf if ch[k] is None else ch[k])
         warnings.warn(
-            "CVM_explicit: the weight still changed by %s between the last "
+            "%s: the weight still changed by %s between the last "
             "two sweeps at %d of %d frequencies (omega=%.4g), above %g, a "
             "tenth of cvm_weight_tol; raise chain.inverse_nsweeps (now %d)."
-            % ("n/a" if ch[worst] is None else "%.2g" % ch[worst], len(slow),
-               len(ch), es[worst], lim, nsweeps),
+            % (submode, "n/a" if ch[worst] is None else "%.2g" % ch[worst],
+               len(slow), len(ch), es[worst], lim, nsweeps),
             RuntimeWarning, stacklevel=4)

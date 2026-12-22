@@ -4,7 +4,7 @@ from . import operatornames
 
 
 def dynamical_correlator(self,es=np.linspace(-1.,10,100),
-        delta=1e-1,name=None,N=8,nkry=20,i=0,j=0):
+        delta=1e-1,name=None,N=8,nkry=None,i=0,j=0):
     """
     Compute the dynamical correlator using the root-N Krylov-space
     correction-vector method (Nocera & Alvarez, arXiv:2204.03165).
@@ -44,6 +44,12 @@ def dynamical_correlator(self,es=np.linspace(-1.,10,100),
     gradient already relies on -- at the cost of every Lanczos step
     costing a full (truncated) MPO application rather than a cheap local
     tensor contraction.
+
+    nkry is the Krylov dimension of each of the N steps. None (the
+    default) starts at 20 and grows it at each frequency until the
+    resolvent moves by less than algebra/rootn.py's KRYLOV_TOL, up to
+    KRYLOV_CAP; a given value is kept. The call warns, naming nkry, at the
+    frequencies where the resolvent is not converged in it.
     """
     if delta<0.0: raise ValueError("delta must be non-negative, got %s" % delta)
     # <GS|A(...)B|GS>, A used as-is (no dagger), matching cvm.py's /
@@ -60,16 +66,82 @@ def dynamical_correlator(self,es=np.linspace(-1.,10,100),
     # fixed for TD and TDZ; the same **kwargs accepted a misspelled nkry.
     A,B = operatornames.str2MO(self,name,i=i,j=j)
     wf0 = self.get_gs() # ground state (also sets self.e0)
-    Hmpo = self.toMPO(self.hamiltonian) # built once, shared across frequencies/steps
-    # the first of the N steps starts from B|GS> at every frequency and for
-    # both signs of eta, so its Lanczos basis is built once
-    seed = _seed_basis(self,Hmpo,B*wf0,nkry)
-    out = []
-    for e in es:
-        o = rootn_correction_vector(self,A,B,e,delta,wf0=wf0,Hmpo=Hmpo,
-                N=N,nkry=nkry,seed=seed)
-        out.append(o)
+    out,ks,changes = _curve(self,A,B,es,delta,N,nkry,wf0)
+    _warn_nkry(es,ks,changes,nkry)
     return es,np.array(out)
+
+
+# The largest Krylov dimension nkry=None reaches here: a step costs a
+# truncated MPO application and a sum of every vector so far, so the cost
+# grows up to quadratically
+KRYLOV_CAP = 60
+# On MPS the value is checked against a smaller space, which costs half of
+# the pass, and not against a larger one as on ED
+KRYLOV_CHECK = 0.7
+
+
+def _warn_nkry(es,ks,changes,nkry):
+    from .algebra.rootn import warn_unconverged
+    warn_unconverged(es,ks,changes,nkry,KRYLOV_CAP,"submode='CVM' (where "
+            "maxm truncates the Krylov vectors, raise it too)",stacklevel=4)
+
+
+def _curve(self,A,B,es,eta,N,nkry,wf0,Hmpo=None,seed=None):
+    """The correlator at the frequencies es, with the Krylov dimension and
+    the change of the resolvent at each (converged_resolvent). `seed` is
+    a _seed_basis of B|GS> the caller already has."""
+    from .algebra.rootn import converged_resolvent
+    if Hmpo is None: Hmpo = self.toMPO(self.hamiltonian) # shared by all
+    phi = B*wf0 if seed is None else seed[0]
+    if not abs(phi.dot(phi))>0.: # B|GS> = 0
+        return [0j for e in es],[0 for e in es],[0. for e in es]
+    # The first of the N steps starts from B|GS> at every frequency and for
+    # both signs of eta, so its Lanczos basis is shared. A basis of size k
+    # is the start of every larger one bit for bit (_seed_basis opens its
+    # own stream of draws), so a value does not depend on the grid.
+    seeds = {} if seed is None else {len(seed[3]):seed}
+    def seed_of(k):
+        big = [m for m in seeds if m>=k]
+        if not big:
+            seeds[k] = _seed_basis(self,Hmpo,phi,k)
+            big = [k]
+        v,nrm,Q,alphas,betas = seeds[min(big)]
+        return v,nrm,Q[:k],alphas[:k],betas[:k-1]
+    s = _mirror_sign(self,A,B,wf0)
+    out,ks,changes = [],[],[]
+    for e in es:
+        def solve(k,eta=eta):
+            return _resolvent(self,A,e,eta,N,k,wf0,Hmpo,seed_of(k))
+        gp,k,change = converged_resolvent(solve,nkry,KRYLOV_CAP,
+                                          KRYLOV_CHECK) # retarded
+        gm = s*np.conj(gp) if s is not None else solve(k,-eta)[0] # advanced
+        out.append(1j*(gp-gm)/(2.*np.pi))
+        ks.append(k); changes.append(change)
+    return out,ks,changes
+
+
+# The tolerance conjugation_symmetry takes here: the imaginary part of the
+# state is at most a twentieth of it
+MIRROR_TOL = 1e-5
+
+
+def _mirror_sign(self,A,B,wf0):
+    """The sign s of G(z*) = s conj(G(z)), None when it is not proven: 1
+    for a Hermitian H and an adjoint pair, and conjugation_symmetry's for
+    a problem that is real in the site basis (cvmexplicit.py). Then the
+    pass at -i*eta repeats the one at +i*eta with conjugate coefficients,
+    since the Lanczos matrix of every seed is real."""
+    from .multioperator import MultiOperator
+    from .multioperatortk import canonical
+    if type(A) is not MultiOperator or type(B) is not MultiOperator:
+        return None
+    if not self.is_hermitian(self.hamiltonian): return None
+    if canonical.is_dagger_pair(A,B): return 1
+    # conjugating a state of a conserved sector reverses its charges
+    if getattr(self,"conserved_sector",None): return None
+    if type(self.hamiltonian) is not MultiOperator: return None
+    from .cvmexplicit import conjugation_symmetry
+    return conjugation_symmetry(self,A,B,wf0,MIRROR_TOL)
 
 
 def _seed_basis(self,Hmpo,v,nkry):
@@ -98,9 +170,17 @@ def rootn_resolvent(self,A,B,omega,eta,N=8,nkry=20,wf0=None,Hmpo=None,
         from . import mpsinterop
         wf0 = mpsinterop.native(self,wf0)
     if Hmpo is None: Hmpo = self.toMPO(self.hamiltonian)
-    e0 = self.e0
     if seed is None: seed = _seed_basis(self,Hmpo,B*wf0,nkry)
+    return _resolvent(self,A,omega,eta,N,nkry,wf0,Hmpo,seed)[0]
+
+
+def _resolvent(self,A,omega,eta,N,nkry,wf0,Hmpo,seed):
+    """(G, ||A x||, exact) of the recursion from `seed`, x its last vector
+    and exact when every step closed on an invariant subspace
+    (algebra/rootn.py's converged_resolvent)"""
+    e0 = self.e0
     v = seed[0] # phi = O_j|GS>, the p=0 seed
+    exact = True
     # One generator for the sketched applies and sums of the N steps
     # (sketchstream.py), seeded again for every resolvent: a stream over
     # the frequencies would make the value at one frequency depend on the
@@ -109,12 +189,14 @@ def rootn_resolvent(self,A,B,omega,eta,N=8,nkry=20,wf0=None,Hmpo=None,
     from .sketchstream import sketch_stream
     with sketch_stream(self):
         for p in range(N):
-            v = _apply_fractional_resolvent_mps(self,Hmpo,v,omega,e0,eta,N,
-                    nkry,basis=seed[1:] if p==0 else None)
-    return wf0.dot(A*v) # <GS|A|x>
+            v,m = _apply_fractional_resolvent_mps(self,Hmpo,v,omega,e0,eta,
+                    N,nkry,basis=seed[1:] if p==0 else None)
+            exact = exact and m<nkry
+    w = A*v
+    return wf0.dot(w),float(np.sqrt(abs(w.dot(w)))),exact # <GS|A|x>
 
 
-def rootn_correction_vector(self,A,B,omega,eta,N=8,nkry=20,
+def rootn_correction_vector(self,A,B,omega,eta,N=8,nkry=None,
         wf0=None,Hmpo=None,seed=None):
     """
     Dynamical correlator of the pair (A,B) at frequency `omega`, in
@@ -123,46 +205,25 @@ def rootn_correction_vector(self,A,B,omega,eta,N=8,nkry=20,
     i*(G^R-G^A)/(2*pi) = sum_n M_n*eta/(pi*((omega-D_n)^2+eta^2)),
     with M_n = <GS|A|n><n|B|GS>.
 
-    Both resolvents are computed, at +i*eta and -i*eta, which is why this
-    runs the root-N recursion twice -- exactly as algebra/rootn.py's ED
-    implementation of the same submode does, and for the same reason.
-    There is no shortcut: unlike the correction-vector method (cvm.py),
-    whose linear system for -eta is the same system with the right-hand
-    side negated, the root-N recursion applies a *function* of H, so the
-    -eta pass genuinely re-seeds N new Lanczos subspaces. Nor does
-    conjugation help, since conj(G^R_{A,B}) = G^A_{B^dag,A^dag} is the
-    advanced resolvent of a *different* operator pair; it collapses to
-    G^A_{A,B} only for A = B^dag, which is precisely the case in which
-    the two conventions already coincide.
+    G^A is the recursion at -i*eta. Where _mirror_sign proves
+    G^A = s conj(G^R), an adjoint pair or a problem that is real in the
+    site basis, one pass gives both. Any other pair takes the two passes:
+    the recursion applies a *function* of H, so unlike the linear system
+    of cvm.py the advanced resolvent does not come out of the retarded
+    one, and -Im(G^R)/pi alone equals the density only for real M_n (on a
+    4-site complex-hopping chain with A = Cdag_0, B = C_2 it is
+    5.720e-01 away, on a peak of 0.6135).
 
-    This used to return -Im(G^R)/pi from the +eta pass alone, half the
-    work, which equals the above only for real M_n (i.e. A = B^dag) and
-    otherwise carries a dispersive term whose principal-value tails break
-    the integral dw = <GS|A B|GS> sum rule. Measured on a 4-site
-    complex-hopping fermionic chain with A = Cdag_0, B = C_2: the
-    mode="DMRG" answer sat 5.720e-01 away from the complex density (on a
-    correlator peak of 0.6135) and 4.8e-08 from the old convention, i.e.
-    submode="ROOTN" returned a different observable depending on `mode`,
-    while mode="ED" submode="ROOTN" was already 7.9e-16 from the density.
-    With both passes it is 8.2e-07 from the density on that pair (at
-    N=6/nkry=16), i.e. on the convention up to this route's own
-    MPS/Lanczos error. For A = B^dag nothing moves at all -- and the
-    returned value is then exactly real, not merely real to roundoff,
-    whenever H is real: the -eta pass is the bitwise complex conjugate of
-    the +eta one, so 1j*(gp-conj(gp))/(2*pi) has an identically zero
-    imaginary part. (2026-09 audit, finding #5.)
+    nkry as in dynamical_correlator.
     """
     if wf0 is None: wf0 = self.get_gs()
     else: # a state of another backend, chain or storage
         from . import mpsinterop
         wf0 = mpsinterop.native(self,wf0)
-    if Hmpo is None: Hmpo = self.toMPO(self.hamiltonian)
-    if seed is None: seed = _seed_basis(self,Hmpo,B*wf0,nkry)
-    gp = rootn_resolvent(self,A,B,omega,eta,N=N,nkry=nkry,
-            wf0=wf0,Hmpo=Hmpo,seed=seed) # retarded
-    gm = rootn_resolvent(self,A,B,omega,-eta,N=N,nkry=nkry,
-            wf0=wf0,Hmpo=Hmpo,seed=seed) # advanced
-    return 1j*(gp-gm)/(2.*np.pi)
+    out,ks,changes = _curve(self,A,B,[omega],eta,N,nkry,wf0,Hmpo=Hmpo,
+                            seed=seed)
+    _warn_nkry([omega],ks,changes,nkry)
+    return out[0]
 
 
 # The passes of classical Gram-Schmidt in each Lanczos step of the one-sum
@@ -252,7 +313,7 @@ def _lanczos_basis_mps(self,Hmpo,v,nkry):
 
 def _apply_fractional_resolvent_mps(self,Hmpo,v,omega,e0,eta,N,nkry,
         basis=None):
-    """Apply (omega-H+e0+i*eta)^{1/N} to the MPS v, approximated within a
+    """Apply (omega-H+e0+i*eta)^{-1/N} to the MPS v, approximated within a
     Lanczos subspace of dimension nkry seeded by v itself -- same
     recipe/derivation as algebra/rootn.py's apply_fractional_resolvent,
     operating on MPS objects instead of numpy vectors.
@@ -266,9 +327,9 @@ def _apply_fractional_resolvent_mps(self,Hmpo,v,omega,e0,eta,N,nkry,
     quadrant, where arg(z) is in (-pi,-pi/2). Confirmed numerically on a
     4-site complex-hopping chain: the two-pass result agrees with
     algebra/rootn.py's exact ED answer to 8.2e-07 at N=6/nkry=16, the
-    ordinary MPS/Lanczos error of this route (see
-    rootn_correction_vector's docstring), not the ~0.5 a wrong sheet
-    would give.
+    ordinary MPS/Lanczos error of this route, not the ~0.5 a wrong sheet
+    would give. Returns the MPS and the dimension of the basis, below nkry
+    when it closed on an invariant subspace.
 
     `basis` is (norm of v, Q, alphas, betas) when the Lanczos basis of v is
     already built (_seed_basis)."""
@@ -289,7 +350,7 @@ def _apply_fractional_resolvent_mps(self,Hmpo,v,omega,e0,eta,N,nkry,
     gamma = f*gamma
     coords = V@gamma
     if _one_sum_applies(self) and m>1:
-        return _weighted_sum(self,Q,coords)
+        return _weighted_sum(self,Q,coords),m
     vnew = coords[0]*Q[0]
     for i in range(1,m): vnew = vnew + coords[i]*Q[i]
-    return vnew
+    return vnew,m

@@ -8,10 +8,24 @@ def dynamical_correlator(self,es=np.linspace(0.,10.0,100),
     """
     Compute the dynamical correlator using CVM method in DMRG.
 
-    Everything that does not depend on the frequency is hoisted out of
-    the loop over es (operator resolution, the ground state, and the
-    right-hand side b = -eta*B|GS>, which cvm_correction_vector's linear
-    system shares across all frequencies). Each frequency point is
+    chain.cvm_solver picks the solver of the linear system:
+
+    - "direct" (the default): the two-site sweeps on (z-H) y = B|GS> of
+      cvmexplicit.py, the solve of submode="CVM_explicit", with its
+      certificate and its warnings. On "python" and v3, without a
+      conserved sector, for operators given as MultiOperators. Any other
+      call takes the conjugate gradient, with a warning on "python" and
+      v3 (cvmexplicit.applies).
+    - "cg": the global conjugate gradient below, on every backend. Under
+      truncation it stops far from the solution: 1.1 of the peak off on 12
+      sites at maxm=30, where the direct solve is 1e-5 off.
+    - "variational": dynamical_correlator_ddmrg, for an adjoint pair.
+
+    The rest is about the conjugate gradient. Everything that does not
+    depend on the frequency is hoisted out of the loop over es (operator
+    resolution, the ground state, and the right-hand side b = -eta*B|GS>,
+    which cvm_correction_vector's linear system shares across all
+    frequencies). Each frequency point is
     solved independently from the same cold start -- warm-starting a
     point's CG from the previous point's correction vector was tried and
     measured to be actively harmful (on a 12-site Heisenberg chain it
@@ -19,8 +33,9 @@ def dynamical_correlator(self,es=np.linspace(0.,10.0,100),
     cold start reached, shifting the correlator by ~50%), so it is
     deliberately not done.
 
-    info=True also returns a dict as a third element: for the global CG
-    the iterations and the residual per frequency, for
+    info=True also returns a dict as a third element, "solver" in it: for
+    the direct solve the record of cvmexplicit.dynamical_correlator, for
+    the global CG the iterations and the residual per frequency, for
     cvm_solver="variational" the operator check, the local solves, those
     at the cap and those with negative curvature, W per sweep, the cost,
     and the certificate "truncation_loss" with "b_norm_lost" (see
@@ -35,6 +50,15 @@ def dynamical_correlator(self,es=np.linspace(0.,10.0,100),
         return dynamical_correlator_ddmrg(self,A,B,es=es,delta=delta,
                                           info=info)
     if solver=="variational": _warn_variational_fallback(self,A,B)
+    if solver=="direct":
+        from . import cvmexplicit
+        direct,why = cvmexplicit.applies(self,A,B)
+        if direct:
+            out = cvmexplicit.dynamical_correlator(self,A,B,es,delta,
+                                                   info=info,submode="CVM")
+            if info: out[2]["solver"] = "direct"
+            return out
+        if why is not None: _warn_direct_fallback(self,why)
     wf0 = self.get_gs() # computes or returns the cached GS; also sets self.e0
     # sweep parameters used both by b below and by every CG solve
     with _cvm_sweep_params(self):
@@ -58,17 +82,18 @@ def dynamical_correlator(self,es=np.linspace(0.,10.0,100),
 
 
 
-CVM_SOLVERS = ("cg","variational")
+CVM_SOLVERS = ("direct","cg","variational")
 
 
 def resolve_cvm_solver(self):
-    """chain.cvm_solver, checked: "cg" or "variational", anything else
-    raises ValueError (it used to run the conjugate gradient for every
-    value but "variational", a misspelling included)."""
-    s = getattr(self,"cvm_solver","cg")
+    """chain.cvm_solver, checked: "direct" (the default), "cg" or
+    "variational", anything else raises ValueError (it used to run the
+    conjugate gradient for every value but "variational", a misspelling
+    included)."""
+    s = getattr(self,"cvm_solver","direct")
     if not (isinstance(s,str) and s in CVM_SOLVERS):
-        raise ValueError("cvm_solver must be 'cg' or 'variational', got "
-                         +repr(s))
+        raise ValueError("cvm_solver must be 'cg' or 'variational', or "
+                         "'direct' for the default sweeps, got "+repr(s))
     return s
 
 
@@ -105,10 +130,14 @@ def check_resolvent_call(self,submode,**kwargs):
     their direct callers."""
     if "delta" in kwargs: check_delta(kwargs["delta"])
     correction_vector_maxm(self)
-    if submode=="CVM": resolve_cvm_solver(self)
+    from .cvmexplicit import weight_tolerance
+    if submode=="CVM":
+        if resolve_cvm_solver(self)=="direct" and \
+                self.itensor_version in ("python",3):
+            inverse_nsweeps(self)
+            weight_tolerance(self)
     else: inverse_nsweeps(self)
     if submode=="CVMimag":
-        from .cvmexplicit import weight_tolerance
         weight_tolerance(self)
         if "es" in kwargs: check_continuation_grid(kwargs["es"])
 
@@ -154,15 +183,25 @@ def _warn_variational_fallback(self,A,B):
                   RuntimeWarning,stacklevel=3)
 
 
+def _warn_direct_fallback(self,why):
+    """The default solver on a call its sweeps cannot serve takes the
+    conjugate gradient; this says so, once per chain and reason."""
+    if not _first_time(self,"direct fallback: "+why): return
+    import warnings
+    warnings.warn("CVM: %s, so this correlator takes the conjugate "
+                  "gradient (cvm_solver='cg') instead of the direct sweeps"
+                  % why,RuntimeWarning,stacklevel=3)
+
+
 def _use_ddmrg(self,A,B):
     """Whether to route this correlator through the variational
     (Jeckelmann DDMRG) solver instead of the global conjugate gradient.
 
     Three conditions, all necessary:
 
-    * `self.cvm_solver == "variational"` -- opt-in, so the default path
-      stays byte-identical on every backend (see manybodychain.py). Any
-      value but "cg" and "variational" raises (resolve_cvm_solver).
+    * `self.cvm_solver == "variational"` -- opt-in (see
+      manybodychain.py). A value not in CVM_SOLVERS raises
+      (resolve_cvm_solver).
     * `itensor_version in ("python", 3, "julia_live")` -- the backends
       that have the two-site sweep (`pyitensor/ddmrg.py`,
       `Chain::ddmrg_correction_vector` in `mpscpp3/chain_session.h`,
@@ -478,7 +517,146 @@ def _cvm_rhs(self,B,wf0,eta):
     (str2MO passes it through) is applied as it is, and its product
     sends the truncation at the point of use too."""
     if isinstance(B,multioperator.MultiOperator): B = self.toMPO(B)
+    real = _real_rhs(self,B,wf0,eta)
+    if real is not None: return real
     return (-eta)*(B*wf0)
+
+
+# Whether the conjugate gradient of "python" runs in float64 when H, B
+# and the ground state are real. The iterates are the same to rounding and
+# an iteration is 1.3 to 1.7 times faster.
+REAL_CG = True
+
+
+def _real_cg_applies(self):
+    """Whether float64 is tried: on "python" without a conserved sector
+    (the states of a sector carry a charge grading the real copies do not
+    handle)."""
+    return (REAL_CG and self.itensor_version=="python"
+            and not getattr(self,"conserved_sector",None))
+
+
+def _own_state(self,wf):
+    """Whether wf lives on the current site set of the session. A state of
+    another chain or storage keeps the complex route, whose products
+    convert it (mpsinterop.native)."""
+    try: return self._session.mps_site_set(wf.cpp_handle)==0
+    except Exception: return False
+
+
+def _real_rhs(self,B,wf0,eta):
+    """-eta*B|GS> formed in float64, as an ordinary state whose imaginary
+    parts are exactly zero, or None when B or the ground state is not
+    real. B is an MPO already built."""
+    if not _real_cg_applies(self): return None
+    if getattr(B,"MBO",None) is not self or not _own_state(self,wf0):
+        return None
+    from . import mps
+    from .mpsalgebra import push_sweep_params
+    from .pyitensor import backend as bk
+    from .pyitensor.chain import _real_mpo
+    from .pyitensor.mpsalgebra import real_copy, complex_copy_inplace
+    with bk.real_arithmetic():
+        g = real_copy(wf0.cpp_handle)
+        if g is None: return None
+        M = _real_mpo(B.cpp_handle)
+        if M is None: return None
+        push_sweep_params(self)
+        h = self._session.apply_pure_operator(M,g)*(-float(eta))
+    return mps.MPS(self,cpp_handle=complex_copy_inplace(h))
+
+
+class _RealState():
+    """A float64 MPS of the "python" session with the arithmetic of the
+    conjugate gradient. MPS (mps.py) casts every scalar to complex, which
+    would make every array complex again. Used inside
+    backend.real_arithmetic() only."""
+    __array_ufunc__ = None # numpy scalars leave the product to __rmul__
+    def __init__(self,session,handle):
+        self.session,self.handle = session,handle
+    def __add__(self,x):
+        return _RealState(self.session,
+                          self.session.sum_mps(self.handle,x.handle))
+    def __sub__(self,x): return self + (-1.0)*x
+    def __rmul__(self,x):
+        return _RealState(self.session,self.handle*float(x))
+    def dot(self,x):
+        return float(np.real(self.session.overlap(self.handle,x.handle)))
+    def apply(self,H):
+        return _RealState(self.session,
+                          self.session.apply_pure_operator(H,self.handle))
+
+
+def _real_system(self,Hshift,b):
+    """(H-omega-E0) as a float64 MPO and b as a _RealState, or None when
+    one of them is not real"""
+    if not _real_cg_applies(self) or not _own_state(self,b): return None
+    from .mpsalgebra import push_sweep_params
+    from .pyitensor import backend as bk
+    from .pyitensor.chain import _real_mpo
+    from .pyitensor.mpsalgebra import real_copy
+    with bk.real_arithmetic():
+        br = real_copy(b.cpp_handle)
+        if br is None: return None
+        Hr = _real_mpo(Hshift.cpp_handle)
+        if Hr is None: return None
+    push_sweep_params(self)
+    return Hr,_RealState(self._session,br)
+
+
+def _conjugate_gradient(applyH,b,eta,bnorm,tol,max_it,patience,blowup):
+    """The loop of cvm_correction_vector on [(H-omega-E0)^2+eta^2] xc = b,
+    with applyH the product with H-omega-E0. b is an MPS or a _RealState,
+    and the iterates are of the same kind. Returns (best xc, iterations,
+    its residual), xc None when the loop never left xc = 0."""
+    def applyA(v): return applyH(applyH(v)) + (eta*eta)*v # (H-omega-E0)^2+eta^2
+    target = tol*bnorm # relative stop; b = 0 stops at once on xc = 0
+    xc = None # xc = 0, so r = b (covariant under a change of units)
+    r = b
+    p = r
+    rs_old = bnorm**2 # ||r||^2, real since the system is Hermitian PD
+    best_xc,best_res,best_phi = None,bnorm,0. # phi(0) = 0
+    # Early-termination guards. The MPS truncation (maxdim=cvm_maxm)
+    # puts a floor on what the recurrence can reach, and once it hits
+    # it, it diverges (traced on a 20-site Heisenberg chain at
+    # cvm_maxm=30: the running residual grew monotonically to ~3e4 by
+    # iteration 1000), so continuing to iterate is waste. Stop (a) after
+    # `patience` iterations without a new minimum of phi, or (b) once
+    # phi is above its minimum and the running residual `blowup` times
+    # above the best iterate's. Exact CG lowers phi at every iteration,
+    # so neither can fire on an untruncated solve until phi has
+    # converged to its own rounding (`slack`, far below any cvm_tol).
+    # They used to read ||r|| alone -- (a) counted iterations without a
+    # 0.1% gain in it -- and fired on exact CG, whose ||r|| is not
+    # monotone (finding 14; see the docstring). The best iterate is the
+    # latest of the lowest phi, ties within the rounding going to the
+    # latest; a solve that reaches tol returns the iterate that did.
+    # Tunable as chain.cvm_patience / chain.cvm_blowup (manybodychain.py).
+    slack = 1e-12 # relative rounding of phi, which sums two dot products
+    since_best = 0 # iterations since the last new minimum of phi
+    niter = 0
+    for k in range(max_it):
+        if best_res<=target: break # b = 0 (xc = 0 is exact), or converged
+        Ap = applyA(p)
+        alpha = rs_old/p.dot(Ap).real # real: <p|A|p> is real for Hermitian A
+        xc = alpha*p if xc is None else xc + alpha*p
+        r = r - alpha*Ap
+        rs_new = r.dot(r).real
+        res = np.sqrt(abs(rs_new))
+        niter = k+1
+        phi = -0.5*(xc.dot(b) + xc.dot(r)).real # the CG functional
+        if res<=target: # converged: certified by its own residual
+            best_xc,best_res,best_phi = xc,res,phi
+            break
+        s = slack*abs(best_phi)
+        if phi<best_phi-s: since_best = 0 # progress
+        else: since_best += 1
+        if phi<=best_phi+s: best_xc,best_res,best_phi = xc,res,phi
+        if since_best>=patience: break # the recurrence stopped improving
+        if phi>best_phi and res>blowup*best_res: break # diverging
+        p = r + (rs_new/rs_old)*p
+        rs_old = rs_new
+    return best_xc,niter,best_res
 
 
 def cvm_correction_vector(self,A,B,omega,eta,tol=1e-5,max_it=1000,
@@ -579,57 +757,25 @@ def cvm_correction_vector(self,A,B,omega,eta,tol=1e-5,max_it=1000,
         # SLOWER per application (extra truncated sums), so don't "optimize"
         # this line by hoisting it out of the frequency loop.
         Hshift = self.toMPO(self.hamiltonian-(self.e0+omega))
-        def applyA(v): return Hshift*(Hshift*v) + (eta*eta)*v # (H-omega-E0)^2+eta^2
         if b is None: b = _cvm_rhs(self,B,wf0,eta) # -eta*B|GS>
         bnorm = np.sqrt(abs(b.dot(b).real)) # ||b||, the scale of every residual
-        target = tol*bnorm # relative stop; b = 0 stops at once on xc = 0
-        xc = None # xc = 0, so r = b (covariant under a change of units)
-        r = b
-        p = r
-        rs_old = bnorm**2 # ||r||^2, real since the system is Hermitian PD
-        best_xc,best_res,best_phi = None,bnorm,0. # phi(0) = 0
-        # Early-termination guards. The MPS truncation (maxdim=cvm_maxm)
-        # puts a floor on what the recurrence can reach, and once it hits
-        # it, it diverges (traced on a 20-site Heisenberg chain at
-        # cvm_maxm=30: the running residual grew monotonically to ~3e4 by
-        # iteration 1000), so continuing to iterate is waste. Stop (a) after
-        # `patience` iterations without a new minimum of phi, or (b) once
-        # phi is above its minimum and the running residual `blowup` times
-        # above the best iterate's. Exact CG lowers phi at every iteration,
-        # so neither can fire on an untruncated solve until phi has
-        # converged to its own rounding (`slack`, far below any cvm_tol).
-        # They used to read ||r|| alone -- (a) counted iterations without a
-        # 0.1% gain in it -- and fired on exact CG, whose ||r|| is not
-        # monotone (finding 14; see the docstring). The best iterate is the
-        # latest of the lowest phi, ties within the rounding going to the
-        # latest; a solve that reaches tol returns the iterate that did.
-        # Tunable as self.cvm_patience / self.cvm_blowup (manybodychain.py).
-        patience = int(getattr(self,'cvm_patience',50))
-        blowup = float(getattr(self,'cvm_blowup',100.0))
-        slack = 1e-12 # relative rounding of phi, which sums two dot products
-        since_best = 0 # iterations since the last new minimum of phi
-        niter = 0
-        for k in range(max_it):
-            if best_res<=target: break # b = 0 (xc = 0 is exact), or converged
-            Ap = applyA(p)
-            alpha = rs_old/p.dot(Ap).real # real: <p|A|p> is real for Hermitian A
-            xc = alpha*p if xc is None else xc + alpha*p
-            r = r - alpha*Ap
-            rs_new = r.dot(r).real
-            res = np.sqrt(abs(rs_new))
-            niter = k+1
-            phi = -0.5*(xc.dot(b) + xc.dot(r)).real # the CG functional
-            if res<=target: # converged: certified by its own residual
-                best_xc,best_res,best_phi = xc,res,phi
-                break
-            s = slack*abs(best_phi)
-            if phi<best_phi-s: since_best = 0 # progress
-            else: since_best += 1
-            if phi<=best_phi+s: best_xc,best_res,best_phi = xc,res,phi
-            if since_best>=patience: break # the recurrence stopped improving
-            if phi>best_phi and res>blowup*best_res: break # diverging
-            p = r + (rs_new/rs_old)*p
-            rs_old = rs_new
+        pars = dict(eta=eta,bnorm=bnorm,tol=tol,max_it=max_it,
+                    patience=int(getattr(self,'cvm_patience',50)),
+                    blowup=float(getattr(self,'cvm_blowup',100.0)))
+        real = _real_system(self,Hshift,b)
+        if real is None:
+            best_xc,niter,best_res = _conjugate_gradient(
+                    lambda v: Hshift*v,b,**pars)
+        else: # the same loop on float64 arrays ("python")
+            from . import mps
+            from .pyitensor import backend as bk
+            from .pyitensor.mpsalgebra import complex_copy_inplace
+            Hr,br = real
+            with bk.real_arithmetic():
+                x,niter,best_res = _conjugate_gradient(
+                        lambda v: v.apply(Hr),br,**pars)
+            best_xc = None if x is None else mps.MPS(self,
+                    cpp_handle=complex_copy_inplace(x.handle.copy()))
         _warn_if_unconverged(self,omega,best_res,tol,bnorm)
         # The house convention (dynamics.py) needs both resolvents,
         #   i*(G^R-G^A)/(2*pi),   G^R/G^A = <GS|A (w+E0 -+ ... i*eta-H)^-1 B|GS>,
@@ -695,13 +841,11 @@ def _warn_if_unconverged(self,omega,best_res,tol,bnorm,factor=100.):
         "%.3g at omega=%.4g, requested %.3g), and the returned spectrum "
         "can be off by up to about that fraction of its peak scale. If "
         "cvm_maxm is below the bond dimension the correction vector needs, "
-        "the MPS truncation floors the solve: raise cvm_maxm, or -- on "
-        "itensor_version='python', 3 or 'julia_live' with a diagonal "
-        "correlator -- set "
-        "chain.cvm_solver='variational' to use the variational (Jeckelmann "
-        "DDMRG) solver instead, which truncates inside the ansatz (see "
-        "src/dmrgpy/pyitensor/ddmrg.py). If the residual was still falling, "
-        "raise cvm_nit or cvm_patience."%(best_res/bnorm,omega,tol),
+        "the MPS truncation floors the solve: raise cvm_maxm, or, on "
+        "itensor_version='python' and 3 without a conserved sector, take "
+        "the direct sweeps (chain.cvm_solver='direct', the default), which "
+        "truncate inside the solve and estimate their error. If the "
+        "residual was still falling, raise cvm_nit or cvm_patience."%(best_res/bnorm,omega,tol),
         RuntimeWarning,stacklevel=3)
 
 
