@@ -33,6 +33,45 @@ other option; it approaches E0 from above, and while it is still far
 above it a long step can meet the pole of the trapezoid factor on the
 states below it.
 
+A start with no weight on the ground state (another S^z or particle
+number) goes to E1, the lowest level it holds, and with the shift at E0
+that level has z1 = dtau (E1-E0) > 0: past z1 = 2 the trapezoid factor
+grows with the energy and favours the top of the sector. So
+shift="ground" follows the lowest level that the state shows
+(_GroundShift),
+
+    l = max(E0, <H> - tau |d<H>/dtau|),
+
+which is at or below E1 once <H> - E1 falls as 1/tau or faster, and stays
+at E0 for a start that holds the ground state. In terms of z = dtau (E-s),
+a step does one of three things.
+
+- dtau (l-E0) <= 1/4: the rule above with s = E0. This is every step of a
+  start that reaches the ground state in the usual way.
+- Otherwise s = l, in substeps with dtau (l-E0) <= min(1, 4/nsteps). E1
+  sits at z = 0 and E0 at -1 <= z < 0, away from the pole at z = -2, so
+  both levels get e^{-z}, up to 10% in the exponent at z = -1 and
+  z^3/12 in general, and a small weight on the ground state still takes
+  over when it should.
+- Once <H> has stood still while the ground state grew by e^GROUND_GAIN
+  against it, the state holds no ground state above the truncation, and
+  what grows there is rounding. While that holds a step is R(z) = 1/p_k(z)
+  with s = l, p_k the Taylor polynomial of e^z of the even order k
+  (damped_step). p_k has no real root, so R has no pole on either side; R
+  goes to 0 for z -> +inf (the high levels of the sector) and for
+  z -> -inf (the ground state), and is at most 2 at order 2 in between.
+  Its error is z^3/6 at order 2, twice the trapezoid's. A level between E0
+  and l, which the state holds with a small amplitude a, still has to take
+  over, and it grows only while its |z| is below about 2: by a factor e^1.7
+  or more per step of a panel at order 2, over all the panels, wherever the
+  level is. So a panel has at least 8 such steps at order 2 (fewer at a
+  higher order, whose steps grow more), and one level with a above about
+  1e-5 is reached. A state that has to pass through several levels in
+  turn, each a small admixture of the one before, can stop at one of them.
+
+The extra substeps are about GROUND_GAIN max(1, nsteps/4) in number,
+whatever tau is, so the cost keeps growing as log(tau).
+
 Each factor is a two-site sweep with local GMRES (pyitensor/implicit.py,
 mpscpp3's Chain::implicit_step, mpsjulialive/implicit.jl), the state is
 normalized after every step, and the cost of one step does not grow with
@@ -69,6 +108,116 @@ def step_factors(dtau, order=2):
     if order == 2:
         return [complex(dtau/2.)]
     return [complex(-dtau/q) for q in gauss_legendre_roots(order//2)]
+
+
+# The growth, as an exponent, of the ground state against the energy that
+# stands still, after which the state is taken to hold no ground state:
+# e^-14 is an amplitude of 1e-6, the weight 1e-12 of the default cutoff.
+# Rounding, 1e-16, is still at 1e-10 then.
+GROUND_GAIN = 14.
+# <H> stands still when tau |d<H>/dtau| is below this part of <H> - E0
+STILL = 0.1
+# where the zero of a damped factor sits, in units of the range of H
+FAR = 1e4
+# the growth of the rounding above which a run warns (1e-3 in amplitude)
+ROUNDING_GAIN = 30.
+
+
+def damped_step(dtau, order, shift, scale):
+    """One step R(z) = 1/p_k(z) of e^{-z}, z = dtau (H-shift), with p_k the
+    Taylor polynomial of e^z of the even order k, as a list of (betas,
+    shift) for implicit_step, one per root r of p_k. A factor of
+    implicit_step has its pole at S - 1/b and its zero at S + 1/b, S its
+    shift: the pole goes to shift + r/dtau and the zero to about twice
+    FAR*scale above, where 1/b and S are real up to r/dtau. The zero is the
+    evolution over a time 1/(2 FAR scale), scale being the range of H."""
+    if order % 2 or order < 2:
+        raise ValueError("imaginary-time order must be an even integer >= 2 "
+                         "(got %r)" % (order,))
+    roots = np.roots([1./factorial(j) for j in range(order, -1, -1)])
+    far = FAR*max(scale, 1./dtau)
+    return [([complex(1./(far - r/dtau))], shift+far) for r in roots]
+
+
+class _GroundShift():
+    """The steps of shift="ground", which follow the lowest level that the
+    state shows (module docstring). steps(dtau) gives the (betas, shift) of
+    the next grid step, and measured(energy, dtau) takes <H> of the
+    normalized state after it."""
+    def __init__(self, e0, nsteps, order, scale):
+        self.e0 = e0
+        self.order, self.scale, self.nsteps = order, scale, int(nsteps)
+        # the largest dtau (l-E0) of one substep. It falls as 1/nsteps, as
+        # the steps themselves, so that the error stays of order 2
+        self.umax = min(1., 4./self.nsteps)
+        # the damped substeps of one grid step (module docstring)
+        self.ndamp = max(1, int(np.ceil(16./(order*self.nsteps))))
+        self.low = e0       # l, the lowest level the state shows
+        self.tau = 0.
+        self.gain = 0.      # growth of the ground state since <H> is still
+        self.empty = False  # True while the state holds no ground state
+        self.warned = False
+
+    def start(self, energy):
+        """<H> of the start"""
+        self.energy = energy
+
+    def steps(self, dtau):
+        u = dtau*(self.low - self.e0)
+        if self.empty:
+            return damped_step(dtau/self.ndamp, self.order, self.low,
+                               self.scale)*self.ndamp
+        if u <= 0.25:
+            return [(step_factors(dtau, self.order), self.e0)]
+        m = int(np.ceil(u/self.umax - 1e-9))
+        return [(step_factors(dtau/m, self.order), self.low)]*max(m, 1)
+
+    def measured(self, energy, dtau):
+        u = dtau*(self.low - self.e0)  # of the step just taken
+        self.tau += dtau
+        drop = self.tau*max(0., (self.energy - energy)/dtau)
+        if drop > STILL*(energy - self.e0):  # it moves: start again
+            self.gain, self.empty = 0., False
+        elif self.empty:
+            u = u/self.ndamp
+            p = sum((-u)**j/factorial(j) for j in range(self.order+1))
+            self.gain += self.ndamp*max(0., -np.log(p))
+            self._check()
+        else:
+            self.gain += u
+            self.empty = self.gain >= GROUND_GAIN
+        self.energy = energy
+        self.low = max(self.e0, energy - drop)
+
+    def _check(self):
+        if self.warned or self.gain <= ROUNDING_GAIN: return
+        self.warned = True
+        import warnings
+        warnings.warn("evolve_imaginary_time: the start has no weight on "
+                "the ground state, and at nsteps=%d the rounding on it grew "
+                "by e^%.0f, so the states at the longest times can fall to "
+                "the ground state; use a smaller nsteps with a higher order"
+                % (self.nsteps, self.gain), RuntimeWarning, stacklevel=5)
+
+
+class _FixedShift():
+    """The steps at one shift, or at the running energy of the session."""
+    def __init__(self, value, order):
+        self.value, self.order = value, order
+
+    def steps(self, dtau):
+        return [(step_factors(dtau, self.order), self.value)]
+
+
+def _stepper(self, shift, value, order, nsteps):
+    """What chooses the factors of every grid step."""
+    if not (isinstance(shift, str) and shift == "ground"):
+        return _FixedShift(value, order)
+    from .groundstate import coefficient_scale
+    scale = coefficient_scale(self.hamiltonian)[0]
+    if not scale:  # H is a constant
+        return _FixedShift(value, order)
+    return _GroundShift(value, nsteps, order, scale)
 
 
 def log_grid(tau, tau0, nsteps):
@@ -226,7 +375,8 @@ def evolve(self, wf, tau, operators=None, nsteps=4, tau0=None, order=2,
         from .pyitensor.metts import GSE_STEPS, GSE_CUTOFF
         nexpand = GSE_STEPS
     if self.itensor_version == "julia_live":
-        return _evolve_julia(self, wf, steps, taus, order, value, from_energy,
+        stepper = _stepper(self, shift, value, order, nsteps)
+        return _evolve_julia(self, wf, steps, taus, stepper, from_energy,
                              operators, nsweeps, tol, krylov, maxiter,
                              gse_order=int(gse_order), nexpand=nexpand)
     from .groundstate import send_hamiltonian
@@ -242,17 +392,25 @@ def evolve(self, wf, tau, operators=None, nsteps=4, tau0=None, order=2,
         state = mps.MPS(self, cpp_handle=handle)
         return [state.aMb(op, state) for op in operators]
     vals = [measure(psi)]
-    # the MPO of H for the expansion, built only when there is one; the
-    # Krylov space of H is that of H minus the shift
-    Hop = self.toMPO(self.hamiltonian) if nexpand else None
+    # the MPO of H, for <H> and for the expansion, whose Krylov space is
+    # that of H minus the shift
+    stepper = _stepper(self, shift, value, order, nsteps)
+    follows = isinstance(stepper, _GroundShift)
+    Hop = self.toMPO(self.hamiltonian) if nexpand or follows else None
+    def energy(handle):
+        state = mps.MPS(self, cpp_handle=handle)
+        return state.aMb(Hop, state).real
+    if follows: stepper.start(energy(psi))
     for k, dt in enumerate(steps):
         if k < nexpand:
             psi = session.global_subspace_expand(Hop.cpp_handle, psi,
                                                  int(gse_order),
                                                  float(GSE_CUTOFF), 0)
-        psi = session.implicit_step(psi, step_factors(dt, order), value,
-                                    from_energy, int(nsweeps), float(tol),
-                                    int(krylov), int(maxiter))
+        for betas, s in stepper.steps(dt):
+            psi = session.implicit_step(psi, betas, float(s), from_energy,
+                                        int(nsweeps), float(tol),
+                                        int(krylov), int(maxiter))
+        if follows: stepper.measured(energy(psi), dt)
         if operators: vals.append(measure(psi))
     if nexpand: # v3 counts the expansions its certificate refused
         from .pyitensor.gse import warn_session_rejections
@@ -262,7 +420,7 @@ def evolve(self, wf, tau, operators=None, nsteps=4, tau0=None, order=2,
     return taus, vals, state
 
 
-def _evolve_julia(self, wf, steps, taus, order, shift, from_energy, operators,
+def _evolve_julia(self, wf, steps, taus, stepper, from_energy, operators,
                   nsweeps, tol, krylov, maxiter, gse_order=0, nexpand=0):
     """evolve() on julia_live, which has no session: each step is
     mpsjulialive/implicit.jl's implicit_step, the port of
@@ -283,16 +441,21 @@ def _evolve_julia(self, wf, steps, taus, order, shift, from_energy, operators,
         state = _julia_mps(self, jlmps)
         return [state.aMb(op, state) for op in operators]
     vals = [measure(psi)]
+    follows = isinstance(stepper, _GroundShift)
+    def energy(jlmps): return complex(Main.aMb(jlmps, H, jlmps)).real
+    if follows: stepper.start(energy(psi))
     for k, dt in enumerate(steps):
         if k < nexpand:
             psi = Main.gse_expand(H, psi, int(gse_order), float(GSE_CUTOFF),
                                   int(self.maxm))
-        betas = jlconvert(Main.Vector[Main.ComplexF64],
-                          [complex(b) for b in step_factors(dt, order)])
-        psi = Main.implicit_step(psi, H, betas, float(shift),
-                                 bool(from_energy), int(self.maxm),
-                                 float(self.cutoff), int(nsweeps), float(tol),
-                                 int(krylov), int(maxiter))
+        for betas, s in stepper.steps(dt):
+            betas = jlconvert(Main.Vector[Main.ComplexF64],
+                              [complex(b) for b in betas])
+            psi = Main.implicit_step(psi, H, betas, float(s),
+                                     bool(from_energy), int(self.maxm),
+                                     float(self.cutoff), int(nsweeps),
+                                     float(tol), int(krylov), int(maxiter))
+        if follows: stepper.measured(energy(psi), dt)
         if operators: vals.append(measure(psi))
     vals = np.array(vals) if operators else np.zeros((len(taus), 0))
     return taus, vals, _julia_mps(self, psi)

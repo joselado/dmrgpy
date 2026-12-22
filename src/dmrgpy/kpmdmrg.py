@@ -95,6 +95,25 @@ def _bound(v1,v2):
     return float(np.sqrt(abs(v1.dot(v1).real)*abs(v2.dot(v2).real)))
 
 
+def _pair_bound(self,mi,mj):
+    """||mi|GS>|| ||mj|GS>||, the bound of the moments of a pair, on any
+    backend, for a route that has not applied the operators already"""
+    wf = self.get_gs()
+    return _bound(self.applyoperator(mi,wf),self.applyoperator(mj,wf))
+
+
+def extrapolate(self,mus,bound):
+    """The moments continued by kpm_extrapolate, in units of their bound
+    ||vi|| ||vj|| (kpmextrapolate.extrapolate_bounded)"""
+    from .algebra.kpmextrapolate import extrapolate_bounded
+    def f(m):
+        # looked up at the call, where a test replaces it
+        return kpm.extrapolate_moments(m,
+                fac=self.kpm_extrapolate_factor,
+                extrapolation_mode=self.kpm_extrapolate_mode)
+    return extrapolate_bounded(mus,bound,f)
+
+
 def correlator_first_moments(self,mi,mj,emin,emax,scale):
     """((mu_0, mu_1), bound) of the correlator recursion with nothing
     truncated: psi1 = mi|GS>, psi2 = mj|GS>, mu_0 = <psi2|psi1> and mu_1 =
@@ -307,13 +326,13 @@ def dynamical_correlator_moments(self,name=None,delta=1e-1,i=0,j=0,**kwargs):
                 delta,n_scale)
         mus = np.array(moments)[:n] # the calibrated count, see below
         if self.kpm_extrapolate:
-            mus = kpm.extrapolate_moments(mus,fac=self.kpm_extrapolate_factor,
-                    extrapolation_mode=self.kpm_extrapolate_mode)
+            mus = extrapolate(self,mus,_pair_bound(self,mi,mj))
         return mus,emin,emax,scale,n,delta
     self._session.set_sweep_params(self.maxm,self.nsweeps,self.cutoff,self.noise)
     self._session.set_verbose(self.verbose)
     self._session.set_mpomaxm(max(self.maxm,self.mpomaxm))
     push_compress_method(self,projected=True)
+    bound = None # ||vi|| ||vj||, when the checks below compute it
     if self.kpm_energy_truncate and self.itensor_version==3:
         # v3's own independent method (see _sync_kpm_energy_truncation's
         # docstring) -- not the setter+branch pattern used for "python".
@@ -363,8 +382,8 @@ def dynamical_correlator_moments(self,name=None,delta=1e-1,i=0,j=0,**kwargs):
     # 4 of docs/audit_2026_09_24_hole_hunt.md.
     mus = np.array(moments)[:n]
     if self.kpm_extrapolate:
-        mus = kpm.extrapolate_moments(mus,fac=self.kpm_extrapolate_factor,
-                extrapolation_mode=self.kpm_extrapolate_mode)
+        if bound is None: bound = _pair_bound(self,mi,mj)
+        mus = extrapolate(self,mus,bound)
     return mus,emin,emax,scale,n,delta
 
 
@@ -449,8 +468,7 @@ def general_kpm_moments(self,X=None,A=None,B=None,
         else: wfb = wf
     mus = general_kpm_moments_cpp_ext(self,X,wfa,wfb,num_p,self.kpm_accelerate)
     if self.kpm_extrapolate:
-        mus = kpm.extrapolate_moments(mus,fac=self.kpm_extrapolate_factor,
-                extrapolation_mode=self.kpm_extrapolate_mode)
+        mus = extrapolate(self,mus,_bound(wfa,wfb))
     return mus,shift,scale
 
 
@@ -603,8 +621,7 @@ def kpm_moments_wfa_wfb(self,X=None,wfa=None,wfb=None,
         raise TypeError("Wavefunctions must be provided (wfa= and wfb=)")
     mus = general_kpm_moments_cpp_ext(self,X,wfa,wfb,num_p,False)
     if self.kpm_extrapolate:
-        mus = kpm.extrapolate_moments(mus,fac=self.kpm_extrapolate_factor,
-                extrapolation_mode=self.kpm_extrapolate_mode)
+        mus = extrapolate(self,mus,_bound(wfa,wfb))
     return mus,shift,scale
 
 

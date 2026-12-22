@@ -2,13 +2,8 @@
 from examples/time_evolution/time_evolution_wavefunction down to a
 small, fast, deterministic system.
 
-Unlike the other test files here, this doesn't do an ED/v2/v3
-cross-backend comparison: the DMRG-side time evolution
-(mpsalgebra.exponential_dmrg) is a Trotterized/fitted approximation,
-while the ED side is an exact matrix exponential, so the two are not
-expected to agree to DMRG_TOL-style precision without also tuning the
-Trotter step count -- exercising exact ED evolution here is enough to
-cover the feature.
+The ED evolution is an exact matrix exponential. The DMRG side is
+compared with it in test_audit_2026_12_23_evolve.py.
 """
 import numpy as np
 import pytest

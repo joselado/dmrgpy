@@ -58,7 +58,8 @@ def _julia_mpo(self,A):
 
 
 def exponential(self,h,wf,mode=None,**kwargs):
-    """Compute exp(h)|wf>"""
+    """Compute exp(h)|wf>, h Hermitian or anti-Hermitian on DMRG. nt0= is
+    the number of steps, by default from the bandwidth (exponential_dmrg)"""
     mode = wavefunction_mode(wf,mode=mode) # solver, see above
     if mode=="DMRG":
         wf = mpsinterop.native(self,wf)
@@ -83,9 +84,8 @@ def exponential(self,h,wf,mode=None,**kwargs):
         else:
             raise NotImplementedError(
                 "exponential() needs a Hermitian or anti-Hermitian "
-                "operator on the DMRG backends (the in-process "
-                "extension's custom_exp is a truncated Taylor expansion, "
-                "convergent only when the step count can be set from the "
+                "operator on the DMRG backends (its Taylor polynomial "
+                "converges only when the step count can be set from the "
                 "operator's bandwidth). This one is neither; use "
                 "mode=\"ED\" on a small chain instead.")
     elif mode=="ED":
@@ -93,53 +93,83 @@ def exponential(self,h,wf,mode=None,**kwargs):
     else: raise ValueError("Unrecognized mode "+repr(mode))
 
 
-def exponential_dmrg(self,h,wfa,dt=1.0,nt=1000,nt0=None):
-    """Compute exp(dt*h)|wfa> via the in-process pybind11 extension
-    (mpscpp2/chain_session.h's Chain::exponential_apply, a custom
-    2nd-order Taylor expansion applied over nt0 sub-steps)."""
+def exponential_dmrg(self,h,wfa,dt=1.0,nt=None,nt0=None,erange=None):
+    """exp(dt*h)|wfa> of a Hermitian h, for a real, imaginary or complex dt.
+
+    Each of nst steps z = dt/nst applies p_8(z (h-e)), the order-8 Taylor
+    polynomial of the exponential about the middle e of the band of h, as
+    its 8 linear factors, one MPO each (thermal.anneal). With W the
+    bandwidth, nst = ceil(|dt| W), so |z (E-e)| <= 1/2 for every level and
+    a step is off by a relative (1/2)^9/9! = 5e-9 at the band edges. nt
+    multiplies that number of steps, and nt0 is the number of steps itself,
+    which skips the two solves of the band when it is large enough for the
+    coefficients of h; when |z (E-e)| would pass 1 the call warns and takes
+    more. erange=(emin,emax) gives the band, and then nt0 is a lower bound.
+
+    On julia_live the steps are second-order Taylor ones, nt0 of them, or
+    nt (1000 by default) per unit of bandwidth."""
     if not self.is_hermitian(h):
         raise ValueError("exponential_dmrg needs a Hermitian operator "
                 "(the sub-step count is set from its bandwidth, which is "
                 "only meaningful for a real spectrum); pass -1j*h for an "
                 "anti-Hermitian h, as exponential() does")
-    if nt0 is None:
-        nt0 = int(h.get_bandwidth(self)*nt)
-        # get_bandwidth() runs its own DMRG ground-state search (see
-        # bandwidth() in manybodychain.py) and can occasionally
-        # underestimate a highly degenerate operator's spectral width
-        # depending on the random initial wavefunction; nt0<=0 would divide
-        # by a zero/negative effective dt below, so fall back to nt steps
-        # (equivalent to a bandwidth of 1) rather than feeding a degenerate
-        # step count into the extension.
-        if nt0<1: nt0 = nt
     if not self.tevol_custom_exp:
         raise NotImplementedError(
                 "tevol_custom_exp=False selects ITensor's toExpH variant, "
                 "which only ever existed in the removed file-based backend; "
-                "the in-process extension only implements the custom_exp "
-                "(2nd-order Taylor) variant, so leave tevol_custom_exp=True")
-    # Chain::exponential_apply computes exp(tau*h)|wfa>, so tau *is* dt:
-    # this used to read complex(-dt.real,dt.imag), i.e. it negated the
-    # real part only. Purely-imaginary dt (timeevolution.evolve_WF's
-    # dt=1j*dt01, the only caller that existed before this was noticed)
-    # was unaffected and is unchanged here; a *real* dt got exp(-dt*h),
-    # so exponential()'s Hermitian branch computed e^{-h} where
-    # edchain.exponential (algebra.expm(h)) and the user guide both say
-    # e^{+h}. That was invisible for as long as the Hermitian branch was
-    # unreachable for multi-site operators (see exponential() above), and
-    # in examples/time_evolution/exponential_EV, whose sum(Sx) has the
-    # same expectation value under either sign in a Z-polarized state.
-    tau = complex(dt)
-    if _is_julia(wfa): # julia_live, mpsjulialive/mpsalgebra.jl's exponential
+                "leave tevol_custom_exp=True")
+    if nt0 is not None and int(nt0)<1:
+        raise ValueError("nt0 must be >= 1, got "+repr(nt0))
+    tau = complex(dt) # exp(tau*h)|wfa>, the sign of dt included
+    if _is_julia(wfa): # mpsjulialive/mpsalgebra.jl's exponential
         from .mpsjulialive.juliasession import Main
+        if nt0 is None:
+            nt = 1000 if nt is None else nt
+            nt0 = int(h.get_bandwidth(self)*nt)
+            if nt0<1: nt0 = nt # a degenerate solve of the band
         jlmps = Main.exponential(_julia_mpo(self,h),wfa.jlmps,tau,int(nt0),
                 int(self.maxm),int(max(self.maxm,self.mpomaxm)),
                 float(self.cutoff),self.jlsites)
         return _julia_mps(self,jlmps)
-    push_sweep_params(self) # it truncates at the session's maxm
-    handle = self._session.exponential_apply(h.to_terms(),wfa.cpp_handle,
-            tau,int(nt0))
-    return mps.MPS(self,cpp_handle=handle).copy()
+    if tau==0.: return wfa.copy()
+    from .groundstate import coefficient_scale
+    from .sketchstream import sketch_stream
+    from .thermal import band_edges, taylor_exp_roots
+    scale,const = coefficient_scale(h)
+    if scale==0.: return (wfa*complex(np.exp(tau*const))).copy() # a constant
+    given = erange is not None
+    # nt0 alone needs no band when |z (E-e)| stays below about 1 by the
+    # coefficients of h
+    if not given and (nt0 is None or abs(tau)*scale>int(nt0)):
+        erange = band_edges(self,h)
+    if erange is None: nst,eref = int(nt0),float(np.real(const))
+    else:
+        width = float(erange[1]-erange[0])
+        eref = 0.5*float(erange[0]+erange[1])
+        # a band much narrower than the terms of h is a solve that ended in
+        # the wrong level, as on a degenerate h: bound it by the terms
+        if width<1e-3*scale: width,eref = 2.*scale,float(np.real(const))
+        need = int(np.ceil((1 if nt is None else nt)*abs(tau)*width-1e-9))
+        if nt0 is None: nst = max(1,need)
+        elif given: nst = max(1,need,int(nt0))
+        elif abs(tau)*width<=2*int(nt0): nst = int(nt0) # |z (E-e)| <= 1
+        else:
+            import warnings
+            warnings.warn("exponential: nt0=%d steps are too few for this "
+                    "bandwidth, taking %d" % (int(nt0),need),RuntimeWarning,
+                    stacklevel=3)
+            nst = max(need,int(nt0))
+    z = tau/nst
+    push_sweep_params(self) # the MPOs are built at the session's mpomaxm
+    # the roots are those of the polynomial of exp(-x), x = -z*(h-e)
+    # and 1-x/r = 1+a*(h-e), a = z/r
+    factors = [self.toMPO((1.-a*eref)+a*h)
+                    for a in [complex(z/r) for r in taylor_exp_roots(8)]]
+    wf = wfa
+    with sketch_stream(self): # one generator for all the steps
+        for i in range(nst):
+            for f in factors: wf = f*wf
+    return (wf*complex(np.exp(tau*eref))).copy()
 
 # `if self.mode is not None: mode = self.mode` used to stand where
 # resolve_mode() is called in the next two functions. That idiom honours

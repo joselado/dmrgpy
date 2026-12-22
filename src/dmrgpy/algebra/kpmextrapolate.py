@@ -14,13 +14,6 @@ import warnings
 # every warning of every dmrgpy script.
 
 
-def restrict(y):
-    y2 = y+0.
-    y2[y<-1.] = -1.
-    y2[y>1.] = 1.
-    return y2
-
-
 def power_transform(mus):
     """Return the direct and inverse transformations for a power law"""
     def f(x): 
@@ -33,7 +26,7 @@ def power_transform(mus):
 
 def no_transform():
     """Return the direct and inverse transformations for a power law"""
-    return lambda x: x,lambda x: restrict(x)
+    return lambda x: x,lambda x: x
 
 
 def fit_power_transform(mus):
@@ -57,9 +50,7 @@ def fit_power_transform(mus):
         x = x*np.exp(c[0]) # scale back
         scale = np.array(range(len(x))) +1.# scale
         scale = np.power(scale,c[1]) # scaling
-        out = x*scale
-        out = restrict(out)
-        return out
+        return x*scale
     return f,finv
 
 
@@ -97,9 +88,18 @@ def require_statsmodels():
 
 
 def extrapolate_moments(mus0,fac,extrapolation_mode="1/n"):
-    """Extrapolate moments"""
+    """The Chebyshev moments mus0 continued to int(fac*len(mus0)) moments
+    by an autoregressive fit. The computed moments come back as they are.
+    A moment <vj|T_k|vi> is at most ||vi|| ||vj|| in modulus, so the
+    callers divide by that bound before the call and multiply it back
+    after, and the predicted moments are kept within [-1,1], or within the
+    largest computed moment when that is above 1 (mu_0 of a pair of equal
+    vectors is the bound itself)."""
     check_extrapolation_mode(extrapolation_mode)
-    if np.max(mus0.imag)>1e-4: raise NotImplementedError("Moment extrapolation is not implemented for complex moments, max imaginary part %g" % np.max(mus0.imag)) # not implemented
+    mus0 = np.asarray(mus0)
+    top = max(1.,np.max(np.abs(mus0))) # the bound of the predicted ones
+    im = np.max(np.abs(mus0.imag))
+    if im>1e-4*top: raise NotImplementedError("Moment extrapolation is not implemented for complex moments, max imaginary part %g" % im) # not implemented
     mus = mus0.real
     if extrapolation_mode=="plain":
         ftrans,ftransinv = no_transform()
@@ -107,42 +107,29 @@ def extrapolate_moments(mus0,fac,extrapolation_mode="1/n"):
         ftrans,ftransinv = power_transform(mus)
     elif extrapolation_mode=="power": 
         ftrans,ftransinv = fit_power_transform(mus)
-    mus = ftrans(mus) # scale the moments
-    L = len(mus)//2
+    train = ftrans(mus) # scale the moments
     T = len(mus)
-    L = T
     P = int(fac*T) # prediction
-    train = mus[0:L].real # train data
-    test = mus[L:T] # test data
-#    model = AR(train).fit(ic="aic") # get the model
+    out = np.array(mus0,dtype=np.complex128)
+    if P<=T: return out # nothing to predict
+    if not np.any(mus0): return np.zeros(P,dtype=np.complex128)
     lags = round(12*(len(train)/100.)**(1/4.))
     from statsmodels.tsa.ar_model import AutoReg
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")
         model = AutoReg(train,lags=lags,trend="ct").fit(cov_type="HC1") # get the model
-
-#    model = pm.auto_arima(train, start_p=1, start_q=1,
-#                         test='adf',
-#                         max_p=3, max_q=3, m=10,
-#                         start_P=0, seasonal=True,
-#                         d=None, D=1, trace=True,
-#                         error_action='ignore',  
-#                         suppress_warnings=True, 
-#                         stepwise=True)
+        pred = model.predict(start=T,end=P-1) # prediction
+    full = ftransinv(np.concatenate([train,pred])) # transform back
+    return np.concatenate([out,np.clip(full[T:P],-top,top)])
 
 
-#    pred = model.predict(n_periods=P-L) # prediction
-    with warnings.catch_warnings():
-        warnings.simplefilter("ignore")
-        pred = model.predict(start=L,end=P-1) # prediction
-    mus2 = np.zeros(P,dtype=np.complex128) 
-    mus2[0:L] = mus[0:L] # initial data
-    mus2[L:P] = pred[:] # predicted data
-    mus2 = ftransinv(mus2) # transform back
-#    print(extrapolation_mode,np.max(mus0),np.max(mus2))
-    return mus2
-#    mus2 = jackson_kernel(mus2) # use jackson kernel
-#    return mus2
+def extrapolate_bounded(mus,bound,extrapolate):
+    """extrapolate(mus), a call of extrapolate_moments, on the moments in
+    units of their bound ||vi|| ||vj||, so that the result is linear in
+    each of the two vectors. All the moments of a zero vector are zero."""
+    mus = np.asarray(mus)
+    if not bound>0.: return extrapolate(mus)
+    return bound*np.asarray(extrapolate(mus/bound))
 
 
 

@@ -227,9 +227,8 @@ def test_exponential_against_ed_and_python(version):
         for k in (0, 1):
             # the Taylor steps themselves, exactly
             assert res[version, tau][k] == pytest.approx(res["taylor", tau][k], abs=1e-6)
-            # python truncates its step operator at the chain's cutoff, so
-            # it sits about 1e-6 away from the exact Taylor steps
-            assert res[version, tau][k] == pytest.approx(res["python", tau][k], abs=1e-5)
+            # python takes steps of order 8, so it gives the exponential
+            assert res["python", tau][k] == pytest.approx(res["ed", tau][k], abs=1e-5)
             # and the exact exponential once the steps are small
             assert res["big", tau][k] == pytest.approx(res["ed", tau][k], abs=1e-5)
     # exp(+0.3 H) raises <H> from the Neel value -(n-1)/4: the sign is +

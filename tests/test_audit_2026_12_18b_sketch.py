@@ -92,7 +92,8 @@ def test_the_sketched_anneal_is_as_close_to_ed_as_the_density_matrices(maxm, ver
 def test_a_sketched_evolution_repeats_bit_for_bit(version):
     """exp(-i t H)|psi> by MPO steps at a maxm that cuts, twice from one
     state on one chain: the generator of the call starts again at seed 0,
-    so the two answers are the same to the bit"""
+    so the two answers are the same to the bit. nt0=30 is enough steps for
+    the coefficients of h, so no band is solved from a random start"""
     n = 8
     np.random.seed(2)
     sc = spinchain.Spin_Chain(["S=1/2"]*n, itensor_version=version)
@@ -102,7 +103,7 @@ def test_a_sketched_evolution_repeats_bit_for_bit(version):
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")
         wf = (sc.Sx[0] + sc.Sz[3])*sc.get_gs()
-        a = sc.exponential(-0.5j*h, wf, nt0=12)
-        b = sc.exponential(-0.5j*h, wf, nt0=12)
+        a = sc.exponential(-0.5j*h, wf, nt0=30)
+        b = sc.exponential(-0.5j*h, wf, nt0=30)
     assert a.dot(wf) == b.dot(wf)
     assert a.dot(a) == b.dot(b)

@@ -109,10 +109,16 @@ class Thermal_Spin_Chain():
             # an absolute T>1e-5, so a Hamiltonian written below about
             # 1e-5 in absolute units got its ground state at every T
             erange = None
-            if 0.<T<np.inf: erange = band_edges(self.MBChain,self.hamiltonian)
+            if 0.<T<np.inf: erange = self._kept_solve("edges",
+                    lambda: band_edges(self.MBChain,self.hamiltonian))
             if T>0. and (erange is None or T>1e-5*(erange[1]-erange[0])):
-                self.MBChain.set_hamiltonian(h) # singlet Hamiltonian
-                wf = self.MBChain.get_gs() # get the fully entangled WF
+                def singlets(): # the fully entangled WF
+                    self.MBChain.set_hamiltonian(h) # singlet Hamiltonian
+                    return self.MBChain.get_gs()
+                wf = self._kept_solve("singlets",singlets)
+                # a "python" MPS is evolved in place, so hand out a copy;
+                # an ED State never is
+                if wf.mode!="ED": wf = wf.copy()
                 if method is None: method = auto_anneal_method(self,wf,T,erange)
                 if method=="implicit":
                     wf0 = anneal_implicit(self.MBChain,self.hamiltonian,wf,T,
@@ -170,9 +176,23 @@ class Thermal_Spin_Chain():
     # None, the default, picks one of the two (auto_anneal_method()).
     anneal_method = None
     anneal_options = None
+    def _kept_solve(self,name,solve):
+        """solve(), kept while the Hamiltonian, the mode, the backend and
+        the solver settings stay the same: the band edges of H and the
+        singlet start are the same at every temperature."""
+        from . import groundstate
+        sc = self.MBChain
+        key = (sc.mode,sc.itensor_version,groundstate.solver_key(sc))
+        kept = self.__dict__.get("_kept")
+        if kept is None or kept["key"]!=key \
+                or kept["h"] is not self.hamiltonian:
+            kept = self._kept = dict(key=key,h=self.hamiltonian)
+        if name not in kept: kept[name] = solve()
+        return kept[name]
     def set_hamiltonian(self,h):
         self.hamiltonian = (h + h.get_dagger())/2.
         self.computed_gs = False
+        self._kept = None # the solves of the old one, see _kept_solve()
 
 
 def purification_key(tc,T):
@@ -422,8 +442,8 @@ def anneal_implicit(sc,h,wf,T,erange=None,options=None):
     (8e-5 off at T=0.5), so tau0 stays at the default of
     evolve_imaginary_time.
 
-    sc holds the singlet Hamiltonian on entry; h is set on it here, since
-    the steps solve with the chain's own Hamiltonian."""
+    h is set on sc here, since the steps solve with the chain's own
+    Hamiltonian."""
     from . import imaginarytime
     opts = dict(_IMPLICIT_DEFAULTS)
     opts.update(dict(options or {}))
