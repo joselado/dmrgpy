@@ -103,7 +103,7 @@ def test_kitaev_chain_window_matches_bogoliubov_de_gennes():
     is off by a factor linear in t at any window size (0.1 at t = 0.4
     here). The state has no definite fermion number, and the pair (C, C)
     is its anomalous function."""
-    assert _kitaev_error(_kitaev(-3.0), -3.0) < 1e-3
+    assert _kitaev_error(_kitaev(-3.0), -3.0) < 1e-5
 
 
 def test_kitaev_chain_window_in_the_topological_phase():
@@ -164,7 +164,7 @@ def test_the_sign_of_the_channels_is_the_parity_of_the_block():
 
 @needs_v3
 def test_v3_kitaev_chain_window_matches_bogoliubov_de_gennes():
-    assert _kitaev_error(_kitaev(-3.0, 3), -3.0) < 1e-3
+    assert _kitaev_error(_kitaev(-3.0, 3), -3.0) < 1e-5
 
 
 # -- the window is the ground state in orthonormal bases --------------------
@@ -233,12 +233,12 @@ def test_ground_window_is_stationary():
         idmrg_window.window_tdvp_step(window, 0.1, cutoff=1e-10, maxdim=40,
                                        eshift=eshift)
     vac = idmrg_window.snapshot_correlator(window, result, "Id", [0], 5)[0]
-    assert abs(vac - 1.0) < 1e-3
+    assert abs(vac - 1.0) < 1e-6
 
 
 @needs_v3
 def test_v3_small_window_stays_exact_at_long_times():
-    assert _xx_error(_dimerized_xx(3), 4, 40, 0.1, 16) < 1e-5
+    assert _xx_error(_dimerized_xx(3), 4, 40, 0.1, 16) < 1e-6
 
 
 # -- readers of the iDMRG solve ---------------------------------------------

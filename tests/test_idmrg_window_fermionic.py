@@ -210,7 +210,7 @@ def test_time_evolution_matches_the_exact_free_fermion_green_function():
         U = scipy.linalg.expm(1j * h * t)
         for ix, x in enumerate(xarr):
             exact = U[i0 + int(x), :] @ P[:, i0]
-            assert S[it, ix] == pytest.approx(exact, abs=5e-4), \
+            assert S[it, ix] == pytest.approx(exact, abs=1e-6), \
                 "x={}, t={}".format(x, t)
 
 
@@ -271,8 +271,8 @@ def test_itensor_version3_window_matches_the_static_correlator_at_t0():
 @pytest.mark.skipif(not cppext.available(3),
                      reason="mpscpp3 extension not compiled")
 @pytest.mark.parametrize("maxm,n_window,nt,maxdim,tol", [
-    pytest.param(12, 4, 3, 40, 2e-3, id="small"),
-    pytest.param(20, 6, 5, 60, 5e-4, id="full")])
+    pytest.param(12, 4, 3, 40, 1e-6, id="small"),
+    pytest.param(20, 6, 5, 60, 1e-6, id="full")])
 def test_itensor_version3_time_evolution_matches_the_green_function(
         maxm, n_window, nt, maxdim, tol):
     """Oracle 3 on v3: the exact free-fermion Green function through TDVP.
