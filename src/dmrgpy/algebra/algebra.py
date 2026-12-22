@@ -55,6 +55,22 @@ def _infinity_norm(h):
   return float(np.max(np.asarray(rows))) if h.shape[0]>0 else 0.
 
 
+def _off_zero(h,hinf):
+  """(h - c, c) with c = 2*hinf, hinf the infinity norm of h (c = 1 for
+  h = 0): the eigenvalues of h - c have a real part between -3*hinf and
+  -hinf, in any units of h, and none is zero. ARPACK starts from
+  the operator applied to its start vector, which has no weight left on an
+  eigenvector of eigenvalue exactly zero (the vacuum of fermions with a
+  positive chemical potential cost): such a level never comes out, and the
+  next one is returned in its place. The shift does not change the
+  Krylov space."""
+  c = 2.*hinf if hinf>0. else 1.
+  if issparse(h):
+    from scipy.sparse import identity
+    return h - c*identity(h.shape[0],dtype=np.float64,format="csr"),c
+  return np.asarray(h) - c*np.identity(h.shape[0]),c
+
+
 # Solve a Hermitian matrix with real entries in real arithmetic (see
 # _deflated_lowest_hermitian). A switch only so that the complex route can
 # be measured against it.
@@ -109,11 +125,11 @@ def _deflated_lowest_hermitian(h,n):
 
       P h P + sigma |V><V|,       P = 1 - |V><V|
 
-  where V spans the eigenvectors found so far and sigma sits far above the
-  region of interest. Any remaining copy of an already-found level is now
+  where V spans the eigenvectors found so far and sigma sits above the
+  whole spectrum of h. Any remaining copy of an already-found level is now
   the LOWEST eigenvalue of that operator, i.e. exactly the extremal case
-  Lanczos is reliable at, so it has to come out. Three details are
-  load-bearing, each measured:
+  Lanczos is reliable at, so it has to come out. These details are
+  load-bearing:
 
     * accept only the lowest verified level per round (plus its exact
       degenerate partners), not every Ritz pair returned. Taking the higher
@@ -123,6 +139,12 @@ def _deflated_lowest_hermitian(h,n):
       eigsh returns k Ritz pairs whether or not the trailing ones
       converged.
     * re-orthogonalize against everything already found before accepting.
+    * park above the top of the spectrum, sigma = max(E0+10(1+|E0|),
+      2*hinf+1) with hinf the infinity norm, a bound of every |E|: a Ritz
+      value above sigma-1 is then a parked copy and never a level. With
+      the first term alone, E0=0 and a gap of 18 lost every excited level.
+    * solve for h - c with the whole spectrum below zero (_off_zero), since
+      ARPACK cannot return an eigenvalue that is exactly zero.
 
   Verified elementwise against dense eigvalsh (max error ~5e-14, vectors
   orthonormal and eigen-residual <1e-13) at dim 4096 for n=1,4,8,16 on a
@@ -140,7 +162,7 @@ def _deflated_lowest_hermitian(h,n):
   scale-free); at a norm of 1 or more nothing is scaled and the code runs
   as it always did. Four constants below are absolute
   energies -- the residual acceptance 1e-7*(1+|ev|), the degenerate-
-  partner window 1e-8*(1+|emin|), the parking sigma = es[0]+10*(1+|es[0]|)
+  partner window 1e-8*(1+|emin|), the parking sigma >= es[0]+10*(1+|es[0]|)
   and the parked-copy skip at sigma-1 -- and in small units two of them
   failed in complementary ways, both measured on the 12-site ferromagnet
   written as s*(-sum S.S) (2026-09-25b audit, finding 20): the window
@@ -175,7 +197,8 @@ def _deflated_lowest_hermitian(h,n):
   dim = h.shape[0]
   hs = _real_matrix(h) if real_arpack else None # None: complex arithmetic
   real = hs is not None
-  if not real: hs = h # the matrix the rounds work with
+  if not real: hs = h
+  hs,c0 = _off_zero(hs,hinf) # the matrix the rounds work with, h - c0
   dt = np.float64 if real else np.complex128
   # with the ED device switch on, the Krylov solve of each round runs on
   # the device; everything around it below is the same code
@@ -192,12 +215,12 @@ def _deflated_lowest_hermitian(h,n):
       V = np.array(vs).T # (dim,m)
       if real: V = np.ascontiguousarray(V.real) # real vectors, see above
       Vh = np.conjugate(V.T)
-      def mv(x,V=V,Vh=Vh,sg=sigma):
+      def mv(x,V=V,Vh=Vh,sg=sigma-c0):
         x = np.asarray(x).reshape(-1)
         c = Vh@x
-        y = _matvec(hs,x-V@c) # h P x
-        y = y - V@(Vh@y) # P h P x
-        return y + sg*(V@c) # ... + sigma |V><V| x
+        y = _matvec(hs,x-V@c) # (h-c0) P x
+        y = y - V@(Vh@y) # P (h-c0) P x
+        return y + sg*(V@c) # ... + (sigma-c0) |V><V| x
       A = slg.LinearOperator((dim,dim),matvec=mv,dtype=dt)
     def arpack(A=A,k=k):
       return slg.eigsh(A,k=k,which="SA",maxiter=int(maxiter),tol=tol,
@@ -206,11 +229,12 @@ def _deflated_lowest_hermitian(h,n):
     else: # the same round on the device (edtk/device.py), V padded to n
       Vp = np.zeros((dim,n),dtype=dt)
       if m>0: Vp[:,:m] = V
-      e,vec = device.lowest_hermitian(hdev,Vp,sigma if m>0 else 0.,k,dt,
-                                      arpack)
+      e,vec = device.lowest_hermitian(hdev,Vp,sigma-c0 if m>0 else 0.,k,
+                                      dt,arpack)
+    e = e.real + c0 # levels of h
     got,emin = 0,None
-    for j in np.argsort(e.real):
-      if sigma is not None and e[j].real>sigma-1.0: continue # a deflated copy
+    for j in np.argsort(e):
+      if sigma is not None and e[j]>sigma-1.0: continue # a deflated copy
       w = vec[:,j].astype(dt)
       if vs: # re-orthogonalize against everything already found
         V = np.array(vs).T
@@ -226,7 +250,8 @@ def _deflated_lowest_hermitian(h,n):
       elif ev>emin+1e-8*(1.0+abs(emin)): break # a higher one: next round
       es.append(ev) ; vs.append(w) ; got += 1
       if len(es)>=n: break
-    if sigma is None and len(es)>0: sigma = es[0]+10.0*(1.0+abs(es[0]))
+    if sigma is None and len(es)>0: # above every level, see above
+      sigma = max(es[0]+10.0*(1.0+abs(es[0])),2.0*hinf+1.0)
     if got==0: break # no progress this round, stop rather than spin
   if len(es)<n: # say so rather than hand back a short list silently
     import warnings
@@ -400,8 +425,10 @@ def lowest_states(h,n=10,**kwargs):
       if device.on_device(h.shape[0]):
         device._warn_host("the non-Hermitian ED eigensolver")
       k = _arpack_k(n,h.shape[0])
-      eig,eigvec = slg.eigs(h,k=k,which="SR",maxiter=int(maxiter),tol=tol,
+      hs,c0 = _off_zero(h,_infinity_norm(h)) # a level at zero is lost
+      eig,eigvec = slg.eigs(hs,k=k,which="SR",maxiter=int(maxiter),tol=tol,
                             ncv=_ncv(k,h.shape[0]))
+      eig = eig + c0
       eig,eigvec = sorteigen(eig,eigvec.T)
       return (eig[0:n],eigvec[0:n])
   else:
@@ -447,8 +474,11 @@ def biorthogonal_ground_state(h,**kwargs):
         e0,vr = er[0],matrix2vector(vsr[0])
         dim = h.shape[0]
         k = _arpack_k(1,dim)
-        el,vls = slg.eigs(dagger(h),k=k,which="SR",maxiter=int(maxiter),
+        hd = dagger(h)
+        hd,c0 = _off_zero(hd,_infinity_norm(hd))
+        el,vls = slg.eigs(hd,k=k,which="SR",maxiter=int(maxiter),
                           tol=tol,ncv=_ncv(k,dim))
+        el = el + c0
         d = np.abs(el-np.conjugate(e0))
         sel = np.flatnonzero(d<=max(_level_tolerance(el),d.min()))
         vl = _left_in_eigenspace(vr,vls[:,sel])

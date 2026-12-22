@@ -17,26 +17,26 @@ def get_correlation_matrix(self,T=0.,**kwargs):
 
 
 def get_correlation_matrix_finiteT(self,T=1.,n=None,**kwargs):
-    """Correlation matrix at finite temperature, ED only: sum
-    Boltzmann-weighted per-eigenstate correlation matrices
-    (get_correlation_matrix_zeroT with wf=eigenstate) over a set of
-    exact eigenstates, exactly the same excited-states pattern as
-    vevtk.thermalvev.thermal_vev_ex -- `n` controls how many eigenstates
-    are summed over (default: the full Hilbert space whenever that's
-    small enough to diagonalize exactly, matching algebra.maxsize;
-    otherwise the same truncated n=10 that algebra.lowest_states falls
-    back to on its own). `**kwargs` (operators=, basis=, dmmode=, ...)
-    is forwarded to get_correlation_matrix_zeroT for each eigenstate,
-    not to the excited-state search.
+    """Correlation matrix Tr[e^{-H/T} X_i^dagger X_j]/Tr e^{-H/T}, ED
+    only, by the routes of vevtk.thermalvev.thermal_vev_ex: the full trace
+    by default, for a Hermitian and a non-Hermitian H, and the
+    Boltzmann-weighted sum of the matrices of the n lowest eigenstates
+    (get_correlation_matrix_zeroT with wf=eigenstate) with n= below the
+    dimension or when a symmetry block is above algebra.maxsize (then n=10
+    by default), for a Hermitian H. `**kwargs` (operators=, basis=,
+    dmmode=, ...) are those of get_correlation_matrix_zeroT.
 
     A truncated sum whose highest-included state still carries
     non-negligible Boltzmann weight raises RuntimeError instead of
     silently returning a wrong average -- pass a larger n= in that case."""
-    from ..algebra.algebra import maxsize
-    dim = self.get_ED_obj().get_hamiltonian().shape[0] # full Hilbert space dimension
-    if n is None: # caller did not request a specific truncation
-        n_used = dim if dim<=maxsize else 10 # matches lowest_states' own default
-    else: n_used = min(int(n),dim) # a cap: above the space it is the whole sum
+    from ..edtk.eigenblocks import full_trace
+    if not T>0.: raise ValueError("get_correlation_matrix: T must be >= 0, "
+                                  "got T=%r" % (T,))
+    ed = self._ed_reader() # refuses a chain with no Hamiltonian
+    rho = full_trace(ed,T,n=n)
+    if rho is not None: return _thermal_pairs(self,ed,rho,**kwargs)
+    dim = ed.get_hamiltonian().shape[0] # dimension of the space (the sector)
+    n_used = min(10 if n is None else int(n),dim)
     truncated = n_used<dim # did we actually leave out any eigenstates?
     (es,wfs) = self.get_excited_states(mode="ED",n=n_used)
     es = es - np.min(es) # with respect to the GS
@@ -53,6 +53,48 @@ def get_correlation_matrix_finiteT(self,T=1.,n=None,**kwargs):
     dm = np.zeros_like(dms[0])
     for i in range(len(es)): dm = dm + P[i]*dms[i] # Boltzmann-weighted average
     return dm # return matrix
+
+
+def _thermal_pairs(self,ed,rho,operators=None,basis="electron",dmmode=None,
+                   mode=None,**kwargs):
+    """Tr[rho X_i^dagger X_j] of an eigenblocks.ThermalState, with the
+    keywords and the default operators of get_correlation_matrix_zeroT.
+    Every dmmode names the same matrix here. A non-Hermitian H gives a
+    matrix that is not Hermitian, so there every entry is computed."""
+    from .. import fermionchain
+    from ..algebra.algebra import dagger,is_hermitian
+    if kwargs:
+        raise TypeError("get_correlation_matrix: at T>0 the keywords %s "
+                        "are not read" % ", ".join(sorted(kwargs)))
+    if basis not in DM_BASES or dmmode not in (None,)+DM_MODES:
+        raise ValueError("get_correlation_matrix: basis=%r, dmmode=%r; "
+                "expected one of %s and one of %s, or None"
+                % (basis,dmmode,DM_BASES,DM_MODES))
+    if operators is None:
+        if not fermionchain.isfermion(self):
+            raise ValueError("get_correlation_matrix: this chain (%s) is not "
+                    "fermionic, so there is no default set of operators; "
+                    "pass operators= explicitly" % type(self).__name__)
+        operators = list(self.C)
+        if basis=="Nambu": operators += list(self.Cdag)
+    elif dmmode=="full" and not _is_own_C(self,operators):
+        raise ValueError("get_correlation_matrix: dmmode=\"full\" is the "
+                "matrix of the chain's own C operators; leave dmmode unset")
+    if getattr(ed,"_sector_cols",None) is None: # each operator once
+        X = [ed.obj2matrix(o) for o in operators]
+        Xd = [dagger(x) for x in X]
+        pair = lambda i,j: Xd[i]@X[j]
+    else: # only the product keeps the charge of the sector
+        dag = [o.get_dagger() for o in operators]
+        pair = lambda i,j: ed.obj2matrix(dag[i]*operators[j])
+    n = len(operators)
+    herm = is_hermitian(ed.get_hamiltonian())
+    cm = np.zeros((n,n),dtype=np.complex128)
+    for i in range(n):
+        for j in range(i if herm else 0,n):
+            cm[i,j] = rho.trace(pair(i,j))
+            if herm: cm[j,i] = np.conjugate(cm[i,j])
+    return cm
 
 
 
@@ -534,21 +576,27 @@ def get_four_correlation_tensor_batched(wf, accelerate=True, **kwargs):
     (pyitensor.fourpoint.four_correlation_tensor_batched).
 
     Same applicability rule as `ctmode="fold"` -- any chain whose `C`/`Cdag`
-    are single named operators on a single site -- but
-    `itensor_version="python"` only: this is a pyitensor engine, and the
-    compiled backends would need the same batching written again against
-    ITensor's own tensor type."""
+    are single named operators on a single site -- and one site type on the
+    whole chain. It is a pyitensor engine: a state of itensor_version=3
+    enters it through its site arrays, dense also in a sector."""
+    from .. import mpsinterop
     MBO = wf.MBO
-    version = getattr(MBO, "itensor_version", None)
-    if version != "python":
+    version = mpsinterop.kind(wf)
+    if version not in ("python", 3):
         raise NotImplementedError("ctmode='batched' needs itensor_version="
-                                  "'python'; use ctmode=None, the fastest "
-                                  "route of this backend")
+                                  "'python' or 3; use ctmode=None, the "
+                                  "fastest route of this backend")
     cdag_ops = _single_factor_modes(MBO.Cdag)
     c_ops = _single_factor_modes(MBO.C)
     if cdag_ops is None or c_ops is None:
         raise ValueError("ctmode='batched': this chain's C/Cdag are not "
                           "single-site single-operator MultiOperators")
+    if version == 3:
+        from ..pyitensor.chain import Chain
+        engine = Chain(list(MBO.sites))
+        psi = engine.mps_from_site_arrays(mpsinterop.export_arrays(wf))
+        return engine.four_correlation_tensor_batched(
+            psi, cdag_ops, c_ops, accelerate)
     return MBO._session.four_correlation_tensor_batched(
         wf.cpp_handle, cdag_ops, c_ops, accelerate)
 
@@ -645,9 +693,9 @@ def get_four_correlation_tensor_sweep(wf,accelerate=True,**kwargs):
     system size (roughly 1.2x at n=6 up to >2.5x at n=16 for a Hubbard
     chain at maxm=60 under itensor_version=3 -- reproduced directly by
     examples/staticcorrelators/four_correlation_tensor_sweep_VS_full),
-    at machine-precision agreement -- this is the default ctmode whenever
-    it's available (see get_four_correlation_tensor()'s ctmode=None
-    handling).
+    at machine-precision agreement. The default is "batched" where it
+    applies, and this one after it
+    (_four_correlation_tensor_default_ctmode).
 
     accelerate only gates the repeated-index entries here,
     unlike get_four_correlation_tensor_cpp()'s own accelerate, which
@@ -686,7 +734,8 @@ def get_four_correlation_tensor_sweep(wf,accelerate=True,**kwargs):
 def _four_correlation_tensor_default_ctmode(wf):
     """Pick the best available ctmode for get_four_correlation_tensor()
     when the caller didn't request one explicitly: "batched" whenever it
-    applies (itensor_version="python", spinless or native-spinful alike);
+    applies (itensor_version="python", and 3 on a chain of one fermionic
+    site type, spinless or native-spinful alike);
     then "sweep" whenever it applies (itensor_version=3, non-native-
     spinful); for native-spinful, "fold" under itensor_version=3; else
     "full" whenever it applies (itensor_version in (2,3,"python"));
@@ -710,14 +759,20 @@ def _four_correlation_tensor_default_ctmode(wf):
     # fourpoint.py), which subsumes "sweep"'s environment reuse and extends
     # it to the repeated-index tuples "sweep" left as per-tuple folds --
     # measured 61-65% of "sweep"'s own runtime at n=12..20. Exact against
-    # both to machine precision, and 15-28x faster at n=8..30. pyitensor
-    # only: it is an engine of this backend, not a C++ one.
+    # both to machine precision, and 15-28x faster at n=8..30. On v3 it
+    # runs on the exported site arrays, 8 to 27x faster than the C++ sweep
+    # and fold from 10 modes on, equal to 1e-14.
     # `_single_factor_modes` returns [] for a chain with no C/Cdag at all
     # (a spin chain, say), which is not None -- so test for a non-empty
     # list, or this would claim a mode-less chain and hand back a 0x0x0x0
     # tensor instead of falling through to "explicit".
     if itensor_version=="python" \
             and hasattr(session,"four_correlation_tensor_batched") \
+            and _single_factor_modes(getattr(self,"C",[])) \
+            and _single_factor_modes(getattr(self,"Cdag",[])):
+        return "batched"
+    if itensor_version==3 and hasattr(session,"mps_site_arrays") \
+            and set(str(s) for s in self.sites) in ({"0"},{"1"}) \
             and _single_factor_modes(getattr(self,"C",[])) \
             and _single_factor_modes(getattr(self,"Cdag",[])):
         return "batched"

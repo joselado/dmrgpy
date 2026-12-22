@@ -94,6 +94,7 @@ class EDchain():
     """Generic class for an ED chain"""
     def __init__(self):
         self.operators = dict() # empty dictionary
+        self._created = dict() # local matrices of create_operator
         self.localdim = [] # empty list
         self.computed_gs = False
         self.e0 = None # the solved ground energy; lowest_energy() reads it
@@ -139,8 +140,11 @@ class EDchain():
     def local_operator(self,name,i):
         """The single-site name at site i as a sum of tensor products of
         local matrices: a list of products, each a list of (digit, d x d
-        array). None when this class has no local description"""
-        return None
+        array). None when this class has no local description. Here, the
+        names given to create_operator()"""
+        if name=="Id": return [[]]
+        a = self._created.get((name,i))
+        return None if a is None else [[(i,a)]]
     def check_full_space(self):
         """Refuse to build on a full space above this class's cap"""
         if self._maxdim is None: return
@@ -151,24 +155,19 @@ class EDchain():
                     "instead" % (dim,self._maxdim))
     def full_from_local(self,products):
         """The full-space matrix of a sum of local tensor products"""
+        from . import sectorbuild
         self.check_full_space()
         st = self.digit_strides()
-        order = np.argsort(-st,kind="stable") # most significant first
-        out = None
+        terms = []
         for prod in products:
             mats = dict()
             for (k,M) in prod:
+                if not 0<=k<len(st): raise ValueError("no site %r on a "
+                        "chain of %d" % (k,len(st)))
                 mats[k] = mats[k]@M if k in mats else np.asarray(M)
-            tmp = sparse.csc_matrix(np.array([[1.0]],dtype=np.complex128))
-            for k in order:
-                M = mats.get(k)
-                if M is None: M = sparse.identity(int(self.localdim[k]),
-                        dtype=np.complex128,format="csc")
-                tmp = sparse.kron(tmp,sparse.csc_matrix(M,
-                        dtype=np.complex128),format="csc")
-            out = tmp if out is None else out + tmp
-        out.eliminate_zeros()
-        return out
+            terms.append((1.0,[sectorbuild._Local(mats[k],st[k],
+                    self.localdim[k],k) for k in sorted(mats)]))
+        return sectorbuild.place_terms(self,terms).tocsc()
     ##########################################
     # conserved-sector (quantum number) mode #
     ##########################################
@@ -563,14 +562,15 @@ class EDchain():
         ids = [np.identity(n,dtype=np.complex128) for n in ns] # identities
         op = one2many(ids,a,i) # one to many body
         self.operators[(name,i)] = op # store in the dictionary
+        # ...and its local matrix, which local_operator() describes it by
+        self._created[(name,i)] = np.array(a,dtype=np.complex128)
+        self.__dict__.pop("_local_cache",None) # sectorbuild's cache
     def get_identity(self):
         if self.Identity is None:
             self.check_full_space()
-            ids = [np.identity(n,dtype=np.complex128) for n in self.localdim] 
-            op = one2many(ids,ids[0],0) # one to many body
-            self.Identity = op
-            return op
-        else: return self.Identity
+            self.Identity = sparse.identity(self.full_dimension(),
+                    dtype=np.complex128,format="csc")
+        return self.Identity
     def get_dynamical_correlator(self,**kwargs):
         from . import dynamics
         return dynamics.get_dynamical_correlator(self,**kwargs)

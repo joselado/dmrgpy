@@ -65,6 +65,10 @@ class _Local():
         self.nnz = C.nnz
         self.k = k # the digit
         self._adj = None
+        # the nonzero entries as (row, column, value) arrays
+        self.entries = (self.cols[1],np.repeat(np.arange(d,dtype=np.int64),
+                        np.diff(self.cols[0])),self.cols[2])
+        self.diagonal = bool(np.all(self.entries[0]==self.entries[1]))
     def adjoint(self):
         if self._adj is None:
             self._adj = _Local(np.conjugate(self.M).T,self.stride,self.d,
@@ -296,6 +300,101 @@ def sector_matrix(obj,MO,tol=1e-10):
     bad = _leaking_charges(obj,leaks,cols,tol*amax)
     A.sum_duplicates()
     return A,bad
+
+
+#########################################
+# the matrix on the full space          #
+#########################################
+
+# A term whose digits span at most this many local states is one local
+# matrix, summed with every other term on the same digits (the bond matrix
+# of S.S). In a larger term the diagonal factors, a Jordan-Wigner string
+# among them, are one number per basis state.
+MAX_MERGED = 64
+
+
+def _merge(parts,N):
+    """The summed (row, column, value) entries of the terms of one group"""
+    r,c,v = [np.concatenate([p[k] for p in parts]) for k in range(3)]
+    u,inv = np.unique(r*N+c,return_inverse=True)
+    val = np.zeros(len(u),dtype=np.complex128)
+    np.add.at(val,inv.reshape(-1),v)
+    nz = val!=0
+    return u[nz]//N,u[nz]%N,val[nz]
+
+
+def _placed(r,q,v,base,s):
+    """The entries (r,q,v) moved to every state of base, times s there, as
+    (rows, columns, values) arrays, looping over the shorter of the two
+    lists: a product of Sx on every site has 2^n entries and one state"""
+    if len(r)<=len(base):
+        for (ri,qi,vi) in zip(r,q,v): yield base+ri,base+qi,vi*s
+    else:
+        for (bi,si) in zip(base,s): yield bi+r,bi+q,si*v
+
+
+def place_terms(obj,terms):
+    """The full-space csr matrix of a list of (coefficient, list of
+    _Local on distinct digits). The terms on the same digits, and with the
+    same string, are first summed into the entries of one local matrix;
+    each entry then lands on every state of the other digits at once by
+    index arithmetic, with no product and no sum of full-space matrices
+    per term."""
+    strides = obj.digit_strides()
+    dims = [int(d) for d in obj.localdim]
+    N = obj.full_dimension()
+    order = [int(k) for k in np.argsort(-strides,kind="stable")]
+    groups = dict() # (core digits, string) -> [string factors, entries]
+    for c,fs in terms:
+        if math.prod(int(f.d) for f in fs)<=MAX_MERGED: core,string = fs,[]
+        else:
+            core = [f for f in fs if not f.diagonal]
+            string = [f for f in fs if f.diagonal]
+        key = (tuple(f.k for f in core),
+               tuple((f.k,f.M.tobytes()) for f in string))
+        r = np.zeros(1,dtype=np.int64) # offsets of the local states
+        q = np.zeros(1,dtype=np.int64)
+        v = np.array([c],dtype=np.complex128)
+        for f in core:
+            fr,fq,fv = f.entries
+            r = (r[:,None]+f.stride*fr).ravel()
+            q = (q[:,None]+f.stride*fq).ravel()
+            v = (v[:,None]*fv).ravel()
+        groups.setdefault(key,[string,[]])[1].append((r,q,v))
+    out = _Sum((N,N))
+    diag = np.zeros(N,dtype=np.complex128)
+    for (core,_),(string,parts) in groups.items():
+        r,q,v = _merge(parts,N)
+        if len(v)==0: continue
+        # the states with the core digits at zero, and the string on them
+        base = np.zeros(1,dtype=np.int64)
+        s = np.ones(1,dtype=np.complex128)
+        values = {f.k:np.diag(f.M) for f in string}
+        for k in order:
+            if k in core: continue
+            base = (base[:,None]+strides[k]*np.arange(dims[k])).ravel()
+            if k in values: s = (s[:,None]*values[k]).ravel()
+            elif string: s = np.repeat(s,dims[k])
+        if string:
+            nz = s!=0
+            base,s = base[nz],s[nz]
+        s = np.broadcast_to(s,base.shape)
+        d = r==q
+        for (ri,_,w) in _placed(r[d],q[d],v[d],base,s): diag[ri] += w
+        for part in _placed(r[~d],q[~d],v[~d],base,s): out.add(*part)
+    at = np.flatnonzero(diag)
+    out.add(at,at,diag[at])
+    A = out.result()
+    A.eliminate_zeros()
+    return A
+
+
+def full_matrix(obj,MO):
+    """The full-space csr matrix of the MultiOperator MO, or None when MO
+    has a factor with no local description"""
+    obj.check_full_space()
+    terms = _terms(MO,obj)
+    return None if terms is None else place_terms(obj,terms)
 
 
 #########################################

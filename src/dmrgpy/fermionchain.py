@@ -178,6 +178,8 @@ class Fermionic_Chain(Many_Body_Chain):
             return self.ED_obj # return the stored object
         else:
             MBf = mbfermion.MBFermion(self.ns) # create object
+            from .entanglement import _modes_per_site
+            MBf.modes_per_site = _modes_per_site(self) # modes of C per site
             MBf.add_multioperator(self.hamiltonian) # add the Hamiltonian
             self._apply_sector_to_ed(MBf) # conserved sector, if any
             self.ED_obj = MBf # store the object
@@ -533,28 +535,10 @@ class Spinful_Fermionic_Chain_Native(KondoSpectrumMixin,KondoScreeningMixin,ESRS
     names, which ITensor's ElectronSite doesn't define (only
     Cup/Cdn/Cdagup/Cdagdn are).
 
-    Measured (n=3,4,5,6,12 orbitals, same Hubbard-chain Hamiltonian):
-    this class's ctmode="full" is the fastest option among all four
-    combinations tried (native/interleaved x explicit/full) at every
-    size, including n=12 (24 flat modes) -- e.g. n=6: ~13s (native
-    full) vs ~17s (native explicit) vs ~23s (interleaved full) vs ~28s
-    (interleaved explicit); n=12: ~620s (native full) vs ~890s
-    (interleaved full), a ~30% win that held up even though absolute
-    wall-clock numbers at this size are noisy (measured on a
-    memory-pressured interactive machine, not a dedicated benchmark
-    node -- the *ordering* between native and interleaved, measured in
-    the same run under the same conditions, is what's meaningful here,
-    not the absolute seconds). Before this C++-accelerated path
-    existed, native's only option (ctmode="explicit") still beat
-    interleaved's ctmode="full" at n=3..6 by a margin that grew with n
-    there, but that growth did NOT continue to n=12, where the two
-    ctmode="explicit" numbers alone came back to essentially tied
-    (~700s each) -- adding ctmode="full" for this class is what
-    restores and extends the win at n=12. See
-    examples/four_correlation_tensor_spinful_native for the full
-    picture across all four combinations and sizes. Prefer
-    ctmode="full" for this class whenever it's available (it is on
-    itensor_version=3, "python" and "julia_live").
+    Leave ctmode unset for the four-point tensor: the default "batched"
+    route, on itensor_version=3 and "python", is much faster than "full"
+    and "explicit". See
+    examples/staticcorrelators/four_correlation_tensor_spinful_native.
 
     Kept as an alternative backend (correctness cross-checked exactly
     against ED and against Spinful_Fermionic_Chain, for the ground-state
@@ -660,6 +644,7 @@ class Spinful_Fermionic_Chain_Native(KondoSpectrumMixin,KondoScreeningMixin,ESRS
         if self.has_ED_obj: return self.ED_obj
         from .pyfermion import mbfermion
         MBf = mbfermion.MBFermion(2*len(self.Cup))
+        MBf.modes_per_site = 2 # up and down
         MBf.add_multioperator(self.hamiltonian)
         self._apply_sector_to_ed(MBf) # conserved sector, if any
         self.ED_obj = MBf

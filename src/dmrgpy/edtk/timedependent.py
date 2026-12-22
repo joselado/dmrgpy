@@ -1,6 +1,6 @@
 import numpy as np
 from scipy.sparse import linalg as slg
-from scipy.sparse import identity
+from scipy.sparse import identity,csr_matrix
 from .tdtk import evolve # evolve the wavefunction
 from . import tdtk
 from .. import multioperator
@@ -74,6 +74,48 @@ def evolution_ABA(self,h=None,A=None,B=None,**kwargs):
 
 
 
+# evolution_DC takes the whole series of a Hermitian H from one Chebyshev
+# expansion. A switch only so that the stepper can be measured against it.
+chebyshev_series = True
+
+
+def _series(H,row,a,dt,nt,e0):
+    """row.e^{i(H-e0)t}.a at t = 0, dt, ..., (nt-1)*dt for a Hermitian H.
+
+    With H = c + R*X, the spectrum of X inside [-1,1], the moments
+    mu_n = row.T_n(X).a do not depend on t. The Chebyshev coefficients of
+    e^{iRtx} are Bessel functions J_n(Rt), which vanish past n = R|t|, so
+    about R*max|t| moments give every time to rounding. They are summed on
+    the N Chebyshev nodes x_k, with weights from one cosine transform:
+    sum_k g_k e^{i(R x_k+c-e0)t}."""
+    from scipy.fft import dct
+    from ..algebra import algebra
+    from .device import _gershgorin
+    if nt<1: return np.zeros(0,dtype=np.complex128)
+    H = csr_matrix(H)
+    c,R = _gershgorin(H)
+    if R==0.: g,w = np.array([row@a]),np.array([c-e0]) # H is a constant
+    else:
+        hr = algebra._real_matrix(H) # real arithmetic where it is exact
+        if hr is not None and not np.any(np.imag(a)): H,a = hr,np.real(a)
+        X = csr_matrix((H - c*identity(H.shape[0],dtype=H.dtype))/R)
+        x = R*abs(dt)*(nt-1)
+        N = int(np.ceil(x+12.*x**(1./3.)))+30 # J_n(x) < 1e-16 past it
+        mu = np.zeros(N,dtype=np.complex128)
+        t0,t1 = a,X@a
+        mu[0],mu[1] = row@t0,row@t1
+        for k in range(2,N):
+            t0,t1 = t1,2.*(X@t1)-t0
+            mu[k] = row@t1
+        g = (dct(mu.real,type=3)+1j*dct(mu.imag,type=3))/N
+        w = R*np.cos(np.pi*(2*np.arange(N)+1)/(2*N))+c-e0
+    # t = (m*j+i)*dt, so that only m times of phases are held at once
+    m = int(np.ceil(np.sqrt(nt)))
+    F = np.exp(1j*dt*np.outer(np.arange(m),w))
+    out = [F@(g*np.exp(1j*dt*m*j*w)) for j in range((nt+m-1)//m)]
+    return np.concatenate(out)[:nt]
+
+
 def evolution_DC(self,h=None,name=None,nt=100,dt=0.01,wf0=None,e0=None,**kwargs):
     """Special time evolution for the dynamical correlator.
 
@@ -108,7 +150,10 @@ def evolution_DC(self,h=None,name=None,nt=100,dt=0.01,wf0=None,e0=None,**kwargs)
 
     e0= overrides the origin with the measured state's own energy, which
     edtk/dynamics.py passes after a set_gs() (2026-09-24c audit, finding
-    1); left None it is the cached ground-state energy."""
+    1); left None it is the cached ground-state energy.
+
+    For a Hermitian H the whole series is one Chebyshev expansion
+    (_series); a non-Hermitian H, and the device route, step in time."""
     (A,B) = name[1],name[0] # get the operators, bra first
     Hop = self.get_operator(h) # return Hamiltonian
     Aop = self.get_operator(A) # return operator
@@ -122,6 +167,12 @@ def evolution_DC(self,h=None,name=None,nt=100,dt=0.01,wf0=None,e0=None,**kwargs)
     wf = wf0.copy() # copy wavefunction
     wf = Aop@wf # apply operator
     wfc = np.conjugate(wf0) # conjugate wavefunction
+    from ..algebra import algebra
+    from . import device
+    if chebyshev_series and not device.on_device(Hop.shape[0]) \
+            and algebra.is_hermitian(Hop):
+        row = np.asarray(wfc@Bop).reshape(-1)
+        return ts,_series(Hop,row,np.asarray(wf).reshape(-1),dt,len(ts),e0)
     cs = [] # empty list
     ht = Hop - e0*identity(Hop.shape[0],dtype=np.complex128)
     step = tdtk.stepper(ht,dt) # built once, see tdtk.stepper

@@ -3,6 +3,7 @@ from .. import multioperator
 import scipy.sparse.linalg as slg
 from ..algebra import kpm
 import numpy as np
+from contextlib import contextmanager
 from .edchain import EDOperator
 
 
@@ -113,15 +114,28 @@ def get_dynamical_correlator(self,name=None,submode="KPM",
         # sum that exists precisely to be an independent reference became
         # the approximate resolvent, silently, and matched it bit for bit.
         if submode=="KPM": # non-Hermitian KPM
+            if injected: raise RuntimeError("the non-Hermitian KPM "
+                "correlator needs the left eigenvector that pairs with the "
+                "right state, and a state given with set_gs() or wf0= has "
+                "none. Use submode='CVM', whose bra is the conjugate of the "
+                "right state, or the solved ground state")
             from ..nonhermitian.kpm import dynamical_correlator_nhkpm_ed
             return dynamical_correlator_nhkpm_ed(self,name=name,**kwargs)
         elif submode in ("CVM","INV"):
             # the non-Hermitian implementation of the same resolvent
+            if injected: # that state, from its own complex energy
+                from .edchain import State
+                from ..nonhermitian.dynamics import \
+                        dynamical_correlator_of_state
+                e_state = np.vdot(wf0,h@wf0)/np.vdot(wf0,wf0)
+                return dynamical_correlator_of_state(self,State(wf0,self),
+                        e_state,name=name,**kwargs)
             from ..nonhermitian.dynamics import dynamical_correlator_non_hermitian
             return dynamical_correlator_non_hermitian(self,name=name,**kwargs)
         elif submode=="EX": # backend-agnostic, non-Hermitian-capable
             from .. import dcex
-            return dcex.dynamical_correlator(self,name=name,**kwargs)
+            with _holding(self,wf0): # EX reads the state from self
+                return dcex.dynamical_correlator(self,name=name,**kwargs)
         else:
             raise NotImplementedError(
                 "get_dynamical_correlator: submode=%r assumes a Hermitian "
@@ -152,7 +166,8 @@ def get_dynamical_correlator(self,name=None,submode="KPM",
         return dynamical_correlator_ED(h,A,B,emu=emu,vs=vs,**kwargs)
     elif submode=="EX":
         from .. import dcex
-        return dcex.dynamical_correlator(self,name=name,**kwargs)
+        with _holding(self,wf0): # EX reads the state from self
+            return dcex.dynamical_correlator(self,name=name,**kwargs)
     elif submode=="INV":
       return dynamical_correlator_inv(h,wf0,e_state,A,B,mode="full",**kwargs)
     elif submode=="CVM":
@@ -195,6 +210,16 @@ def get_dynamical_correlator(self,name=None,submode="KPM",
         raise NotImplementedError(
             "get_dynamical_correlator: submode=%r has no ED implementation"
             % (submode,))
+
+
+@contextmanager
+def _holding(self,wf0):
+    """The ED object self with the vector wf0 as its state inside the with
+    block, for a reader that takes the state from get_gs() (submode="EX")"""
+    old = getattr(self,"wf0",None),self.computed_gs # no wf0 before a solve
+    self.wf0,self.computed_gs = wf0,True
+    try: yield
+    finally: self.wf0,self.computed_gs = old
 
 
 def get_kpm_emax(chain,m,e0):
@@ -266,8 +291,11 @@ def dynamical_correlator_kpm(h,e0,wf0,A,B,chain=None,
         fac = chain.kpm_extrapolate_factor
         mode = chain.kpm_extrapolate_mode
         delta = delta*fac
-        transform = lambda mus: kpm.extrapolate_moments(mus,fac=fac,
-                extrapolation_mode=mode)
+        from ..algebra.kpmextrapolate import extrapolate_bounded
+        bound = float(np.linalg.norm(vi)*np.linalg.norm(vj))
+        transform = lambda mus: extrapolate_bounded(mus,bound,
+                lambda m: kpm.extrapolate_moments(m,fac=fac,
+                    extrapolation_mode=mode))
     npol = kpm.polynomials_for_broadening(half,delta,n_scale=n_scale)
     if kernel=="hodc": # in the rescaled units of m/half, as on DMRG
         hodc_eta = (hodc_eta if hodc_eta is not None else delta)/half
@@ -283,14 +311,16 @@ def dynamical_correlator_kpm(h,e0,wf0,A,B,chain=None,
 
 
 def dynamical_correlator_rootn(h,e0,wf0,A,B,delta=1e-1,
-        es=np.linspace(-1.,10,400),N=8,nkry=20):
+        es=np.linspace(-1.,10,400),N=8,nkry=None):
     """Compute the dynamical correlator with the root-N Krylov-space
     correction-vector method (Nocera & Alvarez, arXiv:2204.03165), against
     the exact ED Hamiltonian -- see algebra/rootn.py for the algorithm.
     N is the number of root-N steps (N=1 recovers the "conventional"
     Krylov-space correction-vector method of Nocera, PRE 2016); nkry is
     the Lanczos subspace dimension used at every step (the ED analogue of
-    the bond dimension m in the paper's MPS/DMRG setting).
+    the bond dimension m in the paper's MPS/DMRG setting). None grows it
+    at each frequency until the resolvent is converged; a given value is
+    kept, with a warning where it is too small.
 
     A is used as-is (no dagger), as in dynamical_correlator_ED /
     dynamical_correlator_inv above -- unlike dynamical_correlator_kpm,
@@ -303,12 +333,10 @@ def dynamical_correlator_rootn(h,e0,wf0,A,B,delta=1e-1,
     measurably false in *both* directions: this submode returned
     -Im(G^R)/pi, submode="ED" returned the real part of the density, and
     only "CVM"/"INV" were on the density itself. All three now agree; see
-    algebra/rootn.py::rootn_correction_vector for what changed and what
+    algebra/rootn.py::rootn_correlator for what changed and what
     it costs. (2026-09 audit, finding #5.)"""
-    from ..algebra.rootn import rootn_correction_vector
-    out = [rootn_correction_vector(h,wf0,e0,A,B,e,delta,N=N,nkry=nkry)
-            for e in es]
-    return es,np.array(out)
+    from ..algebra.rootn import rootn_correlator
+    return es,rootn_correlator(h,wf0,e0,A,B,es,delta,N=N,nkry=nkry)
 
 
 def check_dex_sensitivity(ex,dex,factor=3.,delta=None):

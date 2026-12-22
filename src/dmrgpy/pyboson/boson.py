@@ -55,12 +55,6 @@ class BosonChain(EDchain):
                 self.operators[key] = one2many(ids,lo[0][0][1],int(i))
             return self.operators[key]
         return EDchain.get_operator(self,name,i)
-    def get_identity(self):
-        """Identity operator"""
-        self.check_full_space()
-        ids = [np.identity(n,dtype=np.complex128) for n in self.maxnb] # identities
-        return one2many(ids)
-
 
 class SpinBosonChain(EDchain):
     """Object that simultanously incorporates bosons and spins"""

@@ -50,12 +50,30 @@ def find_blocks(h):
     return blocks
 
 
-def _dense_block(h,idx):
-    """The submatrix h[idx,idx] as a dense array"""
-    if sparse.issparse(h):
-        hc = h.tocsr()
-        return np.asarray(hc[idx][:,idx].toarray())
-    return np.asarray(h)[np.ix_(idx,idx)]
+def _dense_blocks(h,blocks):
+    """The submatrices h[idx,idx] of the index arrays blocks, a partition
+    of the basis, one after the other as dense arrays"""
+    if not sparse.issparse(h):
+        for idx in blocks: yield np.asarray(h)[np.ix_(idx,idx)]
+        return
+    # one permutation of the whole matrix: a slice per block costs the
+    # dimension each time, and an Ising chain has one block per state
+    order = np.concatenate(blocks)
+    pos = np.empty(len(order),dtype=np.int64)
+    pos[order] = np.arange(len(order))
+    m = h.tocsr()[order]
+    ptr,col = m.indptr,pos[m.indices]
+    i0 = 0
+    for idx in blocks:
+        d = len(idx)
+        lo,hi = ptr[i0],ptr[i0+d]
+        r = np.repeat(np.arange(d),np.diff(ptr[i0:i0+d+1]))
+        c = col[lo:hi]-i0
+        keep = (c>=0) & (c<d) # the rest is dust to another block
+        out = np.zeros((d,d),dtype=m.dtype)
+        np.add.at(out,(r[keep],c[keep]),m.data[lo:hi][keep])
+        yield out
+        i0 += d
 
 
 class BlockEigen():
@@ -70,9 +88,8 @@ class BlockEigen():
         self.blocks = blocks
         self.label = np.empty(self.dim,dtype=np.int_)
         es,self.U = [],[]
-        for b,idx in enumerate(blocks):
+        for b,(idx,hb) in enumerate(zip(blocks,_dense_blocks(h,blocks))):
             self.label[idx] = b
-            hb = _dense_block(h,idx)
             if real: hb = np.ascontiguousarray(np.real(hb))
             e,u = np.linalg.eigh(hb)
             es.append(e)
@@ -155,3 +172,108 @@ def of_ed(edobj):
                      maxblock=algebra.maxsize)
     setattr(edobj,_CACHE_ATTR,(h,be,use_blocks))
     return be
+
+
+class ThermalState():
+    """e^{-H/T}/Z of an ED object, kept as one dense matrix per symmetry
+    block; made by thermal_state().
+
+    A Hermitian H takes the eigenpairs of of_ed, computed once per
+    Hamiltonian. The eigenvectors of a non-Hermitian H are not orthogonal,
+    and sum_n p_n <R_n|O|R_n> over the right ones is not a trace, so there
+    the exponential of each block is formed, which holds at an exceptional
+    point too."""
+    def __init__(self,blocks,rhos):
+        d = np.array([len(b) for b in blocks],dtype=np.int64)
+        dim = int(np.sum(d))
+        self.size = d # dimension of each block
+        self.start = np.cumsum(d*d)-d*d # its first entry in rho
+        self.label = np.empty(dim,dtype=np.int64) # block of a basis state
+        self.pos = np.empty(dim,dtype=np.int64) # and its place in it
+        for b,idx in enumerate(blocks):
+            self.label[idx] = b
+            self.pos[idx] = np.arange(len(idx))
+        self.rho = np.concatenate([np.asarray(r).reshape(-1) for r in rhos])
+    def trace(self,O):
+        """Tr[rho O] of a matrix O, from its stored entries"""
+        m = sparse.coo_matrix(O)
+        dim = len(self.label)
+        if m.shape!=(dim,dim): # an operator of another conserved sector
+            raise ValueError("a matrix of shape %s has no thermal average "
+                    "in a space of dimension %d" % (m.shape,dim))
+        b,c = self.label[m.row],self.label[m.col]
+        k = b==c
+        b,r,c = b[k],self.pos[m.row[k]],self.pos[m.col[k]]
+        return np.complex128(np.sum(m.data[k]
+                *self.rho[self.start[b]+c*self.size[b]+r]))
+
+
+_THERMAL_ATTR = "_thermal_state_cache"
+
+
+def thermal_state(edobj,T):
+    """The ThermalState of an ED object at the temperature T, or None when
+    a symmetry block is above algebra.maxsize, the cap of a dense
+    diagonalization. The last one is kept on the object, keyed by the H
+    matrix and T."""
+    from ..algebra import algebra
+    T = float(T)
+    if not T>0.:
+        raise ValueError("a thermal average needs T > 0, got T=%r" % T)
+    h = edobj.get_hamiltonian()
+    cached = getattr(edobj,_THERMAL_ATTR,None)
+    if cached is not None and cached[0] is h and cached[1]==(T,use_blocks):
+        return cached[2]
+    dim = h.shape[0]
+    whole = [np.arange(dim)] # H as one block
+    blocks = find_blocks(h) if use_blocks else None
+    if max(len(b) for b in (blocks or whole))>algebra.maxsize: return None
+    if algebra.is_hermitian(h):
+        be = of_ed(edobj)
+        if be is None:
+            e,U = edobj.get_diagonalized_hamiltonian()
+            parts = [(np.arange(dim),np.asarray(U))]
+        else: blocks,e,parts = be.blocks,be.e,list(zip(be.levels,be.U))
+        p = np.exp(-(e-np.min(e))/T)
+        p = p/np.sum(p)
+        rhos = [(u*p[lev])@np.conjugate(u).T for lev,u in parts]
+    else: rhos = _exponentials(h,blocks or whole,T)
+    out = ThermalState(blocks or whole,rhos)
+    setattr(edobj,_THERMAL_ATTR,(h,(T,use_blocks),out))
+    return out
+
+
+def full_trace(edobj,T,n=None):
+    """The ThermalState the ED thermal averages take, or None when the
+    average is a sum over the n lowest eigenstates: an explicit n below the
+    dimension, or a block too large for thermal_state(). A non-Hermitian H
+    has no such sum, since it needs the left eigenvectors, and raises
+    NotImplementedError there."""
+    from ..algebra import algebra
+    h = edobj.get_hamiltonian()
+    capped = n is not None and int(n)<h.shape[0]
+    st = None if capped else thermal_state(edobj,T)
+    if st is None and not algebra.is_hermitian(h):
+        raise NotImplementedError("the thermal average of a non-Hermitian "
+                "Hamiltonian is the full trace Tr[e^{-H/T} O]/Tr e^{-H/T}: "
+                +("leave n= out" if capped else "it needs symmetry blocks "
+                "of at most %d states (the space here has %d)"
+                % (algebra.maxsize,h.shape[0])))
+    return st
+
+
+def _exponentials(h,blocks,T):
+    """e^{-H/T}/Z of each block of a non-Hermitian h. The energies are
+    counted from the lowest real part of all the levels, so nothing
+    overflows at low T."""
+    from scipy.linalg import expm
+    hs = list(_dense_blocks(h,blocks))
+    e0 = min(float(np.min(np.linalg.eigvals(hb).real)) for hb in hs)
+    rhos = [expm(-(hb-e0*np.eye(len(hb)))/T) for hb in hs]
+    Z = sum(np.trace(r) for r in rhos)
+    # complex levels can cancel in Z, whose terms are of order one here
+    if not abs(Z)>1e-12*sum(np.sum(np.abs(np.diag(r))) for r in rhos):
+        raise ValueError("the partition function Tr e^{-H/T} of this "
+                "non-Hermitian Hamiltonian vanishes at T=%r, so the "
+                "thermal average is not defined" % T)
+    return [r/Z for r in rhos]

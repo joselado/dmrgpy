@@ -302,6 +302,36 @@ def arnoldi_extend(self, Op, V, H, resid, rnorm, k, npsteps,
     return Vout, Hnew, resid, beta
 
 
+def _bdot(B, u, v):
+    """<u|B|v>, the inner product of ARPACK mode 2"""
+    return u.dot(B(v))
+
+
+def _b_orthonormalize(B, wf, states):
+    """wf without its components along states, which are orthonormal in
+    <u|B|v>, and with <wf|B|wf> = 1; None when nothing of it is left. Twice,
+    against the rounding of the first pass."""
+    norm0 = np.sqrt(abs(_bdot(B, wf, wf)))
+    if norm0 == 0.: return None
+    for _ in range(2):
+        for s in states: wf = wf - _bdot(B, s, wf) * s
+    norm = np.sqrt(abs(_bdot(B, wf, wf)))
+    if not norm > 1e-8 * norm0: return None
+    return wf * (1. / norm)
+
+
+def _random_state_generalized(self, B, states):
+    """arnolditk.random_state(orthogonal=states) in the inner product
+    <u|B|v>, for states orthonormal in it, with <wf|B|wf> = 1."""
+    for _ in range(arnolditk.RANDOM_STATE_TRIES):
+        wf = _b_orthonormalize(B, random_state(self), states)
+        if wf is not None: return wf
+    raise RuntimeError("the generalized Arnoldi search found no random "
+        "direction outside the %d given states in %d tries, so they span "
+        "the space the starts reach; ask for fewer states or a smaller "
+        "Krylov space (ncv)" % (len(states), arnolditk.RANDOM_STATE_TRIES))
+
+
 def arnoldi_extend_generalized(self, Op, B, V, H, resid, rnorm, k, npsteps,
         wfskip=None, verbose=0):
     """Generalized-inner-product counterpart of arnoldi_extend, for
@@ -322,8 +352,12 @@ def arnoldi_extend_generalized(self, Op, B, V, H, resid, rnorm, k, npsteps,
     elsewhere) -- simpler to verify correct at the cost of a few extra
     (cheap MPO-application-class, not full Op(x)-class) B-evaluations
     per Krylov step, acceptable for a mode with no established dmrgpy
-    call site yet to optimize against."""
-    def bdot(u, v): return u.dot(B(v))
+    call site yet to optimize against.
+
+    The states of wfskip must be orthonormal in <u|B|v>, as V is, or
+    w - <s|B|w>*s is not a projection and leaves the found state s in the
+    space (mpsiram_generalized makes them so)."""
+    def bdot(u, v): return _bdot(B, u, v)
     if wfskip is None: wfskip = []
     kplusp = k + npsteps
     Hnew = np.zeros((kplusp, kplusp), dtype=complex)
@@ -334,8 +368,8 @@ def arnoldi_extend_generalized(self, Op, B, V, H, resid, rnorm, k, npsteps,
         if beta < 1e-12:
             if verbose > 0:
                 print("arnoldi_extend_generalized: invariant subspace, restarting")
-            resid = random_state(self, orthogonal=Vout + wfskip)
-            beta = np.sqrt(abs(bdot(resid, resid)))
+            resid = _random_state_generalized(self, B, Vout + wfskip)
+            beta = 1.0
             hsub = 0.0 # as in arnoldi_extend
         else:
             hsub = beta
@@ -752,8 +786,14 @@ def mpsiram_generalized(self, A, M, which="SR", nev=1, ncv=None, tol=1e-8,
     convention every other wavefunction in this codebase uses, *not*
     M-normalized), MPS/ED-state linear combinations of the final Krylov
     basis, ordered most-wanted-first.
+
+    wfskip: states to deflate against, of any norm. They are made
+    orthonormal in <u|M|v> here, and the start is made orthogonal to them
+    in it: a found state normalized to <s|s> = 1 kept the eigenvalue
+    lambda*(1-<s|M|s>) in the deflated operator, and the search returned it
+    again whenever that was the most wanted one, as for M -> 0.01*M or
+    A -> A + 10*M.
     """
-    if wfskip is None: wfskip = []
     if ncv is None: ncv = 2 * nev + 4
     ncv = max(ncv, nev + 2)
     MA = self.toMPO(A, mode=arnolditk.arnoldimode)
@@ -763,8 +803,13 @@ def mpsiram_generalized(self, A, M, which="SR", nev=1, ncv=None, tol=1e-8,
 
     eps23 = np.finfo(float).eps ** (2. / 3.)
     kev = nev
-    resid = random_state(self, orthogonal=wfskip if wfskip else None)
-    rnorm = np.sqrt(abs(resid.dot(B(resid)))) # true M-norm, not assumed 1
+    skip = []
+    for s in (wfskip or []):
+        s = _b_orthonormalize(B, s, skip)
+        if s is not None: skip.append(s)
+    wfskip = skip
+    resid = _random_state_generalized(self, B, wfskip)
+    rnorm = 1.0 # its M-norm
     V, Hm = [], np.zeros((0, 0), dtype=complex)
     V, Hm, resid, rnorm = arnoldi_extend_generalized(self, Op, B, V, Hm,
             resid, rnorm, 0, kev, wfskip=wfskip, verbose=verbose)
