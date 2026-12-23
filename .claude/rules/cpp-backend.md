@@ -7,6 +7,8 @@ paths:
   - "src/dmrgpy/multioperatortk/staticoperator.py"
   - "src/dmrgpy/v3sweep.py"
   - "tests/test_audit_2026_09_25b_cpp.py"
+  - "tests/test_audit_2026_12_23_interop9.py"
+  - "tests/test_audit_2026_12_23_metts9.py"
 ---
 
 # The in-process pybind11 extension (the C++ DMRG backend, v2 and v3)
@@ -110,7 +112,9 @@ of the target are the same set of files, so add a new header folder to both
   `cpp_handle` is always set for `itensor_version in (2,3)` chains (it is
   `None` only for objects that were never meant to touch the C++ backend,
   e.g. `mpsjulialive`'s own `MPS`/`MPO` classes are separate types
-  entirely).
+  entirely). On a `StaticOperator` it is a property: it builds the MPO again
+  from the recipe of the operator when the session or its site set changed
+  (`.claude/rules/session.md`).
 - Because `cpp_handle` objects have no pickle/deepcopy support,
   `MPS.copy()`/`StaticOperator.copy()` use a shallow `copy.copy()` (never
   `deepcopy()`). `Many_Body_Chain.__deepcopy__` never copies `_session`
@@ -416,7 +420,11 @@ of the target are the same set of files, so add a new header folder to both
   `mps_from_site_arrays(dense=True)` and the module functions
   `mps_site_arrays` and `mps_has_qns` (2026-12-10 audit,
   `test_audit_2026_12_10_low.py::test_a_state_of_another_site_set_is_converted_or_refused`,
-  `tests/test_mps_interop.py`).
+  `tests/test_mps_interop.py`). `set_hamiltonian_mpo` refuses an MPO of
+  other sites in the same way
+  (`test_audit_2026_12_23_metts9.py::test_v3_session_refuses_an_mpo_of_other_sites`),
+  and the Python layer moves the MPO to the session first
+  (`groundstate.own_hamiltonian`).
 - **Plain `inner()` throws on complex MPS/MPO** ("Cannot use inner(...) with
   complex MPS/MPO, use innerC(...) instead"), unlike v2's `overlap()` (which
   just silently returns the real part regardless). Since `MOTerm::coef` is
@@ -492,7 +500,8 @@ of the target are the same set of files, so add a new header folder to both
   (`v3sweep.py`, reached from `correlator.sweep_vevs`, since 2026-12-06):
   the site arrays are read once with `mps_site_arrays` (after
   `promote_mps` in a sector), and the walk is that of
-  `pyitensor/chain.py`'s `sweep_measure`, strings and signs included. It
+  `pyitensor/chain.py`'s `sweep_measure`, strings and signs included, by the
+  same kernel (`sweep_values`) since 2026-12-23. It
   made `get_magnetization()` 34x and a row of `get_correlator` 16x faster
   at 100 sites, maxm=128, at rounding level (1e-15) against the per-term
   vev. The one-site matrices come from the pyitensor site types, whose

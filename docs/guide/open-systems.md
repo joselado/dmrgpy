@@ -100,9 +100,9 @@ states. The keywords are:
 - `G`: the generator of `get_krylov_spectrum`, a `MultiOperator`
   (default $-H$).
 - `nk`: the number of snapshots per state (default 20).
-- `dt`: the time step, 0.5 by default for $-H$ and 2.0 for
-  $\mathcal L$. A small `dt` gives snapshots that are almost parallel,
-  and the spectrum becomes worse. For $\mathcal L$ the evolution must run
+- `dt`: the time step. By default it follows the size of the terms that
+  move the state, such as a hopping or an exchange. A small `dt` gives
+  snapshots that are almost parallel, and the spectrum becomes worse. For $\mathcal L$ the evolution must run
   for several times $1/\Delta$, so `nk*dt` has to be large when the gap
   is small.
 - `exact_residuals=True`: `res[k]` becomes the residual

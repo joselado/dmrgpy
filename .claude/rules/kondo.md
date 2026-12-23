@@ -48,6 +48,10 @@ paths:
   - "tests/test_audit_2026_12_23_esrent.py"
   - "tests/test_audit_2026_12_23_nrgflip.py"
   - "tests/test_audit_2026_12_23_nrgside.py"
+  - "tests/test_audit_2026_12_23_hunt5b.py"
+  - "tests/test_audit_2026_12_23_small9.py"
+  - "src/dmrgpy/atom.py"
+  - "src/dmrgpy/atomtk/**"
 ---
 
 # STM/Kondo tunneling spectra (`kondospectrumtk/`)
@@ -253,6 +257,39 @@ below.
   the driven pairs, chosen by cost (`lineshape.PAIR_COST`); both are the
   null vector of the dense equation
   (`test_audit_2026_12_23_esrent.py::test_both_forms_of_the_rate_equation_are_the_dense_null_vector`).
+  From `ITER_FROM` = 128 states up the first form is solved by iteration,
+  and a point that does not contract goes back to the linear solve; do NOT
+  lower it, 64 states are slower
+  (`test_audit_2026_12_23_small9.py::test_the_iterated_steady_state_is_the_dense_null_vector`).
+- The third-order sums run over levels and not over states
+  (`conductance._merged_levels`), with one energy per level, so a bias on a
+  level difference does not read the rounding inside a multiplet
+  (`test_audit_2026_12_23_kondo9.py::test_levels_give_the_sum_over_states`).
+- At T > 0 the leading-log flow takes one state per spin multiplet when H,
+  the energies and the weights show the full spin symmetry
+  (`leadinglog._multiplet_columns`), and keeps every state otherwise;
+  `su2=False` of `leading_log_dIdV` is the reference
+  (`test_audit_2026_12_23_kondo9.py::test_leading_log_on_one_state_per_multiplet`,
+  `::test_multiplets_are_counted_once`, `::test_a_broken_symmetry_keeps_every_state`).
+- The two-time term on commensurate steps comes from one trajectory
+  exp(-iHt) S_l|GS> per spin component, and from the rows otherwise
+  (`dmrgtwotime._one_trajectory_grid`); do NOT round the steps to make them
+  commensurate (`test_audit_2026_12_23_kondo9.py::test_one_trajectory_gives_the_exact_rows`,
+  `::test_incommensurate_steps_keep_the_rows`).
+- Every step of that term that begins close to t = 0 may need a subspace
+  expansion when a term of H skips a site (`dmrgtwotime._needs_expansion`,
+  `t0=`), a row that comes back to t = 0 included; do NOT expand only the
+  first steps of a trajectory
+  (`test_audit_2026_12_23_kondo9.py::test_a_magnon_that_hops_over_a_site`).
+- The penalty that fixes the filling of `atom.generate_atom` follows U, J
+  and the one-body term (`atomicbasis._filling_penalty`), and small entries
+  are cut relative to the largest one; do NOT put an absolute energy there
+  (`test_audit_2026_12_23_small9.py::test_the_atom_has_its_electrons_and_the_hund_energy`,
+  `::test_the_crystal_field_of_the_atom_in_a_small_unit`).
+- The multiplet pass of the NRG diagonalizes through `nrgspectral._eigh`,
+  which has a fallback for a LAPACK failure; do NOT call `eigh` there
+  directly
+  (`test_audit_2026_12_23_hunt5b.py::test_nrg_multiplets_survive_a_failed_eigensolver`).
 
 ## The notes in full
 
@@ -481,7 +518,8 @@ same as before; still one core. A site with no spin gives the potential
 scattering 2*pi*4*U^2 on the LL route, as on order 2 and 3: the stop needs
 a strict crossing and a zero bare vertex gives a coupling ratio of 0. The
 two-time G comes from three bra trajectories of S_l|GS> run once, so a t2
-row costs only the three trajectories of Gx; below saturation this moves
+row costs only the three trajectories of Gx (on commensurate steps three
+trajectories serve the whole grid since 2026-12-23); below saturation this moves
 the term by the TDVP truncation error (up to 1.8e-3 of the ED peak at
 `maxm=4`), with the error against ED the same size as before. The grid of
 the two-time term is validated before any TDVP step, and the correlator
@@ -801,7 +839,7 @@ at T>0 a transition is open for the coupling check when p_i Theta is above
 `open_cut` = 1e-2 of the largest p. The kernel rows of the exchange sum are
 filled on one core, like `_hole_sum`, which makes the kernel 2.6 times the
 T=0 one on 6 spins; what T really adds is occupied states, linear in their
-number (`p_cut`), and memory (`memory_model`, `mem_gb` chunks the biases).
+number (`p_cut`), one state per multiplet at B=0 since 2026-12-23, and memory (`memory_model`, `mem_gb` chunks the biases).
 It came from a script on top of dmrgpy in a 1T-TaSe2 project (`llT.py`) and
 agrees with it to 1e-15. README section 8,
 `tests/test_kondo_leading_log_thermal.py`. Since 2026-11-14

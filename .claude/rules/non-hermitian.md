@@ -12,6 +12,8 @@ paths:
   - "src/dmrgpy/lindblad.py"
   - "tests/test_audit_2026_12_13_lindblad.py"
   - "tests/test_audit_2026_12_23_nonherm.py"
+  - "tests/test_audit_2026_12_23_hunt5a.py"
+  - "tests/test_audit_2026_12_23_hunt5b.py"
   - "src/dmrgpy/algebra/kpm.py"
   - "src/dmrgpy/algebra/arpacktk.py"
   - "src/dmrgpy/algebra/arnolditk.py"
@@ -69,6 +71,15 @@ below.
   (`test_audit_2026_12_23_nonherm.py::test_ed_correlator_measures_the_given_state`,
   `::test_ed_nh_kpm_refuses_a_state_with_no_left_partner`). That KPM keeps
   H and H^dagger sparse (`::test_nh_kpm_sparse_dagger_is_the_dense_one`).
+- Ritz levels closer than their residuals are separated one by one before
+  the lowest is taken (`nhlevels._refine`), since the Ritz value of their
+  mixture can lie below both; do NOT take the smallest Ritz value of such a
+  group, which gave the upper level in 3 of 48 solves on v3. A lower level
+  that did not converge gives a RuntimeWarning
+  (`test_audit_2026_12_23_hunt5b.py::test_levels_closer_than_their_residual_are_separated`).
+- The default time step of the Lindblad spectrum follows the terms that
+  move the state
+  (`test_audit_2026_12_23_hunt5a.py::test_lindblad_spectrum_follows_the_units`).
 - The recursive generalized Arnoldi search deflates in the inner product
   of M, with <s|M|s> = 1; do NOT normalize <s|s> = 1 there, which returned
   one level three times for 0.01*M

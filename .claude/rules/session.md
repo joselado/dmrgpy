@@ -47,6 +47,13 @@ paths:
   - "tests/test_audit_2026_12_23_readers*.py"
   - "tests/test_audit_2026_12_23_scaling.py"
   - "tests/test_audit_2026_12_23_smallmods.py"
+  - "tests/test_audit_2026_12_23_hunt5a.py"
+  - "tests/test_audit_2026_12_23_interop9.py"
+  - "tests/test_audit_2026_12_23_small9.py"
+  - "tests/test_audit_2026_12_23_sweeps9.py"
+  - "src/dmrgpy/correlator.py"
+  - "src/dmrgpy/multioperatortk/staticoperator.py"
+  - "src/dmrgpy/pyboson/boson.py"
 ---
 
 # Ground state, session, dispatch and static observables
@@ -100,6 +107,17 @@ below.
   the state of the session, and do NOT drop the certificate
   (`test_audit_2026_12_23_gslayer.py::test_generalized_eigenvalue_of_a_solved_chain`,
   `::test_generalized_certificate_leaves_a_wrong_sector`).
+- The state of `gs_energy_generalized` is not a ground state of H
+  (`groundstate.generalized_state`): no plain solve sweeps from it, no
+  backend switch carries it, and SECTOR refuses it unless it is the ground
+  state of its sector
+  (`test_audit_2026_12_23_hunt5a.py::test_plain_solve_after_a_generalized_one`,
+  `::test_sector_correlator_after_a_generalized_solve`).
+- `gs_energy()` of a non-Hermitian H refuses a keyword its solver does not
+  read (`groundstate._nh_solver_keywords`), and `get_gs(best=True)` keeps
+  the whole solve it chose, left state and certificate included
+  (`test_audit_2026_12_23_hunt5a.py::test_non_hermitian_ground_state_refuses_an_unread_keyword`,
+  `::test_best_of_n_non_hermitian_solves`).
 - Whatever changes the conserved sector or H drops the ED object
   (`_drop_ED_obj` or `restart()`), since it carries both
   (`test_audit_2026_12_23_gslayer.py::test_ed_leaves_the_sector_with_promote_to_dense`).
@@ -120,6 +138,19 @@ below.
 - One predicate, `correlationentropy._full_applies`, picks the default
   `dmmode` in a sector and outside; do NOT add a condition to one branch
   only (`test_audit_2026_11_21_corrmat.py`).
+- An MPO belongs to the site indices of one session, so a `StaticOperator`
+  carries its recipe and builds its MPO again on other sites
+  (`cpp_handle`, `on_chain`), at the truncation it was made with; the H of
+  a chain is read through `groundstate.own_hamiltonian`. Do NOT hand the
+  handle of one chain to the session of another
+  (`test_audit_2026_12_23_interop9.py::test_an_mpo_hamiltonian_follows_the_site_indices`,
+  `::test_product_and_sum_of_operators_of_two_chains`).
+- Every chain class has an ED object, and `get_logdimension()` comes from
+  the site codes; a count of states takes the dimension of the space it
+  counts in, that of the sector when one is set
+  (`test_audit_2026_12_23_interop9.py::test_ed_of_a_spin_boson_chain_against_the_mps`,
+  `::test_pole_count_on_every_kind_of_chain`,
+  `::test_pole_count_in_a_conserved_sector`).
 - An explicit state is read as its ray and in its own sector on every
   backend: `vev.multi_vev` and `EDchain.vev` take `unit_copy(wf)`,
   `EDchain.state_vector` refuses an ED state of another sector, and the
@@ -142,6 +173,19 @@ below.
 - The Nambu correlation entropy is -Tr G ln G (half the two-term sum),
   `get_correlation_matrix` with wf= refuses a keyword it does not read,
   and a boson maxnb outside 1..99 raises (`test_audit_2026_12_13_entangle.py`).
+  With `operators=` it is taken on the list closed under the dagger
+  (`correlationentropy.nambu_operators`), at T = 0 and T > 0; do NOT take
+  the list as given, which leaves the pairing block out
+  (`test_audit_2026_12_23_small9.py::test_nambu_entropy_of_a_block_of_a_kitaev_chain`,
+  `::test_nambu_entropy_of_a_block_at_finite_temperature`).
+- Static readers go through `correlator.profile_vevs` or `sweep_vevs`,
+  never through a loop of `vev`. One kernel (`sweep_values` in
+  `pyitensor/chain.py`) serves `"python"` and v3, and a chain whose orbital
+  is several sites names them in `site_cells`; do NOT add a second kernel
+  for the interleaved chains
+  (`test_audit_2026_12_23_sweeps9.py::test_spin_correlators_of_the_interleaved_chain`,
+  `::test_a_real_state_equals_its_phase_rotated_copy`,
+  `::test_onsite_pairing`).
 - `get_correlation_entropy_density` has one entry per site on every
   fermionic chain and basis, and its sum is `get_correlation_entropy`; do
   NOT read the number of modes off the class
@@ -307,7 +351,22 @@ below.
   scale of `H`. The old `|e0|` fallback made every converged solve of an
   H with ground energy 0 (S^2_total) warn; it is now only for an operator
   of unknown origin. A new method that changes a `StaticOperator`'s handle
-  sets both fields (`test_audit_2026_12_06_misc.py`).
+  sets both fields and the recipe, through `_with`
+  (`test_audit_2026_12_06_misc.py`).
+- **An operator keeps its recipe.** The recipe holds the MultiOperators and
+  the algebra of a `StaticOperator`, with no handle in it. On v3 a copy of
+  a chain with H = toMPO(h) met an MPO of other site indices, and ITensor
+  stopped the process in `gs_energy()`, `lowest_eigenvalue` and
+  `bandwidth`. Now the MPO is built on the new sites when it is first read.
+  Each step that truncates runs at the `maxm`, `cutoff` and `mpomaxm` that
+  the operator was made with, since an operator first read in a solve at a
+  small `maxm` would otherwise keep that truncation. A chain with another
+  site list raises ValueError (`test_audit_2026_12_23_interop9.py`).
+- **The state of a generalized solve is marked.** On 6 Heisenberg spins with
+  A = 1 + 0.3 Sz, a plain solve with new settings swept from that state on
+  v3 and stayed in its charge in 2 of 20 calls, -2.0020 for -2.4936,
+  converged and silent. SECTOR solves the ground state of H by itself, and
+  its curve was 0.963 of the peak off (`test_audit_2026_12_23_hunt5a.py`).
 - **`get_charge_gap` never loops without a bound.** A non-integer `d` or
   an N+d outside 0..nmax raises `ValueError` before any solve of the gap;
   a chain with a conserved sector solves the shifted sector directly

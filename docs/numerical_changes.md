@@ -5449,6 +5449,24 @@ Smaller changes of the infinite chains:
   window contract site by site, and move by rounding only
   (`tests/test_audit_2026_12_23_infperf.py`).
 
+VUMPS on `"python"` and v3 solves its inner problems only as far as the
+state of that iteration needs, and it ends a bond dimension when two
+converged starts agree. The converged energies are the same, and the
+solves are faster on every chain that was timed. A state that did not
+converge can move, by the spread between its random starts.
+`vumps_nrestarts` is now the largest number of starts at the final bond
+dimension, where it was the exact number (its default is still 4).
+
+The flag `converged` of v3 was wrong for unit cells of three or more
+sites. One gauge check of the sequential solver used the bond matrix of
+the wrong bond, so the mismatch stayed at 1.3 to 1.4, the solve ran all
+its 200 iterations, and the chain was reported as not converged. The
+energy was right to 3e-11. The solve now stops when it is converged and
+says so
+(`tests/test_audit_2026_12_23_vumps.py::test_sequential_solver_gives_the_free_fermion_energy`).
+The effective Hamiltonian of the excitations is built in stacks of
+vectors, and the levels move by rounding (1.6e-13).
+
 ## The 2026-12-23 real-time, TDZ and imaginary-time results
 
 The default step of `submode="TD"` and `"TDZ"` follows the energy of the
@@ -5493,7 +5511,11 @@ so a pair with <B^2> above 1 lost weight: the staggered spin of an
 curve now holds the weight and scales with the operators
 (`tests/test_audit_2026_12_23_evolve.py::test_extrapolated_kpm_keeps_the_weight`).
 A pair with complex moments raises NotImplementedError. The KPM inside a
-conserved sector still clips in absolute units.
+conserved sector follows the same rule. For a pair that changes the
+charge it clipped in absolute units, so with the operators multiplied by
+1e-3 the complex moments were not seen, and the call returned a curve
+0.10 of the peak off. It is refused now at every scale
+(`tests/test_audit_2026_12_23_hunt5a.py::test_extrapolation_in_a_sector_does_not_read_the_norm`).
 
 `evolve_imaginary_time(shift="ground")` follows the lowest level that
 its start holds. Before, a start with no weight on the ground state was
@@ -5507,6 +5529,17 @@ and `<H>` ends up to 2e-4 below the level. With `nsteps` of 2, 4 and 8 it
 is right there. A start that reaches the ground state only through
 several small admixtures can stop at an upper level.
 
+A start without the ground state now keeps it out for the whole run. It
+came back when the state passed to another level at a late time. Three
+spins, a dimer in its triplet and a free spin that turns in its field,
+ended at `<H>` = -3.1 at tau = 115.2 on v3 and `"python"`, with no
+warning, where the exact value is 0.9
+(`tests/test_audit_2026_12_23_hunt5b.py::test_a_late_turn_does_not_bring_back_the_ground_state`).
+`mode="ED"` had the same defect by rounding. A tilted ferromagnet is an
+eigenstate of the 6-site Heisenberg chain at 1.25, and gave -2.493577 at
+tau = 100. It stays at 1.25 now. Above 2000 states in one symmetry block
+the ED run cannot take the levels apart, and it warns.
+
 `exponential()` and `evolve_WF` on v2, v3 and `"python"` take steps of
 order 8, with a number of steps set by the bandwidth of H. The old short
 steps moved the state by less than the cutoff, and the truncation then
@@ -5519,7 +5552,19 @@ moment changes by -0.8136644. At the default cutoff the old error was
 `test_exponential_at_a_loose_cutoff`). An `nt0=` that is too small for
 the bandwidth is raised with a RuntimeWarning, `nt=` multiplies the
 number of steps, and `evolve_WF` takes its times in any order.
-`julia_live` keeps its second-order steps.
+`julia_live` keeps its second-order steps. The bound on the bandwidth
+now counts the size of the local operators. Without it `nt0=` could be
+too small for large spins: four spins 5/2 with an Ising coupling had an
+error of 0.43 in the overlap at `nt0=6` and of 4.3e4 at `nt0=3`, with no
+warning
+(`tests/test_audit_2026_12_23_hunt5b.py::test_exponential_with_few_steps_on_large_spins`).
+Spins 1/2 do not move.
+
+The default time step of `get_krylov_spectrum` and of the Lindblad
+spectrum (`Lindblad_Chain.get_spectrum`) follows the terms that move the
+state
+(`tests/test_audit_2026_12_23_hunt5a.py::test_krylov_levels_follow_the_units_of_h`,
+`::test_lindblad_spectrum_follows_the_units`).
 
 ## The 2026-12-23 correction vector and the resolvent spectra
 
@@ -5575,6 +5620,31 @@ exists the call raises `sectordc.EmptyTargetSector`, which is a
 ValueError. On an empty or a full band `shift="mu"` raises, and names
 `shift=None`. `submode="EX"` computes its matrix elements with the
 reference state in one sweep, and moves by 2.6e-15.
+
+On ED `submode="ROOTN"` runs all the frequencies in one Krylov space.
+The curve moves by rounding (3.7e-9 of the peak at most).
+
+ED correlators in a conserved sector read the charge of an operator off
+the operators of the chain. On an interleaved spinful chain and on a
+mixed chain with `Sz` conserved, the operators `Cup` and `Sx` were given
+a wrong charge. On 4 sites with 3 electrons at 2Sz = 1, the pair (Cup_2,
+Cdagup_2) gave a curve that was exactly zero, where it integrates to
+0.5752, one minus the occupation. With 2 electrons at 2Sz = 0 the same
+call raised a ValueError on an empty sector, and so did the pair (Sx_1,
+Sx_2). They agree with the native spinful chain now
+(`tests/test_audit_2026_12_23_hunt5a.py::test_interleaved_and_native_spinful_chains_agree`).
+
+`submode="SECTOR"` raises NotImplementedError after
+`gs_energy_generalized`, unless the state is the ground state of its
+sector. It solves the ground state of H by itself, which is not the
+state that the generalized solve leaves, and the curve was 0.963 of the
+peak off on 4 sites with A = 1 + 0.8 Sz_0
+(`test_sector_correlator_after_a_generalized_solve`).
+
+The KPM of a real H in a conserved sector runs in real numbers on
+`"python"` and moves by 1.4e-11 of the peak. The energy filter of the
+KPM reuses the environments of the pass before, and moves the curve by
+1.1e-7 of the peak.
 
 ## The 2026-12-23 NRG spectra and STM curves
 
@@ -5681,6 +5751,32 @@ lowest level instead of 0. Otherwise `get_esr_spectrum` moves by up to
 1.1e-9 of the peak in its DC part and 3.5e-8 in its homodyne part, from
 a faster solve of the rate equation.
 
+The two-time term of `get_kondo_spectrum(mode="DMRG")` was frozen when H
+has terms that skip a site. A magnon that hops only to the second
+neighbor did not move in the evolution. The start is now expanded, as TD
+and TDZ do, and the rows agree with the exact ones to 1e-15 on v3 and
+`"python"`
+(`tests/test_audit_2026_12_23_kondo9.py::test_a_magnon_that_hops_over_a_site`).
+Interleaved spinful chains, and any chain with couplings beyond first
+neighbors, can move by this. When one of the two time steps is a
+multiple of the other, the whole term comes from one evolution for each
+spin component. This is the same number at the full bond dimension
+(9.8e-15), and it moves by the truncation error of the evolution below
+it.
+
+The other changes of the Kondo curves are rounding:
+
+- The third order of `mode="ED"` sums over levels instead of states
+  (4e-15 of the peak). At T = 0 a bias exactly on the difference of two
+  levels, one of them degenerate, does not depend on the rounding of the
+  energies any more.
+- `order="LL"` at T > 0 and B = 0 propagates one state per spin
+  multiplet (4.8e-12 of the peak). The number `info["coupling"]` can get
+  smaller, since it is measured on the states that are propagated, and
+  `info["n_columns"]` says how many they are.
+- `get_esr_spectrum` solves the steady state by iteration from 128
+  states up (1e-14 of the peak).
+
 ## The 2026-12-23 spectra of non-Hermitian Hamiltonians
 
 `submode="KPM"` of a non-Hermitian H is now a density per area of the
@@ -5714,6 +5810,22 @@ stop unconverged.
 energy minus half the number of sites (-5.4795 for -2.4795 on 6 sites),
 `"SM"` returned the energy plus its target (1.7149 for 0.2149 at a
 target of 1.5), and `"LM"` raised an UnboundLocalError.
+
+Two levels of a non-Hermitian H that are closer than their residuals are
+separated before the lowest one is taken. On a 6-site chain with gain
+and loss, in a field of 5e-5, 3 of 48 solves on v3 returned the upper of
+two such levels. None of 48 does now, on v3 and on `"python"`. The
+notice that a lower level did not converge is a RuntimeWarning, where it
+was a printed line
+(`tests/test_audit_2026_12_23_hunt5b.py::test_levels_closer_than_their_residual_are_separated`).
+
+`gs_energy()` of a non-Hermitian H raises a TypeError for a keyword that
+its solver does not read (`maxit=`, `delta=`, `maxde=`). They were
+ignored before. `get_gs(best=True)` raised a TypeError on such a chain
+and now answers, and keeps the left state and the certificate of the
+solve that it chose. `gs_energy(reconverge=False)` after `set_gs(x)`
+takes x as it is and gives its energy, where it solved again before
+(`tests/test_audit_2026_12_23_hunt5a.py`).
 
 ## The 2026-12-23 thermal averages and METTS
 
@@ -5758,6 +5870,21 @@ operator annihilated one of the samples. That sample now counts as zero.
 `Thermal_Spin_Chain` keeps the band edges between two temperatures,
 which moves nothing beyond the randomness of the solves.
 
+`metts_dynamical_correlator` and its spectrum were frozen in real time
+when H has terms that skip a site, on v3, `"python"` and `julia_live`. Each sample starts from a product state, and the evolution
+could not open the bond that such a term crosses. On 8 spins with a
+coupling to the second neighbor only, a field of 4 and T = 0.05, |C(t)|
+stayed at 1.0000 where the exact value falls to 0.4247. The largest
+error goes from 0.74 to 1.2e-5 on v3 and `"python"`
+(`tests/test_audit_2026_12_23_metts9.py::test_magnon_hopping_over_a_site`).
+Any coupling beyond first neighbors is in this case. A chain with
+couplings between first neighbors does not move. The real-time evolution
+with padded bonds (`set_pad_bonds`) had the same defect, in METTS, TD and
+TDZ, and is expanded too.
+
+`metts_vev` with a list of operators measures them in one sweep, and the
+averages are the same (9.7e-16).
+
 ## The 2026-12-23 entropies and density matrices
 
 `get_correlation_entropy_density` has one entry per site. The entries of
@@ -5781,6 +5908,23 @@ v3).
 `get_site_entropy`, `get_pair_entropy` and `get_mutual_information`
 answer for spins above 1/2, where they raised NotImplementedError: any
 spin on `"python"` and v3, and up to S = 3/2 on v2, `julia_live` and ED.
+
+`get_correlation_entropy(basis="Nambu", operators=)` adds the daggers of
+the operators it is given. Without them the correlation matrix had no
+pairing block, so a paired state had an entropy that it does not have.
+For the first four sites of an 8-site Kitaev chain it gave 0.532, where
+the entropy of the bond is 0.241, and for all the sites 1.019, where a
+pure Gaussian state has 0. Both are right now, at T = 0 and at T > 0
+(`tests/test_audit_2026_12_23_small9.py::test_nambu_entropy_of_a_block_of_a_kitaev_chain`).
+The correlation matrix of m operators is 2m x 2m, and the density keeps
+one entry per operator given. A list that already holds its daggers does
+not move. Operators that are already MPOs raise a TypeError.
+
+`get_correlation_matrix(operators=)` with spin operators on an
+interleaved spinful chain takes the exact sweep. It moves by the
+truncation of the old route: 8.4e-6 on `"python"` and 5.1e-6 on v3 at
+`maxm=16`, and 3.9e-8 at `maxm=40`, on 8 orbitals
+(`tests/test_audit_2026_12_23_sweeps9.py::test_spin_correlators_of_the_interleaved_chain`).
 
 These readers take one sweep and move by rounding: the bond entropies on
 v3 (3.1e-15), the four-point tensor on v3, whose default route is now
@@ -5812,6 +5956,15 @@ eigenvalue of H - lambda A certifies the result. The certificate is in
 `chain.generalized_certificate`, and a RuntimeWarning is given when it
 does not close. It costs at least one more ground-state solve
 (`tests/test_audit_2026_12_23_gslayer.py::test_generalized_eigenvalue_of_a_solved_chain`).
+
+A plain `gs_energy()` after it does not start from that state. On the
+6-site Heisenberg chain with A = 1 + 0.3 Sz, with another `maxm` or
+another number of sweeps for the second call, 2 of 20 solves on v3
+stayed at -2.00199536, where the ground state is -2.49357713. They were
+reported as converged
+(`tests/test_audit_2026_12_23_hunt5a.py::test_plain_solve_after_a_generalized_one`).
+The state of a generalized solve is not carried to another backend
+either.
 
 `promote_to_dense()` also frees the ED side of the sector. On a 6-site
 Heisenberg chain solved at Sz = 1, `get_excited(n=4, mode="ED")` after
@@ -5852,11 +6005,36 @@ weight of about 1e301 for 0.667. A curve at a coupling of 1 also moves,
 by 0.06 to 0.15 in the integral of the absolute difference on the chains
 checked. `bnds=(-0.1, 5.0)` gives the old window.
 
+A Hamiltonian that is an MPO (`set_hamiltonian(sc.toMPO(h))`) works on
+every chain that takes it. The MPO was tied to the sites of the session
+where it was built. On v3 `copy()` followed by `gs_energy()`,
+`lowest_eigenvalue` and `bandwidth` stopped the whole process with no
+Python exception, and they now give the values of the dense matrix
+(ground energy -1.6160254038 and bandwidth 2.3660254038 on 4 sites). A
+conserved sector or `setup_cpp(3)` after the MPO raised a ValueError, and
+now solves. An MPO of a chain with other sites raises a ValueError
+(`tests/test_audit_2026_12_23_interop9.py::test_an_mpo_hamiltonian_follows_the_site_indices`).
+
+A `"python"` chain that is loaded from a pickle in another process now
+gives its own numbers. Before, two different legs of its tensors could be
+taken as the same one, and a `<Sz_0>` came out as 0.158 for -0.199, with
+no error (`test_a_python_chain_loaded_in_another_process`).
+
+`SpinBoson_Chain` has an ED solver, up to 10000 states. `mode="ED"`
+raised NotImplementedError, and so did v3 below three sites. One spin
+and one boson, which v3 cannot solve by DMRG, are now exact
+(`test_one_spin_and_one_mode`). A conserved sector on this ED is refused.
+
 Small tools:
 
 - `degeneracy.pole_eigenvalue_degeneracy` does not grow with the size of
   the space. A Heisenberg chain at delta = 0.1 gave 0.505 on 8 spins and
   -0.477 on 10, where the degeneracy is 1, and a dimer gave 2.994 for 3.
+  It now works on every kind of chain, where it raised an AttributeError
+  on boson, spin-boson, native spinful, parafermion and mixed chains. In
+  a conserved sector it counted with the size of the full space, and was
+  too large by 16/6 for four spins 1/2 at Sz = 0
+  (`tests/test_audit_2026_12_23_interop9.py::test_pole_count_in_a_conserved_sector`).
   `degeneracy.eigenvalue_degeneracy` counts the level nearest to its
   target.
 - `effectivehamiltonian.get_effective_hamiltonian_couplings` and
@@ -5875,6 +6053,9 @@ Small tools:
   7e-15), the ED `get_dos` takes symmetry blocks (2e-13), and the ED
   time evolution of `submode="TD"` takes a Chebyshev series, equal to
   rounding.
+- `get_density`, `get_magnetization` and `get_correlator` of a DMRG chain
+  take an ED state in `wf=`, where they raised an AttributeError.
+  `get_onsite_pairing` takes one sweep and moves by rounding.
 
 ## The 2026-12-23 models and operators
 
@@ -5893,6 +6074,19 @@ The factors of a term are sorted by site before its charge is read. A
 Dzyaloshinskii-Moriya term written as `Sx[j]*Sy[i]` with j > i was
 refused in a conserved sector, and is accepted now. `conserved_qn_names`
 of such a chain gives `('Sz',)`, where it was empty.
+
+The atom of `atomtk` (`atom.generate_atom`) has the number of electrons
+that is asked, in any unit of energy. The penalty that selects the
+filling was 200 whatever the unit, so an atom written in meV came out
+with the wrong filling. For `Ne=2` it had 5 electrons and an energy of
+-30.10 eV, where the right one is -13.868 eV, and for `Ne=3` it had 5
+electrons and -32.10 eV, where the right one is -20.903 eV. The penalty
+now follows U, J and the one-body term, and `lamb_Ne=` still sets it by
+hand. The levels
+at the right filling do not move, and the levels of the other fillings
+do. Entries of `tij` below 1e-6 in the unit of the caller are no longer
+dropped
+(`tests/test_audit_2026_12_23_small9.py::test_the_atom_has_its_electrons_and_the_hund_energy`).
 
 On `"python"` the MPO of a long-range H takes a QR sweep before its SVD
 sweep. The operator moves by about 1e-7 of its norm at 30 to 80 sites,
@@ -5923,8 +6117,8 @@ These calls raised and now answer:
   now (`test_end_occupation_moves_as_in_ed`,
   `test_end_orbital_spectrum_matches_ed`).
 - METTS takes its long steps with the energy measured from the state,
-  and expands a sample when a term of H skips a site. A sample that the
-  operator annihilates counts as zero.
+  and expands a sample when a term of H skips a site, in imaginary and in
+  real time. A sample that the operator annihilates counts as zero.
 - The sum and the difference of two MPOs are truncated by an SVD of the
   direct sum. The difference of two close operators lost its accuracy
   before: [(H + eps V) - H]/eps at eps = 1e-6 gave 0.2994 for 0.4070 on

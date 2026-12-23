@@ -16,6 +16,7 @@ paths:
   - "tests/test_audit_2026_12_23_evolve.py"
   - "tests/test_audit_2026_12_23_julia.py"
   - "tests/test_audit_2026_12_23_pytdvp.py"
+  - "tests/test_audit_2026_12_23_hunt5b.py"
 ---
 
 # Finite temperature: purification and METTS
@@ -63,6 +64,20 @@ below.
   `julia_live`, and the guard sums a large piece sparsely; do NOT expand a
   nearest-neighbour chain (`test_audit_2026_12_10_metts.py`,
   `test_audit_2026_12_23_julia.py`, the latter in the full suite only).
+  Both states of a dynamical sample take it again before their first two
+  steps in real time, and a bond padded by `set_pad_bonds` always counts as
+  below full
+  (`test_audit_2026_12_23_metts9.py::test_magnon_hopping_over_a_site`, the
+  `julia_live` case in the full suite only,
+  `::test_magnon_hopping_over_a_site_with_padded_bonds`).
+- `metts_vev` reads a list of one- and two-site operators off one sweep per
+  sample (`metts.LocalSweep`, `Chain::metts_local_sweep`), when this folds
+  fewer site tensors than one MPO per operator; the rule is the same on
+  both backends, so change both together
+  (`test_audit_2026_12_23_metts9.py::test_many_operators_equal_one_at_a_time`).
+- The factors of the purification anneal are built once per call and not
+  per application
+  (`test_audit_2026_12_23_metts9.py::test_anneal_is_the_imaginary_time_evolution`).
 - A METTS sample, its expansion included, evolves under H minus the energy
   of the state, since a constant in H otherwise stops the local
   exponential or empties the expansion; do NOT hand it H itself
@@ -88,7 +103,12 @@ below.
   the start shows, not E0 alone; do NOT take long trapezoid steps at E0 for
   a start outside the ground sector
   (`test_audit_2026_12_23_evolve.py::test_imaginary_time_ends_in_the_lowest_level_of_the_start`,
-  `::test_imaginary_time_leaves_a_state_with_a_small_admixture`).
+  `::test_imaginary_time_leaves_a_state_with_a_small_admixture`). Once the
+  start is found to hold no ground state, this holds for the rest of the
+  run; do NOT reset it when `<H>` falls again
+  (`test_audit_2026_12_23_hunt5b.py::test_a_late_turn_does_not_bring_back_the_ground_state`).
+  The ED reference drops the levels that the start holds only at rounding
+  (`::test_ed_imaginary_time_keeps_an_excited_eigenstate`).
 
 ## The rules in full
 
@@ -216,6 +236,15 @@ below.
   states, or a product too dense to sum) says that it cannot show the
   basis connected and names the cap, never a kinetic constraint
   (`test_audit_2026_12_10_metts.py`).
+- **The real-time leg of METTS takes the expansion too.** The magnon of
+  S-_0 on two interleaved chains (coupling i, i+2) never left its site:
+  |C(t)| stayed at 1.0000 for 0.4247, 0.74 off, silent, and is 1.2e-5 off
+  with both states expanded. The Krylov vectors are those of H minus the
+  energy of each state, but the step runs under the same H for both
+  states, since a different constant for each would put a phase into C(t).
+  Under `set_pad_bonds` every bond has the pad width, which says nothing
+  about its rank, so there the expansion always runs
+  (`test_audit_2026_12_23_metts9.py`).
 - **A METTS sample evolves under H - E.** The local exponential stops on
   an error goal, and with a constant C in H the factor exp(-tau C) makes
   the vector smaller than that goal. On 6 spins at T = 1 a sample at
@@ -237,4 +266,8 @@ below.
   where <H> stands still, and goes on with damped steps, so that a lower
   level with a small weight in the start still grows. A plain trapezoid
   step at the upper level is wrong too, since E0 meets the pole at
-  dtau (E1 - E0) = 2 (`test_audit_2026_12_23_evolve.py`).
+  dtau (E1 - E0) = 2 (`test_audit_2026_12_23_evolve.py`). That the start
+  holds no ground state is a property of the start. The flag was dropped
+  when `<H>` moved again, and a spin that turned at a late time gave the
+  ground state the weight it had only by rounding: -3.1 for 0.9 at
+  tau = 115.2 (`test_audit_2026_12_23_hunt5b.py`).

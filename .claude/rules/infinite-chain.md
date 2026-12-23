@@ -11,6 +11,8 @@ paths:
   - "tests/test_audit_2026_12_23_infexc.py"
   - "tests/test_audit_2026_12_23_infperf.py"
   - "tests/test_audit_2026_12_23_window.py"
+  - "tests/test_audit_2026_12_23_vumps.py"
+  - "tests/test_audit_2026_12_23_small9.py"
   - "tests/test_lanczos_residual_criterion.py"
   - "examples/idmrg/**"
 ---
@@ -37,6 +39,35 @@ when an infinite-chain algorithm (unit-cell gauging, McCulloch wavefunction
 prediction, environment energy subtraction, fixed-point conventions for
 `<Sz>`/correlators) looks wrong or ambiguous, the same way `mpscppN/ITensor`
 is consulted for the finite algorithms.
+
+## Inner tolerances and rungs of VUMPS (2026-12-23)
+
+- The local solves and the environments of a VUMPS iteration follow the
+  gauge mismatch (`vumps._InnerTolerance`, `VumpsInnerTolerance` in C++):
+  1e-3 of it, at most 1e-4, down to the final tolerance. Only a tight
+  iteration may end the run, since a Lanczos already below a loose
+  tolerance returns its start, and AC and C that did not move read as
+  converged. The returned environments are built anew at the full tolerance
+  (`test_audit_2026_12_23_vumps.py::test_returned_state_is_stationary`).
+- A loose iteration takes the bond candidates with no residual test. This
+  shifts GL and GR by a multiple of the identity only, so do NOT run the
+  guarded eigensolver there; a tight iteration still tests them
+  (`::test_loose_environments_differ_by_a_multiple_of_the_identity`).
+- A rung ends when two converged attempts share its lowest energy, within
+  1e-9 of the unit of H. Do NOT end it at one: the warm start of an
+  easy-axis chain converges to a saddle at D=4, about 3e-4 above the
+  minimum (`::test_easy_axis_chain_is_not_left_at_a_saddle`). The smaller
+  rungs give only a start, so they run to 1e-6 and with half the
+  iterations.
+- In a cell of several sites the right gauge of site n is compared with
+  C[n-1] and the left one with C[n]. v3 used C[n] for both, so a cell of
+  three or more sites had a mismatch of 1.3 to 1.4 for ever, and only the
+  flag `converged` showed it
+  (`::test_sequential_solver_gives_the_free_fermion_energy`).
+- The dense H_eff(k) of the excitations is built from stacks of vectors
+  (`idmrg_excitations._h_eff_action_many`), and equals the one built column
+  by column
+  (`test_audit_2026_12_23_small9.py::test_the_stacked_effective_hamiltonian_is_the_one_by_columns`).
 
 ## Subspace expansion on the D-ramp
 

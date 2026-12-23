@@ -17,6 +17,7 @@ paths:
   - "tests/test_mpssum.py"
   - "tests/test_audit_2026_12_06_mpssum.py"
   - "tests/test_audit_2026_12_23_evolve.py"
+  - "tests/test_audit_2026_12_23_hunt5b.py"
 ---
 
 # MPS algebra: the linear solves
@@ -56,6 +57,11 @@ below.
   to many second-order steps, whose MPO loses the weak bonds of H
   (`test_audit_2026_12_23_evolve.py::test_exponential_keeps_a_weak_bond`,
   `::test_exponential_at_a_loose_cutoff`, `::test_too_few_steps_are_raised`).
+  The check of a given number bounds H with the norms of the local operators
+  (`mpsalgebra._terms_bound`); do NOT use the sum of the coefficients, which
+  is too small for large spins and bosons: 0.43 off at nt0=6 on four spins
+  5/2, silent
+  (`test_audit_2026_12_23_hunt5b.py::test_exponential_with_few_steps_on_large_spins`).
 - The sum of two MPOs on `julia_live` is the direct sum compressed by SVD,
   like that of two MPS; do NOT take `add(alg="densitymatrix")`, which gave
   the difference of two close operators 26% off

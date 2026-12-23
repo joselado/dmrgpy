@@ -343,11 +343,12 @@ have 4 levels raise a `ValueError` before the session is built
 (`bosonchain._check_backend_supports_maxnb`), since ITensor v2 would
 abort the process.
 
-`bosonchain.SpinBoson_Chain` has no ED backend (`mode="ED"`):
-`pyboson/boson.py::SpinBosonChain` raises `NotImplementedError`. Use
-`Bosonic_Chain` for a purely bosonic model. A spin can still be written
-as a two-level boson site of a `Bosonic_Chain`, as `spin_boson_chain()`
-does (section 4.8e).
+The ED object of `bosonchain.SpinBoson_Chain` is
+`pyboson/boson.py::SpinBosonChain`, a `BosonChain` whose spin sites take
+the matrices of `edtk/mixededchain.spin_matrices`. It has the cap of
+`BosonChain`, 10000 states, and carries no charges, so a conserved sector
+on this ED is refused. A spin can also be written as a two-level boson
+site of a `Bosonic_Chain`, as `spin_boson_chain()` does (section 4.8e).
 
 ### 4.1b Infinite chains (`infinitechain.py`, `pyitensor/idmrg.py`)
 
@@ -599,6 +600,17 @@ converged answer, they just take different numbers of iterations to get
 there, so a test comparing energies across backends is unaffected while
 one pinning an iteration count is not.
 
+A rung ends before its restarts are used up when two converged attempts
+share its lowest energy (`vumps._rung_settled`, `VumpsRung` in C++).
+`nrestarts` is the largest number of attempts at the target bond
+dimension, and 3 at most run at the smaller ones. One converged attempt
+is not enough: the warm start of an easy-axis chain can converge to a
+saddle at D=4
+(`tests/test_audit_2026_12_23_vumps.py::test_easy_axis_chain_is_not_left_at_a_saddle`).
+A smaller rung only gives the start of the next one, so it runs to a
+mismatch of 1e-6 and with half the iterations, and there a lower energy
+wins over convergence (`_better_attempt`).
+
 **The Lanczos stopping criterion, and why VUMPS could not previously
 report convergence at all.** `pyitensor/dmrg.py`'s `_lanczos_ground_state`
 stops when the lowest Ritz *value* stops moving, which is right for
@@ -649,6 +661,21 @@ and that fixes no phase at all. Re-measured through the public driver at
 `D=8`, `nrestarts=6`, the same TFIM chain: `converged` in **3/3** runs at
 both `g=1.5` and critical `g=1.0`, up from 0/3, with the energy unchanged.
 `tests/test_lanczos_residual_criterion.py` now covers both backends.
+
+Since 2026-12-23 `tol/10` holds only close to convergence. Far from it the
+local solves and the environments run at 1e-3 of the gauge mismatch of the
+iteration before, and at 1e-4 at most (`vumps._InnerTolerance`,
+`VumpsInnerTolerance` in C++). A loose iteration closes the environments
+with the bond candidates whatever the mismatch is. This only shifts them
+by a multiple of the identity, so H_AC and H_C keep their eigenvectors
+(`tests/test_audit_2026_12_23_vumps.py::test_loose_environments_differ_by_a_multiple_of_the_identity`).
+Only a tight iteration can end the run, because a Lanczos that is already
+below a loose tolerance gives back its start vector, and AC and C that did
+not move look converged. The environments that are returned are built anew
+at the full tolerance. In a cell of several sites the right gauge of site
+n is compared with the bond matrix on its left, C[n-1]. The mismatch of v3
+took C[n] there before, and a cell of three or more sites never reported
+convergence.
 
 What the residual is measured against was settled in the 2026-09-25b
 pass. Each ground-state run computes the Hamiltonian's own unit $u$ once,
@@ -828,13 +855,12 @@ legitimate starting point; VUMPS's own iteration, not the initialization
 method, is what drives the state to a self-consistent, Hamiltonian-
 optimal fixed point), and considerably simpler since the C++ port never
 needs `_canonicalize_periodic`'s own bond-truncation machinery at all.
-The D-ramp/multi-restart robustness strategy (`vumps_ground_state`'s own
-outer loop) IS ported; the "spend a bounded extra attempt budget to beat
-an already-known smaller-`D` energy" safety net documented above is not
-(see `Chain::vumps_ground_state`'s own comment) — a caller doing
-quantitative work at a larger `D` should still call it several times
-independently and keep the lowest reported `e0`, the same discipline
-pyitensor's own docstring already recommends. Since 2026-12-23 the public
+The D-ramp, the restarts of `vumps_ground_state` and the safety net that
+spends extra attempts to beat the energy of a smaller `D` are ported too.
+A caller doing quantitative work at a larger `D` should still call it
+several times independently and keep the lowest reported `e0`, the same
+discipline pyitensor's own docstring already recommends. Since 2026-12-23
+the public
 excitation readers of a v3 chain do not call
 `Chain::vumps_excitation_energies` or `Chain::vumps_spectral_weights`. They
 export the mixed-gauge snapshot of the v3 ground state
@@ -1489,8 +1515,9 @@ mixed-gauge tangent-space norm is already the trivial Euclidean one.
 
 **How that eigenproblem is actually solved.** `H_eff(k)` has dimension
 `dim = D*D*(d_g-1)`, and `excitation_energies` picks between two solvers
-by size (`_DENSE_EIG_MAX`): assemble the matrix one basis vector at a time
-and call `eigh` (`_lowest_dense`), or run Lanczos directly on
+by size (`_DENSE_EIG_MAX`): assemble the matrix from stacks of basis
+vectors (`_h_eff_action_many`) and call `eigh` (`_lowest_dense`), or run
+Lanczos directly on
 `_h_eff_action` (`_lowest_iterative`, `scipy.sparse.linalg.eigsh` over a
 `LinearOperator`). The dense route costs `dim` applications of
 `_h_eff_action`; the iterative one costs a few hundred regardless of
@@ -3562,8 +3589,13 @@ Notable, deliberate implementation details (not bugs to "fix"):
   value. Here the site arrays of the state are read once
   (`mps_site_arrays`, after `promote_mps` in a sector), the right
   environments are built once and one left walk serves every pair that
-  starts at a site. The conventions are those of `pyitensor/chain.py`'s
-  `sweep_measure`, strings and signs included, and every term is checked
+  starts at a site. The kernel is `sweep_values` of
+  `pyitensor/chain.py`, the one that `"python"`'s own `sweep_measure`
+  uses, strings and signs included. It closes each second site once for
+  all the first sites, and runs in float64 for a real state. A chain with
+  `site_cells` is measured by cells, where a cell is a spinful orbital of
+  an interleaved chain (`correlator._pieces`), so its spin correlators and
+  its onsite pairing take the sweep too. Every term is checked
   against the sector as the per-term route checks it. The one-site
   matrices come from the pyitensor site types, transposed since their
   storage is (in, out), and never from a one-term v3 MPO, which was off by
@@ -3797,7 +3829,9 @@ Notable, deliberate implementation details (not bugs to "fix"):
   the Ritz vector of smallest real part among the pairs whose relative
   residual is below the certificate's tolerance, a tie inside NH-DMRG's
   Ritz tie window going to the best converged one
-  (`nhlevels._select_ground`), as one exact weighted sum
+  (`nhlevels._select_ground`, after `_refine` has separated the levels that
+  are closer than their residuals, since a Ritz value of their mixture can
+  lie below both), as one exact weighted sum
   (`Chain.sum_mps_weighted(method="exact")`, the direct sum truncated
   once), and the left state from the same steps under `H^\dagger`
   started at the conjugate of the right one. The pair goes through
@@ -3842,7 +3876,16 @@ Notable, deliberate implementation details (not bugs to "fix"):
   (which already existed, see §4.2, and remains the preferred way to
   combine Hamiltonians before ever building an MPO). It exists for
   combining operators that only exist as already-built `StaticOperator`s,
-  e.g. two independently constructed products or exponentials.
+  e.g. two independently constructed products or exponentials. An MPO
+  handle is tied to the site indices of one session, so a `StaticOperator`
+  also keeps its recipe: the MultiOperators and the algebra it was made
+  with. `cpp_handle` is a property that builds the MPO again when the
+  session or its site set changed, with the `maxm`, `cutoff` and `mpomaxm`
+  of the moment when the operator was made. `on_chain(chain)` moves it to
+  another chain with the same site list and raises a `ValueError`
+  otherwise. `groundstate.own_hamiltonian` does this for an H set as an
+  MPO, so copies, sectors and a change of backend can use it
+  (`tests/test_audit_2026_12_23_interop9.py`).
   `"julia_live"` has the same algebra on its own MPO class
   (`mpsjulialive/mpo.py`, `mpo_ops.jl`), see "The parity surface on
   `julia_live`" in section 4.6.
@@ -4292,9 +4335,10 @@ its dimension rather than cutting it, so no weak channel is lost, and the
 state is made complex128 again before it leaves the solve, so nothing
 downstream sees a float64 array. A complex H, operator or state keeps the
 complex route, the dense ground-state solve of a sector stays complex (its
-start has complex coefficients), while the excited states of a sector run
-in float64 when its ground state is real, as the block-sparse route leaves
-it, and `chain.REAL_ARITHMETIC = False` turns the route off. Two rules keep
+start has complex coefficients), while the excited states, the band edges
+and the KPM recursion of a sector run in float64 when its ground state is
+real, as the block-sparse route leaves it, and
+`chain.REAL_ARITHMETIC = False` turns the route off. Two rules keep
 it safe: real arithmetic is turned on only where every
 input of the sweep is real, and a store that may receive the values of
 several arrays is allocated by `backend.zeros_for(shape, arrays)`, never
@@ -4678,6 +4722,13 @@ from the state's own energy. Until the 2026-09-25b pass `e0` was
 $\lambda$, so those two groups of submodes put the same state's lines
 $\lambda-E_{w_g}$ apart (2026-09-25b record, finding 8).
 
+The chain is marked while it holds such a state
+(`groundstate.generalized_state`). A plain ground-state solve then starts
+anew instead of sweeping from it, and `submode="SECTOR"`, which solves the
+ground state of H by itself, raises `NotImplementedError` unless the state
+is the ground state of its sector. The state is not carried to another
+backend as a ground state.
+
 **Conserved-sector mode (`pyitensor/sector.py`).** The pure-Python
 backend implements the same `set_conserved_sector`/`promote_to_dense`
 surface as `mpscpp3` (§4.4), reached by the identical
@@ -4901,7 +4952,9 @@ Phase 1 of `docs/clik_mps_lindblad_plan.md`. It exists on `"python"` and
 on `itensor_version=3`. v2 and `julia_live` raise `NotImplementedError`,
 and so does a conserved sector, since the random starts are not confined
 to it. `mode="ED"` is a
-dense `eig` of G in the same order. The evolution is `tdvp_step` with
+dense `eig` of G in the same order. The default time step follows the
+terms that move the state, here and in `Lindblad_Chain.get_spectrum`. The
+evolution is `tdvp_step` with
 `dt -> i z` on the MPO of G itself, so G's Hermiticity picks the
 exponentiator once, as in the chain loops. Two things are easy to get
 wrong. First, `nmultMPO(X, prime(Y))` followed by `mapPrime(2, 1)` is the
@@ -5150,7 +5203,11 @@ energy stands still while the ground state would have grown by $e^{14}$
 substeps, with $p_k$ the Taylor polynomial of $e^z$ of the even order $k$.
 It has no real pole and goes to 0 on both sides. This has one limit: a
 state that has to pass through several levels in turn, each a small
-admixture of the one before, can stop at one of them. METTS keeps the fixed
+admixture of the one before, can stop at one of them. That the start holds
+no ground state is a property of the start, so once found it holds for the
+rest of the run, and a grid step in which the ground state would grow by
+more than $e^{14}$ is stopped there to read the energy
+(`_GroundShift.pieces`). METTS keeps the fixed
 shift at $E_0$. The reason for these rules is that neither step is L-stable
 at a fixed shift: the propagator of a mode tends to $(-1)^s$ when the step
 is long against its energy, so with the shift a distance $m$
@@ -5159,7 +5216,11 @@ the steps exceed about $1/m$, and the projection stops
 (`tests/test_imaginary_time_implicit.py::test_state_and_running_shift`
 pins it). `shift="energy"`, the running energy of the paper's Anderson
 run, is the other option. The ED reference shifts $H$ by its own $E_0$
-too, or `expm_multiply` overflows on a step of order 100.
+too, or `expm_multiply` overflows on a step of order 100. When the ground
+state would have grown by more than $e^{23}$ (`ED_GROWTH`), the start holds
+none, and the run is done from the eigenvectors without the levels that
+the start holds only at rounding. It warns when a symmetry block is too
+large for that.
 
 METTS takes the same steps through `metts_plan`, which hands the session's
 METTS loop the list of factors of every step of the grid to $\beta/2$:
@@ -5389,6 +5450,19 @@ keeps it on each site, so `basis_ops=("N",)` is refused there. The
 quadrature `X`, $X=A+A^\dagger$, changes the boson number, so
 `basis_ops=("N","X")` mixes the number states on any boson chain. The
 default `basis_ops` avoids all of this on a spin chain.
+
+A two-site step sees a term of H only through the two sites that it
+updates, so from a product state it cannot open the bond that a longer
+term crosses. When a term of H skips a site, a sample is therefore
+expanded in the subspace of H before its first imaginary-time steps, and
+both states of `metts_dynamical_correlator` are expanded again before
+their first two real-time steps, on v3, `"python"` and `"julia_live"`
+(`tests/test_audit_2026_12_23_metts9.py`). A bond padded by
+`set_pad_bonds` counts as below full, since its width is not its rank.
+`metts_vev` with a list reads the operators on one or two sites off one
+sweep per sample (`metts.LocalSweep`, `Chain::metts_local_sweep`) when
+this folds fewer site tensors than one MPO per operator, and it keeps one
+MPO for every other operator.
 
 ### 4.6 The Julia backend (`mpsjulialive/`)
 
@@ -8000,7 +8074,10 @@ the sums also skip the final states that the step closes
 (`_final_states`), the spectrum and the coefficients are real for a real
 H (`edkondo.eigenpairs`, `conductance._spin_triplet`), and several blocks
 of coefficients are blocks over the index that both diagrams share
-(`_kondo_hub_blocks`), built once per call; the rules are in
+(`_kondo_hub_blocks`), built once per call. The sums run over levels: the
+states of one level share every step function, so their weights are added
+first (`_merged_levels`), and a spectrum with few equal levels keeps the
+sum over states (`LEVEL_SHARE`); the rules are in
 `.claude/rules/kondo.md`.
 
 **`mode="ED", submode="KRYLOV"`** (2026-11-12) is the one submode of
@@ -8066,7 +8143,14 @@ requires:
   each branch is overlapped with them, so a `t2` row runs only the three
   trajectories of `Gx` instead of nine. Below saturation this moves the
   term by the TDVP truncation error, not more
-  (`docs/audit_2026_11_hole_hunt.md`, finding 11).
+  (`docs/audit_2026_11_hole_hunt.md`, finding 11). Since 2026-12-23, when
+  the larger of the two steps is a multiple of the smaller one, all these
+  states are entries of one trajectory `exp(-iHt) Sl|GS>` per spin
+  component (`_one_trajectory_batches`), and the rows serve the other
+  grids (`_one_trajectory_grid`). When a term of H skips a site, a step
+  close to t=0 is preceded by a subspace expansion (`_needs_expansion`).
+  This holds also for a row that comes back to t=0, whose bonds are cut
+  there to those of the start.
 
 The grids of these two routes have no default that fits every problem,
 and the caller chooses them. The old user guide called them as
@@ -8244,8 +8328,11 @@ CPU route:
   A number cuts the biases in chunks so that one flow stays below about
   `mem_gb` GB, at the cost of solving the couplings again in each chunk,
   and raises when not even 8 biases fit. At T>0 the memory grows with
-  the number of occupied states, those within ln(1/p_cut) kT of the
-  ground state.
+  the number of columns, which is the number of occupied states, those
+  within ln(1/p_cut) kT of the ground state, or of their spin multiplets
+  when H has the full spin symmetry (`leadinglog._multiplet_columns`).
+  `info["n_columns"]` gives it, and `su2=False` of `leading_log_dIdV` keeps
+  every state.
 - `sz_blocks` (default None): None runs the flow on the blocks of total
   S^z at T=0 from `SZ_BLOCKS_FROM` = 32 states on, when H conserves S^z
   (no field, or a field along z), with the same result, and the dense
@@ -8375,8 +8462,8 @@ The statistics do not enter the construction. `boson_bath_chain()` gives
 the chain of Gamma = 2 alpha wc^(1-s) omega^s, `spin_boson_chain()` and
 `oscillator_chain()` put the spin-boson model and the dissipative
 oscillator on it as a `Bosonic_Chain`, with the spin as a two-level boson
-site (sz = 2N-1, sx = A + A^dag) because `SpinBoson_Chain` has no ED
-backend; that is exact and gives the ED cross-check. `anderson_chain`
+site (sz = 2N-1, sx = A + A^dag); that is exact and gives the ED
+cross-check. `anderson_chain`
 takes `kind=` and builds the renormalized chains with sqrt(Lambda) per
 site, so that site n has the energy D Lambda^-n/2 on every kind.
 `star_levels`/`wilson_chain` accept a one-sided band (emin = 0), which is
@@ -10701,7 +10788,10 @@ The pieces:
   (`PAIR_COST`). `solve_states` is one linear system of the size of the
   kept states, (L(w) - R1) p = p0 with R1 = R - pi 1^T on every block of
   the relaxation (`rates.shifted_generator`), 3e-11 of the peak off the
-  null vector of the dense R + W. `solve` works on the pairs. Those whose
+  null vector of the dense R + W. From `ITER_FROM` = 128 states up the
+  system is solved by iteration from the populations without the drive
+  (`iterate_states`), and a point where the iteration does not contract
+  goes to `solve_states`. `solve` works on the pairs. Those whose
   saturation parameter is above `SAT_TOL` are solved exactly (the Woodbury
   form of (R + W) p = 0, with the far pairs entering it at first order in
   their rates, K_NF w_F (y0_F + K_FN w_N y_N)), and the others at first
@@ -12069,7 +12159,10 @@ closer to ED depends on the frequency. At the one frequency timed above,
 at `nkry=20`, the three are 1.4%, 1.2% and 0.3% from ED. On 12 spins at
 `maxm=24`, on both backends, the one sum is about 2 times further from ED
 than the pairwise sums at the peak and 3 to 5 times closer in the tail;
-the sketch itself moves neither.
+the sketch itself moves neither. On ED every frequency starts from the same
+B|GS>, so the root steps of all of them run in one Krylov space of small
+vectors (`algebra/rootn._SeedSpace`), as long as its basis is below 1 GB
+and not close to the full space.
 
 **The residuals of CLIK-MPS.** With `exact_residuals=True` the residual
 of a Ritz vector, ||sum_i c_i (G - lambda)|rho_i>||, is the norm of one

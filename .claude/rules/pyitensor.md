@@ -7,6 +7,10 @@ paths:
   - "tests/test_*gpu*.py"
   - "tests/test_audit_2026_12_23_pyreal.py"
   - "tests/test_audit_2026_12_23_pytdvp.py"
+  - "tests/test_audit_2026_12_23_hunt5b.py"
+  - "tests/test_audit_2026_12_23_interop9.py"
+  - "tests/test_audit_2026_12_23_metts9.py"
+  - "tests/test_audit_2026_12_23_small9.py"
 ---
 
 # The pure-Python backend (`pyitensor/`)
@@ -39,6 +43,16 @@ below.
   conjugate gradient of CVM follow the same rule
   (`test_audit_2026_12_23_pyreal.py`, `test_audit_2026_12_23_task.py`,
   `test_audit_2026_12_23_resolvent.py::test_real_conjugate_gradient_equals_the_complex_one`).
+- The KPM recursion and the band edges of a sector take a real H in float64
+  too (`test_audit_2026_12_23_hunt5b.py::test_sector_kpm_in_real_arithmetic`).
+- The ids of `Index` start at a random number in each process, a forked one
+  included, since an Index is pickled with its id; do NOT count from 0,
+  where two legs of a loaded chain could be taken as one
+  (`test_audit_2026_12_23_interop9.py::test_a_python_chain_loaded_in_another_process`).
+- A test of the bond dimension against the full one counts a padded bond as
+  below full (`Chain._start_takes_expansion`, `timedependent._below_full_bonds`,
+  `metts._expand_real_time`)
+  (`test_audit_2026_12_23_metts9.py::test_evolution_of_a_padded_start`).
 - The four-point tensor computes one of each pair of conjugate entries,
   which holds only because Cdag is the adjoint of C; do NOT halve it for
   other operators (`_dagger_names`,
@@ -349,8 +363,8 @@ arrays)`, never with a dtype taken from one input, since NumPy drops the
 imaginary part of a complex value written into a real array. The dense
 ground-state solve of a sector stays complex (its start,
 `sector.sector_mps`, has complex coefficients); the block-sparse one (below)
-and the excited states of a sector run a real H in float64 from a real
-start. `pyitensor.chain.REAL_ARITHMETIC =
+and the excited states, the band edges and the KPM recursion of a sector
+run a real H in float64 from a real start. `pyitensor.chain.REAL_ARITHMETIC =
 False` turns both off
 (`tests/test_python_real_arithmetic.py`).
 

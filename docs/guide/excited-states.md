@@ -177,7 +177,8 @@ chain stores the generalized eigenstate as its ground state, and
 `fc.gs_energy()` returns its energy
 $\langle\psi|H|\psi\rangle/\langle\psi|\psi\rangle$, which is not
 $\lambda$. Every later calculation (excited
-states, correlators) uses this state. So call it last, or call
+states, correlators) uses this state, except `submode="SECTOR"`, which
+needs the ground state of $H$. So call it last, or call
 `fc.restart()` and `fc.gs_energy()` to get back the true ground state.
 
 ## Effective low-energy Hamiltonians

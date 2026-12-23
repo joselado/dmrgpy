@@ -69,7 +69,9 @@ The keywords are:
   truncation cutoff. Increase `maxm` until the results stop changing.
 - `ic.maxiter`, `ic.etol`: the maximal number of iterations and the
   energy tolerance.
-- `ic.vumps_nrestarts`: the number of random starts of VUMPS (default 4).
+- `ic.vumps_nrestarts`: the largest number of starts of VUMPS at the final
+  bond dimension (default 4). It stops earlier when two converged starts
+  give the same lowest energy.
 - `ic.noise`, `ic.noise_iters`: for iDMRG, a noise (default $10^{-4}$)
   that keeps a particle-conserving model out of the empty or full state.
 

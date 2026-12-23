@@ -41,6 +41,12 @@ paths:
   - "tests/test_audit_2026_12_23_resolvent.py"
   - "tests/test_audit_2026_12_23_spectral2.py"
   - "tests/test_audit_2026_12_23_task.py"
+  - "tests/test_audit_2026_12_23_hunt5a.py"
+  - "tests/test_audit_2026_12_23_hunt5b.py"
+  - "tests/test_audit_2026_12_23_metts9.py"
+  - "tests/test_audit_2026_12_23_small9.py"
+  - "src/dmrgpy/pyitensor/kpm_energy_truncation.py"
+  - "src/dmrgpy/multioperatortk/charge.py"
 ---
 
 # Dynamical correlators and real-time evolution
@@ -133,7 +139,9 @@ below.
   conjugation proves the second. Do NOT judge it by the norm of the
   vector, and keep each frequency independent of the grid
   (`test_audit_2026_12_23_resolvent.py::test_rootn_on_mps_grows_until_converged_or_warns`,
-  `::test_rootn_one_pass_equals_two`).
+  `::test_rootn_one_pass_equals_two`). On ED all frequencies run in the one
+  Krylov space of B|GS> (`rootn._SeedSpace`), which is the same recursion
+  (`test_audit_2026_12_23_hunt5b.py::test_rootn_in_one_krylov_space_is_the_recursion`).
 - `submode="CVM_explicit"` on v3 and `"python"` is the direct solve of
   the resolvent with its own bond dimension `cvm_maxm` and a certificate
   from the discarded weight; do NOT go back to a stop on the residual of
@@ -170,6 +178,11 @@ below.
   author's pick); do NOT judge that gap at 1e-3, do NOT raise either
   value to quiet delta=0.05, and do NOT read the filter of a vector
   applied at cutoff 0 (`test_kpm_energy_window_check.py`).
+- The energy filter takes one application of H per Krylov vector, and each
+  pass takes over the environments of the pass before; it is still the
+  projector of the Krylov space
+  (`test_audit_2026_12_23_small9.py::test_the_filter_is_the_projector_of_the_krylov_space`,
+  `::test_the_filter_sweeps_with_the_environments_of_the_pass_before`).
 - The `kpm_energy_truncate` flag reaches the session for its own KPM
   call only and is pushed off in a `finally`; do NOT leave it on the
   session (`test_audit_2026_12_18b_session.py`).
@@ -200,6 +213,19 @@ below.
   the computed ones untouched; do NOT clip them at 1, which lost 81% of a
   weight of 6.15
   (`test_audit_2026_12_23_evolve.py::test_extrapolated_kpm_keeps_the_weight`).
+  The KPM of a pair that changes the charge in a sector returns its bound
+  with the moments and takes the same `kpmdmrg.extrapolate`
+  (`test_audit_2026_12_23_hunt5a.py::test_extrapolation_in_a_sector_does_not_read_the_norm`).
+- The charge of an operator on ED is read off the operators of the chain
+  (`multioperatortk/charge.py`), never off its name alone: on an interleaved
+  spinful chain one orbital is two sites, and the wrong target sector gave
+  a curve that was exactly zero
+  (`test_audit_2026_12_23_hunt5a.py::test_interleaved_and_native_spinful_chains_agree`,
+  `::test_sum_rule_of_the_addition_spectrum_of_a_mixed_chain`).
+- The default time step of `get_krylov_spectrum` follows the terms of the
+  generator that move the state
+  (`test_audit_2026_12_23_hunt5a.py::test_krylov_levels_follow_the_units_of_h`,
+  `::test_krylov_levels_at_a_strong_onsite_repulsion`).
 - TASK of a real H and a real state runs its Lanczos in float64, whatever
   the phase of the state, and its real MPO refuses a weak channel rather
   than cutting it; a round of `expand_rounds="auto"` that adds nothing
