@@ -1726,8 +1726,10 @@ def spectral_poles(start, eps, t, keep=400, T=0.0, bins_per_decade=200,
                                 **extra)
     wD = np.array([sum(float(np.sum(v))*(lab[1] + 1) for lab, v in d.items())
                    for d in RD])
-    return _result(su2, shells, T, R0, wD, cols, allc, keep, keep0, stored,
-                   slopes, xcols=xcols, pairs=pairs)
+    r = _result(su2, shells, T, R0, wD, cols, allc, keep, keep0, stored,
+                slopes, xcols=xcols, pairs=pairs)
+    r.cut_ratio = nrgspectral._cut_ratio(shells, t)
+    return r
 
 
 def member_spectrum(e):
@@ -1872,4 +1874,5 @@ def impurity_poles(start, Gamma, n=40, Lambda=2.0, D=0.5, z=0.0, mesh="zp",
     with np.errstate(divide="ignore", invalid="ignore"):
         r.ecut_next = emax/nxt
         r.ecut_omega = emax/r.omega_n
+    nrgspectral._warn_cut(r.cut_ratio, keep, "impurity_poles", stacklevel=4)
     return r

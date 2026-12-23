@@ -858,6 +858,8 @@ def _assemble(r, pairs, Delta, T, C, stop_omega, stopped, check, caller,
                 constant=float(C[-1]), E0=r.E0 + C, result=r, peaks=peaks,
                 su2=bool(getattr(r, "su2", False)))
     if gap == 0.0:
+        if check:
+            nrgspectral._warn_cut(r.cut_ratio, r.keep, caller, stacklevel=5)
         return om, wt, info
     # the three parts and the certificates
     wr = np.concatenate([rest[a][0] for a in pairs])
@@ -990,6 +992,7 @@ def _certificate(r, gap, T, sum_rule, om, wt, background, peaks,
                 kept_bound=min(below) if below else None,
                 bound_top=float(np.max(top, initial=0.0))/gap,
                 xi_min=omega_N, emax_last=float(r.emax_kept[-1])/gap,
+                cut_ratio=r.cut_ratio,
                 stop_omega=stop_omega,
                 reached=(stop_omega is None
                          or omega_N <= stop_omega*(1.0 + 1e-12)))
@@ -1060,6 +1063,12 @@ def _warn(cert, T, where, stopped, stacklevel=4, junction=False):
                    "Delta, below 2 Delta, the top of the bound levels, so a "
                    "bound state may have been cut: raise keep"
                    % cert["kept_bound"])
+    # the comparison with keep/2 is the better judge where it ran
+    if (cert.get("keep_change") is None
+            and cert.get("keep_change_sub") is None):
+        cut = nrgspectral._cut_text(cert["cut_ratio"])
+        if cut is not None:
+            msg.append(cut + ": raise keep")
     for m in msg:
         warnings.warn("%s: %s" % (where, m), RuntimeWarning,
                       stacklevel=stacklevel)
@@ -1215,6 +1224,7 @@ def _worst_certificate(certs):
                 kept_bound=worst("kept_bound", min),
                 bound_top=worst("bound_top", max),
                 xi_min=worst("xi_min", max), emax_last=worst("emax_last", min),
+                cut_ratio=worst("cut_ratio", min),
                 stop_omega=certs[0]["stop_omega"],
                 reached=all(c["reached"] for c in certs),
                 coupled=any(c.get("coupled", True) for c in certs))
@@ -2352,6 +2362,15 @@ def _junction_fields(run):
                 eps=run["eps"], t=run["t"])
 
 
+def _parity_side(r, T):
+    """The parity of the ground state of the last shell: 1 even, -1 odd, 0
+    when the two parities are degenerate within DEG_TOL omega_N or T."""
+    p = _parity_split(r.levels[-1])
+    if abs(p) <= max(nrgspectral.DEG_TOL*float(r.omega_n[-1]), T):
+        return 0
+    return int(np.sign(p))
+
+
 def _junction_run(start, names, Dl, G, n, Lambda, D, z, mesh, keep, T, su2,
                   step, wilson, stop_gap, kwargs, bins_per_decade=None,
                   gap_bins=GAP_BINS, signs=None):
@@ -2585,7 +2604,12 @@ def josephson_current(start, Delta, Gamma, phases, lead=None, nz=None, n=None,
     is small and its sign is the point, which a change relative to the
     largest current does not see; parity_change counts the phases and
     meshes where the parity of the ground state differs between keep and
-    keep/2, and any warns.
+    keep/2, and any warns. cut_ratio (nrgspectral.NRGSpectrum) warns below
+    nrgspectral.CUT_RATIO_MIN. At a phase where the ground states of the
+    meshes have different parities, one mesh is a 0 and another a pi
+    junction and their mean is the current of neither: crossing marks these
+    phases and warns naming nz. A splitting of the parities below T does not
+    count, since both are then populated on every mesh.
 
     Returns (phases, I), I = dF/dphi_c in the energy unit of the cluster
     (the current in units of 2e/hbar), and with info=True (phases, I,
@@ -2593,10 +2617,11 @@ def josephson_current(start, Delta, Gamma, phases, lead=None, nz=None, n=None,
     the meshes); I_z, the current of lead c on each mesh; E_gs and
     parity, the ground energy and the fermion parity of the ground state
     (0 even, 1 odd; a 0-pi transition changes it) on each mesh;
-    current_sum, keep_change, parity_change, converged, su2 (the route
-    taken), leads and reached. The length: every chain has to reach the
-    stop at stop_gap times the smallest gap (at T > 0 at the smaller of
-    that and T/100), as n=None gives it. A run
+    crossing (one boolean per phase), cut_ratio, current_sum, keep_change,
+    parity_change, converged, su2 (the route taken), leads and reached.
+    The length: every chain has to reach the stop at stop_gap times the
+    smallest gap (at T > 0 at the smaller of that and T/100), as n=None
+    gives it. A run
     with n or wilson that ends above it warns naming n and is not
     converged, unless the current is rounding (at n = 6 per lead and a
     gap of 1e-3 it was 11% off). The other keywords are those of
@@ -2619,6 +2644,8 @@ def josephson_current(start, Delta, Gamma, phases, lead=None, nz=None, n=None,
     cur = np.zeros((len(zs), len(phases), K))
     E = np.zeros((len(zs), len(phases)))
     par = np.zeros((len(zs), len(phases)), dtype=int)
+    side = np.zeros((len(zs), len(phases)), dtype=int)
+    cuts = []
     routes, sums, tD = set(), [], 0.0
     ends = [] # (omega_N, stop) of the chains that end above their stop
     signs = _charge_signs(start, D)
@@ -2633,6 +2660,8 @@ def josephson_current(start, Delta, Gamma, phases, lead=None, nz=None, n=None,
             fields = _junction_fields(run)
             cur[a, i] = fields["current"]
             E[a, i], par[a, i] = fields["E_gs"], fields["parity_gs"]
+            side[a, i] = _parity_side(run["result"], T)
+            cuts.append(run["result"].cut_ratio)
             sums.append(float(abs(np.sum(fields["current"]))))
             routes.add(bool(getattr(run["result"], "su2", False)))
             omega_N, stop = float(run["result"].omega_n[-1]), run["stop_omega"]
@@ -2647,7 +2676,12 @@ def josephson_current(start, Delta, Gamma, phases, lead=None, nz=None, n=None,
                parity_change=None,
                current_sum=(_current_ratio(float(np.max(sums)), scale, tD)
                             if sums else 0.0),
-               reached=not ends,
+               reached=not ends, cut_ratio=nrgspectral._worst_cut(cuts),
+               # no crossing where both sides carry no current (phi = pi)
+               crossing=(np.any(side == 1, axis=0)
+                         & np.any(side == -1, axis=0)
+                         & (np.max(np.abs(cur[:, :, lead]), axis=0)
+                            > CURRENT_ZERO*tD)),
                leads=dict(Delta=Dl, Gamma=G, gap=gaps, lead=lead))
     if keep_check and keep is not None:
         with warnings.catch_warnings(): # the check run warns through out
@@ -2677,13 +2711,30 @@ def josephson_current(start, Delta, Gamma, phases, lead=None, nz=None, n=None,
         bad.append("the currents of the leads add to %.2g of the largest "
                    "of them, above CURRENT_SUM_TOL = %g"
                    % (cs, CURRENT_SUM_TOL))
+    # the comparison with keep/2 is the better judge where it ran, and a
+    # current that is zero by symmetry is so at any cut
+    if kc is None and scale > CURRENT_ZERO*tD:
+        cut = nrgspectral._cut_text(out["cut_ratio"])
+        if cut is not None:
+            bad.append(cut)
+    crossing = out["crossing"]
     # a current that is rounding vanishes by symmetry on any chain
     short = bool(ends) and scale > CURRENT_ZERO*tD
-    out["converged"] = not bad and not short
+    out["converged"] = not bad and not short and not np.any(crossing)
     if bad:
         warnings.warn("josephson_current: %s; raise keep (keep=%r)"
                       % ("; ".join(bad), keep), RuntimeWarning,
                       stacklevel=2)
+    if np.any(crossing):
+        warnings.warn("josephson_current: at %d of the %d phases (first %.4g) "
+                      "the meshes have ground states of both parities: the "
+                      "0-pi transition lies within their spread, and the mean "
+                      "is that of a 0 and a pi junction. Read the current of "
+                      "each mesh (I_z, parity), or raise nz (nz=%r) or lower "
+                      "Lambda (%g)"
+                      % (np.sum(crossing), len(phases),
+                         phases[crossing][0], nz, Lambda), RuntimeWarning,
+                      stacklevel=3)
     if short:
         omega_N, stop = max(ends, key=lambda x: x[0]/x[1])
         warnings.warn("josephson_current: the chains end at omega_N = %.3g, "

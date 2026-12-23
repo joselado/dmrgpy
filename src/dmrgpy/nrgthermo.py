@@ -109,6 +109,8 @@ T_K chi_imp(T_K) = 0.07), and so the convention of the NRG tables we
 compare with, which are at Lambda = 2.
 """
 
+import warnings
+
 import numpy as np
 
 from . import wilsonchain
@@ -130,7 +132,8 @@ class NRGResult(object):
     N, T (the temperature T_N), omega (the scale omega_N), E0 (absolute
     ground energy of the shell), Tchi_imp, S_imp, Tchi_tot, Tchi_free and,
     when B != 0, Sz_imp (<S^z_imp>_T) and chi_loc (-<S^z_imp>_T/B). nkept
-    is the number of states kept after each shell. spectrum holds the
+    is the number of states kept after each shell, cut_entropy the
+    certificate of keep (kondo_nrg). spectrum holds the
     absolute energies of every state of the last shell, labels their
     (Q, 2 S^z_tot)."""
 
@@ -378,6 +381,62 @@ def _multiplet_shells(eps, t, J, keep, omega0):
                lambda e=sh.e: nrgsu2.member_spectrum(e))
 
 
+CUT_ENTROPY_TOL = 3e-3 # the discarded states of a shell change its entropy at
+# the temperature of a later one by at most this. The losses of the shells
+# add, so S_imp can be 3 times this off (1e-2, over 218 free cases)
+
+
+def _entropy(e, g, beta):
+    """The entropy of levels e >= 0 of degeneracy g."""
+    x = beta*e
+    w = g*np.exp(-x)
+    Z = np.sum(w)
+    return float(np.sum(w*x)/Z + np.log(Z))
+
+
+class _ShellCuts(object):
+    """The certificate of keep of the thermodynamics. Shell N is read at
+    T_N from the states built on the kept ones of the shells before it, so
+    what it misses is the thermal population at T_N of the states that they
+    discarded. entropy(beta) is its largest effect: the entropy of one of
+    those shells at beta with all its states minus that with the kept ones.
+    It follows both the hoppings and beta_bar, since T_N does."""
+
+    def __init__(self):
+        self.cuts = []
+
+    def add(self, blocks, nkept):
+        """A shell: blocks [(degeneracy, energies above its ground
+        state)] and the number of states kept, the lowest ones."""
+        e = np.concatenate([v for g, v in blocks])
+        g = np.concatenate([np.full(len(v), float(g)) for g, v in blocks])
+        o = np.argsort(e, kind="stable")
+        e, g = e[o], g[o]
+        k = int(np.searchsorted(np.cumsum(g), nkept + 0.5))
+        if k < len(e):
+            self.cuts.append((e, g, k))
+
+    def entropy(self, beta):
+        return max([abs(_entropy(e, g, beta) - _entropy(e[:k], g[:k], beta))
+                    for e, g, k in self.cuts if beta*e[k] < 40.0],
+                   default=0.0)
+
+
+def _warn_cut_entropy(T, dS, keep, where, stacklevel=3):
+    """The warning of cut_entropy above CUT_ENTROPY_TOL."""
+    bad = ~(dS <= CUT_ENTROPY_TOL)
+    if np.any(bad):
+        warnings.warn("%s: the states cut by keep=%r hold up to %.2g of the "
+                      "entropy of a shell (CUT_ENTROPY_TOL %g) at %d of the "
+                      "%d temperatures, between T = %.3g and %.3g, so S_imp "
+                      "and Tchi_imp are not converged there; raise keep, or "
+                      "beta_bar"
+                      % (where, keep, np.max(dS), CUT_ENTROPY_TOL,
+                         np.sum(bad), len(T), np.min(T[bad]),
+                         np.max(T[bad])), RuntimeWarning,
+                      stacklevel=stacklevel)
+
+
 def kondo_nrg(n, J=0.2, Lambda=4.0, D=1.0, z=0.0, mesh="mean", B=0.0,
               keep=800, beta_bar=0.75):
     """Iterative diagonalization of the spin-1/2 Kondo impurity on the
@@ -393,7 +452,12 @@ def kondo_nrg(n, J=0.2, Lambda=4.0, D=1.0, z=0.0, mesh="mean", B=0.0,
     beta_bar (default 0.75) sets the temperature of each shell; at
     Lambda = 4, 0.5, 0.75 and 1 give T_K within 1.4e-3 of each other. At Lambda = 2 take beta_bar = 1.5 with keep = 800: with
     0.75 the even-odd offset of T chi_imp makes kondo_temperature warn
-    and T_K comes out 5.6% high."""
+    and T_K comes out 5.6% high.
+
+    cut_entropy, one number per shell, is the entropy that the states cut
+    before it would add at T_N (_ShellCuts). It warns above
+    CUT_ENTROPY_TOL: on some twists the first hoppings do not fall, and a
+    keep that is enough at z = 0 then loses states there."""
     if n < 1:
         raise ValueError("the Wilson chain needs at least one site")
     if beta_bar <= 0.0:
@@ -410,7 +474,9 @@ def kondo_nrg(n, J=0.2, Lambda=4.0, D=1.0, z=0.0, mesh="mean", B=0.0,
     shells = (_abelian_shells(eps, t, J, B, keep, omega0) if need_sz
               else _multiplet_shells(eps, t, J, keep, omega0))
     rows = {k: [] for k in ("N", "T", "omega", "E0", "Tchi_tot", "Tchi_free",
-                            "S_tot", "S_free", "Sz_imp", "nkept")}
+                            "S_tot", "S_free", "Sz_imp", "nkept",
+                            "cut_entropy")}
+    cuts = _ShellCuts()
     for N, (omega, offset, states, nkept, members) in enumerate(shells):
         beta = beta_bar/omega
         Z, m1, m2, eav, szi = 0.0, 0.0, 0.0, 0.0, 0.0
@@ -434,6 +500,8 @@ def kondo_nrg(n, J=0.2, Lambda=4.0, D=1.0, z=0.0, mesh="mean", B=0.0,
         rows["S_free"].append(sfree)
         rows["Sz_imp"].append(szi)
         rows["nkept"].append(nkept)
+        rows["cut_entropy"].append(cuts.entropy(beta))
+        cuts.add([(x[0], x[3]) for x in states], nkept)
     r = {k: np.array(v) for k, v in rows.items()}
     r["Tchi_imp"] = r["Tchi_tot"] - r["Tchi_free"]
     r["S_imp"] = r["S_tot"] - r["S_free"]
@@ -442,6 +510,7 @@ def kondo_nrg(n, J=0.2, Lambda=4.0, D=1.0, z=0.0, mesh="mean", B=0.0,
         r["Sz_imp"] = None
     spectrum, r["labels"] = members()
     r["spectrum"] = spectrum + offset
+    _warn_cut_entropy(r["T"], r["cut_entropy"], keep, "kondo_nrg")
     return NRGResult(J=J, Lambda=Lambda, D=D, z=z, mesh=mesh, B=B, keep=keep,
                      beta_bar=beta_bar, **r)
 
@@ -499,7 +568,6 @@ def kondo_temperature(res, definition="wilson", window=None):
     intercept_even, intercept_odd, chi0_averaged (the slope of the
     even-odd averaged curve), nshells and window; for "local" spread
     (max - min of chi_loc over the window, relative) and nshells."""
-    import warnings
     T = res.T
     if definition == "local":
         if res.chi_loc is None:

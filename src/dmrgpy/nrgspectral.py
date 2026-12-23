@@ -2809,7 +2809,11 @@ class NRGSpectrum(object):
     (discarded_weight) and the spectrum of the last shell (spectrum,
     relative to its ground energy, with its labels). levels is {lab:
     energies} of every shell, relative to its ground, and peaks the poles
-    kept apart by bound= (empty lists without it); total counts them."""
+    kept apart by bound= (empty lists without it); total counts them.
+    cut_ratio is the certificate of the truncation (_cut_ratio): the lowest
+    discarded energy of a shell over the largest hopping after it, the
+    smallest over the shells (None without a cut). The routes that build a
+    chain warn below CUT_RATIO_MIN."""
 
     def __init__(self, **kw):
         self.__dict__.update(kw)
@@ -3040,8 +3044,10 @@ def spectral_poles(start, eps, t, keep=400, T=0.0, flip=None,
             kw["cells"] = True
         if pairs:
             kw["pairs"] = pairs
-        return _poles_full(start, shells, T, deg_tol, bins_per_decade, w_min,
-                           keep, keep0, flip, **kw)
+        r = _poles_full(start, shells, T, deg_tol, bins_per_decade, w_min,
+                        keep, keep0, flip, **kw)
+        r.cut_ratio = _cut_ratio(shells, t)
+        return r
     spill = (spill_dir or "") if store == "disk" else None
     lean = None
     try:
@@ -3097,8 +3103,10 @@ def spectral_poles(start, eps, t, keep=400, T=0.0, flip=None,
         for f in (lean.files if lean is not None else []):
             f.close()
     wD = np.array([sum(float(np.sum(v)) for v in d.values()) for d in RD])
-    return _result(start, shells, T, R0, wD, cols, allc, keep, keep0, flip,
-                   stored, store, slopes, xcols=xcols, pairs=pairs)
+    r = _result(start, shells, T, R0, wD, cols, allc, keep, keep0, flip,
+                stored, store, slopes, xcols=xcols, pairs=pairs)
+    r.cut_ratio = _cut_ratio(shells, t)
+    return r
 
 
 SLOPE_FLOOR = 0.0 # shells with omega_n below this times omega_0 take r = 1;
@@ -3352,6 +3360,70 @@ def _emax_kept(sh):
                 for k in [sh.nk.get(lab, 0)] if k > 0], default=0.0)
 
 
+CUT_RATIO_MIN = 3.0 # every cut of a shell discards only states above this
+# times the largest hopping after it (_cut_ratio). It is the bound of
+# nrgclustermps.ECUT_NEXT_MIN, where a tail was 11% off at 2.1 and 1.7% at 3.0.
+# It is an alarm and not a certificate: free impurities of narrow lines were 0.2
+# to 1.3 of the peak off at ratios from 3.3 to 4.4. keep_check=True compares.
+_CUT_MESSAGE = ".*discards states from" # the message of _warn_cut
+
+
+def _cut_ratio(shells, t):
+    """The separation of scales of the cuts of a run: over the shells that
+    discard states and have a site after them, the smallest lowest discarded
+    energy (above the ground state of the shell) over the largest hopping
+    of the sites added after the shell. t holds the hopping of every added
+    site. The hoppings mix a discarded state back into the kept ones in
+    powers of t/E, so the truncation is controlled when the ratio is large.
+    The later hoppings are read and not the scale of the shell, since the
+    first hoppings of a twisted mesh do not always fall and that of a
+    weakly coupled bath is small. None when no cut has a hopping after it:
+    nothing is discarded, or the rest of the chain is decoupled."""
+    N = len(shells) - 1
+    if N < 1:
+        return None
+    later = np.maximum.accumulate(np.abs(np.asarray(t[:N]))[::-1])[::-1]
+    out = []
+    for sh, tk in zip(shells[:N], later):
+        low = [float(v[sh.nk.get(lab, 0)]) for lab, v in sh.e.items()
+               if sh.nk.get(lab, 0) < len(v)]
+        if low and tk > 0.0:
+            out.append(min(low)/float(tk))
+    return min(out) if out else None
+
+
+def _worst_cut(ratios):
+    """The smallest cut_ratio of several runs, None when none was cut."""
+    out = [x for x in ratios if x is not None]
+    return min(out) if out else None
+
+
+def _cut_text(ratio):
+    """What a cut_ratio below CUT_RATIO_MIN says, None above it."""
+    if ratio is None or ratio >= CUT_RATIO_MIN:
+        return None
+    return ("a shell discards states from %.3g times the hoppings of the "
+            "later sites on, below CUT_RATIO_MIN = %g, so the scales are not "
+            "separated at that cut" % (ratio, CUT_RATIO_MIN))
+
+
+def _warn_cut(ratio, keep, where, stacklevel=3):
+    """The warning of a run, or of the worst of the twists of an average,
+    whose cut is too hard (_cut_ratio)."""
+    text = _cut_text(ratio)
+    if text is not None:
+        warnings.warn("%s: %s; raise keep (keep=%r)" % (where, text, keep),
+                      RuntimeWarning, stacklevel=stacklevel)
+
+
+def _over_twists(poles, zs):
+    """[poles(z) for z in zs] without the warning of the cut of each run,
+    which the caller gives once for the worst of them (_warn_cut)."""
+    with warnings.catch_warnings():
+        warnings.filterwarnings("ignore", message=_CUT_MESSAGE)
+        return [poles(z) for z in zs]
+
+
 def _flip_symmetric(start, tol=1e-13):
     """Whether the spectra of (Q, 2Sz) and (Q, -2Sz) may be averaged: when
     the start shell records its field (info["B"], set by
@@ -3437,6 +3509,7 @@ def chain_poles(ns=1, n=20, site=None, Js=0.5, JK=0.2, Lambda=4.0, D=1.0,
         r.su2 = False
     r.eps, r.t = eps, t
     r.dz_checks = checks
+    _warn_cut(r.cut_ratio, keep, "chain_poles")
     return r
 
 
@@ -3676,6 +3749,15 @@ def _spin_channel_sites(K, n, Lambda, D, z, mesh, wilson, step):
     return chains, eps, t, None
 
 
+def _start_scale(chains, Lambda, D):
+    """The scale of a start shell that holds the first site of every chain,
+    sqrt(Lambda)|t_0| of the first chain with a second site: on short chains
+    the interleaved step can give all its sites to the other one. D when no
+    chain has one, or when that site is decoupled."""
+    t0 = next((t[0] for _, t in chains if len(t)), 0.0)
+    return np.sqrt(Lambda)*abs(t0) if t0 != 0 else D
+
+
 @capabilities.experimental("stm.nrg_cluster")
 def channel_poles(Hc, labels, spins, J, tips=None, n=20, Lambda=4.0, D=1.0,
                   z=0.0, mesh="mean", wilson=None, keep=400, T=0.0,
@@ -3691,7 +3773,8 @@ def channel_poles(Hc, labels, spins, J, tips=None, n=20, Lambda=4.0, D=1.0,
     channel_twists(z, 2)[a], the sites after the first ones are merged by
     scale (merge_chains, 2(n - 1) of them, or all those of wilson) and the
     cut comes after every site. The scale of the start shell is
-    sqrt(Lambda)|t_0| of channel 0. Extra keywords go to spectral_poles.
+    sqrt(Lambda)|t_0| of channel 0, or of channel 1 when channel 0 has one
+    site only. Extra keywords go to spectral_poles.
     Returns an NRGSpectrum, with chains, the list of (eps, t) used, and
     site_channels, the chain of each added site (None for the
     alternation).
@@ -3707,8 +3790,7 @@ def channel_poles(Hc, labels, spins, J, tips=None, n=20, Lambda=4.0, D=1.0,
     wilson_dz = kwargs.pop("wilson_dz", None)
     chains, eps, t, chan = _spin_channel_sites(len(spins), n, Lambda, D, z,
                                                mesh, wilson, step)
-    t0 = chains[0][1]
-    omega = np.sqrt(Lambda)*abs(t0[0]) if n > 1 and t0[0] != 0 else D
+    omega = _start_scale(chains, Lambda, D)
     start = channel_spin_shell(Hc, labels, spins, J, tips=tips,
                                eps0=[e[0] for e, _ in chains], omega=omega)
     checks = None
@@ -3722,6 +3804,7 @@ def channel_poles(Hc, labels, spins, J, tips=None, n=20, Lambda=4.0, D=1.0,
                        channels=chan, **kwargs)
     r.chains, r.site_channels, r.step = chains, chan, step
     r.dz_checks = checks
+    _warn_cut(r.cut_ratio, keep, "channel_poles", stacklevel=4)
     return r
 
 
@@ -3761,7 +3844,7 @@ def _impurity_symmetric(Hc, spins, Splus):
 
 @capabilities.experimental("stm.nrg_cluster")
 def channel_thermo(Hc, labels, spins, J, n=40, Lambda=4.0, D=1.0, z=0.0,
-                   mesh="mean", wilson=None, keep=800, beta_bar=0.75,
+                   mesh="mean", wilson=None, keep=800, beta_bar=None,
                    flip=False, step="pair", su2="auto"):
     """Thermodynamics of the impurity of channel_spin_shell on K = 1 or 2
     Wilson chains, as nrgthermo.kondo_nrg does it for one spin: at each
@@ -3773,6 +3856,10 @@ def channel_thermo(Hc, labels, spins, J, n=40, Lambda=4.0, D=1.0, z=0.0,
     spins of the impurity count in T chi through the 2Sz of the labels.
     Returns a dict of arrays N, T, omega, S_imp, Tchi_imp, and levels, the
     energies of the last step over its omega, by label.
+
+    beta_bar=None is 0.75 for one channel, as in kondo_nrg, and 1.5 for
+    two, whose shells are cut harder at the same keep: at 0.75 the entropy
+    of two free channels was 0.16 off with the defaults, and 7e-3 at 1.5.
 
     step="interleaved" (two channels) is the interleaved NRG of
     channel_poles: a row for every shell, the start shell and one per
@@ -3789,15 +3876,20 @@ def channel_thermo(Hc, labels, spins, J, n=40, Lambda=4.0, D=1.0, z=0.0,
     field or an anisotropy in Hc, or an impurity with a spin that couples
     to no channel. flip acts on the second one only, since a multiplet has
     one energy. True takes the multiplets or raises, False the blocks
-    (Q, 2Sz). su2 of the result says which ran."""
-    from .nrgthermo import _free_chain_levels, _free_thermo
+    (Q, 2Sz). su2 of the result says which ran.
+
+    cut_entropy is the certificate of keep of every row, that of
+    nrgthermo.kondo_nrg: it warns above nrgthermo.CUT_ENTROPY_TOL."""
+    from .nrgthermo import (_free_chain_levels, _free_thermo, _ShellCuts,
+                            _warn_cut_entropy)
+    K = len(spins)
+    if beta_bar is None:
+        beta_bar = 0.75 if K == 1 else 1.5
     if beta_bar <= 0.0:
         raise ValueError("beta_bar must be positive")
-    K = len(spins)
     chains, eps, t, chan = _spin_channel_sites(K, n, Lambda, D, z, mesh,
                                                wilson, step)
-    t0 = chains[0][1]
-    omega = np.sqrt(Lambda)*abs(t0[0]) if n > 1 and t0[0] != 0 else D
+    omega = _start_scale(chains, Lambda, D)
     Splus = None if su2 is False else _impurity_raising(spins)
     start = channel_spin_shell(Hc, labels, spins, J, tips={},
                                eps0=[e[0] for e, _ in chains], omega=omega,
@@ -3833,10 +3925,16 @@ def channel_thermo(Hc, labels, spins, J, n=40, Lambda=4.0, D=1.0, z=0.0,
             cnt[c] += 1
             plan.append((j + 1, list(cnt), c))
     rows = {k: [] for k in ("N", "T", "omega", "S_imp", "Tchi_imp",
-                            "channel")}
+                            "channel", "cut_entropy")}
+    cuts, seen = _ShellCuts(), 0
     for N, lengths, c in plan:
         sh = shells[N]
         beta = beta_bar/sh.omega
+        while seen < N: # the shells before this one
+            cuts.add([(1 if conv is None else lab[1] + 1, e)
+                      for lab, e in shells[seen].e.items()], nkept[seen])
+            seen += 1
+        rows["cut_entropy"].append(cuts.entropy(beta))
         Z = m1 = m2 = eav = 0.0
         for lab, e in by_label(sh).items():
             w = np.exp(-beta*e)
@@ -3858,6 +3956,8 @@ def channel_thermo(Hc, labels, spins, J, n=40, Lambda=4.0, D=1.0, z=0.0,
     out["levels"] = {lab: e/last.omega for lab, e in by_label(last).items()}
     out["nkept"] = np.array(nkept[::K] if chan is None else nkept)
     out["chains"], out["step"], out["su2"] = chains, step, conv is not None
+    _warn_cut_entropy(out["T"], out["cut_entropy"], keep, "channel_thermo",
+                      stacklevel=4)
     return out
 
 
@@ -3938,7 +4038,11 @@ def channel_critical_coupling(Hc, labels, spins, J, n=40, Lambda=8.0,
               keep=keep, step=step, beta_bar=beta_bar, su2=su2)
 
     def _levels_at(JJ):
-        th = channel_thermo(Hc, labels, spins, list(JJ), **kw)
+        with warnings.catch_warnings(): # the levels of the last shell are
+            # read, not the entropy that this warning is for
+            warnings.filterwarnings("ignore", message="channel_thermo: the "
+                                                      "states cut")
+            th = channel_thermo(Hc, labels, spins, list(JJ), **kw)
         return np.sort(np.concatenate(list(th["levels"].values())))[:nlev]
 
     def levels(j1):
@@ -4534,9 +4638,11 @@ def stm_spectrum(es, ns=1, n=40, nz=8, b=0.6, omega0=None,
     info = dict(z=twists(nz), A_z=[], dos_factor=norm,
                 alpha=_alpha(b, nz, Lambda), adaptive=adaptive)
     extra = dict(adaptive=True) if adaptive else {}
-    info["results"] = [chain_poles(ns=ns, n=n, z=z, Lambda=Lambda, mesh=mesh,
-                                   T=T, **extra, **kwargs)
-                       for z in info["z"]]
+    info["results"] = _over_twists(
+        lambda z: chain_poles(ns=ns, n=n, z=z, Lambda=Lambda, mesh=mesh, T=T,
+                              **extra, **kwargs), info["z"])
+    info["cut_ratio"] = _worst_cut(r.cut_ratio for r in info["results"])
+    _warn_cut(info["cut_ratio"], info["results"][0].keep, "stm_spectrum")
     floor = FLOOR*max(r.omega_n[-1] for r in info["results"])
     for r in info["results"]:
         Az = curve(es, r.omega, r.weight, T=T, omega_N=r.omega_n[-1], b=b,
@@ -5152,9 +5258,12 @@ def spin_correlations(es, ns=2, n=40, nz=8, b=0.3, omega0=None, Lambda=4.0,
         kwargs.setdefault("stop_omega", T/100.0)
     prefixes = ["s%d_" % i for i in range(int(ns))]
     zs = twists(nz)
-    res = [chain_poles(ns=ns, n=n, z=z, Lambda=Lambda, mesh=mesh, T=T,
-                       operators="spins", su2=su2,
-                       pairs=spin_pairs(prefixes), **kwargs) for z in zs]
+    res = _over_twists(
+        lambda z: chain_poles(ns=ns, n=n, z=z, Lambda=Lambda, mesh=mesh, T=T,
+                              operators="spins", su2=su2,
+                              pairs=spin_pairs(prefixes), **kwargs), zs)
+    cut_ratio = _worst_cut(r.cut_ratio for r in res)
+    _warn_cut(cut_ratio, res[0].keep, "spin_correlations", stacklevel=4)
     floor = FLOOR*max(r.omega_n[-1] for r in res)
     out, Az = _spin_average(es, res, prefixes, kind, T, b, omega0, floor,
                             False, B_MIN)
@@ -5177,6 +5286,7 @@ def spin_correlations(es, ns=2, n=40, nz=8, b=0.3, omega0=None, Lambda=4.0,
                        nz, b, "spin_correlations")
     return es, curves, dict(results=res, z=zs, A_z=A_z, comb=comb,
                             static=static, curie=curie, elastic=elastic,
+                            cut_ratio=cut_ratio,
                             half_rules=max(_spin_half_check(res),
                                            _cross_half_check(res)),
                             su2=all(r.su2 for r in res), kind=kind,
@@ -5283,9 +5393,12 @@ def spin_spectrum(es, ns=1, n=40, nz=8, b=0.3, omega0=None, Lambda=4.0,
         kwargs.setdefault("stop_omega", T/100.0)
     zs = twists(nz)
     extra = dict(adaptive=True) if adaptive else {}
-    res = [chain_poles(ns=ns, n=n, z=z, Lambda=Lambda, mesh=mesh, T=T,
-                       operators="spin", su2=su2, **extra, **kwargs)
-           for z in zs]
+    res = _over_twists(
+        lambda z: chain_poles(ns=ns, n=n, z=z, Lambda=Lambda, mesh=mesh, T=T,
+                              operators="spin", su2=su2, **extra, **kwargs),
+        zs)
+    cut_ratio = _worst_cut(r.cut_ratio for r in res)
+    _warn_cut(cut_ratio, res[0].keep, "spin_spectrum", stacklevel=4)
     floor = FLOOR*max(r.omega_n[-1] for r in res)
     out, Az = _spin_average(es, res, [""], kind, T, b, omega0, floor,
                             adaptive, b_min)
@@ -5293,7 +5406,7 @@ def spin_spectrum(es, ns=1, n=40, nz=8, b=0.3, omega0=None, Lambda=4.0,
     static, curie = _static(res, "", T)
     return es, out[""], dict(results=res, z=zs, A_z=Az[""], comb=comb,
                              static=static, curie=curie,
-                             elastic=_elastic(res, ""),
+                             elastic=_elastic(res, ""), cut_ratio=cut_ratio,
                              half_rules=_spin_half_check(res),
                              su2=all(r.su2 for r in res), kind=kind,
                              alpha=_alpha(b, nz, Lambda), adaptive=adaptive)
@@ -5448,10 +5561,12 @@ def _impurity_pseudospin_spectrum(es, start, Gamma, T, nz, b, omega0, kind,
     route = False if conv is None else conv
     with warnings.catch_warnings(): # the cut of shell 0 warns once, below
         warnings.filterwarnings("ignore", message="the start shell is cut")
-        res = [impurity_poles(start, Gamma, z=z, T=T, su2=route, **pkw)
-               for z in zs]
+        res = _over_twists(lambda z: impurity_poles(
+            start, Gamma, z=z, T=T, su2=route, **pkw), zs)
+    cut_ratio = _worst_cut(r.cut_ratio for r in res)
     cut = res[0].start_cut
     _warn_start_cut(cut, res[0].keep, res[0].keep0, START_CUT_TOL)
+    _warn_cut(cut_ratio, res[0].keep, where, stacklevel=5)
     floor = FLOOR*max(r.omega_n[-1] for r in res)
     out, Az = _spin_average(es, res, spins, kind, T, b, omega0, floor,
                             adaptive, b_min, sfx)
@@ -6747,8 +6862,9 @@ def impurity_poles(start, Gamma, n=40, Lambda=2.0, D=0.5, z=0.0, mesh="zp",
     (the route taken), share (total over sum_rule, the share of the weight
     that the states of the shell hold) and, per shell n, emax_kept (the highest
     kept energy), ecut_next (that over the hopping of the next site:
-    the separation of scales that the truncation needs, small is safe)
-    and ecut_omega (that over omega_n).
+    the separation of scales that the truncation needs, large is safe)
+    and ecut_omega (that over omega_n). cut_ratio (NRGSpectrum) warns
+    below CUT_RATIO_MIN.
 
     adaptive=True also returns the sensitivity of every pole, or of
     every (frequency, r) cell when binned (sens, spectral_poles), from the
@@ -6886,6 +7002,7 @@ def impurity_poles(start, Gamma, n=40, Lambda=2.0, D=0.5, z=0.0, mesh="zp",
     with np.errstate(divide="ignore", invalid="ignore"):
         r.ecut_next = emax/nxt
         r.ecut_omega = emax/r.omega_n
+    _warn_cut(r.cut_ratio, keep, "impurity_poles", stacklevel=4)
     return r
 
 
@@ -6978,10 +7095,12 @@ def impurity_didv(es, start, Gamma, T, nz=16, b=0.15, omega0=None,
     route = False if conv is None else conv
     with warnings.catch_warnings(): # the cut of shell 0 warns once, below
         warnings.filterwarnings("ignore", message="the start shell is cut")
-        res = [impurity_poles(start, Gamma, z=z, T=T, su2=route, **pkw)
-               for z in zs]
+        res = _over_twists(lambda z: impurity_poles(
+            start, Gamma, z=z, T=T, su2=route, **pkw), zs)
+    cut_ratio = _worst_cut(r.cut_ratio for r in res)
     cut = res[0].start_cut
     _warn_start_cut(cut, res[0].keep, res[0].keep0, START_CUT_TOL)
+    _warn_cut(cut_ratio, res[0].keep, "impurity_didv", stacklevel=4)
     floor = FLOOR*max(r.omega_n[-1] for r in res)
     out, Az = {}, {}
     for name in start.ops:
@@ -7032,7 +7151,8 @@ def impurity_didv(es, start, Gamma, T, nz=16, b=0.15, omega0=None,
                       "curve against a larger window (more stored states, "
                       "dn)" % share, RuntimeWarning, stacklevel=2)
     return es, out, dict(results=res, z=zs, A_z=Az, comb=comb, share=share,
-                         start_cut=cut, su2=conv is not None, **extra)
+                         start_cut=cut, su2=conv is not None,
+                         cut_ratio=cut_ratio, **extra)
 
 
 def _keep_default(f, name):

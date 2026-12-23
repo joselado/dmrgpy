@@ -1413,6 +1413,7 @@ def head_tail_poles(fc, m=4, k0=None, n_tail=None, keep=800, T=0.0, U=0.0,
         sh, eps[k0+1:], t[k0:], keep=keep, T=T, flip=flip,
         stop_tol=stop_tol if T == 0.0 else None, stop_extra=stop_extra,
         stop_omega=T/100.0 if T > 0.0 else None, **slopes)
+    nrgspectral._warn_cut(r.cut_ratio, keep, "head_tail_poles")
     Xs = tunneling_operators(c, U=U, q=q, site=len(c.impurity))
     sum_rule = 0.0
     for X in Xs:
@@ -1736,7 +1737,7 @@ def get_stm_spectrum(fc, es, U=0.0, head="dmrg", nz=1, b=None, omega0=None,
     ns, wil = _layout(fc)
     es = np.asarray(es, dtype=float)
     z0 = (getattr(fc, "wilson_params", None) or {}).get("z", 0.0)
-    results, scales = [], []
+    results, scales, cuts = [], [], []
     for k, dz in enumerate(twists(nz)):
         c = fc if k == 0 else twin_chain(fc, (z0 + dz) % 1.0)
         if head == "exact":
@@ -1759,6 +1760,7 @@ def get_stm_spectrum(fc, es, U=0.0, head="dmrg", nz=1, b=None, omega0=None,
                 stop_tol=stop_tol if T == 0.0 else None, stop_extra=stop_extra,
                 stop_omega=T/100.0 if T > 0.0 else None, **extra)
             scales.append(r.omega_n[-1])
+            cuts.append(r.cut_ratio)
         else:
             extra = dict(adaptive=True, b=b, b_min=b_min) if adaptive else {}
             r = head_tail_poles(c, m=m, k0=k0, n_tail=n_tail, keep=keep, T=T,
@@ -1767,6 +1769,8 @@ def get_stm_spectrum(fc, es, U=0.0, head="dmrg", nz=1, b=None, omega0=None,
                                 join=join, q=q, su2=su2, **extra)
             scales.append(r.omega_N)
         results.append(r)
+    nrgspectral._warn_cut(nrgspectral._worst_cut(cuts), keep,
+                          "get_stm_spectrum")
     floor = nrgspectral.FLOOR*max(scales)
     A = np.zeros(len(es))
     sens = [None]*len(results)
