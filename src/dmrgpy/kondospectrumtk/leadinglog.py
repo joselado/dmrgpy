@@ -34,6 +34,8 @@ the flow. Three facts keep it cheap for an impurity of dimension d:
     flow of G and A_on is four 2d x 2d products per step;
   - the potential scattering of the tip does not flow: its direct and
     exchange terms cancel at every cutoff, so U is added at the end.
+At T>0 a Hamiltonian that conserves the total spin needs one occupied
+state per spin multiplet, with weight 2S+1 (_multiplet_columns).
 For a real Hamiltonian the block form of every vertex is a real matrix,
 and the flow is run in real arithmetic (_block_is_real); a complex
 eigenbasis, as with a field along y, takes the complex route.
@@ -137,6 +139,15 @@ CUT_DEGENERACY = 1e-9
 # blocks is the leak of the eigenbasis, 8e-13 on the 8-spin chain of
 # docs/kondo_speedup_plan.md, and the blocked flow drops it
 SZ_TOL = 1e-10
+
+
+# The spin multiplets of the occupied states (_multiplet_columns). H counts
+# as conserving the total spin when no member of a multiplet is off another
+# by more than SU2_TOL of the spread of the energies nor SU2_TOL_KT of kT;
+# LABEL_TOL is for the labels S^z_tot and S and the algebra of the tip spin.
+SU2_TOL = 1e-11
+SU2_TOL_KT = 1e-7
+LABEL_TOL = 1e-8
 
 
 def _kernel(x, D, omega0, Gamma0):
@@ -276,6 +287,58 @@ def _sz_rotation(ks, cols, tol=SZ_TOL):
     S = _spin_ops(ks)
     Sr = np.stack([U.T @ x @ U for x in S])
     return U, np.ascontiguousarray(eu), Sr, new, U[np.ix_(cols, new)]
+
+
+def _multiplet_columns(ks, occ):
+    """(cols, w): one occupied state per spin multiplet and its weight, or
+    None when the occupied states occ have to be taken one by one.
+
+    The leads are unpolarized, so what an initial state gives to dI/dV is
+    the expectation value of an operator that is invariant under rotations
+    when H is. It is then the same for every member of a multiplet, and the
+    member at S^z_tot = 0 (integer S) or +1/2 (half-integer S; a fermion
+    chain with no Nf sector holds both kinds) with weight (2S+1)p stands for
+    all of them. occ is chosen with the populations of the states, never
+    with (2S+1)p. Every condition is measured in the eigenbasis of ks:
+    S^z_tot diagonal, [H, S^+_tot] = 0 (a field or an anisotropy fails it),
+    equal populations inside a multiplet, a tip spin that is a vector under
+    S_tot, a definite S for each member (two spins mixed in one level fail
+    it), and weights that add up to those of occ."""
+    reader = getattr(ks, "eigenbasis_operator", None)
+    chain = getattr(ks, "chain", None)
+    if reader is None or not all(hasattr(chain, a) for a in ("Sx", "Sy", "Sz")):
+        return None
+    Mz = np.asarray(reader(sum(chain.Sz)))
+    M = np.real(np.diag(Mz))
+    if np.max(np.abs(Mz - np.diag(M))) > LABEL_TOL:
+        return None
+    Sp = np.asarray(reader(sum(chain.Sx) + 1j*sum(chain.Sy)))
+    e, p = np.asarray(ks.e, dtype=float), np.asarray(ks.p, dtype=float)
+    if (np.max(np.abs((e[:, None] - e[None, :])*Sp))
+            > min(SU2_TOL*np.ptp(e), SU2_TOL_KT*ks.kB*ks.T)):
+        return None
+    if np.max(np.abs((p[:, None] - p[None, :])*Sp)) > LABEL_TOL*np.max(p):
+        return None
+    Sx, Sy, Sz = _spin_ops(ks)
+    Sm = Sx - 1j*Sy
+    for A, B in ((Sx + 1j*Sy, 0.), (Sz, -(Sx + 1j*Sy)), (Sm, 2.*Sz)):
+        if np.max(np.abs(Sp @ A - A @ Sp - B)) > LABEL_TOL:
+            return None
+    member = (np.abs(M) < LABEL_TOL) | (np.abs(M - 0.5) < LABEL_TOL)
+    cols = occ[member[occ]]
+    if not 0 < len(cols) < len(occ):
+        return None
+    C = Sp[:, cols].conj().T @ Sp[:, cols] # S^-S^+ = S(S+1) - M(M+1)
+    c = np.real(np.diag(C))
+    if np.max(np.abs(C - np.diag(c))) > LABEL_TOL:
+        return None
+    two_s = np.sqrt(1. + 4.*(c + M[cols]*(M[cols] + 1.))) - 1.
+    if np.max(np.abs(two_s - np.round(two_s))) > LABEL_TOL:
+        return None
+    w = p[cols]*(np.round(two_s) + 1.)
+    if abs(np.sum(w) - np.sum(p[occ])) > LABEL_TOL*np.sum(p[occ]):
+        return None
+    return cols, w
 
 
 class _SzBlocks():
@@ -1277,38 +1340,42 @@ def _cut_weight(ks, keep, occ):
     return float(max(np.max(share), 0.)) if len(occ) else 0.
 
 
-def _ll_piece(ks, eVs, Jrho_s, U, T0, omega0, Gamma0, occ, rtol, atol,
-              pole_threshold, kernel, onshell_kernel, open_cut, sz_blocks=None):
+def _ll_piece(ks, eVs, Jrho_s, U, T0, omega0, Gamma0, occ, cols, weight, rtol,
+              atol, pole_threshold, kernel, onshell_kernel, open_cut,
+              sz_blocks=None):
     """dI/dV and the running tip coupling at the biases eVs, from one
-    flow; the body of leading_log_dIdV."""
-    p = ks.p[occ]
+    flow; the body of leading_log_dIdV. occ holds the occupied states, cols
+    those of them the flow runs on and weight their weights in dI/dV (occ
+    and its populations, or _multiplet_columns)."""
+    p = ks.p[cols] # the open transitions are read with the populations
     e = np.asarray(ks.e, dtype=float)
     n = len(eVs)
     # t->s at (eV, U) and its particle-hole conjugate s->t at (-eV, -U)
     omegas = np.concatenate([eVs, -eVs])
     Us = np.concatenate([np.full(n, U), np.full(n, -U)])
-    # A[k,lam,f,i], i over the occupied states only
+    # A[k,lam,f,i], i over cols only
     A, info = tip_vertex(ks, omegas, Us, Jrho_s, omega0=omega0, Gamma0=Gamma0,
                          rtol=rtol, atol=atol, pole_threshold=pole_threshold,
-                         cols=occ, kernel=kernel, onshell_kernel=onshell_kernel,
+                         cols=cols, kernel=kernel, onshell_kernel=onshell_kernel,
                          sz_blocks=sz_blocks)
     # W[k,f,i] = 4 sum_lam |A^lam_fi(omega_k)|^2
     W = 4.*np.sum(np.abs(A)**2, axis=1)
-    eps_if = e[:, None] - e[occ][None, :] # [f,i] = e_f - e_i
+    eps_if = e[:, None] - e[cols][None, :] # [f,i] = e_f - e_i
     Th = _theta_raw(ks, omegas[:, None, None] - eps_if[None])
-    g = np.einsum('i,kfi,kfi->k', p, W, Th)
+    g = np.einsum('i,kfi,kfi->k', weight, W, Th)
     dIdV = 2*np.pi*T0**2*(g[:n] + g[n:])
     # the running tip coupling at each bias, over the open transitions. A
     # closed one does not enter dI/dV, and with many states there is
     # always one with a bare vertex near zero and a ratio far above 1.
     S = _spin_ops(ks)
-    bare = np.sqrt(np.sum(np.abs(S[:, :, occ]/2.)**2, axis=0)) # [f,i]
-    bare = np.maximum(bare, BARE_FLOOR*np.max(bare))
+    bare = np.sqrt(np.sum(np.abs(S/2.)**2, axis=0)) # [f,i]
+    # the floor is that of every occupied state
+    bare = np.maximum(bare[:, cols], BARE_FLOOR*np.max(bare[:, occ]))
     flow = np.sqrt(np.sum(np.abs(A[:, 1:])**2, axis=1)) # [k,f,i]
     # a thermal step is never zero, so at T>0 a transition is open when
     # its weight p_i Theta is above open_cut of the largest population
     if ks.T > 0.:
-        is_open = p[None, None, :]*Th > open_cut*np.max(p)
+        is_open = p[None, None, :]*Th > open_cut*np.max(ks.p[occ])
     else:
         is_open = Th > 0.
     # a zero bare vertex (a site with no spin) has nothing to compare with
@@ -1322,7 +1389,7 @@ def leading_log_dIdV(ks, eVs, Jrho_s, U=0.0, T0=1.0, omega0=20e-3,
                      Gamma0=5e-6, p_cut=P_CUT, rtol=1e-10, atol=1e-14,
                      pole_threshold=1.0, stop_margin=10.0, return_info=False,
                      onshell="thermal", open_cut=1e-2, mem_gb=None,
-                     sz_blocks=None, e_cut=None):
+                     sz_blocks=None, e_cut=None, su2=None):
     """dI/dV with the leading logs summed to all orders, in the units of
     conductance.py (2*pi*e^2*T0^2/hbar). At first order in Jrho_s it is
     second_order_dIdV + third_order_kondo_dIdV + third_order_potential_dIdV
@@ -1369,6 +1436,14 @@ def leading_log_dIdV(ks, eVs, Jrho_s, U=0.0, T0=1.0, omega0=20e-3,
     ln(1/p_cut) kT of the ground state, and the tip part costs d^2 per
     energy and per occupied state.
 
+    su2=None (the default) runs the flow at T>0 on one occupied state per
+    spin multiplet, with weight 2S+1, when H conserves the total spin, and
+    on every occupied state when a check of _multiplet_columns fails (a
+    field, an anisotropy); False takes every occupied state. The two agree
+    to the rtol of the flow. The running tip coupling is then the largest
+    ratio over those members, which cannot be above the one over every
+    member.
+
     sz_blocks=None (the default) runs the flow on the blocks of total S^z
     at T=0 from SZ_BLOCKS_FROM states on when H conserves S^z, and the
     dense flow otherwise, without a warning; True asks for the blocks at
@@ -1412,7 +1487,8 @@ def leading_log_dIdV(ks, eVs, Jrho_s, U=0.0, T0=1.0, omega0=20e-3,
 
     return_info=True also returns a dict with D_stop, max_coupling (the
     largest running sample coupling, Jrho_s itself at the start), coupling
-    (the running tip coupling at each bias), n_occ, n_chunks, sz_blocks
+    (the running tip coupling at each bias), n_occ, n_columns (the occupied
+    states the flow ran on), n_chunks, sz_blocks
     (True when every flow ran on the S^z blocks) and sz_rotated (True when
     one ran in the eigenbasis of S^z_tot); with e_cut also e_cut (the cut
     in effect), n_kept, cut_error (the estimate above, over the peak),
@@ -1422,6 +1498,8 @@ def leading_log_dIdV(ks, eVs, Jrho_s, U=0.0, T0=1.0, omega0=20e-3,
     occupied state a on the dropped states)."""
     if onshell not in ("thermal", "T0"):
         raise ValueError("onshell must be \"thermal\" or \"T0\", got %r" % (onshell,))
+    if su2 not in (None, False):
+        raise ValueError("su2 must be None or False, got %r" % (su2,))
     if not ks.T >= 0.:
         raise ValueError("T must be >= 0, got %r" % (ks.T,))
     eVs = np.asarray(eVs, dtype=float)
@@ -1448,6 +1526,10 @@ def leading_log_dIdV(ks, eVs, Jrho_s, U=0.0, T0=1.0, omega0=20e-3,
             occ = _occupied_states(ks, p_cut)
     e = np.asarray(ks.e, dtype=float)
     n = len(eVs)
+    cols, weight = occ, ks.p[occ]
+    if ks.T > 0. and su2 is None:
+        reduced = _multiplet_columns(ks, occ)
+        if reduced is not None: cols, weight = reduced
     kernel = onshell_kernel = None
     if ks.T > 0.:
         from .thermalkernel import ThermalKernel
@@ -1459,7 +1541,7 @@ def leading_log_dIdV(ks, eVs, Jrho_s, U=0.0, T0=1.0, omega0=20e-3,
     cap = None
     if _on_device():
         from . import leadinglog_device as device
-        fixed, per_w = device.memory_model(len(e), len(occ), _block_is_real(_spin_ops(ks)))
+        fixed, per_w = device.memory_model(len(e), len(cols), _block_is_real(_spin_ops(ks)))
         cap = device.allocator_budget()
         if cap is not None:
             if mem_gb is None and fixed + 2*n*per_w > cap:
@@ -1471,14 +1553,14 @@ def leading_log_dIdV(ks, eVs, Jrho_s, U=0.0, T0=1.0, omega0=20e-3,
                               "it" % (mem_gb, cap/1e9), stacklevel=2)
                 budget = cap
     else:
-        fixed, per_w = memory_model(len(e), len(occ), _block_is_real(_spin_ops(ks)))
+        fixed, per_w = memory_model(len(e), len(cols), _block_is_real(_spin_ops(ks)))
         if budget is None:
             need, free = fixed + 2*n*per_w, usable_memory()
             if free is not None and need > free:
                 warnings.warn("leading_log_dIdV: one flow of %d biases at %d occupied "
-                              "states of %d needs about %.3g GB (memory_model), above "
+                              "columns of %d states needs about %.3g GB (memory_model), above "
                               "the %.3g GB this process can still take; pass mem_gb= "
-                              "to cut the biases in chunks" % (n, len(occ), len(e),
+                              "to cut the biases in chunks" % (n, len(cols), len(e),
                                                                need/1e9, free/1e9),
                               RuntimeWarning, stacklevel=2)
     if budget is None:
@@ -1487,14 +1569,14 @@ def leading_log_dIdV(ks, eVs, Jrho_s, U=0.0, T0=1.0, omega0=20e-3,
         nb = int((budget - fixed)//(2*per_w))
         if nb < 8:
             if budget == cap:
-                raise ValueError("leading_log_dIdV: %d occupied states of %d need %.3g GB "
+                raise ValueError("leading_log_dIdV: %d occupied columns of %d states need %.3g GB "
                                  "for 8 biases, above the %.3g GB the device allocator "
                                  "gives; raise XLA_PYTHON_CLIENT_MEM_FRACTION before Python "
                                  "starts, or p_cut to keep fewer states"
-                                 % (len(occ), len(e), (fixed + 16*per_w)/1e9, cap/1e9))
-            raise ValueError("leading_log_dIdV: %d occupied states of %d need %.2g GB "
+                                 % (len(cols), len(e), (fixed + 16*per_w)/1e9, cap/1e9))
+            raise ValueError("leading_log_dIdV: %d occupied columns of %d states need %.2g GB "
                              "for 8 biases, above mem_gb=%g; raise mem_gb, or p_cut to "
-                             "keep fewer states" % (len(occ), len(e),
+                             "keep fewer states" % (len(cols), len(e),
                                                     (fixed + 16*per_w)/1e9, mem_gb))
         pieces = [np.arange(i, min(n, i + nb)) for i in range(0, n, nb)] or [np.arange(0)]
     dIdV, coupling = np.empty(n), np.empty(n)
@@ -1502,15 +1584,16 @@ def leading_log_dIdV(ks, eVs, Jrho_s, U=0.0, T0=1.0, omega0=20e-3,
     sz_blocked, sz_rotated = bool(pieces), False
     for idx in pieces:
         dIdV[idx], coupling[idx], piece = _ll_piece(
-            ks, eVs[idx], Jrho_s, U, T0, omega0, Gamma0, occ, rtol, atol,
-            pole_threshold, kernel, onshell_kernel, open_cut, sz_blocks)
+            ks, eVs[idx], Jrho_s, U, T0, omega0, Gamma0, occ, cols, weight, rtol,
+            atol, pole_threshold, kernel, onshell_kernel, open_cut, sz_blocks)
         max_coupling = max(max_coupling, piece["max_coupling"])
         sz_blocked = sz_blocked and piece.get("sz_blocks", False)
         sz_rotated = sz_rotated or piece.get("sz_rotated", False)
         if piece["D_stop"] is not None:
             D_stop = piece["D_stop"] if D_stop is None else max(D_stop, piece["D_stop"])
     info = {"D_stop": D_stop, "max_coupling": max_coupling, "coupling": coupling,
-            "n_occ": len(occ), "n_chunks": len(pieces), "sz_blocks": sz_blocked,
+            "n_occ": len(occ), "n_columns": len(cols), "n_chunks": len(pieces),
+            "sz_blocks": sz_blocked,
             "sz_rotated": sz_rotated}
     if cut is not None:
         # the logs carry the error of the cut as they carry the coupling:

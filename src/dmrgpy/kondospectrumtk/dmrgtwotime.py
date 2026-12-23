@@ -1,3 +1,4 @@
+import warnings
 import numpy as np
 from .twotime import kondo_term_from_two_time
 
@@ -74,6 +75,13 @@ from .twotime import kondo_term_from_two_time
 # only 6*len(tau_grid) overlaps, and Gx one tau-direction trajectory per l
 # (three): O(len(t2_grid)) short TDVP trajectories, each O(len(tau_grid))
 # steps. Before 2026-11 G took six ket trajectories per checkpoint on top.
+#
+# When the larger of dt2 and dtau is an integer multiple of the smaller
+# one, every state above sits on one time grid: psi_l(-s-tau), psi_j(t2)
+# and the bras of G are entries of the single trajectory exp(-iH't) Sl|GS>
+# with |t| <= n_t2_half*dt2 + n_tau_half*dtau. _one_trajectory_batches then
+# runs three trajectories for the whole grid, and the rest is overlaps. The
+# rows above serve every other grid (_one_trajectory_grid).
 
 _AXES = ("Sx", "Sy", "Sz")
 
@@ -84,7 +92,48 @@ for _i, _j, _k in [(0, 2, 1), (2, 1, 0), (1, 0, 2)]:
     _EPS3[_i, _j, _k] = -1.
 
 
-def _tdvp_trajectory(chain, Hop, wf0, dt, n_half):
+def _needs_expansion(chain, wf):
+    """Whether a step from wf, close to t=0, takes a global subspace
+    expansion before it: a term of H skips a site and a bond of wf is below
+    full, the rule of TD and TDZ. A two-site step sees a
+    term only through the two sites it updates, so from Sl|GS> on an
+    interleaved spinful chain a hopping never opens the bond it crosses.
+    Unlike tdz._start_expansion_steps it does not read tevol_method, since
+    the steps here are always two-site TDVP."""
+    from ..timedependent import _skips_a_site, _below_full_bonds
+    if chain.itensor_version not in (3, "python", "julia_live"): return False
+    if not _skips_a_site(chain.hamiltonian): return False
+    if chain.itensor_version == "julia_live":
+        from ..mpsjulialive.timedependent import start_below_full
+        return start_below_full(chain, wf)
+    return _below_full_bonds(chain, wf.cpp_handle)
+
+
+def _expand(chain, Hop, wf):
+    """wf after one global subspace expansion: the same state, with the
+    directions Hop opens next. One that raises is warned and skipped."""
+    route = "the two-time Kondo term"
+    if chain.itensor_version == "julia_live":
+        from ..mpsjulialive.timedependent import expand_start
+        return expand_start(chain, Hop, wf, route)
+    from .. import mps as mpsmod
+    from ..timedependent import START_GSE_CUTOFF
+    from ..vevtk.mettsvev import GSE_ORDER
+    from ..pyitensor.gse import warn_session_rejections
+    kw = {"route": route} if chain.itensor_version == "python" else {}
+    try:
+        handle = chain._session.global_subspace_expand(Hop.cpp_handle,
+                wf.cpp_handle, GSE_ORDER, START_GSE_CUTOFF, chain.maxm, **kw)
+    except (RuntimeError, ValueError, NotImplementedError) as exc:
+        warnings.warn(route + ": a term of H skips a site and the start could "
+                      "not be expanded (" + str(exc) + "), so the evolution "
+                      "may stay close to the start", RuntimeWarning, stacklevel=2)
+        return wf
+    warn_session_rejections(chain._session, route, stacklevel=3)
+    return mpsmod.MPS(chain, cpp_handle=handle).copy()
+
+
+def _tdvp_trajectory(chain, Hop, wf0, dt, n_half, t0=0.):
     """(times, wfs): 2*n_half+1 checkpoints of wf0 evolved under Hop,
     spanning t in [-n_half*dt, +n_half*dt] in steps of dt, via repeated
     single-step tdvp_step calls (the same primitive tdz.py's
@@ -105,10 +154,17 @@ def _tdvp_trajectory(chain, Hop, wf0, dt, n_half):
     rescaling every returned checkpoint by the true original norm
     afterward, so the trajectory is evolved on a unit-norm state
     throughout (where tdvp_step's renormalization is a no-op) but
-    reported at wf0's actual scale."""
+    reported at wf0's actual scale.
+
+    t0: the time of wf0 since its start Sl|GS>. The steps that begin less
+    than START_GSE_STEPS steps from the start, on either side, may need an
+    expansion (_needs_expansion): a trajectory that comes back to t=0 is
+    there the start again, and its bonds are cut back to those of it."""
     from .. import mps as mpsmod
     norm0 = np.sqrt(wf0.dot(wf0).real)
     wf0_unit = wf0*(1./norm0) if norm0 > 1e-12 else wf0
+    from ..timedependent import START_GSE_STEPS
+    near = (START_GSE_STEPS - 1e-6)*abs(dt) if norm0 > 1e-12 else 0.
 
     def _walk(step):
         # forward (step=dt) or backward (step=-dt) checkpoints from t=0,
@@ -121,7 +177,9 @@ def _tdvp_trajectory(chain, Hop, wf0, dt, n_half):
         # dt=1000 produced times=[0,0,1000,1000,2000,2000,3000], not the
         # intended [-3000,...,0,...,3000])
         t, wf, out_t, out_wf = 0.0, wf0_unit, [], []
-        for _ in range(n_half):
+        for n in range(n_half):
+            if abs(t0 + t) < near and _needs_expansion(chain, wf):
+                wf = _expand(chain, Hop, wf)
             if chain.itensor_version == "julia_live":
                 # tdvp.jl's tdvp_step, normalize=false; the norm0 rescale
                 # below is then a no-op up to the truncation
@@ -146,6 +204,63 @@ def _tdvp_trajectory(chain, Hop, wf0, dt, n_half):
     return times, wfs
 
 
+# One trajectory per l keeps every checkpoint up to the end of both grids
+# together, at the smaller step, where the rows keep those of the two grids
+# apart: it is taken up to this many times as many.
+ONE_TRAJECTORY_STATES = 4
+
+
+def _one_trajectory_grid(dt2, n_t2_half, dtau, n_tau_half):
+    """(step, r2, rt) with dt2 = r2*step and dtau = rt*step when one
+    trajectory per l serves the whole grid, or None for the rows: the two
+    steps are not commensurate, or the long trajectory takes more TDVP steps
+    than the rows or keeps too many states (ONE_TRAJECTORY_STATES)."""
+    step = min(dt2, dtau)
+    r2, rt = int(round(dt2/step)), int(round(dtau/step))
+    if abs(r2*step - dt2) > 1e-12*dt2 or abs(rt*step - dtau) > 1e-12*dtau:
+        return None
+    n = r2*n_t2_half + rt*n_tau_half
+    rows = n_t2_half + n_tau_half + (2*n_t2_half + 1)*n_tau_half
+    if n >= rows or n > ONE_TRAJECTORY_STATES*(n_t2_half + n_tau_half):
+        return None
+    return step, r2, rt
+
+
+def _one_trajectory_batches(chain, site, dt2, n_t2_half, dtau, n_tau_half, grid):
+    """The rows of _levi_civita_coeff_G_batches_dmrg from one trajectory
+    psi_l(t) = exp(-iH't) Sl|GS> per l at the smaller of the two steps:
+        G(t2,tau)  = <psi_l(-tau)|Sk|psi_j(t2)>,
+        Gx(s,tau)  = <psi_l(-s-tau)|Sk|psi_j(-s)>.
+    The kets Sk|psi_j(t)> at t and -t serve the rows of both, so the two
+    rows are made together and only their numbers are kept."""
+    step, r2, rt = grid
+    ops = {name: getattr(chain, name) for name in _AXES}
+    E0 = chain.gs_energy()
+    Hop = chain.toMPO(chain.hamiltonian - E0)
+    gs = chain.get_gs()
+    c = r2*n_t2_half + rt*n_tau_half # the entry of t=0
+    psi = [_tdvp_trajectory(chain, Hop, ops[l][site]*gs, step, c)[1] for l in _AXES]
+    taus = np.arange(-n_tau_half, n_tau_half + 1)
+    pairs = [(j, k, 3 - j - k) for j in range(3) for k in range(3) if j != k]
+
+    def contract(kets, shift):
+        """sum_jkl eps_jkl <psi_l(-shift-tau)|Sk psi_j> on the tau grid"""
+        row = np.zeros((1, len(taus)), dtype=complex)
+        for j, k, l in pairs:
+            row[0] += _EPS3[j, k, l]*np.array(
+                [psi[l][c - shift - rt*t].dot(kets[(j, k)]) for t in taus])
+        return row
+    rows = {}
+    for m in range(n_t2_half + 1):
+        signs = (m, -m) if m else (0,)
+        kets = {n: {(j, k): ops[_AXES[k]][site]*psi[j][c + r2*n]
+                    for j, k, _ in pairs} for n in signs}
+        for n in signs:
+            rows[n] = contract(kets[n], 0), contract(kets[-n], r2*n)
+    for n in range(-n_t2_half, n_t2_half + 1):
+        yield np.array([dt2*n]), dtau*taus, rows[n][0], rows[n][1]
+
+
 def _levi_civita_coeff_G_batches_dmrg(chain, site, dt2, n_t2_half, dtau,
                                        n_tau_half, t2_batch=1):
     """Generator of (t2_chunk, tau_row, G_chunk, Gx_chunk) rows -- see
@@ -159,7 +274,15 @@ def _levi_civita_coeff_G_batches_dmrg(chain, site, dt2, n_t2_half, dtau,
     overlaps for G; Gx still needs its own three tau trajectories per row,
     since its bra psi_l(-s) moves with s. t2_batch=1 here (each row is its
     own "chunk"): the Gx trajectories cannot be batched over t2 into one
-    vectorized array the way the ED case does."""
+    vectorized array the way the ED case does.
+
+    Where the two time steps are commensurate the same rows come from one
+    trajectory per l (_one_trajectory_grid, _one_trajectory_batches)."""
+    grid = _one_trajectory_grid(dt2, n_t2_half, dtau, n_tau_half)
+    if grid is not None:
+        yield from _one_trajectory_batches(chain, site, dt2, n_t2_half, dtau,
+                                           n_tau_half, grid)
+        return
     ops = {name: getattr(chain, name) for name in _AXES}
     E0 = chain.gs_energy()
     Hop = chain.toMPO(chain.hamiltonian - E0) # e0-shifted, matching the
@@ -211,7 +334,7 @@ def _levi_civita_coeff_G_batches_dmrg(chain, site, dt2, n_t2_half, dtau,
             # checkpoints psi_l(-s+tau') for tau' on the tau grid; reversed,
             # entry n is psi_l(-s-tau_n) (the grid is symmetric)
             _, bras = _tdvp_trajectory(chain, Hop, t2_wfs_by_j[l][mirror],
-                                       dtau, n_tau_half)
+                                       dtau, n_tau_half, t0=t2_times[l][mirror])
             bras = bras[::-1]
             for jj, j in enumerate(_AXES):
                 for kk, k in enumerate(_AXES):
@@ -279,7 +402,9 @@ def two_time_kondo_term_dmrg(chain, site, eVs, omega0=20e-3, Gamma0=5e-6,
     test_kondo_spectrum_dmrgtwotime.py use dt2=25./Gamma0/n_t2_half with
     n_t2_half=10 and dtau=(2*pi/2e-5)/n_tau_half with n_tau_half=15 as a
     small, fast, deliberately-coarse example -- not a recommended
-    production resolution)."""
+    production resolution). Take one of the two steps an integer multiple
+    of the other: the whole grid then comes from one trajectory per spin
+    component (_one_trajectory_grid), with far fewer TDVP steps."""
     if dt2 is None or n_t2_half is None or dtau is None or n_tau_half is None:
         raise ValueError(
             "dt2, n_t2_half, dtau, n_tau_half must all be given "
@@ -300,5 +425,8 @@ def two_time_kondo_term_dmrg(chain, site, eVs, omega0=20e-3, Gamma0=5e-6,
     # trajectory output to build them
     t2_grid = dt2*np.arange(-n_t2_half, n_t2_half + 1)
     tau_grid = dtau*np.arange(-n_tau_half, n_tau_half + 1)
-    return kondo_term_from_two_time(t2_grid, tau_grid, batches(), eVs,
-                                     omega0, Gamma0)
+    from .conductance import distinct_energies # numba, kept off the import
+    # both tunneling directions are summed, so the term is even in eV
+    v, inverse = distinct_energies(np.abs(np.atleast_1d(np.asarray(eVs, dtype=float))))
+    return kondo_term_from_two_time(t2_grid, tau_grid, batches(), v,
+                                     omega0, Gamma0)[inverse]

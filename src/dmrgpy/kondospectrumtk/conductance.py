@@ -428,6 +428,88 @@ def _levi_civita(S, real, rows, cols, numba=None):
     return acc if real else np.ascontiguousarray(acc.imag)
 
 
+# The third-order Kondo sum on hubs (_hub_terms) reads the states f and m
+# through their energy only, so the members of a level are summed in the
+# coefficients. Two neighbours closer than LEVEL_TOL of the largest energy
+# are one level, and the states are kept one by one when the levels are more
+# than LEVEL_SHARE of them (a field along z: nothing to sum).
+LEVEL_TOL = 1e-13
+LEVEL_SHARE = 0.8
+
+
+def _merged_levels(e, p, occ, fo):
+    """The levels of the states of e for _hub_terms, or None when they are
+    not worth it (LEVEL_SHARE), e is not ascending, or an occupied level
+    holds two weights. fo lists the final partners, the occupied ones occ
+    first. Returns (m0, f0, no, el): the first state of each level, the
+    first entry of fo of each of its levels (occupied and other states
+    apart), how many of those are occupied, and the energy of the level of
+    each state. The hubs take el too: at T=0 two members of a level have to
+    be at a difference of exactly 0, where the step is 1/2."""
+    if len(e) < 2 or np.any(np.diff(e) < 0.): return None
+    tol = LEVEL_TOL*max(np.max(np.abs(e)), 1e-300)
+    new = np.concatenate([[True], np.diff(e) > tol])
+    m0 = np.nonzero(new)[0]
+    if len(m0) > LEVEL_SHARE*len(e): return None
+    level = np.cumsum(new) - 1
+    nocc = len(occ)
+    start = np.ones(len(fo), dtype=bool)
+    start[1:] = np.diff(level[fo]) != 0
+    if nocc < len(fo): start[nocc] = True
+    f0 = np.nonzero(start)[0]
+    no = int(np.count_nonzero(start[:nocc]))
+    if nocc:
+        weight = p[fo[:nocc]]
+        first = weight[f0[:no]][np.cumsum(start[:nocc]) - 1]
+        if np.max(np.abs(weight - first)) > 1e-10*np.max(np.abs(weight)): return None
+    return m0, f0, no, e[m0][level]
+
+
+@njit(cache=True)
+def _levi_civita_levels_kernel(X, Y, Z, WX, WY, WZ, rows, cols, c0, m0, out):
+    """_levi_civita_real summed over the columns c0[g]..c0[g+1] and the
+    states m0[l]..m0[l+1], on real or complex arrays (out of their type)."""
+    dim = X.shape[1]
+    acc = np.empty(dim, X.dtype)
+    for ia in range(rows.shape[0]):
+        a = rows[ia]
+        wx, wy, wz = WX[ia], WY[ia], WZ[ia]
+        for g in range(c0.shape[0] - 1):
+            acc[:] = 0.
+            for ib in range(c0[g], c0[g + 1]):
+                b = cols[ib]
+                ux, uy, uz = X[a, b], Y[a, b], Z[a, b]
+                vx, vy, vz = X[b], Y[b], Z[b]
+                for m in range(dim):
+                    acc[m] += (vx[m]*(uy*wz[m] - uz*wy[m]) + vy[m]*(uz*wx[m] - ux*wz[m])
+                               + vz[m]*(ux*wy[m] - uy*wx[m]))
+            for l in range(m0.shape[0] - 1):
+                t = acc[m0[l]]
+                for m in range(m0[l] + 1, m0[l + 1]):
+                    t += acc[m]
+                out[ia, g, l] = t
+
+
+def _levi_civita_levels(S, real, rows, cols, c0, m0, numba):
+    """_levi_civita(S, real, rows, cols) summed over the levels of the last
+    two indices: c0 the first entry of cols and m0 the first state of each
+    level. The numba kernel sums while it builds, so the array over the
+    single states is never formed."""
+    if not numba:
+        R = _levi_civita(S, real, rows, cols, numba=False)
+        if not R.size: return np.zeros((len(rows), len(c0), len(m0)))
+        return np.add.reduceat(np.add.reduceat(R, m0, axis=2), c0, axis=1)
+    rows = np.ascontiguousarray(rows, dtype=np.int64)
+    cols = np.ascontiguousarray(cols, dtype=np.int64)
+    S = [np.ascontiguousarray(s) for s in S]
+    W = [np.ascontiguousarray(s[:, rows].T) for s in S] # W[ia,m] = <m|S|a>
+    out = np.empty((len(rows), len(c0), len(m0)), dtype=S[0].dtype)
+    _levi_civita_levels_kernel(S[0], S[1], S[2], W[0], W[1], W[2], rows, cols,
+                               np.append(c0, len(cols)).astype(np.int64),
+                               np.append(m0, S[0].shape[1]).astype(np.int64), out)
+    return out if real else np.ascontiguousarray(out.imag)
+
+
 def third_order_kondo_dIdV(ks, eVs, Jrho_s, T0=1.0, omega0=20e-3, Gamma0=5e-6,
                             Fb=None, p_cut=P_CUT, transpose_exchange=False):
     """Third-order Kondo term, eqs. "3rd-normal" (direct diagram) +
@@ -623,47 +705,63 @@ def _hub_terms(ks, e, p, eVs, occ, fo, hub_occ, hub_fin, S, real, Fcall, even,
     partners, fo the final partners with the occupied ones first, hub_occ
     the occupied hubs (both diagrams) and hub_fin the final hubs that are
     not occupied (the exchange diagram). The hubs are cut into blocks of at
-    most COEFF_BYTES of coefficients. ks gives T and kB only."""
+    most COEFF_BYTES of coefficients. ks gives T and kB only.
+
+    F, Theta and p depend on the partners f and m through their energy, so
+    at B=0 the coefficients are summed over the members of each level
+    (_merged_levels) and the rest runs on one energy per level: the same
+    terms in another order, with no use of a symmetry."""
     dim = len(e)
     nocc, nf = len(occ), len(fo)
+    levels = _merged_levels(e, p, occ, fo)
+    if levels is None:
+        em, ef, po, no = e, e[fo], p[occ], nocc # one entry per state
+    else:
+        m0, f0, no, e = levels # e is now the energy of the level
+        em, ef, po = e[m0], e[fo[f0]], p[fo[f0[:no]]]
+    nm = len(em)
     nb = int(max(1, COEFF_BYTES//(16*max(nf, 1)*dim)))
     blocks = [(hub_occ[b:b+nb], True) for b in range(0, len(hub_occ), nb)]
     nb = int(max(1, COEFF_BYTES//(16*max(nocc, 1)*dim)))
     blocks += [(hub_fin[b:b+nb], False) for b in range(0, len(hub_fin), nb)]
     out = np.zeros(len(eVs))
     for H, occupied in blocks:
-        R = _levi_civita(S, real, H, fo if occupied else occ, numba=numba)
-        R *= 0.5 # SA factor (see the module docstring), exact
-        e_hm = e[H, None] - e[None, :] # e_h - e_m, the exchange log
-        if occupied:
-            x_hf = e[None, fo] - e[H, None] # e_f - e_h, the direct step
-            e_mh = e[None, :] - e[H, None] # e_m - e_h, the direct log
+        if levels is None:
+            R = _levi_civita(S, real, H, fo if occupied else occ, numba=numba)
         else:
-            x_hi = e[H, None] - e[None, occ] # e_h - e_i, the exchange step
-        chunk = max(1, int(CHUNK_ENTRIES)//(2*len(H)*dim))
+            R = _levi_civita_levels(S, real, H, fo if occupied else occ,
+                                    f0 if occupied else f0[:no], m0, numba)
+        R *= 0.5 # SA factor (see the module docstring), exact
+        e_hm = e[H, None] - em[None, :] # e_h - e_m, the exchange log
+        if occupied:
+            x_hf = ef[None, :] - e[H, None] # e_f - e_h, the direct step
+            e_mh = em[None, :] - e[H, None] # e_m - e_h, the direct log
+        else:
+            x_hi = e[H, None] - ef[None, :no] # e_h - e_i, the exchange step
+        chunk = max(1, int(CHUNK_ENTRIES)//(2*len(H)*nm))
         for s0 in range(0, len(eVs), chunk):
             vc = eVs[s0:s0+chunk]
             nv = len(vc)
             F = {s: Fcall((s*vc[:, None, None] - e_hm[None, :, :]).ravel()
-                          ).reshape(nv, len(H), dim) for s in (1., -1.)}
+                          ).reshape(nv, len(H), nm) for s in (1., -1.)}
             if occupied:
                 Thd = {s: _theta_raw(ks, s*vc[:, None, None] - x_hf[None, :, :])
                        for s in (1., -1.)}
             for s in (1., -1.):
                 # exchange diagram, hub f = h: sum_im p_i Th(i,h) R[h,i,m] F(h,m)
                 if occupied:
-                    Thx, Rx = 1. - Thd[-s][:, :, :nocc], R[:, :nocc, :]
+                    Thx, Rx = 1. - Thd[-s][:, :, :no], R[:, :no, :]
                 else:
                     Thx = _theta_raw(ks, s*vc[:, None, None] - x_hi[None, :, :])
                     Rx = R
-                Thx *= p[occ][None, None, :]
+                Thx *= po[None, None, :]
                 out[s0:s0+nv] += _hub_sum(Rx, Thx, F[s])
                 if not occupied: continue
                 # direct diagram, hub i = h: sum_fm p_h Th(h,f) R[h,f,m] F(h,m)
                 if even: Fd = F[-s]
                 else:
                     Fd = Fcall((s*vc[:, None, None] - e_mh[None, :, :]).ravel()
-                               ).reshape(nv, len(H), dim)
+                               ).reshape(nv, len(H), nm)
                 out[s0:s0+nv] += _hub_sum(R, Thd[s]*p[H][None, :, None], Fd)
     return out
 
