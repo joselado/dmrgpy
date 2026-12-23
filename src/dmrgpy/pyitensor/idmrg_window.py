@@ -1469,8 +1469,8 @@ def dynamical_correlator_td(result, n_window, opname_A, opname_B, dt, nt,
     one the bra carries, in both cases.
 
     `connected=True` (default) subtracts the disconnected background
-    `<A><B>` (idmrg.py's own exact `onsite_expectation`, at the
-    appropriate sublattice position for each `x`/for `B`'s own site) from
+    `<A><B>` (idmrg.py's own exact `onsite_expectation`, at the position
+    in the tiled cell of the site of each `x` and of `B`'s own site) from
     every `S(x,t)` -- confirmed directly to matter in practice, not just a
     textbook nicety: for a field-polarized-ish test model, the *raw*
     `S(x,t=0)` at large `|x|` approaches `<A><B>` (~0.234 for a Sz-Sz
@@ -1563,10 +1563,13 @@ def dynamical_correlator_td(result, n_window, opname_A, opname_B, dt, nt,
             for x in xs:
                 background[x] = 0.0
         else:
-            p_B = (center - 1) % n_uc
+            # positions of the tiled cell, not of the unit cell: at n_uc=1
+            # the cell has two sites, and they differ in a state of period 2
+            _cell, n_cell = _window_cell(result)
+            p_B = (center - 1) % n_cell
             mean_B = _idmrg_mod.onsite_expectation(result, opname_B, p_B)
             for x in xs:
-                p_A = (center + x - 1) % n_uc
+                p_A = (center + x - 1) % n_cell
                 mean_A = _idmrg_mod.onsite_expectation(result, opname_A, p_A)
                 background[x] = mean_A * mean_B
 

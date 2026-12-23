@@ -6092,7 +6092,7 @@ class Chain
         return out;
         }
 
-    // <opname> at sublattice p (0..n_uc-1) of a converged
+    // <opname> at position p (0..n_cell-1) of the tiled cell of a converged
     // idmrg_ground_state()'s infinite chain -- C++ port of
     // pyitensor/idmrg.py's own onsite_expectation, tiling the
     // gauge-consistent unit cell idmrg_theta_cell extracted (see that
@@ -6103,10 +6103,10 @@ class Chain
     idmrg_onsite_expectation(std::string const& opname, int p) const
         {
         ic_require_cell("idmrg_onsite_expectation");
-        int n_uc = idmrg_n_uc_;
-        if (p<0 || p>=n_uc)
+        int n_uc = idmrg_n_uc_, n_cell = (int)idmrg_cell_.size();
+        if (p<0 || p>=n_cell)
             throw ITError("Chain::idmrg_onsite_expectation: p must be in 0.."+
-                           std::to_string(n_uc-1)+" (n_uc-1), got "+std::to_string(p));
+                           std::to_string(n_cell-1)+" (positions of the tiled cell), got "+std::to_string(p));
         ic_build_cache();
         auto const& chis = ic_chis_;
         auto const& A = idmrg_cell_[p];
@@ -7577,11 +7577,14 @@ class Chain
                 }
             else
                 {
-                int p_B = (center-1)%n_uc;
+                // positions of the tiled cell, two of them at n_uc=1 too
+                ic_require_cell("td_dynamical_correlator_window");
+                int n_cell = (int)idmrg_cell_.size();
+                int p_B = (center-1)%n_cell;
                 mean_B = idmrg_onsite_expectation(opname_B,p_B);
                 for (int x : x_values)
                     {
-                    int p_A = ((center+x-1)%n_uc+n_uc)%n_uc;
+                    int p_A = ((center+x-1)%n_cell+n_cell)%n_cell;
                     background[x] = mean_B*idmrg_onsite_expectation(opname_A,p_A);
                     }
                 }

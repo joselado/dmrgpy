@@ -202,12 +202,100 @@ import numpy as np
 from scipy.linalg import polar as _polar
 from scipy.linalg import null_space
 
+from . import backend as bk
 from . import idmrg
 from . import idmrg_excitations as idmrg_exc
 from .dmrg import _lanczos_ground_state
 from .index import Index
 from .tensor import ITensor
 from .tensor import noPrime as _t_noPrime
+
+
+# -- float64 for a real Hamiltonian ------------------------------------------
+
+# Target bond dimension from which a real H is solved in float64, and the
+# largest rung on which both routes are solved and compared (`_climb_ramp`).
+# Below D=32 the gain of float64 does not pay for solving those rungs twice.
+_REAL_MIN_D = 32
+_REAL_CHECK_D = 16
+
+
+def _dtype_of(*arrays):
+    """The type of a store that receives the values of `arrays`."""
+    return np.result_type(*(a.dtype for a in arrays))
+
+
+def _random_normal(rng, shape):
+    """Complex normal numbers, real ones inside `backend.real_arithmetic`."""
+    x = rng.standard_normal(shape)
+    return x if bk.real_ok() else x + 1j * rng.standard_normal(shape)
+
+
+def _real_copies(arrays):
+    """float64 copies of `arrays`, or None when one of them has an imaginary
+    entry or the engine runs on a device."""
+    if bk.is_device():
+        return None
+    arrays = [np.asarray(a) for a in arrays]
+    if any(np.any(np.imag(a)) for a in arrays):
+        return None
+    return [np.real(a).copy() for a in arrays]
+
+
+def _climb_ramp(rungs, rung, real_rung, energy, unit):
+    """The state of the last bond dimension of `rungs`.
+
+    `rung(D, prev, low)` solves one rung from the state `prev` of the rung
+    before it, `low` being the lowest energy so far, and `energy(state)` reads
+    its energy. `real_rung` does the same in float64 for a real H, and is None
+    for any other.
+
+    A real start stays real, so in float64 a state is its own complex
+    conjugate. The ground state of a real H can break this symmetry (order
+    along y, a scalar or vector chirality): the state and its conjugate then
+    have the same energy, and a real state can only be the equal mixture of
+    the two, which needs twice the bond dimension. So the rungs up to
+    `_REAL_CHECK_D` are solved both ways, and the larger ones run in float64
+    only if the real energy was as low on every one of them, to a tenth of
+    what that rung gained. The mixture loses all of that gain, and at D=1 it
+    does not exist. The complex ramp goes on from its own last state otherwise,
+    and also when a larger real rung fails or comes out above a smaller one.
+    An order that sets in only above `_REAL_CHECK_D` is not seen by this check
+    and comes back as the mixture, with its order parameter zero."""
+    def climb(rungs, solve, state=None, known=(), accept=None):
+        energies = list(known)
+        for D in rungs:
+            state = solve(D, state, min(energies) if energies else None)
+            energies.append(energy(state))
+            if accept is not None and not accept(energies):
+                return None, energies
+        return state, energies
+
+    if real_rung is None or rungs[-1] < _REAL_MIN_D:
+        return climb(rungs, rung)[0]
+    small = [D for D in rungs if D <= _REAL_CHECK_D]
+    large = [D for D in rungs if D > _REAL_CHECK_D]
+    state, ref = climb(small, rung)
+    floor = 1e-6 * unit
+
+    def as_low(energies):
+        k = len(energies) - 1
+        gain = max(ref[k - 1] - ref[k], 0.0) if k else 0.0
+        return energies[k] <= ref[k] + 0.1 * gain + floor
+
+    def lower(energies):
+        return energies[-1] <= min(ref + energies[:-1]) + floor
+
+    try:
+        with bk.real_arithmetic():
+            real, energies = climb(small, real_rung, accept=as_low)
+            if real is not None:
+                real, _ = climb(large, real_rung, real, energies, accept=lower)
+    except (RuntimeError, np.linalg.LinAlgError):
+        real = None
+    if real is not None:
+        return real
+    return climb(large, rung, state, ref)[0]
 
 
 def _hamiltonian_unit(h_intra_op, h_inter_op, sites_uc, n_uc):
@@ -303,7 +391,7 @@ def _random_initial_state(D, d_g):
     AL0_rev = _canonicalize_raw(A0_rev, D, d_g)
     AR0 = np.transpose(AL0_rev, (2, 1, 0)).copy()
 
-    C0 = np.eye(D, dtype=complex)
+    C0 = np.eye(D, dtype=AL0.dtype)
     return AL0, AR0, C0
 
 
@@ -365,7 +453,7 @@ def _random_raw_tensor(D, d_g, seed_AL=None, noise=0.05):
     to the amplification is a real truncation error rather than solver
     noise; nothing here reseeds anything to paper over it."""
     rng = np.random.default_rng()
-    A0 = noise * (rng.standard_normal((D, d_g, D)) + 1j * rng.standard_normal((D, d_g, D)))
+    A0 = noise * _random_normal(rng, (D, d_g, D))
     if seed_AL is not None:
         D_old = seed_AL.shape[0]
         A0[:D_old, :, :D_old] += seed_AL
@@ -572,13 +660,13 @@ def _subspace_expand(result, pending, h1, D_new, cutoff=1e-12):
     AR_add = np.einsum('kb,bqr->kqr', Vh[:keep, :], NR)
 
     Dn = D + keep
-    AL_new = np.zeros((Dn, d_g, Dn), dtype=complex)
+    AL_new = np.zeros((Dn, d_g, Dn), dtype=_dtype_of(AL, AL_add))
     AL_new[:D, :, :D] = AL
     AL_new[:D, :, D:] = AL_add
-    AR_new = np.zeros((Dn, d_g, Dn), dtype=complex)
+    AR_new = np.zeros((Dn, d_g, Dn), dtype=_dtype_of(AR, AR_add))
     AR_new[:D, :, :D] = AR
     AR_new[D:, :, :D] = AR_add
-    C_new = np.zeros((Dn, Dn), dtype=complex)
+    C_new = np.zeros((Dn, Dn), dtype=_dtype_of(C))
     C_new[:D, :D] = C
     return AL_new, AR_new, C_new
 
@@ -616,7 +704,7 @@ def _grow_initial_state(D, d_g, AL_old, AR_old):
     A0_rev = _random_raw_tensor(D, d_g, seed_AL=np.transpose(AR_old, (2, 1, 0)).copy())
     AL0_rev = _canonicalize_raw(A0_rev, D, d_g)
     AR0 = np.transpose(AL0_rev, (2, 1, 0)).copy()
-    C0 = np.eye(D, dtype=complex)
+    C0 = np.eye(D, dtype=AL0.dtype)
     return AL0, AR0, C0
 
 
@@ -650,7 +738,7 @@ def _energy_density_and_source_from_left(AL, W, r_AL):
     D = AL.shape[0]
     pending = idmrg_exc._pending_channels(W)
     h1 = idmrg_exc._onsite_matrix(W)
-    I = np.eye(D, dtype=complex)
+    I = np.eye(D, dtype=AL.dtype)
 
     # Two tensordots per operator, O(D^3 d); a rank-4 transfer tensor per
     # operator would be used once and cost O(D^4 d).
@@ -674,7 +762,7 @@ def _energy_density_and_source_from_right(AR, W, l_AR):
     D = AR.shape[0]
     pending = idmrg_exc._pending_channels(W)
     h1 = idmrg_exc._onsite_matrix(W)
-    I = np.eye(D, dtype=complex)
+    I = np.eye(D, dtype=AR.dtype)
 
     source_r = idmrg._apply_site_transfer(AR, h1, I)
     for mat_a, mat_b in pending:
@@ -755,9 +843,12 @@ class _InnerTolerance:
 
 
 def _gmres(action, b, x0, rtol, restart=100, cycles=50):
-    """`x` with `||b - action(x)|| <= rtol*||b||` for a flat complex `b`, by
+    """`x` with `||b - action(x)|| <= rtol*||b||` for a flat `b`, by
     restarted GMRES from the start `x0`, or None when it stagnates. The
-    residual returned on is the true one, down to its rounding floor."""
+    residual returned on is the true one, down to its rounding floor. A real
+    `b` and `x0` are solved in float64, so `action` must then map real to
+    real."""
+    dtype = _dtype_of(b) if x0 is None else _dtype_of(b, x0)
     bnorm = np.linalg.norm(b)
     if bnorm == 0.0:
         return np.zeros_like(b)
@@ -775,11 +866,11 @@ def _gmres(action, b, x0, rtol, restart=100, cycles=50):
             return None
         if beta <= target:
             return x
-        V = np.empty((m + 1, n), dtype=complex)
-        H = np.zeros((m + 1, m), dtype=complex)
+        V = np.empty((m + 1, n), dtype=dtype)
+        H = np.zeros((m + 1, m), dtype=dtype)
         # c is the row vector with c @ H = 0 and c[0] = 1, so the least
         # squares residual after k steps is beta/||c||
-        c = np.zeros(m + 1, dtype=complex)
+        c = np.zeros(m + 1, dtype=dtype)
         V[0], c[0] = r / beta, 1.0
         k = 0
         while k < m:
@@ -798,7 +889,7 @@ def _gmres(action, b, x0, rtol, restart=100, cycles=50):
             c[k] = -(c[:k] @ H[:k, k - 1]) / h_next
             if beta <= 0.5 * target * np.linalg.norm(c[:k + 1]):
                 break
-        rhs = np.zeros(k + 1, dtype=complex)
+        rhs = np.zeros(k + 1, dtype=dtype)
         rhs[0] = beta
         y = np.linalg.lstsq(H[:k + 1, :k], rhs, rcond=None)[0]
         x = x + y @ V[:k]
@@ -815,15 +906,20 @@ def _solve_environment_map(D, action, rhs, x0=None, rtol=None):
     """`action(X) = rhs` for one environment, a (D,D) matrix: dense at the
     sizes `idmrg_exc._solve_linear_map` takes as dense, GMRES from `x0` to
     the relative residual `rtol` above them (None is the final tolerance),
-    and the dense solve when GMRES stagnates."""
+    and the dense solve when GMRES stagnates. A real `rhs` comes from real
+    tensors, and its solution is real."""
+    real = not np.iscomplexobj(rhs)
     if D * D <= idmrg_exc._DENSE_SOLVE_MAX:
-        return idmrg_exc._solve_linear_map(D, action, rhs)
+        x = idmrg_exc._solve_linear_map(D, action, rhs)
+        return np.real(x).copy() if real else x
     x = _gmres(lambda v: action(v.reshape(D, D)).reshape(-1), rhs.reshape(-1),
                None if x0 is None else x0.reshape(-1),
                idmrg_exc._ITERATIVE_SOLVE_RTOL if rtol is None else rtol)
     if x is not None:
         return x.reshape(D, D)
     Mat = idmrg_exc._dense_linear_map(D, action)
+    if real:
+        Mat = Mat.real
     return np.linalg.solve(Mat, rhs.reshape(-1)).reshape(D, D)
 
 
@@ -927,7 +1023,7 @@ def _solve_left_environment(AL, W, r_AL, source_l, e, x0=None, rtol=None):
     `x0`, `rtol`: start and relative tolerance of the solve
     (`_solve_environment_map`)."""
     D = AL.shape[0]
-    I = np.eye(D, dtype=complex)
+    I = np.eye(D, dtype=AL.dtype)
     transfer = _transfer_action(AL, "left")
 
     def left_action(X):
@@ -942,7 +1038,7 @@ def _solve_right_environment(AR, W, l_AR, source_r, e, x0=None, rtol=None):
     conjugate on l_AR is required, mirroring `_solve_left_environment`'s
     own r_AL -- see that function's docstring)."""
     D = AR.shape[0]
-    I = np.eye(D, dtype=complex)
+    I = np.eye(D, dtype=AR.dtype)
     transfer = _transfer_action(AR, "right")
 
     def right_action(X):
@@ -1171,6 +1267,8 @@ def _transfer_fixed_points(AL, AR, C=None):
     chain_AL = idmrg._transfer_chain([AL], 1)
     chain_AR = idmrg._transfer_chain([AR], 1)
     bond_r, bond_l = _bond_fixed_point_candidates(C)
+    # the real part of a fixed point of a real map is a fixed point
+    real = not (np.iscomplexobj(AL) or np.iscomplexobj(AR))
 
     def _one_side(Es, side, action, bond, caller):
         res_bond = (np.inf if bond is None
@@ -1183,6 +1281,8 @@ def _transfer_fixed_points(AL, AR, C=None):
             # Trace-normalize first (idmrg already did), Hermitize second --
             # the order matters, see `vumps_ms._trace_normalized_hermitian`.
             rho = (rho + rho.conj().T) / 2
+            if real:
+                rho = np.real(rho).copy()
             nrm = np.linalg.norm(rho)
             if not np.isfinite(nrm) or nrm > _FIXED_POINT_MAX_NORM:
                 raise RuntimeError(
@@ -1388,7 +1488,10 @@ def vumps_ground_state(site_types, h_intra_op, h_inter_op, n_uc, D,
     strategy does), so a caller doing quantitative work should still
     cross-check by increasing `nrestarts` and/or `D` and confirming the
     reported `e0` stops changing, the same convergence discipline
-    idmrg_ground_state's own `maxm`/`etol` already require."""
+    idmrg_ground_state's own `maxm`/`etol` already require.
+
+    A real H at D >= `_REAL_MIN_D` runs its larger rungs in float64 when that
+    loses nothing (`_climb_ramp`); the result holds complex128 arrays."""
     if D < 1:
         raise ValueError("vumps_ground_state: D must be >= 1, got {}".format(D))
     if nrestarts < 1:
@@ -1432,22 +1535,6 @@ def vumps_ground_state(site_types, h_intra_op, h_inter_op, n_uc, D,
             sites_uc, W_bulk, n_uc, D, tol, maxiter, niter_lanczos,
             nrestarts, verbose, hunit=hunit)
     d_g = int(np.prod([sites_uc.dim(p + 1) for p in range(n_uc)]))
-    pending = idmrg_exc._pending_channels(W)
-    h1 = idmrg_exc._onsite_matrix(W)
-
-    def one_attempt(D_cur, init, tol, maxiter):
-        try:
-            result = _vumps_single_run(sites_uc, n_uc, D_cur, d_g, W, pending, h1,
-                                        tol, maxiter, niter_lanczos, verbose, init=init,
-                                        hunit=hunit)
-        except (RuntimeError, np.linalg.LinAlgError) as exc:
-            if verbose:
-                print("vumps D={} attempt: failed ({})".format(D_cur, exc))
-            return None
-        if verbose:
-            print("vumps D={} attempt: e0={} converged={}".format(
-                D_cur, result.e0, result.converged))
-        return result
 
     def key(res):
         return res.e_cell, res.converged, res.gauge_mismatch
@@ -1461,83 +1548,105 @@ def vumps_ground_state(site_types, h_intra_op, h_inter_op, n_uc, D,
             return a
         return a if _better_attempt(key(a), key(b), final, hunit) else b
 
-    def warm_start(prev, D_cur):
-        """The ramp's first attempt at D_cur, grown from the previous
-        step's own best result. Subspace expansion when it can supply the
-        directions (see `_subspace_expand`), noise-padding for whatever it
-        cannot -- an exhausted null space or an SVD that keeps fewer
-        directions than the ramp step asks for both leave a state smaller
-        than D_cur, which `_grow_initial_state` then pads the rest of the
-        way. Never worse than the pure-noise start it replaces: the
-        fallback IS that start."""
-        expanded = _subspace_expand(prev, pending, h1, D_cur)
-        if expanded is None:
-            return _grow_initial_state(D_cur, d_g, prev.AL, prev.AR)
-        AL_e, AR_e, C_e = expanded
-        if AL_e.shape[0] < D_cur:
-            return _grow_initial_state(D_cur, d_g, AL_e, AR_e)
-        return AL_e, AR_e, C_e
+    def solver(W):
+        """`rung(D_cur, prev, low)` of `_climb_ramp` on the automaton `W`."""
+        pending = idmrg_exc._pending_channels(W)
+        h1 = idmrg_exc._onsite_matrix(W)
 
-    best = None
-    prev_result = None
-    prev_AL = prev_AR = None
-    best_e0_so_far = None
-    for D_cur in _d_ramp(D):
-        final = D_cur == D
-        n_here = nrestarts if final else min(nrestarts, 3)
-        tol_here, maxiter_here = _rung_settings(final, tol, maxiter)
-        local_best, done = None, []
-        for attempt_i in range(n_here):
-            if _rung_settled(done, hunit):
-                break
-            init = (warm_start(prev_result, D_cur)
-                    if attempt_i == 0 and prev_result is not None else None)
-            res = one_attempt(D_cur, init, tol_here, maxiter_here)
-            if res is not None:
-                done.append((res.e_cell, res.converged))
-            local_best = pick_better(res, local_best, final)
-        if local_best is None:
-            raise RuntimeError(
-                "vumps_ground_state: every attempt at D={} failed (degenerate "
-                "transfer-matrix spectrum) -- try increasing nrestarts".format(D_cur))
-        # Safety net: the variational principle forbids a LARGER bond
-        # dimension from ever doing worse than an already-known smaller-D
-        # result -- confirmed directly this is a real, reachable failure
-        # mode of the restart search above, not just a hypothetical
-        # (an unguarded run at D=4 was observed to land at a wildly wrong,
-        # even POSITIVE energy for a Hamiltonian whose D=1 energy was
-        # already known to be ~-1.56), not merely "close but imprecise".
-        # When this happens, spend a bounded extra budget of attempts
-        # specifically trying to beat the known-achievable reference
-        # before accepting the ramp's own result -- warm-started from the
-        # SAME already-good (prev_AL, prev_AR) each time (fresh noise per
-        # attempt, via `_grow_initial_state`'s own internal RNG call), not
-        # fully random: confirmed directly that fully-random extra
-        # attempts at D_cur can still fail to recover from a bad local_best
-        # even given a generous extra budget, whereas repeatedly perturbing
-        # the SAME known-good smaller-D anchor searches the region actually
-        # likely to contain a good D_cur solution instead of resampling the
-        # full, much less favorable random landscape from scratch every
-        # time -- see this module's "Convergence robustness" docstring
-        # section. The margin is an energy, so below unit scale it is in the
-        # Hamiltonian's unit: an absolute 1e-6 could never fire below units
-        # of about 1e-6 (2026-09-25b audit, finding 24, by reading); at a
-        # unit of 1 or more it is the old 1e-6.
-        margin = 1e-6 * min(1.0, hunit)
-        if best_e0_so_far is not None and local_best.e0 > best_e0_so_far + margin:
-            for _ in range(2 * nrestarts):
-                if local_best.e0 <= best_e0_so_far + margin:
+        def one_attempt(D_cur, init, tol, maxiter):
+            try:
+                result = _vumps_single_run(sites_uc, n_uc, D_cur, d_g, W, pending, h1,
+                                            tol, maxiter, niter_lanczos, verbose, init=init,
+                                            hunit=hunit)
+            except (RuntimeError, np.linalg.LinAlgError) as exc:
+                if verbose:
+                    print("vumps D={} attempt: failed ({})".format(D_cur, exc))
+                return None
+            if verbose:
+                print("vumps D={} attempt: e0={} converged={}".format(
+                    D_cur, result.e0, result.converged))
+            return result
+
+        def warm_start(prev, D_cur):
+            """The ramp's first attempt at D_cur, grown from the previous
+            step's own best result. Subspace expansion when it can supply the
+            directions (see `_subspace_expand`), noise-padding for whatever it
+            cannot -- an exhausted null space or an SVD that keeps fewer
+            directions than the ramp step asks for both leave a state smaller
+            than D_cur, which `_grow_initial_state` then pads the rest of the
+            way. Never worse than the pure-noise start it replaces: the
+            fallback IS that start."""
+            expanded = _subspace_expand(prev, pending, h1, D_cur)
+            if expanded is None:
+                return _grow_initial_state(D_cur, d_g, prev.AL, prev.AR)
+            AL_e, AR_e, C_e = expanded
+            if AL_e.shape[0] < D_cur:
+                return _grow_initial_state(D_cur, d_g, AL_e, AR_e)
+            return AL_e, AR_e, C_e
+
+        def rung(D_cur, prev, low):
+            final = D_cur == D
+            n_here = nrestarts if final else min(nrestarts, 3)
+            tol_here, maxiter_here = _rung_settings(final, tol, maxiter)
+            local_best, done = None, []
+            for attempt_i in range(n_here):
+                if _rung_settled(done, hunit):
                     break
-                init = (_grow_initial_state(D_cur, d_g, prev_AL, prev_AR)
-                        if prev_AL is not None else None)
-                local_best = pick_better(
-                    one_attempt(D_cur, init, tol_here, maxiter_here),
-                    local_best, final)
-        prev_result = local_best
-        prev_AL, prev_AR = local_best.AL, local_best.AR
-        best_e0_so_far = (local_best.e0 if best_e0_so_far is None
-                           else min(best_e0_so_far, local_best.e0))
-        best = local_best
+                init = (warm_start(prev, D_cur)
+                        if attempt_i == 0 and prev is not None else None)
+                res = one_attempt(D_cur, init, tol_here, maxiter_here)
+                if res is not None:
+                    done.append((res.e_cell, res.converged))
+                local_best = pick_better(res, local_best, final)
+            if local_best is None:
+                raise RuntimeError(
+                    "vumps_ground_state: every attempt at D={} failed (degenerate "
+                    "transfer-matrix spectrum) -- try increasing nrestarts".format(D_cur))
+            # Safety net: the variational principle forbids a LARGER bond
+            # dimension from ever doing worse than an already-known smaller-D
+            # result -- confirmed directly this is a real, reachable failure
+            # mode of the restart search above, not just a hypothetical
+            # (an unguarded run at D=4 was observed to land at a wildly wrong,
+            # even POSITIVE energy for a Hamiltonian whose D=1 energy was
+            # already known to be ~-1.56), not merely "close but imprecise".
+            # When this happens, spend a bounded extra budget of attempts
+            # specifically trying to beat the known-achievable reference
+            # before accepting the ramp's own result -- warm-started from the
+            # SAME already-good previous state each time (fresh noise per
+            # attempt, via `_grow_initial_state`'s own internal RNG call), not
+            # fully random: confirmed directly that fully-random extra
+            # attempts at D_cur can still fail to recover from a bad local_best
+            # even given a generous extra budget, whereas repeatedly perturbing
+            # the SAME known-good smaller-D anchor searches the region actually
+            # likely to contain a good D_cur solution instead of resampling the
+            # full, much less favorable random landscape from scratch every
+            # time -- see this module's "Convergence robustness" docstring
+            # section. The margin is an energy, so below unit scale it is in the
+            # Hamiltonian's unit: an absolute 1e-6 could never fire below units
+            # of about 1e-6 (2026-09-25b audit, finding 24, by reading); at a
+            # unit of 1 or more it is the old 1e-6.
+            margin = 1e-6 * min(1.0, hunit)
+            if low is not None and local_best.e0 > low + margin:
+                for _ in range(2 * nrestarts):
+                    if local_best.e0 <= low + margin:
+                        break
+                    init = (_grow_initial_state(D_cur, d_g, prev.AL, prev.AR)
+                            if prev is not None else None)
+                    local_best = pick_better(
+                        one_attempt(D_cur, init, tol_here, maxiter_here),
+                        local_best, final)
+            return local_best
+        return rung
+
+    W_real = _real_copies([W])
+    best = _climb_ramp(_d_ramp(D), solver(W),
+                       None if W_real is None else solver(W_real[0]),
+                       lambda res: res.e0, hunit)
+    if W_real is not None:
+        # the rest of the engine holds complex128 arrays
+        for name in ("AL", "AR", "C", "AC", "GL", "GR"):
+            setattr(best, name, np.asarray(getattr(best, name), dtype=complex))
+        best.W = W
     return best
 
 

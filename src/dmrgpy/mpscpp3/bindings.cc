@@ -524,7 +524,7 @@ PYBIND11_MODULE(_dmrgcpp, m)
         .def("idmrg_onsite_expectation",[](Chain& self, std::string const& opname, int p) {
                 return self.idmrg_onsite_expectation(opname,p);
             }, py::arg("opname"),py::arg("p"),
-               "<opname> at sublattice p (0..n_uc-1) of a converged "
+               "<opname> at position p (0..n_cell-1) of the tiled cell of a converged "
                "idmrg_ground_state()'s infinite chain -- requires "
                "idmrg_ground_state to have been called first on this same "
                "Chain. See Chain::idmrg_onsite_expectation's own comment.")

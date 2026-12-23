@@ -328,6 +328,11 @@ def _classify_terms(h_intra_op, h_inter_op, sites_uc, n_uc):
                 raise ValueError(
                     "idmrg: internal error -- inter-cell term does not "
                     "touch the central cell ({})".format(op_term))
+            # A purely imaginary factor gives its phase to the coefficient
+            # (Sy Sy = -(-i Sy)(-i Sy)), so a real H has real W entries.
+            for k, m in enumerate(mats):
+                if np.any(m) and not np.any(np.real(m)):
+                    mats[k], coef = -1j * m, 1j * coef
             bonds.append(dict(rel_a=a, mat_a=mats[0], rel_b=b, mat_b=mats[1],
                                carry_ferm=ferm[0], coef=coef))
         else:
@@ -2704,8 +2709,9 @@ def _op_transfer_mat(cell, k, M):
 
 
 def onsite_expectation(result, opname, p):
-    """<opname> at sublattice p (0..n_uc-1) of the converged infinite
-    chain."""
+    """<opname> at position p (0..n_cell-1) of the tiled cell of the
+    converged infinite chain. The cell has two sites at n_uc=1, and a state
+    of period 2 has a different value on each."""
     env = _correlator_env(result)
     M = result.sites_uc.site_type((p % result.n_uc) + 1).matrix(opname)
     A = _to_array_lpr(env.cell[p])
@@ -3263,6 +3269,11 @@ def _canonicalize_periodic(B_list, n_uc, cutoff, maxdim):
     # conj(rho_L_before[1]) (== rho_L_before[1].T for a Hermitian matrix),
     # not rho_L_before[1] itself.
     rho_L_before = [(rho_L_before[p] * scales[p]).T for p in range(n_uc)]
+    if not any(np.iscomplexobj(B.array) for B in B_list):
+        # a real map has a real fixed point: without the rounding of the
+        # eigensolver the new tensors stay real
+        rho_L_before = [np.real(rho) for rho in rho_L_before]
+        rho_R_before = [np.real(rho) for rho in rho_R_before]
 
     G_left, G_right = [None] * n_uc, [None] * n_uc
     for p in range(n_uc):

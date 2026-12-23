@@ -95,8 +95,9 @@ from . import idmrg
 from . import idmrg_excitations as idmrg_exc
 from .dmrg import _lanczos_ground_state
 from .idmrg_excitations import _F_IDX, _S_IDX
-from .vumps import (_better_attempt, _InnerTolerance, _null_space_left,
-                    _null_space_right, _rung_settings, _rung_settled,
+from .vumps import (_better_attempt, _climb_ramp, _dtype_of, _InnerTolerance,
+                    _null_space_left, _null_space_right, _random_normal,
+                    _real_copies, _rung_settings, _rung_settled,
                     _solve_environment_map)
 
 
@@ -130,7 +131,7 @@ def _push_cell_left(G, A_list, W_list):
     structure), so skipping the zeros is what keeps this linear."""
     for A, W in zip(A_list, W_list):
         Dw = W.shape[0]
-        new = np.zeros((Dw,) + G.shape[1:], dtype=complex)
+        new = np.zeros((Dw,) + G.shape[1:], dtype=_dtype_of(G, A, W))
         for a in range(Dw):
             if not G[a].any():
                 continue
@@ -148,7 +149,7 @@ def _push_cell_right(G, A_list, W_list):
     sites in reverse, `G'[a] = sum_b push(G[b], W[a,:,:,b])`."""
     for A, W in zip(reversed(A_list), reversed(W_list)):
         Dw = W.shape[0]
-        new = np.zeros((Dw,) + G.shape[1:], dtype=complex)
+        new = np.zeros((Dw,) + G.shape[1:], dtype=_dtype_of(G, A, W))
         for b in range(Dw):
             if not G[b].any():
                 continue
@@ -181,11 +182,11 @@ def _nilpotent_channels_left(A_list, W_list, D, Dw):
     one channel that feeds back into itself (`W[F,:,:,F] = I`) -- summing
     that is a geometric series over the whole half-infinite chain, not a
     finite propagation."""
-    G = np.zeros((Dw, D, D), dtype=complex)
-    G[_S_IDX] = np.eye(D, dtype=complex)
+    G = np.zeros((Dw, D, D), dtype=_dtype_of(*A_list, *W_list))
+    G[_S_IDX] = np.eye(D)
     for _ in range(Dw + 1):
         new = _push_cell_left(G, A_list, W_list)
-        new[_S_IDX] = np.eye(D, dtype=complex)
+        new[_S_IDX] = np.eye(D)
         new[_F_IDX] = 0.0
         if np.allclose(new, G, atol=1e-14, rtol=0.0):
             G = new
@@ -199,11 +200,11 @@ def _nilpotent_channels_right(A_list, W_list, D, Dw):
     """Mirror of `_nilpotent_channels_left`, with `S` and `F` swapping
     roles: on the right it is `F` that means "nothing applied yet"
     (`G[F] = I`) and `S` that accumulates."""
-    G = np.zeros((Dw, D, D), dtype=complex)
-    G[_F_IDX] = np.eye(D, dtype=complex)
+    G = np.zeros((Dw, D, D), dtype=_dtype_of(*A_list, *W_list))
+    G[_F_IDX] = np.eye(D)
     for _ in range(Dw + 1):
         new = _push_cell_right(G, A_list, W_list)
-        new[_F_IDX] = np.eye(D, dtype=complex)
+        new[_F_IDX] = np.eye(D)
         new[_S_IDX] = 0.0
         if np.allclose(new, G, atol=1e-14, rtol=0.0):
             G = new
@@ -243,7 +244,7 @@ def _solve_left_environment_cell(AL_list, r_AL, source, e, D, x0=None,
     which showed up as an exact period-2 limit cycle. See that function's
     docstring for both. `x0`, `rtol`: start and relative tolerance of the
     solve (`vumps._solve_environment_map`)."""
-    I = np.eye(D, dtype=complex)
+    I = np.eye(D, dtype=source.dtype)
 
     def action(X):
         return (X - _cell_transfer_action_left(X, AL_list)
@@ -255,7 +256,7 @@ def _solve_left_environment_cell(AL_list, r_AL, source, e, D, x0=None,
 def _solve_right_environment_cell(AR_list, l_AR, source, e, D, x0=None,
                                    rtol=None):
     """Mirror of `_solve_left_environment_cell`."""
-    I = np.eye(D, dtype=complex)
+    I = np.eye(D, dtype=source.dtype)
 
     def action(X):
         return (X - _cell_transfer_action_right(X, AR_list)
@@ -439,12 +440,15 @@ def _cell_fixed_points(AL_list, AR_list, D, C_cell=None):
             w, caller, perron=True)[0]
         return _trace_normalized_hermitian(v[:, idx].reshape(D, D), caller)
 
+    # the real part of a fixed point of a real map is a fixed point
+    real = not any(np.iscomplexobj(A) for A in list(AL_list) + list(AR_list))
+
     def _one_side(action, bond, caller):
         res_bond = np.inf if bond is None else _fixed_point_residual(bond, action)
         if res_bond <= _BOND_FP_RESIDUAL_TOL:
             return bond
         v0 = (np.eye(D, dtype=complex).reshape(-1) / np.sqrt(D)
-              if bond is None else bond.reshape(-1).copy())
+              if bond is None else bond.reshape(-1).astype(complex))
         try:
             cand = _dominant(action, D, v0, caller)
         except (ArpackError, RuntimeError, ValueError):
@@ -454,6 +458,8 @@ def _cell_fixed_points(AL_list, AR_list, D, C_cell=None):
             if bond is None:
                 raise
             return bond
+        if real:
+            cand = np.real(cand).copy()
         # Both are candidates for the same fixed point; keep whichever
         # reproduces itself better rather than trusting either by fiat.
         if bond is not None and res_bond <= _fixed_point_residual(cand, action):
@@ -670,13 +676,13 @@ def random_initial_state(D, dims, rng=None):
         rng = np.random.default_rng()
     AL, AR, C = [], [], []
     for d in dims:
-        M = rng.standard_normal((D * d, D)) + 1j * rng.standard_normal((D * d, D))
+        M = _random_normal(rng, (D * d, D))
         Q, _ = np.linalg.qr(M)
         AL.append(Q[:, :D].reshape(D, d, D))
-        M2 = rng.standard_normal((D, d * D)) + 1j * rng.standard_normal((D, d * D))
+        M2 = _random_normal(rng, (D, d * D))
         Q2, _ = np.linalg.qr(M2.conj().T)
         AR.append(Q2[:, :D].conj().T.reshape(D, d, D))
-        C.append(np.eye(D, dtype=complex) / np.sqrt(D))
+        C.append(np.eye(D, dtype=Q.dtype) / np.sqrt(D))
     return AL, AR, C
 
 
@@ -693,8 +699,7 @@ def grow_initial_state(D, dims, AL_old, AR_old, C_old, rng=None):
     AL, AR, C = [], [], []
     for n, d in enumerate(dims):
         def _embed(T_old):
-            T = 0.05 * (rng.standard_normal((D, d, D))
-                        + 1j * rng.standard_normal((D, d, D)))
+            T = 0.05 * _random_normal(rng, (D, d, D))
             k = min(D, D_old)
             T[:k, :, :k] = T_old[:k, :, :k]
             return T
@@ -704,10 +709,10 @@ def grow_initial_state(D, dims, AL_old, AR_old, C_old, rng=None):
         B = _embed(AR_old[n])
         Q2, _ = np.linalg.qr(B.reshape(D, d * D).conj().T)
         AR.append(Q2[:, :D].conj().T.reshape(D, d, D))
-        Cn = np.zeros((D, D), dtype=complex)
+        Cn = np.zeros((D, D), dtype=_dtype_of(C_old[n], AL_old[n]))
         k = min(D, D_old)
         Cn[:k, :k] = C_old[n][:k, :k]
-        Cn += 1e-3 * (rng.standard_normal((D, D)) + 1j * rng.standard_normal((D, D)))
+        Cn = Cn + 1e-3 * _random_normal(rng, (D, D))
         C.append(Cn / max(np.linalg.norm(Cn), 1e-300))
     return AL, AR, C
 
@@ -822,19 +827,19 @@ def subspace_expand(result, W_list, dims, D_new, cutoff=1e-12):
     for n in range(n_uc):
         d = dims[n]
         NL, _NR, U, _S, _Vh = per_bond[n]
-        T = np.zeros((Dn, d, Dn), dtype=complex)
+        T = np.zeros((Dn, d, Dn), dtype=_dtype_of(AL[n], NL, U))
         T[:D, :, :D] = AL[n]
         T[:D, :, D:] = np.einsum('lpa,ak->lpk', NL, U[:, :keep])
         AL_new.append(T)
 
         # AR[n]'s new LEFT directions live on the bond to its left, n-1.
         _NL2, NR, _U2, _S2, Vh = per_bond[(n - 1) % n_uc]
-        Tr = np.zeros((Dn, d, Dn), dtype=complex)
+        Tr = np.zeros((Dn, d, Dn), dtype=_dtype_of(AR[n], NR, Vh))
         Tr[:D, :, :D] = AR[n]
         Tr[D:, :, :D] = np.einsum('kb,bqr->kqr', Vh[:keep, :], NR)
         AR_new.append(Tr)
 
-        Cn = np.zeros((Dn, Dn), dtype=complex)
+        Cn = np.zeros((Dn, Dn), dtype=_dtype_of(C[n]))
         Cn[:D, :D] = C[n]
         C_new.append(Cn)
     return AL_new, AR_new, C_new
@@ -1000,18 +1005,6 @@ def ground_state(W_list, dims, D, tol=1e-10, maxiter=800, niter_lanczos=40,
     unit = hunit if hunit is not None else 1.0
     margin = 1e-6 * min(1.0, unit)
 
-    def attempt(D_cur, init, tol, maxiter):
-        try:
-            return single_run(W_list, dims, D_cur, tol, maxiter,
-                               niter_lanczos, init=init, rng=rng, hunit=hunit)
-        except Exception as exc:                      # noqa: BLE001
-            # A degenerate transfer-matrix spectrum or a singular
-            # regularized solve: recoverable by retrying from a different
-            # random start, exactly as vumps.py's own driver treats it.
-            if verbose:
-                print("vumps_ms D={} attempt failed: {!r}".format(D_cur, exc))
-            return None
-
     def key(res):
         return res["e_cell"], res["converged"], res["mismatch"]
 
@@ -1022,40 +1015,61 @@ def ground_state(W_list, dims, D, tol=1e-10, maxiter=800, niter_lanczos=40,
             return a
         return a if _better_attempt(key(a), key(b), final, unit) else b
 
-    best, prev, best_e = None, None, None
-    for D_cur in _d_ramp(D):
-        final = D_cur == D
-        n_here = nrestarts if final else min(nrestarts, 3)
-        settings = _rung_settings(final, tol, maxiter)
-        local, done = None, []
-        for i in range(n_here):
-            if _rung_settled(done, unit):
-                break
-            init = None
-            if i == 0 and prev is not None:
-                init = _warm_start(prev, W_list, dims, D_cur, rng)
-            res = attempt(D_cur, init, *settings)
-            if res is not None:
-                done.append((res["e_cell"], res["converged"]))
-            local = better(res, local, final)
-        if local is None:
-            raise RuntimeError(
-                "vumps_ms.ground_state: every attempt at D={} failed -- try "
-                "increasing nrestarts".format(D_cur))
-        if best_e is not None and local["e_cell"] > best_e + margin:
-            for _ in range(2 * nrestarts):
-                if local["e_cell"] <= best_e + margin:
+    def solver(W_list):
+        """`rung(D_cur, prev, low)` of `vumps._climb_ramp` on `W_list`."""
+        def attempt(D_cur, init, tol, maxiter):
+            try:
+                return single_run(W_list, dims, D_cur, tol, maxiter,
+                                   niter_lanczos, init=init, rng=rng, hunit=hunit)
+            except Exception as exc:                      # noqa: BLE001
+                # A degenerate transfer-matrix spectrum or a singular
+                # regularized solve: recoverable by retrying from a different
+                # random start, exactly as vumps.py's own driver treats it.
+                if verbose:
+                    print("vumps_ms D={} attempt failed: {!r}".format(D_cur, exc))
+                return None
+
+        def rung(D_cur, prev, low):
+            final = D_cur == D
+            n_here = nrestarts if final else min(nrestarts, 3)
+            settings = _rung_settings(final, tol, maxiter)
+            local, done = None, []
+            for i in range(n_here):
+                if _rung_settled(done, unit):
                     break
-                init = (grow_initial_state(D_cur, dims, prev["AL"], prev["AR"],
-                                            prev["C"], rng)
-                        if prev is not None else None)
-                local = better(attempt(D_cur, init, *settings), local, final)
-        if verbose:
-            print("vumps_ms D={}: e_cell={} converged={}".format(
-                D_cur, local["e_cell"], local["converged"]))
-        prev = local
-        best_e = local["e_cell"] if best_e is None else min(best_e, local["e_cell"])
-        best = local
+                init = None
+                if i == 0 and prev is not None:
+                    init = _warm_start(prev, W_list, dims, D_cur, rng)
+                res = attempt(D_cur, init, *settings)
+                if res is not None:
+                    done.append((res["e_cell"], res["converged"]))
+                local = better(res, local, final)
+            if local is None:
+                raise RuntimeError(
+                    "vumps_ms.ground_state: every attempt at D={} failed -- try "
+                    "increasing nrestarts".format(D_cur))
+            if low is not None and local["e_cell"] > low + margin:
+                for _ in range(2 * nrestarts):
+                    if local["e_cell"] <= low + margin:
+                        break
+                    init = (grow_initial_state(D_cur, dims, prev["AL"], prev["AR"],
+                                                prev["C"], rng)
+                            if prev is not None else None)
+                    local = better(attempt(D_cur, init, *settings), local, final)
+            if verbose:
+                print("vumps_ms D={}: e_cell={} converged={}".format(
+                    D_cur, local["e_cell"], local["converged"]))
+            return local
+        return rung
+
+    W_real = _real_copies(W_list)
+    best = _climb_ramp(_d_ramp(D), solver(W_list),
+                       None if W_real is None else solver(W_real),
+                       lambda res: res["e_cell"], unit)
+    if W_real is not None:
+        # the rest of the engine holds complex128 arrays
+        for name in ("AL", "AR", "C", "AC", "GL", "GR"):
+            best[name] = [np.asarray(a, dtype=complex) for a in best[name]]
     return best
 
 

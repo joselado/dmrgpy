@@ -1013,6 +1013,33 @@ class Infinite_Many_Body_Chain:
                 "the cell. Use n_uc=2 to see both bonds and their mean.")
         warnings.warn(msg, RuntimeWarning, stacklevel=3)
 
+    def _warn_sublattice_order(self, caller, *opnames):
+        """Warn when the two sites of the n_uc=1 iDMRG cell have different
+        expectation values of an operator (a Neel state), which the
+        Schmidt spectra of the bonds do not show. vev and correlator read
+        from the first site."""
+        if self._cell_asymmetry is None or self._cell_is_dimerized():
+            return # not the two-site cell of n_uc=1, or warned already
+        for name in dict.fromkeys(opnames):
+            if is_fermionic(name): # zero by parity
+                continue
+            if self.itensor_version == "python":
+                from .pyitensor import idmrg
+                a, b = (complex(idmrg.onsite_expectation(self._result, name,
+                                                         p)) for p in (0, 1))
+            else:
+                a, b = (complex(self._session3.idmrg_onsite_expectation(
+                    name, p)) for p in (0, 1))
+            if abs(a - b) > self._CELL_ASYMMETRY_TOL:
+                warnings.warn(
+                    "Infinite chain {}: gs_method=\"idmrg\" on n_uc=1 ended "
+                    "on a state with two inequivalent sites, <{}> = {:.4g} "
+                    "and {:.4g} (for instance a Neel state). Only the first "
+                    "one is read. Use n_uc=2 to see both.".format(
+                        caller, name, a.real, b.real),
+                    RuntimeWarning, stacklevel=3)
+                return
+
     def _warn_unconverged_vumps_state(self, caller):
         """Warn that an observable is being read off a VUMPS state that
         did not converge. A gauge mismatch of order one means AC, C, AL and
@@ -1126,6 +1153,7 @@ class Infinite_Many_Body_Chain:
             self._ensure_ground_state()
             if self._cell_is_dimerized():
                 self._warn_dimerized_cell("vev")
+            self._warn_sublattice_order("vev", opname)
             from .pyitensor import idmrg
             return idmrg.onsite_expectation(self._result, opname, p)
         if self.itensor_version == "python" and self.gs_method == "vumps":
@@ -1147,6 +1175,7 @@ class Infinite_Many_Body_Chain:
             self._ensure_ground_state()
             if self._cell_is_dimerized():
                 self._warn_dimerized_cell("vev")
+            self._warn_sublattice_order("vev", opname)
             return self._session3.idmrg_onsite_expectation(opname, p)
         raise NotImplementedError(
             "Infinite_Many_Body_Chain.vev: only itensor_version=\"python\" "
@@ -1207,6 +1236,7 @@ class Infinite_Many_Body_Chain:
             self._ensure_ground_state()
             if self._cell_is_dimerized():
                 self._warn_dimerized_cell("correlator")
+            self._warn_sublattice_order("correlator", opname_i, opname_j)
             from .pyitensor import idmrg
             return idmrg.two_point_correlator(self._result, opname_i, p_i, opname_j, r)
         if self.itensor_version == "python" and self.gs_method == "vumps":
@@ -1223,6 +1253,7 @@ class Infinite_Many_Body_Chain:
             self._ensure_ground_state()
             if self._cell_is_dimerized():
                 self._warn_dimerized_cell("correlator")
+            self._warn_sublattice_order("correlator", opname_i, opname_j)
             return self._session3.idmrg_two_point_correlator(
                 opname_i, p_i, opname_j, r)
         raise NotImplementedError(
