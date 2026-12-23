@@ -217,6 +217,105 @@ struct VumpsEnv
     std::vector<PendingBondEnv> bond_envs;
     };
 
+// How tightly the next VUMPS iteration solves its inner problems -- C++ twin
+// of pyitensor/vumps.py's _InnerTolerance, see it for the reasons. Lanczos
+// and the environments run at 1e-3 of the gauge mismatch of the last
+// iteration, and only the mismatch of a tight iteration, whose solves are at
+// their final tolerance, can end the run.
+struct VumpsInnerTolerance
+    {
+    double tol, ratio = 1e-3;
+    int left, since = 0;
+    double low = std::numeric_limits<double>::infinity();
+    bool tight;
+    double lanczos = 0.0; // residual tolerance of the two local solves
+    double rtol = -1.0;   // relative tolerance of GL and GR, < 0 when tight
+
+    VumpsInnerTolerance(double tol_, int maxiter)
+        : tol(tol_), left(maxiter), tight(maxiter<=1)
+        { set(low); }
+
+    void
+    set(double mismatch)
+        {
+        double eta = std::min(1e-4,ratio*mismatch);
+        lanczos = tight ? tol/10.0 : std::max(tol/10.0,eta);
+        rtol = tight ? -1.0 : std::max(1e-12,eta);
+        }
+
+    // Takes the mismatch of the iteration just done; true when converged.
+    bool
+    update(double mismatch)
+        {
+        if (tight && mismatch < tol) return true;
+        // below the tolerance of the solves that gave it, a mismatch says
+        // nothing: ask again with a tight iteration
+        bool blind = !tight && mismatch <= lanczos;
+        --left;
+        tight = blind || left <= 1 || mismatch <= 10*tol;
+        if (!blind)
+            {
+            if (mismatch < low) { low = mismatch; since = 0; }
+            else if (++since >= 10) { ratio *= 0.1; low = mismatch; since = 0; }
+            }
+        set(mismatch);
+        return false;
+        }
+    };
+
+// The environments of the last VUMPS iteration, the starts of the next two
+// solves, and the relative tolerance asked of them (< 0 is the final one).
+struct VumpsWarm
+    {
+    std::vector<Cplx> GL, GR;
+    double rtol = -1.0;
+    };
+
+// The attempts of one rung of the D-ramp -- C++ twin of pyitensor/vumps.py's
+// _rung_settings, _rung_settled and _better_attempt, see them for the
+// reasons.
+struct VumpsRung
+    {
+    bool final_rung;
+    double agree, tol;
+    int maxiter;
+    std::vector<std::pair<double,bool>> done; // (e_cell, converged)
+
+    VumpsRung(bool final_, double tol_, int maxiter_, double unit)
+        : final_rung(final_), agree(1e-9*unit),
+          tol(final_ ? tol_ : std::max(tol_,1e-6)),
+          maxiter(final_ ? maxiter_ : std::max(maxiter_/2,std::min(maxiter_,50)))
+        { }
+
+    // Two converged attempts share the lowest energy of the rung.
+    bool
+    settled() const
+        {
+        if (done.empty()) return false;
+        double low = done[0].first;
+        for (auto const& a : done) low = std::min(low,a.first);
+        int n = 0;
+        for (auto const& a : done) if (a.second && a.first <= low+agree) ++n;
+        return n >= 2;
+        }
+
+    // Whether run a is preferred to run b.
+    template <typename Run>
+    bool
+    better(Run const& a, Run const& b) const
+        {
+        if (a.converged != b.converged)
+            {
+            Run const& conv = a.converged ? a : b;
+            Run const& other = a.converged ? b : a;
+            if (final_rung || !(conv.e_cell-other.e_cell > agree
+                                && other.mismatch < 1e-2))
+                return a.converged;
+            }
+        return a.e_cell < b.e_cell;
+        }
+    };
+
 // A channel-resolved (D,D)-per-channel map {S,F,pending[0],pending[1],...}
 // -- C++ analogue of pyitensor idmrg_excitations._build_GBL/_build_GBR's
 // own dict return value, kept as an explicit struct here (no dict
@@ -6440,12 +6539,6 @@ class Chain
 
         std::mt19937_64 rng(std::random_device{}());
 
-        auto better = [](VumpsRunResult const& a, VumpsRunResult const& b)
-            {
-            if (a.converged != b.converged) return a.converged;
-            return a.e_cell < b.e_cell;
-            };
-
         VumpsRunResult best; bool have_best=false;
         double best_e = 0.0; bool have_best_e = false; // lowest cell energy seen on the ramp
         std::vector<Cplx> prev_AL, prev_AR; int prev_D=0; bool have_prev=false;
@@ -6465,8 +6558,9 @@ class Chain
         for (int D_cur : d_ramp)
             {
             int n_here = (D_cur==D) ? nrestarts : std::min(nrestarts,3);
+            VumpsRung rung(D_cur==D,tol,maxiter,hunit);
             VumpsRunResult local_best; bool have_local=false;
-            for (int attempt=0; attempt<n_here; ++attempt)
+            for (int attempt=0; attempt<n_here && !rung.settled(); ++attempt)
                 {
                 VumpsInit init; bool has_init=false;
                 if (attempt==0 && have_prev)
@@ -6476,13 +6570,14 @@ class Chain
                     }
                 try
                     {
-                    auto r = vumps_single_run(D_cur,d_g,h1,pending,tol,maxiter,
+                    auto r = vumps_single_run(D_cur,d_g,h1,pending,rung.tol,rung.maxiter,
                                                niter_lanczos,has_init?&init:nullptr,rng,
                                                hunit);
                     if (verbose_)
                         println("vumps D=",D_cur," attempt=",attempt,": e0=",
                                 r.e_cell/n_uc," converged=",r.converged);
-                    if (!have_local || better(r,local_best)) { local_best=r; have_local=true; }
+                    rung.done.push_back({r.e_cell,r.converged});
+                    if (!have_local || rung.better(r,local_best)) { local_best=r; have_local=true; }
                     }
                 catch (ITError const& e)
                     {
@@ -6527,13 +6622,13 @@ class Chain
                         VumpsInit init2;
                         bool has2 = have_prev;
                         if (has2) init2 = vumps_grow_init(D_cur,d_g,prev_D,prev_AL,prev_AR,rng);
-                        auto r = vumps_single_run(D_cur,d_g,h1,pending,tol,maxiter,
+                        auto r = vumps_single_run(D_cur,d_g,h1,pending,rung.tol,rung.maxiter,
                                                    niter_lanczos,has2?&init2:nullptr,rng,
                                                    hunit);
                         if (verbose_)
                             println("vumps D=",D_cur," extra=",extra,": e0=",
                                     r.e_cell/n_uc," converged=",r.converged);
-                        if (better(r,local_best)) local_best = r;
+                        if (rung.better(r,local_best)) local_best = r;
                         }
                     catch (ITError const& e)
                         {
@@ -9536,20 +9631,25 @@ class Chain
         return H;
         }
 
+    // op(A) (m,k) times op(B) (k,n), all row-major, op the transpose when
+    // ta/tb is set. zgemm is column-major and reads each of these arrays as
+    // its transpose, so it is asked for C^T = op(B)^T op(A)^T.
+    static std::vector<Cplx>
+    vx_gemm(bool ta, bool tb, int m, int n, int k,
+            std::vector<Cplx> const& A, std::vector<Cplx> const& B)
+        {
+        std::vector<Cplx> C((size_t)m*n,Cplx(0,0));
+        if (m>0 && n>0 && k>0)
+            sketch::gemm<Cplx>(tb,ta,n,m,k,B.data(),A.data(),C.data());
+        return C;
+        }
+
     static std::vector<Cplx>
     vx_matmul(std::vector<Cplx> const& A, int am, int ak,
               std::vector<Cplx> const& B, int bk, int bn)
         {
         if (ak!=bk) Error("Chain::vumps: vx_matmul inner dimension mismatch");
-        std::vector<Cplx> C((size_t)am*bn,Cplx(0,0));
-        for (int i=0;i<am;++i)
-        for (int j=0;j<bn;++j)
-            {
-            Cplx acc(0,0);
-            for (int k=0;k<ak;++k) acc += A[i*ak+k]*B[k*bn+j];
-            C[i*bn+j] = acc;
-            }
-        return C;
+        return vx_gemm(false,false,am,bn,ak,A,B);
         }
 
     // T4 (D,D,D,D) reinterpreted as an (n,n) matrix (n=D*D, row=(l,L),
@@ -9621,16 +9721,7 @@ class Chain
     static std::vector<Cplx>
     vx_cap_right(std::vector<Cplx> const& T, int D, int d_g, std::vector<Cplx> const& R)
         {
-        std::vector<Cplx> Y((size_t)D*d_g*D,Cplx(0,0));
-        for (int l=0;l<D;++l)
-        for (int o=0;o<d_g;++o)
-        for (int r2=0;r2<D;++r2)
-            {
-            Cplx acc(0,0);
-            for (int r=0;r<D;++r) acc += T[(l*d_g+o)*D+r]*R[r*D+r2];
-            Y[(l*d_g+o)*D+r2] = acc;
-            }
-        return Y;
+        return vx_gemm(false,false,D*d_g,D,D,T,R);
         }
 
     // T's left bond contracted against L (D,D), L's FIRST index matching
@@ -9640,16 +9731,7 @@ class Chain
     static std::vector<Cplx>
     vx_cap_left(std::vector<Cplx> const& L, std::vector<Cplx> const& T, int D, int d_g)
         {
-        std::vector<Cplx> Y((size_t)D*d_g*D,Cplx(0,0));
-        for (int a=0;a<D;++a)
-        for (int o=0;o<d_g;++o)
-        for (int c=0;c<D;++c)
-            {
-            Cplx acc(0,0);
-            for (int b=0;b<D;++b) acc += L[b*D+a]*T[(b*d_g+o)*D+c];
-            Y[(a*d_g+o)*D+c] = acc;
-            }
-        return Y;
+        return vx_gemm(true,false,D,d_g*D,D,L,T);
         }
 
     // E4[l,L,r,R] for an explicit ket/bra pair (D,d_g,D each, not
@@ -10722,6 +10804,33 @@ class Chain
         return x;
         }
 
+    // vx_bicgstab from the start x0 (empty for none): the correction is
+    // solved for, to the residual tol*||b|| of the whole.
+    template <typename Fn>
+    static std::vector<Cplx>
+    vx_bicgstab_from(Fn&& A, std::vector<Cplx> const& b,
+                      std::vector<Cplx> const& x0, int n, double tol,
+                      int maxit, bool& ok)
+        {
+        auto nrm = [](std::vector<Cplx> const& x)
+            {
+            double s = 0.0;
+            for (auto const& z : x) s += std::norm(z);
+            return std::sqrt(s);
+            };
+        double bnorm = nrm(b);
+        if ((int)x0.size() != n || bnorm <= 0.0)
+            return vx_bicgstab(A,b,n,tol,maxit,ok);
+        std::vector<Cplx> r = A(x0);
+        for (int i=0;i<n;++i) r[i] = b[i] - r[i];
+        double rnorm = nrm(r);
+        if (rnorm <= tol*bnorm) { ok = true; return x0; }
+        if (!(rnorm < bnorm)) return vx_bicgstab(A,b,n,tol,maxit,ok);
+        auto x = vx_bicgstab(A,r,n,tol*bnorm/rnorm,maxit,ok);
+        for (int i=0;i<n;++i) x[i] += x0[i];
+        return x;
+        }
+
     static constexpr int _vms_S = 0;   // automaton channel indices,
     static constexpr int _vms_F = 1;   // idmrg_build_row's convention
 
@@ -10753,29 +10862,13 @@ class Chain
     vms_push_left(std::vector<Cplx> const& X, std::vector<Cplx> const& A,
                    int D, int d, std::vector<Cplx> const& M, bool hasM)
         {
-        std::vector<Cplx> B = hasM ? vx_apply_op_ket(M,A,D,d) : A;
         // T[L,p,r] = sum_l X[l,L] B[l,p,r]
-        std::vector<Cplx> T((size_t)D*d*D,Cplx(0,0));
-        for (int Lb=0;Lb<D;++Lb)
-        for (int p=0;p<d;++p)
-        for (int r=0;r<D;++r)
-            {
-            Cplx acc(0,0);
-            for (int l=0;l<D;++l) acc += X[l*D+Lb]*B[(l*d+p)*D+r];
-            T[(Lb*d+p)*D+r] = acc;
-            }
+        auto T = hasM ? vx_gemm(true,false,D,d*D,D,X,vx_apply_op_ket(M,A,D,d))
+                      : vx_gemm(true,false,D,d*D,D,X,A);
         // out[r,R] = sum_{L,p} T[L,p,r] conj(A[L,p,R])
-        std::vector<Cplx> out((size_t)D*D,Cplx(0,0));
-        for (int r=0;r<D;++r)
-        for (int R=0;R<D;++R)
-            {
-            Cplx acc(0,0);
-            for (int Lb=0;Lb<D;++Lb)
-            for (int p=0;p<d;++p)
-                acc += T[(Lb*d+p)*D+r]*std::conj(A[(Lb*d+p)*D+R]);
-            out[r*D+R] = acc;
-            }
-        return out;
+        std::vector<Cplx> Ac = A;
+        for (auto& z : Ac) z = std::conj(z);
+        return vx_gemm(true,false,D,D,D*d,T,Ac);
         }
 
     // Y[r*D+R] -> out[l*D+L], one site backward.
@@ -10783,29 +10876,13 @@ class Chain
     vms_push_right(std::vector<Cplx> const& Y, std::vector<Cplx> const& A,
                     int D, int d, std::vector<Cplx> const& M, bool hasM)
         {
-        std::vector<Cplx> B = hasM ? vx_apply_op_ket(M,A,D,d) : A;
         // T[l,p,R] = sum_r B[l,p,r] Y[r,R]
-        std::vector<Cplx> T((size_t)D*d*D,Cplx(0,0));
-        for (int l=0;l<D;++l)
-        for (int p=0;p<d;++p)
-        for (int R=0;R<D;++R)
-            {
-            Cplx acc(0,0);
-            for (int r=0;r<D;++r) acc += B[(l*d+p)*D+r]*Y[r*D+R];
-            T[(l*d+p)*D+R] = acc;
-            }
+        auto T = hasM ? vx_gemm(false,false,D*d,D,D,vx_apply_op_ket(M,A,D,d),Y)
+                      : vx_gemm(false,false,D*d,D,D,A,Y);
         // out[l,L] = sum_{p,R} T[l,p,R] conj(A[L,p,R])
-        std::vector<Cplx> out((size_t)D*D,Cplx(0,0));
-        for (int l=0;l<D;++l)
-        for (int Lb=0;Lb<D;++Lb)
-            {
-            Cplx acc(0,0);
-            for (int p=0;p<d;++p)
-            for (int R=0;R<D;++R)
-                acc += T[(l*d+p)*D+R]*std::conj(A[(Lb*d+p)*D+R]);
-            out[l*D+Lb] = acc;
-            }
-        return out;
+        std::vector<Cplx> Ac = A;
+        for (auto& z : Ac) z = std::conj(z);
+        return vx_gemm(false,true,D,D,d*D,T,Ac);
         }
 
     // One site forward for a channel-resolved left environment:
@@ -11016,13 +11093,21 @@ class Chain
     // cell transfer map -- see vx_choose_fixed_point for why that ordering
     // rather than the failure-fallback one this used to have. Pass an
     // empty vector to keep the pure eigensolver route (and its error).
+    //
+    // `warm` holds the solved GL and GR of the last iteration, the starts of
+    // this one, and is updated. With warm->rtol > 0 the iteration is loose:
+    // it closes with the bond candidates as they are, which only shifts GL
+    // and GR by a multiple of the identity (pyitensor/vumps.py's
+    // _environments says why), so only e_cell is then an estimate.
     VmsEnv
     vms_environments(std::vector<std::vector<Cplx>> const& AL,
                       std::vector<std::vector<Cplx>> const& AR,
                       std::vector<IdmrgAutomatonRow> const& rows, int D,
-                      std::vector<Cplx> const& C_cell = {}) const
+                      std::vector<Cplx> const& C_cell = {},
+                      VumpsWarm* warm = nullptr) const
         {
         int n_uc = (int)AL.size();
+        const bool loose = warm && warm->rtol > 0.0 && !C_cell.empty();
         // The two dominant fixed points are found MATRIX-FREE above
         // ic_dense_eig_max_, by the same restarted Arnoldi the iDMRG
         // correlator path uses. The dense route (vx_dominant_eig) runs a
@@ -11079,9 +11164,9 @@ class Chain
             };
         std::vector<Cplx> bond_r, bond_l;
         if (!C_cell.empty()) std::tie(bond_r,bond_l) = vx_bond_fixed_points(C_cell,D);
-        auto r_AL = vx_choose_fixed_point(
+        auto r_AL = loose ? bond_r : vx_choose_fixed_point(
             act_r,[&]{ return dominant(false,AL,act_r); },bond_r,D);
-        auto l_AR = vx_choose_fixed_point(
+        auto l_AR = loose ? bond_l : vx_choose_fixed_point(
             act_l,[&]{ return dominant(true,AR,act_l); },bond_l,D);
         // The eigensolver leaves the scale free; these close a normalized
         // state against the other side's exact (identity) fixed point, so
@@ -11141,13 +11226,15 @@ class Chain
             };
         auto solve_reg = [&](std::vector<std::vector<Cplx>> const& A, bool from_left,
                               std::vector<Cplx> const& fp,
-                              std::vector<Cplx> const& rhs)
+                              std::vector<Cplx> const& rhs,
+                              std::vector<Cplx> const& x0)
             {
             auto act = make_reg(A,from_left,fp);
-            if (D*D > vms_dense_solve_max_)
+            if (D*D > (loose ? vx_dense_eig_max_ : vms_dense_solve_max_))
                 {
                 bool ok=false;
-                auto sol = vx_bicgstab(act,rhs,D*D,1e-12,20*D*D,ok);
+                auto sol = vx_bicgstab_from(act,rhs,x0,D*D,
+                                            loose ? warm->rtol : 1e-12,20*D*D,ok);
                 if (ok) return sol;
                 // Fall through to the dense path rather than trust a
                 // non-converged iterate -- never less robust than before.
@@ -11155,8 +11242,10 @@ class Chain
             auto Mat = vx_build_linear_map(D,act);
             return vx_solve(Mat,D*D,rhs);
             };
-        GL0[_vms_F] = solve_reg(AL,true,r_AL,rhs_l);
-        GRlast[_vms_S] = solve_reg(AR,false,l_AR,rhs_r);
+        const std::vector<Cplx> none;
+        GL0[_vms_F] = solve_reg(AL,true,r_AL,rhs_l,warm ? warm->GL : none);
+        GRlast[_vms_S] = solve_reg(AR,false,l_AR,rhs_r,warm ? warm->GR : none);
+        if (warm) { warm->GL = GL0[_vms_F]; warm->GR = GRlast[_vms_S]; }
 
         VmsEnv env;
         env.GL.resize(n_uc);
@@ -11348,9 +11437,13 @@ class Chain
         double mismatch = 0.0;
         int it = 0;
         VmsEnv env;
+        // the inner solves follow the mismatch, GL and GR start from the last
+        VumpsInnerTolerance inner(tol,maxiter);
+        VumpsWarm warm;
         for (it=0; it<maxiter; ++it)
             {
-            env = vms_environments(AL,AR,rows,D,C[n_uc-1]);
+            warm.rtol = inner.rtol;
+            env = vms_environments(AL,AR,rows,D,C[n_uc-1],&warm);
             std::vector<std::vector<Cplx>> AC_new(n_uc), C_new(n_uc);
             for (int n=0;n<n_uc;++n)
                 {
@@ -11366,7 +11459,7 @@ class Chain
                 // `scale`).
                 AC_new[n] = vx_lanczos_ground_state(act_ac,AC[n],D*d*D,
                                                      niter_lanczos,1e-12,
-                                                     tol/10.0,hunit).second;
+                                                     inner.lanczos,hunit).second;
                 vx_align_phase(AC[n],AC_new[n]);
                 // H_C[n] lives on the bond to the RIGHT of site n: its left
                 // environment is the one left of site n+1, its right one is
@@ -11377,13 +11470,14 @@ class Chain
                     { return vms_h_c_action(X,GL_bond,env.GR[n],D); };
                 C_new[n] = vx_lanczos_ground_state(act_c,C[n],D*D,
                                                     niter_lanczos,1e-12,
-                                                    tol/10.0,hunit).second;
+                                                    inner.lanczos,hunit).second;
                 vx_align_phase(C[n],C_new[n]);
                 }
             mismatch = 0.0;
             for (int n=0;n<n_uc;++n)
                 mismatch = std::max(mismatch,
-                    vumps_gauge_mismatch(AC_new[n],C_new[n],AL[n],AR[n],D,rows[n].d));
+                    vumps_gauge_mismatch(AC_new[n],C_new[n],AL[n],AR[n],D,rows[n].d,
+                                         &C_new[(n-1+n_uc)%n_uc]));
             AC = AC_new; C = C_new;
             for (int n=0;n<n_uc;++n)
                 {
@@ -11391,13 +11485,14 @@ class Chain
                     AC[n],D,rows[n].d,C[(n-1+n_uc)%n_uc],C[n]);
                 AL[n] = alnew; AR[n] = arnew;
                 }
-            if (mismatch < tol) { converged = true; break; }
+            if (inner.update(mismatch)) { converged = true; break; }
             }
 
         // Refresh against the FINAL AL/AR -- what was built above reflects
         // this iteration's INPUT tensors, one update behind what is being
         // returned. Same reason the grouped single run does this.
-        env = vms_environments(AL,AR,rows,D,C[n_uc-1]);
+        warm.rtol = -1.0;
+        env = vms_environments(AL,AR,rows,D,C[n_uc-1],&warm);
         VmsRun out;
         out.AL=AL; out.AR=AR; out.C=C; out.AC=AC; out.env=env;
         out.e_cell=env.e_cell; out.mismatch=mismatch; out.converged=converged;
@@ -11418,11 +11513,6 @@ class Chain
         for (int d_cur=1; d_cur<D; d_cur*=2) ramp.push_back(d_cur);
         ramp.push_back(D);
 
-        auto better = [](VmsRun const& a, VmsRun const& b)
-            {
-            if (a.converged != b.converged) return a.converged;
-            return a.e_cell < b.e_cell;
-            };
         VmsRun best; bool have_best=false;
         VmsRun prev; bool have_prev=false; int prev_D=0;
 
@@ -11431,16 +11521,17 @@ class Chain
         // single failed attempt is not fatal while another one at the
         // same rung can still succeed.
         auto try_attempt = [&](int D_cur, int attempt, VmsRun const* init,
-                                VmsRun& local, bool& have_local)
+                                VumpsRung& rung, VmsRun& local, bool& have_local)
             {
             try
                 {
-                auto r = vms_single_run(rows,D_cur,tol,maxiter,niter_lanczos,
+                auto r = vms_single_run(rows,D_cur,rung.tol,rung.maxiter,niter_lanczos,
                                          init,rng,hunit);
                 if (verbose_)
                     println("vumps_ms D=",D_cur," attempt=",attempt,": e_cell=",
                             r.e_cell," converged=",r.converged);
-                if (!have_local || better(r,local)) { local=r; have_local=true; }
+                rung.done.push_back({r.e_cell,r.converged});
+                if (!have_local || rung.better(r,local)) { local=r; have_local=true; }
                 return true;
                 }
             catch (ITError const& e)
@@ -11465,8 +11556,9 @@ class Chain
         for (int D_cur : ramp)
             {
             int n_here = (D_cur==D) ? nrestarts : std::min(nrestarts,3);
+            VumpsRung rung(D_cur==D,tol,maxiter,hunit);
             VmsRun local; bool have_local=false;
-            for (int attempt=0; attempt<n_here; ++attempt)
+            for (int attempt=0; attempt<n_here && !rung.settled(); ++attempt)
                 {
                 // Attempt 0 of every rung after the first grows the
                 // previous rung's converged tensors into the new bond
@@ -11478,7 +11570,7 @@ class Chain
                 if (warm)
                     start = init_from(vms_grow_init(D_cur,prev_D,rows,
                                                      prev.AL,prev.AR,rng));
-                try_attempt(D_cur,attempt,warm ? &start : nullptr,local,have_local);
+                try_attempt(D_cur,attempt,warm ? &start : nullptr,rung,local,have_local);
                 }
             if (!have_local)
                 throw ITError("Chain::vms_ground_state: every attempt at D="+
@@ -11501,7 +11593,7 @@ class Chain
                     if (local.e_cell <= best.e_cell + margin) break;
                     VmsRun start = init_from(vms_grow_init(D_cur,prev_D,rows,
                                                             prev.AL,prev.AR,rng));
-                    try_attempt(D_cur,n_here+extra,&start,local,have_local);
+                    try_attempt(D_cur,n_here+extra,&start,rung,local,have_local);
                     }
                 }
 
@@ -11977,14 +12069,18 @@ class Chain
     // tensor A, from the left or from the right, P[X] = I*trace(conj(fp)@X).
     // Above vms_dense_solve_max_ the map is applied by site pushes,
     // O(D^3 d_g) per BiCGSTAB step and no (D,D,D,D) tensor; at or below it
-    // the matrix is formed anyway and vx_regularized_solve does it.
+    // the matrix is formed anyway and vx_regularized_solve does it. With
+    // rtol > 0, a loose solve, BiCGSTAB takes over above vx_dense_eig_max_;
+    // x0 is its start (empty for none).
     std::vector<Cplx>
     vumps_regularized_site_solve(std::vector<Cplx> const& A, int D, int d_g,
                                   bool from_left, std::vector<Cplx> const& fp,
-                                  std::vector<Cplx> const& rhs) const
+                                  std::vector<Cplx> const& rhs,
+                                  std::vector<Cplx> const& x0 = {},
+                                  double rtol = -1.0) const
         {
         std::vector<Cplx> I = vx_eye(D);
-        if (D*D <= vms_dense_solve_max_)
+        if (D*D <= (rtol > 0.0 ? vx_dense_eig_max_ : vms_dense_solve_max_))
             return vx_regularized_solve(D,Cplx(1.0,0.0),
                                          vx_op_transfer_matrix(A,D,d_g,A,false,{}),
                                          from_left,I,fp,rhs);
@@ -11998,7 +12094,8 @@ class Chain
             return out;
             };
         bool ok = false;
-        auto sol = vx_bicgstab(action,rhs,D*D,1e-12,20*D*D,ok);
+        auto sol = vx_bicgstab_from(action,rhs,x0,D*D,rtol > 0.0 ? rtol : 1e-12,
+                                    20*D*D,ok);
         if (ok) return sol;
         // The dense route rather than a non-converged iterate, as in
         // vx_regularized_solve.
@@ -12010,12 +12107,14 @@ class Chain
     std::vector<Cplx>
     vumps_solve_left_environment(std::vector<Cplx> const& AL, int D, int d_g,
                                   std::vector<Cplx> const& r_AL,
-                                  std::vector<Cplx> const& source_l, double e) const
+                                  std::vector<Cplx> const& source_l, double e,
+                                  std::vector<Cplx> const& x0 = {},
+                                  double rtol = -1.0) const
         {
         std::vector<Cplx> I = vx_eye(D);
         std::vector<Cplx> rhs((size_t)D*D);
         for (int k=0;k<D*D;++k) rhs[k] = source_l[k] - e*I[k];
-        return vumps_regularized_site_solve(AL,D,d_g,/*from_left=*/true,r_AL,rhs);
+        return vumps_regularized_site_solve(AL,D,d_g,/*from_left=*/true,r_AL,rhs,x0,rtol);
         }
 
     // GR -- mirror of vumps_solve_left_environment, C++ analogue of
@@ -12023,12 +12122,14 @@ class Chain
     std::vector<Cplx>
     vumps_solve_right_environment(std::vector<Cplx> const& AR, int D, int d_g,
                                    std::vector<Cplx> const& l_AR,
-                                   std::vector<Cplx> const& source_r, double e) const
+                                   std::vector<Cplx> const& source_r, double e,
+                                   std::vector<Cplx> const& x0 = {},
+                                   double rtol = -1.0) const
         {
         std::vector<Cplx> I = vx_eye(D);
         std::vector<Cplx> rhs((size_t)D*D);
         for (int k=0;k<D*D;++k) rhs[k] = source_r[k] - e*I[k];
-        return vumps_regularized_site_solve(AR,D,d_g,/*from_left=*/false,l_AR,rhs);
+        return vumps_regularized_site_solve(AR,D,d_g,/*from_left=*/false,l_AR,rhs,x0,rtol);
         }
 
     // [(mat_a,mat_b,Lvec_a,Rvec_b)] -- one per pending channel, built once
@@ -12774,12 +12875,14 @@ class Chain
     // pyitensor/vumps.py's own _gauge_mismatch (called with the SAME
     // (AL,AR) that were held fixed while solving for this AC/C -- see
     // that function's own docstring for why, not the freshly-refit
-    // vumps_update_AL_AR(AC,C) output).
+    // vumps_update_AL_AR(AC,C) output). In a cell of several sites C is the
+    // bond on the right of the site and C_left the one on its left.
     static double
     vumps_gauge_mismatch(std::vector<Cplx> const& AC, std::vector<Cplx> const& C,
                           std::vector<Cplx> const& AL, std::vector<Cplx> const& AR,
-                          int D, int d_g)
+                          int D, int d_g, std::vector<Cplx> const* C_left=nullptr)
         {
+        auto const& Cl = C_left ? *C_left : C;
         auto lhs1 = vumps_compose_AL_C(AL,C,D,d_g);
         std::vector<Cplx> lhs2((size_t)D*d_g*D,Cplx(0,0));
         for (int l=0;l<D;++l)
@@ -12787,7 +12890,7 @@ class Chain
         for (int r=0;r<D;++r)
             {
             Cplx acc(0,0);
-            for (int m=0;m<D;++m) acc += C[l*D+m]*AR[(m*d_g+p)*D+r];
+            for (int m=0;m<D;++m) acc += Cl[l*D+m]*AR[(m*d_g+p)*D+r];
             lhs2[(l*d_g+p)*D+r] = acc;
             }
         double norm_ac=0.0;
@@ -12813,18 +12916,22 @@ class Chain
     // vms_environments for the sequential path's identical treatment.
     // Empty keeps the pure eigensolver route (and every result
     // byte-identical to it).
+    //
+    // `warm`: as for vms_environments.
     VumpsEnv
     vumps_build_environments(std::vector<Cplx> const& AL, std::vector<Cplx> const& AR,
                               int D, int d_g, std::vector<Cplx> const& h1,
                               std::vector<PendingChan> const& pending,
-                              std::vector<Cplx> const& C = {}) const
+                              std::vector<Cplx> const& C = {},
+                              VumpsWarm* warm = nullptr) const
         {
+        const bool loose = warm && warm->rtol > 0.0 && !C.empty();
         // The transfer maps as (D,D,D,D) tensors only at or below
         // vms_dense_solve_max_ (D<=16); above it one application is a site
         // push, O(D^3 d_g), and no D^4 array exists.
         const bool dense = D*D <= vms_dense_solve_max_;
         std::vector<Cplx> E_AL, E_AR;
-        if (dense)
+        if (dense && !loose)
             {
             E_AL = vx_op_transfer_matrix(AL,D,d_g,AL,false,{});
             E_AR = vx_op_transfer_matrix(AR,D,d_g,AR,false,{});
@@ -12841,12 +12948,12 @@ class Chain
             };
         std::vector<Cplx> bond_r, bond_l;
         if (!C.empty()) std::tie(bond_r,bond_l) = vx_bond_fixed_points(C,D);
-        auto r_AL = vx_choose_fixed_point(
+        auto r_AL = loose ? bond_r : vx_choose_fixed_point(
             act_r,
             [&]{ return vx_hermitize(dense ? vx_dominant_right_fixed_point(E_AL,D).first
                                            : vx_action_fixed_point(act_r,D),D); },
             bond_r,D);
-        auto l_AR = vx_choose_fixed_point(
+        auto l_AR = loose ? bond_l : vx_choose_fixed_point(
             act_l,
             [&]{ return vx_hermitize(dense ? vx_dominant_left_fixed_point(E_AR,D).first
                                            : vx_action_fixed_point(act_l,D),D); },
@@ -12857,8 +12964,13 @@ class Chain
         double e_R = vumps_energy_source_from_right(AR,D,d_g,h1,pending,l_AR,source_r);
 
         VumpsEnv env;
-        env.GL = vumps_solve_left_environment(AL,D,d_g,r_AL,source_l,e_L);
-        env.GR = vumps_solve_right_environment(AR,D,d_g,l_AR,source_r,e_R);
+        const std::vector<Cplx> none;
+        double rtol = loose ? warm->rtol : -1.0;
+        env.GL = vumps_solve_left_environment(AL,D,d_g,r_AL,source_l,e_L,
+                                              warm ? warm->GL : none,rtol);
+        env.GR = vumps_solve_right_environment(AR,D,d_g,l_AR,source_r,e_R,
+                                               warm ? warm->GR : none,rtol);
+        if (warm) { warm->GL = env.GL; warm->GR = env.GR; }
         env.bond_envs = vumps_precompute_bond_environments(AL,AR,D,d_g,pending);
         env.e_cell = 0.5*(e_L+e_R);
         return env;
@@ -12880,9 +12992,13 @@ class Chain
 
         bool converged=false; double mismatch=0.0; int it=0;
         VumpsEnv env;
+        // the inner solves follow the mismatch, GL and GR start from the last
+        VumpsInnerTolerance inner(tol,maxiter);
+        VumpsWarm warm;
         for (it=0; it<maxiter; ++it)
             {
-            env = vumps_build_environments(AL,AR,D,d_g,h1,pending,C);
+            warm.rtol = inner.rtol;
+            env = vumps_build_environments(AL,AR,D,d_g,h1,pending,C,&warm);
 
             // Dense diagonalization below vx_dense_eig_max_, matrix-free
             // Lanczos above it -- see that constant's own comment for why
@@ -12906,7 +13022,7 @@ class Chain
                 // the mismatch below compares eigenVECTORS; and on `scale`,
                 // the Hamiltonian's unit the residual is measured in.
                 AC_new = vx_lanczos_ground_state(act,AC,n_ac,niter_lanczos,
-                                                  1e-12,tol/10.0,hunit).second;
+                                                  1e-12,inner.lanczos,hunit).second;
                 }
             vx_align_phase(AC,AC_new);
             int n_c = D*D;
@@ -12921,7 +13037,7 @@ class Chain
                 auto act = [&](std::vector<Cplx> const& X)
                     { return vumps_h_c_action(X,D,env.GL,env.GR,env.bond_envs); };
                 C_new = vx_lanczos_ground_state(act,C,n_c,niter_lanczos,
-                                                 1e-12,tol/10.0,hunit).second;
+                                                 1e-12,inner.lanczos,hunit).second;
                 }
             vx_align_phase(C,C_new);
 
@@ -12930,14 +13046,15 @@ class Chain
             AC = AC_new; C = C_new;
             auto [AL_new,AR_new] = vumps_update_AL_AR(AC,D,d_g,C);
             AL = AL_new; AR = AR_new;
-            if (mismatch < tol) { converged=true; break; }
+            if (inner.update(mismatch)) { converged=true; break; }
             }
 
         // GL/GR/e_cell above are one step stale (built from this
         // iteration's own INPUT AL/AR) -- refresh once more against the
         // FINAL AL/AR before returning, exactly like pyitensor's own
         // _vumps_single_run does at its own return point.
-        env = vumps_build_environments(AL,AR,D,d_g,h1,pending,C);
+        warm.rtol = -1.0;
+        env = vumps_build_environments(AL,AR,D,d_g,h1,pending,C,&warm);
 
         VumpsRunResult out;
         out.AL=AL; out.AR=AR; out.C=C; out.GL=env.GL; out.GR=env.GR;

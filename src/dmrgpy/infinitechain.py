@@ -435,9 +435,10 @@ class Infinite_Many_Body_Chain:
                                  # after it had physically converged -- right
                                  # at this etol. It is now |E| = 3.8 and
                                  # ~4e-15.
-        self.vumps_nrestarts = 4  # gs_method="vumps" only: independent
-                                   # random-restart attempts per bond
-                                   # dimension in VUMPS's own D-ramp -- see
+        self.vumps_nrestarts = 4  # gs_method="vumps" only: the largest
+                                   # number of attempts per bond dimension
+                                   # in VUMPS's own D-ramp (a rung stops
+                                   # when two converged ones agree), see
                                    # pyitensor.vumps.vumps_ground_state's
                                    # own docstring for why this matters
                                    # (single-attempt VUMPS from a random

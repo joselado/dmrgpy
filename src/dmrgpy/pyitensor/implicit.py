@@ -264,10 +264,14 @@ def _galerkin_sweep(x, psi, H, a0, c0, b0, d0, cutoff, maxdim, tol, krylov,
     splits)."""
     n = x.length()
     mixed = d0 != 0
+    lanczos = hermitian and c0 != 0
 
     def local(i, L, Lbra, R, Rbra, Lm, Lmb, Rm, Rmb, Lov, Rov):
-        matvec_h, order_in, shape, xflat = two_site_heff(L, Lbra, H, x, i,
-                                                          R, Rbra)
+        # the plan that never transposes the vector, for the Lanczos
+        # solves only: it moves results by rounding, and the non-Hermitian
+        # callers keep theirs to the bit
+        matvec_h, order_in, shape, xflat = two_site_heff(
+            L, Lbra, H, x, i, R, Rbra, in_place=lanczos)
         rhs = b0 * _local_overlap(Lov, Rov, psi, i, order_in)
         if mixed:
             s_i, s_j = [ind for ind in order_in if ind.hastags("Site")]
@@ -277,7 +281,7 @@ def _galerkin_sweep(x, psi, H, a0, c0, b0, d0, cutoff, maxdim, tol, krylov,
             rhs = rhs + d0 * _local_hpsi(Lm, Lmb, Rm, Rmb, H, psi, i,
                                          order_out)
 
-        if hermitian and c0 != 0:
+        if lanczos:
             # a0 + c0 H = -c0 (z - H) with z = -a0/c0
             theta, res, nmv = lanczos_fom(matvec_h, -a0 / c0, rhs / (-c0),
                                           xflat, tol=tol, maxiter=maxiter)

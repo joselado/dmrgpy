@@ -167,7 +167,9 @@ One VUMPS iteration, given the current (AL, AR, C):
 1. r_AL := AL's own fresh dominant right fixed point (AL is always exactly
    left-canonical by construction -- see step 5 -- so its own left fixed
    point is exactly I, but its right fixed point is a genuine eigenproblem,
-   generally != C C^dagger until convergence). l_AR mirrors this for AR.
+   generally != C C^dagger until convergence). l_AR mirrors this for AR. While
+   the inner solves are loose (see below) C C^dagger stands in for it: the
+   choice only shifts GL by a multiple of the identity (`_environments`).
 2. e := the current energy-density estimate, averaged from AL's own and AR's
    own one-step Hamiltonian content (`_energy_density_and_source_from_left`/
    `_right`) -- the two individually agree only once AL/AR become mutually
@@ -190,6 +192,10 @@ One VUMPS iteration, given the current (AL, AR, C):
 Convergence is measured as ||AC - AL@C|| + ||AC - C@AR|| (both -> 0 exactly
 at a true VUMPS fixed point, by construction of step 5 -- this is the
 standard "AC-C gauge mismatch" diagnostic most VUMPS implementations use).
+
+The inner solves of steps 3 and 4 run at a fraction of the last mismatch and
+start from the last iteration; the run ends only on an iteration that solved
+them at their final tolerance (`_InnerTolerance`).
 """
 
 import numpy as np
@@ -677,6 +683,194 @@ def _energy_density_and_source_from_right(AR, W, l_AR):
     e = float(np.trace(l_AR.conj() @ source_r).real)
     return e, source_r
 
+# -- the inner solves of one VUMPS iteration ---------------------------------
+
+# Tolerance of the inner solves (Lanczos, GL and GR) as a fraction of the
+# gauge mismatch of the last iteration, and its largest value. A Lanczos
+# residual eta leaves about 2.7*eta/gap in the mismatch, so the ratio has to
+# be well below the gap of H_AC and H_C; `_InnerTolerance` lowers it when the
+# mismatch stops falling.
+_INNER_RATIO = 1e-3
+_INNER_MAX = 1e-4
+# Iterations without a new lowest mismatch before the ratio is lowered.
+_INNER_STALL = 10
+
+# An intermediate rung of the D-ramp only makes the start of the next one:
+# its tolerance on the gauge mismatch (the energy error is quadratic in it).
+_RAMP_TOL = 1e-6
+# Mismatch below which an unconverged attempt of an intermediate rung may be
+# preferred to a converged one that lies higher.
+_RAMP_MISMATCH = 1e-2
+# Two attempts of a rung agree when their energies are this close, in units
+# of the Hamiltonian.
+_AGREE_TOL = 1e-9
+
+
+class _InnerTolerance:
+    """How tightly the next VUMPS iteration solves its inner problems.
+
+    `lanczos` is the residual tolerance of the two local solves. `rtol` is
+    the relative tolerance of the environments, or None in a tight iteration,
+    where every inner solve runs at its final tolerance and the fixed points
+    of the transfer matrices are certified. The last of `maxiter` iterations
+    is tight too. Only the mismatch of a tight iteration can end the run: a
+    Lanczos that is already below a loose tolerance hands back its start
+    vector, and AC and C that did not move read as converged whatever the
+    state is."""
+
+    def __init__(self, tol, maxiter):
+        self.tol = tol
+        self.left = maxiter
+        self.ratio = _INNER_RATIO
+        self.tight = maxiter <= 1
+        self.low, self.since = np.inf, 0
+        self.lanczos = self.rtol = None
+        self._set(np.inf)
+
+    def _set(self, mismatch):
+        eta = min(_INNER_MAX, self.ratio * mismatch)
+        self.lanczos = self.tol / 10.0 if self.tight else max(self.tol / 10.0, eta)
+        self.rtol = None if self.tight else max(idmrg_exc._ITERATIVE_SOLVE_RTOL, eta)
+
+    def update(self, mismatch):
+        """Take the mismatch of the iteration just done; True when the run
+        has converged."""
+        if self.tight and mismatch < self.tol:
+            return True
+        # below the tolerance of the solves that gave it, a mismatch says
+        # nothing: ask again with a tight iteration
+        blind = not self.tight and mismatch <= self.lanczos
+        self.left -= 1
+        self.tight = blind or self.left <= 1 or mismatch <= 10 * self.tol
+        if not blind:
+            if mismatch < self.low:
+                self.low, self.since = mismatch, 0
+            else:
+                self.since += 1
+                if self.since >= _INNER_STALL:
+                    self.ratio *= 0.1
+                    self.low, self.since = mismatch, 0
+        self._set(mismatch)
+        return False
+
+
+def _gmres(action, b, x0, rtol, restart=100, cycles=50):
+    """`x` with `||b - action(x)|| <= rtol*||b||` for a flat complex `b`, by
+    restarted GMRES from the start `x0`, or None when it stagnates. The
+    residual returned on is the true one, down to its rounding floor."""
+    bnorm = np.linalg.norm(b)
+    if bnorm == 0.0:
+        return np.zeros_like(b)
+    x, r = np.zeros_like(b), b
+    if x0 is not None:
+        r0 = b - action(x0)
+        if np.linalg.norm(r0) < bnorm:
+            x, r = x0, r0
+    n = b.size
+    m = min(n, restart)
+    beta = np.linalg.norm(r)
+    for _ in range(cycles):
+        target = max(rtol * bnorm, 1e-14 * (bnorm + np.linalg.norm(x)))
+        if not np.isfinite(beta):
+            return None
+        if beta <= target:
+            return x
+        V = np.empty((m + 1, n), dtype=complex)
+        H = np.zeros((m + 1, m), dtype=complex)
+        # c is the row vector with c @ H = 0 and c[0] = 1, so the least
+        # squares residual after k steps is beta/||c||
+        c = np.zeros(m + 1, dtype=complex)
+        V[0], c[0] = r / beta, 1.0
+        k = 0
+        while k < m:
+            w = action(V[k])
+            wnorm = np.linalg.norm(w)
+            for _pass in range(2):
+                h = V[:k + 1].conj() @ w
+                w = w - h @ V[:k + 1]
+                H[:k + 1, k] += h
+            h_next = np.linalg.norm(w)
+            k += 1
+            if not h_next > 1e-15 * wnorm:
+                break  # the Krylov space is invariant: exact solution
+            H[k, k - 1] = h_next
+            V[k] = w / h_next
+            c[k] = -(c[:k] @ H[:k, k - 1]) / h_next
+            if beta <= 0.5 * target * np.linalg.norm(c[:k + 1]):
+                break
+        rhs = np.zeros(k + 1, dtype=complex)
+        rhs[0] = beta
+        y = np.linalg.lstsq(H[:k + 1, :k], rhs, rcond=None)[0]
+        x = x + y @ V[:k]
+        r = b - action(x)
+        old, beta = beta, np.linalg.norm(r)
+        if not beta < 0.9 * old:
+            # no progress: accept only at the rounding floor
+            floor = max(rtol * bnorm, 1e-14 * (bnorm + np.linalg.norm(x)))
+            return x if beta <= floor else None
+    return None
+
+
+def _solve_environment_map(D, action, rhs, x0=None, rtol=None):
+    """`action(X) = rhs` for one environment, a (D,D) matrix: dense at the
+    sizes `idmrg_exc._solve_linear_map` takes as dense, GMRES from `x0` to
+    the relative residual `rtol` above them (None is the final tolerance),
+    and the dense solve when GMRES stagnates."""
+    if D * D <= idmrg_exc._DENSE_SOLVE_MAX:
+        return idmrg_exc._solve_linear_map(D, action, rhs)
+    x = _gmres(lambda v: action(v.reshape(D, D)).reshape(-1), rhs.reshape(-1),
+               None if x0 is None else x0.reshape(-1),
+               idmrg_exc._ITERATIVE_SOLVE_RTOL if rtol is None else rtol)
+    if x is not None:
+        return x.reshape(D, D)
+    Mat = idmrg_exc._dense_linear_map(D, action)
+    return np.linalg.solve(Mat, rhs.reshape(-1)).reshape(D, D)
+
+
+# -- the attempts of one rung of the D-ramp ----------------------------------
+
+def _rung_settings(final, tol, maxiter):
+    """`(tol, maxiter)` of the attempts of one rung: the caller's at the
+    target bond dimension, looser and half as long on the way there."""
+    if final:
+        return tol, maxiter
+    return max(tol, _RAMP_TOL), max(maxiter // 2, min(maxiter, 50))
+
+
+def _rung_settled(attempts, unit):
+    """True when no further attempt of a rung is needed: two converged
+    attempts share the lowest energy of the rung. `attempts` holds one
+    `(energy, converged)` per attempt.
+
+    The first attempt of a rung is warm-started and can converge to a saddle
+    (an easy-axis Heisenberg chain, 3e-4 above the minimum at D=4), so one
+    converged attempt is not enough, and neither is a converged pair above
+    another attempt. At most one of the two is the warm start."""
+    if not attempts:
+        return False
+    low = min(e for e, _conv in attempts) + _AGREE_TOL * unit
+    return sum(1 for e, conv in attempts if conv and e <= low) >= 2
+
+
+def _better_attempt(a, b, final, unit):
+    """True when attempt `a` is preferred to `b`, each `(energy, converged,
+    mismatch)`.
+
+    At the target bond dimension a converged attempt wins over one that is
+    not, then the lower energy. On the way there the state is only a start
+    for the next rung, so a lower energy wins over convergence, as long as
+    the mismatch is below `_RAMP_MISMATCH`: the energy of a uniform state is
+    variational whether or not the run converged, but it is read with fixed
+    points that a state far from the mixed gauge may not have."""
+    (e_a, conv_a, mis_a), (e_b, conv_b, mis_b) = a, b
+    if conv_a != conv_b:
+        gain = (e_b - e_a) if conv_b else (e_a - e_b)
+        mis = mis_a if conv_b else mis_b
+        if final or not (gain > _AGREE_TOL * unit and mis < _RAMP_MISMATCH):
+            return conv_a
+    return e_a < e_b
+
+
 
 def _transfer_action(A, side):
     """`X -> T_A[X]`, the operator-free transfer of the single tensor `A`
@@ -698,7 +892,7 @@ def _transfer_action(A, side):
     return lambda X: apply(A, None, X)
 
 
-def _solve_left_environment(AL, W, r_AL, source_l, e):
+def _solve_left_environment(AL, W, r_AL, source_l, e, x0=None, rtol=None):
     """GL: solves (I - T_AL^L + P^L)[GL] = source_l - e*I, T_AL^L[X] =
     apply_transfer_from_left(E_id(AL,AL), X), P^L[X] = I*trace(conj(r_AL)@X)
     -- the same style of regularized (I-T+projector) fixed-point solve
@@ -728,7 +922,10 @@ def _solve_left_environment(AL, W, r_AL, source_l, e):
     AL/AR become mutually consistent, so the shared average fed GL a
     nonzero-null-component RHS every iteration, injecting exactly the
     runaway/oscillatory behavior described above. Using each side's own e
-    (this function's current form) resolved it."""
+    (this function's current form) resolved it.
+
+    `x0`, `rtol`: start and relative tolerance of the solve
+    (`_solve_environment_map`)."""
     D = AL.shape[0]
     I = np.eye(D, dtype=complex)
     transfer = _transfer_action(AL, "left")
@@ -736,10 +933,10 @@ def _solve_left_environment(AL, W, r_AL, source_l, e):
     def left_action(X):
         return X - transfer(X) + I * np.trace(r_AL.conj() @ X)
 
-    return idmrg_exc._solve_linear_map(D, left_action, source_l - e * I)
+    return _solve_environment_map(D, left_action, source_l - e * I, x0, rtol)
 
 
-def _solve_right_environment(AR, W, l_AR, source_r, e):
+def _solve_right_environment(AR, W, l_AR, source_r, e, x0=None, rtol=None):
     """Mirror of `_solve_left_environment`: GR from AR (r=I always),
     regularized against AR's own fresh dominant left fixed point l_AR (the
     conjugate on l_AR is required, mirroring `_solve_left_environment`'s
@@ -751,7 +948,7 @@ def _solve_right_environment(AR, W, l_AR, source_r, e):
     def right_action(X):
         return X - transfer(X) + I * np.trace(l_AR.conj() @ X)
 
-    return idmrg_exc._solve_linear_map(D, right_action, source_r - e * I)
+    return _solve_environment_map(D, right_action, source_r - e * I, x0, rtol)
 
 
 def _precompute_bond_environments(AL, AR, pending):
@@ -1017,7 +1214,7 @@ def _transfer_fixed_points(AL, AR, C=None):
     return r_AL, l_AR
 
 
-def _environments(AL, AR, W, pending, C=None):
+def _environments(AL, AR, W, pending, C=None, rtol=None, warm=None):
     """(GL, GR, e_cell, bond_envs) from the current (AL, AR) -- the full
     per-iteration environment build (steps 1-3 of this module's own
     docstring), factored out so `vumps_ground_state` can call it once per
@@ -1032,8 +1229,24 @@ def _environments(AL, AR, W, pending, C=None):
     to `_transfer_fixed_points` as the fallback the state itself names when
     the transfer matrix's dominant fixed point comes out degenerate -- see
     that function. Optional only so a caller holding AL/AR but no C can
-    still ask for the environments and get the eigensolver's error."""
-    r_AL, l_AR = _transfer_fixed_points(AL, AR, C=C)
+    still ask for the environments and get the eigensolver's error.
+
+    `rtol` is None for the final tolerance, or the relative tolerance of a
+    loose iteration. That one closes with the bond candidates of `C` as they
+    are, without an eigensolve: AL and AR are exact isometries, so I is an
+    exact fixed point of the map GL (GR) is solved with, and another
+    projector with trace(r)=1 only adds a multiple of I to it. That shifts
+    H_AC and H_C by a number and leaves their eigenvectors alone; only the
+    returned `e_cell` is then an estimate. `warm` is a dict with the GL and
+    GR of the last iteration, the starts of the two solves, updated here."""
+    if rtol is not None and C is not None:
+        r_AL, l_AR = _bond_fixed_point_candidates(C)
+    else:
+        r_AL = l_AR = None
+    if r_AL is None:
+        r_AL, l_AR = _transfer_fixed_points(AL, AR, C=C)
+    if warm is None:
+        warm = {}
 
     e_L, source_l = _energy_density_and_source_from_left(AL, W, r_AL)
     e_R, source_r = _energy_density_and_source_from_right(AR, W, l_AR)
@@ -1047,8 +1260,11 @@ def _environments(AL, AR, W, pending, C=None):
     # still their average -- a reasonable single-number summary once AL/AR
     # are close to mutually consistent, meaningless as a regularization
     # target beforehand.
-    GL = _solve_left_environment(AL, W, r_AL, source_l, e_L)
-    GR = _solve_right_environment(AR, W, l_AR, source_r, e_R)
+    GL = _solve_left_environment(AL, W, r_AL, source_l, e_L,
+                                x0=warm.get("GL"), rtol=rtol)
+    GR = _solve_right_environment(AR, W, l_AR, source_r, e_R,
+                                 x0=warm.get("GR"), rtol=rtol)
+    warm["GL"], warm["GR"] = GL, GR
     bond_envs = _precompute_bond_environments(AL, AR, pending)
     e_cell = 0.5 * (e_L + e_R)
     return GL, GR, e_cell, bond_envs
@@ -1143,11 +1359,13 @@ def vumps_ground_state(site_types, h_intra_op, h_inter_op, n_uc, D,
     (impossible for the true variational optimum, whose energy can only
     improve as D grows) -- i.e. genuinely stuck in a bad basin, not merely
     slow to converge, and this got WORSE (not better) at larger D from a
-    random start. `nrestarts` attempts (one warm-started from the previous
-    step, the rest random) are tried at each intermediate D' (capped at 3,
-    warm-starting already does most of the work there) and, in full, at the
-    final target D -- keeping the best across all of them (preferring
-    converged over non-converged, then lowest `e0`; a mid-iteration AL/AR
+    random start. Up to `nrestarts` attempts (one warm-started from the
+    previous step, the rest random) are tried at the target D and up to 3 at
+    each intermediate D', which also runs at a looser tolerance and half the
+    iterations (`_rung_settings`). A step ends early once two converged
+    attempts share its lowest energy (`_rung_settled`). The best of them is
+    kept (`_better_attempt`: at the target, converged over non-converged,
+    then lowest `e0`; a mid-iteration AL/AR
     can transiently hit a (near-)degenerate transfer-matrix spectrum,
     idmrg._dominant_right_fixed_point's own guard -- confirmed directly on
     a gapless Heisenberg chain, whose own SU(2) symmetry makes this a real,
@@ -1217,12 +1435,12 @@ def vumps_ground_state(site_types, h_intra_op, h_inter_op, n_uc, D,
     pending = idmrg_exc._pending_channels(W)
     h1 = idmrg_exc._onsite_matrix(W)
 
-    def one_attempt(D_cur, init):
+    def one_attempt(D_cur, init, tol, maxiter):
         try:
             result = _vumps_single_run(sites_uc, n_uc, D_cur, d_g, W, pending, h1,
                                         tol, maxiter, niter_lanczos, verbose, init=init,
                                         hunit=hunit)
-        except RuntimeError as exc:
+        except (RuntimeError, np.linalg.LinAlgError) as exc:
             if verbose:
                 print("vumps D={} attempt: failed ({})".format(D_cur, exc))
             return None
@@ -1231,16 +1449,17 @@ def vumps_ground_state(site_types, h_intra_op, h_inter_op, n_uc, D,
                 D_cur, result.e0, result.converged))
         return result
 
-    def pick_better(a, b):
-        """a if a is a better VUMPSResult than b (converged preferred,
-        then lower e0), else b. Either may be None."""
+    def key(res):
+        return res.e_cell, res.converged, res.gauge_mismatch
+
+    def pick_better(a, b, final):
+        """The better of two VUMPSResults (`_better_attempt`). Either may be
+        None."""
         if a is None:
             return b
         if b is None:
             return a
-        if a.converged != b.converged:
-            return a if a.converged else b
-        return a if a.e0 < b.e0 else b
+        return a if _better_attempt(key(a), key(b), final, hunit) else b
 
     def warm_start(prev, D_cur):
         """The ramp's first attempt at D_cur, grown from the previous
@@ -1264,12 +1483,19 @@ def vumps_ground_state(site_types, h_intra_op, h_inter_op, n_uc, D,
     prev_AL = prev_AR = None
     best_e0_so_far = None
     for D_cur in _d_ramp(D):
-        n_here = nrestarts if D_cur == D else min(nrestarts, 3)
-        local_best = None
+        final = D_cur == D
+        n_here = nrestarts if final else min(nrestarts, 3)
+        tol_here, maxiter_here = _rung_settings(final, tol, maxiter)
+        local_best, done = None, []
         for attempt_i in range(n_here):
+            if _rung_settled(done, hunit):
+                break
             init = (warm_start(prev_result, D_cur)
                     if attempt_i == 0 and prev_result is not None else None)
-            local_best = pick_better(one_attempt(D_cur, init), local_best)
+            res = one_attempt(D_cur, init, tol_here, maxiter_here)
+            if res is not None:
+                done.append((res.e_cell, res.converged))
+            local_best = pick_better(res, local_best, final)
         if local_best is None:
             raise RuntimeError(
                 "vumps_ground_state: every attempt at D={} failed (degenerate "
@@ -1304,7 +1530,9 @@ def vumps_ground_state(site_types, h_intra_op, h_inter_op, n_uc, D,
                     break
                 init = (_grow_initial_state(D_cur, d_g, prev_AL, prev_AR)
                         if prev_AL is not None else None)
-                local_best = pick_better(one_attempt(D_cur, init), local_best)
+                local_best = pick_better(
+                    one_attempt(D_cur, init, tol_here, maxiter_here),
+                    local_best, final)
         prev_result = local_best
         prev_AL, prev_AR = local_best.AL, local_best.AR
         best_e0_so_far = (local_best.e0 if best_e0_so_far is None
@@ -1356,13 +1584,17 @@ def _vumps_single_run(sites_uc, n_uc, D, d_g, W, pending, h1,
     mismatch = None
     dim_ac = D * d_g * D
     it = 0
+    # The tolerance of the inner solves follows the mismatch, and GL/GR start
+    # from those of the last iteration.
+    inner, warm = _InnerTolerance(tol, maxiter), {}
     for it in range(maxiter):
         # C goes along: AL/AR were fitted from (AC, C) by the previous
         # iteration's `_update_AL_AR` (and satisfy AL C = AC = C AR exactly
         # at iteration 0), so this C is the bond matrix of THIS gauge and
         # names its transfer matrices' fixed points -- see
         # `_transfer_fixed_points` for why that matters at redundant D.
-        GL, GR, e_cell, bond_envs = _environments(AL, AR, W, pending, C=C)
+        GL, GR, e_cell, bond_envs = _environments(
+            AL, AR, W, pending, C=C, rtol=inner.rtol, warm=warm)
 
         def matvec_ac(x, GL=GL, GR=GR, bond_envs=bond_envs):
             X = x.reshape(D, d_g, D)
@@ -1377,7 +1609,7 @@ def _vumps_single_run(sites_uc, n_uc, D, d_g, W, pending, h1,
         # docstring for the measurement.
         _lam_ac, ac_vec = _lanczos_ground_state(
             matvec_ac, AC.reshape(-1), niter=min(niter_lanczos, dim_ac),
-            residual_tol=tol / 10.0, scale=hunit)
+            residual_tol=inner.lanczos, scale=hunit)
         AC_new = ac_vec.reshape(D, d_g, D)
 
         def matvec_c(x, GL=GL, GR=GR, bond_envs=bond_envs):
@@ -1386,7 +1618,7 @@ def _vumps_single_run(sites_uc, n_uc, D, d_g, W, pending, h1,
 
         _lam_c, c_vec = _lanczos_ground_state(
             matvec_c, C.reshape(-1), niter=min(niter_lanczos, D * D),
-            residual_tol=tol / 10.0, scale=hunit)
+            residual_tol=inner.lanczos, scale=hunit)
         C_new = c_vec.reshape(D, D)
 
         # An eigenvector is only defined up to a phase, and AC and C were
@@ -1421,7 +1653,7 @@ def _vumps_single_run(sites_uc, n_uc, D, d_g, W, pending, h1,
 
         AC, C = AC_new, C_new
         AL, AR = _update_AL_AR(AC, C)
-        if mismatch < tol:
+        if inner.update(mismatch):
             converged = True
             break
 
@@ -1435,7 +1667,7 @@ def _vumps_single_run(sites_uc, n_uc, D, d_g, W, pending, h1,
     # `_environments`' own docstring) -- refresh them once more here so
     # the returned VUMPSResult's GL/GR/e0 are consistent with its own
     # AL/AR/C/AC, not the previous iteration's.
-    GL, GR, e_cell, _bond_envs = _environments(AL, AR, W, pending, C=C)
+    GL, GR, e_cell, _bond_envs = _environments(AL, AR, W, pending, C=C, warm=warm)
 
     return VUMPSResult(sites_uc, n_uc, D, d_g, AL, AR, C, AC, GL, GR, W,
                         e_cell, converged, it + 1, mismatch)

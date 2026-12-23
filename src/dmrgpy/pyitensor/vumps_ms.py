@@ -95,7 +95,9 @@ from . import idmrg
 from . import idmrg_excitations as idmrg_exc
 from .dmrg import _lanczos_ground_state
 from .idmrg_excitations import _F_IDX, _S_IDX
-from .vumps import _null_space_left, _null_space_right
+from .vumps import (_better_attempt, _InnerTolerance, _null_space_left,
+                    _null_space_right, _rung_settings, _rung_settled,
+                    _solve_environment_map)
 
 
 # -- transfer primitives -----------------------------------------------------
@@ -225,7 +227,8 @@ def _cell_transfer_action_right(Y, AR_list):
     return Y
 
 
-def _solve_left_environment_cell(AL_list, r_AL, source, e, D):
+def _solve_left_environment_cell(AL_list, r_AL, source, e, D, x0=None,
+                                  rtol=None):
     """`GL[F]`: solves `(I - T_cell + P)[G] = source - e*I` with
     `P[X] = I*trace(conj(r_AL) @ X)`.
 
@@ -238,17 +241,19 @@ def _solve_left_environment_cell(AL_list, r_AL, source, e, D):
     side's -- a shared regularization target leaves the right-hand side
     with a nonzero component along the null direction `P` exists to remove,
     which showed up as an exact period-2 limit cycle. See that function's
-    docstring for both."""
+    docstring for both. `x0`, `rtol`: start and relative tolerance of the
+    solve (`vumps._solve_environment_map`)."""
     I = np.eye(D, dtype=complex)
 
     def action(X):
         return (X - _cell_transfer_action_left(X, AL_list)
                 + I * np.trace(r_AL.conj() @ X))
 
-    return idmrg_exc._solve_linear_map(D, action, source - e * I)
+    return _solve_environment_map(D, action, source - e * I, x0, rtol)
 
 
-def _solve_right_environment_cell(AR_list, l_AR, source, e, D):
+def _solve_right_environment_cell(AR_list, l_AR, source, e, D, x0=None,
+                                   rtol=None):
     """Mirror of `_solve_left_environment_cell`."""
     I = np.eye(D, dtype=complex)
 
@@ -256,7 +261,7 @@ def _solve_right_environment_cell(AR_list, l_AR, source, e, D):
         return (X - _cell_transfer_action_right(X, AR_list)
                 + I * np.trace(l_AR.conj() @ X))
 
-    return idmrg_exc._solve_linear_map(D, action, source - e * I)
+    return _solve_environment_map(D, action, source - e * I, x0, rtol)
 
 
 def _trace_normalized_hermitian(M, caller):
@@ -463,7 +468,8 @@ def _cell_fixed_points(AL_list, AR_list, D, C_cell=None):
     return r_AL, l_AR
 
 
-def environments(AL_list, AR_list, W_list, D, C_cell=None):
+def environments(AL_list, AR_list, W_list, D, C_cell=None, rtol=None,
+                 warm=None):
     """`(GL, GR, e_cell)` -- the per-bond channel-resolved environments for
     the whole cell, and the energy density per unit cell.
 
@@ -478,10 +484,20 @@ def environments(AL_list, AR_list, W_list, D, C_cell=None):
     itself names when the transfer matrix's dominant fixed point comes out
     ambiguous -- see that function and `_bond_fixed_points`. Optional only
     so a caller holding AL/AR but no C (a subspace-expansion check, say)
-    can still ask for the environments and get the eigensolver's error."""
+    can still ask for the environments and get the eigensolver's error.
+
+    `rtol`, `warm`: a loose iteration closes with the bond candidates of
+    `C_cell` as they are and starts its two solves from those of the last
+    iteration, as `vumps._environments` does and for the reason given
+    there."""
     Dw = W_list[0].shape[0]
     n_uc = len(W_list)
-    r_AL, l_AR = _cell_fixed_points(AL_list, AR_list, D, C_cell=C_cell)
+    if rtol is not None and C_cell is not None:
+        r_AL, l_AR = _bond_fixed_points(C_cell)
+    else:
+        r_AL, l_AR = _cell_fixed_points(AL_list, AR_list, D, C_cell=C_cell)
+    if warm is None:
+        warm = {}
 
     GL0, src_l = _nilpotent_channels_left(AL_list, W_list, D, Dw)
     GRlast, src_r = _nilpotent_channels_right(AR_list, W_list, D, Dw)
@@ -489,9 +505,12 @@ def environments(AL_list, AR_list, W_list, D, C_cell=None):
     e_L = float(np.trace(r_AL.conj() @ src_l).real)
     e_R = float(np.trace(l_AR.conj() @ src_r).real)
     GL0 = GL0.copy()
-    GL0[_F_IDX] = _solve_left_environment_cell(AL_list, r_AL, src_l, e_L, D)
+    GL0[_F_IDX] = _solve_left_environment_cell(
+        AL_list, r_AL, src_l, e_L, D, x0=warm.get("GL"), rtol=rtol)
     GRlast = GRlast.copy()
-    GRlast[_S_IDX] = _solve_right_environment_cell(AR_list, l_AR, src_r, e_R, D)
+    GRlast[_S_IDX] = _solve_right_environment_cell(
+        AR_list, l_AR, src_r, e_R, D, x0=warm.get("GR"), rtol=rtol)
+    warm["GL"], warm["GR"] = GL0[_F_IDX], GRlast[_S_IDX]
 
     GL = [GL0]
     for n in range(n_uc - 1):
@@ -874,12 +893,15 @@ def single_run(W_list, dims, D, tol, maxiter, niter_lanczos, init=None,
     converged, mismatch, it = False, float('inf'), 0
     GL = GR = None
     e_cell = 0.0
+    # the inner solves follow the mismatch, as in vumps._vumps_single_run
+    inner, warm = _InnerTolerance(tol, maxiter), {}
     for it in range(maxiter):
         # C[n_uc-1] is the cell BOUNDARY bond -- by periodicity both the
         # cell's right edge (where r_AL lives) and its left edge (where
         # l_AR does) -- and is passed as the fixed points to fall back on
         # when the eigensolver's are ambiguous. See _bond_fixed_points.
-        GL, GR, e_cell = environments(AL, AR, W_list, D, C_cell=C[n_uc - 1])
+        GL, GR, e_cell = environments(AL, AR, W_list, D, C_cell=C[n_uc - 1],
+                                      rtol=inner.rtol, warm=warm)
 
         AC_new, C_new = [None] * n_uc, [None] * n_uc
         for n in range(n_uc):
@@ -894,7 +916,7 @@ def single_run(W_list, dims, D, tol, maxiter, niter_lanczos, init=None,
             # `_lanczos_ground_state`'s own docstring.
             _e, v = _lanczos_ground_state(_hac, AC[n].reshape(-1),
                                            niter=niter_lanczos,
-                                           residual_tol=tol / 10.0,
+                                           residual_tol=inner.lanczos,
                                            scale=hunit)
             AC_new[n] = v.reshape(D, dims[n], D)
             # ... and the same sign alignment: each solve is warm-started
@@ -913,7 +935,7 @@ def single_run(W_list, dims, D, tol, maxiter, niter_lanczos, init=None,
                 return h_c_action(x.reshape(D, D), GL_bond, GR[n]).reshape(-1)
             _e2, vc = _lanczos_ground_state(_hc, C[n].reshape(-1),
                                              niter=niter_lanczos,
-                                             residual_tol=tol / 10.0,
+                                             residual_tol=inner.lanczos,
                                              scale=hunit)
             C_new[n] = vc.reshape(D, D)
             if np.vdot(C[n], C_new[n]).real < 0:
@@ -923,7 +945,7 @@ def single_run(W_list, dims, D, tol, maxiter, niter_lanczos, init=None,
         AC, C = AC_new, C_new
         for n in range(n_uc):
             AL[n], AR[n] = update_AL_AR(AC[n], C[(n - 1) % n_uc], C[n])
-        if mismatch < tol:
+        if inner.update(mismatch):
             converged = True
             break
 
@@ -931,7 +953,8 @@ def single_run(W_list, dims, D, tol, maxiter, niter_lanczos, init=None,
     # were built from this iteration's INPUT tensors, one update behind
     # what is being returned. Same reason vumps.py's own single run does a
     # final `_environments` call after its loop.
-    GL, GR, e_cell = environments(AL, AR, W_list, D, C_cell=C[n_uc - 1])
+    GL, GR, e_cell = environments(AL, AR, W_list, D, C_cell=C[n_uc - 1],
+                                  warm=warm)
     return dict(AL=AL, AR=AR, C=C, AC=AC, GL=GL, GR=GR, e_cell=e_cell,
                 converged=converged, niter=min(it + 1, maxiter),
                 mismatch=mismatch)
@@ -955,8 +978,9 @@ def ground_state(W_list, dims, D, tol=1e-10, maxiter=800, niter_lanczos=40,
                   nrestarts=4, verbose=False, rng=None, hunit=None):
     """Sequential multi-site VUMPS with the same restart/D-ramp discipline
     `vumps.py`'s own driver uses -- warm-start each rung of the ramp from
-    the previous one, try `nrestarts` attempts per rung, keep the best
-    (converged beats non-converged, then lowest energy), and spend a
+    the previous one, try up to `nrestarts` attempts per rung (3 below the
+    target `D`, fewer once `vumps._rung_settled`), keep the best
+    (`vumps._better_attempt`), and spend a
     bounded extra budget if a larger `D` came out ABOVE an already-known
     smaller-`D` energy, which the variational principle forbids and which
     is a real, reachable outcome of a restart search rather than a
@@ -973,9 +997,10 @@ def ground_state(W_list, dims, D, tol=1e-10, maxiter=800, niter_lanczos=40,
     # an energy margin, so below unit scale in the Hamiltonian's unit: an
     # absolute 1e-6 could never fire below units of about 1e-6 (2026-09-25b
     # audit, finding 24, by reading); the old 1e-6 at a unit of 1 or more
-    margin = 1e-6 * min(1.0, hunit if hunit is not None else 1.0)
+    unit = hunit if hunit is not None else 1.0
+    margin = 1e-6 * min(1.0, unit)
 
-    def attempt(D_cur, init):
+    def attempt(D_cur, init, tol, maxiter):
         try:
             return single_run(W_list, dims, D_cur, tol, maxiter,
                                niter_lanczos, init=init, rng=rng, hunit=hunit)
@@ -987,24 +1012,32 @@ def ground_state(W_list, dims, D, tol=1e-10, maxiter=800, niter_lanczos=40,
                 print("vumps_ms D={} attempt failed: {!r}".format(D_cur, exc))
             return None
 
-    def better(a, b):
+    def key(res):
+        return res["e_cell"], res["converged"], res["mismatch"]
+
+    def better(a, b, final):
         if a is None:
             return b
         if b is None:
             return a
-        if a["converged"] != b["converged"]:
-            return a if a["converged"] else b
-        return a if a["e_cell"] < b["e_cell"] else b
+        return a if _better_attempt(key(a), key(b), final, unit) else b
 
     best, prev, best_e = None, None, None
     for D_cur in _d_ramp(D):
-        n_here = nrestarts if D_cur == D else min(nrestarts, 3)
-        local = None
+        final = D_cur == D
+        n_here = nrestarts if final else min(nrestarts, 3)
+        settings = _rung_settings(final, tol, maxiter)
+        local, done = None, []
         for i in range(n_here):
+            if _rung_settled(done, unit):
+                break
             init = None
             if i == 0 and prev is not None:
                 init = _warm_start(prev, W_list, dims, D_cur, rng)
-            local = better(attempt(D_cur, init), local)
+            res = attempt(D_cur, init, *settings)
+            if res is not None:
+                done.append((res["e_cell"], res["converged"]))
+            local = better(res, local, final)
         if local is None:
             raise RuntimeError(
                 "vumps_ms.ground_state: every attempt at D={} failed -- try "
@@ -1016,7 +1049,7 @@ def ground_state(W_list, dims, D, tol=1e-10, maxiter=800, niter_lanczos=40,
                 init = (grow_initial_state(D_cur, dims, prev["AL"], prev["AR"],
                                             prev["C"], rng)
                         if prev is not None else None)
-                local = better(attempt(D_cur, init), local)
+                local = better(attempt(D_cur, init, *settings), local, final)
         if verbose:
             print("vumps_ms D={}: e_cell={} converged={}".format(
                 D_cur, local["e_cell"], local["converged"]))
