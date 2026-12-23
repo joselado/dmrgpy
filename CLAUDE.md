@@ -320,16 +320,17 @@ correlators and real-time evolution), `non-hermitian.md`, `thermal.md`
 (Kondo, NRG and ESR-STM). Open that file and the finding before undoing a
 rule, by hand if the session reads with `cat` or `sed`.
 
-## Hard problems go to Fable
+## Hard problems stay on Opus
 
-When a task feels too hard for Opus, say so and suggest giving it to a
-Fable agent (the Agent tool with `model: "fable"`), rather than pushing on
-or settling for a weaker answer (the author, 2026-11-26: "if something
-feel too hard for opus, suggest giving it to fable"). Typical cases are a
-derivation that decides a threshold or a bound, a numerical failure with
-no clear mechanism, and the design of a new algorithm. The suggestion
-names the task and its cost; the author decides. Such an agent keeps the
-usual cap of at most three Python processes at once across all agents.
+Opus is used for every task, also the hardest ones, locked by the author on
+2026-12-24 ("lock that from now on we use opus also for the hardest tasks").
+It replaces the rule of 2026-11-26 that suggested Fable for them. Every
+Agent call and every `agent()` of a workflow passes `model: "opus"`. For a
+derivation that decides a threshold or a bound, a numerical failure with no
+clear mechanism, or the design of a new algorithm that resists a first
+attempt, a second Opus agent takes it from the start, without the conclusion
+of the first one, and what stays open is said plainly to the author. The
+usual cap of at most three Python processes at once across all agents holds.
 
 ## Package-wide principles (the author, 2026-12-01)
 
