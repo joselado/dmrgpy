@@ -59,6 +59,21 @@ def _sector_label(sec):
     return str(dict(sec)) if sec else "none (the full space)"
 
 
+def edoperator_matrix(MBO,op):
+    """The matrix of the EDOperator op, for the ED object MBO. One built in
+    another conserved sector is in another basis, also when the dimensions
+    agree, and is refused with ValueError. The sectors are compared by
+    value, as in EDchain.state_vector."""
+    mine = getattr(MBO,"conserved_sector",None)
+    its = getattr(op.MBO,"conserved_sector",None)
+    if op.MBO is not MBO and not _same_sector(mine,its):
+        raise ValueError("this operator was built in the conserved sector %s "
+                "and this chain is in %s, so its matrix is in another basis; "
+                "build it again with toMPO(mode=\"ED\")"
+                % (_sector_label(its),_sector_label(mine)))
+    return op.SO
+
+
 def _check_excited_keywords(name,method,solver):
     """The keywords of the DMRG excited-state search that an exact solve
     accepts and does not need: scale= and noise= of the penalty search,
@@ -346,7 +361,7 @@ class EDchain():
         elif type(name)==str: # string
             return self.operators[(name,i)] # return the operator
         elif type(name)==EDOperator:
-            return name.SO
+            return edoperator_matrix(self,name)
         else: # unrecognized type
             raise TypeError("the ED backend cannot build an operator from "
                     "%r (%s): expected a MultiOperator, an EDOperator or a "
@@ -586,8 +601,10 @@ class EDchain():
         return State(algebra.expm(h)@v,self) # return
     def get_ED_obj(self): return self
     def MO2matrix(self,m): 
-        if type(m)==EDOperator: return m.SO # static operator
-        else: return self.operator_matrix(m)
+        if type(m)==EDOperator: return edoperator_matrix(self,m)
+        if multioperator.isnumber(m): # a number times the identity
+            m = multioperator.MultiOperator(c=m)
+        return self.operator_matrix(m)
     def overlap(self,wf1,wf2):
         # State() rather than a bare wf1.dot(wf2): an mps.MPS reaching
         # here (a caller that resolved the backend from self.mode rather
@@ -689,7 +706,9 @@ class State():
             return type(self)(w,self.MBO) # create a new object
         else: raise TypeError("cannot multiply an ED State by "
                 "an object of type %s" % type(a).__name__) # not implemented
+    def __radd__(self,a): return self + a # sum() starts from 0
     def __add__(self,a):
+        if multioperator.isnumber(a) and a==0: return self # as MPS
         if isinstance(a,State):
             if self._orthogonal_sectors(a,"the sum"):
                 raise ValueError("the sum of two ED states of the "
@@ -803,6 +822,8 @@ class State():
         if type(a)==multioperator.MultiOperator: # multioperator
             A = self.MBO.MO2matrix(a)  # get the matrix
         elif type(a)==EDOperator: # multioperator
+            if isinstance(a.MBO,EDchain): # refuse another sector's state
+                a.MBO.state_vector(self,"applyinverse")
             A = a.SO  # get the matrix
         else: raise TypeError("applyinverse takes a MultiOperator "
                 "or an EDOperator, got %s" % type(a).__name__)
@@ -813,10 +834,10 @@ class State():
 
 def obj2matrix(self,a):
     """ Transform to a matrix, self is an MBO and a the object to transform"""
-    if type(a)==multioperator.MultiOperator: # multioperator
+    if type(a)==multioperator.MultiOperator or multioperator.isnumber(a):
         return self.MO2matrix(a)  # get the matrix
     elif type(a)==EDOperator: # EDoperator
-        return a.SO  # get the matrix
+        return edoperator_matrix(self,a)  # get the matrix
     else: raise TypeError("obj2matrix takes a MultiOperator or "
             "an EDOperator, got %s" % type(a).__name__)
 
@@ -827,12 +848,14 @@ class EDOperator():
     """This is a dummy class for operators, so that it resembles the
     tensor network Static Operator. Useful for testing purposes"""
     def __init__(self,MO,MBO):
-        """Init, takes as input a multioperator and the MBO"""
+        """Init, takes as input a multioperator, or a number c for c
+        times the identity, and the MBO"""
         self.MBO = MBO # store the many-body object
+        if multioperator.isnumber(MO): MO = multioperator.MultiOperator(c=MO)
         if type(MO)==multioperator.MultiOperator: # multioperator
             self.SO = MBO.get_operator(MO) # generate the static operator
         elif type(MO)==EDOperator:
-            self.SO = MO.SO.copy() # dummy copy
+            self.SO = edoperator_matrix(MBO,MO).copy() # dummy copy
         else:
             # a bare `raise` here meant "RuntimeError: No active exception
             # to reraise" for the one thing that plausibly lands here: an
@@ -856,7 +879,7 @@ class EDOperator():
             return out # return 
         elif type(a)==EDOperator:
             out = self.copy() # make a copy
-            out.SO = self.SO + a.SO
+            out.SO = self.SO + edoperator_matrix(self.MBO,a)
             return out
         else:
             raise TypeError("cannot add an object of type %s "
@@ -874,7 +897,7 @@ class EDOperator():
             return State(self.SO@v.v,self.MBO)
         elif type(v)==EDOperator: # input is an MPO
             out = self.copy() # copy
-            out.SO = self.SO@v.SO # matrix multiplication
+            out.SO = self.SO@edoperator_matrix(self.MBO,v) # matrix product
             return out
         elif multioperator.isnumber(v): # adding a number
             out = self.copy() # copy

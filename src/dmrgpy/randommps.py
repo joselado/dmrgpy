@@ -55,31 +55,77 @@ def random_mps(self):
     return wf
 
 
+def _outside(wf,basis):
+    """wf without its components along the orthonormal states of basis,
+    with norm one, or None when nothing of it is left. The components are
+    taken out twice, against what rounding and the truncation of a sum
+    leave the first time; a state that loses most of its norm in the second
+    pass was only that rest."""
+    def norm(x): return float(np.sqrt(max(complex(x.dot(x)).real,0.)))
+    nrm = norm(wf)
+    if nrm==0.: return None
+    wf = wf*(1./nrm)
+    for floor in (1e-8,0.5):
+        for b in basis: wf = wf - complex(b.dot(wf))*b
+        nrm = norm(wf)
+        if not nrm>floor: return None
+        wf = wf*(1./nrm)
+    return wf
+
+
+def orthogonal_draw(draw,wfs):
+    """A state of draw(), a function that returns a random state, made
+    orthogonal to every state of the list wfs. These can have any norm and
+    need not be orthogonal to each other. Raises RuntimeError when they span
+    the whole space that the draws reach."""
+    from .algebra.arnolditk import RANDOM_STATE_TRIES
+    basis = [] # an orthonormal basis of the span of wfs
+    for w in wfs:
+        w = _outside(w,basis)
+        if w is not None: basis.append(w)
+    for _ in range(RANDOM_STATE_TRIES):
+        wf = draw()
+        if wf is None: continue # a draw that could not be normalized
+        wf = _outside(wf,basis)
+        if wf is not None: return wf
+    raise RuntimeError("random_state: %d random draws found no direction "
+            "orthogonal to the given states, which span %d dimensions, so "
+            "they span the whole space" % (RANDOM_STATE_TRIES,len(basis)))
+
+
 def orthogonal_random_mps(self,wfs):
-    """Generate an MPS that is orthogonal to a list"""
-    from .algebra.arnolditk import gram_smith_single
-    while True: # infinite loop
-        wf = self.random_mps() # generate a random MPS
-        wf = gram_smith_single(wf,wfs)
-        if wf is not None: return wf # return this wavefunction
+    """A random MPS orthogonal to every state of a list"""
+    return orthogonal_draw(self.random_mps,wfs)
+
+
+def orthogonal_random_ed(self,wfs):
+    """A random ED state orthogonal to every state of a list"""
+    from .edtk.edchain import State
+    ed = self.get_ED_obj()
+    # refuses an MPS and a state of another conserved sector
+    wfs = [State(ed.state_vector(w,"random_state(orthogonal=)"),ed)
+            for w in wfs]
+    return orthogonal_draw(ed.random_state,wfs)
 
 
 
 
 def random_state(self,mode="DMRG",orthogonal=None,ntries=-1):
-    """Generate a random state"""
+    """Generate a random state. With ntries>0 the states of orthogonal
+    must be orthonormal, as those of random_states below are, and None is
+    returned when so many draws leave nothing outside their span."""
+    if orthogonal is not None and ntries<=0:
+        return self.random_state(mode=mode,orthogonal=orthogonal)
     if orthogonal is None:
         if mode=="DMRG": return self.random_mps()
         elif mode=="ED": return self.get_ED_obj().random_state()
     else:
         from .algebra.krylov import gram_smith_single
-        ii = 0 # counter
-        while True: # infinite loop
+        for ii in range(ntries):
             wf = random_state(self,mode=mode) # generate a random state
             wf = gram_smith_single(wf,orthogonal)
             if wf is not None: return wf # return this wavefunction
-            ii += 1 # increase counter
-            if ii==ntries: return None # return anyway
+        return None # return anyway
 
 
 

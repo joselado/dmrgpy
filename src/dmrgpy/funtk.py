@@ -18,13 +18,21 @@ def fun2list(f,n):
 
 
 
-def obj2fun(a):
+def obj2fun(a,shape=None):
     """
-    Transforma a certain object in a callable function
+    Transform an object into a function f(i,j): a function is returned as
+    it is, and a matrix (array, nested list or sparse) gives its entries.
+    A matrix that does not have the given shape is refused.
     """
     if callable(a): return a
-    elif type(a)==np.array: return lambda i,j: a[i,j]
-    else: raise ValueError("Cannot convert object of type %s into a function" % type(a))
+    m = a.toarray() if hasattr(a,"toarray") else np.asarray(a)
+    if m.ndim!=2 or m.dtype.kind not in "biufc":
+        raise ValueError("Cannot convert object of type %s into a function: "
+                "expected a function f(i,j) or a matrix" % type(a))
+    if shape is not None and m.shape!=tuple(shape):
+        raise ValueError("the matrix of couplings has shape %s, and the "
+                "operators need %s" % (m.shape,tuple(shape)))
+    return lambda i,j: m[i,j].item()
 
 
 def obj2mat(a):

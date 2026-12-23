@@ -145,11 +145,12 @@ def hadamard_product(self, *wfs, conj=False, method="rsi", maxm=None,
     flags = _conj_flags(conj, len(wfs))
     if modes == {"ED"}:
         from ..edtk.edchain import State
-        v = None
+        ed, v = wfs[0].MBO, None
         for wf, c in zip(wfs, flags):
-            w = np.conjugate(wf.v) if c else wf.v
+            w = ed.state_vector(wf, "hadamard_product")
+            w = np.conjugate(w) if c else w
             v = w if v is None else v*w
-        return State(v, wfs[0].MBO)
+        return State(v, ed)
     from .. import mpsinterop
     wfs = mpsinterop.common(self, *wfs)  # states of this chain's session
     states = _check_session(self, wfs, "hadamard_product")

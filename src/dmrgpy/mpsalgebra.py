@@ -1,5 +1,6 @@
 from . import mps
 from . import mpsinterop
+from .multioperator import isnumber,obj2MO
 import numpy as np
 
 
@@ -63,6 +64,11 @@ def exponential(self,h,wf,mode=None,**kwargs):
     mode = wavefunction_mode(wf,mode=mode) # solver, see above
     if mode=="DMRG":
         wf = mpsinterop.native(self,wf)
+        if isnumber(h): # a constant takes no steps
+            unknown = sorted(set(kwargs)-{"nt","nt0","erange"})
+            if unknown: raise TypeError("exponential() got unexpected "
+                    "keyword argument(s) "+", ".join(unknown))
+            return (wf*complex(np.exp(h))).copy()
         # Gate on the chain's Hermiticity check, which proves what it
         # can symbolically and probes numerically otherwise, not on
         # MultiOperator.is_hermitian() alone. The symbolic half is
@@ -283,6 +289,7 @@ def applyoperator(self,A,wf,mode=None):
     maxm and cutoff."""
     mode = wavefunction_mode(wf,mode=mode)
     if mode=="DMRG":
+        if isnumber(A): return scale_mps(self,wf,A) # A times the identity
         return applyoperator_dmrg(self,A,mpsinterop.native(self,wf))
     elif mode=="ED":
         return self.get_ED_obj().applyoperator(A,wf)
@@ -852,8 +859,10 @@ lowest_energy_non_hermitian = lowest_energy_non_hermitian_iram
 
 
 def toMPO(self,H,mode="DMRG"):
-    """Transport an operator into a matrix-product operator"""
+    """Transport an operator, or a number c for c times the identity, into
+    a matrix-product operator"""
     if mode=="DMRG":
+        if isnumber(H): H = obj2MO(H)
         if self.itensor_version in (2,3,"python"):
             from .multioperatortk.staticoperator import StaticOperator
             return StaticOperator(H,self) 

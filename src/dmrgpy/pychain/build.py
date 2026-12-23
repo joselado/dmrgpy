@@ -76,7 +76,7 @@ class Spin_chain(edchain.EDchain):
           # an already-built ED operator (toMPO(mode="ED")); the base
           # class understands one, and this override has to as well
           # (submode="TD", via edtk/timedependent.py::evolution_DC)
-          return name.SO
+          return edchain.edoperator_matrix(self,name)
       elif name in _NAMES: return self._component(_NAMES[name],i)
       elif name=="Id": return self.get_identity()
       # a name this builder does not know, or a chain with no Hamiltonian

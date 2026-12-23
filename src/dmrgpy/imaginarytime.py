@@ -416,12 +416,13 @@ def _ed(self, wf, steps, operators):
     from scipy.sparse.linalg import expm_multiply
     from .edtk.edchain import State
     ed = self.get_ED_obj()
+    # refuses a state of another conserved sector
+    v = np.array(ed.state_vector(wf, "evolve_imaginary_time"), dtype=complex)
     Hm = sparse.csr_matrix(ed.MO2matrix(self.hamiltonian))
     Hm = Hm - float(self.gs_energy(mode="ED"))*sparse.identity(Hm.shape[0],
                                                                format="csr")
     Om = [ed.MO2matrix(op) for op in operators]
     def measure(x): return [np.vdot(x, A@x) for A in Om]
-    v = np.array(wf.v, dtype=complex)
     v = v/np.linalg.norm(v)
     start = v
     vals = [measure(v)]
@@ -440,7 +441,7 @@ def _ed(self, wf, steps, operators):
         if states is not None:
             v = states[-1]
             vals = vals[:1] + [measure(x) for x in states]
-    return State(v, wf.MBO), np.array(vals)
+    return State(v, ed), np.array(vals)
 
 
 def evolve(self, wf, tau, operators=None, nsteps=4, tau0=None, order=2,

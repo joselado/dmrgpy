@@ -197,6 +197,10 @@ def get_correlation_matrix_zeroT(self,operators=None,
     elif dmmode=="explicit":
         return correlation_matrix_explicit(operators,wf)
     elif dmmode=="full":
+        from ..edtk.edchain import State
+        if isinstance(wf,State): # an ED state has no session to sweep it,
+            # and the matrix of the chain's own C is the same one
+            return correlation_matrix_explicit(self.C,wf)
         return cpp_correlation_matrix(wf)
     else: # unreachable: dmmode was validated against DM_MODES above
         raise ValueError("get_correlation_matrix: dmmode=%s is not "

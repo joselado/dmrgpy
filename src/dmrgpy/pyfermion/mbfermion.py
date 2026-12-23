@@ -218,7 +218,7 @@ class MBFermion(edchain.EDchain):
         elif type(name)==edchain.EDOperator:
             # an already-built ED operator (toMPO(mode="ED")) -- see the
             # same branch in the base class and in pychain/build.py
-            return name.SO
+            return edchain.edoperator_matrix(self,name)
 
         elif name=="density" or name=="N": return self.get_density(i)
         elif name=="C": return self.get_c(i)
