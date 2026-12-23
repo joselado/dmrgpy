@@ -168,12 +168,13 @@ def test_a_python_head_runs_task_in_reals_with_the_same_curve(monkeypatch):
     gauge), the inputs of TASK are real, the tangent space is float64, and
     the curve is that of the complex-gauge state to 1e-5 of its peak. The
     Krylov space is exhausted, so both curves are exact for their state.
-    The block route of the sector solve (qndmrg) solves a real H in reals
-    and hands over no complex gauge to take away, so the dense route is
+    Both routes of the sector solve take a real H in reals and hand over no
+    complex gauge to take away, so the dense route in complex arithmetic is
     pinned here."""
-    from dmrgpy.pyitensor import qndmrg
+    from dmrgpy.pyitensor import chain, qndmrg
     from dmrgpy.pyitensor.chain import _mps_arrays_lpr
     monkeypatch.setattr(qndmrg, "ENABLED", False)
+    monkeypatch.setattr(chain, "REAL_ARITHMETIC", False)
     c = _head("python")
     ops = [c.Cdagup[c.orbital_pos[0]]]
     x = nrgmps.task_inputs(c, ops, compress_h=True)

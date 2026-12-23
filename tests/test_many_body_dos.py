@@ -21,9 +21,11 @@ from dmrgpy.algebra.kpm import generate_profile
 BACKENDS = [pytest.param(3, marks=pytest.mark.skipif(
                 not cppext.available(3), reason="v3 extension not built")),
             "python"]
-# max |rho - rho_ED|/stderr over the bulk; the points are correlated, so
-# this is a loose bound on a quantity of order 2 to 3
-Z_BOUND = 5.0
+# max |rho - rho_ED|/stderr over the bulk; a quantity of order 2 to 3 with a
+# long tail, since stderr comes from few draws. With exact vectors at 30
+# draws it is above 5 in 1.5 percent of the sets and its 99.9 percent
+# quantile is 7.9
+Z_BOUND = 10.0
 
 
 def heisenberg(n, iv):
