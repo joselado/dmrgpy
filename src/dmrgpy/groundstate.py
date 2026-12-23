@@ -344,6 +344,7 @@ def sweep_certificate(self,record,e0=None):
 
 
 def _sweep_message(cert):
+    if cert.get("maxde") is not None: return _fluctuation_message(cert)
     head = ("the DMRG ground state did not converge: the energy changed by "
             "%.2e over the last of %d sweeps, above %.0e of the energy scale "
             "of H (%.3g); the energy and state are returned as they are. "
@@ -354,6 +355,47 @@ def _sweep_message(cert):
                 "truncation at maxdim=%d moves the energy, and more sweeps "
                 "will not." % (cert["spread"],cert["maxdim"]))
     return head+"Raise nsweeps."
+
+
+def _fluctuation_message(cert):
+    """The warning of a gs_energy(maxde=) that missed its tolerance."""
+    return ("gs_energy(maxde=...) did not reach its tolerance: the energy "
+            "fluctuation per site is %.2e, above maxde=%.2e, after the "
+            "refinements that maxdepth= allows, the last at maxm=%d; the "
+            "energy and state are returned as they are. Raise maxdepth= or "
+            "maxm, or lower cutoff where it keeps the state below that maxm."
+            % (cert["fluctuation"],cert["maxde"],cert["maxm"]))
+
+
+def check_fluctuation(self,de,maxde,maxm):
+    """The certificate of a solve with maxde=, judged by the energy
+    fluctuation per site de of the state it ended with, reached at the bond
+    dimension maxm. gs_certificate is that of the last sweeps (nothing on a
+    backend that keeps no record of them) with "fluctuation", "maxde" and
+    "maxm", and its "converged" says whether de <= maxde. A miss warns and is
+    marked, so that every reuse of the state warns again, as
+    check_gs_convergence() does; not inside seed_solve."""
+    old = getattr(self,"gs_certificate",None)
+    cert = dict(sweep_certificate(self,_session_record(self),e0=self.e0)
+                or {})
+    if old is not None and "frozen_charge" in old: # the sweeps keep it
+        cert["frozen_charge"] = old["frozen_charge"]
+    cert.update(fluctuation=float(de),maxde=float(maxde),maxm=int(maxm),
+                converged=bool(de<=maxde))
+    self.gs_certificate = cert
+    bad = not cert["converged"] and not getattr(self,"_gs_seed",False)
+    self._gs_sweeps_unconverged = (self.wf0,cert) if bad else None
+    # stacklevel 5: the caller of Many_Body_Chain.gs_energy()
+    if bad: warnings.warn(_sweep_message(cert),RuntimeWarning,stacklevel=5)
+
+
+def _session_record(self):
+    """The sweep record of the session's last ground-state solve, empty
+    when it keeps none."""
+    session = getattr(self,"_session",None)
+    return (list(session.gs_sweep_record())
+            if session is not None and hasattr(session,"gs_sweep_record")
+            else [])
 
 
 class seed_solve:
@@ -389,11 +431,7 @@ def check_gs_convergence(self):
     set_gs() or a new solve clears it. Only sessions that keep a sweep
     record ("python" and v3, two-site DMRG) are checked; on the others the
     certificate is None."""
-    session = getattr(self,"_session",None)
-    record = (list(session.gs_sweep_record())
-              if session is not None and hasattr(session,"gs_sweep_record")
-              else [])
-    cert = sweep_certificate(self,record,e0=self.e0)
+    cert = sweep_certificate(self,_session_record(self),e0=self.e0)
     self.gs_certificate = cert
     bad = (cert is not None and cert["converged"] is False
            and not getattr(self,"_gs_seed",False)) # see seed_solve
@@ -1152,7 +1190,9 @@ def gs_energy_single(self,wf0=None,reconverge=None,maxde=None,maxdepth=5):
     which returns the total ||(H-<H>)|psi>||, is to be divided by ns before
     it is compared with it. While the per-site value exceeds maxde, maxm is
     doubled and the state refined with two sweeps, at most maxdepth times;
-    the refined energy is returned and the refined state kept.
+    the refined energy is returned and the refined state kept. A state still
+    above maxde after that warns, and gs_certificate keeps the fluctuation
+    reached (check_fluctuation()).
     """
     supplied = True
     if wf0 is not None:
@@ -1237,6 +1277,8 @@ def gs_energy_single(self,wf0=None,reconverge=None,maxde=None,maxdepth=5):
           from . import vev as _vev
           var = _vev.energy_variance(self,self.hamiltonian,wf=self.wf0)
       de = np.sqrt(abs(var))/self.ns # normalize by the number of sites
+      self._gs_fluctuation = (de,self.maxm) # the innermost call writes last
+      refining = getattr(self,"_gs_refining",False)
       if de>maxde and maxdepth>0: # if a maximum energy fluctuation
           maxm,nsweeps = self.maxm,self.nsweeps
           noise = self.noise
@@ -1253,7 +1295,6 @@ def gs_energy_single(self,wf0=None,reconverge=None,maxde=None,maxdepth=5):
           # spending one of the two sweeps below the target bond dimension
           # would simply halve what the retry does.
           self.bond_ramp = False
-          refining = getattr(self,"_gs_refining",False)
           self._gs_refining = True # no sweep check on the refinement
           try:
               gs_energy_single(self,maxde=maxde,reconverge=True,
@@ -1265,10 +1306,6 @@ def gs_energy_single(self,wf0=None,reconverge=None,maxde=None,maxdepth=5):
           self.nsweeps = nsweeps # restore
           self.noise = noise
           self.bond_ramp = ramp
-          # the refined state is judged by its fluctuation, not by the
-          # sweep check of the state it was refined from
-          self.gs_certificate = None
-          self._gs_sweeps_unconverged = None
           self.computed_gs = True # ground state has been computed
           self._gs_solver_key = solver_key(self) # ...under these parameters
           # The session holds the refined state and its energy, and H built
@@ -1281,6 +1318,10 @@ def gs_energy_single(self,wf0=None,reconverge=None,maxde=None,maxdepth=5):
           if mpo_cap==max(self.maxm,self.mpomaxm):
               self._session_ham_cache = (self._session,_send_key(self)[0])
           out = self.e0 # the refined energy, the one left on the chain
+      # the state is judged by its fluctuation, once, at the end
+      if not refining:
+          de,reached = self._gs_fluctuation
+          check_fluctuation(self,de,maxde,reached)
     return out # return energy
 
 
@@ -1325,7 +1366,8 @@ def _gs_energy_julia(self,ishermitian=True,wf0=None,reconverge=None,
     site, with the same refinement: while ||(H-<H>)|psi>||/ns exceeds it,
     maxm is doubled and the state swept twice from where it is, without
     noise or ramp, at most maxdepth times, and the refined energy is
-    returned. On a non-Hermitian Hamiltonian it raises, since the
+    returned, with the same warning and certificate when it ends above
+    maxde. On a non-Hermitian Hamiltonian it raises, since the
     fluctuation of a right eigenvector is not the measure of convergence
     there.
 
@@ -1387,12 +1429,15 @@ def _gs_energy_julia(self,ishermitian=True,wf0=None,reconverge=None,
         self._gs_supplied = False
         self._gs_warm = None
         self._gs_solver_key = solver_key(self) # see gs_is_current
+        self.gs_certificate = None # that of an earlier maxde=
         if ishermitian and cold: mark_lower_edge(self)
     if maxde is not None: # gs_energy_single()'s refinement, see above
         edge = e0_is_lower_edge(self) # kept only if the state carried it
         from . import vev as _vev
         de = np.sqrt(abs(_vev.energy_variance(self,self.hamiltonian,
                 wf=self.wf0)))/self.ns
+        self._gs_fluctuation = (de,self.maxm)
+        refining = getattr(self,"_gs_refining",False)
         if de>maxde and maxdepth>0:
             maxm,nsweeps,noise = self.maxm,self.nsweeps,self.noise
             ramp = self.bond_ramp
@@ -1401,10 +1446,12 @@ def _gs_energy_julia(self,ishermitian=True,wf0=None,reconverge=None,
             self.nsweeps = 2 # just two sweeps
             self.noise = 0.0
             self.bond_ramp = False # a warm refinement, see gs_energy_single
+            self._gs_refining = True
             try:
                 _gs_energy_julia(self,reconverge=True,maxde=maxde,
                         maxdepth=maxdepth-1)
             finally:
+                self._gs_refining = refining
                 self.maxm = maxm
                 self.nsweeps = nsweeps # restore
                 self.noise = noise
@@ -1413,6 +1460,9 @@ def _gs_energy_julia(self,ishermitian=True,wf0=None,reconverge=None,
             self._gs_solver_key = solver_key(self) # ...under these parameters
             if edge: mark_lower_edge(self)
             out = self.e0 # the refined energy, the one left on the chain
+        if not refining: # judged once, at the end
+            de,reached = self._gs_fluctuation
+            check_fluctuation(self,de,maxde,reached)
     return out
 
 

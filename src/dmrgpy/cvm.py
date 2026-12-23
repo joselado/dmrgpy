@@ -63,14 +63,17 @@ def dynamical_correlator(self,es=np.linspace(0.,10.0,100),
     # sweep parameters used both by b below and by every CG solve
     with _cvm_sweep_params(self):
         b = _cvm_rhs(self,B,wf0,delta) # identical for every frequency
+        bnorm = np.sqrt(abs(b.dot(b).real)) # the scale of the residuals
         out = [] # empty list
         nits,ress = [],[]
         for e in es: # loop over energies
             o,_,nit,res = cvm_correction_vector(self,A,B,e,delta,
-                    tol=self.cvm_tol,max_it=int(self.cvm_nit),b=b,wf0=wf0)
+                    tol=self.cvm_tol,max_it=int(self.cvm_nit),b=b,wf0=wf0,
+                    warn=False)
             print("CVM in E = ",e," iterations = ",nit," residual = ",res)
             out.append(o) # store
             nits.append(nit); ress.append(res)
+    _warn_if_unconverged(es,ress,self.cvm_tol,bnorm) # one for the curve
     out = np.array(out)
 #    from .inference import points2function
 #    (es,out) = points2function(es,out)
@@ -660,7 +663,7 @@ def _conjugate_gradient(applyH,b,eta,bnorm,tol,max_it,patience,blowup):
 
 
 def cvm_correction_vector(self,A,B,omega,eta,tol=1e-5,max_it=1000,
-        b=None,wf0=None):
+        b=None,wf0=None,warn=True):
     """
     Correction Vector Method (Ramasesha; Kuhner & White 1999), returning
     dynamics.py's house convention -- the complex Lehmann density
@@ -741,7 +744,9 @@ def cvm_correction_vector(self,A,B,omega,eta,tol=1e-5,max_it=1000,
     Returns (value, best_xc, iterations_used, best_residual) so callers
     can report the solver effort and convergence quality per point;
     best_residual is the absolute ||r|| of best_xc, whose ratio to
-    ||b|| is what tol is compared with. Implemented purely with
+    ||b|| is what tol is compared with. An unconverged solve warns, unless
+    warn=False, for a caller that judges a whole curve
+    (dynamical_correlator). Implemented purely with
     already-exposed Python primitives (self.toMPO()/StaticOperator for a
     build-once/apply-many MPO, MPS +/-/scalar-* and .dot() for the rest),
     so no new C++/pybind11 bindings and no recompilation are needed to
@@ -779,7 +784,7 @@ def cvm_correction_vector(self,A,B,omega,eta,tol=1e-5,max_it=1000,
                         lambda v: v.apply(Hr),br,**pars)
             best_xc = None if x is None else mps.MPS(self,
                     cpp_handle=complex_copy_inplace(x.handle.copy()))
-        _warn_if_unconverged(self,omega,best_res,tol,bnorm)
+        if warn: _warn_if_unconverged([omega],[best_res],tol,bnorm)
         # The house convention (dynamics.py) needs both resolvents,
         #   i*(G^R-G^A)/(2*pi),   G^R/G^A = <GS|A (w+E0 -+ ... i*eta-H)^-1 B|GS>,
         # and both come out of this one solve for free. The system
@@ -807,12 +812,13 @@ def cvm_correction_vector(self,A,B,omega,eta,tol=1e-5,max_it=1000,
         return C, best_xc, niter, best_res
 
 
-_UNCONVERGED_WARNED = set()
+def _warn_if_unconverged(es,ress,tol,bnorm,factor=100.):
+    """Say so, loudly, when the solves at the frequencies es stopped, with
+    the residuals ress, far short of `tol`: one warning per call, for the
+    worst of them. No record of past warnings is kept, so a silent curve
+    has converged to factor*tol, whatever the chain warned about before.
 
-def _warn_if_unconverged(self,omega,best_res,tol,bnorm,factor=100.):
-    """Say so, loudly, when the solve stopped far short of `tol`.
-
-    Relative to ||b||, as the stopping rule is: best_res/||b|| is also a
+    Relative to ||b||, as the stopping rule is: ress/||b|| is also a
     bound on the error of the returned value relative to the spectrum's
     peak scale (see cvm_correction_vector's docstring). It used to compare
     the absolute residual with 100*tol, so it was silent exactly where the
@@ -830,25 +836,23 @@ def _warn_if_unconverged(self,omega,best_res,tol,bnorm,factor=100.):
     (against peak values of ~1.5e-1) at cvm_maxm = 10, 20 and 40 alike,
     at eta*<Sz Sz>/pi, the value of that loop's initial guess. Before
     this warning existed, that came back looking like an ordinary answer.
-
-    Warned once per (chain, tolerance) rather than per frequency, so a
-    300-point sweep does not print 300 identical paragraphs.
     """
-    if not (best_res>factor*tol*bnorm): return
-    key = (id(self),float(tol))
-    if key in _UNCONVERGED_WARNED: return
-    _UNCONVERGED_WARNED.add(key)
+    bad = [k for k,res in enumerate(ress) if res>factor*tol*bnorm]
+    if not bad: return
+    worst = max(bad,key=lambda k: ress[k])
     import warnings
     warnings.warn(
         "CVM: the correction vector did not converge (relative residual "
-        "%.3g at omega=%.4g, requested %.3g), and the returned spectrum "
+        "%.3g at omega=%.4g, requested %.3g; %d of %d frequencies are "
+        "unconverged), and the returned spectrum "
         "can be off by up to about that fraction of its peak scale. If "
         "cvm_maxm is below the bond dimension the correction vector needs, "
         "the MPS truncation floors the solve: raise cvm_maxm, or, on "
         "itensor_version='python' and 3 without a conserved sector, take "
         "the direct sweeps (chain.cvm_solver='direct', the default), which "
         "truncate inside the solve and estimate their error. If the "
-        "residual was still falling, raise cvm_nit or cvm_patience."%(best_res/bnorm,omega,tol),
+        "residual was still falling, raise cvm_nit or cvm_patience."
+        %(ress[worst]/bnorm,es[worst],tol,len(bad),len(ress)),
         RuntimeWarning,stacklevel=3)
 
 
@@ -927,7 +931,8 @@ def dynamical_correlator_analytic_continuation(self,name=None,
     info=True returns a dict as a third element: "spread", "bias",
     "truncation" (the largest "estimated_error", None on applyinverse),
     "cvm_maxm", "cvm_weight_tol", "solves_per_point" (per point of the
-    main grid), "solves" (all of them), "route", and per input point,
+    main grid), "solves" (all of them), "route", "solver" (that of
+    applyinverse, None on the sweeps), and per input point,
     main grids first, "z", "change" and "estimated_error" of the sweeps
     (None on applyinverse).
     """
@@ -945,7 +950,7 @@ def dynamical_correlator_analytic_continuation(self,name=None,
     xc = xr + CHECK_HEIGHT*delta*1j # the second grid, for the bias
     xall = np.concatenate([xz,xc]) # main grid first, a fixed order
     w = es + 1j*delta
-    rep = dict(z=[],change=[],estimated_error=[],route=None)
+    rep = dict(z=[],change=[],estimated_error=[],route=None,solver=None)
     from .padetk import bruteforcepade as pade
     def at_w(zs,vals):
         if not np.any(vals): return np.zeros(len(w),dtype=complex)
@@ -1092,7 +1097,9 @@ def _continuation_inputs(self,X,Y,wf,zs,rep):
     for z in zs:
         op = -self.hamiltonian+complex(z)
         solver = resolve_inverse_solver(self,op)
-        if solver=="bicgstab": _warn_bicgstab_continuation(self)
+        if solver=="bicgstab" and rep["solver"]!=solver: # once per call
+            _warn_bicgstab_continuation(self)
+        rep["solver"] = solver
         vals.append(wx.dot(self.applyinverse(op,wy,delta=CONTINUATION_TOL)))
         rep["z"].append(complex(z))
         rep["change"].append(None)
@@ -1102,7 +1109,6 @@ def _continuation_inputs(self,X,Y,wf,zs,rep):
 
 
 def _warn_bicgstab_continuation(self):
-    if not _first_time(self,"CVMimag BiCGSTAB"): return
     import warnings
     warnings.warn(
         "CVMimag: the resolvent values of the continuation come from "

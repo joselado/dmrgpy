@@ -14,24 +14,40 @@ from .multioperator import MultiOperator, obj2MO
 from .multioperatortk.canonical import is_diagonal
 
 
-# The default step between snapshots, in units of 1/generator_unit(G)
+# The first guess of the step between snapshots, in units of
+# 1/generator_unit(G); get_krylov_spectrum checks it on the levels found
 DT = 0.5
 
 
-def coefficients(O, moving=False):
-    """The magnitudes of the coefficients of an operator in canonical
-    form, its constant left out; empty for a number, for None and for an
-    operator set as an MPO, which carries no terms. moving=True keeps the
-    terms that move one product state to another, the hoppings, flips and
-    transverse fields (a factor that is not diagonal on its site), and all
-    the terms when every one is diagonal."""
+class StepWarning(RuntimeWarning):
+    """The time step of a Krylov spectrum does not suit the levels it
+    found, so the levels after the first can be wrong."""
+
+
+def operator_terms(O):
+    """The terms of an operator in canonical form, its constant left out;
+    empty for a number, for None and for an operator set as an MPO, which
+    carries no terms."""
     if type(O) not in (MultiOperator, list, tuple):
         return []
-    terms = [t for t in obj2MO(O).simplify().op
-             if any(f[0] != "Id" for f in t[1:]) and t[0] != 0]
+    return [t for t in obj2MO(O).simplify().op
+            if any(f[0] != "Id" for f in t[1:]) and t[0] != 0]
+
+
+def moves(term):
+    """True for a term that moves one product state to another, a hopping,
+    a flip or a transverse field: one factor is not diagonal on its site."""
+    return any(not is_diagonal(f[0]) for f in term[1:])
+
+
+def coefficients(O, moving=False):
+    """The magnitudes of the coefficients of the terms of an operator
+    (operator_terms). moving=True keeps the terms that move one product
+    state to another (moves), and all the terms when every one is
+    diagonal."""
+    terms = operator_terms(O)
     if moving:
-        terms = [t for t in terms
-                 if any(not is_diagonal(f[0]) for f in t[1:])] or terms
+        terms = [t for t in terms if moves(t)] or terms
     return [abs(complex(t[0])) for t in terms]
 
 
@@ -47,6 +63,179 @@ def generator_unit(G):
         return 1.0
     top = max(c)
     return float(max(0.25*top, min(top, 2.0*np.median(c))))
+
+
+# What the step must satisfy, and how the finished run is read.
+#
+# The snapshots are exp(G dt m)|start>, normalized, m = 0..nk-1. A level k
+# has in snapshot m the weight exp(-2 m dt w_k) of its start, w_k =
+# Re(lam_0 - lam_k) its decay against the slowest level, and a direction
+# of the Krylov space is dropped below gram_tol of the largest. So the
+# snapshots hold level k for hold/(dt w_k) steps, hold = ln(1/gram_tol)/2,
+# 13.8 at the default. Two conditions follow, for a Hermitian and for a
+# non-Hermitian generator alike:
+#
+#   - not too long: the levels wanted are held by most of the snapshots.
+#     At dt w = 4 to 9 (6 spins in a field of 10 and 20 along z at the
+#     first guess) the excited levels are in one or two snapshots, and
+#     they came out 0.1 to 0.8 of the exchange off with res below 1e-5.
+#   - not too short: the whole run, (nk-1) dt, damps or turns the levels
+#     wanted against the slowest, or the snapshots are nearly parallel. On
+#     3 Hubbard sites at U = 8 with a step of 0.5/U, where the spin levels
+#     are an exchange of 0.5 apart and (nk-1) dt is 1.2, the levels were
+#     0.1 to 0.4 off.
+#
+# Both are read off the last of the first LEVELS distinct eigenvalues
+# found. The step that suits it puts it at the floor in the last
+# snapshot, dt w (nk-1) = hold, which is 0.73/w at the defaults; the
+# chain at B = 2 below is right at dt w = 0.37.
+#
+# A shorter step must not lose the levels the first run had right. With a
+# few levels close to the slowest one and the next far above, as the spin
+# and the charge levels of a Hubbard chain, the step that suits the far
+# level is the short step of the second condition for the near ones. So
+# the repetition covers at least KEEP over the first distance, and where
+# no shorter step does, the first run is returned with the warning.
+#
+# A third condition is not a matter of the step. A band of levels a
+# distance w above the slowest one and d apart from each other is held
+# for a time hold/w at any step. An estimate, not a measurement: the
+# direction of the Krylov space that tells the first two of them apart
+# has about the weight (d/w)^2/(2 pi) of the largest, and the next one,
+# which four or more levels need with two starts, (d/w)^4/(4 pi); the
+# error of a matrix element is divided by that weight. So three levels or
+# fewer, a multiplet split by a weak field, are not judged. The measure
+# is `resolution` = hold d/w for a band of BAND_LEVELS or more: 0.6 and
+# 0.3 for the magnons of 6 spins in a field of 10 and 20, which are 0.02
+# to 0.2 off at the best step. RESOLVE = 1 is d/w = 0.07, a weight of
+# 2e-6; no chain was measured between 0.6 and 1.
+LEVELS = 4      # the distinct levels at the slow end the step is matched to
+DISTINCT = 1e-3 # two eigenvalues are one level within this share of the
+# spread of the lowest ones: two starts find a degenerate level twice
+LONG = 2.0      # too long: the last level is held by fewer than 1/LONG of
+# the steps
+SHORT = 1.0     # too short: the whole run damps or turns it by less
+KEEP = 3.0      # a repetition at a shorter step still covers this much of
+# the first distance, (nk-1) dt |lam_0 - lam_1|; chosen, not measured
+STEP_GROW = 8.0 # the most the repetition lengthens the step
+BAND = 0.5      # the band of the first level above the slowest: the levels
+# up to (1 + BAND) times its distance to it
+BAND_LEVELS = 4 # the levels a band needs to be judged
+RESOLVE = 1.0   # the resolution below which the band is out of reach
+
+
+def slow_levels(lam, n=LEVELS):
+    """The first n distinct values of lam, which is sorted by decreasing
+    real part (DISTINCT)."""
+    lam = np.asarray(lam, dtype=complex)
+    if len(lam) == 0:
+        return lam
+    tol = DISTINCT*abs(lam[0] - lam[min(len(lam), 2*n) - 1])
+    out = [lam[0]]
+    for x in lam[1:]:
+        if len(out) == n:
+            break
+        if min(abs(x - y) for y in out) > tol:
+            out.append(x)
+    return np.array(out)
+
+
+def step_certificate(lam, dt, nk, gram_tol=1e-12):
+    """What the eigenvalues lam of a finished run say about its step, as a
+    dict (see the comment above LEVELS):
+
+    - verdict: "ok", "long" or "short"
+    - suggested: the step that suits the levels found; None when "ok", and
+      when "long" but a shorter step would lose the first level above the
+      slowest (KEEP)
+    - damping: dt Re(lam_0 - lam_K), K the last of the first LEVELS
+      distinct levels, and turn: dt |lam_0 - lam_K|
+    - band: the distinct levels found in the band of the first level above
+      the slowest (BAND), gap: the distance of that level to the slowest,
+      spacing: the smallest distance between the first BAND_LEVELS of
+      them, and resolution: hold spacing/gap; the last two are None for a
+      smaller band
+
+    Nothing is judged with fewer than two distinct levels or three
+    snapshots."""
+    found = slow_levels(lam, 2*LEVELS)
+    lev = found[:LEVELS]
+    out = dict(dt=float(dt), verdict="ok", suggested=None, damping=None,
+               turn=None, band=0, gap=None, spacing=None, resolution=None,
+               levels=lev)
+    if len(lev) < 2 or nk < 3:
+        return out
+    hold = 0.5*np.log(1.0/max(float(gram_tol), 1e-16))
+    steps = nk - 1
+    decay = float((lev[0] - lev[-1]).real)
+    dist = float(abs(lev[0] - lev[-1]))
+    out["damping"], out["turn"] = dt*decay, dt*dist
+    if dt*decay*steps > LONG*hold:
+        out["verdict"] = "long"
+        step = max(hold/decay, KEEP/float(abs(lev[0] - lev[1])))/steps
+        if step < 0.7*dt:    # else no shorter step is worth a run
+            out["suggested"] = step
+    elif dt*dist*steps < SHORT:
+        out["verdict"], out["suggested"] = "short", hold/(steps*dist)
+    gap = float((found[0] - found[1]).real)
+    if gap > 0:
+        band = [x for x in found[1:]
+                if (found[0] - x).real <= (1.0 + BAND)*gap]
+        out["band"], out["gap"] = len(band), gap
+        if len(band) >= BAND_LEVELS:
+            out["spacing"] = float(min(
+                abs(a - b) for a, b in zip(band[:BAND_LEVELS - 1],
+                                           band[1:BAND_LEVELS])))
+            out["resolution"] = out["spacing"]*hold/gap
+    return out
+
+
+def _warn_step(cert, nk, given):
+    """The warnings of get_krylov_spectrum on the certificate of the run
+    it returns."""
+    import warnings
+    dt, lev = cert["dt"], cert["levels"]
+    if given or cert["suggested"] is None:
+        tail = ""
+    elif dt != cert["first_dt"]:
+        tail = (" (the default step, %.3g at first, was changed once)"
+                % cert["first_dt"])
+    else:
+        tail = " (the run at that step failed, so this one is returned)"
+    if cert["verdict"] == "long":
+        if cert["suggested"] is None:
+            advice = ("a shorter dt would lose the levels closest to the "
+                      "first one, so raise nk with it")
+        else:
+            advice = "dt=%.3g suits them better" % cert["suggested"]
+        warnings.warn(
+            "get_krylov_spectrum: each step of dt=%.3g damps the levels "
+            "%.3g above the first one by e^-%.3g, so only the first few of "
+            "the %d snapshots hold them, and they can be off by a part of "
+            "their spacing with a small res; %s%s"
+            % (dt, (lev[0] - lev[-1]).real, cert["damping"], nk, advice,
+               tail), StepWarning, stacklevel=4)
+    elif cert["verdict"] == "short":
+        warnings.warn(
+            "get_krylov_spectrum: the %d snapshots of dt=%.3g cover a time "
+            "of %.3g, and the first %d levels found lie within %.3g: the "
+            "evolution does not tell them apart, and they can be off by a "
+            "part of their spacing with a small res; dt=%.3g suits them, "
+            "or raise nk%s" % (nk, dt, (nk - 1)*dt, len(lev),
+                               abs(lev[0] - lev[-1]), cert["suggested"],
+                               tail), StepWarning, stacklevel=4)
+    r = cert["resolution"]
+    if r is not None and r < RESOLVE:
+        warnings.warn(
+            "get_krylov_spectrum: %d of the levels found lie in a band "
+            "%.3g above the first one and as close as %.3g to each other. "
+            "The snapshots lose such a band (gram_tol) before the "
+            "evolution tells its levels apart, at any dt, so they can be "
+            "off by a part of their spacing with a small res. The first "
+            "level is not affected; for a Hermitian H, get_excited() "
+            "finds the others" % (cert["band"], cert["gap"],
+                                  cert["spacing"]),
+            StepWarning, stacklevel=4)
 
 
 def get_krylov_spectrum(self, G=None, nk=20, dt=None, alpha=None,
@@ -68,28 +257,61 @@ def get_krylov_spectrum(self, G=None, nk=20, dt=None, alpha=None,
     - obs(O, k): <r_k|O|r_k>/<r_k|r_k> for a MultiOperator O. The matrix of
       O over the snapshots is kept, so further levels k of one O are free
 
-    nk snapshots per branch, imaginary-time step dt (None: 0.5 over the
-    typical coupling of G, generator_unit, so that the levels of s*H are s
-    times those of H; a dt much longer or shorter than that loses the
-    higher levels, and res does not show it), contour angle alpha of the
-    second branch (None: estimated), gram_tol the relative deflation
-    threshold, seed for the random starts. DMRG runs on
+    nk snapshots per branch, imaginary-time step dt, contour angle alpha
+    of the second branch (None: estimated), gram_tol the relative
+    deflation threshold, seed for the random starts. DMRG runs on
     itensor_version="python", 3 and "julia_live"; mode="ED" diagonalizes
-    G densely and returns every eigenvalue, in the same order."""
+    G densely and returns every eigenvalue, in the same order.
+
+    dt=None starts from 0.5 over the typical coupling of G
+    (generator_unit), so that the levels of s*H are s times those of H,
+    and checks that step on the levels found (step_certificate): when it
+    damps them too fast, or too little over the whole run, the spectrum
+    is computed once more with the step that suits them, unless that
+    step would lose the levels closest to the first one. A given dt is
+    used as it is. Either way a StepWarning says when the step of the
+    result does not suit its levels, and when the levels after the first
+    are too close to each other for this method; res shows neither. The
+    certificate of the last call is self.krylov_certificate, with the
+    step used (dt), the first guess (first_dt) and the number of
+    repetitions."""
     from . import groundstate
     if G is None:
         groundstate.require_hamiltonian(self)
         G = -1 * self.hamiltonian
     mode = self.get_mode(mode=mode)
+    self.krylov_certificate = None
     if mode == "ED":
         return _krylov_spectrum_ed(self, G)
     if mode != "DMRG":
         raise ValueError("get_krylov_spectrum: unrecognized mode " + repr(mode))
-    if dt is None:
+    given = dt is not None
+    if not given:
         dt = DT / generator_unit(G)
-    ks = krylov_spectrum_dmrg(self, G, nk=nk, dt=dt, alpha=alpha,
-                              gram_tol=gram_tol, seed=seed,
-                              exact_residuals=exact_residuals)
+
+    def run(step):
+        return krylov_spectrum_dmrg(self, G, nk=nk, dt=step, alpha=alpha,
+                                    gram_tol=gram_tol, seed=seed,
+                                    exact_residuals=exact_residuals)
+    ks = run(dt)
+    cert = step_certificate(ks.eigenvalues, dt, nk, gram_tol)
+    cert["first_dt"], cert["repetitions"] = float(dt), 0
+    if not given and cert["suggested"] is not None:
+        # one repetition at the step the levels found ask for; a run that
+        # fails there leaves the first one, with its warning
+        step = min(cert["suggested"], STEP_GROW*dt)
+        try:
+            again = run(step)
+        except (RuntimeError, ArithmeticError, ValueError,
+                np.linalg.LinAlgError):
+            again = None
+        if again is not None and len(again.eigenvalues):
+            ks = again
+            cert = step_certificate(ks.eigenvalues, step, nk, gram_tol)
+            cert["first_dt"] = float(dt)
+        cert["repetitions"] = 1
+    self.krylov_certificate = cert
+    _warn_step(cert, nk, given)
 
     kept = {}    # the matrices of the last operators, for further levels
 

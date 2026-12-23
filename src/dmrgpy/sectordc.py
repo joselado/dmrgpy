@@ -37,7 +37,10 @@ What it costs: only the lowest `nex` states of the sector are found, so
 only the low-energy end of the response is described. That truncation is
 the method's single approximation and it is measured rather than assumed
 -- see the `captured` diagnostic below, which reports what fraction of the
-spectral weight of B|0> the returned poles account for. This is the right
+spectral weight of B|0> the returned poles account for. When B keeps the
+charges the elastic line |<0|B|0>|^2 is left out of that fraction, since
+the ground state is always among the states found: for a density it is most
+of <B^dag B>, and counted in it hides a missing spectrum. This is the right
 tool for a few sharp low-lying excitations and the wrong one for a broad
 continuum; that is exactly the opposite tradeoff to KPM.
 
@@ -79,6 +82,18 @@ _STATE_CACHE_SIZE = 4
 # spin-resolved spectral function (both spins, particle and hole) and the
 # three of the spin structure factor fit.
 _TARGET_CACHE_SIZE = 8
+
+# The elastic line of an operator that keeps the charges: the states of the
+# ground level, by energy (_elastic_tolerance), and the one that is mostly
+# the reference state itself. ELASTIC_TOL and ELASTIC_FLOOR are in units of
+# the energy scale of H, ELASTIC_WINDOW in units of the highest pole found.
+# The floor is groundstate.GS_SWEEP_TOL: no solve resolves less.
+ELASTIC_TOL = 1e-8
+ELASTIC_WINDOW = 1e-3
+ELASTIC_FLOOR = 1e-9
+# An inelastic weight below this part of <B^dag B> is the error of the solves
+# (B a conserved quantity, a field on a product state): nothing is missing.
+INELASTIC_FLOOR = 1e-8
 
 
 def _resolve_operators(self, name, i, j):
@@ -491,6 +506,7 @@ def _poles_for_pair(self, clone, names, reference, A, B, dqB, nex,
                     quiet=False, e_supplied=None, **kwargs):
     """One charge-homogeneous contribution: the poles of <0|A|n><n|B|0>
     over the states of the single sector B|gs> lands in."""
+    from .groundstate import coefficient_scale, energy_scale
     target = {n: reference[n] + d for n, d in zip(names, dqB)}
     try:
         nex = _cap_nex(self, nex, target, quiet=quiet)
@@ -500,7 +516,9 @@ def _poles_for_pair(self, clone, names, reference, A, B, dqB, nex,
                   "charge_A": tuple(-x for x in dqB), "charge_B": dqB,
                   "nex": 0, "e0": None, "energies_absolute": [],
                   "matrix_elements": np.zeros(0, dtype=np.complex128),
-                  "captured": 1.0, "sum_rule_total": 0.0}
+                  "elastic": np.zeros(0, dtype=bool),
+                  "captured": 1.0, "captured_total": 1.0,
+                  "sum_rule_total": 0.0, "inelastic_total": 0.0}
         raise
     clone, wf0, wfs, energies, e0 = _sector_states(
         self, clone, reference, target, nex, **kwargs)
@@ -516,7 +534,8 @@ def _poles_for_pair(self, clone, names, reference, A, B, dqB, nex,
 
     overlap, aMb = _algebra(clone)
     norm0 = complex(overlap(wf0, wf0)).real
-    poles, weights, mel = [], [], []
+    neutral = not any(dqB)  # B|gs> stays in the reference sector
+    poles, weights, mel, own = [], [], [], []
     for e, wf in zip(energies, wfs):
         nn = complex(overlap(wf, wf)).real
         scale = 1.0 / np.sqrt(nn * norm0)
@@ -525,17 +544,57 @@ def _poles_for_pair(self, clone, names, reference, A, B, dqB, nex,
         poles.append(float(np.real(e)) - float(np.real(e0)))
         weights.append(a * b)
         mel.append(b)
+        if neutral:
+            own.append(complex(overlap(wf, wf0)) * scale)  # <n|0>
 
+    poles, mel = np.array(poles), np.array(mel)
     total = complex(aMb(wf0, B.get_dagger() * B, wf0)).real / norm0
-    captured = float(sum(abs(x) ** 2 for x in mel) / total) if total > 1e-12 else 1.0
+    elastic = np.zeros(len(mel), dtype=bool)
+    amp, inelastic = mel, total
+    if neutral:
+        # judge (1-|0><0|)B|0>, and leave the other members of a degenerate
+        # ground level, at zero energy too, out of both sides: the share
+        # then does not depend on which member the reference is
+        beta, own = complex(aMb(wf0, B, wf0)) / norm0, np.array(own)
+        elastic = ((np.abs(poles) <= _elastic_tolerance(
+                        poles, energy_scale(self, e0)))
+                   | (np.abs(own) ** 2 > 0.5))
+        amp = mel - own * beta
+        inelastic = max(0.0, total - abs(beta) ** 2
+                        - float(np.sum(np.abs(amp[elastic]) ** 2)))
+    zero = 1e-12 * sum(abs(c) for c in coefficient_scale(B)) ** 2
+    captured = _share(amp[~elastic], inelastic,
+                      max(zero, INELASTIC_FLOOR * total))
     info = {"reference_sector": reference, "target_sector": target,
             "quantum_numbers": names,
             "charge_A": tuple(-x for x in dqB), "charge_B": dqB,
             "nex": len(poles), "e0": float(np.real(e0)),
             "energies_absolute": [float(np.real(e)) for e in energies],
-            "matrix_elements": np.array(mel), "captured": captured,
-            "sum_rule_total": total}
-    return np.array(poles), np.array(weights), info
+            "matrix_elements": mel, "elastic": elastic,
+            "captured": captured,
+            "captured_total": _share(mel, total, zero),
+            "sum_rule_total": total, "inelastic_total": inelastic}
+    return poles, np.array(weights), info
+
+
+def _elastic_tolerance(poles, scale):
+    """The distance from E_0 below which a state belongs to the ground
+    level: the accuracy of the solves, ELASTIC_TOL times the energy scale of
+    H, cut to ELASTIC_WINDOW of the highest pole but not below
+    ELASTIC_FLOOR (every pole can be in the ground level). One large
+    coupling sets the scale of H far above its low levels (the spin states
+    of a Hubbard chain at large U, at 4t^2/U), and these are not elastic."""
+    window = float(np.max(np.abs(poles), initial=0.0))
+    return min(ELASTIC_TOL * scale,
+               max(ELASTIC_WINDOW * window, ELASTIC_FLOOR * scale))
+
+
+def _share(amplitudes, total, floor):
+    """The part of the weight `total` that the amplitudes hold, 1 when
+    total is at most `floor`: there is nothing to miss."""
+    if total <= floor:
+        return 1.0
+    return float(np.sum(np.abs(amplitudes) ** 2) / total)
 
 
 def sector_poles(self, name=None, i=0, j=0, nex=20, sector=None,
@@ -547,7 +606,11 @@ def sector_poles(self, name=None, i=0, j=0, nex=20, sector=None,
     adding a particle below the chemical potential lowers the energy);
     `weights` are the complex products <0|A|n><n|B|0>; `info` carries the
     sectors used, the absolute energies, the per-state matrix elements
-    <n|B|0> and the captured spectral weight.
+    <n|B|0> and the captured spectral weight: "captured" is the part of the
+    inelastic weight "inelastic_total" that the poles hold, and
+    "captured_total" that of all of <B^dag B>, "sum_rule_total". The two
+    differ when B keeps the charges, by the elastic line, whose poles
+    "elastic" marks.
 
     Both operators must carry a definite charge here, so that a single
     target sector exists and `info` can describe it. `sector_lehmann`
@@ -622,12 +685,14 @@ def sector_lehmann(self, name=None, i=0, j=0, nex=20, sector=None,
     if len(channels) > 1:
         # A single "the" target sector no longer means anything, and the
         # captured weight is the weight-averaged one across channels.
-        total = sum(c["sum_rule_total"] for c in channels)
         info["target_sector"] = [c["target_sector"] for c in channels]
-        info["captured"] = (sum(c["captured"] * c["sum_rule_total"]
-                                for c in channels) / total
-                            if total > 1e-12 else 1.0)
-        info["sum_rule_total"] = total
+        for key, weight in (("captured", "inelastic_total"),
+                            ("captured_total", "sum_rule_total")):
+            total = sum(c[weight] for c in channels)
+            info[key] = (sum(c[key] * c[weight] for c in channels) / total
+                         if total > 0.0 else 1.0)
+            info[weight] = total
+        info["elastic"] = np.concatenate([c["elastic"] for c in channels])
         info["nex"] = sum(c["nex"] for c in channels)
         info["charge_A"] = [c["charge_A"] for c in channels]
         info["charge_B"] = [c["charge_B"] for c in channels]
@@ -662,7 +727,8 @@ def dynamical_correlator(self, name=None, i=0, j=0, nex=20, delta=2e-2,
     poles, weights, info = sector_lehmann(
         self, name=name, i=i, j=j, nex=nex, sector=sector,
         conserve=conserve, quiet=quiet, **kwargs)
-    if not quiet and info["captured"] > 1.0 + 1e-3:
+    most = max(info["captured"], info["captured_total"])
+    if not quiet and most > 1.0 + 1e-3:
         # More weight than B|gs> has: the states are not as orthogonal as
         # the sum assumes, so some of it is being counted twice. The
         # overlap-penalty search is still what separates states *within*
@@ -675,17 +741,17 @@ def dynamical_correlator(self, name=None, i=0, j=0, nex=20, delta=2e-2,
             "it -- the %d states of sector %s are not mutually orthogonal "
             "to the precision this sum assumes, and some weight is "
             "double-counted. Raise nsweeps/maxm, or lower nex."
-            % (info["captured"], info["nex"],
-               _sector_str_any(info["target_sector"])))
+            % (most, info["nex"], _sector_str_any(info["target_sector"])))
     if not quiet and info["captured"] < weight_tol:
         warnings.warn(
             "get_dynamical_correlator(submode=\"SECTOR\"): the %d states "
             "of sector %s account for %.1f%% of the spectral weight of "
-            "B|gs> -- the rest sits at higher energies this truncated "
+            "B|gs>%s -- the rest sits at higher energies this truncated "
             "Lehmann sum does not describe. Increase nex, or use "
             "submode=\"KPM\"/\"TD\" if the response is a broad continuum."
             % (info["nex"], _sector_str_any(info["target_sector"]),
-               100 * info["captured"]))
+               100 * info["captured"], " outside the elastic line"
+               if np.any(info["elastic"]) else ""))
     es = np.array(es)
     out = np.zeros(len(es), dtype=np.complex128)
     for w, dE in zip(weights, poles):
@@ -743,7 +809,8 @@ def _fermion_operators(self, spin):
 def _warn_truncation(method, captured, nex, weight_tol):
     """The truncation warning of the dispatcher's submode="SECTOR", for
     the layer-2 methods: warn when a channel's poles capture less than
-    `weight_tol` of the spectral weight of its B|gs>."""
+    `weight_tol` of the spectral weight of its B|gs>, the elastic line left
+    out."""
     low = {k: v for k, v in captured.items() if v < weight_tol}
     if not low:
         return
@@ -891,7 +958,9 @@ def spin_spectral_function(self, i=0, j=None, nex=20, delta=2e-2,
     is the ground state itself and the channel carries an elastic w=0 pole
     of weight <0|Sz_i|0><0|Sz_j|0>. That is the correct Lehmann sum (the
     exact ED reference contains it too) rather than the connected
-    structure factor; `connected=True` subtracts it.
+    structure factor; `connected=True` subtracts it, with the poles at zero
+    energy of the other members of a degenerate ground level. The captured
+    weight of a channel leaves that line out with either value.
 
     A channel whose target sector is empty (S^{+-} of a fully polarized
     state) contributes zero.
@@ -909,8 +978,8 @@ def spin_spectral_function(self, i=0, j=None, nex=20, delta=2e-2,
                           ("mp", (Sp[i], Sm[j])),
                           ("zz", (Sz[i], Sz[j]))):
         e, w, ch = _channel_poles(self, (A, B), nex, **kwargs)
-        if label == "zz" and connected:
-            keep = np.abs(e) > 1e-9  # drop the elastic ground-state pole
+        if connected:  # drop the elastic line; S^{+-} and S^{-+} have one
+            keep = ~ch["elastic"]  # when Sz is not among the charges
             e, w = e[keep], w[keep]
         channels[label] = {"energies": e, "weights": w,
                            "captured": ch["captured"],

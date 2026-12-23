@@ -106,6 +106,7 @@ STATE = {
     "excited_from_file":"use set_gs() or set_initial_wf()",
     "gs_certificate":"the ground-state solve sets it",
     "kpm_window_certificate":"the energy-filtered KPM route sets it",
+    "krylov_certificate":"get_krylov_spectrum sets it",
     "has_ED_obj":"the ED object is built on demand",
     "ED_obj":"the ED object is built on demand",
     "fermionic":"the chain class sets it",

@@ -131,18 +131,111 @@ def _doubled_chain(chain):
                               "Spin_Chain or a Bosonic_Chain")
 
 
-DT = 2.0 # the default step between snapshots, in units of 1/rate_unit
+DT = 2.0 # the first guess of the step between snapshots, in units of
+# 1/rate_unit; Lindblad_Chain.get_spectrum checks it on the steady state
+STIFF = 10.0 # see rate_unit
+
+
+class SteadyStateWarning(RuntimeWarning):
+    """The evolution of a Lindblad spectrum did not reach the steady
+    state, so its expectation values can be wrong."""
 
 
 def rate_unit(H, jumps):
-    """The scale of the Lindbladian of H and the jumps: the largest
-    coupling of H that moves the state or rate of a
-    jump operator, the square of its largest coefficient. A strong diagonal
-    interaction does not count: it does not make the decay faster."""
-    from .krylovspectrum import coefficients
-    c = (coefficients(H, moving=True)
-         + [x**2 for J in jumps for x in coefficients(J)])
-    return max(c, default=1.0)
+    """The scale of the Lindbladian of H and the jumps that the first
+    guess of the step is measured in: the largest coupling of H that
+    moves the state, or rate of a jump that does (the square of its
+    coefficient). Only these relax the populations. A term diagonal on
+    its sites, a field, an Ising coupling or a dephasing jump, turns or
+    damps the coherences and does not bring the steady state closer: a
+    dephasing of 10 on an XX chain slows the relaxation to a rate of
+    0.04, and spins in fields of 20 with a decay of 0.3 relax at 0.3. Such
+    a term counts with 1/STIFF of its size only, since the cost of a step
+    grows with it; the check of the steady state lengthens the step when
+    that guess is short. When nothing moves the state the largest diagonal
+    term is the unit."""
+    from .krylovspectrum import moves, operator_terms
+    relax, turn = 0.0, 0.0
+    for O, power in [(H, 1)] + [(J, 2) for J in jumps]:
+        for t in operator_terms(O):
+            c = abs(complex(t[0]))**power
+            if moves(t):
+                relax = max(relax, c)
+            else:
+                turn = max(turn, c)
+    if relax == 0.0:
+        return turn if turn > 0.0 else 1.0
+    return max(relax, turn/STIFF)
+
+
+STEADY_TOL = 1e-3 # the steady state is taken as reached when |lambda_0| is
+# at most this times the slowest decay rate of the same spectrum. L has an
+# exact eigenvalue 0, so |lambda_0| measures what the evolution left of the
+# slow modes: on 4-site XX chains with a ZZ coupling, a drive at the ends
+# and dephasing, and on 4 spins in strong fields with decay and pump, the
+# error of <Sz> was 0.2 to 3 times that ratio, from 3e-6 at 9e-6 to 0.24 at
+# 0.08. The time covered times the gap does not order those runs (3.6e-6
+# off at 1.7, 3.1e-3 off at 1.5). Those ratios are to the slowest rate above
+# |lambda_0| and without the factor of identity_weight. When the steady
+# state is close to the identity, |lambda_0| is of second order in the
+# error, see identity_weight.
+STEP_GROW = 4.0 # the most the repetition lengthens the step: the cost of a
+# run grows with its step
+
+
+IDENTITY_FLOOR = 1e-2 # the smallest distance identity_weight divides by:
+# below it lambda_0 is not resolved well enough to be divided by it
+
+
+def identity_weight(M, overlaps, trace, gram_tol):
+    """The factor by which |lambda_0| underestimates the error of the
+    steady state, at least 1.
+
+    <<1|L = 0, and (L - lambda_0) r_0 is orthogonal to the Krylov space,
+    so for a normalized r_0
+
+        |lambda_0| trace <= d ||(L - lambda_0) r_0||,
+
+    trace = |<<1|r_0>>|/||1|| and d the distance of the normalized
+    identity to the Krylov space. Where the steady state is the identity,
+    as for every set of Hermitian jumps, d is itself the error of the
+    steady state: |lambda_0| is then its square times a rate, and the
+    residual is |lambda_0| trace/d. M is the Gram matrix of the snapshots
+    and overlaps their overlaps with the normalized identity."""
+    s, U = np.linalg.eigh((M + M.conj().T)/2)
+    keep = s > gram_tol*s.max()
+    inside = float(np.sum(np.abs(U[:, keep].conj().T @ overlaps)**2/s[keep]))
+    d = max(np.sqrt(max(1.0 - inside, 0.0)), IDENTITY_FLOOR)
+    return max(1.0, float(trace)/d)
+
+
+def steady_certificate(lam, time, weight=1.0):
+    """(weight |lambda_0|/rate, rate) for the eigenvalues lam of a
+    Lindbladian, steady state first, and the weight of identity_weight:
+    rate is the slowest decay rate found among the other modes, also when
+    it is below |lambda_0|, the zero set (STEADY_ZERO_TOL) and the modes
+    that do not decay left out, and 1/time when there is none.
+    (inf, None) for an empty spectrum."""
+    lam = np.asarray(lam)
+    if len(lam) == 0:
+        return np.inf, None
+    l0 = abs(lam[0])
+    rates = -lam[1:].real
+    floor = STEADY_ZERO_TOL*float(np.max(np.abs(lam)))
+    slow = rates[rates > floor]
+    rate = float(np.min(slow)) if len(slow) else 1.0/time
+    return float(weight*l0/rate), rate
+
+
+def _longer(ratio):
+    """The factor by which the repetition lengthens the step. The ratio of
+    steady_certificate falls about exponentially with the time covered, so
+    a decade below STEADY_TOL asks for the ratio of the two logarithms, at
+    least 2 and at most STEP_GROW."""
+    if not 0.0 < ratio < 1.0:
+        return STEP_GROW
+    return float(np.clip(np.log(0.1*STEADY_TOL)/np.log(ratio), 2.0,
+                         STEP_GROW))
 
 
 STEADY_ZERO_TOL = 1e-6 # a mode is in the zero set of L when |lambda| is at
@@ -214,6 +307,7 @@ class Lindblad_Chain():
         self.doubled.maxm = chain.maxm
         self.doubled.cutoff = chain.cutoff
         self._spectrum = None
+        self.certificate = None   # of the last DMRG spectrum
 
     def get_spectrum(self, nk=20, dt=None, alpha=None, gram_tol=1e-12,
                      seed=0, start=None, exact_residuals=False,
@@ -228,14 +322,25 @@ class Lindblad_Chain():
         (itensor_version="python", or 3 for a chain on 3); mode="ED"
         diagonalizes L densely.
 
-        dt is the time step between snapshots, by default 2 over the
-        largest hopping or exchange of H or rate of a jump (rate_unit), so
-        that the spectrum scales with the units of H and of the rates. The real
-        branch reaches the steady state only once nk*dt is several
-        times the inverse dissipative gap: on a driven 4-site XXZ chain with
-        a gap of 0.14, the steady state was 1.4e-2 off at nk*dt=10 and
-        9e-7 off at nk*dt=40, hence 2 here against 0.5 for a
-        Hamiltonian. A conserved quantity of L (a strong symmetry) gives one
+        dt is the time step between snapshots. dt=None starts from 2 over
+        the largest hopping or exchange of H or rate of a jump that moves
+        the state (rate_unit), so that the spectrum scales with the units
+        of H and of the rates. The real branch reaches the steady state
+        only once nk*dt is several times the inverse dissipative gap: on a
+        driven 4-site XXZ chain with a gap of 0.14, the steady state was
+        1.4e-2 off at nk*dt=10 and 9e-7 off at nk*dt=40, hence 2 here
+        against 0.5 for a Hamiltonian. The gap is not known before the
+        run, so the run is checked: L has an exact eigenvalue 0, and
+        |lambda_0| over the slowest decay rate found (steady_certificate,
+        with the factor of identity_weight where the steady state is close
+        to the identity) follows the error of the steady state. Above
+        STEADY_TOL the default step is lengthened once, by a factor of 2
+        to 4, and the run of smaller ratio is kept; a given dt is used as
+        it is. A SteadyStateWarning says when the ratio of the result is
+        still above the tolerance, and self.certificate holds it, with the
+        step used and the number of repetitions.
+
+        A conserved quantity of L (a strong symmetry) gives one
         steady state per sector, and random starts then find a degenerate
         set at lambda ~ 0. `start=(psi, phi)`, two lists with one local
         basis state per physical site (the occupation, for bosons), seeds
@@ -260,6 +365,7 @@ class Lindblad_Chain():
         doubled while a step fails, since a strongly dissipative L makes
         long TDVP steps unstable (the seeded 5-site Bose-Hubbard check at
         dt=0.5 needs more than one)."""
+        self.certificate = None   # ED is exact, DMRG sets its own
         if mode == "ED":
             if start is not None: # the other keywords are numerics of the
                 # Krylov route; start= picks which steady state is meant
@@ -279,20 +385,25 @@ class Lindblad_Chain():
     def steady_state_vev(self, O, **kwargs):
         """Tr(O rho_ss) in the normalized steady state, the eigenvector of
         largest real part; computes the spectrum if it was not yet, with
-        get_spectrum's keywords."""
+        get_spectrum's keywords. On DMRG the spectrum warns
+        (SteadyStateWarning) when its evolution did not reach the steady
+        state, and self.certificate holds the check."""
         if self._spectrum is None or kwargs:
             self.get_spectrum(**kwargs)
         return self._spectrum[2](O, 0)
 
-    def _spectrum_dmrg(self, nk, dt, alpha, gram_tol, seed, start=None,
-                       exact_residuals=False, substeps=1):
+    def _krylov_run(self, nk, dt, substeps, alpha, gram_tol, seed, start,
+                    exact_residuals):
+        """One Krylov spectrum of L at the step dt, as a dict: the
+        KrylovSpectrum (ks), the modes kept (lam, res, C), the traces of
+        the snapshots and of the modes (traces, rel), |1>> (one), and the
+        ratio and rate of steady_certificate."""
+        import warnings
         from .krylovspectrum import _res, krylov_spectrum_dmrg
-        dc = self.doubled
-        if dt is None:
-            dt = DT / rate_unit(self.H, self.jumps)
         starts = None if start is None else self._seeds(*start)
-        ks = krylov_spectrum_dmrg(dc, self.L, nk=nk, dt=dt, alpha=alpha,
-                                  gram_tol=gram_tol, seed=seed, starts=starts,
+        ks = krylov_spectrum_dmrg(self.doubled, self.L, nk=nk, dt=dt,
+                                  alpha=alpha, gram_tol=gram_tol, seed=seed,
+                                  starts=starts,
                                   exact_residuals=exact_residuals,
                                   traceless=True,
                                   sector_charge=(None if start is None
@@ -302,14 +413,78 @@ class Lindblad_Chain():
         if start is not None and ks.sector_deflation:
             keep = self._in_sector(ks, sum(start[0])) <= 0.5
             lam, res, C = lam[keep], res[keep], C[:, keep]
-        inner, sandwich, mpo = self._algebra()
+        inner = self._algebra()[0]
         one = self._identity()
         traces = np.array([inner(one, rho) for rho in ks.states])
         norms = np.sqrt(np.abs(np.einsum("ik,ij,jk->k", C.conj(), ks.M, C)))
         rel = np.abs(C.T @ traces)/np.maximum(norms, 1e-300)
         rel = rel/np.sqrt(abs(inner(one, one)))
-        order = _steady_first(lam, rel)
+        with warnings.catch_warnings():   # the run returned warns, once
+            warnings.simplefilter("ignore")
+            order = _steady_first(lam, rel)
+        weight = 1.0
+        if len(lam):
+            # in a sector the identity is that of the sector, `part` of ||1||
+            part = (np.sqrt(self._sector_fraction(sum(start[0])))
+                    if start is not None and ks.sector_deflation else 1.0)
+            unit = np.sqrt(abs(inner(one, one)))*part
+            weight = identity_weight(ks.M, np.conj(traces)/unit,
+                                     rel[order[0]]/part, gram_tol)
+        ratio, rate = steady_certificate(lam[order], max(nk - 1, 1)*dt,
+                                         weight)
+        return dict(ks=ks, lam=lam, res=res, C=C, traces=traces, rel=rel,
+                    one=one, dt=float(dt), ratio=ratio, rate=rate)
+
+    def _spectrum_dmrg(self, nk, dt, alpha, gram_tol, seed, start=None,
+                       exact_residuals=False, substeps=1):
+        import warnings
+        given = dt is not None
+        if not given:
+            dt = DT / rate_unit(self.H, self.jumps)
+        args = (alpha, gram_tol, seed, start, exact_residuals)
+        run = self._krylov_run(nk, dt, substeps, *args)
+        repetitions = 0
+        if not given and nk > 2 and not run["ratio"] <= STEADY_TOL:
+            # one repetition at a longer step; a run that fails there, or
+            # ends further from the steady state, leaves the first one
+            repetitions = 1
+            try:
+                again = self._krylov_run(nk, dt*_longer(run["ratio"]),
+                                         max(substeps, run["ks"].substeps),
+                                         *args)
+            except (RuntimeError, ArithmeticError, ValueError,
+                    np.linalg.LinAlgError):
+                again = None
+            if again is not None and again["ratio"] < run["ratio"]:
+                run = again
+        ks, lam, res, C = run["ks"], run["lam"], run["res"], run["C"]
+        traces, one = run["traces"], run["one"]
+        order = _steady_first(lam, run["rel"])
         lam, res, C = lam[order], res[order], C[:, order]
+        converged = bool(run["ratio"] <= STEADY_TOL)
+        self.certificate = dict(ratio=run["ratio"], rate=run["rate"],
+                                converged=converged, dt=run["dt"],
+                                first_dt=float(dt), repetitions=repetitions)
+        if not converged and len(lam):
+            if given or not repetitions:
+                tail = ""
+            elif run["dt"] != dt:
+                tail = (" (the default step, %.3g at first, was lengthened "
+                        "once)" % dt)
+            else:
+                tail = (" (a run at a longer step failed or ended further "
+                        "from the steady state)")
+            warnings.warn(
+                "Lindblad_Chain: the evolution did not reach the steady "
+                "state: |lambda_0| = %.3g, zero in the exact one, against "
+                "a slowest decay rate found of %.3g puts the error of an "
+                "expectation value at about %.3g (tolerance %g). "
+                "nk*dt = %.3g has to cover several times the inverse of "
+                "the slowest rate: give a longer dt, or a larger nk%s"
+                % (abs(lam[0]), run["rate"], run["ratio"], STEADY_TOL,
+                   nk*run["dt"], tail),
+                SteadyStateWarning, stacklevel=3)
+        inner, sandwich, mpo = self._algebra()
 
         def obs(O, k):
             Om = mpo(on_sublattice(O, 0))
@@ -373,6 +548,16 @@ class Lindblad_Chain():
         num = np.einsum("ik,ij,jk->k", C.conj(), Qm, C)
         den = np.einsum("ik,ij,jk->k", C.conj(), ks.M, C)
         return (num / den).real
+
+    def _sector_fraction(self, q):
+        """The share of the basis states of the chain with charge q, the
+        charge of a local basis state being its index."""
+        dc = self.doubled
+        count = np.ones(1)
+        for i in range(len(self.chain.sites)):
+            d = dc.maxnb[2*i] if hasattr(dc, "maxnb") else dc.sites[2*i]
+            count = np.convolve(count, np.ones(int(d)))
+        return float(count[int(q)]/np.sum(count))
 
     def _seeds(self, psi, phi):
         """Local vectors of |psi>|psi> and |psi>|phi> on the doubled chain."""

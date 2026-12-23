@@ -288,7 +288,7 @@ class Many_Body_Chain():
           # "julia_live", and only for A=B^dagger, the conjugate gradient
           # with a warning otherwise; see pyitensor/ddmrg.py). Any other
           # value raises (cvm.resolve_cvm_solver)
-      self.cvm_nsweeps = 6 # sweeps for cvm_solver="variational"
+      self.cvm_nsweeps = 6 # largest number of sweeps for cvm_solver="variational"
       self.cvm_local_maxiter = 200 # conjugate-gradient iterations of
           # each two-site solve of cvm_solver="variational"; the route
           # warns when solves of its last sweep end here unconverged
@@ -378,6 +378,7 @@ class Many_Body_Chain():
       # one, and set to None again at the start of every correlator and
       # distribution call (kpmwindow.clear_certificate)
       self.kpm_window_certificate = None
+      self.krylov_certificate = None # of get_krylov_spectrum
       # in-process session (mpscpp2/mpscpp3's pybind11 bindings.cc for
       # itensor_version 2/3, or pyitensor.chain.Chain -- a plain Python
       # object, no pybind11 involved -- for itensor_version="python"),
@@ -1049,6 +1050,8 @@ class Many_Body_Chain():
       same site list, or built before a change of backend or of conserved
       sector, is built again on this chain's sites.
 
+      A number c, such as a sum over an empty list, is c times the identity.
+
       restart=False keeps the previous state as the warm start of the next
       solve and nothing else: the stored ground state, its energy, the
       cached excited-state and sector solves and the ED object all belong
@@ -1061,6 +1064,7 @@ class Many_Body_Chain():
       trapped in an eigenstate of the old Hamiltonian that is also one of
       the new. julia_live, which has no session, sweeps from the stored
       state instead (groundstate.mark_warm_start())."""
+      if multioperator.isnumber(MO): MO = multioperator.obj2MO(MO)
       # an MPO of another chain becomes one of this chain, or is refused
       # before anything changes
       MO = groundstate.own_operator(self,MO)
@@ -1276,8 +1280,9 @@ class Many_Body_Chain():
       """Compute a vacuum expectation value using excited states"""
       return self.excited_vev_MB(MO,**kwargs)
   def generate_bilinear(self,fun,A,B):
-      """Generic bilinear term"""
-      fun = funtk.obj2fun(fun) # set function
+      """The Hermitian part of sum_ij f(i,j) A_i B_j. The couplings fun
+      are a function f(i,j) or a len(A) x len(B) matrix."""
+      fun = funtk.obj2fun(fun,shape=(len(A),len(B))) # set function
       # Index by len(A)/len(B), not self.ns: for chain classes whose
       # per-site operator lists are indexed by logical location rather
       # than physical site (e.g. Spinful_Fermionic_Chain,
@@ -1317,6 +1322,7 @@ class Many_Body_Chain():
       down to about 1e-10 of the largest coefficient. The zero operator
       (no terms, or every coefficient zero) returns True."""
       from .multioperator import MultiOperator
+      if multioperator.isnumber(op): return bool(op==0)
       if not isinstance(op,MultiOperator): # e.g. an already built operator
           return self.operator_norm(op,**kwargs)<1e-4 # legacy, no terms to scale by
       cmax = max([abs(t[0]) for t in op.op]+[0.])
@@ -1788,8 +1794,11 @@ class Many_Body_Chain():
       (ev,res,obs). See krylovspectrum.py
 
       nk: the snapshots per branch (default 20).
-      dt: the imaginary-time step between snapshots (default 0.5 over
-            the typical coupling of G, krylovspectrum.generator_unit).
+      dt: the imaginary-time step between snapshots (default None:
+            0.5 over the typical coupling of G, checked on the levels
+            found and changed once when it does not suit them; a
+            StepWarning says when the step of the result does not, and
+            self.krylov_certificate holds the check).
       alpha: the angle of the complex contour z = dt exp(-i alpha) of the
           second branch, which resolves modes with a large imaginary part
           (default None: pi/8 for a Hermitian G, otherwise a quarter of
@@ -2052,7 +2061,12 @@ class Many_Body_Chain():
       """
       return 3*self.ns # estimated bandwidth
   def random_state(self,mode="DMRG",orthogonal=None):
-      """Generate a random MPS"""
+      """Generate a random state of norm one, an MPS or, on ED, a vector.
+
+      orthogonal: a list of states the result is orthogonal to. They can
+          have any norm and need not be orthogonal to each other; on an MPS
+          the overlap left is that of the truncation at maxm and cutoff.
+          RuntimeError when they span the whole space."""
       if mode=="MPS": mode = "DMRG" # historical alias for the MPS route
       # resolve_mode(), not `if self.mode is not None`: the latter honours
       # an explicit sc.mode="ED" but is blind to mode.py's automatic
@@ -2077,7 +2091,9 @@ class Many_Body_Chain():
              from .randommps import orthogonal_random_mps
              return orthogonal_random_mps(self,orthogonal)
       elif mode=="ED":
-          return self.get_ED_obj().random_state()
+          if orthogonal is None: return self.get_ED_obj().random_state()
+          from .randommps import orthogonal_random_ed
+          return orthogonal_random_ed(self,orthogonal)
       else: raise ValueError("Unrecognized mode "+repr(mode))
   def random_mps(self,**kwargs):
       """Generate a random MPS (alias for random_state)"""

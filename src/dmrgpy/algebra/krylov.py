@@ -73,7 +73,11 @@ def is_hermitian_matrix(mh,atol=1e-6):
 
 
 def gram_smith_single(w,ws):
-    """Gram smith orthogonalization for a single wavefunction"""
+    """w without its components along the states ws, normalized, or None
+    when nothing is left; w as it is when ws is empty. The ws must be
+    orthonormal: their norms are not
+    divided out, since the solvers call this in their inner loops. For any
+    other list see randommps.orthogonal_draw."""
     if len(ws)==0: return w
     out = []
     n = len(ws)
@@ -89,7 +93,8 @@ def gram_smith(ws):
     n = len(ws)
     for i in range(n):
         w = ws[i].copy() # copy wavefunction
-        w = gram_smith_single(w,out) # orthogonalize
+        # the first one too leaves with norm one
+        w = gram_smith_single(w,out) if out else w.normalize()
         if w is not None:
             out.append(w) # store
     return out

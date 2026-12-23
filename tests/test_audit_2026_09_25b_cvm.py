@@ -167,7 +167,6 @@ def test_a_truncated_solve_still_stops_early_and_says_so():
     sc.set_hamiltonian(h)
     sc.maxm, sc.nsweeps, sc.cvm_maxm = 40, 12, 4
     sc.get_gs()
-    cvm._UNCONVERGED_WARNED.clear()
     with warnings.catch_warnings(record=True) as w:
         warnings.simplefilter("always")
         C, _xc, nit, res = cvm.cvm_correction_vector(
@@ -186,7 +185,6 @@ def test_unconverged_solve_warns_relative_to_the_right_hand_side():
     with contextlib.redirect_stdout(io.StringIO()):
         E = np.sort(np.real(np.asarray(sc.get_excited(mode="ED", n=64))))
     sc.get_gs()
-    cvm._UNCONVERGED_WARNED.clear()
     with warnings.catch_warnings(record=True) as w:
         warnings.simplefilter("always")
         C, _xc, nit, res = cvm.cvm_correction_vector(
