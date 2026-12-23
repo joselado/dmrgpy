@@ -807,6 +807,23 @@ class _SpinonED(mbfermion.MBFermion):
         finally: self.e0 = e0
 
 
+def _one_per_site_start(n,chi=8):
+    """Site arrays (left, site, right) of a random state with one particle
+    on every orbital of the interleaved chain"""
+    out = []
+    for k in range(n):
+        l,r = (1 if k==0 else chi),(1 if k==n-1 else chi)
+        R = np.random.normal(size=(l,2,r))
+        up = np.zeros((l,2,2*r),dtype=complex)
+        dn = np.zeros((2*r,2,r),dtype=complex)
+        for m in range(r):
+            for s in range(2):
+                up[:,s,2*m+s] = R[:,s,m]
+                dn[2*m+s,1-s,m] = 1.0
+        out += [up,dn]
+    return out
+
+
 class Spinon_Chain(Spinful_Fermionic_Chain):
     """Chain of n spins 1/2 written with spinons, fermions with one particle
     per site. The ground state is that of P H P, with P the projector on one
@@ -832,6 +849,20 @@ class Spinon_Chain(Spinful_Fermionic_Chain):
             # own energy, as a state given with set_gs()
             ed._injected_state = True
         return ed
+    def _sector_start(self):
+        """A random state with one particle on each orbital for a fresh
+        solve in a sector, None otherwise. H' conserves the occupation of
+        every orbital, and a random state of the sector is mostly outside
+        that space"""
+        n = len(self.Nup)
+        if (not self.conserved_sector or self.itensor_version not in
+                (3,"python") or dict(self.conserved_sector).get("Nf")!=n
+                or groundstate.pending_injection(self) is not None):
+            return None
+        from . import mpsinterop
+        try: return mpsinterop.from_arrays(self,_one_per_site_start(n),
+                                           project=True)
+        except ValueError: return None # no such state in the sector
     def _whole_space(self):
         """A copy of this chain with no projector"""
         out = self.clone()
@@ -856,7 +887,11 @@ class Spinon_Chain(Spinful_Fermionic_Chain):
         groundstate.require_hamiltonian(self)
         H = self.hamiltonian
         self.hamiltonian = self._projected_hamiltonian()
-        try: super().gs_energy(mode=mode,**kwargs)
+        try:
+            if kwargs.get("wf0") is None:
+                wf0 = self._sector_start()
+                if wf0 is not None: kwargs["wf0"] = wf0
+            super().gs_energy(mode=mode,**kwargs)
         finally: self.hamiltonian = H
         # not the answer for H until it is handed over below, which a
         # state refused by _check_spinon_defects never is

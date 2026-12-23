@@ -100,6 +100,10 @@ MAX_XY_FACTORS = 4  # 2^4 = 16 expanded terms worst case, as in mo_terms.h
 _START_ZERO = 1e-14
 # _lowest_field_state gives up above this many partial charges in all.
 FIELD_STATE_MAX = 40000
+# swaps tried per step of the descent of lowest_product_state()
+DESCENT_SWAPS = 512
+# terms evaluated at most, over its steps
+DESCENT_TERMS = 20000
 
 
 # -- term-list normalization (mo_terms.h's expand_xy_terms/combine_terms) --
@@ -498,7 +502,9 @@ def lowest_product_state(sites, sector, ampo, k, seed=0):
     is a variational bound on the lowest energy of the sector. The states
     are k draws of sector_state_arrangements() and the lowest state of the
     one-site part of H (_lowest_field_state), which is the ground state of
-    the sector when H is a sum of diagonal one-site terms."""
+    the sector when H is a sum of diagonal one-site terms, and the lowest of
+    them goes down by swaps of two sites. The draws alone hold a state with
+    one electron per orbital with probability 2^n/binom(2n, n) each."""
     from .mpobuilder import _resolve_terms
     n = sites.length()
     terms = [t for t in ampo.terms if t.coef != 0]
@@ -515,14 +521,46 @@ def lowest_product_state(sites, sector, ampo, k, seed=0):
     if low is not None:
         plans.append(low)
     plans = np.unique(np.array(plans, dtype=int), axis=0)
-    e = np.zeros(len(plans), dtype=complex)
-    for t, d, (first, last) in zip(terms, diags, spans):
-        w = np.full(len(plans), t.coef, dtype=complex)
-        for j, x in enumerate(d):
-            w = w*x[plans[:, first - 1 + j]]
-        e += w
+    # only the terms with a diagonal part count
+    kept = [(t.coef, d, first) for t, d, (first, _) in
+            zip(terms, diags, spans) if all(np.any(x) for x in d)]
+
+    def energies(ps):
+        out = np.zeros(len(ps), dtype=complex)
+        for c, d, first in kept:
+            w = np.full(len(ps), c, dtype=complex)
+            for j, x in enumerate(d):
+                w = w*x[ps[:, first - 1 + j]]
+            out += w
+        return out
+    e = energies(plans)
     best = int(np.argmin(e.real))
-    return float(e.real[best]), [int(x) for x in plans[best]]
+    # descent from the lowest one: swap the states of two sites with the same
+    # charges, which keeps the sector, while the energy goes down
+    p, low_e, still = plans[best].copy(), float(e.real[best]), 0
+    names = tuple(name for name, _ in sector)
+    kinds = [tuple(sites.state_charge(i, st, names)
+                   for st in range(1, sites.dim(i) + 1))
+             for i in range(1, n + 1)]
+    pairs = np.array([(i, j) for i in range(n) for j in range(i)
+                      if kinds[i] == kinds[j]], dtype=int).reshape(-1, 2)
+    rng = np.random.RandomState(4321 + int(seed))
+    for _ in range(min(2*n, DESCENT_TERMS//(len(kept) + 1))):
+        use = pairs[p[pairs[:, 0]] != p[pairs[:, 1]]]
+        if len(use) > DESCENT_SWAPS:
+            use = use[rng.choice(len(use), DESCENT_SWAPS, replace=False)]
+        if len(use) == 0 or still > 2:
+            break
+        trial, row = np.repeat(p[None], len(use), axis=0), np.arange(len(use))
+        trial[row, use[:, 0]] = p[use[:, 1]]
+        trial[row, use[:, 1]] = p[use[:, 0]]
+        en = energies(trial).real
+        b = int(np.argmin(en))
+        if en[b] < low_e:
+            p, low_e, still = trial[b], float(en[b]), 0
+        else:
+            still += 1
+    return low_e, [int(x) for x in p]
 
 
 def sector_product_mps(sites, states):

@@ -1020,7 +1020,13 @@ class Infinite_Many_Body_Chain:
         from the first site."""
         if self._cell_asymmetry is None or self._cell_is_dimerized():
             return # not the two-site cell of n_uc=1, or warned already
-        for name in dict.fromkeys(opnames):
+        # a pair can have equal averages on both sites and still differ, as
+        # Sm and Sp in a Neel state, so the local densities are read too
+        code = self.site_types[0]
+        densities = {0: ("N",), 1: ("Nup", "Ndn")}.get(
+            code, ("Sx", "Sy", "Sz") if 2 <= code <= 6 else ())
+        if caller == "vev": densities = ()
+        for name in dict.fromkeys(opnames + densities):
             if is_fermionic(name): # zero by parity
                 continue
             if self.itensor_version == "python":
@@ -2642,6 +2648,10 @@ class Infinite_Many_Body_Chain:
                     "set self.gs_method = \"idmrg\" before calling "
                     "gs_energy()/td_dynamical_correlator()")
             self._ensure_ground_state()
+            if self._cell_is_dimerized():
+                self._warn_dimerized_cell("td_dynamical_correlator")
+            self._warn_sublattice_order("td_dynamical_correlator", opname_i,
+                                        opname_j)
             from .pyitensor import idmrg_window
             return idmrg_window.dynamical_correlator_komega(
                 self._result, n_window, opname_i, opname_j, dt, nt,
@@ -2661,6 +2671,10 @@ class Infinite_Many_Body_Chain:
                 "self.gs_method = \"idmrg\" before calling "
                 "gs_energy()/td_dynamical_correlator()")
         self._ensure_ground_state()
+        if self._cell_is_dimerized():
+            self._warn_dimerized_cell("td_dynamical_correlator")
+        self._warn_sublattice_order("td_dynamical_correlator", opname_i,
+                                    opname_j)
         # Same default margin idmrg_window.py's own dynamical_correlator_td
         # uses -- computed here since the v3 binding needs a concrete list
         # (no Python-side IDMRGResult to read n_uc off of on this path).

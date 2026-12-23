@@ -65,4 +65,12 @@ def get_boson_site(dim):
     return _boson_site_cache[dim]
 
 
+def __getattr__(name):
+    """BosonSite<dim> by name, which is how pickle finds the class of a
+    site, also in a process that has not built it yet"""
+    if name.startswith("BosonSite") and name[9:].isdigit():
+        return get_boson_site(int(name[9:]))
+    raise AttributeError("module %r has no attribute %r" % (__name__, name))
+
+
 BosonFourSite = get_boson_site(4)
