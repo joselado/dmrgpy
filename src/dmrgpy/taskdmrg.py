@@ -100,7 +100,8 @@ def _python_state(s):
 
 def session_poles(self,terms_i,terms_j,terms_idag,nkry,variance=False,
         terms_ij=None,pad_bonds=None,expand_bonds=None,expand_rounds=1,
-        es=None,delta=None,rounds_info=None,terms_d=None,slope_info=None):
+        es=None,delta=None,rounds_info=None,terms_d=None,slope_info=None,
+        state_info=None):
     """(w, weights, elastic, variances, dim) on the chain's session, which
     must hold the ground state (groundstate.ground_state_on_session).
     With terms_ij, the terms of the product A*B, a sixth entry is
@@ -124,7 +125,13 @@ def session_poles(self,terms_i,terms_j,terms_idag,nkry,variance=False,
     real arithmetic; arrays that are real as exported are used as they are.
     terms_d (None by default), the terms of dH/dx, puts the slope and the
     residual of every pole into the dict slope_info
-    (task.correlator_poles, Wd)."""
+    (task.correlator_poles, Wd).
+    With delta, a state the caller set that is not an eigenstate of H
+    (_is_eigenstate) has no elastic line: the poles then hold all of
+    <A B> and the elastic entry is 0. Without delta it is taken as an
+    eigenstate, with a warning when it is far from one
+    (_warn_mixed_state). The dict state_info, when given, gets
+    "eigenstate", whether it was taken as one."""
     s = self._session
     from .pyitensor import task
     task.check_expansion_keywords(pad_bonds,expand_bonds,expand_rounds)
@@ -136,11 +143,17 @@ def session_poles(self,terms_i,terms_j,terms_idag,nkry,variance=False,
                  else _julia_mpo_arrays(self,terms_idag))
         Wd = None if terms_d is None else _julia_mpo_arrays(self,terms_d)
         Ms,Ws,_ = real_gauge_state(Ms,Ws,cut=False)
+        eigen = _is_eigenstate(self,Ms,Ws,delta)
+        if state_info is not None: state_info["eigenstate"] = eigen
         ws,wt,var,dim = task.correlator_poles(Ms,Ws,Wb,Wadag,nkry,variance,
                 pad_bonds=pad_bonds,expand_bonds=expand_bonds,
                 expand_rounds=expand_rounds,es=es,delta=delta,
-                rounds_info=rounds_info,Wd=Wd,slope_info=slope_info)
-        elastic = _julia_vev(self,terms_i,wf)*_julia_vev(self,terms_j,wf)
+                rounds_info=rounds_info,Wd=Wd,slope_info=slope_info,
+                eigenstate=eigen)
+        if delta is None:
+            _warn_mixed_state(self,Ms,Ws,ws,np.abs(wt),POLES_CURE)
+        elastic = (_julia_vev(self,terms_i,wf)*_julia_vev(self,terms_j,wf)
+                   if eigen else 0.0)
         if terms_ij is None: return ws,wt,complex(elastic),var,dim
         return (ws,wt,complex(elastic),var,dim,
                 complex(_julia_vev(self,terms_ij,wf)))
@@ -159,13 +172,41 @@ def session_poles(self,terms_i,terms_j,terms_idag,nkry,variance=False,
         Wadag = None if terms_idag is None else _v3_arrays(s,terms_idag)
         Wd = None if terms_d is None else _v3_arrays(s,terms_d)
     Ms,Ws,_ = real_gauge_state(Ms,Ws,cut=False)
+    eigen = _is_eigenstate(self,Ms,Ws,delta)
+    if state_info is not None: state_info["eigenstate"] = eigen
     ws,wt,var,dim = task.correlator_poles(Ms,Ws,Wb,Wadag,nkry,variance,
             pad_bonds=pad_bonds,expand_bonds=expand_bonds,
             expand_rounds=expand_rounds,es=es,delta=delta,
-            rounds_info=rounds_info,Wd=Wd,slope_info=slope_info)
-    elastic = s.vev(terms_i,wf)*s.vev(terms_j,wf)
+            rounds_info=rounds_info,Wd=Wd,slope_info=slope_info,
+            eigenstate=eigen)
+    if delta is None: _warn_mixed_state(self,Ms,Ws,ws,np.abs(wt),POLES_CURE)
+    elastic = s.vev(terms_i,wf)*s.vev(terms_j,wf) if eigen else 0.0
     if terms_ij is None: return ws,wt,complex(elastic),var,dim
     return ws,wt,complex(elastic),var,dim,complex(s.vev(terms_ij,wf))
+
+
+# A state the caller set counts as an eigenstate of H when its energy spread
+# sqrt(<H^2>-<H>^2) is below EIGENSTATE_TOL times delta. This is far below
+# what a curve shows, and the route for any state gives the same curve on an
+# eigenstate, so the value only fixes which of the two runs.
+EIGENSTATE_TOL = 1e-3
+
+
+def _is_eigenstate(self,Ms,Ws,delta):
+    """False when the state of the chain was set by the caller (set_gs(),
+    set_initial_wf(), gs_energy_generalized()) and is not an eigenstate of
+    H. A solve of H is always taken as one, whatever its truncation left,
+    and its variance is not computed. Without delta nothing says how close
+    to one it has to be, and the answer is True: the elastic weight of
+    get_poles is also how the ysr routes find a mixture of two parities."""
+    from . import groundstate
+    if delta is None or not groundstate.state_supplied(self): return True
+    from .pyitensor import task
+    sigma2,e = task.state_variance(Ms,Ws)
+    # <H^2>-<H>^2 is known to the rounding of <H>^2, which a constant in H
+    # makes large; where that hides the answer the state is not taken as an
+    # eigenstate, since the route for any state is right for one too
+    return bool(sigma2+1e-14*e**2<=(EIGENSTATE_TOL*float(delta))**2)
 
 
 # A "python" ground state of a real H comes in a complex gauge (its random
@@ -362,10 +403,68 @@ def session_spectrum(self,ops_terms,nkry,pad_bonds=None,expand_bonds=None,
         while len(cache)>SPECTRUM_CACHE_SIZE:
             cache.pop(next(iter(cache)))
     e,mats,dim,res = cache[key]
+    _warn_mixed_state(self,Ms,Ws,e[1:],
+            sum(np.abs(_handed_out(m)[1:,0])**2 for m in mats),
+            "Set an eigenstate, or let the chain solve its ground state",
+            key=key)
     out = (e.copy(),[_handed_out(m) for m in mats],dim)
     if residual: out = out+(res.copy(),)
     if gauge: out = out+(dropped,)
     return out
+
+
+# A route that takes the state as an eigenstate warns when the weight of a
+# set state outside one eigenstate, estimated as sigma^2/Delta^2 with
+# sigma^2 its energy variance and Delta the energy of its excitations, is
+# above MIXED_STATE_TOL. A spread below EIGENSTATE_SCALE of the scale of H
+# is rounding.
+MIXED_STATE_TOL = 1e-2
+EIGENSTATE_SCALE = 1e-6
+POLES_CURE = ("Pass delta=, the width the poles are read at, and the state "
+    "enters the Krylov space (the poles then hold the whole weight), or "
+    "set an eigenstate")
+
+
+def _warn_mixed_state(self,Ms,Ws,e,w,cure,key=None):
+    """session_spectrum, and session_poles without delta, take the state as
+    an eigenstate at zero energy, with no coupling to the others. Warn for a
+    state the caller set that is far from one (MIXED_STATE_TOL). Delta^2 is
+    the mean of e^2 over the transitions out of the state, at the energies e
+    with the weights w, the partner of a degenerate state left out, whose
+    energy is the error of the solve; a solve of H is not checked. With the
+    key of a kept spectrum the variance is kept too, since on a long chain
+    it costs more than the rest of a repeated call."""
+    from . import groundstate
+    if not groundstate.state_supplied(self): return
+    from .pyitensor import task
+    kept = self.__dict__.setdefault("_task_variance_cache",{})
+    if key is None or key not in kept:
+        out = task.state_variance(Ms,Ws)
+        if key is not None:
+            kept[key] = out
+            while len(kept)>SPECTRUM_CACHE_SIZE: kept.pop(next(iter(kept)))
+    else: out = kept[key]
+    sigma2,e0 = out
+    scale = groundstate.energy_scale(self,e0=e0)
+    # below the rounding of <H>^2 and of the scale of H it is an eigenstate
+    if sigma2<=max(1e-14*e0**2,(EIGENSTATE_SCALE*scale)**2): return
+    e,w = np.asarray(e,dtype=float),np.asarray(w)
+    total = float(np.sum(w))
+    if not total>0.0: return
+    far = e**2>1e-2*sigma2
+    top = float(np.sum(w[far]))
+    # nothing but partners, up to rounding: the only energy left is the
+    # scale of H
+    gap2 = (float(np.sum((w*e**2)[far]))/top if top>1e-12*total
+            else scale**2)
+    if sigma2<=MIXED_STATE_TOL*gap2: return
+    import warnings
+    warnings.warn("TASK: the state set on this chain is not an eigenstate of "
+        "its Hamiltonian (energy spread %.3g, against excitations of about "
+        "%.3g), and this call takes it as one, so its poles are not those "
+        "of the state. %s."%(np.sqrt(sigma2),np.sqrt(gap2),cure),
+        RuntimeWarning,
+        stacklevel=_caller_stacklevel())
 
 
 # The check of the poles against the width they are read at (2026-12-02).
@@ -645,6 +744,15 @@ LOOSE_POLE_CURE_ROUNDS = ("This call ran the rounds of "
     "submode=\"CVM_explicit\".")
 
 
+# The same for a state set by the caller that is not an eigenstate of H
+# (_is_eigenstate): the state is given, so a better solve is no cure.
+LOOSE_POLE_CURE_SET_STATE = ("The state was set on this chain and is not an "
+    "eigenstate of H, and its tangent space holds only part of what H makes "
+    "of it. Pass pad_bonds=\"full\" on a short chain, or expand_bonds=16 "
+    "with expand_rounds=\"auto\", or use submode=\"KPM\" or "
+    "\"TD\", which do not work in a tangent space.")
+
+
 class TaskRoundsWarning(RuntimeWarning):
     """The rounds of expand_rounds="auto" (task.expansion_rounds) ended
     with the curve still moving between the last two by more than their
@@ -748,6 +856,11 @@ def get_poles(self,name=None,i=0,j=0,nkry=100,variance=False,pad_bonds=None,
 
     Returns a dict with "omega" (poles relative to E0), "weight" (complex,
     <GS|A|alpha><alpha|B|GS>), "elastic" (the n=GS weight <A><B>, at w=0),
+    "eigenstate" (False for a state set with set_gs() that is not an
+    eigenstate of H at the width delta, _is_eigenstate: the poles then
+    hold the whole weight, "elastic" is 0 and omega is relative to its
+    energy <H>; without delta every state is taken as an eigenstate, and
+    one that is far from it warns),
     "variance" (the two-site variance of each pole, or None),
     "dimension" (of the tangent space), "missing_weight", the sum rule
     <GS|A B|GS> minus the elastic weight minus the pole weights,
@@ -861,13 +974,14 @@ def get_poles(self,name=None,i=0,j=0,nkry=100,variance=False,pad_bonds=None,
         raise ValueError("get_poles: the slopes (derivative=) are not taken "
                 "with expand_rounds=\"auto\"")
     sinfo = None if derivative is None else {}
+    state = {}
     ws,wt,el,var,dim,ab = session_poles(self,terms(A),terms(B),Adag,
             int(nkry),variance=variance,terms_ij=terms(A*B),
             pad_bonds=pad_bonds,expand_bonds=expand_bonds,
             expand_rounds=expand_rounds,es=es,delta=delta,
             rounds_info=rounds,
             terms_d=None if derivative is None else terms(derivative),
-            slope_info=sinfo)
+            slope_info=sinfo,state_info=state)
     missing = ab-el-complex(np.sum(wt)) # rounding when at most the floor
     if rounds is not None:
         # a curve that a conserved charge forbids has no peak to be off by
@@ -875,7 +989,7 @@ def get_poles(self,name=None,i=0,j=0,nkry=100,variance=False,pad_bonds=None,
         curve = (delta/(np.pi*((es[:,None]-np.asarray(ws)[None,:])**2
                                 +delta**2)))@np.asarray(wt)
         top = float(np.max(np.abs(curve))) if len(ws) else 0.0
-        rounds["vanishing"] = bool(
+        rounds["vanishing"] = bool(state["eigenstate"] and
                 top <= VANISHING_CURVE*scale/(np.pi*delta)
                 and forbidden_by_symmetry(self,A,B))
     weight = max(abs(ab),abs(el)+float(np.sum(np.abs(wt))))
@@ -898,7 +1012,8 @@ def get_poles(self,name=None,i=0,j=0,nkry=100,variance=False,pad_bonds=None,
             %(abs(missing),ab.real if ab.imag==0 else abs(ab)),
             RuntimeWarning,stacklevel=3)
     out = dict(omega=ws,weight=wt,elastic=el,variance=var,dimension=dim,
-            missing_weight=missing,scale=scale,rounds=rounds)
+            missing_weight=missing,scale=scale,rounds=rounds,
+            eigenstate=state["eigenstate"])
     if sinfo is not None:
         out.update(slope=sinfo["slope"],residual=sinfo["residual"],
                    slope_seconds=sinfo["seconds"],
@@ -911,6 +1026,9 @@ def dynamical_correlator(self,es=np.linspace(-1.,10,100),delta=1e-1,
         pad_bonds=None,expand_bonds=None,expand_rounds=1):
     """Dynamical correlator from the tangent-space Krylov poles, each one
     broadened into a Lorentzian of half width delta.
+
+    A state set with set_gs() that is not an eigenstate of H is served too:
+    the state itself then enters the Krylov space (task.StateAndTangent).
 
     The method checks itself. The two-site variance is computed for the
     poles whose line (poles closer than CLUSTER*delta together) reaches
@@ -966,8 +1084,9 @@ def dynamical_correlator(self,es=np.linspace(-1.,10,100),delta=1e-1,
         share,ref = line_shares(p["omega"],p["weight"],es,delta,height=True)
         found = loose_poles(p["omega"],p["weight"],p["variance"],share,
                             delta,floor=WEIGHT_FLOOR*p["scale"],ref=ref)
-        warn_loose_poles(found,where,cure=(None if p["rounds"] is None
-                                           else LOOSE_POLE_CURE_ROUNDS))
+        warn_loose_poles(found,where,cure=(
+            LOOSE_POLE_CURE_SET_STATE if not p["eigenstate"] else
+            None if p["rounds"] is None else LOOSE_POLE_CURE_ROUNDS))
     ws = np.concatenate([p["omega"],[0.]])
     wt = np.concatenate([p["weight"],[p["elastic"]]])
     lor = delta/(np.pi*((es[:,None]-ws[None,:])**2+delta**2))

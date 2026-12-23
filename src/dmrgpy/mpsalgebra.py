@@ -295,8 +295,20 @@ def applyoperator(self,A,wf,mode=None):
         return self.get_ED_obj().applyoperator(A,wf)
 
 
+def _divide_by_number(self,x,wf,delta=None,maxn=None):
+    """wf/x, exactly. delta= and maxn= belong to the solve of an operator,
+    and are taken so that a misspelled keyword still raises TypeError."""
+    if x==0: raise ZeroDivisionError("applyinverse: the number 0, as a "
+            "multiple of the identity, has no inverse")
+    y = 1.0/complex(x)
+    return scale_mps(self,wf,y.real if y.imag==0.0 else y)
+
+
 def applyinverse(self,A,wf,mode=None,**kwargs):
+    """A^-1|wf> on the backend the state lives on; a number is that number
+    times the identity."""
     mode = wavefunction_mode(wf,mode=mode)
+    if isnumber(A): return _divide_by_number(self,A,wf,**kwargs)
     # note mode= is consumed above and deliberately *not* forwarded:
     # applyinverse_dmrg takes only delta/maxn, so passing it on was a
     # TypeError four frames deep

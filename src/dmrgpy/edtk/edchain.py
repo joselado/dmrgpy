@@ -819,6 +819,7 @@ class State():
         on both and a misspelled keyword raises TypeError; they used to
         fall into a **kwargs that nothing read (2026-12-06 hole hunt,
         edstate-2)."""
+        if multioperator.isnumber(a): return (1./a)*self # a times identity
         if type(a)==multioperator.MultiOperator: # multioperator
             A = self.MBO.MO2matrix(a)  # get the matrix
         elif type(a)==EDOperator: # multioperator

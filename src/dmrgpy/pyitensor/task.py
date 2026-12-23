@@ -34,6 +34,18 @@ H|alpha> that falls into the two-site discarded space.
 The elastic term n = GS is not in the tangent space (which is orthogonal
 to |GS>) and is returned separately as <GS|A|GS><GS|B|GS> at w = 0.
 
+A state that is not an eigenstate
+---------------------------------
+The two lines above hold for an eigenstate of H. A state |psi> that the
+caller set may be another one, and then H couples it to the tangent space,
+by h = P H|psi>, and there is no separate line at w = 0. The recursion then
+runs in the direct sum of |psi> and its tangent space (StateAndTangent),
+where H - E0, with E0 = <psi|H|psi>, is [[0, h^dag], [h, P(H-E0)P]] and
+B|psi> is (<psi|B|psi>, P B|psi>). This is one more number per vector and
+no more applications of H. It is exact when the bonds are full, as for an
+eigenstate, and the two-site variance of a pole then counts the two-site
+part of H|psi> as well.
+
 Padded bonds
 ------------
 The size of the tangent space, sum_l (a_l d_l - b_l) b_l, is set by the
@@ -1838,6 +1850,77 @@ class TangentSpace:
         return ks
 
 
+class StateAndTangent:
+    """The direct sum of the state |psi> of a TangentSpace ts and ts itself,
+    for a state that is not an eigenstate of H (the module docstring). A
+    vector is [c] + T: a one-entry array, its component along |psi>, and a
+    tangent vector. It has the methods of a TangentSpace that lanczos,
+    poles, ritz_vector and expansion_rounds call, and hands every other
+    attribute to ts."""
+
+    def __init__(self, ts):
+        self.ts = ts
+        self._h = None  # P H|psi>, flat
+
+    def __getattr__(self, name):  # only for names not found here
+        if name == "ts":
+            raise AttributeError(name)
+        return getattr(self.ts, name)
+
+    def dot(self, X, Y):
+        return self.ts.dot(X, Y)
+
+    def norm(self, X):
+        return self.ts.norm(X)
+
+    def flat(self, X):
+        return self.ts.flat(X)
+
+    def unflat(self, v):
+        return [v[:1]] + self.ts.unflat(v[1:])
+
+    def gauge(self, X):
+        return [X[0]] + list(self.ts.gauge(X[1:]))
+
+    def dimension(self):
+        return self.ts.dimension() + 1
+
+    def project_operator(self, Wo):
+        """(<psi|O|psi>, P O|psi>)."""
+        c = self.ts.expectation(self.ts.operator(Wo))
+        c = backend.xp().asarray(np.array([c.real if c.imag == 0.0 else c]))
+        return [c] + list(self.ts.project_operator(Wo))
+
+    def apply_h_many_flat(self, V):
+        """H - E0 on an (n, 1+N) stack of flat vectors."""
+        xp = backend.xp()
+        if self._h is None:
+            self._h = self.ts.flat(self.ts.project_operator(self.ts.Ws))
+        c, T = V[:, :1], V[:, 1:]
+        y = self.ts.apply_h_many_flat(T) + c * self._h[None, :]
+        return xp.concatenate([(T @ xp.conj(self._h))[:, None], y], axis=1)
+
+    def two_site_variance(self, X):
+        """The part of H on the vector X in the two-site discarded space,
+        that of c H|psi> included."""
+        ts, tot = self.ts, 0.0
+        for y, z in zip(ts._two_site_discarded(X[1:]),
+                        ts._state_discarded((ts.Ws, ts.LH, ts.RH))):
+            y = y + X[0][0] * z
+            tot += float(backend.xp().vdot(y, y).real)
+        return tot
+
+    def expand(self, expand_bonds, Wops, extra=()):
+        """TangentSpace.expand, fed by H|psi> as well."""
+        self._h = None
+        return self.ts.expand(expand_bonds, list(Wops) + [self.ts.Ws],
+                              extra=[X[1:] for X in extra])
+
+    def repad(self):
+        self._h = None
+        self.ts.repad()
+
+
 # ---------------------------------------------------------------- Lanczos
 #
 # A Krylov basis is a preallocated store, one flattened tangent vector per
@@ -2675,7 +2758,7 @@ def expansion_rounds(ts, Wb, Wadag, nkry, es, delta, expand_bonds,
 def correlator_poles(Ms, Ws, Wb, Wadag=None, nkry=100, variance=False,
                      pad_bonds=None, expand_bonds=None, expand_rounds=1,
                      es=None, delta=None, rounds_info=None, Wd=None,
-                     slope_info=None):
+                     slope_info=None, eigenstate=True):
     """The poles of <GS|A delta(w-H+E0) B|GS> from site arrays alone: Ms
     the ground-state MPS, Ws the Hamiltonian MPO, Wb the MPO of B and Wadag
     that of A^dagger (None when A = B^dagger). Shared by every backend that
@@ -2702,8 +2785,16 @@ def correlator_poles(Ms, Ws, Wb, Wadag=None, nkry=100, variance=False,
     (ritz_slopes), "residual", the residual norm of each Ritz vector
     (poles), "d0", <GS|dH/dx|GS>, "seconds", the time of the slopes, and
     "krylov_seconds", that of the tangent space and the Lanczos before
-    them. Not with expand_rounds="auto"."""
+    them. Not with expand_rounds="auto".
+
+    eigenstate=False says that the state of Ms is not an eigenstate of H:
+    the recursion then runs in the space of the state and its tangent
+    space (StateAndTangent), and the poles hold the whole of <A B>, with
+    no elastic term to add. The slopes are not defined there."""
     ops = [Wb] + ([] if Wadag is None else [Wadag])
+    if not eigenstate and Wd is not None:
+        raise ValueError("correlator_poles: the slopes (Wd) need an "
+                         "eigenstate of H")
     auto = auto_rounds(expand_rounds)
     if auto and (es is None or delta is None):
         raise ValueError("expand_rounds=\"auto\" stops on the change of the "
@@ -2715,11 +2806,16 @@ def correlator_poles(Ms, Ws, Wb, Wadag=None, nkry=100, variance=False,
     import time
     t_krylov = time.perf_counter()
     ts = TangentSpace(Ms, Ws, pad_bonds=pad_bonds, expand_bonds=expand_bonds,
-                      expand_ops=ops, expand_rounds=expand_rounds)
+                      expand_ops=ops if eigenstate else ops + [Ws],
+                      expand_rounds=expand_rounds)
+    if not eigenstate:
+        ts = StateAndTangent(ts)
     if auto:
         (ws, weights, U, (store, m)), info = expansion_rounds(
             ts, Wb, Wadag, nkry, es, delta, expand_bonds)
         info.update(state_guard(Ms, Ws, ws, weights, delta))
+        if not eigenstate:  # the state is given, so it has no error
+            info.update(state_error=0.0, state_ok=True)
         info["warning"] = None
         if rounds_info is not None:
             rounds_info.update(info)

@@ -270,9 +270,13 @@ def dynamical_correlator_ddmrg(self,A,B,es=None,delta=1e-1,info=False):
     the truncations of the last sweep lost, relative to the returned
     weight, _truncation_loss), "b_norm_lost" (the part of ||B|GS>||^2 the
     density-matrix apply of a v3 sector lost, 0 elsewhere), and
-    "converged" (no solve of the last sweep at the cap and the truncation
-    loss at most cvm_weight_tol). A truncation loss above cvm_weight_tol
-    warns naming cvm_maxm. On julia_live the entries the backend does not
+    "last_change" (the change of W over the last sweep relative to W, None
+    where the sweeps ended by their own stop, ddmrg._settled), and
+    "converged" (no solve of the last sweep at the cap, the truncation
+    loss at most cvm_weight_tol and the last change at most a tenth of
+    it). A truncation loss above cvm_weight_tol warns naming cvm_maxm, and
+    a last change above a tenth of it, at the cap of the sweeps, warns
+    naming cvm_nsweeps. On julia_live the entries the backend does not
     report are None.
     """
     # experimental while its row of the capability table says so
@@ -284,7 +288,7 @@ def dynamical_correlator_ddmrg(self,A,B,es=None,delta=1e-1,info=False):
             "negative_curvature","min_curvature",
             "solves_at_cap_last_sweep","max_residual",
             "matvecs","seconds","truncation_loss","b_norm_lost",
-            "converged")
+            "last_change","converged")
     if self.itensor_version=="julia_live": # no session: ddmrg.jl
         # No _cvm_sweep_params here: on julia_live it sets self.maxm, which
         # is part of the solved state's solver key, so any get_gs() inside
@@ -292,17 +296,24 @@ def dynamical_correlator_ddmrg(self,A,B,es=None,delta=1e-1,info=False):
         # route reads self.maxm (cvm_maxm, cutoff and mpomaxm go to
         # ddmrg.jl explicitly), so the state is taken once, here.
         from .mpsjulialive import ddmrg as ddmrgjl
+        changes = []
         es,out = ddmrgjl.dynamical_correlator_ddmrg(self,A,B,es,delta,
-                                                    wf0=wf0,e0=self.e0)
+                                    wf0=wf0,e0=self.e0,changes=changes)
         _check_ddmrg_values(B,wf0,delta,es,out)
+        _warn_ddmrg_sweeps(self,es,dict(last_change=changes))
         if info:
             rep = {k:[None]*len(es) for k in keys}
+            rep["last_change"] = changes
             rep["omega"] = list(np.asarray(es)); rep["backend"] = "julia_live"
             return (es,out,rep)
         return (es,out)
     out,x = [],None
     rep = {k:[] for k in keys}
     nmax = int(self.cvm_local_maxiter)
+    from .groundstate import coefficient_scale
+    # W is at most ||B|GS>||^2; one far below the square of the coefficients
+    # of B is the rounding of a weight that vanishes
+    floor = 1e-12*(coefficient_scale(B)[0] or 0.0)**2
     with _cvm_sweep_params(self):
         terms = self._session.ddmrg_operator_check() # once per call
         for e in es:
@@ -330,11 +341,15 @@ def dynamical_correlator_ddmrg(self,A,B,es=None,delta=1e-1,info=False):
             # 0 where b is applied exactly; v3 in a sector applies it by
             # the density matrix at cutoff 1e-16
             rep["b_norm_lost"].append(sw[-1].get("b_lost",0.0) if sw else 0.0)
+            change = _last_change(sw,floor)
+            rep["last_change"].append(change)
             rep["converged"].append(last["at_cap"]==0 and
-                                    loss<=float(self.cvm_weight_tol))
+                    loss<=float(self.cvm_weight_tol) and
+                    not _still_moving(self,change))
     _check_ddmrg_values(B,wf0,delta,es,np.array(out))
     _warn_ddmrg_cap(es,rep,nmax)
     _warn_ddmrg_truncation(self,es,rep)
+    _warn_ddmrg_sweeps(self,es,rep)
     rep["omega"] = list(np.asarray(es))
     rep["backend"] = self.itensor_version
     if info: return (es,np.array(out),rep)
@@ -384,6 +399,54 @@ def _truncation_loss(sw):
     W = sw[-1]["W"]
     if not (abs(W)>0.0): return float("inf")
     return 0.5*abs(sw[-1].get("loss",0.0))/abs(W)
+
+
+def _last_change(sw,floor=0.0):
+    """|W - W of the sweep before| over |W| for the last sweep of a
+    correction vector, None when the sweeps ended by their stop
+    (ddmrg._settled, the rule of every backend). Infinite after one sweep,
+    which has nothing to compare with, and 0 where W is below floor."""
+    from .pyitensor.ddmrg import _settled
+    if not sw or _settled(sw): return None
+    W = sw[-1]["W"]
+    if abs(W)<=floor: return 0.0
+    if len(sw)<2: return float("inf")
+    return abs(W-sw[-2]["W"])/abs(W)
+
+
+def _still_moving(self,change):
+    """Whether the last sweep moved W, and so the weight, by more than a
+    tenth of cvm_weight_tol, the rule of CVM_explicit
+    (cvmexplicit.SWEEP_FRACTION): where the solve is slow W goes down by a
+    small amount per sweep, and the error left is several of them."""
+    from .cvmexplicit import SWEEP_FRACTION
+    return change is not None and \
+            change>SWEEP_FRACTION*float(self.cvm_weight_tol)
+
+
+def _warn_ddmrg_sweeps(self,es,rep):
+    """Warn, naming cvm_nsweeps, at the frequencies whose sweeps ended at
+    their cap with the weight still moving. The weights are still
+    returned."""
+    ch = rep["last_change"]
+    bad = [k for k,c in enumerate(ch) if _still_moving(self,c)]
+    if not bad: return
+    import warnings
+    worst = max(bad,key=lambda k: ch[k])
+    if np.isinf(ch[worst]):
+        moved = "after one sweep, which has no change to judge it by,"
+    else:
+        moved = ("with the weight still moving, by %.2g of itself in the "
+                 "last sweep at omega=%.4g, above a tenth of "
+                 "cvm_weight_tol=%g," % (ch[worst],np.asarray(es)[worst],
+                                         float(self.cvm_weight_tol)))
+    warnings.warn(
+        "cvm_solver='variational': the sweeps ended at cvm_nsweeps=%d %s at "
+        "%d of %d frequencies. The weight there can be low by several times "
+        "its last change; raise chain.cvm_nsweeps, or take "
+        "submode='CVM_explicit'"
+        % (int(self.cvm_nsweeps),moved,len(bad),len(ch)),
+        RuntimeWarning,stacklevel=3)
 
 
 def _warn_ddmrg_truncation(self,es,rep):

@@ -59,7 +59,9 @@ function ddmrg_square_mpo(K, mpomaxm)
 end
 
 
-# The correction vector sweep. Returns (W, x), with W the functional
+# The correction vector sweep. Returns (W, x, moved, settled), with moved the
+# change of W in the last sweep, settled whether that ended the sweeps, and W
+# the functional
 # W = <x|K^2|x> + eta^2 <x|x> - 2 Re<b|x> of the returned state x. nsweeps is
 # the largest number of sweeps: they end by the rule of pyitensor/ddmrg.py's
 # _settled, once W no longer moves.
@@ -123,6 +125,7 @@ function ddmrg_correction_vector(K, S2, psi0, eta, bscale, maxdim, nsweeps,
 		loss += wloc(x[i] * x[i + 1]) - wsol
 	end
 	W = functional()
+	moved, settled = Inf, false
 	for sw in 1:nsweeps
 		loss = 0.0
 		at_cap = 0
@@ -146,10 +149,12 @@ function ddmrg_correction_vector(K, S2, psi0, eta, bscale, maxdim, nsweeps,
 		end
 		Wold = W
 		W = functional()
+		sw > 1 && (moved = abs(W - Wold))
 		if sw > 1 && at_cap == 0 &&
 				abs(W - Wold) <= max(1e-6 * abs(W), 0.05 * abs(loss))
+			settled = true
 			break
 		end
 	end
-	return W, x
+	return W, x, moved, settled
 end
